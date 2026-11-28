@@ -313,20 +313,16 @@ export class JobQueue {
 
   /**
    * 记录本次任务真正使用的算力来源与设备（进入 meta.json，供画廊 / 舞台展示）。
-   * 字段只做展示与溯源，不参与调度；旧快照缺 provider 时写 null，客户端按未知处理。
+   * provider 在入队时固定，这里只补设备信息，不允许改变任务执行来源。
    */
   captureProvenance(job, { cloud = false } = {}) {
     if (cloud) {
       const cloudPreset = cloudPresetOfConfig(this.imageApiConfig(), job.presetId)
-      job.provider = 'cloud-api'
       job.device = cloudPreset?.cloud?.vendor ?? null
       job.deviceCount = null
       return
     }
     const snapshot = this.session.snapshot()
-    const provider = snapshot && snapshot.provider
-    // 来源按契约登记表归一（含私有 Worker / 本机 GPU）：只做展示与溯源，不参与调度。
-    job.provider = PROVIDER_IDS.includes(provider) ? provider : null
     job.device = snapshot && typeof snapshot.device === 'string' && snapshot.device.trim()
       ? snapshot.device.trim()
       : null
@@ -427,8 +423,13 @@ export class JobQueue {
       saveTo = normalizedSaveTo.relative
     }
 
-    const hostProvider =
-      typeof this.options.getProvider === 'function' ? this.options.getProvider() : this.options.provider
+    if (request.provider !== undefined && !PROVIDER_IDS.includes(request.provider)) {
+      return { ok: false, code: 'invalid_request', message: '未知算力来源' }
+    }
+    const hostProvider = request.provider
+      ?? (typeof this.options.getProvider === 'function' ? this.options.getProvider() : this.options.provider)
+      ?? this.session.snapshot()?.provider
+      ?? 'kaggle'
 
     // ---- 图生 3D（M4.4a）：来源门控 ----
     // 3D 只在自有云 GPU 上跑（M4.4 专项规划 §1）：商业生图 API 没有 3D 能力，本机
@@ -578,6 +579,7 @@ export class JobQueue {
           ratio,
         }
         const videoJob = {
+          provider: hostProvider,
           id: `j_${randomBytes(4).toString('hex')}`,
           tool: 'generate',
           mediaType: 'video',
@@ -737,6 +739,7 @@ export class JobQueue {
         }
       }
       const cloudJob = {
+        provider: hostProvider,
         id: `j_${randomBytes(4).toString('hex')}`,
         tool: isOutpaint ? 'outpaint' : 'generate',
         mediaType: 'image',
@@ -805,6 +808,7 @@ export class JobQueue {
         meshSaveTo = normalizedMeshSaveTo.relative
       }
       const meshJob = {
+        provider: workshopCloudProvider(hostProvider),
         id: `j_${randomBytes(4).toString('hex')}`,
         tool: MESH3D.op,
         mediaType: 'mesh3d',
@@ -827,8 +831,6 @@ export class JobQueue {
         mesh3dTargetFaces: mesh.targetFaces,
         mesh3dTexture: mesh.texture,
         execution: 'cloud',
-        // 图生 3D 只能借云端 GPU 会话：复用 workshopProvider 的会话选择口径。
-        workshopProvider: workshopCloudProvider(hostProvider),
         saveTo: meshSaveTo,
         createdAt: isoNow(),
         startedAt: null,
@@ -894,6 +896,7 @@ export class JobQueue {
         },
       }
       const workshopJob = {
+        provider: localWorkshopRequested ? 'local-gpu' : workshopCloudProvider(hostProvider),
         id: `j_${randomBytes(4).toString('hex')}`,
         tool,
         status: 'queued',
@@ -915,7 +918,6 @@ export class JobQueue {
         workshopSteps: workshop.steps,
         workshopOptions: workshop.options,
         execution: localWorkshopRequested ? 'local' : 'cloud',
-        workshopProvider: localWorkshopRequested ? null : workshopCloudProvider(hostProvider),
         saveTo,
         createdAt: isoNow(),
         startedAt: null,
@@ -1179,6 +1181,7 @@ export class JobQueue {
     }
 
     const job = {
+      provider: hostProvider,
       id: `j_${randomBytes(4).toString('hex')}`,
       // 请求类型：远端只认 generate / upscale，outpaint 在 Host 侧展开成普通 inpaint 请求。
       tool,
@@ -1417,8 +1420,7 @@ export class JobQueue {
         return
       }
 
-      const desiredProvider =
-        job.workshopProvider ?? (typeof this.options.getProvider === 'function' ? this.options.getProvider() : this.options.provider)
+      const desiredProvider = job.provider
       const cloud = isCloudApiProvider(desiredProvider)
       if (usesPresetTool(job.tool ?? 'generate') && desiredProvider) {
         const localGpuPresets = typeof this.options.getLocalGpuPresets === 'function'
@@ -1433,8 +1435,7 @@ export class JobQueue {
         job.sessionState = 'ready'
       } else {
         if (this.session.isReady) {
-          // 设置里的算力来源可能已经在会话运行后被切换：ready 会话属于旧来源时，
-          // 下一个任务必须先把会话换到新来源，否则「设置显示 Colab、实际在 Kaggle 出图」。
+          // 队列串行执行；只有当前任务已结束、轮到新任务时才按它入队时的来源换源。
           const activeProvider = this.session.snapshot()?.provider
           if (desiredProvider && activeProvider && desiredProvider !== activeProvider) {
             log.info(`session_provider_switch jobId=${job.id} from=${activeProvider} to=${desiredProvider}`)
@@ -1442,7 +1443,7 @@ export class JobQueue {
             job.stage = '准备远端会话'
             await this.session.start(job.presetId, {
               initiator: 'job',
-              provider: job.workshopProvider,
+              provider: job.provider,
               variantId: job.variantId,
             })
             if (job.cancelRequested) throw new JobCancelled()
@@ -1470,7 +1471,7 @@ export class JobQueue {
             if (job.autoStart) {
               await this.session.start(job.presetId, {
                 initiator: 'job',
-                provider: job.workshopProvider,
+                provider: job.provider,
                 variantId: job.variantId,
               })
               // start() 可能耗时（推送 Kernel）；返回后立刻检查取消标记，别再进入等待循环。
@@ -1585,7 +1586,6 @@ export class JobQueue {
           : '材质拆解'
     job.stage = `准备本机${label}`
     job.startedAt = isoNow()
-    job.provider = 'local-gpu'
     job.deviceCount = 1
     job.sessionState = 'ready'
     const startedAt = Date.now()
@@ -1630,17 +1630,14 @@ export class JobQueue {
   async waitSessionReady(job) {
     const deadline = Date.now() + this.options.sessionWaitMs
     const pollMs = Math.max(5, Number(this.options.sessionPollMs) || 1000)
-    // 等待期间用户可能切换算力来源：按目标来源去重，避免同一轮与 session.start 幂等分支打架，
-    // 同时允许 A → B → A 来回切时再次换源。
+    // 只跟随任务入队时的来源；查看/保存其他来源不迁移已有任务。
     let lastSwitchedTo = null
     while (true) {
       if (this.disposed) throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
       if (job.cancelRequested) throw new JobCancelled()
       const snapshot = this.session.snapshot()
       const state = snapshot?.state ?? 'unknown'
-      // 等待中切换来源：旧会话即使刚好 ready 也不能继续用，先换到新来源再重新等待。
-      const desiredProvider =
-        job.workshopProvider ?? (typeof this.options.getProvider === 'function' ? this.options.getProvider() : this.options.provider)
+      const desiredProvider = job.provider
       if (
         job.autoStart !== false
         && desiredProvider
@@ -1654,7 +1651,7 @@ export class JobQueue {
         )
         await this.session.start(job.presetId, {
           initiator: 'job',
-          provider: job.workshopProvider,
+          provider: job.provider,
           variantId: job.variantId,
         })
         if (job.cancelRequested) throw new JobCancelled()

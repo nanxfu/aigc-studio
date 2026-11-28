@@ -43,6 +43,7 @@ export const PROVIDER_ERROR_CODES = [
   'worker_unauthorized',
   'protocol_mismatch',
   'capability_missing',
+  'local_model_missing',
   'artifact_failed',
 ]
 

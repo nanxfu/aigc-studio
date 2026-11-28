@@ -404,6 +404,7 @@ await check('顶栏与算力弹层：只有一个已配置来源时不渲染切�
     { state: 'absent', provider: 'local-gpu' },
     {
       provider: 'local-gpu',
+      presets: [localGpuPreset],
       configuredProviders: ['local-gpu'],
       localGpu: {
         ok: true,
@@ -413,10 +414,11 @@ await check('顶栏与算力弹层：只有一个已配置来源时不渲染切�
       },
       hardware: mockHardware,
     },
+    { form: { form: { presetId: localGpuPreset.id }, patchForm() {} } },
   )
   try {
     const tree = await needDownloadMounted.client.rerenderRaw()
-    assert.ok(textOf(tree).includes('前往模型卡下载'), '当前模型未下载时主动作应引导打开模型卡下载')
+    assert.ok(textOf(tree).includes('下载模型'), '当前模型未下载时主动作应引导打开模型卡下载')
   } finally {
     needDownloadMounted.client.unmount()
   }
@@ -501,7 +503,7 @@ await check('顶栏与算力弹层：支持直接切换算力后端，切换后�
   try {
     const text = textOf(pendingMounted.tree)
     assert.ok(text.includes('本机 GPU · 本机待机'), `切到 local-gpu 后应立刻显示本机 GPU 状态，实际：${text}`)
-    assert.ok(text.includes('当前仍有 Kaggle 会话运行中'), '应提示后台仍有旧会话将在下次运行时切换')
+    assert.ok(text.includes('Kaggle 会话和已有任务继续运行'), '应说明切换查看保留旧会话和已有任务')
     assert.ok(!text.includes('Tesla T4'), '切到本机 GPU 后不得串出旧 Kaggle 显卡型号')
   } finally {
     pendingMounted.client.unmount()
@@ -821,7 +823,7 @@ await check('助手提交未下载本机模型：不创建失败任务，打开�
     await client.rerenderRaw()
     assert.equal(ok, false)
     assert.ok(!client.requests.some((call) => call.path === '/api/generate'), '未下载时不入队')
-    assert.equal(studio.ui.advancedOpen, true, '缺少本机挡位时打开对应的准备入口')
+    assert.equal(studio.ui.modelPickerRequest.presetId, fluxLocalPreset.id, '缺少本机挡位时打开模型卡下载入口')
     assert.equal(studio.form.form.prompt, 'a quiet mountain lake')
     assert.ok(studio.ui.toast?.text.includes('尚未下载'))
   } finally { client.unmount() }

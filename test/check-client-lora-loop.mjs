@@ -14,7 +14,9 @@ const t = client.internals.i18n.fallbackTranslate('zh')
 const target = { image: { path: 'outputs/source/01.png', width: 512, height: 512 }, item: { prompt: 'coat' } }
 let tool, form = { presetId: realvis.id, variantId: 'full', styleLora: style, steps: 7, cfg: 1.5 }
 function Harness() {
-  tool = client.hooks.useImageTool({ t, alive: async (promise) => promise, ui: { showToast() {}, setError() {}, fail() {} }, presets, provider: 'local-gpu', defaultPreset: realvis.id, currentPresetId: form.presetId, currentForm: form })
+  tool = client.hooks.useImageTool({ t, alive: async (promise) => promise, ui: { showToast() {}, setError() {}, fail() {} }, presets, provider: 'local-gpu',
+    getRunContext: () => ({ localGpu: { engineReady: true, configuredPresets: [realvis.id] } }),
+    defaultPreset: realvis.id, currentPresetId: form.presetId, currentForm: form })
   return client.react.createElement('div', {})
 }
 try {

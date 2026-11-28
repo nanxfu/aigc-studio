@@ -1512,8 +1512,8 @@ await check('渲染：10 分钟卡住横幅换新实例重排请求体与防重�
     assert.equal(starts[0].method, 'POST')
     assert.deepEqual(
       starts[0].body,
-      { presetId: 'sdxl-lightning', forceNew: true, replace: true },
-      '[queue-stalled] 重排请求体必须是 { presetId, forceNew: true, replace: true }',
+      { presetId: 'sdxl-lightning', provider: 'kaggle', forceNew: true, replace: true },
+      '[queue-stalled] 重排请求体带明确来源与重排标记',
     )
     const next = await client.rerenderRaw()
     assert.ok(

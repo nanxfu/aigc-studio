@@ -222,6 +222,8 @@ The images below were generated with the open-source models included in AIGC Stu
 
 If your local GPU is not enough, hand the inference job to a cloud provider. The active source can be changed from the workbench to match the model and task.
 
+Switching changes the provider you are viewing and will use for new submissions. Existing tasks keep the provider selected when they were queued, and tasks for another provider run in queue order. Before connecting elsewhere manually, wait for current tasks to finish and close the old session. Switching to Local GPU preserves your model and parameters; missing models or precision variants show a **Download model** action. Switching alone does not start the engine or download files.
+
 | Provider | Typical hardware | Cost | Best for |
 | :--- | :--- | :--- | :--- |
 | **Kaggle** (default) | 2× Tesla T4 | Free quota | Everyday open-source generation and batch jobs |

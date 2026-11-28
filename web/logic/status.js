@@ -156,6 +156,7 @@ const ERROR_LABEL_KEY = {
   worker_unauthorized: 'session.state.errorUnauthorized',
   protocol_mismatch: 'session.state.errorProtocol',
   capability_missing: 'session.state.errorCapability',
+  local_model_missing: 'session.state.localModelMissing',
   artifact_failed: 'session.state.errorArtifact',
 }
 

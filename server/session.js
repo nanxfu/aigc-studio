@@ -601,6 +601,13 @@ export class SessionManager {
     const providerChanged = ACTIVE_STATES.has(this.session.state)
       && typeof this.session.provider === 'string'
       && this.session.provider !== desiredProvider
+    // 手动连接不能默默替换另一个活跃会话。队列换源只发生在上一任务收尾之后。
+    const busyJob = this.options.getBusyJob?.()
+    if (initiator !== 'job' && (providerChanged
+      || (busyJob?.provider && busyJob.provider !== desiredProvider)
+      || (replace && busyJob?.status === 'running'))) {
+      throw Object.assign(new Error('当前会话仍在使用中。请等待任务结束，并关闭当前会话后再连接其他算力。'), { code: 'session_in_use' })
+    }
     const shouldReplace = replace || providerChanged
 
     // replace=true 是「换新实例重排」：允许在 provisioning/connecting 等活跃状态下强制
@@ -632,7 +639,7 @@ export class SessionManager {
         await this.abandonActiveSession(abandonReason, { keepEpoch: true, keepInitiator: true })
       }
       if (this.isStale(epoch)) return this.snapshot()
-      return this.provision(presetId, epoch, { forceNew: forceNew || shouldReplace, provider, variantId: resolvedVariantId })
+      return this.provision(presetId, epoch, { forceNew: forceNew || shouldReplace, provider: desiredProvider, variantId: resolvedVariantId })
     })().finally(() => {
       if (this.startingEpoch === epoch) {
         this.starting = null

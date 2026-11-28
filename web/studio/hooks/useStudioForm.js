@@ -247,6 +247,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     )
     setForm((prev) => {
       const current = presets.find((item) => item.id === prev.presetId) || null
+      // 本机来源允许自由查看/准备：不因尚未下载而换模型或改动精度及创作参数。
+      if (current && providerChanged && provider === 'local-gpu') return prev
       if (current && (!providerChanged || allowedOnProvider(current))) {
         if (providerChanged && prev.variantId && prev.variantId !== 'auto') {
           const option = current.precisionOptions?.find((item) => item.id === prev.variantId)
@@ -900,7 +902,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
         defaultPreset,
         overrides,
         negativeActive: negativePromptActive(effectivePreset, effectiveCfg),
-        loraActive: supportsStyleLora(effectivePreset, provider),
+        loraActive: supportsStyleLora(effectivePreset, options.provider || provider),
       },
     )
   }

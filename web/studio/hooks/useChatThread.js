@@ -692,10 +692,6 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       presets: state && state.presets,
     })
     if (target.kind === 'cross') {
-      if (context.activeJob) {
-        notify('studio.chat.intent.crossBusy')
-        return false
-      }
       if (target.gated && context.hfTokenConfigured === false) {
         notify('studio.chat.intent.crossGated', { model: presetLabelOfId(target.presetId) })
         return false

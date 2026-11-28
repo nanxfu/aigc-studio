@@ -33,7 +33,7 @@ import React from 'react'
 
 import { MESH3D, SETTINGS, WORKSHOP } from '../../shared/contract.js'
 import { fetchLocalHardware } from '../api/localModels.js'
-import { saveSettings, importImageFile, submitGenerate } from '../api/resources.js'
+import { importImageFile, submitGenerate } from '../api/resources.js'
 import { submitWorkshopOp } from '../api/workshop.js'
 import { useHostState } from '../hooks/useHostState.js'
 import { getLanguage, translator } from '../i18n.js'
@@ -58,7 +58,7 @@ import {
 import { safeResetPatch } from '../../shared/models-guide.js'
 import { accountStatusOf } from '../logic/probe.js'
 import { pendingJobsOf, stateJobs } from '../logic/jobs.js'
-import { modePresetCandidateOf, presetAvailableForProvider, presetProvidersOf, providerNameKeyOf, variantRequestOf } from '../logic/preset.js'
+import { modePresetCandidateOf, providerNameKeyOf, variantRequestOf } from '../logic/preset.js'
 import { referenceItemOf, referenceListOf, referencePathsOf, referenceUrlOf, supportsReferenceOf } from '../logic/reference.js'
 import { readStudioSession, writeStudioSession } from './sessionSnapshot.js'
 import { useChatThread } from './hooks/useChatThread.js'
@@ -66,6 +66,9 @@ import { useImageTool } from './hooks/useImageTool.js'
 import { useColabLogin, useKaggleLogin } from './hooks/useKaggleLogin.js'
 import { useReferenceSlot } from './hooks/useReferenceSlot.js'
 import { useSessionControl } from './hooks/useSessionControl.js'
+import { useProviderSelection } from './hooks/useProviderSelection.js'
+import { autoSwitchProviderOf } from '../logic/providerSelection.js'
+import { runConditionsOf } from '../logic/runConditions.js'
 import { readSavedModePreset, useStudioForm } from './hooks/useStudioForm.js'
 import { useStudioUi } from './hooks/useStudioUi.js'
 import { useWorkLibrary } from './hooks/useWorkLibrary.js'
@@ -199,6 +202,11 @@ export function useStudio(props) {
     initialQueueOpen: Boolean(props && props.defaultQueueOpen),
   })
   const control = useSessionControl({ t, host, ui, alive })
+  const { switchProvider, waitForProvider, saving: providerSaving } = useProviderSelection({ host, ui, alive })
+  const generateLockRef = React.useRef(false)
+  const sessionLockRef = React.useRef(false)
+  const workshopLockRef = React.useRef(false)
+  const [sessionPreparing, setSessionPreparing] = React.useState(false)
   // 10 分钟排队横幅的关闭记忆：值为轮次键（startedAt|presetId），同一轮排队只弹一次。
   const [dismissedQueueKey, setDismissedQueueKey] = React.useState('')
   // 直连登录会话：成功（done）后重跑一次 probe，把账号与配额状态刷成最新。
@@ -234,6 +242,9 @@ export function useStudio(props) {
     presets,
     defaultPreset,
     provider,
+    waitForProvider,
+    getRunContext: () => ({ localGpu: state?.localGpu }),
+    onBlocked: showRunBlock,
     imageApi: (state && state.imageApi) || null,
     // 工具优先沿用左栏当前模型（支持对应能力时），但不回写左栏。
     currentPresetId: form.form.presetId,
@@ -401,26 +412,7 @@ export function useStudio(props) {
    *  - 若当前选了跨模态模型或点击模式按钮且舞台正停在异模态作品上，把舞台平滑切回取景框（不丢原作品，不锁死导入图）。
    */
   function autoSwitchProviderForPreset(targetPreset) {
-    if (!targetPreset) return ''
-    if (presetAvailableForProvider(targetPreset, provider)) return ''
-    const configuredSet = new Set(configuredProviders)
-    if (targetPreset.cloud?.vendor) {
-      if (!configuredSet.has('cloud-api')) return ''
-      const keys = Array.isArray(compute.imageApi?.apiKeysConfigured) ? compute.imageApi.apiKeysConfigured : []
-      if (keys.length > 0 && !keys.includes(targetPreset.cloud.vendor)) return ''
-      return 'cloud-api'
-    }
-    const candidates = presetProvidersOf(targetPreset).filter((id) => configuredSet.has(id))
-    if (candidates.length === 0) return ''
-    const activeSessionProvider =
-      control.session && control.session.state && control.session.state !== 'absent' && control.session.state !== 'error'
-        ? control.session.provider
-        : ''
-    if (activeSessionProvider && candidates.includes(activeSessionProvider)) return activeSessionProvider
-    for (const id of ['local-gpu', 'private-worker', 'colab', 'kaggle']) {
-      if (candidates.includes(id)) return id
-    }
-    return candidates[0]
+    return autoSwitchProviderOf(targetPreset, { provider, configuredProviders, session: control.session, imageApi: state?.imageApi, localGpu: state?.localGpu, variantId: form.form.variantId })
   }
 
   /** 抓取右侧舞台当前相纸屏幕位置，用于切模型 / 设为参考图时的副本飞入动画。 */
@@ -514,11 +506,12 @@ export function useStudio(props) {
     }
 
     if (targetProvider) {
-      void switchProvider(targetProvider)
-      ui.showToast(formatText(t('studio.preset.autoSwitchedProvider'), {
-        provider: t(providerNameKeyOf(targetProvider)) || targetProvider,
-        model: targetPreset.short || targetPreset.label || targetPreset.id,
-      }))
+      void switchProvider(targetProvider).then(ok => {
+        if (ok) ui.showToast(formatText(t('studio.preset.autoSwitchedProvider'), {
+          provider: t(providerNameKeyOf(targetProvider)) || targetProvider,
+          model: targetPreset.short || targetPreset.label || targetPreset.id,
+        }))
+      })
     }
     return true
   }
@@ -645,15 +638,52 @@ export function useStudio(props) {
 
   /** 启动会话（默认优先检查并接管仍在排队/运行的原 Kernel）。 */
   function startSession() {
-    // 有排队任务时，内核预加载的模型应跟随队头任务，而不是用户在等待期间随手切的表单预设。
-    // 两者不一致会让远端先加载 A、接到任务后再卸载加载 B，白等一轮模型加载。
-    const activeJob = control.activeJob || null
-    const queuedPresetId = activeJob && typeof activeJob.presetId === 'string'
-      ? activeJob.presetId
-      : ''
-    const presetId = queuedPresetId || form.form.presetId || defaultPreset
-    const jobVariantId = activeJob && typeof activeJob.variantId === 'string' ? activeJob.variantId : ''
-    return control.startSession(presetId, sessionVariantOptions(presetId, jobVariantId))
+    return prepareSession(false)
+  }
+
+  function showRunBlock(conditions, targetPreset) {
+    const blocked = conditions.blockedParams
+    const params = blocked ? {
+      ...blocked,
+      ...(blocked.provider ? { provider: t(providerNameKeyOf(blocked.provider)) } : {}),
+      ...(blocked.needed ? { needed: t(providerNameKeyOf(blocked.needed)) } : {}),
+    } : undefined
+    ui.showToast(formatText(t(conditions.blockedKey), params))
+    if (conditions.recovery === 'settings') ui.openSettings(null, 'compute', { provider: 'local-gpu' })
+    else if (conditions.reason === 'local-model-missing' || conditions.reason === 'local-model-unavailable') {
+      ui.openModelPicker(targetPreset?.id, conditions.variantId)
+    }
+  }
+
+  async function prepareSession(requeue) {
+    if (sessionLockRef.current || control.busy) return false
+    sessionLockRef.current = true
+    setSessionPreparing(true)
+    try {
+      const targetProvider = await waitForProvider()
+      if (!targetProvider) return false
+      const current = host.state?.session || control.session
+      const activeJob = control.activeJob
+      const hasSession = current && !['absent', 'error'].includes(current.state)
+      if ((hasSession && current.provider && current.provider !== targetProvider)
+        || (activeJob?.provider && activeJob.provider !== targetProvider)
+        || (requeue && activeJob?.status === 'running')) {
+        ui.showToast(t('studio.compute.sessionInUse'))
+        return false
+      }
+      // 手动唤醒/重排队列时预加载队头任务的模型；普通启动取当前选择。
+      const queuedPresetId = activeJob && typeof activeJob.presetId === 'string' ? activeJob.presetId : ''
+      const presetId = queuedPresetId || form.form.presetId || defaultPreset
+      const jobVariantId = activeJob && typeof activeJob.variantId === 'string' ? activeJob.variantId : ''
+      const options = { ...sessionVariantOptions(presetId, jobVariantId), provider: targetProvider }
+      const targetPreset = presets.find(item => item.id === presetId)
+      const conditions = runConditionsOf({ provider: targetProvider, preset: targetPreset, variantId: options.variantId, localGpu: state?.localGpu, operation: 'start' })
+      if (!conditions.ok) { showRunBlock(conditions, targetPreset); return false }
+      return await (requeue ? control.requeueSession(presetId, options) : control.startSession(presetId, options))
+    } finally {
+      sessionLockRef.current = false
+      setSessionPreparing(false)
+    }
   }
 
   /**
@@ -661,13 +691,7 @@ export function useStudio(props) {
    * busy / 同一 tick 内的重复点击由 useSessionControl 判重，失败走 ui.fail。
    */
   function requeueSession() {
-    const activeJob = control.activeJob || null
-    const queuedPresetId = activeJob && typeof activeJob.presetId === 'string'
-      ? activeJob.presetId
-      : ''
-    const presetId = queuedPresetId || form.form.presetId || defaultPreset
-    const jobVariantId = activeJob && typeof activeJob.variantId === 'string' ? activeJob.variantId : ''
-    return control.requeueSession(presetId, sessionVariantOptions(presetId, jobVariantId))
+    return prepareSession(true)
   }
 
   // 排队卡住（10 分钟档）横幅：非错误态通道，只对当前排队轮次弹一次。
@@ -717,49 +741,14 @@ export function useStudio(props) {
   }, [state?.hardware, presets.length])
   const hardware = (state && state.hardware) || probedHardware || null
 
-  const pendingProviderRef = React.useRef(null)
-
-  /**
-   * 切换算力来源（M2.7 跨后端一步到位用）。
-   *
-   * 只改运行设置里的 `provider` 并刷新宿主快照；旧实例由 SessionManager 在下次唤醒时
-   * 以 `provider_switch` 原因关闭（不在客户端手动 stop，避免把队列里的任务一起打断）。
-   * 设置保存失败时返回 false，调用方中止生成，不发无效请求。
-   *
-   * @param {string} nextProvider 目标算力来源 id
-   * @returns {Promise<boolean>}
-   */
-  async function switchProvider(nextProvider) {
-    const target = SETTINGS.providers.includes(nextProvider) ? nextProvider : ''
-    if (!target) return false
-    const previous = (state && state.provider) || ''
-    if (target === previous) return true
-    host.mutate((prev) => (prev && typeof prev === 'object' ? { ...prev, provider: target } : prev))
-    const run = (async () => {
-      const result = await alive(saveSettings({ provider: target }))
-      if (!result) return false
-      if (!result.ok) {
-        host.mutate((prev) => (prev && typeof prev === 'object' ? { ...prev, provider: previous } : prev))
-        ui.fail(result.code, result.message)
-        return false
-      }
-      await host.refresh()
-      return true
-    })().finally(() => {
-      if (pendingProviderRef.current && pendingProviderRef.current.target === target) {
-        pendingProviderRef.current = null
-      }
-    })
-    pendingProviderRef.current = { target, promise: run }
-    return run
-  }
-
   const pendingQueueJobs = Array.isArray(control.pendingJobs) ? control.pendingJobs : []
   const queueJobs = [...pendingQueueJobs, ...retainedQueueJobs]
 
   // 组件层拿到的云端域：宿主派生状态 + 启停动作，startSession 已绑定当前表单预设。
   const compute = {
     ...control,
+    busy: control.busy || (sessionPreparing ? 'start' : ''),
+    providerSaving,
     jobs: stateJobs(state),
     // 队列只展示本次会话真正进过活动队列的任务：进行中项 + 结束后的待看留存项。
     // 历史里更早的 done / failed 不参与，避免冷启动就塞满队列。
@@ -929,7 +918,16 @@ export function useStudio(props) {
    *    左栏表单保持用户选择不变。
    */
   async function generate(overrides, options = {}) {
-    if (sending) return false
+    if (generateLockRef.current) return false
+    generateLockRef.current = true
+    setSending(true)
+    try { return await performGenerate(overrides, options) }
+    finally { generateLockRef.current = false; setSending(false) }
+  }
+
+  async function performGenerate(overrides, options = {}) {
+    const requestProvider = await waitForProvider(options.provider)
+    if (!requestProvider) return false
     // 导入图焦点隔离（M2.6）：锁定期间界面已禁用提交，这里再兜一道——快捷键、旧入口或
     // 助手卡片都不该把「导入图的文件名」当成提示词发出去。解锁出口只有「新建创作」。
     if (isImportLockedOf(
@@ -940,18 +938,6 @@ export function useStudio(props) {
       return false
     }
     const effectivePreset = effectivePresetOf(overrides, form.activePreset, presets)
-    // 跨后端「一步到位」刚切完设置时，组合层的 compute.provider 还是旧值：
-    // 调用方可用 `options.provider` 显式指定本次请求要用的来源，或等待在飞的自动换源完成。
-    let requestProvider = options && SETTINGS.providers.includes(options.provider)
-      ? options.provider
-      : compute.provider
-    if ((!options || !options.provider) && pendingProviderRef.current) {
-      const pending = pendingProviderRef.current
-      const ok = await pending.promise
-      if (ok && presetAvailableForProvider(effectivePreset, pending.target)) {
-        requestProvider = pending.target
-      }
-    }
     // 覆盖项（重试 / 变体）里的 references 优先：预检与请求体必须看同一组参考图。
     const requestedReferences = referencePathsOf(
       overrides && Object.prototype.hasOwnProperty.call(overrides, 'references')
@@ -969,26 +955,11 @@ export function useStudio(props) {
       variantId: overrides?.variantId ?? form.form.variantId,
     })
     if (!capability.ok) {
-      // blockedParams 里是算力来源 id；提示文案要用本地化展示名，拼装只在组合层做一次。
-      const blocked = capability.blockedParams
-      const params = blocked
-        ? {
-            ...blocked,
-            ...(blocked.provider ? { provider: t(providerNameKeyOf(blocked.provider)) } : {}),
-            ...(blocked.needed ? { needed: t(providerNameKeyOf(blocked.needed)) } : {}),
-          }
-        : undefined
-      ui.showToast(formatText(t(capability.blockedKey), params))
-      if (capability.reason === 'local-model-missing' || capability.reason === 'local-model-unavailable') {
-        if (effectivePreset.id === 'flux2-klein-4b') {
-          ui.setAdvancedOpen(true)
-          ui.showToast(t('studio.precision.prepareFirst'))
-        } else ui.openModelPicker(effectivePreset.id)
-      }
+      showRunBlock(capability, effectivePreset)
       return false
     }
     const requestPreset = capability.preset || effectivePreset
-    const body = form.buildBody(overrides, { preset: requestPreset })
+    const body = { ...form.buildBody(overrides, { preset: requestPreset, provider: requestProvider }), provider: requestProvider }
     if (!(overrides && Object.prototype.hasOwnProperty.call(overrides, 'lora')) && form.form.styleLora && !body.lora) {
       ui.fail('invalid_request', t('studio.style.invalidSelection'))
       return false
@@ -1015,7 +986,6 @@ export function useStudio(props) {
     const submittedForm = form.form
     const flyOriginRect = captureGenerateOriginRect()
     pendingRef.current = body
-    setSending(true)
     ui.setError(null)
     try {
       const result = await alive(submitGenerate(body))
@@ -1390,11 +1360,15 @@ export function useStudio(props) {
   }
 
   async function runMesh3d({ sourcePath, imageB64, targetFaces }) {
-    if (workshopOpBusy) return { ok: false, message: t('studio.mesh3d.submitting') }
+    if (workshopLockRef.current) return { ok: false, message: t('studio.mesh3d.submitting') }
+    workshopLockRef.current = true
     setMesh3dError('')
     setWorkshopOpBusy(true)
     try {
+      const targetProvider = await waitForProvider()
+      if (!targetProvider) return { ok: false, code: 'provider_save_failed' }
       const result = await alive(submitGenerate({ tool: MESH3D.op,
+        provider: targetProvider,
         reference: { image_b64: imageB64, sourcePath },
         mesh3d: { model: MESH3D.defaultModel, targetFaces, texture: false } }))
       if (!result?.ok) return result
@@ -1403,7 +1377,7 @@ export function useStudio(props) {
       setMesh3dJobId(result.data.id)
       host.refresh()
       return { ok: true, jobId: result.data.id }
-    } finally { setWorkshopOpBusy(false) }
+    } finally { workshopLockRef.current = false; setWorkshopOpBusy(false) }
   }
 
   React.useEffect(() => {
@@ -1450,11 +1424,14 @@ export function useStudio(props) {
       ui.showToast(t('studio.workshop.opBlockedCloud'))
       return { ok: false, status: 0, code: 'cloud_api_unsupported', message: '' }
     }
-    if (workshopOpBusy) return { ok: false, status: 0, code: 'busy', message: '' }
+    if (workshopLockRef.current) return { ok: false, status: 0, code: 'busy', message: '' }
+    workshopLockRef.current = true
     const flyOriginRect = captureGenerateOriginRect()
     setWorkshopOpBusy(true)
     try {
-      const request = { op, path }
+      const targetProvider = await waitForProvider()
+      if (!targetProvider) return { ok: false, code: 'provider_save_failed', message: '' }
+      const request = { op, path, provider: targetProvider }
       if (['local', 'cloud'].includes(payload.execution)) request.execution = payload.execution
       if (typeof payload.model === 'string' && payload.model.trim()) request.model = payload.model.trim()
       if (payload.options && typeof payload.options === 'object') request.options = payload.options
@@ -1472,6 +1449,7 @@ export function useStudio(props) {
       host.refresh()
       return result
     } finally {
+      workshopLockRef.current = false
       setWorkshopOpBusy(false)
     }
   }

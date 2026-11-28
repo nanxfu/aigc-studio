@@ -61,6 +61,7 @@ import {
 } from '../../logic/mask.js'
 import { OUTPAINT_EXPAND_ID, outpaintAnchorOf, outpaintRatioIdOf } from '../../logic/outpaint.js'
 import { runLocalUpscale as runLocalUpscaleEngine } from '../../logic/localUpscale.js'
+import { runConditionsOf } from '../../logic/runConditions.js'
 
 /** 扩图草稿的默认比例与锚点：默认「四边扩 20%」、内容居中。 */
 function defaultOutpaint() {
@@ -165,6 +166,9 @@ export function useImageTool({
   presets,
   defaultPreset,
   provider,
+  waitForProvider,
+  getRunContext,
+  onBlocked,
   imageApi = null,
   onSubmitted,
   onLocalUpscaled,
@@ -175,8 +179,13 @@ export function useImageTool({
   runLocalUpscale: runLocalUpscaleImpl,
   saveLocalUpscale: saveLocalUpscaleImpl,
 }) {
+  const runContextRef = React.useRef({ waitForProvider, getRunContext, onBlocked })
+  runContextRef.current = { waitForProvider, getRunContext, onBlocked }
   const rawList = Array.isArray(presets) ? presets.filter((item) => item && item.id) : []
-  const list = provider ? rawList.filter((item) => presetAvailableForProvider(item, provider)) : rawList
+  const localGpu = getRunContext?.()?.localGpu
+  const allowedPreset = (item, source) => presetAvailableForProvider(item, source)
+    || (source === 'local-gpu' && runConditionsOf({ provider: source, preset: item, localGpu, operation: 'start' }).supported)
+  const list = provider ? rawList.filter(item => allowedPreset(item, provider)) : rawList
   const configuredCloudSet = React.useMemo(() => {
     if (!imageApi || !Array.isArray(imageApi.apiKeysConfigured)) return null
     return new Set(imageApi.apiKeysConfigured)
@@ -421,6 +430,17 @@ export function useImageTool({
    */
   async function sendInstant(tool, target) {
     if (inFlightRef.current) return false
+    inFlightRef.current = true
+    setSubmitting(true)
+    try {
+      const targetProvider = typeof runContextRef.current.waitForProvider === 'function'
+        ? await runContextRef.current.waitForProvider() : provider
+      if (!targetProvider && typeof runContextRef.current.waitForProvider === 'function') return false
+      return await sendInstantPrepared(tool, target, targetProvider)
+    } finally { inFlightRef.current = false; setSubmitting(false) }
+  }
+
+  async function sendInstantPrepared(tool, target, targetProvider) {
     const blocked = imageToolBlockedKeyOf({
       tool: tool.id,
       target,
@@ -436,17 +456,19 @@ export function useImageTool({
       ui.showToast(t('studio.imageTool.blockedTarget'))
       return false
     }
-    const preferLocal = typeof shouldUseLocalUpscale === 'function'
+    const preferLocal = ['local-gpu', 'cloud-api'].includes(targetProvider) || (typeof shouldUseLocalUpscale === 'function'
       ? shouldUseLocalUpscale() === true
-      : false
+      : false)
     if (tool.id === 'upscale' && preferLocal) {
+      // 当前包装器已持锁；端侧执行器沿用自己的同一把锁与取消流程。
+      inFlightRef.current = false
       return sendLocalUpscale(tool, target)
     }
     inFlightRef.current = true
     setSubmitting(true)
     ui.setError(null)
     try {
-      const result = await alive(submitGenerate(body))
+      const result = await alive(submitGenerate({ ...body, ...(targetProvider ? { provider: targetProvider } : {}) }))
       if (!result) return false
       if (result.ok && result.data && result.data.id) {
         setPendingTool({
@@ -759,13 +781,38 @@ export function useImageTool({
    */
   async function submit() {
     if (inFlightRef.current) return false
+    const instant = imageToolOf(draftRef.current.toolId)
+    if (instant?.form === 'instant') return sendInstant(instant, draftRef.current.target)
+    inFlightRef.current = true
+    setSubmitting(true)
+    try {
+      const targetProvider = typeof runContextRef.current.waitForProvider === 'function'
+        ? await runContextRef.current.waitForProvider() : provider
+      if (!targetProvider && typeof runContextRef.current.waitForProvider === 'function') return false
+      const current = draftRef.current
+      const targetPreset = rawList.find(item => item.id === current.presetId)
+      const conditions = runConditionsOf({ provider: targetProvider, preset: targetPreset, variantId: current.variantId,
+        operation: current.toolId,
+        nativeOutpaint: current.toolId === 'outpaint' && targetPreset?.id === OUTPAINT_ENGINE.presetId && !current.canvas?.mask,
+        ...runContextRef.current.getRunContext?.() })
+      if (!conditions.ok) {
+        if (runContextRef.current.onBlocked) runContextRef.current.onBlocked(conditions, targetPreset)
+        else ui.showToast(formatText(t(conditions.blockedKey), conditions.blockedParams))
+        return false
+      }
+      return await submitPrepared(targetProvider)
+    } finally { inFlightRef.current = false; setSubmitting(false) }
+  }
+
+  async function submitPrepared(targetProvider) {
     const current = draftRef.current
     const tool = imageToolOf(current.toolId)
     if (!tool || !tool.ready) return false
     // 即时工具不会进入编辑态；这里仍按同一套入口兜住（例如调试直接调用 submit）。
     if (tool.form === 'instant') return sendInstant(tool, current.target)
-    const currentPreset = list.find((item) => item.id === current.presetId) || null
-    if (tool.id !== 'outpaint' && current.styleLora && !styleLoraCompatibility(current.styleLora, currentPreset, provider, activeQualityModeOf(currentPreset, current.variantId)).ok) {
+    const currentPreset = rawList.find((item) => item.id === current.presetId) || null
+    const requestPresets = rawList.filter(item => allowedPreset(item, targetProvider))
+    if (tool.id !== 'outpaint' && current.styleLora && !styleLoraCompatibility(current.styleLora, currentPreset, targetProvider, activeQualityModeOf(currentPreset, current.variantId)).ok) {
       ui.showToast(formatText(t('studio.style.crossModelInline'), { model: presetLabelOf(currentPreset) }))
       return false
     }
@@ -791,10 +838,11 @@ export function useImageTool({
         targetPath: current.target.path,
         targetPrompt: current.target.prompt,
         preset: currentPreset,
-        presets: list,
+        presets: requestPresets,
         prompt: current.prompt,
         strength: current.strength,
         canvas: current.canvas,
+        variantId: current.variantId,
         negativeActive,
       })
     } else {
@@ -804,7 +852,7 @@ export function useImageTool({
         targetPrompt: current.target.prompt,
         target: current.target,
         preset: currentPreset,
-        presets: list,
+        presets: requestPresets,
         prompt: current.prompt,
         strength: current.strength,
         mask: current.mask,
@@ -821,7 +869,7 @@ export function useImageTool({
     setSubmitting(true)
     ui.setError(null)
     try {
-      const result = await alive(submitGenerate(body))
+      const result = await alive(submitGenerate({ ...body, ...(targetProvider ? { provider: targetProvider } : {}) }))
       if (!result) return false
       if (result.ok && result.data && result.data.id) {
         setPendingTool({

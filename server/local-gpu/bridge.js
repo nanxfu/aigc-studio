@@ -432,7 +432,7 @@ export function createLocalGpuBridge({
         return {
           ok: false,
           status: 400,
-          code: 'capability_missing',
+          code: 'local_model_missing',
           message: `模型「${presetId}」尚未下载到本地，请从顶栏模型卡下载后再试`,
         }
       }

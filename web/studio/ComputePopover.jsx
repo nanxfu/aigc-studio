@@ -20,6 +20,7 @@ import { Icon } from './icons.jsx'
 import { ProviderIcon } from './settings/providerIcons.jsx'
 import { usePresence } from './hooks/usePresence.js'
 import { useHostSnapshot } from './hooks/useStudioLogs.js'
+import { runConditionsOf } from '../logic/runConditions.js'
 
 /** 额度静默刷新的节流窗口：弹层反复开合不重复打远端。 */
 const REFRESH_STALE_MS = 120_000
@@ -199,12 +200,10 @@ export function ComputePopover(props) {
   }, [configuredProviders, compute?.configuredProviders])
 
   const localEngineReady = Boolean(localGpu && (localGpu.engineReady === true || localGpu.ok === true))
-  const downloadedPresetSet = React.useMemo(
-    () => new Set(Array.isArray(localGpu?.configuredPresets) ? localGpu.configuredPresets : []),
-    [localGpu?.configuredPresets],
-  )
-  const activePresetId = (session && session.presetId) || (form && form.presetId) || ''
-  const activeLocalModelReady = Boolean(activePresetId && downloadedPresetSet.has(activePresetId))
+  const activePresetId = (form && form.presetId) || ''
+  const selectedPreset = presets?.find(item => item.id === activePresetId)
+  const runConditions = runConditionsOf({ provider: activeProviderId, preset: selectedPreset, variantId: form?.variantId, localGpu, operation: 'start' })
+  const activeLocalModelReady = runConditions.downloaded
   const hasCloudKey = Boolean(
     (compute && compute.imageApi && compute.imageApi.hasApiKey)
     || (compute && compute.imageApi && Array.isArray(compute.imageApi.apiKeysConfigured) && compute.imageApi.apiKeysConfigured.length > 0),
@@ -264,7 +263,8 @@ export function ComputePopover(props) {
       if (activePresetId && !activeLocalModelReady) {
         checkMessages = [{
           tone: 'idle',
-          text: t('studio.compute.localGpu.modelNotDownloaded'),
+          text: runConditions.reason === 'local-model-missing'
+            ? t('studio.compute.localGpu.modelNotDownloaded') : t(runConditions.blockedKey),
         }]
       }
     }
@@ -441,7 +441,7 @@ export function ComputePopover(props) {
     && localEngineReady
     && activePresetId
     && !activeLocalModelReady
-    && actionKind === 'start',
+    && runConditions.recovery === 'download',
   )
   const actionDisabled = Boolean(busy) || (actionKind === 'start' ? !status.canStart : !status.canStop)
   const hasMeters = Boolean(quotaPanel || quotaUnavailable || idleShutdown)
@@ -663,6 +663,12 @@ export function ComputePopover(props) {
           </button>
         ) : null}
         <div className="ofs-compute-links">
+          {needsModelDownloadAction && actionKind === 'stop' ? (
+            <button type="button" className="ofs-popover-row" disabled={actionDisabled} onClick={props.onStop}>
+              <Icon name="clock" size={15} />
+              {providerText(t, 'studio.compute.stop', activeProviderId)}
+            </button>
+          ) : null}
           <button
             type="button"
             className="ofs-popover-row"

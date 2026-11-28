@@ -124,8 +124,12 @@ export function useSessionControl({ t, host, ui, alive }) {
       const result = await alive(startSessionRequest(presetId, options))
       if (!result) return
       if (!result.ok) ui.fail(result.code, result.message)
-      else ui.setError(null)
+      else if (result.data?.ok === false) {
+        const error = result.data.session?.error
+        ui.fail(error?.code || 'session_error', error?.message)
+      } else ui.setError(null)
       host.refresh()
+      return result.ok && result.data?.ok !== false
     } finally {
       startingRef.current = false
       setBusy('')

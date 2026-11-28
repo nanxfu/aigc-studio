@@ -729,8 +729,7 @@ async function scenarioProviderSwitch() {
   await check("下一次启动切换到 ColabProvider", app.provider.id === "colab", app.provider.id)
   app.dispose()
 
-  // 活跃会话属于旧来源：设置改成新来源后，start() 必须放弃旧会话并重新 provision，
-  // 不能命中「活跃态直接返回快照」的幂等分支。
+  // 手动启动保护旧活跃会话；轮到另一来源的队列任务才允许明确换源。
   let liveSettings = { provider: "kaggle" }
   const live = new SessionManager({
     ctx: {},
@@ -742,9 +741,12 @@ async function scenarioProviderSwitch() {
   live.abandonActiveSession = async (reason) => { calls.push(`abandon:${reason}`) }
   live.provision = async (presetId) => { calls.push(`provision:${presetId}`); return live.snapshot() }
   liveSettings = { provider: "colab" }
-  await live.start("sdxl-lightning")
+  let protectedSession = false
+  try { await live.start("sdxl-lightning") } catch (error) { protectedSession = error.code === 'session_in_use' }
+  await check('手动跨源启动保护旧活跃会话', protectedSession && calls.length === 0)
+  await live.start("sdxl-lightning", { initiator: 'job', provider: 'colab' })
   await check(
-    "设置切换来源后 start 放弃旧会话并重新 provision",
+    "队列任务显式换源时放弃旧会话并重新 provision",
     calls[0] === "abandon:provider_switch" && calls[1] === "provision:sdxl-lightning",
     calls.join(","),
   )
@@ -798,7 +800,10 @@ async function scenarioProviderSwitch() {
     provisionCount += 1
     return colabStub.snapshot()
   }
-  await Promise.all([colabStub.start("sdxl-lightning"), colabStub.start("sdxl-lightning")])
+  await Promise.all([
+    colabStub.start("sdxl-lightning", { initiator: 'job', provider: 'kaggle' }),
+    colabStub.start("sdxl-lightning", { initiator: 'job', provider: 'kaggle' }),
+  ])
   await check(
     "abandonActiveSession 调用旧 provider.teardown 并防并发重入",
     teardownCount === 1

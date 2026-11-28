@@ -248,6 +248,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       // 本机 GPU（M3.4）：local-gpu.json + AIGC_STUDIO_LOCAL_GPU_* 环境变量；
       // 配置在会话启动 / 断开后重新读取，改文件后重新点「连接」即可生效。
       getLocalGpuConfig: () => readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }),
+      getBusyJob: () => queue.running,
       allowInsecureEndpoint: config.imageApiAllowInsecure === true || process.env.AIGC_STUDIO_IMAGE_API_DEV === '1',
     },
     // 每次启动会话前读取最新合并设置（工作台修改后无需重启服务即可在下次唤醒生效）。

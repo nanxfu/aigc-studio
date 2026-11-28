@@ -20,15 +20,12 @@
 
 import { LIMITS, UPSCALE, VIDEO } from '../../shared/contract.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
-import { localGpuModelStateOf } from '../../shared/local-gpu-assets.js'
+import { runConditionsOf } from './runConditions.js'
 import { clampInt, clampNumber, clampSize, parseSeed } from './clamp.js'
 import { positiveSize } from './format.js'
 import { clampMaskStrength, referenceMaskForSubmit } from './mask.js'
 import {
   inpaintOnlyOf,
-  presetAvailableForProvider,
-  presetProviderRestrictionOf,
-  presetProvidersOf,
   providerIdOf,
   ratioIdOf,
   referencePresetOf,
@@ -215,27 +212,8 @@ export function generateCapabilityOf(options = {}) {
   // 算力来源能力位：只有显式声明了 providers 的模型会被限制；缺省 = 全部已知来源都可用。
   // provider 非法时按契约默认来源（kaggle）判断，与顶栏模型卡使用同一份归一规则。
   const provider = providerIdOf(options.provider)
-  const localGpuPresets = Array.isArray(options.localGpuPresets) ? options.localGpuPresets : []
-  const allowedOnLocal = provider === 'local-gpu' && preset && localGpuPresets.includes(preset.id)
-  if (provider === 'local-gpu' && preset) {
-    const modelState = localGpuModelStateOf(preset.id, options.localGpu || { configuredPresets: localGpuPresets }, options.variantId || '')
-    if (!modelState.downloaded) {
-      result.ok = false
-      result.reason = modelState.supported ? 'local-model-missing' : 'local-model-unavailable'
-      result.blockedKey = modelState.supported ? 'studio.preset.localDownloadFirst' : 'studio.preset.localUnavailable'
-      result.blockedParams = { model: presetLabelOf(preset) }
-      return result
-    }
-  }
-  if (preset && !allowedOnLocal && !presetAvailableForProvider(preset, provider)) {
-    const needed = presetProviderRestrictionOf(preset) || presetProvidersOf(preset)[0] || 'kaggle'
-    result.ok = false
-    result.reason = 'provider'
-    result.blockedKey = 'studio.form.blockedProvider'
-    // 文案由界面本地化：这里只给 id 与展示名，不在纯逻辑层拼中文。
-    result.blockedParams = { preset: presetLabelOf(preset), provider, needed }
-    return result
-  }
+  const conditions = runConditionsOf({ ...options, provider, localGpu: options.localGpu || { configuredPresets: options.localGpuPresets || [] } })
+  if (!conditions.ok) return { ...result, ...conditions, preset: null }
   // 原生参考图路径优先：槽位非空时不改模型、不丢图，只拦下并说明原因。
   const referenceCapability = referenceCapabilityOf(preset, options.references)
   if (!referenceCapability.ok) {
@@ -253,6 +231,8 @@ export function generateCapabilityOf(options = {}) {
     return result
   }
   result.preset = fallback
+  const fallbackConditions = runConditionsOf({ ...options, preset: fallback, provider, localGpu: options.localGpu || { configuredPresets: options.localGpuPresets || [] } })
+  if (!fallbackConditions.ok) return { ...result, ...fallbackConditions, preset: null }
   result.notice = {
     key: 'studio.form.autoText2Image',
     params: { preset: presetLabelOf(fallback) },

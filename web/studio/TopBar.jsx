@@ -718,6 +718,8 @@ export function TopBar(props) {
             )}
             onLocalGpuChanged={compute.refreshState}
             requestedPresetId={ui?.modelPickerRequest?.presetId || ''}
+            requestedVariantId={ui?.modelPickerRequest?.variantId}
+            variantId={fields.variantId || ''}
             onSwitchProvider={compute.switchProvider || null}
             open={modelOpen}
             onOpenChange={(next) => {
@@ -745,15 +747,15 @@ export function TopBar(props) {
                 if (selectPreset) selectPreset(next, targetProvider ? { provider: targetProvider } : undefined)
                 else patchForm({ presetId: next.id })
                 if (targetProvider && typeof compute.switchProvider === 'function') {
-                  void compute.switchProvider(targetProvider)
-                  if (ui && typeof ui.showToast === 'function') {
-                    ui.showToast(formatText(t('studio.preset.autoSwitchedProvider'), {
+                  void compute.switchProvider(targetProvider).then(ok => {
+                    if (ok && ui && typeof ui.showToast === 'function') ui.showToast(formatText(t('studio.preset.autoSwitchedProvider'), {
                       provider: providerLabelOf(t, targetProvider) || targetProvider,
                       model: next.short || next.label || next.id,
                     }))
-                  }
+                  })
                 }
               }
+              if (meta?.variantId && patchForm) patchForm({ variantId: meta.variantId })
               setModelOpen(false)
             }}
           />

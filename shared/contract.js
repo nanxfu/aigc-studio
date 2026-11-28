@@ -1296,6 +1296,9 @@ export const ERROR_CODES = {
   worker_unauthorized: { layer: 'host' },
   protocol_mismatch: { layer: 'host' },
   capability_missing: { layer: 'host' },
+  // 本机模型下载前置条件与活跃会话保护，不能归为 Worker 能力缺失。
+  local_model_missing: { layer: 'host', status: 400 },
+  session_in_use: { layer: 'host', status: 409 },
   artifact_failed: { layer: 'host' },
   // ---- Host：商业生图 API（M3.5 Phase A）----
   // 与 Worker 错误分开，客户端才能给出「去设置填 Key / 充值 / 换模型」这类可执行指引：

@@ -4,7 +4,7 @@
  * 路径与方法取自 `shared/contract.js` 的 ROUTES（唯一来源），本文件不写字面量。
  */
 
-import { ROUTES } from '../../shared/contract.js'
+import { PROVIDER_IDS, ROUTES } from '../../shared/contract.js'
 import { sendError, sendJson } from '../http.js'
 import { presetById } from '../presets.js'
 import { readBodyOr } from '../route-kit.js'
@@ -45,14 +45,17 @@ export function createSessionRoutes({ session, probes, statePayload, defaultPres
         // 精度档随手动唤醒一起下发：Salad 的选卡与容器规格按档位权重体积计算，
         // 不传会按满血规格起实例。归一（auto → 具体档）在 SessionManager 内完成。
         const variantId = typeof body.variantId === 'string' ? body.variantId.trim() : ''
+        const provider = typeof body.provider === 'string' ? body.provider : undefined
+        if (body.provider !== undefined && !PROVIDER_IDS.includes(provider)) return sendError(res, 400, 'invalid_request', '未知算力来源')
         let snapshot
         try {
-          snapshot = await session.start(presetById(presetId).id, { forceNew, replace, variantId })
+          snapshot = await session.start(presetById(presetId).id, { forceNew, replace, variantId, ...(provider ? { provider } : {}) })
         } catch (error) {
           // 显式精度档非法：请求本身有问题，明确 400；不要写成会话 error 快照。
           if (error?.code === 'invalid_request') {
             return sendError(res, 400, error.code, error.message)
           }
+          if (error?.code === 'session_in_use') return sendError(res, 409, error.code, error.message)
           throw error
         }
         sendJson(res, 200, { ok: snapshot.state !== 'error', session: snapshot })

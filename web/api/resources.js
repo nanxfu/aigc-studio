@@ -78,6 +78,7 @@ export function fetchHistoryTree(root, limit = LIMITS.history.pageSize) {
  */
 export function startSession(presetId, options = {}) {
   const body = { presetId }
+  if (options.provider) body.provider = options.provider
   if (options && options.forceNew === true) body.forceNew = true
   if (options && options.replace === true) body.replace = true
   const variantId = options && typeof options.variantId === 'string' ? options.variantId.trim() : ''

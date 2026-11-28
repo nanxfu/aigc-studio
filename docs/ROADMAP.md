@@ -160,11 +160,13 @@
 
 > 对应交互规格 [`SPEC.md §5.24`](SPEC.md#524-第二十批交互补充助手显式参考图多后端上下文与一步到位调度已完成)；打通助手页面参考图能力、丰富事实上下文（不写死僵化 Prompt），并支持跨后端推荐一步到位。
 
+> **交互修补（2026-11-29，已完成）**：任务在入队时固定来源，已有任务继续执行，新来源提案可按队列顺序入队；来源保存统一等待与失败中止，生成/启动/重排/图片工具/工坊提交使用同步防重入。手动跨源连接保护活跃会话，运行中禁止重排；模型卡、算力面板与提交共用模型/精度档判定，自动选源与成功反馈时机收口。后续规则以 [`PROVIDER_INTERACTION_RULES.md`](PROVIDER_INTERACTION_RULES.md) 为准，取代下方历史记录中的在途任务拒绝与即时热机关闭语义。
+
 > 实施记录（2026-11-22）：`shared/models-guide.js` 为模型目录补齐「支持参考图 / 仅 X / 需 HF Token」标签并支持按已配置后端集合过滤；`/api/agent/chat` 接收真实 `references` 路径，Layer 2 分列舞台焦点、参考图槽、后端凭据账本（含 `hasLocalKaggleCredentials` 本地 Kaggle 凭据检查）与 HF Token 状态，Prompt 仅给决策目标（无固定话术）；助手输入区新增与表单同源的参考图条（本地选图 / 从作品 / 拖放 / 移除，锁定态随输入区 `inert`）；提案卡按钮按实时 `compute.provider` 计算，跨后端经 `POST /api/settings` → 切预设 → 提交原子流转，含在途任务拦截、gated 预检与失败中止；对话历史按工作区双层隔离持久化（`chatSnapshot.js` `sessionStorage` L1 + `GET/POST /api/chat` → `<workspace>/.aigc-studio/chat.json` L2 跨重启保留），Agent 直调产物路径回写上下文，聚焦视图打开涂抹工具后自动退出聚焦。测试：`check-client-logic` 98、`check-client-chat` 28、`chat-timeline` 10、`agent-runtime` 16、`check-contract` 14、`check-client-shell` 55 / `check-client-locale` 835 键保持通过。
 
 - [x] **助手显式参考图（`ChatPanel.jsx`、`useStudio.js`）**：聊天输入区上方外露共用参考图条（与表单 `form.form.references` 同源，带轻角色标注防与舞台图混淆），支持 `+ 本地选图` / `从作品选择` / 拖放图片入槽与单张移除，消除表单与助手互相看不见参考图的状态割裂。
 - [x] **模型能力与多后端实时上下文（`shared/models-guide.js`、`server/agent/prompt.js`、`server/routes/agent.js`）**：`modelUsageLine` 补齐 `supportsReference`、`providers` 与 `gated` 标签；`POST /api/agent/chat` 接收真实 `references` 路径列表，服务端注入各已配置后端凭据/热机/HF Token 状态、分清 `stage` 与 `references`，并跨已配置后端展示模型目录；`localProposal` 同步适配参考图；Prompt 只给事实与决策目标，不写死机械话术。
-- [x] **同后端改选与跨后端「一步到位」（`ChatPanel.jsx`、`useChatThread.js`）**：提案卡按钮按实时 `compute.provider` 动态计算；同后端切模带参考图提交（清理无关旧固定种子残留）；跨后端时主按钮呈现「切换到 {后端} 并按此生成」（附热机关闭提醒 + `activeJob` 在途拦截 + `gated` Token 预检），按 `POST /api/settings` → 切预设 → 提交任务原子流转；跨后端点击「带入参数面板」做安全兜底不写入不可用预设。
+- [x] **同后端改选与跨后端「一步到位」（`ChatPanel.jsx`、`useChatThread.js`）**：提案卡按钮按实时 `compute.provider` 动态计算；同后端切模带参考图提交（清理无关旧固定种子残留）；跨后端按 `POST /api/settings` → 切预设 → 提交任务流转，保留 `gated` Token 预检与保存失败中止。已有任务不阻止新提案入队，执行时按各任务固定来源串行切换（2026-11-29）；跨后端点击「带入参数面板」仍做安全兜底，不写入不可用预设。
 - [x] **上下文连续性与持久化收口**：`agentMessagesFor` 将 Agent 直调工具生成的 `images` 路径写回 LLM 上下文；处理单图聚焦视图下触发舞台工具后的进度可见性；实现按工作区隔离的对话历史持久化与已删图片占位容错，并更新对应客户端与 Agent 离线测试。
 
 ---
@@ -255,6 +257,7 @@
 - [x] **打包与验收（离线）**：`electron-builder.yml` 的 `files` 加入 `mcp/**`，`@modelcontextprotocol/sdk` 进依赖；`--print-config` 输出 Claude Desktop/Cursor 配置；打包冒烟检查 `resources/app/mcp/server.mjs`；外部客户端完成「列工具 → 生成 → 查历史 → 取消」。
 
 ### M3.4：本机 GPU（可选）
+> **交互修补（2026-11-29，已完成）**：切换本机保留当前模型、精度档和参数，不启动/下载、不影响已有云端任务；缺模型或当前精度档在模型卡/算力弹层显示就地下载入口，真正执行才拦截。新增 `local_model_missing` 与对应下载指引，下载开始/轮询/取消/选用贯通精度档。新增回归 24 项，客户端 34/34 步、后端 51/51 步、契约 4/4 步、应用/官网构建及真实 Chromium 浅/深色、窄屏与 Q8 请求检查通过；未运行真实 GPU 生图。
 > **增量交付（2026-11-28）**：本机 LoRA 文件/HF 双来源、兼容底座校验、舞台重绘快照继承、Klein 4B 极速与 Base 各 Q4_0/Q8_0 共四档已接通；VAE/Qwen3 共享路径与 SHA-256，`presetId + variantId` 贯通配置/setup/生成/bridge。核显资源估算只提示，质量任务预算至少 60 分钟；本机新增完整模型画质未验收。
 > **专项方案（非 N 卡 / AMD 核显 Vulkan 路线，2026-11-23）**：[`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)
 > **实施记录（2026-11-25）**：AMD Radeon 880M（RDNA 3.5 / Vulkan 1.4）真机闭环完成。

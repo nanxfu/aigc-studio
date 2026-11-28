@@ -128,6 +128,16 @@ export function GuidanceCard(props) {
   }
 
   const cards = {
+    'local-model': {
+      title: t('studio.guidance.localModel.title'),
+      note: t('studio.guidance.localModel.hint'),
+      actions: [{ key: 'download', label: t('studio.compute.localGpu.openModels'), run: async () => {
+        const failedJob = compute.focusedJob?.error?.code === 'local_model_missing' ? compute.focusedJob : null
+        const presetId = failedJob?.presetId || compute.session?.presetId || compute.activePresetId
+        if (compute.provider !== 'local-gpu' && compute.switchProvider && !await compute.switchProvider('local-gpu')) return
+        ui.openModelPicker?.(presetId, failedJob?.variantId || compute.session?.variantId)
+      } }],
+    },
     oom: {
       title: t('studio.guidance.oom.title'),
       actions: [{ key: 'reset', label: t('studio.guidance.oom.action'), run: resetToSafe }],

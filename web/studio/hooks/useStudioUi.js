@@ -273,7 +273,7 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
     queueOpen,
     setQueueOpen,
     modelPickerRequest,
-    openModelPicker: (presetId) => setModelPickerRequest({ presetId }),
+    openModelPicker: (presetId, variantId) => setModelPickerRequest({ presetId, ...(variantId !== undefined ? { variantId } : {}) }),
     clearModelPickerRequest: () => setModelPickerRequest(null),
     advancedOpen,
     // setAdvancedOpen 只给预览 / 测试直接注入折叠态；业务路径请用 toggleAdvancedOpen（会持久化）。

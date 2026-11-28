@@ -452,6 +452,7 @@ export function buildOutpaintToolBody(input) {
     presetId: preset.id,
     prompt,
     negativePrompt: !modernEngine && source.negativeActive === true ? hintOf(preset) : '',
+    ...(typeof source.variantId === 'string' && source.variantId ? { variantId: source.variantId } : {}),
     width: canvas.width,
     height: canvas.height,
     steps: presetSteps(preset),

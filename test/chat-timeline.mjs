@@ -551,7 +551,7 @@ await check('hook：聚焦逐层回退且全程不改 messages', async () => {
   }
 })
 
-await check('hook：跨后端提案卡一步到位，在途任务与 Token 前置拦截', async () => {
+await check('hook：跨后端提案允许排队，在途任务不阻止提交，Token 缺失仍拦截', async () => {
   const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
   const React = client.react
   const h = React.createElement
@@ -629,18 +629,20 @@ await check('hook：跨后端提案卡一步到位，在途任务与 Token 前�
     assert.equal(calls.generates.length, 1, '连点只允许提交一次生成')
     assert.ok(first === true || second === true)
 
-    // 在途任务：禁止跨后端一步切换（不切设置、不消耗 GPU）。
+    // 已有任务不受查看来源影响，新提案可以固化自己的来源入队。
     calls.switches.length = 0
     calls.generates.length = 0
     calls.toasts.length = 0
     context = { provider: 'kaggle', activeJob: { id: 'job-running' }, hfTokenConfigured: true }
-    assert.equal(await latest.chat.generateIntent(card), false)
-    assert.deepEqual(calls.switches, [], '有在途任务时不得切后端')
-    assert.equal(calls.generates.length, 0)
-    assert.ok(calls.toasts.some((text) => text.includes('任务')), '应提示等待或取消在途任务')
+    assert.equal(await latest.chat.generateIntent(card), true)
+    assert.deepEqual(calls.switches, ['colab'])
+    assert.equal(calls.generates.length, 1)
+    assert.equal(calls.generates[0].options.provider, 'colab')
 
     // gated 模型 + 未配置 HF Token：切换前拦下，避免先关旧会话再被远端 401。
     calls.toasts.length = 0
+    calls.switches.length = 0
+    calls.generates.length = 0
     context = { provider: 'kaggle', activeJob: null, hfTokenConfigured: false }
     const gatedCard = { ...card, presetId: 'flux2-klein-9b' }
     assert.equal(await latest.chat.generateIntent(gatedCard), false)

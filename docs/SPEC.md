@@ -81,7 +81,7 @@ Host 因此把排队等待拆成四档：
 
 阈值随 `/state.queuePolicy` 下发（插件配置 `queueSlowMinutes` / `queueStalledMinutes` 可覆盖，卡住档不会早于慢档）。
 
-**换新实例重排**：客户端调用 `POST /api/session/start` 并带 `{ "forceNew": true, "replace": true }`。
+**换新实例重排**：客户端调用 `POST /api/session/start` 并带队头任务的 `presetId`、`variantId`、固定 `provider` 与 `{ "forceNew": true, "replace": true }`。只允许同一来源等待中的任务重排；运行中任务或手动跨源替换活跃会话时返回 `409 session_in_use` 并保留原会话。
 Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个新 Kernel（新的排队条目）；本地等待中的任务
 继续等待新会话，不会被标记为 `stopped`。同样的旧 Kernel 清理也发生在：排队硬超时（`queue_timeout`）、
 隧道握手超时（`tunnel_timeout`）、以及会话仍在排队时的主动关机。旧 Kernel 删除失败（网络/权限）时，
@@ -158,6 +158,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `worker_unauthorized` | — | 私有 Worker Token 缺失或错误：重新填写 Token |
 | `protocol_mismatch` | — | Host↔Worker 协议主版本不一致：升级 Worker 或客户端 |
 | `capability_missing` | — | Worker 缺少所需工具 / 模型加载器：换模型或升级 Worker |
+| `local_model_missing` | 400 | 本机模型或当前精度档未下载：打开模型卡下载后再启动 / 生成 |
+| `session_in_use` | 409 | 当前会话仍被使用：保留已有任务，等待完成并关闭旧会话后再手动跨源连接 |
 | `artifact_failed` | — | 二进制产物下载或 `sha256` 校验失败：可重试；仍失败看 Worker 日志 |
 | `image_api_not_configured` | 400 | 尚未选择商业生图 API 服务商 / 模型或填写 Key（配置缺失，不是调用失败） |
 | `image_api_unauthorized` | 401 | 商业生图 API 的 Key 缺失 / 错误 / 无模型权限（M3.5 Phase A） |
@@ -475,15 +477,16 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 
 #### `POST /api/session/start`
 
-启动远端 GPU 会话。具备幂等性（会话已在运行中直接返回当前快照；`error` 态会先清空再重试）。
+启动指定来源的 GPU 会话。具备幂等性（同一来源的会话已在运行中直接返回当前快照；`error` 态可重试）。手动跨源启动不能替换仍在使用的会话。
 
-- **请求体**：`{ "presetId": "sdxl-lightning", "variantId": "auto", "forceNew": false, "replace": false }`
+- **请求体**：`{ "presetId": "sdxl-lightning", "provider": "kaggle", "variantId": "auto", "forceNew": false, "replace": false }`
   - `presetId` 可选；未知 id 回退 `defaultPreset`；
+  - `provider` 可选，取契约 `PROVIDER_IDS`；省略时按请求接收时的运行设置处理，非法值返回 `400 invalid_request`。工作台在来源保存成功后显式携带，避免后续设置修改影响本次启动；
   - `variantId` 可选；影响容器资源估算及本机启动的实际权重，后续每次 `/api/generate` 仍独立解析并下发；本机按精确挡位切换文件，显式缺失不回退到其它档；
   - `forceNew: true`：跳过「接管旧排队」检查，直接推送新 Kernel（`error` 态重试时使用）；
   - `replace: true`：换新实例重排，允许在 `provisioning` / `connecting` 等活跃状态下放弃当前会话——
-    Host 先 best-effort 删除旧 Kernel，再推送新 Kernel；等待中的任务继续等待新会话。旧 Host 会忽略该字段。
-- **响应**：`{ "ok": true, "session": SessionSnapshot }`
+    Host 先 best-effort 删除旧 Kernel，再推送新 Kernel；同来源等待中的任务继续等待新会话。运行中任务禁止重排；手动跨源连接活跃会话返回 `409 session_in_use`，不停止旧任务或旧会话。旧 Host 会忽略该字段。
+- **响应**：`{ "ok": true, "session": SessionSnapshot }`；启动流程失败时仍为 HTTP 200、`ok: false`，实际错误见 `session.error`。客户端同时检查 HTTP 状态和响应体 `ok`；本机权重缺失的 `local_model_missing` 提供对应模型/精度档下载指引。
 
 #### `POST /api/session/stop`
 
@@ -563,6 +566,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | 字段 | 类型 | 约束（越界自动钳制，不报错） |
 | :--- | :--- | :--- |
 | `tool` | string | 可选，缺省 `generate`；取值 `REQUEST_TOOLS`（`generate` / `upscale` / `outpaint` / `mesh3d`），其它值 400 `invalid_request`。各类请求的差异见下方「高清放大」「扩图」与「图生 3D」 |
+| `provider` | string | 可选，取契约 `PROVIDER_IDS`；非法值 400 `invalid_request`。省略时取请求接收时的运行设置；入队后固定为 `job.provider`，后续切换设置不迁移已有任务。工作台等待来源保存成功后显式携带 |
 | `prompt` | string | `generate` / `outpaint` 必填，trim 后 1~2000 字符；空则 400 `invalid_prompt`。`upscale` 可空（只作为产物标题记录） |
 | `negativePrompt` | string | 可选，截断到 1000 字符；默认空 |
 | `presetId` | string | 可选，未知 id 回退默认预设；`upscale` 忽略该字段 |
@@ -772,7 +776,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `createdAt` / `startedAt` / `finishedAt` | ISO 时间；未发生为 `null` |
 | `seconds` | 生成耗时（秒，1 位小数）或 `null` |
 | `sessionState` | 任务执行时最近的会话状态 |
-| `provider` | 本次任务实际运行的算力来源：`kaggle` / `colab`；尚未进入执行时为 `null` |
+| `provider` | 入队时固定的执行来源：`kaggle` / `colab` / `salad` / `private-worker` / `local-gpu` / `cloud-api`；排队与等待会话时即可读取。工坊按已解析的本机/云端来源固定；执行与出处记录均不随设置修改 |
 | `device` / `deviceCount` | 本次任务实际使用的 GPU 设备名与数量（如 `NVIDIA L4` / `1`）；未知为 `null` |
 | `modelId` | 预设对应的仓库标识（远端可能回传实际值） |
 | `output` | 完成时 `{ dir, metaFile, images[] }`，否则 `null` |
@@ -1060,6 +1064,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 把 GPU 后处理算子提交到现有串行任务队列（与出图任务共用队列、会话与错误通道）。
 
 - **请求体**：`{ "op": "remove-bg" | "pbr" | "depth" | "relight", "path": "outputs/…/01.png", "model": "rmbg-2.0", "options": { "steps": 4 } }`
+  - `provider` 可选，取契约 `PROVIDER_IDS`，非法值 `400 invalid_request`；工作台等待来源保存成功后显式传入。入队时按 `execution` 与现有工坊路由解析出固定 `job.provider`；本机 CUDA 为 `local-gpu`，云端分支仍复用 `workshopCloudProvider`。
   - `op`：`remove-bg`（抹除背景）、`pbr`（PBR 材质拆解）、`depth`（云端深度 / 法线）与 `relight`（IC-Light 重打光）。
   - `model`：对应 `WORKSHOP.<op>.models` 内的 id；缺省取各自默认模型。`depth` 只接受
     `runtime: "gpu-worker"` 的模型，端侧 `DA3-Small` 不走该路由。
@@ -2297,7 +2302,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
    `reason='provider'`、`blockedKey='studio.form.blockedProvider'`，toast 文案包含模型名与「当前 / 所需」
    两类来源。**不发宿主请求、不浪费远端配额、不静默换模型**；用户可切换算力来源（设置抽屉的 `provider`
    一旦改为 `colab`，下次生成即放行）或改用其它模型。Host 侧还有一道兜底：`JobQueue.submit` 用
-   `providerGateOf(preset, settings.provider)` 再判一次（Agent 工具 / 旧客户端 / 直连 API 都绕不过），
+   `providerGateOf(preset, request.provider ?? settings.provider)` 再判一次（Agent 工具 / 旧客户端 / 直连 API 都绕不过），
    不匹配时返回 `invalid_request` 与同口径说明，任务不占队列、不触发远端提交。
 4. **来源归一**：判定只在组合层做一次——`compute.provider`（`state.provider → session.provider → kaggle`）
    传给模型卡与预检；`providerIdOf()` 对非法值回退契约 `SETTINGS.defaultProvider`（`kaggle`），避免旧宿主
@@ -2320,6 +2325,14 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
    （能力位纯函数与预检阻断 / 放行）、`check-client-shell` 53（不受影响）、`check-client-locale` 616 → 621；
    `jobs-wait` 40 → 41（`providerGateOf` 纯函数 + `submit` 接线：被拒不占队列、切 colab 放行）；
    `check-contract` 仍为 14 项（阶段十七发布资产 7 个，其中 3 个声明 `providers`）。
+
+#### 算力切换与执行边界修补（2026-11-29，已完成）
+
+1. **选择与执行分开**：切换来源只保存选择并更新查看/配置上下文；已有任务在入队时固定 `job.provider`。`runJob` 与 `waitSessionReady` 只按该字段选择会话，`captureProvenance` 只补设备信息。新来源任务进入共享串行队列，当前任务收尾后才切源执行；手动跨源启动及运行中重排以 `session_in_use` 明确拒绝并保留原会话。
+2. **来源保存与提交衔接**：`useProviderSelection` 串行保存来源，生成、启动、重排、图片工具与工坊提交等待同一份保存结果。同步 ref 锁在第一个 `await` 前生效，React state 显示等待；保存失败立即中止本次动作，保留错误，禁止继续提交或清掉保存错误。执行请求显式携带已保存来源。
+3. **本机自由查看与就地准备**：切换 `local-gpu` 保留当前模型、精度档和参数，不自动启动引擎、下载权重或弹出运行失败。模型卡与算力面板显示当前模型/精度档状态，提供「下载模型」入口；真正启动、生成或重绘才检查并引导准备。下载开始、轮询、取消和选用固定使用同一精度档。
+4. **单一判定与反馈**：`runConditionsOf({ provider, preset, variantId, operation, localGpu, ... })` 由模型卡、算力面板、生成与图片工具共用；面板以表单当前选择为准，不能取旧会话模型或仅按 `configuredPresets` 判断。`autoSwitchProviderOf` 合并模型自动选源规则，切换成功提示仅在保存成功后出现。后端本机权重缺失使用 `local_model_missing`，错误卡定位对应模型与精度档下载，不沿用升级 Worker 指引。
+5. **验证**：客户端新增 17 项、队列/会话新增 7 项；客户端 34/34 步、后端 51/51 步、契约 4/4 步、应用/官网构建通过。真实 Chromium 核对浅/深色及窄屏，切换查看只保存来源，明确点击 Q8 下载才发相应准备请求；未运行真实 GPU 生图。详情见 [`PROVIDER_INTERACTION_RULES.md`](PROVIDER_INTERACTION_RULES.md)。
 
 ### 5.23 第十九批交互补充（无参数导入图焦点隔离与左栏锁定，已完成）
 
@@ -2367,6 +2380,8 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.24 第二十批交互补充（助手显式参考图、多后端上下文与一步到位调度，已完成）
 
+> **当前调度规则（2026-11-29）**：下方 2026-11-22 的实施记录保留历史依据；原在途任务拒绝与切换即关闭热机的规则由 §5.22「算力切换与执行边界修补」取代。已有任务固定来源继续执行，新来源提案可入队，轮到它时再切源；手动跨源连接另行保护旧会话。
+
 > 对应路线图 `M2.7`；解决创作助手页面无法显式导入/感知参考图、模型能力与多后端状态信息缺失，以及跨模型/跨后端推荐无法在卡片上一步落地的问题。
 >
 > **Prompt 设计原则（禁止僵化）**：System Prompt 不写死“如果 X 就必须回复固定句子 Y”的机械话术或死板决策树；只在 Layer 2 注入干净、真实的**工作台客观事实**，在 Layer 1/3 声明清晰的高层目标与权衡原则，让大模型结合上下文自主推理与建议。
@@ -2397,9 +2412,9 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
    - **卡片按钮按实时状态动态判定**：提案卡主按钮是「按此生成」还是「切换到 {目标后端} 并按此生成」，必须根据**实时 `compute.provider` 与卡片 `presetId` 的可用后端集合动态计算**（不把按钮文案写死在历史消息里），确保手动切换后端或执行完一步切换后，线程里既有卡片的按钮状态依然准确。
    - **同后端改选模型**：AI 在 `ui_propose_generation` 提案卡选择支持当前任务的目标 `presetId` 并附带简明 `notes` 说明；卡片顶部模型胶囊明确标注推荐模型，点击 **「按此生成」** 自动切换预设并携带当前参考图提交（同时确认未锁种子且卡片未指定种子时，不误继承左栏残留的旧固定种子）。
    - **跨后端一步到位与队列护栏**：当提案卡推荐的 `presetId` 只能运行在另一个已配置后端（例如当前为 `kaggle`，提案模型为仅 `colab` 的 `qwen-image-2.1` 或 `flux2-klein-9b`）时：
-     - 提案卡主按钮明确呈现为 **「切换到 {目标后端} 并按此生成」**；若当前后端正处于热机，卡片上同步显示明确提示（如“切换后将关闭当前 Kaggle 会话并冷启动 Colab”）。
-     - **在途任务护栏**：若当前已有任务正在运行或排队（`compute.activeJob` 非空），禁止直接跨后端一步切换并给出清晰提示（等待任务完成或取消后再切），防止误冲撞正在执行的队列。
-     - **安全执行顺序**：点击后前端先检查跨后端门控（如目标模型为 `gated: true` 且未配置 HF Token 时提前给出提示，避免先关旧会话再被拦下），再依次执行 **`POST /api/settings` 切换 `provider` 并刷新状态 → 切换目标 `presetId` → 触发 `generateIntent` 提交生成**；切换设置失败则立即中止并提示，不发无效生图请求。
+     - 提案卡主按钮明确呈现为 **「切换到 {目标后端} 并按此生成」**。会话仍为单例，轮到新来源任务时才替换会话并冷启动；切换查看和提交排队本身不关闭旧会话。
+     - **在途任务保护（2026-11-29）**：当前已有任务运行或排队时允许新来源提案入队，各任务固定自己的 `job.provider`，当前任务完成后才切源执行。手动「启动/连接」跨源及运行中重排另行提示并拒绝，不拆已有任务正在使用的会话。
+     - **执行顺序**：点击后前端先检查跨后端门控（如目标模型为 `gated: true` 且未配置 HF Token 时提前给出提示），再依次执行 **`POST /api/settings` 保存 `provider` 并刷新状态 → 切换目标 `presetId` → `generateIntent` 携带明确 `provider` 提交生成**；保存失败立即中止并保留错误，不发生成请求。
    - **跨后端卡片上的「带入参数面板」保护**：若目标 `presetId` 属于另一后端而用户点击次按钮「带入参数面板」，不应静默把当前后端不可用的预设写进左栏表单（也不应越权静默切走用户当前的云端会话），而是提示需要切换后端、或保持当前后端并回落到兼容预设（同时 toast 说明）。
    - **推荐模型归属校验**：`ui_propose_generation` 与 `normalizeModelHint` 在跨后端可推荐场景下，允许目标 `presetId` 来自**任意已配置好凭据的后端**（仍剔除 `inpaintOnly` 与未配置后端的模型）。
 4. **顺手收口的已知助手上下文与稳定性问题**：

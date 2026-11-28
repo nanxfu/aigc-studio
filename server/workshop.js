@@ -898,6 +898,7 @@ export async function submitWorkshopOp(ctx, body, queue) {
 
   const request = {
     tool: op,
+    ...(body.provider !== undefined ? { provider: body.provider } : {}),
     prompt: options?.prompt || '',
     presetId: null,
     reference: { path: found.relative },

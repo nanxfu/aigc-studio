@@ -160,7 +160,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     const target = resolveLocalGpuModel(configResult.config, presetId, variantId)
     if (!target) {
       throw new ProviderError(
-        'capability_missing',
+        'local_model_missing',
         '当前模型尚未下载。请打开顶栏模型卡下载本机模型后再启动。',
       )
     }

@@ -2107,7 +2107,7 @@ async function main() {
     }
   })
 
-  await check('waitSessionReady：等待期间来回切来源（A→B→A）可再次触发换源，且受限预设切回 Kaggle 时在 runJob 拦截', async () => {
+  await check('waitSessionReady：查看来源来回切换不迁移任务，受限模型按入队来源执行', async () => {
     let desiredProvider = 'colab'
     let sessionState = 'provisioning'
     let sessionProvider = 'kaggle'
@@ -2130,7 +2130,7 @@ async function main() {
       options: { sessionWaitMs: 3000, sessionPollMs: 10, getProvider: () => desiredProvider },
     })
     try {
-      const waitJob = { id: 'j_switch', presetId: PRESET, autoStart: true, cancelRequested: false, params: { prompt: 'x' } }
+      const waitJob = { id: 'j_switch', provider: 'kaggle', presetId: PRESET, autoStart: true, cancelRequested: false, params: { prompt: 'x' } }
       const waitPromise = queue.waitSessionReady(waitJob)
       setTimeout(() => {
         desiredProvider = 'kaggle'
@@ -2142,11 +2142,11 @@ async function main() {
       assert.equal(readySnap.provider, 'kaggle')
       assert.deepEqual(
         startCalls.map((c) => c.desiredProvider),
-        ['colab', 'kaggle'],
-        '应支持等待期从 kaggle → colab → kaggle 来回切换',
+        [],
+        '设置的来回切换不应触发等待任务换源',
       )
 
-      // 仅 colab 的预设在 colab 入队后，执行前若切回 kaggle，runJob 必须拦截而不是发往 kaggle。
+      // 仅 Colab 的预设在 Colab 入队后，切回 Kaggle 查看仍按 Colab 执行。
       let currentProvider = 'colab'
       const gatedSession = makeSession({
         isReady: true,
@@ -2162,15 +2162,16 @@ async function main() {
         options: { generateTimeoutMs: 1000, getProvider: () => currentProvider },
       })
       gatedQueue.runNext = () => {}
+      let executedProvider
+      gatedQueue.generate = async (job) => { executedProvider = job.provider; return { results: [], modelId: 'test' } }
+      gatedQueue.persistResult = async (job) => { job.status = 'done' }
       const submitted = gatedQueue.submit({ prompt: '先在 Colab 入队' })
       assert.equal(submitted.ok, true)
       currentProvider = 'kaggle'
       const queuedJob = gatedQueue.pending.shift()
-      await assert.rejects(
-        () => gatedQueue.runJob(queuedJob),
-        (err) => err && err.code === 'invalid_request',
-        '执行前切到不兼容来源应以 invalid_request 拒绝',
-      )
+      await gatedQueue.runJob(queuedJob)
+      assert.equal(executedProvider, 'colab')
+      assert.equal(queuedJob.status, 'done')
       delete target.providers
       gatedQueue.dispose()
     } finally {

@@ -14,8 +14,10 @@
 
 import React from 'react'
 
-import { benchmarkModelById, evaluatePresetLocalFit } from '../../shared/gpu-benchmark.js'
-import { localGpuAssetOf, localGpuModelStateOf } from '../../shared/local-gpu-assets.js'
+import { evaluatePresetLocalFit } from '../../shared/gpu-benchmark.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { runConditionsOf } from '../logic/runConditions.js'
+import { autoSwitchProviderOf } from '../logic/providerSelection.js'
 import { controlLocalGpuSetup, fetchLocalGpuSetup } from '../api/localModels.js'
 import { formatSeconds, formatText } from '../logic/format.js'
 import {
@@ -138,13 +140,6 @@ function formatDownloadSize(bytes) {
   return `${(value / 1024 ** 3).toFixed(1)} GB`
 }
 
-function isPresetLocalReady(preset, localGpu) {
-  if (!preset || !localGpu || !(localGpu.engineReady || localGpu.ok)) return false
-  const configuredList = Array.isArray(localGpu.configuredPresets) ? localGpu.configuredPresets : []
-  return configuredList.includes(preset.id)
-    || localGpu.modelStates?.[preset.id]?.ready === true
-}
-
 function neededProviderOf(preset) {
   const restricted = presetProviderRestrictionOf(preset)
   if (restricted) return restricted
@@ -160,19 +155,11 @@ function neededProvidersTextOf(t, preset) {
   return list.map((id) => providerText(t, id)).filter(Boolean).join(' / ')
 }
 
-function isLocalDeployCandidate(preset, localGpu, hardware) {
-  if (!preset || preset.cloud || preset.inpaintOnly === true) return false
-  if (localGpuAssetOf(preset.id)?.available) return true
-  if (isPresetLocalReady(preset, localGpu)) return true
-  return Boolean((hardware?.evaluation || localGpu?.ok) && benchmarkModelById(preset.id))
-}
-
 function isPresetAllowedOnProvider(preset, provider, localGpu) {
   if (!preset) return false
   if (provider === 'local-gpu') {
-    return Boolean(localGpuAssetOf(preset.id)?.available)
-      || presetAvailableForProvider(preset, 'local-gpu')
-      || isPresetLocalReady(preset, localGpu)
+    return runConditionsOf({ provider, preset, localGpu, operation: 'start' }).supported
+      || presetAvailableForProvider(preset, provider)
   }
   return presetAvailableForProvider(preset, provider)
 }
@@ -301,34 +288,9 @@ function specOf(t, preset) {
 }
 
 function autoSwitchTargetOf(preset, currentProvider, configuredSet, session, isCloudKeyMissingFn, localGpu = null, hardware = null) {
-  if (!preset || preset.inpaintOnly === true) return ''
-  if (isPresetAllowedOnProvider(preset, currentProvider, localGpu)) return ''
-  if (preset.cloud?.vendor) {
-    if (!configuredSet.has('cloud-api')) return ''
-    return isCloudKeyMissingFn(preset) ? '' : 'cloud-api'
-  }
-  // 用户已显式选择本机 GPU 且当前硬件可运行该模型时，保留本机上下文并提示配置本地模型文件，不静默切回云端。
-  if (currentProvider === 'local-gpu' && isLocalDeployCandidate(preset, localGpu, hardware)) {
-    const localFit = hardware?.evaluation ? evaluatePresetLocalFit(preset, hardware.evaluation, localGpu) : null
-    if (!localFit || localFit.verdict !== 'unsupported') return ''
-  }
-  const candidates = presetProvidersOf(preset).filter((id) => configuredSet.has(id))
-  if (isPresetLocalReady(preset, localGpu) && configuredSet.has('local-gpu') && !candidates.includes('local-gpu')) {
-    candidates.push('local-gpu')
-  }
-  if (candidates.length === 0) return ''
-  const activeSessionProvider =
-    session && session.state && session.state !== 'absent' && session.state !== 'error'
-      ? session.provider
-      : ''
-  if (activeSessionProvider && candidates.includes(activeSessionProvider)) {
-    return activeSessionProvider
-  }
-  const order = ['local-gpu', 'private-worker', 'colab', 'kaggle']
-  for (const id of order) {
-    if (candidates.includes(id)) return id
-  }
-  return candidates[0]
+  const keys = preset?.cloud?.vendor && isCloudKeyMissingFn(preset) ? [] : undefined
+  return autoSwitchProviderOf(preset, { provider: currentProvider, configuredProviders: [...configuredSet], session, localGpu,
+    imageApi: keys ? { apiKeysConfigured: keys } : undefined })
 }
 
 export function ModelCardPicker(props) {
@@ -350,10 +312,15 @@ export function ModelCardPicker(props) {
     onSwitchProvider = null,
     onLocalGpuChanged = null,
     requestedPresetId = '',
+    requestedVariantId,
+    variantId = '',
     open,
     onOpenChange,
   } = props
   const list = Array.isArray(presets) ? presets : []
+  const localVariantOf = item => item.id === requestedPresetId && requestedVariantId !== undefined
+    ? requestedVariantId : item.id === value ? variantId : ''
+  const modelStateOf = item => runConditionsOf({ provider: 'local-gpu', preset: item, variantId: localVariantOf(item), localGpu, operation: 'start' })
   const active = list.find((preset) => preset.id === value) || list[0] || null
   const configuredCloudSet = React.useMemo(() => {
     if (!imageApi || !Array.isArray(imageApi.apiKeysConfigured)) return null
@@ -542,8 +509,8 @@ export function ModelCardPicker(props) {
           model: activeTarget ? shortOf(activeTarget) : localDownload.presetId,
         })
       }
-      const asset = localGpuAssetOf(target.id)
-      const modelState = localGpuModelStateOf(target.id, localGpu)
+      const asset = localGpuAssetOf(target.id, localVariantOf(target))
+      const modelState = modelStateOf(target)
       if (!modelState.supported) return asset?.reason || t('studio.preset.localUnavailable')
       if (localFit?.verdict === 'unsupported') return t('studio.preset.localVramShort')
       if (!modelState.downloaded) {
@@ -581,7 +548,8 @@ export function ModelCardPicker(props) {
 
   async function startLocalDownload(preset) {
     if (!preset || localDownloadAbortRef.current) return
-    const asset = localGpuAssetOf(preset.id)
+    const downloadVariantId = localVariantOf(preset)
+    const asset = localGpuAssetOf(preset.id, downloadVariantId)
     if (!asset?.available) return
     setNoticePreset(null)
     pendingLocalSelectRef.current = preset
@@ -590,12 +558,13 @@ export function ModelCardPicker(props) {
     const initialTotalBytes = asset.bytes + (!localGpu?.engineReady && Number.isFinite(Number(localGpu?.engineBytes)) ? Number(localGpu.engineBytes) : 0)
     setLocalDownload({
       presetId: preset.id,
+      variantId: downloadVariantId,
       phase: 'checking',
       downloadedBytes: 0,
       totalBytes: initialTotalBytes,
       message: '',
     })
-    const startRequest = controlLocalGpuSetup('start', preset.id)
+    const startRequest = controlLocalGpuSetup('start', preset.id, downloadVariantId)
     localDownloadStartRef.current = startRequest
     const started = await startRequest
     if (controller.signal.aborted) return
@@ -609,13 +578,13 @@ export function ModelCardPicker(props) {
       return
     }
     let setup = started.setup
-    setLocalDownload({ ...setup, presetId: preset.id })
+    setLocalDownload({ ...setup, presetId: preset.id, variantId: downloadVariantId })
     for (let attempt = 0; attempt < 60 * 60; attempt += 1) {
       if (controller.signal.aborted) return
       if (setup.phase === 'ready') break
       if (setup.phase === 'error' || setup.phase === 'idle' || setup.phase === 'busy') {
         localDownloadAbortRef.current = null
-        setLocalDownload({ ...setup, phase: 'error', presetId: preset.id, message: setup.message || t('studio.preset.localDownloadFailed') })
+        setLocalDownload({ ...setup, phase: 'error', presetId: preset.id, variantId: downloadVariantId, message: setup.message || t('studio.preset.localDownloadFailed') })
         return
       }
       await new Promise((resolve) => {
@@ -628,11 +597,11 @@ export function ModelCardPicker(props) {
         controller.signal.addEventListener('abort', finish, { once: true })
       })
       if (controller.signal.aborted) return
-      const polled = await fetchLocalGpuSetup(preset.id)
+      const polled = await fetchLocalGpuSetup(preset.id, downloadVariantId)
       if (controller.signal.aborted) return
       if (!polled?.ok || !polled.setup) continue
       setup = polled.setup
-      setLocalDownload({ ...setup, presetId: preset.id })
+      setLocalDownload({ ...setup, presetId: preset.id, variantId: downloadVariantId })
     }
     if (controller.signal.aborted) return
     if (setup.phase !== 'ready') {
@@ -647,7 +616,7 @@ export function ModelCardPicker(props) {
     const pending = pendingLocalSelectRef.current
     pendingLocalSelectRef.current = null
     if (pending && onChange) {
-      onChange(pending)
+      onChange(pending, downloadVariantId ? { variantId: downloadVariantId } : undefined)
       onOpenChange(false)
     }
   }
@@ -661,7 +630,7 @@ export function ModelCardPicker(props) {
     setLocalDownload((previous) => previous ? { ...previous, phase: 'cancelling' } : null)
     // 开始请求尚在返回途中时也能取消：先等 Host 登记任务，避免 cancel 先到而漏停下载。
     await localDownloadStartRef.current
-    const cancelled = presetId ? await controlLocalGpuSetup('cancel', presetId) : { ok: true }
+    const cancelled = presetId ? await controlLocalGpuSetup('cancel', presetId, localDownload?.variantId || '') : { ok: true }
     if (localDownloadAbortRef.current !== controller) return
     localDownloadAbortRef.current = null
     if (!cancelled.ok) {
@@ -686,7 +655,7 @@ export function ModelCardPicker(props) {
       retryLocalDownload(preset)
       return
     }
-    const asset = localGpuAssetOf(preset.id)
+    const asset = localGpuAssetOf(preset.id, localVariantOf(preset))
     const localFit = provider === 'local-gpu' && hardware?.evaluation
       ? evaluatePresetLocalFit(preset, hardware.evaluation, localGpu)
       : null
@@ -694,7 +663,7 @@ export function ModelCardPicker(props) {
       setNoticePreset(preset)
       return
     }
-    const modelState = localGpuModelStateOf(preset.id, localGpu)
+    const modelState = modelStateOf(preset)
     if (provider === 'local-gpu' && !preset.cloud?.vendor && !modelState.supported) {
       setNoticePreset(preset)
       return
@@ -945,8 +914,8 @@ export function ModelCardPicker(props) {
                 const missingKey = isCloudKeyMissing(preset)
                 const editBlocked = isBlockedByActiveEdit(preset, requiresImageEdit)
                 const localFit = localContext && !cloudVendorId ? evaluatePresetLocalFit(preset, hardware?.evaluation, localGpu) : null
-                const localAsset = localContext && !cloudVendorId ? localGpuAssetOf(preset.id) : null
-                const modelState = localGpuModelStateOf(preset.id, localGpu)
+                const localAsset = localContext && !cloudVendorId ? localGpuAssetOf(preset.id, localVariantOf(preset)) : null
+                const modelState = modelStateOf(preset)
                 const localUnsupported = Boolean(localFit && localFit.verdict === 'unsupported')
                 const localUnavailable = localContext && !cloudVendorId && !modelState.supported
                 const localDownloading = localDownload?.presetId === preset.id
@@ -1150,7 +1119,7 @@ export function ModelCardPicker(props) {
                 const groups = { ready: [], download: [], tight: [], unsupported: [], unavailable: [] }
                 for (const item of visibleList) {
                   const fit = evaluatePresetLocalFit(item, hardware?.evaluation, localGpu)
-                  const modelState = localGpuModelStateOf(item.id, localGpu)
+                  const modelState = modelStateOf(item)
                   const bucket = !modelState.supported ? 'unavailable'
                     : fit?.verdict === 'unsupported' ? 'unsupported'
                       : fit?.verdict === 'tight' ? 'tight'
@@ -1236,7 +1205,7 @@ export function ModelCardPicker(props) {
             const localFit = provider === 'local-gpu' && !target.cloud?.vendor && hardware?.evaluation
               ? evaluatePresetLocalFit(target, hardware.evaluation, localGpu)
               : null
-            const modelState = localGpuModelStateOf(target.id, localGpu)
+            const modelState = modelStateOf(target)
             const canDownload = provider === 'local-gpu' && !target.cloud && modelState.downloadable && !modelState.downloaded && localFit?.verdict !== 'unsupported' && !localDownload
             const targetProvider = target.cloud?.vendor
               ? 'cloud-api'
