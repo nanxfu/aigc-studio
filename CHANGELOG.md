@@ -1,5 +1,9 @@
 # 更新日志 (CHANGELOG)
 
+## 0.18.1 (2026-11-29)
+
+- 修复 Windows Server CI 环境（默认关闭系统动画）下 `test/helpers/lightbox-browser.cjs` 跳过入场位移动效及图片解码竞态导致 `check-client-lightbox.mjs` 失败的问题。
+
 ## 0.18.0 (2026-11-29)
 
 在 `0.17.0` 基础上完成 **M4.4a 云端 3D 几何生成与 Three.js 交互预览**、**M3.4 本机 GPU 图生图/局部重绘与本地 LoRA / FLUX.2 本机四档**、**Delight 体验收口与工坊逐帧/材质查看**，以及 **算力切换、任务来源固定与本机模型准备边界重构**。

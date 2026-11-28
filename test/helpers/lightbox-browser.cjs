@@ -30,11 +30,23 @@ app.whenReady().then(async () => {
   }
   try {
     await win.loadFile(process.argv[2])
+    win.webContents.debugger.attach('1.3')
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+    })
     await settle()
     await evaluate("document.querySelector('.ofs-print').click()")
-    const enterMotion = await evaluate(`(() => {
+    const enterMotion = await evaluate(`(async () => {
       const image = document.querySelector('.ofs-lightbox img')
-      return image ? image.getAnimations().some(animation => animation.effect.getTiming().duration === 240) : false
+      if (!image) return false
+      if (!image.complete) {
+        await new Promise((resolve) => {
+          image.addEventListener('load', resolve, { once: true })
+          image.addEventListener('error', resolve, { once: true })
+        })
+      }
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+      return image.getAnimations().some(animation => animation.effect.getTiming().duration === 240)
     })()`)
     assert.equal(enterMotion, true, 'Opening must animate the actual image from its source position')
     await settle()
@@ -97,5 +109,7 @@ app.whenReady().then(async () => {
   } catch (error) {
     console.error(error)
     app.exit(1)
+  } finally {
+    if (win.webContents.debugger.isAttached()) win.webContents.debugger.detach()
   }
 })

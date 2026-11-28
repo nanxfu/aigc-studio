@@ -28,11 +28,11 @@
 | **M3.1** | **私有 GPU Worker** | **长驻 `worker_server` + Docker/systemd；`private-worker` provider；原生 binary 产物 + SSE；Token 加密与连接探测** | 🚧 M3.1-a/b 已完成；AutoDL 冻结，M3.1-c 转向 RunPod / Vast.ai（[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md) **阶段 0 已完成**，待阶段 1 真机 MVP） |
 | **M3.2** | **云端协议 v2** | **Kaggle/Colab daemon 跟进 binary/SSE；扩散步数进度；断流续传；旧 Host 兼容回退** | ✅ 已完成（2026-11-22） |
 | **M3.3** | **MCP Server** | **stdio + `runtime.json` 发现；7 个工具映射本地 `/api/*`；打包与外部客户端验收** | ✅ 已完成（2026-11-22） |
-| **M3.4** | **本机 GPU（可选）** | **非 N 卡 / 核显 Vulkan 文生图闭环（`stable-diffusion.cpp` + GGUF）；Host 托管进程、协议桥、模型卡与真机基线（见 [`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)）；N 卡 CUDA 按需路径** | ✅ 文生图 + 图生图 / 局部重绘（2026-11-27）+ 多模型按需下载 + Vulkan/CUDA 引擎 + 设备/显存自适应（2026-11-26）；模型原生参考图待续 |
+| **M3.4** | **本机 GPU（可选）** | **非 N 卡 / 核显 Vulkan 文生图闭环（`stable-diffusion.cpp` + GGUF）；Host 托管进程、协议桥、模型卡与真机基线（见 [`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)）；N 卡 CUDA 按需路径** | 🚧 文生图 + 图生图 / 局部重绘已真机验收；Klein 原生参考图已完成 Host 桥接与离线验证，完整 Klein 权重 Vulkan 真机验收待补；N 卡 CUDA / macOS / Linux 待续 |
 | **M3.5** | **商业生图 API 与 Agent 探索抽卡** | **`cloud-api` 算力接入（SiliconFlow / ModelScope / fal.ai / OpenAI 兼容）；Agent 多模态视觉回看与预算护栏批量变体；ModelScope 在线扩图 / 语义编辑与本机端侧超分（[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)、[`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)）** | ✅ Phase A/B/C/D 全部完成（2026-11-27） |
 | **M3.6** | **SaladCloud 按秒容器算力** | **零持久卷 `hf_xet` 现场拉取 + IPv6 双栈 Worker + 区域优选/慢节点 `reallocate` + 预算档位 UI（默认 `medium`、隐藏内部显卡选型）** | 🚧 正式 Provider / 设置 / 补清理已完成（2026-11-25）；扩展卡池压测待补 |
 | **M4** | AI 视频、游戏/UI 基础设施与云端 3D 资产闭环 | 硅基流动/量化自建视频 + 轻量确定性游戏/UI 资产管线 + 云端 GPU `.glb` & Three.js 闭环（[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)） | 🚧 M4.1–M4.2f（含 Ubisoft CHORD / 深度空间 / 双轨打光 / 三层混合算力）已完成；M4.3（按 H3 单卡实测收敛为三阶段）待实施；M4.4 决策点已收敛为四段，**a-1/a-3 已完成，a-2/a-4 工程闭环与 RTX 3090 三次生成验收通过（2026-11-28）**；修复后 T4 指标、工坊真实点击与 b 待完成 |
-| **GTM** | **中文官网、宣传物料与 SEO / GEO** | **暗房光桌独立 Astro 静态官网 + 真机实测对比 + 滚动粘性叙事 + 长尾指南页与 Cloudflare Pages 部署（[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)）** | 🚧 官网加固、真机工坊对照、5 篇 SEO/GEO 指南、OG 图、统计埋点、README 大修与 Cloudflare Pages 上线已完成（`0.18.0` 收口）；待按需刷新最新截图/短片 |
+| **GTM** | **中文官网、宣传物料与 SEO / GEO** | **暗房光桌独立 Astro 静态官网 + 真机实测对比 + 滚动粘性叙事 + 长尾指南页与 Cloudflare Pages 部署（[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)）** | 🚧 官网加固、真机工坊对照、5 篇 SEO/GEO 指南、OG 图、统计埋点、README 大修与 Cloudflare Pages 上线已完成（`0.18.1` 收口）；待按需刷新最新截图/短片 |
 
 ---
 
@@ -262,6 +262,7 @@
 > **专项方案（非 N 卡 / AMD 核显 Vulkan 路线，2026-11-23）**：[`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)
 > **实施记录（2026-11-25）**：AMD Radeon 880M（RDNA 3.5 / Vulkan 1.4）真机闭环完成。
 > **实施记录（2026-11-27，图生图 / 局部重绘）**：协议桥把 `init_image` / `mask_image` / `strength` 映射进 `/sdcpp/v1/img_gen`；`realvisxl-lightning` 打开 `supportsImg2Img` / `supportsInpaint`；蒙版按 1 通道灰度 PNG、最近邻缩放到与底图同宽高（sd.cpp 要求严格同尺寸，客户端涂抹画布长边上限 1024）；原生参考图、绿画布扩图与远端超分在入队及桥入口拒绝并给出可执行提示。真机：512² 图生图 13.66s / 局部重绘 14.49s，768² 26.83s / 30.18s，Host 全链路 512² 14.63s / 16.29s，未涂抹区平均像素差约 2.2（VAE 重解码级差异）。
+> **实施记录（2026-11-29，Klein 原生参考图）**：锁定版 sd.cpp Klein 配方启用 `ref_images`；Host 将公共 `referenceImages` 有序映射到该字段，并按模型限制能力，保留张数 / 文件 / 尺寸 / 总请求体校验。桥和队列离线覆盖通过；当前机器没有 Klein 完整权重，Vulkan 真机编辑与画质验收待补。绿画布扩图及远端超分仍在本机前置拒绝。
 
 - [x] **只读硬件探测与算力画像（前置落地）**：[`server/hardware-probe.js`](../server/hardware-probe.js) + [`shared/gpu-benchmark.js`](../shared/gpu-benchmark.js) 已实现 `nvidia-smi` / `vulkaninfo` / OS 显卡 / 磁盘余量四层离线探测，并在「设置 → 本机模型」及官网 `/hardware` 落地天梯评测。
 - [x] **运行时与执行接入（Vulkan 路径）**：`stable-diffusion.cpp` `master-1127-79dc7ca` Windows Vulkan 预编译包 + RealVisXL V5 Lightning Q4_K（2.61 GB）+ FP16 VAE；零 Python / 零 CUDA 依赖。`probe.js` 校验二进制、模型、VAE、磁盘与 `Vulkan0` 设备；配置缺失 / 文件缺失在连接前明确报错。
@@ -272,7 +273,7 @@
 - [x] **Windows 一键准备（2026-11-25）**：Electron `beforePack` 锁定 Vulkan 引擎版本并解压到安装资源；首次设置确认后先预检真实 Vulkan 设备与系统盘/模型盘空间，再执行引擎/权重下载、SHA-256 校验、断点续传、取消及重启状态恢复，成功后配置后端并启动本机 GPU 会话。
 - [x] **验收（AMD Radeon 880M）**：`sd-cli` 512² **10.48s**、1024² **48.45s**（采样 26.3s + VAE 19.6s，峰值工作集 2.94 GB）；`sd-server` 冷 52.88s / 热 43.76s（1024²）；Host 全链路 512² **23.14s** / 1024² **62.47s**、会话 2.99s 就绪；60 秒级任务期间 `/health` 未误判；断开后 `sd-server` 确定退出。`test/local-gpu-runtime.mjs` 离线全绿，`test/local-gpu-live.mjs` / `test/local-gpu-host.mjs` 真机通过。
 - [x] **图像编辑真机验收（2026-11-27）**：512² 图生图 **13.66s** / 局部重绘 **14.49s**，768² **26.83s** / **30.18s**，1024² 局部重绘 73.86s；底图与请求画幅不一致时引擎按请求画幅缩放（512² 底图 + 640×512 请求通过）；蒙版白 = 重绘、黑 = 保留，未涂抹区平均差约 2.2；`test/local-gpu-live.mjs` 增加半尺寸蒙版用例，`test/local-gpu-host.mjs` 覆盖 Host 全链路 `meta.inpaint` / `strength` 落盘。
-- [ ] **后续**：N 卡 CUDA 真机、设置页安装 / 路径选择器与模型切换热加载的进一步收敛、模型原生参考图（`ref_images` 目前只对 Flux Kontext / MiniMax-H3 开放，本机资产不支持）、macOS / Linux Vulkan 真机、低内存游戏电脑流式推理与启动入口适配（调研与规划见 [`LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md`](LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md)）。
+- [ ] **后续**：Klein 原生参考图 Vulkan 真机与画质验收、N 卡 CUDA 真机、设置页安装 / 路径选择器与模型切换热加载的进一步收敛、macOS / Linux Vulkan 真机、低内存游戏电脑流式推理与启动入口适配（调研与规划见 [`LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md`](LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md)）。
 
 ---
 
@@ -441,6 +442,6 @@
 - [x] **全套 5 篇 SEO / GEO 长尾种子页与指南索引（2026-11-24）**：补齐 `/guides` 总索引及 `aigc-studio-vs-comfyui`、`ai-pixel-art-sprite`、`ai-image-to-svg`、`mcp-claude-cursor-image` 4 篇指南页，配齐 `Article` / `FAQPage` / `CollectionPage` JSON-LD 与互链，`llms.txt` 与 `sitemap-0.xml` 完整收录 9 个页面。
 - [x] **根目录 `README.md` 大修与盲测模板拆出（2026-11-24）**：将 9 维盲测英文提示词迁出至 [`MODEL_BENCHMARK_PROMPTS.md`](MODEL_BENCHMARK_PROMPTS.md)；README 补齐商业生图/视频 API、6 项资产工坊、11 家 LLM、MCP、官网及 5 篇指南入口，产品版本收口为 `0.16.0`。
 - [x] **官网埋点预埋与 `pages.dev` 过渡配置（2026-11-24）**：`site/src/layouts/BaseLayout.astro` 支持 `PUBLIC_CF_BEACON_TOKEN`（Cloudflare Web Analytics）与 `PUBLIC_UMAMI_WEBSITE_ID`（`download-client` 自定义点击事件），清理冲突的 `pnpm` 锁文件，默认域名兜底对齐已上线的 `https://aigc-studio-8rj.pages.dev`。
-- [x] **冷启动发布包就绪（2026-11-24，2026-11-29 对齐 `0.18.0`）**：完成 Release Notes 模板与分渠道首发文案草稿（[`GTM_LAUNCH_PACK.md`](GTM_LAUNCH_PACK.md)），并同步中英文 `README` 互链、`/en` 官网跳转与 `0.18.0` 全端版本号。
-- [x] **Cloudflare Pages 控制台建站与官网上线（已完成）**：已连接 GitHub 仓库（Root `site` / Build `npm run build` / Output `dist`）并正式上线，后续随 `master` 推送自动同步最新版本元信息（`0.18.0`）。
+- [x] **冷启动发布包就绪（2026-11-24，2026-11-29 对齐 `0.18.1`）**：完成 Release Notes 模板与分渠道首发文案草稿（[`GTM_LAUNCH_PACK.md`](GTM_LAUNCH_PACK.md)），并同步中英文 `README` 互链、`/en` 官网跳转与 `0.18.1` 全端版本号。
+- [x] **Cloudflare Pages 控制台建站与官网上线（已完成）**：已连接 GitHub 仓库（Root `site` / Build `npm run build` / Output `dist`）并正式上线，后续随 `master` 推送自动同步最新版本元信息（`0.18.1`）。
 - [ ] **实机 UI 截图与宣传短片刷新（待软件 UI 优化稳定后）**：替换桌面工作台最新实机截图，补拍高质量 6–8 秒静音循环短片与 15–20 秒核心主宣传片。
