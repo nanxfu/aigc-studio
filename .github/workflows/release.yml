@@ -64,6 +64,8 @@ jobs:
         run: npm run test:host
 
       - name: Worker tests
+        env:
+          PYTHONUTF8: '1'
         run: python test/worker/run.py
 
       - name: Build web

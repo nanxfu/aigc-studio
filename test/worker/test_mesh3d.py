@@ -261,7 +261,7 @@ class Mesh3dDaemonDispatchTest(DaemonUnitTest):
         source = FakePILImage((512, 512), mode="RGBA")
         opened = mock.MagicMock()
         opened.__enter__.return_value.convert.return_value = source
-        with mock.patch("PIL.Image.open", return_value=opened), mock.patch.object(
+        with mock.patch.dict(sys.modules, fake_pil_for(opened)), mock.patch.object(
             d, "ensure_pipeline", side_effect=AssertionError("图生 3D 不得加载扩散 pipeline")
         ), mock.patch.object(d, "release_pipeline") as release, mock.patch.object(
             runner, "run_mesh3d", return_value={"data": b"glTFtest", "triangles": 1, "load_seconds": 1.2}
@@ -280,7 +280,7 @@ class Mesh3dDaemonDispatchTest(DaemonUnitTest):
         source = mock.Mock()
         opened = mock.MagicMock()
         opened.__enter__.return_value.convert.return_value = source
-        with mock.patch("PIL.Image.open", return_value=opened), mock.patch.object(d, "release_pipeline"), mock.patch(
+        with mock.patch.dict(sys.modules, fake_pil_for(opened)), mock.patch.object(d, "release_pipeline"), mock.patch(
             "worker.inference.mesh3d.run_mesh3d", side_effect=d.LoadError("权重校验失败")
         ), mock.patch.object(d, "free_cuda_cache"):
             d.execute_job(job)

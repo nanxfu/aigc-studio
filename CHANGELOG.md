@@ -1,5 +1,9 @@
 # 更新日志 (CHANGELOG)
 
+## 0.18.2 (2026-11-29)
+
+- 修复无 Pillow / `cp1252` 控制台与 Windows 短路径下的 Worker 单元测试及 `mesh3d.prune_cache` 路径比对问题。
+
 ## 0.18.1 (2026-11-29)
 
 - 修复 Windows Server CI 环境（默认关闭系统动画）下 `test/helpers/lightbox-browser.cjs` 跳过入场位移动效及图片解码竞态导致 `check-client-lightbox.mjs` 失败的问题。

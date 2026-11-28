@@ -53,6 +53,7 @@ def prune_cache(root: Path, *, keep: Path, incoming: int, limit=None) -> None:
     """Only this runner's revision directories participate in the 30 GiB LRU."""
     import re
     root = root.resolve()
+    keep = keep.resolve()
     limit = limit if limit is not None else 30 * 1024**3
     entries = []
     for path in root.glob("*"):

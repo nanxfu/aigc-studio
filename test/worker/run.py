@@ -32,6 +32,9 @@ def build_suite(pattern: str) -> unittest.TestSuite:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="按域运行远端守护进程单测")
     parser.add_argument("-k", "--pattern", default="test_*.py", help="模块名过滤（默认 test_*.py）")
     parser.add_argument("-v", "--verbose", action="store_true", help="逐条打印用例名")
