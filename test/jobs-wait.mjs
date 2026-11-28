@@ -42,6 +42,7 @@ import { readHistoryItem, saveJobOutput, scanHistory } from '../server/output.js
 import { submitGenerate, waitForJob } from '../server/remote.js'
 import { LIMITS, PRESETS, UPSCALE } from '../shared/contract.js'
 import { createCheckRunner } from './helpers/check.mjs'
+import { createTestPng } from './helpers/image-fixture.mjs'
 
 const PRESET = 'sdxl-lightning'
 // 1×1 透明 PNG：走真实的 saveJobOutput 落盘路径。
@@ -1939,6 +1940,64 @@ async function main() {
       assert.equal(badFailed.status, 'failed')
       assert.equal(badFailed.error?.code, 'invalid_request')
       assert.ok(badFailed.error.message.includes('PNG / JPEG'), badFailed.error.message)
+    } finally {
+      queue.dispose()
+      await remote.close()
+    }
+  })
+
+  await check('本机 GPU 只向 FLUX.2 Klein 放行模型原生参考图', async () => {
+    const remote = await startFlakyRemote()
+    remote.state.onGenerate = (state, count) => {
+      const body = state.generateCalls[count - 1]
+      state.jobs.set(body.jobId, doneJob(body.jobId, 1))
+    }
+    const firstDir = join(workspace, 'imagen-output', '20260101-000000-local-native-ref-a')
+    const secondDir = join(workspace, 'imagen-output', '20260101-000000-local-native-ref-b')
+    await mkdir(firstDir, { recursive: true })
+    await mkdir(secondDir, { recursive: true })
+    const firstPath = 'imagen-output/20260101-000000-local-native-ref-a/01.png'
+    const secondPath = 'imagen-output/20260101-000000-local-native-ref-b/01.png'
+    const source = createTestPng(256, 256)
+    await writeFile(join(firstDir, '01.png'), source)
+    await writeFile(join(secondDir, '01.png'), source)
+    const queue = new JobQueue({
+      ctx: makeCtx(),
+      session: makeSession({ connection: () => ({ endpoint: remote.endpoint, token: 'test-token' }) }),
+      defaultPreset: 'flux2-klein-4b',
+      options: {
+        getProvider: () => 'local-gpu',
+        getLocalGpuPresets: () => ['flux2-klein-4b'],
+        generateTimeoutMs: 5000,
+        pollMs: 20,
+      },
+    })
+    try {
+      const rejected = queue.submit({
+        provider: 'local-gpu',
+        prompt: 'SDXL 不得静默忽略参考图',
+        presetId: 'realvisxl-lightning',
+        references: [firstPath],
+      })
+      assert.equal(rejected.ok, false)
+      assert.equal(rejected.code, 'capability_missing', JSON.stringify(rejected))
+      assert.ok(rejected.message.includes('仅 FLUX.2 Klein 4B'))
+
+      const submitted = queue.submit({
+        provider: 'local-gpu',
+        prompt: '保持角色一致',
+        presetId: 'flux2-klein-4b',
+        references: [firstPath, secondPath],
+        count: 1,
+        seed: 17,
+      })
+      assert.equal(submitted.ok, true, JSON.stringify(submitted))
+      const done = await queue.waitFor(submitted.job.id, 10)
+      assert.equal(done.status, 'done', JSON.stringify(done.error))
+      assert.deepEqual(
+        remote.state.generateCalls[0].referenceImages,
+        [{ image_b64: source.toString('base64') }, { image_b64: source.toString('base64') }],
+      )
     } finally {
       queue.dispose()
       await remote.close()

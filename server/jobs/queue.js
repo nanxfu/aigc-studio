@@ -1002,6 +1002,17 @@ export class JobQueue {
 
     // 高清放大不走扩散预设：presetId / modelId 固定记超分模型标识（不进模型选择器）。
     const preset = tool === 'upscale' ? null : presetById(request.presetId ?? this.defaultPreset)
+    const localNativeReferencesSupported = preset?.id === 'flux2-klein-4b'
+    if (references && hostProvider === 'local-gpu' && !localNativeReferencesSupported) {
+      log.info(
+        `enqueue_rejected code=capability_missing presetId=${preset?.id ?? 'none'} provider=local-gpu references=unsupported_model pending=${this.pending.length}`,
+      )
+      return {
+        ok: false,
+        code: 'capability_missing',
+        message: '本机 GPU 仅 FLUX.2 Klein 4B 支持模型原生参考图；请切换模型或云端算力来源',
+      }
+    }
     // 算力来源能力位（模型资产可选 `providers`，如 9B 仅 Colab）：客户端模型卡与生成预检已先拦一次，
     // 这里补 Host 侧兜底——Agent 工具、旧客户端或直连 API 都不能绕过它，把注定 OOM 的任务送进远端。
     const localGpuPresets = typeof this.options.getLocalGpuPresets === 'function'
@@ -1076,19 +1087,19 @@ export class JobQueue {
         message: '本机 GPU 引擎暂不支持远端高清放大：请改用端侧放大，或切换到云端算力来源',
       }
     }
-    // 本机 GPU（stable-diffusion.cpp）只有垫图（`init_image`）与蒙版重绘（`mask_image`）：
-    // 原生参考图与绿画布扩图都会走到 `ref_images`，引擎侧不支持。在入队阶段拒绝，
-    // 避免拉起本机进程、加载权重之后才失败。
-    if (hostProvider === 'local-gpu' && (references || isModernOutpaint)) {
+    // 锁定版 stable-diffusion.cpp 的 FLUX.2 Klein 配方支持 ref_images；其它本机权重
+    // 不支持原生参考，绿画布扩图仍单独拒绝。
+    if (hostProvider === 'local-gpu' && isModernOutpaint) {
       log.info(
         `enqueue_rejected code=capability_missing tool=${tool} provider=local-gpu ` +
-          `references=${references ? 'native' : 'none'} modernOutpaint=${isModernOutpaint ? 1 : 0} pending=${this.pending.length}`,
+          `references=${references ? 'native' : 'none'} modernOutpaint=${isModernOutpaint ? 1 : 0} ` +
+          `presetId=${preset?.id ?? 'none'} pending=${this.pending.length}`,
       )
       return {
         ok: false,
         code: 'capability_missing',
         message:
-          '本机 GPU 暂不支持模型原生参考图与绿画布扩图：请改用「整图重绘 / 局部重绘」，或切换到云端算力来源',
+          '本机 GPU 暂不支持绿画布扩图：请使用支持扩图的云端算力来源',
       }
     }
 

@@ -497,12 +497,32 @@ async function main() {
     badImage.ok === false && badImage.code === 'invalid_request',
     badImage.message,
   )
-  const nativeRefs = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: pngB64 }] }))
+  const nativeReferenceB64 = createTestPng(256, 256).toString('base64')
+  const nativeRefs = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: nativeReferenceB64 }] }), { presetId: 'flux2-klein-4b' })
   check(
-    '模型原生参考图明确拒绝',
-    nativeRefs.ok === false && nativeRefs.code === 'capability_missing',
-    nativeRefs.message,
+    'Klein 原生参考图映射 ref_images',
+    nativeRefs.ok === true && nativeRefs.request.ref_images?.[0] === nativeReferenceB64 && nativeRefs.request.init_image === undefined,
+    nativeRefs.ok ? `ref_images=${nativeRefs.request.ref_images.length}` : nativeRefs.message,
   )
+  const unsupportedNativeRefs = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: nativeReferenceB64 }] }), { presetId: 'realvisxl-lightning' })
+  check('其他模型的原生参考图明确拒绝', unsupportedNativeRefs.ok === false && unsupportedNativeRefs.code === 'capability_missing')
+  const localOutpaint = buildSdRequest(payloadOf({
+    tool: 'outpaint',
+    referenceImages: [{ image_b64: nativeReferenceB64 }],
+  }), { presetId: 'flux2-klein-4b' })
+  check('Klein 参考图能力不误放行本机绿画布扩图', localOutpaint.ok === false && localOutpaint.code === 'capability_missing')
+  const unmaskedOutpaint = buildSdRequest(payloadOf({
+    tool: 'outpaint',
+    reference: { image_b64: nativeReferenceB64 },
+  }), { presetId: 'flux2-klein-4b' })
+  check('无蒙版绿画布扩图直连桥时同样拒绝', unmaskedOutpaint.ok === false && unmaskedOutpaint.code === 'capability_missing')
+  const misreportedLoader = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: nativeReferenceB64 }] }), {
+    presetId: 'flux2-klein-4b',
+    allowNativeReferences: false,
+  })
+  check('实际本机模型不支持时桥仍拒绝', misreportedLoader.ok === false && misreportedLoader.code === 'capability_missing')
+  const tooSmallNativeReference = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: pngB64 }] }), { presetId: 'flux2-klein-4b' })
+  check('尺寸低于契约下限的原生参考图明确拒绝', tooSmallNativeReference.ok === false && tooSmallNativeReference.code === 'invalid_request')
   const upscaleBridge = buildSdRequest({ tool: 'upscale', jobId: 'j_up-01', reference: { image_b64: pngB64 } })
   check(
     '超分请求在桥入口明确拒绝',
@@ -628,6 +648,9 @@ async function main() {
     runtime: fakeRuntime,
     config: { modelPath: 'D:\\aigc-local\\models\\model.gguf', idleTimeoutSec: 300 },
     token: 'test-token',
+    resolveModel: (presetId) => presetId === 'flux2-klein-4b'
+      ? { presetId, loader: 'flux2', modelPath: 'D:\\aigc-local\\models\\flux2-klein-4b.gguf', vaePath: '', llmPath: '' }
+      : null,
   })
   const endpointUrl = await bridge.start()
   try {
@@ -642,7 +665,7 @@ async function main() {
       && health.capabilities.events === false
       && health.capabilities.tools.includes('generate'))
     check(
-      '健康载荷声明局部重绘可用、原生参考图不可用',
+      'RealVis 健康载荷声明局部重绘可用、原生参考图不可用',
       health.capabilities.inpaint === true && health.capabilities.reference === false,
       JSON.stringify({ inpaint: health.capabilities.inpaint, reference: health.capabilities.reference }),
     )
@@ -699,12 +722,38 @@ async function main() {
       JSON.stringify({ init: Boolean(submitted?.init_image), mask: Boolean(submitted?.mask_image), strength: submitted?.strength }),
     )
 
-    const nativeReference = await fetch(`${endpointUrl}/generate`, {
+    const unsupportedNativeReference = await fetch(`${endpointUrl}/generate`, {
       method: 'POST',
       headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
-      body: JSON.stringify(payloadOf({ jobId: 'j_ref-02', referenceImages: [{ image_b64: TINY_PNG_B64 }] })),
+      body: JSON.stringify(payloadOf({ jobId: 'j_ref-02', referenceImages: [{ image_b64: nativeReferenceB64 }] })),
     })
-    check('桥拒绝模型原生参考图', nativeReference.status === 400, String(nativeReference.status))
+    check('桥对非 Klein 模型拒绝原生参考图', unsupportedNativeReference.status === 400, String(unsupportedNativeReference.status))
+
+    const kleinReference = await fetch(`${endpointUrl}/generate`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify(payloadOf({
+        jobId: 'j_ref-03',
+        presetId: 'flux2-klein-4b',
+        referenceImages: [{ image_b64: nativeReferenceB64 }],
+      })),
+    })
+    check('桥接受 Klein 原生参考图', kleinReference.status === 202, String(kleinReference.status))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    check('Klein 原生参考图通过 ref_images 传给 sd-server', submitted?.ref_images?.[0] === nativeReferenceB64 && !submitted?.init_image)
+
+    const repeatedReference = await fetch(`${endpointUrl}/generate`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify(payloadOf({
+        jobId: 'j_ref-04',
+        presetId: 'flux2-klein-4b',
+        referenceImages: [{ image_b64: nativeReferenceB64 }, { image_b64: nativeReferenceB64 }],
+      })),
+    })
+    check('桥接受 Klein 双参考图', repeatedReference.status === 202, String(repeatedReference.status))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    check('双参考图保持传入顺序', submitted?.ref_images?.length === 2 && submitted.ref_images.every((image) => image === nativeReferenceB64))
   } finally {
     await bridge.stop()
   }
@@ -715,6 +764,12 @@ async function main() {
     config: { modelPath: 'model.gguf' },
   })
   check('错误健康态透传 last_error', sampleHealth.phase === 'error' && sampleHealth.last_error === 'boom')
+  const kleinHealth = localGpuHealthPayload({
+    info: { gpu: { name: 'AMD Radeon 880M' } },
+    health: { ok: true, phase: 'ready' },
+    config: { defaultPreset: 'flux2-klein-4b', modelPath: 'flux2-klein-4b.gguf' },
+  })
+  check('FLUX.2 Klein 健康能力声明支持原生参考图', kleinHealth.capabilities.reference === true)
 
   console.log('E. Provider 配置缺失')
   const provider = createLocalGpuProvider({

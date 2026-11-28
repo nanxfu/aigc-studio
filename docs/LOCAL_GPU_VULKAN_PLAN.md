@@ -7,6 +7,7 @@
 > **2026-11-26 更新**：随包引擎已升级到 `master-1133-52491bd`；本机模型改为顶栏模型卡按需下载，已加入 FLUX.2 Klein 4B 与 Z-Image Turbo GGUF；N 卡可选 CUDA 引擎。§0.1 的 RealVisXL 实测数据仍对应上一版引擎，保留为基线。
 > **2026-11-27 更新**：补齐图生图（`init_image` + `strength`）与局部重绘（再加 `mask_image`）；蒙版在 Host 侧按底图宽高归一，见 §0.2 与 §4.3。
 > **2026-11-28 更新**：完成本地 LoRA 导入、HF Token、舞台重绘继承及 Klein 4B 极速/Base Q4_0 / Q8_0 四档位；离线与 Chromium 已验证，新增完整模型 GPU 出图未测。四挡共享 `flux2-vae` 和 `Qwen3-4B-Q4_K_M.gguf`，仅资源提示、不因核显估算禁用；交付记录见 [`QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md §6`](QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md#六本轮交付与验证2026-11-28)。
+> **2026-11-29 更新**：Host 已把 Klein 原生参考图映射到 `ref_images`，并补齐本机模型门控与双参考图离线覆盖；FLUX.2 Klein 完整权重的 880M Vulkan 真机参考编辑仍待补。
 
 ---
 
@@ -74,7 +75,7 @@
 - 会话 / 队列 / 落盘 / 错误码全部复用既有链路，模型卡新增
   `models/realvisxl-lightning.json`（仅 `local-gpu`）；
 - 2026-11-25 首发只支持文生图；2026-11-27 已补齐图生图 / 局部重绘（见 §0.2），
-  模型原生参考图 / 绿画布扩图 / 超分仍明确拒绝。
+  2026-11-29 已补 Klein 原生参考图 Host 桥接。绿画布扩图 / 超分仍明确拒绝。
 
 ### 0.2 图像编辑实测与约束（2026-11-27）
 
@@ -104,9 +105,12 @@
 4. **未涂抹区域不是逐像素相等**：sd.cpp 在潜空间做蒙版混合后整体重解码，蒙版外平均像素差
    约 **2.2/255**（远端 Worker 的 Pillow 路径是逐像素保留）。观感一致，但追求严格像素复现时
    应使用远端 Worker。
-5. **原生参考图（`ref_images`）不适用**：该字段只对 Flux Kontext / MiniMax-H3 一类模型开放，
-   本机现役资产（SDXL / FLUX.2 Klein / Z-Image）不在支持列表；Host 在入队阶段直接
-   `capability_missing`，不拉起本机引擎。
+5. **原生参考图（`ref_images`）按模型能力开放**：锁定引擎 `master-1133-52491bd`
+   （随包 Windows 二进制版本标记 `79dc7ca`）的 FLUX.2 Klein 4B 配方已启用 `ref_images`；
+   Host 只对 `flux2-klein-4b` 放行，把有序 `referenceImages[].image_b64` 映射到 `ref_images[]`，
+   不混入 `init_image` / `strength`，并沿用契约的张数、体积、尺寸与请求体限制。其它本机模型
+   及绿画布扩图仍前置拒绝。本机目前只有 RealVisXL 权重，Klein Q4/Q8 Vulkan 真机参考编辑、
+   1/2 张结果质量与耗时尚待完整权重下载后验收；桥接、队列与模型门控已有离线覆盖。
 6. **真机覆盖范围**：图生图 / 局部重绘在 RealVisXL V5 Lightning 上完成验收；`Z-Image Turbo`
    的模型卡沿用远端的 `supportsImg2Img` / `supportsInpaint` 声明，本机尚未单独复测
    （引擎侧是同一套 `init_image` / `mask_image` 通道，失败会原样返回引擎报错）。
@@ -289,7 +293,8 @@ sd-cli.exe `
    `AIGC_STUDIO_LOCAL_GPU_PARAMS_BACKEND`、`AIGC_STUDIO_LOCAL_GPU_VAE_TILING=0`。
 4. **使用方式**：设置 → 算力来源 → 本机 GPU；模型卡选择「RealVisXL V5 Lightning」。
    当前 provider 支持文生图、图生图（整图重绘）与局部重绘（蒙版），蒙版由 Host 按底图尺寸
-   归一；模型原生参考图 / 绿画布扩图 / 高清放大在入队阶段明确拒绝。
+   归一；模型原生参考图仅支持 FLUX.2 Klein 4B，已完成 Host 桥接与离线验收；Klein 真机编辑、
+   绿画布扩图与高清放大仍在入队阶段拒绝。
 5. **复用既有链路**：`SessionManager` 仍按 worker 型来源处理（连接 → `/health` → ready），
    `JobQueue` 仍逐张提交、串行执行、统一落盘；桥只把 Host 载荷翻译成
    `/sdcpp/v1/img_gen`，并把任务状态翻译回 `/job` 的 `running / done / failed`。
@@ -297,7 +302,7 @@ sd-cli.exe `
    默认 300 秒，空闲后释放权重；断开或退出时常规终止 → 3 秒后进程树兜底；异常退出最多重启 2 次，
    应用重启时按 `local-gpu-runtime.json` 清理遗留进程。
 7. **自动准备更新（2026-11-25）**：Windows x64 Electron 包预备约 31 MB Vulkan 引擎；首次使用提供确认入口，检测磁盘空间和真实 Vulkan 设备后，流式断点下载并校验 RealVisXL Q4_K（2.80 GB）与 FP16 VAE（335 MB），再保存配置并连接。源代码开发态使用同一锁定引擎版本。
-8. **后续演进与设置页收敛**：模型原生参考图（需 Flux Kontext / MiniMax-H3 一类模型）、N 卡 CUDA 真机、macOS / Linux Vulkan 真机待续；模型切换热加载、设置页精简与交互收敛方案见 [`LOCAL_GPU_SETTINGS_SIMPLIFICATION_PLAN.md`](LOCAL_GPU_SETTINGS_SIMPLIFICATION_PLAN.md)。图生图 / 局部重绘已完成（§0.2）。
+8. **后续演进与设置页收敛**：FLUX.2 Klein 原生参考图完整权重真机、N 卡 CUDA 真机、macOS / Linux Vulkan 真机待续；模型切换热加载、设置页精简与交互收敛方案见 [`LOCAL_GPU_SETTINGS_SIMPLIFICATION_PLAN.md`](LOCAL_GPU_SETTINGS_SIMPLIFICATION_PLAN.md)。图生图 / 局部重绘已完成（§0.2）。
 9. **LoRA / 本机挡位（2026-11-28）**：风格区支持自定义 HF 或本地文件，导入文件按 SHA-256 托管，仅限本机；RealVisXL / Z-Image 的舞台重绘继承兼容 LoRA。Klein 4B 在高级设置准备 `local-q4` / `local-q8` / `quality-q4` / `quality-q8`，旧 `models[presetId]` 兼容默认 Q4，其余保存为 `models[presetId::variantId]` 并记录 `defaultVariantId`。setup、会话、任务与 bridge 统一传递挡位，显式选择不静默回退；质量默认 32 步 / CFG 4，可在 20–50 步内调整，VAE/文本编码器只下载一份。
 
 ---

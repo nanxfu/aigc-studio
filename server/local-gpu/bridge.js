@@ -5,8 +5,8 @@
  * `/health`、`/generate`、`/job`、`/logs`、`/shutdown`。本文件把这层翻译收在一处，
  * 从而让本机 GPU 复用既有会话状态机、队列、取消、落盘与错误文案，不再造第二条任务链路。
  *
- * 支持文生图、图生图（`init_image` + `strength`）与局部重绘（再加 `mask_image`）；
- * 模型原生参考图（`referenceImages`）/ 绿画布扩图 / 超分在入口明确拒绝，避免
+ * 支持文生图、图生图（`init_image` + `strength`）、局部重绘（再加 `mask_image`）
+ * 与 FLUX.2 Klein 的模型原生参考图（`ref_images`）；绿画布扩图 / 超分仍明确拒绝，避免
  * 「界面上能用、实际悄悄降级」。
  *
  * @module server/local-gpu/bridge
@@ -28,6 +28,7 @@ const JOB_TTL_MS = 10 * 60 * 1000
 const JOB_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/
 const IMAGE_DATA_URL_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i
 const REFERENCE_LIMIT_MB = Math.round((LIMITS.reference.maxBytes / 1024 / 1024) * 10) / 10
+const NATIVE_REFERENCE_LIMIT_MB = Math.round((LIMITS.referenceImages.maxBytes / 1024 / 1024) * 10) / 10
 const MASK_LIMIT_MB = Math.round((LIMITS.mask.maxBytes / 1024 / 1024) * 10) / 10
 
 function isPlainObject(value) {
@@ -121,10 +122,17 @@ function authOk(req, token) {
  * 图像编辑映射（真机验证，2026-11-27）：
  *  - `payload.reference = { image_b64, strength, mask_b64? }` → `init_image` + `strength`
  *    （有蒙版时再加 `mask_image`）；
+ *  - `payload.referenceImages` → `ref_images`，仅用于 FLUX.2 Klein 原生条件输入；
  *  - 蒙版沿用 Host / daemon 的约定：白 = 重绘区域、黑 = 保留区域，PNG；
  *  - `strength` 按契约钳制：普通垫图 ≤ `LIMITS.strength.max`，带蒙版到 `inpaintMax`。
  */
-export function buildSdRequest(payload, { sampling = null, vaeTiling = true, loraPath = '' } = {}) {
+export function buildSdRequest(payload, {
+  sampling = null,
+  vaeTiling = true,
+  loraPath = '',
+  presetId = '',
+  allowNativeReferences = presetId === 'flux2-klein-4b',
+} = {}) {
   if (!isPlainObject(payload)) {
     return { ok: false, status: 400, code: 'invalid_request', message: '请求体必须是 JSON 对象' }
   }
@@ -136,13 +144,59 @@ export function buildSdRequest(payload, { sampling = null, vaeTiling = true, lor
       message: '本机 GPU 引擎暂不支持远端高清放大：请改用端侧放大，或切换到云端算力来源',
     }
   }
-  if (payload.referenceImages) {
+  if (payload.tool === 'outpaint' && (payload.referenceImages || !base64Of(payload.reference?.mask_b64))) {
     return {
       ok: false,
       status: 400,
       code: 'capability_missing',
-      message:
-        '本机 GPU 引擎暂不支持模型原生参考图与绿画布扩图：请改用「整图重绘 / 局部重绘」，或切换到云端算力来源',
+      message: '本机 GPU 引擎暂不支持绿画布扩图：请切换到支持扩图的云端算力来源',
+    }
+  }
+  let nativeReferenceImages = null
+  if (payload.referenceImages !== undefined && payload.referenceImages !== null) {
+    if (presetId !== 'flux2-klein-4b' || allowNativeReferences !== true) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'capability_missing',
+        message: '本机 GPU 原生参考图目前只支持 FLUX.2 Klein 4B',
+      }
+    }
+    if (payload.reference !== undefined && payload.reference !== null) {
+      return invalidRequest('模型原生参考图与图生图/局部重绘不能同时使用')
+    }
+    if (!Array.isArray(payload.referenceImages) || payload.referenceImages.length === 0) {
+      return invalidRequest('模型原生参考图必须是非空数组')
+    }
+    if (payload.referenceImages.length > LIMITS.referenceImages.maxCount) {
+      return invalidRequest(`最多 ${LIMITS.referenceImages.maxCount} 张模型原生参考图`)
+    }
+    nativeReferenceImages = []
+    let encodedBytes = 0
+    for (const [index, item] of payload.referenceImages.entries()) {
+      if (!isPlainObject(item) || Object.keys(item).some((key) => key !== 'image_b64')) {
+        return invalidRequest(`第 ${index + 1} 张原生参考图只支持 image_b64 字段`)
+      }
+      const image = base64Of(item.image_b64)
+      const info = imageInfoOf(image)
+      if (!info.ok) return invalidRequest(`第 ${index + 1} 张原生参考图必须是 PNG / JPEG`)
+      if (info.bytes > LIMITS.referenceImages.maxBytes) {
+        return invalidRequest(`单张原生参考图不能超过 ${NATIVE_REFERENCE_LIMIT_MB} MB`)
+      }
+      const dimensions = imageSizeOf(Buffer.from(image, 'base64'))
+      if (!dimensions) return invalidRequest(`第 ${index + 1} 张原生参考图尺寸无效`)
+      const longEdge = Math.max(dimensions.width, dimensions.height)
+      if (longEdge < LIMITS.referenceImages.minEdge) {
+        return invalidRequest(`第 ${index + 1} 张原生参考图长边不得小于 ${LIMITS.referenceImages.minEdge}px`)
+      }
+      if (longEdge > LIMITS.referenceImages.maxEdge) {
+        return invalidRequest(`第 ${index + 1} 张原生参考图长边不得超过 ${LIMITS.referenceImages.maxEdge}px，请先缩小图片`)
+      }
+      encodedBytes += image.length
+      if (encodedBytes + TIMEOUTS.bodyMaxBytes > MAX_BODY_BYTES) {
+        return invalidRequest('模型原生参考图总大小超过本机 GPU 请求体上限')
+      }
+      nativeReferenceImages.push(image)
     }
   }
   const rawLora = payload?.pipeline?.styleLora || (isPlainObject(payload?.pipeline?.lora) ? payload.pipeline.lora : null)
@@ -237,6 +291,7 @@ export function buildSdRequest(payload, { sampling = null, vaeTiling = true, lor
       // 图像编辑三件套：sd.cpp 的 `init_image` / `mask_image` 接受裸 base64 或 data URL；
       // 尺寸不一致时由引擎把底图缩放到请求画幅（真机验证：512² 底图 + 640×512 请求可用）。
       ...(initImage ? { init_image: initImage, strength } : {}),
+      ...(nativeReferenceImages ? { ref_images: nativeReferenceImages } : {}),
       ...(maskImage ? { mask_image: maskImage } : {}),
       ...(rawLora && loraPath
         ? { lora: [{ path: loraPath, multiplier: loraScale === null ? 1.0 : loraScale }] }
@@ -361,9 +416,8 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
       artifact_range: false,
       tools: ['generate'],
       loaders: [asset?.loader || 'sdxl'],
-      // 原生参考图（`ref_images`）只对 Flux Kontext / MiniMax-H3 这类模型开放，本机资产
-      // 都不在支持列表里，这里如实声明 false，由入队 / 桥入口给出可执行提示。
-      reference: false,
+      // 锁定版 stable-diffusion.cpp 的 FLUX.2 Klein 配方开放 ref_images。
+      reference: asset?.loader === 'flux2',
       // 局部重绘（`mask_image`）是 sd.cpp 的通用能力：非 inpaint 专用权重也能按蒙版重绘
       // （真机验证：RealVisXL V5 Lightning + 蒙版）。
       inpaint: true,
@@ -424,6 +478,7 @@ export function createLocalGpuBridge({
     const presetId = typeof body?.presetId === 'string' ? body.presetId.trim() : ''
     const variantId = typeof body?.variantId === 'string' ? body.variantId : ''
     let resolvedModel = null
+    let effectivePresetId = presetId || currentConfig?.defaultPreset || ''
     if (presetId) {
       resolvedModel = typeof resolveModel === 'function'
         ? resolveModel(presetId, variantId)
@@ -436,6 +491,7 @@ export function createLocalGpuBridge({
           message: `模型「${presetId}」尚未下载到本地，请从顶栏模型卡下载后再试`,
         }
       }
+      effectivePresetId = resolvedModel.presetId || presetId
       const changed =
         resolvedModel.modelPath !== currentConfig?.modelPath
         || (resolvedModel.vaePath || '') !== (currentConfig?.vaePath || '')
@@ -449,6 +505,10 @@ export function createLocalGpuBridge({
         if (switched?.config) currentConfig = switched.config
       }
     }
+    const asset = localGpuAssetOf(effectivePresetId, variantId)
+    const resolvedLoader = resolvedModel?.loader || resolvedModel?.pipeline?.loader
+    const nativeReferencesSupported = effectivePresetId === 'flux2-klein-4b'
+      && (resolvedLoader ? resolvedLoader === 'flux2' : asset?.loader === 'flux2')
     let loraPath = ''
     const requestedLora = body?.pipeline?.styleLora || (isPlainObject(body?.pipeline?.lora) ? body.pipeline.lora : null)
     if (requestedLora) {
@@ -475,13 +535,18 @@ export function createLocalGpuBridge({
         }
       }
     }
-    const asset = localGpuAssetOf(presetId || currentConfig?.defaultPreset, variantId)
     const vramMb = Number(currentRuntime?.hardware?.vramMb ?? currentRuntime?.gpu?.vramMb)
     const integrated = currentRuntime?.hardware?.isIntegrated === true || currentRuntime?.gpu?.isIntegrated === true
     const vaeTiling = typeof currentConfig?.vaeTiling === 'boolean'
       ? currentConfig.vaeTiling
       : !(Number.isFinite(vramMb) && vramMb >= 12000 && !integrated)
-    const parsed = buildSdRequest(body, { sampling: asset?.sampling, vaeTiling, loraPath })
+    const parsed = buildSdRequest(body, {
+      sampling: asset?.sampling,
+      vaeTiling,
+      loraPath,
+      presetId: effectivePresetId,
+      allowNativeReferences: nativeReferencesSupported,
+    })
     if (!parsed.ok) return parsed
     const digest = sha256Of(JSON.stringify({ presetId, variantId, modelPath: resolvedModel?.modelPath || currentConfig?.modelPath, request: parsed.request }))
     const existing = jobs.get(jobId)

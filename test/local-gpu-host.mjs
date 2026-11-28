@@ -230,6 +230,69 @@ async function main() {
     const img2imgSeconds = (Date.now() - img2imgStarted) / 1000
     console.log(`  图生图完成 ${img2imgSeconds.toFixed(2)}s → ${img2imgRelative}`)
 
+    const afterEdit = await jsonFetch(baseUrl, '/api/state', { timeoutMs: 15000 })
+    const localVariants = ['local-q4', 'local-q8', 'quality-q4', 'quality-q8']
+    const readyVariant = localVariants.find((variantId) => {
+      const key = variantId === 'local-q4' ? 'flux2-klein-4b' : `flux2-klein-4b::${variantId}`
+      return afterEdit.localGpu?.modelStates?.[key]?.ready === true
+    })
+    let nativeReferenceResult = null
+    if (readyVariant) {
+      console.log(`FLUX.2 Klein 原生参考图真机验收，精度档=${readyVariant} …`)
+      nativeReferenceResult = []
+      const cases = [
+        { label: 'single', references: [relative] },
+        { label: 'double', references: [relative, img2imgRelative] },
+      ]
+      const isQualityVariant = readyVariant.startsWith('quality-')
+      for (const [index, sample] of cases.entries()) {
+        const referenceStarted = Date.now()
+        const nativeJob = await jsonFetch(baseUrl, '/api/generate', {
+          method: 'POST',
+          body: {
+            presetId: 'flux2-klein-4b',
+            variantId: readyVariant,
+            prompt: 'A cinematic photograph of the same cozy reading nook from the reference images, with sunlit greenhouse atmosphere',
+            negativePrompt: '',
+            width: 768,
+            height: 768,
+            steps: isQualityVariant ? 32 : 4,
+            cfg: isQualityVariant ? 4 : 1,
+            count: 1,
+            seed: 314159,
+            references: sample.references,
+          },
+          timeoutMs: 30000,
+        })
+        if (!nativeJob?.id) throw new Error(`Klein ${sample.label} 参考图请求没有返回 job`)
+        const nativeFinished = await waitFor(`Klein ${sample.label} 参考图任务完成`, async () => {
+          const result = await jsonFetch(baseUrl, `/api/job?id=${encodeURIComponent(nativeJob.id)}`, { timeoutMs: 15000 })
+          if (result?.status === 'failed') throw new Error(`Klein 参考图失败：${result.error?.code} ${result.error?.message}`)
+          return result?.status === 'done' ? result : null
+        }, { timeoutMs: TIMEOUT_MS, intervalMs: 800 })
+        const nativeImage = nativeFinished.output?.images?.[0]
+        const nativeRelative = typeof nativeImage === 'string' ? nativeImage : nativeImage?.path ?? nativeImage?.relativePath
+        const nativeStat = await stat(join(workspace, nativeRelative))
+        if (nativeStat.size < 50 * 1024) throw new Error(`Klein 参考图产物过小：${nativeStat.size}`)
+        const nativeHistory = await jsonFetch(baseUrl, '/api/history?limit=100', { timeoutMs: 15000 })
+        const nativeItem = nativeHistory.items?.find((item) => item.jobId === nativeJob.id)
+        if (JSON.stringify(nativeItem?.referenceSources) !== JSON.stringify(sample.references)) {
+          throw new Error(`Klein 参考图来源顺序未写入历史：${JSON.stringify(nativeItem?.referenceSources)}`)
+        }
+        nativeReferenceResult.push({
+          label: sample.label,
+          variantId: readyVariant,
+          seconds: Number(((Date.now() - referenceStarted) / 1000).toFixed(2)),
+          output: nativeRelative,
+          bytes: nativeStat.size,
+          referenceSources: nativeItem.referenceSources,
+        })
+        console.log(`  Klein ${sample.label} 参考图完成 ${nativeReferenceResult[index].seconds}s → ${nativeRelative}`)
+      }
+    } else {
+      console.log('跳过 Klein 原生参考图真机生成：本机没有已校验的 Klein 模型权重；不会自动下载')
+    }
+
     // 局部重绘：中央蒙版 + 0.9 强度，验证 mask_image 通道与 meta.inpaint。
     const inpaintStarted = Date.now()
     const inpaintJob = await jsonFetch(baseUrl, '/api/generate', {
@@ -305,6 +368,7 @@ async function main() {
         bytes: inpaintStat.size,
         strength: inpaintItem.strength,
       },
+      nativeReferences: nativeReferenceResult,
     }, null, 2))
   } finally {
     if (server) {
