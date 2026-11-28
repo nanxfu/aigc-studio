@@ -2,6 +2,8 @@
 
 > **创作与工坊交互补充（2026-11-28）**：灵感可预读并原样带入，种子可即时抽取固定，对比可按住查看原图；序列帧支持保留播放头，PBR 查看使用同版本同尺寸的四张贴图。作品库与助手的复制反馈等待剪贴板写入成功，助手交接摘要读取实际表单；模型就绪入口保护设置草稿，后台完成提醒保持当前视图并显式回看。无新增 API 契约，行为和验证边界见 [`DELIGHT_ITERATION_20261128.md`](DELIGHT_ITERATION_20261128.md)。
 
+> **云端 3D（M4.4a，2026-11-28）**：`POST /api/generate` 的 `tool: mesh3d` 接收透明背景 PNG，可用 `reference.sourcePath` 保留缩放输入的来源作品。`POST /api/mesh3d/preview` 接收 `{ path, data }`，为当前工作区已登记的 GLB 写入静态预览；`GET /api/history` 通过 `images[].previewUrl` 返回。舞台以懒加载 Three.js 预览、旋转缩放、线框/法线和 GLB 导出；列表不创建 WebGL 上下文。RTX 3090 已通过三次闭环，T4 与镜像发布待补，详见 [`专项验收 §6`](M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
+
 > **数据单一来源**：路由、错误码、参数边界、超时、预设与远端协议字段统一由 [`shared/contract.js`](../shared/contract.js) 定义；
 > 本文档只描述语义、请求/响应形状与使用约束，不重复维护数值。`node test/check-contract.mjs` 会校验
 > 宿主注册的路由、宿主错误码、客户端文案与本文档是否跟随契约。
@@ -584,18 +586,18 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 
 - 只走自有云 GPU（Kaggle / Colab / Salad / 私有 Worker）：`cloud-api` 与 `local-gpu` 在入队阶段
   直接拒绝（`image_api_unsupported` / `invalid_request`），不排到队头才失败。
-- 源图复用 `reference`（`path` 或 `image` 二选一），**必须是带透明通道的 PNG**（RGBA / LA /
+- 源图复用 `reference`（`path` 或 `image_b64` / `image` 二选一），**必须是带透明通道的 PNG**（RGBA / LA /
   P+`tRNS`）：图生 3D 把输入当孤立物体，背景会被烧进网格。不传 alpha 或长边越界（256–1024）
   的图在 Host 提交期（base64 `400 invalid_request`）或执行前读盘（`path`）即拦截，不传过隧道，
   提示先过工坊「抹除背景」；边界取契约 `limits.mesh3d`（长边 256–1024、原始字节 ≤ 8 MiB）。
-  不接受蒙版与 `references`。
+  不接受蒙版与 `references`。工坊输入超长边时缩放并保留 Alpha，通过 `reference.sourcePath` 记录原作品；Worker 在解码后还校验实际 Alpha 内容，全透明 / 全不透明均拒绝。
 - 模型目录见契约 `MESH3D.models`：a 段只有 `hunyuan3d-2mini`（`tencent/Hunyuan3D-2mini`，
   `texture: false`，纯几何白模）。远端载荷为
   `{ tool, model, jobId, reference: { image_b64 }, mesh3d: { model, targetFaces, texture } }`，
   不读扩散 `pipeline` / `tasks`。
 - 一条任务只出一个产物：`outputs/<...>/01.glb`。Host 在**创建目录之前**校验 GLB 容器
   （魔数 / glTF 2.0 / 声明长度与实际字节一致 / 分块边界 / JSON 块可解析 / 至少一个三角面 /
-  ≤ `MESH3D.maxOutputBytes`），失败按 `mesh3d_invalid` 让任务失败且不留下半截产物目录。
+  ≤ `MESH3D.maxOutputBytes`、网格与贴图没有外部资源 URI），失败按 `mesh3d_invalid` 让任务失败且不留下半截产物目录。
 - 产物元数据：`meta.mediaType = "mesh3d"`，`meta.images[]` 每项 `mediaType: "mesh3d"` 与
   `mesh: { bytes, vertices, triangles, materials, hasTexture, sha256, version, meshes, generator }`；
   `meta.mesh3d = { model, targetFaces, texture }` 记录网格参数。`meta.sourceImage` / `meta.rootImage`
@@ -603,6 +605,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 - `Job.mediaType` 与历史条目同步透传 `mesh3d`；历史条目的 `images[].mesh` 只保留客户端需要的统计
   （`bytes / vertices / triangles / materials / hasTexture / sha256`），`item.mesh3d` 是模型信息。
   `/api/file` 对 `.glb` 回 `model/gltf-binary` 并支持 Range 206，供 Three.js 直接加载。
+- 当前运行时固定资产见 `worker/inference/mesh3d-assets.json`，白模无贴图与 UV 质量保证；已声明 `capabilities.tools` 的 Worker 若不含 `mesh3d`，Host 在远端提交前以 `load_failed` 提示更新。
 
 **商业视频生成（`cloud-api`，M4.1）**：
 
@@ -934,6 +937,16 @@ SVG / JSON 通道没有像素尺寸，`width` / `height` 为 `null`；文件不�
   （`generation` 只在 PNG 内嵌本插件生成元数据时非空；客户端据此提示「已识别生成参数」）
 - **错误**：`400 invalid_body`（字段缺失 / 非法 JSON）、`400 invalid_request`（超体积、不是 PNG/JPEG、尺寸过小）。
 - 导入作品与生成作品一样出现在 `/history` 与 `/history/tree`（`item.source === "import"`，独立根 `v1`），画廊与胶片条显示「导入」角标，不计入 AI 生成数量。
+
+#### `POST /api/mesh3d/preview`
+
+将舞台首次渲染的静态缩略图写回已有 3D 作品目录，供胶片条、版本树与作品库展示。
+
+- **请求体**：`{ "path": "outputs/…/01.glb", "data": "<PNG base64 或 data:image/png;base64,…>" }`。
+- `path` 必须指向当前工作区已登记、通过 GLB 校验且 `meta.mediaType = "mesh3d"` 的作品；不接受普通图片或工作区外路径。
+- `data` 必须是 320×320、8-bit RGB / RGBA、非交错 PNG，原始字节不超过 1 MiB；校验分块 CRC、结束标记、解压像素长度与行滤波器，再原子写入同目录 `preview.png`。
+- **响应**：`{ "ok": true }`；`GET /api/history` 的 `images[].previewUrl` 在文件存在时返回静态地址，否则为 `null`。预览写回失败不影响 GLB 查看与导出，再次打开时可重试。
+- **错误**：请求体不可解析 / 超限为 `400 invalid_body`，路径 / 作品 / PNG 校验失败为 `400 invalid_request`。
 
 #### `POST /api/local-upscale`
 

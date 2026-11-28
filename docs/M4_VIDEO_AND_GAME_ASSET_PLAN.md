@@ -1,6 +1,6 @@
 # M4 专项规划：AI 视频部署、游戏素材 / UI 基础设施与渐进式演进
 
-> **状态**：M4.0 底座算子、M4.1 硅基流动视频主链路、M4.2a/b/c 资产工坊、M4.2d 游戏 LoRA 风格锁定与 Ubisoft CHORD PBR 拆解、**M4.2e 深度几何 / 空间滤镜 / 双轨打光**、**M4.2f 三层混合算力与通用本机 CUDA Runner（2026-11-27）** 均已完成工程闭环；M4.2e 的 DA3-Small 端侧模型与云卡性能已实测，M4.2f 的 8 GB / 12 GB+ 本机 CUDA 性能复测留作发布前复核。M4.3 量化视频与 M4.4 3D 闭环待实施。
+> **状态**：M4.0 底座算子、M4.1 硅基流动视频主链路、M4.2a/b/c 资产工坊、M4.2d 游戏 LoRA 风格锁定与 Ubisoft CHORD PBR 拆解、**M4.2e 深度几何 / 空间滤镜 / 双轨打光**、**M4.2f 三层混合算力与通用本机 CUDA Runner（2026-11-27）** 均已完成工程闭环；M4.2e 的 DA3-Small 端侧模型与云卡性能已实测，M4.2f 的 8 GB / 12 GB+ 本机 CUDA 性能复测留作发布前复核。M4.3 量化视频待实施；**M4.4a 几何生成 / GLB 回传落盘 / 预览 / 版本树已落地并通过 RTX 3090 三次闭环（2026-11-28）**，T4、工坊真实点击、混合切换与镜像发布待补；M4.4b PBR 容器待实施。
 > **上位文档**：[`ROADMAP.md`](ROADMAP.md)、[`AIGC_STUDIO_STANDALONE_PLAN.md`](AIGC_STUDIO_STANDALONE_PLAN.md)  
 > **前置与延伸**：[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)（M3.5 双轨算力）、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)（24GB Ampere/Ada + `cu124` + `runtime` 无 `nvcc` 镜像）、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e 深度几何底座与光影空间特效）
 
@@ -11,7 +11,7 @@
 1. **面向通用个人创作者**：视频、游戏/UI、3D 三条线均坚持 `aigc-studio` 一贯的「开箱即用、低认知负担、渐进式披露」调性，不把复杂节点图 JSON 暴露给终端用户。
 2. **商业 API 以硅基流动（SiliconFlow）为主力**：协议设计兼容通用 OpenAI/fal 规范，但优先围绕硅基流动打通并实测（单一账号充值覆盖日常文生图与视频 API）；自建私有 Worker 与免费后端负责批量抽卡、量化视频、游戏后处理与隐私出图。
 3. **游戏素材 / UI 走「轻量确定性路线（路线 A）」**：不引入重型且易碎的 ComfyUI `custom_nodes` 容器栈，而是将高频刚需沉淀为 **纯 CPU 确定性算子 + 轻量商用友好 GPU 模型 + 优雅的 Stage 动作坞交互**。
-4. **先攻视频与游戏/UI 基础设施，3D 延后至 M4.4，并坚持「自部署为主（云端完整 PBR + 本机轻量几何）、商业 API 为辅」**：3D 完整 PBR 开源主力（TRELLIS.2 / Hunyuan3D 2.1）的贴图重投影/光栅化阶段强依赖重型 C++/CUDA 算子编译（`nvdiffrast`、`o-voxel`、`custom_rasterizer`），与当前 3.16 GB 无 `nvcc` 镜像冲突；因此延后至 M4.4 按**「独立 `aigc-worker-3d:devel` 云端自建全栈 PBR + 本机 6~8 GB 轻量几何白模（区分 CUDA/非 CUDA 边界）+ `cloud-api` 零等待补充」**三轨推进（详见 §4）。
+4. **3D 按 M4.4 的云端自部署边界推进**：几何白模先用免 CUDA 扩展的 `Hunyuan3D-2mini` 跑通，完整 PBR 的贴图重投影 / 光栅化重依赖再拆入独立 `aigc-worker-3d:devel` 容器；本机仅预览与导出，暂不接商业 3D API（详见 §4）。
 5. **效果优先 + 协议显式标识（不因非商用限制舍弃更优模型）**：
    - 本软件主要服务个人创作者，**不因非商用 / 研究许可限制而剔除质量更优的模型**；
    - 沿用并扩展 [`MODEL_ASSET_SPEC.md`](MODEL_ASSET_SPEC.md) 的 `license` / `licenseKind`（如 `open` / `non-commercial` / `research`）机制，在界面模型卡片与工具提示中清晰标注授权属性（如「仅限个人/非商用」「研究许可」），由创作者自行知情选用：
@@ -124,7 +124,7 @@
 
 > **边界调整（2026-11-26）**：M4.4 收敛为**纯云端 GPU 自部署方案，暂不接入商业 3D API**；本机端侧仅承担 Three.js `.glb` 交互预览，不强推无 CUDA 核显本机生 3D。完整硬件选型调研、仓库/协议改造清单与 Docker `devel` 拆包方案见专项规划 **[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)**。
 
-1. **轻量探路先行（M4.4a · 15–16 GB Kaggle/Colab T4）**：用免 CUDA 扩展编译的 **`Hunyuan3D-2mini`**（4.23 GB 权重，纯几何白模）或低显存版 **`SPAR3D`**（7.33 GB，`SPAR3D_LOW_VRAM=1` ~7 GB，带基础 PBR）先打通「图生 `.glb` → `/artifact` 流式回传 → Host `01.glb` 落盘 → Three.js `Mesh3DViewer` 预览 → 版本树追溯」全链路；
+1. **轻量几何闭环（M4.4a · RTX 3090 已验证，T4 待补）**：已用免 CUDA 扩展编译的 **`Hunyuan3D-2mini`**（3.82 GB 合并权重，纯几何白模）打通「图生 `.glb` → `/artifact` 二进制回传 → Host `01.glb` 落盘 → Three.js `Mesh3DViewer` 预览 / 缩略图写回 → 版本树追溯」。3090 连续三次通过，缓存请求约 46s、峰值 4,241 MiB；修复后 T4、工坊真实点击、2D/3D 混合切换、多题材质量与镜像发布待补。`SPAR3D` 仍为后续可选探路；
 2. **旗舰容器接力（M4.4b · 24 GB+ RunPod / Vast / Salad / 私有机）**：新增独立 **`aigc-worker-3d:devel`** 镜像（预装 `nvcc` 与预编译 `hy3dpaint/custom_rasterizer` / `nvdiffrast` / `o-voxel`），跑通 **`Hunyuan3D-2.1`**（Shape 10GB → Texture 21GB 分步卸载）与 **`TRELLIS.2-4B`**（MIT，原生 PBR），不污染现有 3.16 GB 2D 镜像。
 
 ---
@@ -143,4 +143,4 @@
 | **M4.2e：深度几何底座与光影空间特效**（工程闭环与离线验收完成，2026-11-27） | 详见 [`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)：<br>1. **深度几何底座**：端侧 `DA3-Small` INT8 ONNX（37 MB，实际 SHA-256 / CPU 前向通过）+ GPU Worker（`MoGe-2 ViT-L` / `DA3Mono-Large` / `DA3-Large`，按 `licenseKind` 静默标签展示）；<br>2. **空间滤镜（`depth-fx`）**：雾效（预设色板 / 前景保护 / 贴地低雾 / 聚散雾锚点与画笔）、大气透视、点击对焦景深 / 移轴、2.5D 视差呼吸预览；<br>3. **动态打光（`relight`）**：WebGL shader 融合 PBR 四通道 + depth 拖动光源，CPU 同方程兜底；GPU Worker 接入 `IC-Light`（`non-commercial` 标签）做生成式环境光重绘 | M4.2d + 端侧 Inference Worker | ✅ `depth / normal / depthfx / relit` 通道落盘与版本树复用；`check-client-depth-fx` 8 项、工坊渲染 42 项、感知 30 项、Host 工坊 11 项、Worker 43 项通过；GPU 高质量深度 / IC-Light 真机性能复测留作发布前复核 |
 | **M4.2f：三层混合算力与通用本机 CUDA Runner**（工程闭环完成，2026-11-27） | 详见 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](WORKSHOP_HYBRID_COMPUTE_PLAN.md)：<br>1. `WORKSHOP_COMPUTE_PROFILES` / `evaluateWorkshopCompute` 统一端侧 ONNX / 本机 CUDA / 仅云端门槛与缓存状态；<br>2. 四态徽章 + 未缓存时云端停靠 + 非阻塞本地切换提示，PBR / 深度 / IC-Light 偏好独立记忆；<br>3. `local-cuda-runner.js` + `local_workshop.py` 共享 `runtime/local-pbr/`，接入 DA3Mono-Large / DA3-Large / MoGe-2 ViT-L / IC-Light，并复用 `JobQueue` 串行槽位与进程树取消 | M4.2a–e | ✅ Host 14 项、工坊渲染 44 项、客户端全组 30/30 步、Worker 639 项通过；真实 Chromium 核对 1440×900 与 900×560，本机 CUDA 性能双档复测留作发布前复核 |
 | **M4.3：自建视频 Worker 量化加速落地** | `worker` 接入 `LTX-2 Loader` / `WanVideoLoader`（基于 `quant_accel.py` 的 FP8/GGUF + TeaCache + SageAttention 探测）+ MP4 导出 + 可选独立视频镜像 Tag | 24GB Pod（4090 / A5000）真机压测 | 24GB 单卡跑通至少 1 款蒸馏/量化视频模型并记录耗时/峰值显存/单条成本 |
-| **M4.4：云端 GPU 3D 资产自部署闭环** | 详见 [`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)（暂不接商业 3D API）：<br>1. **M4.4a（15–16 GB T4 探路闭环）**：接入 `Hunyuan3D-2mini` / `SPAR3D`，打通 `/artifact` `.glb` 回传、`server/output.js` 落盘、`Mesh3DViewer.jsx`（Three.js 预览）与版本树；<br>2. **M4.4b（24 GB+ `devel` 容器）**：独立 `aigc-worker-3d:devel` 预编译镜像跑通 `Hunyuan3D-2.1` / `TRELLIS.2-4B` 完整 PBR `.glb` | M4.2d 稳定 | `.glb` 端到端产出落盘、Three.js 交互预览可用、与 2D 参考图版本树完整关联 |
+| **M4.4：云端 GPU 3D 资产自部署闭环** | 详见 [`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)（暂不接商业 3D API）：<br>1. **M4.4a 已落地**：`Hunyuan3D-2mini` 几何运行时、`/artifact` `.glb` 回传、Host 落盘、Three.js 预览 / 缩略图与版本树；<br>2. **M4.4b 待实施**：独立 `aigc-worker-3d:devel` 预编译镜像接入 `Hunyuan3D-2.1` / `TRELLIS.2-4B` 完整 PBR `.glb` | M4.2d 稳定 | ✅ RTX 3090 同输入 / seed 连续三次生成与真实产物预览通过；a-1 / a-3 完成；a-2 / a-4 保留 T4、工坊真实点击、混合切换与镜像发布门槛，多题材质量待评估；白模样例非水密 |

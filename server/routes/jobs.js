@@ -8,6 +8,7 @@ import { JOB_CANCEL, LIMITS, TIMEOUTS, ROUTES } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 import { scanHistory, scanHistoryTree } from '../output.js'
 import { parseQuery, toInt } from '../route-kit.js'
+import { saveMesh3dPreview } from '../mesh3d-preview.js'
 
 /**
  * 出图请求体上限：图生图参考图与局部重绘蒙版都以 base64 上传，体积约为原始字节的 4/3，
@@ -25,6 +26,17 @@ const GENERATE_BODY_MAX_BYTES = Math.max(
  */
 export function createJobRoutes({ ctx, queue, log }) {
   return [
+    {
+      name: 'mesh3d-preview', path: ROUTES.mesh3dPreview.path, method: ROUTES.mesh3dPreview.method,
+      async handler(req, res) {
+        let body
+        try { body = await readJsonBody(req, { maxBytes: 2 * 1024 * 1024, strictObject: true }) }
+        catch (error) { return sendError(res, 400, 'invalid_body', String(error.message)) }
+        const result = await saveMesh3dPreview(ctx, body)
+        if (!result.ok) return sendError(res, 400, 'invalid_request', result.message)
+        sendJson(res, 200, result)
+      },
+    },
     {
       name: 'generate',
       path: ROUTES.generate.path,

@@ -826,6 +826,20 @@ export function buildScenarios() {
       history: historyItems,
       props: { initialPrompt: HERO_PROMPT },
     },
+    'workshop-mesh3d': {
+      kind: 'studio', state: states.ready, history: WORKSHOP_HISTORY,
+      props: { view: 'workshop', workshopInitialTool: 'mesh3d',
+        workshopEntry: { image: { ...SHIELD_SOURCE_IMG, url: SHIELD_CUTOUT_CHANNEL.url }, item: WORKSHOP_SHIELD_ITEM } },
+    },
+    'studio-mesh3d': {
+      kind: 'studio', state: states.ready,
+      props: { workspaceMode: 'work' },
+      history: [{ jobId: 'preview-mesh', mediaType: 'mesh3d', prompt: '合成几何 · 预览交互测试',
+        presetId: 'hunyuan3d-2mini', finishedAt: at(-90), images: [{
+          path: 'outputs/synthetic/01.glb', file: '01.glb', url: '/__preview/mesh3d.glb', mediaType: 'mesh3d',
+          mesh: { vertices: 1261, triangles: 2304, materials: 1 },
+        }] }],
+    },
     'studio-portrait': {
       kind: 'studio',
       state: states.ready,

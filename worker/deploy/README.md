@@ -1,5 +1,7 @@
 # 私有 GPU Worker 部署
 
+**云端 3D（2026-11-28，源码已接入、镜像未发布）**：`tool=mesh3d` 使用固定 revision/SHA 的 Hunyuan3D-2mini 白模运行时，首次按需准备形状依赖与约 3.82 GB 合并权重。真实 RTX 3090 连续三次通过（缓存请求约 46s、峰值 4,241 MiB，详见 [`专项规划 §6`](../../docs/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)）；修复了 Transformers 5 DINOv2 权重映射，并跳过上游无关 PyMeshLab 聚合入口，**不需要 libGL / PyMeshLab / CUDA 扩展**。T4 修复后性能仍因排队未完成。此前发布的 LoRA 镜像不包含这些源码，需更新源码或构建新镜像；已上报 `/health.capabilities.tools` 的节点若不含 `mesh3d`，Host 在远端提交前提示更新。基础 2D 镜像依赖清单本轮未增加 3D 依赖。
+
 长驻 Worker 是「固定地址 + Bearer Token」的 HTTP 服务，不依赖 ntfy / cloudflared。
 本文覆盖 Docker、systemd、SSH 隧道与反代四种形态，以及排障命令。
 

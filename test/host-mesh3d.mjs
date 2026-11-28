@@ -25,6 +25,8 @@ import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
+import { crc32 } from '../server/bundle.js'
 
 import { createApp } from '../server/app.js'
 import { inspectGlb } from '../server/mesh3d.js'
@@ -678,6 +680,50 @@ async function main() {
       rebuilt.writeUInt32LE(jsonPadded.length, 12)
       rebuilt.writeUInt32LE(total, 8)
       assert.equal(inspectGlb(rebuilt).ok, false, '空网格必须被拒绝')
+    })
+
+    await check('缩放的 inline 输入保留 sourcePath 和同一版本树', async () => {
+      const res = await postGenerate(host.origin, { tool: 'mesh3d',
+        reference: { image_b64: headerOnlyPng(512, 512, 6).toString('base64'), sourcePath: sourceRelative } })
+      const job = await waitUntilJob(host.origin, res.body.id, (snapshot) => snapshot.status === 'done')
+      const item = await findHistoryItem(host.origin, job.id)
+      assert.equal(item.sourceImage, sourceRelative)
+      assert.equal(item.mediaType, 'mesh3d')
+    })
+
+    await check('320px 预览写回、历史读取与路径边界', async () => {
+      const item = await findHistoryItem(host.origin, doneJobId)
+      const path = item.images[0].path
+      const chunk = (type, bytes) => {
+        const tag = Buffer.from(type), head = Buffer.alloc(4), sum = Buffer.alloc(4)
+        head.writeUInt32BE(bytes.length); sum.writeUInt32BE(crc32(Buffer.concat([tag, bytes])))
+        return Buffer.concat([head, tag, bytes, sum])
+      }
+      const ihdr = headerOnlyPng(320, 320, 6).subarray(16, 29)
+      const png = Buffer.concat([PNG_SIGNATURE, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.alloc((320 * 4 + 1) * 320))), chunk('IEND', Buffer.alloc(0))])
+      const data = png.toString('base64')
+      const post = (body) => json(host.origin, ROUTES.mesh3dPreview.path, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      assert.equal((await post({ path, data })).status, 200)
+      const refreshed = await findHistoryItem(host.origin, doneJobId)
+      assert.ok(refreshed.images[0].previewUrl.includes('preview.png'))
+      assert.equal((await fetch(new URL(refreshed.images[0].previewUrl, host.origin))).status, 200)
+      assert.equal((await post({ path, data: headerOnlyPng(64, 64).toString('base64') })).status, 400)
+      assert.equal((await post({ path, data: headerOnlyPng(320, 320).toString('base64') })).status, 400, 'header-only PNG is not a thumbnail')
+      assert.equal((await post({ path: sourceRelative, data })).status, 400)
+      assert.equal((await post({ path: '../escape.glb', data })).status, 400)
+    })
+
+    await check('Worker 未声明 3D 时前置拒绝，不提交远端任务', async () => {
+      const saved = app.session.remoteCapabilities
+      const before = mock.state.generateBodies.length
+      app.session.remoteCapabilities = { ...saved, tools: ['generate', 'upscale'] }
+      try {
+        const res = await postGenerate(host.origin, { tool: 'mesh3d', reference: { path: sourceRelative } })
+        const job = await waitUntilJob(host.origin, res.body.id, (snapshot) => snapshot.status === 'failed')
+        assert.equal(job.error.code, 'load_failed')
+        assert.equal(mock.state.generateBodies.length, before)
+      } finally { app.session.remoteCapabilities = saved }
     })
   } finally {
     await cleanup()

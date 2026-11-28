@@ -1,0 +1,14 @@
+{
+  "repo": "tencent/Hunyuan3D-2mini",
+  "revision": "f90a0f7df7d5e6f71109cf333f6a95a0ae3194a6",
+  "sourceRevision": "f8db63096c8282cb27354314d896feba5ba6ff8a",
+  "sourceSha256": "52b7c9647e457f9b4055e3488e06e675117eae01d6c48b28d8ec1b869a697b2c",
+  "sourceUrl": "https://codeload.github.com/Tencent-Hunyuan/Hunyuan3D-2/tar.gz/f8db63096c8282cb27354314d896feba5ba6ff8a",
+  "license": "Tencent Hunyuan Non-Commercial",
+  "steps": 5,
+  "config": "hunyuan3d-dit-v2-mini-turbo/config.yaml",
+  "files": [
+    { "path": "hunyuan3d-dit-v2-mini-turbo/config.yaml", "sha256": "be28205844da01bd5d3c5ba5160f5886fb9765d542483f9d12bda8f17324db5e" },
+    { "path": "hunyuan3d-dit-v2-mini-turbo/model.fp16.safetensors", "bytes": 3822584202, "sha256": "bdbcef30dd0149a281e17d5b5b1fdad1122c904e098a42f3100e04e03c247bc4" }
+  ]
+}

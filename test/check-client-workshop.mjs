@@ -168,7 +168,7 @@ await check('工坊页：单行顶栏分栏平铺 / 侧栏 / 画布 / 参数 / �
         'ofs-workshop': 1,
         // 顶栏只有工具胶囊这一行：三个领域各一枚独立胶囊，八个工具一次平铺。
         'ofs-workshop-head': 1,
-        'ofs-workshop-tool': WORKSHOP.tools.length,
+        'ofs-workshop-tool': WORKSHOP.tools.length + 1,
         'ofs-workshop-cluster': 3,
         'ofs-workshop-cluster-label': 3,
         'ofs-workshop-cluster-thumb': 3,
@@ -215,11 +215,11 @@ await check('工坊页：单行顶栏分栏平铺 / 侧栏 / 画布 / 参数 / �
     const tools = nodesByClass(tree, 'ofs-workshop-tool')
     assert.deepEqual(
       tools.map((node) => node.props['data-tool']),
-      ['cutout', 'vectorize', 'tile', 'pixel-snap', 'sprite-slice', 'pbr', 'depth-fx', 'relight'],
+      ['cutout', 'vectorize', 'tile', 'pixel-snap', 'sprite-slice', 'pbr', 'mesh3d', 'depth-fx', 'relight'],
       '工具按「平面与提取 → 游戏与 3D → 光影与空间」顺序平铺',
     )
     assert.equal(countByClass(clusters[0], 'ofs-workshop-tool'), 3, '平面与提取胶囊装三个工具')
-    assert.equal(countByClass(clusters[1], 'ofs-workshop-tool'), 3, '游戏与 3D 胶囊装三个工具')
+    assert.equal(countByClass(clusters[1], 'ofs-workshop-tool'), 4, '游戏与 3D 胶囊装四个入口（3D 任务不增加 WORKSHOP.tools）')
     assert.equal(countByClass(clusters[2], 'ofs-workshop-tool'), 2, '光影与空间胶囊装两个工具')
     assert.ok(
       tools.every((node) => node.props['data-thumb-key'] === node.props['data-tool']),
@@ -1031,7 +1031,7 @@ await check('静默感知：完整画作首屏落在抹除背景，画布顶边�
     assert.equal(countByClass(tree, 'ofs-workshop-scene'), 0, '不再渲染通栏场景卡片')
     assert.equal(countByClass(tree, 'ofs-workshop-scene-chip'), 0, '不再渲染 6 枚场景芯片')
     // 八个工具一次平铺，没有任何折叠开关。
-    assert.equal(countByClass(tree, 'ofs-workshop-tool'), WORKSHOP.tools.length)
+    assert.equal(countByClass(tree, 'ofs-workshop-tool'), WORKSHOP.tools.length + 1)
     assert.equal(countByClass(tree, 'ofs-workshop-tools-toggle'), 0, '工具全部平铺，不做折叠')
 
     const cutout = nodesByClass(tree, 'ofs-workshop-tool').find((node) => node.props['data-tool'] === 'cutout')
@@ -2780,6 +2780,35 @@ await check('M4.2f 深度队列取消：点取消按钮同步调用 cancelJob �
   } finally {
     client.unmount()
   }
+})
+
+await check('3D 入口：独立任务面板、真实 Alpha 校验与云端来源限制', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    const data = new Uint8ClampedArray(256 * 256 * 4).fill(255)
+    const pixels = { width: 256, height: 256, data }
+    const { props } = workshopProps(client, { initialEntry: sourceEntry,
+      props: { initialTool: 'mesh3d', testSourcePixels: pixels } })
+    props.actions.runMesh3d = async () => ({ ok: true, jobId: 'mesh' })
+    let tree = await client.mountRaw(client.components.Workshop, props)
+    await client.settle()
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-mesh3d-action'), 1)
+    let submit = nodesByClass(tree, 'ofs-mesh3d-action')[0]
+    assert.ok(collectText(submit).join('').includes('透明背景'))
+    assert.equal(findNodes(submit, (node) => node.type === 'button')[0].props.disabled, true)
+    const alphaData = new Uint8ClampedArray(data)
+    alphaData[3] = 0
+    props.testSourcePixels = { ...pixels, data: alphaData }
+    tree = await client.rerenderRaw()
+    await client.settle()
+    tree = await client.rerenderRaw()
+    submit = nodesByClass(tree, 'ofs-mesh3d-action')[0]
+    assert.equal(findNodes(submit, (node) => node.type === 'button')[0].props.disabled, false)
+    props.compute = { ...props.compute, provider: 'cloud-api' }
+    tree = await client.rerenderRaw()
+    assert.ok(collectText(nodesByClass(tree, 'ofs-mesh3d-action')[0]).join('').includes('私有 GPU Worker'))
+  } finally { client.unmount() }
 })
 
 await check('序列帧查看：切回图集暂停播放，返回逐帧保留选中帧，换图恢复默认视图', async () => {

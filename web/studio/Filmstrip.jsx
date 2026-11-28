@@ -75,12 +75,16 @@ function entryOfNode(node) {
   if (!node || !node.path) return null
   return {
     image: {
+      ...(node.item?.images?.find((image) => image.path === node.path) || {}),
       path: node.path,
       url: node.url || '',
       file: node.file || '',
       width: node.width,
       height: node.height,
       seed: node.seed,
+      mediaType: node.mediaType || 'image',
+      previewUrl: node.previewUrl || null,
+      mesh: node.mesh || null,
     },
     item: node.item || null,
   }
@@ -328,6 +332,7 @@ export function Filmstrip(props) {
     kindOutpaint: t('studio.filmstrip.versionKind.outpaint'),
     // 工坊加工（M4.2c）：独立版本类型，优先显示具体工具名与通道数。
     kindWorkshop: t('studio.filmstrip.versionKind.workshop'),
+    kindMesh3d: t('studio.mesh3d.convert'),
     workshopChannels: t('studio.filmstrip.workshopChannels'),
     workshopTools: {
       'pixel-snap': t('studio.workshop.tool.pixel-snap'),
@@ -521,7 +526,7 @@ export function Filmstrip(props) {
                 ? (Number(thumbNode.duration) > 0
                     ? formatText(t('studio.video.seconds'), { seconds: Number(thumbNode.duration) })
                     : t('unit.video'))
-                : `${Math.max(1, Number(rootCard.count) || 1)} ${t('unit.image')}`
+                : thumbNode.mediaType === 'mesh3d' ? 'GLB · 3D' : `${Math.max(1, Number(rootCard.count) || 1)} ${t('unit.image')}`
             return (
               <div className="ofs-batch" key={rootCard.path} data-root={rootCard.path} data-work-path={thumbNode.path}>
                 <div className="ofs-batch-thumbs">
@@ -577,7 +582,9 @@ export function Filmstrip(props) {
                         modelMeta.full,
                       ].filter(Boolean).join(' · ')}
                     >
-                      {thumbNode.mediaType === 'video' ? (
+                      {thumbNode.mediaType === 'mesh3d' ? (
+                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl ? <img src={thumbNode.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-badge">3D</span></span>
+                      ) : thumbNode.mediaType === 'video' ? (
                         <video
                           className="ofs-thumb-video"
                           src={`${thumbNode.url}#t=0.1`}

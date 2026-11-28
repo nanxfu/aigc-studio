@@ -108,7 +108,7 @@ function positiveEdge(value) {
   return Number.isFinite(number) && number > 0 ? Math.round(number) : null
 }
 
-const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v)$/i
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|glb|gltf|bin|ktx2)$/i
 
 /**
  * 把一个来源（作品条目 `{ image, item }`、槽位项、图片对象或路径字符串）归一成槽位项。
@@ -127,7 +127,7 @@ export function referenceItemOf(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const holder = value
   const image = holder.image && typeof holder.image === 'object' ? holder.image : holder
-  if (holder.mediaType === 'video' || image.mediaType === 'video') return null
+  if (['video', 'mesh3d'].includes(holder.mediaType) || ['video', 'mesh3d'].includes(image.mediaType)) return null
   const path = referenceSlotPathOf(image.path || holder.path)
   if (!path || VIDEO_EXT_RE.test(path)) return null
   const url = typeof image.url === 'string' && image.url

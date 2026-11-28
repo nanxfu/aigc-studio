@@ -438,10 +438,9 @@ def validate_workshop_spec(spec: dict, tool: str, *, limits_for) -> tuple[dict, 
 MESH3D_PIPELINE_LOADER = "mesh3d"
 
 # 远端模型目录（与契约 ``MESH3D.models`` 同值）：id → (HF 仓库, 是否支持贴图, 是否已接入实现)。
-# M4.4a-1 只落契约与链路，真实几何推理在 M4.4a-2 接入；接入前 ``implemented=False``，
-# 执行期给出「尚未接入」的明确失败，而不是让请求撞到未知 loader 后报内部错误。
+# 2mini 几何运行时已接入；贴图仍不支持。
 MESH3D_MODELS: dict[str, tuple[str, bool, bool]] = {
-    "hunyuan3d-2mini": ("tencent/Hunyuan3D-2mini", False, False),
+    "hunyuan3d-2mini": ("tencent/Hunyuan3D-2mini", False, True),
 }
 
 # 缺省模型 id（与契约 MESH3D.defaultModel 同值）。

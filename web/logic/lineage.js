@@ -32,7 +32,7 @@ const PENDING_STATUS = Object.freeze({
 })
 
 /** 版本类型：文生 / 整图重绘 / 局部涂抹 / 高清放大 / 扩图 / 工坊加工。 */
-export const LINEAGE_KINDS = Object.freeze(['text', 'img2img', 'inpaint', 'upscale', 'outpaint', 'workshop'])
+export const LINEAGE_KINDS = Object.freeze(['text', 'img2img', 'inpaint', 'upscale', 'outpaint', 'workshop', 'mesh3d'])
 
 /** 旧数据回溯 rootImage 的层数上限，与 Host 侧 resolveRootImage 保持一致。 */
 const ROOT_LOOKBACK = 8
@@ -175,6 +175,7 @@ export function pendingKindOf(job) {
   if (!job || typeof job !== 'object') return KIND_TEXT
   // 阶段十五 Phase B：Host 的 job 公开载荷带 tool，高清放大 / 扩图走各自独立的版本类型。
   const tool = textOf(job.tool)
+  if (tool === 'mesh3d') return 'mesh3d'
   if (tool === 'upscale') return KIND_UPSCALE
   if (tool === 'outpaint') return KIND_OUTPAINT
   if (['remove-bg', 'pbr', 'depth', 'relight'].includes(tool)) return KIND_WORKSHOP
@@ -382,7 +383,8 @@ export function buildLineage(input) {
     // kind 判定顺序：高清放大 → 扩图 → 局部重绘 → 工坊加工 → 有父图即整图重绘 → 纯文生图。
     // 工坊产物同样带 `sourceImage`（挂在来源作品的版本树下），必须排在 img2img 之前，
     // 否则抹除背景 / PBR / 像素对齐会被误标成「整图重绘」。
-    const kind = item.upscale === true
+    const kind = item.mediaType === 'mesh3d'
+      ? 'mesh3d' : item.upscale === true
       ? KIND_UPSCALE
       : item.outpaint === true
         ? KIND_OUTPAINT
@@ -401,7 +403,9 @@ export function buildLineage(input) {
         url: textOf(image.url),
         file: textOf(image.file),
         // 媒体类型（M4.1）：胶片条缩略图据此决定用 <img> 还是 <video>。
-        mediaType: image.mediaType === 'video' ? 'video' : 'image',
+        mediaType: ['video', 'mesh3d'].includes(image.mediaType) ? image.mediaType : 'image',
+        previewUrl: textOf(image.previewUrl),
+        mesh: image.mesh || null,
         duration: image.mediaType === 'video' && Number.isFinite(image.duration) ? image.duration : null,
         width: numberOrNull(image.width),
         height: numberOrNull(image.height),
@@ -699,6 +703,8 @@ export function lineagePanelRows(root, byPath, drafts, pendingJobs) {
       workshopTool: textOf(node.workshopTool) || workshopToolOfJob(node.job),
       channelCount: Number.isFinite(Number(node.channelCount)) ? Math.max(0, Math.floor(Number(node.channelCount))) : 0,
       url: textOf(node.url),
+      mediaType: node.mediaType || 'image',
+      previewUrl: textOf(node.previewUrl),
       file: textOf(node.file),
       width: node.width === undefined ? null : node.width,
       height: node.height === undefined ? null : node.height,

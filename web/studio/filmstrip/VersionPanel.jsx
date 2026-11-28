@@ -54,6 +54,7 @@ const KIND_ICONS = Object.freeze({
   upscale: 'expand',
   outpaint: 'frame',
   workshop: 'frame',
+  mesh3d: 'cube',
 })
 
 /** 工坊产物的图标按具体工具取，缺省回落「画面」——与工坊工具条的图标口径一致。 */
@@ -97,6 +98,7 @@ function workshopToolOf(row) {
  * 回落到「工坊加工」——不能让它落到「整图重绘」，那会把一次确定性加工说成重新生成。
  */
 function kindLabelOf(labels, kind, row) {
+  if (kind === 'mesh3d') return pickText(labels.kindMesh3d, '3D')
   if (kind === 'workshop') {
     const toolLabels = labels.workshopTools && typeof labels.workshopTools === 'object' ? labels.workshopTools : {}
     return pickText(toolLabels[workshopToolOf(row)], pickText(labels.kindWorkshop, '工坊加工'))
@@ -161,7 +163,9 @@ function VersionRow(props) {
       <span className="ofs-version-thumb">
         {ghost
           ? <span className="ofs-version-thumb-ghost" aria-hidden="true" />
-          : (row.url ? <img src={row.url} alt={rowSummary === '—' ? '' : rowSummary} loading="lazy" draggable={false} /> : null)}
+          : row.mediaType === 'mesh3d'
+            ? (row.previewUrl ? <img src={row.previewUrl} alt="3D" loading="lazy" /> : <Icon name="cube" size={18} />)
+            : (row.url ? <img src={row.url} alt={rowSummary === '—' ? '' : rowSummary} loading="lazy" draggable={false} /> : null)}
       </span>
       <span className="ofs-version-prompt">{rowSummary}</span>
       {summary.active ? (

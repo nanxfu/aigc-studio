@@ -80,6 +80,14 @@ def materialize_results(job, results: list[dict]) -> list[dict]:  # noqa: ANN001
     ``artifactError``，其它张仍按二进制交付；Host 会按「无 sha256」回退成 inline 解码。
     """
     mode = str(getattr(job, "result_mode", "inline") or "inline")
+    # New 3D runners hand over raw bytes: binary never incurs a base64 round trip.
+    if mode != "binary":
+        results = [
+            {**{key: value for key, value in item.items() if key != "glb_bytes"},
+             "glb_b64": base64.b64encode(item["glb_bytes"]).decode("ascii")}
+            if isinstance(item, dict) and isinstance(item.get("glb_bytes"), bytes) else item
+            for item in results
+        ]
     if mode != "binary" or not results:
         return results
     directory = artifact_dir_of(job)
@@ -90,22 +98,28 @@ def materialize_results(job, results: list[dict]) -> list[dict]:  # noqa: ANN001
             continue
         field = ""
         encoded = ""
+        raw = item.get("glb_bytes")
+        if isinstance(raw, bytes) and raw:
+            field = "glb_bytes"
         for name in PAYLOAD_KINDS:
             value = item.get(name)
-            if isinstance(value, str) and value:
+            if not field and isinstance(value, str) and value:
                 field, encoded = name, value
                 break
         if not field:
             # 已经是元数据（例如重复调用）或异常条目：原样保留，幂等。
             output.append(item)
             continue
-        extension, media_type = PAYLOAD_KINDS[field]
+        extension, media_type = ("glb", MEDIA_TYPE_GLTF) if field == "glb_bytes" else PAYLOAD_KINDS[field]
         name = f"{index}.{extension}"
         try:
-            data = base64.b64decode(encoded, validate=True)
+            data = raw if field == "glb_bytes" else base64.b64decode(encoded, validate=True)
             _write_bytes(os.path.join(directory, name), data)
         except Exception as exc:  # noqa: BLE001 - 单张失败不影响同批其它张
             fallback = dict(item)
+            if field == "glb_bytes":
+                fallback.pop(field)
+                fallback["glb_b64"] = base64.b64encode(raw).decode("ascii")
             fallback["artifactError"] = f"{type(exc).__name__}: {exc}"
             output.append(fallback)
             continue

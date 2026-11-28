@@ -164,6 +164,8 @@ await check('参考图纯逻辑：槽位增删 / 去重 / 上限 / 路径归一'
     '两个根的作品可以同时挂在槽位里',
   )
   assert.equal(referenceAdd([], 'outputs/20261120-120000-job-vid/01.mp4').ok, false, '视频文件不能进入参考图槽')
+  assert.equal(referenceAdd([], 'outputs/mesh/01.glb').ok, false, 'GLB 不能进入参考图槽')
+  assert.equal(referenceAdd([], { image: { path: 'outputs/mesh/01.png', mediaType: 'mesh3d' } }).ok, false, '3D 媒体不能伪装成图片参考')
   assert.equal(
     referenceAdd([], { image: { path: 'outputs/20261120-120000-job-vid/01.png', mediaType: 'video' } }).ok,
     false,

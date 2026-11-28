@@ -31,7 +31,7 @@
 
 import React from 'react'
 
-import { SETTINGS, WORKSHOP } from '../../shared/contract.js'
+import { MESH3D, SETTINGS, WORKSHOP } from '../../shared/contract.js'
 import { fetchLocalHardware } from '../api/localModels.js'
 import { saveSettings, importImageFile, submitGenerate } from '../api/resources.js'
 import { submitWorkshopOp } from '../api/workshop.js'
@@ -187,6 +187,10 @@ export function useStudio(props) {
   const [workshopOpBusy, setWorkshopOpBusy] = React.useState(false)
   const [workshopLaunchOptions, setWorkshopLaunchOptions] = React.useState({})
   const [workshopJobId, setWorkshopJobId] = React.useState('')
+  const [mesh3dJobId, setMesh3dJobId] = React.useState('')
+  const mesh3dSourceRef = React.useRef('')
+  const workshopFocusRef = React.useRef('')
+  const [mesh3dError, setMesh3dError] = React.useState('')
 
   const ui = useStudioUi({
     t,
@@ -348,7 +352,7 @@ export function useStudio(props) {
    * 判定只在组合层做一次（纯函数 `isImportLockedOf`），Rail / ChatPanel 只消费布尔值；
    * `new_draft` 空白画布下 selected 恒为 null，天然不锁。
    */
-  const importLocked = isImportLockedOf(
+  const importLocked = library.selected?.image?.mediaType === 'mesh3d' || isImportLockedOf(
     library.workspaceMode === 'work' ? library.selected : null,
     library.items,
   )
@@ -1108,6 +1112,7 @@ export function useStudio(props) {
    *   （导入完成、删除回退这类入口自己有提示语，避免后弹的提示覆盖主提示）
    */
   function recallTarget(target, options = {}) {
+    if (target?.image?.mediaType === 'mesh3d') return
     const notice = options.notice !== false
     if (isBareImportOf(target)) {
       if (form.dirty || form.draftEditing) {
@@ -1214,6 +1219,7 @@ export function useStudio(props) {
         previewWork({
           image: firstOut,
           item: {
+            mediaType: firstOut.mediaType,
             jobId: job.id,
             prompt: job.params && typeof job.params.prompt === 'string' ? job.params.prompt : '',
             presetId: job.presetId || (job.params && job.params.presetId) || '',
@@ -1362,9 +1368,9 @@ export function useStudio(props) {
    *   （没有选中时进入空工坊，侧栏可从最近作品里挑）。
    */
   function openWorkshop(entry, initialTool = '', launchOptions = {}) {
-    const candidate = entry && entry.image && entry.image.mediaType !== 'video'
+    const candidate = entry && entry.image && !['video', 'mesh3d'].includes(entry.image.mediaType)
       ? entry
-      : (library.workspaceMode === 'work' && library.selected && library.selected.image && library.selected.image.mediaType !== 'video'
+      : (library.workspaceMode === 'work' && library.selected && library.selected.image && !['video', 'mesh3d'].includes(library.selected.image.mediaType)
         ? library.selected
         : null)
     if (candidate && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
@@ -1375,7 +1381,7 @@ export function useStudio(props) {
     if (ui.view !== 'workshop' || entry?.image) setWorkshopEntry(candidate)
     setWorkshopLaunchOptions(launchOptions)
     // 只有显式指定目标工具时才锁定初始工具；普通切进工坊留空，交给工坊 Jev 感知层决定默认工具。
-    setWorkshopInitialTool(typeof initialTool === 'string' && WORKSHOP.tools.includes(initialTool) ? initialTool : '')
+    setWorkshopInitialTool(typeof initialTool === 'string' && (WORKSHOP.tools.includes(initialTool) || initialTool === 'mesh3d') ? initialTool : '')
     ui.setView('workshop')
     ui.setZoom(false)
     ui.setCompareOpen(false)
@@ -1386,6 +1392,38 @@ export function useStudio(props) {
   function closeWorkshop() {
     ui.setView('studio')
   }
+
+  async function runMesh3d({ sourcePath, imageB64, targetFaces }) {
+    if (workshopOpBusy) return { ok: false, message: t('studio.mesh3d.submitting') }
+    setMesh3dError('')
+    setWorkshopOpBusy(true)
+    try {
+      const result = await alive(submitGenerate({ tool: MESH3D.op,
+        reference: { image_b64: imageB64, sourcePath },
+        mesh3d: { model: MESH3D.defaultModel, targetFaces, texture: false } }))
+      if (!result?.ok) return result
+      trackQueueJob(result.data.id)
+      mesh3dSourceRef.current = sourcePath
+      setMesh3dJobId(result.data.id)
+      host.refresh()
+      return { ok: true, jobId: result.data.id }
+    } finally { setWorkshopOpBusy(false) }
+  }
+
+  React.useEffect(() => {
+    if (!mesh3dJobId) return
+    const job = stateJobs(state).find((entry) => entry.id === mesh3dJobId)
+      || (state?.lastJob?.id === mesh3dJobId ? state.lastJob : null)
+    if (!job || !['done', 'failed', 'cancelled'].includes(job.status)) return
+    setMesh3dJobId('')
+    if (job.status === 'done') {
+      library.loadHistory?.()
+      if (ui.view === 'workshop' && workshopFocusRef.current === mesh3dSourceRef.current) reviewJob(job)
+    } else if (job.status === 'failed') {
+      setMesh3dError(job.error?.message || t('studio.mesh3d.submitFailed'))
+      ui.fail(job.error?.code, job.error?.message)
+    }
+  }, [mesh3dJobId, state?.jobs, state?.lastJob])
 
   /**
    * 提交一次工坊 GPU 后处理算子：`{ op:'remove-bg'|'pbr'|'depth'|'relight', path, model?, execution?, options? }`。
@@ -1680,6 +1718,10 @@ export function useStudio(props) {
   function handleWorkspaceChanged(event) {
     ui.dismissHandoffReceipt?.()
     setWorkshopLaunchOptions({})
+    setMesh3dJobId('')
+    mesh3dSourceRef.current = ''
+    workshopFocusRef.current = ''
+    setMesh3dError('')
     imageTool.resetWorkspace()
     form.rebaseWorkspace()
     // 对话历史按工作区隔离：切过去载入目标工作区自己的线程，不把旧工作区的消息带过去。
@@ -1886,11 +1928,15 @@ export function useStudio(props) {
       closeWorkshop,
       workshopSaved,
       runWorkshopOp,
+      runMesh3d,
       workshopEntry,
       workshopInitialTool,
       workshopLaunchOptions,
       workshopOpBusy,
       workshopJobId,
+      mesh3dJobId,
+      mesh3dError,
+      setWorkshopFocus: (path) => { workshopFocusRef.current = path },
     },
   }
 }

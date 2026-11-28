@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### M4.4a 云端 3D 几何生成、预览与工坊入口（2026-11-28）
+
+- Worker 接入固定源码 / 权重 revision 与 SHA-256 的 Hunyuan3D-2mini：3.82 GB 合并权重、透明 RGBA 预检、5 步 turbo、网格简化及原始 GLB 二进制交付；任务间释放扩散 / 几何模型，专属缓存 LRU 默认 30 GiB。修复 Transformers 5 DINOv2 键名 / SwiGLU 兼容与 headless PyMeshLab 聚合导入问题，无需 CUDA 扩展或 libGL，基础 2D 镜像依赖清单未变。
+- 工坊「游戏与 3D」与舞台动作坞新增「转 3D 模型」，支持输入缩放与来源版本继承、重复提交抑制、完成自动查看及后台不抢焦点；保持 `mesh3d` 为独立任务。Three.js 懒加载提供旋转 / 缩放 / 键盘操作、材质 / 线框 / 法线、复位与 GLB 导出；首次预览通过 `POST /api/mesh3d/preview` 写回 320×320 PNG，列表只显示静态缩略图。
+- 真实 RTX 3090 同一透明盾牌 / seed 连续三次生成通过：每份 40,000 三角面 / 961,092 字节，缓存完整请求约 46s、峰值 4,241 MiB，Host 落盘 / 预览 / 缩略图写回均通过；实例及 Kaggle Kernel 已清理。`npm test` 86/86 步、Worker 683 项（3D 专项 38 项）、Host 3D 15/15 与构建通过，详见 [`专项验收`](docs/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
+- 修复后 T4 性能、工坊真实点击提交、2D→3D→2D 混合切换、多题材质量与新 Worker 镜像发布仍待完成。当前为非商用几何白模，样例非水密，无纹理 / UV / PBR 或直接 3D 打印保证；SPAR3D 与旗舰 PBR 容器继续待实施。
+
 ### 个人创作闭环：本地 LoRA、重绘继承与 FLUX.2 本机四档（2026-11-28）
 
 - 风格区支持选择/填写本地 `.safetensors` 文件，校验后以 SHA-256 资产 ID 托管；本轮仅供 `local-gpu` 使用，未实现远端文件上传。本机 HF 模型/LoRA 下载与 Salad 容器复用现有 HF Token。

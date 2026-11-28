@@ -1014,7 +1014,13 @@ export function normalizeMesh3dRequest(request) {
     const buffer = Buffer.from(base64, 'base64')
     const checked = validateMesh3dPngBuffer(buffer)
     if (!checked.ok) return checked
-    reference = { path: null, imageB64: base64 }
+    let sourcePath = null
+    if (raw.sourcePath) {
+      const source = normalizeOutputImagePath(raw.sourcePath, '来源图')
+      if (!source.ok) return source
+      sourcePath = source.path
+    }
+    reference = { path: null, imageB64: base64, sourcePath }
   }
 
   return {

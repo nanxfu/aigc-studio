@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
 import { HERO_PROMPT, libraryResponse, NOW, buildScenarios } from './preview/scenarios.mjs'
+import { mesh3dFixture } from './preview/mesh3d-fixture.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const OUT_DIR = join(ROOT, 'tools/.preview')
@@ -165,6 +166,11 @@ function previewPlugin(scenarios) {
           return
         }
 
+        if (pathname === '/__preview/mesh3d.glb') {
+          res.setHeader('content-type', 'model/gltf-binary')
+          res.end(mesh3dFixture())
+          return
+        }
         if (pathname.startsWith('/__preview/live/')) {
           const rel = decodeURIComponent(pathname.slice('/__preview/live/'.length))
           const filePath = resolve(LIVE_DIR, rel)

@@ -63,7 +63,8 @@
     "js-yaml": "^4.3.2",
     "onnxruntime-web": "1.22.0",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "three": "0.180.0"
   },
   "devDependencies": {
     "electron": "^44.4.2",

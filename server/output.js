@@ -781,6 +781,8 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
             duration: image.mediaType === 'video' && Number.isFinite(image.duration) ? image.duration : null,
             // 3D 产物的网格统计（M4.4a）：来源是落盘时写入的 meta，脏数据按 null。
             mesh: imageMediaType === 'mesh3d' ? normalizeMeshStats(image.mesh) : null,
+            previewUrl: imageMediaType === 'mesh3d' && await stat(join(resolvedDir, 'preview.png')).then((info) => info.isFile(), () => false)
+              ? fileUrl(ctx, toRelative(ctx, join(resolvedDir, 'preview.png'))) : null,
             workshopPerception: fileTag || (!isMultiImage ? directoryPerception : null),
           }
         }),

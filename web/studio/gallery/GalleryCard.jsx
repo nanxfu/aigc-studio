@@ -42,6 +42,7 @@ export function GalleryCard({
   onDelete,
 }) {
   const item = entry && entry.item ? entry.item : {}
+  const isMesh3d = entry.image.mediaType === 'mesh3d'
   const prompt = item.prompt || ''
   const isWorkshop = Boolean(item.workshop === true || (typeof item.workshopTool === 'string' && item.workshopTool.trim() !== ''))
   const toolId = isWorkshop && WORKSHOP.tools.includes(item.workshopTool) ? item.workshopTool : ''
@@ -84,7 +85,9 @@ export function GalleryCard({
           aria-pressed={selecting ? checked : undefined}
           onClick={openOrPick}
         >
-          {entry.image.mediaType === 'video' ? (
+          {isMesh3d ? (
+            <span className="ofs-mesh3d-thumb">{entry.image.previewUrl ? <img src={entry.image.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" /> : <Icon name="cube" size={36} />}<span className="ofs-mesh3d-badge">3D</span></span>
+          ) : entry.image.mediaType === 'video' ? (
             <video
               className="ofs-gallery-video"
               src={`${entry.image.url}#t=0.1`}
@@ -146,14 +149,14 @@ export function GalleryCard({
                   {t('studio.action.openStudio')}
                 </button>
                 {/* 重绘编辑：把这张作品设为底图，一步进入局部涂抹。 */}
-                <button key="redraw" type="button" className="ofs-gallery-action" onClick={() => onRedraw(entry)}>
+                {!isMesh3d ? <button key="redraw" type="button" className="ofs-gallery-action" onClick={() => onRedraw(entry)}>
                   <Icon name="image" size={12} />
                   {t('studio.action.redraw')}
-                </button>
-                <button key="zoom" type="button" className="ofs-gallery-action" onClick={() => { rememberImage(); onZoom(entry) }}>
+                </button> : null}
+                {!isMesh3d ? <button key="zoom" type="button" className="ofs-gallery-action" onClick={() => { rememberImage(); onZoom(entry) }}>
                   <Icon name="expand" size={12} />
                   {t('studio.gallery.open')}
-                </button>
+                </button> : null}
               </>
             )}
             {/* 破坏性动作单独一档：常态淡红描边，确认态实心红并把其余动作收起，减少误点。

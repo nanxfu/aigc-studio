@@ -540,6 +540,7 @@ def _ensure_archive_repo(
     archive_url: str,
     markers: tuple[str, ...],
     label: str,
+    sha256: str | None = None,
 ) -> Path:
     """下载并原子解压 GitHub 源码归档到缓存目录，避免重装镜像与许可污染。"""
     import shutil
@@ -555,6 +556,10 @@ def _ensure_archive_repo(
     try:
         with urllib.request.urlopen(archive_url, timeout=60) as resp:
             archive_bytes = resp.read()
+        if sha256:
+            import hashlib
+            if hashlib.sha256(archive_bytes).hexdigest() != sha256:
+                raise RuntimeError(f"{label} 源码 SHA-256 校验失败")
         with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
             resolved_staging = staging.resolve()
             for member in tf.getmembers():

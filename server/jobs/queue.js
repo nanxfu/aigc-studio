@@ -795,7 +795,7 @@ export class JobQueue {
         targetFaces: mesh.targetFaces,
         texture: mesh.texture,
         // 与高清放大同形：sourcePath 用于产物 meta 的版本树溯源（3D 挂在源作品下）。
-        reference: { sourcePath: mesh.reference.path },
+        reference: { sourcePath: mesh.reference.path || mesh.reference.sourcePath },
       }
       // 交付路径按 3D 补 .glb：入队前的通用归一默认补 .png，这里按媒体类型重算一次。
       let meshSaveTo = saveTo
@@ -2301,6 +2301,10 @@ export class JobQueue {
 
     if (tool === MESH3D.op) {
       // 图生 3D（M4.4a）：与 upscale 同构的独立分支——1 个任务、不读扩散 pipeline；
+      const remoteTools = this.remoteCapabilities()?.tools
+      if (Array.isArray(remoteTools) && !remoteTools.includes(MESH3D.op)) {
+        throw Object.assign(new Error('当前 Worker 未提供 3D 几何生成，请更新 Worker 后重试'), { code: 'load_failed' })
+      }
       // 远端载荷固定为 `{ tool, model, reference:{image_b64}, mesh3d:{model,targetFaces,texture} }`，
       // 返回 1 个 `.glb`（inline 走 `glb_b64`，binary 走 `/artifact`）。
       if (!referencePayload?.image_b64) {

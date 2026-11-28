@@ -1,4 +1,4 @@
-"""图生 3D（``tool=mesh3d``，M4.4a-1）：协议归一、源图校验、执行占位与二进制产物。
+"""图生 3D（``tool=mesh3d``，M4.4a）：协议、RGBA 调度、清理与二进制产物。
 
 覆盖 M4.4a-1 的远端链路（没有 GPU 也能跑）：
 
@@ -6,12 +6,11 @@
 2. 源图只收带 Alpha 的 PNG（RGBA / LA / P+tRNS），RGB PNG / JPEG / 蒙版一律 400；
 3. 模型白名单、``targetFaces`` 钳制、``texture`` 能力校验（a 段只有白模）；
 4. daemon 的 ``parse_reference_spec`` 按伪 loader 分流到 3D 源图校验；
-5. ``execute_job`` 在推理未接入时以 ``mesh3d_unavailable`` + ``load_failed`` 明确失败；
+5. ``execute_job`` 保留 RGBA、卸载旧管线并调用几何 runner；失败仍关闭源图与清显存；
 6. ``worker/jobs/artifacts.py`` 的 binary 模式能把 ``glb_b64`` 落成 ``0.glb``，
    ``/artifact`` 读取端回报 ``model/gltf-binary``。
 
-真实几何推理（Hunyuan3D-2mini 权重）不在本文件覆盖范围内：本机无 GPU、也不能下载权重，
-那段路径随 M4.4a-2 接入后在真机上验证。
+真实模型 GPU 推理由 ``test/mesh3d-live.mjs`` 验证；本文件不加载权重。
 
 运行：python test/worker/test_mesh3d.py
 """
@@ -116,7 +115,7 @@ class Mesh3dSpecValidationTest(DaemonUnitTest):
         self.assertEqual(block["repo"], DEFAULT_REPO)
         self.assertEqual(block["targetFaces"], TARGET_FACES["default"])
         self.assertEqual(block["texture"], False)
-        self.assertEqual(block["implemented"], False, "a-1 阶段推理尚未接入")
+        self.assertTrue(block["implemented"])
         self.assertEqual(len(tasks), 1)
         self.assertEqual((tasks[0]["width"], tasks[0]["height"]), (512, 512))
         self.assertEqual((tasks[0]["steps"], tasks[0]["cfg"]), (0, 0.0))
@@ -256,19 +255,38 @@ class Mesh3dDaemonDispatchTest(DaemonUnitTest):
         self.assertEqual((reference["width"], reference["height"]), (512, 512))
         self.assertIn("image_bytes", reference)
 
-    def test_execute_job_reports_mesh3d_unavailable(self) -> None:
+    def test_execute_job_preserves_alpha_and_releases_pipeline(self) -> None:
         job, _pipeline, _reference = self.build_job()
-        with mock.patch.object(
-            d, "decode_reference_image", return_value=FakePILImage((512, 512), mode="RGBA")
-        ), mock.patch.object(
+        import worker.inference.mesh3d as runner
+        source = FakePILImage((512, 512), mode="RGBA")
+        opened = mock.MagicMock()
+        opened.__enter__.return_value.convert.return_value = source
+        with mock.patch("PIL.Image.open", return_value=opened), mock.patch.object(
             d, "ensure_pipeline", side_effect=AssertionError("图生 3D 不得加载扩散 pipeline")
-        ), mock.patch.object(d, "free_cuda_cache") as free_cache:
+        ), mock.patch.object(d, "release_pipeline") as release, mock.patch.object(
+            runner, "run_mesh3d", return_value={"data": b"glTFtest", "triangles": 1, "load_seconds": 1.2}
+        ) as run, mock.patch.object(d, "free_cuda_cache") as free_cache:
+            d.execute_job(job)
+        self.assertEqual(job.status, d.JOB_STATUS_DONE)
+        self.assertEqual(job.load_seconds, 1.2)
+        self.assertEqual(run.call_args.args[0].mode, "RGBA")
+        self.assertEqual(job.results[0]["mediaType"], "mesh3d")
+        self.assertNotIn("glb_bytes", job.results[0])
+        release.assert_called_once()
+        self.assertTrue(free_cache.called)
+
+    def test_runner_failure_still_closes_source(self) -> None:
+        job, _pipeline, _reference = self.build_job()
+        source = mock.Mock()
+        opened = mock.MagicMock()
+        opened.__enter__.return_value.convert.return_value = source
+        with mock.patch("PIL.Image.open", return_value=opened), mock.patch.object(d, "release_pipeline"), mock.patch(
+            "worker.inference.mesh3d.run_mesh3d", side_effect=d.LoadError("权重校验失败")
+        ), mock.patch.object(d, "free_cuda_cache"):
             d.execute_job(job)
         self.assertEqual(job.status, d.JOB_STATUS_FAILED)
         self.assertEqual(job.error["code"], "load_failed")
-        self.assertIn("mesh3d_unavailable", job.error["message"])
-        self.assertIn("M4.4a-2", job.error["message"])
-        self.assertTrue(free_cache.called, "GPU 算子失败也要清显存")
+        source.close.assert_called_once()
 
 
 class Mesh3dArtifactTest(DaemonUnitTest):
@@ -341,6 +359,14 @@ class Mesh3dArtifactTest(DaemonUnitTest):
         # meta 来自本进程，但读取端仍不接受带路径分隔符的文件名。
         job.results[0]["artifact_file"] = "../0.glb"
         self.assertIsNone(artifacts.artifact_file(job, 0))
+
+    def test_raw_glb_bytes_are_never_exposed_by_binary_results(self) -> None:
+        job = self._job()
+        data = b"glTFbinary"
+        materialized = artifacts.materialize_results(job, [{"glb_bytes": data, "mediaType": "mesh3d"}])
+        self.assertNotIn("glb_bytes", materialized[0])
+        self.assertNotIn("glb_b64", materialized[0])
+        self.assertEqual(materialized[0]["sha256"], hashlib.sha256(data).hexdigest())
 
 
 class Mesh3dMockDaemonTest(DaemonUnitTest):

@@ -26,6 +26,7 @@ import { Lightbox } from './stage/Lightbox.jsx'
 import { MaskEditor } from './stage/MaskEditor.jsx'
 import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
 import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
+import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
 
 /** 出图后一分钟内才算「刚落定」，超过就当历史作品直接陈列。 */
 const FRESH_MS = 60_000
@@ -188,6 +189,7 @@ export function Stage(props) {
   const item = (selected && selected.item) || null
   // 视频产物（M4.1）：舞台换成原生 <video> 播放，不参与「相纸 / 显影 / 对比拉帘」那套图片语义。
   const isVideo = Boolean(image && image.mediaType === 'video')
+  const isMesh3d = image?.mediaType === 'mesh3d'
   // 导入图焦点隔离（M2.6）：裸导入图与由其直接放大的产物同属「无生成参数」家族，
   // 舞台题注按导入图展示，且不提供「重新生成」（没有可用的原始提示词）。
   const importLocked = Boolean(library && library.importLocked)
@@ -310,6 +312,7 @@ export function Stage(props) {
   const draftView = form && form.draftView && typeof form.draftView === 'object' ? form.draftView : null
   const isDraftFork = Boolean(
     image
+    && !isMesh3d
     && !showNewDraft
     && !editorOpen
     && !compareOpen
@@ -466,6 +469,7 @@ export function Stage(props) {
       onOpenWorkshop={() => {
         if (actions && typeof actions.openWorkshop === 'function') actions.openWorkshop(selected)
       }}
+      onMesh3d={() => actions?.openWorkshop?.(selected, 'mesh3d')}
       />
     </>
   )
@@ -734,10 +738,10 @@ export function Stage(props) {
     const developing = developingImageRef.current.value
 
     content = (
-      <section ref={stageRef} className={isDraftFork ? 'ofs-stage is-draft-fork' : 'ofs-stage'} data-view-enter={viewEnter ? 'true' : undefined}>
+      <section ref={stageRef} className={isMesh3d ? 'ofs-stage is-mesh3d' : isDraftFork ? 'ofs-stage is-draft-fork' : 'ofs-stage'} data-view-enter={viewEnter ? 'true' : undefined}>
         <figure className={isDraftFork ? 'ofs-figure is-draft-fork' : 'ofs-figure'}>
           <div className="ofs-print-slot">
-            {compareOpen && compareUrl ? (
+            {isMesh3d ? <Mesh3DViewer key={imageKey} image={image} t={t} onPreviewSaved={() => library.loadHistory?.()} /> : compareOpen && compareUrl ? (
               <CompareSlider
                 // 拉帘内部有分隔线位置等本地状态：换作品时按图路径重建，不沿用上一张的分隔位置。
                 key={imageKey}
@@ -795,7 +799,7 @@ export function Stage(props) {
             )}
 
             <div className="ofs-figure-tools">
-              {compareUrl && setCompareOpen ? (
+              {!isMesh3d && compareUrl && setCompareOpen ? (
                 <button
                   type="button"
                   className={compareOpen ? 'ofs-glass-btn is-on' : 'ofs-glass-btn'}
@@ -807,9 +811,9 @@ export function Stage(props) {
                   <Icon name="images" size={16} />
                 </button>
               ) : null}
-              <button type="button" className="ofs-glass-btn" onClick={openZoom} title={t('studio.stage.zoom')} aria-label={t('studio.stage.zoom')}>
+              {!isMesh3d ? <button type="button" className="ofs-glass-btn" onClick={openZoom} title={t('studio.stage.zoom')} aria-label={t('studio.stage.zoom')}>
                 <Icon name="expand" size={16} />
-              </button>
+              </button> : null}
               <button
                 type="button"
                 className="ofs-glass-btn"
@@ -910,7 +914,7 @@ export function Stage(props) {
         </figure>
 
         <div className="ofs-stage-foot">
-          {bareImportFamily ? (
+          {bareImportFamily && !isMesh3d ? (
             <p className="ofs-stage-prompt is-import" title={prompt || image.file || undefined}>
               <span className="ofs-stage-import-badge">
                 <Icon name="image" size={12} />
@@ -923,7 +927,7 @@ export function Stage(props) {
           )}
           <div className="ofs-stage-meta">
             <span>
-              {image.width || '—'} × {image.height || '—'}
+              {isMesh3d ? 'GLB · 3D' : `${image.width || '—'} × ${image.height || '—'}`}
             </span>
             <span aria-hidden="true">·</span>
             {/* 视频产物（M4.1）：给出片长；生成耗时放到标题提示里，不占正行读数。 */}
@@ -936,10 +940,9 @@ export function Stage(props) {
             ) : (
               <span>{formatSeconds(t, image.seconds)}</span>
             )}
-            <span aria-hidden="true">·</span>
-            <span>
+            {!isMesh3d ? <><span aria-hidden="true">·</span><span>
               {t('studio.meta.seed')} {image.seed ?? '—'}
-            </span>
+            </span></> : null}
             {item && item.provider ? (
               <>
                 <span aria-hidden="true">·</span>
@@ -952,9 +955,9 @@ export function Stage(props) {
           </div>
         </div>
 
-        {isVideo ? null : dock}
+        {isVideo || isMesh3d ? null : dock}
 
-        {zoomPresence.mounted ? (
+        {zoomPresence.mounted && !isMesh3d ? (
           <Lightbox
             t={t}
             image={image}

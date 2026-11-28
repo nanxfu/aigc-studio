@@ -82,6 +82,7 @@ export const ROUTES = {
   //  - vectorize：把 outputs/ 内的 PNG 矢量化为 SVG（Host 侧 Node WASM，0 Python / 0 GPU）；
   //  - op：提交 GPU 后处理算子（remove-bg / pbr）到现有串行任务队列。
   workshopSave: { method: 'POST', path: '/api/workshop/save' },
+  mesh3dPreview: { method: 'POST', path: '/api/mesh3d/preview' },
   workshopExport: { method: 'GET', path: '/api/workshop/export' },
   workshopVectorize: { method: 'POST', path: '/api/workshop/vectorize' },
   workshopOp: { method: 'POST', path: '/api/workshop/op' },
@@ -762,9 +763,9 @@ export const WORKSHOP = {
  * 输入强制 RGBA：图生 3D 对背景极敏感，validator 在提交期就拒绝没有透明通道的图，
  * 由界面前置去背（本机 `rmbg-1.4` / 工坊 `BiRefNet`），而不是让模型硬跑脏背景。
  *
- * 模型目录：a 段只接 `Hunyuan3D-2mini`（4.23 GB、零 CUDA 扩展）出**几何白模**；
+ * 模型目录：a 段只接 `Hunyuan3D-2mini`（合并权重 3.82 GB、零 CUDA 扩展）出**几何白模**；
  * `texture: false` 表示该模型没有贴图能力，请求里的 `texture: true` 在提交期即被拒绝。
- * 权重 revision 与逐文件 SHA-256 在 a-2 接入推理时按实测固定，本常量只承载边界。
+ * 权重 revision 与逐文件 SHA-256 见 worker/inference/mesh3d-assets.json，本常量只承载边界。
  */
 export const MESH3D = {
   op: 'mesh3d',
@@ -774,7 +775,7 @@ export const MESH3D = {
       id: 'hunyuan3d-2mini',
       repo: 'tencent/Hunyuan3D-2mini',
       label: 'Hunyuan3D 2mini',
-      grade: '轻量 · 4.23 GB',
+      grade: '轻量 · 3.82 GB',
       license: '非商用',
       licenseKind: 'non-commercial',
       texture: false,

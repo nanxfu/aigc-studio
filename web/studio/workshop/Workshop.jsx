@@ -62,6 +62,7 @@ import { useLatestPreview } from '../hooks/useLatestPreview.js'
 import { WorkshopParams, readGuideOpen, writeGuideOpen } from './WorkshopParams.jsx'
 import { WorkshopStage } from './WorkshopStage.jsx'
 import { WorkshopWorksCard } from './WorkshopWorksCard.jsx'
+import { Mesh3DAction } from './Mesh3DAction.jsx'
 import {
   buildChannelList,
   buildRecentWorkGroups,
@@ -101,6 +102,7 @@ const TOOL_ICONS = {
   pbr: 'cube',
   'depth-fx': 'mountains',
   relight: 'sun',
+  mesh3d: 'cube',
 }
 
 /** 工具领域分栏（不改变 `WORKSHOP.tools` 契约与保存链路，只决定顶栏里的分组）。 */
@@ -109,7 +111,7 @@ const TOOL_GROUPS = workshopToolGroups()
 /** 顶栏的两个工具胶囊：领域 id 与组名的对应关系。 */
 const TOOL_CLUSTERS = [
   { id: 'plane', labelKey: 'studio.workshop.group.plane', tools: TOOL_GROUPS.plane },
-  { id: 'game3d', labelKey: 'studio.workshop.group.game3d', tools: TOOL_GROUPS.game3d },
+  { id: 'game3d', labelKey: 'studio.workshop.group.game3d', tools: [...TOOL_GROUPS.game3d, 'mesh3d'] },
   { id: 'atmosphere', labelKey: 'studio.workshop.group.atmosphere', tools: TOOL_GROUPS.atmosphere },
 ]
 
@@ -376,7 +378,7 @@ export function Workshop(props) {
   // 最近作品：作品库里的图片作品（视频不进工坊）优先，本地上传/新保存追加在最前。
   const galleryWorks = React.useMemo(() => {
     const gallery = Array.isArray(library && library.gallery) ? library.gallery : []
-    return gallery.filter((entry) => entry && entry.image && entry.image.mediaType !== 'video')
+    return gallery.filter((entry) => entry && entry.image && !['video', 'mesh3d'].includes(entry.image.mediaType))
   }, [library && library.gallery])
   const [uploadedWorks, setUploadedWorks] = React.useState([])
   const [savedWorks, setSavedWorks] = React.useState([])
@@ -427,7 +429,7 @@ export function Workshop(props) {
     [works, rootKeyOf, lineageRoots],
   )
 
-  const pinnedInitialTool = isWorkshopTool(props.initialTool) ? props.initialTool : ''
+  const pinnedInitialTool = isWorkshopTool(props.initialTool) || props.initialTool === 'mesh3d' ? props.initialTool : ''
   const [state, dispatch] = React.useReducer(
     workshopReducer,
     null,
@@ -674,11 +676,12 @@ export function Workshop(props) {
     () => channelList.find((item) => item.role === channel) || null,
     [channelList, channel],
   )
-  const activeWork = (activeChannelItem && activeChannelItem.workEntry) || selected
+  const activeWork = tool === 'mesh3d' ? selected : (activeChannelItem && activeChannelItem.workEntry) || selected
 
   const selectedUrl = selected && selected.image ? (selected.image.url || '') : ''
   const sourceUrl = activeWork && activeWork.image ? (activeWork.image.url || '') : ''
   const sourcePath = activeWork && activeWork.image ? (activeWork.image.path || '') : ''
+  React.useEffect(() => { actions?.setWorkshopFocus?.(sourcePath) }, [sourcePath])
   const selectedKey = selectionKeyOf(activeWork, workspaceKey)
   const persistedPerceptionTag = React.useMemo(() => perceptionTagOfEntry(activeWork), [activeWork])
   const cachedPerceptionTag = React.useMemo(() => readPerceptionCache(selectedKey), [selectedKey])
@@ -1414,6 +1417,7 @@ export function Workshop(props) {
   }, [showDepthPreview, depthState.depth, sourcePixels])
 
   const preview = React.useMemo(() => {
+    if (tool === 'mesh3d') return sourceUrl ? { type: 'image', url: sourceUrl } : null
     if (showDepthPreview && depthPreviewUrl && ['depth-fx', 'relight'].includes(tool)) {
       return { type: 'image', url: depthPreviewUrl }
     }
@@ -1571,7 +1575,7 @@ export function Workshop(props) {
   }
 
   function switchTool(nextTool) {
-    if (!WORKSHOP.tools.includes(nextTool)) return
+    if (!WORKSHOP.tools.includes(nextTool) && nextTool !== 'mesh3d') return
     setSpatialBypass(false)
     setCompareSpatial(false)
     setShowDepthPreview(false)
@@ -2481,7 +2485,7 @@ export function Workshop(props) {
                 <Icon name={TOOL_ICONS[tool] || 'image'} size={16} />
                 {t(`studio.workshop.tool.${tool}`)}
               </h3>
-              <div className="ofs-workshop-section-tools">
+              {tool !== 'mesh3d' ? <div className="ofs-workshop-section-tools">
                 <button
                   type="button"
                   className={guideOpen ? 'ofs-workshop-guide-trigger is-on' : 'ofs-workshop-guide-trigger'}
@@ -2493,10 +2497,10 @@ export function Workshop(props) {
                 >
                   ?
                 </button>
-              </div>
+              </div> : null}
             </div>
             <div className="ofs-workshop-params" key={tool}>
-              <WorkshopParams
+              {tool === 'mesh3d' ? <Mesh3DAction t={t} pixels={sourcePixels} compute={compute} actions={actions} sourcePath={sourcePath} /> : <WorkshopParams
                 t={t}
                 tool={tool}
                 guideOpen={guideOpen}
@@ -2566,7 +2570,7 @@ export function Workshop(props) {
                 onVectorize={handleVectorize}
                 onRunLocalCutout={handleRunLocalCutout}
                 onRunGpu={handleRunGpu}
-              />
+              />}
             </div>
             {opDone ? (
               <button type="button" className="ofs-workshop-open-latest" onClick={handleOpenLatest}>

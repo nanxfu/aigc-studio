@@ -95,9 +95,8 @@
 19. **图生 3D（``tool=mesh3d``，M4.4a）**：与工坊算子同构的独立分支——``POST /generate``
     不读扩散 pipeline，源图必须带 Alpha 且只收 PNG（``parse_mesh3d_reference``，提交期只读
     图片头），模型 / ``targetFaces`` / ``texture`` 按 ``limits.mesh3d`` 校验（
-    ``validate_mesh3d_spec``）。M4.4a-1 只落协议与校验：执行期 ``run_mesh3d_job`` 以
-    ``mesh3d_unavailable`` + ``load_failed`` 明确失败，真实几何推理（Hunyuan3D-2mini）随
-    M4.4a-2 接入；产物是二进制 ``.glb``（``glb_b64`` → ``/artifact`` 的 ``model/gltf-binary``），
+    ``validate_mesh3d_spec``）。执行期 ``run_mesh3d_job`` 调固定资产的 Hunyuan3D-2mini，
+    产物是二进制 ``.glb``（原始字节 → ``/artifact`` 的 ``model/gltf-binary``），
     不走通道编码。
 
 文件边界（Batch 2 切片⑥f 之后）：本文件只留**配置注入点、ntfy 会合、模型加载的装配与出图
@@ -1895,24 +1894,31 @@ def run_workshop_job(job: Job) -> list[dict]:
 def run_mesh3d_job(job: Job) -> list[dict]:
     """``tool=mesh3d`` 的执行体：源图 → 几何网格 → 二进制 ``.glb`` 结果。
 
-    M4.4a-1 只落地契约、校验与 Host 侧落盘链路；真实几何推理在 M4.4a-2 接入
-    （``worker/inference/mesh3d.py``：DiT mini turbo + VAE + marching cubes →
-    ``trimesh`` 二进制 glTF）。在那之前这里给出可执行的失败原因，
-    而不是让请求落进扩散分支或撞到未知 loader 后报内部错误。
-
-    a-2 起本函数返回 ``[{ name, seed, seconds, mediaType: "mesh3d", glb_b64,
-    bytes, vertices, triangles, materials, hasTexture }]``（binary 模式下换成
-    ``glb_b64`` → 临时文件 + sha256 元数据，见 worker/jobs/artifacts.py）。
+    先卸载扩散管线，保留 RGBA 解码，调用固定资产的 DiT mini turbo + marching cubes。
+    原始 GLB 字节直接交给 artifacts；只有旧 Host 的 inline 模式才编码 base64。
+    成功与失败均关闭图片、释放模型和 CUDA 缓存。
     """
     spec = job.pipeline.get("mesh3d") if isinstance(job.pipeline, dict) else None
     spec = spec if isinstance(spec, dict) else {}
     model_id = str(spec.get("model") or "")
-    repo_id = str(spec.get("repo") or "")
-    raise WorkshopUnavailableError(
-        "mesh3d_unavailable：图生 3D 的协议与落盘链路已就位，但当前 Worker 尚未接入几何推理"
-        f"（model={model_id or '未指定'}，repo={repo_id or '未指定'}）。"
-        "推理实现随 M4.4a-2 发布：请更新到包含该阶段的 Worker 镜像后重试。"
-    )
+    from worker.inference.mesh3d import run_mesh3d
+
+    release_pipeline()
+    from PIL import Image
+    with Image.open(io.BytesIO(job.reference["image_bytes"])) as decoded:
+        source = decoded.convert("RGBA")
+    try:
+        JOB_STORE.clear_reference(job)
+        result = run_mesh3d(source, model_id=model_id,
+                            target_faces=int(spec.get("targetFaces") or 40000),
+                            report_step=lambda step, steps: _update_job_step(job, step, steps))
+        data = result.pop("data")
+        JOB_STORE.record_loaded(job, result.pop("load_seconds", 0.0))
+        return [{**result, "name": "01", "seed": 0, "mediaType": "mesh3d",
+                 "glb_bytes": data}]
+    finally:
+        source.close()
+        release_workshop_memory()
 
 
 def classify_workshop_failure(exc: BaseException) -> tuple[str, str]:
@@ -2004,12 +2010,10 @@ def execute_job(job: Job) -> None:
             _finish_job(job, JOB_STATUS_DONE)
             return
         if job.tool == MESH3D_TOOL:
-            # 图生 3D（M4.4a）：同样不加载扩散 pipeline；a-1 阶段本分支会以
-            # mesh3d_unavailable 明确失败（推理随 a-2 接入），失败归因走 GPU_OP_TOOLS。
+            # 图生 3D：不加载扩散 pipeline，失败归因沿用 GPU_OP_TOOLS。
             results = run_mesh3d_job(job)
             results = materialize_results(job, results)
             JOB_STORE.set_results(job, results)
-            JOB_STORE.record_loaded(job, 0.0)
             with STATE_LOCK:
                 STATE.jobs_done += len(results)
             total = round(time.time() - started, 2)
@@ -2198,6 +2202,7 @@ def health_payload() -> dict:
             reference_loaders=SUPPORTED_REFERENCE_LOADERS,
             inpaint_loaders=SUPPORTED_INPAINT_LOADERS,
             quantization=quantization_payload(),
+            tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL),
         ),
         hardware=hardware_payload(),
         # 阶段 0：模式/来源来自 CLI 或环境变量，effective 来自当前已加载管线（见 policy.py）。

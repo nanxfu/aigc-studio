@@ -168,6 +168,10 @@ export function inspectGlb(buffer, { maxBytes = MESH3D.maxOutputBytes } = {}) {
     return invalid(`3D 产物的 asset.version 是 ${assetVersion || '缺失'}，只支持 2.x`)
   }
   const stats = meshStatsOf(gltf)
+  if ([...(Array.isArray(gltf.buffers) ? gltf.buffers : []), ...(Array.isArray(gltf.images) ? gltf.images : [])]
+    .some((item) => item?.uri && !String(item.uri).startsWith('data:'))) {
+    return invalid('3D 产物包含外部资源，GLB 必须内嵌网格与贴图')
+  }
   if (stats.triangles === 0) return invalid('3D 产物没有任何三角面（网格为空）')
 
   return {

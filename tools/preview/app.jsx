@@ -61,6 +61,10 @@ function installApiMock(scenario, library) {
     if (url.pathname === '/api/state') {
       return jsonResponse(scenario.state)
     }
+    if (url.pathname === '/api/mesh3d/preview') {
+      window.__MESH3D_PREVIEWS__ = [...(window.__MESH3D_PREVIEWS__ || []), JSON.parse(init.body)]
+      return jsonResponse({ ok: true })
+    }
     if (url.pathname === '/api/history') {
       return jsonResponse({ items: scenario.history, hasMore: false, total: scenario.history.length })
     }

@@ -673,4 +673,21 @@ await check('空输入与重复数据：不崩溃、不重复建节点、顺序�
   assert.ok(roots[0].activity >= roots[1].activity, '作品卡按最新活动倒序')
 })
 
+await check('3D 节点保留媒体类型、静态预览与概念图父链', () => {
+  const root = item()
+  const parent = root.images[0].path
+  const mesh = { ...item({ jobId: 'mesh', sourceImage: parent }), mediaType: 'mesh3d', images: [
+    { path: 'outputs/mesh/01.glb', url: '/model.glb', mediaType: 'mesh3d', previewUrl: '/preview.png', mesh: { triangles: 40000 } },
+  ] }
+  const tree = buildLineage({ items: [root, mesh] })
+  const node = tree.byPath['outputs/mesh/01.glb']
+  assert.equal(node.rootPath, parent)
+  assert.equal(node.kind, 'mesh3d')
+  assert.equal(node.mediaType, 'mesh3d')
+  assert.equal(node.previewUrl, '/preview.png')
+  const rows = lineagePanelRows(tree.roots[0], tree.byPath)
+  assert.equal(rows.find((row) => row.kind === 'mesh3d').previewUrl, '/preview.png')
+  assert.equal(pendingKindOf({ tool: 'mesh3d' }), 'mesh3d')
+})
+
 summary()
