@@ -1348,6 +1348,11 @@
   background: var(--ofs-card-solid);
   box-shadow: var(--ofs-shadow-lift);
   color: var(--ofs-ink-2);
+  animation: ofs-toast-in 190ms var(--ofs-ease-out);
+}
+.ofs-completed-notice[data-exiting="true"] {
+  pointer-events: none;
+  animation: ofs-toast-out 170ms var(--ofs-ease-in) forwards;
 }
 .ofs-completed-thumbs { display: flex; gap: 4px; }
 .ofs-completed-thumbs button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 5px; overflow: hidden; background: var(--ofs-sunken); cursor: pointer; }

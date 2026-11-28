@@ -84,8 +84,12 @@
   transform: translateY(0) scale(0.992);
 }
 
-.ofs-print:not(.is-developing) {
-  animation: ofs-print-swap var(--ofs-time-control) var(--ofs-ease-out) backwards;
+.ofs-print:not(.is-developing):not([data-no-swap="true"]):not([data-image-ready="true"]) {
+  opacity: 0;
+}
+
+.ofs-print:not(.is-developing)[data-image-ready="true"] {
+  animation: ofs-print-swap var(--ofs-time-slide) var(--ofs-ease-out) backwards;
 }
 
 .ofs-print[data-no-swap="true"]:not(.is-developing) {
@@ -94,8 +98,8 @@
 
 @keyframes ofs-print-swap {
   from {
-    opacity: 0.72;
-    transform: scale(0.99);
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.95);
   }
   to {
     opacity: 1;

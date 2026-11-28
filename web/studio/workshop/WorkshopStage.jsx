@@ -18,7 +18,7 @@ import { Icon } from '../icons.jsx'
 import { CompareSlider } from '../stage/CompareSlider.jsx'
 import { useSwapMotion } from '../hooks/useSwapMotion.js'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
-import { animateWorkArrival, takeWorkMotion } from '../workMotion.js'
+import { motionAllowed } from '../workMotion.js'
 import { SpritePlayer } from './SpritePlayer.jsx'
 import { MaterialPreview, materialChannelsOf } from './MaterialPreview.jsx'
 
@@ -155,9 +155,14 @@ export function WorkshopStage(props) {
             : { context: previewContext, width: nextW, height: nextH }
         ))
         if (changed) {
-          const from = takeWorkMotion(sourcePath)
-          if (from) animateWorkArrival(canvas.parentElement, from)
-          else animateSwap(canvas.parentElement, previousFrame)
+          if (paintedContextRef.current) {
+            animateSwap(canvas.parentElement, previousFrame)
+          } else if (motionAllowed() && typeof canvas.animate === 'function') {
+            canvas.animate(
+              [{ opacity: 0 }, { opacity: 1 }],
+              { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+            )
+          }
         }
         paintedContextRef.current = previewContext
       }
@@ -417,7 +422,6 @@ export function WorkshopStage(props) {
               src={preview.url}
               alt={t('studio.workshop.previewAlt')}
               draggable={false}
-              onLoad={(event) => animateSwap(event.currentTarget)}
             />
           ) : null}
           {preview && preview.type === 'json' ? (

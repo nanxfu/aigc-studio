@@ -37,13 +37,19 @@
 }
 
 .ofs-workshop[data-view-enter="true"] {
-  animation: ofs-workshop-enter var(--ofs-time-view) var(--ofs-ease-out) backwards;
+  animation: ofs-workshop-enter var(--ofs-time-view) var(--ofs-ease-out) both;
 }
 
 /* 工作面先落定，工具仍可立即操作，不给侧栏逐项编排入场。 */
 @keyframes ofs-workshop-enter {
-  from { opacity: .65; transform: translateX(8px); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 /* ── 单行工具顶栏：三个领域各一枚独立胶囊 ─────────────────── */
@@ -2058,6 +2064,7 @@
   max-width: calc(100% - 32px);
   max-height: calc(100% - 32px);
   object-fit: contain;
+  animation: ofs-workshop-feedback-in var(--ofs-time-control) var(--ofs-ease-out) backwards;
 }
 
 .ofs-workshop-json-wrap {

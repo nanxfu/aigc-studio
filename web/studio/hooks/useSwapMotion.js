@@ -26,7 +26,7 @@ export function useSwapMotion() {
         ? [{ opacity: 1 }, { opacity: 0 }]
         : reduced
         ? [{ opacity: 0.8 }, { opacity: 1 }]
-        : [{ opacity: 0.65, transform: 'scale(0.992)' }, { opacity: 1, transform: 'scale(1)' }],
+        : [{ opacity: 0.25, transform: 'scale(0.97)' }, { opacity: 1, transform: 'scale(1)' }],
       { duration: reduced ? 100 : 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
     )
     animationRef.current = animation

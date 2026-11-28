@@ -50,6 +50,7 @@ export function InlineTool(props) {
           src={target.url}
           alt={target.prompt || referenceFileName(target.path) || t('studio.image.alt')}
           className="ofs-print"
+          data-no-swap="true"
           style={{ '--ofs-print-r': String(ratio) }}
           draggable={false}
         />

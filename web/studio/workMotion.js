@@ -29,16 +29,3 @@ export function takeWorkMotion(path) {
   return current && current.path === path && performance.now() - current.createdAt < 1800
     ? current.rect : null
 }
-
-/** FLIP on the actual image; callers keep a usable static result when WAAPI is absent. */
-export function animateWorkArrival(element, from, duration = 240) {
-  if (!from || !motionAllowed() || typeof element?.animate !== 'function') return null
-  const to = imageRect(element)
-  if (!to) return null
-  const x = from.left + from.width / 2 - to.left - to.width / 2
-  const y = from.top + from.height / 2 - to.top - to.height / 2
-  return element.animate([
-    { transform: `translate3d(${x}px, ${y}px, 0) scale(${from.width / to.width}, ${from.height / to.height})`, opacity: .7, borderRadius: '8px' },
-    { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1, borderRadius: '3px' },
-  ], { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
-}

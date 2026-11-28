@@ -55,11 +55,7 @@ export function GalleryCard({
   const favoriteLabel = favorite ? t('studio.action.favorited') : t('studio.action.favorite')
   const cardRef = React.useRef(null)
   const rememberImage = () => captureWorkMotion(entry.image.path || entry.image.url, cardRef.current?.querySelector('img'))
-  const openOrPick = () => {
-    if (selecting) return onTogglePick(cardKey)
-    rememberImage()
-    return onOpenStudio(entry)
-  }
+  const openOrPick = () => (selecting ? onTogglePick(cardKey) : onOpenStudio(entry))
   const deleteLabel = confirming ? t('studio.gallery.confirmDelete') : t('studio.gallery.delete')
   const [starPop, setStarPop] = React.useState(false)
   const starTimerRef = React.useRef(null)

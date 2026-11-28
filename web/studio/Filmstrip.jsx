@@ -31,7 +31,7 @@ import { buildLineage, lineagePanelRows, workDraftSummary } from '../logic/linea
 import { jobProgressText, providerLabelOf } from '../logic/status.js'
 import { DraftCard } from './filmstrip/DraftCard.jsx'
 import { VersionPanel } from './filmstrip/VersionPanel.jsx'
-import { captureWorkMotion, motionAllowed } from './workMotion.js'
+import { motionAllowed } from './workMotion.js'
 
 /** 草稿圆点聚合时的固定顺序：涂抹 → 提示词 → 参数。 */
 const DRAFT_ITEMS = ['mask', 'prompt', 'params']
@@ -572,10 +572,7 @@ export function Filmstrip(props) {
                       draggable
                       onDragStart={(event) => beginWorkDrag(event, entryOfNode(thumbNode), ui)}
                       onDragEnd={() => endWorkDrag(ui)}
-                      onClick={(event) => {
-                        captureWorkMotion(thumbNode.path, event?.currentTarget?.querySelector('img'))
-                        openWork(entryOfNode(thumbNode))
-                      }}
+                      onClick={() => openWork(entryOfNode(thumbNode))}
                       title={[
                         thumbNode.prompt || rootCard.path,
                         thumbNode.item ? providerLabelOf(t, thumbNode.item.provider) : '',

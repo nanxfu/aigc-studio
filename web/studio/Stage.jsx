@@ -16,7 +16,7 @@ import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '..
 import { Icon } from './icons.jsx'
 import { desktop } from '../runtime.js'
 import { usePresence } from './hooks/usePresence.js'
-import { animateWorkArrival, imageRect, takeWorkMotion } from './workMotion.js'
+import { imageRect, takeWorkMotion } from './workMotion.js'
 import { CompareSlider } from './stage/CompareSlider.jsx'
 import { ImageDock } from './stage/ImageDock.jsx'
 import { ImageDropzone } from './stage/ImageDropzone.jsx'
@@ -203,15 +203,9 @@ export function Stage(props) {
   const zoomOpenerRef = React.useRef(null)
   const zoomOriginRef = React.useRef(null)
   const stageRef = React.useRef(null)
+  const printImageRef = React.useRef(null)
   const developedRef = React.useRef(new Set())
   const developingImageRef = React.useRef({ key: '', value: false })
-  const waitingFrameRef = React.useRef(null)
-  React.useLayoutEffect(() => {
-    if (activeJob) {
-      const frame = stageRef.current?.querySelector('.ofs-frame')
-      if (frame) waitingFrameRef.current = { rect: imageRect(frame), jobId: activeJob.id }
-    }
-  })
 
   function openZoom() {
     zoomOpenerRef.current = document.activeElement || null
@@ -277,6 +271,9 @@ export function Stage(props) {
   const imageKey = image ? (image.path || image.file || image.url || '') : ''
   // 从画廊切回创作页时首张图跟舞台一起入场，不再叠加 ofs-print-swap；之后点胶片条切图恢复 swap。
   const mountImageKeyRef = React.useRef(imageKey)
+  React.useEffect(() => {
+    if (mountImageKeyRef.current !== imageKey) mountImageKeyRef.current = ''
+  }, [imageKey])
   const suppressSwap = Boolean(viewEnter) && mountImageKeyRef.current === imageKey
   // 真实 Host 的派生条目直接带 sourceImage；旧记录可能只写在 params 里。
   const sourceImage = resolveCompareSourcePath(item, params, library && library.items)
@@ -292,6 +289,13 @@ export function Stage(props) {
   const showNewDraft = library.workspaceMode === 'new_draft'
     && (hasGallery || draftCard.pending === true || Boolean(activeJob) || draftCard.explicit === true)
   const showChoose = !editorOpen && !activeJob && (showNewDraft || !image)
+  const showPrint = Boolean(image && !editorOpen && !showNewDraft && !isMesh3d && !isVideo && !(compareOpen && compareUrl))
+  React.useLayoutEffect(() => {
+    const img = printImageRef.current
+    if (showPrint && img && img.complete && img.naturalWidth > 0) {
+      img.parentElement?.setAttribute('data-image-ready', 'true')
+    }
+  }, [imageKey, showPrint])
   // 方案 3（参数改写分叉态）：正在预览既有作品、且左栏已相对该作品做了未提交修改时，
   // 让光桌上的原图柔顺退后作参照，同时在前景铺开实时跟随表单比例的虚线取景框。
   const formFields = (form && form.form) || {}
@@ -780,20 +784,19 @@ export function Stage(props) {
                 onClick={openZoom}
                 title={t('studio.stage.zoom')}
               >
-                <img src={image.url} alt={prompt || image.file || t('studio.image.alt')} className="ofs-image" draggable={false}
+                <img ref={printImageRef} src={image.url} alt={prompt || image.file || t('studio.image.alt')} className="ofs-image" draggable={false}
                   onLoad={(event) => {
                     event.currentTarget.parentElement?.setAttribute('data-image-ready', 'true')
                     developedRef.current.add(imageKey)
                     if (developedRef.current.size > 120) developedRef.current.delete(developedRef.current.values().next().value)
-                    const completedWaitingJob = developing && item?.jobId === waitingFrameRef.current?.jobId
-                    const from = takeWorkMotion(imageKey) || (completedWaitingJob ? waitingFrameRef.current.rect : null)
-                    if (completedWaitingJob) waitingFrameRef.current = null
+                    const from = takeWorkMotion(imageKey)
                     if (zoom) {
                       zoomOriginRef.current = { element: event.currentTarget, rect: from || imageRect(event.currentTarget) }
                       if (!zoomOpenerRef.current) zoomOpenerRef.current = event.currentTarget.parentElement
-                    } else {
-                      animateWorkArrival(event.currentTarget, from)
                     }
+                  }}
+                  onError={(event) => {
+                    event.currentTarget.parentElement?.setAttribute('data-image-ready', 'true')
                   }} />
               </button>
             )}
