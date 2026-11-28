@@ -297,6 +297,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
 
   /** 表单补丁统一入口：负向层数据与展示文本在这里保持同步。 */
   function patchForm(partial) {
+    ui?.dismissHandoffReceipt?.()
     const next = applyNegativePatch(formRef.current, partial)
     formRef.current = next
     setForm(next)
@@ -308,6 +309,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   /** 切换预设：套用推荐尺寸 / 步数 / 引导强度，并按负向能力整层替换模型负向词。 */
   function selectPreset(next, options = {}) {
     if (!next || !next.id) return
+    ui?.dismissHandoffReceipt?.()
     const targetProvider = options && typeof options.provider === 'string' && options.provider
       ? options.provider
       : provider
@@ -383,6 +385,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   function applyRecall(patch, entry) {
     const partial = patch && typeof patch === 'object' ? { ...patch } : {}
     if (Object.keys(partial).length === 0) return false
+    ui?.dismissHandoffReceipt?.()
     const nextOrigin = draftSourceOf(entry, partial)
     const saved = nextOrigin.path ? workFormDraftsRef.current[nextOrigin.path] : null
     // 离开空白画布草稿编辑态，但保留空白草稿本身以便随时点回新建画布卡。
@@ -428,6 +431,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
    * 显式重置当前焦点（清掉当前作品或空白画布的草稿与 origin），但不误删其它作品已托管的草稿。
    */
   function newCreation() {
+    ui?.dismissHandoffReceipt?.()
     const currentOrigin = originRef.current
     if (currentOrigin && currentOrigin.path && workFormDraftsRef.current[currentOrigin.path]) {
       const nextDrafts = { ...workFormDraftsRef.current }
@@ -715,6 +719,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
    * 若存在空白画布草稿则恢复它，否则返回 false 交由调用方进入干净空白画布。
    */
   function openDraft() {
+    ui?.dismissHandoffReceipt?.()
     const currentOrigin = originRef.current
     if (currentOrigin && currentOrigin.path && isFormDirty(formRef.current, cleanBaselineRef.current)) {
       parkDraft()
@@ -1163,6 +1168,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
 
   return {
     form,
+    currentForm: () => formRef.current,
     patchForm,
     selectPreset,
     buildBody,

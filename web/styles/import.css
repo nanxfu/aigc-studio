@@ -169,6 +169,15 @@
 }
 
 /* ── 拉帘对比：原图 / 当前图 ───────────────────────────────────── */
+.ofs-compare-shell {
+  position: relative;
+  width: min(calc(100cqw - 44px), calc((100cqh - 44px) * var(--ofs-compare-r, 1)));
+  aspect-ratio: var(--ofs-compare-r, 1);
+  max-width: 100%;
+}
+
+.ofs-compare-shell > .ofs-compare { width: 100%; height: 100%; }
+
 .ofs-compare {
   position: relative;
   display: block;
@@ -233,12 +242,11 @@
 .ofs-compare-overlay {
   position: absolute;
   inset: 0;
-  will-change: clip-path;
 }
 
 /* 非拖动状态（双击回中 / 键盘微调 / 点击轨道）给拉帘加弹性阻尼；拖动时零延迟跟手。 */
 .ofs-compare:not(.is-dragging) .ofs-compare-overlay {
-  transition: clip-path 220ms var(--ofs-ease-spring);
+  transition: clip-path 220ms var(--ofs-ease-out);
 }
 
 /* 分隔线：一条细白线 + 纸面阴影，中间是抓手。 */
@@ -345,4 +353,70 @@
 /* 键盘聚焦时给一条不遮挡画面的提示线。 */
 .ofs-compare:focus-visible .ofs-compare-divider {
   background: #fff;
+}
+
+/* Keep the split position underneath a temporary full-original view. */
+.ofs-compare[data-peeking="true"] .ofs-compare-overlay,
+.ofs-compare[data-peeking="true"] .ofs-compare-divider,
+.ofs-compare[data-peeking="true"] .ofs-compare-tag--after { opacity: 0; }
+
+.ofs-compare[data-peeking="true"] .ofs-compare-tag--before { opacity: 1; transform: none; }
+
+.ofs-compare-peek {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  max-width: calc(100% - 20px);
+  padding: 5px 11px;
+  border: 1px solid rgb(255 255 255 / 34%);
+  border-radius: var(--ofs-r-pill);
+  background: rgb(20 20 22 / 82%);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ofs-compare-peek:hover,
+.ofs-compare-peek[aria-pressed="true"] { background: rgb(20 20 22 / 94%); }
+
+.ofs-compare-peek-copy { display: inline-grid; }
+.ofs-compare-peek-copy > span { grid-area: 1 / 1; white-space: nowrap; }
+.ofs-compare-peek-copy > span:not(:last-child) { visibility: hidden; }
+
+.ofs-compare-peek kbd {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border: 1px solid rgb(255 255 255 / 42%);
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ofs-compare-help {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .ofs-compare-peek { min-height: 44px; }
+  .ofs-compare-peek kbd { display: none; }
+}
+
+@media (max-width: 820px) {
+  .ofs-workshop-canvas-wrap:has(.ofs-compare-shell) { min-height: 400px; }
 }

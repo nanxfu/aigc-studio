@@ -33,32 +33,50 @@ export function modelLabelOf(presetId) {
   return preset ? (preset.label || preset.short || preset.id) : ''
 }
 
-/** 轻量复制按钮：点击复制文本并在 1.5s 内显示勾选反馈。 */
+/** Confirm only a successful clipboard write; failed writes keep a retry action. */
 export function CopyMiniButton({ text, t, className = '' }) {
   const [copied, setCopied] = React.useState(false)
+  const [failed, setFailed] = React.useState(false)
+  const [copying, setCopying] = React.useState(false)
+  const copyLock = React.useRef(false)
+  const alive = React.useRef(true)
   const timerRef = React.useRef(null)
-  React.useEffect(() => () => {
-    if (timerRef.current) clearTimeout(timerRef.current)
+  React.useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      if (timerRef.current) clearTimeout(timerRef.current)
+    }
   }, [])
 
-  function handleCopy() {
+  async function handleCopy() {
+    if (copyLock.current) return
     const value = typeof text === 'string' ? text.trim() : ''
     if (!value) return
     const nav = typeof navigator !== 'undefined' ? navigator : null
-    if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
-      void nav.clipboard.writeText(value)
-    }
-    setCopied(true)
+    copyLock.current = true
     if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => setCopied(false), 1500)
+    setCopying(true)
+    setCopied(false)
+    setFailed(false)
+    try {
+      if (!nav?.clipboard?.writeText) throw new Error('clipboard unavailable')
+      await nav.clipboard.writeText(value)
+      if (alive.current) setCopied(true)
+    } catch { if (alive.current) setFailed(true) }
+    finally { copyLock.current = false; if (alive.current) setCopying(false) }
+    if (!alive.current) return
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => { setCopied(false); setFailed(false) }, 2600)
   }
 
-  const label = copied ? t('studio.chat.copied') : t('studio.chat.copy')
+  const label = copied ? t('studio.chat.copied') : failed ? t('studio.chat.copyFailed') : t('studio.chat.copy')
   return (
     <button
       type="button"
       className={className ? `ofs-chat-copy-btn ${className}${copied ? ' is-copied' : ''}` : `ofs-chat-copy-btn${copied ? ' is-copied' : ''}`}
       onClick={handleCopy}
+      disabled={copying}
       aria-label={label}
       title={label}
     >

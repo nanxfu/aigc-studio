@@ -28,6 +28,7 @@ export function GalleryToolbar({
   onExport,
   onRefresh,
   hasItems,
+  copyState = '',
 }) {
   return (
     <div className="ofs-gallery-tools">
@@ -103,10 +104,10 @@ export function GalleryToolbar({
               type="button"
               className="ofs-chip"
               onClick={() => onExport(picked)}
-              disabled={picked.length === 0}
+              disabled={picked.length === 0 || copyState === 'copying'}
             >
-              <Icon name="copy" size={13} />
-              {t('studio.gallery.export')}
+              <Icon name={copyState === 'copied' ? 'check' : 'copy'} size={13} />
+              {t(copyState === 'copying' ? 'studio.gallery.copying' : 'studio.gallery.export')}
             </button>
             {confirming ? (
               <button

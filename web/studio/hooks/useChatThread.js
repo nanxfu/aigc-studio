@@ -795,6 +795,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
    */
   function handoffIntent(message) {
     if (!message || typeof form.applyIntent !== 'function') return false
+    if (typeof message.prompt !== 'string' || !message.prompt.trim()) return false
     const context = providerContext()
     const target = proposalTargetOf(message.presetId, {
       provider: context.provider,
@@ -807,11 +808,17 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     }
     const preset = proposalPresetOf(message.presetId, state && state.presets)
     if (!cross && preset && preset !== form.form.presetId && typeof form.selectPreset === 'function') {
-      form.selectPreset(preset)
+      form.selectPreset((state?.presets || []).find(item => item.id === preset) || preset)
     }
     const applied = Boolean(form.applyIntent(message))
     if (!applied) return false
     if (typeof form.clearOrigin === 'function') form.clearOrigin()
+    const received = typeof form.currentForm === 'function' ? form.currentForm() : null
+    const receivedRatio = received && DEFAULT_RATIOS.find(ratio => ratio.width === Number(received.width) && ratio.height === Number(received.height))
+    ui?.showHandoffReceipt?.({ cross,
+      ratio: received ? (receivedRatio?.id || `${received.width} × ${received.height}`) : (message.ratioId || ''),
+      count: received ? received.count : intentCount(message.count),
+      model: presetLabelOfId(received?.presetId || (cross ? form.form.presetId : preset || form.form.presetId)) })
     if (cross) {
       notify('studio.chat.intent.handoffCross', {
         preset: presetLabelOfId(target.presetId),

@@ -29,6 +29,7 @@ import {
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
+import { SeedField } from './SeedField.jsx'
 
 function StepSlider({
   label,
@@ -97,7 +98,6 @@ function AdvancedParamsGrid({
   patchForm,
   applyCfg,
   resetSeed,
-  seedText,
   provider,
   onLocalGpuChanged,
 }) {
@@ -139,7 +139,6 @@ function AdvancedParamsGrid({
   const displayedSteps = stepMode === 'fixed' && Number.isFinite(Number(effectivePreset?.steps))
     ? Number(effectivePreset.steps)
     : Number(fields.steps) || 1
-  const onResetSeed = typeof resetSeed === 'function' ? resetSeed : () => patchForm({ seed: '' })
   const onCfgChange = typeof applyCfg === 'function'
     ? applyCfg
     : (value) => patchForm({ cfg: Number(value) })
@@ -265,32 +264,12 @@ function AdvancedParamsGrid({
         />
       </div>
 
-      <div className="ofs-field">
-        <span className="ofs-field-label">{t('studio.seed')}</span>
-        <div className="ofs-seed-row">
-          <input
-            type="text"
-            inputMode="numeric"
-            value={fields.seed}
-            placeholder={t('studio.random')}
-            aria-label={t('studio.seed')}
-            onChange={(event) => patchForm({ seed: event.target.value })}
-          />
-          <button
-            type="button"
-            className="ofs-text-action ofs-seed-reset"
-            onClick={onResetSeed}
-            disabled={!seedText}
-          >
-            {t('studio.seed.reset')}
-          </button>
-        </div>
-      </div>
+      <SeedField t={t} seed={fields.seed} patchForm={patchForm} resetSeed={resetSeed} />
     </div>
   )
 }
 
-function VideoParamsGrid({ t, fields, activePreset, patchForm, resetSeed, seedText }) {
+function VideoParamsGrid({ t, fields, activePreset, patchForm, resetSeed }) {
   const video = activePreset && activePreset.video && typeof activePreset.video === 'object'
     ? activePreset.video
     : {}
@@ -381,27 +360,7 @@ function VideoParamsGrid({ t, fields, activePreset, patchForm, resetSeed, seedTe
         </div>
       ) : null}
 
-      <div className="ofs-field">
-        <span className="ofs-field-label">{t('studio.seed')}</span>
-        <div className="ofs-seed-row">
-          <input
-            type="text"
-            inputMode="numeric"
-            value={fields.seed}
-            placeholder={t('studio.random')}
-            aria-label={t('studio.seed')}
-            onChange={(event) => patchForm({ seed: event.target.value })}
-          />
-          <button
-            type="button"
-            className="ofs-text-action ofs-seed-reset"
-            onClick={() => (typeof resetSeed === 'function' ? resetSeed() : patchForm({ seed: '' }))}
-            disabled={!seedText}
-          >
-            {t('studio.seed.reset')}
-          </button>
-        </div>
-      </div>
+      <SeedField t={t} seed={fields.seed} patchForm={patchForm} resetSeed={resetSeed} />
     </div>
   )
 }
@@ -544,7 +503,6 @@ export function ParamsSection({
             activePreset={activePreset}
             patchForm={patchForm}
             resetSeed={resetSeed}
-            seedText={seedText}
           />
         </Fieldset>
       ) : (
@@ -567,7 +525,6 @@ export function ParamsSection({
               patchForm={patchForm}
               applyCfg={applyCfg}
               resetSeed={resetSeed}
-              seedText={seedText}
               provider={provider}
               onLocalGpuChanged={onLocalGpuChanged}
             />

@@ -20,6 +20,7 @@ import { animateWorkArrival, imageRect, takeWorkMotion } from './workMotion.js'
 import { CompareSlider } from './stage/CompareSlider.jsx'
 import { ImageDock } from './stage/ImageDock.jsx'
 import { ImageDropzone } from './stage/ImageDropzone.jsx'
+import { InspirationPicker } from './stage/InspirationPicker.jsx'
 import { InlineTool } from './stage/InlineTool.jsx'
 import { Lightbox } from './stage/Lightbox.jsx'
 import { MaskEditor } from './stage/MaskEditor.jsx'
@@ -587,14 +588,7 @@ export function Stage(props) {
                   </p>
                 ) : null}
                 {!draftCard.pending && !activeJob && !draftCard.prompt ? (
-                  <div className="ofs-examples">
-                    <span className="ofs-examples-label">{t('studio.stage.examples')}</span>
-                    {inspireList.map((key) => (
-                      <button type="button" key={key} className="ofs-example" onClick={() => useInspiration(t(key))} title={t(key)}>
-                        {t(`${key}.label`)}
-                      </button>
-                    ))}
-                  </div>
+                  <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
                 ) : null}
                 {!draftCard.pending && !activeJob && steady !== null ? (
                   <p className="ofs-exposure">
@@ -700,14 +694,7 @@ export function Stage(props) {
                 <div className="ofs-empty-card">
                   <p className="ofs-empty-title">{t(isVideoDraft ? 'studio.stage.videoDraftTitle' : 'studio.stage.empty')}</p>
                   <p className="ofs-muted">{stopped ? t('studio.stage.stoppedHint') : (isVideoDraft ? videoDraftHintText : t('studio.stage.emptyHint'))}</p>
-                  <div className="ofs-examples">
-                    <span className="ofs-examples-label">{t('studio.stage.examples')}</span>
-                    {inspireList.map((key) => (
-                      <button type="button" key={key} className="ofs-example" onClick={() => useInspiration(t(key))} title={t(key)}>
-                        {t(`${key}.label`)}
-                      </button>
-                    ))}
-                  </div>
+                  <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
                   {steady !== null ? (
                     <p className="ofs-exposure">
                       <span className="ofs-exposure-rule" aria-hidden="true" />

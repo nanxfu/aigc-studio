@@ -32,6 +32,7 @@ import { useStudioLogs } from './hooks/useStudioLogs.js'
 import { canAnimatePresence, usePresence } from './hooks/usePresence.js'
 import { useCompletionNotice } from './hooks/useStudioUi.js'
 import { useStudio } from './useStudio.js'
+import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
 
 export function Studio(props) {
   const { t, isEn, ui, compute, form, chat, library, imageTool, guidance, actions } = useStudio(props)
@@ -148,6 +149,7 @@ export function Studio(props) {
             阻塞指引随通知叠层右上角浮动呈现，不再把整块工作区往下顶。 */}
         <div className="ofs-status-area">
           <Toast t={t} toast={ui.toast} guidance={noticeGuidance} bannerGuidance={bannerGuidance} compute={compute} actions={actions} ui={ui} />
+          <CompletedWorksNotice t={t} view={ui.view} compute={{ ...compute, setQueueOpen: ui.setQueueOpen }} actions={actions} library={library} />
         </div>
 
         <div className={`ofs-body${ui.view === 'gallery' ? ' is-gallery' : ''}${ui.view === 'workshop' ? ' is-workshop' : ''}`}>
@@ -190,6 +192,8 @@ export function Studio(props) {
                 actions={actions}
                 initialEntry={actions.workshopEntry}
                 initialTool={actions.workshopInitialTool}
+                launchRequest={actions.workshopLaunchOptions}
+                {...(actions.workshopLaunchOptions || {})}
                 viewEnter={enteringStudio}
                 {...(props.workshopProps || {})}
               />
@@ -218,6 +222,13 @@ export function Studio(props) {
           copyText={ui.copyText}
           exiting={settingsPresence.exiting}
           onClose={ui.closeSettings}
+          onOpenWorkshop={(tool, task) => {
+            if (tool === 'upscale') {
+              ui.setView('studio')
+              ui.showToast(t('settings.localModels.upscaleNext'))
+            } else actions.openWorkshop(null, tool, task === 'cutout' ? { initialCutoutTier: 'speed' }
+              : task === 'depth' ? { initialDepthExecution: 'edge' } : {})
+          }}
           // 保存云端算力设置（HF Token / provider）后立即刷新 /state，避免预检与顶栏滞后 10s。
           onSaved={compute.refreshState}
           // 语言 / 主题保存成功后交给入口层（main.jsx）应用并重渲染整棵界面。

@@ -66,6 +66,13 @@ export function SettingsDrawer(props) {
   const onCloseRef = React.useRef(onClose)
   onCloseRef.current = onClose
   const [closeRequested, setCloseRequested] = React.useState(false)
+  const pendingWorkshopRef = React.useRef(null)
+  function finishClose() {
+    const target = pendingWorkshopRef.current
+    pendingWorkshopRef.current = null
+    onCloseRef.current?.()
+    if (target) props.onOpenWorkshop?.(target.tool, target.task)
+  }
   const [closeWorking, setCloseWorking] = React.useState(false)
   const [savedTabs, setSavedTabs] = React.useState({})
   const saveLockRef = React.useRef(false)
@@ -451,6 +458,7 @@ export function SettingsDrawer(props) {
   }, [hasUnsavedChanges])
 
   function keepEditing() {
+    pendingWorkshopRef.current = null
     setCloseRequested(false)
     closeRef.current?.focus()
   }
@@ -459,7 +467,7 @@ export function SettingsDrawer(props) {
     if (saveLockRef.current || anySaving || Object.values(auxiliaryRef.current).some(state => state.busy) || exiting) return
     if (closeRequested) { keepEditing(); return }
     if (hasUnsavedChanges) setCloseRequested(true)
-    else onCloseRef.current?.()
+    else finishClose()
   }
 
   async function saveAndClose() {
@@ -485,7 +493,7 @@ export function SettingsDrawer(props) {
           return
         }
       }
-      onCloseRef.current?.()
+      finishClose()
     } finally {
       setCloseWorking(false)
     }
@@ -694,6 +702,7 @@ export function SettingsDrawer(props) {
                   aria-current={isOn ? 'page' : undefined}
                   className={`ofs-settings-nav-item${isOn ? ' is-on' : ''}`}
                   onClick={() => {
+                    pendingWorkshopRef.current = null
                     if (tab.id !== activeTab) hasSwitchedTabRef.current = true
                     setCloseRequested(false)
                     setVisitedTabs(previous => new Set([...previous, tab.id]))
@@ -822,7 +831,8 @@ export function SettingsDrawer(props) {
             </fieldset>
             {visitedTabs.has('local-models') ? (
               <fieldset hidden={activeTab !== 'local-models'} disabled={saving || llmSaving || uiSaving} className="ofs-settings-pane-wrap">
-                <SettingsLocalModelsSection t={t} onStateChange={reportLocalModels} />
+                <SettingsLocalModelsSection t={t} onStateChange={reportLocalModels} navigationBusy={anySaving}
+                  onOpenWorkshop={props.onOpenWorkshop ? (tool, task) => { pendingWorkshopRef.current = { tool, task }; requestClose() } : null} />
               </fieldset>
             ) : null}
             {visitedTabs.has('update') ? (
@@ -839,7 +849,7 @@ export function SettingsDrawer(props) {
                 <p className="ofs-settings-close-prompt" role="alert">{t('studio.settings.closePrompt')}</p>
                 <div className="ofs-settings-foot-actions">
                   <button ref={keepEditingRef} type="button" className="ofs-chip" disabled={anySaving} onClick={keepEditing}>{t('studio.settings.keepEditing')}</button>
-                  <button type="button" className="ofs-chip" disabled={anySaving} onClick={() => onCloseRef.current?.()}>{t('studio.settings.discard')}</button>
+                  <button type="button" className="ofs-chip" disabled={anySaving} onClick={finishClose}>{t('studio.settings.discard')}</button>
                   <button type="button" className="ofs-btn is-primary ofs-settings-save" aria-busy={anySaving}
                     disabled={anySaving || !auxiliaryCanSave || (computeHasChanges && !canSaveCompute) || (assistantDirty && !canSaveAssistant)} onClick={saveAndClose}>
                     {anySaving ? t('studio.settings.saving') : t('studio.settings.saveAndClose')}

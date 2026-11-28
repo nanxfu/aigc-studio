@@ -64,6 +64,16 @@ const SHAPES = {
   ),
 
   // 通用
+  dice: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="3" />
+      <circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="16" cy="8" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="16" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="16" cy="16" r="0.9" fill="currentColor" stroke="none" />
+    </>
+  ),
   star: (
     <path d="M12 4.4l2.35 4.76 5.25.77-3.8 3.7.9 5.24L12 16.39l-4.7 2.48.9-5.24-3.8-3.7 5.25-.77z" />
   ),
@@ -208,6 +218,8 @@ const SHAPES = {
   check: <path d="M5.4 12.6 9.6 16.8 18.6 7.8" />,
   chevronRight: <path d="M9.6 6.4 15.2 12l-5.6 5.6" />,
   chevronLeft: <path d="m14.4 6.4-5.6 5.6 5.6 5.6" />,
+  play: <path d="m8 5 11 7-11 7z" />,
+  pause: <path d="M8 5v14M16 5v14" />,
   globe: (
     <><circle cx="12" cy="12" r="8.2" /><path d="M3.8 12h16.4M12 3.8c-4.6 4.4-4.6 12 0 16.4M12 3.8c4.6 4.4 4.6 12 0 16.4" /></>
   ),

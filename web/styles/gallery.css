@@ -37,6 +37,22 @@
 }
 
 /* ── 工具卡 ─────────────────────────────────────────────────── */
+.ofs-gallery-toolbar-wrap { position: sticky; top: calc(-1 * var(--ofs-gallery-pad-top)); z-index: 3; flex: 0 0 auto; background: var(--ofs-card-solid); border-radius: var(--ofs-r-lg); }
+.ofs-gallery-toolbar-wrap > .ofs-gallery-tools { position: static; }
+.ofs-gallery-picked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 14px 10px;
+  flex: 0 0 auto;
+}
+.ofs-gallery-picked-list { display: flex; gap: 8px; overflow-x: auto; min-width: 0; max-width: 100%; padding: 4px; }
+.ofs-gallery-picked-item { position: relative; display: grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 6px; background: var(--ofs-sunken); color: var(--ofs-ink-2); cursor: pointer; }
+.ofs-gallery-picked-item > img, .ofs-gallery-picked-item > video { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.ofs-gallery-picked-item > span { position: absolute; right: -3px; top: -3px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: var(--ofs-ink); background: var(--ofs-card-solid); box-shadow: var(--ofs-shadow-card); }
+.ofs-gallery-picked-status { display: flex; align-items: center; gap: 5px; color: var(--ofs-ink-2); font-size: 12px; line-height: 1.5; }
+.ofs-gallery-picked-status .ofs-icon { color: var(--ofs-ok); }
 .ofs-gallery-tools {
   position: sticky;
   top: calc(-1 * var(--ofs-gallery-pad-top));
@@ -690,6 +706,7 @@
 
 @media (max-width: 900px) {
   /* 窄窗里工具卡不再吸顶：它本身会折成两三行，吸顶太占高度 */
+  .ofs-gallery-toolbar-wrap,
   .ofs-gallery-tools {
     position: static;
   }

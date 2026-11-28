@@ -1107,11 +1107,23 @@ await check('渲染：带入参数面板写入真实表单（useStudio + handoff
     assert.equal(latest.studio.form.form.height, 720)
     assert.equal(latest.studio.form.form.count, 3, '张数写入表单')
     assert.equal(latest.studio.form.form.negative, 'blurry', '负向词可用时写入表单')
+    assert.equal(latest.studio.ui.handoffReceipt.count, 3, '交接确认反映实际带入张数')
+    assert.equal(latest.studio.ui.handoffReceipt.ratio, '16:9')
+    latest.studio.ui.dismissHandoffReceipt()
+    await client.rerenderRaw()
+    assert.equal(latest.studio.ui.handoffReceipt, null, '收起确认不改动表单')
     // 空提示词：不写表单、返回 false（ChatPanel 据此不切面板、不提示成功）。
     const before = JSON.stringify(latest.studio.form.form)
     assert.equal(latest.studio.chat.handoffIntent({ prompt: '   ', ratioId: '1:1', count: 2 }), false)
     await client.rerenderRaw()
     assert.equal(JSON.stringify(latest.studio.form.form), before, '空提示词不应改动表单')
+    assert.equal(latest.studio.chat.handoffIntent({ prompt: 'New model draft', presetId: 'sdxl-lightning', ratioId: '1:1', count: 2 }), true)
+    await client.rerenderRaw()
+    assert.equal(latest.studio.form.form.presetId, 'sdxl-lightning', '同来源交接实际切到提案模型')
+    assert.equal(latest.studio.ui.handoffReceipt.model, 'SDXL Lightning', '交接模型摘要取实际表单')
+    latest.studio.form.patchForm({ prompt: 'Edited draft' })
+    await client.rerenderRaw()
+    assert.equal(latest.studio.ui.handoffReceipt, null, '开始改写即收起交接确认')
   } finally {
     client.unmount()
   }

@@ -40,6 +40,10 @@ import { ToolSubmitBar } from './studio/stage/ToolSubmitBar.jsx'
 import { Workshop, clearWorkshopPerceptionCache } from './studio/workshop/Workshop.jsx'
 import { WorkshopParams } from './studio/workshop/WorkshopParams.jsx'
 import { WorkshopStage } from './studio/workshop/WorkshopStage.jsx'
+import { SpritePlayer } from './studio/workshop/SpritePlayer.jsx'
+import { materialChannelsOf } from './studio/workshop/MaterialPreview.jsx'
+import { CompletedWorksNotice } from './studio/CompletedWorksNotice.jsx'
+import { CopyMiniButton } from './studio/chat/ChatCards.jsx'
 // 阶段十三作品条：新建绘图草稿卡与版本派生面板（Filmstrip 接线）。
 import { DraftCard } from './studio/filmstrip/DraftCard.jsx'
 import { VersionPanel } from './studio/filmstrip/VersionPanel.jsx'
@@ -59,6 +63,7 @@ export const __test = {
   i18n,
   helpers: {
     clearWorkshopPerceptionCache,
+    materialChannelsOf,
   },
   // 域 hook 直接暴露给渲染测试：用最小 Harness 组件挂载，断言真实状态流转。
   hooks: {
@@ -101,5 +106,8 @@ export const __test = {
     Workshop,
     WorkshopParams,
     WorkshopStage,
+    SpritePlayer,
+    CompletedWorksNotice,
+    CopyMiniButton,
   },
 }

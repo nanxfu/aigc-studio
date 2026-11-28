@@ -529,7 +529,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
 
   async function exportPaths(paths) {
     const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
-    if (list.length === 0) return
+    if (list.length === 0) return false
     // 导出的是「复制文件路径」，用宿主给的绝对路径；老记录没有绝对路径时退回原值。
     const absoluteOf = new Map()
     for (const entry of gallery) {
@@ -540,13 +540,14 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text)
-        uiRef.current.showToast(tRef.current('studio.toast.exported'))
-        return
+        uiRef.current.showToast(tRef.current('studio.toast.exported'), 'success')
+        return true
       }
     } catch {
       // 退化为提示
     }
     uiRef.current.showToast(text)
+    return false
   }
 
   return {

@@ -12,6 +12,8 @@ import { WORKSHOP } from '../../shared/contract.js'
 import { galleryColumnCount, galleryColumns } from '../logic/gallery.js'
 import { GalleryCard } from './gallery/GalleryCard.jsx'
 import { GalleryToolbar } from './gallery/GalleryToolbar.jsx'
+import { Icon } from './icons.jsx'
+import { formatText } from '../logic/format.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const BUCKETS = ['today', 'week', 'earlier']
@@ -99,6 +101,32 @@ export function Gallery(props) {
   // 正在删除的路径集合：同一张卡在途时忽略重复点击，不同的卡可以各删各的。
   const deletingRef = React.useRef(new Set())
   const [keyword, setKeyword] = React.useState('')
+  const [copyState, setCopyState] = React.useState('')
+  const copyLock = React.useRef(false)
+  const copyAlive = React.useRef(true)
+  const pickedEntries = (Array.isArray(gallery) ? gallery : []).filter(entry => picked.includes(keyOf(entry)))
+  const selectionSignature = picked.join('\u0000')
+  const selectionRef = React.useRef(selectionSignature)
+  selectionRef.current = selectionSignature
+  React.useEffect(() => { copyAlive.current = true; return () => { copyAlive.current = false } }, [])
+  React.useEffect(() => { setCopyState('') }, [selectionSignature])
+  React.useEffect(() => {
+    const keys = new Set((Array.isArray(gallery) ? gallery : []).map(keyOf))
+    setPicked(previous => previous.every(key => keys.has(key)) ? previous : previous.filter(key => keys.has(key)))
+  }, [gallery])
+
+  async function copyPicked() {
+    if (copyLock.current || !picked.length || typeof onExport !== 'function') return
+    copyLock.current = true
+    const signature = selectionSignature
+    setCopyState('copying')
+    try {
+      const copied = await onExport(picked)
+      if (copyAlive.current && selectionRef.current === signature) setCopyState(copied === true ? 'copied' : 'failed')
+    }
+    catch { if (copyAlive.current && selectionRef.current === signature) setCopyState('failed') }
+    finally { copyLock.current = false }
+  }
   const columns = useColumnCount()
   // 卡片错落只服务初次切入画廊的那一轮；动画结束后清掉，后续筛选/加载更多不抖动整墙卡片。
   const [staggerOn, setStaggerOn] = React.useState(() => Boolean(viewEnter))
@@ -250,6 +278,7 @@ export function Gallery(props) {
       className={visibleCount === 0 ? 'ofs-gallery is-empty' : 'ofs-gallery'}
       data-view-enter={viewEnter ? 'true' : undefined}
     >
+      <div className="ofs-gallery-toolbar-wrap">
       <GalleryToolbar
         t={t}
         visibleCount={visibleCount}
@@ -269,10 +298,32 @@ export function Gallery(props) {
         confirming={confirming}
         onStartConfirmDelete={() => setConfirming(true)}
         onConfirmDelete={confirmDelete}
-        onExport={onExport}
+        onExport={copyPicked}
+        copyState={copyState}
         onRefresh={onRefresh}
         hasItems={items.length > 0}
       />
+
+      {selecting && pickedEntries.length > 0 ? (
+        <div className="ofs-gallery-picked" role="region" aria-label={t('studio.gallery.pickedTray')}>
+          <div className="ofs-gallery-picked-list">
+            {pickedEntries.map(entry => <button type="button" key={keyOf(entry)} className="ofs-gallery-picked-item"
+              aria-label={formatText(t('studio.gallery.unpick'), { name: entry.image.file || entry.item.prompt || keyOf(entry) })}
+              onClick={() => togglePick(keyOf(entry))}>
+              {entry.image.mediaType === 'video' ? <video src={`${entry.image.url}#t=0.1`} muted preload="metadata" />
+                : entry.image.mediaType === 'mesh3d' ? (entry.image.previewUrl ? <img src={entry.image.previewUrl} alt="" /> : <Icon name="cube" size={24} />)
+                  : <img src={entry.image.url} alt="" />}
+              <span><Icon name="close" size={10} /></span>
+            </button>)}
+          </div>
+          <p className="ofs-gallery-picked-status" role="status">
+            {copyState === 'copied' ? <Icon name="check" size={13} /> : null}
+            {copyState === 'copied' ? formatText(t('studio.gallery.pathsCopied'), { count: picked.length })
+              : t(copyState === 'failed' ? 'studio.gallery.copyFailed' : 'studio.gallery.pickedHint')}
+          </p>
+        </div>
+      ) : null}
+      </div>
 
       {visibleCount === 0 ? (
         <div className="ofs-gallery-empty">

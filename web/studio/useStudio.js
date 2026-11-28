@@ -185,6 +185,7 @@ export function useStudio(props) {
     props && typeof props.workshopInitialTool === 'string' ? props.workshopInitialTool : ''
   ))
   const [workshopOpBusy, setWorkshopOpBusy] = React.useState(false)
+  const [workshopLaunchOptions, setWorkshopLaunchOptions] = React.useState({})
   const [workshopJobId, setWorkshopJobId] = React.useState('')
 
   const ui = useStudioUi({
@@ -1360,7 +1361,7 @@ export function useStudio(props) {
    * @param {{ image: object, item: object }} [entry] 初始作品；缺省带当前舞台选中作品
    *   （没有选中时进入空工坊，侧栏可从最近作品里挑）。
    */
-  function openWorkshop(entry, initialTool = '') {
+  function openWorkshop(entry, initialTool = '', launchOptions = {}) {
     const candidate = entry && entry.image && entry.image.mediaType !== 'video'
       ? entry
       : (library.workspaceMode === 'work' && library.selected && library.selected.image && library.selected.image.mediaType !== 'video'
@@ -1371,7 +1372,8 @@ export function useStudio(props) {
     }
     // 工坊与舞台画布编辑态互斥：先收起涂抹 / 扩图，未提交草稿按既有约定保留在 workDrafts。
     imageTool.closeTool()
-    setWorkshopEntry(candidate)
+    if (ui.view !== 'workshop' || entry?.image) setWorkshopEntry(candidate)
+    setWorkshopLaunchOptions(launchOptions)
     // 只有显式指定目标工具时才锁定初始工具；普通切进工坊留空，交给工坊 Jev 感知层决定默认工具。
     setWorkshopInitialTool(typeof initialTool === 'string' && WORKSHOP.tools.includes(initialTool) ? initialTool : '')
     ui.setView('workshop')
@@ -1676,6 +1678,8 @@ export function useStudio(props) {
    * 作品库自身的历史 / 收藏 / 选中 / 版本树由 useWorkLibrary 重置并重新拉取。
    */
   function handleWorkspaceChanged(event) {
+    ui.dismissHandoffReceipt?.()
+    setWorkshopLaunchOptions({})
     imageTool.resetWorkspace()
     form.rebaseWorkspace()
     // 对话历史按工作区隔离：切过去载入目标工作区自己的线程，不把旧工作区的消息带过去。
@@ -1884,6 +1888,7 @@ export function useStudio(props) {
       runWorkshopOp,
       workshopEntry,
       workshopInitialTool,
+      workshopLaunchOptions,
       workshopOpBusy,
       workshopJobId,
     },

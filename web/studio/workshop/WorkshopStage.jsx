@@ -17,7 +17,10 @@ import { formatText } from '../../logic/format.js'
 import { Icon } from '../icons.jsx'
 import { CompareSlider } from '../stage/CompareSlider.jsx'
 import { useSwapMotion } from '../hooks/useSwapMotion.js'
+import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
 import { animateWorkArrival, takeWorkMotion } from '../workMotion.js'
+import { SpritePlayer } from './SpritePlayer.jsx'
+import { MaterialPreview, materialChannelsOf } from './MaterialPreview.jsx'
 
 /** 预览画布的长边上限：大图按比例缩到可交互尺寸，避免上屏几千万像素。 */
 const MAX_PREVIEW_EDGE = 1600
@@ -73,8 +76,6 @@ export function WorkshopStage(props) {
     notice,
   } = props
   const canvasRef = React.useRef(null)
-  // 动画需要反复从同一张源图裁帧：加载一次存进 ref，避免每帧 new Image。
-  const sourceImageRef = React.useRef(null)
   const spatialPointerRef = React.useRef(false)
   const spatialLayerRef = React.useRef(null)
   const pointerFrameRef = React.useRef(null)
@@ -83,6 +84,17 @@ export function WorkshopStage(props) {
   pointerCallbackRef.current = spatialInteraction?.onPointer
   const [jsonText, setJsonText] = React.useState('')
   const [canvasDims, setCanvasDims] = React.useState(null)
+  const viewContext = `${sourcePath || sourceUrl || ''}:${tool}`
+  const [materialOwner, setMaterialOwner] = React.useState(null)
+  const [spriteView, setSpriteView] = React.useState(null)
+  const materialMaps = tool === 'pbr' ? materialChannelsOf(channelList) : null
+  const showMaterial = Boolean(materialOwner === viewContext && materialMaps && preview?.type !== 'json')
+  const hasSprite = Boolean(tool === 'sprite-slice' && canPlay && spriteFrames?.frames?.length && preview?.type !== 'json')
+  const spriteMode = spriteView?.context === viewContext ? spriteView.mode : 'frames'
+  const showSprite = hasSprite && spriteMode === 'frames'
+  const spriteModeRef = React.useRef(null)
+  useSlidingThumb(spriteModeRef, spriteMode)
+  React.useEffect(() => { setMaterialOwner(null) }, [viewContext])
   const animateSwap = useSwapMotion()
   // 调参重绘保持即时；只在换作品、通道或平铺视图时确认画面已经切换。
   const previewContext = `${sourceUrl || ''}:${activeChannel || ''}:${Number(repeat) || 1}:${showDepthPreview ? 'depth' : 'main'}`
@@ -103,7 +115,7 @@ export function WorkshopStage(props) {
     if (!canUseCanvas() || !preview || preview.type === 'empty') return undefined
     if (preview.type === 'svg' || preview.type === 'json') return undefined
     const canvas = canvasRef.current
-    if (!canvas || playing) return undefined
+    if (!canvas || playing || showSprite || showMaterial) return undefined
     let alive = true
     const changed = paintedContextRef.current !== previewContext
     let cleared = false
@@ -158,7 +170,7 @@ export function WorkshopStage(props) {
     return () => {
       alive = false
     }
-  }, [preview && preview.url, preview && preview.canvas, preview && preview.frame, preview && preview.type, repeat, playing, previewContext, previewRatio, sourcePath, tool, animateSwap])
+  }, [preview && preview.url, preview && preview.canvas, preview && preview.frame, preview && preview.type, repeat, playing, previewContext, previewRatio, sourcePath, tool, animateSwap, showSprite, showMaterial])
 
   // JSON 通道预览（如 atlas.json）：按 URL 拉取格式化展示，不进 <canvas>。
   React.useEffect(() => {
@@ -185,65 +197,10 @@ export function WorkshopStage(props) {
     }
   }, [preview && preview.type, preview && preview.url])
 
-  // 源图预加载：动画播放从这张图按 atlas frames 裁帧。
-  React.useEffect(() => {
-    if (!canUseCanvas() || !sourceUrl) return undefined
-    let alive = true
-    loadImage(sourceUrl).then((image) => {
-      if (alive) sourceImageRef.current = image
-    })
-    return () => {
-      alive = false
-    }
-  }, [sourceUrl])
-
-  // 序列帧动画：requestAnimationFrame 轮播切片帧；离开播放态 / 卸载时取消。
-  React.useEffect(() => {
-    if (!playing || tool !== 'sprite-slice' || !canUseCanvas()) return undefined
-    const frames = spriteFrames && Array.isArray(spriteFrames.frames) ? spriteFrames.frames : []
-    if (frames.length === 0) return undefined
-    const canvas = canvasRef.current
-    const context = context2d(canvas)
-    if (!context || typeof requestAnimationFrame !== 'function') return undefined
-
-    let rafId = 0
-    let alive = true
-    let index = 0
-    let last = 0
-    const interval = Math.max(20, Math.floor(Number(frameMs) || 120))
-    const first = frames[0]
-    canvas.width = Math.max(1, first.w)
-    canvas.height = Math.max(1, first.h)
-
-    function tick(timestamp) {
-      if (!alive) return
-      const image = sourceImageRef.current
-      if (!document.hidden && image && (!last || timestamp - last >= interval)) {
-        last = timestamp
-        const frame = frames[index % frames.length]
-        index += 1
-        try {
-          context.clearRect(0, 0, canvas.width, canvas.height)
-          context.imageSmoothingEnabled = false
-          context.drawImage(image, frame.x, frame.y, frame.w, frame.h, 0, 0, frame.w, frame.h)
-        } catch {
-          // 单帧绘制失败不打断动画循环（例如源图尚未解码完成）。
-        }
-      }
-      rafId = requestAnimationFrame(tick)
-    }
-
-    rafId = requestAnimationFrame(tick)
-    return () => {
-      alive = false
-      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
-    }
-  }, [playing, tool, spriteFrames, frameMs])
-
   const showGrid = (tool === 'pixel-snap' || (tool === 'sprite-slice' && !playing)) && preview?.type !== 'json'
   const showChannels = Array.isArray(channelList) && channelList.length > 1
   const showCompare = Boolean(compareSvg && canCompareSvg && sourceUrl && preview && preview.type === 'svg')
-  const hideCanvas = Boolean(showCompare || (preview && (preview.type === 'svg' || preview.type === 'json' || preview.type === 'empty')))
+  const hideCanvas = Boolean(showSprite || showMaterial || showCompare || (preview && (preview.type === 'svg' || preview.type === 'json' || preview.type === 'empty')))
   const showTileCrosshair = tool === 'tile' && Number(repeat) > 1 && !hideCanvas
   const activeDims = canvasDims && canvasDims.context === previewContext ? canvasDims : null
   const boxRatio = activeDims && activeDims.height > 0
@@ -358,6 +315,10 @@ export function WorkshopStage(props) {
         {notice || null}
         <div className="ofs-workshop-canvas-stage">
           <div className="ofs-workshop-checker" aria-hidden="true" />
+          {hasSprite ? <SpritePlayer key={`${sourceUrl}:${rows}:${cols}`} t={t} frames={spriteFrames.frames} sourceUrl={sourceUrl}
+            sourceWidth={sourceWidth} sourceHeight={sourceHeight} playing={playing && showSprite} frameMs={frameMs}
+            hidden={!showSprite} onTogglePlay={onTogglePlay} /> : null}
+          {showMaterial ? <MaterialPreview key={JSON.stringify(materialMaps)} t={t} maps={materialMaps} namespace={sourcePath} /> : null}
           <div
             className="ofs-workshop-canvas-box"
             style={{ '--ofs-canvas-r': String(boxRatio) }}
@@ -470,6 +431,20 @@ export function WorkshopStage(props) {
           ) : null}
         </div>
         <div className="ofs-workshop-canvas-actions">
+          {hasSprite ? (
+            <div ref={spriteModeRef} className="ofs-seg ofs-workshop-preview-modes" role="group" aria-label={t('studio.workshop.sprite.view')}>
+              <span className="ofs-seg-thumb" aria-hidden="true" />
+              {['atlas', 'frames'].map(mode => (
+                <button key={mode} type="button" data-thumb-key={mode} className={spriteMode === mode ? 'is-on' : undefined}
+                  aria-pressed={spriteMode === mode} onClick={() => {
+                    if (playing && mode === 'atlas') onTogglePlay()
+                    setSpriteView({ context: viewContext, mode })
+                  }}>{t(`studio.workshop.sprite.view.${mode}`)}</button>
+              ))}
+            </div>
+          ) : null}
+          {materialMaps ? <button type="button" className="ofs-workshop-action-pill ofs-material-toggle" aria-pressed={showMaterial}
+            onClick={() => setMaterialOwner(showMaterial ? null : viewContext)}><Icon name="sun" size={13} />{t('studio.workshop.material.toggle')}</button> : null}
           {keyboardSpatial && !hideCanvas ? (
             <span className="ofs-workshop-spatial-cue">
               <Icon name={spatialInteraction.mode === 'relight' ? 'sun' : 'focus'} size={13} />
@@ -525,16 +500,16 @@ export function WorkshopStage(props) {
               {t('studio.workshop.spatial.compare')}
             </button>
           ) : null}
-          <button
+          {!hasSprite ? <button
             type="button"
             className={playing ? 'ofs-workshop-play is-on' : 'ofs-workshop-play'}
             disabled={!canPlay}
             aria-pressed={playing ? 'true' : 'false'}
             onClick={onTogglePlay}
           >
-            <Icon name={playing ? 'minimize' : 'film'} size={13} />
+            <Icon name={playing ? 'pause' : 'play'} size={13} />
             {playing ? t('studio.workshop.pause') : t('studio.workshop.play')}
-          </button>
+          </button> : null}
           <button
             type="button"
             className={tilePreview ? 'ofs-workshop-tile-toggle is-on' : 'ofs-workshop-tile-toggle'}
@@ -553,10 +528,14 @@ export function WorkshopStage(props) {
               <button
                 key={channel.role}
                 type="button"
-                className={channel.role === activeChannel ? 'ofs-workshop-channel is-on' : 'ofs-workshop-channel'}
+                className={channel.role === activeChannel && !showMaterial ? 'ofs-workshop-channel is-on' : 'ofs-workshop-channel'}
                 data-role={channel.role}
-                aria-pressed={channel.role === activeChannel ? 'true' : 'false'}
-                onClick={() => onChannel(channel.role)}
+                aria-pressed={channel.role === activeChannel && !showMaterial ? 'true' : 'false'}
+                onClick={() => {
+                  setMaterialOwner(null)
+                  setSpriteView({ context: viewContext, mode: 'atlas' })
+                  onChannel(channel.role)
+                }}
               >
                 {channel.thumb ? (
                   channel.role === 'tile' ? (

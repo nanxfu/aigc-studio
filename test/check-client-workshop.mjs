@@ -2782,5 +2782,82 @@ await check('M4.2f 深度队列取消：点取消按钮同步调用 cancelJob �
   }
 })
 
+await check('序列帧查看：切回图集暂停播放，返回逐帧保留选中帧，换图恢复默认视图', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    let paused = 0
+    const props = {
+      t: client.internals.i18n.fallbackTranslate('zh-CN'), tool: 'sprite-slice',
+      preview: { type: 'image', url: '/sheet.png' }, sourceUrl: '/sheet.png', sourcePath: 'outputs/sheet.png',
+      sourceWidth: 32, sourceHeight: 16, rows: 1, cols: 2, frameMs: 120,
+      canPlay: true, playing: true, channelList: [], repeat: 1,
+      spriteFrames: { frames: [
+        { x: 0, y: 0, w: 16, h: 16 }, { x: 16, y: 0, w: 16, h: 16 },
+      ] },
+      onTogglePlay: () => { paused += 1; props.playing = !props.playing },
+    }
+    let tree = await client.mountRaw(client.components.WorkshopStage, props)
+    assert.equal(nodesByClass(tree, 'ofs-sprite-player')[0].props.hidden, false)
+    const playhead = findNodes(tree, node => node.type === 'input' && node.props.type === 'range')[0]
+    playhead.props.onChange({ target: { value: '1' } })
+    tree = await client.rerenderRaw()
+    assert.equal(paused, 1, '拖动播放头必须暂停')
+    props.playing = true
+    tree = await client.rerenderRaw()
+    buttonByText(tree, '完整图集').props.onClick()
+    tree = await client.rerenderRaw()
+    assert.equal(paused, 2, '切换图集必须停止播放')
+    assert.equal(nodesByClass(tree, 'ofs-sprite-player')[0].props.hidden, true)
+    assert.equal(nodesByClass(tree, 'ofs-workshop-canvas-box')[0].props.hidden, false)
+    buttonByText(tree, '逐帧预览').props.onClick()
+    tree = await client.rerenderRaw()
+    assert.equal(findNodes(tree, node => node.type === 'input' && node.props.type === 'range')[0].props.value, 1,
+      '完整图集来回查看不能重置当前帧')
+    buttonByText(tree, '完整图集').props.onClick()
+    await client.rerenderRaw()
+    props.sourcePath = 'outputs/another.png'
+    props.sourceUrl = '/another.png'
+    props.preview = { type: 'image', url: '/another.png' }
+    tree = await client.rerenderRaw()
+    assert.equal(nodesByClass(tree, 'ofs-sprite-player')[0].props.hidden, false, '新作品恢复逐帧默认视图')
+    assert.equal(findNodes(tree, node => node.type === 'input' && node.props.type === 'range')[0].props.value, 0)
+  } finally { client.unmount() }
+})
+
+await check('PBR 材质查看：组合预览不高亮单通道，换通道和作品关闭预览，跨版本贴图拒绝组合', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    const channels = pbrChannels.map(channel => ({ ...channel, label: channel.role, workEntry: pbrEntry }))
+    const props = {
+      t: client.internals.i18n.fallbackTranslate('zh-CN'), tool: 'pbr',
+      preview: { type: 'image', url: pbrImage.url }, sourceUrl: pbrImage.url, sourcePath: pbrImage.path,
+      channelList: channels, activeChannel: 'normal', repeat: 1,
+      onChannel: role => { props.activeChannel = role },
+    }
+    let tree = await client.mountRaw(client.components.WorkshopStage, props)
+    nodesByClass(tree, 'ofs-material-toggle')[0].props.onClick()
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-material-preview'), 1)
+    assert.ok(nodesByClass(tree, 'ofs-workshop-channel').every(node => node.props['aria-pressed'] === 'false'),
+      '组合效果不能声称显示着法线或其他单张贴图')
+    nodesByClass(tree, 'ofs-workshop-channel').find(node => node.props['data-role'] === 'roughness').props.onClick()
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-material-preview'), 0)
+    assert.equal(nodesByClass(tree, 'ofs-workshop-channel').find(node => node.props['data-role'] === 'roughness').props['aria-pressed'], 'true')
+    nodesByClass(tree, 'ofs-material-toggle')[0].props.onClick()
+    await client.rerenderRaw()
+    props.sourcePath = 'outputs/another-material.png'
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-material-preview'), 0, '不同作品不能继承预览开关')
+    props.sourcePath = pbrImage.path
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-material-preview'), 0, '返回旧作品不自动打开组合预览')
+    props.channelList = channels.map(channel => channel.role === 'metallic'
+      ? { ...channel, workEntry: sourceEntry } : channel)
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-material-toggle'), 0, '不同版本的材质图不提供组合入口')
+  } finally { client.unmount() }
+})
+
 summary()
 

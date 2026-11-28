@@ -624,6 +624,18 @@ export function Workshop(props) {
     writeStoredChoice(DEPTH_MODEL_KEY, value)
   }
 
+  // Settings can send a new tool request while this workshop is already mounted.
+  // Keep the current work and parameters, applying only the requested tool/path.
+  const lastLaunchRequestRef = React.useRef(props.launchRequest)
+  React.useEffect(() => {
+    if (lastLaunchRequestRef.current === props.launchRequest) return
+    lastLaunchRequestRef.current = props.launchRequest
+    if (!props.launchRequest || !pinnedInitialTool) return
+    dispatch({ type: 'SELECT_TOOL', tool: pinnedInitialTool })
+    if (['speed', 'quality'].includes(props.initialCutoutTier)) setCutoutTierState(props.initialCutoutTier)
+    if (['edge', 'local', 'cloud'].includes(props.initialDepthExecution)) setDepthPreference(props.initialDepthExecution)
+  }, [props.launchRequest, pinnedInitialTool, props.initialCutoutTier, props.initialDepthExecution])
+
   const [relightPreference, setRelightPreference] = React.useState(() => {
     const initial = props.initialRelightExecution
     return ['local', 'cloud'].includes(initial)

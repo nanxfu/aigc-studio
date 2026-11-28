@@ -76,6 +76,12 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
   const [dismissedKeys, setDismissedKeys] = React.useState(() => readDismissedGuidanceKeys())
   const dismissed = dismissedKeys[dismissedKeys.length - 1] || ''
   const [toast, setToast] = React.useState(null)
+  const [handoffReceipt, setHandoffReceipt] = React.useState(null)
+  React.useEffect(() => {
+    if (!handoffReceipt) return undefined
+    const timer = setTimeout(() => setHandoffReceipt(null), 6500)
+    return () => clearTimeout(timer)
+  }, [handoffReceipt])
   const [panelMode, setPanelMode] = React.useState(initialPanelMode)
   const [zoom, setZoom] = React.useState(false)
   // 队列弹层是顶栏与队列生命周期共同依赖的界面态：打开时延后「自动视为已查看」的静默移出，
@@ -227,7 +233,7 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
   /** 打开运行设置抽屉：记下触发元素，关闭后把焦点还回去。tab 可选，默认「创作助手」。 */
   function openSettings(trigger, tab, target = null) {
     settingsReturnRef.current = trigger || (document.activeElement || null)
-    setSettingsTab(tab === 'compute' || tab === 'appearance' ? tab : 'assistant')
+    setSettingsTab(['compute', 'appearance', 'local-models', 'update'].includes(tab) ? tab : 'assistant')
     setSettingsTarget(target && typeof target === 'object' ? target : null)
     setSettingsOpen(true)
   }
@@ -276,6 +282,9 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
     negativeOpen,
     setNegativeOpen,
     toast,
+    handoffReceipt,
+    showHandoffReceipt: (receipt) => setHandoffReceipt({ ...receipt, id: ++nextToastId }),
+    dismissHandoffReceipt: () => setHandoffReceipt(null),
     error,
     setError,
     dismissed,

@@ -2149,3 +2149,6 @@ progress.ofs-local-model-progress::-moz-progress-bar { background: var(--ofs-ink
   margin-left: auto;
   box-shadow: none;
 }
+.ofs-local-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; color: var(--ofs-ink-2); font-size: 11px; line-height: 1.5; }
+.ofs-local-ready > .ofs-icon { color: var(--ofs-ok); }
+.ofs-local-ready .ofs-text-action { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }

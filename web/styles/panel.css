@@ -264,6 +264,7 @@
 .ofs-panel-scroll > .ofs-fieldset:first-child {
   padding-top: 0;
 }
+.ofs-panel-scroll > .ofs-handoff-field:first-child > .ofs-fieldset { padding-top: 0; }
 
 .ofs-fieldset-head {
   display: flex;
@@ -808,6 +809,14 @@
   min-width: 0;
 }
 
+.ofs-handoff-receipt { display: flex; align-items: flex-start; gap: 7px; margin: 0 0 12px; padding: 10px; border-radius: 9px; background: var(--ofs-sunken); color: var(--ofs-ink-2); font-size: 11px; line-height: 1.5; }
+.ofs-handoff-receipt > .ofs-icon { color: var(--ofs-ok); margin-top: 2px; }
+.ofs-handoff-receipt > span { flex: 1; }
+.ofs-handoff-receipt .ofs-icon-btn { width: 20px; height: 20px; }
+.ofs-handoff-field[data-received="true"] { border-radius: 9px; background: var(--ofs-accent-soft); box-shadow: inset 0 0 0 1px var(--ofs-accent-soft-border); }
+.ofs-handoff-field[data-received="true"] > .ofs-fieldset { padding: 6px; }
+@media (pointer: coarse) { .ofs-handoff-receipt .ofs-icon-btn { width: 44px; height: 44px; } }
+
 .ofs-seed-row input {
   flex: 1 1 auto;
   min-width: 0;
@@ -823,6 +832,60 @@
 
 .ofs-seed-reset:hover:not(:disabled) {
   color: var(--ofs-accent);
+}
+
+.ofs-seed-roll {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: 8px;
+  background: var(--ofs-card);
+  color: var(--ofs-ink-2);
+  cursor: pointer;
+}
+
+.ofs-seed-roll:hover {
+  color: var(--ofs-ink);
+  border-color: var(--ofs-accent-soft-border);
+  background: var(--ofs-accent-soft);
+}
+
+.ofs-seed-die { display: flex; }
+
+.ofs-seed-die[data-rolled="true"] {
+  animation: ofs-seed-roll 320ms var(--ofs-ease-out);
+}
+
+@keyframes ofs-seed-roll {
+  from { transform: rotate(-90deg) scale(0.8); }
+  to { transform: rotate(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ofs-seed-die[data-rolled="true"] { animation: none; }
+}
+
+.ofs-seed-field input { font-variant-numeric: tabular-nums; }
+
+.ofs-seed-hint {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0;
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-seed-hint .ofs-icon { flex: 0 0 auto; color: var(--ofs-ok); }
+
+@media (pointer: coarse) {
+  .ofs-seed-roll { width: 44px; height: 44px; }
 }
 
 .ofs-field input,

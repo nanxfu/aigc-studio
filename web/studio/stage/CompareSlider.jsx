@@ -3,8 +3,8 @@
  *
  * 用于带 `sourceImage` 的派生作品：左半边是原图（before），右半边是当前图（after），
  * 中间一条可拖动的分隔线。交互方式：
- *  - 指针：在画面上按下并拖动；双击回到 50%；
- *  - 键盘：聚焦后 ← / → 微调（4%），Home / End 到两端；
+ *  - 指针：在画面上按下并拖动；双击回到 50%；按住底部按钮临时看完整原图；
+ *  - 键盘：聚焦后 ← / → 微调（4%），Home / End 到两端，按住空格查看原图；
  *  - ARIA：容器是 `role="slider"`，`aria-valuenow` 报告分隔线百分比。
  *
  * props：{ t, beforeUrl, afterUrl, beforeContent?, beforeLabel?, afterLabel?, ratio?, initialPosition? }
@@ -16,6 +16,7 @@
  */
 
 import React from 'react'
+import { formatText } from '../../logic/format.js'
 
 /** 每次键盘微调的步长（百分比）；够细又不至于要按很多下。 */
 const KEY_STEP = 0.04
@@ -56,7 +57,24 @@ export function CompareSlider(props) {
   const { t, beforeUrl, afterUrl, beforeContent, beforeLabel, afterLabel, ratio, initialPosition } = props
   const [position, setPosition] = React.useState(() => clampPosition(initialPosition ?? 0.5))
   const [dragging, setDragging] = React.useState(false)
+  const [peeking, setPeeking] = React.useState(false)
   const trackRef = React.useRef(null)
+  const helpId = React.useId()
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+    const release = () => setPeeking(false)
+    const releaseSpace = (event) => { if (event.key === ' ') release() }
+    const onVisibility = () => { if (document.hidden) release() }
+    window.addEventListener('keyup', releaseSpace)
+    window.addEventListener('blur', release)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('keyup', releaseSpace)
+      window.removeEventListener('blur', release)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
 
   const label = typeof t === 'function' ? t : (key) => key
   const beforeText = beforeLabel || label('studio.compare.before')
@@ -89,6 +107,7 @@ export function CompareSlider(props) {
   function onPointerDown(event) {
     if (event && event.button !== undefined && event.button !== 0) return
     if (typeof event.preventDefault === 'function') event.preventDefault()
+    trackRef.current?.focus?.({ preventScroll: true })
     setDragging(true)
     const next = positionOfPointer(event)
     if (next !== null) setPosition(next)
@@ -122,6 +141,11 @@ export function CompareSlider(props) {
 
   function onKeyDown(event) {
     const key = event && event.key
+    if (key === ' ' && !event.isComposing) {
+      event.preventDefault?.()
+      setPeeking(true)
+      return
+    }
     if (key === 'Home') {
       setPosition(0)
       if (event.preventDefault) event.preventDefault()
@@ -147,48 +171,91 @@ export function CompareSlider(props) {
   const overlayStyle = { clipPath: `inset(0 0 0 ${position * 100}%)` }
 
   return (
-    <div
-      ref={trackRef}
-      className={`ofs-compare${dragging ? ' is-dragging' : ''}`}
-      style={{ '--ofs-compare-r': String(frameRatio) }}
-      role="slider"
-      tabIndex={0}
-      aria-label={label('studio.compare.hint')}
-      aria-orientation="horizontal"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onKeyDown={onKeyDown}
-      onDoubleClick={onDoubleClick}
-    >
-      <img className={baseClass} style={baseStyle} src={beforeUrl} alt={beforeText} draggable={false} />
-      <div className="ofs-compare-overlay" style={overlayStyle}>
-        <img className="ofs-compare-image" src={afterUrl} alt={afterText} draggable={false} />
-      </div>
-
-      <span
-        className="ofs-compare-tag ofs-compare-tag--before"
-        data-edge-near={position < 0.16 ? 'true' : undefined}
+    <div className="ofs-compare-shell" style={{ '--ofs-compare-r': String(frameRatio) }}>
+      <div
+        ref={trackRef}
+        className={`ofs-compare${dragging ? ' is-dragging' : ''}`}
+        data-peeking={peeking ? 'true' : undefined}
+        style={{ '--ofs-compare-r': String(frameRatio) }}
+        role="slider"
+        tabIndex={0}
+        aria-label={label('studio.compare.hint')}
+        aria-describedby={helpId}
+        aria-orientation="horizontal"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={peeking ? 100 : percent}
+        aria-valuetext={peeking ? label('studio.compare.originalShown') : formatText(label('studio.compare.value'), { before: percent, after: 100 - percent })}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onKeyDown={onKeyDown}
+        onKeyUp={(event) => { if (event.key === ' ') setPeeking(false) }}
+        onBlur={() => setPeeking(false)}
+        onLostPointerCapture={() => setDragging(false)}
+        onDoubleClick={onDoubleClick}
       >
-        {beforeText}
-      </span>
-      <span
-        className="ofs-compare-tag ofs-compare-tag--after"
-        data-edge-near={position > 0.84 ? 'true' : undefined}
-      >
-        {afterText}
-      </span>
+        <img className={baseClass} style={baseStyle} src={beforeUrl} alt={beforeText} draggable={false} />
+        <div className="ofs-compare-overlay" style={overlayStyle}>
+          <img className="ofs-compare-image" src={afterUrl} alt={afterText} draggable={false} />
+        </div>
 
-      <div className="ofs-compare-divider" style={dividerStyle} aria-hidden="true">
-        <span className="ofs-compare-handle">
-          <span className="ofs-compare-arrow is-back">‹</span>
-          <span className="ofs-compare-arrow is-forward">›</span>
+        <span
+          className="ofs-compare-tag ofs-compare-tag--before"
+          data-edge-near={position < 0.16 ? 'true' : undefined}
+        >
+          {beforeText}
         </span>
+        <span
+          className="ofs-compare-tag ofs-compare-tag--after"
+          data-edge-near={position > 0.84 ? 'true' : undefined}
+        >
+          {afterText}
+        </span>
+
+        <div className="ofs-compare-divider" style={dividerStyle} aria-hidden="true">
+          <span className="ofs-compare-handle">
+            <span className="ofs-compare-arrow is-back">‹</span>
+            <span className="ofs-compare-arrow is-forward">›</span>
+          </span>
+        </div>
       </div>
+      <button
+        type="button"
+        className="ofs-compare-peek"
+        aria-label={label(peeking ? 'studio.compare.release' : 'studio.compare.hold')}
+        aria-pressed={peeking}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return
+          event.currentTarget.focus?.({ preventScroll: true })
+          setPeeking(true)
+          try { event.currentTarget.setPointerCapture(event.pointerId) } catch {}
+        }}
+        onPointerUp={() => setPeeking(false)}
+        onPointerCancel={() => setPeeking(false)}
+        onLostPointerCapture={() => setPeeking(false)}
+        onBlur={() => setPeeking(false)}
+        onKeyDown={(event) => {
+          if (event.key !== ' ' && event.key !== 'Enter') return
+          event.preventDefault()
+          setPeeking(true)
+        }}
+        onKeyUp={(event) => {
+          if (event.key !== ' ' && event.key !== 'Enter') return
+          event.preventDefault()
+          setPeeking(false)
+        }}
+        onClick={(event) => { if (event.detail === 0) setPeeking((value) => !value) }}
+      >
+        <span className="ofs-compare-peek-copy">
+          <span aria-hidden="true">{label('studio.compare.hold')}</span>
+          <span aria-hidden="true">{label('studio.compare.release')}</span>
+          <span>{label(peeking ? 'studio.compare.release' : 'studio.compare.hold')}</span>
+        </span>
+        <kbd aria-hidden="true">{label('studio.compare.space')}</kbd>
+      </button>
+      <span id={helpId} className="ofs-compare-help">{label('studio.compare.keyboardHint')}</span>
     </div>
   )
 }

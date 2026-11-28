@@ -425,6 +425,7 @@ export function workshopReducer(state, action) {
       return {
         ...state,
         channel: nextChannel,
+        playing: false,
         tilePreview: nextChannel === 'tile' ? true : (state.tool === 'tile' ? state.tilePreview : false),
       }
     }

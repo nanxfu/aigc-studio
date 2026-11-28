@@ -250,6 +250,14 @@ export function Rail(props) {
         inert={locked ? true : undefined}
         aria-disabled={locked ? 'true' : undefined}
       >
+        {ui.handoffReceipt ? <div className="ofs-handoff-receipt" role="status">
+          <Icon name="check" size={13} />
+          <span>{formatText(t(ui.handoffReceipt.cross ? 'studio.handoff.cross' : 'studio.handoff.done'), {
+            model: ui.handoffReceipt.model, count: ui.handoffReceipt.count, ratio: ui.handoffReceipt.ratio || ratioId || frameSizeText,
+          })}</span>
+          <button type="button" className="ofs-icon-btn" aria-label={t('studio.guidance.close')} onClick={ui.dismissHandoffReceipt}><Icon name="close" size={12} /></button>
+        </div> : null}
+        <div className="ofs-handoff-field" data-received={ui.handoffReceipt ? 'true' : undefined}>
         <PromptSection
           t={t}
           prompt={fields.prompt}
@@ -285,6 +293,7 @@ export function Rail(props) {
               : undefined
           }
         />
+        </div>
 
         {/* 阶段十五 Phase C2：原生参考图槽（提示词之后、画面设置之前）。
             当前模型不支持且槽位为空时组件自己隐藏，不占左栏空间。 */}
@@ -303,6 +312,7 @@ export function Rail(props) {
           changed={sectionChanges.references}
         />
 
+        <div className="ofs-handoff-field" data-received={ui.handoffReceipt ? 'true' : undefined}>
         <FrameSection
           t={t}
           width={fields.width}
@@ -317,6 +327,7 @@ export function Rail(props) {
           applyCustomSize={applyCustomSize}
           changed={sectionChanges.frame}
         />
+        </div>
 
         <StyleSection
           variantId={fields.variantId}
@@ -357,7 +368,7 @@ export function Rail(props) {
       >
         {/* 生成张数提权到页脚：抽卡是高频动作，不再埋进高级折叠区。视频固定单条，不显示张数。 */}
         {isVideo ? null : (
-          <div className="ofs-qty-row">
+          <div className="ofs-qty-row ofs-handoff-field" data-received={ui.handoffReceipt ? 'true' : undefined}>
             <span className="ofs-qty-label">
               {t('studio.countShort')}
               {sectionChanges.count ? <span className="ofs-fieldset-dot" aria-hidden="true" /> : null}
