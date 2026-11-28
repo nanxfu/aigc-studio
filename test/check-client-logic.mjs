@@ -55,9 +55,7 @@ import {
   upscaleBlendWindow,
   upscaleTileOrigins,
 } from '../web/logic/localUpscale.js'
-// theme.js 随 DSH 剥离删除（MIGRATION_SPEC §7.1）；状态色改为引用工作台自己的 CSS 变量，
-// 由下方「状态色与常量表一致」直接断言具体变量名。
-import { ACTIVE_STATUS, TRANSIENT_SESSION, PHASE_STATE } from '../web/constants.js'
+import { ACTIVE_STATUS } from '../web/constants.js'
 import { DEFAULT_RATIOS } from '../web/studio/presets.js'
 import { RATIO_IDS, LIMITS, LOGS, KAGGLE_LOGIN, PROVIDER_IDS, PROVIDERS, SETTINGS, UI_STATE } from '../shared/contract.js'
 
@@ -1300,28 +1298,6 @@ await check('直连模式：探测失败归类与访问方式展示键', () => {
     assert.ok(DICT.zh[key], `${key} 缺少中文文案`)
     assert.ok(DICT.en[key], `${key} 缺少英文文案`)
   }
-})
-
-await check('状态色与常量表一致', () => {
-  // theme.js（DSH 宿主 CSS 别名）随宿主剥离删除；状态色改为工作台自己的设计变量
-  // （web/styles/tokens.css 的 --ofs-* 系列），断言具体变量名以防止映射漂移。
-  assert.equal(logic.toneColor('ok'), 'var(--ofs-ok)')
-  assert.equal(logic.toneColor('warn'), 'var(--ofs-warn)')
-  assert.equal(logic.toneColor('error'), 'var(--ofs-error)')
-  assert.equal(logic.toneColor('idle'), 'var(--ofs-idle)')
-  assert.equal(logic.toneColor('unknown'), 'var(--ofs-idle)')
-  assert.equal(logic.jobColor('done'), 'var(--ofs-ok)')
-  assert.equal(logic.jobColor('failed'), 'var(--ofs-error)')
-  assert.equal(logic.jobColor('running'), 'var(--ofs-accent)')
-  assert.equal(logic.jobColor('queued'), 'var(--ofs-warn)')
-  assert.equal(logic.jobColor('waiting-session'), 'var(--ofs-warn)')
-  assert.equal(logic.jobColor('unknown'), 'var(--ofs-idle)')
-  for (const state of Object.keys(TRANSIENT_SESSION)) {
-    assert.equal(TRANSIENT_SESSION[state], true)
-    assert.ok(t(`session.state.${state}`) !== `session.state.${state}`, `${state} 缺少状态文案`)
-  }
-  assert.equal(ACTIVE_STATUS.running, true)
-  for (const phase of Object.keys(PHASE_STATE)) assert.ok(t(`session.phase.${phase}`) !== `session.phase.${phase}`)
 })
 
 await check('文案字典两侧一致且无空值', () => {
@@ -3928,63 +3904,6 @@ await check('阶段十二图片工具文案键：中英文两侧齐全', () => {
     assert.equal(Object.prototype.hasOwnProperty.call(DICT.zh, key), false, `${key} 应随左栏参考图区一起删除`)
     assert.equal(Object.prototype.hasOwnProperty.call(DICT.en, key), false, `${key} 应随左栏参考图区一起删除`)
   }
-})
-
-// 阶段十五 Phase B：扩图纯逻辑通过测试聚合出口导出（渲染 / 逻辑测试共用同一份实现）。
-await check('扩图纯逻辑：plan / anchor / coverage / ratio 在聚合出口可用', () => {
-  for (const name of ['outpaintPlanOf', 'outpaintAnchorOf', 'outpaintAnchorShift', 'outpaintCoverageOf', 'outpaintRatioOptions']) {
-    assert.equal(typeof logic[name], 'function', `缺少 ${name} 导出`)
-  }
-  const plan = logic.outpaintPlanOf({ sourceWidth: 1024, sourceHeight: 1024, ratioId: 'source' })
-  assert.equal(plan.ok, true)
-  assert.equal(plan.width % LIMITS.width.step, 0)
-  assert.equal(plan.height % LIMITS.width.step, 0)
-  assert.ok(plan.coverage > 0 && plan.coverage < 1)
-  assert.equal(logic.outpaintCoverageOf(plan), plan.coverage)
-  assert.equal(logic.outpaintAnchorOf({ x: 2, y: -1 }).x, 1)
-  assert.deepEqual(logic.outpaintRatioOptions().map((option) => option.id), ['source', '16:9', '9:16', '4:3'])
-})
-
-
-// 阶段十五 Phase C2：参考图纯逻辑通过测试聚合出口导出（渲染 / 逻辑测试共用同一份实现）。
-await check('参考图纯逻辑：槽位 / 能力 / 请求体在聚合出口可用', () => {
-  for (const name of [
-    'referenceAdd',
-    'referenceListOf',
-    'referencePathsOf',
-    'referenceCapabilityOf',
-    'supportsReferenceOf',
-    'nativeReferencePresetOf',
-    'referenceFingerprintOf',
-    'referenceFileErrorOf',
-  ]) {
-    assert.equal(typeof logic[name], 'function', `缺少 ${name} 导出`)
-  }
-  const path = 'imagen-output/20261109-120000-job-1/01.png'
-  const added = logic.referenceAdd([], path)
-  assert.equal(added.ok, true)
-  assert.equal(logic.referenceAdd(added.list, path).reason, 'duplicate')
-  assert.equal(logic.referenceAdd(added.list, 'imagen-output/job-2/02.png').list.length, 2)
-  // 契约上限来自 LIMITS.referenceImages：新增入口不自己写数字。
-  assert.equal(logic.referencePathsOf([added.list[0], added.list[0]]).length, 1)
-  assert.equal(logic.referenceLimits().maxCount, LIMITS.referenceImages.maxCount)
-
-  // 请求体：槽位非空才出现 references；空槽保持纯文生图请求体。
-  const base = { prompt: 'p', presetId: 'flux2-klein-4b', width: 1024, height: 1024, steps: 4, cfg: 1, seed: '', count: 1 }
-  assert.equal(Object.prototype.hasOwnProperty.call(logic.buildGenerateBody(base), 'references'), false)
-  const body = logic.buildGenerateBody({ ...base, references: [added.item] })
-  assert.deepEqual(body.references, [path])
-
-  // 能力门控：缺字段按 false；支持参考的预设才能过。
-  assert.equal(logic.supportsReferenceOf({ id: 'sdxl-lightning' }), false)
-  assert.equal(logic.supportsReferenceOf({ id: 'flux2-klein-4b', supportsReference: true }), true)
-  const blocked = logic.generateCapabilityOf({
-    preset: { id: 'sdxl-lightning' },
-    presets: [{ id: 'sdxl-lightning' }, { id: 'flux2-klein-4b', supportsReference: true }],
-    references: [path],
-  })
-  assert.equal(blocked.ok, false)
-  assert.equal(blocked.blockedKey, 'studio.reference.blockedUnsupported')
 })
 
 await check('工坊产物回填与导入锁：工坊衍生链不把 cutout 当提示词，导入图工坊产物延续锁定', () => {

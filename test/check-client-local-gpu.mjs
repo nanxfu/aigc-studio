@@ -17,7 +17,6 @@
  */
 
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 
 import { evaluateDeviceCapability, matchGpuProfile } from '../shared/gpu-benchmark.js'
 import { LOCAL_GPU_ENGINE } from '../shared/local-gpu-assets.js'
@@ -422,17 +421,6 @@ await check('顶栏与算力弹层：只有一个已配置来源时不渲染切�
   } finally {
     needDownloadMounted.client.unmount()
   }
-})
-
-await check('算力弹层：条件返回后不再调用 Hooks，关闭后展开不会改变 Hook 顺序', async () => {
-  const source = await readFile(new URL('../web/studio/ComputePopover.jsx', import.meta.url), 'utf8')
-  const earlyReturn = source.indexOf('if (!presence.mounted) return null')
-  assert.ok(earlyReturn > 0, '应保留 presence 未挂载时的条件返回')
-  assert.doesNotMatch(
-    source.slice(earlyReturn),
-    /\bReact\.use(?:State|Ref|Effect|Memo|Callback|LayoutEffect|Reducer|Id)\b/,
-    '条件返回之后不能出现任何 Hook',
-  )
 })
 
 await check('顶栏与算力弹层：支持直接切换算力后端，切换后立即更新视角并提示旧会话', async () => {

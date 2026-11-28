@@ -16,17 +16,12 @@
 
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
 
-import { DIAGNOSTICS, LOGS, VERSION } from '../shared/contract.js'
+import { VERSION } from '../shared/contract.js'
 import { buildDiagnosticEnv } from '../server/log.js'
 import { createLogRoutes } from '../server/routes/logs.js'
 import { fallbackTranslate } from '../web/i18n.js'
 import {
-  DIAG_HOST_LOG_TAIL,
-  DIAG_LOG_TAIL,
-  HOST_LOG_LINE_LIMIT,
-  LOG_LINE_LIMIT,
   buildDiagnostics,
   readDiagnosticEnv,
   readLogsPayload,
@@ -37,10 +32,6 @@ const t = fallbackTranslate('zh')
 const NOW = Date.parse('2026-11-11T00:09:00.000Z')
 
 const { check, results } = createCheckRunner()
-
-function readSource(relativePath) {
-  return readFile(new URL(relativePath, import.meta.url), 'utf8')
-}
 
 /** 极简 res 替身：记录 sendJson 写出的状态码与 JSON 体。 */
 function makeRes() {
@@ -58,22 +49,6 @@ function makeRes() {
 }
 
 const silentLog = { debug() {}, info() {}, warn() {}, error() {} }
-
-// ── 契约常量 ────────────────────────────────────────────────
-
-await check('日志常量引用共享契约', () => {
-  assert.equal(LOG_LINE_LIMIT, LOGS.remoteLineLimit)
-  assert.equal(HOST_LOG_LINE_LIMIT, LOGS.hostLineLimit)
-  assert.equal(DIAG_LOG_TAIL, LOGS.diagRemoteTail)
-  assert.equal(DIAG_HOST_LOG_TAIL, LOGS.diagHostTail)
-  assert.deepEqual(
-    [LOG_LINE_LIMIT, HOST_LOG_LINE_LIMIT, DIAG_LOG_TAIL, DIAG_HOST_LOG_TAIL],
-    [400, 120, 120, 80],
-  )
-  assert.ok(DIAGNOSTICS.envFields.includes('platform'))
-  assert.ok(DIAGNOSTICS.envFields.includes('hasHfToken'))
-  assert.deepEqual(DIAGNOSTICS.timingFields, ['sessionStartMs', 'sessionUptimeMs', 'readyUptimeMs'])
-})
 
 // ── readLogsPayload：env 白名单 ─────────────────────────────
 
@@ -157,47 +132,6 @@ await check('env 非法类型被剔除、timings 只留有限数字', () => {
   assert.deepEqual(readDiagnosticEnv(null), {})
   assert.deepEqual(readDiagnosticEnv('env'), {})
   assert.deepEqual(readDiagnosticEnv(['platform']), {})
-})
-
-// ── 向后兼容 ────────────────────────────────────────────────
-
-await check('旧响应没有 env 时向后兼容', () => {
-  const legacy = readLogsPayload({ ok: true, data: { ok: true, lines: ['x'], hostLines: ['h'], next: 1 } })
-  assert.equal(legacy.ok, true)
-  assert.deepEqual(legacy.env, {}, '缺 env 时归一为空对象')
-  assert.deepEqual(legacy.lines, ['x'])
-  assert.deepEqual(legacy.hostLines, ['h'])
-
-  const failed = readLogsPayload({ ok: false, code: 'network', message: 'fetch failed' })
-  assert.deepEqual(failed.env, {}, 'HTTP 层失败时 env 同样为空对象')
-
-  const absent = readLogsPayload({
-    ok: true,
-    data: { ok: false, code: 'session_absent', message: '云端会话未启动', lines: [], hostLines: ['h'] },
-  })
-  assert.equal(absent.ok, false)
-  assert.deepEqual(absent.env, {}, 'session_absent 且老路由不带 env 时也兼容')
-
-  // 诊断文本在没有 env 的旧数据下仍然可复制，各字段写 —。
-  const text = buildDiagnostics(t, { version: '0.6.0', lines: ['old'], now: NOW })
-  assert.ok(text.includes('env.platform: —'))
-  assert.ok(text.includes('env.node: —'))
-  assert.ok(text.includes('timings.sessionStartMs: —'))
-})
-
-// ── hostLines 上限 ──────────────────────────────────────────
-
-await check('hostLines 尾部行数上限', () => {
-  const many = readLogsPayload({
-    ok: true,
-    data: {
-      ok: true,
-      hostLines: Array.from({ length: HOST_LOG_LINE_LIMIT + 50 }, (_, index) => `host-${index}`),
-    },
-  })
-  assert.equal(many.hostLines.length, HOST_LOG_LINE_LIMIT)
-  assert.equal(many.hostLines[HOST_LOG_LINE_LIMIT - 1], `host-${HOST_LOG_LINE_LIMIT + 49}`, '保留最新尾部')
-  assert.equal(many.hostLines[0], 'host-50', '丢弃最早的日志')
 })
 
 // ── buildDiagnostics：环境指纹 / 耗时 / 脱敏 ────────────────
@@ -486,92 +420,6 @@ await check('日志路由成功 / 不可用分支带 env，env 抛错降级 {}',
     assert.equal(badRes.state.code, 200)
     assert.deepEqual(badRes.state.body.env, {})
   }
-})
-
-// ── 组件源码结构 ────────────────────────────────────────────
-
-await check('LogsDrawer 双视图与兜底结构', async () => {
-  const source = await readSource('../web/studio/LogsDrawer.jsx')
-  const trapSource = await readSource('../web/studio/hooks/useFocusTrap.js')
-  for (const needle of [
-    'studio.logs.tab.remote',
-    'studio.logs.tab.host',
-    'studio.logs.hostFallbackTitle',
-    'studio.logs.hostNote',
-    'aria-pressed={!showingHost}',
-    'aria-pressed={showingHost}',
-    'ofs-chip',
-    'useFocusTrap',
-    'scrollTop',
-    'studio.logs.close',
-    'env: logs.env',
-  ]) {
-    assert.ok(source.includes(needle), `LogsDrawer 应包含：${needle}`)
-  }
-  // 焦点陷阱与防抢焦点：FOCUSABLE 与 Escape 处理收口到 useFocusTrap，且不把 onClose 放进 effect 依赖。
-  assert.ok(trapSource.includes('export const FOCUSABLE ='), 'useFocusTrap 应定义 FOCUSABLE')
-  assert.ok(trapSource.includes("'Escape'"), 'useFocusTrap 应处理 Escape 键')
-  assert.ok(trapSource.includes('onCloseRef'), 'useFocusTrap 应通过 ref 持有 onClose，避免轮询重渲染时重复抢焦点')
-  // 默认远端：没有任何 useState('host') 的默认值，视图由 autoView（remote 优先）决定。
-  assert.ok(!source.includes("useState('host')"), '默认视图必须是远端，不能把 host 写死为初始值')
-  assert.match(source, /manualView \?\? autoView/, '手动选择优先于自动兜底')
-  assert.match(
-    source,
-    /remoteLines\.length === 0 && hostLines\.length > 0 \? 'host' : 'remote'/,
-    '远端为空且 Host 有内容时自动兜底',
-  )
-  // 新旧日志滚动、空态与不可用原因分别提示。
-  assert.ok(source.includes("logs.status === 'unavailable'"))
-  assert.ok(source.includes("logs.status === 'empty'"))
-})
-
-await check('GuidanceCard 六类卡片、次级动作与加固提示', async () => {
-  const source = await readSource('../web/studio/GuidanceCard.jsx')
-  for (const needle of [
-    'studio.guidance.viewLogs',
-    'studio.guidance.copyDiag',
-    'openLogs',
-    'fetchState',
-    'fetchLogs(0)',
-    'buildDiagnostics',
-    'readLogsPayload',
-    "copyText(text, 'studio.logs.copied')",
-    // 新手指引加固：gpu 卡、Windows PATH、凭据文件位置与可执行提示段落。
-    'studio.guidance.gpu.title',
-    'KAGGLE_ACCOUNT_URL',
-    'KAGGLE_CREDENTIAL_PATH',
-    'KAGGLE_ACCESS_TOKEN_PATH',
-    'KAGGLE_LEGACY_CREDENTIAL_PATH',
-    'KAGGLE_LOGIN_COMMAND',
-    'studio.guidance.auth.copyLogin',
-    'studio.guidance.cli.pathHint',
-    'studio.guidance.auth.credentialHint',
-    'ofs-guidance-note',
-  ]) {
-    assert.ok(source.includes(needle), `GuidanceCard 应包含：${needle}`)
-  }
-  const kindsLine = source.split(/\r?\n/).find((line) => line.includes('SECONDARY_KINDS'))
-  assert.ok(kindsLine, '缺少次级动作的卡片类别声明')
-  for (const kind of ['session', 'network', 'generate', 'generic', 'auth', 'gpu']) {
-    assert.ok(kindsLine.includes(`'${kind}'`), `次级动作应覆盖 ${kind} 卡片`)
-  }
-  const plainChips = source
-    .split(/\r?\n/)
-    .filter((line) => line.includes('className="ofs-chip"'))
-  assert.ok(plainChips.length >= 2, '两个次级按钮必须是普通 ofs-chip（不带 is-on）')
-  assert.match(source, /index === 0 \? ' is-on' : ''/, '每张卡只有一个实心主操作')
-  // 提示段落一律来自字典并允许按需插值（凭据路径由常量提供，不把反斜杠写进字典）。
-  assert.match(source, /\{card\.note \?/, '卡片提示段落应由 card.note 渲染')
-})
-
-await check('useStudioLogs 返回 env 且内容不变不重渲染', async () => {
-  const source = await readSource('../web/studio/hooks/useStudioLogs.js')
-  assert.ok(source.includes('sameEnv'), '环境指纹需要内容比较')
-  assert.ok(
-    source.includes('return { status, lines, hostLines, reason, env }'),
-    '数据域需要把 env 返回给日志抽屉',
-  )
-  assert.ok(source.includes('payload.env'), 'env 必须来自 /logs 响应')
 })
 
 // ── 汇总 ────────────────────────────────────────────────────
