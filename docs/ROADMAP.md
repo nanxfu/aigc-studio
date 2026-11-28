@@ -32,7 +32,7 @@
 | **M3.5** | **商业生图 API 与 Agent 探索抽卡** | **`cloud-api` 算力接入（SiliconFlow / ModelScope / fal.ai / OpenAI 兼容）；Agent 多模态视觉回看与预算护栏批量变体；ModelScope 在线扩图 / 语义编辑与本机端侧超分（[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)、[`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)）** | ✅ Phase A/B/C/D 全部完成（2026-11-27） |
 | **M3.6** | **SaladCloud 按秒容器算力** | **零持久卷 `hf_xet` 现场拉取 + IPv6 双栈 Worker + 区域优选/慢节点 `reallocate` + 预算档位 UI（默认 `medium`、隐藏内部显卡选型）** | 🚧 正式 Provider / 设置 / 补清理已完成（2026-11-25）；扩展卡池压测待补 |
 | **M4** | AI 视频、游戏/UI 基础设施与云端 3D 资产闭环 | 硅基流动/量化自建视频 + 轻量确定性游戏/UI 资产管线 + 云端 GPU `.glb` & Three.js 闭环（[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)） | 🚧 M4.1–M4.2f（含 Ubisoft CHORD / 深度空间 / 双轨打光 / 三层混合算力）已完成；M4.3（按 H3 单卡实测收敛为三阶段）待实施；M4.4 决策点已收敛为四段，**a-1/a-3 已完成，a-2/a-4 工程闭环与 RTX 3090 三次生成验收通过（2026-11-28）**；修复后 T4 指标、工坊真实点击与 b 待完成 |
-| **GTM** | **中文官网、宣传物料与 SEO / GEO** | **暗房光桌独立 Astro 静态官网 + 真机实测对比 + 滚动粘性叙事 + 长尾指南页与 Cloudflare Pages 部署（[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)）** | 🚧 官网加固、真机工坊对照、5 篇 SEO/GEO 指南、OG 图、统计埋点、README 大修与 `0.16.0` 收口完成；待发版验收与 Cloudflare Pages 上线后刷新最新截图/短片 |
+| **GTM** | **中文官网、宣传物料与 SEO / GEO** | **暗房光桌独立 Astro 静态官网 + 真机实测对比 + 滚动粘性叙事 + 长尾指南页与 Cloudflare Pages 部署（[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)）** | 🚧 官网加固、真机工坊对照、5 篇 SEO/GEO 指南、OG 图、统计埋点、README 大修与 Cloudflare Pages 上线已完成（`0.18.0` 收口）；待按需刷新最新截图/短片 |
 
 ---
 
@@ -431,7 +431,7 @@
 
 ---
 
-## GTM：中文官网、宣传物料与 SEO / GEO（进行中，约 90%）
+## GTM：中文官网、宣传物料与 SEO / GEO（主体上线，剩截图/短片刷新）
 
 > **专项规划**：[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)（独立工程位于 `site/`，不影响主客户端与 Electron 打包）。
 
@@ -441,6 +441,6 @@
 - [x] **全套 5 篇 SEO / GEO 长尾种子页与指南索引（2026-11-24）**：补齐 `/guides` 总索引及 `aigc-studio-vs-comfyui`、`ai-pixel-art-sprite`、`ai-image-to-svg`、`mcp-claude-cursor-image` 4 篇指南页，配齐 `Article` / `FAQPage` / `CollectionPage` JSON-LD 与互链，`llms.txt` 与 `sitemap-0.xml` 完整收录 9 个页面。
 - [x] **根目录 `README.md` 大修与盲测模板拆出（2026-11-24）**：将 9 维盲测英文提示词迁出至 [`MODEL_BENCHMARK_PROMPTS.md`](MODEL_BENCHMARK_PROMPTS.md)；README 补齐商业生图/视频 API、6 项资产工坊、11 家 LLM、MCP、官网及 5 篇指南入口，产品版本收口为 `0.16.0`。
 - [x] **官网埋点预埋与 `pages.dev` 过渡配置（2026-11-24）**：`site/src/layouts/BaseLayout.astro` 支持 `PUBLIC_CF_BEACON_TOKEN`（Cloudflare Web Analytics）与 `PUBLIC_UMAMI_WEBSITE_ID`（`download-client` 自定义点击事件），清理冲突的 `pnpm` 锁文件，默认域名兜底对齐已上线的 `https://aigc-studio-8rj.pages.dev`。
-- [x] **冷启动发布包就绪（2026-11-24，2026-11-27 对齐 `0.17.0`）**：完成 Release Notes 模板与分渠道首发文案草稿（[`GTM_LAUNCH_PACK.md`](GTM_LAUNCH_PACK.md)），并同步中英文 `README` 互链、`/en` 官网跳转与 `0.17.0` 全端版本号。
+- [x] **冷启动发布包就绪（2026-11-24，2026-11-29 对齐 `0.18.0`）**：完成 Release Notes 模板与分渠道首发文案草稿（[`GTM_LAUNCH_PACK.md`](GTM_LAUNCH_PACK.md)），并同步中英文 `README` 互链、`/en` 官网跳转与 `0.18.0` 全端版本号。
+- [x] **Cloudflare Pages 控制台建站与官网上线（已完成）**：已连接 GitHub 仓库（Root `site` / Build `npm run build` / Output `dist`）并正式上线，后续随 `master` 推送自动同步最新版本元信息（`0.18.0`）。
 - [ ] **实机 UI 截图与宣传短片刷新（待软件 UI 优化稳定后）**：替换桌面工作台最新实机截图，补拍高质量 6–8 秒静音循环短片与 15–20 秒核心主宣传片。
-- [ ] **Cloudflare Pages 控制台建站与发版上线**：连接 GitHub 仓库（Root `site` / Build `npm run build` / Output `dist`），配置 `PUBLIC_SITE_URL` 及统计环境变量，推送 `v0.17.0` Tag 触发自动出包并在 GitHub Releases 转为正式公开版本。
