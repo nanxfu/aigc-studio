@@ -272,7 +272,7 @@
 - [x] **Windows 一键准备（2026-11-25）**：Electron `beforePack` 锁定 Vulkan 引擎版本并解压到安装资源；首次设置确认后先预检真实 Vulkan 设备与系统盘/模型盘空间，再执行引擎/权重下载、SHA-256 校验、断点续传、取消及重启状态恢复，成功后配置后端并启动本机 GPU 会话。
 - [x] **验收（AMD Radeon 880M）**：`sd-cli` 512² **10.48s**、1024² **48.45s**（采样 26.3s + VAE 19.6s，峰值工作集 2.94 GB）；`sd-server` 冷 52.88s / 热 43.76s（1024²）；Host 全链路 512² **23.14s** / 1024² **62.47s**、会话 2.99s 就绪；60 秒级任务期间 `/health` 未误判；断开后 `sd-server` 确定退出。`test/local-gpu-runtime.mjs` 离线全绿，`test/local-gpu-live.mjs` / `test/local-gpu-host.mjs` 真机通过。
 - [x] **图像编辑真机验收（2026-11-27）**：512² 图生图 **13.66s** / 局部重绘 **14.49s**，768² **26.83s** / **30.18s**，1024² 局部重绘 73.86s；底图与请求画幅不一致时引擎按请求画幅缩放（512² 底图 + 640×512 请求通过）；蒙版白 = 重绘、黑 = 保留，未涂抹区平均差约 2.2；`test/local-gpu-live.mjs` 增加半尺寸蒙版用例，`test/local-gpu-host.mjs` 覆盖 Host 全链路 `meta.inpaint` / `strength` 落盘。
-- [ ] **后续**：N 卡 CUDA 真机、设置页安装 / 路径选择器与模型切换热加载的进一步收敛、模型原生参考图（`ref_images` 目前只对 Flux Kontext / MiniMax-H3 开放，本机资产不支持）、macOS / Linux Vulkan 真机。
+- [ ] **后续**：N 卡 CUDA 真机、设置页安装 / 路径选择器与模型切换热加载的进一步收敛、模型原生参考图（`ref_images` 目前只对 Flux Kontext / MiniMax-H3 开放，本机资产不支持）、macOS / Linux Vulkan 真机、低内存游戏电脑流式推理与启动入口适配（调研与规划见 [`LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md`](LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md)）。
 
 ---
 
@@ -399,6 +399,7 @@
   - [ ] **E2 可选轻量深度档**：ZipDepth 固定权重托管与模型注册、冷启动/取消/回退、设备分级及完整交互延迟；先对照画质和薄结构，再决定是否提供可选档。DA3 INT8 CPU/WASM 数值偏差继续以未量化参考调查。
   - [ ] **E4 空间资产闭环**：高精度深度可逆保存/读取、统一 cameraState、保存静帧/循环视频姿态语义，以及视差新图与深度/法线的像素对齐；预览与原尺寸应用分别验收。
 - [x] **工坊体验深化：逐帧与材质查看（2026-11-28）**：接续已有序列帧播放器和 PBR 组合预览，将播放/暂停、上/下一帧与播放头集中在时间线；新增「完整图集 / 逐帧预览」滑动胶囊，切图集暂停、往返保留当前帧，换作品/网格回首帧；补齐方向键、空格与 Home / End 操作以及当前缩略图条内定位。PBR 增加反照率原色对照、光源复位与立即跟手标记；组合效果不再高亮单通道，换通道/作品/工具关闭组合预览，拒绝跨版本/尺寸不一致的四图拼接。本提交工坊渲染 **50/50**、客户端 **33/33 步**通过；真实 Chromium 检查中英、浅/深色、1440×900 / 1024×720 / 900×560 / 390×844、减弱动态、逐帧像素与视图往返、光源鼠标/键盘、原色对照、CPU 降级与贴图失败恢复。设计规则见 [`DESIGN.md`](DESIGN.md)。
+- [ ] **算力与模型作用域分层（规划已落档，待实施，2026-11-28）**：顶栏 `ModelCardPicker` 收敛为仅创作页显示；顶栏 `compute.provider` 仅决定创作生图/视频后端，解除工坊与 `mesh3d` 在商业 API / 本机 Vulkan 下的来源阻断，改为「就近复用云卡 + 独立工坊云端通道记忆与就地切换」，并在顶栏算力胶囊兜底显式露出借用中的活跃云会话与关机入口（详见 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互规划算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治待实施)、[`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](WORKSHOP_HYBRID_COMPUTE_PLAN.md) §9）。
 - [ ] **M4.3 私有 Worker 视频生成与 H3 量化主链路（规划迭代 2026-11-27，待实施）**：商业 API 仍是视频的日常默认路径，M4.3 只服务**自有 GPU / 私有 Worker** 的批量、隐私与零边际成本场景。原「`LTX-2 Distilled` + `Wan 2.2 TI2V-5B` 双模型先行」调整为「**先接已实测的 H3 Turbo Q4，再按质量缺口决定是否引入第二运行时**」，依据 [`H3_VIDEO_GPU_LIVE_20261126.md`](H3_VIDEO_GPU_LIVE_20261126.md)（单 RTX 3090、832×480 / 124 帧 / 含 32kHz 立体声：8 步 Turbo 中位 **149.3s**、峰值 **16.29 GiB**、单条生成费约 **`$0.0115`**；20 步基础 Q3 为 **323.4s** / **13.84 GiB**）与 [`H3_VIDEO_ACCELERATION_RESEARCH.md`](H3_VIDEO_ACCELERATION_RESEARCH.md)。
   - [ ] **M4.3a 协议与产物管线（离线可验收，不烧 GPU）**：
     - `REQUEST_TOOLS` / `PROTOCOL.daemon.requestTools` / [`worker/transport/validator.py`](../worker/transport/validator.py) 增加 `tool=video`：只读 `video{}`（时长 / 帧率 / 分辨率 / 是否带音轨），不读扩散 `pipeline` 白名单；

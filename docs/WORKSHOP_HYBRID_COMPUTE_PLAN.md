@@ -171,3 +171,19 @@
    - **`apple/DepthPro2-H`**：872M 参数、仅研究许可且不直接输出表面法线 `normal`，暂不替换现役 `DA3` / `MoGe-2`；
    - **`thejagstudio/tessera-small`**（`tessera-pixel-studio`）：47.6M 离散 `16×16` 调色盘 Transformer（`CC BY-NC 4.0`），适合后续作为独立轻量小图标生成增补，不替代 `pixel-snap`；
    - **`speridlabs/idol-sdk`**（`AI-ModelScope/idol`）：~7.2 GB 显存秒级单图 3DGS（`.ply`），定位偏向轻量 3D 预览，与 M4.4 规划的可进引擎 `.glb` PBR 网格（`Hunyuan3D` / `TRELLIS.2`）属不同赛道。
+
+---
+
+## 9. 算力作用域分层与工坊/3D 云端自治规划（2026-11-28，待实施）
+
+> 背景：当前代码已对 PBR / 深度 / 重打光做了部分借道（`workshopCloudProvider` 在 `cloud-api` / `local-gpu` 下静默回退 `kaggle`），但仍存在三处不一致：① `ModelCardPicker` 在工坊与作品库顶栏常驻；② `mesh3d` 在队列入口与 `Mesh3DAction` 仍硬拦截 `cloud-api` / `local-gpu`；③ 隐式借用 `kaggle` 时顶栏算力胶囊仍优先展示 `cloud-api`，使后台活跃云会话对用户不够透明。
+
+### 9.1 目标语义边界（详见 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互规划算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治待实施)）
+
+1. **模型选择卡收敛到创作页**：仅在 `studio` 视图渲染 `ModelCardPicker`，切至 `workshop` 或 `gallery` 时隐藏，消除无关模型预设带来的心智负担。
+2. **创作算力与工坊算力解耦**：顶栏 `compute.provider` 仅决定「创作」生图 / 视频后端；工坊（含 `mesh3d`）在端侧、本机 CUDA 与云端通道间按工具能力自治，不因创作源而拦截、也不反写创作配置。
+3. **显式「工坊云端通道」替代写死回退**：
+   - 当创作源本身为云端 GPU（`kaggle` / `colab` / `salad` / `private-worker`）时，工坊与 3D 默认就近复用，不另开会话；
+   - 当创作源为 `cloud-api` 或 `local-gpu` 时，工坊读取独立持久化的云端通道偏好（支持在已配置的云端 GPU 来源间切换，而非固定写死 `kaggle`），并在工坊参数区 / 3D 提交区就地展示与切换；
+   - 解除 `server/jobs/queue.js` 与 `Mesh3DAction.jsx` 对 `mesh3d` 在 `cloud-api` / `local-gpu` 下的前置拒绝。
+4. **顶栏算力胶囊承担全局会话监管**：即使当前处在工坊借用模式（`session.provider !== compute.provider`），顶栏算力胶囊也必须显式提示当前活跃的借用云端会话并提供直达日志与关机/断开入口，确保配额与按秒计费（如 Salad）始终可控。
