@@ -221,6 +221,7 @@ export function SettingsForm({
   saladProbing,
   patchSalad,
   onProbeSalad,
+  workshopConfiguredProviders = [],
   localGpuView,
   localGpuProbe,
   localGpuProbing,
@@ -379,6 +380,19 @@ export function SettingsForm({
           onProbe={onProbeLocalGpu}
         />
       ) : null}
+
+      <div className="ofs-settings-row">
+        <span className="ofs-settings-label">{t('studio.settings.workshopCloudProvider.label')}</span>
+        <OptionGroup
+          name="ofs-workshop-cloud-provider"
+          label={t('studio.settings.workshopCloudProvider.label')}
+          value={form.workshopCloudProvider || ''}
+          options={['', ...['kaggle', 'colab', 'salad', 'private-worker'].filter((id) => workshopConfiguredProviders.includes(id))]}
+          labelOf={(id) => id ? providerName(id) : t('studio.workshop.compute.cloudChannelAuto')}
+          onChange={(id) => patchForm({ workshopCloudProvider: id })}
+          columns={2}
+        />
+      </div>
 
       {form.provider === 'colab' ? (
         <div className="ofs-settings-subpanel">

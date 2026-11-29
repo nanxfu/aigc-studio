@@ -34,26 +34,40 @@ export function TopBar(props) {
   // 顶栏跟随当前选择的算力来源（compute.provider），确保在下拉里切换后端后立刻反映到胶囊与弹层；
   // 若旧会话仍在另一家后端运行，通过 pendingSwitchFrom 在弹层内提示「下次生成或启动时自动切换」。
   const configuredProviderId = (compute && compute.provider) || ''
-  const liveSessionProvider = session && session.state && session.state !== 'absent' && session.provider
+  const liveSessionProvider = session && session.state && !['absent', 'error'].includes(session.state) && session.provider
     ? session.provider
     : ''
-  const sessionProviderId = configuredProviderId || liveSessionProvider || (session && session.provider) || ''
-  const pendingSwitchFrom = liveSessionProvider && sessionProviderId && liveSessionProvider !== sessionProviderId
+  const liveProviderChanged = liveSessionProvider && configuredProviderId && liveSessionProvider !== configuredProviderId
+  const sessionHasWorkshopJob = (Array.isArray(compute?.workshopPendingJobs) ? compute.workshopPendingJobs : [])
+    .some((job) => ['queued', 'waiting-session', 'running'].includes(job?.status)
+      && job?.provider === liveSessionProvider)
+  const borrowedWorkshopSession = Boolean(
+    liveProviderChanged
+    && (session?.workshopUsed === true || session?.startedByWorkshopJob === true || sessionHasWorkshopJob)
+    && ['kaggle', 'colab', 'salad', 'private-worker'].includes(liveSessionProvider),
+  )
+  const pendingSwitchFrom = liveProviderChanged && !borrowedWorkshopSession ? liveSessionProvider : ''
+  const sessionProviderId = borrowedWorkshopSession
     ? liveSessionProvider
-    : ''
-  const isCloudApi = sessionProviderId === 'cloud-api'
+    : configuredProviderId || liveSessionProvider || (session && session.provider) || ''
+  const computeSessionProviderId = sessionProviderId
   const hasCloudKey = Boolean(
     compute?.imageApi?.hasApiKey
     || (Array.isArray(compute?.imageApi?.apiKeysConfigured) && compute.imageApi.apiKeysConfigured.length > 0),
   )
-  const effectiveSession = isCloudApi
+  const effectiveSession = computeSessionProviderId === 'cloud-api'
     ? (session?.provider === 'cloud-api' ? session : { state: hasCloudKey ? 'ready' : 'absent', provider: 'cloud-api' })
-    : (!session || !session.provider || session.provider === sessionProviderId ? session : null)
+    : (!session || !session.provider || session.provider === computeSessionProviderId ? session : null)
   const rawStatus = compute.status || computeStatusOf(t, { session: effectiveSession, provider: sessionProviderId, queuePolicy: compute.queuePolicy })
-  const status = (isCloudApi && session?.provider !== 'cloud-api') || pendingSwitchFrom
-    ? computeStatusOf(t, { session: effectiveSession, provider: sessionProviderId, queuePolicy: compute.queuePolicy })
+  const status = (computeSessionProviderId === 'cloud-api' && session?.provider !== 'cloud-api') || pendingSwitchFrom || borrowedWorkshopSession
+    ? computeStatusOf(t, {
+        session: borrowedWorkshopSession ? { ...session, provider: computeSessionProviderId } : effectiveSession,
+        provider: computeSessionProviderId,
+        queuePolicy: compute.queuePolicy,
+      })
     : rawStatus
-  const sessionProvider = providerLabelOf(t, sessionProviderId)
+  const sessionViewProviderId = borrowedWorkshopSession ? sessionProviderId : computeSessionProviderId
+  const sessionProvider = providerLabelOf(t, computeSessionProviderId)
   const computeSourceLabel = sessionProvider || providerLabelOf(t, 'kaggle')
   // 胶囊只显示来源，但宽度要覆盖全部已知来源：隐藏候选留在同一网格单元里参与
   // intrinsic sizing，切换来源时不会牵动右侧模型卡与队列入口。
@@ -61,7 +75,7 @@ export function TopBar(props) {
     () => [...new Set(PROVIDER_IDS.map((id) => providerLabelOf(t, id)).filter(Boolean))],
     [t],
   )
-  const isWorker = sessionProviderId === 'private-worker' || sessionProviderId === 'local-gpu' || sessionProviderId === 'salad'
+  const isWorker = computeSessionProviderId === 'private-worker' || computeSessionProviderId === 'local-gpu' || computeSessionProviderId === 'salad'
   // 私有 Worker 没有配额：胶囊里补上真实 GPU 型号，让「连上的到底是哪台机器」一眼可见。
   const workerDevice = isWorker && status.ready && effectiveSession && effectiveSession.device
     ? `（${deviceShortOf(effectiveSession.device)}）`
@@ -76,7 +90,7 @@ export function TopBar(props) {
     : null
   const idleTone = idleRatio !== null ? (idleRatio >= 0.9 ? 'error' : idleRatio >= 0.7 ? 'warn' : 'normal') : 'normal'
   const idleApproaching = Boolean(status.ready && idleRatio !== null && idleRatio >= 0.7)
-  const hasProviderBadge = sessionProviderId === 'kaggle' || sessionProviderId === 'colab' || isWorker || isCloudApi
+  const hasProviderBadge = computeSessionProviderId === 'kaggle' || computeSessionProviderId === 'colab' || isWorker || computeSessionProviderId === 'cloud-api'
 
   // defaultOpen 只给预览 / 渲染测试用，正式界面从关闭态开始。
   const [open, setOpen] = React.useState(Boolean(props.defaultOpen))
@@ -572,8 +586,8 @@ export function TopBar(props) {
               aria-label={computeStatusLabel}
             >
               <i className={`ofs-dot is-${computeTone}${computeTone === 'ok' || computeTone === 'pending' ? ' is-live' : ''}`} aria-hidden="true" />
-              {hasProviderBadge ? (
-                <ProviderIcon id={sessionProviderId} size={13} className="ofs-compute-provider" />
+              {borrowedWorkshopSession || hasProviderBadge ? (
+                <ProviderIcon id={sessionViewProviderId} size={13} className="ofs-compute-provider" />
               ) : null}
               <span className="ofs-compute-label ofs-width-stack">
                 {computeSourceLabels.map((label) => (
@@ -586,8 +600,10 @@ export function TopBar(props) {
                     {label}
                   </span>
                 ))}
-                <span className="ofs-width-stack-value" data-provider-id={sessionProviderId || 'kaggle'}>
-                  {computeSourceLabel}
+                <span className="ofs-width-stack-value" data-provider-id={computeSessionProviderId || 'kaggle'}>
+                  {borrowedWorkshopSession
+                    ? formatText(t('studio.compute.workshopBorrowed'), { provider: providerLabelOf(t, liveSessionProvider) })
+                    : computeSourceLabel}
                 </span>
               </span>
               {idleApproaching ? (
@@ -610,11 +626,14 @@ export function TopBar(props) {
               t={t}
               open={open}
               status={status}
-              providerId={sessionProviderId}
+              providerId={computeSessionProviderId}
+              selectedProviderId={configuredProviderId || computeSessionProviderId}
+              sessionProviderId={liveSessionProvider || computeSessionProviderId}
               pendingSwitchFrom={pendingSwitchFrom}
+              borrowedWorkshopSession={borrowedWorkshopSession}
               configuredProviders={compute.configuredProviders}
               sessionState={effectiveSession ? effectiveSession.state : 'absent'}
-              session={effectiveSession}
+              session={borrowedWorkshopSession ? session : effectiveSession}
               quota={compute.quota}
               presets={presets}
               form={fields}
@@ -623,8 +642,8 @@ export function TopBar(props) {
               compute={compute}
               probing={compute.probing}
               busy={compute.busy}
-              onSwitchProvider={compute.switchProvider || null}
-              onStart={compute.startSession}
+              onSwitchProvider={borrowedWorkshopSession ? null : (compute.switchProvider || null)}
+              onStart={borrowedWorkshopSession ? null : compute.startSession}
               onStop={compute.stopSession}
               onCheck={compute.runProbe}
               onOpenLogs={() => {
@@ -634,7 +653,11 @@ export function TopBar(props) {
               }}
               onOpenSettings={(targetProviderId) => {
                 setOpen(false)
-                const focusProvider = typeof targetProviderId === 'string' && targetProviderId ? targetProviderId : sessionProviderId
+                const focusProvider = borrowedWorkshopSession
+                  ? liveSessionProvider
+                  : typeof targetProviderId === 'string' && targetProviderId
+                    ? targetProviderId
+                    : computeSessionProviderId
                 if (openSettings) openSettings(pillRef.current, 'compute', focusProvider ? { provider: focusProvider } : null)
               }}
               onOpenModels={() => {
@@ -699,7 +722,7 @@ export function TopBar(props) {
             </div>
           ) : null}
 
-          <ModelCardPicker
+          {view === 'studio' ? <ModelCardPicker
             t={t}
             isEn={isEn}
             presets={presets}
@@ -758,7 +781,7 @@ export function TopBar(props) {
               if (meta?.variantId && patchForm) patchForm({ variantId: meta.variantId })
               setModelOpen(false)
             }}
-          />
+          /> : null}
 
       </div>
       </div>

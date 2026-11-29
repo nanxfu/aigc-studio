@@ -917,6 +917,7 @@ await check('运行设置：脱敏视图 → 表单', () => {
 
     provider: 'kaggle',
     colabGpu: 'L4',
+    workshopCloudProvider: '',
     colabHighRam: false,
     // 视图缺 kaggleTransport（旧宿主）：按兼容口径 cli 处理，不指向不存在的登录路由。
     kaggleTransport: 'cli',
@@ -929,6 +930,7 @@ await check('运行设置：脱敏视图 → 表单', () => {
     pipConstraintsText: 'diffusers==0.31.0',
   })
   assert.equal(logic.formFromSettings({ ...view, modelSource: 'modelscope' }).modelSource, 'modelscope')
+  assert.equal(logic.formFromSettings({ ...view, workshopCloudProvider: 'colab' }).workshopCloudProvider, 'colab')
   // 未知/缺失字段回落到默认值与空表单。
   const fallback = logic.formFromSettings({})
   assert.equal(fallback.idleMinutes, '30')
@@ -949,6 +951,7 @@ await check('运行设置：表单 → 请求体只含改动字段', () => {
     accelerator: 'NvidiaTeslaT4',
 
     provider: 'kaggle',
+    workshopCloudProvider: 'colab',
     colabGpu: 'L4',
     colabHighRam: false,
     datasetSources: ['owner/dataset'],
@@ -965,6 +968,8 @@ await check('运行设置：表单 → 请求体只含改动字段', () => {
 
   // 只改空闲分钟：换算成秒提交。
   assert.deepEqual(logic.buildSettingsPayload({ ...form, idleMinutes: '45' }, view), { idleTimeoutSec: 2700 })
+  assert.deepEqual(logic.buildSettingsPayload({ ...form, workshopCloudProvider: 'salad' }, view), { workshopCloudProvider: 'salad' })
+  assert.deepEqual(logic.buildSettingsPayload({ ...form, workshopCloudProvider: '' }, view), { workshopCloudProvider: '' })
   // 只改加速器。
   assert.deepEqual(
     logic.buildSettingsPayload({ ...form, accelerator: 'NvidiaTeslaP100' }, view),

@@ -65,7 +65,8 @@ await check('渲染：工作区菜单收纳打开目录，顶栏不再常驻刷�
     actions: {},
     defaultWorkspaceOpen: true,
   }
-  const emptyTree = await client.mountRaw(client.components.TopBar, baseProps)
+  let tree = await client.mountRaw(client.components.TopBar, baseProps)
+  const emptyTree = tree
   const emptyText = collectText(emptyTree).join('')
   assert.ok(emptyText.includes('未选择工作区'), '空状态应明确说明尚未选择工作区')
   assert.ok(!emptyText.includes('当前工作区未选择工作区'), '空状态不应把字段标题和状态拼成重复句')
@@ -91,8 +92,11 @@ await check('渲染：工作区菜单收纳打开目录，顶栏不再常驻刷�
       && (node.props?.title === '刷新历史' || node.props?.title === '在文件夹中打开'),
   )
   assert.equal(staleTopbarButtons.length, 0, '刷新历史与打开目录不应再常驻顶栏工具区')
+  const workspaceMenu = findNodes(pathTree, (node) => node.type === 'button' && node.props?.['aria-haspopup'] === 'menu')[0]
+  workspaceMenu.props.onClick()
+  tree = await pathClient.rerenderRaw()
   const openFolderRow = findNodes(
-    pathTree,
+    tree,
     (node) => node.type === 'button'
       && String(node.props?.className || '').includes('ofs-popover-row')
       && collectText(node).join('').includes('在文件夹中打开产物'),
@@ -2629,6 +2633,54 @@ await check('渲染：顶栏胶囊只显示来源，并按候选文案预留稳�
   } finally {
     mounted.client.unmount()
   }
+})
+await check('渲染：仅创作视图显示模型卡；工坊借用会话在顶栏可见', async () => {
+  const model = { ...preset, id: 'sdxl-lightning' }
+    const workshopJob = { id: 'job-workshop', tool: 'mesh3d', provider: 'kaggle', creationProvider: 'cloud-api', status: 'running' }
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    const common = {
+      t: client.internals.i18n.fallbackTranslate('zh'),
+      defaultOpen: true,
+      compute: {
+        provider: 'cloud-api',
+        session: { state: 'ready', provider: 'kaggle', device: 'Tesla T4', workshopUsed: true },
+        presets: [model],
+        queueJobs: [],
+        pendingJobs: [workshopJob],
+        workshopPendingJobs: [workshopJob],
+      },
+      form: { form: { presetId: model.id }, patchForm() {}, selectPreset() {} },
+      library: {}, actions: {},
+    }
+    const workshop = await client.mountRaw(client.components.TopBar, {
+      ...common,
+      ui: { view: 'workshop', setView() {}, openLogs() {}, openSettings() {} },
+      defaultOpen: true,
+    })
+    assert.equal(countByClass(workshop, 'ofs-model-wrap'), 0)
+    const pill = findNodes(workshop, (node) => node.type === 'button' && node.props?.className?.includes('ofs-compute'))[0]
+    assert.ok(collectText(pill).join('').includes('工坊借用 · Kaggle'))
+    assert.ok(collectText(workshop).join('').includes('工坊任务正在使用此 GPU 会话'))
+    const computePopover = nodesByClass(workshop, 'ofs-compute-popover')[0]
+    const switches = nodesByClass(computePopover, 'ofs-compute-switch-grid')[0]
+    assert.ok(switches)
+    const selected = findNodes(switches, (node) => node.type === 'button' && node.props['aria-checked'] === 'true')
+    assert.equal(selected.length, 1)
+    assert.ok(collectText(selected[0]).join('').includes('商业 API'), '借用会话状态不覆盖创作来源选择')
+    const stop = findNodes(computePopover, (node) => node.type === 'button' && collectText(node).join('').includes('关闭云端'))[0]
+    assert.ok(stop, '借用会话弹层必须暴露实际 GPU 的停止入口')
+    const gallery = await client.mountRaw(client.components.TopBar, {
+      ...common,
+      ui: { view: 'gallery', setView() {}, openLogs() {}, openSettings() {} },
+    })
+    assert.equal(countByClass(gallery, 'ofs-model-wrap'), 0)
+    const studio = await client.mountRaw(client.components.TopBar, {
+      ...common,
+      ui: { view: 'studio', setView() {}, openLogs() {}, openSettings() {} },
+    })
+    assert.equal(countByClass(studio, 'ofs-model-wrap'), 1)
+  } finally { client.unmount() }
 })
 await check('渲染：顶栏额度读数、空闲预警与模型缩略图', async () => {
   const warnCompute = {

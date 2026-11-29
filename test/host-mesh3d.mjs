@@ -545,22 +545,41 @@ async function main() {
       assert.equal(mock.state.generateBodies.length, before, '非法请求不得发到远端')
     })
 
-    await check('来源门控：cloud-api / local-gpu 直接拒绝', async () => {
+    await check('创作来源不阻断 mesh3d，工坊云端通道按策略选择', async () => {
       const original = app.queue.options.getProvider
+      const originalWorkshop = app.queue.options.getWorkshopCloudProvider
       try {
         app.queue.options.getProvider = () => 'cloud-api'
-        const cloud = await postGenerate(host.origin, { tool: 'mesh3d', reference: { path: sourceRelative } })
-        assert.equal(cloud.status, 400, JSON.stringify(cloud.body))
-        assert.equal(cloud.body.error?.code, 'image_api_unsupported')
-        assert.ok(String(cloud.body.error?.message).includes('商业 API 不支持图生 3D'))
+        app.queue.options.getWorkshopCloudProvider = () => 'colab'
+        const cloud = await postGenerate(host.origin, {
+          tool: 'mesh3d', provider: 'cloud-api', reference: { path: sourceRelative },
+        })
+        assert.equal(cloud.status, 200, JSON.stringify(cloud.body))
+        const cloudJob = await waitUntilJob(host.origin, cloud.body.id, (snapshot) => snapshot.status === 'done')
+        assert.equal(cloudJob.provider, 'colab')
+        assert.equal(cloudJob.creationProvider, 'cloud-api')
 
         app.queue.options.getProvider = () => 'local-gpu'
-        const local = await postGenerate(host.origin, { tool: 'mesh3d', reference: { path: sourceRelative } })
-        assert.equal(local.status, 400, JSON.stringify(local.body))
-        assert.equal(local.body.error?.code, 'invalid_request')
-        assert.ok(String(local.body.error?.message).includes('本机显卡不生成 3D'))
+        app.queue.options.getWorkshopCloudProvider = () => 'salad'
+        const local = await postGenerate(host.origin, {
+          tool: 'mesh3d', provider: 'local-gpu', reference: { path: sourceRelative },
+        })
+        assert.equal(local.status, 200, JSON.stringify(local.body))
+        const localJob = await waitUntilJob(host.origin, local.body.id, (snapshot) => snapshot.status === 'done')
+        assert.equal(localJob.provider, 'salad')
+        assert.equal(localJob.creationProvider, 'local-gpu')
+
+        const explicit = await postGenerate(host.origin, {
+          tool: 'mesh3d', provider: 'cloud-api', workshopCloudProvider: 'private-worker',
+          reference: { path: sourceRelative },
+        })
+        assert.equal(explicit.status, 200, JSON.stringify(explicit.body))
+        const explicitJob = await waitUntilJob(host.origin, explicit.body.id, (snapshot) => snapshot.status === 'done')
+        assert.equal(explicitJob.provider, 'private-worker')
+        assert.equal(explicitJob.creationProvider, 'cloud-api')
       } finally {
         app.queue.options.getProvider = original
+        app.queue.options.getWorkshopCloudProvider = originalWorkshop
       }
     })
 

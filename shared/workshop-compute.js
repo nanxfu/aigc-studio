@@ -12,6 +12,13 @@
 const MIB = 1024
 const GIB = 1024 * MIB * MIB
 
+export const WORKSHOP_CLOUD_PROVIDER_IDS = Object.freeze([
+  'kaggle',
+  'colab',
+  'salad',
+  'private-worker',
+])
+
 const profile = (value) => Object.freeze(value)
 
 /**
@@ -419,9 +426,33 @@ export function evaluateLocalPbr(hardware, { model = 'marigold', arch = hardware
   }
 }
 
-/** 工坊云端任务可借用的 GPU 来源；商业 API / Vulkan 本机来源回退到 Kaggle。 */
-export function workshopCloudProvider(provider) {
-  return ['kaggle', 'colab', 'salad', 'private-worker'].includes(provider) ? provider : 'kaggle'
+/** 显式偏好优先，其次复用活跃会话与创作来源；最后回退到 Kaggle。 */
+export function workshopCloudProvider(provider, preferredProvider = '', sessionProvider = '', configuredProviders = []) {
+  if (WORKSHOP_CLOUD_PROVIDER_IDS.includes(preferredProvider)) return preferredProvider
+  if (WORKSHOP_CLOUD_PROVIDER_IDS.includes(sessionProvider)) return sessionProvider
+  if (WORKSHOP_CLOUD_PROVIDER_IDS.includes(provider)) return provider
+  if (Array.isArray(configuredProviders)) {
+    const configured = WORKSHOP_CLOUD_PROVIDER_IDS.find((id) => configuredProviders.includes(id))
+    if (configured) return configured
+  }
+  return 'kaggle'
+}
+
+/** 根据显式偏好、活跃云 GPU 会话、创作来源和已配置来源解析工坊默认通道。 */
+export function resolveWorkshopCloudProvider({
+  preference,
+  preferenceSelected = false,
+  session,
+  provider,
+  configuredProviders = [],
+} = {}) {
+  if (preferenceSelected && WORKSHOP_CLOUD_PROVIDER_IDS.includes(preference)) return preference
+  const configured = Array.isArray(configuredProviders) ? configuredProviders : []
+  const sessionState = session?.state
+  const activeProvider = ['provisioning', 'connecting', 'warming', 'ready', 'stopping'].includes(sessionState)
+    ? session?.provider
+    : ''
+  return workshopCloudProvider(provider, preference, activeProvider, configured)
 }
 
 /** 是否属于会排队/冷启动的云端来源（本机 Vulkan 不算）。 */

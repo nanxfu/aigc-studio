@@ -338,6 +338,7 @@ export class JobQueue {
       // 请求类型（generate / upscale / outpaint）：客户端幽灵节点与版本树按它决定展示与归组；
       // 缺省 generate，旧任务与旧客户端读不到该字段时行为不变。
       tool: job.tool ?? 'generate',
+      ...(job.creationProvider ? { creationProvider: job.creationProvider } : {}),
       // 产物媒体类型（M4.1 视频 / M4.4a 3D）：排队卡与舞台按它选视图；旧任务缺省 image。
       mediaType: job.mediaType === 'video' ? 'video' : job.mediaType === 'mesh3d' ? 'mesh3d' : 'image',
       progress: this.progressOf(job),
@@ -426,33 +427,37 @@ export class JobQueue {
     if (request.provider !== undefined && !PROVIDER_IDS.includes(request.provider)) {
       return { ok: false, code: 'invalid_request', message: '未知算力来源' }
     }
+    if (request.workshopCloudProvider !== undefined
+      && !['kaggle', 'colab', 'salad', 'private-worker'].includes(request.workshopCloudProvider)) {
+      return { ok: false, code: 'invalid_request', message: '未知工坊云端通道' }
+    }
     const hostProvider = request.provider
       ?? (typeof this.options.getProvider === 'function' ? this.options.getProvider() : this.options.provider)
       ?? this.session.snapshot()?.provider
       ?? 'kaggle'
-
-    // ---- 图生 3D（M4.4a）：来源门控 ----
-    // 3D 只在自有云 GPU 上跑（M4.4 专项规划 §1）：商业生图 API 没有 3D 能力，本机
-    // Vulkan / CUDA 执行器也没接几何推理。两类来源都在入队阶段拒绝，不让任务排到队头
-    // 才失败，也不等会话起来才发现远端没有这个 tool。
-    if (tool === MESH3D.op) {
-      if (isCloudApiProvider(hostProvider)) {
-        return {
-          ok: false,
-          code: 'image_api_unsupported',
-          message:
-            '商业 API 不支持图生 3D：请切换到 Kaggle / Colab / Salad / 私有 Worker 后重试',
-        }
+    const configuredWorkshopProvider = request.workshopCloudProvider
+      || (typeof this.options.getWorkshopCloudProvider === 'function'
+        ? this.options.getWorkshopCloudProvider()
+        : '')
+    const configuredWorkshopProviders = typeof this.options.getWorkshopConfiguredProviders === 'function'
+      ? this.options.getWorkshopConfiguredProviders()
+      : []
+    const activeSessionProvider = (() => {
+      try {
+        const snapshot = this.session.snapshot()
+        return ['provisioning', 'connecting', 'warming', 'ready', 'stopping'].includes(snapshot?.state)
+          ? snapshot.provider
+          : ''
+      } catch {
+        return ''
       }
-      if (hostProvider === 'local-gpu') {
-        return {
-          ok: false,
-          code: 'invalid_request',
-          message:
-            '本机显卡不生成 3D 模型：图生 3D 需要云端 GPU（Kaggle / Colab / Salad / 私有 Worker）',
-        }
-      }
-    }
+    })()
+    const resolvedWorkshopProvider = workshopCloudProvider(
+      ['cloud-api', 'local-gpu'].includes(hostProvider) ? '' : hostProvider,
+      configuredWorkshopProvider,
+      activeSessionProvider,
+      configuredWorkshopProviders,
+    )
 
     // ---- 商业 API（M3.5 生图 / M4.1 视频）----
     // 直达厂商端点：生图不接受蒙版 / 超分；ModelScope 的 FLUX.2 Klein 支持受控的
@@ -466,7 +471,7 @@ export class JobQueue {
     if (localWorkshopRequested && typeof localWorkshopEngine?.run !== 'function') {
       return { ok: false, code: 'invalid_request', message: '本机 CUDA 执行器不可用，请切换云端。' }
     }
-    if (isCloudApiProvider(hostProvider) && !localWorkshopRequested && !cloudWorkshopRequested) {
+    if (isCloudApiProvider(hostProvider) && !localWorkshopRequested && !cloudWorkshopRequested && tool !== MESH3D.op && !WORKSHOP_TOOLS.includes(tool)) {
       if (tool !== 'generate' && tool !== 'outpaint') {
         return {
           ok: false,
@@ -808,7 +813,8 @@ export class JobQueue {
         meshSaveTo = normalizedMeshSaveTo.relative
       }
       const meshJob = {
-        provider: workshopCloudProvider(hostProvider),
+        creationProvider: hostProvider,
+        provider: resolvedWorkshopProvider,
         id: `j_${randomBytes(4).toString('hex')}`,
         tool: MESH3D.op,
         mediaType: 'mesh3d',
@@ -896,7 +902,8 @@ export class JobQueue {
         },
       }
       const workshopJob = {
-        provider: localWorkshopRequested ? 'local-gpu' : workshopCloudProvider(hostProvider),
+        creationProvider: hostProvider,
+        provider: localWorkshopRequested ? 'local-gpu' : resolvedWorkshopProvider,
         id: `j_${randomBytes(4).toString('hex')}`,
         tool,
         status: 'queued',
@@ -1453,7 +1460,7 @@ export class JobQueue {
             job.status = 'waiting-session'
             job.stage = '准备远端会话'
             await this.session.start(job.presetId, {
-              initiator: 'job',
+              initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
               provider: job.provider,
               variantId: job.variantId,
             })
@@ -1481,7 +1488,7 @@ export class JobQueue {
             }
             if (job.autoStart) {
               await this.session.start(job.presetId, {
-                initiator: 'job',
+                initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
                 provider: job.provider,
                 variantId: job.variantId,
               })
@@ -1509,6 +1516,9 @@ export class JobQueue {
         const { endpoint, token } = this.session.connection()
         if (!endpoint || !token) {
           throw Object.assign(new Error('远端连接不可用'), { code: 'session_absent' })
+        }
+        if (!cloud && (WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op)) {
+          await this.session.markWorkshopUse?.()
         }
       }
 
@@ -1661,7 +1671,7 @@ export class JobQueue {
           `wait_session_provider_switch jobId=${job.id} from=${snapshot.provider} to=${desiredProvider}`,
         )
         await this.session.start(job.presetId, {
-          initiator: 'job',
+          initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
           provider: job.provider,
           variantId: job.variantId,
         })

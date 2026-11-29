@@ -165,12 +165,16 @@ export class SessionManager {
     // 最后一个等待启动的任务被取消时，队列据此回收不再需要的实例；
     // 用户手动唤醒的会话不会被任务取消路径误伤。
     this.startInitiator = null
+    this.workshopUsedThisSession = false
   }
 
   snapshot() {
     const value = snapshotOf(this.session)
     // 用户主动关机标记：客户端据此区分「从未启动」与「已手动关闭」，不再承诺自动启动。
     value.stoppedByUser = this.stoppedByUser === true
+    value.startedByJob = this.startedByJob
+    value.startedByWorkshopJob = this.startedByWorkshopJob
+    value.workshopUsed = this.workshopUsedThisSession === true
     return value
   }
 
@@ -199,7 +203,18 @@ export class SessionManager {
 
   /** 当前这一轮启动是否由生成队列发起（只读，用于取消任务时判断实例归属）。 */
   get startedByJob() {
-    return this.startInitiator === 'job'
+    return this.startInitiator === 'job' || this.startInitiator === 'workshop-job'
+  }
+
+  /** 当前会话是否由工坊任务拉起，用于顶栏持续显示借用会话。 */
+  get startedByWorkshopJob() {
+    return this.startInitiator === 'workshop-job'
+  }
+
+  /** 记录本轮会话承载过工坊任务，任务结束后仍供 UI 管理借用会话。 */
+  markWorkshopUse() {
+    this.workshopUsedThisSession = true
+    return this.persistSession({ force: true })
   }
 
   /**
@@ -447,7 +462,12 @@ export class SessionManager {
     if (isCloudApiProvider(this.provider.id)) return this.persistChain
     const now = Date.now()
     if (!force && now - this.lastPersistAt < PERSIST_THROTTLE_MS) return this.persistChain
-    const record = buildSessionRecord(this.session, this.secret, { provider: this.provider.id, handle: this.handle })
+    const record = buildSessionRecord(this.session, this.secret, {
+      provider: this.provider.id,
+      handle: this.handle,
+      workshopUsed: this.workshopUsedThisSession,
+      startInitiator: this.startInitiator,
+    })
     if (!record) return this.persistChain
     this.lastPersistAt = now
     this.persistChain = this.persistChain
@@ -603,7 +623,8 @@ export class SessionManager {
       && this.session.provider !== desiredProvider
     // 手动连接不能默默替换另一个活跃会话。队列换源只发生在上一任务收尾之后。
     const busyJob = this.options.getBusyJob?.()
-    if (initiator !== 'job' && (providerChanged
+    const startedByQueueJob = initiator === 'job' || initiator === 'workshop-job'
+    if (!startedByQueueJob && (providerChanged
       || (busyJob?.provider && busyJob.provider !== desiredProvider)
       || (replace && busyJob?.status === 'running'))) {
       throw Object.assign(new Error('当前会话仍在使用中。请等待任务结束，并关闭当前会话后再连接其他算力。'), { code: 'session_in_use' })
@@ -622,7 +643,12 @@ export class SessionManager {
 
     // 只有真正进入这一轮启动时才记录发起方；命中上面的幂等分支说明会话已经有主，
     // 后续任务复用它时不能被误记成「任务新拉起的实例」。
-    this.startInitiator = initiator === 'job' ? 'job' : 'user'
+    this.startInitiator = initiator === 'workshop-job'
+      ? 'workshop-job'
+      : initiator === 'job'
+        ? 'job'
+        : 'user'
+    this.workshopUsedThisSession = initiator === 'workshop-job'
     // 用户主动启动（面板「唤起」/Agent start）清除「已关机」标记。
     this.stoppedByUser = false
     // 先递增代次并把整条「放弃旧会话 → 新推」挂进 this.starting，再跨越 await：
@@ -679,7 +705,10 @@ export class SessionManager {
       this.startingEpoch = null
     }
     this.clearTimers()
-    if (!keepInitiator) this.startInitiator = null
+    if (!keepInitiator) {
+      this.startInitiator = null
+      this.workshopUsedThisSession = false
+    }
     this.livenessCheck = null
     this.healthMisses = 0
     this.reconnectAttempts = 0
@@ -1257,6 +1286,7 @@ export class SessionManager {
     this.starting = null
     this.startingEpoch = null
     this.startInitiator = null
+    this.workshopUsedThisSession = false
     // 「用户已关机」标记保持到下一次 start 清除；排队任务不得再自动拉起 Kernel。
     this.stoppedByUser = true
     this.clearTimers()

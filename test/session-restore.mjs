@@ -254,6 +254,10 @@ function recordOf(patch = {}, secret = {}) {
       ...patch,
     },
     { token: TOKEN, topic: TOPIC, ...secret },
+    {
+      workshopUsed: patch.workshopUsed === true,
+      startInitiator: patch.startInitiator ?? null,
+    },
   )
   if (!record) throw new Error('测试记录构造失败：缺少 token / 关键字段')
   return record
@@ -304,6 +308,26 @@ async function scenarioPersistenceRoundtrip() {
         loaded?.state === 'ready' &&
         Boolean(loaded?.savedAt),
     )
+    check('工坊来源与启动方随 session.json 往返', loaded?.workshopUsed === false && loaded?.startInitiator === null)
+
+    const workshopRecord = buildSessionRecord(
+      { ...emptySession(), kernelId: KERNEL_ID, endpointUrl: 'https://abc-def.trycloudflare.com', state: 'ready' },
+      { token: TOKEN, topic: TOPIC },
+      { workshopUsed: true, startInitiator: 'workshop-job' },
+    )
+    await writeSessionRecord(ctx, workshopRecord)
+    const loadedWorkshopRecord = await readSessionRecord(ctx)
+    check('工坊会话标记与发起方持久化',
+      loadedWorkshopRecord?.workshopUsed === true && loadedWorkshopRecord?.startInitiator === 'workshop-job')
+
+    await writeFile(path, JSON.stringify({
+      ...workshopRecord,
+      workshopUsed: undefined,
+      startInitiator: undefined,
+    }), 'utf8')
+    const legacyMarkers = await readSessionRecord(ctx)
+    check('旧 session 记录缺少工坊字段时默认 false / null',
+      legacyMarkers?.workshopUsed === false && legacyMarkers?.startInitiator === null)
 
     if (!modeUnsupported) {
       const mode = await verifyMode(join(workspace, '.aigc-studio'), path)
@@ -356,10 +380,16 @@ async function scenarioRestoreReady() {
     const { deps, calls } = fakeDeps()
     const session = makeSession({ workspace, deps })
     try {
-      await writeSessionRecord(ctx, recordOf({ endpointUrl: health.endpoint }))
+      await writeSessionRecord(ctx, recordOf({
+        endpointUrl: health.endpoint,
+        workshopUsed: true,
+        startInitiator: 'workshop-job',
+      }))
       const snapshot = await session.restore()
 
       check('restore 返回恢复后的快照', snapshot?.state === 'ready', JSON.stringify(snapshot?.error))
+      check('恢复工坊借用标记和启动来源',
+        snapshot?.workshopUsed === true && snapshot?.startedByWorkshopJob === true && snapshot?.startedByJob === true)
       check(
         '记录字段被恢复',
         snapshot?.kernelId === KERNEL_ID &&

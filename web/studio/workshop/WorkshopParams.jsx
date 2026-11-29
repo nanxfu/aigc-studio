@@ -495,6 +495,8 @@ export function WorkshopParams(props) {
     t,
     tool,
     guideOpen,
+    configuredProviders,
+    onWorkshopCloudProviderChange,
     computeHardware,
     pixel,
     setPixel,
@@ -513,6 +515,8 @@ export function WorkshopParams(props) {
     cutoutEdgeCapability,
     cutoutCapability,
     cutoutSuggestion,
+    workshopCloudProvider,
+    workshopCloudProviderPreference,
     onRunCutout,
     pbrExecution,
     setPbrExecution,
@@ -572,6 +576,19 @@ export function WorkshopParams(props) {
     setDepthCloudModel, onComputeDepth, onCancelDepth, disabled, canApply,
   }
   const readout = guideReadout(t, tool, { detected })
+  const cloudOptions = Array.isArray(configuredProviders)
+    ? ['kaggle', 'colab', 'salad', 'private-worker'].filter((id) => configuredProviders.includes(id))
+    : ['kaggle', 'colab', 'salad', 'private-worker']
+  if (workshopCloudProvider && !cloudOptions.includes(workshopCloudProvider)) cloudOptions.unshift(workshopCloudProvider)
+  const cloudChannelControl = (
+    <label className="ofs-workshop-cloud-channel">
+      <span>{t('studio.workshop.compute.cloudChannel')}</span>
+      <select value={workshopCloudProviderPreference || ''} onChange={(event) => onWorkshopCloudProviderChange?.(event.target.value || null)}>
+        <option value="">{t('studio.workshop.compute.cloudChannelAuto')}</option>
+        {cloudOptions.map((id) => <option key={id} value={id}>{t(`studio.preset.providerName.${id}`)}</option>)}
+      </select>
+    </label>
+  )
   // 说明与控件独立滚动，提交和状态留在固定底部，长内容不推走按钮。
   const withGuide = (body, actions) => (
     <>
@@ -987,6 +1004,7 @@ export function WorkshopParams(props) {
           </p>
         ) : (
           <>
+            {cloudChannelControl}
             {cutoutSuggestion ? (
               <LocalComputeSuggestion
                 t={t}
@@ -1056,6 +1074,7 @@ export function WorkshopParams(props) {
     const pbrTierKey = pbrSteps <= 2 ? 'fast' : (pbrSteps <= 5 ? 'balanced' : 'fine')
     return withGuide(
       <div className="ofs-workshop-params-grid">
+        {cloudChannelControl}
         {pbrSuggestion ? (
           <LocalComputeSuggestion
             t={t}
@@ -1152,6 +1171,7 @@ export function WorkshopParams(props) {
     }))
     return withGuide(
       <div className="ofs-workshop-params-grid ofs-workshop-spatial-params">
+        {cloudChannelControl}
         <SegmentedControl
           className="ofs-workshop-spatial-mode"
           ariaLabel={t('studio.workshop.depthFx.modeLabel')}
@@ -1441,6 +1461,7 @@ export function WorkshopParams(props) {
     const activePreset = WORKSHOP.relight.presets.find((preset) => preset.prompt === relight.prompt)?.id || ''
     return withGuide(
       <div className="ofs-workshop-params-grid ofs-workshop-spatial-params">
+        {cloudChannelControl}
         <SegmentedControl
           ariaLabel={t('studio.workshop.relight.track')}
           options={[

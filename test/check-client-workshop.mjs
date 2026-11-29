@@ -102,7 +102,11 @@ const pbrEntry = { image: { ...pbrImage, channels: pbrChannels }, item: { prompt
 /** 挂载工坊页的最小 props。 */
 function workshopProps(client, overrides = {}) {
   const { ui, state: uiState } = createUi()
-  const { actions, state: actionState } = createActions()
+  const { actions: baseActions, state: actionState } = createActions()
+  const actions = {
+    ...baseActions,
+    setWorkshopCloudProvider: (...args) => overrides.providerChoices?.push(args[0]),
+  }
   const gallery = overrides.gallery || [pbrEntry, sourceEntry]
   return {
     uiState,
@@ -700,6 +704,7 @@ await check('抹除背景自动本机落盘；PBR 按云端位置、模型与步
       path: savedCutoutEntry.image.path,
       model: WORKSHOP.pbr.defaultModel,
       execution: 'cloud',
+      provider: 'kaggle',
       options: { steps: WORKSHOP.pbr.steps.default },
     })
     // 排队提示落在参数卡下方的一行小字上（底栏已取消）。
@@ -830,6 +835,7 @@ await check('M4.2f 本机能算力：非阻塞切换条、深度本机 GPU 与�
         path: sourceImage.path,
         model: 'da3mono-large',
         execution: 'local',
+        provider: 'kaggle',
       },
     )
   } finally {
@@ -885,6 +891,7 @@ await check('M4.2f 本机能算力：非阻塞切换条、深度本机 GPU 与�
       path: sourceImage.path,
       model: 'birefnet',
       execution: 'cloud',
+      provider: 'local-gpu',
     })
   } finally {
     cutoutCloudClient.unmount()
@@ -914,6 +921,7 @@ await check('M4.2f 本机能算力：非阻塞切换条、深度本机 GPU 与�
       path: sourceImage.path,
       model: 'rmbg-2.0',
       execution: 'local',
+      provider: 'kaggle',
     })
   } finally {
     cutoutLocalClient.unmount()
@@ -2734,9 +2742,9 @@ await check('M4.2f 商业 API 组合层放行：cloud-api 下本机深度与 IC-
 
     const opRequests = client.requests.filter((item) => item.path === '/api/workshop/op')
     assert.equal(opRequests.length, 2, 'cloud-api 下本机深度与 IC-Light 都应发出 /api/workshop/op')
-    assert.deepEqual(opRequests.map((item) => [item.body.op, item.body.execution]), [
-      ['depth', 'local'],
-      ['relight', 'local'],
+    assert.deepEqual(opRequests.map((item) => [item.body.op, item.body.execution, item.body.provider, item.body.workshopCloudProvider]), [
+      ['depth', 'local', 'cloud-api', undefined],
+      ['relight', 'local', 'cloud-api', undefined],
     ])
   } finally {
     client.unmount()
@@ -2782,7 +2790,7 @@ await check('M4.2f 深度队列取消：点取消按钮同步调用 cancelJob �
   }
 })
 
-await check('3D 入口：独立任务面板、真实 Alpha 校验与云端来源限制', async () => {
+await check('3D 入口：独立任务面板、真实 Alpha 校验且不受创作来源阻断', async () => {
   const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
   try {
     const data = new Uint8ClampedArray(256 * 256 * 4).fill(255)
@@ -2805,9 +2813,15 @@ await check('3D 入口：独立任务面板、真实 Alpha 校验与云端来源
     tree = await client.rerenderRaw()
     submit = nodesByClass(tree, 'ofs-mesh3d-action')[0]
     assert.equal(findNodes(submit, (node) => node.type === 'button')[0].props.disabled, false)
-    props.compute = { ...props.compute, provider: 'cloud-api' }
+    const providerChoices = []
+    props.compute = { ...props.compute, provider: 'cloud-api', workshopCloudProviderPreference: '', configuredProviders: ['cloud-api', 'colab', 'salad'],
+      setWorkshopCloudProvider: (provider) => providerChoices.push(provider) }
     tree = await client.rerenderRaw()
-    assert.ok(collectText(nodesByClass(tree, 'ofs-mesh3d-action')[0]).join('').includes('私有 GPU Worker'))
+    assert.equal(findNodes(nodesByClass(tree, 'ofs-mesh3d-action')[0], (node) => node.type === 'button')[0].props.disabled, false)
+    const channel = findNodes(nodesByClass(tree, 'ofs-mesh3d-action')[0], (node) => node.type === 'select')[0]
+    assert.ok(channel)
+    channel.props.onChange({ target: { value: 'salad' } })
+    assert.deepEqual(providerChoices, ['salad'])
   } finally { client.unmount() }
 })
 

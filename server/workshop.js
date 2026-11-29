@@ -24,7 +24,7 @@ import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { LIMITS, WORKSHOP } from '../shared/contract.js'
-import { workshopComputeProfileOf } from '../shared/workshop-compute.js'
+import { WORKSHOP_CLOUD_PROVIDER_IDS, workshopComputeProfileOf } from '../shared/workshop-compute.js'
 import { normalizeWorkshopPerceptionTag } from '../shared/workshop-scenes.js'
 import { createZip } from './bundle.js'
 import { writeFileAtomic } from './fs-atomic.js'
@@ -761,6 +761,10 @@ function workshopOpSpecOf(op) {
 export async function submitWorkshopOp(ctx, body, queue) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return fail('invalid_body', '请求体必须是 JSON 对象')
   const op = typeof body.op === 'string' ? body.op : ''
+  if (body.workshopCloudProvider !== undefined
+    && !WORKSHOP_CLOUD_PROVIDER_IDS.includes(body.workshopCloudProvider)) {
+    return fail('invalid_request', 'workshopCloudProvider 必须是有效的云端 GPU 来源')
+  }
   const spec = workshopOpSpecOf(op)
   if (!spec) {
     return fail(
@@ -899,6 +903,7 @@ export async function submitWorkshopOp(ctx, body, queue) {
   const request = {
     tool: op,
     ...(body.provider !== undefined ? { provider: body.provider } : {}),
+    ...(body.workshopCloudProvider !== undefined ? { workshopCloudProvider: body.workshopCloudProvider } : {}),
     prompt: options?.prompt || '',
     presetId: null,
     reference: { path: found.relative },

@@ -367,6 +367,12 @@ function resolveInitialTool({ pinnedInitialTool, entry, works, workspaceKey, com
 
 export function Workshop(props) {
   const { t, ui, compute, library, actions } = props
+  const [savedWorkshopCloudProvider, setSavedWorkshopCloudProvider] = React.useState(
+    compute?.workshopCloudProviderPreference || '',
+  )
+  React.useEffect(() => {
+    setSavedWorkshopCloudProvider(compute?.workshopCloudProviderPreference || '')
+  }, [compute?.workshopCloudProviderPreference])
   const initialEntry = props.initialEntry && props.initialEntry.image ? props.initialEntry : null
   const initialPath = initialEntry && initialEntry.image
     ? (initialEntry.image.path || initialEntry.image.url || '')
@@ -557,9 +563,15 @@ export function Workshop(props) {
     op: WORKSHOP.cutout.op,
     model: cutoutModelState,
   })
-  const cutoutExecution = executionOf(cutoutCapability, cutoutPreference, compute?.provider)
+  const workshopChannel = compute?.workshopCloudProvider || 'kaggle'
+  const workshopCloudOptions = Array.isArray(compute?.workshopConfiguredProviders)
+    ? [...compute.workshopConfiguredProviders]
+    : ['kaggle']
+  if (!workshopCloudOptions.includes(workshopChannel)) workshopCloudOptions.unshift(workshopChannel)
+  const workshopCloudProviderRequest = compute?.workshopCloudProviderPreference || savedWorkshopCloudProvider
+  const cutoutExecution = executionOf(cutoutCapability, cutoutPreference, workshopChannel)
   const cutoutSuggestion = cutoutTierState === 'quality'
-    && suggestionOf(cutoutCapability, cutoutExecution, cutoutPreference, compute?.provider)
+    && suggestionOf(cutoutCapability, cutoutExecution, cutoutPreference, workshopChannel)
   function setCutoutTier(value) {
     if (!['speed', 'quality'].includes(value)) return
     setCutoutTierState(value)
@@ -583,8 +595,8 @@ export function Workshop(props) {
   const [pbrModel, setPbrModel] = React.useState(WORKSHOP.pbr.defaultModel)
   const [pbrSteps, setPbrSteps] = React.useState(WORKSHOP.pbr.steps.default)
   const pbrCapability = evaluateWorkshopCompute(compute?.hardware, { op: 'pbr', model: pbrModel })
-  const pbrExecution = executionOf(pbrCapability, pbrPreference, compute?.provider)
-  const pbrSuggestion = suggestionOf(pbrCapability, pbrExecution, pbrPreference, compute?.provider)
+  const pbrExecution = executionOf(pbrCapability, pbrPreference, workshopChannel)
+  const pbrSuggestion = suggestionOf(pbrCapability, pbrExecution, pbrPreference, workshopChannel)
   function setPbrExecution(value) {
     if (value === 'local' && !pbrCapability.localEligible) return
     setPbrPreference(value)
@@ -638,6 +650,13 @@ export function Workshop(props) {
     if (['edge', 'local', 'cloud'].includes(props.initialDepthExecution)) setDepthPreference(props.initialDepthExecution)
   }, [props.launchRequest, pinnedInitialTool, props.initialCutoutTier, props.initialDepthExecution])
 
+  const updateWorkshopCloudProvider = React.useCallback(async (provider) => {
+    const value = provider || ''
+    const saved = await compute?.setWorkshopCloudProvider?.(value)
+    if (saved) setSavedWorkshopCloudProvider(value)
+    return Boolean(saved)
+  }, [compute?.setWorkshopCloudProvider])
+
   const [relightPreference, setRelightPreference] = React.useState(() => {
     const initial = props.initialRelightExecution
     return ['local', 'cloud'].includes(initial)
@@ -648,12 +667,12 @@ export function Workshop(props) {
     op: 'relight',
     model: WORKSHOP.relight.defaultModel,
   })
-  const relightExecution = executionOf(relightCapability, relightPreference, compute?.provider)
+  const relightExecution = executionOf(relightCapability, relightPreference, workshopChannel)
   const relightSuggestion = suggestionOf(
     relightCapability,
     relightExecution,
     relightPreference,
-    compute?.provider,
+    workshopChannel,
   )
   function setRelightExecution(value) {
     if (value === 'local' && !relightCapability.localEligible) return
@@ -1726,6 +1745,10 @@ export function Workshop(props) {
         const response = await actions.runWorkshopOp({
           op: WORKSHOP.depth.op,
           path: sourcePath,
+          provider: compute?.provider,
+          ...(execution === 'local' || !workshopCloudProviderRequest
+            ? {}
+            : { workshopCloudProvider: workshopCloudProviderRequest }),
           model: execution === 'local' ? depthLocalModel : depthCloudModel,
           execution,
         })
@@ -1829,6 +1852,8 @@ export function Workshop(props) {
       const body = {
         op: WORKSHOP.relight.op,
         path: sourcePath,
+        provider: compute?.provider,
+        ...(workshopCloudProviderRequest ? { workshopCloudProvider: workshopCloudProviderRequest } : {}),
         model: params.relight.model,
         execution: relightExecution,
         options: {
@@ -2345,6 +2370,8 @@ export function Workshop(props) {
     return submitWorkshopGpuOp({
       op: WORKSHOP.cutout.op,
       path: sourcePath,
+      provider: compute?.provider,
+      ...(workshopCloudProviderRequest ? { workshopCloudProvider: workshopCloudProviderRequest } : {}),
       model: cutoutModelState,
       execution: cutoutExecution,
     })
@@ -2354,6 +2381,8 @@ export function Workshop(props) {
     return submitWorkshopGpuOp({
       op: WORKSHOP.pbr.op,
       path: sourcePath,
+      provider: compute?.provider,
+      ...(workshopCloudProviderRequest ? { workshopCloudProvider: workshopCloudProviderRequest } : {}),
       model: pbrModel,
       execution: pbrExecution,
       options: { steps: pbrSteps },
@@ -2500,7 +2529,10 @@ export function Workshop(props) {
               </div> : null}
             </div>
             <div className="ofs-workshop-params" key={tool}>
-              {tool === 'mesh3d' ? <Mesh3DAction t={t} pixels={sourcePixels} compute={compute} actions={actions} sourcePath={sourcePath} /> : <WorkshopParams
+              {tool === 'mesh3d' ? <Mesh3DAction t={t} pixels={sourcePixels} compute={compute} actions={actions}
+                sourcePath={sourcePath} workshopCloudProviderPreference={savedWorkshopCloudProvider}
+                configuredProviders={workshopCloudOptions}
+                onWorkshopCloudProviderChange={updateWorkshopCloudProvider} /> : <WorkshopParams
                 t={t}
                 tool={tool}
                 guideOpen={guideOpen}
@@ -2523,6 +2555,10 @@ export function Workshop(props) {
                 cutoutCapability={cutoutCapability}
                 cutoutSuggestion={cutoutSuggestion}
                 onRunCutout={handleRunCutout}
+                workshopCloudProvider={workshopChannel}
+                workshopCloudProviderPreference={savedWorkshopCloudProvider}
+                configuredProviders={workshopCloudOptions}
+                onWorkshopCloudProviderChange={updateWorkshopCloudProvider}
                 pbrExecution={pbrExecution}
                 setPbrExecution={setPbrExecution}
                 pbrCapability={pbrCapability}

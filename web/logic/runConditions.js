@@ -10,7 +10,6 @@ export function runConditionsOf({ provider, preset, variantId = '', operation = 
   const block = (reason, blockedKey, recovery = '', blockedParams = { model }) => ({ ...result, ok: false, reason, blockedKey, blockedParams, recovery })
   const usesModel = !['upscale', 'mesh3d', 'remove-bg', 'pbr', 'depth', 'relight'].includes(operation)
   if (source === 'local-gpu') {
-    if (operation === 'mesh3d') return block('tool', 'studio.compute.localGpu.toolUnsupported')
     if (!usesModel || !preset) return result
     const state = localGpuModelStateOf(preset.id, localGpu, variantId)
     Object.assign(result, state, { variantId, modelKey: localGpuModelKeyOf(preset.id, variantId), asset: localGpuAssetOf(preset.id, variantId) })

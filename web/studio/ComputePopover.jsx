@@ -33,7 +33,10 @@ export function ComputePopover(props) {
     open,
     status,
     providerId,
+    selectedProviderId = '',
+    sessionProviderId = '',
     pendingSwitchFrom = '',
+    borrowedWorkshopSession = false,
     configuredProviders = null,
     sessionState,
     session,
@@ -54,6 +57,9 @@ export function ComputePopover(props) {
   const switchingRef = React.useRef(false)
 
   const activeProviderId = providerId || (compute && compute.provider) || SETTINGS.defaultProvider
+  const providerSelectionId = selectedProviderId || activeProviderId
+  const sessionControlProviderId = sessionProviderId || activeProviderId
+  const hasBorrowedSession = Boolean(borrowedWorkshopSession)
   const isCloudApi = activeProviderId === 'cloud-api'
   const isLocalGpu = activeProviderId === 'local-gpu'
   const isRemoteWorker = activeProviderId === 'private-worker'
@@ -220,9 +226,10 @@ export function ComputePopover(props) {
 
   const switchProviderIds = React.useMemo(() => {
     const ids = SETTINGS.providers.filter((id) => isProviderConfigured(id))
+    if (providerSelectionId && !ids.includes(providerSelectionId)) ids.unshift(providerSelectionId)
     if (activeProviderId && !ids.includes(activeProviderId)) ids.unshift(activeProviderId)
-    return ids
-  }, [activeProviderId, isProviderConfigured])
+    return [...new Set(ids)]
+  }, [activeProviderId, providerSelectionId, isProviderConfigured])
 
   const unconfiguredProviderIds = React.useMemo(
     () => SETTINGS.providers.filter((id) => !switchProviderIds.includes(id)),
@@ -412,7 +419,7 @@ export function ComputePopover(props) {
   })()
 
   async function handleSwitchProvider(nextId) {
-    if (!nextId || nextId === activeProviderId || switchingRef.current || busy) return
+    if (!nextId || nextId === providerSelectionId || switchingRef.current || busy) return
     if (typeof onSwitchProvider !== 'function') return
     switchingRef.current = true
     try {
@@ -422,11 +429,12 @@ export function ComputePopover(props) {
     }
   }
 
-  const needsSetupAction =
-    (isLocalGpu && !localEngineReady)
-    || (isRemoteWorker && !worker)
-    || (isSalad && (!salad?.org || !salad?.hasApiKey))
-    || (isCloudApi && !hasCloudKey)
+  const needsSetupAction = hasBorrowedSession
+    ? false
+    : (isLocalGpu && !localEngineReady)
+      || (isRemoteWorker && !worker)
+      || (isSalad && (!salad?.org || !salad?.hasApiKey))
+      || (isCloudApi && !hasCloudKey)
   const setupActionLabel = isLocalGpu
     ? t('studio.compute.localGpu.openSettings')
     : isRemoteWorker
@@ -474,7 +482,7 @@ export function ComputePopover(props) {
               <span className="ofs-compute-switch-title">{t('studio.compute.switchTitle')}</span>
               <div className="ofs-compute-switch-grid" data-count={switchProviderIds.length}>
                 {switchProviderIds.map((id) => {
-                  const selected = id === activeProviderId
+                  const selected = id === providerSelectionId
                   const label = providerLabelOf(t, id)
                   return (
                     <button
@@ -517,7 +525,7 @@ export function ComputePopover(props) {
 
       {/* 2. 详情与状态随切随变，收进稳定高度区，不推挤上方切换按钮 */}
       <div className="ofs-compute-body">
-        {(metaParts.length > 0 || (!status.ready && status.hint) || pendingSwitchFrom) ? (
+        {(metaParts.length > 0 || (!status.ready && status.hint) || pendingSwitchFrom || borrowedWorkshopSession) ? (
           <div className="ofs-compute-summary">
             {metaParts.length > 0 ? (
               <p className="ofs-compute-meta" title={metaParts.join(' · ')}>{metaParts.join(' · ')}</p>
@@ -530,6 +538,11 @@ export function ComputePopover(props) {
                   current: providerLabelOf(t, pendingSwitchFrom),
                   next: providerName,
                 })}
+              </p>
+            ) : null}
+            {borrowedWorkshopSession ? (
+              <p className="ofs-compute-hint ofs-compute-pending-switch" role="status">
+                {t('studio.compute.workshopBorrowedActive')}
               </p>
             ) : null}
           </div>
@@ -641,6 +654,16 @@ export function ComputePopover(props) {
             <Icon name="sliders" size={14} />
             {setupActionLabel}
           </button>
+        ) : hasBorrowedSession ? (
+          <button
+            type="button"
+            className="ofs-popover-row ofs-popover-action"
+            disabled={Boolean(busy) || !status.canStop}
+            onClick={props.onStop}
+          >
+            <Icon name="clock" size={14} />
+            {providerText(t, 'studio.compute.stop', sessionControlProviderId)}
+          </button>
         ) : needsModelDownloadAction ? (
           <button
             type="button"
@@ -680,7 +703,7 @@ export function ComputePopover(props) {
           <button
             type="button"
             className="ofs-popover-row"
-            onClick={() => props.onOpenSettings?.(activeProviderId)}
+            onClick={() => props.onOpenSettings?.(providerSelectionId)}
           >
             <Icon name="sliders" size={15} />
             {t('studio.compute.manageProviders')}

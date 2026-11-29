@@ -33,7 +33,7 @@ import React from 'react'
 
 import { MESH3D, SETTINGS, WORKSHOP } from '../../shared/contract.js'
 import { fetchLocalHardware } from '../api/localModels.js'
-import { importImageFile, submitGenerate } from '../api/resources.js'
+import { importImageFile, saveSettings, stopSession as stopSessionRequest, submitGenerate } from '../api/resources.js'
 import { submitWorkshopOp } from '../api/workshop.js'
 import { useHostState } from '../hooks/useHostState.js'
 import { getLanguage, translator } from '../i18n.js'
@@ -69,6 +69,7 @@ import { useSessionControl } from './hooks/useSessionControl.js'
 import { useProviderSelection } from './hooks/useProviderSelection.js'
 import { autoSwitchProviderOf } from '../logic/providerSelection.js'
 import { runConditionsOf } from '../logic/runConditions.js'
+import { resolveWorkshopCloudProvider } from '../../shared/workshop-compute.js'
 import { readSavedModePreset, useStudioForm } from './hooks/useStudioForm.js'
 import { useStudioUi } from './hooks/useStudioUi.js'
 import { useWorkLibrary } from './hooks/useWorkLibrary.js'
@@ -222,6 +223,20 @@ export function useStudio(props) {
     },
   })
   const provider = (state && state.provider) || (control.session && control.session.provider) || 'kaggle'
+  const configuredProviderSet = new Set(Array.isArray(state?.configuredProviders) ? state.configuredProviders : [])
+  if (provider) configuredProviderSet.add(provider)
+  if (control.session?.provider) configuredProviderSet.add(control.session.provider)
+  if (state?.colabAuth?.authorized === true) configuredProviderSet.add('colab')
+  if (state?.privateWorker?.endpointUrl) configuredProviderSet.add('private-worker')
+  if (state?.localGpu?.ok) configuredProviderSet.add('local-gpu')
+  const workshopCloudProvider = resolveWorkshopCloudProvider({
+    preference: state?.settings?.workshopCloudProvider,
+    preferenceSelected: Boolean(state?.settings?.workshopCloudProvider),
+    preferSession: true,
+    session: control.session,
+    provider,
+    configuredProviders: [...configuredProviderSet],
+  })
   const localGpuPresets = Array.isArray(state?.localGpu?.configuredPresets) ? state.localGpu.configuredPresets : []
   const form = useStudioForm({
     t,
@@ -727,6 +742,11 @@ export function useStudio(props) {
     if (keys.length > 0 || state?.imageApi?.hasApiKey) set.add('cloud-api')
     return Array.from(set)
   }, [state, provider, control.session, control.probe])
+  const workshopConfiguredProviders = React.useMemo(() => {
+    const ids = ['kaggle', 'colab', 'salad', 'private-worker']
+    const explicit = Array.isArray(state?.workshopConfiguredProviders) ? state.workshopConfiguredProviders : null
+    return (explicit || configuredProviders).filter((id) => ids.includes(id))
+  }, [state, configuredProviders])
 
   // 硬件适配探测（只读、缓存 30s）：让顶栏模型卡在未打开设置页前也能展示本机预测。
   const [probedHardware, setProbedHardware] = React.useState(null)
@@ -743,10 +763,14 @@ export function useStudio(props) {
 
   const pendingQueueJobs = Array.isArray(control.pendingJobs) ? control.pendingJobs : []
   const queueJobs = [...pendingQueueJobs, ...retainedQueueJobs]
+  const workshopPendingJobs = pendingQueueJobs.filter((job) => ['mesh3d', WORKSHOP.cutout.op, WORKSHOP.pbr.op, WORKSHOP.depth.op, WORKSHOP.relight.op].includes(job?.tool))
 
   // 组件层拿到的云端域：宿主派生状态 + 启停动作，startSession 已绑定当前表单预设。
   const compute = {
     ...control,
+    pendingJobs: pendingQueueJobs,
+    workshopPendingJobs,
+    configuredProviders,
     busy: control.busy || (sessionPreparing ? 'start' : ''),
     providerSaving,
     jobs: stateJobs(state),
@@ -757,6 +781,10 @@ export function useStudio(props) {
     presets,
     defaultPreset,
     activePresetId: form.form.presetId || '',
+    activeJob: control.activeJob ? {
+      ...control.activeJob,
+      creationProvider: control.activeJob.creationProvider || control.activeJob.provider,
+    } : null,
     gatedPresetId,
     startSession,
     requeueSession,
@@ -764,7 +792,21 @@ export function useStudio(props) {
     retryHost,
     kaggleLogin,
     provider,
-    configuredProviders,
+    session: control.session,
+    workshopCloudProvider,
+    workshopConfiguredProviders,
+    workshopCloudProviderPreference: state?.settings?.workshopCloudProvider || '',
+    setWorkshopCloudProvider: async (target) => {
+      const value = target || null
+      if (value !== null && !['kaggle', 'colab', 'salad', 'private-worker'].includes(value)) return false
+      const result = await alive(saveSettings({ workshopCloudProvider: value || '' }))
+      if (!result?.ok) {
+        if (result) ui.fail(result.code, result.message)
+        return false
+      }
+      await host.refresh()
+      return true
+    },
     switchProvider,
     imageApi: (state && state.imageApi) || null,
     salad: (state && state.salad) || null,
@@ -1365,10 +1407,11 @@ export function useStudio(props) {
     setMesh3dError('')
     setWorkshopOpBusy(true)
     try {
-      const targetProvider = await waitForProvider()
-      if (!targetProvider) return { ok: false, code: 'provider_save_failed' }
+      const creationProvider = await waitForProvider()
+      if (!creationProvider) return { ok: false, code: 'provider_save_failed' }
       const result = await alive(submitGenerate({ tool: MESH3D.op,
-        provider: targetProvider,
+        provider: creationProvider,
+        ...(state?.settings?.workshopCloudProvider ? { workshopCloudProvider: state.settings.workshopCloudProvider } : {}),
         reference: { image_b64: imageB64, sourcePath },
         mesh3d: { model: MESH3D.defaultModel, targetFaces, texture: false } }))
       if (!result?.ok) return result
@@ -1414,24 +1457,23 @@ export function useStudio(props) {
       return { ok: false, status: 0, code: 'no_target', message: '' }
     }
     const localExecution = payload.execution === 'local'
-    const cloudWorkshopSupported = [
-      WORKSHOP.cutout.op,
-      WORKSHOP.pbr.op,
-      WORKSHOP.depth.op,
-      WORKSHOP.relight.op,
-    ].includes(op)
-    if (compute.provider === 'cloud-api' && !localExecution && !cloudWorkshopSupported) {
-      ui.showToast(t('studio.workshop.opBlockedCloud'))
-      return { ok: false, status: 0, code: 'cloud_api_unsupported', message: '' }
-    }
+    const targetProvider = localExecution
+      ? (compute.provider || provider)
+      : await waitForProvider()
+    if (!localExecution && !targetProvider) return { ok: false, code: 'provider_save_failed', message: '' }
     if (workshopLockRef.current) return { ok: false, status: 0, code: 'busy', message: '' }
     workshopLockRef.current = true
     const flyOriginRect = captureGenerateOriginRect()
     setWorkshopOpBusy(true)
     try {
-      const targetProvider = await waitForProvider()
-      if (!targetProvider) return { ok: false, code: 'provider_save_failed', message: '' }
-      const request = { op, path, provider: targetProvider }
+      const request = {
+        op,
+        path,
+        provider: targetProvider,
+        ...(!localExecution && state?.settings?.workshopCloudProvider
+          ? { workshopCloudProvider: state.settings.workshopCloudProvider }
+          : {}),
+      }
       if (['local', 'cloud'].includes(payload.execution)) request.execution = payload.execution
       if (typeof payload.model === 'string' && payload.model.trim()) request.model = payload.model.trim()
       if (payload.options && typeof payload.options === 'object') request.options = payload.options

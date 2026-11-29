@@ -30,6 +30,7 @@ import {
   normalizeLocalModels,
   normalizeModelSource,
 } from '../shared/validation.js'
+import { WORKSHOP_CLOUD_PROVIDER_IDS } from '../shared/workshop-compute.js'
 import { createSerialQueue, removeStaleTemps, writeFileAtomic } from './fs-atomic.js'
 import { META_DIR } from './paths.js'
 
@@ -50,6 +51,7 @@ const OVERRIDE_FIELDS = [
   'idleTimeoutSec',
   'accelerator',
   'provider',
+  'workshopCloudProvider',
   'colabGpu',
   'colabHighRam',
   'kaggleTransport',
@@ -171,6 +173,20 @@ export function normalizeSettingsPatch(patch) {
       return invalid(`provider 必须是 ${SETTINGS.providers.join(' / ')} 之一`)
     }
     value.provider = provider
+  }
+
+  if (hasOwn(patch, 'workshopCloudProvider')) {
+    const provider = typeof patch.workshopCloudProvider === 'string'
+      ? patch.workshopCloudProvider.trim()
+      : patch.workshopCloudProvider
+    if (provider === null || provider === '') {
+      value.clearWorkshopCloudProvider = true
+    } else {
+      if (!WORKSHOP_CLOUD_PROVIDER_IDS.includes(provider)) {
+        return invalid(`workshopCloudProvider 必须是 ${WORKSHOP_CLOUD_PROVIDER_IDS.join(' / ')} 之一`)
+      }
+      value.workshopCloudProvider = provider
+    }
   }
 
   if (hasOwn(patch, 'colabGpu')) {
@@ -305,6 +321,11 @@ export function mergeSettings(config, overrides) {
     idleTimeoutSec,
     accelerator,
     provider,
+    workshopCloudProvider: WORKSHOP_CLOUD_PROVIDER_IDS.includes(saved.workshopCloudProvider)
+      ? saved.workshopCloudProvider
+      : WORKSHOP_CLOUD_PROVIDER_IDS.includes(base.workshopCloudProvider)
+        ? base.workshopCloudProvider
+        : '',
     colabGpu,
     colabHighRam,
     kaggleTransport,
@@ -352,6 +373,9 @@ export function publicSettingsView(effective, { hasConfigHfToken = false, hasSet
     idleTimeoutSec: clampIdleTimeout(value.idleTimeoutSec, TIMEOUTS.idleShutdownSec),
     accelerator,
     provider: PROVIDER_IDS.includes(value.provider) ? value.provider : SETTINGS.defaultProvider,
+    workshopCloudProvider: WORKSHOP_CLOUD_PROVIDER_IDS.includes(value.workshopCloudProvider)
+      ? value.workshopCloudProvider
+      : '',
     colabGpu: SETTINGS.colabGpus.includes(value.colabGpu) ? value.colabGpu : SETTINGS.defaultColabGpu,
     colabHighRam: value.colabHighRam === true,
     kaggleTransport: normalizeKaggleTransport(value.kaggleTransport),
@@ -532,6 +556,7 @@ export function createSettingsStore({ ctx, config } = {}) {
           for (const field of OVERRIDE_FIELDS) {
             if (hasOwn(normalized.value, field)) next[field] = normalized.value[field]
           }
+          if (normalized.value.clearWorkshopCloudProvider === true) delete next.workshopCloudProvider
           if (normalized.value.clearHfToken === true) delete next.hfToken
           if (path) await writeSettingsFile(path, next)
           // 写盘期间工作区可能已切换（generation 递增）：只更新仍属同一路径的内存状态。

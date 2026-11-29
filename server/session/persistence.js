@@ -31,6 +31,7 @@ export const SESSION_RECORD_VERSION_NOTEBOOK = 1
 
 const SESSION_FILE = 'session.json'
 const TEMP_PREFIX = `${SESSION_FILE}.tmp-`
+const SESSION_START_INITIATORS = new Set(['user', 'job', 'workshop-job'])
 
 /** 记录文件的绝对路径。 */
 export function sessionRecordPath(ctx) {
@@ -78,7 +79,8 @@ function workerHandleOf(handle) {
  *
  * @param {object} session 会话快照
  * @param {{ token?: string | null, topic?: string | null }} secret 会话密钥（只落盘，不进快照）
- * @param {{ provider?: string, handle?: object }} [input]
+ * @param {{ provider?: string, handle?: object, workshopUsed?: boolean,
+ *   startInitiator?: 'user' | 'job' | 'workshop-job' | null }} [input]
  *   provider.id 决定记录版本：worker → v2，其余 → v1。
  */
 export function buildSessionRecord(session = {}, secret = {}, input = {}) {
@@ -86,6 +88,8 @@ export function buildSessionRecord(session = {}, secret = {}, input = {}) {
   const providerId = stringOrNull(input?.provider) ?? 'kaggle'
   const endpointUrl = stringOrNull(session?.endpointUrl)
   const handle = input?.handle ?? null
+  const workshopUsed = input?.workshopUsed === true
+  const startInitiator = SESSION_START_INITIATORS.has(input?.startInitiator) ? input.startInitiator : null
 
   // Worker 型：远端地址是唯一恢复线索，必须有 endpointUrl + token。
   if (isWorkerProviderId(providerId)) {
@@ -105,6 +109,8 @@ export function buildSessionRecord(session = {}, secret = {}, input = {}) {
       device: stringOrNull(session?.device),
       deviceCount: numberOrNull(session?.deviceCount),
       state: stringOrNull(session?.state),
+      workshopUsed,
+      startInitiator,
     }
   }
 
@@ -131,6 +137,8 @@ export function buildSessionRecord(session = {}, secret = {}, input = {}) {
     state: stringOrNull(session?.state),
     // 非 Kaggle 才写 provider/handle：Kaggle 记录保持原样，v1 读者不受影响。
     ...(providerId !== 'kaggle' ? { provider: providerId, handle: sanitizeHandle(handle) } : {}),
+    workshopUsed,
+    startInitiator,
   }
 }
 
@@ -161,6 +169,8 @@ function normalizeNotebookRecord(value) {
     tunnelProvider: stringOrNull(value.tunnelProvider),
     state: stringOrNull(value.state),
     ...(value.provider === 'colab' ? { provider: 'colab', handle: sanitizeHandle(value.handle) } : {}),
+    workshopUsed: value.workshopUsed === true,
+    startInitiator: SESSION_START_INITIATORS.has(value.startInitiator) ? value.startInitiator : null,
   }
 }
 
@@ -186,6 +196,8 @@ function normalizeWorkerRecord(value) {
     device: stringOrNull(value.device),
     deviceCount: numberOrNull(value.deviceCount),
     state: stringOrNull(value.state),
+    workshopUsed: value.workshopUsed === true,
+    startInitiator: SESSION_START_INITIATORS.has(value.startInitiator) ? value.startInitiator : null,
   }
 }
 

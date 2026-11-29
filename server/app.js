@@ -273,6 +273,8 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       generateTimeoutMs: toInt(config.generateTimeoutSeconds, TIMEOUTS.remoteJobMs / 1000, 30, 1800) * 1000,
       // 模型算力来源能力位（如 9B 仅 Colab）的 Host 侧兜底：每次入队按当前设置判断，切换 provider 即时生效。
       getProvider: () => settings.current().provider,
+      getWorkshopCloudProvider: () => settings.current().workshopCloudProvider,
+      getWorkshopConfiguredProviders: () => statePayload().workshopConfiguredProviders,
       localWorkshop,
       loraStore: loras,
       getLocalGpuPresets: () => publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })).configuredPresets,
@@ -447,7 +449,8 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
         || colabLogin.authSummary()?.authorized === true
       if (hasColab) configured.push('colab')
       const worker = appConfig?.publicWorkerView?.() ?? null
-      if (currentProvider === 'private-worker' || activeSessionProvider === 'private-worker' || Boolean(worker?.endpointUrl)) {
+      if (currentProvider === 'private-worker' || activeSessionProvider === 'private-worker'
+        || Boolean(worker?.endpointUrl)) {
         configured.push('private-worker')
       }
       const localGpuResult = readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })
@@ -458,10 +461,19 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
         configured.push('cloud-api')
       }
       const salad = appConfig?.publicSaladView?.() ?? null
-      if (currentProvider === 'salad' || activeSessionProvider === 'salad' || (salad?.org && salad?.hasApiKey)) {
+      if (currentProvider === 'salad' || activeSessionProvider === 'salad'
+        || (salad?.org && salad?.hasApiKey)) {
         configured.push('salad')
       }
       return configured
+    }
+    const workshopConfiguredProvidersOf = () => {
+      const configured = new Set(configuredProvidersOf())
+      const saved = settings.current().workshopCloudProvider
+      if (['kaggle', 'colab', 'salad', 'private-worker'].includes(saved)) configured.add(saved)
+      const current = settings.current().provider
+      if ((current === 'cloud-api' || current === 'local-gpu') && configured.size === 0) configured.add('kaggle')
+      return ['kaggle', 'colab', 'salad', 'private-worker'].filter((id) => configured.has(id))
     }
     const localGpu = publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }))
     return {
@@ -485,7 +497,9 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       devMode: Boolean(devEndpoint),
       kaggleTransport: kaggleTransport.id(),
       provider: currentProvider,
+      settings: { workshopCloudProvider: settings.current().workshopCloudProvider ?? null },
       configuredProviders: configuredProvidersOf(),
+      workshopConfiguredProviders: workshopConfiguredProvidersOf(),
       colabAuth: colabLogin.authSummary(),
       privateWorker: appConfig?.publicWorkerView?.() ?? null,
       localGpu,

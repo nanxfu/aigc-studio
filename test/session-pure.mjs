@@ -329,6 +329,8 @@ async function scenarioTimers() {
     try {
       await session.start('sdxl-turbo', { initiator: 'job' })
       assert.equal(session.startedByJob, true, '生成队列拉起的启动应标记为 job')
+      assert.equal(session.snapshot().startedByJob, true, '公开快照带任务启动来源')
+      assert.equal(session.snapshot().startedByWorkshopJob, false)
 
       // 同一次启动期间的后续任务会命中幂等分支，不能把手动启动误标成 job，
       // 也不能把 job 归属改回 user。
@@ -346,8 +348,32 @@ async function scenarioTimers() {
     try {
       await manual.start('sdxl-turbo')
       assert.equal(manual.startedByJob, false, '面板 / Agent 手动启动不得标记为 job')
+      assert.equal(manual.snapshot().startedByWorkshopJob, false)
     } finally {
       manual.clearTimers()
+    }
+  })
+
+  await check('workshop-job 可切换队列会话并在快照中标记借用来源', async () => {
+    const session = new SessionManager({ ctx: {}, defaultPreset: 'sdxl-turbo' })
+    let persisted = null
+    session.persistSession = async (options) => { persisted = options; return Promise.resolve() }
+    session.session = { ...session.session, state: 'ready', provider: 'kaggle' }
+    session.provision = async (presetId, epoch, options = {}) => {
+      session.session = { ...session.session, state: 'connecting', phase: 'tunnel', provider: options.provider }
+      return session.snapshot()
+    }
+    try {
+      const snapshot = await session.start('sdxl-turbo', { initiator: 'workshop-job', provider: 'colab' })
+      assert.equal(snapshot.provider, 'colab')
+      assert.equal(snapshot.startedByJob, true)
+      assert.equal(snapshot.startedByWorkshopJob, true)
+      session.startInitiator = 'job'
+      session.markWorkshopUse()
+      assert.equal(session.snapshot().workshopUsed, true, '已存在的创作会话承载工坊任务后也需保留来源标记')
+      assert.deepEqual(persisted, { force: true }, '工坊标记变化应立即写入 session.json')
+    } finally {
+      session.clearTimers()
     }
   })
 

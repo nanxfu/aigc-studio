@@ -59,6 +59,7 @@ const SETTINGS_TABS = [
 
 export function SettingsDrawer(props) {
   const { t, ui, colabAuth = null, colabLogin = null, copyText = null, onClose, onSaved = null, onAppearanceChange = null, exiting } = props
+  const compute = props.compute || {}
   const { defaultAdvancedOpen, defaultDraft, defaultTab } = props
   const panelRef = React.useRef(null)
   const closeRef = React.useRef(null)
@@ -787,6 +788,7 @@ export function SettingsDrawer(props) {
                     saladProbing={saladProbing}
                     patchSalad={patchSaladForm}
                     onProbeSalad={testSalad}
+                    workshopConfiguredProviders={compute?.workshopConfiguredProviders || []}
                     localGpuView={localGpuView}
                     localGpuProbe={localGpuProbe}
                     localGpuProbing={localGpuProbing}

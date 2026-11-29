@@ -71,6 +71,7 @@ function assertViewShape(view) {
     'pipConstraints',
 
     'provider',
+    'workshopCloudProvider',
   ])
   assert.ok(SETTINGS.hfTokenSources.includes(view.hfTokenSource), `非法 hfTokenSource：${view.hfTokenSource}`)
   // 安全红线：任何视图都不能带 Token 的任何形状。
@@ -88,6 +89,7 @@ async function scenarioPureFunctions() {
       accelerator: ' NvidiaTeslaP100 ',
 
       provider: 'kaggle',
+      workshopCloudProvider: ' colab ',
       colabGpu: 'L4',
       colabHighRam: false,
       kaggleTransport: ' direct ',
@@ -103,6 +105,7 @@ async function scenarioPureFunctions() {
     assert.equal(result.value.accelerator, 'NvidiaTeslaP100')
     assert.equal(result.value.kaggleTransport, 'direct')
     assert.equal(result.value.modelSource, 'modelscope')
+    assert.equal(result.value.workshopCloudProvider, 'colab')
     assert.equal(result.value.hfToken, 'hf_abc')
     assert.deepEqual(result.value.datasetSources, ['owner/a', 'owner/b'])
     assert.deepEqual(result.value.pipConstraints, ['diffusers==0.31.0'])
@@ -129,6 +132,7 @@ async function scenarioPureFunctions() {
       { kaggleTransport: 1 },
       { modelSource: 'bogus' },
       { modelSource: 1 },
+      { workshopCloudProvider: 'cloud-api' },
       { datasetSources: 'owner/a' },
       { datasetSources: ['owner/a', 7] },
       { pipConstraints: 3 },
@@ -166,6 +170,7 @@ async function scenarioPureFunctions() {
         accelerator: 'NvidiaTeslaP100',
 
         provider: 'kaggle',
+        workshopCloudProvider: 'colab',
         colabGpu: 'L4',
         colabHighRam: false,
         kaggleTransport: 'direct',
@@ -235,6 +240,7 @@ async function scenarioPureFunctions() {
     assert.equal(none.hasHfToken, false)
     assert.equal(none.hfTokenSource, 'none')
     assert.equal(none.kaggleTransport, 'direct')
+    assert.equal(none.workshopCloudProvider, '')
     assert.equal(none.effectiveOnNextSession, false)
 
     const fromConfig = publicSettingsView({ ...base, hfToken: 'hf_config_secret' }, { hasConfigHfToken: true })
@@ -290,6 +296,7 @@ async function scenarioStoreAndRoutes(workspace) {
         accelerator: 'NvidiaTeslaP100',
 
         provider: 'kaggle',
+        workshopCloudProvider: 'colab',
         colabGpu: 'L4',
         colabHighRam: false,
         kaggleTransport: 'direct',
@@ -304,6 +311,7 @@ async function scenarioStoreAndRoutes(workspace) {
       assert.equal(body.settings.idleTimeoutSec, 900)
       assert.equal(body.settings.accelerator, 'NvidiaTeslaP100')
       assert.equal(body.settings.kaggleTransport, 'direct')
+      assert.equal(body.settings.workshopCloudProvider, 'colab')
 
       const disk = JSON.parse(await readFile(filePath, 'utf8'))
       // settings.json 只保存用户显式修改过的覆盖项，不做全量快照；schema 由存储层写入。
@@ -313,6 +321,7 @@ async function scenarioStoreAndRoutes(workspace) {
         accelerator: 'NvidiaTeslaP100',
 
         provider: 'kaggle',
+        workshopCloudProvider: 'colab',
         colabGpu: 'L4',
         colabHighRam: false,
         kaggleTransport: 'direct',
@@ -325,6 +334,14 @@ async function scenarioStoreAndRoutes(workspace) {
         !entries.some((name) => name.startsWith('settings.json.tmp-')),
         `不应残留临时文件：${entries.join(', ')}`,
       )
+    })
+
+    await check('清空工坊云端通道偏好后恢复自动模式', async () => {
+      const { status, body } = await postBody(host.origin, { workshopCloudProvider: '' })
+      assert.equal(status, 200, JSON.stringify(body))
+      assert.equal(body.settings.workshopCloudProvider, '')
+      const disk = JSON.parse(await readFile(filePath, 'utf8'))
+      assert.equal(Object.hasOwn(disk, 'workshopCloudProvider'), false)
     })
 
     await check('v1 → v2 迁移：老文件里的默认 cli 丢弃一次，之后手选的 cli 保留', async () => {

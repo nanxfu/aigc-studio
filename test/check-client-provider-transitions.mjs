@@ -48,6 +48,58 @@ await check('生成在来源保存期间立即持锁，同 tick 与跨渲染点�
   } finally { save.resolve(); result.resolve(); client.unmount() }
 })
 
+await check('工坊 GPU 任务只读取创作 provider，不因商业 API 改写或阻断', async () => {
+  const host = await mount({ '/api/workshop/op': ({ body }) => ({ ok: true, jobId: `job-${body.op}` }) }, {
+    provider: 'cloud-api',
+    settings: { workshopCloudProvider: 'colab' },
+    session: { state: 'absent', provider: 'cloud-api' },
+  })
+  try {
+    const result = await host.studio.actions.runWorkshopOp({ op: 'pbr', path: historyItem.images[0].path })
+    assert.equal(result.ok, true)
+    const request = host.client.requests.find((entry) => entry.path === '/api/workshop/op')
+    assert.equal(request.body.provider, 'cloud-api')
+    assert.equal(request.body.workshopCloudProvider, 'colab')
+    assert.equal(host.studio.compute.provider, 'cloud-api')
+    assert.ok(!host.client.requests.some((entry) => entry.path === '/api/settings' && entry.body.provider))
+  } finally { host.client.unmount() }
+})
+
+await check('工坊本机 CUDA 任务不等待创作来源保存', async () => {
+  const save = deferred()
+  let saveSettled = false
+  let operationArrivedDuringSave = false
+  const host = await mount({
+    '/api/settings': async ({ body }) => {
+      try {
+        await save.promise
+        host.update({ provider: body.provider })
+        return { ok: true }
+      } finally {
+        saveSettled = true
+      }
+    },
+    '/api/workshop/op': ({ body }) => {
+      operationArrivedDuringSave = !saveSettled
+      return { ok: true, jobId: 'local-workshop-job', received: body }
+    },
+  })
+  try {
+    const switching = host.studio.compute.switchProvider('colab')
+    const operation = host.studio.actions.runWorkshopOp({
+      op: 'pbr', path: historyItem.images[0].path, execution: 'local',
+    })
+    const result = await operation
+    assert.equal(result.ok, true)
+    const request = host.client.requests.find((entry) => entry.path === '/api/workshop/op')
+    assert.equal(request.body.execution, 'local')
+    assert.equal(request.body.workshopCloudProvider, undefined)
+    assert.equal(operationArrivedDuringSave, true)
+    save.resolve()
+    await switching
+  } finally { save.resolve(); host.client.unmount() }
+})
+
 for (const action of ['generate', 'start', 'requeue', 'image-tool', 'workshop', 'mesh3d']) {
   await check(`来源保存失败中止 ${action}，保留错误且不发执行请求`, async () => {
     const save = deferred()

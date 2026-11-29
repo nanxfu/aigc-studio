@@ -3,7 +3,7 @@ import { MESH3D } from '../../../shared/contract.js'
 import { pixelsToDataUrl } from './pixels.js'
 import { resizePixels } from '../../logic/depthFx.js'
 
-export function Mesh3DAction({ t, pixels, compute, actions, sourcePath }) {
+export function Mesh3DAction({ t, pixels, compute, actions, sourcePath, workshopCloudProviderPreference, configuredProviders, onWorkshopCloudProviderChange }) {
   const [busy, setBusy] = React.useState(false)
   const [status, setStatus] = React.useState('')
   const queued = Boolean(actions?.mesh3dJobId)
@@ -17,9 +17,8 @@ export function Mesh3DAction({ t, pixels, compute, actions, sourcePath }) {
     }
     return transparent && visible
   }, [pixels])
-  const providerReady = !['local-gpu', 'cloud-api'].includes(compute?.provider)
   const sizeReady = pixels && Math.max(pixels.width, pixels.height) >= MESH3D.minInputEdge
-  const reason = !providerReady ? 'cloudRequired' : !pixels ? 'selectImage' : !alpha ? 'alphaRequired' : !sizeReady ? 'tooSmall' : ''
+  const reason = !pixels ? 'selectImage' : !alpha ? 'alphaRequired' : !sizeReady ? 'tooSmall' : ''
   React.useEffect(() => { setStatus('') }, [sourcePath])
   async function submit() {
     if (busy || queued || reason) return
@@ -33,6 +32,16 @@ export function Mesh3DAction({ t, pixels, compute, actions, sourcePath }) {
   }
   return <div className="ofs-mesh3d-action">
     <div className="ofs-mesh3d-action-scroll"><p>{t('studio.mesh3d.description')}</p>
+    <label className="ofs-workshop-cloud-channel">
+      <span>{t('studio.workshop.compute.cloudChannel')}</span>
+      <select value={workshopCloudProviderPreference || ''}
+        onChange={(event) => onWorkshopCloudProviderChange?.(event.target.value || null)}>
+        <option value="">{t('studio.workshop.compute.cloudChannelAuto')}</option>
+        {(configuredProviders || ['kaggle', 'colab', 'salad', 'private-worker'])
+          .filter((id) => ['kaggle', 'colab', 'salad', 'private-worker'].includes(id))
+          .map((id) => <option value={id} key={id}>{t(`studio.preset.providerName.${id}`)}</option>)}
+      </select>
+    </label>
     <label>{t('studio.mesh3d.faces')} <select value={faces} onChange={(event) => setFaces(Number(event.target.value))}>
       {[10000, 40000, 100000].map((value) => <option value={value} key={value}>{value.toLocaleString()}</option>)}
     </select></label>

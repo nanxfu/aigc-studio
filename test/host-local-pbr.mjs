@@ -7,6 +7,7 @@ import {
   evaluateLocalPbr,
   evaluateWorkshopCompute,
   LOCAL_PBR,
+  resolveWorkshopCloudProvider,
   WORKSHOP_COMPUTE_PROFILES,
   workshopCloudProvider,
 } from '../shared/workshop-compute.js'
@@ -37,9 +38,12 @@ sourceHeader.writeUInt32BE(512, 20)
 await writeFile(source, sourceHeader)
 
 function sessionStub(provider = 'cloud-api') {
+  const state = { workshopUsed: false }
   return {
+    state,
     isReady: true, stoppedByUser: false,
     snapshot: () => ({ provider, state: 'ready' }),
+    markWorkshopUse: async () => { state.workshopUsed = true },
     start: async () => { throw new Error('本地任务不应启动会话') },
     connection: () => { throw new Error('本地任务不应连接远端') },
   }
@@ -164,9 +168,22 @@ try {
     assert.equal(evaluateLocalPbr(hardware).available, true)
   })
 
-  await check('云端 PBR 使用 Worker 来源；商业 API 与 Vulkan 回退到 Kaggle，不改变生图配置', async () => {
+  await check('工坊云端通道优先服从活跃会话与独立偏好', async () => {
     for (const provider of ['kaggle', 'colab', 'salad', 'private-worker']) assert.equal(workshopCloudProvider(provider), provider)
-    for (const provider of ['cloud-api', 'local-gpu']) assert.equal(workshopCloudProvider(provider), 'kaggle')
+    assert.equal(workshopCloudProvider('cloud-api', 'salad'), 'salad')
+    assert.equal(workshopCloudProvider('cloud-api', 'colab', 'kaggle'), 'colab')
+    assert.equal(workshopCloudProvider('cloud-api', '', 'kaggle'), 'kaggle')
+    assert.equal(workshopCloudProvider('cloud-api', '', '', ['salad']), 'salad')
+    assert.equal(workshopCloudProvider('local-gpu', null), 'kaggle')
+    assert.equal(workshopCloudProvider('cloud-api', '', '', ['colab', 'salad']), 'colab')
+    assert.equal(resolveWorkshopCloudProvider({
+      preference: 'salad', preferenceSelected: true,
+      session: { state: 'ready', provider: 'colab' }, provider: 'kaggle', configuredProviders: ['kaggle'],
+    }), 'salad')
+    assert.equal(resolveWorkshopCloudProvider({
+      session: { state: 'ready', provider: 'colab' }, provider: 'cloud-api', configuredProviders: ['salad'],
+    }), 'colab')
+    assert.equal(resolveWorkshopCloudProvider({ provider: 'cloud-api', configuredProviders: ['kaggle', 'salad'] }), 'kaggle')
   })
 
   await check('M4.2f 硬件接口：返回共享 CUDA 环境与各模型缓存状态，并保留旧 PBR 字段', async () => {
@@ -392,6 +409,58 @@ try {
     } finally {
       queue.dispose()
     }
+  })
+
+  await check('本机 CUDA 工坊任务不标记当前云端会话为借用', async () => {
+    const fakeSession = sessionStub('kaggle')
+    const queue = new JobQueue({
+      ctx,
+      session: fakeSession,
+      defaultPreset: 'sdxl-lightning',
+      options: {
+        getProvider: () => 'cloud-api',
+        localWorkshop: {
+          capability: async () => ({ available: true, localEligible: true, tier: 'hybrid-cuda' }),
+          run: async () => ({
+            device: 'RTX 4060 Ti', modelId: 'marigold',
+            results: ['normal', 'metallic', 'albedo', 'roughness'].map((channel) => ({
+              channel, image_b64: PNG_B64, width: 1, height: 1,
+            })),
+          }),
+        },
+      },
+    })
+    try {
+      const submitted = await submitWorkshopOp(ctx, {
+        op: 'pbr', path: 'outputs/source/01.png', execution: 'local', model: 'marigold',
+      }, queue)
+      assert.equal(submitted.ok, true, JSON.stringify(submitted))
+      const job = await queue.waitFor(submitted.jobId, 5)
+      assert.equal(job.status, 'done', JSON.stringify(job.error))
+      assert.equal(fakeSession.state.workshopUsed, false)
+    } finally { queue.dispose() }
+  })
+
+  await check('云端工坊任务标记当前会话已承载工坊工作', async () => {
+    const fakeSession = sessionStub('kaggle')
+    const queue = new JobQueue({
+      ctx,
+      session: fakeSession,
+      defaultPreset: 'sdxl-lightning',
+      options: {
+        getProvider: () => 'kaggle',
+        getWorkshopCloudProvider: () => 'kaggle',
+      },
+    })
+    try {
+      queue.session.connection = () => ({ endpoint: 'http://127.0.0.1:1', token: 'test-token' })
+      queue.generate = async () => ({ results: [{ image_b64: PNG_B64, width: 1, height: 1 }], modelId: 'test/model' })
+      const submitted = await submitWorkshopOp(ctx, { op: 'pbr', path: 'outputs/source/01.png' }, queue)
+      assert.equal(submitted.ok, true, JSON.stringify(submitted))
+      const job = await queue.waitFor(submitted.jobId, 5)
+      assert.equal(job.status, 'done', JSON.stringify(job.error))
+      assert.equal(fakeSession.state.workshopUsed, true)
+    } finally { queue.dispose() }
   })
 
   await check('执行前重新探测资源，资源不足不下载环境、不开始推理', async () => {

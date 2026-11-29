@@ -216,6 +216,7 @@ export function Studio(props) {
         <SettingsDrawer
           t={t}
           ui={ui}
+          compute={compute}
           defaultTab={ui.settingsTab}
           colabAuth={compute.colabAuth}
           colabLogin={compute.colabLogin}

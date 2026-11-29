@@ -174,9 +174,9 @@
 
 ---
 
-## 9. 算力作用域分层与工坊/3D 云端自治规划（2026-11-28，待实施）
+## 9. 算力作用域分层与工坊/3D 云端自治规划（2026-11-29，已实施）
 
-> 背景：当前代码已对 PBR / 深度 / 重打光做了部分借道（`workshopCloudProvider` 在 `cloud-api` / `local-gpu` 下静默回退 `kaggle`），但仍存在三处不一致：① `ModelCardPicker` 在工坊与作品库顶栏常驻；② `mesh3d` 在队列入口与 `Mesh3DAction` 仍硬拦截 `cloud-api` / `local-gpu`；③ 隐式借用 `kaggle` 时顶栏算力胶囊仍优先展示 `cloud-api`，使后台活跃云会话对用户不够透明。
+> 状态：2026-11-29 已完成 §9.1–9.4。独立 `workshopCloudProvider` 只记录显式通道选择；自动模式按活跃云 GPU 会话、创作云 GPU 来源、已配置云 GPU、Kaggle 回退的顺序解析。普通创作请求仍由 `compute.provider` 决定，工坊请求只在显式选择时带云通道提示，Host 队列确定最终执行 provider。
 
 ### 9.1 目标语义边界（详见 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互规划算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治待实施)）
 
@@ -187,3 +187,11 @@
    - 当创作源为 `cloud-api` 或 `local-gpu` 时，工坊读取独立持久化的云端通道偏好（支持在已配置的云端 GPU 来源间切换，而非固定写死 `kaggle`），并在工坊参数区 / 3D 提交区就地展示与切换；
    - 解除 `server/jobs/queue.js` 与 `Mesh3DAction.jsx` 对 `mesh3d` 在 `cloud-api` / `local-gpu` 下的前置拒绝。
 4. **顶栏算力胶囊承担全局会话监管**：即使当前处在工坊借用模式（`session.provider !== compute.provider`），顶栏算力胶囊也必须显式提示当前活跃的借用云端会话并提供直达日志与关机/断开入口，确保配额与按秒计费（如 Salad）始终可控。
+
+### 9.2 实施与验证
+
+- `ModelCardPicker` 仅在 `studio` 视图挂载；顶栏算力与队列入口在工坊 / 作品库持续可用。
+- `/api/state.settings.workshopCloudProvider` 与运行设置存储支持 `kaggle / colab / salad / private-worker` 或清空为自动复用；工坊参数区、3D 面板提供就地选择，只展示已配置通道并保留当前选项。自动解析结果不写入该设置。
+- `/api/generate` 的 `mesh3d` 与 `/api/workshop/op` 接受独立工坊云通道提示；队列在入队时确定运行 provider，local workshop 仍进入本机 CUDA runner。`cloud-api` 和 `local-gpu` 不再阻断云端工坊与图生 3D。
+- 会话快照提供 `startedByJob` / `startedByWorkshopJob`，`session.json` 可选持久化 `startInitiator` 与 `workshopUsed` 以便恢复；客户端快照提供活动工坊任务，顶栏按任务来源与会话 provider 匹配提示“工坊借用”，弹层展示实际会话并提供日志、停止与会话来源设置，同时保留创作来源选择状态。本机 CUDA 工坊执行不标记云端会话。
+- 离线验证：client 全组、contract 全组、`settings-host`、`host-local-pbr`、`host-mesh3d` 与 `npm run build` 通过。

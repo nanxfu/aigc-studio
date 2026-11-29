@@ -54,6 +54,8 @@ function applyRecord(mgr, record, endpoint) {
     phase: 'tunnel',
     detail: '正在恢复已保存的会话',
   }
+  mgr.workshopUsedThisSession = record.workshopUsed === true
+  mgr.startInitiator = record.startInitiator ?? null
   mgr.healthMisses = 0
   mgr.reconnectAttempts = 0
   mgr.livenessCheck = null
