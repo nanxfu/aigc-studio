@@ -160,6 +160,19 @@ export function publicCapabilitiesOf(payload) {
   const capabilities = payload && typeof payload.capabilities === 'object' && payload.capabilities ? payload.capabilities : null
   if (!capabilities) return null
   const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [])
+  const profile = stringOrNull(capabilities.worker_profile) ?? stringOrNull(payload?.worker_profile)
+  const rawMesh3d = capabilities.mesh3d && typeof capabilities.mesh3d === 'object' ? capabilities.mesh3d : null
+  const mesh3d = rawMesh3d
+    ? {
+        geometry: rawMesh3d.geometry === true,
+        pbr: rawMesh3d.pbr === true,
+        models: Array.isArray(rawMesh3d.models)
+          ? rawMesh3d.models
+              .filter((item) => item && typeof item.id === 'string')
+              .map((item) => ({ id: item.id, texture: item.texture === true }))
+          : [],
+      }
+    : null
   return {
     result_modes: strings(capabilities.result_modes),
     events: capabilities.events === true,
@@ -170,6 +183,8 @@ export function publicCapabilitiesOf(payload) {
     inpaint: capabilities.inpaint === true,
     quantization: strings(capabilities.quantization),
     ...(capabilities.style_lora === true ? { style_lora: true } : {}),
+    ...(profile ? { worker_profile: profile } : {}),
+    ...(mesh3d ? { mesh3d } : {}),
   }
 }
 

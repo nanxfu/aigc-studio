@@ -2204,6 +2204,7 @@ from worker.observability.health import (  # noqa: E402
 from worker.observability.capabilities import (  # noqa: E402
     capabilities_payload,
     hardware_payload,
+    mesh3d_capabilities,
     quantization_payload,
 )
 
@@ -2222,10 +2223,15 @@ def health_payload() -> dict:
             inpaint_loaders=SUPPORTED_INPAINT_LOADERS,
             quantization=quantization_payload(),
             tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL),
+            worker_profile=CONFIG.worker_profile,
+            # M4.4b 容器 profile 已上线，但旗舰 Shape/Paint 模型尚未接入；
+            # 因此只声明几何能力，不虚标 PBR 能力。
+            mesh3d=mesh3d_capabilities(),
         ),
         hardware=hardware_payload(),
         # 阶段 0：模式/来源来自 CLI 或环境变量，effective 来自当前已加载管线（见 policy.py）。
         cpu_offload=cpu_offload_payload(effective=snapshot.cpu_offload_effective),
+        worker_profile=CONFIG.worker_profile,
     )
 
 

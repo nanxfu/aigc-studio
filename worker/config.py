@@ -81,6 +81,8 @@ class DaemonConfig:
     work_dir: str = ""
     # 会合落盘（Colab）：daemon 就绪后把地址写到这里，Host 经 Jupyter Contents 读取。
     endpoint_file: str = ""
+    # 运行时档位：普通 2D runtime 或独立的 3D devel 容器。
+    worker_profile: str = "runtime"
 
 
 # 单例：启动期由 load_config() 原地填充，之后只读（见模块头第 1 条）。
@@ -112,6 +114,7 @@ KNOWN_CONFIG_KEYS = frozenset(
         "local_models",
         "work_dir",
         "endpoint_file",
+        "worker_profile",
     }
 )
 
@@ -232,6 +235,8 @@ def build_config(cfg: dict) -> DaemonConfig:
     config.local_models = normalize_local_models(cfg.get("local_models"))
     config.work_dir = str(cfg.get("work_dir") or "")
     config.endpoint_file = str(cfg.get("endpoint_file") or "")
+    profile = str(cfg.get("worker_profile") or os.environ.get("AIGC_WORKER_PROFILE") or "runtime").strip().lower()
+    config.worker_profile = profile if profile in {"runtime", "3d-devel"} else "runtime"
     # Colab 的工作盘是 /content，而 Kernel 的 cwd 是 /：显式切换，避免相对路径写到根目录。
     if config.work_dir:
         if os.path.isdir(config.work_dir):
@@ -257,6 +262,7 @@ def build_config(cfg: dict) -> DaemonConfig:
         f"pip_constraints={len(config.pip_constraints)} "
         f"fallback_tunnel={'on' if config.fallback_tunnel_command else 'off'} "
         f"local_models={len(config.local_models)}"
+        f" worker_profile={config.worker_profile}"
     )
     return config
 

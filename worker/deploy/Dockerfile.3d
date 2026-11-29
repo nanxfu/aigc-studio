@@ -1,0 +1,71 @@
+# M4.4b 旗舰 3D Worker（24GB+，独立于轻量 2D runtime 镜像）
+#
+# 当前阶段先固定 devel 基础层、3D Python 依赖、profile 与构建钩子；模型权重不进镜像。
+# CUDA 扩展必须在 CI 构建期完成，禁止容器启动时现场编译。具体模型接入后通过
+# BUILD_3D_OPS=1 打开对应的预编译阶段，并由 CI 产出带 digest 的 devel tag。
+
+ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel
+FROM ${BASE_IMAGE}
+
+LABEL org.opencontainers.image.title="aigc-worker-3d" \
+      org.opencontainers.image.description="AIGC Studio 24GB+ 3D devel worker" \
+      org.opencontainers.image.source="https://github.com/nanxfu/aigc-studio" \
+      org.opencontainers.image.licenses="MIT"
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG BUILD_3D_OPS=0
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/models/hf \
+    HF_HUB_CACHE=/models/hf/hub \
+    HF_XET_HIGH_PERFORMANCE=1 \
+    AIGC_WORKER_PROFILE=3d-devel \
+    AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts
+
+RUN python3 -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version"
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates git build-essential ninja-build \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
+COPY worker/requirements-gpu-3d.txt /app/worker/requirements-gpu-3d.txt
+RUN python3 -m pip install -r /app/worker/requirements-gpu.txt -r /app/worker/requirements-gpu-3d.txt
+
+COPY worker /app/worker
+
+RUN python3 -c "\
+import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, jinja2, trimesh, skimage, cv2, omegaconf, fast_simplification; \
+assert torch.__version__.startswith('2.6.0'), torch.__version__; \
+assert torch.version.cuda == '12.4', torch.version.cuda; \
+assert torchvision.__version__.startswith('0.21.0'), torchvision.__version__; \
+assert diffusers.__version__ == '0.43.0', diffusers.__version__; \
+assert transformers.__version__ == '5.23.0', transformers.__version__; \
+assert accelerate.__version__ == '1.15.0', accelerate.__version__; \
+assert peft.__version__ == '0.21.3', peft.__version__; \
+assert huggingface_hub.__version__ == '1.33.0', huggingface_hub.__version__; \
+assert tuple(int(p) for p in jinja2.__version__.split('.')[:3]) >= (3, 1, 6), jinja2.__version__; \
+print('3d deps ok:', torch.__version__, torch.version.cuda, trimesh.__version__)" \
+    && command -v nvcc
+
+# 3D CUDA 扩展的唯一构建钩子。没有源码时保持空操作；接入 Hunyuan3D/TRELLIS 后，
+# CI 在此处复制固定 revision 并执行预编译，运行期不允许 pip install 或 build。
+RUN if [ "$BUILD_3D_OPS" = "1" ]; then \
+      test -d /app/worker/third_party/3d_ops || (echo '3D ops source is not vendored' >&2; exit 1); \
+      python3 -m pip install --no-build-isolation /app/worker/third_party/3d_ops; \
+    else \
+      echo '3D ops precompile hook disabled (geometry-only profile)'; \
+    fi
+
+RUN mkdir -p /models/hf/hub /tmp/aigc-artifacts
+COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
+RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint
+
+EXPOSE 8765
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8765/healthz || exit 1
+ENTRYPOINT ["/usr/local/bin/aigc-worker-entrypoint"]
+CMD []

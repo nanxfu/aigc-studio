@@ -27,6 +27,11 @@ class BuildConfigTest(DaemonUnitTest):
         self.assertIsNone(config.preload)
         self.assertEqual(config.contract, {})
         self.assertFalse(config.allow_no_auth)
+        self.assertEqual(config.worker_profile, "runtime")
+
+    def test_worker_profile_is_allowlisted(self) -> None:
+        self.assertEqual(d._build_config({"worker_profile": "3d-devel"}).worker_profile, "3d-devel")
+        self.assertEqual(d._build_config({"worker_profile": "unknown"}).worker_profile, "runtime")
 
     def test_set_embedded_config_is_the_injection_hook(self) -> None:
         """启动器通过函数注入配置：搬家后仍指向真正的实现，不能变成只改模块属性。"""

@@ -46,6 +46,7 @@ class HealthPayloadTest(DaemonUnitTest):
         "hardware",
         # 阶段 0：cpuOffload 压测口径（模式 / 来源 / 当前管线实际值）。
         "cpu_offload",
+        "worker_profile",
     }
 
     def test_fields_are_complete(self) -> None:
@@ -55,6 +56,7 @@ class HealthPayloadTest(DaemonUnitTest):
         self.assertEqual(payload["status"], "ok")
         self.assertEqual(payload["version"], CONTRACT_VERSION)
         self.assertEqual(payload["protocol_version"], CONTRACT_VERSION)
+        self.assertEqual(payload["worker_profile"], "runtime")
         self.assertIsInstance(payload["capabilities"], dict)
         self.assertIn("generate", payload["capabilities"]["tools"])
         self.assertIn("inline", payload["capabilities"]["result_modes"])
@@ -149,8 +151,12 @@ class QuantizationCapabilityTest(DaemonUnitTest):
         payload = worker_capabilities.capabilities_payload(
             loaders=["zimage"],
             quantization=["gguf"],
+            worker_profile="3d-devel",
+            mesh3d={"geometry": True, "pbr": True, "models": [{"id": "hunyuan3d-2.1", "texture": True}]},
         )
         self.assertEqual(payload["quantization"], ["gguf"])
+        self.assertEqual(payload["worker_profile"], "3d-devel")
+        self.assertTrue(payload["mesh3d"]["pbr"])
 
 
 class PipelinePeakResetTest(DaemonUnitTest):
@@ -286,6 +292,7 @@ class HealthLockOrderTest(DaemonUnitTest):
                 "capabilities",
                 "hardware",
                 "cpu_offload",
+                "worker_profile",
             },
         )
 

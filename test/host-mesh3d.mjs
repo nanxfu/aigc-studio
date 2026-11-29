@@ -389,6 +389,57 @@ async function main() {
       }
     })
 
+    await check('普通 runtime Worker 的 PBR 能力门禁', async () => {
+      const savedCaps = app.session.remoteCapabilities
+      const before = mock.state.generateBodies.length
+      try {
+        app.session.remoteCapabilities = {
+          mesh3d: { geometry: true, pbr: false, models: [{ id: MESH3D.defaultModel, texture: false }] },
+        }
+        assert.equal(app.queue.remoteSupportsMesh3dTexture(MESH3D.defaultModel), false)
+        app.session.remoteCapabilities = null
+        assert.equal(app.queue.remoteSupportsMesh3dTexture(MESH3D.defaultModel), false)
+        app.session.remoteCapabilities = { mesh3d: { geometry: true, pbr: true, models: [] } }
+        assert.equal(app.queue.remoteSupportsMesh3dTexture(MESH3D.defaultModel), true)
+        app.session.remoteCapabilities = {
+          mesh3d: {
+            geometry: true,
+            pbr: true,
+            models: [
+              { id: MESH3D.defaultModel, texture: false },
+              { id: 'hunyuan3d-2.1', texture: true },
+            ],
+          },
+        }
+        assert.equal(app.queue.remoteSupportsMesh3dTexture(MESH3D.defaultModel), false)
+        assert.equal(app.queue.remoteSupportsMesh3dTexture('hunyuan3d-2.1'), true)
+
+        // 真正走队列执行分支：runtime 节点收到带贴图任务时在提交远端前拦截。
+        app.session.remoteCapabilities = {
+          result_modes: ['inline', 'binary'],
+          tools: ['generate', 'upscale', 'mesh3d'],
+          mesh3d: { geometry: true, pbr: false, models: [{ id: MESH3D.defaultModel, texture: false }] },
+        }
+        await assert.rejects(
+          () =>
+            app.queue.generate({
+              id: 'j_pbr_gate',
+              tool: MESH3D.op,
+              presetId: MESH3D.defaultModel,
+              mesh3dModel: MESH3D.defaultModel,
+              mesh3dTargetFaces: 40000,
+              mesh3dTexture: true,
+              reference: { path: sourceRelative },
+              params: { targetFaces: 40000 },
+            }),
+          (error) => error?.code === 'load_failed' && String(error.message).includes('3D devel Worker'),
+        )
+        assert.equal(mock.state.generateBodies.length, before)
+      } finally {
+        app.session.remoteCapabilities = savedCaps
+      }
+    })
+
     await check('POST /api/generate（tool=mesh3d）→ done → 01.glb + meta 网格统计', async () => {
       const res = await postGenerate(host.origin, { tool: 'mesh3d', reference: { path: sourceRelative } })
       assert.equal(res.status, 200, JSON.stringify(res.body))

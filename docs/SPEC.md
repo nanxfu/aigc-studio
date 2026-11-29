@@ -216,7 +216,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `versions` | object | 依赖版本快照（python / torch / diffusers / transformers / accelerate / peft / huggingface_hub / safetensors / pillow）；纯版本号、无 token 与路径，供 `npm run test:gpu` 的 report 记录「已知良好版本参考（LKGR）」 |
 | `gpu_memory` | object \| null | 只读显存诊断（M3）：`{ allocated_mb, reserved_mb, max_allocated_mb }`（MiB 取整）；torch 未加载 / CUDA 不可用 / 读取异常时为 `null`。用于真机验证图生图 `from_pipe` 复用底座时显存无额外增长，不参与会话状态判定 |
 | `protocol_version` | string | Host↔Worker 协议版本（`PROTOCOL_VERSION`）；与 `version` 同值，保留 `version` 作为旧 Host 兼容别名 |
-| `capabilities` | object | 能力协商：`{ result_modes, events, artifact_range, tools, loaders, reference, inpaint, quantization, style_lora }`。新 Worker 的 `style_lora=true` 表示支持独立风格适配器；Host 对缺少该能力的 SDXL/Z-Image 风格任务提示升级，不静默丢弃 |
+| `capabilities` | object | 能力协商：`{ result_modes, events, artifact_range, tools, loaders, reference, inpaint, quantization, style_lora, worker_profile, mesh3d }`。`worker_profile` 为 `runtime` 或 `3d-devel`；`mesh3d.geometry` 表示几何白模能力，`mesh3d.pbr` 与 `mesh3d.models[].texture` 只在旗舰 PBR 模型实际接入后为 `true`。Host 对缺少该能力的任务前置提示切换 Worker，不静默丢弃 |
+| `worker_profile` | string | Worker 运行时档位：普通 2D `runtime` 或独立 24GB+ 3D `3d-devel`；只表示容器身份，不等同于 PBR 模型已加载 |
 | `hardware` | object \| null | `{ gpu_name, vram_total_mb, count, cuda, driver }`；CPU 容器 / 驱动不可读时为 `null`，Host 只用于 UI 与模型建议，不做硬门槛 |
 
 ### 1.5 远端协议 v2（M3.1）

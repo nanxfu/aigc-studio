@@ -1,0 +1,149 @@
+name: worker-3d-image
+
+# M4.4b：独立 24GB+ devel 镜像。它不复用 worker-image 的 runtime 体积闸门，
+# 也不把 CUDA 扩展或 3D 依赖带进普通 2D Worker。
+on:
+  push:
+    branches: [master, main]
+    tags:
+      - 'worker-3d-v*'
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker-3d-image.yml'
+  pull_request:
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker-3d-image.yml'
+  workflow_dispatch:
+    inputs:
+      push:
+        description: '构建后推送到 GHCR'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: worker-3d-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check image baseline
+        run: python3 tools/check-worker-image.py
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af
+          df -h /
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute tags
+        id: tags
+        shell: bash
+        run: |
+          set -eu
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/aigc-worker-3d"
+          short="${GITHUB_SHA:0:7}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#worker-3d-v}"
+            tags="${image}:${version},${image}:devel"
+            push=true
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tags="${image}:edge,${image}:sha-${short}"
+            push=true
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${{ inputs.push }}" = "true" ]; then
+            tags="${image}:manual-${short}"
+            push=true
+          else
+            tags="${image}:pr-${short}"
+            push=false
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          echo "primary=${tags%%,*}" >> "$GITHUB_OUTPUT"
+          echo "push=${push}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.tags.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build 3D devel image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: worker/deploy/Dockerfile.3d
+          tags: ${{ steps.tags.outputs.tags }}
+          push: ${{ steps.tags.outputs.push == 'true' }}
+          load: ${{ steps.tags.outputs.push != 'true' }}
+          cache-from: type=gha,scope=worker-3d
+          cache-to: type=gha,mode=max,scope=worker-3d
+          provenance: false
+
+      - name: Pull image for smoke test
+        if: steps.tags.outputs.push == 'true'
+        run: docker pull "${{ steps.tags.outputs.primary }}"
+
+      - name: Smoke test profile
+        shell: bash
+        run: |
+          set -eu
+          image="${{ steps.tags.outputs.primary }}"
+          token="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          docker run -d --name worker-3d-smoke \
+            -e AIGC_WORKER_TOKEN="$token" \
+            -e AIGC_WORKER_PROFILE=3d-devel \
+            -e AIGC_WORKER_CPU_OFFLOAD=off \
+            -p 18766:8765 \
+            "$image"
+          ready=false
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18766/healthz >/dev/null 2>&1; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true
+          for _ in $(seq 1 60); do
+            curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:18766/health -o health.json
+            if python3 -c "import json,sys;d=json.load(open('health.json',encoding='utf-8'));sys.exit(0 if d.get('last_error_code') else 1)"; then
+              break
+            fi
+            sleep 2
+          done
+          python3 - "$token" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          token = sys.argv[1]
+          raw = pathlib.Path('health.json').read_text(encoding='utf-8')
+          doc = json.loads(raw)
+          contract = json.loads(pathlib.Path('worker/contract.json').read_text(encoding='utf-8'))
+          assert token not in raw, 'token leaked in /health'
+          assert doc.get('protocol_version') == contract.get('version'), doc
+          assert doc.get('last_error_code') == 'gpu_unavailable', doc
+          assert doc.get('worker_profile') == '3d-devel', doc
+          assert doc['capabilities']['worker_profile'] == '3d-devel', doc
+          assert doc['capabilities']['mesh3d']['geometry'] is True, doc
+          assert doc['capabilities']['mesh3d']['pbr'] is False, doc
+          PY
+
+      - name: Cleanup smoke container
+        if: always()
+        run: |
+          docker logs worker-3d-smoke 2>&1 | tail -40 || true
+          docker rm -f worker-3d-smoke >/dev/null 2>&1 || true

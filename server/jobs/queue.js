@@ -1856,6 +1856,21 @@ export class JobQueue {
     return formats.includes(name)
   }
 
+  /** 远端是否声明支持带贴图的 3D PBR；旧 Worker 只能走几何白模兼容路径。 */
+  remoteSupportsMesh3dTexture(modelId) {
+    const caps = this.remoteCapabilities()
+    // PBR 是 M4.4b 新能力；旧 Worker 没有 capabilities 时无法证明已装 devel
+    // 容器，带贴图任务必须失败关闭，几何白模仍沿用旧兼容路径。
+    if (!caps) return false
+    const mesh3d = caps.mesh3d && typeof caps.mesh3d === 'object' ? caps.mesh3d : null
+    if (!mesh3d || mesh3d.pbr === false) return false
+    const models = Array.isArray(mesh3d.models) ? mesh3d.models : []
+    if (models.length > 0) {
+      return models.some((item) => item && item.id === modelId && item.texture === true)
+    }
+    return mesh3d.pbr === true
+  }
+
   /** 本任务的临时产物目录（下载完成后由 saveJobOutput 读取，收尾时整目录删除）。 */
   artifactDirOf(job) {
     return join(tmpdir(), 'aigc-studio', 'artifacts', String(job.id))
@@ -2344,6 +2359,12 @@ export class JobQueue {
       const remoteTools = this.remoteCapabilities()?.tools
       if (Array.isArray(remoteTools) && !remoteTools.includes(MESH3D.op)) {
         throw Object.assign(new Error('当前 Worker 未提供 3D 几何生成，请更新 Worker 后重试'), { code: 'load_failed' })
+      }
+      if (job.mesh3dTexture === true && !this.remoteSupportsMesh3dTexture(job.mesh3dModel ?? job.presetId)) {
+        throw Object.assign(
+          new Error('当前 Worker 仅支持几何白模；带贴图的 PBR 需要切换到 24GB+ 3D devel Worker'),
+          { code: 'load_failed' },
+        )
       }
       // 远端载荷固定为 `{ tool, model, reference:{image_b64}, mesh3d:{model,targetFaces,texture} }`，
       // 返回 1 个 `.glb`（inline 走 `glb_b64`，binary 走 `/artifact`）。

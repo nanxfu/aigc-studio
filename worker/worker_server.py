@@ -175,6 +175,7 @@ def _configure(
         "allow_no_auth": bool(options.allow_no_auth),
         "allow_shutdown": bool(options.allow_shutdown),
         "work_dir": options.work_dir or "",
+        "worker_profile": os.environ.get("AIGC_WORKER_PROFILE", "runtime"),
     }
     apply_config(d.CONFIG, build_config(cfg))
 
@@ -401,7 +402,10 @@ def run(options) -> int:  # noqa: ANN001
             loaders=d.SUPPORTED_LOADERS,
             reference_loaders=d.SUPPORTED_REFERENCE_LOADERS,
             inpaint_loaders=d.SUPPORTED_INPAINT_LOADERS,
+            worker_profile=d.CONFIG.worker_profile,
+            mesh3d=d.mesh3d_capabilities(),
         ),
+        "worker_profile": d.CONFIG.worker_profile,
     }
     try:
         ready_stream.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")

@@ -15,6 +15,17 @@ import sys
 MIB = 1024 * 1024
 
 
+def mesh3d_capabilities(*, geometry: bool = True, pbr: bool = False, models=None) -> dict:
+    """生成 3D 能力子块，保证 /health 与 ready 握手口径一致且不虚标 PBR。"""
+    if models is None:
+        models = [{"id": "hunyuan3d-2mini", "texture": False}] if geometry else []
+    return {
+        "geometry": bool(geometry),
+        "pbr": bool(pbr),
+        "models": list(models),
+    }
+
+
 def capabilities_payload(
     *,
     loaders=(),
@@ -23,9 +34,11 @@ def capabilities_payload(
     quantization=(),
     result_modes=("inline", "binary"),
     tools=("generate", "upscale"),
+    worker_profile="runtime",
+    mesh3d=None,
 ) -> dict:
     """按实际注册的 loader 生成能力位；未注册的能力不虚标。"""
-    return {
+    payload = {
         "result_modes": list(result_modes),
         "events": True,
         "artifact_range": True,
@@ -36,6 +49,13 @@ def capabilities_payload(
         "quantization": list(quantization),
         "style_lora": True,
     }
+    payload["worker_profile"] = str(worker_profile or "runtime")
+    payload["mesh3d"] = (
+        mesh3d
+        if isinstance(mesh3d, dict)
+        else mesh3d_capabilities(geometry="mesh3d" in payload["tools"])
+    )
+    return payload
 
 
 def quantization_payload() -> list[str]:

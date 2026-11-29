@@ -1,0 +1,8 @@
+# M4.4b 3D devel 镜像增量依赖。
+# 与当前 Hunyuan3D-2mini runner 的按需安装清单同版本，避免镜像预装和运行时互相覆盖。
+# Hunyuan3D-2.1 / TRELLIS.2 的专属依赖与 CUDA 扩展等模型选定后再锁入。
+trimesh==4.6.8
+scikit-image==0.25.2
+opencv-python-headless==4.11.0.86
+omegaconf==2.3.0
+fast-simplification==0.1.10

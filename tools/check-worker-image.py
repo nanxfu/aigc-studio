@@ -29,13 +29,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = ROOT / "worker" / "deploy" / "Dockerfile"
+DOCKERFILE_3D = ROOT / "worker" / "deploy" / "Dockerfile.3d"
 REQUIREMENTS = ROOT / "worker" / "requirements-gpu.txt"
+REQUIREMENTS_3D = ROOT / "worker" / "requirements-gpu-3d.txt"
 ENTRYPOINT = ROOT / "worker" / "deploy" / "docker-entrypoint.sh"
 COMPOSE = ROOT / "worker" / "deploy" / "docker-compose.yml"
 DOCKERIGNORE = ROOT / ".dockerignore"
 
 # base tag 必须同时体现 torch 与 CUDA 版本：torch 从 tag 推导，CUDA 从 Dockerfile 断言读取。
 BASE_TAG_RE = re.compile(r"pytorch/pytorch:(?P<torch>\d+\.\d+\.\d+)-cuda(?P<cuda>\d+\.\d+)-cudnn\d+-runtime")
+BASE_TAG_3D_RE = re.compile(r"pytorch/pytorch:(?P<torch>\d+\.\d+\.\d+)-cuda(?P<cuda>\d+\.\d+)-cudnn\d+-devel")
 PIN_RE = re.compile(r"^(?P<name>[A-Za-z0-9_.-]+)\s*==\s*(?P<version>[^\s;#]+)", re.MULTILINE)
 # Dockerfile 断言写法：assert diffusers.__version__ == '0.43.0'
 ASSERT_VERSION_RE = re.compile(r"assert\s+(?P<module>[A-Za-z_][A-Za-z0-9_]*)\.__version__\.startswith\('(?P<version>[^']+)'\)|assert\s+(?P<module2>[A-Za-z_][A-Za-z0-9_]*)\.__version__\s*==\s*'(?P<version2>[^']+)'")
@@ -57,6 +60,8 @@ MODULE_ALIASES = {
 # 必须精确锁定的包：推理栈主版本 + 已知良好组合（LKGR）。统一用 `-` 归一（pip 不区分
 # `huggingface_hub` 与 `huggingface-hub`，脚本里只认一种写法，避免同一包两份键）。
 REQUIRED_PINS = ("torch", "torchvision", "diffusers", "transformers", "accelerate", "peft", "huggingface-hub")
+REQUIRED_3D_PINS = ("trimesh", "scikit-image", "opencv-python-headless", "omegaconf", "fast-simplification")
+REQUIRED_3D_IMPORTS = ("trimesh", "skimage", "cv2", "omegaconf", "fast_simplification")
 
 failures: list[str] = []
 notes: list[str] = []
@@ -86,19 +91,19 @@ def parse_pins(text: str) -> dict[str, str]:
     return pins
 
 
-def check_base_image(dockerfile: str) -> str | None:
+def check_base_image(dockerfile: str, *, pattern=BASE_TAG_RE, label="Dockerfile", kind="runtime") -> str | None:
     arg = re.search(r"^ARG\s+BASE_IMAGE=(?P<value>\S+)", dockerfile, re.MULTILINE)
     if not arg:
-        fail("Dockerfile 缺少 `ARG BASE_IMAGE=...`：CI 需要按 digest 覆盖基础镜像")
+        fail(f"{label} 缺少 `ARG BASE_IMAGE=...`：CI 需要按 digest 覆盖基础镜像")
         return None
     if "FROM ${BASE_IMAGE}" not in dockerfile:
-        fail("Dockerfile 的 FROM 必须引用 ${BASE_IMAGE}，否则 --build-arg 固定 digest 无效")
+        fail(f"{label} 的 FROM 必须引用 ${{BASE_IMAGE}}，否则 --build-arg 固定 digest 无效")
     tag = arg.group("value")
-    match = BASE_TAG_RE.search(tag)
+    match = pattern.search(tag)
     if not match:
         fail(
-            f"基础镜像 {tag!r} 不是预期的 pytorch runtime 形态"
-            "（应为 pytorch/pytorch:<torch>-cuda<cuda>-cudnn<N>-runtime）"
+            f"{label} 基础镜像 {tag!r} 不是预期的 pytorch {kind} 形态"
+            f"（应为 pytorch/pytorch:<torch>-cuda<cuda>-cudnn<N>-{kind}）"
         )
         return None
     return match.group("torch")
@@ -198,13 +203,41 @@ def check_dockerignore(text: str) -> None:
         fail(".dockerignore 把 worker/ 排除了：镜像里将没有代码")
 
 
+def check_3d_image(dockerfile_3d: str, requirements_3d: str, base_pins: dict[str, str]) -> None:
+    """校验独立 3D devel 镜像基线，避免与 2D 锁定版本或依赖约束漂移。"""
+    pins_3d = parse_pins(requirements_3d)
+    for name in REQUIRED_3D_PINS:
+        if name not in pins_3d:
+            fail(f"requirements-gpu-3d.txt 未精确锁定 {name}（缺少 `{name}==<version>`）")
+    if any(name.startswith("nvidia-") for name in pins_3d):
+        notes.append("requirements-gpu-3d.txt 里出现 nvidia-* 包：CUDA 运行库应由基础镜像提供")
+
+    base_torch_3d = check_base_image(
+        dockerfile_3d, pattern=BASE_TAG_3D_RE, label="Dockerfile.3d", kind="devel"
+    )
+    if re.search(r"^USER\s+(?!root\b)\S+", dockerfile_3d, re.MULTILINE):
+        fail("Dockerfile.3d 出现非 root 的 USER：挂载卷属主是 root:root，非 root 用户会写不进缓存")
+    if not ASSERT_PYTHON_RE.search(dockerfile_3d):
+        fail("Dockerfile.3d 缺少 Python 3.11 构建期断言")
+    if "AIGC_WORKER_PROFILE=3d-devel" not in dockerfile_3d:
+        fail("Dockerfile.3d 缺少 AIGC_WORKER_PROFILE=3d-devel 环境变量声明")
+    if not re.search(r"pip install[^\n]*requirements-gpu\.txt[^\n]*requirements-gpu-3d\.txt", dockerfile_3d):
+        fail("Dockerfile.3d 应在同一条 pip install 中联合解析 requirements-gpu.txt 与 requirements-gpu-3d.txt")
+    check_assertions(dockerfile_3d, base_pins, base_torch_3d)
+    for mod in REQUIRED_3D_IMPORTS:
+        if mod not in dockerfile_3d:
+            fail(f"Dockerfile.3d 构建期导入断言缺少 3D 依赖 {mod}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="校验 Worker 镜像基线与依赖锁定是否自洽")
     parser.add_argument("--quiet", action="store_true", help="只输出失败项与结论")
     options = parser.parse_args(argv)
 
     dockerfile = read(DOCKERFILE)
+    dockerfile_3d = read(DOCKERFILE_3D)
     requirements = read(REQUIREMENTS)
+    requirements_3d = read(REQUIREMENTS_3D)
     entrypoint = read(ENTRYPOINT)
     compose = read(COMPOSE)
     dockerignore = read(DOCKERIGNORE)
@@ -216,9 +249,11 @@ def main(argv: list[str] | None = None) -> int:
     check_pins(pins)
     check_assertions(dockerfile, pins, base_torch)
     check_entrypoint(entrypoint)
+    check_3d_image(dockerfile_3d, requirements_3d, pins)
     check_no_mirror(
         {
             "deploy/Dockerfile": dockerfile,
+            "deploy/Dockerfile.3d": dockerfile_3d,
             "deploy/docker-entrypoint.sh": entrypoint,
             "deploy/docker-compose.yml": compose,
         }
@@ -238,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
         for line in failures:
             print(f"  - {line}", file=sys.stderr)
         return 1
-    print(f"[worker-image] OK 检查项通过（锁定 {len(REQUIRED_PINS)} 个核心依赖）")
+    print(f"[worker-image] OK 检查项通过（锁定 {len(REQUIRED_PINS)} 个核心依赖 + {len(REQUIRED_3D_PINS)} 个 3D 依赖）")
     return 0
 
 
