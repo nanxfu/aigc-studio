@@ -410,6 +410,9 @@ export async function loadClient(options = {}) {
     dateNow: Date.now,
     imageData: globalThis.ImageData,
     image: globalThis.Image,
+    createElement: globalThis.document?.createElement,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
   }
 
   const timers = new Map()
@@ -510,6 +513,7 @@ function createMemoryStorage() {
    */
   const installCanvasStub = () => {
     if (!withCanvas) return
+    let lastDrawnImageUrl = ''
     class FakeImageData {
       constructor(data, width, height) {
         this.data = data
@@ -537,9 +541,15 @@ function createMemoryStorage() {
     const context = {
       imageSmoothingEnabled: false,
       putImageData() {},
-      drawImage() {},
+      drawImage(image) { lastDrawnImageUrl = String(image?._src || '') },
       clearRect() {},
       getImageData(x, y, width, height) {
+        const pixels = typeof options.imagePixels === 'function'
+          ? options.imagePixels(lastDrawnImageUrl, width, height)
+          : null
+        if (pixels?.data && pixels.data.length >= width * height * 4) {
+          return new FakeImageData(new Uint8ClampedArray(pixels.data), width, height)
+        }
         return new FakeImageData(new Uint8ClampedArray(Math.max(0, width * height * 4)), width, height)
       },
     }
@@ -549,10 +559,7 @@ function createMemoryStorage() {
       getContext: () => context,
       toDataURL: () => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
     })
-    const baseCreateElement = globalThis.document.createElement
-    if (typeof baseCreateElement !== 'function') {
-      globalThis.document.createElement = (tag) => (String(tag).toLowerCase() === 'canvas' ? createCanvas() : {})
-    }
+    globalThis.document.createElement = (tag) => (String(tag).toLowerCase() === 'canvas' ? createCanvas() : {})
     globalThis.ImageData = FakeImageData
     globalThis.Image = FakeImage
   }
@@ -580,12 +587,17 @@ function createMemoryStorage() {
     globalThis.setInterval = (fn, ms) => fakeSetTimeout(fn, ms)
     globalThis.clearTimeout = fakeClear
     globalThis.clearInterval = fakeClear
+    if (typeof options.requestAnimationFrame === 'function') {
+      globalThis.requestAnimationFrame = options.requestAnimationFrame
+      globalThis.cancelAnimationFrame = options.cancelAnimationFrame || (() => {})
+    }
     Date.now = () => clock
   }
   const restore = () => {
     if (!installed) return
     installed = false
     globalThis.document = saved.document
+    if (saved.document && saved.createElement) saved.document.createElement = saved.createElement
     globalThis.fetch = saved.fetch
     globalThis.window = saved.window
     globalThis.setTimeout = saved.setTimeout
@@ -594,6 +606,8 @@ function createMemoryStorage() {
     globalThis.clearInterval = saved.clearInterval
     globalThis.ImageData = saved.imageData
     globalThis.Image = saved.image
+    globalThis.requestAnimationFrame = saved.requestAnimationFrame
+    globalThis.cancelAnimationFrame = saved.cancelAnimationFrame
     Date.now = saved.dateNow
   }
 

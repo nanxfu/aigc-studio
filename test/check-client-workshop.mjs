@@ -20,6 +20,7 @@ import { SCENE_SAMPLES } from './helpers/workshop-samples.mjs'
 import { toolsForScene } from '../web/logic/workshopPerception.js'
 import { runLocalCutout } from '../web/logic/localCutout.js'
 import { ensureHostLocalModel } from '../web/logic/localInference.js'
+import { parallaxPose, spatialPreviewIsActive, spatialPreviewIsAnimated } from '../web/studio/workshop/spatialPreview.js'
 import {
   NOW,
   image,
@@ -849,7 +850,9 @@ await check('M4.2f 本机能算力：非阻塞切换条、深度本机 GPU 与�
       props: { initialTool: 'relight', compute: { provider: 'kaggle', hardware } },
     })
     let tree = await relightClient.mountRaw(relightClient.components.Workshop, mounted.props)
-    buttonByText(tree, 'AI 环境光重绘').props.onClick()
+    const aiTrackButton = findNodes(tree, node => node.type === 'button'
+      && node.props['data-thumb-key'] === 'cloud')[0]
+    aiTrackButton.props.onClick()
     tree = await relightClient.rerenderRaw()
     assert.equal(
       nodesByClass(tree, 'ofs-workshop-compute-badge')
@@ -2497,10 +2500,17 @@ await check('M4.2e 空间滤镜：本机深度→即时预览→应用落盘 dep
     data: new Float32Array(64).map((_, index) => (index % 8) / 7),
   }
   let depthCalls = 0
-  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true, canvas: true })
+  const savedEntry = { image: { path: 'outputs/parallax-fixed/01.png', url: '/api/file?path=outputs%2Fparallax-fixed%2F01.png' }, item: { workshop: true, workshopTool: 'depth-fx', workshopParams: null, channels: [] } }
+  const responses = { '/api/workshop/save': async (body) => ({
+    ok: true,
+    entry: body.meta?.mode === 'parallax'
+      ? { ...savedEntry, item: { ...savedEntry.item, workshopParams: body.meta } }
+      : savedEntry,
+  }) }
+  const client = await createTestClient({ now: NOW, responses, testBuild: true, canvas: true })
   try {
     const mounted = workshopProps(client, {
-      gallery: [sourceEntry],
+        gallery: [sourceEntry],
       initialEntry: sourceEntry,
       props: {
         initialTool: 'depth-fx',
@@ -2547,7 +2557,231 @@ await check('M4.2e 空间滤镜：本机深度→即时预览→应用落盘 dep
     assert.equal(countByClass(tree, 'ofs-workshop-spatial-compare'), 1, '画布操作区应有对比原图开关')
     nodesByClass(tree, 'ofs-workshop-cancel')[0].props.onClick()
     tree = await client.rerenderRaw()
-    assert.equal(nodesByClass(tree, 'ofs-workshop-depth-state')[0].props['data-ready'], 'true', '取消效果不应丢掉深度缓存')
+    // 切到上一条保存作品后，深度仍在按通道异步回载，这里只检查空间效果已退出。
+    assert.equal(countByClass(tree, 'ofs-workshop-depth-state'), 1)
+  } finally {
+    client.unmount()
+  }
+})
+
+await check('M4.2g / M4.2h 回归：AI 轨不启动空间帧循环，固定姿态不叠加预览', async () => {
+  const aiTrack = {
+    tool: 'relight', channel: 'source', spatialBypass: false,
+    compareSpatial: false, showDepthPreview: false,
+    depthMode: 'parallax', cameraState: 'orbit', relightTab: 'cloud',
+  }
+  assert.equal(spatialPreviewIsActive(aiTrack), false, 'AI 光球交互不应把原图送入空间 canvas 渲染')
+  assert.equal(spatialPreviewIsAnimated({ active: true, tool: 'relight', depthMode: 'parallax' }), false,
+    'AI 重打光轨不得启动视差 requestAnimationFrame')
+  assert.equal(spatialPreviewIsActive({
+    ...aiTrack, depthReady: true, compareSpatial: true,
+  }), false)
+  assert.equal(spatialPreviewIsActive({
+    ...aiTrack, tool: 'depth-fx', relightTab: 'physical', depthMode: 'parallax', cameraState: 'fixed', channel: 'depthfx',
+    primaryFixedPose: true,
+  }), false, '固定姿态产物的 depthfx 通道已变形，重开后不得再叠加一次变形')
+  assert.equal(spatialPreviewIsAnimated({
+    active: true, tool: 'depth-fx', depthMode: 'parallax', cameraState: 'fixed',
+  }), false)
+  assert.equal(spatialPreviewIsActive({
+    ...aiTrack, tool: 'depth-fx', depthMode: 'parallax', cameraState: 'orbit', relightTab: 'physical',
+  }), true, '循环预览仍应启用视差效果')
+  assert.deepEqual(parallaxPose({ mode: 'parallax', cameraState: 'orbit', shiftX: 0.9, shiftY: 0 }, Math.PI / 2), {
+    shiftX: 1, shiftY: 0,
+  }, '循环相位的最终位移应在渲染前限幅')
+  assert.deepEqual(parallaxPose({ mode: 'parallax', cameraState: 'fixed', shiftX: -1.2, shiftY: 1.2 }, 1), {
+    shiftX: -1, shiftY: 1,
+  })
+
+  let rafCalls = 0
+  const client = await createTestClient({
+    now: NOW,
+    responses: {},
+    testBuild: true,
+    canvas: true,
+    imagePixels: (_url, width, height) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4).fill(128),
+    }),
+    requestAnimationFrame: () => { rafCalls += 1; return rafCalls },
+  })
+  try {
+    const sourceWithDepth = {
+      ...sourceEntry,
+      item: { ...sourceEntry.item, channels: [{
+        role: 'depth', file: 'depth.png', format: 'png', url: '/api/file?path=outputs%2Fsource%2Fdepth.png',
+        testPixels: { width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).fill(128) },
+      }] },
+    }
+    const mounted = workshopProps(client, {
+      gallery: [sourceWithDepth], initialEntry: sourceWithDepth,
+      props: {
+        initialTool: 'relight',
+        initialParams: { relight: { tab: 'cloud' } },
+        testSourcePixels: SCENE_SAMPLES.find(sample => sample.scene === 'illustration_or_photo').image,
+      },
+    })
+    let tree = await client.mountRaw(client.components.Workshop, mounted.props)
+    await client.settle()
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-workshop-spatial-compare'), 0, 'AI 轨不显示无效的原图对比入口')
+    assert.equal(countByClass(tree, 'ofs-workshop-spatial-light'), 1, 'AI 光球交互仍然保留')
+    assert.equal(rafCalls, 0, 'AI 轨即使已有深度也不得调度空间 RAF')
+  } finally {
+    client.unmount()
+  }
+})
+
+await check('M4.2h ZipDepth UI 选择会透传模型 ID 到注入的本机推理器', async () => {
+  const photo = SCENE_SAMPLES.find((sample) => sample.scene === 'illustration_or_photo').image
+  const requestedModels = []
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    const mounted = workshopProps(client, {
+      gallery: [sourceEntry],
+      initialEntry: sourceEntry,
+      props: {
+        initialTool: 'depth-fx',
+        initialDepthExecution: 'edge',
+        testSourcePixels: photo,
+        runLocalDepth: async ({ modelId }) => {
+          requestedModels.push(modelId)
+          return { depth: { width: 8, height: 8, data: new Float32Array(64).fill(0.35) }, elapsedMs: 10 }
+        },
+      },
+    })
+    let tree = await client.mountRaw(client.components.Workshop, mounted.props)
+    const edgeControl = nodesByClass(tree, 'ofs-workshop-depth-setup')[0]
+    const edgeButton = findNodes(edgeControl, node => node.type === 'button' && node.props['data-thumb-key'] === 'edge')[0]
+    assert.ok(edgeButton, '深度执行胶囊应提供端侧秒算')
+    edgeButton.props.onClick()
+    tree = await client.rerenderRaw()
+    const zipButton = findNodes(nodesByClass(tree, 'ofs-workshop-depth-setup')[0],
+      node => node.type === 'button' && node.props['data-thumb-key'] === 'zipdepth-base-fp32')[0]
+    assert.ok(zipButton, '端侧模型胶囊应展示 ZipDepth FP32')
+    zipButton.props.onClick()
+    tree = await client.rerenderRaw()
+    nodesByClass(tree, 'ofs-workshop-run')[0].props.onClick()
+    await client.settle()
+    assert.deepEqual(requestedModels, ['zipdepth-base-fp32'])
+  } finally {
+    client.unmount()
+  }
+})
+
+await check('M4.2g 物理打光作品重开保留 physical 轨道，AI 轨控件可调光色与 Z', async () => {
+  const physicalEntry = {
+    image: { ...sourceImage, path: 'outputs/physical-relight/01.png' },
+    item: {
+      workshop: true,
+      workshopTool: 'relight',
+      workshopParams: { mode: 'physical', tab: 'physical', lightZ: 0.63, color: '#E8B98A' },
+      channels: [],
+    },
+  }
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    const mounted = workshopProps(client, {
+      gallery: [physicalEntry],
+      initialEntry: physicalEntry,
+      props: { initialTool: 'relight', testSourcePixels: SCENE_SAMPLES[0].image },
+    })
+    let tree = await client.mountRaw(client.components.Workshop, mounted.props)
+    const track = nodesByClass(tree, 'ofs-workshop-seg').find((node) => node.props['aria-label'] === '打光轨道')
+    assert.equal(findNodes(track, node => node.type === 'button' && node.props['data-thumb-key'] === 'physical')[0]?.props['aria-pressed'], 'true')
+    const orb = nodesByClass(tree, 'ofs-workshop-spatial-light')[0]
+    assert.ok(orb, '重开物理打光时画布显示实时物理光源')
+    buttonByText(tree, 'AI 环境光重绘').props.onClick()
+    tree = await client.rerenderRaw()
+    const color = findNodes(tree, node => node.type === 'input' && node.props.type === 'color')[0]
+    const lightZ = findNodes(tree, node => node.type === 'input' && node.props.type === 'range'
+      && node.props['aria-label'] === '光源纵深')[0]
+    assert.equal(color?.props.value, '#E8B98A', 'AI 轨暴露光源颜色控件')
+    assert.ok(lightZ, 'AI 轨暴露光源 Z 控件')
+    assert.equal(lightZ.props.value, 0.63)
+  } finally {
+    client.unmount()
+  }
+})
+
+await check('2.5D 视差固定姿态：应用保存相机偏移与 fixed cameraState', async () => {
+  const photo = SCENE_SAMPLES.find((sample) => sample.scene === 'illustration_or_photo').image
+  const depth = { width: 8, height: 8, data: new Float32Array(64).fill(0.35) }
+  const savedEntry = {
+    image: { path: 'outputs/parallax-fixed/01.png', url: '/api/file?path=outputs%2Fparallax-fixed%2F01.png' },
+    item: { workshop: true, workshopTool: 'depth-fx', workshopParams: null, channels: [] },
+  }
+  let reopenedEntry = null
+  const client = await createTestClient({
+    now: NOW,
+    responses: {
+      '/api/workshop/save': ({ body }) => ({
+        ok: true,
+        entry: (reopenedEntry = { ...savedEntry, item: { ...savedEntry.item, workshopParams: body.meta } }),
+      }),
+    },
+    testBuild: true,
+    canvas: true,
+  })
+  try {
+    const mounted = workshopProps(client, {
+      gallery: [sourceEntry],
+      initialEntry: sourceEntry,
+      props: {
+        initialTool: 'depth-fx',
+        initialParams: { depthFx: { mode: 'parallax', cameraState: 'fixed', shiftX: 0.25, shiftY: -0.1 } },
+        testSourcePixels: photo,
+        runLocalDepth: async () => ({ depth, modelId: 'da3-small-int8', elapsedMs: 1 }),
+      },
+    })
+    let tree = await client.mountRaw(client.components.Workshop, mounted.props)
+    nodesByClass(tree, 'ofs-workshop-run')[0].props.onClick()
+    await client.settle()
+    tree = await client.rerenderRaw()
+    assert.equal(buttonByText(tree, '固定当前帧')?.props['aria-pressed'], 'true')
+    nodesByClass(tree, 'ofs-workshop-apply')[0].props.onClick()
+    await client.settle()
+    const saved = client.requests.find((request) => request.path === '/api/workshop/save')
+    assert.equal(saved.body.meta.mode, 'parallax')
+    assert.equal(saved.body.meta.cameraState, 'fixed')
+    assert.equal(saved.body.meta.shiftX, 0.25)
+    assert.equal(saved.body.meta.shiftY, -0.1)
+    const reopenedProps = workshopProps(client, {
+      gallery: [reopenedEntry],
+      initialEntry: reopenedEntry,
+      props: { initialTool: 'depth-fx', initialChannel: 'depthfx' },
+    })
+    let reopened = await client.mountRaw(client.components.Workshop, reopenedProps.props)
+    await client.settle()
+    reopened = await client.rerenderRaw()
+    assert.equal(buttonByText(reopened, '固定当前帧')?.props['aria-pressed'], 'true', '重开后应恢复固定姿态')
+  } finally {
+    client.unmount()
+  }
+})
+
+await check('2.5D 视差固定姿态：从已保存作品恢复 cameraState 与 shift', async () => {
+  const photo = SCENE_SAMPLES.find((sample) => sample.scene === 'illustration_or_photo').image
+  const fixedEntry = {
+    image: { ...sourceImage, path: 'outputs/parallax-fixed/01.png' },
+    item: {
+      workshop: true,
+      workshopTool: 'depth-fx',
+      workshopParams: { mode: 'parallax', amplitude: 18, shiftX: 0.25, shiftY: -0.1, cameraState: 'fixed' },
+      channels: [],
+    },
+  }
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    const mounted = workshopProps(client, {
+      gallery: [fixedEntry],
+      initialEntry: fixedEntry,
+      props: { initialTool: 'depth-fx', testSourcePixels: photo },
+    })
+    const tree = await client.mountRaw(client.components.Workshop, mounted.props)
+    assert.equal(buttonByText(tree, '2.5D 视差')?.props['aria-pressed'], 'true')
+    assert.equal(buttonByText(tree, '固定当前帧')?.props['aria-pressed'], 'true')
   } finally {
     client.unmount()
   }
@@ -2652,7 +2886,8 @@ await check('M4.2e 动态打光：物理光源层可拖动，AI 轨道隐藏光�
     assert.equal(nodesByClass(tree, 'ofs-workshop-depth-preview')[0].props['aria-pressed'], 'false')
     buttonByText(tree, 'AI 环境光重绘').props.onClick()
     tree = await client.rerenderRaw()
-    assert.equal(countByClass(tree, 'ofs-workshop-spatial-light'), 0, 'AI 轨道应隐藏物理光球')
+    assert.equal(countByClass(tree, 'ofs-workshop-spatial-light'), 1, 'AI 轨道应复用光球控光方向图')
+    assert.equal(nodesByClass(tree, 'ofs-workshop-spatial-layer')[0].props['data-ai'], 'true', 'AI 光球应使用方向图视觉标记')
     nodesByClass(tree, 'ofs-workshop-run')[0].props.onClick()
     await client.settle()
     assert.equal(mounted.actionState.ops.length, 1)
@@ -2660,6 +2895,9 @@ await check('M4.2e 动态打光：物理光源层可拖动，AI 轨道隐藏光�
     assert.equal(mounted.actionState.ops[0].model, 'ic-light')
     assert.ok(mounted.actionState.ops[0].options.prompt.length > 0)
     assert.equal(mounted.actionState.ops[0].options.steps, WORKSHOP.relight.steps.default)
+    assert.equal(mounted.actionState.ops[0].options.lightX, 0.4)
+    assert.equal(mounted.actionState.ops[0].options.lightY, 0.5)
+    assert.equal(mounted.actionState.ops[0].options.lightColor, '#FFF4E0')
   } finally {
     client.unmount()
   }

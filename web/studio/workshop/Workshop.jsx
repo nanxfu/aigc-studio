@@ -40,7 +40,7 @@ import { renderDepthFxWebGL } from '../../logic/depthFxWebGL.js'
 import { renderDepthFxWebGPU } from '../../logic/depthFxWebGPU.js'
 import { rootOfItem } from '../../logic/lineage.js'
 import { runLocalCutout } from '../../logic/localCutout.js'
-import { runLocalDepth } from '../../logic/localDepth.js'
+import { LOCAL_DEPTH_MODELS, runLocalDepth } from '../../logic/localDepth.js'
 import { runLocalVisionPerception } from '../../logic/localVision.js'
 import { applyPhysicalRelight } from '../../logic/relight.js'
 import { renderPhysicalRelightWebGL } from '../../logic/relightWebGL.js'
@@ -59,6 +59,7 @@ import {
 import { Icon } from '../icons.jsx'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
 import { useLatestPreview } from '../hooks/useLatestPreview.js'
+import { parallaxPose, spatialPreviewIsActive, spatialPreviewIsAnimated } from './spatialPreview.js'
 import { WorkshopParams, readGuideOpen, writeGuideOpen } from './WorkshopParams.jsx'
 import { WorkshopStage } from './WorkshopStage.jsx'
 import { WorkshopWorksCard } from './WorkshopWorksCard.jsx'
@@ -310,6 +311,7 @@ function defaultParams() {
       amplitude: WORKSHOP.depthFx.parallax.amplitude.default,
       shiftX: 0,
       shiftY: 0,
+      cameraState: 'orbit',
     },
     relight: {
       tab: 'physical',
@@ -616,6 +618,18 @@ export function Workshop(props) {
       : (readStoredChoice(DEPTH_MODEL_KEY, WORKSHOP.depth.models.map((model) => model.id))
         || WORKSHOP.depth.defaultCloudModel)
   })
+  const [edgeDepthModel, setEdgeDepthModel] = React.useState(() => {
+    const initial = props.initialEdgeDepthModel
+    return [LOCAL_DEPTH_MODELS.da3, LOCAL_DEPTH_MODELS.zip].includes(initial)
+      ? initial
+      : (readStoredChoice('workshop.depth.edgeModel', [LOCAL_DEPTH_MODELS.da3, LOCAL_DEPTH_MODELS.zip])
+        || LOCAL_DEPTH_MODELS.da3)
+  })
+  function setEdgeDepthModelPersisted(value) {
+    if (![LOCAL_DEPTH_MODELS.da3, LOCAL_DEPTH_MODELS.zip].includes(value)) return
+    setEdgeDepthModel(value)
+    writeStoredChoice('workshop.depth.edgeModel', value)
+  }
   const depthLocalCapability = evaluateWorkshopCompute(compute?.hardware, {
     op: 'depth',
     model: depthLocalModel,
@@ -890,8 +904,12 @@ export function Workshop(props) {
         : { ...previous, key: `${selectedKey}:loading`, loading: true, error: '' }
     ))
     Promise.all([
-      pixelsOfUrl(depthChannel.url, { namespace: workspaceKey }),
-      normalChannel?.url ? pixelsOfUrl(normalChannel.url, { namespace: workspaceKey }) : Promise.resolve(null),
+      depthChannel.testPixels
+        ? Promise.resolve(depthChannel.testPixels)
+        : pixelsOfUrl(depthChannel.url, { namespace: workspaceKey }),
+      normalChannel?.url
+        ? (normalChannel.testPixels ? Promise.resolve(normalChannel.testPixels) : pixelsOfUrl(normalChannel.url, { namespace: workspaceKey }))
+        : Promise.resolve(null),
     ]).then(([depthPixels, normalPixels]) => {
       if (!alive) return
       const depth = depthPixels ? depthMapFromPixels(depthPixels) : null
@@ -936,6 +954,36 @@ export function Workshop(props) {
       alive = false
     }
   }, [tool, selectedKey, sourceUrl, workspaceKey, depthChannel?.url, normalChannel?.url, localDepthKey])
+
+  const lastDepthFxPosePathRef = React.useRef(selected?.image?.path || '')
+  React.useEffect(() => {
+    const saved = selected?.item?.workshopParams
+    const path = selected?.image?.path || ''
+    const selectionChanged = lastDepthFxPosePathRef.current !== path
+    lastDepthFxPosePathRef.current = path
+    const hasFixedParallax = selected?.item?.workshopTool === 'depth-fx'
+      && saved?.mode === 'parallax'
+      && saved?.cameraState === 'fixed'
+    if (hasFixedParallax) {
+      setParams((previous) => ({ ...previous, depthFx: { ...previous.depthFx, ...saved, cameraState: 'fixed' } }))
+    } else if (selectionChanged) {
+      setParams((previous) => ({
+        ...previous,
+        depthFx: { ...previous.depthFx, shiftX: 0, shiftY: 0, cameraState: 'orbit' },
+      }))
+    }
+  }, [selected?.image?.path, selected?.item?.workshopTool, selected?.item?.workshopParams])
+
+  React.useEffect(() => {
+    if (selected?.item?.workshopTool !== 'relight' || !selected?.item?.workshopParams) return
+    const saved = selected.item.workshopParams
+    setParams((previous) => ({ ...previous, relight: {
+      ...previous.relight,
+      ...saved,
+      color: saved.color || saved.lightColor || previous.relight.color,
+      tab: saved.mode === 'physical' || saved.tab === 'physical' ? 'physical' : 'cloud',
+    } }))
+  }, [selected?.image?.path, selected?.item?.workshopTool, selected?.item?.workshopParams])
 
   React.useEffect(() => {
     if (tool !== 'relight') return undefined
@@ -1048,16 +1096,27 @@ export function Workshop(props) {
     depthJobId,
   ])
 
-  const isSpatialPreviewActive = Boolean(
-    !spatialBypass
-    && !compareSpatial
-    && !showDepthPreview
-    && (tool === 'depth-fx' || (tool === 'relight' && params.relight.tab === 'physical'))
-    && ['source', 'depthfx', 'relit'].includes(channel),
-  )
+  const isSpatialPreviewActive = spatialPreviewIsActive({
+    tool,
+    channel,
+    spatialBypass,
+    compareSpatial,
+    showDepthPreview,
+    depthMode: params.depthFx.mode,
+    cameraState: params.depthFx.cameraState,
+    relightTab: params.relight.tab,
+    primaryFixedPose: activeWork?.item?.workshopTool === 'depth-fx'
+      && activeWork?.item?.workshopParams?.mode === 'parallax'
+      && activeWork?.item?.workshopParams?.cameraState === 'fixed',
+  })
 
   React.useEffect(() => {
-    if (!isSpatialPreviewActive || tool !== 'depth-fx' || params.depthFx.mode !== 'parallax') {
+    if (!spatialPreviewIsAnimated({
+      active: isSpatialPreviewActive,
+      tool,
+      depthMode: params.depthFx.mode,
+      cameraState: params.depthFx.cameraState,
+    })) {
       setParallaxPhase(0)
       return undefined
     }
@@ -1075,7 +1134,7 @@ export function Workshop(props) {
     return () => {
       if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
     }
-  }, [isSpatialPreviewActive, tool, params.depthFx.mode])
+  }, [isSpatialPreviewActive, tool, params.depthFx.mode, params.depthFx.cameraState, params.relight.tab])
 
   // 预缩放预览图与几何通道只随源图/深度/模式变化：
   // `depth-fx` 在 GPU 路径下保留舞台全清晰度（最高 1600px），不再强压到 512px/320px 糊图。
@@ -1132,6 +1191,7 @@ export function Workshop(props) {
     if (tool === 'depth-fx') {
       const { previewPixels, rawDepth, normalPixels } = spatialPreviewInputs
       const settings = params.depthFx
+      const pose = parallaxPose(settings, parallaxPhase)
       const common = {
         mode: settings.mode,
         color: settings.color,
@@ -1153,8 +1213,7 @@ export function Workshop(props) {
         blur: settings.blur,
         tiltShift: settings.tiltShift,
         amplitude: settings.amplitude,
-        shiftX: settings.shiftX + (settings.mode === 'parallax' ? Math.sin(parallaxPhase) * 0.22 : 0),
-        shiftY: settings.shiftY + (settings.mode === 'parallax' ? Math.cos(parallaxPhase) * 0.12 : 0),
+        ...pose,
       }
       const webgpuResult = await renderDepthFxWebGPU(previewPixels, rawDepth, common)
       if (!isCurrent()) return
@@ -1789,6 +1848,7 @@ export function Workshop(props) {
       const result = await runner({
         sourcePixels,
         namespace: workspaceKey,
+        modelId: edgeDepthModel,
         signal: controller?.signal,
         onStage(info) {
           if (!info || depthCanceledRef.current) return
@@ -1813,7 +1873,7 @@ export function Workshop(props) {
         depth: result.depth,
         normal: normalPixelsFromDepth(result.depth),
         source: 'local',
-        modelId: result.modelId || WORKSHOP.depth.localModel,
+        modelId: result.modelId || edgeDepthModel,
         elapsedMs: result.elapsedMs || 0,
         error: '',
       })
@@ -1862,6 +1922,10 @@ export function Workshop(props) {
           cfg: params.relight.cfg,
           seed: params.relight.seed ?? undefined,
           preset: params.relight.preset,
+          lightX: params.relight.lightX,
+          lightY: params.relight.lightY,
+          lightZ: params.relight.lightZ,
+          lightColor: params.relight.color,
         },
       }
       const response = await actions.runWorkshopOp(body)
@@ -2080,6 +2144,7 @@ export function Workshop(props) {
           ? resizePixels(depthState.normal, Math.max(sourcePixels.width, sourcePixels.height))
           : normalPixelsFromDepth(fullDepth)
         const settings = params.depthFx
+        const { shiftX: savedShiftX, shiftY: savedShiftY } = parallaxPose(settings, parallaxPhase)
         const applyOptions = {
           mode: settings.mode,
           color: settings.color,
@@ -2101,8 +2166,9 @@ export function Workshop(props) {
           blur: settings.blur,
           tiltShift: settings.tiltShift,
           amplitude: settings.amplitude,
-          shiftX: settings.mode === 'parallax' && settings.shiftX === 0 && settings.shiftY === 0 ? 0.25 : settings.shiftX,
-          shiftY: settings.shiftY,
+          shiftX: savedShiftX,
+          shiftY: savedShiftY,
+          cameraState: settings.mode === 'parallax' ? 'fixed' : settings.cameraState,
         }
         const gpuRendered = await renderDepthFxWebGPU(sourcePixels, depthState.depth, {
           ...applyOptions,
@@ -2128,6 +2194,7 @@ export function Workshop(props) {
             ...(normalData ? [{ role: 'normal', format: 'png', data: normalData, label: t('studio.workshop.channel.normal'), width: normalPixels.width, height: normalPixels.height }] : []),
           ],
           meta: {
+            ...settings,
             mode: settings.mode,
             color: settings.color,
             density: settings.density,
@@ -2144,6 +2211,9 @@ export function Workshop(props) {
             blur: settings.blur,
             tiltShift: settings.tiltShift,
             amplitude: settings.amplitude,
+            shiftX: savedShiftX,
+            shiftY: savedShiftY,
+            cameraState: settings.mode === 'parallax' ? 'fixed' : settings.cameraState,
             depthSource: depthState.source,
             depthModel: depthState.modelId,
           },
@@ -2469,15 +2539,20 @@ export function Workshop(props) {
           brushMode: params.depthFx.brushMode,
           onPointer: handleSpatialPointer,
         }
-      : tool === 'relight' && params.relight.tab === 'physical'
+      : tool === 'relight' && ['physical', 'cloud'].includes(params.relight.tab) && (!spatialBypass || params.relight.tab === 'cloud')
         ? {
             mode: 'relight',
+            ai: params.relight.tab === 'cloud',
             lightX: params.relight.lightX,
             lightY: params.relight.lightY,
-            onPointer: handleSpatialPointer,
+            onPointer: params.relight.tab === 'cloud'
+              ? (point) => patchParams('relight', {
+                  lightX: Math.max(0, Math.min(1, Number(point?.x) || 0)),
+                  lightY: Math.max(0, Math.min(1, Number(point?.y) || 0)),
+                })
+              : handleSpatialPointer,
           }
         : null
-
   return (
     <section className="ofs-workshop" data-view-enter={props.viewEnter ? 'true' : undefined}>
       <header className="ofs-workshop-head">
@@ -2574,6 +2649,8 @@ export function Workshop(props) {
                 depthReady={depthReady}
                 depthExecution={depthExecution}
                 setDepthExecution={setDepthExecution}
+                edgeDepthModel={edgeDepthModel}
+                setEdgeDepthModel={setEdgeDepthModelPersisted}
                 depthLocalModel={depthLocalModel}
                 setDepthLocalModel={setDepthLocalModelPersisted}
                 depthLocalCapability={depthLocalCapability}

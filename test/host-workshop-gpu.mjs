@@ -379,6 +379,10 @@ async function main() {
           cfg: 3.2,
           seed: 42,
           preset: 'sunset',
+          lightX: 0.76,
+          lightY: 0.18,
+          lightZ: 0.62,
+          lightColor: '#36A9FF',
         },
       })
       assert.equal(res.status, 200, JSON.stringify(res.body))
@@ -393,11 +397,27 @@ async function main() {
       assert.equal(bodies[0].workshop.options.prompt, 'warm sunset window light')
       assert.equal(bodies[0].workshop.options.cfg, 3.2)
       assert.equal(bodies[0].workshop.options.seed, 42)
+      assert.equal(bodies[0].workshop.options.lightX, 0.76)
+      assert.equal(bodies[0].workshop.options.lightY, 0.18)
+      assert.equal(bodies[0].workshop.options.lightZ, 0.62)
+      assert.equal(bodies[0].workshop.options.lightColor, '#36A9FF')
 
       const item = await findHistoryItem(host.origin, res.body.jobId)
       assert.equal(item.workshopTool, 'relight')
       assert.deepEqual(item.channels.map((entry) => entry.role), ['relit'])
       assert.equal(item.images[0].file, 'relit.png')
+      assert.deepEqual(item.workshopParams, {
+        tab: 'cloud',
+        lightX: 0.76,
+        lightY: 0.18,
+        lightZ: 0.62,
+        lightColor: '#36A9FF',
+        preset: 'sunset',
+        prompt: 'warm sunset window light',
+        cfg: 3.2,
+        steps: 12,
+        seed: 42,
+      })
     })
 
     await check('非法 op / model / 源图路径返回 400 且不发远端请求', async () => {

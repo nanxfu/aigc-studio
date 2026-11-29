@@ -1968,6 +1968,10 @@
   cursor: grabbing;
 }
 
+.ofs-workshop-spatial-layer[data-mode="relight"][data-ai="true"] {
+  cursor: crosshair;
+}
+
 .ofs-workshop-spatial-cue {
   display: inline-flex;
   align-items: center;
@@ -2051,6 +2055,20 @@
   border-radius: 50%;
   background: radial-gradient(circle at 35% 32%, rgb(255 255 255 / 95%), rgb(255 231 171 / 62%) 28%, rgb(255 183 76 / 18%) 56%, transparent 72%);
   filter: drop-shadow(0 0 18px rgb(255 214 137 / 52%));
+}
+
+.ofs-workshop-spatial-layer[data-ai="true"] .ofs-workshop-spatial-light {
+  width: 54px;
+  height: 54px;
+  background: radial-gradient(circle, rgb(135 208 255 / 25%), rgb(100 180 255 / 9%) 48%, transparent 74%);
+  filter: none;
+}
+
+.ofs-workshop-spatial-layer[data-ai="true"] .ofs-workshop-spatial-light > span {
+  inset: 22%;
+  border-style: dashed;
+  background: rgb(105 188 255 / 15%);
+  box-shadow: 0 0 0 5px rgb(105 188 255 / 8%);
 }
 
 .ofs-workshop-spatial-light > span {

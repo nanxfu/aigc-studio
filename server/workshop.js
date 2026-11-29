@@ -274,7 +274,18 @@ export async function saveWorkshopAsset(ctx, body) {
   const base = await resolveWorkshopBase(ctx, body.base)
   const name = cleanName(body.name)
   const prompt = name || tool
-  const workshopParams = normalizeWorkshopParams(body.meta)
+  const rawMeta = body.meta && typeof body.meta === 'object' && !Array.isArray(body.meta) ? { ...body.meta } : null
+  if (tool === 'depth-fx' && rawMeta?.mode === 'parallax') {
+    rawMeta.cameraState = 'fixed'
+    rawMeta.shiftX = typeof rawMeta.shiftX === 'number' && Number.isFinite(rawMeta.shiftX)
+      ? Math.max(-1, Math.min(1, rawMeta.shiftX)) : 0
+    rawMeta.shiftY = typeof rawMeta.shiftY === 'number' && Number.isFinite(rawMeta.shiftY)
+      ? Math.max(-1, Math.min(1, rawMeta.shiftY)) : 0
+    rawMeta.amplitude = typeof rawMeta.amplitude === 'number' && Number.isFinite(rawMeta.amplitude)
+      ? Math.max(0, Math.min(WORKSHOP.depthFx.parallax.amplitude.max, rawMeta.amplitude))
+      : WORKSHOP.depthFx.parallax.amplitude.default
+  }
+  const workshopParams = normalizeWorkshopParams(rawMeta)
   const now = new Date().toISOString()
   const dirName = `${stamp()}-workshop-${randomBytes(3).toString('hex')}`
   const absoluteDir = join(outputRoot(ctx), dirName)
@@ -888,6 +899,18 @@ export async function submitWorkshopOp(ctx, body, queue) {
       cfg,
       seed,
       preset: typeof source.preset === 'string' ? source.preset.trim().slice(0, 80) : '',
+      lightX: typeof source.lightX === 'number' && Number.isFinite(source.lightX)
+        ? Math.max(0, Math.min(1, source.lightX))
+        : 0.42,
+      lightY: typeof source.lightY === 'number' && Number.isFinite(source.lightY)
+        ? Math.max(0, Math.min(1, source.lightY))
+        : 0.3,
+      lightZ: typeof source.lightZ === 'number' && Number.isFinite(source.lightZ)
+        ? Math.max(0.08, Math.min(1.2, source.lightZ))
+        : 0.42,
+      lightColor: typeof source.lightColor === 'string' && /^#[0-9a-f]{6}$/i.test(source.lightColor)
+        ? source.lightColor
+        : '#FFF4E0',
     }
   }
 

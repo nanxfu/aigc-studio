@@ -180,6 +180,10 @@ class WorkspaceSpecValidationTest(DaemonUnitTest):
             "cfg": 99,
             "seed": 7,
             "preset": "sunset",
+            "lightX": 1.2,
+            "lightY": -0.2,
+            "lightZ": 8,
+            "lightColor": "#F80",
         }
         pipeline, model_id, tasks, tool = self.validate(spec)
         self.assertEqual(tool, "relight")
@@ -189,6 +193,10 @@ class WorkspaceSpecValidationTest(DaemonUnitTest):
         self.assertEqual(tasks[0]["cfg"], RELIGHT_LIMITS["cfg"]["max"])
         self.assertEqual(tasks[0]["seed"], 7)
         self.assertEqual(pipeline["workshop"]["options"]["preset"], "sunset")
+        self.assertEqual(pipeline["workshop"]["options"]["lightX"], 1.0)
+        self.assertEqual(pipeline["workshop"]["options"]["lightY"], 0.0)
+        self.assertEqual(pipeline["workshop"]["options"]["lightZ"], 1.2)
+        self.assertEqual(pipeline["workshop"]["options"]["lightColor"], "#FFF4E0")
 
     def test_relight_unknown_model_is_rejected(self) -> None:
         with self.assertRaises(d.RequestError):
@@ -406,7 +414,10 @@ class WorkshopExecutionTest(DaemonUnitTest):
 
     def test_relight_returns_relit_channel_and_passes_prompt(self) -> None:
         spec = make_workshop_spec("relight", steps=12)
-        spec["workshop"]["options"] = {"prompt": "neon cyan rim light", "cfg": 3.5, "seed": 42}
+        spec["workshop"]["options"] = {
+            "prompt": "neon cyan rim light", "cfg": 3.5, "seed": 42,
+            "lightX": 0.81, "lightY": 0.27, "lightZ": 0.63, "lightColor": "#23A1FF",
+        }
         with mock.patch.dict(sys.modules, fake_pil_for(FakePILImage((512, 512)))):
             pipeline, model_id, tasks, parsed_tool = d.validate_generate_spec(spec)
             reference = d.parse_reference_spec(spec.get("reference"), pipeline)
@@ -429,6 +440,10 @@ class WorkshopExecutionTest(DaemonUnitTest):
         self.assertEqual(kwargs.get("steps"), 12)
         self.assertEqual(kwargs.get("guidance"), 3.5)
         self.assertEqual(kwargs.get("seed"), 42)
+        self.assertEqual(kwargs.get("light_x"), 0.81)
+        self.assertEqual(kwargs.get("light_y"), 0.27)
+        self.assertEqual(kwargs.get("light_z"), 0.63)
+        self.assertEqual(kwargs.get("light_color"), "#23A1FF")
         self.assertEqual(release_memory.call_count, 1)
 
     def test_depth_missing_channel_is_explicit_failure(self) -> None:
@@ -710,11 +725,65 @@ class LocalWorkshopRunnerTests(unittest.TestCase):
         with mock.patch("inference.game_ops.run_ic_light", side_effect=fake_run_ic_light):
             out = lw.run_relight(
                 "img",
-                {"gpuIndex": 0, "steps": 8, "outputEdge": 768, "options": {"prompt": "warm", "cfg": 0, "seed": 7}},
+                {"gpuIndex": 0, "steps": 8, "outputEdge": 768, "options": {
+                    "prompt": "warm", "cfg": 0, "seed": 7,
+                    "lightX": 0.9, "lightY": 0.1, "lightColor": "#FF3300",
+                    "lightZ": 0.7,
+                }},
             )
         self.assertEqual(out, {"relit": "ok"})
         self.assertEqual(captured["guidance"], 0.0)
         self.assertEqual(captured["seed"], 7)
+        self.assertEqual(captured["light_x"], 0.9)
+        self.assertEqual(captured["light_y"], 0.1)
+        self.assertEqual(captured["light_z"], 0.7)
+        self.assertEqual(captured["light_color"], "#FF3300")
+
+    @unittest.skipUnless(HAS_NUMPY and HAS_PILLOW, "需要 NumPy 与 Pillow")
+    def test_ic_light_direction_condition_encodes_light_orb_position_and_color(self) -> None:
+        from PIL import Image
+        from inference.game_ops import make_ic_light_direction_condition
+
+        source = Image.new("RGB", (384, 256), (128, 128, 128))
+        left = make_ic_light_direction_condition(source, light_x=0.1, light_y=0.5, light_z=0.2, light_color="#FF0000", output_edge=256)
+        right = make_ic_light_direction_condition(source, light_x=0.9, light_y=0.5, light_z=0.8, light_color="#0000FF", output_edge=256)
+        self.assertEqual(left.size, (256, 256))
+        left_pixels = list(left.getdata())
+        right_pixels = list(right.getdata())
+        self.assertNotEqual(left_pixels, right_pixels)
+        self.assertTrue(all(abs(channel - 128) <= 4 for channel in left.getpixel((255, 255))), "远离光源处应保留原始条件像素")
+        left_center = left.getpixel((26, 128))
+        right_center = right.getpixel((230, 128))
+        self.assertGreater(left_center[0], left_center[1], "左侧红光应增强左侧红通道")
+        self.assertGreater(right_center[2], right_center[1], "右侧蓝光应增强右侧蓝通道")
+
+    @unittest.skipUnless(HAS_NUMPY and HAS_PILLOW, "需要 NumPy 与 Pillow")
+    def test_ic_light_direction_condition_preserves_source_tone_without_light(self) -> None:
+        from PIL import Image
+        from inference.game_ops import make_ic_light_direction_condition
+
+        for rgb in ((0, 0, 0), (255, 255, 255), (48, 176, 92)):
+            source = Image.new("RGB", (512, 512), rgb)
+            condition = make_ic_light_direction_condition(
+                source, light_x=0.0, light_y=0.0, light_z=0.08,
+                light_color="#FFF4E0", output_edge=512,
+            )
+            self.assertTrue(
+                all(abs(actual - expected) <= 1 for actual, expected in zip(condition.getpixel((511, 511)), rgb)),
+                f"远端像素不应因中性背景混合漂移：{rgb}",
+            )
+        black = Image.new("RGB", (512, 512), (0, 0, 0))
+        black_condition = make_ic_light_direction_condition(
+            black, light_x=0.0, light_y=0.0, light_z=0.08,
+            light_color="#FFF4E0", output_edge=512,
+        )
+        self.assertEqual(black_condition.getpixel((0, 0)), (0, 0, 0), "受光纯黑仍应保持黑色锚点")
+        white = Image.new("RGB", (512, 512), (255, 255, 255))
+        white_condition = make_ic_light_direction_condition(
+            white, light_x=0.0, light_y=0.0, light_z=0.08,
+            light_color="#FFF4E0", output_edge=512,
+        )
+        self.assertGreaterEqual(min(white_condition.getpixel((0, 0))), 248, "暖色调控光不应把白场压成灰")
 
 
 if __name__ == "__main__":

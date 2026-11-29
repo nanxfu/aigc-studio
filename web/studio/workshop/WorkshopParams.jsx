@@ -366,10 +366,27 @@ function spatialModels(t, models) {
 function SpatialDepthSetup(props) {
   const {
     t, computeHardware, depthState, depthBusy, depthExecution, setDepthExecution,
+    edgeDepthModel, setEdgeDepthModel,
     depthLocalModel, setDepthLocalModel, depthLocalCapability, depthCloudModel,
     setDepthCloudModel, onComputeDepth, disabled,
   } = props
   const ready = Boolean(depthState?.depth)
+  const edgeModels = [
+    {
+      id: 'da3-small-int8',
+      label: 'DA3-Small',
+      grade: t('studio.workshop.spatial.model.da3-small-int8.grade'),
+      note: t('studio.workshop.spatial.model.da3-small-int8.note'),
+      license: 'Apache-2.0',
+    },
+    {
+      id: 'zipdepth-base-fp32',
+      label: 'ZipDepth Base FP32',
+      grade: t('studio.workshop.spatial.model.zipdepth.experimental'),
+      note: t('studio.workshop.spatial.model.zipdepth-base-fp32.note'),
+      license: 'MIT',
+    },
+  ]
   const sourceKey = depthState?.source === 'cloud'
     ? 'studio.workshop.depth.sourceCloud'
     : depthState?.source === 'local-cuda'
@@ -420,7 +437,18 @@ function SpatialDepthSetup(props) {
           </div>
           <fieldset className="ofs-workshop-spatial-fields" disabled={disabled || Boolean(depthBusy)}>
             {depthExecution === 'edge' ? (
-              <p className="ofs-workshop-compute-note">{t('studio.workshop.depth.localNote')}</p>
+              <>
+                <ModelTierField
+                  t={t}
+                  fieldLabel={t('studio.workshop.depth.edgeModel')}
+                  models={spatialModels(t, edgeModels)}
+                  value={edgeDepthModel}
+                  onChange={setEdgeDepthModel}
+                />
+                <p className="ofs-workshop-compute-note">{t(edgeDepthModel === 'zipdepth-base-fp32'
+                  ? 'studio.workshop.depth.zipdepthNote'
+                  : 'studio.workshop.depth.localNote')}</p>
+              </>
             ) : (
               <>
                 <ModelTierField t={t}
@@ -533,6 +561,8 @@ export function WorkshopParams(props) {
     depthReady,
     depthExecution,
     setDepthExecution,
+    edgeDepthModel,
+    setEdgeDepthModel,
     depthLocalModel,
     setDepthLocalModel,
     depthLocalCapability,
@@ -572,6 +602,7 @@ export function WorkshopParams(props) {
   const disabled = busy !== '' || (['depth-fx', 'relight'].includes(tool) && Boolean(opRunning))
   const depthProps = {
     t, computeHardware, depthState, depthBusy, depthExecution, setDepthExecution,
+    edgeDepthModel, setEdgeDepthModel,
     depthLocalModel, setDepthLocalModel, depthLocalCapability, depthCloudModel,
     setDepthCloudModel, onComputeDepth, onCancelDepth, disabled, canApply,
   }
@@ -1402,6 +1433,15 @@ export function WorkshopParams(props) {
           ) : null}
           {depthFx.mode === 'parallax' ? (
             <>
+              <SegmentedControl
+                ariaLabel={t('studio.workshop.depthFx.cameraState')}
+                options={[
+                  { value: 'orbit', label: t('studio.workshop.depthFx.cameraState.orbit') },
+                  { value: 'fixed', label: t('studio.workshop.depthFx.cameraState.fixed') },
+                ]}
+                value={depthFx.cameraState || 'orbit'}
+                onChange={(next) => setDepthFx({ cameraState: next })}
+              />
               <WorkshopSlider
                 label={t('studio.workshop.depthFx.amplitude')}
                 readout={`${Math.round(depthFx.amplitude)}px`}
@@ -1429,7 +1469,9 @@ export function WorkshopParams(props) {
                 value={depthFx.shiftY}
                 onChange={(next) => setDepthFx({ shiftY: next })}
               />
-              <p className="ofs-workshop-compute-note">{t('studio.workshop.depthFx.parallaxHint')}</p>
+              <p className="ofs-workshop-compute-note">{t(depthFx.cameraState === 'fixed'
+                ? 'studio.workshop.depthFx.fixedHint'
+                : 'studio.workshop.depthFx.parallaxHint')}</p>
             </>
           ) : null}
         </fieldset>
@@ -1560,6 +1602,24 @@ export function WorkshopParams(props) {
           </>
         ) : (
           <fieldset className="ofs-workshop-spatial-fields" disabled={disabled}>
+            <label className="ofs-field">
+              <span>{t('studio.workshop.relight.color')}</span>
+              <input
+                type="color"
+                value={relight.color || '#FFF4E0'}
+                onChange={(event) => setRelight({ color: event.target.value })}
+              />
+            </label>
+            <WorkshopSlider
+              label={t('studio.workshop.relight.lightZ')}
+              readout={`${Math.round((relight.lightZ ?? 0.42) * 100)}%`}
+              min={0.08}
+              max={1}
+              step={0.01}
+              value={relight.lightZ ?? 0.42}
+              onChange={(next) => setRelight({ lightZ: next })}
+            />
+            <p className="ofs-workshop-compute-note">{t('studio.workshop.relight.aiLightHint')}</p>
             <div className="ofs-field ofs-workshop-compute">
               <span className="ofs-workshop-field-label">
                 <span>{t('studio.workshop.pbr.execution')}</span>

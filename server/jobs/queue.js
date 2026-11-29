@@ -895,6 +895,21 @@ export class JobQueue {
         steps: workshop.steps ?? 0,
         cfg: workshop.options?.cfg ?? 0,
         seed: workshop.options?.seed ?? 0,
+        workshop: {
+          tool,
+          params: tool === WORKSHOP.relight.op ? {
+            tab: 'cloud',
+            lightX: workshop.options?.lightX ?? 0.42,
+            lightY: workshop.options?.lightY ?? 0.3,
+            lightZ: workshop.options?.lightZ ?? 0.42,
+            lightColor: workshop.options?.lightColor ?? '#FFF4E0',
+            preset: workshop.options?.preset ?? '',
+            prompt: workshop.options?.prompt ?? '',
+            cfg: workshop.options?.cfg ?? WORKSHOP.relight.cfg.default,
+            steps: workshop.steps ?? WORKSHOP.relight.steps.default,
+            seed: workshop.options?.seed ?? null,
+          } : {},
+        },
         count: 1,
         // 与高清放大同形：sourcePath 用于产物 meta 的版本树溯源（工坊产物挂在源作品下）。
         reference: {

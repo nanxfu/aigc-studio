@@ -386,6 +386,19 @@ def _parse_workshop_spec(
             raise RequestError("relight.preset 必须是字符串")
         options["preset"] = str(preset or "").strip()[:80]
         options["prompt"] = prompt
+        for key, default, low, high in (
+            ("lightX", 0.42, 0.0, 1.0),
+            ("lightY", 0.3, 0.0, 1.0),
+            ("lightZ", 0.42, 0.08, 1.2),
+        ):
+            value = options_spec.get(key, default)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise RequestError(f"relight.{key} 必须是数字")
+            options[key] = max(low, min(high, float(value)))
+        light_color = options_spec.get("lightColor", "#FFF4E0")
+        if not isinstance(light_color, str):
+            raise RequestError("relight.lightColor 必须是字符串")
+        options["lightColor"] = light_color if re.fullmatch(r"#[0-9a-fA-F]{6}", light_color) else "#FFF4E0"
     return model_id, repo, steps, implemented, options
 
 

@@ -107,6 +107,10 @@ def run_relight(image, spec):
             steps=max(1, int(spec.get("steps") or 16)),
             guidance=float(options.get("cfg") if options.get("cfg") is not None else 2.0),
             seed=int(options.get("seed") if options.get("seed") is not None else 12345),
+            light_x=float(options.get("lightX", 0.42)),
+            light_y=float(options.get("lightY", 0.3)),
+            light_z=float(options.get("lightZ", 0.42)),
+            light_color=str(options.get("lightColor", "#FFF4E0")),
             output_edge=int(spec.get("outputEdge") or 768),
             device=f"cuda:{int(spec['gpuIndex'])}",
         )

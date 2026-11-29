@@ -209,6 +209,7 @@ export function buildChannelList(selected, works, t, groupEntries = null) {
       role: channel.role,
       label: channelLabelOf(t, channel.role),
       url: channel.url || '',
+      testPixels: channel.testPixels || null,
       // 非图片通道（如 atlas.json）不挂 <img src>，防止出现裂图占位。
       thumb: format === 'json' ? '' : (channel.url || ''),
       format,
