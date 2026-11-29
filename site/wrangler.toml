@@ -1,3 +1,8 @@
 name = "aigc-studio"
 compatibility_date = "2026-11-24"
 pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "TELEMETRY_DB"
+database_name = "aigc-studio-telemetry"
+database_id = "d8d926df-45a9-4ee5-9208-6a0366ee69a4"
