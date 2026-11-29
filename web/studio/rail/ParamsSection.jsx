@@ -196,6 +196,7 @@ function AdvancedParamsGrid({
                 type="button"
                 data-thumb-active={stepTier === key ? 'true' : undefined}
                 className={stepTier === key ? 'ofs-step-tick is-on' : 'ofs-step-tick'}
+                aria-pressed={stepTier === key}
                 onClick={() => patchForm({ steps: stepRange[key] })}
               >
                 {`${t(`studio.stepsTier.${key}`)} ${stepRange[key]}`}
@@ -472,8 +473,8 @@ export function ParamsSection({
                     <div className="ofs-quality-local-guide">
                       <p className="ofs-hint">
                         {sizeText
-                          ? formatText(t('studio.qualityMode.localNeedDownload'), { size: sizeText })
-                          : t('studio.qualityMode.localNeedDownloadBare')}
+                          ? formatText(t(activeMode === 'quality' ? 'studio.qualityMode.localNeedDownload' : 'studio.qualityMode.localFastNeedDownload'), { size: sizeText })
+                          : t(activeMode === 'quality' ? 'studio.qualityMode.localNeedDownloadBare' : 'studio.qualityMode.localFastNeedDownloadBare')}
                       </p>
                       {typeof onOpenModelPicker === 'function' ? (
                         <button

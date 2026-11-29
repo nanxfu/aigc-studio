@@ -201,6 +201,7 @@ export function presetSelectPatch(next, current, presets) {
     presetId: target.id,
     qualitySteps: null,
     qualityCfg: null,
+    precisionPreference: '',
   }
   // 精度档跟随模型：有 variants 的模型默认 auto；无 variants 的模型清空，
   // 避免把上一款模型的 compact id 带进请求体。
@@ -224,9 +225,10 @@ export function presetSelectPatch(next, current, presets) {
       patch.height = clampSize(curH * scale)
     }
   }
-  const steps = clampInt(target.steps, LIMITS.steps.min, LIMITS.steps.max, null)
+  const effectiveTarget = effectivePresetForVariant(target, patch.variantId)
+  const steps = clampInt(effectiveTarget.steps, LIMITS.steps.min, LIMITS.steps.max, null)
   if (steps !== null) patch.steps = steps
-  const cfg = clampNumber(target.cfg, LIMITS.cfg.min, LIMITS.cfg.max, null)
+  const cfg = clampNumber(effectiveTarget.cfg, LIMITS.cfg.min, LIMITS.cfg.max, null)
   if (cfg !== null) patch.cfg = cfg
 
   // 视频模型（M4.1）：不跑扩散步数 / CFG，改为套用模型声明的时长 / 分辨率 / 画幅档位；

@@ -27,6 +27,7 @@ import React from 'react'
 import { LIMITS } from '../../../shared/contract.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'
 import { negativePromptActive } from '../../../shared/models-guide.js'
+import { providerVariantPatch } from '../../../shared/variants.js'
 
 import { enhancePromptRequest } from '../../api/resources.js'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
@@ -95,6 +96,7 @@ const EMPTY_FORM = {
   variantId: '',
   qualitySteps: null,
   qualityCfg: null,
+  precisionPreference: '',
   width: 1024,
   height: 1024,
   steps: 4,
@@ -148,7 +150,7 @@ function writeSavedModePreset(mode, presetId) {
   } catch {}
 }
 
-export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', localGpuPresets = [], initialPrompt, initialSession }) {
+export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', localGpuPresets = [], localGpu = null, initialPrompt, initialSession }) {
   const { presets, defaultPreset } = preset
   const localGpuPresetKey = Array.isArray(localGpuPresets) ? localGpuPresets.join(',') : ''
   const saved = initialSession && typeof initialSession === 'object' ? initialSession : null
@@ -247,16 +249,11 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     )
     setForm((prev) => {
       const current = presets.find((item) => item.id === prev.presetId) || null
-      // 本机来源允许自由查看/准备：不因尚未下载而换模型或改动精度及创作参数。
-      if (current && providerChanged && provider === 'local-gpu') return prev
+      // 换来源保持创作模式与参数；只将同一精度偏好映射成该来源可执行的变体。
+      if (current && providerChanged && provider === 'local-gpu') return { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
       if (current && (!providerChanged || allowedOnProvider(current))) {
-        if (providerChanged && prev.variantId && prev.variantId !== 'auto') {
-          const option = current.precisionOptions?.find((item) => item.id === prev.variantId)
-          if (option?.providers && !option.providers.includes(provider)) {
-            const mode = option.mode || 'fast'
-            const compatible = current.precisionOptions.find((item) => item.mode === mode && (!item.providers || item.providers.includes(provider)))
-            return { ...prev, variantId: compatible?.id || 'auto' }
-          }
+        if (provider === 'local-gpu' || (providerChanged && prev.variantId && prev.variantId !== 'auto')) {
+          return { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
         }
         return prev
       }

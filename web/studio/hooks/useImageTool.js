@@ -27,7 +27,7 @@ import React from 'react'
 import { LIMITS, OUTPAINT, OUTPAINT_ENGINE } from '../../../shared/contract.js'
 import { negativePromptActive } from '../../../shared/models-guide.js'
 import { styleLoraCompatibility } from '../../../shared/game-styles.js'
-import { activeQualityModeOf, variantRequestOf } from '../../../shared/variants.js'
+import { activeQualityModeOf, modeSwitchPatch, variantRequestOf } from '../../../shared/variants.js'
 
 import { saveLocalUpscale as saveLocalUpscaleRequest, submitGenerate } from '../../api/resources.js'
 import { formatText, positiveSize } from '../../logic/format.js'
@@ -387,6 +387,9 @@ export function useImageTool({
     const canvas = tool.id === 'outpaint' && sameTool ? previous.canvas : null
     const inherited = restored || (sameTool ? previous : currentForm) || {}
     const sameBase = (inherited.presetId || currentPresetId) === nextPreset.id
+    const outpaintPatch = tool.id === 'outpaint' && nextPreset.id === OUTPAINT_ENGINE.presetId
+      ? modeSwitchPatch(nextPreset, 'fast', inherited, provider)
+      : {}
     setDraft({
       toolId: tool.id,
       target,
@@ -399,6 +402,7 @@ export function useImageTool({
       styleLora: tool.id === 'outpaint' ? null : inherited.styleLora || null,
       steps: sameBase ? inherited.steps ?? null : null,
       cfg: sameBase ? inherited.cfg ?? null : null,
+      ...outpaintPatch,
       mask,
       outpaint: nextOutpaint,
       canvas,

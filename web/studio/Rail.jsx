@@ -341,6 +341,8 @@ export function Rail(props) {
 
         <StyleSection
           variantId={fields.variantId}
+          fields={fields}
+          localGpu={compute?.localGpu}
           t={t}
           activePreset={activePreset}
           provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}

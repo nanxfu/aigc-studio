@@ -56,6 +56,8 @@ import {
   retryOverrides,
 } from '../logic/generate.js'
 import { safeResetPatch } from '../../shared/models-guide.js'
+import { activeQualityModeOf } from '../../shared/variants.js'
+import { styleLoraCompatibility } from '../../shared/game-styles.js'
 import { accountStatusOf } from '../logic/probe.js'
 import { pendingJobsOf, stateJobs } from '../logic/jobs.js'
 import { modePresetCandidateOf, providerNameKeyOf, variantRequestOf } from '../logic/preset.js'
@@ -246,6 +248,7 @@ export function useStudio(props) {
     preset: { presets, defaultPreset },
     provider,
     localGpuPresets,
+    localGpu: state?.localGpu,
     initialPrompt,
     initialSession: !initialPrompt ? savedSession : null,
   })
@@ -1002,6 +1005,10 @@ export function useStudio(props) {
     }
     const requestPreset = capability.preset || effectivePreset
     const body = { ...form.buildBody(overrides, { preset: requestPreset, provider: requestProvider }), provider: requestProvider }
+    if (body.lora && !styleLoraCompatibility(body.lora, requestPreset, requestProvider, activeQualityModeOf(requestPreset, body.variantId)).ok) {
+      ui.fail('invalid_request', t('studio.style.incompatible'))
+      return false
+    }
     if (!(overrides && Object.prototype.hasOwnProperty.call(overrides, 'lora')) && form.form.styleLora && !body.lora) {
       ui.fail('invalid_request', t('studio.style.invalidSelection'))
       return false

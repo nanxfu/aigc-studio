@@ -19,7 +19,7 @@
 
 import { LIMITS, OUTPAINT, OUTPAINT_ENGINE, UPSCALE } from '../../shared/contract.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
-import { effectivePresetForVariant } from '../../shared/variants.js'
+import { activeQualityModeOf, effectivePresetForVariant, modeSwitchPatch } from '../../shared/variants.js'
 
 import { clampInt, clampNumber, clampSize } from './clamp.js'
 import { positiveSize } from './format.js'
@@ -435,6 +435,11 @@ export function buildOutpaintToolBody(input) {
 
   const typed = typeof source.prompt === 'string' ? source.prompt.trim() : ''
   const modernEngine = (preset.id === OUTPAINT_ENGINE.presetId || preset.supportsOutpaint === true) && !canvas.mask
+  // 专用扩图 LoRA 的已验证配方是极速底座，不继承文生图的 Base 质量选择。
+  const outpaintVariant = modernEngine && activeQualityModeOf(preset, source.variantId) === 'quality'
+    ? modeSwitchPatch(preset, 'fast', { variantId: source.variantId }).variantId || 'full'
+    : source.variantId
+  const effectivePreset = effectivePresetForVariant(preset, outpaintVariant)
   // 现代扩图（FLUX.2 Klein 4B + Outpaint LoRA）留空时由 Host 组装触发词，不在 meta 里写英文触发词也不沿用旧提示词；
   // 旧式 9 通道兜底预设仍允许回退原提示词 / 中性扩图词。
   const prompt = modernEngine
@@ -452,11 +457,11 @@ export function buildOutpaintToolBody(input) {
     presetId: preset.id,
     prompt,
     negativePrompt: !modernEngine && source.negativeActive === true ? hintOf(preset) : '',
-    ...(typeof source.variantId === 'string' && source.variantId ? { variantId: source.variantId } : {}),
+    ...(typeof outpaintVariant === 'string' && outpaintVariant ? { variantId: outpaintVariant } : {}),
     width: canvas.width,
     height: canvas.height,
-    steps: presetSteps(preset),
-    cfg: presetCfg(preset),
+    steps: presetSteps(effectivePreset),
+    cfg: presetCfg(effectivePreset),
     seed: '',
     count: 1,
     waitSeconds: 0,

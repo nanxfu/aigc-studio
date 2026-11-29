@@ -564,6 +564,10 @@
   color: var(--ofs-ink);
 }
 
+@media (pointer: coarse) {
+  .ofs-model-variant-chip { min-height: 44px; height: auto; }
+}
+
 .ofs-model-variant-chip.is-on {
   border-color: var(--ofs-accent);
   background: var(--ofs-accent-soft);

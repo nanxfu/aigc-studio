@@ -19,6 +19,9 @@ import {
   activeQualityModeOf,
   effectivePresetForVariant,
   modeSwitchPatch,
+  providerVariantPatch,
+  generationSecondsOf,
+  variantSelectPatch,
   precisionOptionsForMode,
   precisionOptionsOf,
   qualityModesOf,
@@ -33,7 +36,9 @@ import {
   rerollOverrides,
   retryOverrides,
 } from '../web/logic/generate.js'
-import { formSnapshotOf } from '../web/logic/form.js'
+import { formSnapshotOf, formSectionChangesOf } from '../web/logic/form.js'
+import { buildOutpaintToolBody } from '../web/logic/imageTool.js'
+import { JobQueue } from '../server/jobs/queue.js'
 import { presetSelectPatch } from '../web/logic/preset.js'
 import { createSessionRoutes } from '../server/routes/session.js'
 import { createCheckRunner } from './helpers/check.mjs'
@@ -158,7 +163,8 @@ await check('回填 / 变体 / 重试保留产物实际精度档', () => {
   assert.equal(retry.variantId, 'compact-q4')
 
   const oldEntry = { ...entry, item: { ...entry.item, variantId: null } }
-  assert.equal(Object.hasOwn(iteratePatch(oldEntry, {}, PUBLIC_PRESETS, []), 'variantId'), false)
+  assert.equal(iteratePatch(oldEntry, {}, PUBLIC_PRESETS, []).variantId, 'full')
+  assert.equal(rerollOverrides(oldEntry, PUBLIC_PRESETS, [], null).variantId, 'full')
   assert.equal(
     buildGenerateBody(
       { presetId: 'z-image-turbo', prompt: 'cat', variantId: 'full' },
@@ -313,6 +319,67 @@ await check('FLUX.2 Klein 4B 极速/质量挡位联动：auto 保持极速，qua
   assert.deepEqual(qualityCfg, { kind: 'range', cfg: 4, min: 3, max: 5 })
   const sanaCfg = cfgGuidanceOf(PUBLIC_PRESETS.find((item) => item.id === 'sana-sprint-1.6b'))
   assert.deepEqual(sanaCfg, { kind: 'range', cfg: 4.5, min: 3.5, max: 5.5 })
+})
+
+await check('重复选档不改参数，Q8跨模式/来源往返保留，精度修改定位到高级设置', () => {
+  const flux = PUBLIC_PRESETS.find((p) => p.id === 'flux2-klein-4b')
+  const localGpu = { modelStates: Object.fromEntries(['local-q8', 'quality-q4', 'quality-q8'].map(id => [`${flux.id}::${id}`, { ready: true }])) }
+  const quality = { variantId: 'quality-q8', steps: 43, cfg: 4.5 }
+  assert.deepEqual(modeSwitchPatch(flux, 'quality', quality, 'local-gpu', localGpu), {})
+  const fast = { ...quality, ...modeSwitchPatch(flux, 'fast', quality, 'local-gpu', localGpu) }
+  assert.equal(fast.variantId, 'local-q8')
+  const restored = { ...fast, ...modeSwitchPatch(flux, 'quality', fast, 'local-gpu', localGpu) }
+  assert.equal(restored.variantId, 'quality-q8')
+  assert.equal(restored.steps, 43)
+  assert.equal(restored.cfg, 4.5)
+  const cloud = { ...restored, ...providerVariantPatch(flux, restored, 'kaggle', localGpu) }
+  assert.equal(cloud.variantId, 'quality')
+  assert.equal(cloud.precisionPreference, 'q8')
+  assert.equal(providerVariantPatch(flux, cloud, 'local-gpu', localGpu).variantId, 'quality-q8')
+  const q4 = { ...restored, ...variantSelectPatch(flux, 'quality-q4', restored, 'local-gpu', localGpu) }
+  assert.equal(q4.precisionPreference, 'q4')
+  assert.equal(formSectionChangesOf(q4, formSnapshotOf(restored)).advanced, true)
+  assert.equal(presetSelectPatch(flux, quality, [flux]).steps, 32)
+})
+
+await check('旧作品复用不借用当前质量档，质量非法步数入队前拒绝', () => {
+  const flux = PUBLIC_PRESETS.find((p) => p.id === 'flux2-klein-4b')
+  const form = { presetId: flux.id, variantId: 'quality', prompt: 'portrait', width: 1024, height: 1024, steps: 32, cfg: 4 }
+  const image = { path: 'outputs/legacy/01.png', width: 1024, height: 1024 }
+  const entry = { image, item: { presetId: flux.id, prompt: 'legacy', params: { prompt: 'legacy', steps: 4, cfg: 1 }, images: [image] } }
+  const patch = iteratePatch(entry, form, [flux])
+  assert.equal(patch.variantId, 'full')
+  const body = buildGenerateBody(form, { overrides: rerollOverrides(entry, [flux]) })
+  assert.equal(body.variantId, 'full')
+  assert.equal(body.steps, 4)
+  assert.equal(retryOverrides(entry.item).variantId, 'full')
+  const queue = new JobQueue({ ctx: {}, session: { snapshot: () => ({ state: 'ready' }) }, defaultPreset: flux.id, options: { getProvider: () => 'kaggle' } })
+  queue.runNext = async () => {}
+  for (const steps of [4, 19, 51, 32.5]) assert.equal(queue.submit({ ...form, steps }).ok, false)
+  assert.equal(queue.jobs.length, 0)
+  for (const steps of [20, 32, 50]) assert.equal(queue.submit({ ...form, steps }).ok, true)
+  const missing = queue.submit({ ...form, steps: null, cfg: '' })
+  assert.equal(missing.job.params.steps, 32)
+  assert.equal(missing.job.params.cfg, 4)
+  assert.equal(queue.submit({ ...form, variantId: 'full', steps: 32 }).ok, false)
+  assert.equal(queue.submit(body).ok, true)
+})
+
+await check('扩图使用专用极速配方，质量和本机不展示基础极速耗时', () => {
+  const flux = PUBLIC_PRESETS.find((p) => p.id === 'flux2-klein-4b')
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const body = buildOutpaintToolBody({ preset: flux, variantId: 'quality', targetPath: 'outputs/source/01.png', canvas: { image: png, width: 1024, height: 1024, content: { x: 128, y: 128, width: 768, height: 768 } } })
+  assert.equal(body.variantId, 'full')
+  assert.equal(body.steps, 4)
+  assert.equal(body.cfg, 1)
+  const queue = new JobQueue({ ctx: {}, session: { snapshot: () => ({ state: 'ready' }) }, defaultPreset: flux.id, options: { getProvider: () => 'kaggle' } })
+  queue.runNext = async () => {}
+  assert.equal(queue.submit(body).ok, true)
+  assert.equal(queue.submit({ ...body, variantId: 'quality', steps: 32, cfg: 4 }).ok, false)
+  assert.equal(generationSecondsOf(flux, 'quality', 'kaggle'), null)
+  assert.equal(generationSecondsOf(flux, 'quality-q8', 'local-gpu'), null)
+  assert.equal(generationSecondsOf(flux, 'full', 'kaggle'), flux.steadySeconds)
+  assert.equal(generationSecondsOf(flux, 'full', 'kaggle', { steps: 32 }), null)
 })
 
 summary()

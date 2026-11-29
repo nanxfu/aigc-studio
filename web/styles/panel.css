@@ -870,6 +870,7 @@
 }
 
 .ofs-seed-field input { font-variant-numeric: tabular-nums; }
+.ofs-seed-field input::placeholder { color: var(--ofs-ink-2); opacity: 1; }
 
 .ofs-seed-hint {
   display: flex;
@@ -2031,6 +2032,15 @@
   font-weight: 600;
 }
 
+.ofs-style-chip:disabled {
+  color: var(--ofs-ink-2);
+  background: transparent;
+  cursor: default;
+}
+
+.ofs-style-availability { margin-inline-start: 5px; font-weight: 400; }
+.ofs-style-conflict { display: grid; gap: 8px; }
+
 .ofs-style-lock {
   appearance: none;
   display: inline-flex;
@@ -2094,4 +2104,10 @@
 
 .ofs-style-warn {
   color: var(--ofs-warn-ink);
+}
+
+@media (pointer: coarse) {
+  .ofs-step-tick,
+  .ofs-style-chip,
+  .ofs-style-conflict .ofs-chip { min-height: 44px; height: auto; }
 }

@@ -22,7 +22,7 @@ import {
   workshopComputeProfileOf,
 } from '../../shared/workshop-compute.js'
 import { presetProvidersOf } from '../../shared/models-guide.js'
-import { FULL_VARIANT_ID, resolveVariant } from '../../shared/variants.js'
+import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
 import { generateCloudImage } from '../image-api.js'
 import { createLogger } from '../log.js'
 import { saveJobOutput } from '../output.js'
@@ -1059,6 +1059,10 @@ export class JobQueue {
       )
       return variant
     }
+    if (tool !== 'upscale') {
+      const sampling = validateVariantSampling(preset, variant, request)
+      if (!sampling.ok) return sampling
+    }
     // 只有请求显式带 variantId（auto / full / 具体 id）才把精度写进产物；
     // 旧客户端完全不传时只按满血执行，不改变既有 meta / 画廊形状。
     const variantRecorded = (typeof request.variantId === 'string' && request.variantId.trim() !== '') || (hostProvider === 'local-gpu' && preset?.id === 'flux2-klein-4b')
@@ -1093,6 +1097,9 @@ export class JobQueue {
       && preset?.id === OUTPAINT_ENGINE.presetId
       && Boolean(reference?.imageB64)
       && !reference?.maskB64
+    if (isModernOutpaint && variant?.mode === 'quality') {
+      return { ok: false, code: 'invalid_request', message: '当前扩图配方仅支持极速底座，请切换极速档后重试' }
+    }
     if (isModernOutpaint && Buffer.from(reference.imageB64, 'base64').length > LIMITS.referenceImages.maxBytes) {
       const limitMb = Math.round((LIMITS.referenceImages.maxBytes / 1024 / 1024) * 10) / 10
       return {
@@ -1186,8 +1193,8 @@ export class JobQueue {
             : '',
         width: normalizeDimension(request.width, preset.size, LIMITS.width),
         height: normalizeDimension(request.height, preset.size, LIMITS.height),
-        steps: clampInt(request.steps, LIMITS.steps.min, LIMITS.steps.max, variant?.steps ?? preset.steps),
-        cfg: clampNumber(request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
+        steps: clampInt(request.steps == null || request.steps === '' ? variant?.steps ?? preset.steps : request.steps, LIMITS.steps.min, LIMITS.steps.max, variant?.steps ?? preset.steps),
+        cfg: clampNumber(request.cfg == null || request.cfg === '' ? variant?.cfg ?? preset.cfg : request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
         seed,
         count: clampInt(request.count, LIMITS.count.min, LIMITS.count.max, LIMITS.count.min),
       }

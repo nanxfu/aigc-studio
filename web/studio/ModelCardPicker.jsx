@@ -15,6 +15,7 @@
 import React from 'react'
 
 import { evaluatePresetLocalFit } from '../../shared/gpu-benchmark.js'
+import { activeQualityModeOf, generationSecondsOf } from '../../shared/variants.js'
 import {
   localGpuAssetOf,
   localGpuAssetsForPreset,
@@ -104,10 +105,10 @@ function descriptionOf(preset, isEn, t) {
   return value[isEn ? 'en' : 'zh'] || value.zh || value.en || ''
 }
 
-function etaOf(t, preset) {
-  if (preset.steadySeconds === null || preset.steadySeconds === undefined) return ''
-  const seconds = Number(preset.steadySeconds)
-  return Number.isFinite(seconds) ? `~${formatSeconds(t, seconds)}` : ''
+function etaOf(t, preset, variantId = '', provider = '') {
+  const seconds = generationSecondsOf(preset, variantId, provider)
+  return seconds !== null ? `~${formatSeconds(t, seconds)}`
+    : activeQualityModeOf(preset, variantId) === 'quality' ? t('studio.qualityMode.timeUnknown') : ''
 }
 
 function posterOf(preset) {
@@ -326,8 +327,8 @@ export function ModelCardPicker(props) {
   const [selectedLocalVariants, setSelectedLocalVariants] = React.useState({})
   const localVariantOf = (item) => {
     if (!item?.id) return ''
-    if (item.id === requestedPresetId && requestedVariantId !== undefined) return requestedVariantId
     if (Object.prototype.hasOwnProperty.call(selectedLocalVariants, item.id)) return selectedLocalVariants[item.id]
+    if (item.id === requestedPresetId && requestedVariantId !== undefined) return requestedVariantId
     if (item.id === value && variantId) return variantId
     const variants = localGpuAssetsForPreset(item.id)
     if (variants.length > 1) {
@@ -461,6 +462,12 @@ export function ModelCardPicker(props) {
       }
     }
   }, [open, requestedPresetId, requestedVariantId])
+
+  React.useEffect(() => {
+    if (!open && value && variantId) {
+      setSelectedLocalVariants((previous) => previous[value] === variantId ? previous : { ...previous, [value]: variantId })
+    }
+  }, [open, value, variantId])
 
   React.useEffect(() => {
     pendingLocalSelectRef.current = null
@@ -709,7 +716,7 @@ export function ModelCardPicker(props) {
     )
   }
 
-  const eta = etaOf(t, active)
+  const eta = etaOf(t, active, variantId, provider)
   const poster = posterOf(active)
   const activeName = nameOf(active)
   // 触发器宽度按当前模型目录里最长的“模型名 / 耗时”预留；隐藏候选只参与
@@ -940,9 +947,10 @@ export function ModelCardPicker(props) {
                         : gated
                           ? t(LABELS.gatedHint)
                           : undefined)
-                const optionEta = localContext && localFit?.estSeconds
+                const selectedVariant = localContext ? targetLocalVariant : selected ? variantId : ''
+                const optionEta = localContext && localFit?.estSeconds && activeQualityModeOf(preset, selectedVariant) !== 'quality'
                   ? `~${formatSeconds(t, localFit.estSeconds)}`
-                  : etaOf(t, preset)
+                  : etaOf(t, preset, selectedVariant, localContext ? 'local-gpu' : provider)
                 const description = descriptionOf(preset, isEn, t)
                 const showVendor = cloudVendorId && activeTab?.value !== cloudVendorId
                 const cost = Number(preset.cloud?.[preset.mediaType === 'video' ? 'estCostPerVideo' : 'estCostPerImage'])

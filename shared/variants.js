@@ -254,14 +254,10 @@ export function effectivePresetForVariant(preset, variantId) {
   if (!raw || raw === AUTO_VARIANT_ID || raw === FULL_VARIANT_ID) return preset
   const option = optionOf(preset, raw) || variantOf(preset, raw)
   if (!option || typeof option !== 'object') return preset
-  const hasOverride = option.tier !== undefined
-    || option.steps !== undefined
-    || option.cfg !== undefined
-    || option.cfgRange !== undefined
-    || option.stepRange !== undefined
-  if (!hasOverride) return preset
   return {
     ...preset,
+    // 基础预设的实测不能冒充另一套权重的实测。
+    steadySeconds: firstFiniteNumber(option.steadySeconds, option.measured?.steadySeconds),
     ...(option.tier !== undefined ? { tier: option.tier } : {}),
     ...(option.steps !== undefined ? { steps: option.steps } : {}),
     ...(option.cfg !== undefined ? { cfg: option.cfg } : {}),
@@ -307,6 +303,72 @@ export function variantModeAllowedForProvider(preset, mode, provider) {
   return options.some((item) => providerAllowedOf(preset, item, effectiveProvider))
 }
 
+/** 实际可执行的选项；本机的 full 是兼容别名，不是 FP16 权重。 */
+function modeOptionsForProvider(preset, mode, provider) {
+  return precisionOptionsForMode(preset, mode).filter((item) => (
+    providerAllowedOf(preset, item, provider)
+    && !(provider === 'local-gpu' && preset?.id === 'flux2-klein-4b' && item.id === FULL_VARIANT_ID)
+  ))
+}
+
+function precisionPreferenceOf(preset, form) {
+  const current = optionOf(preset, form?.variantId)?.precisionTier
+  return ['q4', 'q8'].includes(current) ? current : form?.precisionPreference || ''
+}
+
+function pickModeVariant(preset, mode, form, provider, localGpu) {
+  const options = modeOptionsForProvider(preset, mode, provider)
+  const preferred = precisionPreferenceOf(preset, form)
+  return options.find((item) => preferred && item.precisionTier === preferred)
+    || (provider === 'local-gpu' && localGpu
+      ? options.find((item) => localGpuModelStateOf(preset.id, localGpu, item.id).downloaded)
+      : null)
+    || options[0]
+    || null
+}
+
+/** 换来源保留模式和采样参数，并把精度偏好解析成该来源的实际权重。 */
+export function providerVariantPatch(preset, form = {}, provider = '', localGpu = null) {
+  const options = precisionOptionsOf(preset)
+  if (options.length < 2) return {}
+  const source = providerOf(provider)
+  const current = options.find((item) => item.id === form.variantId)
+  const preference = precisionPreferenceOf(preset, form)
+  if (form.variantId === AUTO_VARIANT_ID && source !== 'local-gpu') return {}
+  if (current && modeOptionsForProvider(preset, activeQualityModeOf(preset, form.variantId), source).some((item) => item.id === current.id)) return {}
+  const target = pickModeVariant(preset, activeQualityModeOf(preset, form.variantId), form, source, localGpu)
+  if (!target) return {}
+  return { variantId: target.id, ...(preference ? { precisionPreference: preference } : {}) }
+}
+
+/** 耗时只引用当前权重的已知数据；本机和未实测变体不沿用云端基础值。 */
+export function generationSecondsOf(preset, variantId, provider = '', fields = null) {
+  if (!preset || provider === 'local-gpu') return null
+  const effective = effectivePresetForVariant(preset, variantId)
+  if (fields && ((fields.steps != null && Number(fields.steps) !== Number(effective.steps))
+    || (fields.width != null && Number(fields.width) !== Number(effective.size))
+    || (fields.height != null && Number(fields.height) !== Number(effective.size)))) return null
+  return effective !== preset
+    ? firstFiniteNumber(effective.steadySeconds)
+    : firstFiniteNumber(preset.steadySeconds, preset.measured?.steadySeconds)
+}
+
+/** 双模式模型的有效采样范围，由 Host 入队兜底，其他模型保留原有自定义步数能力。 */
+export function validateVariantSampling(preset, variant, request) {
+  if (!(qualityModesOf(preset).hasModes || preset?.variants?.some((item) => item.mode === 'quality')) || !variant) return { ok: true }
+  const raw = request?.steps
+  if (raw === undefined || raw === null || raw === '') return { ok: true }
+  const steps = Number(raw)
+  const range = variant.stepRange
+  const valid = Number.isInteger(steps) && (range
+    ? steps >= range.min && steps <= range.max && (steps - range.min) % (range.step || 1) === 0
+    : steps === variant.steps)
+  if (valid) return { ok: true }
+  return { ok: false, code: 'invalid_request', message: range
+    ? `当前质量档采样步数须为 ${range.min}–${range.max}，请调整后重试`
+    : `当前极速档固定 ${variant.steps} 步，请切换质量档后再调整步数` }
+}
+
 function clampStepValue(value, stepRange, fallback) {
   if (value === null || value === undefined || value === '') return fallback
   const num = Number(value)
@@ -328,21 +390,15 @@ export function modeSwitchPatch(preset, nextMode, form = {}, provider = '', loca
   if (!info.hasModes) return {}
   const currentMode = activeQualityModeOf(preset, form?.variantId)
   const effectiveProvider = providerOf(provider)
-  const pickLocalReady = (options) => {
-    if (effectiveProvider !== 'local-gpu' || !localGpu) return null
-    return options.find((item) => localGpuModelStateOf(preset.id, localGpu, item.id).downloaded) || null
-  }
+  if (currentMode === nextMode) return {}
+  const target = pickModeVariant(preset, nextMode, form, effectiveProvider, localGpu)
+  if (!target) return {}
+  const precisionPreference = precisionPreferenceOf(preset, form)
+  const preferencePatch = precisionPreference ? { precisionPreference } : {}
   if (nextMode === 'fast') {
-    const fastOptions = precisionOptionsForMode(preset, 'fast')
-    const allowedFast = fastOptions.filter((item) => providerAllowedOf(preset, item, effectiveProvider))
-    const readyFast = pickLocalReady(allowedFast)
-    const variantId = readyFast
-      ? readyFast.id
-      : effectiveProvider === 'local-gpu'
-        ? (allowedFast.find((item) => item.precisionTier === 'q4')?.id || allowedFast[0]?.id || FULL_VARIANT_ID)
-        : (allowedFast.length > 1 ? AUTO_VARIANT_ID : (allowedFast[0]?.id || FULL_VARIANT_ID))
     const patch = {
-      variantId,
+      ...preferencePatch,
+      variantId: target.id,
       steps: Number.isFinite(Number(preset?.steps)) ? Number(preset.steps) : 4,
       cfg: Number.isFinite(Number(preset?.cfg)) ? Number(preset.cfg) : 1,
     }
@@ -353,17 +409,12 @@ export function modeSwitchPatch(preset, nextMode, form = {}, provider = '', loca
     return patch
   }
   if (nextMode === 'quality') {
-    const qualityOptions = precisionOptionsForMode(preset, 'quality')
-    const allowedQuality = qualityOptions.filter((item) => providerAllowedOf(preset, item, effectiveProvider))
-    const target = pickLocalReady(allowedQuality)
-      || allowedQuality[0]
-      || qualityOptions[0]
-    if (!target) return {}
     const defaultSteps = Number.isFinite(Number(target.steps)) ? Number(target.steps) : 32
     const defaultCfg = Number.isFinite(Number(target.cfg)) ? Number(target.cfg) : 4
     const steps = clampStepValue(form?.qualitySteps, target.stepRange, defaultSteps)
     const cfg = form?.qualityCfg !== null && form?.qualityCfg !== undefined && form?.qualityCfg !== '' && Number.isFinite(Number(form.qualityCfg)) ? Number(form.qualityCfg) : defaultCfg
     return {
+      ...preferencePatch,
       variantId: target.id,
       steps,
       cfg,
@@ -382,6 +433,8 @@ export function variantSelectPatch(preset, variantId, form = {}, provider = '', 
   if (!preset || !id) return {}
   const prevMode = activeQualityModeOf(preset, form?.variantId)
   const nextMode = activeQualityModeOf(preset, id)
+  const tier = optionOf(preset, id)?.precisionTier
+  const preferencePatch = ['q4', 'q8'].includes(tier) ? { precisionPreference: tier } : {}
   if (prevMode !== nextMode) {
     const patch = modeSwitchPatch(preset, nextMode, form, provider, localGpu)
     const effective = effectivePresetForVariant(preset, id)
@@ -391,7 +444,7 @@ export function variantSelectPatch(preset, variantId, form = {}, provider = '', 
       patch.steps = Number(effective.steps)
       if (Number.isFinite(Number(effective?.cfg))) patch.cfg = Number(effective.cfg)
     }
-    return { ...patch, variantId: id }
+    return { ...patch, ...preferencePatch, variantId: id }
   }
-  return { variantId: id }
+  return { ...preferencePatch, variantId: id }
 }

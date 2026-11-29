@@ -2051,7 +2051,7 @@ await check('渲染：精度档按钮按实际档位铺满一行，并给出下�
     props.form.form.variantId = 'full'
     const fullTree = await client.rerenderRaw()
     text = collectText(fullTree).join(' | ')
-    assert.ok(text.includes('画质优先'), '满血档要说明画质优先')
+    assert.ok(text.includes('完整精度'), '精度说明不与出图质量档混用')
     assert.ok(text.includes('下载约 30.6 GB'), '满血档也要展示下载体积')
 
     props.compute.provider = 'colab'
@@ -2160,7 +2160,7 @@ await check('渲染：极速/质量挡位联动切换并解锁连续步数区间
   try {
     const fastTree = await client.mountRaw(client.components.Rail, props)
     let text = collectText(fastTree).join(' | ')
-    assert.ok(text.includes('出图挡位'), '显示出图挡位')
+    assert.ok(text.includes('出图档位'), '显示出图档位')
     assert.ok(text.includes('4 步 · 极速锁定'), '极速挡锁定 4 步，不渲染无效步数区间')
     assert.ok(text.includes('推荐 1'), '极速挡 CFG 推荐跟随当前模型（1）')
 

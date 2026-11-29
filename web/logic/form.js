@@ -218,6 +218,7 @@ export function formSectionChangesOf(form, baseline) {
     negative: textOf(current.negative) !== textOf(base.negative),
     advanced:
       current.steps !== base.steps
+      || textOf(current.variantId) !== textOf(base.variantId)
       || current.cfg !== base.cfg
       || textOf(current.seed) !== textOf(base.seed)
       || current.duration !== base.duration

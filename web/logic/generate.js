@@ -20,6 +20,7 @@
 
 import { LIMITS, UPSCALE, VIDEO } from '../../shared/contract.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
+import { effectivePresetForVariant } from '../../shared/variants.js'
 import { runConditionsOf } from './runConditions.js'
 import { clampInt, clampNumber, clampSize, parseSeed } from './clamp.js'
 import { positiveSize } from './format.js'
@@ -322,15 +323,19 @@ function recallOf(entry, presets) {
   const height = positiveSize(image && image.height)
     ?? positiveSize(params && params.height)
     ?? positiveSize(preset && preset.size)
-  const steps = finiteNumber(params && params.steps) ?? finiteNumber(preset && preset.steps)
-  const cfg = finiteNumber(params && params.cfg) ?? finiteNumber(preset && preset.cfg)
+  const effectivePreset = effectivePresetForVariant(preset, item?.variantId)
+  const steps = finiteNumber(params && params.steps) ?? finiteNumber(effectivePreset && effectivePreset.steps)
+  const cfg = finiteNumber(params && params.cfg) ?? finiteNumber(effectivePreset && effectivePreset.cfg)
   const seed = finiteNumber(image && image.seed) ?? finiteNumber(params && params.seed)
   const negative = params && typeof params.negativePrompt === 'string' ? params.negativePrompt : null
   // 视频参数（M4.1）：回填 / 重试时保持同一时长 / 分辨率 / 画幅。
   const duration = finiteNumber(params && params.duration)
   const resolution = params && typeof params.resolution === 'string' ? params.resolution : ''
   const ratio = params && typeof params.ratio === 'string' ? params.ratio : ''
-  const variantId = item && typeof item.variantId === 'string' ? item.variantId.trim() : ''
+  // 无档位记录的旧作品来自基础权重，不能借用当前表单的质量底座。
+  const variantId = item && typeof item.variantId === 'string' && item.variantId.trim()
+    ? item.variantId.trim()
+    : (preset?.precisionOptions?.length > 1 ? 'full' : '')
   const loraNorm = normalizeLoraSpec(params && params.lora)
   const lora = loraNorm.ok ? loraNorm.value : null
   return {
@@ -803,7 +808,7 @@ export function retryOverrides(source) {
   if (references.length > 0) overrides.references = references
   const presetId = holder.presetId || params.presetId || ''
   if (presetId) overrides.presetId = presetId
-  const variantId = holder.variantId || params.variantId || ''
+  const variantId = holder.variantId || params.variantId || (presetId ? 'full' : '')
   if (typeof variantId === 'string' && variantId.trim()) overrides.variantId = variantId.trim()
   const loraNorm = normalizeLoraSpec(params.lora)
   if (loraNorm.ok && loraNorm.value) overrides.lora = loraNorm.value

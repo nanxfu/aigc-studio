@@ -16,10 +16,11 @@ import {
   STYLE_LORA_UNSUPPORTED_PROVIDERS,
   styleLoraById,
   loraFamilyOf,
+  styleLoraCompatibility,
 } from '../../../shared/game-styles.js'
 import { importLocalLora } from '../../api/localModels.js'
 import { desktop } from '../../runtime.js'
-import { activeQualityModeOf } from '../../../shared/variants.js'
+import { activeQualityModeOf, modeSwitchPatch } from '../../../shared/variants.js'
 import { formatText } from '../../logic/format.js'
 import { Icon } from '../icons.jsx'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
@@ -39,6 +40,8 @@ export function StyleSection({
   patchForm,
   changed = false,
   variantId = '',
+  fields = {},
+  localGpu = null,
 }) {
   const loader = String(activePreset?.pipeline?.loader || activePreset?.loraLoader || '').trim()
   const supportedModel = Boolean(
@@ -56,6 +59,8 @@ export function StyleSection({
   const [localPath, setLocalPath] = React.useState('')
   const [importState, setImportState] = React.useState({ busy: false, message: '' })
   const family = loraFamilyOf(activePreset)
+  const mode = activeQualityModeOf(activePreset, variantId)
+  const compatibility = styleLoraCompatibility(styleLora, activePreset, provider, mode)
   async function importFile(path = localPath) {
     if (!path || importState.busy) return
     setImportState({ busy: true, message: '' })
@@ -160,20 +165,37 @@ export function StyleSection({
           <div className="ofs-style-chips" role="radiogroup" aria-label={t('studio.style.title')}>
             {STYLE_CHOICES.filter((item) => item.id === 'none' || item.id === 'custom' || (family === 'flux2' && activePreset.id === 'flux2-klein-4b')).map((item) => {
               const selected = activeId === item.id
+              const incompatible = item.id !== 'none' && item.id !== 'custom'
+                && !styleLoraCompatibility(item, activePreset, provider, mode).ok
               return (
                 <button
                   key={item.id}
                   type="button"
                   role="radio"
                   aria-checked={selected}
+                  disabled={incompatible}
+                  title={incompatible ? t('studio.style.fastOnly') : undefined}
                   className={selected ? 'ofs-style-chip is-on' : 'ofs-style-chip'}
                   onClick={() => selectStyle(item.id)}
                 >
                   {t(`studio.style.preset.${item.id}`)}
+                  {incompatible ? <span className="ofs-style-availability">{t('studio.style.fastOnly')}</span> : null}
                 </button>
               )
             })}
           </div>
+
+          {styleLora && !compatibility.ok ? (
+            <div className="ofs-style-conflict" role="status">
+              <p className="ofs-style-warn">{t('studio.style.incompatible')}</p>
+              <div className="ofs-style-chips">
+                <button type="button" className="ofs-chip" onClick={() => patchForm({ styleLora: null })}>{t('studio.style.removeConflict')}</button>
+                {compatibility.reason === 'mode' && mode === 'quality' ? (
+                  <button type="button" className="ofs-chip" onClick={() => patchForm(modeSwitchPatch(activePreset, 'fast', { ...fields, variantId }, provider, localGpu))}>{t('studio.style.useFast')}</button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           {activeId !== 'none' ? (
             <>

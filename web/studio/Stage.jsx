@@ -10,6 +10,7 @@ import { getLanguage } from '../i18n.js'
 import { referenceListOf, referenceUrlOf } from '../logic/reference.js'
 import { IMAGE_TOOLS, toolPromptPlaceholderOf } from '../logic/imageTool.js'
 import { OUTPAINT_ENGINE } from '../../shared/contract.js'
+import { activeQualityModeOf, generationSecondsOf } from '../../shared/variants.js'
 import { normalizeOutpaintContent } from '../logic/outpaint.js'
 import { deviceShortOf, jobCountText, providerLabelOf } from '../logic/status.js'
 import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '../logic/video.js'
@@ -521,7 +522,8 @@ export function Stage(props) {
     const frameRatio = isVideoDraft
       ? videoFrameRatioOf(fields, preset, activeJob)
       : ratioOf(fields.width, fields.height)
-    const steady = preset && Number.isFinite(Number(preset.steadySeconds)) ? Number(preset.steadySeconds) : null
+    const steady = generationSecondsOf(preset, fields.variantId, compute.provider, fields)
+    const qualityTiming = activeQualityModeOf(preset, fields.variantId) === 'quality'
     const videoModeLabel = refs.length >= 2
       ? t('studio.stage.videoModeTransition')
       : refs.length === 1
@@ -598,10 +600,10 @@ export function Stage(props) {
                 {!draftCard.pending && !activeJob && !draftCard.prompt ? (
                   <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
                 ) : null}
-                {!draftCard.pending && !activeJob && steady !== null ? (
+                {!draftCard.pending && !activeJob && (steady !== null || qualityTiming) ? (
                   <p className="ofs-exposure">
                     <span className="ofs-exposure-rule" aria-hidden="true" />
-                    {t('studio.stage.steady')} {formatSeconds(t, steady)}
+                    {steady !== null ? <>{t('studio.stage.steady')} {formatSeconds(t, steady)}</> : t('studio.qualityMode.timeUnknown')}
                     <span className="ofs-exposure-rule" aria-hidden="true" />
                   </p>
                 ) : null}
@@ -641,7 +643,8 @@ export function Stage(props) {
       ? videoFrameRatioOf(fields, preset, activeJob)
       : ratioOf(jobParams.width || fields.width, jobParams.height || fields.height)
     // 曝光单：这台机器在这个预设上大概多久出一张，先给个准话再让人点生成。
-    const steady = preset && Number.isFinite(Number(preset.steadySeconds)) ? Number(preset.steadySeconds) : null
+    const steady = generationSecondsOf(preset, fields.variantId, compute.provider, fields)
+    const qualityTiming = activeQualityModeOf(preset, fields.variantId) === 'quality'
     const videoModeLabel = refs.length >= 2
       ? t('studio.stage.videoModeTransition')
       : refs.length === 1
@@ -703,10 +706,10 @@ export function Stage(props) {
                   <p className="ofs-empty-title">{t(isVideoDraft ? 'studio.stage.videoDraftTitle' : 'studio.stage.empty')}</p>
                   <p className="ofs-muted">{stopped ? t('studio.stage.stoppedHint') : (isVideoDraft ? videoDraftHintText : t('studio.stage.emptyHint'))}</p>
                   <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
-                  {steady !== null ? (
+                  {steady !== null || qualityTiming ? (
                     <p className="ofs-exposure">
                       <span className="ofs-exposure-rule" aria-hidden="true" />
-                      {t('studio.stage.steady')} {formatSeconds(t, steady)}
+                      {steady !== null ? <>{t('studio.stage.steady')} {formatSeconds(t, steady)}</> : t('studio.qualityMode.timeUnknown')}
                       <span className="ofs-exposure-rule" aria-hidden="true" />
                     </p>
                   ) : null}
