@@ -82,6 +82,25 @@ try {
     assert.equal(conflicting.status, 409, 'same job ID cannot silently select another quantized model')
   } finally { await bridge.stop() }
   assert.ok(JobQueue.prototype.generationBudgetMs.call({ options: { generateTimeoutMs: 600000 } }, { provider: 'local-gpu', variantId: 'quality-q4' }) >= 3600000)
+
+  // 安全删除：删除单个变体时保留其他变体仍在复用的共享文件；删完所有变体后清理共享文件
+  const del1 = await setup.removeModel(presetId, 'quality-q8')
+  assert.equal(del1.ok, true)
+  assert.ok(del1.removedFiles.some((p) => p.endsWith('base-q8.gguf')))
+  assert.ok(!del1.removedFiles.some((p) => p.endsWith('vae.safetensors') || p.endsWith('qwen.gguf')), '共享组件受引用保护不得误删')
+  assert.equal(await readFile(join(modelsDir, 'vae.safetensors'), 'utf8'), 'same-vae')
+  assert.equal(readLocalGpuConfig({ root, env }).config.models[`${presetId}::quality-q8`], undefined)
+
+  await setup.removeModel(presetId, 'local-q4')
+  await setup.removeModel(presetId, 'local-q8')
+  const delLast = await setup.removeModel(presetId, 'quality-q4')
+  assert.equal(delLast.ok, true)
+  assert.ok(delLast.removedFiles.some((p) => p.endsWith('vae.safetensors')))
+  assert.ok(delLast.removedFiles.some((p) => p.endsWith('qwen.gguf')))
+  const afterAllConfig = readLocalGpuConfig({ root, env }).config
+  assert.equal(Object.keys(afterAllConfig.models).length, 0)
+  assert.equal(afterAllConfig.modelPath, '')
+
   await setup.dispose()
-  console.log('PASS four variants, shared downloads, HF token, exact config/bridge selection, readiness and quality timeout')
+  console.log('PASS four variants, shared downloads, HF token, exact config/bridge selection, readiness, safe removal and quality timeout')
 } finally { await rm(root, { recursive: true, force: true }) }

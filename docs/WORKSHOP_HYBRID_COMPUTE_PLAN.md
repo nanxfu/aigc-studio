@@ -1,6 +1,6 @@
 # 工坊强本机 GPU 混合调度与云/本地智能推荐方案
 
-> **状态**：M4.2f Phase A/B 工程闭环已完成并补齐离线修补（2026-11-27）；**Phase C 真机 CUDA 校验因当前开发机无 NVIDIA GPU 暂缓**，待后续具备 N 卡条件时补测。
+> **状态**：M4.2f Phase A/B 工程闭环已完成并补齐离线修补（2026-11-27）；**Phase C 真机 CUDA 校验因当前开发机无 NVIDIA GPU 暂缓**，待后续具备 N 卡条件时补测。算力作用域与云端通道路由增补见 §9。
 > **定位**：M4.2f 专项规划。基于既有 `hardwareProbe`、`shared/workshop-compute.js`、独立 `uv` PyTorch/CUDA 运行时（`server/local-cuda-runner.js`）与 `JobQueue` 统一串行队列，在**不增加重复架构、不打断用户当前工作流**的前提下，为工坊所有算子建立「端侧 ONNX → 本机 CUDA → 云端 GPU」三层算力分级、状态徽章与双向非侵入式切换推荐机制。
 > **关联基准**：[`WORKSHOP_COMPUTE.md`](WORKSHOP_COMPUTE.md)（PBR 本地/云端基线）、[`LOCAL_INFERENCE_AND_MODELS_PLAN.md`](LOCAL_INFERENCE_AND_MODELS_PLAN.md)（端侧 WebGPU/WASM ONNX 管线）、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e 深度与打光模型清单）。
 
@@ -70,7 +70,7 @@
 
 - 在 `server/jobs/queue.js` 真正执行 `compute: 'local'` 的工坊任务前，再次执行一次只读 `hardwareProbe`（耗时毫秒级）：
   - 若当时因用户另开了游戏/渲染器导致 `vramFreeMb` 跌破阈值，立即中止本地拉起，返回结构化可恢复提示（`推荐切换云端重试`），绝不硬着头皮 OOM 崩溃；
-  - 若选择或判定走 `'cloud'`，沿用既有 `workshopCloudProvider(provider)` 逻辑把任务稳妥排入云端 GPU 队列，商业生图 API / Vulkan 模式下默认借道既有云卡配置（不修改用户主生图设置）。
+  - 若选择或判定走 `'cloud'`，工坊队列按统一规则选定执行来源：显式工坊通道偏好优先；自动模式依次复用活跃云 GPU 会话、创作云 GPU 来源、已配置云 GPU 来源，最后回退 Kaggle（不修改创作来源设置）。
 
 ---
 
@@ -105,7 +105,7 @@
 
 1. **规则一：用户主来源为云 GPU，且本机算力充裕时 → 非阻塞顶部轻提示条**
    - 触发条件（全部满足才显示）：
-     - 用户当前激活的全局 GPU Provider 为云端源（`kaggle` / `colab` / `salad` / `private-worker`）；
+     - 用户当前创作来源为云端 GPU（`kaggle` / `colab` / `salad` / `private-worker`）；
      - 当前工坊面板所选工具/高质量模型经 `evaluateWorkshopCompute` 判定为 `localEligible === true` 且 `recommended === 'local'`；
      - 当前执行位置仍停留在 `'cloud'`，且用户未在偏好中关闭该算子的本机建议。
    - UI 呈现：在工坊工作区顶部提示条或参数卡执行区上方展示一条轻提示（**严禁用 modal 弹窗阻塞操作**）：
@@ -150,6 +150,7 @@
 
 - `shared/workshop-compute.js` 新增 `WORKSHOP_COMPUTE_PROFILES` / `evaluateWorkshopCompute`，统一输出 `tier / localEligible / recommended / badge / reasonCode / needsDownload / downloadText`；`evaluateLocalPbr` 保持旧形状。
 - `/api/local-models/hardware` 与 `/api/state.hardware` 返回 `localWorkshop: { envCached, cachedModels }`，旧 `localPbr.prepared` 保留一个版本周期。
+- `/api/state.settings.workshopCloudProvider` 保存显式工坊云端通道偏好，清空值恢复自动模式；`workshopConfiguredProviders` 为工坊通道选择控件提供已配置来源列表。
 - 前端 PBR / 深度 / IC-Light 分别记忆执行偏好；四态徽章与首次下载体积来自同一评估器；云端主来源 + 未缓存时默认停云端，并显示非阻塞「切换为本机运行 / 继续用云端」提示。
 - `server/local-cuda-runner.js` 复用既有 `runtime/local-pbr/` 与 `worker/local_workshop.py`，本地 PBR 继续走 Marigold 双管线，深度 / IC-Light 复用 `game_ops.py` 同源算法；执行前重新探测硬件，Windows 使用 `taskkill /T /F`、POSIX 使用独立进程组终止；`useStudio.js` 放行 `cloud-api` 下的工坊本地/云端执行，`uv venv --seed` 预装深度依赖并增加无 `git` 安装回退，工坊取消深度同步取消队列任务。
 - 离线验收：`npm run build`、`contract` 4/4、`client` 全组（[check-client-workshop.mjs](file:///d:/document/development/aigc-studio/test/check-client-workshop.mjs) 46/46）、`worker` 641/641、[host-local-pbr.mjs](file:///d:/document/development/aigc-studio/test/host-local-pbr.mjs) 15/15 均通过；真实 Chromium 核对 PBR / 深度 / IC-Light 三态侧栏（1440×900 / 900×560），提示条完整可见且无横向溢出。
@@ -178,14 +179,14 @@
 
 > 状态：2026-11-29 已完成 §9.1–9.4。独立 `workshopCloudProvider` 只记录显式通道选择；自动模式按活跃云 GPU 会话、创作云 GPU 来源、已配置云 GPU、Kaggle 回退的顺序解析。普通创作请求仍由 `compute.provider` 决定，工坊请求只在显式选择时带云通道提示，Host 队列确定最终执行 provider。
 
-### 9.1 目标语义边界（详见 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互规划算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施)）
+### 9.1 目标语义边界（详见 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施)）
 
 1. **模型选择卡收敛到创作页**：仅在 `studio` 视图渲染 `ModelCardPicker`，切至 `workshop` 或 `gallery` 时隐藏，消除无关模型预设带来的心智负担。
 2. **创作算力与工坊算力解耦**：顶栏 `compute.provider` 仅决定「创作」生图 / 视频后端；工坊（含 `mesh3d`）在端侧、本机 CUDA 与云端通道间按工具能力自治，不因创作源而拦截、也不反写创作配置。
 3. **显式「工坊云端通道」替代写死回退**：
-   - 当创作源本身为云端 GPU（`kaggle` / `colab` / `salad` / `private-worker`）时，工坊与 3D 默认就近复用，不另开会话；
-   - 当创作源为 `cloud-api` 或 `local-gpu` 时，工坊读取独立持久化的云端通道偏好（支持在已配置的云端 GPU 来源间切换，而非固定写死 `kaggle`），并在工坊参数区 / 3D 提交区就地展示与切换；
-   - 解除 `server/jobs/queue.js` 与 `Mesh3DAction.jsx` 对 `mesh3d` 在 `cloud-api` / `local-gpu` 下的前置拒绝。
+   - 实际执行来源与创作来源分开；`cloud-api` / `local-gpu` 下仍允许提交云端工坊任务，不改写创作来源；
+   - 用户显式保存的工坊通道优先；自动模式按活跃云 GPU 会话、创作云 GPU 来源、已配置云 GPU 来源、Kaggle 回退的顺序解析；
+   - 工坊参数区 / 3D 提交区可选择并持久化工坊云端通道。自动解析结果不写入偏好。
 4. **顶栏算力胶囊承担全局会话监管**：即使当前处在工坊借用模式（`session.provider !== compute.provider`），顶栏算力胶囊也必须显式提示当前活跃的借用云端会话并提供直达日志与关机/断开入口，确保配额与按秒计费（如 Salad）始终可控。
 
 ### 9.2 实施与验证
@@ -193,5 +194,5 @@
 - `ModelCardPicker` 仅在 `studio` 视图挂载；顶栏算力与队列入口在工坊 / 作品库持续可用。
 - `/api/state.settings.workshopCloudProvider` 与运行设置存储支持 `kaggle / colab / salad / private-worker` 或清空为自动复用；工坊参数区、3D 面板提供就地选择，只展示已配置通道并保留当前选项。自动解析结果不写入该设置。
 - `/api/generate` 的 `mesh3d` 与 `/api/workshop/op` 接受独立工坊云通道提示；队列在入队时确定运行 provider，local workshop 仍进入本机 CUDA runner。`cloud-api` 和 `local-gpu` 不再阻断云端工坊与图生 3D。
-- 会话快照提供 `startedByJob` / `startedByWorkshopJob`，`session.json` 可选持久化 `startInitiator` 与 `workshopUsed` 以便恢复；客户端快照提供活动工坊任务，顶栏按任务来源与会话 provider 匹配提示“工坊借用”，弹层展示实际会话并提供日志、停止与会话来源设置，同时保留创作来源选择状态。本机 CUDA 工坊执行不标记云端会话。
-- 离线验证：client 全组、contract 全组、`settings-host`、`host-local-pbr`、`host-mesh3d` 与 `npm run build` 通过。
+- 会话快照提供 `startedByJob` / `startedByWorkshopJob` / `workshopUsed`；新写入的 `session.json` 持久化 `startInitiator` 与 `workshopUsed`，旧记录缺字段时分别按 `null` / `false` 恢复。客户端快照提供活动工坊任务，顶栏按任务来源与会话 provider 匹配提示“工坊借用”，弹层展示实际会话并提供日志、停止与会话来源设置，同时保留创作来源选择状态。本机 CUDA 工坊执行不标记云端会话。
+- 离线验证（2026-11-29 收口）：全量 `npm test` **88/88 步**、`npm run build:web`、`host-local-pbr` **18/18**、`session-restore` **88 项**与 `host-mesh3d` **15/15** 通过。

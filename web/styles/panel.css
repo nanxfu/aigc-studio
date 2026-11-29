@@ -1153,6 +1153,19 @@
   text-wrap: balance;
 }
 
+.ofs-quality-local-guide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ofs-quality-local-guide .ofs-hint {
+  flex: 1 1 160px;
+  margin: 0;
+}
+
 /* ── 底部生成 ───────────────────────────────────────────────── */
 .ofs-panel-foot {
   position: relative;

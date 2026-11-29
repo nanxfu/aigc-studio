@@ -12,8 +12,9 @@
 import React from 'react'
 
 import { Icon } from './icons.jsx'
-import { controlLocalGpuSetup, fetchLocalGpuConfig, fetchLocalGpuSetup, fetchLocalHardware, probeLocalGpuConfig } from '../api/localModels.js'
+import { fetchLocalGpuConfig, fetchLocalHardware, probeLocalGpuConfig } from '../api/localModels.js'
 import { fetchAppSettings, fetchLlmModels, fetchSettings, probeSalad, probeWorker, saveAppSettings, saveSettings } from '../api/resources.js'
+import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { setLanguage } from '../i18n.js'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
@@ -130,9 +131,17 @@ export function SettingsDrawer(props) {
   const [localGpuView, setLocalGpuView] = React.useState(null)
   const [localGpuProbe, setLocalGpuProbe] = React.useState(null)
   const [localGpuProbing, setLocalGpuProbing] = React.useState(false)
-  const [localGpuSetup, setLocalGpuSetup] = React.useState(null)
-  const [localGpuSetupWorking, setLocalGpuSetupWorking] = React.useState(false)
   const [localGpuHardware, setLocalGpuHardware] = React.useState(null)
+  const refreshLocalGpuState = React.useCallback(async () => {
+    try {
+      const next = await fetchLocalGpuConfig()
+      if (next?.ok && next.config) setLocalGpuView(normalizeLocalGpuView(next.config))
+    } catch {}
+    try { compute?.refreshState?.() } catch {}
+  }, [compute?.refreshState])
+  const gpuSetup = useLocalGpuSetup({ onReady: refreshLocalGpuState })
+  const localGpuSetup = gpuSetup.setup
+  const localGpuSetupWorking = gpuSetup.working
   const [llmModels, setLlmModels] = React.useState([])
   const [llmModelsLoading, setLlmModelsLoading] = React.useState(false)
   const [llmModelsError, setLlmModelsError] = React.useState(null)
@@ -196,9 +205,7 @@ export function SettingsDrawer(props) {
       const normalized = normalizeLocalGpuView(result.config)
       setLocalGpuView(normalized)
     }).catch(() => {})
-    fetchLocalGpuSetup().then((result) => {
-      if (alive && result?.ok && result.setup) setLocalGpuSetup(result.setup)
-    }).catch(() => {})
+    void gpuSetup.refresh()
     fetchLocalHardware().then((result) => {
       if (alive && result?.ok && result.hardware) setLocalGpuHardware(result.hardware)
     }).catch(() => {})
@@ -206,34 +213,6 @@ export function SettingsDrawer(props) {
       alive = false
     }
   }, [appReloadKey])
-
-  React.useEffect(() => {
-    if (!localGpuSetup || !['probing', 'checking', 'downloading', 'saving'].includes(localGpuSetup.phase)) return undefined
-    let alive = true
-    let timer = null
-    const poll = async () => {
-      const result = await fetchLocalGpuSetup()
-      if (!alive) return
-      if (result?.ok && result.setup) {
-        setLocalGpuSetup(result.setup)
-        if (['probing', 'checking', 'downloading', 'saving'].includes(result.setup.phase)) timer = setTimeout(poll, 1000)
-      } else {
-        timer = setTimeout(poll, 2000)
-      }
-    }
-    timer = setTimeout(poll, 450)
-    return () => { alive = false; clearTimeout(timer) }
-  }, [localGpuSetup?.phase])
-
-  React.useEffect(() => {
-    if (localGpuSetup?.phase !== 'ready') return
-    let alive = true
-    fetchLocalGpuConfig().then((result) => {
-      if (!alive || !result?.ok || !result.config) return
-      setLocalGpuView(normalizeLocalGpuView(result.config))
-    }).catch(() => {})
-    return () => { alive = false }
-  }, [localGpuSetup?.phase])
 
   useFocusTrap({ panelRef, initialFocusRef: closeRef, returnFocusRef: openerRef, onClose: exiting ? undefined : requestClose })
 
@@ -296,27 +275,14 @@ export function SettingsDrawer(props) {
 
   async function prepareLocalGpu() {
     if (localGpuSetupWorking || localGpuProbing || saving) return
-    setLocalGpuSetupWorking(true)
-    const result = await controlLocalGpuSetup('start')
-    setLocalGpuSetupWorking(false)
-    if (!result?.ok || !result.setup) {
-      setLocalGpuSetup((previous) => ({ ...previous, phase: 'error', message: result?.message || t('studio.settings.localGpu.setupUnavailable') }))
-      return
-    }
-    setLocalGpuSetup(result.setup)
-    const next = await fetchLocalGpuConfig()
-    if (next?.ok && next.config) {
-      const normalized = normalizeLocalGpuView(next.config)
-      setLocalGpuView(normalized)
-    }
+    const result = await gpuSetup.start()
+    if (!result?.ok || !result.setup) return
+    await refreshLocalGpuState()
   }
 
   async function cancelLocalGpuSetup() {
     if (localGpuSetupWorking) return
-    setLocalGpuSetupWorking(true)
-    const result = await controlLocalGpuSetup('cancel')
-    setLocalGpuSetupWorking(false)
-    if (result?.ok && result.setup) setLocalGpuSetup(result.setup)
+    await gpuSetup.cancel()
   }
 
   /**
@@ -799,6 +765,13 @@ export function SettingsDrawer(props) {
                     onProbeLocalGpu={testLocalGpu}
                     onPrepareLocalGpu={prepareLocalGpu}
                     onCancelLocalGpuSetup={cancelLocalGpuSetup}
+                    onOpenLocalModels={() => {
+                      pendingWorkshopRef.current = null
+                      if (activeTab !== 'local-models') hasSwitchedTabRef.current = true
+                      setCloseRequested(false)
+                      setVisitedTabs(previous => new Set([...previous, 'local-models']))
+                      setActiveTab('local-models')
+                    }}
                   />
                 ) : null}
               </>
@@ -833,8 +806,15 @@ export function SettingsDrawer(props) {
             </fieldset>
             {visitedTabs.has('local-models') ? (
               <fieldset hidden={activeTab !== 'local-models'} disabled={saving || llmSaving || uiSaving} className="ofs-settings-pane-wrap">
-                <SettingsLocalModelsSection t={t} onStateChange={reportLocalModels} navigationBusy={anySaving}
-                  onOpenWorkshop={props.onOpenWorkshop ? (tool, task) => { pendingWorkshopRef.current = { tool, task }; requestClose() } : null} />
+                <SettingsLocalModelsSection
+                  t={t}
+                  localGpu={localGpuView || compute?.localGpu || null}
+                  hardware={localGpuHardware || compute?.hardware || null}
+                  onLocalGpuChanged={refreshLocalGpuState}
+                  onStateChange={reportLocalModels}
+                  navigationBusy={anySaving}
+                  onOpenWorkshop={props.onOpenWorkshop ? (tool, task) => { pendingWorkshopRef.current = { tool, task }; requestClose() } : null}
+                />
               </fieldset>
             ) : null}
             {visitedTabs.has('update') ? (

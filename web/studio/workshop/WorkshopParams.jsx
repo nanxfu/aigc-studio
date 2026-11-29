@@ -402,10 +402,7 @@ function SpatialDepthSetup(props) {
       : depthBusy === 'local' ? 'studio.workshop.depth.loadingLocalCuda'
         : 'studio.workshop.depth.loadingCloud')
     : ready ? readyText : t('studio.workshop.depth.empty')
-  const capability = depthExecution === 'local' ? depthLocalCapability
-    : evaluateWorkshopCompute(computeHardware, {
-        op: 'depth', model: depthExecution === 'cloud' ? depthCloudModel : 'da3-small',
-      })
+  const isQualityDepth = depthExecution === 'local' || depthExecution === 'cloud'
   return (
     <div className="ofs-workshop-depth-setup">
       <div className="ofs-workshop-depth-state" data-ready={ready ? 'true' : 'false'}
@@ -423,20 +420,21 @@ function SpatialDepthSetup(props) {
           <div className="ofs-field">
             <span className="ofs-workshop-field-label">
               <span>{t('studio.workshop.depth.execution')}</span>
-              <ComputeBadge t={t} evaluation={capability} />
             </span>
             <SegmentedControl ariaLabel={t('studio.workshop.depth.execution')}
               options={[
                 { value: 'edge', label: t('studio.workshop.depth.execution.edge') },
-                { value: 'local', label: t('studio.workshop.depth.execution.localCuda'),
-                  disabled: !depthLocalCapability?.localEligible,
-                  title: !depthLocalCapability?.localEligible ? localNoteOf(t, depthLocalCapability) : undefined },
-                { value: 'cloud', label: t('studio.workshop.depth.execution.cloud') },
+                { value: 'quality', label: t('studio.workshop.depth.execution.quality') },
               ]}
-              value={depthExecution} onChange={setDepthExecution} disabled={disabled || Boolean(depthBusy)} />
+              value={isQualityDepth ? 'quality' : 'edge'}
+              onChange={(next) => {
+                if (next === 'edge') setDepthExecution('edge')
+                else setDepthExecution(depthLocalCapability?.localEligible ? 'local' : 'cloud')
+              }}
+              disabled={disabled || Boolean(depthBusy)} />
           </div>
           <fieldset className="ofs-workshop-spatial-fields" disabled={disabled || Boolean(depthBusy)}>
-            {depthExecution === 'edge' ? (
+            {!isQualityDepth ? (
               <>
                 <ModelTierField
                   t={t}
@@ -451,14 +449,40 @@ function SpatialDepthSetup(props) {
               </>
             ) : (
               <>
+                <div className="ofs-field ofs-workshop-compute">
+                  <span className="ofs-workshop-field-label">
+                    <span>{t('studio.workshop.pbr.execution')}</span>
+                    <ComputeBadge t={t} evaluation={depthLocalCapability} />
+                  </span>
+                  <SegmentedControl
+                    ariaLabel={t('studio.workshop.pbr.execution')}
+                    className="ofs-workshop-compute-seg"
+                    options={[
+                      {
+                        value: 'local',
+                        label: t('studio.workshop.depth.execution.localCuda'),
+                        disabled: !depthLocalCapability?.localEligible,
+                        title: !depthLocalCapability?.localEligible ? localNoteOf(t, depthLocalCapability) : undefined,
+                      },
+                      { value: 'cloud', label: t('studio.workshop.pbr.execution.cloud') },
+                    ]}
+                    value={depthExecution === 'local' ? 'local' : 'cloud'}
+                    onChange={setDepthExecution}
+                    disabled={disabled || Boolean(depthBusy)}
+                  />
+                  <p className="ofs-workshop-compute-note" role="status">
+                    {depthExecution === 'local'
+                      ? localNoteOf(t, depthLocalCapability)
+                      : (depthLocalCapability?.localEligible
+                          ? t('studio.workshop.depth.cloudNote')
+                          : t(COMPUTE_REASON_KEY[depthLocalCapability?.reasonCode] || 'studio.workshop.compute.reason.checking'))}
+                  </p>
+                </div>
                 <ModelTierField t={t}
                   fieldLabel={t(depthExecution === 'cloud' ? 'studio.workshop.depth.cloudModel' : 'studio.workshop.depth.localModel')}
                   models={spatialModels(t, WORKSHOP.depth.models.filter((model) => model.runtime === 'gpu-worker'))}
                   value={depthExecution === 'cloud' ? depthCloudModel : depthLocalModel}
                   onChange={depthExecution === 'cloud' ? setDepthCloudModel : setDepthLocalModel} />
-                {depthExecution === 'local' ? (
-                  <p className="ofs-workshop-compute-note">{localNoteOf(t, depthLocalCapability)}</p>
-                ) : null}
               </>
             )}
           </fieldset>

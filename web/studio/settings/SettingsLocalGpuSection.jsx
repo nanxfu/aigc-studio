@@ -27,6 +27,7 @@ export function SettingsLocalGpuSection({
   onCancelSetup = null,
   disabled = false,
   onProbe,
+  onOpenLocalModels = null,
 }) {
   const engineReady = Boolean(view && (view.engineReady || view.ok))
   const setupBusy = setupWorking || ['probing', 'checking', 'downloading', 'saving'].includes(setup?.phase)
@@ -128,7 +129,15 @@ export function SettingsLocalGpuSection({
         </p>
       ) : null}
 
-      <LocalModelStorageField t={t} collapsible />
+      <LocalModelStorageField t={t} collapsible localGpu={view} />
+      {typeof onOpenLocalModels === 'function' ? (
+        <div className="ofs-local-gpu-models-link">
+          <button type="button" className="ofs-text-action" onClick={onOpenLocalModels}>
+            <span>{t('studio.settings.localGpu.manageModels')}</span>
+            <Icon name="chevronRight" size={12} />
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

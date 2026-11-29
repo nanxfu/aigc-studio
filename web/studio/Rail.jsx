@@ -101,10 +101,19 @@ export function Rail(props) {
   // 精度选择器的 tooltip 里，避免同一块区域重复解释。轻量档给下载体积与诚实的
   // Salad 冷启区间（节点带宽不可控，实测 5.5–29.8 分钟，不承诺固定 SLA）。
   const precisionOptions = precisionOptionsOf(activePreset)
-  const precisionSelected = variantRequestOf(activePreset, fields.variantId)
+  const precisionSelectedRaw = variantRequestOf(activePreset, fields.variantId)
+  const isLocalProvider = compute?.provider === 'local-gpu'
+  const precisionSelected = isLocalProvider
+    && activePreset?.id === 'flux2-klein-4b'
+    && precisionSelectedRaw === 'auto'
+    ? precisionOptions.find((item) => item.id === 'local-q4')?.id || precisionSelectedRaw
+    : precisionSelectedRaw
   const precisionOption = precisionOptions.find((item) => item && item.id === precisionSelected) || null
+  const precisionShortTag = isLocalProvider && precisionOption
+    ? (precisionOption.precision?.match(/\b(Q[0-9]+)(?:_[A-Z0-9]+)?\b/i)?.[1]?.toUpperCase() || precisionOption.precision || '')
+    : ''
   const precisionHint = (() => {
-    if (!precisionOption) return ''
+    if (!precisionOption || isLocalProvider) return ''
     const gb = Number(precisionOption.downloadGb)
     const size = Number.isFinite(gb) && gb > 0 ? gb.toFixed(1) : ''
     const provider = compute && typeof compute.provider === 'string' ? compute.provider : ''
@@ -190,8 +199,9 @@ export function Rail(props) {
     : [
         frameSizeText,
         ratioId || t('studio.rail.custom'),
+        precisionShortTag,
         `${countValue} ${t('unit.image')}`,
-      ]
+      ].filter(Boolean)
 
   // 导入图焦点隔离（M2.6）：舞台停在裸导入图（或其无参数放大产物）时，左栏整体锁定。
   // 判定口径只在组合层做一次（`isImportLockedOf`），这里只读布尔值，避免两处漂移。
@@ -341,12 +351,13 @@ export function Rail(props) {
         />
 
         <ParamsSection
-          onLocalGpuChanged={compute?.refreshState}
           t={t}
           isEn={isEn}
           fields={fields}
           activePreset={activePreset}
           provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}
+          localGpu={compute?.localGpu || null}
+          onOpenModelPicker={ui?.openModelPicker}
           patchForm={patchForm}
           applyCfg={applyCfg}
           resetSeed={resetSeed}

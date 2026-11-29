@@ -2528,6 +2528,7 @@ export function Workshop(props) {
     && (tool === 'depth-fx' || (tool === 'relight' && params.relight.tab === 'physical')),
   )
   const canShowDepth = Boolean(depthReady && ['depth-fx', 'relight'].includes(tool))
+  const isRelightOrbChannel = ['source', 'relit'].includes(channel)
   const stageInteraction = showDepthPreview
     ? null
     : tool === 'depth-fx'
@@ -2539,7 +2540,10 @@ export function Workshop(props) {
           brushMode: params.depthFx.brushMode,
           onPointer: handleSpatialPointer,
         }
-      : tool === 'relight' && ['physical', 'cloud'].includes(params.relight.tab) && (!spatialBypass || params.relight.tab === 'cloud')
+      : tool === 'relight'
+        && ['physical', 'cloud'].includes(params.relight.tab)
+        && !compareSpatial
+        && isRelightOrbChannel
         ? {
             mode: 'relight',
             ai: params.relight.tab === 'cloud',

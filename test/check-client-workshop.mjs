@@ -843,6 +843,32 @@ await check('M4.2f 本机能算力：非阻塞切换条、深度本机 GPU 与�
     depthClient.unmount()
   }
 
+  const depthNoGpuClient = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    const mounted = workshopProps(depthNoGpuClient, {
+      initialEntry: sourceEntry,
+      props: {
+        initialTool: 'depth-fx',
+        initialDepthExecution: 'edge',
+        compute: { provider: 'kaggle', hardware: { ...hardware, gpus: [] } },
+        testSourcePixels: testPixels,
+      },
+    })
+    let tree = await depthNoGpuClient.mountRaw(depthNoGpuClient.components.Workshop, mounted.props)
+    const setupEdge = nodesByClass(tree, 'ofs-workshop-depth-setup')[0]
+    assert.equal(nodesByClass(setupEdge, 'ofs-workshop-compute-badge').length, 0, '端侧秒算下不显示冗余或建议上云徽章')
+    assert.equal(findNodes(setupEdge, (n) => n.type === 'button' && n.props['data-thumb-key'] === 'local').length, 0, '端侧秒算下不混入不可点击的本机 GPU 档位')
+    buttonByText(setupEdge, '高质量').props.onClick()
+    tree = await depthNoGpuClient.rerenderRaw()
+    const setupQuality = nodesByClass(tree, 'ofs-workshop-depth-setup')[0]
+    assert.equal(nodesByClass(setupQuality, 'ofs-workshop-compute-badge')[0]?.props['data-badge'], 'cloud-recommended')
+    assert.equal(buttonByText(setupQuality, '本机 GPU').props.disabled, true)
+    assert.equal(buttonByText(setupQuality, '云端').props['aria-pressed'], 'true')
+    assert.ok(collectText(setupQuality).join('').includes('NVIDIA'), '高质量模式下需在面板内说明本机 GPU 不可用原因')
+  } finally {
+    depthNoGpuClient.unmount()
+  }
+
   const relightClient = await createTestClient({ now: NOW, responses: {}, testBuild: true })
   try {
     const mounted = workshopProps(relightClient, {
@@ -2884,6 +2910,12 @@ await check('M4.2e 动态打光：物理光源层可拖动，AI 轨道隐藏光�
     nodesByClass(tree, 'ofs-workshop-depth-preview')[0].props.onClick()
     tree = await client.rerenderRaw()
     assert.equal(nodesByClass(tree, 'ofs-workshop-depth-preview')[0].props['aria-pressed'], 'false')
+    nodesByClass(tree, 'ofs-workshop-spatial-compare')[0].props.onClick()
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-workshop-spatial-light'), 0, '对比原图时应隐藏光球')
+    nodesByClass(tree, 'ofs-workshop-spatial-compare')[0].props.onClick()
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-workshop-spatial-light'), 1)
     buttonByText(tree, 'AI 环境光重绘').props.onClick()
     tree = await client.rerenderRaw()
     assert.equal(countByClass(tree, 'ofs-workshop-spatial-light'), 1, 'AI 轨道应复用光球控光方向图')
@@ -2898,6 +2930,11 @@ await check('M4.2e 动态打光：物理光源层可拖动，AI 轨道隐藏光�
     assert.equal(mounted.actionState.ops[0].options.lightX, 0.4)
     assert.equal(mounted.actionState.ops[0].options.lightY, 0.5)
     assert.equal(mounted.actionState.ops[0].options.lightColor, '#FFF4E0')
+    buttonByText(tree, '实时物理光').props.onClick()
+    tree = await client.rerenderRaw()
+    nodesByClass(tree, 'ofs-workshop-cancel')[0].props.onClick()
+    tree = await client.rerenderRaw()
+    assert.equal(countByClass(tree, 'ofs-workshop-spatial-light'), 1, '取消重置参数后物理光球应保持可见并可继续拖光')
   } finally {
     client.unmount()
   }

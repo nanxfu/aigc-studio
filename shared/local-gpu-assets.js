@@ -234,8 +234,103 @@ export function localGpuModelStateOf(presetId, localGpu = null, variantId) {
   }
 }
 
-export function localGpuAssetBytesOf(presetId) {
-  return localGpuAssetOf(presetId)?.bytes ?? 0
+export function localGpuAssetBytesOf(presetId, variantId = '') {
+  return localGpuAssetOf(presetId, variantId)?.bytes ?? 0
+}
+
+/** 列出指定预设关联的所有本机资产（主条目 + 精度/模式变体）。 */
+export function localGpuAssetsForPreset(presetId) {
+  const id = typeof presetId === 'string' ? presetId.trim() : ''
+  if (!id) return []
+  const list = []
+  const base = LOCAL_GPU_MODEL_ASSETS[id]
+  if (base) {
+    const defaultVariantId = id === 'flux2-klein-4b' ? 'local-q4' : ''
+    list.push({
+      ...base,
+      key: id,
+      presetId: id,
+      variantId: defaultVariantId,
+      mode: base.mode || 'fast',
+      precision: base.precision || (id === 'flux2-klein-4b' ? 'Q4_0' : ''),
+    })
+  }
+  const prefix = `${id}::`
+  for (const [key, item] of Object.entries(LOCAL_GPU_VARIANT_ASSETS)) {
+    if (!key.startsWith(prefix) || !item) continue
+    list.push({
+      ...item,
+      key,
+      presetId: id,
+      variantId: item.id,
+      mode: item.mode || 'fast',
+      precision: item.precision || '',
+    })
+  }
+  return list
+}
+
+/** 返回全部已登记的本机生图资产与变体列表，供设置页统一管理。 */
+export function localGpuAllModelAssets() {
+  const seen = new Set()
+  const list = []
+  for (const presetId of Object.keys(LOCAL_GPU_MODEL_ASSETS)) {
+    for (const item of localGpuAssetsForPreset(presetId)) {
+      if (seen.has(item.key)) continue
+      seen.add(item.key)
+      list.push(item)
+    }
+  }
+  return list
+}
+
+/** 从 `/api/state.localGpu` 推导已在本地就绪的文件名集合（含共享 VAE / 文本编码器）。 */
+export function localGpuReadyFilesOf(localGpu = null) {
+  const set = new Set()
+  if (Array.isArray(localGpu?.readyFiles)) {
+    for (const name of localGpu.readyFiles) {
+      if (typeof name === 'string' && name) set.add(name)
+    }
+  }
+  const states = localGpu?.modelStates
+  if (states && typeof states === 'object') {
+    for (const [key, state] of Object.entries(states)) {
+      if (!state || state.ready !== true) continue
+      const asset = localGpuAssetOf(key)
+      for (const file of asset?.files ?? []) {
+        if (file?.file) set.add(file.file)
+      }
+    }
+  }
+  return set
+}
+
+/** 扣除本地已就绪的共享文件后，计算某资产还需增量下载的字节数。 */
+export function localGpuNeededBytesOf(asset, localGpuOrReadyFiles = null) {
+  if (!asset || asset.available === false) return 0
+  const files = Array.isArray(asset.files) ? asset.files : []
+  const readySet = localGpuOrReadyFiles instanceof Set
+    ? localGpuOrReadyFiles
+    : localGpuReadyFilesOf(localGpuOrReadyFiles)
+  if (readySet.size === 0) return asset.bytes ?? 0
+  return files.reduce((sum, file) => sum + (readySet.has(file.file) ? 0 : (Number(file.bytes) || 0)), 0)
+}
+
+/** 按文件名去重统计已就绪本机生图模型在磁盘上的实际总字节数。 */
+export function localGpuDiskUsageBytesOf(localGpu = null) {
+  const states = localGpu?.modelStates
+  if (!states || typeof states !== 'object') return 0
+  const seen = new Map()
+  for (const [key, state] of Object.entries(states)) {
+    if (!state || state.ready !== true) continue
+    const asset = localGpuAssetOf(key)
+    for (const file of asset?.files ?? []) {
+      if (file?.file && !seen.has(file.file)) seen.set(file.file, Number(file.bytes) || 0)
+    }
+  }
+  let total = 0
+  for (const bytes of seen.values()) total += bytes
+  return total
 }
 
 export function localGpuEngineOf(backend = 'vulkan') {

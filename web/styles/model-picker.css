@@ -533,6 +533,54 @@
   color: var(--ofs-ink-3);
 }
 
+.ofs-model-variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.ofs-model-variant-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 999px;
+  background: var(--ofs-surface);
+  color: var(--ofs-ink-2);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.ofs-model-variant-chip:hover {
+  border-color: var(--ofs-ink-4);
+  color: var(--ofs-ink);
+}
+
+.ofs-model-variant-chip.is-on {
+  border-color: var(--ofs-accent);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+  font-weight: 600;
+}
+
+.ofs-model-variant-chip .ofs-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.ofs-model-variant-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
 .ofs-model-name {
   flex: 1 1 auto;
   min-width: 0;

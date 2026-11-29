@@ -31,6 +31,7 @@ import {
   variantLabelOf,
   variantModeAllowedForProvider,
   variantRequestOf,
+  variantSelectPatch,
 } from '../../shared/variants.js'
 
 // 维持既有对外出口：`web/logic/preset.js` 仍是客户端引用算力来源判定的统一入口。
@@ -48,6 +49,7 @@ export {
   variantLabelOf,
   variantModeAllowedForProvider,
   variantRequestOf,
+  variantSelectPatch,
 }
 
 import { clampInt, clampNumber, clampSize } from './clamp.js'

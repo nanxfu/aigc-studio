@@ -1,6 +1,6 @@
 # M4.4 专项规划：云端 GPU 3D 资产自部署闭环
 
-> **状态（2026-11-28）**：a-1 已完成，a-2/a-3/a-4 工程闭环已落地；**真实 RTX 3090 连续三次几何生成、GLB 回传/落盘/预览/缩略图写回已通过**（§6）。验收发现的 Transformers 5 DINOv2 权重兼容和 headless PyMeshLab/libGL 依赖已修复。T4 修复后推理仍因 Kaggle 排队未完成，故 a-2 的 T4 指标继续保留；SPAR3D、24GB PBR 容器与新 Worker 镜像发布仍待实施。
+> **状态（2026-11-29）**：a-1/a-2/a-3 与 a-4 客户端和 Host 提交流程已实现；工坊真实 UI 点击验收仍待补。**真实 RTX 3090 连续三次几何生成、GLB 回传/落盘/预览/缩略图写回已通过**（§6）。T4 指标、SPAR3D、24GB PBR 容器与新 Worker 镜像发布仍待实施。工坊云路由及来源语义以 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
 > **上位文档**：[`ROADMAP.md`](ROADMAP.md)、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)
 
 ---
@@ -48,7 +48,7 @@
    - **Host（[`server/`](../server/)）**：
      - [`shared/contract.js`](../shared/contract.js) 使用专门的 `MESH3D` 参数边界与 `limits.mesh3d`：3D 是任务不是通道，不登记进 `WORKSHOP.tools`，也不写 `meta.channels[]`；
      - [`server/output.js`](../server/output.js) 的 `saveJobOutput` 支持 `mediaType === 'mesh3d'`：落盘前校验 GLB，将二进制写入 **`01.glb`**，在 `meta.json` 写 `mediaType: 'mesh3d'`。首次预览写回 `preview.png`，供作品库/胶片条静态展示；
-     - 确保 `GET /api/file` 对 `.glb` 返回正确的 MIME（`model/gltf-binary`）与 Range 支持。
+     - `GET /api/file` 对 `.glb` 返回 `model/gltf-binary` 并支持 Range；工坊执行来源和创作来源分离见 SPEC §5.30。
    - **前端（[`web/`](../web/)）**：
      - **`three@0.180.0`** 按需懒加载（`GLTFLoader` + `OrbitControls` + 轻量环境光/方向光，仅打开 3D 产物时动态 `import()`）；
      - 新增 **`web/studio/stage/Mesh3DViewer.jsx`**：支持鼠标旋转缩放、线框切换（Wireframe）、法线着色切换、自动居中归一化尺寸、底部保留一键导出 `.glb`（后续可扩展导出 `.zip` 拆解贴图包）；
@@ -88,16 +88,16 @@
 - 扩散旧管线先卸载，源图 RGBA 完整保留并检查真实 Alpha 内容，空透明/全不透明均拒绝。5 步 turbo、256 marching cubes、目标面数简化、GLB 上限 30 MiB、执行期至少 6 GiB 空闲显存。任务结束及失败均关闭源图、释放管线并清 CUDA 缓存。单独的 `mesh3d-models/<revision>/` 缓存按 LRU 限额 30 GiB，仅清理自身 revision 目录，不影响其他模型与预挂载目录。
 - **a-3 代码与浏览器验收完成**：Three.js / GLTFLoader / OrbitControls 懒加载独立 chunk（约 594 kB，gzip 151 kB）。真实 GLB 加载、居中缩放、鼠标与方向键/加减键、材质/线框/法线、复位、导出、上下文丢失重试与离开 dispose。单例交互上下文；静态列表使用 `preview.png` 或立方体占位 + `3D` 标记。
 - `POST /api/mesh3d/preview` 仅接受当前工作区已登记且通过 GLB 校验的作品，验证 PNG 尺寸、分块 CRC、压缩像素长度后原子写入 320×320 PNG；历史读取透传 `previewUrl`。源图/越界路径/假 PNG 不可写。GLB 外部资源拒绝，网格与材质资源必须内嵌。
-- **a-4 工程与真实产物闭环通过，工坊真实点击提交待补**：工坊「游戏与 3D」末端 + 舞台动作坞「转 3D 模型」。`mesh3d` 仍是任务而非 `WORKSHOP.tools` 通道。表单显示面数、非商用许可和预计耗时；透明像素、最小长边、云端来源检查，输入缩至 1024 并保留 `reference.sourcePath`。复用串行队列，提交后避免重复点击，失败可恢复；完成后仅在仍查看原作品的工坊时打开模型，后台完成不抢焦点。3D 版本继承概念图 → 去背的父链；图片编辑与参考槽拒绝把 GLB 当 PNG。
+- **a-4 客户端入口与 Host 提交流程已实现；真实 UI 点击提交待验收**：工坊末端和舞台动作坞接入独立 `mesh3d` 任务。表单显示面数、许可和耗时；校验透明内容与最小尺寸、输入缩至 1024 并保留 `reference.sourcePath`。创作来源不再阻断提交；实际工坊云 GPU 按 SPEC §5.30 路由。复用串行队列，提交防重入、失败可恢复，后台完成不抢焦点；图片编辑与参考槽拒绝 GLB。
 
 ### 验证记录与剩余门槛
 
 - `test/host-mesh3d.mjs` **15/15**：binary/inline、截断拒绝、路径/来源门控、Range、版本关系、预览写回与旧 Worker 能力拦截。
 - Worker 3D 专项 **38 项**：RGBA 调度、异常清理、原始字节交付、固定资产/损坏哈希、LRU 边界、真实 trimesh 简化导出再读取、DINOv2 权重兼容与 headless 导入。全量 Worker **683 项**通过；此处为离线回归，真实 GPU 证据另见 §6。
-- 最终 `npm test` 全量 **86/86 步**、契约 **15/15**与 `npm run build` 通过。3D 客户端组合层含成功切舞台与换图后不抢焦点；相关工具 **28/28**、工坊 **51/51**、参考槽 **17/17**。包含本轮工作区同期界面迭代，以最新测试日志为准。
+- 历史记录：该轮 `npm test` 全量 **86/86 步**、契约 **15/15**与 `npm run build` 通过。2026-11-29 当前工作区收口后，全量 `npm test` **88/88 步**、`npm run build:web`、`host-mesh3d` **15/15**、`host-local-pbr` **18/18** 与会话恢复 **88 项**通过。
 - 真实 Chrome：GLB 可见几何像素、显示模式、键盘操作、复位、导出、WebGL 丢失重载、去背图入口、320×320 PNG 编码验证；1440×900 / 1024×720、浅深色与 390px 工坊截图。独立界面复核的许可遮挡及触控尺寸两项均修复；窄屏按钮/面数选择框实测 44px。预览用 torus 是明确标记的合成几何，**不是模型生成样本**。
 - [`test/mesh3d-live.mjs`](../test/mesh3d-live.mjs) 为可重复 T4 验收入口，默认复用已有 BiRefNet 透明盾牌，连续生成 3 次，二进制下载、SHA/GLB 校验、记录每次耗时与显存，并在 finally 关闭实例。执行 `node test/mesh3d-live.mjs [透明PNG路径]` 消耗 Kaggle 免费 GPU 配额。首次排队 20 分钟超时、未开始生成；后续真实 T4 失败、兼容修复与 3090 成功记录见 §6。
-- **剩余门槛**：修复后 T4 ≤120s / 峰值显存 / 连续三次不 OOM、2D→3D→2D 连续切换、工坊真实点击提交与多题材几何质量。私有 Worker/Salad 镜像尚未发布本轮源码，需更新 Worker 后使用；基础 2D 镜像依赖清单未变。白模没有纹理与 UV 质量承诺；PBR 容器仍是 b 段。
+- **剩余门槛**：修复后 T4 ≤120s / 峰值显存 / 连续三次不 OOM、2D→3D→2D 连续切换、工坊真实 UI 点击验收与多题材几何质量。私有 Worker / Salad 镜像尚未发布本轮源码，需更新 Worker 后使用；基础 2D 镜像依赖清单未变。白模没有纹理与 UV 质量承诺；PBR 容器仍是 b 段。
 
 ## 6. 真实 GPU 验收与兼容修复（2026-11-28）
 

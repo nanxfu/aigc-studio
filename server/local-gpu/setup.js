@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, statfs } from 'node:fs/promises'
-import { dirname, join, parse, resolve } from 'node:path'
+import { dirname, join, parse, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import {
@@ -14,7 +14,7 @@ import {
 } from '../../shared/local-gpu-assets.js'
 import { writeFileAtomic } from '../fs-atomic.js'
 import { fileBytes, prepareAsset, validAsset } from './assets.js'
-import { readLocalGpuConfig, saveLocalGpuConfig } from './config.js'
+import { readLocalGpuConfig, removeLocalGpuModelConfig, saveLocalGpuConfig } from './config.js'
 import { localGpuEngineReady, prepareLocalGpuEngine } from './engine.js'
 import { listDevicesWithServer, pickPreferredDevice } from './probe.js'
 
@@ -155,12 +155,32 @@ export function createLocalGpuSetup({
     const engineIsReady = await engineReady(backend)
     const asset = targetOf(presetId)
     const models = {}
+    const fileSizeCache = new Map()
+    const cachedFileBytes = async (filePath) => {
+      if (fileSizeCache.has(filePath)) return fileSizeCache.get(filePath)
+      const val = await fileBytes(filePath)
+      fileSizeCache.set(filePath, val)
+      return val
+    }
+    const readyFilesSet = new Set()
     for (const [id, item] of Object.entries(assets)) {
-      const ready = await modelReady(dir, item)
+      const files = item?.files ?? []
+      const sizes = item?.available && files.length
+        ? await Promise.all(files.map((file) => cachedFileBytes(join(dir, file.file))))
+        : []
+      const ready = Boolean(item?.available && files.length && sizes.every((value, idx) => value === files[idx].bytes))
+      let neededBytes = 0
+      if (item?.available && files.length) {
+        for (let idx = 0; idx < files.length; idx += 1) {
+          if (sizes[idx] === files[idx].bytes) readyFilesSet.add(files[idx].file)
+          else neededBytes += files[idx].bytes
+        }
+      }
       models[id] = {
         ready,
         available: item.available !== false,
         bytes: item.bytes,
+        neededBytes,
         reason: item.reason ?? '',
         status: state.phase === 'downloading' && state.presetId === id ? 'downloading' : ready ? 'ready' : item.available === false ? 'unavailable' : 'missing',
       }
@@ -195,6 +215,7 @@ export function createLocalGpuSetup({
       freeBytes,
       dir,
       models,
+      readyFiles: [...readyFilesSet],
       message: reportingActive ? '另一个本机模型正在准备，请等待完成后重试。' : state.message ?? '',
     }
   }
@@ -362,11 +383,84 @@ export function createLocalGpuSetup({
     return snapshot(presetId)
   }
 
+  function normalizePathKey(filePath) {
+    return resolve(String(filePath || '')).toLowerCase()
+  }
+
+  function isWithinDir(parentDir, targetPath) {
+    if (!parentDir || !targetPath) return false
+    const rel = relative(resolve(parentDir), resolve(targetPath))
+    return Boolean(rel && !rel.startsWith('..') && rel !== '.')
+  }
+
+  async function removeModel(presetId = '', variantId = '') {
+    const key = localGpuModelKeyOf(presetId, variantId)
+    if (!key) return { ok: false, code: 'invalid_request', message: '缺少要删除的模型标识' }
+    if (active) return { ok: false, busy: true, code: 'invalid_request', message: '另一个本机模型正在准备，请等待完成后重试。' }
+    await restore()
+    const dir = modelsDir() || (root ? join(root, 'models') : '')
+    const currentConfig = root ? readLocalGpuConfig({ root, env }).config : { models: {} }
+    const keepPaths = new Set()
+    for (const [otherKey, entry] of Object.entries(currentConfig?.models ?? {})) {
+      if (otherKey === key || !entry || typeof entry !== 'object') continue
+      for (const pathValue of Object.values(entry)) {
+        if (typeof pathValue === 'string' && pathValue.trim()) keepPaths.add(normalizePathKey(pathValue))
+      }
+    }
+    for (const [otherKey, item] of Object.entries(assets)) {
+      if (otherKey === key || !item?.available || !dir) continue
+      if (await modelReady(dir, item)) {
+        for (const pathValue of Object.values(targetPaths(dir, item))) {
+          keepPaths.add(normalizePathKey(pathValue))
+        }
+      }
+    }
+    const candidates = new Set()
+    const asset = targetOf(key)
+    if (asset && dir) {
+      for (const pathValue of Object.values(targetPaths(dir, asset))) {
+        candidates.add(resolve(pathValue))
+      }
+    }
+    const configEntry = currentConfig?.models?.[key]
+    if (configEntry && typeof configEntry === 'object') {
+      for (const pathValue of Object.values(configEntry)) {
+        if (typeof pathValue === 'string' && pathValue.trim()) candidates.add(resolve(pathValue))
+      }
+    }
+    const removedFiles = []
+    for (const filePath of candidates) {
+      if (keepPaths.has(normalizePathKey(filePath))) continue
+      if (dir && !isWithinDir(dir, filePath)) continue
+      try {
+        await rm(filePath, { force: true })
+        removedFiles.push(filePath)
+      } catch {}
+    }
+    if (root) {
+      await removeLocalGpuModelConfig({ root, key, env })
+      const saved = lastSetupState ?? await readSavedState()
+      if (saved?.presetId === key) {
+        lastSetupState = null
+        if (statePath) await rm(statePath, { force: true }).catch(() => {})
+      }
+    }
+    if (state.presetId === key) {
+      state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
+    }
+    return {
+      ok: true,
+      key,
+      removedFiles,
+      setup: await snapshot(key),
+    }
+  }
+
   async function dispose() {
     if (!active) return
     active.controller.abort()
     await active.promise
   }
 
-  return { snapshot, start, cancel, dispose, restore, busy: () => Boolean(active) }
+  return { snapshot, start, cancel, removeModel, dispose, restore, busy: () => Boolean(active) }
 }

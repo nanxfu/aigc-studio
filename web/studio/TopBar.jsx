@@ -9,7 +9,7 @@ import { usePresence } from './hooks/usePresence.js'
 import { fetchWorkspace, switchWorkspace } from '../api/resources.js'
 import { formatText } from '../logic/format.js'
 import { computeStatusOf, deviceShortOf, idleShutdownOf, providerLabelOf } from '../logic/status.js'
-import { presetProviderRestrictionOf } from '../logic/preset.js'
+import { presetProviderRestrictionOf, variantSelectPatch } from '../logic/preset.js'
 import { normalizeWorkspaceView, workspaceLabelOf, workspaceViewOf } from '../logic/workspace.js'
 import { desktop } from '../runtime.js'
 import { ComputePopover } from './ComputePopover.jsx'
@@ -763,12 +763,16 @@ export function TopBar(props) {
             }}
             onChange={(next, meta) => {
               const targetProvider = meta && meta.switchToProvider ? meta.switchToProvider : ''
+              const nextVariantId = meta && typeof meta.variantId === 'string' ? meta.variantId.trim() : ''
+              const effectiveProvider = targetProvider || compute.provider || ''
+              let switchedPreset = false
               if (actions && typeof actions.applyModePreset === 'function') {
-                actions.applyModePreset(next, targetProvider)
+                switchedPreset = actions.applyModePreset(next, targetProvider)
               } else {
                 // 切换预设统一走表单域的 selectPreset：参数与负向提示词跟随规则在一处维护。
                 if (selectPreset) selectPreset(next, targetProvider ? { provider: targetProvider } : undefined)
                 else patchForm({ presetId: next.id })
+                switchedPreset = next.id !== fields.presetId
                 if (targetProvider && typeof compute.switchProvider === 'function') {
                   void compute.switchProvider(targetProvider).then(ok => {
                     if (ok && ui && typeof ui.showToast === 'function') ui.showToast(formatText(t('studio.preset.autoSwitchedProvider'), {
@@ -778,7 +782,12 @@ export function TopBar(props) {
                   })
                 }
               }
-              if (meta?.variantId && patchForm) patchForm({ variantId: meta.variantId })
+              if (nextVariantId && patchForm) {
+                const baseForm = switchedPreset
+                  ? { ...fields, presetId: next.id, steps: next.steps, cfg: next.cfg, variantId: '' }
+                  : fields
+                patchForm(variantSelectPatch(next, nextVariantId, baseForm, effectiveProvider, compute.localGpu))
+              }
               setModelOpen(false)
             }}
           /> : null}

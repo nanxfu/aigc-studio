@@ -8,7 +8,7 @@
 > 本文档只描述语义、请求/响应形状与使用约束，不重复维护数值。`node test/check-contract.mjs` 会校验
 > 宿主注册的路由、宿主错误码、客户端文案与本文档是否跟随契约。
 >
-> **版本**：产品版本 `0.16.0`（与 `package.json`、`shared/contract.js` 的 `APP_VERSION` 一致）；Host↔Worker 协议版本 `2.0.0`（`PROTOCOL_VERSION`）。自 M3.0 起两者独立升级：产品版本按发布节奏前进，协议版本只在字段/语义不兼容时提升主版本。本文档覆盖截至产品 `0.16.0` / 协议 `2.0.0` 的全部契约与接口。
+> **版本**：产品版本 `0.18.2`（与 `package.json`、`shared/contract.js` 的 `APP_VERSION` 一致）；Host↔Worker 协议版本 `2.0.0`（`PROTOCOL_VERSION`）。自 M3.0 起两者独立升级：产品版本按发布节奏前进，协议版本只在字段/语义不兼容时提升主版本。本文档覆盖截至产品 `0.18.2` / 协议 `2.0.0` 的全部契约与接口。
 
 ---
 
@@ -16,21 +16,24 @@
 
 ### 1.1 会话状态（Session State）
 
-会话由 Host 单例管理，对应远端 Kaggle 容器实例：
+会话由 Host 单例管理，对应当前 `provider` 的远端 GPU 实例或本机 GPU 引擎；商业生图 API 为无状态来源，不建立可恢复会话：
 
 | 状态 (`state`) | 含义 | 触发场景 / 转换条件 |
 | :--- | :--- | :--- |
 | `absent` | 未运行 | 初始状态，或已正常关机 / 远端超时退出 |
-| `provisioning` | 启动排队中 | 已推送 Kernel 脚本，等待 Kaggle 分配 GPU 容器 |
-| `connecting` | 建立连接中 | 已从会合点拿到 Cloudflare 临时域名，正在探测健康状态 |
+| `provisioning` | 启动排队中 | 正在申请当前来源的 GPU 实例或准备本机引擎 |
+| `connecting` | 建立连接中 | 正在连接当前来源并探测执行端健康状态 |
 | `warming` | 模型准备中 | 隧道已通，远端正在安装依赖或加载模型权重 |
 | `ready` | 就绪 | 模型已装载完毕，随时可以接收生图请求 |
-| `stopping` | 正在关机 | 正在向远端发送退出通知 |
+| `stopping` | 正在停止或断开 | 正在关闭远端实例、本机引擎或断开共享 Worker |
 | `error` | 异常中断 | 任一阶段超时或失败（附带具体的错误码与日志片段） |
 
 会话快照（`/state` 的 `session` 字段）包含：`state`、`phase`、`detail`、`presetId`、`kernelId`、`kernelUrl`、
 `kernelStatus`、`endpointUrl`、`device`、`deviceCount`、`modelId`、`tunnelProvider`、`startedAt`、`readyAt`、`lastProbeAt`、
-`idleTimeoutSec`、`idleSeconds`、`stoppedByUser`、`error`（`null` 或 `{ code, message }`）。鉴权 token 不进入任何对外快照
+`idleTimeoutSec`、`idleSeconds`、`stoppedByUser`、`startedByJob`、`startedByWorkshopJob`、`workshopUsed`、
+`error`（`null` 或 `{ code, message }`）。`startedByJob` 表示本轮会话由队列任务启动；`startedByWorkshopJob`
+表示启动会话的任务来自工坊；`workshopUsed` 表示本轮会话曾承载云端工坊任务。它们用于恢复顶栏中的工坊借用状态。
+鉴权 token 不进入任何对外快照
 （只在 Host 内部用于请求远端；`endpointUrl` 会下发，供前端展示隧道是否建立）。
 `tunnelProvider` 为 `cloudflare` / `custom` / `null`，对应 ready 事件与 `/health.tunnel_provider`。
 
@@ -42,6 +45,7 @@
 `<workspace>/.aigc-studio/session.json`（原子写，目录 0700 / 文件 0600，Windows 忽略 mode 差异）。
 下次 DSH 启动或插件热重载时，Host 先读取该记录：`/health` 探活成功则直接接管；地址失效但有 `topic`
 则回 ntfy 会合点重新取隧道地址；Kernel 已结束或记录不可用时尽力关机并删除记录。
+新写入的 `session.json` 包含 `workshopUsed` 与 `startInitiator`（`user` / `job` / `workshop-job`）；旧记录缺字段时分别按 `false` / `null` 处理。
 记录含远端 Bearer Token，只落盘、不进任何日志与对外快照；`session/stop` 与成功的 `dispose` 会删除它。
 开发模式（`devEndpoint`）不读写该记录。
 
@@ -298,6 +302,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/local-gpu/probe` | 探测本机 GPU 设备与权重文件状态（`sd-server --list-devices` / `vulkaninfo` 降级，不启动长驻进程） |
 | GET | `/api/local-gpu/setup` | 查询 Windows x64 本机 GPU 自动准备状态；可传 `presetId` / `variantId`，按所选挡位读取就绪与进度 |
 | POST | `/api/local-gpu/setup` | `{ action: 'start'|'cancel', presetId?, variantId? }` 校验下载或取消保留断点；缺省只准备引擎。共享 VAE/编码器校验后跳过，磁盘预算和进度只计缺失文件 |
+| POST | `/api/local-gpu/models/delete` | `{ presetId, variantId? }` 清理指定本机生图模型/变体权重并更新 `local-gpu.json`；其他已配置挡位仍在复用的共享文件自动保留 |
 | POST | `/api/agent/chat` | 创作 Agent 对话（SSE；请求体 `{ messages, system?, stream?, stage?, references?, locale?, presetId?, cfg? }`） |
 | GET | `/api/chat` | 读取当前工作区持久化的助手对话历史（`<workspace>/.aigc-studio/chat.json`） |
 | POST | `/api/chat` | 保存或清空当前工作区助手对话历史（body `{ messages }`） |
@@ -328,6 +333,9 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `jobs` | 最近 10 条任务（`Job` 公开视图，见 §2.2） |
 | `lastJob` | 最近一条完成/失败的任务，或 `null` |
 | `queue` | `{ running: id \| null, pending: number }` |
+| `provider` | 当前创作算力来源设置；作为普通创作请求的缺省来源 |
+| `settings.workshopCloudProvider` | 工坊显式云端通道偏好；未选择时为空，自动解析结果不写入设置 |
+| `configuredProviders` / `workshopConfiguredProviders` | 创作可选来源与工坊可选云 GPU 来源目录 |
 | `devMode` | 是否通过 `devEndpoint` 走本地联调 |
 | `kaggleTransport` | 当前生效的 Kaggle 访问方式：`direct`（Node 直连 Kaggle API + 内置 OAuth 登录，**默认**）或 `cli`（调用本机 `kaggle` CLI，兼容退路） |
 | `update` | 客户端版本检查快照：`current` / `latest` / `hasUpdate` / `releaseUrl` / `checkedAt` / `stale` / `error`（见下） |
@@ -566,7 +574,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | 字段 | 类型 | 约束（越界自动钳制，不报错） |
 | :--- | :--- | :--- |
 | `tool` | string | 可选，缺省 `generate`；取值 `REQUEST_TOOLS`（`generate` / `upscale` / `outpaint` / `mesh3d`），其它值 400 `invalid_request`。各类请求的差异见下方「高清放大」「扩图」与「图生 3D」 |
-| `provider` | string | 可选，取契约 `PROVIDER_IDS`；非法值 400 `invalid_request`。省略时取请求接收时的运行设置；入队后固定为 `job.provider`，后续切换设置不迁移已有任务。工作台等待来源保存成功后显式携带 |
+| `provider` | string | 可选，取契约 `PROVIDER_IDS`；非法值 400 `invalid_request`。省略时取请求接收时的运行设置；入队后固定为 `job.provider`，后续切换设置不迁移已有任务。工坊任务中表示提交时的创作来源上下文，实际执行来源可由工坊路由另行解析 |
+| `workshopCloudProvider` | string | 可选，仅 `tool=mesh3d`：显式工坊云端通道偏好，取 `kaggle` / `colab` / `salad` / `private-worker`；非法值 400 `invalid_request`。自动模式不传此字段 |
 | `prompt` | string | `generate` / `outpaint` 必填，trim 后 1~2000 字符；空则 400 `invalid_prompt`。`upscale` 可空（只作为产物标题记录） |
 | `negativePrompt` | string | 可选，截断到 1000 字符；默认空 |
 | `presetId` | string | 可选，未知 id 回退默认预设；`upscale` 忽略该字段 |
@@ -588,8 +597,11 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 
 **图生 3D（`tool=mesh3d`，M4.4a）**：
 
-- 只走自有云 GPU（Kaggle / Colab / Salad / 私有 Worker）：`cloud-api` 与 `local-gpu` 在入队阶段
-  直接拒绝（`image_api_unsupported` / `invalid_request`），不排到队头才失败。
+- 实际执行走自有云 GPU（Kaggle / Colab / Salad / 私有 Worker）。请求里的 `provider` 保留创作来源上下文；
+  队列另行解析并固定实际执行来源 `job.provider`。创作来源为 `cloud-api` 或 `local-gpu` 时不阻断图生 3D，
+  工坊执行也不改写创作来源。
+- 可选 `workshopCloudProvider` 显式指定工坊云端通道。未指定时依次复用活跃云 GPU 会话、创作云 GPU 来源、
+  已配置云 GPU 来源，最后回退 Kaggle；显式偏好优先于自动解析，自动解析结果不持久化。
 - 源图复用 `reference`（`path` 或 `image_b64` / `image` 二选一），**必须是带透明通道的 PNG**（RGBA / LA /
   P+`tRNS`）：图生 3D 把输入当孤立物体，背景会被烧进网格。不传 alpha 或长边越界（256–1024）
   的图在 Host 提交期（base64 `400 invalid_request`）或执行前读盘（`path`）即拦截，不传过隧道，
@@ -769,7 +781,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `stageCode` | 结构化阶段标识（稳定英文）：`queued` / `waiting-session` / `loading` / `running` / `done` / `failed` / `cancelled`。`loading` 专指会话就绪路径上远端仍在加载模型（`sessionState=warming`）；客户端按它选本地化文案 |
 | `progress` | 仅在 `running` 时非 `null`：`{ done, total }`，`done` 是**已完成的张数**（0 起）。其余状态为 `null`；客户端用 `done + 1` 展示「正在生成第 k/总数 张」 |
 | `cancelRequested` | 是否已收到取消请求（running 合作式停止中为 `true`）；终态/未取消为 `false` |
-| `tool` | 本次任务的工具类型：`generate` / `upscale` / `outpaint`（缺省 `generate`）。客户端据此渲染版本树节点类型与助手镜像 |
+| `tool` | 本次任务的工具类型：`generate` / `upscale` / `outpaint` / `mesh3d`（缺省 `generate`）。客户端据此渲染版本树节点类型与助手镜像 |
 | `presetId` | 实际使用的预设 id（`upscale` 为超分模型 id `realesrgan-x2plus`） |
 | `variantId` / `precision` / `downloadGb` / `quantizationScheme` | 实际精度档（Q-03/Q-04）：云端旧客户端未传时为 `null`；本机 Klein 4B 总是记录解析后的 Q4/Q8 ID/精度。Python GGUF 的 `quantizationScheme='gguf'`，sd.cpp 本机 GGUF 通过挡位记录，`quantizationScheme` 保持 `null`。公开视图不暴露加载描述 |
 | `params` | 归一化后的参数：`{ prompt, negativePrompt, width, height, steps, cfg, seed, count }`；图生图 / 局部重绘任务额外带 `reference: { sourcePath, strength }`（不包含参考图二进制，`mask` 只回布尔标记）；模型原生参考生图任务额外带 `referenceSources: string[]`（参考图工作区相对路径数组，不含二进制）；高清放大任务额外带 `reference: { sourcePath, upscale: true }` |
@@ -777,6 +789,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `seconds` | 生成耗时（秒，1 位小数）或 `null` |
 | `sessionState` | 任务执行时最近的会话状态 |
 | `provider` | 入队时固定的执行来源：`kaggle` / `colab` / `salad` / `private-worker` / `local-gpu` / `cloud-api`；排队与等待会话时即可读取。工坊按已解析的本机/云端来源固定；执行与出处记录均不随设置修改 |
+| `creationProvider` | 仅工坊任务可选：提交时的创作来源上下文；与实际执行来源 `provider` 分开记录 |
 | `device` / `deviceCount` | 本次任务实际使用的 GPU 设备名与数量（如 `NVIDIA L4` / `1`）；未知为 `null` |
 | `modelId` | 预设对应的仓库标识（远端可能回传实际值） |
 | `output` | 完成时 `{ dir, metaFile, images[] }`，否则 `null` |
@@ -1063,8 +1076,9 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 
 把 GPU 后处理算子提交到现有串行任务队列（与出图任务共用队列、会话与错误通道）。
 
-- **请求体**：`{ "op": "remove-bg" | "pbr" | "depth" | "relight", "path": "outputs/…/01.png", "model": "rmbg-2.0", "options": { "steps": 4 } }`
-  - `provider` 可选，取契约 `PROVIDER_IDS`，非法值 `400 invalid_request`；工作台等待来源保存成功后显式传入。入队时按 `execution` 与现有工坊路由解析出固定 `job.provider`；本机 CUDA 为 `local-gpu`，云端分支仍复用 `workshopCloudProvider`。
+- **请求体**：`{ "op": "remove-bg" | "pbr" | "depth" | "relight", "path": "outputs/…/01.png", "provider": "cloud-api", "workshopCloudProvider": "colab", "model": "rmbg-2.0", "execution": "cloud", "options": { "steps": 4 } }`
+  - `provider` 可选，取契约 `PROVIDER_IDS`，非法值 `400 invalid_request`；表示提交时的创作来源上下文。云端工坊任务等待该来源保存完成后提交；本机 CUDA 工坊任务不等待创作来源保存。入队时固定实际执行来源 `job.provider`：本机 CUDA 为 `local-gpu`，云端按工坊路由解析。
+  - `workshopCloudProvider` 可选，只表示显式工坊云端通道偏好，取 `kaggle` / `colab` / `salad` / `private-worker`；非法值 `400 invalid_request`。省略时按自动路由顺序复用活跃云 GPU 会话、创作云 GPU 来源、已配置云 GPU，最后回退 Kaggle；显式偏好优先。本机 CUDA 执行忽略该字段，自动结果不持久化。
   - `op`：`remove-bg`（抹除背景）、`pbr`（PBR 材质拆解）、`depth`（云端深度 / 法线）与 `relight`（IC-Light 重打光）。
   - `model`：对应 `WORKSHOP.<op>.models` 内的 id；缺省取各自默认模型。`depth` 只接受
     `runtime: "gpu-worker"` 的模型，端侧 `DA3-Small` 不走该路由。
@@ -1274,6 +1288,8 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 | :--- | :--- | :--- |
 | `idleTimeoutSec` | integer | 空闲自动关机秒数，按契约 `SETTINGS.idleTimeoutSec` 钳制 |
 | `accelerator` | string | GPU 加速器，取值域 `SETTINGS.accelerators` |
+| `provider` | string | 创作默认算力来源，取契约 `SETTINGS.providers` |
+| `workshopCloudProvider` | string | 工坊显式云端通道：`kaggle` / `colab` / `salad` / `private-worker`；空串清除偏好并恢复自动模式 |
 | `hfToken` | string | HuggingFace Token；空字符串表示「保持不变」 |
 | `clearHfToken` | boolean | `true` 时清除本地保存的 Token |
 | `datasetSources` | string[] | 预挂载 Kaggle Dataset（`owner/dataset`），去空去重、最多 32 项 |
@@ -1290,6 +1306,8 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 | :--- | :--- |
 | `idleTimeoutSec` | 当前生效的空闲自动关机秒数 |
 | `accelerator` | 当前生效的 GPU 加速器 |
+| `provider` | 当前创作默认算力来源 |
+| `workshopCloudProvider` | 当前保存的工坊云端通道；自动模式为空串 |
 | `datasetSources` / `pipConstraints` | 当前生效的字符串数组 |
 | `localModels` | 当前生效的本地权重映射 |
 | `hasHfToken` | 是否已配置 HuggingFace Token（布尔） |
@@ -2329,7 +2347,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 #### 算力切换与执行边界修补（2026-11-29，已完成）
 
 1. **选择与执行分开**：切换来源只保存选择并更新查看/配置上下文；已有任务在入队时固定 `job.provider`。`runJob` 与 `waitSessionReady` 只按该字段选择会话，`captureProvenance` 只补设备信息。新来源任务进入共享串行队列，当前任务收尾后才切源执行；手动跨源启动及运行中重排以 `session_in_use` 明确拒绝并保留原会话。
-2. **来源保存与提交衔接**：`useProviderSelection` 串行保存来源，生成、启动、重排、图片工具与工坊提交等待同一份保存结果。同步 ref 锁在第一个 `await` 前生效，React state 显示等待；保存失败立即中止本次动作，保留错误，禁止继续提交或清掉保存错误。执行请求显式携带已保存来源。
+2. **来源保存与提交衔接**：`useProviderSelection` 串行保存创作来源；生成、启动、重排、图片工具与云端工坊提交等待同一份保存结果。本机 CUDA 工坊任务不等待创作来源保存。同步 ref 锁在第一个 `await` 前生效，React state 显示等待；依赖创作来源保存的动作遇到失败立即中止并保留错误。工坊请求把创作来源作为上下文，Host 按 `execution` 与工坊云路由固定实际 `job.provider`。
 3. **本机自由查看与就地准备**：切换 `local-gpu` 保留当前模型、精度档和参数，不自动启动引擎、下载权重或弹出运行失败。模型卡与算力面板显示当前模型/精度档状态，提供「下载模型」入口；真正启动、生成或重绘才检查并引导准备。下载开始、轮询、取消和选用固定使用同一精度档。
 4. **单一判定与反馈**：`runConditionsOf({ provider, preset, variantId, operation, localGpu, ... })` 由模型卡、算力面板、生成与图片工具共用；面板以表单当前选择为准，不能取旧会话模型或仅按 `configuredPresets` 判断。`autoSwitchProviderOf` 合并模型自动选源规则，切换成功提示仅在保存成功后出现。后端本机权重缺失使用 `local_model_missing`，错误卡定位对应模型与精度档下载，不沿用升级 Worker 指引。
 5. **验证**：客户端新增 17 项、队列/会话新增 7 项；客户端 34/34 步、后端 51/51 步、契约 4/4 步、应用/官网构建通过。真实 Chromium 核对浅/深色及窄屏，切换查看只保存来源，明确点击 Q8 下载才发相应准备请求；未运行真实 GPU 生图。详情见 [`PROVIDER_INTERACTION_RULES.md`](PROVIDER_INTERACTION_RULES.md)。
@@ -2453,7 +2471,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
    - `WorkshopParams.jsx` 按工具渲染参数：像素对齐（自动探测格距 + 像素格距 / 颜色数 / Alpha 阈值 / 放大倍数）、序列帧（行数 / 列数 / 帧间隔 / 跳过全透明帧）、平铺（接缝读数 + 混边开关与强度）、SVG（颜色精度 / 噪点过滤 / 色彩模式 / 层叠方式 / 曲线模式）、抹除背景与 PBR（模型卡带协议标签与步数）。
    - `WorkshopStage.jsx` 负责预览：棋盘格透明底、网格叠加、2×2 平铺、rAF 逐帧动画、通道切换（原图 + `item.channels[]`）；`pixels.js` 封装 canvas 桥与 `web/logic/workshop.js` 纯算法的环境判空包装，Node 渲染测试可安全挂载。
 3. **预览与应用分离**：调参只更新预览（防抖 180ms），永不写盘；点「应用」才产出可保存结果（`.ofs-workshop-status` → `结果 W×H · 可保存`）。保存时把主图 + 附属通道提交 `/api/workshop/save`，`base.path` 传当前源作品以继承版本树；成功后 toast 并把焦点切到新作品（导出 ZIP 立即可用）。
-4. **舞台动作坞第三组（`ImageDock.jsx` / `Stage.jsx`）**：动作坞新增 `.ofs-dock-group[data-group="asset"]`：`抹除背景`（`.ofs-dock-cutout`）与 `进工坊 ↗`（`.ofs-dock-workshop`）。抹除背景取当前选中作品路径提交 `/api/workshop/op`（商业 API 来源或没有可用 Worker 会话时禁用并说明）；进工坊带当前作品直接进入工坊页。图片处理组与复用组结构不变，视频作品仍不渲染动作坞。
+4. **舞台动作坞第三组（`ImageDock.jsx` / `Stage.jsx`，历史实现记录）**：动作坞新增 `.ofs-dock-group[data-group="asset"]`：`抹除背景`（`.ofs-dock-cutout`）与 `进工坊 ↗`（`.ofs-dock-workshop`）。当时记录的「商业 API 来源下禁用抹除背景」已由 §5.30 的算力作用域分层取代；当前可执行来源由本机 CUDA 能力及工坊云端路由决定，不因创作页选择 `cloud-api` 而禁用。
 5. **抹除背景（GPU Worker）**：默认 `RMBG-2.0`（质量优先 · 非商用）与可选 `BiRefNet`（极速 · MIT），只在模型卡与提示里标注许可，不弹窗阻断；结果落成带 `cutout` 通道的复合资产作品，透明底用棋盘格检查白边。
 6. **验证记录**：`check-client-workshop-logic.mjs` 13 项（含 >4096 色 Oklab 分箱回归）、`check-client-workshop.mjs` 8 项、`image-tool-render.mjs` 16 项、`check-client-tools.mjs` 27 项、`host-workshop.mjs` 14 项全部通过；真实浏览器端到端冒烟（导入 → 像素对齐 / SVG / 序列帧 / 平铺保存 → ZIP 导出 → 动作坞进工坊）15/15 通过。
 
@@ -2497,14 +2515,15 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 5. **AI 环境光重绘**：切到第二轨道后选光线预设或写环境光提示词，提交 `relight` GPU 任务；`IC-Light` 以非商用静默标签展示，请求带 `prompt / steps / cfg / seed / preset`，完成后作品自动进版本树。
 6. **版本与落盘**：深度任务保留源画面为主图，`depth / normal` 只进通道；空间滤镜落 `depthfx`，动态打光落 `relit`。这样从版本树重新打开时不会把灰度深度图误当作品主图。
 
-### 5.30 第二十六批交互规划（算力与模型作用域分层：顶栏收敛创作域、工坊/3D 云端自治，已实施）
+### 5.30 第二十六批交互补充（算力与模型作用域分层：顶栏收敛创作域、工坊/3D 云端自治，已实施）
 
 > 状态：已实施（2026-11-29；对应 `算力与模型作用域分层` ROADMAP 项，方案与验证记录见 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](WORKSHOP_HYBRID_COMPUTE_PLAN.md) §9）。自动模式的工坊云 GPU 优先级为活跃云 GPU 会话 → 创作云 GPU 来源 → 已配置云 GPU → Kaggle；显式工坊通道优先于自动解析，自动结果不持久化。
 
 1. **顶栏模型选择卡（`ModelCardPicker`）限定创作域**：模型选择卡只服务「创作」页左栏的生图 / 视频预设，切到「工坊」或「作品库」时从顶栏收起，避免非创作视图产生“模型预设会影响工坊 / 3D”的心智干扰。
 2. **创作算力与工坊/3D 执行路由解耦**：顶栏选择的 `compute.provider` 语义收敛为**创作页主算力路由**（生图 / 视频）；工坊端侧算子、本机 CUDA 算子与需云端 GPU 的工坊任务（含 `mesh3d` 图生 3D）均不受创作页所选 `cloud-api` / `local-gpu` 阻断，且执行工坊任务绝不回写或篡改创作页的 `compute.provider`。
 3. **工坊独立云端通道（含 3D，对齐复用与显式选择）**：
-   - 解除 `mesh3d` 在商业 API / 本机 Vulkan 下的来源硬拦截，使图生 3D 与 PBR / 深度 / 重打光对齐统一路由逻辑；
-   - 显式选择时按工坊云端通道偏好路由；自动模式依次复用活跃云 GPU 会话、创作云 GPU 来源与已配置云 GPU；
-   - 若创作页处于商业 API 或本机 Vulkan，工坊/3D 从独立记忆的「工坊云端通道」（从已配置的云端 GPU 来源中选择，不再写死回退 `kaggle`）提交，并在工坊参数区 / 3D 提交区就地展示与切换该通道（如 `云端通道：Kaggle ▾`）。
+   - `mesh3d` 与云端工坊算子的执行来源由工坊路由决定；创作来源为 `cloud-api` / `local-gpu` 时不拦截任务，也不改写创作来源；
+   - 显式 `workshopCloudProvider` 优先于自动路由。自动模式依次复用活跃云 GPU 会话、创作云 GPU 来源、已配置云 GPU 来源，最后回退 Kaggle；自动结果不写入偏好；
+   - 工坊参数区与 3D 面板可选择并持久化已配置的工坊云端通道。
 4. **全局算力监管与借用会话防隐身**：切入「工坊」与「作品库」后，顶栏仍保留算力胶囊、队列与设置入口以统一监管全局串行队列和远端会话生命周期；当后台活跃云端会话（例如工坊借用了 `kaggle` 或按秒计费的 `salad`）与创作配置 `compute.provider`（如 `cloud-api`）不一致时，顶栏算力胶囊需显式露出借用中的活跃会话状态并直达日志与关机/断开按钮，防止出现隐形计费或配额占用。
+   - 会话快照提供 `startedByJob` / `startedByWorkshopJob` / `workshopUsed`；`session.json` 可选保存 `startInitiator` 与 `workshopUsed`，旧记录缺字段时分别按 `null` / `false` 恢复。仅云端工坊任务标记云会话，本机 CUDA 工坊任务不会。

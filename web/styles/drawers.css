@@ -474,6 +474,12 @@
   flex-basis: 100%;
 }
 
+.ofs-local-gpu-models-link {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 2px;
+}
+
 .ofs-provider-groups[hidden] {
   display: none;
 }

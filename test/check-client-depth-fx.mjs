@@ -98,6 +98,9 @@ await check('DA3 输出：远 = 大转成内部 0..1，NaN 被忽略且尺寸正
   const tensor = buildDepthInputTensor(createImage(3, 2, () => [128, 128, 128]), 2, 2)
   assert.equal(tensor.length, 12)
   assert.ok(tensor.every((value) => Number.isFinite(value)))
+  const da3Tensor = buildDepthInputTensor(createImage(2, 2, () => [255, 0, 128, 255]), 2, 2, localModelById('da3-small-int8'), null)
+  assert.ok(Math.abs(da3Tensor[0] - (1 - 0.485) / 0.229) < 1e-5, 'DA3-Small must divide uint8 pixels by 255 before ImageNet norm')
+  assert.ok(Math.abs(da3Tensor[4] - (0 - 0.456) / 0.224) < 1e-5)
 
   const rect = fitDepthLetterbox(1000, 1000, 504, 378)
   assert.deepEqual(rect, { targetW: 504, targetH: 378, contentW: 378, contentH: 378, offsetX: 63, offsetY: 0 })

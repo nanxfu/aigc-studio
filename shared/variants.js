@@ -8,6 +8,8 @@
  * 该模块不 import React / Node / 模型目录，Host 与 Client 可共用。
  */
 
+import { localGpuModelStateOf } from './local-gpu-assets.js'
+
 export const FULL_VARIANT_ID = 'full'
 export const AUTO_VARIANT_ID = 'auto'
 
@@ -321,14 +323,24 @@ function clampStepValue(value, stepRange, fallback) {
  *  - 切到 fast：记忆此前质量挡的 steps/cfg，并将当前步数/CFG 切到极速甜点；
  *  - 切到 quality：切到质量挡位，恢复此前记忆的质量步数/CFG（首次取质量挡默认值）。
  */
-export function modeSwitchPatch(preset, nextMode, form = {}, provider = '') {
+export function modeSwitchPatch(preset, nextMode, form = {}, provider = '', localGpu = null) {
   const info = qualityModesOf(preset)
   if (!info.hasModes) return {}
   const currentMode = activeQualityModeOf(preset, form?.variantId)
+  const effectiveProvider = providerOf(provider)
+  const pickLocalReady = (options) => {
+    if (effectiveProvider !== 'local-gpu' || !localGpu) return null
+    return options.find((item) => localGpuModelStateOf(preset.id, localGpu, item.id).downloaded) || null
+  }
   if (nextMode === 'fast') {
     const fastOptions = precisionOptionsForMode(preset, 'fast')
-    const allowedFast = fastOptions.filter((item) => providerAllowedOf(preset, item, providerOf(provider)))
-    const variantId = allowedFast.length > 1 ? AUTO_VARIANT_ID : (allowedFast[0]?.id || FULL_VARIANT_ID)
+    const allowedFast = fastOptions.filter((item) => providerAllowedOf(preset, item, effectiveProvider))
+    const readyFast = pickLocalReady(allowedFast)
+    const variantId = readyFast
+      ? readyFast.id
+      : effectiveProvider === 'local-gpu'
+        ? (allowedFast.find((item) => item.precisionTier === 'q4')?.id || allowedFast[0]?.id || FULL_VARIANT_ID)
+        : (allowedFast.length > 1 ? AUTO_VARIANT_ID : (allowedFast[0]?.id || FULL_VARIANT_ID))
     const patch = {
       variantId,
       steps: Number.isFinite(Number(preset?.steps)) ? Number(preset.steps) : 4,
@@ -341,9 +353,10 @@ export function modeSwitchPatch(preset, nextMode, form = {}, provider = '') {
     return patch
   }
   if (nextMode === 'quality') {
-    const effectiveProvider = providerOf(provider)
     const qualityOptions = precisionOptionsForMode(preset, 'quality')
-    const target = qualityOptions.find((item) => providerAllowedOf(preset, item, effectiveProvider))
+    const allowedQuality = qualityOptions.filter((item) => providerAllowedOf(preset, item, effectiveProvider))
+    const target = pickLocalReady(allowedQuality)
+      || allowedQuality[0]
       || qualityOptions[0]
     if (!target) return {}
     const defaultSteps = Number.isFinite(Number(target.steps)) ? Number(target.steps) : 32
@@ -357,4 +370,28 @@ export function modeSwitchPatch(preset, nextMode, form = {}, provider = '') {
     }
   }
   return {}
+}
+
+/**
+ * 选中具体精度/模式变体时的表单联动补丁：
+ *  - 若跨极速 ↔ 质量切换，自动同步步数与 CFG（并记住此前质量挡手调值）；
+ *  - 若同模式内只换精度，保留当前步数/CFG 仅更新 variantId。
+ */
+export function variantSelectPatch(preset, variantId, form = {}, provider = '', localGpu = null) {
+  const id = typeof variantId === 'string' ? variantId.trim() : ''
+  if (!preset || !id) return {}
+  const prevMode = activeQualityModeOf(preset, form?.variantId)
+  const nextMode = activeQualityModeOf(preset, id)
+  if (prevMode !== nextMode) {
+    const patch = modeSwitchPatch(preset, nextMode, form, provider, localGpu)
+    const effective = effectivePresetForVariant(preset, id)
+    if (nextMode === 'quality' && effective?.stepRange) {
+      patch.steps = clampStepValue(patch.steps, effective.stepRange, Number(effective.steps) || 32)
+    } else if (nextMode === 'fast' && Number.isFinite(Number(effective?.steps))) {
+      patch.steps = Number(effective.steps)
+      if (Number.isFinite(Number(effective?.cfg))) patch.cfg = Number(effective.cfg)
+    }
+    return { ...patch, variantId: id }
+  }
+  return { variantId: id }
 }

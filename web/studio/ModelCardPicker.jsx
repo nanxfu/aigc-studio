@@ -15,10 +15,15 @@
 import React from 'react'
 
 import { evaluatePresetLocalFit } from '../../shared/gpu-benchmark.js'
-import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import {
+  localGpuAssetOf,
+  localGpuAssetsForPreset,
+  localGpuModelStateOf,
+  localGpuNeededBytesOf,
+} from '../../shared/local-gpu-assets.js'
+import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { runConditionsOf } from '../logic/runConditions.js'
 import { autoSwitchProviderOf } from '../logic/providerSelection.js'
-import { controlLocalGpuSetup, fetchLocalGpuSetup } from '../api/localModels.js'
 import { formatSeconds, formatText } from '../logic/format.js'
 import {
   defaultModelTabIdOf,
@@ -318,9 +323,26 @@ export function ModelCardPicker(props) {
     onOpenChange,
   } = props
   const list = Array.isArray(presets) ? presets : []
-  const localVariantOf = item => item.id === requestedPresetId && requestedVariantId !== undefined
-    ? requestedVariantId : item.id === value ? variantId : ''
-  const modelStateOf = item => runConditionsOf({ provider: 'local-gpu', preset: item, variantId: localVariantOf(item), localGpu, operation: 'start' })
+  const [selectedLocalVariants, setSelectedLocalVariants] = React.useState({})
+  const localVariantOf = (item) => {
+    if (!item?.id) return ''
+    if (item.id === requestedPresetId && requestedVariantId !== undefined) return requestedVariantId
+    if (Object.prototype.hasOwnProperty.call(selectedLocalVariants, item.id)) return selectedLocalVariants[item.id]
+    if (item.id === value && variantId) return variantId
+    const variants = localGpuAssetsForPreset(item.id)
+    if (variants.length > 1) {
+      const readyFirst = variants.find((v) => localGpuModelStateOf(item.id, localGpu, v.variantId).downloaded)
+      return readyFirst ? readyFirst.variantId : variants[0].variantId
+    }
+    return ''
+  }
+  const modelStateOf = (item, overrideVariant) => runConditionsOf({
+    provider: 'local-gpu',
+    preset: item,
+    variantId: overrideVariant !== undefined ? overrideVariant : localVariantOf(item),
+    localGpu,
+    operation: 'start',
+  })
   const active = list.find((preset) => preset.id === value) || list[0] || null
   const configuredCloudSet = React.useMemo(() => {
     if (!imageApi || !Array.isArray(imageApi.apiKeysConfigured)) return null
@@ -336,10 +358,34 @@ export function ModelCardPicker(props) {
   const [detailsOpen, setDetailsOpen] = React.useState(false)
   const [previewDimId, setPreviewDimId] = React.useState(() => SAMPLE_DIMS[0]?.id || '')
   const [previewViewMode, setPreviewViewMode] = React.useState('detail')
-  const [localDownload, setLocalDownload] = React.useState(null)
-  const localDownloadAbortRef = React.useRef(null)
-  const localDownloadStartRef = React.useRef(null)
   const pendingLocalSelectRef = React.useRef(null)
+  const handleSetupReady = React.useCallback(async () => {
+    try { await onLocalGpuChanged?.() } catch {}
+    const pending = pendingLocalSelectRef.current
+    pendingLocalSelectRef.current = null
+    if (pending?.preset && onChange) {
+      onChange(pending.preset, pending.variantId ? { variantId: pending.variantId } : undefined)
+      onOpenChange(false)
+    }
+  }, [onLocalGpuChanged, onChange, onOpenChange])
+  const gpuSetup = useLocalGpuSetup({ onReady: handleSetupReady })
+  const rawSetupKey = typeof gpuSetup.setup?.presetId === 'string' && gpuSetup.setup.presetId.trim()
+    ? gpuSetup.setup.presetId.trim()
+    : (typeof gpuSetup.busyKey === 'string' ? gpuSetup.busyKey.trim() : '')
+  const [setupPresetId, setupVariantPart = ''] = rawSetupKey ? rawSetupKey.split('::') : ['', '']
+  const setupVariantId = setupVariantPart || (setupPresetId === 'flux2-klein-4b' ? 'local-q4' : '')
+  const localDownload = gpuSetup.setup && setupPresetId && (
+    ['probing', 'checking', 'downloading', 'saving'].includes(gpuSetup.setup.phase)
+    || gpuSetup.cancelling
+    || gpuSetup.setup.phase === 'error'
+  )
+    ? {
+        ...gpuSetup.setup,
+        phase: gpuSetup.cancelling ? 'cancelling' : gpuSetup.setup.phase,
+        presetId: setupPresetId,
+        variantId: setupVariantId,
+      }
+    : null
   const hoverTimerRef = React.useRef(null)
   const activeTab = tabs.find((tab) => tab.id === activeTabId) || tabs[0] || null
   const visibleList = React.useMemo(
@@ -407,15 +453,14 @@ export function ModelCardPicker(props) {
     }
   }, [menuPresence.mounted])
 
-  React.useEffect(() => () => {
-    localDownloadAbortRef.current?.abort()
-  }, [])
-
   React.useEffect(() => {
     if (open && requestedPresetId) {
       setNoticePreset(list.find((item) => item.id === requestedPresetId) || null)
+      if (requestedVariantId !== undefined) {
+        setSelectedLocalVariants((previous) => ({ ...previous, [requestedPresetId]: requestedVariantId }))
+      }
     }
-  }, [open, requestedPresetId])
+  }, [open, requestedPresetId, requestedVariantId])
 
   React.useEffect(() => {
     pendingLocalSelectRef.current = null
@@ -511,12 +556,13 @@ export function ModelCardPicker(props) {
       }
       const asset = localGpuAssetOf(target.id, localVariantOf(target))
       const modelState = modelStateOf(target)
+      const neededBytes = localGpuNeededBytesOf(asset, localGpu)
       if (!modelState.supported) return asset?.reason || t('studio.preset.localUnavailable')
       if (localFit?.verdict === 'unsupported') return t('studio.preset.localVramShort')
       if (!modelState.downloaded) {
         return formatText(t('studio.preset.localNeedDownload'), {
           model: modelName,
-          size: formatDownloadSize(asset.bytes),
+          size: formatDownloadSize(neededBytes || asset.bytes),
         })
       }
     }
@@ -540,122 +586,54 @@ export function ModelCardPicker(props) {
     })
   }
 
-  async function refreshLocalGpu() {
-    try {
-      await onLocalGpuChanged?.()
-    } catch {}
-  }
-
-  async function startLocalDownload(preset) {
-    if (!preset || localDownloadAbortRef.current) return
-    const downloadVariantId = localVariantOf(preset)
+  async function startLocalDownload(preset, explicitVariantId = null) {
+    if (!preset || gpuSetup.active) return
+    const downloadVariantId = explicitVariantId !== null ? explicitVariantId : localVariantOf(preset)
+    const paramVariantId = downloadVariantId && downloadVariantId !== 'local-q4' ? downloadVariantId : ''
     const asset = localGpuAssetOf(preset.id, downloadVariantId)
     if (!asset?.available) return
     setNoticePreset(null)
-    pendingLocalSelectRef.current = preset
-    const controller = new AbortController()
-    localDownloadAbortRef.current = controller
-    const initialTotalBytes = asset.bytes + (!localGpu?.engineReady && Number.isFinite(Number(localGpu?.engineBytes)) ? Number(localGpu.engineBytes) : 0)
-    setLocalDownload({
-      presetId: preset.id,
-      variantId: downloadVariantId,
+    pendingLocalSelectRef.current = { preset, variantId: downloadVariantId }
+    const neededBytes = localGpuNeededBytesOf(asset, localGpu)
+    const initialTotalBytes = (neededBytes || asset.bytes) + (!localGpu?.engineReady && Number.isFinite(Number(localGpu?.engineBytes)) ? Number(localGpu.engineBytes) : 0)
+    const started = await gpuSetup.start(preset.id, paramVariantId, {
+      presetId: paramVariantId ? `${preset.id}::${paramVariantId}` : preset.id,
       phase: 'checking',
       downloadedBytes: 0,
       totalBytes: initialTotalBytes,
       message: '',
     })
-    const startRequest = controlLocalGpuSetup('start', preset.id, downloadVariantId)
-    localDownloadStartRef.current = startRequest
-    const started = await startRequest
-    if (controller.signal.aborted) return
-    if (!started?.ok || !started.setup) {
-      localDownloadAbortRef.current = null
-      setLocalDownload((previous) => ({
-        ...(previous || { presetId: preset.id }),
-        phase: 'error',
-        message: started?.message || t('studio.preset.localDownloadFailed'),
-      }))
-      return
-    }
-    let setup = started.setup
-    setLocalDownload({ ...setup, presetId: preset.id, variantId: downloadVariantId })
-    for (let attempt = 0; attempt < 60 * 60; attempt += 1) {
-      if (controller.signal.aborted) return
-      if (setup.phase === 'ready') break
-      if (setup.phase === 'error' || setup.phase === 'idle' || setup.phase === 'busy') {
-        localDownloadAbortRef.current = null
-        setLocalDownload({ ...setup, phase: 'error', presetId: preset.id, variantId: downloadVariantId, message: setup.message || t('studio.preset.localDownloadFailed') })
-        return
+    if (started?.ok && started.setup?.phase === 'ready' && pendingLocalSelectRef.current) {
+      const pending = pendingLocalSelectRef.current
+      pendingLocalSelectRef.current = null
+      try { await onLocalGpuChanged?.() } catch {}
+      if (pending?.preset && onChange) {
+        onChange(pending.preset, pending.variantId ? { variantId: pending.variantId } : undefined)
+        onOpenChange(false)
       }
-      await new Promise((resolve) => {
-        const finish = () => {
-          globalThis.clearTimeout(timer)
-          controller.signal.removeEventListener('abort', finish)
-          resolve()
-        }
-        const timer = globalThis.setTimeout(finish, 800)
-        controller.signal.addEventListener('abort', finish, { once: true })
-      })
-      if (controller.signal.aborted) return
-      const polled = await fetchLocalGpuSetup(preset.id, downloadVariantId)
-      if (controller.signal.aborted) return
-      if (!polled?.ok || !polled.setup) continue
-      setup = polled.setup
-      setLocalDownload({ ...setup, presetId: preset.id, variantId: downloadVariantId })
-    }
-    if (controller.signal.aborted) return
-    if (setup.phase !== 'ready') {
-      localDownloadAbortRef.current = null
-      setLocalDownload((previous) => ({ ...previous, phase: 'error', message: t('studio.preset.localDownloadFailed') }))
-      return
-    }
-    await refreshLocalGpu()
-    if (controller.signal.aborted) return
-    setLocalDownload(null)
-    localDownloadAbortRef.current = null
-    const pending = pendingLocalSelectRef.current
-    pendingLocalSelectRef.current = null
-    if (pending && onChange) {
-      onChange(pending, downloadVariantId ? { variantId: downloadVariantId } : undefined)
-      onOpenChange(false)
     }
   }
 
   async function cancelLocalDownload() {
-    const presetId = localDownload?.presetId || ''
-    const controller = localDownloadAbortRef.current
-    if (localDownload?.phase === 'cancelling') return
-    controller?.abort()
+    if (!localDownload || localDownload.phase === 'cancelling') return
     pendingLocalSelectRef.current = null
-    setLocalDownload((previous) => previous ? { ...previous, phase: 'cancelling' } : null)
-    // 开始请求尚在返回途中时也能取消：先等 Host 登记任务，避免 cancel 先到而漏停下载。
-    await localDownloadStartRef.current
-    const cancelled = presetId ? await controlLocalGpuSetup('cancel', presetId, localDownload?.variantId || '') : { ok: true }
-    if (localDownloadAbortRef.current !== controller) return
-    localDownloadAbortRef.current = null
-    if (!cancelled.ok) {
-      setLocalDownload((previous) => ({ ...previous, phase: 'error', message: cancelled.message || t('studio.preset.localCancelFailed') }))
-      return
-    }
-    setLocalDownload(null)
-    await refreshLocalGpu()
+    const paramVariantId = localDownload.variantId && localDownload.variantId !== 'local-q4' ? localDownload.variantId : ''
+    await gpuSetup.cancel(localDownload.presetId, paramVariantId)
   }
 
-  function retryLocalDownload(preset) {
-    setLocalDownload(null)
-    localDownloadAbortRef.current?.abort()
-    localDownloadAbortRef.current = null
-    void startLocalDownload(preset)
+  function retryLocalDownload(preset, explicitVariantId = null) {
+    void startLocalDownload(preset, explicitVariantId)
   }
 
-  function choose(preset) {
+  function choose(preset, explicitVariantId = null) {
     // 专用局部重绘权重只服务舞台图片工具：主表单选择器不给选（Lead 决策 D3）。
     if (!preset || preset.inpaintOnly === true) return
-    if (localDownload?.presetId === preset.id && localDownload.phase === 'error') {
-      retryLocalDownload(preset)
+    const chosenVariantId = explicitVariantId !== null ? explicitVariantId : localVariantOf(preset)
+    if (localDownload?.presetId === preset.id && localDownload.variantId === chosenVariantId && localDownload.phase === 'error') {
+      retryLocalDownload(preset, chosenVariantId)
       return
     }
-    const asset = localGpuAssetOf(preset.id, localVariantOf(preset))
+    const asset = localGpuAssetOf(preset.id, chosenVariantId)
     const localFit = provider === 'local-gpu' && hardware?.evaluation
       ? evaluatePresetLocalFit(preset, hardware.evaluation, localGpu)
       : null
@@ -663,16 +641,12 @@ export function ModelCardPicker(props) {
       setNoticePreset(preset)
       return
     }
-    const modelState = modelStateOf(preset)
+    const modelState = modelStateOf(preset, chosenVariantId)
     if (provider === 'local-gpu' && !preset.cloud?.vendor && !modelState.supported) {
       setNoticePreset(preset)
       return
     }
     if (provider === 'local-gpu' && !preset.cloud?.vendor && asset?.available && localFit?.verdict !== 'unsupported' && !modelState.downloaded) {
-      if (localDownload && localDownload.presetId !== preset.id) {
-        setNoticePreset(preset)
-        return
-      }
       setNoticePreset(preset)
       return
     }
@@ -689,7 +663,11 @@ export function ModelCardPicker(props) {
     }
     setNoticePreset(null)
     pendingLocalSelectRef.current = null
-    if (onChange) onChange(preset, autoSwitchTo ? { switchToProvider: autoSwitchTo } : undefined)
+    const changeMeta = {
+      ...(autoSwitchTo ? { switchToProvider: autoSwitchTo } : {}),
+      ...(provider === 'local-gpu' && chosenVariantId ? { variantId: chosenVariantId } : {}),
+    }
+    if (onChange) onChange(preset, Object.keys(changeMeta).length ? changeMeta : undefined)
     onOpenChange(false)
     if (triggerRef.current) triggerRef.current.focus({ preventScroll: true })
   }
@@ -836,7 +814,7 @@ export function ModelCardPicker(props) {
             {t('studio.preset.fit.localCancel')}
           </button>
           {localDownload.phase === 'error' ? (
-            <button type="button" className="ofs-model-download" onClick={() => retryLocalDownload(list.find((item) => item.id === localDownload.presetId))}>
+            <button type="button" className="ofs-model-download" onClick={() => retryLocalDownload(list.find((item) => item.id === localDownload.presetId), localDownload.variantId)}>
               {t('studio.preset.fit.localRetry')}
             </button>
           ) : null}
@@ -914,11 +892,15 @@ export function ModelCardPicker(props) {
                 const missingKey = isCloudKeyMissing(preset)
                 const editBlocked = isBlockedByActiveEdit(preset, requiresImageEdit)
                 const localFit = localContext && !cloudVendorId ? evaluatePresetLocalFit(preset, hardware?.evaluation, localGpu) : null
-                const localAsset = localContext && !cloudVendorId ? localGpuAssetOf(preset.id, localVariantOf(preset)) : null
-                const modelState = modelStateOf(preset)
+                const targetLocalVariant = localContext && !cloudVendorId ? localVariantOf(preset) : ''
+                const localVariants = localContext && !cloudVendorId ? localGpuAssetsForPreset(preset.id) : []
+                const localAsset = localContext && !cloudVendorId ? localGpuAssetOf(preset.id, targetLocalVariant) : null
+                const localNeededBytes = localAsset ? localGpuNeededBytesOf(localAsset, localGpu) : 0
+                const modelState = modelStateOf(preset, targetLocalVariant)
                 const localUnsupported = Boolean(localFit && localFit.verdict === 'unsupported')
                 const localUnavailable = localContext && !cloudVendorId && !modelState.supported
                 const localDownloading = localDownload?.presetId === preset.id
+                  && (!targetLocalVariant || !localDownload?.variantId || localDownload.variantId === targetLocalVariant)
                 const localDownloadFailed = localDownloading && localDownload.phase === 'error'
                 const localDownloadPercent = localDownloading && localDownload.totalBytes > 0
                   ? Math.min(100, Math.round(100 * localDownload.downloadedBytes / localDownload.totalBytes))
@@ -1024,7 +1006,7 @@ export function ModelCardPicker(props) {
                           ) : localAsset?.available ? (
                             <span className="ofs-model-fit is-muted">
                               {formatText(t('studio.preset.fit.localDownload'), {
-                                size: formatDownloadSize(localAsset.bytes),
+                                size: formatDownloadSize(localNeededBytes || localAsset.bytes),
                               })}
                             </span>
                           ) : (
@@ -1084,6 +1066,42 @@ export function ModelCardPicker(props) {
                           <span className="ofs-model-capability">{t('studio.preset.refCapableShort')}</span>
                         ) : null}
                       </span>
+                      {localContext && localVariants.length > 1 ? (
+                        <span className="ofs-model-variants" role="group" aria-label={t('studio.precision')}>
+                          {localVariants.map((item) => {
+                            const vId = item.variantId
+                            const vReady = localGpuModelStateOf(preset.id, localGpu, vId).downloaded
+                            const vDownloading = localDownload?.presetId === preset.id && localDownload?.variantId === vId && localDownload.phase !== 'error'
+                            const vFocused = targetLocalVariant === vId
+                            const vActive = selected && variantId === vId
+                            const modeLabel = t(`studio.qualityMode.${item.mode === 'quality' ? 'quality' : 'fast'}`)
+                            const precLabel = (item.precision || '').replace(/_0$/i, '') || vId
+                            const chipText = `${modeLabel} ${precLabel}`
+                            return (
+                              <button
+                                key={vId}
+                                type="button"
+                                className={`ofs-model-variant-chip${vFocused ? ' is-on' : ''}${vReady ? ' is-ready' : ''}`}
+                                aria-pressed={vFocused}
+                                title={vReady ? `${chipText} · ${t('studio.preset.fit.localReady')}` : chipText}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  setSelectedLocalVariants((previous) => ({ ...previous, [preset.id]: vId }))
+                                  if (vReady && !localUnsupported) {
+                                    choose(preset, vId)
+                                  } else if (noticePreset?.id === preset.id) {
+                                    setNoticePreset(preset)
+                                  }
+                                }}
+                              >
+                                {vDownloading ? <i className="ofs-dot is-pending is-live" aria-hidden="true" /> : vReady ? <i className="ofs-dot is-ok" aria-hidden="true" /> : null}
+                                <span>{chipText}</span>
+                                {vActive ? <span className="ofs-sr">{t('studio.preset.currentVariant')}</span> : null}
+                              </button>
+                            )
+                          })}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="ofs-model-side">
                       {optionEta ? <span className="ofs-model-option-eta">{optionEta}</span> : <span className="ofs-model-option-eta" />}
@@ -1094,9 +1112,9 @@ export function ModelCardPicker(props) {
                           disabled={Boolean(localDownload && !localDownloading) || localUnsupported || localDownload?.phase === 'cancelling'}
                           onClick={(event) => {
                             event.stopPropagation()
-                            if (localDownloadFailed) retryLocalDownload(preset)
+                            if (localDownloadFailed) retryLocalDownload(preset, targetLocalVariant)
                             else if (localDownloading) void cancelLocalDownload()
-                            else void startLocalDownload(preset)
+                            else void startLocalDownload(preset, targetLocalVariant)
                           }}
                         >
                           <Icon name={localDownloading && !localDownloadFailed ? 'close' : 'download'} size={12} />

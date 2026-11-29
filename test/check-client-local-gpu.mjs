@@ -880,4 +880,95 @@ await check('下载完成：正常选用目标；期间改选已有模型时保�
   }
 })
 
+await check('模型卡多精度芯片与设置页统一管理：切换变体、增量大小、跳转与安全删除', async () => {
+  const client = await createTestClient({ now: NOW, testBuild: true, responses: {
+    '/api/local-gpu/setup': (call) => {
+      if (call.method === 'POST' && call.body.action === 'start') {
+        return { ok: true, setup: { phase: 'downloading', presetId: `${call.body.presetId}::${call.body.variantId}`, totalBytes: 4_300_629_440, downloadedBytes: 1_000_000_000 } }
+      }
+      return { ok: true, setup: { phase: 'idle' } }
+    },
+  } })
+  const picks = []
+  try {
+    let tree = await client.mountRaw(client.components.ModelCardPicker, {
+      t: client.internals.i18n.fallbackTranslate('zh'),
+      presets: [fluxLocalPreset],
+      value: fluxLocalPreset.id,
+      variantId: 'local-q4',
+      provider: 'local-gpu',
+      localGpu: {
+        engineReady: true,
+        configuredPresets: [fluxLocalPreset.id],
+        modelStates: {
+          [fluxLocalPreset.id]: { ready: true, available: true },
+          [`${fluxLocalPreset.id}::local-q8`]: { ready: false, available: true },
+          [`${fluxLocalPreset.id}::quality-q4`]: { ready: true, available: true },
+        },
+        readyFiles: ['flux2-vae.safetensors', 'Qwen3-4B-Q4_K_M.gguf'],
+      },
+      open: true,
+      onOpenChange() {},
+      onChange: (next, meta) => picks.push({ id: next.id, variantId: meta?.variantId }),
+    })
+    const variantChips = nodesByClass(tree, 'ofs-model-variant-chip')
+    assert.equal(variantChips.length, 4, 'Klein 4B 在本地模型卡内展示 4 个精度芯片')
+    // 点击已下载的「质量 Q4」直接选用并带出 variantId
+    const qualityQ4Chip = variantChips.find((n) => collectText(n).join('').includes('质量') && collectText(n).join('').includes('Q4'))
+    qualityQ4Chip.props.onClick({ stopPropagation() {} })
+    assert.deepEqual(picks[0], { id: fluxLocalPreset.id, variantId: 'quality-q4' })
+
+    // 点击未下载的「极速 Q8」更新该卡片目标为 Q8，并显示扣除共享文件后的增量大小
+    const fastQ8Chip = nodesByClass(await client.rerenderRaw(), 'ofs-model-variant-chip')
+      .find((n) => collectText(n).join('').includes('极速') && collectText(n).join('').includes('Q8'))
+    fastQ8Chip.props.onClick({ stopPropagation() {} })
+    tree = await client.rerenderRaw()
+    assert.ok(textOf(tree).includes('4.0 GB'), `应扣除共享 VAE/Qwen3 只显示约 4.0 GB 增量，实际：${textOf(tree)}`)
+    const dlBtn = nodesByClass(tree, 'ofs-model-download')[0]
+    dlBtn.props.onClick({ stopPropagation() {} })
+    await client.settle()
+    const startReq = client.requests.find((c) => c.path === '/api/local-gpu/setup' && c.method === 'POST' && c.body.action === 'start')
+    assert.equal(startReq.body.variantId, 'local-q8')
+  } finally { client.unmount() }
+
+  // 设置页：「本机 GPU」可跳转至「本机模型」；「本机模型」可展示、增量提示与删除本机生图权重
+  const mounted = await mountSettingsDrawer({ defaultTab: 'compute' }, {
+    view: { ...settingsView, provider: 'local-gpu' },
+    localGpuView: {
+      engineReady: true,
+      configuredPresets: [fluxLocalPreset.id],
+      modelStates: {
+        [fluxLocalPreset.id]: { ready: true, available: true },
+        [`${fluxLocalPreset.id}::local-q8`]: { ready: false, available: true },
+      },
+      readyFiles: ['flux2-vae.safetensors', 'Qwen3-4B-Q4_K_M.gguf'],
+    },
+    responses: {
+      '/api/local-gpu/models/delete': { ok: true, key: fluxLocalPreset.id, removedFiles: ['flux-2-klein-4b-Q4_0.gguf'], setup: { phase: 'idle' } },
+    },
+  })
+  try {
+    let tree = await mounted.client.rerenderRaw()
+    const jumpBtn = findNodes(tree, (n) => n.type === 'button' && collectText(n).join('').includes('管理本机模型与精度'))[0]
+    assert.ok(jumpBtn, '本机 GPU 设置区应提供直达「本机模型」管理页签的入口')
+    jumpBtn.props.onClick()
+    await mounted.client.settle()
+    tree = await mounted.client.rerenderRaw()
+    const text = textOf(tree)
+    assert.ok(text.includes('本机生图模型与精度'), '切到本机模型页后应展示本机生图模型区块')
+    assert.ok(text.includes('共享组件已复用'), '未下载的 Q8 变体应明确标识增量下载与共享复用')
+    const q4Card = findNodes(tree, (n) => n.props?.['data-local-gen-id'] === fluxLocalPreset.id)[0]
+    const delBtn = findNodes(q4Card, (n) => n.type === 'button' && collectText(n).join('').includes('清理'))[0]
+    delBtn.props.onClick()
+    tree = await mounted.client.rerenderRaw()
+    const q4CardConfirm = findNodes(tree, (n) => n.props?.['data-local-gen-id'] === fluxLocalPreset.id)[0]
+    assert.ok(textOf(q4CardConfirm).includes('仅删除不再被其他挡位复用的权重文件'))
+    findNodes(q4CardConfirm, (n) => n.type === 'button' && collectText(n).join('').includes('确认清理'))[0].props.onClick()
+    await mounted.client.settle()
+    assert.ok(mounted.calls.some((c) => c.path === '/api/local-gpu/models/delete' && c.method === 'POST' && c.body.presetId === fluxLocalPreset.id))
+  } finally {
+    mounted.client.unmount()
+  }
+})
+
 summary()

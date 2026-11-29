@@ -133,5 +133,36 @@ export function createLocalGpuRoutes({ appConfig = null, log = null, setup = nul
       method: [ROUTES.localGpuSetup.method, ROUTES.localGpuSetupAction.method],
       handler: runSetup,
     },
+    {
+      name: 'local-gpu-model-delete',
+      path: ROUTES.localGpuModelDelete.path,
+      method: ROUTES.localGpuModelDelete.method,
+      async handler(req, res) {
+        if (!setup) return sendError(res, 404, 'invalid_request', '当前运行模式不支持管理本机 GPU 模型')
+        let body
+        try {
+          body = await readJsonBody(req, { maxBytes: 1024, strictObject: true })
+        } catch (error) {
+          return sendError(res, 400, 'invalid_body', error.message)
+        }
+        if (appConfig) await appConfig.whenReady()
+        const presetId = typeof body.presetId === 'string' ? body.presetId.trim().slice(0, 80) : ''
+        const variantId = typeof body.variantId === 'string' ? body.variantId.trim().slice(0, 80) : ''
+        const result = await setup.removeModel(presetId, variantId)
+        if (!result.ok) {
+          const status = result.busy ? 409 : 400
+          return sendError(res, status, result.code || 'invalid_request', result.message || '删除本机模型失败')
+        }
+        const currentConfig = readLocalGpuConfig({ root: rootOf(), env: process.env })
+        log?.info?.(`local_gpu_model_deleted key=${result.key} files=${result.removedFiles.length}`)
+        sendJson(res, 200, {
+          ok: true,
+          key: result.key,
+          removedFiles: result.removedFiles,
+          setup: result.setup,
+          config: publicLocalGpuView(currentConfig),
+        })
+      },
+    },
   ]
 }

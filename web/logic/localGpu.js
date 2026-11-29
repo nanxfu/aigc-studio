@@ -35,9 +35,13 @@ export function normalizeLocalGpuView(raw) {
     modelStates: source.modelStates && typeof source.modelStates === 'object' && !Array.isArray(source.modelStates)
       ? source.modelStates
       : {},
+    readyFiles: Array.isArray(source.readyFiles)
+      ? source.readyFiles.filter((name) => typeof name === 'string' && name)
+      : [],
     configuredPresets: Array.isArray(source.configuredPresets)
       ? source.configuredPresets.filter((id) => typeof id === 'string')
       : [],
+    defaultVariantId: textOf(source.defaultVariantId),
     availableAssets: Array.isArray(source.availableAssets)
       ? source.availableAssets.filter((item) => item && typeof item.id === 'string')
       : [],

@@ -8,6 +8,7 @@
 import React from 'react'
 
 import { fetchLocalModels, saveLocalModelsDir } from '../../api/localModels.js'
+import { localGpuDiskUsageBytesOf } from '../../../shared/local-gpu-assets.js'
 import { formatText } from '../../logic/format.js'
 import { desktop } from '../../runtime.js'
 import { Icon } from '../icons.jsx'
@@ -20,7 +21,7 @@ function formatBytes(bytes) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-export function LocalModelStorageField({ t, onChanged = null, onStateChange = null, collapsible = false }) {
+export function LocalModelStorageField({ t, onChanged = null, onStateChange = null, collapsible = false, localGpu = null }) {
   const [expanded, setExpanded] = React.useState(false)
   const fieldId = React.useId()
   const [data, setData] = React.useState({ dir: '', defaultDir: '', customDir: '', overrideDir: '', models: [] })
@@ -90,7 +91,7 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
 
   const readyBytes = data.models
     .filter((item) => item.status === 'ready')
-    .reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)
+    .reduce((sum, item) => sum + (Number(item.bytes) || 0), 0) + localGpuDiskUsageBytesOf(localGpu)
 
   return (
     <div className="ofs-settings-field" data-testid="local-model-storage">

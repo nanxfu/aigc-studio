@@ -41,7 +41,7 @@ export function buildDepthInputTensor(pixels, width, height, spec = localModelBy
   const std = spec?.input?.std || [0.229, 0.224, 0.225]
   const plane = width * height
   const tensor = new Float32Array(plane * 3)
-  const inputScale = spec?.input?.inputValueRange === 'zero-one' ? 255 : 1
+  const inputScale = spec?.input?.inputValueRange === 'zero-255' ? 1 : 255
   const sourceW = Number(pixels.width)
   const sourceH = Number(pixels.height)
   const contentW = rect ? Math.max(1, rect.contentW) : width

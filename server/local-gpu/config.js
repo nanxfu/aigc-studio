@@ -12,7 +12,7 @@
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
 import {
@@ -313,25 +313,39 @@ export function publicLocalGpuView(result) {
   const config = result?.config ?? normalizeLocalGpuConfig({}).config
   const engineReady = Boolean(result?.engineReady ?? result?.ok)
   const modelStates = {}
+  const readyFiles = new Set()
   for (const [id, entry] of Object.entries(config.models ?? {})) {
     const modelAsset = localGpuAssetOf(id)
     const required = modelAsset?.files ?? [{ key: 'modelPath' }]
+    const existing = []
     const ready = required.every((file) => {
       const path = entry[file.key]
       if (!path || !existsSync(path)) return false
-      if (!file.file || basename(path) !== file.file || !Number.isFinite(Number(file.bytes))) return true
+      if (!file.file || basename(path) !== file.file || !Number.isFinite(Number(file.bytes))) {
+        existing.push(basename(path))
+        return true
+      }
       try {
-        return statSync(path).size === Number(file.bytes)
+        const ok = statSync(path).size === Number(file.bytes)
+        if (ok) existing.push(file.file)
+        return ok
       } catch {
         return false
       }
     })
     modelStates[id] = { ready, available: modelAsset?.available !== false }
+    if (ready) {
+      for (const name of existing) readyFiles.add(name)
+    }
   }
   if (config.modelPath) {
     const defaultId = localGpuModelKeyOf(config.defaultPreset || LOCAL_GPU_DEFAULT_PRESET, config.defaultVariantId)
     if (!modelStates[defaultId]) {
       modelStates[defaultId] = { ready: existsSync(config.modelPath), available: true }
+    }
+    if (modelStates[defaultId]?.ready) {
+      readyFiles.add(basename(config.modelPath))
+      if (config.vaePath && existsSync(config.vaePath)) readyFiles.add(basename(config.vaePath))
     }
   }
   const configuredPresets = [...new Set(Object.entries(modelStates)
@@ -361,6 +375,7 @@ export function publicLocalGpuView(result) {
     modelName: config.modelPath ? basename(config.modelPath) : '',
     models: config.models ?? {},
     modelStates,
+    readyFiles: [...readyFiles],
     configuredPresets,
     configuredModels: Object.keys(modelStates).filter((key) => modelStates[key].ready),
     defaultVariantId: config.defaultVariantId || '',
@@ -495,6 +510,71 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
     next.models[LOCAL_GPU_DEFAULT_PRESET] = {
       modelPath: cleanString(patch.modelPath),
       ...(cleanString(patch.vaePath) ? { vaePath: cleanString(patch.vaePath) } : {}),
+    }
+  }
+
+  await mkdir(root, { recursive: true })
+  const tmpPath = `${configPath}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(tmpPath, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+  await rename(tmpPath, configPath)
+  return { ok: true, result: readLocalGpuConfig({ root, env }) }
+}
+
+/** 从 `<root>/local-gpu.json` 移除指定模型映射；若删掉的是默认绑定模型则切换到其余已配置模型或清空绑定。 */
+export async function removeLocalGpuModelConfig({ root = '', key = '', env = process.env } = {}) {
+  if (!root) {
+    return { ok: false, code: 'invalid_request', message: '当前运行模式不支持写入 local-gpu.json' }
+  }
+  const targetKey = cleanString(key)
+  if (!targetKey) {
+    return { ok: false, code: 'invalid_request', message: '缺少要移除的模型标识' }
+  }
+  const configPath = join(root, LOCAL_GPU_CONFIG_FILE)
+  let currentFile = {}
+  if (existsSync(configPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(configPath, 'utf8'))
+      if (isPlainObject(parsed)) currentFile = parsed
+    } catch {}
+  }
+  const next = { ...currentFile }
+  const models = isPlainObject(currentFile.models) ? { ...currentFile.models } : {}
+  const removedEntry = isPlainObject(models[targetKey]) ? models[targetKey] : null
+  delete models[targetKey]
+  next.models = models
+
+  const activeKey = next.defaultPreset ? localGpuModelKeyOf(next.defaultPreset, next.defaultVariantId) : ''
+  const isRemovingActive = activeKey === targetKey
+    || (removedEntry?.modelPath && next.modelPath && resolve(removedEntry.modelPath) === resolve(next.modelPath))
+    || (!activeKey && targetKey === LOCAL_GPU_DEFAULT_PRESET)
+
+  if (isRemovingActive) {
+    const presetPrefix = next.defaultPreset ? `${next.defaultPreset}::` : ''
+    const remainingKeys = Object.keys(models).filter((itemKey) => isPlainObject(models[itemKey]) && cleanString(models[itemKey].modelPath))
+    const fallbackKey = remainingKeys.find((itemKey) => itemKey === next.defaultPreset || (presetPrefix && itemKey.startsWith(presetPrefix)))
+      || remainingKeys[0]
+      || ''
+    if (fallbackKey) {
+      const [fallbackPreset, fallbackVariant = ''] = fallbackKey.split('::')
+      const entry = models[fallbackKey]
+      next.defaultPreset = fallbackPreset
+      next.defaultVariantId = fallbackVariant
+      next.modelPath = cleanString(entry.modelPath)
+      if (cleanString(entry.vaePath)) next.vaePath = cleanString(entry.vaePath)
+      else delete next.vaePath
+      for (const extraKey of EXTRA_MODEL_PATH_KEYS) {
+        if (cleanString(entry[extraKey])) next[extraKey] = cleanString(entry[extraKey])
+        else delete next[extraKey]
+      }
+      const fallbackAsset = localGpuAssetOf(fallbackPreset, fallbackVariant)
+      next.splitDiffusion = Boolean(fallbackAsset?.splitDiffusion || EXTRA_MODEL_PATH_KEYS.some((extraKey) => cleanString(entry[extraKey])))
+    } else {
+      delete next.defaultPreset
+      delete next.defaultVariantId
+      delete next.modelPath
+      delete next.vaePath
+      for (const extraKey of EXTRA_MODEL_PATH_KEYS) delete next[extraKey]
+      delete next.splitDiffusion
     }
   }
 

@@ -183,3 +183,22 @@ export async function controlLocalGpuSetup(action, presetId = '', variantId = ''
     message: result.data?.message || '',
   }
 }
+
+/** 删除本机已下载的生图模型/精度变体（共享文件由后端按引用保护）。 */
+export async function deleteLocalGpuModel(presetId, variantId = '') {
+  const result = await request(routePath('localGpuModelDelete'), {
+    method: 'POST',
+    body: JSON.stringify({
+      presetId: typeof presetId === 'string' ? presetId : '',
+      ...(variantId ? { variantId } : {}),
+    }),
+  })
+  if (!result.ok) return failureOf(result)
+  return {
+    ok: true,
+    key: result.data?.key || '',
+    removedFiles: Array.isArray(result.data?.removedFiles) ? result.data.removedFiles : [],
+    setup: result.data?.setup ?? null,
+    config: result.data?.config ?? null,
+  }
+}

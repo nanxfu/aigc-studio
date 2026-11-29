@@ -96,6 +96,7 @@ export const ROUTES = {
   // 本机端侧模型统一管理（视觉感知 / 本机抠图）：清单与状态查询、预下载、清理、自定义目录、二进制读取。
   localModels: { method: 'GET', path: '/api/local-models' },
   localGpuLoraImport: { method: 'POST', path: '/api/local-gpu/loras/import' },
+  localGpuModelDelete: { method: 'POST', path: '/api/local-gpu/models/delete' },
   localModelDownload: { method: 'POST', path: '/api/local-models/download' },
   localModelDelete: { method: 'POST', path: '/api/local-models/delete' },
   localModelToggle: { method: 'POST', path: '/api/local-models/toggle' },
