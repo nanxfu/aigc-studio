@@ -13,11 +13,50 @@
  */
 
 import { DEFAULT_PRESET, INTENT, LIMITS, PRESETS, RATIO_IDS, presetById } from '../../shared/contract.js'
+import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor, cloudPresetById } from '../../shared/image-providers.js'
 import { buildInspectBlocks } from './inspect.js'
 import { currentTurnContext } from './turn-context.js'
 
-/** 文生图可选预设（与 `imagen_generate` 的 schema 同口径：剔除 inpaintOnly）。 */
-const TEXT_TO_IMAGE_PRESET_IDS = PRESETS.filter((preset) => preset.inpaintOnly !== true).map((preset) => preset.id)
+/**
+ * 内置商业 API 的文生图预设（`cloud:<vendor>:<model>`）。
+ *
+ * 为什么在提案工具里也要有：模型目录（system prompt）会把已配置 Key 的云端模型一起下发，
+ * 若工具 schema 只允许本地预设，模型想推荐 FLUX.1 dev 时会被 enum 拒绝或静默回退成默认预设，
+ * 用户看到的确认卡就会指向一个本地/Kaggle 模型。
+ *
+ * 取值域与客户端 `/api/state.presets` 同源（全部内置厂商），不依赖「此刻是否已填 Key」：
+ * 未配置 Key 的厂商在确认生成时由宿主返回明确的配置错误，卡片阶段不阻断浏览。
+ */
+const CLOUD_TEXT_TO_IMAGE_PRESETS = allCloudPresetsFor(null, { includeAllBuiltins: true })
+  .filter((preset) => preset && preset.mediaType !== 'video' && preset.inpaintOnly !== true)
+const CLOUD_TEXT_TO_IMAGE_PRESET_IDS = CLOUD_TEXT_TO_IMAGE_PRESETS.map((preset) => preset.id)
+
+/** 文生图可选预设（与 `imagen_generate` 的 schema 同口径：剔除 inpaintOnly 与视频模型）。 */
+const TEXT_TO_IMAGE_PRESET_IDS = [
+  ...PRESETS.filter((preset) => preset.inpaintOnly !== true).map((preset) => preset.id),
+  ...CLOUD_TEXT_TO_IMAGE_PRESET_IDS,
+]
+
+/** 云端预设说明：写进工具描述，避免模型把 `cloud:*` 当成非法 id 或本地预设。 */
+const CLOUD_PRESET_HINT = 'presetId 既可以是本地预设 id，也可以是商业生图 API 的 cloud:<vendor>:<model>' +
+  '（例如 cloud:siliconflow:black-forest-labs/FLUX.1-dev；自定义端点写成 cloud:custom:<model>）；' +
+  '云端模型按张计费、无需冷启动，不要在用户没有要求时擅自改用其它模型。'
+
+/**
+ * 文生图 presetId 的 JSON Schema：内置预设与内置云端模型用 `enum`，
+ * 自定义端点模型（`cloud:custom:<model>`）的模型 id 由用户填写、无法静态枚举，
+ * 用 pattern 放行——只给静态 enum 时，严格校验枚举的模型 API 会拒传自定义模型 id。
+ */
+function textToImagePresetSchema(description) {
+  return {
+    type: 'string',
+    anyOf: [
+      { enum: TEXT_TO_IMAGE_PRESET_IDS },
+      { type: 'string', pattern: CLOUD_PRESET_ID_PATTERN },
+    ],
+    description,
+  }
+}
 
 /** 与 `server/tools.js` 同形的文本输出描述（MCP 导出与工具清单检查都要求存在）。 */
 const textOutput = {
@@ -45,10 +84,19 @@ function clampInt(value, min, max, fallback) {
   return Math.min(max, Math.max(min, number))
 }
 
-/** 预设 id 归一：非法 / 缺省回落到默认预设。 */
+/**
+ * 预设 id 归一：本地预设与合法的云端预设原样保留，其余回落到默认预设。
+ *
+ * 云端 id 走 `cloudPresetById` 解析（厂商 + 模型都必须在内置目录或自定义端点里），
+ * 视频模型不属于文生图提案，仍然回退；因此模型即使被错误引导填了 video id，
+ * 也不会生成一张注定向视频模型提交的确认卡。
+ */
 function presetIdOf(value) {
   const id = textOf(value)
-  return TEXT_TO_IMAGE_PRESET_IDS.includes(id) ? id : DEFAULT_PRESET
+  if (!id) return DEFAULT_PRESET
+  if (TEXT_TO_IMAGE_PRESET_IDS.includes(id)) return id
+  const cloud = cloudPresetById(id)
+  return cloud && cloud.mediaType !== 'video' && cloud.inpaintOnly !== true ? id : DEFAULT_PRESET
 }
 
 /**
@@ -107,9 +155,10 @@ export function registerAguiTools(registry, options = {}) {
     name: 'ui_propose_generation',
     description:
       '向用户展示「生图确认卡」：把中文创作思路摘要、英文 Prompt、负向词、模型与张数交给用户确认。' +
-      '这是新建 GPU 生图的默认路径——除非用户明确说「直接生成 / 立即出图 / 批量跑 N 张」，否则必须先用本工具提案。' +
+      '这是新建生图（本机 / GPU / 商业 API）的默认路径——除非用户明确说「直接生成 / 立即出图 / 批量跑 N 张」，否则必须先用本工具提案。' +
       '调用后本轮结束，等待用户点击「按此生成」或「带入参数面板」；不要在等待期间再次调用生成工具。' +
-      `展示前请先按需要调用 imagen_recipes 查配方，并从模型目录选择 presetId；prompt 不超过 ${LIMITS.prompt.maxChars} 字符。`,
+      `展示前请先按需要调用 imagen_recipes 查配方，并从模型目录选择 presetId；prompt 不超过 ${LIMITS.prompt.maxChars} 字符。` +
+      `${CLOUD_PRESET_HINT}。确认卡按钮会按实时算力来源显示「直接生成」或「切换来源后生成」，用户可见代价。`,
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -121,11 +170,7 @@ export function registerAguiTools(registry, options = {}) {
           type: 'string',
           description: '可选：英文负向词。仅当所选模型真的消费负向词时填写，否则留空',
         },
-        presetId: {
-          type: 'string',
-          enum: TEXT_TO_IMAGE_PRESET_IDS,
-          description: `推荐模型预设 id，默认 ${DEFAULT_PRESET}；具体写法与专长见模型目录`,
-        },
+        presetId: textToImagePresetSchema(`推荐模型预设 id（本地预设，或云端模型 cloud:<vendor>:<model>；自定义端点写 cloud:custom:<model>），默认 ${DEFAULT_PRESET}；具体写法与专长见模型目录`),
         ratioId: { type: 'string', enum: RATIO_IDS, description: '画幅比例；用户没说尺寸时省略' },
         width: { type: 'integer', description: `可选宽度 ${LIMITS.width.min}-${LIMITS.width.max}` },
         height: { type: 'integer', description: `可选高度 ${LIMITS.height.min}-${LIMITS.height.max}` },
@@ -221,7 +266,7 @@ export function registerAguiTools(registry, options = {}) {
             prompt: { type: 'string', description: '英文提示词（草稿）' },
             summaryZh: { type: 'string', description: '中文一句话摘要' },
             negativePrompt: { type: 'string' },
-            presetId: { type: 'string', enum: TEXT_TO_IMAGE_PRESET_IDS },
+            presetId: textToImagePresetSchema('草稿使用的模型预设（本地预设或 cloud:<vendor>:<model>）'),
             ratioId: { type: 'string', enum: RATIO_IDS },
             count: { type: 'integer' },
           },
@@ -330,7 +375,7 @@ export function registerAguiTools(registry, options = {}) {
           type: 'string',
           description: '预估费用文案（中文，如「约 ¥0.3」或「免费 Kaggle · ¥0」），帮助用户判断是否授权',
         },
-        presetId: { type: 'string', enum: TEXT_TO_IMAGE_PRESET_IDS, description: '探索使用的模型预设' },
+        presetId: textToImagePresetSchema('探索使用的模型预设（本地预设或 cloud:<vendor>:<model>）'),
         basePrompt: {
           type: 'string',
           description: '探索的基础英文提示词（各轮变体在此基础上发散，不超过 ' + LIMITS.prompt.maxChars + ' 字符）',

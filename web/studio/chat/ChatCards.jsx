@@ -28,8 +28,13 @@ export function ratioLabelOf(t, ratioId) {
   return ratioId || t('studio.chat.ratioAuto')
 }
 
-export function modelLabelOf(presetId) {
-  const preset = PUBLIC_PRESET_LIST.find((item) => item && item.id === presetId)
+/**
+ * 预设展示名：优先用宿主下发的完整预设列表（含商业 API 的云端预设），
+ * 旧宿主 / 列表尚未就绪时回落到本地模型目录；未知 id 返回空串。
+ */
+export function modelLabelOf(presetId, presets) {
+  const list = Array.isArray(presets) && presets.length > 0 ? presets : PUBLIC_PRESET_LIST
+  const preset = list.find((item) => item && item.id === presetId)
   return preset ? (preset.label || preset.short || preset.id) : ''
 }
 
@@ -300,18 +305,19 @@ export function ExploreProgress({ t, progress, showDone = false }) {
 }
 
 /** M3.5 Phase C：探索方案卡。 */
-export function ExploreCard({ t, message, startExplore, locked, sending, interpreting }) {
+export function ExploreCard({ t, message, startExplore, locked, sending, interpreting, presets }) {
   const explore = message.explore
   const start = typeof startExplore === 'function' ? startExplore : () => {}
   const disabled = locked || sending || interpreting || Boolean(explore.exhausted)
   const maxImages = Math.max(1, Number(explore.maxImages) || 8)
+  const exploreModelLabel = explore.presetId ? modelLabelOf(explore.presetId, presets) : ''
 
   return (
     <div className="ofs-msg-card ofs-intent ofs-intent-explore" key={message.id}>
       <div className="ofs-intent-head">
         <span className="ofs-intent-title">{t('studio.chat.explore.title')}</span>
-        {explore.presetId && modelLabelOf(explore.presetId) ? (
-          <span className="ofs-chip ofs-intent-pill is-model">{modelLabelOf(explore.presetId)}</span>
+        {exploreModelLabel ? (
+          <span className="ofs-chip ofs-intent-pill is-model">{exploreModelLabel}</span>
         ) : null}
       </div>
       <p className="ofs-explore-strategy">{explore.strategy}</p>
@@ -380,22 +386,26 @@ export function IntentCard(props) {
   const showSummary = summary.length > 0 && summary !== promptValue.trim()
   const count = intentCount(message.count)
   const hint = message.modelHint && typeof message.modelHint === 'object' ? message.modelHint : null
-  const hintModel = hint ? modelLabelOf(hint.presetId) : ''
+  // 宿主下发的完整预设列表包含商业 API 的云端模型（`/api/state.presets` 同源）；
+  // 只查本地目录会让云端提案卡丢失模型名胶囊。
+  const presetList = compute && Array.isArray(compute.presets) ? compute.presets : undefined
+  const hintModel = hint ? modelLabelOf(hint.presetId, presetList) : ''
   const hintText = hint && hintModel && typeof hint.reason === 'string'
     ? formatText(t('studio.chat.intent.modelHint'), { model: hintModel, reason: hint.reason })
     : ''
 
   const proposal = message.proposal === true
-  const presetLabel = proposal ? modelLabelOf(message.presetId) : ''
+  const presetLabel = proposal ? modelLabelOf(message.presetId, presetList) : ''
   const notes = proposal && typeof message.notes === 'string' ? message.notes.trim() : ''
 
   const target = proposal
     ? proposalTargetOf(message.presetId, {
         provider: compute && compute.provider,
-        presets: compute && Array.isArray(compute.presets) ? compute.presets : undefined,
+        presets: presetList,
       })
     : null
   const crossTarget = target && target.kind === 'cross' ? target : null
+  const crossCloud = Boolean(crossTarget && target && target.cloud)
   const crossLabel = crossTarget ? providerLabelOf(t, crossTarget.targetProvider) : ''
   const crossBlocked = Boolean(crossTarget && target && target.gated && compute && compute.hfTokenConfigured === false)
   const session = compute && compute.session ? compute.session : null
@@ -408,13 +418,18 @@ export function IntentCard(props) {
     && ACTIVE_SESSION_STATES.includes(session.state)
     && providerLabelOf(t, sessionProvider) !== crossLabel,
   )
+  // 商业 API 与 GPU 后端的跨后端代价完全不同：不能对云端目标复述「关闭实例、冷启动数分钟」。
   const crossHintText = crossTarget && crossLabel
-    ? (crossHot
-      ? formatText(t('studio.chat.intent.crossHot'), {
+    ? (crossCloud
+      ? (crossHot
+        ? formatText(t('studio.chat.intent.crossCloudHot'), { from: providerLabelOf(t, sessionProvider), to: crossLabel })
+        : formatText(t('studio.chat.intent.crossCloudHint'), { provider: crossLabel }))
+      : (crossHot
+        ? formatText(t('studio.chat.intent.crossHot'), {
           from: providerLabelOf(t, sessionProvider),
           to: crossLabel,
         })
-      : formatText(t('studio.chat.intent.crossHint'), { provider: crossLabel }))
+        : formatText(t('studio.chat.intent.crossHint'), { provider: crossLabel })))
     : ''
 
   const generateLabel = crossTarget && crossLabel

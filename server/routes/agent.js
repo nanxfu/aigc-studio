@@ -200,9 +200,10 @@ async function localProposal({ llm, messages, locale, presetId, cfg, provider, r
  * @param {{ llm: object, tools: object, runtime?: object, getProvider?: () => string,
  *           getSession?: () => object|null, getQueue?: () => object|null,
  *           getBackends?: () => Array<{id: string, configured: boolean, note?: string}>,
- *           getHfTokenConfigured?: () => boolean, getLocalGpu?: () => object }} deps
+ *           getHfTokenConfigured?: () => boolean, getLocalGpu?: () => object,
+ *           getCloudVendors?: () => string[] }} deps
  */
-export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession, getQueue, getBackends, getHfTokenConfigured, getPresets, getLocalGpu }) {
+export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession, getQueue, getBackends, getHfTokenConfigured, getPresets, getLocalGpu, getCloudVendors }) {
   if (!llm || !tools) return []
   let cachedRuntime = runtime ?? null
   async function getRuntime() {
@@ -239,6 +240,18 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
             return publicPresets()
           }
         })()
+        // 商业 API 模型目录按「已填 Key 的厂商」过滤：没配 Key 的云端模型出现在提示词里，
+        // 只会诱导模型推荐一个提交必然失败的模型。`/api/state.presets` 仍保留全量供设置页浏览。
+        const cloudVendors = (() => {
+          try {
+            const value = typeof getCloudVendors === 'function' ? getCloudVendors() : []
+            return Array.isArray(value) ? value.filter((id) => typeof id === 'string' && id) : []
+          } catch {
+            return []
+          }
+        })()
+        const promptPresets = availablePresets
+          .filter((item) => !item || !item.cloud || cloudVendors.includes(item.cloud.vendor))
         const requestedPresetId = typeof body?.presetId === 'string' ? body.presetId : ''
         const presetId = requestedPresetId || availablePresets[0]?.id || ''
         const preset = presetById(presetId)
@@ -296,7 +309,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
               presetId,
               preset,
               references,
-              presets: availablePresets,
+              presets: promptPresets,
               localGpu: typeof getLocalGpu === 'function' ? getLocalGpu() : null,
               session: sessionSnapshot,
               queue: queueSnapshot,

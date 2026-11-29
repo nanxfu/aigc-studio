@@ -9,7 +9,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { LIMITS, publicPresets } from '../shared/contract.js'
+import { LIMITS, presetById, publicPresets } from '../shared/contract.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { assertStructure, collectText, findNodes, findClass, textareaOfClass, createTestClient } from './helpers/render.mjs'
 import {
@@ -397,15 +397,15 @@ await check('渲染：空态示例只填对话草稿，不改参数表单', asyn
     mounted.client.unmount()
   }
 })
-// 新建对话：清空线程与输入草稿；空线程时按钮禁用（没有可开启的新上下文）。
-await check('渲染：新建对话清空线程与输入草稿', async () => {
+// 清空对话：清空线程与输入草稿；无内容时按钮禁用。
+await check('渲染：清空对话的名称与输入草稿清理', async () => {
   const mounted = await mountChatPanel({ messages: [{ id: 1, role: 'user', text: '画一只橘猫' }] })
   try {
     const { client, calls, t } = mounted
     const button = findClass(mounted.tree, 'ofs-chat-new')[0]
     assert.ok(button, '[new-chat] 缺少新建对话按钮')
     assert.equal(collectText(button).join(''), t('studio.chat.newChat'))
-    assert.equal(collectText(button).join(''), '新建对话')
+    assert.equal(collectText(button).join(''), '清空对话')
     assert.equal(button.props.disabled, false, '有消息时按钮可用')
     // 先在输入区写点草稿：新建对话后草稿也应清空。
     const composer = findNodes(mounted.tree, (node) => node.type === 'textarea')[0]
@@ -423,7 +423,7 @@ await check('渲染：新建对话清空线程与输入草稿', async () => {
   try {
     const button = findClass(empty.tree, 'ofs-chat-new')[0]
     assert.equal(button.props.disabled, true, '空线程时按钮禁用')
-    assert.ok(!collectText(empty.tree).join(' | ').includes('清空对话'), '旧「清空对话」文案应已移除')
+    assert.ok(!collectText(empty.tree).join(' | ').includes('新建对话'), '不再用新建暗示旧线程会归档')
   } finally {
     empty.client.unmount()
   }
@@ -1922,6 +1922,66 @@ await check('渲染：提案卡按钮按实时 provider 切换文案与跨后端
   }
 })
 
+await check('渲染：商业 API 提案卡用按量计费/无冷启动提示，不说关闭实例', async () => {
+  const cloudId = 'cloud:siliconflow:black-forest-labs/FLUX.1-dev'
+  const cloudPreset = presetById(cloudId)
+  const presets = [...publicPresets(), cloudPreset]
+  const message = {
+    id: 9,
+    role: 'assistant',
+    kind: 'intent',
+    proposal: true,
+    prompt: 'a muscular Chinese man in an industrial gym, afternoon side light',
+    summary: '工业健身房里的写实健身男性',
+    ratioId: '',
+    negative: '',
+    count: 1,
+    seed: null,
+    lockSeed: false,
+    clarify: null,
+    presetId: cloudId,
+    notes: '',
+    source: 'agent',
+  }
+
+  // 本机 GPU 正在运行：商业 API 出图不影响它，提示里不能出现「关闭 / 冷启动」。
+  const hot = await mountChatPanel({
+    messages: [message],
+    compute: {
+      provider: 'local-gpu',
+      presets,
+      session: { state: 'ready', provider: 'local-gpu', device: 'Vulkan' },
+    },
+  })
+  try {
+    const text = collectText(hot.tree).join(' | ')
+    assert.ok(text.includes('FLUX.1 dev'), '云端模型名胶囊应能解析（宿主预设列表含 cloud:*）')
+    assert.ok(text.includes('切换到 商业 API 并按此生成'), '按钮应指向实时目标来源')
+    assert.ok(text.includes('按量计费'), '应说明商业 API 按张计费')
+    assert.ok(text.includes('无需冷启动'), '应说明商业 API 不需要冷启动')
+    assert.ok(!text.includes('冷启动 商业'), '不得沿用 GPU 后端的冷启动文案')
+    assert.ok(!text.includes('关闭当前云端实例'), '商业 API 不占用 GPU 会话，不能说要关闭它')
+    findClass(hot.tree, 'ofs-intent-go')[0].props.onClick()
+    assert.equal(hot.calls.generated.length, 1, '点击应交给 generateIntent（由 hook 切换来源并提交）')
+  } finally {
+    hot.client.unmount()
+  }
+
+  // 没有运行中的 GPU 实例：提示同样只讲计费与即时出图。
+  const idle = await mountChatPanel({
+    messages: [message],
+    compute: { provider: 'local-gpu', presets },
+  })
+  try {
+    const text = collectText(idle.tree).join(' | ')
+    assert.ok(text.includes('按张计费'), '无实例时也应说明按张计费')
+    assert.ok(text.includes('不会关闭或打断当前 GPU 实例'), '应明确不打断 GPU 实例')
+    assert.ok(!text.includes('重新冷启动'), '商业 API 不存在冷启动代价')
+  } finally {
+    idle.client.unmount()
+  }
+})
+
 await check('渲染：跨后端带入参数面板不覆盖 toast；已删图安全占位', async () => {
   const message = {
     id: 8,
@@ -2240,6 +2300,47 @@ await check('助手 UI 2.0：空态场景卡填草稿与剪贴板粘贴图片', 
   } finally {
     mounted.client.unmount()
   }
+})
+
+await check('清空对话可撤销，恢复完整线程与输入并串行写盘', async () => {
+  const writes = []
+  const client = await createTestClient({ now: NOW, testBuild: true, responses: {
+    '/api/chat': request => { writes.push(request.body.messages); return { ok: true, messages: request.body.messages } },
+  } })
+  const latest = {}
+  function Harness() {
+    latest.chat = client.hooks.useChatThread({
+      t: client.internals.i18n.fallbackTranslate('zh'), isEn: false,
+      alive: async promise => promise, state: { workspace: { current: 'workspace-a' } },
+      form: { form: {}, negativeActive: false }, generate: async () => false,
+    })
+    return client.react.createElement('div')
+  }
+  try {
+    await client.mountRaw(Harness, {})
+    latest.chat.pushMessages([{ role: 'user', text: '需要保留的方案' }, { role: 'assistant', kind: 'job', jobId: 'j-1', stage: 'pending' }])
+    latest.chat.setDraft('尚未发送的细节')
+    await client.rerenderRaw()
+    latest.chat.newChat()
+    await client.rerenderRaw()
+    assert.equal(latest.chat.messages.length, 0)
+    assert.equal(latest.chat.draft, '')
+    assert.equal(latest.chat.canUndoClear, true)
+    assert.equal(latest.chat.undoClear(), true)
+    await client.settle()
+    await client.rerenderRaw()
+    assert.equal(latest.chat.messages.length, 2, '撤销保留任务气泡及其关联')
+    assert.equal(latest.chat.draft, '尚未发送的细节')
+    assert.equal(latest.chat.canUndoClear, false)
+    const posts = client.requests.filter(request => request.path === '/api/chat' && request.method === 'POST')
+    assert.deepEqual(posts.map(request => request.body.messages.length), [0, 1], '清空先写、恢复后写，持久化按现有规则过滤任务气泡')
+    latest.chat.rebaseWorkspace({ current: 'workspace-b' })
+    await client.rerenderRaw()
+    assert.equal(latest.chat.draft, '')
+    latest.chat.rebaseWorkspace({ current: 'workspace-a' })
+    await client.rerenderRaw()
+    assert.equal(latest.chat.draft, '尚未发送的细节', '输入按工作区隔离保留')
+  } finally { client.unmount() }
 })
 
 summary()

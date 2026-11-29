@@ -16,6 +16,7 @@
 import { readFile } from 'node:fs/promises'
 
 import { LIMITS, PRESETS, PROVIDERS, UPSCALE } from '../shared/contract.js'
+import { isCloudPresetId } from '../shared/image-providers.js'
 import { promptStyleName } from '../shared/models-guide.js'
 import {
   RECIPES,
@@ -31,6 +32,18 @@ import { scanHistory } from './output.js'
 import { OUTPUT_DIR, resolveOutputPath, resolveWorkspaceWritePath } from './paths.js'
 import { DEFAULT_PRESET, presetById } from './presets.js'
 import { toInt } from './route-kit.js'
+
+/**
+ * 云端预设自带执行来源：`presetId` 是 `cloud:<vendor>:<model>` 时补 `provider: 'cloud-api'`。
+ *
+ * 模型偶尔会漏传 provider；此时任务会被宿主按当前来源（如本机 GPU）拒绝，多烧一轮。
+ * 只补云端预设，非云端模型保持调用方给的来源，避免把本地任务误发到商业 API。
+ */
+function withPresetProvider(args) {
+  if (!args || typeof args !== 'object') return args
+  if (args.provider !== undefined && args.provider !== null) return args
+  return isCloudPresetId(args.presetId) ? { ...args, provider: 'cloud-api' } : args
+}
 
 /** 把 job 折叠成一段给模型看的文字。 */
 export function describeJob(job) {
@@ -287,7 +300,7 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
         const target = await resolveWorkspaceWritePath(ctx, args.saveTo)
         if (!target.ok) return { text: `提交失败：${target.message}` }
       }
-      const submitted = queue.submit(args)
+      const submitted = queue.submit(withPresetProvider(args))
       if (!submitted.ok) return { text: `提交失败：${submitted.message}` }
       const waitSeconds = toInt(args.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max)
       const job = await queue.waitFor(submitted.job.id, waitSeconds)
@@ -384,9 +397,14 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
       }
 
       // 公共参数只取契约登记过的字段；条目参数逐项白名单取值，未知字段不带进队列。
+      // provider 透传：云端预设会按预设自动补 cloud-api（见 withPresetProvider），
+      // 本地 / Worker 模型保持调用方给的来源。
       const jobDefaults = {}
-      for (const key of ['presetId', 'variantId', 'width', 'height', 'steps', 'cfg', 'lora']) {
+      for (const key of ['presetId', 'variantId', 'provider', 'width', 'height', 'steps', 'cfg', 'lora']) {
         if (args[key] !== undefined && args[key] !== null) jobDefaults[key] = args[key]
+      }
+      if (jobDefaults.provider === undefined && isCloudPresetId(jobDefaults.presetId)) {
+        jobDefaults.provider = 'cloud-api'
       }
       const waitBudget = toInt(
         args.waitSeconds,

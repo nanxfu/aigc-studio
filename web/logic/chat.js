@@ -319,17 +319,21 @@ export function agentThreadMessages(list, nextUserText) {
  * - `kind='cross'`：目标模型只能在另一个来源跑，按钮是「切换到 {后端} 并按此生成」；
  * - `kind='none'`：卡片没有可用模型 id / 未知模型，按钮回落为普通「按此生成」。
  *
+ * `cloud=true` 表示目标是商业生图 API 的云端预设（`cloud:<vendor>:<model>`）：
+ * 它同样属于跨后端，但代价完全不同——按张计费、无冷启动、不占用 GPU 会话，
+ * 界面必须用另一套提示，不能复述「关闭实例、冷启动数分钟」。
+ *
  * @param {string} presetId 卡片推荐的模型
  * @param {{ provider?: string, presets?: Array<object> }} [options]
  * @returns {{ presetId: string, kind: 'same'|'cross'|'none', targetProvider: string,
- *             gated: boolean, preset: object|null }}
+ *             gated: boolean, cloud: boolean, preset: object|null }}
  */
 export function proposalTargetOf(presetId, options = {}) {
   const id = typeof presetId === 'string' ? presetId.trim() : ''
   const presets = Array.isArray(options.presets) && options.presets.length > 0 ? options.presets : publicPresets()
   const preset = id ? presets.find((item) => item && item.id === id) || null : null
   if (!preset) {
-    return { presetId: id, kind: 'none', targetProvider: '', gated: false, preset: null }
+    return { presetId: id, kind: 'none', targetProvider: '', gated: false, cloud: false, preset: null }
   }
   const current = providerIdOf(options.provider)
   const providers = presetProvidersOf(preset)
@@ -339,6 +343,7 @@ export function proposalTargetOf(presetId, options = {}) {
     kind: sameBackend ? 'same' : 'cross',
     targetProvider: sameBackend ? current : (providers[0] || current),
     gated: preset.gated === true,
+    cloud: Boolean(preset.cloud) || providers.includes('cloud-api'),
     preset,
   }
 }

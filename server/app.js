@@ -710,6 +710,11 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
           getLocalGpu: () => publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })),
           // 当前来源的模型目录（商业 API 下是云端预设），与 /state.presets 同源。
           getPresets: () => statePayload().presets,
+          // 已配置 Key 的商业 API 厂商：Agent 目录只列这些厂商的云端模型，避免推荐注定失败的目标。
+          getCloudVendors: () => {
+            const imageApi = appConfig?.publicImageView?.() ?? null
+            return Array.isArray(imageApi?.apiKeysConfigured) ? imageApi.apiKeysConfigured : []
+          },
         })
       : []),
   ]

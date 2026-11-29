@@ -27,6 +27,8 @@ import { registerAguiTools } from '../server/agent/agui.js'
 import { buildInspectBlocks } from '../server/agent/inspect.js'
 import { convertToLlm } from '../server/agent/message-adapter.js'
 import { createToolRegistry, extractGeneratedImages } from '../server/agent/tools.js'
+import { DEFAULT_PRESET, presetById } from '../shared/contract.js'
+import { CLOUD_PRESET_ID_PATTERN } from '../shared/image-providers.js'
 import { piModelOf } from '../server/llm/config.js'
 import { createLlmService } from '../server/llm/service.js'
 import { hasLocalKaggleCredentials } from '../server/kaggle-client.js'
@@ -513,6 +515,122 @@ async function main() {
         })
         await mock.close().catch(() => {})
       }
+    })
+
+    await check('Agent 系统提示词：商业生图 API 按张计费、无冷启动，不沿用 GPU 会话说明', () => {
+      const cloudId = 'cloud:siliconflow:black-forest-labs/FLUX.1-dev'
+      const backends = [
+        { id: 'local-gpu', configured: true, note: '本机引擎已就绪（Vulkan）' },
+        { id: 'cloud-api', configured: true, note: '已配置：SiliconFlow' },
+      ]
+      const system = buildAgentSystemPrompt({
+        provider: 'local-gpu',
+        backends,
+        presets: [presetById('realvisxl-lightning'), presetById(cloudId)],
+        localGpu: { configuredPresets: ['realvisxl-lightning'] },
+        session: { state: 'ready', provider: 'local-gpu', device: 'Vulkan' },
+        queue: { running: false, pending: 0 },
+      })
+      assert.ok(system.includes(cloudId), '已配置厂商的云端模型应进入模型目录')
+      assert.ok(system.includes('仅 商业生图 API'), '云端模型应标注只能走商业 API')
+      assert.ok(system.includes('切到商业生图 API：按张计费'), '跨来源决策应给出商业 API 的真实代价')
+      assert.ok(!system.includes('切换到它需要冷启动'), '不得把商业 API 切换描述成冷启动')
+      // 当前生效来源就是商业 API 时，会话段落不能再说「云端会话已就绪」。
+      const onCloud = buildAgentSystemPrompt({
+        provider: 'cloud-api',
+        backends,
+        presets: [presetById(cloudId)],
+        session: { state: 'ready', provider: 'local-gpu', device: 'Vulkan' },
+        queue: { running: false, pending: 0 },
+      })
+      assert.ok(onCloud.includes('没有 GPU 会话需要唤醒'), '商业 API 应说明没有可管理的 GPU 会话')
+      assert.ok(onCloud.includes('不会关闭它'), '当前仍有 GPU 实例时，应说明商业 API 出图不会关掉它')
+      assert.ok(!onCloud.includes('云端会话已就绪'), '商业 API 没有会话，不能沿用就绪文案')
+    })
+
+    await check('Agent 目录：只把已配置 Key 的商业 API 厂商模型写进提示词', async () => {
+      const mock = await startMultiTurnMock()
+      const siliconflowId = 'cloud:siliconflow:black-forest-labs/FLUX.1-dev'
+      const falId = 'cloud:fal:fal-ai/flux/dev'
+      const routes = createAgentRoutes({
+        llm: createLlmService({
+          getConfig: () => ({
+            provider: 'openai',
+            baseUrl: `${mock.origin}/v1`,
+            model: 'gpt-4o-mini',
+            apiKey: 'sk-test',
+          }),
+        }),
+        tools: makeRegistry(),
+        getProvider: () => 'local-gpu',
+        getPresets: () => [presetById('realvisxl-lightning'), presetById(siliconflowId), presetById(falId)],
+        getCloudVendors: () => ['siliconflow'],
+        getBackends: () => [
+          { id: 'local-gpu', configured: true, note: '本机引擎已就绪（Vulkan）' },
+          { id: 'cloud-api', configured: true, note: '已配置：SiliconFlow' },
+        ],
+        getHfTokenConfigured: () => false,
+        getSession: () => ({ state: 'ready', provider: 'local-gpu', device: 'Vulkan' }),
+        getQueue: () => ({ running: false, pending: 0 }),
+      })
+      const route = routes.find((item) => item.name === 'agentChat')
+      const apiServer = createServer((req, res) => route.handler(req, res))
+      await new Promise((resolveListen) => apiServer.listen(0, '127.0.0.1', resolveListen))
+      try {
+        const { port } = apiServer.address()
+        const response = await fetch(`http://127.0.0.1:${port}/api/agent/chat`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ messages: [{ role: 'user', content: '换成 FLUX.1 dev 重画' }], stream: false }),
+        })
+        assert.equal(response.status, 200)
+        await response.json()
+        const system = (mock.requests[0]?.body?.messages ?? [])
+          .filter((message) => message.role === 'system')
+          .map((message) => (typeof message.content === 'string' ? message.content : ''))
+          .join('\n')
+        assert.ok(system.includes(siliconflowId), '已配置 Key 的 SiliconFlow 模型应可见')
+        assert.ok(!system.includes(falId), '未配置 Key 的 fal 模型不应诱导模型推荐')
+      } finally {
+        await new Promise((resolveClose) => {
+          apiServer.closeAllConnections?.()
+          apiServer.close(() => resolveClose())
+        })
+        await mock.close().catch(() => {})
+      }
+    })
+
+    await check('AGUI 提案卡：云端预设原样进入卡片，自定义端点与视频模型边界正确', async () => {
+      const registry = createToolRegistry()
+      registerAguiTools(registry)
+      const propose = registry.get('ui_propose_generation')
+      const presetSchema = propose.parameters.properties.presetId
+      const ids = presetSchema.anyOf[0].enum
+      const cloudId = 'cloud:siliconflow:black-forest-labs/FLUX.1-dev'
+      assert.equal(presetSchema.enum, undefined, '不能只给静态 enum：自定义端点模型 id 无法枚举')
+      assert.ok(ids.includes(cloudId), '提案工具的 presetId 枚举必须包含云端预设')
+      assert.ok(!ids.some((id) => id.includes('MiniMax')), '视频模型不属于文生图提案')
+      assert.equal(presetSchema.anyOf[1].pattern, CLOUD_PRESET_ID_PATTERN, '自定义云端模型走 pattern 放行')
+      const card = await registry.execute('ui_propose_generation', {
+        prompt: 'a muscular Chinese man in an industrial gym',
+        presetId: cloudId,
+      })
+      assert.equal(card.ok, true)
+      assert.equal(card.data.ui.presetId, cloudId, '云端预设不得被静默回退成本地预设')
+      assert.match(card.text, /确认卡/, '工具应回执卡片已展示')
+      // 自定义端点（cloud:custom:<model>）：id 由用户填写，必须原样进卡片。
+      const customId = 'cloud:custom:my-finetune-v2'
+      const custom = await registry.execute('ui_propose_generation', {
+        prompt: 'a custom model scene',
+        presetId: customId,
+      })
+      assert.equal(custom.ok, true)
+      assert.equal(custom.data.ui.presetId, customId, '自定义云端模型 id 不得被回退')
+      const video = await registry.execute('ui_propose_generation', {
+        prompt: 'x',
+        presetId: 'cloud:siliconflow:MiniMaxAI/MiniMax-H3',
+      })
+      assert.equal(video.data.ui.presetId, DEFAULT_PRESET, '视频模型不能生成文生图确认卡')
     })
 
     await check('Agent 本地兜底：挂了参考图且当前模型不支持时优先改选支持参考的模型（M2.7）', async () => {

@@ -1507,6 +1507,18 @@ await check('负向词能力判定：模型支持且 CFG > 0 才可用', () => {
   const cloudEdit = contract.presetById('cloud:modelscope:Qwen/Qwen-Image-Edit-2511')
   assert.equal(negativePromptActive(cloudEdit, 0), true)
   assert.match(modelUsageLine(cloudEdit), /可用负向词/)
+
+  // 商业 API 的负向词能力以厂商声明为准，不套用本地「推荐负向词 / CFG 高于推荐值」启发式：
+  // 暴露引导强度且声明支持的模型（Kolors / Qwen-Image）CFG>0 即生效。
+  const kolors = contract.presetById('cloud:siliconflow:Kwai-Kolors/Kolors')
+  const cloudQwen = contract.presetById('cloud:siliconflow:Qwen/Qwen-Image')
+  assert.equal(negativePromptActive(kolors, Number(kolors.cfg)), true, 'Kolors 默认 CFG 下应允许负向词')
+  assert.equal(negativePromptActive(kolors, 0), false, 'CFG=0 时仍不应发负向词')
+  assert.equal(negativePromptActive(cloudQwen, Number(cloudQwen.cfg)), true, 'Qwen-Image 默认 CFG 下应允许负向词')
+  // 厂商声明不支持负向词的云端模型（FLUX.1 dev）永不出现。
+  const cloudFlux = contract.presetById('cloud:siliconflow:black-forest-labs/FLUX.1-dev')
+  assert.equal(negativePromptActive(cloudFlux, 3.5), false)
+  assert.match(modelUsageLine(cloudQwen), /可用负向词/)
 })
 
 await check('提交体：负向词按 negativeActive 门控，提示词不再拼接后缀', () => {

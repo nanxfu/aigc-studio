@@ -16,7 +16,8 @@ import { join } from 'node:path'
 
 import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
 import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
-import { cloudPresetOfConfig, imageApiVendorOf } from '../../shared/image-providers.js'
+import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import {
   workshopCloudProvider,
   workshopComputeProfileOf,
@@ -486,6 +487,18 @@ export class JobQueue {
           ok: false,
           code: 'image_api_not_configured',
           message: '尚未配置商业 API 模型：请先在设置中配置服务商或自定义模型后再试',
+        }
+      }
+      // 显式指定的云端预设必须真的按它执行：请求的是 A 厂商模型、但 A 没配 Key 时，
+      // cloudPresetOfConfig 会回落到当前厂商的默认模型。静默换模型会让用户以为跑的是
+      // 卡片上那张（例如 FLUX.1 dev），实际出了另一家的图，因此这里直接报配置缺失。
+      const requestedCloud = parseCloudPresetId(request.presetId)
+      if (requestedCloud && cloudPreset.cloud?.vendor !== requestedCloud.vendor) {
+        const vendorLabel = imageApiVendorOf(requestedCloud.vendor)?.label ?? requestedCloud.vendor
+        return {
+          ok: false,
+          code: 'image_api_not_configured',
+          message: `尚未填写 ${vendorLabel} 的 API Key：请到 设置 → 云端算力 → 商业 API 配置后再试`,
         }
       }
       const vendorCall = this.resolveCloudVendorCall(config, cloudPreset)
@@ -1024,7 +1037,8 @@ export class JobQueue {
 
     // 高清放大不走扩散预设：presetId / modelId 固定记超分模型标识（不进模型选择器）。
     const preset = tool === 'upscale' ? null : presetById(request.presetId ?? this.defaultPreset)
-    const localNativeReferencesSupported = preset?.id === 'flux2-klein-4b'
+    const localReferenceAsset = hostProvider === 'local-gpu' ? localGpuAssetOf(preset?.id, request.variantId) : null
+    const localNativeReferencesSupported = localReferenceAsset?.supportsReference === true
     if (references && hostProvider === 'local-gpu' && !localNativeReferencesSupported) {
       log.info(
         `enqueue_rejected code=capability_missing presetId=${preset?.id ?? 'none'} provider=local-gpu references=unsupported_model pending=${this.pending.length}`,
@@ -1032,8 +1046,11 @@ export class JobQueue {
       return {
         ok: false,
         code: 'capability_missing',
-        message: '本机 GPU 仅 FLUX.2 Klein 4B 支持模型原生参考图；请切换模型或云端算力来源',
+        message: '当前本机模型不支持原生参考图；请切换模型或云端算力来源',
       }
+    }
+    if (references && hostProvider === 'local-gpu' && references.length > (localReferenceAsset?.maxReferences || LIMITS.referenceImages.maxCount)) {
+      return { ok: false, code: 'invalid_request', message: `当前本机模型最多支持 ${localReferenceAsset.maxReferences} 张参考图` }
     }
     // 算力来源能力位（模型资产可选 `providers`，如 9B 仅 Colab）：客户端模型卡与生成预检已先拦一次，
     // 这里补 Host 侧兜底——Agent 工具、旧客户端或直连 API 都不能绕过它，把注定 OOM 的任务送进远端。
@@ -1065,7 +1082,7 @@ export class JobQueue {
     }
     // 只有请求显式带 variantId（auto / full / 具体 id）才把精度写进产物；
     // 旧客户端完全不传时只按满血执行，不改变既有 meta / 画廊形状。
-    const variantRecorded = (typeof request.variantId === 'string' && request.variantId.trim() !== '') || (hostProvider === 'local-gpu' && preset?.id === 'flux2-klein-4b')
+    const variantRecorded = (typeof request.variantId === 'string' && request.variantId.trim() !== '') || hostProvider === 'local-gpu'
     // 原生参考生图能力：模型资产 `supportsReference` 是客户端与 Host 共用的能力位；
     // daemon 侧还有一层 loader 白名单兜底（不信任客户端标记）。
     if (references && preset?.supportsReference !== true) {

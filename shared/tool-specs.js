@@ -14,7 +14,8 @@
 
 import { DEFAULT_PRESET, LIMITS, PRESETS, UPSCALE, presetById } from './contract.js'
 import { LORA_SCALE_BOUNDS, styleLoraCatalogText } from './game-styles.js'
-import { modelCatalogText } from './models-guide.js'
+import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor } from './image-providers.js'
+import { modelCatalogText, modelUsageLine } from './models-guide.js'
 import { RECIPES, RECIPE_CATEGORIES, SUBJECT_PLACEHOLDER, searchRecipes } from './recipes.js'
 
 /** 产物目录名（与 `server/paths.js` 的 OUTPUT_DIR 一致；test/tool-specs.mjs 会断言）。 */
@@ -22,10 +23,54 @@ const OUTPUT_DIR = 'outputs'
 
 const defaultPreset = presetById(DEFAULT_PRESET)
 const sizeLabel = `${defaultPreset.size}²`
-// 文生图工具的 presetId 取值域：剔除 inpaintOnly 专用权重（只能带蒙版提交）。
-const textToImagePresetIds = PRESETS.filter((preset) => preset.inpaintOnly !== true).map((preset) => preset.id)
+// 文生图工具的 presetId 取值域：本地预设剔除 inpaintOnly 专用权重（只能带蒙版提交），
+// 并并入商业生图 API 的云端预设（`cloud:<vendor>:<model>`）——云端模型由
+// `shared/image-providers.js` 生成，不在 models/*.json 里，但同样可以文生图。
+const textToImagePresetIds = [
+  ...PRESETS.filter((preset) => preset.inpaintOnly !== true).map((preset) => preset.id),
+  ...allCloudPresetsFor(null, { includeAllBuiltins: true })
+    .filter((preset) => preset && preset.mediaType !== 'video' && preset.inpaintOnly !== true)
+    .map((preset) => preset.id),
+]
+// 云端模型摘要（进 imagen_generate 描述）：说明云端 id 写法与 provider 提交形状。
+const cloudCatalog = allCloudPresetsFor(null, { includeAllBuiltins: true })
+  .filter((preset) => preset && preset.mediaType !== 'video' && preset.inpaintOnly !== true)
+  .map((preset) => modelUsageLine(preset))
+  .filter(Boolean)
+  .join('\n')
 const modelCatalog = modelCatalogText({ textToImageOnly: true })
 const recipesDefaultLimit = searchRecipes().limit
+
+/**
+ * 文生图 presetId 的 JSON Schema。
+ *
+ * 内置预设 / 内置云端模型用 `enum`（列表里已剔除 inpaintOnly 与视频模型）；
+ * 自定义端点模型（`cloud:custom:<model>`）的 id 由用户在设置里填写、无法静态枚举，
+ * 只能用 pattern 放行——否则严格校验枚举的模型 API 会直接拒传自定义模型 id。
+ * 动态值不会因此失控：执行侧 `presetIdOf` / JobQueue 仍按真实预设目录校验。
+ */
+function textToImagePresetSchema(description) {
+  return {
+    type: 'string',
+    anyOf: [
+      { enum: textToImagePresetIds },
+      { type: 'string', pattern: CLOUD_PRESET_ID_PATTERN },
+    ],
+    description,
+  }
+}
+
+/**
+ * 云端模型的执行来源：`presetId` 是 `cloud:*` 时宿主会自动按 `cloud-api` 入队，
+ * 显式传 `cloud-api` 等价；本地 / Worker 模型省略。
+ */
+const CLOUD_PROVIDER_PARAMETER = Object.freeze({
+  type: 'string',
+  enum: ['cloud-api'],
+  description:
+    '可选：presetId 是商业生图 API 模型（cloud:<vendor>:<model>）时会自动按 cloud-api 执行，' +
+    '显式传 cloud-api 等价（按张计费、无需 GPU 会话）；本地 / Worker 模型省略该字段。',
+})
 
 const generateParameters = {
   type: 'object',
@@ -40,11 +85,12 @@ const generateParameters = {
         'CFG=0 的极速模型或不支持负向词的模型会忽略它（各模型能力见工具说明的模型库），' +
         '需要排除内容时改用正面描述',
     },
-    presetId: {
-      type: 'string',
-      enum: textToImagePresetIds,
-      description: `模型预设 id；默认 ${DEFAULT_PRESET}（${sizeLabel}，${defaultPreset.steps} 步，约 ${Math.round(defaultPreset.steadySeconds)} 秒）。具体写法与专长见工具说明的模型库；不确定时保持默认`,
-    },
+    presetId: textToImagePresetSchema(
+      `模型预设 id（本地预设或商业 API 的 cloud:<vendor>:<model>，自定义端点写成 cloud:custom:<model>）；` +
+      `默认 ${DEFAULT_PRESET}（${sizeLabel}，${defaultPreset.steps} 步，约 ${Math.round(defaultPreset.steadySeconds)} 秒）。` +
+      '具体写法与专长见工具说明的模型库；不确定时保持默认',
+    ),
+    provider: CLOUD_PROVIDER_PARAMETER,
     width: { type: 'integer', description: `宽度 ${LIMITS.width.min}-${LIMITS.width.max}，默认取预设` },
     height: { type: 'integer', description: `高度 ${LIMITS.height.min}-${LIMITS.height.max}，默认取预设` },
     steps: { type: 'integer', description: `采样步数 ${LIMITS.steps.min}-${LIMITS.steps.max}，默认取预设` },
@@ -64,7 +110,7 @@ const generateParameters = {
     },
     variantId: {
       type: 'string',
-      description: '可选：模式或精度档位 id（auto / full / compact-q4 / quality；本机 FLUX.2 使用 local-q4 / local-q8 / quality-q4 / quality-q8，质量挡默认 32 步 CFG 4）',
+      description: '可选：云端 auto/full 使用全精度，FLUX.2 Klein 4B 可选 quality 质量底座；本机 full 为默认Q4、local-q8 为Q8，Klein 4B 另有 local-q4 / quality-q4 / quality-q8。质量档默认32步CFG4。',
     },
     lora: {
       type: 'object',
@@ -187,14 +233,15 @@ const batchParameters = {
       items: batchItemParameters,
       description: `任务列表，1-${LIMITS.batch.maxItems} 条；每条独立入队、独立成败，单条失败不影响其余任务`,
     },
-    presetId: {
-      type: 'string',
-      enum: textToImagePresetIds,
-      description: `公共模型预设，对全部条目生效；默认 ${DEFAULT_PRESET}（${sizeLabel}，${defaultPreset.steps} 步）。具体写法与专长见 imagen_generate 的模型库`,
-    },
+    presetId: textToImagePresetSchema(
+      `公共模型预设（本地预设或商业 API 的 cloud:<vendor>:<model>，自定义端点写成 cloud:custom:<model>），` +
+      `对全部条目生效；默认 ${DEFAULT_PRESET}（${sizeLabel}，${defaultPreset.steps} 步）。` +
+      '具体写法与专长见 imagen_generate 的模型库',
+    ),
+    provider: CLOUD_PROVIDER_PARAMETER,
     variantId: {
       type: 'string',
-      description: '可选：全部条目共用的模式或精度档位 id（如 auto / full / compact-q4 / quality）',
+      description: '可选：全部条目共用的模式或精度档位 id（云端 auto / full / quality；本机 full / local-q8，Klein 4B 另有 local-q4 / quality-q4 / quality-q8）',
     },
     lora: generateParameters.properties.lora,
     width: { type: 'integer', description: `公共宽度 ${LIMITS.width.min}-${LIMITS.width.max}，默认取预设` },
@@ -258,6 +305,9 @@ export const TOOL_SPECS = Object.freeze([
       `需要参考图生成新场景时，把 ${OUTPUT_DIR}/ 内已有作品的路径放进 references（仅支持原生参考的模型）；` +
       '需要风格参考时，先用 imagen_recipes 检索公开的提示词模板，再把模板显式改写进 prompt；工具不会自动追加任何风格后缀。' +
       `\n可用模型（presetId，按专长与提示词写法选择；默认 ${DEFAULT_PRESET}）：\n${modelCatalog}` +
+      (cloudCatalog
+        ? `\n商业生图 API 模型（presetId 形如 cloud:<vendor>:<model>，自定义端点写成 cloud:custom:<model>；按张计费、无需 GPU 会话，宿主会自动按 cloud-api 入队，不需要手动传 provider）：\n${cloudCatalog}`
+        : '') +
       (styleLoraCatalogText() ? `\n内置风格 LoRA（lora.id，仅支持动态 LoRA 的 FLUX.2 模型）：\n${styleLoraCatalogText()}` : ''),
     parameters: generateParameters,
   }),

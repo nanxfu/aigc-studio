@@ -20,6 +20,8 @@
 
 import React from 'react'
 
+import { negativePromptActive } from '../../../shared/models-guide.js'
+
 import { fetchChatHistory, saveChatHistory, streamAgentChat } from '../../api/resources.js'
 import { stateJobs } from '../../logic/jobs.js'
 import { errorText } from '../../logic/error.js'
@@ -108,8 +110,14 @@ function clarifyOf(event) {
   }
 }
 
-export function useChatThread({ t, isEn, alive, ui, state, form, generate, getStage, getProviderContext, switchProvider, onAgentDone }) {
+export function useChatThread({ t, isEn, alive, ui, state, form, generate, getStage, getProviderContext, switchProvider, onAgentDone, initialDraft = '', onPrepareCreation }) {
   const [messages, setMessages] = React.useState([])
+  // 输入草稿属于线程，切换面板或主导航时不能随 ChatPanel 卸载而丢失。
+  const [draft, setDraftState] = React.useState(initialDraft)
+  const draftRef = React.useRef(draft)
+  draftRef.current = draft
+  const draftsByWorkspaceRef = React.useRef(new Map())
+  const [clearedChat, setClearedChat] = React.useState(null)
   const [interpreting, setInterpreting] = React.useState(false)
   const [streamingAgent, setStreamingAgent] = React.useState(false)
   const agentAbortRef = React.useRef(null)
@@ -121,6 +129,8 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
   getProviderContextRef.current = getProviderContext
   const switchProviderRef = React.useRef(switchProvider)
   switchProviderRef.current = switchProvider
+  const prepareCreationRef = React.useRef(onPrepareCreation)
+  prepareCreationRef.current = onPrepareCreation
   // 单图聚焦返回栈：栈顶就是当前聚焦的图，空栈表示普通线程视图。
   const [focusStack, setFocusStack] = React.useState([])
   const messageSeq = React.useRef(0)
@@ -149,8 +159,27 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
   messagesRef.current = messages
   const historyLoadSeqRef = React.useRef(0)
   const saveTimerRef = React.useRef(null)
+  const historyWriteRef = React.useRef(Promise.resolve())
   // 刚从缓存 / 服务端恢复或主动清空的同一数组引用不再回写一次 POST /api/chat，避免无谓写盘。
   const skipArrayRef = React.useRef(null)
+
+  function setDraft(value) {
+    const next = typeof value === 'function' ? value(draftRef.current) : String(value ?? '')
+    draftRef.current = next
+    draftsByWorkspaceRef.current.set(messagesWorkspaceRef.current, next)
+    setDraftState(next)
+  }
+
+  // 清空后立即撤销也按提交顺序写盘，防止较慢的清空请求覆盖恢复结果。
+  function persistHistory(payload) {
+    const owner = messagesWorkspaceRef.current
+    historyWriteRef.current = historyWriteRef.current.catch(() => {}).then(async () => {
+      if (!owner || messagesWorkspaceRef.current !== owner) return
+      const result = await saveChatHistory(payload)
+      if (result && !result.ok && messagesWorkspaceRef.current === owner) ui?.fail?.(result.code, result.message)
+    }).catch(() => {})
+    return historyWriteRef.current
+  }
 
   /** 恢复历史后把消息序号推到已用最大值之后，避免新消息 id 与持久化记录撞车。 */
   function syncMessageSeq(list) {
@@ -225,7 +254,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null
       if (messagesWorkspaceRef.current !== owner) return
-      void saveChatHistory(payload)
+      void persistHistory(payload)
     }, 250)
   }, [messages, workspaceKey, hydrated, interpreting, streamingAgent])
 
@@ -423,7 +452,9 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     const result = await alive(streamAgentChat({
       messages: apiMessages,
       locale: isEn ? 'en' : 'zh',
-      presetId: form.form.presetId,
+      presetId: typeof options.presetId === 'string' && options.presetId.trim()
+        ? options.presetId.trim()
+        : form.form.presetId,
       cfg: form.form.cfg,
       stage: typeof getStageRef.current === 'function' ? getStageRef.current() : undefined,
       // 参考图槽与舞台焦点分开发送（M2.7）：服务端据此判断当前模型能否接参考、要不要建议改选。
@@ -605,13 +636,44 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
   /**
    * M3.5 Phase C：探索卡「开始探索」——移除卡片，把策略作为新一轮输入，
    * 并把 maxRounds / maxImages 硬预算下发给服务端，授权后无需逐张确认。
+   *
+   * 卡片上的模型也属于授权范围：目标模型只能在其它来源运行时，先按提案卡同一套规则换源，
+   * 否则这一轮探索会按旧来源跑，与用户刚确认的方案不一致。
    */
-  function startExplore(messageId) {
+  async function startExplore(messageId) {
     const target = messages.find((message) => message && message.id === messageId)
     if (!target || !target.explore) return
-    const { strategy, maxRounds, maxImages } = target.explore
+    const { strategy, maxRounds, maxImages, presetId } = target.explore
+    const proposal = presetId
+      ? proposalTargetOf(presetId, {
+          provider: providerContext().provider,
+          presets: state && state.presets,
+        })
+      : null
+    if (proposal && proposal.kind === 'cross') {
+      if (proposal.gated && providerContext().hfTokenConfigured === false) {
+        notify('studio.chat.intent.crossGated', { model: presetLabelOfId(proposal.presetId) })
+        return
+      }
+      const switched = typeof switchProviderRef.current === 'function'
+        ? await switchProviderRef.current(proposal.targetProvider)
+        : false
+      if (!switched) {
+        notify('studio.chat.intent.crossFailed', { provider: providerLabelOf(t, proposal.targetProvider) })
+        return
+      }
+    }
+    const presetInfo = (Array.isArray(state && state.presets) ? state.presets : [])
+      .find((item) => item && item.id === presetId) || null
+    if (presetInfo && typeof form.selectPreset === 'function' && presetId !== form.form.presetId) {
+      form.selectPreset(presetInfo, proposal && proposal.kind === 'cross' ? { provider: proposal.targetProvider } : undefined)
+    }
     setMessages((prev) => prev.filter((message) => !(message && message.id === messageId)))
-    interpret(strategy, { exploreBudget: { maxRounds, maxImages } })
+    interpret(strategy, {
+      exploreBudget: { maxRounds, maxImages },
+      // interpret 的闭包可能读到切换前的表单模型，显式把授权卡上的模型带过去。
+      ...(proposalPresetOf(presetId, state && state.presets) ? { presetId } : {}),
+    })
   }
 
   /**
@@ -683,14 +745,32 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
    * 任一步失败立即中止，不发无效生图请求。
    */
   async function submitIntent(message) {
-    const negativeActive = form.negativeActive === true
-    const overrides = intentOverrides(message, { negativeActive })
-    if (!overrides) return false
     const context = providerContext()
     const target = proposalTargetOf(message.presetId, {
       provider: context.provider,
       presets: state && state.presets,
     })
+    // 负向词能力按「卡片目标模型」判断：切换来源 + 换模型后由目标模型决定，
+    // 不能沿用切换前旧表单模型的状态——旧模型若是 FLUX 之类不支持负向词的模型，
+    // 卡片上的排除项会被静默丢掉，即使目标模型（如 Kolors / Qwen-Image）支持负向词。
+    // 目标与当前表单同一模型时沿用表单 CFG（用户可能手动抬高过 CFG），
+    // 否则按切换后 selectPreset 会写入的目标推荐 CFG 判断。
+    // 旧宿主只下发 `{ id }` 这种缺能力字段的预设时无法判断，退回表单现有状态。
+    const targetPreset = target.preset && typeof target.preset === 'object' ? target.preset : null
+    const switchingPreset = Boolean(targetPreset && targetPreset.id !== form.form.presetId)
+    const targetHasAbility = Boolean(targetPreset && (
+      typeof targetPreset.supportsNegative === 'boolean'
+      || typeof targetPreset.negativeHint === 'string'
+      || targetPreset.cloud
+    ))
+    const targetCfg = switchingPreset && Number.isFinite(Number(targetPreset.cfg))
+      ? Number(targetPreset.cfg)
+      : form.form.cfg
+    const negativeActive = switchingPreset && targetHasAbility
+      ? negativePromptActive(targetPreset, targetCfg)
+      : form.negativeActive === true
+    const overrides = intentOverrides(message, { negativeActive })
+    if (!overrides) return false
     if (target.kind === 'cross') {
       if (target.gated && context.hfTokenConfigured === false) {
         notify('studio.chat.intent.crossGated', { model: presetLabelOfId(target.presetId) })
@@ -721,12 +801,12 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     // 旧宿主 / 快照尚未刷新时 `state.presets` 可能缺这个 id，退一步用同一份模型资产里的定义。
     const preset = proposalPresetOf(message.presetId, state && state.presets)
       || (target.preset && typeof target.preset.id === 'string' ? target.preset.id : '')
+    // 换模型必须同时带上新模型的推荐步数 / CFG：generate 读到的表单还是旧模型的参数，
+    // 不带这两项会把 SDXL 的 4 步 / CFG 0 套到 Flux 之类的模型上。
+    const presetInfo = (Array.isArray(state && state.presets) ? state.presets : []).find((item) => item && item.id === preset)
+      || (target.preset && target.preset.id === preset ? target.preset : null)
     if (preset && preset !== form.form.presetId) {
       overrides.presetId = preset
-      // 换模型必须同时带上新模型的推荐步数 / CFG：generate 读到的表单还是旧模型的参数，
-      // 不带这两项会把 SDXL 的 4 步 / CFG 0 套到 Flux 之类的模型上。
-      const presetInfo = (Array.isArray(state && state.presets) ? state.presets : []).find((item) => item && item.id === preset)
-        || (target.preset && target.preset.id === preset ? target.preset : null)
       if (presetInfo) {
         if (Number.isFinite(Number(presetInfo.steps))) overrides.steps = Number(presetInfo.steps)
         if (Number.isFinite(Number(presetInfo.cfg))) overrides.cfg = Number(presetInfo.cfg)
@@ -756,9 +836,13 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     if ((form.dirty || form.draftEditing) && typeof form.parkDraft === 'function') {
       form.parkDraft()
     }
+    const newDraft = Boolean(prepareCreationRef.current?.())
     // 先切模型（会同步 formRef），再把卡片字段合并进表单：两步都走 formRef，后一步不会覆盖前一步。
-    if (preset && preset !== form.form.presetId && typeof form.selectPreset === 'function') {
-      form.selectPreset(preset)
+    // selectPreset 以「预设对象」为契约（内部读 next.id）：传裸 id 会静默不生效，结果是来源切了、
+    // 模型没切——切到商业 API 后表单还指着本地模型，下一次手动生成必然被宿主拒绝。
+    // 跨后端时把目标来源一并传进去，否则会按切换前的来源写「上次使用的预设」。
+    if (preset && preset !== form.form.presetId && presetInfo && typeof form.selectPreset === 'function') {
+      form.selectPreset(presetInfo, target.kind === 'cross' ? { provider: target.targetProvider } : undefined)
     }
     const patch = intentFormPatch(message, DEFAULT_RATIOS, { negativeActive })
     if (Object.keys(patch).length > 0) form.patchForm(patch)
@@ -766,6 +850,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     const ok = await generate(overrides, {
       pushUser: false,
       source: 'assistant',
+      ...(newDraft ? { newDraft: true } : {}),
       // 刚切过后端时组合层的 compute.provider 还是旧值：把目标来源显式带过去，
       // 让生成前的能力预检按新后端判断，避免刚切换就被自己拦下。
       ...(target.kind === 'cross' ? { provider: target.targetProvider } : {}),
@@ -802,6 +887,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     if (hasPrompt && (form.dirty || form.draftEditing) && typeof form.parkDraft === 'function') {
       form.parkDraft()
     }
+    prepareCreationRef.current?.()
     const preset = proposalPresetOf(message.presetId, state && state.presets)
     if (!cross && preset && preset !== form.form.presetId && typeof form.selectPreset === 'function') {
       form.selectPreset((state?.presets || []).find(item => item.id === preset) || preset)
@@ -873,8 +959,12 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     return true
   }
 
-  /** 新建对话：清空当前线程、聚焦栈、对话上下文与该工作区的 L1/L2 持久化快照。 */
+  /** 清空对话前保留一次恢复快照；旧请求仍由线程代次守卫丢弃。 */
   function newChat() {
+    if (messagesRef.current.length === 0 && !draftRef.current) return
+    const snapshot = messagesRef.current.map(message => message.kind !== 'job'
+      && ['running', 'pending'].includes(message.stage) ? { ...message, stage: 'done' } : message)
+    setClearedChat({ workspace: messagesWorkspaceRef.current, messages: snapshot, draft: draftRef.current })
     threadSeq.current += 1
     historyLoadSeqRef.current += 1
     clearSaveTimer()
@@ -882,16 +972,36 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     interpretingRef.current = false
     setInterpreting(false)
     setStreamingAgent(false)
-    if (messagesRef.current.length > 0) {
-      const empty = []
-      skipArrayRef.current = empty
-      setMessages(empty)
-    }
+    const empty = []
+    skipArrayRef.current = empty
+    messagesRef.current = empty
+    setMessages(empty)
+    setDraft('')
     if (workspaceKey) {
       clearChatSnapshot(workspaceKey)
-      void saveChatHistory([])
+      void persistHistory([])
     }
     clearFocus()
+  }
+
+  function undoClear() {
+    if (!clearedChat || clearedChat.workspace !== messagesWorkspaceRef.current || interpretingRef.current) return false
+    threadSeq.current += 1
+    historyLoadSeqRef.current += 1
+    clearSaveTimer()
+    stopAgent()
+    // 新输入仍然保留；恢复旧消息后继续当前输入，不覆盖用户清空后刚写的文字。
+    const restored = [...clearedChat.messages, ...messagesRef.current]
+    skipArrayRef.current = restored
+    messagesRef.current = restored
+    setMessages(restored)
+    clearFocus()
+    if (!draftRef.current) setDraft(clearedChat.draft)
+    syncMessageSeq(restored)
+    writeChatSnapshot({ workspace: workspaceKey, messages: restored })
+    void persistHistory(chatMessagesForStore(restored))
+    setClearedChat(null)
+    return true
   }
 
   /**
@@ -909,7 +1019,10 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     clearFocus()
     const current = options && typeof options.current === 'string' ? options.current.trim() : ''
     const target = current || workspaceKey
+    draftsByWorkspaceRef.current.set(messagesWorkspaceRef.current, draftRef.current)
     messagesWorkspaceRef.current = target
+    setDraft(draftsByWorkspaceRef.current.get(target) || '')
+    setClearedChat(null)
     const saved = target ? readChatSnapshot(target) : null
     if (Array.isArray(saved) && saved.length > 0) {
       skipArrayRef.current = saved
@@ -925,6 +1038,10 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
 
   return {
     messages,
+    draft,
+    setDraft,
+    canUndoClear: Boolean(clearedChat && clearedChat.workspace === messagesWorkspaceRef.current),
+    undoClear,
     interpreting,
     streamingAgent,
     stopAgent,

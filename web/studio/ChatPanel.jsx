@@ -29,11 +29,11 @@ function formSyncTitle(t, source) {
   return t('studio.chat.formSync.form')
 }
 
-function formSyncChips(t, message) {
+function formSyncChips(t, message, presets) {
   const summary = message && message.summary && typeof message.summary === 'object' ? message.summary : null
   if (!summary) return []
   const chips = []
-  const model = modelLabelOf(summary.presetId) || (typeof summary.presetId === 'string' ? summary.presetId : '')
+  const model = modelLabelOf(summary.presetId, presets) || (typeof summary.presetId === 'string' ? summary.presetId : '')
   if (model) chips.push({ key: 'model', text: model })
   const width = Number(summary.width)
   const height = Number(summary.height)
@@ -75,6 +75,8 @@ export function ChatPanel(props) {
     resolveClarify,
     startExplore,
     newChat,
+    canUndoClear,
+    undoClear,
     focus,
     focusBack,
     focusBackLabel,
@@ -84,7 +86,9 @@ export function ChatPanel(props) {
   const { openMessage: openImage } = library
   const { sending } = actions
   const negativeActive = Boolean(form && form.negativeActive === true)
-  const locked = Boolean(library && library.importLocked)
+  // 没有原始生成参数不影响描述图片、问询或创建新提案。
+  const locked = false
+  const imported = Boolean(library && library.importLocked)
 
   const references = form && form.form && Array.isArray(form.form.references) ? form.form.references : []
   const referenceSupported = Boolean(form && form.referenceSupported === true)
@@ -94,7 +98,9 @@ export function ChatPanel(props) {
 
   const [brokenImages, setBrokenImages] = React.useState({})
   const [compareSets, setCompareSets] = React.useState({})
-  const [draft, setDraft] = React.useState('')
+  const [localDraft, setLocalDraft] = React.useState('')
+  const draft = typeof chat.draft === 'string' ? chat.draft : localDraft
+  const setDraft = typeof chat.setDraft === 'function' ? chat.setDraft : setLocalDraft
   const [showScrollBottom, setShowScrollBottom] = React.useState(false)
 
   const threadRef = React.useRef(null)
@@ -156,7 +162,7 @@ export function ChatPanel(props) {
 
   function send() {
     const text = draft.trim()
-    if (!text || sending || interpreting || locked) return
+    if (!text || sending || interpreting) return
     stickyBottomRef.current = true
     setShowScrollBottom(false)
     setDraft('')
@@ -295,7 +301,7 @@ export function ChatPanel(props) {
   }
 
   function handoff(message) {
-    if (locked || typeof handoffIntent !== 'function') return
+    if (typeof handoffIntent !== 'function') return
     const result = handoffIntent(message)
     if (!result) return
     if (typeof setMode === 'function') setMode('form')
@@ -351,7 +357,7 @@ export function ChatPanel(props) {
   }
 
   function renderFormSync(message, isNew) {
-    const chips = formSyncChips(t, message)
+    const chips = formSyncChips(t, message, compute && Array.isArray(compute.presets) ? compute.presets : undefined)
     const prompt = typeof message.text === 'string' ? message.text : ''
     return (
       <div className={isNew ? 'ofs-msg ofs-form-sync is-new' : 'ofs-msg ofs-form-sync'} key={message.id}>
@@ -388,7 +394,7 @@ export function ChatPanel(props) {
   function renderAssistant(message, index) {
     if (message.kind === 'intent') {
       if (message.clarify) {
-        return <ClarifyCard key={message.id} t={t} message={message} resolve={resolveClarify} locked={locked} />
+        return <ClarifyCard key={message.id} t={t} message={message} resolve={resolveClarify} locked={false} />
       }
       if (message.explore) {
         return (
@@ -400,6 +406,7 @@ export function ChatPanel(props) {
             locked={locked}
             sending={sending}
             interpreting={interpreting}
+            presets={compute && Array.isArray(compute.presets) ? compute.presets : undefined}
           />
         )
       }
@@ -545,7 +552,7 @@ export function ChatPanel(props) {
           ) : null}
 
           {messages.length === 0 && !interpreting && !focus ? (
-            <ChatEmptyState t={t} locked={locked} onPickPrompt={pickStarterPrompt} />
+            <ChatEmptyState t={t} locked={false} onPickPrompt={pickStarterPrompt} />
           ) : (
             <>
               {messages.map((message, index) => {
@@ -602,6 +609,7 @@ export function ChatPanel(props) {
         setDraft={setDraft}
         textareaRef={composerInputRef}
         locked={locked}
+        imported={imported}
         sending={sending}
         interpreting={interpreting}
         streamingAgent={streamingAgent}
@@ -609,7 +617,8 @@ export function ChatPanel(props) {
         hasMessages={messages.length > 0}
         onSend={send}
         onNewChat={startNewChat}
-        onNewCreation={startNewCreation}
+        canUndoClear={canUndoClear}
+        onUndoClear={undoClear}
         references={references}
         referenceMax={referenceMax}
         referenceSupported={referenceSupported}

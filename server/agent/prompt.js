@@ -32,14 +32,21 @@ function localModelLines(input) {
       const state = localGpuModelStateOf(preset.id, input.localGpu)
       return `  - ${preset.id}：${state.downloaded ? '已下载' : state.downloadable ? '需先下载' : '暂无受支持的本机权重'}。`
     }),
-    '- 优先推荐已下载且满足任务的本机模型。推荐未下载模型时必须说明需先在模型卡下载；没有本机权重的模型不能声称可在本机运行。切换云端需明确告知用户。',
+    '- 优先推荐已下载且满足任务的本机模型。推荐未下载模型时必须说明需先在模型卡下载；没有本机权重的模型不能声称可在本机运行。切到商业生图 API 时需说明按张计费。',
   ]
 }
 
 const LOCALE_NAME = { zh: '中文', en: 'English' }
 
+/** 商业生图 API 的来源 id：无状态 HTTPS，不占用 GPU 会话。 */
+const CLOUD_API = 'cloud-api'
+
 /** 会话状态 → 给模型看的冷启动说明。 */
-function sessionLine(snapshot) {
+function sessionLine(snapshot, provider) {
+  // 商业 API 没有远端会话：不能沿用「云端会话已就绪 / 需要冷启动」这套 GPU 语义。
+  if (provider === CLOUD_API) {
+    return '- 商业生图 API 是无状态 HTTPS 调用：没有 GPU 会话需要唤醒或等待，提交即按张计费并返回图片（失败不扣成功费）。'
+  }
   if (!snapshot || typeof snapshot !== 'object') return '- 会话状态未知：需要出图时先调用 imagen_session 查看（status），必要时 start。'
   const state = typeof snapshot.state === 'string' ? snapshot.state : 'unknown'
   const phase = typeof snapshot.phase === 'string' && snapshot.phase ? `（${snapshot.phase}）` : ''
@@ -66,8 +73,11 @@ function sessionLine(snapshot) {
 /**
  * 后端凭据账本：只陈述宿主真实知道的配置与运行状态。
  *
- * 远端同一时间只保留一个 GPU 会话，因此「另一个后端可用」不等于「可以立刻出图」：
- * 跨后端必然先关闭当前实例再冷启动，这段代价要一起说清。
+ * 两类来源的代价必须分开说，否则模型会给出错误的等待预期：
+ *  - GPU 后端（Kaggle / Colab / Salad / 私有 Worker）：同一时间只保留一个会话，
+ *    换源必然先关闭当前实例再冷启动；
+ *  - 商业生图 API：无状态 HTTPS 请求，按张计费，既不需要冷启动，也不会打断 GPU 会话。
+ * 把两者混为一谈，就会出现「改用 SiliconFlow 也要关本机会话、冷启动几分钟」这种违背事实的话。
  */
 function backendLines(input) {
   const current = typeof input.provider === 'string' && input.provider ? input.provider : 'kaggle'
@@ -80,7 +90,7 @@ function backendLines(input) {
         note: typeof item.note === 'string' ? item.note.trim() : '',
       }))
     : []
-  const lines = ['- 算力来源账本（同一时间只保留一个远端 GPU 会话）：']
+  const lines = ['- 算力来源账本（GPU 后端同一时间只保留一个远端会话；商业生图 API 是无状态调用，不占用 GPU 会话）：']
   if (backends.length === 0) {
     lines.push(`  - 当前生效：${providerDisplayName(current)}（其它后端的凭据状态未知）。`)
   } else {
@@ -92,16 +102,27 @@ function backendLines(input) {
       lines.push(`  - ${providerDisplayName(backend.id)}：${tags.join(' · ')}`)
     }
     const others = backends.filter((item) => item.id !== current && item.configured)
-    if (others.length > 0) {
-      lines.push(`  - 可切换后端：${others.map((item) => providerDisplayName(item.id)).join('、')}；切换会关闭当前实例并重新冷启动（通常数分钟）。`)
-    } else {
+    const cloudOthers = others.filter((item) => item.id === CLOUD_API)
+    const gpuOthers = others.filter((item) => item.id !== CLOUD_API)
+    if (gpuOthers.length > 0) {
+      lines.push(`  - 可切换后端：${gpuOthers.map((item) => providerDisplayName(item.id)).join('、')}；同一个时间只能预热一个 GPU 会话，切换会关闭当前实例并重新冷启动（通常数分钟）。`)
+    }
+    if (cloudOthers.length > 0) {
+      lines.push('  - 切到商业生图 API：按张计费、即时出图，不需要冷启动，也不会关闭或打断当前 GPU 会话。')
+    }
+    if (others.length === 0) {
       lines.push('  - 目前没有其它已配置凭据的后端可直接切换。')
     }
   }
   // 会话快照属于「当前运行中的实例」，可能与设置里的生效来源不一致（刚切过后端还没重新出图）。
   const sessionProvider = input.session && typeof input.session.provider === 'string' ? input.session.provider : ''
   if (sessionProvider && sessionProvider !== current) {
-    lines.push(`- 注意：当前仍在运行的实例来自 ${providerDisplayName(sessionProvider)}，与设置里的 ${providerDisplayName(current)} 不一致；下次出图会先关闭旧实例再按新来源冷启动。`)
+    if (current === CLOUD_API) {
+      // 商业 API 出图不依赖 GPU 会话：不要把「当前还有实例在跑」说成会被关掉。
+      lines.push(`- 注意：当前仍有 ${providerDisplayName(sessionProvider)} 实例在运行，与设置里的 ${providerDisplayName(current)} 不一致；商业生图 API 出图不依赖该实例，也不会关闭它（后续切回 GPU 来源时才按 GPU 规则处理）。`)
+    } else {
+      lines.push(`- 注意：当前仍在运行的实例来自 ${providerDisplayName(sessionProvider)}，与设置里的 ${providerDisplayName(current)} 不一致；下次 GPU 出图会先关闭旧实例再按新来源冷启动。`)
+    }
   }
   if (input.hfTokenConfigured === true) {
     lines.push('- HuggingFace Token：已配置，标有「需 HF Token」的模型可以正常提交。')
@@ -222,8 +243,8 @@ export function buildAgentSystemPrompt(input = {}) {
     ...exploreAuthorization,
     '',
     '硬性规则（必须遵守）：',
-    `1. 默认确认护栏：除非用户使用「直接生成 / 立即出图 / 直接放大 / 批量跑 N 张」这类明确执行措辞，否则所有新建 GPU 生图请求必须调用 ui_propose_generation 给出确认卡，严禁绕过确认卡直接调用 imagen_generate / imagen_batch。`,
-    '2. 参数真实性：presetId 只能从下方模型目录里选择；不要编造模型不支持的 CFG、步数或参考图能力。',
+    `1. 默认确认护栏：除非用户使用「直接生成 / 立即出图 / 直接放大 / 批量跑 N 张」这类明确执行措辞，否则所有新建生图请求（本机 / GPU / 商业 API）必须调用 ui_propose_generation 给出确认卡，严禁绕过确认卡直接调用 imagen_generate / imagen_batch。`,
+    '2. 参数真实性：presetId 只能从下方模型目录里选择（本地预设，或形如 cloud:<vendor>:<model> 的商业 API 模型）；不要编造模型不支持的 CFG、步数或参考图能力。',
     '3. 否定表述：用户说「不要文字 / 不要路人 / 不要过曝」时，严禁把 no text / no people 写进正向 prompt；按模型能力改写为正面描述（clean background, empty street）或放进 negativePrompt。',
     '4. 信息缺口大时（只有「画个好看的女孩」「来一张海报」这类模糊需求），先调用 ui_ask_clarify 给 1~2 组可点选澄清项，不要瞎猜参数直接出图。',
     '5. 调用 ui_propose_generation 或 ui_ask_clarify 后本轮即结束：不要重复输出提示词、不要再次调用生成工具，等待用户点击卡片。',
@@ -231,17 +252,17 @@ export function buildAgentSystemPrompt(input = {}) {
     '',
     '决策目标（按当前事实自主权衡，不要机械套用固定话术）：',
     '- 参考图优先：用户挂载参考图时，先判断当前模型能否原生接参考图；不能就说明原因并给出可行路径（改选支持参考的模型，或改用舞台重绘），不要把参考图静默丢掉。',
-    '- 跨后端只在明显更合适时建议：参考一致性、中文排版、耗时差这些理由成立时，可以建议切到另一个已配置后端；同时把「关闭当前会话、重新冷启动」的代价讲清楚，最终由用户决定。',
+    '- 跨后端只在明显更合适时建议：参考一致性、写实质感、中文排版、耗时或成本这些理由成立时，可以建议换到另一个已配置来源。GPU 后端之间切换要说明「关闭当前会话、重新冷启动」的代价；切到商业生图 API 则说明「按张计费、即时出图、不需要冷启动，也不会打断当前 GPU 会话」。最终由用户决定。',
     '- 对象指代消歧：舞台当前图（stage）、参考图槽（references）、历史结果图是三种不同对象。用户说「这张」默认指舞台当前图；两者同时存在且意图模糊（例如只说「用这张」）时，先用一句话确认，不要猜。',
     '',
     '【Layer 2 · 工作台实时上下文】',
     ...backendLines(input),
     ...(localModels ? [localModels] : []),
-    'GPU 会话与队列：',
-    sessionLine(input.session),
+    '会话与队列：',
+    sessionLine(input.session, provider),
     ...(queue ? [queue] : []),
     ...preset,
-    '可用生图模型目录（presetId 只能从这里选；跨已配置后端可见，剔除仅支持局部重绘的权重）：',
+    '可用生图模型目录（presetId 只能从这里选；跨已配置后端可见，剔除仅支持局部重绘的权重；云模型 id 形如 cloud:<vendor>:<model>）：',
     catalog || '- （模型目录暂时不可用，请先用默认预设并告知用户）',
     RATIO_IDS.length > 0 ? `可用画幅比例：${RATIO_IDS.join('、')}（用户没提尺寸时不要猜，交给客户端当前设置）。` : '',
     stage.length > 0 ? '当前舞台焦点：' : '',

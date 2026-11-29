@@ -629,6 +629,15 @@ export function cloudPresetIdOf(vendorId, modelId) {
   return vendor && model ? `${CLOUD_PRESET_PREFIX}${vendor}:${model}` : ''
 }
 
+/**
+ * 云端预设 id 的 JSON Schema pattern（`cloud:<vendor>:<model>`）。
+ *
+ * 为什么需要它：自定义端点（`cloud:custom:<model>`）的模型 id 由用户填写、无法静态枚举，
+ * 工具 schema 若只给内置厂商的 `enum`，严格校验枚举的模型 API 会拒绝传自定义模型 id。
+ * 内置厂商仍在 `enum` 里列出；动态的云端 id 走本 pattern 放行，执行侧照常校验。
+ */
+export const CLOUD_PRESET_ID_PATTERN = '^cloud:[A-Za-z0-9_-]+:.+$'
+
 /** 拆分云端预设 id；不是云端预设或格式非法返回 null。 */
 export function parseCloudPresetId(id) {
   const text = textOf(id)

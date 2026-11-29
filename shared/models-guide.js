@@ -78,9 +78,13 @@ export function negativePromptActive(preset, cfg) {
     ? preset.supportsNegative
     : typeof preset.negativeHint === 'string' && preset.negativeHint.trim() !== ''
   if (!capable) return false
-  // 不暴露引导强度（supportsGuidance=false）但明确消费负向词的云端模型直接放行，
-  // 避免 cfg=0 时在界面与 Agent 目录中被误判为「不支持负向词」。
-  if (preset.cloud && preset.cloud.supportsGuidance === false) return true
+  // 商业 API 的负向词能力以厂商模型声明为准：云端没有本地「推荐负向词」，
+  // 不能再套用「negativeHint 非空 / CFG 高于推荐值」的本地启发式。
+  //  - 不暴露引导强度的模型（supportsGuidance=false，如 Qwen-Image-Edit-2511）：cfg 恒为 0，按能力位放行；
+  //  - 暴露引导强度的模型（Kolors / Qwen-Image 等）：有 CFG（>0）就生效。
+  if (preset.cloud) {
+    return preset.cloud.supportsGuidance === false ? true : effective > 0
+  }
   if (effective <= 0) return false
   const hint = typeof preset.negativeHint === 'string' ? preset.negativeHint.trim() : ''
   if (hint) return true

@@ -16,6 +16,7 @@ import { join } from 'node:path'
 
 import { registerTools } from '../server/tools.js'
 import { LIMITS, PRESETS, RATIO_IDS, UPSCALE } from '../shared/contract.js'
+import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor } from '../shared/image-providers.js'
 import {
   RECIPES,
   RECIPE_CATEGORIES,
@@ -28,8 +29,15 @@ import {
 import { createCheckRunner } from './helpers/check.mjs'
 
 const PRESET_IDS = PRESETS.map((preset) => preset.id)
-// 文生图（imagen_generate / imagen_batch）的 presetId 取值域：剔除 inpaintOnly 专用重绘权重。
-const TEXT_TO_IMAGE_PRESET_IDS = PRESETS.filter((preset) => preset.inpaintOnly !== true).map((preset) => preset.id)
+// 文生图（imagen_generate / imagen_batch）的 presetId 取值域：本地预设剔除 inpaintOnly 专用重绘权重，
+// 并并入商业生图 API 的云端预设（cloud:<vendor>:<model>，视频模型不在其中）。
+const CLOUD_TEXT_TO_IMAGE_PRESET_IDS = allCloudPresetsFor(null, { includeAllBuiltins: true })
+  .filter((preset) => preset && preset.mediaType !== 'video' && preset.inpaintOnly !== true)
+  .map((preset) => preset.id)
+const TEXT_TO_IMAGE_PRESET_IDS = [
+  ...PRESETS.filter((preset) => preset.inpaintOnly !== true).map((preset) => preset.id),
+  ...CLOUD_TEXT_TO_IMAGE_PRESET_IDS,
+]
 const TOOL_NAMES = [
   'imagen_batch',
   'imagen_cancel',
@@ -210,7 +218,12 @@ async function main() {
     )
     assert.ok(properties.waitSeconds.description.includes(`${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}`))
     assert.ok(properties.waitSeconds.description.includes(`默认 ${LIMITS.waitSeconds.default}`))
-    assert.deepEqual(properties.presetId.enum, TEXT_TO_IMAGE_PRESET_IDS, 'presetId 枚举必须剔除 inpaintOnly 专用重绘权重（宿主入队会拒，schema 源头不给这个选项）')
+    // presetId 取值域：内置预设与内置云端模型走 enum；自定义端点模型（cloud:custom:<model>）
+    // 的 id 由用户填写、无法静态枚举，走 pattern 放行——只给静态 enum 会拒传自定义模型。
+    assert.equal(properties.presetId.enum, undefined, 'presetId 不能只有静态 enum')
+    assert.deepEqual(properties.presetId.anyOf[0].enum, TEXT_TO_IMAGE_PRESET_IDS, '内置预设枚举必须剔除 inpaintOnly 专用重绘权重')
+    assert.equal(properties.presetId.anyOf[1].pattern, CLOUD_PRESET_ID_PATTERN, '自定义云端模型走 pattern 放行')
+    assert.deepEqual(properties.provider.enum, ['cloud-api'], '批量任务同样只能显式指定商业 API 来源')
 
     const item = properties.items.items
     assert.equal(item.type, 'object')
@@ -220,16 +233,37 @@ async function main() {
     assert.ok(item.properties.prompt.description.includes(`${LIMITS.prompt.maxChars}`), 'prompt 上限应引用契约')
   })
 
-  await check('imagen_generate presetId 枚举与描述模型库同口径剔除 inpaintOnly', () => {
+  await check('imagen_generate presetId schema 与描述模型库同口径剔除 inpaintOnly 并放行自定义云端模型', () => {
     const { tool } = createTools(workspace)
     const properties = tool('imagen_generate').parameters.properties
+    const builtinIds = properties.presetId.anyOf[0].enum
 
     // 文生图 schema 源头剔除专用重绘权重：此前依赖宿主入队时运行时拒绝。
-    assert.deepEqual(properties.presetId.enum, TEXT_TO_IMAGE_PRESET_IDS)
-    assert.ok(!properties.presetId.enum.includes('sdxl-inpaint'), '文生图 schema 不得出现 sdxl-inpaint')
-    assert.ok(properties.presetId.enum.includes('sdxl-lightning'), '可文生图预设照常可选')
+    assert.equal(properties.presetId.type, 'string')
+    assert.equal(properties.presetId.enum, undefined, '自定义端点模型无法静态枚举，不能只用 enum')
+    assert.deepEqual(builtinIds, TEXT_TO_IMAGE_PRESET_IDS)
+    assert.ok(!builtinIds.includes('sdxl-inpaint'), '文生图枚举不得出现 sdxl-inpaint')
+    assert.ok(builtinIds.includes('sdxl-lightning'), '可文生图预设照常可选')
+    assert.ok(
+      builtinIds.includes('cloud:siliconflow:black-forest-labs/FLUX.1-dev'),
+      '商业 API 的云端预设应可提交（用户明确要求换 SiliconFlow 的 FLUX.1 dev）',
+    )
+    assert.ok(
+      !builtinIds.some((id) => id.includes('MiniMax')),
+      '视频模型不属于文生图工具的取值域',
+    )
+    // 自定义端点模型（cloud:custom:<model>）：只能靠 pattern 放行。
+    assert.equal(properties.presetId.anyOf[1].pattern, CLOUD_PRESET_ID_PATTERN)
+    assert.ok(properties.presetId.description.includes('cloud:custom:<model>'), '说明应给出自定义端点写法')
+    // 云端模型的执行来源由宿主按预设自动补齐，schema 仍只放行 cloud-api。
+    assert.deepEqual(properties.provider.enum, ['cloud-api'], 'provider 只允许显式指定商业 API')
+    assert.ok(properties.provider.description.includes('cloud:<vendor>:<model>'), 'provider 说明应指向云端预设写法')
     const inpaintOnlyCount = PRESETS.filter((preset) => preset.inpaintOnly === true).length
-    assert.equal(properties.presetId.enum.length, PRESET_IDS.length - inpaintOnlyCount, '文生图枚举应剔除全部 inpaintOnly 预设')
+    assert.equal(
+      TEXT_TO_IMAGE_PRESET_IDS.length,
+      PRESET_IDS.length - inpaintOnlyCount + CLOUD_TEXT_TO_IMAGE_PRESET_IDS.length,
+      '文生图取值域 = 本地可文生图预设 + 全部内置云端文生图预设',
+    )
     // 描述里的模型库与枚举保持同一份口径：不把枚举外的模型介绍给 Agent。
     const description = tool('imagen_generate').description
     assert.ok(description.includes('sdxl-lightning'), '模型库应包含默认模型')
@@ -586,6 +620,55 @@ async function main() {
     assert.equal(queue.submits.length, 1)
     assert.equal(queue.submits[0].variantId, 'quality')
     assert.deepEqual(queue.submits[0].lora, { id: 'old-gods', scale: 0.8 })
+  })
+
+  await check('云端预设 + provider：直连工具把 cloud-api 固定进任务请求体，漏传时自动补齐', async () => {
+    const { tool, queue } = createTools(workspace)
+    const presetId = 'cloud:siliconflow:black-forest-labs/FLUX.1-dev'
+    await tool('imagen_generate').execute({
+      prompt: 'a muscular Chinese man in an industrial gym',
+      presetId,
+      provider: 'cloud-api',
+      waitSeconds: 0,
+    })
+    assert.equal(queue.submits.length, 1)
+    assert.equal(queue.submits[0].presetId, presetId, '云端 presetId 必须原样透传')
+    assert.equal(queue.submits[0].provider, 'cloud-api', '云端模型必须在入队时固定 cloud-api 来源')
+
+    // 模型漏传 provider：按云端预设自动兜底，避免被宿主按当前来源拒绝、多烧一轮。
+    await tool('imagen_generate').execute({
+      prompt: 'missing provider',
+      presetId,
+      waitSeconds: 0,
+    })
+    assert.equal(queue.submits.length, 2)
+    assert.equal(queue.submits[1].provider, 'cloud-api', '漏传 provider 时云端预设应自动补 cloud-api')
+
+    // 本地模型不会被被动补来源：仍然按当前设置执行。
+    await tool('imagen_generate').execute({ prompt: 'local model', presetId: 'sdxl-lightning', waitSeconds: 0 })
+    assert.equal(queue.submits.length, 3)
+    assert.equal(queue.submits[2].provider, undefined, '本地模型不得被补成商业 API')
+
+    await tool('imagen_batch').execute({
+      presetId,
+      provider: 'cloud-api',
+      items: [{ prompt: 'first take' }, { prompt: 'second take' }],
+      waitSeconds: 0,
+    })
+    assert.equal(queue.submits.length, 5)
+    for (const request of queue.submits.slice(3)) {
+      assert.equal(request.provider, 'cloud-api', '批量任务的公共 provider 应逐条透传')
+      assert.equal(request.presetId, presetId)
+    }
+
+    // 批量漏传 provider：同样按公共预设自动补。
+    await tool('imagen_batch').execute({
+      presetId,
+      items: [{ prompt: 'batch missing provider' }],
+      waitSeconds: 0,
+    })
+    assert.equal(queue.submits.length, 6)
+    assert.equal(queue.submits[5].provider, 'cloud-api', '批量漏传 provider 时也应自动补 cloud-api')
   })
 
   await rm(workspace, { recursive: true, force: true })

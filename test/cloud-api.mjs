@@ -377,6 +377,14 @@ await check('队列：cloud-api 逐张出图并落盘，扩图 / 参考图在入
     assert.equal(rejectedReference.ok, false)
     assert.equal(rejectedReference.code, 'image_api_unsupported')
 
+    // 显式指定别家厂商的云端预设、但该厂商没配 Key：必须报配置缺失，
+    // 不能静默回落到当前厂商的默认模型（否则卡片写着 FLUX.1 dev，实际出的是 Qwen）。
+    const mismatch = queue.submit({ prompt: 'x', presetId: 'cloud:fal:fal-ai/flux/dev' })
+    assert.equal(mismatch.ok, false, '未配置 Key 的厂商不得静默换模型')
+    assert.equal(mismatch.code, 'image_api_not_configured')
+    assert.ok(mismatch.message.includes('API Key'), '应提示去设置里填 Key')
+    assert.equal(queue.pending.length, 0, '被拒的请求不占队列')
+
     const submitted = queue.submit({
       prompt: 'a quiet lighthouse',
       presetId: 'cloud:siliconflow:Qwen/Qwen-Image',

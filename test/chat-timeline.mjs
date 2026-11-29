@@ -10,7 +10,7 @@
 
 import assert from 'node:assert/strict'
 
-import { LIMITS, publicPresets } from '../shared/contract.js'
+import { LIMITS, publicPresets, presetById } from '../shared/contract.js'
 import { fallbackTranslate } from '../web/i18n.js'
 import {
   agentThreadMessages,
@@ -314,6 +314,22 @@ await check('纯逻辑：提案卡目标后端按实时 provider 计算', async 
   // 旧字段缺失（旧宿主）按默认来源判断，不抛错。
   assert.equal(proposalTargetOf('qwen-image-2.1', {}).kind, 'cross')
   assert.equal(publicPresets().some((preset) => preset.id === 'qwen-image-2.1'), true)
+
+  // 商业生图 API 的云端模型：同样是「跨后端」，但必须带 cloud 标记，
+  // 让界面用「按张计费、无冷启动」的提示，而不是 GPU 会话的冷启动说明。
+  const cloudId = 'cloud:siliconflow:black-forest-labs/FLUX.1-dev'
+  const cloudPreset = presetById(cloudId)
+  const cloudPresets = [...publicPresets(), cloudPreset]
+  const cloudCross = proposalTargetOf(cloudId, { provider: 'local-gpu', presets: cloudPresets })
+  assert.equal(cloudCross.kind, 'cross')
+  assert.equal(cloudCross.targetProvider, 'cloud-api')
+  assert.equal(cloudCross.cloud, true)
+  assert.equal(cloudCross.preset.id, cloudId)
+  const cloudSame = proposalTargetOf(cloudId, { provider: 'cloud-api', presets: cloudPresets })
+  assert.equal(cloudSame.kind, 'same')
+  assert.equal(cloudSame.cloud, true)
+  // 本地预设不会被误标成云端。
+  assert.equal(proposalTargetOf('qwen-image-2.1', { provider: 'kaggle' }).cloud, false)
 })
 
 // ── hook 行为：mirrorTool / focusImage / focusBack / newChat ──────
@@ -610,7 +626,8 @@ await check('hook：跨后端提案允许排队，在途任务不阻止提交，
     }
     assert.equal(await latest.chat.generateIntent(card), true, '一步切换后应提交生成')
     assert.deepEqual(calls.switches, ['colab'], '应先把运行设置切到目标后端')
-    assert.deepEqual(calls.presets, ['qwen-image-2.1'], '切换后应选中卡片推荐模型')
+    assert.equal(calls.presets.length, 1)
+    assert.equal(calls.presets[0].id, 'qwen-image-2.1', '切换后应选中卡片推荐模型（selectPreset 以预设对象为契约）')
     assert.equal(calls.generates.length, 1)
     assert.equal(calls.generates[0].overrides.presetId, 'qwen-image-2.1')
     assert.equal(calls.generates[0].options.provider, 'colab', '能力预检必须按新后端判断')
@@ -649,6 +666,99 @@ await check('hook：跨后端提案允许排队，在途任务不阻止提交，
     assert.deepEqual(calls.switches, [], '缺 Token 时不得先切后端')
     assert.equal(calls.generates.length, 0)
     assert.ok(calls.toasts.some((text) => text.includes('HF Token')), '应提示补齐 Token')
+  } finally {
+    client.unmount()
+  }
+})
+
+await check('hook：商业 API 提案先切来源、再选中云端模型并带 provider 提交', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  const React = client.react
+  const h = React.createElement
+  const { useChatThread } = client.hooks
+  const latest = {}
+  const calls = { switches: [], generates: [], presets: [] }
+  const cloudId = 'cloud:siliconflow:black-forest-labs/FLUX.1-dev'
+  const kolorsId = 'cloud:siliconflow:Kwai-Kolors/Kolors'
+  const presets = [...publicPresets(), presetById(cloudId), presetById(kolorsId)]
+  const form = {
+    form: { presetId: 'realvisxl-lightning', cfg: 1, seed: '', references: [] },
+    negativeActive: false,
+    dirty: false,
+    draftEditing: false,
+    patchForm: () => {},
+    selectPreset: (next, options) => calls.presets.push({ id: next && next.id, options }),
+    clearOrigin: () => {},
+    markClean: () => {},
+    parkDraft: () => {},
+    applyIntent: () => true,
+  }
+  let context = { provider: 'local-gpu', activeJob: null, hfTokenConfigured: false }
+  function Harness(props) {
+    const chat = useChatThread({
+      t,
+      isEn: false,
+      alive: async (promise) => promise,
+      ui: { showToast: () => {} },
+      state: { presets, lastJob: null },
+      form,
+      generate: async (overrides, options) => {
+        calls.generates.push({ overrides, options })
+        return true
+      },
+      getProviderContext: () => context,
+      switchProvider: async (id) => {
+        calls.switches.push(id)
+        context = { ...context, provider: id }
+        return true
+      },
+    })
+    props.latest.chat = chat
+    return h('div', { className: 'ofs-cloud-harness' }, String(chat.messages.length))
+  }
+  try {
+    await client.mountRaw(Harness, { latest })
+    await client.settle()
+    const card = {
+      id: 1,
+      proposal: true,
+      prompt: 'a muscular Chinese man in an industrial gym',
+      count: 1,
+      presetId: cloudId,
+      ratioId: '',
+      negative: '',
+      seed: null,
+      lockSeed: false,
+    }
+    assert.equal(await latest.chat.generateIntent(card), true, '云端提案应一步切换后提交')
+    assert.deepEqual(calls.switches, ['cloud-api'], '应先切到商业 API 来源')
+    assert.equal(calls.presets.length, 1)
+    assert.equal(calls.presets[0].id, cloudId, '切换后应选中云端模型（不是裸 id）')
+    assert.deepEqual(calls.presets[0].options, { provider: 'cloud-api' }, 'selectPreset 必须按目标来源记录')
+    assert.equal(calls.generates[0].overrides.presetId, cloudId)
+    assert.equal(calls.generates[0].overrides.steps, 28, '应带上云端模型的推荐步数')
+    assert.equal(calls.generates[0].overrides.cfg, 3.5, '应带上云端模型的推荐 CFG')
+    assert.equal(calls.generates[0].options.provider, 'cloud-api', '能力预检按目标来源判断')
+
+    // 旧表单模型不支持负向词（negativeActive=false）：切到支持负向词的云端模型时，
+    // 卡片上的排除项必须按目标模型能力放行，不能被旧模型的 negativeActive 丢掉。
+    calls.switches.length = 0
+    calls.presets.length = 0
+    calls.generates.length = 0
+    context = { provider: 'local-gpu', activeJob: null, hfTokenConfigured: false }
+    const kolorsCard = {
+      ...card,
+      id: 2,
+      presetId: kolorsId,
+      negative: 'blurry, low quality, extra fingers',
+    }
+    assert.equal(await latest.chat.generateIntent(kolorsCard), true)
+    assert.equal(calls.generates[0].overrides.cfg, 7.5, '应带上 Kolors 的推荐 CFG')
+    assert.equal(
+      calls.generates[0].overrides.negativePrompt,
+      'blurry, low quality, extra fingers',
+      '负向词能力按目标模型判定：FLUX → Kolors 时排除项不得被丢掉',
+    )
   } finally {
     client.unmount()
   }
