@@ -1953,7 +1953,7 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     client.unmount()
   }
 })
-await check('渲染：精度档按钮按实际档位铺满一行，并给出下载体积与诚实冷启提示', async () => {
+await check('渲染：模型选择卡承载精度档选择，左栏不重复渲染精度按钮', async () => {
   const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
   const t = client.internals.i18n.fallbackTranslate('zh')
   const precisionPreset = {
@@ -2033,35 +2033,22 @@ await check('渲染：精度档按钮按实际档位铺满一行，并给出下�
   try {
     const tree = await client.mountRaw(client.components.Rail, props)
     const ticks = findNodes(tree, (node) => String(node.props?.className || '').includes('ofs-step-ticks'))
-    assert.equal(ticks.length, 1, '高级区只应有一段精度刻度条')
-    assert.equal(
-      ticks[0].props.style?.gridTemplateColumns,
-      'repeat(3, minmax(0, 1fr))',
-      'auto + 两个精度档必须铺成 3 列，不能把第 3 个按钮挤到下一行',
-    )
-    assert.equal(
-      findNodes(ticks[0], (node) => node.type === 'button').length,
-      3,
-      '精度刻度条应有 auto / 满血 / 轻量 3 个按钮',
-    )
-    let text = collectText(tree).join(' | ')
-    assert.ok(text.includes('下载约 11.2 GB'), '轻量档要在生成按钮旁展示下载体积')
-    assert.ok(text.includes('Salad 冷启约 5–30 分钟'), 'Salad 上要给出诚实的冷启区间')
-
-    props.form.form.variantId = 'full'
-    const fullTree = await client.rerenderRaw()
-    text = collectText(fullTree).join(' | ')
-    assert.ok(text.includes('完整精度'), '精度说明不与出图质量档混用')
-    assert.ok(text.includes('下载约 30.6 GB'), '满血档也要展示下载体积')
-
-    props.compute.provider = 'colab'
-    props.form.form.variantId = 'compact-q4'
-    const colabTree = await client.rerenderRaw()
-    text = collectText(colabTree).join(' | ')
-    assert.ok(text.includes('下载约 11.2 GB'), '非 Salad 来源仍展示下载体积')
-    assert.ok(!text.includes('5–30 分钟'), '非 Salad 来源不套用 Salad 的冷启区间')
-  } finally {
+    assert.equal(ticks.length, 0, '左栏高级区不应渲染精度刻度条')
+    const text = collectText(tree).join(' | ')
+    assert.ok(!text.includes('下载约 11.2 GB'))
+    assert.ok(!text.includes('完整精度'))
     client.unmount()
+    const picker = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+    const pickerTree = await picker.mountRaw(picker.components.ModelCardPicker, {
+      t, isEn: false, presets: [precisionPreset], value: precisionPreset.id, defaultPreset: precisionPreset.id,
+      provider: 'salad', localGpu: null, open: true, onChange() {}, onOpenChange() {},
+    })
+    const chips = findNodes(pickerTree, (node) => node.type === 'button' && String(node.props.className || '').includes('ofs-model-variant-chip'))
+    assert.equal(chips.length, 2, '模型卡应显示满血与轻量精度选项')
+    assert.ok(collectText(pickerTree).join(' | ').includes('轻量 Q4'))
+    picker.unmount()
+  } finally {
+    try { client.unmount() } catch {}
   }
 })
 

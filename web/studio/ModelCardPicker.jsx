@@ -28,11 +28,13 @@ import { autoSwitchProviderOf } from '../logic/providerSelection.js'
 import { formatSeconds, formatText } from '../logic/format.js'
 import {
   defaultModelTabIdOf,
+  precisionOptionsOf,
   presetAvailableForProvider,
   presetCategoryOf,
   presetProviderRestrictionOf,
   presetProvidersOf,
   providerNameKeyOf,
+  variantLabelOf,
 } from '../logic/preset.js'
 import { usePresence } from './hooks/usePresence.js'
 import { Icon } from './icons.jsx'
@@ -330,6 +332,10 @@ export function ModelCardPicker(props) {
     if (Object.prototype.hasOwnProperty.call(selectedLocalVariants, item.id)) return selectedLocalVariants[item.id]
     if (item.id === requestedPresetId && requestedVariantId !== undefined) return requestedVariantId
     if (item.id === value && variantId) return variantId
+    if (provider !== 'local-gpu') {
+      const options = precisionOptionsOf(item).filter((option) => !option.providers || option.providers.includes(provider || 'kaggle'))
+      return options[0]?.id || ''
+    }
     const variants = localGpuAssetsForPreset(item.id)
     if (variants.length > 1) {
       const readyFirst = variants.find((v) => localGpuModelStateOf(item.id, localGpu, v.variantId).downloaded)
@@ -672,7 +678,7 @@ export function ModelCardPicker(props) {
     pendingLocalSelectRef.current = null
     const changeMeta = {
       ...(autoSwitchTo ? { switchToProvider: autoSwitchTo } : {}),
-      ...(provider === 'local-gpu' && chosenVariantId ? { variantId: chosenVariantId } : {}),
+      ...(chosenVariantId ? { variantId: chosenVariantId } : {}),
     }
     if (onChange) onChange(preset, Object.keys(changeMeta).length ? changeMeta : undefined)
     onOpenChange(false)
@@ -716,7 +722,7 @@ export function ModelCardPicker(props) {
     )
   }
 
-  const eta = etaOf(t, active, variantId, provider)
+  const eta = etaOf(t, active, variantId || localVariantOf(active), provider)
   const poster = posterOf(active)
   const activeName = nameOf(active)
   // 触发器宽度按当前模型目录里最长的“模型名 / 耗时”预留；隐藏候选只参与
@@ -779,6 +785,12 @@ export function ModelCardPicker(props) {
           <span key={`name:${active.id}`} className="ofs-model-now ofs-width-stack-value" title={activeName}>
             {activeName}
           </span>
+          {precisionOptionsOf(active).length > 1 ? (
+            <span className="ofs-model-selected-variant">{variantLabelOf(
+              precisionOptionsOf(active).find((option) => option.id === (variantId || localVariantOf(active))),
+              isEn,
+            )}</span>
+          ) : null}
         </span>
         {etaCandidates.length > 0 ? (
           <span className="ofs-model-metric ofs-width-stack">
@@ -901,6 +913,27 @@ export function ModelCardPicker(props) {
                 const localFit = localContext && !cloudVendorId ? evaluatePresetLocalFit(preset, hardware?.evaluation, localGpu) : null
                 const targetLocalVariant = localContext && !cloudVendorId ? localVariantOf(preset) : ''
                 const localVariants = localContext && !cloudVendorId ? localGpuAssetsForPreset(preset.id) : []
+                const currentVariantId = selected ? variantId : localVariantOf(preset)
+                const precisionVariants = precisionOptionsOf(preset)
+                  .filter((option) => !option.providers || option.providers.includes(provider || 'kaggle'))
+                  .map((option) => ({
+                    ...option,
+                    variantId: option.id,
+                    mode: option.mode || 'fast',
+                    precision: option.precision || option.id,
+                  }))
+                const precisionChoices = localContext && !cloudVendorId
+                  ? localVariants.map((item) => ({
+                      ...item,
+                      label: {
+                        zh: `${t(`studio.qualityMode.${item.mode === 'quality' ? 'quality' : 'fast'}`)} ${item.precision}`,
+                        en: `${item.mode === 'quality' ? 'Quality' : 'Fast'} ${item.precision}`,
+                      },
+                    }))
+                  : precisionVariants
+                const variantChoices = precisionChoices.length > 1
+                  ? precisionChoices
+                  : localContext && !cloudVendorId ? localVariants : []
                 const localAsset = localContext && !cloudVendorId ? localGpuAssetOf(preset.id, targetLocalVariant) : null
                 const localNeededBytes = localAsset ? localGpuNeededBytesOf(localAsset, localGpu) : 0
                 const modelState = modelStateOf(preset, targetLocalVariant)
@@ -1074,30 +1107,32 @@ export function ModelCardPicker(props) {
                           <span className="ofs-model-capability">{t('studio.preset.refCapableShort')}</span>
                         ) : null}
                       </span>
-                      {localContext && localVariants.length > 1 ? (
+                      {variantChoices.length > 1 ? (
                         <span className="ofs-model-variants" role="group" aria-label={t('studio.precision')}>
-                          {localVariants.map((item) => {
+                          {variantChoices.map((item) => {
                             const vId = item.variantId
-                            const vReady = localGpuModelStateOf(preset.id, localGpu, vId).downloaded
+                            const vReady = !localContext || localGpuModelStateOf(preset.id, localGpu, vId).downloaded
                             const vDownloading = localDownload?.presetId === preset.id && localDownload?.variantId === vId && localDownload.phase !== 'error'
-                            const vFocused = targetLocalVariant === vId
+                            const vFocused = (localContext ? targetLocalVariant : (selected ? variantId : '')) === vId
                             const vActive = selected && variantId === vId
-                            const modeLabel = t(`studio.qualityMode.${item.mode === 'quality' ? 'quality' : 'fast'}`)
-                            const precLabel = (item.precision || '').replace(/_0$/i, '') || vId
-                            const chipText = `${modeLabel} ${precLabel}`
+                            const modeLabel = item.mode
+                              ? t(`studio.qualityMode.${item.mode === 'quality' ? 'quality' : 'fast'}`)
+                              : ''
+                            const precLabel = item.label ? variantLabelOf(item, isEn) : (item.precision || '').replace(/_0$/i, '') || vId
+                            const chipText = [modeLabel, precLabel].filter(Boolean).join(' · ')
                             return (
                               <button
                                 key={vId}
                                 type="button"
                                 className={`ofs-model-variant-chip${vFocused ? ' is-on' : ''}${vReady ? ' is-ready' : ''}`}
                                 aria-pressed={vFocused}
-                                title={vReady ? `${chipText} · ${t('studio.preset.fit.localReady')}` : chipText}
+                                title={vReady && localContext ? `${chipText} · ${t('studio.preset.fit.localReady')}` : chipText}
                                 onClick={(event) => {
                                   event.stopPropagation()
                                   setSelectedLocalVariants((previous) => ({ ...previous, [preset.id]: vId }))
-                                  if (vReady && !localUnsupported) {
+                                  if (vReady && (!localContext || !localUnsupported)) {
                                     choose(preset, vId)
-                                  } else if (noticePreset?.id === preset.id) {
+                                  } else if (localContext && noticePreset?.id === preset.id) {
                                     setNoticePreset(preset)
                                   }
                                 }}

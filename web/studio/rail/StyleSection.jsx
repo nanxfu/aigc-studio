@@ -1,5 +1,5 @@
 /**
- * 左栏「风格锁定」（Style LoRA）：
+ * 左栏「风格」（Style LoRA）：
  *
  * 面向支持动态 LoRA 的 FLUX.2 底座（如 `flux2-klein-4b`）：
  *  - 提供内置开源风格 LoRA（像素风 / 复古像素 / 2×2 多视角等），及自定义 HF LoRA；
@@ -54,7 +54,6 @@ export function StyleSection({
   const activeId = styleLora && typeof styleLora === 'object'
     ? (styleLoraById(styleLora.id) ? styleLora.id : 'custom')
     : 'none'
-  const activeEntry = activeId !== 'none' && activeId !== 'custom' ? styleLoraById(activeId) : null
   const [open, setOpen] = React.useState(() => activeId !== 'none')
   const [localPath, setLocalPath] = React.useState('')
   const [importState, setImportState] = React.useState({ busy: false, message: '' })
@@ -91,7 +90,7 @@ export function StyleSection({
   const activeLabel = t(`studio.style.preset.${activeId}`)
   const readout = activeId === 'none'
     ? activeLabel
-    : `${activeLabel} ×${scaleValue.toFixed(2).replace(/0$/, '')}`
+    : `${activeLabel} · ${scaleValue.toFixed(2)}`
 
   function selectStyle(id) {
     if (id === 'none') {
@@ -146,6 +145,7 @@ export function StyleSection({
               type="button"
               className={styleLocked ? 'ofs-style-lock is-locked' : 'ofs-style-lock'}
               aria-pressed={styleLocked}
+              aria-label={t(styleLocked ? 'studio.style.lockedLabel' : 'studio.style.unlockedLabel')}
               title={t(styleLocked ? 'studio.style.lockedHint' : 'studio.style.unlockedHint')}
               onClick={(event) => {
                 event.stopPropagation()
@@ -153,7 +153,6 @@ export function StyleSection({
               }}
             >
               <Icon name="lock" size={11} />
-              <span>{t(styleLocked ? 'studio.style.locked' : 'studio.style.lock')}</span>
             </button>
           ) : null}
           {!open ? <span className="ofs-fieldset-readout">{readout}</span> : null}
@@ -162,7 +161,7 @@ export function StyleSection({
     >
       <Drawer open={open} animate={animateOpen}>
         <div className="ofs-style-stack">
-          <div className="ofs-style-chips" role="radiogroup" aria-label={t('studio.style.title')}>
+          <div className="ofs-style-chips" role="radiogroup" aria-label={t('studio.style.choose')}>
             {STYLE_CHOICES.filter((item) => item.id === 'none' || item.id === 'custom' || (family === 'flux2' && activePreset.id === 'flux2-klein-4b')).map((item) => {
               const selected = activeId === item.id
               const incompatible = item.id !== 'none' && item.id !== 'custom'
@@ -272,8 +271,6 @@ export function StyleSection({
                 <>
                   {activeId === 'spritesheet-2x2' || activeId === 'realism-detail' ? (
                     <p className="ofs-hint ofs-style-note">{t(`studio.style.hint.${activeId}`)}</p>
-                  ) : activeEntry?.description ? (
-                    <p className="ofs-hint ofs-style-note">{activeEntry.description}</p>
                   ) : null}
                   {styleLora?.trigger ? (
                     <p className="ofs-hint ofs-style-note">

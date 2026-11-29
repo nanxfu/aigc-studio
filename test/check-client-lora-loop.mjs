@@ -47,22 +47,18 @@ try {
   assert.ok(!texts.includes('准备所选本机挡位'), '左栏高级设置不再内置下载控制器')
   assert.ok(!texts.includes('质量 Base (BF16)'))
   const precisionButtons = findNodes(tree, (node) => node.type === 'button' && node.props['aria-pressed'] !== undefined && ['Q4', 'Q8'].includes(collectText(node).join('')))
-  assert.equal(precisionButtons.length, 0, 'local-gpu 下精度配置退出左栏高级设置')
-  assert.ok(texts.includes('Q4'), '页脚规格摘要保留简洁的当前精度标')
+  assert.equal(precisionButtons.length, 0, '精度选择统一退出左栏高级设置')
   const quality = findNodes(tree, (node) => node.type === 'button' && node.props['data-thumb-key'] === 'quality')[0]
   assert.equal(quality.props.disabled, false)
-  assert.ok(texts.includes('质量底座尚未下载'), '未下载质量底座时左栏给出一键去模型卡准备的轻引导')
-  const goPickerBtn = findNodes(tree, (node) => node.type === 'button' && collectText(node).join('') === '在模型卡准备')[0]
-  assert.ok(goPickerBtn)
-  goPickerBtn.props.onClick()
-  assert.deepEqual(pickerOpens, [{ p: flux.id, v: 'quality-q4' }])
+  assert.ok(!texts.includes('质量底座尚未下载'), '左栏不重复承担模型下载引导')
+  assert.equal(pickerOpens.length, 0)
   client.unmount()
   railForm = { ...railForm, variantId: 'auto', steps: 4, cfg: 1 }
   const fastTree = await client.mountRaw(client.components.Rail, { ...props, form: { ...props.form, form: railForm } })
   const fastTexts = collectText(fastTree).join('')
   assert.equal(findNodes(fastTree, (node) => node.type === 'button' && collectText(node).join('') === '自动').length, 0)
   assert.ok(!fastTexts.includes('本机模型下载约'), 'local-gpu 左栏页脚不展示下载体积提示')
-  assert.ok(fastTexts.includes('Q4'))
+  assert.ok(!fastTexts.includes('Q4'))
   client.unmount()
   const patched = []
   const styleTree = await client.mountRaw(client.components.Rail, { ...props, form: { ...props.form, activePreset: realvis, form: { ...railForm, presetId: realvis.id, styleLora: { ...style, source: 'local' } }, patchForm: (patch) => patched.push(patch) } })

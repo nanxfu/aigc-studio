@@ -9,7 +9,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
+  min-height: 34px;
   padding: 0 10px 0 7px;
   border: 1px solid var(--ofs-card-border);
   border-radius: var(--ofs-r-pill);
@@ -88,6 +88,17 @@
 
 .ofs-model-name {
   flex: 1 1 auto;
+}
+
+.ofs-model-selected-variant {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ofs-ink-3);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @keyframes ofs-model-label-in {
@@ -566,6 +577,7 @@
 
 @media (pointer: coarse) {
   .ofs-model-variant-chip { min-height: 44px; height: auto; }
+  .ofs-model { min-height: 44px; height: auto; }
 }
 
 .ofs-model-variant-chip.is-on {

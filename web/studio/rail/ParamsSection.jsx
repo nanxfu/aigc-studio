@@ -11,19 +11,13 @@ import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
 import { cfgGuidanceOf, stepModeOf, stepTierOf } from '../../../shared/models-guide.js'
-import { localGpuAssetOf, localGpuNeededBytesOf } from '../../../shared/local-gpu-assets.js'
-import { runConditionsOf } from '../../logic/runConditions.js'
-
 import { Tooltip } from '../../components/Tooltip.jsx'
 import { formatText } from '../../logic/format.js'
 import {
   activeQualityModeOf,
   effectivePresetForVariant,
   modeSwitchPatch,
-  precisionOptionsForMode,
-  precisionOptionsOf,
   qualityModesOf,
-  variantLabelOf,
   variantModeAllowedForProvider,
   videoRatioDimensions,
 } from '../../logic/preset.js'
@@ -90,29 +84,14 @@ function StepSlider({
 
 function AdvancedParamsGrid({
   t,
-  isEn,
   fields,
   activePreset,
   effectivePreset,
   activeMode,
-  hasModes,
   patchForm,
   applyCfg,
   resetSeed,
-  provider,
 }) {
-  const allPrecisionOptions = hasModes
-    ? precisionOptionsForMode(activePreset, activeMode)
-    : precisionOptionsOf(activePreset)
-  const isLocalGpu = provider === 'local-gpu'
-  const precisionOptions = isLocalGpu
-    ? []
-    : allPrecisionOptions.filter((item) => !item.providers || item.providers.includes(provider || 'kaggle'))
-  const currentVariant = typeof fields.variantId === 'string' ? fields.variantId.trim() : ''
-  const activeVariant = currentVariant === 'auto' || precisionOptions.some((item) => item.id === currentVariant)
-    ? currentVariant
-    : 'auto'
-  const showAutoVariant = !(hasModes && activeMode === 'quality')
   const stepMode = stepModeOf(effectivePreset)
   const stepTier = stepTierOf(effectivePreset, fields.steps)
   const stepRange = stepMode === 'range' ? effectivePreset.stepRange : null
@@ -130,48 +109,6 @@ function AdvancedParamsGrid({
 
   return (
     <div className="ofs-param-stack">
-      {precisionOptions.length > 1 ? (
-        <div className="ofs-field">
-          <div className="ofs-step-head">
-            <span className="ofs-field-label">
-              {t('studio.precision')}
-              <Tooltip text={t('studio.precisionTooltip')} />
-            </span>
-            <span className="ofs-step-readout">
-              {activeVariant === 'auto'
-                ? t('studio.precisionAuto')
-                : variantLabelOf(precisionOptions.find((item) => item.id === activeVariant), isEn)}
-            </span>
-          </div>
-          {/* 选项按当前来源显示；列数必须按实际按钮数算，
-              否则 3 个按钮铺进 2 列会换行（panel.css 的默认 3 列也会被内联样式覆盖）。 */}
-          <div
-            className="ofs-step-ticks"
-            style={{ gridTemplateColumns: `repeat(${precisionOptions.length + (showAutoVariant ? 1 : 0)}, minmax(0, 1fr))` }}
-          >
-            {[...(showAutoVariant ? [{ id: 'auto', label: null, precision: '' }] : []), ...precisionOptions].map((item) => {
-              const id = item.id
-              const selected = activeVariant === id
-              const fullLabel = id === 'auto' ? t('studio.precisionAuto') : variantLabelOf(item, isEn)
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={selected ? 'ofs-step-tick is-on' : 'ofs-step-tick'}
-                  aria-pressed={selected}
-                  aria-label={fullLabel}
-                  title={fullLabel}
-                  onClick={() => patchForm({ variantId: id })}
-                >
-                  {id === 'auto'
-                    ? t('studio.precisionAuto')
-                    : variantLabelOf(item, isEn)}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
       <StepSlider
         label={t('studio.steps')}
         tooltip={t(stepMode === 'fixed' ? 'studio.stepsFixedTooltip' : 'studio.stepsTooltip')}
@@ -350,7 +287,6 @@ export function ParamsSection({
   activePreset,
   provider = '',
   localGpu = null,
-  onOpenModelPicker = null,
   patchForm,
   applyCfg,
   resetSeed,
@@ -463,36 +399,10 @@ export function ParamsSection({
             </div>
             {(() => {
               if (!qualityAllowed) return <p className="ofs-hint">{t('studio.qualityMode.providerUnsupported')}</p>
-              if (provider === 'local-gpu' && localGpu && activePreset?.id) {
-                const cond = runConditionsOf({ provider: 'local-gpu', preset: activePreset, variantId: fields.variantId, localGpu, operation: 'start' })
-                if (!cond.downloaded && cond.downloadable) {
-                  const asset = localGpuAssetOf(activePreset.id, fields.variantId)
-                  const neededBytes = localGpuNeededBytesOf(asset, localGpu)
-                  const sizeText = neededBytes > 0 ? `${(neededBytes / 1024 ** 3).toFixed(1)} GB` : ''
-                  return (
-                    <div className="ofs-quality-local-guide">
-                      <p className="ofs-hint">
-                        {sizeText
-                          ? formatText(t(activeMode === 'quality' ? 'studio.qualityMode.localNeedDownload' : 'studio.qualityMode.localFastNeedDownload'), { size: sizeText })
-                          : t(activeMode === 'quality' ? 'studio.qualityMode.localNeedDownloadBare' : 'studio.qualityMode.localFastNeedDownloadBare')}
-                      </p>
-                      {typeof onOpenModelPicker === 'function' ? (
-                        <button
-                          type="button"
-                          className="ofs-chip"
-                          onClick={() => onOpenModelPicker(activePreset.id, fields.variantId)}
-                        >
-                          {t('studio.qualityMode.openModelPicker')}
-                        </button>
-                      ) : null}
-                    </div>
-                  )
-                }
-              }
               if (activeMode === 'quality') {
                 return (
                   <p className="ofs-hint">
-                    {t(provider === 'local-gpu' ? 'studio.precision.localQualityNote' : 'studio.qualityMode.reloadHint')}
+                    {t('studio.qualityMode.reloadHint')}
                   </p>
                 )
               }
@@ -527,16 +437,13 @@ export function ParamsSection({
           <Drawer open={advancedOpen} animate={animateOpen}>
             <AdvancedParamsGrid
               t={t}
-              isEn={isEn}
               fields={fields}
               activePreset={activePreset}
               effectivePreset={effectivePreset}
               activeMode={activeMode}
-              hasModes={modesInfo.hasModes}
               patchForm={patchForm}
               applyCfg={applyCfg}
               resetSeed={resetSeed}
-              provider={provider}
             />
           </Drawer>
         </Fieldset>

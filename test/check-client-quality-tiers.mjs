@@ -65,11 +65,12 @@ try {
   assert.equal(patches.at(-1).steps, 4)
   client.unmount()
 
+  const selected = []
   tree = await client.mountRaw(client.components.ModelCardPicker, {
     t, presets: [flux], value: flux.id, defaultPreset: flux.id, provider: 'local-gpu',
     localGpu: { engineReady: true, modelStates: { [flux.id]: { ready: true } } },
     requestedPresetId: flux.id, requestedVariantId: 'quality-q4', variantId: 'quality-q4',
-    open: true, onChange() {}, onOpenChange() {},
+    open: true, onChange: (preset, meta) => selected.push({ id: preset.id, ...meta }), onOpenChange() {},
   })
   const chip = findNodes(tree, n => n.type === 'button' && String(n.props.className || '').includes('ofs-model-variant-chip') && collectText(n).join('').includes('质量') && collectText(n).join('').includes('Q8'))[0]
   assert.ok(chip)
@@ -77,6 +78,7 @@ try {
   tree = await client.rerenderRaw()
   const q8 = findNodes(tree, n => n.type === 'button' && String(n.props.className || '').includes('ofs-model-variant-chip') && collectText(n).join('').includes('质量') && collectText(n).join('').includes('Q8'))[0]
   assert.equal(q8.props['aria-pressed'], true, '准备入口传入Q4后仍能手动选择未下载Q8')
+  assert.equal(selected.length, 0, '未下载本机精度先只切换准备候选，不提前改当前运行档')
   assert.ok(!collectText(tree).join('').includes('~10.2秒'), '本机不得沿用云端极速实测')
   console.log('PASS quality provider roundtrip, preflight LoRA conflict, recovery memory and preparation Q8 selection')
 } finally { client.unmount() }

@@ -1991,16 +1991,16 @@
   animation: ofs-pop-in var(--ofs-time-feedback) var(--ofs-ease-out) backwards;
 }
 
-/* ── 游戏 LoRA 风格锁定 ──────────────────────────────────── */
+/* ── 风格 LoRA ────────────────────────────────────────────── */
 .ofs-style-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .ofs-style-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
 }
 
@@ -2008,16 +2008,20 @@
   appearance: none;
   display: inline-flex;
   align-items: center;
-  height: 26px;
-  padding: 0 9px;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 8px;
   border: 1px solid var(--ofs-hairline);
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--ofs-sunken);
   color: var(--ofs-ink-2);
   font-size: 11px;
   font-weight: 500;
+  line-height: 1.2;
+  text-align: start;
   cursor: pointer;
-  transition: border-color var(--ofs-time-control) ease, background-color var(--ofs-time-control) ease, color var(--ofs-time-control) ease;
+  transition: border-color var(--ofs-time-control) ease, background-color var(--ofs-time-control) ease, color var(--ofs-time-control) ease, box-shadow var(--ofs-time-control) ease;
 }
 
 .ofs-style-chip:hover {
@@ -2026,10 +2030,11 @@
 }
 
 .ofs-style-chip.is-on {
-  border-color: var(--ofs-accent);
-  background: var(--ofs-accent);
-  color: var(--ofs-accent-ink, #fff);
+  border-color: var(--ofs-ink-2);
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink);
   font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--ofs-ink-2);
 }
 
 .ofs-style-chip:disabled {
@@ -2038,22 +2043,42 @@
   cursor: default;
 }
 
-.ofs-style-availability { margin-inline-start: 5px; font-weight: 400; }
-.ofs-style-conflict { display: grid; gap: 8px; }
+.ofs-style-availability {
+  margin-inline-start: 5px;
+  color: var(--ofs-ink-3);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ofs-style-conflict {
+  display: grid;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid color-mix(in oklab, var(--ofs-warn) 34%, var(--ofs-card-border));
+  border-radius: 7px;
+  background: var(--ofs-warn-wash, rgb(230 97 62 / 8%));
+}
+
+.ofs-style-conflict .ofs-style-chips {
+  display: flex;
+  grid-template-columns: none;
+}
 
 .ofs-style-lock {
   appearance: none;
-  display: inline-flex;
+  display: grid;
+  place-items: center;
   align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 7px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   border: 1px solid var(--ofs-hairline);
-  border-radius: 999px;
+  border-radius: 6px;
   background: transparent;
   color: var(--ofs-ink-3);
-  font-size: 10.5px;
   cursor: pointer;
+  transition: border-color var(--ofs-time-control) ease, background-color var(--ofs-time-control) ease, color var(--ofs-time-control) ease;
 }
 
 .ofs-style-lock:hover {
@@ -2062,16 +2087,22 @@
 }
 
 .ofs-style-lock.is-locked {
-  border-color: var(--ofs-accent);
-  background: var(--ofs-accent-soft, rgb(0 0 0 / 8%));
-  color: var(--ofs-accent);
-  font-weight: 600;
+  border-color: var(--ofs-ink-2);
+  background: var(--ofs-ink-2);
+  color: var(--ofs-ink-on, #fff);
+}
+
+.ofs-style-lock:focus-visible,
+.ofs-style-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
 }
 
 .ofs-style-custom {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding-top: 1px;
 }
 
 .ofs-style-source {
