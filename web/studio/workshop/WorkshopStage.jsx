@@ -342,6 +342,7 @@ export function WorkshopStage(props) {
                 ref={spatialLayerRef}
                 className="ofs-workshop-spatial-layer"
                 data-mode={spatialInteraction.mode}
+                data-ai={spatialInteraction.mode === 'relight' && spatialInteraction.ai ? 'true' : undefined}
                 data-brush={spatialInteraction.brushMode ? 'true' : undefined}
                 role="group"
                 tabIndex={keyboardSpatial ? 0 : undefined}
@@ -382,6 +383,7 @@ export function WorkshopStage(props) {
                 {spatialInteraction.mode === 'relight' ? (
                   <span
                     className="ofs-workshop-spatial-light"
+                    data-ai={spatialInteraction.ai ? 'true' : undefined}
                     style={{
                       left: `${(spatialInteraction.lightX ?? 0.5) * 100}%`,
                       top: `${(spatialInteraction.lightY ?? 0.5) * 100}%`,

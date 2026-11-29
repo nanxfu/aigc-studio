@@ -1108,6 +1108,10 @@ def run_ic_light(
     guidance: float = 2.0,
     seed: int = 12345,
     output_edge: int = 768,
+    light_x: float = 0.42,
+    light_y: float = 0.3,
+    light_z: float = 0.42,
+    light_color: str = '#FFF4E0',
     base_repo: str = IC_LIGHT_BASE_REPO,
     weight_repo: str = IC_LIGHT_WEIGHT_REPO,
     device: str | None = None,
@@ -1148,6 +1152,20 @@ def run_ic_light(
     target_w = max(256, int(round(target_w / 64)) * 64)
     target_h = max(256, int(round(target_h / 64)) * 64)
     conditioned = ImageOps.fit(rgb, (target_w, target_h), method=Image.Resampling.LANCZOS)
+
+    # Sweet-spot 4 bridge: make IC-Light's foreground condition explicitly encode
+    # the canvas light direction/color while preserving the source luminance.
+    # IC-Light's FC model expects a neutral gray background with the foreground
+    # lighting condition baked into the image; compositing a soft colored field
+    # here carries the physical light orb into its existing 4-channel condition.
+    light_condition = make_ic_light_direction_condition(
+        conditioned,
+        light_x=light_x,
+        light_y=light_y,
+        light_z=light_z,
+        light_color=light_color,
+        output_edge=max(target_w, target_h),
+    )
 
     tokenizer = CLIPTokenizer.from_pretrained(base_repo, subfolder="tokenizer")
     text_encoder = CLIPTextModel.from_pretrained(base_repo, subfolder="text_encoder")
@@ -1211,7 +1229,7 @@ def run_ic_light(
         try:
             generator = torch.Generator(device=target_device).manual_seed(int(seed) & 0x7FFFFFFF)
             image_tensor = torch.from_numpy(
-                np.asarray(conditioned, dtype=np.float32) / 127.5 - 1.0
+                np.asarray(light_condition, dtype=np.float32) / 127.5 - 1.0
             ).permute(2, 0, 1).unsqueeze(0).to(target_device, dtype=pipe.vae.dtype)
             with torch.no_grad():
                 latent = pipe.vae.encode(image_tensor).latent_dist.mode() * pipe.vae.config.scaling_factor
@@ -1240,3 +1258,52 @@ def run_ic_light(
         del unet, vae, text_encoder, tokenizer
         if use_cuda:
             torch.cuda.empty_cache()
+
+
+def make_ic_light_direction_condition(
+    image,
+    *,
+    light_x=0.42,
+    light_y=0.3,
+    light_z=0.42,
+    light_color="#FFF4E0",
+    output_edge=768,
+):
+    """Build a source-preserving colored light condition from the canvas light orb."""
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    rgb = image.convert("RGB")
+    long_edge = max(256, min(1024, int(output_edge)))
+    ratio = rgb.width / max(1, rgb.height)
+    if ratio >= 1:
+        width, height = long_edge, max(256, int(round(long_edge / ratio)))
+    else:
+        width, height = max(256, int(round(long_edge * ratio))), long_edge
+    width = max(256, int(round(width / 64)) * 64)
+    height = max(256, int(round(height / 64)) * 64)
+    source = ImageOps.fit(rgb, (width, height), method=Image.Resampling.LANCZOS)
+    color = str(light_color or "#FFF4E0").strip().lstrip("#")
+    if len(color) == 3:
+        color = "".join(char * 2 for char in color)
+    if len(color) != 6 or any(char not in "0123456789abcdefABCDEF" for char in color):
+        color = "FFF4E0"
+    light_rgb = tuple(int(color[index:index + 2], 16) for index in (0, 2, 4))
+    x = max(0.0, min(1.0, float(light_x)))
+    y = max(0.0, min(1.0, float(light_y)))
+    z = max(0.08, min(1.2, float(light_z)))
+    yy, xx = np.mgrid[0:height, 0:width]
+    radius = 0.24 + z * 0.44
+    falloff = np.exp(-0.5 * (((xx - x * width) / (radius * width)) ** 2
+                            + ((yy - y * height) / (radius * height)) ** 2))
+    source_rgb = np.asarray(source, dtype=np.float32) / 255.0
+    light_rgb = np.asarray(light_rgb, dtype=np.float32) / 255.0
+    energy = min(1.0, 0.72 / max(0.45, z))
+    influence = falloff[:, :, None] * energy
+    # IC-Light's FC concat condition anchors foreground structure. Keep the source
+    # as that anchor and express direction through a gentle colored illumination.
+    # Unlike blending toward neutral gray, this leaves pixels outside the light
+    # field byte-identical and never lifts black or washes out source contrast.
+    multiplier = 1.0 + influence * (light_rgb[None, None, :] - 1.0) * 0.12
+    conditioned_rgb = source_rgb * multiplier
+    return Image.fromarray(np.clip(conditioned_rgb * 255.0, 0, 255).astype(np.uint8), mode="RGB")

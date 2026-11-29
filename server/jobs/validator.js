@@ -762,7 +762,19 @@ export function normalizeWorkshopOp(request) {
       ? Math.max(0, Math.min(LIMITS.seed.max, Math.round(Number(rawSeed))))
       : null
     const preset = typeof rawOptions.preset === 'string' ? rawOptions.preset.trim().slice(0, 80) : ''
-    options = { prompt, cfg, seed, preset }
+    const lightX = Number.isFinite(Number(rawOptions.lightX))
+      ? Math.max(0, Math.min(1, Number(rawOptions.lightX)))
+      : 0.42
+    const lightY = Number.isFinite(Number(rawOptions.lightY))
+      ? Math.max(0, Math.min(1, Number(rawOptions.lightY)))
+      : 0.3
+    const lightZ = Number.isFinite(Number(rawOptions.lightZ))
+      ? Math.max(0.08, Math.min(1.2, Number(rawOptions.lightZ)))
+      : 0.42
+    const lightColor = typeof rawOptions.lightColor === 'string' && /^#[0-9a-f]{6}$/i.test(rawOptions.lightColor)
+      ? rawOptions.lightColor
+      : '#FFF4E0'
+    options = { prompt, cfg, seed, preset, lightX, lightY, lightZ, lightColor }
   }
 
   return {

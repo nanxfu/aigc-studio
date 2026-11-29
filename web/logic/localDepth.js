@@ -11,7 +11,12 @@ import { resizePixels } from './depthFx.js'
 import { runLocalModelCandidates } from './localInference.js'
 import { pixelsOfUrl } from '../studio/workshop/pixels.js'
 
-const MODEL_ID = 'da3-small-int8'
+export const LOCAL_DEPTH_MODELS = Object.freeze({
+  da3: 'da3-small-int8',
+  zip: 'zipdepth-base-fp32',
+})
+
+const MODEL_ID = LOCAL_DEPTH_MODELS.da3
 
 const clamp01 = (value) => Math.max(0, Math.min(1, Number(value) || 0))
 
@@ -36,6 +41,7 @@ export function buildDepthInputTensor(pixels, width, height, spec = localModelBy
   const std = spec?.input?.std || [0.229, 0.224, 0.225]
   const plane = width * height
   const tensor = new Float32Array(plane * 3)
+  const inputScale = spec?.input?.inputValueRange === 'zero-one' ? 255 : 1
   const sourceW = Number(pixels.width)
   const sourceH = Number(pixels.height)
   const contentW = rect ? Math.max(1, rect.contentW) : width
@@ -65,9 +71,9 @@ export function buildDepthInputTensor(pixels, width, height, spec = localModelBy
       const b = (pixels.data[i00 + 2] * (1 - wx) + pixels.data[i10 + 2] * wx) * (1 - wy)
         + (pixels.data[i01 + 2] * (1 - wx) + pixels.data[i11 + 2] * wx) * wy
       const target = y * width + x
-      tensor[target] = (r / 255 - mean[0]) / std[0]
-      tensor[plane + target] = (g / 255 - mean[1]) / std[1]
-      tensor[plane * 2 + target] = (b / 255 - mean[2]) / std[2]
+      tensor[target] = (r / inputScale - mean[0]) / std[0]
+      tensor[plane + target] = (g / inputScale - mean[1]) / std[1]
+      tensor[plane * 2 + target] = (b / inputScale - mean[2]) / std[2]
     }
   }
   return tensor
@@ -117,8 +123,9 @@ export function normalizeDepthOutput(raw, width, height, options = {}) {
 }
 
 export async function runLocalDepth(options = {}) {
-  const spec = localModelById(MODEL_ID)
-  if (!spec) throw new Error(`未登记的端侧深度模型：${MODEL_ID}`)
+  const requestedModel = options.modelId === LOCAL_DEPTH_MODELS.zip ? LOCAL_DEPTH_MODELS.zip : MODEL_ID
+  const spec = localModelById(requestedModel)
+  if (!spec) throw new Error(`未登记的端侧深度模型：${requestedModel}`)
   const width = Number(spec.input?.width) || 504
   const height = Number(spec.input?.height) || 378
   const sourcePixels = options.sourcePixels
@@ -129,7 +136,7 @@ export async function runLocalDepth(options = {}) {
   const tensorData = buildDepthInputTensor(resized || sourcePixels, width, height, spec, rect)
   if (!tensorData) throw new Error('构造深度输入张量失败')
   const result = await runLocalModelCandidates(
-    [{ modelId: MODEL_ID, ep: 'wasm' }],
+    (spec.preferredEps || [spec.runtime]).map((ep) => ({ modelId: requestedModel, ep })),
     {
       dims: [1, 3, height, width],
       tensorData,
@@ -139,7 +146,9 @@ export async function runLocalDepth(options = {}) {
       modelLoader: options.modelLoader,
     },
   )
-  const croppedRaw = cropDepthRaw(result.data, width, height, rect)
+  const outputWidth = Number(result.dims?.at?.(-1)) || Number(result.dims?.[3]) || width
+  const outputHeight = Number(result.dims?.at?.(-2)) || Number(result.dims?.[2]) || height
+  const croppedRaw = cropDepthRaw(result.data, outputWidth, outputHeight, rect)
   const depth = normalizeDepthOutput(croppedRaw, rect.contentW, rect.contentH, {
     outputDepthDirection: spec.input?.outputDepthDirection,
   })

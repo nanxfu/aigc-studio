@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict'
 
 import { WORKSHOP } from '../shared/contract.js'
+import { localModelById } from '../shared/local-models.js'
 import { renderBufferKey } from '../web/logic/renderBufferKey.js'
 import {
   applyDepthFx,
@@ -102,6 +103,19 @@ await check('DA3 输出：远 = 大转成内部 0..1，NaN 被忽略且尺寸正
   assert.deepEqual(rect, { targetW: 504, targetH: 378, contentW: 378, contentH: 378, offsetX: 63, offsetY: 0 })
   const cropped = cropDepthRaw(new Float32Array(504 * 378).fill(0.5), 504, 378, rect)
   assert.equal(cropped.length, 378 * 378)
+})
+
+await check('ZipDepth 端侧可选档：384² RGB 0..1 输入与 near-large 归一语义正确', () => {
+  const model = localModelById('zipdepth-base-fp32')
+  const pixels = createImage(2, 2, () => [255, 128, 0, 255])
+  const tensor = buildDepthInputTensor(pixels, 2, 2, model, null)
+  assert.ok(Math.abs(tensor[0] - 1) < 1e-6)
+  assert.ok(Math.abs(tensor[4] - (128 / 255)) < 1e-6)
+  assert.equal(model.input.width, 384)
+  const depth = normalizeDepthOutput(new Float32Array([0.1, 0.4, 0.7, 0.9]), 2, 2, {
+    outputDepthDirection: model.input.outputDepthDirection,
+  })
+  assert.ok(depth.data[0] > depth.data[3], 'ZipDepth inverse-depth larger means nearer')
 })
 
 await check('DA3 端侧推理：等比装入 504×378 并裁回原画幅比例，避免方图被拉宽', async () => {

@@ -1717,7 +1717,18 @@ def run_depth_model(image, *, model_id: str = "da3mono-large", repo_id: str = ""
     return estimate_depth_impl(image, repo_id=repo_id or "depth-anything/DA3MONO-LARGE")
 
 
-def run_relight_model(image, *, prompt: str = "", steps: int = 16, guidance: float = 2.0, seed: int = 12345):  # noqa: ANN001, ANN201
+def run_relight_model(
+    image,
+    *,
+    prompt: str = "",
+    steps: int = 16,
+    guidance: float = 2.0,
+    seed: int = 12345,
+    light_x: float = 0.42,
+    light_y: float = 0.3,
+    light_z: float = 0.42,
+    light_color: str = "#FFF4E0",
+):  # noqa: ANN001, ANN201
     """IC-Light 生成式重打光；模型权重在 game_ops 内按需加载并释放。"""
     return run_ic_light_impl(
         image,
@@ -1725,6 +1736,10 @@ def run_relight_model(image, *, prompt: str = "", steps: int = 16, guidance: flo
         steps=int(steps),
         guidance=float(guidance),
         seed=int(seed),
+        light_x=float(light_x),
+        light_y=float(light_y),
+        light_z=float(light_z),
+        light_color=str(light_color),
         output_edge=int((_limit_spec("workshop").get("relight") or {}).get("outputEdge") or 768),
     )
 
@@ -1849,6 +1864,10 @@ def run_workshop_job(job: Job) -> list[dict]:
                 steps=steps or 16,
                 guidance=float(options.get("cfg") or task.get("cfg") or 2.0),
                 seed=int(task.get("seed") or 12345),
+                light_x=float(options.get("lightX", 0.42)),
+                light_y=float(options.get("lightY", 0.3)),
+                light_z=float(options.get("lightZ", 0.42)),
+                light_color=str(options.get("lightColor", "#FFF4E0")),
             )
             log(
                 f"[workshop] relight 推理完成：model={model_id} steps={steps} "

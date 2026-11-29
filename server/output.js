@@ -699,6 +699,10 @@ export async function saveJobOutput(ctx, job, results) {
   if (workshopTool) {
     meta.workshop = true
     meta.workshopTool = workshopTool
+    if (workshopTool === 'relight' && job.params?.workshop?.params
+      && typeof job.params.workshop.params === 'object') {
+      meta.workshopParams = { ...job.params.workshop.params }
+    }
   }
   // 阶段十五 Phase C1：模型原生参考生图的产物记录参考图来源数组（工作区相对路径），
   // 用于溯源；这类产物不折叠进参考图版本树（sourceImage / rootImage 保持 null，每张候选图
@@ -821,6 +825,17 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     meta.workshopParams && typeof meta.workshopParams === 'object' && !Array.isArray(meta.workshopParams)
       ? meta.workshopParams
       : null
+  const legacyRelightParams = meta.params?.workshop?.tool === 'relight'
+    && meta.params.workshop.params && typeof meta.params.workshop.params === 'object'
+    && !Array.isArray(meta.params.workshop.params)
+    ? meta.params.workshop.params
+    : null
+  if (!workshopParams && legacyRelightParams) {
+    // Old/cloud task outputs keep their param snapshot nested under params.workshop;
+    // expose the light pose through the same workshopParams field used by saved assets.
+    meta.workshopParams = legacyRelightParams
+  }
+  const resolvedWorkshopParams = workshopParams || legacyRelightParams || null
   const channels = await readChannels(ctx, resolvedDir, meta)
   // 感知打标（Phase 2.5）：单图作品沿用 item.workshopPerception，多图批次按 image.workshopPerception
   // 各自独立（item 级置 null 避免同批图片串用）。版本不匹配 / 字段非法一律返回 null。
@@ -875,7 +890,7 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     // 资产工坊（M4.2）：字段恒存在；旧产物分别是 false / null / null / []。
     workshop: meta.workshop === true,
     workshopTool,
-    workshopParams,
+    workshopParams: resolvedWorkshopParams,
     channels,
     workshopPerception,
   }

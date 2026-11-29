@@ -299,6 +299,24 @@ async function main() {
       assert.equal(await served.text(), svgText)
     })
 
+    await check('保存：深度滤镜 fixed cameraState 经过校验并写入工坊元数据', async () => {
+      const parallax = await saveAsset({
+        tool: 'depth-fx',
+        primary: { data: dataUrlOf(makeColorPng(32, 32)) },
+        meta: {
+          mode: 'parallax', cameraState: 'orbit', shiftX: 2, shiftY: -2, amplitude: 900,
+        },
+      })
+      assert.equal(parallax.status, 200, JSON.stringify(parallax.body))
+      const item = parallax.body.entry.item
+      assert.equal(item.workshopParams.cameraState, 'fixed')
+      assert.equal(item.workshopParams.shiftX, 1)
+      assert.equal(item.workshopParams.shiftY, -1)
+      assert.equal(item.workshopParams.amplitude, WORKSHOP.depthFx.parallax.amplitude.max)
+      const diskMeta = JSON.parse(await readFile(join(workspace, ...item.dir.split('/'), 'meta.json'), 'utf8'))
+      assert.equal(diskMeta.workshopParams.cameraState, 'fixed')
+    })
+
     // ── 2. 保存校验：tool / 图片格式 / 通道内容 / 名称清洗与去重 ─────────────
     await check('保存：非法 tool / 非 PNG 主图 / 坏 SVG·JSON 通道返回 400', async () => {
       const badTool = await saveAsset({ tool: 'nope', primary: { data: dataUrlOf(colorPng) } })

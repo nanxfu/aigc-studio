@@ -638,7 +638,7 @@ export const WORKSHOP = {
    * 工作副本上做，应用时再按原图全分辨率重算，保证拖动滑块时仍能保持交互帧率。
    */
   depthFx: {
-    modes: Object.freeze(['fog', 'atmosphere', 'dof', 'parallax']),
+      modes: Object.freeze(['fog', 'atmosphere', 'dof', 'parallax']),
     previewMaxEdge: 512,
     fogPresets: Object.freeze([
       {
@@ -713,6 +713,7 @@ export const WORKSHOP = {
       shiftX: { min: -1, max: 1, step: 0.01, default: 0 },
       shiftY: { min: -1, max: 1, step: 0.01, default: 0 },
       frameMs: 42,
+      cameraStates: Object.freeze(['orbit', 'fixed']),
     },
   },
   /** 生成式／物理双轨动态打光（M4.2e-3）。 */
@@ -1573,7 +1574,7 @@ export function daemonContract() {
           minInputEdge: WORKSHOP.depth.minInputEdge,
           maxBytes: WORKSHOP.depth.maxBytes,
           channels: WORKSHOP.depth.channels,
-          models: WORKSHOP.depth.models.map((model) => ({
+      models: WORKSHOP.depth.models.map((model) => ({
             id: model.id,
             repo: model.repo,
             runtime: model.runtime,
