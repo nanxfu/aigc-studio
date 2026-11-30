@@ -4,6 +4,7 @@
 > **专项规划**：[`LLM_CAPABILITY_AND_AGUI_PLAN.md`](LLM_CAPABILITY_AND_AGUI_PLAN.md)（生图 Agent / AGUI / Provider 接入规划）、[`AUTO_UPDATE_PLAN.md`](AUTO_UPDATE_PLAN.md)（发布流水线与自动更新架构）、[`M3_PRIVATE_WORKER_AND_MCP_PLAN.md`](M3_PRIVATE_WORKER_AND_MCP_PLAN.md)（私有 Worker / 协议 v2 / MCP）、[`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)（本机非 N 卡 / AMD 核显 Vulkan `stable-diffusion.cpp` 验证与资源平缓优化方案）、[`LOCAL_INFERENCE_AND_MODELS_PLAN.md`](LOCAL_INFERENCE_AND_MODELS_PLAN.md)（本机端侧 ONNX 统一托管与 WebGPU Worker 管线）、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)（RunPod / Vast.ai 容器运行环境基线与分阶段验收）、[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)（商业生图 API 接入与 Agent 探索式批量抽卡）、[`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)（ModelScope `API-Inference` 在线扩图/语义编辑扩展与本机端侧 ONNX 超分放大）、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)（M4 视频量化部署与游戏素材/UI 基础设施）、[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)（M4.4 云端 GPU 3D 自部署闭环：轻量 `.glb` 探路 + 24GB `devel` PBR 容器 + Three.js 预览）、[`WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md)（工坊场景化引导、防迷宫分层与类 Jev 智能感知）、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e 工坊 `MoGe-2` / `DA3` 深度几何底座、雾效/透视/景深/视差与双轨动态打光）、[`WORKSHOP_RELIGHT_UPGRADE_PLAN.md`](WORKSHOP_RELIGHT_UPGRADE_PLAN.md)（工坊实时动态打光 WebGPU / 端侧几何 / SOTA 重打光升级选型与甜点试验规划）、[`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](WORKSHOP_HYBRID_COMPUTE_PLAN.md)（M4.2f 工坊强本机 GPU 混合调度、三层算力分级与云/本地智能切换提示）、[`QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md`](QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md)（出图挡位联动、通用 LoRA 资产化与推理管线升级）、[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)（中文官网、宣传物料与 SEO / GEO 落地方案）
 > **迁移记录**：[`MIGRATION_NOTES.md`](MIGRATION_NOTES.md)
 > **历史插件路线图**：已归档至 [`archive/LEGACY_PLUGIN_ROADMAP.md`](archive/LEGACY_PLUGIN_ROADMAP.md)
+> **模型与档位维护方向（2026-11-30，阶段 1 离线验收完成）**：用户只选模型和出图档位，背后的版本/精度/引擎/GPU组合由维护表负责。三款模型 11 个方案、校验/修订台账/兼容投影/纯解析已落地；生产与界面接入待阶段 2，详见 [交付记录](MODEL_RUNTIME_PHASE1_REPORT.md)。
 > **Delight 体验收口（2026-11-28）**：灵感预览、种子骰子与按住看原图，以及序列帧时间线、四贴图材质查看、已选作品托盘、助手参数交接、本机模型就绪入口和后台成图提醒均已完成。构建与客户端 **33/33 步**通过，中英 / 浅深色 / 手机 / 键盘 / 减少动态效果与失败恢复已验证；详见 [`DELIGHT_ITERATION_20261128.md`](DELIGHT_ITERATION_20261128.md)。
 > **个人创作闭环收口（2026-11-28）**：本地 LoRA 导入、HF Token、SDXL/Z-Image 风格与重绘继承、本机 Klein 极速/Base Q4/Q8 已完成代码、离线及浏览器验证；Worker 新镜像已发布并通过真实 Diffusers/PEFT CPU 检查。完整模型 GPU 出图仍未补测，详见 [`QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md`](QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md) 第六节。远端本地文件上传、`recommendedLoras` 联动与全面真机回归未纳入本轮；其余冻结方向不据此恢复实施。
 > **当前基线**：Phase 1（`eeb43fd`）+ 修复轮（`4ba6dc7`）+ M1.5（`1d4a1db`）+ **M2 安装包交付与真机验收（进行中）** + **M2.6 导入图焦点隔离（已完成）** + **M2.7 助手显式参考图与多后端调度（已完成）** + **M2.8 发布通道与应用内更新（A/B 代码已落地，真实升级演练待版本收口）** + **M3.0 协议与 Provider 底座（已完成，2026-11-22）** + **M3.1-a Worker 服务 / M3.1-b Host 接入与设置 UI（已完成，2026-11-22）** + **M3.2 云端协议 v2 / M3.3 MCP Server（已完成，2026-11-22）** + **GPU 运行时基线阶段 0（镜像/依赖/权限/压测开关/CI 已完成并实测 3.16GB 压缩 / 6.07GB 未压缩，2026-11-22）** + **M3.4 本机 Vulkan 文生图闭环（AMD Radeon 880M 真机 + Host 接入已完成，2026-11-25；图生图 / 局部重绘 2026-11-27）** + **M3.5 商业生图 API、Agent 探索抽卡与 Phase D 在线扩图 / 语义编辑 / 端侧超分全部完成（2026-11-27）** + **M4.0 底座算子 / M4.1 硅基流动视频主链路 / M4.2 多模态工作台与资产工坊（已完成，2026-11-23）** + **M4.2c 工坊引导与感知 Phase 1a/1b/1c/1d + Phase 2 端侧 L2（已完成，2026-11-25）** + **M4.2d 游戏 LoRA 风格锁定与 Ubisoft CHORD PBR（已完成并通过 Kaggle 2×T4 对比验收，2026-11-26）** + **M4.2e 深度几何 / 空间滤镜 / 双轨打光（工程闭环与离线验收完成，2026-11-27）**；M4.3 视频量化规划已按 H3 单卡实测收敛（2026-11-27），M4.4a-1 图生 3D 契约与落盘已完成（2026-11-27），a-2/a-3/a-4 已完成代码、离线/浏览器与 RTX 3090 三次生成闭环；M4.4b-0 独立 devel profile 与 PBR 能力门禁已落地，T4 指标与旗舰 PBR 推理待补（[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)）。
@@ -31,8 +32,27 @@
 | **M3.4** | **本机 GPU（可选）** | **非 N 卡 / 核显 Vulkan 文生图闭环（`stable-diffusion.cpp` + GGUF）；Host 托管进程、协议桥、模型卡与真机基线（见 [`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)）；N 卡 CUDA 按需路径** | 🚧 文生图 + 图生图 / 局部重绘已真机验收；Klein 原生参考图已完成 Host 桥接与离线验证，完整 Klein 权重 Vulkan 真机验收待补；N 卡 CUDA / macOS / Linux 待续 |
 | **M3.5** | **商业生图 API 与 Agent 探索抽卡** | **`cloud-api` 算力接入（SiliconFlow / ModelScope / fal.ai / OpenAI 兼容）；Agent 多模态视觉回看与预算护栏批量变体；ModelScope 在线扩图 / 语义编辑与本机端侧超分（[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)、[`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)）** | ✅ Phase A/B/C/D 全部完成（2026-11-27） |
 | **M3.6** | **SaladCloud 按秒容器算力** | **零持久卷 `hf_xet` 现场拉取 + IPv6 双栈 Worker + 区域优选/慢节点 `reallocate` + 预算档位 UI（默认 `medium`、隐藏内部显卡选型）** | 🚧 正式 Provider / 设置 / 补清理已完成（2026-11-25）；扩展卡池压测待补 |
+| **模型维护** | **模型与出图档位统一维护** | **用户只选模型和档位；内部维护版本、量化、引擎与 GPU/provider 组合，分阶段迁移并保留历史兼容（[专项规划](MODEL_TIERS_AND_RUNTIME_PLANS.md)）** | 🚧 阶段 1 离线验收完成；下一步为方案验收与阶段 2 接入 |
 | **M4** | AI 视频、游戏/UI 基础设施与云端 3D 资产闭环 | 硅基流动/量化自建视频 + 轻量确定性游戏/UI 资产管线 + 云端 GPU `.glb` & Three.js 闭环（[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)） | 🚧 M4.1–M4.2f（含 Ubisoft CHORD / 深度空间 / 双轨打光 / 三层混合算力）已完成；M4.3（按 H3 单卡实测收敛为三阶段）待实施；M4.4 决策点已收敛为四段，a-1/a-3 完成，a-2 与 a-4 工程路径已接入，Worker 在 RTX 3090 上连续三次生成闭环通过（2026-11-28）；b-0 profile / 门禁已落地，T4 指标、工坊真实 UI 点击验收与旗舰 PBR 推理待完成 |
 | **GTM** | **中文官网、宣传物料与 SEO / GEO** | **暗房光桌独立 Astro 静态官网 + 真机实测对比 + 滚动粘性叙事 + 长尾指南页与 Cloudflare Pages 部署（[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)）** | 🚧 官网加固、真机工坊对照、5 篇 SEO/GEO 指南、OG 图、统计埋点、README 大修与 Cloudflare Pages 上线已完成（`0.18.2` 收口）；待按需刷新最新截图/短片 |
+
+## 近期推进：模型与出图档位维护（2026-11-30）
+
+**本轮阶段 1 已完成并收口；下一轮进入阶段 2。** Klein 4B 六组合、RealVisXL 本机历史别名与 Qwen 参考能力差异已进入维护表；P1-01～P1-07 完成离线校验。下一轮先关联历史证据，接入 Host 与准备/队列/产物绑定，只补测变化和缺口。11 个方案保持 registered，不以离线通过升级自动推荐；具体兼容结果与未知项见 [阶段 1 记录](MODEL_RUNTIME_PHASE1_REPORT.md)。
+
+**本轮验收**：离线全量 90/90 步、Worker 686/686 项通过；RealVisXL Q4 在 AMD 880M / Vulkan 完成三轮 1024² 文生图、图生图、局部重绘及另轮取消/清理验证。其它 10 个方案未在本轮复跑，先关联历史数据；资源峰值和新方案生产绑定按缺口补验，详见 [验收记录](MODEL_RUNTIME_ACCEPTANCE_20261130.md)。
+
+**历史复用补充**：已找回 7 款模型 63 张云端九维度样张、Klein 单/双参考图及 Qwen CLI 能力/失败记录；迁移先复用并关联，只补测变更和缺口。Kaggle/Colab 已配置凭证均在线验证可用，见 [历史实测复用清单](MODEL_RUNTIME_HISTORICAL_EVIDENCE.md)。
+
+**阶段 1 验收边界**：保持现有运行默认和界面行为，旧 `variantId`、模型身份、Klein 双档位与 Qwen 本机单参考规则兼容；离线通过不计为新方案 GPU 验收。
+
+- [x] **阶段 0：产品约定与实施文档**。统一模型、权重版本、出图档位、执行方案和Provider职责；盘点八款现有模型，标清验证等级与旧策略优先级。
+- [x] **阶段 1：维护数据与兼容投影**。Klein 4B、RealVisXL 与 Qwen 共 11 个方案；schema、执行digest/修订台账、兼容投影与纯解析落地。8 款模型旧快照一致，契约组 5/5 通过；UI/生产执行沿用原链路。
+- [ ] **阶段 2：固定来源内按档位执行**。Host统一解析并固定方案修订，贯通下载/启动/生成与产物记录；普通界面收起精度选择，保留必要的下载、等待和费用反馈。
+- [ ] **阶段 3：真实硬件与算力偏好**。在已授权来源和预算内推荐GPU/provider；不换模型、不静默降档、不抢活跃会话，目标组合逐项真机验收。
+- [ ] **阶段 4：逐模型维护与回退**。扩展其它模型和新候选；新默认须有证据，旧方案修订保留供历史读取与复现。
+
+下一轮入口为 [阶段 1 交付记录的前置工作](MODEL_RUNTIME_PHASE1_REPORT.md#未验证项与阶段-2-前置工作)，补齐目标设备证据后进入 Host、准备链路和产物记录接入。
 
 ---
 

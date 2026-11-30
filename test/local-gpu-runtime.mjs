@@ -110,6 +110,15 @@ async function main() {
     check('线程数归一', good.config.threads === 8, String(good.config.threads))
     check('默认按硬件自动选择权重后端', good.config.paramsBackend === 'auto', good.config.paramsBackend)
     check('默认按显存自动决定 VAE tiling', good.config.vaeTiling === null, String(good.config.vaeTiling))
+    const qwenFiles = Object.fromEntries(['modelPath', 'vaePath', 'llmPath', 'llmVisionPath'].map(key => [key, join(dir, `${key}.bin`)]))
+    for (const file of Object.values(qwenFiles)) await writeFile(file, '')
+    const savedQwen = await saveLocalGpuConfig({ root: dir, env: {}, patch: {
+      serverPath, defaultPreset: 'qwen-image-2.1', models: { 'qwen-image-2.1': qwenFiles },
+    } })
+    const resolvedQwen = resolveLocalGpuModel(savedQwen.result.config, 'qwen-image-2.1')
+    check('Qwen视觉编码器路径经过保存读取仍完整', savedQwen.ok && resolvedQwen?.llmVisionPath === qwenFiles.llmVisionPath
+      && savedQwen.result.config.llmVisionPath === qwenFiles.llmVisionPath)
+    await rm(join(dir, 'local-gpu.json'))
 
     const relative = normalizeLocalGpuConfig({ serverPath: 'sd-server.exe', modelPath: 'model.gguf' }, { baseDir: dir })
     check('相对路径按配置目录解析', relative.ok && relative.config.modelPath === modelPath, relative.config.modelPath)
@@ -498,6 +507,22 @@ async function main() {
     badImage.message,
   )
   const nativeReferenceB64 = createTestPng(256, 256).toString('base64')
+  const qwenAsset = LOCAL_GPU_MODEL_ASSETS['qwen-image-2.1']
+  const qwenArgs = buildServerArgs({ ...baseConfig, splitDiffusion: true, llmPath: 'text.gguf', llmVisionPath: 'vision.gguf' }, { port: 1 })
+  check('Qwen 本机带独立视觉编码器启动参数', qwenArgs.includes('--llm_vision') && qwenArgs.includes('vision.gguf'))
+  const qwenRefs = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: nativeReferenceB64 }] }), {
+    presetId: 'qwen-image-2.1', sampling: qwenAsset.sampling,
+  })
+  check('Qwen 单参考图与专用sigma曲线传入HTTP协议', qwenRefs.ok
+    && qwenRefs.request.ref_images[0] === nativeReferenceB64
+    && qwenRefs.request.sample_params.custom_sigmas.length === 9
+    && qwenRefs.request.sample_params.custom_sigmas[8] === 0)
+  const qwenMulti = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: nativeReferenceB64 }, { image_b64: nativeReferenceB64 }] }), {
+    presetId: 'qwen-image-2.1', sampling: qwenAsset.sampling,
+  })
+  check('Qwen 第二张参考图明确拒绝', !qwenMulti.ok && qwenMulti.message.includes('最多 1 张'))
+  const flux9Refs = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: nativeReferenceB64 }, { image_b64: nativeReferenceB64 }] }), { presetId: 'flux2-klein-9b' })
+  check('FLUX 9B 本机量化支持双参考图', flux9Refs.ok && flux9Refs.request.ref_images.length === 2)
   const nativeRefs = buildSdRequest(payloadOf({ referenceImages: [{ image_b64: nativeReferenceB64 }] }), { presetId: 'flux2-klein-4b' })
   check(
     'Klein 原生参考图映射 ref_images',

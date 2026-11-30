@@ -8,6 +8,7 @@
 > **2026-11-27 更新**：补齐图生图（`init_image` + `strength`）与局部重绘（再加 `mask_image`）；蒙版在 Host 侧按底图宽高归一，见 §0.2 与 §4.3。
 > **2026-11-28 更新**：完成本地 LoRA 导入、HF Token、舞台重绘继承及 Klein 4B 极速/Base Q4_0 / Q8_0 四档位；离线与 Chromium 已验证，新增完整模型 GPU 出图未测。四挡共享 `flux2-vae` 和 `Qwen3-4B-Q4_K_M.gguf`，仅资源提示、不因核显估算禁用；交付记录见 [`QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md §6`](QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md#六本轮交付与验证2026-11-28)。
 > **2026-11-29 更新**：Host 已把 Klein 原生参考图映射到 `ref_images`，并补齐本机模型门控与双参考图离线覆盖；FLUX.2 Klein 完整权重的 880M Vulkan 真机参考编辑仍待补。
+> **2026-11-29 模型策略收敛**：云端使用原版全精度，量化仅在本机选择。本机已登记 RealVisXL、Z-Image、FLUX 4B、FLUX 9B、Qwen 的 Q4/Q8，并接入 Qwen 视觉编码器、专用采样曲线和单参考图限制；旧章节实测只代表所列设备/权重。新增型号与 Q8 的本机完整出图仍待实测。当前规则和验证见 [`PROVIDER_INTERACTION_RULES.md`](PROVIDER_INTERACTION_RULES.md)。
 
 ---
 

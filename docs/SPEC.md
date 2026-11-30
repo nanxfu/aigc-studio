@@ -580,7 +580,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `prompt` | string | `generate` / `outpaint` 必填，trim 后 1~2000 字符；空则 400 `invalid_prompt`。`upscale` 可空（只作为产物标题记录） |
 | `negativePrompt` | string | 可选，截断到 1000 字符；默认空 |
 | `presetId` | string | 可选，未知 id 回退默认预设；`upscale` 忽略该字段 |
-| `variantId` | string | 云端未传走旧 `full`；`auto` 在 Salad 重模型有轻量档时选轻量，其它云端保持默认。本机 Klein 4B 未传/`auto`/旧 `full` 解析为 `local-q4`，另外支持 `local-q8` / `quality-q4` / `quality-q8`；具体档须命中且 provider 允许，否则 400。云端 `quality` 为 BF16，本机质量 GGUF 不复用该 ID |
+| `variantId` | string | 云端未传或 `auto` 使用全精度 `full`，显式量化档返回 400；云端 `quality` 为 BF16。本机提供 Q4/Q8，Klein 4B 未传/`auto`/旧 `full` 解析为 `local-q4`，另支持 `local-q8` / `quality-q4` / `quality-q8`；RealVisXL、Z-Image、Klein 9B、Qwen 本机 `full` 表示默认 Q4、`local-q8` 表示 Q8。具体档须命中实际本机资产，不静默回退 |
 | `lora` | object | 可选风格：内置 `{ id, scale? }`、HF `{ repo, weight, family?, basePresetId?, compatibleModes?, scale?, trigger? }` 或本机 `{ source: 'local', assetId, scale?, trigger? }`；只用于 `tool=generate`（含图生图/蒙版重绘）。Host 校验底座/模式，本地资产从托管记录恢复兼容范围，只允许 `local-gpu` |
 | `width` / `height` | integer | 256~1536，按 8 的倍数对齐；缺省取预设 `size`。`upscale` 传源图宽高（长边不得超过 `UPSCALE.maxInputEdge` = 1280）；`outpaint` 传扩张后画布宽高 |
 | `steps` | integer | 1~60；缺省取预设 `steps` |
@@ -2528,3 +2528,13 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
    - 工坊参数区与 3D 面板可选择并持久化已配置的工坊云端通道。
 4. **全局算力监管与借用会话防隐身**：切入「工坊」与「作品库」后，顶栏仍保留算力胶囊、队列与设置入口以统一监管全局串行队列和远端会话生命周期；当后台活跃云端会话（例如工坊借用了 `kaggle` 或按秒计费的 `salad`）与创作配置 `compute.provider`（如 `cloud-api`）不一致时，顶栏算力胶囊需显式露出借用中的活跃会话状态并直达日志与关机/断开按钮，防止出现隐形计费或配额占用。
    - 会话快照提供 `startedByJob` / `startedByWorkshopJob` / `workshopUsed`；`session.json` 可选保存 `startInitiator` 与 `workshopUsed`，旧记录缺字段时分别按 `null` / `false` 恢复。仅云端工坊任务标记云会话，本机 CUDA 工坊任务不会。
+
+### 5.32 模型与出图档位的目标交互（2026-11-30，文档确定、代码待迁移）
+
+实施契约、当前模型盘点与验收见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md)。本节定义目标，不表示下面的新解析和UI已经上线。
+
+1. **模型 + 体验档位**：用户选择模型；单方案模型直接采用默认，有经过验证的区别才提供极速/质量。原版、蒸馏、Q4/Q8和运行引擎由内部执行方案维护，不作为默认必选项。
+2. **方案自动、后果透明**：先在当前已选来源内匹配精度/引擎，后续再按算力偏好与授权预算跨源。界面显示就绪、增量下载、合理依据的等待/费用与解决动作；切换模型/档位本身不启动或租机。
+3. **不静默改变意图**：模型身份、明确档位、参考图数量、透明输出与适配器需求必须满足；资源不够时解释并提供用户动作，不自动换成另一模型、降档或切收费来源。
+4. **历史可追溯**：Host统一解析，下载/启动/生成引用同一执行方案修订，入队时固定来源和参数；作品记录模型、档位、实际方案及运行环境。旧 `variantId` 明确兼容，不补写不存在的历史方案。
+5. **分阶段交付**：先数据契约与兼容解析，再固定来源下的档位体验，再硬件/预算内推荐。现行云端全精度、本机GGUF与队列/会话规则在对应阶段验收前继续有效。

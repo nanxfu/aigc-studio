@@ -13,6 +13,7 @@ import { Readable } from 'node:stream'
 import { PRESETS } from '../shared/contract.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
 import { cfgGuidanceOf, stepModeOf, stepTierOf } from '../shared/models-guide.js'
+import { localGpuAssetOf, localGpuAssetsForPreset } from '../shared/local-gpu-assets.js'
 import {
   AUTO_VARIANT_ID,
   FULL_VARIANT_ID,
@@ -57,14 +58,13 @@ await check('Z-Image 满血档从 pipeline 回退读取下载体积', () => {
   assert.equal(result.quantizationScheme, null)
 })
 
-await check('显式 auto 在 Salad 上选择轻量档，并返回完整 pipeline', () => {
+await check('显式 auto 在 Salad 上选择全精度，历史轻量档不得继续用于云端', () => {
   const result = resolveVariant(zImage, AUTO_VARIANT_ID, 'salad')
   assert.equal(result.ok, true)
-  assert.equal(result.id, 'compact-q4')
-  assert.equal(result.downloadGb, 11.23)
-  assert.equal(result.quantizationScheme, 'gguf')
-  assert.equal(result.pipeline.downloads.length, 2)
-  assert.equal(result.pipeline.quantization.components.transformer.file, 'z-image-turbo-Q4_K_M.gguf')
+  assert.equal(result.id, 'full')
+  assert.equal(result.downloadGb, 30.64)
+  assert.equal(result.quantizationScheme, null)
+  assert.equal(result.pipeline.quantization, undefined)
 })
 
 await check('显式 auto 在非 Salad 来源保持满血，避免无实测时误降画质', () => {
@@ -77,13 +77,13 @@ await check('显式 auto 在非 Salad 来源保持满血，避免无实测时误
 
 await check('显式精度档必须命中且 provider 允许', () => {
   const compact = resolveVariant(zImage, 'compact-q4', 'colab')
-  assert.equal(compact.ok, true)
-  assert.equal(compact.id, 'compact-q4')
+  assert.equal(compact.ok, false)
+  assert.match(compact.message, /云端使用全精度/)
 
   const blocked = resolveVariant(zImage, 'compact-q4', 'kaggle')
   assert.equal(blocked.ok, false)
   assert.equal(blocked.code, 'invalid_request')
-  assert.match(blocked.message, /不支持当前算力来源/)
+  assert.match(blocked.message, /量化精度仅供本机/)
 
   const unknown = resolveVariant(zImage, 'nope', 'salad')
   assert.equal(unknown.ok, false)
@@ -110,7 +110,7 @@ await check('公开快照只暴露 precisionOptions，不泄露 pipeline / varia
   assert.equal(Object.hasOwn(zImagePublic, 'pipeline'), false)
   assert.equal(Object.hasOwn(zImagePublic, 'variants'), false)
   const options = precisionOptionsOf(zImagePublic)
-  assert.deepEqual(options.map((item) => item.id), ['full', 'compact-q4'])
+  assert.deepEqual(options.map((item) => item.id), ['full', 'compact-q4', 'local-q8'])
   assert.equal(options[0].precision, 'BF16')
   assert.equal(options[1].precision, 'GGUF Q4_K_M')
   assert.equal(options[1].downloadGb, 11.23)
@@ -380,6 +380,36 @@ await check('扩图使用专用极速配方，质量和本机不展示基础极�
   assert.equal(generationSecondsOf(flux, 'quality-q8', 'local-gpu'), null)
   assert.equal(generationSecondsOf(flux, 'full', 'kaggle'), flux.steadySeconds)
   assert.equal(generationSecondsOf(flux, 'full', 'kaggle', { steps: 32 }), null)
+})
+
+await check('云端始终使用全精度，本机五款模型提供Q4/Q8且跨端保留精度偏好', () => {
+  const ids = ['realvisxl-lightning', 'z-image-turbo', 'flux2-klein-4b', 'flux2-klein-9b', 'qwen-image-2.1']
+  for (const id of ids) {
+    const preset = PRESETS.find(item => item.id === id)
+    const publicPreset = PUBLIC_PRESETS.find(item => item.id === id)
+    assert.ok(preset.providers.includes('local-gpu'), id)
+    const assets = localGpuAssetsForPreset(id)
+    assert.ok(assets.some(asset => asset.precisionTier === 'q4'), id)
+    assert.ok(assets.some(asset => asset.precisionTier === 'q8'), id)
+    const q8 = resolveVariant(preset, 'local-q8', 'local-gpu')
+    assert.equal(q8.ok, true, id)
+    assert.match(q8.precision, /Q8/)
+    assert.ok(Math.abs(q8.downloadGb - localGpuAssetOf(id, 'local-q8').bytes / 1024 ** 3) < 0.01, id)
+    if (id === 'realvisxl-lightning') continue // 仅本机模型没有云端映射。
+    const form = { variantId: 'local-q8', steps: preset.steps, cfg: preset.cfg }
+    const cloud = { ...form, ...providerVariantPatch(publicPreset, form, 'colab') }
+    assert.equal(cloud.variantId, 'full')
+    assert.equal(cloud.precisionPreference, 'q8')
+    assert.equal(providerVariantPatch(publicPreset, cloud, 'local-gpu').variantId, 'local-q8')
+    if (id !== 'realvisxl-lightning') {
+      for (const provider of preset.providers.filter(value => value !== 'local-gpu')) {
+        const result = resolveVariant(preset, 'auto', provider)
+        assert.equal(result.id, 'full', `${id}/${provider}`)
+        assert.equal(result.quantizationScheme, null)
+        assert.equal(resolveVariant(preset, 'local-q8', provider).ok, false)
+      }
+    }
+  }
 })
 
 summary()

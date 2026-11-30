@@ -6,7 +6,7 @@
  * 从而让本机 GPU 复用既有会话状态机、队列、取消、落盘与错误文案，不再造第二条任务链路。
  *
  * 支持文生图、图生图（`init_image` + `strength`）、局部重绘（再加 `mask_image`）
- * 与 FLUX.2 Klein 的模型原生参考图（`ref_images`）；绿画布扩图 / 超分仍明确拒绝，避免
+ * 与 FLUX.2 / Qwen 的模型原生参考图（`ref_images`）；绿画布扩图 / 超分仍明确拒绝，避免
  * 「界面上能用、实际悄悄降级」。
  *
  * @module server/local-gpu/bridge
@@ -122,7 +122,7 @@ function authOk(req, token) {
  * 图像编辑映射（真机验证，2026-11-27）：
  *  - `payload.reference = { image_b64, strength, mask_b64? }` → `init_image` + `strength`
  *    （有蒙版时再加 `mask_image`）；
- *  - `payload.referenceImages` → `ref_images`，仅用于 FLUX.2 Klein 原生条件输入；
+ *  - `payload.referenceImages` → `ref_images`，按实际本机资产限制参考图数量；
  *  - 蒙版沿用 Host / daemon 的约定：白 = 重绘区域、黑 = 保留区域，PNG；
  *  - `strength` 按契约钳制：普通垫图 ≤ `LIMITS.strength.max`，带蒙版到 `inpaintMax`。
  */
@@ -131,7 +131,7 @@ export function buildSdRequest(payload, {
   vaeTiling = true,
   loraPath = '',
   presetId = '',
-  allowNativeReferences = presetId === 'flux2-klein-4b',
+  allowNativeReferences = localGpuAssetOf(presetId)?.supportsReference === true,
 } = {}) {
   if (!isPlainObject(payload)) {
     return { ok: false, status: 400, code: 'invalid_request', message: '请求体必须是 JSON 对象' }
@@ -154,12 +154,12 @@ export function buildSdRequest(payload, {
   }
   let nativeReferenceImages = null
   if (payload.referenceImages !== undefined && payload.referenceImages !== null) {
-    if (presetId !== 'flux2-klein-4b' || allowNativeReferences !== true) {
+    if (allowNativeReferences !== true) {
       return {
         ok: false,
         status: 400,
         code: 'capability_missing',
-        message: '本机 GPU 原生参考图目前只支持 FLUX.2 Klein 4B',
+        message: '当前本机模型不支持原生参考图，请切换支持参考图的模型',
       }
     }
     if (payload.reference !== undefined && payload.reference !== null) {
@@ -168,8 +168,9 @@ export function buildSdRequest(payload, {
     if (!Array.isArray(payload.referenceImages) || payload.referenceImages.length === 0) {
       return invalidRequest('模型原生参考图必须是非空数组')
     }
-    if (payload.referenceImages.length > LIMITS.referenceImages.maxCount) {
-      return invalidRequest(`最多 ${LIMITS.referenceImages.maxCount} 张模型原生参考图`)
+    const maxReferences = localGpuAssetOf(presetId)?.maxReferences || LIMITS.referenceImages.maxCount
+    if (payload.referenceImages.length > maxReferences) {
+      return invalidRequest(`最多 ${maxReferences} 张模型原生参考图`)
     }
     nativeReferenceImages = []
     let encodedBytes = 0
@@ -285,6 +286,7 @@ export function buildSdRequest(payload, {
       sample_params: {
         ...(sampling?.sampleMethod ? { sample_method: sampling.sampleMethod } : {}),
         ...(sampling?.scheduler ? { scheduler: sampling.scheduler } : {}),
+        ...(sampling?.customSigmas ? { custom_sigmas: sampling.customSigmas } : {}),
         sample_steps: steps,
         ...(cfg === null ? {} : { guidance: { txt_cfg: cfg } }),
       },
@@ -417,7 +419,7 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
       tools: ['generate'],
       loaders: [asset?.loader || 'sdxl'],
       // 锁定版 stable-diffusion.cpp 的 FLUX.2 Klein 配方开放 ref_images。
-      reference: asset?.loader === 'flux2',
+      reference: asset?.supportsReference === true,
       // 局部重绘（`mask_image`）是 sd.cpp 的通用能力：非 inpaint 专用权重也能按蒙版重绘
       // （真机验证：RealVisXL V5 Lightning + 蒙版）。
       inpaint: true,
@@ -496,6 +498,7 @@ export function createLocalGpuBridge({
         resolvedModel.modelPath !== currentConfig?.modelPath
         || (resolvedModel.vaePath || '') !== (currentConfig?.vaePath || '')
         || (resolvedModel.llmPath || '') !== (currentConfig?.llmPath || '')
+        || (resolvedModel.llmVisionPath || '') !== (currentConfig?.llmVisionPath || '')
         || (resolvedModel.clipLPath || '') !== (currentConfig?.clipLPath || '')
         || (resolvedModel.clipGPath || '') !== (currentConfig?.clipGPath || '')
         || (resolvedModel.t5xxlPath || '') !== (currentConfig?.t5xxlPath || '')
@@ -507,8 +510,8 @@ export function createLocalGpuBridge({
     }
     const asset = localGpuAssetOf(effectivePresetId, variantId)
     const resolvedLoader = resolvedModel?.loader || resolvedModel?.pipeline?.loader
-    const nativeReferencesSupported = effectivePresetId === 'flux2-klein-4b'
-      && (resolvedLoader ? resolvedLoader === 'flux2' : asset?.loader === 'flux2')
+    const nativeReferencesSupported = asset?.supportsReference === true
+      && (resolvedLoader ? ['flux2', 'qwen-image-2.1'].includes(resolvedLoader) : true)
     let loraPath = ''
     const requestedLora = body?.pipeline?.styleLora || (isPlainObject(body?.pipeline?.lora) ? body.pipeline.lora : null)
     if (requestedLora) {

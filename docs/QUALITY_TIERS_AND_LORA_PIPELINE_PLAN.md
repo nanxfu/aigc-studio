@@ -1,5 +1,7 @@
 # 出图挡位联动、通用 LoRA 资产化与推理管线升级规划
 
+> **2026-11-30 交互与数据目标更新（尚未迁移）**：长期默认流程不再要求用户选择精度轴，仅显示模型及有实际区别的出图档位。Base/蒸馏与精度保持独立，由维护的执行方案组合；本机 Q4/Q8 选择在兼容解析和验收完成后收进内部。以 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md) 为新的维护与迁移方案。本文的 LoRA 能力、采样范围与已验证实现继续有效；“极速=蒸馏、质量=Base”是 Klein 4B 的当前映射，不推广为所有模型的固定规则。
+
 > **定位**：解决小参数蒸馏模型（如 `FLUX.2 Klein 4B`）写实人物油腻/塑料感问题，在不引入 ComfyUI 节点复杂度前提下，落地「极速 / 质量」挡位防断层联动、按算力来源适配量化精度、通用风格 LoRA 库（含 Agent 自动推荐）及本机 GPU（`sd-server`）LoRA 接入路径。
 > **上位文档**：[`AIGC_STUDIO_STANDALONE_PLAN.md`](AIGC_STUDIO_STANDALONE_PLAN.md)、[`MODEL_ASSET_SPEC.md`](MODEL_ASSET_SPEC.md)、[`COMPUTE_AND_LOCAL_GPU_LOOP_PLAN.md`](COMPUTE_AND_LOCAL_GPU_LOOP_PLAN.md)（§Phase 4）。
 > **制定日期**：2026-11-26。

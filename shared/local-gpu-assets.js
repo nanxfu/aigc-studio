@@ -108,6 +108,8 @@ export const LOCAL_GPU_MODEL_ASSETS = Object.freeze({
       },
     ],
     {
+      precision: 'Q4_K',
+      precisionTier: 'q4',
       minVramMb: 3100,
       loader: 'sdxl',
       splitDiffusion: false,
@@ -141,6 +143,9 @@ export const LOCAL_GPU_MODEL_ASSETS = Object.freeze({
       },
     ],
     {
+      precision: 'Q4_0',
+      precisionTier: 'q4',
+      supportsReference: true,
       minVramMb: 5400,
       loader: 'flux2',
       splitDiffusion: true,
@@ -174,11 +179,65 @@ export const LOCAL_GPU_MODEL_ASSETS = Object.freeze({
       },
     ],
     {
+      precision: 'Q4_K',
+      precisionTier: 'q4',
       minVramMb: 7400,
       loader: 'z-image',
       splitDiffusion: true,
       sampling: Object.freeze({ sampleMethod: 'euler' }),
     },
+  ),
+  'flux2-klein-9b': asset(
+    'flux2-klein-9b',
+    'FLUX.2 Klein 9B',
+    [
+      {
+        key: 'modelPath', file: 'flux-2-klein-9b-Q4_K_M.gguf',
+        url: 'https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF/resolve/6db9b2d0479c98795589c94c9beef5cc818c6966/flux-2-klein-9b-Q4_K_M.gguf',
+        bytes: 5_673_900_320, sha256: '23cadc53168a1b9c607a79d2b8cf942deeb0b48dcdb6024bf757360c7a746c19',
+      },
+      {
+        key: 'vaePath', file: 'flux2-vae-9b.safetensors',
+        url: 'https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/vae/flux2-vae.safetensors',
+        bytes: 336_211_292, sha256: '868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3',
+      },
+      {
+        key: 'llmPath', file: 'Qwen3-8B-Q4_K_M.gguf',
+        url: 'https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf',
+        bytes: 5_027_783_488, sha256: 'd98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785',
+      },
+    ],
+    { precision: 'Q4_K_M', precisionTier: 'q4', gated: false, minVramMb: 10500, loader: 'flux2', splitDiffusion: true, supportsReference: true,
+      sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'flux2' }) },
+  ),
+  'qwen-image-2.1': asset(
+    'qwen-image-2.1',
+    'Qwen-Image 2.1',
+    [
+      {
+        key: 'modelPath', file: 'qwen-image-2.1-turbo-Q4_K_M.gguf',
+        url: 'https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q4_K_M.gguf',
+        bytes: 4_199_565_120, sha256: '8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20',
+      },
+      {
+        key: 'vaePath', file: 'qwen_image_2.1_vae_bf16.safetensors',
+        url: 'https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/vae/qwen_image_2.1_vae_bf16.safetensors',
+        bytes: 675_509_688, sha256: 'bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9',
+      },
+      {
+        key: 'llmPath', file: 'Qwen3VL-8B-Instruct-Q4_K_M.gguf',
+        url: 'https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/Qwen3VL-8B-Instruct-Q4_K_M.gguf',
+        bytes: 5_027_784_800, sha256: '67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2',
+      },
+      {
+        key: 'llmVisionPath', file: 'mmproj-Qwen3VL-8B-Instruct-F16.gguf',
+        url: 'https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/mmproj-Qwen3VL-8B-Instruct-F16.gguf',
+        bytes: 1_159_029_824, sha256: 'ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38',
+      },
+    ],
+    { precision: 'Q4_K_M', precisionTier: 'q4', minVramMb: 14500, loader: 'qwen-image-2.1', splitDiffusion: true,
+      supportsReference: true, maxReferences: 1,
+      sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'discrete', customSigmas: Object.freeze([1, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0]) }) },
   ),
   'sana-sprint-1.6b': Object.freeze({
     id: 'sana-sprint-1.6b',
@@ -199,10 +258,33 @@ function fluxVariant(id, file, revision, repo, bytes, sha256, mode, precision) {
   return asset(id, `FLUX.2 Klein ${mode === 'quality' ? 'Base ' : ''}4B ${precision}`, [
     { key: 'modelPath', file, url: `https://huggingface.co/${repo}/resolve/${revision}/${file}`, bytes, sha256 },
     ...FLUX_SHARED_FILES,
-  ], { loader: 'flux2', splitDiffusion: true, mode, precision, minVramMb: precision === 'Q8_0' ? 7400 : 5400, sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'flux2' }) })
+  ], { loader: 'flux2', splitDiffusion: true, mode, precision, precisionTier: precision === 'Q8_0' ? 'q8' : 'q4', supportsReference: true,
+    minVramMb: precision === 'Q8_0' ? 7400 : 5400, sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'flux2' }) })
+}
+
+/** 高精度本机主干复用同模型的编码器 / VAE；不将云端性能移植为本机实测。 */
+function localQ8Variant(presetId, file, url, bytes, sha256, minVramMb) {
+  const base = LOCAL_GPU_MODEL_ASSETS[presetId]
+  return asset('local-q8', `${base.label} Q8_0`, [
+    { key: 'modelPath', file, url, bytes, sha256 },
+    ...base.files.filter((item) => item.key !== 'modelPath'),
+  ], { ...Object.fromEntries(['loader', 'splitDiffusion', 'supportsReference', 'maxReferences', 'sampling', 'gated'].map((key) => [key, base[key]])),
+    mode: 'fast', precision: 'Q8_0', precisionTier: 'q8', minVramMb })
 }
 
 export const LOCAL_GPU_VARIANT_ASSETS = Object.freeze({
+  'realvisxl-lightning::local-q8': localQ8Variant('realvisxl-lightning', 'realvisxl-v5.0-lightning-Q8_0.gguf',
+    `https://huggingface.co/off-grid-ai/realvisxl-v5.0-lightning-GGUF/resolve/${REALVIS_REVISION}/realvisxl-v5.0-lightning-Q8_0.gguf`,
+    4_180_188_864, '394933bd1db6b2c7792d4a3db05583d571d296b61a6bd6987f1d7d9ae2971c98', 4600),
+  'z-image-turbo::local-q8': localQ8Variant('z-image-turbo', 'z_image_turbo-Q8_0.gguf',
+    `https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/${Z_IMAGE_REVISION}/z_image_turbo-Q8_0.gguf`,
+    6_577_440_704, 'df1c5baa86d1398c979495a6072dbcee79444fdb884a2445582ba0769c44e9a1', 10200),
+  'flux2-klein-9b::local-q8': localQ8Variant('flux2-klein-9b', 'flux-2-klein-9b-Q8_0.gguf',
+    'https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF/resolve/6db9b2d0479c98795589c94c9beef5cc818c6966/flux-2-klein-9b-Q8_0.gguf',
+    10_245_691_680, '68957129335ce59ddadcb771f9c375f0ceb587b9c03a104e427fe303d3aab4c6', 15100),
+  'qwen-image-2.1::local-q8': localQ8Variant('qwen-image-2.1', 'qwen-image-2.1-turbo-Q8_0.gguf',
+    'https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q8_0.gguf',
+    7_640_860_480, '399d2ddc3636f36456e2f5bfa57187da4e38721bc046430317f42a9eab5b1712', 18000),
   'flux2-klein-4b::local-q8': fluxVariant('local-q8', 'flux-2-klein-4b-Q8_0.gguf', FLUX_REVISION, 'leejet/FLUX.2-klein-4B-GGUF', 4_300_629_440, '0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28', 'fast', 'Q8_0'),
   'flux2-klein-4b::quality-q4': fluxVariant('quality-q4', 'flux-2-klein-base-4b-Q4_0.gguf', 'd12671125306ca6b5f6db1b33ed4c80c8511a53f', 'leejet/FLUX.2-klein-base-4B-GGUF', 2_460_378_560, 'c3a2854510677b7aa37dd7547d908c54889a76c6d6aa3ffe902fcaa092d1328b', 'quality', 'Q4_0'),
   'flux2-klein-4b::quality-q8': fluxVariant('quality-q8', 'flux-2-klein-base-4b-Q8_0.gguf', 'd12671125306ca6b5f6db1b33ed4c80c8511a53f', 'leejet/FLUX.2-klein-base-4B-GGUF', 4_300_629_440, '197fbc64147d4f0a0ddf4c9e667b05a3790a73ed12f92d391f0f4d286ee30fe8', 'quality', 'Q8_0'),

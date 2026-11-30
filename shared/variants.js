@@ -3,12 +3,12 @@
  *
  * 资产层只描述“同一模型有哪些可选精度档”；Host 在入队时决定本次实际加载哪一档，
  * Worker 只认最终下发的 pipeline，不自行猜测。这样旧客户端不传 variantId 时仍能保持
- * 原来的满血路径，新 UI 传 `auto` 时才按 provider 自动路由。
+ * 云端始终使用全精度，本机按实际 GGUF 资产解析；旧量化记录仍可读取。
  *
  * 该模块不 import React / Node / 模型目录，Host 与 Client 可共用。
  */
 
-import { localGpuModelStateOf } from './local-gpu-assets.js'
+import { localGpuAssetOf, localGpuAssetsForPreset, localGpuModelStateOf } from './local-gpu-assets.js'
 
 export const FULL_VARIANT_ID = 'full'
 export const AUTO_VARIANT_ID = 'auto'
@@ -32,6 +32,12 @@ export function variantLabelOf(option, isEn = false) {
 /** 请求值是否是一个明确的精度档 id（不是 auto / 空）。 */
 export function isExplicitVariantId(value) {
   return typeof value === 'string' && value.trim() !== '' && value.trim() !== AUTO_VARIANT_ID
+}
+
+/** 云端使用全精度底座；量化仅供本机。旧变体保留用于读取历史元数据。 */
+function isQuantizedVariant(option) {
+  return option?.runtime === 'sd-cpp' || Boolean(option?.pipeline?.quantization)
+    || /^(?:GGUF|Q[2-8](?:_|\b)|INT[248]|FP8)/i.test(option?.precision || '')
 }
 
 /**
@@ -162,7 +168,7 @@ function variantResult(preset, variant) {
  *
  * 语义（Q-05 不允许静默回退）：
  *  - `undefined` / `null` / 空串：旧客户端行为，走满血 full；
- *  - `auto`：按 provider 自动选；Salad 上重模型优先轻量，其它来源优先满血；
+ *  - `auto`：云端全精度，本机默认量化资产；
  *  - 具体 id：必须命中，且 variant.providers 必须允许当前 provider；否则返回错误。
  *
  * @param {object|null} preset 完整预设（Host 侧含 pipeline / variants）
@@ -187,6 +193,20 @@ export function resolveVariant(preset, requestedVariantId, provider) {
   const raw = typeof requestedVariantId === 'string' ? requestedVariantId.trim() : ''
   const effectiveProvider = providerOf(provider)
   const variants = Array.isArray(preset.variants) ? preset.variants.filter((item) => item && item.id) : []
+  if (effectiveProvider === 'local-gpu' && preset.id !== 'flux2-klein-4b') {
+    const local = localGpuAssetOf(preset.id, !raw || ['auto', 'full'].includes(raw) ? '' : raw)
+    if (local?.available) {
+      return {
+        ...fullResult(preset),
+        id: !raw || ['auto', 'full'].includes(raw) ? FULL_VARIANT_ID : raw,
+        precision: local.precision || '',
+        precisionTier: local.precisionTier || null,
+        downloadGb: local.bytes / 1024 ** 3,
+        peakVramMb: null,
+        quantizationScheme: null,
+      }
+    }
+  }
   if (effectiveProvider === 'local-gpu' && preset.id === 'flux2-klein-4b') {
     const localId = !raw || ['auto', 'full'].includes(raw) ? 'local-q4' : raw
     if (localId === 'quality') return { ok: false, code: 'invalid_request', message: '本机质量挡请选择 Base Q4 或 Q8' }
@@ -195,28 +215,7 @@ export function resolveVariant(preset, requestedVariantId, provider) {
   }
 
   if (!raw) return fullResult(preset)
-  if (raw === AUTO_VARIANT_ID) {
-    const full = fullResult(preset)
-    const defaultMode = baseModeOf(preset)
-    const precisionPool = variants.filter(
-      (item) => (item.mode || defaultMode) === defaultMode && providerAllowedOf(preset, item, effectiveProvider),
-    )
-    const compact = precisionPool[0] || null
-    if (
-      compact
-      && (
-        !providerAllowedOf(preset, { providers: preset.providers }, effectiveProvider)
-        || (
-          effectiveProvider === 'salad'
-          && Number.isFinite(Number(full.downloadGb))
-          && Number(full.downloadGb) >= 24
-        )
-      )
-    ) {
-      return variantResult(preset, compact)
-    }
-    return full
-  }
+  if (raw === AUTO_VARIANT_ID) return fullResult(preset)
   if (raw === FULL_VARIANT_ID) return fullResult(preset)
 
   const variant = variantOf(preset, raw)
@@ -226,6 +225,9 @@ export function resolveVariant(preset, requestedVariantId, provider) {
       code: 'invalid_request',
       message: `未知精度档：${raw}（该模型可选：full / auto${variants.map((item) => ` / ${item.id}`).join('')}）`,
     }
+  }
+  if (effectiveProvider !== 'local-gpu' && isQuantizedVariant(variant)) {
+    return { ok: false, code: 'invalid_request', message: '云端使用全精度模型；量化精度仅供本机 GPU，请选择 full 或切换到本机 GPU' }
   }
   if (!providerAllowedOf(preset, variant, effectiveProvider)) {
     return {
@@ -307,12 +309,15 @@ export function variantModeAllowedForProvider(preset, mode, provider) {
 function modeOptionsForProvider(preset, mode, provider) {
   return precisionOptionsForMode(preset, mode).filter((item) => (
     providerAllowedOf(preset, item, provider)
+    && (provider === 'local-gpu' || !isQuantizedVariant(item))
     && !(provider === 'local-gpu' && preset?.id === 'flux2-klein-4b' && item.id === FULL_VARIANT_ID)
   ))
 }
 
 function precisionPreferenceOf(preset, form) {
-  const current = optionOf(preset, form?.variantId)?.precisionTier
+  const option = optionOf(preset, form?.variantId)
+  const current = option ? option.precisionTier
+    : isExplicitVariantId(form?.variantId) ? localGpuAssetOf(preset?.id, form.variantId)?.precisionTier : ''
   return ['q4', 'q8'].includes(current) ? current : form?.precisionPreference || ''
 }
 
@@ -330,8 +335,21 @@ function pickModeVariant(preset, mode, form, provider, localGpu) {
 /** 换来源保留模式和采样参数，并把精度偏好解析成该来源的实际权重。 */
 export function providerVariantPatch(preset, form = {}, provider = '', localGpu = null) {
   const options = precisionOptionsOf(preset)
-  if (options.length < 2) return {}
   const source = providerOf(provider)
+  if (source === 'local-gpu' && preset?.id !== 'flux2-klein-4b') {
+    const assets = localGpuAssetsForPreset(preset?.id).filter((item) => item.available)
+    if (assets.length === 0) return {}
+    const preferred = precisionPreferenceOf(preset, form)
+    const current = assets.find((item) => (item.variantId || FULL_VARIANT_ID) === form.variantId)
+    if (current && (!preferred || current.precisionTier === preferred)) return {}
+    const target = assets.find((item) => preferred && item.precisionTier === preferred)
+      || assets.find((item) => localGpuModelStateOf(preset.id, localGpu, item.variantId).downloaded)
+      || assets[0]
+    return { variantId: target.variantId || FULL_VARIANT_ID, ...(preferred ? { precisionPreference: preferred } : {}) }
+  }
+  if (options.length < 2) return form.variantId && !['full', 'auto'].includes(form.variantId)
+    ? { variantId: options.length ? FULL_VARIANT_ID : '', precisionPreference: precisionPreferenceOf(preset, form) }
+    : {}
   const current = options.find((item) => item.id === form.variantId)
   const preference = precisionPreferenceOf(preset, form)
   if (form.variantId === AUTO_VARIANT_ID && source !== 'local-gpu') return {}
@@ -433,7 +451,7 @@ export function variantSelectPatch(preset, variantId, form = {}, provider = '', 
   if (!preset || !id) return {}
   const prevMode = activeQualityModeOf(preset, form?.variantId)
   const nextMode = activeQualityModeOf(preset, id)
-  const tier = optionOf(preset, id)?.precisionTier
+  const tier = (provider === 'local-gpu' ? localGpuAssetOf(preset.id, id)?.precisionTier : '') || optionOf(preset, id)?.precisionTier
   const preferencePatch = ['q4', 'q8'].includes(tier) ? { precisionPreference: tier } : {}
   if (prevMode !== nextMode) {
     const patch = modeSwitchPatch(preset, nextMode, form, provider, localGpu)

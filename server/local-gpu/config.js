@@ -24,7 +24,7 @@ import {
   localGpuEngineOf,
 } from '../../shared/local-gpu-assets.js'
 
-const EXTRA_MODEL_PATH_KEYS = Object.freeze(['clipLPath', 'clipGPath', 't5xxlPath', 'llmPath', 'tokenizerPath'])
+const EXTRA_MODEL_PATH_KEYS = Object.freeze(['clipLPath', 'clipGPath', 't5xxlPath', 'llmPath', 'llmVisionPath', 'tokenizerPath'])
 
 export const LOCAL_GPU_CONFIG_FILE = 'local-gpu.json'
 export const LOCAL_GPU_STATE_FILE = 'local-gpu-runtime.json'
@@ -485,7 +485,7 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
         modelPath: mPath,
         ...(vPath ? { vaePath: vPath } : {}),
         ...Object.fromEntries(
-          ['clipLPath', 'clipGPath', 't5xxlPath', 'llmPath', 'tokenizerPath']
+          EXTRA_MODEL_PATH_KEYS
             .filter((key) => cleanString(entry[key]))
             .map((key) => [key, cleanString(entry[key])]),
         ),

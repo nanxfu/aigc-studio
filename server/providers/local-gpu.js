@@ -106,7 +106,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
   function applyResolvedModel(baseConfig, resolved) {
     if (!resolved) return baseConfig
     const next = { ...baseConfig }
-    for (const key of ['vaePath', 'llmPath', 'clipLPath', 'clipGPath', 't5xxlPath', 'tokenizerPath']) {
+    for (const key of ['vaePath', 'llmPath', 'llmVisionPath', 'clipLPath', 'clipGPath', 't5xxlPath', 'tokenizerPath']) {
       if (resolved[key]) next[key] = resolved[key]
       else delete next[key]
     }

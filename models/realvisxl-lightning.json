@@ -18,18 +18,27 @@
   "size": 1024,
   "steps": 4,
   "cfg": 1,
-  "cfgRange": { "min": 1.0, "max": 2.0 },
+  "cfgRange": {
+    "min": 1,
+    "max": 2
+  },
   "negativeHint": "blurry, low quality, deformed, extra limbs",
   "promptStyle": "natural",
   "qualityPrefix": "",
-  "sizeOptions": [512, 768, 1024],
+  "sizeOptions": [
+    512,
+    768,
+    1024
+  ],
   "runtime": "default",
   "supportsChinese": false,
   "supportsImg2Img": true,
   "supportsInpaint": true,
   "supportsReference": false,
   "supportsNegative": true,
-  "providers": ["local-gpu"],
+  "providers": [
+    "local-gpu"
+  ],
   "pipeline": {
     "loader": "sdxl-gguf",
     "base": "off-grid-ai/realvisxl-v5.0-lightning-GGUF",
@@ -42,5 +51,271 @@
     "loadSeconds": 9.1,
     "steadySeconds": 43.76,
     "downloadGb": 2.61
+  },
+  "runtimePlanSchemaVersion": 1,
+  "editions": [
+    {
+      "id": "lightning",
+      "source": {
+        "repo": "SG161222/RealVisXL_V5.0_Lightning",
+        "revision": "f4454158cedaab9f0688c199561d6c92525f3a85",
+        "files": [
+          {
+            "path": "README.md",
+            "bytes": 2482,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "9c0f6f8528a38d01c3f7dc7859c45c5f92eabb2a"
+            }
+          }
+        ]
+      },
+      "license": "CreativeML OpenRAIL++-M",
+      "licenseKind": "open",
+      "gated": false
+    }
+  ],
+  "generationTiers": [
+    {
+      "id": "default",
+      "label": {
+        "zh": "默认",
+        "en": "Default"
+      },
+      "description": {
+        "zh": "使用当前维护的默认出图方案",
+        "en": "Use the maintained default generation plan"
+      },
+      "default": true,
+      "editions": [
+        "lightning"
+      ]
+    }
+  ],
+  "runtimePlans": [
+    {
+      "id": "lightning-local-q4",
+      "revision": 1,
+      "editionId": "lightning",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "full",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1133-52491bd",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "full",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "full",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "full",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 4,
+        "cfg": 1,
+        "stepRange": null,
+        "cfgRange": {
+          "min": 1,
+          "max": 2
+        },
+        "scheduler": {
+          "sampleMethod": "euler_a",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 3100,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          512,
+          768,
+          1024
+        ]
+      },
+      "compatibility": {
+        "aliases": [
+          "full",
+          "auto",
+          "local-q4"
+        ]
+      }
+    },
+    {
+      "id": "lightning-local-q8",
+      "revision": 1,
+      "editionId": "lightning",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q8",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1133-52491bd",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "local-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "local-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "local-q8",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 4,
+        "cfg": 1,
+        "stepRange": null,
+        "cfgRange": {
+          "min": 1,
+          "max": 2
+        },
+        "scheduler": {
+          "sampleMethod": "euler_a",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 4600,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          512,
+          768,
+          1024
+        ]
+      },
+      "compatibility": {
+        "aliases": [
+          "local-q8"
+        ]
+      }
+    }
+  ],
+  "runtimePolicy": {
+    "lightning-local-q4": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+      }
+    },
+    "lightning-local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+      }
+    }
   }
 }

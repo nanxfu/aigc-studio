@@ -2,6 +2,8 @@
 
 本规范定义 `our-free-imagen` 的模型资产组织方式、运行数据记录格式，以及模型从外部引入到验证沉淀的流程。
 
+> **2026-11-30 阶段 1 已完成离线验收**：Klein 4B、RealVisXL 与 Qwen 已加入 `editions / generationTiers / runtimePlans / runtimePolicy`，执行校验契约位于 `shared/runtime-plan-schema.js`，修订摘要由 `shared/runtime-plans.lock.json` 固定。字段、维护命令和未验证项见 [阶段 1 记录](MODEL_RUNTIME_PHASE1_REPORT.md)，整体规划见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md)。下文的扁平模型、`variants / precisionOptions` 与本机文件表仍是生产接口；Klein 的旧 variants 已从方案兼容描述投影。Host 接管执行与普通界面精度隐藏待阶段 2。文件哈希与运行修订用于固定执行资产，不将历史“不加哈希”的实验约定延伸到发布方案。
+
 ## 1. 原则
 
 - **单模型单文件**：一个模型一个 `models/<id>.json`，字段扁平，不拆子文件。
@@ -9,6 +11,8 @@
 - **不重复造工具**：复用现有 Kaggle CLI 与 Kernel 打包逻辑，验证编排用 Node，不在本地另起 Python 守护进程。
 - **不做防篡改设计**：自研项目，实测数据如实填写即可，不加哈希、签名、防伪校验。
 - **模型定义唯一来源**：`models/*.json` 是唯一来源；`shared/contract.js` 只做 re-export，不手写预设数据。
+
+2026-11-29 补充：云端模型定义仍来自 `models/*.json`；本机 GGUF 文件清单、精度与校验值来自 `shared/local-gpu-assets.js`。构建器把本机额外精度投影成仅允许 `local-gpu` 的公开选项和兼容变体，避免复制下载清单。云端不显示量化选择，`auto` 使用原版全精度。当前运行规则见 [`PROVIDER_INTERACTION_RULES.md`](PROVIDER_INTERACTION_RULES.md)。
 
 ## 2. 资产格式
 

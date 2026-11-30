@@ -9,6 +9,7 @@
  *   node test/local-gpu-host.mjs
  *
  * 配置来源与 live 用例相同：local-gpu.json / AIGC_STUDIO_LOCAL_GPU_*。
+ * AIGC_LOCAL_GPU_CANCEL_CHECK=1 额外验收排队取消与运行中合作式停止。
  */
 
 import { spawn } from 'node:child_process'
@@ -336,6 +337,56 @@ async function main() {
     if (inpaintItem.strength !== 0.9) throw new Error(`局部重绘强度未写入：${inpaintItem.strength}`)
     console.log(`  版本树：图生图 inpaint=false；局部重绘 inpaint=true strength=${inpaintItem.strength}`)
 
+    let cancellation = null
+    if (process.env.AIGC_LOCAL_GPU_CANCEL_CHECK === '1') {
+      console.log('验收运行中取消：当前张收尾，停止批内剩余张数 …')
+      const batch = await jsonFetch(baseUrl, '/api/generate', {
+        method: 'POST',
+        body: {
+          presetId: 'realvisxl-lightning', variantId: 'full',
+          prompt: 'a single red apple on a plain white table, product photograph',
+          negativePrompt: 'blurry, low quality', width: SIZE, height: SIZE,
+          steps: 4, cfg: 1, count: 3, seed: 73,
+        },
+      })
+      await waitFor('批量任务进入 running', async () => {
+        const job = await jsonFetch(baseUrl, `/api/job?id=${encodeURIComponent(batch.id)}`)
+        if (job.status === 'failed') throw new Error(`批量生成失败：${job.error?.message}`)
+        return job.status === 'running' ? job : null
+      }, { timeoutMs: 30000, intervalMs: 200 })
+      const queued = await jsonFetch(baseUrl, '/api/generate', {
+        method: 'POST',
+        body: {
+          presetId: 'realvisxl-lightning', variantId: 'full',
+          prompt: 'a single green apple on a plain white table, product photograph',
+          width: SIZE, height: SIZE, steps: 4, cfg: 1, count: 1, seed: 74,
+        },
+      })
+      const dequeued = await jsonFetch(baseUrl, '/api/job/cancel', { method: 'POST', body: { id: queued.id } })
+      if (dequeued.disposition !== 'dequeued' || dequeued.job.status !== 'cancelled') throw new Error('排队取消未立即收敛')
+      await sleep(3000)
+      const cancelledAt = Date.now()
+      const requested = await jsonFetch(baseUrl, '/api/job/cancel', { method: 'POST', body: { id: batch.id } })
+      if (requested.disposition !== 'cooperative') throw new Error(`取消没有进入合作式停止：${requested.disposition}`)
+      const final = await waitFor('取消任务收尾', async () => {
+        const job = await jsonFetch(baseUrl, `/api/job?id=${encodeURIComponent(batch.id)}`)
+        if (job.status === 'failed' || job.status === 'done') throw new Error(`取消后的终态错误：${job.status}`)
+        return job.status === 'cancelled' ? job : null
+      }, { timeoutMs: TIMEOUT_MS, intervalMs: 500 })
+      const imageCount = final.output?.images?.length ?? 0
+      if (imageCount !== 1) throw new Error(`取消后应保留当前一张产物，实际 ${imageCount} 张`)
+      const afterCancel = await jsonFetch(baseUrl, '/api/state')
+      if (afterCancel.session?.state !== 'ready') throw new Error(`取消破坏了本机会话：${afterCancel.session?.state}`)
+      cancellation = {
+        jobId: batch.id, disposition: requested.disposition, status: final.status,
+        requestedCount: 3, completedCount: imageCount,
+        settleSeconds: Number(((Date.now() - cancelledAt) / 1000).toFixed(2)),
+        sessionState: afterCancel.session.state,
+        queued: { jobId: queued.id, disposition: dequeued.disposition, status: dequeued.job.status },
+      }
+      console.log(`  取消通过：status=${final.status} completed=${imageCount}/3，会话保持 ready`)
+    }
+
     console.log('断开本机会话 …')
     await jsonFetch(baseUrl, '/api/session/stop', { method: 'POST', body: {}, timeoutMs: 30000 })
     await sleep(1500)
@@ -369,6 +420,7 @@ async function main() {
         strength: inpaintItem.strength,
       },
       nativeReferences: nativeReferenceResult,
+      ...(cancellation ? { cancellation } : {}),
     }, null, 2))
   } finally {
     if (server) {

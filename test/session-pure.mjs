@@ -393,7 +393,7 @@ async function scenarioTimers() {
     const reset = () => { session.session = { ...session.session, state: 'absent', phase: null } }
     try {
       await session.start('z-image-turbo', { variantId: 'auto' })
-      assert.deepEqual(seen.at(-1), { presetId: 'z-image-turbo', variantId: 'compact-q4' }, 'Salad 的 auto 必须收敛成轻量档再选卡')
+      assert.deepEqual(seen.at(-1), { presetId: 'z-image-turbo', variantId: 'full' }, 'Salad 的 auto 必须按全精度选卡')
 
       reset()
       await session.start('z-image-turbo', { variantId: 'full' })

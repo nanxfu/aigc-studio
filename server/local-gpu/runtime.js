@@ -186,6 +186,7 @@ export function buildServerArgs(config, { port, device = null, hardware = null }
   if (config.vaePath) args.push('--vae', config.vaePath)
   if (config.loraDir) args.push('--lora-model-dir', config.loraDir, '--lora-apply-mode', 'auto')
   if (config.llmPath) args.push('--llm', config.llmPath)
+  if (config.llmVisionPath) args.push('--llm_vision', config.llmVisionPath)
   if (config.clipLPath) args.push('--clip_l', config.clipLPath)
   if (config.clipGPath) args.push('--clip_g', config.clipGPath)
   if (config.t5xxlPath) args.push('--t5xxl', config.t5xxlPath)

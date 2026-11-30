@@ -1,0 +1,23 @@
+{
+  "note": "Canonical SHA-256 of actual pre-migration working-tree presets captured on 2026-11-30; excludes new maintenance fields only.",
+  "host": {
+    "sdxl-lightning": "f68021c3c0ffb8c905e8ddd8a5e4e3651c41c66ed46215c7b2ddd4d4d443044f",
+    "realvisxl-lightning": "d9b8c0f17e355c0b54774f7e7d6ef6c9e63bb3c9bc88c4e14662f948a1d98043",
+    "sana-sprint-1.6b": "9db5163e6a85a8c6869326bd1ef5c2be50424b4252c25d6046bd8622d394668c",
+    "z-image-turbo": "cc72d637b809cda81227da0423c0c7227a94cf558bfbbc707f1fcf0bd87a0f15",
+    "qwen-image-2.1": "8eaa2224cfcba11b2cda13394be3307e1755383a2e3442b1280ea33e6126266d",
+    "flux2-klein-4b": "4a4c0b7f0f74595bcc0f8e24e6c3c4c379fd1cf0ffb7130ca240cc956039abff",
+    "flux2-klein-9b": "157db7d48052f359ecf14e3aeda8fe3e027b124c3764e7e2fa384ae3350e086e",
+    "anima-turbo-v1.1": "8b789f0191dac552e6d796cbc7892a848c86506fc8e24a920b650d1e71ad1cb6"
+  },
+  "public": {
+    "sdxl-lightning": "9d0720767163bf6c8bddefbbc64d9d7c4d52e3cc61c9138e317c06457c0b54c6",
+    "realvisxl-lightning": "fc9db916fc7b7b746e5416907a71555dd013ed9e681b847621d9ecc7d7fc0a97",
+    "sana-sprint-1.6b": "72037804ef4915f699ea100e6fa7d300075bc22759d135f6d4151869260c3f6e",
+    "z-image-turbo": "2090f1581953858c78801ae952965a0648024e0429bb465d3bf9d10a96e8d8c1",
+    "qwen-image-2.1": "4d03d8f57552184e8331ec47a42de6c4e2d18250d1ec685843de1ff51debb890",
+    "flux2-klein-4b": "47827fa0579257f19d891fc4ae94e254a20b5e0886315addf70e7b026d662218",
+    "flux2-klein-9b": "0ec6b7470ab30726a97b04090dfbcf22a6534751f9a72b5e0edd801fdd15f532",
+    "anima-turbo-v1.1": "99a52ad901b2f5822dd7bb19b8708e52def98baf971184c34224d15b61152098"
+  }
+}

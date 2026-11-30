@@ -1946,7 +1946,7 @@ async function main() {
     }
   })
 
-  await check('本机 GPU 只向 FLUX.2 Klein 放行模型原生参考图', async () => {
+  await check('本机按模型放行原生参考图：FLUX双图，Qwen单图', async () => {
     const remote = await startFlakyRemote()
     remote.state.onGenerate = (state, count) => {
       const body = state.generateCalls[count - 1]
@@ -1981,7 +1981,7 @@ async function main() {
       })
       assert.equal(rejected.ok, false)
       assert.equal(rejected.code, 'capability_missing', JSON.stringify(rejected))
-      assert.ok(rejected.message.includes('仅 FLUX.2 Klein 4B'))
+      assert.ok(rejected.message.includes('不支持原生参考图'))
 
       const submitted = queue.submit({
         provider: 'local-gpu',
@@ -1998,6 +1998,14 @@ async function main() {
         remote.state.generateCalls[0].referenceImages,
         [{ image_b64: source.toString('base64') }, { image_b64: source.toString('base64') }],
       )
+      const qwenMulti = queue.submit({ provider: 'local-gpu', prompt: '单参考限制', presetId: 'qwen-image-2.1', references: [firstPath, secondPath] })
+      assert.equal(qwenMulti.ok, false)
+      assert.match(qwenMulti.message, /最多支持 1 张/)
+      const qwenSingle = queue.submit({ provider: 'local-gpu', prompt: '保持单参考主体', presetId: 'qwen-image-2.1', references: [firstPath], count: 1 })
+      assert.equal(qwenSingle.ok, true, JSON.stringify(qwenSingle))
+      const qwenDone = await queue.waitFor(qwenSingle.job.id, 10)
+      assert.equal(qwenDone.status, 'done', JSON.stringify(qwenDone.error))
+      assert.match(qwenDone.precision, /Q4/)
     } finally {
       queue.dispose()
       await remote.close()
@@ -2084,7 +2092,7 @@ async function main() {
     assert.ok(gated.message.includes('FLUX.2 Klein 9B'), gated.message)
     assert.ok(gated.message.includes('colab') && gated.message.includes('kaggle'), gated.message)
 
-    // 精度档接线：auto 在 Salad 上解析成轻量档；未知档在入队前拒绝，不占队列。
+    // 精度档接线：云端 auto 使用全精度；未知档在入队前拒绝，不占队列。
     const variantQueue = new JobQueue({
       ctx: makeCtx(),
       session: makeSession(),
@@ -2100,10 +2108,10 @@ async function main() {
         autoStart: false,
       })
       assert.equal(accepted.ok, true)
-      assert.equal(accepted.job.variantId, 'compact-q4')
-      assert.equal(accepted.job.precision, 'GGUF Q4_K_M')
-      assert.equal(accepted.job.downloadGb, 11.23)
-      assert.equal(accepted.job.quantizationScheme, 'gguf')
+      assert.equal(accepted.job.variantId, 'full')
+      assert.equal(accepted.job.precision, 'BF16')
+      assert.equal(accepted.job.downloadGb, 30.64)
+      assert.equal(accepted.job.quantizationScheme, null)
       assert.equal(variantQueue.pending.length, 1)
 
       const legacy = variantQueue.submit({

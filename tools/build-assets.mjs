@@ -10,6 +10,7 @@
  * 用法：
  *   node tools/build-assets.mjs          生成 shared/models.generated.js
  *   node tools/build-assets.mjs --check  只校验生成文件是否与 models/ 同步
+ *   node tools/build-assets.mjs --update-plan-lock  登记新方案/新修订（不允许覆盖旧摘要）
  */
 
 import { readFile, readdir, writeFile } from 'node:fs/promises'
@@ -17,11 +18,15 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { PIPELINE_ACCEL_KEYS, PROVIDER_IDS, WORKSHOP } from '../shared/contract.js'
+import { localGpuAssetOf, localGpuAssetsForPreset } from '../shared/local-gpu-assets.js'
+import { legacyVariantsOf, validateRuntimePlanModel } from '../shared/runtime-plan-schema.js'
+import { extendRuntimePlanLock, stampRuntimePlans } from './runtime-plan-digest.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const MODELS_DIR = join(ROOT, 'models')
 
 const GENERATED_REL = 'shared/models.generated.js'
+const PLAN_LOCK_REL = 'shared/runtime-plans.lock.json'
 
 /** 每个模型文件必须存在的顶层字段。只做存在性检查，不搞字段白名单。 */
 const REQUIRED_FIELDS = [
@@ -350,7 +355,9 @@ export async function loadModels(modelsDir = MODELS_DIR) {
         `${where} 的 pipeline.downloadGb (${model.pipeline.downloadGb}) 与 measured.downloadGb (${model.measured.downloadGb}) 不一致`,
       )
     }
-    validateVariants(where, model)
+    validateRuntimePlanModel(model, { providerIds: PROVIDER_IDS, resolveLocalAsset: localGpuAssetOf })
+    const compatibilityVariants = legacyVariantsOf(model)
+    validateVariants(where, compatibilityVariants ? { ...model, variants: compatibilityVariants } : model)
     if (!Array.isArray(model.sizeOptions) || model.sizeOptions.length === 0) {
       fail(`${where} 的 sizeOptions 必须是非空数组`)
     }
@@ -453,7 +460,13 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       if (new Set(tags).size !== tags.length) fail(`${where} 的 sceneTags 含重复项`)
     }
 
-    models.push(model)
+    const maintained = stampRuntimePlans(model)
+    for (const plan of maintained.runtimePlans || []) {
+      for (const evidence of maintained.runtimePolicy[plan.id].validation.evidence) {
+        if (evidence.planDigest !== plan.digest) fail(`${where}: evidence digest does not match ${plan.id}`)
+      }
+    }
+    models.push(maintained)
   }
 
   return models.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
@@ -461,13 +474,24 @@ export async function loadModels(modelsDir = MODELS_DIR) {
 
 /** 公开预设视图：在预设基础上剔除仅远端消费的 pipeline，供 Client 安全打包。 */
 function projectPublicPresets(presets) {
-  return presets.map(({ pipeline, variants, ...rest }) => rest)
+  return presets.map(({ pipeline, variants, editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, ...rest }) => rest)
 }
 
 /** 契约使用的预设视图：模型事实字段 + 卡面展示字段（family / short / description）。 */
 function projectPresets(models) {
   return models.map((model) => {
-    const variants = Array.isArray(model.variants) ? model.variants : []
+    const variants = [...(legacyVariantsOf(model) || [])]
+    for (const local of localGpuAssetsForPreset(model.id)) {
+      if (!local.available || !local.variantId || variants.some((item) => item.id === local.variantId)) continue
+      const downloadGb = Math.round(local.bytes / 1024 ** 3 * 100) / 100
+      variants.push({
+        id: local.variantId,
+        label: { zh: local.precision, en: local.precision },
+        precision: `GGUF ${local.precision}`, precisionTier: local.precisionTier,
+        runtime: 'sd-cpp', downloadGb, peakVramMb: null, providers: ['local-gpu'],
+        pipeline: { ...model.pipeline, downloadGb },
+      })
+    }
     const hasModes = variants.some((variant) => variant && typeof variant.mode === 'string')
     const baseMode = model.tier === 'usable' ? 'quality' : 'fast'
     const fullPrecision = String(model.pipeline?.dtype || 'bf16').toUpperCase()
@@ -551,6 +575,13 @@ function projectPresets(models) {
       ...(variants.length > 0 ? { variants } : {}),
       sizeOptions: model.sizeOptions,
       pipeline: model.pipeline,
+      ...(model.runtimePlans ? {
+        runtimePlanSchemaVersion: model.runtimePlanSchemaVersion,
+        editions: model.editions,
+        generationTiers: model.generationTiers,
+        runtimePlans: model.runtimePlans,
+        runtimePolicy: model.runtimePolicy,
+      } : {}),
     }
   })
 }
@@ -582,6 +613,12 @@ export async function readGenerated() {
 /** 生成或校验；返回 { ok, models, wrote }，失败抛错。 */
 async function buildAssets({ check = false } = {}) {
   const models = await loadModels()
+  const previous = JSON.parse(await readFile(join(ROOT, PLAN_LOCK_REL), 'utf8'))
+  const expectedLock = extendRuntimePlanLock(models, previous)
+  if (JSON.stringify(previous) !== JSON.stringify(expectedLock)) {
+    if (check || !process.argv.includes('--update-plan-lock')) fail('执行方案修订未登记：请运行 npm run models:build -- --update-plan-lock')
+    await writeFile(join(ROOT, PLAN_LOCK_REL), `${JSON.stringify(expectedLock, null, 2)}\n`, 'utf8')
+  }
   const expected = renderGenerated(models)
   if (check) {
     const actual = await readGenerated()
