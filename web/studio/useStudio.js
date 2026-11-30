@@ -1351,6 +1351,12 @@ export function useStudio(props) {
     // 离开当前表单焦点前按需托管未提交修改，保证不同作品草稿不互相覆盖。
     if (form.dirty || form.draftEditing) form.parkDraft()
     if (!imageTool.openTool(kind, target)) return false
+    if (typeof options.atlasPrompt === 'string' && options.atlasPrompt.trim()) {
+      imageTool.patchDraft({ prompt: options.atlasPrompt.trim() })
+    }
+    if (options.photoRetouch && typeof options.photoRetouch === 'object') {
+      imageTool.setPhotoRetouch(options.photoRetouch)
+    }
     // 从画廊点击「重绘编辑」切回工作台时，同步绑定左栏 origin 与参数，避免退出工具后编辑作品不弹草稿提示。
     if (options.recall === true && target.image) recallTarget(target, { notice: false })
     // D4：「选中该作品 + 切回舞台 + 打开工具」三步语义一致——退出工具后舞台停在该作品上。

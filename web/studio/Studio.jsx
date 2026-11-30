@@ -33,6 +33,7 @@ import { canAnimatePresence, usePresence } from './hooks/usePresence.js'
 import { useCompletionNotice } from './hooks/useStudioUi.js'
 import { useStudio } from './useStudio.js'
 import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
+import { PhotoRetouchAtlasDrawer } from './PhotoRetouchAtlasDrawer.jsx'
 
 export function Studio(props) {
   const { t, isEn, ui, compute, form, chat, library, imageTool, guidance, actions } = useStudio(props)
@@ -253,6 +254,21 @@ export function Studio(props) {
           onRestoreOrigin={form.restoreRefineOrigin}
         />
       ) : null}
+
+        {ui.photoAtlasOpen ? (
+          <PhotoRetouchAtlasDrawer
+            t={t}
+            stageEntry={library && library.selected && library.selected.image ? library.selected : null}
+            exiting={false}
+            onClose={ui.closePhotoAtlas}
+            onApply={(prompt, mode, atlasItem) => {
+              const entry = library && library.selected && library.selected.image ? library.selected : null
+              if (!entry) return false
+              ui.closePhotoAtlas()
+              return actions.openImageTool(mode === 'inpaint' ? 'inpaint' : 'img2img', entry, { keepPanel: false, atlasPrompt: prompt, photoRetouch: atlasItem })
+            }}
+          />
+        ) : null}
 
       <ReferenceFlyOverlay
         fly={actions && actions.referenceFly ? actions.referenceFly : null}

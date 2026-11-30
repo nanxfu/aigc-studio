@@ -58,6 +58,18 @@ function loraWireSpec(lora) {
     : { repo: lora.repo, weight: lora.weight, scale: lora.scale }
 }
 
+function photoRetouchOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const id = typeof value.id === 'string' ? value.id.trim().slice(0, 160) : ''
+  if (!id) return null
+  return {
+    source: value.source === 'ys-atlas' ? 'ys-atlas' : 'photo-retouch',
+    id,
+    title: typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '',
+    category: typeof value.category === 'string' ? value.category.trim().slice(0, 40) : '',
+  }
+}
+
 /** 测试替身可能没有 snapshot()：取状态失败时退化为 unknown，不影响任务路径。 */
 function sessionStateOf(session) {
   try {
@@ -1243,6 +1255,7 @@ export class JobQueue {
         cfg: clampNumber(request.cfg == null || request.cfg === '' ? planned.binding?.sampling.cfg ?? variant?.cfg ?? preset.cfg : request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
         seed,
         count: clampInt(request.count, LIMITS.count.min, LIMITS.count.max, LIMITS.count.min),
+        ...(photoRetouchOf(request.photoRetouch) ? { photoRetouch: photoRetouchOf(request.photoRetouch) } : {}),
       }
       // 公开视图只暴露参考图出处、强度与「是否带蒙版」，不暴露任何二进制
       // （/state 每 2 秒轮询一次；蒙版 base64 只留在内部 job.reference 里直到执行阶段）。

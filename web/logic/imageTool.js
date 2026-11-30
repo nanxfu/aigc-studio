@@ -364,6 +364,15 @@ export function buildImageToolBody(input) {
   }
   if (data) body.reference.mask = data
   if (source.variantId) body.variantId = source.variantId
+  const photoRetouch = source.photoRetouch && typeof source.photoRetouch === 'object' ? source.photoRetouch : null
+  if (photoRetouch && typeof photoRetouch.id === 'string' && photoRetouch.id.trim()) {
+    body.photoRetouch = {
+      source: 'ys-atlas',
+      id: photoRetouch.id.trim(),
+      title: typeof photoRetouch.title === 'string' ? photoRetouch.title.trim().slice(0, 160) : '',
+      category: typeof photoRetouch.category === 'string' ? photoRetouch.category.trim().slice(0, 40) : '',
+    }
+  }
   const lora = normalizeLoraSpec(source.styleLora)
   if (lora.ok && lora.value) body.lora = lora.value
   return body

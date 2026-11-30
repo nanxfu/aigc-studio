@@ -98,6 +98,9 @@ function workshopToolOf(row) {
  * 回落到「工坊加工」——不能让它落到「整图重绘」，那会把一次确定性加工说成重新生成。
  */
 function kindLabelOf(labels, kind, row) {
+  if (row && row.photoRetouch && typeof row.photoRetouch.title === 'string' && row.photoRetouch.title.trim()) {
+    return `${pickText(labels.kindPhotoRetouch, '修图图鉴')} · ${row.photoRetouch.title.trim()}`
+  }
   if (kind === 'mesh3d') return pickText(labels.kindMesh3d, '3D')
   if (kind === 'workshop') {
     const toolLabels = labels.workshopTools && typeof labels.workshopTools === 'object' ? labels.workshopTools : {}
@@ -144,7 +147,7 @@ function VersionRow(props) {
   if (summary.active) classes.push('has-draft')
   if (row.sourceDeleted) classes.push('is-orphan')
   const depth = Number.isFinite(Number(row.depth)) ? Math.max(0, Math.floor(Number(row.depth))) : 0
-  const title = row.kind === 'workshop' ? `${row.versionLabel || 'v1'} · ${rowSummary}` : (row.prompt || row.path)
+  const title = row.kind === 'workshop' ? `${row.versionLabel || 'v1'} · ${rowSummary}` : (row.photoRetouch?.title ? `${row.versionLabel || 'v1'} · ${row.photoRetouch.title}` : (row.prompt || row.path))
   const draftItems = summary.items.map((key) => {
     const itemLabels = labels.draftItems && typeof labels.draftItems === 'object' ? labels.draftItems : {}
     return pickText(itemLabels[key], key)

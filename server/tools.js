@@ -525,7 +525,15 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
           tags: Array.isArray(args.tags) ? args.tags : [],
           limit: args.limit,
         })
-        return { text: describePhotoRetouchResult(result) }
+        return {
+          text: describePhotoRetouchResult(result),
+          data: {
+            domain: 'photo-retouch',
+            items: result.items,
+            total: result.total,
+            limit: result.limit,
+          },
+        }
       }
       const presetId = typeof args.presetId === 'string' ? args.presetId : ''
       const result = searchRecipes({

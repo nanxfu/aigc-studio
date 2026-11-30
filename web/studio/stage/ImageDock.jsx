@@ -45,6 +45,7 @@ export function ImageDock(props) {
     noTargetTitle,
     // M4.2a 资产工坊组：「进工坊」页内入口。
     onOpenWorkshop,
+    onOpenPhotoAtlas,
     onMesh3d,
     targetAvailable = true,
   } = props
@@ -145,6 +146,11 @@ export function ImageDock(props) {
         onClick={targetAvailable ? () => { if (moreRef.current) moreRef.current.open = false; onOpenWorkshop() } : undefined}>
         <Icon name="frame" size={15} />{t('studio.imageTool.enterWorkshop')}
       </button>
+      {onOpenPhotoAtlas ? <button type="button" className="ofs-dock-button ofs-dock-atlas" disabled={!targetAvailable}
+        title={!targetAvailable ? (noTargetTitle || undefined) : undefined}
+        onClick={targetAvailable ? () => { if (moreRef.current) moreRef.current.open = false; onOpenPhotoAtlas() } : undefined}>
+        <Icon name="palette" size={15} />{t('studio.photoAtlas.open')}
+      </button> : null}
       {onMesh3d ? <button type="button" className="ofs-dock-button" disabled={!targetAvailable}
         onClick={() => { if (moreRef.current) moreRef.current.open = false; onMesh3d() }}>
         <Icon name="cube" size={15} />{t('studio.mesh3d.convert')}

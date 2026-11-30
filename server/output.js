@@ -622,6 +622,18 @@ export async function saveJobOutput(ctx, job, results) {
     params: job.params,
     images: records,
   }
+  if (job.params?.photoRetouch && typeof job.params.photoRetouch === 'object') {
+    const source = job.params.photoRetouch
+    const id = typeof source.id === 'string' ? source.id.trim().slice(0, 160) : ''
+    if (id) {
+      meta.photoRetouch = {
+        source: source.source === 'ys-atlas' ? 'ys-atlas' : 'photo-retouch',
+        id,
+        title: typeof source.title === 'string' ? source.title.trim().slice(0, 160) : '',
+        category: typeof source.category === 'string' ? source.category.trim().slice(0, 40) : '',
+      }
+    }
+  }
   // 精度档（Q-04）：只有显式选择过的任务才写入；旧产物没有这些字段，读取端按 null 处理。
   // 不把完整的 variant pipeline 写进 meta，只保留用户可复现/可追溯的公开标识。
   if (job.variantId) {
@@ -829,6 +841,15 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
   const referenceSources = Array.isArray(meta.referenceSources)
     ? meta.referenceSources.map(outputImagePathOf).filter(Boolean)
     : []
+  const photoRetouch = meta.photoRetouch && typeof meta.photoRetouch === 'object' && !Array.isArray(meta.photoRetouch)
+    && typeof meta.photoRetouch.id === 'string' && meta.photoRetouch.id.trim()
+    ? {
+        source: meta.photoRetouch.source === 'ys-atlas' ? 'ys-atlas' : 'photo-retouch',
+        id: meta.photoRetouch.id.trim().slice(0, 160),
+        title: typeof meta.photoRetouch.title === 'string' ? meta.photoRetouch.title.trim().slice(0, 160) : '',
+        category: typeof meta.photoRetouch.category === 'string' ? meta.photoRetouch.category.trim().slice(0, 40) : '',
+      }
+    : null
   // 资产工坊（M4.2）：本机确定性算子产物与 GPU 后处理算子产物共用同一套字段。
   //  - workshop：是否工坊产物（旧产物 false）；
   //  - workshopTool：工具 id，必须命中契约白名单才透传（手改 meta 的脏值按 null）；
@@ -885,6 +906,7 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     // 客户端「带回参数」与舞台提示词需要完整参数；只回显 prompt 会让历史图无法复现。
     params: meta.params ?? null,
     prompt: meta.params?.prompt ?? '',
+    photoRetouch,
     images,
     sourceImage,
     rootImage,

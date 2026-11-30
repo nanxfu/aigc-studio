@@ -83,6 +83,7 @@ function emptyDraft() {
     // 不进 workDrafts（避免几 MB 的快照进入 LRU 表），重开时由编辑器重新导出。
     outpaint: defaultOutpaint(),
     canvas: null,
+    photoRetouch: null,
   }
 }
 
@@ -303,6 +304,8 @@ export function useImageTool({
     targetPath: draft.target ? draft.target.path : '',
     preset,
     prompt: draft.prompt,
+    photoRetouch: draft.photoRetouch,
+    setPhotoRetouch,
     targetPrompt: draft.target ? draft.target.prompt : '',
     mask: draft.mask,
     canvas: draft.canvas,
@@ -312,6 +315,20 @@ export function useImageTool({
   function setPrompt(value) {
     const text = String(value ?? '').slice(0, LIMITS.prompt.maxChars)
     setDraft((prev) => (prev.prompt === text ? prev : { ...prev, prompt: text }))
+  }
+
+  function setPhotoRetouch(source) {
+    const item = source && typeof source === 'object' ? source : null
+    if (!item) return false
+    setDraft((prev) => ({
+      ...prev,
+      photoRetouch: {
+        id: typeof item.id === 'string' ? item.id : '',
+        title: typeof item.title === 'string' ? item.title : '',
+        category: typeof item.category === 'string' ? item.category : '',
+      },
+    }))
+    return true
   }
 
   /**
@@ -844,6 +861,7 @@ export function useImageTool({
         preset: currentPreset,
         presets: requestPresets,
         prompt: current.prompt,
+        photoRetouch: current.photoRetouch,
         strength: current.strength,
         canvas: current.canvas,
         variantId: current.variantId,
@@ -858,6 +876,7 @@ export function useImageTool({
         preset: currentPreset,
         presets: requestPresets,
         prompt: current.prompt,
+        photoRetouch: current.photoRetouch,
         strength: current.strength,
         mask: current.mask,
         variantId: current.variantId, styleLora: current.styleLora,

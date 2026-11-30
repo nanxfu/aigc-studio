@@ -314,6 +314,16 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
           emit({ type: 'job-bound', step: steps, toolCallId: event.toolCallId, ...binding })
         }
 
+        if (result.details?.data?.domain === 'photo-retouch' && Array.isArray(result.details.data.items)) {
+          emit({
+            type: 'photo-atlas',
+            step: steps,
+            toolCallId: event.toolCallId,
+            items: result.details.data.items,
+            total: result.details.data.total,
+          })
+        }
+
         // 探索预算计数：只统计实际成功入队 / 落地的生图张数，提交失败不白扣预算。
         if (exploreMode && EXPLORE_GEN_TOOLS.has(event.toolName)) {
           const produced = producedExploreCount(event.toolName, toolImages, result, event.isError)
@@ -342,6 +352,7 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
             name: event.toolName,
             ok: !event.isError,
             text,
+            ...(result.details?.data ? { data: result.details.data } : {}),
             ...(toolImages.length > 0 ? { images: toolImages } : {}),
           })
         }

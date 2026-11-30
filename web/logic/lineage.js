@@ -411,6 +411,7 @@ export function buildLineage(input) {
         height: numberOrNull(image.height),
         seed: image.seed === undefined ? null : image.seed,
         prompt: textOf(item.prompt),
+        photoRetouch: item.photoRetouch && typeof item.photoRetouch === 'object' ? item.photoRetouch : null,
         presetId: textOf(item.presetId),
         itemKey,
         item,
@@ -493,6 +494,9 @@ export function buildLineage(input) {
       height: numberOrNull(job.params && job.params.height),
       seed: null,
       prompt: textOf(job.params && job.params.prompt),
+      photoRetouch: job.params && job.params.photoRetouch && typeof job.params.photoRetouch === 'object'
+        ? job.params.photoRetouch
+        : null,
       presetId: textOf(job.presetId) || textOf(job.params && job.params.presetId),
       itemKey: path,
       item: null,

@@ -20,6 +20,7 @@ import { ChatMarkdown } from './chat/ChatMarkdown.jsx'
 import { ChatResultGrid, FocusActionBar, ThreadImage } from './chat/ChatResultGrid.jsx'
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
+import { PhotoRetouchRecommendation } from './chat/PhotoRetouchRecommendation.jsx'
 
 const MIRROR_TOOL_IDS = Object.freeze(['inpaint', 'img2img', 'upscale', 'outpaint'])
 
@@ -463,6 +464,19 @@ export function ChatPanel(props) {
         ) : null}
 
         <AgentStepTimeline t={t} message={message} />
+
+        {message.photoAtlas ? (
+          <PhotoRetouchRecommendation
+            t={t}
+            items={message.photoAtlas.items}
+            stageEntry={stageImage}
+            onApply={(prompt, mode, atlasItem) => {
+              const entry = library && library.selected && library.selected.image ? library.selected : null
+              if (!entry || !prompt) return false
+              return actions.openImageTool(mode === 'inpaint' ? 'inpaint' : 'img2img', entry, { atlasPrompt: prompt, keepPanel: true, photoRetouch: atlasItem })
+            }}
+          />
+        ) : null}
 
         {message.exploreProgress ? (
           <ExploreProgress t={t} progress={message.exploreProgress} showDone={true} />
