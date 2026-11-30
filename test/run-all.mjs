@@ -58,6 +58,7 @@ const hostGroup = [
   'kaggle-direct.mjs',
   'kaggle-oauth.mjs',
   'colab-oauth.mjs',
+  'colab-reliability.mjs',
   'host-log.mjs',
   'host-log-events.mjs',
   'kernel-package.mjs',

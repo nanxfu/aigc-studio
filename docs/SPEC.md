@@ -46,7 +46,7 @@
 下次 DSH 启动或插件热重载时，Host 先读取该记录：`/health` 探活成功则直接接管；地址失效但有 `topic`
 则回 ntfy 会合点重新取隧道地址；Kernel 已结束或记录不可用时尽力关机并删除记录。
 新写入的 `session.json` 包含 `workshopUsed` 与 `startInitiator`（`user` / `job` / `workshop-job`）；旧记录缺字段时分别按 `false` / `null` 处理。
-记录含远端 Bearer Token，只落盘、不进任何日志与对外快照；`session/stop` 与成功的 `dispose` 会删除它。
+记录含远端 Bearer Token，只落盘、不进任何日志与对外快照；成功的 `session/stop` 与成功的 `dispose` 会删除它。Colab 释放失败时保留现场，返回 `error / remote_error` 并显示“释放未确认”，不报告已关机；切换来源也须先确认旧 Colab 实例释放。
 开发模式（`devEndpoint`）不读写该记录。
 
 **记录版本（M3.0）**：notebook 型来源（Kaggle / Colab）仍写 `version: 1` 的扁平记录，旧客户端可读；
@@ -61,15 +61,17 @@
 **卸载补清理（0.8.1 / M3.6）**：`dispose()` 不阻塞卸载，关机或删除容器只是 best-effort。若通知没能发出或失败，
 Host 会**同步**把补清理所需的最小信息写入 `<workspace>/.aigc-studio/pending-cleanup.json`
 （原子写，目录 0700 / 文件 0600），并删除 `session.json`（用户已明确退出，下次启动不应被 `restore()` 接手）。
-Kaggle / Colab 记录含 `endpointUrl / token / kernelId / topic`；Salad 记录只含 `groupName`（API Key 从当前加密配置读取）。
+Kaggle 记录含 `endpointUrl / token / kernelId / topic`；Colab 只需 `handle.assignmentEndpoint`、可选 `kernelId / accountId`，释放凭据从当前 OAuth 存储读取，不要求隧道就绪；Salad 记录只含 `groupName`（API Key 从当前加密配置读取）。
 下次插件启动时先 `cleanupPendingSession()`，再执行 `restore()`：
 
 - 补发成功 → 清掉待清理记录与残留会话记录；
 - 补发失败 → `attempts` 累加后保留，等待下次启动再试；
-- Kaggle / Colab：记录超过 24 小时（Kernel 最长运行 3 小时，视为已结束）、补发满 5 次或地址不可信 → 丢弃并记一条 warn。
+- Kaggle：记录超过 24 小时、补发满 5 次或地址不可信 → 丢弃并记一条 warn；Colab 的旧单条 pending-cleanup 仍按 24 小时/5 次处理，但独立 assignment 责任记录不因此丢弃。
 - Salad：不设 TTL / 尝试次数上限；只要记录还在就持续尝试 `DELETE /containers/{groupName}`，成功或 API 明确 404 后清记录，避免残留容器继续按秒计费。
 
 记录含远端 Bearer Token，只落盘、不进日志；开发模式（`devEndpoint`）不写该记录。
+
+**Colab 独立实例责任记录（2026-11-30）**：`<workspace>/.aigc-studio/colab-assignments/<sha256>.json` 每个申请/实例一条。申请前登记随机 `requestId`（原始 nbh）、加速器、High-RAM 与账号指纹；收到分配结果后立即登记 `endpoint / kernelId / accountId / cleanup / savedAt` 并移除申请记录。初始化和释放失败保留记录，避免单条 pending-cleanup 被后续实例覆盖。启动先清理遗留责任，保留有有效 session 记录且未请求清理的活跃实例。申请 POST 响应丢失时仅以同 nbh 做 GET 核对，不再 POST；无法确认则阻止新增分配，保留记录供核对。记录不含 OAuth 或代理 token。旧账号资源未释放时阻止替换为另一账号；旧版没有账号指纹的记录保持兼容。协议与真机验证边界见 [Colab 审计与修补记录](COLAB_PROVIDER_AUDIT_2026-11-30.md)。
 
 **排队分级与「换新实例重排」（0.12.0）**：Kaggle 免费 GPU 的排队时长不稳定——本机历史日志里 6 次正常会话从推送完成到
 隧道会合约 14–22 秒（从会话启动算 18–30 秒；Kernel 日志反推容器启动在推送后 3–6 秒），但偶发队列条目卡住（45 分钟仍
@@ -1403,8 +1405,10 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 - **GET 响应**：`{ "ok": true, "login": LoginView, "auth": { "authorized": boolean, "email": string | null } }`
 - **POST 请求体**：`{ "action": "start" | "cancel" | "submit-code", "code"?: string }`
   - `start` 发起 Google OAuth 授权（`browser` 与 `manual` 均使用 `http://localhost:<port>` 本地回环回调，Google 已拒绝远程粘贴页）；
-  - `submit-code` 支持粘贴完整回跳 URL（`http://localhost:.../?code=...`）或授权码正文；
-  - 成功后原子写入 `~/.aigc-studio/colab-credentials.json`（权限 `0600`），仅返回脱敏状态与邮箱，绝不回传或打印任何令牌。
+  - 每次 attempt 使用独立 PKCE S256；`submit-code` 支持粘贴完整回跳 URL（`http://localhost:.../?code=...&state=...`）或由本次 PKCE verifier 绑定的授权码正文。完整 URL 必须匹配本次 origin、端口、根路径与 state；无关回调不终止正常登录，自动/手动回调只消费一次。
+  - 换码只取得结果，不写盘；校验当前 attempt、refresh token 与 Colab scope 后统一提交。取消、失败及旧账号迟到的刷新均不能覆盖新凭据，无邮箱时同样提交。
+  - standalone/桌面默认写 `<appData>/credentials/colab-credentials.json`；`AIGC_STUDIO_COLAB_CREDENTIALS`（旧名 `IMAGEN_COLAB_CREDENTIALS`）可覆盖，模块独立使用时回退 `~/.aigc-studio/colab-credentials.json`。原子写、目录 `0700`/文件 `0600`；桌面提供主密钥时使用 AES-256-GCM，旧明文兼容，无主密钥时仍按文件权限回退。缺密钥的脚本不能读取或覆盖已有密文。
+  - access token 过期后按凭据版本合并后台刷新，接受轮换 refresh token；控制面 401 先静默刷新重试一次，网络错误保留凭据，确定失效才标记重新授权。`auth` 为本地凭据摘要而非每次在线验证；凭据变化同步更新摘要，历史 `done` 不覆盖失效事实。仅返回脱敏状态与邮箱，绝不回传或打印令牌。
 
 ### 2.7 创作助手模型与 Agent（app-settings / llm-models / agent-chat）
 

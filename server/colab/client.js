@@ -15,12 +15,14 @@
  * 本文件不依赖任何第三方包；要求 Node ≥ 22（原生 fetch / WebSocket）。
  */
 
-import { createHash, randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { createHash, createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { META_DIR } from '../paths.js'
+import { writeFileAtomic, writeFileAtomicSync } from '../fs-atomic.js'
 
 /* ------------------------------------------------------------------ 常量 */
 
@@ -100,11 +102,13 @@ export function mask(value) {
 }
 
 export class ProbeError extends Error {
-  constructor(message, { status = 0, body = '' } = {}) {
+  constructor(message, { status = 0, body = '', code = null, reason = null } = {}) {
     super(message)
     this.name = 'ProbeError'
     this.status = status
     this.body = body
+    this.code = code
+    this.reason = reason
   }
 }
 
@@ -127,26 +131,87 @@ export function credentialsPath() {
 
 /** 原子写 + 尽量收紧权限；Windows 上 chmod 无效但不报错。 */
 async function writePrivateJson(path, data) {
-  await mkdir(dirname(path), { recursive: true })
-  const temp = `${path}.tmp-${process.pid}`
-  await writeFile(temp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 })
-  await rename(temp, path)
-  await chmod(path, 0o600).catch(NOOP)
+  await writeFileAtomic(path, `${JSON.stringify(data, null, 2)}\n`, { dirMode: 0o700, fileMode: 0o600 })
 }
 
-export async function readCredentials() {
+function credentialKey() {
+  const raw = process.env.AIGC_STUDIO_CREDENTIAL_KEY
+  return /^[a-f0-9]{64}$/i.test(raw ?? '') ? Buffer.from(raw, 'hex') : null
+}
+
+function encodeCredentials(record) {
+  const key = credentialKey()
+  if (!key) return record
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const data = Buffer.concat([cipher.update(JSON.stringify(record), 'utf8'), cipher.final()])
+  return { enc: 'aes-256-gcm', iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') }
+}
+
+export async function readCredentials(path = credentialsPath()) {
+  let raw
   try {
-    const raw = await readFile(credentialsPath(), 'utf8')
-    return jsonOrNull(raw)
-  } catch {
-    return null
+    // 小凭据文件同步读取并关闭句柄，避免 Windows 并发读句柄阻塞原子 rename。
+    raw = jsonOrNull(readFileSync(path, 'utf8'))
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
   }
+  if (raw?.enc !== 'aes-256-gcm') return raw
+  const key = credentialKey()
+  if (!key) throw new ProbeError('Colab 凭据受系统保护，请通过桌面应用访问', { code: 'remote_error', reason: 'credentials_locked' })
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(raw.iv, 'base64'))
+  decipher.setAuthTag(Buffer.from(raw.tag, 'base64'))
+  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(raw.data, 'base64')), decipher.final()]).toString('utf8'))
 }
 
-export async function writeCredentials(tokens) {
+const credentialWrites = new Map()
+const tokenRefreshes = new Map()
+const credentialListeners = new Set()
+
+export function onCredentialsChanged(listener) {
+  credentialListeners.add(listener)
+  return () => credentialListeners.delete(listener)
+}
+
+/** guard is checked immediately before a synchronous atomic commit: cancel cannot race rename. */
+export function writeCredentials(tokens, { path = credentialsPath(), isCurrent = () => true, expectedRevision } = {}) {
+  const task = (credentialWrites.get(path) ?? Promise.resolve()).catch(NOOP).then(async () => {
+    // 同时验证现有加密文件可读，开发脚本缺主密钥时不能把密文覆盖成明文。
+    const current = await readCredentials(path)
+    if (expectedRevision !== undefined) {
+      if (credentialRevision(current) !== expectedRevision) return false
+    }
+    if (!isCurrent()) return false
+    writeFileAtomicSync(path, `${JSON.stringify(encodeCredentials(tokens), null, 2)}\n`, { dirMode: 0o700, fileMode: 0o600 })
+    for (const listener of credentialListeners) {
+      try { listener(tokens, path) } catch {}
+    }
+    return path
+  })
+  credentialWrites.set(path, task)
+  void task.finally(() => { if (credentialWrites.get(path) === task) credentialWrites.delete(path) }).catch(NOOP)
+  return task
+}
+
+function credentialRevision(record) {
+  return record ? createHash('sha256').update(JSON.stringify(record)).digest('hex') : null
+}
+
+export function isColabAuthError(error) {
+  return error?.code === 'auth_required' || error?.status === 401 || ['invalid_grant', 'invalid_token'].includes(error?.code)
+}
+
+export function credentialAccount(record) {
+  const identity = accountFromIdToken(record?.idToken)?.sub || record?.email?.toLowerCase()
+  return identity ? createHash('sha256').update(identity).digest('hex') : null
+}
+
+async function invalidateAccessToken(token) {
   const path = credentialsPath()
-  await writePrivateJson(path, tokens)
-  return path
+  const record = await readCredentials(path)
+  if (record?.accessToken !== token) return
+  await writeCredentials({ ...record, invalidatedAt: new Date().toISOString() }, { path, expectedRevision: credentialRevision(record) })
 }
 
 /* ------------------------------------------------------------------ OAuth */
@@ -164,7 +229,7 @@ function formEncode(pairs) {
  *  - remote：官方 CLI 同款粘贴码（稳，但需要人复制粘贴）；
  *  - loopback：`http://localhost:<port>`（体验好，M0 要实测是否被 Google 拦）。
  */
-export function buildAuthUrl({ redirectUri, scopes = OAUTH.scopesMinimal, loginHint = '', state = '' }) {
+export function buildAuthUrl({ redirectUri, scopes = OAUTH.scopesMinimal, loginHint = '', state = '', codeChallenge }) {
   const params = formEncode({
     client_id: OAUTH.clientId,
     redirect_uri: redirectUri,
@@ -174,6 +239,8 @@ export function buildAuthUrl({ redirectUri, scopes = OAUTH.scopesMinimal, loginH
     include_granted_scopes: 'true',
     prompt: 'consent',
     state: state || undefined,
+    code_challenge: codeChallenge,
+    code_challenge_method: codeChallenge ? 'S256' : undefined,
     // 官方 CLI 用它让 Google 在落地页直接显示授权码；loopback 模式不能带。
     token_usage: redirectUri === OAUTH.remoteRedirect ? 'remote' : undefined,
     login_hint: loginHint || undefined,
@@ -192,7 +259,7 @@ async function tokenRequest(payload) {
   const body = jsonOrNull(text)
   if (!res.ok) {
     const reason = body?.error_description || body?.error || text.slice(0, 200)
-    throw new ProbeError(`换取令牌失败：${reason}`, { status: res.status, body: text })
+    throw new ProbeError(`换取令牌失败：${reason}`, { status: res.status, code: body?.error, body: text })
   }
   if (!body?.access_token) throw new ProbeError('令牌响应缺少 access_token', { body: text })
   return body
@@ -213,14 +280,15 @@ export function normalizeAuthCode(input) {
   return text
 }
 
-/** 用授权码换令牌，并把 refresh_token / 过期时间一起落盘。 */
-export async function exchangeCode({ code, redirectUri, scopes = OAUTH.scopesMinimal }) {
+/** 换码不写盘；调用方确认登录仍有效后显式提交。 */
+export async function exchangeCode({ code, redirectUri, scopes = OAUTH.scopesMinimal, codeVerifier }) {
   const body = await tokenRequest({
     code: normalizeAuthCode(code),
     client_id: OAUTH.clientId,
     client_secret: OAUTH.clientSecret,
     redirect_uri: redirectUri,
     grant_type: 'authorization_code',
+    code_verifier: codeVerifier,
   })
   const record = {
     version: 1,
@@ -234,39 +302,56 @@ export async function exchangeCode({ code, redirectUri, scopes = OAUTH.scopesMin
     redirectUri,
     obtainedAt: new Date().toISOString(),
   }
-  await writeCredentials(record)
   return record
 }
 
 /**
  * 取可用的 access_token：未过期直接用，过期且有 refresh_token 就刷新。
- * 刷新失败时清理并抛错，交给上层提示重新授权。
+ * 确定失效才标记重新授权；网络失败保留凭据，旧请求不能覆盖新登录。
  */
 export async function accessToken({ log = makeLog() } = {}) {
-  const record = await readCredentials()
-  if (!record?.accessToken) {
-    throw new ProbeError('尚未授权 Google / Colab，请在工作台设置或指引卡完成登录。')
-  }
+  const path = credentialsPath()
+  const record = await readCredentials(path)
+  if (!record?.accessToken || record.invalidatedAt) throw new ProbeError('尚未授权 Google / Colab，请完成登录。', { code: 'auth_required' })
   const fresh = record.expiresAt && record.expiresAt - 60_000 > Date.now()
   if (fresh) return record.accessToken
-  if (!record.refreshToken) throw new ProbeError('access_token 已过期且没有 refresh_token，需要重新授权。')
-
-  const body = await tokenRequest({
-    refresh_token: record.refreshToken,
-    client_id: OAUTH.clientId,
-    client_secret: OAUTH.clientSecret,
-    grant_type: 'refresh_token',
-  })
-  const next = {
-    ...record,
-    accessToken: body.access_token,
-    scope: body.scope || record.scope,
-    expiresAt: Date.now() + Number(body.expires_in || 3600) * 1000,
-    refreshedAt: new Date().toISOString(),
-  }
-  await writeCredentials(next)
-  log.info('access_token 已刷新')
-  return next.accessToken
+  if (!record.refreshToken) throw new ProbeError('登录已过期，需要重新授权。', { code: 'auth_required' })
+  const revision = credentialRevision(record)
+  const refreshKey = `${path}:${revision}`
+  if (tokenRefreshes.has(refreshKey)) return tokenRefreshes.get(refreshKey)
+  const pending = (async () => {
+    let body
+    try {
+      body = await tokenRequest({
+        refresh_token: record.refreshToken,
+        client_id: OAUTH.clientId,
+        client_secret: OAUTH.clientSecret,
+        grant_type: 'refresh_token',
+      })
+    } catch (error) {
+      if (isColabAuthError(error)) {
+        await writeCredentials({ ...record, invalidatedAt: new Date().toISOString() }, { path, expectedRevision: revision })
+      }
+      const current = await readCredentials(path)
+      if (credentialRevision(current) !== revision && current?.accessToken && !current.invalidatedAt) return accessToken({ log })
+      throw error
+    }
+    const next = {
+      ...record,
+      accessToken: body.access_token,
+      refreshToken: body.refresh_token || record.refreshToken,
+      idToken: body.id_token || record.idToken,
+      scope: body.scope || record.scope,
+      expiresAt: Date.now() + Number(body.expires_in || 3600) * 1000,
+      refreshedAt: new Date().toISOString(),
+    }
+    const committed = await writeCredentials(next, { path, expectedRevision: revision })
+    if (!committed) return accessToken({ log })
+    log.info('access_token 已刷新')
+    return next.accessToken
+  })()
+  tokenRefreshes.set(refreshKey, pending)
+  try { return await pending } finally { tokenRefreshes.delete(refreshKey) }
 }
 
 /** 解出 id_token 里的邮箱（不验签，只用于确认登的是哪个账号）。 */
@@ -283,12 +368,16 @@ export function accountFromIdToken(idToken) {
  * @returns {Promise<{ authorized: boolean, email: string | null }>}
  */
 export async function readAuthSummary() {
-  const record = await readCredentials()
-  if (!record || typeof record !== 'object' || !record.accessToken) {
+  return authSummaryOf(await readCredentials())
+}
+
+export function authSummaryOf(record) {
+  if (!record || typeof record !== 'object' || !record.accessToken || record.invalidatedAt) {
     return { authorized: false, email: null }
   }
   const fresh = Number(record.expiresAt) > Date.now() + 60_000
-  const authorized = Boolean(record.refreshToken || fresh)
+  const hasScope = !record.scope || record.scope.split(/\s+/).includes('https://www.googleapis.com/auth/colaboratory')
+  const authorized = Boolean(hasScope && (record.refreshToken || fresh))
   const rawEmail = typeof record.email === 'string' && record.email.trim() ? record.email.trim() : null
   const email = rawEmail || accountFromIdToken(record.idToken)?.email || null
   return { authorized, email }
@@ -317,7 +406,7 @@ function stripXssi(text) {
  */
 export async function colabRequest(
   path,
-  { method = 'GET', params = {}, token, body, xsrf = '', headers: extraHeaders = {}, timeoutMs = 60000, signal } = {},
+  { method = 'GET', params = {}, token, body, xsrf = '', headers: extraHeaders = {}, timeoutMs = 60000, signal, retryAuth = true } = {},
 ) {
   const url = new URL(path, COLAB.domain)
   url.searchParams.set('authuser', '0')
@@ -341,6 +430,21 @@ export async function colabRequest(
   })
   const text = await res.text()
   if (!res.ok) {
+    if (res.status === 401 && token) {
+      if (retryAuth) {
+        const credentialPath = credentialsPath()
+        const record = await readCredentials(credentialPath)
+        if (record?.accessToken === token && record.refreshToken && !record.invalidatedAt) {
+          await writeCredentials({ ...record, expiresAt: 0 }, { path: credentialPath, expectedRevision: credentialRevision(record) })
+          const refreshed = await accessToken()
+          return colabRequest(path, { method, params, token: refreshed, body, xsrf, headers: extraHeaders, timeoutMs, signal, retryAuth: false })
+        }
+        if (record?.accessToken && record.accessToken !== token && !record.invalidatedAt) {
+          throw new ProbeError('Colab 登录已更新，请重试本次操作', { code: 'remote_error', reason: 'credentials_changed' })
+        }
+      }
+      await invalidateAccessToken(token)
+    }
     throw new ProbeError(`${method} ${url.pathname} → ${res.status}`, { status: res.status, body: text.slice(0, 800) })
   }
   const parsed = jsonOrNull(stripXssi(text))
@@ -382,8 +486,7 @@ function assignQuery({ nbh, variant, accelerator, highRam }) {
  * 申请实例。GET 先拿 XSRF token（或直接拿到已有 assignment），再 POST 确认。
  * 与官方 CLI 一致：412 = 实例数/容量超限，400 = 无该加速器权益。
  */
-export async function assign({ token, accelerator = 'L4', highRam = false, variant = null, log = makeLog(), timeoutMs = 180000, signal }) {
-  const nbh = randomUUID()
+export async function assign({ token, accelerator = 'L4', highRam = false, variant = null, log = makeLog(), timeoutMs = 180000, signal, nbh = randomUUID() }) {
   const params = assignQuery({
     nbh,
     variant: variant || (accelerator === 'NONE' ? 'DEFAULT' : 'GPU'),
@@ -419,8 +522,17 @@ export async function assign({ token, accelerator = 'L4', highRam = false, varia
     if (error instanceof ProbeError && error.status === 400) {
       throw new ProbeError(`申请被拒（400）：账号没有 ${accelerator} 的配额或权益。`, { status: 400 })
     }
+    // POST 已发出时，网络中断/5xx 无法证明 VM 未创建；调用方按同一 nbh 核对。
+    error.assignmentUncertain = !error.status || error.status >= 500
     throw error
   }
+}
+
+/** 仅 GET 核对原申请，绝不 POST 分配第二台实例。 */
+export async function lookupAssignment({ token, nbh, accelerator, highRam = false }) {
+  const params = assignQuery({ nbh, accelerator, highRam, variant: accelerator === 'NONE' ? 'DEFAULT' : 'GPU' })
+  const result = await colabRequest(`${COLAB.tun}/assign`, { token, params })
+  return result?.endpoint && result.runtimeProxyInfo ? result : null
 }
 
 /** 释放实例：GET 取 XSRF token → 带 X-Goog-Colab-Token 发 POST。 */
@@ -555,7 +667,7 @@ export class KernelSocket {
     this.log = log
     this.ws = null
     this.pending = new Map()
-    this.closed = false
+    this.closed = true
     this.lastClose = null
     this.beats = 0
   }
@@ -619,12 +731,15 @@ export class KernelSocket {
         reject(new ProbeError('Kernel WS 连接已取消'))
       }
       signal?.addEventListener('abort', onAbort, { once: true })
+      socket.addEventListener('close', () => signal?.removeEventListener('abort', onAbort), { once: true })
       socket.addEventListener('open', () => {
         clearTimeout(timer)
         resolvePromise(socket)
       })
       socket.addEventListener('error', (event) => {
         clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        try { socket.close() } catch {}
         reject(new ProbeError(`Kernel WS 连接失败：${event?.message || 'unknown'}`))
       })
       socket.addEventListener('close', (event) => {
@@ -636,6 +751,7 @@ export class KernelSocket {
 
   #attach(ws) {
     this.ws = ws
+    this.closed = false
     ws.addEventListener('message', (event) => this.#onMessage(event.data))
     ws.addEventListener('close', (event) => {
       this.closed = true
@@ -665,7 +781,8 @@ export class KernelSocket {
     if (msgType === 'status' && message.content?.execution_state === 'idle') {
       clearTimeout(entry.timer)
       this.pending.delete(parent)
-      entry.resolve({ ok: true, output: entry.output.trim() })
+      if (entry.failed || entry.reply?.status === 'error') entry.reject(new ProbeError(`Kernel 执行失败：${entry.output.trim()}`))
+      else entry.resolve({ ok: true, output: entry.output.trim() })
       return
     }
     if (msgType === 'execute_reply') {
@@ -674,6 +791,7 @@ export class KernelSocket {
         entry.output = `${message.content.ename || 'Error'}: ${message.content.evalue || ''}`
       }
     }
+    if (msgType === 'error') entry.failed = true
   }
 
   /** 执行一段代码，等到 iopub idle 视为完成（与官方 CLI 的判据一致）。 */
@@ -721,6 +839,7 @@ export class KernelSocket {
   }
 
   close() {
+    this.closed = true
     try {
       this.ws?.close()
     } catch {}

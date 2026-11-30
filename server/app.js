@@ -24,7 +24,7 @@ import {
 } from '../shared/image-providers.js'
 import { createAgentRuntime } from './agent/runtime.js'
 import { registerAguiTools } from './agent/agui.js'
-import { accessToken as colabAccessToken, ccuInfo as colabCcuInfo } from './colab/client.js'
+import { accessToken as colabAccessToken, ccuInfo as colabCcuInfo, isColabAuthError } from './colab/client.js'
 import { createColabLogin } from './colab/oauth.js'
 import { buildDiagnosticEnv } from './diagnostics.js'
 import { JobQueue } from './jobs.js'
@@ -595,7 +595,8 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
             return probe
           } catch (error) {
             const message = String(error?.message ?? error).slice(0, 300)
-            const isAuth = error?.status === 401 || /未授权|刷新|refresh_token|expired/i.test(message)
+            const isAuth = isColabAuthError(error)
+            if (isAuth) await colabLogin.refreshAuth()
             log.warn('Colab 额度/授权探测异常', message)
             const probe = {
               provider: 'colab',

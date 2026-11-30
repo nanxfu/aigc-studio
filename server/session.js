@@ -552,7 +552,7 @@ export class SessionManager {
    * 返回是否送达：`dispose()` 据此决定是否清掉待清理记录与会话记录。
    */
   shutdownRemote() {
-    const handle = this.handle
+    const handle = this.handle ?? (this.provider.id === 'colab' ? this.provider.lastHandle : null)
     const endpoint = this.session.endpointUrl ?? handle?.endpointUrl ?? null
     const token = this.secret.token
     // Colab 在拿到隧道地址前就可能已经在计费：只要有 provider 句柄就必须释放，
@@ -682,7 +682,8 @@ export class SessionManager {
       if (shouldReplace) {
         // 这次放弃是新一轮启动的一部分：保留新启动的发起方，直到启动真正完成；
         // 否则排队任务取消时无法判断当前实例是否需要回收。
-        await this.abandonActiveSession(abandonReason, { keepEpoch: true, keepInitiator: true })
+        const abandoned = await this.abandonActiveSession(abandonReason, { keepEpoch: true, keepInitiator: true })
+        if (abandoned === false) return this.snapshot()
       }
       if (this.isStale(epoch)) return this.snapshot()
       return this.provision(presetId, epoch, { forceNew: forceNew || shouldReplace, provider: desiredProvider, variantId: resolvedVariantId, runtimePlanBinding: binding })
@@ -716,6 +717,7 @@ export class SessionManager {
     const handle = this.handle
     const folderDir = this.kernelFolder
     const oldProvider = this.provider
+    const oldSession = { ...this.session }
     // 直接调用时递增代次：在飞的 push / 轮询从这一刻起全部失效，不能再写回旧会话状态；
     // 由 start() 调用时代次与 this.starting 已在调用方预先推进，不再重复清掉新代次的 starting。
     if (!keepEpoch) {
@@ -760,7 +762,7 @@ export class SessionManager {
     // 必须调用 provider.teardown：Colab 需要关闭 WS 并 unassign 释放 VM（否则会持续烧 CCU），
     // Kaggle 也会一并清理含 token 的临时目录。
     if (typeof oldProvider?.teardown === 'function') {
-      await oldProvider
+      const released = await oldProvider
         .teardown(
           this,
           { ...(handle ?? {}), endpointUrl: endpoint, token, folderDir },
@@ -768,10 +770,19 @@ export class SessionManager {
         )
         .catch((error) => {
           this.log.debug('放弃会话时释放远端实例失败（忽略）', logText(error?.message ?? error, 200))
+          return { ok: false }
         })
+      if (oldProvider.id === 'colab' && released?.ok === false) {
+        this.handle = handle
+        this.secret = { token, topic: null }
+        this.session = { ...oldSession, state: 'error', detail: '原 Colab 实例释放未确认，请重试关机后切换来源',
+          error: { code: 'remote_error', message: 'Colab 实例尚未释放，已停止切换算力来源' } }
+        await this.persistSession({ force: true })
+        return false
+      }
     }
     // 排队条目可能留在 Kaggle 队列里之后才被调度到，删掉旧 Kernel 避免空转烧配额。
-    if (kernelId) void this.discardStaleKernel(kernelId, reason)
+    if (kernelId && oldProvider.id === 'kaggle') void this.discardStaleKernel(kernelId, reason)
 
     await this.clearPersistedSession()
   }
@@ -1041,7 +1052,8 @@ export class SessionManager {
         localModels: effective.localModels,
       })
 
-      const handle = await this.provider.provision(this.provisionRun(epoch), {
+      const provisioningProvider = this.provider
+      const handle = await provisioningProvider.provision(this.provisionRun(epoch), {
         variantId,
         daemonConfig,
         // 预挂载 Kaggle Dataset（P2.1）：由 kernel-metadata 的 dataset_sources 挂到
@@ -1053,11 +1065,17 @@ export class SessionManager {
         sourcePath: this.options.sourcePath,
         colabGpu: effective.colabGpu,
         colabHighRam: effective.colabHighRam,
-        onProgress: (event) => this.applyProvisionProgress(event),
+        onProgress: (event) => { if (!this.isStale(epoch)) this.applyProvisionProgress(event) },
       })
+      if (this.isStale(epoch)) {
+        if (provisioningProvider.id === 'colab') {
+          await provisioningProvider.teardown(this, handle, { reason: 'abandoned_start' })
+          return this.snapshot()
+        }
+        return this.abandonStart(null, handle?.kernelId ?? null)
+      }
       this.handle = handle
       this.kernelFolder = handle?.folderDir ?? null
-      if (this.isStale(epoch)) return this.abandonStart(null, handle?.kernelId ?? null)
 
       this.watch()
       return this.snapshot()
@@ -1325,21 +1343,31 @@ export class SessionManager {
     let shutdownToken = this.secret.token
     if (!shutdownEndpoint || !shutdownToken) {
       const record = await readSessionRecord(this.ctx)
+      if (!this.handle && record?.provider === 'colab' && this.provider.id === 'colab') this.handle = record.handle
       if (record && isTrustedEndpoint(record.endpointUrl, this.options.trustedTunnelDomains)) {
         shutdownEndpoint = record.endpointUrl
         shutdownToken = record.token
       }
     }
     // 排队阶段主动关机：Kernel 可能仍在 Kaggle 队列里排队，删除它避免之后被调度到空转。
-    if (before === 'provisioning' && kernelId && !this.options.devEndpoint) {
+    if (before === 'provisioning' && kernelId && this.provider.id === 'kaggle' && !this.options.devEndpoint) {
       void this.discardStaleKernel(kernelId, 'stop_while_queued')
     }
     // 关机通知与临时目录清理统一交给 provider（幂等，重复调用不会报错）。
-    await this.provider.teardown(
+    const releaseResult = await this.provider.teardown(
       this,
       { ...(this.handle ?? {}), endpointUrl: shutdownEndpoint, token: shutdownToken, folderDir: this.kernelFolder },
       { removeFolder: true },
     )
+    if (this.provider.id === 'colab' && releaseResult?.ok === false) {
+      const pending = this.pendingCleanupRecord()
+      if (pending) writePendingCleanupSync(this.ctx, pending)
+      this.transition('error')
+      this.session.error = { code: 'remote_error', message: 'Colab 实例释放未确认，请重试关机；实例可能仍在计费' }
+      this.session.detail = this.session.error.message
+      await this.persistSession({ force: true })
+      return this.snapshot()
+    }
     this.kernelFolder = null
     this.handle = null
     this.secret = { token: null, topic: null }

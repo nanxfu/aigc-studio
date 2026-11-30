@@ -721,4 +721,17 @@ await check('渲染：设置抽屉切到 Colab 显示授权状态与「在浏览
   }
 })
 
+await check('Colab 在线凭据已失效时，历史 done 不得继续显示已连接', async () => {
+  const { mountSettingsDrawer, settingsView } = await import('./helpers/client-fixtures.mjs')
+  const mounted = await mountSettingsDrawer({
+    defaultTab: 'compute', colabAuth: { authorized: false, email: null },
+    colabLogin: { login: loginView({ state: 'done', username: 'expired@example.invalid' }), start() {} },
+  }, { view: { ...settingsView, provider: 'colab' } })
+  try {
+    const tree = await mounted.client.rerenderRaw()
+    const badges = findNodes(tree, node => String(node.props?.className ?? '').split(/\s+/).includes('ofs-settings-block-badge'))
+    assert.equal(badges.some(node => collectText(node).join('').includes('已连接')), false)
+  } finally { mounted.client.unmount() }
+})
+
 summary()

@@ -12,7 +12,7 @@
  * 安全约束：code / access_token / refresh_token 绝不进入日志、错误文本与对外视图。
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import { COLAB_LOGIN } from '../../shared/contract.js'
 import { createLogger } from '../log.js'
@@ -34,7 +34,12 @@ import {
   readAuthSummary,
   userInfo,
   writeCredentials,
+  credentialAccount,
+  credentialsPath,
+  onCredentialsChanged,
+  authSummaryOf,
 } from './client.js'
+import { recordedAssignments } from './assignments.js'
 
 const MANUAL_FALLBACK_REDIRECT = 'http://localhost:8765'
 
@@ -104,6 +109,11 @@ export function createColabLogin(options = {}) {
   let attempt = null
   const viewState = createIdleView()
   let authSummaryState = { authorized: false, email: null }
+  const unsubscribe = onCredentialsChanged((record, path) => {
+    if (path !== credentialsPath()) return
+    authSummaryState = authSummaryOf(record)
+    if (!authSummaryState.authorized && viewState.state === 'done') Object.assign(viewState, createIdleView())
+  })
 
   const isoNow = () => new Date(now()).toISOString()
 
@@ -116,13 +126,16 @@ export function createColabLogin(options = {}) {
   }
 
   async function refreshAuth() {
+    const gen = generation
     try {
       const next = await readSummary()
+      if (gen !== generation) return authSummary()
       authSummaryState = {
         authorized: Boolean(next && next.authorized),
         email: next && typeof next.email === 'string' && next.email ? next.email : null,
       }
     } catch {
+      if (gen !== generation) return authSummary()
       authSummaryState = { authorized: false, email: null }
     }
     return authSummary()
@@ -173,7 +186,7 @@ export function createColabLogin(options = {}) {
   async function exchangeAndSave(gen, code, redirectUri) {
     let record
     try {
-      record = await exchange({ code, redirectUri })
+      record = await exchange({ code, redirectUri, codeVerifier: attempt?.codeVerifier })
     } catch (error) {
       if (gen !== generation) return
       return settleFailed(gen, `换取访问令牌失败：${sanitizeMessage(error?.message ?? error)}`)
@@ -182,16 +195,24 @@ export function createColabLogin(options = {}) {
     if (!record?.refreshToken) {
       return settleFailed(gen, '授权响应缺少 refresh_token，请重试并在授权页勾选完整权限')
     }
+    if (record.scope && !record.scope.split(/\s+/).includes('https://www.googleapis.com/auth/colaboratory')) {
+      return settleFailed(gen, '授权响应缺少 Colab 权限，请重新授权并勾选 Colab 权限')
+    }
     const me = await fetchUserInfo(record.accessToken).catch(() => null)
     if (gen !== generation) return
     const email = nonEmptyString(me?.email) || nonEmptyString(accountFromIdToken(record.idToken)?.email) || null
-    if (email && record.email !== email) {
-      try {
-        await persistCredentials({ ...record, email })
-      } catch (error) {
-        if (gen !== generation) return
-        return settleFailed(gen, `写入凭据失败：${sanitizeMessage(error?.message ?? error)}`)
+    try {
+      const account = credentialAccount({ ...record, email })
+      const resources = await recordedAssignments(ctx)
+      if (resources.some(item => item.accountId && item.accountId !== account)) {
+        return settleFailed(gen, '请先释放原 Google 账号的 Colab 实例，再切换账号')
       }
+      if (gen !== generation) return
+      const committed = await persistCredentials({ ...record, email }, { isCurrent: () => gen === generation })
+      if (committed === false) return
+    } catch (error) {
+      if (gen !== generation) return
+      return settleFailed(gen, `写入凭据失败：${sanitizeMessage(error?.message ?? error)}`)
     }
     if (gen !== generation) return
     settleDone(gen, { email })
@@ -213,12 +234,6 @@ export function createColabLogin(options = {}) {
       return
     }
     const pendingAttempt = attempt
-    clearAttemptTimer()
-    const server = pendingAttempt?.server
-    if (server) {
-      pendingAttempt.server = null
-      void closeServer(server)
-    }
     if (gen !== generation || viewState.state !== 'pending' || !pendingAttempt) {
       sendHtml(res, 400, failedHtml)
       return
@@ -227,23 +242,19 @@ export function createColabLogin(options = {}) {
       sendHtml(res, 400, failedHtml)
       return
     }
+    const state = new URL(req.url ?? '/', 'http://localhost').searchParams.get('state')
+    if (state !== pendingAttempt.stateToken || parsed.kind === 'missing') {
+      sendHtml(res, 400, failedHtml)
+      return
+    }
     if (parsed.kind === 'error') {
       sendHtml(res, 400, failedHtml)
       settleFailed(gen, describeOAuthError(parsed.error, parsed.description))
       return
     }
-    if (parsed.kind === 'missing') {
-      sendHtml(res, 400, failedHtml)
-      settleFailed(gen, '授权回调缺少必要参数，请重新发起登录')
-      return
-    }
-    if (parsed.state !== pendingAttempt.stateToken) {
-      sendHtml(res, 400, failedHtml)
-      settleFailed(gen, '授权回调校验失败（state 不匹配），请重新发起登录')
-      return
-    }
     sendHtml(res, 200, colabHtml(true, locale))
     pendingAttempt.callbackHandled = true
+    void cleanupAttempt()
     void exchangeAndSave(gen, parsed.code, pendingAttempt.redirectUri).catch((error) => {
       settleFailed(gen, `登录失败：${sanitizeMessage(error?.message ?? error)}`)
     })
@@ -257,6 +268,7 @@ export function createColabLogin(options = {}) {
       generation: gen,
       mode: requestedMode ?? 'browser',
       stateToken: randomUUID(),
+      codeVerifier: randomBytes(32).toString('base64url'),
       redirectUri: MANUAL_FALLBACK_REDIRECT,
       authorizeUrl: null,
       server: null,
@@ -298,6 +310,7 @@ export function createColabLogin(options = {}) {
     const authorizeUrl = buildUrl({
       redirectUri: attempt.redirectUri,
       state: attempt.stateToken,
+      codeChallenge: createHash('sha256').update(attempt.codeVerifier).digest('base64url'),
     })
     attempt.authorizeUrl = authorizeUrl
     attempt.mode = modeNow
@@ -344,15 +357,26 @@ export function createColabLogin(options = {}) {
   }
 
   async function submitCode(rawCode) {
-    const code = extractAuthorizationCode(rawCode)
-    if (!code) return view()
     if (viewState.state !== 'pending' || !attempt) return view()
+    if (attempt.callbackHandled) return view()
+    const raw = String(rawCode ?? '').trim()
+    if (/^https?:|[?&]state=|[?&]code=/.test(raw)) {
+      let url
+      try { url = new URL(raw) } catch { return view() }
+      const expected = new URL(attempt.redirectUri)
+      if (url.origin !== expected.origin || url.pathname !== '/' || url.username || url.password
+        || url.searchParams.get('state') !== attempt.stateToken) {
+        viewState.message = '回调地址或 state 不匹配，请粘贴本次授权的完整回调地址'
+        return view()
+      }
+    }
+    const code = extractAuthorizationCode(raw)
+    if (!code) return view()
+    // 裸 code 由本次 attempt 独立的 PKCE verifier 绑定。
+    attempt.callbackHandled = true
     const gen = generation
     const redirectUri = attempt.redirectUri
-    clearAttemptTimer()
-    const server = attempt.server ?? null
-    attempt.server = null
-    if (server) await closeServer(server)
+    await cleanupAttempt()
     if (gen !== generation) return view()
     await exchangeAndSave(gen, code, redirectUri)
     return view()
@@ -360,6 +384,7 @@ export function createColabLogin(options = {}) {
 
   async function dispose() {
     generation += 1
+    unsubscribe()
     await cleanupAttempt()
     attempt = null
   }

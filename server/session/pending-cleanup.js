@@ -112,6 +112,7 @@ function normalizeRecord(value) {
       version: PENDING_CLEANUP_VERSION,
       provider: 'colab',
       savedAt,
+      accountId: stringOrNull(value.accountId),
       handle: {
         assignmentEndpoint,
         kernelId: stringOrNull(value.handle?.kernelId),

@@ -40,6 +40,7 @@ import {
   mask,
   readCredentials,
   userInfo,
+  writeCredentials,
 } from './lib.mjs'
 
 const args = process.argv.slice(2)
@@ -207,6 +208,8 @@ async function runLoopback() {
     server.close()
     log.info('已收到授权码，正在换取令牌…')
     const record = await exchangeCode({ code: authCode, redirectUri, scopes })
+    if (!record.refreshToken) throw new Error('授权响应缺少 refresh_token，保留原凭据')
+    await writeCredentials(record)
     await reportAuthorized(record)
   } catch (error) {
     clearTimeout(timer)
@@ -237,6 +240,8 @@ async function exchangeWithCode() {
   }
   log.info(`用授权码换取令牌（redirect_uri=${pending.redirectUri}）…`)
   const record = await exchangeCode({ code, redirectUri: pending.redirectUri, scopes: pending.scopes || scopes })
+  if (!record.refreshToken) throw new Error('授权响应缺少 refresh_token，保留原凭据')
+  await writeCredentials(record)
   await reportAuthorized(record)}
 
 async function main() {

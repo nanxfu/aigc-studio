@@ -15,10 +15,13 @@
 
 import { buildRemoteLauncher } from '../kernel.js'
 import { META_DIR } from '../paths.js'
+import { randomUUID } from 'node:crypto'
+import { rememberAssignment, rememberAssignmentRequest, forgetAssignment, recordedAssignments } from './assignments.js'
 import {
   PENDING_CLEANUP_MAX_ATTEMPTS,
   clearPendingCleanup,
   isPendingCleanupExpired,
+  readPendingCleanup,
 } from '../session/pending-cleanup.js'
 import { ProviderError } from '../providers/provider.js'
 import {
@@ -33,6 +36,11 @@ import {
   tfeKeepAlive,
   unassign,
   uploadFile,
+  readCredentials,
+  credentialAccount,
+  isColabAuthError,
+  listKernels,
+  lookupAssignment,
 } from './client.js'
 
 const BOOTSTRAP_PATH = '/content/imagen_bootstrap.py'
@@ -96,7 +104,8 @@ export class ColabProvider {
     try {
       return await accessToken({ log: this.log })
     } catch (error) {
-      throw new ProviderError('auth_required', this.authHint, { cause: error })
+      throw new ProviderError(isColabAuthError(error) ? 'auth_required' : 'remote_error',
+        isColabAuthError(error) ? this.authHint : '暂时无法访问 Colab 凭据或网络，请稍后重试', { cause: error })
     }
   }
 
@@ -124,10 +133,28 @@ export class ColabProvider {
   async #beat(handle, { signal = null } = {}) {
     const session = this.#sessionOf(handle)
     if (!session) throw new ProviderError('session_ended', 'Colab 会话已释放')
-    if (session.socket.closed) {
+    if (session.beatInFlight) return session.beatInFlight
+    const beat = this.#executeBeat(handle, session, signal)
+    session.beatInFlight = beat
+    try { return await beat } finally { if (session.beatInFlight === beat) session.beatInFlight = null }
+  }
+
+  async #executeBeat(handle, session, signal) {
+    if (!session.socket || session.socket.closed || session.socket.ws?.readyState !== 1) {
       await this.#refreshProxyIfNeeded(handle)
+      if (this.#sessionOf(handle) !== session) throw new ProviderError('session_ended', 'Colab 会话已释放')
+      if (!handle.kernelId) {
+        const kernels = await listKernels(this.#assignmentOf(handle))
+        // 保活不执行用户代码；无现存 Kernel 时可建一个空 Kernel。
+        handle.kernelId = kernels[0]?.id ?? await createKernel(this.#assignmentOf(handle))
+      }
+      session.socket?.close()
       session.socket = new KernelSocket(this.#assignmentOf(handle), handle.kernelId, { log: this.log })
       await session.socket.connect({ retries: 2, signal })
+      if (this.#sessionOf(handle) !== session) {
+        session.socket.close()
+        throw new ProviderError('session_ended', 'Colab 会话已释放')
+      }
     }
     await session.socket.execute(BEAT_CODE, { timeoutMs: 25000 })
     this.lastBeatAt = Date.now()
@@ -142,9 +169,16 @@ export class ColabProvider {
     // 优先用本次会话读到的实时设置，构造时的 options 只作兜底。
     const gpu = String(colabGpu || this.options.colabGpu || 'L4').toUpperCase()
     const token = await this.#token()
+    const accountId = credentialAccount(await readCredentials())
+    // 未释放的旧 VM 先清理，失败时阻止继续分配，避免重试累积费用。
+    if (!await this.cleanupAssignments()) throw new ProviderError('remote_error', '旧 Colab 实例尚未释放，请检查网络或原账号后重试')
+    await this.#assertAccount(accountId)
+    if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
 
     onProgress({ phase: 'push', detail: `正在申请 Colab ${gpu} 实例`, persist: false })
     let assignment
+    const requestId = randomUUID()
+    rememberAssignmentRequest(this.ctx, { requestId, accelerator: gpu, highRam: Boolean(colabHighRam), accountId })
     try {
       assignment = await assign({
         token,
@@ -152,8 +186,10 @@ export class ColabProvider {
         highRam: Boolean(colabHighRam),
         log: this.log,
         signal: run.signal,
+        nbh: requestId,
       })
     } catch (error) {
+      if (!error.assignmentUncertain) await forgetAssignment(this.ctx, requestId)
       if (error instanceof ProbeError && error.status === 400) {
         throw new ProviderError('gpu_unavailable', `账号没有 ${gpu} 的配额或权益：先换一档 GPU 再试`)
       }
@@ -171,9 +207,14 @@ export class ColabProvider {
       proxyTokenExpiresAt: Date.now() + Number(assignment.runtimeProxyInfo?.tokenExpiresInSeconds ?? 3600) * 1000,
       kernelId: null,
       endpointUrl: null,
+      accountId,
     }
 
+    this.lastHandle = handle
     try {
+      rememberAssignment(this.ctx, handle)
+      await forgetAssignment(this.ctx, requestId)
+      if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
       onProgress({ phase: 'push', detail: '实例就绪，正在上传远端代码', persist: false })
       const launcher = await buildRemoteLauncher({
         config: {
@@ -190,10 +231,11 @@ export class ColabProvider {
       handle.kernelId = await createKernel(this.#assignmentOf(handle))
       onProgress({ phase: 'queue', kernelId: handle.kernelId, detail: '远端代码已启动，等待隧道地址', persist: false })
       const socket = new KernelSocket(this.#assignmentOf(handle), handle.kernelId, { log: this.log })
+      this.sessions.set(handle.assignmentEndpoint, { socket, handle })
+      rememberAssignment(this.ctx, handle)
       await socket.connect({ signal: run.signal })
       await socket.execute(START_DAEMON_CODE, { timeoutMs: 90000 })
-      this.sessions.set(handle.assignmentEndpoint, { socket, handle })
-      this.lastHandle = handle
+      if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
       onProgress({ phase: 'queue', detail: '远端 daemon 已启动，等待隧道地址', persist: false })
       return handle
     } catch (error) {
@@ -259,6 +301,7 @@ export class ColabProvider {
 
   async #doKeepAlive(handle) {
     const now = Date.now()
+    await this.#assertAccount(handle.accountId)
     let usage = null
     if (now - this.lastRefreshAt > TOKEN_REFRESH_MS) {
       await this.#refreshProxyIfNeeded(handle, { force: true }).catch(() => false)
@@ -294,7 +337,14 @@ export class ColabProvider {
       this.sessions.delete(endpoint)
     }
     if (!endpoint) return { ok: true, detail: 'no-assignment' }
+    const recorded = (await recordedAssignments(this.ctx)).find(record => record.endpoint === endpoint)
+    const accountId = target.accountId ?? recorded?.accountId
+    // 先同步记录责任，即便之后断网或进程退出也不丢失。
+    try { rememberAssignment(this.ctx, target, { cleanup: true }) } catch (error) {
+      this.log.warn('colab_cleanup_record_failed', String(error?.message ?? error))
+    }
     try {
+      await this.#assertAccount(accountId)
       await unassign({ token: await this.#token(), endpoint, log: this.log })
     } catch (error) {
       const status = error instanceof ProbeError ? error.status : 0
@@ -305,6 +355,9 @@ export class ColabProvider {
         return { ok: false, detail: String(error?.message ?? error) }
       }
     }
+    await forgetAssignment(this.ctx, endpoint)
+    const pending = await readPendingCleanup(this.ctx)
+    if (pending?.provider === 'colab' && pending.handle?.assignmentEndpoint === endpoint) await clearPendingCleanup(this.ctx)
     if (this.lastHandle?.assignmentEndpoint === endpoint) this.lastHandle = null
     return { ok: true }
   }
@@ -321,6 +374,7 @@ export class ColabProvider {
       endpointUrl: session?.endpointUrl ?? null,
       kernelId: handle.kernelId ?? null,
       attempts: 0,
+      accountId: handle.accountId ?? null,
     }
   }
 
@@ -343,10 +397,12 @@ export class ColabProvider {
     }
 
     try {
+      await this.#assertAccount(record.accountId)
       await unassign({ token: await this.#token(), endpoint, log: this.log })
     } catch (error) {
       const status = error instanceof ProbeError ? error.status : 0
       if (status === 404 || status === 410) {
+        await forgetAssignment(this.ctx, endpoint)
         await clearPendingCleanup(mgr.ctx)
         return true
       }
@@ -360,6 +416,7 @@ export class ColabProvider {
     }
 
     mgr?.log.info(`pending_cleanup_done provider=colab endpoint=${endpoint}`)
+    await forgetAssignment(this.ctx, endpoint)
     await clearPendingCleanup(mgr.ctx)
     await mgr?.clearPersistedSession().catch(() => {})
     return true
@@ -369,18 +426,21 @@ export class ColabProvider {
   async attach(record) {
     const endpoint = record?.handle?.assignmentEndpoint
     if (!endpoint) return null
+    if ((await recordedAssignments(this.ctx)).some(item => item.endpoint === endpoint && item.cleanup)) return null
+    await this.#assertAccount(record.handle?.accountId)
     const list = await listAssignments(await this.#token())
     const hit = list.find((item) => item.endpoint === endpoint)
     if (!hit) return null
     const handle = {
       kind: 'colab',
       assignmentEndpoint: endpoint,
-      kernelId: record.handle?.kernelId ?? null,
+      kernelId: record.handle?.kernelId ?? record.kernelId ?? null,
       proxyUrl: hit.runtimeProxyInfo?.url,
       proxyToken: hit.runtimeProxyInfo?.token,
       proxyTokenExpiresInSeconds: hit.runtimeProxyInfo?.tokenExpiresInSeconds,
       proxyTokenExpiresAt: Date.now() + Number(hit.runtimeProxyInfo?.tokenExpiresInSeconds ?? 3600) * 1000,
       endpointUrl: record.endpointUrl ?? null,
+      accountId: record.handle?.accountId ?? credentialAccount(await readCredentials()),
     }
     handle.usage = await ccuInfo(await this.#token()).then((info) => ({
       balance: info.currentBalance,
@@ -388,6 +448,7 @@ export class ColabProvider {
       assignments: info.assignmentsCount,
     })).catch(() => null)
     this.lastHandle = handle
+    rememberAssignment(this.ctx, handle)
     // 无论 WS 是否连上都要登记：后续 #beat 看到 socket 为空/已关闭会重连，
     // 否则重启后保活链路永远接不上。
     let socket = null
@@ -403,14 +464,49 @@ export class ColabProvider {
   async releaseRecord(record) {
     const endpoint = record?.handle?.assignmentEndpoint
     if (!endpoint) return false
-    try {
-      await unassign({ token: await this.#token(), endpoint, log: this.log })
-      return true
-    } catch (error) {
-      const status = error instanceof ProbeError ? error.status : 0
-      if (status === 404 || status === 410) return true
-      throw error
+    return (await this.teardown(null, { ...record.handle, assignmentEndpoint: endpoint }, { reason: 'restore_failed' })).ok
+  }
+
+  async #assertAccount(accountId) {
+    if (accountId && credentialAccount(await readCredentials()) !== accountId) {
+      throw new ProviderError('auth_required', '请登录创建此实例的 Google 账号后释放 Colab 实例')
     }
+  }
+
+  /** 启动时清理无恢复记录的 VM；每个实例独立记录，失败不会覆盖其它清理责任。 */
+  async cleanupAssignments({ preserveEndpoint = null } = {}) {
+    const records = await recordedAssignments(this.ctx)
+    let ok = true
+    for (const record of records) {
+      if (!record.cleanup && record.endpoint === preserveEndpoint) continue
+      if (record.requestId) {
+        try {
+          await this.#assertAccount(record.accountId)
+          const found = await lookupAssignment({ token: await this.#token(), nbh: record.requestId, accelerator: record.accelerator, highRam: record.highRam })
+          if (!found) {
+            this.log.warn('colab_assignment_unconfirmed 请在 Colab 网页确认上次申请状态后重试')
+            ok = false
+            continue
+          }
+          if (found.endpoint === preserveEndpoint && records.some(item => item.endpoint === found.endpoint && !item.cleanup)) {
+            await forgetAssignment(this.ctx, record.requestId)
+            continue
+          }
+          const handle = { assignmentEndpoint: found.endpoint, accountId: record.accountId }
+          rememberAssignment(this.ctx, handle, { cleanup: true })
+          await forgetAssignment(this.ctx, record.requestId)
+          if (!(await this.teardown(null, handle, { reason: 'uncertain_assignment' })).ok) ok = false
+        } catch {
+          ok = false
+        }
+        continue
+      }
+      const result = await this.teardown(null, {
+        assignmentEndpoint: record.endpoint, kernelId: record.kernelId, accountId: record.accountId,
+      }, { reason: 'recorded_cleanup' })
+      if (!result.ok) ok = false
+    }
+    return ok
   }
 
   async readLogs(run, handle = {}) {

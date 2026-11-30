@@ -1,6 +1,6 @@
 # Google Colab 后端接入调研与技术方案（路线 2：Node.js 直连）
 
-> 状态：调研与方案设计（尚未进入编码阶段）  
+> 状态：历史接入调研；Node provider 已实现，M0 实测见第 6 节。2026-11-30 授权与生命周期修补、colab-mcp 选型及剩余验收以 [最新审计与实施记录](COLAB_PROVIDER_AUDIT_2026-11-30.md) 为准。
 > 目标：为 `our-free-imagen` 新增 **Google Colab（重点适配 Colab Pro）** 无头计算后端，采用与 [`server/kaggle-direct.js`](../server/kaggle-direct.js) 相同的 **纯 Node.js 原生直连控制面 API** 路线，零本机 Python/CLI 依赖，最终交付给开发实现。
 
 ---

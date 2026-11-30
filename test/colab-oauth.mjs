@@ -173,9 +173,10 @@ async function main() {
       // state 不匹配应拒绝且不消耗登录会话
       const bad = await httpGet(`http://127.0.0.1:${port1}/?code=abc&state=wrong`)
       assert.equal(bad.status, 400)
-      assert.equal(login.view().state, 'failed')
+      assert.equal(login.view().state, 'pending')
 
       // 重新发起并走正确回调
+      await login.cancel()
       const restarted = await login.start()
       assert.equal(restarted.state, 'pending')
       const state2 = new URL(openedUrl).searchParams.get('state')
@@ -223,8 +224,12 @@ async function main() {
       assert.ok(started.url && started.url.includes('redirect_uri=http%3A%2F%2Flocalhost%3A'))
       assert.equal(started.url.includes('applicationdefaultauthcode'), false)
 
+      const rejected = await login.submitCode(`http://localhost:${port}/?state=wrong&code=other`)
+      assert.equal(rejected.state, 'pending')
+      assert.equal(usedRedirect, '')
+      const state = new URL(started.url).searchParams.get('state')
       const view = await login.submitCode(
-        `http://localhost:${port}/?state=ignored&code=4%2F0AmanualCode99&scope=openid`,
+        `http://localhost:${port}/?state=${state}&code=4%2F0AmanualCode99&scope=openid`,
       )
       assert.equal(view.state, 'done')
       assert.equal(view.username, 'manual@example.com')

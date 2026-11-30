@@ -70,7 +70,7 @@ function ColabAuthSection({ t, colabAuth, colabLogin, copyText }) {
   const state = typeof loginView.state === 'string' ? loginView.state : 'idle'
   const pending = state === 'pending' || Boolean(colabLogin.pending)
   const manual = loginView.mode === 'manual'
-  const hasCredentials = Boolean((colabAuth && colabAuth.authorized === true) || state === 'done')
+  const hasCredentials = colabAuth ? colabAuth.authorized === true : state === 'done'
   // 已有旧凭据时点「重新授权」，等待与失败态必须压过旧的已连接态，避免亮着绿标却报失败 / 等待。
   const failed = !pending && state === 'failed'
   const cancelled = !pending && !failed && state === 'cancelled' && !hasCredentials
