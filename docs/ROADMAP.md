@@ -44,6 +44,12 @@
 
 **Host2 验收**：Host 52/52 步、Worker 694 项、扩充方案检查 10/10 项与契约组 5/5 通过；同一设备完成新方案身份下的生成、编辑、取消与进程清理，产物/历史 digest 一致。云端固定提交链路仍待部署验收，自动推荐未开放；详见 [Host 记录](MODEL_RUNTIME_HOST2_REPORT.md)。
 
+**环境预检与证据关联**：Host 53/53 步、Worker 697 项、环境专项 8/8 与 MCP 专项 10/10 通过。只读预检、真实逐卡资源、本机哈希缓存、异步提交和执行前复核已接入；历史效果与负面证据关联维护表，RealVisXL Q4 为指定设备 product 级。实际预检不启动会话或入队，后续显式出图 digest 一致。资源需求仍有缺口，自动推荐继续关闭，见[环境记录](MODEL_RUNTIME_ENVIRONMENT_REPORT.md)。
+
+**云端固定方案实测**：已使用软件凭证在 Kaggle 双 T4 跑通 Klein 极速、Colab L4 跑通 Qwen 的固定提交准备/哈希验证、1024² 文生图、单参考及热机出图，产物 digest 一致，维护状态提升为 product；Colab 已释放且 assignments=0、消耗速率=0。修正维护方案依赖版本约束不能被安装失败回退丢弃，Worker 698 项通过，见[云端验收记录](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。本机缺口不阻止云端推进。
+
+**Klein Base 后续尝试**：固定权重校验与双 T4 模型加载通过，Host 出图因首次等待上限不足、之后 Kaggle 隧道错误和 GPU 队列超时而未完成。Base 保持 `registered / autoRecommend:false`；该缺口只限制 Base 质量档，不影响已通过的 Klein 极速和 Qwen 档。验收入口现支持延长任务等待，详见[云端验收记录](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。
+
 **历史复用补充**：已找回 7 款模型 63 张云端九维度样张、Klein 单/双参考图及 Qwen CLI 能力/失败记录；迁移先复用并关联，只补测变更和缺口。Kaggle/Colab 已配置凭证均在线验证可用，见 [历史实测复用清单](MODEL_RUNTIME_HISTORICAL_EVIDENCE.md)。
 
 **阶段 1 验收边界**：保持现有运行默认和界面行为，旧 `variantId`、模型身份、Klein 双档位与 Qwen 本机单参考规则兼容；离线通过不计为新方案 GPU 验收。

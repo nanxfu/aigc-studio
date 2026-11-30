@@ -255,6 +255,8 @@ Host 是执行方案最终解析者。Client 可以提前展示可用性，但�
 
 ## 8. 本轮范围与后续顺序
 
+云端档位状态补充：Klein 极速与 Qwen 的固定链路验收继续有效。Klein Base 已完成固定权重校验和双 T4 模型加载，但 Host 出图未完成；此缺口只限制 Base 质量档，Base 维持 `registered / autoRecommend:false`，不影响已通过档位。详见[云端验收记录](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。
+
 阶段 0–1 已收口，见 [交付记录](MODEL_RUNTIME_PHASE1_REPORT.md)与[验收记录](MODEL_RUNTIME_ACCEPTANCE_20261130.md)。阶段 2 的 Host 显式绑定、真实环境输入、只读预检、证据关联与指定本机真机验收已完成，见 [Host 记录](MODEL_RUNTIME_HOST2_REPORT.md)和[环境记录](MODEL_RUNTIME_ENVIRONMENT_REPORT.md)；下一步补齐资源与固定云端准备证据，再开放范围内自动精度选择和迁移界面。历史 63 张样张、参考图及 CLI 报告优先复用，按[复用清单](MODEL_RUNTIME_HISTORICAL_EVIDENCE.md)只补测变更和缺口。已有界面交互修复和工坊/Agent并发修改保持独立。
 
 云端补验已执行：Kaggle 双 T4 的 Klein 极速与 Colab L4 的 Qwen 完成当前固定提交准备、文生图、单参考与热机复用，见[云端验收](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。本机资源缺口不作为云端推进的阻塞条件；后续按云端实际设备范围维护资源与推荐。
