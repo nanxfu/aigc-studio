@@ -68,6 +68,7 @@ await check('校验拒绝浮动revision、伪造hash、越界采样、别名冲�
   failMutation((m) => { m.runtimePlans[1].compatibility.aliases.push('full') }, /ambiguous/)
   failMutation((m) => { m.runtimePolicy[m.runtimePlans[0].id].autoRecommend = true }, /unverified/)
   failMutation((m) => { m.runtimePlans[0].requirements.gpu.sharding = false }, /multi-GPU/)
+  failMutation((m) => { m.runtimePolicy[m.runtimePlans[0].id].validation.historicalEvidence[0].planDigest = 'a'.repeat(64) }, /invent a plan digest/)
 })
 await check('执行digest稳定，推荐顺序与证据说明不改digest，采样/文件内容会改digest', () => {
   const plan = klein.runtimePlans[0]

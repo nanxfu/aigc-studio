@@ -75,6 +75,18 @@ export function buildKernelConfig({
   if (source !== SETTINGS.defaultModelSource) config.model_source = source
 
   const constraints = cleanStrings(pipConstraints)
+  const maintained = config.preload?.maintainedPlan
+  if (maintained?.engine === 'diffusers') {
+    // A maintained execution must install its declared engine, rather than
+    // relying on the default latest-version installer to happen to match.
+    const fixed = `diffusers==${maintained.version}`
+    // normalize_pip_constraints uses the last constraint for a package. Remove
+    // conflicting caller entries so the maintained engine remains unambiguous.
+    for (let index = constraints.length - 1; index >= 0; index--) {
+      if (/^diffusers\s*(?:[<>=!~\[]|$)/i.test(constraints[index])) constraints.splice(index, 1)
+    }
+    if (!constraints.includes(fixed)) constraints.push(fixed)
+  }
   if (constraints.length) config.pip_constraints = constraints
 
   const tunnelCommand = cleanStrings(fallbackTunnelCommand)

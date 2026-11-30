@@ -1297,12 +1297,36 @@ async function main() {
             }),
           })).json()
           assert.equal(saved.ok, true)
-          assert.equal(saved.messages.length, 2, '任务气泡不应落盘')
-          assert.equal(saved.messages[1].stage, 'done', '中断生成中应收敛为 done')
+          assert.equal(saved.messages.length, 2, '未完成任务气泡不应落盘')
+          assert.equal(saved.messages[1].stage, 'done', '中断中的 Agent 气泡应收敛为 done')
+
+          const completed = await (await fetch(base, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              messages: [
+                { id: 4, role: 'user', text: '生成一张猫' },
+                {
+                  id: 5,
+                  role: 'assistant',
+                  kind: 'job',
+                  jobId: 'j2',
+                  stage: 'done',
+                  prompt: 'a cat',
+                  images: [{ path: 'outputs/job/01.png', url: '/api/file?path=outputs%2Fjob%2F01.png', width: 1024, height: 1024 }],
+                },
+                { id: 6, role: 'assistant', kind: 'job', jobId: 'j3', stage: 'running', images: [{ path: 'outputs/job/02.png' }] },
+              ],
+            }),
+          })).json()
+          assert.equal(completed.messages.length, 2, '完成任务要保留，进行中的任务要跳过')
+          assert.equal(completed.messages[1].kind, 'job')
+          assert.equal(completed.messages[1].images[0].path, 'outputs/job/01.png', '完成结果路径应落盘以恢复缩略图')
+          assert.equal(completed.messages[1].prompt, 'a cat')
 
           const reloaded = await (await fetch(base)).json()
           assert.equal(reloaded.messages.length, 2)
-          assert.equal(reloaded.messages[0].text, '画一只猫')
+          assert.equal(reloaded.messages[1].images[0].path, 'outputs/job/01.png', '重载后完成结果仍可用于图片网格')
 
           const cleared = await (await fetch(base, {
             method: 'POST',

@@ -60,6 +60,10 @@
 
 当前首批 11 个方案中，Klein distilled-cloud、Qwen turbo-cloud 已有明确的历史产品/云端效果证据；RealVisXL Q4 刚补了指定设备 HTTP 证据。其余方案分别复用可适用的组件、CLI或负面记录，再补实际缺口。`registered` 是目前新目录的发布状态，不能解释为项目从来没有做过真机测试。
 
+后续关联已实施：Klein、Qwen 的上述记录进入维护政策 `historicalEvidence`，保留 partial/different-runtime、正负结果及缺口，不伪造历史 digest；RealVisXL Q4 的精确产品链路进入 `product` 证据并限定设备/加载配置。自动推荐仍关闭，见[环境与证据关联记录](MODEL_RUNTIME_ENVIRONMENT_REPORT.md)。
+
+云端定向补验已完成：Klein 极速在双 T4、Qwen Turbo 在 L4 完成当前固定提交的准备、文生图、单参考和热机出图，维护政策已补充精确 digest 的 `product` 证据；旧样张与负面结论继续保留，见[云端验收](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。
+
 ## 已配置来源的在线状态
 
 2026-11-30 通过项目既有客户端查询，未创建实例：

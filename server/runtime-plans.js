@@ -11,6 +11,16 @@ export function runtimePlanIdentity(binding) {
   return binding ? Object.fromEntries(identityKeys.map(key => [key, binding[key]])) : null
 }
 
+export function runtimePlanRequestOf(request = {}) {
+  const reference = request.reference
+  const refs = request.references
+  return { ...request,
+    operation: request.tool === 'outpaint' ? 'outpaint' : reference ? (reference.mask || reference.maskB64 ? 'inpaint' : 'img2img') : 'generate',
+    referenceCount: Array.isArray(refs) ? refs.length : 0,
+    adapters: request.lora && request.lora.id !== 'none' ? [request.lora.id || request.lora.assetId || request.lora.repo || 'custom'] : [],
+  }
+}
+
 export function resolveHostRuntimePlan(model, request, providerId, environment = {}) {
   if (request.generationTier === undefined && request.runtimePlan === undefined) return { ok: true, binding: null }
   if (!model?.runtimePlans?.length) return fail('invalid_request', '该模型尚未迁移到执行方案维护表')
@@ -71,6 +81,22 @@ export function resolveHostRuntimePlan(model, request, providerId, environment =
     uncertainties: structuredClone(resolved.public.reasons), pipeline,
   }
   return { ok: true, public: resolved.public, binding }
+}
+
+/** A side-effect-free preview may report unknown resources; execution rejects
+ * them for automatic selection. Neither path trusts environment from the body. */
+export function previewHostRuntimePlan(model, request, providerId, environment = {}) {
+  if (request.generationTier !== undefined && (typeof request.generationTier !== 'string' || !request.generationTier.trim())) {
+    return fail('invalid_request', 'generationTier 必须是非空档位标识')
+  }
+  const normalized = runtimePlanRequestOf(request)
+  const resolved = resolveHostRuntimePlan(model, normalized, providerId, environment)
+  if (resolved.ok && resolved.binding) return { ok: true, plan: resolved.public, runtimePlan: runtimePlanIdentity(resolved.binding) }
+  if (request.runtimePlan !== undefined) return resolved
+  const pure = resolveRuntimePlan(model, normalized, { ...environment, providerId })
+  if (!pure.ok) return { ...pure, code: 'invalid_request' }
+  if (pure.public.status !== 'unknown' && !resolved.ok) return resolved
+  return { ok: true, plan: pure.public, runtimePlan: runtimePlanIdentity({ ...pure.internal, generationTier: pure.public.generationTier }) }
 }
 
 /** Binding supplied internally by the queue: compare identity, then use its

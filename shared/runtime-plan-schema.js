@@ -126,6 +126,15 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
     const policy = model.runtimePolicy[plan.id]
     require(typeof policy.allowNewJobs === 'boolean' && typeof policy.autoRecommend === 'boolean' && Number.isFinite(policy.priority), path, 'release policy fields required')
     require(PLAN_VALIDATION_LEVELS.includes(policy.validation?.level) && Array.isArray(policy.validation?.evidence), path, 'validation level and evidence required')
+    if (policy.validation.historicalEvidence !== undefined) {
+      require(Array.isArray(policy.validation.historicalEvidence), path, 'historical evidence must be an array')
+      for (const evidence of policy.validation.historicalEvidence) {
+        require(text(evidence.record) && ['partial', 'different-runtime'].includes(evidence.identityMatch)
+          && ['positive', 'negative', 'mixed'].includes(evidence.outcome) && text(evidence.scope), path, 'historical evidence identity and outcome required')
+        list(evidence.gaps, `${path}.historicalEvidence.gaps`)
+        require(evidence.planDigest === undefined, path, 'historical evidence cannot invent a plan digest')
+      }
+    }
     for (const evidence of policy.validation.evidence) {
       require(text(evidence.record) && /^[a-f0-9]{64}$/.test(evidence.planDigest) && text(evidence.runtimeVersion) && text(evidence.deviceClass), path, 'evidence identity/scope required')
       list(evidence.backends, `${path}.evidence.backends`, plan.runtime.backends)
@@ -138,6 +147,13 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
         require(object(range) && Number.isFinite(range.min) && Number.isFinite(range.max) && range.min >= 0 && range.min <= range.max, path, 'invalid evidence sampling scope')
       }
       list(evidence.adapters, `${path}.evidence.adapters`, capabilities.adapters || [], true)
+      if (evidence.loading !== undefined) {
+        require(object(evidence.loading) && Object.keys(evidence.loading).length > 0, path, 'evidence loading scope required')
+        require(Object.keys(evidence.loading).every(key => ['paramsBackend', 'vaeTiling', 'threads'].includes(key)), path, 'unknown evidence loading option')
+        if ('paramsBackend' in evidence.loading) require(['auto', 'disk', 'cpu'].includes(evidence.loading.paramsBackend), path, 'invalid evidence parameter backend')
+        if ('vaeTiling' in evidence.loading) require(typeof evidence.loading.vaeTiling === 'boolean', path, 'invalid evidence VAE tiling')
+        if ('threads' in evidence.loading) require(Number.isInteger(evidence.loading.threads) && evidence.loading.threads >= 0, path, 'invalid evidence thread count')
+      }
     }
     if (policy.autoRecommend) require(policy.allowNewJobs && policy.validation.level === 'recommended' && policy.validation.evidence.length > 0, path, 'unverified plan cannot be an automatic default')
   }

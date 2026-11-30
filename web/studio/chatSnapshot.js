@@ -6,10 +6,12 @@
  *
  * 隔离口径：快照带 `workspace`（`/api/state.workspace.current` 的工作区绝对路径），
  * 只有键完全一致才恢复——切工作区不串记录。读取时再做一次轻量清洗：
- *  - 丢弃任务气泡（`kind='job'`）：它绑定服务端 jobId，恢复后可能永远停在「排队」；
+ *  - 只保留已完成且有本地图片路径的任务气泡，丢弃活动任务，避免恢复后永远停在「排队」；
  *  - 把中断的「生成中」气泡收敛为完成态，避免刷新后一直转圈；
  *  - 只保留最近 `MAX_MESSAGES` 条，避免长对话把配额撑爆。
  */
+
+import { storedChatMessage } from '../../shared/chat-history.js'
 
 export const CHAT_SNAPSHOT_PREFIX = 'our-imagen.studio.chat.v1'
 
@@ -45,9 +47,9 @@ export function chatMessagesForStore(messages) {
   const out = []
   for (const message of Array.isArray(messages) ? messages : []) {
     if (!message || typeof message !== 'object') continue
-    if (message.kind === 'job') continue
-    if (message.role !== 'user' && message.role !== 'assistant') continue
-    out.push({ ...message, stage: settledStage(message.stage) })
+    const next = storedChatMessage(message)
+    if (!next) continue
+    out.push({ ...next, stage: settledStage(next.stage) })
   }
   return out.slice(-MAX_MESSAGES)
 }

@@ -9,6 +9,7 @@ import { readFile, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { CHAT_HISTORY } from '../shared/contract.js'
+import { storedChatMessage } from '../shared/chat-history.js'
 import { createSerialQueue, removeStaleTemps, writeFileAtomic } from './fs-atomic.js'
 import { META_DIR, workspaceRoot } from './paths.js'
 
@@ -29,14 +30,13 @@ function settledStage(stage) {
   return stage === 'running' || stage === 'pending' ? 'done' : stage
 }
 
-/** 归一待落盘的消息列表：剔除任务气泡，收敛中断态，保留最近 N 条。 */
+/** 归一待落盘的消息列表：保留已完成的本地图片任务，剔除活动任务，收敛中断态并保留最近 N 条。 */
 export function normalizeStoredChatMessages(raw) {
   const out = []
   for (const item of Array.isArray(raw) ? raw : []) {
     if (!isPlainObject(item)) continue
-    if (item.kind === 'job') continue
-    if (item.role !== 'user' && item.role !== 'assistant') continue
-    const next = { ...item }
+    const next = storedChatMessage(item)
+    if (!next) continue
     if (next.stage !== undefined) next.stage = settledStage(next.stage)
     out.push(next)
   }

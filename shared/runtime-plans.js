@@ -69,6 +69,8 @@ function issuesOf(model, plan, request, environment, legacy) {
   else if (!plan.runtime.backends.includes(environment.backend)) add('backend_mismatch', '当前运行后端不兼容')
   if (!environment.engine || !environment.engineVersion) uncertain('engine_unknown', '尚未确定运行引擎版本')
   else if (environment.engine !== plan.runtime.engine || environment.engineVersion !== plan.runtime.version) add('engine_mismatch', '当前运行引擎版本不兼容')
+  if (environment.configSupported === false) add('loading_config_unsupported', '当前额外引擎参数尚未纳入固定执行方案')
+  if (environment.maintainedPlans === false) add('worker_capability_missing', '当前 Worker 尚不支持固定执行方案，请更新后重试')
   const gpu = plan.requirements.gpu
   if (!Array.isArray(environment.gpus) || environment.gpus.length === 0) uncertain('gpu_unknown', '尚未获得实际 GPU 信息')
   else {
@@ -96,6 +98,7 @@ function issuesOf(model, plan, request, environment, legacy) {
     else if (!policy.validation.evidence.some((evidence) => evidence.planDigest === plan.digest
       && evidence.runtimeVersion === plan.runtime.version && evidence.deviceClass === environment.deviceClass
       && evidence.backends.includes(environment.backend) && evidence.operations.includes(operation)
+      && (!evidence.loading || Object.entries(evidence.loading).every(([key, value]) => environment.loading?.[key] === value))
       && (referenceCount === 0 || evidence.operations.includes('reference')) && referenceCount <= evidence.maxReferences
       && (!request.transparent || evidence.transparent) && (request.adapters || []).every((adapter) => evidence.adapters.includes(adapter))
       && ['steps', 'cfg'].every((field) => {

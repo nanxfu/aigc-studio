@@ -635,8 +635,12 @@ export class SessionManager {
     let binding = runtimePlanBinding ?? null
     if (binding) validateRuntimePlanBinding(binding, presetId, desiredProvider, variantId)
     else {
+      const inspectEpoch = this.epoch
+      const environment = generationTier !== undefined || runtimePlan !== undefined
+        ? await this.options.inspectRuntimeEnvironment?.(desiredProvider, presetById(presetId)) : null
+      if (this.epoch !== inspectEpoch || this.disposed) return this.snapshot()
       const planned = resolveHostRuntimePlan(presetById(presetId), { generationTier, variantId, runtimePlan }, desiredProvider,
-        this.options.getRuntimeEnvironment?.(desiredProvider) ?? {})
+        environment ?? this.options.getRuntimeEnvironment?.(desiredProvider, presetId) ?? {})
       if (!planned.ok) throw Object.assign(new Error(planned.message), { code: planned.code, reasons: planned.reasons })
       binding = planned.binding
     }

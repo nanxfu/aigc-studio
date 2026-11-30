@@ -637,6 +637,8 @@ def install_dependencies() -> None:
             install_argv = plain_argv
 
         code, tail = run_streaming_tail(install_argv, "[pip]", 12)
+        if code != 0 and constraints and (CONFIG.preload or {}).get("maintainedPlan") is not None:
+            raise LoadError(f"固定执行方案依赖安装失败，未放弃版本约束：{tail_summary(tail)}")
         if code != 0 and constraints:
             log(f"[pip] WARN 带约束安装失败（退出码 {code}）：{tail_summary(tail)}")
             log("[pip] 去掉约束重试一次；成功后本次会话按最新兼容组合运行")

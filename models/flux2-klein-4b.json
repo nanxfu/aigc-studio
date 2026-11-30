@@ -1206,9 +1206,63 @@
       "autoRecommend": false,
       "priority": 0,
       "validation": {
-        "level": "registered",
-        "evidence": [],
-        "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+        "level": "product",
+        "evidence": [
+          {
+            "record": "docs/MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md",
+            "planDigest": "43d5cffeae48e278e71a8a47f05bb63958eb8ae2fbbdb3e832e0c4e18bad46cd",
+            "runtimeVersion": "0.43.0",
+            "deviceClass": "discrete:tesla t4",
+            "backends": [
+              "cuda"
+            ],
+            "operations": [
+              "generate",
+              "reference"
+            ],
+            "sizes": [
+              1024
+            ],
+            "maxReferences": 1,
+            "transparent": false,
+            "adapters": [],
+            "sampling": {
+              "steps": {
+                "min": 4,
+                "max": 4
+              },
+              "cfg": {
+                "min": 1,
+                "max": 1
+              }
+            }
+          }
+        ],
+        "note": "Exact pinned snapshot/hash verification, Host generation/reference/warm repeat and metadata passed. Historical evidence retained; automatic recommendation awaits scoped resource requirements.",
+        "historicalEvidence": [
+          {
+            "record": "bench-results/9dim/flux2-klein-4b/",
+            "identityMatch": "partial",
+            "outcome": "positive",
+            "scope": "Nine 1024-square distilled cloud samples on Kaggle dual T4; keep existing quality evidence.",
+            "gaps": [
+              "Exact source snapshot hashes not recovered",
+              "New pinned Worker bridge not accepted",
+              "Peak per-card/RAM requirements unknown"
+            ]
+          },
+          {
+            "record": "bench-results/gpu-live/2026-11-21T12-40-47/report.json",
+            "identityMatch": "partial",
+            "outcome": "positive",
+            "scope": "Diffusers 0.43.0 dual T4 native single/double reference and 1280x720 output; preserves determinism/reference-effect observations.",
+            "gaps": [
+              "Exact source snapshot hashes not recovered",
+              "Recorded 7928 MiB allocator metric is not per-card capacity",
+              "Pinned preparation bridge requires targeted acceptance"
+            ]
+          }
+        ]
       }
     },
     "base-cloud": {

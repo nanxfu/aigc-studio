@@ -387,6 +387,18 @@ class PipConstraintsTest(DaemonUnitTest):
         self.assertEqual(verified, [True])
         self.assertLogContains("去掉约束重试一次")
 
+    def test_maintained_dependency_failure_never_drops_version_constraint(self) -> None:
+        d.CONFIG.pip_constraints = ["diffusers==0.43.0"]
+        d.CONFIG.preload = {"loader": "flux2", "maintainedPlan": {"engine": "diffusers", "version": "0.43.0"}}
+        with mock.patch.object(d, "run_streaming_tail", return_value=(1, ["fixed dependency unavailable"])) as install, mock.patch.object(
+            d, "run_streaming", return_value=0
+        ), mock.patch.object(d, "verify_dependencies") as verify:
+            with self.assertRaisesRegex(d.LoadError, "未放弃版本约束"):
+                d.install_dependencies()
+        self.assertEqual(install.call_count, 1)
+        self.assertIn("-c", install.call_args.args[0])
+        verify.assert_not_called()
+
     def test_install_failure_carries_pip_tail(self) -> None:
         with mock.patch.object(
             d,

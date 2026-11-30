@@ -5,6 +5,19 @@ import { validAsset } from './assets.js'
 
 // Hash large immutable files once per filesystem identity, not once per image.
 const verified = new Map()
+export async function verifiedLocalAsset(path, file) {
+  if (!path) return false
+  const info = await stat(path).catch(() => null)
+  if (!info?.isFile() || info.size !== file.bytes) return false
+  const cacheKey = JSON.stringify([path, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, file.sha256])
+  if (!verified.has(cacheKey)) {
+    if (!await validAsset(path, file)) return false
+    if (verified.size > 128) verified.clear()
+    verified.set(cacheKey, true)
+  }
+  return true
+}
+
 export async function verifyLocalRuntimePlan(binding, config, model) {
   const reject = message => { throw Object.assign(new Error(message), { code: 'invalid_request' }) }
   if (binding.runtime.engine !== 'sd-cpp' || !binding.runtime.backends.includes(config.engineBackend)) reject('执行方案与本机引擎后端不一致')
@@ -20,11 +33,6 @@ export async function verifyLocalRuntimePlan(binding, config, model) {
     if (!file || !path) reject(`执行方案缺少本机组件 ${key}`)
     const info = await stat(path).catch(() => null)
     if (!info?.isFile() || info.size !== file.bytes) reject(`本机组件 ${key} 与执行方案不一致，请重新准备模型`)
-    const cacheKey = JSON.stringify([path, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, file.sha256])
-    if (!verified.has(cacheKey)) {
-      if (!await validAsset(path, file)) reject(`本机组件 ${key} 哈希校验失败，请重新准备模型`)
-      if (verified.size > 128) verified.clear()
-      verified.set(cacheKey, true)
-    }
+    if (!await verifiedLocalAsset(path, file)) reject(`本机组件 ${key} 哈希校验失败，请重新准备模型`)
   }
 }

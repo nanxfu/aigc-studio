@@ -67,6 +67,7 @@ const hostGroup = [
   'jobs-wait.mjs',
   'jobs-provider.mjs',
   'runtime-plans-host.mjs',
+  'runtime-environment.mjs',
   'smoke-image.mjs',
   'session-reliability.mjs',
   'session-pending-cleanup.mjs',

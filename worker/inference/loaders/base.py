@@ -150,6 +150,7 @@ class ModelLoader:
             # HF snapshot files are symlinks to ../../blobs. Manifest names were
             # checked above; reading those immutable blobs is intentional.
             path = root / file["path"]
+            ctx.log(f"[plan] 校验固定文件 {file['path']}（{file['bytes']} bytes）")
             if not path.is_file() or path.stat().st_size != file.get("bytes"):
                 raise ctx.error_cls(f"固定执行方案文件不完整：{file['path']}")
             algorithm = file.get("hash", {}).get("algorithm")
@@ -163,6 +164,7 @@ class ModelLoader:
                     digest.update(chunk)
             if digest.hexdigest() != file["hash"].get("value"):
                 raise ctx.error_cls(f"固定执行方案文件校验失败：{file['path']}")
+        ctx.log(f"[plan] 固定快照校验通过：{repo}@{revision}，{len(files)} 个文件")
         return str(root)
 
     def local_quantized_weight(self, spec: dict, ctx: LoadContext) -> str | None:

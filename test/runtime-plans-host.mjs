@@ -57,6 +57,9 @@ try {
     assert.ok(quality.binding.uncertainties.length > 0)
     const config = buildKernelConfig({ presetId: model.id, preload: quality.binding.pipeline })
     assert.deepEqual(config.preload, quality.binding.pipeline)
+    assert(config.pip_constraints.includes('diffusers==0.43.0'))
+    const conflicting = buildKernelConfig({ presetId: model.id, preload: quality.binding.pipeline, pipConstraints: ['Diffusers>=0.50', 'numpy<3'] })
+    assert.deepEqual(conflicting.pip_constraints, ['numpy<3', 'diffusers==0.43.0'])
     assert.notEqual(config.preload.base, fast.binding.pipeline.base)
   })
   await check('历史精确复现拒绝旧修订缺失、digest、来源、模型、档位和精度冲突', () => {

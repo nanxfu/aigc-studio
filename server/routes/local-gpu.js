@@ -25,7 +25,7 @@ import { resolveHostRuntimePlan, runtimePlanIdentity } from '../runtime-plans.js
 /**
  * @param {{ appConfig?: object, log?: object, probeImpl?: Function }} [deps]
  */
-export function createLocalGpuRoutes({ appConfig = null, log = null, setup = null, loras = null, probeImpl = probeLocalGpu } = {}) {
+export function createLocalGpuRoutes({ appConfig = null, log = null, setup = null, loras = null, environment = null, probeImpl = probeLocalGpu } = {}) {
   const rootOf = () => appConfig?.root ?? ''
 
   async function readConfig(_req, res) {
@@ -60,7 +60,8 @@ export function createLocalGpuRoutes({ appConfig = null, log = null, setup = nul
       if (query.has('generationTier')) {
         const model = presetById(query.get('presetId'))
         if (model.id !== query.get('presetId')) return sendError(res, 400, 'invalid_request', '未知模型')
-        const planned = resolveHostRuntimePlan(model, { generationTier: query.get('generationTier'), variantId: query.get('variantId') }, 'local-gpu')
+        const facts = await environment?.inspect('local-gpu', model) ?? {}
+        const planned = resolveHostRuntimePlan(model, { generationTier: query.get('generationTier'), variantId: query.get('variantId') }, 'local-gpu', facts)
         if (!planned.ok) return sendError(res, 400, planned.code, planned.message)
         return sendJson(res, 200, { ok: true, runtimePlan: runtimePlanIdentity(planned.binding),
           setup: await setup.snapshot(localGpuModelKeyOf(model.id, planned.binding.legacyVariantId)) })
@@ -81,7 +82,9 @@ export function createLocalGpuRoutes({ appConfig = null, log = null, setup = nul
     if ((body.generationTier !== undefined || body.runtimePlan !== undefined) && presetById(modelId).id !== modelId) {
       return sendError(res, 400, 'invalid_request', '未知模型，无法解析执行方案')
     }
-    const planned = resolveHostRuntimePlan(presetById(modelId), body, 'local-gpu')
+    const facts = body.action !== 'cancel' && (body.generationTier !== undefined || body.runtimePlan !== undefined)
+      ? await environment?.inspect('local-gpu', presetById(modelId)) ?? {} : {}
+    const planned = resolveHostRuntimePlan(presetById(modelId), body, 'local-gpu', facts)
     if (!planned.ok) return sendError(res, 400, planned.code, planned.message)
     const presetId = localGpuModelKeyOf(modelId, planned.binding?.legacyVariantId ?? body.variantId ?? '')
     if (planned.binding && setup.busy() && (await setup.snapshot(presetId)).phase === 'busy') {

@@ -257,13 +257,13 @@ export async function probeLocalGpu(config, { env = process.env, timeoutMs = 150
   }
 
   let gpu = pickPreferredDevice(devicesResult.devices)
-  if (gpu?.backend === 'vulkan' && !Number.isFinite(Number(gpu.vramMb))) {
+  if (['vulkan', 'cuda'].includes(gpu?.backend) && gpu.isIntegrated !== true && !Number.isFinite(gpu.vramFreeMb)) {
     const smi = await execText('nvidia-smi', [
       '--query-gpu=name,memory.total,memory.free,driver_version',
       '--format=csv,noheader,nounits',
     ], { timeoutMs, env })
     const nvidia = parseNvidiaSmiCsv(smi.stdout)
-    const match = nvidia.find((item) => String(item.name).toLowerCase() === String(gpu.name).toLowerCase()) || nvidia[0]
+    const match = nvidia.find((item) => String(item.name).toLowerCase() === String(gpu.name).toLowerCase())
     if (match) {
       gpu = {
         ...gpu,

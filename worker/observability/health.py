@@ -20,6 +20,7 @@ import platform
 import re
 import sys
 import time
+from worker.observability.capabilities import resources_payload
 from dataclasses import dataclass, field
 
 # M4.2：/health 的依赖版本快照。三项依次为「输出键名 / 已加载模块名 / PyPI 发行名」。
@@ -177,6 +178,7 @@ def build_payload(
         "capabilities": capabilities or {},
         "worker_profile": str(worker_profile or "runtime"),
         "hardware": hardware,
+        "resources": resources_payload(),
         # M4.2：依赖版本快照（纯版本号，不含 token / 路径），用于 LKGR 基线与故障归因。
         "versions": dependency_versions(),
         "model_id": snapshot.model_id,

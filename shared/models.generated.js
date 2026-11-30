@@ -1079,9 +1079,45 @@ export const PRESETS = [
         "autoRecommend": false,
         "priority": 0,
         "validation": {
-          "level": "registered",
-          "evidence": [],
-          "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+          "level": "product",
+          "evidence": [
+            {
+              "record": "docs/MODEL_RUNTIME_HOST2_REPORT.md",
+              "planDigest": "a191cffaf03cc5c8e1143c3ed67967fdfadac9d1a77e0ec06b094cd7e2614cbc",
+              "runtimeVersion": "master-1133-52491bd",
+              "deviceClass": "integrated:amd radeon(tm) 880m graphics",
+              "backends": [
+                "vulkan"
+              ],
+              "operations": [
+                "generate",
+                "img2img",
+                "inpaint"
+              ],
+              "sizes": [
+                1024
+              ],
+              "maxReferences": 0,
+              "transparent": false,
+              "adapters": [],
+              "sampling": {
+                "steps": {
+                  "min": 4,
+                  "max": 4
+                },
+                "cfg": {
+                  "min": 1,
+                  "max": 1
+                }
+              },
+              "loading": {
+                "paramsBackend": "disk",
+                "vaeTiling": true,
+                "threads": 8
+              }
+            }
+          ],
+          "note": "Product HTTP binding and cancellation accepted on AMD 880M. Peak RAM/UMA and complete quality scope remain unknown; automatic recommendation disabled."
         }
       },
       "lightning-local-q8": {
@@ -2046,9 +2082,52 @@ export const PRESETS = [
         "autoRecommend": false,
         "priority": 0,
         "validation": {
-          "level": "registered",
-          "evidence": [],
-          "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+          "level": "product",
+          "evidence": [
+            {
+              "record": "docs/MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md",
+              "planDigest": "cff31b082efd2d73a5bc881406a8377aec6d0f5fd278e12b93cae482208a5acd",
+              "runtimeVersion": "0.43.0",
+              "deviceClass": "discrete:nvidia l4",
+              "backends": [
+                "cuda"
+              ],
+              "operations": [
+                "generate",
+                "reference"
+              ],
+              "sizes": [
+                1024
+              ],
+              "maxReferences": 1,
+              "transparent": false,
+              "adapters": [],
+              "sampling": {
+                "steps": {
+                  "min": 8,
+                  "max": 8
+                },
+                "cfg": {
+                  "min": 1,
+                  "max": 1
+                }
+              }
+            }
+          ],
+          "note": "Exact pinned snapshot/hash verification, Host generation/reference/warm repeat and metadata passed. Historical evidence retained; automatic recommendation awaits scoped resource requirements.",
+          "historicalEvidence": [
+            {
+              "record": "bench-results/9dim/qwen-image-2.1/",
+              "identityMatch": "partial",
+              "outcome": "positive",
+              "scope": "Nine Turbo cloud quality/typography samples on Colab L4; existing images remain valid evidence.",
+              "gaps": [
+                "Exact source snapshot hashes not recovered",
+                "Pinned Worker preparation not accepted",
+                "Peak per-card/RAM coverage unknown"
+              ]
+            }
+          ]
         }
       },
       "turbo-local-q4": {
@@ -2058,7 +2137,21 @@ export const PRESETS = [
         "validation": {
           "level": "registered",
           "evidence": [],
-          "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+          "note": "Old CLI evidence and multi-reference failure retained; do not treat as current HTTP acceptance.",
+          "historicalEvidence": [
+            {
+              "record": "bench-results/vast-20261126/p02-summary-v2.json",
+              "identityMatch": "different-runtime",
+              "outcome": "mixed",
+              "scope": "RTX4090 old sd.cpp 79dc7ca CLI t2i/edit/alpha succeeded; second native reference was ignored and remains negative evidence.",
+              "gaps": [
+                "Old CLI engine differs from maintained 52491bd HTTP",
+                "Exact component identity needs recovery",
+                "Multi-reference must remain limited to one",
+                "No portable resource guarantee"
+              ]
+            }
+          ]
         }
       },
       "turbo-local-q8": {
@@ -3636,9 +3729,63 @@ export const PRESETS = [
         "autoRecommend": false,
         "priority": 0,
         "validation": {
-          "level": "registered",
-          "evidence": [],
-          "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+          "level": "product",
+          "evidence": [
+            {
+              "record": "docs/MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md",
+              "planDigest": "43d5cffeae48e278e71a8a47f05bb63958eb8ae2fbbdb3e832e0c4e18bad46cd",
+              "runtimeVersion": "0.43.0",
+              "deviceClass": "discrete:tesla t4",
+              "backends": [
+                "cuda"
+              ],
+              "operations": [
+                "generate",
+                "reference"
+              ],
+              "sizes": [
+                1024
+              ],
+              "maxReferences": 1,
+              "transparent": false,
+              "adapters": [],
+              "sampling": {
+                "steps": {
+                  "min": 4,
+                  "max": 4
+                },
+                "cfg": {
+                  "min": 1,
+                  "max": 1
+                }
+              }
+            }
+          ],
+          "note": "Exact pinned snapshot/hash verification, Host generation/reference/warm repeat and metadata passed. Historical evidence retained; automatic recommendation awaits scoped resource requirements.",
+          "historicalEvidence": [
+            {
+              "record": "bench-results/9dim/flux2-klein-4b/",
+              "identityMatch": "partial",
+              "outcome": "positive",
+              "scope": "Nine 1024-square distilled cloud samples on Kaggle dual T4; keep existing quality evidence.",
+              "gaps": [
+                "Exact source snapshot hashes not recovered",
+                "New pinned Worker bridge not accepted",
+                "Peak per-card/RAM requirements unknown"
+              ]
+            },
+            {
+              "record": "bench-results/gpu-live/2026-11-21T12-40-47/report.json",
+              "identityMatch": "partial",
+              "outcome": "positive",
+              "scope": "Diffusers 0.43.0 dual T4 native single/double reference and 1280x720 output; preserves determinism/reference-effect observations.",
+              "gaps": [
+                "Exact source snapshot hashes not recovered",
+                "Recorded 7928 MiB allocator metric is not per-card capacity",
+                "Pinned preparation bridge requires targeted acceptance"
+              ]
+            }
+          ]
         }
       },
       "base-cloud": {

@@ -19,6 +19,39 @@ from worker.observability import capabilities as worker_capabilities
 
 
 class HealthPayloadTest(DaemonUnitTest):
+    def test_hardware_keeps_each_card_free_memory_separate(self):
+        mib = 1024 * 1024
+        cuda = types.SimpleNamespace(
+            is_available=lambda: True, device_count=lambda: 2,
+            get_device_properties=lambda index: types.SimpleNamespace(name="T4", total_memory=16000 * mib),
+            mem_get_info=lambda index: ((14000 if index == 0 else 9000) * mib, 16000 * mib),
+        )
+        torch = types.SimpleNamespace(cuda=cuda, version=types.SimpleNamespace(cuda="13.0"))
+        with mock.patch.dict(sys.modules, {"torch": torch}):
+            payload = worker_capabilities.hardware_payload()
+        self.assertEqual([card["free_mb"] for card in payload["gpus"]], [14000, 9000])
+        self.assertEqual(payload["count"], 2)
+
+    def test_resources_bound_host_memory_by_container_headroom(self):
+        from pathlib import Path
+        texts = {"/proc/meminfo": "MemAvailable: 20480000 kB\n",
+                 "/sys/fs/cgroup/memory.max": str(8 * 1024**3),
+                 "/sys/fs/cgroup/memory.current": str(2 * 1024**3)}
+        def read(path, *args, **kwargs):
+            key = str(path).replace("\\", "/")
+            if key not in texts:
+                raise FileNotFoundError()
+            return texts[key]
+        with mock.patch.object(Path, "read_text", read), mock.patch("shutil.disk_usage", return_value=types.SimpleNamespace(free=123456)):
+            resources = worker_capabilities.resources_payload()
+        self.assertEqual(resources, {"ram_free_mb": 6144, "cache_free_bytes": 123456})
+
+    def test_unreadable_resources_stay_unknown(self):
+        from pathlib import Path
+        with mock.patch.object(Path, "read_text", side_effect=OSError()), mock.patch("shutil.disk_usage", side_effect=OSError()):
+            resources = worker_capabilities.resources_payload()
+        self.assertEqual(resources, {"ram_free_mb": None, "cache_free_bytes": None})
+
     REQUIRED_KEYS = {
         "status",
         "phase",
@@ -44,6 +77,7 @@ class HealthPayloadTest(DaemonUnitTest):
         "protocol_version",
         "capabilities",
         "hardware",
+        "resources",
         # 阶段 0：cpuOffload 压测口径（模式 / 来源 / 当前管线实际值）。
         "cpu_offload",
         "worker_profile",

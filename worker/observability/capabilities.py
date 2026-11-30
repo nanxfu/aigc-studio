@@ -80,7 +80,18 @@ def hardware_payload() -> dict | None:
             return None
         props = cuda.get_device_properties(0)
         total = int(getattr(props, "total_memory", 0) or 0)
+        cards = []
+        for index in range(int(cuda.device_count())):
+            card = cuda.get_device_properties(index)
+            try:
+                free, capacity = cuda.mem_get_info(index)
+            except Exception:
+                free, capacity = None, getattr(card, "total_memory", None)
+            cards.append({"name": str(getattr(card, "name", "") or ""), "backend": "cuda",
+                          "free_mb": int(free // MIB) if free is not None else None,
+                          "total_mb": int(capacity // MIB) if capacity else None})
         return {
+            "gpus": cards,
             "gpu_name": str(getattr(props, "name", "") or "").strip() or None,
             "vram_total_mb": int(total // MIB) if total > 0 else None,
             "count": int(cuda.device_count()),
@@ -90,3 +101,44 @@ def hardware_payload() -> dict | None:
         }
     except Exception:
         return None
+
+
+def resources_payload() -> dict:
+    """Actual Linux MemAvailable and current HF-cache filesystem space.
+
+    Missing probes stay unknown; report neither paths nor host credentials.
+    """
+    from pathlib import Path
+    import shutil
+    from cache_ops import hf_hub_cache_dir
+
+    ram = None
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                ram = int(line.split()[1]) // 1024
+                break
+    except Exception:
+        pass
+    # Container /proc may expose host RAM. Bound it by cgroup headroom when
+    # available; do not turn the entire host into a container resource promise.
+    for limit_path, used_path in (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+    ):
+        try:
+            limit = int(Path(limit_path).read_text().strip())
+            used = int(Path(used_path).read_text().strip())
+            available = max(0, limit - used) // MIB
+            ram = available if ram is None else min(ram, available)
+        except Exception:
+            pass
+    disk = None
+    try:
+        path = Path(hf_hub_cache_dir())
+        while not path.exists() and path != path.parent:
+            path = path.parent
+        disk = shutil.disk_usage(path).free
+    except Exception:
+        pass
+    return {"ram_free_mb": ram, "cache_free_bytes": disk}

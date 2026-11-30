@@ -29,7 +29,7 @@ import { createLogger } from '../log.js'
 import { saveJobOutput } from '../output.js'
 import { normalizeSaveTo, resolveOutputPath } from '../paths.js'
 import { presetById } from '../presets.js'
-import { resolveHostRuntimePlan, runtimePlanIdentity } from '../runtime-plans.js'
+import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
 import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
 import { logText } from '../redact.js'
 import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
@@ -372,6 +372,21 @@ export class JobQueue {
   }
 
   // ---- 提交 ---------------------------------------------------------------
+
+  /** Only maintained requests need async read-only environment inspection.
+   * Keep submit() synchronous for legacy callers and offline fixtures. */
+  async submitPrepared(request = {}, meta = {}) {
+    const frozen = structuredClone(request)
+    const provider = frozen.provider ?? this.options.getProvider?.() ?? this.options.provider ?? this.session.snapshot()?.provider ?? 'kaggle'
+    if (!PROVIDER_IDS.includes(provider)) return { ok: false, code: 'invalid_request', message: '未知算力来源' }
+    if (frozen.generationTier !== undefined || frozen.runtimePlan !== undefined) {
+      const model = presetById(frozen.presetId ?? this.defaultPreset)
+      const environment = await this.options.inspectRuntimeEnvironment?.(provider, model)
+      if (this.disposed) return { ok: false, code: 'invalid_request', message: '工作区已关闭，请重新提交任务' }
+      return this.submit({ ...frozen, provider }, { ...meta, runtimeEnvironment: environment })
+    }
+    return this.submit(frozen, meta)
+  }
 
   /**
    * 校验并排队。
@@ -1048,7 +1063,7 @@ export class JobQueue {
       operation: tool === 'outpaint' ? 'outpaint' : reference ? (reference.maskB64 ? 'inpaint' : 'img2img') : 'generate',
       referenceCount: references?.length ?? 0,
       adapters: request.lora && request.lora.id !== 'none' ? [request.lora.id || request.lora.assetId || request.lora.repo || 'custom'] : [],
-    }, hostProvider, this.options.getRuntimeEnvironment?.(hostProvider) ?? {})
+    }, hostProvider, meta.runtimeEnvironment ?? this.options.getRuntimeEnvironment?.(hostProvider, preset?.id) ?? {})
     if (!planned.ok) return planned
     const selectedVariantId = planned.binding?.legacyVariantId ?? request.variantId
     const localReferenceAsset = hostProvider === 'local-gpu' ? localGpuAssetOf(preset?.id, selectedVariantId) : null
@@ -1493,6 +1508,17 @@ export class JobQueue {
       }
 
       const desiredProvider = job.provider
+      if (job.runtimePlan && !job.runtimePlan.compatibilityOnly && this.options.inspectRuntimeEnvironment) {
+        const environment = await this.options.inspectRuntimeEnvironment(desiredProvider, presetById(job.presetId))
+        if (job.cancelRequested) throw new JobCancelled()
+        const checked = resolveHostRuntimePlan(presetById(job.presetId), {
+          ...runtimePlanRequestOf({ ...job.params, tool: job.tool, reference: job.reference, references: job.references }),
+          generationTier: job.runtimePlan.generationTier,
+        }, desiredProvider, environment)
+        if (!checked.ok) throw Object.assign(new Error(checked.message), { code: checked.code })
+        if (checked.binding.planDigest !== job.runtimePlan.planDigest) throw Object.assign(new Error('当前环境已不满足排队时固定的方案，请重新准备后提交'), { code: 'invalid_request' })
+      }
+      if (job.cancelRequested) throw new JobCancelled()
       const cloud = isCloudApiProvider(desiredProvider)
       if (usesPresetTool(job.tool ?? 'generate') && desiredProvider) {
         const localGpuPresets = typeof this.options.getLocalGpuPresets === 'function'

@@ -799,9 +799,16 @@ await check('hook：对话历史按工作区隔离持久化（刷新 / 切换不
   }
   try {
     const a1 = await mountAt('/workspace/a')
-    a1.latest.chat.pushMessages([{ role: 'user', text: 'A 的对话' }])
+    a1.latest.chat.pushMessages([
+      { role: 'user', text: 'A 的对话' },
+      { role: 'assistant', kind: 'job', jobId: 'done-job', stage: 'done', images: [{ path: 'outputs/done/01.png' }] },
+      { role: 'assistant', kind: 'job', jobId: 'running-job', stage: 'running', images: [{ path: 'outputs/running/01.png' }] },
+    ])
     await a1.client.rerenderRaw()
     assert.ok(store.has('our-imagen.studio.chat.v1::/workspace/a'), '消息应写入 A 工作区的快照键')
+    const savedA = JSON.parse(store.get('our-imagen.studio.chat.v1::/workspace/a'))
+    assert.equal(savedA.messages.length, 2, '快照应保留用户消息和已完成图片任务')
+    assert.equal(savedA.messages[1].images[0].path, 'outputs/done/01.png')
     a1.client.unmount()
     mounts.pop()
 
@@ -815,8 +822,9 @@ await check('hook：对话历史按工作区隔离持久化（刷新 / 切换不
 
     const a2 = await mountAt('/workspace/a')
     await a2.client.settle()
-    assert.equal(a2.latest.chat.messages.length, 1, '回到 A 应恢复自己的对话')
+    assert.equal(a2.latest.chat.messages.length, 2, '回到 A 应恢复文字和完成的图片任务')
     assert.equal(a2.latest.chat.messages[0].text, 'A 的对话')
+    assert.equal(a2.latest.chat.messages[1].images[0].path, 'outputs/done/01.png', '完成结果的缩略图路径应随快照恢复')
     // 「新建对话」同时清掉该工作区的持久化快照。
     a2.latest.chat.newChat()
     await a2.client.rerenderRaw()

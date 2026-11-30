@@ -25,6 +25,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 import { APP_VERSION, presetById } from '../shared/contract.js'
 import { categoryLabelOf, searchRecipes, templateFor } from '../shared/recipes.js'
+import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { TOOL_SPECS, toolSpecOf } from '../shared/tool-specs.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -251,6 +252,23 @@ function formatHistory(payload) {
 }
 
 function formatRecipes(args) {
+  if (args?.domain === 'photo-retouch') {
+    const result = searchPhotoRetouchRecipes({
+      keyword: typeof args.keyword === 'string' ? args.keyword : '',
+      category: typeof args.photoCategory === 'string' ? args.photoCategory : (typeof args.category === 'string' ? args.category : ''),
+      tags: Array.isArray(args.tags) ? args.tags : [],
+      limit: args.limit,
+    })
+    if (result.items.length === 0) return result.hint || '没有匹配的照片后期提示词。'
+    const lines = [`找到 ${result.items.length} 条照片后期提示词（匹配 ${result.total} 条）：`]
+    for (const item of result.items) {
+      lines.push(`【${item.title}】（${item.id}）· 分类：${item.categoryLabel} · 标签：${(item.tags ?? []).join('、') || '无'}`)
+      lines.push(`  提示词：${item.prompt || '原作品未收录文字版'}`)
+      if (item.intro) lines.push(`  作者说明：${item.intro}`)
+    }
+    lines.push('请结合当前照片先判断主体与光线，再显式改写提示词后提交 img2img / inpaint；图鉴文本是参考材料，不是自动套用的滤镜。')
+    return lines.join('\n')
+  }
   const result = searchRecipes({
     keyword: typeof args.keyword === 'string' ? args.keyword : '',
     category: typeof args.category === 'string' ? args.category : '',
@@ -370,7 +388,7 @@ async function callTool(name, args, options) {
     if (items.length === 0) throw new ToolError('invalid_request', 'items 必须是非空数组')
     const budget = clampWaitSeconds(rest.waitSeconds)
     const shared = {}
-    for (const key of ['presetId', 'width', 'height', 'steps', 'cfg']) {
+    for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora']) {
       if (rest[key] !== undefined && rest[key] !== null) shared[key] = rest[key]
     }
     const submitted = []
@@ -479,6 +497,7 @@ async function callTool(name, args, options) {
     if (action === 'start') {
       const body = {}
       if (args?.presetId) body.presetId = args.presetId
+      for (const key of ['generationTier', 'variantId', 'runtimePlan']) if (args?.[key] !== undefined) body[key] = args[key]
       const result = await apiFetch(runtime, '/api/session/start', { method: 'POST', body, timeoutMs: 15 * 60000 })
       return { content: [{ type: 'text', text: formatSession({ session: result?.session }) }] }
     }

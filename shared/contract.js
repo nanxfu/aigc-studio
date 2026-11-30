@@ -58,6 +58,7 @@ export const ROUTES = {
   sessionStart: { method: 'POST', path: '/api/session/start' },
   sessionStop: { method: 'POST', path: '/api/session/stop' },
   generate: { method: 'POST', path: '/api/generate' },
+  runtimePlanPreview: { method: 'POST', path: '/api/runtime-plan/preview' },
   job: { method: 'GET', path: '/api/job' },
   // 取消任务：queued / waiting-session 立即出队失效；running 合作式停止（见 JOB_CANCEL）。
   jobCancel: { method: 'POST', path: '/api/job/cancel' },

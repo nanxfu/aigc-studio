@@ -302,9 +302,45 @@
       "autoRecommend": false,
       "priority": 0,
       "validation": {
-        "level": "registered",
-        "evidence": [],
-        "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+        "level": "product",
+        "evidence": [
+          {
+            "record": "docs/MODEL_RUNTIME_HOST2_REPORT.md",
+            "planDigest": "a191cffaf03cc5c8e1143c3ed67967fdfadac9d1a77e0ec06b094cd7e2614cbc",
+            "runtimeVersion": "master-1133-52491bd",
+            "deviceClass": "integrated:amd radeon(tm) 880m graphics",
+            "backends": [
+              "vulkan"
+            ],
+            "operations": [
+              "generate",
+              "img2img",
+              "inpaint"
+            ],
+            "sizes": [
+              1024
+            ],
+            "maxReferences": 0,
+            "transparent": false,
+            "adapters": [],
+            "sampling": {
+              "steps": {
+                "min": 4,
+                "max": 4
+              },
+              "cfg": {
+                "min": 1,
+                "max": 1
+              }
+            },
+            "loading": {
+              "paramsBackend": "disk",
+              "vaeTiling": true,
+              "threads": 8
+            }
+          }
+        ],
+        "note": "Product HTTP binding and cancellation accepted on AMD 880M. Peak RAM/UMA and complete quality scope remain unknown; automatic recommendation disabled."
       }
     },
     "lightning-local-q8": {

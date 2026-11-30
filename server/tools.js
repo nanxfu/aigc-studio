@@ -31,6 +31,7 @@ import { parseImageHeader } from './image-meta.js'
 import { scanHistory } from './output.js'
 import { OUTPUT_DIR, resolveOutputPath, resolveWorkspaceWritePath } from './paths.js'
 import { DEFAULT_PRESET, presetById } from './presets.js'
+import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { toInt } from './route-kit.js'
 
 /**
@@ -257,6 +258,24 @@ function describeRecipeResult(result, preferredPresetId = '') {
   return lines.join('\n')
 }
 
+function describePhotoRetouchResult(result) {
+  if (result.items.length === 0) return result.hint
+  const lines = [
+    `找到 ${result.items.length} 条照片后期提示词` +
+      `${result.total > result.items.length ? `（匹配 ${result.total} 条，已按 limit=${result.limit} 截断）` : ''}；` +
+      `图鉴共 ${result.total} 条匹配：`,
+  ]
+  for (const item of result.items) {
+    lines.push(`【${item.title}】（${item.id}）· 分类：${item.categoryLabel} · 来源：${item.source}`)
+    lines.push(`  标签：${(item.tags ?? []).join('、') || '无'}`)
+    if (item.prompt) lines.push(`  提示词：${item.prompt}`)
+    else lines.push('  提示词：原作品未收录文字版，请只把标题与说明作为风格线索。')
+    if (item.intro) lines.push(`  作者说明：${item.intro}`)
+  }
+  lines.push('这些文本是公开图鉴里的可见提示词。调用方应先结合当前照片判断主体、光线与需要保护的结构，再显式改写后提交 img2img / inpaint；不要把整段提示词未经检查地覆盖到人物身份或构图。')
+  return lines.join('\n')
+}
+
 const textOutput = {
   schema: {
     type: 'object',
@@ -300,7 +319,7 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
         const target = await resolveWorkspaceWritePath(ctx, args.saveTo)
         if (!target.ok) return { text: `提交失败：${target.message}` }
       }
-      const submitted = queue.submit(withPresetProvider(args))
+      const submitted = await (queue.submitPrepared ? queue.submitPrepared(withPresetProvider(args)) : queue.submit(withPresetProvider(args)))
       if (!submitted.ok) return { text: `提交失败：${submitted.message}` }
       const waitSeconds = toInt(args.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max)
       const job = await queue.waitFor(submitted.job.id, waitSeconds)
@@ -454,7 +473,7 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
         if (Array.isArray(args.references)) request.references = args.references
         if (saveTo) request.saveTo = saveTo
         try {
-          const submitted = queue.submit(request)
+          const submitted = await (queue.submitPrepared ? queue.submitPrepared(request) : queue.submit(request))
           if (submitted.ok) record.jobId = submitted.job.id
           else record.reject = `${submitted.code}：${submitted.message}`
         } catch (error) {
@@ -499,6 +518,15 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
     parameters: recipesSpec.parameters,
     output: textOutput,
     async execute(args = {}) {
+      if (args.domain === 'photo-retouch') {
+        const result = searchPhotoRetouchRecipes({
+          keyword: typeof args.keyword === 'string' ? args.keyword : '',
+          category: typeof args.photoCategory === 'string' ? args.photoCategory : (typeof args.category === 'string' ? args.category : ''),
+          tags: Array.isArray(args.tags) ? args.tags : [],
+          limit: args.limit,
+        })
+        return { text: describePhotoRetouchResult(result) }
+      }
       const presetId = typeof args.presetId === 'string' ? args.presetId : ''
       const result = searchRecipes({
         keyword: typeof args.keyword === 'string' ? args.keyword : '',
@@ -519,7 +547,8 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
     async execute(args = {}) {
       const action = String(args.action ?? 'status')
       if (action === 'start') {
-        const snapshot = await session.start(presetById(args.presetId ?? defaultPreset).id)
+        const options = Object.fromEntries(['generationTier', 'variantId', 'runtimePlan'].filter(key => args[key] !== undefined).map(key => [key, args[key]]))
+        const snapshot = await session.start(presetById(args.presetId ?? defaultPreset).id, options)
         return { text: describeSession(snapshot) }
       }
       if (action === 'stop') {

@@ -17,6 +17,7 @@ import { LORA_SCALE_BOUNDS, styleLoraCatalogText } from './game-styles.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor } from './image-providers.js'
 import { modelCatalogText, modelUsageLine } from './models-guide.js'
 import { RECIPES, RECIPE_CATEGORIES, SUBJECT_PLACEHOLDER, searchRecipes } from './recipes.js'
+import { PHOTO_RETOUCH_CATEGORIES, PHOTO_RETOUCH_RECIPES } from './photo-recipes.js'
 
 /** 产物目录名（与 `server/paths.js` 的 OUTPUT_DIR 一致；test/tool-specs.mjs 会断言）。 */
 const OUTPUT_DIR = 'outputs'
@@ -190,6 +191,9 @@ const sessionParameters = {
   properties: {
     action: { type: 'string', enum: ['start', 'stop', 'status'] },
     presetId: { type: 'string', enum: PRESETS.map((preset) => preset.id) },
+    generationTier: generateParameters.properties.generationTier,
+    variantId: generateParameters.properties.variantId,
+    runtimePlan: generateParameters.properties.runtimePlan,
   },
 }
 
@@ -284,6 +288,12 @@ const recipesParameters = {
   type: 'object',
   additionalProperties: false,
   properties: {
+    domain: {
+      type: 'string',
+      enum: ['generation', 'photo-retouch'],
+      description:
+        '检索领域：generation（默认，文生图风格配方）或 photo-retouch（照片后期提示词图鉴，按色调、光影、人像和胶片风格查找）。',
+    },
     keyword: {
       type: 'string',
       description: '风格关键词，例如 日系、赛博霓虹、极简海报；多个词用空格或逗号分隔，需全部命中',
@@ -291,7 +301,12 @@ const recipesParameters = {
     category: {
       type: 'string',
       enum: RECIPE_CATEGORIES.map((item) => item.id),
-      description: `风格分类：${RECIPE_CATEGORIES.map((item) => `${item.id}（${item.label}）`).join('、')}`,
+      description: `文生图分类：${RECIPE_CATEGORIES.map((item) => `${item.id}（${item.label}）`).join('、')}。photo-retouch 领域请使用 photoCategory。`,
+    },
+    photoCategory: {
+      type: 'string',
+      enum: PHOTO_RETOUCH_CATEGORIES.map((item) => item.id),
+      description: `照片后期分类（domain=photo-retouch）：${PHOTO_RETOUCH_CATEGORIES.map((item) => `${item.id}（${item.label}）`).join('、')}`,
     },
     presetId: {
       type: 'string',
@@ -305,7 +320,9 @@ const recipesParameters = {
     },
     limit: {
       type: 'integer',
-      description: `返回条数 1-${RECIPES.length}，默认 ${recipesDefaultLimit}`,
+      description:
+        `文生图领域返回条数 1-${RECIPES.length}，默认 ${recipesDefaultLimit}；` +
+        `photo-retouch 领域返回条数 1-${PHOTO_RETOUCH_RECIPES.length}。`,
     },
   },
 }
@@ -350,8 +367,9 @@ export const TOOL_SPECS = Object.freeze([
     name: 'imagen_recipes',
     description:
       '只读检索透明风格配方库：按关键词、风格分类、标签或 presetId 查找可读的提示词模板与适配模型。' +
+      '当 domain=photo-retouch 时，改为检索从用户提供的「我的天啊ys提示词图鉴」静态资源整理出的照片后期提示词，按色调、电影光影、胶片、人像和画质方向返回可见文本。' +
       `配方只返回可见文本（模板里用 ${SUBJECT_PLACEHOLDER} 占位），不会替用户拼接任何样式后缀；` +
-      '拿到结果后把模板显式改写进 prompt，再调用 imagen_generate 或 imagen_batch。无匹配时返回可执行的检索建议。',
+      '拿到文生图结果后把模板显式改写进 prompt；照片后期结果要结合当前图像的主体、光线和需要保护的结构，改写后再调用支持参考图或局部重绘的工作台操作。无匹配时返回可执行的检索建议。',
     parameters: recipesParameters,
   }),
   Object.freeze({

@@ -56,6 +56,8 @@ import { createLogRoutes } from './routes/logs.js'
 import { createPromptRoutes } from './routes/prompts.js'
 import { createSaladRoutes } from './routes/salad.js'
 import { createSessionRoutes } from './routes/session.js'
+import { createRuntimePlanRoutes } from './routes/runtime-plans.js'
+import { createRuntimeEnvironment } from './runtime-environment.js'
 import { createSettingsRoutes } from './routes/settings.js'
 import { createUiStateRoutes } from './routes/ui-state.js'
 import { createUpdateRoutes } from './routes/update.js'
@@ -198,6 +200,9 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     log,
   })
   const trackTelemetry = (event, props) => telemetry.track(event, props)
+  const runtimeEnvironment = extra.runtimeEnvironment ?? createRuntimeEnvironment({
+    root: appConfig?.root ?? '', modelsDir: () => localModels.effectiveDir(), getSession: () => session,
+  })
 
   const session = new SessionManager({
     ctx,
@@ -249,6 +254,8 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       // 配置在会话启动 / 断开后重新读取，改文件后重新点「连接」即可生效。
       getLocalGpuConfig: () => readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }),
       getBusyJob: () => queue.running,
+      inspectRuntimeEnvironment: (provider, model) => runtimeEnvironment.inspect(provider, model),
+      getRuntimeEnvironment: (provider, modelId) => runtimeEnvironment.snapshot(provider, modelId),
       allowInsecureEndpoint: config.imageApiAllowInsecure === true || process.env.AIGC_STUDIO_IMAGE_API_DEV === '1',
     },
     // 每次启动会话前读取最新合并设置（工作台修改后无需重启服务即可在下次唤醒生效）。
@@ -281,6 +288,8 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       // 商业生图 API 的连接配置（含 Key，仅进程内使用）。
       getImageApiConfig: () => appConfig?.getImageApiConfig?.() ?? null,
       onJobTelemetry: trackTelemetry,
+      inspectRuntimeEnvironment: (provider, model) => runtimeEnvironment.inspect(provider, model),
+      getRuntimeEnvironment: (provider, modelId) => runtimeEnvironment.snapshot(provider, modelId),
     },
   })
 
@@ -637,6 +646,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
 
   const routes = [
     ...createSessionRoutes({ session, probes, statePayload, defaultPreset, log }),
+    ...createRuntimePlanRoutes({ environment: runtimeEnvironment, getProvider: () => settings.current().provider, defaultPreset }),
     // 诊断环境指纹只在 /logs 响应里下发：只含布尔开关、版本号与毫秒耗时，不含配置原文。
     ...createLogRoutes({
       session,
@@ -657,7 +667,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     // 本机端侧模型统一管理（视觉感知 / 本机抠图）：清单、预下载、清理、目录设置与流式读取。
     ...createLocalModelsRoutes({ ctx, appConfig, localModels, hardwareProbe, localWorkshop, log }),
     // 本机 GPU 可视化配置与探测（M3.4 架构收敛）：读写 local-gpu.json + 设备探测。
-    ...createLocalGpuRoutes({ appConfig, log, setup: localGpuSetup, loras }),
+    ...createLocalGpuRoutes({ appConfig, log, setup: localGpuSetup, loras, environment: runtimeEnvironment }),
     // 提示词路由（润色 / 意图解析）：意图的模型推荐按当前算力来源过滤，
     // 与 JobQueue 的 getProvider 同一份设置读数，切换来源后下一次解析即生效。
     ...createPromptRoutes({ ctx, log, getProvider: () => settings.current().provider, getPresets: () => statePayload().presets }),
