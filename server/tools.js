@@ -400,7 +400,7 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
       // provider 透传：云端预设会按预设自动补 cloud-api（见 withPresetProvider），
       // 本地 / Worker 模型保持调用方给的来源。
       const jobDefaults = {}
-      for (const key of ['presetId', 'variantId', 'provider', 'width', 'height', 'steps', 'cfg', 'lora']) {
+      for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora']) {
         if (args[key] !== undefined && args[key] !== null) jobDefaults[key] = args[key]
       }
       if (jobDefaults.provider === undefined && isCloudPresetId(jobDefaults.presetId)) {

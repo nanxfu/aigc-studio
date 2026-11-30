@@ -17,6 +17,8 @@ export function applyHealthDetails(mgr, health) {
   // binary/SSE 能力去请求一个不支持的远端。
   mgr.remoteCapabilities =
     health?.capabilities && typeof health.capabilities === 'object' ? health.capabilities : null
+  mgr.executionEnvironment = health?.execution_environment && typeof health.execution_environment === 'object'
+    ? structuredClone(health.execution_environment) : null
   if (health?.device) mgr.session.device = health.device
   if (health?.device_count != null) mgr.session.deviceCount = health.device_count
   if (health?.model_id) mgr.session.modelId = health.model_id

@@ -2,7 +2,7 @@
 
 本规范定义 `our-free-imagen` 的模型资产组织方式、运行数据记录格式，以及模型从外部引入到验证沉淀的流程。
 
-> **2026-11-30 阶段 1 已完成离线验收**：Klein 4B、RealVisXL 与 Qwen 已加入 `editions / generationTiers / runtimePlans / runtimePolicy`，执行校验契约位于 `shared/runtime-plan-schema.js`，修订摘要由 `shared/runtime-plans.lock.json` 固定。字段、维护命令和未验证项见 [阶段 1 记录](MODEL_RUNTIME_PHASE1_REPORT.md)，整体规划见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md)。下文的扁平模型、`variants / precisionOptions` 与本机文件表仍是生产接口；Klein 的旧 variants 已从方案兼容描述投影。Host 接管执行与普通界面精度隐藏待阶段 2。文件哈希与运行修订用于固定执行资产，不将历史“不加哈希”的实验约定延伸到发布方案。
+> **2026-11-30 阶段 1 已完成离线验收，阶段 2 Host 显式绑定已落地**：Klein 4B、RealVisXL 与 Qwen 已加入 `editions / generationTiers / runtimePlans / runtimePolicy`，执行校验契约位于 `shared/runtime-plan-schema.js`，修订摘要由 `shared/runtime-plans.lock.json` 固定。字段与维护命令见 [阶段 1 记录](MODEL_RUNTIME_PHASE1_REPORT.md)，新方案请求的准备/启动/生成/历史绑定与验收见 [Host 记录](MODEL_RUNTIME_HOST2_REPORT.md)，整体规划见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md)。下文的扁平模型、`variants / precisionOptions` 与本机文件表继续支持旧请求；Klein 的旧 variants 已从方案兼容描述投影。自动推荐与普通界面精度隐藏仍待阶段 2 后续完成。文件哈希与运行修订用于固定执行资产，不将历史“不加哈希”的实验约定延伸到发布方案。
 
 ## 1. 原则
 

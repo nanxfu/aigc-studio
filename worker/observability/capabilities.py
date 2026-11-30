@@ -48,6 +48,7 @@ def capabilities_payload(
         "inpaint": bool(inpaint_loaders),
         "quantization": list(quantization),
         "style_lora": True,
+        "maintained_plans": True,
     }
     payload["worker_profile"] = str(worker_profile or "runtime")
     payload["mesh3d"] = (

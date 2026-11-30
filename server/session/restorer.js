@@ -39,6 +39,7 @@ function applyRecord(mgr, record, endpoint) {
   mgr.session = {
     ...emptySession({ ...mgr.options, provider: providerId }),
     presetId: record.presetId ?? mgr.defaultPreset,
+    ...(record.runtimePlan ? { runtimePlan: { ...record.runtimePlan } } : {}),
     kernelId: record.kernelId,
     kernelUrl: record.kernelUrl,
     kernelStatus: record.kernelStatus,

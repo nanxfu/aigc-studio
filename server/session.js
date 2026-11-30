@@ -40,6 +40,7 @@ import { kaggleUsername, kernelLogs, kernelStatus, pushKernel } from './kaggle.j
 import { buildKernelFolder, removeKernelFolder } from './kernel.js'
 import { createLogger } from './log.js'
 import { presetById } from './presets.js'
+import { resolveHostRuntimePlan, runtimePlanIdentity, validateRuntimePlanBinding } from './runtime-plans.js'
 import { createProvider, instanceLostMessage, isCloudApiProvider, isWorkerProvider, providerMetaOf } from './providers/index.js'
 import { ProviderError, providerIdOf } from './providers/provider.js'
 import { logText } from './redact.js'
@@ -609,7 +610,7 @@ export class SessionManager {
 
   async start(
     presetId = this.defaultPreset,
-    { forceNew = false, replace = false, initiator = 'user', provider, variantId } = {},
+    { forceNew = false, replace = false, initiator = 'user', provider, variantId, generationTier, runtimePlan, runtimePlanBinding } = {},
   ) {
     // 设置里换了算力来源时，下一次启动必须换到新来源：活跃会话仍属于旧来源，
     // 不能命中下面的幂等快照（否则用户在设置里切到 Colab 后，排队任务仍会在
@@ -631,9 +632,24 @@ export class SessionManager {
     }
     const shouldReplace = replace || providerChanged
 
+    let binding = runtimePlanBinding ?? null
+    if (binding) validateRuntimePlanBinding(binding, presetId, desiredProvider, variantId)
+    else {
+      const planned = resolveHostRuntimePlan(presetById(presetId), { generationTier, variantId, runtimePlan }, desiredProvider,
+        this.options.getRuntimeEnvironment?.(desiredProvider) ?? {})
+      if (!planned.ok) throw Object.assign(new Error(planned.message), { code: planned.code, reasons: planned.reasons })
+      binding = planned.binding
+    }
+    if (binding) variantId = binding.legacyVariantId
+
     // replace=true 是「换新实例重排」：允许在 provisioning/connecting 等活跃状态下强制
     // 放弃当前会话并重新推送一个 Kernel（普通 start 命中活跃态直接返回快照，保持幂等）。
-    if (!shouldReplace && ACTIVE_STATES.has(this.session.state)) return this.snapshot()
+    if (!shouldReplace && ACTIVE_STATES.has(this.session.state)) {
+      if (binding && this.session.runtimePlan?.planDigest !== binding.planDigest) {
+        throw Object.assign(new Error('当前活跃会话使用另一执行方案，请等待任务结束并关闭会话后再连接'), { code: 'session_in_use' })
+      }
+      return this.snapshot()
+    }
     // 同一代次的启动只允许一份；stop 之后代次变化，新的 start 必须重新发起，
     // 不能被上一轮尚未结束的启动承诺挡住。
     if (!shouldReplace && this.starting && this.startingEpoch === this.epoch) return this.starting
@@ -665,7 +681,7 @@ export class SessionManager {
         await this.abandonActiveSession(abandonReason, { keepEpoch: true, keepInitiator: true })
       }
       if (this.isStale(epoch)) return this.snapshot()
-      return this.provision(presetId, epoch, { forceNew: forceNew || shouldReplace, provider: desiredProvider, variantId: resolvedVariantId })
+      return this.provision(presetId, epoch, { forceNew: forceNew || shouldReplace, provider: desiredProvider, variantId: resolvedVariantId, runtimePlanBinding: binding })
     })().finally(() => {
       if (this.startingEpoch === epoch) {
         this.starting = null
@@ -861,7 +877,7 @@ export class SessionManager {
    * @param {number} epoch 本次启动的代次
    * @param {{ forceNew?: boolean }} [options]
    */
-  async provision(presetId, epoch, { forceNew = false, provider, variantId } = {}) {
+  async provision(presetId, epoch, { forceNew = false, provider, variantId, runtimePlanBinding = null } = {}) {
     try {
       // 启动前先读最新设置：工作台切换算力来源后（哪怕上一轮停在 error 态，不走 abandonActiveSession），
       // 也绝不能再去接管旧来源的残留 Kernel（例如 Kaggle queue_timeout 后切到 Colab 再唤醒）。
@@ -874,14 +890,14 @@ export class SessionManager {
         && this.session.provider !== wantedProvider
       // 进入新推流程前先记住旧 Kernel：forceNew / 换源 / 接管失败时它已经没用了，稍后 best-effort 删除。
       const previousKernelId = this.session.kernelId
-      const candidate = !forceNew && !switchedProvider ? this.reattachCandidate(presetId) : null
+      const candidate = !runtimePlanBinding && !forceNew && !switchedProvider ? this.reattachCandidate(presetId) : null
       if (candidate) {
         const outcome = await this.tryReattachCandidate(candidate, epoch)
         if (outcome.kind === 'stale') return this.snapshot()
         if (outcome.kind === 'reattached') return outcome.snapshot
         // 旧 Kernel 已结束 / 已不存在：不重复接管，走新推流程并清掉旧记录。
         if (outcome.kind === 'push_new') void this.discardStaleKernel(candidate.kernelId, 'reattach_dead')
-      } else if ((forceNew || switchedProvider) && previousKernelId) {
+      } else if ((runtimePlanBinding || forceNew || switchedProvider) && previousKernelId) {
         // 先用旧 provider 清理旧 Kernel，再切换到新 provider。
         void this.discardStaleKernel(previousKernelId, switchedProvider ? 'provider_switch' : 'force_new')
       }
@@ -906,11 +922,13 @@ export class SessionManager {
       this.session = emptySession({ ...this.options, provider: this.provider.id })
       // 新会话的能力位从零开始：/health 到达前不假设 binary / SSE 可用。
       this.remoteCapabilities = null
+      this.executionEnvironment = null
       // 快照反映真正下发给远端的空闲关机秒数（不是构造时的静态 options）。
       // Worker 没有 Host 侧空闲关机（由 Worker 自己的 --idle-timeout 决定），保留 null 表示不适用。
       this.session.idleTimeoutSec = worker || cloudApi ? null : effective.idleTimeoutSec
       this.session.presetId = presetId
       this.session.variantId = typeof variantId === 'string' && variantId ? variantId : null
+      if (runtimePlanBinding) this.session.runtimePlan = runtimePlanIdentity(runtimePlanBinding)
       this.transition('provisioning', { phase: 'push' })
       this.session.detail = worker
         ? (this.provider.id === 'salad' ? '正在创建 Salad 容器' : '正在连接私有 Worker')
@@ -935,6 +953,7 @@ export class SessionManager {
         const provisioned = await this.provider.provision(this.provisionRun(epoch), {
           presetId,
           variantId,
+          runtimePlanBinding,
           onProgress: (event) => this.applyProvisionProgress(event),
         })
         if (this.isStale(epoch)) return this.abandonStart(null, null)
@@ -956,6 +975,7 @@ export class SessionManager {
         const provisioned = await this.provider.provision(this.provisionRun(epoch), {
           presetId,
           variantId,
+          runtimePlanBinding,
           onProgress: (event) => this.applyProvisionProgress(event),
         })
         const handle = provisioned?.handle ?? provisioned
@@ -1005,6 +1025,7 @@ export class SessionManager {
       // 由状态机组装，provider 只负责把它送到远端。
       const daemonConfig = buildKernelConfig({
         presetId,
+        ...(runtimePlanBinding?.pipeline ? { preload: runtimePlanBinding.pipeline } : {}),
         token,
         topic,
         idleTimeoutSec: effective.idleTimeoutSec,

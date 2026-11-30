@@ -19,6 +19,8 @@ import {
   saveLocalGpuConfig,
 } from '../local-gpu/config.js'
 import { probeLocalGpu } from '../local-gpu/probe.js'
+import { presetById } from '../presets.js'
+import { resolveHostRuntimePlan, runtimePlanIdentity } from '../runtime-plans.js'
 
 /**
  * @param {{ appConfig?: object, log?: object, probeImpl?: Function }} [deps]
@@ -55,6 +57,14 @@ export function createLocalGpuRoutes({ appConfig = null, log = null, setup = nul
     if (appConfig) await appConfig.whenReady()
     if (req.method === ROUTES.localGpuSetup.method) {
       const query = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+      if (query.has('generationTier')) {
+        const model = presetById(query.get('presetId'))
+        if (model.id !== query.get('presetId')) return sendError(res, 400, 'invalid_request', '未知模型')
+        const planned = resolveHostRuntimePlan(model, { generationTier: query.get('generationTier'), variantId: query.get('variantId') }, 'local-gpu')
+        if (!planned.ok) return sendError(res, 400, planned.code, planned.message)
+        return sendJson(res, 200, { ok: true, runtimePlan: runtimePlanIdentity(planned.binding),
+          setup: await setup.snapshot(localGpuModelKeyOf(model.id, planned.binding.legacyVariantId)) })
+      }
       return sendJson(res, 200, {
         ok: true,
         setup: await setup.snapshot(localGpuModelKeyOf(String(query.get('presetId') || '').trim(), query.get('variantId') || '')),
@@ -67,13 +77,23 @@ export function createLocalGpuRoutes({ appConfig = null, log = null, setup = nul
       return sendError(res, 400, 'invalid_body', error.message)
     }
     if (!['start', 'cancel'].includes(body.action)) return sendError(res, 400, 'invalid_request', '无效的准备操作')
-    const presetId = localGpuModelKeyOf(typeof body.presetId === 'string' ? body.presetId.trim().slice(0, 80) : '', body.variantId || '')
+    const modelId = typeof body.presetId === 'string' ? body.presetId.trim().slice(0, 80) : ''
+    if ((body.generationTier !== undefined || body.runtimePlan !== undefined) && presetById(modelId).id !== modelId) {
+      return sendError(res, 400, 'invalid_request', '未知模型，无法解析执行方案')
+    }
+    const planned = resolveHostRuntimePlan(presetById(modelId), body, 'local-gpu')
+    if (!planned.ok) return sendError(res, 400, planned.code, planned.message)
+    const presetId = localGpuModelKeyOf(modelId, planned.binding?.legacyVariantId ?? body.variantId ?? '')
+    if (planned.binding && setup.busy() && (await setup.snapshot(presetId)).phase === 'busy') {
+      return sendError(res, 409, 'invalid_request', '另一个本机模型正在准备，请等待完成')
+    }
     const result = body.action === 'start' ? await setup.start(presetId) : await setup.cancel(presetId)
     if (!result) return sendError(res, 400, 'invalid_request', '此安装包未包含 Windows x64 Vulkan 引擎')
     if (result.phase === 'error' && result.message) {
       return sendJson(res, 200, { ok: false, setup: result, message: result.message })
     }
-    sendJson(res, 200, { ok: true, setup: result })
+    sendJson(res, 200, { ok: true, setup: result,
+      ...(planned.binding ? { runtimePlan: runtimePlanIdentity(planned.binding) } : {}) })
   }
 
   async function runProbe(req, res) {

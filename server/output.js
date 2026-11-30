@@ -18,6 +18,7 @@ import { writeFileAtomic } from './fs-atomic.js'
 import { parseImageHeader, writeGenerationMeta } from './image-meta.js'
 import { normalizeOutpaintContent } from './jobs/validator.js'
 import { inspectGlb } from './mesh3d.js'
+import { runtimePlanIdentity } from './runtime-plans.js'
 import { isOutputDirName, isWithin, outputDirName, outputRoot, resolveOutputPath, resolveWorkspaceWritePath, toRelative } from './paths.js'
 
 function pad(value, size = 2) {
@@ -629,6 +630,19 @@ export async function saveJobOutput(ctx, job, results) {
     meta.downloadGb = Number.isFinite(Number(job.downloadGb)) ? Number(job.downloadGb) : null
     meta.quantizationScheme = typeof job.quantizationScheme === 'string' ? job.quantizationScheme : null
   }
+  if (job.runtimePlan) {
+    meta.generationTier = job.runtimePlan.generationTier
+    meta.runtimePlan = runtimePlanIdentity(job.runtimePlan)
+    meta.execution = {
+      runtime: structuredClone(job.runtimePlan.runtime),
+      components: structuredClone(job.runtimePlan.components),
+      files: job.runtimePlan.files.map(({ assetId, key, path, bytes }) => ({ assetId, ...(key ? { key } : {}), ...(path ? { path } : {}), bytes })),
+      sampling: structuredClone(job.runtimePlan.sampling),
+      environment: job.executionEnvironment ?? null,
+      compatibilityOnly: job.runtimePlan.compatibilityOnly,
+      uncertainties: structuredClone(job.runtimePlan.uncertainties),
+    }
+  }
   // 交付路径写进 meta：历史条目与「复现同一组图」时可以知道文件也落在工作区哪里。
   if (deliveredPaths.length) meta.deliveredPaths = [...deliveredPaths]
   // 通道清单（GPU 后处理算子）：有通道时才写；没有该字段的旧产物读取端按空数组处理。
@@ -848,6 +862,7 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     createdAt: meta.createdAt ?? null,
     finishedAt: meta.finishedAt ?? null,
     presetId: meta.presetId ?? null,
+    ...(meta.runtimePlan ? { generationTier: meta.generationTier ?? null, runtimePlan: runtimePlanIdentity(meta.runtimePlan) } : {}),
     // 精度档：旧产物没有该字段时为 null；客户端据此显示「轻量 Q4」等角标。
     variantId: typeof meta.variantId === 'string' && meta.variantId ? meta.variantId : null,
     precision: typeof meta.precision === 'string' && meta.precision ? meta.precision : null,

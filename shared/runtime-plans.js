@@ -1,5 +1,5 @@
 /** Offline, fixed-provider planning. No hardware probing, downloads or sessions.
- * Deliberately not wired to production execution until phase 2. */
+ * Host owns the execution boundary in server/runtime-plans.js. */
 import { localGpuAssetOf } from './local-gpu-assets.js'
 
 const error = (code, message, reasons = []) => ({ ok: false, code, message, reasons })

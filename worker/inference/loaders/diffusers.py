@@ -350,6 +350,8 @@ class DiffusersLoader(ModelLoader):
             "torch_dtype": cls._resolve_dtype(spec, request_error_cls=request_error_cls),
             "use_safetensors": True,
         }
+        if spec.get("maintainedPlan") is not None:
+            kwargs["local_files_only"] = True
         variant = spec.get("variant")
         if variant:
             kwargs["variant"] = str(variant)
@@ -401,6 +403,8 @@ class DiffusersLoader(ModelLoader):
                 offload()
                 log("[load] 已启用 enable_model_cpu_offload()")
                 return pipe
+            if spec.get("maintainedPlan") is not None:
+                raise RuntimeError("固定执行方案需要 cpuOffload，当前管线不支持；未回退")
             log("[load] WARN 管线不支持 enable_model_cpu_offload()，回退到 .to('cuda')")
         if used_device_map:
             return pipe

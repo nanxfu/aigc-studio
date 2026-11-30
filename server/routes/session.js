@@ -49,13 +49,19 @@ export function createSessionRoutes({ session, probes, statePayload, defaultPres
         if (body.provider !== undefined && !PROVIDER_IDS.includes(provider)) return sendError(res, 400, 'invalid_request', '未知算力来源')
         let snapshot
         try {
-          snapshot = await session.start(presetById(presetId).id, { forceNew, replace, variantId, ...(provider ? { provider } : {}) })
+          if ((body.generationTier !== undefined || body.runtimePlan !== undefined) && presetById(presetId).id !== presetId) {
+            return sendError(res, 400, 'invalid_request', '未知模型，无法解析执行方案')
+          }
+          snapshot = await session.start(presetById(presetId).id, { forceNew, replace, variantId,
+            ...(body.generationTier !== undefined ? { generationTier: body.generationTier } : {}),
+            ...(body.runtimePlan !== undefined ? { runtimePlan: body.runtimePlan } : {}), ...(provider ? { provider } : {}) })
         } catch (error) {
           // 显式精度档非法：请求本身有问题，明确 400；不要写成会话 error 快照。
           if (error?.code === 'invalid_request') {
             return sendError(res, 400, error.code, error.message)
           }
           if (error?.code === 'session_in_use') return sendError(res, 409, error.code, error.message)
+          if (error?.code === 'capability_missing') return sendError(res, 400, error.code, error.message)
           throw error
         }
         sendJson(res, 200, { ok: snapshot.state !== 'error', session: snapshot })

@@ -84,6 +84,8 @@ class ModelLoader:
         from hub_download import active_model_source, hub_snapshot_download
 
         base = str(spec.get("base") or "")
+        if spec.get("maintainedPlan") is not None:
+            return self.prepare_maintained_base(spec, ctx)
         local_base = ctx.cache.resolve_local_model(base)
         ctx.cache.ensure_disk_capacity(spec)
         downloaded = None
@@ -100,6 +102,68 @@ class ModelLoader:
         if not local_base and active_model_source() == "modelscope" and isinstance(downloaded, str) and downloaded:
             return downloaded
         return local_base or base
+
+    def prepare_maintained_base(self, spec: dict, ctx: LoadContext) -> str:
+        """Resolve the exact snapshot, verify every file, then load locally.
+
+        Pinned execution never falls back to a mutable repo or an unverified
+        mounted directory. Legacy loading above remains unchanged.
+        """
+        import hashlib
+        import importlib.metadata
+        import re
+        from pathlib import Path, PurePosixPath
+        from hub_download import hub_snapshot_download
+
+        manifest = spec["maintainedPlan"]
+        if not isinstance(manifest, dict) or manifest.get("engine") != "diffusers":
+            raise ctx.request_error_cls("无效的固定执行方案")
+        actual = importlib.metadata.version("diffusers")
+        if actual != manifest.get("version"):
+            raise ctx.error_cls(f"执行方案需要 diffusers {manifest.get('version')}，当前 {actual}")
+        import torch
+        gpu = manifest.get("gpu") or {}
+        if not torch.cuda.is_available() or torch.cuda.device_count() < gpu.get("count", 1):
+            raise ctx.error_cls("实际 CUDA GPU 数量不满足固定执行方案，未开始下载")
+        repo, revision, files = manifest.get("repo"), manifest.get("revision"), manifest.get("files")
+        if repo != spec.get("base") or not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision) or not isinstance(files, list) or not files:
+            raise ctx.request_error_cls("固定执行方案缺少仓库版本或文件清单")
+        paths = []
+        for file in files:
+            name = file.get("path", "") if isinstance(file, dict) else ""
+            path = PurePosixPath(name)
+            if not name or path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
+                raise ctx.request_error_cls("固定执行方案包含非法文件路径")
+            algorithm = file.get("hash", {}).get("algorithm")
+            value = file.get("hash", {}).get("value")
+            size = file.get("bytes")
+            length = 64 if algorithm == "sha256" else 40 if algorithm == "git-sha1" else 0
+            if not length or not isinstance(value, str) or not re.fullmatch(rf"[a-f0-9]{{{length}}}", value) or type(size) is not int or size < 0:
+                raise ctx.request_error_cls("固定执行方案包含非法文件摘要")
+            paths.append(name)
+        local = ctx.cache.resolve_local_model(repo)
+        if not local:
+            ctx.cache.ensure_disk_capacity(spec)
+            local = hub_snapshot_download(repo, revision=revision, allow_patterns=paths, log=ctx.log)
+        root = Path(local).resolve()
+        for file in files:
+            # HF snapshot files are symlinks to ../../blobs. Manifest names were
+            # checked above; reading those immutable blobs is intentional.
+            path = root / file["path"]
+            if not path.is_file() or path.stat().st_size != file.get("bytes"):
+                raise ctx.error_cls(f"固定执行方案文件不完整：{file['path']}")
+            algorithm = file.get("hash", {}).get("algorithm")
+            if algorithm not in ("sha256", "git-sha1"):
+                raise ctx.request_error_cls("固定执行方案包含未知哈希算法")
+            digest = hashlib.sha256() if algorithm == "sha256" else hashlib.sha1()
+            if algorithm == "git-sha1":
+                digest.update(f"blob {file['bytes']}\0".encode())
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != file["hash"].get("value"):
+                raise ctx.error_cls(f"固定执行方案文件校验失败：{file['path']}")
+        return str(root)
 
     def local_quantized_weight(self, spec: dict, ctx: LoadContext) -> str | None:
         """预挂载命中时返回 ``pipeline.quantization.transformer`` 的本地文件。"""

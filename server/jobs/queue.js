@@ -29,6 +29,7 @@ import { createLogger } from '../log.js'
 import { saveJobOutput } from '../output.js'
 import { normalizeSaveTo, resolveOutputPath } from '../paths.js'
 import { presetById } from '../presets.js'
+import { resolveHostRuntimePlan, runtimePlanIdentity } from '../runtime-plans.js'
 import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
 import { logText } from '../redact.js'
 import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
@@ -350,6 +351,7 @@ export class JobQueue {
       deviceCount: job.deviceCount ?? null,
       // 精度档：旧任务没有该字段时为 null；新任务在排队卡 / 产物角标显示实际精度。
       variantId: job.variantId ?? null,
+      ...(job.runtimePlan ? { generationTier: job.runtimePlan.generationTier, runtimePlan: runtimePlanIdentity(job.runtimePlan) } : {}),
       precision: job.precision ?? null,
       downloadGb: job.downloadGb ?? null,
       quantizationScheme: job.quantizationScheme ?? null,
@@ -383,6 +385,10 @@ export class JobQueue {
    * @returns {{ ok: true, job: object } | { ok: false, code: string, message: string }}
    */
   submit(request = {}, meta = {}) {
+    if ((request.generationTier !== undefined || request.runtimePlan !== undefined)
+      && request.presetId && presetById(request.presetId).id !== request.presetId) {
+      return { ok: false, code: 'invalid_request', message: '未知模型，无法解析执行方案' }
+    }
     const jobSource = meta?.source === 'mcp' ? 'mcp' : 'studio'
     const toolResult = normalizeTool(request.tool)
     if (!toolResult.ok) {
@@ -1037,7 +1043,15 @@ export class JobQueue {
 
     // 高清放大不走扩散预设：presetId / modelId 固定记超分模型标识（不进模型选择器）。
     const preset = tool === 'upscale' ? null : presetById(request.presetId ?? this.defaultPreset)
-    const localReferenceAsset = hostProvider === 'local-gpu' ? localGpuAssetOf(preset?.id, request.variantId) : null
+    const planned = resolveHostRuntimePlan(preset, {
+      ...request,
+      operation: tool === 'outpaint' ? 'outpaint' : reference ? (reference.maskB64 ? 'inpaint' : 'img2img') : 'generate',
+      referenceCount: references?.length ?? 0,
+      adapters: request.lora && request.lora.id !== 'none' ? [request.lora.id || request.lora.assetId || request.lora.repo || 'custom'] : [],
+    }, hostProvider, this.options.getRuntimeEnvironment?.(hostProvider) ?? {})
+    if (!planned.ok) return planned
+    const selectedVariantId = planned.binding?.legacyVariantId ?? request.variantId
+    const localReferenceAsset = hostProvider === 'local-gpu' ? localGpuAssetOf(preset?.id, selectedVariantId) : null
     const localNativeReferencesSupported = localReferenceAsset?.supportsReference === true
     if (references && hostProvider === 'local-gpu' && !localNativeReferencesSupported) {
       log.info(
@@ -1068,7 +1082,7 @@ export class JobQueue {
     // 精度档解析（Q-03）：显式 variantId 必须精确命中；`auto` 才按 provider 自动选；
     // 完全不传保持旧客户端满血行为。未知 / 当前来源不可用的档位在这里直接拒绝，
     // 不创建会话、不下载任何权重。
-    const variant = preset ? resolveVariant(preset, request.variantId, hostProvider) : null
+    const variant = preset ? resolveVariant(preset, selectedVariantId, hostProvider) : null
     if (variant && variant.ok === false) {
       log.info(
         `enqueue_rejected code=${variant.code} presetId=${preset?.id ?? 'none'} provider=${hostProvider} ` +
@@ -1082,7 +1096,7 @@ export class JobQueue {
     }
     // 只有请求显式带 variantId（auto / full / 具体 id）才把精度写进产物；
     // 旧客户端完全不传时只按满血执行，不改变既有 meta / 画廊形状。
-    const variantRecorded = (typeof request.variantId === 'string' && request.variantId.trim() !== '') || hostProvider === 'local-gpu'
+    const variantRecorded = Boolean(planned.binding) || (typeof request.variantId === 'string' && request.variantId.trim() !== '') || hostProvider === 'local-gpu'
     // 原生参考生图能力：模型资产 `supportsReference` 是客户端与 Host 共用的能力位；
     // daemon 侧还有一层 loader 白名单兜底（不信任客户端标记）。
     if (references && preset?.supportsReference !== true) {
@@ -1210,8 +1224,8 @@ export class JobQueue {
             : '',
         width: normalizeDimension(request.width, preset.size, LIMITS.width),
         height: normalizeDimension(request.height, preset.size, LIMITS.height),
-        steps: clampInt(request.steps == null || request.steps === '' ? variant?.steps ?? preset.steps : request.steps, LIMITS.steps.min, LIMITS.steps.max, variant?.steps ?? preset.steps),
-        cfg: clampNumber(request.cfg == null || request.cfg === '' ? variant?.cfg ?? preset.cfg : request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
+        steps: clampInt(request.steps == null || request.steps === '' ? planned.binding?.sampling.steps ?? variant?.steps ?? preset.steps : request.steps, LIMITS.steps.min, LIMITS.steps.max, variant?.steps ?? preset.steps),
+        cfg: clampNumber(request.cfg == null || request.cfg === '' ? planned.binding?.sampling.cfg ?? variant?.cfg ?? preset.cfg : request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
         seed,
         count: clampInt(request.count, LIMITS.count.min, LIMITS.count.max, LIMITS.count.min),
       }
@@ -1238,6 +1252,7 @@ export class JobQueue {
     }
 
     const job = {
+      runtimePlan: planned.binding ? structuredClone(planned.binding) : null,
       provider: hostProvider,
       id: `j_${randomBytes(4).toString('hex')}`,
       // 请求类型：远端只认 generate / upscale，outpaint 在 Host 侧展开成普通 inpaint 请求。
@@ -1267,7 +1282,7 @@ export class JobQueue {
       finishedAt: null,
       seconds: null,
       sessionState: this.session.snapshot().state,
-      modelId: tool === 'upscale' ? UPSCALE.id : preset.repo,
+      modelId: tool === 'upscale' ? UPSCALE.id : planned.binding?.pipeline?.base ?? preset.repo,
       output: null,
       error: null,
       source: jobSource,
@@ -1502,6 +1517,7 @@ export class JobQueue {
               initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
               provider: job.provider,
               variantId: job.variantId,
+              runtimePlanBinding: job.runtimePlan,
             })
             if (job.cancelRequested) throw new JobCancelled()
             job.sessionState = this.session.snapshot().state
@@ -1530,6 +1546,7 @@ export class JobQueue {
                 initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
                 provider: job.provider,
                 variantId: job.variantId,
+                runtimePlanBinding: job.runtimePlan,
               })
               // start() 可能耗时（推送 Kernel）；返回后立刻检查取消标记，别再进入等待循环。
               if (job.cancelRequested) throw new JobCancelled()
@@ -1563,6 +1580,7 @@ export class JobQueue {
 
       // 出处快照：任务可能在会话切换来源前后执行，落盘时以「真正出图的那次来源」为准。
       this.captureProvenance(job, { cloud })
+      if (job.runtimePlan) job.executionEnvironment = this.session.executionEnvironment ? structuredClone(this.session.executionEnvironment) : null
       if (usesPresetTool(job.tool ?? 'generate') && job.provider) {
         const localGpuPresets = typeof this.options.getLocalGpuPresets === 'function'
           ? this.options.getLocalGpuPresets()
@@ -1713,6 +1731,7 @@ export class JobQueue {
           initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
           provider: job.provider,
           variantId: job.variantId,
+          runtimePlanBinding: job.runtimePlan,
         })
         if (job.cancelRequested) throw new JobCancelled()
         continue
@@ -1762,10 +1781,10 @@ export class JobQueue {
       && preset?.id === OUTPAINT_ENGINE.presetId
       && Boolean(reference?.image_b64)
       && !reference?.mask_b64
-    const selectedPipeline =
+    const selectedPipeline = job.runtimePlan?.pipeline ?? (
       job.variantPipeline && typeof job.variantPipeline === 'object'
         ? job.variantPipeline
-        : preset.pipeline
+        : preset.pipeline)
     const styleLora = !isModernOutpaint && params.lora && typeof params.lora === 'object'
       ? params.lora
       : null
@@ -1791,7 +1810,8 @@ export class JobQueue {
       pipeline,
       presetId: preset?.id ?? null,
       ...(job.variantId ? { variantId: job.variantId } : {}),
-      modelId: preset?.repo ?? preset?.id ?? null,
+      ...(job.runtimePlan ? { runtimePlan: runtimePlanIdentity(job.runtimePlan) } : {}),
+      modelId: job.runtimePlan?.pipeline?.base ?? preset?.repo ?? preset?.id ?? null,
       jobId: `${job.id}-${String(index + 1).padStart(2, '0')}`,
       tasks: [
         {
@@ -2469,6 +2489,9 @@ export class JobQueue {
     }
 
     const preset = presetById(job.presetId)
+    if (job.runtimePlan && this.remoteCapabilities()?.maintained_plans !== true) {
+      throw Object.assign(new Error('当前 Worker 不支持固定执行方案，请更新 Worker 后重试'), { code: 'capability_missing' })
+    }
     if (job.params.lora && job.provider !== 'local-gpu' && preset.pipeline.loader !== 'flux2' && this.remoteCapabilities()?.style_lora !== true) {
       throw Object.assign(new Error('当前 Worker 镜像尚不支持此模型的风格 LoRA，请更新 Worker 镜像后重试'), { code: 'capability_missing' })
     }

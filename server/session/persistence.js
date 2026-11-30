@@ -21,6 +21,7 @@ import { readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { PROVIDERS } from '../../shared/contract.js'
+import { runtimePlanIdentity } from '../runtime-plans.js'
 import { removeStaleTemps, writeFileAtomic } from '../fs-atomic.js'
 import { META_DIR, workspaceRoot } from '../paths.js'
 
@@ -102,6 +103,7 @@ export function buildSessionRecord(session = {}, secret = {}, input = {}) {
       token,
       handle: workerHandleOf(handle),
       presetId: stringOrNull(session?.presetId),
+      ...(session.runtimePlan ? { runtimePlan: runtimePlanIdentity(session.runtimePlan) } : {}),
       startedAt: stringOrNull(session?.startedAt),
       readyAt: stringOrNull(session?.readyAt),
       idleTimeoutSec: numberOrNull(session?.idleTimeoutSec),
@@ -127,6 +129,7 @@ export function buildSessionRecord(session = {}, secret = {}, input = {}) {
     topic,
     endpointUrl,
     presetId: stringOrNull(session?.presetId),
+    ...(session.runtimePlan ? { runtimePlan: runtimePlanIdentity(session.runtimePlan) } : {}),
     startedAt: stringOrNull(session?.startedAt),
     readyAt: stringOrNull(session?.readyAt),
     idleTimeoutSec: numberOrNull(session?.idleTimeoutSec),
@@ -160,6 +163,7 @@ function normalizeNotebookRecord(value) {
     topic,
     endpointUrl,
     presetId: stringOrNull(value.presetId),
+    ...(value.runtimePlan ? { runtimePlan: runtimePlanIdentity(value.runtimePlan) } : {}),
     startedAt: stringOrNull(value.startedAt),
     readyAt: stringOrNull(value.readyAt),
     idleTimeoutSec: numberOrNull(value.idleTimeoutSec),
@@ -189,6 +193,7 @@ function normalizeWorkerRecord(value) {
     token,
     handle: workerHandleOf(value.handle),
     presetId: stringOrNull(value.presetId),
+    ...(value.runtimePlan ? { runtimePlan: runtimePlanIdentity(value.runtimePlan) } : {}),
     startedAt: stringOrNull(value.startedAt),
     readyAt: stringOrNull(value.readyAt),
     idleTimeoutSec: numberOrNull(value.idleTimeoutSec),

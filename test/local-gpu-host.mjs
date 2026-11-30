@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { readLocalGpuConfig } from '../server/local-gpu/config.js'
+import { PRESETS } from '../shared/contract.js'
 import { createMaskPng } from './helpers/image-fixture.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -26,6 +27,14 @@ const STANDALONE = join(ROOT, 'server', 'standalone.js')
 const TOKEN = 'local-gpu-host-e2e-token'
 const SIZE = Math.max(256, Math.min(1024, Number(process.env.AIGC_LOCAL_GPU_SIZE) || 512))
 const TIMEOUT_MS = 10 * 60 * 1000
+const MAINTAINED = process.env.AIGC_LOCAL_GPU_PLAN_CHECK === '1'
+const planRequest = MAINTAINED ? { generationTier: 'default', variantId: 'full' } : {}
+const maintainedPlan = PRESETS.find(item => item.id === 'realvisxl-lightning').runtimePlans.find(item => item.id === 'lightning-local-q4')
+function checkPlan(value, label) {
+  if (!MAINTAINED) return
+  if (value?.runtimePlan?.planDigest !== maintainedPlan.digest || value.runtimePlan.planRevision !== maintainedPlan.revision
+    || value.runtimePlan.planId !== maintainedPlan.id) throw new Error(`${label} 的执行方案身份不一致`)
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -153,7 +162,7 @@ async function main() {
     const startedAt = Date.now()
     await jsonFetch(baseUrl, '/api/session/start', {
       method: 'POST',
-      body: { presetId: 'realvisxl-lightning' },
+      body: { presetId: 'realvisxl-lightning', ...planRequest },
       timeoutMs: 120000,
     })
     const readyState = await waitFor('会话 ready', async () => {
@@ -162,6 +171,7 @@ async function main() {
       return state.session?.state === 'ready' ? state : null
     }, { timeoutMs: 120000 })
     console.log(`  就绪 ${((Date.now() - startedAt) / 1000).toFixed(2)}s provider=${readyState.session.provider} device=${readyState.session.device}`)
+    checkPlan(readyState.session, '会话')
 
     const stateFile = join(dataDir, 'local-gpu-runtime.json')
     sdPid = JSON.parse(await readFile(stateFile, 'utf8')).pid
@@ -173,6 +183,7 @@ async function main() {
       method: 'POST',
       body: {
         presetId: 'realvisxl-lightning',
+        ...planRequest,
         prompt: 'a cozy reading nook by a rainy window, warm lamp light, cinematic photograph',
         negativePrompt: 'blurry, low quality, deformed',
         width: SIZE,
@@ -185,12 +196,14 @@ async function main() {
       timeoutMs: 30000,
     })
     if (!submitted?.id) throw new Error('生成请求没有返回 job')
+    checkPlan(submitted, '入队')
     const finished = await waitFor('任务完成', async () => {
       const result = await jsonFetch(baseUrl, `/api/job?id=${encodeURIComponent(submitted.id)}`, { timeoutMs: 15000 })
       if (result?.status === 'failed') throw new Error(`任务失败：${result.error?.code} ${result.error?.message}`)
       return result?.status === 'done' ? result : null
     }, { timeoutMs: TIMEOUT_MS, intervalMs: 800 })
     const seconds = (Date.now() - jobStarted) / 1000
+    checkPlan(finished, '完成')
     const image = finished.output?.images?.[0]
     if (!image) throw new Error('任务完成但没有产物')
     const relative = typeof image === 'string' ? image : image.path ?? image.relativePath
@@ -207,6 +220,7 @@ async function main() {
       method: 'POST',
       body: {
         presetId: 'realvisxl-lightning',
+        ...planRequest,
         prompt: 'the same room at golden hour, warm sunset light, cinematic photograph',
         negativePrompt: 'blurry, low quality, deformed',
         width: SIZE,
@@ -300,6 +314,7 @@ async function main() {
       method: 'POST',
       body: {
         presetId: 'realvisxl-lightning',
+        ...planRequest,
         prompt: 'a bright orange armchair by the window, warm lamp light, photograph',
         negativePrompt: 'blurry, low quality, deformed',
         width: SIZE,
@@ -328,6 +343,13 @@ async function main() {
     const history = await jsonFetch(baseUrl, '/api/history?limit=10', { timeoutMs: 15000 })
     const img2imgItem = history.items.find((item) => item.jobId === img2imgJob.id)
     const inpaintItem = history.items.find((item) => item.jobId === inpaintJob.id)
+    checkPlan(img2imgItem, '图生图历史')
+    checkPlan(inpaintItem, '局部重绘历史')
+    if (MAINTAINED) {
+      const meta = JSON.parse(await readFile(join(workspace, finished.output.metaFile), 'utf8'))
+      checkPlan(meta, '本地元数据')
+      if (!meta.execution?.components?.length) throw new Error('元数据未保存方案组件')
+    }
     if (!img2imgItem || img2imgItem.inpaint !== false) {
       throw new Error(`图生图版本树标记不正确：${JSON.stringify(img2imgItem && { inpaint: img2imgItem.inpaint })}`)
     }
@@ -344,6 +366,7 @@ async function main() {
         method: 'POST',
         body: {
           presetId: 'realvisxl-lightning', variantId: 'full',
+          ...planRequest,
           prompt: 'a single red apple on a plain white table, product photograph',
           negativePrompt: 'blurry, low quality', width: SIZE, height: SIZE,
           steps: 4, cfg: 1, count: 3, seed: 73,
@@ -358,6 +381,7 @@ async function main() {
         method: 'POST',
         body: {
           presetId: 'realvisxl-lightning', variantId: 'full',
+          ...planRequest,
           prompt: 'a single green apple on a plain white table, product photograph',
           width: SIZE, height: SIZE, steps: 4, cfg: 1, count: 1, seed: 74,
         },
@@ -374,6 +398,8 @@ async function main() {
         return job.status === 'cancelled' ? job : null
       }, { timeoutMs: TIMEOUT_MS, intervalMs: 500 })
       const imageCount = final.output?.images?.length ?? 0
+      checkPlan(final, '取消后产物')
+      if (MAINTAINED) checkPlan(JSON.parse(await readFile(join(workspace, final.output.metaFile), 'utf8')), '取消后元数据')
       if (imageCount !== 1) throw new Error(`取消后应保留当前一张产物，实际 ${imageCount} 张`)
       const afterCancel = await jsonFetch(baseUrl, '/api/state')
       if (afterCancel.session?.state !== 'ready') throw new Error(`取消破坏了本机会话：${afterCancel.session?.state}`)
@@ -420,6 +446,7 @@ async function main() {
         strength: inpaintItem.strength,
       },
       nativeReferences: nativeReferenceResult,
+      ...(MAINTAINED ? { runtimePlan: submitted.runtimePlan } : {}),
       ...(cancellation ? { cancellation } : {}),
     }, null, 2))
   } finally {

@@ -23,6 +23,7 @@ import { requestLogs } from '../remote.js'
 import { createLocalGpuBridge } from '../local-gpu/bridge.js'
 import { localGpuSignatureOf, readLocalGpuConfig, resolveLocalGpuModel } from '../local-gpu/config.js'
 import { ensureLocalLora } from '../local-gpu/loras.js'
+import { verifyLocalRuntimePlan } from '../local-gpu/plan.js'
 import { getLocalGpuRuntime } from '../local-gpu/runtime.js'
 import { ProviderError } from './provider.js'
 import { fetchWorkerHealth, workerHandleOf } from './worker-connection.js'
@@ -154,7 +155,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     return switchPromise
   }
 
-  async function ensureService(presetId = '', variantId = '') {
+  async function ensureService(presetId = '', variantId = '', binding = null) {
     const configResult = readConfig()
     if (!configResult?.ok) throw configErrorOf(configResult)
     const target = resolveLocalGpuModel(configResult.config, presetId, variantId)
@@ -165,6 +166,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       )
     }
     const effectiveConfig = applyResolvedModel(configResult.config, target)
+    if (binding) await verifyLocalRuntimePlan(binding, effectiveConfig, target)
     const signature = localGpuSignatureOf(effectiveConfig)
     if (service && service.signature === signature && service.runtime.alive) {
       return service
@@ -218,14 +220,14 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     label: '本机 GPU',
     owned: true,
 
-    async provision(run, { onProgress = () => {}, presetId = '', variantId = '' } = {}) {
+    async provision(run, { onProgress = () => {}, presetId = '', variantId = '', runtimePlanBinding = null } = {}) {
       if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
         throw new ProviderError('stale', '启动流程已作废')
       }
       onProgress({ phase: 'push', detail: '正在启动本机 sd-server' })
       let current
       try {
-        current = await ensureService(presetId, variantId)
+        current = await ensureService(presetId, variantId, runtimePlanBinding)
       } catch (error) {
         if (error instanceof ProviderError) throw error
         throw new ProviderError(

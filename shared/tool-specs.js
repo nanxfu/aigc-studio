@@ -112,6 +112,20 @@ const generateParameters = {
       type: 'string',
       description: '可选：云端 auto/full 使用全精度，FLUX.2 Klein 4B 可选 quality 质量底座；本机 full 为默认Q4、local-q8 为Q8，Klein 4B 另有 local-q4 / quality-q4 / quality-q8。质量档默认32步CFG4。',
     },
+    generationTier: {
+      type: 'string', enum: ['default', 'fast', 'quality'],
+      description: '可选：固定当前来源下的出图档位。仅适用于已维护模型；自动推荐尚未验收时会拒绝。与显式 variantId 同传须一致。',
+    },
+    runtimePlan: {
+      type: 'object', additionalProperties: false,
+      required: ['modelId', 'generationTier', 'editionId', 'planId', 'planRevision', 'planDigest', 'providerId'],
+      description: '可选：原样使用历史返回的完整方案身份复现；不可用时明确失败，不自动替换。',
+      properties: {
+        modelId: { type: 'string' }, generationTier: { type: 'string' }, editionId: { type: 'string' },
+        planId: { type: 'string' }, planRevision: { type: 'integer', minimum: 1 },
+        planDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' }, providerId: { type: 'string' },
+      },
+    },
     lora: {
       type: 'object',
       additionalProperties: false,
@@ -239,6 +253,8 @@ const batchParameters = {
       '具体写法与专长见 imagen_generate 的模型库',
     ),
     provider: CLOUD_PROVIDER_PARAMETER,
+    generationTier: generateParameters.properties.generationTier,
+    runtimePlan: generateParameters.properties.runtimePlan,
     variantId: {
       type: 'string',
       description: '可选：全部条目共用的模式或精度档位 id（云端 auto / full / quality；本机 full / local-q8，Klein 4B 另有 local-q4 / quality-q4 / quality-q8）',

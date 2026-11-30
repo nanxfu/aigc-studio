@@ -65,6 +65,7 @@ export function emptySession(options = {}) {
 export function snapshotOf(session) {
   const value = { ...session }
   value.error = session.error ? { ...session.error } : null
+  if (session.runtimePlan) value.runtimePlan = { ...session.runtimePlan }
   return value
 }
 

@@ -20,6 +20,9 @@ import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { resolveLocalGpuModel } from './config.js'
 import { imageSizeOf, normalizeMaskImage } from './mask.js'
 import { createLogger } from '../log.js'
+import { presetById } from '../presets.js'
+import { resolveHostRuntimePlan } from '../runtime-plans.js'
+import { verifyLocalRuntimePlan } from './plan.js'
 
 const defaultLog = createLogger({ scope: 'local-gpu' })
 // 与远端 Worker 的生成请求体上限同口径：垫图 8 MB + 蒙版 2 MB 的 base64 约 13.5 MB。
@@ -401,6 +404,11 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
     model_id: config?.modelPath ? String(config.modelPath).replace(/^.*[\\/]/, '') : null,
     device: gpu?.name ?? 'Vulkan GPU',
     device_count: 1,
+    execution_environment: {
+      backend: String(config?.engineBackend || 'vulkan'),
+      paramsBackend: config?.paramsBackend ?? 'auto', vaeTiling: config?.vaeTiling ?? null,
+      threads: config?.threads ?? 0,
+    },
     idle_timeout_sec: idleTimeoutSec,
     last_error: ready ? null : health?.error ?? null,
     last_error_code: ready ? null : 'remote_error',
@@ -423,6 +431,7 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
       // 局部重绘（`mask_image`）是 sd.cpp 的通用能力：非 inpaint 专用权重也能按蒙版重绘
       // （真机验证：RealVisXL V5 Lightning + 蒙版）。
       inpaint: true,
+      maintained_plans: true,
     },
   }
 }
@@ -479,6 +488,12 @@ export function createLocalGpuBridge({
     }
     const presetId = typeof body?.presetId === 'string' ? body.presetId.trim() : ''
     const variantId = typeof body?.variantId === 'string' ? body.variantId : ''
+    let binding = null
+    if (body.runtimePlan !== undefined) {
+      const planned = resolveHostRuntimePlan(presetById(presetId), { runtimePlan: body.runtimePlan, variantId }, 'local-gpu')
+      if (!planned.ok) return { ...planned, status: 400 }
+      binding = planned.binding
+    }
     let resolvedModel = null
     let effectivePresetId = presetId || currentConfig?.defaultPreset || ''
     if (presetId) {
@@ -494,6 +509,10 @@ export function createLocalGpuBridge({
         }
       }
       effectivePresetId = resolvedModel.presetId || presetId
+      if (binding) {
+        try { await verifyLocalRuntimePlan(binding, currentConfig, resolvedModel) }
+        catch (error) { return { ok: false, status: 400, code: error.code, message: error.message } }
+      }
       const changed =
         resolvedModel.modelPath !== currentConfig?.modelPath
         || (resolvedModel.vaePath || '') !== (currentConfig?.vaePath || '')
@@ -544,14 +563,14 @@ export function createLocalGpuBridge({
       ? currentConfig.vaeTiling
       : !(Number.isFinite(vramMb) && vramMb >= 12000 && !integrated)
     const parsed = buildSdRequest(body, {
-      sampling: asset?.sampling,
+      sampling: binding ? binding.sampling.scheduler : asset?.sampling,
       vaeTiling,
       loraPath,
       presetId: effectivePresetId,
       allowNativeReferences: nativeReferencesSupported,
     })
     if (!parsed.ok) return parsed
-    const digest = sha256Of(JSON.stringify({ presetId, variantId, modelPath: resolvedModel?.modelPath || currentConfig?.modelPath, request: parsed.request }))
+    const digest = sha256Of(JSON.stringify({ presetId, variantId, planDigest: binding?.planDigest, modelPath: resolvedModel?.modelPath || currentConfig?.modelPath, request: parsed.request }))
     const existing = jobs.get(jobId)
     if (existing) {
       if (existing.digest !== digest) {

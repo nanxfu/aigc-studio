@@ -66,6 +66,7 @@ const hostGroup = [
   'library-atomic.mjs',
   'jobs-wait.mjs',
   'jobs-provider.mjs',
+  'runtime-plans-host.mjs',
   'smoke-image.mjs',
   'session-reliability.mjs',
   'session-pending-cleanup.mjs',

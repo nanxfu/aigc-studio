@@ -48,6 +48,7 @@ export function buildKernelConfig({
   fallbackTunnelCommand = [],
   fallbackTunnelUrlRegex = null,
   localModels = null,
+  preload = undefined,
 }) {
   const knownPreset = PRESETS.find((item) => item.id === presetId) ?? null
   const config = {
@@ -59,7 +60,7 @@ export function buildKernelConfig({
     claim_timeout_sec: TIMEOUTS.kernelClaimSec,
     // daemon 只认完整 pipeline 描述；非扩散预设（如工坊算子 birefnet / rmbg-2.0 / marigold
     // 或 upscale）不回落到默认 SDXL，避免只为抠图却在启动期白下载 ~7.8 GB 扩散底模。
-    preload: knownPreset ? knownPreset.pipeline : null,
+    preload: preload === undefined ? (knownPreset ? knownPreset.pipeline : null) : structuredClone(preload),
     preset_id: presetId,
     log_level: 'info',
     // 版本与协议契约同源（shared/contract.js）：daemon 侧按 config.contract 校验参数边界。
