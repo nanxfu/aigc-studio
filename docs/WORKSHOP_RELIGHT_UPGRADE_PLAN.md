@@ -1,8 +1,25 @@
 # 工坊实时动态打光（`relight`）升级规划与技术选型方案
 
 > **状态**：甜点 1 / 3 已合入，端侧模型对照结论见 §6（2026-11-27）；2025–2026 新候选核查与 ShadeNet CPU/浏览器实测接续见 [`WORKSHOP_SPATIAL_SOTA_RESEARCH.md`](WORKSHOP_SPATIAL_SOTA_RESEARCH.md)。<br>
+> **最新打光专项（2026-11-29）**：[`WORKSHOP_RELIGHT_SOTA_RESEARCH.md`](WORKSHOP_RELIGHT_SOTA_RESEARCH.md)：官方发布/授权纠偏、PIXLRelight 新候选、四图左右灯位56张对照、隔离新版ORT数值复核与极速/材质增强/AI重塑分档提案。<br>
+> **预算与诊断修正**：最新专项§8完成“换法线后变脏”的168张对照、Lotus-D CPU实际推理与约1秒任务调度实验；画质优先，不以10–16ms为硬门槛。ShadeNet直接换法线不作为默认升级。<br>
+> **2026-11-30 续测**：最新专项§9完成32张同强度方向响应、16张旧光拟合输出和实际浏览器1秒后台负载；Lotus几何收益在同幅度下仍成立，强光截断/旧硬阴影仍待更好本征模型解决。<br>
+> **实际预览核心**：专项§10已跑通JavaScript CPU Worker旧光补偿、高亮/边缘保护、64张消融与实际调参队列；改灯p95约274–645ms（缓存几何），首次模型推理另计。发际亮边/旧硬阴影仍是默认接入阻碍。<br>
+> **边缘/本征续测**：专项§11–12完成混合像素解析与真实软分层，Marigold-IID-Lighting固定权重真实CPU推理及256/768处理尺寸消融。推荐768明显改善解析纹理和阴影分离，真实直接底色替换仍损失细节；768人像/微缩准备约84–98s，调灯与首次准备分开计。<br>
+> **架构重选**：[`WORKSHOP_RELIGHT_ARCHITECTURE_RETHINK.md`](WORKSHOP_RELIGHT_ARCHITECTURE_RETHINK.md)提出源RGB+模型专用光照条件的神经变换主线；现有手工shader保留粗预览/轻端fallback。新增室外Klein4B光球LoRA、室内FreeLit、OLAT/NeAR比较与预览成片同源门槛，均区分已发布与未实跑。<br>
+> **本地计算阶段结论（2026-11-30）**：当前端侧物理打光足以作为可用的灯位/方向/氛围预览，用户接受约1秒级更新；已完成的CPU Worker原型在几何缓存后改灯往返p95约274–645ms，连续操作由队列合并为最新结果。它仍不能可靠去除原图硬阴影或修复发丝亮边，原型也尚未替换正式预览链路。近期暂停继续堆本地shader规则，把高质量模型实测排到其他工作之后。<br>
 > **上位文档**：[`ROADMAP.md`](ROADMAP.md)、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e）、[`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](WORKSHOP_HYBRID_COMPUTE_PLAN.md)（M4.2f）  
 > **相关代码**：[`web/logic/relightWebGL.js`](../web/logic/relightWebGL.js)、[`web/logic/relight.js`](../web/logic/relight.js)、[`web/logic/depthFx.js`](../web/logic/depthFx.js)、[`web/logic/localDepth.js`](../web/logic/localDepth.js)、[`web/logic/localInference.js`](../web/logic/localInference.js)、[`worker/inference/game_ops.py`](../worker/inference/game_ops.py)
+
+---
+
+## 0. 本地计算预览的阶段性结论（2026-11-30）
+
+**当前本地方案已达到可用的交互预览定位，可以先收口并转做其他工作。**正式端侧物理渲染支持用户调整灯位和光色，适合快速判断方向与整体氛围；本轮独立CPU Worker实验进一步证明，在几何/本征条件已缓存后，每次改灯可以落在用户接受的约1秒预算内，连续输入也可通过防抖、限频和过期结果丢弃保持最终状态正确。详细实测及复现入口见 [`WORKSHOP_RELIGHT_SOTA_RESEARCH.md`](WORKSHOP_RELIGHT_SOTA_RESEARCH.md) §10 与 [`tools/relight/README.md`](../tools/relight/README.md)。
+
+这里的“可用”限定为**本地预览**：研究Worker核心尚未接入正式UI；首次几何/本征模型准备不包含在每次改灯的耗时中，部分CPU准备需要数秒至约百秒，需按设备与模型另行选择或缓存。现行预览保留原图细节，也会保留一部分烘焙在原图里的硬阴影/轮廓亮边；单图几何和材质估计还会产生局部错误。因此它不承诺物理准确，也不作为最终高质量成片验收。
+
+近期先冻结本地打光shader与规则增强，不继续为少数样例叠加补丁。恢复本功能后，按 [`WORKSHOP_RELIGHT_ARCHITECTURE_RETHINK.md`](WORKSHOP_RELIGHT_ARCHITECTURE_RETHINK.md) 做源图条件神经变换的同图实验，优先验证室外 Klein 4B Sun-Direction 与室内 PIXLRelight；候选结果、预览/成片一致性和实际资源均通过评估后，再决定是否接入正式分档。此项列为后续工作，不阻挡当前转做其他路线任务。
 
 ---
 
@@ -35,6 +52,8 @@
 
 ### 1.3 AI 重打光轨道（`IC-Light`）的现状局限
 - [`worker/inference/game_ops.py`](../worker/inference/game_ops.py) 目前接入的是 SD1.5 前景条件版 `iclight_sd15_fc`（`output_edge = 768`），仅接收文字 `prompt`，**尚未将画布上拖拽的光球坐标 `(lightX, lightY)` / 色温转为光照引导图传入模型**，导致画布拖灯体验与 AI 轨割裂，且 SD1.5 重绘会轻微改写原图高频细节。
+
+> 上述为初版诊断。2026-11-29 已接入 X/Y/Z/颜色渐变条件；新的方向一致性尚待CUDA视觉验收，intensity/ambient/rim/shadow/spot/GI尚未承接，不能把接线完成视为完整物理控光。详见最新专项 §3。
 
 ---
 
@@ -76,13 +95,15 @@
 
 | 编号 | 模型 / 方案 | 能力特点 | 显存 / 运行环境 | 协议 | 适用定位 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C1** | **现有 `IC-Light` 方向图桥接** | 将画布拖动的光球 `(lightX, lightY, lightZ, color)` 生成渐变光照条件图，注入现有 `run_ic_light` 管线 | 现有 T4 / ≥8 GB CUDA | 代码 Apache-2.0；权重 `non-commercial` | **改造最小**：打通物理光球与 AI 重绘的方向一致性 |
-| **C2** | **`Lotus`（ICLR 2025）** | **单步（1-step）扩散**高精度深度与法线预测 | 本地 CUDA / 云端 GPU | 开源研究协议（随具体权重核对） | 适合本地独显或云端极速出高细节法线 |
-| **C3** | **`LightLab`（SIGGRAPH 2025）** | Google & TAU 提出的参数化精准控光扩散模型，直接控制单个/多个光源位置、强度与色温 | 云端 GPU | **CC BY-SA 4.0** · `research` | 最贴合画布交互式控灯语义的扩散重绘备选 |
+| **C1** | **现有 `IC-Light` 方向图桥接** | 画布光球 `(lightX, lightY, lightZ, color)` 的渐变条件已接线，方向一致性待真机验收 | 现有 T4 / ≥8 GB CUDA | 代码 Apache-2.0；SD1.5官方模型卡声明OpenRAIL，产品标签待实际底模/权重逐项核查，见最新专项 §2 | 优先验证当前桥接，不把其他物理控件视为已承接 |
+| **C2** | **`Lotus`（ICLR 2025）** | **单步（1-step）扩散**深度/法线预测，不预测albedo/roughness | 本地 CUDA / 云端 GPU | 代码及官方 `lotus-normal-d-v1-1` 卡为Apache-2.0，其他具体产物分别核对 | 高质量法线对照；不能把单步约4.32GB权重理解为轻量端侧模型 |
+| **C3** | **`LightLab`（SIGGRAPH 2025）** | 参数化光源强度/颜色、环境光和虚拟光源控制 | 论文/项目公开 | 本轮未核实完整可下载官方推理权重，不推定部署授权 | 控光语义参考，暂不列可运行模型 |
 | **C4** | **`IC-Light-v2`（FLUX 版）** | 基于 FLUX 的前景/背景一致重打光，结构保持显著优于 SD1.5 版 | 16–24 GB+ GPU | 权重 **仅非商用** | 高画质云端重打光备选 |
-| **C5** | **`FusionRelight`（NVIDIA，2026）** | 混合域知识蒸馏实现实时 AI 重打光（RTX 4090 `512×512` 约 `1.82 ms` / RTX 2060 约 `11.89 ms`） | 本地/云端 NVIDIA GPU | 研究/非商用限制（需核查具体发布条款） | **人像专用**高速重打光甜点（通用场景不适用） |
-| **C6** | **`DiffusionRenderer` / `UniRelight`（NVIDIA，2025–2026）** | 视频/单图级联合逆渲染（Albedo/Normal/Roughness/Metallic）与高保真重打光（支持透明/反射/次表面散射） | 16 GB 极限卸载，推荐 **48 GB+ VRAM** | NVIDIA 研究/非商用（如 OneWay Noncommercial） | 高配云端旗舰储备（高显存成本，不适合端侧） |
+| **C5** | **`FusionRelight`（NVIDIA，2026）** | 作者报告人像RTX 4090 `512×512` 约 `1.82 ms` / RTX 2060 约 `11.89 ms` | NVIDIA GPU；未做本项目部署 | 本轮未核实官方可下载权重，不推定其授权 | 人像科研观察项 |
+| **C6** | **`Cosmos-Transfer1-DiffusionRenderer`（NVIDIA，2025）** | 五类G-buffers逆渲染 + HDRI正向扩散重打光 | 图像约16GB，推荐48GB+；示例视频峰值约27GB；权重约56GB、磁盘≥70GB | 代码Apache-2.0，模型NVIDIA Open Model License（商用许可附带条款） | 高质量云端单图首测候选，不等同实时预览 |
+| **C6b** | **`UniRelight`（NVIDIA，NeurIPS 2025）** | 联合视频分解与合成 | CUDA；完整本项目性能待测 | NVIDIA OneWay Noncommercial | 与Cosmos分别授权、分别评测的科研视频候选 |
 | **C7** | **`LumiNet`（CVPR 2025）** | 潜空间本征特征驱动的室内场景重打光 | 云端 GPU | **CC BY-NC-SA 4.0** · `non-commercial` | 室内建筑/空间重打光专项储备 |
+| **C8** | **`PIXLRelight`（Oxford，2026）** | PBR本征条件 + transformer前馈修整，逐像素仿射调制保留源细节 | 作者RTX A6000前向0.09s，不含几何/PBR/分解前处理；权重约2.56GB | 代码MIT，模型CC-BY-NC-4.0 | 室内“物理代理 + 快速修整”科研首测候选 |
 
 ---
 

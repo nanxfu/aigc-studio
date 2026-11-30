@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Relight scheduling diagnostic fixture</title>
+<label>Light position <input id="light-position" type="range" min="0" max="100" value="0"></label>
+<output id="position-value">0</output>
+<button id="switch-source" type="button">Switch source</button>
+<button id="cancel-preview" type="button">Cancel pending preview</button>
+<output id="rendered-position">No result</output>
+<script type="module">
+  import { createLatestPreviewQueue } from '/root/tools/relight/latest-preview-queue.mjs'
+  const worker = new Worker('/root/tools/relight/preview-load.worker.mjs', { type: 'module' })
+  const startedAt = performance.now()
+  const pending = new Map()
+  let nextId = 0, context = 'source-a', active = 0
+  const probe = window.loadProbe = { started: [], completed: [], published: [], events: [], rafGaps: [], maxActive: 0, errors: [], context }
+  let lastFrame = performance.now()
+  const frame = () => { const now = performance.now(); probe.rafGaps.push(now - lastFrame); lastFrame = now; requestAnimationFrame(frame) }
+  requestAnimationFrame(frame)
+  worker.onmessage = ({ data }) => { const job = pending.get(data.id); if (job) { pending.delete(data.id); active--; probe.completed.push({ id: data.id, at: performance.now() - startedAt }); job.resolve(data) } }
+  const slider = document.querySelector('#light-position')
+  const queue = createLatestPreviewQueue({
+    render(value, source) {
+      const id = ++nextId
+      active++; probe.maxActive = Math.max(probe.maxActive, active)
+      probe.started.push({ id, value, context: source, at: performance.now() - startedAt })
+      return new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ id, value, context: source, workMs: 1000 }) })
+    },
+    publish(result) {
+      probe.published.push({ ...result, at: performance.now() - startedAt })
+      document.querySelector('#rendered-position').textContent = `${result.context}:${result.value}`
+    },
+    onError(error) { probe.errors.push(error.message) },
+  })
+  slider.addEventListener('input', () => {
+    const value = Number(slider.value)
+    document.querySelector('#position-value').textContent = String(value)
+    probe.events.push({ value, context, at: performance.now() - startedAt })
+    queue.request(value, context)
+  })
+  slider.addEventListener('pointerup', () => queue.flush())
+  document.querySelector('#switch-source').addEventListener('click', () => {
+    context = context === 'source-a' ? 'source-b' : 'source-a'; probe.context = context
+    queue.cancel(); queue.request(Number(slider.value), context); queue.flush()
+  })
+  document.querySelector('#cancel-preview').addEventListener('click', () => queue.cancel())
+  window.addEventListener('pagehide', () => { queue.dispose(); worker.terminate() })
+  probe.ready = true
+</script>
