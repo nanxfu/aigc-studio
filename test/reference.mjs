@@ -459,7 +459,7 @@ await check('渲染：参考图槽空态入口与「不支持且空槽时整块�
     // 隐藏的 file input：accept 只放 PNG / JPEG，可多选。
     const inputs = findNodes(tree, (node) => node.type === 'input' && node.props.type === 'file')
     assert.equal(inputs.length, 1)
-    assert.equal(inputs[0].props.accept, 'image/png,image/jpeg')
+    assert.equal(inputs[0].props.accept, 'image/png,image/jpeg,image/webp')
     assert.equal(inputs[0].props.multiple, true)
 
     // 不支持参考且空槽：整块隐藏，不占左栏空间。

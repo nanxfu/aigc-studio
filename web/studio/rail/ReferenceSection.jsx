@@ -21,6 +21,7 @@ import React from 'react'
 
 import { Tooltip } from '../../components/Tooltip.jsx'
 import { formatText } from '../../logic/format.js'
+import { IMPORT_ACCEPT } from '../../logic/import.js'
 import { referenceListOf, referenceMaxCount } from '../../logic/reference.js'
 import {
   filesOf,
@@ -36,7 +37,7 @@ import { Fieldset } from './Fieldset.jsx'
 const PICK_LIMIT = 8
 
 /** 与契约 `IMPORT.mimeTypes` 对应的 accept 串（真正的格式校验在逻辑层）。 */
-const ACCEPT = 'image/png,image/jpeg'
+const ACCEPT = IMPORT_ACCEPT
 
 export function ReferenceSection(props) {
   const {

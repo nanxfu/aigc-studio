@@ -13,7 +13,7 @@
 
 import React from 'react'
 
-import { WORKSHOP } from '../../../shared/contract.js'
+import { IMPORT, WORKSHOP } from '../../../shared/contract.js'
 import {
   evaluateWorkshopCompute,
   isWorkshopCloudProvider,
@@ -26,6 +26,7 @@ import {
   saveWorkshopAsset,
   vectorizeWorkshopImage,
 } from '../../api/workshop.js'
+import { transcodeWebpDataUrl } from '../imageFile.js'
 import { formatText } from '../../logic/format.js'
 import {
   applyDepthFx,
@@ -2465,8 +2466,9 @@ export function Workshop(props) {
     if (!file) return
     dispatch({ type: 'SET_BUSY', busy: 'upload' })
     try {
-      const data = await fileToDataUrl(file)
-      if (!data) throw new Error('read failed')
+      const rawData = await fileToDataUrl(file)
+      if (!rawData) throw new Error('read failed')
+      const data = await transcodeWebpDataUrl(rawData, { maxBytes: IMPORT.maxBytes })
       const response = await importImageFile({ data, name: file.name })
       const entry = response && response.ok && response.data ? response.data.entry : null
       if (!entry || !entry.image) throw new Error('import failed')

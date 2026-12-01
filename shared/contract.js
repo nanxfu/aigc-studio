@@ -227,8 +227,8 @@ export const LIMITS = {
  * 不再单独定义第二份数值；字段与格式只在这里登记一次，Host 与 Client 都从这里取。
  */
 export const IMPORT = {
-  // 只接受这两种位图：PNG 无损失、JPEG 是相机/截图最常见的格式。
-  mimeTypes: ['image/png', 'image/jpeg'],
+  // 接受 PNG / JPEG / WebP：WebP 在浏览器侧导入时自动转码为 PNG/JPEG，确保全链路兼容。
+  mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
   // 解码后的原始字节上限（与图生图参考图一致，Host 同时受请求体上限约束）。
   maxBytes: LIMITS.reference.maxBytes,
   // 长边上限 / 短边下限（宽、高都要 >= minEdge，避免把小图放大成噪点）。

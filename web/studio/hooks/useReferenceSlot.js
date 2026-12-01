@@ -16,10 +16,12 @@ import { formatText } from '../../logic/format.js'
 import { importPrecheckOf } from '../../logic/import.js'
 import {
   referenceFileErrorOf,
+  referenceLimits,
   referenceListOf,
   referenceMaxCount,
+  referenceMaxMiB,
 } from '../../logic/reference.js'
-import { readFileAsDataUrl } from '../imageFile.js'
+import { dataUrlBytesOf, readFileAsDataUrl, transcodeWebpDataUrl } from '../imageFile.js'
 
 export function useReferenceSlot({ t, alive, ui, form, library }) {
   const [busy, setBusy] = React.useState(false)
@@ -77,7 +79,15 @@ export function useReferenceSlot({ t, alive, ui, form, library }) {
           toast(precheck.errorKey, precheck.params)
           continue
         }
-        const result = await alive(importImageFile({ data: precheck.dataUrl, name: precheck.name || undefined }))
+        const refMaxBytes = referenceLimits().maxBytes
+        const uploadDataUrl = precheck.mime === 'image/webp'
+          ? await transcodeWebpDataUrl(precheck.dataUrl, { maxBytes: refMaxBytes })
+          : precheck.dataUrl
+        if (precheck.mime === 'image/webp' && dataUrlBytesOf(uploadDataUrl) > refMaxBytes) {
+          toast('studio.reference.tooLarge', { size: referenceMaxMiB() })
+          continue
+        }
+        const result = await alive(importImageFile({ data: uploadDataUrl, name: precheck.name || undefined }))
         if (!result) return added
         const entry = result.ok && result.data ? result.data.entry : null
         if (!entry) {

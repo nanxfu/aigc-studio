@@ -25,6 +25,9 @@ const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 
+/** 与契约 `IMPORT.mimeTypes` 对应的 `<input type="file" accept>` 串。 */
+export const IMPORT_ACCEPT = IMPORT.mimeTypes.join(',')
+
 /**
  * 归一 MIME：兼容 `image/jpg` 与空 type（按扩展名兜底）。
  * 不在 `IMPORT.mimeTypes` 内返回空串，由调用方判定 `invalidType`。
@@ -40,6 +43,7 @@ export function importMimeOf(file) {
   const name = String(record.name ?? '').trim().toLowerCase()
   if (name.endsWith('.png')) return 'image/png'
   if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
+  if (name.endsWith('.webp')) return 'image/webp'
   return ''
 }
 
@@ -197,11 +201,48 @@ function jpegSizeOf(bytes) {
   return { width: 0, height: 0 }
 }
 
+function asciiAt(bytes, offset, text) {
+  if (bytes.length < offset + text.length) return false
+  for (let index = 0; index < text.length; index += 1) {
+    if (bytes[offset + index] !== text.charCodeAt(index)) return false
+  }
+  return true
+}
+
+/** 解析 WebP（VP8 / VP8L / VP8X）头部宽高；未知 chunk 或头部截断时返回 0。 */
+function webpSizeOf(bytes) {
+  // VP8X（扩展格式，含透明/动图）：24-bit LE 宽高减 1。
+  if (asciiAt(bytes, 12, 'VP8X')) {
+    if (bytes.length < 30) return { width: 0, height: 0 }
+    const width = (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)) + 1
+    const height = (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)) + 1
+    return { width, height }
+  }
+  // VP8L（无损格式）：0x2f 签名后 4 字节打包 14-bit 宽高减 1。
+  if (asciiAt(bytes, 12, 'VP8L')) {
+    if (bytes.length < 25 || bytes[20] !== 0x2f) return { width: 0, height: 0 }
+    const bits = (bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24)) >>> 0
+    return {
+      width: (bits & 0x3fff) + 1,
+      height: ((bits >>> 14) & 0x3fff) + 1,
+    }
+  }
+  // VP8 （有损格式）：关键帧 start code 9D 01 2A 后接 14-bit LE 宽高。
+  if (asciiAt(bytes, 12, 'VP8 ')) {
+    if (bytes.length < 30) return { width: 0, height: 0 }
+    if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return { width: 0, height: 0 }
+    const width = (bytes[26] | (bytes[27] << 8)) & 0x3fff
+    const height = (bytes[28] | (bytes[29] << 8)) & 0x3fff
+    return { width, height }
+  }
+  return { width: 0, height: 0 }
+}
+
 /**
  * 魔数 + 尺寸预检：不解全图，只看头部字节。
  *
  * @param {string} base64 已归一的 base64
- * @returns {null | { format: 'png'|'jpeg', width: number, height: number }} 非 PNG/JPEG 返回 null；
+ * @returns {null | { format: 'png'|'jpeg'|'webp', width: number, height: number }} 非 PNG/JPEG/WebP 返回 null；
  *   宽高解析不到时为 0（宿主仍会按真实尺寸校验）。
  */
 export function imageHeaderOf(base64) {
@@ -214,6 +255,10 @@ export function imageHeaderOf(base64) {
   if (bytes[0] === 0xff && bytes[1] === 0xd8) {
     const size = jpegSizeOf(bytes)
     return { format: 'jpeg', width: size.width, height: size.height }
+  }
+  if (bytes.length >= 12 && asciiAt(bytes, 0, 'RIFF') && asciiAt(bytes, 8, 'WEBP')) {
+    const size = webpSizeOf(bytes)
+    return { format: 'webp', width: size.width, height: size.height }
   }
   return null
 }

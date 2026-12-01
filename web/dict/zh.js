@@ -2360,7 +2360,7 @@ export const zh = {
   'studio.import.importing': '正在导入…',
   'studio.import.done': '图片已导入',
   'studio.import.metaFound': '已识别生成参数，可在胶片条点这张图回填',
-  'studio.import.invalidType': '只支持 PNG / JPEG 图片',
+  'studio.import.invalidType': '只支持 PNG / JPEG / WebP 图片',
   'studio.import.tooLarge': '图片超过 {size} MiB',
   'studio.import.tooSmall': '图片长边至少 {edge} 像素',
   'studio.import.failed': '导入失败，请重试',

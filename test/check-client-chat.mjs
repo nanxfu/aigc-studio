@@ -1778,7 +1778,7 @@ await check('渲染：助手输入区外露共用参考图条（本地选图 / �
     // 本地选图：隐藏 input 走 uploadReferenceFiles。
     const fileInput = findNodes(tree, (node) => node.type === 'input' && node.props?.type === 'file')[0]
     assert.ok(fileInput, '参考图条应有隐藏文件输入')
-    assert.equal(fileInput.props.accept, 'image/png,image/jpeg')
+    assert.equal(fileInput.props.accept, 'image/png,image/jpeg,image/webp')
     const file = { name: 'cat.png', type: 'image/png', size: 1024 }
     fileInput.props.onChange({ target: { files: [file] } })
     assert.equal(calls.uploadedRefs.length, 1, '本地选图应交给组合层导入落盘')

@@ -23,9 +23,11 @@
 
 import React from 'react'
 
+import { IMPORT } from '../../../shared/contract.js'
 import { importImageFile } from '../../api/resources.js'
 import { formatText } from '../../logic/format.js'
 import {
+  IMPORT_ACCEPT,
   importDragOf,
   importFileErrorOf,
   importMaxMiB,
@@ -40,11 +42,11 @@ import {
   hasWorkDragPayload,
   workDragPathOf,
 } from '../drag.js'
-import { readFileAsDataUrl } from '../imageFile.js'
+import { dataUrlBytesOf, readFileAsDataUrl, transcodeWebpDataUrl } from '../imageFile.js'
 import { Icon } from '../icons.jsx'
 
 /** 与契约 `IMPORT.mimeTypes` 对应的 accept 串（浏览器只做文件选择框过滤，真正的校验在逻辑层）。 */
-const ACCEPT = 'image/png,image/jpeg'
+const ACCEPT = IMPORT_ACCEPT
 
 function translateOf(t, key, params) {
   const template = typeof t === 'function' ? t(key) : key
@@ -148,8 +150,15 @@ export function ImageDropzone(props) {
         toast(precheck.errorKey, precheck.params)
         return
       }
+      const uploadDataUrl = precheck.mime === 'image/webp'
+        ? await transcodeWebpDataUrl(precheck.dataUrl, { maxBytes: IMPORT.maxBytes })
+        : precheck.dataUrl
+      if (precheck.mime === 'image/webp' && dataUrlBytesOf(uploadDataUrl) > IMPORT.maxBytes) {
+        toast('studio.import.tooLarge', { size: importMaxMiB() })
+        return
+      }
       const result = await importImageFile({
-        data: precheck.dataUrl,
+        data: uploadDataUrl,
         name: precheck.name || undefined,
       })
       if (!aliveRef.current) return

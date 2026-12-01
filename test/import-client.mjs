@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 
 import { IMPORT, LIMITS } from '../shared/contract.js'
 import {
+  IMPORT_ACCEPT,
   imageHeaderOf,
   importDragOf,
   importFileErrorOf,
@@ -24,6 +25,7 @@ import {
   importPrecheckOf,
   normalizeImportDataUrl,
 } from '../web/logic/import.js'
+import { dataUrlBytesOf, transcodeWebpDataUrl } from '../web/studio/imageFile.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { preset, probeOk, studioResponses } from './helpers/client-fixtures.mjs'
 import { collectText, createTestClient, findNodes } from './helpers/render.mjs'
@@ -64,6 +66,55 @@ function jpegBase64(width, height, options = {}) {
   if (!options.soiOnly) chunks.push(sof)
   chunks.push(Buffer.from([0xff, 0xd9]))
   return Buffer.concat(chunks).toString('base64')
+}
+
+/** 最小 WebP（VP8 有损）头：RIFF + WEBP + VP8  + 关键帧 start code + 14-bit LE 宽高。 */
+function webpVp8Base64(width, height) {
+  const buf = Buffer.alloc(30)
+  buf.write('RIFF', 0, 'ascii')
+  buf.writeUInt32LE(22, 4)
+  buf.write('WEBP', 8, 'ascii')
+  buf.write('VP8 ', 12, 'ascii')
+  buf.writeUInt32LE(10, 16)
+  buf[23] = 0x9d
+  buf[24] = 0x01
+  buf[25] = 0x2a
+  buf.writeUInt16LE(width & 0x3fff, 26)
+  buf.writeUInt16LE(height & 0x3fff, 28)
+  return buf.toString('base64')
+}
+
+/** 最小 WebP（VP8L 无损）头：RIFF + WEBP + VP8L + 0x2f + 打包 14-bit 宽高减 1。 */
+function webpVp8lBase64(width, height) {
+  const buf = Buffer.alloc(25)
+  buf.write('RIFF', 0, 'ascii')
+  buf.writeUInt32LE(17, 4)
+  buf.write('WEBP', 8, 'ascii')
+  buf.write('VP8L', 12, 'ascii')
+  buf.writeUInt32LE(5, 16)
+  buf[20] = 0x2f
+  const packed = (((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14)) >>> 0
+  buf.writeUInt32LE(packed, 21)
+  return buf.toString('base64')
+}
+
+/** 最小 WebP（VP8X 扩展）头：RIFF + WEBP + VP8X + 24-bit LE 宽高减 1。 */
+function webpVp8xBase64(width, height) {
+  const buf = Buffer.alloc(30)
+  buf.write('RIFF', 0, 'ascii')
+  buf.writeUInt32LE(22, 4)
+  buf.write('WEBP', 8, 'ascii')
+  buf.write('VP8X', 12, 'ascii')
+  buf.writeUInt32LE(10, 16)
+  const w = width - 1
+  const h = height - 1
+  buf[24] = w & 0xff
+  buf[25] = (w >> 8) & 0xff
+  buf[26] = (w >> 16) & 0xff
+  buf[27] = h & 0xff
+  buf[28] = (h >> 8) & 0xff
+  buf[29] = (h >> 16) & 0xff
+  return buf.toString('base64')
 }
 
 function dataUrlOf(mime, base64) {
@@ -210,7 +261,7 @@ async function main() {
   const { check, summary } = createCheckRunner()
 
   await check('契约口径：IMPORT 边界与 MiB 文案读数一致', () => {
-    assert.deepEqual([...IMPORT.mimeTypes], ['image/png', 'image/jpeg'])
+    assert.deepEqual([...IMPORT.mimeTypes], ['image/png', 'image/jpeg', 'image/webp'])
     assert.equal(IMPORT.maxBytes, LIMITS.reference.maxBytes)
     assert.equal(IMPORT.minEdge, 128)
     assert.equal(importMaxMiB(), 8)
@@ -220,21 +271,26 @@ async function main() {
     assert.equal(importMimeOf({ type: 'image/png' }), 'image/png')
     assert.equal(importMimeOf({ type: 'image/jpeg' }), 'image/jpeg')
     assert.equal(importMimeOf({ type: 'image/jpg' }), 'image/jpeg')
+    assert.equal(importMimeOf({ type: 'image/webp' }), 'image/webp')
     assert.equal(importMimeOf({ type: 'IMAGE/PNG' }), 'image/png')
+    assert.equal(importMimeOf({ type: 'IMAGE/WEBP' }), 'image/webp')
     // 空 type：只能看扩展名。
     assert.equal(importMimeOf({ type: '', name: 'a.PNG' }), 'image/png')
     assert.equal(importMimeOf({ name: 'a.jpeg' }), 'image/jpeg')
     assert.equal(importMimeOf({ name: 'a.jpg' }), 'image/jpeg')
+    assert.equal(importMimeOf({ type: '', name: 'a.WEBP' }), 'image/webp')
+    assert.equal(IMPORT_ACCEPT, 'image/png,image/jpeg,image/webp')
     // 不支持的格式。
-    assert.equal(importMimeOf({ type: 'image/webp', name: 'a.webp' }), '')
     assert.equal(importMimeOf({ type: 'image/gif', name: 'a.png' }), '')
+    assert.equal(importMimeOf({ type: 'image/bmp', name: 'a.webp' }), '')
     assert.equal(importMimeOf(null), '')
     assert.equal(importMimeOf(undefined), '')
   })
 
   await check('importFileErrorOf：类型 → 体积，边界值不误杀', () => {
     assert.equal(importFileErrorOf(fileOf()), '')
-    assert.equal(importFileErrorOf(fileOf({ type: 'image/webp' })), 'studio.import.invalidType')
+    assert.equal(importFileErrorOf(fileOf({ type: 'image/webp', name: 'photo.webp' })), '')
+    assert.equal(importFileErrorOf(fileOf({ type: 'image/gif' })), 'studio.import.invalidType')
     assert.equal(importFileErrorOf(fileOf({ type: undefined, name: 'photo.bmp' })), 'studio.import.invalidType')
     assert.equal(importFileErrorOf(fileOf({ size: MAX_BYTES })), '')
     assert.equal(importFileErrorOf(fileOf({ size: MAX_BYTES + 1 })), 'studio.import.tooLarge')
@@ -287,8 +343,11 @@ async function main() {
     assert.equal(bare.mime, '')
     assert.equal(bare.dataUrl, '')
 
+    // 支持 WebP dataURL。
+    assert.equal(normalizeImportDataUrl(dataUrlOf('image/webp', png)).mime, 'image/webp')
+
     // 不支持的 MIME / 非 base64 dataURL / 缺逗号 / 空串 / 非法字符。
-    assert.equal(normalizeImportDataUrl(dataUrlOf('image/webp', png)).ok, false)
+    assert.equal(normalizeImportDataUrl(dataUrlOf('image/gif', png)).ok, false)
     assert.equal(normalizeImportDataUrl('data:image/png,hello').ok, false)
     assert.equal(normalizeImportDataUrl('data:image/png;base64').ok, false)
     assert.equal(normalizeImportDataUrl('').ok, false)
@@ -314,13 +373,21 @@ async function main() {
     const noSof = jpegBase64(0, 0, { soiOnly: true })
     assert.deepEqual(imageHeaderOf(noSof), { format: 'jpeg', width: 0, height: 0 })
 
+    // WebP：VP8 有损 / VP8L 无损 / VP8X 扩展三种 chunk 都能读出宽高。
+    assert.deepEqual(imageHeaderOf(webpVp8Base64(800, 600)), { format: 'webp', width: 800, height: 600 })
+    assert.deepEqual(imageHeaderOf(webpVp8lBase64(1024, 768)), { format: 'webp', width: 1024, height: 768 })
+    assert.deepEqual(imageHeaderOf(webpVp8xBase64(1920, 1080)), { format: 'webp', width: 1920, height: 1080 })
+    // 截断的 WebP 头：识别为 webp，宽高给 0。
+    const truncatedWebp = Buffer.from('RIFFxxxxWEBPVP8 ', 'latin1').toString('base64')
+    assert.deepEqual(imageHeaderOf(truncatedWebp), { format: 'webp', width: 0, height: 0 })
+
     // 非图片 / 魔数不符。
     assert.equal(imageHeaderOf(Buffer.from('this is not an image').toString('base64')), null)
-    const webp = Buffer.from('RIFFxxxxWEBPVP8 ', 'latin1').toString('base64')
-    assert.equal(imageHeaderOf(webp), null)
+    const gif = Buffer.from('GIF89a\x10\x00\x10\x00', 'latin1').toString('base64')
+    assert.equal(imageHeaderOf(gif), null)
   })
 
-  await check('importPrecheckOf：合法 PNG / JPEG 通过并给出可提交 dataURL', () => {
+  await check('importPrecheckOf：合法 PNG / JPEG / WebP 通过并给出可提交 dataURL', () => {
     const png = pngBase64(1024, 768)
     const result = importPrecheckOf({ file: fileOf({ size: 4096 }), dataUrl: dataUrlOf('image/png', png) })
     assert.equal(result.ok, true)
@@ -335,6 +402,14 @@ async function main() {
     assert.equal(jpegResult.ok, true)
     assert.equal(jpegResult.mime, 'image/jpeg')
     assert.equal(jpegResult.dataUrl, dataUrlOf('image/jpeg', jpeg))
+
+    const webp = webpVp8xBase64(640, 480)
+    const webpResult = importPrecheckOf({ file: fileOf({ name: 'shot.webp', type: 'image/webp' }), dataUrl: dataUrlOf('image/webp', webp) })
+    assert.equal(webpResult.ok, true)
+    assert.equal(webpResult.mime, 'image/webp')
+    assert.equal(webpResult.width, 640)
+    assert.equal(webpResult.height, 480)
+    assert.equal(webpResult.dataUrl, dataUrlOf('image/webp', webp))
   })
 
   await check('importPrecheckOf：MIME 按实际魔数纠正（声明 png 实为 jpeg）', () => {
@@ -356,9 +431,14 @@ async function main() {
     assert.equal(tooLarge.errorKey, 'studio.import.tooLarge')
     assert.deepEqual(tooLarge.params, { size: 8 })
 
-    const badType = importPrecheckOf({ file: fileOf({ type: 'image/webp' }), dataUrl: dataUrlOf('image/webp', png) })
+    const badType = importPrecheckOf({ file: fileOf({ type: 'image/gif' }), dataUrl: dataUrlOf('image/gif', png) })
     assert.equal(badType.ok, false)
     assert.equal(badType.errorKey, 'studio.import.invalidType')
+
+    const tooSmallWebp = importPrecheckOf({ file: fileOf({ name: 'tiny.webp', type: 'image/webp' }), dataUrl: dataUrlOf('image/webp', webpVp8lBase64(64, 300)) })
+    assert.equal(tooSmallWebp.ok, false)
+    assert.equal(tooSmallWebp.errorKey, 'studio.import.tooSmall')
+    assert.deepEqual(tooSmallWebp.params, { edge: IMPORT.minEdge })
 
     const tooSmall = importPrecheckOf({ file: fileOf(), dataUrl: dataUrlOf('image/png', pngBase64(64, 300)) })
     assert.equal(tooSmall.ok, false)
@@ -376,6 +456,49 @@ async function main() {
     // 长边超过 maxEdge 不拦（宿主按参考图口径缩放，minEdge 才是拒绝条件）。
     const wide = importPrecheckOf({ file: fileOf(), dataUrl: dataUrlOf('image/png', pngBase64(4000, 3000)) })
     assert.equal(wide.ok, true)
+  })
+
+  await check('transcodeWebpDataUrl：非 WebP 透传；浏览器侧转 PNG，超体积降级 JPEG', async () => {
+    const pngUrl = dataUrlOf('image/png', pngBase64(320, 240))
+    const webpUrl = dataUrlOf('image/webp', webpVp8Base64(320, 240))
+    assert.equal(await transcodeWebpDataUrl(pngUrl), pngUrl)
+    // 纯 Node 无 DOM 环境原样返回。
+    assert.equal(await transcodeWebpDataUrl(webpUrl), webpUrl)
+
+    const prevImage = globalThis.Image
+    const prevDocument = globalThis.document
+    const largePngUrl = `data:image/png;base64,${'A'.repeat(400)}`
+    const smallJpegUrl = `data:image/jpeg;base64,${'B'.repeat(80)}`
+    try {
+      globalThis.Image = class FakeImage {
+        set src(value) {
+          this._src = value
+          this.naturalWidth = 320
+          this.naturalHeight = 240
+          queueMicrotask(() => { if (this.onload) this.onload() })
+        }
+      }
+      globalThis.document = {
+        createElement(tag) {
+          assert.equal(tag, 'canvas')
+          return {
+            width: 0,
+            height: 0,
+            getContext() { return { drawImage() {} } },
+            toDataURL(mime) {
+              return mime === 'image/jpeg' ? smallJpegUrl : largePngUrl
+            },
+          }
+        },
+      }
+      assert.equal(await transcodeWebpDataUrl(webpUrl, { maxBytes: 1024 }), largePngUrl)
+      assert.equal(dataUrlBytesOf(largePngUrl), 300)
+      // 超过 maxBytes 时自动降级为更小的 JPEG。
+      assert.equal(await transcodeWebpDataUrl(webpUrl, { maxBytes: 120 }), smallJpegUrl)
+    } finally {
+      globalThis.Image = prevImage
+      globalThis.document = prevDocument
+    }
   })
 
   await check('importPrecheckOf：没有 File 对象时仍可按 dataURL 预检（粘贴兜底）', () => {
@@ -412,7 +535,7 @@ async function main() {
       assert.equal(nodesByClassToken(tree, 'ofs-stage').length, 1, '真实舞台 section 应仍在包裹层内')
       const inputs = findNodes(tree, (node) => node.type === 'input' && node.props && node.props.type === 'file')
       assert.equal(inputs.length, 1, '应有一个隐藏文件选择框')
-      assert.equal(inputs[0].props.accept, 'image/png,image/jpeg')
+      assert.equal(inputs[0].props.accept, 'image/png,image/jpeg,image/webp')
       const choose = nodesByClassToken(tree, 'ofs-import-choose')
       assert.equal(choose.length, 1, '新画布应浮出「选择图片」按钮')
       assert.ok(collectText(choose[0]).join('').includes('选择图片'))
@@ -637,7 +760,7 @@ async function main() {
       assert.equal(nodesByClassToken(updated, 'ofs-stage-import-badge').length, 1, '裸导入图题注显示导入角标')
       const rerollBtn = findNodes(
         nodesByClassToken(updated, 'ofs-dock')[0],
-        (node) => node.type === 'button' && collectText(node).join('').includes('重新生成'),
+        (node) => node.type === 'button' && collectText(node).join('').includes('再抽一张'),
       )[0]
       assert.equal(rerollBtn.props.disabled, true, '裸导入图没有原始生成参数，重新生成置为禁用')
       assert.equal(nodesByClassToken(updated, 'is-unlinked').length, 0, 'M2.6 已下线旧的纯文生图分流胶囊')
@@ -741,7 +864,7 @@ async function main() {
       assert.equal(nodesByClassToken(upTree, 'ofs-stage-import-badge').length, 1, '放大产物沿用导入图题注')
       const upReroll = findNodes(
         nodesByClassToken(upTree, 'ofs-dock')[0],
-        (node) => node.type === 'button' && collectText(node).join('').includes('重新生成'),
+        (node) => node.type === 'button' && collectText(node).join('').includes('再抽一张'),
       )[0]
       assert.equal(upReroll.props.disabled, true, '放大产物没有可重抽的提示词，重新生成仍禁用')
     } finally {
@@ -792,7 +915,7 @@ async function main() {
     }
   })
 
-  await check('ChatPanel 集成：导入锁定态保留对话、禁用输入与卡片提交', async () => {
+  await check('ChatPanel 集成：导入图保留对话，允许描述、澄清与提案提交', async () => {
     const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
     const newCreations = []
     try {
@@ -831,19 +954,17 @@ async function main() {
       assert.ok(text.includes('把这张图做成赛博朋克风格'), '锁定期间用户消息原样保留')
       assert.ok(text.includes('好的，我先看看这张导入图。'), '锁定期间助手消息原样保留')
       assert.equal(nodesByClassToken(tree, 'ofs-lock-hint').length, 1, '助手坞内出现锁定引导')
-      assert.ok(collectText(nodesByClassToken(tree, 'ofs-lock-hint')[0]).join('').includes('已有对话保留'))
-      assert.equal(nodesByClassToken(tree, 'ofs-chat-composer')[0].props.inert, true, '输入区不可交互')
+      assert.ok(collectText(nodesByClassToken(tree, 'ofs-lock-hint')[0]).join('').includes('可直接描述'))
+      assert.equal(nodesByClassToken(tree, 'ofs-chat-composer')[0].props.inert, undefined, '输入区允许交互')
       const composer = findNodes(nodesByClassToken(tree, 'ofs-chat-composer')[0], (node) => node.type === 'textarea')[0]
-      assert.equal(composer.props.disabled, true, '对话输入框禁用')
-      assert.equal(nodesByClassToken(tree, 'ofs-chat-send')[0].props.disabled, true, '发送按钮禁用')
-      assert.equal(nodesByClassToken(tree, 'ofs-chat-new')[0].props.disabled, true, '锁定期间不允许新建对话清空线程')
-      assert.equal(nodesByClassToken(tree, 'ofs-intent-go')[0].props.disabled, true, '确认卡提交按钮禁用')
+      assert.equal(composer.props.disabled, false, '导入图不禁用自然语言输入')
+      assert.equal(nodesByClassToken(tree, 'ofs-chat-send')[0].props.disabled, true, '仅空输入不允许发送')
+      assert.equal(nodesByClassToken(tree, 'ofs-chat-new')[0].props.disabled, false, '导入图仍可清空对话')
+      assert.equal(nodesByClassToken(tree, 'ofs-intent-go')[0].props.disabled, false, '有效提案可生成新图')
       const suggestions = nodesByClassToken(tree, 'ofs-suggestion')
       assert.ok(suggestions.length > 0, '澄清卡选项仍然渲染')
-      assert.ok(suggestions.every((node) => node.props.disabled === true), '澄清卡选项全部禁用')
-      const newCreationBtn = findNodes(nodesByClassToken(tree, 'ofs-lock-hint')[0], (node) => node.type === 'button')[0]
-      newCreationBtn.props.onClick()
-      assert.equal(newCreations.length, 1, '锁定引导的「新建创作」可直接点击')
+      assert.ok(suggestions.every((node) => node.props.disabled === false), '澄清卡可继续回答')
+      assert.equal(findNodes(nodesByClassToken(tree, 'ofs-lock-hint')[0], node => node.type === 'button').length, 0, '信息条不重复新建入口')
     } finally {
       client.unmount()
     }

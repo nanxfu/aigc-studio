@@ -2358,7 +2358,7 @@ export const en = {
   'studio.import.importing': 'Importing…',
   'studio.import.done': 'Image imported',
   'studio.import.metaFound': 'Generation settings found; click this work in the filmstrip to restore them',
-  'studio.import.invalidType': 'Only PNG / JPEG images are supported',
+  'studio.import.invalidType': 'Only PNG / JPEG / WebP images are supported',
   'studio.import.tooLarge': 'Image exceeds {size} MiB',
   'studio.import.tooSmall': 'Image edge must be at least {edge} px',
   'studio.import.failed': 'Import failed, please retry',
