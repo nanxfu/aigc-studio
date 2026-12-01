@@ -1346,6 +1346,18 @@ export function buildScenarios() {
       history: historyItems,
       props: { defaultModelOpen: true, initialPrompt: HERO_PROMPT },
     },
+    'model-picker-cloud-availability': {
+      kind: 'studio',
+      state: { ...states.ready, provider: 'cloud-api', defaultPreset: SILICONFLOW_PRESETS[0].id,
+        imageApi: { vendor: 'siliconflow', hasApiKey: true, apiKeysConfigured: ['siliconflow'] },
+        configuredProviders: ['cloud-api'],
+        presets: SILICONFLOW_PRESETS.map((item, index) => ({ ...item, cloud: { ...item.cloud,
+          availability: { status: index === 0 ? 'available' : index === 1 ? 'unknown' : 'unavailable',
+            reason: index === 1 ? 'refresh_failed' : index > 1 ? 'not_listed' : '' } } })),
+      },
+      settings: { provider: 'cloud-api' }, history: historyItems,
+      props: { defaultModelOpen: true, initialPrompt: HERO_PROMPT },
+    },
     // 运行设置 → 云端算力：SettingsForm 的可见真相（居中弹窗 740×560，内容宽约 512px）。
     'settings-compute': {
       kind: 'settings',

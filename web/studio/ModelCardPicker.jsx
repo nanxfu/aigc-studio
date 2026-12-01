@@ -23,6 +23,7 @@ import {
   localGpuNeededBytesOf,
 } from '../../shared/local-gpu-assets.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
+import { refreshImageModels } from '../api/resources.js'
 import { runConditionsOf } from '../logic/runConditions.js'
 import { autoSwitchProviderOf } from '../logic/providerSelection.js'
 import { formatSeconds, formatText } from '../logic/format.js'
@@ -319,6 +320,7 @@ export function ModelCardPicker(props) {
     onOpenSettings = null,
     onSwitchProvider = null,
     onLocalGpuChanged = null,
+    onCatalogChanged = null,
     requestedPresetId = '',
     requestedVariantId,
     variantId = '',
@@ -363,6 +365,26 @@ export function ModelCardPicker(props) {
   const [unavailableExpanded, setUnavailableExpanded] = React.useState(true)
   const [hoveredPresetId, setHoveredPresetId] = React.useState(null)
   const [detailsOpen, setDetailsOpen] = React.useState(false)
+  const [catalogRefreshing, setCatalogRefreshing] = React.useState(false)
+  const [catalogRefreshError, setCatalogRefreshError] = React.useState(false)
+  const catalogBusyRef = React.useRef(false)
+  async function refreshCatalog() {
+    if (catalogBusyRef.current) return
+    catalogBusyRef.current = true
+    setCatalogRefreshing(true)
+    setCatalogRefreshError(false)
+    try {
+      const result = await refreshImageModels()
+      const states = result.data?.presets?.filter((item) => item.cloud?.vendor === 'siliconflow') || []
+      setCatalogRefreshError(!result.ok || states.length === 0 || states.some((item) => item.cloud.availability?.status === 'unknown'))
+      if (result.ok) await onCatalogChanged?.()
+    } catch {
+      setCatalogRefreshError(true)
+    } finally {
+      catalogBusyRef.current = false
+      setCatalogRefreshing(false)
+    }
+  }
   const [previewDimId, setPreviewDimId] = React.useState(() => SAMPLE_DIMS[0]?.id || '')
   const [previewViewMode, setPreviewViewMode] = React.useState('detail')
   const pendingLocalSelectRef = React.useRef(null)
@@ -546,6 +568,7 @@ export function ModelCardPicker(props) {
 
   function blockedHintOf(target) {
     if (!target) return ''
+    if (target.cloud?.availability?.status === 'unavailable') return t('studio.preset.catalog.unavailableHint')
     const modelName = shortOf(target)
     if (isBlockedByActiveEdit(target, requiresImageEdit)) {
       return formatText(t('studio.preset.needEditModel'), { model: modelName })
@@ -641,6 +664,10 @@ export function ModelCardPicker(props) {
   function choose(preset, explicitVariantId = null) {
     // 专用局部重绘权重只服务舞台图片工具：主表单选择器不给选（Lead 决策 D3）。
     if (!preset || preset.inpaintOnly === true) return
+    if (preset.cloud?.availability?.status === 'unavailable') {
+      setNoticePreset(preset)
+      return
+    }
     const chosenVariantId = explicitVariantId !== null ? explicitVariantId : localVariantOf(preset)
     if (localDownload?.presetId === preset.id && localDownload.variantId === chosenVariantId && localDownload.phase === 'error') {
       retryLocalDownload(preset, chosenVariantId)
@@ -849,6 +876,16 @@ export function ModelCardPicker(props) {
             <span>{t(LABELS.menuTitle)}</span>
             <span>{t(LABELS.measured)}</span>
           </div>
+          {list.some((item) => item.cloud?.vendor === 'siliconflow') && configuredCloudSet?.has('siliconflow') ? (
+            <div className="ofs-model-catalog">
+              <span role="status">{t(catalogRefreshError ? 'studio.preset.catalog.refreshFailed'
+                : 'studio.preset.catalog.curated')}</span>
+              <button type="button" className="ofs-model-catalog-refresh" aria-disabled={catalogRefreshing || undefined}
+                onClick={() => void refreshCatalog()}>
+                {t(catalogRefreshing ? 'studio.preset.catalog.refreshing' : 'studio.preset.catalog.refresh')}
+              </button>
+            </div>
+          ) : null}
           {tabs.length > 1 ? (
             <div className="ofs-model-tabs" role="tablist" aria-label={t(LABELS.menuTitle)}>
               {tabs.map((tab) => {
@@ -945,7 +982,9 @@ export function ModelCardPicker(props) {
                 const localDownloadPercent = localDownloading && localDownload.totalBytes > 0
                   ? Math.min(100, Math.round(100 * localDownload.downloadedBytes / localDownload.totalBytes))
                   : 0
-                const unavailable = providerBlocked || missingKey || localUnavailable || editBlocked
+                const catalogState = preset.cloud?.availability
+                const catalogUnavailable = catalogState?.status === 'unavailable'
+                const unavailable = providerBlocked || missingKey || localUnavailable || editBlocked || catalogUnavailable
                 const localToneClass = !localUnavailable && localFit
                   ? (localUnsupported ? ' is-local-unsupported' : localFit.verdict === 'tight' ? ' is-local-tight' : ' is-local-ready')
                   : ''
@@ -956,7 +995,7 @@ export function ModelCardPicker(props) {
                   : localUnsupported
                     ? t('studio.preset.localVramShort')
                     : ''
-                const blockedTitle = localBlockedTitle || (editBlocked
+                const blockedTitle = (catalogUnavailable ? t('studio.preset.catalog.unavailableHint') : '') || localBlockedTitle || (editBlocked
                   ? formatText(t('studio.preset.needEditModel'), { model: shortOf(preset) })
                   : unavailable
                     ? (cloudVendorId && missingKey
@@ -1022,6 +1061,14 @@ export function ModelCardPicker(props) {
                       </span>
                       {description ? <span className="ofs-model-desc" title={description}>{description}</span> : null}
                       <span className="ofs-model-tags">
+                        {catalogState && !missingKey ? (
+                          <span className={`ofs-model-fit${catalogUnavailable ? ' is-error' : ' is-muted'}`}
+                            title={t(catalogState.reason === 'access_denied' ? 'studio.preset.catalog.accessDenied'
+                              : catalogState.reason === 'refresh_failed' ? 'studio.preset.catalog.refreshFailed'
+                                : catalogUnavailable ? 'studio.preset.catalog.unavailableHint' : 'studio.preset.catalog.curated')}>
+                            {t(`studio.preset.catalog.${catalogState.checking ? 'checking' : catalogState.status}`)}
+                          </span>
+                        ) : null}
                         {imageToolOnly ? (
                           <span className="ofs-model-lang is-tool-only">{t(LABELS.imageToolOnly)}</span>
                         ) : (
@@ -1245,7 +1292,8 @@ export function ModelCardPicker(props) {
             })()}
           </div>
           {noticePreset ? (() => {
-            const target = noticePreset
+            const target = list.find((item) => item.id === noticePreset.id) || noticePreset
+            const catalogUnavailable = target.cloud?.availability?.status === 'unavailable'
             const editBlockedNotice = isBlockedByActiveEdit(target, requiresImageEdit)
             const editFallback = editBlockedNotice
               ? list.find((item) => (
@@ -1289,7 +1337,10 @@ export function ModelCardPicker(props) {
             return (
               <div className="ofs-model-notice" role="status">
                 <span className="ofs-model-notice-text">{noticeTextOf(target)}</span>
-                {editFallback ? (
+                {catalogUnavailable ? (
+                  <button type="button" className="ofs-model-notice-btn" aria-disabled={catalogRefreshing || undefined}
+                    onClick={() => void refreshCatalog()}>{t('studio.preset.catalog.refresh')}</button>
+                ) : editFallback ? (
                   <button
                     type="button"
                     className="ofs-model-notice-btn"

@@ -39,6 +39,7 @@ export function createAppSettingsRoutes({
   version = null,
   log,
   onUpdateChanged = null,
+  onImageApiChanged = null,
   onTelemetry = null,
 } = {}) {
   if (!appConfig) return []
@@ -170,6 +171,7 @@ export function createAppSettingsRoutes({
     }
     if (Object.prototype.hasOwnProperty.call(body, 'imageApi')) {
       const vendor = typeof body.imageApi?.vendor === 'string' ? body.imageApi.vendor : ''
+      onImageApiChanged?.()
       onTelemetry?.('provider_configured', { provider: 'cloud-api', ...(vendor ? { vendor } : {}) })
     }
     if (Object.prototype.hasOwnProperty.call(body, 'salad')) {

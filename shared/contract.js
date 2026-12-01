@@ -137,6 +137,7 @@ export const ROUTES = {
   chatHistorySave: { method: 'POST', path: '/api/chat' },
   // 模型列表（Phase A）：Host 代理各厂商 /models，失败降级为 pi-ai 内置目录。
   llmModels: { method: 'POST', path: '/api/llm/models' },
+  imageModelsRefresh: { method: 'POST', path: '/api/image-models/refresh' },
   // 私有 Worker 连接探测（M3.1）：入参 { endpointUrl, token? }，返回脱敏的
   // phase / protocolVersion / hardware / 错误码；设置抽屉「测试连接」使用。
   workerProbe: { method: 'POST', path: '/api/worker/probe' },

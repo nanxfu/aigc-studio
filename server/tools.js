@@ -82,6 +82,8 @@ export function describeJob(job) {
     lines.push('提示：可以直接在回复里用 ![描述](URL) 展示图片。')
   } else if (job.status === 'cancelled') {
     lines.push('任务已取消，没有可展示的图片。')
+  } else if (job.status === 'failed') {
+    lines.push('任务已失败，没有可展示的图片；请根据上述错误处理后再提交。')
   } else if (job.status !== 'done') {
     lines.push('任务仍在进行中，可用 imagen_history 或再次调用查看结果。')
   }

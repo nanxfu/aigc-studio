@@ -40,6 +40,8 @@ import { DEFAULT_PRESET, presetById, publicPresets } from './presets.js'
 import { registerRoutes, toInt } from './route-kit.js'
 import { createAgentRoutes } from './routes/agent.js'
 import { createAppSettingsRoutes } from './routes/app-settings.js'
+import { createImageModelCatalog } from './image-model-catalog.js'
+import { createImageModelRoutes } from './routes/image-models.js'
 import { createChatRoutes } from './routes/chat.js'
 import { createColabRoutes } from './routes/colab.js'
 import { createFileRoutes } from './routes/files.js'
@@ -271,6 +273,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     },
   })
 
+  const imageModelCatalog = createImageModelCatalog({ getConfig: () => appConfig?.getImageApiConfig?.() })
   const queue = new JobQueue({
     ctx,
     session,
@@ -287,6 +290,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       getLocalGpuPresets: () => publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })).configuredPresets,
       // 商业生图 API 的连接配置（含 Key，仅进程内使用）。
       getImageApiConfig: () => appConfig?.getImageApiConfig?.() ?? null,
+      imageModelCatalog,
       onJobTelemetry: trackTelemetry,
       inspectRuntimeEnvironment: (provider, model) => runtimeEnvironment.inspect(provider, model),
       getRuntimeEnvironment: (provider, modelId) => runtimeEnvironment.snapshot(provider, modelId),
@@ -419,10 +423,11 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     // 未接入/未配置 Key 的模型在胶囊里置灰展示并引导去设置，避免用户在模型列表里“找不到入口”；
     // 当前算力来源可直接使用的模型排在前面，defaultPreset 始终落在当前来源默认模型上。
     const localPresets = publicPresets()
-    const cloudPresets = allCloudPresetsFor(imageApi, { includeAllBuiltins: true })
+    const cloudPresets = imageModelCatalog.decorate(allCloudPresetsFor(imageApi, { includeAllBuiltins: true }))
     const configuredCloudSet = new Set(Array.isArray(imageApi?.apiKeysConfigured) ? imageApi.apiKeysConfigured : [])
-    const readyCloudPresets = cloudPresets.filter((item) => configuredCloudSet.has(item?.cloud?.vendor))
-    const pendingCloudPresets = cloudPresets.filter((item) => !configuredCloudSet.has(item?.cloud?.vendor))
+    const cloudReady = (item) => configuredCloudSet.has(item?.cloud?.vendor) && item.cloud?.availability?.status !== 'unavailable'
+    const readyCloudPresets = cloudPresets.filter(cloudReady)
+    const pendingCloudPresets = cloudPresets.filter((item) => !cloudReady(item))
     const orderedCloudPresets = [...readyCloudPresets, ...pendingCloudPresets]
     const presets = currentProvider === 'cloud-api'
       ? [...orderedCloudPresets, ...localPresets]
@@ -431,7 +436,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       ? cloudPresetIdOf(imageApi.vendor, imageApi.model)
       : ''
     const activeDefaultPreset = currentProvider === 'cloud-api'
-      ? (orderedCloudPresets.some((item) => item.id === configuredCloudPreset)
+      ? (readyCloudPresets.some((item) => item.id === configuredCloudPreset)
         ? configuredCloudPreset
         : orderedCloudPresets[0]?.id ?? defaultPreset)
       : defaultPreset
@@ -695,11 +700,13 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       log,
       // 更新配置保存后立即按新源重新排期（关闭 / 换镜像都不需要重启）。
       onUpdateChanged: () => updateChecker.refresh(),
+      onImageApiChanged: () => { void imageModelCatalog.refresh() },
       onTelemetry: trackTelemetry,
     }),
     // 版本检查（只读）：POST 手动触发一次；NSIS 安装态回占位。
     ...createUpdateRoutes({ updateChecker, owner: updateOwner, log }),
     // 模型列表：Host 代理各厂商 /models（避免 CORS 与 Key 前置），失败降级内置目录。
+    ...createImageModelRoutes({ catalog: imageModelCatalog, appConfig, statePayload }),
     ...createLlmModelRoutes({ appConfig, log }),
     // 私有 Worker 连接探测（M3.1）：设置抽屉「测试连接」，只回脱敏诊断。
     ...createWorkerRoutes({ appConfig, ctx, log }),
@@ -721,6 +728,10 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
           getLocalGpu: () => publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })),
           // 当前来源的模型目录（商业 API 下是云端预设），与 /state.presets 同源。
           getPresets: () => statePayload().presets,
+          preparePresets: async () => {
+            await appConfig?.whenReady?.()
+            await imageModelCatalog.refresh()
+          },
           // 已配置 Key 的商业 API 厂商：Agent 目录只列这些厂商的云端模型，避免推荐注定失败的目标。
           getCloudVendors: () => {
             const imageApi = appConfig?.publicImageView?.() ?? null

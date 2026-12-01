@@ -457,4 +457,41 @@ await check('交互：魔搭免费额度卡片标签与画布带参考图时拦�
   client.unmount()
 })
 
+await check('账号模型状态：不可用卡片置灰并阻止选择；未验证保留展示；可手动刷新', async () => {
+  const client = await createTestClient({ now: NOW, responses: {
+    '/api/image-models/refresh': { ok: true, presets: [] },
+  } })
+  const t = client.internals.i18n.fallbackTranslate('zh')
+  const items = ['available', 'unavailable', 'unknown'].map((status, index) => ({
+    ...preset, id: `cloud:siliconflow:model-${index}`, label: `Model ${index}`, short: `Model ${index}`,
+    providers: ['cloud-api'], cloud: { vendor: 'siliconflow', model: `model-${index}`, availability: { status } },
+  }))
+  const picks = []
+  let refreshed = 0
+  try {
+    const tree = await client.mountRaw(client.components.ModelCardPicker, {
+      t, isEn: false, presets: items, value: items[0].id, provider: 'cloud-api',
+      imageApi: { apiKeysConfigured: ['siliconflow'] }, open: true,
+      onOpenChange() {}, onChange: (item) => picks.push(item.id), onCatalogChanged: () => { refreshed += 1 },
+    })
+    const options = findNodes(tree, (node) => node.props?.role === 'option')
+    assert.equal(options[1].props['aria-disabled'], 'true')
+    assert.equal(options[1].props.tabIndex, -1)
+    assert.ok(collectText(tree).join(' ').includes('可用性未验证'))
+    options[1].props.onClick()
+    let next = await client.rerenderRaw()
+    assert.equal(picks.length, 0)
+    assert.match(collectText(nodesByClass(next, 'ofs-model-notice')[0]).join(' '), /当前账号无法调用/)
+    assert.ok(!collectText(nodesByClass(next, 'ofs-model-notice')[0]).join(' ').includes('前往设置'))
+    const refresh = findNodes(nodesByClass(next, 'ofs-model-catalog')[0], (node) => node.type === 'button')[0]
+    refresh.props.onClick()
+    await client.settle()
+    next = await client.rerenderRaw()
+    assert.equal(refreshed, 1)
+    const availableOption = findNodes(next, (node) => node.props?.['data-preset-id'] === items[0].id)[0]
+    availableOption.props.onClick()
+    assert.deepEqual(picks, [items[0].id])
+  } finally { client.unmount() }
+})
+
 summary()

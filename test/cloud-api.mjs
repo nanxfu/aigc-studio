@@ -30,7 +30,7 @@ import {
   cloudPresetsFor,
   normalizeImageApiConfig,
 } from '../shared/image-providers.js'
-import { generateCloudImage, ImageApiError } from '../server/image-api.js'
+import { generateCloudImage, ImageApiError, mapImageApiError } from '../server/image-api.js'
 import { JobQueue, providerGateOf } from '../server/jobs.js'
 import { createCloudApiProvider } from '../server/providers/cloud-api.js'
 import { SessionManager } from '../server/session.js'
@@ -203,9 +203,19 @@ await check('适配：硅基流动返回 URL 后立即下载，image_size 用推
     assert.equal(body.batch_size, 1)
     assert.equal(body.negative_prompt, 'blurry')
     assert.equal(body.num_inference_steps, 20)
-    assert.equal(body.guidance_scale, 3.5)
+    assert.equal(body.cfg, 3.5, 'Qwen-Image 使用 cfg 字段')
+    assert.equal(Object.hasOwn(body, 'guidance_scale'), false, 'guidance_scale 仅适用于 Kolors')
     assert.equal(body.seed, 42)
     assert.equal(mock.requests[1].url, '/files/out.png')
+
+    await generateCloudImage({
+      config: { vendor: 'siliconflow', model: 'Kwai-Kolors/Kolors', baseUrl: `${mock.baseUrl}/v1`, apiKey: 'sf-test' },
+      request: { ...baseRequest, capabilities: cloudPresetOf('siliconflow', 'Kwai-Kolors/Kolors').cloud },
+      fetchImpl: fetch,
+    })
+    const kolorsBody = JSON.parse(mock.requests[2].body)
+    assert.equal(kolorsBody.guidance_scale, 3.5, 'Kolors 仍使用 guidance_scale')
+    assert.equal(Object.hasOwn(kolorsBody, 'cfg'), false)
   } finally {
     await mock.close()
   }
@@ -255,9 +265,14 @@ await check('适配：fal 队列提交 → 轮询 COMPLETED → 取结果 → �
 await check('错误归一：鉴权 / 余额 / 限流 / 未知模型都映射到可执行错误码', async () => {
   const cases = [
     { status: 401, payload: { message: 'invalid api key' }, code: 'image_api_unauthorized' },
+    { status: 401, payload: { message: 'Model disabled.' }, code: 'image_api_unsupported' },
+    { status: 403, payload: { message: 'Model disabled.' }, code: 'image_api_unsupported' },
+    { status: 400, payload: { error: { message: 'Model is disabled.' } }, code: 'image_api_unsupported' },
+    { status: 403, payload: { message: 'Forbidden' }, code: 'image_api_unauthorized' },
     { status: 403, payload: { code: 30001, message: 'balance insufficient' }, code: 'image_api_insufficient_balance' },
     { status: 429, payload: { message: 'rate limit' }, code: 'image_api_rate_limited' },
     { status: 400, payload: { message: 'model not found' }, code: 'image_api_unsupported' },
+    { status: 400, payload: { code: 20012, message: 'Model does not exist. Please check it carefully.' }, code: 'image_api_unsupported' },
     { status: 500, payload: { message: 'boom' }, code: 'image_api_failed' },
   ]
   for (const item of cases) {
@@ -275,6 +290,19 @@ await check('错误归一：鉴权 / 余额 / 限流 / 未知模型都映射到�
       await mock.close()
     }
   }
+})
+
+await check('错误文案：模型禁用与 403 权限不足不误导用户修改 Key', () => {
+  const disabled = mapImageApiError(403, { message: 'Model disabled.' }, '硅基流动 SiliconFlow')
+  assert.equal(disabled.code, 'image_api_unsupported')
+  assert.equal(disabled.status, 403, '保留上游 HTTP 状态')
+  assert.match(disabled.message, /切换其他可用模型/)
+  assert.match(disabled.message, /Model disabled\./)
+  assert.doesNotMatch(disabled.message, /鉴权失败|API Key/)
+
+  const forbidden = mapImageApiError(403, 'Forbidden', '硅基流动 SiliconFlow')
+  assert.match(forbidden.message, /实名认证与模型访问权限/)
+  assert.doesNotMatch(forbidden.message, /Key 是否正确/)
 })
 
 // ── 6. cloud-api provider ─────────────────────────────────────

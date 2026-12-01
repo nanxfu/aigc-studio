@@ -22,6 +22,7 @@ import { Agent } from '@earendil-works/pi-agent-core'
 
 import { convertToLlm, toAgentMessages } from './message-adapter.js'
 import { runWithTurnContext } from './turn-context.js'
+import { DEFAULT_PRESET } from '../../shared/contract.js'
 
 const DEFAULT_MAX_STEPS = 6
 const EXPLORE_GEN_TOOLS = new Set(['imagen_generate', 'imagen_batch', 'imagen_upscale'])
@@ -124,7 +125,24 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
       throw error
     }
 
-    const piTools = tools.toPiAgentTools()
+    const allowedPresetIds = Array.isArray(input.allowedPresetIds) ? new Set(input.allowedPresetIds) : null
+    const piTools = tools.toPiAgentTools().map((tool) => {
+      if (!allowedPresetIds) return tool
+      const parameters = structuredClone(tool.parameters)
+      const constrain = (schema) => {
+        if (!schema || typeof schema !== 'object') return
+        for (const [key, value] of Object.entries(schema)) {
+          if (key === 'enum' && Array.isArray(value) && value.some((id) => typeof id === 'string' && id.startsWith('cloud:'))) {
+            schema.enum = value.filter((id) => allowedPresetIds.has(id))
+          } else if (value && typeof value === 'object') constrain(value)
+        }
+      }
+      constrain(parameters)
+      // 工具说明也内嵌静态目录，必须一并移除，避免与本轮核验目录矛盾。
+      const description = tool.description.replace(/\n可用模型（presetId[\s\S]*?(?=\n内置风格 LoRA|$)/,
+        '\n模型选择仅以本轮系统提示中的账号可用目录为准；不要根据历史工具目录猜测模型。')
+      return { ...tool, description, parameters }
+    })
     const agentMessages = toAgentMessages(input.messages, target.model)
     if (agentMessages.length === 0) {
       const error = new Error('messages 不能为空')
@@ -184,6 +202,12 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
       getApiKey: () => target.apiKey,
       toolExecution: 'sequential',
       beforeToolCall: async ({ toolCall, args }) => {
+        const selectsModel = ['imagen_generate', 'imagen_batch', 'ui_propose_generation', 'ui_propose_explore', 'ui_ask_clarify'].includes(toolCall?.name)
+          && (toolCall.name !== 'ui_ask_clarify' || args?.draft)
+        const requestedPreset = selectsModel ? args?.presetId || args?.draft?.presetId || DEFAULT_PRESET : ''
+        if (allowedPresetIds && requestedPreset && !allowedPresetIds.has(requestedPreset)) {
+          return { block: true, reason: '该模型不在本轮账号可用目录中，请从当前目录选择；无法核验时请先刷新模型卡，不要重复请求不可用模型。' }
+        }
         // 若同一步中前一个工具已产出确认卡 / 澄清卡 / 探索卡，阻止后续工具执行（防止既弹卡又顺手直调生图）。
         if (pending) {
           return { block: true, reason: '已向用户展示交互卡片，本轮暂停执行后续工具' }

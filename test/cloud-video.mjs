@@ -271,6 +271,7 @@ await check('适配：Wan I2V 用 image_size + image data URL，负向词按能�
 await check('错误：鉴权 / 余额 / 任务失败都映射到 video_api_* 可执行错误码', async () => {
   const cases = [
     { status: 401, payload: { message: 'invalid api key' }, code: 'video_api_unauthorized' },
+    { status: 403, payload: { message: 'Model disabled.' }, code: 'video_api_unsupported' },
     { status: 403, payload: { code: 30001, message: 'balance insufficient' }, code: 'video_api_insufficient_balance' },
     { status: 429, payload: { message: 'rate limit' }, code: 'video_api_rate_limited' },
   ]

@@ -23,6 +23,7 @@ import { createCheckRunner } from './helpers/check.mjs'
 import { createAppConfig } from '../server/app-config.js'
 import { createAgentRuntime } from '../server/agent/runtime.js'
 import { buildAgentSystemPrompt } from '../server/agent/prompt.js'
+import { registerTools } from '../server/tools.js'
 import { registerAguiTools } from '../server/agent/agui.js'
 import { buildInspectBlocks } from '../server/agent/inspect.js'
 import { convertToLlm } from '../server/agent/message-adapter.js'
@@ -367,6 +368,27 @@ async function main() {
 
       const secondReq = mock.requests.filter((r) => r.pathname === '/v1/chat/completions').at(-1)
       assert.ok(secondReq.body.messages.some((m) => m.role === 'tool'), '第二轮应发送标准 role=tool 消息而非 user 文本')
+    })
+
+    await check('Agent 模型门控：即使 LLM 继续选择旧模型，也不展示提案或提交任务', async () => {
+      const uiMock = await startAguiMock()
+      try {
+        const llm = createLlmService({ getConfig: () => ({ provider: 'openai',
+          baseUrl: `${uiMock.origin}/v1`, model: 'gpt-4o-mini', apiKey: 'sk-test' }) })
+        const registry = createToolRegistry()
+        registerTools({ tools: registry }, { queue: {}, session: {}, defaultPreset: 'sdxl-lightning' })
+        registerAguiTools(registry)
+        const runtime = createAgentRuntime({ llm, tools: registry })
+        const result = await runtime.run({ messages: [{ role: 'user', content: '提案' }],
+          allowedPresetIds: ['cloud:siliconflow:Qwen/Qwen-Image'] })
+        assert.equal(result.pending, null, 'mock 选择的 sdxl-lightning 不在本轮目录，不能生成确认卡')
+        assert.ok(result.toolResults.some((item) => !item.ok), 'schema 校验或执行前门控必须返回失败')
+        const schema = uiMock.requests[0].body.tools.find((item) => item.function.name === 'ui_propose_generation')
+        assert.ok(!schema.function.parameters.properties.presetId.anyOf[0].enum.includes('sdxl-lightning'))
+        const generate = uiMock.requests[0].body.tools.find((item) => item.function.name === 'imagen_generate')
+        assert.ok(!generate.function.description.includes('cloud:siliconflow:black-forest-labs/FLUX.1-dev'),
+          '生图工具说明不能重新塞回静态目录里的不可用模型')
+      } finally { await uiMock.close() }
     })
 
     await check('pi-agent-core Anthropic 原生 tool_use / tool_result 多轮循环', async () => {

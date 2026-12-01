@@ -173,6 +173,31 @@
   animation: ofs-popover-out 150ms var(--ofs-ease-in) forwards;
 }
 
+.ofs-model-catalog {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 4px;
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ofs-model-catalog > span { min-width: 0; overflow-wrap: anywhere; }
+.ofs-model-catalog > button {
+  appearance: none;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+}
+.ofs-model-catalog > button:hover { background: var(--ofs-hairline); }
+.ofs-model-catalog button[aria-disabled="true"] { cursor: wait; opacity: .65; }
+
 .ofs-model-head {
   flex: 0 0 auto;
   display: flex;

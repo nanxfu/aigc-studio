@@ -9,6 +9,9 @@ export function runConditionsOf({ provider, preset, variantId = '', operation = 
   const result = { ok: true, reason: '', blockedKey: '', blockedParams: null, recovery: '', downloaded: false, downloadable: false }
   const block = (reason, blockedKey, recovery = '', blockedParams = { model }) => ({ ...result, ok: false, reason, blockedKey, blockedParams, recovery })
   const usesModel = !['upscale', 'mesh3d', 'remove-bg', 'pbr', 'depth', 'relight'].includes(operation)
+  if (usesModel && source === 'cloud-api' && preset?.cloud?.availability?.status === 'unavailable') {
+    return block('cloud-model-unavailable', 'studio.preset.catalog.unavailableHint', 'models')
+  }
   if (source === 'local-gpu') {
     if (!usesModel || !preset) return result
     const state = localGpuModelStateOf(preset.id, localGpu, variantId)

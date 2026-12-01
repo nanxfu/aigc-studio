@@ -391,6 +391,7 @@ export class JobQueue {
     const frozen = structuredClone(request)
     const provider = frozen.provider ?? this.options.getProvider?.() ?? this.options.provider ?? this.session.snapshot()?.provider ?? 'kaggle'
     if (!PROVIDER_IDS.includes(provider)) return { ok: false, code: 'invalid_request', message: '未知算力来源' }
+    if (provider === 'cloud-api') await this.options.imageModelCatalog?.refresh()
     if (frozen.generationTier !== undefined || frozen.runtimePlan !== undefined) {
       const model = presetById(frozen.presetId ?? this.defaultPreset)
       const environment = await this.options.inspectRuntimeEnvironment?.(provider, model)
@@ -535,6 +536,10 @@ export class JobQueue {
         }
       }
       const vendorCall = this.resolveCloudVendorCall(config, cloudPreset)
+      if (this.options.imageModelCatalog?.availability(cloudPreset)?.status === 'unavailable') {
+        return { ok: false, code: cloudPreset.mediaType === 'video' ? 'video_api_unsupported' : 'image_api_unsupported',
+          message: `${cloudPreset.label} 当前账号不可用或已被服务商停用，请刷新模型列表或切换其他可用模型` }
+      }
       if (!vendorCall.apiKey) {
         return {
           ok: false,
@@ -2198,6 +2203,11 @@ export class JobQueue {
         code: 'image_api_unsupported',
       })
     }
+    if (this.options.imageModelCatalog?.availability(preset)?.status === 'unavailable') {
+      throw Object.assign(new Error(`${preset.label} 当前账号不可用，请刷新模型列表或切换其他可用模型`), {
+        code: preset.mediaType === 'video' ? 'video_api_unsupported' : 'image_api_unsupported',
+      })
+    }
     const vendorCall = this.resolveCloudVendorCall(config, preset)
     if (!vendorCall.apiKey) {
       throw Object.assign(
@@ -2264,6 +2274,7 @@ export class JobQueue {
         if (error?.name === 'AbortError' || (signal.aborted && this.disposed)) {
           break
         }
+        this.options.imageModelCatalog?.observeFailure(preset, error)
         throw error
       }
       results.push({
@@ -2336,6 +2347,7 @@ export class JobQueue {
       if (error?.name === 'AbortError' || (signal.aborted && this.disposed)) {
         return { results: [], modelId: preset.repo, cancelled: true }
       }
+      this.options.imageModelCatalog?.observeFailure(preset, error)
       throw error
     }
     job.progress = { done: 1, total: 1 }

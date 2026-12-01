@@ -14,6 +14,8 @@
 
 ## 1. 核心状态与生命周期
 
+**商业模型账号可用性（2026-12-01）**：模型能力与精选清单仍由 `shared/image-providers.js` 维护。`GET /api/state` 的 SiliconFlow 预设增加 `cloud.availability: { status: 'available' | 'unavailable' | 'unknown', checking, reason, checkedAt }`；官方 `GET /v1/models` 只核验已适配模型，不将未适配的新模型直接上架。`POST /api/image-models/refresh` 使用已保存的凭据强制刷新，返回 `{ ok: true, presets }`；`ok` 表示刷新流程完成，各模型是否核验成功以 `availability` 为准。成功缓存 5 分钟、失败退避 30 秒，Key / 端点变更立即隔离旧缓存；网络与接口异常标记未验证，不判为停用。Agent 每轮先核验、排除不可用与未验证模型，工具枚举同步收窄，并拦截历史消息回流的非法选型；旧确认卡提交由任务队列再次拒绝已知不可用模型。其他服务商继续使用原有精选目录，暂不核验账号列表。
+
 ### 1.1 会话状态（Session State）
 
 会话由 Host 单例管理，对应当前 `provider` 的远端 GPU 实例或本机 GPU 引擎；商业生图 API 为无状态来源，不建立可恢复会话：

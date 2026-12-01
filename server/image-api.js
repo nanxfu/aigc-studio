@@ -64,8 +64,9 @@ function vendorCodeOf(payload) {
 /**
  * HTTP 状态 / 错误体 → 契约错误码。
  *
- * 判定顺序：厂商余额码 → 鉴权 → 限流 → 能力不支持 → 其余失败。
+ * 判定顺序：厂商余额码 → 模型禁用 → 鉴权 / 权限 → 限流 → 能力不支持 → 其余失败。
  * 余额判断必须在 403 之前：硅基流动余额不足会以 403 返回，直接归到鉴权会误导用户去改 Key。
+ * 模型禁用同样要优先看 message，不能因为 HTTP 401 / 403 就认定 Key 错误。
  *
  * `codePrefix` 让视频适配层复用同一套判定，只把错误码换成 `video_api_*`
  * （生图 / 视频的错误文案与后续动作不同，不能共用同一个码）。
@@ -81,10 +82,24 @@ export function mapImageApiError(status, payload, vendorLabel = '生图 API', { 
       { status },
     )
   }
-  if (status === 401 || status === 403) {
+  if (/\bmodel\b[^.!?\n]*\b(?:disabled|deactivated|discontinued)\b|模型[^。！？\n]*(?:已禁用|被禁用|已停用|已下线)/i.test(text)) {
+    return new ImageApiError(
+      code('unsupported'),
+      `${vendorLabel} 当前模型已被禁用或停用：请在服务商控制台确认模型可用性与账号权限，或切换其他可用模型（${text}）`,
+      { status },
+    )
+  }
+  if (status === 401) {
     return new ImageApiError(
       code('unauthorized'),
       `${vendorLabel} 鉴权失败：请检查 API Key 是否正确、是否有该模型权限（${text || `HTTP ${status}`}）`,
+      { status },
+    )
+  }
+  if (status === 403) {
+    return new ImageApiError(
+      code('unauthorized'),
+      `${vendorLabel} 访问被拒绝：请检查账号实名认证与模型访问权限（${text || 'HTTP 403'}）`,
       { status },
     )
   }
@@ -103,7 +118,7 @@ export function mapImageApiError(status, payload, vendorLabel = '生图 API', { 
     )
   }
   if (status === 400 || status === 404 || status === 422) {
-    if (/not support|unsupported|invalid model|model.*not found|no such model/i.test(text)) {
+    if (/not support|unsupported|invalid model|model.*not found|model.*does not exist|no such model/i.test(text)) {
       return new ImageApiError(
         code('unsupported'),
         `${vendorLabel} 不支持当前模型或参数：${text}`,
@@ -287,7 +302,11 @@ function openAiImagesBody({ vendor, model, request }) {
   body[vendor.sizeField] = size
   if (request.capabilities.supportsNegative && negativePrompt) body.negative_prompt = negativePrompt
   if (request.capabilities.supportsSteps && Number(steps) > 0) body.num_inference_steps = Math.round(Number(steps))
-  if (request.capabilities.supportsGuidance && Number(cfg) > 0) body.guidance_scale = Number(cfg)
+  if (request.capabilities.supportsGuidance && Number(cfg) > 0) {
+    // 硅基流动 Qwen-Image 用 cfg；Kolors 等模型仍用 guidance_scale。
+    const guidanceField = vendor.id === 'siliconflow' && model === 'Qwen/Qwen-Image' ? 'cfg' : 'guidance_scale'
+    body[guidanceField] = Number(cfg)
+  }
   if (request.capabilities.supportsSeed && Number.isFinite(Number(seed))) body.seed = Math.round(Number(seed)) % 2147483647
   // gpt-image-1 恒返回 b64；DALL·E 3 需要显式要求，否则只有一小时有效的 URL。
   if (vendor.responseFormat && vendor.id === 'openai' && String(model).startsWith('dall-e')) {

@@ -155,6 +155,7 @@ function localProposalPreset({ presetId, references, provider, presets }) {
  * @returns {Promise<object|null>} proposal payload；输入为空时返回 null
  */
 async function localProposal({ llm, messages, locale, presetId, cfg, provider, references, presets }) {
+  if (Array.isArray(presets) && !presets.some((item) => item.id === presetId)) return null
   const text = lastUserText(messages)
   if (!text) return null
   const history = historyMessages(
@@ -203,7 +204,7 @@ async function localProposal({ llm, messages, locale, presetId, cfg, provider, r
  *           getHfTokenConfigured?: () => boolean, getLocalGpu?: () => object,
  *           getCloudVendors?: () => string[] }} deps
  */
-export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession, getQueue, getBackends, getHfTokenConfigured, getPresets, getLocalGpu, getCloudVendors }) {
+export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession, getQueue, getBackends, getHfTokenConfigured, getPresets, getLocalGpu, getCloudVendors, preparePresets }) {
   if (!llm || !tools) return []
   let cachedRuntime = runtime ?? null
   async function getRuntime() {
@@ -229,6 +230,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
         if (messages.length === 0) {
           return sendError(res, 400, 'invalid_request', 'messages 不能为空')
         }
+        await preparePresets?.()
         const provider = typeof getProvider === 'function' ? getProvider() : undefined
         const locale = body?.locale === 'en' ? 'en' : 'zh'
         // 当前来源可用的模型目录：商业 API 下由装配层下发云端预设，本地预设不参与。
@@ -252,9 +254,11 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
         })()
         const promptPresets = availablePresets
           .filter((item) => !item || !item.cloud || cloudVendors.includes(item.cloud.vendor))
+          .filter((item) => !item?.cloud?.availability || item.cloud.availability.status === 'available')
         const requestedPresetId = typeof body?.presetId === 'string' ? body.presetId : ''
-        const presetId = requestedPresetId || availablePresets[0]?.id || ''
-        const preset = presetById(presetId)
+        const presetId = promptPresets.some((item) => item.id === requestedPresetId)
+          ? requestedPresetId : promptPresets[0]?.id || ''
+        const preset = promptPresets.find((item) => item.id === presetId) ?? null
         const cfg = readCfg(body?.cfg)
         const stage = stageOf(body?.stage)
         const references = referencesOf(body?.references)
@@ -299,7 +303,9 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
             return null
           }
         })()
-        const system = typeof body?.system === 'string' && body.system.trim()
+        const catalogWarning = availablePresets.some((item) => item.cloud?.availability?.status === 'unknown')
+          ? '\n部分商业 API 模型可用性未验证，已从自动选型目录排除；需要时请用户在模型卡刷新状态，不要擅自切换到其他算力来源。' : ''
+        const system = (typeof body?.system === 'string' && body.system.trim()
           ? body.system
           : buildAgentSystemPrompt({
               locale,
@@ -315,7 +321,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
               queue: queueSnapshot,
               stage,
               ...(exploreBudget ? { exploreBudget } : {}),
-            })
+            })) + catalogWarning
         const wantsStream = body?.stream !== false
 
         // 未配置模型：走本地兜底（同一个端点、同一张卡片），不再把用户挡在 503 后面。
@@ -323,7 +329,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
         if (!configured) {
           let proposal = null
           try {
-            proposal = await localProposal({ llm, messages, locale, presetId, cfg, provider, references, presets: availablePresets })
+            proposal = await localProposal({ llm, messages, locale, presetId, cfg, provider, references, presets: promptPresets })
           } catch (error) {
             log.warn(`agent_local_fallback_failed detail=${String(error?.message ?? error).slice(0, 200)}`)
           }
@@ -373,7 +379,8 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
         const agent = await getRuntime()
         if (!wantsStream) {
           try {
-            const result = await agent.run({ messages, system, stage, locale, provider, exploreBudget })
+            const result = await agent.run({ messages, system, stage, locale, provider, exploreBudget,
+              allowedPresetIds: promptPresets.map((item) => item.id) })
             return sendJson(res, 200, result)
           } catch (error) {
             const code = typeof error?.code === 'string' ? error.code : 'agent_failed'
@@ -404,6 +411,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
             stage,
             locale,
             provider,
+            allowedPresetIds: promptPresets.map((item) => item.id),
             exploreBudget,
             signal: abortController.signal,
             onEvent(event) {

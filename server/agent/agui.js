@@ -39,7 +39,7 @@ const TEXT_TO_IMAGE_PRESET_IDS = [
 
 /** 云端预设说明：写进工具描述，避免模型把 `cloud:*` 当成非法 id 或本地预设。 */
 const CLOUD_PRESET_HINT = 'presetId 既可以是本地预设 id，也可以是商业生图 API 的 cloud:<vendor>:<model>' +
-  '（例如 cloud:siliconflow:black-forest-labs/FLUX.1-dev；自定义端点写成 cloud:custom:<model>）；' +
+  '（具体 id 从本轮模型目录选择；自定义端点写成 cloud:custom:<model>）；' +
   '云端模型按张计费、无需冷启动，不要在用户没有要求时擅自改用其它模型。'
 
 /**

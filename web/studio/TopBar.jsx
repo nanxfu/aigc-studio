@@ -740,6 +740,7 @@ export function TopBar(props) {
               || (Array.isArray(fields.references) && fields.references.length > 0),
             )}
             onLocalGpuChanged={compute.refreshState}
+            onCatalogChanged={compute.refreshState}
             requestedPresetId={ui?.modelPickerRequest?.presetId || ''}
             requestedVariantId={ui?.modelPickerRequest?.variantId}
             variantId={fields.variantId || ''}

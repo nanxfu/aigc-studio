@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { registerTools } from '../server/tools.js'
+import { describeJob, registerTools } from '../server/tools.js'
 import { LIMITS, PRESETS, RATIO_IDS, UPSCALE } from '../shared/contract.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor } from '../shared/image-providers.js'
 import {
@@ -620,6 +620,18 @@ async function main() {
     assert.equal(queue.submits.length, 1)
     assert.equal(queue.submits[0].variantId, 'quality')
     assert.deepEqual(queue.submits[0].lora, { id: 'old-gods', scale: 0.8 })
+  })
+
+  await check('失败任务回传 Agent 时明确结束，不提示仍在进行中', () => {
+    const job = createFakeJob('j_disabled', { presetId: 'cloud:siliconflow:black-forest-labs/FLUX.1-dev', prompt: 'test' }, 'failed')
+    job.error = { code: 'image_api_unsupported', message: 'Model disabled.' }
+    const text = describeJob(job)
+    assert.match(text, /image_api_unsupported Model disabled\./)
+    assert.match(text, /任务已失败/)
+    assert.doesNotMatch(text, /任务仍在进行中/)
+
+    const running = describeJob(createFakeJob('j_running', { prompt: 'test' }, 'running'))
+    assert.match(running, /任务仍在进行中/, '运行中的任务仍应提示等待')
   })
 
   await check('云端预设 + provider：直连工具把 cloud-api 固定进任务请求体，漏传时自动补齐', async () => {

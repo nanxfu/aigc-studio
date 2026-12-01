@@ -21,6 +21,22 @@ kaggle kernels logs <kernelId> --utf8  # kernelId 在会话快照 kernelId 字�
 
 ---
 
+## 商业 API：SiliconFlow 返回 `Model disabled.`
+
+如果日志包含 `presetId=cloud:siliconflow:black-forest-labs/FLUX.1-dev` 和 `Model disabled.`，上游拒绝的是当前模型，不能据此判断 API Key 错误。重新保存同一把 Key 不会改变该模型的可用状态。
+
+- 在[硅基流动模型广场](https://cloud.siliconflow.cn/models?types=to-image)核对账号当前可用的生图模型，再在工作台切换模型，例如账号支持的 `Qwen/Qwen-Image` 或 `Kwai-Kolors/Kolors`。
+- 如需单独核对 Key 和账号模型列表，可使用同一把 Key 调用 `GET https://api.siliconflow.cn/v1/models?sub_type=text-to-image`（`Authorization: Bearer <API Key>`）。该接口不提交生图任务；不要把 Key 粘贴进日志或问题反馈。
+- 官方错误说明区分 **401（Key 未正确设置）**、**403（权限不足，常见原因是实名认证）**和 **402（欠费）**；应结合原始 `message` 判断。`Model disabled.` 本身不能区分平台停用与账号侧限制，需在控制台确认。
+
+适配层将模型禁用归为 `image_api_unsupported`（视频为 `video_api_unsupported`），保留上游原因并提示切换模型；普通 403 提示检查实名认证和模型权限。兼容目录保留的模型 ID 不代表该模型在每个账号上都可用。
+
+模型选择卡提供「刷新可用状态」：项目继续维护精选模型及能力，SiliconFlow 模型列表只用于核验当前账号。卡片显示「账号可用 / 账号不可用 / 可用性未验证」，不可用模型置灰；Agent 每轮使用同一状态并排除未验证与不可用模型。核验失败时稍后刷新，不会把全部模型误报为停用。成功缓存 5 分钟，换 Key / 端点后重新核验；其他服务商暂沿用原有目录。
+
+官方参考：[图片生成](https://docs.siliconflow.cn/docs/api/images-generations-post)、[获取用户模型列表](https://docs.siliconflow.cn/docs/api/models-get)、[API 请求错误排查](https://docs.siliconflow.cn/docs/userguide/faqs/error-code)。图片接口还明确区分 `Qwen/Qwen-Image` 的 `cfg` 与 Kolors 的 `guidance_scale`，适配层按模型分别发送。
+
+---
+
 ## 1. `load_failed: pip install 失败（退出码 1）`
 
 ### 1.1 0.4.0 事故复盘（已修复）

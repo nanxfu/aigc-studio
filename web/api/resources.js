@@ -18,6 +18,10 @@ export function fetchState() {
   return request(routePath('state'), { method: 'GET' })
 }
 
+export function refreshImageModels() {
+  return request(routePath('imageModelsRefresh'), { method: 'POST' })
+}
+
 /**
  * 远端运行日志增量拉取；since 为上次响应的 next（非负整数，从 0 开始）。
  * Host 始终回 HTTP 200，可用性看响应体的 ok（见 logic/logs.js 的 readLogsPayload）。
