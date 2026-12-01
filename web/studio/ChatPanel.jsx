@@ -21,6 +21,7 @@ import { ChatResultGrid, FocusActionBar, ThreadImage } from './chat/ChatResultGr
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
 import { PhotoRetouchRecommendation } from './chat/PhotoRetouchRecommendation.jsx'
+import { PHOTO_RETOUCH_ATLAS_ENABLED } from '../../shared/photo-recipes.js'
 
 const MIRROR_TOOL_IDS = Object.freeze(['inpaint', 'img2img', 'upscale', 'outpaint'])
 
@@ -465,7 +466,7 @@ export function ChatPanel(props) {
 
         <AgentStepTimeline t={t} message={message} />
 
-        {message.photoAtlas ? (
+        {PHOTO_RETOUCH_ATLAS_ENABLED && message.photoAtlas ? (
           <PhotoRetouchRecommendation
             t={t}
             items={message.photoAtlas.items}

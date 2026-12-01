@@ -7,6 +7,10 @@
  * 去掉 APK 的图片资源，让 Agent 可以按照片目标检索并显式改写。
  */
 
+// Paused after photo-editing trials failed the user's quality bar (2026-12-01).
+// Keep archived recipes and historical lineage readable for a future reassessment.
+export const PHOTO_RETOUCH_ATLAS_ENABLED = false
+
 export const PHOTO_RETOUCH_CATEGORIES = Object.freeze([
   { id: 'color', label: '色调配方' },
   { id: 'cine', label: '电影光影' },
@@ -697,6 +701,9 @@ function normalizeLimit(value) {
 }
 
 export function searchPhotoRetouchRecipes(query = {}) {
+  if (!PHOTO_RETOUCH_ATLAS_ENABLED) {
+    return { items: [], total: 0, limit: normalizeLimit(query.limit), hint: '修图图鉴已暂停：实测效果尚未达到日常照片修复的质量要求。现有实验结果保留，暂不提供图鉴配方推荐。' }
+  }
   const terms = splitTerms(query.keyword)
   const category = String(query.category ?? '').trim()
   const tags = Array.isArray(query.tags) ? query.tags.map((tag) => String(tag).trim().toLowerCase()).filter(Boolean) : []

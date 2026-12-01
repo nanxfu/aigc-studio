@@ -367,7 +367,7 @@ export const TOOL_SPECS = Object.freeze([
     name: 'imagen_recipes',
     description:
       '只读检索透明风格配方库：按关键词、风格分类、标签或 presetId 查找可读的提示词模板与适配模型。' +
-      '当 domain=photo-retouch 时，改为检索从用户提供的「我的天啊ys提示词图鉴」静态资源整理出的照片后期提示词，按色调、电影光影、胶片、人像和画质方向返回可见文本。' +
+      'photo-retouch 领域目前已暂停，调用只返回暂停说明，不提供修图配方；请勿主动推荐该路线。' +
       `配方只返回可见文本（模板里用 ${SUBJECT_PLACEHOLDER} 占位），不会替用户拼接任何样式后缀；` +
       '拿到文生图结果后把模板显式改写进 prompt；照片后期结果要结合当前图像的主体、光线和需要保护的结构，改写后再调用支持参考图或局部重绘的工作台操作。无匹配时返回可执行的检索建议。',
     parameters: recipesParameters,

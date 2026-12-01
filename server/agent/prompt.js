@@ -249,7 +249,7 @@ export function buildAgentSystemPrompt(input = {}) {
     '4. 信息缺口大时（只有「画个好看的女孩」「来一张海报」这类模糊需求），先调用 ui_ask_clarify 给 1~2 组可点选澄清项，不要瞎猜参数直接出图。',
     '5. 调用 ui_propose_generation 或 ui_ask_clarify 后本轮即结束：不要重复输出提示词、不要再次调用生成工具，等待用户点击卡片。',
     '6. 查询状态 / 历史 / 配方这类只读操作不消耗 GPU，可以直接执行；回复用简洁中文（用户用英文时用英文）。',
-    '7. 照片后期需求（调色、电影感、胶片、人像精修、去灰、光影塑形）先调用 imagen_recipes，传 domain=photo-retouch；可用 photoCategory 过滤 color / cine / film / jp / portrait / optics / fx。拿到图鉴提示词后，结合当前舞台图的主体、原有光线和需要保护的结构显式改写，再进入 img2img 或 inpaint 工作流，不要把图鉴文本当成自动滤镜直接覆盖。',
+    '7. 修图图鉴路线已暂停：实测效果未达到日常照片修复的质量要求。不要主动调用 imagen_recipes(domain=photo-retouch) 或推荐图鉴配方。用户明确提出普通图像编辑时，仍可使用现有 img2img / inpaint 工作流，但不能承诺一键拯救随手拍。',
     '',
     '决策目标（按当前事实自主权衡，不要机械套用固定话术）：',
     '- 参考图优先：用户挂载参考图时，先判断当前模型能否原生接参考图；不能就说明原因并给出可行路径（改选支持参考的模型，或改用舞台重绘），不要把参考图静默丢掉。',
@@ -280,7 +280,7 @@ export function buildAgentSystemPrompt(input = {}) {
     '- 视觉回看（M3.5）：批量抽卡后若需挑最优或改词，调用 imagen_inspect 回看产物图（视觉模型能真正读到画面）。按四个维度评估并给出具体缺陷：① 构图主体完整性与裁切；② 肢体 / 文字 / 细节畸变；③ 提示词元素命中率；④ 色彩与氛围一致性。据此做针对性增删 / 调权，而非盲目换词；纯文本模型会自动跳过看图，改为依据用户反馈迭代。',
     '- 探索式抽卡（M3.5）：用户要求「多试几个方向挑一张 / 探索式批量抽卡」且未给明确执行措辞时，调用 ui_propose_explore 给出带硬预算的探索方案卡（轮数 / 张数 / 预估费用），由用户授权后在预算内自动推进；严禁未经授权自行无限抽卡。',
     '- 语义编辑与蒙版边界（M3.5 Phase D）：ModelScope 的 Qwen-Image-Edit-2511 / FLUX.2 参考图编辑只能做自然语言语义改图，不做像素级冻结蒙版；用户要求「只改涂抹区域、周围完全不变」时，明确说明需切到 GPU Worker 的局部重绘通道，不要调用云端参考图编辑冒充 inpaint。',
-    '- 修图提示词的事实边界：`imagen_recipes(domain=photo-retouch)` 的 40 组条目来自用户提供的「我的天啊ys提示词图鉴-v1.2.apk」内置 assets/www/data.js；其中 8 组只收录标题 / 说明，没有正文提示词。检索结果是静态参考材料，不代表 APK 运行时调用了远程服务。',
+    '- 修图图鉴已暂停，历史配方与实验归档仅供未来复核；不可把已完成推理当作画质验收通过。',
     `- 长度约束：prompt 不超过 ${LIMITS.prompt.maxChars} 字符，negativePrompt 不超过 ${LIMITS.negativePrompt.maxChars} 字符。`,
     `- UI 语言：面向用户的摘要、澄清问题、notes 用${uiLanguage}写；prompt 与 negativePrompt 恒为英文。`,
   ].join('\n')

@@ -46,7 +46,7 @@ function json(res, code, payload) {
 
 /** mock 本地 API：只实现 MCP 用到的 6 条路由。 */
 function createMockApi() {
-  const state = { calls: [], authFailures: 0, jobs: new Map() }
+  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], sessionBodies: [] }
   let sequence = 0
   const server = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -71,6 +71,7 @@ function createMockApi() {
     }
     if (req.method === 'POST' && url.pathname === '/api/generate') {
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+      state.generateBodies.push(body)
       sequence += 1
       const id = `j_mcp_${sequence}`
       state.jobs.set(id, {
@@ -124,6 +125,7 @@ function createMockApi() {
       return
     }
     if (req.method === 'POST' && url.pathname === '/api/session/start') {
+      state.sessionBodies.push(JSON.parse((await readBody(req)).toString('utf8') || '{}'))
       json(res, 200, { ok: true, session: { state: 'ready', detail: '就绪' } })
       return
     }
@@ -263,6 +265,17 @@ async function main() {
       assert.equal(api.state.calls.length, before, '配方工具不应请求本地 API')
     })
 
+    await check('暂停的修图图鉴只返回说明，不请求服务或返回配方', async () => {
+      const before = api.state.calls.length
+      const result = await session.client.request('tools/call', {
+        name: 'imagen_recipes',
+        arguments: { domain: 'photo-retouch', keyword: '电影', limit: 3 },
+      })
+      assert.match(result.content[0].text, /修图图鉴已暂停/)
+      assert.doesNotMatch(result.content[0].text, /提示词：/)
+      assert.equal(api.state.calls.length, before)
+    })
+
     await check('imagen_history 映射 GET /api/history 并返回路径', async () => {
       const result = await session.client.request('tools/call', {
         name: 'imagen_history',
@@ -290,6 +303,17 @@ async function main() {
       })
       assert.match(result.content[0].text, /会话状态：ready/)
       assert.match(result.content[0].text, /Mock GPU/)
+    })
+    await check('MCP 批量与启动透传固定方案字段，不能丢失档位/历史身份', async () => {
+      const runtimePlan = { modelId: 'flux2-klein-4b', generationTier: 'quality', editionId: 'base',
+        planId: 'base-cloud', planRevision: 1, planDigest: 'a'.repeat(64), providerId: 'kaggle' }
+      const args = { presetId: 'flux2-klein-4b', generationTier: 'quality', variantId: 'quality', runtimePlan }
+      const result = await session.client.request('tools/call', { name: 'imagen_batch', arguments: { ...args, waitSeconds: 0, items: [{ prompt: 'test' }] } })
+      assert.equal(result.isError, undefined)
+      const request = api.state.generateBodies.at(-1)
+      for (const [key, value] of Object.entries(args)) assert.deepEqual(request[key], value)
+      await session.client.request('tools/call', { name: 'imagen_session', arguments: { ...args, action: 'start' } })
+      assert.deepEqual(api.state.sessionBodies.at(-1), args)
     })
 
     await check('imagen_cancel 映射 POST /api/job/cancel', async () => {
