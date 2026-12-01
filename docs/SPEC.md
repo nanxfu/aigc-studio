@@ -599,7 +599,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `duration` | integer | 可选，仅视频模型（M4.1）：5~15 秒，按模型 `video.duration` 钳制；固定时长模型（Wan 系列）忽略该字段 |
 | `resolution` | string | 可选，仅视频模型：`480p` / `768p`，不在模型档位内时回落到模型默认值 |
 | `targetFaces` | integer | 可选，仅 `tool=mesh3d`：4000~200000，越界按契约钳制；缺省 40000 |
-| `texture` | boolean | 可选，仅 `tool=mesh3d`：当前模型只输出几何白模，传 `true` 返回 400 `invalid_request` |
+| `texture` | boolean | 可选，仅 `tool=mesh3d`：按所选模型 `MESH3D.models[].texture` 校验；`hunyuan3d-2mini` 传 `true` 返回 400 `invalid_request`，`hunyuan3d-2.1` 需远端 `3d-devel` 容器上报 `capabilities.mesh3d.pbr=true` |
 
 **图生 3D（`tool=mesh3d`，M4.4a）**：
 
@@ -613,19 +613,20 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
   的图在 Host 提交期（base64 `400 invalid_request`）或执行前读盘（`path`）即拦截，不传过隧道，
   提示先过工坊「抹除背景」；边界取契约 `limits.mesh3d`（长边 256–1024、原始字节 ≤ 8 MiB）。
   不接受蒙版与 `references`。工坊输入超长边时缩放并保留 Alpha，通过 `reference.sourcePath` 记录原作品；Worker 在解码后还校验实际 Alpha 内容，全透明 / 全不透明均拒绝。
-- 模型目录见契约 `MESH3D.models`：a 段只有 `hunyuan3d-2mini`（`tencent/Hunyuan3D-2mini`，
-  `texture: false`，纯几何白模）。远端载荷为
+- 模型目录见契约 `MESH3D.models`：`hunyuan3d-2mini`（`tencent/Hunyuan3D-2mini`，
+  `texture: false`，纯几何白模）与 `hunyuan3d-2.1`（`tencent/Hunyuan3D-2.1`，
+  `texture: true`，需 `3d-devel` 容器与 24 GB+ 显存）。远端载荷为
   `{ tool, model, jobId, reference: { image_b64 }, mesh3d: { model, targetFaces, texture } }`，
   不读扩散 `pipeline` / `tasks`。
 - 一条任务只出一个产物：`outputs/<...>/01.glb`。Host 在**创建目录之前**校验 GLB 容器
   （魔数 / glTF 2.0 / 声明长度与实际字节一致 / 分块边界 / JSON 块可解析 / 至少一个三角面 /
-  ≤ `MESH3D.maxOutputBytes`、网格与贴图没有外部资源 URI），失败按 `mesh3d_invalid` 让任务失败且不留下半截产物目录。
+  ≤ `MESH3D.maxOutputBytes`（48 MiB）、网格与贴图没有外部资源 URI），失败按 `mesh3d_invalid` 让任务失败且不留下半截产物目录。
 - 产物元数据：`meta.mediaType = "mesh3d"`，`meta.images[]` 每项 `mediaType: "mesh3d"` 与
-  `mesh: { bytes, vertices, triangles, materials, hasTexture, sha256, version, meshes, generator }`；
+  `mesh: { bytes, vertices, triangles, materials, hasTexture, pbrChannels, sha256, version, meshes, generator }`；
   `meta.mesh3d = { model, targetFaces, texture }` 记录网格参数。`meta.sourceImage` / `meta.rootImage`
   指向源作品，版本树把「概念图 → 去背 → `.glb`」串在同一棵树里。
 - `Job.mediaType` 与历史条目同步透传 `mesh3d`；历史条目的 `images[].mesh` 只保留客户端需要的统计
-  （`bytes / vertices / triangles / materials / hasTexture / sha256`），`item.mesh3d` 是模型信息。
+  （`bytes / vertices / triangles / materials / hasTexture / pbrChannels / sha256`），`item.mesh3d` 是模型信息。
   `/api/file` 对 `.glb` 回 `model/gltf-binary` 并支持 Range 206，供 Three.js 直接加载。
 - 当前运行时固定资产见 `worker/inference/mesh3d-assets.json`，白模无贴图与 UV 质量保证；已声明 `capabilities.tools` 的 Worker 若不含 `mesh3d`，Host 在远端提交前以 `load_failed` 提示更新。
 

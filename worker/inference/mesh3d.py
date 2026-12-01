@@ -118,20 +118,23 @@ def validate_source(image) -> None:
         alpha.close()
 
 
-def export_geometry(mesh, *, target_faces: int, max_bytes: int) -> dict:
+def export_geometry(mesh, *, target_faces: int, max_bytes: int, has_texture: bool = False) -> dict:
     import numpy as np
     if mesh is None or len(mesh.faces) == 0 or not np.isfinite(mesh.vertices).all():
         raise LoadError("3D 模型没有有效几何，请换一张轮廓清晰的单物体图片")
     mesh.remove_unreferenced_vertices()
-    if len(mesh.faces) > target_faces:
+    if not has_texture and len(mesh.faces) > target_faces:
         mesh = mesh.simplify_quadric_decimation(face_count=target_faces)
     if len(mesh.faces) == 0 or not np.isfinite(mesh.vertex_normals).all():
         raise LoadError("3D 模型简化后没有有效几何或法线")
     data = mesh.export(file_type="glb")
     if not isinstance(data, bytes) or data[:4] != b"glTF" or len(data) > max_bytes:
         raise LoadError("3D 模型导出失败或超过产物大小上限")
+    visual = getattr(mesh, "visual", None)
+    material = getattr(visual, "material", None) if visual is not None else None
+    materials = 1 if (has_texture or material is not None) else 0
     return {"data": data, "vertices": len(mesh.vertices), "triangles": len(mesh.faces),
-            "materials": 0, "hasTexture": False, "bytes": len(data)}
+            "materials": materials, "hasTexture": bool(has_texture), "bytes": len(data)}
 
 
 def conditioner_state_for(state: dict, expected) -> dict:
@@ -199,10 +202,205 @@ def load_shape_pipeline(config_path, *, device, dtype):
     )
 
 
-def run_mesh3d(image, *, model_id="hunyuan3d-2mini", target_faces=40000, report_step=None) -> dict:
+def has_pbr_ops(op_name: str = "custom_rasterizer") -> bool:
+    """检查 3D PBR 预编译 CUDA 扩展是否已安装在当前容器中（禁止运行期现场编译）。"""
+    import importlib.util
+    try:
+        return importlib.util.find_spec(op_name) is not None
+    except Exception:
+        return False
+
+
+def pbr_model_spec(model_id: str) -> dict:
+    spec = asset_manifest()
+    pbr_models = spec.get("pbrModels") if isinstance(spec, dict) else None
+    if not isinstance(pbr_models, dict) or model_id not in pbr_models:
+        raise RequestError(f"不支持的 3D PBR 模型：{model_id}")
+    return pbr_models[model_id]
+
+
+def prepare_pbr_assets(model_id: str, *, download=None) -> dict:
+    """按固定 revision 与逐文件 SHA-256 准备 24GB PBR 模型资产。"""
+    spec = pbr_model_spec(model_id)
+    revision = str(spec.get("revision") or "").strip()
+    files = spec.get("files") if isinstance(spec.get("files"), list) else []
+    if not revision or not files:
+        raise LoadError(
+            f"3D PBR 模型 {model_id} 尚未锁定权重 revision/SHA-256："
+            "请先在 24GB 3d-devel 容器完成资产锁定后再启用"
+        )
+    if download is None:
+        from huggingface_hub import hf_hub_download
+        download = hf_hub_download
+    from worker.inference.game_ops import _runtime_cache_root
+    root = _runtime_cache_root("mesh3d-models").resolve()
+    target = root / revision
+    prune_cache(root, keep=target, incoming=sum(entry.get("bytes", 4096) for entry in files))
+    target.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for entry in files:
+        path = Path(download(repo_id=spec["repo"], revision=revision, filename=entry["path"], local_dir=str(target)))
+        verified_file(path, entry["sha256"])
+        paths[entry["path"]] = path
+    os.utime(target, None)
+    return {
+        "root": target,
+        "shape_dir": target / str(spec.get("shapeSubfolder") or "hunyuan3d-dit-v2-1"),
+        "paint_dir": target / str(spec.get("paintSubfolder") or "hunyuan3d-paintpbr-v2-1"),
+        "files": paths,
+    }
+
+
+def load_pbr_shape_pipeline(shape_dir: Path, *, device, dtype):
+    """加载 Hunyuan3D-2.1 Stage 1 几何管线（含 Transformers 5 DINOv2 严格键兼容）。"""
+    import torch
+    from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
+
+    orig_load = torch.nn.Module.load_state_dict
+
+    def _compat_load(self, state_dict, strict=True, assign=False):
+        if type(self).__name__ == "SingleImageEncoder":
+            state_dict = conditioner_state_for(state_dict, self.state_dict())
+        return orig_load(self, state_dict, strict=strict, assign=assign)
+
+    torch.nn.Module.load_state_dict = _compat_load
+    try:
+        return Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
+            str(shape_dir), device=device, dtype=dtype, local_files_only=True
+        )
+    finally:
+        torch.nn.Module.load_state_dict = orig_load
+
+
+def load_pbr_paint_pipeline(paint_dir: Path, *, device, dtype, low_vram_mode: bool = True):
+    """加载 Hunyuan3D-2.1 Stage 2 hy3dpaint PBR 多视角贴图与烘焙管线。"""
+    from hy3dpaint.textureGenPipeline import Hunyuan3DPaintPipeline
+    return Hunyuan3DPaintPipeline.from_pretrained(
+        str(paint_dir), device=device, dtype=dtype, low_vram_mode=low_vram_mode, local_files_only=True
+    )
+
+
+def _clear_cuda_memory() -> None:
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def run_mesh3d_pbr(
+    image,
+    *,
+    model_id: str = "hunyuan3d-2.1",
+    target_faces: int = 40000,
+    texture: bool = True,
+    report_step=None,
+    max_bytes: int = 48 * 1024 * 1024,
+) -> dict:
+    """Hunyuan3D-2.1 两段式分段卸载 PBR 管线（Stage 1 Shape → 卸载 → Stage 2 Paint）。"""
+    validate_source(image)
+    spec = pbr_model_spec(model_id)
+    import torch
+    if not torch.cuda.is_available():
+        raise LoadError("转 3D PBR 模型需要云端 NVIDIA GPU，请连接 3d-devel Worker")
+    min_free_gb = int(spec.get("minFreeVramGb") or 18)
+    free, _total = torch.cuda.mem_get_info()
+    if free < min_free_gb * 1024**3:
+        raise LoadError(f"3D PBR 生成至少需要 {min_free_gb} GiB 空闲显存（当前约 {free / 1024**3:.1f} GiB），请使用 24GB+ GPU 容器")
+    op_name = str(spec.get("requiresOp") or "custom_rasterizer")
+    if texture and not has_pbr_ops(op_name):
+        raise LoadError(
+            f"当前容器缺少预编译 3D CUDA 扩展（{op_name}），请切换到 aigc-worker-3d:devel 镜像或改用 Hunyuan3D 2mini 白模"
+        )
+    assets = prepare_pbr_assets(model_id)
+    shape_steps = int(spec.get("shapeSteps") or 30)
+    paint_steps = int(spec.get("paintViews") or 6) if texture else 0
+    total_steps = shape_steps + paint_steps
+
+    shape_pipe = None
+    paint_pipe = None
+    started = time.monotonic()
+    torch.cuda.reset_peak_memory_stats()
+    try:
+        # Stage 1: Shape 几何生成（完成后立刻释放显存，给 Stage 2 Paint 腾出 24GB 空间）
+        shape_pipe = load_pbr_shape_pipeline(assets["shape_dir"], device="cuda", dtype=torch.float16)
+        shape_load_seconds = time.monotonic() - started
+
+        def shape_progress(index, _timestep, _outputs):
+            if report_step:
+                report_step(min(index + 1, shape_steps), total_steps)
+
+        meshes = shape_pipe(
+            image=image,
+            num_inference_steps=shape_steps,
+            generator=torch.Generator(device="cuda").manual_seed(0),
+            octree_resolution=256,
+            num_chunks=8000,
+            callback=shape_progress,
+            callback_steps=1,
+            enable_pbar=False,
+        )
+        mesh = meshes[0] if meshes else None
+        if mesh is None or len(mesh.faces) == 0:
+            raise LoadError("3D 几何阶段没有生成有效网格，请换一张轮廓清晰的单物体图片")
+        if len(mesh.faces) > target_faces:
+            mesh = mesh.simplify_quadric_decimation(face_count=target_faces)
+        shape_seconds = time.monotonic() - started
+    finally:
+        shape_pipe = None
+        _clear_cuda_memory()
+
+    if not texture:
+        result = export_geometry(mesh, target_faces=target_faces, max_bytes=max_bytes, has_texture=False)
+        result.update(seconds=round(time.monotonic() - started, 3), load_seconds=round(shape_load_seconds, 3))
+        return result
+
+    # Stage 2: Paint PBR 多视角贴图与烘焙（low_vram_mode 压进 24GB 单卡）
+    try:
+        paint_started = time.monotonic()
+        paint_pipe = load_pbr_paint_pipeline(
+            assets["paint_dir"],
+            device="cuda",
+            dtype=torch.float16,
+            low_vram_mode=bool(spec.get("lowVramMode", True)),
+        )
+        if report_step:
+            report_step(shape_steps + 1, total_steps)
+        textured_mesh = paint_pipe(mesh, image=image)
+        if report_step:
+            report_step(total_steps, total_steps)
+        paint_seconds = time.monotonic() - paint_started
+        result = export_geometry(textured_mesh, target_faces=target_faces, max_bytes=max_bytes, has_texture=True)
+        result.update(
+            seconds=round(time.monotonic() - started, 3),
+            load_seconds=round(shape_load_seconds, 3),
+            shape_seconds=round(shape_seconds, 3),
+            paint_seconds=round(paint_seconds, 3),
+        )
+        return result
+    finally:
+        paint_pipe = None
+        _clear_cuda_memory()
+
+
+def run_mesh3d(image, *, model_id="hunyuan3d-2mini", target_faces=40000, texture=False, report_step=None) -> dict:
     validate_source(image)
     if model_id != "hunyuan3d-2mini":
+        spec = asset_manifest()
+        pbr_models = spec.get("pbrModels") if isinstance(spec, dict) else {}
+        if isinstance(pbr_models, dict) and model_id in pbr_models:
+            return run_mesh3d_pbr(
+                image,
+                model_id=model_id,
+                target_faces=target_faces,
+                texture=bool(texture),
+                report_step=report_step,
+            )
         raise RequestError(f"不支持的 3D 模型：{model_id}")
+    if texture:
+        raise RequestError("Hunyuan3D-2mini 只支持几何白模（texture=false），带贴图请选择 Hunyuan3D-2.1")
     import torch
     if not torch.cuda.is_available():
         raise LoadError("转 3D 模型需要云端 NVIDIA GPU，请连接支持 3D 的 Worker")

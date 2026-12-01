@@ -20,13 +20,18 @@
     "mesh3d": {
       "maxBytes": 8388608,
       "maxInputEdge": 1024,
-      "maxOutputBytes": 31457280,
+      "maxOutputBytes": 50331648,
       "minInputEdge": 256,
       "models": [
         {
           "id": "hunyuan3d-2mini",
           "repo": "tencent/Hunyuan3D-2mini",
           "texture": false
+        },
+        {
+          "id": "hunyuan3d-2.1",
+          "repo": "tencent/Hunyuan3D-2.1",
+          "texture": true
         }
       ],
       "targetFaces": {

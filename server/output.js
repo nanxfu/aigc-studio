@@ -327,12 +327,17 @@ function normalizeMeshStats(raw) {
   const triangles = count(raw.triangles)
   const materials = count(raw.materials)
   if (bytes === null || vertices === null || triangles === null || materials === null) return null
+  const allowedPbr = new Set(['albedo', 'metallicRoughness', 'normal', 'occlusion', 'emissive'])
+  const pbrChannels = Array.isArray(raw.pbrChannels)
+    ? [...new Set(raw.pbrChannels.filter((item) => typeof item === 'string' && allowedPbr.has(item)))]
+    : []
   return {
     bytes,
     vertices,
     triangles,
     materials,
     hasTexture: raw.hasTexture === true,
+    pbrChannels,
     sha256: typeof raw.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(raw.sha256)
       ? raw.sha256.toLowerCase()
       : null,

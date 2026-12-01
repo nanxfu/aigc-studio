@@ -81,14 +81,24 @@ function meshStatsOf(gltf) {
   const materials = Array.isArray(gltf.materials) ? gltf.materials.filter(isPlainObject) : []
   const textures = Array.isArray(gltf.textures) ? gltf.textures : []
   const images = Array.isArray(gltf.images) ? gltf.images : []
+  const pbrChannelSet = new Set()
   const hasTexture = materials.some((material) => {
     const pbr = isPlainObject(material.pbrMetallicRoughness) ? material.pbrMetallicRoughness : {}
-    return MATERIAL_TEXTURE_KEYS.some((key) => {
+    let matched = false
+    for (const key of MATERIAL_TEXTURE_KEYS) {
       const texture = key === 'baseColorTexture' || key === 'metallicRoughnessTexture'
         ? pbr[key]
         : material[key]
-      return isPlainObject(texture) && Number.isInteger(texture.index)
-    })
+      if (isPlainObject(texture) && Number.isInteger(texture.index)) {
+        matched = true
+        if (key === 'baseColorTexture') pbrChannelSet.add('albedo')
+        else if (key === 'metallicRoughnessTexture') pbrChannelSet.add('metallicRoughness')
+        else if (key === 'normalTexture') pbrChannelSet.add('normal')
+        else if (key === 'occlusionTexture') pbrChannelSet.add('occlusion')
+        else if (key === 'emissiveTexture') pbrChannelSet.add('emissive')
+      }
+    }
+    return matched
   }) || (materials.length === 0 && (textures.length > 0 || images.length > 0))
   return {
     meshes: meshes.length,
@@ -96,6 +106,7 @@ function meshStatsOf(gltf) {
     triangles,
     materials: materials.length,
     hasTexture,
+    pbrChannels: [...pbrChannelSet],
   }
 }
 

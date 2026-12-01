@@ -228,13 +228,16 @@ FALLBACK_CONTRACT = {
                 "steps": {"default": 16, "max": 40, "min": 4},
             },
         },
-        # 图生 3D（tool=mesh3d，M4.4a）：源图 / 产物边界、目标面数与模型能力。
+        # 图生 3D（tool=mesh3d，M4.4a/b）：源图 / 产物边界、目标面数与模型能力。
         "mesh3d": {
             "maxBytes": 8 * 1024 * 1024,
             "maxInputEdge": 1024,
-            "maxOutputBytes": 30 * 1024 * 1024,
+            "maxOutputBytes": 48 * 1024 * 1024,
             "minInputEdge": 256,
-            "models": [{"id": "hunyuan3d-2mini", "repo": "tencent/Hunyuan3D-2mini", "texture": False}],
+            "models": [
+                {"id": "hunyuan3d-2mini", "repo": "tencent/Hunyuan3D-2mini", "texture": False},
+                {"id": "hunyuan3d-2.1", "repo": "tencent/Hunyuan3D-2.1", "texture": True},
+            ],
             "targetFaces": {"default": 40000, "max": 200000, "min": 4000},
             "texture": False,
         },

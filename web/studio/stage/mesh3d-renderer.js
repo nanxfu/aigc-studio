@@ -17,7 +17,51 @@ export async function mountMesh3d(host, bytes, { signal, onLost, onPreview }) {
   const original = new Map()
   const wire = new THREE.MeshStandardMaterial({ color: 0xb8bac2, wireframe: true })
   const normal = new THREE.MeshNormalMaterial()
-  root.traverse((node) => { if (node.isMesh) original.set(node, node.material) })
+  const channelCache = new Map()
+  const channels = { albedo: false, roughness: false, metallic: false }
+  root.traverse((node) => {
+    if (!node.isMesh) return
+    original.set(node, node.material)
+    const mats = Array.isArray(node.material) ? node.material : [node.material]
+    for (const mat of mats) {
+      if (!mat) continue
+      if (mat.map) channels.albedo = true
+      if (mat.roughnessMap) channels.roughness = true
+      if (mat.metalnessMap) channels.metallic = true
+    }
+  })
+  const makeChannelMaterial = (source, mode) => {
+    const key = `${source.uuid}:${mode}`
+    if (channelCache.has(key)) return channelCache.get(key)
+    let derived
+    if (mode === 'albedo') {
+      derived = new THREE.MeshBasicMaterial({
+        map: source.map || null,
+        color: source.color ? source.color.clone() : new THREE.Color(0xffffff),
+      })
+    } else if (mode === 'roughness' || mode === 'metallic') {
+      const map = mode === 'roughness' ? source.roughnessMap : source.metalnessMap
+      const factor = mode === 'roughness'
+        ? (typeof source.roughness === 'number' ? source.roughness : 1)
+        : (typeof source.metalness === 'number' ? source.metalness : 0)
+      if (map) {
+        // glTF 2.0 规范：roughness 存在 G 通道，metallic 存在 B 通道
+        const swizzle = mode === 'roughness' ? 'g' : 'b'
+        derived = new THREE.ShaderMaterial({
+          uniforms: { uMap: { value: map }, uFactor: { value: factor } },
+          vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+          fragmentShader: `uniform sampler2D uMap; uniform float uFactor; varying vec2 vUv; void main(){ float v = texture2D(uMap, vUv).${swizzle} * uFactor; gl_FragColor = vec4(vec3(v), 1.0); }`,
+        })
+      } else {
+        const gray = Math.max(0, Math.min(1, factor))
+        derived = new THREE.MeshBasicMaterial({ color: new THREE.Color(gray, gray, gray) })
+      }
+    } else {
+      return source
+    }
+    channelCache.set(key, derived)
+    return derived
+  }
   const releaseRoot = () => {
     const textures = new Set()
     const materials = new Set([...original.values()].flat())
@@ -25,6 +69,8 @@ export async function mountMesh3d(host, bytes, { signal, onLost, onPreview }) {
       for (const value of Object.values(material)) if (value?.isTexture) textures.add(value)
       material.dispose()
     }
+    for (const material of channelCache.values()) material.dispose()
+    channelCache.clear()
     textures.forEach((texture) => { texture.source?.data?.close?.(); texture.dispose() })
     root.traverse((node) => node.geometry?.dispose())
     wire.dispose(); normal.dispose()
@@ -100,7 +146,21 @@ export async function mountMesh3d(host, bytes, { signal, onLost, onPreview }) {
   } catch (error) { dispose(); throw error }
   return {
     dispose,
-    material(mode) { original.forEach((material, node) => { node.material = mode === 'wire' ? wire : mode === 'normal' ? normal : material }); render() },
+    channels,
+    material(mode) {
+      original.forEach((material, node) => {
+        if (mode === 'wire') { node.material = wire; return }
+        if (mode === 'normal') { node.material = normal; return }
+        if (mode === 'albedo' || mode === 'roughness' || mode === 'metallic') {
+          node.material = Array.isArray(material)
+            ? material.map((item) => makeChannelMaterial(item, mode))
+            : makeChannelMaterial(material, mode)
+          return
+        }
+        node.material = material
+      })
+      render()
+    },
     reset() { camera.position.set(3, 2, 4); controls.target.set(0, 0, 0); controls.update(); render() },
   }
 }

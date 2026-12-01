@@ -17,7 +17,7 @@
 
 import { createHash, createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -123,10 +123,14 @@ function jsonOrNull(text) {
 
 /* -------------------------------------------------------------- 凭据存储 */
 
-/** 凭据落盘位置：`~/.aigc-studio/colab-credentials.json`（0600），可用环境变量覆盖。 */
+/** 凭据落盘位置：`~/.aigc-studio/colab-credentials.json`（0600），可用环境变量覆盖；缺失时兼容旧 `.imagen` 目录。 */
 export function credentialsPath() {
   const override = process.env.AIGC_STUDIO_COLAB_CREDENTIALS ?? process.env.IMAGEN_COLAB_CREDENTIALS
-  return override ? resolve(override) : join(homedir(), META_DIR, 'colab-credentials.json')
+  if (override) return resolve(override)
+  const primary = join(homedir(), META_DIR, 'colab-credentials.json')
+  if (existsSync(primary)) return primary
+  const legacy = join(homedir(), '.imagen', 'colab-credentials.json')
+  return existsSync(legacy) ? legacy : primary
 }
 
 /** 原子写 + 尽量收紧权限；Windows 上 chmod 无效但不报错。 */

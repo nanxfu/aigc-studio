@@ -160,9 +160,17 @@ class Mesh3dSpecValidationTest(DaemonUnitTest):
         self.assertTrue(pipeline["mesh3d"]["texture"])
 
     def test_unknown_model_is_rejected(self) -> None:
-        for bad in ("nope", "hunyuan3d-2.1"):
+        for bad in ("nope", "unknown-3d-model"):
             with self.assertRaises(d.RequestError, msg=f"model={bad!r} 应被拒绝"):
                 self.validate(make_mesh3d_spec(model=bad))
+
+    def test_hunyuan3d_21_accepts_texture_true(self) -> None:
+        pipeline, model_id, _tasks, _tool = self.validate(
+            make_mesh3d_spec(model="hunyuan3d-2.1", texture=True)
+        )
+        self.assertEqual(model_id, "tencent/Hunyuan3D-2.1")
+        self.assertEqual(pipeline["mesh3d"]["model"], "hunyuan3d-2.1")
+        self.assertTrue(pipeline["mesh3d"]["texture"])
 
     def test_top_level_and_nested_model_must_match(self) -> None:
         spec = make_mesh3d_spec(model="hunyuan3d-2mini")

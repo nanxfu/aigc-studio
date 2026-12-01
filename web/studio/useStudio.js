@@ -1452,7 +1452,7 @@ export function useStudio(props) {
     ui.setView('studio')
   }
 
-  async function runMesh3d({ sourcePath, imageB64, targetFaces }) {
+  async function runMesh3d({ sourcePath, imageB64, targetFaces, model, texture }) {
     if (workshopLockRef.current) return { ok: false, message: t('studio.mesh3d.submitting') }
     workshopLockRef.current = true
     setMesh3dError('')
@@ -1460,11 +1460,12 @@ export function useStudio(props) {
     try {
       const creationProvider = await waitForProvider()
       if (!creationProvider) return { ok: false, code: 'provider_save_failed' }
+      const selectedModel = typeof model === 'string' && model.trim() ? model.trim() : MESH3D.defaultModel
       const result = await alive(submitGenerate({ tool: MESH3D.op,
         provider: creationProvider,
         ...(state?.settings?.workshopCloudProvider ? { workshopCloudProvider: state.settings.workshopCloudProvider } : {}),
         reference: { image_b64: imageB64, sourcePath },
-        mesh3d: { model: MESH3D.defaultModel, targetFaces, texture: false } }))
+        mesh3d: { model: selectedModel, targetFaces, texture: texture === true } }))
       if (!result?.ok) return result
       trackQueueJob(result.data.id)
       mesh3dSourceRef.current = sourcePath

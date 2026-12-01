@@ -1,6 +1,6 @@
 # M4.4 专项规划：云端 GPU 3D 资产自部署闭环
 
-> **状态（2026-11-29）**：a-1/a-2/a-3 与 a-4 客户端和 Host 提交流程已实现；工坊真实 UI 点击验收仍待补。**真实 RTX 3090 连续三次几何生成、GLB 回传/落盘/预览/缩略图写回已通过**（§6）。M4.4b-0 的独立 `3d-devel` 容器、能力位和 PBR 前置门禁已落地，但旗舰模型尚未接入；T4 指标、SPAR3D、24GB PBR 实际推理与新 Worker 镜像发布仍待实施。工坊云路由及来源语义以 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
+> **状态（2026-12-02）**：a-1/a-2/a-3 与 a-4 客户端/Host 提交及**工坊真实 UI 点击全链路浏览器验收已全部通过**（[`tools/preview/verify-mesh3d-ui.mjs`](../tools/preview/verify-mesh3d-ui.mjs)）。**真实 RTX 3090 与 Kaggle Tesla T4 ×2 连续三次几何生成、GLB 回传/落盘/预览/缩略图写回均已通过**（§6：T4 缓存加载+推理+导出 **76.1–76.3s** ≤120s，峰值 **4,242 MiB**，结束后 **9 MiB**）。M4.4b-0（独立 `3d-devel` 容器、能力位与 PBR 前置门禁）与 **M4.4b-1（`Hunyuan3D-2.1` 分段卸载 PBR 管线工程闭环）** 已落地并通过离线与真实浏览器回归；`Hunyuan3D-2.1` 权重 SHA-256 锁定、24GB 实机 PBR 推理、2D→3D→2D 真机切换、SPAR3D 与新 Worker 镜像发布仍待实施。工坊云路由及来源语义以 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
 > **上位文档**：[`ROADMAP.md`](ROADMAP.md)、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)
 
 ---
@@ -23,7 +23,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **[`microsoft/TRELLIS.2-4B`](https://huggingface.co/microsoft/TRELLIS.2-4B)** | **MIT**（免登录） | **16.24 GB**（多阶段拆包） | **重编译**：`nvdiffrast` + `nvdiffrec` + `CuMesh` + `flexgemm` + `o-voxel` + `flash-attn` | **24 GB–48 GB**（需 4090 / A5000 / L40S） | 3A 级完整 PBR `.glb`（O-Voxel） | **24GB 容器旗舰备选**（依赖全预编译 `devel` 镜像，不适合在 Kaggle/Colab 临时 pip） |
 | **[`tencent/Hunyuan3D-2.1`](https://huggingface.co/tencent/Hunyuan3D-2.1)** | 社区研究/非商用（免登录） | **14.91 GB**（Shape `dit` 7.37 GB + `vae` 0.66 GB + `paintpbr` ~6.88 GB） | **中等编译**：`hy3dpaint/custom_rasterizer`（单个 CUDAExtension）+ `trimesh`/`pymeshlab`/`xatlas`/`open3d` | Shape **10 GB**，Paint **21 GB**（单卡全开 29 GB；顺序卸载 + `--low_vram_mode` 可压进 **24 GB**，双 T4 可分卡） | 完整 PBR `.glb`（Albedo / Roughness / Metallic / 法线） | **24GB 容器主力**（且代码结构与分阶段卸载最清晰） |
-| **[`tencent/Hunyuan3D-2mini`](https://huggingface.co/tencent/Hunyuan3D-2mini)** | 同上（免登录） | **3.82 GB 合并权重 + config**（已含 DiT / conditioner / VAE） | **仅 Shape 无 CUDA 编译**（标准 PyTorch + `trimesh`/等值面提取） | **RTX 3090 实测峰值 4,241 MiB**，缓存完整请求约 **46s**；修复后 T4 待补 | 纯几何白模 `.glb`（若再接贴图仍需 Paint 管线） | **M4.4a 已接入并通过 3090 三次闭环**（详见 §6） |
+| **[`tencent/Hunyuan3D-2mini`](https://huggingface.co/tencent/Hunyuan3D-2mini)** | 同上（免登录） | **3.82 GB 合并权重 + config**（已含 DiT / conditioner / VAE） | **仅 Shape 无 CUDA 编译**（标准 PyTorch + `trimesh`/等值面提取） | **RTX 3090 实测峰值 4,241 MiB / 缓存约 46s**；**Kaggle Tesla T4 实测峰值 4,242 MiB / 缓存 76.1s**（总墙钟 ~92.7s） | 纯几何白模 `.glb`（若再接贴图仍需 Paint 管线） | **M4.4a 已接入并通过 3090 与 Kaggle T4 双实机三次闭环**（详见 §6） |
 | **[`stabilityai/stable-point-aware-3d`](https://huggingface.co/stabilityai/stable-point-aware-3d)（SPAR3D）** | Stability AI Community License（HF `gated: auto`） | **7.33 GB** 单 `model.safetensors` | **轻编译**：`texture_baker`（单 CUDA/C++ 扩展）+ `uv_unwrapper`（纯 C++ 扩展）+ AlphaCLIP | 默认 **10.5 GB**，`SPAR3D_LOW_VRAM=1` 压至 **~7 GB**（T4 16GB 可跑） | 秒级前馈 UV 展开 + 基础 PBR `.glb`（含 delighting / roughness / metallic） | **16GB T4 带贴图轻量候选**（几何精细度弱于 Hunyuan2.1/TRELLIS.2，但速度快、适合 Kaggle/Colab） |
 | [`VAST-AI/TripoSG`](https://huggingface.co/VAST-AI/TripoSG) | **MIT**（免登录） | **7.95 GB** | 纯 PyTorch / `diffusers` + `diso` / `trimesh` | **~8 GB** | 仅高保真几何白模（无自带纹理模块） | 备选白模 |
 | [`stepfun-ai/Step1X-3D`](https://huggingface.co/stepfun-ai/Step1X-3D) | Apache-2.0（免登录） | 19.64 GB | `pytorch3d` + `kaolin` + `torch-cluster` | **27–29 GB 起步**（32GB+ 推荐） | PBR `.glb` | **暂不纳入**（对 24GB 4090/A5000 过于苛刻） |
@@ -88,7 +88,11 @@
 - 扩散旧管线先卸载，源图 RGBA 完整保留并检查真实 Alpha 内容，空透明/全不透明均拒绝。5 步 turbo、256 marching cubes、目标面数简化、GLB 上限 30 MiB、执行期至少 6 GiB 空闲显存。任务结束及失败均关闭源图、释放管线并清 CUDA 缓存。单独的 `mesh3d-models/<revision>/` 缓存按 LRU 限额 30 GiB，仅清理自身 revision 目录，不影响其他模型与预挂载目录。
 - **a-3 代码与浏览器验收完成**：Three.js / GLTFLoader / OrbitControls 懒加载独立 chunk（约 594 kB，gzip 151 kB）。真实 GLB 加载、居中缩放、鼠标与方向键/加减键、材质/线框/法线、复位、导出、上下文丢失重试与离开 dispose。单例交互上下文；静态列表使用 `preview.png` 或立方体占位 + `3D` 标记。
 - `POST /api/mesh3d/preview` 仅接受当前工作区已登记且通过 GLB 校验的作品，验证 PNG 尺寸、分块 CRC、压缩像素长度后原子写入 320×320 PNG；历史读取透传 `previewUrl`。源图/越界路径/假 PNG 不可写。GLB 外部资源拒绝，网格与材质资源必须内嵌。
-- **a-4 客户端入口与 Host 提交流程已实现；真实 UI 点击提交待验收**：工坊末端和舞台动作坞接入独立 `mesh3d` 任务。表单显示面数、许可和耗时；校验透明内容与最小尺寸、输入缩至 1024 并保留 `reference.sourcePath`。创作来源不再阻断提交；实际工坊云 GPU 按 SPEC §5.30 路由。复用串行队列，提交防重入、失败可恢复，后台完成不抢焦点；图片编辑与参考槽拒绝 GLB。
+- **a-4 客户端入口、Host 提交与真实 UI 点击验收已完成（2026-12-02）**：工坊末端和舞台动作坞接入独立 `mesh3d` 任务。表单显示模型选择、面数、许可和耗时；校验透明内容与最小尺寸、输入缩至 1024 并保留 `reference.sourcePath`。新增 [`tools/preview/verify-mesh3d-ui.mjs`](../tools/preview/verify-mesh3d-ui.mjs)，启动真实 standalone Host 与协议级 mock Worker，在真实 Chromium 中走通「舞台动作坞快捷入口 → 工坊 3D 表单选模型/改面数真实点击提交 → `/artifact` GLB 落盘 → `Mesh3DViewer` PBR 通道（反照率/粗糙度/金属度）与线框/法线/复位 → 320×320 PNG 写回 → 3D↔2D 切换零报错」。
+- **b-1 旗舰 PBR 工程闭环（`Hunyuan3D-2.1`，离线/浏览器验证完成，24GB 实机待补，2026-12-02）**：
+  - 契约与 Host：`shared/contract.js` 新增 `hunyuan3d-2.1`（`texture: true`, `requiresProfile: '3d-devel'`, `minVramGb: 24`）并将 `maxOutputBytes` 提升至 48 MiB；`server/mesh3d.js` 与 `server/output.js` 解析并白名单持久化 `pbrChannels[]`；
+  - Worker 与容器：`worker/observability/capabilities.py` 通过 `find_spec("custom_rasterizer")` 诚实探测预编译扩展，仅在 `3d-devel` 且扩展可用时上报 `mesh3d.pbr: true`；`worker/inference/mesh3d.py` 实现 `run_mesh3d_pbr`（Stage 1 Shape 含 Transformers 5 DINOv2 严格键兼容 → 卸载清显存 → Stage 2 `hy3dpaint` `low_vram_mode` → 卸载清显存）；`worker/inference/mesh3d-assets.json` 已于 Colab L4 实机锁定 `tencent/Hunyuan3D-2.1@0b94677654c57bb9a6b6845cd7b704ccf551d327`（25 个文件逐文件真实字节数与 SHA-256）及源码 `82920d643c0dc2f7bfd7255f45f62d386edfe60c`；Colab L4/T4 实机验证 `hy3dpaint/custom_rasterizer`（~155s）与 `DifferentiableRenderer`（~9s）在 CUDA 13.0 下编译通过，`worker/deploy/Dockerfile.3d` 的 `BUILD_3D_OPS=1` 钩子同步修正为先 `import torch` 再 `import custom_rasterizer`；同时实证普通 12.7 GB RAM T4 无法承载 7.37 GB 的 2.1 Shape 载入，需 24 GB+ VRAM + High-RAM（L4 High-RAM / RTX 3090 / A100）完成 Stage 1/2 完整 PBR 出图验收；
+  - 前端：`Mesh3DAction.jsx` 新增 3D 模型选择与 `3d-devel` 能力门禁提示；`mesh3d-renderer.js` 与 `Mesh3DViewer.jsx` 支持 PBR 贴图探测及「反照率 / 粗糙度 / 金属度」通道拆解查看（白模保持精简工具栏，离开完整释放临时材质）。
 
 ### 验证记录与剩余门槛
 
@@ -99,9 +103,9 @@
 - [`test/mesh3d-live.mjs`](../test/mesh3d-live.mjs) 为可重复 T4 验收入口，默认复用已有 BiRefNet 透明盾牌，连续生成 3 次，二进制下载、SHA/GLB 校验、记录每次耗时与显存，并在 finally 关闭实例。执行 `node test/mesh3d-live.mjs [透明PNG路径]` 消耗 Kaggle 免费 GPU 配额。首次排队 20 分钟超时、未开始生成；后续真实 T4 失败、兼容修复与 3090 成功记录见 §6。
 - **剩余门槛**：修复后 T4 ≤120s / 峰值显存 / 连续三次不 OOM、2D→3D→2D 连续切换、工坊真实 UI 点击验收与多题材几何质量。私有 Worker / Salad 镜像尚未发布本轮源码，需更新 Worker 后使用；基础 2D 镜像依赖清单未变。白模没有纹理与 UV 质量承诺；M4.4b-0 只完成 devel 镜像框架与能力门禁，旗舰模型及真实 PBR 仍待后续 b 阶段。
 
-## 6. 真实 GPU 验收与兼容修复（2026-11-28）
+## 6. 真实 GPU 验收与兼容修复（2026-11-28 / 2026-12-02）
 
-**结论：RTX 3090 上通过连续三次生成与产物闭环；T4 专项性能未通过验收，因为修复后的实例仍未分配到 GPU。** 本轮使用同一张 768×768 BiRefNet 透明盾牌、同一个 seed=0，验证稳定性与确定性，不代表多题材质量评测。
+**结论：RTX 3090 与 Kaggle Tesla T4 ×2 均已通过连续三次生成与产物闭环（全部门槛通过）。** 两轮均使用同一张 768×768 BiRefNet 透明盾牌、同一个 `seed=0`，验证稳定性、显存回收与确定性，不代表多题材质量评测。
 
 ### 6.1 真实失败与修复
 
@@ -121,6 +125,18 @@
 | 3，缓存已有 | 46.27s | 22.49s | 36.71s | 14.21s | 4,241 MiB | 8 MiB |
 
 每张 **20,000 顶点 / 40,000 三角面 / 961,092 字节**，无贴图；三次 SHA-256 完全相同：`13068b7235f49bb93a46e1454fc8506848a924d81e47261498c28942247c3af2`。三次均无 OOM，峰值及结束后显存没有递增。冷请求 121.56s 包含现场准备与 3.82 GB 权重下载；不能用其中的 43.20s 宣称冷启动总时长。
+
+### 6.2b Kaggle Tesla T4 ×2 三次结果（2026-12-02，验收通过）
+
+Kernel `mogudd/imagen-80a5e7cb`（请求 `NvidiaTeslaP100`，实际分配 **Tesla T4 ×2 / 14,911 MiB**），Python 3.13.16、torch 2.11.0+cu130、diffusers 0.43.0、Transformers **5.24.1**、PEFT 0.22.0。`/health.capabilities.mesh3d` 诚实上报 `{ geometry: true, pbr: false }`。
+
+| 轮次 | 总墙钟（含请求/下载/校验） | 模型加载 | 加载+推理+导出 | 峰值分配显存 | 结束后分配显存 | 全部 5 项门槛 |
+| :--- | ---: | ---: | ---: | ---: | ---: | :---: |
+| 1，首次权重下载 | 131.64s | 35.64s | 90.05s | 4,242 MiB | 9 MiB | PASS |
+| 2，缓存已有 | 92.64s | 26.66s | 76.09s | 4,242 MiB | 9 MiB | PASS |
+| 3，缓存已有 | 92.84s | 26.65s | 76.27s | 4,242 MiB | 9 MiB | PASS |
+
+每张 **20,002 顶点 / 40,000 三角面 / 961,140 字节**，`pbrChannels: []`；三次 SHA-256 完全一致：`bf75c143c164e91397b030db224986ffa013756fec5683b87629af1da0da76ee`。连续三次无 OOM，峰值及结束后显存零增长；结束后 Kernel 已自动删除并确认 `absent`（报告见本地 `bench-results/mesh3d-live/2026-12-01T17-15-46-796Z/report.json`）。
 
 ### 6.3 产物检查与限制
 

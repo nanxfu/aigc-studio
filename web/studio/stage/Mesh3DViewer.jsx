@@ -8,11 +8,13 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
   const viewer = React.useRef(null)
   const [state, setState] = React.useState('loading')
   const [mode, setMode] = React.useState('material')
+  const [pbrChannels, setPbrChannels] = React.useState({ albedo: false, roughness: false, metallic: false })
   const [attempt, setAttempt] = React.useState(0)
   const [previewError, setPreviewError] = React.useState(false)
   React.useEffect(() => {
     const controller = new AbortController()
     setState('loading'); setMode('material'); setPreviewError(false)
+    setPbrChannels({ albedo: false, roughness: false, metallic: false })
     async function load() {
       try {
         const [renderer, response] = await Promise.all([
@@ -20,9 +22,9 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
           fetch(image.url, { headers: authHeaders(), signal: controller.signal }),
         ])
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        if (Number(response.headers.get('content-length')) > 30 * 1024 * 1024) throw new Error('GLB exceeds size limit')
+        if (Number(response.headers.get('content-length')) > 48 * 1024 * 1024) throw new Error('GLB exceeds size limit')
         const bytes = await response.arrayBuffer()
-        if (bytes.byteLength > 30 * 1024 * 1024) throw new Error('GLB exceeds size limit')
+        if (bytes.byteLength > 48 * 1024 * 1024) throw new Error('GLB exceeds size limit')
         if (controller.signal.aborted) return
         const instance = await renderer.mountMesh3d(host.current, bytes, {
           signal: controller.signal, onLost: () => setState('error'),
@@ -36,12 +38,20 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
             })
           },
         })
-        if (!controller.signal.aborted) { viewer.current = instance; setState('ready') }
+        if (!controller.signal.aborted) {
+          viewer.current = instance
+          if (instance?.channels) setPbrChannels(instance.channels)
+          setState('ready')
+        }
       } catch { if (!controller.signal.aborted) setState('error') }
     }
     void load()
     return () => { controller.abort(); viewer.current = null }
   }, [image.path, image.url, attempt])
+  const hasPbr = Boolean(image.mesh?.hasTexture || pbrChannels.albedo || pbrChannels.roughness || pbrChannels.metallic)
+  const modes = hasPbr
+    ? ['material', 'albedo', 'roughness', 'metallic', 'wire', 'normal']
+    : ['material', 'wire', 'normal']
   return <div className="ofs-mesh3d">
     <div className="ofs-mesh3d-canvas" ref={host} aria-label={t('studio.mesh3d.navigation')} />
     {state !== 'ready' ? <div className="ofs-mesh3d-state" role="status">
@@ -51,7 +61,7 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
     </div> : null}
     <div className="ofs-mesh3d-toolbar">
       <div role="group" aria-label={t('studio.mesh3d.display')}>
-        {['material', 'wire', 'normal'].map((value) => <button type="button" key={value} disabled={state !== 'ready'}
+        {modes.map((value) => <button type="button" key={value} disabled={state !== 'ready'}
           aria-pressed={mode === value} onClick={() => { setMode(value); viewer.current?.material(value) }}>{t(`studio.mesh3d.${value}`)}</button>)}
         <button type="button" disabled={state !== 'ready'} onClick={() => viewer.current?.reset()}>{t('studio.mesh3d.reset')}</button>
       </div>

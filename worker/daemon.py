@@ -1933,6 +1933,7 @@ def run_mesh3d_job(job: Job) -> list[dict]:
         JOB_STORE.clear_reference(job)
         result = run_mesh3d(source, model_id=model_id,
                             target_faces=int(spec.get("targetFaces") or 40000),
+                            texture=bool(spec.get("texture")),
                             report_step=lambda step, steps: _update_job_step(job, step, steps))
         data = result.pop("data")
         JOB_STORE.record_loaded(job, result.pop("load_seconds", 0.0))
@@ -2207,6 +2208,7 @@ from worker.observability.health import (  # noqa: E402
 from worker.observability.capabilities import (  # noqa: E402
     capabilities_payload,
     hardware_payload,
+    has_mesh3d_pbr_ops,
     mesh3d_capabilities,
     quantization_payload,
 )
@@ -2227,9 +2229,11 @@ def health_payload() -> dict:
             quantization=quantization_payload(),
             tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL),
             worker_profile=CONFIG.worker_profile,
-            # M4.4b 容器 profile 已上线，但旗舰 Shape/Paint 模型尚未接入；
-            # 因此只声明几何能力，不虚标 PBR 能力。
-            mesh3d=mesh3d_capabilities(),
+            # 只有 3d-devel 容器且预编译 custom_rasterizer 真实可探测时才声明 PBR，绝不虚标。
+            mesh3d=mesh3d_capabilities(
+                geometry=True,
+                pbr=(CONFIG.worker_profile == "3d-devel" and has_mesh3d_pbr_ops()),
+            ),
         ),
         hardware=hardware_payload(),
         # 阶段 0：模式/来源来自 CLI 或环境变量，effective 来自当前已加载管线（见 policy.py）。

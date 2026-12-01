@@ -135,6 +135,85 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
         with self.assertRaises(LoadError):
             mesh3d.export_geometry(mesh, target_faces=1000, max_bytes=16)
 
+    def test_pbr_assets_fail_closed_when_hashes_not_pinned(self):
+        manifest = mesh3d.asset_manifest()
+        self.assertEqual(len(manifest["pbrModels"]["hunyuan3d-2.1"]["revision"]), 40)
+        self.assertGreaterEqual(len(manifest["pbrModels"]["hunyuan3d-2.1"]["files"]), 20)
+        unpinned = {"pbrModels": {"hunyuan3d-2.1": {"repo": "tencent/Hunyuan3D-2.1", "revision": "", "files": []}}}
+        with mock.patch.object(mesh3d, "asset_manifest", return_value=unpinned):
+            with self.assertRaises(LoadError) as ctx:
+                mesh3d.prepare_pbr_assets("hunyuan3d-2.1")
+            self.assertIn("SHA-256", str(ctx.exception))
+
+    def test_pbr_runner_requires_precompiled_ops_and_unloads_between_stages(self):
+        events = []
+
+        class FakeMesh:
+            vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+            faces = [[0, 1, 2]]
+            vertex_normals = [[0.0, 0.0, 1.0]] * 3
+            visual = type("V", (), {"material": object()})()
+
+            def remove_unreferenced_vertices(self):
+                pass
+
+            def export(self, file_type="glb"):
+                return b"glTF" + b"\x00" * 32
+
+        class FakeShapePipe:
+            def __call__(self, **kwargs):
+                events.append("shape_run")
+                kwargs["callback"](0, 0, None)
+                return [FakeMesh()]
+
+        class FakePaintPipe:
+            def __call__(self, mesh, image=None):
+                events.append("paint_run")
+                return mesh
+
+        fake_cuda = type("FakeCuda", (), {
+            "is_available": staticmethod(lambda: True),
+            "mem_get_info": staticmethod(lambda: (22 * 1024**3, 24 * 1024**3)),
+            "reset_peak_memory_stats": staticmethod(lambda: None),
+            "empty_cache": staticmethod(lambda: events.append("empty_cache")),
+        })
+        fake_torch = type("FakeTorch", (), {
+            "cuda": fake_cuda,
+            "float16": "fp16",
+            "Generator": lambda device=None: type("G", (), {"manual_seed": lambda self, s: self})(),
+        })
+        fake_img = type("FakeImg", (), {
+            "mode": "RGBA",
+            "getchannel": lambda self, ch: type("A", (), {"getextrema": lambda self: (0, 255), "close": lambda self: None})(),
+        })()
+
+        # 缺少预编译 custom_rasterizer 时必须在加载模型前拒绝
+        import sys
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}), \
+                mock.patch.object(mesh3d, "has_pbr_ops", return_value=False):
+            with self.assertRaises(LoadError) as ctx:
+                mesh3d.run_mesh3d(fake_img, model_id="hunyuan3d-2.1", texture=True)
+            self.assertIn("custom_rasterizer", str(ctx.exception))
+
+        # 具备预编译扩展时：Shape -> 卸载清显存 -> Paint -> 卸载清显存
+        events.clear()
+        steps = []
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}), \
+                mock.patch.object(mesh3d, "has_pbr_ops", return_value=True), \
+                mock.patch.object(mesh3d, "prepare_pbr_assets", return_value={"shape_dir": Path("s"), "paint_dir": Path("p")}), \
+                mock.patch.object(mesh3d, "load_pbr_shape_pipeline", return_value=FakeShapePipe()), \
+                mock.patch.object(mesh3d, "load_pbr_paint_pipeline", return_value=FakePaintPipe()):
+            result = mesh3d.run_mesh3d(
+                fake_img,
+                model_id="hunyuan3d-2.1",
+                texture=True,
+                report_step=lambda s, t: steps.append((s, t)),
+            )
+        self.assertTrue(result["hasTexture"])
+        self.assertEqual(result["materials"], 1)
+        self.assertEqual(events, ["shape_run", "empty_cache", "paint_run", "empty_cache"])
+        self.assertGreaterEqual(len(steps), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

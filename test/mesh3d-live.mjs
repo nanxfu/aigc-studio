@@ -15,9 +15,16 @@ import { inspectGlb } from '../server/mesh3d.js'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const out = join(root, 'bench-results', 'mesh3d-live', new Date().toISOString().replace(/[:.]/g, '-'))
 const source = resolve(root, process.argv[2] || 'bench-results/gpu-live/2026-11-23T15-36-01/02-cutout-birefnet.png')
-const accelerator = process.env.MESH3D_LIVE_ACCELERATOR || 'NvidiaTeslaT4'
+const provider = (process.env.MESH3D_LIVE_PROVIDER || 'kaggle').trim().toLowerCase()
+assert.ok(['kaggle', 'colab'].includes(provider), `Unsupported provider: ${provider}`)
+const accelerator = process.env.MESH3D_LIVE_ACCELERATOR || (provider === 'colab' ? 'T4' : 'NvidiaTeslaT4')
 const queueMinutes = Number(process.env.MESH3D_LIVE_QUEUE_MINUTES || 15)
-assert.ok(['NvidiaTeslaT4', 'NvidiaTeslaP100'].includes(accelerator), 'Unsupported accelerator')
+assert.ok(
+  provider === 'colab'
+    ? ['T4', 'L4', 'A100'].includes(accelerator)
+    : ['NvidiaTeslaT4', 'NvidiaTeslaP100'].includes(accelerator),
+  `Unsupported accelerator ${accelerator} for ${provider}`,
+)
 assert.ok(Number.isFinite(queueMinutes) && queueMinutes > 0 && queueMinutes <= 60, 'Queue timeout must be 1–60 minutes')
 const ctx = {
   get(name) { if (name === 'workingDirectory') return { defaultDirectory: out } },
@@ -37,12 +44,31 @@ const ctx = {
     },
   },
 }
-const session = new SessionManager({ ctx, defaultPreset: 'hunyuan3d-2mini', options: {
-  enableGpu: true, accelerator, idleTimeoutSec: 900,
-  provisionTimeoutMs: queueMinutes * 60 * 1000, tunnelTimeoutMs: 10 * 60 * 1000, kernelTimeoutSec: 3600,
-}, deps: { kaggleUsername: kaggle.kaggleUsername, pushKernel: kaggle.pushKernel,
-  kernelStatus: kaggle.kernelStatus, kernelLogs: kaggle.kernelLogs, deleteKernel: kaggle.deleteKernel } })
-const report = { source, accelerator, startedAt: new Date().toISOString(), rounds: [], transitions: [] }
+const session = new SessionManager({
+  ctx,
+  provider,
+  defaultPreset: 'hunyuan3d-2mini',
+  options: {
+    enableGpu: true,
+    accelerator,
+    idleTimeoutSec: 900,
+    provisionTimeoutMs: queueMinutes * 60 * 1000,
+    tunnelTimeoutMs: 10 * 60 * 1000,
+    kernelTimeoutSec: 3600,
+  },
+  ...(provider === 'kaggle'
+    ? {
+        deps: {
+          kaggleUsername: kaggle.kaggleUsername,
+          pushKernel: kaggle.pushKernel,
+          kernelStatus: kaggle.kernelStatus,
+          kernelLogs: kaggle.kernelLogs,
+          deleteKernel: kaggle.deleteKernel,
+        },
+      }
+    : {}),
+})
+const report = { provider, source, accelerator, startedAt: new Date().toISOString(), rounds: [], transitions: [] }
 await mkdir(out, { recursive: true })
 const persist = () => writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2))
 let connection
@@ -107,7 +133,7 @@ try {
   console.error('3D live failed:', error.message)
   process.exitCode = 1
 } finally {
-  if (report.kernelId) {
+  if (provider === 'kaggle' && report.kernelId) {
     const logs = await kaggle.kernelLogs(ctx, report.kernelId).catch(() => null)
     await writeFile(join(out, 'kernel-logs.json'), JSON.stringify(logs, null, 2))
   }
@@ -117,7 +143,7 @@ try {
   }
   report.stopped = await session.stop().then((state) => ({ state: state.state }), (error) => ({ error: error.message }))
   session.dispose()
-  if (report.kernelId) {
+  if (provider === 'kaggle' && report.kernelId) {
     report.kernelCleanup = await kaggle.deleteKernel(ctx, report.kernelId).then((result) => ({ ok: result.ok, missing: result.missing }), (error) => ({ ok: false, error: error.message }))
     const status = await kaggle.kernelStatus(ctx, report.kernelId).catch(() => null)
     report.kernelAfterCleanup = status ? { ok: status.ok, status: status.status, missing: status.missing } : null

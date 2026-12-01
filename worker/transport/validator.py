@@ -451,9 +451,10 @@ def validate_workshop_spec(spec: dict, tool: str, *, limits_for) -> tuple[dict, 
 MESH3D_PIPELINE_LOADER = "mesh3d"
 
 # 远端模型目录（与契约 ``MESH3D.models`` 同值）：id → (HF 仓库, 是否支持贴图, 是否已接入实现)。
-# 2mini 几何运行时已接入；贴图仍不支持。
+# 2mini 输出几何白模；2.1 在 3d-devel 容器下支持 Shape → Paint 分段 PBR 贴图。
 MESH3D_MODELS: dict[str, tuple[str, bool, bool]] = {
     "hunyuan3d-2mini": ("tencent/Hunyuan3D-2mini", False, True),
+    "hunyuan3d-2.1": ("tencent/Hunyuan3D-2.1", True, True),
 }
 
 # 缺省模型 id（与契约 MESH3D.defaultModel 同值）。

@@ -785,19 +785,34 @@ export const MESH3D = {
       license: '非商用',
       licenseKind: 'non-commercial',
       texture: false,
+      requiresProfile: 'runtime',
+      minVramGb: 6,
       runtime: 'gpu-worker',
       note: '纯几何白模 · 无需 CUDA 扩展编译',
+    },
+    {
+      id: 'hunyuan3d-2.1',
+      repo: 'tencent/Hunyuan3D-2.1',
+      label: 'Hunyuan3D 2.1 (PBR)',
+      grade: '旗舰 · 14.9 GB · 24GB+ 容器',
+      license: '非商用',
+      licenseKind: 'non-commercial',
+      texture: true,
+      requiresProfile: '3d-devel',
+      minVramGb: 24,
+      runtime: 'gpu-worker',
+      note: '带 Albedo / Roughness / Metallic PBR 贴图 · 需 3d-devel 容器与 24 GB+ 显存',
     },
   ]),
   /** 源图边界：与工坊 PBR 同一量级；VAE 分辨率固定，喂超大图只会白等。 */
   maxInputEdge: 1024,
   minInputEdge: 256,
   maxBytes: 8 * 1024 * 1024,
-  /** 单个 `.glb` 的体积上限（HTTP 下载护栏之外的第二道）：白模通常 5–30 MB。 */
-  maxOutputBytes: 30 * 1024 * 1024,
+  /** 单个 `.glb` 的体积上限（HTTP 下载护栏之外的第二道）：白模 5–30 MB，PBR 贴图模型通常 15–45 MB。 */
+  maxOutputBytes: 48 * 1024 * 1024,
   /** 目标面数：默认档兼顾细节与预览帧率，越界按钳制语义自动校正。 */
   targetFaces: { min: 4000, max: 200000, default: 40000 },
-  /** 当前模型能力：白模。带贴图的 PBR 留给 M4.4a-5 / M4.4b。 */
+  /** 默认模型能力（模型级覆盖见 models[].texture）。 */
   texture: false,
 }
 

@@ -15,10 +15,23 @@ import sys
 MIB = 1024 * 1024
 
 
+def has_mesh3d_pbr_ops() -> bool:
+    """探测 3D PBR 预编译 CUDA 光栅化扩展是否真实可用（不触发重库 import）。"""
+    try:
+        import importlib.util
+        return importlib.util.find_spec("custom_rasterizer") is not None
+    except Exception:
+        return False
+
+
 def mesh3d_capabilities(*, geometry: bool = True, pbr: bool = False, models=None) -> dict:
     """生成 3D 能力子块，保证 /health 与 ready 握手口径一致且不虚标 PBR。"""
     if models is None:
-        models = [{"id": "hunyuan3d-2mini", "texture": False}] if geometry else []
+        models = []
+        if geometry:
+            models.append({"id": "hunyuan3d-2mini", "texture": False})
+        if pbr:
+            models.append({"id": "hunyuan3d-2.1", "texture": True})
     return {
         "geometry": bool(geometry),
         "pbr": bool(pbr),
