@@ -34,11 +34,17 @@ import { useCompletionNotice } from './hooks/useStudioUi.js'
 import { useStudio } from './useStudio.js'
 import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
 import { PhotoRetouchAtlasDrawer } from './PhotoRetouchAtlasDrawer.jsx'
+import { PHOTO_RETOUCH_ATLAS_ENABLED } from '../../shared/photo-recipes.js'
 
 export function Studio(props) {
   const { t, isEn, ui, compute, form, chat, library, imageTool, guidance, actions } = useStudio(props)
   const status = compute.status
   const [onboardingOpen, setOnboardingOpen] = React.useState(Boolean(props.defaultOnboardingOpen))
+  const [galleryState, setGalleryState] = React.useState({ workspace: '', value: {} })
+  const workspaceKey = library.workspaceKey || ''
+  const rememberGalleryState = React.useCallback((value) => {
+    setGalleryState({ workspace: workspaceKey, value })
+  }, [workspaceKey])
   // 阶段十五 Phase C0：1Hz 读秒下沉到真正读时间的叶子节点（PipelineBar / Filmstrip），
   // 这里不再持有 useNow —— 等待出图期间不驱动整页每秒重渲染。
   const chatMode = ui.panelMode === 'chat'
@@ -159,7 +165,10 @@ export function Studio(props) {
           <div className="ofs-main">
             {ui.view === 'gallery' ? (
               <Gallery
+                key={workspaceKey}
                 t={t}
+                viewState={galleryState.workspace === workspaceKey ? galleryState.value : undefined}
+                onViewStateChange={rememberGalleryState}
                 viewEnter={enteringGallery}
                 gallery={library.gallery}
                 presets={compute.presets}
@@ -172,9 +181,8 @@ export function Studio(props) {
                 onExport={library.exportPaths}
                 onRedraw={(entry) => actions.openImageTool('inpaint', entry, { recall: true })}
                 onToggleFavorite={library.toggleFavorite}
-                onZoom={(entry) => actions.zoomWork(entry)}
                 onOpenStudio={(entry) => {
-                  // 阶段十五 A1：画廊「在工作台打开」与主点击同义——切回工作台并回填参数；
+                  // 明确进入工作台才回填参数；就地预览由 Gallery 自己持有。
                   // 左栏若有未提交草稿，由 previewWork 先行托管进草稿卡，不会丢。
                   actions.previewWork(entry)
                   ui.setView('studio')
@@ -255,7 +263,7 @@ export function Studio(props) {
         />
       ) : null}
 
-        {ui.photoAtlasOpen ? (
+        {PHOTO_RETOUCH_ATLAS_ENABLED && ui.photoAtlasOpen ? (
           <PhotoRetouchAtlasDrawer
             t={t}
             stageEntry={library && library.selected && library.selected.image ? library.selected : null}

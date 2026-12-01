@@ -823,13 +823,13 @@ await check('状态流转：新建创作清空参考槽、回填先托管、草�
     await client.rerenderRaw()
     assert.equal(form().form.references.length, 0, '回填作品时清空参考槽')
     const savedA = form().workFormDrafts && form().workFormDrafts[workA.images[0].path]
-    assert.equal(savedA && savedA.form.references.length, 1, '未提交的参考槽进了作品 A 的草稿槽')
+    assert.equal(savedA && savedA.form.references.length, 2, '新建前保留的参考图与追加的参考图都在 A 草稿中')
     assert.equal(form().form.prompt, 'B 的山间晨雾', '回填参数照常生效')
 
     // 点回作品 A：恢复作品 A 的草稿内容（参考槽跟着回来）。
     studio().actions.previewWork(entryA)
     await client.rerenderRaw()
-    assert.equal(form().form.references.length, 1, '切回作品 A 恢复参考槽')
+    assert.equal(form().form.references.length, 2, '切回作品 A 恢复完整参考槽')
 
     // 还原原图：放弃草稿，参考槽一并清空。
     const restored = studio().actions.restoreOriginal()

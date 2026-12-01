@@ -2057,10 +2057,15 @@
   padding: 7px 8px;
   border: 1px solid color-mix(in oklab, var(--ofs-warn) 34%, var(--ofs-card-border));
   border-radius: 7px;
-  background: var(--ofs-warn-wash, rgb(230 97 62 / 8%));
+  background: var(--ofs-warn-soft);
 }
 
 .ofs-style-conflict .ofs-style-chips {
+  display: flex;
+  grid-template-columns: none;
+}
+
+.ofs-style-custom .ofs-style-chips {
   display: flex;
   grid-template-columns: none;
 }

@@ -239,7 +239,7 @@ await check('渲染：动作坞按图片处理 / 创作复用 / 资产工坊分�
     // 创作复用组：阶段十五 Phase A1 起只剩「重新生成」（「带回参数」已下线）。
     const reuseText = collectText(groups[1]).join(' | ')
     assert.ok(!reuseText.includes('带回参数'), '「带回参数」已从动作坞下线')
-    assert.ok(reuseText.includes('重新生成'), '创作复用组保留「重新生成」')
+    assert.ok(reuseText.includes('再抽一张'), '创作复用组明确再抽一张')
     // 资产工坊组（M4.2a）：创作页底部只保留「进工坊 ↗」（抹除背景迁入工坊页）。
     const assetButtons = groups[2].children.filter((child) => child && child.type === 'button')
     assert.deepEqual(assetButtons.map((node) => collectText(node).join('')), ['进工坊 ↗', '转 3D 模型'])
@@ -1329,7 +1329,7 @@ await check('渲染：显式新建绘图态——舞台取景框 + 作品条草�
     tree = await client.rerenderRaw()
     buttonByText(tree, '新建创作').props.onClick()
     tree = await client.rerenderRaw()
-    assert.equal(nodesByClass(tree, 'ofs-draft-card').length, 1, '点新建创作后草稿卡仍保留')
+    assert.equal(nodesByClass(tree, 'ofs-draft-card').length, 2, '新建创作后新画布与旧草稿分别保留')
     assert.equal(nodesByClass(tree, 'ofs-stage--draft').length, 1, '点新建创作后回到新建取景框')
   } finally {
     client.unmount()

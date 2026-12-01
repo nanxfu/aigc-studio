@@ -50,6 +50,7 @@ try {
   assert.equal(precisionButtons.length, 0, '精度选择统一退出左栏高级设置')
   const quality = findNodes(tree, (node) => node.type === 'button' && node.props['data-thumb-key'] === 'quality')[0]
   assert.equal(quality.props.disabled, false)
+  assert.equal(quality.props['aria-pressed'], true, '左栏质量档反映当前表单版本')
   assert.ok(!texts.includes('质量底座尚未下载'), '左栏不重复承担模型下载引导')
   assert.equal(pickerOpens.length, 0)
   client.unmount()

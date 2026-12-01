@@ -14,6 +14,9 @@ import { GalleryCard } from './gallery/GalleryCard.jsx'
 import { GalleryToolbar } from './gallery/GalleryToolbar.jsx'
 import { Icon } from './icons.jsx'
 import { formatText } from '../logic/format.js'
+import { Lightbox } from './stage/Lightbox.jsx'
+import { usePresence } from './hooks/usePresence.js'
+import { imageRect } from './workMotion.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const BUCKETS = ['today', 'week', 'earlier']
@@ -73,7 +76,6 @@ export function Gallery(props) {
     onOpen,
     onOpenStudio,
     onRedraw,
-    onZoom,
     onDelete,
     onExport,
     onToggleFavorite,
@@ -83,15 +85,17 @@ export function Gallery(props) {
     onRefresh,
     defaultSelecting,
     viewEnter,
+    viewState = {},
+    onViewStateChange,
   } = props
   // 时间分组只需要「当前日期」这一次读数，不做 1Hz 计时：直接挂载时缺省用当前时间。
   const now = Number.isFinite(Number(nowInput)) ? Number(nowInput) : Date.now()
-  // 阶段十五 A1：主点击与「在工作台打开」同义；旧挂载只给 onOpen 时退化成它。
+  // 主点击就地预览；明确的「在工作台打开」才离开作品库。
   const openStudio = typeof onOpenStudio === 'function'
     ? onOpenStudio
     : (typeof onOpen === 'function' ? onOpen : () => {})
-  const [presetFilter, setPresetFilter] = React.useState('')
-  const [favoriteOnly, setFavoriteOnly] = React.useState(false)
+  const [presetFilter, setPresetFilter] = React.useState(viewState.presetFilter || '')
+  const [favoriteOnly, setFavoriteOnly] = React.useState(Boolean(viewState.favoriteOnly))
   // defaultSelecting 只给渲染测试直达批量选择态，正式界面从关闭开始。
   const [selecting, setSelecting] = React.useState(Boolean(defaultSelecting))
   const [picked, setPicked] = React.useState([])
@@ -100,7 +104,32 @@ export function Gallery(props) {
   const [confirmKey, setConfirmKey] = React.useState('')
   // 正在删除的路径集合：同一张卡在途时忽略重复点击，不同的卡可以各删各的。
   const deletingRef = React.useRef(new Set())
-  const [keyword, setKeyword] = React.useState('')
+  const [keyword, setKeyword] = React.useState(viewState.keyword || '')
+  const galleryRef = React.useRef(null)
+  const viewStateRef = React.useRef(viewState)
+  const onViewStateChangeRef = React.useRef(onViewStateChange)
+  onViewStateChangeRef.current = onViewStateChange
+  const [preview, setPreview] = React.useState(null)
+  const previewPresence = usePresence(Boolean(preview), 240)
+  const previewEntryRef = React.useRef(null)
+  const previewOpenerRef = React.useRef(null)
+  const previewOriginRef = React.useRef(null)
+  React.useLayoutEffect(() => {
+    if (galleryRef.current) galleryRef.current.scrollTop = Number(viewState.scrollTop) || 0
+  }, [])
+  React.useEffect(() => {
+    viewStateRef.current = { ...viewStateRef.current, keyword, presetFilter, favoriteOnly }
+    onViewStateChangeRef.current?.(viewStateRef.current)
+  }, [keyword, presetFilter, favoriteOnly])
+
+  function openPreview(entry) {
+    if (entry.image.mediaType === 'mesh3d') return openStudio(entry)
+    previewOpenerRef.current = typeof document !== 'undefined' ? document.activeElement : null
+    const element = previewOpenerRef.current?.querySelector?.('img')
+    previewOriginRef.current = { element, rect: imageRect(element) }
+    previewEntryRef.current = entry
+    setPreview(entry)
+  }
   const [copyState, setCopyState] = React.useState('')
   const copyLock = React.useRef(false)
   const copyAlive = React.useRef(true)
@@ -275,8 +304,14 @@ export function Gallery(props) {
 
   return (
     <section
+      ref={galleryRef}
       className={visibleCount === 0 ? 'ofs-gallery is-empty' : 'ofs-gallery'}
       data-view-enter={viewEnter ? 'true' : undefined}
+      onScroll={(event) => {
+        if (event.target !== event.currentTarget) return
+        viewStateRef.current = { ...viewStateRef.current, scrollTop: event.currentTarget.scrollTop }
+        onViewStateChange?.(viewStateRef.current)
+      }}
     >
       <div className="ofs-gallery-toolbar-wrap">
       <GalleryToolbar
@@ -369,8 +404,9 @@ export function Gallery(props) {
                             confirming={confirmKey === cardKey}
                             onTogglePick={togglePick}
                             onOpenStudio={openStudio}
+                            onPreview={openPreview}
                             onRedraw={onRedraw}
-                            onZoom={onZoom}
+                            onZoom={openPreview}
                             onToggleFavorite={toggleFavorite}
                             onAskDelete={askDelete}
                             onCancelDelete={cancelDelete}
@@ -387,6 +423,18 @@ export function Gallery(props) {
           {renderFooter()}
         </>
       )}
+      {previewPresence.mounted && previewEntryRef.current ? (
+        <Lightbox
+          t={t}
+          image={previewEntryRef.current.image}
+          alt={previewEntryRef.current.item?.prompt || previewEntryRef.current.image.file || ''}
+          exiting={previewPresence.exiting}
+          onClose={() => setPreview(null)}
+          onReference={() => { setPreview(null); onRedraw?.(previewEntryRef.current) }}
+          returnFocusRef={previewOpenerRef}
+          originRef={previewOriginRef}
+        />
+      ) : null}
     </section>
   )
 }

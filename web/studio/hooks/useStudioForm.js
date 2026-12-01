@@ -27,6 +27,7 @@ import React from 'react'
 import { LIMITS } from '../../../shared/contract.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'
 import { negativePromptActive } from '../../../shared/models-guide.js'
+import { localGpuAssetOf } from '../../../shared/local-gpu-assets.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 
 import { enhancePromptRequest } from '../../api/resources.js'
@@ -192,6 +193,11 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       ? saved.blankDraft
       : null
   ))
+  const [previousBlankDrafts, setPreviousBlankDrafts] = React.useState(() => (
+    !initialPrompt && Array.isArray(saved?.previousBlankDrafts) ? saved.previousBlankDrafts.filter(entry => entry?.form) : []
+  ))
+  const previousBlankDraftsRef = React.useRef(previousBlankDrafts)
+  previousBlankDraftsRef.current = previousBlankDrafts
   // 事件回调里要读最新表单（不依赖渲染闭包），异步动作与快照计算都用它。
   const formRef = React.useRef(form)
   formRef.current = form
@@ -233,7 +239,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   const referenceSwitchLabel = referenceSwitchPreset ? presetLabelOf(referenceSwitchPreset) : ''
   const referenceMax = activePreset?.mediaType === 'video' && Number.isFinite(Number(activePreset?.video?.maxReferences))
     ? Number(activePreset.video.maxReferences)
-    : referenceMaxCount()
+    : provider === 'local-gpu' ? localGpuAssetOf(activePreset?.id, form.variantId)?.maxReferences || referenceMaxCount() : referenceMaxCount()
 
   const prevProviderRef = React.useRef(provider)
 
@@ -252,7 +258,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       // 换来源保持创作模式与参数；只将同一精度偏好映射成该来源可执行的变体。
       if (current && providerChanged && provider === 'local-gpu') return { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
       if (current && (!providerChanged || allowedOnProvider(current))) {
-        if (provider === 'local-gpu' || (providerChanged && prev.variantId && prev.variantId !== 'auto')) {
+        if (provider === 'local-gpu' || prev.variantId) {
           return { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
         }
         return prev
@@ -297,7 +303,11 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   /** 表单补丁统一入口：负向层数据与展示文本在这里保持同步。 */
   function patchForm(partial) {
     ui?.dismissHandoffReceipt?.()
-    const next = applyNegativePatch(formRef.current, partial)
+    const updated = applyNegativePatch(formRef.current, partial)
+    const currentPreset = presets.find(item => item.id === updated.presetId)
+    const next = partial && Object.prototype.hasOwnProperty.call(partial, 'variantId') && currentPreset
+      ? { ...updated, ...providerVariantPatch(currentPreset, updated, provider, localGpu) }
+      : updated
     formRef.current = next
     setForm(next)
     if (partial && typeof partial.prompt === 'string' && partial.prompt.trim() === '') {
@@ -314,7 +324,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       : provider
     writeSavedPreset(targetProvider, next.id)
     writeSavedModePreset(next.mediaType === 'video' ? 'video' : 'image', next.id)
-    const updated = applyNegativePatch(formRef.current, presetSelectPatch(next, formRef.current, presets))
+    const selected = applyNegativePatch(formRef.current, presetSelectPatch(next, formRef.current, presets))
+    const updated = { ...selected, ...providerVariantPatch(next, selected, targetProvider, localGpu) }
     formRef.current = updated
     setForm(updated)
   }
@@ -427,27 +438,24 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
    * 新建创作：清空提示词 / 固定种子，负向层回到当前预设默认推荐状态。
    *
    * 当前模型预设与画幅比例是下一张仍要用的常用设置，保留不动；
-   * 显式重置当前焦点（清掉当前作品或空白画布的草稿与 origin），但不误删其它作品已托管的草稿。
+   * 离开前保留当前修改；已有空白草稿可以从作品条恢复。
    */
   function newCreation() {
     ui?.dismissHandoffReceipt?.()
-    const currentOrigin = originRef.current
-    if (currentOrigin && currentOrigin.path && workFormDraftsRef.current[currentOrigin.path]) {
-      const nextDrafts = { ...workFormDraftsRef.current }
-      delete nextDrafts[currentOrigin.path]
-      workFormDraftsRef.current = nextDrafts
-      setWorkFormDrafts(nextDrafts)
+    parkDraft()
+    if (blankDraftRef.current?.editing) {
+      const parked = { ...blankDraftRef.current, editing: false }
+      blankDraftRef.current = parked
+      setBlankDraft(parked)
     }
     const next = applyNegativePatch(formRef.current, newCreationPatch(formRef.current, activePreset))
     const nextBaseline = formSnapshotOf(next)
     formRef.current = next
     cleanBaselineRef.current = nextBaseline
     originRef.current = null
-    blankDraftRef.current = null
     setForm(next)
     setCleanBaseline(nextBaseline)
     setOrigin(null)
-    setBlankDraft(null)
     clearRefineState()
     ui.showToast(t('studio.toast.newCreation'))
   }
@@ -489,15 +497,17 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   }
 
   /**
-   * 从作品态切入「新建草稿」（在作品上切模型 / 动作坞「设为参考图」共用）。
+   * 明确把作品设为参考图时，带着当前输入进入新草稿。换模型不调用此路径。
    *
-   * - 不在旧作品上额外留草稿圆点：清理当前 `origin.path` 对应的 `workFormDrafts` 项；
+   * - 先保存当前与此前的空白草稿；当前修改转入带参考图的新草稿；
    * - 解绑 `origin`、清空固定 `seed` 与旧参考槽；
    * - `clearPrompt`（如裸导入图或后台画廊切模型）时清提示词，否则保留当前已改好的提示词；
    * - `referenceEntry` 非空时将该作品放入参考图槽；
    * - 相对空画布基准有内容时直接接管 `blankDraft`（`editing: true`），否则清空 `blankDraft`。
    */
   function startNewDraftFromWork(options = {}) {
+    parkDraft()
+    archiveBlankDraft(blankDraftRef.current)
     const nextPreset = options && options.preset && options.preset.id ? options.preset : null
     const resolvedPreset = nextPreset || activePreset
     if (nextPreset) {
@@ -606,6 +616,18 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
         changed = true
       }
     }
+    const previousDrafts = previousBlankDraftsRef.current
+    const cleanedDrafts = previousDrafts.map(entry => {
+      const refs = referencePurgeOf(entry.form.references || [], [...removed])
+      return refs.length === (entry.form.references || []).length ? entry : {
+        ...entry, form: { ...entry.form, references: refs },
+      }
+    })
+    if (cleanedDrafts.some((entry, index) => entry !== previousDrafts[index])) {
+      previousBlankDraftsRef.current = cleanedDrafts
+      setPreviousBlankDrafts(cleanedDrafts)
+      changed = true
+    }
     // 参考图槽里指向已删作品的路径也要摘掉：留着只会让生成请求以 invalid_path 失败。
     const currentRefs = formRef.current.references
     if (Array.isArray(currentRefs) && currentRefs.length > 0) {
@@ -644,6 +666,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     setOrigin(null)
     setWorkFormDrafts({})
     setBlankDraft(null)
+    previousBlankDraftsRef.current = []
+    setPreviousBlankDrafts([])
     // 润色结果来自旧工作区的提示词，随表单一起清空，避免露出上一轮的标签。
     clearRefineState()
   }
@@ -666,6 +690,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     setOrigin(null)
     setWorkFormDrafts({})
     setBlankDraft(null)
+    previousBlankDraftsRef.current = []
+    setPreviousBlankDrafts([])
   }
 
   // ---- 多作品草稿托管（按作品 path 独立存储 + 空白画布草稿槽） ----------------
@@ -673,6 +699,15 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   function hasWorkDraft(path) {
     const key = typeof path === 'string' ? path.trim() : ''
     return Boolean(key && workFormDraftsRef.current[key] && workFormDraftsRef.current[key].form)
+  }
+
+  function archiveBlankDraft(entry) {
+    if (!entry?.form) return
+    const signature = formSnapshotOf(entry.form)
+    const next = [{ ...entry, editing: false }, ...previousBlankDraftsRef.current
+      .filter(item => formSnapshotOf(item.form) !== signature)]
+    previousBlankDraftsRef.current = next
+    setPreviousBlankDrafts(next)
   }
 
   /**
@@ -708,6 +743,9 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       ...parkDraftOf(prevBlank, null, formRef.current),
       baseline: baseline || (prevBlank && prevBlank.baseline) || '',
     }
+    if (prevBlank && !parked && formSnapshotOf(prevBlank.form) !== formSnapshotOf(nextBlank.form)) {
+      archiveBlankDraft(prevBlank)
+    }
     blankDraftRef.current = nextBlank
     setBlankDraft(nextBlank)
     return nextBlank
@@ -725,6 +763,9 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     const prevBlank = blankDraftRef.current
     if (prevBlank && prevBlank.form) {
+      if (!currentOrigin && !prevBlank.editing && isFormDirty(formRef.current, cleanBaselineRef.current)) {
+        archiveBlankDraft({ form: formRef.current, baseline: cleanBaselineRef.current, editing: false })
+      }
       const fallbackBaseline = formSnapshotOf(
         applyNegativePatch(prevBlank.form, newCreationPatch(prevBlank.form, activePreset)),
       )
@@ -756,6 +797,21 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     return false
   }
 
+  function openPreviousDraft(index) {
+    const target = previousBlankDraftsRef.current[index]
+    if (!target?.form) return false
+    parkDraft()
+    archiveBlankDraft(blankDraftRef.current)
+    const signature = formSnapshotOf(target.form)
+    const remaining = previousBlankDraftsRef.current.filter(entry => formSnapshotOf(entry.form) !== signature)
+    previousBlankDraftsRef.current = remaining
+    setPreviousBlankDrafts(remaining)
+    const active = { ...target, editing: true }
+    blankDraftRef.current = active
+    setBlankDraft(active)
+    return openDraft()
+  }
+
   /** 清空当前焦点的草稿槽（提交成功时只清当前作品/空白画布的草稿，不动其它作品）。 */
   function clearDraft() {
     const currentOrigin = originRef.current
@@ -767,7 +823,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       setWorkFormDrafts(nextDrafts)
       return
     }
-    if (blankDraftRef.current) {
+    if (blankDraftRef.current && (blankDraftRef.current.editing
+      || formSnapshotOf(blankDraftRef.current.form) === formSnapshotOf(formRef.current))) {
       blankDraftRef.current = null
       setBlankDraft(null)
     }
@@ -1203,6 +1260,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     draft,
     workFormDrafts,
     blankDraft,
+    previousBlankDrafts,
+    openPreviousDraft,
     hasWorkDraft,
     clearWorkDraft,
     draftView,

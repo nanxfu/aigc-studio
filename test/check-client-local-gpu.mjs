@@ -912,15 +912,15 @@ await check('模型卡多精度芯片与设置页统一管理：切换变体、�
       onChange: (next, meta) => picks.push({ id: next.id, variantId: meta?.variantId }),
     })
     const variantChips = nodesByClass(tree, 'ofs-model-variant-chip')
-    assert.equal(variantChips.length, 4, 'Klein 4B 在本地模型卡内展示 4 个精度芯片')
-    // 点击已下载的「质量 Q4」直接选用并带出 variantId
-    const qualityQ4Chip = variantChips.find((n) => collectText(n).join('').includes('质量') && collectText(n).join('').includes('Q4'))
-    qualityQ4Chip.props.onClick({ stopPropagation() {} })
-    assert.deepEqual(picks[0], { id: fluxLocalPreset.id, variantId: 'quality-q4' })
+    assert.equal(variantChips.length, 2, 'Klein 4B 只展示当前出图档位的 Q4/Q8')
+    // 点击已下载的Q4保留当前极速档位。
+    const q4Chip = variantChips.find((n) => n.props['aria-label']?.endsWith(' · Q4'))
+    q4Chip.props.onClick({ stopPropagation() {} })
+    assert.deepEqual(picks[0], { id: fluxLocalPreset.id, variantId: 'local-q4' })
 
     // 点击未下载的「极速 Q8」更新该卡片目标为 Q8，并显示扣除共享文件后的增量大小
     const fastQ8Chip = nodesByClass(await client.rerenderRaw(), 'ofs-model-variant-chip')
-      .find((n) => collectText(n).join('').includes('极速') && collectText(n).join('').includes('Q8'))
+      .find((n) => n.props['aria-label']?.endsWith(' · Q8'))
     fastQ8Chip.props.onClick({ stopPropagation() {} })
     tree = await client.rerenderRaw()
     assert.ok(textOf(tree).includes('4.0 GB'), `应扣除共享 VAE/Qwen3 只显示约 4.0 GB 增量，实际：${textOf(tree)}`)

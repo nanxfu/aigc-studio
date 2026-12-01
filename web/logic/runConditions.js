@@ -19,7 +19,12 @@ export function runConditionsOf({ provider, preset, variantId = '', operation = 
     // 环境字段缺失时保持旧宿主兼容，明确未准备时引导设置。
     if (localGpu && localGpu.engineReady === false && localGpu.ok !== true) return block('local-engine-missing', 'studio.compute.localGpu.configureHint', 'settings')
     if (!state.downloaded) return block(state.supported ? 'local-model-missing' : 'local-model-unavailable', state.supported ? 'studio.preset.localDownloadFirst' : 'studio.preset.localUnavailable', state.downloadable ? 'download' : 'models')
-    if ((Array.isArray(references) && references.length > 0) || nativeOutpaint) return block('tool', 'studio.compute.localGpu.toolUnsupported')
+    if (nativeOutpaint) return block('tool', 'studio.compute.localGpu.toolUnsupported')
+    if (Array.isArray(references) && references.length > 0) {
+      if (!result.asset?.supportsReference) return block('tool', 'studio.compute.localGpu.toolUnsupported')
+      const maxCount = result.asset.maxReferences || 2
+      if (references.length > maxCount) return block('reference', 'studio.reference.maxForModel', '', { max: maxCount })
+    }
   }
   if (usesModel && preset && !(source === 'local-gpu' && result.downloaded) && !presetAvailableForProvider(preset, source)) {
     return block('provider', 'studio.form.blockedProvider', '', { preset: model, provider: source, needed: presetProvidersOf(preset)[0] || 'kaggle' })

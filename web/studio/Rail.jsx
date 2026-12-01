@@ -23,6 +23,7 @@
  */
 
 import React from 'react'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 
 import { COUNT_OPTIONS } from '../constants.js'
 import { clampSize } from '../logic/clamp.js'
@@ -132,7 +133,8 @@ export function Rail(props) {
   const startNewCreation = typeof newCreation === 'function' ? newCreation : () => {}
   // 受限模型（gated）预检：未配置 HF Token 时，生成一定会失败；在左栏直接给出可执行提示。
   const gatedTokenMissing = Boolean(
-    activePreset && activePreset.gated === true && compute && compute.hfTokenConfigured === false,
+    activePreset && activePreset.gated === true && compute && compute.hfTokenConfigured === false
+    && !(compute.provider === 'local-gpu' && localGpuAssetOf(activePreset.id, fields.variantId)?.gated === false),
   )
 
   // 排除项：只有当前模型 + CFG 真的消费负向词时才出现（Host 与 Client 共用同一判定）。

@@ -141,7 +141,7 @@ for (const [name, scenario] of Object.entries(scenarios)) {
     assertStructure(name, tree, scenario.structure)
   })
 }
-await check('画廊悬停动作把完整作品条目交给回调（阶段十五 A1 收敛）', async () => {
+await check('画廊就地预览与进入工作台是两个独立动作', async () => {
   const client = await createTestClient({ now: NOW, responses: studioResponses(readyState, { items: [historyItem] }), testBuild: true })
   const received = { open: [], redraw: [], zoom: [] }
   const entry = { image: historyItem.images[0], item: historyItem }
@@ -157,7 +157,6 @@ await check('画廊悬停动作把完整作品条目交给回调（阶段十五 
     onRedraw: (value) => { received.redraw.push(value) },
     onZoom: (value) => { received.zoom.push(value) },
   })
-  client.unmount()
   const actions = findNodes(
     tree,
     (node) => node.type === 'button'
@@ -169,17 +168,53 @@ await check('画廊悬停动作把完整作品条目交给回调（阶段十五 
   for (const node of actions) node.props.onClick()
   assert.deepEqual(received.open, [entry], '「在工作台打开」应收到完整 { image, item } 条目')
   assert.deepEqual(received.redraw, [entry], '「重绘编辑」应收到完整条目')
-  assert.deepEqual(received.zoom, [entry], '「查看大图」应收到完整条目')
-  // 主点击与「在工作台打开」同义（不是切到画廊之外的另一套动作）。
+  assert.deepEqual(received.zoom, [], '预览不再调用会导航到工作台的回调')
+  const previewTree = await client.rerenderRaw()
+  const dialog = findNodes(previewTree, node => node.type === 'dialog')[0]
+  assert.ok(dialog, '查看大图应就地打开预览')
+  assert.equal(findNodes(dialog, node => node.type === 'img')[0].props.src, entry.image.url)
+  // 主点击与就地预览同义，不触发进入工作台。
   const media = findNodes(tree, (node) => node.type === 'button' && node.props?.className === 'ofs-gallery-media')[0]
   media.props.onClick()
-  assert.deepEqual(received.open, [entry, entry], '点卡片图片与「在工作台打开」同义')
+  assert.deepEqual(received.open, [entry], '点卡片图片不进入工作台')
   // 画廊不再盲发请求：条目里只有作品数据，动作全部交给组合层。
   const cardText = collectText(tree).join(' | ')
   assert.ok(!cardText.includes('带回参数'), '画廊不应再出现「带回参数」')
   assert.ok(!cardText.includes('生成变体'), '画廊不应再出现「生成变体」')
   assert.ok(cardText.includes('在工作台打开') && cardText.includes('重绘编辑'), '新动作文案来自字典键')
+  client.unmount()
 })
+await check('画廊筛选状态可在离开后恢复，预览不更改筛选', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  let saved = {}
+  const props = {
+    t: client.internals.i18n.fallbackTranslate('zh'),
+    gallery: [{ image: historyItem.images[0], item: historyItem }],
+    presets: [preset], favorites: [historyItem.images[0].path],
+    onViewStateChange: value => { saved = value },
+  }
+  try {
+    let tree = await client.mountRaw(client.components.Gallery, props)
+    findNodes(tree, node => node.props?.className === 'ofs-gallery-search-input')[0].props.onChange({ target: { value: '荷花' } })
+    tree = await client.rerenderRaw()
+    findNodes(tree, node => node.props?.className === 'ofs-gallery-select-input')[0].props.onChange({ target: { value: preset.id } })
+    tree = await client.rerenderRaw()
+    findNodes(tree, node => node.type === 'button' && collectText(node).join('') === '只看收藏')[0].props.onClick()
+    tree = await client.rerenderRaw()
+    findNodes(tree, node => node.props?.className === 'ofs-gallery-media')[0].props.onClick()
+    tree = await client.rerenderRaw()
+    assert.ok(findNodes(tree, node => node.type === 'dialog').length)
+    assert.equal(saved.keyword, '荷花')
+    assert.equal(saved.presetFilter, preset.id)
+    assert.equal(saved.favoriteOnly, true)
+    client.unmount()
+    tree = await client.mountRaw(client.components.Gallery, { ...props, viewState: saved })
+    assert.equal(findNodes(tree, node => node.props?.className === 'ofs-gallery-search-input')[0].props.value, '荷花')
+    assert.equal(findNodes(tree, node => node.props?.className === 'ofs-gallery-select-input')[0].props.value, preset.id)
+    assert.equal(findNodes(tree, node => node.props?.className === 'ofs-gallery-media').length, 1)
+  } finally { client.unmount() }
+})
+
 await check('交互：顶栏移除刷新后，画廊仍保留手动刷新入口', async () => {
   const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
   let refreshes = 0
@@ -2044,15 +2079,14 @@ await check('渲染：模型选择卡承载精度档选择，左栏不重复渲�
       provider: 'salad', localGpu: null, open: true, onChange() {}, onOpenChange() {},
     })
     const chips = findNodes(pickerTree, (node) => node.type === 'button' && String(node.props.className || '').includes('ofs-model-variant-chip'))
-    assert.equal(chips.length, 2, '模型卡应显示满血与轻量精度选项')
-    assert.ok(collectText(pickerTree).join(' | ').includes('轻量 Q4'))
+    assert.equal(chips.length, 0, '云端模型卡不提供量化精度选项')
     picker.unmount()
   } finally {
     try { client.unmount() } catch {}
   }
 })
 
-await check('渲染：极速/质量挡位联动切换并解锁连续步数区间', async () => {
+await check('渲染：左栏极速/质量档位切换并解锁连续步数区间', async () => {
   const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
   const t = client.internals.i18n.fallbackTranslate('zh')
   const fluxPreset = {
@@ -2147,12 +2181,12 @@ await check('渲染：极速/质量挡位联动切换并解锁连续步数区间
   try {
     const fastTree = await client.mountRaw(client.components.Rail, props)
     let text = collectText(fastTree).join(' | ')
-    assert.ok(text.includes('出图档位'), '显示出图档位')
+    assert.ok(text.includes('出图档位'), '左栏保留出图档位')
     assert.ok(text.includes('4 步 · 极速锁定'), '极速挡锁定 4 步，不渲染无效步数区间')
     assert.ok(text.includes('推荐 1'), '极速挡 CFG 推荐跟随当前模型（1）')
 
-    const qualityBtn = findNodes(fastTree, (node) => node.type === 'button' && collectText(node).join('').includes('质量'))[0]
-    assert.ok(qualityBtn, '存在质量挡按钮')
+    const qualityBtn = findNodes(fastTree, (node) => node.type === 'button' && node.props['data-thumb-key'] === 'quality')[0]
+    assert.ok(qualityBtn, '左栏提供质量档按钮')
     qualityBtn.props.onClick()
     assert.deepEqual(patched[0], { variantId: 'quality', steps: 32, cfg: 4 })
 

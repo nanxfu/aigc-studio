@@ -101,6 +101,17 @@
   white-space: nowrap;
 }
 
+.ofs-model-selection {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+  padding-block: 5px;
+  text-align: left;
+}
+
 @keyframes ofs-model-label-in {
   from { opacity: .5; }
   to { opacity: 1; }

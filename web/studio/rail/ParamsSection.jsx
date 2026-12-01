@@ -85,9 +85,7 @@ function StepSlider({
 function AdvancedParamsGrid({
   t,
   fields,
-  activePreset,
   effectivePreset,
-  activeMode,
   patchForm,
   applyCfg,
   resetSeed,
@@ -397,17 +395,7 @@ export function ParamsSection({
                 )
               })}
             </div>
-            {(() => {
-              if (!qualityAllowed) return <p className="ofs-hint">{t('studio.qualityMode.providerUnsupported')}</p>
-              if (activeMode === 'quality') {
-                return (
-                  <p className="ofs-hint">
-                    {t('studio.qualityMode.reloadHint')}
-                  </p>
-                )
-              }
-              return null
-            })()}
+            {!qualityAllowed ? <p className="ofs-hint">{t('studio.qualityMode.providerUnsupported')}</p> : null}
           </div>
         </Fieldset>
       ) : null}
@@ -438,9 +426,7 @@ export function ParamsSection({
             <AdvancedParamsGrid
               t={t}
               fields={fields}
-              activePreset={activePreset}
               effectivePreset={effectivePreset}
-              activeMode={activeMode}
               patchForm={patchForm}
               applyCfg={applyCfg}
               resetSeed={resetSeed}

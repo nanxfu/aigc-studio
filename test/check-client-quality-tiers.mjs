@@ -72,13 +72,75 @@ try {
     requestedPresetId: flux.id, requestedVariantId: 'quality-q4', variantId: 'quality-q4',
     open: true, onChange: (preset, meta) => selected.push({ id: preset.id, ...meta }), onOpenChange() {},
   })
-  const chip = findNodes(tree, n => n.type === 'button' && String(n.props.className || '').includes('ofs-model-variant-chip') && collectText(n).join('').includes('质量') && collectText(n).join('').includes('Q8'))[0]
+  const chip = findNodes(tree, n => n.type === 'button' && n.props['aria-label']?.endsWith(' · Q8'))[0]
   assert.ok(chip)
   chip.props.onClick({ stopPropagation() {} })
   tree = await client.rerenderRaw()
-  const q8 = findNodes(tree, n => n.type === 'button' && String(n.props.className || '').includes('ofs-model-variant-chip') && collectText(n).join('').includes('质量') && collectText(n).join('').includes('Q8'))[0]
+  const q8 = findNodes(tree, n => n.type === 'button' && n.props['aria-label']?.endsWith(' · Q8'))[0]
   assert.equal(q8.props['aria-pressed'], true, '准备入口传入Q4后仍能手动选择未下载Q8')
   assert.equal(selected.length, 0, '未下载本机精度先只切换准备候选，不提前改当前运行档')
   assert.ok(!collectText(tree).join('').includes('~10.2秒'), '本机不得沿用云端极速实测')
+  assert.deepEqual(findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip')).map(n => collectText(n).join('')), ['Q4', 'Q8'], '只显示当前左栏档位对应的量化精度')
+  assert.equal(findNodes(tree, n => n.props?.['data-variant-mode']).length, 0, '模型卡没有版本行或二维表格')
+  assert.equal(collectText(chip).join(''), 'Q8')
+  assert.ok(!collectText(tree).join('').includes('当前挡位'), '选中状态使用aria-pressed与视觉样式，不添加重复文字')
+  assert.equal(findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant').map(n => collectText(n).join(''))[0], 'Q4')
+  assert.equal(findNodes(tree, n => n.props?.className === 'ofs-model-name ofs-width-stack')[0].children.some(n => n?.props?.className === 'ofs-model-selected-variant'), false, '变体摘要不能进入重叠测宽网格')
+  client.unmount()
+
+  // 重新打开以当前表单为准，不能恢复之前未下载的准备候选。
+  tree = await client.mountRaw(client.components.ModelCardPicker, {
+    t, presets: [flux], value: flux.id, variantId: 'local-q8', provider: 'local-gpu',
+    localGpu: { engineReady: true, modelStates: { [`${flux.id}::local-q8`]: { ready: true } } },
+    open: true, onChange() {}, onOpenChange() {},
+  })
+  const pressed = findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip') && n.props['aria-pressed'])
+  assert.equal(pressed.length, 1)
+  assert.match(pressed[0].props['aria-label'], /Q8$/)
+  client.unmount()
+  tree = await client.mountRaw(client.components.ModelCardPicker, {
+    t, presets: [flux], value: flux.id, variantId: 'auto', provider: 'local-gpu',
+    localGpu: { engineReady: true, modelStates: { [`${flux.id}::quality-q8`]: { ready: true } } },
+    open: true, onChange() {}, onOpenChange() {},
+  })
+  assert.equal(collectText(findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant')[0]).join(''), 'Q4')
+  const autoChoice = findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip') && n.props['aria-pressed'])
+  assert.equal(autoChoice.length, 1)
+  assert.match(autoChoice[0].props['aria-label'], /Q4$/, '自动默认值必须与后端保持一致，不能跳到唯一已下载的质量Q8')
+  client.unmount()
+  for (const variantId of ['full', 'quality']) {
+    tree = await client.mountRaw(client.components.ModelCardPicker, {
+      t, presets: [flux], value: flux.id, variantId, provider: 'kaggle',
+      open: true, onChange() {}, onOpenChange() {},
+    })
+    assert.equal(findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip')).length, 0, '每个档位只有一种精度时不渲染选择器')
+    assert.equal(findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant').length, 0, '单精度不重复放到顶栏')
+    client.unmount()
+  }
+  for (const id of ['realvisxl-lightning', 'z-image-turbo', 'flux2-klein-9b', 'qwen-image-2.1']) {
+    const model = presets.find(item => item.id === id)
+    tree = await client.mountRaw(client.components.ModelCardPicker, {
+      t, presets: [model], value: id, variantId: 'full', provider: 'local-gpu',
+      open: true, onChange() {}, onOpenChange() {},
+    })
+    const choices = findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip'))
+    assert.deepEqual(choices.map(n => collectText(n).join('')), ['Q4', 'Q8'], `${id}量化只显示一次`)
+    client.unmount()
+    tree = await client.mountRaw(client.components.ModelCardPicker, {
+      t, presets: [model], value: id, variantId: 'full', provider: 'colab',
+      open: true, onChange() {}, onOpenChange() {},
+    })
+    assert.equal(findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip')).length, 0)
+    client.unmount()
+  }
+  // 9B 原版受限仓库与公开GGUF下载独立判断，不能把云端授权门挡在本机前。
+  state = { ...state, provider: 'local-gpu', defaultPreset: 'flux2-klein-9b', hfTokenConfigured: false,
+    localGpu: { engineReady: true, configuredPresets: ['flux2-klein-9b'], modelStates: { 'flux2-klein-9b': { ready: true } } } }
+  await client.mountRaw(Harness, {})
+  await client.settle()
+  studio.form.selectPreset(presets.find(item => item.id === 'flux2-klein-9b'))
+  studio.form.patchForm({ prompt: 'portrait', variantId: 'full', styleLora: null })
+  await client.rerenderRaw()
+  assert.equal(await studio.actions.generate(), true, '公开本机量化仓库不要求原版HF授权')
   console.log('PASS quality provider roundtrip, preflight LoRA conflict, recovery memory and preparation Q8 selection')
 } finally { client.unmount() }

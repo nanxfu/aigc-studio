@@ -94,7 +94,7 @@ export function StyleSection({
 
   function selectStyle(id) {
     if (id === 'none') {
-      patchForm({ styleLora: null })
+      patchForm({ styleLora: null, styleLocked: false })
       return
     }
     if (id === 'custom') {
@@ -140,6 +140,7 @@ export function StyleSection({
       toggle={() => setOpen((prev) => !prev)}
       action={(
         <>
+          {!open ? <span className="ofs-fieldset-readout">{readout}</span> : null}
           {activeId !== 'none' ? (
             <button
               type="button"
@@ -155,7 +156,6 @@ export function StyleSection({
               <Icon name="lock" size={11} />
             </button>
           ) : null}
-          {!open ? <span className="ofs-fieldset-readout">{readout}</span> : null}
         </>
       )}
     >
@@ -166,6 +166,7 @@ export function StyleSection({
               const selected = activeId === item.id
               const incompatible = item.id !== 'none' && item.id !== 'custom'
                 && !styleLoraCompatibility(item, activePreset, provider, mode).ok
+              const description = typeof item.description === 'string' ? item.description : ''
               return (
                 <button
                   key={item.id}
@@ -173,7 +174,8 @@ export function StyleSection({
                   role="radio"
                   aria-checked={selected}
                   disabled={incompatible}
-                  title={incompatible ? t('studio.style.fastOnly') : undefined}
+                  title={incompatible ? t('studio.style.fastOnly') : description || undefined}
+                  aria-label={description ? `${t(`studio.style.preset.${item.id}`)}: ${description}` : undefined}
                   className={selected ? 'ofs-style-chip is-on' : 'ofs-style-chip'}
                   onClick={() => selectStyle(item.id)}
                 >

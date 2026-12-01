@@ -328,6 +328,7 @@ export function Filmstrip(props) {
     kindText: t('studio.filmstrip.versionKind.text'),
     kindImg2img: t('studio.filmstrip.versionKind.img2img'),
     kindInpaint: t('studio.filmstrip.versionKind.inpaint'),
+    kindPhotoRetouch: t('studio.filmstrip.versionKind.photoRetouch'),
     kindUpscale: t('studio.filmstrip.versionKind.upscale'),
     kindOutpaint: t('studio.filmstrip.versionKind.outpaint'),
     // 工坊加工（M4.2c）：独立版本类型，优先显示具体工具名与通道数。
@@ -434,6 +435,7 @@ export function Filmstrip(props) {
               draftFrom={newDraftCard.draftFrom}
               draftFromSource={newDraftCard.draftFromSource === true}
               onClick={() => {
+                if (workspaceMode === 'new_draft' && library.savedBlankDraft) return
                 if (actions && typeof actions.focusNewDraft === 'function') {
                   actions.focusNewDraft()
                 } else if (typeof library.focusDraft === 'function') {
@@ -445,6 +447,31 @@ export function Filmstrip(props) {
               }}
             />
           ) : null}
+
+          {library.savedBlankDraft ? (
+            <DraftCard
+              labels={{ ...draftCardLabels, title: t('studio.filmstrip.savedDraft'), unsaved: t('studio.filmstrip.savedDraft') }}
+              width={library.savedBlankDraft.form.width}
+              height={library.savedBlankDraft.form.height}
+              prompt={library.savedBlankDraft.form.prompt}
+              presetLabel={modelMetaOf(library.savedBlankDraft.form.presetId).full}
+              draft
+              onClick={() => actions?.focusNewDraft?.()}
+            />
+          ) : null}
+
+          {(library.previousBlankDrafts || []).map((draft, index) => (
+            <DraftCard
+              key={`saved-draft-${index}`}
+              labels={{ ...draftCardLabels, title: t('studio.filmstrip.savedDraft'), unsaved: t('studio.filmstrip.savedDraft') }}
+              width={draft.form.width}
+              height={draft.form.height}
+              prompt={draft.form.prompt}
+              presetLabel={modelMetaOf(draft.form.presetId).full}
+              draft
+              onClick={() => actions?.openPreviousDraft?.(index)}
+            />
+          ))}
 
           {visiblePendingJobs.map((job, index) => {
             const queued = job.status === 'queued'

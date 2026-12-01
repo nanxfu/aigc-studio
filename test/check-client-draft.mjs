@@ -246,7 +246,8 @@ await check('草稿提交成功只清当前作品草稿；空白草稿不遮蔽�
     latest.studio.actions.newDraft()
     await client.rerenderRaw()
     assert.equal(form().form.prompt, '', '新建创作清空提示词')
-    assert.equal(form().blankDraft, null, '新建创作清空空白草稿')
+    assert.equal(form().blankDraft.form.prompt, '空白画布的想法', '新建创作保留空白草稿供恢复')
+    assert.equal(form().blankDraft.editing, false, '新画布与保留的草稿分开')
     assert.equal(form().origin, null)
     assert.equal(form().tuning, null)
     assert.equal(form().dirty, false)
@@ -322,14 +323,14 @@ await check('渲染：1A 作品卡草稿圆点、左栏标明来源作品与一�
     // 动作坞（§6.1.8）：只有「重新生成」，「带回参数」已下线。
     const dock = findNodes(tree, (node) => node.props && node.props.className === 'ofs-dock')[0]
     const dockText = collectText(dock).join(' | ')
-    assert.ok(dockText.includes('重新生成'), '动作坞保留「重新生成」')
+    assert.ok(dockText.includes('再抽一张'), '动作坞明确按原参数再抽一张')
     assert.ok(!dockText.includes('带回参数'), '动作坞不再出现「带回参数」')
     const reuseButtons = findNodes(
       dock,
       (node) => node.type === 'button'
         && typeof node.props?.className === 'string'
         && node.props.className.split(' ').includes('ofs-dock-button'),
-    ).filter((node) => collectText(node).join('').includes('重新生成'))
+    ).filter((node) => collectText(node).join('').includes('再抽一张'))
     assert.equal(reuseButtons.length, 1, '复用组只剩「重新生成」一个按钮')
   } finally {
     client.unmount()
@@ -790,142 +791,86 @@ await check('新建画布只改比例 / 张数：不算未提交草稿，托管�
   }
 })
 
-// ── 作品上切模型视为新建草稿（支持参考图自动入槽）──────────────────────────
-await check('作品上切模型：转成新建草稿、不留旧作品草稿点、支持参考时自动入槽并接管空白草稿', async () => {
-  const kleinPreset = {
-    ...draftPreset,
-    id: 'flux2-klein-4b',
-    label: 'FLUX.2 Klein 4B',
-    short: 'Klein 4B',
-    supportsImg2Img: false,
-    supportsInpaint: false,
-    supportsReference: true,
-    supportsNegative: false,
-    negativeHint: '',
-    cfg: 1,
-    steps: 4,
-  }
-  const plainPreset = {
-    ...draftPreset,
-    id: 'z-image-turbo',
-    label: 'Z-Image Turbo',
-    short: 'Z-Image',
-    supportsReference: false,
-  }
-  const videoItem = {
-    jobId: 'job-vid',
-    dir: 'outputs/20261120-120000-job-vid',
-    prompt: '漂浮的纸船',
-    presetId: 'sdxl-lightning',
-    mediaType: 'video',
-    finishedAt: at(-30),
-    images: [{
-      path: 'outputs/20261120-120000-job-vid/01.mp4',
-      file: '01.mp4',
-      url: '/api/file?path=outputs%2F20261120-120000-job-vid%2F01.mp4',
-      width: 864,
-      height: 480,
-      mediaType: 'video',
-    }],
-  }
-  const switchState = {
-    ...draftState,
-    presets: [draftPreset, kleinPreset, plainPreset],
-  }
-  const responses = studioResponses(switchState, { items: [workA, workB, bareImportItem, videoItem] })
-  const { client, latest } = await mountStudioHarness(responses)
+// 换模型只改变模型与兼容参数，保留作品、种子、参考图和其它草稿。
+await check('作品上切模型不隐式改变生成输入与焦点', async () => {
+  const klein = { ...draftPreset, id: 'flux2-klein-4b', label: 'FLUX.2 Klein 4B', supportsReference: true, supportsNegative: false, cfg: 1 };
+  const plain = { ...draftPreset, id: 'z-image-turbo', label: 'Z-Image Turbo', supportsReference: false };
+  const { client, latest } = await mountStudioHarness(studioResponses({ ...draftState, presets: [draftPreset, klein, plain] }, { items: [workA, workB, bareImportItem] }));
   try {
-    const studio = () => latest.studio
-    const form = () => studio().form
-    const pathA = workA.images[0].path
+    const studio = () => latest.studio;
+    studio().form.patchForm({ prompt: '保留的空白草稿' }); await client.rerenderRaw();
+    studio().actions.previewWork(entryA); await client.rerenderRaw();
+    assert.equal(studio().actions.applyModePreset(draftPreset), false);
+    studio().form.patchForm({ prompt: '把荷花改成月夜', seed: '123' }); await client.rerenderRaw();
+    studio().actions.applyModePreset(klein); await client.rerenderRaw();
+    assert.equal(studio().library.workspaceMode, 'work');
+    assert.equal(studio().library.selected.image.path, workA.images[0].path);
+    assert.equal(studio().form.origin.path, workA.images[0].path);
+    assert.equal(studio().form.form.prompt, '把荷花改成月夜');
+    assert.equal(studio().form.form.seed, '123');
+    assert.deepEqual(studio().form.form.references, []);
+    assert.equal(studio().form.blankDraft.form.prompt, '保留的空白草稿');
+    assert.equal(studio().library.newDraftCard.prompt, '保留的空白草稿');
+    studio().actions.previewWork(entryB); await client.rerenderRaw();
+    studio().actions.previewWork(entryA); await client.rerenderRaw();
+    assert.equal(studio().form.form.presetId, klein.id);
+    assert.equal(studio().form.form.seed, '123');
+    studio().actions.applyModePreset(plain); await client.rerenderRaw();
+    assert.equal(studio().library.workspaceMode, 'work');
+    assert.deepEqual(studio().form.form.references, []);
+    studio().actions.previewWork(bareImportEntry); await client.rerenderRaw();
+    studio().actions.applyModePreset(klein); await client.rerenderRaw();
+    assert.equal(studio().library.selected.image.path, bareImportImage.path);
+    assert.equal(studio().form.form.prompt, '');
+    assert.deepEqual(studio().form.form.references, []);
+  } finally { client.unmount(); }
+});
 
-    // 0) 先制造一个历史 blankDraft，验证之后会被切模型的新草稿接管覆盖。
-    form().patchForm({ prompt: '将被覆盖的旧空白草稿' })
-    await client.rerenderRaw()
-    studio().actions.previewWork(entryA)
-    await client.rerenderRaw()
-    assert.equal(form().blankDraft.form.prompt, '将被覆盖的旧空白草稿')
+await check('连续新建保留多份空白草稿，恢复后提交不清掉其它草稿', async () => {
+  const { client, latest } = await mountStudioHarness();
+  try {
+    const s=()=>latest.studio;
+    s().ui.setPanelMode('chat');
+    s().form.patchForm({prompt:'草稿一',width:768,height:1024});await client.rerenderRaw();
+    s().actions.newDraft();await client.rerenderRaw();
+    assert.equal(s().ui.panelMode,'chat');
+    assert.equal(s().form.form.prompt,'');
+    assert.equal(s().library.savedBlankDraft.form.prompt,'草稿一');
+    s().form.patchForm({prompt:'草稿二',width:1024,height:768});await client.rerenderRaw();
+    // 新画布写了一半，点回上份草稿也要保住新文字。
+    s().actions.focusNewDraft();await client.rerenderRaw();
+    assert.equal(s().form.form.prompt,'草稿一');
+    assert.equal(s().form.previousBlankDrafts[0].form.prompt,'草稿二');
+    s().actions.openPreviousDraft(0);await client.rerenderRaw();
+    s().actions.newDraft();await client.rerenderRaw();
+    assert.equal(s().form.blankDraft.form.prompt,'草稿二');
+    assert.equal(s().form.previousBlankDrafts[0].form.prompt,'草稿一');
+    s().actions.openPreviousDraft(0);await client.rerenderRaw();
+    assert.equal(s().form.form.prompt,'草稿一');
+    assert.equal(s().form.form.width,768);
+    assert.equal(s().form.previousBlankDrafts[0].form.prompt,'草稿二');
+    await s().actions.generate();await client.settle();await client.rerenderRaw();
+    assert.equal(s().form.blankDraft,null);
+    assert.equal(s().form.previousBlankDrafts[0].form.prompt,'草稿二');
+  } finally { client.unmount(); }
+});
 
-    // 1) 点同一模型是 no-op：停留在 work 态。
-    assert.equal(studio().actions.applyModePreset(draftPreset), false)
-    assert.equal(studio().library.workspaceMode, 'work')
-
-    // 2) 在作品 A 上改一半提示词，再切到支持参考图的 Klein：
-    //    - 切到 new_draft，origin 清空，旧作品 A 不留草稿圆点；
-    //    - 保留当前已改好的 prompt，seed 清空，A 自动进入 references；
-    //    - 接管覆盖 blankDraft。
-    form().patchForm({ prompt: '把荷花改成月夜' })
+await check('导入图允许助手提案生成新图，但仍拦截无原始参数的表单重抽', async () => {
+  const { client, latest } = await mountStudioHarness(draftResponses())
+  try {
+    latest.studio.actions.previewWork(bareImportEntry)
     await client.rerenderRaw()
-    assert.ok(form().workFormDrafts[pathA], '切模型前编辑作品产生了实时草稿')
-    assert.equal(studio().actions.applyModePreset(kleinPreset), true)
+    assert.equal(latest.studio.library.importLocked, true)
+    assert.equal(await latest.studio.actions.generate(), false)
+    await latest.studio.chat.generateIntent({ prompt: 'a red lantern at night', count: 1 })
+    await client.settle()
     await client.rerenderRaw()
-    assert.equal(studio().library.workspaceMode, 'new_draft', '切模型应进入新建草稿态')
-    assert.equal(form().origin, null, '切模型应解绑原作品')
-    assert.equal(form().tuning, null, '左栏不残留正在微调')
-    assert.equal(form().workFormDrafts[pathA], undefined, '不在旧作品 A 上留草稿圆点')
-    assert.equal(form().form.presetId, 'flux2-klein-4b')
-    assert.equal(form().form.prompt, '把荷花改成月夜', '保留当前已改好的 prompt')
-    assert.equal(form().form.seed, '', '跨模型新草稿清空固定 seed')
-    assert.deepEqual(form().form.references.map((item) => item.path), [pathA], '支持参考时自动加入作品 A')
-    assert.equal(form().blankDraft && form().blankDraft.form.prompt, '把荷花改成月夜', '接管覆盖空白草稿态')
-
-    // 切去看作品 B 再点回草稿卡，新草稿（含参考图与提示词）完整保留。
-    studio().actions.previewWork(entryB)
-    await client.rerenderRaw()
-    assert.equal(form().origin.path, workB.images[0].path)
-    studio().actions.focusNewDraft()
-    await client.rerenderRaw()
-    assert.equal(form().form.prompt, '把荷花改成月夜')
-    assert.deepEqual(form().form.references.map((item) => item.path), [pathA])
-
-    // 3) 在作品 B 上切到不支持参考图的模型（且此时图片工具编辑态正打开）：
-    //    - 自动收起编辑器（保留工具草稿），进入 new_draft，不加参考图。
-    studio().actions.previewWork(entryB)
-    await client.rerenderRaw()
-    assert.equal(studio().actions.openImageTool('inpaint', entryB), true)
-    await client.rerenderRaw()
-    studio().imageTool.setPrompt('B 的涂抹草稿')
-    await client.rerenderRaw()
-    assert.equal(studio().actions.applyModePreset(plainPreset), true)
-    await client.rerenderRaw()
-    assert.equal(studio().imageTool.editorOpen, false, '切模型收起舞台编辑器')
-    assert.equal(studio().imageTool.workDrafts[workB.images[0].path].prompt, 'B 的涂抹草稿', '保留工具草稿')
-    assert.equal(studio().library.workspaceMode, 'new_draft')
-    assert.equal(form().form.presetId, 'z-image-turbo')
-    assert.equal(form().form.prompt, 'B 的山间晨雾')
-    assert.equal(form().form.references.length, 0, '不支持参考的模型不挂载参考图')
-
-    // 4) 裸导入图上切到支持参考的模型：清文件名伪提示词，但自动将导入图加入参考图槽。
-    studio().actions.previewWork(bareImportEntry)
-    await client.rerenderRaw()
-    assert.equal(studio().actions.applyModePreset(kleinPreset), true)
-    await client.rerenderRaw()
-    assert.equal(studio().library.workspaceMode, 'new_draft')
-    assert.equal(form().form.prompt, '', '裸导入图切模型不带入文件名伪提示词')
-    assert.deepEqual(form().form.references.map((item) => item.path), [bareImportImage.path], '裸导入图自动入参考槽')
-
-    // 5) 视频作品上切到支持参考的模型：进 new_draft，但绝不把 .mp4 塞进 references。
-    studio().actions.previewWork({ image: videoItem.images[0], item: videoItem })
-    await client.rerenderRaw()
-    assert.equal(studio().actions.applyModePreset(kleinPreset), true)
-    await client.rerenderRaw()
-    assert.equal(studio().library.workspaceMode, 'new_draft')
-    assert.equal(form().form.prompt, '漂浮的纸船')
-    assert.equal(form().form.references.length, 0, '视频作品不得进入参考图槽')
-
-    // 6) 在画廊视图（人不在舞台）切模型：后台进入 new_draft，不把后台作品塞进参考图或保留其 prompt。
-    studio().actions.previewWork(entryA)
-    await client.rerenderRaw()
-    studio().ui.setView('gallery')
-    await client.rerenderRaw()
-    assert.equal(studio().actions.applyModePreset(kleinPreset), true)
-    await client.rerenderRaw()
-    assert.equal(studio().library.workspaceMode, 'new_draft')
-    assert.equal(form().form.prompt, '', '画廊视图切模型不偷带后台作品提示词')
-    assert.equal(form().form.references.length, 0, '画廊视图切模型不偷挂后台作品作参考图')
-  } finally {
-    client.unmount()
-  }
+    const requests = client.requests.filter(request => request.path === '/api/generate')
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].body.prompt, 'a red lantern at night')
+    assert.equal(latest.studio.library.workspaceMode, 'new_draft')
+    assert.equal(latest.studio.library.newDraftPending, true)
+  } finally { client.unmount() }
 })
 
-summary()
+summary();

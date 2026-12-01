@@ -202,7 +202,7 @@ try {
     assert.equal(rerollOverrides(entry, presets).lora.id, 'pixel-art')
   })
 
-  await check('UI：FLUX.2 显示风格锁定面板，PBR 展示已接入的 CHORD', async () => {
+  await check('UI：FLUX.2 显示风格面板，PBR 展示已接入的 CHORD', async () => {
     const client = await createTestClient({ now: Date.now(), testBuild: true })
     try {
       const { Rail, WorkshopParams } = client.components
@@ -259,9 +259,9 @@ try {
         actions: { sending: false, generate: () => {} },
       })
       const railText = collectText(tree).join(' ')
-      assert.ok(railText.includes('风格锁定'), 'FLUX.2 下显示风格锁定标题')
-      const styleToggle = findNodes(tree, (n) => n.type === 'button' && n.props?.['aria-label'] === '风格锁定')[0]
-      assert.ok(styleToggle, '存在风格锁定折叠开关')
+      assert.ok(railText.includes('风格'), 'FLUX.2 下显示风格标题')
+      const styleToggle = findNodes(tree, (n) => n.type === 'button' && n.props?.['aria-label'] === '风格')[0]
+      assert.ok(styleToggle, '存在风格折叠开关')
       styleToggle.props.onClick({ stopPropagation() {} })
       tree = await client.rerenderRaw()
       const chips = nodesByClass(tree, 'ofs-style-chip')

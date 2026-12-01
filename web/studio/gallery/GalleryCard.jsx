@@ -5,7 +5,7 @@
  * 底部文案区使用点击容器而非重复相邻 button，避免同一张卡占两个 Tab 焦点位。
  *
  * 阶段十五 Phase A1（§2.3 / §6.1.9）动作收敛：画廊不直接盲发后台生图请求。
- *  - 主点击 / 「在工作台打开」：切回工作台并打开这张作品（`onOpenStudio`，与主点击同义）；
+ *  - 主点击：留在作品库就地预览；「在工作台打开」才进入创作并回填参数。
  *  - 「重绘编辑」：一步进入局部重绘（`onRedraw`，组合层调 `openImageTool('inpaint')`）；
  *  - 「查看大图」：`onZoom`；收藏是图片上方的独立星标；删除仍走二次确认。
  * 原来的「带回参数」「生成变体」已下线（回填由点胶片条 / 打开作品完成，重新生成在舞台动作坞）。
@@ -34,6 +34,7 @@ export function GalleryCard({
   confirming,
   onTogglePick,
   onOpenStudio,
+  onPreview,
   onRedraw,
   onZoom,
   onToggleFavorite,
@@ -55,7 +56,7 @@ export function GalleryCard({
   const favoriteLabel = favorite ? t('studio.action.favorited') : t('studio.action.favorite')
   const cardRef = React.useRef(null)
   const rememberImage = () => captureWorkMotion(entry.image.path || entry.image.url, cardRef.current?.querySelector('img'))
-  const openOrPick = () => (selecting ? onTogglePick(cardKey) : onOpenStudio(entry))
+  const openOrPick = () => (selecting ? onTogglePick(cardKey) : (onPreview || onOpenStudio)(entry))
   const deleteLabel = confirming ? t('studio.gallery.confirmDelete') : t('studio.gallery.delete')
   const [starPop, setStarPop] = React.useState(false)
   const starTimerRef = React.useRef(null)
@@ -139,8 +140,8 @@ export function GalleryCard({
           <div className={confirming ? 'ofs-gallery-hover is-confirming' : 'ofs-gallery-hover'}>
             {confirming ? null : (
               <>
-                {/* 在工作台打开与主点击同义：统一颗粒度，后续创作都在工作台里进行。 */}
-                <button key="open" type="button" className="ofs-gallery-action" onClick={openOrPick}>
+                {/* 明确进入工作台，不与主图片的就地预览混用。 */}
+                <button key="open" type="button" className="ofs-gallery-action" onClick={() => onOpenStudio(entry)}>
                   <Icon name="focus" size={12} />
                   {t('studio.action.openStudio')}
                 </button>

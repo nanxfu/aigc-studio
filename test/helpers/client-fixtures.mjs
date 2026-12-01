@@ -100,7 +100,7 @@ export const scenarios = {
     state: readyState,
     history: { items: [historyItem] },
     props: { workspaceMode: 'work' },
-    expect: ['创作设置', '提示词', '1024 × 1024', '画面设置', '高级设置', '立即生成', '重新生成', 'Kaggle', '测试用的荷花池塘'],
+    expect: ['创作设置', '提示词', '1024 × 1024', '画面设置', '高级设置', '立即生成', '再抽一张', 'Kaggle', '测试用的荷花池塘'],
     reject: ['风格预设', '分辨率档位'],
     structure: {
       required: {
@@ -171,7 +171,7 @@ export const scenarios = {
     state: readyState,
     history: { items: [historyItem] },
     props: { panelMode: 'chat', workspaceMode: 'work' },
-    expect: ['创作助手', '描述你想要的画面', '新建对话'],
+    expect: ['创作助手', '描述你想要的画面', '清空对话'],
     reject: [],
     structure: {
       required: {

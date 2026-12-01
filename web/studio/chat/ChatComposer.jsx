@@ -47,6 +47,7 @@ export function ChatComposer(props) {
     setDraft,
     textareaRef,
     locked,
+    imported = false,
     sending,
     interpreting,
     streamingAgent,
@@ -54,7 +55,8 @@ export function ChatComposer(props) {
     hasMessages,
     onSend,
     onNewChat,
-    onNewCreation,
+    canUndoClear = false,
+    onUndoClear,
     references,
     referenceMax,
     referenceSupported,
@@ -160,20 +162,20 @@ export function ChatComposer(props) {
       onDragLeave={onDockDragLeave}
       onDrop={onDockDrop}
     >
-      {/* 导入图锁定态：提示与「新建创作」出口放在禁用区之外，保证随时可逃逸。 */}
-      {locked ? (
+      {canUndoClear ? (
+        <div className="ofs-chat-clear-receipt" role="status">
+          <span>{t('studio.chat.cleared')}</span>
+          <button type="button" className="ofs-text-action" disabled={interpreting} onClick={onUndoClear}>
+            <Icon name="undo" size={12} />{t('studio.chat.undoClear')}
+          </button>
+        </div>
+      ) : null}
+      {/* 导入图提示是信息，不锁住自然语言输入。 */}
+      {imported ? (
         <div className="ofs-lock-hint is-chat" role="note">
           <div className="ofs-lock-head">
             <Icon name="image" size={12} />
             <span className="ofs-lock-title">{t('studio.lock.title')}</span>
-            <button
-              type="button"
-              className="ofs-lock-action"
-              onClick={() => typeof onNewCreation === 'function' && onNewCreation()}
-            >
-              <Icon name="plus" size={11} />
-              {t('studio.rail.newCreation')}
-            </button>
           </div>
           <p className="ofs-lock-body">{t('studio.lock.chatHint')}</p>
         </div>
@@ -253,7 +255,7 @@ export function ChatComposer(props) {
               type="button"
               className="ofs-chat-tool-btn ofs-chat-new"
               onClick={onNewChat}
-              disabled={!hasMessages || locked}
+              disabled={(!hasMessages && !draft) || locked}
               title={t('studio.chat.newChat')}
               aria-label={t('studio.chat.newChat')}
             >
