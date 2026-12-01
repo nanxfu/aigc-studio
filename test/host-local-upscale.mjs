@@ -13,8 +13,9 @@ import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-import { ROUTES } from '../shared/contract.js'
+import { ROUTES, UPSCALE } from '../shared/contract.js'
 import { createLocalUpscaleRoutes } from '../server/routes/local-upscale.js'
+import { runLocalUpscale } from '../web/logic/localUpscale.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { makeRes, workspaceContext } from './helpers/fake-context.mjs'
 
@@ -25,6 +26,14 @@ const { check, summary } = createCheckRunner()
 
 function fakeRequest(body) {
   return Readable.from([Buffer.from(JSON.stringify(body), 'utf8')])
+}
+
+/** 构造带指定宽高的合法 PNG 头部（供尺寸边界校验测试使用，无需编码真实像素）。 */
+function pngWithDimensions(width, height) {
+  const buf = Buffer.from(PNG_B64, 'base64')
+  buf.writeUInt32BE(width, 16)
+  buf.writeUInt32BE(height, 20)
+  return `data:image/png;base64,${buf.toString('base64')}`
 }
 
 const root = await mkdtemp(join(tmpdir(), 'aigc-local-upscale-'))
@@ -99,6 +108,67 @@ try {
     }), mismatch)
     assert.equal(mismatch.state.code, 400)
     assert.equal(mismatch.state.body.error.code, 'invalid_request')
+  })
+
+  await check('本机超分：允许 1328×2=2656px 落盘，并拒绝超过 maxOutputEdge 的结果', async () => {
+    const qwen2x = makeRes()
+    await route.handler(fakeRequest({
+      data: pngWithDimensions(2656, 2656),
+      sourcePath: 'outputs/source-1/01.png',
+      width: 2656,
+      height: 2656,
+      prompt: 'qwen-image 2x',
+      model: 'realesrgan-x2plus-fp16',
+      ep: 'webgpu',
+      elapsedMs: 2500,
+    }), qwen2x)
+    assert.equal(qwen2x.state.code, 200, JSON.stringify(qwen2x.state.body))
+    assert.equal(qwen2x.state.body.entry.image.width, 2656)
+    assert.equal(qwen2x.state.body.entry.image.height, 2656)
+
+    const over = UPSCALE.maxOutputEdge + 8
+    const tooLarge = makeRes()
+    await route.handler(fakeRequest({
+      data: pngWithDimensions(over, over),
+      sourcePath: 'outputs/source-1/01.png',
+      width: over,
+      height: over,
+    }), tooLarge)
+    assert.equal(tooLarge.state.code, 400)
+    assert.equal(tooLarge.state.body.error.code, 'invalid_request')
+    assert.match(tooLarge.state.body.error.message, new RegExp(String(UPSCALE.maxOutputEdge)))
+  })
+
+  await check('本机超分执行器：源图超过 maxInputEdge 在加载模型前即刻拒绝', async () => {
+    let loaderCalled = false
+    const overEdge = UPSCALE.maxInputEdge + 16
+    await assert.rejects(
+      () => runLocalUpscale({
+        sourcePixels: { width: overEdge, height: 1024, data: new Uint8ClampedArray(4) },
+        webGpuSupported: true,
+        modelLoader: async () => {
+          loaderCalled = true
+          throw new Error('不应执行到模型加载')
+        },
+      }),
+      (error) => error?.code === 'invalid_request' && String(error?.message).includes(String(UPSCALE.maxInputEdge)),
+    )
+    assert.equal(loaderCalled, false, '超限源图必须在下载/加载模型前拦截')
+  })
+
+  await check('本机超分：支持原始 PNG 二进制直传（免 base64 膨胀）', async () => {
+    const rawBuf = Buffer.from(PNG_B64, 'base64')
+    rawBuf.writeUInt32BE(2656, 16)
+    rawBuf.writeUInt32BE(2656, 20)
+    const req = Readable.from([rawBuf])
+    req.headers = { 'content-type': 'image/png' }
+    req.url = '/api/local-upscale?sourcePath=outputs%2Fsource-1%2F01.png&width=2656&height=2656&model=realesrgan-x2plus-fp16&ep=webgpu&elapsedMs=1800'
+    const res = makeRes()
+    await route.handler(req, res)
+    assert.equal(res.state.code, 200, JSON.stringify(res.state.body))
+    assert.equal(res.state.body.entry.image.width, 2656)
+    assert.equal(res.state.body.entry.image.height, 2656)
+    assert.equal(res.state.body.entry.item.upscale, true)
   })
 } finally {
   await rm(root, { recursive: true, force: true }).catch(() => {})

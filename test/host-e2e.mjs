@@ -831,7 +831,7 @@ async function main() {
     }
     const tooLargeDir = join(workspace, 'imagen-output', '20260101-000000-upscale-agent-large')
     await mkdir(tooLargeDir, { recursive: true })
-    await writeFile(join(tooLargeDir, '01.png'), headerOnlyPng(1536, 1024))
+    await writeFile(join(tooLargeDir, '01.png'), headerOnlyPng(UPSCALE.maxInputEdge + 64, 1024))
     const tooLarge = await tool.execute({ path: 'imagen-output/20260101-000000-upscale-agent-large/01.png' }, {})
     assert.match(tooLarge.text, /提交失败：/)
     assert.match(tooLarge.text, new RegExp(String(UPSCALE.maxInputEdge)))
@@ -2118,7 +2118,7 @@ async function main() {
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buffer, 0)
       return buffer.toString('base64')
     }
-    const referenceB64 = paddedPngB64(7.5 * 1024 * 1024)
+    const referenceB64 = paddedPngB64(LIMITS.reference.maxBytes - 512 * 1024)
     const maskB64 = paddedPngB64(1.5 * 1024 * 1024)
     const body = JSON.stringify({
       prompt: '大图局部重绘',
@@ -2398,7 +2398,7 @@ async function main() {
       })
     const cases = [
       {
-        body: { tool: 'upscale', prompt: '', width: 1536, height: 1024, reference: { path: upscaleSourcePath } },
+        body: { tool: 'upscale', prompt: '', width: UPSCALE.maxInputEdge + 64, height: 1024, reference: { path: upscaleSourcePath } },
         code: 'invalid_request',
         pattern: new RegExp(String(UPSCALE.maxInputEdge)),
       },

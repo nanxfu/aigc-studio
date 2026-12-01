@@ -144,10 +144,19 @@ await check('清单：云端预设可被 presetById 解析，本地模型不能�
   assert.equal(outpaintPreset.cloud.outpaint.maxEdge, 1536)
 })
 
+/** 构造带指定宽高的最小 PNG（用于验证云端适配层按真实图片头解析尺寸）。 */
+function pngOf(width, height) {
+  const buf = Buffer.from(PNG)
+  buf.writeUInt32BE(width, 16)
+  buf.writeUInt32BE(height, 20)
+  return buf
+}
+
 // ── 2. OpenAI Images（b64）──────────────────────────────────────
 await check('适配：OpenAI Images 返回 b64，按能力位省略负向词 / 步数', async () => {
+  const openAiPng = pngOf(1536, 1024)
   const mock = await startMock((req, res) => {
-    jsonReply(res, 200, { data: [{ b64_json: PNG_B64 }] })
+    jsonReply(res, 200, { data: [{ b64_json: openAiPng.toString('base64') }] })
   })
   try {
     const result = await generateCloudImage({
@@ -155,8 +164,9 @@ await check('适配：OpenAI Images 返回 b64，按能力位省略负向词 / �
       request: { ...baseRequest, width: 1400, height: 800, capabilities: cloudPresetOf('openai', 'gpt-image-1').cloud },
       fetchImpl: fetch,
     })
-    assert.equal(result.buffer.equals(PNG), true)
-    assert.equal(result.width, 1400)
+    assert.equal(result.buffer.equals(openAiPng), true)
+    assert.equal(result.width, 1536, '应按实际返回的 PNG 头部记录宽高，而非请求宽高')
+    assert.equal(result.height, 1024)
     const request = mock.requests[0]
     assert.equal(request.url, '/v1/images/generations')
     assert.equal(request.headers.authorization, 'Bearer sk-test')
@@ -174,11 +184,15 @@ await check('适配：OpenAI Images 返回 b64，按能力位省略负向词 / �
 
 // ── 3. 硅基流动（URL + 推荐画幅）────────────────────────────────
 await check('适配：硅基流动返回 URL 后立即下载，image_size 用推荐画幅', async () => {
+  const qwenPng = pngOf(1664, 928)
   const mock = await startMock((req, res) => {
     if (req.url === '/v1/images/generations') {
       return jsonReply(res, 200, { images: [{ url: `${mock.baseUrl}/files/out.png` }], seed: 42 })
     }
-    if (req.url === '/files/out.png') return imageReply(res)
+    if (req.url === '/files/out.png') {
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': qwenPng.length })
+      return res.end(qwenPng)
+    }
     jsonReply(res, 404, { message: 'not found' })
   })
   try {
@@ -197,7 +211,9 @@ await check('适配：硅基流动返回 URL 后立即下载，image_size 用推
       },
       fetchImpl: fetch,
     })
-    assert.equal(result.buffer.equals(PNG), true)
+    assert.equal(result.buffer.equals(qwenPng), true)
+    assert.equal(result.width, 1664, 'Qwen-Image 实际成图宽高应取自 PNG 头部')
+    assert.equal(result.height, 928)
     const body = JSON.parse(mock.requests[0].body)
     assert.equal(body.image_size, '1664x928', '16:9 映射到 Qwen-Image 推荐画幅')
     assert.equal(body.batch_size, 1)
@@ -224,6 +240,7 @@ await check('适配：硅基流动返回 URL 后立即下载，image_size 用推
 // ── 4. fal 队列 ────────────────────────────────────────────────
 await check('适配：fal 队列提交 → 轮询 COMPLETED → 取结果 → 下载', async () => {
   let polls = 0
+  const falPng = pngOf(1024, 1024)
   const mock = await startMock((req, res) => {
     if (req.method === 'POST' && req.url === '/fal-ai/flux/schnell') {
       return jsonReply(res, 200, {
@@ -239,7 +256,10 @@ await check('适配：fal 队列提交 → 轮询 COMPLETED → 取结果 → �
     if (req.url === '/fal-ai/flux/requests/req-1/response') {
       return jsonReply(res, 200, { images: [{ url: `${mock.baseUrl}/files/fal.png`, width: 1024, height: 1024 }] })
     }
-    if (req.url === '/files/fal.png') return imageReply(res)
+    if (req.url === '/files/fal.png') {
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': falPng.length })
+      return res.end(falPng)
+    }
     jsonReply(res, 404, { message: 'not found' })
   })
   try {
@@ -249,7 +269,7 @@ await check('适配：fal 队列提交 → 轮询 COMPLETED → 取结果 → �
       request: { ...baseRequest, width: 1024, height: 1024, capabilities: preset.cloud },
       fetchImpl: fetch,
     })
-    assert.equal(result.buffer.equals(PNG), true)
+    assert.equal(result.buffer.equals(falPng), true)
     assert.equal(result.width, 1024)
     assert.equal(mock.requests[0].headers.authorization, 'Key fal-key')
     const body = JSON.parse(mock.requests[0].body)

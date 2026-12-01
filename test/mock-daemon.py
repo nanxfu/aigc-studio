@@ -179,7 +179,7 @@ FALLBACK_CONTRACT = {
         "seed": {"max": 2**31 - 1},
         "prompt": {"maxChars": 2000},
         "negativePrompt": {"maxChars": 1000},
-        "reference": {"maxBytes": 8 * 1024 * 1024, "maxEdge": 1536, "minEdge": 128},
+        "reference": {"maxBytes": 24 * 1024 * 1024, "maxEdge": 1536, "minEdge": 128},
         # 原生参考生图（supportsReference）：与 reference 隔离的张数 / 单张字节 / 长边上下限。
         "referenceImages": {
             "maxCount": 2,
@@ -193,7 +193,7 @@ FALLBACK_CONTRACT = {
         # minCoverage 是白色区域最小占比（低于它按空蒙版拒绝，全白允许）。
         "mask": {"maxBytes": 2 * 1024 * 1024, "minCoverage": 0.0005},
         # 高清放大（tool=upscale）：输入/输出长边上限与固定倍率，Host 与 daemon 共用同一份。
-        "upscale": {"factor": 2, "id": "realesrgan-x2plus", "maxInputEdge": 1280, "maxOutputEdge": 2560},
+        "upscale": {"factor": 2, "id": "realesrgan-x2plus", "maxInputEdge": 2048, "maxOutputEdge": 4096},
         # 资产工坊 GPU 后处理（tool=remove-bg / pbr）：源图长边 / 字节边界、pbr 步数与通道清单。
         "workshop": {
             "channels": {"maxCount": 8},

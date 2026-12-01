@@ -634,7 +634,12 @@ async function main() {
     assert.equal(imageToolBlockedKeyOf({
       tool: 'upscale',
       targetPath: target.path,
-      target: { ...target, width: 1280, height: 720 },
+      target: { ...target, width: 1328, height: 1328 },
+    }), '', 'Qwen-Image 1328×1328 应放行')
+    assert.equal(imageToolBlockedKeyOf({
+      tool: 'upscale',
+      targetPath: target.path,
+      target: { ...target, width: UPSCALE.maxInputEdge, height: 1024 },
     }), '', '长边正好达到上限时应放行')
     assert.equal(imageToolBlockedKeyOf({
       tool: 'upscale',
@@ -650,7 +655,7 @@ async function main() {
     assert.equal(imageToolBlockedKeyOf({
       tool: 'upscale',
       targetPath: target.path,
-      targetWidth: 2048,
+      targetWidth: UPSCALE.maxInputEdge + 64,
       targetHeight: 1024,
     }), 'studio.imageTool.upscaleTooLarge')
   })

@@ -383,11 +383,12 @@ daemon 与 Host 出图路由都按 `reference.maxBytes + mask.maxBytes` 推导�
      diffusers/torch 组合冲突；这里只需要架构 + 一份 67 MB 权重。
    - 权重固定 HF 镜像（GitHub Release 兜底），下载边写 `.part` 边算 SHA256，校验失败自动换源重试；
      落盘到工作目录 `sr/`，进程内只下一次。`HF_TOKEN` 存在时只加 Authorization 头，值不进日志。
-   - 执行路径在 `execute_job` 里单独分支：解码源图 → `run_upscale_job`（惰性加载 → fp16 前向 →
-     PNG）→ 直接收尾，`ensure_pipeline` 全程不参与；**执行结束（含异常）卸载模型并
-     `torch.cuda.empty_cache()`**——2× 输出 2560² 时前向激活有数 GB，不能留给下一次扩散任务。
+   - 执行路径在 `execute_job` 里单独分支：按 `limits.upscale.maxInputEdge` 解码源图 → `run_upscale_job`
+     （惰性加载 → 大图自动 512px 瓦片 + 32px 上下文 pad 分块 fp16 前向 → PNG）→ 经协议 v2
+     `/artifact` 二进制流式回传，`ensure_pipeline` 全程不参与；**执行结束（含异常）卸载模型并
+     `torch.cuda.empty_cache()`**，4K（4096²）放大峰值显存亦控制在 1 GB 以内。
    - 协议侧 `tool` 缺省 `generate`，远端只认 `generate` / `upscale`；`upscale` 只读源图头
-     （PNG/JPEG、体积、`limits.upscale.maxInputEdge` ≤ 1280），不读 `pipeline`、不查 loader 白名单、
+     （PNG/JPEG、体积、`limits.upscale.maxInputEdge` ≤ 2048），不读 `pipeline`、不查 loader 白名单、
      不允许蒙版。真机实测 1024²→2048² 推理 1.45s、1280×720→2560×1440 推理 1.32s，`allocated_mb`
      前后不变。
    - Host 侧 `JobQueue` 按 `tool` 分派：放大固定 1 张、无 preset / steps / seed 语义，复用同一套

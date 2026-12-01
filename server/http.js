@@ -78,3 +78,33 @@ export function readJsonBody(req, maxBytesOrOptions = MAX_BODY_BYTES) {
     req.on('error', (error) => finish(reject, error))
   })
 }
+
+/**
+ * 读取原始二进制请求体（用于本机超分 PNG 直传，避免 base64 膨胀与 JSON 解析卡顿）。
+ */
+export function readRawBody(req, maxBytes = MAX_BODY_BYTES) {
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : MAX_BODY_BYTES
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    let settled = false
+
+    const finish = (fn, value) => {
+      if (settled) return
+      settled = true
+      fn(value)
+    }
+
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limit) {
+        finish(reject, new Error('请求体过大'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => finish(resolve, Buffer.concat(chunks)))
+    req.on('error', (error) => finish(reject, error))
+  })
+}

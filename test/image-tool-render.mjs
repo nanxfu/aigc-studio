@@ -223,7 +223,7 @@ async function main() {
     const usable = buttons.filter((button) => button.props['aria-disabled'] !== 'true' && button.props.disabled !== true)
     assert.deepEqual(
       usable.map(textOf),
-      ['局部重绘', '整图重绘', '高清放大', '扩图', '重新生成', '设为参考图', '进工坊↗', '转3D模型'],
+      ['局部重绘', '整图重绘', '高清放大', '扩图', '再抽一张', '设为参考图', '进工坊↗', '转3D模型'],
     )
     for (const tool of usable.slice(0, 4)) assert.equal(typeof tool.props.onClick, 'function', '四个工具都应绑定动作')
     // 创作复用组的两个动作都要绑定回调（「设为参考图」把当前作品送进左栏参考槽）。
@@ -255,18 +255,21 @@ async function main() {
     assert.equal(harness.api().pendingTool.sourceMode, 'upscale')
   })
 
-  await check('高清放大：源图长边超限时提交被拦并给明确提示', async () => {
-    const bigImage = { ...image, width: 1536, height: 1024 }
+  await check('高清放大：源图长边超限时按钮置灰且提交被拦并给明确尺寸提示', async () => {
+    const bigImage = { ...image, width: 2560, height: 1024 }
     const bigItem = { ...item, images: [bigImage] }
     const { tree, harness, ui } = await mountStage({ selected: { image: bigImage, item: bigItem } })
     const generateBefore = client.requests.filter((entry) => entry.path === '/api/generate').length
-    buttonByText(tree, '高清放大').props.onClick()
+    const btn = buttonByText(tree, '高清放大')
+    assert.equal(btn.props.disabled, true, '已知超限图的高清放大按钮应置灰禁用')
+    assert.match(String(btn.props.title || ''), /2560×1024px/, '禁用按钮 tooltip 应标出当前图尺寸')
+    await harness.api().submitInstant('upscale', { image: bigImage, item: bigItem })
     await client.settle()
     const next = await refresh()
     assert.equal(harness.api().editorOpen, false)
     assert.ok(
-      ui.toasts.some((text) => text.includes('超出高清放大的输入上限')),
-      `应提示源图过大，实际 toast：${ui.toasts.join(' | ')}`,
+      ui.toasts.some((text) => text.includes('2560×1024px') && text.includes('2048px')),
+      `应提示具体超限尺寸，实际 toast：${ui.toasts.join(' | ')}`,
     )
     assert.equal(
       client.requests.filter((entry) => entry.path === '/api/generate').length,

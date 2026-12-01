@@ -265,6 +265,25 @@ export function pixelsToDataUrl(pixels) {
   }
 }
 
+/**
+ * RGBA 像素 → 异步 PNG Blob（不阻塞主线程，且省去 base64 33% 体积膨胀）。
+ * 环境不支持 `canvas.toBlob` 时返回 null，调用方可回落 `pixelsToDataUrl`。
+ */
+export function pixelsToBlob(pixels, type = 'image/png', quality) {
+  if (!canUseCanvas() || !pixels?.width || !pixels?.height || !pixels?.data) return Promise.resolve(null)
+  const canvas = createCanvas(pixels.width, pixels.height)
+  if (!canvas || typeof canvas.toBlob !== 'function' || !drawPixels(canvas, pixels)) {
+    return Promise.resolve(null)
+  }
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob((blob) => resolve(blob || null), type, quality)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
 /** 把图片画到指定 canvas（可选最近邻放大 / repeat×repeat 平铺）；返回是否成功。 */
 export function drawImage(canvas, image, options = {}) {
   const context = context2d(canvas)

@@ -388,11 +388,12 @@ def _decode_image_payload(data: bytes, *, label: str, max_edge: int, min_edge: i
     return image
 
 
-def decode_reference_image(reference: dict, *, limits_for) -> object:  # noqa: ANN001
-    """执行期完整解码参考图一次：转 RGB，长边超过 ``maxEdge`` 时等比 LANCZOS 缩小。
+def decode_reference_image(reference: dict, *, limits_for, max_edge: int | None = None) -> object:  # noqa: ANN001
+    """执行期完整解码参考图一次：转 RGB，长边超过 ``max_edge`` 时等比 LANCZOS 缩小。
 
     返回可直接喂给图生图 / 局部重绘 / 超分管线的 PIL Image；解码失败抛 ``RequestError``
     （job 收敛为 invalid_request）。原始尺寸挂在 ``_imagen_source_size`` 上，供 run_task 打日志。
+    超分场景需传入 ``limits.upscale.maxInputEdge``，避免大源图在放大前被 ``reference.maxEdge`` 静默缩小。
     """
     if not isinstance(reference, dict):
         raise RequestError("reference 必须是对象")
@@ -400,10 +401,11 @@ def decode_reference_image(reference: dict, *, limits_for) -> object:  # noqa: A
     if not isinstance(data, (bytes, bytearray)) or not data:
         raise RequestError("参考图数据缺失，无法解码")
     limits = limits_for("reference")
+    effective_max_edge = int(limits.get("maxEdge") or 0) if max_edge is None else int(max_edge)
     return _decode_image_payload(
         bytes(data),
         label="参考图",
-        max_edge=int(limits.get("maxEdge") or 0),
+        max_edge=effective_max_edge,
         min_edge=int(limits.get("minEdge") or 0),
     )
 

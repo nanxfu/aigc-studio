@@ -575,8 +575,9 @@ class ExecuteJobUpscaleTest(DaemonUnitTest):
         captured: dict = {}
         fake_model = object()
 
-        def fake_decode(reference):  # noqa: ANN001, ANN202
+        def fake_decode(reference, *, max_edge=None):  # noqa: ANN001, ANN202
             captured["reference"] = reference
+            captured["max_edge"] = max_edge
             return FakePILImage((512, 384))
 
         def fake_ensure():  # noqa: ANN202
@@ -627,6 +628,7 @@ class ExecuteJobUpscaleTest(DaemonUnitTest):
         self.assertEqual(ensure_model.call_count, 1)
         self.assertEqual(run_task.call_count, 1)
         self.assertEqual(captured["task"]["width"], 512)
+        self.assertEqual(captured["max_edge"], UPSCALE_LIMITS["maxInputEdge"])
         self.assertIsNone(job.reference, "解码后应释放队列里保留的原始字节")
         self.assertIsNone(d.STATE.upscale_model, "执行结束必须卸载超分模型")
         self.assertIsNone(d.STATE.upscale_key)
@@ -769,6 +771,122 @@ class UpscaleHttpProtocolTest(DaemonUnitTest):
         job = d.JOB_STORE.get(sent[0][1]["job_id"])
         self.assertEqual(job.tool, "generate")
         self.assertEqual(d.JOB_STORE.payload(job)["tool"], "generate")
+
+
+class TiledUpscaleImageTest(DaemonUnitTest):
+    """验证 upscale_image 在大图场景下自动分块推理并无缝精确拼接。"""
+
+    def test_large_image_uses_tiles_and_matches_exact_2x_output(self) -> None:
+        try:
+            import numpy as np
+            from PIL import Image
+        except ImportError:  # pragma: no cover - 无 numpy/PIL 的极简环境跳过
+            self.skipTest("需要 numpy 与 Pillow")
+
+        class MiniTensor:
+            def __init__(self, arr):
+                self.arr = arr
+
+            def permute(self, *axes):
+                return MiniTensor(np.transpose(self.arr, axes))
+
+            def unsqueeze(self, axis):
+                return MiniTensor(np.expand_dims(self.arr, axis=axis))
+
+            def to(self, *args, **kwargs):
+                dtype = kwargs.get("dtype", args[0] if args else None)
+                if dtype is np.uint8:
+                    return MiniTensor(self.arr.astype(np.uint8))
+                return self
+
+            def clamp(self, lo, hi):
+                return MiniTensor(np.clip(self.arr, lo, hi))
+
+            def mul(self, value):
+                return MiniTensor(self.arr * value)
+
+            def round(self):
+                return MiniTensor(np.round(self.arr))
+
+            def contiguous(self):
+                return MiniTensor(np.ascontiguousarray(self.arr))
+
+            def cpu(self):
+                return self
+
+            def numpy(self):
+                return self.arr
+
+            def __getitem__(self, idx):
+                return MiniTensor(self.arr[idx])
+
+        class FakeFunctional:
+            @staticmethod
+            def pad(tensor, pad_spec, mode="reflect"):
+                _left, right, _top, bottom = pad_spec
+                padded = np.pad(
+                    tensor.arr,
+                    ((0, 0), (0, 0), (0, bottom), (0, right)),
+                    mode=mode,
+                )
+                return MiniTensor(padded)
+
+        class FakeNoGrad:
+            def __enter__(self):
+                return None
+
+            def __exit__(self, *args):
+                return False
+
+        class FakeTorch:
+            float32 = np.float32
+            uint8 = np.uint8
+            nn = type("nn", (), {"functional": FakeFunctional})()
+
+            @staticmethod
+            def from_numpy(arr):
+                return MiniTensor(arr)
+
+            @staticmethod
+            def no_grad():
+                return FakeNoGrad()
+
+        seen_shapes: list[tuple[int, int]] = []
+
+        class Nearest2xModel:
+            _imagen_device = "cpu"
+            _imagen_dtype = np.float32
+            _imagen_scale = 2
+
+            def __call__(self, tensor):
+                arr = tensor.arr
+                seen_shapes.append((int(arr.shape[2]), int(arr.shape[3])))
+                up = np.repeat(np.repeat(arr, 2, axis=2), 2, axis=3)
+                return MiniTensor(up)
+
+        # 19x13（奇数边）配 tile_size=8, tile_pad=2：验证多瓦片 + 奇数反射补边 + 精确裁回。
+        width, height = 19, 13
+        source_arr = np.zeros((height, width, 3), dtype=np.uint8)
+        for y in range(height):
+            for x in range(width):
+                source_arr[y, x] = [(x * 13) % 256, (y * 19) % 256, ((x + y) * 7) % 256]
+        source_img = Image.fromarray(source_arr, mode="RGB")
+
+        logs: list[str] = []
+        result = worker_upscale.upscale_image(
+            Nearest2xModel(),
+            source_img,
+            log=logs.append,
+            torch_module=FakeTorch,
+            tile_size=8,
+            tile_pad=2,
+        )
+        self.assertEqual(result.size, (width * 2, height * 2))
+        self.assertEqual(len(seen_shapes), 6, f"19x13 按 8px 瓦片应切为 3x2=6 块，实际 {seen_shapes}")
+        self.assertTrue(all(h <= 12 and w <= 12 for h, w in seen_shapes), f"瓦片尺寸超预期: {seen_shapes}")
+        expected = np.repeat(np.repeat(source_arr, 2, axis=0), 2, axis=1)
+        np.testing.assert_array_equal(np.asarray(result), expected)
+        self.assertTrue(any("6 块" in line for line in logs))
 
 
 if __name__ == "__main__":

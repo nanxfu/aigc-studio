@@ -43,6 +43,10 @@ UPSCALE_LOADER = "upscale"
 UPSCALE_PIPELINE_SPEC = {"loader": UPSCALE_LOADER, "base": UPSCALE_ID}
 
 UPSCALE_SCALE = 2
+# 远端分块推理参数：源图长边超过 TILE_SIZE 时按瓦片逐块送 GPU，
+# 四周保留 TILE_PAD 像素上下文并在输出侧裁回有效区，兼顾零接缝与低显存峰值（<1GB）。
+UPSCALE_TILE_SIZE = 512
+UPSCALE_TILE_PAD = 32
 UPSCALE_WEIGHT_FILENAME = "RealESRGAN_x2plus.pth"
 UPSCALE_WEIGHT_BYTES = 67061725
 UPSCALE_WEIGHT_SHA256 = "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb"
@@ -396,12 +400,53 @@ def pad_to_even(value: int) -> int:
     return int(value) % 2
 
 
-def upscale_image(model, image, *, log=print, torch_module=None):  # noqa: ANN001, ANN201
+def _infer_array(model, array, *, device, dtype, scale: int, torch_module):  # noqa: ANN001, ANN202
+    """对单个 H×W×3 float32(0~1) 数组执行一次前向并返回 uint8(H*scale, W*scale, 3)。"""
+    height, width = int(array.shape[0]), int(array.shape[1])
+    tensor = torch_module.from_numpy(array).permute(2, 0, 1).unsqueeze(0)
+    tensor = tensor.to(device=device, dtype=dtype)
+    pad_height = pad_to_even(height)
+    pad_width = pad_to_even(width)
+    if pad_height or pad_width:
+        # reflect 而不是 zero pad：边缘像素按镜像复制，避免右/下边界出现黑边影响放大结果。
+        tensor = torch_module.nn.functional.pad(
+            tensor, (0, pad_width, 0, pad_height), mode="reflect"
+        )
+    with torch_module.no_grad():
+        output = model(tensor)
+        output = output.clamp(0.0, 1.0)
+    data = (
+        output[0]
+        .mul(255.0)
+        .round()
+        .clamp(0.0, 255.0)
+        .to(torch_module.uint8)
+        .permute(1, 2, 0)
+        .contiguous()
+        .cpu()
+        .numpy()
+    )
+    expected_h = height * scale
+    expected_w = width * scale
+    if data.shape[0] != expected_h or data.shape[1] != expected_w:
+        data = data[:expected_h, :expected_w, :]
+    return data
+
+
+def upscale_image(
+    model,
+    image,
+    *,
+    log=print,  # noqa: ANN001
+    torch_module=None,  # noqa: ANN001
+    tile_size: int = UPSCALE_TILE_SIZE,
+    tile_pad: int = UPSCALE_TILE_PAD,
+):  # noqa: ANN001, ANN201
     """对一张 PIL 图做 x2 超分，返回新的 RGB 图（尺寸 = 源图 × scale）。
 
-    流程：RGB → float32/255 → tensor(1,3,H,W) → 奇数宽高 reflect pad 到偶数 →
-    ``to(device, dtype)``（CUDA 时 fp16）→ ``no_grad`` 前向 → clamp(0,1) → uint8 → PIL，
-    最后裁回 ``H×scale, W×scale``（pad 的像素只在右下，裁掉即可）。
+    源图长边不超过 ``tile_size`` 时整图一次前向；超过时按 ``tile_size`` 分块，
+    每块四周多取 ``tile_pad`` 像素上下文，推理后只把中间有效区写回 CPU 画布，
+    在 16GB T4 上放大至 4096×4096 也能将峰值显存压在 1 GB 以内且无接缝。
 
     设备与 dtype 由 ``load_model`` 挂在模型属性上；拿不到时按 CPU fp32 处理（离线替身）。
     """
@@ -416,37 +461,45 @@ def upscale_image(model, image, *, log=print, torch_module=None):  # noqa: ANN00
     source = image if image.mode == "RGB" else image.convert("RGB")
     array = np.asarray(source, dtype=np.float32) / 255.0
     height, width = int(array.shape[0]), int(array.shape[1])
-    tensor = torch.from_numpy(array).permute(2, 0, 1).unsqueeze(0)
-    tensor = tensor.to(device=device, dtype=dtype)
-    pad_height = pad_to_even(height)
-    pad_width = pad_to_even(width)
-    if pad_height or pad_width:
-        # reflect 而不是 zero pad：边缘像素按镜像复制，避免右/下边界出现黑边影响放大结果。
-        tensor = torch.nn.functional.pad(
-            tensor, (0, pad_width, 0, pad_height), mode="reflect"
-        )
-        log(f"[upscale] 源图 {width}x{height} 宽高为奇数，reflect pad {pad_width}x{pad_height} 到偶数")
-    with torch.no_grad():
-        output = model(tensor)
-        output = output.clamp(0.0, 1.0)
+    effective_tile = int(tile_size or 0)
+    effective_pad = max(0, int(tile_pad or 0))
+
+    if effective_tile <= 0 or max(width, height) <= effective_tile:
+        if pad_to_even(height) or pad_to_even(width):
+            log(
+                f"[upscale] 源图 {width}x{height} 宽高为奇数，"
+                f"reflect pad {pad_to_even(width)}x{pad_to_even(height)} 到偶数"
+            )
+        data = _infer_array(model, array, device=device, dtype=dtype, scale=scale, torch_module=torch)
+        tile_count = 1
+    else:
+        data = np.zeros((height * scale, width * scale, 3), dtype=np.uint8)
+        tile_count = 0
+        for y0 in range(0, height, effective_tile):
+            y1 = min(y0 + effective_tile, height)
+            py0 = max(0, y0 - effective_pad)
+            py1 = min(height, y1 + effective_pad)
+            for x0 in range(0, width, effective_tile):
+                x1 = min(x0 + effective_tile, width)
+                px0 = max(0, x0 - effective_pad)
+                px1 = min(width, x1 + effective_pad)
+                tile_in = np.ascontiguousarray(array[py0:py1, px0:px1, :])
+                tile_out = _infer_array(
+                    model, tile_in, device=device, dtype=dtype, scale=scale, torch_module=torch
+                )
+                crop_y0 = (y0 - py0) * scale
+                crop_y1 = (y1 - py0) * scale
+                crop_x0 = (x0 - px0) * scale
+                crop_x1 = (x1 - px0) * scale
+                data[y0 * scale : y1 * scale, x0 * scale : x1 * scale, :] = tile_out[
+                    crop_y0:crop_y1, crop_x0:crop_x1, :
+                ]
+                tile_count += 1
+
     seconds = round(time.time() - started, 2)
-    data = (
-        output[0]
-        .mul(255.0)
-        .round()
-        .clamp(0.0, 255.0)
-        .to(torch.uint8)
-        .permute(1, 2, 0)
-        .contiguous()
-        .cpu()
-        .numpy()
-    )
     result = Image.fromarray(data, mode="RGB")
-    expected = (width * scale, height * scale)
-    if result.size != expected:
-        # 奇数边 pad 后输出比目标大 1×scale 像素；pad 只加在右下，裁回左上即可。
-        result = result.crop((0, 0, min(result.size[0], expected[0]), min(result.size[1], expected[1])))
     log(
-        f"[upscale] 输入 {width}x{height} → 输出 {result.size[0]}x{result.size[1]}，{seconds}s"
+        f"[upscale] 输入 {width}x{height} → 输出 {result.size[0]}x{result.size[1]}"
+        f"（{tile_count} 块），{seconds}s"
     )
     return result

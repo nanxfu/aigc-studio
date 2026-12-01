@@ -170,9 +170,10 @@ export const LIMITS = {
   cfg: { min: 0, max: 20 },
   count: { min: 1, max: 4 },
   // 图生图（M3）参考图：maxBytes 是原始图片字节上限（Host 与 daemon 双重校验，
-  // 受 `remoteGenerateMaxBytes`（base64 后体积）约束）；解码后长边超过 maxEdge 由远端
+  // 受 `remoteGenerateMaxBytes`（base64 后体积）约束）；放宽到 24 MiB 以覆盖高清放大
+  // 后的 2656²~4096² PNG 再次进入重绘/扩图/抠图链路；解码后长边超过 maxEdge 由远端
   // 按比例缩小（不超过 minEdge 的图直接拒绝），避免小图放大出噪点、大图占显存。
-  reference: { maxBytes: 8 * 1024 * 1024, maxEdge: 1536, minEdge: 128 },
+  reference: { maxBytes: 24 * 1024 * 1024, maxEdge: 1536, minEdge: 128 },
   // 模型原生参考生图（阶段十五 Phase C1，`supportsReference`）的独立口径：
   // 与 `reference` 的单图垫图（img2img / 局部重绘，尺寸跟随参考图）完全隔离——
   // 原生参考走基础管线 `image=[PIL...]` 条件，宽高严格取请求值，没有 strength / mask 语义。
@@ -244,9 +245,10 @@ export const IMPORT = {
  * 远端走轻量超分（Real-ESRGAN RRDBNet x2，纯 torch 权重，不占扩散模型显存），
  * 输入是画廊里已有的一张作品，输出固定 `factor` 倍，作为该作品的派生子版本。
  *
- * 为什么用「长边」限制而不是宽高独立限制：2× 之后输出长边翻倍，2560 已接近
- * 隧道单次轮询能稳定传回的体量（PNG base64 约 7~10 MB）；输入上限 1280 同时
- * 覆盖工作台默认的 1:1（1024）与 16:9（1280×720）画幅，超过时要用户先缩小画幅。
+ * 为什么用「长边」限制而不是宽高独立限制：2× 之后输出长边翻倍；远端超分采用
+ * 自适应瓦片分块推理 + 协议 v2 二进制 `/artifact` 流式传输，本机端侧采用固定
+ * 192px 瓦片分块推理，两端均可稳定支持 2048 → 4096（覆盖 Qwen-Image 1328/1664、
+ * 扩图 1536、DALL·E 1792 等常见画幅并直接 2× 放大至 4K 级）。
  *
  * 数值随 `daemonContract().limits.upscale` 下发远端，Host / Client 引用同一份。
  */
@@ -254,18 +256,18 @@ export const UPSCALE = {
   // 记录到 meta.presetId 的超分模型标识（不是可选的扩散预设，不进模型选择器）。
   id: 'realesrgan-x2plus',
   factor: 2,
-  maxInputEdge: 1280,
-  maxOutputEdge: 2560,
+  maxInputEdge: 2048,
+  maxOutputEdge: 4096,
 }
 
 /**
  * 本机端侧超分回传边界（M3.5 Phase D）。
  *
- * 只属于渲染进程 → Host 的保存请求，不下发远端 Worker；2560×2560 的摄影图
- * 通常远低于 32 MiB，同时防止异常响应写爆本地磁盘。
+ * 只属于渲染进程 → Host 的保存请求，不下发远端 Worker；4096×4096 的高细节摄影
+ * PNG 通常 15~35 MiB，放宽到 64 MiB 留足余量，同时防止异常响应写爆本地磁盘。
  */
 export const LOCAL_UPSCALE = Object.freeze({
-  maxSaveBytes: 32 * 1024 * 1024,
+  maxSaveBytes: 64 * 1024 * 1024,
 })
 
 /**
@@ -853,7 +855,7 @@ export const TIMEOUTS = {
   // 超窗重投会重新入队出图（重复消耗 GPU），所以必须限次。
   remoteJobResumeMaxAttempts: 2,
   remoteShutdownMs: 3000,
-  remoteGenerateMaxBytes: 32 * 1024 * 1024,
+  remoteGenerateMaxBytes: 48 * 1024 * 1024,
   // 二进制产物下载（协议 v2）：单张整体预算、断点续传重试次数与体积上限。
   // 体积上限同时是「误连到非 Worker 服务」的护栏：256MB 足够 8K PNG，不会把磁盘写满。
   remoteArtifactMs: 180000,

@@ -262,6 +262,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/session/start` | 启动远端 GPU 会话（幂等） |
 | POST | `/api/session/stop` | 关机 |
 | POST | `/api/generate` | 提交生图任务 |
+| POST | `/api/runtime-plan/preview` | 只读预检当前来源的维护方案，返回身份、未知/下载/就绪状态与阻塞原因；不创建任务、启动会话或下载文件 |
 | GET | `/api/job?id=` | 查询单个任务 |
 | POST | `/api/job/cancel` | 取消任务（排队/等待会话立即失效；运行中合作式停止） |
 | GET | `/api/jobs?limit=` | 查询任务列表与队列概况 |
@@ -586,7 +587,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `presetId` | string | 可选，未知 id 回退默认预设；`upscale` 忽略该字段 |
 | `variantId` | string | 云端未传或 `auto` 使用全精度 `full`，显式量化档返回 400；云端 `quality` 为 BF16。本机提供 Q4/Q8，Klein 4B 未传/`auto`/旧 `full` 解析为 `local-q4`，另支持 `local-q8` / `quality-q4` / `quality-q8`；RealVisXL、Z-Image、Klein 9B、Qwen 本机 `full` 表示默认 Q4、`local-q8` 表示 Q8。具体档须命中实际本机资产，不静默回退 |
 | `lora` | object | 可选风格：内置 `{ id, scale? }`、HF `{ repo, weight, family?, basePresetId?, compatibleModes?, scale?, trigger? }` 或本机 `{ source: 'local', assetId, scale?, trigger? }`；只用于 `tool=generate`（含图生图/蒙版重绘）。Host 校验底座/模式，本地资产从托管记录恢复兼容范围，只允许 `local-gpu` |
-| `width` / `height` | integer | 256~1536，按 8 的倍数对齐；缺省取预设 `size`。`upscale` 传源图宽高（长边不得超过 `UPSCALE.maxInputEdge` = 1280）；`outpaint` 传扩张后画布宽高 |
+| `width` / `height` | integer | 256~1536，按 8 的倍数对齐；缺省取预设 `size`。`upscale` 传源图宽高（长边不得超过 `UPSCALE.maxInputEdge` = 2048）；`outpaint` 传扩张后画布宽高 |
 | `steps` | integer | 1~60；缺省取预设 `steps` |
 | `cfg` | number | 0~20；缺省取预设 `cfg` |
 | `seed` | integer | 0~2147483647；省略则随机。多张时第 `i` 张为 `seed + i` |
@@ -733,8 +734,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 - 请求体只需要 `reference`（源图，`path` 或 `image` 二选一）与源图宽高：`presetId` / `steps` /
   `cfg` / `seed` / `count` 不参与（`count` 固定 1、`waitSeconds` / `autoStart` 语义不变）。
   `reference` 不允许带 `mask` / `strength`（带了返回 400 `invalid_request`）。
-- 上限：源图长边 ≤ `UPSCALE.maxInputEdge`（1280），超过时 Host 入队前 400；远端只接受
-  PNG / JPEG 且长边 ≥ `LIMITS.reference.minEdge`。输出长边 = 源 × 2（≤ 2560）。
+- 上限：源图长边 ≤ `UPSCALE.maxInputEdge`（2048），超过时 Host 入队前 400；远端只接受
+  PNG / JPEG 且长边 ≥ `LIMITS.reference.minEdge`。输出长边 = 源 × 2（≤ 4096）。
 - 产物作为源图的派生子版本：`meta.json` 记 `sourceImage` / `rootImage` / `upscale: true` /
   `upscaleScale: 2` / `upscaleSource: { width, height }`，与「局部重绘 / 整图重绘」共用同一棵版本树。
 - 远端差异：`tool=upscale` 时远端不读 `pipeline`、不加载扩散模型；任务结果项带
@@ -972,13 +973,15 @@ SVG / JSON 通道没有像素尺寸，`width` / `height` 为 `null`；文件不�
 
 #### `POST /api/local-upscale`
 
-本机端侧 Real-ESRGAN 2× 放大完成后的结果落盘（M3.5 Phase D S3）。推理、固定瓦片与重叠融合都在渲染进程完成，Host 不读取源图像素、不占任务队列、也不需要云端会话。
+本机端侧 Real-ESRGAN 2× 放大完成后的结果落盘（M3.5 Phase D S3）。推理、固定瓦片与重叠融合都在渲染进程完成，同时在前端接入顶栏任务队列（支持排队、进度/ETA、取消与完成回看），Host 侧负责校验与标准落盘。
 
-- **请求体**：`{ "data": "data:image/png;base64,…", "sourcePath": "outputs/…/01.png", "width": 2048, "height": 2048, "model": "realesrgan-x2plus-fp16", "ep": "webgpu", "elapsedMs": 3210 }`
-  - `data`：PNG / JPEG dataURL 或裸 base64，解码后不超过 `LOCAL_UPSCALE.maxSaveBytes`（32 MiB）；
+- **请求形态（兼容两种）**：
+  - **推荐二进制直传**：`Content-Type: image/png`（或 `application/octet-stream`），请求体为原始 PNG 字节流，元数据通过 query（`sourcePath` / `width` / `height` / `prompt` / `model` / `ep` / `elapsedMs`）传递，避免 base64 33% 膨胀与主线程 JSON 序列化卡顿；
+  - **兼容 JSON 形态**：`{ "data": "data:image/png;base64,…", "sourcePath": "outputs/…/01.png", "width": 2656, "height": 2656, "model": "realesrgan-x2plus-fp16", "ep": "webgpu", "elapsedMs": 3210 }`；
+  - 图片载荷不超过 `LOCAL_UPSCALE.maxSaveBytes`（64 MiB）；
   - `sourcePath`：当前工作区 `outputs/` 内的来源作品，必须真实存在；
   - `width` / `height` 可选，用于与图片头交叉校验；`model` / `ep` / `elapsedMs` 只写入溯源信息。
-- **校验**：图片魔数与宽高解析、输出长边不超过 `UPSCALE.maxOutputEdge`（2560）、来源路径防越界。
+- **校验**：图片魔数与宽高解析、输出长边不超过 `UPSCALE.maxOutputEdge`（4096）、来源路径防越界。
 - **落盘**：复用 `saveJobOutput` 写标准产物目录，`tool: "upscale"`、`meta.upscale = true`、`meta.upscaleScale = 2`、`meta.upscaleSource`、`sourceImage` / `rootImage` 全部与远端超分一致；设备记为「端侧 ONNX · WebGPU/WASM」。
 - **响应**：`{ "ok": true, "entry": { "image": { "path", "url", "width", "height", … }, "item": <与 /history 条目同形> } }`
 - **错误**：`400 invalid_body`、`400 invalid_request`（非图片 / 超限 / 宽高不一致）、`400 invalid_path`（来源不存在或越界）、`500 internal_error`。
@@ -1676,7 +1679,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 
 - **描述**：把工作区 `outputs/` 里已有的一张作品高清放大 `UPSCALE.factor`（2）倍
   （Real-ESRGAN 轻量超分，不加载扩散模型、不占扩散显存）。只支持 PNG / JPEG，源图长边不超过
-  `UPSCALE.maxInputEdge`（1280px）；输出作为该作品的派生子版本归档到 `outputs/`，
+  `UPSCALE.maxInputEdge`（2048px）；输出作为该作品的派生子版本归档到 `outputs/`，
   可在 `imagen_history` 与版本树里看到（类型为「高清放大」）。
 - **输入参数**（`additionalProperties: false`，必填 `path`）：
 
@@ -2199,7 +2202,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 1. **高清放大（`upscale`，instant 形态）**：动作坞点「高清放大」即提交，不进入编辑态、没有参数表单。
    源图固定按 `UPSCALE.factor`（2）倍放大（Real-ESRGAN 轻量超分，远端不加载扩散模型）。
-   选中作品的长边超过 `UPSCALE.maxInputEdge`（1280px）时前置校验拦下并提示「源图过大」，
+   选中作品的长边超过 `UPSCALE.maxInputEdge`（2048px）时按钮置灰并提示当前尺寸与上限，
    不发请求、不占队列；旧记录没有宽高时放行，由远端解码后兜底。提交成功提示「已提交高清放大任务」，
    任务走同一条生图流水线；完成后产物作为源图的子版本归档（`meta.upscale = true` /
    `upscaleScale` / `upscaleSource`），版本面板类型显示「高清放大」，支持「对比原图」拉帘与「重新生成」。
@@ -2535,11 +2538,27 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 4. **全局算力监管与借用会话防隐身**：切入「工坊」与「作品库」后，顶栏仍保留算力胶囊、队列与设置入口以统一监管全局串行队列和远端会话生命周期；当后台活跃云端会话（例如工坊借用了 `kaggle` 或按秒计费的 `salad`）与创作配置 `compute.provider`（如 `cloud-api`）不一致时，顶栏算力胶囊需显式露出借用中的活跃会话状态并直达日志与关机/断开按钮，防止出现隐形计费或配额占用。
    - 会话快照提供 `startedByJob` / `startedByWorkshopJob` / `workshopUsed`；`session.json` 可选保存 `startInitiator` 与 `workshopUsed`，旧记录缺字段时分别按 `null` / `false` 恢复。仅云端工坊任务标记云会话，本机 CUDA 工坊任务不会。
 
+### 5.31 创作上下文与可恢复操作（2026-11-29）
+
+本节更新此前关于新建、切模型、导入锁定及作品库主点击的约定，以本节为准。
+
+1. **切换不清输入**：助手尚未发送的文字属于工作区对话状态；切换参数表单、作品库、工坊后仍保留。切换工作区隔离输入，返回原工作区可恢复。
+2. **换模型只换配置**：保留当前作品、提示词、种子与显式参考图，按目标模型调整必要的兼容参数。不自动把当前作品加入参考槽、不自动新建画布；使用原图必须点击“设为参考图”。
+3. **新建创作保留旧稿**：先托管当前表单，再打开空白画布并保留当前面板模式。多份空白草稿在作品条显示为“保留的草稿”，可点回恢复。发布一个草稿只清理该草稿，其它草稿保留；卡片读数来自对应草稿快照。
+4. **清空对话可撤销**：单会话入口明确命名“清空对话”，保留最近一次清空前的消息和未发送文字供撤销，恢复入口跨面板切换保留。清空和恢复按顺序写入持久化，旧请求不得回填已清空的线程；撤销能力限当前挂载会话，不承诺跨应用重启。
+5. **导入图限制作用域**：无原始生成参数的图片仍禁止按原参数重抽，但允许助手输入、澄清、参考图操作及用户确认的新提案。提交新提案进入新画布流程，不把导入文件名当原始提示词。
+6. **作品库就地预览**：图片与视频主点击就地打开大图/播放预览，“在工作台打开”和“重绘编辑”才进入创作台。返回作品库保留搜索词、模型/收藏筛选与滚动位置；切换工作区不沿用旧库筛选。
+7. **明确生成对象**：作品动作“再抽一张”使用该作品原参数、随机种子与单张数量，不使用左栏改动；提示文字说明此区别。助手模式只保留助手内灵感入口，避免同时修改隐藏表单。
+
 ### 5.32 模型与出图档位的目标交互（2026-11-30，Host 显式绑定已实现、自动推荐与 UI 待迁移）
 
 实施契约、当前模型盘点与验收见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md)。本节定义整体目标，当前已实施范围以下面的 Host 进展为准。
 
 2026-11-30 Host 实施进展：新方案请求已支持档位/旧精度一致性校验、入队固定 plan 修订、精确历史身份复现、准备/启动/生成和产物绑定；旧请求保持兼容。指定本机 HTTP 链路已验收，自动精度推荐与 UI 迁移尚未上线，详见 [Host 第二阶段记录](MODEL_RUNTIME_HOST2_REPORT.md)。
+
+后续环境接入：`POST /api/runtime-plan/preview` 只读采集当前来源的引擎、设备资源与已校验文件缓存；生成/启动/准备复用同一事实来源，异步提交在探测前固定来源与请求。未连接云端不租机，核显共享内存不当作独立显存，未知资源不显示就绪。历史证据已关联，RealVisXL 指定设备为 product 级；自动推荐仍待资源范围验收，见[环境记录](MODEL_RUNTIME_ENVIRONMENT_REPORT.md)。
+
+云端档位状态：Klein 极速与 Qwen 档已有各自范围内的固定链路验收。Klein Base 已校验固定权重并完成双 T4 模型加载，但尚无 Host 出图结果，因此保持未验收且不自动推荐；这不改变已通过档位的状态。详见[云端验收记录](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。
 
 1. **模型 + 体验档位**：用户选择模型；单方案模型直接采用默认，有经过验证的区别才提供极速/质量。原版、蒸馏、Q4/Q8和运行引擎由内部执行方案维护，不作为默认必选项。
 2. **方案自动、后果透明**：先在当前已选来源内匹配精度/引擎，后续再按算力偏好与授权预算跨源。界面显示就绪、增量下载、合理依据的等待/费用与解决动作；切换模型/档位本身不启动或租机。

@@ -326,7 +326,7 @@ async function main() {
     // 超限源图：Host 读头部后按 UPSCALE.maxInputEdge 拒绝，不提交队列。
     const largeDir = join(workspace, 'imagen-output', '20260101-000000-upscale-large')
     await mkdir(largeDir, { recursive: true })
-    await writeFile(join(largeDir, '01.png'), headerOnlyPng(1536, 1024))
+    await writeFile(join(largeDir, '01.png'), headerOnlyPng(UPSCALE.maxInputEdge + 64, 1024))
     const tooLarge = await tool('imagen_upscale').execute({
       path: 'imagen-output/20260101-000000-upscale-large/01.png',
     })

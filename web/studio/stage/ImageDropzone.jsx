@@ -42,7 +42,7 @@ import {
   hasWorkDragPayload,
   workDragPathOf,
 } from '../drag.js'
-import { dataUrlBytesOf, readFileAsDataUrl, transcodeWebpDataUrl } from '../imageFile.js'
+import { dataUrlBytesOf, optimizeOversizedImageDataUrl, readFileAsDataUrl, transcodeWebpDataUrl } from '../imageFile.js'
 import { Icon } from '../icons.jsx'
 
 /** 与契约 `IMPORT.mimeTypes` 对应的 accept 串（浏览器只做文件选择框过滤，真正的校验在逻辑层）。 */
@@ -135,8 +135,14 @@ export function ImageDropzone(props) {
       return
     }
     const fileError = importFileErrorOf(file)
-    if (fileError) {
-      // 体积提示要带上限：MiB 读数与契约一致（8 MiB）。
+    const canAutoOptimize = fileError === 'studio.import.tooLarge'
+      && Boolean(importMimeOf(file))
+      && typeof Image === 'function'
+      && typeof document === 'object'
+      && document !== null
+      && typeof document.createElement === 'function'
+    if (fileError && !canAutoOptimize) {
+      // 体积提示要带上限：MiB 读数与契约一致。
       toast(fileError, fileError === 'studio.import.tooLarge' ? { size: importMaxMiB() } : null)
       return
     }
@@ -145,15 +151,21 @@ export function ImageDropzone(props) {
     toast('studio.import.importing')
     try {
       const rawDataUrl = await readFileAsDataUrl(file)
-      const precheck = importPrecheckOf({ file, dataUrl: rawDataUrl })
+      const precheck = canAutoOptimize
+        ? { ok: true, mime: importMimeOf(file), dataUrl: rawDataUrl, name: String(file.name || '').trim() }
+        : importPrecheckOf({ file, dataUrl: rawDataUrl })
       if (!precheck.ok) {
         toast(precheck.errorKey, precheck.params)
         return
       }
-      const uploadDataUrl = precheck.mime === 'image/webp'
+      let uploadDataUrl = precheck.mime === 'image/webp'
         ? await transcodeWebpDataUrl(precheck.dataUrl, { maxBytes: IMPORT.maxBytes })
         : precheck.dataUrl
-      if (precheck.mime === 'image/webp' && dataUrlBytesOf(uploadDataUrl) > IMPORT.maxBytes) {
+      if (dataUrlBytesOf(uploadDataUrl) > IMPORT.maxBytes) {
+        const optimized = await optimizeOversizedImageDataUrl(uploadDataUrl, { maxBytes: IMPORT.maxBytes })
+        uploadDataUrl = optimized.dataUrl
+      }
+      if (dataUrlBytesOf(uploadDataUrl) > IMPORT.maxBytes) {
         toast('studio.import.tooLarge', { size: importMaxMiB() })
         return
       }

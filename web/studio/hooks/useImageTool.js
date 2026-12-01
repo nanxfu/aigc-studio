@@ -24,13 +24,13 @@
 
 import React from 'react'
 
-import { LIMITS, OUTPAINT, OUTPAINT_ENGINE } from '../../../shared/contract.js'
+import { LIMITS, OUTPAINT, OUTPAINT_ENGINE, UPSCALE } from '../../../shared/contract.js'
 import { negativePromptActive } from '../../../shared/models-guide.js'
 import { styleLoraCompatibility } from '../../../shared/game-styles.js'
 import { activeQualityModeOf, modeSwitchPatch, variantRequestOf } from '../../../shared/variants.js'
 
 import { saveLocalUpscale as saveLocalUpscaleRequest, submitGenerate } from '../../api/resources.js'
-import { formatText, positiveSize } from '../../logic/format.js'
+import { formatDuration, formatText, positiveSize } from '../../logic/format.js'
 import { isBareImportOf, presetLabelOf } from '../../logic/generate.js'
 import { presetAvailableForProvider } from '../../logic/preset.js'
 import { referenceUrlOf } from '../../logic/reference.js'
@@ -62,6 +62,58 @@ import {
 import { OUTPAINT_EXPAND_ID, outpaintAnchorOf, outpaintRatioIdOf } from '../../logic/outpaint.js'
 import { runLocalUpscale as runLocalUpscaleEngine } from '../../logic/localUpscale.js'
 import { runConditionsOf } from '../../logic/runConditions.js'
+
+function epDisplayLabel(ep) {
+  if (ep === 'webgpu') return 'WebGPU'
+  if (ep === 'wasm') return 'CPU'
+  return ''
+}
+
+/** 将本机放大阶段信息格式化为舞台状态条与任务队列共用的可读文案（含引擎与剩余时间）。 */
+export function formatLocalUpscaleStage(t, info) {
+  if (!info || typeof info !== 'object') return ''
+  const stage = String(info.stage || 'preparing')
+  if (stage === 'queued') return t('studio.progress.queued')
+  if (stage === 'downloading') {
+    const pct = Math.max(0, Math.min(100, Math.round((Number(info.downloadedBytes) / Math.max(1, Number(info.totalBytes))) * 100)))
+    return formatText(t('studio.imageTool.localUpscaleDownloading'), { pct })
+  }
+  if (stage === 'loading') return t('studio.imageTool.localUpscaleLoading')
+  if (stage === 'tiles' || stage === 'inferring') {
+    const total = Number(info.total) || 0
+    if (total <= 0) return t('studio.imageTool.localUpscaleLoading')
+    const done = Number(info.done) || 0
+    const ep = epDisplayLabel(info.ep)
+    const base = ep
+      ? formatText(t('studio.imageTool.localUpscaleTilesDetail'), { ep, done, total })
+      : formatText(t('studio.imageTool.localUpscaleTiles'), { done, total })
+    const etaMs = Number(info.etaMs)
+    if (Number.isFinite(etaMs) && etaMs >= 1000) {
+      const eta = formatText(t('studio.imageTool.localUpscaleEta'), { time: formatDuration(t, etaMs) })
+      return `${base} · ${eta}`
+    }
+    return base
+  }
+  if (stage === 'encoding' || stage === 'saving') return t('studio.imageTool.localUpscaleSaving')
+  return t('studio.imageTool.localUpscalePreparing')
+}
+
+/** 将底层 WebGPU / ONNX / 网络异常归一为可读提示，避免直接暴露英文堆栈。 */
+function friendlyLocalUpscaleError(t, error) {
+  const raw = String(error?.message ?? error ?? '').trim()
+  if (!raw) return t('studio.imageTool.localUpscaleFailedGeneric')
+  if (/[\u4e00-\u9fff]/.test(raw)) return raw
+  if (/webgpu|adapter|gpu|device lost/i.test(raw)) {
+    return '本机 WebGPU 图形设备不可用或已重置，请重试或切换远端 GPU'
+  }
+  if (/out of memory|oom|allocation/i.test(raw)) {
+    return '本机显存/内存不足，请关闭部分页面后重试或切换远端 GPU'
+  }
+  if (/network|fetch|timeout|abort/i.test(raw)) {
+    return '本机模型下载或通信中断，请检查网络后重试'
+  }
+  return t('studio.imageTool.localUpscaleFailedGeneric')
+}
 
 /** 扩图草稿的默认比例与锚点：默认「四边扩 20%」、内容居中。 */
 function defaultOutpaint() {
@@ -173,6 +225,7 @@ export function useImageTool({
   imageApi = null,
   onSubmitted,
   onLocalUpscaled,
+  onLocalUpscaleQueued,
   currentPresetId,
   currentForm = null,
   initialWorkDrafts,
@@ -198,9 +251,14 @@ export function useImageTool({
   const [draft, setDraft] = React.useState(() => emptyDraft())
   const [editorOpen, setEditorOpen] = React.useState(false)
   const [submitting, setSubmitting] = React.useState(false)
-  // 本机放大是渲染进程内的长任务：单独维护进度与取消，不伪造队列任务。
+  // 本机放大任务队列：与顶栏任务队列共用同一套 job 形状，支持串行排队、实时进度/ETA、取消与完成回看。
   const [localUpscale, setLocalUpscale] = React.useState(null)
+  const [localUpscaleJobs, setLocalUpscaleJobs] = React.useState([])
   const localUpscaleAbortRef = React.useRef(null)
+  const localUpscaleQueueRef = React.useRef([])
+  const localUpscaleActiveIdRef = React.useRef('')
+  const localUpscaleRunningRef = React.useRef(false)
+  const localUpscaleSeqRef = React.useRef(0)
   // 成功提交过的任务信息：失败重试恢复 / 阶段十三的幽灵节点从这里取底图与请求体。
   const [pendingTool, setPendingTool] = React.useState(null)
   // 事件回调里要读最新草稿（不依赖渲染闭包），风格与 useStudioForm 的 formRef 一致。
@@ -469,7 +527,15 @@ export function useImageTool({
       targetPrompt: target.prompt,
     })
     if (blocked) {
-      ui.showToast(t(blocked))
+      if (blocked === 'studio.imageTool.upscaleTooLarge' && target.width && target.height) {
+        ui.showToast(formatText(t('studio.imageTool.upscaleTooLargeDetail'), {
+          width: target.width,
+          height: target.height,
+          max: UPSCALE.maxInputEdge,
+        }))
+      } else {
+        ui.showToast(t(blocked))
+      }
       return false
     }
     const body = buildUpscaleToolBody({ target, targetPrompt: target.prompt })
@@ -477,12 +543,13 @@ export function useImageTool({
       ui.showToast(t('studio.imageTool.blockedTarget'))
       return false
     }
-    const preferLocal = ['local-gpu', 'cloud-api'].includes(targetProvider) || (typeof shouldUseLocalUpscale === 'function'
-      ? shouldUseLocalUpscale() === true
-      : false)
+    const preferLocal = typeof shouldUseLocalUpscale === 'function'
+      ? shouldUseLocalUpscale(targetProvider) === true
+      : ['local-gpu', 'cloud-api'].includes(targetProvider)
     if (tool.id === 'upscale' && preferLocal) {
-      // 当前包装器已持锁；端侧执行器沿用自己的同一把锁与取消流程。
+      // 立即释放提交闸门，允许用户继续为其它作品排队本机放大。
       inFlightRef.current = false
+      setSubmitting(false)
       return sendLocalUpscale(tool, target)
     }
     inFlightRef.current = true
@@ -514,37 +581,98 @@ export function useImageTool({
     }
   }
 
-  /**
-   * 本机端侧 2× 放大：WebGPU FP16 优先、WASM FP32 兜底，固定瓦片 + 重叠融合。
-   * 结果经 Host 按标准 upscale 产物落盘，成功后切到新子版本。
-   */
-  async function sendLocalUpscale(tool, target) {
-    if (inFlightRef.current) return false
-    const runner = typeof runLocalUpscaleImpl === 'function' ? runLocalUpscaleImpl : runLocalUpscaleEngine
-    const saver = typeof saveLocalUpscaleImpl === 'function' ? saveLocalUpscaleImpl : saveLocalUpscaleRequest
+  function patchLocalUpscaleJob(jobId, updater) {
+    setLocalUpscaleJobs((previous) => previous.map((item) => {
+      if (item.id !== jobId) return item
+      return typeof updater === 'function' ? updater(item) : { ...item, ...updater }
+    }))
+  }
+
+  function removeLocalUpscaleJob(jobId) {
+    setLocalUpscaleJobs((previous) => previous.filter((item) => item.id !== jobId))
+  }
+
+  function dismissLocalUpscaleJob(jobId) {
+    const id = typeof jobId === 'string' ? jobId.trim() : ''
+    if (!id) return false
+    let removed = false
+    setLocalUpscaleJobs((previous) => {
+      const next = previous.filter((item) => {
+        const drop = item.id === id && (item.status === 'done' || item.status === 'failed')
+        if (drop) removed = true
+        return !drop
+      })
+      return next
+    })
+    return removed
+  }
+
+  function clearFinishedLocalUpscaleJobs() {
+    let removed = 0
+    setLocalUpscaleJobs((previous) => previous.filter((item) => {
+      const drop = item.status === 'done' || item.status === 'failed'
+      if (drop) removed += 1
+      return !drop
+    }))
+    return removed
+  }
+
+  async function runOneLocalUpscale(entry) {
+    const { id, tool, target, runner, saver } = entry
     const controller = new AbortController()
     localUpscaleAbortRef.current = controller
-    inFlightRef.current = true
-    setSubmitting(true)
-    setLocalUpscale({ stage: 'preparing', pct: 0, targetPath: target.path })
-    ui.setError(null)
+    localUpscaleActiveIdRef.current = id
+    const startedAt = new Date().toISOString()
+    const startedMs = Date.now()
+    let warnedSlowWasm = false
+
+    const initialStage = { stage: 'preparing', pct: 0, targetPath: target.path, jobId: id }
+    setLocalUpscale(initialStage)
+    patchLocalUpscaleJob(id, {
+      status: 'running',
+      stageCode: 'running',
+      stageLabel: formatLocalUpscaleStage(t, initialStage),
+      startedAt,
+    })
+
     try {
       const upscaled = await runner({
         sourceUrl: target.url,
         signal: controller.signal,
         onStage: (info) => {
           if (!info || typeof info !== 'object') return
-          setLocalUpscale((previous) => ({
-            ...(previous || {}),
-            ...info,
-            targetPath: target.path,
+          if (info.slowWasm && !warnedSlowWasm) {
+            warnedSlowWasm = true
+            ui.showToast(t('studio.imageTool.localUpscaleSlowWasm'))
+          }
+          const nextInfo = { ...info, targetPath: target.path, jobId: id }
+          setLocalUpscale((previous) => ({ ...(previous || {}), ...nextInfo }))
+          const done = Number(info.done)
+          const total = Number(info.total)
+          patchLocalUpscaleJob(id, (prev) => ({
+            ...prev,
+            stageCode: 'running',
+            stageLabel: formatLocalUpscaleStage(t, { ...(prev.progress || {}), ...nextInfo }),
+            progress: {
+              ...(prev.progress || {}),
+              ...(Number.isFinite(done) && Number.isFinite(total) && total > 0 ? { step: done, steps: total } : {}),
+              ...(Number.isFinite(Number(info.pct)) ? { pct: Number(info.pct) } : {}),
+              ...(info.ep ? { ep: info.ep } : {}),
+              ...(Number.isFinite(Number(info.etaMs)) ? { etaMs: Number(info.etaMs) } : {}),
+              ...(typeof info.slowWasm === 'boolean' ? { slowWasm: info.slowWasm } : {}),
+            },
           }))
         },
       })
-      if (!upscaled?.data) throw new Error('本机放大没有返回图片')
-      setLocalUpscale((previous) => ({ ...(previous || {}), stage: 'saving', pct: 99, targetPath: target.path }))
+      if (!upscaled?.blob && !upscaled?.data) throw new Error('本机放大没有返回图片')
+      const savingInfo = { stage: 'saving', pct: 99, targetPath: target.path, jobId: id }
+      setLocalUpscale((previous) => ({ ...(previous || {}), ...savingInfo }))
+      patchLocalUpscaleJob(id, {
+        stageLabel: formatLocalUpscaleStage(t, savingInfo),
+      })
       const result = await alive(saver({
-        data: upscaled.data,
+        blob: upscaled.blob || undefined,
+        data: upscaled.data || undefined,
         sourcePath: target.path,
         width: upscaled.width,
         height: upscaled.height,
@@ -555,17 +683,35 @@ export function useImageTool({
       }))
       if (!result) return false
       if (!result.ok || !result.data?.entry?.image) {
-        ui.fail(result.code || 'local_upscale_failed', result.message || '')
+        const reason = friendlyLocalUpscaleError(t, { message: result.message || '' })
+        patchLocalUpscaleJob(id, {
+          status: 'failed',
+          stageCode: 'failed',
+          finishedAt: new Date().toISOString(),
+          seconds: Math.max(0.1, Math.round((Date.now() - startedMs) / 100) / 10),
+          error: { code: result.code || 'local_upscale_failed', message: reason },
+        })
+        ui.showToast(formatText(t('studio.imageTool.localUpscaleFailed'), { reason }))
         return false
       }
-      const entry = result.data.entry
-      setLocalUpscale(null)
+      const savedEntry = result.data.entry
+      const finishedAt = new Date().toISOString()
+      const seconds = Math.max(0.1, Math.round((Date.now() - startedMs) / 100) / 10)
+      patchLocalUpscaleJob(id, {
+        status: 'done',
+        stageCode: 'done',
+        stageLabel: '',
+        finishedAt,
+        seconds,
+        output: { images: [savedEntry.image] },
+      })
       ui.showToast(t('studio.imageTool.localUpscaleDone'))
       if (typeof onLocalUpscaled === 'function') {
         try {
-          onLocalUpscaled(entry, {
+          onLocalUpscaled(savedEntry, {
             tool: tool.id,
             target,
+            jobId: id,
             modelId: upscaled.modelId,
             ep: upscaled.ep,
             tiles: upscaled.tiles,
@@ -578,25 +724,114 @@ export function useImageTool({
       return true
     } catch (error) {
       if (error?.name === 'AbortError' || controller.signal.aborted) {
+        removeLocalUpscaleJob(id)
         ui.showToast(t('studio.imageTool.localUpscaleCancelled'))
       } else {
-        ui.fail(error?.code || 'local_upscale_failed', String(error?.message ?? error))
+        const reason = friendlyLocalUpscaleError(t, error)
+        patchLocalUpscaleJob(id, {
+          status: 'failed',
+          stageCode: 'failed',
+          finishedAt: new Date().toISOString(),
+          seconds: Math.max(0.1, Math.round((Date.now() - startedMs) / 100) / 10),
+          error: { code: error?.code || 'local_upscale_failed', message: reason },
+        })
+        ui.showToast(formatText(t('studio.imageTool.localUpscaleFailed'), { reason }))
       }
-      setLocalUpscale(null)
       return false
     } finally {
       if (localUpscaleAbortRef.current === controller) localUpscaleAbortRef.current = null
-      inFlightRef.current = false
-      setSubmitting(false)
+      if (localUpscaleActiveIdRef.current === id) localUpscaleActiveIdRef.current = ''
+      setLocalUpscale(null)
     }
   }
 
-  /** 取消本机放大：当前瓦片前退出，不产生半截产物。 */
-  function cancelLocalUpscale() {
+  async function drainLocalUpscaleQueue() {
+    if (localUpscaleRunningRef.current) return
+    localUpscaleRunningRef.current = true
     try {
-      localUpscaleAbortRef.current?.abort()
-    } catch {}
-    return true
+      while (localUpscaleQueueRef.current.length > 0) {
+        const next = localUpscaleQueueRef.current.shift()
+        if (!next || next.cancelled) {
+          next?.resolve?.(false)
+          continue
+        }
+        const ok = await runOneLocalUpscale(next)
+        next.resolve(ok)
+      }
+    } finally {
+      localUpscaleRunningRef.current = false
+    }
+  }
+
+  /**
+   * 本机端侧 2× 放大入队：WebGPU FP16 优先、CPU (WASM) FP32 兜底，固定瓦片 + 重叠融合。
+   * 任务进入与顶栏共用的队列列表，支持多图串行排队、实时进度/ETA、取消与完成回看。
+   */
+  function sendLocalUpscale(tool, target) {
+    const runner = typeof runLocalUpscaleImpl === 'function' ? runLocalUpscaleImpl : runLocalUpscaleEngine
+    const saver = typeof saveLocalUpscaleImpl === 'function' ? saveLocalUpscaleImpl : saveLocalUpscaleRequest
+    localUpscaleSeqRef.current += 1
+    const id = `local-upscale-${Date.now().toString(36)}-${localUpscaleSeqRef.current}`
+    const createdAt = new Date().toISOString()
+    const queuedJob = {
+      id,
+      localUpscale: true,
+      tool: 'upscale',
+      presetId: UPSCALE.id,
+      provider: 'local',
+      status: 'queued',
+      stageCode: 'queued',
+      stageLabel: t('studio.progress.queued'),
+      createdAt,
+      startedAt: null,
+      finishedAt: null,
+      seconds: null,
+      parentPath: target.path,
+      params: {
+        prompt: target.prompt || '',
+        width: target.width || null,
+        height: target.height || null,
+        reference: { sourcePath: target.path, upscale: true },
+      },
+      progress: null,
+      output: null,
+      error: null,
+    }
+    setLocalUpscaleJobs((previous) => [queuedJob, ...previous])
+    if (typeof onLocalUpscaleQueued === 'function') {
+      try {
+        onLocalUpscaleQueued(queuedJob, { tool: tool.id, target })
+      } catch {}
+    }
+    if (localUpscaleRunningRef.current) {
+      ui.showToast(t('studio.imageTool.localUpscaleQueued'))
+    }
+    return new Promise((resolve) => {
+      localUpscaleQueueRef.current.push({ id, tool, target, runner, saver, cancelled: false, resolve })
+      void drainLocalUpscaleQueue()
+    })
+  }
+
+  /** 取消本机放大：支持按 jobId 取消指定排队项或当前运行项；省略 jobId 取消当前运行项。 */
+  function cancelLocalUpscale(jobId) {
+    const targetId = typeof jobId === 'string' && jobId.trim() ? jobId.trim() : localUpscaleActiveIdRef.current
+    if (!targetId) return false
+    const queuedIndex = localUpscaleQueueRef.current.findIndex((item) => item.id === targetId)
+    if (queuedIndex >= 0) {
+      const [item] = localUpscaleQueueRef.current.splice(queuedIndex, 1)
+      item.cancelled = true
+      removeLocalUpscaleJob(targetId)
+      item.resolve(false)
+      ui.showToast(t('studio.imageTool.localUpscaleCancelled'))
+      return true
+    }
+    if (localUpscaleActiveIdRef.current === targetId) {
+      try {
+        localUpscaleAbortRef.current?.abort()
+      } catch {}
+      return true
+    }
+    return false
   }
 
   /**
@@ -975,7 +1210,10 @@ export function useImageTool({
     // 这里导出方便渲染测试与后续「大图预览里的放大按钮」复用。
     submitInstant,
     localUpscale,
+    localUpscaleJobs,
     cancelLocalUpscale,
+    dismissLocalUpscaleJob,
+    clearFinishedLocalUpscaleJobs,
     // 阶段十三：按作品路径缓存的未提交编辑草稿（LRU 8，会话内内存、不落盘）。
     workDrafts,
     clearWorkDraft,

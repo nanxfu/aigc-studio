@@ -10,7 +10,7 @@
 import { randomBytes } from 'node:crypto'
 
 import { LOCAL_UPSCALE, ROUTES, TIMEOUTS, UPSCALE } from '../../shared/contract.js'
-import { readJsonBody, sendError, sendJson } from '../http.js'
+import { readJsonBody, readRawBody, sendError, sendJson } from '../http.js'
 import { decodeImageData } from '../image-data.js'
 import { parseImageHeader } from '../image-meta.js'
 import { normalizeReference } from '../jobs/validator.js'
@@ -32,23 +32,48 @@ export function createLocalUpscaleRoutes({ ctx, log }) {
       path: ROUTES.localUpscaleSave.path,
       method: ROUTES.localUpscaleSave.method,
       async handler(req, res) {
-        let body
-        try {
-          body = await readJsonBody(req, { maxBytes: BODY_MAX_BYTES, strictObject: true })
-        } catch (error) {
-          return sendError(res, 400, 'invalid_body', String(error?.message ?? error))
+        const contentType = String(req?.headers?.['content-type'] ?? '').toLowerCase()
+        const isBinary = contentType.startsWith('image/') || contentType.startsWith('application/octet-stream')
+        let body = {}
+        let imageBuffer = null
+        if (isBinary) {
+          try {
+            imageBuffer = await readRawBody(req, LOCAL_UPSCALE.maxSaveBytes)
+          } catch (error) {
+            return sendError(res, 400, 'invalid_body', String(error?.message ?? error))
+          }
+          if (!imageBuffer || imageBuffer.length === 0) {
+            return sendError(res, 400, 'invalid_body', '缺少放大图片二进制载荷')
+          }
+          const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1')
+          const params = parsedUrl.searchParams
+          body = {
+            sourcePath: params.get('sourcePath') || '',
+            width: params.get('width'),
+            height: params.get('height'),
+            prompt: params.get('prompt') || '',
+            model: params.get('model') || '',
+            ep: params.get('ep') || '',
+            elapsedMs: params.get('elapsedMs'),
+          }
+        } else {
+          try {
+            body = await readJsonBody(req, { maxBytes: BODY_MAX_BYTES, strictObject: true })
+          } catch (error) {
+            return sendError(res, 400, 'invalid_body', String(error?.message ?? error))
+          }
+          if (typeof body?.data !== 'string' || !body.data.trim()) {
+            return sendError(res, 400, 'invalid_body', '缺少 data（dataURL 或 base64 字符串）')
+          }
+          const decoded = decodeImageData(body.data)
+          if (!decoded.ok) return sendError(res, 400, 'invalid_request', decoded.message)
+          imageBuffer = decoded.buffer
         }
-        if (typeof body?.data !== 'string' || !body.data.trim()) {
-          return sendError(res, 400, 'invalid_body', '缺少 data（dataURL 或 base64 字符串）')
-        }
-
-        const decoded = decodeImageData(body.data)
-        if (!decoded.ok) return sendError(res, 400, 'invalid_request', decoded.message)
-        if (decoded.buffer.length > LOCAL_UPSCALE.maxSaveBytes) {
+        if (imageBuffer.length > LOCAL_UPSCALE.maxSaveBytes) {
           const limitMb = Math.round((LOCAL_UPSCALE.maxSaveBytes / 1024 / 1024) * 10) / 10
           return sendError(res, 400, 'invalid_request', `放大结果超过 ${limitMb} MB 上限`)
         }
-        const header = parseImageHeader(decoded.buffer)
+        const header = parseImageHeader(imageBuffer)
         if (!header) return sendError(res, 400, 'invalid_request', '本机放大结果必须是 PNG / JPEG')
         if (Math.max(header.width, header.height) > UPSCALE.maxOutputEdge) {
           return sendError(
@@ -58,8 +83,8 @@ export function createLocalUpscaleRoutes({ ctx, log }) {
             `放大结果长边 ${Math.max(header.width, header.height)}px 超过 ${UPSCALE.maxOutputEdge}px 上限`,
           )
         }
-        const declaredWidth = Number(body.width)
-        const declaredHeight = Number(body.height)
+        const declaredWidth = body.width === null || body.width === undefined || body.width === '' ? NaN : Number(body.width)
+        const declaredHeight = body.height === null || body.height === undefined || body.height === '' ? NaN : Number(body.height)
         if (
           (Number.isFinite(declaredWidth) && Math.round(declaredWidth) !== header.width)
           || (Number.isFinite(declaredHeight) && Math.round(declaredHeight) !== header.height)
@@ -115,7 +140,7 @@ export function createLocalUpscaleRoutes({ ctx, log }) {
         let saved
         try {
           saved = await saveJobOutput(ctx, job, [{
-            image_b64: decoded.buffer.toString('base64'),
+            image_b64: imageBuffer.toString('base64'),
             width: header.width,
             height: header.height,
             sourceWidth,

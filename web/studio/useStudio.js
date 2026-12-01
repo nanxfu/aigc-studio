@@ -32,6 +32,7 @@
 import React from 'react'
 
 import { MESH3D, SETTINGS, WORKSHOP } from '../../shared/contract.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { fetchLocalHardware } from '../api/localModels.js'
 import { importImageFile, saveSettings, stopSession as stopSessionRequest, submitGenerate } from '../api/resources.js'
 import { submitWorkshopOp } from '../api/workshop.js'
@@ -277,12 +278,22 @@ export function useStudio(props) {
       triggerQueueFly(captureGenerateOriginRect(), { url: meta?.target?.url || '' })
       host.refresh()
     },
-    // 本机端侧超分：云端 API / 本机 GPU 或远端会话未就绪时优先本地，避免为一个
-    // 轻量卷积模型白等云实例；远端 Worker 已就绪时仍保留原有 CUDA 超分快路径。
+    // 远端优先路由：只要已有就绪的远端 GPU 会话（Colab / Kaggle / Vast / 私有 Worker），
+    // 哪怕当前表单选的是 cloud-api 也优先借用远端 CUDA 几秒出图；否则走本机端侧瓦片放大。
     shouldUseLocalUpscale: () => {
-      const current = compute && compute.provider
-      if (!current || current === 'cloud-api' || current === 'local-gpu') return true
-      return !(compute && compute.session && compute.session.state === 'ready')
+      const remoteSession = compute && compute.session
+      const remoteReady = Boolean(
+        remoteSession
+        && remoteSession.state === 'ready'
+        && remoteSession.provider
+        && remoteSession.provider !== 'local-gpu'
+        && remoteSession.provider !== 'cloud-api',
+      )
+      if (remoteReady) return false
+      return true
+    },
+    onLocalUpscaleQueued: (_job, meta) => {
+      triggerQueueFly(captureGenerateOriginRect(), { url: meta?.target?.url || '' })
     },
     onLocalUpscaled: (entry) => {
       const target = entry && entry.image ? entry : null
@@ -305,6 +316,8 @@ export function useStudio(props) {
     state,
     form,
     generate,
+    initialDraft: savedSession?.chatDraft || '',
+    onPrepareCreation: prepareAssistantCreation,
     // 跨后端「一步到位」需要实时 provider / 在途任务 / HF Token：只在事件回调里读取，
     // 因此用 getter 而不是在 hook 创建时固化（compute 在下方才完成组装）。
     getProviderContext: () => ({
@@ -328,8 +341,8 @@ export function useStudio(props) {
         presetId: params.presetId || (item && typeof item.presetId === 'string' ? item.presetId : ''),
         width: image.width ?? params.width,
         height: image.height ?? params.height,
-        seed: params.seed,
-        prompt: params.prompt || (item && typeof item.prompt === 'string' ? item.prompt : ''),
+        seed: isBareImportOf(selected) ? undefined : params.seed,
+        prompt: isBareImportOf(selected) ? '' : params.prompt || (item && typeof item.prompt === 'string' ? item.prompt : ''),
       }
     },
     onAgentDone: ({ images } = {}) => {
@@ -375,7 +388,7 @@ export function useStudio(props) {
   }, [props && props.initialReferences, presets.length])
 
   /**
-   * 导入图焦点隔离（M2.6）：舞台停在裸导入图或其无参数放大产物时，左栏表单与助手整体锁定。
+   * 导入图焦点隔离：没有原始生成参数时锁定参数表单，助手仍可描述图片与调用工具。
    *
    * 判定只在组合层做一次（纯函数 `isImportLockedOf`），Rail / ChatPanel 只消费布尔值；
    * `new_draft` 空白画布下 selected 恒为 null，天然不锁。
@@ -402,32 +415,44 @@ export function useStudio(props) {
     if (!opened && form.origin) form.detachOrigin()
     library.focusDraft()
     ui.setView('studio')
-    ui.setPanelMode('form')
   }
 
   /**
    * 显式新建绘图（阶段十三）：重置表单 + 进入 new_draft 焦点。
    *
-   * 入口沿用 Rail 顶部的「新建创作」按钮（它调用 form.newCreation），这里把 form 的
-   * newCreation 包装成「重置表单 + 切新建态」；同时暴露 actions.newDraft 供其它入口使用。
+   * 「新建创作」先保存未提交草稿，再清空当前输入、切到新画布；保持表单/助手模式。
    * 表单域本身不感知工作区焦点，避免 hook 之间互相依赖。
    */
   function newDraft() {
     // 新建画布与「正在编辑某张作品」互斥：先退出工具编辑态（未提交草稿仍保存在 workDrafts）；
-    // 表单侧的来源作品与托管草稿由 form.newCreation() 一并清掉（§6.1.7）。
+    // 表单先托管旧内容；新画布不改变用户正在使用的输入方式。
     imageTool.closeTool()
     form.newCreation()
     library.newDraft()
     ui.setCompareOpen(false)
     ui.setView('studio')
-    ui.setPanelMode('form')
   }
   const formView = { ...form, newCreation: newDraft }
+
+  function prepareAssistantCreation() {
+    if (!importLocked) return false
+    imageTool.closeTool()
+    library.focusDraft()
+    ui.setCompareOpen(false)
+    return true
+  }
+
+  function openPreviousDraft(index) {
+    imageTool.closeTool()
+    if (!form.openPreviousDraft(index)) return
+    library.focusDraft()
+    ui.setView('studio')
+  }
 
   /**
    * 创作模式与模型选择联动（方案 A）：
    *  - 切到视频 / 生图模式时，自动切到该模态记住的（或首个可用）预设；
-   *  - 若当前选了跨模态模型或点击模式按钮且舞台正停在异模态作品上，把舞台平滑切回取景框（不丢原作品，不锁死导入图）。
+   *  - 模型变化只更新表单，不自动添加参考图、重置种子或改变当前预览作品。
    */
   function autoSwitchProviderForPreset(targetPreset) {
     return autoSwitchProviderOf(targetPreset, { provider, configuredProviders, session: control.session, imageApi: state?.imageApi, localGpu: state?.localGpu, variantId: form.form.variantId })
@@ -500,28 +525,8 @@ export function useStudio(props) {
     const needsProviderSwitch = Boolean(targetProvider && targetProvider !== provider)
     if (samePreset && !needsProviderSwitch) return false
 
-    const onWork = library.workspaceMode === 'work'
-    const selected = onWork ? library.selected : null
-    const fromStageWork = Boolean(onWork && ui.view !== 'gallery' && selected && selected.image)
-
-    if (onWork) {
-      imageTool.closeTool()
-      const attachRef = fromStageWork && supportsReferenceOf(targetPreset) && selected.image.mediaType !== 'video'
-        ? selected
-        : null
-      const flyFromRect = attachRef ? captureStagePrintRect() : null
-      form.startNewDraftFromWork({
-        preset: targetPreset,
-        provider: targetProvider || undefined,
-        clearPrompt: importLocked || !fromStageWork,
-        referenceEntry: attachRef,
-      })
-      library.focusDraft()
-      if (ui.view !== 'gallery') ui.setZoom(false)
-      if (attachRef && flyFromRect) triggerReferenceFly(attachRef, flyFromRect)
-    } else {
-      form.selectPreset(targetPreset, targetProvider ? { provider: targetProvider } : undefined)
-    }
+    // 换模型不隐式添加参考图、清种子或改变当前作品焦点。
+    form.selectPreset(targetPreset, targetProvider ? { provider: targetProvider } : undefined)
 
     if (targetProvider) {
       void switchProvider(targetProvider).then(ok => {
@@ -591,6 +596,8 @@ export function useStudio(props) {
       origin: form.origin,
       workFormDrafts: form.workFormDrafts,
       blankDraft: form.blankDraft,
+      previousBlankDrafts: form.previousBlankDrafts,
+      chatDraft: chat.draft,
       imageToolWorkDrafts: imageTool.workDrafts,
     })
   }, [
@@ -604,6 +611,8 @@ export function useStudio(props) {
     form.origin,
     form.workFormDrafts,
     form.blankDraft,
+    form.previousBlankDrafts,
+    chat.draft,
     imageTool.workDrafts,
   ])
   function selectWorkImage(entry) {
@@ -611,8 +620,14 @@ export function useStudio(props) {
     return library.selectImage(entry)
   }
 
+  const parkedDraftForm = library.workspaceMode !== 'new_draft'
+    ? form.blankDraft?.form
+    : null
+  const draftCardForm = parkedDraftForm || form.form
+  const draftCardPreset = presets.find(item => item.id === draftCardForm.presetId)
   const libraryView = {
     ...library,
+    workspaceKey: state?.workspace?.current || '',
     selectImage: selectWorkImage,
     // 阶段十五 Phase C0：助手点结果图 / 单图聚焦返回与胶片条同口径——先按需托管 dirty
     // 草稿，再回填目标图参数与 origin，消除「舞台换了图、左栏还是上一张」的图文不同步。
@@ -621,24 +636,27 @@ export function useStudio(props) {
       active: library.workspaceMode === 'new_draft',
       explicit: library.newDraftExplicit === true,
       pending: library.newDraftPending === true,
-      width: form.form.width,
-      height: form.form.height,
-      presetLabel: form.activePreset ? presetLabelOf(form.activePreset) : '',
-      prompt: form.form.prompt,
+      width: draftCardForm.width,
+      height: draftCardForm.height,
+      presetLabel: draftCardPreset ? presetLabelOf(draftCardPreset) : '',
+      prompt: draftCardForm.prompt,
       // 1A：最左端卡片回归纯「新建空白画布」，只承载无来源作品的空白画布草稿；
       // 各作品自身的未提交草稿直接展示在作品缩略图草稿圆点上。
       // 全新画布上只调比例 / 张数 / 提示词不等于「未提交草稿」：SPEC §5.19.2 要求这类
       // 参数编辑保持「正在配置新画布」的展示，只有真正被托管过的空白草稿才亮草稿态。
-      draft: Boolean(form.blankDraft),
+      draft: Boolean(form.blankDraft && (library.workspaceMode !== 'new_draft' || form.blankDraft.editing)),
       draftFrom: '',
       draftFromSource: false,
       draftEditing: Boolean(draftView && draftView.editing && !form.origin),
     },
+    previousBlankDrafts: form.previousBlankDrafts,
+    savedBlankDraft: library.workspaceMode === 'new_draft' && form.blankDraft && !form.blankDraft.editing
+      ? form.blankDraft : null,
     // 合并工具域与左栏表单的多作品草稿：缩略图圆点 / 版本面板圆点与一键清空统一走这里。
     workDrafts: mergedWorkDrafts,
     clearWorkDraft: clearAnyWorkDraft,
     workDraftSummary: combinedWorkDraftSummary,
-    // 导入图焦点隔离（M2.6）：true 时左栏表单与助手锁定，只剩「新建创作」与舞台动作坞可用。
+    // 无原参数的作品限制表单重跑；不限制助手输入与用户确认的新提案。
     importLocked,
   }
 
@@ -764,13 +782,25 @@ export function useStudio(props) {
   }, [state?.hardware, presets.length])
   const hardware = (state && state.hardware) || probedHardware || null
 
-  const pendingQueueJobs = Array.isArray(control.pendingJobs) ? control.pendingJobs : []
-  const queueJobs = [...pendingQueueJobs, ...retainedQueueJobs]
+  const localUpscaleAllJobs = Array.isArray(imageTool.localUpscaleJobs) ? imageTool.localUpscaleJobs : []
+  const localUpscalePendingJobs = localUpscaleAllJobs.filter((job) => job && (job.status === 'running' || job.status === 'queued'))
+  const localUpscaleFinishedJobs = localUpscaleAllJobs.filter((job) => job && (job.status === 'done' || job.status === 'failed'))
+  const pendingQueueJobs = [...localUpscalePendingJobs, ...(Array.isArray(control.pendingJobs) ? control.pendingJobs : [])]
+  const combinedRetainedQueueJobs = [...localUpscaleFinishedJobs, ...retainedQueueJobs]
+  const queueJobs = [...pendingQueueJobs, ...combinedRetainedQueueJobs]
   const workshopPendingJobs = pendingQueueJobs.filter((job) => ['mesh3d', WORKSHOP.cutout.op, WORKSHOP.pbr.op, WORKSHOP.depth.op, WORKSHOP.relight.op].includes(job?.tool))
+
+  const cancelQueueJob = (jobId) => {
+    if (typeof jobId === 'string' && jobId.startsWith('local-upscale-')) {
+      return imageTool.cancelLocalUpscale(jobId)
+    }
+    return typeof control.cancelJob === 'function' ? control.cancelJob(jobId) : false
+  }
 
   // 组件层拿到的云端域：宿主派生状态 + 启停动作，startSession 已绑定当前表单预设。
   const compute = {
     ...control,
+    cancelJob: cancelQueueJob,
     pendingJobs: pendingQueueJobs,
     workshopPendingJobs,
     configuredProviders,
@@ -780,7 +810,7 @@ export function useStudio(props) {
     // 队列只展示本次会话真正进过活动队列的任务：进行中项 + 结束后的待看留存项。
     // 历史里更早的 done / failed 不参与，避免冷启动就塞满队列。
     queueJobs,
-    retainedJobs: retainedQueueJobs,
+    retainedJobs: combinedRetainedQueueJobs,
     presets,
     defaultPreset,
     activePresetId: form.form.presetId || '',
@@ -884,6 +914,11 @@ export function useStudio(props) {
       ? target.trim()
       : (target && target.id !== undefined && target.id !== null ? String(target.id).trim() : '')
     if (!id) return false
+    if (id.startsWith('local-upscale-')) {
+      return typeof imageTool.dismissLocalUpscaleJob === 'function'
+        ? imageTool.dismissLocalUpscaleJob(id)
+        : false
+    }
     trackedQueueIdsRef.current.delete(id)
     const previous = retainedQueueRef.current
     const next = previous.filter((job) => String(job.id) !== id)
@@ -901,12 +936,15 @@ export function useStudio(props) {
   }
 
   function clearFinishedQueue() {
+    const localCleared = typeof imageTool.clearFinishedLocalUpscaleJobs === 'function'
+      ? imageTool.clearFinishedLocalUpscaleJobs()
+      : 0
     const previous = retainedQueueRef.current
-    if (previous.length === 0) return 0
+    if (previous.length === 0) return localCleared
     for (const job of previous) trackedQueueIdsRef.current.delete(String(job.id))
     retainedQueueRef.current = []
     setRetainedQueueJobs([])
-    return previous.length
+    return previous.length + localCleared
   }
 
   function dismissFinishedJobsForEntry(entry) {
@@ -973,9 +1011,8 @@ export function useStudio(props) {
   async function performGenerate(overrides, options = {}) {
     const requestProvider = await waitForProvider(options.provider)
     if (!requestProvider) return false
-    // 导入图焦点隔离（M2.6）：锁定期间界面已禁用提交，这里再兜一道——快捷键、旧入口或
-    // 助手卡片都不该把「导入图的文件名」当成提示词发出去。解锁出口只有「新建创作」。
-    if (isImportLockedOf(
+    // 没有原始参数的导入图不能从表单直接重跑；助手确认卡带有独立的新提示词，可以提交。
+    if (options.source !== 'assistant' && isImportLockedOf(
       library.workspaceMode === 'work' ? library.selected : null,
       library.items,
     )) {
@@ -1019,7 +1056,8 @@ export function useStudio(props) {
     }
     // 受限模型（资产 gated: true）：Host 明确告知没有 HF Token 时，不把注定 401 的任务
     // 送进远端排队；先记下当前请求参数与目标预设，方便指引卡展示正确模型页并在填完 Token 后「重试」。
-    if (requestPreset && requestPreset.gated === true && compute.hfTokenConfigured === false) {
+    if (requestPreset && requestPreset.gated === true && compute.hfTokenConfigured === false
+      && !(compute.provider === 'local-gpu' && localGpuAssetOf(requestPreset.id, body.variantId)?.gated === false)) {
       pendingRef.current = body
       setGatedPresetId(requestPreset.id || '')
       ui.fail('model_gated', formatText(t('studio.gate.hfTokenMissing'), { preset: presetLabelOf(requestPreset) }))
@@ -1065,7 +1103,7 @@ export function useStudio(props) {
           form.clearDraft()
         }
         // 显式新建绘图：保持 new_draft 直到该任务完成，完成后再切 work 并选中新图。
-        if (library.workspaceMode === 'new_draft') library.markNewDraftSubmitted(jobId)
+        if (library.workspaceMode === 'new_draft' || options.newDraft === true) library.markNewDraftSubmitted(jobId)
         triggerQueueFly(flyOriginRect)
         host.refresh()
         // 历史只在任务完成后刷新（见 useWorkLibrary 的 lastJob effect）：
@@ -1925,6 +1963,7 @@ export function useStudio(props) {
       generate,
       newDraft,
       focusNewDraft,
+      openPreviousDraft,
       previewWork,
       dropWorkToStage,
       zoomWork,

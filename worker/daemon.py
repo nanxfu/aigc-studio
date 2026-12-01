@@ -1071,9 +1071,9 @@ def parse_mesh3d_reference(raw, pipeline_spec: dict) -> dict:  # noqa: ANN001
     return parse_mesh3d_reference_impl(raw, limits_for=_limit_spec)
 
 
-def decode_reference_image(reference: dict) -> object:
+def decode_reference_image(reference: dict, *, max_edge: int | None = None) -> object:
     """执行期完整解码参考图一次：转 RGB，长边超过 ``maxEdge`` 时等比 LANCZOS 缩小。"""
-    return decode_reference_image_impl(reference, limits_for=_limit_spec)
+    return decode_reference_image_impl(reference, limits_for=_limit_spec, max_edge=max_edge)
 
 
 def parse_reference_images(raw, pipeline_spec: dict):  # noqa: ANN001
@@ -1646,7 +1646,8 @@ def run_upscale_job(job: Job) -> tuple[list[dict], float]:
     与 ``execute_job`` 的参考图 / 蒙版 / run_tasks 路径没有交集；放在外面还能保证
     「模型释放」与「源图关闭」一定发生在同一个 finally 结构里（含异常）。
     """
-    source_image = decode_reference_image(job.reference)
+    upscale_max_edge = int(_limit_spec("upscale").get("maxInputEdge") or 0)
+    source_image = decode_reference_image(job.reference, max_edge=upscale_max_edge)
     load_seconds = 0.0
     try:
         # 解码完成后立刻释放队列里保留的 base64 原始字节（job 公开视图不含参考图）。

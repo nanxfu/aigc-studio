@@ -43,7 +43,7 @@
       "maxChars": 2000
     },
     "reference": {
-      "maxBytes": 8388608,
+      "maxBytes": 25165824,
       "maxEdge": 1536,
       "minEdge": 128
     },
@@ -70,8 +70,8 @@
     "upscale": {
       "factor": 2,
       "id": "realesrgan-x2plus",
-      "maxInputEdge": 1280,
-      "maxOutputEdge": 2560
+      "maxInputEdge": 2048,
+      "maxOutputEdge": 4096
     },
     "width": {
       "max": 1536,

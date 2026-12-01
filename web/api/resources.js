@@ -321,6 +321,7 @@ export function importImageFile({ data, name } = {}) {
  * 只传来源作品路径与像素结果，不上传原图、不触发队列 / 云端会话。
  */
 export function saveLocalUpscale({
+  blob,
   data,
   sourcePath,
   width,
@@ -332,6 +333,22 @@ export function saveLocalUpscale({
 } = {}) {
   const path = optionalRoutePath('localUpscaleSave')
   if (!path) return missingRoute('localUpscaleSave')
+  if (blob && (typeof Blob !== 'undefined' && blob instanceof Blob || blob instanceof Uint8Array)) {
+    const query = new URLSearchParams()
+    if (typeof sourcePath === 'string' && sourcePath) query.set('sourcePath', sourcePath)
+    if (Number.isFinite(Number(width))) query.set('width', String(Math.round(Number(width))))
+    if (Number.isFinite(Number(height))) query.set('height', String(Math.round(Number(height))))
+    if (typeof prompt === 'string' && prompt.trim()) query.set('prompt', prompt.trim().slice(0, 1200))
+    if (typeof model === 'string' && model.trim()) query.set('model', model.trim().slice(0, 120))
+    if (typeof ep === 'string' && ep.trim()) query.set('ep', ep.trim())
+    if (Number.isFinite(Number(elapsedMs))) query.set('elapsedMs', String(Math.round(Number(elapsedMs))))
+    const qs = query.toString()
+    return request(qs ? `${path}?${qs}` : path, {
+      method: 'POST',
+      headers: { 'content-type': (blob.type && blob.type.startsWith('image/')) ? blob.type : 'image/png' },
+      body: blob,
+    })
+  }
   return request(path, {
     method: 'POST',
     body: JSON.stringify({

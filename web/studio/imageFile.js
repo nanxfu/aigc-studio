@@ -99,3 +99,71 @@ export function transcodeWebpDataUrl(dataUrl, options = {}) {
     img.src = dataUrl
   })
 }
+
+/**
+ * 超体积图片自动优化：仅当 dataURL 超过 `maxBytes` 时触发，
+ * 优先按原尺寸转高质量 JPEG（0.92 / 0.85），仍超限时等比缩放到 2048px 以内再压缩。
+ * 未超限时原样返回，保留 PNG tEXt 生成元数据；无 DOM 时原样返回。
+ */
+export function optimizeOversizedImageDataUrl(dataUrl, options = {}) {
+  const maxBytes = Number(options && options.maxBytes) || 0
+  if (typeof dataUrl !== 'string' || !(maxBytes > 0) || dataUrlBytesOf(dataUrl) <= maxBytes) {
+    return Promise.resolve({ dataUrl, optimized: false, width: 0, height: 0 })
+  }
+  const hasDom = typeof Image === 'function'
+    && typeof document === 'object'
+    && document !== null
+    && typeof document.createElement === 'function'
+  if (!hasDom) return Promise.resolve({ dataUrl, optimized: false, width: 0, height: 0 })
+
+  const maxEdge = Math.max(1024, Number(options && options.maxEdge) || 4096)
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const naturalWidth = Number(img.naturalWidth || img.width) || 0
+        const naturalHeight = Number(img.naturalHeight || img.height) || 0
+        if (!(naturalWidth > 0 && naturalHeight > 0)) {
+          reject(new Error('invalid image dimensions'))
+          return
+        }
+        const attempts = [
+          { edge: maxEdge, quality: 0.92 },
+          { edge: maxEdge, quality: 0.85 },
+          { edge: 2048, quality: 0.88 },
+          { edge: 1536, quality: 0.85 },
+        ]
+        const canvas = document.createElement('canvas')
+        const ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null
+        if (!ctx) {
+          reject(new Error('canvas 2d context unavailable'))
+          return
+        }
+        let best = { dataUrl, width: naturalWidth, height: naturalHeight }
+        for (const attempt of attempts) {
+          const longEdge = Math.max(naturalWidth, naturalHeight)
+          const ratio = longEdge > attempt.edge ? attempt.edge / longEdge : 1
+          const width = Math.max(1, Math.round(naturalWidth * ratio))
+          const height = Math.max(1, Math.round(naturalHeight * ratio))
+          canvas.width = width
+          canvas.height = height
+          ctx.clearRect(0, 0, width, height)
+          ctx.drawImage(img, 0, 0, width, height)
+          const candidate = canvas.toDataURL('image/jpeg', attempt.quality)
+          if (typeof candidate === 'string' && candidate.startsWith('data:image/jpeg;base64,')) {
+            best = { dataUrl: candidate, width, height }
+            if (dataUrlBytesOf(candidate) <= maxBytes) {
+              resolve({ dataUrl: candidate, optimized: true, width, height })
+              return
+            }
+          }
+        }
+        resolve({ dataUrl: best.dataUrl, optimized: best.dataUrl !== dataUrl, width: best.width, height: best.height })
+      } catch (error) {
+        reject(error)
+      }
+    }
+    img.onerror = () => reject(new Error('image decode failed'))
+    img.src = dataUrl
+  })
+}

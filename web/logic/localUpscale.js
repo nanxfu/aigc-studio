@@ -8,9 +8,15 @@
  * 浏览器像素读取与 PNG 编码复用资产工坊的 canvas 桥。
  */
 
+import { UPSCALE } from '../../shared/contract.js'
 import { localModelById } from '../../shared/local-models.js'
-import { pixelsOfUrl, pixelsToDataUrl } from '../studio/workshop/pixels.js'
+import { pixelsOfUrl, pixelsToBlob, pixelsToDataUrl } from '../studio/workshop/pixels.js'
 import { probeLocalRuntime, runLocalModelCandidates } from './localInference.js'
+
+/** 轻量让出主线程，避免大图瓦片拼接与像素归一化冻结 UI / 取消按钮。 */
+function yieldMainThread() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
 
 export const LOCAL_UPSCALE_MODEL_IDS = Object.freeze({
   fp16: 'realesrgan-x2plus-fp16',
@@ -230,6 +236,36 @@ export function finishUpscaledPixels(accumulator, sourcePixels, scale = 2) {
   return { width, height, data: output }
 }
 
+/** 分块让出主线程的异步归一化：4096×4096 合成时保持 UI 与取消按钮响应。 */
+async function finishUpscaledPixelsAsync(accumulator, sourcePixels, scale = 2, signal = null) {
+  const width = Math.max(0, Math.round(Number(accumulator?.width) || 0))
+  const height = Math.max(0, Math.round(Number(accumulator?.height) || 0))
+  if (!width || !height || !accumulator?.rgb || !accumulator?.weight) return null
+  const factor = positiveInt(scale, 2)
+  const output = new Uint8ClampedArray(width * height * 4)
+  const rowsPerChunk = 256
+  for (let y = 0; y < height; y += 1) {
+    if (y > 0 && y % rowsPerChunk === 0) {
+      if (signal?.aborted) throw abortError()
+      await yieldMainThread()
+    }
+    for (let x = 0; x < width; x += 1) {
+      const pixel = y * width + x
+      const weight = accumulator.weight[pixel]
+      const target = pixel * 4
+      if (weight > 0) {
+        output[target] = Math.round((accumulator.rgb[pixel * 3] / weight) * 255)
+        output[target + 1] = Math.round((accumulator.rgb[pixel * 3 + 1] / weight) * 255)
+        output[target + 2] = Math.round((accumulator.rgb[pixel * 3 + 2] / weight) * 255)
+      }
+      output[target + 3] = sourcePixels
+        ? Math.round(alphaAtUpscaled(sourcePixels, x, y, factor))
+        : 255
+    }
+  }
+  return { width, height, data: output }
+}
+
 function abortError() {
   const error = new Error('已取消本机放大')
   error.name = 'AbortError'
@@ -250,6 +286,16 @@ export async function runLocalUpscale(options = {}) {
     || (sourceUrl ? await pixelsOfUrl(sourceUrl, { namespace: options.namespace }) : null)
   if (!sourcePixels?.data || !sourcePixels.width || !sourcePixels.height) {
     throw new Error('无法读取待放大的源图片')
+  }
+  const maxInputEdge = Number(options.maxInputEdge ?? UPSCALE.maxInputEdge)
+  const sourceLongEdge = Math.max(sourcePixels.width, sourcePixels.height)
+  if (Number.isFinite(maxInputEdge) && maxInputEdge > 0 && sourceLongEdge > maxInputEdge) {
+    const error = new Error(
+      `源图长边 ${sourceLongEdge}px 超过高清放大上限 ${maxInputEdge}px` +
+      `（收到 ${sourcePixels.width}×${sourcePixels.height}），请选择更小的作品后再放大`,
+    )
+    error.code = 'invalid_request'
+    throw error
   }
   if (signal?.aborted) throw abortError()
 
@@ -277,16 +323,20 @@ export async function runLocalUpscale(options = {}) {
   let inferredModelId = ''
   let inferredEp = ''
   let elapsedMs = 0
+  let tileWallMs = 0
   onStage?.({
     stage: 'preparing',
     pct: 1,
     width: plan.outputWidth,
     height: plan.outputHeight,
     tiles: plan.tiles.length,
+    ep: probe.webGpu ? 'webgpu' : 'wasm',
+    slowWasm: !probe.webGpu && plan.tiles.length > 16,
   })
 
   for (const [index, tile] of plan.tiles.entries()) {
     if (signal?.aborted) throw abortError()
+    const tileStartedAt = Date.now()
     const tensorData = buildUpscaleInputTensor(sourcePixels, tile, plan.tileSize)
     if (!tensorData) throw new Error('构造超分输入张量失败')
     const result = await runLocalModelCandidates(selected ? [selected] : candidates, {
@@ -305,6 +355,7 @@ export async function runLocalUpscale(options = {}) {
                 total: plan.tiles.length,
                 modelId: info.modelId,
                 ep: info.ep,
+                slowWasm: info.ep === 'wasm' && plan.tiles.length > 16,
               })
               return
             }
@@ -320,23 +371,33 @@ export async function runLocalUpscale(options = {}) {
       inferredModelId = result.modelId
       inferredEp = result.ep
     }
+    const stepMs = Math.max(1, Number(result.elapsedMs) || (Date.now() - tileStartedAt))
     elapsedMs += Number(result.elapsedMs) || 0
+    tileWallMs += stepMs
     blendUpscaleTile(accumulator, result.data, result.dims, tile, { window })
+    const done = index + 1
+    const remaining = Math.max(0, plan.tiles.length - done)
+    const etaMs = remaining > 0 ? Math.round((tileWallMs / done) * remaining) : 0
     onStage?.({
       stage: 'tiles',
-      pct: 3 + Math.round(((index + 1) / plan.tiles.length) * 94),
-      done: index + 1,
+      pct: 3 + Math.round((done / plan.tiles.length) * 94),
+      done,
       total: plan.tiles.length,
       modelId: inferredModelId,
       ep: inferredEp,
+      etaMs,
+      slowWasm: inferredEp === 'wasm' && plan.tiles.length > 16,
     })
+    if (remaining > 0) await yieldMainThread()
   }
 
-  onStage?.({ stage: 'encoding', pct: 98, modelId: inferredModelId, ep: inferredEp })
-  const upscaled = finishUpscaledPixels(accumulator, sourcePixels, plan.scale)
-  const data = pixelsToDataUrl(upscaled)
-  if (!data) throw new Error('本机放大完成但 PNG 编码失败')
+  onStage?.({ stage: 'encoding', pct: 98, modelId: inferredModelId, ep: inferredEp, etaMs: 0 })
+  const upscaled = await finishUpscaledPixelsAsync(accumulator, sourcePixels, plan.scale, signal)
+  const blob = await pixelsToBlob(upscaled, 'image/png')
+  const data = blob ? '' : pixelsToDataUrl(upscaled)
+  if (!blob && !data) throw new Error('本机放大完成但 PNG 编码失败')
   return {
+    blob,
     data,
     width: plan.outputWidth,
     height: plan.outputHeight,

@@ -23,6 +23,7 @@
  */
 
 import React from 'react'
+import { PHOTO_RETOUCH_ATLAS_ENABLED } from '../../../shared/photo-recipes.js'
 
 import { Icon } from '../icons.jsx'
 
@@ -116,7 +117,7 @@ export function ImageDock(props) {
         type="button"
         className={isActive ? 'ofs-dock-button is-on' : 'ofs-dock-button'}
         disabled={!enabled}
-        title={enabled ? (tool.hint || label) : (!targetAvailable ? (noTargetTitle || label) : (plannedTitle || label))}
+        title={enabled ? (tool.hint || label) : (!targetAvailable ? (noTargetTitle || label) : (tool.hint || plannedTitle || label))}
         aria-disabled={enabled ? undefined : 'true'}
         aria-pressed={isActive ? 'true' : undefined}
         onClick={enabled ? () => { if (moreRef.current) moreRef.current.open = false; onOpen(tool.id) } : undefined}
@@ -146,7 +147,7 @@ export function ImageDock(props) {
         onClick={targetAvailable ? () => { if (moreRef.current) moreRef.current.open = false; onOpenWorkshop() } : undefined}>
         <Icon name="frame" size={15} />{t('studio.imageTool.enterWorkshop')}
       </button>
-      {onOpenPhotoAtlas ? <button type="button" className="ofs-dock-button ofs-dock-atlas" disabled={!targetAvailable}
+      {PHOTO_RETOUCH_ATLAS_ENABLED && onOpenPhotoAtlas ? <button type="button" className="ofs-dock-button ofs-dock-atlas" disabled={!targetAvailable}
         title={!targetAvailable ? (noTargetTitle || undefined) : undefined}
         onClick={targetAvailable ? () => { if (moreRef.current) moreRef.current.open = false; onOpenPhotoAtlas() } : undefined}>
         <Icon name="palette" size={15} />{t('studio.photoAtlas.open')}

@@ -339,6 +339,9 @@ export function jobProgressText(t, job, sessionState) {
   const stage = stageCodeOf(job)
   if (stage === 'cancelled') return jobStatusText(t, 'cancelled')
   if (job.cancelRequested === true) return localized(t, 'studio.job.cancelling') || ''
+  if (job.localUpscale === true && typeof job.stageLabel === 'string' && job.stageLabel.trim()) {
+    return job.stageLabel.trim()
+  }
   if (stage === 'running') {
     const progress = jobCountOf(job)
     const step = jobStepOf(job)

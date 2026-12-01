@@ -21,6 +21,16 @@ import {
   MODELSCOPE_OUTPAINT,
   normalizeImageApiConfig,
 } from '../shared/image-providers.js'
+import { parseImageHeader } from './image-meta.js'
+
+/** 优先从真实图片头解析宽高，避免云端映射成推荐画幅（如 Qwen-Image 1328²）后元数据仍记着请求尺寸。 */
+function resolvedDimensionsOf(buffer, image, request) {
+  const header = buffer ? parseImageHeader(buffer) : null
+  return {
+    width: header?.width ?? image?.width ?? request.width,
+    height: header?.height ?? image?.height ?? request.height,
+  }
+}
 
 /** 统一的生图 API 错误：`code` 直接使用契约 ERROR_CODES 的 host 码。 */
 export class ImageApiError extends Error {
@@ -343,10 +353,11 @@ async function requestOpenAiImages({ config, vendor, model, request, signal, fet
     throw new ImageApiError('image_api_failed', `${vendor.label} 未返回图片：${messageOf(payload) || '响应格式异常'}`)
   }
   const buffer = await downloadImage(image.source, { signal, fetchImpl })
+  const { width, height } = resolvedDimensionsOf(buffer, image, request)
   return {
     buffer,
-    width: image.width ?? request.width,
-    height: image.height ?? request.height,
+    width,
+    height,
     seed: Number.isFinite(Number(image.seed)) ? Number(image.seed) : request.seed,
     seconds: Math.round((Date.now() - startedAt) / 100) / 10,
     modelId: model,
@@ -458,10 +469,11 @@ async function requestFalQueue({ config, vendor, model, request, signal, fetchIm
     throw new ImageApiError('image_api_failed', `${vendor.label} 未返回图片：${messageOf(result) || '响应格式异常'}`)
   }
   const buffer = await downloadImage(image.source, { signal, fetchImpl })
+  const { width, height } = resolvedDimensionsOf(buffer, image, request)
   return {
     buffer,
-    width: image.width ?? request.width,
-    height: image.height ?? request.height,
+    width,
+    height,
     seed: Number.isFinite(Number(image.seed)) ? Number(image.seed) : request.seed,
     seconds: Math.round((Date.now() - startedAt) / 100) / 10,
     modelId: model,
@@ -567,10 +579,11 @@ async function requestModelScopeAsync({ config, vendor, model, request, signal, 
   const immediate = firstImageOf(submitted)
   if (immediate && immediate.source) {
     const buffer = await downloadImage(immediate.source, { signal, fetchImpl })
+    const { width, height } = resolvedDimensionsOf(buffer, immediate, request)
     return {
       buffer,
-      width: immediate.width ?? request.width,
-      height: immediate.height ?? request.height,
+      width,
+      height,
       seed: Number.isFinite(Number(immediate.seed)) ? Number(immediate.seed) : request.seed,
       seconds: Math.round((Date.now() - startedAt) / 100) / 10,
       modelId: model,
@@ -633,10 +646,11 @@ async function requestModelScopeAsync({ config, vendor, model, request, signal, 
     throw new ImageApiError('image_api_failed', `${vendor.label} 未返回图片：${messageOf(result) || '响应格式异常'}`)
   }
   const buffer = await downloadImage(image.source, { signal, fetchImpl })
+  const { width, height } = resolvedDimensionsOf(buffer, image, request)
   return {
     buffer,
-    width: image.width ?? request.width,
-    height: image.height ?? request.height,
+    width,
+    height,
     seed: Number.isFinite(Number(image.seed)) ? Number(image.seed) : request.seed,
     seconds: Math.round((Date.now() - startedAt) / 100) / 10,
     modelId: model,

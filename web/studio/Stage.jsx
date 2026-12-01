@@ -9,7 +9,7 @@ import { isBareImportOf } from '../logic/generate.js'
 import { getLanguage } from '../i18n.js'
 import { referenceListOf, referenceUrlOf } from '../logic/reference.js'
 import { IMAGE_TOOLS, toolPromptPlaceholderOf } from '../logic/imageTool.js'
-import { OUTPAINT_ENGINE } from '../../shared/contract.js'
+import { OUTPAINT_ENGINE, UPSCALE } from '../../shared/contract.js'
 import { activeQualityModeOf, generationSecondsOf } from '../../shared/variants.js'
 import { normalizeOutpaintContent } from '../logic/outpaint.js'
 import { deviceShortOf, jobCountText, providerLabelOf } from '../logic/status.js'
@@ -17,6 +17,7 @@ import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '..
 import { Icon } from './icons.jsx'
 import { desktop } from '../runtime.js'
 import { usePresence } from './hooks/usePresence.js'
+import { formatLocalUpscaleStage } from './hooks/useImageTool.js'
 import { imageRect, takeWorkMotion } from './workMotion.js'
 import { CompareSlider } from './stage/CompareSlider.jsx'
 import { ImageDock } from './stage/ImageDock.jsx'
@@ -329,12 +330,31 @@ export function Stage(props) {
   )
   const forkPresence = usePresence(isDraftFork, 220)
 
-  const toolItems = IMAGE_TOOLS.map((tool) => ({
-    ...tool,
-    label: t(tool.labelKey),
-    enabled: tool.ready === true,
-    hint: tool.ready === true ? '' : t(tool.plannedKey || 'studio.imageTool.planned'),
-  }))
+  const currentWidth = Number(image?.width) || 0
+  const currentHeight = Number(image?.height) || 0
+  const upscaleTooLarge = Boolean(
+    currentWidth > 0 && currentHeight > 0 && Math.max(currentWidth, currentHeight) > UPSCALE.maxInputEdge,
+  )
+  const toolItems = IMAGE_TOOLS.map((tool) => {
+    if (tool.id === 'upscale' && upscaleTooLarge) {
+      return {
+        ...tool,
+        label: t(tool.labelKey),
+        enabled: false,
+        hint: formatText(t('studio.imageTool.upscaleTooLargeDetail'), {
+          width: currentWidth,
+          height: currentHeight,
+          max: UPSCALE.maxInputEdge,
+        }),
+      }
+    }
+    return {
+      ...tool,
+      label: t(tool.labelKey),
+      enabled: tool.ready === true,
+      hint: tool.ready === true ? '' : t(tool.plannedKey || 'studio.imageTool.planned'),
+    }
+  })
   // 草稿状态：关闭编辑态但仍留有已涂蒙版 / 扩图草稿时，给「继续编辑」一个读数。
   const draftHasInk = Boolean(imageTool && imageTool.mask)
     || Boolean(activeTool && activeTool.id === 'outpaint' && imageTool && imageTool.outpaint && imageTool.outpaint.canvas)
@@ -406,24 +426,7 @@ export function Stage(props) {
 
   const localUpscale = imageTool && imageTool.localUpscale ? imageTool.localUpscale : null
   const localUpscaleStage = localUpscale ? String(localUpscale.stage || 'preparing') : ''
-  const localUpscaleLabel = !localUpscale
-    ? ''
-    : localUpscaleStage === 'downloading'
-      ? formatText(t('studio.imageTool.localUpscaleDownloading'), {
-          pct: Math.max(0, Math.min(100, Math.round((Number(localUpscale.downloadedBytes) / Math.max(1, Number(localUpscale.totalBytes))) * 100))),
-        })
-      : localUpscaleStage === 'loading'
-        ? t('studio.imageTool.localUpscaleLoading')
-        : localUpscaleStage === 'tiles' || localUpscaleStage === 'inferring'
-          ? (Number(localUpscale.total) > 0
-              ? formatText(t('studio.imageTool.localUpscaleTiles'), {
-                  done: Number(localUpscale.done) || 0,
-                  total: Number(localUpscale.total) || 0,
-                })
-              : t('studio.imageTool.localUpscaleLoading'))
-          : localUpscaleStage === 'encoding' || localUpscaleStage === 'saving'
-            ? t('studio.imageTool.localUpscaleSaving')
-            : t('studio.imageTool.localUpscalePreparing')
+  const localUpscaleLabel = localUpscale ? formatLocalUpscaleStage(t, localUpscale) : ''
   const dock = (
     <>
       {localUpscale ? (
@@ -465,7 +468,7 @@ export function Stage(props) {
       onClose={() => imageTool.closeTool()}
       onReroll={() => actions.reroll(selected)}
       rerollDisabled={bareImportFamily}
-      rerollTitle={bareImportFamily ? t('studio.import.rerollDisabled') : ''}
+      rerollTitle={bareImportFamily ? t('studio.import.rerollDisabled') : t('studio.action.rerollHint')}
       onUseReference={() => actions.useAsReference(selected)}
       plannedTitle={t('studio.imageTool.planned')}
       noTargetTitle={t('studio.imageTool.noTarget')}
@@ -598,7 +601,7 @@ export function Stage(props) {
                     {formatText(t('studio.stage.draftFrom'), { prompt: draftCard.draftFrom })}
                   </p>
                 ) : null}
-                {!draftCard.pending && !activeJob && !draftCard.prompt ? (
+                {ui.panelMode !== 'chat' && !draftCard.pending && !activeJob && !draftCard.prompt ? (
                   <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
                 ) : null}
                 {!draftCard.pending && !activeJob && (steady !== null || qualityTiming) ? (
@@ -706,7 +709,7 @@ export function Stage(props) {
                 <div className="ofs-empty-card">
                   <p className="ofs-empty-title">{t(isVideoDraft ? 'studio.stage.videoDraftTitle' : 'studio.stage.empty')}</p>
                   <p className="ofs-muted">{stopped ? t('studio.stage.stoppedHint') : (isVideoDraft ? videoDraftHintText : t('studio.stage.emptyHint'))}</p>
-                  <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
+                  {ui.panelMode !== 'chat' ? <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} /> : null}
                   {steady !== null || qualityTiming ? (
                     <p className="ofs-exposure">
                       <span className="ofs-exposure-rule" aria-hidden="true" />

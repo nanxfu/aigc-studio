@@ -1340,8 +1340,12 @@ async function main() {
     assert.equal(ok.height, 768)
     assert.equal(ok.reference.sourcePath, 'imagen-output/20260101-000000-a/01.png')
 
-    // 长边超限：文案给出 1280 上限；宽高缺失时不拦（远端解码后按同一上限兜底）。
-    const tooLarge = normalizeUpscaleRequest({ reference: { image: PNG_B64 }, width: 1536, height: 1024 })
+    // 长边超限：文案给出 maxInputEdge 上限；宽高缺失时不拦（远端解码后按同一上限兜底）。
+    const tooLarge = normalizeUpscaleRequest({
+      reference: { image: PNG_B64 },
+      width: UPSCALE.maxInputEdge + 64,
+      height: 1024,
+    })
     assert.equal(tooLarge.ok, false)
     assert.equal(tooLarge.code, 'invalid_request')
     assert.match(tooLarge.message, new RegExp(String(UPSCALE.maxInputEdge)))
