@@ -49,24 +49,57 @@ STYLE_LORA_ADAPTER = "imagen-style"
 ACCEL_LORA_ADAPTER = "imagen-acceleration"
 
 
-def mount_style_lora(pipe, spec, *, local_weight=None, existing_adapters=None, log=print, error_cls=RuntimeError):
-    """Mount style separately from a pipeline's required acceleration adapter, before offload."""
-    raw = spec.get("styleLora")
-    if raw is None:
+def _style_lora_entries(spec: dict, error_cls) -> list[tuple[str, str, float]]:  # noqa: ANN001
+    """解析 ``pipeline.styleLora``（单对象）与 ``pipeline.styleLoras``（对象数组）。"""
+    raw_list = []
+    if spec.get("styleLora") is not None:
+        raw_list.append(spec["styleLora"])
+    extra = spec.get("styleLoras")
+    if extra is not None:
+        if not isinstance(extra, list):
+            raise error_cls("pipeline.styleLoras 必须是对象数组")
+        raw_list.extend(extra)
+    entries = []
+    for raw in raw_list:
+        if not isinstance(raw, dict) or raw.get("source") == "local":
+            raise error_cls("本地文件 LoRA 仅支持 local-gpu；远端请使用 HF LoRA")
+        entries.append(_lora_config({"lora": raw}, error_cls))
+    return entries
+
+
+def _has_style_lora(spec: dict) -> bool:
+    return spec.get("styleLora") is not None or bool(spec.get("styleLoras"))
+
+
+def mount_style_lora(pipe, spec, *, local_weight=None, local_weights=None, existing_adapters=None, log=print, error_cls=RuntimeError):
+    """Mount one or more style LoRAs separately from required acceleration adapters, before offload."""
+    entries = _style_lora_entries(spec, error_cls)
+    if not entries:
         return
-    if not isinstance(raw, dict) or raw.get("source") == "local":
-        raise error_cls("本地文件 LoRA 仅支持 local-gpu；远端请使用 HF LoRA")
-    repo, weight, scale = _lora_config({"lora": raw}, error_cls)
+    resolved_locals = list(local_weights) if isinstance(local_weights, (list, tuple)) else []
+    if not resolved_locals and local_weight:
+        resolved_locals = [local_weight]
     try:
-        if local_weight:
-            path = local_weight
-        else:
-            from hub_download import hub_file_download
-            path = hub_file_download(repo, weight, log=log)
-        pipe.load_lora_weights(os.path.dirname(path) or ".", weight_name=os.path.basename(path), adapter_name=STYLE_LORA_ADAPTER)
-        names = list(existing_adapters or []) + [STYLE_LORA_ADAPTER]
-        pipe.set_adapters(names, adapter_weights=[1.0] * (len(names) - 1) + [scale])
-        log(f"[load] 风格 LoRA 已挂载：{repo}/{weight} scale={scale}")
+        from hub_download import hub_file_download
+
+        style_names = []
+        style_scales = []
+        for idx, (repo, weight, scale) in enumerate(entries):
+            adapter_name = STYLE_LORA_ADAPTER if len(entries) == 1 else f"{STYLE_LORA_ADAPTER}-{idx}"
+            local_path = resolved_locals[idx] if idx < len(resolved_locals) else None
+            path = local_path or hub_file_download(repo, weight, log=log)
+            pipe.load_lora_weights(
+                os.path.dirname(path) or ".",
+                weight_name=os.path.basename(path),
+                adapter_name=adapter_name,
+            )
+            style_names.append(adapter_name)
+            style_scales.append(scale)
+            log(f"[load] 风格 LoRA 已挂载：{repo}/{weight} adapter={adapter_name} scale={scale}")
+        base_names = list(existing_adapters or [])
+        names = base_names + style_names
+        weights = [1.0] * len(base_names) + style_scales
+        pipe.set_adapters(names, adapter_weights=weights)
     except Exception as exc:
         raise error_cls(f"风格 LoRA 挂载失败：{short(exc)}") from exc
 
@@ -225,12 +258,13 @@ class DiffusersLoader(ModelLoader):
             }
             if "local_quantized_weight" in inspect.signature(self.construct).parameters:
                 construct_kwargs["local_quantized_weight"] = self.local_quantized_weight(spec, ctx)
-            if spec.get("styleLora") is not None:
-                style = spec["styleLora"]
-                if not isinstance(style, dict) or style.get("source") == "local":
-                    raise ctx.request_error_cls("远端风格 LoRA 需要 HF repo 与 weight")
-                _lora_config({"lora": style}, ctx.request_error_cls)
-                construct_kwargs["local_style_weight"] = ctx.cache.resolve_local_weight(str(style.get("repo") or ""), str(style.get("weight") or ""))
+            if _has_style_lora(spec):
+                entries = _style_lora_entries(spec, ctx.request_error_cls)
+                local_styles = [ctx.cache.resolve_local_weight(repo, weight) for repo, weight, _ in entries]
+                if len(local_styles) == 1:
+                    construct_kwargs["local_style_weight"] = local_styles[0]
+                elif "local_style_weights" in inspect.signature(self.construct).parameters:
+                    construct_kwargs["local_style_weights"] = local_styles
             pipe = self.construct(spec, **construct_kwargs)
             # construct 成功后应用加速开关（可选、缺省不做任何事）。放在 try 内：
             # 显式开启的加速项失败要按加载失败上报，而不是留下半套配置静默跑。
@@ -499,7 +533,7 @@ class SdxlLoraLoader(DiffusersLoader):
             error_cls=error_cls,
         )
         apply_scheduler(pipe, spec, default_type="euler", log=log)
-        adapter_kwargs = {"adapter_name": ACCEL_LORA_ADAPTER} if spec.get("styleLora") else {}
+        adapter_kwargs = {"adapter_name": ACCEL_LORA_ADAPTER} if _has_style_lora(spec) else {}
         if local_lora_weight:
             log(f"[load] 使用预挂载 LoRA 权重：{local_lora_weight}")
             pipe.load_lora_weights(
@@ -610,6 +644,7 @@ class Flux2Loader(DiffusersLoader):
         source,
         local_lora_weight=None,
         local_style_weight=None,
+        local_quantized_weight=None,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -620,6 +655,18 @@ class Flux2Loader(DiffusersLoader):
         from diffusers import AutoPipelineForText2Image
 
         kwargs = self._base_kwargs(spec, request_error_cls=request_error_cls)
+        quantization = spec.get("quantization")
+        if isinstance(quantization, dict) and quantization.get("scheme") == "gguf":
+            kwargs["transformer"] = ZImageLoader._load_gguf_transformer(
+                spec,
+                source=source,
+                quantization=quantization,
+                default_model_class="Flux2Transformer2DModel",
+                local_quantized_weight=local_quantized_weight,
+                log=log,
+                error_cls=error_cls,
+                request_error_cls=request_error_cls,
+            )
         used_device_map, _device_count = self._apply_device_map_kwarg(
             spec, kwargs, default_map="balanced", log=log
         )
@@ -628,7 +675,7 @@ class Flux2Loader(DiffusersLoader):
         )
         # LoRA 在转设备/cpuOffload 前挂载：注入的适配器层跟随管线一起上卡或挂 offload hook；
         # device_map="balanced" 路径不转设备，直接挂在已分片的 transformer 上。
-        if lora is not None and not spec.get("styleLora"):
+        if lora is not None and not _has_style_lora(spec):
             self._mount_lora(
                 pipe,
                 lora,
@@ -701,19 +748,20 @@ class ZImageLoader(DiffusersLoader):
                 return revision.strip() if isinstance(revision, str) and revision.strip() else None
         return None
 
-    def _construct_gguf(  # noqa: ANN001, ANN201
-        self,
+    @classmethod
+    def _load_gguf_transformer(  # noqa: ANN001, ANN201
+        cls,
         spec,
         *,
         source,
         quantization,
+        default_model_class="ZImageTransformer2DModel",
         local_quantized_weight=None,
-        local_style_weight=None,
         log=print,
         error_cls=RuntimeError,
         request_error_cls=ValueError,
     ):
-        """加载「GGUF DiT + 原仓 Text Encoder/VAE/tokenizer」并组装 ZImagePipeline。"""
+        """通用 GGUF DiT 主干加载：供 Z-Image / FLUX.2 / Chroma 共用。"""
         import diffusers
         import torch
 
@@ -730,17 +778,18 @@ class ZImageLoader(DiffusersLoader):
         if not gguf_path:
             from hub_download import hub_file_download
 
-            revision = self._download_revision_of(spec, repo, filename)
+            revision = cls._download_revision_of(spec, repo, filename)
             log(f"[load] 读取 GGUF 主干 {repo}/{filename}" + (f"@{revision[:12]}" if revision else ""))
             gguf_path = hub_file_download(repo, filename, revision=revision, log=log)
         else:
             log(f"[load] 使用预挂载 GGUF 主干：{gguf_path}")
 
-        model_cls = getattr(diffusers, str(transformer_spec.get("modelClass") or "ZImageTransformer2DModel"), None)
+        model_class_name = str(transformer_spec.get("modelClass") or default_model_class)
+        model_cls = getattr(diffusers, model_class_name, None)
         config_cls = getattr(diffusers, "GGUFQuantizationConfig", None)
         if model_cls is None or config_cls is None:
             raise error_cls(
-                "当前 diffusers 缺少 ZImageTransformer2DModel / GGUFQuantizationConfig，无法加载 Z-Image GGUF"
+                f"当前 diffusers 缺少 {model_class_name} / GGUFQuantizationConfig，无法加载 GGUF 主干"
             )
         config_repo = str(transformer_spec.get("configRepo") or spec.get("base") or "").strip()
         config_subfolder = str(transformer_spec.get("configSubfolder") or "transformer").strip()
@@ -756,9 +805,34 @@ class ZImageLoader(DiffusersLoader):
             kwargs["dtype"] = torch.bfloat16
         else:
             kwargs["torch_dtype"] = torch.bfloat16
-        log(f"[load] 加载 Z-Image GGUF 主干（{quantization.get('scheme')}）…")
-        transformer = model_cls.from_single_file(str(gguf_path), **kwargs)
+        log(f"[load] 加载 {model_class_name} GGUF 主干（{quantization.get('scheme')}）…")
+        return model_cls.from_single_file(str(gguf_path), **kwargs)
 
+    def _construct_gguf(  # noqa: ANN001, ANN201
+        self,
+        spec,
+        *,
+        source,
+        quantization,
+        local_quantized_weight=None,
+        local_style_weight=None,
+        log=print,
+        error_cls=RuntimeError,
+        request_error_cls=ValueError,
+    ):
+        """加载「GGUF DiT + 原仓 Text Encoder/VAE/tokenizer」并组装 ZImagePipeline。"""
+        import diffusers
+
+        transformer = self._load_gguf_transformer(
+            spec,
+            source=source,
+            quantization=quantization,
+            default_model_class="ZImageTransformer2DModel",
+            local_quantized_weight=local_quantized_weight,
+            log=log,
+            error_cls=error_cls,
+            request_error_cls=request_error_cls,
+        )
         factory = getattr(diffusers, "ZImagePipeline", None) or diffusers.AutoPipelineForText2Image
         pipe_kwargs = self._base_kwargs(spec, request_error_cls=request_error_cls)
         pipe_kwargs["transformer"] = transformer
@@ -861,4 +935,50 @@ class QwenImage21Loader(DiffusersLoader):
         pipe = from_pretrained_with_variant_fallback(
             factory, source, kwargs, self.name, log=log, error_cls=error_cls
         )
+        return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)
+
+
+class ChromaLoader(DiffusersLoader):
+    """Chroma1-HD（8.9B 去蒸馏 Apache-2.0 FLUX 派生 DiT）：支持真实 CFG、负向词、GGUF 量化与 styleLora。"""
+
+    name = "chroma"
+    default_dtype = "bf16"
+    supports_img2img = True
+    supports_inpaint = True
+
+    def construct(  # noqa: ANN001, ANN201
+        self,
+        spec,
+        *,
+        source,
+        local_lora_weight=None,
+        local_style_weight=None,
+        local_quantized_weight=None,
+        on_lora_download=None,
+        log=print,
+        error_cls=RuntimeError,
+        request_error_cls=ValueError,
+    ):
+        import diffusers
+
+        factory = getattr(diffusers, "ChromaPipeline", None) or diffusers.AutoPipelineForText2Image
+        kwargs = self._base_kwargs(spec, request_error_cls=request_error_cls)
+        quantization = spec.get("quantization")
+        if isinstance(quantization, dict) and quantization.get("scheme") == "gguf":
+            kwargs["transformer"] = ZImageLoader._load_gguf_transformer(
+                spec,
+                source=source,
+                quantization=quantization,
+                default_model_class="ChromaTransformer2DModel",
+                local_quantized_weight=local_quantized_weight,
+                log=log,
+                error_cls=error_cls,
+                request_error_cls=request_error_cls,
+            )
+        used_device_map, _device_count = self._apply_device_map_kwarg(spec, kwargs, log=log)
+        pipe = from_pretrained_with_variant_fallback(
+            factory, source, kwargs, self.name, log=log, error_cls=error_cls
+        )
+        apply_scheduler(pipe, spec, log=log)
+        mount_style_lora(pipe, spec, local_weight=local_style_weight, log=log, error_cls=error_cls)
         return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)

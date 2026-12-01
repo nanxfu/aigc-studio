@@ -1,0 +1,200 @@
+{
+  "title": "亚洲肌肉男性写实人像多模型与 LoRA 选型（SaladCloud）",
+  "defaults": {
+    "width": 1024,
+    "height": 1024,
+    "seed": 42,
+    "tier": "high",
+    "genTimeoutSec": 900,
+    "bootTimeoutSec": 1200
+  },
+  "candidates": [
+    {
+      "id": "z-image-turbo",
+      "label": "Z-Image Turbo (BF16)",
+      "enabled": true,
+      "presetId": "z-image-turbo",
+      "notes": "通义 6B S3-DiT + Qwen3-4B，9步，Apache-2.0，首轮实测 8.3/10"
+    },
+    {
+      "id": "z-image-turbo-realism-lora",
+      "label": "Z-Image Q4 + Realism LoRA (0.7)",
+      "enabled": true,
+      "presetId": "z-image-turbo",
+      "variantId": "compact-q4",
+      "pipelineOverrides": {
+        "styleLora": {
+          "repo": "suayptalha/Z-Image-Turbo-Realism-LoRA",
+          "weight": "pytorch_lora_weights.safetensors",
+          "scale": 0.7
+        }
+      },
+      "notes": "Q4 轻量变体(11.2GB)叠加写实皮肤纹理 LoRA，首轮 8.8/10"
+    },
+    {
+      "id": "z-image-turbo-amateur-photo",
+      "label": "Z-Image Q4 + 真实抓拍 Amateur Photo (0.75)",
+      "enabled": true,
+      "presetId": "z-image-turbo",
+      "variantId": "compact-q4",
+      "pipelineOverrides": {
+        "styleLora": {
+          "repo": "rkppvc/z-image_amateur_photo_v1",
+          "weight": "amateur_photography_zimage_v1.safetensors",
+          "scale": 0.75
+        }
+      },
+      "notes": "真实生活随手拍/业余相机抓拍风，强去棚拍 AI 感"
+    },
+    {
+      "id": "z-image-turbo-logc4",
+      "label": "Z-Image Q4 + 电影质感 LogC4 (0.7)",
+      "enabled": true,
+      "presetId": "z-image-turbo",
+      "variantId": "compact-q4",
+      "pipelineOverrides": {
+        "styleLora": {
+          "repo": "Sumitc13/Z-image-Turbo_LogC4_lora",
+          "weight": "z-image-logc4_000005000.safetensors",
+          "scale": 0.7
+        }
+      },
+      "notes": "ARRI LogC4 电影摄影机宽容度与胶片光影层次"
+    },
+    {
+      "id": "z-image-turbo-dejpeg-detailed",
+      "label": "Z-Image Q4 + 微纹理增强 DeJPEG Detailed (0.7)",
+      "enabled": true,
+      "presetId": "z-image-turbo",
+      "variantId": "compact-q4",
+      "pipelineOverrides": {
+        "styleLora": {
+          "repo": "wcde/Z-Image-Turbo-DeJPEG-Lora",
+          "weight": "dejpeg_detailed.safetensors",
+          "scale": 0.7
+        }
+      },
+      "notes": "高热度去压缩伪影与高频微纹理增强 LoRA（1.36万次下载）"
+    },
+    {
+      "id": "flux2-klein-4b",
+      "label": "FLUX.2 Klein 4B (Apache-2.0)",
+      "enabled": true,
+      "presetId": "flux2-klein-4b",
+      "notes": "BFL 4B 开源版，4步出图，原生参考编辑，16GB 轻量冷启"
+    },
+    {
+      "id": "sdxl-big-lust-v16",
+      "label": "BigLust v1.6 (SDXL 写实特化)",
+      "enabled": true,
+      "presetId": "sdxl-lightning",
+      "steps": 25,
+      "cfg": 5.0,
+      "supportsNegative": true,
+      "pipelineOverrides": {
+        "loader": "sdxl",
+        "base": "John6666/big-lust-v16-sdxl",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": {
+          "type": "euler"
+        },
+        "variant": null,
+        "downloadGb": 6.9,
+        "allowPatterns": [
+          "model_index.json",
+          "scheduler/**",
+          "text_encoder/**",
+          "text_encoder_2/**",
+          "tokenizer/**",
+          "tokenizer_2/**",
+          "unet/**",
+          "vae/**"
+        ]
+      },
+      "notes": "修复原仓 EDM 调度器为 euler + bf16，验证 SDXL 写实 NSFW 标杆真实表现"
+    },
+    {
+      "id": "flux2-klein-9b-q4",
+      "label": "FLUX.2 Klein 9B (GGUF Q4_K_M)",
+      "enabled": true,
+      "presetId": "flux2-klein-9b",
+      "variantId": "q4-k-m",
+      "notes": "Unsloth Q4_K_M 量化主干(5.67GB)，4步原生参考编辑"
+    },
+    {
+      "id": "flux2-klein-9b-q8",
+      "label": "FLUX.2 Klein 9B (GGUF Q8_0)",
+      "enabled": false,
+      "presetId": "flux2-klein-9b",
+      "variantId": "q8-0",
+      "notes": "Unsloth Q8_0 高清量化主干(10.25GB)，按需开启"
+    },
+    {
+      "id": "chroma1-hd",
+      "label": "Chroma1-HD (Apache-2.0 原生无审查 DiT)",
+      "enabled": true,
+      "presetId": "z-image-turbo",
+      "steps": 30,
+      "cfg": 3.5,
+      "supportsNegative": true,
+      "pipelineOverrides": {
+        "loader": "chroma",
+        "base": "lodestones/Chroma1-HD",
+        "dtype": "bf16",
+        "cpuOffload": true,
+        "lora": null,
+        "scheduler": null,
+        "variant": null,
+        "downloadGb": 26.0,
+        "allowPatterns": [
+          "model_index.json",
+          "scheduler/**",
+          "text_encoder/**",
+          "tokenizer/**",
+          "transformer/**",
+          "vae/**"
+        ]
+      },
+      "notes": "8.9B 去蒸馏 Apache-2.0 原生无审查现代 DiT，支持负向词与真实 CFG"
+    }
+  ],
+  "prompts": [
+    {
+      "id": "01-closeup-skin",
+      "name": "01 近景自然光肖像（肤质/骨相）",
+      "prompt": "Unedited candid portrait photograph of a 28-year-old East Asian athletic muscular man in a sunlit apartment near a window, wearing a fitted sleeveless cotton tank top, sharp masculine jawline, short dark hair, natural skin texture with visible pores, subtle sweat sheen on collarbone and shoulders, soft directional morning light, Fujifilm GFX 100S, 80mm f/2, shallow depth of field, raw documentary photography, no airbrushing",
+      "negative": "plastic skin, airbrushed, CGI, 3d render, doll-like, feminine features, overly smooth skin, waxy"
+    },
+    {
+      "id": "02-fullbody-gym",
+      "name": "02 全身室内自然光（比例/肌肉线条）",
+      "prompt": "Full-body editorial fitness photograph of a tall muscular East Asian man standing in a minimalist concrete gym locker room, wearing dark athletic shorts, shirtless showing well-defined athletic physique, realistic abdominal and shoulder muscle definition under overhead softbox and side window light, natural skin tone, realistic hands and proportions, shot on Leica SL2 50mm lens, authentic film grain, crisp focus",
+      "negative": "deformed hands, extra limbs, distorted anatomy, plastic muscles, oiled 3d render, blurry face"
+    },
+    {
+      "id": "03-complex-pose-back",
+      "name": "03 复杂单人视角（背身回头/侧光）",
+      "prompt": "Dramatic chiaroscuro studio photograph of a muscular East Asian male athlete seen from a three-quarter rear angle, turning his head back toward the camera over his broad shoulder, resting one hand on a wooden gymnastic ring, sculpted back muscles and deltoids highlighted by warm rim lighting against a dark textured plaster wall, natural skin imperfections, Sony A7R V 85mm f/2.8, raw photographic realism",
+      "negative": "twisted neck, bad anatomy, plastic skin, CGI, cartoon, over-smoothed"
+    },
+    {
+      "id": "04-water-fabric-detail",
+      "name": "04 湿润肤质与面料交互（微距细节）",
+      "prompt": "Close-to-medium candid photograph of a muscular East Asian swimmer stepping out of an indoor lap pool at dusk, water droplets glistening on tanned shoulders, chest, and damp wet white linen shirt clinging lightly to his torso, moody warm tungsten pool reflections and cool twilight ambience, realistic wet hair strands, authentic skin pores and vascular detail, 50mm f/1.8 natural photography",
+      "negative": "CGI water, glossy plastic skin, airbrushed, deformed hands, artificial lighting"
+    },
+    {
+      "id": "05-duo-sparring",
+      "name": "05 双人男性近距互动（防性别漂移/肢体稳定）",
+      "prompt": "Candid documentary sports photograph of two muscular East Asian male boxers in a gritty sunlit boxing gym, shirtless wearing athletic shorts and hand wraps, standing close face-to-face in an intense clinch sparring drill, distinct masculine East Asian facial features for both men, realistic sweat, muscle tension in arms and shoulders, natural motion and authentic gym background, shot on 35mm lens f/2.8, Kodak Portra 400 look",
+      "negative": "female, woman, merged limbs, extra arms, identical cloned faces, CGI, plastic skin"
+    },
+    {
+      "id": "06-chinese-natural",
+      "name": "06 纯中文长句自然光人像（中文直出能力）",
+      "prompt": "真实胶片人像摄影，一名二十八岁的亚洲肌肉男性健身教练站在落地窗边的现代卧室里，身穿宽松的浅灰色棉质运动长裤，光着上身自然放松地倚靠在窗框旁，短黑发，硬朗立体的东亚男性五官，自然健康的小麦色皮肤带有真实毛孔与细微汗光，午后柔和侧光勾勒出清晰的胸肌、腹肌与手臂线条，50毫米定焦镜头，浅景深，未经磨皮修饰的纪实抓拍质感",
+      "negative": "磨皮，塑料皮肤，3D渲染，畸形手指，女性化面容，过度打光"
+    }
+  ]
+}

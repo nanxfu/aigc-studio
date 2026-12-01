@@ -24,6 +24,7 @@ from worker.errors import RequestError
 from worker.inference.loaders.anima import AnimaLoader
 from worker.inference.loaders.base import LoadContext, ModelLoader
 from worker.inference.loaders.diffusers import (
+    ChromaLoader,
     DiffusersLoader,
     Flux2Loader,
     QwenImage21Loader,
@@ -138,6 +139,7 @@ def default_registry() -> LoaderRegistry:
                 ZImageLoader(),
                 SanaSprintLoader(),
                 QwenImage21Loader(),
+                ChromaLoader(),
             )
         )
     return _DEFAULT_REGISTRY

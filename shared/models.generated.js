@@ -590,6 +590,51 @@ export const PUBLIC_PRESETS = [
         ]
       },
       {
+        "id": "q4-k-m",
+        "label": {
+          "zh": "轻量 Q4_K_M",
+          "en": "Compact Q4_K_M"
+        },
+        "precision": "GGUF Q4_K_M",
+        "downloadGb": 21.8,
+        "peakVramMb": 12800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ]
+      },
+      {
+        "id": "q6-k",
+        "label": {
+          "zh": "均衡 Q6_K",
+          "en": "Balanced Q6_K"
+        },
+        "precision": "GGUF Q6_K",
+        "downloadGb": 24,
+        "peakVramMb": 14800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ]
+      },
+      {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 26.4,
+        "peakVramMb": 16800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ]
+      },
+      {
         "id": "local-q8",
         "label": {
           "zh": "Q8_0",
@@ -3898,6 +3943,51 @@ export const PRESETS = [
         ]
       },
       {
+        "id": "q4-k-m",
+        "label": {
+          "zh": "轻量 Q4_K_M",
+          "en": "Compact Q4_K_M"
+        },
+        "precision": "GGUF Q4_K_M",
+        "downloadGb": 21.8,
+        "peakVramMb": 12800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ]
+      },
+      {
+        "id": "q6-k",
+        "label": {
+          "zh": "均衡 Q6_K",
+          "en": "Balanced Q6_K"
+        },
+        "precision": "GGUF Q6_K",
+        "downloadGb": 24,
+        "peakVramMb": 14800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ]
+      },
+      {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 26.4,
+        "peakVramMb": 16800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ]
+      },
+      {
         "id": "local-q8",
         "label": {
           "zh": "Q8_0",
@@ -3913,6 +4003,186 @@ export const PRESETS = [
       }
     ],
     "variants": [
+      {
+        "id": "q4-k-m",
+        "label": {
+          "zh": "轻量 Q4_K_M",
+          "en": "Compact Q4_K_M"
+        },
+        "precision": "GGUF Q4_K_M",
+        "runtime": "diffusers",
+        "downloadGb": 21.8,
+        "peakVramMb": 12800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "pipeline": {
+          "loader": "flux2",
+          "base": "black-forest-labs/FLUX.2-klein-9B",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 21.8,
+          "downloads": [
+            {
+              "repo": "black-forest-labs/FLUX.2-klein-9B",
+              "allowPatterns": [
+                "model_index.json",
+                "scheduler/**",
+                "text_encoder/**",
+                "tokenizer/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+              "revision": "6db9b2d0479c",
+              "files": [
+                "flux-2-klein-9b-Q4_K_M.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                "file": "flux-2-klein-9b-Q4_K_M.gguf",
+                "modelClass": "Flux2Transformer2DModel",
+                "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      },
+      {
+        "id": "q6-k",
+        "label": {
+          "zh": "均衡 Q6_K",
+          "en": "Balanced Q6_K"
+        },
+        "precision": "GGUF Q6_K",
+        "runtime": "diffusers",
+        "downloadGb": 24,
+        "peakVramMb": 14800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "pipeline": {
+          "loader": "flux2",
+          "base": "black-forest-labs/FLUX.2-klein-9B",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 24,
+          "downloads": [
+            {
+              "repo": "black-forest-labs/FLUX.2-klein-9B",
+              "allowPatterns": [
+                "model_index.json",
+                "scheduler/**",
+                "text_encoder/**",
+                "tokenizer/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+              "revision": "6db9b2d0479c",
+              "files": [
+                "flux-2-klein-9b-Q6_K.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                "file": "flux-2-klein-9b-Q6_K.gguf",
+                "modelClass": "Flux2Transformer2DModel",
+                "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      },
+      {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "runtime": "diffusers",
+        "downloadGb": 26.4,
+        "peakVramMb": 16800,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "pipeline": {
+          "loader": "flux2",
+          "base": "black-forest-labs/FLUX.2-klein-9B",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 26.4,
+          "downloads": [
+            {
+              "repo": "black-forest-labs/FLUX.2-klein-9B",
+              "allowPatterns": [
+                "model_index.json",
+                "scheduler/**",
+                "text_encoder/**",
+                "tokenizer/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+              "revision": "6db9b2d0479c",
+              "files": [
+                "flux-2-klein-9b-Q8_0.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                "file": "flux-2-klein-9b-Q8_0.gguf",
+                "modelClass": "Flux2Transformer2DModel",
+                "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      },
       {
         "id": "local-q8",
         "label": {
