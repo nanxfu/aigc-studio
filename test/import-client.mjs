@@ -264,7 +264,7 @@ async function main() {
     assert.deepEqual([...IMPORT.mimeTypes], ['image/png', 'image/jpeg', 'image/webp'])
     assert.equal(IMPORT.maxBytes, LIMITS.reference.maxBytes)
     assert.equal(IMPORT.minEdge, 128)
-    assert.equal(importMaxMiB(), 8)
+    assert.equal(importMaxMiB(), 24)
   })
 
   await check('importMimeOf：PNG / JPEG 归一，image/jpg 兼容，扩展名兜底', () => {
@@ -429,7 +429,7 @@ async function main() {
     const tooLarge = importPrecheckOf({ file: fileOf({ size: MAX_BYTES + 1 }), dataUrl: dataUrlOf('image/png', png) })
     assert.equal(tooLarge.ok, false)
     assert.equal(tooLarge.errorKey, 'studio.import.tooLarge')
-    assert.deepEqual(tooLarge.params, { size: 8 })
+    assert.deepEqual(tooLarge.params, { size: importMaxMiB() })
 
     const badType = importPrecheckOf({ file: fileOf({ type: 'image/gif' }), dataUrl: dataUrlOf('image/gif', png) })
     assert.equal(badType.ok, false)
