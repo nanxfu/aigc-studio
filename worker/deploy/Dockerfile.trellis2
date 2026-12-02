@@ -19,10 +19,12 @@ COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
 RUN python3 -m pip install -r /app/worker/requirements-gpu.txt
 COPY worker/requirements-gpu-trellis2.txt /app/worker/requirements-gpu-trellis2.txt
 RUN python3 -m pip install --no-build-isolation -r /app/worker/requirements-gpu-trellis2.txt
-COPY worker /app/worker
+COPY worker/inference/trellis2-assets.json /app/worker/inference/trellis2-assets.json
+COPY worker/deploy/build-trellis2.py worker/deploy/trellis2-native-smoke.py /app/worker/deploy/
 RUN python3 -c "import sys,torch,torchvision; assert sys.version_info[:2] == (3,11); assert torch.__version__.startswith('2.6.0'); assert torch.version.cuda == '12.4'; assert torchvision.__version__.startswith('0.21.0')" \
     && command -v nvcc \
     && python3 worker/deploy/build-trellis2.py
+COPY worker /app/worker
 RUN mkdir -p /models/hf/hub /tmp/aigc-artifacts
 COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
 RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint

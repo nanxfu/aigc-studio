@@ -51,13 +51,9 @@ def main():
         run(sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-deps", str(target))
     run(sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-deps", str(source / "o-voxel"))
     Path(sysconfig.get_paths()["purelib"], "aigc_trellis2.pth").write_text(str(source) + "\n", encoding="utf-8")
-    # Import the exact extensions: package discovery alone cannot certify a built image.
-    run(sys.executable, "-c",
-        "import torch, trellis2, cumesh._C, cumesh._cubvh, cumesh._cumesh_xatlas, "
-        "flex_gemm.kernels.cuda, o_voxel._C, flash_attn_2_cuda, _nvdiffrast_c; "
-        "from trellis2.pipelines import Trellis2ImageTo3DPipeline; "
-        "from worker.inference.trellis2 import runtime_available; assert runtime_available(); "
-        "print('TRELLIS.2 native imports verified')")
+    # FlexGEMM's Python initializer invokes Triton driver discovery on CPU-only CI.
+    # Validate native ABI directly here; full pipeline imports are checked on real GPU.
+    run(sys.executable, str(Path(__file__).with_name("trellis2-native-smoke.py")))
 
 
 if __name__ == "__main__":
