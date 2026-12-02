@@ -120,7 +120,7 @@ export function createLocalLoraStore({ root, modelsDir }) {
     } catch { return null }
   }
   async function importFile({ path, family, basePresetId = '', compatibleModes = ['fast', 'quality'] }) {
-    if (!/\.safetensors$/i.test(path || '') || !['sdxl', 'flux2', 'zimage'].includes(family)) throw new Error('请选择 .safetensors LoRA 并指定适用底座')
+    if (!/\.safetensors$/i.test(path || '') || !['sdxl', 'flux2', 'zimage', 'chroma'].includes(family)) throw new Error('请选择 .safetensors LoRA 并指定适用底座')
     const info = await stat(path)
     if (!info.isFile() || info.size < 16 || info.size > 2 * 1024 ** 3) throw new Error('LoRA 文件必须在 16 字节至 2 GB 之间')
     const file = await open(path, 'r')

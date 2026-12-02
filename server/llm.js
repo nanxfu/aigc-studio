@@ -185,6 +185,12 @@ export async function invokeLlm(ctx, options = {}) {
   const effortPreference = Array.isArray(options.reasoningEfforts) && options.reasoningEfforts.length > 0
     ? options.reasoningEfforts
     : LIGHT_REASONING_EFFORTS
+  const onFinish = typeof options.onFinish === 'function' ? options.onFinish : null
+  const isContentFilterError = (error) => {
+    const code = String(error?.providerCode || error?.code || '').toLowerCase()
+    const msg = String(error?.message || '').toLowerCase()
+    return /content[_ -]?filter|content[_ -]?policy|safety|prohibited_content|moderation|data_inspection_failed/.test(`${code} ${msg}`)
+  }
   const fallbackMessage = options.fallbackMessage ?? '模型调用失败，退回本地兜底'
   const messages = buildMessages(options)
 
@@ -239,10 +245,12 @@ export async function invokeLlm(ctx, options = {}) {
           buffer += collectText(chunk)
         }
         if (buffer.trim()) return buffer
+        if (finish) onFinish?.(finish)
         log.warn(`llm_empty path=prepareCall effort=${call.config?.reasoningEffort ?? 'default'} finish=${describeFinish(finish)}`)
       }
     }
   } catch (error) {
+    if (isContentFilterError(error)) onFinish?.({ kind: 'content-filter' })
     log.warn(`llm_prepare_failed detail=${String(error?.name ?? 'Error')}: ${String(error?.message ?? error)}`)
   }
 
@@ -266,9 +274,11 @@ export async function invokeLlm(ctx, options = {}) {
         buffer += collectText(chunk)
       }
       if (buffer.trim()) return buffer
+      if (finish) onFinish?.(finish)
       log.warn(`llm_empty path=stream finish=${describeFinish(finish)} (${fallbackMessage})`)
     }
   } catch (error) {
+    if (isContentFilterError(error)) onFinish?.({ kind: 'content-filter' })
     log.warn(`llm_stream_failed detail=${String(error?.name ?? 'Error')}: ${String(error?.message ?? error)} (${fallbackMessage})`)
   }
 

@@ -1737,6 +1737,7 @@ export const zh = {
   'studio.style.preset.old-gods': '奇幻史诗',
   'studio.style.preset.spritesheet-2x2': '2×2 多视角',
   'studio.style.preset.realism-detail': '写实细节',
+  'studio.style.preset.sdxl-dmd2-4step': 'DMD2 极速加速',
   'studio.style.preset.custom': '自定义',
   'studio.style.scale': '风格强度',
   'studio.style.customRepo': 'HF LoRA 仓库（如 owner/repo）',

@@ -1,5 +1,7 @@
 # AIGC Studio 独立客户端演进路线图与待办清单（ROADMAP）
 
+> **无审查模型预设与本机多挡位量化接入（2026-12-02，私密自用阶段）**：新增 `chroma1-hd`（云端 Flash/原版 Q6_K + 本机 Flash/原版 Q4 & Q8 四档）、`biglust-v16`（SDXL 写实无审查）、`lustify-endgame-dmd2`（6 步 DMD2 极速写实 3.05 GB + v2.0 Q4 原版档）与 `wai-nsfw-illustrious`（Illustrious 二次元本机 Q4 2.77 GB / Q8 3.88 GB / FP16 三档）共 4 款预设，算力限定在 `salad / private-worker / local-gpu`；同步接入通用 SDXL `DMD2 4-step` 加速 LoRA、放开 Chroma LoRA 挂载与本机导入，并补齐商业 LLM 触发 `content-filter` 时的友好降级提示。
+
 > **修图图鉴暂停（2026-12-01）**：用户评审 27 张照片、4 个模型、3 类提示词共 327 张候选后，认为尚未达到拯救日常随手拍的成片标准，暂存此路线。关闭产品入口和助手图鉴推荐，样片与实验工具单独 stash，保留离线选片页、原图和运行记录；不继续批量试图或晋级样片。恢复说明见 [PHOTO_RETOUCH_ATLAS.md](PHOTO_RETOUCH_ATLAS.md)。
 
 > **Colab 授权与实例管理修补（2026-11-30）**：保留现有 Node OAuth provider；完成 PKCE/回调校验、取消与凭据提交隔离、刷新合并与确定失效分类、桌面凭据加密、逐实例持久清理责任、关机/切换释放确认和 WS 恢复修补。Colab 专项 15/15、OAuth 6/6、登录界面 12/12 通过；Google 端 PKCE、长时间运行和断网恢复待专项真机验收。完整退出/撤销授权入口及自有 OAuth client 尚未新增，详见 [审计与实施记录](COLAB_PROVIDER_AUDIT_2026-11-30.md)。

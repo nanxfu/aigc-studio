@@ -162,7 +162,12 @@ export function StyleSection({
       <Drawer open={open} animate={animateOpen}>
         <div className="ofs-style-stack">
           <div className="ofs-style-chips" role="radiogroup" aria-label={t('studio.style.choose')}>
-            {STYLE_CHOICES.filter((item) => item.id === 'none' || item.id === 'custom' || (family === 'flux2' && activePreset.id === 'flux2-klein-4b')).map((item) => {
+            {STYLE_CHOICES.filter((item) => {
+              if (item.id === 'none' || item.id === 'custom') return true
+              const itemFamily = item.family || 'flux2'
+              const expectedBase = item.basePresetId !== undefined ? item.basePresetId : 'flux2-klein-4b'
+              return itemFamily === family && (!expectedBase || activePreset.id === expectedBase)
+            }).map((item) => {
               const selected = activeId === item.id
               const incompatible = item.id !== 'none' && item.id !== 'custom'
                 && !styleLoraCompatibility(item, activePreset, provider, mode).ok

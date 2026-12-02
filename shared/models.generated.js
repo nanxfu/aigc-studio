@@ -223,6 +223,169 @@ export const PUBLIC_PRESETS = [
     ]
   },
   {
+    "id": "biglust-v16",
+    "label": "BigLust v1.6",
+    "family": "SDXL",
+    "short": "BigLust",
+    "description": {
+      "zh": "SDXL 写实无审查标杆，擅长真实肤质、人体光影与局部重绘（云端 BF16 / 本机全精度）",
+      "en": "Uncensored SDXL photorealism benchmark with natural skin, lighting & inpainting (cloud BF16 / local FP16)"
+    },
+    "repo": "John6666/big-lust-v16-sdxl",
+    "params": "3.5B SDXL",
+    "license": "CreativeML OpenRAIL++-M",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 6.9,
+    "size": 1024,
+    "steps": 25,
+    "stepRange": {
+      "min": 18,
+      "max": 40,
+      "step": 1,
+      "fast": 20,
+      "balanced": 25,
+      "fine": 35
+    },
+    "cfg": 5,
+    "cfgRange": {
+      "min": 3,
+      "max": 9
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "usable",
+    "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：用 45~65 词精炼英文自然语言，优先描述主体、姿势、真实肤质、光线与摄影镜头（如 candid photography, natural skin pores, 50mm lens），排除项放 negativePrompt。",
+    "loraLoader": "sdxl",
+    "supportsChinese": false,
+    "supportsImg2Img": true,
+    "supportsReference": false,
+    "supportsInpaint": true,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "salad",
+      "private-worker",
+      "local-gpu"
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1152
+    ]
+  },
+  {
+    "id": "lustify-endgame-dmd2",
+    "label": "Lustify Endgame DMD2",
+    "family": "SDXL",
+    "short": "Lustify DMD2",
+    "description": {
+      "zh": "SDXL 写实无审查极速版：6 步 DMD2 直出（本机 3.05 GB 轻量化 / 另备 v2.0 Q4 原版档）",
+      "en": "Fast uncensored SDXL photorealism: 6-step DMD2 (3.05 GB local GGUF + v2.0 Q4 full tier)"
+    },
+    "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+    "params": "3.5B SDXL (DMD2)",
+    "license": "CreativeML OpenRAIL++-M",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 7.3,
+    "size": 1024,
+    "steps": 6,
+    "stepRange": {
+      "min": 4,
+      "max": 12,
+      "step": 1,
+      "fast": 4,
+      "balanced": 6,
+      "fine": 8
+    },
+    "cfg": 1.5,
+    "cfgRange": {
+      "min": 1,
+      "max": 3
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "fast",
+    "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Lustify Endgame DMD2（SDXL 写实无审查极速底座，4~8 步，CFG 1.0~2.0）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens），弱卡也能快速出图；质量档（v2.0 Q4）使用 25 步 CFG 5。",
+    "loraLoader": "sdxl-lora",
+    "supportsChinese": false,
+    "supportsImg2Img": true,
+    "supportsReference": false,
+    "supportsInpaint": true,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "salad",
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 7.3,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "full",
+        "providers": [
+          "salad",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-q4",
+        "label": {
+          "zh": "Lustify v2.0 原版 (Q4_K · 2.8 GB)",
+          "en": "Lustify v2.0 Full (Q4_K · 2.8 GB)"
+        },
+        "precision": "GGUF Q4_K",
+        "downloadGb": 3.13,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q4",
+        "tier": "usable",
+        "steps": 25,
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      }
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1152
+    ]
+  },
+  {
     "id": "sana-sprint-1.6b",
     "label": "SANA-Sprint 1.6B",
     "family": "SANA",
@@ -436,6 +599,120 @@ export const PUBLIC_PRESETS = [
           "local-gpu"
         ]
       }
+    ],
+    "sizeOptions": [
+      768,
+      1024
+    ]
+  },
+  {
+    "id": "moss-image",
+    "label": "MOSS-Image",
+    "family": "MOSS-Image",
+    "short": "MOSS",
+    "description": {
+      "zh": "5B DiT + Qwen3.5-9B，中英长文本与 JSON 布局文生图（实验接入）",
+      "en": "5B DiT + Qwen3.5-9B, bilingual long text and JSON layouts (experimental)"
+    },
+    "repo": "OpenMOSS-Team/MOSS-Image-SFT",
+    "params": "5B DiT + Qwen3.5-9B",
+    "license": "Apache-2.0",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": null,
+    "size": 1024,
+    "steps": 30,
+    "stepRange": {
+      "min": 25,
+      "max": 50,
+      "step": 1,
+      "fast": 25,
+      "balanced": 30,
+      "fine": 50
+    },
+    "cfg": 3,
+    "cfgRange": {
+      "min": 2.5,
+      "max": 6
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "usable",
+    "negativeHint": "",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。默认 CFG 3，负向分支跳过第 22 层。",
+    "promptMaxChars": 16000,
+    "requiresRuntimePlan": true,
+    "loraLoader": "moss_image",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsReference": false,
+    "supportsInpaint": false,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "colab",
+      "private-worker"
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1280
+    ]
+  },
+  {
+    "id": "krea-2",
+    "label": "Krea 2",
+    "family": "Krea",
+    "short": "Krea 2",
+    "description": {
+      "zh": "12B 高审美文生图，8 步 Turbo（需接受许可，托管 API 需企业授权）",
+      "en": "12B aesthetic text-to-image, 8-step Turbo (license acceptance; hosted API requires enterprise permission)"
+    },
+    "repo": "krea/Krea-2-Turbo",
+    "params": "12B DiT + Qwen3-VL-4B",
+    "license": "Krea 2 Community License",
+    "licenseKind": "restricted",
+    "licenseNotice": {
+      "zh": "过去 12 个月公司总营收低于 100 万美元可免费商用；超限或对外提供托管 API 需企业授权。请先在 Hugging Face 接受许可并配置有访问权限的 Token。",
+      "en": "Free commercial use for companies with under US$1M total revenue in the past 12 months. Higher revenue or externally hosted APIs require enterprise permission. Accept the license on Hugging Face and configure an authorized token."
+    },
+    "gated": true,
+    "gpus": 1,
+    "downloadGb": null,
+    "size": 1024,
+    "steps": 8,
+    "stepRange": {
+      "min": 6,
+      "max": 12,
+      "step": 1,
+      "fast": 6,
+      "balanced": 8,
+      "fine": 12
+    },
+    "cfg": 0,
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "fast",
+    "negativeHint": "",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Krea 2 Turbo：用具体自然语言描写主体、构图、材质、光线与风格，首轮使用 1024 输出、8 步与 guidance_scale=0（此管线的 0 表示关闭 CFG）。不使用负向词，不支持首轮参考图与重绘。",
+    "requiresRuntimePlan": true,
+    "loraLoader": "krea2",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsReference": false,
+    "supportsInpaint": false,
+    "inpaintOnly": false,
+    "supportsNegative": false,
+    "providers": [
+      "colab",
+      "private-worker"
     ],
     "sizeOptions": [
       768,
@@ -861,6 +1138,203 @@ export const PUBLIC_PRESETS = [
     ]
   },
   {
+    "id": "chroma1-hd",
+    "label": "Chroma1-HD",
+    "family": "Chroma",
+    "short": "Chroma1-HD",
+    "description": {
+      "zh": "8.9B 去蒸馏原生无审查 DiT：支持 Flash 10 步极速档与原版 30 步质量档（云端 Q6_K / 本机 Q4 & Q8）",
+      "en": "8.9B de-distilled uncensored DiT with 10-step Flash fast tier & 30-step full quality tier (cloud Q6_K / local Q4 & Q8)"
+    },
+    "repo": "lodestones/Chroma1-HD",
+    "params": "8.9B DiT + T5-XXL",
+    "license": "Apache-2.0",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 16.5,
+    "size": 1024,
+    "steps": 10,
+    "stepRange": {
+      "min": 8,
+      "max": 45,
+      "step": 1,
+      "fast": 8,
+      "balanced": 10,
+      "fine": 14
+    },
+    "cfg": 1.5,
+    "cfgRange": {
+      "min": 1,
+      "max": 7
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "fast",
+    "negativeHint": "lowres, bad anatomy, bad hands, plastic skin, airbrushed, CGI, 3d render, deformed, blurry, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8~12 步（CFG 1~2），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
+    "loraLoader": "chroma",
+    "supportsChinese": false,
+    "supportsImg2Img": true,
+    "supportsReference": false,
+    "supportsInpaint": false,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "salad",
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 16.5,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "full",
+        "providers": [
+          "salad",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-cloud-q6",
+        "label": {
+          "zh": "云端原版 (Q6_K · 30步)",
+          "en": "Cloud Full (Q6_K · 30 steps)"
+        },
+        "precision": "GGUF Q6_K",
+        "downloadGb": 16.5,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q8",
+        "tier": "usable",
+        "steps": 30,
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "providers": [
+          "salad",
+          "private-worker"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "极速 Flash (Q8_0)",
+          "en": "Fast Flash (Q8_0)"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 12.8,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "q8",
+        "tier": "fast",
+        "steps": 10,
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 3
+        },
+        "stepRange": {
+          "min": 8,
+          "max": 16,
+          "step": 1,
+          "fast": 8,
+          "balanced": 10,
+          "fine": 14
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-q4",
+        "label": {
+          "zh": "质量原版 (Q4_K_M)",
+          "en": "Quality Full (Q4_K_M)"
+        },
+        "precision": "GGUF Q4_K_M",
+        "downloadGb": 8.63,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q4",
+        "tier": "usable",
+        "steps": 30,
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-q8",
+        "label": {
+          "zh": "质量原版 (Q8_0)",
+          "en": "Quality Full (Q8_0)"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 12.8,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q8",
+        "tier": "usable",
+        "steps": 30,
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      }
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1152
+    ]
+  },
+  {
     "id": "anima-turbo-v1.1",
     "label": "Anima Turbo v1.1",
     "family": "Anima",
@@ -901,6 +1375,142 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": true,
     "sceneTags": [
       "illustration_or_photo"
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1152
+    ]
+  },
+  {
+    "id": "wai-nsfw-illustrious",
+    "label": "WAI-NSFW-Illustrious v14",
+    "family": "SDXL",
+    "short": "WAI-Illustrious",
+    "description": {
+      "zh": "Illustrious 生态二次元无审查标杆，Danbooru 标签直出（本机提供 Q4 轻量 / Q8 高清 / FP16 原版三档）",
+      "en": "Illustrious-based uncensored anime benchmark with Danbooru tags (local Q4 / Q8 / FP16 tiers)"
+    },
+    "repo": "Ine007/waiNSFWIllustrious_v140",
+    "params": "3.5B SDXL",
+    "license": "Fair AI Public License 1.0-SD",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 6.9,
+    "size": 1024,
+    "steps": 26,
+    "stepRange": {
+      "min": 6,
+      "max": 40,
+      "step": 1,
+      "fast": 20,
+      "balanced": 26,
+      "fine": 34
+    },
+    "cfg": 6,
+    "cfgRange": {
+      "min": 1,
+      "max": 9
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "usable",
+    "negativeHint": "worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
+    "promptStyle": "danbooru",
+    "qualityPrefix": "masterpiece, best quality, amazing quality",
+    "promptGuide": "WAI-NSFW-Illustrious v14（SDXL Illustrious 二次元无审查底座，CFG 5~7，Euler a）：使用英文 Danbooru 逗号标签组织，按「质量前缀 → 人数/角色 → 外貌/服装 → 动作/互动 → 场景/光线/视角」排列，不要写完整长句；可叠加 DMD2 4-step 加速 LoRA 将步数降至 6~8 步。",
+    "loraLoader": "sdxl",
+    "supportsChinese": false,
+    "supportsImg2Img": true,
+    "supportsReference": false,
+    "supportsInpaint": true,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "salad",
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 6.9,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "full",
+        "providers": [
+          "salad",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "高清 Q8 (3.88 GB)",
+          "en": "High Q8 (3.88 GB)"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 3.88,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "q8",
+        "tier": "usable",
+        "steps": 26,
+        "cfg": 6,
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-fp16",
+        "label": {
+          "zh": "原版 FP16 (6.94 GB)",
+          "en": "Full FP16 (6.94 GB)"
+        },
+        "precision": "FP16",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "full",
+        "tier": "usable",
+        "steps": 26,
+        "cfg": 6,
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      }
     ],
     "sizeOptions": [
       768,
@@ -2262,6 +2872,265 @@ export const PRESETS = [
     }
   },
   {
+    "id": "biglust-v16",
+    "label": "BigLust v1.6",
+    "family": "SDXL",
+    "short": "BigLust",
+    "description": {
+      "zh": "SDXL 写实无审查标杆，擅长真实肤质、人体光影与局部重绘（云端 BF16 / 本机全精度）",
+      "en": "Uncensored SDXL photorealism benchmark with natural skin, lighting & inpainting (cloud BF16 / local FP16)"
+    },
+    "repo": "John6666/big-lust-v16-sdxl",
+    "params": "3.5B SDXL",
+    "license": "CreativeML OpenRAIL++-M",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 6.9,
+    "size": 1024,
+    "steps": 25,
+    "stepRange": {
+      "min": 18,
+      "max": 40,
+      "step": 1,
+      "fast": 20,
+      "balanced": 25,
+      "fine": 35
+    },
+    "cfg": 5,
+    "cfgRange": {
+      "min": 3,
+      "max": 9
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "usable",
+    "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：用 45~65 词精炼英文自然语言，优先描述主体、姿势、真实肤质、光线与摄影镜头（如 candid photography, natural skin pores, 50mm lens），排除项放 negativePrompt。",
+    "loraLoader": "sdxl",
+    "supportsChinese": false,
+    "supportsImg2Img": true,
+    "supportsReference": false,
+    "supportsInpaint": true,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "salad",
+      "private-worker",
+      "local-gpu"
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1152
+    ],
+    "pipeline": {
+      "loader": "sdxl",
+      "base": "John6666/big-lust-v16-sdxl",
+      "dtype": "bf16",
+      "lora": null,
+      "scheduler": {
+        "type": "euler"
+      },
+      "variant": null,
+      "downloadGb": 6.9,
+      "allowPatterns": [
+        "model_index.json",
+        "scheduler/**",
+        "text_encoder/**",
+        "text_encoder_2/**",
+        "tokenizer/**",
+        "tokenizer_2/**",
+        "unet/**",
+        "vae/**"
+      ],
+      "deviceMap": null
+    }
+  },
+  {
+    "id": "lustify-endgame-dmd2",
+    "label": "Lustify Endgame DMD2",
+    "family": "SDXL",
+    "short": "Lustify DMD2",
+    "description": {
+      "zh": "SDXL 写实无审查极速版：6 步 DMD2 直出（本机 3.05 GB 轻量化 / 另备 v2.0 Q4 原版档）",
+      "en": "Fast uncensored SDXL photorealism: 6-step DMD2 (3.05 GB local GGUF + v2.0 Q4 full tier)"
+    },
+    "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+    "params": "3.5B SDXL (DMD2)",
+    "license": "CreativeML OpenRAIL++-M",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 7.3,
+    "size": 1024,
+    "steps": 6,
+    "stepRange": {
+      "min": 4,
+      "max": 12,
+      "step": 1,
+      "fast": 4,
+      "balanced": 6,
+      "fine": 8
+    },
+    "cfg": 1.5,
+    "cfgRange": {
+      "min": 1,
+      "max": 3
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "fast",
+    "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Lustify Endgame DMD2（SDXL 写实无审查极速底座，4~8 步，CFG 1.0~2.0）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens），弱卡也能快速出图；质量档（v2.0 Q4）使用 25 步 CFG 5。",
+    "loraLoader": "sdxl-lora",
+    "supportsChinese": false,
+    "supportsImg2Img": true,
+    "supportsReference": false,
+    "supportsInpaint": true,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "salad",
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 7.3,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "full",
+        "providers": [
+          "salad",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-q4",
+        "label": {
+          "zh": "Lustify v2.0 原版 (Q4_K · 2.8 GB)",
+          "en": "Lustify v2.0 Full (Q4_K · 2.8 GB)"
+        },
+        "precision": "GGUF Q4_K",
+        "downloadGb": 3.13,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q4",
+        "tier": "usable",
+        "steps": 25,
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      }
+    ],
+    "variants": [
+      {
+        "id": "quality-q4",
+        "mode": "quality",
+        "precisionTier": "q4",
+        "label": {
+          "zh": "Lustify v2.0 原版 (Q4_K · 2.8 GB)",
+          "en": "Lustify v2.0 Full (Q4_K · 2.8 GB)"
+        },
+        "precision": "GGUF Q4_K",
+        "tier": "usable",
+        "steps": 25,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 3.13,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "MomoSoft/lustify-v20-sdxl-q4k-gguf",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q4_K",
+          "downloadGb": 3.13,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      }
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1152
+    ],
+    "pipeline": {
+      "loader": "sdxl-lora",
+      "base": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+      "dtype": "bf16",
+      "lora": {
+        "repo": "tianweiy/DMD2",
+        "weight": "dmd2_sdxl_4step_lora_fp16.safetensors"
+      },
+      "scheduler": {
+        "type": "euler"
+      },
+      "variant": null,
+      "downloadGb": 7.3,
+      "allowPatterns": [
+        "model_index.json",
+        "scheduler/**",
+        "text_encoder/**",
+        "text_encoder_2/**",
+        "tokenizer/**",
+        "tokenizer_2/**",
+        "unet/**",
+        "vae/**"
+      ],
+      "deviceMap": null
+    }
+  },
+  {
     "id": "sana-sprint-1.6b",
     "label": "SANA-Sprint 1.6B",
     "family": "SANA",
@@ -3294,6 +4163,810 @@ export const PRESETS = [
           "level": "registered",
           "evidence": [],
           "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+        }
+      }
+    }
+  },
+  {
+    "id": "moss-image",
+    "label": "MOSS-Image",
+    "family": "MOSS-Image",
+    "short": "MOSS",
+    "description": {
+      "zh": "5B DiT + Qwen3.5-9B，中英长文本与 JSON 布局文生图（实验接入）",
+      "en": "5B DiT + Qwen3.5-9B, bilingual long text and JSON layouts (experimental)"
+    },
+    "repo": "OpenMOSS-Team/MOSS-Image-SFT",
+    "params": "5B DiT + Qwen3.5-9B",
+    "license": "Apache-2.0",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": null,
+    "size": 1024,
+    "steps": 30,
+    "stepRange": {
+      "min": 25,
+      "max": 50,
+      "step": 1,
+      "fast": 25,
+      "balanced": 30,
+      "fine": 50
+    },
+    "cfg": 3,
+    "cfgRange": {
+      "min": 2.5,
+      "max": 6
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "usable",
+    "negativeHint": "",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。默认 CFG 3，负向分支跳过第 22 层。",
+    "promptMaxChars": 16000,
+    "requiresRuntimePlan": true,
+    "loraLoader": "moss_image",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsReference": false,
+    "supportsInpaint": false,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "colab",
+      "private-worker"
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1280
+    ],
+    "pipeline": {
+      "loader": "moss_image",
+      "base": "OpenMOSS-Team/MOSS-Image-SFT",
+      "dtype": "bf16",
+      "cpuOffload": true,
+      "deviceMap": null,
+      "lora": null,
+      "variant": null,
+      "accel": {},
+      "slg": {
+        "enabled": true,
+        "layer": 22
+      },
+      "dependencyVersions": {
+        "torch": "2.9.1",
+        "torchvision": "0.24.1",
+        "transformers": "5.23.0"
+      },
+      "scheduler": {
+        "type": "flow-match-euler",
+        "shift": 5
+      },
+      "downloadGb": 25.35,
+      "allowPatterns": [
+        "model_index.json",
+        "scheduler/scheduler_config.json",
+        "text_encoder/config.json",
+        "text_encoder/model-00001-of-00004.safetensors",
+        "text_encoder/model-00002-of-00004.safetensors",
+        "text_encoder/model-00003-of-00004.safetensors",
+        "text_encoder/model-00004-of-00004.safetensors",
+        "text_encoder/model.safetensors.index.json",
+        "tokenizer/chat_template.jinja",
+        "tokenizer/tokenizer.json",
+        "tokenizer/tokenizer_config.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+        "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+        "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+        "transformer/diffusion_pytorch_model.safetensors.index.json",
+        "vae/config.json",
+        "vae/diffusion_pytorch_model.safetensors"
+      ]
+    },
+    "runtimePlanSchemaVersion": 1,
+    "editions": [
+      {
+        "id": "sft",
+        "source": {
+          "repo": "OpenMOSS-Team/MOSS-Image-SFT",
+          "revision": "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9",
+          "files": [
+            {
+              "path": "model_index.json",
+              "bytes": 412,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "e0d852161bd5721db9faf3827b6a589cc063840f"
+              }
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "bytes": 494,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "899d57de13c4ed6ee76ed25117e382e99efbfccc"
+              }
+            },
+            {
+              "path": "text_encoder/config.json",
+              "bytes": 2813,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "a745bd0815eddf6b913e3a4ecf9cc9ed5f5f5625"
+              }
+            },
+            {
+              "path": "text_encoder/model-00001-of-00004.safetensors",
+              "bytes": 4973910744,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "abfaa3d3a8612508c85ee8f6da9c734b862f10298b903765c4ad384177c32b0b"
+              }
+            },
+            {
+              "path": "text_encoder/model-00002-of-00004.safetensors",
+              "bytes": 4988364288,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "9112637fa6bf4d07bafd6ae268852b18d3d0c1242f4ee901c5579006e5bd4894"
+              }
+            },
+            {
+              "path": "text_encoder/model-00003-of-00004.safetensors",
+              "bytes": 4954202112,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "956f1ef51d0cfe610b0d22987c0b7821c36e3ce228abceccef523518bcf079dc"
+              }
+            },
+            {
+              "path": "text_encoder/model-00004-of-00004.safetensors",
+              "bytes": 1869001848,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "9e21d20e8adde88c3e0b65d4a0d251f143d98ee9d52db36b4348361091e4e208"
+              }
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "bytes": 64641,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "f0ed1b0ede41b6f8b6e1170abebf8d4468a93779"
+              }
+            },
+            {
+              "path": "tokenizer/chat_template.jinja",
+              "bytes": 7756,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "a585dec894e63da457d9440ec6aa7caa16d20860"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer.json",
+              "bytes": 19989325,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "bytes": 1123,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "6913705fa6a05ee4498df98d776803ba8b39f413"
+              }
+            },
+            {
+              "path": "transformer/config.json",
+              "bytes": 240,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "09ba6435c9566086eab63a37366157a97d9fa2d8"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+              "bytes": 4991978016,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "e40d3444940a0b0fd7cd45ba7959a5bd3d5efd7ddf87aae5ce4d87ce8aa03d01"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+              "bytes": 4983137016,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d106da790ec2924ffd8af04b4ffa8f8de281a974b58e55649c3ec596dc8ef033"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+              "bytes": 189549184,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "11f637ab17c7093344a6110a1e87ffda8e56558dc55183d8e790222cfcdcf52d"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "bytes": 40298,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "97208f5194db604c0b57f5d3a983dc7ce0e53bb5"
+              }
+            },
+            {
+              "path": "vae/config.json",
+              "bytes": 838,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "3c982a055138a9d5b52bac025c1831949c489a92"
+              }
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "bytes": 249521372,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "c3bdf94dc67ec69b30ea9fe1fa8340085679cae64d019f7c7e4a9921f1a7f17a"
+              }
+            }
+          ]
+        },
+        "license": "Apache-2.0",
+        "licenseKind": "open",
+        "gated": false
+      }
+    ],
+    "generationTiers": [
+      {
+        "id": "default",
+        "label": {
+          "zh": "默认",
+          "en": "Default"
+        },
+        "description": {
+          "zh": "SFT 原版文生图",
+          "en": "SFT text-to-image"
+        },
+        "default": true,
+        "editions": [
+          "sft"
+        ]
+      }
+    ],
+    "runtimePlans": [
+      {
+        "id": "sft-cloud",
+        "revision": 1,
+        "editionId": "sft",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "colab",
+          "private-worker"
+        ],
+        "legacyVariantId": "full",
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "loader": "moss_image",
+          "backends": [
+            "cuda"
+          ],
+          "options": {
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "deviceMap": null,
+            "lora": null,
+            "variant": null,
+            "accel": {},
+            "slg": {
+              "enabled": true,
+              "layer": 22
+            },
+            "dependencyVersions": {
+              "torch": "2.9.1",
+              "torchvision": "0.24.1",
+              "transformers": "5.23.0"
+            }
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "sft",
+              "paths": [
+                "transformer"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "sft",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "sft",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "sft",
+              "paths": [
+                "model_index.json",
+                "scheduler",
+                "tokenizer"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 30,
+          "cfg": 3,
+          "stepRange": {
+            "min": 25,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 30,
+            "fine": 50
+          },
+          "cfgRange": {
+            "min": 2.5,
+            "max": 6
+          },
+          "scheduler": {
+            "type": "flow-match-euler",
+            "shift": 5
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": null,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 27219772520,
+          "basis": "unknown",
+          "sizes": [
+            768,
+            1024,
+            1280
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1536,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "full",
+            "auto"
+          ]
+        },
+        "digest": "d7b66827ed0a61a506b46d229255d8668d76371a593eb4d318f28f42aa58d523"
+      }
+    ],
+    "runtimePolicy": {
+      "sft-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 0,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
+        }
+      }
+    }
+  },
+  {
+    "id": "krea-2",
+    "label": "Krea 2",
+    "family": "Krea",
+    "short": "Krea 2",
+    "description": {
+      "zh": "12B 高审美文生图，8 步 Turbo（需接受许可，托管 API 需企业授权）",
+      "en": "12B aesthetic text-to-image, 8-step Turbo (license acceptance; hosted API requires enterprise permission)"
+    },
+    "repo": "krea/Krea-2-Turbo",
+    "params": "12B DiT + Qwen3-VL-4B",
+    "license": "Krea 2 Community License",
+    "licenseKind": "restricted",
+    "licenseNotice": {
+      "zh": "过去 12 个月公司总营收低于 100 万美元可免费商用；超限或对外提供托管 API 需企业授权。请先在 Hugging Face 接受许可并配置有访问权限的 Token。",
+      "en": "Free commercial use for companies with under US$1M total revenue in the past 12 months. Higher revenue or externally hosted APIs require enterprise permission. Accept the license on Hugging Face and configure an authorized token."
+    },
+    "gated": true,
+    "gpus": 1,
+    "downloadGb": null,
+    "size": 1024,
+    "steps": 8,
+    "stepRange": {
+      "min": 6,
+      "max": 12,
+      "step": 1,
+      "fast": 6,
+      "balanced": 8,
+      "fine": 12
+    },
+    "cfg": 0,
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "fast",
+    "negativeHint": "",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Krea 2 Turbo：用具体自然语言描写主体、构图、材质、光线与风格，首轮使用 1024 输出、8 步与 guidance_scale=0（此管线的 0 表示关闭 CFG）。不使用负向词，不支持首轮参考图与重绘。",
+    "requiresRuntimePlan": true,
+    "loraLoader": "krea2",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsReference": false,
+    "supportsInpaint": false,
+    "inpaintOnly": false,
+    "supportsNegative": false,
+    "providers": [
+      "colab",
+      "private-worker"
+    ],
+    "sizeOptions": [
+      768,
+      1024
+    ],
+    "pipeline": {
+      "loader": "krea2",
+      "base": "krea/Krea-2-Turbo",
+      "dtype": "bf16",
+      "cpuOffload": true,
+      "deviceMap": null,
+      "lora": null,
+      "variant": null,
+      "accel": {},
+      "scheduler": {
+        "type": "flow-match-euler"
+      },
+      "downloadGb": 33.23,
+      "allowPatterns": [
+        "model_index.json",
+        "scheduler/scheduler_config.json",
+        "text_encoder/config.json",
+        "text_encoder/model.safetensors",
+        "tokenizer/chat_template.jinja",
+        "tokenizer/tokenizer.json",
+        "tokenizer/tokenizer_config.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+        "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+        "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+        "transformer/diffusion_pytorch_model.safetensors.index.json",
+        "vae/config.json",
+        "vae/diffusion_pytorch_model.safetensors"
+      ]
+    },
+    "runtimePlanSchemaVersion": 1,
+    "editions": [
+      {
+        "id": "turbo",
+        "source": {
+          "repo": "krea/Krea-2-Turbo",
+          "revision": "98e0fe118d17c9e3547fbb2e25acdbae2cadf7c7",
+          "files": [
+            {
+              "path": "model_index.json",
+              "bytes": 586,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "889dbf53a26b78303ec0d9782c9bd3a1a13e2483"
+              }
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "bytes": 486,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "204c6206e278b595772d8ddaf69d9371de2d23b2"
+              }
+            },
+            {
+              "path": "text_encoder/config.json",
+              "bytes": 1559,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "259091957835d33e698926946f7a86189240ae30"
+              }
+            },
+            {
+              "path": "text_encoder/model.safetensors",
+              "bytes": 8875715136,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "8434db05292f95e0041589a7c82abeb39385be59c85b54ae11caa7b45e9f4f13"
+              }
+            },
+            {
+              "path": "tokenizer/chat_template.jinja",
+              "bytes": 5292,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "124386803f142761528f710e77ae483f5f8c4fc4"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer.json",
+              "bytes": 11422650,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "bytes": 664,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "f23dc7a19faf556b079ef8110de34a186f5c7dbe"
+              }
+            },
+            {
+              "path": "transformer/config.json",
+              "bytes": 588,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "a1bbdd4203a18e23ee90aa3b0c9fca5cff0b72ef"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+              "bytes": 9970652128,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "9ca6a4951e447d8465cf64e0d7324b65da1a44d373d7d1b7d610fc395b164861"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+              "bytes": 9829444456,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d092b7b22d2febe37354a54f2cfa4891b4fda397e27a3a465ee64f7597ecaad3"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+              "bytes": 6483240784,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "df51a0e537a56ba2ebf06c0d190d3f8571f967ae1f8e7b8acf05c33b5821cdce"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "bytes": 42906,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "e959598c3b2daa75125a2bc1f52ee864291314aa"
+              }
+            },
+            {
+              "path": "vae/config.json",
+              "bytes": 791,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "9dd30f0ac610d69cca7d1ececb454ffe5918f27d"
+              }
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "bytes": 507591892,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "ab1b61103959913d6c7e628cf793dbb2ca4726a40a3b3ae206c52b8e75bf6f08"
+              }
+            }
+          ]
+        },
+        "license": "Krea 2 Community License",
+        "licenseKind": "restricted",
+        "gated": true
+      }
+    ],
+    "generationTiers": [
+      {
+        "id": "default",
+        "label": {
+          "zh": "默认",
+          "en": "Default"
+        },
+        "description": {
+          "zh": "Turbo 文生图",
+          "en": "Turbo text-to-image"
+        },
+        "default": true,
+        "editions": [
+          "turbo"
+        ]
+      }
+    ],
+    "runtimePlans": [
+      {
+        "id": "turbo-cloud",
+        "revision": 1,
+        "editionId": "turbo",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "colab",
+          "private-worker"
+        ],
+        "legacyVariantId": "full",
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "loader": "krea2",
+          "backends": [
+            "cuda"
+          ],
+          "options": {
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "deviceMap": null,
+            "lora": null,
+            "variant": null,
+            "accel": {}
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "turbo",
+              "paths": [
+                "transformer"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "turbo",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "turbo",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "turbo",
+              "paths": [
+                "model_index.json",
+                "scheduler",
+                "tokenizer"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 8,
+          "cfg": 0,
+          "stepRange": {
+            "min": 6,
+            "max": 12,
+            "step": 1,
+            "fast": 6,
+            "balanced": 8,
+            "fine": 12
+          },
+          "cfgRange": null,
+          "scheduler": {
+            "type": "flow-match-euler"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": null,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 35678119918,
+          "basis": "unknown",
+          "sizes": [
+            768,
+            1024
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1280,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "full",
+            "auto"
+          ]
+        },
+        "digest": "56cb0917589054702b14248f2bcdaad454d39b355589bb492d942c1170139f0a"
+      }
+    ],
+    "runtimePolicy": {
+      "turbo-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 0,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
         }
       }
     }
@@ -5582,6 +7255,448 @@ export const PRESETS = [
     }
   },
   {
+    "id": "chroma1-hd",
+    "label": "Chroma1-HD",
+    "family": "Chroma",
+    "short": "Chroma1-HD",
+    "description": {
+      "zh": "8.9B 去蒸馏原生无审查 DiT：支持 Flash 10 步极速档与原版 30 步质量档（云端 Q6_K / 本机 Q4 & Q8）",
+      "en": "8.9B de-distilled uncensored DiT with 10-step Flash fast tier & 30-step full quality tier (cloud Q6_K / local Q4 & Q8)"
+    },
+    "repo": "lodestones/Chroma1-HD",
+    "params": "8.9B DiT + T5-XXL",
+    "license": "Apache-2.0",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 16.5,
+    "size": 1024,
+    "steps": 10,
+    "stepRange": {
+      "min": 8,
+      "max": 45,
+      "step": 1,
+      "fast": 8,
+      "balanced": 10,
+      "fine": 14
+    },
+    "cfg": 1.5,
+    "cfgRange": {
+      "min": 1,
+      "max": 7
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "fast",
+    "negativeHint": "lowres, bad anatomy, bad hands, plastic skin, airbrushed, CGI, 3d render, deformed, blurry, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8~12 步（CFG 1~2），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
+    "loraLoader": "chroma",
+    "supportsChinese": false,
+    "supportsImg2Img": true,
+    "supportsReference": false,
+    "supportsInpaint": false,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "salad",
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 16.5,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "full",
+        "providers": [
+          "salad",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-cloud-q6",
+        "label": {
+          "zh": "云端原版 (Q6_K · 30步)",
+          "en": "Cloud Full (Q6_K · 30 steps)"
+        },
+        "precision": "GGUF Q6_K",
+        "downloadGb": 16.5,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q8",
+        "tier": "usable",
+        "steps": 30,
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "providers": [
+          "salad",
+          "private-worker"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "极速 Flash (Q8_0)",
+          "en": "Fast Flash (Q8_0)"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 12.8,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "q8",
+        "tier": "fast",
+        "steps": 10,
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 3
+        },
+        "stepRange": {
+          "min": 8,
+          "max": 16,
+          "step": 1,
+          "fast": 8,
+          "balanced": 10,
+          "fine": 14
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-q4",
+        "label": {
+          "zh": "质量原版 (Q4_K_M)",
+          "en": "Quality Full (Q4_K_M)"
+        },
+        "precision": "GGUF Q4_K_M",
+        "downloadGb": 8.63,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q4",
+        "tier": "usable",
+        "steps": 30,
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-q8",
+        "label": {
+          "zh": "质量原版 (Q8_0)",
+          "en": "Quality Full (Q8_0)"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 12.8,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q8",
+        "tier": "usable",
+        "steps": 30,
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      }
+    ],
+    "variants": [
+      {
+        "id": "quality-cloud-q6",
+        "mode": "quality",
+        "precisionTier": "q8",
+        "label": {
+          "zh": "云端原版 (Q6_K · 30步)",
+          "en": "Cloud Full (Q6_K · 30 steps)"
+        },
+        "precision": "GGUF Q6_K",
+        "tier": "usable",
+        "steps": 30,
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "runtime": "diffusers",
+        "downloadGb": 16.5,
+        "peakVramMb": null,
+        "providers": [
+          "salad",
+          "private-worker"
+        ],
+        "pipeline": {
+          "loader": "chroma",
+          "base": "lodestones/Chroma1-HD",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 16.5,
+          "allowPatterns": [
+            "model_index.json",
+            "scheduler/**",
+            "text_encoder/**",
+            "tokenizer/**",
+            "vae/**",
+            "transformer/config.json"
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "silveroxides/Chroma1-HD-GGUF",
+                "file": "Chroma1-HD-Q6_K.gguf",
+                "modelClass": "ChromaTransformer2DModel",
+                "configRepo": "lodestones/Chroma1-HD",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": 16.5
+        }
+      },
+      {
+        "id": "local-q8",
+        "mode": "fast",
+        "precisionTier": "q8",
+        "label": {
+          "zh": "极速 Flash (Q8_0)",
+          "en": "Fast Flash (Q8_0)"
+        },
+        "precision": "GGUF Q8_0",
+        "tier": "fast",
+        "steps": 10,
+        "stepRange": {
+          "min": 8,
+          "max": 16,
+          "step": 1,
+          "fast": 8,
+          "balanced": 10,
+          "fine": 14
+        },
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 3
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 12.8,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "chroma",
+          "base": "silveroxides/Chroma1-Flash-GGUF",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q8_0",
+          "downloadGb": 12.8,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      },
+      {
+        "id": "quality-q4",
+        "mode": "quality",
+        "precisionTier": "q4",
+        "label": {
+          "zh": "质量原版 (Q4_K_M)",
+          "en": "Quality Full (Q4_K_M)"
+        },
+        "precision": "GGUF Q4_K_M",
+        "tier": "usable",
+        "steps": 30,
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 8.63,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "chroma",
+          "base": "silveroxides/Chroma1-HD-GGUF",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q4_K_M",
+          "downloadGb": 8.63,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      },
+      {
+        "id": "quality-q8",
+        "mode": "quality",
+        "precisionTier": "q8",
+        "label": {
+          "zh": "质量原版 (Q8_0)",
+          "en": "Quality Full (Q8_0)"
+        },
+        "precision": "GGUF Q8_0",
+        "tier": "usable",
+        "steps": 30,
+        "stepRange": {
+          "min": 20,
+          "max": 45,
+          "step": 1,
+          "fast": 24,
+          "balanced": 30,
+          "fine": 40
+        },
+        "cfg": 3.5,
+        "cfgRange": {
+          "min": 2,
+          "max": 7
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 12.8,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "chroma",
+          "base": "silveroxides/Chroma1-HD-GGUF",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q8_0",
+          "downloadGb": 12.8,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      }
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1152
+    ],
+    "pipeline": {
+      "loader": "chroma",
+      "base": "lodestones/Chroma1-HD",
+      "dtype": "bf16",
+      "cpuOffload": true,
+      "lora": null,
+      "scheduler": null,
+      "variant": null,
+      "downloadGb": 16.5,
+      "allowPatterns": [
+        "model_index.json",
+        "scheduler/**",
+        "text_encoder/**",
+        "tokenizer/**",
+        "vae/**",
+        "transformer/config.json"
+      ],
+      "quantization": {
+        "scheme": "gguf",
+        "computeDtype": "bf16",
+        "components": {
+          "transformer": {
+            "repo": "silveroxides/Chroma1-Flash-GGUF",
+            "file": "Chroma1-HD-Flash-Q6_K.gguf",
+            "modelClass": "ChromaTransformer2DModel",
+            "configRepo": "lodestones/Chroma1-HD",
+            "configSubfolder": "transformer"
+          }
+        }
+      },
+      "deviceMap": null
+    }
+  },
+  {
     "id": "anima-turbo-v1.1",
     "label": "Anima Turbo v1.1",
     "family": "Anima",
@@ -5652,6 +7767,260 @@ export const PRESETS = [
       "variant": null,
       "lora": null,
       "scheduler": null
+    }
+  },
+  {
+    "id": "wai-nsfw-illustrious",
+    "label": "WAI-NSFW-Illustrious v14",
+    "family": "SDXL",
+    "short": "WAI-Illustrious",
+    "description": {
+      "zh": "Illustrious 生态二次元无审查标杆，Danbooru 标签直出（本机提供 Q4 轻量 / Q8 高清 / FP16 原版三档）",
+      "en": "Illustrious-based uncensored anime benchmark with Danbooru tags (local Q4 / Q8 / FP16 tiers)"
+    },
+    "repo": "Ine007/waiNSFWIllustrious_v140",
+    "params": "3.5B SDXL",
+    "license": "Fair AI Public License 1.0-SD",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 6.9,
+    "size": 1024,
+    "steps": 26,
+    "stepRange": {
+      "min": 6,
+      "max": 40,
+      "step": 1,
+      "fast": 20,
+      "balanced": 26,
+      "fine": 34
+    },
+    "cfg": 6,
+    "cfgRange": {
+      "min": 1,
+      "max": 9
+    },
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "usable",
+    "negativeHint": "worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
+    "promptStyle": "danbooru",
+    "qualityPrefix": "masterpiece, best quality, amazing quality",
+    "promptGuide": "WAI-NSFW-Illustrious v14（SDXL Illustrious 二次元无审查底座，CFG 5~7，Euler a）：使用英文 Danbooru 逗号标签组织，按「质量前缀 → 人数/角色 → 外貌/服装 → 动作/互动 → 场景/光线/视角」排列，不要写完整长句；可叠加 DMD2 4-step 加速 LoRA 将步数降至 6~8 步。",
+    "loraLoader": "sdxl",
+    "supportsChinese": false,
+    "supportsImg2Img": true,
+    "supportsReference": false,
+    "supportsInpaint": true,
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "salad",
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 6.9,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "full",
+        "providers": [
+          "salad",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "高清 Q8 (3.88 GB)",
+          "en": "High Q8 (3.88 GB)"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 3.88,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "q8",
+        "tier": "usable",
+        "steps": 26,
+        "cfg": 6,
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-fp16",
+        "label": {
+          "zh": "原版 FP16 (6.94 GB)",
+          "en": "Full FP16 (6.94 GB)"
+        },
+        "precision": "FP16",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "full",
+        "tier": "usable",
+        "steps": 26,
+        "cfg": 6,
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      }
+    ],
+    "variants": [
+      {
+        "id": "local-q8",
+        "mode": "fast",
+        "precisionTier": "q8",
+        "label": {
+          "zh": "高清 Q8 (3.88 GB)",
+          "en": "High Q8 (3.88 GB)"
+        },
+        "precision": "GGUF Q8_0",
+        "tier": "usable",
+        "steps": 26,
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "cfg": 6,
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 3.88,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "Coercer/waiNSFWIllustrious_v140_GGUF",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q8_0",
+          "downloadGb": 3.88,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      },
+      {
+        "id": "quality-fp16",
+        "mode": "quality",
+        "precisionTier": "full",
+        "label": {
+          "zh": "原版 FP16 (6.94 GB)",
+          "en": "Full FP16 (6.94 GB)"
+        },
+        "precision": "FP16",
+        "tier": "usable",
+        "steps": 26,
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "cfg": 6,
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "Ine007/waiNSFWIllustrious_v140",
+          "dtype": "fp16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "FP16",
+          "downloadGb": 7.27,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      }
+    ],
+    "sizeOptions": [
+      768,
+      1024,
+      1152
+    ],
+    "pipeline": {
+      "loader": "sdxl",
+      "base": "Ine007/waiNSFWIllustrious_v140",
+      "dtype": "bf16",
+      "lora": null,
+      "scheduler": {
+        "type": "euler-a"
+      },
+      "variant": null,
+      "downloadGb": 6.9,
+      "allowPatterns": [
+        "model_index.json",
+        "scheduler/**",
+        "text_encoder/**",
+        "text_encoder_2/**",
+        "tokenizer/**",
+        "tokenizer_2/**",
+        "unet/**",
+        "vae/**"
+      ],
+      "deviceMap": null
     }
   }
 ]

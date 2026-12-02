@@ -14,7 +14,7 @@
  */
 
 import { LIMITS, presetById } from '../shared/contract.js'
-import { modelUsageLine, negativeGuidance, promptStyleRule } from '../shared/models-guide.js'
+import { modelUsageLine, negativeGuidance, promptMaxCharsOf, promptStyleRule } from '../shared/models-guide.js'
 import { extractJsonObject } from './json.js'
 import { hasConfiguredLlm, invokeLlm } from './llm.js'
 import { createLogger } from './log.js'
@@ -204,11 +204,11 @@ function parseGroups(rawList, locale) {
 }
 
 /** 解析首次润色/换一批返回的 `{ prompt, groups }`。 */
-function parseRefineResponse(raw, locale) {
+function parseRefineResponse(raw, locale, maxChars = LIMITS.prompt.maxChars) {
   const parsed = extractJsonObject(raw)
   if (!parsed || typeof parsed !== 'object') return null
 
-  const prompt = textOf(parsed.prompt).slice(0, LIMITS.prompt.maxChars)
+  const prompt = textOf(parsed.prompt).slice(0, maxChars)
   const rawGroups = Array.isArray(parsed.groups)
     ? parsed.groups
     : Array.isArray(parsed)
@@ -221,23 +221,23 @@ function parseRefineResponse(raw, locale) {
 }
 
 /** 归一单条文本输出（英译及揉合纯文本兜底共用）。 */
-function normalizeSinglePrompt(raw) {
+function normalizeSinglePrompt(raw, maxChars = LIMITS.prompt.maxChars) {
   let text = String(raw ?? '').trim()
   if (!text) return ''
   text = text.replace(/^```[a-z]*\s*/i, '').replace(/```$/, '').trim()
   const firstLine = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? ''
   text = firstLine.replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, '').trim()
-  return text.slice(0, LIMITS.prompt.maxChars)
+  return text.slice(0, maxChars)
 }
 
 /** 解析微调揉合返回的 `{ prompt }`。 */
-function parseMergeResponse(raw) {
+function parseMergeResponse(raw, maxChars = LIMITS.prompt.maxChars) {
   const parsed = extractJsonObject(raw)
   if (parsed && typeof parsed === 'object') {
-    const prompt = textOf(parsed.prompt).slice(0, LIMITS.prompt.maxChars)
+    const prompt = textOf(parsed.prompt).slice(0, maxChars)
     if (prompt) return prompt
   }
-  return normalizeSinglePrompt(raw)
+  return normalizeSinglePrompt(raw, maxChars)
 }
 
 /**
@@ -261,13 +261,14 @@ function translateSystemPrompt() {
  * 未配置模型返回 `note: 'llm_unconfigured'`，已配置但调用失败返回 `note: 'llm_unavailable'`，
  * `prompt` 返回原文——绝不把原文伪装成翻译成功。空输入返回空 prompt + note 'empty'。
  */
-async function translatePrompt(ctx, text) {
+async function translatePrompt(ctx, text, maxChars) {
   if (!text) return { source: 'local', prompt: '', note: 'empty' }
   if (!hasConfiguredLlm(ctx)) {
     log.info(`translate_unconfigured promptLen=${text.length}`)
     return { source: 'local', prompt: text, note: 'llm_unconfigured' }
   }
 
+  let filtered = false
   const raw = await invokeLlm(ctx, {
     prompt: text,
     systemPrompt: translateSystemPrompt(),
@@ -275,11 +276,13 @@ async function translatePrompt(ctx, text) {
     maxTokens: 600,
     purpose: 'imagen-prompt-translate',
     fallbackMessage: '翻译模型不可用，退回原文并标记 llm_unavailable',
+    onFinish: (finish) => { if (finish?.kind === 'content-filter') filtered = true },
   })
-  const translated = normalizeSinglePrompt(raw)
+  const translated = normalizeSinglePrompt(raw, maxChars)
   if (!translated) {
-    log.info(`translate_fallback reason=llm_unavailable promptLen=${text.length}`)
-    return { source: 'local', prompt: text, note: 'llm_unavailable' }
+    const note = filtered ? 'llm_content_filter' : 'llm_unavailable'
+    log.info(`translate_fallback reason=${note} promptLen=${text.length}`)
+    return { source: 'local', prompt: text, note }
   }
   log.info(`translate_done promptLen=${text.length} translatedLen=${translated.length}`)
   return { source: 'model', prompt: translated }
@@ -297,6 +300,7 @@ async function mergeRefinePrompt(ctx, text, { preset, cfg, tweaks }) {
     '需要融入的微调方向：',
     ...tweaks.map((item, index) => `${index + 1}. ${item}`),
   ]
+  let filtered = false
   const raw = await invokeLlm(ctx, {
     prompt: userLines.join('\n'),
     systemPrompt: mergeSystemPrompt(preset, cfg),
@@ -305,11 +309,13 @@ async function mergeRefinePrompt(ctx, text, { preset, cfg, tweaks }) {
     purpose: 'imagen-prompt-refine-merge',
     reasoningEfforts: REFINE_REASONING_EFFORTS,
     fallbackMessage: '微调揉合失败，保留原提示词并标记 llm_unavailable',
+    onFinish: (finish) => { if (finish?.kind === 'content-filter') filtered = true },
   })
-  const merged = parseMergeResponse(raw)
+  const merged = parseMergeResponse(raw, promptMaxCharsOf(preset))
   if (!merged) {
-    log.info(`merge_fallback reason=llm_unavailable promptLen=${text.length}`)
-    return { source: 'local', prompt: text, groups: [], note: 'llm_unavailable' }
+    const note = filtered ? 'llm_content_filter' : 'llm_unavailable'
+    log.info(`merge_fallback reason=${note} promptLen=${text.length}`)
+    return { source: 'local', prompt: text, groups: [], note }
   }
   log.info(`merge_done promptLen=${text.length} mergedLen=${merged.length} tweaks=${tweaks.length}`)
   return { source: 'model', prompt: merged }
@@ -334,14 +340,15 @@ async function mergeRefinePrompt(ctx, text, { preset, cfg, tweaks }) {
  * }>}
  */
 export async function enhancePrompt(ctx, prompt, options = {}) {
-  const text = String(prompt ?? '').trim().slice(0, LIMITS.prompt.maxChars)
+  const preset = presetOf(options.presetId)
+  const maxChars = promptMaxCharsOf(preset)
+  const text = String(prompt ?? '').trim().slice(0, maxChars)
   const mode = options.mode === 'translate' ? 'translate' : 'refine'
-  if (mode === 'translate') return translatePrompt(ctx, text)
+  if (mode === 'translate') return translatePrompt(ctx, text, maxChars)
 
   const locale = options.locale === 'en' ? 'en' : 'zh'
   if (!text) return { source: 'local', prompt: '', groups: [], note: 'empty' }
 
-  const preset = presetOf(options.presetId)
   const tweaks = Array.isArray(options.tweaks)
     ? options.tweaks.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean).slice(0, 12)
     : []
@@ -360,6 +367,7 @@ export async function enhancePrompt(ctx, prompt, options = {}) {
     return { source: 'local', prompt: text, groups: [], note: 'llm_unconfigured' }
   }
 
+  let filtered = false
   const raw = await invokeLlm(ctx, {
     prompt: `画面描述：${text}`,
     systemPrompt: refineSystemPrompt(locale, preset, options.cfg, { refresh: action === 'refresh' }),
@@ -368,11 +376,13 @@ export async function enhancePrompt(ctx, prompt, options = {}) {
     purpose: 'imagen-prompt-refine',
     reasoningEfforts: REFINE_REASONING_EFFORTS,
     fallbackMessage: '润色模型调用失败，保留原文并标记 llm_unavailable',
+    onFinish: (finish) => { if (finish?.kind === 'content-filter') filtered = true },
   })
-  const parsed = parseRefineResponse(raw, locale)
+  const parsed = parseRefineResponse(raw, locale, maxChars)
   if (!parsed) {
-    log.info(`refine_fallback reason=llm_unavailable promptLen=${text.length}`)
-    return { source: 'local', prompt: text, groups: [], note: 'llm_unavailable' }
+    const note = filtered ? 'llm_content_filter' : 'llm_unavailable'
+    log.info(`refine_fallback reason=${note} promptLen=${text.length}`)
+    return { source: 'local', prompt: text, groups: [], note }
   }
 
   // refresh 允许模型只返回新 groups 而沿用当前 prompt；initial 要求必须有改写后 prompt。

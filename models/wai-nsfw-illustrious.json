@@ -1,0 +1,177 @@
+{
+  "id": "wai-nsfw-illustrious",
+  "order": 65,
+  "label": "WAI-NSFW-Illustrious v14",
+  "family": "SDXL",
+  "short": "WAI-Illustrious",
+  "description": {
+    "zh": "Illustrious 生态二次元无审查标杆，Danbooru 标签直出（本机提供 Q4 轻量 / Q8 高清 / FP16 原版三档）",
+    "en": "Illustrious-based uncensored anime benchmark with Danbooru tags (local Q4 / Q8 / FP16 tiers)"
+  },
+  "repo": "Ine007/waiNSFWIllustrious_v140",
+  "params": "3.5B SDXL",
+  "license": "Fair AI Public License 1.0-SD",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "usable",
+  "size": 1024,
+  "steps": 26,
+  "stepRange": {
+    "min": 6,
+    "max": 40,
+    "step": 1,
+    "fast": 20,
+    "balanced": 26,
+    "fine": 34
+  },
+  "cfg": 6,
+  "cfgRange": {
+    "min": 1,
+    "max": 9
+  },
+  "negativeHint": "worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
+  "promptStyle": "danbooru",
+  "qualityPrefix": "masterpiece, best quality, amazing quality",
+  "promptGuide": "WAI-NSFW-Illustrious v14（SDXL Illustrious 二次元无审查底座，CFG 5~7，Euler a）：使用英文 Danbooru 逗号标签组织，按「质量前缀 → 人数/角色 → 外貌/服装 → 动作/互动 → 场景/光线/视角」排列，不要写完整长句；可叠加 DMD2 4-step 加速 LoRA 将步数降至 6~8 步。",
+  "sizeOptions": [
+    768,
+    1024,
+    1152
+  ],
+  "runtime": "default",
+  "supportsChinese": false,
+  "supportsImg2Img": true,
+  "supportsInpaint": true,
+  "supportsReference": false,
+  "supportsNegative": true,
+  "providers": [
+    "salad",
+    "private-worker",
+    "local-gpu"
+  ],
+  "pipeline": {
+    "loader": "sdxl",
+    "base": "Ine007/waiNSFWIllustrious_v140",
+    "dtype": "bf16",
+    "lora": null,
+    "scheduler": {
+      "type": "euler-a"
+    },
+    "variant": null,
+    "downloadGb": 6.9,
+    "allowPatterns": [
+      "model_index.json",
+      "scheduler/**",
+      "text_encoder/**",
+      "text_encoder_2/**",
+      "tokenizer/**",
+      "tokenizer_2/**",
+      "unet/**",
+      "vae/**"
+    ],
+    "deviceMap": null
+  },
+  "variants": [
+    {
+      "id": "local-q8",
+      "mode": "fast",
+      "precisionTier": "q8",
+      "label": {
+        "zh": "高清 Q8 (3.88 GB)",
+        "en": "High Q8 (3.88 GB)"
+      },
+      "precision": "GGUF Q8_0",
+      "tier": "usable",
+      "steps": 26,
+      "stepRange": {
+        "min": 6,
+        "max": 40,
+        "step": 1,
+        "fast": 20,
+        "balanced": 26,
+        "fine": 34
+      },
+      "cfg": 6,
+      "cfgRange": {
+        "min": 1,
+        "max": 9
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 3.88,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "sdxl",
+        "base": "Coercer/waiNSFWIllustrious_v140_GGUF",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "Q8_0",
+        "downloadGb": 3.88,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    },
+    {
+      "id": "quality-fp16",
+      "mode": "quality",
+      "precisionTier": "full",
+      "label": {
+        "zh": "原版 FP16 (6.94 GB)",
+        "en": "Full FP16 (6.94 GB)"
+      },
+      "precision": "FP16",
+      "tier": "usable",
+      "steps": 26,
+      "stepRange": {
+        "min": 6,
+        "max": 40,
+        "step": 1,
+        "fast": 20,
+        "balanced": 26,
+        "fine": 34
+      },
+      "cfg": 6,
+      "cfgRange": {
+        "min": 1,
+        "max": 9
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 7.27,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "sdxl",
+        "base": "Ine007/waiNSFWIllustrious_v140",
+        "dtype": "fp16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "FP16",
+        "downloadGb": 7.27,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    }
+  ],
+  "measured": {
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "downloadGb": 6.9
+  }
+}

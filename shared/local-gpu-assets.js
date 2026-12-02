@@ -82,6 +82,14 @@ const QWEN3_4B_REVISION = '22c9fc8a8c7700b76a1789366280a6a5a1ad1120'
 const Z_IMAGE_REVISION = 'c61c0e422dc8b541b7548cf33a4ef8302b0f8085'
 const Z_IMAGE_BASE_REVISION = 'f332072aa78be7aecdf3ee76d5c247082da564a6'
 const QWEN3_4B_INSTRUCT_REVISION = 'a06e946bb6b655725eafa393f4a9745d460374c9'
+const CHROMA_GGUF_REVISION = 'd3b77bf4eb5b84c0b50e9a1e83f6e8074ed85f82'
+const CHROMA_FLASH_GGUF_REVISION = 'b0a50e822dbd7ade978a76808a395cfb60c8f66f'
+const T5XXL_GGUF_REVISION = '005a6ea51a7d0b84d677b3e633bb52a8c85a83d9'
+const BIGLUST_V16_REVISION = 'aaf5ea94c0275f2f9f691fd0fd6ab95b5816a8eb'
+const LUSTIFY_DMD2_REVISION = '97f25b89261527a471c24220dfc49dbb79eb035d'
+const LUSTIFY_V20_Q4_REVISION = '7b7ca6353a0f1eb44c63126d05976349aa175567'
+const WAI_ILLUSTRIOUS_V14_REVISION = '597b3a43f33194abf0df44db060c7371c5da00a7'
+const WAI_ILLUSTRIOUS_V14_GGUF_REVISION = 'ba8ff42c35042ee5ab719d7390ad442b60e03e9b'
 const TAESDXL_REVISION = 'b20258aaef75ef61e659c1e0f14f251cf0ad153e'
 const TAEF1_REVISION = 'b1b2d00e9e440cfbf3dedb34266864da86016ceb'
 const TAEF2_REVISION = 'bd244ebfe4398c84fbf312a2f1c868c676b500e3'
@@ -104,6 +112,14 @@ export const LOCAL_GPU_PREVIEW_TAE_ASSETS = Object.freeze({
   'z-image': Object.freeze({
     id: 'taef1',
     loader: 'z-image',
+    file: 'taef1.safetensors',
+    url: `https://huggingface.co/madebyollin/taef1/resolve/${TAEF1_REVISION}/diffusion_pytorch_model.safetensors`,
+    bytes: 9_848_636,
+    sha256: '47a6c2bff850da04b267cab70fe3553fef57255eb9a8e76852baa0a87850e54d',
+  }),
+  chroma: Object.freeze({
+    id: 'taef1',
+    loader: 'chroma',
     file: 'taef1.safetensors',
     url: `https://huggingface.co/madebyollin/taef1/resolve/${TAEF1_REVISION}/diffusion_pytorch_model.safetensors`,
     bytes: 9_848_636,
@@ -277,6 +293,142 @@ export const LOCAL_GPU_MODEL_ASSETS = Object.freeze({
       supportsReference: true, maxReferences: 1,
       sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'discrete', customSigmas: Object.freeze([1, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0]) }) },
   ),
+  'chroma1-hd': asset(
+    'chroma1-hd',
+    'Chroma1-HD Flash',
+    [
+      {
+        key: 'modelPath',
+        file: 'Chroma1-HD-Flash-Q4_K_M.gguf',
+        url: `https://huggingface.co/silveroxides/Chroma1-Flash-GGUF/resolve/${CHROMA_FLASH_GGUF_REVISION}/Chroma1-HD-Flash-Q4_K_M.gguf`,
+        bytes: 5_566_533_792,
+        sha256: '59b7ecbc09e8ebe6b260b01da93c9edf465289ef8650e510a637b58a144eaa49',
+      },
+      {
+        key: 'vaePath',
+        file: 'z-image-ae.safetensors',
+        url: `https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/${Z_IMAGE_BASE_REVISION}/vae/diffusion_pytorch_model.safetensors`,
+        bytes: 167_666_902,
+        sha256: 'f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3',
+      },
+      {
+        key: 't5xxlPath',
+        file: 't5-v1_1-xxl-encoder-Q4_K_M.gguf',
+        url: `https://huggingface.co/city96/t5-v1_1-xxl-encoder-gguf/resolve/${T5XXL_GGUF_REVISION}/t5-v1_1-xxl-encoder-Q4_K_M.gguf`,
+        bytes: 2_896_123_072,
+        sha256: '6be2b0b7e2de7cf2919340c88cb802a103a997ce46c53131cec91958c1db1af4',
+      },
+    ],
+    {
+      mode: 'fast',
+      precision: 'Q4_K_M',
+      precisionTier: 'q4',
+      minVramMb: 9600,
+      loader: 'chroma',
+      splitDiffusion: true,
+      sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'discrete' }),
+    },
+  ),
+  'biglust-v16': asset(
+    'biglust-v16',
+    'BigLust v1.6',
+    [
+      {
+        key: 'modelPath',
+        file: 'bigLust_v16.safetensors',
+        url: `https://huggingface.co/Brandon0922/bigLust_v16.safetensors/resolve/${BIGLUST_V16_REVISION}/bigLust_v16.safetensors`,
+        bytes: 6_938_058_338,
+        sha256: '4c1e096b9493dbb5c0ab84fd80fd20aa64817544e565dda95a45c637fc839aaf',
+      },
+      {
+        key: 'vaePath',
+        file: 'sdxl-vae-fp16-fix.safetensors',
+        url: 'https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/207b116dae70ace3637169f1ddd2434b91b3a8cd/sdxl_vae.safetensors',
+        bytes: 334_641_162,
+        sha256: '235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1',
+      },
+    ],
+    {
+      precision: 'FP16',
+      precisionTier: 'full',
+      minVramMb: 7500,
+      loader: 'sdxl',
+      splitDiffusion: false,
+      sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'discrete' }),
+    },
+  ),
+  'lustify-endgame-dmd2': asset(
+    'lustify-endgame-dmd2',
+    'Lustify Endgame DMD2',
+    [
+      {
+        key: 'modelPath',
+        file: 'lustify-sdxl-endgamedmd2-sdxl.gguf',
+        url: `https://huggingface.co/HappyAcc/lustify-sdxl-nsfwsfw-endgamedmd2-sdxl-q8_0.gguf/resolve/${LUSTIFY_DMD2_REVISION}/lustify-sdxl-endgamedmd2-sdxl.gguf`,
+        bytes: 3_048_578_880,
+        sha256: 'a0eded22536aeaef2f8258ce1e01db5e7d8ffce9430ad1c2e626e61199259e86',
+      },
+      {
+        key: 'vaePath',
+        file: 'sdxl-vae-fp16-fix.safetensors',
+        url: 'https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/207b116dae70ace3637169f1ddd2434b91b3a8cd/sdxl_vae.safetensors',
+        bytes: 334_641_162,
+        sha256: '235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1',
+      },
+    ],
+    {
+      mode: 'fast',
+      precision: 'Q8_0',
+      precisionTier: 'q8',
+      minVramMb: 4200,
+      loader: 'sdxl',
+      splitDiffusion: false,
+      sampling: Object.freeze({ sampleMethod: 'lcm', scheduler: 'exponential' }),
+    },
+  ),
+  'wai-nsfw-illustrious': asset(
+    'wai-nsfw-illustrious',
+    'WAI-NSFW-Illustrious v14',
+    [
+      {
+        key: 'modelPath',
+        file: 'waiNSFWIllustrious_v140_Q4_K_M.gguf',
+        url: `https://huggingface.co/Coercer/waiNSFWIllustrious_v140_GGUF/resolve/${WAI_ILLUSTRIOUS_V14_GGUF_REVISION}/diffusion_models/waiNSFWIllustrious_v140_Q4_K_M.gguf`,
+        bytes: 1_633_076_448,
+        sha256: '9cc4feb39bacea328eed024d221a77116dca2f613377b0ee349fbda071be8013',
+      },
+      {
+        key: 'clipLPath',
+        file: 'waiNSFWIllustrious_v140_clip_l.safetensors',
+        url: `https://huggingface.co/Coercer/waiNSFWIllustrious_v140_GGUF/resolve/${WAI_ILLUSTRIOUS_V14_GGUF_REVISION}/clip/waiNSFWIllustrious_v140_clip_l.safetensors`,
+        bytes: 123_676_324,
+        sha256: 'f7e1ab01e62d61c16b5a4d405e2ac211e754090c172182cec66dd947d2851c76',
+      },
+      {
+        key: 'clipGPath',
+        file: 'waiNSFWIllustrious_v140_clip_g.safetensors',
+        url: `https://huggingface.co/Coercer/waiNSFWIllustrious_v140_GGUF/resolve/${WAI_ILLUSTRIOUS_V14_GGUF_REVISION}/clip/waiNSFWIllustrious_v140_clip_g.safetensors`,
+        bytes: 694_726_188,
+        sha256: '590704fc0c33c05184339cc6515b663a4a6286ac204e74b71ae068253dc5e9eb',
+      },
+      {
+        key: 'vaePath',
+        file: 'sdxl-vae-fp16-fix.safetensors',
+        url: 'https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/207b116dae70ace3637169f1ddd2434b91b3a8cd/sdxl_vae.safetensors',
+        bytes: 334_641_162,
+        sha256: '235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1',
+      },
+    ],
+    {
+      mode: 'fast',
+      precision: 'Q4_K_M',
+      precisionTier: 'q4',
+      minVramMb: 3600,
+      loader: 'sdxl',
+      splitDiffusion: true,
+      sampling: Object.freeze({ sampleMethod: 'euler_a', scheduler: 'discrete' }),
+    },
+  ),
   'sana-sprint-1.6b': Object.freeze({
     id: 'sana-sprint-1.6b',
     label: 'SANA-Sprint 1.6B',
@@ -362,6 +514,51 @@ export const LOCAL_GPU_VARIANT_ASSETS = Object.freeze({
   'flux2-klein-4b::local-q8': fluxVariant('local-q8', 'flux-2-klein-4b-Q8_0.gguf', FLUX_REVISION, 'leejet/FLUX.2-klein-4B-GGUF', 4_300_629_440, '0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28', 'fast', 'Q8_0'),
   'flux2-klein-4b::quality-q4': fluxVariant('quality-q4', 'flux-2-klein-base-4b-Q4_0.gguf', 'd12671125306ca6b5f6db1b33ed4c80c8511a53f', 'leejet/FLUX.2-klein-base-4B-GGUF', 2_460_378_560, 'c3a2854510677b7aa37dd7547d908c54889a76c6d6aa3ffe902fcaa092d1328b', 'quality', 'Q4_0'),
   'flux2-klein-4b::quality-q8': fluxVariant('quality-q8', 'flux-2-klein-base-4b-Q8_0.gguf', 'd12671125306ca6b5f6db1b33ed4c80c8511a53f', 'leejet/FLUX.2-klein-base-4B-GGUF', 4_300_629_440, '197fbc64147d4f0a0ddf4c9e667b05a3790a73ed12f92d391f0f4d286ee30fe8', 'quality', 'Q8_0'),
+  'chroma1-hd::local-q8': localQ8Variant('chroma1-hd', 'Chroma1-HD-Flash-Q8_0.gguf',
+    `https://huggingface.co/silveroxides/Chroma1-Flash-GGUF/resolve/${CHROMA_FLASH_GGUF_REVISION}/Chroma1-HD-Flash-Q8_0.gguf`,
+    9_735_409_824, '8dd6330a785a342a92ffc827979e883dc9504ed262d2cf65c678c0ef1b7f7063', 13800),
+  'chroma1-hd::quality-q4': localQualityVariant('chroma1-hd', 'quality-q4', 'Chroma1-HD 原版 Q4_K_M',
+    'Chroma1-HD-Q4_K_M.gguf',
+    `https://huggingface.co/silveroxides/Chroma1-HD-GGUF/resolve/${CHROMA_GGUF_REVISION}/Chroma1-HD-Q4_K_M.gguf`,
+    5_566_533_792, '086f561e371d442b82b2c3689149da75046754c62a35293932cda397fc2bf9d2',
+    'Q4_K_M', 'q4', 9600),
+  'chroma1-hd::quality-q8': localQualityVariant('chroma1-hd', 'quality-q8', 'Chroma1-HD 原版 Q8_0',
+    'Chroma1-HD-Q8_0.gguf',
+    `https://huggingface.co/silveroxides/Chroma1-HD-GGUF/resolve/${CHROMA_GGUF_REVISION}/Chroma1-HD-Q8_0.gguf`,
+    9_735_409_824, '8c8d66177bfc584573dd21584399ebc1f00bde60acbbc48ac3cc8f58f10c6094',
+    'Q8_0', 'q8', 13800),
+  'wai-nsfw-illustrious::local-q8': localQ8Variant('wai-nsfw-illustrious', 'waiNSFWIllustrious_v140_Q8_0.gguf',
+    `https://huggingface.co/Coercer/waiNSFWIllustrious_v140_GGUF/resolve/${WAI_ILLUSTRIOUS_V14_GGUF_REVISION}/diffusion_models/waiNSFWIllustrious_v140_Q8_0.gguf`,
+    2_736_430_048, '9b71b471de72193fec8e2ba937859031c58452fb9a1dc7e3a3d72254396aa9b7', 4800),
+  'wai-nsfw-illustrious::quality-fp16': asset('quality-fp16', 'WAI-NSFW-Illustrious v14 FP16', [
+    {
+      key: 'modelPath',
+      file: 'waiNSFWIllustrious_v140.safetensors',
+      url: `https://huggingface.co/Ine007/waiNSFWIllustrious_v140/resolve/${WAI_ILLUSTRIOUS_V14_REVISION}/waiNSFWIllustrious_v140.safetensors`,
+      bytes: 6_938_040_682,
+      sha256: 'bdb59bac77d94ae7a55ff893170f9554c3f349e48a1b73c0c17c0b7c6f4d41a2',
+    },
+    {
+      key: 'vaePath',
+      file: 'sdxl-vae-fp16-fix.safetensors',
+      url: 'https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/207b116dae70ace3637169f1ddd2434b91b3a8cd/sdxl_vae.safetensors',
+      bytes: 334_641_162,
+      sha256: '235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1',
+    },
+  ], {
+    loader: 'sdxl',
+    splitDiffusion: false,
+    mode: 'quality',
+    precision: 'FP16',
+    precisionTier: 'full',
+    minVramMb: 7500,
+    sampling: Object.freeze({ sampleMethod: 'euler_a', scheduler: 'discrete' }),
+  }),
+  'lustify-endgame-dmd2::quality-q4': localQualityVariant('lustify-endgame-dmd2', 'quality-q4', 'Lustify v2.0 Q4_K',
+    'lustify_v20_q4k.gguf',
+    `https://huggingface.co/MomoSoft/lustify-v20-sdxl-q4k-gguf/resolve/${LUSTIFY_V20_Q4_REVISION}/lustify_v20_q4k.gguf`,
+    2_797_752_960, '07fea948f289665655d669895acbb83c56160ba2b948edf5e3672f6b2feff799',
+    'Q4_K', 'q4', 3200, { sampleMethod: 'euler', scheduler: 'discrete' }),
 })
 
 export function localGpuModelKeyOf(presetId, variantId = '') {

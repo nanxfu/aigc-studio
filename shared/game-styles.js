@@ -7,8 +7,9 @@
  * 约定：只放纯数据与纯函数，不 import `node:*`。
  */
 
-export const STYLE_LORA_LOADERS = Object.freeze(['flux2', 'sdxl', 'sdxl-lora', 'sdxl-gguf', 'zimage', 'z-image'])
+export const STYLE_LORA_LOADERS = Object.freeze(['flux2', 'sdxl', 'sdxl-lora', 'sdxl-gguf', 'zimage', 'z-image', 'chroma'])
 const FLUX_STYLE_LOADERS = Object.freeze(['flux2'])
+const SDXL_STYLE_LOADERS = Object.freeze(['sdxl', 'sdxl-lora', 'sdxl-gguf'])
 export const STYLE_LORA_UNSUPPORTED_PROVIDERS = Object.freeze(['cloud-api'])
 export const LORA_SCALE_BOUNDS = Object.freeze({ min: 0.1, max: 1.5, default: 0.9, step: 0.05 })
 
@@ -86,6 +87,22 @@ export const GAME_STYLE_LORAS = Object.freeze([
     description: '高频写实细节恢复（Apache-2.0），适合配合参考图消除蜡像/油腻感、恢复皮肤与材质纹理。',
     loaders: FLUX_STYLE_LOADERS,
   }),
+  Object.freeze({
+    id: 'sdxl-dmd2-4step',
+    category: 'photography',
+    family: 'sdxl',
+    basePresetId: '',
+    repo: 'tianweiy/DMD2',
+    weight: 'dmd2_sdxl_4step_lora_fp16.safetensors',
+    bytes: 393854592,
+    sha256: 'b3d9173815a4b595991c3a7a0e0e63ad821080f14a40b2a3cc31ecd7fcf2cbb8',
+    scale: 1.0,
+    trigger: '',
+    tags: Object.freeze(['加速', '极速', 'DMD2', 'SDXL', 'fast', '4step', 'turbo', 'illustrious', 'biglust']),
+    compatibleModes: Object.freeze(['fast', 'quality']),
+    description: 'SDXL 通用 DMD2 4~8 步加速 LoRA（394 MB）：适配 BigLust / WAI-Illustrious 等 SDXL 底座，搭配低 CFG（1~2）可将步数降至 4~8 步。',
+    loaders: SDXL_STYLE_LOADERS,
+  }),
 ])
 
 /** 通用风格 LoRA 目录别名（向后兼容 GAME_STYLE_LORAS）。 */
@@ -158,9 +175,9 @@ export function styleLoraCompatibility(lora, preset, provider, mode = 'fast') {
   if (!supportsStyleLora(preset, provider)) return { ok: false, reason: 'model' }
   if (lora.source === 'local' && provider !== 'local-gpu') return { ok: false, reason: 'local' }
   const builtin = styleLoraById(lora.id)
-  const family = builtin ? 'flux2' : (lora.family || 'flux2')
+  const family = builtin ? (builtin.family || 'flux2') : (lora.family || 'flux2')
   if (family !== loraFamilyOf(preset)) return { ok: false, reason: 'model' }
-  const expectedBase = builtin ? 'flux2-klein-4b' : lora.basePresetId
+  const expectedBase = builtin ? (builtin.basePresetId !== undefined ? builtin.basePresetId : 'flux2-klein-4b') : lora.basePresetId
   if (preset?.id && expectedBase && expectedBase !== preset.id) return { ok: false, reason: 'model' }
   const modes = builtin?.compatibleModes || lora.compatibleModes
   if (Array.isArray(modes) && !modes.includes(mode)) return { ok: false, reason: 'mode' }

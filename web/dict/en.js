@@ -1736,6 +1736,7 @@ export const en = {
   'studio.style.preset.old-gods': 'Dark Fantasy',
   'studio.style.preset.spritesheet-2x2': '2×2 Sheet',
   'studio.style.preset.realism-detail': 'Realism Detail',
+  'studio.style.preset.sdxl-dmd2-4step': 'DMD2 4-Step Fast',
   'studio.style.preset.custom': 'Custom',
   'studio.style.scale': 'LoRA strength',
   'studio.style.customRepo': 'HF LoRA repo (owner/repo)',

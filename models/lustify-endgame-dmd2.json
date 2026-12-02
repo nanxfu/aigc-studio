@@ -1,0 +1,133 @@
+{
+  "id": "lustify-endgame-dmd2",
+  "order": 16,
+  "label": "Lustify Endgame DMD2",
+  "family": "SDXL",
+  "short": "Lustify DMD2",
+  "description": {
+    "zh": "SDXL 写实无审查极速版：6 步 DMD2 直出（本机 3.05 GB 轻量化 / 另备 v2.0 Q4 原版档）",
+    "en": "Fast uncensored SDXL photorealism: 6-step DMD2 (3.05 GB local GGUF + v2.0 Q4 full tier)"
+  },
+  "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+  "params": "3.5B SDXL (DMD2)",
+  "license": "CreativeML OpenRAIL++-M",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "fast",
+  "size": 1024,
+  "steps": 6,
+  "stepRange": {
+    "min": 4,
+    "max": 12,
+    "step": 1,
+    "fast": 4,
+    "balanced": 6,
+    "fine": 8
+  },
+  "cfg": 1.5,
+  "cfgRange": {
+    "min": 1,
+    "max": 3
+  },
+  "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "Lustify Endgame DMD2（SDXL 写实无审查极速底座，4~8 步，CFG 1.0~2.0）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens），弱卡也能快速出图；质量档（v2.0 Q4）使用 25 步 CFG 5。",
+  "sizeOptions": [
+    768,
+    1024,
+    1152
+  ],
+  "runtime": "default",
+  "supportsChinese": false,
+  "supportsImg2Img": true,
+  "supportsInpaint": true,
+  "supportsReference": false,
+  "supportsNegative": true,
+  "providers": [
+    "salad",
+    "private-worker",
+    "local-gpu"
+  ],
+  "pipeline": {
+    "loader": "sdxl-lora",
+    "base": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+    "dtype": "bf16",
+    "lora": {
+      "repo": "tianweiy/DMD2",
+      "weight": "dmd2_sdxl_4step_lora_fp16.safetensors"
+    },
+    "scheduler": {
+      "type": "euler"
+    },
+    "variant": null,
+    "downloadGb": 7.3,
+    "allowPatterns": [
+      "model_index.json",
+      "scheduler/**",
+      "text_encoder/**",
+      "text_encoder_2/**",
+      "tokenizer/**",
+      "tokenizer_2/**",
+      "unet/**",
+      "vae/**"
+    ],
+    "deviceMap": null
+  },
+  "variants": [
+    {
+      "id": "quality-q4",
+      "mode": "quality",
+      "precisionTier": "q4",
+      "label": {
+        "zh": "Lustify v2.0 原版 (Q4_K · 2.8 GB)",
+        "en": "Lustify v2.0 Full (Q4_K · 2.8 GB)"
+      },
+      "precision": "GGUF Q4_K",
+      "tier": "usable",
+      "steps": 25,
+      "stepRange": {
+        "min": 18,
+        "max": 40,
+        "step": 1,
+        "fast": 20,
+        "balanced": 25,
+        "fine": 35
+      },
+      "cfg": 5,
+      "cfgRange": {
+        "min": 3,
+        "max": 8
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 3.13,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "sdxl",
+        "base": "MomoSoft/lustify-v20-sdxl-q4k-gguf",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "Q4_K",
+        "downloadGb": 3.13,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    }
+  ],
+  "measured": {
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "downloadGb": 7.3
+  }
+}
