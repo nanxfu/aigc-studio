@@ -74,8 +74,10 @@ function asset(id, label, files, extra = {}) {
 }
 
 const REALVIS_REVISION = '91480522810fb0f920f7de5eab984b4eb8569dcf'
+const REALVIS_BASE_REVISION = '7e4c2545f4a96f4de154b9bca522bd9da8795b66'
 const FLUX_REVISION = '3b1f5a9dc3abb32238b053aeb3d823c30afdacbd'
 const FLUX2_BASE_REVISION = 'e7b7dc27f91deacad38e78976d1f2b499d76a294'
+const FLUX2_9B_BASE_GGUF_REVISION = '62ede6c5d20015b63112603ae59b556ca75f5bc9'
 const QWEN3_4B_REVISION = '22c9fc8a8c7700b76a1789366280a6a5a1ad1120'
 const Z_IMAGE_REVISION = 'c61c0e422dc8b541b7548cf33a4ef8302b0f8085'
 const Z_IMAGE_BASE_REVISION = 'f332072aa78be7aecdf3ee76d5c247082da564a6'
@@ -272,16 +274,52 @@ function localQ8Variant(presetId, file, url, bytes, sha256, minVramMb) {
     mode: 'fast', precision: 'Q8_0', precisionTier: 'q8', minVramMb })
 }
 
+/** 非蒸馏原版质量档本机主干，复用同模型的 VAE / 文本编码器，声明独立采样配置。 */
+function localQualityVariant(presetId, id, label, file, url, bytes, sha256, precision, precisionTier, minVramMb, samplingOverride = null) {
+  const base = LOCAL_GPU_MODEL_ASSETS[presetId]
+  return asset(id, label, [
+    { key: 'modelPath', file, url, bytes, sha256 },
+    ...base.files.filter((item) => item.key !== 'modelPath'),
+  ], {
+    ...Object.fromEntries(['loader', 'splitDiffusion', 'supportsReference', 'maxReferences', 'sampling', 'gated'].map((key) => [key, base[key]])),
+    ...(samplingOverride ? { sampling: Object.freeze(samplingOverride) } : {}),
+    mode: 'quality',
+    precision,
+    precisionTier,
+    minVramMb,
+  })
+}
+
 export const LOCAL_GPU_VARIANT_ASSETS = Object.freeze({
   'realvisxl-lightning::local-q8': localQ8Variant('realvisxl-lightning', 'realvisxl-v5.0-lightning-Q8_0.gguf',
     `https://huggingface.co/off-grid-ai/realvisxl-v5.0-lightning-GGUF/resolve/${REALVIS_REVISION}/realvisxl-v5.0-lightning-Q8_0.gguf`,
     4_180_188_864, '394933bd1db6b2c7792d4a3db05583d571d296b61a6bd6987f1d7d9ae2971c98', 4600),
+  'realvisxl-lightning::quality-q4': localQualityVariant('realvisxl-lightning', 'quality-q4', 'RealVisXL V5.0 原版 Q4_K',
+    'realvisxl-v5.0-Q4_K.gguf',
+    `https://huggingface.co/off-grid-ai/realvisxl-v5.0-GGUF/resolve/${REALVIS_BASE_REVISION}/realvisxl-v5.0-Q4_K.gguf`,
+    2_797_755_008, '0b7fe34a9f8e2200e37622a8053f51491f47ce1f518040e26d14211a0b874fa5',
+    'Q4_K', 'q4', 3100, { sampleMethod: 'dpmpp2m', scheduler: 'karras' }),
+  'realvisxl-lightning::quality-q8': localQualityVariant('realvisxl-lightning', 'quality-q8', 'RealVisXL V5.0 原版 Q8_0',
+    'realvisxl-v5.0-Q8_0.gguf',
+    `https://huggingface.co/off-grid-ai/realvisxl-v5.0-GGUF/resolve/${REALVIS_BASE_REVISION}/realvisxl-v5.0-Q8_0.gguf`,
+    4_180_188_864, 'c11beac0aea6a92f6d63349accae77db893f9c67b3e8d310acf6f86d1e2d9a41',
+    'Q8_0', 'q8', 4600, { sampleMethod: 'dpmpp2m', scheduler: 'karras' }),
   'z-image-turbo::local-q8': localQ8Variant('z-image-turbo', 'z_image_turbo-Q8_0.gguf',
     `https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/${Z_IMAGE_REVISION}/z_image_turbo-Q8_0.gguf`,
     6_577_440_704, 'df1c5baa86d1398c979495a6072dbcee79444fdb884a2445582ba0769c44e9a1', 10200),
   'flux2-klein-9b::local-q8': localQ8Variant('flux2-klein-9b', 'flux-2-klein-9b-Q8_0.gguf',
     'https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF/resolve/6db9b2d0479c98795589c94c9beef5cc818c6966/flux-2-klein-9b-Q8_0.gguf',
     10_245_691_680, '68957129335ce59ddadcb771f9c375f0ceb587b9c03a104e427fe303d3aab4c6', 15100),
+  'flux2-klein-9b::quality-q4': localQualityVariant('flux2-klein-9b', 'quality-q4', 'FLUX.2 Klein Base 9B Q4_K_M',
+    'flux-2-klein-base-9b-Q4_K_M.gguf',
+    `https://huggingface.co/unsloth/FLUX.2-klein-base-9B-GGUF/resolve/${FLUX2_9B_BASE_GGUF_REVISION}/flux-2-klein-base-9b-Q4_K_M.gguf`,
+    5_908_912_416, 'e251d3b2dcd7a2b954754763252a388f0c8fcb992fc5b243d041aa97a3c81668',
+    'Q4_K_M', 'q4', 10800),
+  'flux2-klein-9b::quality-q8': localQualityVariant('flux2-klein-9b', 'quality-q8', 'FLUX.2 Klein Base 9B Q8_0',
+    'flux-2-klein-base-9b-Q8_0.gguf',
+    `https://huggingface.co/unsloth/FLUX.2-klein-base-9B-GGUF/resolve/${FLUX2_9B_BASE_GGUF_REVISION}/flux-2-klein-base-9b-Q8_0.gguf`,
+    9_978_304_800, '0f625ee27883d25379e897ea7b4328ec13376455bf6c2159f3aef7a801c88f10',
+    'Q8_0', 'q8', 14900),
   'qwen-image-2.1::local-q8': localQ8Variant('qwen-image-2.1', 'qwen-image-2.1-turbo-Q8_0.gguf',
     'https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q8_0.gguf',
     7_640_860_480, '399d2ddc3636f36456e2f5bfa57187da4e38721bc046430317f42a9eab5b1712', 18000),

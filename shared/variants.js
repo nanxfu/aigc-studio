@@ -179,6 +179,12 @@ function variantResult(preset, variant) {
  *   quantizationScheme: string|null, variant: object|null} |
  *   {ok: false, code: string, message: string}}
  */
+function hasLocalQualityVariants(preset) {
+  if (!preset || typeof preset !== 'object') return false
+  if (Array.isArray(preset.variants) && preset.variants.some((item) => item?.mode === 'quality' && providerAllowedOf(preset, item, 'local-gpu'))) return true
+  return localGpuAssetsForPreset(preset.id).some((item) => item?.available && item.mode === 'quality')
+}
+
 export function resolveVariant(preset, requestedVariantId, provider) {
   if (!preset || typeof preset !== 'object') {
     return { ok: false, code: 'invalid_request', message: '未知模型，无法选择精度档' }
@@ -193,7 +199,7 @@ export function resolveVariant(preset, requestedVariantId, provider) {
   const raw = typeof requestedVariantId === 'string' ? requestedVariantId.trim() : ''
   const effectiveProvider = providerOf(provider)
   const variants = Array.isArray(preset.variants) ? preset.variants.filter((item) => item && item.id) : []
-  if (effectiveProvider === 'local-gpu' && preset.id !== 'flux2-klein-4b') {
+  if (effectiveProvider === 'local-gpu' && !hasLocalQualityVariants(preset)) {
     const local = localGpuAssetOf(preset.id, !raw || ['auto', 'full'].includes(raw) ? '' : raw)
     if (local?.available) {
       return {
@@ -207,11 +213,24 @@ export function resolveVariant(preset, requestedVariantId, provider) {
       }
     }
   }
-  if (effectiveProvider === 'local-gpu' && preset.id === 'flux2-klein-4b') {
-    const localId = !raw || ['auto', 'full'].includes(raw) ? 'local-q4' : raw
+  if (effectiveProvider === 'local-gpu' && hasLocalQualityVariants(preset)) {
+    const hasLocalQ4Variant = Boolean(variantOf(preset, 'local-q4'))
+    const localId = !raw || ['auto', 'full'].includes(raw) ? (hasLocalQ4Variant ? 'local-q4' : FULL_VARIANT_ID) : raw
     if (localId === 'quality') return { ok: false, code: 'invalid_request', message: '本机质量挡请选择 Base Q4 或 Q8' }
     const local = variantOf(preset, localId)
     if (local && providerAllowedOf(preset, local, effectiveProvider)) return variantResult(preset, local)
+    const localAsset = localGpuAssetOf(preset.id, localId === FULL_VARIANT_ID ? '' : localId)
+    if (localAsset?.available) {
+      return {
+        ...fullResult(preset),
+        id: localId,
+        precision: localAsset.precision || '',
+        precisionTier: localAsset.precisionTier || null,
+        downloadGb: localAsset.bytes / 1024 ** 3,
+        peakVramMb: null,
+        quantizationScheme: null,
+      }
+    }
   }
 
   if (!raw) return fullResult(preset)
@@ -310,7 +329,7 @@ function modeOptionsForProvider(preset, mode, provider) {
   return precisionOptionsForMode(preset, mode).filter((item) => (
     providerAllowedOf(preset, item, provider)
     && (provider === 'local-gpu' || !isQuantizedVariant(item))
-    && !(provider === 'local-gpu' && preset?.id === 'flux2-klein-4b' && item.id === FULL_VARIANT_ID)
+    && !(provider === 'local-gpu' && variantOf(preset, 'local-q4') && item.id === FULL_VARIANT_ID)
   ))
 }
 
@@ -336,8 +355,11 @@ function pickModeVariant(preset, mode, form, provider, localGpu) {
 export function providerVariantPatch(preset, form = {}, provider = '', localGpu = null) {
   const options = precisionOptionsOf(preset)
   const source = providerOf(provider)
-  if (source === 'local-gpu' && preset?.id !== 'flux2-klein-4b') {
-    const assets = localGpuAssetsForPreset(preset?.id).filter((item) => item.available)
+  if (source === 'local-gpu' && !variantOf(preset, 'local-q4')) {
+    const activeMode = activeQualityModeOf(preset, form.variantId)
+    const allAssets = localGpuAssetsForPreset(preset?.id).filter((item) => item.available)
+    const modeAssets = allAssets.filter((item) => (activeMode === 'quality' ? item.mode === 'quality' : item.mode !== 'quality'))
+    const assets = modeAssets.length > 0 ? modeAssets : allAssets
     if (assets.length === 0) return {}
     const preferred = precisionPreferenceOf(preset, form)
     const current = assets.find((item) => (item.variantId || FULL_VARIANT_ID) === form.variantId)

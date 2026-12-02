@@ -31,13 +31,13 @@ const failMutation = (mutate, pattern) => {
   assert.throws(() => validate(copy), pattern)
 }
 
-await check('首批三模型十一个方案完整校验，Klein六组合、单档模型身份独立', () => {
+await check('首批三模型方案完整校验，Klein六组合、RealVisXL双档五组合、Qwen单档独立', () => {
   for (const model of [klein, qwen, realvis]) validate(model)
   assert.equal(klein.runtimePlans.length, 6)
   assert.equal(qwen.runtimePlans.length, 3)
-  assert.equal(realvis.runtimePlans.length, 2)
+  assert.equal(realvis.runtimePlans.length, 5)
   assert.equal(models.find((model) => model.id === 'sdxl-lightning').runtimePlans, undefined)
-  assert.deepEqual(realvis.generationTiers.map((tier) => tier.id), ['default'])
+  assert.deepEqual(realvis.generationTiers.map((tier) => tier.id), ['fast', 'quality'])
   assert.deepEqual(qwen.generationTiers.map((tier) => tier.id), ['default'])
 })
 await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA-256）', async () => {
@@ -121,7 +121,8 @@ await check('无新字段保持旧full，本机full显式映射Q4且不冒充全
     assert.match(result.internal.planId, /local-q4$/)
     assert.match(result.internal.components.find((item) => item.role === 'diffusion').precision, /Q4/)
   }
-  assert.equal(resolveRuntimePlan(realvis, { generationTier: 'quality' }, env).code, 'unknown_tier')
+  assert.equal(resolveRuntimePlan(qwen, { generationTier: 'quality' }, env).code, 'unknown_tier')
+  assert.equal(resolveRuntimePlan(realvis, { generationTier: 'quality' }, env).code, 'no_runnable_plan')
 })
 await check('Qwen逐组件精度、专用视觉编码器及本机单参考边界不从顶层继承', () => {
   const result = resolveRuntimePlan(qwen, { variantId: 'local-q8', referenceCount: 1, operation: 'reference' }, env)
@@ -139,7 +140,8 @@ await check('固定来源、未知档位、错误请求类型与两字段冲突�
   assert.equal(resolveRuntimePlan(klein, { generationTier: 'quality', variantId: 'quality-q8' }, env).ok, true)
   for (const request of [{ variantId: 4 }, { referenceCount: -1 }, { adapters: 'x' }, { transparent: 'yes' }]) assert.equal(resolveRuntimePlan(klein, request, env).code, 'invalid_request')
   assert.equal(resolveRuntimePlan(realvis, { variantId: 'full' }, { ...env, providerId: 'colab' }).code, 'legacy_variant_unavailable')
-  assert.equal(resolveRuntimePlan(realvis, { generationTier: 'default' }, { ...env, providerId: 'colab' }).code, 'no_candidate')
+  assert.equal(resolveRuntimePlan(realvis, { generationTier: 'fast' }, { ...env, providerId: 'colab' }).code, 'no_candidate')
+  assert.equal(resolveRuntimePlan(realvis, { generationTier: 'quality', variantId: 'quality' }, { ...env, providerId: 'colab', engine: 'diffusers', engineVersion: '0.43.0', backend: 'cuda' }).ok, true)
 })
 await check('未验收方案不会因已有文件而成为新档位自动默认', () => {
   const before = JSON.stringify(klein)

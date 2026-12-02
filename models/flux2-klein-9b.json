@@ -5,8 +5,8 @@
   "family": "FLUX",
   "short": "Klein 9B",
   "description": {
-    "zh": "9B 蒸馏编辑模型，4 步出图，非商用许可",
-    "en": "9B distilled editing model, 4-step generation, non-commercial license"
+    "zh": "9B 模型：极速 4 步蒸馏，质量档支持 Base 原版（20–50 步），非商用许可",
+    "en": "9B model: 4-step distilled fast tier and full Base quality tier (20–50 steps), non-commercial license"
   },
   "repo": "black-forest-labs/FLUX.2-klein-9B",
   "params": "9.08B",
@@ -62,6 +62,158 @@
     "downloadGb": null
   },
   "variants": [
+    {
+      "id": "quality",
+      "mode": "quality",
+      "precisionTier": "full",
+      "label": {
+        "zh": "质量 Base (BF16)",
+        "en": "Quality Base (BF16)"
+      },
+      "precision": "BF16",
+      "tier": "usable",
+      "steps": 32,
+      "stepRange": {
+        "min": 20,
+        "max": 50,
+        "step": 1,
+        "fast": 25,
+        "balanced": 32,
+        "fine": 50
+      },
+      "cfg": 4,
+      "cfgRange": {
+        "min": 3,
+        "max": 5
+      },
+      "runtime": "diffusers",
+      "downloadGb": 34.7,
+      "peakVramMb": null,
+      "providers": [
+        "colab",
+        "private-worker",
+        "salad"
+      ],
+      "pipeline": {
+        "loader": "flux2",
+        "base": "black-forest-labs/FLUX.2-klein-base-9B",
+        "dtype": "bf16",
+        "cpuOffload": true,
+        "lora": null,
+        "scheduler": null,
+        "variant": null,
+        "downloadGb": 34.7,
+        "allowPatterns": [
+          "model_index.json",
+          "scheduler/**",
+          "text_encoder/**",
+          "tokenizer/**",
+          "transformer/**",
+          "vae/**"
+        ],
+        "deviceMap": "balanced"
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    },
+    {
+      "id": "quality-q4",
+      "mode": "quality",
+      "precisionTier": "q4",
+      "label": {
+        "zh": "质量 Base (Q4_K_M)",
+        "en": "Quality Base (Q4_K_M)"
+      },
+      "precision": "GGUF Q4_K_M",
+      "tier": "usable",
+      "steps": 32,
+      "stepRange": {
+        "min": 20,
+        "max": 50,
+        "step": 1,
+        "fast": 25,
+        "balanced": 32,
+        "fine": 50
+      },
+      "cfg": 4,
+      "cfgRange": {
+        "min": 3,
+        "max": 5
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 10.5,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "flux2",
+        "base": "unsloth/FLUX.2-klein-base-9B-GGUF",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "Q4_K_M",
+        "downloadGb": 10.5,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    },
+    {
+      "id": "quality-q8",
+      "mode": "quality",
+      "precisionTier": "q8",
+      "label": {
+        "zh": "质量 Base (Q8_0)",
+        "en": "Quality Base (Q8_0)"
+      },
+      "precision": "GGUF Q8_0",
+      "tier": "usable",
+      "steps": 32,
+      "stepRange": {
+        "min": 20,
+        "max": 50,
+        "step": 1,
+        "fast": 25,
+        "balanced": 32,
+        "fine": 50
+      },
+      "cfg": 4,
+      "cfgRange": {
+        "min": 3,
+        "max": 5
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 14.3,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "flux2",
+        "base": "unsloth/FLUX.2-klein-base-9B-GGUF",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "Q8_0",
+        "downloadGb": 14.3,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    },
     {
       "id": "q4-k-m",
       "label": {

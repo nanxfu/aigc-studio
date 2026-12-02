@@ -5,8 +5,8 @@
   "family": "SDXL",
   "short": "RealVisXL",
   "description": {
-    "zh": "4 步 SDXL 写实模型，面向本机 Vulkan + GGUF 量化，1024² 约 44~49 秒",
-    "en": "4-step SDXL realism model for local Vulkan + GGUF, about 44–49s at 1024²"
+    "zh": "SDXL 写实模型：极速 4 步 Lightning，质量档支持 V5.0 原版（云端 FP16 / 本机 GGUF）",
+    "en": "SDXL realism model: 4-step Lightning fast tier and full V5.0 quality tier (cloud FP16 / local GGUF)"
   },
   "repo": "SG161222/RealVisXL_V5.0_Lightning",
   "params": "3.5B (GGUF Q4_K)",
@@ -37,7 +37,10 @@
   "supportsReference": false,
   "supportsNegative": true,
   "providers": [
-    "local-gpu"
+    "local-gpu",
+    "colab",
+    "private-worker",
+    "salad"
   ],
   "pipeline": {
     "loader": "sdxl-gguf",
@@ -73,32 +76,203 @@
       "license": "CreativeML OpenRAIL++-M",
       "licenseKind": "open",
       "gated": false
+    },
+    {
+      "id": "base",
+      "source": {
+        "repo": "SG161222/RealVisXL_V5.0",
+        "revision": "ac93e0dda1f6d448cae19bbfab8c5e720a5e48bc",
+        "files": [
+          {
+            "path": "model_index.json",
+            "bytes": 708,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "76b03ea2dd74a0f91f68951013d899c82e0b2752"
+            }
+          },
+          {
+            "path": "scheduler/scheduler_config.json",
+            "bytes": 526,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "b60b9eed5dcaee8d28e4dad5d34132bf45d5e9cf"
+            }
+          },
+          {
+            "path": "text_encoder/config.json",
+            "bytes": 584,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "ac4122e37529c597f3c7f68e967534b63aa6a632"
+            }
+          },
+          {
+            "path": "text_encoder/model.fp16.safetensors",
+            "bytes": 246144152,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "0a873801e35a008b17e228189a83a8b41e068ffe7bde7c1105e8c6e947758bc5"
+            }
+          },
+          {
+            "path": "text_encoder_2/config.json",
+            "bytes": 594,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "024774b3a5a47f06f7a5a3efced2c837a772d512"
+            }
+          },
+          {
+            "path": "text_encoder_2/model.fp16.safetensors",
+            "bytes": 1389382176,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "dfa429b268cd3f6297927f1fd3eacac04781b17ab4caa97892a461ff41400a5e"
+            }
+          },
+          {
+            "path": "tokenizer/merges.txt",
+            "bytes": 573514,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "1876098c4dcbf22af518537b3bd63102a05e1313"
+            }
+          },
+          {
+            "path": "tokenizer/special_tokens_map.json",
+            "bytes": 496,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "ad919e089d4d032a933a2a9087de2857d55af3bc"
+            }
+          },
+          {
+            "path": "tokenizer/tokenizer_config.json",
+            "bytes": 734,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "d3269e79768869e2475079df12936e4f5a5f00e2"
+            }
+          },
+          {
+            "path": "tokenizer/vocab.json",
+            "bytes": 1109372,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "521b2c5def638d17b1e463ce25597140a1720005"
+            }
+          },
+          {
+            "path": "tokenizer_2/merges.txt",
+            "bytes": 573514,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "1876098c4dcbf22af518537b3bd63102a05e1313"
+            }
+          },
+          {
+            "path": "tokenizer_2/special_tokens_map.json",
+            "bytes": 484,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "4473e143ec2843c3cf9d6db8b1062f1e71076615"
+            }
+          },
+          {
+            "path": "tokenizer_2/tokenizer_config.json",
+            "bytes": 893,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "5f7b9260a5b05507390f563c9277c19128c9a74c"
+            }
+          },
+          {
+            "path": "tokenizer_2/vocab.json",
+            "bytes": 1109372,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "521b2c5def638d17b1e463ce25597140a1720005"
+            }
+          },
+          {
+            "path": "unet/config.json",
+            "bytes": 1850,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "e8514f0869ff13b3364bd674adaf3f681c978bab"
+            }
+          },
+          {
+            "path": "unet/diffusion_pytorch_model.fp16.safetensors",
+            "bytes": 5135149760,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "ea10386073d39ffdde9fda426745b3f5e9dcd2af204c128ece0f4ea84570ffee"
+            }
+          },
+          {
+            "path": "vae/config.json",
+            "bytes": 807,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "88ddc47ac1dfd7b81dd7f248f56fc6245cd565b9"
+            }
+          },
+          {
+            "path": "vae/diffusion_pytorch_model.fp16.safetensors",
+            "bytes": 167335342,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "6353737672c94b96174cb590f711eac6edf2fcce5b6e91aa9d73c5adc589ee48"
+            }
+          }
+        ]
+      },
+      "license": "CreativeML OpenRAIL++-M",
+      "licenseKind": "open",
+      "gated": false
     }
   ],
   "generationTiers": [
     {
-      "id": "default",
+      "id": "fast",
       "label": {
-        "zh": "默认",
-        "en": "Default"
+        "zh": "极速",
+        "en": "Fast"
       },
       "description": {
-        "zh": "使用当前维护的默认出图方案",
-        "en": "Use the maintained default generation plan"
+        "zh": "4 步 Lightning 蒸馏版，适合本机快速试构图",
+        "en": "4-step Lightning distilled edition for quick local composition trials"
       },
       "default": true,
       "editions": [
         "lightning"
+      ]
+    },
+    {
+      "id": "quality",
+      "label": {
+        "zh": "质量",
+        "en": "Quality"
+      },
+      "description": {
+        "zh": "RealVisXL V5.0 非蒸馏原版（20–50 步），细节与光影上限更高",
+        "en": "RealVisXL V5.0 full undistilled edition (20–50 steps) with higher detail and lighting ceiling"
+      },
+      "default": false,
+      "editions": [
+        "base"
       ]
     }
   ],
   "runtimePlans": [
     {
       "id": "lightning-local-q4",
-      "revision": 1,
+      "revision": 2,
       "editionId": "lightning",
       "tierIds": [
-        "default"
+        "fast"
       ],
       "providerIds": [
         "local-gpu"
@@ -197,10 +371,10 @@
     },
     {
       "id": "lightning-local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "lightning",
       "tierIds": [
-        "default"
+        "fast"
       ],
       "providerIds": [
         "local-gpu"
@@ -294,6 +468,454 @@
           "local-q8"
         ]
       }
+    },
+    {
+      "id": "base-cloud",
+      "revision": 1,
+      "editionId": "base",
+      "tierIds": [
+        "quality"
+      ],
+      "providerIds": [
+        "colab",
+        "private-worker",
+        "salad"
+      ],
+      "legacyVariantId": "quality",
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "backends": [
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "dtype": "fp16",
+          "deviceMap": null,
+          "cpuOffload": false,
+          "lora": null,
+          "variant": "fp16",
+          "accel": {}
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "FP16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "base",
+            "paths": [
+              "unet"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "FP16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "base",
+            "paths": [
+              "text_encoder",
+              "text_encoder_2"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "base",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "base",
+            "paths": [
+              "model_index.json",
+              "scheduler",
+              "tokenizer",
+              "tokenizer_2"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 30,
+        "cfg": 5.5,
+        "stepRange": {
+          "min": 20,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 45
+        },
+        "cfgRange": {
+          "min": 4,
+          "max": 7
+        },
+        "scheduler": {
+          "type": "dpmpp-2m-karras"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "unknown",
+        "sizes": [
+          512,
+          768,
+          1024
+        ]
+      },
+      "compatibility": {
+        "aliases": [
+          "quality"
+        ],
+        "variant": {
+          "id": "quality",
+          "mode": "quality",
+          "precisionTier": "full",
+          "label": {
+            "zh": "质量 V5.0 原版 (FP16)",
+            "en": "Quality V5.0 Base (FP16)"
+          },
+          "precision": "FP16",
+          "tier": "usable",
+          "runtime": "diffusers",
+          "downloadGb": 6.47,
+          "peakVramMb": null,
+          "providers": [
+            "colab",
+            "private-worker",
+            "salad"
+          ],
+          "pipeline": {
+            "loader": "sdxl",
+            "dtype": "fp16",
+            "base": "SG161222/RealVisXL_V5.0",
+            "lora": null,
+            "scheduler": {
+              "type": "dpmpp-2m-karras"
+            },
+            "variant": "fp16",
+            "downloadGb": 6.47,
+            "allowPatterns": [
+              "model_index.json",
+              "**/config.json",
+              "**/*.json",
+              "**/*.txt",
+              "**/*.fp16.safetensors"
+            ],
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        }
+      }
+    },
+    {
+      "id": "base-local-q4",
+      "revision": 1,
+      "editionId": "base",
+      "tierIds": [
+        "quality"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "quality-q4",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1133-52491bd",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "quality-q4",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "quality-q4",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "quality-q4",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 30,
+        "cfg": 5.5,
+        "stepRange": {
+          "min": 20,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 45
+        },
+        "cfgRange": {
+          "min": 4,
+          "max": 7
+        },
+        "scheduler": {
+          "sampleMethod": "dpmpp2m",
+          "scheduler": "karras"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 3100,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          512,
+          768,
+          1024
+        ]
+      },
+      "compatibility": {
+        "aliases": [
+          "quality-q4"
+        ],
+        "variant": {
+          "id": "quality-q4",
+          "mode": "quality",
+          "precisionTier": "q4",
+          "label": {
+            "zh": "质量 V5.0 原版 (Q4_K)",
+            "en": "Quality V5.0 Base (Q4_K)"
+          },
+          "precision": "GGUF Q4_K",
+          "tier": "usable",
+          "runtime": "sd-cpp",
+          "downloadGb": 2.92,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "sdxl-gguf",
+            "base": "off-grid-ai/realvisxl-v5.0-GGUF",
+            "variant": "Q4_K",
+            "downloadGb": 2.92,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        }
+      }
+    },
+    {
+      "id": "base-local-q8",
+      "revision": 1,
+      "editionId": "base",
+      "tierIds": [
+        "quality"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "quality-q8",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1133-52491bd",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "quality-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "quality-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "realvisxl-lightning",
+            "variantId": "quality-q8",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 30,
+        "cfg": 5.5,
+        "stepRange": {
+          "min": 20,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 45
+        },
+        "cfgRange": {
+          "min": 4,
+          "max": 7
+        },
+        "scheduler": {
+          "sampleMethod": "dpmpp2m",
+          "scheduler": "karras"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 4600,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          512,
+          768,
+          1024
+        ]
+      },
+      "compatibility": {
+        "aliases": [
+          "quality-q8"
+        ],
+        "variant": {
+          "id": "quality-q8",
+          "mode": "quality",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "质量 V5.0 原版 (Q8_0)",
+            "en": "Quality V5.0 Base (Q8_0)"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "usable",
+          "runtime": "sd-cpp",
+          "downloadGb": 4.2,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "sdxl-gguf",
+            "base": "off-grid-ai/realvisxl-v5.0-GGUF",
+            "variant": "Q8_0",
+            "downloadGb": 4.2,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        }
+      }
     }
   ],
   "runtimePolicy": {
@@ -302,45 +924,21 @@
       "autoRecommend": false,
       "priority": 0,
       "validation": {
-        "level": "product",
-        "evidence": [
+        "level": "registered",
+        "evidence": [],
+        "note": "Tier migrated from default to fast (rev 2); previous rev 1 AMD 880M product HTTP acceptance retained as historical evidence.",
+        "historicalEvidence": [
           {
             "record": "docs/MODEL_RUNTIME_HOST2_REPORT.md",
-            "planDigest": "a191cffaf03cc5c8e1143c3ed67967fdfadac9d1a77e0ec06b094cd7e2614cbc",
-            "runtimeVersion": "master-1133-52491bd",
-            "deviceClass": "integrated:amd radeon(tm) 880m graphics",
-            "backends": [
-              "vulkan"
-            ],
-            "operations": [
-              "generate",
-              "img2img",
-              "inpaint"
-            ],
-            "sizes": [
-              1024
-            ],
-            "maxReferences": 0,
-            "transparent": false,
-            "adapters": [],
-            "sampling": {
-              "steps": {
-                "min": 4,
-                "max": 4
-              },
-              "cfg": {
-                "min": 1,
-                "max": 1
-              }
-            },
-            "loading": {
-              "paramsBackend": "disk",
-              "vaeTiling": true,
-              "threads": 8
-            }
+            "identityMatch": "partial",
+            "outcome": "positive",
+            "scope": "Rev 1 (default tier) AMD 880M / Vulkan 1024-square 4-step CFG 1 generate/img2img/inpaint HTTP binding and cancellation passed.",
+            "gaps": [
+              "Plan revision incremented to 2 after adding quality tier",
+              "Peak RAM/UMA and complete quality scope remain unknown"
+            ]
           }
-        ],
-        "note": "Product HTTP binding and cancellation accepted on AMD 880M. Peak RAM/UMA and complete quality scope remain unknown; automatic recommendation disabled."
+        ]
       }
     },
     "lightning-local-q8": {
@@ -351,6 +949,36 @@
         "level": "registered",
         "evidence": [],
         "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+      }
+    },
+    "base-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "RealVisXL V5.0 full undistilled cloud FP16 quality tier registration; awaits GPU acceptance."
+      }
+    },
+    "base-local-q4": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "RealVisXL V5.0 full undistilled local Q4_K quality tier registration; awaits GPU acceptance."
+      }
+    },
+    "base-local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "RealVisXL V5.0 full undistilled local Q8_0 quality tier registration; awaits GPU acceptance."
       }
     }
   }

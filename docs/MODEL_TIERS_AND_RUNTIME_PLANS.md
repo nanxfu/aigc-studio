@@ -50,13 +50,15 @@ Q4/Q8、执行引擎、具体 GPU、组件卸载等移入维护数据；诊断�
 | 模型 | 现有出图版本 | 本机资产登记 | 首轮处理 |
 | --- | --- | --- | --- |
 | SDXL Lightning | Lightning 默认方案 | 未登记同身份的本机资产 | 单默认档；不能把本机 RealVisXL 当成同模型替代 |
-| RealVisXL V5 Lightning | Lightning 默认方案 | Q4/Q8 | 单默认档，内部选精度；保持与 SDXL Lightning 独立 |
+| RealVisXL V5 Lightning | 极速 Lightning 与 V5.0 原版质量（2026-12-02 增补） | 极速 Q4/Q8 + V5.0 原版 Q4/Q8 | 升级为 `fast / quality` 双档（云端 FP16 + 本机 GGUF），新增方案为 `registered`；保持与 SDXL Lightning 独立 |
 | SANA-Sprint 1.6B | Sprint 默认方案 | 无可用登记 | 单默认档，保留现有云端路线 |
 | Z-Image Turbo | Turbo 默认方案；另有历史 `compact-q4` 实验 | Q4/Q8 | 单默认档；历史云端量化入口继续停用 |
 | Qwen-Image 2.1 | 当前默认权重为 Turbo | Q4/Q8，专用视觉编码器，当前本机单参考限制 | 单默认档，能力必须按执行方案声明 |
 | FLUX.2 Klein 4B | 蒸馏极速与 Base 质量 | 两个版本各有 Q4/Q8 | 第一款迁移样板，保留已有双档位 |
-| FLUX.2 Klein 9B | 当前默认为蒸馏版 | Q4/Q8 | 单默认档；本轮不补建未经验证的 Base 质量档 |
+| FLUX.2 Klein 9B | 蒸馏极速与 Base 质量（2026-12-02 增补） | 极速 Q4/Q8 + Base Q4/Q8 | 补齐云端 Base BF16 与本机 Base Q4/Q8 质量档；待 GPU 验收后开放自动推荐 |
 | Anima Turbo v1.1 | Turbo 默认方案 | 无可用登记 | 单默认档，保留现有云端路线 |
+
+> 2026-12-02 新增后续候选模型接入规划（MOSS-Image、Krea 2），见 [KREA2_AND_MOSS_IMAGE_PLAN.md](KREA2_AND_MOSS_IMAGE_PLAN.md)。
 
 当前 `shared/variants.js` 同时处理出图模式、精度、来源适配和特定模型分支；`shared/local-gpu-assets.js` 另持有本机文件组合。`tools/build-assets.mjs` 又从这两处拼装 `variants / precisionOptions`。这能维持现有行为，但不适合长期用“一个 variant 字符串”承担全部含义。
 

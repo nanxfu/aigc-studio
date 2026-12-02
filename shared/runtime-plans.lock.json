@@ -8,6 +8,11 @@
   "qwen-image-2.1/turbo-cloud@1": "cff31b082efd2d73a5bc881406a8377aec6d0f5fd278e12b93cae482208a5acd",
   "qwen-image-2.1/turbo-local-q4@1": "7a8d6b347efb505b454fc76c8322b2ff333f934c5ef42ff895c324abacc8c74c",
   "qwen-image-2.1/turbo-local-q8@1": "dfc227482274c55db2f7fd47b58c1a24b978472844de426179fde52df9e55ffc",
+  "realvisxl-lightning/base-cloud@1": "5870833e483049bddf515c1a6b5cded252c4b448d89cc9ab28a86bd81eab70aa",
+  "realvisxl-lightning/base-local-q4@1": "859fc80cd8b4c02ebd49c5a265f6c1eb7dffcfaddf851fcce4eac8246bd7ff96",
+  "realvisxl-lightning/base-local-q8@1": "76a9e9543fc3105e1c4a4005f1ee41e7e2669868e26ce198732136fbcce74560",
   "realvisxl-lightning/lightning-local-q4@1": "a191cffaf03cc5c8e1143c3ed67967fdfadac9d1a77e0ec06b094cd7e2614cbc",
-  "realvisxl-lightning/lightning-local-q8@1": "22432c9accd49d18c932bd16aba664e04bb03b008f179b63240eddfd7ddbc1a7"
+  "realvisxl-lightning/lightning-local-q4@2": "90d24f07a4c30de160957256d233fa134ebc13fb960b732eca0fb5a76cd55304",
+  "realvisxl-lightning/lightning-local-q8@1": "22432c9accd49d18c932bd16aba664e04bb03b008f179b63240eddfd7ddbc1a7",
+  "realvisxl-lightning/lightning-local-q8@2": "03ec7b0cfc1c214a12cc9e0b7e7ed37269c1589adb452d5194b4b32124b65f58"
 }
