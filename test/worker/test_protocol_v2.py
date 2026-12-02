@@ -391,6 +391,7 @@ class StepProgressTest(DaemonUnitTest):
 
     def test_run_task_reports_steps_via_callback_on_step_end(self) -> None:
         seen = []
+        previews = []
 
         class FakeImage:
             def __init__(self, size):  # noqa: ANN001
@@ -435,8 +436,25 @@ class StepProgressTest(DaemonUnitTest):
                 FakePipe(),
                 dict(TASKS[0], steps=4),
                 on_step=lambda step, steps: seen.append((step, steps)),
+                on_preview=lambda pipe, latents, step, steps: previews.append((latents, step, steps)),
             )
         self.assertEqual(seen, [(1, 4), (2, 4), (3, 4), (4, 4)])
+        self.assertEqual(previews, [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 4, 4)])
+
+    def test_preview_is_transient_and_does_not_become_a_result(self) -> None:
+        job = self._job()
+        d.JOB_STORE.mark_running(job)
+        preview = {"image_b64": "jpeg", "width": 32, "height": 32, "step": 2, "steps": 4}
+        d.JOB_STORE.update_preview(job, preview)
+        self.assertEqual(d.JOB_STORE.payload(job)["preview"], preview)
+        self.assertIsNone(d.JOB_STORE.payload(job)["results"])
+        d.JOB_STORE.update_progress(job, [{"name": "01"}])
+        self.assertNotIn("preview", d.JOB_STORE.payload(job))
+        d.JOB_STORE.update_preview(job, preview)
+        d.JOB_STORE.finish(job, d.JOB_STATUS_FAILED)
+        self.assertNotIn("preview", d.JOB_STORE.payload(job))
+        d.JOB_STORE.update_preview(job, preview)
+        self.assertNotIn("preview", d.JOB_STORE.payload(job))
 
     def test_run_task_without_callback_signature_is_silent(self) -> None:
         class FakeImage:

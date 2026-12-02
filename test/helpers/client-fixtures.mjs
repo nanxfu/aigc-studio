@@ -423,7 +423,8 @@ export const scenarios = {
         'ofs-ghost': 2,
         'ofs-ghost-bar': 2,
         'ofs-ghost-slot': 2,
-        'ofs-stage-progress': 1,
+        'ofs-frame--generation': 1,
+        'ofs-generation-label': 1,
         // 折叠态：只剩「云端已就绪 → 生成」两个锚点，连接线不拉满整行。
         'ofs-pipeline': 1,
         'ofs-pl-rail': 1,
@@ -477,7 +478,7 @@ export const scenarios = {
     expect: ['准备模型'],
     reject: ['正在装载模型', '正在申请 GPU', '已等待'],
     structure: {
-      required: { 'ofs-pipeline': 1, 'ofs-pl-node': 5, 'ofs-pl-label': 5, 'ofs-stage-progress': 1, 'ofs-queue-item': 1, },
+      required: { 'ofs-pipeline': 1, 'ofs-pl-node': 5, 'ofs-pl-label': 5, 'ofs-frame--generation': 1, 'ofs-generation-label': 1, 'ofs-queue-item': 1, },
       // 重连沿用旧的会话开始时间：流水线不显示计时，也不该退回旧状态条。
       forbidden: ['ofs-sessionbar', 'ofs-guidance', 'ofs-figure--empty', 'ofs-pl-time'],
     },

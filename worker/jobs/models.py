@@ -61,6 +61,8 @@ class Job:
     # progress 里出现，不改变 results 结构。
     step: int = 0
     steps: int = 0
+    # Only the latest small intermediate thumbnail; never a saved result.
+    preview: dict | None = None
     status: str = JOB_STATUS_QUEUED
     phase: str = "queued"
     results: list = field(default_factory=list)

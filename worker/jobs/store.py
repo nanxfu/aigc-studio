@@ -106,6 +106,7 @@ class JobStore:
                 "tool": job.tool,
                 "model_id": job.model_id,
                 "progress": progress,
+                **({"preview": dict(job.preview)} if job.preview else {}),
                 "created_at": iso_time(job.created_at),
                 "updated_at": iso_time(job.updated_at),
                 "load_seconds": job.load_seconds,
@@ -222,6 +223,14 @@ class JobStore:
     def update_progress(self, job: Job, partial: list[dict]) -> None:
         with self._lock:
             job.results = list(partial)
+            job.preview = None
+            job.updated_at = self._clock()
+
+    def update_preview(self, job: Job, preview: dict) -> None:
+        with self._lock:
+            if job.status != JOB_STATUS_RUNNING:
+                return
+            job.preview = dict(preview)
             job.updated_at = self._clock()
 
     def update_step(self, job: Job, step: int, steps: int) -> None:
@@ -266,6 +275,7 @@ class JobStore:
             job.status = status
             job.phase = status
             job.error = error
+            job.preview = None
             job.updated_at = now
             job.finished_at = now
             self._finished.append(job.job_id)

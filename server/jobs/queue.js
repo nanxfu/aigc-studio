@@ -18,6 +18,7 @@ import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSC
 import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
 import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { generationPreviewOf } from '../../shared/generation-preview.js'
 import {
   workshopCloudProvider,
   workshopComputeProfileOf,
@@ -366,6 +367,7 @@ export class JobQueue {
       // 产物媒体类型（M4.1 视频 / M4.4a 3D）：排队卡与舞台按它选视图；旧任务缺省 image。
       mediaType: job.mediaType === 'video' ? 'video' : job.mediaType === 'mesh3d' ? 'mesh3d' : 'image',
       progress: this.progressOf(job),
+      preview: job.status === 'running' ? job.preview ?? null : null,
       presetId: job.presetId,
       // 本次任务实际运行的算力来源与设备：排队卡 / 舞台进度可据此显示「Colab · L4」。
       provider: job.provider ?? null,
@@ -1516,6 +1518,7 @@ export class JobQueue {
         )
       }
     } finally {
+      if (TERMINAL_STATUS.has(job.status)) delete job.preview
       // 守卫：cancel() 可能已经释放槽位并启动了下一个任务，此时 this.running 不再属于本任务，
       // 不能在这里清掉别人的占位。
       if (this.running === job) this.running = null
@@ -2087,6 +2090,8 @@ export class JobQueue {
   async runRemoteImage(job, payload, { endpoint, token, total, done, remainingMs }) {
     const signal = this.abortController.signal
     delete job.remoteStage
+    delete job.preview
+    job.progress = { done, total }
     // A local submit may prepare a private HF LoRA or switch the sd-server model.
     const submitMs = job.provider === 'local-gpu' ? Math.min(remainingMs, 35 * 60 * 1000) : TIMEOUTS.remoteSubmitMs
     const submitStartedAt = Date.now()
@@ -2102,11 +2107,16 @@ export class JobQueue {
       const stage = phase === 'queued' ? 'remote-queued' : phase
       if (stage in phaseRank && (phaseRank[job.remoteStage] ?? -1) <= phaseRank[stage]) job.remoteStage = stage
     }
+    const receivePreview = (value) => {
+      const preview = generationPreviewOf(value)
+      if (preview && (!job.preview || preview.step > job.preview.step)) job.preview = preview
+    }
     if (this.remoteEventsEnabled()) {
       stream = openEvents(endpoint, token, {
         signal,
         onEvent: (event) => {
           if (!active || event?.event !== 'job' || event?.data?.id !== submitted.job_id) return
+          receivePreview(event.data.preview)
           if (['queued', 'loading', 'running', 'finalizing'].includes(event.data.phase)) {
             advancePhase(event.data.phase)
           }
@@ -2151,6 +2161,7 @@ export class JobQueue {
           return resumed.job_id
         },
         onProgress: (snapshot) => {
+          receivePreview(snapshot?.preview)
           const phase = snapshot?.phase || (snapshot?.status === 'queued' ? 'queued'
             : Number(snapshot?.progress?.steps) > 0 || snapshot?.load_seconds != null ? 'running' : '')
           if (['queued', 'loading', 'running', 'finalizing'].includes(phase)) {
@@ -2619,7 +2630,9 @@ export class JobQueue {
           : response.results
         results.push(...(Array.isArray(prepared) ? prepared : []))
         modelId = response.model_id ?? modelId ?? preset.repo
-        job.progress = { done: results.length, total }
+        // Keep the final sampling progress while receiving/saving this image.
+        // runRemoteImage resets it before the next remote task starts.
+        job.progress = { ...job.progress, done: results.length, total }
         job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
       } catch (error) {
         // 后续图片失败也保留已经接回的图片，临时产物在 runNext 收尾前仍可读取。

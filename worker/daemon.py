@@ -1181,6 +1181,7 @@ def run_task(  # noqa: ANN001
     mask_image=None,
     reference_images=None,
     on_step=None,
+    on_preview=None,
 ) -> dict:
     """执行单个出图任务，返回与旧 ``/generate`` 完全一致的 results 项。
 
@@ -1290,19 +1291,26 @@ def run_task(  # noqa: ANN001
     #  - callback_on_step_end(pipe, step_index, timestep, callback_kwargs) → 返回 callback_kwargs；
     #  - callback(step_index, timestep, latents) 是旧版签名，只在没有新钩子时使用。
     # step_index 从 0 开始，对外统一报「已完成步数」（+1）。
-    if on_step is not None and task.get("steps"):
+    if (on_step is not None or on_preview is not None) and task.get("steps"):
         total_steps = int(task["steps"])
+
+        def report(step_index, latents):
+            step = int(step_index) + 1
+            if on_step is not None:
+                on_step(step, total_steps)
+            if on_preview is not None:
+                on_preview(target_pipe, latents, step, total_steps)
 
         def _step_end(_pipe, step_index, _timestep, callback_kwargs):  # noqa: ANN001
             try:
-                on_step(int(step_index) + 1, total_steps)
+                report(step_index, callback_kwargs.get("latents"))
             except Exception:
                 pass
             return callback_kwargs
 
         def _step_legacy(step_index, _timestep, _latents):  # noqa: ANN001
             try:
-                on_step(int(step_index) + 1, total_steps)
+                report(step_index, _latents)
             except Exception:
                 pass
 
@@ -1440,6 +1448,7 @@ def run_tasks(
     mask_image=None,  # noqa: ANN001
     reference_images=None,  # noqa: ANN001
     on_step=None,  # noqa: ANN001
+    on_preview=None,  # noqa: ANN001
 ) -> list[dict]:
     """串行跑完一批任务；``on_progress`` 拿到「已完成的结果列表」副本，用于刷新 job 进度。
 
@@ -1449,6 +1458,7 @@ def run_tasks(
     与上面两条路径互斥。
     """
     results: list[dict] = []
+    preview_kwargs = {"on_preview": on_preview} if on_preview is not None else {}
     for task in tasks:
         with STATE_LOCK:
             STATE.last_active = time.time()
@@ -1459,7 +1469,7 @@ def run_tasks(
             except Exception:
                 pass
         if reference_image is None and reference_images is None:
-            results.append(run_task(pipe, task, on_step=on_step))
+            results.append(run_task(pipe, task, on_step=on_step, **preview_kwargs))
         else:
             results.append(
                 run_task(
@@ -1470,6 +1480,7 @@ def run_tasks(
                     mask_image=mask_image,
                     reference_images=reference_images,
                     on_step=on_step,
+                    **preview_kwargs,
                 )
             )
         if on_progress is not None:
@@ -2117,12 +2128,24 @@ def execute_job(job: Job) -> None:
             step_clock["last"] = now
             _update_job_step(job, step, steps)
 
+        from worker.inference.preview import LatentPreview
+
+        def report_preview(preview: dict) -> None:
+            JOB_STORE.update_preview(job, preview)
+            EVENTS.publish("job", {
+                "id": job.job_id, "status": JOB_STATUS_RUNNING,
+                "phase": "running", "preview": preview,
+            })
+
+        preview = LatentPreview(report_preview)
+
         if reference_image is None and reference_images is None:
             results = run_tasks(
                 pipe,
                 job.tasks,
                 on_progress=lambda partial: _update_job_progress(job, partial),
                 on_step=report_step,
+                on_preview=preview,
             )
         else:
             results = run_tasks(
@@ -2134,6 +2157,7 @@ def execute_job(job: Job) -> None:
                 mask_image=mask_image,
                 reference_images=reference_images,
                 on_step=report_step,
+                on_preview=preview,
             )
         _set_job_phase(job, "finalizing")
         results = materialize_results(job, results)

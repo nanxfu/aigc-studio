@@ -84,7 +84,7 @@
   transform: translateY(0) scale(0.992);
 }
 
-.ofs-print:not(.is-developing):not([data-no-swap="true"]):not([data-image-ready="true"]) {
+.ofs-print:not(.is-developing):not(.is-preview-complete):not([data-no-swap="true"]):not([data-image-ready="true"]) {
   opacity: 0;
 }
 
@@ -95,6 +95,32 @@
 .ofs-print[data-no-swap="true"]:not(.is-developing) {
   animation: none;
 }
+
+/* A loaded generation preview already established the image. Keep those pixels
+   until the full image decodes, then resolve detail without restarting exposure. */
+.ofs-print.is-preview-complete,
+.ofs-print.is-preview-complete[data-image-ready="true"] {
+  opacity: 1;
+  animation: none;
+  overflow: hidden;
+}
+
+.ofs-completion-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  filter: blur(3px);
+}
+
+.ofs-print.is-preview-complete .ofs-image {
+  position: relative;
+  opacity: 0;
+  transition: opacity 320ms var(--ofs-ease-out);
+}
+
+.ofs-print.is-preview-complete[data-image-ready="true"] .ofs-image { opacity: 1; }
 
 @keyframes ofs-print-swap {
   from {
@@ -381,6 +407,145 @@
   padding: 20px 22px;
   border-radius: 3px;
   overflow: hidden;
+}
+
+/* Intermediate pixels stay inside the active task's paper. The caption always
+   sits on a solid theme surface, so changing preview colors cannot lower contrast. */
+.ofs-generation {
+  --ofs-generation-foot: 104px;
+  position: relative;
+  width: min(calc(100cqw - 44px), calc(max(1px, 100cqh - 44px - var(--ofs-generation-foot)) * var(--ofs-frame-r, 1)));
+  flex: 0 0 auto;
+  border-radius: 3px;
+  background: var(--ofs-card-solid);
+  box-shadow: 0 0 0 1px var(--ofs-print-edge), var(--ofs-print-shadow);
+  isolation: isolate;
+}
+
+.ofs-frame--generation {
+  width: 100%;
+  box-shadow: none;
+  animation: none;
+  background: var(--ofs-sunken);
+}
+
+.ofs-generation-surface {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  contain: paint;
+}
+
+.ofs-generation-wait {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--ofs-sunken);
+}
+
+.ofs-generation-wait span {
+  position: absolute;
+  inset: 14% 38% 34% 5%;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--ofs-ink) 13%, transparent);
+  filter: blur(30px);
+  animation: ofs-generation-drift 9s ease-in-out infinite alternate;
+}
+
+.ofs-generation-wait span:nth-child(2) {
+  inset: 36% 4% 12% 37%;
+  opacity: 0.65;
+  animation-delay: -4s;
+}
+
+.ofs-generation-wait span:nth-child(3) {
+  inset: 10% 12% 55% 46%;
+  opacity: 0.4;
+  animation-delay: -7s;
+}
+
+@keyframes ofs-generation-drift {
+  from { transform: translate3d(-5%, 3%, 0); }
+  to { transform: translate3d(8%, -5%, 0); }
+}
+
+.ofs-generation-image {
+  position: absolute;
+  inset: -3%;
+  width: 106%;
+  height: 106%;
+  object-fit: fill;
+  filter: blur(var(--ofs-preview-blur, 8px));
+  opacity: 0;
+  transition: opacity 320ms var(--ofs-ease-out), filter 600ms var(--ofs-ease-out);
+}
+
+.ofs-generation-image[data-ready="true"] { opacity: 1; }
+
+.ofs-generation-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 18px 20px;
+  background: var(--ofs-card-solid);
+  border-radius: 0 0 3px 3px;
+  color: var(--ofs-ink);
+}
+
+.ofs-generation-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.ofs-generation-hint {
+  margin: 0;
+  color: var(--ofs-ink-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.ofs-generation-steps {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-generation-steps progress {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 3px;
+  border: 0;
+  border-radius: var(--ofs-r-pill);
+  overflow: hidden;
+  background: var(--ofs-hairline);
+  accent-color: var(--ofs-ink);
+}
+
+.ofs-generation-steps progress::-webkit-progress-bar { background: var(--ofs-hairline); }
+.ofs-generation-steps progress::-webkit-progress-value { background: var(--ofs-ink); }
+.ofs-generation-steps progress::-moz-progress-bar { background: var(--ofs-ink); }
+
+.ofs-generation[data-playing="false"] *,
+.ofs-generation[data-preview="true"] .ofs-generation-wait span { animation-play-state: paused; }
+
+@media (max-width: 720px) {
+  .ofs-generation { --ofs-generation-foot: 82px; }
+  .ofs-generation-caption { padding: 10px 12px; gap: 4px; }
+  .ofs-generation-label { font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ofs-generation-wait span { animation: none; }
+  .ofs-generation-image { transition: none; filter: blur(5px); }
 }
 
 @keyframes ofs-frame-in {

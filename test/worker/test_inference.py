@@ -664,6 +664,7 @@ class ExecuteJobReferenceTest(DaemonUnitTest):
             mask_image=None,
             reference_images=None,
             on_step=None,
+            on_preview=None,
         ):
             captured.update(
                 reference_image=reference_image,
@@ -700,6 +701,7 @@ class ExecuteJobReferenceTest(DaemonUnitTest):
             mask_image=None,
             reference_images=None,
             on_step=None,
+            on_preview=None,
         ):
             captured["reference_strength"] = reference_strength
             return []
@@ -718,7 +720,7 @@ class ExecuteJobReferenceTest(DaemonUnitTest):
         job, _created = self.submit_job_with(None)
         captured: dict = {}
 
-        def fake_run_tasks(pipe, tasks, on_progress=None, on_step=None):  # noqa: ANN001, ANN202
+        def fake_run_tasks(pipe, tasks, on_progress=None, on_step=None, on_preview=None):  # noqa: ANN001, ANN202
             captured["pipe"] = pipe
             return []
 
@@ -791,6 +793,7 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             mask_image=None,
             reference_images=None,
             on_step=None,
+            on_preview=None,
         ):
             captured.update(
                 reference_image=reference_image,
@@ -851,6 +854,7 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             mask_image=None,
             reference_images=None,
             on_step=None,
+            on_preview=None,
         ):
             captured["mask_image"] = mask_image
             return []
@@ -903,6 +907,7 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             mask_image=None,
             reference_images=None,
             on_step=None,
+            on_preview=None,
         ):
             captured["reference_strength"] = reference_strength
             return []
@@ -936,6 +941,7 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             mask_image=None,
             reference_images=None,
             on_step=None,
+            on_preview=None,
         ):
             captured["mask_image"] = mask_image
             return []

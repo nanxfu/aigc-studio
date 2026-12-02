@@ -41,6 +41,7 @@ import {
 import { readHistoryItem, saveJobOutput, scanHistory } from '../server/output.js'
 import { submitGenerate, waitForJob } from '../server/remote.js'
 import { LIMITS, PRESETS, UPSCALE } from '../shared/contract.js'
+import { generationPreviewOf } from '../shared/generation-preview.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { createTestPng } from './helpers/image-fixture.mjs'
 
@@ -298,7 +299,10 @@ async function startFlakyRemote() {
       return send(200, job)
     }
     // 故意不发送 /events 的响应头：事件加速通道卡住也不得阻塞 /job 查询。
-    if (req.method === 'GET' && req.url === '/events') return
+    if (req.method === 'GET' && req.url === '/events') {
+      state.onEvents?.(res)
+      return
+    }
     send(404, { error: { code: 'not_found', message: 'not found' } })
   })
   const port = await listen(server)
@@ -757,10 +761,11 @@ async function main() {
 
   await check('SSE 建连卡住不阻塞任务轮询，远端阶段和步数进入公开快照', async () => {
     const remote = await startFlakyRemote()
+    const preview = { image_b64: '/9j/2Q==', width: 64, height: 96, step: 3, steps: 9 }
     remote.state.nextPolls = [
       { status: 'running', phase: 'loading', progress: { done: 0, total: 1 } },
-      { status: 'running', phase: 'running', progress: { done: 0, total: 1, step: 3, steps: 9 } },
-      { status: 'running', phase: 'loading', progress: { done: 0, total: 1, step: 1, steps: 9 } },
+      { status: 'running', phase: 'running', preview, progress: { done: 0, total: 1, step: 3, steps: 9 } },
+      { status: 'running', phase: 'loading', preview: { ...preview, step: 1 }, progress: { done: 0, total: 1, step: 1, steps: 9 } },
       { status: 'running', phase: 'finalizing', progress: { done: 1, total: 1, step: 9, steps: 9 } },
       doneJob('phase-test'),
     ]
@@ -775,13 +780,55 @@ async function main() {
       try {
         const job = await queue.waitFor(submitted.job.id, 3)
         assert.equal(job.status, 'done', JSON.stringify(job.error))
+        assert.equal(job.preview, null, '终态不携带预览')
       } finally { clearInterval(watch) }
       assert.ok(seen.some(job => job.stageCode === 'loading'))
       assert.ok(seen.some(job => job.stageCode === 'running' && job.progress.step === 3 && job.progress.steps === 9))
+      assert.ok(seen.some(job => job.preview?.url === 'data:image/jpeg;base64,/9j/2Q=='))
+      assert.ok(seen.filter(job => job.preview).every(job => job.preview.step === 3), '迟到的预览不得倒退')
       const afterSampling = seen.slice(seen.findIndex(job => job.progress?.step === 3)).filter(job => job.status === 'running')
       assert.ok(afterSampling.every(job => job.stageCode !== 'loading' && job.progress.step >= 3), '迟到快照不允许阶段或步数倒退')
       assert.ok(seen.some(job => job.stageCode === 'finalizing' && job.progress.done === 0))
       assert.equal(original(makePublicJob({ status: 'running', remoteStage: 'remote-queued' })).stageCode, 'remote-queued')
+    } finally { queue.dispose(); await remote.close() }
+  })
+
+  await check('生成预览拒绝外链、过大图片与非法步数', () => {
+    const valid = { image_b64: '/9j/2Q==', width: 64, height: 96, step: 3, steps: 9 }
+    assert.ok(generationPreviewOf(valid))
+    for (const invalid of [
+      { ...valid, image_b64: '', url: 'https://example.com/image.jpg' },
+      { ...valid, image_b64: 'x'.repeat(48_001) },
+      { ...valid, step: 10 }, { ...valid, width: 1024 }, { ...valid, steps: NaN },
+    ]) assert.equal(generationPreviewOf(invalid), null)
+  })
+
+  await check('SSE 预览按远端任务隔离，下一张清理预览与上张步数', async () => {
+    const remote = await startFlakyRemote()
+    const preview = { image_b64: '/9j/2Q==', width: 64, height: 96, step: 3, steps: 9 }
+    let eventIndex = 0
+    remote.state.onEvents = res => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      const emit = (id, value) => res.write(`event: job\ndata: ${JSON.stringify({ id, preview: value })}\n\n`)
+      emit('another-task', preview)
+      if (eventIndex++ === 0) emit(remote.state.generateCalls.at(-1).jobId, preview)
+    }
+    const session = makeSession({ connection: () => ({ endpoint: remote.endpoint, token: 'token' }) })
+    session.provider = { id: 'private-worker' }
+    session.capabilities = () => ({ events: true })
+    const queue = new JobQueue({ ctx: makeCtx(), session, defaultPreset: PRESET, options: { pollMs: 40 } })
+    const job = makePublicJob({ status: 'running', params: { count: 2 } })
+    try {
+      remote.state.nextPolls = [{ status: 'running', phase: 'running' }, doneJob('one')]
+      await queue.runRemoteImage(job, { jobId: 'one', tasks: [{}] }, { endpoint: remote.endpoint, token: 'token', total: 2, done: 0, remainingMs: 2000 })
+      assert.equal(job.preview.step, 3, 'SSE-only 的预览应被保留')
+      job.progress = { done: 0, total: 2, step: 9, steps: 9 }
+      remote.state.nextPolls = [{ status: 'running', phase: 'running' }, doneJob('two')]
+      const pending = queue.runRemoteImage(job, { jobId: 'two', tasks: [{}] }, { endpoint: remote.endpoint, token: 'token', total: 2, done: 1, remainingMs: 2000 })
+      assert.equal(job.preview, undefined, '下一张开始前清掉上一张预览')
+      assert.deepEqual(job.progress, { done: 1, total: 2 })
+      await pending
+      assert.equal(job.preview, undefined, '别的任务的预览不得串进来')
     } finally { queue.dispose(); await remote.close() }
   })
 

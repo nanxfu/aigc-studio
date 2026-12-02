@@ -461,6 +461,7 @@ async function main() {
     && parsed.request.sample_params.sample_method === 'euler_a')
   check('画幅与种子透传', parsed.request.width === 1024 && parsed.request.height === 1024 && parsed.request.seed === 42)
   check('VAE tiling 开启', parsed.request.vae_tiling_params.enabled === true)
+  check('每一步请求原生潜空间预览，无需额外 VAE 模型', parsed.request.preview === 'proj' && parsed.request.preview_interval === 1)
   const fluxRequest = buildSdRequest(payloadOf(), {
     sampling: { sampleMethod: 'euler', scheduler: 'flux2' },
     vaeTiling: false,
@@ -645,6 +646,26 @@ async function main() {
   }, { id: 'j_1-01', steps: 4 })
   check('生成中带步骤进度', running.status === 'running' && running.progress.step === 2 && running.progress.steps === 4)
 
+  const previewPng = createTestPng(64, 96).toString('base64')
+  const previewRecord = { id: 'preview-job', steps: 4 }
+  const intermediate = mapSdJobToRemote({
+    status: 'generating', progress: { stage: 'sampling', completed: 2, total: 4 },
+    preview: { b64_json: previewPng, step: 2, total_steps: 4 },
+  }, previewRecord)
+  check('本机 PNG 预览在 generating 时透传给 Host', intermediate.status === 'running'
+    && intermediate.preview?.url === `data:image/png;base64,${previewPng}`
+    && intermediate.preview.width === 64 && intermediate.preview.height === 96
+    && intermediate.preview.step === 2 && intermediate.results === undefined)
+  previewRecord.preview = intermediate.preview
+  const decoding = mapSdJobToRemote({ status: 'generating', progress: { stage: 'vae_decode', completed: 0, total: 1 } }, previewRecord)
+  check('最终解码时保留最后预览', decoding.preview === intermediate.preview)
+  const olderPreview = mapSdJobToRemote({ status: 'generating', preview: { b64_json: previewPng, step: 1, total_steps: 4 } }, previewRecord)
+  check('迟到的预览不倒退', olderPreview.preview?.step === 2)
+  const invalidPreview = mapSdJobToRemote({ status: 'generating', preview: { b64_json: 'x'.repeat(384_001), step: 3, total_steps: 4 } }, previewRecord)
+  check('过大的原生预览回退到上一张有效预览', invalidPreview.preview === intermediate.preview)
+  const finalPreview = mapSdJobToRemote({ status: 'completed', result: { images: [{ b64_json: 'aGVsbG8=' }] } }, previewRecord)
+  check('终态清理预览、预览不计入最终图片', !finalPreview.preview && finalPreview.results.length === 1)
+
   const failed = mapSdJobToRemote({
     status: 'failed',
     error: { message: 'VK_ERROR_OUT_OF_DEVICE_MEMORY' },
@@ -653,6 +674,10 @@ async function main() {
 
   console.log('D. 协议桥')
   let submitted = null
+  let nativeSnapshot = {
+    status: 'generating', preview: { b64_json: previewPng, step: 2, total_steps: 4 },
+    progress: { stage: 'sampling', completed: 2, total: 4 },
+  }
   const fakeRuntime = {
     alive: true,
     info: () => ({
@@ -666,11 +691,7 @@ async function main() {
       submitted = request
       return { id: 'sd-job-1', status: 'queued' }
     },
-    job: async () => ({
-      status: 'completed',
-      result: { images: [{ b64_json: 'aGVsbG8=' }] },
-      progress: { completed: 4, total: 4, unit: 'steps' },
-    }),
+    job: async () => nativeSnapshot,
     logsSince: () => ({ lines: ['line-1', 'line-2'], next: 2 }),
   }
   const bridge = createLocalGpuBridge({
@@ -723,6 +744,17 @@ async function main() {
     })
     check('同 jobId 不同参数被拒绝', changed.status === 409, String(changed.status))
 
+    const intermediateJob = await fetch(`${endpointUrl}/job?id=${submit.job_id}`, {
+      headers: { authorization: 'Bearer test-token' },
+    }).then((res) => res.json())
+    check('真实桥轮询在完成前提供 PNG 预览', intermediateJob.status === 'running'
+      && intermediateJob.preview?.step === 2 && intermediateJob.preview?.url.startsWith('data:image/png;base64,'))
+    nativeSnapshot = { status: 'generating', progress: { stage: 'vae_decode', completed: 0, total: 1 } }
+    const decodingJob = await fetch(`${endpointUrl}/job?id=${submit.job_id}`, {
+      headers: { authorization: 'Bearer test-token' },
+    }).then((res) => res.json())
+    check('桥在后续查询保留预览', decodingJob.preview?.url === intermediateJob.preview?.url)
+    nativeSnapshot = { status: 'completed', result: { images: [{ b64_json: 'aGVsbG8=' }] }, progress: { completed: 4, total: 4, unit: 'steps' } }
     const job = await fetch(`${endpointUrl}/job?id=${submit.job_id}`, {
       headers: { authorization: 'Bearer test-token' },
     }).then((res) => res.json())

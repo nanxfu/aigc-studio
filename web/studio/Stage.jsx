@@ -21,6 +21,7 @@ import { formatLocalUpscaleStage } from './hooks/useImageTool.js'
 import { imageRect, takeWorkMotion } from './workMotion.js'
 import { CompareSlider } from './stage/CompareSlider.jsx'
 import { ImageDock } from './stage/ImageDock.jsx'
+import { GenerationPreview } from './stage/GenerationPreview.jsx'
 import { ImageDropzone } from './stage/ImageDropzone.jsx'
 import { InspirationPicker } from './stage/InspirationPicker.jsx'
 import { InlineTool } from './stage/InlineTool.jsx'
@@ -211,6 +212,7 @@ export function Stage(props) {
   const stageRef = React.useRef(null)
   const printImageRef = React.useRef(null)
   const developedRef = React.useRef(new Set())
+  const generationPreviewsRef = React.useRef(new Map())
   const developingImageRef = React.useRef({ key: '', value: false })
 
   function openZoom() {
@@ -515,6 +517,24 @@ export function Stage(props) {
         ) : null}
       </section>
     )
+  } else if (activeJob && (showNewDraft || !image)
+    && activeJob.mediaType !== 'video' && activeJob.mediaType !== 'mesh3d'
+    && (!activeJob.tool || activeJob.tool === 'generate')) {
+    const fields = activeJob.params || formFields
+    const generationIndex = Math.min(activeJob.progress?.done || 0, Math.max(0, (activeJob.progress?.total || 1) - 1))
+    const generationKey = `${activeJob.id}:${generationIndex}`
+    content = (
+      <section ref={stageRef} className="ofs-stage ofs-stage--generating" data-view-enter={viewEnter ? 'true' : undefined}>
+        <div className="ofs-figure">
+          <GenerationPreview key={generationKey} t={t} job={activeJob}
+            sessionState={compute.sessionState} ratio={ratioOf(fields.width, fields.height)}
+            onPreviewReady={(preview) => {
+              generationPreviewsRef.current.set(generationKey, preview)
+              if (generationPreviewsRef.current.size > 8) generationPreviewsRef.current.delete(generationPreviewsRef.current.keys().next().value)
+            }} />
+        </div>
+      </section>
+    )
   } else if (showNewDraft) {
     // 显式新建绘图态（阶段十三）：打开工作台默认新建画布；已有历史或显式点过「新建创作」时
     // 显示模糊动态背景 + 取景框，没有历史且未手动点新建时继续展示新手引导（灵感示例 + 云端提示）。
@@ -751,6 +771,8 @@ export function Stage(props) {
       developingImageRef.current = { key: imageKey, value: isFreshItem(item, now) && !developedRef.current.has(imageKey) }
     }
     const developing = developingImageRef.current.value
+    const resultIndex = Math.max(0, item?.images?.findIndex(entry => (entry.path || entry.file) === (image.path || image.file)) ?? 0)
+    const arrivedPreview = developing ? generationPreviewsRef.current.get(`${item?.jobId}:${resultIndex}`) : null
 
     content = (
       <section ref={stageRef} className={isMesh3d ? 'ofs-stage is-mesh3d' : isDraftFork ? 'ofs-stage is-draft-fork' : 'ofs-stage'} data-view-enter={viewEnter ? 'true' : undefined}>
@@ -789,12 +811,13 @@ export function Stage(props) {
               <button
                 type="button"
                 key={imageKey}
-                className={developing ? 'ofs-print is-developing' : 'ofs-print'}
+                className={arrivedPreview ? 'ofs-print is-preview-complete' : developing ? 'ofs-print is-developing' : 'ofs-print'}
                 data-no-swap={suppressSwap ? 'true' : undefined}
                 style={{ '--ofs-print-r': String(printRatio) }}
                 onClick={openZoom}
                 title={t('studio.stage.zoom')}
               >
+                {arrivedPreview ? <img src={arrivedPreview.url} alt="" aria-hidden="true" className="ofs-completion-preview" draggable={false} /> : null}
                 <img ref={printImageRef} src={image.url} alt={prompt || image.file || t('studio.image.alt')} className="ofs-image" draggable={false}
                   onLoad={(event) => {
                     event.currentTarget.parentElement?.setAttribute('data-image-ready', 'true')

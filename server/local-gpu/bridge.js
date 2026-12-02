@@ -17,6 +17,7 @@ import { createServer } from 'node:http'
 
 import { LIMITS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { generationPreviewOf } from '../../shared/generation-preview.js'
 import { resolveLocalGpuModel } from './config.js'
 import { imageSizeOf, normalizeMaskImage } from './mask.js'
 import { createLogger } from '../log.js'
@@ -304,6 +305,9 @@ export function buildSdRequest(payload, {
       vae_tiling_params: { enabled: vaeTiling !== false },
       output_format: 'png',
       output_compression: 100,
+      // Projection reads latent channels; it does not run a VAE or load a preview model.
+      preview: 'proj',
+      preview_interval: 1,
     },
   }
 }
@@ -336,6 +340,22 @@ function errorOfSdJob(sdJob) {
     ? 'oom'
     : 'generation_failed'
   return { code, message: text.slice(0, 1200) }
+}
+
+function previewOfSdJob(sdJob, record) {
+  const previous = record?.preview ?? null
+  const source = sdJob?.preview
+  const step = finiteNumber(source?.step)
+  const steps = finiteNumber(source?.total_steps) ?? record?.steps
+  const encoded = source?.b64_json
+  if (step === null || (previous && step <= previous.step)
+    || typeof encoded !== 'string' || !encoded || encoded.length > 383_000) return previous
+  const size = imageSizeOf(Buffer.from(encoded, 'base64'))
+  if (!size) return previous
+  return generationPreviewOf({
+    image_b64: encoded, mime: `image/${size.format}`,
+    width: size.width, height: size.height, step, steps,
+  }) || previous
 }
 
 /**
@@ -379,10 +399,12 @@ export function mapSdJobToRemote(sdJob, record) {
       progress: progressOf(sdJob, record),
     }
   }
+  const preview = previewOfSdJob(sdJob, record)
   return {
     status: 'running',
     job_id: record.id,
     progress: progressOf(sdJob, record),
+    ...(preview ? { preview } : {}),
   }
 }
 
@@ -666,6 +688,7 @@ export function createLocalGpuBridge({
     }
     const mapped = mapSdJobToRemote(sdJob, record)
     record.lastProgress = mapped.progress ?? null
+    record.preview = mapped.status === 'running' ? mapped.preview ?? null : null
     if (mapped.status === 'done' || mapped.status === 'failed') {
       record.status = mapped.status
       record.completedAt = Date.now()
