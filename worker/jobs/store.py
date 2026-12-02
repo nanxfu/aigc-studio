@@ -101,6 +101,7 @@ class JobStore:
                 progress["steps"] = int(job.steps)
             return {
                 "status": job.status,
+                "phase": job.phase,
                 "job_id": job.job_id,
                 "tool": job.tool,
                 "model_id": job.model_id,
@@ -210,6 +211,12 @@ class JobStore:
         """出队后置 running（worker 的唯一入口，保证状态与队列一致）。"""
         with self._lock:
             job.status = JOB_STATUS_RUNNING
+            job.phase = "running"
+            job.updated_at = self._clock()
+
+    def set_phase(self, job: Job, phase: str) -> None:
+        with self._lock:
+            job.phase = phase
             job.updated_at = self._clock()
 
     def update_progress(self, job: Job, partial: list[dict]) -> None:
@@ -257,6 +264,7 @@ class JobStore:
         now = self._clock()
         with self._lock:
             job.status = status
+            job.phase = status
             job.error = error
             job.updated_at = now
             job.finished_at = now

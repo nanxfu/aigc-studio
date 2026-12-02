@@ -12,7 +12,7 @@ import { IMAGE_TOOLS, toolPromptPlaceholderOf } from '../logic/imageTool.js'
 import { OUTPAINT_ENGINE, UPSCALE } from '../../shared/contract.js'
 import { activeQualityModeOf, generationSecondsOf } from '../../shared/variants.js'
 import { normalizeOutpaintContent } from '../logic/outpaint.js'
-import { deviceShortOf, jobCountText, providerLabelOf } from '../logic/status.js'
+import { deviceShortOf, jobCountText, jobProgressText, providerLabelOf } from '../logic/status.js'
 import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '../logic/video.js'
 import { Icon } from './icons.jsx'
 import { desktop } from '../runtime.js'
@@ -184,7 +184,11 @@ export function Stage(props) {
   }, [])
   const { activeJob } = compute
   // 舞台胶囊只保留「还在动 + 第 N/M 张」：阶段名与已等待由顶部生图流水线负责，不重复说两遍。
-  const progressText = activeJob ? jobCountText(t, activeJob) : ''
+  const progressText = activeJob
+    ? (['loading', 'remote-queued', 'finalizing'].includes(activeJob.stageCode)
+        ? jobProgressText(t, activeJob, compute.sessionState)
+        : jobCountText(t, activeJob))
+    : ''
   const { useInspiration } = form
   const { selected, isFavorite, toggleFavorite } = library
   const image = selected && selected.image ? selected.image : null

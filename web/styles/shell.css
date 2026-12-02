@@ -1891,6 +1891,7 @@
 .ofs-queue-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
   min-width: 0;
   font-size: 11px;

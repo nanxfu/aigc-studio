@@ -3556,4 +3556,33 @@ await check('反馈语义：成功与失败分别标记，新反馈不会被上�
     client.unmount()
   }
 })
+await check('结果超时：通知和队列不宣告生成失败、不提供重复生成快捷操作', async () => {
+  const job = {
+    id: 'timeout-partial', status: 'failed', tool: 'generate',
+    startedAt: at(-600), finishedAt: at(-1), params: { prompt: '慢生成', count: 4 },
+    output: { images: [image(7), image(8)] },
+    error: { code: 'generate_timeout', message: '等待超时，远端可能仍在处理' },
+  }
+  const client = await createTestClient({ now: NOW, responses: studioResponses({ ...readyState, lastJob: job }), testBuild: true })
+  const t = client.internals.i18n.fallbackTranslate('zh')
+  try {
+    const tree = await client.mountRaw(client.components.Studio, { defaultQueueOpen: true })
+    const text = collectText(tree).join(' | ')
+    assert.ok(text.includes('远端结果尚未确认'), text)
+    assert.ok(!text.includes('生成没有成功'), text)
+    assert.ok(!text.includes('重试一次'), text)
+    client.unmount()
+    const reviewed = []
+    const queue = await client.mountRaw(client.components.QueuePopover, {
+      t, open: true, compute: { pendingJobs: [], retainedJobs: [job], queueJobs: [job], focusedJob: job },
+      actions: { reviewJob: value => reviewed.push(value), retryFocusedJob: () => {} }, library: {},
+    })
+    assert.ok(collectText(queue).join(' | ').includes('已保留 2/4 张'))
+    const review = findNodes(queue, node => node.props?.className === 'ofs-queue-item-main')[0]
+    assert.equal(review.props.disabled, false)
+    review.props.onClick()
+    assert.equal(reviewed[0].output.images.length, 2)
+    assert.equal(countByClass(queue, 'ofs-queue-retry'), 0)
+  } finally { client.unmount() }
+})
 summary()

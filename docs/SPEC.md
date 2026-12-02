@@ -138,6 +138,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `session_error` | — | 会话进入错误态且没有更具体的错误码 |
 | `empty_result` | — | 远端未返回任何图片 |
 | `generate_failed` | — | 生成失败且没有更具体的错误码 |
+| `generate_timeout` | — | 等待单张远端结果超时，结果尚未确认；远端可能仍在处理，不应提示已确定生成失败或直接引导重复生成 |
 | `disposed` | — | 插件已卸载 / 已释放 |
 | `auth_required` | — | 未找到 Kaggle 凭证或凭据失效 |
 | `cli_missing` | — | 本机未安装 `kaggle` CLI |
@@ -554,7 +555,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 > **远端异步 job 协议（v0.5.0 起）**：Host 不再同步等待整段采样。提交路径是
 > `POST /generate`（远端只校验并返回 `202 {status:"accepted", job_id}`，耗时 <100ms）+
 > 每 `TIMEOUTS.remoteJobPollMs`（2s）一次 `GET /job?id=<job_id>` 轮询，
-> 直到 `status=done`（带 `results`）、`failed`（带 `error.code`）或宿主整体预算耗尽。
+> 直到 `status=done`（带 `results`）、`failed`（带 `error.code`）或单张等待预算耗尽。
 > 这样一条 HTTP 连接不会挂住几十秒而无任何响应字节，Cloudflare quick tunnel 与本地代理
 > 不会把「空闲连接」判死；远端失败也仍能通过正常的 HTTP 语义（job 的 `error.code`）表达，
 > 不需要提前写 200 而丢掉 500。
@@ -562,14 +563,19 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 > **逐张提交**：为了实现运行中的合作式取消，Host 对 `count>1` 的任务**每张单独提交**一个远端 job
 > （`tasks` 只含 1 项，幂等键为 `<宿主 job.id>-<两位序号>`），一张完成后才提交下一张；宿主侧
 > 汇总 `job.progress = { done, total }`。取消 running 任务时，当前这张照常出完，剩余张数不再提交。
-> 提交只是拆成多段，`generateTimeoutMs` 仍是**整个宿主任务**的预算，不会按张数放大。
+> `generateTimeoutMs` 是**每个远端 job**的等待预算（默认 10 分钟，含本张模型加载）；
+> 前面的下载、出图与结果下载不会挤占下一张的窗口。单批仍受张数上限与合作式取消约束。
+> 后续图片失败时，已接回的图片会落盘保留，队列显示已保留张数并允许查看。
+> `/job.phase` 与 job SSE 事件提供 `queued / loading / running / finalizing` 阶段，
+> Host 的 `stageCode` 使用 `remote-queued / loading / running / finalizing`；旧 Worker 缺少阶段字段时回落到状态与步数。
+> `progress.step/steps` 透传到客户端，当前图片接回之前不提前显示下一张。
 >
 > **轮询容错与幂等续接**：隧道重建期间单次 `GET /job` 失败不判任务失败——连续失败只要
 > 仍在持续时长窗口内（`TIMEOUTS.remoteJobPollFailureGraceMs`，默认 120 秒）就按指数退避
 > 继续查同一个远端 job。窗口用尽后用**同一个幂等键**重新 `POST /generate`
 > 接回原任务（远端命中幂等键会返回原 job，不重复入队），最多重投
 > `TIMEOUTS.remoteJobResumeMaxAttempts`（默认 2）次；重投次数用尽或整体预算耗尽才判
-> `generate_failed`。`404 unknown_job` 是明确的终态，不重试也不重投。
+> `generate_failed`；单张等待预算耗尽使用 `generate_timeout`。`404 unknown_job` 是明确的终态，不重试也不重投。
 
 #### `POST /api/generate`
 

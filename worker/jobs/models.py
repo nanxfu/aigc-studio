@@ -62,6 +62,7 @@ class Job:
     step: int = 0
     steps: int = 0
     status: str = JOB_STATUS_QUEUED
+    phase: str = "queued"
     results: list = field(default_factory=list)
     error: dict | None = None
     load_seconds: float | None = None

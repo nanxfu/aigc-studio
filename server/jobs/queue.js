@@ -275,7 +275,9 @@ export class JobQueue {
   // ---- 读取 ---------------------------------------------------------------
 
   list(limit = 20) {
-    return this.jobs.slice(-limit).reverse().map((job) => this.publicView(job))
+    const recent = new Set(this.jobs.slice(-limit))
+    return this.jobs.filter(job => recent.has(job) || !TERMINAL_STATUS.has(job.status))
+      .reverse().map((job) => this.publicView(job))
   }
 
   get(id) {
@@ -298,11 +300,12 @@ export class JobQueue {
   /**
    * 结构化阶段标识（稳定英文，客户端按它选本地化文案，不再解析中文 `stage`）。
    *
-   * 取值域：queued / waiting-session / loading / running / done / failed / cancelled。
-   * `loading` 专指会话已就绪但远端仍在加载模型（`sessionState === 'warming'`），
+   * 取值域：queued / remote-queued / waiting-session / loading / running / finalizing / 终态。
+   * `loading` 也包含会话已就绪但远端 job 仍在加载模型，
    * 与「等 Kernel 排队」区分开，英文界面才能分别显示等待与加载。
    */
   stageCodeOf(job) {
+    if (job.status === 'running' && job.remoteStage) return job.remoteStage
     if (job.status === 'running' && job.localStage === 'loading') return 'loading'
     if (job.status === 'waiting-session') {
       return job.sessionState === 'warming' ? 'loading' : 'waiting-session'
@@ -322,7 +325,14 @@ export class JobQueue {
     if (job.status !== 'running') return null
     const total = Math.max(1, Math.round(Number(job.progress?.total ?? job.params?.count) || 1))
     const done = Math.round(Number(job.progress?.done) || 0)
-    return { done: Math.min(total, Math.max(0, done)), total }
+    const step = Number(job.progress?.step)
+    const steps = Number(job.progress?.steps)
+    return {
+      done: Math.min(total, Math.max(0, done)), total,
+      ...(Number.isFinite(step) && Number.isFinite(steps) && steps > 0
+        ? { step: Math.max(0, Math.min(Math.round(step), Math.round(steps))), steps: Math.round(steps) }
+        : {}),
+    }
   }
 
   /**
@@ -2026,10 +2036,10 @@ export class JobQueue {
   /**
    * 生成阶段超时错误：逐张提交与高清放大共用同一文案与错误码。
    */
-  generateTimeoutError() {
+  generateTimeoutError(job) {
     return Object.assign(
-      new Error(`等待远端生成超时（${Math.round(this.options.generateTimeoutMs / 1000)} 秒）`),
-      { code: 'generate_failed' },
+      new Error(`等待单张远端结果超过 ${Math.round(this.generationBudgetMs(job) / 1000)} 秒，结果尚未确认，远端可能仍在处理。请查看运行日志后再决定是否重新生成。`),
+      { code: 'generate_timeout' },
     )
   }
 
@@ -2042,7 +2052,7 @@ export class JobQueue {
   /**
    * 提交一张远端任务并轮询到完成（逐张出图与高清放大共用）。
    *
-   * 轮询容错、失败退避、同幂等键重投、整体预算全部复用 `waitForJob`：
+   * 轮询容错、失败退避、同幂等键重投、单张预算全部复用 `waitForJob`：
    * 重投时用同一份 payload（同一 jobId），daemon 命中幂等键返回原 job，不重复出图。
    *
    * @param {object} job 已排队的任务（用于进度与 remoteJobId 记账）
@@ -2053,6 +2063,7 @@ export class JobQueue {
    */
   async runRemoteImage(job, payload, { endpoint, token, total, done, remainingMs }) {
     const signal = this.abortController.signal
+    delete job.remoteStage
     // A local submit may prepare a private HF LoRA or switch the sd-server model.
     const submitMs = job.provider === 'local-gpu' ? Math.min(remainingMs, 35 * 60 * 1000) : TIMEOUTS.remoteSubmitMs
     const submitStartedAt = Date.now()
@@ -2062,26 +2073,34 @@ export class JobQueue {
     // SSE 进度（协议 v2）：只降低延迟，任务终态仍以 /job 为准；断流或旧 Worker 静默回退轮询。
     // 一个宿主 job 会拆成多张远端 job，事件按 remoteJobId 过滤，避免上一张的步数串到下一张。
     let stream = null
+    let active = true
+    const phaseRank = { 'remote-queued': 0, loading: 1, running: 2, finalizing: 3 }
+    const advancePhase = (phase) => {
+      const stage = phase === 'queued' ? 'remote-queued' : phase
+      if (stage in phaseRank && (phaseRank[job.remoteStage] ?? -1) <= phaseRank[stage]) job.remoteStage = stage
+    }
     if (this.remoteEventsEnabled()) {
       stream = openEvents(endpoint, token, {
         signal,
         onEvent: (event) => {
-          if (event?.event !== 'job' || event?.data?.id !== job.remoteJobId) return
+          if (!active || event?.event !== 'job' || event?.data?.id !== submitted.job_id) return
+          if (['queued', 'loading', 'running', 'finalizing'].includes(event.data.phase)) {
+            advancePhase(event.data.phase)
+          }
           const step = Number(event.data?.progress?.step)
           const steps = Number(event.data?.progress?.steps)
           if (!Number.isFinite(step) || !Number.isFinite(steps) || steps <= 0) return
           const current = job.progress ?? { done, total }
           job.progress = {
             ...current,
-            step: Math.max(0, Math.min(Math.round(step), Math.round(steps))),
+            step: Math.max(current.step || 0, Math.max(0, Math.min(Math.round(step), Math.round(steps)))),
             steps: Math.round(steps),
           }
         },
         onError: () => {},
       })
-      await stream.ready.catch(() => {
+      void stream.ready.catch(() => {
         // 401/404/网络失败：SSE 只是加速通道，失败不改变任务路径。
-        stream = null
       })
     }
 
@@ -2109,9 +2128,14 @@ export class JobQueue {
           return resumed.job_id
         },
         onProgress: (snapshot) => {
-          const remoteDone = Number(snapshot?.progress?.done)
-          const withinImage = Number.isFinite(remoteDone) ? Math.max(0, Math.min(1, Math.round(remoteDone))) : 0
-          const completed = Math.min(total, done + withinImage)
+          const phase = snapshot?.phase || (snapshot?.status === 'queued' ? 'queued'
+            : Number(snapshot?.progress?.steps) > 0 || snapshot?.load_seconds != null ? 'running' : '')
+          if (['queued', 'loading', 'running', 'finalizing'].includes(phase)) {
+            advancePhase(phase)
+          }
+          // 当前张尚未落盘时不能提前把「正在生成」推进到下一张。
+          const completed = done
+          if (snapshot?.status === 'done') job.remoteStage = 'finalizing'
           // stage 文本保持旧语义（done+1 表示「正在出第几张」），结构化 progress 给准确完成数。
           // 步数优先取本次 /job 快照（协议 v2 的 progress.step/steps）：这样即使 SSE 被代理
           // 100 秒超时切断（RunPod HTTP proxy）或旧 daemon 不支持 SSE，轮询也能驱动步数进度。
@@ -2123,13 +2147,17 @@ export class JobQueue {
             done: completed,
             total,
             ...(Number.isFinite(steps) && steps > 0
-              ? { step: Math.max(0, Math.min(Math.round(step ?? 0), Math.round(steps))), steps: Math.round(steps) }
+              ? { step: Math.max(job.progress?.step || 0, Math.max(0, Math.min(Math.round(step ?? 0), Math.round(steps)))), steps: Math.round(steps) }
               : {}),
           }
-          job.stage = total > 1 ? `生成中 ${Math.min(completed + 1, total)}/${total}` : '生成中'
+          job.stage = snapshot?.status === 'done' ? '正在接收结果' : total > 1 ? `生成中 ${Math.min(completed + 1, total)}/${total}` : '生成中'
         },
       })
+    } catch (error) {
+      if (error?.code === 'generate_timeout') throw this.generateTimeoutError(job)
+      throw error
     } finally {
+      active = false
       stream?.close()
     }
     if (this.disposed) {
@@ -2408,8 +2436,7 @@ export class JobQueue {
     job.progress = { done: 0, total }
     // 协议 v2：能力协商通过才请求二进制产物；旧 daemon 自动回退 inline（行为不变）。
     const binary = this.remoteBinaryEnabled()
-    // 整体预算：逐张提交只是把一批拆成 N 个远端 job，预算仍按整个宿主任务计算，
-    // 避免「每张各自 10 分钟」把整体耗时放大 N 倍。
+    // 每个远端 job 有完整等待窗口；下载和前面几张不会吃掉后续图片的预算。
     const deadline = Date.now() + this.generationBudgetMs(job)
 
     if (tool === 'upscale') {
@@ -2550,28 +2577,37 @@ export class JobQueue {
       // 合作式中止点：一张开始前检查取消标记，置位后剩余张数不再提交。
       if (job.cancelRequested || this.disposed) break
 
-      const remainingMs = deadline - Date.now()
-      if (remainingMs <= 0) throw this.generateTimeoutError()
-
+      const remainingMs = this.generationBudgetMs(job)
       job.progress = { done: results.length, total }
       job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
 
       const payload = this.taskPayload(job, preset, index, referencePayload, referenceImagesPayload, binary ? 'binary' : 'inline')
-      const response = await this.runRemoteImage(job, payload, {
-        endpoint,
-        token,
-        total,
-        done: results.length,
-        remainingMs,
-      })
+      try {
+        const response = await this.runRemoteImage(job, payload, {
+          endpoint,
+          token,
+          total,
+          done: results.length,
+          remainingMs,
+        })
 
-      const prepared = binary
-        ? await this.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
-        : response.results
-      results.push(...(Array.isArray(prepared) ? prepared : []))
-      modelId = response.model_id ?? modelId ?? preset.repo
-      job.progress = { done: results.length, total }
-      job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
+        const prepared = binary
+          ? await this.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+          : response.results
+        results.push(...(Array.isArray(prepared) ? prepared : []))
+        modelId = response.model_id ?? modelId ?? preset.repo
+        job.progress = { done: results.length, total }
+        job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
+      } catch (error) {
+        // 后续图片失败也保留已经接回的图片，临时产物在 runNext 收尾前仍可读取。
+        if (results.length > 0 && !this.disposed) {
+          job.finishedAt = isoNow()
+          job.seconds = Math.round((Date.now() - Date.parse(job.startedAt)) / 100) / 10
+          job.output = await saveJobOutput(this.ctx, job, results)
+          job.modelId = modelId ?? job.modelId
+        }
+        throw error
+      }
     }
 
     return { results, modelId, cancelled: job.cancelRequested === true || this.disposed }

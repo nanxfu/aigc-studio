@@ -307,7 +307,8 @@ def build_cache_probe_lines(*, mount_fn=None, free_fn=None, cache_dir_fn=None) -
             work_free = get_free(CACHE_PROBE_WORK_DIR)
             parts.append(f"{CACHE_PROBE_WORK_DIR} mount={work_mount} free={work_free}GiB")
         else:
-            parts.append(f"{CACHE_PROBE_WORK_DIR} 不存在")
+            work_dir = os.getcwd()
+            parts.append(f"work_dir={work_dir} mount={get_mount(work_dir)} free={get_free(work_dir)}GiB")
         return [_redact_secrets("[cache] " + " | ".join(parts))]
     except Exception as exc:
         # 探针只提供排障线索：失败也要安全返回，不能影响加载。

@@ -224,7 +224,8 @@ export function QueuePopover(props) {
                 const cancelled = job.status === 'cancelled'
                 const cancelling = isJobCancelling(job, cancellingIds)
                 const queueSlot = pendingJobs.findIndex((item) => item.id === job.id)
-                const outImg = done ? outputImageOfJob(job) : null
+                const outImg = !active ? outputImageOfJob(job) : null
+                const kept = job.output?.images?.length || 0
                 const srcPath = !outImg ? sourcePathOfJob(job) : ''
                 const thumbUrl = (outImg && (outImg.url || urlForPath(outImg.path))) || (srcPath ? urlForPath(srcPath) : '')
                 const title = jobTitleOf(t, job, presets)
@@ -245,11 +246,13 @@ export function QueuePopover(props) {
                   : done
                     ? t('studio.queue.status.done')
                     : failed
-                      ? t('studio.queue.status.failed')
+                      ? kept > 0
+                        ? formatText(t('studio.queue.status.partial'), { done: kept, total: job.params?.count || kept })
+                        : job.error?.code === 'generate_timeout' ? t('studio.guidance.timeout.title') : t('studio.queue.status.failed')
                       : cancelled
                         ? t('studio.queue.status.cancelled')
                         : t('studio.queue.status.done')
-                const reviewHint = done && outImg
+                const reviewHint = outImg
                   ? t('studio.queue.reviewOutput')
                   : srcPath
                     ? t('studio.queue.reviewSource')
@@ -322,7 +325,7 @@ export function QueuePopover(props) {
                       </span>
                     </button>
                     {(isJobCancellable(job) && cancelJob
-                      || (failed && focusedJob && focusedJob.id === job.id && retryFocusedJob)
+                      || (failed && job.error?.code !== 'generate_timeout' && focusedJob && focusedJob.id === job.id && retryFocusedJob)
                       || ((done || failed) && removeQueueJob)) ? (
                         <span className="ofs-queue-item-actions">
                           {isJobCancellable(job) && cancelJob ? (
@@ -337,7 +340,7 @@ export function QueuePopover(props) {
                               {t(cancelling ? 'studio.job.cancelling' : 'studio.job.cancel')}
                             </button>
                           ) : null}
-                          {failed && focusedJob && focusedJob.id === job.id && retryFocusedJob ? (
+                          {failed && job.error?.code !== 'generate_timeout' && focusedJob && focusedJob.id === job.id && retryFocusedJob ? (
                             <button
                               type="button"
                               className="ofs-queue-retry"

@@ -13,6 +13,7 @@ import { presetProvidersOf, providerIdOf } from '../../shared/models-guide.js'
 import { errorText } from './error.js'
 import { formatSeconds, formatText } from './format.js'
 import { referenceUrlOf } from './reference.js'
+import { jobProgressText } from './status.js'
 
 /** 一次任务最多展示 4 张结果图（契约的生成张数上限）。 */
 const MAX_RESULT_IMAGES = LIMITS.count.max
@@ -123,7 +124,7 @@ export function bubblePatch(t, job, current) {
   if (!job || typeof job !== 'object') return null
   if (job.status === 'waiting-session') return { stage: 'queued', text: t('studio.chat.waitingSession') }
   if (job.status === 'queued') return { stage: 'queued', text: t('studio.chat.queued') }
-  if (job.status === 'running') return { stage: 'running', text: t('studio.chat.running') }
+  if (job.status === 'running') return { stage: 'running', text: job.stageCode ? jobProgressText(t, job, job.sessionState) : t('studio.chat.running') }
   if (job.status === 'done') {
     const produced = imagesOfJob(job)
     const kept = Array.isArray(base.images) ? base.images : []

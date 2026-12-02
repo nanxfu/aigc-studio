@@ -15,7 +15,7 @@ import { PHASE_STATE, TRANSIENT_SESSION } from '../constants.js'
 import { localized } from '../i18n.js'
 import { formatText } from './format.js'
 import { queueLevelOf, queuePolicyOf, queueWaitMsOf } from './queue.js'
-import { jobCountOf, providerText, sessionProviderOf } from './status.js'
+import { jobCountOf, jobProgressText, providerText, sessionProviderOf } from './status.js'
 
 /** 等待超过这么久才出现：1.9 秒的极速预设不闪条，冷启动、排队与多张生成必然会看到。 */
 export const PIPELINE_APPEAR_MS = 1500
@@ -187,7 +187,7 @@ export function pipelineHoldOf(job, now) {
 }
 
 function buildNodes(t, input) {
-  const { progress, generation, folded, queueLevel, provider } = input
+  const { progress, generation, folded, queueLevel, provider, job } = input
   const nodes = []
   if (folded) {
     nodes.push({
@@ -213,11 +213,17 @@ function buildNodes(t, input) {
   }
 
   const gen = { key: 'generate', label: nodeLabelOf(t, 'generate', provider), state: generation.state }
+  if (job?.status === 'running' && ['loading', 'remote-queued', 'finalizing'].includes(job.stageCode)) {
+    gen.label = jobProgressText(t, job, 'ready')
+  }
   if (generation.state === 'active' && generation.count) {
     gen.sub = formatText(localized(t, 'studio.pipeline.count'), generation.count)
   }
   if (generation.state === 'done') gen.label = nodeLabelOf(t, 'done', provider)
   if (generation.state === 'failed') gen.label = nodeLabelOf(t, 'failed', provider)
+  if (generation.state === 'failed' && job?.error?.code === 'generate_timeout') {
+    gen.label = localized(t, 'studio.guidance.timeout.title')
+  }
   if (generation.state === 'pending' && generation.waiting) {
     gen.sub = localized(t, generation.waiting) || ''
   }
@@ -305,14 +311,15 @@ export function pipelineViewOf(t, input = {}) {
       folded,
       queueLevel,
       provider,
+      job: focusedJob,
     })
     // 会话级失败没有可信的等待起点（错误码里没有时间戳），宁可不显示计时。
     const elapsed = sessionFailed
       ? null
       : (() => {
-          const start = waitStartOf(session, focusedJob)
+          const start = isoMs(focusedJob && (focusedJob.startedAt || focusedJob.createdAt))
           const finished = isoMs(focusedJob && focusedJob.finishedAt)
-          if (start !== null) return Math.max(0, (finished ?? now) - start)
+          if (start !== null && finished !== null) return Math.max(0, finished - start)
           return finishedMsOf(focusedJob)
         })()
     return {
@@ -351,10 +358,12 @@ export function pipelineViewOf(t, input = {}) {
   if (!waiting) return hidden
 
   // 出现阈值：等待很快结束（极速预设单张）时不闪一条出来。
-  const start = waitStartOf(session, activeJob)
+  const start = activeJob?.status === 'running'
+    ? isoMs(activeJob.startedAt || activeJob.createdAt)
+    : waitStartOf(session, activeJob)
   if (start !== null && now - start < PIPELINE_APPEAR_MS) return hidden
 
-  const nodes = buildNodes(t, { progress, generation, folded, queueLevel, provider })
+  const nodes = buildNodes(t, { progress, generation, folded, queueLevel, provider, job: activeJob })
   const others = Math.max(0, pendingCount - (activeJob ? 1 : 0))
   const elapsed = elapsedOf(start, now)
   return {

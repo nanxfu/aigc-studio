@@ -192,6 +192,30 @@ class JobProtocolTest(DaemonUnitTest):
         self.assertIsNone(payload["error"])
         self.assertIsNone(payload["load_seconds"])
         self.assertEqual(payload["job_id"], job.job_id)
+        self.assertEqual(payload["phase"], "queued")
+
+    def test_job_phases_follow_loading_sampling_and_materialization(self) -> None:
+        job, _ = self.submit()
+        phases = []
+
+        def loaded(*args):
+            phases.append(d.JOB_STORE.payload(job)["phase"])
+            return object(), 0.1
+
+        def sampled(*args, **kwargs):
+            phases.append(d.JOB_STORE.payload(job)["phase"])
+            return [{"name": "01", "image_b64": "x"}]
+
+        def materialized(_job, results):
+            phases.append(d.JOB_STORE.payload(job)["phase"])
+            return results
+
+        with mock.patch.object(d, "ensure_pipeline", side_effect=loaded), mock.patch.object(
+            d, "run_tasks", side_effect=sampled
+        ), mock.patch.object(d, "materialize_results", side_effect=materialized):
+            d.execute_job(job)
+        self.assertEqual(phases, ["loading", "running", "finalizing"])
+        self.assertEqual(d.JOB_STORE.payload(job)["phase"], "done")
 
     def test_done_payload_carries_results(self) -> None:
         job, _ = self.submit()

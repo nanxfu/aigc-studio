@@ -297,6 +297,8 @@ async function startFlakyRemote() {
       if (!job) return send(404, { error: { code: 'unknown_job', message: '任务不存在或已过期' } })
       return send(200, job)
     }
+    // 故意不发送 /events 的响应头：事件加速通道卡住也不得阻塞 /job 查询。
+    if (req.method === 'GET' && req.url === '/events') return
     send(404, { error: { code: 'not_found', message: 'not found' } })
   })
   const port = await listen(server)
@@ -675,7 +677,7 @@ async function main() {
             backoffMaxMs: 20,
             timeoutMs: 120,
           }),
-        (error) => error.code === 'generate_failed' && /超时/.test(error.message),
+        (error) => error.code === 'generate_timeout' && /结果/.test(error.message),
       )
       assert.ok(Date.now() - began < 1500, `不应明显突破 120ms 预算，实际 ${Date.now() - began}ms`)
     } finally {
@@ -684,6 +686,98 @@ async function main() {
   })
 
   // ---- 结构化进度字段（供客户端本地化） ----------------------------------
+
+  await check('截止前不足一个轮询间隔，仍做最后查询接回已完成结果', async () => {
+    const remote = await startFlakyRemote()
+    try {
+      remote.state.jobs.set('near-deadline', { status: 'running' })
+      const finish = setTimeout(() => remote.state.jobs.set('near-deadline', doneJob('near-deadline')), 70)
+      try {
+        const result = await waitForJob(remote.endpoint, 'token', 'near-deadline', { timeoutMs: 180, pollMs: 500 })
+        assert.equal(result.results.length, 1)
+        assert.equal(remote.state.jobCalls, 2)
+      } finally { clearTimeout(finish) }
+    } finally { await remote.close() }
+  })
+
+  await check('批量慢生成：每张拥有完整预算，不把剩余零头留给下一张', async () => {
+    const remote = await startFlakyRemote()
+    const timers = []
+    remote.state.onGenerate = (state, count) => {
+      const id = state.generateCalls[count - 1].jobId
+      timers.push(setTimeout(() => state.jobs.set(id, doneJob(id)), 190))
+    }
+    const queue = new JobQueue({ ctx: makeCtx(), session: makeSession({ connection: () => ({ endpoint: remote.endpoint, token: 'token' }) }), defaultPreset: PRESET, options: { generateTimeoutMs: 350, pollMs: 10 } })
+    try {
+      const submitted = queue.submit({ prompt: '三张慢生成', count: 3 })
+      const job = await queue.waitFor(submitted.job.id, 5)
+      assert.equal(job.status, 'done', JSON.stringify(job.error))
+      assert.equal(job.output.images.length, 3)
+      assert.ok(job.seconds * 1000 > 350, '整批耗时确实超过旧的共享预算')
+    } finally {
+      timers.forEach(clearTimeout)
+      queue.dispose()
+      await remote.close()
+    }
+  })
+
+  await check('后续图片失败仍保留前面的真实产物与错误原因', async () => {
+    const remote = await startFlakyRemote()
+    remote.state.onGenerate = (state, count) => {
+      const id = state.generateCalls[count - 1].jobId
+      state.jobs.set(id, count === 1 ? doneJob(id) : { status: 'failed', error: { code: 'oom', message: '显存不足' } })
+    }
+    const queue = new JobQueue({ ctx: makeCtx(), session: makeSession({ connection: () => ({ endpoint: remote.endpoint, token: 'token' }) }), defaultPreset: PRESET, options: { pollMs: 10 } })
+    try {
+      const submitted = queue.submit({ prompt: '保留首张', count: 3 })
+      const job = await queue.waitFor(submitted.job.id, 5)
+      assert.equal(job.status, 'failed')
+      assert.equal(job.error.code, 'oom')
+      assert.equal(job.output.images.length, 1)
+      assert.ok((await stat(join(workspace, job.output.images[0].path))).size > 0)
+      assert.equal(remote.state.generateCalls.length, 2)
+    } finally { queue.dispose(); await remote.close() }
+  })
+
+  await check('SSE 建连卡住不阻塞任务轮询，远端阶段和步数进入公开快照', async () => {
+    const remote = await startFlakyRemote()
+    remote.state.nextPolls = [
+      { status: 'running', phase: 'loading', progress: { done: 0, total: 1 } },
+      { status: 'running', phase: 'running', progress: { done: 0, total: 1, step: 3, steps: 9 } },
+      { status: 'running', phase: 'loading', progress: { done: 0, total: 1, step: 1, steps: 9 } },
+      { status: 'running', phase: 'finalizing', progress: { done: 1, total: 1, step: 9, steps: 9 } },
+      doneJob('phase-test'),
+    ]
+    const session = makeSession({ connection: () => ({ endpoint: remote.endpoint, token: 'token' }) })
+    session.capabilities = () => ({ events: true })
+    const queue = new JobQueue({ ctx: makeCtx(), session, defaultPreset: PRESET, options: { generateTimeoutMs: 1000, pollMs: 40 } })
+    const seen = []
+    const original = queue.publicView.bind(queue)
+    try {
+      const submitted = queue.submit({ prompt: '真实阶段' })
+      const watch = setInterval(() => seen.push(queue.get(submitted.job.id)), 5)
+      try {
+        const job = await queue.waitFor(submitted.job.id, 3)
+        assert.equal(job.status, 'done', JSON.stringify(job.error))
+      } finally { clearInterval(watch) }
+      assert.ok(seen.some(job => job.stageCode === 'loading'))
+      assert.ok(seen.some(job => job.stageCode === 'running' && job.progress.step === 3 && job.progress.steps === 9))
+      const afterSampling = seen.slice(seen.findIndex(job => job.progress?.step === 3)).filter(job => job.status === 'running')
+      assert.ok(afterSampling.every(job => job.stageCode !== 'loading' && job.progress.step >= 3), '迟到快照不允许阶段或步数倒退')
+      assert.ok(seen.some(job => job.stageCode === 'finalizing' && job.progress.done === 0))
+      assert.equal(original(makePublicJob({ status: 'running', remoteStage: 'remote-queued' })).stageCode, 'remote-queued')
+    } finally { queue.dispose(); await remote.close() }
+  })
+
+  await check('列表截断不丢失较早仍在运行的任务', () => {
+    const queue = makeQueue()
+    try {
+      queue.jobs = Array.from({ length: 14 }, (_, index) => makePublicJob({ id: `list-${index}`, status: index === 0 ? 'running' : 'queued' }))
+      assert.equal(queue.list(10).length, 14)
+      queue.jobs[0].progress = { done: 0, total: 1, step: 4, steps: 9 }
+      assert.deepEqual(queue.get('list-0').progress, { done: 0, total: 1, step: 4, steps: 9 })
+    } finally { queue.dispose() }
+  })
 
   await check('publicView：stageCode 六态映射与 progress 语义', () => {
     const queue = makeQueue()
@@ -1006,8 +1100,8 @@ async function main() {
       const runningViews = seen.filter((item) => item.status === 'running')
       assert.ok(runningViews.length > 0, '应记录到 running 快照')
       assert.ok(
-        runningViews.every((item) => item.stageCode === 'running'),
-        `running 快照的 stageCode 应恒为 running：${runningViews.map((item) => item.stageCode)}`,
+        runningViews.every((item) => ['running', 'finalizing'].includes(item.stageCode)),
+        `running 快照应反映生成或接回结果：${runningViews.map((item) => item.stageCode)}`,
       )
       const doneCounts = new Set(runningViews.map((item) => item.progress?.done))
       assert.ok(doneCounts.has(0), `running 进度应包含已完成 0 张，实际 ${[...doneCounts]}`)

@@ -577,6 +577,16 @@ await check('分张进度来自宿主结构化字段，不解析中文 stage', (
   assert.equal(logic.jobProgressText(t, { status: 'failed', stageCode: 'failed' }, 'ready'), t('job.status.failed'))
 })
 
+await check('远端加载、排队和结果接回在队列与流水线中使用真实阶段', () => {
+  for (const [phase, key] of [['loading', 'loading'], ['remote-queued', 'remoteQueued'], ['finalizing', 'finalizing']]) {
+    const job = { status: 'running', stageCode: phase, startedAt: new Date(0).toISOString(), progress: { done: 1, total: 3 } }
+    assert.equal(logic.jobProgressText(t, job, 'ready'), zh[`studio.progress.${key}`])
+    assert.equal(logic.jobProgressText(te, job, 'ready'), en[`studio.progress.${key}`])
+    const view = logic.pipelineViewOf(t, { session: { state: 'ready' }, activeJob: job, pendingCount: 1, now: 5000 })
+    assert.equal(view.nodes.at(-1).label, zh[`studio.progress.${key}`])
+  }
+})
+
 await check('生图流水线：五节点映射、折叠、失败与收尾', () => {
   const pipeline = logic.pipelineViewOf
   const node = (view, index) => view.nodes[index]
@@ -657,8 +667,12 @@ await check('生图流水线：五节点映射、折叠、失败与收尾', () =
   }
   const failed = pipeline(t, { session: { state: 'ready' }, focusedJob: failedJob, now: NOW })
   assert.equal(failed.mode, 'failed')
+  assert.equal(failed.timeText, '1:38', '失败耗时从本次实际执行到结束，与队列任务行一致')
   assert.equal(node(failed, 1).label, '生成失败')
   assert.deepEqual(states(failed), ['done', 'failed'])
+  const withQueueTime = pipeline(t, { session: { state: 'ready' },
+    activeJob: { status: 'running', createdAt: at(-300), startedAt: at(-8) }, now: NOW })
+  assert.equal(withQueueTime.timeText, '0:08', '运行后计时不混入入队前的等待')
   const dismissed = pipeline(t, {
     session: { state: 'ready' },
     focusedJob: failedJob,

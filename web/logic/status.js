@@ -271,7 +271,7 @@ export function idleShutdownOf(session) {
  * `cancelled` 是终态而非「正在做的事」：它只用于把任务收敛成「已取消」文案，
  * 取消中的 running 任务靠 `cancelRequested` 单独提示「正在停止…」。
  */
-const STAGE_CODES = new Set(['queued', 'waiting-session', 'loading', 'running', 'done', 'failed', 'cancelled'])
+const STAGE_CODES = new Set(['queued', 'remote-queued', 'waiting-session', 'loading', 'running', 'finalizing', 'done', 'failed', 'cancelled'])
 
 function stageCodeOf(job) {
   // 任务一旦收敛为 cancelled，即便旧宿主残留 stageCode=running 也按终态展示。
@@ -363,6 +363,8 @@ export function jobProgressText(t, job, sessionState) {
     return localized(t, 'studio.progress.loading') || localized(t, 'studio.progress.waitingSession') || ''
   }
   if (stage === 'waiting-session') return localized(t, 'studio.progress.waitingSession') || ''
+  if (stage === 'remote-queued') return localized(t, 'studio.progress.remoteQueued') || ''
+  if (stage === 'finalizing') return localized(t, 'studio.progress.finalizing') || ''
   if (stage === 'queued') {
     const key = sessionState === 'ready' ? 'studio.progress.queued' : 'studio.progress.waitingSession'
     return localized(t, key) || ''

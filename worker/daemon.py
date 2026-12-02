@@ -1522,6 +1522,14 @@ def _update_job_step(job: Job, step: int, steps: int) -> None:
     )
 
 
+def _set_job_phase(job: Job, phase: str) -> None:
+    JOB_STORE.set_phase(job, phase)
+    EVENTS.publish("job", {
+        "id": job.job_id, "status": job.status, "phase": phase,
+        "progress": _progress_payload(job, len(job.results)),
+    })
+
+
 def _finish_job(job: Job, status: str, error: dict | None = None) -> None:
     """收尾：置终态、记结束时间、进淘汰队列，并刷新 last_active。
 
@@ -1982,11 +1990,15 @@ def execute_job(job: Job) -> None:
     异常一律收在内部转成 job.error，绝不让 worker 线程退出。
     """
     JOB_STORE.mark_running(job)
+    # 独立 GPU 算子的加载在执行器内部；没有细分证据时只报告 running。
+    if job.tool not in GPU_OP_TOOLS and job.tool != "upscale":
+        JOB_STORE.set_phase(job, "loading")
     EVENTS.publish(
         "job",
         {
             "id": job.job_id,
             "status": JOB_STATUS_RUNNING,
+            "phase": job.phase,
             "progress": _progress_payload(job, len(job.results)),
         },
     )
@@ -2092,6 +2104,7 @@ def execute_job(job: Job) -> None:
                 )
         pipe, load_seconds = ensure_pipeline(job.pipeline)
         JOB_STORE.record_loaded(job, load_seconds)
+        _set_job_phase(job, "running")
         with STATE_LOCK:
             STATE.last_active = time.time()
         # 步数节流：每 1 秒最多一次，最后一步（step == steps）不节流，保证收尾进度可见。
@@ -2122,6 +2135,7 @@ def execute_job(job: Job) -> None:
                 reference_images=reference_images,
                 on_step=report_step,
             )
+        _set_job_phase(job, "finalizing")
         results = materialize_results(job, results)
         JOB_STORE.set_results(job, results)
         with STATE_LOCK:

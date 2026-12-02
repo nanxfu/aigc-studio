@@ -267,6 +267,12 @@ class CacheProbeTest(DaemonUnitTest):
         self.assertEqual(d.longest_mount_prefix("/tmp/x", points), "/")
         self.assertEqual(d.longest_mount_prefix("/elsewhere", ["/kaggle"]), "")
 
+    def test_non_kaggle_reports_actual_working_directory(self) -> None:
+        with mock.patch.object(d.os.path, "isdir", return_value=False):
+            line = d.CACHE.cache_probe_lines()[0]
+        self.assertNotIn("/kaggle/working 不存在", line)
+        self.assertIn(f"work_dir={os.getcwd()}", line)
+
     def test_read_mount_points_parses_and_decodes(self) -> None:
         # /proc/mounts 的路径字段会把空格转义成 \040，需要还原后才能做前缀匹配。
         table = (

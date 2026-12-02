@@ -12,7 +12,7 @@ import { GuidanceCard } from './GuidanceCard.jsx'
 import { usePresence, useRetainedValue } from './hooks/usePresence.js'
 import { Icon } from './icons.jsx'
 
-function noticeSpecOf(t, kind, compute, actions) {
+function noticeSpecOf(t, kind, compute, actions, code) {
   if (!kind) return null
   const specs = {
     oom: {
@@ -28,8 +28,8 @@ function noticeSpecOf(t, kind, compute, actions) {
       action: { label: t('studio.guidance.sleep.action'), run: compute && compute.startSession },
     },
     generate: {
-      title: t('studio.guidance.generic.title'),
-      action: { label: t('studio.guidance.generic.action'), run: actions && actions.retryFocusedJob },
+      title: t(code === 'generate_timeout' ? 'studio.guidance.timeout.title' : 'studio.guidance.generic.title'),
+      action: code === 'generate_timeout' ? null : { label: t('studio.guidance.generic.action'), run: actions && actions.retryFocusedJob },
       logs: true,
     },
     generic: {
@@ -44,7 +44,7 @@ export function Toast(props) {
   const { toast, guidance, bannerGuidance, compute, actions, ui } = props
   const t = typeof props.t === 'function' ? props.t : (key) => key
   const kind = guidance && guidance.kind ? guidance.kind : ''
-  const liveSpec = kind ? noticeSpecOf(t, kind, compute, actions) : null
+  const liveSpec = kind ? noticeSpecOf(t, kind, compute, actions, guidance?.code) : null
 
   const noticePresence = usePresence(Boolean(liveSpec), 170)
   const toastPresence = usePresence(Boolean(toast), 170)

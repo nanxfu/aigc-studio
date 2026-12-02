@@ -241,7 +241,8 @@ async function fetchJob(
  * 404 `unknown_job` 仍是立即终态：daemon 明确回答「任务不存在」时重试/重投都没有意义
  * （重投会重新出图，见 `remoteJobResumeMaxAttempts` 的约束）。
  *
- * 所有等待都受 `timeoutMs`（默认 `remoteJobMs`）整体预算约束，不会突破单任务预算。
+ * 轮询受 `timeoutMs`（默认 `remoteJobMs`）预算约束，截止时保留一次最终查询以接回结果。
+ * 最终查询最多再占用一个 requestMs，避免刚完成的结果因不足一个 pollMs 被提前放弃。
  *
  * @param {object} [options]
  * @param {number} [options.timeoutMs] 整体预算
@@ -356,12 +357,13 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
       }
     }
 
-    if (Date.now() + delay > deadline) {
-      throw Object.assign(new Error(`等待远端生成超时（${Math.round(timeoutMs / 1000)} 秒）`), {
-        code: 'generate_failed',
+    if (Date.now() >= deadline) {
+      throw Object.assign(new Error(`等待远端结果超过 ${Math.round(timeoutMs / 1000)} 秒，远端结果尚未确认`), {
+        code: 'generate_timeout',
       })
     }
-    await sleepWithSignal(delay, signal)
+    // 即使剩余时间不足一个轮询间隔，也等到截止点做最后一次查询。
+    await sleepWithSignal(Math.min(delay, Math.max(0, deadline - Date.now())), signal)
   }
 }
 

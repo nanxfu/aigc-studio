@@ -414,7 +414,7 @@ export const scenarios = {
     history: { items: [] },
     props: { defaultQueueOpen: true },
     // 云端已就绪：前四节点折叠成「云端已就绪」，右侧报后续排队数。
-    expect: ['正在生成…', '排队等待出图…', '8.0秒', '5.0秒', '云端已就绪', '另有 1 个排队', '0:30'],
+    expect: ['正在生成…', '排队等待出图…', '8.0秒', '5.0秒', '云端已就绪', '另有 1 个排队', '0:08'],
     reject: ['等待云端就绪…'],
     structure: {
       required: {

@@ -1265,7 +1265,7 @@ export function useStudio(props) {
     const isTerminal = job.status === 'done' || job.status === 'failed' || job.status === 'cancelled'
     const outImages = job.output && Array.isArray(job.output.images) ? job.output.images : []
     const firstOut = outImages.find((img) => img && img.path) || null
-    if (job.status === 'done' && firstOut && firstOut.path) {
+    if (isTerminal && firstOut && firstOut.path) {
       ui.setView('studio')
       ui.setZoom(false)
       const existing = entryByPath(firstOut.path)

@@ -256,8 +256,8 @@ export function GuidanceCard(props) {
           }],
         },
     generate: {
-      title: t('studio.guidance.generic.title'),
-      actions: [{ key: 'retry', label: t('studio.guidance.generic.action'), run: retryFocusedJob }],
+      title: t(errorCode === 'generate_timeout' ? 'studio.guidance.timeout.title' : 'studio.guidance.generic.title'),
+      actions: errorCode === 'generate_timeout' ? [] : [{ key: 'retry', label: t('studio.guidance.generic.action'), run: retryFocusedJob }],
     },
     generic: {
       title: t('studio.guidance.other.title'),

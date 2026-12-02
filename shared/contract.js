@@ -858,7 +858,7 @@ export const TIMEOUTS = {
   remoteSubmitMs: 15000,
   remoteJobRequestMs: 8000,
   remoteJobPollMs: 2000,
-  // 单个任务整体预算（可在配置里用 generateTimeoutSeconds 覆盖）。
+  // 单张远端 job 的等待预算，含加载（可用 generateTimeoutSeconds 覆盖）。
   remoteJobMs: 600000,
   // 出图轮询容错（P0-A3）：隧道重建期间 GET /job 会成串失败，旧实现在第 6 次
   // 连续失败（约 12~60 秒）就判任务失败，把仍在远端算图的任务判死。改为按
@@ -1273,6 +1273,7 @@ export const ERROR_CODES = {
   session_error: { layer: 'host' },
   empty_result: { layer: 'host' },
   generate_failed: { layer: 'host' },
+  generate_timeout: { layer: 'host' },
   disposed: { layer: 'host' },
   auth_required: { layer: 'host' },
   cli_missing: { layer: 'host' },

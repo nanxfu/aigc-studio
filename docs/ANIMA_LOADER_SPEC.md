@@ -125,7 +125,7 @@ Anima 运行时只有**一份源码** `worker/anima_runtime.py`。Kaggle 只接�
 
 - 768×768：token 数约为 1024 的 32%（1296 vs 4096），采样约 45 s/张；
 - 1152×1152：token 数约为 1024 的 127%，采样约 100 s/张，显存约 10 GiB 量级；
-- 工作台单次请求最多 4 张；远端从 v0.5.0 起是异步 job 协议，单个任务的整体预算默认 `TIMEOUTS.remoteJobMs = 600 s`（可用配置 `generateTimeoutSeconds` 覆盖）。按 80 s/张算，1024 分辨率下 4 张约 320 s，仍在预算内。
+- 工作台单次请求最多 4 张；远端从 v0.5.0 起是异步 job 协议，每张远端 job 的等待预算默认 `TIMEOUTS.remoteJobMs = 600 s`（可用配置 `generateTimeoutSeconds` 覆盖，含本张加载）。前面下载或出图不会压缩后续图片的窗口。
 
 ---
 
