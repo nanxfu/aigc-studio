@@ -1015,4 +1015,71 @@ await check('助手提交另一份提案保留旧稿，等待期间继续编辑�
   }
 })
 
+await check('生成期间重新挂载：恢复已提交任务，独立草稿保留，完成后选中对应成图', async () => {
+  let saved = null
+  const sessionStorage = {
+    getItem: () => saved,
+    setItem: (_key, value) => { saved = value },
+  }
+  let mounted = await mountStudioHarness(draftResponses(), { sessionStorage })
+  try {
+    mounted.latest.studio.form.patchForm({ prompt: '另一份独立草稿' })
+    await mounted.client.rerenderRaw()
+    mounted.latest.studio.actions.newDraft()
+    await mounted.client.rerenderRaw()
+    mounted.latest.studio.form.patchForm({ prompt: '正在生成的画布', count: 2 })
+    await mounted.client.rerenderRaw()
+    assert.equal(await mounted.latest.studio.actions.generate(), true)
+    await mounted.client.rerenderRaw()
+  } finally { mounted.client.unmount() }
+
+  const running = {
+    id: 'job-draft', status: 'running', stageCode: 'running', createdAt: at(-62),
+    params: { prompt: '正在生成的画布', presetId: preset.id, width: 1024, height: 1024, count: 2 },
+    progress: { done: 0, total: 2, step: 3, steps: 4 },
+  }
+  const responses = draftResponses({ '/api/state': { ...draftState, jobs: [running] } })
+  mounted = await mountStudioHarness(responses, { sessionStorage })
+  try {
+    const s = () => mounted.latest.studio
+    assert.equal(s().library.newDraftPending, true, '重新挂载不能把已提交画布误当作正在配置的新画布')
+    assert.equal(s().library.newDraftJobId, running.id, '持久化必须保存确切任务，避免串到其它队列任务')
+    assert.equal(s().library.savedBlankDraft.form.prompt, '另一份独立草稿', '保留用户的另一份未提交内容')
+
+    const outputImage = { ...image(33), path: 'imagen-output/job-draft/33.png' }
+    const finishedAt = at(0)
+    const done = { ...running, status: 'done', finishedAt, output: { images: [outputImage] } }
+    responses['/api/state'] = { ...draftState, jobs: [done], lastJob: done }
+    responses['/api/history'] = { items: [{ ...workA, jobId: done.id, finishedAt, images: [outputImage] }, workA, workB] }
+    await mounted.client.advanceTimers(5_000)
+    await mounted.client.settle()
+    await mounted.client.rerenderRaw()
+    assert.equal(s().library.newDraftPending, false)
+    assert.equal(s().library.newDraftJobId, '')
+    assert.equal(s().library.selected.image.path, outputImage.path, '完成后仍能从恢复的任务切到自己的成图')
+  } finally { mounted.client.unmount() }
+})
+
+await check('恢复的画布任务已结束或已清理：解除等待，不串到其它运行任务', async () => {
+  for (const status of ['failed', 'cancelled', 'missing']) {
+    const form = { prompt: '已提交画布', presetId: preset.id, width: 1024, height: 1024 }
+    const snapshot = {
+      form, cleanBaseline: formSnapshotOf(form), workspaceMode: 'new_draft',
+      newDraftExplicit: true, newDraftJobId: 'old-canvas-job',
+    }
+    const jobs = [{ id: 'unrelated-job', status: 'running' }]
+    if (status !== 'missing') jobs.push({ id: snapshot.newDraftJobId, status })
+    const sessionStorage = { getItem: () => JSON.stringify(snapshot), setItem() {} }
+    const { client, latest } = await mountStudioHarness(draftResponses({
+      '/api/state': { ...draftState, jobs },
+    }), { sessionStorage })
+    try {
+      assert.equal(latest.studio.library.newDraftPending, false, `${status} 不能永远等待`)
+      assert.equal(latest.studio.library.newDraftJobId, '')
+      assert.equal(latest.studio.library.workspaceMode, 'new_draft')
+      assert.equal(latest.studio.form.form.prompt, form.prompt, '保留内容供修改或重试')
+    } finally { client.unmount() }
+  }
+})
+
 summary();

@@ -34,6 +34,7 @@ import {
   mergeHistoryPages,
   nextHistoryOffset,
   pendingJobsOf,
+  stateJobs,
 } from '../../logic/jobs.js'
 import { buildLineage } from '../../logic/lineage.js'
 
@@ -62,7 +63,7 @@ function mergePendingFavorites(serverList, pendingMap) {
   return merged
 }
 
-export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, initialSelectedPath, initialNewDraftExplicit, onImagesRemoved, onWorkspaceChanged }) {
+export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, initialSelectedPath, initialNewDraftExplicit, initialNewDraftJobId, onImagesRemoved, onWorkspaceChanged }) {
   const [selectedPath, setSelectedPath] = React.useState(() => (
     typeof initialSelectedPath === 'string' ? initialSelectedPath : ''
   ))
@@ -76,11 +77,15 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   // 阶段十三：显式新建绘图态与版本树按需拉取（打开工作台默认从新建画布起步）。
   const [workspaceMode, setWorkspaceMode] = React.useState(() => (initialWorkspaceMode === 'work' ? 'work' : 'new_draft'))
   const [newDraftExplicit, setNewDraftExplicit] = React.useState(() => Boolean(initialNewDraftExplicit))
-  const [newDraftPending, setNewDraftPending] = React.useState(false)
+  const [newDraftJobId, setNewDraftJobId] = React.useState(() => (
+    initialWorkspaceMode !== 'work' && typeof initialNewDraftJobId === 'string' ? initialNewDraftJobId.trim() : ''
+  ))
+  const newDraftPending = Boolean(newDraftJobId)
   const [treeUnavailable, setTreeUnavailable] = React.useState(false)
   const [treeLoadingRoot, setTreeLoadingRoot] = React.useState('')
   // 已提交、等待出图的 new_draft 任务 id：完成后切回 work 并选中新图。
-  const pendingNewDraftRef = React.useRef('')
+  const restoringNewDraftRef = React.useRef(Boolean(newDraftJobId))
+  const completionRefreshRef = React.useRef('')
   const treeUnavailableRef = React.useRef(false)
   const treeLoadedRef = React.useRef(new Set())
 
@@ -232,8 +237,8 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     loadingMoreRef.current = false
     setHistoryLoadingMore(false)
     // 焦点与新建草稿态：新工作区从新建画布起步，旧工作区的选中图 / 草稿卡不再显示。
-    pendingNewDraftRef.current = ''
-    setNewDraftPending(false)
+    setNewDraftJobId('')
+    restoringNewDraftRef.current = false
     setNewDraftExplicit(false)
     setWorkspaceMode('new_draft')
     setSelectedPath('')
@@ -314,25 +319,41 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   }, [hasState, lastJobId, loadHistory])
 
   // 阶段十三：显式新建绘图提交后保持 new_draft，直到该任务完成再切回 work 并选中新图。
-  // 历史刷新由上面的 effect 负责（同一个 lastJobId 变化），这里只切焦点，避免重复请求。
+  // 恢复时按确切任务 id 对齐宿主；多通道并行时 lastJob 可能是另一项任务。
   React.useEffect(() => {
-    const jobId = pendingNewDraftRef.current
-    if (!jobId || !lastJob || lastJob.id !== jobId) return
-    if (lastJob.status === 'failed' || lastJob.status === 'cancelled') {
-      pendingNewDraftRef.current = ''
-      setNewDraftPending(false)
+    const jobId = newDraftJobId
+    if (!jobId || !hasState) return
+    const job = stateJobs(state).find((item) => item.id === jobId)
+      || (lastJob?.id === jobId ? lastJob : null)
+    if (!job) {
+      // 只清理恢复后已被宿主淘汰的任务；刚提交的任务可能尚未进入下一轮 /state。
+      if (restoringNewDraftRef.current) {
+        restoringNewDraftRef.current = false
+        setNewDraftJobId('')
+      }
       return
     }
-    if (lastJob.status !== 'done') return
-    const first = Array.isArray(lastJob.output?.images) ? lastJob.output.images[0] : null
+    restoringNewDraftRef.current = false
+    if (job.status === 'failed' || job.status === 'cancelled') {
+      setNewDraftJobId('')
+      return
+    }
+    if (job.status !== 'done') return
+    const first = Array.isArray(job.output?.images) ? job.output.images[0] : null
     // /state can announce completion before /history arrives. Keep the waiting frame until
     // its own image is available, rather than briefly selecting an unrelated older work.
-    if (first?.path && !historyItems.some((item) => item.images?.some((image) => image?.path === first.path))) return
-    pendingNewDraftRef.current = ''
-    setNewDraftPending(false)
+    if (first?.path && !historyItems.some((item) => item.images?.some((image) => image?.path === first.path))) {
+      // lastJob 的历史刷新由上面的 effect 负责；仅补上其它通道先结束的情况。
+      if (lastJob?.id !== jobId && completionRefreshRef.current !== jobId) {
+        completionRefreshRef.current = jobId
+        loadHistory()
+      }
+      return
+    }
+    setNewDraftJobId('')
     setWorkspaceMode('work')
     setSelectedPath(first && first.path ? first.path : '')
-  }, [hasState, lastJobId, historyItems])
+  }, [state, newDraftJobId, historyItems, loadHistory])
 
   const gallery = flattenHistory(historyItems)
   // 最近生成按批次分组：一次生成（1~4 张）就是一组。
@@ -368,8 +389,8 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
 
   /** 进入显式新建绘图态：清空选中，Stage 切「模糊背景 + 取景框」，作品条出现草稿卡。 */
   function newDraft() {
-    pendingNewDraftRef.current = ''
-    setNewDraftPending(false)
+    setNewDraftJobId('')
+    restoringNewDraftRef.current = false
     setNewDraftExplicit(true)
     setWorkspaceMode('new_draft')
     setSelectedPath('')
@@ -377,17 +398,17 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
 
   /** 新建绘图提交成功：记下任务 id，等它完成后自动切回 work 并选中新图。 */
   function markNewDraftSubmitted(jobId) {
-    pendingNewDraftRef.current = typeof jobId === 'string' ? jobId : ''
+    setNewDraftJobId(typeof jobId === 'string' ? jobId : '')
+    restoringNewDraftRef.current = false
     setNewDraftExplicit(true)
-    setNewDraftPending(true)
     setWorkspaceMode('new_draft')
     setSelectedPath('')
   }
 
   /** 切到某张作品：用户显式点选即退出新建态，并作废自动跳转（不抢用户焦点）。 */
   function selectImage(entry) {
-    pendingNewDraftRef.current = ''
-    setNewDraftPending(false)
+    setNewDraftJobId('')
+    restoringNewDraftRef.current = false
     setNewDraftExplicit(false)
     setWorkspaceMode('work')
     const path = entry && entry.image ? entry.image.path : ''
@@ -404,8 +425,8 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
 
   function openMessage(path) {
     if (!path) return
-    pendingNewDraftRef.current = ''
-    setNewDraftPending(false)
+    setNewDraftJobId('')
+    restoringNewDraftRef.current = false
     setNewDraftExplicit(false)
     setWorkspaceMode('work')
     setSelectedPath(path)
@@ -576,6 +597,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     workspaceMode,
     newDraftExplicit,
     newDraftPending,
+    newDraftJobId,
     focusDraft,
     newDraft,
     markNewDraftSubmitted,

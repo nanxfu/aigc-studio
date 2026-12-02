@@ -160,6 +160,8 @@ export function useStudio(props) {
     ? savedSession.selectedPath
     : ''
   const initialNewDraftExplicit = !hasExplicitWorkspace && Boolean(savedSession && savedSession.newDraftExplicit)
+  const initialNewDraftJobId = !hasExplicitWorkspace && typeof savedSession?.newDraftJobId === 'string'
+    ? savedSession.newDraftJobId : ''
 
   // 宿主下发的预设配置：表单同步与顶栏展示共用同一份。
   const presets = Array.isArray(state && state.presets) ? state.presets.filter((item) => item && item.id) : []
@@ -360,6 +362,7 @@ export function useStudio(props) {
     initialWorkspaceMode,
     initialSelectedPath,
     initialNewDraftExplicit,
+    initialNewDraftJobId,
     // 阶段十五 Phase C0：删除作品后的级联清理（工具草稿 + 左栏来源引用 + 回退图回填）。
     onImagesRemoved: handleImagesRemoved,
     // 独立客户端 Phase 1：工作区热切换后清理作品库之外、按旧工作区路径索引的状态。
@@ -591,6 +594,7 @@ export function useStudio(props) {
       workspaceMode: library.workspaceMode,
       selectedPath: library.selectedPath,
       newDraftExplicit: library.newDraftExplicit,
+      newDraftJobId: library.newDraftJobId,
       form: form.form,
       cleanBaseline: form.cleanBaseline,
       origin: form.origin,
@@ -606,6 +610,7 @@ export function useStudio(props) {
     library.workspaceMode,
     library.selectedPath,
     library.newDraftExplicit,
+    library.newDraftJobId,
     form.form,
     form.cleanBaseline,
     form.origin,
