@@ -270,6 +270,26 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
             for img_entry in doc.get("images", []):
                 self.assertNotIn("uri", img_entry)
 
+    def test_prepare_pbr_runtime_skips_pymeshlab_init_and_bridges_inpaint_op(self):
+        import sys
+        import types
+        fake_root = Path(tempfile.gettempdir()) / "mesh3d-pbr-runtime-test"
+        fake_mip = types.ModuleType("mesh_inpaint_processor")
+        with mock.patch("worker.inference.game_ops._ensure_archive_repo", return_value=fake_root), \
+                mock.patch("worker.inference.game_ops._runtime_cache_root", return_value=fake_root), \
+                mock.patch("importlib.util.find_spec", side_effect=lambda name: object() if name == "mesh_inpaint_processor" else None), \
+                mock.patch.dict(sys.modules, {"mesh_inpaint_processor": fake_mip}):
+            for name in ("hy3dshape", "DifferentiableRenderer.mesh_inpaint_processor"):
+                sys.modules.pop(name, None)
+            old_path = list(sys.path)
+            try:
+                root = mesh3d.prepare_pbr_runtime("hunyuan3d-2.1")
+                self.assertEqual(root, fake_root)
+                self.assertEqual(sys.modules["hy3dshape"].__path__, [str(fake_root / "hy3dshape" / "hy3dshape")])
+                self.assertIs(sys.modules["DifferentiableRenderer.mesh_inpaint_processor"], fake_mip)
+            finally:
+                sys.path[:] = old_path
+
 
 if __name__ == "__main__":
     unittest.main()

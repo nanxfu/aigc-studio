@@ -222,6 +222,8 @@ def pbr_model_spec(model_id: str) -> dict:
 
 def prepare_pbr_runtime(model_id: str = "hunyuan3d-2.1") -> Path:
     """按固定 revision 与 SHA-256 准备 Hunyuan3D-2.1 推理源码并注册 sys.path。"""
+    import importlib
+    import importlib.util
     spec = pbr_model_spec(model_id)
     source_rev = str(spec.get("sourceRevision") or "").strip()
     source_url = str(spec.get("sourceUrl") or "").strip()
@@ -242,6 +244,20 @@ def prepare_pbr_runtime(model_id: str = "hunyuan3d-2.1") -> Path:
         text = str(entry)
         if text not in sys.path:
             sys.path.insert(0, text)
+    _install_headless_hy3dpaint_shims()
+    # 上游 hy3dshape/__init__.py 会无条件导入 postprocessors (pymeshlab/libGL)，
+    # 仅注册包搜索路径，让真实 pipelines/models 直接运行而避开无用后处理器。
+    if "hy3dshape" not in sys.modules:
+        pkg_spec = importlib.util.spec_from_loader("hy3dshape", loader=None, is_package=True)
+        pkg_mod = importlib.util.module_from_spec(pkg_spec)
+        pkg_mod.__path__ = [str(root / "hy3dshape" / "hy3dshape")]
+        sys.modules["hy3dshape"] = pkg_mod
+    # Dockerfile.3d 将 mesh_inpaint_processor 编译安装到 site-packages 顶层，
+    # 而上游 DifferentiableRenderer/MeshRender.py 使用相对导入 `.mesh_inpaint_processor`，在此桥接。
+    if importlib.util.find_spec("mesh_inpaint_processor") is not None:
+        mip_mod = importlib.import_module("mesh_inpaint_processor")
+        sys.modules.setdefault("DifferentiableRenderer.mesh_inpaint_processor", mip_mod)
+        sys.modules.setdefault("hy3dpaint.DifferentiableRenderer.mesh_inpaint_processor", mip_mod)
     return root
 
 
