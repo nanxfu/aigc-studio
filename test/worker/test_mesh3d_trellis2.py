@@ -154,6 +154,20 @@ class Trellis2Test(DaemonUnitTest):
                 trellis2.run_trellis2(image)
             assets.assert_not_called()
 
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "torch required")
+    def test_missing_rope_cache_uses_generated_buffer_and_learned_keys_stay_strict(self):
+        import torch
+        model = torch.nn.Linear(2, 2)
+        model.register_buffer("rope_phases", torch.ones((3, 2), dtype=torch.complex64))
+        state = {key: value for key, value in model.state_dict().items() if key != "rope_phases"}
+        patched = trellis2.checkpoint_state_for(model, state, "SparseStructureFlowModel")
+        self.assertIs(patched["rope_phases"], model.rope_phases)
+        model.load_state_dict(patched, strict=True)
+        with self.assertRaises(RuntimeError):
+            model.load_state_dict({key: value for key, value in patched.items() if key != "weight"}, strict=True)
+        self.assertIs(trellis2.checkpoint_state_for(model, state, "OtherModel"), state)
+        self.assertNotIn("rope_phases", state)
+
     @unittest.skipUnless(importlib.util.find_spec("trimesh") and importlib.util.find_spec("PIL"), "trimesh/Pillow required")
     def test_baked_export_keeps_embedded_pbr_materials_and_obeys_size_limit(self):
         import io

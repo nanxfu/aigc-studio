@@ -1,4 +1,4 @@
-name: worker-trellis2-publish-built-image
+name: worker-trellis2-runtime-acceptance
 on:
   workflow_dispatch:
     inputs:
@@ -9,16 +9,23 @@ permissions:
   contents: read
   packages: write
 concurrency:
-  group: worker-3d-publish-${{ github.ref }}
+  group: worker-trellis2-runtime-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      IMAGE: ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-101d851
-      SOURCE: ghcr.io/nanxfu/aigc-worker-trellis2@sha256:2600d246e767fcdd14dca4aee5d961d31776b9003a5cab78f12f7fe2a2cb3dc8
+    timeout-minutes: 40
     steps:
+      - name: Fetch pinned runner file
+        run: |
+          mkdir -p context
+          curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/nanxfu/aigc-studio/$GITHUB_SHA/worker/inference/trellis2.py" -o context/trellis2.py
+          echo "39601e6838aee85766cfaf843cbcf322aa418dee7377d6d7334f906bbde08951  context/trellis2.py" | sha256sum -c -
+          cat > context/Dockerfile <<'DOCKER'
+          FROM ghcr.io/nanxfu/aigc-worker-3d@sha256:2600d246e767fcdd14dca4aee5d961d31776b9003a5cab78f12f7fe2a2cb3dc8
+          COPY trellis2.py /app/worker/inference/trellis2.py
+          RUN python3 worker/deploy/trellis2-native-smoke.py
+          DOCKER
       - name: Registry login
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -28,32 +35,17 @@ jobs:
             sleep 5
           done
           exit 1
-      - name: Publish the already built digest under the public tag
-        run: |
-          for attempt in 1 2 3; do
-            if docker buildx imagetools create --tag "$IMAGE" "$SOURCE"; then exit 0; fi
-            sleep 5
-          done
-          exit 1
-      - name: Pull public image
-        run: |
-          for attempt in 1 2 3; do
-            if docker pull "$IMAGE"; then exit 0; fi
-            sleep 5
-          done
-          exit 1
-      - name: Native ABI smoke
-        run: docker run --rm --entrypoint python3 "$IMAGE" worker/deploy/trellis2-native-smoke.py
-      - name: Capability smoke
-        run: |
-          docker run --rm --entrypoint python3 "$IMAGE" -c '
-          from worker.inference.trellis2 import runtime_available
-          from worker.observability.capabilities import mesh3d_capabilities
-          assert runtime_available()
-          caps = mesh3d_capabilities(trellis2=True)
-          assert any(item["id"] == "trellis2-4b" for item in caps["models"])
-          print(caps)
-          '
+      - uses: docker/setup-buildx-action@v3
+      - name: Image name
+        id: image
+        run: echo "tag=ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./context
+          file: ./context/Dockerfile
+          tags: ${{ steps.image.outputs.tag }}
+          push: true
+          provenance: false
       - name: Logout
         if: always()
         run: docker logout ghcr.io

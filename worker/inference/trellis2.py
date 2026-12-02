@@ -86,7 +86,8 @@ def load_pipeline(root: Path):
             stem = root / relative
             model_config = json.loads(stem.with_suffix(".json").read_text(encoding="utf-8"))
             model = getattr(models, model_config["name"])(**model_config["args"])
-            model.load_state_dict(load_file(str(stem.with_suffix(".safetensors"))), strict=True)
+            state = checkpoint_state_for(model, load_file(str(stem.with_suffix(".safetensors"))), model_config["name"])
+            model.load_state_dict(state, strict=True)
             model.eval()
             loaded[key] = model
         encoder = DinoV3FeatureExtractor(model_name=str(root / "encoder"), image_size=512)
@@ -102,6 +103,15 @@ def load_pipeline(root: Path):
     except Exception:
         loaded.clear()
         raise
+
+
+def checkpoint_state_for(model, state: dict, model_name: str) -> dict:
+    """Keep strict learned weights while supplying the constructor's deterministic RoPE cache."""
+    if model_name == "SparseStructureFlowModel" and "rope_phases" not in state:
+        buffers = dict(model.named_buffers())
+        if "rope_phases" in buffers and "rope_phases" not in dict(model.named_parameters()):
+            return {**state, "rope_phases": buffers["rope_phases"]}
+    return state
 
 
 def track_sampler_progress(pipe, report_step, steps: int) -> None:
