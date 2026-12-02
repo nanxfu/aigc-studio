@@ -351,6 +351,7 @@ def load_pbr_paint_pipeline(
 ):
     """加载 Hunyuan3D-2.1 Stage 2 hy3dpaint PBR 多视角贴图与烘焙管线（严格离线复用已校验权重）。"""
     import importlib.util
+    import diffusers
     import huggingface_hub
 
     _install_headless_hy3dpaint_shims()
@@ -366,7 +367,9 @@ def load_pbr_paint_pipeline(
         conf.low_vram_mode = bool(low_vram_mode)
 
     orig_snapshot = huggingface_hub.snapshot_download
+    orig_from_pretrained = diffusers.DiffusionPipeline.from_pretrained
     orig_super = getattr(tgp, "imageSuperNet", None)
+    resolved_source = source_root.resolve()
     use_fallback_super = (
         importlib.util.find_spec("realesrgan") is None
         or importlib.util.find_spec("basicsr") is None
@@ -378,13 +381,28 @@ def load_pbr_paint_pipeline(
             return str(model_root)
         return orig_snapshot(repo_id, *args, **kwargs)
 
+    @classmethod
+    def _trusted_local_from_pretrained(cls, pretrained_model_name_or_path, *args, **kwargs):
+        # 仅对经过 SHA-256 校验的本地 source_root 下的 custom_pipeline 启用 trust_remote_code=True
+        custom = kwargs.get("custom_pipeline")
+        if isinstance(custom, (str, Path)):
+            try:
+                Path(custom).resolve().relative_to(resolved_source)
+                kwargs.setdefault("trust_remote_code", True)
+                kwargs.setdefault("local_files_only", True)
+            except ValueError:
+                pass
+        return orig_from_pretrained.__func__(cls, pretrained_model_name_or_path, *args, **kwargs)
+
     huggingface_hub.snapshot_download = _offline_snapshot
+    diffusers.DiffusionPipeline.from_pretrained = _trusted_local_from_pretrained
     if use_fallback_super and orig_super is not None:
         tgp.imageSuperNet = _LanczosSuperFallback
     try:
         return Hunyuan3DPaintPipeline(conf)
     finally:
         huggingface_hub.snapshot_download = orig_snapshot
+        diffusers.DiffusionPipeline.from_pretrained = orig_from_pretrained
         if use_fallback_super and orig_super is not None:
             tgp.imageSuperNet = orig_super
 
