@@ -93,6 +93,15 @@ export function isFormDirty(form, baseline) {
   return formSnapshotOf(form) !== baseline
 }
 
+/** 空白画布只调整模型、画幅等设置时不建立草稿；用户写下的内容与参考图才需要托管。 */
+export function hasBlankDraftContent(form) {
+  return Boolean(form && (
+    textOf(form.prompt).trim()
+    || textOf(form.negativeLayers ? form.negativeLayers.user : form.negative).trim()
+    || referenceFingerprintOf(form.references)
+  ))
+}
+
 /**
  * 「新建创作」→ 表单补丁。
  *

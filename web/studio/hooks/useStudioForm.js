@@ -37,6 +37,7 @@ import {
   draftViewOf,
   formDraftChangesOf,
   formSnapshotOf,
+  hasBlankDraftContent,
   isFormDirty,
   lruWorkFormDrafts,
   newCreationPatch,
@@ -189,13 +190,28 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   ))
   // 纯空白画布草稿槽（origin 为 null 时使用）。
   const [blankDraft, setBlankDraft] = React.useState(() => (
-    !initialPrompt && saved && saved.blankDraft && typeof saved.blankDraft === 'object' && saved.blankDraft.form
+    !initialPrompt && hasBlankDraftContent(saved?.blankDraft?.form)
+      && formSnapshotOf(saved.blankDraft.form) !== saved.blankDraft.baseline
+      && !(!saved.origin && saved.blankDraft.editing === true
+        && formSnapshotOf(saved.blankDraft.form) === saved.cleanBaseline
+        && formSnapshotOf(saved.blankDraft.form) === formSnapshotOf(saved.form))
       ? saved.blankDraft
       : null
   ))
-  const [previousBlankDrafts, setPreviousBlankDrafts] = React.useState(() => (
-    !initialPrompt && Array.isArray(saved?.previousBlankDrafts) ? saved.previousBlankDrafts.filter(entry => entry?.form) : []
-  ))
+  const [previousBlankDrafts, setPreviousBlankDrafts] = React.useState(() => {
+    if (initialPrompt || !Array.isArray(saved?.previousBlankDrafts)) return []
+    const seen = new Set(blankDraft ? [formSnapshotOf(blankDraft.form)] : [])
+    if (!saved.origin && formSnapshotOf(saved.form) === saved.cleanBaseline) {
+      seen.add(saved.cleanBaseline)
+    }
+    return saved.previousBlankDrafts.filter(entry => {
+      if (!hasBlankDraftContent(entry?.form)) return false
+      const signature = formSnapshotOf(entry.form)
+      if (seen.has(signature) || signature === entry.baseline) return false
+      seen.add(signature)
+      return true
+    })
+  })
   const previousBlankDraftsRef = React.useRef(previousBlankDrafts)
   previousBlankDraftsRef.current = previousBlankDrafts
   // 事件回调里要读最新表单（不依赖渲染闭包），异步动作与快照计算都用它。
@@ -313,6 +329,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     if (partial && typeof partial.prompt === 'string' && partial.prompt.trim() === '') {
       clearRefineState()
     }
+    return next
   }
 
   /** 切换预设：套用推荐尺寸 / 步数 / 引导强度，并按负向能力整层替换模型负向词。 */
@@ -544,17 +561,16 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     const emptyForm = applyNegativePatch(nextForm, newCreationPatch(nextForm, resolvedPreset))
     const emptyBaseline = formSnapshotOf(emptyForm)
-    const nextBlank = isFormDirty(nextForm, emptyBaseline)
+    const nextBlank = hasBlankDraftContent(nextForm) && isFormDirty(nextForm, emptyBaseline)
       ? { source: null, form: nextForm, baseline: emptyBaseline, editing: true }
       : null
     formRef.current = nextForm
     cleanBaselineRef.current = emptyBaseline
     originRef.current = null
-    blankDraftRef.current = nextBlank
     setForm(nextForm)
     setCleanBaseline(emptyBaseline)
     setOrigin(null)
-    setBlankDraft(nextBlank)
+    replaceBlankDraft(nextBlank)
     clearRefineState()
     return { ok: true, referenceAdded, referenceReason }
   }
@@ -702,12 +718,26 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   }
 
   function archiveBlankDraft(entry) {
-    if (!entry?.form) return
+    if (!hasBlankDraftContent(entry?.form)) return
     const signature = formSnapshotOf(entry.form)
     const next = [{ ...entry, editing: false }, ...previousBlankDraftsRef.current
       .filter(item => formSnapshotOf(item.form) !== signature)]
     previousBlankDraftsRef.current = next
     setPreviousBlankDrafts(next)
+  }
+
+  // 同一份内容只属于一个槽位；恢复或编辑到历史快照时一并移除旧副本。
+  function replaceBlankDraft(entry) {
+    const next = hasBlankDraftContent(entry?.form) ? entry : null
+    blankDraftRef.current = next
+    setBlankDraft(next)
+    if (!next) return
+    const signature = formSnapshotOf(next.form)
+    const previous = previousBlankDraftsRef.current
+    const remaining = previous.filter(item => formSnapshotOf(item.form) !== signature)
+    if (remaining.length === previous.length) return
+    previousBlankDraftsRef.current = remaining
+    setPreviousBlankDrafts(remaining)
   }
 
   /**
@@ -738,6 +768,10 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     const prevBlank = blankDraftRef.current
     const parked = prevBlank && prevBlank.editing === true
+    if (!hasBlankDraftContent(formRef.current)) {
+      if (parked) replaceBlankDraft(null)
+      return parked ? null : prevBlank
+    }
     if (!isDirty && !parked) return prevBlank
     const nextBlank = {
       ...parkDraftOf(prevBlank, null, formRef.current),
@@ -746,8 +780,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     if (prevBlank && !parked && formSnapshotOf(prevBlank.form) !== formSnapshotOf(nextBlank.form)) {
       archiveBlankDraft(prevBlank)
     }
-    blankDraftRef.current = nextBlank
-    setBlankDraft(nextBlank)
+    replaceBlankDraft(nextBlank)
     return nextBlank
   }
 
@@ -763,7 +796,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     const prevBlank = blankDraftRef.current
     if (prevBlank && prevBlank.form) {
-      if (!currentOrigin && !prevBlank.editing && isFormDirty(formRef.current, cleanBaselineRef.current)) {
+      if (!currentOrigin && !prevBlank.editing && isFormDirty(formRef.current, cleanBaselineRef.current)
+        && formSnapshotOf(formRef.current) !== formSnapshotOf(prevBlank.form)) {
         archiveBlankDraft({ form: formRef.current, baseline: cleanBaselineRef.current, editing: false })
       }
       const fallbackBaseline = formSnapshotOf(
@@ -776,22 +810,20 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       formRef.current = prevBlank.form
       cleanBaselineRef.current = baseline
       originRef.current = null
-      blankDraftRef.current = nextBlank
       setForm(prevBlank.form)
       setCleanBaseline(baseline)
       setOrigin(null)
-      setBlankDraft(nextBlank)
+      replaceBlankDraft(nextBlank)
       return true
     }
-    if (!currentOrigin && isFormDirty(formRef.current, cleanBaselineRef.current)) {
+    if (!currentOrigin && hasBlankDraftContent(formRef.current) && isFormDirty(formRef.current, cleanBaselineRef.current)) {
       const baseline = cleanBaselineRef.current
       const nextBlank = {
         ...parkDraftOf(null, null, formRef.current),
         baseline,
         editing: true,
       }
-      blankDraftRef.current = nextBlank
-      setBlankDraft(nextBlank)
+      replaceBlankDraft(nextBlank)
       return true
     }
     return false
@@ -807,8 +839,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     previousBlankDraftsRef.current = remaining
     setPreviousBlankDrafts(remaining)
     const active = { ...target, editing: true }
-    blankDraftRef.current = active
-    setBlankDraft(active)
+    replaceBlankDraft(active)
     return openDraft()
   }
 
@@ -827,6 +858,13 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       || formSnapshotOf(blankDraftRef.current.form) === formSnapshotOf(formRef.current))) {
       blankDraftRef.current = null
       setBlankDraft(null)
+    }
+    const signature = formSnapshotOf(formRef.current)
+    const previous = previousBlankDraftsRef.current
+    const remaining = previous.filter(entry => formSnapshotOf(entry.form) !== signature)
+    if (remaining.length !== previous.length) {
+      previousBlankDraftsRef.current = remaining
+      setPreviousBlankDrafts(remaining)
     }
   }
 
@@ -923,8 +961,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     const currentBlank = blankDraftRef.current
     if (!currentBlank || currentBlank.editing !== true || currentBlank.form === form) return
     const nextBlank = { ...currentBlank, form }
-    blankDraftRef.current = nextBlank
-    setBlankDraft(nextBlank)
+    replaceBlankDraft(nextBlank)
   }, [form])
 
   /**

@@ -19,6 +19,7 @@
 
 import assert from 'node:assert/strict'
 
+import { formSnapshotOf } from '../web/logic/form.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import {
   assertStructure,
@@ -75,8 +76,8 @@ const draftResponses = (extra = {}) => studioResponses(
  * 挂载 useStudio 的最小 Harness：把领域对象挂在 latest.studio 上，
  * 与 check-client-chat.mjs 的端到端粘合用例同一套做法。
  */
-async function mountStudioHarness(responses = draftResponses()) {
-  const client = await createTestClient({ now: NOW, responses, testBuild: true })
+async function mountStudioHarness(responses = draftResponses(), options = {}) {
+  const client = await createTestClient({ now: NOW, responses, testBuild: true, ...options })
   const React = client.react
   const h = React.createElement
   const latest = {}
@@ -764,7 +765,7 @@ await check('跨侧边栏切换持久化：卸载重挂载后恢复焦点、多�
 // 「正在配置新画布」与「未提交草稿」之间来回跳动（改回基准值又恢复）。根因是
 // `newDraftCard.draft` 把「new_draft 且 dirty」也当成草稿；SPEC §5.19.2 要求这类参数编辑
 // 仍按「正在配置新画布」展示，只有真正被托管的空白画布草稿才亮草稿态。
-await check('新建画布只改比例 / 张数：不算未提交草稿，托管后才显示草稿', async () => {
+await check('新建画布只改比例 / 张数：切作品与新建均不产生空草稿', async () => {
   const { client, latest } = await mountStudioHarness()
   try {
     const form = () => latest.studio.form
@@ -781,11 +782,19 @@ await check('新建画布只改比例 / 张数：不算未提交草稿，托管�
     assert.equal(cardOf().draft, false, '全新画布参数编辑不算未提交草稿')
     assert.equal(cardOf().active, true, '仍在新建画布焦点')
     assert.equal(latest.studio.library.workspaceMode, 'new_draft')
-    // 切去看作品：空白画布修改被托管进 blankDraft → 此时才显示「未提交草稿」。
+    // 切去看作品也不应把一组空参数变成草稿。
     latest.studio.actions.previewWork(entryB)
     await client.rerenderRaw()
-    assert.ok(form().blankDraft, '空白画布修改应被托管')
-    assert.equal(cardOf().draft, true, '托管后的空白草稿才显示未提交草稿')
+    assert.equal(form().blankDraft, null, '只有参数设置不建立草稿')
+    assert.equal(cardOf().draft, false)
+    latest.studio.actions.newDraft()
+    await client.rerenderRaw()
+    form().patchForm({ count: 3, seed: '42' })
+    await client.rerenderRaw()
+    latest.studio.actions.newDraft()
+    await client.rerenderRaw()
+    assert.equal(form().blankDraft, null)
+    assert.equal(form().previousBlankDrafts.length, 0)
   } finally {
     client.unmount()
   }
@@ -871,6 +880,139 @@ await check('导入图允许助手提案生成新图，但仍拦截无原始参�
     assert.equal(latest.studio.library.workspaceMode, 'new_draft')
     assert.equal(latest.studio.library.newDraftPending, true)
   } finally { client.unmount() }
+})
+
+await check('同一份草稿反复聚焦、归档与恢复只保留一个副本', async () => {
+  const { client, latest } = await mountStudioHarness()
+  try {
+    const s = () => latest.studio
+    s().form.patchForm({ prompt: '唯一的草稿' })
+    await client.rerenderRaw()
+    s().form.parkDraft()
+    await client.rerenderRaw()
+    s().actions.focusNewDraft()
+    await client.rerenderRaw()
+    assert.equal(s().form.previousBlankDrafts.length, 0, '聚焦当前表单不能归档相同内容')
+    s().actions.newDraft()
+    await client.rerenderRaw()
+    s().form.patchForm({ prompt: '另一份草稿' })
+    await client.rerenderRaw()
+    s().actions.newDraft()
+    await client.rerenderRaw()
+    s().form.patchForm({ prompt: '唯一的草稿' })
+    await client.rerenderRaw()
+    s().form.parkDraft()
+    await client.rerenderRaw()
+    assert.equal(s().form.blankDraft.form.prompt, '唯一的草稿')
+    assert.deepEqual(s().form.previousBlankDrafts.map(entry => entry.form.prompt), ['另一份草稿'])
+  } finally { client.unmount() }
+})
+
+await check('旧会话恢复清理空参数草稿与重复副本，保留文字和仅参考图草稿', async () => {
+  const base = { prompt: '', presetId: 'sdxl-lightning', width: 1024, height: 1024, steps: 4, cfg: 0 }
+  const content = { ...base, prompt: '需要保留的内容' }
+  const refs = { ...base, references: [{ path: workA.images[0].path }] }
+  const snapshot = {
+    form: content, blankDraft: { form: content, editing: true },
+    previousBlankDrafts: [
+      { form: { ...base, presetId: 'flux2-klein-9b', width: 1328 } },
+      { form: content }, { form: refs }, { form: refs },
+    ],
+  }
+  const sessionStorage = { getItem: () => JSON.stringify(snapshot), setItem: () => {} }
+  const { client, latest } = await mountStudioHarness(draftResponses(), { sessionStorage })
+  try {
+    assert.equal(latest.studio.form.form.prompt, content.prompt)
+    assert.equal(latest.studio.form.blankDraft.form.prompt, content.prompt)
+    assert.equal(latest.studio.form.previousBlankDrafts.length, 1)
+    assert.deepEqual(latest.studio.form.previousBlankDrafts[0].form.references, refs.references)
+  } finally { client.unmount() }
+})
+
+await check('助手提交相同草稿后清理已提交副本，不清其它草稿；提交失败保留内容', async () => {
+  for (const success of [true, false]) {
+    const responses = draftResponses(success ? {} : { '/api/generate': { ok: false, code: 'generation_failed' } })
+    const { client, latest } = await mountStudioHarness(responses)
+    try {
+      const s = () => latest.studio
+      s().form.patchForm({ prompt: '另一份独立草稿' })
+      await client.rerenderRaw()
+      s().actions.newDraft()
+      await client.rerenderRaw()
+      s().form.patchForm({ prompt: 'a red lantern', width: 1024, height: 1024, count: 1 })
+      await client.rerenderRaw()
+      s().form.parkDraft()
+      await client.rerenderRaw()
+      s().actions.focusNewDraft()
+      await client.rerenderRaw()
+      const ok = await s().chat.generateIntent({ prompt: 'a red lantern', count: 1 })
+      await client.settle()
+      await client.rerenderRaw()
+      assert.equal(ok, success)
+      assert.equal(s().form.form.prompt, 'a red lantern')
+      assert.equal(s().form.previousBlankDrafts[0].form.prompt, '另一份独立草稿')
+      if (success) {
+        assert.equal(s().form.blankDraft, null)
+        assert.equal(s().form.dirty, false)
+      } else {
+        assert.equal(s().form.blankDraft.form.prompt, 'a red lantern')
+        assert.equal(s().form.dirty, true)
+      }
+    } finally { client.unmount() }
+  }
+})
+
+await check('旧会话里明确已提交的当前草稿及相同历史副本不再恢复', async () => {
+  const form = { prompt: 'already submitted', presetId: 'sdxl-lightning', width: 1024, height: 1024 }
+  const other = { ...form, prompt: 'another unfinished idea' }
+  const snapshot = {
+    form, cleanBaseline: formSnapshotOf(form), origin: null, workspaceMode: 'new_draft',
+    blankDraft: { form, editing: true },
+    previousBlankDrafts: [{ form }, { form: other }],
+  }
+  const sessionStorage = { getItem: () => JSON.stringify(snapshot), setItem: () => {} }
+  const { client, latest } = await mountStudioHarness(draftResponses(), { sessionStorage })
+  try {
+    assert.equal(latest.studio.form.blankDraft, null)
+    assert.deepEqual(latest.studio.form.previousBlankDrafts.map(entry => entry.form.prompt), [other.prompt])
+    assert.equal(latest.studio.form.form.prompt, form.prompt, '已提交表单继续保留供查看')
+  } finally { client.unmount() }
+})
+
+await check('助手提交另一份提案保留旧稿，等待期间继续编辑也不会被标为已提交', async () => {
+  for (const editWhileWaiting of [false, true]) {
+    let release
+    let notifyStarted
+    const started = new Promise(resolve => { notifyStarted = resolve })
+    const submitted = new Promise(resolve => { release = resolve })
+    const { client, latest } = await mountStudioHarness(draftResponses({
+      '/api/generate': async () => {
+        notifyStarted()
+        await submitted
+        return { id: 'job-draft', status: 'queued' }
+      },
+    }))
+    try {
+      const s = () => latest.studio
+      s().form.patchForm({ prompt: '原来写到一半的内容' })
+      await client.rerenderRaw()
+      s().actions.focusNewDraft()
+      await client.rerenderRaw()
+      const pending = s().chat.generateIntent({ prompt: 'a different proposal', count: 1 })
+      await started
+      if (editWhileWaiting) {
+        s().form.patchForm({ prompt: '提交等待期间的新想法' })
+        await client.rerenderRaw()
+      }
+      release()
+      assert.equal(await pending, true)
+      await client.settle()
+      await client.rerenderRaw()
+      assert.equal(s().form.blankDraft.form.prompt, '原来写到一半的内容')
+      assert.equal(s().form.dirty, editWhileWaiting)
+      assert.equal(s().form.form.prompt, editWhileWaiting ? '提交等待期间的新想法' : 'a different proposal')
+    } finally { release(); client.unmount() }
+  }
 })
 
 summary();

@@ -854,7 +854,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       form.selectPreset(presetInfo, target.kind === 'cross' ? { provider: target.targetProvider } : undefined)
     }
     const patch = intentFormPatch(message, DEFAULT_RATIOS, { negativeActive })
-    if (Object.keys(patch).length > 0) form.patchForm(patch)
+    const submittedForm = form.patchForm(patch)
     if (typeof form.clearOrigin === 'function') form.clearOrigin()
     const ok = await generate(overrides, {
       pushUser: false,
@@ -866,7 +866,9 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     })
     // 确认卡提交成功后表单就是这次生成的内容：补记干净基准，并把该提案卡标记为已提交。
     if (ok) {
-      if (typeof form.markClean === 'function') form.markClean()
+      if (typeof form.markClean === 'function' && form.markClean(submittedForm) !== false) {
+        form.clearDraft?.()
+      }
       if (message && message.id !== undefined && message.id !== null) {
         setMessages((prev) => prev.map((item) => (
           item && item.id === message.id ? { ...item, submitted: true } : item
