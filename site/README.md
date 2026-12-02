@@ -14,6 +14,23 @@ npm run dev
 npm run build
 ```
 
+## MOSS / Krea 九维样片
+
+`/models` 与 `/en/models` 在原有七模型 A/B 区后展示 MOSS-Image / Krea 2 Turbo 各九张样片。
+`src/components/NineDimBench.astro` 读取仓库根目录的 `web/studio/modelSamples.generated.js`，
+图片位于 `public/assets/bench/{moss-image,krea-2}/`。保留 A6000、尺寸、步数及 CFG 说明，
+不把新设备耗时混入原 T4 / L4 性能表。新增展示区已完成本地静态构建和双语/移动端检查，尚未部署。
+
+在仓库根目录备齐这两款模型的原始九维结果后，可同步生成工作台及网站样片：
+
+```powershell
+node tools/build-model-samples.mjs --models moss-image,krea-2 --site
+```
+
+该命令保留其他模型索引，只转换所选模型。原图与元数据位于本地忽略目录 `bench-results/9dim/`，
+不随仓库提供；已生成的 WebP 和索引随仓库提交，正常构建网站无需重新跑 GPU。
+固定提示词、实测数据及复跑方式见 [九维测试记录](../docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+
 ## 托管到 Cloudflare Pages（推荐）
 
 1. 在 Cloudflare Dashboard 进入 **Workers & Pages → Create → Pages → Connect to Git**，选择仓库。

@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### MOSS-Image / Krea 2 接入与九维样片（2026-12-03）
+
+- 新增固定 revision、逐文件字节数及哈希校验的 MOSS-Image SFT / Krea 2 Turbo 云端文生图方案；Host 绑定执行身份并将摘要保留到产物元数据。MOSS 支持 16,000 字符输入包络（编码上限含模板 4,096 token），Krea 默认 8 步 / CFG 0，并展示 HF 授权与许可提示。
+- 按 Kaggle → Salad 顺序验证：当前完整 BF16 方案无法用 Kaggle 双 T4 的显存相加执行；在 Salad 租用 RTX A6000，经私有 Worker 链路完成两款各 9 张、共 18/18 样本。模型卡海报、工作台九维预览与网站中英文展示已补齐，网站尚未部署。
+- 修复 WSL2 上 `expandable_segments:True` 导致的 CUDA unknown error，保留用户显式分配器设置。九维单张推理耗时中位数为 Krea 50.99s、MOSS 66.86s；本轮估算 $0.2193，容器已清理。资源观测不视为最低硬件保证，两款仍为 `registered / autoRecommend:false`，发布镜像、本机和 Krea 2K 待验收。
+- 隔离验证：契约组 5/5、客户端逻辑 102/102、工作台与网站构建、样片完整性及浏览器检查通过；外壳测试 59/79，与 `15ddb40` 基线失败项一致。代码提交为 `afd2ab0`、`70c71fa`；详见 [接入记录](docs/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 与 [九维实测](docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+
 ### 本机精度选择与下载队列状态修复（2026-12-02）
 
 - 明确选择尚未下载的 Q8 也同步到生成表单；关闭重开模型卡、生成前拦截和下载请求均保留同一精度档。选择本身不启动下载，失败模型也须点击下载或重试按钮才重新准备。

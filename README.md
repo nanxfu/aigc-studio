@@ -59,7 +59,9 @@
 
 测试使用统一的提示词，方便对比不同模型在画面风格、细节和文字生成方面的表现。
 
-[9 维统一盲测提示词](docs/MODEL_BENCHMARK_PROMPTS.md) · [在线同题 A/B 对比](https://aigc-studio-8rj.pages.dev/models)
+[九维统一测试提示词](docs/MODEL_BENCHMARK_PROMPTS.md) · [在线同题 A/B 对比](https://aigc-studio-8rj.pages.dev/models) · [MOSS / Krea 九维实测与海报](docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)
+
+2026-12-03 追加 MOSS-Image / Krea 2 Turbo 各 9 张固定提示词与种子样本，模型卡海报、工作台预览和本地网站展示均已补齐。两款使用 RTX A6000 和各自默认采样参数，与早期 T4 / L4 数据分开记录；每维一张样本，不构成统计盲评或性能排名。网站新增展示尚未部署。
 
 <table>
 <tr>
@@ -391,7 +393,7 @@ npm run mcp:config
 
 ## 内置模型
 
-模型配置位于 [`models/`](models/)，目前内置 8 款开源模型。
+模型配置位于 [`models/`](models/)，下表列出常用模型及本轮新增的实验模型；完整目录和运行能力以模型定义为准。源码中的未发布接入不代表当前安装包已包含。
 
 | 模型 | 特点 | 支持算力 | 开源协议 |
 | :--- | :--- | :--- | :--- |
@@ -403,6 +405,10 @@ npm run mcp:config
 | `Z-Image Turbo` | 6B 写实模型，中英文招牌文字表现较好，支持局部重绘 | Colab / Salad / 私有 Worker / 本机 GPU | Apache-2.0 |
 | `Qwen-Image 2.1` | 中文文字排版和海报设计，支持带透明底的多图参考 | Colab / Salad / 私有 Worker | Qwen Research（非商用） |
 | `FLUX.2 Klein 9B` | 静物材质和光影表现较好，适合精细编辑 | Colab / Salad / 私有 Worker（需 HF 授权） | FLUX Non-Commercial |
+| `MOSS-Image`（实验） | 中英长文本与 JSON 布局文生图，默认 30 步 / CFG 3 | Colab / 私有 Worker | Apache-2.0 |
+| `Krea 2 Turbo`（实验） | 12B 文生图，默认 8 步 / CFG 0 | Colab / 私有 Worker（需 HF 授权） | Krea 2 Community License |
+
+两款新增模型保持 `registered / autoRecommend:false`，仅文生图，暂不开放本机 GPU、Salad 产品入口、参考图或重绘。MOSS 输入上限 16,000 字符，实际编码限制为含模板的 4,096 token。Krea 需接受许可并配置获准 Token；过去 12 个月公司总营收低于 100 万美元可免费商用，超限或对外托管 API 需企业授权。固定权重、A6000 实测及剩余验收见 [接入记录](docs/KREA2_AND_MOSS_IMAGE_INTEGRATION.md)。
 
 使用商业 API 时，还可以调用以下服务：
 

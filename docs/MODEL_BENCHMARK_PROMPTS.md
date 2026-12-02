@@ -10,6 +10,10 @@
 CFG 和运行环境；耗时不能脱离设备直接排名。首轮七款模型记录保留，后续新增模型沿用同一题集。
 MOSS / Krea 的双模型九维测试与模型卡海报由 `tools/probes/bench-krea-moss.mjs`
 和 `tools/build-model-samples.mjs --models moss-image,krea-2 --site` 生成。
+本轮结果、固定方案身份与质量局限见 [2026-12-03 九维报告](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+原始 PNG / JSON 和 GPU 日志保存在本地忽略目录 `bench-results/`，不随仓库分发；
+仓库包含工作台与网站使用的 WebP 预览及索引。网站新增 MOSS / Krea 展示区尚未部署，
+可在本地 `site` 预览中查看。
 
 ---
 

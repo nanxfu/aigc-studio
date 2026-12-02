@@ -58,7 +58,7 @@ Q4/Q8、执行引擎、具体 GPU、组件卸载等移入维护数据；诊断�
 | FLUX.2 Klein 9B | 蒸馏极速与 Base 质量（2026-12-02 增补） | 极速 Q4/Q8 + Base Q4/Q8 | 补齐云端 Base BF16 与本机 Base Q4/Q8 质量档；待 GPU 验收后开放自动推荐 |
 | Anima Turbo v1.1 | Turbo 默认方案 | 无可用登记 | 单默认档，保留现有云端路线 |
 
-> 2026-12-02 新增后续候选模型接入规划（MOSS-Image、Krea 2），见 [KREA2_AND_MOSS_IMAGE_PLAN.md](KREA2_AND_MOSS_IMAGE_PLAN.md)。
+> 2026-12-03：MOSS-Image 与 Krea 2 已完成云端实验接入，分别登记单 `default` 档的 `sft-cloud@1` / `turbo-cloud@1`，仅 Colab / 私有 Worker，保持 `registered / autoRecommend:false`。Krea 权限已验证，两款固定权重与 Host 链路、共 18 张九维样本及海报/预览均通过；发布镜像、资源门槛、本机和 Krea 2K 待验收。见 [接入记录](KREA2_AND_MOSS_IMAGE_INTEGRATION.md)、[九维实测](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)；[原规划](KREA2_AND_MOSS_IMAGE_PLAN.md) 保留选型与后续路线。
 
 当前 `shared/variants.js` 同时处理出图模式、精度、来源适配和特定模型分支；`shared/local-gpu-assets.js` 另持有本机文件组合。`tools/build-assets.mjs` 又从这两处拼装 `variants / precisionOptions`。这能维持现有行为，但不适合长期用“一个 variant 字符串”承担全部含义。
 

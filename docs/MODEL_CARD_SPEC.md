@@ -2,6 +2,8 @@
 
 本文档定义工作台顶栏「模型选择卡」的重构规格。替代原有的 HTML 原生 `<select>` 控件，解决模型家族归属不透明、视觉割裂以及信息利用率不足的问题。
 
+> **2026-12-03 MOSS / Krea 增补**：两款模型卡分别绑定本轮九维实测第 01 维海报与第 02 维人像，112² WebP 为 1,410 / 1,724 bytes；每款九张 512² 样片按需加载，支持九格/单图切换。海报映射见 `web/studio/modelPicker/modelPickerLogic.js`，样片索引见 `web/studio/modelSamples.generated.js`。九维耗时仅随样片展示，未据此设置通用模型 ETA；两款方案保持 `registered`，Krea 显示授权与许可要求。旧模型数量与预算数字为各修订时的历史值，当前目录以源码为准。验证见 [九维记录](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+
 > 2026-11-11 修订：解除「纯内联 SVG / 零位图资产 / Bundle ≤4KB」限制；海报改为真实图片，构建期以内联 data URL 注入；模型数量按仓库现状扩展为 8 个。审批记录见 `design-demos/` 的对话与实现说明。
 >
 > 2026-11-11 二次修订：新增 `anima-light-lavender`（Anima 家族，Cosmos-Predict2 2B 底座），模型数量 8 → 9；海报 9 张，base64 合计 20116 字符（含 `data:` 前缀 20323 字符），仍在 20KB 预算内。架构与实测数据见 [`ANIMA_LOADER_SPEC.md`](ANIMA_LOADER_SPEC.md)。

@@ -1,5 +1,7 @@
 # 技术规格与接口契约 (SPEC)
 
+> **MOSS-Image / Krea 2 云端实验方案（2026-12-03）**：两款均为单 `default` 档，仅声明 Colab / 私有 Worker 文生图，普通生成请求也由 Host 绑定固定方案；权重按 revision 下载并逐文件核验，摘要随产物/历史保留。MOSS 为 30 步 / CFG 3、16,000 字符输入包络、含模板 4,096 token 编码限制；Krea Turbo 为 8 步 / CFG 0，需接受许可及获准 HF Token。参考图、重绘、本机与 Krea 2K 未开放。A6000 各九张出图及海报/预览通过，发布镜像与最低资源仍待验收，保持 `registered / autoRecommend:false`；详见 [接入记录](KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 和 [九维测试](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+
 > **创作与工坊交互补充（2026-11-28）**：灵感可预读并原样带入，种子可即时抽取固定，对比可按住查看原图；序列帧支持保留播放头，PBR 查看使用同版本同尺寸的四张贴图。作品库与助手的复制反馈等待剪贴板写入成功，助手交接摘要读取实际表单；模型就绪入口保护设置草稿，后台完成提醒保持当前视图并显式回看。无新增 API 契约，行为和验证边界见 [`DELIGHT_ITERATION_20261128.md`](DELIGHT_ITERATION_20261128.md)。
 
 > **云端 3D（M4.4a，2026-11-28）**：`POST /api/generate` 的 `tool: mesh3d` 接收透明背景 PNG，可用 `reference.sourcePath` 保留缩放输入的来源作品。`POST /api/mesh3d/preview` 接收 `{ path, data }`，为当前工作区已登记的 GLB 写入静态预览；`GET /api/history` 通过 `images[].previewUrl` 返回。舞台以懒加载 Three.js 预览、旋转缩放、线框/法线和 GLB 导出；列表不创建 WebGL 上下文。RTX 3090 已通过三次闭环，T4 与镜像发布待补，详见 [`专项验收 §6`](M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
@@ -1755,7 +1757,12 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 
 **实测环境**：Kaggle Nvidia Tesla T4（分配 2 块 T4，每卡可用显存 14.56 GiB，CUDA 12.x）与 Google Colab（Nvidia L4 / T4；Colab Pro 另有 A100 档）。
 **数值以 `shared/contract.js` 的 `PRESETS` 为准**（`peakVramMb` 为实测峰值显存，`loadSeconds` 为首次加载耗时，
-`steadySeconds` 为加载完成后的单张稳定耗时）。阶段十七起现役 7 款全部为 ≤10 步蒸馏模型。
+`steadySeconds` 为加载完成后的单张稳定耗时）。下表保留阶段十七七款蒸馏模型的历史基线，完整现行目录以 `models/*.json` 为准。
+
+2026-12-03 新增 MOSS / Krea 的 RTX A6000 九维记录：1024²、BF16 + CPU offload，
+分别为 30 步 / CFG 3 与 8 步 / CFG 0，九张推理中位数 66.86s / 50.99s。
+该组测量单独记录于 [九维报告](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)，不混入旧 T4 / L4 性能表，
+也不回填为跨设备的统一 `measured` 值或最低显存门槛。
 
 `presets` 的公开视图随模型资产下发提示词与能力字段：`negativeHint`（该预设推荐的负向提示词，切换预设或把 CFG 抬到可用时自动回填模型负向层）、
 `promptStyle`（`danbooru` / `natural` / `concise`，决定意图解析与润色时给模型的书写口径）、`qualityPrefix`（质量词前缀，无则为空串）、

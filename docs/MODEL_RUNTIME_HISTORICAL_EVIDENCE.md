@@ -2,6 +2,8 @@
 
 核对日期：2026-11-30。结论：维护结构迁移不使历史实测失效，不要求逐模型全量重跑。先关联旧报告及其实际环境，补齐执行身份能从已有记录恢复的字段；只对变更和证据缺口做补测。
 
+2026-12-03 增补 MOSS / Krea 九维证据；下方 2026-11-24 的七款 / 63 张与 2026-11-30 的账号状态均保留为对应日期的历史记录。
+
 此前验收记录中“其它 10 个方案只有维护登记与离线证据”的说法不完整：它只描述本次执行范围，遗漏了已经存在的云端 HTTP、效果样张和 CLI 实测。这里修正该口径。历史证据不能伪填成当时不存在的新 plan digest，但不应因此丢弃其结论。
 
 ## 已核对的原始资产
@@ -23,6 +25,24 @@
 每张 JSON 保留提示词、seed、尺寸、steps、CFG、provider、设备、seconds、loadSeconds、PNG 字节数和时间。耗时含各场景差异，不是统一性能 SLA；不同字段的加载与推理计时不能自行合并或相减。表中上限也不代表全是稳态耗时。
 
 代表记录：`bench-results/9dim/flux2-klein-4b/01-typography-poster.json`（1024² / 4 steps / CFG 1）；`bench-results/9dim/qwen-image-2.1/01-typography-poster.json`（1024² / 8 steps / CFG 1）。这些记录缺少固定权重 revision/完整依赖版本，迁移关联时应检查当时的源码、日志或缓存清单；不能直接将当前 revision 写回旧报告。
+
+### 2026-12-03 MOSS-Image / Krea 2 九维与 Host 链路
+
+报告：`bench-results/krea-moss-9dim/2026-12-02T18-26-40-911Z/report.json`，原图与参数：
+`bench-results/9dim/{moss-image,krea-2}/`，共 18 张 PNG / JSON。
+两款沿用统一九维提示词与种子 `202601–202609`，同一 RTX A6000 48GB、1024²、BF16 + CPU offload；
+Krea 为 8 步 / CFG 0，MOSS 为 30 步 / CFG 3。
+
+| 模型 | 固定权重提交 | 固定执行方案 | 九张推理中位数 | 可复用证据 |
+| --- | --- | --- | ---: | --- |
+| MOSS-Image SFT | `f972bd4b4b9e3852133cc5da954d87bc32cd8fb9` | `sft-cloud@1` | 66.86s | 18 文件下载/校验、九维文生图、切模型后加载、热管线复用、Host PNG/meta 摘要 |
+| Krea 2 Turbo | `98e0fe118d17c9e3547fbb2e25acdbae2cadf7c7` | `turbo-cloud@1` | 50.99s | HF 授权恢复、14 文件下载/校验、九维文生图、热管线复用、Host PNG/meta 摘要 |
+
+元数据记录真实 plan digest、参数、依赖版本、图片 SHA 与设备。维护政策已关联正向
+`historicalEvidence`，身份匹配为 `partial`：实验使用源码启动包及显式 native allocator，
+不等于已发布 Worker 镜像验收。保持 `registered / autoRecommend:false`，不将单样本观察、
+allocator 峰值推成质量排名、最低显存或其他尺寸/设备保证。采样中取消、本机与 Krea 2K 尚未覆盖。
+详见 [完整九维报告](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md) 与 [首轮 GPU 诊断](KREA2_AND_MOSS_IMAGE_GPU_VALIDATION_20261202.md)。
 
 ### Klein 4B 原生参考图与扩图
 
