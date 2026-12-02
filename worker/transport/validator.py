@@ -455,6 +455,7 @@ MESH3D_PIPELINE_LOADER = "mesh3d"
 MESH3D_MODELS: dict[str, tuple[str, bool, bool]] = {
     "hunyuan3d-2mini": ("tencent/Hunyuan3D-2mini", False, True),
     "hunyuan3d-2.1": ("tencent/Hunyuan3D-2.1", True, True),
+    "trellis2-4b": ("microsoft/TRELLIS.2-4B", True, True),
 }
 
 # 缺省模型 id（与契约 MESH3D.defaultModel 同值）。

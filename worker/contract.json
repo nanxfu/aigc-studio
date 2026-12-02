@@ -32,6 +32,11 @@
           "id": "hunyuan3d-2.1",
           "repo": "tencent/Hunyuan3D-2.1",
           "texture": true
+        },
+        {
+          "id": "trellis2-4b",
+          "repo": "microsoft/TRELLIS.2-4B",
+          "texture": true
         }
       ],
       "targetFaces": {

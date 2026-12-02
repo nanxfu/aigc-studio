@@ -619,6 +619,9 @@ def run_mesh3d_pbr(
 
 def run_mesh3d(image, *, model_id="hunyuan3d-2mini", target_faces=40000, texture=False, report_step=None) -> dict:
     validate_source(image)
+    if model_id == "trellis2-4b":
+        from worker.inference.trellis2 import run_trellis2
+        return run_trellis2(image, target_faces=target_faces, texture=texture, report_step=report_step)
     if model_id != "hunyuan3d-2mini":
         spec = asset_manifest()
         pbr_models = spec.get("pbrModels") if isinstance(spec, dict) else {}

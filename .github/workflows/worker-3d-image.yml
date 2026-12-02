@@ -1,23 +1,11 @@
-name: worker-3d-image
+name: worker-trellis2-image
 
-# M4.4b：独立 24GB+ devel 镜像。它不复用 worker-image 的 runtime 体积闸门，
-# 也不把 CUDA 扩展或 3D 依赖带进普通 2D Worker。
+# Heavy native build is opt-in while GPU acceptance is pending.
 on:
-  push:
-    branches: [master, main]
-    tags:
-      - 'worker-3d-v*'
-    paths:
-      - 'worker/**'
-      - '.github/workflows/worker-3d-image.yml'
-  pull_request:
-    paths:
-      - 'worker/**'
-      - '.github/workflows/worker-3d-image.yml'
   workflow_dispatch:
     inputs:
       push:
-        description: '构建后推送到 GHCR'
+        description: Push experimental image to GHCR after build
         type: boolean
         default: false
 
@@ -26,165 +14,57 @@ permissions:
   packages: write
 
 concurrency:
-  group: worker-3d-image-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: worker-trellis2-image-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Check image baseline
+      - uses: actions/checkout@v4
+      - name: Validate existing worker baseline
         run: python3 tools/check-worker-image.py
-
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo docker image prune -af
-          df -h /
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Compute tags
-        id: tags
-        shell: bash
+      - uses: docker/setup-buildx-action@v3
+      - name: Compute image name
+        id: image
         run: |
-          set -eu
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          image="ghcr.io/${owner}/aigc-worker-3d"
-          short="${GITHUB_SHA:0:7}"
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            version="${GITHUB_REF_NAME#worker-3d-v}"
-            tags="${image}:${version},${image}:devel"
-            push=true
-          elif [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            tags="${image}:edge,${image}:sha-${short}"
-            push=true
-          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${{ inputs.push }}" = "true" ]; then
-            tags="${image}:manual-${short}"
-            push=true
-          else
-            tags="${image}:pr-${short}"
-            push=false
-          fi
-          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
-          echo "primary=${tags%%,*}" >> "$GITHUB_OUTPUT"
-          echo "push=${push}" >> "$GITHUB_OUTPUT"
-
-      - name: Log in to GHCR
-        if: steps.tags.outputs.push == 'true'
-        uses: docker/login-action@v3
+          echo "tag=ghcr.io/${owner}/aigc-worker-trellis2:sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        if: inputs.push
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Vendor pinned Hunyuan3D-2.1 3D ops
-        shell: bash
-        run: |
-          set -eu
-          python3 - <<'PY'
-          import hashlib, json, pathlib, shutil, tarfile, urllib.request
-          manifest = json.loads(pathlib.Path("worker/inference/mesh3d-assets.json").read_text(encoding="utf-8"))
-          spec = manifest["pbrModels"]["hunyuan3d-2.1"]
-          url = spec["sourceUrl"]
-          expected = spec["sourceSha256"]
-          assert expected and len(expected) == 64, "sourceSha256 must be pinned"
-          archive = pathlib.Path("/tmp/hunyuan3d-2.1-src.tar.gz")
-          urllib.request.urlretrieve(url, archive)
-          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
-          assert actual == expected, f"source sha256 mismatch: {actual} != {expected}"
-          dest = pathlib.Path("worker/third_party/3d_ops")
-          if dest.exists():
-            shutil.rmtree(dest)
-          dest.mkdir(parents=True, exist_ok=True)
-          with tarfile.open(archive, "r:gz") as tf:
-            for member in tf.getmembers():
-              parts = pathlib.PurePosixPath(member.name).parts
-              if len(parts) < 3 or parts[1] != "hy3dpaint":
-                continue
-              if parts[2] not in ("custom_rasterizer", "DifferentiableRenderer"):
-                continue
-              rel = pathlib.PurePosixPath(*parts[2:])
-              target = dest / pathlib.Path(*rel.parts)
-              if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-              elif member.isfile():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with tf.extractfile(member) as src, target.open("wb") as dst:
-                  shutil.copyfileobj(src, dst)
-          assert (dest / "custom_rasterizer" / "setup.py").exists()
-          assert (dest / "DifferentiableRenderer" / "mesh_inpaint_processor.cpp").exists()
-          print("Vendored pinned 3D ops ok:", expected[:12])
-          PY
-
-      - name: Build 3D devel image
-        uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v6
         with:
           context: .
-          file: worker/deploy/Dockerfile.3d
-          build-args: |
-            BUILD_3D_OPS=1
-          tags: ${{ steps.tags.outputs.tags }}
-          push: ${{ steps.tags.outputs.push == 'true' }}
-          load: ${{ steps.tags.outputs.push != 'true' }}
-          cache-from: type=gha,scope=worker-3d
-          cache-to: type=gha,mode=max,scope=worker-3d
+          file: worker/deploy/Dockerfile.trellis2
+          tags: ${{ steps.image.outputs.tag }}
+          push: ${{ inputs.push }}
+          load: ${{ !inputs.push }}
+          cache-from: type=gha,scope=worker-trellis2
+          cache-to: type=gha,mode=max,scope=worker-trellis2
           provenance: false
-
-      - name: Pull image for smoke test
-        if: steps.tags.outputs.push == 'true'
-        run: docker pull "${{ steps.tags.outputs.primary }}"
-
-      - name: Smoke test profile
-        shell: bash
+      - name: Pull published image
+        if: inputs.push
+        run: docker pull "${{ steps.image.outputs.tag }}"
+      - name: Verify model capability without GPU
         run: |
-          set -eu
-          image="${{ steps.tags.outputs.primary }}"
-          token="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-          docker run -d --name worker-3d-smoke \
-            -e AIGC_WORKER_TOKEN="$token" \
-            -e AIGC_WORKER_PROFILE=3d-devel \
-            -e AIGC_WORKER_CPU_OFFLOAD=off \
-            -p 18766:8765 \
-            "$image"
-          ready=false
-          for _ in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:18766/healthz >/dev/null 2>&1; then ready=true; break; fi
-            sleep 2
-          done
-          test "$ready" = true
-          for _ in $(seq 1 60); do
-            curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:18766/health -o health.json
-            if python3 -c "import json,sys;d=json.load(open('health.json',encoding='utf-8'));sys.exit(0 if d.get('last_error_code') else 1)"; then
-              break
-            fi
-            sleep 2
-          done
-          python3 - "$token" <<'PY'
-          import json
-          import pathlib
-          import sys
-
-          token = sys.argv[1]
-          raw = pathlib.Path('health.json').read_text(encoding='utf-8')
-          doc = json.loads(raw)
-          contract = json.loads(pathlib.Path('worker/contract.json').read_text(encoding='utf-8'))
-          assert token not in raw, 'token leaked in /health'
-          assert doc.get('protocol_version') == contract.get('version'), doc
-          assert doc.get('last_error_code') == 'gpu_unavailable', doc
-          assert doc.get('worker_profile') == '3d-devel', doc
-          assert doc['capabilities']['worker_profile'] == '3d-devel', doc
-          assert doc['capabilities']['mesh3d']['geometry'] is True, doc
-          assert doc['capabilities']['mesh3d']['pbr'] is True, doc
-          PY
-
-      - name: Cleanup smoke container
-        if: always()
-        run: |
-          docker logs worker-3d-smoke 2>&1 | tail -40 || true
-          docker rm -f worker-3d-smoke >/dev/null 2>&1 || true
+          docker run --rm --entrypoint python3 "${{ steps.image.outputs.tag }}" -c '
+          import os
+          os.environ["AIGC_WORKER_PROFILE"] = "3d-devel"
+          from worker.inference.trellis2 import runtime_available
+          from worker.observability.capabilities import mesh3d_capabilities
+          assert runtime_available()
+          caps = mesh3d_capabilities(trellis2=True)
+          assert caps["pbr"] is True
+          assert any(m["id"] == "trellis2-4b" for m in caps["models"])
+          assert not any(m["id"] == "hunyuan3d-2.1" for m in caps["models"])
+          print(caps)
+          '

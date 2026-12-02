@@ -1,0 +1,33 @@
+# Dedicated TRELLIS.2 runtime: fixed CUDA ABI and extensions built before deployment.
+ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel
+FROM ${BASE_IMAGE}
+LABEL org.opencontainers.image.title="aigc-worker-trellis2" \
+      org.opencontainers.image.source="https://github.com/nanxfu/aigc-studio"
+ARG DEBIAN_FRONTEND=noninteractive
+ARG TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0"
+ARG MAX_JOBS=2
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/models/hf HF_HUB_CACHE=/models/hf/hub HF_XET_HIGH_PERFORMANCE=1 \
+    AIGC_WORKER_PROFILE=3d-devel AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts \
+    ATTN_BACKEND=flash_attn SPARSE_ATTN_BACKEND=flash_attn SPARSE_CONV_BACKEND=flex_gemm \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
+    TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST} MAX_JOBS=${MAX_JOBS} BUILD_TARGET=cuda
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git ca-certificates curl build-essential ninja-build && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
+RUN python3 -m pip install -r /app/worker/requirements-gpu.txt
+COPY worker/requirements-gpu-trellis2.txt /app/worker/requirements-gpu-trellis2.txt
+RUN python3 -m pip install --no-build-isolation -r /app/worker/requirements-gpu-trellis2.txt
+COPY worker /app/worker
+RUN python3 -c "import sys,torch,torchvision; assert sys.version_info[:2] == (3,11); assert torch.__version__.startswith('2.6.0'); assert torch.version.cuda == '12.4'; assert torchvision.__version__.startswith('0.21.0')" \
+    && command -v nvcc \
+    && python3 worker/deploy/build-trellis2.py
+RUN mkdir -p /models/hf/hub /tmp/aigc-artifacts
+COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
+RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint
+EXPOSE 8765
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8765/healthz || exit 1
+ENTRYPOINT ["/usr/local/bin/aigc-worker-entrypoint"]
+CMD []
