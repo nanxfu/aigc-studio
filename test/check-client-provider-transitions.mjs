@@ -4,6 +4,7 @@ import { createTestClient, nodesByClass, collectText } from './helpers/render.mj
 import { preset, toolPreset, historyItem, NOW } from './helpers/client-fixtures.mjs'
 import { createCheckRunner } from './helpers/check.mjs'
 import { runConditionsOf } from '../web/logic/runConditions.js'
+import { publicPresets } from '../shared/contract.js'
 
 const { check, summary } = createCheckRunner()
 function deferred() {
@@ -11,15 +12,15 @@ function deferred() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no })
   return { promise, resolve, reject }
 }
-async function mount(extra = {}, initial = {}) {
+async function mount(extra = {}, initial = {}, options = {}) {
   let state = { provider: 'kaggle', defaultPreset: preset.id, presets: [preset],
     session: { state: 'absent', provider: 'kaggle' }, jobs: [], hfTokenConfigured: true, ...initial }
-  const client = await createTestClient({ now: NOW, responses: {
+  const client = await createTestClient({ ...options, now: NOW, responses: {
     '/api/state': () => state, '/api/history': { items: [] }, '/api/library': { favorites: [], deleted: [] }, ...extra,
   } })
   let studio
   function Harness() {
-    studio = client.hooks.useStudio({ t: client.internals.i18n.fallbackTranslate('zh'), initialPrompt: 'a quiet lake' })
+    studio = client.hooks.useStudio({ t: client.internals.i18n.fallbackTranslate('zh'), initialPrompt: options.restoreSession ? undefined : 'a quiet lake' })
     return client.react.createElement('div', {})
   }
   await client.mountRaw(Harness, {})
@@ -155,6 +156,82 @@ await check('切换本机只查看：保留模型参数和精度，不启动；�
     await host.client.rerenderRaw(); assert.ok(host.studio.ui.toast.text.includes('已有任务会继续执行'))
     assert.ok(!host.client.requests.some(r => r.path === '/api/session/start'))
   } finally { host.client.unmount() }
+})
+
+await check('真实固定步数模型：切源、模型下载完成和宿主刷新不重置采样草稿，提交仍锁定合法步数', async () => {
+  const flux = publicPresets().find(item => item.id === 'flux2-klein-4b')
+  const host = await mount({ '/api/settings': ({ body }) => { host.update({ provider: body.provider }); return { ok: true } } }, {
+    presets: [flux], defaultPreset: flux.id, localGpu: { engineReady: true, configuredPresets: [] },
+  })
+  try {
+    host.studio.form.patchForm({ prompt: 'custom sampling draft', width: 768, height: 1024, steps: 12, cfg: 3, seed: '345' })
+    await host.client.rerenderRaw()
+    const before = { ...host.studio.form.form }
+    await host.studio.compute.switchProvider('local-gpu'); await host.client.rerenderRaw()
+    const localVariant = host.studio.form.form.variantId
+    assert.equal(localVariant, 'local-q4')
+    for (const key of ['prompt', 'width', 'height', 'steps', 'cfg', 'seed']) assert.equal(host.studio.form.form[key], before[key], key)
+    const body = host.studio.form.buildBody()
+    assert.equal(body.steps, flux.steps, '保留草稿不会绕过固定步数提交校验')
+    assert.equal(body.cfg, 3)
+
+    host.update({ localGpu: { engineReady: true, configuredPresets: [flux.id], modelStates: { [flux.id]: { ready: true } } } })
+    await host.studio.compute.refreshState(); await host.client.settle(); await host.client.rerenderRaw()
+    assert.equal(host.studio.form.form.steps, 12, '模型下载状态变化不能重置步数')
+    assert.equal(host.studio.form.form.cfg, 3)
+    const unchanged = { ...host.studio.form.form }
+    host.update({ presets: [JSON.parse(JSON.stringify(flux))], defaultPreset: 'previous-default' })
+    await host.studio.compute.refreshState(); await host.client.settle(); await host.client.rerenderRaw()
+    assert.deepEqual(host.studio.form.form, unchanged, '等价模型数据与默认项更新不改草稿')
+
+    await host.studio.compute.switchProvider('kaggle'); await host.client.rerenderRaw()
+    assert.equal(host.studio.form.form.steps, 12)
+    assert.equal(host.studio.form.form.cfg, 3)
+    assert.ok(!host.client.requests.some(r => ['/api/generate', '/api/session/start', '/api/local-gpu/setup'].includes(r.path)))
+  } finally { host.client.unmount() }
+})
+
+await check('固定步数配方更新：同数量模型清单更新时仍校准旧采样', async () => {
+  const model = { ...preset, id: 'sampling-recipe', steps: 4, cfg: 1 }
+  const host = await mount({}, { presets: [model], defaultPreset: model.id })
+  try {
+    host.studio.form.patchForm({ steps: 12, cfg: 3 })
+    await host.client.rerenderRaw()
+    host.update({ presets: [{ ...model, steps: 5, cfg: 1.5 }] })
+    await host.studio.compute.refreshState(); await host.client.settle(); await host.client.rerenderRaw()
+    assert.equal(host.studio.form.form.steps, 5, '实际采样规则升级仍执行固定步数校准')
+    assert.equal(host.studio.form.form.cfg, 1.5)
+  } finally { host.client.unmount() }
+})
+
+await check('质量模型配方更新：更新推荐值不覆盖用户手调的范围步数与 CFG', async () => {
+  const flux = publicPresets().find(item => item.id === 'flux2-klein-4b')
+  const host = await mount({}, { presets: [flux], defaultPreset: flux.id })
+  try {
+    host.studio.form.patchForm({ variantId: 'quality', steps: 43, cfg: 4.5 })
+    await host.client.rerenderRaw()
+    host.update({ presets: [{ ...flux, steps: 5 }] })
+    await host.studio.compute.refreshState(); await host.client.settle(); await host.client.rerenderRaw()
+    assert.equal(host.studio.form.form.variantId, 'quality')
+    assert.equal(host.studio.form.form.steps, 43)
+    assert.equal(host.studio.form.form.cfg, 4.5)
+  } finally { host.client.unmount() }
+})
+
+await check('恢复旧会话：首次载入仍把过期固定步数对齐到当前配方', async () => {
+  for (const provider of ['kaggle', 'local-gpu']) {
+    const model = { ...preset, id: 'realvisxl-lightning', steps: 5, cfg: 1.5 }
+    const session = { form: { presetId: model.id, prompt: 'restored draft', steps: 4, cfg: 1, width: 768, height: 1024 } }
+    const host = await mount({}, { provider, presets: [model], defaultPreset: model.id }, {
+      restoreSession: true, sessionStorage: { getItem: () => JSON.stringify(session), setItem() {} },
+    })
+    try {
+      assert.equal(host.studio.form.form.steps, 5, provider)
+      assert.equal(host.studio.form.form.cfg, 1.5, provider)
+      assert.equal(host.studio.form.form.prompt, 'restored draft')
+      assert.equal(host.studio.form.form.width, 768)
+    } finally { host.client.unmount() }
+  }
 })
 
 await check('模型切源成功提示等待保存结果，失败不报成功', async () => {
