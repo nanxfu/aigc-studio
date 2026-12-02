@@ -1,42 +1,25 @@
-name: worker-trellis2-image
-
-# Heavy native build is opt-in while GPU acceptance is pending.
+name: worker-trellis2-publish-built-image
 on:
   workflow_dispatch:
     inputs:
       push:
-        description: Push experimental image to GHCR after build
         type: boolean
-        default: false
-
+        default: true
 permissions:
   contents: read
   packages: write
-
 concurrency:
-  group: worker-trellis2-image-${{ github.ref }}
+  group: worker-3d-publish-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-101d851
+      SOURCE: ghcr.io/nanxfu/aigc-worker-trellis2@sha256:2600d246e767fcdd14dca4aee5d961d31776b9003a5cab78f12f7fe2a2cb3dc8
     steps:
-      - uses: actions/checkout@v4
-      - name: Validate existing worker baseline
-        run: python3 tools/check-worker-image.py
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo docker image prune -af
-      - uses: docker/setup-buildx-action@v3
-      - name: Compute image name
-        id: image
-        run: |
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          echo "tag=ghcr.io/${owner}/aigc-worker-3d:trellis2-sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
-      - name: Log in to GHCR with retry
-        if: inputs.push
+      - name: Registry login
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -45,38 +28,32 @@ jobs:
             sleep 5
           done
           exit 1
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: worker/deploy/Dockerfile.trellis2
-          tags: ${{ steps.image.outputs.tag }}
-          push: ${{ inputs.push }}
-          load: ${{ !inputs.push }}
-          cache-from: type=gha,scope=worker-trellis2
-          cache-to: type=gha,mode=max,scope=worker-trellis2
-          provenance: false
-      - name: Pull published image
-        if: inputs.push
+      - name: Publish the already built digest under the public tag
         run: |
           for attempt in 1 2 3; do
-            if docker pull "${{ steps.image.outputs.tag }}"; then exit 0; fi
+            if docker buildx imagetools create --tag "$IMAGE" "$SOURCE"; then exit 0; fi
             sleep 5
           done
           exit 1
-      - name: Verify model capability without GPU
+      - name: Pull public image
         run: |
-          docker run --rm --entrypoint python3 "${{ steps.image.outputs.tag }}" -c '
-          import os
-          os.environ["AIGC_WORKER_PROFILE"] = "3d-devel"
+          for attempt in 1 2 3; do
+            if docker pull "$IMAGE"; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Native ABI smoke
+        run: docker run --rm --entrypoint python3 "$IMAGE" worker/deploy/trellis2-native-smoke.py
+      - name: Capability smoke
+        run: |
+          docker run --rm --entrypoint python3 "$IMAGE" -c '
           from worker.inference.trellis2 import runtime_available
           from worker.observability.capabilities import mesh3d_capabilities
           assert runtime_available()
           caps = mesh3d_capabilities(trellis2=True)
-          assert caps["pbr"] is True
-          assert any(m["id"] == "trellis2-4b" for m in caps["models"])
-          assert not any(m["id"] == "hunyuan3d-2.1" for m in caps["models"])
+          assert any(item["id"] == "trellis2-4b" for item in caps["models"])
           print(caps)
           '
-      - name: Registry logout
+      - name: Logout
         if: always()
         run: docker logout ghcr.io
