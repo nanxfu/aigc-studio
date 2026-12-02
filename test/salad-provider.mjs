@@ -29,6 +29,8 @@ import {
   pickSaladGpu,
   probeSaladAccount,
   requiredVramGbOf,
+  saladNeedsReplacement,
+  saladResourcesFor,
 } from '../server/providers/salad.js'
 import {
   pendingCleanupPath,
@@ -36,6 +38,7 @@ import {
   writePendingCleanup,
 } from '../server/session/pending-cleanup.js'
 import { SessionManager } from '../server/session.js'
+import { checkHealth, handleReadyHealthLoss } from '../server/session/health-monitor.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { workspaceContext } from './helpers/fake-context.mjs'
 
@@ -198,7 +201,7 @@ try {
       presetId: 'qwen-image-2.1',
     })
     assert.equal(heavy.container.resources.storage_amount, SALAD.storageGb * 1024 * 1024 * 1024)
-    assert.equal(heavy.container.resources.memory, SALAD.heavyMemoryMb)
+    assert.equal(heavy.container.resources.memory, 40960, '30GB CPU 卸载模型需为主存权重与工作区预留空间')
     assert.equal(heavy.container.environment_variables.AIGC_WORKER_CPU_OFFLOAD, 'auto')
 
     const bigVram = buildSaladContainerSpec({
@@ -219,8 +222,18 @@ try {
       variantId: 'compact-q4',
     })
     assert.match(compact.display_name, /z-image-turbo - compact-q4/)
-    assert.equal(compact.container.resources.memory, SALAD.heavyMemoryMb)
+    assert.equal(compact.container.resources.memory, saladResourcesFor('z-image-turbo', 'compact-q4').memoryMb)
     assert.equal(compact.container.resources.storage_amount, SALAD.storageGb * 1024 * 1024 * 1024)
+  })
+
+  await check('切模型：同为 24GB 显卡仍需比较内存和磁盘，充足时才复用', () => {
+    const session = { presetId: 'flux2-klein-4b' }
+    const handle = { gpuName: 'RTX 3090 (24 GB)', vramGb: 24, memoryMb: 24576, storageGb: 80 }
+    assert.equal(saladNeedsReplacement(session, handle, 'qwen-image-2.1'), true)
+    assert.equal(saladNeedsReplacement(session, { ...handle, memoryMb: 40960 }, 'qwen-image-2.1'), false)
+    assert.equal(saladNeedsReplacement(session, { ...handle, memoryMb: 40960, storageGb: 50 }, 'qwen-image-2.1'), true)
+    assert.equal(saladNeedsReplacement(session, { ...handle, vramGb: 16, memoryMb: 40960 }, 'qwen-image-2.1'), true)
+    assert.equal(saladNeedsReplacement(session, handle, 'sdxl-lightning'), false)
   })
 
   await check('生命周期：创建前落待清理记录 → 慢节点 reallocate → running 返回 Gateway', async () => {
@@ -250,7 +263,10 @@ try {
     )
     assert.ok(result.handle.groupName.startsWith('aigc-studio-'))
     assert.equal(result.handle.awaitEndpoint, true)
-    assert.equal(result.handle.endpointUrl, 'https://gw.salad.test')
+    assert.equal(result.handle.endpointUrl, null, '已分配 DNS 不能跳过节点 running 判定')
+    assert.equal(result.handle.memoryMb, 24576)
+    assert.equal(result.handle.vramGb, 24)
+    assert.equal(provider.needsReplacement({ session: { presetId: 'flux2-klein-4b' } }, result.handle, { presetId: 'qwen-image-2.1' }), true)
     assert.ok(result.token.length >= 32)
     assert.ok(!JSON.stringify(result.handle).includes(result.token), 'Worker Token 不得进入 handle')
     assert.equal(api.calls.create.length, 1)
@@ -289,6 +305,7 @@ try {
       assert.equal(await provider.pollEndpoint({}, result.handle), null)
     }
     await assert.rejects(() => provider.pollEndpoint({}, result.handle), (err) => err.code === 'worker_unreachable')
+    assert.equal((await provider.checkAlive({}, result.handle)).alive, null, '控制面不可达不等于容器已停止')
     api.getContainer = async () => api.state
 
     api.state.current_state.status = 'running'
@@ -420,6 +437,89 @@ try {
     } finally {
       session.dispose()
       await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  await check('资源升级：原 Salad 容器删除失败时停止新建，保留原句柄供重试清理', async () => {
+    let created = 0
+    const workspace = await makeDir('aigc-salad-resize-')
+    const session = new SessionManager({
+      ctx: workspaceContext(workspace), defaultPreset: 'flux2-klein-4b',
+      deps: { log: silentLog, requestShutdown: async () => true, provider: {
+        id: 'salad', kind: 'worker',
+        async provision() { created += 1 },
+        async teardown() { return { ok: false } },
+        buildPendingCleanupRecord() { return null },
+      } },
+    })
+    session.session = { ...session.session, state: 'ready', provider: 'salad', presetId: 'flux2-klein-4b', endpointUrl: 'https://gw.salad.test' }
+    session.handle = { groupName: 'aigc-studio-previous', workerId: 'aigc-studio-previous' }
+    session.secret.token = 'worker-token'
+    try {
+      const result = await session.start('qwen-image-2.1', { initiator: 'job', replace: true })
+      assert.equal(result.state, 'error')
+      assert.equal(result.error.code, 'remote_error')
+      assert.equal(created, 0)
+      assert.equal(session.handle.groupName, 'aigc-studio-previous')
+      assert.equal(session.secret.token, 'worker-token')
+    } finally { session.dispose() }
+  })
+
+  await check('心跳：ready / warming 短暂失联保留容器，恢复重置窗口，超时或明确停止才释放', async () => {
+    let healthy = false
+    let alive = { alive: true, status: 'running' }
+    let deleted = 0
+    const server = createServer((req, res) => {
+      res.writeHead(healthy ? 200 : 503, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ phase: 'ready', protocol_version: '2.0.0' }))
+    })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const endpointUrl = `http://127.0.0.1:${server.address().port}`
+    const workspace = await makeDir('aigc-salad-heartbeat-')
+    const session = new SessionManager({
+      ctx: workspaceContext(workspace), defaultPreset: 'flux2-klein-4b',
+      deps: { log: silentLog, provider: {
+        id: 'salad', kind: 'worker',
+        async checkAlive() { return alive },
+        async teardown() { deleted += 1; return { ok: true } },
+        buildPendingCleanupRecord() { return null },
+      } },
+      options: { recoveryTimeoutMs: 120000, healthyIntervalMs: 60000 },
+    })
+    session.handle = { groupName: 'aigc-studio-heartbeat', endpointUrl }
+    session.secret.token = 'worker-token'
+    session.session = { ...session.session, state: 'ready', provider: 'salad', endpointUrl, readyAt: new Date().toISOString() }
+    try {
+      for (const state of ['ready', 'warming']) {
+        session.session.state = state
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          await checkHealth(session)
+          if (session.livenessCheck) await session.livenessCheck
+        }
+        assert.equal(session.session.state, state)
+        assert.equal(session.session.endpointUrl, endpointUrl)
+        assert.equal(deleted, 0, '重试次数不能取代真实恢复时长')
+      }
+      healthy = true
+      await checkHealth(session)
+      assert.equal(session.session.state, 'ready')
+      assert.equal(session.healthLossStartedAt, 0)
+      healthy = false
+      alive = { alive: null, status: 'worker_unreachable' }
+      session.healthLossStartedAt = Date.now() - 121000
+      await handleReadyHealthLoss(session)
+      assert.equal(session.session.error.code, 'health_failed')
+      assert.equal(deleted, 1)
+      session.session.state = 'ready'
+      session.session.error = null
+      session.healthLossStartedAt = 0
+      alive = { alive: false, status: 'stopped' }
+      await handleReadyHealthLoss(session)
+      assert.equal(session.session.error.code, 'worker_unreachable')
+      assert.equal(deleted, 2, '明确停止无需再等恢复窗口')
+    } finally {
+      session.dispose()
+      await new Promise(resolve => server.close(resolve))
     }
   })
 

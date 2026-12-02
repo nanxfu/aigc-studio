@@ -111,7 +111,8 @@ export function requiredVramGbOf(presetId, variantId = '') {
 /**
  * 按模型权重体量决定容器内存与临时盘：
  * 社区 3090 节点常见 32GB 物理内存（扣系统占用后容器可分 < 32GB），轻量模型只申 16GB
- * 可显著扩大可用节点池；15GB 以上或开启 cpuOffload 的大模型再抬升到 24GB + 80GB 盘。
+ * 可显著扩大可用节点池；大模型至少 24GB + 80GB 盘。CPU 卸载还需容纳主存权重
+ * 与工作区，按权重体积 + 8GiB 预留、向上取整到 4GiB，不能固定为 24GB。
  */
 export function saladResourcesFor(presetId, variantId = '') {
   const preset = PRESETS.find((item) => item.id === presetId)
@@ -124,11 +125,24 @@ export function saladResourcesFor(presetId, variantId = '') {
   const downloadGb = finiteOf(variant?.downloadGb ?? pipeline?.downloadGb ?? preset?.downloadGb, 0)
   const cpuOffload = pipeline?.cpuOffload === true
   const heavy = downloadGb >= 15 || cpuOffload
+  const offloadMemoryMb = cpuOffload && downloadGb > 0
+    ? Math.ceil((downloadGb * 1024 + 8192) / 4096) * 4096
+    : 0
   return {
     cpu: SALAD.cpu,
-    memoryMb: heavy ? SALAD.heavyMemoryMb : SALAD.memoryMb,
+    memoryMb: Math.max(heavy ? SALAD.heavyMemoryMb : SALAD.memoryMb, offloadMemoryMb),
     storageGb: heavy ? SALAD.storageGb : SALAD.lightStorageGb,
   }
+}
+
+/** 复用前比较已申请资源；旧句柄缺容量时按创建模型估算，不能只看显存。 */
+export function saladNeedsReplacement(session, handle, presetId, variantId = '') {
+  const required = saladResourcesFor(presetId, variantId)
+  const previous = saladResourcesFor(session?.presetId, session?.variantId)
+  const availableVram = finiteOf(handle?.vramGb, vramGbOf(handle?.gpuName))
+  return requiredVramGbOf(presetId, variantId) > availableVram
+    || required.memoryMb > finiteOf(handle?.memoryMb, previous.memoryMb)
+    || required.storageGb > finiteOf(handle?.storageGb, previous.storageGb)
 }
 
 function vramGbOf(name) {
@@ -758,12 +772,16 @@ export function createSaladProvider({
         provider: 'salad',
         workerId: groupName,
         groupName,
-        endpointUrl: endpointUrl || null,
+        // DNS 会在节点就绪前分配；交给 pollEndpoint 确认 running 后再握手。
+        endpointUrl: null,
         protocolVersion: null,
         owned: true,
         awaitEndpoint: true,
         tier: config.tier,
         gpuName: gpu.name,
+        vramGb: gpu.vramGb,
+        memoryMb: spec.container.resources.memory,
+        storageGb: spec.container.resources.storage_amount / 1024 ** 3,
       }
       tracking.set(groupName, {
         groupName,
@@ -793,6 +811,10 @@ export function createSaladProvider({
           `requiredVram=${requiredVramGb}GB endpoint=${endpointUrl ? 'assigned' : 'pending'}`,
       )
       return { handle, token: workerToken }
+    },
+
+    needsReplacement(run, handle, { presetId, variantId } = {}) {
+      return saladNeedsReplacement(run?.session, handle, presetId, variantId)
     },
 
     /**
@@ -979,7 +1001,8 @@ export function createSaladProvider({
         }
         return { alive: true, status }
       } catch (error) {
-        return { alive: false, status: error?.code ?? 'worker_unreachable', missing: false }
+        // 控制面超时/5xx 只能说明状态未知，不能据此删除仍可能运行的付费容器。
+        return { alive: null, status: error?.code ?? 'worker_unreachable', missing: false }
       }
     },
 

@@ -91,6 +91,7 @@ export async function checkHealth(mgr) {
     health = await fetchHealth(mgr.session.endpointUrl, mgr.secret.token, undefined, mgr.ctx)
     if (!mgr.canPoll(epoch)) return
     mgr.healthMisses = 0
+    mgr.healthLossStartedAt = 0
     mgr.healthEpoch += 1
     mgr.failedTunnelEndpoints?.delete(mgr.session.endpointUrl)
     mgr.recoveringFromReady = false
@@ -102,6 +103,16 @@ export async function checkHealth(mgr) {
     // 心跳失败是预期内的网络事件，按 debug 记录，避免代理抖动时刷屏。
     mgr.log.debug('健康检查失败', logText(error?.message ?? error, 200))
     mgr.healthMisses += 1
+    if (mgr.provider.id === 'salad' && mgr.session.readyAt) {
+      // 下载、CPU 卸载推理和网关切换都可能暂时阻塞 /health。按失联时长恢复，
+      // 不以几次快速重试判死，更不能在 warming 时退回冷启动/reallocate 路径。
+      mgr.healthLossStartedAt ||= Date.now()
+      mgr.session.detail = 'Salad Worker 心跳丢失，正在确认容器状态并重试'
+      if (mgr.healthMisses >= TIMEOUTS.readyHealthMissesBeforeCheck) {
+        void handleReadyHealthLoss(mgr, epoch, mgr.healthEpoch)
+      }
+      return
+    }
     if (mgr.session.state === 'ready') {
       // ready 之后心跳丢失不能只改文案：先确认 Kernel 是否还活着，
       // 再决定「重取隧道地址」还是「判定会话结束」（否则 UI 会一直显示在线）。
@@ -172,7 +183,9 @@ export async function checkHealth(mgr) {
 export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, healthToken = mgr.healthEpoch) {
   if (mgr.livenessCheck) return mgr.livenessCheck
   const epoch = expectedEpoch
-  if (!mgr.canPoll(epoch) || mgr.session.state !== 'ready' || healthToken !== mgr.healthEpoch) return null
+  const recoverable = () => mgr.session.state === 'ready'
+    || (mgr.provider.id === 'salad' && mgr.session.state === 'warming' && Boolean(mgr.session.readyAt))
+  if (!mgr.canPoll(epoch) || !recoverable() || healthToken !== mgr.healthEpoch) return null
   mgr.livenessCheck = (async () => {
     try {
       const kernelId = mgr.session.kernelId
@@ -181,7 +194,7 @@ export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, heal
         return null
       })
       // 恢复竞态守卫：若等待期间 checkHealth() 已恢复 /health（healthEpoch 递增），禁止拆掉已恢复会话。
-      if (!mgr.canPoll(epoch) || mgr.session.state !== 'ready' || healthToken !== mgr.healthEpoch) return
+      if (!mgr.canPoll(epoch) || !recoverable() || healthToken !== mgr.healthEpoch) return
       // 实例已被回收（Kaggle Kernel 删除 / Colab assignment 消失）：没有可恢复的对象，
       // 直接按会话结束收敛，不要再去会合点空等。
       if (result && result.alive === false) {
@@ -212,6 +225,19 @@ export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, heal
       // 继续按 tick 重试 /health，连续失败到上限后判 health_failed。
       // 若 checkAlive 已经确认不可达（alive:false），上面已按 session_ended 收敛。
       if (isWorkerProvider(mgr.provider.id)) {
+        if (mgr.provider.id === 'salad') {
+          mgr.healthLossStartedAt ||= Date.now()
+          const lostForMs = Date.now() - mgr.healthLossStartedAt
+          if (lostForMs >= mgr.options.recoveryTimeoutMs) {
+            mgr.log.warn(`salad_heartbeat_timeout elapsedMs=${lostForMs} status=${status ?? 'unknown'}`)
+            mgr.fail('health_failed', `Salad Worker 连续 ${formatDuration(lostForMs)} 无法连接` +
+              `（容器状态 ${status ?? '未知'}），恢复窗口已用尽，正在释放容器；请重新连接`)
+            return
+          }
+          mgr.healthMisses = 0
+          mgr.session.detail = `Salad Worker 暂时失联（${status ?? '状态未知'}），正在等待恢复`
+          return
+        }
         mgr.reconnectAttempts += 1
         if (mgr.reconnectAttempts > TIMEOUTS.reconnectMaxAttempts) {
           mgr.log.warn(`worker_heartbeat_giveup attempts=${mgr.reconnectAttempts} status=${status ?? 'unknown'}`)

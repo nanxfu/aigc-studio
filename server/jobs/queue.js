@@ -1623,6 +1623,20 @@ export class JobQueue {
           }
         }
 
+        // 等待中的旧会话刚进入 ready 也要检查，避免只覆盖入队时已经 ready 的情况。
+        if (usesPresetTool(job.tool ?? 'generate') && this.session.needsReplacementFor?.(job.presetId, {
+          provider: desiredProvider, variantId: job.variantId,
+        })) {
+          log.info(`session_resources_upgrade jobId=${job.id} provider=${desiredProvider} presetId=${job.presetId}`)
+          job.status = 'waiting-session'
+          job.stage = '正在为新模型调整容器资源'
+          await this.session.start(job.presetId, {
+            initiator: 'job', provider: desiredProvider, variantId: job.variantId,
+            runtimePlanBinding: job.runtimePlan, replace: true,
+          })
+          if (job.cancelRequested) throw new JobCancelled()
+          await this.waitSessionReady(job)
+        }
         const { endpoint, token } = this.session.connection()
         if (!endpoint || !token) {
           throw Object.assign(new Error('远端连接不可用'), { code: 'session_absent' })

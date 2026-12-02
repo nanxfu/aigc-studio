@@ -21,6 +21,20 @@ kaggle kernels logs <kernelId> --utf8  # kernelId 在会话快照 kernelId 字�
 
 ---
 
+## SaladCloud：切换大模型后心跳丢失或网关返回 HTML
+
+若日志包含 `ready -> warming -> ready` 后的 curl 超时、HTML 响应与 `health_failed`，先区分模型准备、Worker 连通性和容器组状态：
+
+- `/health.phase` 已回到 `ready` 且 `modelId` 为新模型，表示加载已完成，不代表图片任务已成功。显卡显存充足也不代表 CPU 卸载所需的系统内存充足。
+- Salad API 的容器组 `running` 不能证明 Worker 仍健康；API 超时也不能证明实例被回收。网关 HTML 不应被解释为模型 JSON 协议错误或直接认定 Token 失效。
+- 本次未发布修复会在提交模型任务前比较显存、系统内存和磁盘；Qwen 系统内存按保守估算由 24GiB 提至 40GiB，资源不足会先释放旧容器再重新申请。旧容器释放未确认时停止替换，避免遗留计费实例。
+- 曾就绪的会话在就绪及切模型加载期间保留默认 120 秒连续失联恢复窗口；短暂网关抖动继续重试，明确停止/不存在或超出窗口才结束并释放资源。恢复窗口内仍可能计费，用户可主动停止会话。
+- 检查残留资源时，应同时查询容器组列表、故障组是否仍存在和组织已用副本配额；不要只根据工作台的离线提示判断已停止计费。只读命令 `node --env-file=.env tools/probe-salad.mjs --json` 可查看本机配置组织/项目的资源摘要，切勿在排查时误加创建或清理参数，也不要分享 API Key / Worker Token。
+
+2026-12-02 的完整事故时间线、修复范围、历史资源核验与实测限制见 [Salad 切模型排查记录](SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。该记录中的容器数量是标注时刻的快照，不能代表此后的实时状态。源码修复需重启服务；已有安装包需重新构建，未确认最初失联由 OOM 引起。
+
+---
+
 ## 商业 API：SiliconFlow 返回 `Model disabled.`
 
 如果日志包含 `presetId=cloud:siliconflow:black-forest-labs/FLUX.1-dev` 和 `Model disabled.`，上游拒绝的是当前模型，不能据此判断 API Key 错误。重新保存同一把 Key 不会改变该模型的可用状态。

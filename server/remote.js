@@ -116,12 +116,12 @@ export function remoteEndpointUrl(endpoint, pathname) {
   return url
 }
 
-function parseJson(text) {
+function parseJson(text, warn = true) {
   try {
     return text ? JSON.parse(text) : null
   } catch (error) {
     // health / logs 的响应体不是 JSON 说明 daemon 协议已偏离，值得 warn。
-    log.warn('远端响应不是合法 JSON', error?.message ?? error)
+    if (warn) log.warn('远端成功响应不是合法 JSON', `errorType=${error?.name ?? 'Error'} bytes=${Buffer.byteLength(text ?? '')}`)
     return null
   }
 }
@@ -146,7 +146,10 @@ export async function fetchHealth(endpoint, token, timeoutMs = TIMEOUTS.remoteHe
 /** 把远端错误响应折成带 code 的 Error（/generate、/job 共用）。 */
 function remoteFailure(result, payload) {
   const remoteError = payload?.error
-  const error = new Error(remoteError?.message ?? `远端返回 ${result.status ?? '请求失败'}`)
+  const status = result.status
+  const detail = !status ? '请求失败或超时'
+    : `HTTP ${status}${!payload ? '（网关或代理返回非 JSON 响应）' : ''}`
+  const error = new Error(remoteError?.message ?? `远端${detail}`)
   error.code = remoteError?.code
   error.status = result.status
   return error
@@ -194,7 +197,7 @@ export async function submitGenerate(
     maxBytes: TIMEOUTS.bodyMaxBytes,
     signal,
   })
-  const payload = parseJson(result.text)
+  const payload = parseJson(result.text, result.ok)
   if (!result.ok) throw remoteFailure(result, payload)
   if (!payload || typeof payload !== 'object') throw new Error('远端返回了非 JSON 响应')
   if (typeof payload.job_id !== 'string' || !payload.job_id) throw new Error('远端没有返回 job_id')
@@ -223,7 +226,7 @@ async function fetchJob(
     maxBytes: TIMEOUTS.remoteGenerateMaxBytes,
     signal,
   })
-  const payload = parseJson(result.text)
+  const payload = parseJson(result.text, result.ok)
   if (!result.ok) throw remoteFailure(result, payload)
   if (!payload || typeof payload !== 'object') throw new Error('远端返回了非 JSON 响应')
   return payload

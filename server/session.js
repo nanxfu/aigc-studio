@@ -202,6 +202,12 @@ export class SessionManager {
     return this.session.state === 'ready'
   }
 
+  /** 队列串行交接时检查托管容器是否足以承载下一个模型。 */
+  needsReplacementFor(presetId, { provider, variantId } = {}) {
+    if (!this.isReady || (provider && provider !== this.provider.id)) return false
+    return this.provider.needsReplacement?.(this, this.handle, { presetId, variantId }) === true
+  }
+
   /** 当前这一轮启动是否由生成队列发起（只读，用于取消任务时判断实例归属）。 */
   get startedByJob() {
     return this.startInitiator === 'job' || this.startInitiator === 'workshop-job'
@@ -772,11 +778,13 @@ export class SessionManager {
           this.log.debug('放弃会话时释放远端实例失败（忽略）', logText(error?.message ?? error, 200))
           return { ok: false }
         })
-      if (oldProvider.id === 'colab' && released?.ok === false) {
+      if ((oldProvider.id === 'colab' && released?.ok === false)
+        || (oldProvider.id === 'salad' && released?.ok !== true)) {
+        const label = oldProvider.id === 'salad' ? 'Salad' : 'Colab'
         this.handle = handle
         this.secret = { token, topic: null }
-        this.session = { ...oldSession, state: 'error', detail: '原 Colab 实例释放未确认，请重试关机后切换来源',
-          error: { code: 'remote_error', message: 'Colab 实例尚未释放，已停止切换算力来源' } }
+        this.session = { ...oldSession, state: 'error', detail: `原 ${label} 实例释放未确认，请重试关机后切换来源`,
+          error: { code: 'remote_error', message: `${label} 实例尚未释放，已停止切换算力来源` } }
         await this.persistSession({ force: true })
         return false
       }
@@ -919,6 +927,7 @@ export class SessionManager {
 
       this.clearTimers()
       this.healthMisses = 0
+      this.healthLossStartedAt = 0
       this.reconnectAttempts = 0
       this.livenessCheck = null
       this.recoveringFromReady = false

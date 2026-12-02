@@ -90,6 +90,7 @@ export function createSessionFields(options) {
     disposeCleanup: null,
     restoring: null,
     healthMisses: 0,
+    healthLossStartedAt: 0,
     reconnectAttempts: 0,
     livenessCheck: null,
     recoveringFromReady: false,

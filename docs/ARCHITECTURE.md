@@ -150,6 +150,16 @@ Kaggle 镜像的包版本会随平台更新，插件里写死版本上限反而�
 注意 `reconnectMaxAttempts` 的语义：它限制的是「每个连续 ready 周期内允许几次重新会合」，
 每次健康检查成功都会清零，不是会话生命周期内的总次数——真正的硬上限是上面的续期窗口。
 
+#### 2.13.1 Salad 固定网关的恢复与跨模型资源检查（2026-12-02）
+
+Salad 没有 ntfy 重新会合步骤。容器组创建即返回的 DNS 先保存在 Provider 跟踪中，`pollEndpoint` 确认组状态为 `running` 后才交给健康检查，避免镜像下载阶段被当成握手失败。
+
+已就绪会话（包括切模型的 `warming`）失联时，`healthLossStartedAt` 记录连续失联起点；`checkAlive` 明确容器停止/不存在时及时结束，控制面网络异常只表示状态未知。其余情况保留端点继续探活，直到 `recoveryTimeoutMs` 窗口用尽才 `health_failed` 并释放容器；成功心跳将起点清零。它不复用私有 Worker 的重试次数上限，也不走冷启动慢节点 reallocate。
+
+模型复用由 `saladNeedsReplacement` 比较已申请的显存、系统内存与磁盘，`SessionManager.needsReplacementFor` 将判定交给串行队列。提交下一个模型任务前资源不足才替换容器，旧容器释放未确认则保留现场并中止新建。CPU 卸载的主存估算包含权重与工作区；当前 Qwen 的 40GiB 是保守配置，尚无 Salad 内存峰值验收，不将此配置视为已确认 OOM 的证据。
+
+实现见 `server/providers/salad.js`、`server/session/health-monitor.js` 与 `server/jobs/queue.js`；回归见 `test/salad-provider.mjs`、`test/jobs-provider.mjs`、`test/jobs-wait.mjs`。事故时间线见 [排查记录](SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。
+
 ### 2.14 卸载未关机的补清理
 `dispose()` 必须立刻返回（DSH 退出 / 插件热重载不能被网络等待拖住），所以 `/shutdown` 只能 best-effort。
 但如果这次通知没发出去或失败，Kaggle Kernel 会继续空转、白白消耗每周额度——这正是 0.8.1 补的缺口：

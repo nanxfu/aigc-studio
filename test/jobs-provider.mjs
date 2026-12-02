@@ -85,6 +85,30 @@ await check('显式请求来源独立于随后修改的设置，非法来源不�
   assert.equal(queue.jobs.length, 1)
 })
 
+for (const state of ['ready', 'warming']) {
+  await check(`Salad ${state} 会话切大模型在提交前升级资源，当前任务只提交一次`, async () => {
+    const session = sessionFixture('salad')
+    session.update({ state })
+    let resized = false
+    session.needsReplacementFor = (presetId) => presetId === 'qwen-image-2.1' && !resized
+    const originalStart = session.start
+    session.start = async (presetId, options) => {
+      if (options.replace) resized = true
+      return originalStart(presetId, options)
+    }
+    const queue = queueFixture(session, () => 'salad')
+    queue.runNext = async () => {}
+    let generated = 0
+    queue.generate = async () => { assert.equal(resized, true); generated += 1; return { results: [], modelId: 'qwen' } }
+    const result = queue.submit({ prompt: 'a lake', presetId: 'qwen-image-2.1', provider: 'salad' })
+    assert.equal(result.ok, true)
+    await queue.runJob(queue.jobs[0])
+    assert.equal(queue.jobs[0].status, 'done')
+    assert.equal(session.starts.filter(item => item.replace === true).length, 1)
+    assert.equal(generated, 1)
+  })
+}
+
 await check('手动跨源启动返回 session_in_use，不拆会话、不推进代次', async () => {
   const manager = new SessionManager({ ctx: {}, defaultPreset: 'sdxl-lightning', options: { provider: 'kaggle' } })
   manager.session = { ...manager.session, state: 'ready', provider: 'kaggle' }

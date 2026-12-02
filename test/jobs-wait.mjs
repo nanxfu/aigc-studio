@@ -534,6 +534,22 @@ async function main() {
 
   // ---- 远端轮询容错与幂等续接（P0-A3） ------------------------------------
 
+  await check('网关 HTML 错误保留 HTTP 状态和网络归因，JSON 业务错误继续透传', async () => {
+    const server = createServer((req, res) => {
+      const json = req.url.includes('business')
+      res.writeHead(json ? 400 : 403, { 'content-type': json ? 'application/json' : 'text/html' })
+      res.end(json ? JSON.stringify({ error: { code: 'oom', message: '显存不足' } }) : '<!DOCTYPE html><title>Forbidden</title>')
+    })
+    const port = await listen(server)
+    try {
+      const endpoint = `http://127.0.0.1:${port}`
+      await assert.rejects(submitGenerate(endpoint, 'test-token', {}), error =>
+        error.status === 403 && /HTTP 403.*网关或代理/.test(error.message) && !/Unexpected token/.test(error.message))
+      await assert.rejects(submitGenerate(`${endpoint}/business`, 'test-token', {}), error =>
+        error.status === 400 && error.code === 'oom' && error.message === '显存不足')
+    } finally { await closeServer(server) }
+  })
+
   await check('轮询容错：连续失败超过旧上限（6 次）后恢复，任务仍成功', async () => {
     const remote = await startFlakyRemote()
     try {

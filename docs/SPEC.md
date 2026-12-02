@@ -96,6 +96,17 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 远端 daemon 的 `claim_timeout_sec`（默认 600 秒）兜底：启动后没有任何带 Token 的 Host 请求就自行退出，
 避免空转到 `idle_timeout_sec` 才释放 GPU 配额。
 
+#### 1.1.1 SaladCloud 容器资源与心跳恢复（2026-12-02，未发布）
+
+- 创建时已分配 Gateway DNS 不代表 Worker 就绪：Provider 先返回不含可连接地址的句柄，由 `pollEndpoint` 确认容器组进入 `running` 后才开始 `/health` 握手。
+- 资源估算由 `saladResourcesFor(presetId, variantId)` 统一提供。CPU 卸载模型在大模型基础内存下限之上，按权重体积加工作区并向上取整预留系统内存；Qwen-Image 2.1 当前估算申请 40GiB，尚非 Salad 真机内存验收结果。
+- 容器句柄在 Host 内存中保存已申请的 `vramGb / memoryMb / storageGb`。串行队列在模型任务提交远端前检查三项容量，包括等待中的旧会话刚进入 `ready` 的情况；充足则复用，不足则通过 `replace` 释放旧容器并重新申请。容量字段不新增到公开会话契约，也不改变 v2 持久化句柄格式。
+- 原 Salad 容器释放未确认时中止替换，保留原句柄、连接令牌及待清理线索，以 `error / remote_error` 呈现；不继续创建可能同时计费的新容器。
+- 曾进入 `ready` 的 Salad 会话在 `ready / warming` 失联时保留地址并继续探活，使用 `recoveryTimeoutMs`（默认取 `TIMEOUTS.recoveryMs`）限制连续失联时长。控制面超时或异常响应属于状态未知；明确停止或不存在可立即结束，恢复窗口用尽才以 `health_failed` 释放容器。一次成功心跳重置窗口，既不按快速重试次数判死，也不无限等待。
+- `/generate` 与 `/job` 收到网关 HTML 或 curl 失败时保留 HTTP / 网络归因，不记为成功响应的 JSON 协议错误；远端 JSON 业务错误继续透传原始 `code / message`。
+
+默认值见 `shared/contract.js`，实现与回归入口、历史现场及实测限制见 [Salad 切模型排查记录](SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。本节不改变产品版本或 Host↔Worker 协议版本。
+
 ### 1.2 任务状态（Job Status）
 
 | `status` | 含义 |
