@@ -20,7 +20,7 @@
  */
 
 import { LIMITS, PROVIDERS, RATIO_IDS } from '../../shared/contract.js'
-import { modelCatalogText, providerDisplayName, supportsReferenceOf } from '../../shared/models-guide.js'
+import { modelCatalogText, promptGuideOf, providerDisplayName, supportsReferenceOf } from '../../shared/models-guide.js'
 import { localGpuModelStateOf } from '../../shared/local-gpu-assets.js'
 
 function localModelLines(input) {
@@ -179,7 +179,11 @@ function presetLine(preset) {
   if (!preset || typeof preset !== 'object' || !preset.id) return []
   const ability = supportsReferenceOf(preset) ? '支持原生参考图' : '不支持原生参考图'
   const label = preset.label && preset.label !== preset.id ? `${preset.label} / ` : ''
-  return [`- 当前表单模型：${label}${preset.id}（${ability}）`]
+  const guide = promptGuideOf(preset)
+  return [
+    `- 当前表单模型：${label}${preset.id}（${ability}）`,
+    ...(guide ? [`- 当前模型提示词要点：${guide}`] : []),
+  ]
 }
 
 /** 队列摘要 → 给模型看的等待预期。 */

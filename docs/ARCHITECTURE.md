@@ -300,7 +300,8 @@ daemon 与 Host 出图路由都按 `reference.maxBytes + mask.maxBytes` 推导�
 | 函数 | 职责 |
 | :--- | :--- |
 | `promptStyleName(style)` | 提示词配方的展示名（Danbooru 标签 / 自然语言 / 简短短语） |
-| `promptStyleRule(preset)` | 当前模型的英文提示词书写规则（中文句，直接进 system prompt） |
+| `promptGuideOf(preset)` | 读取 `models/*.json` 可选的 `promptGuide` 单模型提示词细则 |
+| `promptStyleRule(preset)` | 当前模型的提示词书写规则（含 `promptStyle`、`qualityPrefix` 与 `promptGuide`，中文句，直接进 system prompt） |
 | `negativePromptActive(preset, cfg)` | 当前配置下负向词是否生效，Host 与 Client 共用 |
 | `negativeGuidance(preset, cfg)` | 给大模型的负向词一句话指导（无能力时要求用正面描述表达排除意图） |
 | `modelUsageLine(preset)` / `modelCatalogText(options?)` | 单模型 / 全库用法摘要（写法、步数、CFG、负向词、垫图、耗时、定位）；目录可按 `textToImageOnly`（剔除 `inpaintOnly`）与 `provider`（算力来源能力位）过滤 |
@@ -308,7 +309,7 @@ daemon 与 Host 出图路由都按 `reference.maxBytes + mask.maxBytes` 推导�
 
 消费方：
 
-- Host 助手层：`server/intent.js` 拼系统提示词并约束 `negative`，`server/enhance.js` 选润色口径，`server/tools.js` 生成 `imagen_generate` 的模型说明；
+- Host 助手层：`server/agent/prompt.js` 注入当前模型与目录的 `promptGuide`，`server/intent.js` 拼系统提示词并约束 `negative`，`server/enhance.js` 选润色口径，`server/tools.js` 生成 `imagen_generate` 的模型说明；
 - 客户端：`web/logic/preset.js` 等按 `negativePromptActive()` 决定「排除项」显隐与提交时是否携带；
 - 测试：直接断言规则本身，不重复抄一份模型事实。
 

@@ -30,6 +30,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "blurry, low quality, deformed, extra limbs",
     "promptStyle": "concise",
     "qualityPrefix": "",
+    "promptGuide": "SDXL 4 步极速模型（CFG=0 不消费负向词）：用 25~35 词以内凝练英文短语，先主体与动作，再场景、主光源与画风；忌长从句、空泛质量词与 no xxx，用正面视觉词表达干净构图。",
     "loraLoader": "sdxl-lora",
     "supportsChinese": false,
     "supportsImg2Img": true,
@@ -60,9 +61,9 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 2.61,
     "size": 1024,
-    "steps": 4,
+    "steps": 5,
     "stepRange": null,
-    "cfg": 1,
+    "cfg": 1.5,
     "cfgRange": {
       "min": 1,
       "max": 2
@@ -71,9 +72,10 @@ export const PUBLIC_PRESETS = [
     "loadSeconds": 9.1,
     "steadySeconds": 43.76,
     "tier": "fast",
-    "negativeHint": "blurry, low quality, deformed, extra limbs",
+    "negativeHint": "blurry, low quality, plastic skin, airbrushed, deformed, extra limbs",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "SDXL 写实人像/摄影模型（CLIP 77-token 窗口）：英文控制在 45~65 词以内，核心主体、光影、镜头与肤质放前 30 词；善用实拍镜头与真实纹理词（如 50mm lens, natural skin texture, pores, raking light），避免冗长散文；禁用正向否定词（勿写 no plastic look），排除项写进 negative（CFG>1 生效）。极速档（5 步）聚焦单主体与主光源，质量原版（30 步）可展开复杂材质与环境层次。",
     "loraLoader": "sdxl-gguf",
     "supportsChinese": false,
     "supportsImg2Img": true,
@@ -251,6 +253,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "2 步轻量 DiT（Gemma-2 编码器，不支持负向词）：用 30~60 词清晰自然英文短句描述主体、场景、色调与风格；适合快速构图与氛围探索，避免塞入过多复杂多人交互或细小文字。",
     "loraLoader": "sana-sprint",
     "supportsChinese": false,
     "supportsImg2Img": false,
@@ -290,6 +293,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "6B S3-DiT + Qwen3-4B（支持中英双语与画面文字渲染，不支持负向词）：用 40~100 词自然段落写清主体、环境、光线与镜头；渲染文字时用双引号精确写出文字内容与位置；用正面细节替代否定词。",
     "loraLoader": "zimage",
     "supportsChinese": true,
     "supportsImg2Img": true,
@@ -387,6 +391,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "7B DiT + Qwen3-VL-8B（强自然语言、中英排版与多图参考）：支持 50~150 词结构化中英文段落；海报/文字场景用双引号写清文案、字号层级与版面位置；参考编辑时写明保留与修改区域；支持负向词（CFG>1 生效）。",
     "loraLoader": "qwen-image-2.1",
     "supportsChinese": true,
     "supportsImg2Img": false,
@@ -464,6 +469,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "FLUX.2 4B（原生支持中文与多图参考，不支持负向词）：用 40~110 词具体自然语言描写主体、空间关系、材质与摄影光线，忌堆砌 masterpiece/8k 等 SD 标签；挂参考图时写清要保留的主体、服饰或风格；绝不写 no xxx；极速 4 步档聚焦核心构图，质量 Base 档（50 步）可写细腻材质与复杂光影。",
     "loraLoader": "flux2",
     "supportsChinese": true,
     "supportsImg2Img": false,
@@ -660,6 +666,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "FLUX.2 9B（高质感商业摄影/美术与多图参考，不支持负向词）：用 50~130 词精确自然语言交代主体神态、景别焦段、主辅光方向、材质反光与色彩分级，忌堆砌空泛质量词与否定词；多图参考时清晰指代各参考元素；质量 Base 档（50 步）适合高要求精细材质与复杂场景。",
     "loraLoader": "flux2",
     "supportsChinese": false,
     "supportsImg2Img": false,
@@ -884,6 +891,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "",
     "promptStyle": "danbooru",
     "qualityPrefix": "masterpiece, best quality",
+    "promptGuide": "二次元专用 DiT（10 步，支持负向词）：以「masterpiece, best quality」开头，按 Danbooru 英文逗号标签顺序书写（人数主体 → 发型瞳色服饰 → 动作神态 → 场景背景 → 构图光影 → 画风），可辅以简短动作短语；避免长篇散文，需要时在 negative 写 worst quality, low quality, bad anatomy。",
     "loraLoader": "anima",
     "supportsChinese": false,
     "supportsImg2Img": false,
@@ -930,6 +938,7 @@ export const PRESETS = [
     "negativeHint": "blurry, low quality, deformed, extra limbs",
     "promptStyle": "concise",
     "qualityPrefix": "",
+    "promptGuide": "SDXL 4 步极速模型（CFG=0 不消费负向词）：用 25~35 词以内凝练英文短语，先主体与动作，再场景、主光源与画风；忌长从句、空泛质量词与 no xxx，用正面视觉词表达干净构图。",
     "loraLoader": "sdxl-lora",
     "supportsChinese": false,
     "supportsImg2Img": true,
@@ -982,9 +991,9 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": 2.61,
     "size": 1024,
-    "steps": 4,
+    "steps": 5,
     "stepRange": null,
-    "cfg": 1,
+    "cfg": 1.5,
     "cfgRange": {
       "min": 1,
       "max": 2
@@ -993,9 +1002,10 @@ export const PRESETS = [
     "loadSeconds": 9.1,
     "steadySeconds": 43.76,
     "tier": "fast",
-    "negativeHint": "blurry, low quality, deformed, extra limbs",
+    "negativeHint": "blurry, low quality, plastic skin, airbrushed, deformed, extra limbs",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "SDXL 写实人像/摄影模型（CLIP 77-token 窗口）：英文控制在 45~65 词以内，核心主体、光影、镜头与肤质放前 30 词；善用实拍镜头与真实纹理词（如 50mm lens, natural skin texture, pores, raking light），避免冗长散文；禁用正向否定词（勿写 no plastic look），排除项写进 negative（CFG>1 生效）。极速档（5 步）聚焦单主体与主光源，质量原版（30 步）可展开复杂材质与环境层次。",
     "loraLoader": "sdxl-gguf",
     "supportsChinese": false,
     "supportsImg2Img": true,
@@ -1532,7 +1542,7 @@ export const PRESETS = [
     "runtimePlans": [
       {
         "id": "lightning-local-q4",
-        "revision": 2,
+        "revision": 3,
         "editionId": "lightning",
         "tierIds": [
           "fast"
@@ -1586,16 +1596,16 @@ export const PRESETS = [
           }
         ],
         "sampling": {
-          "steps": 4,
-          "cfg": 1,
+          "steps": 5,
+          "cfg": 1.5,
           "stepRange": null,
           "cfgRange": {
             "min": 1,
             "max": 2
           },
           "scheduler": {
-            "sampleMethod": "euler_a",
-            "scheduler": "discrete"
+            "sampleMethod": "euler",
+            "scheduler": "sgm_uniform"
           }
         },
         "capabilities": {
@@ -1631,11 +1641,11 @@ export const PRESETS = [
             "local-q4"
           ]
         },
-        "digest": "90d24f07a4c30de160957256d233fa134ebc13fb960b732eca0fb5a76cd55304"
+        "digest": "b660978be70d45116c8ebd0178120009846af3ed66b4ab09f43beede019f4e8e"
       },
       {
         "id": "lightning-local-q8",
-        "revision": 2,
+        "revision": 3,
         "editionId": "lightning",
         "tierIds": [
           "fast"
@@ -1689,16 +1699,16 @@ export const PRESETS = [
           }
         ],
         "sampling": {
-          "steps": 4,
-          "cfg": 1,
+          "steps": 5,
+          "cfg": 1.5,
           "stepRange": null,
           "cfgRange": {
             "min": 1,
             "max": 2
           },
           "scheduler": {
-            "sampleMethod": "euler_a",
-            "scheduler": "discrete"
+            "sampleMethod": "euler",
+            "scheduler": "sgm_uniform"
           }
         },
         "capabilities": {
@@ -1732,7 +1742,7 @@ export const PRESETS = [
             "local-q8"
           ]
         },
-        "digest": "03ec7b0cfc1c214a12cc9e0b7e7ed37269c1589adb452d5194b4b32124b65f58"
+        "digest": "813a48b90ffd197636603c748b26ac7844290e86311abdef40b2db4f4524cdc1"
       },
       {
         "id": "base-cloud",
@@ -1911,7 +1921,7 @@ export const PRESETS = [
       },
       {
         "id": "base-local-q4",
-        "revision": 1,
+        "revision": 2,
         "editionId": "base",
         "tierIds": [
           "quality"
@@ -1980,7 +1990,7 @@ export const PRESETS = [
             "max": 7
           },
           "scheduler": {
-            "sampleMethod": "dpmpp2m",
+            "sampleMethod": "dpm++2m",
             "scheduler": "karras"
           }
         },
@@ -2045,11 +2055,11 @@ export const PRESETS = [
             }
           }
         },
-        "digest": "859fc80cd8b4c02ebd49c5a265f6c1eb7dffcfaddf851fcce4eac8246bd7ff96"
+        "digest": "f91e6956d19b79dd608cb538658def8e45288c28563a104e493227ff3eacfed4"
       },
       {
         "id": "base-local-q8",
-        "revision": 1,
+        "revision": 2,
         "editionId": "base",
         "tierIds": [
           "quality"
@@ -2118,7 +2128,7 @@ export const PRESETS = [
             "max": 7
           },
           "scheduler": {
-            "sampleMethod": "dpmpp2m",
+            "sampleMethod": "dpm++2m",
             "scheduler": "karras"
           }
         },
@@ -2183,7 +2193,7 @@ export const PRESETS = [
             }
           }
         },
-        "digest": "76a9e9543fc3105e1c4a4005f1ee41e7e2669868e26ce198732136fbcce74560"
+        "digest": "3aa63452a3188472e770c0d6ae82885c0e095cf16fcf6c0899a71cd7127ec0b1"
       }
     ],
     "runtimePolicy": {
@@ -2282,6 +2292,7 @@ export const PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "2 步轻量 DiT（Gemma-2 编码器，不支持负向词）：用 30~60 词清晰自然英文短句描述主体、场景、色调与风格；适合快速构图与氛围探索，避免塞入过多复杂多人交互或细小文字。",
     "loraLoader": "sana-sprint",
     "supportsChinese": false,
     "supportsImg2Img": false,
@@ -2339,6 +2350,7 @@ export const PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "6B S3-DiT + Qwen3-4B（支持中英双语与画面文字渲染，不支持负向词）：用 40~100 词自然段落写清主体、环境、光线与镜头；渲染文字时用双引号精确写出文字内容与位置；用正面细节替代否定词。",
     "loraLoader": "zimage",
     "supportsChinese": true,
     "supportsImg2Img": true,
@@ -2568,6 +2580,7 @@ export const PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "7B DiT + Qwen3-VL-8B（强自然语言、中英排版与多图参考）：支持 50~150 词结构化中英文段落；海报/文字场景用双引号写清文案、字号层级与版面位置；参考编辑时写明保留与修改区域；支持负向词（CFG>1 生效）。",
     "loraLoader": "qwen-image-2.1",
     "supportsChinese": true,
     "supportsImg2Img": false,
@@ -3312,6 +3325,7 @@ export const PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "FLUX.2 4B（原生支持中文与多图参考，不支持负向词）：用 40~110 词具体自然语言描写主体、空间关系、材质与摄影光线，忌堆砌 masterpiece/8k 等 SD 标签；挂参考图时写清要保留的主体、服饰或风格；绝不写 no xxx；极速 4 步档聚焦核心构图，质量 Base 档（50 步）可写细腻材质与复杂光影。",
     "loraLoader": "flux2",
     "supportsChinese": true,
     "supportsImg2Img": false,
@@ -4986,6 +5000,7 @@ export const PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
+    "promptGuide": "FLUX.2 9B（高质感商业摄影/美术与多图参考，不支持负向词）：用 50~130 词精确自然语言交代主体神态、景别焦段、主辅光方向、材质反光与色彩分级，忌堆砌空泛质量词与否定词；多图参考时清晰指代各参考元素；质量 Base 档（50 步）适合高要求精细材质与复杂场景。",
     "loraLoader": "flux2",
     "supportsChinese": false,
     "supportsImg2Img": false,
@@ -5597,6 +5612,7 @@ export const PRESETS = [
     "negativeHint": "",
     "promptStyle": "danbooru",
     "qualityPrefix": "masterpiece, best quality",
+    "promptGuide": "二次元专用 DiT（10 步，支持负向词）：以「masterpiece, best quality」开头，按 Danbooru 英文逗号标签顺序书写（人数主体 → 发型瞳色服饰 → 动作神态 → 场景背景 → 构图光影 → 画风），可辅以简短动作短语；避免长篇散文，需要时在 negative 写 worst quality, low quality, bad anatomy。",
     "loraLoader": "anima",
     "supportsChinese": false,
     "supportsImg2Img": false,

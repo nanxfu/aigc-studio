@@ -26,6 +26,7 @@
   "negativeHint": "",
   "promptStyle": "natural",
   "qualityPrefix": "",
+  "promptGuide": "7B DiT + Qwen3-VL-8B（强自然语言、中英排版与多图参考）：支持 50~150 词结构化中英文段落；海报/文字场景用双引号写清文案、字号层级与版面位置；参考编辑时写明保留与修改区域；支持负向词（CFG>1 生效）。",
   "supportsChinese": true,
   "supportsImg2Img": false,
   "supportsReference": true,

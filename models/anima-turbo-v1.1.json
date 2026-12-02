@@ -23,6 +23,7 @@
   "negativeHint": "",
   "promptStyle": "danbooru",
   "qualityPrefix": "masterpiece, best quality",
+  "promptGuide": "二次元专用 DiT（10 步，支持负向词）：以「masterpiece, best quality」开头，按 Danbooru 英文逗号标签顺序书写（人数主体 → 发型瞳色服饰 → 动作神态 → 场景背景 → 构图光影 → 画风），可辅以简短动作短语；避免长篇散文，需要时在 negative 写 worst quality, low quality, bad anatomy。",
   "supportsChinese": false,
   "supportsImg2Img": false,
   "supportsReference": false,

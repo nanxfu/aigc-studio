@@ -22,6 +22,7 @@
   "negativeHint": "",
   "promptStyle": "natural",
   "qualityPrefix": "",
+  "promptGuide": "6B S3-DiT + Qwen3-4B（支持中英双语与画面文字渲染，不支持负向词）：用 40~100 词自然段落写清主体、环境、光线与镜头；渲染文字时用双引号精确写出文字内容与位置；用正面细节替代否定词。",
   "supportsChinese": true,
   "supportsImg2Img": true,
   "supportsReference": false,

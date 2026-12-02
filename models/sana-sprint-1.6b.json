@@ -23,6 +23,7 @@
   "negativeHint": "",
   "promptStyle": "natural",
   "qualityPrefix": "",
+  "promptGuide": "2 步轻量 DiT（Gemma-2 编码器，不支持负向词）：用 30~60 词清晰自然英文短句描述主体、场景、色调与风格；适合快速构图与氛围探索，避免塞入过多复杂多人交互或细小文字。",
   "supportsChinese": false,
   "supportsImg2Img": false,
   "supportsReference": false,

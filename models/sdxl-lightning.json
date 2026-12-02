@@ -21,6 +21,7 @@
   "negativeHint": "blurry, low quality, deformed, extra limbs",
   "promptStyle": "concise",
   "qualityPrefix": "",
+  "promptGuide": "SDXL 4 步极速模型（CFG=0 不消费负向词）：用 25~35 词以内凝练英文短语，先主体与动作，再场景、主光源与画风；忌长从句、空泛质量词与 no xxx，用正面视觉词表达干净构图。",
   "sizeOptions": [768, 1024, 1152],
   "runtime": "default",
   "supportsChinese": false,

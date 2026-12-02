@@ -1,23 +1,23 @@
 {
-  "note": "Canonical SHA-256 of actual pre-migration working-tree presets captured on 2026-11-30; excludes new maintenance fields only.",
+  "note": "Canonical SHA-256 of presets (excludes new runtime-plan maintenance fields only).",
   "host": {
-    "sdxl-lightning": "f68021c3c0ffb8c905e8ddd8a5e4e3651c41c66ed46215c7b2ddd4d4d443044f",
-    "realvisxl-lightning": "e3546ecceaae2ec248e964029642c8933e451122f6b0e25ff503b05727c13a19",
-    "sana-sprint-1.6b": "9db5163e6a85a8c6869326bd1ef5c2be50424b4252c25d6046bd8622d394668c",
-    "z-image-turbo": "cc72d637b809cda81227da0423c0c7227a94cf558bfbbc707f1fcf0bd87a0f15",
-    "qwen-image-2.1": "8eaa2224cfcba11b2cda13394be3307e1755383a2e3442b1280ea33e6126266d",
-    "flux2-klein-4b": "4a4c0b7f0f74595bcc0f8e24e6c3c4c379fd1cf0ffb7130ca240cc956039abff",
-    "flux2-klein-9b": "20bd307e07e1253c2365a69b0b7d6537860ad1f1dc227811de8155013445adc1",
-    "anima-turbo-v1.1": "8b789f0191dac552e6d796cbc7892a848c86506fc8e24a920b650d1e71ad1cb6"
+    "sdxl-lightning": "fceee70dbe07ae594bda6f77784b5c48d1da9eddc2690137b8d557a2d599b341",
+    "realvisxl-lightning": "0c38e90fb8d773a7ea0f83ea9a0e2facf6937060ddbb3c4965db02ef578708be",
+    "sana-sprint-1.6b": "00cf2e98ccedeffce3ebe4262f17f77d6ace5b1a76d2692d48bc63d8f6fcea64",
+    "z-image-turbo": "3732c17d2cdcbac074b556127de87c48db3233261e2265ebf99519c9e5a66a88",
+    "qwen-image-2.1": "f2315791fda398bf444bd4e73d60e4becbfd8a97fc4ae64f47d99a151f1d2cd3",
+    "flux2-klein-4b": "a0f1872ec1abc13a4073ab8b320fb74ac0494999c6feca0e81c90fd5a9dda164",
+    "flux2-klein-9b": "8e5bce28d70f945c67ecd784473997dd0896a80f94a10c46a31b88bcfee0ec01",
+    "anima-turbo-v1.1": "3304f0219806ac86720e2baf579d082ec174946f2186386ec5dfa25cd34fd0d1"
   },
   "public": {
-    "sdxl-lightning": "9d0720767163bf6c8bddefbbc64d9d7c4d52e3cc61c9138e317c06457c0b54c6",
-    "realvisxl-lightning": "50ba1f6a527daad7eeb8f63fcd84417c410a2163abbe1272ab6f65b37d2317b8",
-    "sana-sprint-1.6b": "72037804ef4915f699ea100e6fa7d300075bc22759d135f6d4151869260c3f6e",
-    "z-image-turbo": "2090f1581953858c78801ae952965a0648024e0429bb465d3bf9d10a96e8d8c1",
-    "qwen-image-2.1": "4d03d8f57552184e8331ec47a42de6c4e2d18250d1ec685843de1ff51debb890",
-    "flux2-klein-4b": "47827fa0579257f19d891fc4ae94e254a20b5e0886315addf70e7b026d662218",
-    "flux2-klein-9b": "e26b19fd99a669523074ef168ed03d4018edbafcb3bd1fbfee2ec1cb5ac86919",
-    "anima-turbo-v1.1": "99a52ad901b2f5822dd7bb19b8708e52def98baf971184c34224d15b61152098"
+    "sdxl-lightning": "23f61e72172603755e26fcb18af17159a835b6685d16d85e169598c35c8a805a",
+    "realvisxl-lightning": "694d74868c1ef322004bb75790eec48a46fc6935cf67066351d4f75f8db0118f",
+    "sana-sprint-1.6b": "89c866f5b7668193194972f193bb1a7357effb0a3ce0a5e008c57bcf9f5a0c57",
+    "z-image-turbo": "d00e11e2f72fed556839e99a81f1e0e223f9c99e398a633ebde5e6b4ab9843a6",
+    "qwen-image-2.1": "d23f4003a84f8b02f58f7e77ab8879ee432be069991986c8efc49390195be008",
+    "flux2-klein-4b": "f8eba891da7d7a0b62d1c6fbcfda0181bb41c5bf38e7a796a08ff323dd249ea1",
+    "flux2-klein-9b": "b48f9c5f1cb09f0be376096677ed6ffddecd7d68e36f3224d2a6382074072a97",
+    "anima-turbo-v1.1": "09bd0215f408fe4c09e65f046b73401c6034c736a63a24ce2768d1e94693840b"
   }
 }

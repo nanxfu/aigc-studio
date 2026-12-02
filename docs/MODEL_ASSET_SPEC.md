@@ -84,7 +84,7 @@
 | `label` / `family` / `short` / `description` | 界面用的人类数据：完整商业名 / 家族徽标 / 触发器短名 / 双语定位描述 |
 | `params` / `license` / `licenseKind` / `gated` / `gpus` / `tier` | 说明与筛选用的人类数据 |
 | `size` / `steps` / `cfg` / `sizeOptions` / `negativeHint` | 推荐默认参数 |
-| `promptStyle` / `qualityPrefix` | 提示词配方：提示词的书写口径与质量词前缀，见 §2.1 |
+| `promptStyle` / `qualityPrefix` / `promptGuide` | 提示词配方：提示词的书写口径、质量词前缀与单模型细则，见 §2.1 |
 | `runtime` | 运行时底座。当前只允许 `"default"`（统一验证过的环境） |
 | `supportsImg2Img` | 图生图（垫图重绘）能力。可缺省，缺省按 `false`；只有能用 `AutoPipelineForImage2Image.from_pipe` 复用整管的模型才能标 `true`，见 §2.2 |
 | `supportsInpaint` | 局部重绘（涂抹蒙版）能力。可缺省，缺省按 `false`；只有能用 `AutoPipelineForInpainting.from_pipe` 复用同一底座的模型才能标 `true`，且必须同时 `supportsImg2Img = true`，见 §2.2 |
@@ -120,26 +120,27 @@
   `configRepo` / `configSubfolder`（从原仓读取模型结构配置）；Text Encoder 与 VAE 仍由
   `from_pretrained` 从 `base` 加载。见 §2.7。
 
-### 2.1 提示词配方（promptStyle / qualityPrefix）
+### 2.1 提示词配方（promptStyle / qualityPrefix / promptGuide）
 
-九个预设都按英文提示词训练，但不同模型对提示词的书写口径不同。这两个字段只描述“怎么写给这个模型看”，不参与远端加载。
+各预设的文本编码器与训练配方差异较大，这三个字段只描述“怎么写给这个模型看”，不参与远端加载。
 
 | 字段 | 说明 |
 | :--- | :--- |
 | `promptStyle` | 提示词书写口径，只允许 `danbooru` / `natural` / `concise`（见下表） |
-| `qualityPrefix` | 质量词前缀，字符串，可为空串；非空时写在提示词最前面（如 `masterpiece, best quality, highres`） |
+| `qualityPrefix` | 质量词前缀，字符串，可为空串；非空时写在提示词最前面（如 `masterpiece, best quality`） |
+| `promptGuide` | 可选，非空字符串；按模型架构补充词数窗口、镜头/标签写法、否定词处理、文字排版、参考图与蒸馏/原版差异等细则 |
 
 `promptStyle` 取值：
 
 | 取值 | 含义 | 要求 |
 | :--- | :--- | :--- |
 | `danbooru` | Danbooru 标签流模型（如 `anima-turbo-v1.1`） | 英文逗号分隔的标签：质量词前缀、主体、外观、场景、构图、光影；不写完整句子 |
-| `natural` | 自然语言段落型模型（`sana-sprint-1.6b` / `z-image-turbo` / `qwen-image-2.1` / FLUX 等） | 一到两句完整英文句子：主体、环境、光线、材质、镜头 |
+| `natural` | 自然语言段落型模型（`realvisxl-lightning` / `sana-sprint-1.6b` / `z-image-turbo` / `qwen-image-2.1` / FLUX 等） | 完整自然语言描述：主体、环境、光线、材质、镜头（具体词数上限与禁忌见各模型 `promptGuide`） |
 | `concise` | 少步快速模型（如 `sdxl-lightning` 的 4 步档） | 简短英文短语（约 25 词以内），优先主体、场景与光影，少用修辞 |
 
-消费方：`server/intent.js` 的对话意图解析按当前预设的这两个字段动态约束宿主模型，要求 `prompt` 永远是英文；`qualityPrefix` 会作为固定质量词要求写进提示词开头。中文只出现在确认卡的 `summary`（UI 语言摘要）里，不进入发给模型的提示词。
+消费方：`shared/models-guide.js` 统一读取这三个字段，供 `server/agent/prompt.js`（创作 Agent）、`server/enhance.js`（润色/揉合）与 `server/intent.js`（意图解析）注入系统提示词。
 
-校验：`tools/build-assets.mjs` 要求两个字段必须存在，且 `promptStyle` 必须在上表枚举内；`npm run models:check` 会一并校验。
+校验：`tools/build-assets.mjs` 要求 `promptStyle` / `qualityPrefix` 必须存在且 `promptStyle` 在上表枚举内，`promptGuide` 显式声明时必须为非空字符串；`npm run models:check` 会一并校验。
 
 ### 2.2 图生图与局部重绘能力（supportsImg2Img / supportsInpaint）
 

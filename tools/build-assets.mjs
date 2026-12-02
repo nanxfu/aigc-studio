@@ -460,6 +460,9 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       if (new Set(tags).size !== tags.length) fail(`${where} 的 sceneTags 含重复项`)
     }
 
+    if ('promptGuide' in model && (typeof model.promptGuide !== 'string' || !model.promptGuide.trim())) {
+      fail(`${where} 的 promptGuide 必须是非空字符串（不声明就整块省略）`)
+    }
     const maintained = stampRuntimePlans(model)
     for (const plan of maintained.runtimePlans || []) {
       for (const evidence of maintained.runtimePolicy[plan.id].validation.evidence) {
@@ -550,6 +553,7 @@ function projectPresets(models) {
       negativeHint: model.negativeHint,
       promptStyle: model.promptStyle,
       qualityPrefix: model.qualityPrefix,
+      ...(typeof model.promptGuide === 'string' && model.promptGuide.trim() ? { promptGuide: model.promptGuide.trim() } : {}),
       loraLoader: model.pipeline.loader,
       // 中文提示词原生理解能力：面板据此显示语言能力标记与英文提醒，助手决定是否免翻译。
       supportsChinese: model.supportsChinese === true,

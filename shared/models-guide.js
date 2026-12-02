@@ -27,28 +27,35 @@ export function promptStyleName(style) {
   return PROMPT_STYLE_NAMES[style] ?? '通用英文'
 }
 
+/** 单模型精细提示词说明（来自 `models/*.json` 的可选 `promptGuide` 字段）。 */
+export function promptGuideOf(preset) {
+  return preset && typeof preset.promptGuide === 'string' ? preset.promptGuide.trim() : ''
+}
+
 /**
  * 当前模型的提示词书写规则（中文，直接进 system prompt）。
  *
- * 参数来自模型资产的 `promptStyle` 与 `qualityPrefix`，不再由调用方手写分支；
+ * 参数来自模型资产的 `promptStyle`、`qualityPrefix` 与可选 `promptGuide`，不再由调用方手写分支；
  * 未知配方回落到通用英文要求。
  */
 export function promptStyleRule(preset) {
   const style = preset && typeof preset === 'object' && preset.promptStyle ? preset.promptStyle : ''
   const prefix = preset && typeof preset.qualityPrefix === 'string' ? preset.qualityPrefix.trim() : ''
+  const guide = promptGuideOf(preset)
+  const suffix = guide ? ` 模型细则：${guide}` : ''
   if (style === 'danbooru') {
     const head = prefix ? `质量词前缀固定为「${prefix}」，写在最前面；` : ''
-    return `按 Danbooru 标签风格书写：${head}随后依次是主体、外观、场景、构图、光影，全部是英文逗号分隔的短语，不要写完整句子。`
+    return `按 Danbooru 标签风格书写：${head}随后依次是主体、外观、场景、构图、光影，全部是英文逗号分隔的短语，不要写完整句子。${suffix}`
   }
   if (style === 'natural') {
     const head = prefix ? `先写质量词「${prefix}」，再写画面；` : ''
-    return `用英文自然语言段落书写：${head}一到两句完整句子写清主体、环境、光线、材质与镜头。`
+    return `用英文自然语言段落书写：${head}一到两句完整句子写清主体、环境、光线、材质与镜头。${suffix}`
   }
   if (style === 'concise') {
     const head = prefix ? `质量词前缀「${prefix}」；` : ''
-    return `用简短英文短语书写（约 25 个词以内）：${head}优先主体、场景与光影，避免堆砌形容词与修辞。`
+    return `用简短英文短语书写（约 25 个词以内）：${head}优先主体、场景与光影，避免堆砌形容词与修辞。${suffix}`
   }
-  return '用英文书写，具体、可直接用于文生图。'
+  return `用英文书写，具体、可直接用于文生图。${suffix}`
 }
 
 function effectiveCfgOf(preset, cfg) {
@@ -159,6 +166,7 @@ export function modelUsageLine(preset) {
     ? (negativePromptActive(preset, cfg) ? '可用负向词' : '负向词默认留空')
     : '不支持负向词'
   const restriction = presetProviderRestrictionOf(preset)
+  const guide = promptGuideOf(preset)
   const parts = [
     `${label}（${preset.id}${family}）`,
     `${preset.steps ?? '—'} 步`,
@@ -170,6 +178,7 @@ export function modelUsageLine(preset) {
     restriction ? `仅 ${providerDisplayName(restriction)}` : '',
     preset.gated === true ? '需 HF Token' : '',
     description ? `定位：${description}` : '',
+    guide ? `提示词要点：${guide}` : '',
   ].filter(Boolean)
   return `- ${parts.join(' · ')}`
 }
