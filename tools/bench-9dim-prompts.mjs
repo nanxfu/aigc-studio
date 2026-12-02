@@ -154,4 +154,8 @@ export const POSTER_DIM_BY_MODEL = Object.freeze({
   'flux2-klein-4b': '05-material-refraction',
   'flux2-klein-9b': '07-surreal-fusion',
   'anima-turbo-v1.1': '04-anime-action',
+  'chroma1-hd': '07-surreal-fusion',
+  'biglust-v16': '02-photoreal-portrait',
+  'lustify-endgame-dmd2': '05-material-refraction',
+  'wai-nsfw-illustrious': '04-anime-action',
 })

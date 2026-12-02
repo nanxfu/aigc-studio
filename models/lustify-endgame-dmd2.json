@@ -16,24 +16,24 @@
   "gpus": 1,
   "tier": "fast",
   "size": 1024,
-  "steps": 6,
+  "steps": 25,
   "stepRange": {
     "min": 4,
-    "max": 12,
+    "max": 40,
     "step": 1,
-    "fast": 4,
-    "balanced": 6,
-    "fine": 8
+    "fast": 6,
+    "balanced": 25,
+    "fine": 32
   },
-  "cfg": 1.5,
+  "cfg": 5,
   "cfgRange": {
     "min": 1,
-    "max": 3
+    "max": 8
   },
   "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
   "promptStyle": "natural",
   "qualityPrefix": "",
-  "promptGuide": "Lustify Endgame DMD2（SDXL 写实无审查极速底座，4~8 步，CFG 1.0~2.0）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens），弱卡也能快速出图；质量档（v2.0 Q4）使用 25 步 CFG 5。",
+  "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
   "sizeOptions": [
     768,
     1024,
@@ -51,18 +51,15 @@
     "local-gpu"
   ],
   "pipeline": {
-    "loader": "sdxl-lora",
+    "loader": "sdxl",
     "base": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
     "dtype": "bf16",
-    "lora": {
-      "repo": "tianweiy/DMD2",
-      "weight": "dmd2_sdxl_4step_lora_fp16.safetensors"
-    },
+    "lora": null,
     "scheduler": {
-      "type": "euler"
+      "type": "dpmpp-2m-sde-karras"
     },
     "variant": null,
-    "downloadGb": 7.3,
+    "downloadGb": 6.9,
     "allowPatterns": [
       "model_index.json",
       "scheduler/**",
@@ -128,6 +125,6 @@
     "peakVramMb": null,
     "loadSeconds": null,
     "steadySeconds": null,
-    "downloadGb": 7.3
+    "downloadGb": 6.9
   }
 }

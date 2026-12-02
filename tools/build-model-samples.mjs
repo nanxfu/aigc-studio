@@ -19,10 +19,33 @@ import { BENCH_DIMS, POSTER_DIM_BY_MODEL } from './bench-9dim-prompts.mjs'
 
 const REPO_ROOT = process.cwd()
 const BENCH_DIR = resolve(REPO_ROOT, 'bench-results', '9dim')
+const SHOWCASE_DIR = resolve(REPO_ROOT, 'bench-results', 'uncensored-showcase')
 const PUBLIC_SAMPLES_DIR = resolve(REPO_ROOT, 'web', 'public', 'model-samples')
 const POSTERS_DIR = resolve(REPO_ROOT, 'web', 'studio', 'posters')
 const GENERATED_JS = resolve(REPO_ROOT, 'web', 'studio', 'modelSamples.generated.js')
 const skipPosters = process.argv.includes('--no-posters')
+
+/** 无审查模型优先从 uncensored-showcase 挑选最具代表性的 NSFW 能力海报（SFW 版已暂存 _sfw_backup/）。 */
+const SHOWCASE_POSTER_BY_MODEL = Object.freeze({
+  'biglust-v16': 'm02-male-bedroom-morning',
+  'lustify-endgame-dmd2': 's01-boudoir-silk',
+  'chroma1-hd': 's08-dark-fantasy-siren',
+  'wai-nsfw-illustrious': 's05-lace-chiaroscuro',
+})
+
+const MALE_POSTER_BY_MODEL = Object.freeze({
+  'biglust-v16': 'm02-male-bedroom-morning',
+  'lustify-endgame-dmd2': 'm02-male-bedroom-morning',
+  'chroma1-hd': 'm03-male-rain-neon-leather',
+  'wai-nsfw-illustrious': 'm04-male-anime-bara-hero',
+})
+
+const FEMALE_POSTER_BY_MODEL = Object.freeze({
+  'biglust-v16': 's01-boudoir-silk',
+  'lustify-endgame-dmd2': 's01-boudoir-silk',
+  'chroma1-hd': 's08-dark-fantasy-siren',
+  'wai-nsfw-illustrious': 's05-lace-chiaroscuro',
+})
 
 const ALL_MODEL_IDS = Object.keys(POSTER_DIM_BY_MODEL)
 
@@ -91,9 +114,26 @@ async function main() {
       }
 
       if (!skipPosters && POSTER_DIM_BY_MODEL[modelId] === dim.id) {
+        const showcaseScene = SHOWCASE_POSTER_BY_MODEL[modelId]
+        const showcaseSrc = showcaseScene ? join(SHOWCASE_DIR, modelId, `${showcaseScene}.png`) : null
+        const useShowcase = Boolean(showcaseSrc && existsSync(showcaseSrc))
         const posterPath = join(POSTERS_DIR, `${modelId}.webp`)
-        convertJobs.push({ src: pngPath, dst: posterPath, size: 112, quality: 70, maxBytes: 3900 })
-        updatedPosters.push({ modelId, dimId: dim.id, posterPath })
+        convertJobs.push({ src: useShowcase ? showcaseSrc : pngPath, dst: posterPath, size: 112, quality: 70, maxBytes: 3900 })
+        updatedPosters.push({ modelId, dimId: useShowcase ? `showcase/${showcaseScene}` : dim.id, posterPath })
+        if (useShowcase) {
+          // 同步暂存 SFW 海报到 _sfw_backup/，并分别导出整套男性/女性 NSFW 备选海报
+          convertJobs.push({ src: pngPath, dst: join(POSTERS_DIR, '_sfw_backup', `${modelId}.webp`), size: 112, quality: 70, maxBytes: 3900 })
+          const maleScene = MALE_POSTER_BY_MODEL[modelId]
+          const maleSrc = maleScene ? join(SHOWCASE_DIR, modelId, `${maleScene}.png`) : null
+          if (maleSrc && existsSync(maleSrc)) {
+            convertJobs.push({ src: maleSrc, dst: join(POSTERS_DIR, '_male_posters', `${modelId}.webp`), size: 112, quality: 70, maxBytes: 3900 })
+          }
+          const femaleScene = FEMALE_POSTER_BY_MODEL[modelId]
+          const femaleSrc = femaleScene ? join(SHOWCASE_DIR, modelId, `${femaleScene}.png`) : null
+          if (femaleSrc && existsSync(femaleSrc)) {
+            convertJobs.push({ src: femaleSrc, dst: join(POSTERS_DIR, '_female_posters', `${modelId}.webp`), size: 112, quality: 70, maxBytes: 3900 })
+          }
+        }
       }
     }
   }

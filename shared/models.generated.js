@@ -294,21 +294,21 @@ export const PUBLIC_PRESETS = [
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 7.3,
+    "downloadGb": 6.9,
     "size": 1024,
-    "steps": 6,
+    "steps": 25,
     "stepRange": {
       "min": 4,
-      "max": 12,
+      "max": 40,
       "step": 1,
-      "fast": 4,
-      "balanced": 6,
-      "fine": 8
+      "fast": 6,
+      "balanced": 25,
+      "fine": 32
     },
-    "cfg": 1.5,
+    "cfg": 5,
     "cfgRange": {
       "min": 1,
-      "max": 3
+      "max": 8
     },
     "peakVramMb": null,
     "loadSeconds": null,
@@ -317,8 +317,8 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "Lustify Endgame DMD2（SDXL 写实无审查极速底座，4~8 步，CFG 1.0~2.0）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens），弱卡也能快速出图；质量档（v2.0 Q4）使用 25 步 CFG 5。",
-    "loraLoader": "sdxl-lora",
+    "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
+    "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
@@ -338,7 +338,7 @@ export const PUBLIC_PRESETS = [
           "en": "Full BF16"
         },
         "precision": "BF16",
-        "downloadGb": 7.3,
+        "downloadGb": 6.9,
         "peakVramMb": null,
         "mode": "fast",
         "precisionTier": "full",
@@ -1391,7 +1391,7 @@ export const PUBLIC_PRESETS = [
       "zh": "Illustrious 生态二次元无审查标杆，Danbooru 标签直出（本机提供 Q4 轻量 / Q8 高清 / FP16 原版三档）",
       "en": "Illustrious-based uncensored anime benchmark with Danbooru tags (local Q4 / Q8 / FP16 tiers)"
     },
-    "repo": "Ine007/waiNSFWIllustrious_v140",
+    "repo": "votepurchase/waiNSFWIllustrious_v140",
     "params": "3.5B SDXL",
     "license": "Fair AI Public License 1.0-SD",
     "licenseKind": "open",
@@ -1417,7 +1417,7 @@ export const PUBLIC_PRESETS = [
     "loadSeconds": null,
     "steadySeconds": null,
     "tier": "usable",
-    "negativeHint": "worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
+    "negativeHint": "bad quality, worst quality, worst detail, low quality, lowres, sketch, unfinished, monochrome, greyscale, censor, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
     "promptStyle": "danbooru",
     "qualityPrefix": "masterpiece, best quality, amazing quality",
     "promptGuide": "WAI-NSFW-Illustrious v14（SDXL Illustrious 二次元无审查底座，CFG 5~7，Euler a）：使用英文 Danbooru 逗号标签组织，按「质量前缀 → 人数/角色 → 外貌/服装 → 动作/互动 → 场景/光线/视角」排列，不要写完整长句；可叠加 DMD2 4-step 加速 LoRA 将步数降至 6~8 步。",
@@ -2965,21 +2965,21 @@ export const PRESETS = [
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 7.3,
+    "downloadGb": 6.9,
     "size": 1024,
-    "steps": 6,
+    "steps": 25,
     "stepRange": {
       "min": 4,
-      "max": 12,
+      "max": 40,
       "step": 1,
-      "fast": 4,
-      "balanced": 6,
-      "fine": 8
+      "fast": 6,
+      "balanced": 25,
+      "fine": 32
     },
-    "cfg": 1.5,
+    "cfg": 5,
     "cfgRange": {
       "min": 1,
-      "max": 3
+      "max": 8
     },
     "peakVramMb": null,
     "loadSeconds": null,
@@ -2988,8 +2988,8 @@ export const PRESETS = [
     "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "Lustify Endgame DMD2（SDXL 写实无审查极速底座，4~8 步，CFG 1.0~2.0）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens），弱卡也能快速出图；质量档（v2.0 Q4）使用 25 步 CFG 5。",
-    "loraLoader": "sdxl-lora",
+    "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
+    "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
@@ -3009,7 +3009,7 @@ export const PRESETS = [
           "en": "Full BF16"
         },
         "precision": "BF16",
-        "downloadGb": 7.3,
+        "downloadGb": 6.9,
         "peakVramMb": null,
         "mode": "fast",
         "precisionTier": "full",
@@ -3105,18 +3105,15 @@ export const PRESETS = [
       1152
     ],
     "pipeline": {
-      "loader": "sdxl-lora",
+      "loader": "sdxl",
       "base": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
       "dtype": "bf16",
-      "lora": {
-        "repo": "tianweiy/DMD2",
-        "weight": "dmd2_sdxl_4step_lora_fp16.safetensors"
-      },
+      "lora": null,
       "scheduler": {
-        "type": "euler"
+        "type": "dpmpp-2m-sde-karras"
       },
       "variant": null,
-      "downloadGb": 7.3,
+      "downloadGb": 6.9,
       "allowPatterns": [
         "model_index.json",
         "scheduler/**",
@@ -7791,7 +7788,7 @@ export const PRESETS = [
       "zh": "Illustrious 生态二次元无审查标杆，Danbooru 标签直出（本机提供 Q4 轻量 / Q8 高清 / FP16 原版三档）",
       "en": "Illustrious-based uncensored anime benchmark with Danbooru tags (local Q4 / Q8 / FP16 tiers)"
     },
-    "repo": "Ine007/waiNSFWIllustrious_v140",
+    "repo": "votepurchase/waiNSFWIllustrious_v140",
     "params": "3.5B SDXL",
     "license": "Fair AI Public License 1.0-SD",
     "licenseKind": "open",
@@ -7817,7 +7814,7 @@ export const PRESETS = [
     "loadSeconds": null,
     "steadySeconds": null,
     "tier": "usable",
-    "negativeHint": "worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
+    "negativeHint": "bad quality, worst quality, worst detail, low quality, lowres, sketch, unfinished, monochrome, greyscale, censor, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
     "promptStyle": "danbooru",
     "qualityPrefix": "masterpiece, best quality, amazing quality",
     "promptGuide": "WAI-NSFW-Illustrious v14（SDXL Illustrious 二次元无审查底座，CFG 5~7，Euler a）：使用英文 Danbooru 逗号标签组织，按「质量前缀 → 人数/角色 → 外貌/服装 → 动作/互动 → 场景/光线/视角」排列，不要写完整长句；可叠加 DMD2 4-step 加速 LoRA 将步数降至 6~8 步。",
@@ -8015,7 +8012,7 @@ export const PRESETS = [
     ],
     "pipeline": {
       "loader": "sdxl",
-      "base": "Ine007/waiNSFWIllustrious_v140",
+      "base": "votepurchase/waiNSFWIllustrious_v140",
       "dtype": "bf16",
       "lora": null,
       "scheduler": {

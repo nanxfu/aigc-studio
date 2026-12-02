@@ -32,14 +32,18 @@ import {
   variantLabelOf,
 } from '../../logic/preset.js'
 import posterAnima from '../posters/anima-turbo-v1.1.webp'
+import posterBigLust from '../posters/biglust-v16.webp'
+import posterChroma from '../posters/chroma1-hd.webp'
 import posterFlux1 from '../posters/flux1.webp'
 import posterFlux from '../posters/flux2-klein-4b.webp'
 import posterFlux9b from '../posters/flux2-klein-9b.webp'
 import posterKolors from '../posters/kolors.webp'
 import posterLightning from '../posters/sdxl-lightning.webp'
+import posterLustify from '../posters/lustify-endgame-dmd2.webp'
 import posterOpenai from '../posters/openai.webp'
 import posterQwen from '../posters/qwen-image-2.1.webp'
 import posterSana from '../posters/sana-sprint-1.6b.webp'
+import posterWai from '../posters/wai-nsfw-illustrious.webp'
 import posterZImage from '../posters/z-image-turbo.webp'
 
 export const MENU_ID = 'ofs-model-menu'
@@ -53,6 +57,10 @@ export const POSTERS = {
   'flux2-klein-4b': posterFlux,
   'flux2-klein-9b': posterFlux9b,
   'anima-turbo-v1.1': posterAnima,
+  'chroma1-hd': posterChroma,
+  'biglust-v16': posterBigLust,
+  'lustify-endgame-dmd2': posterLustify,
+  'wai-nsfw-illustrious': posterWai,
 }
 
 export const LABELS = {
@@ -82,6 +90,10 @@ const STANDALONE_SHORT_PATTERNS = [
   /^flux/i,
   /^moss/i,
   /^krea/i,
+  /^chroma/i,
+  /^biglust/i,
+  /^lustify/i,
+  /^wai/i,
 ]
 
 export function providerText(t, provider) {

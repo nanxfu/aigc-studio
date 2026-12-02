@@ -8,7 +8,7 @@
     "zh": "Illustrious 生态二次元无审查标杆，Danbooru 标签直出（本机提供 Q4 轻量 / Q8 高清 / FP16 原版三档）",
     "en": "Illustrious-based uncensored anime benchmark with Danbooru tags (local Q4 / Q8 / FP16 tiers)"
   },
-  "repo": "Ine007/waiNSFWIllustrious_v140",
+  "repo": "votepurchase/waiNSFWIllustrious_v140",
   "params": "3.5B SDXL",
   "license": "Fair AI Public License 1.0-SD",
   "licenseKind": "open",
@@ -30,7 +30,7 @@
     "min": 1,
     "max": 9
   },
-  "negativeHint": "worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
+  "negativeHint": "bad quality, worst quality, worst detail, low quality, lowres, sketch, unfinished, monochrome, greyscale, censor, bad anatomy, bad hands, extra digits, deformed, blurry, watermark, signature, text",
   "promptStyle": "danbooru",
   "qualityPrefix": "masterpiece, best quality, amazing quality",
   "promptGuide": "WAI-NSFW-Illustrious v14（SDXL Illustrious 二次元无审查底座，CFG 5~7，Euler a）：使用英文 Danbooru 逗号标签组织，按「质量前缀 → 人数/角色 → 外貌/服装 → 动作/互动 → 场景/光线/视角」排列，不要写完整长句；可叠加 DMD2 4-step 加速 LoRA 将步数降至 6~8 步。",
@@ -52,7 +52,7 @@
   ],
   "pipeline": {
     "loader": "sdxl",
-    "base": "Ine007/waiNSFWIllustrious_v140",
+    "base": "votepurchase/waiNSFWIllustrious_v140",
     "dtype": "bf16",
     "lora": null,
     "scheduler": {

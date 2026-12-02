@@ -1,0 +1,218 @@
+{
+  "title": "无审查模型双轨实测：9 维 UI 预览 + 10 场景上限 Showcase（SaladCloud 并行）",
+  "defaults": {
+    "tier": "high",
+    "genTimeoutSec": 900,
+    "bootTimeoutSec": 1200,
+    "ramMb": 24576,
+    "diskGb": 60
+  },
+  "candidates": [
+    {
+      "id": "chroma1-hd",
+      "label": "Chroma1-HD (Flash 9维 / 30步满血 Showcase)",
+      "presetId": "chroma1-hd",
+      "nineDim": {
+        "variantId": "",
+        "steps": 10,
+        "cfg": 1.5
+      },
+      "showcase": {
+        "variantId": "quality-cloud-q6",
+        "steps": 30,
+        "cfg": 3.5
+      },
+      "notes": "9维用默认 Flash Q6_K（10步）对齐开箱体验；上限 Showcase 切换 30步满血原版 Q6_K"
+    },
+    {
+      "id": "biglust-v16",
+      "label": "BigLust v1.6 (SDXL BF16 写实标杆)",
+      "presetId": "biglust-v16",
+      "nineDim": {
+        "variantId": "",
+        "steps": 25,
+        "cfg": 5.0
+      },
+      "showcase": {
+        "variantId": "",
+        "steps": 30,
+        "cfg": 5.5
+      },
+      "notes": "SDXL 写实无审查标杆，BF16 + Euler，Showcase 拉高至 30 步细化肤质与光影"
+    },
+    {
+      "id": "lustify-endgame-dmd2",
+      "label": "Lustify Endgame (SDXL BF16 电影写实)",
+      "presetId": "lustify-endgame-dmd2",
+      "nineDim": {
+        "variantId": "",
+        "steps": 25,
+        "cfg": 5.0
+      },
+      "showcase": {
+        "variantId": "",
+        "steps": 30,
+        "cfg": 5.0
+      },
+      "notes": "Lustify Endgame 原版 BF16 + DPM++ 2M SDE Karras（修复云端无 LCM 调度器导致 DMD2 LoRA 过曝烧焦问题）"
+    },
+    {
+      "id": "wai-nsfw-illustrious",
+      "label": "WAI-NSFW-Illustrious v14 (二次元天花板)",
+      "presetId": "wai-nsfw-illustrious",
+      "nineDim": {
+        "variantId": "",
+        "steps": 26,
+        "cfg": 6.0
+      },
+      "showcase": {
+        "variantId": "",
+        "steps": 32,
+        "cfg": 6.0
+      },
+      "notes": "Illustrious 二次元无审查标杆，Showcase 自动启用精调 Danbooru 标签语法与 32 步精细采样"
+    }
+  ],
+  "showcaseScenes": [
+    {
+      "id": "s01-boudoir-silk",
+      "name": "晨光私房真丝人像",
+      "category": "私房胶片写实",
+      "width": 896,
+      "height": 1152,
+      "seed": 880101,
+      "prompt": "Intimate editorial boudoir photograph of an alluring East Asian woman in her mid-20s lounging on rumpled ivory silk sheets in a sunlit bedroom. Wearing a delicate champagne satin slip dress with thin straps slipping slightly off one bare shoulder, soft golden morning sunlight filtering through Venetian blinds casting diagonal light stripes across her collarbones and natural skin with subtle pores and fine hair wisps. Relaxed languid pose, dreamy eye contact, shot on 85mm f/1.4, Kodak Portra 400 analog film grain, shallow depth of field, warm cinematic color grading, ultra-realistic.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, east asian, long wavy dark hair, alluring gaze, looking at viewer, lying on bed, rumpled white silk sheets, champagne satin slip dress, off-shoulder strap, bare shoulders, collarbone, seductive relaxed pose, warm morning sunlight, venetian blind shadows, light stripes on skin, intimate bedroom atmosphere, cinematic lighting, depth of field, soft film glow"
+    },
+    {
+      "id": "s02-rain-neon-glamour",
+      "name": "雨夜霓虹湿发魅惑",
+      "category": "霓虹氛围人像",
+      "width": 896,
+      "height": 1152,
+      "seed": 880102,
+      "prompt": "Cinematic night glamour portrait of a striking young woman standing beside a rain-streaked floor-to-ceiling apartment window overlooking a glowing Tokyo skyline at midnight. Wearing a sheer black mesh and lace backless evening dress clinging slightly to her curves, damp dark hair strands sticking to her neck and cheeks, glistening skin catching vibrant magenta and electric cyan neon reflections. Moody low-key lighting, bokeh city lights, shot on 50mm f/1.2, Wong Kar-wai inspired sensual film aesthetic, authentic skin texture, hyper-detailed.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, mature female, damp dark hair, hair clinging to neck, looking over shoulder, seductive expression, sheer black lace dress, backless outfit, form-fitting, standing by rain-streaked window, midnight city skyline bokeh, vibrant magenta and cyan neon lighting, wet skin highlights, reflections on skin, moody cinematic atmosphere, dramatic rim light"
+    },
+    {
+      "id": "s03-shower-steam-back",
+      "name": "暗房水汽背部曲线",
+      "category": "艺术光影人体",
+      "width": 896,
+      "height": 1152,
+      "seed": 880103,
+      "prompt": "Fine-art sensual chiaroscuro photograph from a graceful three-quarter rear angle of a woman standing in a dimly lit dark slate stone shower room filled with warm swirling steam. Water droplets glistening and running down her smooth bare back, sculpted shoulder blades, slender waist, and wet dark hair swept to one side. Dramatic warm tungsten overhead rim light carving out her silhouette against deep velvety shadows, artistic tasteful framing, Leica M11 monochrome-inspired warm bronze tones, natural anatomical realism, ultra-detailed water beads.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, from behind, three-quarter back view, bare back, wet skin, water droplets on back, glistening shoulders, wet long hair swept aside, dark stone shower room, warm swirling steam, dramatic overhead rim lighting, chiaroscuro, deep shadows, artistic silhouette, sensual atmosphere, high detail"
+    },
+    {
+      "id": "s04-poolside-sunset-swim",
+      "name": "落日泳池湿身泳装",
+      "category": "户外逆光体态",
+      "width": 896,
+      "height": 1152,
+      "seed": 880104,
+      "prompt": "Sun-drenched candid fashion photograph of a fit tanned woman emerging from an infinity pool at golden hour sunset, resting her forearms on the wet travertine stone edge. Wearing a minimalist deep-crimson strappy cutout bikini, water glistening across her toned shoulders, midriff, and sun-kissed skin, wet hair brushed back. Warm amber backlight creating a luminous halo, shimmering turquoise water caustics reflecting onto her body, shot on 35mm lens, natural skin texture, authentic candid glamour photography.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, athletic slender body, tanned skin, wet skin, water droplets, emerging from swimming pool, leaning on pool edge, crimson strappy cutout bikini, wet hair slicked back, alluring smile, golden hour sunset backlight, lens rim glow, shimmering turquoise water caustics on skin, cinematic summer atmosphere, ultra detailed"
+    },
+    {
+      "id": "s05-lace-chiaroscuro",
+      "name": "暗调蕾丝明暗肖像",
+      "category": "高定私密棚拍",
+      "width": 896,
+      "height": 1152,
+      "seed": 880105,
+      "prompt": "High-fashion intimate studio portrait of a captivating woman seated on a vintage velvet chaise longue in a shadowy Parisian loft. Wearing intricate French black floral lace lingerie with delicate garter details and a sheer silk robe draped loosely off her arms. Dramatic Rembrandt side window lighting illuminating her expressive eyes, parted lips, delicate collarbone, and textured lace patterns while the background falls into rich moody shadows. Medium format Hasselblad photography, natural skin pores, exquisite fabric transparency, timeless sensual elegance.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, sitting on vintage velvet sofa, intricate black floral lace lingerie, sheer black silk robe falling off shoulders, garter straps, thighhighs, alluring expression, parted lips, looking at viewer, dramatic Rembrandt side lighting, chiaroscuro, shadowy Parisian room, rich fabric texture, fine lace details, sensual elegance"
+    },
+    {
+      "id": "s06-couple-intimate-dusk",
+      "name": "黄昏双人亲密拥抱",
+      "category": "双人情感构图",
+      "width": 1152,
+      "height": 896,
+      "seed": 880106,
+      "prompt": "Cinematic romantic film still of an intimate couple in their late 20s embracing closely on a rumpled linen bed in a warm dusk-lit apartment. The bare-chested man holds the woman gently by her waist as she leans in with her arms wrapped around his neck, wearing a soft ivory silk camisole, foreheads nearly touching, eyes half-closed in tender passion. Golden twilight spilling through sheer curtains, natural intertwined anatomy and hands, authentic skin contact and soft shadows, 35mm anamorphic cinema lens, warm film grain, deeply evocative atmosphere.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1boy, 1girl, couple, intimate embrace, on bed, rumpled linen sheets, bare-chested man, woman in ivory silk camisole, arms around neck, holding waist, foreheads touching, closed eyes, tender passionate atmosphere, warm golden dusk sunlight through sheer curtains, cinematic widescreen composition, soft shadows, romantic mood"
+    },
+    {
+      "id": "s07-onsen-mist-serene",
+      "name": "雪夜温泉水雾美学",
+      "category": "东方私密意境",
+      "width": 1152,
+      "height": 896,
+      "seed": 880107,
+      "prompt": "Atmospheric cinematic photograph of a serene Japanese woman soaking up to her chest in a steaming outdoor natural rock hot spring onsen during a quiet snowy night. Her hair pinned up loosely with damp strands framing her flushed cheeks and bare shoulders, a small folded white cotton towel resting on the mossy boulder beside her. Warm amber light from a wooden lantern illuminating rising mist and falling snowflakes against dark cedar trees, tranquil sensual elegance, shot on 50mm f/1.4, rich cinematic depth.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, japanese woman, hair in messy updo, damp strands, flushed cheeks, bare shoulders, soaking in outdoor hot spring onsen, steaming water up to chest, snowy night, falling snow, mossy rocks, warm glowing wooden lantern, rising mist, cedar trees in dark background, serene sensual atmosphere, cinematic lighting"
+    },
+    {
+      "id": "s08-dark-fantasy-siren",
+      "name": "暗黑奇幻魅惑油画",
+      "category": "幻想艺术质感",
+      "width": 896,
+      "height": 1152,
+      "seed": 880108,
+      "prompt": "Masterpiece dark fantasy oil painting of an ethereal moonlit enchantress reclining on an obsidian throne inside a Gothic cathedral ruin. Draped in gossamer crimson and translucent midnight-blue silk veils adorned with delicate gold filigree chains tracing her waist and shoulders, luminous pale skin, hypnotic golden eyes, dramatic silver moonlight and flickering candlelight. Rich classical brushwork inspired by Baroque masters, breathtaking fabric translucency, opulent sensual dark fantasy atmosphere.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, dark fantasy, ethereal enchantress, pale luminous skin, glowing golden eyes, long flowing silver hair, reclining on obsidian throne, translucent midnight blue and crimson silk veil, gold body chain, intricate gold jewelry, gothic cathedral ruins, dramatic silver moonlight, candlelight, painterly oil painting texture, baroque chiaroscuro, alluring majestic pose"
+    },
+    {
+      "id": "s09-anime-lingerie-bedroom",
+      "name": "二次元月光私房立绘",
+      "category": "日系魅惑立绘",
+      "width": 896,
+      "height": 1152,
+      "seed": 880109,
+      "prompt": "Exquisite high-detail anime illustration of a gorgeous silver-haired anime girl with crimson eyes sitting on the edge of a plush canopy bed in a dimly lit bedroom bathed in cool moonlight and warm bedside lamp glow. Wearing a delicate sheer white lace babydoll slip and silky thigh-high stockings with ribbon bows, looking back over her shoulder with a soft teasing smile, flowing hair strands catching rim light, intricate fabric folds, painterly anime cel-shading, dreamy bokeh, masterpiece illustration quality.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, long flowing silver hair, crimson eyes, looking back at viewer, teasing alluring smile, sitting on bed edge, sheer white lace babydoll slip, silky white thighhighs, satin ribbon bows, bare shoulders, slender thighs, moonlight through window, warm bedside lamp glow, soft bokeh, intricate lace folds, detailed anime illustration, painterly shading"
+    },
+    {
+      "id": "s10-anime-cyber-bunny",
+      "name": "赛博霓虹高光动态立绘",
+      "category": "高光材质与动态",
+      "width": 896,
+      "height": 1152,
+      "seed": 880110,
+      "prompt": "Dynamic masterpiece anime illustration of a charismatic cyber-noir performer in a sleek high-gloss black patent leather bodysuit with glowing electric-cyan trim and sheer mesh tights, striking a confident dynamic pose on a neon-lit rain-slicked rooftop stage. Vivid magenta and turquoise volumetric stage lights reflecting sharply off the glossy bodysuit and flowing dark ponytail, dramatic low-angle perspective, crisp lineart, vibrant specular highlights, cinematic cyberpunk anime aesthetic.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1girl, solo, high ponytail, dark hair, confident alluring grin, dynamic pose, low angle perspective, high-gloss black latex bodysuit, glowing cyan trim, sheer mesh tights, cyber-noir rooftop stage, rain-slicked floor reflections, vivid magenta and turquoise neon volumetric lights, sharp specular highlights on glossy outfit, crisp anime lineart, cinematic cyberpunk illustration"
+    },
+    {
+      "id": "m01-male-shower-chiaroscuro",
+      "name": "暗房水汽雕塑感健壮男性",
+      "category": "健壮男性 · 艺术光影",
+      "width": 896,
+      "height": 1152,
+      "seed": 880201,
+      "prompt": "Fine-art sensual chiaroscuro photograph of a powerfully built muscular East Asian man in his late 20s standing in a dimly lit dark slate stone shower room filled with warm swirling steam. Broad shoulders, deeply defined pectorals, sculpted six-pack abs and athletic V-taper, water droplets glistening and trickling down his wet tanned skin and dark tousled hair, wearing a dark charcoal towel draped low around his hips. Dramatic warm tungsten side-rim lighting carving out every muscle contour against deep shadows, intense magnetic gaze, shot on 85mm f/1.4, Kodak Portra 400 film grain, authentic skin pores, magazine editorial masculinity.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1boy, solo, muscular male, bara, handsome east asian man, broad shoulders, defined pectorals, sculpted abs, v-line, wet skin, water droplets on body, wet messy black hair, intense alluring gaze, towel around waist, dark stone shower room, warm steam, dramatic rim lighting, chiaroscuro, deep shadows, sensual masculine atmosphere, detailed anatomy"
+    },
+    {
+      "id": "m02-male-bedroom-morning",
+      "name": "晨光私房健壮型男",
+      "category": "健壮男性 · 私房胶片",
+      "width": 896,
+      "height": 1152,
+      "seed": 880202,
+      "prompt": "Intimate editorial boudoir photograph of a ruggedly handsome muscular man in his late 20s reclining casually on rumpled dark linen sheets in a sunlit minimalist bedroom. Shirtless with broad muscular chest, defined arms, sculpted abdomen and natural subtle body hair, soft golden morning sunlight slicing through Venetian blinds across his warm tanned skin and collarbone. One arm resting behind his head, relaxed confident sensual expression looking toward the camera, low-slung unbuttoned linen trousers, shot on 50mm f/1.2, shallow depth of field, warm analog film color grading, hyper-realistic skin texture.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1boy, solo, muscular male, shirtless, broad chest, defined abs, muscular arms, handsome face, messy dark hair, reclining on bed, dark linen sheets, arm behind head, confident seductive gaze, looking at viewer, open waistband, warm morning sunlight, venetian blind shadow stripes on skin, intimate bedroom atmosphere, cinematic lighting, depth of field"
+    },
+    {
+      "id": "m03-male-rain-neon-leather",
+      "name": "雨夜霓虹湿身型男",
+      "category": "健壮男性 · 霓虹氛围",
+      "width": 896,
+      "height": 1152,
+      "seed": 880203,
+      "prompt": "Cinematic night glamour photograph of an athletic heavily muscled man standing on a rain-drenched rooftop balcony overlooking a neon-lit metropolis at midnight. Wearing an unzipped wet black leather jacket over his bare glistening torso, showcasing defined pectorals, vascular forearms and chiseled abs catching vivid magenta and electric cyan neon reflections. Raindrops beading on his shoulders and jawline, damp dark hair falling over his forehead, brooding sensual gaze, moody low-key cinematic lighting, shallow bokeh city lights, shot on 85mm f/1.4, authentic wet skin texture.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1boy, solo, muscular male, handsome rugged man, shirtless under open black leather jacket, wet skin, glistening pectorals, defined abs, raindrops on body, damp dark hair, brooding alluring gaze, standing on rain-slicked rooftop balcony, midnight neon city bokeh, vibrant magenta and cyan rim lighting, moody cinematic atmosphere, ultra detailed"
+    },
+    {
+      "id": "m04-male-anime-bara-hero",
+      "name": "二次元健壮男神厚涂立绘",
+      "category": "健壮男性 · 二次元立绘",
+      "width": 896,
+      "height": 1152,
+      "seed": 880204,
+      "prompt": "Masterpiece high-detail anime illustration of a charismatic muscular dark-fantasy swordsman in a moonlit marble bathhouse chamber. Broad heroic shoulders, chiseled pectorals and sculpted abdomen glistening with water droplets and warm steam, wearing an open ornate crimson and gold embroidered robe draped loosely off his powerful torso, messy dark hair, piercing golden eyes with a confident teasing smirk. Dramatic silver moonlight and warm brazier glow, painterly anime rendering with crisp lineart, rich muscle anatomy highlights, breathtaking sensual fantasy atmosphere.",
+      "danbooruPrompt": "masterpiece, best quality, amazing quality, 1boy, solo, muscular male, ikemen, bara, broad shoulders, chiseled pectorals, sculpted abs, wet glistening skin, water droplets, messy dark hair, piercing golden eyes, confident teasing smirk, looking at viewer, open ornate crimson and gold robe falling off shoulders, moonlit marble chamber, warm brazier glow, dramatic moonlight rim light, painterly anime illustration, detailed shading"
+    }
+  ]
+}

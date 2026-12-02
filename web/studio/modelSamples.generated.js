@@ -631,5 +631,301 @@ export const MODEL_SAMPLES = {
       "provider": "kaggle",
       "device": "Tesla T4"
     }
+  },
+  "chroma1-hd": {
+    "01-typography-poster": {
+      "url": "/model-samples/chroma1-hd/01-typography-poster.webp",
+      "seconds": 298.7,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    },
+    "02-photoreal-portrait": {
+      "url": "/model-samples/chroma1-hd/02-photoreal-portrait.webp",
+      "seconds": 52.2,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    },
+    "03-spatial-binding": {
+      "url": "/model-samples/chroma1-hd/03-spatial-binding.webp",
+      "seconds": 56.3,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    },
+    "04-anime-action": {
+      "url": "/model-samples/chroma1-hd/04-anime-action.webp",
+      "seconds": 55.7,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    },
+    "05-material-refraction": {
+      "url": "/model-samples/chroma1-hd/05-material-refraction.webp",
+      "seconds": 55,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    },
+    "06-chinese-aesthetics": {
+      "url": "/model-samples/chroma1-hd/06-chinese-aesthetics.webp",
+      "seconds": 54.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    },
+    "07-surreal-fusion": {
+      "url": "/model-samples/chroma1-hd/07-surreal-fusion.webp",
+      "seconds": 55.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    },
+    "08-isometric-diorama": {
+      "url": "/model-samples/chroma1-hd/08-isometric-diorama.webp",
+      "seconds": 50.2,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    },
+    "09-scifi-scale": {
+      "url": "/model-samples/chroma1-hd/09-scifi-scale.webp",
+      "seconds": 53.4,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090 Ti"
+    }
+  },
+  "biglust-v16": {
+    "01-typography-poster": {
+      "url": "/model-samples/biglust-v16/01-typography-poster.webp",
+      "seconds": 134.7,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    },
+    "02-photoreal-portrait": {
+      "url": "/model-samples/biglust-v16/02-photoreal-portrait.webp",
+      "seconds": 15.7,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    },
+    "03-spatial-binding": {
+      "url": "/model-samples/biglust-v16/03-spatial-binding.webp",
+      "seconds": 15.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    },
+    "04-anime-action": {
+      "url": "/model-samples/biglust-v16/04-anime-action.webp",
+      "seconds": 15.6,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    },
+    "05-material-refraction": {
+      "url": "/model-samples/biglust-v16/05-material-refraction.webp",
+      "seconds": 14.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    },
+    "06-chinese-aesthetics": {
+      "url": "/model-samples/biglust-v16/06-chinese-aesthetics.webp",
+      "seconds": 15.8,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    },
+    "07-surreal-fusion": {
+      "url": "/model-samples/biglust-v16/07-surreal-fusion.webp",
+      "seconds": 15.4,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    },
+    "08-isometric-diorama": {
+      "url": "/model-samples/biglust-v16/08-isometric-diorama.webp",
+      "seconds": 15.3,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    },
+    "09-scifi-scale": {
+      "url": "/model-samples/biglust-v16/09-scifi-scale.webp",
+      "seconds": 16,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 4070 Ti SUPER"
+    }
+  },
+  "lustify-endgame-dmd2": {
+    "01-typography-poster": {
+      "url": "/model-samples/lustify-endgame-dmd2/01-typography-poster.webp",
+      "seconds": 205.1,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "02-photoreal-portrait": {
+      "url": "/model-samples/lustify-endgame-dmd2/02-photoreal-portrait.webp",
+      "seconds": 12.2,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "03-spatial-binding": {
+      "url": "/model-samples/lustify-endgame-dmd2/03-spatial-binding.webp",
+      "seconds": 12.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "04-anime-action": {
+      "url": "/model-samples/lustify-endgame-dmd2/04-anime-action.webp",
+      "seconds": 14.6,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "05-material-refraction": {
+      "url": "/model-samples/lustify-endgame-dmd2/05-material-refraction.webp",
+      "seconds": 11.7,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "06-chinese-aesthetics": {
+      "url": "/model-samples/lustify-endgame-dmd2/06-chinese-aesthetics.webp",
+      "seconds": 13.7,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "07-surreal-fusion": {
+      "url": "/model-samples/lustify-endgame-dmd2/07-surreal-fusion.webp",
+      "seconds": 13.4,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "08-isometric-diorama": {
+      "url": "/model-samples/lustify-endgame-dmd2/08-isometric-diorama.webp",
+      "seconds": 12.3,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "09-scifi-scale": {
+      "url": "/model-samples/lustify-endgame-dmd2/09-scifi-scale.webp",
+      "seconds": 13.5,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    }
+  },
+  "wai-nsfw-illustrious": {
+    "01-typography-poster": {
+      "url": "/model-samples/wai-nsfw-illustrious/01-typography-poster.webp",
+      "seconds": 197.1,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "02-photoreal-portrait": {
+      "url": "/model-samples/wai-nsfw-illustrious/02-photoreal-portrait.webp",
+      "seconds": 14.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "03-spatial-binding": {
+      "url": "/model-samples/wai-nsfw-illustrious/03-spatial-binding.webp",
+      "seconds": 16.2,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "04-anime-action": {
+      "url": "/model-samples/wai-nsfw-illustrious/04-anime-action.webp",
+      "seconds": 14.5,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "05-material-refraction": {
+      "url": "/model-samples/wai-nsfw-illustrious/05-material-refraction.webp",
+      "seconds": 14.4,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "06-chinese-aesthetics": {
+      "url": "/model-samples/wai-nsfw-illustrious/06-chinese-aesthetics.webp",
+      "seconds": 14.1,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "07-surreal-fusion": {
+      "url": "/model-samples/wai-nsfw-illustrious/07-surreal-fusion.webp",
+      "seconds": 13.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "08-isometric-diorama": {
+      "url": "/model-samples/wai-nsfw-illustrious/08-isometric-diorama.webp",
+      "seconds": 13.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    },
+    "09-scifi-scale": {
+      "url": "/model-samples/wai-nsfw-illustrious/09-scifi-scale.webp",
+      "seconds": 13.6,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA GeForce RTX 3090"
+    }
   }
 }
