@@ -184,6 +184,7 @@ export function buildServerArgs(config, { port, device = null, hardware = null }
     args.push('--offload-to-cpu')
   }
   if (config.vaePath) args.push('--vae', config.vaePath)
+  if (config.taesdPath) args.push('--taesd', config.taesdPath, '--taesd-preview-only')
   if (config.loraDir) args.push('--lora-model-dir', config.loraDir, '--lora-apply-mode', 'auto')
   if (config.llmPath) args.push('--llm', config.llmPath)
   if (config.llmVisionPath) args.push('--llm_vision', config.llmVisionPath)
@@ -529,6 +530,7 @@ export function getLocalGpuRuntime(config, options = {}) {
     config?.splitDiffusion === true ? '1' : '0',
     config?.modelPath,
     config?.vaePath,
+    config?.taesdPath,
     config?.loraDir,
     config?.llmPath,
     config?.clipLPath,

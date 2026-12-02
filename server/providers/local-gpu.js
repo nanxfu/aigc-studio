@@ -23,6 +23,7 @@ import { requestLogs } from '../remote.js'
 import { createLocalGpuBridge } from '../local-gpu/bridge.js'
 import { localGpuSignatureOf, readLocalGpuConfig, resolveLocalGpuModel } from '../local-gpu/config.js'
 import { ensureLocalLora } from '../local-gpu/loras.js'
+import { ensureLocalPreviewTae } from '../local-gpu/preview-tae.js'
 import { verifyLocalRuntimePlan } from '../local-gpu/plan.js'
 import { getLocalGpuRuntime } from '../local-gpu/runtime.js'
 import { ProviderError } from './provider.js'
@@ -113,6 +114,8 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     }
     next.modelPath = resolved.modelPath
     next.vaePath = resolved.vaePath || ''
+    if (resolved.taesdPath) next.taesdPath = resolved.taesdPath
+    else delete next.taesdPath
     next.loraDir = baseConfig.loraDir || (resolved.modelPath ? join(dirname(resolved.modelPath), 'loras') : '')
     next.splitDiffusion = Boolean(
       resolved.splitDiffusion
@@ -126,11 +129,31 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     return next
   }
 
+  async function resolvePreviewTae(resolved) {
+    if (!resolved?.modelPath) return ''
+    if (resolved.taesdPath) return resolved.taesdPath
+    const modelsDir = dirname(resolved.modelPath)
+    const ensure = typeof options.ensurePreviewTae === 'function' ? options.ensurePreviewTae : ensureLocalPreviewTae
+    try {
+      const prepared = await ensure(resolved.presetId || '', {
+        modelsDir,
+        variantId: resolved.variantId || '',
+        hfToken: options.getHfToken?.() || '',
+        log,
+      })
+      return typeof prepared === 'string' ? prepared : (prepared?.path || '')
+    } catch (error) {
+      log?.warn?.(`准备本机 TAE 预览解码器失败（忽略并降级为 proj）：${String(error?.message ?? error).slice(0, 300)}`)
+      return ''
+    }
+  }
+
   async function switchRuntime(resolvedModel) {
     if (!service) return null
     if (switchPromise) return switchPromise
     switchPromise = (async () => {
-      const nextConfig = applyResolvedModel(service.config, resolvedModel)
+      const taesdPath = await resolvePreviewTae(resolvedModel)
+      const nextConfig = applyResolvedModel(service.config, taesdPath ? { ...resolvedModel, taesdPath } : resolvedModel)
       if (
         service.runtime
         && localGpuSignatureOf(service.config) === localGpuSignatureOf(nextConfig)
@@ -167,6 +190,8 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     }
     const effectiveConfig = applyResolvedModel(configResult.config, target)
     if (binding) await verifyLocalRuntimePlan(binding, effectiveConfig, target)
+    const taesdPath = await resolvePreviewTae(target)
+    if (taesdPath) effectiveConfig.taesdPath = taesdPath
     const signature = localGpuSignatureOf(effectiveConfig)
     if (service && service.signature === signature && service.runtime.alive) {
       return service

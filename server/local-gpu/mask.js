@@ -155,14 +155,14 @@ function unfilter(raw, { width, height, channels }) {
   return out
 }
 
-/** PNG → 灰度字节（取 R 通道；客户端蒙版是黑底白字，R 通道即语义）。 */
-function decodeGrayPng(buffer) {
+/** 解码 8 位非隔行灰度 / RGB / RGBA PNG 为原始像素数组。 */
+function decodePng(buffer, label = 'PNG') {
   const header = pngHeaderOf(buffer)
-  if (!header) return { ok: false, message: '蒙版不是合法的 PNG' }
-  if (header.bitDepth !== 8) return { ok: false, message: '蒙版位深不受支持（只接受 8 位 PNG）' }
-  if (header.interlace !== 0) return { ok: false, message: '蒙版不支持隔行 PNG' }
+  if (!header) return { ok: false, message: `${label}不是合法的 PNG` }
+  if (header.bitDepth !== 8) return { ok: false, message: `${label}位深不受支持（只接受 8 位 PNG）` }
+  if (header.interlace !== 0) return { ok: false, message: `${label}不支持隔行 PNG` }
   const channels = CHANNELS_OF[header.colorType]
-  if (!channels) return { ok: false, message: '蒙版颜色类型不受支持（只接受灰度 / RGB / RGBA PNG）' }
+  if (!channels) return { ok: false, message: `${label}颜色类型不受支持（只接受灰度 / RGB / RGBA PNG）` }
 
   // 收集 IDAT：从 IHDR 之后按块遍历。
   const chunks = []
@@ -177,26 +177,75 @@ function decodeGrayPng(buffer) {
     if (type === 'IEND') break
     offset = dataEnd + 4
   }
-  if (chunks.length === 0) return { ok: false, message: '蒙版 PNG 缺少像素数据' }
+  if (chunks.length === 0) return { ok: false, message: `${label} PNG 缺少像素数据` }
 
   let raw
   try {
     raw = inflateSync(Buffer.concat(chunks))
   } catch {
-    return { ok: false, message: '蒙版 PNG 像素数据损坏' }
+    return { ok: false, message: `${label} PNG 像素数据损坏` }
   }
   const stride = header.width * channels
   if (raw.length < (stride + 1) * header.height) {
-    return { ok: false, message: '蒙版 PNG 像素数据不完整' }
+    return { ok: false, message: `${label} PNG 像素数据不完整` }
   }
   const pixels = unfilter(raw, { width: header.width, height: header.height, channels })
-  if (!pixels) return { ok: false, message: '蒙版 PNG 使用了不支持的滤波类型' }
+  if (!pixels) return { ok: false, message: `${label} PNG 使用了不支持的滤波类型` }
+  return { ok: true, width: header.width, height: header.height, channels, pixels }
+}
 
-  const gray = Buffer.alloc(header.width * header.height)
+/** PNG → 灰度字节（取 R 通道；客户端蒙版是黑底白字，R 通道即语义）。 */
+function decodeGrayPng(buffer) {
+  const decoded = decodePng(buffer, '蒙版')
+  if (!decoded.ok) return decoded
+  const { width, height, channels, pixels } = decoded
+  const gray = Buffer.alloc(width * height)
   for (let index = 0; index < gray.length; index += 1) {
     gray[index] = pixels[index * channels]
   }
-  return { ok: true, width: header.width, height: header.height, gray }
+  return { ok: true, width, height, gray }
+}
+
+/** 盒滤波降采样为 3 通道 RGB（用于 TAE 高清预览缩略到 <=256px）。 */
+function resizeRgbBox(pixels, channels, source, target) {
+  const out = Buffer.alloc(target.width * target.height * 3)
+  const scaleX = source.width / target.width
+  const scaleY = source.height / target.height
+  const isGray = channels === 1 || channels === 2
+  for (let ty = 0; ty < target.height; ty += 1) {
+    const y0 = Math.floor(ty * scaleY)
+    const y1 = Math.max(y0 + 1, Math.min(source.height, Math.ceil((ty + 1) * scaleY)))
+    for (let tx = 0; tx < target.width; tx += 1) {
+      const x0 = Math.floor(tx * scaleX)
+      const x1 = Math.max(x0 + 1, Math.min(source.width, Math.ceil((tx + 1) * scaleX)))
+      let r = 0
+      let g = 0
+      let b = 0
+      let count = 0
+      for (let sy = y0; sy < y1; sy += 1) {
+        const rowOffset = sy * source.width * channels
+        for (let sx = x0; sx < x1; sx += 1) {
+          const offset = rowOffset + sx * channels
+          if (isGray) {
+            const v = pixels[offset]
+            r += v
+            g += v
+            b += v
+          } else {
+            r += pixels[offset]
+            g += pixels[offset + 1]
+            b += pixels[offset + 2]
+          }
+          count += 1
+        }
+      }
+      const dst = (ty * target.width + tx) * 3
+      out[dst] = Math.round(r / count)
+      out[dst + 1] = Math.round(g / count)
+      out[dst + 2] = Math.round(b / count)
+    }
+  }
+  return out
 }
 
 /** 最近邻缩放灰度蒙版（与远端 Pillow resize 的最邻近口径一致）。 */
@@ -241,6 +290,50 @@ export function encodeGrayPng(gray, width, height) {
   ])
 }
 
+/** RGB 字节 → 3 通道 PNG。 */
+export function encodeRgbPng(rgb, width, height) {
+  const rowBytes = width * 3
+  const raw = Buffer.alloc((rowBytes + 1) * height)
+  for (let y = 0; y < height; y += 1) {
+    raw[y * (rowBytes + 1)] = 0
+    rgb.copy(raw, y * (rowBytes + 1) + 1, y * rowBytes, (y + 1) * rowBytes)
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 2
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw, { level: 6 })),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+/**
+ * 将超出最大边长的预览 PNG 等比缩小为 3 通道 PNG（用于 `preview: 'tae'` 全分辨率预览帧）。
+ *
+ * @param {Buffer} buffer 原始 PNG 字节
+ * @param {number} [maxEdge=256] 目标长边上限
+ * @returns {{ buffer: Buffer, width: number, height: number, resized: boolean } | null}
+ */
+export function resizePngPreview(buffer, maxEdge = 256) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return null
+  const header = pngHeaderOf(buffer)
+  if (!header || !header.width || !header.height) return null
+  if (header.width <= maxEdge && header.height <= maxEdge) {
+    return { buffer, width: header.width, height: header.height, resized: false }
+  }
+  const decoded = decodePng(buffer, '预览图')
+  if (!decoded.ok) return null
+  const scale = maxEdge / Math.max(decoded.width, decoded.height)
+  const width = Math.max(1, Math.min(maxEdge, Math.round(decoded.width * scale)))
+  const height = Math.max(1, Math.min(maxEdge, Math.round(decoded.height * scale)))
+  const rgb = resizeRgbBox(decoded.pixels, decoded.channels, decoded, { width, height })
+  return { buffer: encodeRgbPng(rgb, width, height), width, height, resized: true }
+}
+
 /**
  * 把蒙版对齐到底图尺寸：尺寸一致时原样返回，不一致时缩放后重新编码。
  *
@@ -269,4 +362,4 @@ export function normalizeMaskImage(maskBuffer, target) {
   return { ok: true, buffer: encodeGrayPng(gray, width, height), resized: true }
 }
 
-export const __test = { decodeGrayPng, pngHeaderOf, jpegSizeOf, resizeGrayNearest }
+export const __test = { decodePng, decodeGrayPng, pngHeaderOf, jpegSizeOf, resizeGrayNearest, resizeRgbBox }

@@ -19,7 +19,7 @@ import { LIMITS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { generationPreviewOf } from '../../shared/generation-preview.js'
 import { resolveLocalGpuModel } from './config.js'
-import { imageSizeOf, normalizeMaskImage } from './mask.js'
+import { imageSizeOf, normalizeMaskImage, resizePngPreview } from './mask.js'
 import { createLogger } from '../log.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan } from '../runtime-plans.js'
@@ -135,6 +135,7 @@ export function buildSdRequest(payload, {
   vaeTiling = true,
   loraPath = '',
   presetId = '',
+  previewMethod = 'proj',
   allowNativeReferences = localGpuAssetOf(presetId)?.supportsReference === true,
 } = {}) {
   if (!isPlainObject(payload)) {
@@ -305,8 +306,8 @@ export function buildSdRequest(payload, {
       vae_tiling_params: { enabled: vaeTiling !== false },
       output_format: 'png',
       output_compression: 100,
-      // Projection reads latent channels; it does not run a VAE or load a preview model.
-      preview: 'proj',
+      // Prefer TAE preview when sd-server loaded --taesd --taesd-preview-only; fallback to proj.
+      preview: previewMethod === 'tae' ? 'tae' : 'proj',
       preview_interval: 1,
     },
   }
@@ -349,11 +350,21 @@ function previewOfSdJob(sdJob, record) {
   const steps = finiteNumber(source?.total_steps) ?? record?.steps
   const encoded = source?.b64_json
   if (step === null || (previous && step <= previous.step)
-    || typeof encoded !== 'string' || !encoded || encoded.length > 383_000) return previous
-  const size = imageSizeOf(Buffer.from(encoded, 'base64'))
+    || typeof encoded !== 'string' || !encoded || encoded.length > 8_000_000) return previous
+  let raw = Buffer.from(encoded, 'base64')
+  let size = imageSizeOf(raw)
   if (!size) return previous
+  let finalEncoded = encoded
+  if (size.format === 'png' && (size.width > 256 || size.height > 256)) {
+    const resized = resizePngPreview(raw, 256)
+    if (!resized) return previous
+    raw = resized.buffer
+    size = { format: 'png', width: resized.width, height: resized.height }
+    finalEncoded = raw.toString('base64')
+  }
+  if (finalEncoded.length > 383_000) return previous
   return generationPreviewOf({
-    image_b64: encoded, mime: `image/${size.format}`,
+    image_b64: finalEncoded, mime: `image/${size.format}`,
     width: size.width, height: size.height, step, steps,
   }) || previous
 }
@@ -372,6 +383,7 @@ export function mapSdJobToRemote(sdJob, record) {
       image_b64: typeof image?.b64_json === 'string' ? image.b64_json : '',
       width: record?.width ?? null,
       height: record?.height ?? null,
+      seed: Number.isFinite(image?.seed) ? image.seed : record?.seed ?? null,
     })).filter((item) => item.image_b64)
     if (results.length === 0) {
       return {
@@ -589,6 +601,7 @@ export function createLocalGpuBridge({
       vaeTiling,
       loraPath,
       presetId: effectivePresetId,
+      previewMethod: currentConfig?.taesdPath ? 'tae' : 'proj',
       allowNativeReferences: nativeReferencesSupported,
     })
     if (!parsed.ok) return parsed
@@ -610,6 +623,7 @@ export function createLocalGpuBridge({
       steps: parsed.request.sample_params.sample_steps,
       width: parsed.request.width,
       height: parsed.request.height,
+      seed: parsed.request.seed,
       modelId: activeModelPath ? String(activeModelPath).replace(/^.*[\\/]/, '') : null,
       sdJobId: null,
       result: null,

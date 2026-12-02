@@ -82,6 +82,42 @@ const QWEN3_4B_REVISION = '22c9fc8a8c7700b76a1789366280a6a5a1ad1120'
 const Z_IMAGE_REVISION = 'c61c0e422dc8b541b7548cf33a4ef8302b0f8085'
 const Z_IMAGE_BASE_REVISION = 'f332072aa78be7aecdf3ee76d5c247082da564a6'
 const QWEN3_4B_INSTRUCT_REVISION = 'a06e946bb6b655725eafa393f4a9745d460374c9'
+const TAESDXL_REVISION = 'b20258aaef75ef61e659c1e0f14f251cf0ad153e'
+const TAEF1_REVISION = 'b1b2d00e9e440cfbf3dedb34266864da86016ceb'
+const TAEF2_REVISION = 'bd244ebfe4398c84fbf312a2f1c868c676b500e3'
+
+/**
+ * 按模型家族（loader）索引的轻量预览解码器（TAE）。
+ *
+ * 只用于 `--taesd <path> --taesd-preview-only` 的步进预览，终图仍走完整 VAE；
+ * 缺失或离线时优雅降级回 `preview: 'proj'`，不阻塞模型就绪状态与正常生图。
+ */
+export const LOCAL_GPU_PREVIEW_TAE_ASSETS = Object.freeze({
+  sdxl: Object.freeze({
+    id: 'taesdxl',
+    loader: 'sdxl',
+    file: 'taesdxl.safetensors',
+    url: `https://huggingface.co/madebyollin/taesdxl/resolve/${TAESDXL_REVISION}/diffusion_pytorch_model.safetensors`,
+    bytes: 9_793_292,
+    sha256: 'ff4824aca94dd6111e0340fa749347fb74101060d9712cb5ef1ca8f1cf17502f',
+  }),
+  'z-image': Object.freeze({
+    id: 'taef1',
+    loader: 'z-image',
+    file: 'taef1.safetensors',
+    url: `https://huggingface.co/madebyollin/taef1/resolve/${TAEF1_REVISION}/diffusion_pytorch_model.safetensors`,
+    bytes: 9_848_636,
+    sha256: '47a6c2bff850da04b267cab70fe3553fef57255eb9a8e76852baa0a87850e54d',
+  }),
+  flux2: Object.freeze({
+    id: 'taef2',
+    loader: 'flux2',
+    file: 'taef2.safetensors',
+    url: `https://huggingface.co/madebyollin/taef2/resolve/${TAEF2_REVISION}/taef2.safetensors`,
+    bytes: 10_723_524,
+    sha256: '701d31c0ecbef3b609fe236e2e3a65ffb17f3a94237acdd771e8ea3194df557a',
+  }),
+})
 
 /**
  * 按 presetId 索引的本机绘画模型资产。
@@ -451,6 +487,14 @@ export function localGpuDiskUsageBytesOf(localGpu = null) {
   let total = 0
   for (const bytes of seen.values()) total += bytes
   return total
+}
+
+export function localGpuPreviewTaeOf(loaderOrPresetId, variantId = '') {
+  const key = typeof loaderOrPresetId === 'string' ? loaderOrPresetId.trim() : ''
+  if (!key) return null
+  if (LOCAL_GPU_PREVIEW_TAE_ASSETS[key]) return LOCAL_GPU_PREVIEW_TAE_ASSETS[key]
+  const loader = localGpuAssetOf(key, variantId)?.loader
+  return loader ? LOCAL_GPU_PREVIEW_TAE_ASSETS[loader] ?? null : null
 }
 
 export function localGpuEngineOf(backend = 'vulkan') {

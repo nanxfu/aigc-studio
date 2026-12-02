@@ -24,6 +24,7 @@ import { once } from 'node:events'
 
 import { LIMITS, PROTOCOL_VERSION, ROUTES } from '../shared/contract.js'
 import {
+  localGpuSignatureOf,
   normalizeLocalGpuConfig,
   publicLocalGpuView,
   readLocalGpuConfig,
@@ -31,6 +32,7 @@ import {
   saveLocalGpuConfig,
 } from '../server/local-gpu/config.js'
 import { buildServerArgs } from '../server/local-gpu/runtime.js'
+import { ensureLocalPreviewTae } from '../server/local-gpu/preview-tae.js'
 import {
   buildSdRequest,
   createLocalGpuBridge,
@@ -39,10 +41,12 @@ import {
 } from '../server/local-gpu/bridge.js'
 import { createLocalGpuProvider } from '../server/providers/local-gpu.js'
 import { createLocalGpuSetup } from '../server/local-gpu/setup.js'
-import { imageSizeOf, normalizeMaskImage, __test as maskCodec } from '../server/local-gpu/mask.js'
+import { imageSizeOf, normalizeMaskImage, resizePngPreview, __test as maskCodec } from '../server/local-gpu/mask.js'
 import { createMaskPng, createTestPng } from './helpers/image-fixture.mjs'
 import {
   LOCAL_GPU_ENGINE,
+  LOCAL_GPU_PREVIEW_TAE_ASSETS,
+  localGpuPreviewTaeOf,
   LOCAL_GPU_ENGINE_MARKER,
   LOCAL_GPU_CUDA_ENGINE,
   LOCAL_GPU_MODEL_ASSETS,
@@ -636,8 +640,9 @@ async function main() {
   const done = mapSdJobToRemote({
     status: 'completed',
     result: { images: [{ b64_json: 'aGVsbG8=' }] },
-  }, { id: 'j_1-01', steps: 4, width: 1024, height: 1024, modelId: 'model.gguf' })
+  }, { id: 'j_1-01', steps: 4, width: 1024, height: 1024, modelId: 'model.gguf', seed: 43 })
   check('完成态映射 done', done.status === 'done' && done.results[0].image_b64 === 'aGVsbG8=', done.status)
+  check('完成态保留实际单张种子', done.results[0].seed === 43)
   check('完成态带步数', done.progress.step === 4 && done.progress.steps === 4)
 
   const running = mapSdJobToRemote({
@@ -665,6 +670,63 @@ async function main() {
   check('过大的原生预览回退到上一张有效预览', invalidPreview.preview === intermediate.preview)
   const finalPreview = mapSdJobToRemote({ status: 'completed', result: { images: [{ b64_json: 'aGVsbG8=' }] } }, previewRecord)
   check('终态清理预览、预览不计入最终图片', !finalPreview.preview && finalPreview.results.length === 1)
+
+  // TAE 高质量预览：资产映射、启动参数、签名、请求切换、高清 PNG 缩略与离线优雅降级。
+  check('TAE 资产按模型家族映射（SDXL / Z-Image / FLUX.2 / Qwen-Image 降级）',
+    localGpuPreviewTaeOf('realvisxl-lightning')?.id === 'taesdxl'
+      && localGpuPreviewTaeOf('realvisxl-lightning', 'quality-q8')?.id === 'taesdxl'
+      && localGpuPreviewTaeOf('z-image-turbo')?.id === 'taef1'
+      && localGpuPreviewTaeOf('flux2-klein-4b')?.id === 'taef2'
+      && localGpuPreviewTaeOf('flux2-klein-9b')?.id === 'taef2'
+      && localGpuPreviewTaeOf('qwen-image-2.1') === null
+      && Object.keys(LOCAL_GPU_PREVIEW_TAE_ASSETS).length === 3)
+  const taeArgs = buildServerArgs({
+    modelPath: 'D:\\aigc-local\\models\\realvis.gguf',
+    vaePath: 'D:\\aigc-local\\models\\vae.safetensors',
+    taesdPath: 'D:\\aigc-local\\models\\preview\\taesdxl.safetensors',
+  }, { port: 19999 })
+  const taeIndex = taeArgs.indexOf('--taesd')
+  check('配置 taesdPath 时传入 --taesd 与 --taesd-preview-only（终图仍走完整 VAE）',
+    taeIndex > -1 && taeArgs[taeIndex + 1] === 'D:\\aigc-local\\models\\preview\\taesdxl.safetensors'
+      && taeArgs.includes('--taesd-preview-only'),
+    taeArgs.join(' '))
+  const noTaeArgs = buildServerArgs({ modelPath: 'D:\\aigc-local\\models\\realvis.gguf' }, { port: 19999 })
+  check('未配置 taesdPath 时不传 --taesd', !noTaeArgs.includes('--taesd') && !noTaeArgs.includes('--taesd-preview-only'))
+  check('taesdPath 纳入本机配置签名',
+    localGpuSignatureOf({ modelPath: 'a.gguf' }) !== localGpuSignatureOf({ modelPath: 'a.gguf', taesdPath: 'taesdxl.safetensors' }))
+  const taeRequest = buildSdRequest(payloadOf(), { previewMethod: 'tae' })
+  check('挂载 TAE 时请求 preview: tae', taeRequest.ok && taeRequest.request.preview === 'tae' && taeRequest.request.preview_interval === 1)
+
+  const hiresPreviewPng = createTestPng(512, 256)
+  const shrunk = resizePngPreview(hiresPreviewPng, 256)
+  check('高清 TAE 预览图等比缩放到长边 <=256px',
+    shrunk !== null && shrunk.resized === true && shrunk.width === 256 && shrunk.height === 128
+      && imageSizeOf(shrunk.buffer)?.width === 256 && imageSizeOf(shrunk.buffer)?.height === 128,
+    JSON.stringify(shrunk && { width: shrunk.width, height: shrunk.height, resized: shrunk.resized }))
+  const smallUnchanged = resizePngPreview(createTestPng(128, 128), 256)
+  check('<=256px 的预览图原样返回不重复压缩', smallUnchanged !== null && smallUnchanged.resized === false)
+  const taeMapped = mapSdJobToRemote({
+    status: 'generating',
+    progress: { stage: 'sampling', completed: 3, total: 4 },
+    preview: { b64_json: hiresPreviewPng.toString('base64'), step: 3, total_steps: 4 },
+  }, { id: 'tae-preview-job', steps: 4 })
+  check('TAE 全分辨率预览帧经桥缩放后通过 generationPreviewOf 契约',
+    taeMapped.status === 'running' && taeMapped.preview?.width === 256 && taeMapped.preview?.height === 128
+      && taeMapped.preview?.step === 3 && taeMapped.preview?.url.startsWith('data:image/png;base64,'),
+    JSON.stringify(taeMapped.preview && { width: taeMapped.preview.width, height: taeMapped.preview.height, step: taeMapped.preview.step }))
+
+  const taeOfflineDir = join(tmpdir(), `aigc-tae-offline-${Date.now()}`)
+  const taeOffline = await ensureLocalPreviewTae('realvisxl-lightning', {
+    modelsDir: taeOfflineDir,
+    download: async () => { throw new Error('network offline') },
+  })
+  check('TAE 离线下载失败时优雅降级返回空路径，不阻塞生图', taeOffline.path === '' && taeOffline.downloaded === false)
+  const taeUnsupported = await ensureLocalPreviewTae('qwen-image-2.1', {
+    modelsDir: taeOfflineDir,
+    download: async () => { throw new Error('should not download') },
+  })
+  check('无对应 TAE 的模型不触发下载直接返回空路径', taeUnsupported.path === '' && taeUnsupported.asset === null)
+  await rm(taeOfflineDir, { recursive: true, force: true })
 
   const failed = mapSdJobToRemote({
     status: 'failed',
@@ -759,6 +821,7 @@ async function main() {
       headers: { authorization: 'Bearer test-token' },
     }).then((res) => res.json())
     check('任务完成映射', job.status === 'done' && job.results[0].image_b64 === 'aGVsbG8=', job.status)
+    check('桥返回提交时的种子', job.results[0].seed === 42)
 
     const logs = await fetch(`${endpointUrl}/logs?since=0`, {
       headers: { authorization: 'Bearer test-token' },

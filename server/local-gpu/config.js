@@ -593,6 +593,7 @@ export function localGpuSignatureOf(config) {
     config?.splitDiffusion === true ? '1' : '0',
     config?.modelPath ?? '',
     config?.vaePath ?? '',
+    config?.taesdPath ?? '',
     config?.loraDir ?? '',
     ...EXTRA_MODEL_PATH_KEYS.map((key) => config?.[key] ?? ''),
     config?.paramsBackend ?? '',
