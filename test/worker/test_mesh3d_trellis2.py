@@ -24,6 +24,7 @@ class Trellis2Test(DaemonUnitTest):
         self.assertEqual(len(spec["sourceRevision"]), 40)
         self.assertEqual(len(spec["sourceSha256"]), 64)
         self.assertEqual(len(spec["modelPaths"]), 6)
+        self.assertIn("plyfile", spec["requiresOps"])
         self.assertFalse(any("1024" in path for path in spec["modelPaths"].values()))
         for repo in spec["repositories"].values():
             self.assertEqual(len(repo["revision"]), 40)

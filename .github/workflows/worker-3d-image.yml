@@ -21,9 +21,13 @@ jobs:
           mkdir -p context
           curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/nanxfu/aigc-studio/$GITHUB_SHA/worker/inference/trellis2.py" -o context/trellis2.py
           echo "39601e6838aee85766cfaf843cbcf322aa418dee7377d6d7334f906bbde08951  context/trellis2.py" | sha256sum -c -
+          curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/nanxfu/aigc-studio/$GITHUB_SHA/worker/inference/trellis2-assets.json" -o context/trellis2-assets.json
+          echo "0dd74bdbf850de0e8071f70692ec968d8309e9b42de9b55ecc15adb8f6a238b5  context/trellis2-assets.json" | sha256sum -c -
           cat > context/Dockerfile <<'DOCKER'
-          FROM ghcr.io/nanxfu/aigc-worker-3d@sha256:2600d246e767fcdd14dca4aee5d961d31776b9003a5cab78f12f7fe2a2cb3dc8
+          FROM ghcr.io/nanxfu/aigc-worker-3d@sha256:59911b89ceca6a84d974cb5a385c248f4f43dd9e328db437ccdb4f16c5062aeb
           COPY trellis2.py /app/worker/inference/trellis2.py
+          COPY trellis2-assets.json /app/worker/inference/trellis2-assets.json
+          RUN python3 -m pip install --no-cache-dir plyfile==1.1.2 && python3 -c "import plyfile"
           RUN python3 worker/deploy/trellis2-native-smoke.py
           DOCKER
       - name: Registry login

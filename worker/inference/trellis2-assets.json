@@ -39,7 +39,8 @@
     "flex_gemm.kernels.cuda",
     "o_voxel._C",
     "flash_attn_2_cuda",
-    "_nvdiffrast_c"
+    "_nvdiffrast_c",
+    "plyfile"
   ],
   "minVramGb": 24,
   "minFreeVramGb": 18,
