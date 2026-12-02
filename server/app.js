@@ -56,6 +56,7 @@ import { createLocalModelsRoutes } from './routes/local-models.js'
 import { createLlmModelRoutes } from './routes/llm-models.js'
 import { createLogRoutes } from './routes/logs.js'
 import { createPromptRoutes } from './routes/prompts.js'
+import { createInspirationRoutes } from './routes/inspirations.js'
 import { createSaladRoutes } from './routes/salad.js'
 import { createSessionRoutes } from './routes/session.js'
 import { createRuntimePlanRoutes } from './routes/runtime-plans.js'
@@ -303,6 +304,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       generateTimeoutMs: toInt(config.generateTimeoutSeconds, TIMEOUTS.remoteJobMs / 1000, 30, 1800) * 1000,
       // 模型算力来源能力位（如 9B 仅 Colab）的 Host 侧兜底：每次入队按当前设置判断，切换 provider 即时生效。
       getProvider: () => settings.current().provider,
+      getHfToken: () => settings.current().hfToken,
       persistence: true,
       onStoreError: error => log.warn('队列快照读写失败', error?.message ?? error),
       getSessionForLane: lane => lane === 'local-gpu' ? localSession : remoteSession,
@@ -701,6 +703,8 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     // 提示词路由（润色 / 意图解析）：意图的模型推荐按当前算力来源过滤，
     // 与 JobQueue 的 getProvider 同一份设置读数，切换来源后下一次解析即生效。
     ...createPromptRoutes({ ctx, log, getProvider: () => settings.current().provider, getPresets: () => statePayload().presets }),
+    // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览。
+    ...createInspirationRoutes({ log }),
     // 运行设置：GET 读脱敏视图 / POST 保存覆盖项（hfToken 只回布尔与来源）。
     ...createSettingsRoutes({ settings, session, log, onTelemetry: trackTelemetry }),
     // 工作台界面状态：GET 读归一化视图 / POST 合并白名单字段（同一 path、method 分发）。

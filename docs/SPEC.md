@@ -303,6 +303,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/local-models/hardware` | 本机只读硬件探测与算力天梯评估（显卡、显存/统一内存、磁盘余量与 7 款模型适配清单） |
 | POST | `/api/enhance` | 提示词润色 / 英译 |
 | POST | `/api/intent` | 对话意图解析 |
+| GET | `/api/inspirations` | 代理拉取公开生图灵感作品流与提示词元数据（SFW 过滤 + 短时缓存；上游不可达回 `502 inspirations_upstream_failed`） |
 | POST | `/api/reveal` | 在文件管理器中打开产物目录 |
 | GET | `/api/settings` | 读取运行设置的脱敏视图（`hfToken` 只回布尔与来源） |
 | POST | `/api/settings` | 保存运行设置（空闲关机 / 加速器 / HF Token / 预挂载 / 依赖约束） |
@@ -1316,6 +1317,21 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 - **请求体**：`{}`；`{ "dryRun": true }` 只解析目录、不唤起文件管理器（自检用）。
 - **响应**：`{ "ok": true, "dir": "…/imagen-output" }`（dryRun 时多一个 `"dryRun": true`）。
 - **错误**：`404 output_missing`（目录不存在）、`500 reveal_failed`（调起失败）。
+
+#### `GET /api/inspirations`
+
+草稿舞台视觉灵感提示词代理接口：由宿主转发并清洗公开生图社区作品流（当前上游为 Civitai Public REST API，免鉴权），避免浏览器 CORS 与前端直连限流。
+
+- **查询参数**（均可选）：
+  - `sort`：`Most Reactions`（默认）/ `Most Collected` / `Newest`
+  - `period`：`Day` / `Week` / `Month`（默认）/ `AllTime`
+  - `cursor`：上游分页游标（来自上一页 `nextCursor`）
+  - `limit`：期望条目数（默认 `24`，范围 `8..48`）
+  - `refresh`：`1` 或 `true` 时跳过宿主 3 分钟内存缓存强制拉新
+- **清洗与安全策略**：固定向上游传 `withMeta=true&nsfw=None`；服务端过滤掉非静态图（如视频）与缺少 `meta.prompt` 的条目，并生成轻量缩略图 URL（`width=480`）与高清预览图 URL（`width=1280`）。
+- **响应**：`{ "ok": true, "source": "civitai", "sort": "...", "period": "...", "items": [...], "nextCursor": string | null, "cached": boolean }`
+  每条 `item` 包含 `id / source / thumbUrl / previewUrl / originalUrl / width / height / prompt / negativePrompt / baseModel / modelName / steps / cfgScale / sampler / seed / author / reactions / postUrl`。
+- **错误**：上游超时或非 2xx 时回 `502 inspirations_upstream_failed`。
 
 ### 2.4 运行设置（settings）
 

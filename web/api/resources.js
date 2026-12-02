@@ -182,6 +182,19 @@ export function parseIntentRequest({ text, previousPrompt, locale, presetId, cfg
   })
 }
 
+/** 灵感提示词流：从宿主代理拉取公开生图作品与提示词。 */
+export function fetchInspirations({ sort, period, cursor, limit, refresh, signal } = {}) {
+  const params = new URLSearchParams()
+  if (typeof sort === 'string' && sort) params.set('sort', sort)
+  if (typeof period === 'string' && period) params.set('period', period)
+  if (typeof cursor === 'string' && cursor) params.set('cursor', cursor)
+  if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.round(Number(limit))))
+  if (refresh) params.set('refresh', '1')
+  const query = params.toString()
+  const path = query ? `${routePath('inspirations')}?${query}` : routePath('inspirations')
+  return request(path, { method: 'GET', signal })
+}
+
 /** 在系统文件管理器里打开产物目录。 */
 export function revealOutput() {
   return request(routePath('reveal'), { method: 'POST', body: JSON.stringify({}) })

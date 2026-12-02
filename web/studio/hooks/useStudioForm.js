@@ -26,7 +26,7 @@ import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'
-import { negativePromptActive, stepModeOf } from '../../../shared/models-guide.js'
+import { negativePromptActive, promptMaxCharsOf, stepModeOf } from '../../../shared/models-guide.js'
 import { localGpuAssetOf } from '../../../shared/local-gpu-assets.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 
@@ -86,6 +86,7 @@ import {
   toggleRefineTerm,
 } from '../../logic/refine.js'
 import { DEFAULT_RATIOS, ratioToSize } from '../presets.js'
+import { matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
 
 const EMPTY_FORM = {
   prompt: '',
@@ -170,6 +171,17 @@ function alignFixedSampling(preset, state) {
     patch.cfg = recommendedCfg
   }
   return { ...state, ...patch }
+}
+
+/** 只比较采样规则，Host 轮询、下载状态与模型列表变化不代表用户的参数已过期。 */
+function samplingContractOf(preset) {
+  if (!preset) return ''
+  const recipe = (item) => [item.id, item.tier, item.steps, item.cfg, item.stepRange]
+  return JSON.stringify([
+    recipe(preset),
+    (preset.precisionOptions || []).map(recipe),
+    (preset.variants || []).map(recipe),
+  ])
 }
 
 export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', localGpuPresets = [], localGpu = null, initialPrompt, initialSession }) {
@@ -278,13 +290,18 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     : provider === 'local-gpu' ? localGpuAssetOf(activePreset?.id, form.variantId)?.maxReferences || referenceMaxCount() : referenceMaxCount()
 
   const prevProviderRef = React.useRef(provider)
+  const samplingContractsRef = React.useRef(null)
+  const samplingContracts = new Map(presets.map(item => [item.id, samplingContractOf(item)]))
+  const samplingContractKey = JSON.stringify([...samplingContracts])
 
-  // 预设同步：只在用户没手动改过时套用推荐值（初始预设同样回填负向模型层）；
-  // 若算力来源切换导致当前预设在新来源下不可用，自动切到新来源记住的或默认预设。
+  // 来源切换只映射精度；采样校准只发生在首次载入或配方升级，避免下载完成 / 轮询抹掉草稿。
+  // 当前模型在目标来源不可用时，仍按来源记忆或默认预设回退。
   React.useEffect(() => {
     const providerChanged = prevProviderRef.current !== provider
     prevProviderRef.current = provider
     if (presets.length === 0) return
+    const previousContracts = samplingContractsRef.current
+    samplingContractsRef.current = samplingContracts
     const localSet = new Set(Array.isArray(localGpuPresets) ? localGpuPresets : [])
     const allowedOnProvider = (item) => Boolean(
       item && (presetAvailableForProvider(item, provider) || (provider === 'local-gpu' && localSet.has(item.id))),
@@ -293,14 +310,16 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       const current = presets.find((item) => item.id === prev.presetId) || null
       // 换来源保持创作模式与参数；只将同一精度偏好映射成该来源可执行的变体。
       if (current && providerChanged && provider === 'local-gpu') {
-        const next = alignFixedSampling(current, { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) })
+        const mapped = { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
+        const next = previousContracts ? mapped : alignFixedSampling(current, mapped)
         return next === prev ? prev : applyNegativePatch(prev, next)
       }
       if (current && (!providerChanged || allowedOnProvider(current))) {
         const patched = (provider === 'local-gpu' || prev.variantId)
           ? { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
           : prev
-        const next = alignFixedSampling(current, patched)
+        const samplingChanged = !previousContracts || previousContracts.get(current.id) !== samplingContracts.get(current.id)
+        const next = !previousContracts || (samplingChanged && !providerChanged) ? alignFixedSampling(current, patched) : patched
         if (next === prev) return prev
         const synced = applyNegativePatch(prev, next)
         if (cleanBaselineRef.current && formSnapshotOf(prev) === cleanBaselineRef.current) {
@@ -324,7 +343,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       if (!item) return prev
       return applyNegativePatch(prev, presetSelectPatch(item, prev, presets))
     })
-  }, [presets.length, defaultPreset, provider, localGpuPresetKey])
+  }, [presets.length, defaultPreset, provider, localGpuPresetKey, samplingContractKey])
 
   // 预设同步落定后建立干净基准：启动瞬间的空表单与随后套用的推荐值都算「未改过」。
   // 之后基准只在生成提交、作品回填、新建创作时更新，手动修改不再动它。
@@ -1088,7 +1107,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
    */
   function applyIntent(intent) {
     if (!intent || typeof intent !== 'object') return false
-    const prompt = typeof intent.prompt === 'string' ? intent.prompt.trim().slice(0, LIMITS.prompt.maxChars) : ''
+    const prompt = typeof intent.prompt === 'string' ? intent.prompt.trim().slice(0, promptMaxCharsOf(formRef.current.presetId)) : ''
     if (!prompt) return false
     const patch = {
       prompt,
@@ -1145,7 +1164,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
         return
       }
       if (data.source !== 'model') {
-        ui.showToast(t('studio.enhance.unavailable'))
+        ui.showToast(t(data.note === 'llm_content_filter' ? 'studio.enhance.contentFilter' : 'studio.enhance.unavailable'))
         return
       }
       const groups = normalizeRefineGroups(data.groups)
@@ -1200,7 +1219,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
           setRefineNotice({ kind: 'unconfigured', anchor: 'translate' })
           return
         }
-        ui.showToast(t('studio.translate.local'))
+        ui.showToast(t(outcome.note === 'llm_content_filter' ? 'studio.enhance.contentFilter' : 'studio.translate.local'))
         return
       }
       patchForm({ prompt: outcome.prompt })
@@ -1298,6 +1317,70 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     patchForm({ prompt: base ? `${base}\n${value}` : value })
   }
 
+  /**
+   * 视觉灵感一键带入创作：
+   *  - 若 switchModel !== false，按原图 baseModel 智能匹配并切换到可用内置图像模型；
+   *  - 填入正向词（按目标模型上限裁剪），目标模型支持负向词时同步写入负向词；
+   *  - 若 applyFrame !== false，按原图宽高同步最接近的标准画幅比例。
+   */
+  function applyInspirationItem(item, options = {}) {
+    if (!item || typeof item !== 'object') return null
+    const rawPrompt = typeof item.prompt === 'string' ? item.prompt.trim() : ''
+    if (!rawPrompt) return null
+
+    const shouldSwitchModel = options.switchModel !== false
+    const shouldApplyFrame = options.applyFrame !== false
+
+    let targetPreset = presets.find((entry) => entry && entry.id === formRef.current.presetId) || null
+    let matchedPreset = null
+    if (shouldSwitchModel) {
+      matchedPreset = matchPresetForInspiration(
+        { baseModel: item.baseModel, modelName: item.modelName },
+        presets,
+        provider,
+      )
+      if (matchedPreset && matchedPreset.id !== formRef.current.presetId) {
+        selectPreset(matchedPreset)
+        targetPreset = matchedPreset
+      } else if (matchedPreset) {
+        targetPreset = matchedPreset
+      }
+    }
+
+    const maxChars = promptMaxCharsOf(targetPreset)
+    const prompt = rawPrompt.slice(0, maxChars)
+    const patch = { prompt }
+
+    const rawNegative = typeof item.negativePrompt === 'string' ? item.negativePrompt.trim() : ''
+    if (rawNegative && negativePromptActive(targetPreset, formRef.current.cfg)) {
+      const layers = resolveNegativeLayers(formRef.current, presets)
+      Object.assign(patch, negativeLayersPatch({
+        model: layers.model,
+        user: rawNegative.slice(0, LIMITS.negative.maxChars),
+      }))
+    }
+
+    let appliedRatioId = ''
+    if (shouldApplyFrame) {
+      const matchedRatio = matchRatioIdForDimensions(item.width, item.height)
+      const ratioObj = DEFAULT_RATIOS.find((entry) => entry.id === matchedRatio)
+      if (ratioObj) {
+        const size = ratioToSize(ratioObj)
+        patch.ratio = ''
+        patch.width = size.width
+        patch.height = size.height
+        appliedRatioId = ratioObj.id
+      }
+    }
+
+    patchForm(patch)
+    return {
+      matchedPreset,
+      switchedModel: Boolean(matchedPreset),
+      ratioId: appliedRatioId,
+    }
+  }
+
   return {
     form,
     currentForm: () => formRef.current,
@@ -1380,5 +1463,6 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     restoreRefineOrigin,
     toggleRefine,
     useInspiration,
+    applyInspirationItem,
   }
 }

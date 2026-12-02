@@ -112,6 +112,7 @@ export const ROUTES = {
   localModelsHardware: { method: 'GET', path: '/api/local-models/hardware' },
   enhance: { method: 'POST', path: '/api/enhance' },
   intent: { method: 'POST', path: '/api/intent' },
+  inspirations: { method: 'GET', path: '/api/inspirations' },
   reveal: { method: 'POST', path: '/api/reveal' },
   // 运行设置抽屉：GET 读脱敏视图（hfToken 只回布尔与来源），POST 保存用户覆盖项。
   settings: { method: 'GET', path: '/api/settings' },
@@ -1259,6 +1260,7 @@ export const ERROR_CODES = {
   too_many: { layer: 'host', status: 400 },
   not_found: { layer: 'host', status: 404 },
   output_missing: { layer: 'host', status: 404 },
+  inspirations_upstream_failed: { layer: 'host', status: 502 },
   reveal_failed: { layer: 'host', status: 500 },
   internal_error: { layer: 'host', status: 500 },
   // 资产工坊的本机矢量转换（@visioncortex/vtracer WASM）不可用：依赖缺失或加载失败。
@@ -1569,7 +1571,8 @@ export function daemonContract() {
       cfg: LIMITS.cfg,
       count: LIMITS.count,
       seed: LIMITS.seed,
-      prompt: LIMITS.prompt,
+      prompt: { ...LIMITS.prompt, modelMaxChars: Object.fromEntries(PUBLIC_PRESETS
+        .filter(model => model.promptMaxChars).map(model => [model.id, model.promptMaxChars])) },
       negativePrompt: LIMITS.negativePrompt,
       // 图生图的参考图边界与重绘强度：daemon 依此校验请求（来源与 Host 同一份契约）。
       reference: LIMITS.reference,

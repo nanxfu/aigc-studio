@@ -24,6 +24,7 @@ import { ImageDock } from './stage/ImageDock.jsx'
 import { GenerationPreview } from './stage/GenerationPreview.jsx'
 import { ImageDropzone } from './stage/ImageDropzone.jsx'
 import { InspirationPicker } from './stage/InspirationPicker.jsx'
+import { InspirationWall } from './stage/InspirationWall.jsx'
 import { InlineTool } from './stage/InlineTool.jsx'
 import { Lightbox } from './stage/Lightbox.jsx'
 import { MaskEditor } from './stage/MaskEditor.jsx'
@@ -190,7 +191,7 @@ export function Stage(props) {
         ? jobProgressText(t, activeJob, compute.sessionState)
         : jobCountText(t, activeJob))
     : ''
-  const { useInspiration } = form
+  const { useInspiration, applyInspirationItem } = form
   const { selected, isFavorite, toggleFavorite } = library
   const image = selected && selected.image ? selected.image : null
   const item = (selected && selected.item) || null
@@ -575,8 +576,27 @@ export function Stage(props) {
         ? t('studio.stage.videoDraftFirstHint')
         : t('studio.stage.videoDraftHint')
     const inspireList = isVideoDraft ? VIDEO_INSPIRE_KEYS : INSPIRE_KEYS
+    const showVisualInspiration = !isVideoDraft
+      && ui.panelMode !== 'chat'
+      && !draftCard.pending
+      && !activeJob
+      && !draftCard.draftFrom
     content = (
       <section ref={stageRef} className={`ofs-stage ofs-stage--draft${isVideoDraft ? ' is-video-mode' : ''}`} data-view-enter={viewEnter ? 'true' : undefined}>
+        {showVisualInspiration ? (
+          <div className="ofs-figure ofs-figure--draft ofs-figure--inspire">
+            <InspirationWall
+              t={t}
+              stopped={stopped}
+              fallbackKeys={inspireList}
+              presets={compute.presets}
+              provider={compute.provider}
+              onUseText={useInspiration}
+              onApplyItem={applyInspirationItem}
+              onToast={ui?.notify}
+            />
+          </div>
+        ) : (
         <div className="ofs-figure ofs-figure--draft">
           <div className="ofs-draft-backdrop" aria-hidden="true">
             <span />
@@ -647,6 +667,7 @@ export function Stage(props) {
             </div>
           </div>
         </div>
+        )}
         {!isVideoDraft ? (
           <div className="ofs-stage-draft-dock" aria-label={t('studio.imageTool.groupLabel')}>
             {dock}
@@ -696,8 +717,23 @@ export function Stage(props) {
         ? t('studio.stage.videoDraftFirstHint')
         : t('studio.stage.videoDraftHint')
     const inspireList = isVideoDraft ? VIDEO_INSPIRE_KEYS : INSPIRE_KEYS
+    const showVisualInspiration = !isVideoDraft && !activeJob && ui.panelMode !== 'chat'
     content = (
       <section ref={stageRef} className={`ofs-stage${isVideoDraft ? ' is-video-mode' : ''}`} data-view-enter={viewEnter ? 'true' : undefined}>
+        {showVisualInspiration ? (
+          <div className="ofs-figure ofs-figure--empty ofs-figure--inspire">
+            <InspirationWall
+              t={t}
+              stopped={stopped}
+              fallbackKeys={inspireList}
+              presets={compute.presets}
+              provider={compute.provider}
+              onUseText={useInspiration}
+              onApplyItem={applyInspirationItem}
+              onToast={ui?.notify}
+            />
+          </div>
+        ) : (
         <div className="ofs-figure ofs-figure--empty">
           <div
             className={`ofs-frame${isVideoDraft ? ' ofs-frame--video' : ''}`}
@@ -753,6 +789,7 @@ export function Stage(props) {
             </div>
           ) : null}
         </div>
+        )}
       </section>
     )
   }
