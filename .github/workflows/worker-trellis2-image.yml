@@ -34,7 +34,7 @@ jobs:
         id: image
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          echo "tag=ghcr.io/${owner}/aigc-worker-trellis2:sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "tag=ghcr.io/${owner}/aigc-worker-3d:trellis2-sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         if: inputs.push
         with:
