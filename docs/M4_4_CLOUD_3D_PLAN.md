@@ -1,6 +1,6 @@
 # M4.4 专项规划：云端 GPU 3D 资产自部署闭环
 
-> **状态（2026-12-02）**：a-1/a-2/a-3 与 a-4 客户端/Host 提交及**工坊真实 UI 点击全链路浏览器验收已全部通过**（[`tools/preview/verify-mesh3d-ui.mjs`](../tools/preview/verify-mesh3d-ui.mjs)）。**真实 RTX 3090 与 Kaggle Tesla T4 ×2 连续三次几何生成、GLB 回传/落盘/预览/缩略图写回均已通过**（§6：T4 缓存加载+推理+导出 **76.1–76.3s** ≤120s，峰值 **4,242 MiB**，结束后 **9 MiB**）。M4.4b-0 与 **M4.4b-1（`Hunyuan3D-2.1` 上游真实接口对齐、源码+25 权重 SHA-256 全锁定、纯 `trimesh` 无 `bpy`/`pymeshlab` PBR GLB 打包，以及 `Dockerfile.3d` / CI `BUILD_3D_OPS=1` 双扩展预编译）** 已落地并通过离线回归；24GB 实机 PBR 推理（本轮 Colab L4/A100/G4 均 503 无库存，0 CCU 消耗）、2D→3D→2D 真机切换、SPAR3D 与新 Worker 镜像发布仍待实施。工坊云路由及来源语义以 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
+> **状态（2026-12-02）**：a-1/a-2/a-3 与 a-4 客户端/Host 提交及**工坊真实 UI 点击全链路浏览器验收已全部通过**（[`tools/preview/verify-mesh3d-ui.mjs`](../tools/preview/verify-mesh3d-ui.mjs)）。**真实 RTX 3090 与 Kaggle Tesla T4 ×2 连续三次几何生成、GLB 回传/落盘/预览/缩略图写回均已通过**（§6：T4 缓存加载+推理+导出 **76.1–76.3s** ≤120s，峰值 **4,242 MiB**，结束后 **9 MiB**）。**M4.4b-0 与 M4.4b-1（`Hunyuan3D-2.1` 完整 PBR 管线 + `aigc-worker-3d:devel` 预编译镜像 + SaladCloud RTX 4090 24GB 实机 PBR 出图验收）已全部通过**（§6.2c：峰值显存 **13,696 MiB**、结束 **8 MiB**、纯推理+加载+导出 **333.1s**、产出 **8.03 MiB** 内嵌 `albedo`+`metallicRoughness` `.glb` 并通过真实 Chromium `Mesh3DViewer` 渲染）。剩余可选/后续项：真机 2D→3D→2D 显存切换、打 `worker-3d-v*` 正式 Release Tag、SPAR3D 与 `TRELLIS.2-4B`。工坊云路由及来源语义以 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
 > **上位文档**：[`ROADMAP.md`](ROADMAP.md)、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)
 
 ---
@@ -137,6 +137,23 @@ Kernel `mogudd/imagen-80a5e7cb`（请求 `NvidiaTeslaP100`，实际分配 **Tesl
 | 3，缓存已有 | 92.84s | 26.65s | 76.27s | 4,242 MiB | 9 MiB | PASS |
 
 每张 **20,002 顶点 / 40,000 三角面 / 961,140 字节**，`pbrChannels: []`；三次 SHA-256 完全一致：`bf75c143c164e91397b030db224986ffa013756fec5683b87629af1da0da76ee`。连续三次无 OOM，峰值及结束后显存零增长；结束后 Kernel 已自动删除并确认 `absent`（报告见本地 `bench-results/mesh3d-live/2026-12-01T17-15-46-796Z/report.json`）。
+
+### 6.2c SaladCloud RTX 4090 24GB `Hunyuan3D-2.1` 完整 PBR 实机验收（2026-12-02，验收通过）
+
+通过 GitHub Actions `worker-3d-image` 构建并发布的预编译镜像 `ghcr.io/nanxfu/aigc-worker-3d:sha-5772b40`（`BUILD_3D_OPS=1`，预编译 `custom_rasterizer` + `mesh_inpaint_processor`，无 `bpy` / `pymeshlab` / `pytorch_lightning`），在 SaladCloud 多卡池（`medium`）调度至 **NVIDIA GeForce RTX 4090（24,563 MiB, CUDA 12.4）** 执行 [`test/mesh3d-pbr-salad-live.mjs`](../test/mesh3d-pbr-salad-live.mjs)（`--multi-gpu --skip-2d-switch`），输入同一张 768×768 BiRefNet 透明盾牌：
+
+- `/health` 实机上报：`worker_profile: "3d-devel"`，`capabilities.mesh3d: { geometry: true, pbr: true, models: [hunyuan3d-2mini, hunyuan3d-2.1] }`；
+- **完整两段式 PBR 推理（Stage 1 Shape 30 步 → 卸载清显存 → Stage 2 `hy3dpaint` 6 视角 PBR 烘焙 → 纯 `trimesh` 打包内嵌 `.glb` → 卸载清显存）**：
+  - 首次含 14.91 GB 权重与 147 MiB 源码下载+SHA-256 校验总墙钟：**744.13s**；
+  - 模型加载+推理+烘焙+导出：**333.08s**（Stage 1 Shape 加载 **154.74s** / 总计 **171.73s**；Stage 2 Paint PBR **159.24s**）；
+  - **峰值分配显存：`13,696 MiB`（13.4 GiB，远低于 24 GiB 上限，零 OOM）**；
+  - **任务结束后显存：`8 MiB`（reserved `40 MiB`）**；
+- **真实 PBR `.glb` 产物与浏览器验收**：
+  - 文件体积 **8,033,428 字节（7.66 MiB）**，**28,454 顶点 / 40,000 三角面 / 1 材质**；
+  - SHA-256：`401dc4fe18c3db68a45b594fefc526489589ffd7ebea6b15b824e0cee687cc38`；
+  - Host `inspectGlb` 校验通过：`hasTexture: true`，`pbrChannels: ["albedo", "metallicRoughness"]`，纯二进制内嵌零外部 URI；
+  - 经 `saveJobOutput` + 真实 Chromium `Mesh3DViewer`（[`tools/preview/render-mesh3d-previews.mjs`](../tools/preview/render-mesh3d-previews.mjs)）成功渲染材质/线框/法线预览图（产物与报告位于本地 `bench-results/mesh3d-pbr-salad/2026-12-02T14-56-46-093Z/`）；
+- **清理复查**：容器组 `aigc-studio-3d-88c1d1d8` 已自动删除且二次核实 `confirmedAbsent: true, ownLeftover: false`。
 
 ### 6.3 产物检查与限制
 
