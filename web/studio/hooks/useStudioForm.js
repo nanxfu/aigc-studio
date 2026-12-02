@@ -26,7 +26,7 @@ import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'
-import { negativePromptActive } from '../../../shared/models-guide.js'
+import { negativePromptActive, stepModeOf } from '../../../shared/models-guide.js'
 import { localGpuAssetOf } from '../../../shared/local-gpu-assets.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 
@@ -152,6 +152,26 @@ function writeSavedModePreset(mode, presetId) {
   } catch {}
 }
 
+/**
+ * 固定步数模型（stepMode === 'fixed'）采样参数对齐：
+ * 避免旧会话或旧作品残留的过期步数（如升级前的 4 步）与当前 UI 锁定显示的推荐步数撕裂；
+ * 若固定步数本身已变化（说明快照来自配方升级前），一并把 CFG 刷新到当前推荐值。
+ */
+function alignFixedSampling(preset, state) {
+  if (!preset || !state) return state
+  const effective = effectivePresetForVariant(preset, state.variantId)
+  if (stepModeOf(effective) !== 'fixed') return state
+  const fixedSteps = Number(effective?.steps)
+  if (!Number.isFinite(fixedSteps)) return state
+  if (Number(state.steps) === fixedSteps) return state
+  const patch = { steps: fixedSteps }
+  const recommendedCfg = Number(effective?.cfg)
+  if (Number.isFinite(recommendedCfg) && Number(state.cfg) !== recommendedCfg) {
+    patch.cfg = recommendedCfg
+  }
+  return { ...state, ...patch }
+}
+
 export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', localGpuPresets = [], localGpu = null, initialPrompt, initialSession }) {
   const { presets, defaultPreset } = preset
   const localGpuPresetKey = Array.isArray(localGpuPresets) ? localGpuPresets.join(',') : ''
@@ -272,12 +292,23 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     setForm((prev) => {
       const current = presets.find((item) => item.id === prev.presetId) || null
       // 换来源保持创作模式与参数；只将同一精度偏好映射成该来源可执行的变体。
-      if (current && providerChanged && provider === 'local-gpu') return { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
+      if (current && providerChanged && provider === 'local-gpu') {
+        const next = alignFixedSampling(current, { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) })
+        return next === prev ? prev : applyNegativePatch(prev, next)
+      }
       if (current && (!providerChanged || allowedOnProvider(current))) {
-        if (provider === 'local-gpu' || prev.variantId) {
-          return { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
+        const patched = (provider === 'local-gpu' || prev.variantId)
+          ? { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
+          : prev
+        const next = alignFixedSampling(current, patched)
+        if (next === prev) return prev
+        const synced = applyNegativePatch(prev, next)
+        if (cleanBaselineRef.current && formSnapshotOf(prev) === cleanBaselineRef.current) {
+          const nextBaseline = formSnapshotOf(synced)
+          cleanBaselineRef.current = nextBaseline
+          setCleanBaseline(nextBaseline)
         }
-        return prev
+        return synced
       }
       const pool = presets.filter((item) => allowedOnProvider(item) && !inpaintOnlyOf(item))
       const fallbackPool = pool.length > 0 ? pool : presets
@@ -982,7 +1013,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       ? overrides.cfg
       : form.cfg
     // 提交值以两层合并结果为准，并按 negativeActive 门控（不可用时置空串）。
-    return buildGenerateBody(
+    const body = buildGenerateBody(
       {
         ...form,
         presetId: effectivePreset ? effectivePreset.id : form.presetId,
@@ -996,6 +1027,14 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
         loraActive: supportsStyleLora(effectivePreset, options.provider || provider),
       },
     )
+    const submitBasePreset = body.presetId && body.presetId !== basePreset?.id
+      ? presets.find((item) => item.id === body.presetId) || basePreset
+      : basePreset
+    const submitPreset = effectivePresetForVariant(submitBasePreset, body.variantId || variantId)
+    if (stepModeOf(submitPreset) === 'fixed' && Number.isFinite(Number(submitPreset?.steps))) {
+      body.steps = Number(submitPreset.steps)
+    }
+    return body
   }
 
   function applyRatio(id) {

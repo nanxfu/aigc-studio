@@ -1258,6 +1258,15 @@ export class JobQueue {
         reference: { sourcePath: reference.sourcePath, upscale: true },
       }
     } else {
+      const bindingSampling = planned.binding?.sampling || null
+      const fixedSteps = bindingSampling
+        && bindingSampling.stepRange == null
+        && Number.isFinite(Number(bindingSampling.steps))
+        ? Number(bindingSampling.steps)
+        : null
+      const requestedSteps = fixedSteps !== null
+        ? fixedSteps
+        : (request.steps == null || request.steps === '' ? bindingSampling?.steps ?? variant?.steps ?? preset.steps : request.steps)
       params = {
         prompt,
         negativePrompt:
@@ -1266,8 +1275,8 @@ export class JobQueue {
             : '',
         width: normalizeDimension(request.width, preset.size, LIMITS.width),
         height: normalizeDimension(request.height, preset.size, LIMITS.height),
-        steps: clampInt(request.steps == null || request.steps === '' ? planned.binding?.sampling.steps ?? variant?.steps ?? preset.steps : request.steps, LIMITS.steps.min, LIMITS.steps.max, variant?.steps ?? preset.steps),
-        cfg: clampNumber(request.cfg == null || request.cfg === '' ? planned.binding?.sampling.cfg ?? variant?.cfg ?? preset.cfg : request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
+        steps: clampInt(requestedSteps, LIMITS.steps.min, LIMITS.steps.max, variant?.steps ?? preset.steps),
+        cfg: clampNumber(request.cfg == null || request.cfg === '' ? bindingSampling?.cfg ?? variant?.cfg ?? preset.cfg : request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
         seed,
         count: clampInt(request.count, LIMITS.count.min, LIMITS.count.max, LIMITS.count.min),
         ...(photoRetouchOf(request.photoRetouch) ? { photoRetouch: photoRetouchOf(request.photoRetouch) } : {}),

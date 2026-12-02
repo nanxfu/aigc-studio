@@ -142,5 +142,17 @@ try {
   studio.form.patchForm({ prompt: 'portrait', variantId: 'full', styleLora: null })
   await client.rerenderRaw()
   assert.equal(await studio.actions.generate(), true, '公开本机量化仓库不要求原版HF授权')
+  // 固定步数模型：表单残留过期步数（如升级前 4 步 / CFG 1）时，提交与预设同步必须对齐到当前锁定步数。
+  const realvis = presets.find(item => item.id === 'realvisxl-lightning')
+  state = { ...state, provider: 'local-gpu', defaultPreset: realvis.id,
+    localGpu: { engineReady: true, configuredPresets: [realvis.id], modelStates: { [`${realvis.id}::local-q8`]: { ready: true } } } }
+  client.unmount()
+  await client.mountRaw(Harness, {})
+  await client.settle()
+  studio.form.selectPreset(realvis)
+  studio.form.patchForm({ prompt: 'portrait', variantId: 'local-q8', steps: 4, cfg: 1 })
+  await client.rerenderRaw()
+  const alignedBody = studio.form.buildBody({ steps: 4 })
+  assert.equal(alignedBody.steps, realvis.steps, 'buildBody 对固定步数模型必须提交当前锁定步数（5）')
   console.log('PASS quality provider roundtrip, preflight LoRA conflict, recovery memory and preparation Q8 selection')
 } finally { client.unmount() }

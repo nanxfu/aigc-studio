@@ -412,4 +412,27 @@ await check('云端始终使用全精度，本机五款模型提供Q4/Q8且跨�
   }
 })
 
+await check('固定步数模型收到过期步数请求时由校验拒绝或队列对齐到锁定步数', () => {
+  const realvis = PUBLIC_PRESETS.find((p) => p.id === 'realvisxl-lightning')
+  const localQueue = new JobQueue({
+    ctx: {},
+    session: { snapshot: () => ({ state: 'ready' }) },
+    defaultPreset: realvis.id,
+    options: { getProvider: () => 'local-gpu', getLocalGpuPresets: () => [realvis.id] },
+  })
+  localQueue.runNext = async () => {}
+  assert.equal(
+    localQueue.submit({ prompt: 'portrait', presetId: realvis.id, variantId: 'local-q8', width: 1024, height: 1024, steps: 4, cfg: 1.5, count: 1 }).ok,
+    false,
+    '双模式极速档收到过期步数（4≠5）时由校验明确拒绝',
+  )
+  const missing = localQueue.submit({ prompt: 'portrait', presetId: realvis.id, variantId: 'local-q8', width: 1024, height: 1024, steps: null, cfg: '', count: 1 })
+  assert.equal(missing.ok, true)
+  assert.equal(missing.job.params.steps, realvis.steps, '留空时自动套用当前锁定步数（5）')
+  assert.equal(missing.job.params.cfg, realvis.cfg, '留空时自动套用当前推荐 CFG（1.5）')
+  const quality = localQueue.submit({ prompt: 'portrait', presetId: realvis.id, variantId: 'quality-q8', width: 1024, height: 1024, steps: 28, cfg: 5.5, count: 1 })
+  assert.equal(quality.ok, true)
+  assert.equal(quality.job.params.steps, 28, '质量档声明了 stepRange，仍保留用户自定义步数')
+})
+
 summary()
