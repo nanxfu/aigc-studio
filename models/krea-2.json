@@ -365,7 +365,20 @@
       "validation": {
         "level": "registered",
         "evidence": [],
-        "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
+        "note": "Authorized pinned snapshot download/hash verification and all nine 1024-square benchmark generations with Host metadata passed on RTX A6000 via isolated private-worker. Remains registered: released image, allocator identity and portable requirements await acceptance.",
+        "historicalEvidence": [
+          {
+            "record": "docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md",
+            "identityMatch": "partial",
+            "outcome": "positive",
+            "scope": "Exact Turbo snapshot and turbo-cloud@1 digest: nine fixed prompts/seeds, 1024-square, 8 steps, CFG 0, BF16 and CPU offload on rented RTX A6000. All PNG/meta digests passed; warm repeats reused the same pipeline.",
+            "gaps": [
+              "Experimental source bootstrap and explicit native CUDA allocator, not a released Worker image acceptance",
+              "Observed allocator peak is not minimum VRAM; RAM and portable resource requirements remain unknown",
+              "Single sample per dimension; other sizes, devices and parameter ranges untested"
+            ]
+          }
+        ]
       }
     }
   }

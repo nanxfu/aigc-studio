@@ -9,7 +9,8 @@ MOSS 保持 `registered / autoRecommend:false`，避免把隔离实验节点等�
 
 2026-12-03 后续更新：用户已取得 Krea-2-Turbo 权限，现有 Token 对固定提交
 `model_index.json` 的访问复查为 HTTP 200。本文保留首轮 gated 失败事实；Krea 出图与
-两款模型的统一九维题集、模型卡海报尚待后续记录，本文海报样例不能视为九维全套。
+两款模型的统一九维题集、模型卡海报现已补齐，见
+[九维测试与海报记录](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。本文海报样例没有充当九维全套。
 
 ## Kaggle 优先探针
 

@@ -38,8 +38,10 @@ import posterFlux1 from '../posters/flux1.webp'
 import posterFlux from '../posters/flux2-klein-4b.webp'
 import posterFlux9b from '../posters/flux2-klein-9b.webp'
 import posterKolors from '../posters/kolors.webp'
+import posterKrea from '../posters/krea-2.webp'
 import posterLightning from '../posters/sdxl-lightning.webp'
 import posterLustify from '../posters/lustify-endgame-dmd2.webp'
+import posterMoss from '../posters/moss-image.webp'
 import posterOpenai from '../posters/openai.webp'
 import posterQwen from '../posters/qwen-image-2.1.webp'
 import posterSana from '../posters/sana-sprint-1.6b.webp'
@@ -61,6 +63,8 @@ export const POSTERS = {
   'biglust-v16': posterBigLust,
   'lustify-endgame-dmd2': posterLustify,
   'wai-nsfw-illustrious': posterWai,
+  'krea-2': posterKrea,
+  'moss-image': posterMoss,
 }
 
 export const LABELS = {

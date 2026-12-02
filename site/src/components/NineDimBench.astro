@@ -1,0 +1,63 @@
+---
+import { MODEL_SAMPLES, SAMPLE_DIMS } from '../../../web/studio/modelSamples.generated.js';
+import { normalizeSiteLang, type SiteLang } from '../i18n';
+
+interface Props { lang?: SiteLang; }
+const isEn = normalizeSiteLang(Astro.props.lang) === 'en';
+const candidates = [
+  { id: 'moss-image', label: 'MOSS-Image', steps: 30, cfg: 3 },
+  { id: 'krea-2', label: 'Krea 2 Turbo', steps: 8, cfg: 0 },
+];
+const available = candidates.filter(model => SAMPLE_DIMS.every(dim => MODEL_SAMPLES[model.id]?.[dim.id]));
+---
+
+{available.length > 0 && <section class="section" id="nine-dim-bench">
+  <div class="container">
+    <div class="section-head">
+      <h2 class="section-title">{isEn ? 'MOSS & Krea · Nine Dimensions' : 'MOSS 与 Krea · 九维能力实测'}</h2>
+      <p class="section-sub">{isEn
+        ? 'Nine identical prompts and seeds, 1024 × 1024 on an RTX A6000. These samples show strengths and limitations; hardware and sampling differ from the earlier model tests.'
+        : '同一组九维提示词与种子，RTX A6000、1024 × 1024。样本用于观察优势与局限；与早期模型测试的硬件及采样参数不同。'}</p>
+    </div>
+    {available.map(model => <div class="nine-dim-model" data-nine-model={model.id}>
+      <div class="nine-dim-model-head">
+        <h3>{model.label}</h3>
+        <span>{model.steps} {isEn ? 'steps' : '步'} · CFG {model.cfg} · BF16</span>
+      </div>
+      <div class="nine-dim-samples">
+        {SAMPLE_DIMS.map(dim => {
+          const sample = MODEL_SAMPLES[model.id][dim.id];
+          const label = isEn ? dim.shortEn : dim.shortZh;
+          const title = isEn ? dim.titleEn : dim.titleZh;
+          return <figure data-nine-dim={dim.id}>
+            <button type="button" class="nine-dim-image" data-lightbox data-caption={`${model.label} · ${title} · seed ${dim.seed}`}
+              aria-label={isEn ? `Enlarge ${model.label}: ${title}` : `放大 ${model.label}：${title}`}>
+              <img src={`/assets/bench/${model.id}/${dim.id}.webp`} alt={`${model.label} · ${title}`} width="512" height="512" loading="lazy" />
+            </button>
+            <figcaption><span>{dim.index}. {label}</span><span>{sample.seconds}s</span></figcaption>
+          </figure>;
+        })}
+      </div>
+      {model.id === 'krea-2' && <p class="nine-dim-license">{isEn
+        ? 'Krea 2 Community License: commercial revenue limits and hosted API restrictions apply.'
+        : 'Krea 2 Community License：商用营收门槛及对外托管 API 限制适用。'}</p>}
+    </div>)}
+  </div>
+</section>}
+
+<style>
+  .nine-dim-model + .nine-dim-model { margin-top: 40px; }
+  .nine-dim-model-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 24px; margin-bottom: 18px; }
+  .nine-dim-model-head h3 { margin: 0; font-size: 24px; }
+  .nine-dim-model-head > span { color: var(--ink-2); font-size: 14px; }
+  .nine-dim-samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+  figure { margin: 0; min-width: 0; }
+  .nine-dim-image { appearance: none; display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+  .nine-dim-image:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
+  img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; background: var(--paper); }
+  figcaption { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: 14px; color: var(--ink-2); }
+  figcaption > span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .nine-dim-license { margin-top: 18px; font-size: 14px; color: var(--ink-2); }
+  @media (max-width: 760px) { .nine-dim-samples { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 14px; } }
+  @media (max-width: 460px) { .nine-dim-samples { grid-template-columns: 1fr; } }
+</style>

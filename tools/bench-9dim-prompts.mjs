@@ -158,4 +158,6 @@ export const POSTER_DIM_BY_MODEL = Object.freeze({
   'biglust-v16': '02-photoreal-portrait',
   'lustify-endgame-dmd2': '05-material-refraction',
   'wai-nsfw-illustrious': '04-anime-action',
+  'moss-image': '01-typography-poster',
+  'krea-2': '02-photoreal-portrait',
 })

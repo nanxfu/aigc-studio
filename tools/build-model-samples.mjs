@@ -8,11 +8,13 @@
  * 用法：
  *   node tools/build-model-samples.mjs
  *   node tools/build-model-samples.mjs --no-posters
+ *   node tools/build-model-samples.mjs --models moss-image,krea-2
+ *   node tools/build-model-samples.mjs --models moss-image,krea-2 --site
  */
 
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { BENCH_DIMS, POSTER_DIM_BY_MODEL } from './bench-9dim-prompts.mjs'
@@ -24,6 +26,12 @@ const PUBLIC_SAMPLES_DIR = resolve(REPO_ROOT, 'web', 'public', 'model-samples')
 const POSTERS_DIR = resolve(REPO_ROOT, 'web', 'studio', 'posters')
 const GENERATED_JS = resolve(REPO_ROOT, 'web', 'studio', 'modelSamples.generated.js')
 const skipPosters = process.argv.includes('--no-posters')
+const syncSite = process.argv.includes('--site')
+const selectedIndex = process.argv.indexOf('--models')
+const selectedModels = selectedIndex >= 0 ? new Set(String(process.argv[selectedIndex + 1] || '').split(',').filter(Boolean)) : null
+if (selectedModels && (!selectedModels.size || [...selectedModels].some(id => !Object.hasOwn(POSTER_DIM_BY_MODEL, id)))) {
+  throw new Error('--models 需要已登记的模型 ID，多个以逗号分隔')
+}
 
 /** 无审查模型优先从 uncensored-showcase 挑选最具代表性的 NSFW 能力海报（SFW 版已暂存 _sfw_backup/）。 */
 const SHOWCASE_POSTER_BY_MODEL = Object.freeze({
@@ -87,11 +95,25 @@ for job in jobs:
 
 async function main() {
   const convertJobs = []
-  const samplesByModel = {}
+  // 原图不随仓库发布；定向更新必须保留其他模型已有的样片索引。
+  const samplesByModel = selectedModels
+    ? { ...(await import('../web/studio/modelSamples.generated.js')).MODEL_SAMPLES }
+    : {}
   const updatedPosters = []
+  const siteCopies = []
 
   for (const modelId of ALL_MODEL_IDS) {
+    if (selectedModels && !selectedModels.has(modelId)) continue
     const modelDir = join(BENCH_DIR, modelId)
+    if (selectedModels) {
+      for (const dim of BENCH_DIMS) {
+        for (const extension of ['png', 'json']) {
+          const input = join(modelDir, `${dim.id}.${extension}`)
+          if (!existsSync(input)) throw new Error(`缺少所选模型的九维原始结果：${input}`)
+        }
+      }
+      samplesByModel[modelId] = {}
+    }
     if (!existsSync(modelDir)) continue
 
     for (const dim of BENCH_DIMS) {
@@ -102,6 +124,8 @@ async function main() {
       const meta = JSON.parse(await readFile(jsonPath, 'utf8'))
       const webpPath = join(PUBLIC_SAMPLES_DIR, modelId, `${dim.id}.webp`)
       convertJobs.push({ src: pngPath, dst: webpPath, size: 512, quality: 78 })
+      if (syncSite) siteCopies.push({ source: webpPath,
+        dest: join(REPO_ROOT, 'site/public/assets/bench', modelId, `${dim.id}.webp`) })
 
       if (!samplesByModel[modelId]) samplesByModel[modelId] = {}
       samplesByModel[modelId][dim.id] = {
@@ -140,6 +164,10 @@ async function main() {
 
   await mkdir(PUBLIC_SAMPLES_DIR, { recursive: true })
   convertImagesWithPython(convertJobs)
+  for (const { source, dest } of siteCopies) {
+    await mkdir(resolve(dest, '..'), { recursive: true })
+    await copyFile(source, dest)
+  }
 
   const dimsPayload = BENCH_DIMS.map((d) => ({
     id: d.id,

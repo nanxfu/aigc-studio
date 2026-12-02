@@ -4604,6 +4604,16 @@ export const PRESETS = [
                 "RAM, disk and minimum per-card requirements remain unknown; observed allocator peak is not minimum VRAM",
                 "Other devices, providers, sampling ranges and sizes are untested"
               ]
+            },
+            {
+              "record": "docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md",
+              "identityMatch": "partial",
+              "outcome": "positive",
+              "scope": "Exact SFT snapshot and sft-cloud@1 digest: all nine fixed prompts/seeds, 1024-square, 30 steps, CFG 3, CPU offload on RTX A6000. Host PNG/meta digests passed after switching from Krea, and warm cache was reused.",
+              "gaps": [
+                "Experimental source bootstrap and explicit native CUDA allocator, not a released Worker image acceptance",
+                "Single sample per dimension; no numerical quality ranking, mid-sampling cancellation or minimum resource guarantee"
+              ]
             }
           ]
         }
@@ -4976,7 +4986,20 @@ export const PRESETS = [
         "validation": {
           "level": "registered",
           "evidence": [],
-          "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
+          "note": "Authorized pinned snapshot download/hash verification and all nine 1024-square benchmark generations with Host metadata passed on RTX A6000 via isolated private-worker. Remains registered: released image, allocator identity and portable requirements await acceptance.",
+          "historicalEvidence": [
+            {
+              "record": "docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md",
+              "identityMatch": "partial",
+              "outcome": "positive",
+              "scope": "Exact Turbo snapshot and turbo-cloud@1 digest: nine fixed prompts/seeds, 1024-square, 8 steps, CFG 0, BF16 and CPU offload on rented RTX A6000. All PNG/meta digests passed; warm repeats reused the same pipeline.",
+              "gaps": [
+                "Experimental source bootstrap and explicit native CUDA allocator, not a released Worker image acceptance",
+                "Observed allocator peak is not minimum VRAM; RAM and portable resource requirements remain unknown",
+                "Single sample per dimension; other sizes, devices and parameter ranges untested"
+              ]
+            }
+          ]
         }
       }
     }

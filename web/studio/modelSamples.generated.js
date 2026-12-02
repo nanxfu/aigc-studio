@@ -927,5 +927,153 @@ export const MODEL_SAMPLES = {
       "provider": "salad",
       "device": "NVIDIA GeForce RTX 3090"
     }
+  },
+  "moss-image": {
+    "01-typography-poster": {
+      "url": "/model-samples/moss-image/01-typography-poster.webp",
+      "seconds": 68.7,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "02-photoreal-portrait": {
+      "url": "/model-samples/moss-image/02-photoreal-portrait.webp",
+      "seconds": 66.9,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "03-spatial-binding": {
+      "url": "/model-samples/moss-image/03-spatial-binding.webp",
+      "seconds": 66.7,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "04-anime-action": {
+      "url": "/model-samples/moss-image/04-anime-action.webp",
+      "seconds": 68.4,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "05-material-refraction": {
+      "url": "/model-samples/moss-image/05-material-refraction.webp",
+      "seconds": 70,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "06-chinese-aesthetics": {
+      "url": "/model-samples/moss-image/06-chinese-aesthetics.webp",
+      "seconds": 66.5,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "07-surreal-fusion": {
+      "url": "/model-samples/moss-image/07-surreal-fusion.webp",
+      "seconds": 68.1,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "08-isometric-diorama": {
+      "url": "/model-samples/moss-image/08-isometric-diorama.webp",
+      "seconds": 66.6,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "09-scifi-scale": {
+      "url": "/model-samples/moss-image/09-scifi-scale.webp",
+      "seconds": 66.3,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    }
+  },
+  "krea-2": {
+    "01-typography-poster": {
+      "url": "/model-samples/krea-2/01-typography-poster.webp",
+      "seconds": 48.6,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "02-photoreal-portrait": {
+      "url": "/model-samples/krea-2/02-photoreal-portrait.webp",
+      "seconds": 54.8,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "03-spatial-binding": {
+      "url": "/model-samples/krea-2/03-spatial-binding.webp",
+      "seconds": 48.2,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "04-anime-action": {
+      "url": "/model-samples/krea-2/04-anime-action.webp",
+      "seconds": 54.3,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "05-material-refraction": {
+      "url": "/model-samples/krea-2/05-material-refraction.webp",
+      "seconds": 55.8,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "06-chinese-aesthetics": {
+      "url": "/model-samples/krea-2/06-chinese-aesthetics.webp",
+      "seconds": 48,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "07-surreal-fusion": {
+      "url": "/model-samples/krea-2/07-surreal-fusion.webp",
+      "seconds": 51,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "08-isometric-diorama": {
+      "url": "/model-samples/krea-2/08-isometric-diorama.webp",
+      "seconds": 60.3,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    },
+    "09-scifi-scale": {
+      "url": "/model-samples/krea-2/09-scifi-scale.webp",
+      "seconds": 49.2,
+      "width": 1024,
+      "height": 1024,
+      "provider": "salad",
+      "device": "NVIDIA RTX A6000"
+    }
   }
 }

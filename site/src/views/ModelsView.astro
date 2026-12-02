@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import BenchCompare from '../components/BenchCompare.astro';
+import NineDimBench from '../components/NineDimBench.astro';
 import { getSiteContent } from '../data/site';
 import { type SiteLang, localePath, normalizeSiteLang } from '../i18n';
 
@@ -12,11 +13,11 @@ const isEn = lang === 'en';
 const { site, download, models } = getSiteContent(lang);
 
 const title = isEn
-  ? '7 Built-In Open Image Models Benchmarked — AIGC Studio'
-  : '7 款内置模型实测对比 — AIGC Studio';
+  ? 'Image Model Benchmarks & Nine-Dimension Samples — AIGC Studio'
+  : '内置模型对比与九维能力实测 — AIGC Studio';
 const description = isEn
-  ? 'Real GPU latency, peak VRAM, bilingual support, and open-source licensing across all 7 built-in models in AIGC Studio.'
-  : 'AIGC Studio 内置 7 款开源生图模型的实测耗时、显存占用、中文支持与开源许可对照。';
+  ? 'Real GPU samples, latency, typography, and licensing across image models, including nine-dimension MOSS-Image and Krea 2 benchmarks.'
+  : 'AIGC Studio 生图模型的真实 GPU 样张、耗时、排版与许可对照，含 MOSS-Image 和 Krea 2 九维能力测试。';
 
 const jsonLd = {
   '@context': 'https://schema.org',
@@ -140,6 +141,7 @@ function speedPct(sec: number): number {
   </section>
 
   <BenchCompare lang={lang} />
+  <NineDimBench lang={lang} />
 
   <section class="p95-curtain">
     <div class="p95-watermark" aria-hidden="true">AIGC STUDIO</div>

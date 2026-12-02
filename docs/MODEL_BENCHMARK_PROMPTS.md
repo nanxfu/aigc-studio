@@ -1,9 +1,15 @@
-# 7 模型 9 维统一盲测提示词（Benchmark Prompts）
+# 模型九维统一测试提示词（Benchmark Prompts）
 
-为了直观对比 AIGC Studio 内置的 **7 款开源生图模型**（覆盖极速蒸馏、大参数底座、中英双语排版及二次元特化模型）的能力边界，以下 9 组英文提示词对应 **9 个核心评测维度**。
+为了直观对比 AIGC Studio 内置生图模型（覆盖极速蒸馏、大参数底座、中英双语排版及二次元特化模型）的能力边界，以下 9 组英文提示词对应 **9 个核心评测维度**。
 
-- 真实 GPU 跑出的 7×9 全套原图与元数据 JSON 见 [`bench-results/9dim/`](../bench-results/9dim/)；
+- 真实 GPU 跑出的原图与元数据 JSON 见 [`bench-results/9dim/`](../bench-results/9dim/)；
 - 在线同题 A/B 与 2.4× 放大镜对比见官网 [模型实测页](https://aigc-studio-8rj.pages.dev/models)（或本机运行 `site/` 查看）。
+
+每一维的固定 seed 为 `202600 + 维度编号`，题目唯一来源是
+`tools/bench-9dim-prompts.mjs`。统一提示词与种子保证同题，但不同模型使用各自维护的步数、
+CFG 和运行环境；耗时不能脱离设备直接排名。首轮七款模型记录保留，后续新增模型沿用同一题集。
+MOSS / Krea 的双模型九维测试与模型卡海报由 `tools/probes/bench-krea-moss.mjs`
+和 `tools/build-model-samples.mjs --models moss-image,krea-2 --site` 生成。
 
 ---
 

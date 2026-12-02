@@ -439,6 +439,16 @@
               "RAM, disk and minimum per-card requirements remain unknown; observed allocator peak is not minimum VRAM",
               "Other devices, providers, sampling ranges and sizes are untested"
             ]
+          },
+          {
+            "record": "docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md",
+            "identityMatch": "partial",
+            "outcome": "positive",
+            "scope": "Exact SFT snapshot and sft-cloud@1 digest: all nine fixed prompts/seeds, 1024-square, 30 steps, CFG 3, CPU offload on RTX A6000. Host PNG/meta digests passed after switching from Krea, and warm cache was reused.",
+            "gaps": [
+              "Experimental source bootstrap and explicit native CUDA allocator, not a released Worker image acceptance",
+              "Single sample per dimension; no numerical quality ranking, mid-sampling cancellation or minimum resource guarantee"
+            ]
           }
         ]
       }

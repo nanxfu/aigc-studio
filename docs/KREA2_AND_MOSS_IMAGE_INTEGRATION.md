@@ -4,14 +4,15 @@
 
 两款模型已进入目录，均为单 `default` 档、`registered`、`autoRecommend: false`。
 目前允许用户明确选择 Colab / 自建 Worker 发起文生图。2026-12-02 至 12-03 追加实测：
-MOSS 已在 Salad 租用 A6000 上完成真实出图、热缓存与 Host 图片/元数据链路；Krea 被 HF
-仓库授权阻挡。详见 [GPU 实测与分配器修复](KREA2_AND_MOSS_IMAGE_GPU_VALIDATION_20261202.md)。
+MOSS 已在 Salad 租用 A6000 上完成真实出图、热缓存与 Host 图片/元数据链路；Krea 首轮被 HF
+仓库授权阻挡，获准后也完成相同链路。详见 [GPU 实测与分配器修复](KREA2_AND_MOSS_IMAGE_GPU_VALIDATION_20261202.md)
+和 [两款模型九维测试与海报](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
 实验节点证据未等同已发布镜像验收，自动推荐仍关闭。
 
 2026-12-03 更新：用户已获得 Krea-2-Turbo 权限，现有 Token 访问固定提交配置文件返回
-HTTP 200；下方 403 仅为首轮历史状态。后续任务是复用 `tools/bench-9dim-prompts.mjs`
-的九维统一提示词和种子，为 MOSS / Krea 各补 9 张样本、模型卡海报与预览入口，并完成
-Krea 固定权重和 Host 链路验证。首轮三张海报不能代替九维题集。
+HTTP 200；下方 403 仅为首轮历史状态。已复用 `tools/bench-9dim-prompts.mjs`
+的统一提示词和种子完成 18/18 张，模型卡海报、工作台预览和双语网站均已补齐。
+Krea 的固定文件、Host 图片/元数据链路已通过；首轮三张海报没有冒充九维题集。
 
 ## 固定源与下载量
 
@@ -22,7 +23,7 @@ Krea 固定权重和 Host 链路验证。首轮三张海报不能代替九维题
 
 文件字节数、LFS SHA-256 与普通 Git blob SHA-1 来自 Hugging Face 的
 `/api/models/<repo>?blobs=true`。首轮为服务端元数据核对；追加 GPU 实测已完整下载并校验
-MOSS 的 18 个文件，Krea 的权重尚未下载。
+MOSS 的 18 个文件和 Krea 的 14 个文件。
 实际 Worker 在加载前固定 revision 下载，再逐文件核验字节数与哈希，错误即停止。
 Krea 的重复单文件 `turbo.safetensors` 不进入 Diffusers 清单。
 
@@ -77,13 +78,15 @@ Krea 的重复单文件 `turbo.safetensors` 不进入 Diffusers 清单。
 - Edge 浏览器检查 MOSS 长 JSON 保留、Krea 中英文许可说明、浅色 / 深色和页面溢出。
 - 根目录工作台 `npm run build`、`site` 目录 `npm run build`。
 
-最终测试状态：契约组 5/5、Host 固定方案 11/11、Host HTTP 端到端 65/65、Agent 28/28、
+首轮测试状态：契约组 5/5、Host 固定方案 11/11、Host HTTP 端到端 65/65、Agent 28/28、
 源码包 16/16、探针打包 8/8、客户端逻辑 102/102、对话渲染 39/39；Worker 全套通过。
 客户端外壳最近一次为 78/79，剩余英文设置页用例在并发设置组件调整后找不到旧控件节点；
 本轮未覆盖修改该设置页及其测试。工作台和网站构建均通过。
+九维样片批次的隔离测试及 `15ddb40` 基线对照，另见 [九维记录的代码验收](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md#代码验收)。
 
 本机只有 CPU 版 torch 2.8，没有本地 CUDA GPU。追加云端 GPU 实测已取得 MOSS 样张、
-加载与稳态耗时、allocator 峰值、Host 元数据证据；Krea 画质盲测和采样中取消仍待执行。
+加载与稳态耗时、allocator 峰值、Host 元数据证据；追加九维测试也已取得 Krea 对应证据。
+统计盲评、其他尺寸 / 设备与采样中取消仍待执行。
 本机额外尝试过微型 DiT CPU 算术探针，但当前全局 Diffusers 0.39 / PEFT 0.14 依赖不匹配，
 在 import 阶段停止；没有改写全局 Python 依赖，也未把该探针记为通过。
 
