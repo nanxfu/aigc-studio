@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import time
+from types import MethodType
 
 from worker.errors import LoadError, RequestError
 
@@ -91,6 +92,10 @@ def load_pipeline(root: Path):
             model.eval()
             loaded[key] = model
         encoder = DinoV3FeatureExtractor(model_name=str(root / "encoder"), image_size=512)
+        if not hasattr(encoder.model, "layer"):
+            if not hasattr(getattr(encoder.model, "model", None), "layer"):
+                raise LoadError("TRELLIS.2 DINOv3 编码器结构不受支持，请更新 Worker")
+            encoder.extract_features = MethodType(extract_dinov3_features, encoder)
         kwargs = {"models": loaded, "image_cond_model": encoder, "rembg_model": None,
                   "low_vram": True, "default_pipeline_type": "512"}
         for key in ("sparse_structure", "shape_slat", "tex_slat"):
@@ -112,6 +117,19 @@ def checkpoint_state_for(model, state: dict, model_name: str) -> dict:
         if "rope_phases" in buffers and "rope_phases" not in dict(model.named_parameters()):
             return {**state, "rope_phases": buffers["rope_phases"]}
     return state
+
+
+def extract_dinov3_features(extractor, image):
+    """Transformers 5.23 nests encoder layers; preserve upstream features before learned norm."""
+    import torch.nn.functional as functional
+    model = extractor.model
+    image = image.to(model.embeddings.patch_embeddings.weight.dtype)
+    hidden = model.embeddings(image, bool_masked_pos=None)
+    positions = model.rope_embeddings(image)
+    layers = model.layer if hasattr(model, "layer") else model.model.layer
+    for layer in layers:
+        hidden = layer(hidden, position_embeddings=positions)
+    return functional.layer_norm(hidden, hidden.shape[-1:])
 
 
 def track_sampler_progress(pipe, report_step, steps: int) -> None:

@@ -100,7 +100,7 @@ class Trellis2Test(DaemonUnitTest):
             def eval(self):
                 strict.append(self.strict)
         factory = mock.Mock(side_effect=lambda **kwargs: kwargs)
-        encoder = mock.Mock(return_value="local-encoder")
+        encoder = mock.Mock(return_value=types.SimpleNamespace(model=types.SimpleNamespace(layer=[])))
         mods = {"trellis2": types.SimpleNamespace(models=types.SimpleNamespace(FakeModel=FakeModel)),
                 "trellis2.pipelines": types.SimpleNamespace(Trellis2ImageTo3DPipeline=factory, samplers=types.SimpleNamespace(FakeSampler=lambda: "sampler")),
                 "trellis2.modules.image_feature_extractor": types.SimpleNamespace(DinoV3FeatureExtractor=encoder),
@@ -168,6 +168,21 @@ class Trellis2Test(DaemonUnitTest):
             model.load_state_dict({key: value for key, value in patched.items() if key != "weight"}, strict=True)
         self.assertIs(trellis2.checkpoint_state_for(model, state, "OtherModel"), state)
         self.assertNotIn("rope_phases", state)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "torch required")
+    def test_dinov3_nested_layers_keep_pre_norm_feature_values(self):
+        import torch
+        image = torch.arange(12, dtype=torch.float32).reshape(1, 3, 4)
+        embedding = lambda image, **_: image.transpose(1, 2)
+        layers = [lambda hidden, **_: hidden + 1, lambda hidden, **_: hidden * 2]
+        base = {"embeddings": mock.Mock(side_effect=embedding), "rope_embeddings": lambda _: (None, None)}
+        base["embeddings"].patch_embeddings = types.SimpleNamespace(weight=torch.zeros(1))
+        old = types.SimpleNamespace(**base, layer=layers)
+        nested = types.SimpleNamespace(**base, model=types.SimpleNamespace(layer=layers), norm=mock.Mock(side_effect=AssertionError("learned norm must not run")))
+        old_features = trellis2.extract_dinov3_features(types.SimpleNamespace(model=old), image)
+        new_features = trellis2.extract_dinov3_features(types.SimpleNamespace(model=nested), image)
+        torch.testing.assert_close(old_features, new_features)
+        nested.norm.assert_not_called()
 
     @unittest.skipUnless(importlib.util.find_spec("trimesh") and importlib.util.find_spec("PIL"), "trimesh/Pillow required")
     def test_baked_export_keeps_embedded_pbr_materials_and_obeys_size_limit(self):
