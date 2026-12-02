@@ -241,31 +241,12 @@
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.ofs-model-tabs:hover,
-.ofs-model-tabs:focus-within {
-  scrollbar-color: var(--ofs-hairline) transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .ofs-model-tabs::-webkit-scrollbar {
-  height: 3px;
-}
-
-.ofs-model-tabs::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.ofs-model-tabs::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: transparent;
-}
-
-.ofs-model-tabs:hover::-webkit-scrollbar-thumb,
-.ofs-model-tabs:focus-within::-webkit-scrollbar-thumb {
-  background: var(--ofs-hairline);
+  display: none;
 }
 
 .ofs-model-tab {
@@ -323,27 +304,12 @@
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.ofs-model-filters:hover,
-.ofs-model-filters:focus-within {
-  scrollbar-color: var(--ofs-hairline) transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .ofs-model-filters::-webkit-scrollbar {
-  height: 3px;
-}
-
-.ofs-model-filters::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: transparent;
-}
-
-.ofs-model-filters:hover::-webkit-scrollbar-thumb,
-.ofs-model-filters:focus-within::-webkit-scrollbar-thumb {
-  background: var(--ofs-hairline);
+  display: none;
 }
 
 .ofs-model-filter {

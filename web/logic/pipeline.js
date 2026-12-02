@@ -272,7 +272,7 @@ export function pipelineViewOf(t, input = {}) {
       mode: 'closing',
       nodes: [{
         key: 'closing',
-        label: localized(t, 'studio.pipeline.node.closing') || '',
+        label: nodeLabelOf(t, 'closing', provider),
         state: 'warn',
         title: providerText(t, 'session.hint.stopping', provider),
       }],

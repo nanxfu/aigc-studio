@@ -180,6 +180,17 @@ export function ModelCardPicker(props) {
     : null
 
   const hoverTimerRef = React.useRef(null)
+  const wheelScrollRef = React.useRef(null)
+  if (!wheelScrollRef.current) wheelScrollRef.current = new Map()
+
+  React.useEffect(() => () => {
+    const map = wheelScrollRef.current
+    if (!map) return
+    for (const state of map.values()) {
+      if (state.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(state.rafId)
+    }
+    map.clear()
+  }, [])
   const activeTab = tabs.find((tab) => tab.id === activeTabId) || tabs[0] || null
   const visibleList = React.useMemo(
     () => list.filter((preset) => {
@@ -465,12 +476,52 @@ export function ModelCardPicker(props) {
     if (triggerRef.current) triggerRef.current.focus({ preventScroll: true })
   }
 
+  function stopHorizontalWheel(el) {
+    const map = wheelScrollRef.current
+    if (!map || !el) return
+    const state = map.get(el)
+    if (state?.rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(state.rafId)
+    map.delete(el)
+  }
+
   function onHorizontalWheel(event) {
     const el = event.currentTarget
     if (!el || el.scrollWidth <= el.clientWidth) return
     if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && event.deltaY !== 0) {
       event.preventDefault()
-      el.scrollLeft += event.deltaY
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth)
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientWidth : 1
+      const delta = event.deltaY * scale
+      const map = wheelScrollRef.current
+      const existing = map.get(el)
+      const base = existing ? existing.target : el.scrollLeft
+      const target = Math.max(0, Math.min(maxScroll, base + delta))
+      const reduceMotion = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (reduceMotion || typeof requestAnimationFrame !== 'function') {
+        stopHorizontalWheel(el)
+        el.scrollLeft = target
+        return
+      }
+      if (existing) {
+        existing.target = target
+        return
+      }
+      const state = { target, rafId: 0 }
+      map.set(el, state)
+      const step = () => {
+        const diff = state.target - el.scrollLeft
+        if (Math.abs(diff) <= 0.5) {
+          el.scrollLeft = state.target
+          state.rafId = 0
+          map.delete(el)
+          return
+        }
+        el.scrollLeft += diff * 0.22
+        state.rafId = requestAnimationFrame(step)
+      }
+      state.rafId = requestAnimationFrame(step)
     }
   }
 
@@ -778,6 +829,7 @@ export function ModelCardPicker(props) {
                         onClick={(event) => {
                           setIsOpening(false)
                           setActiveTabId(tab.id)
+                          stopHorizontalWheel(event?.currentTarget?.parentElement)
                           event?.currentTarget?.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
                         }}
                       >
@@ -800,6 +852,7 @@ export function ModelCardPicker(props) {
                         onClick={(event) => {
                           setIsOpening(false)
                           setActiveModality(filter.id)
+                          stopHorizontalWheel(event?.currentTarget?.parentElement)
                           event?.currentTarget?.scrollIntoView?.({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
                         }}
                       >

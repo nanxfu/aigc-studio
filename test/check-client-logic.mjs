@@ -402,6 +402,33 @@ await check('生图流水线：Colab 节点改用「申请实例 / 启动运行�
   assert.equal(closing.nodes[0].title, zh['session.hint.stopping.colab'])
 })
 
+await check('生图流水线：非 Kaggle 算力（Salad / 私有 Worker / 本机 / 商业 API）不出现 Kaggle 排队', () => {
+  const cases = [
+    ['salad', ['创建容器', '分配节点', '连接容器', '加载模型', '生成'], '正在删除容器…'],
+    ['private-worker', ['连接 Worker', '校验节点', '建立连接', '准备模型', '生成'], '正在断开连接…'],
+    ['local-gpu', ['启动引擎', '初始化', '本地回环', '加载权重', '生成'], '正在停止引擎…'],
+    ['cloud-api', ['校验凭据', '准备请求', '连接 API', '校验模型', '生成'], '正在断开 API…'],
+  ]
+  for (const [provider, expectedLabels, expectedClosing] of cases) {
+    const view = logic.pipelineViewOf(t, {
+      session: { state: 'provisioning', phase: 'queue', provider, startedAt: at(-120) },
+      activeJob: { id: 'job-1', status: 'waiting-session', createdAt: at(-110) },
+      pendingCount: 1,
+      now: NOW,
+    })
+    const labels = view.nodes.map((item) => item.label)
+    assert.deepEqual(labels, expectedLabels, `${provider} 流水线节点应使用专属文案`)
+    for (const label of labels) {
+      assert.ok(!/Kaggle/i.test(label), `${provider} 流水线节点不应出现 Kaggle：${label}`)
+    }
+    const closing = logic.pipelineViewOf(t, {
+      session: { state: 'stopping', provider },
+      now: NOW,
+    })
+    assert.equal(closing.nodes[0].label, expectedClosing, `${provider} 关闭态节点文案应分来源`)
+  }
+})
+
 await check('排队分级：阈值兜底、等待时长与轮次键', () => {
   // 旧宿主不下发 queuePolicy：按契约默认 3 分钟 / 10 分钟兜底。
   assert.deepEqual(logic.queuePolicyOf(null), {
