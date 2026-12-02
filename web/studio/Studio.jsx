@@ -213,7 +213,7 @@ export function Studio(props) {
         </div>
 
         {ui.view === 'studio' ? (
-          <Filmstrip t={t} ui={ui} compute={compute} library={library} actions={actions} viewEnter={enteringStudio} showPendingJobs={false} />
+          <Filmstrip t={t} ui={ui} compute={compute} library={library} actions={actions} viewEnter={enteringStudio} />
         ) : null}
       </div>
 

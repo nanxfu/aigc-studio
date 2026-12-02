@@ -705,7 +705,7 @@ export const zh = {
   'studio.preset.missingKeyBadge': '未配置 API Key',
   'studio.preset.switchBadge': '切至 {provider}',
   'studio.preset.needProviderBadge': '需 {provider}',
-  'studio.preset.unavailableGroup': '其他算力专属模型',
+  'studio.preset.unavailableGroup': '其他算力可用',
   'studio.preset.switchAndConfigure': '切换至 {provider} 并配置',
   'studio.preset.needVendorKey': '使用 {model} 需要先配置 {vendor} 的 API Key。',
   'studio.preset.needLocalGpuSwitch': '「{model}」仅用于本机运行。如需使用，请先在设置中配置本地引擎与模型文件并切换到本机 GPU。',

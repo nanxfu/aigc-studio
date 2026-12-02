@@ -3189,9 +3189,9 @@ await check('交互：任务队列冷启动只收敛本次活动任务，不把�
     let tree = await client.mountRaw(client.components.Studio, { initialPrompt: '新建赛博夜景' })
     await client.settle()
     tree = await client.rerenderRaw()
-    // 1. 顶部横幅不自动挤占正文：流水线默认收在队列弹层内，底部作品条专注展示历史与草稿卡，不出现 .ofs-ghost。
+    // 1. 顶部横幅不自动挤占正文：流水线默认收在队列弹层内，底部作品条实时展示正在生成/排队的任务卡。
     assert.equal(countByClass(tree, 'ofs-pipeline'), 0, '默认不渲染顶部占位流水线横幅')
-    assert.equal(countByClass(tree, 'ofs-ghost'), 0, '底部作品条不应被 .ofs-ghost 排队卡堵塞')
+    assert.equal(countByClass(tree, 'ofs-ghost'), 1, '底部作品条应实时展示当前正在生成/排队的任务卡')
     const queueBtn = findNodes(tree, (n) => n.type === 'button' && String(n.props?.className).includes('ofs-queue-btn'))[0]
     assert.ok(queueBtn, '顶栏应渲染任务队列触发按钮')
     assert.ok(collectText(queueBtn).join('').includes('1'), '队列徽标应显示当前排队数 1')

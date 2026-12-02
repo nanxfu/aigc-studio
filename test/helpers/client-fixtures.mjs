@@ -420,8 +420,9 @@ export const scenarios = {
       required: {
         'ofs-queue-popover': 1,
         'ofs-queue-item': 2,
-        'ofs-ghost-bar': 1,
-        'ofs-ghost-slot': 1,
+        'ofs-ghost': 2,
+        'ofs-ghost-bar': 2,
+        'ofs-ghost-slot': 2,
         'ofs-stage-progress': 1,
         // 折叠态：只剩「云端已就绪 → 生成」两个锚点，连接线不拉满整行。
         'ofs-pipeline': 1,

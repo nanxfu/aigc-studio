@@ -705,7 +705,7 @@ export const en = {
   'studio.preset.missingKeyBadge': 'API key required',
   'studio.preset.switchBadge': 'Switch to {provider}',
   'studio.preset.needProviderBadge': 'Needs {provider}',
-  'studio.preset.unavailableGroup': 'Other compute models',
+  'studio.preset.unavailableGroup': 'Available on other compute',
   'studio.preset.switchAndConfigure': 'Switch to {provider} & setup',
   'studio.preset.needVendorKey': 'Using {model} requires a {vendor} API key.',
   'studio.preset.needLocalGpuSwitch': '{model} runs on Local GPU only. Configure the local engine and model file in Settings, then switch to Local GPU.',
