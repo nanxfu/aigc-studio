@@ -1,0 +1,372 @@
+{
+  "id": "krea-2",
+  "order": 37,
+  "label": "Krea 2",
+  "family": "Krea",
+  "short": "Krea 2",
+  "description": {
+    "zh": "12B 高审美文生图，8 步 Turbo（需接受许可，托管 API 需企业授权）",
+    "en": "12B aesthetic text-to-image, 8-step Turbo (license acceptance; hosted API requires enterprise permission)"
+  },
+  "repo": "krea/Krea-2-Turbo",
+  "params": "12B DiT + Qwen3-VL-4B",
+  "license": "Krea 2 Community License",
+  "licenseKind": "restricted",
+  "gated": true,
+  "licenseNotice": {
+    "zh": "过去 12 个月公司总营收低于 100 万美元可免费商用；超限或对外提供托管 API 需企业授权。请先在 Hugging Face 接受许可并配置有访问权限的 Token。",
+    "en": "Free commercial use for companies with under US$1M total revenue in the past 12 months. Higher revenue or externally hosted APIs require enterprise permission. Accept the license on Hugging Face and configure an authorized token."
+  },
+  "gpus": 1,
+  "tier": "fast",
+  "size": 1024,
+  "steps": 8,
+  "stepRange": {
+    "min": 6,
+    "max": 12,
+    "step": 1,
+    "fast": 6,
+    "balanced": 8,
+    "fine": 12
+  },
+  "cfg": 0,
+  "negativeHint": "",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "Krea 2 Turbo：用具体自然语言描写主体、构图、材质、光线与风格，首轮使用 1024 输出、8 步与 guidance_scale=0（此管线的 0 表示关闭 CFG）。不使用负向词，不支持首轮参考图与重绘。",
+  "requiresRuntimePlan": true,
+  "supportsChinese": true,
+  "supportsNegative": false,
+  "supportsImg2Img": false,
+  "supportsInpaint": false,
+  "supportsReference": false,
+  "providers": [
+    "colab",
+    "private-worker"
+  ],
+  "sizeOptions": [
+    768,
+    1024
+  ],
+  "runtime": "default",
+  "pipeline": {
+    "loader": "krea2",
+    "base": "krea/Krea-2-Turbo",
+    "dtype": "bf16",
+    "cpuOffload": true,
+    "deviceMap": null,
+    "lora": null,
+    "variant": null,
+    "accel": {},
+    "scheduler": {
+      "type": "flow-match-euler"
+    },
+    "downloadGb": 33.23,
+    "allowPatterns": [
+      "model_index.json",
+      "scheduler/scheduler_config.json",
+      "text_encoder/config.json",
+      "text_encoder/model.safetensors",
+      "tokenizer/chat_template.jinja",
+      "tokenizer/tokenizer.json",
+      "tokenizer/tokenizer_config.json",
+      "transformer/config.json",
+      "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+      "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+      "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+      "transformer/diffusion_pytorch_model.safetensors.index.json",
+      "vae/config.json",
+      "vae/diffusion_pytorch_model.safetensors"
+    ]
+  },
+  "measured": {
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "downloadGb": null
+  },
+  "runtimePlanSchemaVersion": 1,
+  "editions": [
+    {
+      "id": "turbo",
+      "source": {
+        "repo": "krea/Krea-2-Turbo",
+        "revision": "98e0fe118d17c9e3547fbb2e25acdbae2cadf7c7",
+        "files": [
+          {
+            "path": "model_index.json",
+            "bytes": 586,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "889dbf53a26b78303ec0d9782c9bd3a1a13e2483"
+            }
+          },
+          {
+            "path": "scheduler/scheduler_config.json",
+            "bytes": 486,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "204c6206e278b595772d8ddaf69d9371de2d23b2"
+            }
+          },
+          {
+            "path": "text_encoder/config.json",
+            "bytes": 1559,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "259091957835d33e698926946f7a86189240ae30"
+            }
+          },
+          {
+            "path": "text_encoder/model.safetensors",
+            "bytes": 8875715136,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "8434db05292f95e0041589a7c82abeb39385be59c85b54ae11caa7b45e9f4f13"
+            }
+          },
+          {
+            "path": "tokenizer/chat_template.jinja",
+            "bytes": 5292,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "124386803f142761528f710e77ae483f5f8c4fc4"
+            }
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "bytes": 11422650,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "be75606093db2094d7cd20f3c2f385c212750648bd6ea4fb2bf507a6a4c55506"
+            }
+          },
+          {
+            "path": "tokenizer/tokenizer_config.json",
+            "bytes": 664,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "f23dc7a19faf556b079ef8110de34a186f5c7dbe"
+            }
+          },
+          {
+            "path": "transformer/config.json",
+            "bytes": 588,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "a1bbdd4203a18e23ee90aa3b0c9fca5cff0b72ef"
+            }
+          },
+          {
+            "path": "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+            "bytes": 9970652128,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "9ca6a4951e447d8465cf64e0d7324b65da1a44d373d7d1b7d610fc395b164861"
+            }
+          },
+          {
+            "path": "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+            "bytes": 9829444456,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "d092b7b22d2febe37354a54f2cfa4891b4fda397e27a3a465ee64f7597ecaad3"
+            }
+          },
+          {
+            "path": "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+            "bytes": 6483240784,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "df51a0e537a56ba2ebf06c0d190d3f8571f967ae1f8e7b8acf05c33b5821cdce"
+            }
+          },
+          {
+            "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "bytes": 42906,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "e959598c3b2daa75125a2bc1f52ee864291314aa"
+            }
+          },
+          {
+            "path": "vae/config.json",
+            "bytes": 791,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "9dd30f0ac610d69cca7d1ececb454ffe5918f27d"
+            }
+          },
+          {
+            "path": "vae/diffusion_pytorch_model.safetensors",
+            "bytes": 507591892,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "ab1b61103959913d6c7e628cf793dbb2ca4726a40a3b3ae206c52b8e75bf6f08"
+            }
+          }
+        ]
+      },
+      "license": "Krea 2 Community License",
+      "licenseKind": "restricted",
+      "gated": true
+    }
+  ],
+  "generationTiers": [
+    {
+      "id": "default",
+      "label": {
+        "zh": "默认",
+        "en": "Default"
+      },
+      "description": {
+        "zh": "Turbo 文生图",
+        "en": "Turbo text-to-image"
+      },
+      "default": true,
+      "editions": [
+        "turbo"
+      ]
+    }
+  ],
+  "runtimePlans": [
+    {
+      "id": "turbo-cloud",
+      "revision": 1,
+      "editionId": "turbo",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "colab",
+        "private-worker"
+      ],
+      "legacyVariantId": "full",
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "loader": "krea2",
+        "backends": [
+          "cuda"
+        ],
+        "options": {
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {}
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "transformer"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "model_index.json",
+              "scheduler",
+              "tokenizer"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 8,
+        "cfg": 0,
+        "stepRange": {
+          "min": 6,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 8,
+          "fine": 12
+        },
+        "cfgRange": null,
+        "scheduler": {
+          "type": "flow-match-euler"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 35678119918,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "full",
+          "auto"
+        ]
+      }
+    }
+  ],
+  "runtimePolicy": {
+    "turbo-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
+      }
+    }
+  }
+}

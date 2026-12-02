@@ -25,6 +25,11 @@ assert(Number.isFinite(runTimeoutMinutes) && runTimeoutMinutes >= jobTimeoutMinu
 const model = PRESETS.find(item => item.id === arg('model', provider === 'kaggle' ? 'flux2-klein-4b' : 'qwen-image-2.1'))
 assert(model?.runtimePlans)
 const variantId = arg('variant', 'full')
+const size = Number(arg('size', String(model.size)))
+assert(Number.isInteger(size) && model.sizeOptions.includes(size), 'size must be a maintained model size')
+const promptFile = arg('prompt-file', '')
+const prompt = promptFile ? (await readFile(resolve(promptFile), 'utf8')).trim()
+  : 'A red-crowned crane standing in a misty lotus pond at dawn, soft light, fine detail'
 const generationTier = model.id === 'flux2-klein-4b' ? (variantId === 'quality' ? 'quality' : 'fast') : 'default'
 const out = join(root, 'bench-results/runtime-cloud', `${new Date().toISOString().replace(/[:.]/g, '-')}-${provider}`)
 const workspace = join(out, 'workspace')
@@ -89,8 +94,7 @@ async function sample() {
 async function generate(label, extras = {}) {
   const start = Date.now()
   const submitted = await queue.submitPrepared({ presetId: model.id, provider, generationTier, variantId,
-    prompt: 'A red-crowned crane standing in a misty lotus pond at dawn, soft light, fine detail',
-    width: 1024, height: 1024, seed: 42, count: 1, ...extras })
+    prompt, width: size, height: size, seed: 42, count: 1, ...extras })
   assert(submitted.ok, submitted.message)
   emit(`${label} submitted: ${submitted.job.id}`)
   const job = await queue.waitFor(submitted.job.id, jobTimeoutMinutes * 60 + 30)
@@ -98,7 +102,7 @@ async function generate(label, extras = {}) {
   const meta = JSON.parse(await readFile(join(workspace, job.output.metaFile), 'utf8'))
   assert.equal(meta.runtimePlan.planDigest, submitted.job.runtimePlan.planDigest)
   const png = await readFile(join(workspace, job.output.images[0].path))
-  assert.equal(png.readUInt32BE(16), 1024); assert.equal(png.readUInt32BE(20), 1024)
+  assert.equal(png.readUInt32BE(16), size); assert.equal(png.readUInt32BE(20), size)
   await writeFile(join(out, `${label}.png`), png)
   const record = { label, seconds: (Date.now() - start) / 1000, runtimePlan: job.runtimePlan, output: job.output, uncertainties: meta.execution.uncertainties }
   report.checks.push(record)
@@ -122,6 +126,7 @@ try {
   } })
   queue = new JobQueue({ ctx, session, defaultPreset: model.id, options: {
     getProvider: () => provider, generateTimeoutMs: jobTimeoutMinutes * 60000,
+    getHfToken: () => hfToken,
     inspectRuntimeEnvironment: (id, model) => environment.inspect(id, model),
   } })
   deadlineTimer = setTimeout(async () => { report.status = 'timeout'; await cleanup(); await save(); process.exit(1) }, runTimeoutMinutes * 60000)
@@ -147,7 +152,7 @@ try {
   let sampling = false
   telemetry = setInterval(async () => { if (sampling) return; sampling = true; try { await sample(); await save() } catch {} finally { sampling = false } }, 10000)
   const first = await generate('text-to-image')
-  await generate('reference', { references: [first.output.images[0].path], seed: 43,
+  if (model.supportsReference) await generate('reference', { references: [first.output.images[0].path], seed: 43,
     prompt: 'The same red-crowned crane from the reference standing in a snowy garden, soft light, fine detail' })
   await generate('warm-repeat', { seed: 44 })
   const connection = session.connection()

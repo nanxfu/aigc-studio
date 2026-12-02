@@ -24,6 +24,7 @@
 
 import React from 'react'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { promptMaxCharsOf } from '../../shared/models-guide.js'
 
 import { COUNT_OPTIONS } from '../constants.js'
 import { clampSize } from '../logic/clamp.js'
@@ -224,6 +225,13 @@ export function Rail(props) {
         </div>
       ) : null}
 
+      {activePreset?.licenseNotice ? (
+        <div className="ofs-gate-hint" role="note">
+          <Icon name="alert" size={12} />
+          <span className="ofs-grow">{activePreset.licenseNotice[isEn ? 'en' : 'zh'] || activePreset.licenseNotice.zh}</span>
+        </div>
+      ) : null}
+
       {/* 锁定态只让提示词 / 参考图 / 画面设置 / 高级参数整块不可交互（`inert`），
           字段值与草稿原样保留；解锁后立即恢复，不需要重新填。 */}
       <div
@@ -242,6 +250,7 @@ export function Rail(props) {
         <PromptSection
           t={t}
           prompt={fields.prompt}
+          promptMaxChars={promptMaxCharsOf(fields.presetId)}
           patchForm={patchForm}
           generate={generate}
           translating={translating}

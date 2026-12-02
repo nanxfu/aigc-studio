@@ -45,7 +45,10 @@
       "maxChars": 1000
     },
     "prompt": {
-      "maxChars": 2000
+      "maxChars": 2000,
+      "modelMaxChars": {
+        "moss-image": 16000
+      }
     },
     "reference": {
       "maxBytes": 25165824,

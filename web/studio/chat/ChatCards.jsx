@@ -8,6 +8,7 @@
 import React from 'react'
 
 import { LIMITS, publicPresets } from '../../../shared/contract.js'
+import { promptMaxCharsOf } from '../../../shared/models-guide.js'
 
 import { COUNT_OPTIONS } from '../../constants.js'
 import { proposalTargetOf, toolLabelOf } from '../../logic/chat.js'
@@ -503,7 +504,7 @@ export function IntentCard(props) {
               className="ofs-intent-prompt"
               rows={2}
               value={promptValue}
-              maxLength={LIMITS.prompt.maxChars}
+              maxLength={promptMaxCharsOf(message.presetId)}
               spellCheck={false}
               disabled={locked}
               aria-label={t('studio.chat.intent.promptLabel')}

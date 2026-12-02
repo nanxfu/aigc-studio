@@ -731,7 +731,7 @@ export function ModelCardPicker(props) {
           </span>
           {variantSummary ? <span className="ofs-model-selected-variant">{variantSummary}</span> : null}
         </span>
-        {!variantSummary && etaCandidates.length > 0 ? (
+        {!variantSummary && eta && etaCandidates.length > 0 ? (
           <span className="ofs-model-metric ofs-width-stack">
             {etaCandidates.map((val) => (
               <span

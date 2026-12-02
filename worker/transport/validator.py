@@ -735,7 +735,12 @@ def validate_generate_spec(  # noqa: ANN001
     steps_limit = limits_for("steps")
     cfg_limit = limits_for("cfg")
     seed_limit = limits_for("seed")
-    prompt_max = int(limits_for("prompt").get("maxChars") or 0)
+    prompt_limit = limits_for("prompt")
+    # Model identity comes from the fixed repository/loader, not a caller's
+    # modelId label. Other loaders keep the global 2000-character envelope.
+    prompt_model = "moss-image" if loader == "moss_image" and base == "OpenMOSS-Team/MOSS-Image-SFT" else ""
+    prompt_max = int((prompt_limit.get("modelMaxChars") or {}).get(prompt_model)
+                     or prompt_limit.get("maxChars") or 0)
     neg_max = int(limits_for("negativePrompt").get("maxChars") or 0)
     width_min, width_max = int(width_limit["min"]), int(width_limit["max"])
     height_min, height_max = int(height_limit["min"]), int(height_limit["max"])
@@ -767,6 +772,8 @@ def validate_generate_spec(  # noqa: ANN001
             raise RequestError(f"tasks[{index}].negative_prompt 最长 {neg_max} 个字符")
         width = _int_param(raw.get("width", 1024), f"tasks[{index}].width", width_min, width_max)
         height = _int_param(raw.get("height", 1024), f"tasks[{index}].height", height_min, height_max)
+        if loader in ("moss_image", "krea2") and (width % 16 or height % 16):
+            raise RequestError(f"tasks[{index}] 的宽高必须是 16 的倍数")
         steps = _int_param(raw.get("steps", 4), f"tasks[{index}].steps", steps_min, steps_max)
         raw_cfg = raw.get("cfg", 0.0)
         if isinstance(raw_cfg, bool):

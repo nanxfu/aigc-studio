@@ -22,6 +22,10 @@ export function runtimePlanRequestOf(request = {}) {
 }
 
 export function resolveHostRuntimePlan(model, request, providerId, environment = {}) {
+  if (model?.requiresRuntimePlan && request.generationTier === undefined && request.runtimePlan === undefined) {
+    const tier = model.generationTiers.find(item => item.default)
+    request = { ...request, generationTier: tier.id, variantId: request.variantId || 'full' }
+  }
   if (request.generationTier === undefined && request.runtimePlan === undefined) return { ok: true, binding: null }
   if (!model?.runtimePlans?.length) return fail('invalid_request', '该模型尚未迁移到执行方案维护表')
   if (request.generationTier !== undefined && (typeof request.generationTier !== 'string' || !request.generationTier.trim())) {

@@ -63,7 +63,10 @@ function issuesOf(model, plan, request, environment, legacy) {
     if (!Number.isFinite(request.cfg) || (range ? request.cfg < range.min || request.cfg > range.max : request.cfg !== sampling.cfg)) add('cfg_unsupported', 'CFG 不在所选档位范围内')
   }
   for (const dimension of ['width', 'height']) {
-    if (present(request[dimension]) && !plan.requirements.sizes.includes(request[dimension])) add('size_unsupported', '输出尺寸不在方案已维护的范围内')
+    const value = request[dimension]
+    const range = plan.requirements.sizeRange
+    if (present(value) && (range ? !Number.isInteger(value) || value < range.min || value > range.max || value % range.step !== 0
+      : !plan.requirements.sizes.includes(value))) add('size_unsupported', '输出尺寸不在方案已维护的范围内')
   }
   if (!environment.backend) uncertain('backend_unknown', '尚未确定运行后端')
   else if (!plan.runtime.backends.includes(environment.backend)) add('backend_mismatch', '当前运行后端不兼容')

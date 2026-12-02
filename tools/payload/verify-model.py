@@ -60,10 +60,10 @@ def dir_bytes(path: str) -> int:
 
 
 from anima_runtime import load_anima_runtime  # noqa: E402
-from pipeline_loader import PIP_INSTALL, PIP_UNINSTALL, filter_call_kwargs, load_diffusers_pipeline, pip_env, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
+from pipeline_loader import PIP_INSTALL, PIP_UNINSTALL, filter_call_kwargs, load_diffusers_pipeline, pipeline_dependency_packages, pip_env, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
 
 
-def install_dependencies() -> None:
+def install_dependencies(pipeline=None) -> None:
     """与 daemon/bench 同一条已验证路径：卸 torchao，装最新兼容组合（不钉版本）。"""
     log(f"[pip] 卸载 {', '.join(PIP_UNINSTALL)}")
     uninstall = subprocess.run(
@@ -74,8 +74,11 @@ def install_dependencies() -> None:
     log(f"[pip] torchao 卸载退出码 {uninstall.returncode}")
 
     log(f"[pip] 安装 {' / '.join(PIP_INSTALL)}")
+    fixed = (pipeline or {}).get("maintainedPlan")
+    extra = [f"diffusers=={fixed['version']}"] if fixed else []
+    extra.extend(pipeline_dependency_packages(pipeline))
     install = subprocess.run(
-        pip_install_argv(),
+        pip_install_argv(extra_packages=extra),
         capture_output=True,
         text=True,
         env=pip_env(),
@@ -99,6 +102,22 @@ def load_pipe(spec: dict):
     base = str(spec.get("base") or "")
     if not base:
         raise ValueError("pipeline.base 为空")
+    if spec.get("maintainedPlan") is not None:
+        from types import SimpleNamespace
+        from worker.inference.loaders.base import LoadContext
+        from worker.inference.registry import default_registry
+        # The exact same snapshot verifier as the product path. No mutable
+        # prefetch may run before it, including in the standalone probe.
+        cache = SimpleNamespace(resolve_local_model=lambda _repo: None,
+                                ensure_disk_capacity=lambda _spec: None)
+        ctx = LoadContext(cache, log, RuntimeError, ValueError, lambda: None)
+        loader_instance = default_registry().require_diffusers(loader)
+        if loader == "moss_image":
+            loader_instance._check_dependencies(pins=spec.get("dependencyVersions"))
+        source = loader_instance.prepare_base(spec, ctx)
+        load_started = time.time()
+        pipe = load_diffusers_pipeline(spec, base_source=source, log=log)
+        return pipe, round(time.time() - load_started, 1), round(dir_bytes(source) / 2**30, 2)
     if loader == "anima":
         # 单文件 ComfyUI checkpoint（DiT + Qwen3-0.6B + Qwen-Image VAE + 双分词器）：
         # 资产逐个下载并按实际文件累计体积；load_seconds 只算加载，不含下载。
@@ -228,7 +247,7 @@ def main() -> None:
         report["seed"] = config.get("seed")
         report["prompt"] = config.get("prompt")
 
-        install_dependencies()
+        install_dependencies(config.get("pipeline"))
 
         import torch
 

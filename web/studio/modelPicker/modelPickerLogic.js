@@ -80,6 +80,8 @@ const STANDALONE_SHORT_PATTERNS = [
   /^qwen/i,
   /^sdxl/i,
   /^flux/i,
+  /^moss/i,
+  /^krea/i,
 ]
 
 export function providerText(t, provider) {

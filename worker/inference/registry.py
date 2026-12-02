@@ -27,6 +27,8 @@ from worker.inference.loaders.diffusers import (
     ChromaLoader,
     DiffusersLoader,
     Flux2Loader,
+    Krea2Loader,
+    MossImageLoader,
     QwenImage21Loader,
     SanaSprintLoader,
     SdxlLoader,
@@ -140,6 +142,8 @@ def default_registry() -> LoaderRegistry:
                 SanaSprintLoader(),
                 QwenImage21Loader(),
                 ChromaLoader(),
+                MossImageLoader(),
+                Krea2Loader(),
             )
         )
     return _DEFAULT_REGISTRY

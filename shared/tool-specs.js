@@ -84,7 +84,7 @@ const generateParameters = {
     inputBinding: { type: 'object', additionalProperties: false, required: ['referenceFromJob'], properties: {
       referenceFromJob: { type: 'string' }, imageIndex: { type: 'integer', minimum: 0 },
     }, description: '可选：以前置任务的指定产物作为参考图' },
-    prompt: { type: 'string', description: `画面描述，建议英文，不超过 ${LIMITS.prompt.maxChars} 字符` },
+    prompt: { type: 'string', description: `画面描述，默认不超过 ${LIMITS.prompt.maxChars} 字符；模型声明更长上限时按模型目录，可直接保留布局 JSON` },
     negativePrompt: {
       type: 'string',
       description:
@@ -228,7 +228,7 @@ const batchItemParameters = {
   additionalProperties: false,
   required: ['prompt'],
   properties: {
-    prompt: { type: 'string', description: `画面描述，建议英文，不超过 ${LIMITS.prompt.maxChars} 字符` },
+    prompt: { type: 'string', description: `画面描述，默认不超过 ${LIMITS.prompt.maxChars} 字符；模型声明更长上限时按模型目录，可直接保留布局 JSON` },
     negativePrompt: {
       type: 'string',
       description:

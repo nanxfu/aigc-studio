@@ -66,6 +66,12 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
     require(object(plan.runtime) && ['sd-cpp', 'diffusers'].includes(plan.runtime.engine)
       && typeof plan.runtime.version === 'string' && /^(?:\d+\.\d+\.\d+|master-\d+-[a-f0-9]{7,40})$/.test(plan.runtime.version), `${path}.runtime`, 'engine and fixed version required')
     require(text(plan.runtime.loader) && object(plan.runtime.options), `${path}.runtime`, 'loader and explicit loading options required')
+    if (plan.runtime.options.dependencyVersions !== undefined) {
+      const pins = plan.runtime.options.dependencyVersions
+      require(object(pins) && Object.entries(pins).every(([name, version]) =>
+        ['torch', 'torchvision', 'transformers', 'accelerate', 'peft'].includes(name)
+        && typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version)), `${path}.runtime.options.dependencyVersions`, 'fixed supported dependency versions required')
+    }
     list(plan.runtime.backends, `${path}.runtime.backends`, ['cuda', 'vulkan'])
     require(plan.providerIds.includes('local-gpu') ? plan.providerIds.length === 1 && plan.runtime.engine === 'sd-cpp' : plan.runtime.engine === 'diffusers', path, 'provider/engine mismatch')
     require(Array.isArray(plan.components) && plan.components.length > 0, `${path}.components`, 'component references required')
@@ -113,6 +119,13 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
     require(['estimated', 'measured', 'unknown'].includes(requirements.basis), path, 'requirement basis required')
     list(requirements.sizes?.map(String), `${path}.requirements.sizes`)
     require(requirements.sizes.every((size) => Number.isInteger(size) && size > 0), path, 'invalid sizes')
+    if (requirements.sizeRange !== undefined) {
+      const range = requirements.sizeRange
+      require(object(range) && Number.isInteger(range.min) && Number.isInteger(range.max)
+        && Number.isInteger(range.step) && range.min > 0 && range.min <= range.max && range.step > 0
+        && requirements.sizes.every(size => size >= range.min && size <= range.max && size % range.step === 0),
+      `${path}.requirements.sizeRange`, 'invalid dimension range')
+    }
     const compatibility = plan.compatibility
     require(text(plan.legacyVariantId) && object(compatibility), path, 'legacy mapping required')
     list(compatibility.aliases, `${path}.compatibility.aliases`)

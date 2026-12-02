@@ -20,6 +20,7 @@
 
 import { LIMITS, UPSCALE, VIDEO } from '../../shared/contract.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
+import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { effectivePresetForVariant } from '../../shared/variants.js'
 import { runConditionsOf } from './runConditions.js'
 import { clampInt, clampNumber, clampSize, parseSeed } from './clamp.js'
@@ -63,7 +64,7 @@ export function buildGenerateBody(form, options = {}) {
   const overrides = options.overrides && typeof options.overrides === 'object' ? options.overrides : null
   const negativeActive = options.negativeActive !== false
   const explicit = overrides && typeof overrides.prompt === 'string' ? overrides.prompt : null
-  const maxPromptChars = LIMITS.prompt.maxChars
+  const maxPromptChars = promptMaxCharsOf(overrides?.presetId || input.presetId || options.defaultPreset)
   const prompt = explicit !== null
     ? explicit.trim().slice(0, maxPromptChars)
     : String(input.prompt ?? '').trim().slice(0, maxPromptChars)

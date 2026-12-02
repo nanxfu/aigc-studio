@@ -87,6 +87,14 @@ export function buildKernelConfig({
     }
     if (!constraints.includes(fixed)) constraints.push(fixed)
   }
+  for (const [name, version] of Object.entries(config.preload?.dependencyVersions ?? {})) {
+    // Install paired torch/torchvision only for the selected plan. Retaining
+    // an older preinstalled torchvision beside a new torch can break imports.
+    for (let index = constraints.length - 1; index >= 0; index--) {
+      if (new RegExp(`^${name}\\s*(?:[<>=!~\\[]|$)`, 'i').test(constraints[index])) constraints.splice(index, 1)
+    }
+    constraints.push(`${name}==${version}`)
+  }
   if (constraints.length) config.pip_constraints = constraints
 
   const tunnelCommand = cleanStrings(fallbackTunnelCommand)

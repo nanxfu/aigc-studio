@@ -4595,7 +4595,20 @@ export const PRESETS = [
         "validation": {
           "level": "registered",
           "evidence": [],
-          "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
+          "note": "Pinned snapshot download/hash checks, four 1024-square generations and Host metadata passed on rented RTX A6000 via private-worker with CPU offload and expandable_segments disabled. Remains registered: the deployed product image, allocator identity and portable resource requirements need acceptance.",
+          "historicalEvidence": [
+            {
+              "record": "docs/KREA2_AND_MOSS_IMAGE_GPU_VALIDATION_20261202.md",
+              "identityMatch": "partial",
+              "outcome": "positive",
+              "scope": "Exact SFT snapshot and sft-cloud@1 digest on Salad RTX A6000 as an isolated private-worker: 1024-square, 30 steps, CFG 3, CPU offload, bilingual text/layout, warm cache and Host PNG/meta digest passed. No mid-sampling cancellation or resource guarantee.",
+              "gaps": [
+                "Experimental source bundle and explicit expandable_segments:False environment, not an accepted released Worker image",
+                "RAM, disk and minimum per-card requirements remain unknown; observed allocator peak is not minimum VRAM",
+                "Other devices, providers, sampling ranges and sizes are untested"
+              ]
+            }
+          ]
         }
       }
     }

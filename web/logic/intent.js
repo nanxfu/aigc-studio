@@ -6,6 +6,7 @@
  */
 
 import { LIMITS, RATIO_IDS } from '../../shared/contract.js'
+import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { historyMessages, normalizeClarify, normalizeModelHint } from '../../shared/validation.js'
 
 /**
@@ -131,11 +132,11 @@ export function intentFormPatch(intent, ratios, options = {}) {
  * textarea 的 maxLength 只是浏览器行为，粘贴与程序化赋值仍可能超限；
  * 非白名单字段返回 null，调用方应忽略这次编辑。
  */
-export function intentFieldPatch(field, value) {
+export function intentFieldPatch(field, value, presetOrId) {
   if (!INTENT_EDITABLE_FIELDS.includes(field)) return null
   if (field === 'count') return { count: intentCount(value) }
   const text = typeof value === 'string' ? value : ''
-  const max = field === 'prompt' ? LIMITS.prompt.maxChars : LIMITS.negativePrompt.maxChars
+  const max = field === 'prompt' ? promptMaxCharsOf(presetOrId) : LIMITS.negativePrompt.maxChars
   return { [field]: text.slice(0, max) }
 }
 

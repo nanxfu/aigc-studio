@@ -168,8 +168,9 @@ function AdvancedParamsGrid({
         })()}
         <input
           type="number"
-          min={LIMITS.cfg.min}
-          max={LIMITS.cfg.max}
+          min={effectivePreset?.requiresRuntimePlan ? (effectivePreset.cfgRange?.min ?? effectivePreset.cfg) : LIMITS.cfg.min}
+          max={effectivePreset?.requiresRuntimePlan ? (effectivePreset.cfgRange?.max ?? effectivePreset.cfg) : LIMITS.cfg.max}
+          disabled={effectivePreset?.requiresRuntimePlan && !effectivePreset.cfgRange}
           step={0.5}
           value={fields.cfg}
           aria-label={t('studio.cfg')}

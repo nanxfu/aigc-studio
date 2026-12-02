@@ -14,6 +14,7 @@
 
 import { DEFAULT_PRESET, INTENT, LIMITS, PRESETS, RATIO_IDS, presetById } from '../../shared/contract.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor, cloudPresetById } from '../../shared/image-providers.js'
+import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { buildInspectBlocks } from './inspect.js'
 import { currentTurnContext } from './turn-context.js'
 
@@ -181,7 +182,7 @@ export function registerAguiTools(registry, options = {}) {
     },
     output: textOutput,
     async execute(args = {}) {
-      const prompt = textOf(args.prompt, LIMITS.prompt.maxChars)
+      const prompt = textOf(args.prompt, promptMaxCharsOf(args.presetId))
       if (!prompt) return { text: '未展示确认卡：prompt 不能为空。请先组织英文提示词后重试。' }
       const presetId = presetIdOf(args.presetId)
       const preset = presetById(presetId)
@@ -287,7 +288,7 @@ export function registerAguiTools(registry, options = {}) {
             '请补齐后重试；若需求已经明确，直接调用 ui_propose_generation。',
         }
       }
-      const draftPrompt = textOf(args.draft?.prompt, LIMITS.prompt.maxChars)
+      const draftPrompt = textOf(args.draft?.prompt, promptMaxCharsOf(args.draft?.presetId))
       const draft = draftPrompt
         ? {
             prompt: draftPrompt,

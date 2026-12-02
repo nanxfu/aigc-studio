@@ -255,6 +255,10 @@ export function buildSaladContainerSpec({
         HF_HOME: '/tmp/hf',
         HF_HUB_CACHE: '/tmp/hf/hub',
         HF_XET_HIGH_PERFORMANCE: '1',
+        // Salad desktop hosts can reject CUDA VMM even when basic CUDA works.
+        // A6000 live A/B: expandable segments fail at the first allocation;
+        // the native allocator completes fixed MOSS generation and Host output.
+        PYTORCH_CUDA_ALLOC_CONF: 'expandable_segments:False',
       },
       resources: {
         cpu: res.cpu,

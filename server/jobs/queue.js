@@ -24,7 +24,7 @@ import {
   workshopCloudProvider,
   workshopComputeProfileOf,
 } from '../../shared/workshop-compute.js'
-import { presetProvidersOf } from '../../shared/models-guide.js'
+import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
 import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
 import { generateCloudImage } from '../image-api.js'
 import { createLogger } from '../log.js'
@@ -440,7 +440,8 @@ export class JobQueue extends QueueControls {
     const provider = frozen.provider ?? this.options.getProvider?.() ?? this.options.provider ?? this.session.snapshot()?.provider ?? 'kaggle'
     if (!PROVIDER_IDS.includes(provider)) return { ok: false, code: 'invalid_request', message: '未知算力来源' }
     if (provider === 'cloud-api' && !this.paused) await this.options.imageModelCatalog?.refresh()
-    if (frozen.generationTier !== undefined || frozen.runtimePlan !== undefined) {
+    if (frozen.generationTier !== undefined || frozen.runtimePlan !== undefined
+      || presetById(frozen.presetId ?? this.defaultPreset).requiresRuntimePlan) {
       const model = presetById(frozen.presetId ?? this.defaultPreset)
       const environment = this.paused ? this.options.getRuntimeEnvironment?.(provider, model.id)
         : await this.options.inspectRuntimeEnvironment?.(provider, model)
@@ -495,11 +496,12 @@ export class JobQueue extends QueueControls {
       log.info(`enqueue_rejected code=invalid_prompt promptLen=0 tool=${tool} pending=${this.pending.length}`)
       return { ok: false, code: 'invalid_prompt', message: 'prompt 不能为空' }
     }
-    if (prompt.length > LIMITS.prompt.maxChars) {
+    const promptMaxChars = promptMaxCharsOf(request.presetId ?? this.defaultPreset)
+    if (prompt.length > promptMaxChars) {
       log.info(
         `enqueue_rejected code=invalid_prompt promptLen=${prompt.length} tool=${tool} pending=${this.pending.length}`,
       )
-      return { ok: false, code: 'invalid_prompt', message: `prompt 超过 ${LIMITS.prompt.maxChars} 字符` }
+      return { ok: false, code: 'invalid_prompt', message: `prompt 超过 ${promptMaxChars} 字符` }
     }
     if (this.pending.length >= LIMITS.queue.maxPending) {
       log.info(
@@ -1139,7 +1141,8 @@ export class JobQueue extends QueueControls {
       operation: tool === 'outpaint' ? 'outpaint' : reference ? (reference.maskB64 ? 'inpaint' : 'img2img') : 'generate',
       referenceCount: references?.length ?? 0,
       adapters: request.lora && request.lora.id !== 'none' ? [request.lora.id || request.lora.assetId || request.lora.repo || 'custom'] : [],
-    }, hostProvider, meta.runtimeEnvironment ?? this.options.getRuntimeEnvironment?.(hostProvider, preset?.id) ?? {})
+    }, hostProvider, { ...(meta.runtimeEnvironment ?? this.options.getRuntimeEnvironment?.(hostProvider, preset?.id) ?? {}),
+      licenseAccepted: Boolean(this.options.getHfToken?.()) })
     if (!planned.ok) return planned
     const selectedVariantId = planned.binding?.legacyVariantId ?? request.variantId
     const localReferenceAsset = hostProvider === 'local-gpu' ? localGpuAssetOf(preset?.id, selectedVariantId) : null

@@ -42,11 +42,40 @@ await check('首批三模型方案完整校验，Klein六组合、RealVisXL双�
 })
 await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA-256）', async () => {
   const fixture = JSON.parse(await readFile(new URL('./fixtures/runtime-plan-legacy-snapshots.json', import.meta.url), 'utf8'))
-  for (const preset of PRESETS) {
+  for (const preset of PRESETS.filter(item => Object.hasOwn(fixture.host, item.id))) {
     const { editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, ...legacy } = preset
     assert.equal(hash(legacy), fixture.host[preset.id], `${preset.id} Host compatibility drift`)
   }
-  for (const preset of PUBLIC_PRESETS) assert.equal(hash(preset), fixture.public[preset.id], `${preset.id} public drift`)
+  for (const preset of PUBLIC_PRESETS.filter(item => Object.hasOwn(fixture.public, item.id))) assert.equal(hash(preset), fixture.public[preset.id], `${preset.id} public drift`)
+})
+await check('MOSS / Krea 单默认档、固定清单与许可门槛，未测方案不自动推荐', () => {
+  for (const id of ['moss-image', 'krea-2']) {
+    const model = models.find(item => item.id === id)
+    validate(model)
+    assert.deepEqual(model.generationTiers.map(tier => tier.id), ['default'])
+    assert.equal(model.runtimePlans.length, 1)
+    assert.equal(model.requiresRuntimePlan, true)
+    const plan = model.runtimePlans[0]
+    assert.deepEqual(plan.capabilities.operations, ['generate'])
+    assert.equal(model.runtimePolicy[plan.id].autoRecommend, false)
+    assert.equal(model.runtimePolicy[plan.id].validation.level, 'registered')
+    assert.equal(plan.requirements.gpu.perCardVramMb, null)
+    const cloud = { ...env, providerId: 'colab', engine: 'diffusers', engineVersion: '0.43.0', backend: 'cuda', licenseAccepted: true }
+    assert.equal(resolveRuntimePlan(model, { generationTier: 'default' }, cloud).ok, false)
+    const explicit = resolveRuntimePlan(model, { variantId: 'full' }, cloud)
+    assert.equal(explicit.ok, true)
+    assert.equal(explicit.public.status, 'unknown')
+    assert.equal(resolveRuntimePlan(model, { variantId: 'full', width: 1280, height: 720 }, cloud).ok, true)
+    assert.equal(resolveRuntimePlan(model, { variantId: 'full', width: 1032 }, cloud).ok, false)
+    assert.equal(runtimePlanFilesOf(model, plan).some(file => file.path.endsWith('.py')), false)
+    assert.equal(resolveRuntimePlan(model, { variantId: 'full' }, { ...cloud, providerId: 'local-gpu' }).ok, false)
+  }
+  const krea = models.find(item => item.id === 'krea-2')
+  assert.equal(krea.gated, true)
+  assert.equal(krea.cfg, 0)
+  assert.equal(resolveRuntimePlan(krea, { variantId: 'full' }, {
+    providerId: 'colab', engine: 'diffusers', engineVersion: '0.43.0', backend: 'cuda', licenseAccepted: false,
+  }).ok, false)
 })
 await check('校验拒绝缺失字段、重复ID、悬空引用和多个默认档', () => {
   failMutation((m) => { delete m.runtimePlans[0].components }, /component/)

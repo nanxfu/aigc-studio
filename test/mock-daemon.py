@@ -177,7 +177,7 @@ FALLBACK_CONTRACT = {
         "cfg": {"max": 20, "min": 0},
         "count": {"max": 4, "min": 1},
         "seed": {"max": 2**31 - 1},
-        "prompt": {"maxChars": 2000},
+        "prompt": {"maxChars": 2000, "modelMaxChars": {"moss-image": 16000}},
         "negativePrompt": {"maxChars": 1000},
         "reference": {"maxBytes": 24 * 1024 * 1024, "maxEdge": 1536, "minEdge": 128},
         # 原生参考生图（supportsReference）：与 reference 隔离的张数 / 单张字节 / 长边上下限。

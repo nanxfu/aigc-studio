@@ -1,6 +1,15 @@
 # Krea 2 与 MOSS-Image 模型接入规划
 
-制定日期：2026-12-02。状态：调研完成，待前置探针与实测验收后进入目录登记。
+制定日期：2026-12-02。状态：云端实验接入完成；MOSS 已取得 A6000 真实出图及 Host 证据，
+Krea 仓库访问已于 2026-12-03 确认为 HTTP 200，出图及两款模型九维题集待补；
+发布镜像、资源门槛和本机引擎验收待执行。
+
+> [2026-12-02 至 12-03 GPU 实测](KREA2_AND_MOSS_IMAGE_GPU_VALIDATION_20261202.md)：
+> 按 Kaggle → Salad 顺序完成 MOSS 实测，定位并修复可扩展 CUDA 显存段兼容性问题。
+
+> 实施记录与核对差异见 [首轮接入记录](KREA2_AND_MOSS_IMAGE_INTEGRATION.md)。两款模型仅登记云端
+> `registered / autoRecommend:false` 方案；Krea 当前 gated、Turbo 引导固定 0；两款官方 VAE 与现有
+> 资产摘要不同。本机方案、Salad 和 Krea 2K 尚未开放。下文保留原规划，实际接入边界以记录和模型 JSON 为准。
 
 本文档规划将 **MOSS-Image**（OpenMOSS）与 **Krea 2**（Krea AI）纳入模型维护列表，严格遵循 [模型、出图档位与执行方案维护规划](MODEL_TIERS_AND_RUNTIME_PLANS.md) 的数据契约与产品边界：
 

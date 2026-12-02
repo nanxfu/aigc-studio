@@ -23,6 +23,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { TIMEOUTS } from '../shared/contract.js'
+import { resolveHostRuntimePlan } from '../server/runtime-plans.js'
 import { downloadKernelOutput, kaggleUsername, kernelLogs, kernelStatus, pushKernel } from '../server/kaggle.js'
 import { buildKernelFolder, randomSlug, removeKernelFolder } from '../server/kernel.js'
 
@@ -39,7 +40,7 @@ const ACCELERATOR = 'NvidiaTeslaT4'
 const DEFAULT_TIMEOUT_MIN = 30
 const POLL_MS = 15000
 const TERMINAL_STATES = new Set(['COMPLETE', 'ERROR', 'CANCEL_ACKNOWLEDGED'])
-const VALID_LOADERS = new Set(['sdxl', 'sdxl-lora', 'flux2', 'anima', 'zimage', 'sana-sprint', 'qwen-image-2.1'])
+const VALID_LOADERS = new Set(['sdxl', 'sdxl-lora', 'flux2', 'anima', 'zimage', 'sana-sprint', 'qwen-image-2.1', 'chroma', 'moss_image', 'krea2'])
 
 // ── 失败分类（导出给测试用） ─────────────────────────────────────────────
 
@@ -195,9 +196,12 @@ export async function readHfToken(options = {}) {
  * @param {{ hfToken?: string | null }} [options]
  */
 export function payloadConfigOf(model, options = {}) {
+  const fixed = model.requiresRuntimePlan
+    ? resolveHostRuntimePlan(model, {}, 'colab', { licenseAccepted: true }) : null
+  if (fixed && !fixed.ok) throw new Error(fixed.message)
   const config = {
     id: model.id,
-    pipeline: model.pipeline,
+    pipeline: fixed?.binding?.pipeline ?? model.pipeline,
     size: Number(model.size),
     steps: Number(model.steps),
     cfg: Number(model.cfg),

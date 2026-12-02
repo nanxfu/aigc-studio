@@ -21,6 +21,7 @@ import {
   modelUsageLine,
   negativeGuidance,
   negativePromptActive,
+  promptMaxCharsOf,
   promptStyleRule,
   providerIdOf,
 } from '../shared/models-guide.js'
@@ -109,7 +110,7 @@ function textOf(value) {
 
 /** 模型输出 → 意图 v2；字段缺失时按原话/当前设置兜底。 */
 function normalize(parsed, originalText, locale, { preset, cfg, provider }) {
-  const prompt = (textOf(parsed.prompt) || originalText).slice(0, LIMITS.prompt.maxChars)
+  const prompt = (textOf(parsed.prompt) || originalText).slice(0, promptMaxCharsOf(preset))
   // 模型没给 summary 时，中文界面退回用户原话（比英文提示词更像「中文摘要」），
   // 英文界面用提示词本身，保证确认卡始终有可读的摘要。
   const summaryText = textOf(parsed.summary) || (locale === 'en' ? prompt : originalText) || prompt
@@ -168,7 +169,7 @@ export async function parseIntent(ctx, input = {}) {
   const provider = providerIdOf(input.provider)
   const history = historyMessages(input.history)
   // history 已带上一轮画面时不再单独注入 previousPrompt，避免两套上下文互相打架。
-  const previousPrompt = history.length === 0 ? String(input.previousPrompt ?? '').trim().slice(0, LIMITS.prompt.maxChars) : ''
+  const previousPrompt = history.length === 0 ? String(input.previousPrompt ?? '').trim().slice(0, promptMaxCharsOf(preset)) : ''
   const fallback = {
     source: 'local',
     prompt: text,

@@ -169,7 +169,9 @@ export async function collectBundleEntries({ root = WORKER_DIR, prefix = 'worker
         continue
       }
       if (SKIP_FILE_NAMES.has(child.name)) continue
-      if (!child.name.endsWith('.py') && !child.name.endsWith('.json')) continue
+      const vendorNotice = archivePrefix === `${prefix}/inference/vendor`
+        && ['MOSS_IMAGE_LICENSE', 'MOSS_IMAGE_NOTICE.md'].includes(child.name)
+      if (!child.name.endsWith('.py') && !child.name.endsWith('.json') && !vendorNotice) continue
       entries.push({ name: `${archivePrefix}/${child.name}`, data: await readFile(source) })
     }
   }

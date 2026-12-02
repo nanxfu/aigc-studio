@@ -938,6 +938,74 @@ class QwenImage21Loader(DiffusersLoader):
         return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)
 
 
+class Krea2Loader(DiffusersLoader):
+    """Krea 2 Turbo: native Diffusers pipeline, no reference/edit claims."""
+
+    name = "krea2"
+    default_dtype = "bf16"
+
+    def construct(self, spec, *, source, local_lora_weight=None, on_lora_download=None,
+                  log=print, error_cls=RuntimeError, request_error_cls=ValueError):
+        import diffusers
+
+        factory = getattr(diffusers, "Krea2Pipeline", None)
+        if factory is None:
+            raise error_cls("Krea 2 需要包含 Krea2Pipeline 的 diffusers 0.43.0 运行环境")
+        pipe = from_pretrained_with_variant_fallback(
+            factory, source, self._base_kwargs(spec, request_error_cls=request_error_cls),
+            self.name, log=log, error_cls=error_cls,
+        )
+        # Turbo's native scheduler reads is_distilled from model_index.json and
+        # applies mu=1.15. Replacing it with an SD Euler scheduler is incorrect.
+        return self._place_pipe(pipe, spec, used_device_map=False, log=log)
+
+
+class MossImageLoader(DiffusersLoader):
+    """Load audited, bundled MOSS components; never execute snapshot Python."""
+
+    name = "moss_image"
+    default_dtype = "bf16"
+
+    @staticmethod
+    def _check_dependencies(error_cls=RuntimeError, pins=None):
+        import importlib.metadata
+        from packaging.version import Version
+
+        for package, minimum in (("torch", "2.9"), ("transformers", "5.3"), ("diffusers", "0.43.0")):
+            actual = importlib.metadata.version(package)
+            if Version(actual) < Version(minimum):
+                raise error_cls(f"MOSS-Image 需要 {package}>={minimum}，当前 {actual}；请使用独立运行环境")
+        for package, expected in (pins or {}).items():
+            actual = importlib.metadata.version(package)
+            if Version(actual).base_version != expected:
+                raise error_cls(f"MOSS-Image 固定方案需要 {package}=={expected}，当前 {actual}")
+
+    def load(self, spec, ctx):
+        # Fail before downloading ~27 GB on an incompatible private Worker.
+        self._check_dependencies(ctx.error_cls, spec.get("dependencyVersions"))
+        return super().load(spec, ctx)
+
+    def construct(self, spec, *, source, local_lora_weight=None, on_lora_download=None,
+                  log=print, error_cls=RuntimeError, request_error_cls=ValueError):
+        self._check_dependencies(error_cls, spec.get("dependencyVersions"))
+        from worker.inference.moss_image import load_moss_pipeline
+
+        dtype = self._resolve_dtype(spec, request_error_cls=request_error_cls)
+        slg = spec.get("slg", {"enabled": True, "layer": 22})
+        if (not isinstance(slg, dict) or type(slg.get("enabled")) is not bool
+                or type(slg.get("layer")) is not int or not 0 <= slg["layer"] < 42):
+            raise request_error_cls("MOSS-Image slg 需要 enabled 布尔值与 0..41 的 layer")
+        try:
+            pipe = load_moss_pipeline(source, dtype=dtype, slg=slg,
+                                      scheduler_spec=spec.get("scheduler"))
+        except Exception as exc:
+            from pipeline_loader import is_oom_error
+            if is_oom_error(exc):
+                raise
+            raise error_cls(f"MOSS-Image 组件加载失败：{short(exc)}") from exc
+        return self._place_pipe(pipe, spec, used_device_map=False, log=log)
+
+
 class ChromaLoader(DiffusersLoader):
     """Chroma1-HD（8.9B 去蒸馏 Apache-2.0 FLUX 派生 DiT）：支持真实 CFG、负向词、GGUF 量化与 styleLora。"""
 

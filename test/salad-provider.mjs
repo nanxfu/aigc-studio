@@ -187,6 +187,7 @@ try {
     assert.equal(light.container.resources.memory, SALAD.memoryMb)
     assert.deepEqual(light.container.resources.gpu_classes, ['gpu-3090'])
     assert.equal(light.container.environment_variables.HF_XET_HIGH_PERFORMANCE, '1')
+    assert.equal(light.container.environment_variables.PYTORCH_CUDA_ALLOC_CONF, 'expandable_segments:False')
     assert.equal(light.container.environment_variables.HF_HOME, '/tmp/hf')
     assert.equal(light.container.environment_variables.AIGC_WORKER_TOKEN, 'worker-token')
     assert.equal(light.container.environment_variables.AIGC_WORKER_CPU_OFFLOAD, 'auto')

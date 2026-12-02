@@ -5,6 +5,9 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { PRESETS } from '../shared/contract.js'
+import { promptMaxCharsOf } from '../shared/models-guide.js'
+import { buildGenerateBody } from '../web/logic/generate.js'
+import { enhancePrompt } from '../server/enhance.js'
 import { LOCAL_GPU_ENGINE_MARKER, localGpuEngineOf } from '../shared/local-gpu-assets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity } from '../server/runtime-plans.js'
 import { verifyLocalRuntimePlan } from '../server/local-gpu/plan.js'
@@ -32,6 +35,36 @@ function queueFixture() {
   return queue
 }
 try {
+  await check('新增模型普通请求强制绑定固定快照，长提示词保留且许可门控生效', async () => {
+    const moss = PRESETS.find(item => item.id === 'moss-image')
+    const fixed = resolveHostRuntimePlan(moss, {}, 'colab')
+    assert.equal(fixed.ok, true)
+    assert.equal(fixed.binding.pipeline.maintainedPlan.revision, moss.editions[0].source.revision)
+    assert.equal(fixed.binding.pipeline.slg.layer, 22)
+    const config = buildKernelConfig({ presetId: moss.id, preload: fixed.binding.pipeline })
+    assert(config.pip_constraints.includes('torch==2.9.1'))
+    assert(config.pip_constraints.includes('torchvision==0.24.1'))
+    assert(config.pip_constraints.includes('transformers==5.23.0'))
+    const long = '版面文字与结构'.repeat(600)
+    assert.equal(promptMaxCharsOf(moss.id), 16000)
+    assert.equal(buildGenerateBody({ presetId: moss.id, prompt: long }).prompt, long)
+    assert.equal(buildGenerateBody({ presetId: 'sdxl-lightning', prompt: long }).prompt.length, 2000)
+    assert.equal((await enhancePrompt({}, long, { presetId: moss.id })).prompt, long)
+    const queue = new JobQueue({ ctx: {}, session, defaultPreset: moss.id, options: { provider: 'colab' } })
+    queue.runNext = async () => {}
+    const submitted = queue.submit({ prompt: long })
+    assert.equal(submitted.ok, true, submitted.message)
+    assert.equal(queue.jobs[0].params.prompt, long)
+    assert.equal(queue.jobs[0].runtimePlan.planId, 'sft-cloud')
+    assert.equal(queue.submit({ prompt: long, presetId: 'sdxl-lightning' }).ok, false)
+    assert.equal(queue.submit({ prompt: 'landscape', width: 1280, height: 720 }).ok, true)
+    assert.equal(queue.submit({ prompt: 'test', presetId: 'krea-2' }).ok, false)
+    queue.options.getHfToken = () => 'configured-test-token'
+    const krea = queue.submit({ prompt: 'test', presetId: 'krea-2' })
+    assert.equal(krea.ok, true, krea.message)
+    assert.equal(queue.jobs[2].params.cfg, 0)
+    queue.dispose()
+  })
   await check('旧显式请求不伪造新方案，档位冲突/无证据/未知模型不入队', () => {
     assert.equal(resolve({ variantId: 'quality' }).binding, null)
     assert.equal(resolve({ generationTier: 'quality', variantId: 'full' }).ok, false)

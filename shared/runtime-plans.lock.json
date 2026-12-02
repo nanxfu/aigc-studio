@@ -5,6 +5,8 @@
   "flux2-klein-4b/distilled-cloud@1": "43d5cffeae48e278e71a8a47f05bb63958eb8ae2fbbdb3e832e0c4e18bad46cd",
   "flux2-klein-4b/distilled-local-q4@1": "5496d70ffa501b3187229c928999490566531efba6a62f111589f9de139eec50",
   "flux2-klein-4b/distilled-local-q8@1": "6cb6be24632db96362df3383dde6341819e0e1478012a8fcd19ea5b5cbbbf0ab",
+  "krea-2/turbo-cloud@1": "56cb0917589054702b14248f2bcdaad454d39b355589bb492d942c1170139f0a",
+  "moss-image/sft-cloud@1": "d7b66827ed0a61a506b46d229255d8668d76371a593eb4d318f28f42aa58d523",
   "qwen-image-2.1/turbo-cloud@1": "cff31b082efd2d73a5bc881406a8377aec6d0f5fd278e12b93cae482208a5acd",
   "qwen-image-2.1/turbo-local-q4@1": "7a8d6b347efb505b454fc76c8322b2ff333f934c5ef42ff895c324abacc8c74c",
   "qwen-image-2.1/turbo-local-q8@1": "dfc227482274c55db2f7fd47b58c1a24b978472844de426179fde52df9e55ffc",

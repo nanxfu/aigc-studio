@@ -444,6 +444,11 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     // 可调步数档位范围：fast 模型通常固定步数可省略或为 null；usable 模型提供 { min, max, step, fast, balanced, fine }。
     validateStepRange(where, model.stepRange, model.steps)
     validateCfgRange(where, model.cfgRange, model.cfg)
+    if (model.promptMaxChars !== undefined && (!Number.isSafeInteger(model.promptMaxChars)
+      || model.promptMaxChars < 2000 || model.promptMaxChars > 16000)) {
+      fail(`${where} 的 promptMaxChars 必须是 2000..16000 的整数`)
+    }
+    if (model.requiresRuntimePlan && !model.runtimePlans) fail(`${where} 需要固定执行方案`)
     // 工坊场景标签（M4.2c）：可选字段，声明这款模型天生擅长出哪类作品。
     // 只作感知层的先验加分（见 web/logic/workshopPerception.js），不参与推理；
     // 取值必须命中契约场景白名单——写错等于「以为加了先验、其实没加」。
@@ -538,6 +543,7 @@ function projectPresets(models) {
       params: model.params,
       license: model.license,
       licenseKind: model.licenseKind,
+      ...(model.licenseNotice ? { licenseNotice: model.licenseNotice } : {}),
       gated: model.gated,
       gpus: model.gpus,
       downloadGb: model.measured.downloadGb,
@@ -554,6 +560,8 @@ function projectPresets(models) {
       promptStyle: model.promptStyle,
       qualityPrefix: model.qualityPrefix,
       ...(typeof model.promptGuide === 'string' && model.promptGuide.trim() ? { promptGuide: model.promptGuide.trim() } : {}),
+      ...(model.promptMaxChars ? { promptMaxChars: model.promptMaxChars } : {}),
+      ...(model.requiresRuntimePlan ? { requiresRuntimePlan: true } : {}),
       loraLoader: model.pipeline.loader,
       // 中文提示词原生理解能力：面板据此显示语言能力标记与英文提醒，助手决定是否免翻译。
       supportsChinese: model.supportsChinese === true,

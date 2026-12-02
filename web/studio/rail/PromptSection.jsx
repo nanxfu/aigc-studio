@@ -19,6 +19,7 @@ const PROMPT_MAX = LIMITS.prompt.maxChars
 export function PromptSection({
   t,
   prompt,
+  promptMaxChars = PROMPT_MAX,
   patchForm,
   generate,
   translating,
@@ -151,7 +152,7 @@ export function PromptSection({
           className="ofs-composer-input"
           aria-label={t('studio.prompt')}
           value={prompt}
-          maxLength={PROMPT_MAX}
+          maxLength={promptMaxChars}
           placeholder={t('studio.promptPlaceholder')}
           spellCheck={false}
           onChange={(event) => patchForm({ prompt: event.target.value })}
@@ -164,7 +165,7 @@ export function PromptSection({
         />
         <div className="ofs-composer-foot">
           <span className="ofs-counter">
-            {promptLength} / {PROMPT_MAX}
+            {promptLength} / {promptMaxChars}
           </span>
           <span className="ofs-composer-actions-wrap" ref={actionsWrapRef}>
             {showUnconfigured ? (
@@ -352,7 +353,7 @@ export function PromptSection({
           onClose={() => setCompareOpen(false)}
           originPrompt={refineOriginPrompt || ''}
           prompt={prompt}
-          maxLength={PROMPT_MAX}
+          maxLength={promptMaxChars}
           patchForm={patchForm}
           onRestoreOrigin={restoreRefineOrigin}
         />

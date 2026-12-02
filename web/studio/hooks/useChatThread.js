@@ -694,7 +694,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     const next = {}
     for (const field of INTENT_EDITABLE_FIELDS) {
       if (!Object.prototype.hasOwnProperty.call(source, field)) continue
-      const applied = intentFieldPatch(field, source[field])
+      const applied = intentFieldPatch(field, source[field], messages.find(message => message?.id === messageId)?.presetId || form.form.presetId)
       if (applied) next[field] = applied[field]
     }
     if (Object.keys(next).length === 0) return

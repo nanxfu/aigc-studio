@@ -95,11 +95,11 @@ class LoaderRegistryBoundaryTest(DaemonUnitTest):
         self.assertEqual(d.SUPPORTED_INPAINT_LOADERS, d.LOADERS.inpaint_names())
         self.assertEqual(
             d.SUPPORTED_LOADERS,
-            ("sdxl", "sdxl-lora", "flux2", "anima", "zimage", "sana-sprint", "qwen-image-2.1"),
+            ("sdxl", "sdxl-lora", "flux2", "anima", "zimage", "sana-sprint", "qwen-image-2.1", "chroma", "moss_image", "krea2"),
         )
-        self.assertEqual(d.SUPPORTED_IMG2IMG_LOADERS, ("sdxl", "sdxl-lora", "zimage"))
+        self.assertEqual(d.SUPPORTED_IMG2IMG_LOADERS, ("sdxl", "sdxl-lora", "zimage", "chroma"))
         # 局部重绘对 SDXL 与 Z-Image 开放：与垫图名单独立登记，互不连坐。
-        self.assertEqual(d.SUPPORTED_INPAINT_LOADERS, ("sdxl", "sdxl-lora", "zimage"))
+        self.assertEqual(d.SUPPORTED_INPAINT_LOADERS, ("sdxl", "sdxl-lora", "zimage", "chroma"))
 
     def test_daemon_no_longer_branches_on_loader_names(self) -> None:
         source = DAEMON_PATH.read_text(encoding="utf-8")
@@ -137,7 +137,7 @@ class LoaderRegistryBoundaryTest(DaemonUnitTest):
             d.build_pipeline(spec)
         with self.assertRaises(d.RequestError) as submit_ctx:
             d.validate_generate_spec(make_spec(pipeline=spec))
-        expected = "未知 loader：'nope'（支持 sdxl, sdxl-lora, flux2, anima, zimage, sana-sprint, qwen-image-2.1）"
+        expected = f"未知 loader：'nope'（支持 {', '.join(d.LOADERS.names())}）"
         self.assertEqual(str(load_ctx.exception), expected)
         self.assertEqual(str(submit_ctx.exception), expected)
 

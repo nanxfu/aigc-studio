@@ -142,9 +142,11 @@ import urllib.request
 # Bearer 鉴权的 hmac 比较随 transport/http_server.py 一起搬走了。
 from http.server import ThreadingHTTPServer
 
-# 1024² 的 VAE 解码单次申请约 5 GiB 连续显存：必须在任何 torch / CUDA 初始化之前设置，
-# 让分配器用可扩展段减少碎片（T4 14.56GiB 首跑正是在 VAE conv3d 处 OOM）。
-os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+# Keep expandable segments for native CUDA (T4 VAE fragmentation), but select
+# the native allocator on WSL where CUDA VMM can fail on the first allocation.
+from worker.infra.cuda_allocator import configure_cuda_allocator
+
+configure_cuda_allocator()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Host 注入点：推 Kaggle 时由启动器（worker/_entry.py）在 import 之后调用下面的
@@ -581,7 +583,7 @@ def _cleanup_before_exit() -> None:
 # 原处才能继续被替换。等切片⑥的 app.py 落地再连同 phase 一起搬。
 # ─────────────────────────────────────────────────────────────────────────────
 
-from pipeline_loader import filter_call_kwargs, is_gated_repo_error, is_oom_error, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
+from pipeline_loader import filter_call_kwargs, is_gated_repo_error, is_oom_error, pipeline_dependency_packages, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
 from worker.infra.process import (  # noqa: E402
     IMPORT_CHECK_CODE,
     IMPORT_CHECK_MODULES,
@@ -623,7 +625,8 @@ def install_dependencies() -> None:
     set_phase("installing", "卸载 torchao 并升级 diffusers 相关依赖")
     run_streaming(pip_uninstall_argv(), "[pip]")
     constraints = merge_pip_constraints(CONFIG.pip_constraints)
-    plain_argv = pip_install_argv()
+    extra_packages = pipeline_dependency_packages(CONFIG.preload)
+    plain_argv = pip_install_argv(extra_packages=extra_packages)
     constraints_dir: str | None = None
     try:
         if constraints:
@@ -631,7 +634,7 @@ def install_dependencies() -> None:
             constraints_path = write_constraints_file(constraints, directory=constraints_dir)
             # 约束本身不含敏感信息，完整打印便于对照「为什么装的是这个版本」。
             log(f"[pip] 依赖约束（Host 注入）：{' | '.join(constraints)}")
-            install_argv = pip_install_argv(constraints_path)
+            install_argv = pip_install_argv(constraints_path, extra_packages=extra_packages)
         else:
             log("[pip] 未配置版本约束：安装最新兼容组合（需要复现时用 pipConstraints 钉死已验证版本）")
             install_argv = plain_argv

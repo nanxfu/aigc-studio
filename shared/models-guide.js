@@ -22,6 +22,15 @@ const PROMPT_STYLE_NAMES = {
   concise: '简短短语',
 }
 
+/** Character transport envelope; token truncation remains the model tokenizer's job. */
+export function promptMaxCharsOf(presetOrId) {
+  const preset = typeof presetOrId === 'string'
+    ? publicPresets().find(item => item.id === presetOrId)
+    : presetOrId
+  return Number.isSafeInteger(preset?.promptMaxChars) && preset.promptMaxChars > 0
+    ? preset.promptMaxChars : LIMITS.prompt.maxChars
+}
+
 /** 提示词配方的展示名；未知值回落到「通用英文」。 */
 export function promptStyleName(style) {
   return PROMPT_STYLE_NAMES[style] ?? '通用英文'
@@ -177,6 +186,7 @@ export function modelUsageLine(preset) {
     preset.supportsReference === true ? '支持参考图' : '',
     restriction ? `仅 ${providerDisplayName(restriction)}` : '',
     preset.gated === true ? '需 HF Token' : '',
+    preset.licenseNotice?.zh ? `许可：${preset.licenseNotice.zh}` : '',
     description ? `定位：${description}` : '',
     guide ? `提示词要点：${guide}` : '',
   ].filter(Boolean)

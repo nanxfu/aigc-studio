@@ -12,6 +12,7 @@
 import React from 'react'
 
 import { LIMITS } from '../../shared/contract.js'
+import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { guidanceSurfaceOf } from '../logic/guidance.js'
 import { ChatPanel } from './ChatPanel.jsx'
 import { Filmstrip } from './Filmstrip.jsx'
@@ -257,7 +258,7 @@ export function Studio(props) {
           onClose={ui.closePromptCompare}
           originPrompt={form.refineOriginPrompt}
           prompt={form.form.prompt}
-          maxLength={LIMITS.prompt.maxChars}
+          maxLength={promptMaxCharsOf(form.form.presetId)}
           patchForm={form.patchForm}
           onRestoreOrigin={form.restoreRefineOrigin}
         />

@@ -133,6 +133,8 @@ async function main() {
       assert.equal(Buffer.compare(first.bytes, second.bytes), 0)
       assert.ok(first.files.includes('worker/daemon.py'), '源码包缺少 daemon.py')
       assert.ok(first.files.includes('worker/contract.json'), '源码包缺少契约兜底文件')
+      assert.ok(first.files.includes('worker/inference/vendor/MOSS_IMAGE_LICENSE'), '源码包缺少 MOSS Apache 许可')
+      assert.ok(first.files.includes('worker/inference/vendor/MOSS_IMAGE_NOTICE.md'), '源码包缺少 MOSS 修改说明')
       assert.ok(!first.files.some((name) => name.includes('_entry.py')), '启动器模板不该进源码包')
       assert.ok(!first.files.some((name) => name.includes('__pycache__')), '__pycache__ 不该进源码包')
     })

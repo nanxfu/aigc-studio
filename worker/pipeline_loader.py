@@ -23,6 +23,20 @@ PIP_UNINSTALL = ("torchao",)
 PIP_INSTALL = ("diffusers", "transformers", "accelerate", "peft", "kornia", "timm", "gguf==0.19.0")
 
 
+def pipeline_dependency_packages(spec: dict | None) -> tuple[str, ...]:
+    """Explicit, plan-owned dependency pins; never replace the global baseline."""
+    import re
+
+    pins = (spec or {}).get("dependencyVersions", {})
+    if not isinstance(pins, dict):
+        raise ValueError("pipeline.dependencyVersions 必须是对象")
+    allowed = {"torch", "torchvision", "transformers", "accelerate", "peft"}
+    if any(name not in allowed or not isinstance(version, str)
+           or not re.fullmatch(r"\d+\.\d+\.\d+", version) for name, version in pins.items()):
+        raise ValueError("pipeline.dependencyVersions 包含不支持的包或非固定版本")
+    return tuple(f"{name}=={version}" for name, version in pins.items())
+
+
 def pip_env() -> dict[str, str]:
     """构建非交互 pip 子进程环境变量。"""
     env = dict(os.environ)
@@ -36,12 +50,13 @@ def pip_uninstall_argv() -> list[str]:
     return [sys.executable, "-m", "pip", "uninstall", "-y", "-q", *PIP_UNINSTALL]
 
 
-def pip_install_argv(constraints_path: str | None = None) -> list[str]:
+def pip_install_argv(constraints_path: str | None = None, *, extra_packages=()) -> list[str]:
     """返回安装 diffusers 核心依赖的 pip argv；可选附加 -c 约束文件。"""
     argv = [sys.executable, "-m", "pip", "install", "-U", "--progress-bar", "off"]
     if constraints_path:
         argv.extend(["-c", constraints_path])
     argv.extend(PIP_INSTALL)
+    argv.extend(extra_packages)
     return argv
 
 

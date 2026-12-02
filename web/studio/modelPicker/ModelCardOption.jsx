@@ -250,6 +250,7 @@ export function ModelCardOption({
             <span className="ofs-model-gated">{t(LABELS.gated)}</span>
           ) : null}
           {nonCommercial ? <span className="ofs-model-license">{t('studio.preset.nonCommercial')}</span> : null}
+          {preset.licenseNotice ? <span className="ofs-model-license" title={preset.licenseNotice[isEn ? 'en' : 'zh']}>{preset.license}</span> : null}
           {preset.cloud?.freeQuota === true ? (
             <span className="ofs-model-cost is-free">{t('studio.preset.freeQuota')}</span>
           ) : Number.isFinite(cost) && cost > 0 ? (
