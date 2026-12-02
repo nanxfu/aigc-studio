@@ -700,7 +700,7 @@ await check('渲染：设置抽屉切到 Colab 显示授权状态与「在浏览
     tree = await client.rerenderRaw()
     let text = collectText(tree).join(' | ')
     assert.ok(text.includes('settings@example.com'), `[settings-colab] 应显示已授权邮箱：${text}`)
-    assert.ok(text.includes('已连接'), `[settings-colab] 应显示已连接状态：${text}`)
+    assert.ok(text.includes('已授权'), `[settings-colab] 应显示已授权状态：${text}`)
     const reauthBtn = findNodes(
       tree,
       (node) => node.type === 'button' && collectText(node).join('').includes('重新授权'),
@@ -711,7 +711,7 @@ await check('渲染：设置抽屉切到 Colab 显示授权状态与「在浏览
     tree = await client.rerenderRaw()
     text = collectText(tree).join(' | ')
     assert.ok(text.includes('正在等待授权回调'), `[settings-colab] 点击后应进入等待授权：${text}`)
-    assert.ok(!text.includes('已连接'), `[settings-colab] 重新授权等待期间不得残留「已连接」标：${text}`)
+    assert.ok(!text.includes('已授权'), `[settings-colab] 重新授权等待期间不得残留「已授权」标：${text}`)
     assert.ok(
       !text.includes('申请 Colab GPU 时会自动使用'),
       `[settings-colab] 重新授权等待期间不得同时显示已就绪提示：${text}`,
@@ -721,7 +721,7 @@ await check('渲染：设置抽屉切到 Colab 显示授权状态与「在浏览
   }
 })
 
-await check('Colab 在线凭据已失效时，历史 done 不得继续显示已连接', async () => {
+await check('Colab 在线凭据已失效时，历史 done 不得继续显示已授权', async () => {
   const { mountSettingsDrawer, settingsView } = await import('./helpers/client-fixtures.mjs')
   const mounted = await mountSettingsDrawer({
     defaultTab: 'compute', colabAuth: { authorized: false, email: null },
@@ -730,7 +730,7 @@ await check('Colab 在线凭据已失效时，历史 done 不得继续显示已�
   try {
     const tree = await mounted.client.rerenderRaw()
     const badges = findNodes(tree, node => String(node.props?.className ?? '').split(/\s+/).includes('ofs-settings-block-badge'))
-    assert.equal(badges.some(node => collectText(node).join('').includes('已连接')), false)
+    assert.equal(badges.some(node => collectText(node).join('').includes('已授权')), false)
   } finally { mounted.client.unmount() }
 })
 

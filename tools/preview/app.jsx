@@ -434,9 +434,11 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
           </div>
           <SettingsDrawer
             t={t}
-            ui={{}}
+            ui={{ settingsTarget: scenario.settingsTarget }}
             defaultTab={scenario.tab || 'compute'}
             defaultAdvancedOpen={Boolean(scenario.advanced)}
+            defaultDraft={scenario.draft}
+            compute={scenario.compute || {}}
             colabAuth={scenario.colabAuth || null}
             colabLogin={scenario.colabLogin || null}
             copyText={noop}

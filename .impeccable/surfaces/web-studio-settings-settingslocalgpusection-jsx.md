@@ -2,7 +2,7 @@
 version: 1
 slug: "web-studio-settings-settingslocalgpusection-jsx"
 primary_target: "web/studio/settings/SettingsLocalGpuSection.jsx"
-related_targets: ["web/studio/settings/SettingsForm.jsx", "web/studio/settings/LocalModelStorageField.jsx", "web/styles/drawers.css", "web/studio/SettingsDrawer.jsx"]
+related_targets: ["web/studio/settings/SettingsForm.jsx", "web/studio/settings/LocalModelStorageField.jsx", "web/styles/drawers.css", "web/studio/SettingsDrawer.jsx", "web/studio/settings/SettingsRuntimeSection.jsx", "web/studio/settings/SettingsAdvancedSection.jsx", "web/studio/settings/SettingsCloudApiSection.jsx", "web/studio/settings/SettingsSaladSection.jsx", "web/studio/settings/SettingsWorkerSection.jsx", "web/studio/settings/CredentialField.jsx"]
 ---
 
 # 本机 GPU 设置
@@ -24,3 +24,21 @@ STATES: Engine preparation, cancellation, known or unknown download size, retry,
 VALIDATION: Inspect real browser renders at 1440×900 and 390×844, Chinese and English, light and dark, ready and preparation states. Exercise compute switching and storage persistence; run the existing client and locale checks and production build.
 
 No shipping raster assets are introduced. Preview fixtures are illustrative and remain outside production.
+
+## 生图算力页收敛（2026-12-02）
+
+Scope expands to all six compute providers. The page configures the selected source and makes the next required action visible. Preserve the existing modal, source switching, saved-source marker, API contracts and unsaved-change protection.
+
+Show the source name once in the summary; provider fields use a flat surface. The source chooser keeps its three groups and per-source decision hints, without group cards or repeated platform descriptions. Local GPU retains its engine, hardware, setup and shared storage controls.
+
+Colab shows a Google account row with the distinct authorization status, reauthorization, and GPU choice. Remove the three-step illustration and the extra saved-credentials paragraph. Pending, failed, cancelled and manual-callback states remain actionable. High-RAM selection lives in Runtime settings; L4 shows that high RAM is included rather than an ineffective checkbox.
+
+Runtime settings contains idle shutdown, HF credentials and model download source. Advanced configuration contains transport, datasets, model path mappings and pip constraints. Mapping errors keep the advanced section open. The gated-model token action opens Runtime settings and focuses the token input.
+
+Saved secrets show status and Replace / Clear actions; replacement opens a password input and focuses it. No saved secret is returned to the browser. Existing explicit-clear and empty-means-unchanged behavior remains. Cloud API capabilities and Worker deployment notes are available in disclosure rows.
+
+Salad connection testing comes immediately after credentials, before tiers and billing. Remove repeated recommendations and selection readouts. Keep a visible summary that running, model download and idle time are billed, model caches are not persistent, and users must stop and confirm container deletion; closing a window does not stop billing. Preserve the full billing boundary, estimate formula, cold-start and cleanup details and official links in the billing disclosure.
+
+Workshop cloud preference moves to a final disclosure. Hide it when automatic reuse is the only meaningful setting. Show it for multiple configured cloud sources or an existing explicit preference; keep that preference selectable even if the source is temporarily unavailable.
+
+Verify desktop first-screen connection controls, Chinese and English, light and dark, narrow and touch layouts, credential replacement/clear/save/failure, all six source transitions, independent runtime/advanced disclosures, billing details and saved Workshop preferences. Watch for users failing to discover runtime credentials or source setup; use direct links from recovery flows rather than restoring explanatory blocks.

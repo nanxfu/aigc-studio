@@ -10,9 +10,8 @@ import React from 'react'
 import { SALAD } from '../../../shared/contract.js'
 import { errorText } from '../../logic/error.js'
 import { formatText } from '../../logic/format.js'
-import { providerLabelOf } from '../../logic/status.js'
 import { Tooltip } from '../../components/Tooltip.jsx'
-import { ProviderIcon } from './providerIcons.jsx'
+import { CredentialField } from './CredentialField.jsx'
 
 export function SettingsSaladSection({ t, form, view, probe, probing, onPatch, onProbe }) {
   if (!form) return null
@@ -23,16 +22,6 @@ export function SettingsSaladSection({ t, form, view, probe, probing, onPatch, o
 
   return (
     <div className="ofs-settings-subpanel ofs-salad">
-      <div className="ofs-settings-block-head">
-        <span className="ofs-settings-block-mark" aria-hidden="true">
-          <ProviderIcon id="salad" size={17} />
-        </span>
-        <span className="ofs-settings-block-copy">
-          <span className="ofs-settings-block-title">{providerLabelOf(t, 'salad')}</span>
-          <span className="ofs-settings-block-sub">{t('studio.settings.salad.sub')}</span>
-        </span>
-      </div>
-
       <div className="ofs-salad-ids">
         <label className="ofs-settings-field">
           <span className="ofs-settings-label">{t('studio.settings.salad.org')}</span>
@@ -42,6 +31,7 @@ export function SettingsSaladSection({ t, form, view, probe, probing, onPatch, o
             autoComplete="off"
             spellCheck={false}
             aria-label={t('studio.settings.salad.org')}
+            title={t('studio.settings.salad.idsHint')}
             placeholder={t('studio.settings.salad.orgPlaceholder')}
             value={form.org}
             onChange={(event) => onPatch({ org: event.target.value })}
@@ -55,89 +45,30 @@ export function SettingsSaladSection({ t, form, view, probe, probing, onPatch, o
             autoComplete="off"
             spellCheck={false}
             aria-label={t('studio.settings.salad.project')}
+            title={t('studio.settings.salad.idsHint')}
             placeholder={SALAD.defaultProject}
             value={form.project}
             onChange={(event) => onPatch({ project: event.target.value })}
           />
         </label>
       </div>
-      <p className="ofs-settings-muted">{t('studio.settings.salad.idsHint')}</p>
 
-      <div className="ofs-settings-field">
-        <div className="ofs-settings-label-row">
-          <div className="ofs-settings-inline">
-            <span className="ofs-settings-label">{t('studio.settings.salad.apiKey')}</span>
-            <a
-              className="ofs-settings-text-btn"
-              href="https://portal.salad.com/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t('studio.settings.salad.portal')}
-            </a>
-          </div>
-          {configured ? (
-            form.clearApiKey ? (
-              <span className="ofs-settings-muted">{t('studio.settings.salad.clearPending')}</span>
-            ) : (
-              <div className="ofs-settings-inline">
-                <span className="ofs-settings-muted">{t('studio.settings.salad.keyConfigured')}</span>
-                <button
-                  type="button"
-                  className="ofs-settings-text-btn"
-                  onClick={() => onPatch({ apiKey: '', clearApiKey: true })}
-                >
-                  {t('studio.settings.salad.clearKey')}
-                </button>
-              </div>
-            )
-          ) : null}
-        </div>
-        <input
-          className="ofs-settings-input"
-          type="password"
-          autoComplete="off"
-          aria-label={t('studio.settings.salad.apiKey')}
-          value={form.apiKey}
-          placeholder={configured
-            ? t('studio.settings.salad.keyPlaceholderSet')
-            : t('studio.settings.salad.keyPlaceholder')}
-          onChange={(event) => onPatch({ apiKey: event.target.value, clearApiKey: false })}
-        />
-        <p className="ofs-settings-muted">{t('studio.settings.salad.keyHint')}</p>
-      </div>
-
-      <div className="ofs-settings-row">
-        <div className="ofs-settings-label-row">
-          <div className="ofs-settings-inline">
-            <span className="ofs-settings-label">{t('studio.settings.salad.tier')}</span>
-            <Tooltip text={t('studio.settings.salad.tierTip')} side="bottom" />
-          </div>
-          <span className="ofs-settings-muted">{t('studio.settings.salad.tierHint')}</span>
-        </div>
-        <div className="ofs-settings-options" role="radiogroup" aria-label={t('studio.settings.salad.tier')}>
-          {SALAD.tierIds.map((id) => (
-            <label key={id} className={`ofs-settings-option${form.tier === id ? ' is-on' : ''}`}>
-              <input
-                type="radio"
-                name="ofs-salad-tier"
-                value={id}
-                checked={form.tier === id}
-                onChange={() => onPatch({ tier: id })}
-              />
-              <span>{t(`studio.settings.salad.tier.${id}`)}</span>
-              {id === SALAD.defaultTier ? (
-                <span className="ofs-settings-block-badge">{t('studio.settings.salad.recommended')}</span>
-              ) : null}
-            </label>
-          ))}
-        </div>
-        <p className="ofs-settings-muted">
-          {formatText(t('studio.settings.salad.selectedTier'), {
-            tier: t(`studio.settings.salad.tier.${form.tier}`),
-          })}
-        </p>
-      </div>
+      <CredentialField
+        t={t}
+        label={t('studio.settings.salad.apiKey')}
+        configured={configured}
+        savedView={view}
+        value={form.apiKey}
+        clearPending={form.clearApiKey}
+        onChange={value => onPatch({ apiKey: value, clearApiKey: false })}
+        onClear={() => onPatch({ apiKey: '', clearApiKey: true })}
+        placeholder={t(configured ? 'studio.settings.salad.keyPlaceholderSet' : 'studio.settings.salad.keyPlaceholder')}
+        savedLabel={t('studio.settings.salad.keyConfigured')}
+        clearLabel={t('studio.settings.salad.clearKey')}
+        pendingLabel={t('studio.settings.salad.clearPending')}
+        hint={t('studio.settings.salad.keyHint')}
+        link={<a className="ofs-settings-text-btn" href="https://portal.salad.com/" target="_blank" rel="noopener noreferrer">{t('studio.settings.salad.portal')}</a>}
+      />
 
       <div className="ofs-settings-inline">
         <button
@@ -172,10 +103,53 @@ export function SettingsSaladSection({ t, form, view, probe, probing, onPatch, o
         </p>
       ) : null}
 
-      <p className="ofs-cloud-api-note">
-        <span aria-hidden="true">·</span>
-        <span>{t('studio.settings.salad.scopeNote')}</span>
+      <div className="ofs-settings-row">
+        <div className="ofs-settings-label-row">
+          <div className="ofs-settings-inline">
+            <span className="ofs-settings-label">{t('studio.settings.salad.tier')}</span>
+            <Tooltip text={t('studio.settings.salad.tierTip')} side="bottom" />
+          </div>
+        </div>
+        <div className="ofs-settings-options" role="radiogroup" aria-label={t('studio.settings.salad.tier')}>
+          {SALAD.tierIds.map((id) => (
+            <label key={id} className={`ofs-settings-option${form.tier === id ? ' is-on' : ''}`}>
+              <input
+                type="radio"
+                name="ofs-salad-tier"
+                value={id}
+                checked={form.tier === id}
+                onChange={() => onPatch({ tier: id })}
+              />
+              <span>{t(`studio.settings.salad.tier.${id}`)}</span>
+              {id === SALAD.defaultTier ? (
+                <span className="ofs-settings-block-badge">{t('studio.settings.salad.recommended')}</span>
+              ) : null}
+            </label>
+          ))}
+        </div>
+        <p className="ofs-settings-muted">{t('studio.settings.salad.autoGpu')}</p>
+      </div>
+
+      <p className="ofs-settings-billing-summary">
+        {t('studio.settings.salad.billingSummary')}
       </p>
+      <details className="ofs-settings-details ofs-salad-billing">
+        <summary>{t('studio.settings.salad.billingTitle')}</summary>
+        <ul>
+          {['billingMeter', 'billingRate', 'billingDownload', 'billingStop'].map((key) => (
+            <li key={key}>{t(`studio.settings.salad.${key}`)}</li>
+          ))}
+        </ul>
+        <div className="ofs-settings-inline">
+          <a className="ofs-settings-text-btn" href="https://salad.com/pricing" target="_blank" rel="noopener noreferrer">
+            {t('studio.settings.salad.pricingLink')}
+          </a>
+          <a className="ofs-settings-text-btn" href="https://docs.salad.com/container-engine/explanation/billing-pricing/billing" target="_blank" rel="noopener noreferrer">
+            {t('studio.settings.salad.billingLink')}
+          </a>
+        </div>
+        <p className="ofs-settings-muted">{t('studio.settings.salad.scopeNote')}</p>
+      </details>
     </div>
   )
 }

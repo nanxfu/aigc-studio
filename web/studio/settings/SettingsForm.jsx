@@ -1,10 +1,9 @@
 /**
- * 「云端算力」页内容：算力来源、空闲自动关机、加速器、HF Token 与高级预挂载。
+ * 「生图算力」页：先配置当前来源，再按需展开运行、高级与工坊设置。
  *
  * 收敛原则：
  *  - 选项即控件：来源 / 加速器 / 显卡用同一套选中胶囊，不再在胶囊里再塞一个原生单选点；
- *  - 每个来源只在选中时展开自己那一块（私有 Worker / 商业 API / Colab），
- *    且只有一层容器（`.ofs-settings-subpanel`），里面直接是字段，不再套第二张卡；
+ *  - 每个来源只在选中时展开自己的字段，沿同一平面呈现；
  *  - 「空闲自动关机」把快捷档位与「自定义」收进同一排，只有选自定义或非标准数值时才展开数字框；
  *  - HF Token 的来源提示与清除操作内联到标签行右侧，减少垂直碎块；
  *  - 不在内部自建 footer，由弹窗统一底栏负责保存 / 取消与行级报错。
@@ -20,6 +19,7 @@ import { OAuthManualPanel } from '../guidance/DirectLoginCard.jsx'
 import { Icon } from '../icons.jsx'
 import { ProviderIcon } from './providerIcons.jsx'
 import { SettingsAdvancedSection } from './SettingsAdvancedSection.jsx'
+import { SettingsRuntimeSection } from './SettingsRuntimeSection.jsx'
 import { SettingsCloudApiSection } from './SettingsCloudApiSection.jsx'
 import { SettingsLocalGpuSection } from './SettingsLocalGpuSection.jsx'
 import { SettingsSaladSection } from './SettingsSaladSection.jsx'
@@ -61,8 +61,7 @@ function OptionGroup({ name, label, value, options, labelOf, hintOf, onChange, c
 /**
  * Google / Colab 授权块：一整块讲清「现在什么状态、下一步做什么」。
  *
- * 它在「云端算力」的来源区块里，所以不再自带卡片表面：状态胶囊挂在来源标题行右端，
- * 三步进度只在还没授权时出现（已授权时三枚对勾只是复述结论）。
+ * 账号、授权状态与操作并列；等待、失败和手动回填按状态展开。
  */
 function ColabAuthSection({ t, colabAuth, colabLogin, copyText }) {
   if (!colabLogin) return null
@@ -97,52 +96,30 @@ function ColabAuthSection({ t, colabAuth, colabLogin, copyText }) {
         : cancelled
           ? t('studio.settings.colabAuth.sub.cancelled')
           : t('studio.settings.colabAuth.sub.idle')
-  // 步骤只在「浏览器授权」这条主链上推进；manual 兜底时用户还停在第一步（打开链接）。
-  const currentStep = authorized ? 3 : pending ? (manual ? 1 : 2) : 1
-  const steps = [
-    t('studio.settings.colabAuth.step.browser'),
-    t('studio.settings.colabAuth.step.grant'),
-    t('studio.settings.colabAuth.step.ready'),
-  ]
   const reason = colabLogin.errorKey
     ? t(colabLogin.errorKey)
     : (typeof loginView.message === 'string' && loginView.message)
       || t('studio.guidance.auth.reason.unknown')
 
   return (
-    <>
-      <div className="ofs-settings-block-head">
-        <span className="ofs-settings-block-mark" aria-hidden="true">
-          <ProviderIcon id="colab" size={17} />
-        </span>
+    <section className="ofs-colab-auth" aria-label={t('studio.settings.colabAuth.label')}>
+      <div className="ofs-colab-account">
         <span className="ofs-settings-block-copy">
-          {/* 标题用与顶栏胶囊、状态弹层同一个来源名，副标题承担「现在什么状态」。 */}
-          <span className="ofs-settings-block-title">{providerLabelOf(t, 'colab')}</span>
-          <span className="ofs-settings-block-sub" title={subtitle}>{subtitle}</span>
+          <span className="ofs-settings-label">{t('studio.settings.colabAuth.account')}</span>
+          {authorized ? <span className="ofs-colab-email" title={subtitle}>{subtitle}</span> : null}
         </span>
-        <span className={`ofs-settings-block-badge is-${statusTone}`}>
+        <span className={`ofs-settings-block-badge is-${statusTone}`} role="status">
           <i className={`ofs-dot is-${statusTone}${pending ? ' is-live' : ''}`} aria-hidden="true" />
           {statusLabel}
         </span>
+        {authorized ? (
+          <button type="button" className="ofs-settings-text-btn" disabled={Boolean(colabLogin.busy)} onClick={colabLogin.start}>
+            {t('studio.settings.colabAuth.relogin')}
+          </button>
+        ) : null}
       </div>
 
-      <div className="ofs-colab-body">
-        {authorized ? null : (
-          <ol className="ofs-colab-steps" aria-label={t('studio.settings.colabAuth.label')}>
-            {steps.map((label, index) => {
-              const stepNo = index + 1
-              const stepState = stepNo < currentStep ? 'done' : stepNo === currentStep ? (failed ? 'error' : 'active') : 'todo'
-              return (
-                <li key={label} className={`ofs-colab-step is-${stepState}`}>
-                  <span className="ofs-colab-step-mark" aria-hidden="true">
-                    {stepState === 'done' ? <Icon name="check" size={10} /> : stepNo}
-                  </span>
-                  <span className="ofs-colab-step-text">{label}</span>
-                </li>
-              )
-            })}
-          </ol>
-        )}
+      {!authorized ? <div className="ofs-colab-body">
         {pending ? (
           <p className="ofs-colab-note is-waiting">
             <span className="ofs-colab-pulse" aria-hidden="true" />
@@ -155,9 +132,8 @@ function ColabAuthSection({ t, colabAuth, colabLogin, copyText }) {
           </p>
         ) : null}
         {!authorized && !pending && !failed ? (
-          <p className="ofs-colab-note">{t('studio.settings.colabAuth.hint')}</p>
+          <p className="ofs-colab-note">{subtitle}</p>
         ) : null}
-        {authorized ? <p className="ofs-colab-note">{t('studio.settings.colabAuth.readyHint')}</p> : null}
         {pending && manual ? (
           <OAuthManualPanel
             t={t}
@@ -167,9 +143,9 @@ function ColabAuthSection({ t, colabAuth, colabLogin, copyText }) {
             showNotes={false}
           />
         ) : null}
-      </div>
+      </div> : null}
 
-      <div className="ofs-colab-actions">
+      {!authorized ? <div className="ofs-colab-actions">
         {pending ? (
           <button
             type="button"
@@ -182,15 +158,15 @@ function ColabAuthSection({ t, colabAuth, colabLogin, copyText }) {
         ) : (
           <button
             type="button"
-            className={hasCredentials ? 'ofs-chip' : 'ofs-btn is-primary ofs-colab-action'}
+            className="ofs-btn is-quiet ofs-colab-action"
             disabled={Boolean(colabLogin.busy)}
             onClick={colabLogin.start}
           >
             {t(hasCredentials || failed ? 'studio.settings.colabAuth.relogin' : 'studio.settings.colabAuth.login')}
           </button>
         )}
-      </div>
-    </>
+      </div> : null}
+    </section>
   )
 }
 
@@ -233,6 +209,7 @@ export function SettingsForm({
   localGpuSetupWorking,
   saving,
   onOpenLocalModels = null,
+  focusToken = false,
 }) {
   // 空闲关机 / HF Token / 权重预挂载只对 notebook 与自有 Worker 有意义：
   // 商业生图 API 与本机 GPU（自有配置面板）不展示 Kaggle/Colab 通用段。
@@ -240,6 +217,12 @@ export function SettingsForm({
   const usesRemoteDaemon = !workerLike && form.provider !== 'cloud-api'
   const [providerChoicesOpen, setProviderChoicesOpen] = React.useState(false)
   const providerChoicesId = React.useId()
+  const workshopId = React.useId()
+  const [workshopOpen, setWorkshopOpen] = React.useState(false)
+  const workshopProviders = ['kaggle', 'colab', 'salad', 'private-worker'].filter((id) => (
+    workshopConfiguredProviders.includes(id) || form.workshopCloudProvider === id
+  ))
+  const showWorkshop = workshopProviders.length > 1 || Boolean(form.workshopCloudProvider)
   const providerName = (id) => providerLabelOf(t, id)
   const providerGroups = React.useMemo(() => {
     const enabled = new Set(SETTINGS.providers)
@@ -252,7 +235,7 @@ export function SettingsForm({
   }, [])
 
   return (
-    <div className="ofs-settings-pane">
+    <div className="ofs-settings-pane ofs-compute-settings">
       {view && view.effectiveOnNextSession === true ? (
         <p className="ofs-settings-effective" role="status">{t('studio.settings.effectiveNext')}</p>
       ) : null}
@@ -282,7 +265,6 @@ export function SettingsForm({
             <div key={group.id} className="ofs-provider-group" data-provider-group={group.id}>
               <div className="ofs-provider-group-head">
                 <span className="ofs-provider-group-title">{t(`studio.settings.providerGroup.${group.id}`)}</span>
-                <span className="ofs-provider-group-hint">{t(`studio.settings.providerGroup.${group.id}.hint`)}</span>
               </div>
               <div className={`ofs-settings-options is-grid${group.providers.length >= 3 ? ' is-quad' : ''}${group.providers.length === 1 ? ' is-single' : ''}`}>
                 {group.providers.map((id) => (
@@ -383,21 +365,8 @@ export function SettingsForm({
         />
       ) : null}
 
-      <div className="ofs-settings-row">
-        <span className="ofs-settings-label">{t('studio.settings.workshopCloudProvider.label')}</span>
-        <OptionGroup
-          name="ofs-workshop-cloud-provider"
-          label={t('studio.settings.workshopCloudProvider.label')}
-          value={form.workshopCloudProvider || ''}
-          options={['', ...['kaggle', 'colab', 'salad', 'private-worker'].filter((id) => workshopConfiguredProviders.includes(id))]}
-          labelOf={(id) => id ? providerName(id) : t('studio.workshop.compute.cloudChannelAuto')}
-          onChange={(id) => patchForm({ workshopCloudProvider: id })}
-          columns={2}
-        />
-      </div>
-
       {form.provider === 'colab' ? (
-        <div className="ofs-settings-subpanel">
+        <div className="ofs-settings-subpanel ofs-colab-settings">
           {/* 授权是使用 Colab 的前置条件：先看到状态与下一步，再选显卡。 */}
           <ColabAuthSection t={t} colabAuth={colabAuth} colabLogin={colabLogin} copyText={copyText} />
           <div className="ofs-settings-row">
@@ -411,15 +380,6 @@ export function SettingsForm({
               onChange={(id) => patchForm({ colabGpu: id })}
             />
           </div>
-          <label className="ofs-settings-inline">
-            <input
-              type="checkbox"
-              checked={form.colabHighRam === true}
-              onChange={(event) => patchForm({ colabHighRam: event.target.checked })}
-            />
-            <span className="ofs-settings-label">{t('studio.settings.colabHighRam.label')}</span>
-          </label>
-          <p className="ofs-settings-muted">{t('studio.settings.colabHighRam.hint')}</p>
         </div>
       ) : null}
 
@@ -439,7 +399,18 @@ export function SettingsForm({
         </div>
       ) : null}
 
-      {usesRemoteDaemon ? (
+      {usesRemoteDaemon ? <>
+      <SettingsRuntimeSection
+        key={form.provider}
+        t={t}
+        provider={form.provider}
+        form={form}
+        patchForm={patchForm}
+        defaultOpen={advancedOpen || focusToken}
+        focusToken={focusToken}
+        view={view}
+        tokenSource={tokenSource}
+      />
       <SettingsAdvancedSection
         t={t}
         provider={form.provider}
@@ -448,9 +419,28 @@ export function SettingsForm({
         advancedOpen={advancedOpen}
         onToggleAdvanced={onToggleAdvanced}
         validationErrors={validation.errors}
-        view={view}
-        tokenSource={tokenSource}
       />
+      </> : null}
+
+      {showWorkshop ? (
+        <section className="ofs-settings-section">
+          <button type="button" className="ofs-settings-advanced-toggle" aria-expanded={workshopOpen} aria-controls={workshopId} onClick={() => setWorkshopOpen(open => !open)}>
+            <span>{t('studio.settings.workshopCloudProvider.label')}</span>
+            <span className="ofs-settings-advanced-readout">{form.workshopCloudProvider ? providerName(form.workshopCloudProvider) : t('studio.workshop.compute.cloudChannelAuto')}</span>
+            <Icon name={workshopOpen ? 'chevronDown' : 'chevronRight'} size={13} />
+          </button>
+          {workshopOpen ? <div id={workshopId}>
+            <OptionGroup
+              name="ofs-workshop-cloud-provider"
+              label={t('studio.settings.workshopCloudProvider.label')}
+              value={form.workshopCloudProvider || ''}
+              options={['', ...workshopProviders]}
+              labelOf={(id) => id ? providerName(id) : t('studio.workshop.compute.cloudChannelAuto')}
+              onChange={(id) => patchForm({ workshopCloudProvider: id })}
+              columns={2}
+            />
+          </div> : null}
+        </section>
       ) : null}
       </> : null}
     </div>

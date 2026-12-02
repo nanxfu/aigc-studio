@@ -10,9 +10,8 @@
 import React from 'react'
 
 import { errorText } from '../../logic/error.js'
-import { providerLabelOf } from '../../logic/status.js'
 import { formatText } from '../../logic/format.js'
-import { ProviderIcon } from './providerIcons.jsx'
+import { CredentialField } from './CredentialField.jsx'
 
 function vramTextOf(hardware) {
   const mb = Number(hardware && hardware.vram_total_mb)
@@ -34,16 +33,6 @@ export function SettingsWorkerSection({ t, form, view, probe, probing, onPatch, 
 
   return (
     <div className="ofs-settings-subpanel">
-      <div className="ofs-settings-block-head">
-        <span className="ofs-settings-block-mark" aria-hidden="true">
-          <ProviderIcon id="private-worker" size={17} />
-        </span>
-        <span className="ofs-settings-block-copy">
-          <span className="ofs-settings-block-title">{providerLabelOf(t, 'private-worker')}</span>
-          <span className="ofs-settings-block-sub">{t('studio.settings.worker.sub')}</span>
-        </span>
-      </div>
-
       <label className="ofs-settings-field">
         <span className="ofs-settings-label">{t('studio.settings.worker.endpoint.label')}</span>
         <input
@@ -60,38 +49,21 @@ export function SettingsWorkerSection({ t, form, view, probe, probing, onPatch, 
         <small className="ofs-settings-hint">{t('studio.settings.worker.endpoint.hint')}</small>
       </label>
 
-      <div className="ofs-settings-field">
-        <div className="ofs-settings-label-row">
-          <span className="ofs-settings-label">{t('studio.settings.worker.token.label')}</span>
-          {configured && !form.clearToken ? (
-            <div className="ofs-settings-inline">
-              <span className="ofs-settings-muted">{t('studio.settings.worker.token.saved')}</span>
-              <button
-                type="button"
-                className="ofs-settings-text-btn"
-                onClick={() => onPatch({ token: '', clearToken: true })}
-              >
-                {t('studio.settings.worker.token.clear')}
-              </button>
-            </div>
-          ) : null}
-          {form.clearToken ? (
-            <span className="ofs-settings-muted">{t('studio.settings.worker.token.clearPending')}</span>
-          ) : null}
-        </div>
-        <input
-          className="ofs-settings-input"
-          type="password"
-          autoComplete="off"
-          aria-label={t('studio.settings.worker.token.label')}
-          placeholder={configured
-            ? t('studio.settings.worker.token.placeholderSet')
-            : t('studio.settings.worker.token.placeholder')}
-          value={form.token}
-          onChange={(event) => onPatch({ token: event.target.value, clearToken: false })}
-        />
-        <small className="ofs-settings-hint">{t('studio.settings.worker.token.hint')}</small>
-      </div>
+      <CredentialField
+        t={t}
+        label={t('studio.settings.worker.token.label')}
+        configured={configured}
+        savedView={view}
+        value={form.token}
+        clearPending={form.clearToken}
+        onChange={value => onPatch({ token: value, clearToken: false })}
+        onClear={() => onPatch({ token: '', clearToken: true })}
+        placeholder={t(configured ? 'studio.settings.worker.token.placeholderSet' : 'studio.settings.worker.token.placeholder')}
+        savedLabel={t('studio.settings.worker.token.saved')}
+        clearLabel={t('studio.settings.worker.token.clear')}
+        pendingLabel={t('studio.settings.worker.token.clearPending')}
+        hint={t('studio.settings.worker.token.hint')}
+      />
 
       <div className="ofs-settings-inline">
         <button
@@ -130,7 +102,11 @@ export function SettingsWorkerSection({ t, form, view, probe, probing, onPatch, 
           {probeError ? ` · ${probeError}` : ''}
         </p>
       ) : null}
-      <p className="ofs-settings-muted">{t('studio.settings.worker.modelSourceHint')}</p>
+      <details className="ofs-settings-details">
+        <summary>{t('studio.settings.worker.deployment')}</summary>
+        <p className="ofs-settings-muted">{t('studio.settings.worker.sub')}</p>
+        <p className="ofs-settings-muted">{t('studio.settings.worker.modelSourceHint')}</p>
+      </details>
     </div>
   )
 }

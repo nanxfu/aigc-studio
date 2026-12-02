@@ -220,7 +220,7 @@ export function GuidanceCard(props) {
         {
           key: 'token',
           label: t('studio.guidance.gated.token'),
-          run: typeof openSettings === 'function' ? () => openSettings(null, 'compute') : undefined,
+          run: typeof openSettings === 'function' ? () => openSettings(null, 'compute', { field: 'hfToken' }) : undefined,
         },
         { key: 'retry', label: t('studio.guidance.generic.action'), run: retryFocusedJob },
       ],

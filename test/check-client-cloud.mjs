@@ -75,7 +75,7 @@ await check('渲染：设置抽屉内置厂商不显示模型选择，切到 cus
   const view = { ...settingsView, provider: 'cloud-api' }
   const mounted = await mountSettingsDrawer({ defaultTab: 'compute' }, { view, appView: cloudAppView })
   try {
-    const tree = await mounted.client.rerenderRaw()
+    let tree = await mounted.client.rerenderRaw()
     const text = collectText(tree).join(' | ')
     // 区块标题与来源胶囊、顶栏胶囊同名（providerLabelOf），不再一处「商业生图 API」一处「商业 API」。
     assert.ok(text.includes('商业 API'), `应出现配置区标题，实际：${text}`)
@@ -92,8 +92,12 @@ await check('渲染：设置抽屉内置厂商不显示模型选择，切到 cus
     assert.ok(text.includes('高清放大可直接走本机端侧'), '必须说明 Phase D 后的能力边界')
     assert.ok(!text.includes('空闲自动关机'), '商业 API 不应显示空闲关机')
     assert.ok(!text.includes('HF Token'), '商业 API 不应显示 HF Token')
+    assert.equal(findNodes(tree, node => node.props?.type === 'password').length, 0, '已保存 Key 默认只显示状态')
+    const replaceKey = findNodes(tree, node => node.type === 'button' && collectText(node).join('') === '更换')[0]
+    replaceKey.props.onClick()
+    tree = await mounted.client.rerenderRaw()
     const inputs = findNodes(tree, (node) => node.props && node.props.type === 'password')
-    assert.ok(inputs.length >= 1, '应有 Key 密码输入框')
+    assert.equal(inputs.length, 1, '更换时才展开 Key 密码输入框')
     assert.equal(nodesByClass(tree, 'ofs-cloud-api').length, 1)
   } finally {
     mounted.client.unmount()

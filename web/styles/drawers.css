@@ -224,6 +224,7 @@
 .ofs-settings-main {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--ofs-card-solid);
@@ -580,6 +581,100 @@
   background: var(--ofs-sunken);
 }
 
+/* 生图配置沿同一平面展开，来源名称只留在页首。 */
+.ofs-compute-settings > .ofs-settings-subpanel {
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.ofs-colab-auth {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ofs-colab-account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ofs-colab-account > .ofs-settings-text-btn { flex: 0 0 auto; white-space: nowrap; }
+
+.ofs-colab-email {
+  overflow: hidden;
+  color: var(--ofs-ink);
+  font-size: 12px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-credential-head {
+  flex-wrap: wrap;
+}
+
+.ofs-compute-settings .ofs-settings-text-btn {
+  min-height: 24px;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-compute-settings .ofs-settings-muted,
+.ofs-compute-settings .ofs-settings-hint,
+.ofs-compute-settings .ofs-colab-note:not(.is-error) {
+  color: var(--ofs-ink-2);
+}
+
+.ofs-settings-details {
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.ofs-settings-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 6px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.ofs-settings-details > summary::-webkit-details-marker { display: none; }
+.ofs-settings-details > summary::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin-right: 4px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(-45deg);
+}
+.ofs-settings-details[open] > summary::after { transform: rotate(45deg); }
+
+.ofs-settings-details[open] > :not(summary) {
+  margin-block: 8px 0;
+}
+
+.ofs-settings-billing-summary {
+  margin: 0;
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+@media (pointer: coarse) {
+  .ofs-compute-settings .ofs-settings-text-btn,
+  .ofs-compute-settings .ofs-settings-advanced-toggle,
+  .ofs-compute-settings .ofs-settings-details > summary { min-height: 44px; }
+}
+
 /* 算力来源切换提示：只在「保存后会换来源」时出现，说明当前会话会如何收尾。 */
 .ofs-settings-switch-hint {
   margin: -4px 0 0;
@@ -667,96 +762,6 @@
 
 .ofs-settings-block-badge.is-error {
   border-color: color-mix(in oklab, var(--ofs-error) 30%, transparent);
-  background: var(--ofs-error-soft);
-  color: var(--ofs-error);
-}
-
-.ofs-colab-steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ofs-colab-step {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding-right: 10px;
-  color: var(--ofs-ink-3);
-  font-size: 10.5px;
-  line-height: 1.35;
-}
-
-.ofs-colab-step::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  right: 1px;
-  width: 8px;
-  height: 1px;
-  background: var(--ofs-hairline);
-}
-
-.ofs-colab-step:last-child::after {
-  display: none;
-}
-
-.ofs-colab-step-mark {
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--ofs-sunken-border);
-  border-radius: 50%;
-  background: var(--ofs-sunken);
-  color: var(--ofs-ink-3);
-  font-size: 9.5px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.ofs-colab-step-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ofs-colab-step.is-active {
-  color: var(--ofs-ink);
-  font-weight: 600;
-}
-
-.ofs-colab-step.is-active .ofs-colab-step-mark {
-  border-color: var(--ofs-accent);
-  background: var(--ofs-accent);
-  color: var(--ofs-accent-ink);
-  box-shadow: 0 0 0 3px var(--ofs-accent-soft);
-}
-
-.ofs-colab-step.is-done {
-  color: var(--ofs-ink-2);
-}
-
-.ofs-colab-step.is-done .ofs-colab-step-mark {
-  border-color: color-mix(in oklab, var(--ofs-ok) 36%, transparent);
-  background: var(--ofs-ok-soft);
-  color: var(--ofs-ok);
-}
-
-.ofs-colab-step.is-error {
-  color: var(--ofs-error);
-}
-
-.ofs-colab-step.is-error .ofs-colab-step-mark {
-  border-color: color-mix(in oklab, var(--ofs-error) 36%, transparent);
   background: var(--ofs-error-soft);
   color: var(--ofs-error);
 }
@@ -880,6 +885,18 @@
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+.ofs-salad-billing {
+  padding-top: 6px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-salad-billing ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
 }
 
 .ofs-salad .ofs-settings-option .ofs-settings-block-badge {
@@ -1280,7 +1297,8 @@
   color: var(--ofs-ink-3);
 }
 
-.ofs-settings-advanced {
+.ofs-settings-advanced,
+.ofs-settings-runtime {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2154,17 +2172,14 @@ progress.ofs-local-model-progress::-moz-progress-bar { background: var(--ofs-ink
 .ofs-provider-groups {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 18px;
+  padding-top: 12px;
 }
 
 .ofs-provider-group {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--ofs-hairline);
-  background: color-mix(in oklab, var(--ofs-sunken) 55%, transparent);
 }
 
 .ofs-provider-group-head {
@@ -2178,11 +2193,6 @@ progress.ofs-local-model-progress::-moz-progress-bar { background: var(--ofs-ink
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ofs-ink);
-}
-
-.ofs-provider-group-hint {
-  font-size: 11px;
-  color: var(--ofs-ink-3);
 }
 
 .ofs-settings-options.is-single {

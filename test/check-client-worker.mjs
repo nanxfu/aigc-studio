@@ -101,6 +101,9 @@ await check('设置页：保存地址与 Token 走 app-settings 的 worker 段',
     endpointInput.props.onChange({ target: { value: 'https://gpu2.example.com:8765' } })
     await mounted.client.settle()
     tree = await mounted.client.rerenderRaw()
+    assert.equal(findNodes(tree, node => node.type === 'input' && node.props?.type === 'password').length, 0, 'Token 已保存时先展示状态')
+    findNodes(tree, node => node.type === 'button' && collectText(node).join('') === '更换')[0].props.onClick()
+    tree = await mounted.client.rerenderRaw()
     const tokenInput = findNodes(tree, (node) => node.type === 'input' && node.props?.type === 'password')[0]
     assert.ok(tokenInput, '应渲染 Token 输入框')
     tokenInput.props.onChange({ target: { value: 'new-worker-token' } })

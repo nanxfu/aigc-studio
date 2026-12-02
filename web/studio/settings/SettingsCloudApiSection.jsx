@@ -13,9 +13,7 @@ import {
   IMAGE_API_VENDOR_IDS,
   imageApiVendorOf,
 } from '../../../shared/image-providers.js'
-import { providerLabelOf } from '../../logic/status.js'
-import { Icon } from '../icons.jsx'
-import { ProviderIcon } from './providerIcons.jsx'
+import { CredentialField } from './CredentialField.jsx'
 
 export function SettingsCloudApiSection({ t, form, view, onPatch }) {
   const [baseUrlOpen, setBaseUrlOpen] = React.useState(false)
@@ -29,18 +27,6 @@ export function SettingsCloudApiSection({ t, form, view, onPatch }) {
 
   return (
     <div className="ofs-settings-subpanel ofs-cloud-api">
-      <div className="ofs-settings-block-head">
-        <span className="ofs-settings-block-mark" aria-hidden="true">
-          <ProviderIcon id="cloud-api" size={17} />
-        </span>
-        <span className="ofs-settings-block-copy">
-          <span className="ofs-settings-block-title">{providerLabelOf(t, 'cloud-api')}</span>
-          <span className="ofs-settings-block-sub">
-            {vendor.freeQuota === true ? t('studio.settings.cloudApi.sub.modelscope') : t('studio.settings.cloudApi.sub')}
-          </span>
-        </span>
-      </div>
-
       <div className="ofs-settings-row">
         <span className="ofs-settings-label">{t('studio.settings.cloudApi.vendor')}</span>
         <div className="ofs-settings-options" role="radiogroup" aria-label={t('studio.settings.cloudApi.vendor')}>
@@ -84,11 +70,22 @@ export function SettingsCloudApiSection({ t, form, view, onPatch }) {
         </div>
       ) : null}
 
-      <div className="ofs-settings-field">
-        <div className="ofs-settings-label-row">
-          <div className="ofs-settings-inline">
-            <span className="ofs-settings-label">{t('studio.settings.cloudApi.apiKey')}</span>
-            {apiKeyUrl ? (
+      <CredentialField
+        key={form.vendor}
+        t={t}
+        label={t('studio.settings.cloudApi.apiKey')}
+        configured={keyConfigured}
+        savedView={view}
+        value={form.apiKey}
+        clearPending={form.clearApiKey}
+        onChange={value => onPatch({ apiKey: value, clearApiKey: false })}
+        onClear={() => onPatch({ apiKey: '', clearApiKey: true })}
+        placeholder={t(keyConfigured ? 'studio.settings.cloudApi.keyPlaceholderSet' : 'studio.settings.cloudApi.keyPlaceholder')}
+        savedLabel={t('studio.settings.cloudApi.keyConfigured')}
+        clearLabel={t('studio.settings.cloudApi.clearKey')}
+        pendingLabel={t('studio.settings.cloudApi.clearPending')}
+        hint={t('studio.settings.cloudApi.keyHint')}
+        link={apiKeyUrl ? (
               <a
                 className="ofs-settings-text-btn ofs-cloud-api-link"
                 href={apiKeyUrl}
@@ -97,39 +94,8 @@ export function SettingsCloudApiSection({ t, form, view, onPatch }) {
               >
                 {t('studio.settings.cloudApi.getKeyLink')}
               </a>
-            ) : null}
-          </div>
-          {keyConfigured ? (
-            form.clearApiKey ? (
-              <span className="ofs-settings-muted">{t('studio.settings.cloudApi.clearPending')}</span>
-            ) : (
-              <div className="ofs-settings-inline">
-                {/* 服务商已经在上一行选中，这里不必再念一遍名字。 */}
-                <span className="ofs-settings-muted">{t('studio.settings.cloudApi.keyConfigured')}</span>
-                <button
-                  type="button"
-                  className="ofs-settings-text-btn"
-                  onClick={() => onPatch({ apiKey: '', clearApiKey: true })}
-                >
-                  {t('studio.settings.cloudApi.clearKey')}
-                </button>
-              </div>
-            )
-          ) : null}
-        </div>
-        <input
-          className="ofs-settings-input"
-          type="password"
-          autoComplete="off"
-          aria-label={t('studio.settings.cloudApi.apiKey')}
-          value={form.apiKey}
-          placeholder={keyConfigured
-            ? t('studio.settings.cloudApi.keyPlaceholderSet')
-            : t('studio.settings.cloudApi.keyPlaceholder')}
-          onChange={(event) => onPatch({ apiKey: event.target.value, clearApiKey: false })}
-        />
-        <p className="ofs-settings-muted">{t('studio.settings.cloudApi.keyHint')}</p>
-      </div>
+        ) : null}
+      />
 
       {/* 接口地址默认折叠收起；custom 端点或用户主动展开时显示 */}
       <div className="ofs-settings-field">
@@ -168,14 +134,17 @@ export function SettingsCloudApiSection({ t, form, view, onPatch }) {
         ) : null}
       </div>
 
-      <p className="ofs-cloud-api-note">
-        <Icon name="alert" size={13} />
-        <span>
+      <details className="ofs-settings-details">
+        <summary>{t('studio.settings.cloudApi.capabilities')}</summary>
+        <p className="ofs-settings-muted">
+          {t(vendor.freeQuota === true ? 'studio.settings.cloudApi.sub.modelscope' : 'studio.settings.cloudApi.sub')}
+        </p>
+        <p className="ofs-settings-muted">
           {vendor.freeQuota === true
             ? t('studio.settings.cloudApi.scopeNote.modelscope')
             : t('studio.settings.cloudApi.scopeNote')}
-        </span>
-      </p>
+        </p>
+      </details>
     </div>
   )
 }

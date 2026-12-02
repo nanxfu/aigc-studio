@@ -14,7 +14,6 @@ import { formatText } from '../../logic/format.js'
 import { downloadProgressOf } from '../../logic/download.js'
 import { Icon } from '../icons.jsx'
 import { LocalModelStorageField } from './LocalModelStorageField.jsx'
-import { ProviderIcon } from './providerIcons.jsx'
 
 export function SettingsLocalGpuSection({
   t,
@@ -41,11 +40,7 @@ export function SettingsLocalGpuSection({
   return (
     <div className="ofs-settings-subpanel ofs-local-gpu-panel" data-testid="local-gpu-settings">
       <div className="ofs-settings-block-head">
-        <span className="ofs-settings-block-mark" aria-hidden="true">
-          <ProviderIcon id="local-gpu" size={17} />
-        </span>
         <span className="ofs-settings-block-copy">
-          <span className="ofs-settings-block-title">{t('studio.settings.localGpu.title')}</span>
           <span className="ofs-settings-block-sub" role="status">
             {t(engineReady ? 'studio.settings.localGpu.engineReady' : 'studio.settings.localGpu.engineMissing')}
           </span>

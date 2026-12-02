@@ -735,6 +735,7 @@ export function SettingsDrawer(props) {
                     validation={validation}
                     tokenSource={tokenSource}
                     advancedOpen={advancedOpen}
+                    focusToken={ui?.settingsTarget?.field === 'hfToken'}
                     onToggleAdvanced={() => setAdvancedOpen((value) => !value)}
                     colabAuth={colabAuth}
                     colabLogin={colabLogin}

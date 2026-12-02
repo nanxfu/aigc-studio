@@ -896,7 +896,8 @@ await check('渲染：设置居中双栏弹窗、4 Tab 切换、生效提示与 
       'GPU 加速器',
       '2× Tesla T4（默认推荐）',
       'Tesla P100',
-      '高级：预挂载与依赖锁定',
+      '运行设置',
+      '高级配置',
       '保存设置',
       '关闭',
     ]) {
@@ -937,11 +938,15 @@ await check('渲染：设置居中双栏弹窗、4 Tab 切换、生效提示与 
       (node) => node.type === 'button' && String(node.props?.className).includes('ofs-settings-quick-item'),
     )
     assert.deepEqual(advancedQuick.map((node) => node.props['aria-pressed']), [false, true, false, false, false])
+    assert.equal(findNodes(tree, node => node.type === 'input' && node.props?.type === 'password').length, 0, '已保存 Token 默认只显示状态')
+    const replaceToken = findNodes(tree, node => node.type === 'button' && collectText(node).join('') === '更换')[0]
+    replaceToken.props.onClick()
+    await refresh()
     const tokenInput = findNodes(
       tree,
       (node) => node.type === 'input' && node.props && node.props.type === 'password',
     )[0]
-    assert.ok(tokenInput, '[settings] 缺少 Token 输入框')
+    assert.ok(tokenInput, '[settings] 更换时展开 Token 输入框')
     assert.equal(tokenInput.props.placeholder, '留空保持不变')
     assert.equal(tokenInput.props.autoComplete, 'off')
 
@@ -1297,7 +1302,7 @@ await check('渲染：设置抽屉英文界面', async () => {
       'Tesla P100',
       'HuggingFace token',
       'Clear token',
-      'Advanced: preloads and pinned dependencies',
+      'Advanced configuration',
       'Pre-mounted Kaggle datasets',
       'One repo=container-path per line',
       'pip dependency constraints',
@@ -1309,8 +1314,10 @@ await check('渲染：设置抽屉英文界面', async () => {
     assert.ok(!text.includes('云端算力'), '[settings-en] 英文界面不应出现中文标题')
     assert.ok(!text.includes('保存设置'), '[settings-en] 英文界面不应出现中文按钮')
     // 已配置 Token 的 placeholder 也走英文字典（placeholder 不进 collectText）。
+    findNodes(mounted.tree, node => node.type === 'button' && collectText(node).join('') === 'Replace')[0].props.onClick()
+    const editedTree = await mounted.client.rerenderRaw()
     const passwordInput = findNodes(
-      mounted.tree,
+      editedTree,
       (node) => node.type === 'input' && node.props && node.props.type === 'password',
     )[0]
     assert.equal(passwordInput.props.placeholder, 'Leave empty to keep it')
