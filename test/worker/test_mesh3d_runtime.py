@@ -137,16 +137,23 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
 
     def test_pbr_assets_fail_closed_when_hashes_not_pinned(self):
         manifest = mesh3d.asset_manifest()
-        self.assertEqual(len(manifest["pbrModels"]["hunyuan3d-2.1"]["revision"]), 40)
-        self.assertGreaterEqual(len(manifest["pbrModels"]["hunyuan3d-2.1"]["files"]), 20)
+        spec = manifest["pbrModels"]["hunyuan3d-2.1"]
+        self.assertEqual(len(spec["revision"]), 40)
+        self.assertEqual(len(spec["sourceSha256"]), 64)
+        self.assertGreaterEqual(len(spec["files"]), 20)
+        self.assertEqual(spec["requiresOps"], ["custom_rasterizer", "mesh_inpaint_processor"])
         unpinned = {"pbrModels": {"hunyuan3d-2.1": {"repo": "tencent/Hunyuan3D-2.1", "revision": "", "files": []}}}
         with mock.patch.object(mesh3d, "asset_manifest", return_value=unpinned):
             with self.assertRaises(LoadError) as ctx:
                 mesh3d.prepare_pbr_assets("hunyuan3d-2.1")
             self.assertIn("SHA-256", str(ctx.exception))
+            with self.assertRaises(LoadError) as ctx_src:
+                mesh3d.prepare_pbr_runtime("hunyuan3d-2.1")
+            self.assertIn("SHA-256", str(ctx_src.exception))
 
     def test_pbr_runner_requires_precompiled_ops_and_unloads_between_stages(self):
         events = []
+        paint_calls = []
 
         class FakeMesh:
             vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
@@ -157,7 +164,10 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
             def remove_unreferenced_vertices(self):
                 pass
 
-            def export(self, file_type="glb"):
+            def export(self, file_obj=None, file_type="glb"):
+                if isinstance(file_obj, str):
+                    Path(file_obj).write_bytes(b"glTF" + b"\x00" * 32)
+                    return None
                 return b"glTF" + b"\x00" * 32
 
         class FakeShapePipe:
@@ -167,9 +177,16 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
                 return [FakeMesh()]
 
         class FakePaintPipe:
-            def __call__(self, mesh, image=None):
+            def __call__(self, *, mesh_path=None, image_path=None, output_mesh_path=None, use_remesh=True, save_glb=True):
                 events.append("paint_run")
-                return mesh
+                paint_calls.append(dict(
+                    mesh_path=mesh_path,
+                    image_path=image_path,
+                    output_mesh_path=output_mesh_path,
+                    use_remesh=use_remesh,
+                    save_glb=save_glb,
+                ))
+                return FakeMesh()
 
         fake_cuda = type("FakeCuda", (), {
             "is_available": staticmethod(lambda: True),
@@ -185,9 +202,10 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
         fake_img = type("FakeImg", (), {
             "mode": "RGBA",
             "getchannel": lambda self, ch: type("A", (), {"getextrema": lambda self: (0, 255), "close": lambda self: None})(),
+            "save": lambda self, path, format="PNG": Path(path).write_bytes(b"\x89PNG"),
         })()
 
-        # 缺少预编译 custom_rasterizer 时必须在加载模型前拒绝
+        # 缺少预编译 custom_rasterizer / mesh_inpaint_processor 时必须在加载模型前拒绝
         import sys
         with mock.patch.dict(sys.modules, {"torch": fake_torch}), \
                 mock.patch.object(mesh3d, "has_pbr_ops", return_value=False):
@@ -195,14 +213,15 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
                 mesh3d.run_mesh3d(fake_img, model_id="hunyuan3d-2.1", texture=True)
             self.assertIn("custom_rasterizer", str(ctx.exception))
 
-        # 具备预编译扩展时：Shape -> 卸载清显存 -> Paint -> 卸载清显存
+        # 具备预编译扩展时：Shape -> 卸载清显存 -> Paint(use_remesh=False, save_glb=False) -> 卸载清显存
         events.clear()
         steps = []
         with mock.patch.dict(sys.modules, {"torch": fake_torch}), \
                 mock.patch.object(mesh3d, "has_pbr_ops", return_value=True), \
-                mock.patch.object(mesh3d, "prepare_pbr_assets", return_value={"shape_dir": Path("s"), "paint_dir": Path("p")}), \
-                mock.patch.object(mesh3d, "load_pbr_shape_pipeline", return_value=FakeShapePipe()), \
-                mock.patch.object(mesh3d, "load_pbr_paint_pipeline", return_value=FakePaintPipe()):
+                mock.patch.object(mesh3d, "prepare_pbr_runtime", return_value=Path("src")), \
+                mock.patch.object(mesh3d, "prepare_pbr_assets", return_value={"root": Path("r"), "shape_dir": Path("s"), "paint_dir": Path("p")}), \
+                mock.patch.object(mesh3d, "load_pbr_shape_pipeline", return_value=FakeShapePipe()) as shape_loader, \
+                mock.patch.object(mesh3d, "load_pbr_paint_pipeline", return_value=FakePaintPipe()) as paint_loader:
             result = mesh3d.run_mesh3d(
                 fake_img,
                 model_id="hunyuan3d-2.1",
@@ -212,7 +231,44 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
         self.assertTrue(result["hasTexture"])
         self.assertEqual(result["materials"], 1)
         self.assertEqual(events, ["shape_run", "empty_cache", "paint_run", "empty_cache"])
+        self.assertEqual(shape_loader.call_args.args[0], Path("r"))
+        self.assertEqual(paint_loader.call_args.args[:2], (Path("r"), Path("src")))
+        self.assertEqual(len(paint_calls), 1)
+        self.assertFalse(paint_calls[0]["use_remesh"])
+        self.assertFalse(paint_calls[0]["save_glb"])
         self.assertGreaterEqual(len(steps), 3)
+
+    @unittest.skipUnless(importlib.util.find_spec("trimesh") and importlib.util.find_spec("PIL"), "trimesh & PIL required")
+    def test_pack_pbr_obj_to_glb_embeds_albedo_and_metallic_roughness(self):
+        import json
+        import struct
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            obj = root / "textured.obj"
+            obj.write_text(
+                "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+                "vt 0 0\nvt 1 0\nvt 0 1\n"
+                "f 1/1 2/2 3/3\n",
+                encoding="utf-8",
+            )
+            Image.new("RGB", (8, 8), (200, 120, 40)).save(root / "textured.jpg", format="JPEG")
+            Image.new("L", (8, 8), 180).save(root / "textured_metallic.jpg", format="JPEG")
+            Image.new("L", (8, 8), 90).save(root / "textured_roughness.jpg", format="JPEG")
+
+            packed = mesh3d.pack_pbr_obj_to_glb(obj, target_faces=100, max_bytes=1024 * 1024)
+            data = packed["data"]
+            self.assertTrue(packed["hasTexture"])
+            self.assertEqual(data[:4], b"glTF")
+            json_len, chunk_type = struct.unpack_from("<II", data, 12)
+            self.assertEqual(chunk_type, 0x4E4F534A)
+            doc = json.loads(data[20:20 + json_len].decode("utf-8"))
+            pbr = doc["materials"][0]["pbrMetallicRoughness"]
+            self.assertIn("baseColorTexture", pbr)
+            self.assertIn("metallicRoughnessTexture", pbr)
+            for img_entry in doc.get("images", []):
+                self.assertNotIn("uri", img_entry)
 
 
 if __name__ == "__main__":

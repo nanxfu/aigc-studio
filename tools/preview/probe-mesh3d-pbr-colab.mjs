@@ -96,11 +96,13 @@ try:
     props = torch.cuda.get_device_properties(0)
     free_b, total_b = torch.cuda.mem_get_info(0)
     disk = shutil.disk_usage("/content")
+    ram_gb = round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024**3, 2)
     nvcc_out = subprocess.run("nvcc --version", shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
     status["hardware"] = {
         "gpu": props.name,
         "vram_total_mb": round(total_b / 1024**2),
         "vram_free_mb": round(free_b / 1024**2),
+        "ram_total_gb": ram_gb,
         "disk_free_gb": round(disk.free / 1024**3, 2),
         "nvcc": nvcc_out.strip().splitlines()[-1] if nvcc_out.strip() else "missing",
     }
@@ -292,17 +294,39 @@ try:
         conf.realesrgan_ckpt_path = str(realesrgan_path)
         conf.multiview_cfg_path = str(REPO_DIR / "hy3dpaint" / "cfgs" / "hunyuan-paint-pbr.yaml")
         conf.custom_pipeline = "hy3dpaint/hunyuanpaintpbr"
+        if hasattr(conf, "multiview_pretrained_path"):
+            conf.multiview_pretrained_path = str(local_dir)
+        status["stage2"]["config_fields"] = {k: str(v) for k, v in vars(conf).items()}
+        log(f"Paint config: {json.dumps(status['stage2']['config_fields'])}")
+        save()
         paint_pipe = Hunyuan3DPaintPipeline(conf)
         t_load2 = time.monotonic() - t0
+        textured_obj = Path("/content/textured.obj")
         textured_glb = Path("/content/textured.glb")
         out_path = paint_pipe(
             mesh_path=str(shape_glb),
             image_path="/content/source.png",
-            output_mesh_path=str(textured_glb),
+            output_mesh_path=str(textured_obj),
         )
-        out_file = Path(out_path) if out_path else textured_glb
-        if out_file != textured_glb and out_file.exists():
-            shutil.copy2(out_file, textured_glb)
+        out_file = Path(out_path) if out_path else textured_obj
+        # 上游 hy3dpaint 往往产出 textured.obj + .mtl + *_albedo/metallic/roughness.png，再由 convert_obj_to_glb 转 .glb
+        produced_glb = out_file.with_suffix(".glb")
+        if out_file.suffix.lower() == ".glb" and out_file.exists():
+            if out_file != textured_glb:
+                shutil.copy2(out_file, textured_glb)
+        elif produced_glb.exists():
+            shutil.copy2(produced_glb, textured_glb)
+        else:
+            from hy3dpaint.convert_utils import create_glb_with_pbr_materials
+            textures = {}
+            stem = str(out_file.with_suffix(""))
+            for kind, key in [("albedo", "albedo"), ("metallic", "metallic"), ("roughness", "roughness")]:
+                cand = Path(f"{stem}_{kind}.png")
+                if cand.exists():
+                    textures[key] = str(cand)
+            if not textures and Path(f"{stem}.jpg").exists():
+                textures["albedo"] = f"{stem}.jpg"
+            create_glb_with_pbr_materials(str(out_file), textures, str(textured_glb))
         t_total2 = time.monotonic() - t0
         peak2 = round(torch.cuda.max_memory_allocated() / 1024**2)
 

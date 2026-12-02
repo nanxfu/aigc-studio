@@ -83,11 +83,52 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Vendor pinned Hunyuan3D-2.1 3D ops
+        shell: bash
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import hashlib, json, pathlib, shutil, tarfile, urllib.request
+          manifest = json.loads(pathlib.Path("worker/inference/mesh3d-assets.json").read_text(encoding="utf-8"))
+          spec = manifest["pbrModels"]["hunyuan3d-2.1"]
+          url = spec["sourceUrl"]
+          expected = spec["sourceSha256"]
+          assert expected and len(expected) == 64, "sourceSha256 must be pinned"
+          archive = pathlib.Path("/tmp/hunyuan3d-2.1-src.tar.gz")
+          urllib.request.urlretrieve(url, archive)
+          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+          assert actual == expected, f"source sha256 mismatch: {actual} != {expected}"
+          dest = pathlib.Path("worker/third_party/3d_ops")
+          if dest.exists():
+            shutil.rmtree(dest)
+          dest.mkdir(parents=True, exist_ok=True)
+          with tarfile.open(archive, "r:gz") as tf:
+            for member in tf.getmembers():
+              parts = pathlib.PurePosixPath(member.name).parts
+              if len(parts) < 3 or parts[1] != "hy3dpaint":
+                continue
+              if parts[2] not in ("custom_rasterizer", "DifferentiableRenderer"):
+                continue
+              rel = pathlib.PurePosixPath(*parts[2:])
+              target = dest / pathlib.Path(*rel.parts)
+              if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+              elif member.isfile():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tf.extractfile(member) as src, target.open("wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          assert (dest / "custom_rasterizer" / "setup.py").exists()
+          assert (dest / "DifferentiableRenderer" / "mesh_inpaint_processor.cpp").exists()
+          print("Vendored pinned 3D ops ok:", expected[:12])
+          PY
+
       - name: Build 3D devel image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: worker/deploy/Dockerfile.3d
+          build-args: |
+            BUILD_3D_OPS=1
           tags: ${{ steps.tags.outputs.tags }}
           push: ${{ steps.tags.outputs.push == 'true' }}
           load: ${{ steps.tags.outputs.push != 'true' }}
@@ -139,7 +180,7 @@ jobs:
           assert doc.get('worker_profile') == '3d-devel', doc
           assert doc['capabilities']['worker_profile'] == '3d-devel', doc
           assert doc['capabilities']['mesh3d']['geometry'] is True, doc
-          assert doc['capabilities']['mesh3d']['pbr'] is False, doc
+          assert doc['capabilities']['mesh3d']['pbr'] is True, doc
           PY
 
       - name: Cleanup smoke container

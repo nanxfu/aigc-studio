@@ -16,10 +16,13 @@ MIB = 1024 * 1024
 
 
 def has_mesh3d_pbr_ops() -> bool:
-    """探测 3D PBR 预编译 CUDA 光栅化扩展是否真实可用（不触发重库 import）。"""
+    """探测 3D PBR 预编译 CUDA/C++ 扩展是否真实可用（不触发重库 import）。"""
     try:
         import importlib.util
-        return importlib.util.find_spec("custom_rasterizer") is not None
+        return all(
+            importlib.util.find_spec(name) is not None
+            for name in ("custom_rasterizer", "mesh_inpaint_processor")
+        )
     except Exception:
         return False
 

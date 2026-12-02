@@ -202,11 +202,12 @@ def load_shape_pipeline(config_path, *, device, dtype):
     )
 
 
-def has_pbr_ops(op_name: str = "custom_rasterizer") -> bool:
-    """检查 3D PBR 预编译 CUDA 扩展是否已安装在当前容器中（禁止运行期现场编译）。"""
+def has_pbr_ops(op_names="custom_rasterizer") -> bool:
+    """检查 3D PBR 预编译 CUDA/C++ 扩展是否已安装在当前容器中（禁止运行期现场编译）。"""
     import importlib.util
+    names = [op_names] if isinstance(op_names, str) else list(op_names)
     try:
-        return importlib.util.find_spec(op_name) is not None
+        return all(importlib.util.find_spec(name) is not None for name in names)
     except Exception:
         return False
 
@@ -217,6 +218,31 @@ def pbr_model_spec(model_id: str) -> dict:
     if not isinstance(pbr_models, dict) or model_id not in pbr_models:
         raise RequestError(f"不支持的 3D PBR 模型：{model_id}")
     return pbr_models[model_id]
+
+
+def prepare_pbr_runtime(model_id: str = "hunyuan3d-2.1") -> Path:
+    """按固定 revision 与 SHA-256 准备 Hunyuan3D-2.1 推理源码并注册 sys.path。"""
+    spec = pbr_model_spec(model_id)
+    source_rev = str(spec.get("sourceRevision") or "").strip()
+    source_url = str(spec.get("sourceUrl") or "").strip()
+    source_sha = str(spec.get("sourceSha256") or "").strip()
+    if not source_rev or not source_url or len(source_sha) != 64:
+        raise LoadError(
+            f"3D PBR 模型 {model_id} 尚未锁定源码归档 SHA-256，拒绝拉取未校验源码"
+        )
+    from worker.inference.game_ops import _ensure_archive_repo, _runtime_cache_root
+    root = _ensure_archive_repo(
+        _runtime_cache_root("hunyuan3d21-src") / source_rev,
+        archive_url=source_url,
+        markers=("hy3dshape/hy3dshape/pipelines.py", "hy3dpaint/textureGenPipeline.py", "LICENSE"),
+        label="Hunyuan3D-2.1",
+        sha256=source_sha,
+    )
+    for entry in (root / "hy3dshape", root / "hy3dpaint", root):
+        text = str(entry)
+        if text not in sys.path:
+            sys.path.insert(0, text)
+    return root
 
 
 def prepare_pbr_assets(model_id: str, *, download=None) -> dict:
@@ -251,7 +277,7 @@ def prepare_pbr_assets(model_id: str, *, download=None) -> dict:
     }
 
 
-def load_pbr_shape_pipeline(shape_dir: Path, *, device, dtype):
+def load_pbr_shape_pipeline(model_root: Path, *, device, dtype, subfolder: str = "hunyuan3d-dit-v2-1"):
     """加载 Hunyuan3D-2.1 Stage 1 几何管线（含 Transformers 5 DINOv2 严格键兼容）。"""
     import torch
     from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline
@@ -266,18 +292,157 @@ def load_pbr_shape_pipeline(shape_dir: Path, *, device, dtype):
     torch.nn.Module.load_state_dict = _compat_load
     try:
         return Hunyuan3DDiTFlowMatchingPipeline.from_pretrained(
-            str(shape_dir), device=device, dtype=dtype, local_files_only=True
+            str(model_root),
+            subfolder=subfolder,
+            device=device,
+            dtype=dtype,
+            local_files_only=True,
         )
     finally:
         torch.nn.Module.load_state_dict = orig_load
 
 
-def load_pbr_paint_pipeline(paint_dir: Path, *, device, dtype, low_vram_mode: bool = True):
-    """加载 Hunyuan3D-2.1 Stage 2 hy3dpaint PBR 多视角贴图与烘焙管线。"""
-    from hy3dpaint.textureGenPipeline import Hunyuan3DPaintPipeline
-    return Hunyuan3DPaintPipeline.from_pretrained(
-        str(paint_dir), device=device, dtype=dtype, low_vram_mode=low_vram_mode, local_files_only=True
+def _install_headless_hy3dpaint_shims() -> None:
+    """避免上游 hy3dpaint 顶层无条件导入 bpy/pymeshlab 破坏无头容器，实际减面与 GLB 打包均走纯 trimesh。"""
+    import importlib.util
+    import types
+    for optional_mod in ("bpy", "pymeshlab"):
+        if optional_mod not in sys.modules and importlib.util.find_spec(optional_mod) is None:
+            sys.modules[optional_mod] = types.ModuleType(optional_mod)
+
+
+class _LanczosSuperFallback:
+    """当容器未安装 RealESRGAN/BasicSR 或未提供超分权重时的纯 PIL 安全回退。"""
+
+    def __init__(self, _config=None) -> None:
+        pass
+
+    def __call__(self, image):
+        from PIL import Image
+        w, h = image.size
+        return image.resize((w * 2, h * 2), Image.Resampling.LANCZOS)
+
+
+def load_pbr_paint_pipeline(
+    model_root: Path,
+    source_root: Path,
+    *,
+    device,
+    dtype,
+    views: int = 6,
+    resolution: int = 512,
+    low_vram_mode: bool = True,
+):
+    """加载 Hunyuan3D-2.1 Stage 2 hy3dpaint PBR 多视角贴图与烘焙管线（严格离线复用已校验权重）。"""
+    import importlib.util
+    import huggingface_hub
+
+    _install_headless_hy3dpaint_shims()
+    import textureGenPipeline as tgp
+    from textureGenPipeline import Hunyuan3DPaintConfig, Hunyuan3DPaintPipeline
+
+    conf = Hunyuan3DPaintConfig(int(views), int(resolution))
+    conf.device = str(device)
+    conf.multiview_cfg_path = str(source_root / "hy3dpaint" / "cfgs" / "hunyuan-paint-pbr.yaml")
+    conf.custom_pipeline = "hunyuanpaintpbr"
+    conf.multiview_pretrained_path = str(model_root)
+    if hasattr(conf, "low_vram_mode"):
+        conf.low_vram_mode = bool(low_vram_mode)
+
+    orig_snapshot = huggingface_hub.snapshot_download
+    orig_super = getattr(tgp, "imageSuperNet", None)
+    use_fallback_super = (
+        importlib.util.find_spec("realesrgan") is None
+        or importlib.util.find_spec("basicsr") is None
+        or not Path(str(getattr(conf, "realesrgan_ckpt_path", ""))).exists()
     )
+
+    def _offline_snapshot(repo_id, *args, **kwargs):
+        if str(repo_id) == str(model_root):
+            return str(model_root)
+        return orig_snapshot(repo_id, *args, **kwargs)
+
+    huggingface_hub.snapshot_download = _offline_snapshot
+    if use_fallback_super and orig_super is not None:
+        tgp.imageSuperNet = _LanczosSuperFallback
+    try:
+        return Hunyuan3DPaintPipeline(conf)
+    finally:
+        huggingface_hub.snapshot_download = orig_snapshot
+        if use_fallback_super and orig_super is not None:
+            tgp.imageSuperNet = orig_super
+
+
+def _find_pbr_map(stem: Path, suffixes: tuple[str, ...]) -> Path | None:
+    for suffix in suffixes:
+        candidate = Path(f"{stem}{suffix}")
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def pack_pbr_obj_to_glb(obj_path: Path, *, target_faces: int, max_bytes: int) -> dict:
+    """将 hy3dpaint 导出的 OBJ + PBR 贴图打包为纯二进制内嵌 .glb（零 bpy、零外部 URI）。"""
+    import numpy as np
+    from PIL import Image
+    import trimesh
+
+    mesh = trimesh.load(str(obj_path), force="mesh", process=False)
+    stem = obj_path.with_suffix("")
+    albedo_path = _find_pbr_map(stem, (".jpg", ".png", "_albedo.png", "_albedo.jpg"))
+    metallic_path = _find_pbr_map(stem, ("_metallic.jpg", "_metallic.png"))
+    roughness_path = _find_pbr_map(stem, ("_roughness.jpg", "_roughness.png"))
+    normal_path = _find_pbr_map(stem, ("_normal.jpg", "_normal.png"))
+
+    albedo_img = None
+    mr_img = None
+    normal_img = None
+    try:
+        if albedo_path is not None:
+            with Image.open(albedo_path) as img:
+                albedo_img = img.convert("RGBA")
+        if metallic_path is not None or roughness_path is not None:
+            if roughness_path is not None:
+                with Image.open(roughness_path) as r_in:
+                    r_arr = np.array(r_in.convert("L"), dtype=np.uint8)
+            else:
+                r_arr = None
+            if metallic_path is not None:
+                with Image.open(metallic_path) as m_in:
+                    m_arr = np.array(m_in.convert("L"), dtype=np.uint8)
+            else:
+                m_arr = None
+            if r_arr is None:
+                r_arr = np.full_like(m_arr, 255)
+            if m_arr is None:
+                m_arr = np.zeros_like(r_arr)
+            if m_arr.shape != r_arr.shape:
+                m_arr = np.array(
+                    Image.fromarray(m_arr).resize((r_arr.shape[1], r_arr.shape[0]), Image.Resampling.BILINEAR),
+                    dtype=np.uint8,
+                )
+            # glTF 2.0 规范：R=AO(255), G=Roughness, B=Metallic
+            combined = np.stack([np.full_like(r_arr, 255), r_arr, m_arr], axis=-1)
+            mr_img = Image.fromarray(combined, mode="RGB")
+        if normal_path is not None:
+            with Image.open(normal_path) as n_in:
+                normal_img = n_in.convert("RGB")
+
+        pbr_material = trimesh.visual.material.PBRMaterial(
+            name="Hunyuan3D_PBR",
+            baseColorTexture=albedo_img,
+            metallicRoughnessTexture=mr_img,
+            normalTexture=normal_img,
+            metallicFactor=1.0,
+            roughnessFactor=1.0,
+        )
+        uv = getattr(getattr(mesh, "visual", None), "uv", None)
+        mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=pbr_material)
+        return export_geometry(mesh, target_faces=target_faces, max_bytes=max_bytes, has_texture=True)
+    finally:
+        for img in (albedo_img, mr_img, normal_img):
+            if img is not None:
+                img.close()
 
 
 def _clear_cuda_memory() -> None:
@@ -300,6 +465,8 @@ def run_mesh3d_pbr(
     max_bytes: int = 48 * 1024 * 1024,
 ) -> dict:
     """Hunyuan3D-2.1 两段式分段卸载 PBR 管线（Stage 1 Shape → 卸载 → Stage 2 Paint）。"""
+    import tempfile
+
     validate_source(image)
     spec = pbr_model_spec(model_id)
     import torch
@@ -309,11 +476,13 @@ def run_mesh3d_pbr(
     free, _total = torch.cuda.mem_get_info()
     if free < min_free_gb * 1024**3:
         raise LoadError(f"3D PBR 生成至少需要 {min_free_gb} GiB 空闲显存（当前约 {free / 1024**3:.1f} GiB），请使用 24GB+ GPU 容器")
-    op_name = str(spec.get("requiresOp") or "custom_rasterizer")
-    if texture and not has_pbr_ops(op_name):
+    required_ops = spec.get("requiresOps") or [str(spec.get("requiresOp") or "custom_rasterizer")]
+    if texture and not has_pbr_ops(required_ops):
+        ops_label = " / ".join(required_ops)
         raise LoadError(
-            f"当前容器缺少预编译 3D CUDA 扩展（{op_name}），请切换到 aigc-worker-3d:devel 镜像或改用 Hunyuan3D 2mini 白模"
+            f"当前容器缺少预编译 3D CUDA/C++ 扩展（{ops_label}），请切换到 aigc-worker-3d:devel 镜像或改用 Hunyuan3D 2mini 白模"
         )
+    source_root = prepare_pbr_runtime(model_id)
     assets = prepare_pbr_assets(model_id)
     shape_steps = int(spec.get("shapeSteps") or 30)
     paint_steps = int(spec.get("paintViews") or 6) if texture else 0
@@ -323,66 +492,89 @@ def run_mesh3d_pbr(
     paint_pipe = None
     started = time.monotonic()
     torch.cuda.reset_peak_memory_stats()
-    try:
-        # Stage 1: Shape 几何生成（完成后立刻释放显存，给 Stage 2 Paint 腾出 24GB 空间）
-        shape_pipe = load_pbr_shape_pipeline(assets["shape_dir"], device="cuda", dtype=torch.float16)
-        shape_load_seconds = time.monotonic() - started
+    with tempfile.TemporaryDirectory(prefix="aigc-mesh3d-pbr-") as work_dir:
+        work = Path(work_dir)
+        shape_glb = work / "shape.glb"
+        try:
+            # Stage 1: Shape 几何生成（完成后立刻释放显存，给 Stage 2 Paint 腾出 24GB 空间）
+            shape_pipe = load_pbr_shape_pipeline(
+                assets["root"],
+                device="cuda",
+                dtype=torch.float16,
+                subfolder=str(spec.get("shapeSubfolder") or "hunyuan3d-dit-v2-1"),
+            )
+            shape_load_seconds = time.monotonic() - started
 
-        def shape_progress(index, _timestep, _outputs):
+            def shape_progress(index, _timestep, _outputs):
+                if report_step:
+                    report_step(min(index + 1, shape_steps), total_steps)
+
+            meshes = shape_pipe(
+                image=image,
+                num_inference_steps=shape_steps,
+                generator=torch.Generator(device="cuda").manual_seed(0),
+                octree_resolution=256,
+                num_chunks=8000,
+                callback=shape_progress,
+                callback_steps=1,
+                enable_pbar=False,
+            )
+            mesh = meshes[0] if meshes else None
+            if mesh is None or len(mesh.faces) == 0:
+                raise LoadError("3D 几何阶段没有生成有效网格，请换一张轮廓清晰的单物体图片")
+            if len(mesh.faces) > target_faces:
+                mesh = mesh.simplify_quadric_decimation(face_count=target_faces)
+            shape_seconds = time.monotonic() - started
+            if not texture:
+                result = export_geometry(mesh, target_faces=target_faces, max_bytes=max_bytes, has_texture=False)
+                result.update(seconds=round(time.monotonic() - started, 3), load_seconds=round(shape_load_seconds, 3))
+                return result
+            mesh.export(str(shape_glb))
+        finally:
+            shape_pipe = None
+            _clear_cuda_memory()
+
+        # Stage 2: Paint PBR 多视角贴图与烘焙（low_vram_mode 压进 24GB 单卡）
+        try:
+            paint_started = time.monotonic()
+            paint_pipe = load_pbr_paint_pipeline(
+                assets["root"],
+                source_root,
+                device="cuda",
+                dtype=torch.float16,
+                views=int(spec.get("paintViews") or 6),
+                resolution=int(spec.get("paintResolution") or 512),
+                low_vram_mode=bool(spec.get("lowVramMode", True)),
+            )
             if report_step:
-                report_step(min(index + 1, shape_steps), total_steps)
-
-        meshes = shape_pipe(
-            image=image,
-            num_inference_steps=shape_steps,
-            generator=torch.Generator(device="cuda").manual_seed(0),
-            octree_resolution=256,
-            num_chunks=8000,
-            callback=shape_progress,
-            callback_steps=1,
-            enable_pbar=False,
-        )
-        mesh = meshes[0] if meshes else None
-        if mesh is None or len(mesh.faces) == 0:
-            raise LoadError("3D 几何阶段没有生成有效网格，请换一张轮廓清晰的单物体图片")
-        if len(mesh.faces) > target_faces:
-            mesh = mesh.simplify_quadric_decimation(face_count=target_faces)
-        shape_seconds = time.monotonic() - started
-    finally:
-        shape_pipe = None
-        _clear_cuda_memory()
-
-    if not texture:
-        result = export_geometry(mesh, target_faces=target_faces, max_bytes=max_bytes, has_texture=False)
-        result.update(seconds=round(time.monotonic() - started, 3), load_seconds=round(shape_load_seconds, 3))
-        return result
-
-    # Stage 2: Paint PBR 多视角贴图与烘焙（low_vram_mode 压进 24GB 单卡）
-    try:
-        paint_started = time.monotonic()
-        paint_pipe = load_pbr_paint_pipeline(
-            assets["paint_dir"],
-            device="cuda",
-            dtype=torch.float16,
-            low_vram_mode=bool(spec.get("lowVramMode", True)),
-        )
-        if report_step:
-            report_step(shape_steps + 1, total_steps)
-        textured_mesh = paint_pipe(mesh, image=image)
-        if report_step:
-            report_step(total_steps, total_steps)
-        paint_seconds = time.monotonic() - paint_started
-        result = export_geometry(textured_mesh, target_faces=target_faces, max_bytes=max_bytes, has_texture=True)
-        result.update(
-            seconds=round(time.monotonic() - started, 3),
-            load_seconds=round(shape_load_seconds, 3),
-            shape_seconds=round(shape_seconds, 3),
-            paint_seconds=round(paint_seconds, 3),
-        )
-        return result
-    finally:
-        paint_pipe = None
-        _clear_cuda_memory()
+                report_step(shape_steps + 1, total_steps)
+            source_png = work / "source.png"
+            image.save(source_png, format="PNG")
+            textured_obj = work / "textured.obj"
+            out_result = paint_pipe(
+                mesh_path=str(shape_glb),
+                image_path=str(source_png),
+                output_mesh_path=str(textured_obj),
+                use_remesh=False,
+                save_glb=False,
+            )
+            if report_step:
+                report_step(total_steps, total_steps)
+            paint_seconds = time.monotonic() - paint_started
+            if isinstance(out_result, (str, Path)):
+                result = pack_pbr_obj_to_glb(Path(out_result), target_faces=target_faces, max_bytes=max_bytes)
+            else:
+                result = export_geometry(out_result, target_faces=target_faces, max_bytes=max_bytes, has_texture=True)
+            result.update(
+                seconds=round(time.monotonic() - started, 3),
+                load_seconds=round(shape_load_seconds, 3),
+                shape_seconds=round(shape_seconds, 3),
+                paint_seconds=round(paint_seconds, 3),
+            )
+            return result
+        finally:
+            paint_pipe = None
+            _clear_cuda_memory()
 
 
 def run_mesh3d(image, *, model_id="hunyuan3d-2mini", target_faces=40000, texture=False, report_step=None) -> dict:

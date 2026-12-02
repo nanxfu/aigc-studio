@@ -24,7 +24,8 @@
       "revision": "0b94677654c57bb9a6b6845cd7b704ccf551d327",
       "sourceRepo": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1",
       "sourceRevision": "82920d643c0dc2f7bfd7255f45f62d386edfe60c",
-      "sourceSha256": "",
+      "sourceUrl": "https://codeload.github.com/Tencent-Hunyuan/Hunyuan3D-2.1/tar.gz/82920d643c0dc2f7bfd7255f45f62d386edfe60c",
+      "sourceSha256": "c26df8019841e8715095e680ba72907a515c101a95ad0d4c6ba0553e8b5732b6",
       "license": "Tencent Hunyuan Non-Commercial",
       "minFreeVramGb": 18,
       "shapeSteps": 30,
@@ -32,6 +33,10 @@
       "paintResolution": 512,
       "lowVramMode": true,
       "requiresOp": "custom_rasterizer",
+      "requiresOps": [
+        "custom_rasterizer",
+        "mesh_inpaint_processor"
+      ],
       "shapeSubfolder": "hunyuan3d-dit-v2-1",
       "paintSubfolder": "hunyuan3d-paintpbr-v2-1",
       "files": [
