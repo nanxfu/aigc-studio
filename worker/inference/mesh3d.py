@@ -245,13 +245,19 @@ def prepare_pbr_runtime(model_id: str = "hunyuan3d-2.1") -> Path:
         if text not in sys.path:
             sys.path.insert(0, text)
     _install_headless_hy3dpaint_shims()
-    # 上游 hy3dshape/__init__.py 会无条件导入 postprocessors (pymeshlab/libGL)，
-    # 仅注册包搜索路径，让真实 pipelines/models 直接运行而避开无用后处理器。
-    if "hy3dshape" not in sys.modules:
-        pkg_spec = importlib.util.spec_from_loader("hy3dshape", loader=None, is_package=True)
-        pkg_mod = importlib.util.module_from_spec(pkg_spec)
-        pkg_mod.__path__ = [str(root / "hy3dshape" / "hy3dshape")]
-        sys.modules["hy3dshape"] = pkg_mod
+    # 上游 hy3dshape/__init__.py 导入 postprocessors (pymeshlab/libGL)，
+    # hunyuanpaintpbr/__init__.py 导入训练模块 unet/model.py (pytorch_lightning)；
+    # 仅注册包搜索路径，让推理 pipelines/modules 直接运行而避开无用训练/后处理依赖。
+    for pkg_name, pkg_path in (
+        ("hy3dshape", root / "hy3dshape" / "hy3dshape"),
+        ("hunyuanpaintpbr", root / "hy3dpaint" / "hunyuanpaintpbr"),
+        ("hunyuanpaintpbr.unet", root / "hy3dpaint" / "hunyuanpaintpbr" / "unet"),
+    ):
+        if pkg_name not in sys.modules:
+            pkg_spec = importlib.util.spec_from_loader(pkg_name, loader=None, is_package=True)
+            pkg_mod = importlib.util.module_from_spec(pkg_spec)
+            pkg_mod.__path__ = [str(pkg_path)]
+            sys.modules[pkg_name] = pkg_mod
     # Dockerfile.3d 将 mesh_inpaint_processor 编译安装到 site-packages 顶层，
     # 而上游 DifferentiableRenderer/MeshRender.py 使用相对导入 `.mesh_inpaint_processor`，在此桥接。
     if importlib.util.find_spec("mesh_inpaint_processor") is not None:

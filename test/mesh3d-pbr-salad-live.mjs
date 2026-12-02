@@ -24,10 +24,11 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { PRESETS } from '../shared/contract.js'
-import { inspectGlb } from '../server/mesh3d.js'
+import { downloadArtifact } from '../server/remote.js'
 import { buildSaladContainerSpec, createSaladApi, pickSaladGpu } from '../server/providers/salad.js'
 import { probeWorkerConnection } from '../server/providers/worker-connection.js'
 import { workspaceContext } from './helpers/fake-context.mjs'
+import { cleanupSaladGroup, requirePbrGlb } from './helpers/mesh3d-live-checks.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -112,13 +113,18 @@ async function submitAndWaitJob(endpointUrl, token, payload, label, timeoutSec) 
             logsTail: lines.slice(-40).join('\n'),
           }
         }
-        const art = await fetch(`${endpointUrl}/artifact?id=${encodeURIComponent(jobId)}&index=0`, {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (!art.ok) {
-          throw new Error(`/artifact(${label}) 下载失败: status=${art.status}`)
+        const artifact = j.json.results?.[0]
+        if (!artifact?.sha256 || j.json.results.length !== 1) throw new Error(`${label}: Worker 必须返回一份产物描述及 SHA-256`)
+        const downloadDir = await mkdtemp(join(tmpdir(), 'aigc-3d-artifact-'))
+        let buf
+        try {
+          const destPath = join(downloadDir, 'artifact.bin')
+          await downloadArtifact(endpointUrl, token, jobId, 0, { destPath, sha256: artifact.sha256 })
+          buf = await readFile(destPath)
+        } finally {
+          await rm(downloadDir, { recursive: true, force: true })
         }
-        const buf = Buffer.from(await art.arrayBuffer())
+        const snapshot = await workerRequest(endpointUrl, '/health', { token })
         return {
           ok: true,
           status: st,
@@ -127,7 +133,9 @@ async function submitAndWaitJob(endpointUrl, token, payload, label, timeoutSec) 
           bytes: buf.length,
           sha256: createHash('sha256').update(buf).digest('hex'),
           buffer: buf,
-          result: j.json.result ?? null,
+          artifact,
+          gpuMemory: snapshot.json?.gpu_memory ?? null,
+          result: j.json,
         }
       }
     }
@@ -160,6 +168,8 @@ async function main() {
   const deployTimeoutSec = Math.max(300, Number(argOf('deploy-timeout-sec', '1200')) || 1200)
   const pbrTimeoutSec = Math.max(300, Number(argOf('pbr-timeout-sec', '1800')) || 1800)
   const skip2dSwitch = hasFlag('skip-2d-switch')
+  const multiGpu = hasFlag('multi-gpu')
+  const maxPrice = Number(argOf('max-price', '0.25')) || 0.25
   const sourcePath = resolve(root, argOf('source', 'bench-results/gpu-live/2026-11-23T15-36-01/02-cutout-birefnet.png'))
 
   const outDir = join(root, 'bench-results', 'mesh3d-pbr-salad', new Date().toISOString().replace(/[:.]/g, '-'))
@@ -188,10 +198,14 @@ async function main() {
     error: null,
   }
 
-  let created = false
+  let createAttempted = false
   let runningAt = null
   const onSigInt = async () => {
-    if (created) await api.deleteContainer({ org, project, name: groupName, apiKey }).catch(() => {})
+    if (createAttempted) {
+      report.cleanup = await cleanupSaladGroup(api, { org, project, name: groupName, apiKey })
+      report.finishedAt = new Date().toISOString()
+      await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2), 'utf8')
+    }
     process.exit(130)
   }
   process.once('SIGINT', onSigInt)
@@ -217,14 +231,30 @@ async function main() {
       image,
       presetId: 'sdxl-lightning',
     })
+    if (multiGpu && Array.isArray(gpusDoc?.items)) {
+      const pool = gpusDoc.items.filter((g) => {
+        const name = String(g?.name ?? '')
+        if (!/(3090|A5000|5090 Laptop|4090 D|4090 \(24)/i.test(name)) return false
+        const priceObj = (g.prices || []).find((p) => p.priority === tier)
+        const price = Number(priceObj?.price ?? 999)
+        return price > 0 && price <= maxPrice
+      })
+      if (pool.length > 0) {
+        spec.container.resources.gpu_classes = pool.map((g) => g.id)
+        report.gpuPool = pool.map((g) => g.name)
+        console.log(`[salad-3d] multi-gpu pool (${pool.length}): ${report.gpuPool.join(', ')}`)
+      }
+    }
     // 20GB RAM + 50GB 临时盘：覆盖 7.37GB Shape + 6.88GB Paint 权重，同时保持充足的 Salad 节点池
     spec.container.resources.memory = 20480
     spec.container.resources.storage_amount = 50 * 1024 * 1024 * 1024
     spec.container.environment_variables.AIGC_WORKER_PROFILE = '3d-devel'
     spec.container.environment_variables.AIGC_WORKER_MODEL = ''
 
+    // Record the cleanup identity before the request: an API timeout can follow a successful create.
+    await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2), 'utf8')
+    createAttempted = true
     await api.createContainer({ org, project, apiKey, body: spec })
-    created = true
     console.log(`[salad-3d] created group=${groupName}, waiting for gateway...`)
 
     let endpointUrl = ''
@@ -281,6 +311,7 @@ async function main() {
       hardware: health.hardware ?? null,
     }
     console.log(`[salad-3d] health:`, JSON.stringify(report.health))
+    if (report.health.worker_profile !== '3d-devel') throw new Error('Worker profile 不是 3d-devel')
     if (health.capabilities?.mesh3d?.pbr !== true) {
       throw new Error(`容器未上报 capabilities.mesh3d.pbr=true: ${JSON.stringify(health.capabilities?.mesh3d)}`)
     }
@@ -333,19 +364,17 @@ async function main() {
     }
     const glbPath = join(outDir, '01-hunyuan3d-2.1-pbr.glb')
     await writeFile(glbPath, r3d.buffer)
-    const inspection = inspectGlb(r3d.buffer)
+    const inspection = requirePbrGlb(r3d.buffer, r3d.artifact)
     report.step3dPbr = {
       ok: true,
       elapsedSec: r3d.elapsedSec,
       bytes: r3d.bytes,
       sha256: r3d.sha256,
       workerResult: r3d.result,
+      gpuMemory: r3d.gpuMemory,
       inspection,
     }
     console.log(`[salad-3d] PBR GLB ok:`, JSON.stringify(report.step3dPbr))
-    if (!inspection.hasTexture || !inspection.pbrChannels.length) {
-      throw new Error(`GLB 缺少预期 PBR 贴图通道: ${JSON.stringify(inspection)}`)
-    }
 
     // Step C: 3D -> 2D 显存切换验证
     if (!skip2dSwitch) {
@@ -375,38 +404,26 @@ async function main() {
       await writeFile(join(outDir, '02-2d-after.png'), r2d2.buffer)
     }
 
-    const billedSec = runningAt ? (Date.now() - runningAt) / 1000 : 0
-    report.billedSec = Number(billedSec.toFixed(1))
-    report.estCostUsd = Number(((billedSec / 3600) * report.hourlyPrice).toFixed(5))
-    console.log(`[salad-3d] ALL PASSED! billed=${report.billedSec}s estCost=$${report.estCostUsd}`)
+    report.acceptance = skip2dSwitch ? 'pbr-only-pass' : 'pass'
+    console.log(`[salad-3d] PASSED: ${report.acceptance}`)
   } catch (error) {
     report.error = String(error?.message ?? error)
+    report.acceptance = 'fail'
     console.error(`[salad-3d] FAILED:`, report.error)
     process.exitCode = 1
   } finally {
     process.off('SIGINT', onSigInt)
-    let deleted = false
-    if (created) {
-      for (let attempt = 0; attempt < 3 && !deleted; attempt += 1) {
-        try {
-          await api.deleteContainer({ org, project, name: groupName, apiKey })
-          deleted = true
-        } catch (err) {
-          console.error(`[salad-3d] delete attempt ${attempt + 1} failed:`, err.message)
-          await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)))
-        }
-      }
-    }
-    const existing = created
-      ? await api.getContainer({ org, project, name: groupName, apiKey, allow404: true }).catch(() => undefined)
-      : null
-    const ownLeftover = Boolean(existing)
-    report.cleanup = { deleted, ownLeftover }
+    report.cleanup = createAttempted
+      ? await cleanupSaladGroup(api, { org, project, name: groupName, apiKey })
+      : { deleted: false, confirmedAbsent: true, ownLeftover: false }
     report.finishedAt = new Date().toISOString()
+    // Running-state wall time is an estimate, including failure and cleanup; it is not a provider invoice.
+    report.runningSec = runningAt ? Number(((Date.now() - runningAt) / 1000).toFixed(1)) : 0
+    report.estCostUsd = Number(((report.runningSec / 3600) * report.hourlyPrice).toFixed(5))
     await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2), 'utf8')
     await rm(workspace, { recursive: true, force: true }).catch(() => {})
     console.log(`[salad-3d] cleanup=${JSON.stringify(report.cleanup)} report=${outDir}`)
-    if (created && (!deleted || ownLeftover)) process.exitCode = 1
+    if (!report.cleanup.confirmedAbsent) process.exitCode = 1
   }
 }
 

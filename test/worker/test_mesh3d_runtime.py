@@ -279,13 +279,14 @@ class Mesh3dRuntimeTest(DaemonUnitTest):
                 mock.patch("worker.inference.game_ops._runtime_cache_root", return_value=fake_root), \
                 mock.patch("importlib.util.find_spec", side_effect=lambda name: object() if name == "mesh_inpaint_processor" else None), \
                 mock.patch.dict(sys.modules, {"mesh_inpaint_processor": fake_mip}):
-            for name in ("hy3dshape", "DifferentiableRenderer.mesh_inpaint_processor"):
+            for name in ("hy3dshape", "hunyuanpaintpbr", "hunyuanpaintpbr.unet", "DifferentiableRenderer.mesh_inpaint_processor"):
                 sys.modules.pop(name, None)
             old_path = list(sys.path)
             try:
                 root = mesh3d.prepare_pbr_runtime("hunyuan3d-2.1")
                 self.assertEqual(root, fake_root)
                 self.assertEqual(sys.modules["hy3dshape"].__path__, [str(fake_root / "hy3dshape" / "hy3dshape")])
+                self.assertEqual(sys.modules["hunyuanpaintpbr"].__path__, [str(fake_root / "hy3dpaint" / "hunyuanpaintpbr")])
                 self.assertIs(sys.modules["DifferentiableRenderer.mesh_inpaint_processor"], fake_mip)
             finally:
                 sys.path[:] = old_path
