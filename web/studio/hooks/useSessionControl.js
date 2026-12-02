@@ -13,6 +13,7 @@ import { TIMEOUTS } from '../../../shared/contract.js'
 
 import {
   cancelJob as cancelJobRequest,
+  controlQueue, reorderJob, retryJob, recoverQueue, jobGroupAction,
   revealOutput,
   runProbe as runProbeRequest,
   startSession as startSessionRequest,
@@ -69,6 +70,7 @@ export function useSessionControl({ t, host, ui, alive }) {
   const update = updateOf(state)
   // 排队轮次键：10 分钟横幅按它去重，重排（新 startedAt）后可再次触发。
   const queue = {
+    ...(state?.queue ?? {}),
     policy: queuePolicy,
     level: status.queueLevel,
     waitMs: status.queueWaitMs,
@@ -278,6 +280,20 @@ export function useSessionControl({ t, host, ui, alive }) {
     requeueSession,
     stopSession,
     cancelJob,
+    queueAction: async (kind, body) => {
+      const request = kind === 'retry' ? retryJob(body.id)
+        : kind === 'reorder' ? reorderJob(body)
+          : kind === 'recovery' ? recoverQueue(body.action)
+            : kind === 'group' ? jobGroupAction(body.groupId, body.action)
+              : controlQueue(body)
+      const result = await alive(request)
+      if (!result) return false
+      if (!result.ok) { ui.fail(result.code, result.message); return false }
+      const rejected = result.data?.rejected ?? []
+      if (rejected.length) ui.fail(rejected[0].code, rejected[0].message)
+      await host.refresh()
+      return true
+    },
     cancellingIds,
     runProbe,
     silentProbe: () => runProbe({ silent: true }),

@@ -1,8 +1,8 @@
 /**
  * 出图任务队列（协议见 docs/SPEC.md 第 2.2 节）。
  *
- * 远端是单张 GPU 的常驻进程，并发提交只会互相排队并放大 OOM 概率，
- * 因此 Host 侧固定串行：同一时刻最多一个 running job。
+ * 单个 GPU 通道串行；远端 GPU、本机 GPU、工坊与商业 API 分槽并行。
+ * 调度策略、队列操作与快照存储分别位于 scheduler / controls / store。
  *
  * 从 `lib/jobs.js` 拆出：本文件只放 `JobQueue` 状态机（入队、串行执行、取消、
  * 产物持久化、`waitFor` 长轮询通知）；参数校验在 `./validator.js`，
@@ -10,6 +10,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,7 +29,9 @@ import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../
 import { generateCloudImage } from '../image-api.js'
 import { createLogger } from '../log.js'
 import { saveJobOutput } from '../output.js'
-import { normalizeSaveTo, resolveOutputPath } from '../paths.js'
+import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
+import { QueueControls } from './controls.js'
+import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf, pickNext, isTransientError } from './scheduler.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
 import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
@@ -88,9 +91,6 @@ const SESSION_STAGE = {
   stopping: '正在停止',
   error: '会话失败',
 }
-
-/** 任务终态：进入后所有等待者立即唤醒，不再继续等（cancelled 也是终态）。 */
-const TERMINAL_STATUS = new Set(['done', 'failed', 'cancelled'])
 
 /**
  * 会话仍在启动、还没有生成可用连接的状态。
@@ -246,23 +246,31 @@ export function providerGateOf(preset, provider, { localGpuPresets = [] } = {}) 
   }
 }
 
-export class JobQueue {
+export class JobQueue extends QueueControls {
   constructor({ ctx, session, defaultPreset, options = {} }) {
+    super()
     this.ctx = ctx
-    this.session = session
+    this.primarySession = session
+    this.executionContext = new AsyncLocalStorage()
     this.defaultPreset = defaultPreset
     this.options = {
       sessionWaitMs: TIMEOUTS.sessionWaitMs,
       generateTimeoutMs: TIMEOUTS.remoteJobMs,
       // 取消感知等待的轮询间隔：生产 1s；测试可调小以加速离线回归。
       sessionPollMs: 1000,
+      onStoreError: error => log.warn('队列快照读写失败', error?.message ?? error),
       ...options,
     }
     // 商业生图 API 的连接配置 getter（app-config 注入）；缺省表示未配置。
     if (typeof this.options.getImageApiConfig !== 'function') this.options.getImageApiConfig = () => null
     this.jobs = []
     this.pending = []
-    this.running = null
+    this.runningByLane = new Map(Object.keys(LANE_CONCURRENCY).map(lane => [lane, new Set()]))
+    this.previousByLane = new Map()
+    this.paused = false
+    this.affinityBatching = true
+    this.recoverableCount = 0
+    this.retryTimers = new Set()
     this.disposed = false
     this.abortController = new AbortController()
     // 取消最后一个等待启动的任务后，后台回收自动拉起的会话；后续任务必须等它
@@ -271,13 +279,26 @@ export class JobQueue {
     // waitFor 的等待者：jobId → Set<唤醒函数>。注册在任务进入终态前完成，
     // 唤醒由 runNext 的收尾路径与 dispose() 统一触发（不再按固定间隔轮询）。
     this.waiters = new Map()
+    this.loadWorkspace()
+  }
+
+  get session() { return this.executionContext.getStore()?.session ?? this.primarySession }
+
+  // Legacy consumers still receive one GPU job, while the scheduler owns all slots.
+  get running() {
+    for (const lane of Object.keys(LANE_CONCURRENCY)) {
+      const job = this.runningByLane.get(lane)?.values().next().value
+      if (job) return job
+    }
+    return null
   }
 
   // ---- 读取 ---------------------------------------------------------------
 
   list(limit = 20) {
     const recent = new Set(this.jobs.slice(-limit))
-    return this.jobs.filter(job => recent.has(job) || !TERMINAL_STATUS.has(job.status))
+    const groups = new Set(this.jobs.filter(job => recent.has(job) || !TERMINAL_STATUS.has(job.status)).map(job => job.groupId).filter(Boolean))
+    return this.jobs.filter(job => recent.has(job) || !TERMINAL_STATUS.has(job.status) || groups.has(job.groupId))
       .reverse().map((job) => this.publicView(job))
   }
 
@@ -295,7 +316,14 @@ export class JobQueue {
   }
 
   queueStats() {
-    return { running: this.running?.id ?? null, pending: this.pending.length }
+    return {
+      running: this.running?.id ?? null, pending: this.pending.length,
+      paused: this.paused, affinityBatching: this.affinityBatching, recoverableCount: this.recoverableCount,
+      lanes: Object.fromEntries(Object.entries(LANE_CONCURRENCY).map(([lane, concurrency]) => [lane, {
+        running: [...this.runningByLane.get(lane)].map(job => job.id),
+        pending: this.pending.filter(job => laneOf(job) === lane).length, concurrency,
+      }])),
+    }
   }
 
   /**
@@ -357,6 +385,13 @@ export class JobQueue {
   publicView(job) {
     return {
       id: job.id,
+      priority: job.priority ?? 0, retryOf: job.retryOf ?? null,
+      attempt: job.attempt ?? 1, maxAttempts: job.maxAttempts ?? 2,
+      lane: job.lane ?? laneOf(job), groupId: job.groupId ?? null, groupLabel: job.groupLabel ?? null,
+      dependsOn: [...(job.dependsOn ?? [])], inputBinding: job.inputBinding ?? null,
+      upstreamError: job.upstreamError ?? null,
+      queuePosition: job.status === 'queued' ? this.pending.indexOf(job) : null,
+      retryAt: job.retryAt ?? null,
       status: job.status,
       stage: job.stage,
       stageCode: this.stageCodeOf(job),
@@ -400,13 +435,15 @@ export class JobQueue {
   /** Only maintained requests need async read-only environment inspection.
    * Keep submit() synchronous for legacy callers and offline fixtures. */
   async submitPrepared(request = {}, meta = {}) {
+    if (!request || typeof request !== 'object' || Array.isArray(request)) return { ok: false, code: 'invalid_request', message: '请求必须是对象' }
     const frozen = structuredClone(request)
     const provider = frozen.provider ?? this.options.getProvider?.() ?? this.options.provider ?? this.session.snapshot()?.provider ?? 'kaggle'
     if (!PROVIDER_IDS.includes(provider)) return { ok: false, code: 'invalid_request', message: '未知算力来源' }
-    if (provider === 'cloud-api') await this.options.imageModelCatalog?.refresh()
+    if (provider === 'cloud-api' && !this.paused) await this.options.imageModelCatalog?.refresh()
     if (frozen.generationTier !== undefined || frozen.runtimePlan !== undefined) {
       const model = presetById(frozen.presetId ?? this.defaultPreset)
-      const environment = await this.options.inspectRuntimeEnvironment?.(provider, model)
+      const environment = this.paused ? this.options.getRuntimeEnvironment?.(provider, model.id)
+        : await this.options.inspectRuntimeEnvironment?.(provider, model)
       if (this.disposed) return { ok: false, code: 'invalid_request', message: '工作区已关闭，请重新提交任务' }
       return this.submit({ ...frozen, provider }, { ...meta, runtimeEnvironment: environment })
     }
@@ -425,6 +462,20 @@ export class JobQueue {
    * @returns {{ ok: true, job: object } | { ok: false, code: string, message: string }}
    */
   submit(request = {}, meta = {}) {
+    if (!this.staging && workspaceRoot(this.ctx) !== this.storeRoot) this.switchWorkspace()
+    const invalid = this.validateScheduling(request)
+    if (invalid) return invalid
+    // Validate the request shape now; the actual upstream image is resolved before execution.
+    const provider = request.provider ?? this.options.getProvider?.() ?? this.options.provider
+    const prepared = request.inputBinding
+      ? provider === 'cloud-api' && (!request.tool || request.tool === 'generate')
+        ? { ...request, references: ['outputs/queue-binding/source.png'] }
+        : { ...request, reference: { path: 'outputs/queue-binding/source.png', strength: 0.75 } }
+      : request
+    return this.submitValidated(prepared, { ...meta, originalRequest: request })
+  }
+
+  submitValidated(request = {}, meta = {}) {
     if ((request.generationTier !== undefined || request.runtimePlan !== undefined)
       && request.presetId && presetById(request.presetId).id !== request.presetId) {
       return { ok: false, code: 'invalid_request', message: '未知模型，无法解析执行方案' }
@@ -668,8 +719,7 @@ export class JobQueue {
           error: null,
           autoStart: request.autoStart !== false,
         }
-        this.jobs.push(videoJob)
-        this.pending.push(videoJob)
+        this.acceptJob(videoJob, meta.originalRequest ?? request)
         this.trim()
         log.info(
           `enqueue jobId=${videoJob.id} tool=video provider=cloud-api presetId=${cloudPreset.id} ` +
@@ -828,8 +878,7 @@ export class JobQueue {
         error: null,
         autoStart: request.autoStart !== false,
       }
-      this.jobs.push(cloudJob)
-      this.pending.push(cloudJob)
+      this.acceptJob(cloudJob, meta.originalRequest ?? request)
       this.trim()
       log.info(
         `enqueue jobId=${cloudJob.id} tool=${cloudJob.tool} provider=cloud-api presetId=${cloudPreset.id} ` +
@@ -912,8 +961,7 @@ export class JobQueue {
         source: jobSource,
         autoStart: request.autoStart !== false,
       }
-      this.jobs.push(meshJob)
-      this.pending.push(meshJob)
+      this.acceptJob(meshJob, meta.originalRequest ?? request)
       this.trim()
       log.info(
         `enqueue jobId=${meshJob.id} tool=mesh3d model=${mesh.model} ` +
@@ -1015,8 +1063,7 @@ export class JobQueue {
         source: jobSource,
         autoStart: request.autoStart !== false,
       }
-      this.jobs.push(workshopJob)
-      this.pending.push(workshopJob)
+      this.acceptJob(workshopJob, meta.originalRequest ?? request)
       this.trim()
       log.info(
         `enqueue jobId=${workshopJob.id} tool=${tool} model=${workshop.model} ` +
@@ -1343,8 +1390,7 @@ export class JobQueue {
       autoStart: request.autoStart !== false,
     }
 
-    this.jobs.push(job)
-    this.pending.push(job)
+    this.acceptJob(job, meta.originalRequest ?? request)
     this.trim()
     // 只记 prompt 长度：提示词正文与 negativePrompt 正文不得进日志。
     log.info(
@@ -1373,7 +1419,9 @@ export class JobQueue {
 
   trim() {
     while (this.jobs.length > LIMITS.queue.maxKept) {
-      const index = this.jobs.findIndex((job) => job.id !== this.running?.id && !this.pending.includes(job))
+      const depended = new Set(this.jobs.filter(job => !TERMINAL_STATUS.has(job.status)).flatMap(job => job.dependsOn ?? []))
+      const index = this.jobs.findIndex(job => TERMINAL_STATUS.has(job.status) && !depended.has(job.id)
+        && ![...this.runningByLane.values()].some(active => active.has(job)))
       if (index === -1) return
       this.jobs.splice(index, 1)
     }
@@ -1393,7 +1441,7 @@ export class JobQueue {
    * 也不回收，让下一个任务继续复用同一次启动。
    */
   releaseAutoStartedSession() {
-    if (this.disposed || this.running || this.pending.length > 0) return
+    if (this.disposed || this.runningByLane.get('remote-gpu').size || this.pending.some(job => laneOf(job) === 'remote-gpu')) return
     if (!this.session || this.session.startedByJob !== true) return
     if (!STARTING_SESSION_STATES.has(sessionStateOf(this.session))) return
     if (typeof this.session.abandonActiveSession !== 'function') return
@@ -1454,16 +1502,18 @@ export class JobQueue {
       job.sessionState = sessionStateOf(this.session)
       // 等待会话的任务此刻占用串行槽位：立刻让出，后续任务不必等等待循环超时。
       // runNext 的 finally 用 `this.running === job` 守卫，不会误清掉下一个任务的占位。
-      if (this.running === job) this.running = null
+      this.runningByLane.get(laneOf(job)).delete(job)
       // 取消即终态：登记中的 waitFor 等待者立刻拿到 cancelled 快照。
       this.wakeWaiters(job.id)
+      this.cascadeDependencies()
+      this.changed({ immediate: true })
       // 只记结构化摘要（jobId/张数/disposition），prompt 正文不进日志。
       log.info(
         `job_cancelled jobId=${job.id} disposition=dequeued images=${job.output?.images?.length ?? 0} ` +
           `total=${job.params.count} pending=${this.pending.length}`,
       )
       // 队列已经空了：如果实例是任务自动拉起的，别让用户看着一份没有任务的启动进度。
-      if (wasWaitingSession) this.releaseAutoStartedSession()
+      if (wasWaitingSession && laneOf(job) === 'remote-gpu') this.releaseAutoStartedSession()
       if (!this.disposed) void this.runNext()
       return { ok: true, job: this.publicView(job), disposition: 'dequeued' }
     }
@@ -1474,18 +1524,36 @@ export class JobQueue {
       job.localAbortController?.abort(new JobCancelled())
       log.info(`job_cancel_requested jobId=${job.id} disposition=cooperative total=${job.params.count}`)
     }
+    this.changed()
     return { ok: true, job: this.publicView(job), disposition: 'cooperative' }
   }
 
   // ---- 执行 ---------------------------------------------------------------
 
   /** 队列记账与串行占位：把任务交给 runJob，失败统一折叠成 job.error。 */
-  async runNext() {
-    if (this.disposed || this.running || this.pending.length === 0) return
-    const job = this.pending.shift()
-    this.running = job
+  async runNext(targetLane) {
+    if (this.disposed || this.staging || this.paused || this.pending.length === 0) return
+    this.cascadeDependencies()
+    for (const lane of targetLane ? [targetLane] : Object.keys(LANE_CONCURRENCY)) {
+      const active = this.runningByLane.get(lane)
+      while (active.size < LANE_CONCURRENCY[lane] && !this.paused && !this.disposed) {
+        const session = this.options.getSessionForLane?.(lane) ?? this.primarySession
+        const job = pickNext(this.pending, lane, { jobs: this.jobs, affinityBatching: this.affinityBatching,
+          session: session.snapshot?.(), previous: this.previousByLane.get(lane) })
+        if (!job) break
+        this.dropFromPending(job)
+        active.add(job)
+        void this.executionContext.run({ session }, () => this.executeJob(job))
+      }
+    }
+    this.changed()
+  }
+
+  async executeJob(job) {
+    let retrying = false
 
     try {
+      this.bindInput(job)
       await this.runJob(job)
     } catch (error) {
       // 取消路径的收尾在 runJob / cancel() 内完成，这里绝不能把已取消的任务改成 failed：
@@ -1500,6 +1568,21 @@ export class JobQueue {
           started: Boolean(job.startedAt),
           stoppedByUser: this.session.stoppedByUser === true,
         })
+        if (!this.disposed && !job.cancelRequested && job.attempt < job.maxAttempts && isTransientError({ ...job.error, status: error?.status ?? error?.statusCode })) {
+          job.attempt += 1
+          job.status = 'queued'
+          job.stage = `瞬态异常，自动重试中 (${job.attempt}/${job.maxAttempts})`
+          job.finishedAt = null
+          job.retryAt = Date.now() + (this.options.retryDelaysMs?.[job.attempt - 2] ?? (job.attempt === 2 ? 2000 : 5000))
+          // Partial results are already durable. Resume the remaining range using a distinct idempotency key.
+          const kept = job.output?.images?.length ?? 0
+          job.retryKept = kept
+          retrying = true
+          this.pending.unshift(job)
+          const timer = setTimeout(() => { this.retryTimers.delete(timer); void this.runNext() }, Math.max(0, job.retryAt - Date.now()))
+          timer.unref?.()
+          this.retryTimers.add(timer)
+        }
         // 用户手动关机会把底层 session_absent / session_timeout 折叠成 stopped：
         // 单独记一条 canceled_by_stop，便于在 Host 日志里区分「关机取消」和「真实失败」。
         if (job.error.code === 'stopped') {
@@ -1519,15 +1602,22 @@ export class JobQueue {
       }
     } finally {
       if (TERMINAL_STATUS.has(job.status)) delete job.preview
+      // Finish per-attempt cleanup before making the slot available again.
+      await this.cleanupArtifacts(job)
       // 守卫：cancel() 可能已经释放槽位并启动了下一个任务，此时 this.running 不再属于本任务，
       // 不能在这里清掉别人的占位。
-      if (this.running === job) this.running = null
-      // 二进制产物只在下单张落盘期间需要：无论成功/失败/取消都清掉临时目录，
-      // 避免 %TEMP% 随出图数量无限增长。
-      void this.cleanupArtifacts(job)
+      this.runningByLane.get(laneOf(job)).delete(job)
+      if (job.status === 'done') this.previousByLane.set(laneOf(job), { provider: job.provider, presetId: job.presetId, variantId: job.variantId })
       // 收尾路径统一唤醒等待者：正常路径此时已是终态；dispose / 异常路径也返回当前快照，
       // 不把 waitFor 调用方挂死。放在 runNext 里而不是 runJob 内，保证成功与失败只有一处接管。
-      this.wakeWaiters(job.id)
+      this.cascadeDependencies()
+      this.trim()
+      if (TERMINAL_STATUS.has(job.status)) {
+        delete job.retryAt
+        delete job.retryKept
+      }
+      this.changed({ immediate: true })
+      if (!retrying) this.wakeWaiters(job.id)
       if (!this.disposed) void this.runNext()
     }
   }
@@ -1539,7 +1629,7 @@ export class JobQueue {
   async runJob(job) {
     let startedAt = null
     try {
-      if (this.releasingAutoSession) await this.releasingAutoSession
+      if (laneOf(job) === 'remote-gpu' && this.releasingAutoSession) await this.releasingAutoSession
       if (job.cancelRequested) throw new JobCancelled()
 
       if (WORKSHOP_TOOLS.includes(job.tool) && job.execution === 'local') {
@@ -1892,7 +1982,7 @@ export class JobQueue {
       ...(job.variantId ? { variantId: job.variantId } : {}),
       ...(job.runtimePlan ? { runtimePlan: runtimePlanIdentity(job.runtimePlan) } : {}),
       modelId: job.runtimePlan?.pipeline?.base ?? preset?.repo ?? preset?.id ?? null,
-      jobId: `${job.id}-${String(index + 1).padStart(2, '0')}`,
+      jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-${String(index + 1).padStart(2, '0')}`,
       tasks: [
         {
           name: String(index + 1).padStart(2, '0'),
@@ -2298,11 +2388,11 @@ export class JobQueue {
         }
       : preset.cloud
     const total = Math.max(1, Math.min(Number(params.count) || 1, preset.cloud.maxCount || 1))
-    const results = []
+    const results = await this.retainedResults(job)
     job.progress = { done: 0, total }
     const deadline = Date.now() + this.generationBudgetMs(job)
 
-    for (let index = 0; index < total; index += 1) {
+    for (let index = results.length; index < total; index += 1) {
       if (job.cancelRequested || this.disposed) break
       if (Date.now() > deadline) throw this.generateTimeoutError()
       job.progress = { done: results.length, total }
@@ -2337,6 +2427,7 @@ export class JobQueue {
           break
         }
         this.options.imageModelCatalog?.observeFailure(preset, error)
+        if (results.length && !this.disposed) job.output = await saveJobOutput(this.ctx, job, results)
         throw error
       }
       results.push({
@@ -2460,7 +2551,7 @@ export class JobQueue {
     const tool = job.tool ?? 'generate'
     // 高清放大、图生 3D 与工坊 GPU 算子都固定只出一份（远端是独立分支，不按 count 拆批）。
     const total = tool === 'upscale' || tool === MESH3D.op || WORKSHOP_TOOLS.includes(tool) ? 1 : params.count
-    const results = []
+    const results = await this.retainedResults(job)
     let modelId = null
     // 参考图只在进入生成时解析一次：多张出图共用同一张垫图（不重复读盘 / 编码）。
     const referencePayload = await this.resolveReferencePayload(job)
@@ -2489,7 +2580,7 @@ export class JobQueue {
       const payload = {
         tool: 'upscale',
         modelId: UPSCALE.id,
-        jobId: `${job.id}-01`,
+        jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
         reference: { image_b64: referencePayload.image_b64 },
       }
       if (binary) payload.result_mode = 'binary'
@@ -2532,7 +2623,7 @@ export class JobQueue {
         // 与工坊算子同一口径：顶层 model 与 mesh3d.model 同时下发（daemon 校验两者一致），
         // 顶层 model 用于日志 / 展示，mesh3d 块承载网格参数。
         model: meshModel,
-        jobId: `${job.id}-01`,
+        jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
         reference: { image_b64: referencePayload.image_b64 },
         mesh3d: {
           model: meshModel,
@@ -2578,7 +2669,7 @@ export class JobQueue {
         // 模型 id（Host 契约里的 'rmbg-2.0' / 'birefnet' / 'marigold' / 'chord'）与
         // workshop 块同时下发：daemon 按 workshop 块做白名单与步数校验，model 用于展示/日志。
         model: workshopModel,
-        jobId: `${job.id}-01`,
+        jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
         reference: { image_b64: referencePayload.image_b64 },
         workshop: {
           model: workshopModel,
@@ -2607,7 +2698,7 @@ export class JobQueue {
     if (job.params.lora && job.provider !== 'local-gpu' && preset.pipeline.loader !== 'flux2' && this.remoteCapabilities()?.style_lora !== true) {
       throw Object.assign(new Error('当前 Worker 镜像尚不支持此模型的风格 LoRA，请更新 Worker 镜像后重试'), { code: 'capability_missing' })
     }
-    for (let index = 0; index < total; index += 1) {
+    for (let index = results.length; index < total; index += 1) {
       // 合作式中止点：一张开始前检查取消标记，置位后剩余张数不再提交。
       if (job.cancelRequested || this.disposed) break
 
@@ -2628,7 +2719,11 @@ export class JobQueue {
         const prepared = binary
           ? await this.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
           : response.results
-        results.push(...(Array.isArray(prepared) ? prepared : []))
+        // Older local bridges omit per-image seeds. The submitted task remains
+        // the authoritative fallback for each separately generated image.
+        results.push(...(Array.isArray(prepared) ? prepared.map(item => ({
+          ...item, seed: item.seed ?? payload.tasks[0].seed,
+        })) : []))
         modelId = response.model_id ?? modelId ?? preset.repo
         // Keep the final sampling progress while receiving/saving this image.
         // runRemoteImage resets it before the next remote task starts.
@@ -2667,6 +2762,7 @@ export class JobQueue {
     job.output = output
     job.modelId = modelId ?? job.modelId
     job.status = 'done'
+    job.error = null
     job.stage = '完成'
     job.sessionState = this.session.snapshot().state
     this.options.onJobTelemetry?.('generate_done', {
@@ -2678,6 +2774,17 @@ export class JobQueue {
       seconds: job.seconds ?? 0,
       source: job.source ?? 'studio',
     })
+  }
+
+  async retainedResults(job) {
+    if ((job.params.count ?? 1) <= 1 || !job.output?.images?.length) return []
+    const retained = []
+    for (const image of job.output.images) {
+      const source = await resolveOutputPath(this.ctx, image.path)
+      if (!source) throw Object.assign(new Error('已保留产物不存在，请手动重新提交'), { code: 'invalid_path' })
+      retained.push({ tempPath: source.absolute, seed: image.seed, width: image.width, height: image.height, seconds: image.seconds })
+    }
+    return retained
   }
 
   /**
@@ -2716,7 +2823,7 @@ export class JobQueue {
       `job_cancelled jobId=${job.id} disposition=cooperative images=${job.output?.images?.length ?? 0} ` +
         `total=${job.params.count}`,
     )
-    this.wakeWaiters(job.id)
+    if (!this.runningByLane.get(laneOf(job)).has(job)) this.wakeWaiters(job.id)
   }
 
   // ---- 等待 ---------------------------------------------------------------
@@ -2773,7 +2880,10 @@ export class JobQueue {
 
   dispose() {
     log.info(`dispose pending=${this.pending.length} running=${this.running?.id ?? 'none'}`)
+    this.changed({ immediate: true })
     this.disposed = true
+    for (const timer of this.retryTimers) clearTimeout(timer)
+    this.retryTimers.clear()
     this.pending = []
     this.abortController.abort(Object.assign(new Error('插件已卸载'), { code: 'disposed' }))
     // 先唤醒等待者再返回：卸载不应该让 waitFor 调用方挂到超时。

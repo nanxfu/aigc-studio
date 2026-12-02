@@ -15,6 +15,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -392,8 +393,9 @@ async function callTool(name, args, options) {
       if (rest[key] !== undefined && rest[key] !== null) shared[key] = rest[key]
     }
     const submitted = []
+    const groupId = `g_${randomUUID().replaceAll('-', '').slice(0, 12)}`
     for (const item of items) {
-      const request = { ...shared, prompt: item?.prompt }
+      const request = { ...shared, prompt: item?.prompt, groupId, groupLabel: rest.groupLabel || 'MCP batch' }
       if (item?.negativePrompt !== undefined) request.negativePrompt = item.negativePrompt
       if (item?.seed !== undefined) request.seed = item.seed
       if (item?.saveTo !== undefined) request.saveTo = item.saveTo

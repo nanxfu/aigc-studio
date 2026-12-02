@@ -277,6 +277,12 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/runtime-plan/preview` | 只读预检当前来源的维护方案，返回身份、未知/下载/就绪状态与阻塞原因；不创建任务、启动会话或下载文件 |
 | GET | `/api/job?id=` | 查询单个任务 |
 | POST | `/api/job/cancel` | 取消任务（排队/等待会话立即失效；运行中合作式停止） |
+| POST | `/api/queue/control` | 暂停/恢复队列、批量取消待办、批量重试失败、切换亲和性调度 |
+| POST | `/api/job/reorder` | 将排队任务置顶或移动到另一任务之前 |
+| POST | `/api/job/retry` | 从原始快照重试失败/取消任务，可只补跑剩余产物 |
+| POST | `/api/queue/recovery` | 确认恢复或丢弃重启后待确认任务 |
+| POST | `/api/jobs/batch` | 原子提交带任务组和依赖索引的批次 |
+| POST | `/api/job/group-action` | 取消任务组或重试组内失败项 |
 | GET | `/api/jobs?limit=` | 查询任务列表与队列概况 |
 | GET | `/api/history?limit=&offset=` | 查询历史产物（分页，带 `hasMore`） |
 | GET | `/api/history/tree?root=&limit=` | 按根作品返回整棵版本派生树（跨历史分页补齐版本链） |
@@ -889,6 +895,21 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 - **响应**：`{ "ok": true, "job": Job, "disposition": "dequeued" | "cooperative" | "already-finished" }`
   （`disposition` 取值与语义见 `shared/contract.js` 的 `JOB_CANCEL`）。
 - **错误**：`404 not_found`（任务不存在）、`400 invalid_body`（请求体不是合法 JSON）。
+
+#### 队列控制、多通道与恢复（2026-12-02）
+
+`Job` 增量公开 `priority`（默认 0，越大越优先）、`retryOf`、`attempt` / `maxAttempts`（默认 1 / 2，最大 5）、`lane`、`groupId` / `groupLabel`、`dependsOn`、`inputBinding`、`upstreamError`。`queuePosition` 为当前待办索引，`retryAt` 为自动退避截止的毫秒时间戳。
+
+`GET /api/jobs.queue` 和 `/api/state.queue` 保留 `running` / `pending`，新增 `paused`、`affinityBatching`、`recoverableCount`、`lanes`。四通道默认并发为 remote-gpu=1、local-gpu=1、local-workshop=2、cloud-api=3；两个 GPU 通道各持有独立会话，API 和本机工坊不占远端槽位。`running` 优先返回 GPU 活跃任务。`laneSessions` 在 state 中提供两套会话的脱敏视图。
+
+- `POST /api/queue/control`：`{ action: 'pause' | 'resume' | 'cancel-pending' | 'retry-failed' | 'set-policy', affinityBatching?: boolean }`。暂停仅停止派发，运行中任务继续。恢复确认尚未完成时，普通 resume 返回 400。亲和性默认开启，只影响 GPU 同优先级选择，显式正优先级保持顺序。
+- `POST /api/job/reorder`：`{ id, action: 'top' | 'move', beforeId? }`。只能操作 queued，top 提升优先级，move 移到 beforeId 之前；状态非法返回 400。
+- `POST /api/job/retry`：`{ id, remainingOnly?: boolean }`，返回新 Job。只接受 failed / cancelled，沿用原请求及已解析参数，记录 retryOf。默认补跑剩余张数，固定种子偏移已保留张数；remainingOnly=false 重跑全部。内存中的上传参考图/蒙版可完整重放；重启后的终态任务已清理其上传 blob，需要重新提供已失效的上传输入。
+- `POST /api/queue/recovery`：`{ action: 'resume' | 'discard' }`。工作区 `.aigc/queue-state.json` 用临时文件加 rename 保存，常规变更 200ms 合并，入队/终态/dispose 强制刷盘。参考图和蒙版 base64 写入 `.aigc/queue-blobs/`，JSON 只存受限文件名，终态/丢弃清理 blob。重启未完成项统一 queued 并暂停；resume 才派发，discard 取消恢复项。切换工作区重载对应快照。
+- `POST /api/jobs/batch`：`{ groupLabel?, items }`，返回 `{ ok, groupId, jobs }`。所有参数通过后整批入队，非法项/循环依赖返回 400，不留下部分任务。`dependsOnIndex` 引用同批索引，`inputBinding: { referenceFromIndex, imageIndex? }` 转为实际任务 ID；也支持已有任务的 dependsOn / referenceFromJob。输入绑定必须属于前置依赖，不能混用静态参考图。扩图需要前端合成画布，不支持动态绑定。
+- `POST /api/job/group-action`：`{ groupId, action: 'cancel' | 'retry-failed' }`。整组取消活动任务（运行中仍合作停止）或重试失败项，返回 jobs 与 rejected。队列批量重试也返回逐项 rejected，容量不足有明确反馈。
+
+依赖全部 done 才派发，下游开始前用上游 `output.images[imageIndex ?? 0].path` 绑定参考图。上游失败/取消递归取消 queued 下游，写 `upstream_failed` / `upstream_cancelled` 并唤醒 waitFor。网络瞬断或 API 429/502/503/504 默认最多尝试两次，退避 2s（后续为 5s）；取消、主动停止、参数错误、OOM、鉴权、余额和能力错误不自动重试。已有产物保留，自动重试继续剩余序号。Agent / MCP 批量工具自动分配任务组；generate 工具可透传依赖与输入绑定。
 
 #### `GET /api/jobs?limit=<n>`
 

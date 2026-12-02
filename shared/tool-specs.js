@@ -78,6 +78,12 @@ const generateParameters = {
   additionalProperties: false,
   required: ['prompt'],
   properties: {
+    groupId: { type: 'string', description: '可选：任务组 ID，同组任务在队列内折叠展示' },
+    groupLabel: { type: 'string', description: '可选：任务组展示名称' },
+    dependsOn: { type: 'array', items: { type: 'string' }, description: '可选：等待全部前置任务完成后执行；失败或取消会级联取消下游' },
+    inputBinding: { type: 'object', additionalProperties: false, required: ['referenceFromJob'], properties: {
+      referenceFromJob: { type: 'string' }, imageIndex: { type: 'integer', minimum: 0 },
+    }, description: '可选：以前置任务的指定产物作为参考图' },
     prompt: { type: 'string', description: `画面描述，建议英文，不超过 ${LIMITS.prompt.maxChars} 字符` },
     negativePrompt: {
       type: 'string',
@@ -244,6 +250,7 @@ const batchParameters = {
   additionalProperties: false,
   required: ['items'],
   properties: {
+    groupLabel: { type: 'string', description: '可选：批次展示名称' },
     items: {
       type: 'array',
       minItems: 1,

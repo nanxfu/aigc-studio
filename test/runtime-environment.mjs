@@ -101,7 +101,7 @@ try {
         route.handler(req, res).catch(reject)
       })
     }
-    const result = await post({ presetId: realvis.id, generationTier: 'default', variantId: 'full', environment: { freeDiskBytes: 1e20 } })
+    const result = await post({ presetId: realvis.id, generationTier: 'fast', variantId: 'full', environment: { freeDiskBytes: 1e20 } })
     assert.equal(result.code, 200)
     assert.equal(result.body.plan.status, 'unknown')
     assert.deepEqual(result.body.plan.actions, ['inspect-environment'])
@@ -134,13 +134,16 @@ try {
     const fixed = stamped.runtimePlans[0]
     const policy = stamped.runtimePolicy[fixed.id]
     policy.autoRecommend = true; policy.validation.level = 'recommended'
-    policy.validation.evidence[0].planDigest = fixed.digest
-    policy.validation.evidence[0].deviceClass = 'test-gpu'
+    policy.validation.evidence = [{ record: 'test-fixture-only', planDigest: fixed.digest, deviceClass: 'test-gpu',
+      runtimeVersion: fixed.runtime.version, backends: ['vulkan'], operations: ['generate'], sizes: [1024],
+      maxReferences: 0, transparent: false, adapters: [], loading: { paramsBackend: 'disk', vaeTiling: true, threads: 8 },
+      sampling: { steps: { min: fixed.sampling.steps, max: fixed.sampling.steps }, cfg: { min: fixed.sampling.cfg, max: fixed.sampling.cfg } },
+    }]
     const facts = { providerId: 'local-gpu', engine: 'sd-cpp', engineVersion: fixed.runtime.version, backend: 'vulkan', deviceClass: 'test-gpu',
       gpus: [{ freeVramMb: 10000 }], ramMb: 20000, freeDiskBytes: 1e12, readyAssetIds: runtimePlanFilesOf(stamped, fixed).map(file => file.assetId),
       loading: { paramsBackend: 'disk', vaeTiling: true, threads: 8 } }
-    assert.equal(resolveRuntimePlan(stamped, { generationTier: 'default' }, facts).public.status, 'ready')
-    assert.equal(resolveRuntimePlan(stamped, { generationTier: 'default' }, { ...facts, loading: { ...facts.loading, vaeTiling: false } }).ok, false)
+    assert.equal(resolveRuntimePlan(stamped, { generationTier: 'fast' }, facts).public.status, 'ready')
+    assert.equal(resolveRuntimePlan(stamped, { generationTier: 'fast' }, { ...facts, loading: { ...facts.loading, vaeTiling: false } }).ok, false)
     assert.ok(PRESETS.every(model => Object.values(model.runtimePolicy ?? {}).every(policy => !policy.autoRecommend)))
   })
   await check('取消发生在执行前复核中，不进入会话启动或生成', async () => {

@@ -92,14 +92,20 @@ export function QueuePopover(props) {
     onClose,
   } = props
   const presence = usePresence(open, 150)
+  const [moreOpen, setMoreOpen] = React.useState(false)
+  const [expandedGroups, setExpandedGroups] = React.useState([])
+  const [busyAction, setBusyAction] = React.useState(false)
   const pendingJobs = Array.isArray(compute?.pendingJobs) ? compute.pendingJobs : pendingJobsOf({ jobs: compute?.jobs })
   const retainedJobs = Array.isArray(compute?.retainedJobs) ? compute.retainedJobs : []
   const downloadSetup = localDownload?.setup
   const downloadFailed = downloadSetup?.phase === 'error'
   const activeCount = pendingJobs.length + Number(Boolean(downloadSetup && !downloadFailed))
-  const orderedJobs = Array.isArray(compute?.queueJobs)
+  const visibleJobs = Array.isArray(compute?.queueJobs)
     ? compute.queueJobs
     : [...pendingJobs, ...retainedJobs]
+  const visibleGroups = new Set(visibleJobs.map(job => job.groupId).filter(Boolean))
+  const orderedJobs = [...visibleJobs, ...(compute?.jobs ?? []).filter(job => job.groupId
+    && visibleGroups.has(job.groupId) && !visibleJobs.some(item => item.id === job.id))]
   const focusedJob = compute?.focusedJob || null
   const ticking = open && (
     pendingJobs.length > 0
@@ -119,7 +125,15 @@ export function QueuePopover(props) {
   const removeQueueJob = typeof compute?.removeQueueJob === 'function' ? compute.removeQueueJob : null
   const clearFinishedQueue = typeof compute?.clearFinishedQueue === 'function' ? compute.clearFinishedQueue : null
   const reviewJob = actions && typeof actions.reviewJob === 'function' ? actions.reviewJob : null
+  const queueAction = typeof compute?.queueAction === 'function' ? compute.queueAction : null
   const retryFocusedJob = actions && typeof actions.retryFocusedJob === 'function' ? actions.retryFocusedJob : null
+  const queueState = compute?.queue ?? {}
+  const perform = async (kind, body) => {
+    if (!queueAction || busyAction) return false
+    setBusyAction(true)
+    try { return await queueAction(kind, body) }
+    finally { setBusyAction(false) }
+  }
   const gallery = Array.isArray(library?.gallery) ? library.gallery : []
 
   const urlForPath = (targetPath) => {
@@ -139,10 +153,17 @@ export function QueuePopover(props) {
 
   const finishedCount = orderedJobs.filter((job) => job.status === 'done' || job.status === 'failed').length
   const reviewCount = finishedCount + Number(downloadFailed)
+  const batches = new Map()
+  for (const job of orderedJobs) {
+    if (job.groupId) batches.set(job.groupId, [...(batches.get(job.groupId) ?? []), job])
+  }
+  const batchJobs = [...batches.entries()].filter(([, jobs]) => jobs.length >= 2)
+  const batchedIds = new Set(batchJobs.flatMap(([, jobs]) => jobs.map(job => job.id)))
+  const shownJobs = orderedJobs.filter(job => !batchedIds.has(job.id) || expandedGroups.includes(job.groupId))
   const groups = [
-    { key: 'active', jobs: orderedJobs.filter((job) => pendingIds.has(job.id) && job.status !== 'queued') },
-    { key: 'queued', jobs: orderedJobs.filter((job) => pendingIds.has(job.id) && job.status === 'queued') },
-    { key: 'review', jobs: orderedJobs.filter((job) => !pendingIds.has(job.id)) },
+    { key: 'active', jobs: shownJobs.filter((job) => pendingIds.has(job.id) && job.status !== 'queued') },
+    { key: 'queued', jobs: shownJobs.filter((job) => pendingIds.has(job.id) && job.status === 'queued') },
+    { key: 'review', jobs: shownJobs.filter((job) => !pendingIds.has(job.id)) },
   ].filter((group) => group.jobs.length > 0)
   const queueSummary = activeCount > 0 && reviewCount > 0
     ? formatText(t('studio.queue.summaryMixed'), { active: activeCount, finished: reviewCount })
@@ -173,8 +194,12 @@ export function QueuePopover(props) {
       <div className="ofs-popover-head ofs-queue-head">
         <div className="ofs-queue-heading">
           <h2 className="ofs-queue-head-title" id="ofs-queue-title">{t('studio.queue.title')}</h2>
-          <p className="ofs-queue-head-count" id="ofs-queue-summary" role="status">{queueSummary}</p>
+          <p className="ofs-queue-head-count" id="ofs-queue-summary" role="status">{queueState.paused ? `${t('studio.queue.paused')} · ${queueSummary}` : queueSummary}</p>
         </div>
+        {queueAction ? <div className="ofs-queue-controls">
+          <button type="button" className="ofs-queue-close" disabled={busyAction || queueState.recoverableCount > 0} aria-label={t(queueState.paused ? 'studio.queue.resume' : 'studio.queue.pause')} title={t(queueState.paused ? 'studio.queue.resume' : 'studio.queue.pause')} onClick={() => void perform('control', { action: queueState.paused ? 'resume' : 'pause' })}><Icon name={queueState.paused ? 'play' : 'pause'} size={15} /></button>
+          <button type="button" className="ofs-queue-close" aria-label={t('studio.queue.more')} aria-expanded={moreOpen} aria-controls="ofs-queue-options" onClick={() => setMoreOpen(value => !value)}><Icon name="more" size={16} /></button>
+        </div> : null}
         {typeof onClose === 'function' ? (
           <button type="button" className="ofs-queue-close" aria-label={t('studio.queue.close')} onClick={onClose}>
             <Icon name="close" size={15} />
@@ -182,7 +207,19 @@ export function QueuePopover(props) {
         ) : null}
       </div>
 
+      {moreOpen && queueAction ? <div className="ofs-queue-options" id="ofs-queue-options">
+        <label><input type="checkbox" checked={queueState.affinityBatching !== false} disabled={busyAction} onChange={event => void perform('control', { action: 'set-policy', affinityBatching: event.target.checked })} />{t('studio.queue.affinity')}</label>
+        <button type="button" disabled={busyAction || !orderedJobs.some(job => job.status === 'failed')} onClick={() => void perform('control', { action: 'retry-failed' })}>{t('studio.queue.retryAll')}</button>
+        <button type="button" disabled={busyAction || !pendingJobs.some(job => job.status === 'queued')} onClick={() => void perform('control', { action: 'cancel-pending' })}>{t('studio.queue.cancelPending')}</button>
+        <button type="button" disabled={!finishedCount} onClick={() => { clearFinishedQueue?.(); setMoreOpen(false) }}>{t('studio.queue.clearFinished')}</button>
+      </div> : null}
+
       <div className="ofs-queue-list">
+        {queueState.recoverableCount > 0 ? <div className="ofs-queue-recovery" role="status">
+          <span>{formatText(t('studio.queue.recovery'), { count: queueState.recoverableCount })}</span>
+          <button type="button" disabled={busyAction} onClick={() => void perform('recovery', { action: 'resume' })}>{t('studio.queue.resume')}</button>
+          <button type="button" disabled={busyAction} onClick={() => void perform('recovery', { action: 'discard' })}>{t('studio.queue.discard')}</button>
+        </div> : null}
         <div className="ofs-queue-pipeline-wrap">
           <PipelineBar
             t={t}
@@ -198,6 +235,21 @@ export function QueuePopover(props) {
           <QueueNotice t={t} notice={compute?.queueNotice} />
         </div>
         {downloadSetup ? <DownloadQueueItem t={t} download={localDownload} presets={presets} /> : null}
+        {batchJobs.map(([id, jobs]) => {
+          const done = jobs.filter(job => job.status === 'done').length
+          const expanded = expandedGroups.includes(id)
+          return <div className="ofs-queue-batch" key={id}>
+            <button type="button" className="ofs-queue-batch-toggle" aria-expanded={expanded} onClick={() => setExpandedGroups(value => expanded ? value.filter(key => key !== id) : [...value, id])}>
+              <Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={14} />
+              <span>{jobs[0].groupLabel || t('studio.queue.batch')}</span><span>{done}/{jobs.length}</span>
+            </button>
+            <progress max={jobs.length} value={done} aria-label={jobs[0].groupLabel || t('studio.queue.batch')} />
+            <div className="ofs-queue-batch-actions">
+              {queueAction && jobs.some(job => job.status === 'failed') ? <button type="button" disabled={busyAction} onClick={() => void perform('group', { groupId: id, action: 'retry-failed' })}>{t('studio.queue.retry')}</button> : null}
+              {queueAction && jobs.some(isJobCancellable) ? <button type="button" disabled={busyAction} onClick={() => void perform('group', { groupId: id, action: 'cancel' })}>{t('studio.job.cancel')}</button> : null}
+            </div>
+          </div>
+        })}
         {orderedJobs.length === 0 && !downloadSetup ? (
           <div className="ofs-queue-empty">
             <Icon name="clock" size={22} />
@@ -313,12 +365,15 @@ export function QueuePopover(props) {
                             </span>
                           ) : null}
                         </span>
-                        {presetName || dimensions ? (
+                        {presetName || dimensions || job.lane ? (
                           <span className="ofs-queue-details">
+                            {job.lane ? <span className="ofs-queue-lane">{job.lane === 'remote-gpu' ? [job.provider, job.device].filter(Boolean).join(' · ') : t(`studio.queue.lane.${job.lane}`)}</span> : null}
                             {presetName ? <span className="ofs-queue-preset" title={presetName}>{presetName}</span> : null}
                             {dimensions ? <span className="ofs-queue-dimensions">{dimensions}</span> : null}
                           </span>
                         ) : null}
+                        {queued && job.dependsOn?.some(id => !compute?.jobs?.some(item => item.id === id && item.status === 'done')) ? <span className="ofs-queue-dependency"><Icon name="chevronRight" size={12} />{t('studio.queue.waitingDependency')}</span> : null}
+                        {queued && job.retryAt ? <span className="ofs-queue-dependency">{formatText(t('studio.queue.autoRetry'), { attempt: job.attempt, max: job.maxAttempts })}</span> : null}
                         {step ? (
                           <span
                             className="ofs-queue-progress"
@@ -334,9 +389,10 @@ export function QueuePopover(props) {
                       </span>
                     </button>
                     {(isJobCancellable(job) && cancelJob
-                      || (failed && job.error?.code !== 'generate_timeout' && focusedJob && focusedJob.id === job.id && retryFocusedJob)
+                      || (failed && (queueAction || (job.error?.code !== 'generate_timeout' && retryFocusedJob)))
                       || ((done || failed) && removeQueueJob)) ? (
                         <span className="ofs-queue-item-actions">
+                          {queued && queueAction ? <button type="button" className="ofs-queue-retry" disabled={busyAction} onClick={() => void perform('reorder', { id: job.id, action: 'top' })}>{t('studio.queue.top')}</button> : null}
                           {isJobCancellable(job) && cancelJob ? (
                             <button
                               type="button"
@@ -349,15 +405,18 @@ export function QueuePopover(props) {
                               {t(cancelling ? 'studio.job.cancelling' : 'studio.job.cancel')}
                             </button>
                           ) : null}
-                          {failed && job.error?.code !== 'generate_timeout' && focusedJob && focusedJob.id === job.id && retryFocusedJob ? (
+                          {failed && (queueAction || (job.error?.code !== 'generate_timeout' && retryFocusedJob)) ? (
                             <button
                               type="button"
                               className="ofs-queue-retry"
+                              disabled={busyAction}
+                              title={kept > 0 && job.params?.count > kept ? formatText(t('studio.queue.retryRemaining'), { count: job.params.count - kept }) : t('studio.queue.retry')}
                               onClick={async () => {
-                                if (await retryFocusedJob()) dismissFinishedJob(job)
+                                if (queueAction) await perform('retry', { id: job.id })
+                                else if (retryFocusedJob && focusedJob?.id === job.id) await retryFocusedJob()
                               }}
                             >
-                              {t('studio.guidance.generic.action')}
+                              {t('studio.queue.retry')}
                             </button>
                           ) : null}
                           {(done || failed) && removeQueueJob ? (

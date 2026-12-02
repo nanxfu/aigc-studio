@@ -203,10 +203,10 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   })
   const trackTelemetry = (event, props) => telemetry.track(event, props)
   const runtimeEnvironment = extra.runtimeEnvironment ?? createRuntimeEnvironment({
-    root: appConfig?.root ?? '', modelsDir: () => localModels.effectiveDir(), getSession: () => session,
+    root: appConfig?.root ?? '', modelsDir: () => localModels.effectiveDir(), getSession: () => remoteSession,
   })
 
-  const session = new SessionManager({
+  const remoteSession = new SessionManager({
     ctx,
     defaultPreset,
     options: {
@@ -255,7 +255,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       // 本机 GPU（M3.4）：local-gpu.json + AIGC_STUDIO_LOCAL_GPU_* 环境变量；
       // 配置在会话启动 / 断开后重新读取，改文件后重新点「连接」即可生效。
       getLocalGpuConfig: () => readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }),
-      getBusyJob: () => queue.running,
+      getBusyJob: () => queue.runningByLane.get('remote-gpu').values().next().value ?? null,
       inspectRuntimeEnvironment: (provider, model) => runtimeEnvironment.inspect(provider, model),
       getRuntimeEnvironment: (provider, modelId) => runtimeEnvironment.snapshot(provider, modelId),
       allowInsecureEndpoint: config.imageApiAllowInsecure === true || process.env.AIGC_STUDIO_IMAGE_API_DEV === '1',
@@ -274,15 +274,38 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   })
 
   const imageModelCatalog = createImageModelCatalog({ getConfig: () => appConfig?.getImageApiConfig?.() })
+  const localSessionContext = Object.create(ctx)
+  localSessionContext.queueSessionNamespace = 'local-gpu'
+  const localSession = new SessionManager({
+    ctx: localSessionContext, defaultPreset,
+    options: { ...remoteSession.options, provider: 'local-gpu', devEndpoint: null, devToken: null,
+      getBusyJob: () => queue.runningByLane.get('local-gpu').values().next().value ?? null },
+    deps: { ...remoteSession.deps, getSettings: () => ({ ...settings.current(), provider: 'local-gpu' }) },
+  })
+  // User controls follow the selected source. Execution uses a fixed manager per GPU lane.
+  const selectedSession = () => settings.current().provider === 'local-gpu' ? localSession : remoteSession
+  const session = new Proxy(remoteSession, {
+    get(_target, key) {
+      if (key === 'isActive') return remoteSession.isActive || localSession.isActive
+      if (key === 'start') return (presetId, options = {}) =>
+        (options.provider === 'local-gpu' || (!options.provider && settings.current().provider === 'local-gpu') ? localSession : remoteSession).start(presetId, options)
+      const manager = selectedSession()
+      const value = manager[key]
+      return typeof value === 'function' ? value.bind(manager) : value
+    },
+  })
   const queue = new JobQueue({
     ctx,
-    session,
+    session: remoteSession,
     defaultPreset,
     options: {
       sessionWaitMs: toInt(config.sessionWaitMinutes, TIMEOUTS.sessionWaitMs / 60000, 5, 240) * 60 * 1000,
       generateTimeoutMs: toInt(config.generateTimeoutSeconds, TIMEOUTS.remoteJobMs / 1000, 30, 1800) * 1000,
       // 模型算力来源能力位（如 9B 仅 Colab）的 Host 侧兜底：每次入队按当前设置判断，切换 provider 即时生效。
       getProvider: () => settings.current().provider,
+      persistence: true,
+      onStoreError: error => log.warn('队列快照读写失败', error?.message ?? error),
+      getSessionForLane: lane => lane === 'local-gpu' ? localSession : remoteSession,
       getWorkshopCloudProvider: () => settings.current().workshopCloudProvider,
       getWorkshopConfiguredProviders: () => statePayload().workshopConfiguredProviders,
       localWorkshop,
@@ -496,6 +519,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       defaultPreset: activeDefaultPreset,
       presets,
       session: session.snapshot(),
+      laneSessions: { 'remote-gpu': remoteSession.snapshot(), 'local-gpu': localSession.snapshot() },
       queuePolicy: session.queuePolicy(),
       update: updateOwner === 'electron' ? { mode: 'electron' } : updateChecker.snapshot(),
       probe: cache.probe,
@@ -753,12 +777,16 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   // 两步顺序执行、各自吞掉异常，都不阻塞装配。
   void (async () => {
     try {
-      await session.cleanupPendingSession()
+      await remoteSession.cleanupPendingSession()
+      await localSession.cleanupPendingSession()
     } catch (error) {
       log.warn('启动补清理待关机会话异常（已忽略）', error?.message ?? error)
     }
     try {
-      await session.restore()
+      if (!queue.recoverableCount) {
+        await remoteSession.restore()
+        await localSession.restore()
+      }
     } catch (error) {
       log.warn('启动恢复会话异常（已忽略）', error?.message ?? error)
     }
@@ -771,13 +799,14 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
 
   const dispose = () => {
     telemetry.dispose()
-    session.dispose()
     queue.dispose()
+    remoteSession.dispose()
+    localSession.dispose()
     updateChecker.dispose()
     // 登录管理器可能正在等待浏览器回调：卸载时取消并释放回环端口（不阻塞卸载）。
     const loginShutdown = [kaggleLogin.dispose(), colabLogin.dispose()]
     // 等会话把「待清理会话 / 关机通知」尽力处理完，再关文件日志；整体由调用方限时。
-    const settle = [session.disposeCleanup, fileLog.dispose(), localGpuSetup.dispose(), ...loginShutdown].filter((item) => item && typeof item.then === 'function')
+    const settle = [remoteSession.disposeCleanup, localSession.disposeCleanup, fileLog.dispose(), localGpuSetup.dispose(), ...loginShutdown].filter((item) => item && typeof item.then === 'function')
     return Promise.allSettled(settle)
   }
 

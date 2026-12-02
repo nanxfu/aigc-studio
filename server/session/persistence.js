@@ -36,7 +36,7 @@ const SESSION_START_INITIATORS = new Set(['user', 'job', 'workshop-job'])
 
 /** 记录文件的绝对路径。 */
 export function sessionRecordPath(ctx) {
-  return join(workspaceRoot(ctx), META_DIR, SESSION_FILE)
+  return join(workspaceRoot(ctx), META_DIR, ctx?.queueSessionNamespace === 'local-gpu' ? 'local-gpu' : '', SESSION_FILE)
 }
 
 function stringOrNull(value) {

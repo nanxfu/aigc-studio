@@ -163,11 +163,12 @@ await check('重试未提交成功时，失败任务保留在队列中', async (
     try {
       const tree = await client.mountRaw(client.components.QueuePopover, {
         t: client.internals.i18n.fallbackTranslate('zh'), open: true,
-        compute: { queueJobs: [job], focusedJob: job, removeQueueJob: id => removed.push(id) },
-        actions: { retryFocusedJob: async () => success },
+        compute: { queueJobs: [job], focusedJob: job, removeQueueJob: id => removed.push(id), queueAction: async (kind, body) => {
+          assert.equal(kind, 'retry'); assert.equal(body.id, job.id); return success
+        } },
       })
       await nodesByClass(tree, 'ofs-queue-retry')[0].props.onClick()
-      assert.equal(removed.length, Number(success))
+      assert.equal(removed.length, 0, '重试会创建新任务；原任务保留用于批次统计与回看')
     } finally { client.unmount() }
   }
 })

@@ -62,6 +62,12 @@ export const ROUTES = {
   job: { method: 'GET', path: '/api/job' },
   // 取消任务：queued / waiting-session 立即出队失效；running 合作式停止（见 JOB_CANCEL）。
   jobCancel: { method: 'POST', path: '/api/job/cancel' },
+  queueControl: { method: 'POST', path: '/api/queue/control' },
+  jobReorder: { method: 'POST', path: '/api/job/reorder' },
+  jobRetry: { method: 'POST', path: '/api/job/retry' },
+  queueRecovery: { method: 'POST', path: '/api/queue/recovery' },
+  jobsBatch: { method: 'POST', path: '/api/jobs/batch' },
+  jobGroupAction: { method: 'POST', path: '/api/job/group-action' },
   jobs: { method: 'GET', path: '/api/jobs' },
   // 历史分页：limit / offset 查询参数，响应补 hasMore（向后兼容只读 items 的旧客户端）。
   history: { method: 'GET', path: '/api/history' },

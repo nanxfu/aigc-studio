@@ -12,6 +12,7 @@ __pycache__/
 
 # 本地运行期数据（不属于仓库）
 .aigc-studio/
+.aigc/
 .aigc-studio-data/
 imagen-output/
 outputs/

@@ -99,7 +99,7 @@ async function cleanupRecordedSession(mgr, record, endpoint, epoch, detail, prov
 export async function cleanupPendingSession(mgr) {
   // 即使崩溃发生在上传/Kernel 初始化阶段，没有 session.json 也能找回 assignment。
   const colab = mgr.providerFor({ provider: 'colab' })
-  if (typeof colab.cleanupAssignments === 'function') {
+  if (mgr.ctx?.queueSessionNamespace !== 'local-gpu' && typeof colab.cleanupAssignments === 'function') {
     const session = await readSessionRecord(mgr.ctx)
     await colab.cleanupAssignments({ preserveEndpoint: session?.provider === 'colab' ? session.handle?.assignmentEndpoint : null })
   }

@@ -117,6 +117,22 @@ export function cancelJob(id) {
   })
 }
 
+export function controlQueue(body) {
+  return request(routePath('queueControl'), { method: 'POST', body: JSON.stringify(body) })
+}
+export function reorderJob(body) {
+  return request(routePath('jobReorder'), { method: 'POST', body: JSON.stringify(body) })
+}
+export function retryJob(id, remainingOnly = true) {
+  return request(routePath('jobRetry'), { method: 'POST', body: JSON.stringify({ id, remainingOnly }) })
+}
+export function recoverQueue(action) {
+  return request(routePath('queueRecovery'), { method: 'POST', body: JSON.stringify({ action }) })
+}
+export function jobGroupAction(groupId, action) {
+  return request(routePath('jobGroupAction'), { method: 'POST', body: JSON.stringify({ groupId, action }) })
+}
+
 /**
  * 环境探测；signal 由调用方提供（45 秒超时与 AbortController 留在 useStudio）。
  */

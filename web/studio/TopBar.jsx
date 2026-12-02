@@ -129,7 +129,7 @@ export function TopBar(props) {
   const queueJobs = Array.isArray(compute.queueJobs) ? compute.queueJobs : pendingJobs
   const justQueued = Boolean(actions && actions.justQueuedAt)
   const queueFlying = Boolean(actions && actions.queueFly)
-  const showQueue = queueJobs.length > 0 || hasDownload
+  const showQueue = queueJobs.length > 0 || hasDownload || compute.queue?.paused || compute.queue?.recoverableCount > 0
     || Boolean(status.transient)
     || Boolean(compute.queueNotice)
     || justQueued
@@ -703,7 +703,7 @@ export function TopBar(props) {
                 ) : (
                   <Icon name="clock" size={14} />
                 )}
-                <span className="ofs-queue-btn-label">{t('studio.queue.button')}</span>
+                <span className="ofs-queue-btn-label">{t(compute.queue?.paused ? 'studio.queue.paused' : 'studio.queue.button')}</span>
                 {queueBadgeCount > 0 ? (
                   <span className="ofs-queue-badge">{queueBadgeCount}</span>
                 ) : null}

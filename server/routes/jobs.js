@@ -25,7 +25,23 @@ const GENERATE_BODY_MAX_BYTES = Math.max(
  * @param {{ ctx: object, queue: object, log: object }} deps
  */
 export function createJobRoutes({ ctx, queue, log }) {
+  function operation(run, { batch = false, retry = false } = {}) {
+    return async (req, res) => {
+      let body
+      try { body = await readJsonBody(req, { maxBytes: batch ? GENERATE_BODY_MAX_BYTES : TIMEOUTS.bodyMaxBytes, strictObject: true }) }
+      catch (error) { return sendError(res, 400, 'invalid_body', String(error.message)) }
+      const result = await run(body, { source: req.headers?.['x-aigc-client'] === 'mcp' ? 'mcp' : 'studio' })
+      if (!result.ok) return sendError(res, result.code === 'not_found' ? 404 : 400, result.code, result.message)
+      sendJson(res, 200, retry ? result.job : result)
+    }
+  }
   return [
+    { name: 'queue-control', path: ROUTES.queueControl.path, method: ROUTES.queueControl.method, handler: operation(body => queue.control(body)) },
+    { name: 'job-reorder', path: ROUTES.jobReorder.path, method: ROUTES.jobReorder.method, handler: operation(body => queue.reorder(body)) },
+    { name: 'job-retry', path: ROUTES.jobRetry.path, method: ROUTES.jobRetry.method, handler: operation(body => queue.retry(body.id, body), { retry: true }) },
+    { name: 'queue-recovery', path: ROUTES.queueRecovery.path, method: ROUTES.queueRecovery.method, handler: operation(body => queue.recovery(body)) },
+    { name: 'jobs-batch', path: ROUTES.jobsBatch.path, method: ROUTES.jobsBatch.method, handler: operation((body, meta) => queue.submitBatch(body, meta), { batch: true }) },
+    { name: 'job-group-action', path: ROUTES.jobGroupAction.path, method: ROUTES.jobGroupAction.method, handler: operation(body => queue.groupAction(body)) },
     {
       name: 'mesh3d-preview', path: ROUTES.mesh3dPreview.path, method: ROUTES.mesh3dPreview.method,
       async handler(req, res) {

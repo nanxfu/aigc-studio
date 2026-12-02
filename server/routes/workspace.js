@@ -75,6 +75,7 @@ export function createWorkspaceRoutes({ workspaceManager, session, queue, settin
     // 设置存储按工作区动态解析路径：切换后立刻重读，保证紧接着的 GET /api/settings 与
     // /api/state 反映新工作区。重读失败不阻塞切换（设置读取本就静默降级为静态 config）。
     try {
+      queue?.switchWorkspace?.()
       await settings?.reload?.()
     } catch (error) {
       log?.warn?.('工作区切换后重载设置失败（已忽略）', error?.message ?? error)

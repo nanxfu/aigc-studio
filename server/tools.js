@@ -14,6 +14,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 
 import { LIMITS, PRESETS, PROVIDERS, UPSCALE } from '../shared/contract.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
@@ -435,6 +436,7 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
       )
 
       const records = []
+      const groupId = `g_${randomBytes(6).toString('hex')}`
       const saveToOwners = new Map()
       for (let index = 0; index < items.length; index += 1) {
         const item = items[index]
@@ -465,7 +467,7 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
           saveTo = target.relative
         }
 
-        const request = { ...jobDefaults, prompt: item.prompt }
+        const request = { ...jobDefaults, prompt: item.prompt, groupId, groupLabel: args.groupLabel || 'Agent batch' }
         if (item.negativePrompt !== undefined && item.negativePrompt !== null) {
           request.negativePrompt = item.negativePrompt
         }

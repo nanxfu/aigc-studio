@@ -10,8 +10,7 @@ export function stateJobs(state) {
 /**
  * 待执行任务的执行顺序：正在跑的在前，等云端的次之，纯排队的按提交先后收尾。
  *
- * 宿主是串行队列，同一时刻最多一个 running 与一个 waiting-session；
- * 这两档已经决定了谁先出图，不能靠任务列表的位置判断。
+ * 宿主的多个算力通道可以并行；活动态优先，待办按 priority 与 queuePosition 排序。
  * `cancelled` 是终态，不在 ACTIVE_STATUS 里，自然不会进入队列。
  */
 const ACTIVE_RANK = { running: 0, 'waiting-session': 1, queued: 2 }
@@ -30,6 +29,11 @@ function submittedAt(job) {
 function comparePending(left, right) {
   const rank = rankOf(left) - rankOf(right)
   if (rank !== 0) return rank
+  if (left.status === 'queued' && right.status === 'queued') {
+    const priority = (right.priority ?? 0) - (left.priority ?? 0)
+    if (priority) return priority
+    if (Number.isInteger(left.queuePosition) && Number.isInteger(right.queuePosition)) return left.queuePosition - right.queuePosition
+  }
   const submitted = submittedAt(left) - submittedAt(right)
   if (submitted !== 0) return submitted
   return String(left.id).localeCompare(String(right.id))

@@ -8,7 +8,7 @@
  *  - `./jobs/reference-loader.js` 工作区 `outputs/` 参考图的安全读取
  *  - `./jobs/queue.js`        `JobQueue` 状态机（串行执行 / 取消 / 落盘 / waitFor）
  *
- * 协议见 docs/SPEC.md 第 2.2 节：远端是单张 GPU 的常驻进程，Host 侧固定串行。
+ * 协议见 docs/SPEC.md 第 2.2 节：GPU 各通道串行，异构通道独立并发。
  */
 
 export {

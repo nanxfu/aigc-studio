@@ -36,7 +36,7 @@ const TEMP_PREFIX = `${PENDING_FILE}.tmp-`
 
 /** 待清理记录文件的绝对路径。 */
 export function pendingCleanupPath(ctx) {
-  return join(workspaceRoot(ctx), META_DIR, PENDING_FILE)
+  return join(workspaceRoot(ctx), META_DIR, ctx?.queueSessionNamespace === 'local-gpu' ? 'local-gpu' : '', PENDING_FILE)
 }
 
 function isPlainObject(value) {
