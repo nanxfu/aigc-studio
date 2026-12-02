@@ -148,7 +148,7 @@ await check('切换本机只查看：保留模型参数和精度，不启动；�
     await host.client.rerenderRaw()
     const before = { ...host.studio.form.form }
     await host.studio.compute.switchProvider('local-gpu'); await host.client.rerenderRaw()
-    assert.deepEqual(host.studio.form.form, before)
+    assert.deepEqual(host.studio.form.form, { ...before, variantId: 'local-q8' }, '本机恢复已保留的 Q8 精度偏好，其余创作参数保持不变')
     assert.ok(!host.client.requests.some(r => ['/api/session/start', '/api/local-gpu/setup'].includes(r.path)))
     assert.equal(host.studio.ui.error, null)
     assert.equal(await host.studio.compute.startSession(), false)

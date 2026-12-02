@@ -15,6 +15,9 @@ import React from 'react'
 import { WORKSHOP } from '../../shared/contract.js'
 import { routePath } from '../api.js'
 import { useNow } from '../hooks/useNow.js'
+import { downloadProgressOf, formatTransferBytes } from '../logic/download.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { activeQualityModeOf } from '../../shared/variants.js'
 import { formatDuration, formatSeconds, formatText, jobElapsed } from '../logic/format.js'
 import { isJobCancellable, isJobCancelling, pendingJobsOf } from '../logic/jobs.js'
 import { pipelineHoldOf } from '../logic/pipeline.js'
@@ -81,6 +84,7 @@ export function QueuePopover(props) {
     t,
     open,
     compute,
+    localDownload = null,
     library,
     actions,
     guidance,
@@ -90,6 +94,9 @@ export function QueuePopover(props) {
   const presence = usePresence(open, 150)
   const pendingJobs = Array.isArray(compute?.pendingJobs) ? compute.pendingJobs : pendingJobsOf({ jobs: compute?.jobs })
   const retainedJobs = Array.isArray(compute?.retainedJobs) ? compute.retainedJobs : []
+  const downloadSetup = localDownload?.setup
+  const downloadFailed = downloadSetup?.phase === 'error'
+  const activeCount = pendingJobs.length + Number(Boolean(downloadSetup && !downloadFailed))
   const orderedJobs = Array.isArray(compute?.queueJobs)
     ? compute.queueJobs
     : [...pendingJobs, ...retainedJobs]
@@ -131,24 +138,25 @@ export function QueuePopover(props) {
     && (guidance.dismissed === true || dismissedKey === guidance.key)
 
   const finishedCount = orderedJobs.filter((job) => job.status === 'done' || job.status === 'failed').length
+  const reviewCount = finishedCount + Number(downloadFailed)
   const groups = [
     { key: 'active', jobs: orderedJobs.filter((job) => pendingIds.has(job.id) && job.status !== 'queued') },
     { key: 'queued', jobs: orderedJobs.filter((job) => pendingIds.has(job.id) && job.status === 'queued') },
     { key: 'review', jobs: orderedJobs.filter((job) => !pendingIds.has(job.id)) },
   ].filter((group) => group.jobs.length > 0)
-  const queueSummary = pendingJobs.length > 0 && finishedCount > 0
-    ? formatText(t('studio.queue.summaryMixed'), { active: pendingJobs.length, finished: finishedCount })
-    : pendingJobs.length > 0
-      ? formatText(t('studio.queue.summaryActive'), { count: pendingJobs.length })
-      : (finishedCount > 0
-          ? formatText(t('studio.queue.summaryRecent'), { count: finishedCount })
+  const queueSummary = activeCount > 0 && reviewCount > 0
+    ? formatText(t('studio.queue.summaryMixed'), { active: activeCount, finished: reviewCount })
+    : activeCount > 0
+      ? formatText(t('studio.queue.summaryActive'), { count: activeCount })
+      : (reviewCount > 0
+          ? formatText(t('studio.queue.summaryRecent'), { count: reviewCount })
           : compute?.status?.transient && compute.status.label
             ? compute.status.label
             : t('studio.queue.summaryIdle'))
 
   function dismissFinishedJob(job) {
     if (!job || !removeQueueJob) return
-    const lastVisible = orderedJobs.every((item) => item.id === job.id)
+    const lastVisible = !downloadSetup && orderedJobs.every((item) => item.id === job.id)
     removeQueueJob(job.id)
     if (lastVisible && typeof onClose === 'function') onClose()
   }
@@ -189,7 +197,8 @@ export function QueuePopover(props) {
           />
           <QueueNotice t={t} notice={compute?.queueNotice} />
         </div>
-        {orderedJobs.length === 0 ? (
+        {downloadSetup ? <DownloadQueueItem t={t} download={localDownload} presets={presets} /> : null}
+        {orderedJobs.length === 0 && !downloadSetup ? (
           <div className="ofs-queue-empty">
             <Icon name="clock" size={22} />
             <p className="ofs-queue-empty-title">{t('studio.queue.emptyTitle')}</p>
@@ -208,7 +217,7 @@ export function QueuePopover(props) {
                   className="ofs-queue-clear"
                   onClick={() => {
                     clearFinishedQueue()
-                    if (pendingJobs.length === 0 && typeof onClose === 'function') onClose()
+                    if (pendingJobs.length === 0 && !downloadSetup && typeof onClose === 'function') onClose()
                   }}
                 >
                   {t('studio.queue.clearFinished')}
@@ -344,9 +353,8 @@ export function QueuePopover(props) {
                             <button
                               type="button"
                               className="ofs-queue-retry"
-                              onClick={() => {
-                                retryFocusedJob()
-                                dismissFinishedJob(job)
+                              onClick={async () => {
+                                if (await retryFocusedJob()) dismissFinishedJob(job)
                               }}
                             >
                               {t('studio.guidance.generic.action')}
@@ -373,5 +381,49 @@ export function QueuePopover(props) {
         ))}
       </div>
     </div>
+  )
+}
+
+function DownloadQueueItem({ t, download, presets }) {
+  const { setup, cancelling, connectionError, actionError, bytesPerSecond } = download
+  const [presetId = '', variantId = ''] = (setup.presetId || '').split('::')
+  const preset = presets.find(item => item.id === presetId)
+  const asset = localGpuAssetOf(presetId, variantId)
+  const title = preset?.short || preset?.label || asset?.label || t('studio.queue.download.engine')
+  const failed = setup.phase === 'error'
+  const phase = cancelling ? 'cancelling' : setup.phase
+  const { bytes, total, percent } = downloadProgressOf(setup)
+  const status = failed ? setup.message || t('studio.preset.localDownloadFailed')
+    : t(`studio.queue.download.${phase}`)
+  const mode = preset ? t((asset?.mode || activeQualityModeOf(preset, variantId)) === 'quality' ? 'studio.qualityMode.quality' : 'studio.qualityMode.fast') : ''
+  const speed = phase === 'downloading' && !connectionError
+    ? Number.isFinite(bytesPerSecond)
+      ? `${formatTransferBytes(bytesPerSecond)}/s`
+      : t('studio.queue.download.measuring')
+    : ''
+  return (
+    <section className="ofs-queue-group" aria-labelledby="ofs-queue-download-title">
+      <div className="ofs-queue-group-head"><h3 id="ofs-queue-download-title">{t('studio.queue.download.title')}<span className="ofs-queue-group-count">1</span></h3></div>
+      <div role="list">
+        <div role="listitem" className={`ofs-queue-item ofs-queue-download${failed ? ' is-failed' : ' is-active'}`}>
+          <div className="ofs-queue-item-main">
+            <span className="ofs-queue-thumb" aria-hidden="true"><Icon name="download" size={18} /></span>
+            <span className="ofs-queue-copy">
+              <span className="ofs-queue-prompt">{title}</span>
+              <span className="ofs-queue-details">{[mode, asset?.precision].filter(Boolean).join(' · ')}</span>
+              <span className="ofs-queue-meta"><i className={`ofs-dot ${failed ? 'is-error' : 'is-pending is-live'}`} aria-hidden="true" /><span className="ofs-queue-status">{status}</span>{phase === 'downloading' && percent !== null ? <span>{percent}%</span> : null}</span>
+              <span className="ofs-queue-meta">{formatTransferBytes(bytes)}{total > 0 ? ` / ${formatTransferBytes(total)}` : ''}{speed ? <span>{speed}</span> : null}</span>
+              {connectionError ? <span className="ofs-queue-status" role="status">{t('studio.queue.download.reconnecting')}</span> : null}
+              {actionError ? <span className="ofs-queue-status" role="alert">{actionError}</span> : null}
+              {!failed ? <progress className="ofs-queue-download-progress" max={100} value={phase === 'downloading' && percent !== null ? percent : undefined} aria-label={t('studio.settings.localGpu.setupProgress')} /> : null}
+            </span>
+          </div>
+          <span className="ofs-queue-item-actions">
+            {failed ? <button type="button" className="ofs-queue-retry" onClick={() => void download.start(presetId, variantId)}>{t('studio.preset.fit.localRetry')}</button> : null}
+            <button type="button" className="ofs-ghost-cancel ofs-queue-cancel" disabled={cancelling || setup.phase === 'saving'} onClick={() => void download.cancel()}>{t(cancelling ? 'studio.job.cancelling' : failed ? 'studio.queue.removeFinished' : 'studio.job.cancel')}</button>
+          </span>
+        </div>
+      </div>
+    </section>
   )
 }

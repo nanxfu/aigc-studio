@@ -879,6 +879,8 @@ export const en = {
   // ── Recent ────────────────────────────────────────────────────
   'studio.filmstrip.empty': 'Each batch you generate shows up here',
   'studio.filmstrip.offline': 'The cloud is not running yet',
+  'studio.filmstrip.offline.local-gpu': 'Local GPU is on standby',
+  'studio.filmstrip.offlineClosed.local-gpu': 'Local GPU is stopped',
   'studio.filmstrip.offlineClosed': 'The cloud is closed',
   // Stage 13: new-draft card, root-folded work cards and the version panel.
   'studio.filmstrip.newDraft': 'New drawing',
@@ -913,6 +915,15 @@ export const en = {
   // TopBar task queue panel: houses pipeline stages, queue status, and all generation jobs.
   'studio.queue.button': 'Queue',
   'studio.queue.title': 'Task queue',
+  'studio.queue.download.title': 'Model downloads',
+  'studio.queue.download.engine': 'Local inference engine',
+  'studio.queue.download.probing': 'Detecting graphics card…',
+  'studio.queue.download.checking': 'Checking files and free space…',
+  'studio.queue.download.downloading': 'Downloading…',
+  'studio.queue.download.saving': 'Finishing setup…',
+  'studio.queue.download.cancelling': 'Cancelling…',
+  'studio.queue.download.measuring': 'Measuring speed…',
+  'studio.queue.download.reconnecting': 'Progress connection lost. Reconnecting…',
   'studio.queue.summaryActive': '{count} active',
   'studio.queue.summaryMixed': '{active} active · {finished} to review',
   'studio.queue.summaryRecent': '{count} to review',

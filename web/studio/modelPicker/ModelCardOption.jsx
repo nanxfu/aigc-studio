@@ -15,6 +15,7 @@ import {
   localGpuNeededBytesOf,
 } from '../../../shared/local-gpu-assets.js'
 import { formatSeconds, formatText } from '../../logic/format.js'
+import { downloadProgressOf } from '../../logic/download.js'
 import { presetProviderRestrictionOf } from '../../logic/preset.js'
 import { Icon } from '../icons.jsx'
 import { ProviderIcon } from '../settings/providerIcons.jsx'
@@ -57,7 +58,6 @@ export function ModelCardOption({
   variantId,
   localDownload,
   hoveredPresetId,
-  noticePreset,
   isCloudKeyMissing,
   localVariantOf,
   modelStateOf,
@@ -67,7 +67,6 @@ export function ModelCardOption({
   onStartLocalDownload,
   onCancelLocalDownload,
   onRetryLocalDownload,
-  onUpdateNotice,
 }) {
   const localContext = provider === 'local-gpu'
   const selected = preset.id === active.id
@@ -94,11 +93,9 @@ export function ModelCardOption({
   const localUnavailable = localContext && !cloudVendorId && !modelState.supported
   const canSwitchFromLocal = Boolean(localUnavailable && autoSwitchTo)
   const localDownloading = localDownload?.presetId === preset.id
-    && (!targetLocalVariant || !localDownload?.variantId || localDownload.variantId === targetLocalVariant)
+    && (localDownload.variantId || 'full') === (targetLocalVariant || 'full')
   const localDownloadFailed = localDownloading && localDownload.phase === 'error'
-  const localDownloadPercent = localDownloading && localDownload.totalBytes > 0
-    ? Math.min(100, Math.round(100 * localDownload.downloadedBytes / localDownload.totalBytes))
-    : 0
+  const localDownloadPercent = localDownloading ? downloadProgressOf(localDownload).percent : null
   const catalogState = preset.cloud?.availability
   const catalogUnavailable = catalogState?.status === 'unavailable'
   const unavailable = providerBlocked || missingKey || (localUnavailable && !canSwitchFromLocal) || editBlocked || catalogUnavailable
@@ -198,8 +195,10 @@ export function ModelCardOption({
             localDownloadFailed ? (
               <span className="ofs-model-fit is-error">{t('studio.preset.localDownloadFailed')}</span>
             ) : localDownloading ? (
-              <span className="ofs-model-fit is-warn">
-                {formatText(t('studio.preset.fit.localDownloading'), { pct: localDownloadPercent })}
+              <span className="ofs-model-fit is-muted">
+                {localDownload.phase === 'downloading' && localDownloadPercent !== null
+                  ? formatText(t('studio.preset.fit.localDownloading'), { pct: localDownloadPercent })
+                  : t(`studio.queue.download.${localDownload.phase}`)}
               </span>
             ) : modelState.downloaded ? (
               <span className="ofs-model-fit is-ok">{t('studio.preset.fit.localReady')}</span>
@@ -292,16 +291,7 @@ export function ModelCardOption({
                         event.stopPropagation()
                         const nextVariantId = pickVariantForMode(preset, mode, provider, targetVariant, localGpu)
                         onSelectVariantDraft(preset.id, nextVariantId)
-                        if (!localContext) {
-                          onChoose(preset, nextVariantId)
-                        } else {
-                          const vReady = localGpuModelStateOf(preset.id, localGpu, nextVariantId).downloaded
-                          if (vReady && !localUnsupported) {
-                            onChoose(preset, nextVariantId)
-                          } else if (noticePreset?.id === preset.id) {
-                            onUpdateNotice(preset)
-                          }
-                        }
+                        onChoose(preset, nextVariantId)
                       }}
                     >
                       <span>{label}</span>
@@ -330,11 +320,7 @@ export function ModelCardOption({
                       onClick={(event) => {
                         event.stopPropagation()
                         onSelectVariantDraft(preset.id, vId)
-                        if (vReady && (!localContext || !localUnsupported)) {
-                          onChoose(preset, vId)
-                        } else if (localContext && noticePreset?.id === preset.id) {
-                          onUpdateNotice(preset)
-                        }
+                        onChoose(preset, vId)
                       }}
                     >
                       {vDownloading ? <i className="ofs-dot is-pending is-live" aria-hidden="true" /> : localContext && vReady ? <i className="ofs-dot is-ok" aria-hidden="true" /> : null}
@@ -353,7 +339,7 @@ export function ModelCardOption({
           <button
             type="button"
             className={`ofs-model-download${localDownloading && !localDownloadFailed ? ' is-busy' : ''}`}
-            disabled={Boolean(localDownload && !localDownloading) || localUnsupported || localDownload?.phase === 'cancelling'}
+            disabled={Boolean(localDownload && localDownload.phase !== 'error' && !localDownloading) || localUnsupported || (localDownloading && ['cancelling', 'saving'].includes(localDownload?.phase))}
             onClick={(event) => {
               event.stopPropagation()
               if (localDownloadFailed) onRetryLocalDownload(preset, targetLocalVariant)

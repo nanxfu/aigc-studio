@@ -22,6 +22,9 @@ const INITIAL_SNAPSHOT = {
   busyKey: '',
   cancelling: false,
   error: '',
+  bytesPerSecond: null,
+  connectionError: '',
+  actionError: '',
 }
 
 let snapshot = INITIAL_SNAPSHOT
@@ -31,6 +34,18 @@ let pollTimer = null
 let generation = 0
 let startPromise = null
 let lastTarget = { presetId: '', variantId: '' }
+let progressSample = null
+let refreshSequence = 0
+
+function progressRate(setup) {
+  const now = Date.now()
+  const bytes = Math.max(0, Number(setup.downloadedBytes) || 0)
+  const previous = progressSample
+  progressSample = { key: setup.presetId, phase: setup.phase, bytes, at: now }
+  if (setup.phase !== 'downloading' || !previous || previous.phase !== 'downloading' || previous.key !== setup.presetId || bytes < previous.bytes) return null
+  const elapsed = now - previous.at
+  return elapsed > 0 ? (bytes - previous.bytes) * 1000 / elapsed : snapshot.bytesPerSecond
+}
 
 function clearPoll() {
   if (pollTimer !== null) {
@@ -43,10 +58,10 @@ function notify() {
   for (const listener of [...subscribers]) listener(snapshot)
 }
 
-function notifyReady() {
+function notifyReady(phase = 'ready') {
   for (const listener of [...readyListeners]) {
     try {
-      void listener()
+      void Promise.resolve(listener({ phase })).catch(() => {})
     } catch {}
   }
 }
@@ -74,34 +89,47 @@ function schedulePoll(delay = POLL_MS) {
       snapshot = {
         ...snapshot,
         setup: nextSetup,
+        bytesPerSecond: progressRate(nextSetup),
+        connectionError: '',
         error: nextSetup.phase === 'error' ? (nextSetup.message || snapshot.error) : '',
       }
       notify()
       if (isPhaseActive(nextSetup)) {
         schedulePoll(POLL_MS)
       } else {
-        if (nextSetup.phase === 'ready' && prevPhase !== 'ready') notifyReady()
-        snapshot = { ...snapshot, working: false, busyKey: '', cancelling: false }
+        snapshot = { ...snapshot, working: false, busyKey: '', cancelling: false, actionError: '' }
         notify()
+        if (nextSetup.phase === 'ready' && prevPhase !== 'ready') notifyReady()
       }
       return
     }
+    snapshot = { ...snapshot, connectionError: result?.message || 'network', bytesPerSecond: null }
+    progressSample = null
+    notify()
     schedulePoll(1500)
   }, delay)
 }
 
 export async function refreshLocalGpuSetup(presetId = '', variantId = '') {
-  lastTarget = { presetId, variantId }
+  // 设置页的背景刷新不能改变正在下载的目标，也不能覆盖开始/取消操作。
+  if (snapshot.working || isPhaseActive(snapshot.setup)) return { ok: true, setup: snapshot.setup }
+  const sequence = ++refreshSequence
   const myGen = generation
   const result = await fetchLocalGpuSetup(presetId, variantId)
-  if (myGen !== generation) return result
+  if (myGen !== generation || sequence !== refreshSequence) return result
   if (result?.ok && result.setup) {
     const nextKey = result.setup.presetId || localGpuModelKeyOf(presetId, variantId)
+    const [targetPreset = '', targetVariant = ''] = nextKey.split('::')
+    lastTarget = { presetId: targetPreset, variantId: targetVariant }
+    progressSample = null
     snapshot = {
       ...snapshot,
       setup: { ...result.setup, ...(nextKey ? { presetId: nextKey } : {}) },
       busyKey: isPhaseActive(result.setup) ? nextKey : '',
       error: result.setup.phase === 'error' ? (result.setup.message || '') : '',
+      bytesPerSecond: null,
+      connectionError: '',
+      actionError: '',
     }
     notify()
     if (isPhaseActive(result.setup)) schedulePoll(POLL_MS)
@@ -113,11 +141,12 @@ export async function startLocalGpuSetup(presetId = '', variantId = '', initialS
   if (snapshot.working || isPhaseActive(snapshot.setup)) return { ok: false, busy: true, setup: snapshot.setup }
   clearPoll()
   const myGen = ++generation
+  progressSample = null
   const key = localGpuModelKeyOf(presetId, variantId)
   lastTarget = { presetId, variantId }
   snapshot = {
     setup: {
-      ...(snapshot.setup || {}),
+      ...((snapshot.setup?.presetId || '') === key ? snapshot.setup : {}),
       ...(initialSetup || {
         presetId: key,
         phase: 'checking',
@@ -130,6 +159,9 @@ export async function startLocalGpuSetup(presetId = '', variantId = '', initialS
     busyKey: key,
     cancelling: false,
     error: '',
+    bytesPerSecond: null,
+    connectionError: '',
+    actionError: '',
   }
   notify()
 
@@ -169,6 +201,8 @@ export async function startLocalGpuSetup(presetId = '', variantId = '', initialS
   const activeNow = isPhaseActive(nextSetup)
   snapshot = {
     setup: nextSetup,
+    bytesPerSecond: progressRate(nextSetup),
+    connectionError: '',
     working: false,
     busyKey: activeNow || nextSetup.phase === 'error' ? (nextSetup.presetId || key) : '',
     cancelling: false,
@@ -188,13 +222,18 @@ export async function cancelLocalGpuSetup(presetId = '', variantId = '') {
   if (snapshot.cancelling) return { ok: true, setup: snapshot.setup }
   clearPoll()
   const key = snapshot.busyKey || snapshot.setup?.presetId || localGpuModelKeyOf(presetId, variantId)
-  snapshot = { ...snapshot, cancelling: true, working: true }
+  // 立即作废旧开始请求和在途轮询，再等待 Host 登记完成后发送取消。
+  const myGen = ++generation
+  snapshot = { ...snapshot, cancelling: true, working: true, actionError: '' }
   notify()
+  // 清除“下载后选用”的意图，不触发完整 Host 刷新。
+  notifyReady('cancelling')
   if (startPromise) {
     try { await startPromise } catch {}
   }
-  const myGen = ++generation
-  const result = await controlLocalGpuSetup('cancel', presetId || key, variantId)
+  if (myGen !== generation) return { ok: false }
+  const [targetPreset = '', targetVariant = ''] = key.split('::')
+  const result = await controlLocalGpuSetup('cancel', targetPreset || presetId, targetVariant || variantId)
   if (myGen !== generation) return result
   if (!result?.ok) {
     const message = result?.message || ''
@@ -203,12 +242,21 @@ export async function cancelLocalGpuSetup(presetId = '', variantId = '') {
       working: false,
       cancelling: false,
       busyKey: key,
-      setup: snapshot.setup ? { ...snapshot.setup, presetId: snapshot.setup.presetId || key, phase: 'error', message } : { presetId: key, phase: 'error', message },
       error: message,
+      actionError: message || 'network',
     }
     notify()
+    if (isPhaseActive(snapshot.setup)) schedulePoll(POLL_MS)
     return result
   }
+  if (result.setup?.phase === 'ready' || isPhaseActive(result.setup)) {
+    snapshot = { ...snapshot, setup: result.setup, busyKey: isPhaseActive(result.setup) ? key : '', bytesPerSecond: null, working: false, cancelling: false, error: '', connectionError: '', actionError: '' }
+    notify()
+    if (isPhaseActive(result.setup)) schedulePoll(POLL_MS)
+    else notifyReady()
+    return result
+  }
+  progressSample = null
   snapshot = {
     setup: {
       ...(result.setup || {}),
@@ -222,18 +270,23 @@ export async function cancelLocalGpuSetup(presetId = '', variantId = '') {
     busyKey: '',
     cancelling: false,
     error: '',
+    bytesPerSecond: null,
+    connectionError: '',
+    actionError: '',
   }
   notify()
-  notifyReady()
+  notifyReady('idle')
   return result
 }
 
 export async function removeLocalGpuModel(presetId, variantId = '') {
   if (snapshot.working || isPhaseActive(snapshot.setup)) return { ok: false, code: 'busy', message: '' }
+  const myGen = ++generation
   const key = localGpuModelKeyOf(presetId, variantId)
   snapshot = { ...snapshot, working: true, busyKey: key, error: '' }
   notify()
   const result = await deleteLocalGpuModel(presetId, variantId)
+  if (myGen !== generation) return result
   if (!result?.ok) {
     snapshot = { ...snapshot, working: false, busyKey: '', error: result?.message || '' }
     notify()
@@ -247,7 +300,7 @@ export async function removeLocalGpuModel(presetId, variantId = '') {
     error: '',
   }
   notify()
-  notifyReady()
+  notifyReady('removed')
   return result
 }
 
@@ -256,19 +309,23 @@ export function resetLocalGpuSetupStore() {
   generation += 1
   startPromise = null
   lastTarget = { presetId: '', variantId: '' }
+  progressSample = null
+  refreshSequence += 1
   snapshot = INITIAL_SNAPSHOT
 }
 
-export function useLocalGpuSetup({ onReady = null } = {}) {
+export function useLocalGpuSetup({ onReady = null, onCancel = null } = {}) {
   const [current, setCurrent] = React.useState(() => snapshot)
   const onReadyRef = React.useRef(onReady)
   onReadyRef.current = onReady
+  const onCancelRef = React.useRef(onCancel)
+  onCancelRef.current = onCancel
 
   React.useEffect(() => {
     subscribers.add(setCurrent)
     setCurrent(snapshot)
-    const readyCb = () => onReadyRef.current?.()
-    if (onReadyRef.current) readyListeners.add(readyCb)
+    const readyCb = (event) => event.phase === 'cancelling' ? onCancelRef.current?.() : onReadyRef.current?.(event)
+    readyListeners.add(readyCb)
     return () => {
       subscribers.delete(setCurrent)
       readyListeners.delete(readyCb)
@@ -282,6 +339,9 @@ export function useLocalGpuSetup({ onReady = null } = {}) {
     busyKey: current.busyKey,
     cancelling: current.cancelling,
     error: current.error,
+    bytesPerSecond: current.bytesPerSecond,
+    connectionError: current.connectionError,
+    actionError: current.actionError,
     active: current.working || isPhaseActive(current.setup),
     refresh: refreshLocalGpuSetup,
     start: startLocalGpuSetup,

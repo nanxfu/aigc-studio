@@ -78,7 +78,7 @@ try {
   tree = await client.rerenderRaw()
   const q8 = findNodes(tree, n => n.type === 'button' && n.props['aria-label']?.endsWith(' · Q8'))[0]
   assert.equal(q8.props['aria-pressed'], true, '准备入口传入Q4后仍能手动选择未下载Q8')
-  assert.equal(selected.length, 0, '未下载本机精度先只切换准备候选，不提前改当前运行档')
+  assert.deepEqual(selected, [{ id: flux.id, variantId: 'quality-q8', keepOpen: true }], '明确点击未下载精度也同步选择；保持下载说明展开，下载动作仍独立')
   assert.ok(!collectText(tree).join('').includes('~10.2秒'), '本机不得沿用云端极速实测')
   assert.deepEqual(findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip')).map(n => collectText(n).join('')), ['Q4', 'Q8'], '只显示当前左栏档位对应的量化精度')
   assert.equal(findNodes(tree, n => n.props?.['data-variant-mode']).length, 0, '模型卡没有版本行或二维表格')

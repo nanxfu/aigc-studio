@@ -538,11 +538,11 @@ await check('模型卡：统一开源列表不重复，按当前 provider 展示
     now: NOW,
     testBuild: true,
     responses: {
-      '/api/local-gpu/setup': () => ({
+      '/api/local-gpu/setup': (call) => ({
         ok: true,
         setup: {
           supported: true,
-          phase: 'checking',
+          phase: call.body?.action === 'cancel' ? 'idle' : 'checking',
           presetId: 'flux2-klein-4b',
           downloadedBytes: 0,
           totalBytes: 2_460_378_560,

@@ -305,7 +305,7 @@ export function qualityModesOf(preset) {
 export function activeQualityModeOf(preset, variantId) {
   const raw = typeof variantId === 'string' ? variantId.trim() : ''
   const option = raw && raw !== AUTO_VARIANT_ID ? (optionOf(preset, raw) || variantOf(preset, raw)) : null
-  if (option && option.mode === 'quality') return 'quality'
+  if (option?.mode === 'quality' || localGpuAssetOf(preset?.id, raw)?.mode === 'quality') return 'quality'
   return baseModeOf(preset)
 }
 

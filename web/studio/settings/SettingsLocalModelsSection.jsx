@@ -23,6 +23,7 @@ import {
 import { useLocalGpuSetup } from '../../hooks/useLocalGpuSetup.js'
 import { normalizeLocalGpuView } from '../../logic/localGpu.js'
 import { formatText } from '../../logic/format.js'
+import { downloadProgressOf, formatTransferBytes } from '../../logic/download.js'
 import { Icon } from '../icons.jsx'
 import { LocalModelStorageField } from './LocalModelStorageField.jsx'
 import { settingsErrorText } from '../../logic/settings.js'
@@ -156,7 +157,7 @@ export function SettingsLocalModelsSection({
       presetId: item.key,
       phase: 'checking',
       downloadedBytes: 0,
-      totalBytes: neededBytes || item.bytes,
+      totalBytes: (neededBytes || item.bytes) + (!localGpu?.engineReady ? Number(localGpu?.engineBytes) || 0 : 0),
       message: '',
     })
     if (aliveRef.current && res && !res.ok && res.message) setGpuError(res.message)
@@ -208,14 +209,17 @@ export function SettingsLocalModelsSection({
             const hasSharedDiscount = !ready && neededBytes > 0 && neededBytes < item.bytes
             const totalBytes = Number(gpuSetup.setup?.totalBytes) || neededBytes || item.bytes
             const downloadedBytes = Number(gpuSetup.setup?.downloadedBytes) || 0
-            const pct = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0
+            const pct = downloadProgressOf({ ...gpuSetup.setup, totalBytes, downloadedBytes }).percent
+            const downloadPhase = gpuSetup.cancelling ? 'cancelling' : gpuSetup.setup?.phase || 'checking'
             const minVramGb = item.minVramMb ? (item.minVramMb / 1024).toFixed(1).replace(/\.0$/, '') : ''
             const vramTight = Boolean(vramGb > 0 && item.minVramMb && vramGb * 1024 < item.minVramMb)
-            const badgeClass = ready ? 'is-ok' : isDownloading ? 'is-warn' : isError ? 'is-error' : ''
+            const badgeClass = ready ? 'is-ok' : isError ? 'is-error' : ''
             const statusText = ready
               ? t('settings.localModels.status.ready')
               : isDownloading
-                ? formatText(t('settings.localModels.status.downloading'), { pct })
+                ? downloadPhase === 'downloading' && pct !== null
+                  ? formatText(t('settings.localModels.status.downloading'), { pct })
+                  : t(`studio.queue.download.${downloadPhase}`)
                 : isError
                   ? t('settings.localModels.status.error')
                   : t('settings.localModels.status.missing')
@@ -238,10 +242,10 @@ export function SettingsLocalModelsSection({
                     <progress
                       className="ofs-local-model-progress"
                       aria-label={formatText(t('settings.localModels.downloadProgress'), { model: item.label })}
-                      value={totalBytes > 0 ? pct : undefined}
+                      value={downloadPhase === 'downloading' && pct !== null ? pct : undefined}
                       max={100}
                     />
-                    <span className="ofs-local-model-meta">{formatBytes(downloadedBytes)}{totalBytes > 0 ? ` / ${formatBytes(totalBytes)}` : ''}</span>
+                    <span className="ofs-local-model-meta">{formatBytes(downloadedBytes)}{totalBytes > 0 ? ` / ${formatBytes(totalBytes)}` : ''}{downloadPhase === 'downloading' && Number.isFinite(gpuSetup.bytesPerSecond) ? ` · ${formatTransferBytes(gpuSetup.bytesPerSecond)}/s` : ''}</span>
                   </div>
                 ) : null}
                 {isError && gpuSetup.setup?.message ? (
@@ -264,7 +268,7 @@ export function SettingsLocalModelsSection({
                       <button
                         type="button"
                         className="ofs-chip"
-                        disabled={gpuSetup.cancelling}
+                        disabled={gpuSetup.cancelling || gpuSetup.setup?.phase === 'saving'}
                         onClick={() => void gpuSetup.cancel(item.presetId, item.variantId)}
                       >
                         {t('studio.preset.fit.localCancel')}
@@ -321,18 +325,14 @@ export function SettingsLocalModelsSection({
             const task = item.task || LOCAL_MODELS.find(model => model.id === item.id)?.task
             const tool = { vision: 'pixel-snap', cutout: 'cutout', depth: 'depth-fx', upscale: 'upscale' }[task]
             const knownTotal = Number(item.totalBytes) > 0
-            const pct = knownTotal
-              ? Math.min(100, Math.round(((item.downloadedBytes || 0) / item.totalBytes) * 100))
-              : 0
+            const pct = downloadProgressOf({ ...item, phase: item.status }).percent
             const badgeClass = item.disabled
               ? 'is-warn'
               : item.status === 'ready'
                 ? 'is-ok'
                 : item.status === 'error'
                   ? 'is-error'
-                  : item.status === 'downloading'
-                    ? 'is-warn'
-                    : ''
+                  : ''
             const statusText = item.disabled
               ? (item.disabledBy === 'env'
                   ? t('settings.localModels.status.disabledEnv')

@@ -1960,6 +1960,21 @@
   background: var(--ofs-accent);
 }
 
+.ofs-queue-download .ofs-queue-item-main { cursor: default; }
+.ofs-queue-download-progress {
+  width: 100%;
+  height: 4px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: var(--ofs-r-pill);
+  overflow: hidden;
+  accent-color: var(--ofs-accent);
+  background: var(--ofs-hairline);
+}
+.ofs-queue-download-progress::-webkit-progress-bar { background: var(--ofs-hairline); }
+.ofs-queue-download-progress::-webkit-progress-value { background: var(--ofs-accent); }
+.ofs-queue-download-progress::-moz-progress-bar { background: var(--ofs-accent); }
+
 .ofs-queue-cancel,
 .ofs-queue-retry {
   flex: 0 0 auto;

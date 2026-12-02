@@ -82,7 +82,7 @@ export function ModelPickerDetails({
       ? evaluatePresetLocalFit(target, hardware.evaluation, localGpu)
       : null
     const modelState = modelStateOf(target)
-    const canDownload = provider === 'local-gpu' && !target.cloud && modelState.downloadable && !modelState.downloaded && localFit?.verdict !== 'unsupported' && !localDownload
+    const canDownload = provider === 'local-gpu' && !target.cloud && modelState.downloadable && !modelState.downloaded && localFit?.verdict !== 'unsupported' && (!localDownload || localDownload.phase === 'error')
     const targetProvider = target.cloud?.vendor
       ? 'cloud-api'
       : (provider === 'local-gpu' && modelState.supported && localFit?.verdict !== 'unsupported'
@@ -91,6 +91,7 @@ export function ModelPickerDetails({
     const isDownloadBusyNotice = Boolean(
       provider === 'local-gpu'
       && localDownload
+      && localDownload.phase !== 'error'
       && localDownload.presetId
       && localDownload.presetId !== target.id
       && !target.cloud?.vendor,

@@ -1858,22 +1858,21 @@ export function useStudio(props) {
     if (ui.error && ui.error.code === 'model_gated' && pending) {
       const gatedOverrides = retryOverrides(pending)
       if (gatedOverrides) {
-        generate(gatedOverrides, { source: 'retry' })
-        return
+        return generate(gatedOverrides, { source: 'retry' })
       }
     }
     const focused = control.focusedJob
     const focusedParams = focused && focused.params && typeof focused.params === 'object' ? focused.params : null
     if (focusedParams && focusedParams.reference) {
       ui.showToast(t('studio.imageTool.retryMoved'))
-      return
+      return false
     }
     const overrides = retryOverrides(focused) || (pending ? retryOverrides(pending) : null)
     if (!overrides) {
       ui.showToast(t('workbench.needPrompt'))
-      return
+      return false
     }
-    generate(overrides, { source: 'retry' })
+    return generate(overrides, { source: 'retry' })
   }
 
   /** OOM 指引卡上的「重置参数」：表单回到当前活跃预设的安全默认档，并清掉当前错误。 */

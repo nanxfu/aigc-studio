@@ -3,6 +3,7 @@
 import React from 'react'
 
 import { PROVIDER_IDS } from '../../shared/contract.js'
+import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
 import { usePresence } from './hooks/usePresence.js'
@@ -30,6 +31,11 @@ export function TopBar(props) {
   const list = Array.isArray(presets) ? presets : []
   const hasVideoPresets = list.some((item) => item && item.mediaType === 'video')
   const creationMode = props.form?.creationMode || (fields.mediaType === 'video' ? 'video' : 'image')
+  // 顶栏跨创作/作品库常驻，保持下载轮询与队列入口不随模型卡卸载而消失。
+  const gpuSetup = useLocalGpuSetup({ onReady: compute.refreshState })
+  React.useEffect(() => { void gpuSetup.refresh() }, [])
+  const hasDownload = Boolean(gpuSetup.setup && (gpuSetup.cancelling || ['probing', 'checking', 'downloading', 'saving', 'error'].includes(gpuSetup.setup.phase)))
+  const downloadActiveCount = hasDownload && gpuSetup.setup.phase !== 'error' ? 1 : 0
 
   // 顶栏跟随当前选择的算力来源（compute.provider），确保在下拉里切换后端后立刻反映到胶囊与弹层；
   // 若旧会话仍在另一家后端运行，通过 pendingSwitchFrom 在弹层内提示「下次生成或启动时自动切换」。
@@ -123,16 +129,16 @@ export function TopBar(props) {
   const queueJobs = Array.isArray(compute.queueJobs) ? compute.queueJobs : pendingJobs
   const justQueued = Boolean(actions && actions.justQueuedAt)
   const queueFlying = Boolean(actions && actions.queueFly)
-  const showQueue = queueJobs.length > 0
+  const showQueue = queueJobs.length > 0 || hasDownload
     || Boolean(status.transient)
     || Boolean(compute.queueNotice)
     || justQueued
     || queueFlying
     || queueOpen
-  const queueBadgeCount = pendingJobs.length > 0 ? pendingJobs.length : retainedJobs.length
-  const retainedHasFailure = retainedJobs.some((job) => job && job.status === 'failed')
+  const queueBadgeCount = pendingJobs.length + downloadActiveCount > 0 ? pendingJobs.length + downloadActiveCount : retainedJobs.length + Number(hasDownload)
+  const retainedHasFailure = retainedJobs.some((job) => job && job.status === 'failed') || (hasDownload && gpuSetup.setup.phase === 'error')
   const computeTone = status.tone === 'warn' && !status.queueLevel ? 'pending' : status.tone
-  const queueProcessing = pendingJobs.some((job) => job && !['queued', 'waiting-session'].includes(job.status))
+  const queueProcessing = downloadActiveCount > 0 || pendingJobs.some((job) => job && !['queued', 'waiting-session'].includes(job.status))
   // 三段式导航（M4.2a）：创作（含下拉类型菜单）/ 工坊 / 作品库。菜单展开时高亮仍落在「创作」上。
   const creationActive = creationMenuOpen || view === 'studio'
   useSlidingThumb(
@@ -672,7 +678,7 @@ export function TopBar(props) {
               <button
                 ref={queueBtnRef}
                 type="button"
-                className={`ofs-queue-btn${pendingJobs.length > 0 ? ' is-busy' : ''}${compute.queueNotice ? ' is-stalled' : ''}`}
+                className={`ofs-queue-btn${pendingJobs.length + downloadActiveCount > 0 ? ' is-busy' : ''}${compute.queueNotice ? ' is-stalled' : ''}`}
                 data-queue-target="true"
                 data-just-queued={justQueued ? 'true' : undefined}
                 title={t('studio.queue.title')}
@@ -690,9 +696,9 @@ export function TopBar(props) {
                   })
                 }}
               >
-                {pendingJobs.length > 0 || status.transient || compute.queueNotice || justQueued || queueFlying ? (
+                {pendingJobs.length + downloadActiveCount > 0 || status.transient || compute.queueNotice || justQueued || queueFlying ? (
                   <i className={`ofs-dot ${compute.queueNotice ? 'is-warn' : queueProcessing ? 'is-pending is-live' : 'is-idle'}`} aria-hidden="true" />
-                ) : retainedJobs.length > 0 ? (
+                ) : retainedJobs.length > 0 || hasDownload ? (
                   <i className={`ofs-dot ${retainedHasFailure ? 'is-error' : 'is-ok'}`} aria-hidden="true" />
                 ) : (
                   <Icon name="clock" size={14} />
@@ -710,6 +716,7 @@ export function TopBar(props) {
                 t={t}
                 open={queueOpen}
                 compute={compute}
+                localDownload={hasDownload ? gpuSetup : null}
                 library={library}
                 actions={actions}
                 guidance={props.guidance}
@@ -734,6 +741,7 @@ export function TopBar(props) {
             session={compute.session}
             imageApi={compute.imageApi}
             localGpu={compute.localGpu}
+            downloadInQueue
             hardware={compute.hardware}
             requiresImageEdit={Boolean(
               fields.reference
@@ -763,6 +771,7 @@ export function TopBar(props) {
               openSettings(pillRef.current, 'compute', target)
             }}
             onChange={(next, meta) => {
+              ui?.clearModelPickerRequest?.()
               const targetProvider = meta && meta.switchToProvider ? meta.switchToProvider : ''
               const nextVariantId = meta && typeof meta.variantId === 'string' ? meta.variantId.trim() : ''
               const effectiveProvider = targetProvider || compute.provider || ''
@@ -789,7 +798,7 @@ export function TopBar(props) {
                   : fields
                 patchForm(variantSelectPatch(next, nextVariantId, baseForm, effectiveProvider, compute.localGpu))
               }
-              setModelOpen(false)
+              if (!meta?.keepOpen) setModelOpen(false)
             }}
           /> : null}
 

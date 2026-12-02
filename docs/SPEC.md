@@ -318,7 +318,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/local-gpu/config` | 保存本机 GPU 配置到应用数据目录 `local-gpu.json`（`serverPath` / `modelPath` / `vaePath` / `paramsBackend` / `models` 等） |
 | POST | `/api/local-gpu/loras/import` | `{ path, family, basePresetId?, compatibleModes? }` 导入本机 `.safetensors`（16 B–2 GiB），校验文件头与张量偏移，返回 `{ ok, lora: { source: 'local', assetId, name, family, basePresetId, compatibleModes, bytes } }`；SHA-256 托管，原文件可移动，仅限本机挂载 |
 | POST | `/api/local-gpu/probe` | 探测本机 GPU 设备与权重文件状态（`sd-server --list-devices` / `vulkaninfo` 降级，不启动长驻进程） |
-| GET | `/api/local-gpu/setup` | 查询 Windows x64 本机 GPU 自动准备状态；可传 `presetId` / `variantId`，按所选挡位读取就绪与进度 |
+| GET | `/api/local-gpu/setup` | 查询 Windows x64 本机 GPU 自动准备状态；可传 `presetId` / `variantId`，按所选挡位读取就绪与进度。未指定目标时报告当前准备模型/变体及真实阶段，失败后保留目标和原因，供全局下载队列恢复 |
 | POST | `/api/local-gpu/setup` | `{ action: 'start'|'cancel', presetId?, variantId? }` 校验下载或取消保留断点；缺省只准备引擎。共享 VAE/编码器校验后跳过，磁盘预算和进度只计缺失文件 |
 | POST | `/api/local-gpu/models/delete` | `{ presetId, variantId? }` 清理指定本机生图模型/变体权重并更新 `local-gpu.json`；其他已配置挡位仍在复用的共享文件自动保留 |
 | POST | `/api/agent/chat` | 创作 Agent 对话（SSE；请求体 `{ messages, system?, stream?, stage?, references?, locale?, presetId?, cfg? }`） |

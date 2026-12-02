@@ -150,6 +150,8 @@ export function createLocalGpuSetup({
 
   async function snapshot(presetId = state.presetId) {
     await restore()
+    // 无目标查询用于全局队列/设置；报告真实目标，也保留失败后的重试入口。
+    if (!presetId) presetId = state.presetId
     const backend = await engineBackend()
     const dir = modelsDir() || (root ? join(root, 'models') : '')
     const engineIsReady = await engineReady(backend)
@@ -379,6 +381,9 @@ export function createLocalGpuSetup({
     if (active && state.phase !== 'saving') {
       active.controller.abort()
       await active.promise
+    }
+    if (!active && state.phase === 'error') {
+      state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
     }
     return snapshot(presetId)
   }

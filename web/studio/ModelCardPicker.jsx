@@ -25,6 +25,7 @@ import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { refreshImageModels } from '../api/resources.js'
 import { runConditionsOf } from '../logic/runConditions.js'
 import { formatText } from '../logic/format.js'
+import { downloadProgressOf } from '../logic/download.js'
 import {
   defaultModelTabIdOf,
   precisionOptionsOf,
@@ -75,6 +76,7 @@ export function ModelCardPicker(props) {
     onSwitchProvider = null,
     onLocalGpuChanged = null,
     onCatalogChanged = null,
+    downloadInQueue = false,
     requestedPresetId = '',
     requestedVariantId,
     variantId = '',
@@ -150,9 +152,12 @@ export function ModelCardPicker(props) {
     }
   }
 
-  const handleSetupReady = React.useCallback(async () => {
-    try { await onLocalGpuChanged?.() } catch {}
+  const handleSetupReady = React.useCallback(async ({ phase } = {}) => {
     const pending = pendingLocalSelectRef.current
+    if (phase !== 'ready') pendingLocalSelectRef.current = null
+    if (phase === 'cancelling') return
+    try { await onLocalGpuChanged?.() } catch {}
+    if (phase !== 'ready' || !pending || pendingLocalSelectRef.current !== pending) return
     pendingLocalSelectRef.current = null
     if (pending?.preset && onChange) {
       onChange(pending.preset, pending.variantId ? { variantId: pending.variantId } : undefined)
@@ -160,12 +165,12 @@ export function ModelCardPicker(props) {
     }
   }, [onLocalGpuChanged, onChange, onOpenChange])
 
-  const gpuSetup = useLocalGpuSetup({ onReady: handleSetupReady })
+  const gpuSetup = useLocalGpuSetup({ onReady: handleSetupReady, onCancel: () => { pendingLocalSelectRef.current = null } })
   const rawSetupKey = typeof gpuSetup.setup?.presetId === 'string' && gpuSetup.setup.presetId.trim()
     ? gpuSetup.setup.presetId.trim()
     : (typeof gpuSetup.busyKey === 'string' ? gpuSetup.busyKey.trim() : '')
   const [setupPresetId, setupVariantPart = ''] = rawSetupKey ? rawSetupKey.split('::') : ['', '']
-  const setupVariantId = setupVariantPart || (setupPresetId === 'flux2-klein-4b' ? 'local-q4' : '')
+  const setupVariantId = setupVariantPart || (setupPresetId === 'flux2-klein-4b' ? 'local-q4' : 'full')
   const localDownload = gpuSetup.setup && setupPresetId && (
     ['probing', 'checking', 'downloading', 'saving'].includes(gpuSetup.setup.phase)
     || gpuSetup.cancelling
@@ -173,6 +178,7 @@ export function ModelCardPicker(props) {
   )
     ? {
         ...gpuSetup.setup,
+        connectionError: gpuSetup.error || gpuSetup.connectionError,
         phase: gpuSetup.cancelling ? 'cancelling' : gpuSetup.setup.phase,
         presetId: setupPresetId,
         variantId: setupVariantId,
@@ -276,6 +282,9 @@ export function ModelCardPicker(props) {
     setSelectedLocalVariants({})
   }, [provider])
 
+  React.useEffect(() => () => { pendingLocalSelectRef.current = null }, [])
+  React.useEffect(() => { pendingLocalSelectRef.current = null }, [value, variantId])
+
   React.useEffect(() => {
     if (activeTabId !== 'all' && !tabs.some((tab) => tab.id === activeTabId)) {
       setActiveTabId('all')
@@ -354,7 +363,7 @@ export function ModelCardPicker(props) {
       ? evaluatePresetLocalFit(target, hardware.evaluation, localGpu)
       : null
     if (provider === 'local-gpu' && !target.cloud?.vendor) {
-      if (localDownload && localDownload.presetId && localDownload.presetId !== target.id) {
+      if (localDownload && localDownload.phase !== 'error' && localDownload.presetId && localDownload.presetId !== target.id) {
         const activeTarget = list.find((item) => item.id === localDownload.presetId)
         return formatText(t('studio.preset.localDownloadBusy'), {
           model: activeTarget ? shortOf(activeTarget) : localDownload.presetId,
@@ -396,22 +405,13 @@ export function ModelCardPicker(props) {
     pendingLocalSelectRef.current = { preset, variantId: downloadVariantId }
     const neededBytes = localGpuNeededBytesOf(asset, localGpu)
     const initialTotalBytes = (neededBytes || asset.bytes) + (!localGpu?.engineReady && Number.isFinite(Number(localGpu?.engineBytes)) ? Number(localGpu.engineBytes) : 0)
-    const started = await gpuSetup.start(preset.id, paramVariantId, {
+    await gpuSetup.start(preset.id, paramVariantId, {
       presetId: paramVariantId ? `${preset.id}::${paramVariantId}` : preset.id,
       phase: 'checking',
       downloadedBytes: 0,
       totalBytes: initialTotalBytes,
       message: '',
     })
-    if (started?.ok && started.setup?.phase === 'ready' && pendingLocalSelectRef.current) {
-      const pending = pendingLocalSelectRef.current
-      pendingLocalSelectRef.current = null
-      try { await onLocalGpuChanged?.() } catch {}
-      if (pending?.preset && onChange) {
-        onChange(pending.preset, pending.variantId ? { variantId: pending.variantId } : undefined)
-        onOpenChange(false)
-      }
-    }
   }
 
   async function cancelLocalDownload() {
@@ -432,10 +432,6 @@ export function ModelCardPicker(props) {
       return
     }
     const chosenVariantId = explicitVariantId !== null ? explicitVariantId : localVariantOf(preset)
-    if (localDownload?.presetId === preset.id && localDownload.variantId === chosenVariantId && localDownload.phase === 'error') {
-      retryLocalDownload(preset, chosenVariantId)
-      return
-    }
     const autoSwitchTo = autoSwitchTargetOf(preset, provider, configuredProviderSet, session, isCloudKeyMissing, localGpu)
     const asset = localGpuAssetOf(preset.id, chosenVariantId)
     const localFit = provider === 'local-gpu' && hardware?.evaluation
@@ -452,6 +448,11 @@ export function ModelCardPicker(props) {
       return
     }
     if (provider === 'local-gpu' && !preset.cloud?.vendor && asset?.available && localFit?.verdict !== 'unsupported' && !modelState.downloaded) {
+      if (explicitVariantId !== null && !isBlockedByActiveEdit(preset, requiresImageEdit)) {
+        // 明确点击精度就是选择；下载是独立动作。预检时仍保留用户选中的档位。
+        pendingLocalSelectRef.current = null
+        onChange?.(preset, { variantId: chosenVariantId, keepOpen: true })
+      }
       setNoticePreset(preset)
       return
     }
@@ -591,7 +592,6 @@ export function ModelCardPicker(props) {
       variantId={variantId}
       localDownload={localDownload}
       hoveredPresetId={hoveredPresetId}
-      noticePreset={noticePreset}
       isCloudKeyMissing={isCloudKeyMissing}
       localVariantOf={localVariantOf}
       modelStateOf={modelStateOf}
@@ -603,7 +603,6 @@ export function ModelCardPicker(props) {
       onStartLocalDownload={startLocalDownload}
       onCancelLocalDownload={cancelLocalDownload}
       onRetryLocalDownload={retryLocalDownload}
-      onUpdateNotice={setNoticePreset}
     />
   )
 
@@ -758,7 +757,7 @@ export function ModelCardPicker(props) {
 
       {localDownload || menuPresence.mounted ? (
         <div className="ofs-model-popovers">
-          {localDownload ? (
+          {localDownload && (open || !downloadInQueue) ? (
             <div className="ofs-model-download-status" role="status">
               <span className="ofs-model-notice-text">
                 {nameOf(list.find((item) => item.id === localDownload.presetId) || { id: localDownload.presetId })}
@@ -767,16 +766,16 @@ export function ModelCardPicker(props) {
                   ? localDownload.message || t('studio.preset.localDownloadFailed')
                   : localDownload.phase === 'cancelling'
                     ? t('studio.preset.localCancelling')
-                    : formatText(t('studio.preset.fit.localDownloading'), {
-                        pct: localDownload.totalBytes > 0
-                          ? Math.min(100, Math.round(100 * localDownload.downloadedBytes / localDownload.totalBytes))
-                          : 0,
-                      })}
+                    : localDownload.connectionError || (localDownload.phase !== 'downloading'
+                        ? t(`studio.queue.download.${localDownload.phase}`)
+                        : downloadProgressOf(localDownload).percent === null
+                          ? t('studio.queue.download.downloading')
+                          : formatText(t('studio.preset.fit.localDownloading'), { pct: downloadProgressOf(localDownload).percent }))}
               </span>
               <button
                 type="button"
                 className="ofs-model-download"
-                disabled={localDownload.phase === 'cancelling'}
+                disabled={['cancelling', 'saving'].includes(localDownload.phase)}
                 onClick={() => void cancelLocalDownload()}
               >
                 {t('studio.preset.fit.localCancel')}

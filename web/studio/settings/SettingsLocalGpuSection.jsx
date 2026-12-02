@@ -11,6 +11,7 @@
 import React from 'react'
 
 import { formatText } from '../../logic/format.js'
+import { downloadProgressOf } from '../../logic/download.js'
 import { Icon } from '../icons.jsx'
 import { LocalModelStorageField } from './LocalModelStorageField.jsx'
 import { ProviderIcon } from './providerIcons.jsx'
@@ -35,9 +36,7 @@ export function SettingsLocalGpuSection({
   const profile = hardware?.evaluation?.profile || null
   const tier = hardware?.evaluation?.tier || null
   const probeErrors = Array.isArray(probe?.errors) ? probe.errors : []
-  const setupPercent = setup?.totalBytes > 0
-    ? Math.min(100, Math.round(100 * setup.downloadedBytes / setup.totalBytes))
-    : 0
+  const setupPercent = downloadProgressOf(setup || {}).percent
 
   return (
     <div className="ofs-settings-subpanel ofs-local-gpu-panel" data-testid="local-gpu-settings">
@@ -66,7 +65,7 @@ export function SettingsLocalGpuSection({
           </div>
           <div className="ofs-local-gpu-setup-actions">
             {setupBusy ? (
-              <button type="button" className="ofs-chip" onClick={onCancelSetup} disabled={setupWorking}>
+              <button type="button" className="ofs-chip" onClick={onCancelSetup} disabled={setupWorking || setup?.phase === 'saving'}>
                 {t('studio.settings.localGpu.setupCancel')}
               </button>
             ) : (

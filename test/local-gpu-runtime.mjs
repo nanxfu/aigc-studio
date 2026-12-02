@@ -258,6 +258,8 @@ async function main() {
     })
     await limited.start(LOCAL_GPU_PRESET)
     await until('空间不足提前终止下载', async () => (await limited.snapshot()).phase === 'error')
+    const globalError = await limited.snapshot('')
+    check('全局查询保留失败模型及错误原因', globalError.phase === 'error' && globalError.presetId === LOCAL_GPU_PRESET && Boolean(globalError.message))
     check('磁盘不足时不触碰引擎或下载', downloaded.length === 3, String(downloaded.length))
     await rm(limitedRoot, { recursive: true, force: true })
 
@@ -278,6 +280,8 @@ async function main() {
     })
     await cancelable.start(LOCAL_GPU_PRESET)
     await until('下载进入可取消状态', async () => (await cancelable.snapshot()).phase === 'downloading')
+    const globalDownload = await cancelable.snapshot('')
+    check('无目标全局查询返回真实在途模型与下载阶段', globalDownload.presetId === LOCAL_GPU_PRESET && globalDownload.phase === 'downloading')
     await cancelable.cancel()
     check('取消保留可恢复状态', (await cancelable.snapshot()).phase === 'idle')
     releaseDownload?.()

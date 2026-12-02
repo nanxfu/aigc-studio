@@ -53,6 +53,7 @@ import { useKaggleLogin } from './studio/hooks/useKaggleLogin.js'
 import { useStudioUi } from './studio/hooks/useStudioUi.js'
 import { useLatestPreview } from './studio/hooks/useLatestPreview.js'
 import { useStudio } from './studio/useStudio.js'
+import { useLocalGpuSetup } from './hooks/useLocalGpuSetup.js'
 
 export const __test = {
   dict,
@@ -73,6 +74,7 @@ export const __test = {
     useStudioUi,
     useLatestPreview,
     useStudio,
+    useLocalGpuSetup,
   },
   components: {
     Studio,

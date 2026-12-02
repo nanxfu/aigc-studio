@@ -28,7 +28,7 @@ import { useNow } from '../hooks/useNow.js'
 import { formatDuration, formatText, jobElapsed } from '../logic/format.js'
 import { isJobCancellable, isJobCancelling, jobCardClass } from '../logic/jobs.js'
 import { buildLineage, lineagePanelRows, workDraftSummary } from '../logic/lineage.js'
-import { jobProgressText, providerLabelOf } from '../logic/status.js'
+import { jobProgressText, providerLabelOf, providerText } from '../logic/status.js'
 import { DraftCard } from './filmstrip/DraftCard.jsx'
 import { VersionPanel } from './filmstrip/VersionPanel.jsx'
 import { motionAllowed } from './workMotion.js'
@@ -529,11 +529,11 @@ export function Filmstrip(props) {
               </div>
               <span>
                 {sessionState === 'absent'
-                  ? (stopped ? t('studio.filmstrip.offlineClosed') : t('studio.filmstrip.offline'))
+                  ? providerText(t, stopped ? 'studio.filmstrip.offlineClosed' : 'studio.filmstrip.offline', compute.provider)
                   : t('studio.filmstrip.empty')}
                 {sessionState === 'absent' ? (
                   <button type="button" className="ofs-link" onClick={startSession}>
-                    {t('studio.compute.start')}
+                    {providerText(t, 'studio.compute.start', compute.provider)}
                   </button>
                 ) : null}
               </span>

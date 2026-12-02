@@ -1329,7 +1329,7 @@ await check('渲染：显式新建绘图态——舞台取景框 + 作品条草�
     tree = await client.rerenderRaw()
     buttonByText(tree, '新建创作').props.onClick()
     tree = await client.rerenderRaw()
-    assert.equal(nodesByClass(tree, 'ofs-draft-card').length, 2, '新建创作后新画布与旧草稿分别保留')
+    assert.equal(nodesByClass(tree, 'ofs-draft-card').length, 1, '只改画幅和张数的空画布不另存一份草稿，新建创作保留一个画布入口')
     assert.equal(nodesByClass(tree, 'ofs-stage--draft').length, 1, '点新建创作后回到新建取景框')
   } finally {
     client.unmount()

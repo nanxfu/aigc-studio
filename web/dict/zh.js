@@ -879,6 +879,8 @@ export const zh = {
   // ── 最近生成 ─────────────────────────────────────────────────
   'studio.filmstrip.empty': '生成的每一批作品会显示在这里',
   'studio.filmstrip.offline': '云端尚未启动',
+  'studio.filmstrip.offline.local-gpu': '本机 GPU 待机中',
+  'studio.filmstrip.offlineClosed.local-gpu': '本机 GPU 已停止',
   'studio.filmstrip.offlineClosed': '云端已关闭',
   // 阶段十三：新建草稿卡、按根折叠的作品卡与版本派生面板。
   'studio.filmstrip.newDraft': '新建绘图',
@@ -913,6 +915,15 @@ export const zh = {
   // 顶栏任务队列面板：收纳流水线、排队状态与全部生成任务。
   'studio.queue.button': '队列',
   'studio.queue.title': '任务队列',
+  'studio.queue.download.title': '模型下载',
+  'studio.queue.download.engine': '本机推理引擎',
+  'studio.queue.download.probing': '正在检测显卡…',
+  'studio.queue.download.checking': '正在校验文件与磁盘空间…',
+  'studio.queue.download.downloading': '正在下载…',
+  'studio.queue.download.saving': '正在完成配置…',
+  'studio.queue.download.cancelling': '正在取消…',
+  'studio.queue.download.measuring': '正在测量速度…',
+  'studio.queue.download.reconnecting': '进度连接中断，正在重连…',
   'studio.queue.summaryActive': '{count} 个进行中',
   'studio.queue.summaryMixed': '{active} 个进行中 · {finished} 条待看',
   'studio.queue.summaryRecent': '{count} 条待看',
