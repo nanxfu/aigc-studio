@@ -53,7 +53,12 @@ jobs:
           provenance: false
       - name: Pull published image
         if: inputs.push
-        run: docker pull "${{ steps.image.outputs.tag }}"
+        run: |
+          for attempt in 1 2 3; do
+            if docker pull "${{ steps.image.outputs.tag }}"; then exit 0; fi
+            sleep 5
+          done
+          exit 1
       - name: Verify model capability without GPU
         run: |
           docker run --rm --entrypoint python3 "${{ steps.image.outputs.tag }}" -c '
