@@ -15,8 +15,6 @@
  */
 
 import { readFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -24,10 +22,13 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 
-import { APP_VERSION, presetById } from '../shared/contract.js'
+import { APP_VERSION, LIMITS, presetById } from '../shared/contract.js'
+import { isCloudPresetId } from '../shared/image-providers.js'
 import { categoryLabelOf, searchRecipes, templateFor } from '../shared/recipes.js'
 import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { TOOL_SPECS, toolSpecOf } from '../shared/tool-specs.js'
+import { defaultDataDir } from '../server/app-config.js'
+import { parseImageHeader } from '../server/image-meta.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SERVER_NAME = 'aigc-studio'
@@ -58,20 +59,6 @@ function parseArgs(argv) {
     else if (arg.startsWith('--data-dir=')) options.dataDir = arg.slice('--data-dir='.length)
   }
   return options
-}
-
-/** 与 server/app-config.js 的 defaultDataDir 保持同一口径（MCP 不 import 服务端装配）。 */
-function defaultDataDir(env = process.env) {
-  if (typeof env.AIGC_STUDIO_DATA_DIR === 'string' && env.AIGC_STUDIO_DATA_DIR.trim()) {
-    return resolve(env.AIGC_STUDIO_DATA_DIR.trim())
-  }
-  if (process.platform === 'win32') {
-    const base = typeof env.APPDATA === 'string' && env.APPDATA ? env.APPDATA : join(homedir(), 'AppData', 'Roaming')
-    return join(base, 'aigc-studio')
-  }
-  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'aigc-studio')
-  const base = typeof env.XDG_CONFIG_HOME === 'string' && env.XDG_CONFIG_HOME ? env.XDG_CONFIG_HOME : join(homedir(), '.config')
-  return join(base, 'aigc-studio')
 }
 
 function runtimePathOf(options) {
@@ -185,7 +172,11 @@ async function apiFetch(runtime, pathname, { method = 'GET', body = null, query 
   }
   if (!res.ok) {
     if (res.status === 401) {
-      throw new ToolError('unauthorized', '本地服务鉴权失败：Token 已失效，请重启 MCP 进程（应用可能已重启）', 401)
+      throw new ToolError(
+        'unauthorized',
+        '本地服务鉴权失败：运行时 Token 已失效（应用可能已重启）。请重试；若仍失败，重新启动 MCP 进程以读取新的 runtime.json',
+        401,
+      )
     }
     if (res.status === 404) {
       throw new ToolError('not_found', payload?.message ?? payload?.error?.message ?? '接口不存在', 404)
@@ -309,11 +300,31 @@ function stripMcpArgs(args) {
   return { rest, includeImage: includeImage === true }
 }
 
+/** 云端预设自动补 provider，避免 MCP 漏传后被当前本机/Worker 来源拒绝。 */
+function withPresetProvider(args) {
+  if (!args || typeof args !== 'object') return args
+  if (args.provider !== undefined && args.provider !== null) return args
+  return isCloudPresetId(args.presetId) ? { ...args, provider: 'cloud-api' } : args
+}
+
 async function waitJob(runtime, jobId, waitSeconds) {
   const deadline = Date.now() + waitSeconds * 1000
   let last = null
+  let transientFailures = 0
   while (Date.now() < deadline) {
-    last = await apiFetch(runtime, '/api/job', { query: { id: jobId } })
+    try {
+      last = await apiFetch(runtime, '/api/job', { query: { id: jobId } })
+      transientFailures = 0
+    } catch (error) {
+      // 长轮询期间本地服务可能重启 / 瞬时报 5xx：保留 jobId 做有限退避重试，
+      // 不能直接把整次调用判死（用户会以为提交丢了）。
+      const status = Number(error?.status)
+      const retryable = (status >= 500 && status < 600) || error?.code === 'unreachable' || error?.code === 'timeout'
+      if (!retryable || transientFailures >= 3) throw error
+      transientFailures += 1
+      await new Promise((resolve) => setTimeout(resolve, Math.min(2_000, 250 * 2 ** transientFailures)))
+      continue
+    }
     if (['done', 'failed', 'cancelled'].includes(last?.status)) return last
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
   }
@@ -329,7 +340,18 @@ async function inlineImages(runtime, job) {
       const absolute = isAbsolute(image.path) ? image.path : join(workspace, image.path)
       const buffer = await readFile(absolute)
       if (buffer.length > MAX_INLINE_IMAGE_BYTES) continue
-      blocks.push({ type: 'image', data: buffer.toString('base64'), mimeType: 'image/png' })
+      const header = parseImageHeader(buffer)
+      const mimeType = header?.format === 'png'
+        ? 'image/png'
+        : header?.format === 'jpeg'
+          ? 'image/jpeg'
+          : buffer.length >= 12
+            && buffer.toString('ascii', 0, 4) === 'RIFF'
+            && buffer.toString('ascii', 8, 12) === 'WEBP'
+            ? 'image/webp'
+            : ''
+      if (!mimeType) continue
+      blocks.push({ type: 'image', data: buffer.toString('base64'), mimeType })
     } catch {
       // 读不到就只返回文本路径，不让图片块拖垮整次调用。
     }
@@ -368,10 +390,14 @@ async function readImageSize(absolutePath) {
 async function callTool(name, args, options) {
   const spec = toolSpecOf(name)
   if (!spec) throw new ToolError('unknown_tool', `未知工具：${name}`)
+  // 配方检索是纯本地数据，不依赖应用是否启动；必须在 loadRuntime() 之前返回。
+  if (name === 'imagen_recipes') {
+    return { content: [{ type: 'text', text: formatRecipes(args ?? {}) }] }
+  }
   const runtime = await loadRuntime(options)
 
   if (name === 'imagen_generate') {
-    const { rest, includeImage } = stripMcpArgs(args)
+    const { rest, includeImage } = stripMcpArgs(withPresetProvider(args))
     const job = await apiFetch(runtime, '/api/generate', {
       method: 'POST',
       body: { ...rest, waitSeconds: 0 },
@@ -384,33 +410,41 @@ async function callTool(name, args, options) {
   }
 
   if (name === 'imagen_batch') {
-    const { rest, includeImage } = stripMcpArgs(args)
+    const { rest, includeImage } = stripMcpArgs(withPresetProvider(args))
     const items = Array.isArray(rest.items) ? rest.items : []
     if (items.length === 0) throw new ToolError('invalid_request', 'items 必须是非空数组')
+    if (items.length > LIMITS.batch.maxItems) {
+      throw new ToolError(
+        'invalid_request',
+        `items 共 ${items.length} 条，超过单次上限 ${LIMITS.batch.maxItems} 条；本次未提交任何任务`,
+      )
+    }
     const budget = clampWaitSeconds(rest.waitSeconds)
     const shared = {}
     for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora']) {
       if (rest[key] !== undefined && rest[key] !== null) shared[key] = rest[key]
     }
-    const submitted = []
-    const groupId = `g_${randomUUID().replaceAll('-', '').slice(0, 12)}`
-    for (const item of items) {
-      const request = { ...shared, prompt: item?.prompt, groupId, groupLabel: rest.groupLabel || 'MCP batch' }
+    const prepared = items.map((item) => {
+      const request = { ...shared, prompt: item?.prompt }
       if (item?.negativePrompt !== undefined) request.negativePrompt = item.negativePrompt
       if (item?.seed !== undefined) request.seed = item.seed
       if (item?.saveTo !== undefined) request.saveTo = item.saveTo
+      if (item?.dependsOnIndex !== undefined) request.dependsOnIndex = item.dependsOnIndex
       if (Array.isArray(rest.references)) request.references = rest.references
-      try {
-        const job = await apiFetch(runtime, '/api/generate', {
-          method: 'POST',
-          body: { ...request, waitSeconds: 0 },
-          timeoutMs: 60000,
-        })
-        submitted.push({ item, jobId: job.id, job: null, error: null })
-      } catch (error) {
-        submitted.push({ item, jobId: null, job: null, error })
-      }
-    }
+      return request
+    })
+    const batch = await apiFetch(runtime, '/api/jobs/batch', {
+      method: 'POST',
+      body: { items: prepared, groupLabel: rest.groupLabel || 'MCP batch' },
+      timeoutMs: 60000,
+    })
+    const submitted = (Array.isArray(batch?.jobs) ? batch.jobs : []).map((job, index) => ({
+      item: items[index],
+      jobId: job?.id ?? null,
+      job: null,
+      error: null,
+    }))
+    if (submitted.length === 0) throw new ToolError('invalid_request', '批量提交未返回任何任务')
     const deadline = Date.now() + budget * 1000
     for (const record of submitted) {
       if (!record.jobId) continue
@@ -509,10 +543,6 @@ async function callTool(name, args, options) {
     }
     const state = await apiFetch(runtime, '/api/state')
     return { content: [{ type: 'text', text: formatSession(state) }] }
-  }
-
-  if (name === 'imagen_recipes') {
-    return { content: [{ type: 'text', text: formatRecipes(args ?? {}) }] }
   }
 
   throw new ToolError('unknown_tool', `未知工具：${name}`)

@@ -46,7 +46,7 @@ function json(res, code, payload) {
 
 /** mock 本地 API：只实现 MCP 用到的 6 条路由。 */
 function createMockApi() {
-  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], sessionBodies: [] }
+  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [] }
   let sequence = 0
   const server = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -100,6 +100,35 @@ function createMockApi() {
         error: null,
       })
       json(res, 200, state.jobs.get(id))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/jobs/batch') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+      state.batchBodies.push(body)
+      const jobs = (Array.isArray(body.items) ? body.items : []).map((item) => {
+        sequence += 1
+        const id = `j_mcp_${sequence}`
+        state.jobs.set(id, {
+          id,
+          status: 'done',
+          seconds: 1.2,
+          presetId: item.presetId ?? 'sdxl-lightning',
+          params: {
+            width: item.width ?? 1024,
+            height: item.height ?? 1024,
+            steps: item.steps ?? 4,
+            cfg: item.cfg ?? 0,
+            seed: item.seed ?? 1,
+            prompt: item.prompt ?? '',
+          },
+          output: {
+            images: [{ path: `outputs/20261122-000000-${id}/01.png`, width: 1, height: 1, seed: 1 }],
+          },
+          error: null,
+        })
+        return { id, status: 'queued' }
+      })
+      json(res, 200, { ok: true, groupId: 'g_mcp_test', jobs })
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/job') {
@@ -310,8 +339,9 @@ async function main() {
       const args = { presetId: 'flux2-klein-4b', generationTier: 'quality', variantId: 'quality', runtimePlan }
       const result = await session.client.request('tools/call', { name: 'imagen_batch', arguments: { ...args, waitSeconds: 0, items: [{ prompt: 'test' }] } })
       assert.equal(result.isError, undefined)
-      const request = api.state.generateBodies.at(-1)
+      const request = api.state.batchBodies.at(-1)?.items?.[0]
       for (const [key, value] of Object.entries(args)) assert.deepEqual(request[key], value)
+      assert.ok(api.state.calls.includes('POST /api/jobs/batch'))
       await session.client.request('tools/call', { name: 'imagen_session', arguments: { ...args, action: 'start' } })
       assert.deepEqual(api.state.sessionBodies.at(-1), args)
     })
