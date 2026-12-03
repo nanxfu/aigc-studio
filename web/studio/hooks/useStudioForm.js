@@ -502,6 +502,38 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   }
 
   /**
+   * 从在途 / 失败任务回填参数（点击胶片条或队列里的无源图任务卡）：
+   * 解除与上一张作品的 origin 绑定（避免误把任务参数写入别的作品草稿），
+   * 退出空白草稿编辑态，并把回填后的任务快照记为新的干净基准（回看本身不标脏）。
+   */
+  function applyJobRecall(patch, targetPreset = null) {
+    const partial = patch && typeof patch === 'object' ? { ...patch } : {}
+    ui?.dismissHandoffReceipt?.()
+    const currentBlank = blankDraftRef.current
+    if (currentBlank && currentBlank.editing === true) {
+      const parkedBlank = { ...currentBlank, editing: false }
+      blankDraftRef.current = parkedBlank
+      setBlankDraft(parkedBlank)
+    }
+    let base = formRef.current
+    if (targetPreset && targetPreset.id) {
+      const selected = applyNegativePatch(base, presetSelectPatch(targetPreset, base, presets))
+      base = { ...selected, ...providerVariantPatch(targetPreset, selected, provider, localGpu) }
+    }
+    partial.references = []
+    const next = applyNegativePatch(base, partial)
+    const nextBaseline = formSnapshotOf(next)
+    formRef.current = next
+    cleanBaselineRef.current = nextBaseline
+    originRef.current = null
+    setForm(next)
+    setCleanBaseline(nextBaseline)
+    setOrigin(null)
+    clearRefineState()
+    return true
+  }
+
+  /**
    * 新建创作：清空提示词 / 固定种子，负向层回到当前预设默认推荐状态。
    *
    * 当前模型预设与画幅比例是下一张仍要用的常用设置，保留不动；
@@ -1406,6 +1438,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     origin,
     markClean,
     applyRecall,
+    applyJobRecall,
     newCreation,
     // 阶段十五 Phase C0：解除与上一张作品的绑定、删除作品后的引用清理。
     detachOrigin,

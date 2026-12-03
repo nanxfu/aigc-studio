@@ -638,7 +638,7 @@ export function useStudio(props) {
     // 草稿，再回填目标图参数与 origin，消除「舞台换了图、左栏还是上一张」的图文不同步。
     openMessage: openPath,
     newDraftCard: {
-      active: library.workspaceMode === 'new_draft',
+      active: library.workspaceMode === 'new_draft' && !library.newDraftPending,
       explicit: library.newDraftExplicit === true,
       pending: library.newDraftPending === true,
       width: draftCardForm.width,
@@ -1311,9 +1311,13 @@ export function useStudio(props) {
       ui.setView('studio')
       ui.setPanelMode('form')
       ui.setZoom(false)
+      ui.setCompareOpen(false)
+      const isSameActiveJob = !isTerminal
+        && library.workspaceMode === 'new_draft'
+        && library.newDraftJobId === job.id
+      if (isSameActiveJob && !form.dirty && !form.draftEditing) return true
       if (form.dirty || form.draftEditing) form.parkDraft()
       const targetPreset = presets.find((item) => item && item.id === (job.presetId || params.presetId)) || null
-      if (targetPreset) form.selectPreset(targetPreset)
       const patch = { prompt: params.prompt }
       if (typeof params.negative === 'string') patch.negative = params.negative
       if (Number.isFinite(Number(params.width))) patch.width = Number(params.width)
@@ -1321,10 +1325,13 @@ export function useStudio(props) {
       if (Number.isFinite(Number(params.steps))) patch.steps = Number(params.steps)
       if (Number.isFinite(Number(params.cfg))) patch.cfg = Number(params.cfg)
       if (params.seed !== undefined && params.seed !== null) patch.seed = String(params.seed)
-      form.patchForm(patch)
-      ui.setCompareOpen(false)
-      library.focusDraft()
-      if (isTerminal) removeQueueJob(job.id)
+      form.applyJobRecall(patch, targetPreset)
+      if (isTerminal) {
+        library.focusDraft()
+        removeQueueJob(job.id)
+      } else {
+        library.markNewDraftSubmitted(job.id)
+      }
       return true
     }
     return false

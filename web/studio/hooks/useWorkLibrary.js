@@ -380,8 +380,10 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     [historyItems, pendingSignature],
   )
 
-  /** 把焦点切回新建绘图画布（保留表单与在途新画布状态，不重置内容）。 */
+  /** 把焦点切回新建绘图画布（退出在途任务聚焦，保留表单内容）。 */
   function focusDraft() {
+    setNewDraftJobId('')
+    restoringNewDraftRef.current = false
     setNewDraftExplicit(true)
     setWorkspaceMode('new_draft')
     setSelectedPath('')

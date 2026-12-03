@@ -218,7 +218,15 @@
   border: 1px solid var(--ofs-hairline);
   border-radius: 14px;
   background: color-mix(in oklab, var(--ofs-card) 70%, transparent);
+  transition:
+    border-color 170ms ease,
+    box-shadow 170ms ease;
   animation: ofs-pop-in var(--ofs-time-feedback) var(--ofs-ease-out) backwards;
+}
+
+.ofs-ghost.is-on {
+  border-color: var(--ofs-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ofs-accent) 16%, transparent);
 }
 
 .ofs-ghost-main {

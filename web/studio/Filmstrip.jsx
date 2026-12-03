@@ -355,14 +355,14 @@ export function Filmstrip(props) {
     sourceDeleted: t('studio.filmstrip.sourceDeleted'),
   }
 
-  // 只要已有作品、在途任务、主动进入过新建态或有未提交草稿，底部新建画布卡始终保留在最左端，
-  // 切换到其它作品查看或重绘时也不消失，方便随时点回新建画布 / 草稿。
+  // 始终在最左端保留「+ 新建绘图」入口卡：任务生成期间它处于非激活态，焦点高亮落在任务卡上，
+  // 用户可随时点它开一张新画布；独立托管的 savedBlankDraft / previousBlankDrafts 紧随其后呈现。
   const showDraftCard = roots.length > 0
     || visiblePendingJobs.length > 0
-    || newDraftCard.pending === true
     || newDraftCard.explicit === true
     || newDraftCard.draft === true
   const hasContent = roots.length > 0 || visiblePendingJobs.length > 0 || showDraftCard
+    || Boolean(library.savedBlankDraft) || (library.previousBlankDrafts || []).length > 0
 
   // 每次渲染后只重算滑块几何；事件监听单独挂一次，避免滚动时重渲染整条作品列表。
   React.useLayoutEffect(syncScrollbar)
@@ -429,12 +429,19 @@ export function Filmstrip(props) {
               height={newDraftCard.height}
               presetLabel={newDraftCard.presetLabel}
               prompt={newDraftCard.prompt}
-              active={workspaceMode === 'new_draft'}
-              pending={newDraftCard.pending === true}
+              active={workspaceMode === 'new_draft' && newDraftCard.pending !== true}
               draft={newDraftCard.draft === true}
               draftFrom={newDraftCard.draftFrom}
               draftFromSource={newDraftCard.draftFromSource === true}
               onClick={() => {
+                if (newDraftCard.pending === true) {
+                  if (actions && typeof actions.newDraft === 'function') {
+                    actions.newDraft()
+                  } else if (actions && typeof actions.focusNewDraft === 'function') {
+                    actions.focusNewDraft()
+                  }
+                  return
+                }
                 if (workspaceMode === 'new_draft' && library.savedBlankDraft) return
                 if (actions && typeof actions.focusNewDraft === 'function') {
                   actions.focusNewDraft()
@@ -477,18 +484,23 @@ export function Filmstrip(props) {
             const queued = job.status === 'queued'
             const cancelling = isJobCancelling(job, cancellingIds)
             const cancelLabel = t(cancelling ? 'studio.job.cancelling' : 'studio.job.cancel')
+            const isFocusedJob = workspaceMode === 'new_draft'
+              && Boolean(library.newDraftJobId)
+              && library.newDraftJobId === job.id
+            const ghostClass = isFocusedJob ? `${jobCardClass(job, cancellingIds)} is-on` : jobCardClass(job, cancellingIds)
             // 时间缺失（老快照没有 createdAt）时宁可不写，也不要显示成「0.0秒」或「—」。
             const elapsedMs = jobElapsed(job, now)
             const elapsed = Number.isFinite(elapsedMs) ? formatDuration(t, elapsedMs) : ''
             return (
               <div
-                className={jobCardClass(job, cancellingIds)}
+                className={ghostClass}
                 key={job.id}
                 title={job.params && typeof job.params.prompt === 'string' ? job.params.prompt : undefined}
               >
                 <button
                   type="button"
                   className="ofs-ghost-main"
+                  aria-pressed={isFocusedJob}
                   disabled={!reviewJob}
                   onClick={() => {
                     if (reviewJob) reviewJob(job)

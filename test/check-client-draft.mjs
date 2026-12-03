@@ -882,6 +882,75 @@ await check('导入图允许助手提案生成新图，但仍拦截无原始参�
   } finally { client.unmount() }
 })
 
+await check('胶片条：生成中左侧保留非激活新建入口，焦点高亮落在任务卡上', async () => {
+  for (const status of ['queued', 'waiting-session', 'running', 'cancelling']) {
+    const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+    const reviewed = []
+    const cancelled = []
+    let newDraftCalls = 0
+    const job = {
+      id: 'submitted-canvas', status: status === 'cancelling' ? 'running' : status,
+      cancelRequested: status === 'cancelling', createdAt: at(-10),
+      params: { prompt: '已提交的画布', presetId: preset.id },
+    }
+    try {
+      const tree = await client.mountRaw(client.components.Filmstrip, {
+        t: client.internals.i18n.fallbackTranslate('zh'),
+        ui: { setView: () => {} },
+        compute: {
+          pendingJobs: [job], sessionState: 'ready', status: {}, cancellingIds: [],
+          cancelJob: (id) => cancelled.push(id),
+        },
+        library: {
+          items: [workA], workspaceMode: 'new_draft', newDraftJobId: job.id,
+          newDraftCard: { pending: true, explicit: true },
+          previousBlankDrafts: [{ form: { prompt: '另一份未提交草稿', width: 768, height: 1024 } }],
+        },
+        actions: {
+          reviewJob: (value) => reviewed.push(value.id),
+          newDraft: () => { newDraftCalls += 1 },
+        },
+      })
+      const ghosts = findNodes(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('ofs-ghost'))
+      assert.equal(ghosts.length, 1, `${status} 只显示一张实际任务卡`)
+      assert.ok(ghosts[0].props.className.split(' ').includes('is-on'), `${status} 聚焦中的任务卡应高亮`)
+      const draftCards = findNodes(tree, (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes('ofs-draft-card'))
+      assert.equal(draftCards.length, 2, '最左端保留非激活新建入口 + 独立托管草稿')
+      assert.ok(!draftCards[0].props.className.split(' ').includes('is-on'), '新建入口在聚焦任务卡时不抢占高亮')
+      assert.ok(!textOf(tree).includes('已提交，等待出图'))
+      assert.ok(!textOf(tree).includes('正在配置新画布'))
+      draftCards[0].props.onClick()
+      assert.equal(newDraftCalls, 1, '生成期间点最左端新建入口应直接开新画布')
+      findNodes(tree, (node) => node.props?.className === 'ofs-ghost-main')[0].props.onClick()
+      assert.deepEqual(reviewed, [job.id], '唯一任务卡仍可回看参数')
+      const cancel = findNodes(tree, (node) => node.props?.className === 'ofs-ghost-cancel')[0]
+      assert.equal(Boolean(cancel.props.disabled), status === 'cancelling')
+      if (!cancel.props.disabled) {
+        cancel.props.onClick()
+        assert.deepEqual(cancelled, [job.id])
+      }
+    } finally { client.unmount() }
+  }
+})
+
+await check('胶片条：未提交或生成结束后仍可从新建画布卡继续创作', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  let focused = false
+  try {
+    const tree = await client.mountRaw(client.components.Filmstrip, {
+      t: client.internals.i18n.fallbackTranslate('zh'),
+      ui: { setView: () => {} },
+      compute: { pendingJobs: [], sessionState: 'ready', status: {} },
+      library: { items: [workA], workspaceMode: 'work', newDraftCard: { pending: false } },
+      actions: { focusNewDraft: () => { focused = true } },
+    })
+    assert.equal(countByClass(tree, 'ofs-draft-card'), 1)
+    assert.equal(countByClass(tree, 'ofs-ghost'), 0)
+    draftCardOf(tree).props.onClick()
+    assert.equal(focused, true)
+  } finally { client.unmount() }
+})
+
 await check('同一份草稿反复聚焦、归档与恢复只保留一个副本', async () => {
   const { client, latest } = await mountStudioHarness()
   try {
@@ -1080,6 +1149,72 @@ await check('恢复的画布任务已结束或已清理：解除等待，不串�
       assert.equal(latest.studio.form.form.prompt, form.prompt, '保留内容供修改或重试')
     } finally { client.unmount() }
   }
+})
+
+await check('切换作品再反复点击生成中任务卡：恢复任务焦点、不标脏、不污染原作品也不冒出假草稿', async () => {
+  const runningJob = {
+    id: 'job-running-review',
+    status: 'running',
+    stageCode: 'running',
+    createdAt: at(-16),
+    presetId: preset.id,
+    params: { prompt: '正在生成中的海边灯塔', presetId: preset.id, width: 768, height: 1024, count: 2, seed: 4242 },
+    progress: { done: 0, total: 2 },
+  }
+  const responses = draftResponses({
+    '/api/generate': { ok: true, id: runningJob.id },
+    '/api/state': { ...draftState, jobs: [runningJob] },
+  })
+  const { client, latest } = await mountStudioHarness(responses)
+  try {
+    const s = () => latest.studio
+    s().form.patchForm({ prompt: runningJob.params.prompt, width: 768, height: 1024, count: 2 })
+    await client.rerenderRaw()
+    assert.equal(await s().actions.generate(), true)
+    await client.rerenderRaw()
+    assert.equal(s().library.newDraftPending, true)
+    assert.equal(s().library.newDraftJobId, runningJob.id)
+    assert.equal(s().library.newDraftCard.active, false)
+
+    // 切到普通历史作品再回点生成任务卡：不得污染 workA 草稿，且恢复任务焦点。
+    s().actions.previewWork(entryA)
+    await client.rerenderRaw()
+    assert.equal(s().library.workspaceMode, 'work')
+    assert.equal(s().library.newDraftPending, false)
+
+    assert.equal(s().actions.reviewJob(runningJob), true)
+    await client.rerenderRaw()
+    assert.equal(s().library.workspaceMode, 'new_draft')
+    assert.equal(s().library.newDraftPending, true)
+    assert.equal(s().library.newDraftJobId, runningJob.id)
+    assert.equal(s().library.newDraftCard.active, false)
+    assert.equal(s().form.origin, null)
+    assert.equal(s().form.dirty, false)
+    assert.equal(s().form.workFormDrafts[entryA.image.path], undefined, '回看生成卡不能污染上一张作品的草稿')
+    assert.equal(s().library.savedBlankDraft, null)
+
+    // 再切到裸导入图（origin 为 null）并连续点击生成任务卡两次：不得冒出「保留的草稿」。
+    s().actions.previewWork(bareImportEntry)
+    await client.rerenderRaw()
+    assert.equal(s().actions.reviewJob(runningJob), true)
+    await client.rerenderRaw()
+    assert.equal(s().actions.reviewJob(runningJob), true)
+    await client.rerenderRaw()
+    assert.equal(s().library.newDraftPending, true)
+    assert.equal(s().library.newDraftCard.active, false)
+    assert.equal(s().form.dirty, false)
+    assert.equal(s().form.blankDraft, null)
+    assert.equal(s().library.savedBlankDraft, null)
+    assert.equal(s().form.previousBlankDrafts.length, 0)
+
+    // 生成期间点「新建绘图」开空白新画布：退出任务聚焦，且不把运行中任务参数托管成草稿。
+    s().actions.newDraft()
+    await client.rerenderRaw()
+    assert.equal(s().library.newDraftPending, false)
+    assert.equal(s().library.newDraftCard.active, true)
+    assert.equal(s().form.form.prompt, '')
+    assert.equal(s().library.savedBlankDraft, null)
+  } finally { client.unmount() }
 })
 
 summary();
