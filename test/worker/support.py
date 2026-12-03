@@ -100,6 +100,8 @@ CONTRACT = {
         "count": {"min": 1, "max": 4},
         "seed": {"max": 2147483647},
         "prompt": {"maxChars": 2000},
+        # 模型级约束：与 worker/contract.json 同源，校验器按 presetId / loader+base 解析。
+        "models": CONTRACT_DOC["limits"]["models"],
         # 图生图边界同样从生成物读取：用例一律以契约值为准，不写死数值。
         "reference": CONTRACT_DOC["limits"]["reference"],
         # 原生参考图（supportsReference）的独立边界：与 reference 隔离的张数 / 字节 / 长边。

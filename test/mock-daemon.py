@@ -171,13 +171,31 @@ FALLBACK_CONTRACT = {
     # 与 worker/contract.json 同源：协议版本（不是产品版本），由 test_config 逐字节比对。
     "version": "2.0.0",
     "limits": {
+        # 模型级约束：按 presetId 投影，mock 与 Worker 的 sizeStep / 采样边界 / 操作能力同源。
+        "models": {
+            "anima-turbo-v1.1": {"base":"circlestone-labs/Anima","cfgRange":{"max":2,"min":1},"loader":"anima","promptMaxChars":2000,"repo":"circlestone-labs/Anima","sizeStep":16,"stepsRange":None,"supportedOperations":{"img2img":False,"inpaint":False,"reference":False}},
+            "biglust-v16": {"base":"John6666/big-lust-v16-sdxl","cfgRange":{"max":9,"min":3},"loader":"sdxl","promptMaxChars":2000,"repo":"John6666/big-lust-v16-sdxl","sizeStep":8,"stepsRange":{"max":40,"min":18},"supportedOperations":{"img2img":True,"inpaint":True,"reference":False}},
+            "chroma1-hd": {"base":"lodestones/Chroma1-HD","cfgRange":{"max":7,"min":1},"loader":"chroma","promptMaxChars":2000,"repo":"lodestones/Chroma1-HD","sizeStep":8,"stepsRange":{"max":45,"min":8},"supportedOperations":{"img2img":True,"inpaint":False,"reference":False}},
+            "flux2-klein-4b": {"base":"black-forest-labs/FLUX.2-klein-4B","loader":"flux2","promptMaxChars":2000,"repo":"black-forest-labs/FLUX.2-klein-4B","sizeStep":8,"stepsRange":None,"supportedOperations":{"img2img":False,"inpaint":False,"reference":True}},
+            "flux2-klein-9b": {"base":"black-forest-labs/FLUX.2-klein-9B","loader":"flux2","promptMaxChars":2000,"repo":"black-forest-labs/FLUX.2-klein-9B","sizeStep":8,"stepsRange":None,"supportedOperations":{"img2img":False,"inpaint":False,"reference":True}},
+            "flux3-klein": {"base":"black-forest-labs/flux-3-image-klein","loader":"flux3","promptMaxChars":2000,"repo":"black-forest-labs/flux-3-image-klein","sizeStep":16,"stepsRange":{"max":20,"min":4},"supportedOperations":{"img2img":False,"inpaint":False,"reference":False}},
+            "krea-2": {"base":"krea/Krea-2-Turbo","loader":"krea2","promptMaxChars":2000,"repo":"krea/Krea-2-Turbo","sizeStep":16,"stepsRange":{"max":12,"min":6},"supportedOperations":{"img2img":False,"inpaint":False,"reference":False}},
+            "lustify-endgame-dmd2": {"base":"John6666/lustify-sdxl-nsfwsfw-endgame-sdxl","cfgRange":{"max":8,"min":1},"loader":"sdxl","promptMaxChars":2000,"repo":"John6666/lustify-sdxl-nsfwsfw-endgame-sdxl","sizeStep":8,"stepsRange":{"max":40,"min":4},"supportedOperations":{"img2img":True,"inpaint":True,"reference":False}},
+            "moss-image": {"base":"OpenMOSS-Team/MOSS-Image-SFT","cfgRange":{"max":6,"min":2.5},"loader":"moss_image","promptMaxChars":16000,"repo":"OpenMOSS-Team/MOSS-Image-SFT","sizeStep":16,"stepsRange":{"max":50,"min":25},"supportedOperations":{"img2img":False,"inpaint":False,"reference":False}},
+            "qwen-image-2.1": {"base":"Qwen/Qwen-Image-2.1-Turbo","cfgRange":{"max":3,"min":1},"loader":"qwen-image-2.1","promptMaxChars":2000,"repo":"Qwen/Qwen-Image-2.1-Turbo","sizeStep":8,"stepsRange":None,"supportedOperations":{"img2img":False,"inpaint":False,"reference":True}},
+            "realvisxl-lightning": {"base":"off-grid-ai/realvisxl-v5.0-lightning-GGUF","cfgRange":{"max":2,"min":1},"loader":"sdxl-gguf","promptMaxChars":2000,"repo":"SG161222/RealVisXL_V5.0_Lightning","sizeStep":8,"stepsRange":None,"supportedOperations":{"img2img":True,"inpaint":True,"reference":False}},
+            "sana-sprint-1.6b": {"base":"Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers","cfgRange":{"max":5.5,"min":3.5},"loader":"sana-sprint","promptMaxChars":2000,"repo":"Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers","sizeStep":8,"stepsRange":None,"supportedOperations":{"img2img":False,"inpaint":False,"reference":False}},
+            "sdxl-lightning": {"base":"stabilityai/stable-diffusion-xl-base-1.0","loader":"sdxl-lora","promptMaxChars":2000,"repo":"stabilityai/stable-diffusion-xl-base-1.0 + ByteDance/SDXL-Lightning","sizeStep":8,"stepsRange":None,"supportedOperations":{"img2img":True,"inpaint":True,"reference":False}},
+            "wai-nsfw-illustrious": {"base":"votepurchase/waiNSFWIllustrious_v140","cfgRange":{"max":9,"min":1},"loader":"sdxl","promptMaxChars":2000,"repo":"votepurchase/waiNSFWIllustrious_v140","sizeStep":8,"stepsRange":{"max":40,"min":6},"supportedOperations":{"img2img":True,"inpaint":True,"reference":False}},
+            "z-image-turbo": {"base":"Tongyi-MAI/Z-Image-Turbo","loader":"zimage","promptMaxChars":2000,"repo":"Tongyi-MAI/Z-Image-Turbo","sizeStep":8,"stepsRange":None,"supportedOperations":{"img2img":True,"inpaint":True,"reference":False}},
+        },
         "width": {"max": 1536, "min": 256, "step": 8},
         "height": {"max": 1536, "min": 256, "step": 8},
         "steps": {"max": 60, "min": 1},
         "cfg": {"max": 20, "min": 0},
         "count": {"max": 4, "min": 1},
         "seed": {"max": 2**31 - 1},
-        "prompt": {"maxChars": 2000, "modelMaxChars": {"moss-image": 16000}},
+        "prompt": {"maxChars": 2000},
         "negativePrompt": {"maxChars": 1000},
         "reference": {"maxBytes": 24 * 1024 * 1024, "maxEdge": 1536, "minEdge": 128},
         # 原生参考生图（supportsReference）：与 reference 隔离的张数 / 单张字节 / 长边上下限。

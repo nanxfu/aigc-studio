@@ -132,7 +132,7 @@ class MossKreaTest(DaemonUnitTest):
         d.CONFIG.contract = CONTRACT_DOC
         long = "海报布局" * 1000
         moss = {"loader": "moss_image", "base": "OpenMOSS-Team/MOSS-Image-SFT"}
-        tasks = d.validate_generate_spec(make_spec([{"prompt": long}], moss))[2]
+        tasks = d.validate_generate_spec(make_spec([{"prompt": long, "steps": 30, "cfg": 3}], moss))[2]
         self.assertEqual(tasks[0]["prompt"], long)
         for pipeline in [{"loader": "sdxl", "base": "org/model"}, {"loader": "moss_image", "base": "other/model"}]:
             request = make_spec([{"prompt": long}], pipeline)
@@ -140,9 +140,9 @@ class MossKreaTest(DaemonUnitTest):
             with self.assertRaisesRegex(d.RequestError, "2000"):
                 d.validate_generate_spec(request)
         with self.assertRaisesRegex(d.RequestError, "16000"):
-            d.validate_generate_spec(make_spec([{"prompt": "x" * 16001}], moss))
+            d.validate_generate_spec(make_spec([{"prompt": "x" * 16001, "steps": 30, "cfg": 3}], moss))
         with self.assertRaisesRegex(d.RequestError, "16"):
-            d.validate_generate_spec(make_spec([{"prompt": "x", "width": 1032}], moss))
+            d.validate_generate_spec(make_spec([{"prompt": "x", "width": 1032, "steps": 30, "cfg": 3}], moss))
 
     def test_guidance_signature_filter_keeps_zero_and_moss_negative(self):
         sig = {"prompt", "guidance_scale", "negative_prompt", "generator"}

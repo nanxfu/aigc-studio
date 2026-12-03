@@ -16,6 +16,7 @@
   "gpus": 1,
   "tier": "fast",
   "size": 1024,
+  "sizeStep": 8,
   "steps": 4,
   "cfg": 0,
   "negativeHint": "blurry, low quality, deformed, extra limbs",

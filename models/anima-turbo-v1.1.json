@@ -16,6 +16,7 @@
   "gpus": 1,
   "tier": "fast",
   "size": 1024,
+  "sizeStep": 16,
   "steps": 10,
   "stepRange": null,
   "cfg": 1,

@@ -20,8 +20,10 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 6.78,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 4,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 0,
     "peakVramMb": 10347,
     "loadSeconds": 7.7,
@@ -31,11 +33,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "concise",
     "qualityPrefix": "",
     "promptGuide": "SDXL 4 步极速模型（CFG=0 不消费负向词）：用 25~35 词以内凝练英文短语，先主体与动作，再场景、主光源与画风；忌长从句、空泛质量词与 no xxx，用正面视觉词表达干净构图。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl-lora",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "sizeOptions": [
@@ -61,8 +69,10 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 2.61,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 5,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1.5,
     "cfgRange": {
       "min": 1,
@@ -76,11 +86,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "SDXL 写实人像/摄影模型（CLIP 77-token 窗口）：英文控制在 45~65 词以内，核心主体、光影、镜头与肤质放前 30 词；善用实拍镜头与真实纹理词（如 50mm lens, natural skin texture, pores, raking light），避免冗长散文；禁用正向否定词（勿写 no plastic look），排除项写进 negative（CFG>1 生效）。极速档（5 步）聚焦单主体与主光源，质量原版（30 步）可展开复杂材质与环境层次。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl-gguf",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -239,6 +255,7 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 6.9,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 25,
     "stepRange": {
       "min": 18,
@@ -247,6 +264,10 @@ export const PUBLIC_PRESETS = [
       "fast": 20,
       "balanced": 25,
       "fine": 35
+    },
+    "stepsRange": {
+      "min": 18,
+      "max": 40
     },
     "cfg": 5,
     "cfgRange": {
@@ -261,11 +282,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：用 45~65 词精炼英文自然语言，优先描述主体、姿势、真实肤质、光线与摄影镜头（如 candid photography, natural skin pores, 50mm lens），排除项放 negativePrompt。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -296,6 +323,7 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 6.9,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 25,
     "stepRange": {
       "min": 4,
@@ -304,6 +332,10 @@ export const PUBLIC_PRESETS = [
       "fast": 6,
       "balanced": 25,
       "fine": 32
+    },
+    "stepsRange": {
+      "min": 4,
+      "max": 40
     },
     "cfg": 5,
     "cfgRange": {
@@ -318,11 +350,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -492,8 +530,10 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 2,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 4.5,
     "cfgRange": {
       "min": 3.5,
@@ -507,11 +547,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "2 步轻量 DiT（Gemma-2 编码器，不支持负向词）：用 30~60 词清晰自然英文短句描述主体、场景、色调与风格；适合快速构图与氛围探索，避免塞入过多复杂多人交互或细小文字。",
+    "promptMaxChars": 2000,
     "loraLoader": "sana-sprint",
     "supportsChinese": false,
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "sizeOptions": [
@@ -536,8 +582,10 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 9,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 0,
     "peakVramMb": 12232,
     "loadSeconds": 131.7,
@@ -547,11 +595,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "6B S3-DiT + Qwen3-4B（支持中英双语与画面文字渲染，不支持负向词）：用 40~100 词自然段落写清主体、环境、光线与镜头；渲染文字时用双引号精确写出文字内容与位置；用正面细节替代否定词。",
+    "promptMaxChars": 2000,
     "loraLoader": "zimage",
     "supportsChinese": true,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -630,8 +684,10 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 8,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1,
     "cfgRange": {
       "min": 1,
@@ -645,11 +701,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "7B DiT + Qwen3-VL-8B（强自然语言、中英排版与多图参考）：支持 50~150 词结构化中英文段落；海报/文字场景用双引号写清文案、字号层级与版面位置；参考编辑时写明保留与修改区域；支持负向词（CFG>1 生效）。",
+    "promptMaxChars": 2000,
     "loraLoader": "qwen-image-2.1",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": true
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -712,6 +774,7 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 16,
     "steps": 30,
     "stepRange": {
       "min": 25,
@@ -720,6 +783,10 @@ export const PUBLIC_PRESETS = [
       "fast": 25,
       "balanced": 30,
       "fine": 50
+    },
+    "stepsRange": {
+      "min": 25,
+      "max": 50
     },
     "cfg": 3,
     "cfgRange": {
@@ -741,6 +808,11 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -806,6 +878,7 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 16,
     "steps": 8,
     "stepRange": {
       "min": 6,
@@ -814,6 +887,10 @@ export const PUBLIC_PRESETS = [
       "fast": 6,
       "balanced": 8,
       "fine": 12
+    },
+    "stepsRange": {
+      "min": 6,
+      "max": 12
     },
     "cfg": 0,
     "peakVramMb": null,
@@ -824,12 +901,18 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "Krea 2 Turbo：用具体自然语言描写主体、构图、材质、光线与风格，首轮使用 1024 输出、8 步与 guidance_scale=0（此管线的 0 表示关闭 CFG）。不使用负向词，不支持首轮参考图与重绘。",
+    "promptMaxChars": 2000,
     "requiresRuntimePlan": true,
     "loraLoader": "krea2",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -894,6 +977,7 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 16,
     "steps": 16,
     "stepRange": {
       "min": 4,
@@ -902,6 +986,10 @@ export const PUBLIC_PRESETS = [
       "fast": 8,
       "balanced": 16,
       "fine": 20
+    },
+    "stepsRange": {
+      "min": 4,
+      "max": 20
     },
     "cfg": 0,
     "peakVramMb": null,
@@ -912,12 +1000,18 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "FLUX.3 Image Klein（5.6B 蒸馏，16 步免 CFG）：用自然连贯的长句具体描写主体神态、构图、空间位置、材质与光线；避免堆砌 hyper-realistic、8k 等易触发过锐的标签词和否定词；首轮开放 768/1024 纯文生图，短提示词建议配合工作台提示词增强扩写细节。",
+    "promptMaxChars": 2000,
     "requiresRuntimePlan": true,
     "loraLoader": "flux3",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -978,8 +1072,10 @@ export const PUBLIC_PRESETS = [
     "gpus": 2,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 4,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1,
     "peakVramMb": 7929,
     "loadSeconds": 28.2,
@@ -989,11 +1085,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "FLUX.2 4B（原生支持中文与多图参考，不支持负向词）：用 40~110 词具体自然语言描写主体、空间关系、材质与摄影光线，忌堆砌 masterpiece/8k 等 SD 标签；挂参考图时写清要保留的主体、服饰或风格；绝不写 no xxx；极速 4 步档聚焦核心构图，质量 Base 档（50 步）可写细腻材质与复杂光影。",
+    "promptMaxChars": 2000,
     "loraLoader": "flux2",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": true
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -1175,8 +1277,10 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 4,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1,
     "peakVramMb": 18107,
     "loadSeconds": 98.9,
@@ -1186,11 +1290,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "FLUX.2 9B（高质感商业摄影/美术与多图参考，不支持负向词）：用 50~130 词精确自然语言交代主体神态、景别焦段、主辅光方向、材质反光与色彩分级，忌堆砌空泛质量词与否定词；多图参考时清晰指代各参考元素；质量 Base 档（50 步）适合高要求精细材质与复杂场景。",
+    "promptMaxChars": 2000,
     "loraLoader": "flux2",
     "supportsChinese": false,
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": true
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -1396,6 +1506,7 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 16.5,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 10,
     "stepRange": {
       "min": 8,
@@ -1404,6 +1515,10 @@ export const PUBLIC_PRESETS = [
       "fast": 8,
       "balanced": 10,
       "fine": 14
+    },
+    "stepsRange": {
+      "min": 8,
+      "max": 45
     },
     "cfg": 1.5,
     "cfgRange": {
@@ -1418,11 +1533,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8~12 步（CFG 1~2），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
+    "promptMaxChars": 2000,
     "loraLoader": "chroma",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -1593,8 +1714,10 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 5.25,
     "size": 1024,
+    "sizeStep": 16,
     "steps": 10,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1,
     "cfgRange": {
       "min": 1,
@@ -1608,11 +1731,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "danbooru",
     "qualityPrefix": "masterpiece, best quality",
     "promptGuide": "二次元专用 DiT（10 步，支持负向词）：以「masterpiece, best quality」开头，按 Danbooru 英文逗号标签顺序书写（人数主体 → 发型瞳色服饰 → 动作神态 → 场景背景 → 构图光影 → 画风），可辅以简短动作短语；避免长篇散文，需要时在 negative 写 worst quality, low quality, bad anatomy。",
+    "promptMaxChars": 2000,
     "loraLoader": "anima",
     "supportsChinese": false,
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "sceneTags": [
@@ -1641,6 +1770,7 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 6.9,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 26,
     "stepRange": {
       "min": 6,
@@ -1649,6 +1779,10 @@ export const PUBLIC_PRESETS = [
       "fast": 20,
       "balanced": 26,
       "fine": 34
+    },
+    "stepsRange": {
+      "min": 6,
+      "max": 40
     },
     "cfg": 6,
     "cfgRange": {
@@ -1663,11 +1797,17 @@ export const PUBLIC_PRESETS = [
     "promptStyle": "danbooru",
     "qualityPrefix": "masterpiece, best quality, amazing quality",
     "promptGuide": "WAI-NSFW-Illustrious v14（SDXL Illustrious 二次元无审查底座，CFG 5~7，Euler a）：使用英文 Danbooru 逗号标签组织，按「质量前缀 → 人数/角色 → 外貌/服装 → 动作/互动 → 场景/光线/视角」排列，不要写完整长句；可叠加 DMD2 4-step 加速 LoRA 将步数降至 6~8 步。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -1780,8 +1920,10 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": 6.78,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 4,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 0,
     "peakVramMb": 10347,
     "loadSeconds": 7.7,
@@ -1791,11 +1933,17 @@ export const PRESETS = [
     "promptStyle": "concise",
     "qualityPrefix": "",
     "promptGuide": "SDXL 4 步极速模型（CFG=0 不消费负向词）：用 25~35 词以内凝练英文短语，先主体与动作，再场景、主光源与画风；忌长从句、空泛质量词与 no xxx，用正面视觉词表达干净构图。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl-lora",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "sizeOptions": [
@@ -1843,8 +1991,10 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": 2.61,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 5,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1.5,
     "cfgRange": {
       "min": 1,
@@ -1858,11 +2008,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "SDXL 写实人像/摄影模型（CLIP 77-token 窗口）：英文控制在 45~65 词以内，核心主体、光影、镜头与肤质放前 30 词；善用实拍镜头与真实纹理词（如 50mm lens, natural skin texture, pores, raking light），避免冗长散文；禁用正向否定词（勿写 no plastic look），排除项写进 negative（CFG>1 生效）。极速档（5 步）聚焦单主体与主光源，质量原版（30 步）可展开复杂材质与环境层次。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl-gguf",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -3130,6 +3286,7 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": 6.9,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 25,
     "stepRange": {
       "min": 18,
@@ -3138,6 +3295,10 @@ export const PRESETS = [
       "fast": 20,
       "balanced": 25,
       "fine": 35
+    },
+    "stepsRange": {
+      "min": 18,
+      "max": 40
     },
     "cfg": 5,
     "cfgRange": {
@@ -3152,11 +3313,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：用 45~65 词精炼英文自然语言，优先描述主体、姿势、真实肤质、光线与摄影镜头（如 candid photography, natural skin pores, 50mm lens），排除项放 negativePrompt。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -3209,6 +3376,7 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": 6.9,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 25,
     "stepRange": {
       "min": 4,
@@ -3217,6 +3385,10 @@ export const PRESETS = [
       "fast": 6,
       "balanced": 25,
       "fine": 32
+    },
+    "stepsRange": {
+      "min": 4,
+      "max": 40
     },
     "cfg": 5,
     "cfgRange": {
@@ -3231,11 +3403,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -3617,8 +3795,10 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 2,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 4.5,
     "cfgRange": {
       "min": 3.5,
@@ -3632,11 +3812,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "2 步轻量 DiT（Gemma-2 编码器，不支持负向词）：用 30~60 词清晰自然英文短句描述主体、场景、色调与风格；适合快速构图与氛围探索，避免塞入过多复杂多人交互或细小文字。",
+    "promptMaxChars": 2000,
     "loraLoader": "sana-sprint",
     "supportsChinese": false,
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "sizeOptions": [
@@ -3679,8 +3865,10 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 9,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 0,
     "peakVramMb": 12232,
     "loadSeconds": 131.7,
@@ -3690,11 +3878,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "6B S3-DiT + Qwen3-4B（支持中英双语与画面文字渲染，不支持负向词）：用 40~100 词自然段落写清主体、环境、光线与镜头；渲染文字时用双引号精确写出文字内容与位置；用正面细节替代否定词。",
+    "promptMaxChars": 2000,
     "loraLoader": "zimage",
     "supportsChinese": true,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -3905,8 +4099,10 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 8,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1,
     "cfgRange": {
       "min": 1,
@@ -3920,11 +4116,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "7B DiT + Qwen3-VL-8B（强自然语言、中英排版与多图参考）：支持 50~150 词结构化中英文段落；海报/文字场景用双引号写清文案、字号层级与版面位置；参考编辑时写明保留与修改区域；支持负向词（CFG>1 生效）。",
+    "promptMaxChars": 2000,
     "loraLoader": "qwen-image-2.1",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": true
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -4654,6 +4856,7 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 16,
     "steps": 30,
     "stepRange": {
       "min": 25,
@@ -4662,6 +4865,10 @@ export const PRESETS = [
       "fast": 25,
       "balanced": 30,
       "fine": 50
+    },
+    "stepsRange": {
+      "min": 25,
+      "max": 50
     },
     "cfg": 3,
     "cfgRange": {
@@ -4683,6 +4890,11 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -5469,6 +5681,7 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 16,
     "steps": 8,
     "stepRange": {
       "min": 6,
@@ -5477,6 +5690,10 @@ export const PRESETS = [
       "fast": 6,
       "balanced": 8,
       "fine": 12
+    },
+    "stepsRange": {
+      "min": 6,
+      "max": 12
     },
     "cfg": 0,
     "peakVramMb": null,
@@ -5487,12 +5704,18 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "Krea 2 Turbo：用具体自然语言描写主体、构图、材质、光线与风格，首轮使用 1024 输出、8 步与 guidance_scale=0（此管线的 0 表示关闭 CFG）。不使用负向词，不支持首轮参考图与重绘。",
+    "promptMaxChars": 2000,
     "requiresRuntimePlan": true,
     "loraLoader": "krea2",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -6166,6 +6389,7 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 16,
     "steps": 16,
     "stepRange": {
       "min": 4,
@@ -6174,6 +6398,10 @@ export const PRESETS = [
       "fast": 8,
       "balanced": 16,
       "fine": 20
+    },
+    "stepsRange": {
+      "min": 4,
+      "max": 20
     },
     "cfg": 0,
     "peakVramMb": null,
@@ -6184,12 +6412,18 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "FLUX.3 Image Klein（5.6B 蒸馏，16 步免 CFG）：用自然连贯的长句具体描写主体神态、构图、空间位置、材质与光线；避免堆砌 hyper-realistic、8k 等易触发过锐的标签词和否定词；首轮开放 768/1024 纯文生图，短提示词建议配合工作台提示词增强扩写细节。",
+    "promptMaxChars": 2000,
     "requiresRuntimePlan": true,
     "loraLoader": "flux3",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -6888,8 +7122,10 @@ export const PRESETS = [
     "gpus": 2,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 4,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1,
     "peakVramMb": 7929,
     "loadSeconds": 28.2,
@@ -6899,11 +7135,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "FLUX.2 4B（原生支持中文与多图参考，不支持负向词）：用 40~110 词具体自然语言描写主体、空间关系、材质与摄影光线，忌堆砌 masterpiece/8k 等 SD 标签；挂参考图时写清要保留的主体、服饰或风格；绝不写 no xxx；极速 4 步档聚焦核心构图，质量 Base 档（50 步）可写细腻材质与复杂光影。",
+    "promptMaxChars": 2000,
     "loraLoader": "flux2",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": true
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -8563,8 +8805,10 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 4,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1,
     "peakVramMb": 18107,
     "loadSeconds": 98.9,
@@ -8574,11 +8818,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "FLUX.2 9B（高质感商业摄影/美术与多图参考，不支持负向词）：用 50~130 词精确自然语言交代主体神态、景别焦段、主辅光方向、材质反光与色彩分级，忌堆砌空泛质量词与否定词；多图参考时清晰指代各参考元素；质量 Base 档（50 步）适合高要求精细材质与复杂场景。",
+    "promptMaxChars": 2000,
     "loraLoader": "flux2",
     "supportsChinese": false,
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": true
+    },
     "inpaintOnly": false,
     "supportsNegative": false,
     "providers": [
@@ -9171,6 +9421,7 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": 16.5,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 10,
     "stepRange": {
       "min": 8,
@@ -9179,6 +9430,10 @@ export const PRESETS = [
       "fast": 8,
       "balanced": 10,
       "fine": 14
+    },
+    "stepsRange": {
+      "min": 8,
+      "max": 45
     },
     "cfg": 1.5,
     "cfgRange": {
@@ -9193,11 +9448,17 @@ export const PRESETS = [
     "promptStyle": "natural",
     "qualityPrefix": "",
     "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8~12 步（CFG 1~2），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
+    "promptMaxChars": 2000,
     "loraLoader": "chroma",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [
@@ -9613,8 +9874,10 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": 5.25,
     "size": 1024,
+    "sizeStep": 16,
     "steps": 10,
     "stepRange": null,
+    "stepsRange": null,
     "cfg": 1,
     "cfgRange": {
       "min": 1,
@@ -9628,11 +9891,17 @@ export const PRESETS = [
     "promptStyle": "danbooru",
     "qualityPrefix": "masterpiece, best quality",
     "promptGuide": "二次元专用 DiT（10 步，支持负向词）：以「masterpiece, best quality」开头，按 Danbooru 英文逗号标签顺序书写（人数主体 → 发型瞳色服饰 → 动作神态 → 场景背景 → 构图光影 → 画风），可辅以简短动作短语；避免长篇散文，需要时在 negative 写 worst quality, low quality, bad anatomy。",
+    "promptMaxChars": 2000,
     "loraLoader": "anima",
     "supportsChinese": false,
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportedOperations": {
+      "img2img": false,
+      "inpaint": false,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "sceneTags": [
@@ -9686,6 +9955,7 @@ export const PRESETS = [
     "gpus": 1,
     "downloadGb": 6.9,
     "size": 1024,
+    "sizeStep": 8,
     "steps": 26,
     "stepRange": {
       "min": 6,
@@ -9694,6 +9964,10 @@ export const PRESETS = [
       "fast": 20,
       "balanced": 26,
       "fine": 34
+    },
+    "stepsRange": {
+      "min": 6,
+      "max": 40
     },
     "cfg": 6,
     "cfgRange": {
@@ -9708,11 +9982,17 @@ export const PRESETS = [
     "promptStyle": "danbooru",
     "qualityPrefix": "masterpiece, best quality, amazing quality",
     "promptGuide": "WAI-NSFW-Illustrious v14（SDXL Illustrious 二次元无审查底座，CFG 5~7，Euler a）：使用英文 Danbooru 逗号标签组织，按「质量前缀 → 人数/角色 → 外貌/服装 → 动作/互动 → 场景/光线/视角」排列，不要写完整长句；可叠加 DMD2 4-step 加速 LoRA 将步数降至 6~8 步。",
+    "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportedOperations": {
+      "img2img": true,
+      "inpaint": true,
+      "reference": false
+    },
     "inpaintOnly": false,
     "supportsNegative": true,
     "providers": [

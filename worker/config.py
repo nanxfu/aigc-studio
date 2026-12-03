@@ -364,6 +364,10 @@ LIMIT_NESTED_KEYS = ("workshop",)
 # （通道清单；3D / 深度模型目录）。
 LIMIT_LIST_KEYS = ("channels", "models")
 
+# 顶层模型约束表是「按模型 id 的完整快照」，不能逐键递归合并：注入契约里缺一个字符串
+# （loader/base）时，逐键合并会把它丢掉，只留下数字字段，最终按 loader+base 匹配失败。
+LIMIT_ATOMIC_KEYS = ("models",)
+
 
 def contract_limits() -> dict | None:
     """注入契约里的 ``limits`` 段；契约缺失或形状不对时返回 None。"""
@@ -383,6 +387,12 @@ def _merge_limit_item(fallback: dict, item: dict) -> dict:
     merged = dict(fallback)
     for key, value in item.items():
         current = fallback.get(key)
+        if key in LIMIT_ATOMIC_KEYS:
+            if isinstance(value, dict) and isinstance(current, dict):
+                merged[key] = value
+            elif isinstance(value, list) and isinstance(current, list):
+                merged[key] = list(value)
+            continue
         if key in LIMIT_NESTED_KEYS or isinstance(current, dict):
             if isinstance(current, dict) and isinstance(value, dict):
                 merged[key] = _merge_limit_item(current, value)

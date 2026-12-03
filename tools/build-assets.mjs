@@ -17,7 +17,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { PIPELINE_ACCEL_KEYS, PROVIDER_IDS, WORKSHOP } from '../shared/contract.js'
+import { LIMITS, PIPELINE_ACCEL_KEYS, PROVIDER_IDS, WORKSHOP } from '../shared/contract.js'
 import { localGpuAssetOf, localGpuAssetsForPreset } from '../shared/local-gpu-assets.js'
 import { legacyVariantsOf, validateRuntimePlanModel } from '../shared/runtime-plan-schema.js'
 import { extendRuntimePlanLock, stampRuntimePlans } from './runtime-plan-digest.mjs'
@@ -44,6 +44,7 @@ const REQUIRED_FIELDS = [
   'gpus',
   'tier',
   'size',
+  'sizeStep',
   'steps',
   'cfg',
   'negativeHint',
@@ -361,6 +362,9 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (!Array.isArray(model.sizeOptions) || model.sizeOptions.length === 0) {
       fail(`${where} 的 sizeOptions 必须是非空数组`)
     }
+    if (model.sizeStep !== 8 && model.sizeStep !== 16) {
+      fail(`${where} 的 sizeStep 只能是 8 或 16`)
+    }
     // 提示词配方：意图解析据此切换英文提示词的书写口径；qualityPrefix 允许为空串。
     if (typeof model.promptStyle !== 'string' || !PROMPT_STYLES.includes(model.promptStyle)) {
       fail(`${where} 的 promptStyle 必须是 ${PROMPT_STYLES.join(' | ')} 之一`)
@@ -503,6 +507,15 @@ function projectPresets(models) {
     const hasModes = variants.some((variant) => variant && typeof variant.mode === 'string')
     const baseMode = model.tier === 'usable' ? 'quality' : 'fast'
     const fullPrecision = String(model.pipeline?.dtype || 'bf16').toUpperCase()
+    const stepsRange = model.stepRange
+      ? { min: model.stepRange.min, max: model.stepRange.max }
+      : null
+    const promptMaxChars = model.promptMaxChars ?? LIMITS.prompt.maxChars
+    const supportedOperations = {
+      img2img: model.supportsImg2Img === true,
+      inpaint: model.supportsInpaint === true,
+      reference: model.supportsReference === true,
+    }
     const precisionOptions = variants.length > 0
       ? [
           {
@@ -548,8 +561,10 @@ function projectPresets(models) {
       gpus: model.gpus,
       downloadGb: model.measured.downloadGb,
       size: model.size,
+      sizeStep: model.sizeStep,
       steps: model.steps,
       stepRange: model.stepRange || null,
+      stepsRange,
       cfg: model.cfg,
       ...(model.cfgRange ? { cfgRange: model.cfgRange } : {}),
       peakVramMb: model.measured.peakVramMb,
@@ -560,7 +575,7 @@ function projectPresets(models) {
       promptStyle: model.promptStyle,
       qualityPrefix: model.qualityPrefix,
       ...(typeof model.promptGuide === 'string' && model.promptGuide.trim() ? { promptGuide: model.promptGuide.trim() } : {}),
-      ...(model.promptMaxChars ? { promptMaxChars: model.promptMaxChars } : {}),
+      promptMaxChars,
       ...(model.requiresRuntimePlan ? { requiresRuntimePlan: true } : {}),
       loraLoader: model.pipeline.loader,
       // 中文提示词原生理解能力：面板据此显示语言能力标记与英文提醒，助手决定是否免翻译。
@@ -571,6 +586,8 @@ function projectPresets(models) {
       supportsReference: model.supportsReference === true,
       // 局部重绘（Inpaint）能力：客户端据此决定是否开放涂抹蒙版；daemon 侧同样按 loader 兜底。
       supportsInpaint: model.supportsInpaint === true,
+      // 跨端统一的操作能力对象：bridge / Worker 不再按 loader 字符串自行推断。
+      supportedOperations,
       // 专用局部重绘权重：只能带蒙版使用（不做文生图 / 纯图生图），客户端与 daemon 都要拦。
       inpaintOnly: model.inpaintOnly === true,
       // 负向提示词能力：客户端据此显隐「排除项」、助手据此决定是否输出 negative。

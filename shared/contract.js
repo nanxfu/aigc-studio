@@ -1602,17 +1602,33 @@ export function publicPresets() {
  * health phase、ntfy 事件、historyTool 与错误码都只属于 Host/Client，不下发远端。
  */
 export function daemonContract() {
+  // Worker 不认识预设 id，但 Host 会同时下发 presetId / modelId；这里把两端的
+  // 有效约束压成同一份只读投影，Python 侧按 id 或 loader+base 解析，禁止再按 loader 名硬编码。
+  const modelContracts = Object.fromEntries(PRESETS.map((model) => [
+    model.id,
+    {
+      loader: model.pipeline.loader,
+      base: model.pipeline.base,
+      repo: model.repo,
+      sizeStep: model.sizeStep,
+      promptMaxChars: model.promptMaxChars,
+      stepsRange: model.stepsRange,
+      ...(model.cfgRange ? { cfgRange: model.cfgRange } : {}),
+      supportedOperations: model.supportedOperations,
+    },
+  ]))
   return {
     version: PROTOCOL_VERSION,
     limits: {
+      models: modelContracts,
       width: LIMITS.width,
       height: LIMITS.height,
       steps: LIMITS.steps,
       cfg: LIMITS.cfg,
       count: LIMITS.count,
       seed: LIMITS.seed,
-      prompt: { ...LIMITS.prompt, modelMaxChars: Object.fromEntries(PUBLIC_PRESETS
-        .filter(model => model.promptMaxChars).map(model => [model.id, model.promptMaxChars])) },
+      // 模型级提示词上限统一放在 limits.models[].promptMaxChars，避免第二份 modelMaxChars 表。
+      prompt: LIMITS.prompt,
       negativePrompt: LIMITS.negativePrompt,
       // 图生图的参考图边界与重绘强度：daemon 依此校验请求（来源与 Host 同一份契约）。
       reference: LIMITS.reference,

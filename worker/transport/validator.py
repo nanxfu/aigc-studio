@@ -677,6 +677,77 @@ def _validate_reference_shapes(spec: dict, tool: str) -> None:
         )
 
 
+def _model_contract(spec: dict, pipeline_spec: dict, *, limits_for) -> dict | None:  # noqa: ANN001
+    """Resolve the model-level contract entry without naming any loader.
+
+    Host sends both ``presetId`` (catalog id) and ``modelId`` (repo); direct callers may send
+    either.  A preset id is only trusted when its loader matches the actual pipeline, so a
+    forged label cannot relax a stricter loader's limits.  Older contracts without ``models``
+    simply return ``None`` and keep the global limits.
+    """
+    try:
+        models = limits_for("models")
+    except (KeyError, TypeError):
+        return None
+    if not isinstance(models, dict):
+        return None
+    loader = str(pipeline_spec.get("loader") or "").strip()
+    base = str(pipeline_spec.get("base") or "").strip()
+    preset_id = spec.get("presetId")
+    if isinstance(preset_id, str) and preset_id.strip():
+        entry = models.get(preset_id.strip())
+        # presetId may select an edition whose pipeline.base differs from the catalog base.
+        if isinstance(entry, dict) and str(entry.get("loader") or "").strip() == loader:
+            return entry
+    for key in (spec.get("modelId"), spec.get("model_id")):
+        if not isinstance(key, str) or not key.strip():
+            continue
+        entry = models.get(key.strip())
+        if not isinstance(entry, dict) or str(entry.get("loader") or "").strip() != loader:
+            continue
+        if base and base in (entry.get("base"), entry.get("repo")):
+            return entry
+    for entry in models.values():
+        if not isinstance(entry, dict) or str(entry.get("loader") or "").strip() != loader:
+            continue
+        if base and base in (entry.get("base"), entry.get("repo")):
+            return entry
+    return None
+
+
+def _model_operations(model: dict | None) -> dict:
+    operations = model.get("supportedOperations") if isinstance(model, dict) else None
+    return operations if isinstance(operations, dict) else {}
+
+
+def _validate_model_operations(spec: dict, model: dict | None) -> None:
+    """Reject unsupported img2img / inpaint / native-reference requests from model data."""
+    if model is None:
+        return
+    operations = _model_operations(model)
+    if spec.get("referenceImages") is not None and operations.get("reference") is not True:
+        raise RequestError("该模型不支持原生参考生图")
+    reference = spec.get("reference")
+    if reference is None:
+        return
+    operation = "inpaint" if isinstance(reference, dict) and reference.get("mask_b64") is not None else "img2img"
+    if operations.get(operation) is not True:
+        label = "局部重绘" if operation == "inpaint" else "垫图重绘"
+        raise RequestError(f"该模型不支持{label}")
+
+
+def _model_range(model: dict | None, key: str, fallback: dict) -> dict:
+    value = model.get(key) if isinstance(model, dict) else None
+    if not isinstance(value, dict):
+        return fallback
+    low, high = value.get("min"), value.get("max")
+    if not isinstance(low, (int, float)) or isinstance(low, bool):
+        return fallback
+    if not isinstance(high, (int, float)) or isinstance(high, bool):
+        return fallback
+    return {"min": low, "max": high}
+
+
 def validate_generate_spec(  # noqa: ANN001
     spec,
     *,
@@ -724,6 +795,8 @@ def validate_generate_spec(  # noqa: ANN001
         raise RequestError("pipeline.base 必须是非空字符串")
     if not _valid_pipeline_base(base):
         raise RequestError("pipeline.base 必须是 owner/name 仓库标识或绝对路径")
+    model = _model_contract(spec, pipeline_spec, limits_for=limits_for)
+    _validate_model_operations(spec, model)
 
     tasks_raw = spec.get("tasks")
     if not isinstance(tasks_raw, list) or not tasks_raw:
@@ -737,18 +810,17 @@ def validate_generate_spec(  # noqa: ANN001
     cfg_limit = limits_for("cfg")
     seed_limit = limits_for("seed")
     prompt_limit = limits_for("prompt")
-    # Model identity comes from the fixed repository/loader, not a caller's
-    # modelId label. Other loaders keep the global 2000-character envelope.
-    prompt_model = "moss-image" if loader == "moss_image" and base == "OpenMOSS-Team/MOSS-Image-SFT" else ""
-    prompt_max = int((prompt_limit.get("modelMaxChars") or {}).get(prompt_model)
-                     or prompt_limit.get("maxChars") or 0)
+    prompt_max = int((model or {}).get("promptMaxChars") or prompt_limit.get("maxChars") or 0)
     neg_max = int(limits_for("negativePrompt").get("maxChars") or 0)
     width_min, width_max = int(width_limit["min"]), int(width_limit["max"])
     height_min, height_max = int(height_limit["min"]), int(height_limit["max"])
-    width_step = int(width_limit.get("step") or 8)
-    height_step = int(height_limit.get("step") or 8)
-    steps_min, steps_max = int(steps_limit["min"]), int(steps_limit["max"])
-    cfg_min, cfg_max = cfg_limit["min"], cfg_limit["max"]
+    size_step = int((model or {}).get("sizeStep") or width_limit.get("step") or 8)
+    if size_step not in (8, 16):
+        size_step = int(width_limit.get("step") or 8)
+    steps_range = _model_range(model, "stepsRange", steps_limit)
+    cfg_range = _model_range(model, "cfgRange", cfg_limit)
+    steps_min, steps_max = int(steps_range["min"]), int(steps_range["max"])
+    cfg_min, cfg_max = cfg_range["min"], cfg_range["max"]
     seed_max = int(seed_limit.get("max") or 2**31 - 1)
 
     model_id = spec.get("modelId") or spec.get("model_id") or base
@@ -773,8 +845,8 @@ def validate_generate_spec(  # noqa: ANN001
             raise RequestError(f"tasks[{index}].negative_prompt 最长 {neg_max} 个字符")
         width = _int_param(raw.get("width", 1024), f"tasks[{index}].width", width_min, width_max)
         height = _int_param(raw.get("height", 1024), f"tasks[{index}].height", height_min, height_max)
-        if loader in ("moss_image", "krea2", "flux3") and (width % 16 or height % 16):
-            raise RequestError(f"tasks[{index}] 的宽高必须是 16 的倍数")
+        if model is not None and (width % size_step or height % size_step):
+            raise RequestError(f"tasks[{index}] 的宽高必须是 {size_step} 的倍数")
         steps = _int_param(raw.get("steps", 4), f"tasks[{index}].steps", steps_min, steps_max)
         raw_cfg = raw.get("cfg", 0.0)
         if isinstance(raw_cfg, bool):
@@ -804,8 +876,8 @@ def validate_generate_spec(  # noqa: ANN001
                 "prompt": prompt,
                 "negative_prompt": neg_prompt,
                 "seed": seed,
-                "width": width - width % width_step,
-                "height": height - height % height_step,
+                "width": width - width % size_step,
+                "height": height - height % size_step,
                 "steps": steps,
                 "cfg": cfg,
             }

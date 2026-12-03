@@ -16,6 +16,7 @@
   "gpus": 1,
   "tier": "fast",
   "size": 1024,
+  "sizeStep": 8,
   "steps": 25,
   "stepRange": {
     "min": 4,
