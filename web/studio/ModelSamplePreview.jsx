@@ -10,6 +10,7 @@
 import React from 'react'
 
 import { formatSeconds } from '../logic/format.js'
+import { imageRect, motionAllowed } from './workMotion.js'
 
 function shortOf(preset) {
   return preset?.short || preset?.label || preset?.id || ''
@@ -40,6 +41,55 @@ export function ModelSamplePreview({
   const [displayedSample, setDisplayedSample] = React.useState(null)
   const [previousSample, setPreviousSample] = React.useState(null)
   const displayedRef = React.useRef(null)
+  const previewRef = React.useRef(null)
+  const pendingMotion = React.useRef(null)
+  const activeMotion = React.useRef(null)
+  const targetRef = React.useRef(null)
+  const keyboardFocus = React.useRef(false)
+  const presetId = preset?.id || ''
+  const stopMotion = React.useCallback(() => {
+    const running = activeMotion.current
+    activeMotion.current = null
+    running?.animation.cancel()
+    running?.overlay.remove()
+    if (running?.destination) running.destination.style.visibility = ''
+  }, [])
+  React.useEffect(() => () => stopMotion(), [stopMotion, presetId])
+  React.useLayoutEffect(() => {
+    const pending = pendingMotion.current
+    if (!pending || pending.presetId !== presetId) { pendingMotion.current = null; return }
+    const root = previewRef.current
+    const destination = viewMode === 'grid'
+      ? Array.from(root?.querySelectorAll('.ofs-model-preview-cell') || []).find(node => node.dataset.dim === pending.dimId)?.querySelector('img')
+      : root?.querySelector('.ofs-model-preview-image')
+    if (viewMode !== 'grid' && displayedSample?.key !== pending.key) return
+    const to = imageRect(destination)
+    const bounds = imageRect(root)
+    if (!to || !bounds) return
+    pendingMotion.current = null
+    stopMotion()
+    if (keyboardFocus.current) {
+      const focusTarget = viewMode === 'grid' ? destination.closest('button') : root.querySelector('.ofs-model-preview-thumb.is-on')
+      focusTarget?.focus({ preventScroll: true })
+    }
+    if (!motionAllowed() || typeof destination.animate !== 'function') return
+    const overlay = destination.ownerDocument.createElement('img')
+    overlay.src = pending.url
+    overlay.alt = ''
+    overlay.setAttribute('aria-hidden', 'true')
+    overlay.className = 'ofs-model-preview-morph'
+    Object.assign(overlay.style, { left: `${to.left - bounds.left}px`, top: `${to.top - bounds.top}px`,
+      width: `${to.width}px`, height: `${to.height}px` })
+    root.append(overlay)
+    destination.style.visibility = 'hidden'
+    const from = pending.rect
+    const animation = overlay.animate([
+      { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`, borderRadius: viewMode === 'grid' ? '10px' : '7px' },
+      { transform: 'none', borderRadius: viewMode === 'grid' ? '7px' : '10px' },
+    ], { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+    activeMotion.current = { animation, overlay, destination }
+    animation.onfinish = stopMotion
+  }, [viewMode, displayedSample, presetId, stopMotion])
   React.useEffect(() => {
     if (!previousSample) return undefined
     const timer = setTimeout(() => setPreviousSample(null), 180)
@@ -58,19 +108,49 @@ export function ModelSamplePreview({
     key: `${preset.id}:${activeDim.id}`,
     url: activeSample.url,
     alt: `${shortOf(preset)} · ${dimTitleOf(activeDim, isEn)}`,
+    name: shortOf(preset), dim: activeDim, seconds: activeSample.seconds,
   }
+  targetRef.current = targetSample
 
   function showLoadedSample() {
-    if (displayedRef.current?.key === targetSample.key) return
+    if (targetRef.current?.key !== targetSample.key || targetRef.current?.url !== targetSample.url
+      || (displayedRef.current?.key === targetSample.key && displayedRef.current?.url === targetSample.url)) return
+    stopMotion()
     setPreviousSample(displayedRef.current)
     displayedRef.current = targetSample
     setDisplayedSample(targetSample)
   }
 
-  const headerDim =
+  const headerDim = (!isGrid && displayedSample?.dim) ||
     (isGrid && gridHoverDimId && availableDims.find((d) => d.id === gridHoverDimId)) ||
     activeDim
-  const headerSample = headerDim ? samples[headerDim.id] : activeSample
+  const headerSample = !isGrid && displayedSample ? displayedSample : (headerDim ? samples[headerDim.id] : activeSample)
+  const headerName = !isGrid && displayedSample ? displayedSample.name : shortOf(preset)
+
+  function changeView(next, dimId = activeDim.id, source, event) {
+    stopMotion()
+    setGridHoverDimId(null)
+    // A selection may still be loading; return the picture that is actually visible.
+    if (next === 'grid' && displayedSample?.dim) dimId = displayedSample.dim.id
+    const element = source || previewRef.current?.querySelector('.ofs-model-preview-image')
+    const rect = imageRect(element)
+    pendingMotion.current = rect ? { rect, url: element.currentSrc || element.src, presetId,
+      dimId, key: `${presetId}:${dimId}` } : null
+    keyboardFocus.current = event?.detail === 0
+    if (next === 'detail') {
+      onSelectDim(dimId)
+      const dim = availableDims.find(option => option.id === dimId)
+      const sample = samples[dimId]
+      if (element?.complete && element.naturalWidth && dim && sample) {
+        const loaded = { key: `${presetId}:${dimId}`, url: sample.url,
+          alt: `${shortOf(preset)} · ${dimTitleOf(dim, isEn)}`, name: shortOf(preset), dim, seconds: sample.seconds }
+        displayedRef.current = loaded
+        setPreviousSample(null)
+        setDisplayedSample(loaded)
+      }
+    }
+    onViewModeChange(next)
+  }
 
   function stepDim(delta) {
     if (availableDims.length <= 1) return
@@ -82,10 +162,11 @@ export function ModelSamplePreview({
   return (
     <div
       className="ofs-model-preview"
+      ref={previewRef}
       role="region"
       aria-label={`${shortOf(preset)} ${t('studio.preset.previewTitle')}`}
       onMouseEnter={onMouseEnter}
-      onMouseDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => { if (!event.target?.closest?.('button')) event.preventDefault() }}
       onWheel={(event) => {
         if (isGrid || Math.abs(event.deltaY) < 4) return
         event.preventDefault()
@@ -95,7 +176,7 @@ export function ModelSamplePreview({
     >
       <div className="ofs-model-preview-head">
         <div className="ofs-model-preview-title">
-          <span className="ofs-model-preview-name">{shortOf(preset)}</span>
+          <span className="ofs-model-preview-name">{headerName}</span>
           <span className="ofs-model-preview-sep" aria-hidden="true">·</span>
           <span className="ofs-model-preview-dim">{dimShortOf(headerDim, isEn)}</span>
         </div>
@@ -111,7 +192,8 @@ export function ModelSamplePreview({
             aria-pressed={isGrid ? 'true' : 'false'}
             aria-label={isGrid ? t('studio.preset.previewDetail') : t('studio.preset.previewGrid')}
             title={isGrid ? t('studio.preset.previewDetail') : t('studio.preset.previewGrid')}
-            onClick={() => onViewModeChange(isGrid ? 'detail' : 'grid')}
+            onClick={(event) => changeView(isGrid ? 'detail' : 'grid', activeDim.id,
+              isGrid ? previewRef.current?.querySelector('.ofs-model-preview-cell.is-on img') : null, event)}
           >
             <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
               <rect x="1.5" y="1.5" width="3" height="3" rx="0.6" stroke="currentColor" strokeWidth="1.25" />
@@ -143,16 +225,15 @@ export function ModelSamplePreview({
             return (
               <button
                 key={dim.id}
+                data-dim={dim.id}
                 type="button"
                 className={`ofs-model-preview-cell${isCurrent ? ' is-on' : ''}`}
                 style={{ '--ofs-stagger': `${Math.min(index, 4) * 16}ms` }}
                 aria-label={dimTitleOf(dim, isEn)}
                 title={dimTitleOf(dim, isEn)}
                 onMouseEnter={() => setGridHoverDimId(dim.id)}
-                onClick={() => {
-                  onSelectDim(dim.id)
-                  onViewModeChange('detail')
-                }}
+                onFocus={() => setGridHoverDimId(dim.id)}
+                onClick={(event) => changeView('detail', dim.id, event.currentTarget.querySelector('img'), event)}
               >
                 <img
                   src={sample.url}
@@ -187,6 +268,17 @@ export function ModelSamplePreview({
             className="ofs-model-preview-strip"
             role="tablist"
             aria-label={t('studio.preset.previewDims')}
+            onKeyDown={(event) => {
+              const current = availableDims.findIndex(dim => dim.id === activeDim.id)
+              const index = event.key === 'Home' ? 0 : event.key === 'End' ? availableDims.length - 1
+                : event.key === 'ArrowRight' ? (current + 1) % availableDims.length
+                : event.key === 'ArrowLeft' ? (current + availableDims.length - 1) % availableDims.length : -1
+              if (index < 0) return
+              event.preventDefault()
+              const dim = availableDims[index]
+              onSelectDim(dim.id)
+              Array.from(event.currentTarget.querySelectorAll('button')).find(node => node.dataset.dim === dim.id)?.focus()
+            }}
           >
             {dims.map((dim) => {
               const sample = samples[dim.id]
@@ -194,10 +286,13 @@ export function ModelSamplePreview({
               return (
                 <button
                   key={dim.id}
+                  data-dim={dim.id}
                   type="button"
                   role="tab"
                   disabled={!sample}
                   aria-selected={isCurrent ? 'true' : 'false'}
+                  aria-label={dimTitleOf(dim, isEn)}
+                  tabIndex={isCurrent ? 0 : -1}
                   className={`ofs-model-preview-thumb${isCurrent ? ' is-on' : ''}`}
                   title={dimTitleOf(dim, isEn)}
                   onMouseEnter={() => {

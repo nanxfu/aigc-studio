@@ -17,6 +17,7 @@ import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '..
 import { Icon } from './icons.jsx'
 import { desktop } from '../runtime.js'
 import { usePresence } from './hooks/usePresence.js'
+import { useStageTransition } from './hooks/useStageTransition.js'
 import { formatLocalUpscaleStage } from './hooks/useImageTool.js'
 import { imageRect, takeWorkMotion } from './workMotion.js'
 import { CompareSlider } from './stage/CompareSlider.jsx'
@@ -409,6 +410,8 @@ export function Stage(props) {
   // 画布编辑器内部有底图尺寸 / 加载态 / 画笔等本地状态：显式挂 key，换底图时整块重建，
   // 避免沿用上一张图的画布尺寸与「已加载」判断（阶段十五 Phase C0）。
   const editorKey = target && target.path ? target.path : 'none'
+  useStageTransition(stageRef, editorOpen ? activeTool?.id : compareOpen ? 'compare' : 'view', imageKey,
+    Boolean(image && !isVideo && !isMesh3d && !showNewDraft))
   const outpaintReferenceMaxEdge = imageTool?.preset?.cloud?.outpaint?.maxEdge
     || OUTPAINT_ENGINE.referenceMaxEdge
 
@@ -495,7 +498,7 @@ export function Stage(props) {
   let content = null
   if (editorOpen) {
     content = (
-      <section className="ofs-stage" data-view-enter={viewEnter ? 'true' : undefined}>
+      <section ref={stageRef} className="ofs-stage" data-view-enter={viewEnter ? 'true' : undefined}>
         {activeTool.form === 'canvas' ? (
           <>
             <figure className="ofs-figure">{editorNode}</figure>
@@ -813,7 +816,7 @@ export function Stage(props) {
 
     content = (
       <section ref={stageRef} className={isMesh3d ? 'ofs-stage is-mesh3d' : isDraftFork ? 'ofs-stage is-draft-fork' : 'ofs-stage'} data-view-enter={viewEnter ? 'true' : undefined}>
-        <figure className={isDraftFork ? 'ofs-figure is-draft-fork' : 'ofs-figure'}>
+        <figure className={isDraftFork ? 'ofs-figure is-draft-fork' : 'ofs-figure'} style={isDraftFork ? { '--ofs-fork-preview-r': String(forkRatio) } : undefined}>
           <div className="ofs-print-slot">
             {isMesh3d ? <Mesh3DViewer key={imageKey} image={image} t={t} onPreviewSaved={() => library.loadHistory?.()} /> : compareOpen && compareUrl ? (
               <CompareSlider
@@ -860,7 +863,7 @@ export function Stage(props) {
                     event.currentTarget.parentElement?.setAttribute('data-image-ready', 'true')
                     developedRef.current.add(imageKey)
                     if (developedRef.current.size > 120) developedRef.current.delete(developedRef.current.values().next().value)
-                    const from = takeWorkMotion(imageKey)
+                    const from = zoom ? takeWorkMotion(imageKey) : null
                     if (zoom) {
                       zoomOriginRef.current = { element: event.currentTarget, rect: from || imageRect(event.currentTarget) }
                       if (!zoomOpenerRef.current) zoomOpenerRef.current = event.currentTarget.parentElement

@@ -2401,6 +2401,16 @@
   filter: saturate(0.82);
 }
 
+.ofs-figure.is-draft-fork .ofs-print {
+  /* Fit the source inside both axes of the new frame without changing its aspect. */
+  width: min(
+    calc(100cqw - 44px),
+    calc((100cqh - 44px) * var(--ofs-print-r, 1)),
+    calc((100cqh - 44px) * var(--ofs-fork-preview-r, 1)),
+    calc((100cqw - 44px) / var(--ofs-fork-preview-r, 1) * var(--ofs-print-r, 1))
+  );
+}
+
 .ofs-figure.is-draft-fork .ofs-print-slot:hover {
   transform: scale(0.9) translate3d(0, -1px, 0) rotate(0deg);
   opacity: 0.94;

@@ -43,6 +43,7 @@ import React from 'react'
 import { workDraftSummary } from '../../logic/lineage.js'
 import { usePresence, useRetainedValue } from '../hooks/usePresence.js'
 import { Icon } from '../icons.jsx'
+import { captureWorkMotion } from '../workMotion.js'
 
 const DEFAULT_HOVER_DELAY = 250
 const DEFAULT_HIDE_DELAY = 160
@@ -194,9 +195,12 @@ function VersionRow(props) {
           draggable={!ghost && Boolean(onDragStart)}
           onDragStart={!ghost && onDragStart ? (event) => onDragStart(event, row) : undefined}
           onDragEnd={!ghost && onDragEnd ? (event) => onDragEnd(event, row) : undefined}
-          onClick={() => {
+          onClick={(event) => {
             if (ghost && typeof onSelectPending === 'function') onSelectPending(row)
-            else if (typeof onSelect === 'function') onSelect(row)
+            else if (typeof onSelect === 'function') {
+              captureWorkMotion(row.path, event?.currentTarget?.querySelector?.('img'))
+              onSelect(row)
+            }
           }}
         >
           {body}

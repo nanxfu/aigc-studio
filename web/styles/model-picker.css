@@ -1242,6 +1242,16 @@
 
 .ofs-model-preview-cell:hover img { transform: scale(1.025); }
 
+.ofs-model-preview-morph {
+  position: absolute;
+  z-index: 2;
+  display: block;
+  margin: 0;
+  object-fit: cover;
+  pointer-events: none;
+  transform-origin: top left;
+}
+
 .ofs-model-preview-toggle:focus-visible,
 .ofs-model-preview-thumb:focus-visible,
 .ofs-model-preview-cell:focus-visible {

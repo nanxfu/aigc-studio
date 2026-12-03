@@ -16,6 +16,7 @@ import { Icon } from './icons.jsx'
 import { formatText } from '../logic/format.js'
 import { Lightbox } from './stage/Lightbox.jsx'
 import { usePresence } from './hooks/usePresence.js'
+import { useLayoutMotion } from './hooks/useLayoutMotion.js'
 import { imageRect } from './workMotion.js'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -122,10 +123,10 @@ export function Gallery(props) {
     onViewStateChangeRef.current?.(viewStateRef.current)
   }, [keyword, presetFilter, favoriteOnly])
 
-  function openPreview(entry) {
+  function openPreview(entry, origin) {
     if (entry.image.mediaType === 'mesh3d') return openStudio(entry)
-    previewOpenerRef.current = typeof document !== 'undefined' ? document.activeElement : null
-    const element = previewOpenerRef.current?.querySelector?.('img')
+    previewOpenerRef.current = origin?.opener || (typeof document !== 'undefined' ? document.activeElement : null)
+    const element = origin?.element || previewOpenerRef.current?.querySelector?.('img')
     previewOriginRef.current = { element, rect: imageRect(element) }
     previewEntryRef.current = entry
     setPreview(entry)
@@ -189,6 +190,8 @@ export function Gallery(props) {
 
   const usedPresets = [...new Set(items.map((entry) => entry.item.presetId).filter(Boolean))]
   const visibleCount = BUCKETS.reduce((total, bucket) => total + groups[bucket].length, 0)
+  const layoutSignature = `${columns}:${BUCKETS.map(bucket => groups[bucket].map(keyOf).join('\u0000')).join('\u0001')}:${selectionSignature}:${selecting}`
+  useLayoutMotion(galleryRef, layoutSignature, '.ofs-gallery-card[data-motion-key], .ofs-gallery-picked-item[data-motion-key]')
   const canLoadMore = hasMore === true && typeof onLoadMore === 'function'
 
   /**
@@ -342,7 +345,7 @@ export function Gallery(props) {
       {selecting && pickedEntries.length > 0 ? (
         <div className="ofs-gallery-picked" role="region" aria-label={t('studio.gallery.pickedTray')}>
           <div className="ofs-gallery-picked-list">
-            {pickedEntries.map(entry => <button type="button" key={keyOf(entry)} className="ofs-gallery-picked-item"
+            {pickedEntries.map(entry => <button type="button" key={keyOf(entry)} className="ofs-gallery-picked-item" data-motion-key={`picked:${keyOf(entry)}`}
               aria-label={formatText(t('studio.gallery.unpick'), { name: entry.image.file || entry.item.prompt || keyOf(entry) })}
               onClick={() => togglePick(keyOf(entry))}>
               {entry.image.mediaType === 'video' ? <video src={`${entry.image.url}#t=0.1`} muted preload="metadata" />

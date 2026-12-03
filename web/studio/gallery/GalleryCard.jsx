@@ -55,8 +55,13 @@ export function GalleryCard({
   const channelCount = isWorkshop && Array.isArray(item.channels) ? item.channels.length : 0
   const favoriteLabel = favorite ? t('studio.action.favorited') : t('studio.action.favorite')
   const cardRef = React.useRef(null)
-  const rememberImage = () => captureWorkMotion(entry.image.path || entry.image.url, cardRef.current?.querySelector('img'))
-  const openOrPick = () => (selecting ? onTogglePick(cardKey) : (onPreview || onOpenStudio)(entry))
+  const originOf = (event) => {
+    const element = cardRef.current?.querySelector('.ofs-gallery-media img')
+    return { element, opener: event?.currentTarget?.tagName === 'BUTTON'
+      ? event.currentTarget : cardRef.current?.querySelector('.ofs-gallery-media') }
+  }
+  const rememberImage = () => captureWorkMotion(entry.image.path || entry.image.url, originOf().element)
+  const openOrPick = (event) => (selecting ? onTogglePick(cardKey) : (onPreview || onOpenStudio)(entry, originOf(event)))
   const deleteLabel = confirming ? t('studio.gallery.confirmDelete') : t('studio.gallery.delete')
   const [starPop, setStarPop] = React.useState(false)
   const starTimerRef = React.useRef(null)
@@ -68,6 +73,7 @@ export function GalleryCard({
   return (
     <div
       ref={cardRef}
+      data-motion-key={cardKey}
       className={checked ? 'ofs-gallery-card is-picked' : 'ofs-gallery-card'}
       data-enter={staggerDelay ? 'true' : undefined}
       style={staggerDelay ? { '--ofs-stagger': staggerDelay } : undefined}
@@ -141,16 +147,16 @@ export function GalleryCard({
             {confirming ? null : (
               <>
                 {/* 明确进入工作台，不与主图片的就地预览混用。 */}
-                <button key="open" type="button" className="ofs-gallery-action" onClick={() => onOpenStudio(entry)}>
+                <button key="open" type="button" className="ofs-gallery-action" onClick={() => { rememberImage(); onOpenStudio(entry) }}>
                   <Icon name="focus" size={12} />
                   {t('studio.action.openStudio')}
                 </button>
                 {/* 重绘编辑：把这张作品设为底图，一步进入局部涂抹。 */}
-                {!isMesh3d ? <button key="redraw" type="button" className="ofs-gallery-action" onClick={() => onRedraw(entry)}>
+                {!isMesh3d ? <button key="redraw" type="button" className="ofs-gallery-action" onClick={() => { rememberImage(); onRedraw(entry) }}>
                   <Icon name="image" size={12} />
                   {t('studio.action.redraw')}
                 </button> : null}
-                {!isMesh3d ? <button key="zoom" type="button" className="ofs-gallery-action" onClick={() => { rememberImage(); onZoom(entry) }}>
+                {!isMesh3d ? <button key="zoom" type="button" className="ofs-gallery-action" onClick={(event) => onZoom(entry, originOf(event))}>
                   <Icon name="expand" size={12} />
                   {t('studio.gallery.open')}
                 </button> : null}

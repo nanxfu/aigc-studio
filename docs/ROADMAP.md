@@ -1,5 +1,7 @@
 # AIGC Studio 独立客户端演进路线图与待办清单（ROADMAP）
 
+> **桌面检视与动效深化（2026-12-03）**：按用户要求降低空间滤镜优先级，完成舞台查看/编辑位置交接、版本与作品库来源交接、筛选/批选位移，以及模型样片九宫格展开归位和解码后题注同步。真实 Edge 覆盖浅色 1440×960、深色 1024×720、减弱动态、延迟加载、快速往返、涂抹暂存、扩图换比例与焦点恢复；无页面运行错误。交互反馈 5/5、工坊 56/56、版本关系 20/20 通过。客户端全组 29/39 文件通过，10 个失败文件与撤去本轮改动的同工作区基线具有相同失败项（主要为渲染未收敛，另一本机目录数量断言）；未将其记为全绿。记录见 `tools/.preview/desktop-overdrive/`，设计见 `DESIGN.md`“桌面检视与位置交接”。
+
 > **MOSS-Image / Krea 2（2026-12-03）**：云端实验接入与固定权重校验已完成，Krea 授权阻挡已解除；同一 RTX A6000 上各 9 张固定题集、Host 图片/元数据、模型海报、工作台预览及网站双语展示均通过。两款保持 `registered / autoRecommend:false`；发布镜像、资源最低门槛、本机 GGUF/引擎回归、采样中取消和 Krea 2K 仍待验收。Salad 仅作实验租卡基础设施，产品方案仍限 Colab / 私有 Worker；网站新增区尚未部署。实施提交 `afd2ab0`、`70c71fa`，见 [接入记录](KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 与 [九维测试](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
 
 > **无审查模型预设与本机多挡位量化接入（2026-12-02，私密自用阶段）**：新增 `chroma1-hd`（云端 Flash/原版 Q6_K + 本机 Flash/原版 Q4 & Q8 四档）、`biglust-v16`（SDXL 写实无审查）、`lustify-endgame-dmd2`（6 步 DMD2 极速写实 3.05 GB + v2.0 Q4 原版档）与 `wai-nsfw-illustrious`（Illustrious 二次元本机 Q4 2.77 GB / Q8 3.88 GB / FP16 三档）共 4 款预设，算力限定在 `salad / private-worker / local-gpu`；同步接入通用 SDXL `DMD2 4-step` 加速 LoRA、放开 Chroma LoRA 挂载与本机导入，并补齐商业 LLM 触发 `content-filter` 时的友好降级提示。
