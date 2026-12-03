@@ -11,12 +11,14 @@
  */
 
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createServer, request as httpRequest } from 'node:http'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createApp } from '../server/app.js'
+import { readJsonBody, readRawBody } from '../server/http.js'
+import { startHttpServer } from '../server/http-server.js'
 import { invokeLlm } from '../server/llm.js'
 import { createLogRoutes } from '../server/routes/logs.js'
 import { normalizeSaveTo, resolveOutputPath, resolveWorkspaceWritePath } from '../server/paths.js'
@@ -397,6 +399,103 @@ async function main() {
       'negativePrompt 参数说明应写明模型能力差异',
     )
     assert.match(generate.parameters.properties.presetId.description, /模型库/, 'presetId 参数说明应指向模型库')
+  })
+
+  await check('请求体读取在断连时 settle，静态文件流在客户端断开后释放句柄', async () => {
+    async function abortedBodyError(readBody) {
+      let resolveSettled
+      const settled = new Promise((resolve) => { resolveSettled = resolve })
+      const server = createServer(async (req, res) => {
+        try {
+          await readBody(req)
+          resolveSettled(new Error('请求体不应在客户端断连后成功返回'))
+        } catch (error) {
+          resolveSettled(error)
+        }
+        if (!res.writableEnded && !res.destroyed) res.destroy()
+      })
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+      try {
+        const { port } = server.address()
+        const request = httpRequest({
+          host: '127.0.0.1',
+          port,
+          method: 'POST',
+          path: '/',
+          headers: { 'content-type': 'application/json', 'content-length': '4096' },
+        })
+        const closed = new Promise((resolve) => request.once('close', resolve))
+        request.on('error', () => {})
+        request.write('{"partial":')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        request.destroy()
+        await closed
+
+        let timer
+        const error = await Promise.race([
+          settled,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('请求体读取 Promise 未在断连后 settle')), 1500)
+          }),
+        ]).finally(() => clearTimeout(timer))
+        assert.equal(error?.code, 'aborted')
+        assert.match(error.message, /中断/)
+      } finally {
+        server.closeAllConnections?.()
+        await new Promise((resolve) => server.close(resolve))
+      }
+    }
+
+    await abortedBodyError(readJsonBody)
+    await abortedBodyError(readRawBody)
+
+    const webRoot = await mkdtemp(join(tmpdir(), 'aigc-static-close-'))
+    const largeFile = join(webRoot, 'stream.bin')
+    await writeFile(largeFile, Buffer.alloc(0))
+    await truncate(largeFile, 64 * 1024 * 1024)
+    await writeFile(join(webRoot, 'ok.txt'), 'ok', 'utf8')
+    const staticContext = { webServer: { entries: () => [], setOrigin() {} } }
+    const staticHost = await startHttpServer({
+      ctx: staticContext,
+      token: 'static-test-token',
+      webDist: webRoot,
+      log: { debug() {}, info() {}, warn() {}, error() {} },
+    })
+    try {
+      const normal = await fetch(`${staticHost.origin}/ok.txt`)
+      assert.equal(await normal.text(), 'ok', '正常完成的静态响应不应被 close 清理误伤')
+
+      await new Promise((resolve) => {
+        const request = httpRequest(`${staticHost.origin}/stream.bin`, (response) => {
+          response.on('error', () => {})
+          response.once('data', () => {
+            response.destroy()
+            request.destroy()
+            resolve()
+          })
+        })
+        request.on('error', () => {})
+        request.end()
+      })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+
+      let removed = false
+      let lastError = null
+      for (let attempt = 0; attempt < 20 && !removed; attempt += 1) {
+        try {
+          await rm(largeFile, { force: true })
+          removed = true
+        } catch (error) {
+          lastError = error
+          if (!['EBUSY', 'EPERM'].includes(error?.code)) throw error
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+      }
+      assert.equal(removed, true, `客户端断开后文件句柄应释放：${lastError?.code ?? 'unknown'}`)
+    } finally {
+      await staticHost.close()
+      await rm(webRoot, { recursive: true, force: true }).catch(() => {})
+    }
   })
 
   await check('初始状态为 absent', async () => {

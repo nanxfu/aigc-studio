@@ -19,9 +19,10 @@ import { ROUTES, TIMEOUTS } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 
 /**
- * @param {{ workspaceManager?: object, session?: object, queue?: object, settings?: object, log?: object }} deps
+ * @param {{ workspaceManager?: object, session?: object, queue?: object, settings?: object,
+ *           switcher?: { switchTo: (path: string) => Promise<object> }, log?: object }} deps
  */
-export function createWorkspaceRoutes({ workspaceManager, session, queue, settings, log } = {}) {
+export function createWorkspaceRoutes({ workspaceManager, session, queue, settings, switcher, log } = {}) {
   if (!workspaceManager) return []
 
   /** 是否有进行中的会话 / 任务（有则禁止切换工作区）。 */
@@ -59,29 +60,16 @@ export function createWorkspaceRoutes({ workspaceManager, session, queue, settin
     const requested = typeof body.path === 'string' ? body.path.trim() : ''
     if (!requested) return sendError(res, 400, 'invalid_request', 'path 必须是非空的绝对路径')
 
-    // 先做忙碌判定：有任务时不创建 / 校验新目录，避免副作用。
-    if (isBusy()) {
-      return sendError(res, 409, 'workspace_busy', '有正在进行的任务，完成或取消后才能切换工作区')
+    if (!switcher) {
+      return sendError(res, 500, 'internal_error', '工作区切换服务未装配')
     }
-
-    await workspaceManager.whenReady()
-    const result = await workspaceManager.switchTo(requested)
-    if (!result.ok) {
-      const code = result.code === 'internal_error' ? 'internal_error' : 'invalid_request'
-      const status = code === 'internal_error' ? 500 : 400
-      return sendError(res, status, code, result.message)
+    // 忙碌判定、队列 / 设置 / 日志 / runtime.json 重绑都在同一条串行事务里完成；
+    // 路由只负责协议映射，不再自行做「先检查后 await」的竞态判定。
+    const result = await switcher.switchTo(requested)
+    if (!result?.ok) {
+      return sendError(res, result.status ?? 500, result.code ?? 'internal_error', result.message || '工作区切换失败')
     }
-
-    // 设置存储按工作区动态解析路径：切换后立刻重读，保证紧接着的 GET /api/settings 与
-    // /api/state 反映新工作区。重读失败不阻塞切换（设置读取本就静默降级为静态 config）。
-    try {
-      queue?.switchWorkspace?.()
-      await settings?.reload?.()
-    } catch (error) {
-      log?.warn?.('工作区切换后重载设置失败（已忽略）', error?.message ?? error)
-    }
-
-    log?.info?.(`workspace_switch_ok path=${result.workspace.current}`)
+    log?.info?.(`workspace_switch_ok path=${result.workspace?.current ?? requested}`)
     sendJson(res, 200, { ok: true, workspace: view() })
   }
 

@@ -8,11 +8,11 @@
  *  2. 无 Token / 错误 Token 访问 /api/* → 401；带 Token → 200；
  *  3. GET /api/state 返回完整状态（version / presets / session / jobs / queue / workspace）；
  *  4. GET /api/app-settings 返回脱敏视图（ui / llm / workspace / version，不含 Key 原文）；
- *  5. GET / 下发同源会话 Cookie；种子产物图可仅凭 Cookie（`<img>` 语义）读取，
- *     Cookie 鉴权边界（其它接口 / 无可信同源来源 / 错 Cookie）一律 401，Bearer 仍可读；
+ *  5. GET / 下发同源会话 Cookie；Cookie 只放行 /api/file，页面用 HTML 注入的一次性票据
+ *     换取 Bearer Token，票据重放与无可信同源来源的兑换一律 401；
  *  6. `/api/file` 的 Range 语义：`bytes=0-9` → 206、越界 → 416、HEAD → 200 无 body；
  *  7. POST /api/workspace 切换工作区后，GET /api/workspace 与 GET /api/state 都反映新工作区；
- *  8. GET / 返回注入 window.__AIGC_STUDIO__ 的 index.html（注入点在 </head> 前，token 可见）；
+ *  8. GET / 返回注入 window.__AIGC_STUDIO__ 的 index.html（注入点在 </head> 前，**不含 token**）；
  *  9. GET /assets/* 静态资源 200 且免 Token；未知静态路径 /api 路径分别 404；
  * 10. 跨源 Origin 访问 /api → 403；同源 Origin → 200；
  * 11. SIGTERM 后进程退出（Windows 上 code 为 null + signal 非空；其它平台 code 0）。
@@ -296,7 +296,7 @@ async function main() {
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), pngBytes)
     })
 
-    await check('Cookie 鉴权边界：其它接口 / 无同源来源 / 错 Cookie 一律 401，Bearer 仍可读', async () => {
+    await check('Cookie 鉴权边界：仅 /api/file、无同源来源 / 错 Cookie 一律 401，Bearer 仍可读', async () => {
       const cookieHeader = { cookie: `aigc_session=${sessionCookie}` }
       // Cookie 只放行 GET/HEAD /api/file：状态等接口必须继续用 Bearer。
       const stateWithCookie = await fetch(new URL('/api/state', baseUrl), {
@@ -332,6 +332,42 @@ async function main() {
       const withBearer = await jsonFetch(baseUrl, SEED_URL, { token: TOKEN })
       assert.equal(withBearer.status, 200)
       assert.deepEqual(Buffer.from(await withBearer.arrayBuffer()), pngBytes)
+    })
+
+    await check('一次性启动票据换取 Bearer Token，兑换后立即作废', async () => {
+      const index = await fetch(new URL('/', baseUrl), { signal: AbortSignal.timeout(10_000) })
+      const html = await index.text()
+      const match = html.match(/<script>window\.__AIGC_STUDIO__=(\{.*?\})<\/script>/s)
+      assert.ok(match, 'index.html 应注入 bootstrap')
+      const bootstrap = JSON.parse(match[1])
+      assert.equal(bootstrap.authToken, '', 'HTML 不得包含 Bearer Token')
+      assert.match(bootstrap.launchTicket, /^[0-9a-f]{64}$/, '应注入一次性启动票据')
+
+      const exchange = (headers) => fetch(new URL('/api/launch', baseUrl), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({ ticket: bootstrap.launchTicket }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      const noCookie = await exchange({ 'sec-fetch-site': 'same-origin' })
+      assert.equal(noCookie.status, 401, '没有会话 Cookie 不得兑换票据')
+
+      const first = await exchange({
+        cookie: `aigc_session=${sessionCookie}`,
+        'sec-fetch-site': 'same-origin',
+      })
+      assert.equal(first.status, 200)
+      const issued = await first.json()
+      assert.equal(issued.token, TOKEN)
+
+      const replay = await exchange({
+        cookie: `aigc_session=${sessionCookie}`,
+        'sec-fetch-site': 'same-origin',
+      })
+      assert.equal(replay.status, 401, '同一票据不得重放')
+
+      const withIssued = await jsonFetch(baseUrl, '/api/state', { token: issued.token })
+      assert.equal(withIssued.status, 200, '兑换出的 Token 应可调用 API')
     })
 
     await check('Cookie 鉴权的同源来源判定：Sec-Fetch-Site / Origin / Referer 任一满足即放行', async () => {
@@ -437,6 +473,10 @@ async function main() {
       assert.equal(nextState.status, 200)
       const payload = await nextState.json()
       assert.equal(resolve(payload.workspace.current), resolve(secondWorkspace), '切换后 /api/state 应反映新工作区')
+
+      // MCP 等外部进程按 runtime.json 的 workspace 读图：切换后必须同步重写。
+      const runtime = JSON.parse(await readFile(join(dataDir, 'runtime.json'), 'utf8'))
+      assert.equal(resolve(runtime.workspace), resolve(secondWorkspace), '切换后 runtime.json 应指向新工作区')
     })
 
     await check('工作区切换后 /api/settings 跟随新工作区（settings.reload 热切换）', async () => {
@@ -466,6 +506,55 @@ async function main() {
       assert.equal((await inFirst.json()).settings.idleTimeoutSec, 901, '切回后应读回第一个工作区的设置')
     })
 
+    await check('POST /api/app-settings 的 workspace 字段走同一套事务并同步 runtime.json', async () => {
+      const saved = await jsonFetch(baseUrl, '/api/app-settings', {
+        token: TOKEN,
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workspace: secondWorkspace }),
+      })
+      assert.equal(saved.status, 200)
+      const state = await jsonFetch(baseUrl, '/api/state', { token: TOKEN })
+      assert.equal(resolve((await state.json()).workspace.current), resolve(secondWorkspace))
+      const runtime = JSON.parse(await readFile(join(dataDir, 'runtime.json'), 'utf8'))
+      assert.equal(resolve(runtime.workspace), resolve(secondWorkspace), 'app-settings 切换后 runtime.json 应同步')
+
+      const back = await jsonFetch(baseUrl, '/api/workspace', {
+        token: TOKEN,
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: workspace }),
+      })
+      assert.equal(back.status, 200)
+    })
+
+    await check('非 Kaggle 来源的 /api/probe 不穿透 Kaggle 探测', async () => {
+      const selectLocal = await jsonFetch(baseUrl, '/api/settings', {
+        token: TOKEN,
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: 'local-gpu' }),
+      })
+      assert.equal(selectLocal.status, 200)
+      const probe = await jsonFetch(baseUrl, '/api/probe', { token: TOKEN, method: 'POST' })
+      assert.equal(probe.status, 200)
+      const body = await probe.json()
+      assert.equal(body.probe?.provider, 'local-gpu')
+      assert.equal(body.probe?.notApplicable, true)
+      assert.equal(
+        Array.isArray(body.probe?.notes) && body.probe.notes.some((note) => /Kaggle/.test(note)),
+        true,
+        '本机 GPU 探测应明确说明不经过 Kaggle',
+      )
+      const restore = await jsonFetch(baseUrl, '/api/settings', {
+        token: TOKEN,
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: 'kaggle' }),
+      })
+      assert.equal(restore.status, 200)
+    })
+
     await check('GET / 返回注入 window.__AIGC_STUDIO__ 的 index.html', async () => {
       const response = await fetch(new URL('/', baseUrl), { signal: AbortSignal.timeout(10_000) })
       assert.equal(response.status, 200, '静态首页应免 Token 直接 200')
@@ -477,7 +566,9 @@ async function main() {
       assert.ok(match, `index.html 未注入 window.__AIGC_STUDIO__：${html.slice(0, 400)}`)
       const bootstrap = JSON.parse(match[1])
       assert.equal(bootstrap.apiBaseUrl, '')
-      assert.equal(bootstrap.authToken, TOKEN, '注入的 authToken 应是本次启动 Token')
+      assert.equal(bootstrap.authToken, '', '免鉴权 HTML 绝不能注入 Bearer Token')
+      assert.match(bootstrap.launchTicket, /^[0-9a-f]{64}$/, '页面应带一次性启动票据')
+      assert.equal(html.includes(TOKEN), false, 'index.html 响应体不得包含完整 Token')
       assert.equal(typeof bootstrap.platform, 'string')
       assert.equal(bootstrap.native, false)
       const injectedAt = html.indexOf('window.__AIGC_STUDIO__')

@@ -51,6 +51,8 @@ export const VERSION = APP_VERSION
  * 保持与改动前完全一致的解析方式（`new URL(relative, document.baseURI)`）。
  */
 export const ROUTES = {
+  // 浏览器直连态的一次性启动票据兑换（index.html 注入 ticket，页面启动时换 Bearer）。
+  launch: { method: 'POST', path: '/api/launch' },
   state: { method: 'GET', path: '/api/state' },
   probe: { method: 'POST', path: '/api/probe' },
   // 远端运行日志（把 daemon 的日志环透传给工作台日志抽屉）。
@@ -1275,8 +1277,12 @@ export const INTENT = {
  */
 export const ERROR_CODES = {
   // ---- Host ----
+  // 客户端在请求体读取完成前断开：内部中断码，通常来不及写回响应。
+  aborted: { layer: 'host', status: 499 },
   invalid_body: { layer: 'host', status: 400 },
   invalid_request: { layer: 'host', status: 400 },
+  // 独立浏览器态的启动票据已过期 / 已兑换：必须刷新页面重新领取。
+  invalid_ticket: { layer: 'host', status: 401 },
   invalid_prompt: { layer: 'host', status: 400 },
   invalid_path: { layer: 'host', status: 400 },
   too_many: { layer: 'host', status: 400 },
@@ -1290,6 +1296,8 @@ export const ERROR_CODES = {
   inspirations_upstream_failed: { layer: 'host', status: 502 },
   reveal_failed: { layer: 'host', status: 500 },
   internal_error: { layer: 'host', status: 500 },
+  // 作品库读取失败（I/O / JSON 损坏）：写操作拒绝覆盖，避免清空用户收藏。
+  library_unreadable: { layer: 'host', status: 500 },
   // 资产工坊的本机矢量转换（@visioncortex/vtracer WASM）不可用：依赖缺失或加载失败。
   // 只影响 SVG 导出这一条纯本机能力，其余工坊算子与出图主链路不受影响。
   vectorizer_unavailable: { layer: 'host', status: 503 },
@@ -1357,6 +1365,10 @@ export const ERROR_CODES = {
   local_model_missing: { layer: 'host', status: 400 },
   local_model_prepare_failed: { layer: 'host', status: 503 },
   session_in_use: { layer: 'host', status: 409 },
+  // 本机 GPU 桥的取消语义：任务已结束或尚未提交、引擎无取消接口、引擎拒绝取消。
+  job_not_cancellable: { layer: 'host', status: 409 },
+  cancel_unsupported: { layer: 'host', status: 409 },
+  cancel_failed: { layer: 'host', status: 409 },
   artifact_failed: { layer: 'host' },
   // ---- Host：商业生图 API（M3.5 Phase A）----
   // 与 Worker 错误分开，客户端才能给出「去设置填 Key / 充值 / 换模型」这类可执行指引：

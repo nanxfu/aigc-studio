@@ -39,7 +39,7 @@ import { createWorkspaceManager } from './workspace.js'
 
 /** 仓库根目录（server/ 的上一级）。 */
 const APP_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
-/** 收到退出信号后的最长收尾时间（与 Electron 主进程的等待预算一致）。 */
+/** 收到退出信号后的最长收尾时间；Electron 外层等待 15 秒，确保这里的 10 秒硬预算能完整走完。 */
 const SHUTDOWN_BUDGET_MS = 10_000
 
 /** stderr sink：保证 stdout 只有 ready 一行（Electron 依赖这一点）。 */
@@ -102,6 +102,9 @@ export async function startStandalone(env = process.env) {
     : randomBytes(32).toString('hex')
   const port = parsePort(env.AIGC_STUDIO_PORT)
   const devMode = isDevMode(env.AIGC_STUDIO_DEV)
+  // Electron 以 IPC 子进程拉起本服务（process.send 存在）；也可以用环境变量显式声明。
+  // 托管态下页面 Token 由 preload/argv 注入，HTML 里绝不出现 Bearer Token。
+  const hosted = typeof process.send === 'function' || env.AIGC_STUDIO_HOSTED === '1'
   const dataDir = resolve(
     typeof env.AIGC_STUDIO_DATA_DIR === 'string' && env.AIGC_STUDIO_DATA_DIR.trim()
       ? env.AIGC_STUDIO_DATA_DIR.trim()
@@ -158,20 +161,42 @@ export async function startStandalone(env = process.env) {
     updateOwner: env.AIGC_STUDIO_UPDATE_OWNER === 'electron' ? 'electron' : 'local',
     updateAllowInsecure: env.AIGC_STUDIO_UPDATE_DEV === '1',
   }
+  // 工作区切换后刷新 runtime.json：MCP 等外部进程按该文件里的 workspace 读图。
+  // HTTP 服务尚未监听时（启动早期）跳过；切换路由只会在监听成功后可用。
+  let http = null
+  const publishWorkspace = async (workspace) => {
+    if (!http) return
+    await writeRuntimeFile(dataDir, {
+      port: http.port,
+      origin: http.origin,
+      token,
+      version: appVersion,
+      protocol: PROTOCOL_VERSION,
+      workspace: workspace || workspaceManager.current(),
+    })
+  }
   const app = createApp({
     ctx: host.ctx,
     config,
-    extra: { llm, tools, workspaceManager, appConfig, version: appVersion },
+    extra: {
+      llm,
+      tools,
+      workspaceManager,
+      appConfig,
+      version: appVersion,
+      onWorkspaceChanged: publishWorkspace,
+    },
   })
 
   // 6) HTTP 服务（127.0.0.1 + Bearer Token + 静态资源）
-  const http = await startHttpServer({
+  http = await startHttpServer({
     ctx: host.ctx,
     token,
     port,
     host: '127.0.0.1',
     webDist,
     devMode,
+    hosted,
     log,
   })
 

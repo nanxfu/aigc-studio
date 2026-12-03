@@ -16,7 +16,7 @@
 
 import { join } from 'node:path'
 
-import { APP_VERSION, PROTOCOL_VERSION, SETTINGS, TIMEOUTS } from '../shared/contract.js'
+import { APP_VERSION, PROTOCOL_VERSION, ROUTES, SETTINGS, TIMEOUTS } from '../shared/contract.js'
 import {
   allCloudPresetsFor,
   cloudPresetIdOf,
@@ -29,6 +29,7 @@ import { createColabLogin } from './colab/oauth.js'
 import { buildDiagnosticEnv } from './diagnostics.js'
 import { JobQueue } from './jobs.js'
 import { hasLocalKaggleCredentials } from './kaggle-client.js'
+import { sendError } from './http.js'
 import { createKaggleLogin } from './kaggle-oauth.js'
 import { createKaggleTransport } from './kaggle-transport.js'
 import { createHardwareProbe } from './hardware-probe.js'
@@ -68,6 +69,7 @@ import { createUpdateRoutes } from './routes/update.js'
 import { createWorkerRoutes } from './routes/worker.js'
 import { createWorkshopRoutes } from './routes/workshop.js'
 import { createLocalWorkshop } from './local-cuda-runner.js'
+import { createWorkspaceSwitcher } from './workspace-switch.js'
 import { createWorkspaceRoutes } from './routes/workspace.js'
 import { SessionManager } from './session.js'
 import { createSettingsStore } from './settings.js'
@@ -115,7 +117,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   void localWorkshop.readInfo?.().catch(() => {})
 
   // 本地滚动日志：尽早安装，保证后续模块（含模块级 createLogger）的日志都能落盘。
-  const fileLog = installFileLog(ctx)
+  let fileLog = installFileLog(ctx)
   const defaultPreset = presetById(config.defaultPreset ?? DEFAULT_PRESET).id
   const devEndpoint = config.devEndpoint ?? process.env.AIGC_STUDIO_ENDPOINT ?? process.env.OUR_IMAGEN_ENDPOINT ?? null
   const devToken = config.devToken ?? process.env.AIGC_STUDIO_DEV_TOKEN ?? process.env.OUR_IMAGEN_TOKEN ?? 'dev-token'
@@ -343,6 +345,22 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       switchable: !busy,
     }
   }
+
+  // 两条切换入口（/api/workspace 与 /api/app-settings 的 workspace 字段）共用同一条事务链：
+  // 忙碌判定、队列重绑、设置重读、日志重绑与 runtime.json 更新必须原子完成。
+  const workspaceSwitcher = workspaceManager
+    ? createWorkspaceSwitcher({
+        workspaceManager,
+        session,
+        queue,
+        settings,
+        log,
+        rebindFileLog: () => {
+          fileLog = installFileLog(ctx)
+        },
+        publishWorkspace: typeof extra.onWorkspaceChanged === 'function' ? extra.onWorkspaceChanged : null,
+      })
+    : null
 
   /**
    * 已配置后端摘要（M2.7，只给创作 Agent 的 Layer 2 用）。
@@ -650,6 +668,33 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
         return cache.colabProbing
       }
 
+      // 非 Kaggle 来源不能穿透到 Kaggle CLI/直连探测：那既会浪费时间，也会污染
+      // `cache.probe`，让 UI 把 worker / 本机 GPU 的状态误显示成 Kaggle 账号状态。
+      if (targetProvider !== 'kaggle') {
+        const checkedAt = new Date().toISOString()
+        if (targetProvider === 'local-gpu') {
+          let localGpu = null
+          try {
+            localGpu = await localGpuSetup.snapshot()
+          } catch (error) {
+            log.warn('本机 GPU 准备状态读取失败', error?.message ?? error)
+          }
+          return {
+            provider: 'local-gpu',
+            notApplicable: true,
+            auth: { ok: true, checkedAt },
+            localGpu,
+            notes: ['本机 GPU 不使用 Kaggle 探测；此处仅返回本机准备状态'],
+          }
+        }
+        return {
+          provider: targetProvider,
+          notApplicable: true,
+          auth: { ok: true, checkedAt },
+          notes: ['该算力来源不使用 Kaggle 探测；连接状态请查看会话与 Worker 健康'],
+        }
+      }
+
       if (cache.probing) return cache.probing
       cache.probing = (async () => {
         try {
@@ -683,6 +728,16 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   }
 
   const routes = [
+    // 独立浏览器态的一次性票据兑换由 HTTP 层的未鉴权分支执行（见 http-server.js）；
+    // 这里注册同一路径只为契约 / 路由表完整。带 Bearer 再调用没有意义，明确拒绝。
+    {
+      name: 'launch',
+      path: ROUTES.launch.path,
+      method: ROUTES.launch.method,
+      handler(req, res) {
+        return sendError(res, 400, 'invalid_request', '启动票据只能在页面启动时兑换一次')
+      },
+    },
     ...createSessionRoutes({ session, probes, statePayload, defaultPreset, log }),
     ...createRuntimePlanRoutes({ environment: runtimeEnvironment, getProvider: () => settings.current().provider, defaultPreset }),
     // 诊断环境指纹只在 /logs 响应里下发：只含布尔开关、版本号与毫秒耗时，不含配置原文。
@@ -722,14 +777,15 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     // Colab Google OAuth 登录：GET 读登录态与授权摘要 / POST 发起、取消或提交回调（同一 path、method 分发）。
     ...createColabRoutes({ login: colabLogin, log }),
     // 桌面端多工作区：GET 读当前工作区，POST 切换（有活跃任务时 409 workspace_busy）。
-    // 切换成功后由路由 `await settings.reload()`，让设置存储跟随新工作区。
-    ...createWorkspaceRoutes({ workspaceManager, session, queue, settings, log }),
+    // 两个入口共用 workspaceSwitcher，保证队列 / 设置 / 日志 / runtime.json 同步。
+    ...createWorkspaceRoutes({ workspaceManager, session, queue, settings, switcher: workspaceSwitcher, log }),
     // 全局应用设置：ui / llm / clearLlmApiKey / workspace / update（LLM Key 只回布尔与来源）。
     ...createAppSettingsRoutes({
       appConfig,
       workspaceManager,
       session,
       queue,
+      switcher: workspaceSwitcher,
       version: appVersion,
       log,
       // 更新配置保存后立即按新源重新排期（关闭 / 换镜像都不需要重启）。
@@ -848,6 +904,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     kaggleLogin,
     colabLogin,
     workspaceManager,
+    workspaceSwitcher,
     appConfig,
   }
 }

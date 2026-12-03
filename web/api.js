@@ -4,6 +4,19 @@ import { ROUTES, clientPath } from '../shared/contract.js'
 
 import { bootstrap } from './runtime.js'
 
+/** 一次性启动票据换来的 Bearer Token（只保存在页面内存，不写 localStorage）。 */
+let launchToken = ''
+let launchPromise = null
+let failedLaunchTicket = ''
+
+/** 仅当页面确实持有尚未兑换 / 未失败的一次性票据时，才需要先异步换 Token。 */
+function pendingLaunchTicket() {
+  const runtime = bootstrap()
+  if (runtime.authToken || launchToken) return ''
+  const ticket = typeof runtime.launchTicket === 'string' ? runtime.launchTicket.trim() : ''
+  return ticket && failedLaunchTicket !== ticket ? ticket : ''
+}
+
 /** 本地服务基址：桌面端 / 直连服务注入非空时优先；浏览器开发态为空（同源 + Vite 代理）。 */
 export function apiBaseUrl() {
   const value = bootstrap().apiBaseUrl
@@ -32,10 +45,64 @@ export function routePath(name) {
   return clientPath(route)
 }
 
-/** 本地服务鉴权头：Bootstrap 里有 Token 时才附加（浏览器开发态由 Vite 代理注入）。 */
+/**
+ * 浏览器直连态：用 index.html 注入的一次性票据换取 Bearer Token。
+ *
+ * Electron 由 preload 直接提供 Token；Vite 开发态由代理注入请求头，两者都会在这里
+ * 直接返回。票据换到 Token 后只驻留页面内存，刷新页面会拿到新票据。
+ */
+export async function ensureAuthToken() {
+  const ticket = pendingLaunchTicket()
+  if (!ticket) return
+  if (!launchPromise) {
+    launchPromise = (async () => {
+      const response = await fetch(apiUrl(routePath('launch')), {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ ticket }),
+      })
+      const payload = await response.json().catch(() => null)
+      const token = response.ok && payload && typeof payload.token === 'string' ? payload.token : ''
+      if (!token) {
+        const error = new Error(payload?.error?.message || `启动票据兑换失败（HTTP ${response.status}）`)
+        error.status = response.status
+        error.code = typeof payload?.error?.code === 'string' ? payload.error.code : ''
+        throw error
+      }
+      launchToken = token
+    })()
+      .catch((error) => {
+        const status = Number(error?.status)
+        const retryable = !Number.isFinite(status) || status === 408 || status === 429 || status >= 500
+        if (!retryable) failedLaunchTicket = ticket
+      })
+      .finally(() => {
+        launchPromise = null
+      })
+  }
+  await launchPromise
+}
+
+/** 本地服务鉴权头：Bootstrap / 启动票据里有 Token 时才附加（Vite 开发态由代理注入）。 */
 export function authHeaders() {
-  const token = bootstrap().authToken
+  const token = bootstrap().authToken || launchToken
   return token ? { authorization: `Bearer ${token}` } : {}
+}
+
+/** 同源资源读取（图片 / SVG / JSON / GLB）：统一带鉴权与同源 Cookie。 */
+export async function resourceFetch(url, init = {}) {
+  if (pendingLaunchTicket()) await ensureAuthToken()
+  return fetch(url, {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      ...authHeaders(),
+      ...(init && init.headers ? init.headers : {}),
+    },
+  })
 }
 
 /**
@@ -45,6 +112,7 @@ export function authHeaders() {
 
 export async function request(relative, init) {
   try {
+    if (pendingLaunchTicket()) await ensureAuthToken()
     const res = await fetch(apiUrl(relative), {
       cache: 'no-store',
       credentials: 'same-origin',

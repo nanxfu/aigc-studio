@@ -128,12 +128,14 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 `shared/contract.js` 的 `ERROR_CODES`；下表的 `HTTP` 列是宿主直接返回该码时的状态码。
 远端 daemon 的 `{ error: { code, message } }` 由宿主原样透传（`remote` 层 5 个码在宿主字典中也有文案）。
 
-**Host 层（47 个）**
+**Host 层（50 个）**
 
 | 错误码 | HTTP | 触发场景 |
 | :--- | ---: | :--- |
+| `aborted` | 499 | 客户端在请求体读完前断开（内部中断，通常不会写回响应） |
 | `invalid_body` | 400 | 请求体缺失、不是合法 JSON 或缺少必填字段（如 `path` / `paths`） |
 | `invalid_request` | 400 | 请求内容不合法（如 `/intent` 的对话内容为空或超过 2000 字符） |
+| `invalid_ticket` | 401 | 独立浏览器态的启动票据已过期、已兑换或缺少同源会话 |
 | `invalid_prompt` | 400 | 提示词为空或超过 2000 字符 |
 | `invalid_path` | 400 | 路径不在 `outputs/` 内或格式非法 |
 | `invalid_action` | 400 | 集合操作不是 `create` / `rename` / `delete` / `add` / `remove` |
@@ -150,6 +152,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `local_model_unavailable` | 503 | 本机端侧模型下载 / SHA-256 校验 / 流式读取失败，或已被环境变量关闭 |
 | `logs_unavailable` | — | 远端日志暂时拉不到（会话在但 daemon 不可达 / 协议漂移） |
 | `internal_error` | 500 | 未分类的宿主异常（`errorShape` 兜底码） |
+| `library_unreadable` | 500 | 作品库 `library.json` 读取失败或 JSON 损坏；写操作拒绝覆盖以保护收藏 |
 | `queue_full` | 400 | 本地待执行队列已满 |
 | `stopped` | — | 用户主动关机导致任务未执行 |
 | `session_absent` | — | 需要远端连接时会话不存在 |
@@ -189,6 +192,9 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `local_model_missing` | 400 | 本机桥缺少所选模型映射，或手动启动时权重未下载：提供对应版本下载入口；支持自动准备的生成入口先入队准备 |
 | `local_model_prepare_failed` | 503 | 本机模型准备 / 引擎加载前置失败或准备过程被取消：保留任务并给出可执行指引 |
 | `session_in_use` | 409 | 当前会话仍被使用：保留已有任务，等待完成并关闭旧会话后再手动跨源连接 |
+| `job_not_cancellable` | 409 | 本机 GPU 任务已经结束，或尚未提交到引擎：刷新任务状态后再决定是否重试 |
+| `cancel_unsupported` | 409 | 当前本机 GPU 引擎不支持取消：等待任务完成或切换支持取消的引擎 |
+| `cancel_failed` | 409 | 本机 GPU 引擎拒绝取消：稍后重试或等待任务自然结束 |
 | `artifact_failed` | — | 二进制产物下载或 `sha256` 校验失败：可重试；仍失败看 Worker 日志 |
 | `image_api_not_configured` | 400 | 尚未选择商业生图 API 服务商 / 模型或填写 Key（配置缺失，不是调用失败） |
 | `image_api_unauthorized` | 401 | 商业生图 API 的 Key 缺失 / 错误 / 无模型权限（M3.5 Phase A） |
@@ -278,6 +284,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | 方法 | 路径 | 用途 |
 | :--- | :--- | :--- |
 | GET | `/api/state` | 插件运行状态全貌（前端轮询数据源） |
+| POST | `/api/launch` | 独立浏览器态用 index.html 注入的一次性票据换取 Bearer Token（兑换后票据立即作废） |
 | POST | `/api/probe` | 主动触发本地 Kaggle 环境检测 |
 | GET | `/api/logs?since=` | 拉取远端 daemon 的增量运行日志 + Host 本地日志尾部（`hostLines`）与诊断环境指纹（`env`） |
 | POST | `/api/session/start` | 启动远端 GPU 会话（幂等） |

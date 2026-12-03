@@ -3,10 +3,14 @@
  *
  * 职责（docs/MIGRATION_SPEC.md §2.3）：
  *  - 只监听 127.0.0.1；`/api/*` 统一校验 `Authorization: Bearer <token>`，失败 401；
- *  - 图片等「浏览器接管」的资源请求无法自带 Authorization：服务 `index.html` 时下发同源
- *    HttpOnly Session Cookie（`aigc_session`），允许 Cookie 仅对 `GET/HEAD /api/file` 放行，
+ *  - **Bearer Token 不进入免鉴权的 index.html**：Electron 由 preload 的 argv bootstrap +
+ *    webRequest 请求头注入；独立浏览器态使用服务 `index.html` 时下发的同源 HttpOnly
+ *    Session Cookie（`aigc_session`）完成鉴权；
+ *  - Cookie 只放行 `GET/HEAD /api/file`（浏览器接管的图片请求无法带 Authorization），
  *    且必须通过「同源被动读取」校验（Sec-Fetch-Site / Origin / Referer），防止本机其它页面借
  *    Cookie 读图（127.0.0.1 不同端口属于 same-site，SameSite=Strict 拦不住）；
+ *  - 独立浏览器态的页面 API 使用 index.html 注入的**一次性启动票据**：页面启动后
+ *    POST /api/launch 换取本进程 Bearer Token，票据立即作废；HTML 本身不含 Token。
  *  - 同源校验：带 `Origin` 且 host 与监听地址不一致时返回 403（AIGC_STUDIO_DEV=1 时跳过）；
  *  - 精确路由分发（`ctx.webServer.register({kind:'exact'})` 收集的 `Map<path, handler>`），
  *    忽略查询串；405/404 语义与 server/http.js、route-kit.js 保持一致；
@@ -23,7 +27,7 @@ import { extname, resolve, sep } from 'node:path'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { ROUTES } from '../shared/contract.js'
-import { methodNotAllowed, sendError } from './http.js'
+import { methodNotAllowed, readJsonBody, sendError, sendJson } from './http.js'
 import { createLogger } from './log.js'
 
 const defaultLog = createLogger({ scope: 'http' })
@@ -48,6 +52,10 @@ const INDEX_CSP = [
 
 /** 同源会话 Cookie 名称：`<img>` 等浏览器接管的资源请求无法携带 Authorization，用它作为主通道。 */
 const SESSION_COOKIE_NAME = 'aigc_session'
+/** 浏览器直连态的一次性启动票据：只换一次 Bearer Token，随后立即作废。 */
+const LAUNCH_ROUTE = ROUTES.launch.path
+const LAUNCH_TICKET_TTL_MS = 60_000
+const LAUNCH_TICKET_LIMIT = 8
 
 const STATIC_MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -79,13 +87,14 @@ function mimeOf(filePath) {
  * 在 index.html 的 `</head>` 前注入启动配置；没有 head 时退化为插到最前面。
  *
  * @param {string} html
- * @param {{ apiBaseUrl?: string, authToken?: string, platform?: string, native?: boolean }} bootstrap
+ * @param {{ apiBaseUrl?: string, authToken?: string, launchTicket?: string, platform?: string, native?: boolean }} bootstrap
  * @returns {string}
  */
 export function injectBootstrap(html, bootstrap = {}) {
   const payload = {
     apiBaseUrl: typeof bootstrap.apiBaseUrl === 'string' ? bootstrap.apiBaseUrl : '',
     authToken: typeof bootstrap.authToken === 'string' ? bootstrap.authToken : '',
+    launchTicket: typeof bootstrap.launchTicket === 'string' ? bootstrap.launchTicket : '',
     platform: typeof bootstrap.platform === 'string' ? bootstrap.platform : process.platform,
     native: bootstrap.native === true,
   }
@@ -215,6 +224,7 @@ function isPassiveSameOriginRead(req, origin) {
  * @param {string} [options.host='127.0.0.1'] 监听地址（禁止 0.0.0.0）
  * @param {string | null} [options.webDist] 前端静态产物目录；不存在时只提供 API
  * @param {boolean} [options.devMode=false] 放宽 Origin 校验（本地排障用）
+ * @param {boolean} [options.hosted=false] 由 Electron 主进程托管（Token 由 preload 注入）
  * @param {object} [options.log]
  * @returns {Promise<{ server: import('node:http').Server, origin: string, port: number, close: () => Promise<void> }>}
  */
@@ -231,11 +241,59 @@ export async function startHttpServer(options = {}) {
   const host = options.host ?? '127.0.0.1'
   const requestedPort = Number.isFinite(options.port) ? Math.trunc(options.port) : 0
   const devMode = options.devMode === true
+  const hosted = options.hosted === true
   const webDist = typeof options.webDist === 'string' && options.webDist ? resolve(options.webDist) : null
   const distRoot = webDist ? resolve(webDist) : null
   const routes = ctx.webServer.entries()
+  /** ticket -> 创建时间；一次性、短期、与会话 Cookie 同源绑定。 */
+  const launchTickets = new Map()
 
-  /** index.html 读取 + 注入；文件缺失时返回 null（没有前端产物时不崩）。 */
+  function issueLaunchTicket() {
+    const now = Date.now()
+    for (const [ticket, createdAt] of launchTickets) {
+      if (now - createdAt > LAUNCH_TICKET_TTL_MS) launchTickets.delete(ticket)
+    }
+    while (launchTickets.size >= LAUNCH_TICKET_LIMIT) {
+      launchTickets.delete(launchTickets.keys().next().value)
+    }
+    const ticket = randomBytes(32).toString('hex')
+    launchTickets.set(ticket, now)
+    return ticket
+  }
+
+  /**
+   * 一次性启动票据换取 Bearer Token。
+   *
+   * 要求同时满足：会话 Cookie 匹配、有同源证据、ticket 未过期且未使用。票据在读取后
+   * 立即从表中删除，重放一律 401。
+   */
+  async function handleLaunch(req, res) {
+    if (req.method !== 'POST') return methodNotAllowed(res, 'POST')
+    const cookieOk = safeEqual(cookieOf(req, SESSION_COOKIE_NAME), sessionToken)
+      && isPassiveSameOriginRead(req, ctx.webServer.getOrigin())
+    if (!cookieOk) return sendError(res, 401, 'unauthorized', '缺少启动会话，拒绝票据兑换')
+    let body
+    try {
+      body = await readJsonBody(req, { maxBytes: 4096, strictObject: true })
+    } catch {
+      return sendError(res, 400, 'invalid_request', '票据请求体不是合法 JSON 对象')
+    }
+    const ticket = typeof body?.ticket === 'string' ? body.ticket.trim() : ''
+    const issuedAt = ticket ? launchTickets.get(ticket) : undefined
+    if (ticket) launchTickets.delete(ticket)
+    if (!issuedAt || Date.now() - issuedAt > LAUNCH_TICKET_TTL_MS) {
+      return sendError(res, 401, 'invalid_ticket', '启动票据无效或已使用')
+    }
+    return sendJson(res, 200, { ok: true, token })
+  }
+
+  /**
+   * index.html 读取 + 注入；文件缺失时返回 false（没有前端产物时不崩）。
+   *
+   * 这里**绝不**注入 Bearer Token：免鉴权 HTML 一旦携带 token，本机任何进程只要请求 `/` 就能
+   * 绕过 `/api/*` 鉴权。Electron 从 preload 拿 token；浏览器直连态用同一响应下发的
+   * HttpOnly Session Cookie 鉴权。
+   */
   async function serveIndex(res, req) {
     if (!distRoot) return false
     const indexPath = resolve(distRoot, 'index.html')
@@ -248,7 +306,8 @@ export async function startHttpServer(options = {}) {
     const body = Buffer.from(
       injectBootstrap(html, {
         apiBaseUrl: '',
-        authToken: token,
+        authToken: '',
+        launchTicket: hosted ? '' : issueLaunchTicket(),
         platform: process.platform,
         native: false,
       }),
@@ -325,20 +384,27 @@ export async function startHttpServer(options = {}) {
       if (!res.headersSent) res.writeHead(500)
       res.destroy()
     })
+    const onClose = () => {
+      if (!res.writableFinished) stream.destroy()
+    }
+    res.once('close', onClose)
+    stream.once('close', () => res.off('close', onClose))
     stream.pipe(res)
   }
 
   /** `/api/*`：先鉴权、再同源校验，最后按精确路径表分发。 */
   async function handleApi(req, res, pathname) {
-    // 1) Bearer：全部接口的唯一通用凭证。
+    // 1) Bearer：程序化调用（MCP / Electron preload / Vite 代理）的通用凭证。
     const bearerOk = Boolean(token) && safeEqual(bearerOf(req), token)
     if (!bearerOk) {
-      // 2) 同源 Session Cookie：只读放行给「浏览器自己发起的图片请求」。
-      //    条件缺一不可：Cookie 匹配、GET/HEAD、路径恰为 /api/file、能证明请求来自本服务同源页面。
+      if (pathname === LAUNCH_ROUTE) return handleLaunch(req, res)
+      // 2) 同源 Session Cookie：证明请求来自本服务下发的页面。
+      //    Cookie 只放行浏览器接管的只读图片请求；工作台 API 使用启动票据换来的 Bearer。
+      const cookieMatches = safeEqual(cookieOf(req, SESSION_COOKIE_NAME), sessionToken)
+      const cookiePathAllowed = (req.method === 'GET' || req.method === 'HEAD') && pathname === ROUTES.file.path
       const cookieOk =
-        (req.method === 'GET' || req.method === 'HEAD') &&
-        pathname === ROUTES.file.path &&
-        safeEqual(cookieOf(req, SESSION_COOKIE_NAME), sessionToken) &&
+        cookieMatches &&
+        cookiePathAllowed &&
         isPassiveSameOriginRead(req, ctx.webServer.getOrigin())
       if (!cookieOk) {
         return sendError(res, 401, 'unauthorized', '缺少或无效的本地访问令牌')

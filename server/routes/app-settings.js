@@ -27,7 +27,8 @@ function fieldNamesOf(body) {
 
 /**
  * @param {{ appConfig?: object, workspaceManager?: object, session?: object,
- *           queue?: object, version?: string | null, log?: object,
+ *           queue?: object, switcher?: { switchTo: (path: string) => Promise<object> },
+ *           version?: string | null, log?: object,
  *           onUpdateChanged?: () => void,
  *           onTelemetry?: (event: string, props?: object) => void }} deps
  */
@@ -36,6 +37,7 @@ export function createAppSettingsRoutes({
   workspaceManager,
   session,
   queue,
+  switcher = null,
   version = null,
   log,
   onUpdateChanged = null,
@@ -99,13 +101,10 @@ export function createAppSettingsRoutes({
               ? body.workspace.path
               : ''
       if (!requested.trim()) return sendError(res, 400, 'invalid_request', 'workspace 必须是绝对路径')
-      if (!workspaceView().switchable) {
-        return sendError(res, 409, 'workspace_busy', '有正在进行的任务，完成或取消后才能切换工作区')
-      }
-      const switched = await workspaceManager.switchTo(requested)
-      if (!switched.ok) {
-        const status = switched.code === 'internal_error' ? 500 : 400
-        return sendError(res, status, status === 500 ? 'internal_error' : 'invalid_request', switched.message)
+      if (!switcher) return sendError(res, 500, 'internal_error', '工作区切换服务未装配')
+      const switched = await switcher.switchTo(requested)
+      if (!switched?.ok) {
+        return sendError(res, switched?.status ?? 500, switched?.code ?? 'internal_error', switched?.message || '工作区切换失败')
       }
     }
 

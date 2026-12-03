@@ -30,6 +30,7 @@ export function desktop() {
 const BROWSER_BOOTSTRAP = Object.freeze({
   apiBaseUrl: '',
   authToken: '',
+  launchTicket: '',
   platform: 'browser',
   native: false,
 })
@@ -53,6 +54,7 @@ export function bootstrap() {
   return {
     apiBaseUrl: typeof source.apiBaseUrl === 'string' ? source.apiBaseUrl : '',
     authToken: typeof source.authToken === 'string' ? source.authToken : '',
+    launchTicket: typeof source.launchTicket === 'string' ? source.launchTicket : '',
     platform: typeof source.platform === 'string' ? source.platform : BROWSER_BOOTSTRAP.platform,
     native: source.native === true || isElectron,
   }
