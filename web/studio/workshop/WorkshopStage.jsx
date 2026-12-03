@@ -14,6 +14,7 @@ import {
   loadImage,
 } from './pixels.js'
 import { formatText } from '../../logic/format.js'
+import { resourceFetch } from '../../api.js'
 import { Icon } from '../icons.jsx'
 import { CompareSlider } from '../stage/CompareSlider.jsx'
 import { useSwapMotion } from '../hooks/useSwapMotion.js'
@@ -184,7 +185,7 @@ export function WorkshopStage(props) {
       return undefined
     }
     let alive = true
-    fetch(preview.url)
+    resourceFetch(preview.url)
       .then((res) => (res.ok ? res.text() : ''))
       .then((raw) => {
         if (!alive) return

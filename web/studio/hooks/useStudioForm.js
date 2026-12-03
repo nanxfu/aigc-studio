@@ -276,6 +276,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   refineSelectedIdsRef.current = refineSelectedIds
   const cleanBaselineRef = React.useRef(cleanBaseline)
   cleanBaselineRef.current = cleanBaseline
+  /** 表单 updater 是纯函数：只登记待同步的干净基准，真正 setState 放到提交后的 effect。 */
+  const pendingCleanBaselineRef = React.useRef(null)
   const originRef = React.useRef(origin)
   originRef.current = origin
   const workFormDraftsRef = React.useRef(workFormDrafts)
@@ -343,8 +345,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
         const synced = applyNegativePatch(prev, next)
         if (cleanBaselineRef.current && !isFormDirty(prev, cleanBaselineRef.current)) {
           const nextBaseline = formSnapshotOf(synced)
-          cleanBaselineRef.current = nextBaseline
-          setCleanBaseline(nextBaseline)
+          pendingCleanBaselineRef.current = nextBaseline
         }
         return synced
       }
@@ -373,6 +374,14 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     cleanBaselineRef.current = nextBaseline
     setCleanBaseline(nextBaseline)
   }, [cleanBaseline, form.presetId])
+
+  React.useEffect(() => {
+    const pending = pendingCleanBaselineRef.current
+    if (!pending) return
+    pendingCleanBaselineRef.current = null
+    cleanBaselineRef.current = pending
+    setCleanBaseline(pending)
+  }, [form])
 
   /** 清空润色关联态（切换作品 / 新建创作 / 切换工作区时一并清理）。 */
   function clearRefineState() {

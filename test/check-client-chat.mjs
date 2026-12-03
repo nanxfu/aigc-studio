@@ -844,11 +844,14 @@ await check('渲染：单轨 Agent 状态流（SSE 提案 / 澄清 / 张数 / �
     const events = scripts[Math.min(scriptIndex, scripts.length - 1)]
     scriptIndex += 1
     const text = [
-      ...events.map((event) => `data: ${JSON.stringify(event)}\n\n`),
-      `data: ${JSON.stringify({ type: 'done', steps: 1, stopReason: 'awaiting-user', text: '', images: [], pending: events[0] })}\n\n`,
+      ...events.map((event) => `data: ${JSON.stringify(event)}\r\n\r\n`),
+      `data: ${JSON.stringify({ type: 'done', steps: 1, stopReason: 'awaiting-user', text: '', images: [], pending: events[0] })}\r\n\r\n`,
     ].join('')
     const encoder = new TextEncoder()
-    let sent = false
+    // 故意在事件中途切块，并用 CRLF 分隔，覆盖真实代理/Windows 服务的流式边界。
+    const splitAt = text.indexOf('\n') + 1
+    const chunks = [text.slice(0, splitAt), text.slice(splitAt)]
+    let sent = 0
     return {
       ok: true,
       status: 200,
@@ -856,10 +859,13 @@ await check('渲染：单轨 Agent 状态流（SSE 提案 / 澄清 / 张数 / �
         getReader() {
           return {
             async read() {
-              if (sent) return { done: true, value: undefined }
-              sent = true
-              return { done: false, value: encoder.encode(text) }
+              if (sent >= chunks.length) return { done: true, value: undefined }
+              const value = encoder.encode(chunks[sent])
+              sent += 1
+              return { done: false, value }
             },
+            async cancel() {},
+            releaseLock() {},
           }
         },
       },

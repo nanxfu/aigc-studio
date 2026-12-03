@@ -119,6 +119,7 @@ export function resetHostStateStore() {
   clearTimer()
   generation += 1
   inFlight = false
+  inFlightPromise = null
   if (listeningVisibility) {
     document.removeEventListener('visibilitychange', onVisible)
     listeningVisibility = false

@@ -16,7 +16,7 @@ import React from 'react'
 
 import { OUTPAINT_ENGINE } from '../../../shared/contract.js'
 
-import { apiUrl } from '../../api.js'
+import { apiUrl, resourceFetch } from '../../api.js'
 import { formatText, percentOf } from '../../logic/format.js'
 import {
   OUTPAINT_EXPAND_ID,
@@ -92,7 +92,7 @@ async function fetchCleanDrawable(urls) {
   for (const url of urls) {
     if (!url) continue
     try {
-      const res = await fetch(url, { credentials: 'same-origin' })
+      const res = await resourceFetch(url)
       if (!res || !res.ok) continue
       const blob = await res.blob()
       if (typeof createImageBitmap === 'function') {

@@ -30,6 +30,7 @@ export function useUpdate(options = {}) {
   /** 最近一次「立即安装」被护栏拦下的原因（session_active / queue_active / ...）。 */
   const [gate, setGate] = React.useState(null)
   const mountedRef = React.useRef(true)
+  const downloadLockRef = React.useRef(false)
 
   React.useEffect(() => {
     mountedRef.current = true
@@ -101,13 +102,15 @@ export function useUpdate(options = {}) {
   }, [bridge, busy, invoke])
 
   const download = React.useCallback(async () => {
-    if (busy || !bridge || typeof bridge.download !== 'function') return null
+    if (downloadLockRef.current || busy || !bridge || typeof bridge.download !== 'function') return null
+    downloadLockRef.current = true
     setBusy(true)
     try {
       const next = await invoke(() => bridge.download())
       if (next) setState(normalizeUpdateState(next))
       return next
     } finally {
+      downloadLockRef.current = false
       if (mountedRef.current) setBusy(false)
     }
   }, [bridge, busy, invoke])

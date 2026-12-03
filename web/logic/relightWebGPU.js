@@ -469,29 +469,64 @@ function constantPixels(width, height, value) {
 }
 
 let gpuStatePromise = null
+let gpuState = null
+let gpuGeneration = 0
 let gpuFailed = false
 
-function resetGpuState() {
-  if (gpuStatePromise) {
-    gpuStatePromise.then((state) => {
-      if (state?.textures) Object.values(state.textures).forEach((tex) => { try { tex.destroy() } catch {} })
-    }).catch(() => {})
+function destroyGpuState(state) {
+  if (!state) return
+  state.disposed = true
+  if (state.textures) {
+    Object.values(state.textures).forEach((tex) => { try { tex?.destroy?.() } catch {} })
   }
-  gpuStatePromise = null
+  state.textures = null
+  state.bindGroups = null
+  try { state.uniformBuffer?.destroy?.() } catch {}
+  state.uniformBuffer = null
+  try { state.ctx?.unconfigure?.() } catch {}
+  try { state.device?.destroy?.() } catch {}
+  state.device = null
 }
+
+function resetGpuState(state) {
+  if (state && gpuState !== state) return
+  const target = state || gpuState
+  gpuGeneration += 1
+  gpuState = null
+  gpuStatePromise = null
+  destroyGpuState(target)
+}
+
+/** 主动释放物理打光 WebGPU 管线、纹理、uniform 缓冲与 Device。 */
+export async function disposePhysicalRelightWebGPU() {
+  const pending = gpuStatePromise
+  const current = gpuState
+  gpuGeneration += 1
+  gpuState = null
+  gpuStatePromise = null
+  if (current) destroyGpuState(current)
+  if (pending) {
+    try {
+      const initialized = await pending
+      if (initialized && initialized !== current) destroyGpuState(initialized)
+    } catch {}
+  }
+}
+
+export { disposePhysicalRelightWebGPU as dispose }
 
 async function ensureGPU() {
   if (gpuFailed || typeof navigator === 'undefined' || !navigator.gpu || typeof document === 'undefined') {
     return null
   }
   if (!gpuStatePromise) {
+    const generation = gpuGeneration
     gpuStatePromise = (async () => {
       try {
         const adapter = await navigator.gpu.requestAdapter()
         if (!adapter) return null
         const device = await adapter.requestDevice()
         if (!device) return null
-        device.lost?.then(() => { resetGpuState() }).catch(() => {})
         const format = navigator.gpu.getPreferredCanvasFormat()
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('webgpu')
@@ -526,7 +561,7 @@ async function ensureGPU() {
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         })
 
-        return {
+        const state = {
           device,
           format,
           canvas,
@@ -543,8 +578,15 @@ async function ensureGPU() {
           textures: null,
           bindGroups: null,
         }
+        device.lost?.then(() => { resetGpuState(state) }).catch(() => {})
+        if (generation !== gpuGeneration) {
+          destroyGpuState(state)
+          return null
+        }
+        gpuState = state
+        return state
       } catch {
-        gpuFailed = true
+        if (generation === gpuGeneration) gpuFailed = true
         return null
       }
     })()
@@ -673,7 +715,7 @@ function writeRgbaTexture(device, texture, pixels, width, height) {
 export async function renderPhysicalRelightWebGPU(image, depth, options = {}) {
   if (!image?.data || !image.width || !image.height || !depth?.data) return null
   const state = await ensureGPU()
-  if (!state) return null
+  if (!state || state.disposed) return null
   const width = Number(image.width)
   const height = Number(image.height)
   const field = depth.width === width && depth.height === height
@@ -810,7 +852,7 @@ export async function renderPhysicalRelightWebGPU(image, depth, options = {}) {
     await device.queue.onSubmittedWorkDone()
     return { canvas, pixels: null }
   } catch {
-    resetGpuState()
+    resetGpuState(state)
     return null
   }
 }

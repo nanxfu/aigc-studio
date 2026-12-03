@@ -1,5 +1,5 @@
 import React from 'react'
-import { authHeaders, request, routePath } from '../../api.js'
+import { request, resourceFetch, routePath } from '../../api.js'
 import { Icon } from '../icons.jsx'
 import '../../styles/mesh3d.css'
 
@@ -17,10 +17,12 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
     setPbrChannels({ albedo: false, roughness: false, metallic: false })
     async function load() {
       try {
+        if (!host.current) throw new Error('mesh3d host unmounted')
         const [renderer, response] = await Promise.all([
           import('./mesh3d-renderer.js'),
-          fetch(image.url, { headers: authHeaders(), signal: controller.signal }),
+          resourceFetch(image.url, { signal: controller.signal }),
         ])
+        if (controller.signal.aborted) return
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         if (Number(response.headers.get('content-length')) > 48 * 1024 * 1024) throw new Error('GLB exceeds size limit')
         const bytes = await response.arrayBuffer()

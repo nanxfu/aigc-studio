@@ -221,7 +221,10 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     writeChatSnapshot({ workspace: target, messages: loaded })
   }
 
-  React.useEffect(() => () => clearSaveTimer(), [])
+  React.useEffect(() => () => {
+    clearSaveTimer()
+    stopAgent()
+  }, [])
 
   React.useEffect(() => {
     if (hydrated) return

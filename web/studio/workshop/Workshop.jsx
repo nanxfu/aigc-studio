@@ -20,6 +20,7 @@ import {
 } from '../../../shared/workshop-compute.js'
 import { normalizeWorkshopPerceptionTag } from '../../../shared/workshop-scenes.js'
 import { importImageFile } from '../../api/resources.js'
+import { resourceFetch } from '../../api.js'
 import {
   perceiveWorkshopVision,
   saveWorkshopPerceptionTag,
@@ -37,15 +38,15 @@ import {
   resizeDepth,
   resizePixels,
 } from '../../logic/depthFx.js'
-import { renderDepthFxWebGL } from '../../logic/depthFxWebGL.js'
-import { renderDepthFxWebGPU } from '../../logic/depthFxWebGPU.js'
+import { disposeDepthFxWebGL, renderDepthFxWebGL } from '../../logic/depthFxWebGL.js'
+import { disposeDepthFxWebGPU, renderDepthFxWebGPU } from '../../logic/depthFxWebGPU.js'
 import { rootOfItem } from '../../logic/lineage.js'
 import { runLocalCutout } from '../../logic/localCutout.js'
 import { LOCAL_DEPTH_MODELS, runLocalDepth } from '../../logic/localDepth.js'
 import { runLocalVisionPerception } from '../../logic/localVision.js'
 import { applyPhysicalRelight } from '../../logic/relight.js'
-import { renderPhysicalRelightWebGL } from '../../logic/relightWebGL.js'
-import { renderPhysicalRelightWebGPU } from '../../logic/relightWebGPU.js'
+import { disposePhysicalRelightWebGL, renderPhysicalRelightWebGL } from '../../logic/relightWebGL.js'
+import { disposePhysicalRelightWebGPU, renderPhysicalRelightWebGPU } from '../../logic/relightWebGPU.js'
 import { jobCountText, jobStatusText } from '../../logic/status.js'
 import {
   applyWorkshopPerceptionTag,
@@ -262,6 +263,17 @@ function ToolCluster(props) {
 /** 本地工具：渲染进程直接出结果；GPU 工具走任务队列。 */
 const LOCAL_TOOLS = new Set(['pixel-snap', 'sprite-slice', 'tile', 'depth-fx', 'relight'])
 const GPU_TOOLS = new Set(['cutout', 'pbr'])
+
+function disposeSpatialGpuResources() {
+  Promise.resolve(disposeDepthFxWebGPU()).catch(() => {})
+  Promise.resolve(disposePhysicalRelightWebGPU()).catch(() => {})
+  try {
+    disposeDepthFxWebGL()
+  } catch {}
+  try {
+    disposePhysicalRelightWebGL()
+  } catch {}
+}
 
 /** 每个工具的参数初始值：边界全部取自 shared/contract.js 的 WORKSHOP。 */
 function defaultParams() {
@@ -956,6 +968,13 @@ export function Workshop(props) {
     }
   }, [tool, selectedKey, sourceUrl, workspaceKey, depthChannel?.url, normalChannel?.url, localDepthKey])
 
+  React.useEffect(() => {
+    if (tool !== 'depth-fx' && tool !== 'relight') return undefined
+    return () => {
+      disposeSpatialGpuResources()
+    }
+  }, [tool])
+
   const lastDepthFxPosePathRef = React.useRef(selected?.image?.path || '')
   React.useEffect(() => {
     const saved = selected?.item?.workshopParams
@@ -1560,7 +1579,7 @@ export function Workshop(props) {
     }
     if (typeof fetch !== 'function') return undefined
     let alive = true
-    fetch(preview.url)
+    resourceFetch(preview.url)
       .then((res) => (res.ok ? res.text() : ''))
       .then((raw) => {
         if (alive && raw) setFetchedSvg(raw)

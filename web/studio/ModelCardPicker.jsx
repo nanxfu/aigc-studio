@@ -282,7 +282,13 @@ export function ModelCardPicker(props) {
     setSelectedLocalVariants({})
   }, [provider])
 
-  React.useEffect(() => () => { pendingLocalSelectRef.current = null }, [])
+  React.useEffect(() => () => {
+    pendingLocalSelectRef.current = null
+    if (openingTimerRef.current) {
+      globalThis.clearTimeout(openingTimerRef.current)
+      openingTimerRef.current = null
+    }
+  }, [])
   React.useEffect(() => { pendingLocalSelectRef.current = null }, [value, variantId])
 
   React.useEffect(() => {

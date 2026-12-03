@@ -10,7 +10,7 @@
 
 import { LIMITS } from '../../shared/contract.js'
 
-import { request, routePath, apiUrl, authHeaders } from '../api.js'
+import { request, resourceFetch, routePath, apiUrl } from '../api.js'
 import { loginActionBody } from '../logic/kaggleLogin.js'
 
 /** Host 状态快照（轮询用）。 */
@@ -230,14 +230,11 @@ export function updateLibraryCollections(payload) {
  */
 export async function exportLibraryZip(paths, name) {
   try {
-    const res = await fetch(apiUrl(routePath('libraryExport')), {
+    const res = await resourceFetch(apiUrl(routePath('libraryExport')), {
       method: 'POST',
-      cache: 'no-store',
-      credentials: 'same-origin',
       headers: {
         accept: 'application/zip',
         'content-type': 'application/json',
-        ...authHeaders(),
       },
       body: JSON.stringify({ paths, name }),
     })
@@ -580,7 +577,7 @@ export async function streamAgentChat({ messages, system, locale, presetId, cfg,
     : []
   const cfgValue = Number(cfg)
   try {
-    const res = await fetch(apiUrl(path), {
+    const res = await resourceFetch(apiUrl(path), {
       method: 'POST',
       cache: 'no-store',
       credentials: 'same-origin',
@@ -588,7 +585,6 @@ export async function streamAgentChat({ messages, system, locale, presetId, cfg,
       headers: {
         accept: 'text/event-stream',
         'content-type': 'application/json',
-        ...authHeaders(),
       },
       body: JSON.stringify({
         messages: Array.isArray(messages) ? messages : [],
@@ -647,20 +643,29 @@ export async function streamAgentChat({ messages, system, locale, presetId, cfg,
       if (event.type === 'error') streamError = event
       if (typeof onEvent === 'function') onEvent(event)
     }
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let sepIndex = buffer.indexOf('\n\n')
-      while (sepIndex !== -1) {
-        const block = buffer.slice(0, sepIndex)
-        buffer = buffer.slice(sepIndex + 2)
-        dispatch(block)
-        sepIndex = buffer.indexOf('\n\n')
+    try {
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let match = /\r?\n\r?\n/.exec(buffer)
+        while (match) {
+          const block = buffer.slice(0, match.index)
+          buffer = buffer.slice(match.index + match[0].length)
+          dispatch(block)
+          match = /\r?\n\r?\n/.exec(buffer)
+        }
       }
+      buffer += decoder.decode()
+      if (buffer.trim()) dispatch(buffer)
+    } finally {
+      try {
+        await reader.cancel()
+      } catch {}
+      try {
+        reader.releaseLock?.()
+      } catch {}
     }
-    buffer += decoder.decode()
-    if (buffer.trim()) dispatch(buffer)
     if (streamError) {
       return {
         ok: false,

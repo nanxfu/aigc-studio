@@ -894,8 +894,43 @@ function drawQuadPass(gl, prog, buffer, fbo, width, height, bindTextures, setUni
 }
 
 let surface = null
+const MAX_CONTEXT_RECOVERY_ATTEMPTS = 2
 
-function getSurface(width, height) {
+function destroySurface(state) {
+  if (!state) return
+  const { gl } = state
+  state.disposed = true
+  for (const texture of state.textures || []) {
+    try { gl.deleteTexture(texture) } catch {}
+  }
+  for (const target of Object.values(state.parallaxFbos || {})) {
+    try { gl.deleteTexture(target?.tex) } catch {}
+    try { gl.deleteFramebuffer(target?.fbo) } catch {}
+  }
+  for (const program of [state.program, ...Object.values(state.parallaxProgs || {})]) {
+    try { gl.deleteProgram(program) } catch {}
+  }
+  try { gl.deleteBuffer(state.buffer) } catch {}
+  try { gl.getExtension('WEBGL_lose_context')?.loseContext?.() } catch {}
+  state.textures = []
+  state.parallaxFbos = null
+  state.parallaxProgs = null
+  state.program = null
+  state.buffer = null
+  state.canvas.width = 0
+  state.canvas.height = 0
+}
+
+/** 主动释放 WebGL 纹理、FBO、program、顶点缓冲与绘图上下文。 */
+export function disposeDepthFxWebGL() {
+  const current = surface
+  surface = null
+  destroySurface(current)
+}
+
+export { disposeDepthFxWebGL as dispose }
+
+function getSurface(width, height, attempt = 0) {
   if (!surface) {
     const canvas = document.createElement('canvas')
     let gl = null
@@ -940,8 +975,10 @@ function getSurface(width, height) {
   }
   const { gl, canvas } = surface
   if (gl.isContextLost?.()) {
+    destroySurface(surface)
     surface = null
-    return getSurface(width, height)
+    if (attempt >= MAX_CONTEXT_RECOVERY_ATTEMPTS) return null
+    return getSurface(width, height, attempt + 1)
   }
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width

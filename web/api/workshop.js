@@ -14,7 +14,7 @@
  */
 
 import { WORKSHOP } from '../../shared/contract.js'
-import { apiUrl, authHeaders, request, routePath } from '../api.js'
+import { apiUrl, request, resourceFetch, routePath } from '../api.js'
 
 /** 从错误响应里提取 Host 的错误码，缺省按 HTTP 状态码兜底。 */
 function failureOf(result) {
@@ -175,11 +175,8 @@ export async function downloadWorkZip(path) {
     return { ok: false, status: 0, code: 'download_unavailable', message: '当前环境不支持文件下载' }
   }
   try {
-    const response = await fetch(exportWorkZipUrl(target), {
+    const response = await resourceFetch(exportWorkZipUrl(target), {
       method: 'GET',
-      cache: 'no-store',
-      credentials: 'same-origin',
-      headers: { ...authHeaders() },
     })
     if (!response.ok) {
       let payload = null

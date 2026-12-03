@@ -17,6 +17,103 @@ let workerInstance = null
 let nextReqId = 1
 const pendingRequests = new Map()
 const directSessions = new Map()
+const DIRECT_SESSION_CACHE_MAX = 2
+const DEFAULT_LOCAL_MODEL_TIMEOUT_MS = 30 * 60 * 1000
+
+function abortedError(signal) {
+  const reason = signal?.reason
+  if (reason instanceof Error && reason.name !== 'AbortError') return reason
+  const error = new Error('已取消')
+  error.name = 'AbortError'
+  error.code = 'aborted'
+  return error
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw abortedError(signal)
+}
+
+function raceAbort(promise, signal) {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(abortedError(signal))
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(abortedError(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+function abortableDelay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortedError(signal))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(abortedError(signal))
+    }
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+  })
+}
+
+function createLinkedSignal(signal, timeoutMs) {
+  const controller = new AbortController()
+  let timer = null
+  const forwardAbort = () => {
+    if (!controller.signal.aborted) controller.abort(abortedError(signal))
+  }
+  if (signal?.aborted) forwardAbort()
+  else signal?.addEventListener?.('abort', forwardAbort, { once: true })
+  if (timeoutMs > 0 && !controller.signal.aborted) {
+    timer = setTimeout(() => {
+      if (controller.signal.aborted) return
+      const error = new Error(`本机模型准备超时（${Math.round(timeoutMs / 1000)} 秒）`)
+      error.name = 'TimeoutError'
+      error.code = 'timeout'
+      controller.abort(error)
+    }, timeoutMs)
+  }
+  return {
+    signal: controller.signal,
+    cleanup() {
+      if (timer !== null) clearTimeout(timer)
+      timer = null
+      signal?.removeEventListener?.('abort', forwardAbort)
+    },
+  }
+}
+
+async function releaseDirectSession(pair) {
+  const session = pair?.session
+  if (!session) return
+  try {
+    if (typeof session.release === 'function') await session.release()
+    else if (typeof session.dispose === 'function') await session.dispose()
+  } catch {}
+}
+
+function evictDirectSessions() {
+  while (directSessions.size > DIRECT_SESSION_CACHE_MAX) {
+    const oldest = directSessions.entries().next().value
+    if (!oldest) return
+    directSessions.delete(oldest[0])
+    void oldest[1].then(releaseDirectSession).catch(() => {})
+  }
+}
 
 function baseRoot() {
   if (typeof document !== 'undefined' && document.baseURI) return document.baseURI
@@ -91,8 +188,23 @@ function getWorker() {
  * 确保 Host 侧已启用并下载好目标模型；未就绪时触发下载并轮询进度。
  * 返回 `{ disabled, ready }` 或在下载异常/停用时抛错。
  */
-export async function ensureHostLocalModel(modelId, { onStage, signal } = {}) {
-  const initial = await fetchLocalModels()
+export async function ensureHostLocalModel(modelId, {
+  onStage,
+  signal,
+  timeoutMs = DEFAULT_LOCAL_MODEL_TIMEOUT_MS,
+} = {}) {
+  const linked = createLinkedSignal(signal, Number(timeoutMs) || 0)
+  try {
+    await ensureHostLocalModelWithSignal(modelId, { onStage, signal: linked.signal })
+  } finally {
+    linked.cleanup()
+  }
+}
+
+async function ensureHostLocalModelWithSignal(modelId, { onStage, signal } = {}) {
+  throwIfAborted(signal)
+  const initial = await raceAbort(fetchLocalModels({ signal }), signal)
+  throwIfAborted(signal)
   if (initial.ok) {
     const existing = initial.models.find((m) => m.id === modelId)
     if (existing?.disabled) {
@@ -114,7 +226,8 @@ export async function ensureHostLocalModel(modelId, { onStage, signal } = {}) {
       })
     }
   }
-  const start = await downloadLocalModel(modelId)
+  const start = await raceAbort(downloadLocalModel(modelId, { signal }), signal)
+  throwIfAborted(signal)
   if (!start.ok) {
     throw new Error(start.message || `触发本机模型下载失败（${modelId}）`)
   }
@@ -133,14 +246,15 @@ export async function ensureHostLocalModel(modelId, { onStage, signal } = {}) {
   let pollErrors = 0
   let missingCount = 0
   while (true) {
-    if (signal?.aborted) throw new Error('已取消')
-    const listing = await fetchLocalModels()
+    throwIfAborted(signal)
+    const listing = await raceAbort(fetchLocalModels({ signal }), signal)
+    throwIfAborted(signal)
     if (!listing.ok) {
       pollErrors += 1
       if (pollErrors >= 3) {
         throw new Error(listing.message || `查询本机模型状态失败（${modelId}）`)
       }
-      await new Promise((resolve) => setTimeout(resolve, 400))
+      await abortableDelay(400, signal)
       continue
     }
     pollErrors = 0
@@ -171,7 +285,7 @@ export async function ensureHostLocalModel(modelId, { onStage, signal } = {}) {
         throw new Error(`${item.label || modelId} 下载未启动或已中断`)
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    await abortableDelay(400, signal)
   }
 }
 
@@ -187,43 +301,53 @@ async function runViaWorker({ modelId, ep, inputName, outputName, dims, tensorDa
   copy.set(tensorData)
 
   return new Promise((resolve, reject) => {
-    const onAbort = () => {
+    let settled = false
+    const settle = (fn, value) => {
+      if (settled) return
+      settled = true
       pendingRequests.delete(reqId)
-      reject(new Error('已取消'))
+      signal?.removeEventListener?.('abort', onAbort)
+      fn(value)
     }
-    if (signal) {
-      if (signal.aborted) return onAbort()
-      signal.addEventListener('abort', onAbort, { once: true })
+    const onAbort = () => {
+      if (settled) return
+      try {
+        worker.postMessage({ type: 'cancel', reqId })
+      } catch {}
+      settle(reject, abortedError(signal))
     }
     pendingRequests.set(reqId, {
       modelId,
       ep,
       onStage,
-      resolve: (res) => {
-        signal?.removeEventListener?.('abort', onAbort)
-        resolve(res)
-      },
-      reject: (err) => {
-        signal?.removeEventListener?.('abort', onAbort)
-        reject(err)
-      },
+      resolve: (res) => settle(resolve, res),
+      reject: (err) => settle(reject, err),
     })
-    worker.postMessage(
-      {
-        reqId,
-        ortUrl,
-        wasmDir,
-        modelId,
-        ep,
-        modelUrl,
-        headers,
-        inputName,
-        outputName,
-        dims,
-        tensorBuffer: copy.buffer,
-      },
-      [copy.buffer],
-    )
+    if (signal?.aborted) {
+      onAbort()
+      return
+    }
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+    try {
+      worker.postMessage(
+        {
+          reqId,
+          ortUrl,
+          wasmDir,
+          modelId,
+          ep,
+          modelUrl,
+          headers,
+          inputName,
+          outputName,
+          dims,
+          tensorBuffer: copy.buffer,
+        },
+        [copy.buffer],
+      )
+    } catch (error) {
+      settle(reject, error)
+    }
   })
 }
 
@@ -240,6 +364,7 @@ async function runDirectly({ modelId, ep, inputName, outputName, dims, tensorDat
       return { ort, session }
     })()
     directSessions.set(cacheKey, entryPromise)
+    evictDirectSessions()
   }
   let pair
   try {
@@ -248,15 +373,32 @@ async function runDirectly({ modelId, ep, inputName, outputName, dims, tensorDat
     directSessions.delete(cacheKey)
     throw error
   }
+  throwIfAborted(signal)
   const { ort, session } = pair
   onStage?.({ stage: 'inferring', modelId, ep })
   const resolvedIn = session.inputNames?.[0] || inputName
   const resolvedOut = session.outputNames?.[0] || outputName
-  const tensor = new ort.Tensor('float32', tensorData, dims)
-  const outputs = await session.run({ [resolvedIn]: tensor })
-  const out = outputs[resolvedOut] || Object.values(outputs)[0]
-  if (!out || !out.data) throw new Error('本机模型未返回有效输出张量')
-  return { data: Float32Array.from(out.data), dims: out.dims ? [...out.dims] : [] }
+  let tensor = null
+  let outputs = null
+  try {
+    tensor = new ort.Tensor('float32', tensorData, dims)
+    outputs = await session.run({ [resolvedIn]: tensor })
+    throwIfAborted(signal)
+    const out = outputs[resolvedOut] || Object.values(outputs)[0]
+    if (!out || !out.data) throw new Error('本机模型未返回有效输出张量')
+    return { data: Float32Array.from(out.data), dims: out.dims ? [...out.dims] : [] }
+  } finally {
+    try {
+      tensor?.dispose?.()
+    } catch {}
+    if (outputs) {
+      for (const output of Object.values(outputs)) {
+        try {
+          output?.dispose?.()
+        } catch {}
+      }
+    }
+  }
 }
 
 /**

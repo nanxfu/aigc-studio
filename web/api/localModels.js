@@ -4,7 +4,7 @@
  * 路径唯一来源是 shared/contract.js 的 ROUTES；模型元数据单源来自 shared/local-models.js。
  */
 
-import { apiUrl, authHeaders, request, routePath } from '../api.js'
+import { apiUrl, request, resourceFetch, routePath } from '../api.js'
 
 export async function importLocalLora(spec) {
   const result = await request(routePath('localGpuLoraImport'), { method: 'POST', body: JSON.stringify(spec) })
@@ -22,8 +22,8 @@ function failureOf(result) {
 }
 
 /** 查询全部已登记本机模型、缓存目录与下载状态。 */
-export async function fetchLocalModels() {
-  const result = await request(routePath('localModels'), { method: 'GET' })
+export async function fetchLocalModels(options = {}) {
+  const result = await request(routePath('localModels'), { method: 'GET', signal: options.signal })
   if (!result.ok) return failureOf(result)
   const data = result.data && typeof result.data === 'object' ? result.data : {}
   return {
@@ -37,10 +37,11 @@ export async function fetchLocalModels() {
 }
 
 /** 触发指定模型的后台预下载 + SHA-256 校验。 */
-export async function downloadLocalModel(id) {
+export async function downloadLocalModel(id, options = {}) {
   const result = await request(routePath('localModelDownload'), {
     method: 'POST',
     body: JSON.stringify({ id }),
+    signal: options.signal,
   })
   if (!result.ok) return failureOf(result)
   return { ok: true, model: result.data?.model ?? null }
@@ -91,14 +92,9 @@ export async function saveLocalModelsDir(dir) {
  */
 export async function fetchLocalModelBytes(id, options = {}) {
   const url = `${apiUrl(routePath('localModelFile'))}?id=${encodeURIComponent(id)}`
-  const res = await fetch(url, {
+  const res = await resourceFetch(url, {
     method: 'GET',
-    cache: 'no-store',
-    credentials: 'same-origin',
     signal: options.signal,
-    headers: {
-      ...authHeaders(),
-    },
   })
   if (!res.ok) {
     let message = `HTTP ${res.status}`
