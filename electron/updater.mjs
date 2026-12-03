@@ -117,9 +117,11 @@ export async function createUpdater(options = {}) {
   let autoCheck = true
   let disposed = false
   let checkInFlight = null
+  let downloadInFlight = null
   let firstTimer = null
   let intervalTimer = null
   let lastProgress = { percent: -1, at: 0 }
+  let lastErrorFingerprint = ''
 
   function emit() {
     try {
@@ -138,6 +140,25 @@ export async function createUpdater(options = {}) {
   /** 状态迁移日志：只记形态 / 来源 / 状态 / 错误码，不记 URL 与目录。 */
   function transition(reason, extra = '') {
     log.info(`update_state form=${state.form} source=${state.source} status=${state.status} reason=${reason}${extra}`)
+  }
+
+  /**
+   * electron-updater 同时通过 error 事件和 Promise rejection 报同一个错误。
+   * 以状态 + 错误码 + 文案去重，避免 UI 在同一次失败里收到两次广播。
+   */
+  function applyError(error, reason) {
+    const code = classifyUpdateError(error, 'unknown')
+    const message = String(error?.message ?? error ?? '').slice(0, 400)
+    const fingerprint = `${code}\u0000${message}`
+    if (state.status === 'error' && lastErrorFingerprint === fingerprint) return state
+    lastErrorFingerprint = fingerprint
+    patch({
+      status: 'error',
+      progress: null,
+      error: { code, message },
+    })
+    transition(reason, ` code=${code}`)
+    return state
   }
 
   // ── electron-updater 初始化 ────────────────────────────────────────────
@@ -271,13 +292,7 @@ export async function createUpdater(options = {}) {
   })
 
   autoUpdater.on('error', (error) => {
-    const code = classifyUpdateError(error, 'unknown')
-    patch({
-      status: 'error',
-      progress: null,
-      error: { code, message: String(error?.message ?? error ?? '').slice(0, 400) },
-    })
-    transition('error', ` code=${code}`)
+    applyError(error, 'error')
   })
 
   // ── 动作 ──────────────────────────────────────────────────────────────
@@ -291,31 +306,47 @@ export async function createUpdater(options = {}) {
     }
     if (checkInFlight) return checkInFlight
     checkInFlight = Promise.resolve()
-      .then(() => autoUpdater.checkForUpdates())
+      .then(async () => {
+        await autoUpdater.checkForUpdates()
+        return state
+      })
       .catch((error) => {
-        const code = classifyUpdateError(error, 'unknown')
-        patch({ status: 'error', error: { code, message: String(error?.message ?? error).slice(0, 400) } })
-        transition('check_failed', ` code=${code}`)
+        applyError(error, 'check_failed')
         return state
       })
       .finally(() => {
         checkInFlight = null
       })
-    return checkInFlight
+    await checkInFlight
+    return state
   }
 
   async function download() {
     if (disposed || !policy.canAutoUpdate) return state
+    if (downloadInFlight) return downloadInFlight
     if (state.status === 'downloading') return state
-    if (state.status !== 'available') return state
+    // 下载失败后允许直接从 error 重试；检查失败（没有待下载版本）仍拒绝。
+    const retryAfterError =
+      state.status === 'error' &&
+      state.hasUpdate === true &&
+      typeof state.latest === 'string' &&
+      state.latest.length > 0
+    if (state.status !== 'available' && !retryAfterError) return state
     lastProgress = { percent: -1, at: 0 }
+    const task = Promise.resolve()
+      .then(() => autoUpdater.downloadUpdate())
+      .catch((error) => {
+        applyError(error, 'download_failed')
+        return state
+      })
+      .finally(() => {
+        if (downloadInFlight === task) downloadInFlight = null
+      })
+    downloadInFlight = task
     try {
-      // downloadUpdate 的进度与完成状态都通过事件回到状态机。
-      await autoUpdater.downloadUpdate()
-    } catch (error) {
-      const code = classifyUpdateError(error, 'unknown')
-      patch({ status: 'error', error: { code, message: String(error?.message ?? error).slice(0, 400) } })
-      transition('download_failed', ` code=${code}`)
+      await task
+    } finally {
+      if (downloadInFlight === task) downloadInFlight = null
     }
     return state
   }

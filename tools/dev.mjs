@@ -14,7 +14,7 @@
  *   显式设置 ELECTRON_RUN_AS_NODE=1，与这里无关。
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -212,11 +212,24 @@ process.on('unhandledRejection', (reason) => {
   console.error('[dev] 未处理的 Promise 拒绝：', reason)
   void shutdown(1)
 })
-// 兜底：无论以何种方式退出，都不要留下 Electron 子进程。
+// 兜底：同步清理 Electron 进程树。exit 事件里不能 await，Windows 必须用 taskkill /T /F。
 process.on('exit', () => {
-  if (electronChild && electronChild.exitCode === null) {
+  const child = electronChild
+  if (child && child.exitCode === null && child.pid) {
+    if (process.platform === 'win32') {
+      try {
+        spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+          timeout: 5_000,
+        })
+      } catch {
+        // ignore
+      }
+      return
+    }
     try {
-      electronChild.kill()
+      child.kill('SIGKILL')
     } catch {
       // ignore
     }

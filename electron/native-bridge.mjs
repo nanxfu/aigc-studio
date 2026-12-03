@@ -12,6 +12,7 @@ import { app, dialog, ipcMain, nativeImage, Notification, shell } from 'electron
 
 import { resolveShellLang, shellText } from './i18n.mjs'
 import { createLogger } from './logger.mjs'
+import { isSafeLocalAbsolutePath } from './path-safety.mjs'
 
 /** Windows 任务栏角标用的 16×16 圆点（内嵌 base64，不依赖外部图标资源）。 */
 const BADGE_DOT_DATA_URL =
@@ -127,9 +128,11 @@ export function registerNativeBridge(options = {}) {
     const window = resolveWindow()
     if (!window) return null
     const sender = event?.sender
-    if (sender && sender !== window.webContents) return null
+    if (!sender || sender !== window.webContents) return null
     return window
   }
+  /** 所有 IPC 的统一来源校验：只接受当前主窗口的 webContents。 */
+  const authorized = (event) => Boolean(senderWindow(event))
 
   // ── 自绘窗口按钮（无边框窗口）──────────────────────────────────────
   // 关闭必须走 BrowserWindow.close()：主进程的 onWindowClose 会在云端会话仍活跃时
@@ -161,7 +164,8 @@ export function registerNativeBridge(options = {}) {
   })
 
   // 切换工作区：系统目录选择框（允许新建目录）。
-  handle('aigc:pick-directory', async () => {
+  handle('aigc:pick-directory', async (event) => {
+    if (!authorized(event)) return null
     const parent = resolveWindow()
     const lang = currentLang()
     const dialogOptions = {
@@ -186,7 +190,8 @@ export function registerNativeBridge(options = {}) {
   })
 
   // 本机 GPU（M3.4）：系统文件选择框（sd-server / GGUF / VAE 权重）。
-  handle('aigc:pick-file', async (_event, rawOptions) => {
+  handle('aigc:pick-file', async (event, rawOptions) => {
+    if (!authorized(event)) return null
     const parent = resolveWindow()
     const opts = rawOptions && typeof rawOptions === 'object' ? rawOptions : {}
     const title = sanitizeText(opts.title, 80) || shellText(currentLang(), 'dialog.pickFile.title')
@@ -220,9 +225,14 @@ export function registerNativeBridge(options = {}) {
   })
 
   // 在系统文件管理器中定位产物文件。
-  listen('aigc:show-item-in-folder', (_event, rawPath) => {
+  listen('aigc:show-item-in-folder', (event, rawPath) => {
+    if (!authorized(event)) return
     const target = sanitizeText(rawPath, MAX_PATH_CHARS)
     if (!target) return
+    if (!isSafeLocalAbsolutePath(target)) {
+      log.warn(`拒绝在文件管理器中定位非本地绝对路径：${sanitizeText(target, 200)}`)
+      return
+    }
     try {
       shell.showItemInFolder(target)
     } catch (error) {
@@ -231,7 +241,8 @@ export function registerNativeBridge(options = {}) {
   })
 
   // 外部链接：只放行 http/https。
-  handle('aigc:open-external', async (_event, rawUrl) => {
+  handle('aigc:open-external', async (event, rawUrl) => {
+    if (!authorized(event)) return false
     if (!isSafeExternalUrl(rawUrl)) {
       log.warn(`拒绝打开非 http(s) 链接：${sanitizeText(rawUrl, 200)}`)
       return false
@@ -245,7 +256,8 @@ export function registerNativeBridge(options = {}) {
     }
   })
 
-  listen('aigc:notify', (_event, payload) => {
+  listen('aigc:notify', (event, payload) => {
+    if (!authorized(event)) return
     showDesktopNotification({
       title: payload?.title,
       body: payload?.body,
@@ -253,16 +265,19 @@ export function registerNativeBridge(options = {}) {
     })
   })
 
-  listen('aigc:set-badge', (_event, rawText) => {
+  listen('aigc:set-badge', (event, rawText) => {
+    if (!authorized(event)) return
     applyBadge(rawText, resolveWindow(), log)
   })
 
-  listen('aigc:quit-app', () => {
+  listen('aigc:quit-app', (event) => {
+    if (!authorized(event)) return
     log.info('渲染进程请求退出应用')
     if (typeof onQuitRequest === 'function') onQuitRequest()
   })
 
-  listen('aigc:minimize-to-tray', () => {
+  listen('aigc:minimize-to-tray', (event) => {
+    if (!authorized(event)) return
     if (typeof onMinimizeToTray === 'function') {
       onMinimizeToTray()
       return
@@ -271,7 +286,8 @@ export function registerNativeBridge(options = {}) {
     if (window) window.hide()
   })
 
-  listen('aigc:set-locale', (_event, rawLang) => {
+  listen('aigc:set-locale', (event, rawLang) => {
+    if (!authorized(event)) return
     if (typeof onSetLocale === 'function' && typeof rawLang === 'string') {
       onSetLocale(rawLang)
     }

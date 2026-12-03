@@ -9,7 +9,7 @@
  *     （开发态）或本地服务托管的 dist/web（生产态）；
  *  4. 崩溃重启：服务异常退出时最多自动重启 3 次（间隔 1s/3s/6s），重启后 Token 更新并重建窗口；
  *  5. 防烧额度：窗口 close 时若云端会话/任务仍活跃，则隐藏到托盘并通知；托盘「彻底退出」强制退出；
- *  6. before-quit 优雅关停本地服务（最多等 10 秒，超时强杀）；
+ *  6. before-quit 优雅关停本地服务（最多等 15 秒，先让服务走完自身 10 秒收尾预算，超时强杀）；
  *  7. 无人值守自检（CI 用）：AIGC_STUDIO_SMOKE_CAPTURE=<png 路径> 时，窗口加载完成后截图、
  *     打印 `SMOKE_OK {url,title,capturePath}` 并正常退出；失败打印 `SMOKE_FAIL <reason>` 并 exit 1。
  *     AIGC_STUDIO_SMOKE_REQUIRE_IMAGE=1 时还要求页面至少有一张成功解码的产物图（`<img>` complete
@@ -35,7 +35,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell 
 
 import { createLogger, initShellLogger } from './logger.mjs'
 import { registerNativeBridge, showDesktopNotification } from './native-bridge.mjs'
-import { ServerHost } from './server-host.mjs'
+import { DEFAULT_STOP_TIMEOUT_MS, ServerHost } from './server-host.mjs'
 import { createAppIcon, createTray, isSessionActive } from './tray.mjs'
 import { UPDATER_CHANNELS, createUpdater } from './updater.mjs'
 import { resolveInstallForm } from './updater/policy.mjs'
@@ -54,7 +54,11 @@ const MAX_SERVER_RESTARTS = 3
 const RESTART_DELAYS_MS = [1_000, 3_000, 6_000]
 const STATE_POLL_INTERVAL_MS = 5_000
 const STATE_POLL_TIMEOUT_MS = 2_500
-const SHUTDOWN_TIMEOUT_MS = 10_000
+/** 必须覆盖 server-host 的 12 秒宽限期，并留出强杀/进程退出余量。 */
+const SHUTDOWN_TIMEOUT_MS = DEFAULT_STOP_TIMEOUT_MS
+/** 启动失败时只做有界清理：3 秒等待后强杀，5 秒仍未返回则继续退出。 */
+const FAILED_START_STOP_TIMEOUT_MS = 3_000
+const FAILED_START_CLEANUP_TIMEOUT_MS = 5_000
 /** 服务稳定运行多久后清零重启计数（避免偶发早退耗尽 3 次配额）。 */
 const RESTART_COUNTER_RESET_MS = 60_000
 
@@ -91,6 +95,11 @@ let restartAttempts = 0
 let forceQuit = false
 let quitting = false
 let shutdownComplete = false
+/** 每次进入退出/启动失败即递增；异步重启在 await 之后据此放弃旧任务。 */
+let serverLifecycleGeneration = 0
+/** 所有尚未 dispose 的 ServerHost（含启动中与重启中的旧实例）。 */
+const ownedServerHosts = new Set()
+let startupFailureHandled = false
 let closeConfirmOpen = false
 /** 重建窗口期间抑制 window-all-closed：destroy 旧窗口到新窗口就绪之间会出现「零窗口」瞬间。 */
 let suppressWindowAllClosed = 0
@@ -416,12 +425,76 @@ function buildServerEnv({ port, token }) {
   return env
 }
 
+function serverStartCancelledError() {
+  const error = new Error('本地服务启动已取消：应用正在退出')
+  error.code = 'SERVER_START_CANCELLED'
+  return error
+}
+
+function isServerLifecycleCurrent(generation) {
+  return generation === serverLifecycleGeneration && !quitting && !shutdownComplete && !forceQuit
+}
+
+function invalidateServerLifecycle() {
+  serverLifecycleGeneration += 1
+}
+
+/** 启动失败清理：已 ready 的服务仍按正常退出预算收尾，未 ready 的子进程才用短预算。 */
+function failureCleanupOptions() {
+  const hasReadyHost = [...ownedServerHosts].some((host) => host.isReady())
+  return hasReadyHost
+    ? { timeoutMs: SHUTDOWN_TIMEOUT_MS, hardTimeoutMs: SHUTDOWN_TIMEOUT_MS + 1_000 }
+    : { timeoutMs: FAILED_START_STOP_TIMEOUT_MS, hardTimeoutMs: FAILED_START_CLEANUP_TIMEOUT_MS }
+}
+
+/**
+ * 有界释放单个 ServerHost：dispose 内部已有时限，这里再加硬上限，防止 taskkill 异常导致 CI 挂住。
+ */
+async function disposeServerHost(host, options = {}) {
+  if (!host) return true
+  const timeoutMs = options.timeoutMs ?? SHUTDOWN_TIMEOUT_MS
+  const hardTimeoutMs = options.hardTimeoutMs ?? timeoutMs + 1_000
+  let timer = null
+  const disposed = Promise.resolve()
+    .then(() => host.dispose({ timeoutMs }))
+    .then(() => true)
+    .catch((error) => {
+      logger.warn(`释放本地服务实例时出错：${error?.message ?? error}`)
+      return true
+    })
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(1, hardTimeoutMs))
+  })
+  let completed = false
+  try {
+    completed = await Promise.race([disposed, timedOut])
+  } finally {
+    clearTimeout(timer)
+    ownedServerHosts.delete(host)
+  }
+  if (!completed) {
+    host.removeAllListeners()
+    logger.error(`释放本地服务实例超过 ${hardTimeoutMs}ms，停止等待（子进程清理可能未完成）`)
+  }
+  return completed
+}
+
+/** 清空当前进程拥有的本地服务实例；调用方必须先递增生命周期代次以阻止新实例产生。 */
+async function disposeAllServerHosts(options = {}) {
+  const hosts = [...ownedServerHosts]
+  serverHost = null
+  if (hosts.length === 0) return
+  await Promise.all(hosts.map((host) => disposeServerHost(host, options)))
+}
+
 /** 启动（或重启）本地服务；生产态端口被占时自动回退到随机端口。 */
-async function bootServer() {
+async function bootServer(options = {}) {
+  const generation = options.generation ?? serverLifecycleGeneration
   const serverEntry = resolveServerEntry()
   const ports = await planServerPorts()
   let lastError = null
   for (let index = 0; index < ports.length; index += 1) {
+    if (!isServerLifecycleCurrent(generation)) throw serverStartCancelledError()
     const port = ports[index]
     const token = resolveServerToken()
     const serverEnv = buildServerEnv({ port, token })
@@ -434,16 +507,28 @@ async function bootServer() {
       env: serverEnv,
       logger: serverLogger,
     })
+    ownedServerHosts.add(host)
     host.onEvent((event) => handleServerEvent(event))
+    let readyReached = false
     try {
       const ready = await host.start()
+      readyReached = true
+      if (!isServerLifecycleCurrent(generation)) throw serverStartCancelledError()
       serverHost = host
       return ready
     } catch (error) {
+      host.removeAllListeners()
+      await disposeServerHost(
+        host,
+        readyReached
+          ? { timeoutMs: SHUTDOWN_TIMEOUT_MS, hardTimeoutMs: SHUTDOWN_TIMEOUT_MS + 1_000 }
+          : { timeoutMs: FAILED_START_STOP_TIMEOUT_MS, hardTimeoutMs: FAILED_START_CLEANUP_TIMEOUT_MS },
+      )
+      if (error?.code === 'SERVER_START_CANCELLED' || !isServerLifecycleCurrent(generation)) {
+        throw serverStartCancelledError()
+      }
       lastError = error
       logger.warn(`本地服务启动失败（端口=${port === 0 ? '随机' : port}）：${error.message}`)
-      host.removeAllListeners()
-      await host.dispose().catch(() => {})
     }
   }
   throw lastError ?? new Error('本地服务启动失败')
@@ -924,6 +1009,24 @@ async function openReleaseUrl(rawUrl) {
   }
 }
 
+/** 实时读取一次 `/api/state`；失败也返回带时间戳的明确状态，调用方不能拿旧缓存冒充新结果。 */
+async function queryServerState() {
+  const host = serverHost
+  if (!host?.isReady()) return { ok: false, at: Date.now() }
+  try {
+    const payload = await host.request('/api/state', { timeoutMs: STATE_POLL_TIMEOUT_MS })
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      logger.warn('实时读取 /api/state 返回了非对象快照，拒绝据此安装更新')
+      return { ok: false, at: Date.now() }
+    }
+    latestState = payload
+    return { ...payload, at: Date.now(), ok: true }
+  } catch (error) {
+    logger.warn(`实时读取 /api/state 失败：${error?.message ?? error}`)
+    return { ok: false, at: Date.now() }
+  }
+}
+
 /**
  * 创建更新器并注册 IPC（幂等：每次进程只调用一次）。
  *
@@ -945,12 +1048,7 @@ async function initUpdater() {
           return payload?.settings?.update ?? null
         },
         // 安装护栏：每次点击都重新拉一次 /api/state（2.5s 超时），不信 5 秒前的缓存。
-        getServerState: async () => {
-          const host = serverHost
-          if (!host?.isReady()) return { ok: false, at: Date.now() }
-          const payload = await host.request('/api/state', { timeoutMs: STATE_POLL_TIMEOUT_MS })
-          return { ...(payload && typeof payload === 'object' ? payload : {}), at: Date.now(), ok: true }
-        },
+        getServerState: queryServerState,
         onInstallReady: () => {
           // 不在这里 quitAndInstall：先让 before-quit 的 shutdown() 完整走完。
           pendingInstall = true
@@ -971,9 +1069,17 @@ async function initUpdater() {
 
 /** 注册更新相关 IPC；没有 updater 时走只读路径（便携 / 解压 / 开发态）。 */
 function registerUpdaterIpc() {
+  const authorized = (event) => Boolean(
+    mainWindow
+    && !mainWindow.isDestroyed()
+    && event?.sender === mainWindow.webContents,
+  )
   const handle = (channel, handler) => {
     ipcMain.removeHandler(channel)
-    ipcMain.handle(channel, handler)
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!authorized(event)) return null
+      return handler(event, ...args)
+    })
   }
 
   handle(UPDATER_CHANNELS.state, async () => (updater ? updater.getState() : readOnlyUpdateState()))
@@ -1078,22 +1184,37 @@ function scheduleServerRestart(event = {}) {
 
 async function restartServer() {
   if (quitting || shutdownComplete || forceQuit) return
+  const generation = serverLifecycleGeneration
   serverRestarting = true
   try {
     const old = serverHost
     serverHost = null
     if (old) {
       old.removeAllListeners()
-      await old.dispose().catch(() => {})
+      await disposeServerHost(old, {
+        timeoutMs: SHUTDOWN_TIMEOUT_MS,
+        hardTimeoutMs: SHUTDOWN_TIMEOUT_MS + 1_000,
+      })
     }
-    const ready = await bootServer()
+    if (!isServerLifecycleCurrent(generation)) return
+    const ready = await bootServer({ generation })
+    if (!isServerLifecycleCurrent(generation)) {
+      const booted = serverHost
+      serverHost = null
+      if (booted) await disposeServerHost(booted)
+      return
+    }
     currentBootstrap = buildBootstrap(ready)
+    // bootServer 与这里之间没有异步点；再检查一次，确保退出事件不会让重启继续重建窗口。
+    if (!isServerLifecycleCurrent(generation)) return
     logger.info(`本地服务重启成功 origin=${ready.origin}，重建窗口以更新 Token`)
     recreateMainWindow({ showOnReady: true })
     await refreshServerState()
+    if (!isServerLifecycleCurrent(generation)) return
     broadcastServerEvent({ type: 'ready', origin: ready.origin, restarted: true })
     scheduleRestartCounterReset()
   } catch (error) {
+    if (error?.code === 'SERVER_START_CANCELLED' || !isServerLifecycleCurrent(generation)) return
     logger.error(`本地服务重启失败：${error?.message ?? error}`)
     scheduleServerRestart({ code: null, signal: null })
   } finally {
@@ -1106,6 +1227,7 @@ async function restartServer() {
 function requestQuit(reason = '用户请求退出') {
   logger.info(`请求退出应用：${reason}`)
   forceQuit = true
+  invalidateServerLifecycle()
   app.quit()
 }
 
@@ -1114,12 +1236,20 @@ function onBeforeQuit(event) {
   event.preventDefault()
   if (quitting) return
   quitting = true
-  // 「退出时安装」：用户选了退出时安装、包已下载，且当前没有活跃云端会话时才执行；
-  // 有会话时本次只退出不安装（安装继续等待下一次退出），防止配额空烧。
+  invalidateServerLifecycle()
+  void finishQuitFlow()
+}
+
+async function finishQuitFlow() {
+  // 「退出时安装」：每次退出都实时读一次 /api/state，不依赖最多滞后 5 秒的轮询缓存。
+  // 查询失败时保守地本次不装，防止在云端会话仍活跃或状态不明时退出。
   if (!pendingInstall && updater) {
     const state = updater.getState()
     if (state?.installOnQuit === true && state?.status === 'downloaded') {
-      if (isSessionActive(latestState)) {
+      const serverState = await queryServerState()
+      if (!serverState.ok) {
+        logger.warn('退出时安装已暂缓：无法实时确认云端状态，本次只退出不安装')
+      } else if (isSessionActive(serverState)) {
         logger.warn('退出时安装已暂缓：仍有活跃云端会话/任务，本次只退出不安装')
       } else {
         pendingInstall = true
@@ -1127,21 +1257,23 @@ function onBeforeQuit(event) {
       }
     }
   }
-  logger.info('开始退出流程：停止状态轮询并关停本地服务（最多 10 秒）')
-  void shutdown()
-    .catch((error) => logger.error('退出流程出错', error))
-    .finally(() => {
-      shutdownComplete = true
-      // 安装动作必须排在 shutdown 之后，且不能再调用 app.quit() 与安装器争抢退出流程。
-      if (pendingInstall) {
-        pendingInstall = false
-        const launched = updater?.quitAndInstall?.() === true
-        logger.info(`quitAndInstall 已触发 launched=${launched}`)
-        if (!launched) app.quit()
-        return
-      }
-      app.quit()
-    })
+  logger.info('开始退出流程：停止状态轮询并关停本地服务（最多 15 秒，服务自身硬预算 10 秒）')
+  try {
+    await shutdown()
+  } catch (error) {
+    logger.error('退出流程出错', error)
+  } finally {
+    shutdownComplete = true
+    // 安装动作必须排在 shutdown 之后，且不能再调用 app.quit() 与安装器争抢退出流程。
+    if (pendingInstall) {
+      pendingInstall = false
+      const launched = updater?.quitAndInstall?.() === true
+      logger.info(`quitAndInstall 已触发 launched=${launched}`)
+      if (!launched) app.quit()
+      return
+    }
+    app.quit()
+  }
 }
 
 async function shutdown() {
@@ -1177,29 +1309,33 @@ async function shutdown() {
     logger.warn('退出时云端会话/任务仍活跃：服务将尽力关机并持久化会话记录')
   }
 
-  const host = serverHost
+  const hosts = [...ownedServerHosts]
   serverHost = null
-  if (!host) {
+  if (hosts.length === 0) {
     logger.info('没有运行中的本地服务，直接退出')
     return
   }
   const startedAt = Date.now()
-  logger.info('正在停止本地服务…')
-  try {
-    // 内部保证最多等待 timeoutMs：stdin EOF → 宽限期 → 进程树强杀。
-    await host.stop({ timeoutMs: SHUTDOWN_TIMEOUT_MS })
-  } catch (error) {
-    logger.warn(`停止本地服务时出错：${error?.message ?? error}`)
-  } finally {
-    logger.info(`本地服务已停止，用时 ${Date.now() - startedAt}ms`)
-    await host.dispose().catch(() => {})
-  }
+  logger.info(`正在停止本地服务（实例数=${hosts.length}）…`)
+  // 内部保证最多等待 timeoutMs：stdin EOF → 12 秒宽限期 → 进程树强杀。
+  // 并行释放旧实例与启动中实例；生命周期代次已递增，不会再产生新的 host。
+  await Promise.all(
+    hosts.map((host) =>
+      disposeServerHost(host, {
+        timeoutMs: SHUTDOWN_TIMEOUT_MS,
+        hardTimeoutMs: SHUTDOWN_TIMEOUT_MS + 1_000,
+      }),
+    ),
+  )
+  logger.info(`本地服务已停止，用时 ${Date.now() - startedAt}ms`)
 }
 
-function failStart(error) {
+async function failStart(error) {
+  if (startupFailureHandled) return
+  startupFailureHandled = true
   logger.error('应用启动失败', error)
   if (SMOKE_MODE) {
-    smokeFail(`startup-failed ${error?.message ?? error}`)
+    await smokeFail(`startup-failed ${error?.message ?? error}`)
     return
   }
   try {
@@ -1211,7 +1347,14 @@ function failStart(error) {
   } catch {
     // 无 GUI 会话时忽略
   }
+  quitting = true
   forceQuit = true
+  invalidateServerLifecycle()
+  try {
+    await disposeAllServerHosts(failureCleanupOptions())
+  } catch (cleanupError) {
+    logger.warn(`启动失败后清理本地服务出错：${cleanupError?.message ?? cleanupError}`)
+  }
   shutdownComplete = true
   app.quit()
 }
@@ -1357,8 +1500,8 @@ async function collectSmokeDiagnostics(win) {
   }
 }
 
-/** 自检失败路径：打印 SMOKE_FAIL 并以非零码立即结束（不再等待优雅关停，避免 CI 挂起）。 */
-function smokeFail(reason) {
+/** 自检失败路径：打印 SMOKE_FAIL，做有界子进程清理后以非零码结束（避免 CI 遗留服务进程）。 */
+async function smokeFail(reason) {
   if (smokeFinished) return
   smokeFinished = true
   if (smokeTimer) {
@@ -1368,7 +1511,14 @@ function smokeFail(reason) {
   logger.error(`自检失败：${reason}`)
   smokeEmit('SMOKE_FAIL', String(reason))
   writeSmokeResultFile({ ok: false, reason: String(reason) })
+  quitting = true
   forceQuit = true
+  invalidateServerLifecycle()
+  try {
+    await disposeAllServerHosts(failureCleanupOptions())
+  } catch (error) {
+    logger.warn(`自检失败后清理本地服务出错：${error?.message ?? error}`)
+  }
   shutdownComplete = true
   app.exit(1)
 }

@@ -27,17 +27,21 @@ class FakeAutoUpdater extends EventEmitter {
     super()
     this.checkCalls = 0
     this.downloadCalls = 0
+    this.checkImpl = null
+    this.downloadImpl = null
     this.quitCalls = []
     this.feed = null
   }
 
   async checkForUpdates() {
     this.checkCalls += 1
+    if (this.checkImpl) return this.checkImpl()
     return null
   }
 
   async downloadUpdate() {
     this.downloadCalls += 1
+    if (this.downloadImpl) return this.downloadImpl()
   }
 
   quitAndInstall(...args) {
@@ -227,6 +231,49 @@ await check('自动检查开关：check() 受开关约束，manual 不受约束'
   await updater.check({ manual: true })
   assert.equal(autoUpdater.checkCalls, 1, '手动检查必须能发起')
   assert.equal(updater.isAutoCheckEnabled(), false)
+})
+
+await check('check() 只返回归一后的状态，不泄露 electron-updater 原始结果', async () => {
+  const { updater, autoUpdater } = await makeUpdater()
+  autoUpdater.checkImpl = async () => {
+    autoUpdater.emit('update-available', { version: '0.15.0' })
+    return { updateInfo: { version: '0.15.0' }, cancellationToken: {} }
+  }
+  const result = await updater.check({ manual: true })
+  assert.equal(result.schema, 1)
+  assert.equal(result.status, 'available')
+  assert.equal(result.latest, '0.15.0')
+  assert.equal(result, updater.getState())
+})
+
+await check('下载并发锁、error 态重试与 error 事件/ catch 去重', async () => {
+  let attempts = 0
+  const { updater, autoUpdater, states } = await makeUpdater()
+  autoUpdater.downloadImpl = async () => {
+    attempts += 1
+    if (attempts === 1) {
+      const error = new Error('ECONNRESET while downloading')
+      autoUpdater.emit('error', error)
+      throw error
+    }
+    autoUpdater.emit('update-downloaded', { version: '0.15.0' })
+  }
+  autoUpdater.emit('update-available', { version: '0.15.0' })
+  const beforeErrors = states.filter((item) => item.status === 'error').length
+
+  const [first, second] = await Promise.all([updater.download(), updater.download()])
+  assert.equal(autoUpdater.downloadCalls, 1, '双击下载只能触发一次')
+  assert.equal(first.status, 'error')
+  assert.equal(second.status, 'error')
+  assert.equal(
+    states.filter((item) => item.status === 'error').length - beforeErrors,
+    1,
+    '同一失败不能广播两次',
+  )
+
+  const retried = await updater.download()
+  assert.equal(autoUpdater.downloadCalls, 2, 'error 态必须允许重试下载')
+  assert.equal(retried.status, 'downloaded')
 })
 
 await check('自定义更新源：setFeedURL(generic)，源变更后旧结果作废', async () => {

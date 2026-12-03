@@ -43,6 +43,9 @@ const PYTHON = 'python'
  * 无 Electron 二进制时用例内部 SKIP 并返回 0。
  */
 const hostGroup = [
+  'server-host.mjs',
+  'native-bridge-path-safety.mjs',
+  'local-gpu-stability.mjs',
   'standalone-server.mjs',
   'llm-client.mjs',
   'llm-models.mjs',

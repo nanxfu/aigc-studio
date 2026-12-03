@@ -15,7 +15,9 @@
  *
  * 退出（§2.2）：先关闭 stdin（服务把 EOF 视为父进程退出，触发统一 dispose()），
  * POSIX 再补 SIGTERM；Windows 上 SIGTERM 等价于 TerminateProcess（会跳过服务的优雅收尾），
- * 因此 Windows 先只依赖 stdin EOF，宽限期后才用 taskkill /T /F 兜底，总等待上限 10 秒。
+ * 因此 Windows 先只依赖 stdin EOF，留 12 秒宽限期后才用 taskkill /T /F 兜底。
+ * 服务端自身从收到 EOF 起最多 10 秒完成远端会话关机与 pending-cleanup 持久化；外层默认
+ * 等待 15 秒，确保服务的硬预算先走完，再执行进程树强杀。
  *
  * 本模块不 import electron，可被普通 node 进程直接 import 做离线验证（无副作用）。
  */
@@ -27,11 +29,13 @@ import { existsSync } from 'node:fs'
 import { createLogger } from './logger.mjs'
 
 /** 等待 ready 行的上限：首次启动可能要先初始化数据目录/工作区，给足 60 秒。 */
-const DEFAULT_STARTUP_TIMEOUT_MS = 60_000
-/** 主进程 before-quit 的整体关停预算（§6.3：最多 10 秒）。 */
-const DEFAULT_STOP_TIMEOUT_MS = 10_000
-/** stdin EOF 后留给服务自行收尾的宽限期，超时才强杀进程树。 */
-const STOP_GRACE_MS = 3_000
+export const DEFAULT_STARTUP_TIMEOUT_MS = 60_000
+/** 主进程 before-quit 的整体关停预算：必须大于服务自身 10 秒硬预算与下面的宽限期。 */
+export const DEFAULT_STOP_TIMEOUT_MS = 15_000
+/** stdin EOF 后留给服务自行收尾的宽限期；超过服务端 10 秒硬预算，避免提前 taskkill。 */
+export const STOP_GRACE_MS = 12_000
+/** 启动失败时的清理预算：只结束尚未 ready 的子进程，不参与正常退出。 */
+const FAILED_START_STOP_TIMEOUT_MS = 3_000
 /** ready 行（或任意单行 stdout）的缓冲上限，防止异常输出撑爆内存。 */
 const STDOUT_BUFFER_LIMIT = 64 * 1024
 /** stderr 按行转发的缓冲上限。 */
@@ -104,6 +108,9 @@ export class ServerHost extends EventEmitter {
   /** 最近若干行 stderr：启动失败时拼进错误信息，便于直接看到端口占用/入口报错等原因。 */
   #stderrTail = []
   #stopping = false
+  /** 每次 stop() 请求递增；启动失败清理据此判断状态是否已被更新请求取代。 */
+  #stopGeneration = 0
+  #startFailed = false
   #disposed = false
   #exited = false
   #exitInfo = null
@@ -117,20 +124,39 @@ export class ServerHost extends EventEmitter {
    * @param {string} [options.cwd] 子进程工作目录
    * @param {object} [options.logger] 壳层日志器
    * @param {number} [options.startupTimeoutMs] ready 行等待上限
+   * @param {number} [options.stopGraceMs] stdin EOF 后等待服务自行退出的宽限期（测试可注入）
    */
   constructor(options = {}) {
     super()
-    const { serverEntry, env = {}, cwd, logger, startupTimeoutMs = DEFAULT_STARTUP_TIMEOUT_MS } = options
+    const {
+      serverEntry,
+      env = {},
+      cwd,
+      logger,
+      startupTimeoutMs = DEFAULT_STARTUP_TIMEOUT_MS,
+      stopGraceMs = STOP_GRACE_MS,
+    } = options
     if (typeof serverEntry !== 'string' || !serverEntry) {
       throw new TypeError('ServerHost 需要 serverEntry（本地服务入口绝对路径）')
     }
-    this.#options = { serverEntry, env, cwd, startupTimeoutMs }
+    this.#options = {
+      serverEntry,
+      env,
+      cwd,
+      startupTimeoutMs,
+      stopGraceMs: Number.isFinite(stopGraceMs) && stopGraceMs >= 0 ? stopGraceMs : STOP_GRACE_MS,
+    }
     this.#logger = logger ?? createLogger('server-host')
   }
 
   /** 当前状态：idle | starting | ready | stopping | stopped | crashed。 */
   get state() {
     return this.#state
+  }
+
+  /** 当前停止代次：每次 stop() 调用（即使复用进行中的 Promise）都会递增。 */
+  get stopGeneration() {
+    return this.#stopGeneration
   }
 
   /** 是否已收到 ready 行且子进程仍在运行。 */
@@ -198,6 +224,7 @@ export class ServerHost extends EventEmitter {
     }
     this.#exited = false
     this.#exitInfo = null
+    this.#startFailed = false
     this.#stdoutBuffer = ''
     this.#stderrBuffer = ''
     this.#stderrTail = []
@@ -217,7 +244,7 @@ export class ServerHost extends EventEmitter {
     child.stdout.on('data', (chunk) => this.#consumeStdout(chunk))
     child.stderr.on('data', (chunk) => this.#consumeStderr(chunk))
     child.on('error', (error) => {
-      this.#failStart(new Error(`无法启动本地服务进程：${error.message}`))
+      void this.#failStart(new Error(`无法启动本地服务进程：${error.message}`))
     })
     child.on('exit', (code, signal) => this.#handleExit(code, signal))
 
@@ -230,7 +257,7 @@ export class ServerHost extends EventEmitter {
     this.#pendingStart = { resolve: settleResolve, reject: settleReject }
     const timer = setTimeout(() => {
       const tail = this.#stderrTailText()
-      this.#failStart(
+      void this.#failStart(
         new Error(`本地服务在 ${startupTimeoutMs}ms 内未输出 ready 行${tail ? `\n最近输出：\n${tail}` : ''}`),
       )
     }, startupTimeoutMs)
@@ -243,12 +270,13 @@ export class ServerHost extends EventEmitter {
   }
 
   /**
-   * 停止子进程：stdin EOF → （POSIX）SIGTERM → 宽限期 → 进程树强杀，总预算默认 10 秒。
+   * 停止子进程：stdin EOF → （POSIX）SIGTERM → 12 秒宽限期 → 进程树强杀，总预算默认 15 秒。
    *
    * @param {{ timeoutMs?: number }} [options]
    * @returns {Promise<void>} 无论服务是否按时退出都会 resolve，不会抛出。
    */
   stop(options = {}) {
+    this.#stopGeneration += 1
     if (this.#stopPromise) return this.#stopPromise
     const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_STOP_TIMEOUT_MS
     this.#stopPromise = this.#stopInternal(timeoutMs)
@@ -271,7 +299,14 @@ export class ServerHost extends EventEmitter {
     this.#state = 'stopping'
     this.#emitEvent('stopping', { pid: child.pid ?? null })
 
-    const graceMs = Math.min(STOP_GRACE_MS, timeoutMs)
+    // 外部 stop（退出/启动失败清理）要立即让仍在等待 ready 的 start() 结束，避免等到 60 秒启动超时。
+    const pending = this.#pendingStart
+    if (pending) {
+      this.#pendingStart = null
+      pending.reject(new Error('本地服务启动已取消：进程正在停止'))
+    }
+
+    const graceMs = Math.min(this.#options.stopGraceMs, timeoutMs)
     const exitPromise = this.#waitForExit(graceMs)
 
     // 1) 优雅收尾：关闭 stdin（服务据此执行 dispose 并退出）；POSIX 再补 SIGTERM。
@@ -296,6 +331,16 @@ export class ServerHost extends EventEmitter {
       exited = await this.#waitForExit(Math.max(1_000, timeoutMs - graceMs))
       if (!exited) {
         this.#logger.error('本地服务强制结束后仍未退出，放弃等待（不再阻塞退出）')
+        // Windows 上 taskkill 后偶发丢失 exit 事件；子进程句柄会继续阻止离线测试/CLI 退出。
+        // 已经穷尽强杀路径，这里断开父进程侧句柄，避免把 CI 挂死；真实退出由 taskkill 负责。
+        try {
+          child.stdin?.destroy()
+          child.stdout?.destroy()
+          child.stderr?.destroy()
+        } catch {
+          // ignore
+        }
+        child.unref?.()
       }
     }
 
@@ -392,9 +437,9 @@ export class ServerHost extends EventEmitter {
   }
 
   /** 释放实例：停止子进程并移除所有监听器。 */
-  async dispose() {
+  async dispose(options = {}) {
     this.#disposed = true
-    await this.stop()
+    await this.stop(options)
     this.removeAllListeners()
   }
 
@@ -467,20 +512,30 @@ export class ServerHost extends EventEmitter {
     pending?.resolve({ ...ready })
   }
 
-  #failStart(error) {
+  async #failStart(error) {
+    if (this.#startFailed) return
+    this.#startFailed = true
     const pending = this.#pendingStart
     this.#pendingStart = null
     this.#logger.error(`本地服务启动失败：${error.message}`)
     this.#emitEvent('start-failed', { message: error.message })
-    if (this.#child) {
-      // 启动超时等场景：子进程可能还在跑，先结束它再定格为 crashed。
-      void this.stop({ timeoutMs: 3_000 }).then(() => {
-        this.#state = 'crashed'
-      })
-    } else {
+    pending?.reject(error)
+
+    if (!this.#child) {
+      this.#state = 'crashed'
+      return
+    }
+    // 启动超时等场景：子进程可能还在跑，先结束它再定格为 crashed。
+    // 若期间出现更新的 stop/dispose 请求（代次会递增），让那次调用的 stopped 状态成为最终状态。
+    const stopGeneration = this.#stopGeneration + 1
+    try {
+      await this.stop({ timeoutMs: FAILED_START_STOP_TIMEOUT_MS })
+    } catch (stopError) {
+      this.#logger.warn(`启动失败后的子进程清理出错：${stopError?.message ?? stopError}`)
+    }
+    if (stopGeneration === this.#stopGeneration) {
       this.#state = 'crashed'
     }
-    pending?.reject(error)
   }
 
   #handleExit(code, signal) {
@@ -493,7 +548,7 @@ export class ServerHost extends EventEmitter {
     this.#lastProbe = null
     if (wasStarting) {
       const tail = this.#stderrTailText()
-      this.#failStart(
+      void this.#failStart(
         new Error(
           `本地服务启动时退出（code=${code} signal=${signal}）${tail ? `\n最近输出：\n${tail}` : ''}`,
         ),
