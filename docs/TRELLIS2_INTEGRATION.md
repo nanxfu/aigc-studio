@@ -2,7 +2,7 @@
 
 > **状态：512/2K PBR 实机闭环验收通过。** 独立镜像构建/公开发布、RTX 3090 五次实际 PBR、同节点 2D→PBR→2D、五份实际 GLB 浏览器预览与清理均通过。盾牌/雕塑/机器人三题材已复核；UV 接缝和非水密拓扑仍需后处理，保留实验版。TRELLIS.2 使用同一公开包下独立构建的 `trellis2-sha-*` 标签，普通 Hunyuan 标签不包含其运行时。
 
-构建、性能、实际质量、产物哈希与清理证据统一在 [`TRELLIS2_GPU_VALIDATION_20261203.md`](TRELLIS2_GPU_VALIDATION_20261203.md)。
+原镜像构建、性能、实际质量、产物哈希与清理证据在 [`TRELLIS2_GPU_VALIDATION_20261203.md`](TRELLIS2_GPU_VALIDATION_20261203.md)。后续多阶段镜像 **3.787 GB / 减少 52.25%** 已通过同配置五次 PBR 与预览复测，当前瘦身版本为 `trellis2-slim-sha-0d830ac`，详见 [`瘦身验收`](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。下文首版性能数字保留原基线口径。
 
 ## 1. 首版范围与上游证据
 
@@ -24,7 +24,7 @@ Host 对所选模型做明确能力检查，`texture=false` 也不能向不支�
 
 ## 3. 独立镜像与验收入口
 
-镜像瘦身已开始多阶段 runtime 实施，构建与复测状态见 [`WORKER_IMAGE_SLIMMING_PLAN.md`](WORKER_IMAGE_SLIMMING_PLAN.md)。首次 Triton JIT 的运行期依赖保留并单独验证；原已验收 digest 继续作为回退基线。
+TRELLIS.2 多阶段 runtime 瘦身已完成构建、体积和真实 GPU 复测，见 [`瘦身验收`](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。首次 Triton JIT 的运行期依赖保留并单独验证，原 digest 继续作为回退基线；Hunyuan 迁移见 [`瘦身计划`](WORKER_IMAGE_SLIMMING_PLAN.md)。
 
 [`Dockerfile.trellis2`](../worker/deploy/Dockerfile.trellis2) 固定 torch 2.6.0 + CUDA 12.4 ABI，devel 阶段独立构建 `CuMesh`、`FlexGEMM`、`o-voxel`、Flash Attention 和 nvdiffrast，新增匹配 runtime 阶段交付。源码/submodule 使用固定 Git commit；主源码同时核验归档 SHA-256，构建结束真实 import 原生扩展。`nvdiffrec` 与 HDR/视频渲染不在当前 GLB 导出路径中，未增加这部分依赖。新 runtime 交付方式的构建/实机结果以瘦身记录为准，不沿用旧镜像的验收结论。
 
@@ -33,7 +33,7 @@ Host 对所选模型做明确能力检查，`texture=false` 也不能向不支�
 Salad 下复测已验收配置的命令如下（消耗云 GPU 配额，固定镜像 digest；本轮成功实机证据来自 Vast）：
 
 ```powershell
-node --env-file=.env test/mesh3d-pbr-salad-live.mjs --model trellis2-4b --image ghcr.io/nanxfu/aigc-worker-3d@sha256:3ab0d6869dacd6f68980b136a4d67152c4ed1f5a4526da8f83b4ffe8e193a72a --multi-gpu --max-price 0.25 --repeats 3
+node --env-file=.env test/mesh3d-pbr-salad-live.mjs --model trellis2-4b --image ghcr.io/nanxfu/aigc-worker-3d@sha256:2815203a4590a9479f748c9d8b034e4cf5d1c8cf296599bff8cef05d45207d46 --multi-gpu --max-price 0.25 --repeats 3
 ```
 
 TRELLIS.2 必须显式指定镜像，不会默认套用 Hunyuan 镜像。验收继续要求 SDXL → PBR → SDXL 同节点切换、完整 PNG 像素、GLB/PBR 通道和哈希、真实显存快照、PBR 结束后分配/保留显存 ≤128 MiB，以及删除容器并明确复查不存在。
@@ -44,14 +44,14 @@ TRELLIS.2 必须显式指定镜像，不会默认套用 Hunyuan 镜像。验收�
 - Host 3D **17/17**通过，包括 `texture=true/false` 均要求 Worker 明确声明 TRELLIS.2，快照深拷贝及仅公开过滤后的 3D 字段。
 - 真实 Chromium 两条浏览器流程通过：Hunyuan 节点禁用 TRELLIS.2 后继续提交 Hunyuan；模拟 TRELLIS.2 节点点击提交 → Host → 二进制 GLB → PBR 通道预览/320px 缩略图 → 2D/3D 切换 → 版本树模型记录，全程零页面异常。该流程使用明确标记的合成 PBR 几何。
 - Linux 原生构建、镜像 ABI/能力检查、RTX 3090 实机五次 PBR、2D→PBR→2D 和五份实际模型浏览器验收均通过。PBR 结束分配/保留显存 8/24 MiB，返回 2D 10.01s，实例已删除并确认不存在。
-- `npm run build:web`、契约 **15/15**与现有 Worker 镜像基线检查通过。后续任务为镜像瘦身、拓扑/接缝后处理、更多题材与同条件 Hunyuan 对照；本轮通过运行/材料/基本可视质量验收，仍保留实验标记。
+- `npm run build:web`、契约 **15/15**与现有 Worker 镜像基线检查通过。TRELLIS.2 瘦身镜像进一步通过构建/体积、首次 JIT、五次 PBR 与浏览器回归；压缩 **3.787 GB**，缓存请求 **135.12–144.88s**，返回 2D **10.41s**。后续为 Hunyuan 瘦身迁移、装配提速、拓扑/接缝后处理与同条件模型对照，仍保留实验标记。
 
-## 5. 下一步优先级（镜像瘦身进行中）
+## 5. 下一步优先级（TRELLIS.2 瘦身已验收）
 
 | 顺序 | 工作 | 依据与验收目标 |
 | :--- | :--- | :--- |
-| 1 | 多阶段镜像瘦身（进行中） | 原镜像压缩 7.931 GB；多阶段实现与最终运行库/JIT 检查已提交，Linux CI 构建中；体积和固定输入实机复测待完成。 |
-| 2 | 连续生成的模型装配提速 | 缓存请求仍为 140.65–146.26s，其中装配 93–107s，纯推理/导出约 29–37s。评估 CPU 内存驻留与有界缓存、装配路径；GPU 任务结束仍须释放，2D 切换和异常清理继续验收。 |
+| 1 | Hunyuan 多阶段镜像瘦身 | TRELLIS.2 已从 7.931 GB 降至 3.787 GB，并通过同配置实机回归；迁移到原压缩 7.619 GB 的 Hunyuan，独立验证其双扩展、PBR 和显存切换。 |
+| 2 | 连续生成的模型装配提速 | 瘦身版缓存请求为 135.12–144.88s，装配 88–102s，扣装配约 28–36s。评估 CPU 内存驻留与有界缓存、装配路径；GPU 任务结束仍须释放，2D 切换和异常清理继续验收。 |
 | 3 | 网格/贴图交付后处理 | 已有 UV 接缝、非水密和较多连通片。按用途验证清理碎片、法线、接缝与材质导出，保留原模型和版本关系；GLB 可预览不等于可直接打印/绑定动画。 |
 | 4 | 同条件模型/分辨率对照 | 在同一 GPU、同一输入及统一目标面数下比较 Hunyuan 与 TRELLIS.2，再决定是否增加 1024/cascade。当前 512 显存实测不能外推到更高分辨率。 |
 
