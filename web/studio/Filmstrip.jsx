@@ -456,28 +456,55 @@ export function Filmstrip(props) {
           ) : null}
 
           {library.savedBlankDraft ? (
-            <DraftCard
-              labels={{ ...draftCardLabels, title: t('studio.filmstrip.savedDraft'), unsaved: t('studio.filmstrip.savedDraft') }}
-              width={library.savedBlankDraft.form.width}
-              height={library.savedBlankDraft.form.height}
-              prompt={library.savedBlankDraft.form.prompt}
-              presetLabel={modelMetaOf(library.savedBlankDraft.form.presetId).full}
-              draft
-              onClick={() => actions?.focusNewDraft?.()}
-            />
+            <div className="ofs-draft-slot">
+              <DraftCard
+                labels={{ ...draftCardLabels, title: t('studio.filmstrip.savedDraft'), unsaved: t('studio.filmstrip.savedDraft') }}
+                width={library.savedBlankDraft.form.width}
+                height={library.savedBlankDraft.form.height}
+                prompt={library.savedBlankDraft.form.prompt}
+                presetLabel={modelMetaOf(library.savedBlankDraft.form.presetId).full}
+                draft
+                onClick={() => actions?.focusNewDraft?.()}
+              />
+              <button
+                type="button"
+                className="ofs-draft-dismiss"
+                aria-label={t('studio.filmstrip.draftDismiss')}
+                title={t('studio.filmstrip.draftDismiss')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  actions?.discardSavedDraft?.()
+                }}
+              >
+                <Icon name="close" size={11} />
+              </button>
+            </div>
           ) : null}
 
           {(library.previousBlankDrafts || []).map((draft, index) => (
-            <DraftCard
-              key={`saved-draft-${index}`}
-              labels={{ ...draftCardLabels, title: t('studio.filmstrip.savedDraft'), unsaved: t('studio.filmstrip.savedDraft') }}
-              width={draft.form.width}
-              height={draft.form.height}
-              prompt={draft.form.prompt}
-              presetLabel={modelMetaOf(draft.form.presetId).full}
-              draft
-              onClick={() => actions?.openPreviousDraft?.(index)}
-            />
+            <div className="ofs-draft-slot" key={`saved-draft-${index}`}>
+              <DraftCard
+                labels={{ ...draftCardLabels, title: t('studio.filmstrip.savedDraft'), unsaved: t('studio.filmstrip.savedDraft') }}
+                width={draft.form.width}
+                height={draft.form.height}
+                prompt={draft.form.prompt}
+                presetLabel={modelMetaOf(draft.form.presetId).full}
+                draft
+                onClick={() => actions?.openPreviousDraft?.(index)}
+              />
+              <button
+                type="button"
+                className="ofs-draft-dismiss"
+                aria-label={t('studio.filmstrip.draftDismiss')}
+                title={t('studio.filmstrip.draftDismiss')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  actions?.discardPreviousDraft?.(index)
+                }}
+              >
+                <Icon name="close" size={11} />
+              </button>
+            </div>
           ))}
 
           {visiblePendingJobs.map((job, index) => {

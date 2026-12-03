@@ -39,3 +39,44 @@ export function galleryColumns(items, columns) {
   })
   return buckets
 }
+
+/**
+ * 集合导出清单：给下游资产管线一份稳定、可读的 JSON，而不是只复制绝对路径。
+ *
+ * 只写相对路径与生成参数；不写本机绝对路径、密钥或 dataURL。
+ *
+ * @param {{collection?: object|null, entries?: Array, exportedAt?: string}} input
+ */
+export function galleryManifestOf(input = {}) {
+  const collection = input.collection && typeof input.collection === 'object'
+    ? { id: String(input.collection.id || ''), name: String(input.collection.name || '') }
+    : null
+  const entries = Array.isArray(input.entries) ? input.entries : []
+  return {
+    schema: 'aigc-studio.collection.v1',
+    collection,
+    exportedAt: typeof input.exportedAt === 'string' && input.exportedAt
+      ? input.exportedAt
+      : new Date().toISOString(),
+    count: entries.length,
+    items: entries.map((entry) => {
+      const image = (entry && entry.image) || {}
+      const item = (entry && entry.item) || {}
+      const params = (item && item.params) || {}
+      const width = Number(image.width ?? params.width)
+      const height = Number(image.height ?? params.height)
+      const seed = params.seed ?? image.seed
+      return {
+        path: String(image.path || image.file || ''),
+        file: String(image.file || ''),
+        mediaType: String(image.mediaType || params.mediaType || 'image'),
+        width: Number.isFinite(width) ? width : null,
+        height: Number.isFinite(height) ? height : null,
+        prompt: String(item.prompt || params.prompt || ''),
+        presetId: String(item.presetId || params.presetId || ''),
+        seed: Number.isFinite(Number(seed)) ? Number(seed) : null,
+        params: params && typeof params === 'object' ? params : null,
+      }
+    }),
+  }
+}

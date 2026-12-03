@@ -28,6 +28,8 @@ import {
   fetchHistory,
   fetchHistoryTree,
   fetchLibrary,
+  exportLibraryZip,
+  updateLibraryCollections,
 } from '../../api/resources.js'
 import {
   historyHasMore,
@@ -37,6 +39,7 @@ import {
   stateJobs,
 } from '../../logic/jobs.js'
 import { buildLineage } from '../../logic/lineage.js'
+import { formatText } from '../../logic/format.js'
 
 const PAGE_SIZE = LIMITS.history.pageSize
 
@@ -74,6 +77,12 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   const [historyHasMoreState, setHistoryHasMoreState] = React.useState(false)
   const [historyLoadingMore, setHistoryLoadingMore] = React.useState(false)
   const [favorites, setFavorites] = React.useState([])
+  // 作品集合（项目 / 素材组）：路径是成员，集合本身由 Host 持久化到 library.json。
+  const [collections, setCollections] = React.useState([])
+  const collectionsRef = React.useRef(collections)
+  collectionsRef.current = collections
+  const [collectionsBusy, setCollectionsBusy] = React.useState(false)
+  const collectionSeqRef = React.useRef(0)
   // 阶段十三：显式新建绘图态与版本树按需拉取（打开工作台默认从新建画布起步）。
   const [workspaceMode, setWorkspaceMode] = React.useState(() => (initialWorkspaceMode === 'work' ? 'work' : 'new_draft'))
   const [newDraftExplicit, setNewDraftExplicit] = React.useState(() => Boolean(initialNewDraftExplicit))
@@ -81,6 +90,10 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     initialWorkspaceMode !== 'work' && typeof initialNewDraftJobId === 'string' ? initialNewDraftJobId.trim() : ''
   ))
   const newDraftPending = Boolean(newDraftJobId)
+  // 新建画布任务刚完成、等待组合层把表单绑定到新图的交接点。
+  const [completedDraft, setCompletedDraft] = React.useState(null)
+  const completedDraftRef = React.useRef(null)
+  completedDraftRef.current = completedDraft
   const [treeUnavailable, setTreeUnavailable] = React.useState(false)
   const [treeLoadingRoot, setTreeLoadingRoot] = React.useState('')
   // 已提交、等待出图的 new_draft 任务 id：完成后切回 work 并选中新图。
@@ -181,6 +194,10 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
       const merged = mergePendingFavorites(result.data.favorites, favPendingRef.current)
       favoritesRef.current = merged
       setFavorites(merged)
+      if (Array.isArray(result.data.collections)) {
+        collectionsRef.current = result.data.collections
+        setCollections(result.data.collections)
+      }
     } else if (!result.ok) {
       uiRef.current.fail(result.code, result.message)
     }
@@ -248,6 +265,11 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     setFavorites([])
     favSeqRef.current = new Map()
     favPendingRef.current = new Map()
+    // 集合同样按工作区隔离：旧工作区的集合不能带到新工作区。
+    collectionsRef.current = []
+    setCollections([])
+    collectionSeqRef.current += 1
+    setCollectionsBusy(false)
     // 版本树按需拉取的缓存
     treeLoadedRef.current = new Set()
     treeUnavailableRef.current = false
@@ -353,6 +375,11 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     setNewDraftJobId('')
     setWorkspaceMode('work')
     setSelectedPath(first && first.path ? first.path : '')
+    // 交给组合层做「舞台已选中 → 左栏绑定」的最后一厘米；用户若已写了新内容，
+    // 组合层会保留输入并给出提示，不会覆盖。
+    if (first?.path && completedDraftRef.current?.jobId !== jobId) {
+      setCompletedDraft({ jobId, path: first.path })
+    }
   }, [state, newDraftJobId, historyItems, loadHistory])
 
   const gallery = flattenHistory(historyItems)
@@ -387,6 +414,15 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     setNewDraftExplicit(true)
     setWorkspaceMode('new_draft')
     setSelectedPath('')
+    clearCompletedDraft()
+  }
+
+  /** 组合层已处理完「完成后绑定」交接（或用户已导航离开），清掉一次性标记。 */
+  function clearCompletedDraft() {
+    if (!completedDraftRef.current) return false
+    completedDraftRef.current = null
+    setCompletedDraft(null)
+    return true
   }
 
   /** 进入显式新建绘图态：清空选中，Stage 切「模糊背景 + 取景框」，作品条出现草稿卡。 */
@@ -396,6 +432,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     setNewDraftExplicit(true)
     setWorkspaceMode('new_draft')
     setSelectedPath('')
+    clearCompletedDraft()
   }
 
   /** 新建绘图提交成功：记下任务 id，等它完成后自动切回 work 并选中新图。 */
@@ -413,6 +450,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     restoringNewDraftRef.current = false
     setNewDraftExplicit(false)
     setWorkspaceMode('work')
+    clearCompletedDraft()
     const path = entry && entry.image ? entry.image.path : ''
     setSelectedPath(path)
     // 本地导入刚落盘返回完整 item 时，在 /history 尚未完成新一轮拉取前先并入本地列表，
@@ -431,6 +469,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     restoringNewDraftRef.current = false
     setNewDraftExplicit(false)
     setWorkspaceMode('work')
+    clearCompletedDraft()
     setSelectedPath(path)
   }
 
@@ -507,6 +546,53 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     uiRef.current.fail(result.code, result.message)
   }
 
+  /**
+   * 集合写操作统一入口：Host 返回完整集合列表，客户端不做本地乐观合并。
+   * 连点时只让最后一次响应落地，避免慢响应覆盖新状态。
+   */
+  async function mutateCollections(payload, successKey = '') {
+    const seq = collectionSeqRef.current + 1
+    collectionSeqRef.current = seq
+    const epoch = dataEpochRef.current
+    setCollectionsBusy(true)
+    const result = await alive(updateLibraryCollections(payload))
+    if (!result || epoch !== dataEpochRef.current) {
+      if (seq === collectionSeqRef.current) setCollectionsBusy(false)
+      return null
+    }
+    if (seq !== collectionSeqRef.current) return null
+    setCollectionsBusy(false)
+    if (!result.ok) {
+      uiRef.current.fail(result.code, result.message)
+      return null
+    }
+    const next = Array.isArray(result.data?.collections) ? result.data.collections : []
+    collectionsRef.current = next
+    setCollections(next)
+    if (successKey) uiRef.current.showToast(tRef.current(successKey), 'success')
+    return next
+  }
+
+  function createCollection(name, paths = []) {
+    return mutateCollections({ action: 'create', name, paths }, 'studio.gallery.collectionCreated')
+  }
+
+  function renameCollection(id, name) {
+    return mutateCollections({ action: 'rename', id, name }, 'studio.gallery.collectionRenamed')
+  }
+
+  function deleteCollection(id) {
+    return mutateCollections({ action: 'delete', id }, 'studio.gallery.collectionDeleted')
+  }
+
+  function addToCollection(id, paths) {
+    return mutateCollections({ action: 'add', id, paths }, 'studio.gallery.collectionAdded')
+  }
+
+  function removeFromCollection(id, paths) {
+    return mutateCollections({ action: 'remove', id, paths }, 'studio.gallery.collectionRemoved')
+  }
+
   async function deleteImages(paths) {
     const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
     if (list.length === 0) return
@@ -550,6 +636,34 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     uiRef.current.setZoom(true)
   }
 
+  /**
+   * 批量导出所选作品为 ZIP（图片 + 同目录 meta.json）。
+   * 二进制响应直接落成浏览器下载；失败走统一错误通道。
+   */
+  async function exportCollectionZip(paths, name = 'collection') {
+    const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
+    if (list.length === 0) return false
+    const result = await alive(exportLibraryZip(list, name))
+    if (!result) return false
+    if (!result.ok) {
+      uiRef.current.fail(result.code, result.message)
+      return false
+    }
+    try {
+      const url = URL.createObjectURL(result.blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = result.filename || 'collection.zip'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+    } catch {
+      uiRef.current.fail('download_failed', tRef.current('studio.gallery.copyFailed'))
+      return false
+    }
+    uiRef.current.showToast(formatText(tRef.current('studio.toast.zipExported'), { name: result.filename || 'collection.zip' }), 'success')
+    return true
+  }
+
   async function exportPaths(paths) {
     const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
     if (list.length === 0) return false
@@ -582,8 +696,16 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     favorites,
     isFavorite,
     toggleFavorite,
+    collections,
+    collectionsBusy,
+    createCollection,
+    renameCollection,
+    deleteCollection,
+    addToCollection,
+    removeFromCollection,
     deleteImages,
     exportPaths,
+    exportCollectionZip,
     zoomImage,
     loadHistory,
     // 画廊分页：hasMore 决定底部显示「加载更多」还是「已加载全部作品」。
@@ -600,6 +722,8 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     newDraftExplicit,
     newDraftPending,
     newDraftJobId,
+    completedDraft,
+    clearCompletedDraft,
     focusDraft,
     newDraft,
     markNewDraftSubmitted,

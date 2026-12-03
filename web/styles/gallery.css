@@ -53,6 +53,43 @@
 .ofs-gallery-picked-item > span { position: absolute; right: -3px; top: -3px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: var(--ofs-ink); background: var(--ofs-card-solid); box-shadow: var(--ofs-shadow-card); }
 .ofs-gallery-picked-status { display: flex; align-items: center; gap: 5px; color: var(--ofs-ink-2); font-size: 12px; line-height: 1.5; }
 .ofs-gallery-picked-status .ofs-icon { color: var(--ofs-ok); }
+.ofs-gallery-picked-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ofs-gallery-picked-hint { color: var(--ofs-ink-3); font-size: 12px; }
+
+/* 集合条：筛选 + 新建 / 重命名 / 删除，紧贴工具卡下方。 */
+.ofs-gallery-collections { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 10px; }
+.ofs-gallery-collection-select { position: relative; display: inline-flex; align-items: center; gap: 6px; color: var(--ofs-ink-2); }
+.ofs-gallery-collection-select select {
+  appearance: none;
+  height: 30px;
+  max-width: 220px;
+  padding: 0 26px 0 10px;
+  border: 1px solid var(--ofs-line);
+  border-radius: 999px;
+  background: var(--ofs-card);
+  color: var(--ofs-ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ofs-gallery-collection-select select:focus-visible { outline: 2px solid var(--ofs-accent-soft-border); outline-offset: 1px; }
+.ofs-gallery-collection-caret { position: absolute; right: 9px; pointer-events: none; color: var(--ofs-ink-3); }
+.ofs-gallery-collection-form { display: flex; align-items: center; gap: 6px; }
+.ofs-gallery-collection-input {
+  height: 30px;
+  width: 180px;
+  padding: 0 10px;
+  border: 1px solid var(--ofs-line);
+  border-radius: 8px;
+  background: var(--ofs-card);
+  color: var(--ofs-ink);
+  font: inherit;
+  font-size: 12px;
+}
+.ofs-gallery-collection-input:focus-visible { outline: 2px solid var(--ofs-accent-soft-border); outline-offset: 1px; }
+.ofs-gallery-collection-actions { display: inline-flex; align-items: center; gap: 6px; }
+.ofs-gallery-collection-confirm { color: var(--ofs-ink-2); font-size: 12px; }
+.ofs-gallery-collection-busy { color: var(--ofs-ink-3); font-size: 12px; }
 .ofs-gallery-tools {
   position: sticky;
   top: calc(-1 * var(--ofs-gallery-pad-top));

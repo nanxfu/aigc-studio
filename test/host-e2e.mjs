@@ -312,6 +312,8 @@ async function main() {
       '/api/library',
       '/api/library/favorite',
       '/api/library/delete',
+      '/api/library/collections',
+      '/api/library/export',
       '/api/enhance',
     ]) {
       assert.ok(paths.includes(expected), `缺少路由 ${expected}`)
@@ -1035,7 +1037,7 @@ async function main() {
   await check('收藏与本地库', async () => {
     const initial = await json(host.origin, '/api/library')
     assert.equal(initial.status, 200)
-    assert.deepEqual(initial.body, { favorites: [], deleted: [] })
+    assert.deepEqual(initial.body, { favorites: [], deleted: [], collections: [] })
 
     const imagePath = firstJob.output.images[0].path
     const added = await json(host.origin, '/api/library/favorite', {
@@ -1062,6 +1064,70 @@ async function main() {
       body: JSON.stringify({}),
     })
     assert.equal(bad.status, 400)
+  })
+
+  await check('集合：创建 / 加入 / 重命名 / 删除走同一份库文件', async () => {
+    const imagePath = firstJob.output.images[0].path
+    const otherPath = firstJob.output.images[1].path
+    const created = await json(host.origin, '/api/library/collections', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'create', name: '主角', paths: [imagePath] }),
+    })
+    assert.equal(created.status, 200)
+    assert.equal(created.body.collections.length, 1)
+    assert.equal(created.body.collections[0].name, '主角')
+    assert.deepEqual(created.body.collections[0].paths, [imagePath])
+    const id = created.body.collections[0].id
+
+    const added = await json(host.origin, '/api/library/collections', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'add', id, paths: [otherPath] }),
+    })
+    assert.equal(added.status, 200)
+    assert.deepEqual(added.body.collections[0].paths, [imagePath, otherPath])
+
+    const renamed = await json(host.origin, '/api/library/collections', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'rename', id, name: '主角组' }),
+    })
+    assert.equal(renamed.status, 200)
+    assert.equal(renamed.body.collections[0].name, '主角组')
+
+    const persisted = await json(host.origin, '/api/library')
+    assert.equal(persisted.body.collections[0].name, '主角组')
+
+    const invalid = await json(host.origin, '/api/library/collections', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'create', name: '' }),
+    })
+    assert.equal(invalid.status, 400)
+
+    const removed = await json(host.origin, '/api/library/collections', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', id }),
+    })
+    assert.equal(removed.status, 200)
+    assert.deepEqual(removed.body.collections, [])
+  })
+
+  await check('批量导出：所选作品与 meta.json 打包为 ZIP', async () => {
+    const paths = firstJob.output.images.map((image) => image.path)
+    const res = await fetch(new URL('/api/library/export', host.origin), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ paths, name: '主角' }),
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('content-type'), 'application/zip')
+    assert.match(res.headers.get('content-disposition') || '', /\.zip/)
+    const bytes = Buffer.from(await res.arrayBuffer())
+    assert.equal(bytes.subarray(0, 2).toString(), 'PK', '响应应是 ZIP 头')
+    assert.ok(bytes.length > 100, 'ZIP 不应为空')
   })
 
   await check('批量删除拒绝越权路径', async () => {

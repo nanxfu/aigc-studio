@@ -17,25 +17,65 @@
  */
 
 import { readFile, rename } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
+import { LIMITS } from '../shared/contract.js'
 import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
 import { META_DIR, workspaceRoot } from './paths.js'
 
 const LIBRARY_FILE = 'library.json'
 const MAX_DELETED = 500
+const MAX_COLLECTION_NAME = Number(LIMITS.libraryCollections?.maxName) || 60
+const MAX_COLLECTIONS = Number(LIMITS.libraryCollections?.maxCollections) || 50
+const MAX_COLLECTION_PATHS = Number(LIMITS.libraryCollections?.maxPaths) || 2000
 
 function libraryPath(ctx) {
   return join(workspaceRoot(ctx), META_DIR, LIBRARY_FILE)
 }
 
 function emptyLibrary() {
-  return { favorites: [], deleted: [] }
+  return { favorites: [], deleted: [], collections: [] }
 }
 
 function normalize(value) {
   const list = Array.isArray(value) ? value : []
   return [...new Set(list.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim().replace(/\\/g, '/')))]
+}
+
+function normalizeCollection(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const id = typeof value.id === 'string' ? value.id.trim() : ''
+  const name = typeof value.name === 'string' ? value.name.trim().slice(0, MAX_COLLECTION_NAME) : ''
+  if (!id || !name) return null
+  const createdAt = typeof value.createdAt === 'string' ? value.createdAt : ''
+  const updatedAt = typeof value.updatedAt === 'string' ? value.updatedAt : createdAt
+  return {
+    id,
+    name,
+    paths: normalize(value.paths).slice(0, MAX_COLLECTION_PATHS),
+    createdAt,
+    updatedAt,
+  }
+}
+
+function normalizeCollections(value) {
+  const list = Array.isArray(value) ? value : []
+  const seen = new Set()
+  const collections = []
+  for (const item of list) {
+    const entry = normalizeCollection(item)
+    if (!entry || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    collections.push(entry)
+    if (collections.length >= MAX_COLLECTIONS) break
+  }
+  return collections
+}
+
+function nameTaken(collections, name, exceptId = '') {
+  const key = name.trim().toLowerCase()
+  return collections.some(item => item.id !== exceptId && item.name.trim().toLowerCase() === key)
 }
 
 /** 把文件内容解析成库对象；格式不合法时抛错，由调用方决定降级方式。 */
@@ -45,6 +85,7 @@ function parseLibrary(text) {
   return {
     favorites: normalize(value.favorites),
     deleted: Array.isArray(value.deleted) ? value.deleted.filter((item) => item && typeof item.path === 'string') : [],
+    collections: normalizeCollections(value.collections),
   }
 }
 
@@ -73,14 +114,14 @@ async function writeLibraryFile(ctx, data) {
   const path = libraryPath(ctx)
   await backupCorruptLibrary(path)
 
-  const text = `${JSON.stringify({ favorites: data.favorites, deleted: data.deleted }, null, 2)}\n`
+  const text = `${JSON.stringify({ favorites: data.favorites, deleted: data.deleted, collections: data.collections }, null, 2)}\n`
   await writeFileAtomic(path, text, {
     ensureDir: true,
     cleanStale: true,
     tempPrefix: `${LIBRARY_FILE}.tmp-`,
     encoding: 'utf8',
   })
-  return { favorites: data.favorites, deleted: data.deleted }
+  return { favorites: data.favorites, deleted: data.deleted, collections: data.collections }
 }
 
 /**
@@ -110,7 +151,7 @@ export async function setFavorite(ctx, path, favorite) {
     const set = new Set(current.favorites)
     if (favorite) set.add(target)
     else set.delete(target)
-    return writeLibraryFile(ctx, { favorites: [...set].sort(), deleted: current.deleted })
+    return writeLibraryFile(ctx, { favorites: [...set].sort(), deleted: current.deleted, collections: current.collections })
   })
   return { ok: true, favorites: library.favorites }
 }
@@ -131,7 +172,76 @@ export async function recordDeleted(ctx, paths) {
     current.deleted = current.deleted.slice(0, MAX_DELETED)
     const deletedSet = new Set(current.deleted.map((item) => item.path))
     const favorites = current.favorites.filter((path) => !deletedSet.has(path))
-    return writeLibraryFile(ctx, { favorites, deleted: current.deleted })
+    // 集合是路径的引用：删图后要把路径从所有集合里摘掉，避免集合里留下裂图。
+    const collections = current.collections.map((collection) => {
+      const kept = collection.paths.filter((path) => !deletedSet.has(path))
+      return kept.length === collection.paths.length
+        ? collection
+        : { ...collection, paths: kept, updatedAt: stamp }
+    })
+    return writeLibraryFile(ctx, { favorites, deleted: current.deleted, collections })
   })
   return library
+}
+
+/**
+ * 集合写操作：create / rename / delete / add / remove。
+ *
+ * 所有动作都走同一把串行锁，读-改-写不会与收藏 / 删除交错；返回最新集合列表，
+ * 客户端以服务端结果为准，不做本地乐观合并，避免多窗口下状态分叉。
+ *
+ * @param {object} ctx 工作区上下文
+ * @param {{action?: string, id?: string, name?: string, paths?: string[]}} payload
+ * @returns {Promise<{ok: boolean, code?: string, collections: Array<object>}>}
+ */
+export async function updateCollections(ctx, payload = {}) {
+  const action = typeof payload.action === 'string' ? payload.action.trim() : ''
+  const id = typeof payload.id === 'string' ? payload.id.trim() : ''
+  const rawName = typeof payload.name === 'string' ? payload.name.trim() : ''
+  const name = rawName.slice(0, MAX_COLLECTION_NAME)
+  const paths = normalize(payload.paths).slice(0, MAX_COLLECTION_PATHS)
+  const allowed = new Set(['create', 'rename', 'delete', 'add', 'remove'])
+  if (!allowed.has(action)) return { ok: false, code: 'invalid_action', collections: [] }
+
+  return serialize(async () => {
+    const current = await readLibrary(ctx)
+    let collections = current.collections.slice()
+    const stamp = new Date().toISOString()
+    const index = id ? collections.findIndex((item) => item.id === id) : -1
+
+    if (action === 'create') {
+      if (!name) return { ok: false, code: 'invalid_name', collections }
+      if (collections.length >= MAX_COLLECTIONS) return { ok: false, code: 'too_many', collections }
+      if (nameTaken(collections, name)) return { ok: false, code: 'duplicate_name', collections }
+      collections.unshift({
+        id: `col-${randomUUID()}`,
+        name,
+        paths,
+        createdAt: stamp,
+        updatedAt: stamp,
+      })
+    } else {
+      if (index < 0) return { ok: false, code: 'not_found', collections }
+      const target = collections[index]
+      if (action === 'rename') {
+        if (!name) return { ok: false, code: 'invalid_name', collections }
+        if (nameTaken(collections, name, target.id)) return { ok: false, code: 'duplicate_name', collections }
+        collections[index] = { ...target, name, updatedAt: stamp }
+      } else if (action === 'delete') {
+        collections = collections.filter((item) => item.id !== target.id)
+      } else if (action === 'add') {
+        collections[index] = { ...target, paths: normalize([...target.paths, ...paths]), updatedAt: stamp }
+      } else if (action === 'remove') {
+        const removing = new Set(paths)
+        collections[index] = { ...target, paths: target.paths.filter((path) => !removing.has(path)), updatedAt: stamp }
+      }
+    }
+
+    const library = await writeLibraryFile(ctx, {
+      favorites: current.favorites,
+      deleted: current.deleted,
+      collections,
+    })
+    return { ok: true, collections: library.collections }
+  })
 }

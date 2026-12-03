@@ -216,6 +216,55 @@ export function deleteImages(paths) {
   })
 }
 
+/** 作品集合：创建 / 重命名 / 删除 / 批量加入或移出。 */
+export function updateLibraryCollections(payload) {
+  return request(routePath('libraryCollections'), {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  })
+}
+
+/**
+ * 批量导出所选作品为 ZIP（二进制响应）。
+ * 与 request() 保持同样的 `{ ok, status, code, message }` 失败形状，成功时补 blob / filename。
+ */
+export async function exportLibraryZip(paths, name) {
+  try {
+    const res = await fetch(apiUrl(routePath('libraryExport')), {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: {
+        accept: 'application/zip',
+        'content-type': 'application/json',
+        ...authHeaders(),
+      },
+      body: JSON.stringify({ paths, name }),
+    })
+    if (!res.ok) {
+      let envelope = null
+      try {
+        const payload = await res.json()
+        envelope = payload && payload.error ? payload.error : null
+      } catch {
+        envelope = null
+      }
+      return {
+        ok: false,
+        status: res.status,
+        code: envelope && envelope.code ? envelope.code : `http_${res.status}`,
+        message: envelope && envelope.message ? envelope.message : `HTTP ${res.status}`,
+      }
+    }
+    const blob = await res.blob()
+    const disposition = res.headers.get('content-disposition') || ''
+    const matched = /filename="([^"]+)"/.exec(disposition)
+    return { ok: true, status: res.status, blob, filename: matched ? matched[1] : 'collection.zip' }
+  } catch (cause) {
+    return { ok: false, status: 0, code: 'network_error', message: String(cause?.message ?? cause) }
+  }
+}
+
 /**
  * 运行设置：GET 返回脱敏视图 `{ ok, settings }`（永不回传 hfToken 原文）。
  * 路径与方法和其它资源函数一样只从契约取，这里不写路径字面量。

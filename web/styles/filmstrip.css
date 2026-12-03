@@ -759,6 +759,48 @@
   cursor: pointer;
 }
 
+/* 保留草稿的容器：让「放弃」按钮浮在卡片右上角，不改变作品条宽度。 */
+.ofs-draft-slot {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--ofs-filmstrip-column);
+}
+
+.ofs-draft-slot .ofs-draft-card {
+  width: 100%;
+}
+
+.ofs-draft-dismiss {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: 50%;
+  background: var(--ofs-card);
+  color: var(--ofs-ink-2);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.ofs-draft-slot:hover .ofs-draft-dismiss,
+.ofs-draft-dismiss:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ofs-draft-dismiss:hover {
+  border-color: var(--ofs-accent-soft-border);
+  color: var(--ofs-ink);
+}
+
 .ofs-draft-frame {
   position: relative;
   display: flex;

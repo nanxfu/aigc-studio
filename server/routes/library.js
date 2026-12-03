@@ -8,7 +8,8 @@ import { unlink } from 'node:fs/promises'
 
 import { LIMITS, ROUTES } from '../../shared/contract.js'
 import { sendError, sendJson } from '../http.js'
-import { readLibrary, recordDeleted, setFavorite } from '../library.js'
+import { readLibrary, recordDeleted, setFavorite, updateCollections } from '../library.js'
+import { exportLibraryZip } from '../libraryExport.js'
 import { resolveOutputPath } from '../paths.js'
 import { readBodyOr } from '../route-kit.js'
 
@@ -35,6 +36,72 @@ export function createLibraryRoutes({ ctx, log }) {
         const result = await setFavorite(ctx, body.path, body.favorite !== false)
         if (!result.ok) return sendError(res, 400, result.code, '路径无效')
         sendJson(res, 200, result)
+      },
+    },
+    {
+      name: 'library-collections',
+      path: ROUTES.libraryCollections.path,
+      method: ROUTES.libraryCollections.method,
+      async handler(req, res) {
+        const body = await readBodyOr(req, null, log)
+        if (!body || typeof body !== 'object') return sendError(res, 400, 'invalid_body', '缺少集合操作')
+        const action = typeof body.action === 'string' ? body.action.trim() : ''
+        if (!['create', 'rename', 'delete', 'add', 'remove'].includes(action)) {
+          return sendError(res, 400, 'invalid_action', '不支持的集合操作')
+        }
+        const paths = Array.isArray(body.paths) ? body.paths.filter((item) => typeof item === 'string') : []
+        if (paths.length > LIMITS.libraryCollections.maxPaths) {
+          return sendError(res, 400, 'too_many', `一次最多操作 ${LIMITS.libraryCollections.maxPaths} 张`)
+        }
+        const result = await updateCollections(ctx, {
+          action,
+          id: body.id,
+          name: body.name,
+          paths,
+        })
+        if (!result.ok) {
+          const messages = {
+            invalid_action: '不支持的集合操作',
+            invalid_name: '集合名不能为空',
+            duplicate_name: '已有同名集合',
+            too_many: `集合数量已达上限（${LIMITS.libraryCollections.maxCollections}）`,
+            not_found: '集合不存在',
+          }
+          return sendError(res, 400, result.code, messages[result.code] || '集合操作未完成')
+        }
+        sendJson(res, 200, { ok: true, collections: result.collections })
+      },
+    },
+    {
+      name: 'library-export',
+      path: ROUTES.libraryExport.path,
+      method: ROUTES.libraryExport.method,
+      async handler(req, res) {
+        const body = await readBodyOr(req, null, log)
+        const paths = Array.isArray(body?.paths) ? body.paths.filter((item) => typeof item === 'string') : []
+        if (paths.length === 0) return sendError(res, 400, 'invalid_body', '缺少 paths')
+        if (paths.length > LIMITS.libraryExport.maxPaths) {
+          return sendError(res, 400, 'too_many', `一次最多导出 ${LIMITS.libraryExport.maxPaths} 张`)
+        }
+        const result = await exportLibraryZip(ctx, paths, body?.name)
+        if (!result.ok) {
+          const messages = {
+            invalid_request: '没有可导出的路径',
+            too_many: `一次最多导出 ${LIMITS.libraryExport.maxPaths} 张`,
+            too_large: '所选作品合计超过导出体积上限',
+            not_found: '所选作品都不在产物目录内',
+            internal_error: 'ZIP 打包失败',
+          }
+          return sendError(res, 400, result.code, messages[result.code] || '导出未完成')
+        }
+        const safeName = result.name.replace(/[^\w.-]+/g, '_')
+        res.writeHead(200, {
+          'content-type': 'application/zip',
+          'content-length': String(result.bytes.length),
+          'content-disposition': `attachment; filename="${safeName}"`,
+          'cache-control': 'no-store',
+        })
+        res.end(result.bytes)
       },
     },
     {

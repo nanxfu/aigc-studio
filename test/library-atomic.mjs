@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { probeKaggle, runCli } from '../server/kaggle.js'
-import { readLibrary, recordDeleted, setFavorite } from '../server/library.js'
+import { readLibrary, recordDeleted, setFavorite, updateCollections } from '../server/library.js'
 import { saveJobOutput, stamp } from '../server/output.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
@@ -148,7 +148,7 @@ async function main() {
   await check('首次使用：文件不存在时返回空库且不带 notes', async () => {
     const workspace = await makeWorkspace()
     const library = await readLibrary(libraryContext(workspace))
-    assert.deepEqual(library, { favorites: [], deleted: [] })
+    assert.deepEqual(library, { favorites: [], deleted: [], collections: [] })
   })
 
   await check('20 个并发收藏无丢失，落盘为合法 JSON 且无临时文件残留', async () => {
@@ -270,6 +270,47 @@ async function main() {
     assert.equal(library.deleted.length, 1)
     assert.equal(library.deleted[0].path, 'imagen-output/c/d.png')
     assert.deepEqual(library.favorites, ['imagen-output/a/b.png'], '删除非收藏路径不影响收藏')
+  })
+
+  await check('集合：创建 / 重命名 / 加入 / 移出 / 删除，删图同步摘除引用', async () => {
+    const workspace = await makeWorkspace()
+    const ctx = libraryContext(workspace)
+
+    const created = await updateCollections(ctx, { action: 'create', name: '角色素材' })
+    assert.equal(created.ok, true)
+    assert.equal(created.collections.length, 1)
+    assert.equal(created.collections[0].name, '角色素材')
+    const id = created.collections[0].id
+
+    const duplicate = await updateCollections(ctx, { action: 'create', name: '角色素材' })
+    assert.equal(duplicate.ok, false)
+    assert.equal(duplicate.code, 'duplicate_name')
+
+    const added = await updateCollections(ctx, {
+      action: 'add',
+      id,
+      paths: ['imagen-output/a/1.png', 'imagen-output/a/2.png', 'imagen-output/a/1.png'],
+    })
+    assert.equal(added.ok, true)
+    assert.deepEqual(added.collections[0].paths, ['imagen-output/a/1.png', 'imagen-output/a/2.png'])
+
+    await recordDeleted(ctx, ['imagen-output/a/1.png'])
+    let library = await readLibrary(ctx)
+    assert.deepEqual(library.collections[0].paths, ['imagen-output/a/2.png'], '删图后集合不留失效路径')
+
+    const renamed = await updateCollections(ctx, { action: 'rename', id, name: '主角素材' })
+    assert.equal(renamed.ok, true)
+    assert.equal(renamed.collections[0].name, '主角素材')
+
+    const removed = await updateCollections(ctx, { action: 'remove', id, paths: ['imagen-output/a/2.png'] })
+    assert.equal(removed.ok, true)
+    assert.deepEqual(removed.collections[0].paths, [])
+
+    const deleted = await updateCollections(ctx, { action: 'delete', id })
+    assert.equal(deleted.ok, true)
+    assert.deepEqual(deleted.collections, [])
+    const disk = await readLibraryFile(workspace)
+    assert.deepEqual(disk.collections, [])
   })
 
   // ================= output 原子写 =================

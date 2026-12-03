@@ -9,9 +9,10 @@
 import React from 'react'
 
 import { WORKSHOP } from '../../shared/contract.js'
-import { galleryColumnCount, galleryColumns } from '../logic/gallery.js'
+import { galleryColumnCount, galleryColumns, galleryManifestOf } from '../logic/gallery.js'
 import { GalleryCard } from './gallery/GalleryCard.jsx'
 import { GalleryToolbar } from './gallery/GalleryToolbar.jsx'
+import { CollectionBar } from './gallery/CollectionBar.jsx'
 import { Icon } from './icons.jsx'
 import { formatText } from '../logic/format.js'
 import { Lightbox } from './stage/Lightbox.jsx'
@@ -74,11 +75,19 @@ export function Gallery(props) {
     now: nowInput,
     presets,
     favorites,
+    collections = [],
+    collectionsBusy = false,
+    onCreateCollection,
+    onRenameCollection,
+    onDeleteCollection,
+    onAddToCollection,
+    onRemoveFromCollection,
     onOpen,
     onOpenStudio,
     onRedraw,
     onDelete,
     onExport,
+    onExportZip,
     onToggleFavorite,
     hasMore,
     loadingMore,
@@ -97,6 +106,8 @@ export function Gallery(props) {
     : (typeof onOpen === 'function' ? onOpen : () => {})
   const [presetFilter, setPresetFilter] = React.useState(viewState.presetFilter || '')
   const [favoriteOnly, setFavoriteOnly] = React.useState(Boolean(viewState.favoriteOnly))
+  const [collectionFilter, setCollectionFilter] = React.useState(viewState.collectionFilter || '')
+  const activeCollection = (collections || []).find((item) => item && item.id === collectionFilter) || null
   // defaultSelecting 只给渲染测试直达批量选择态，正式界面从关闭开始。
   const [selecting, setSelecting] = React.useState(Boolean(defaultSelecting))
   const [picked, setPicked] = React.useState([])
@@ -119,9 +130,9 @@ export function Gallery(props) {
     if (galleryRef.current) galleryRef.current.scrollTop = Number(viewState.scrollTop) || 0
   }, [])
   React.useEffect(() => {
-    viewStateRef.current = { ...viewStateRef.current, keyword, presetFilter, favoriteOnly }
+    viewStateRef.current = { ...viewStateRef.current, keyword, presetFilter, favoriteOnly, collectionFilter }
     onViewStateChangeRef.current?.(viewStateRef.current)
-  }, [keyword, presetFilter, favoriteOnly])
+  }, [keyword, presetFilter, favoriteOnly, collectionFilter])
 
   function openPreview(entry, origin) {
     if (entry.image.mediaType === 'mesh3d') return openStudio(entry)
@@ -132,6 +143,7 @@ export function Gallery(props) {
     setPreview(entry)
   }
   const [copyState, setCopyState] = React.useState('')
+  const [collectionState, setCollectionState] = React.useState('')
   const copyLock = React.useRef(false)
   const copyAlive = React.useRef(true)
   const pickedEntries = (Array.isArray(gallery) ? gallery : []).filter(entry => picked.includes(keyOf(entry)))
@@ -140,6 +152,12 @@ export function Gallery(props) {
   selectionRef.current = selectionSignature
   React.useEffect(() => { copyAlive.current = true; return () => { copyAlive.current = false } }, [])
   React.useEffect(() => { setCopyState('') }, [selectionSignature])
+  React.useEffect(() => { setCollectionState('') }, [selectionSignature, collectionFilter])
+  React.useEffect(() => {
+    if (!collectionFilter) return
+    if ((collections || []).some((item) => item && item.id === collectionFilter)) return
+    setCollectionFilter('')
+  }, [collections, collectionFilter])
   React.useEffect(() => {
     const keys = new Set((Array.isArray(gallery) ? gallery : []).map(keyOf))
     setPicked(previous => previous.every(key => keys.has(key)) ? previous : previous.filter(key => keys.has(key)))
@@ -157,6 +175,51 @@ export function Gallery(props) {
     catch { if (copyAlive.current && selectionRef.current === signature) setCopyState('failed') }
     finally { copyLock.current = false }
   }
+
+  async function createCollection(name) {
+    if (typeof onCreateCollection !== 'function') return
+    const before = new Set((collections || []).map((item) => item.id))
+    const next = await onCreateCollection(name, [])
+    if (!Array.isArray(next)) return
+    const created = next.find((item) => item && !before.has(item.id))
+    if (created?.id) setCollectionFilter(created.id)
+  }
+
+  async function addPickedToCollection() {
+    if (!activeCollection || typeof onAddToCollection !== 'function' || picked.length === 0) return
+    const next = await onAddToCollection(activeCollection.id, picked)
+    setCollectionState(next ? 'added' : 'failed')
+  }
+
+  async function removePickedFromCollection() {
+    if (!activeCollection || typeof onRemoveFromCollection !== 'function' || picked.length === 0) return
+    const next = await onRemoveFromCollection(activeCollection.id, picked)
+    setCollectionState(next ? 'removed' : 'failed')
+  }
+
+  function exportManifest() {
+    if (pickedEntries.length === 0) return
+    try {
+      const manifest = galleryManifestOf({ collection: activeCollection, entries: pickedEntries })
+      const blob = new Blob([`${JSON.stringify(manifest, null, 2)}\n`], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      const base = (activeCollection?.name || 'selection').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 60) || 'selection'
+      link.href = url
+      link.download = `${base}.json`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+      setCollectionState('exported')
+    } catch {
+      setCollectionState('failed')
+    }
+  }
+
+  async function exportZip() {
+    if (pickedEntries.length === 0 || typeof onExportZip !== 'function') return
+    const ok = await onExportZip(pickedEntries.map(entry => keyOf(entry)), activeCollection?.name || 'selection')
+    setCollectionState(ok ? 'zipped' : 'failed')
+  }
   const columns = useColumnCount()
   // 卡片错落只服务初次切入画廊的那一轮；动画结束后清掉，后续筛选/加载更多不抖动整墙卡片。
   const [staggerOn, setStaggerOn] = React.useState(() => Boolean(viewEnter))
@@ -168,12 +231,16 @@ export function Gallery(props) {
 
   const items = Array.isArray(gallery) ? gallery : []
   const favoriteSet = new Set(favorites ?? [])
+  const collectionPaths = activeCollection && Array.isArray(activeCollection.paths)
+    ? new Set(activeCollection.paths)
+    : null
 
   const groups = { today: [], week: [], earlier: [] }
   for (const entry of items) {
     if (presetFilter && entry.item.presetId !== presetFilter) continue
     const key = keyOf(entry)
     if (favoriteOnly && !favoriteSet.has(key)) continue
+    if (collectionPaths && !collectionPaths.has(key)) continue
     if (keyword.trim()) {
       const needle = keyword.trim().toLowerCase()
       const toolId = entry.item && WORKSHOP.tools.includes(entry.item.workshopTool) ? entry.item.workshopTool : ''
@@ -239,6 +306,7 @@ export function Gallery(props) {
     setKeyword('')
     setPresetFilter('')
     setFavoriteOnly(false)
+    setCollectionFilter('')
     setConfirmKey('')
   }
 
@@ -342,6 +410,20 @@ export function Gallery(props) {
         hasItems={items.length > 0}
       />
 
+      {items.length > 0 || (collections || []).length > 0 ? (
+        <CollectionBar
+          t={t}
+          collections={collections}
+          value={collectionFilter}
+          onChange={setCollectionFilter}
+          active={activeCollection}
+          busy={collectionsBusy}
+          onCreate={createCollection}
+          onRename={onRenameCollection}
+          onDelete={onDeleteCollection}
+        />
+      ) : null}
+
       {selecting && pickedEntries.length > 0 ? (
         <div className="ofs-gallery-picked" role="region" aria-label={t('studio.gallery.pickedTray')}>
           <div className="ofs-gallery-picked-list">
@@ -354,10 +436,37 @@ export function Gallery(props) {
               <span><Icon name="close" size={10} /></span>
             </button>)}
           </div>
+          <div className="ofs-gallery-picked-actions">
+            {activeCollection ? (
+              <>
+                <button type="button" className="ofs-chip" onClick={addPickedToCollection} disabled={collectionsBusy}>
+                  {t('studio.gallery.collectionAdd')}
+                </button>
+                <button type="button" className="ofs-chip" onClick={removePickedFromCollection} disabled={collectionsBusy}>
+                  {t('studio.gallery.collectionRemove')}
+                </button>
+              </>
+            ) : (
+              <span className="ofs-gallery-picked-hint">{t('studio.gallery.collectionPickFirst')}</span>
+            )}
+            <button type="button" className="ofs-chip" onClick={exportManifest}>
+              <Icon name="download" size={12} />
+              {t('studio.gallery.manifestExport')}
+            </button>
+            <button type="button" className="ofs-chip" onClick={exportZip}>
+              <Icon name="download" size={12} />
+              {t('studio.gallery.zipExport')}
+            </button>
+          </div>
           <p className="ofs-gallery-picked-status" role="status">
             {copyState === 'copied' ? <Icon name="check" size={13} /> : null}
             {copyState === 'copied' ? formatText(t('studio.gallery.pathsCopied'), { count: picked.length })
-              : t(copyState === 'failed' ? 'studio.gallery.copyFailed' : 'studio.gallery.pickedHint')}
+              : collectionState === 'added' ? t('studio.toast.collectionAdded')
+                : collectionState === 'removed' ? t('studio.toast.collectionRemoved')
+                  : collectionState === 'exported' ? formatText(t('studio.toast.manifestExported'), { name: activeCollection?.name || 'selection' })
+                    : collectionState === 'zipped' ? t('studio.gallery.zipExported')
+                      : collectionState === 'failed' ? t('studio.gallery.copyFailed')
+                        : t(copyState === 'failed' ? 'studio.gallery.copyFailed' : 'studio.gallery.pickedHint')}
           </p>
         </div>
       ) : null}
@@ -367,7 +476,7 @@ export function Gallery(props) {
         <div className="ofs-gallery-empty">
           {items.length > 0 ? (
             <>
-              <p>{t('studio.gallery.noMatch')}</p>
+              <p>{activeCollection ? t('studio.gallery.collectionEmpty') : t('studio.gallery.noMatch')}</p>
               <div className="ofs-gallery-empty-actions">
                 <button type="button" className="ofs-chip" onClick={clearFilters}>
                   {t('studio.gallery.clearFilters')}

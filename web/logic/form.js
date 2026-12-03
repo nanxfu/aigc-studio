@@ -33,6 +33,17 @@ import { referenceFingerprintOf } from './reference.js'
 /** 与生成结果相关的字段；展示用的负向层数据由合并文本代表，不单独比较。 */
 const SNAPSHOT_FIELDS = ['prompt', 'negative', 'presetId', 'variantId', 'seed']
 
+/**
+ * 只影响「这一跑怎么算」的执行参数：精度档 / 随机种子 / 步数 / CFG。
+ *
+ * 它们仍然随表单保存并参与生成请求，但不再参与脏判定、草稿身份和分叉预览——
+ * 换精度不是换创作内容，不应该凭空长出一张「保留的草稿」。
+ */
+const RUN_CONFIG_FIELDS = ['variantId', 'seed', 'steps', 'cfg']
+
+/** 历史空白草稿上限：只保留最近若干份不同内容的草稿，避免跨会话无限累积。 */
+export const MAX_PREVIOUS_BLANK_DRAFTS = 8
+
 function textOf(value) {
   return typeof value === 'string' ? value : String(value ?? '')
 }
@@ -84,13 +95,70 @@ export function styleLoraChangedOf(form, baseline) {
 }
 
 /**
- * 表单脏判定：与干净基准不一致即为「有未提交的手动修改」。
+ * 创作内容快照：从完整表单快照里剔除执行参数。
+ *
+ * 脏判定、草稿身份、分叉预览都只看这一层；精度 / 种子 / 步数 / CFG 仍保存在
+ * 表单里并随下一次生成提交，只是不再把表单标成「改过创作内容」。
+ */
+export function creativeSnapshotOf(form) {
+  const snapshot = JSON.parse(formSnapshotOf(form))
+  for (const field of RUN_CONFIG_FIELDS) delete snapshot[field]
+  return JSON.stringify(snapshot)
+}
+
+const EMPTY_FORM_SNAPSHOT = formSnapshotOf({})
+
+function creativeBaselineOf(baseline) {
+  try {
+    const base = { ...JSON.parse(EMPTY_FORM_SNAPSHOT), ...JSON.parse(baseline) }
+    for (const field of RUN_CONFIG_FIELDS) delete base[field]
+    return JSON.stringify(base)
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 表单脏判定：与干净基准的「创作内容」不一致，才算有未提交修改。
  *
  * 基准为空（预设还没同步、或旧调用方没传）时按干净处理，避免启动瞬间误报脏。
  */
 export function isFormDirty(form, baseline) {
   if (typeof baseline !== 'string' || baseline === '') return false
-  return formSnapshotOf(form) !== baseline
+  const base = creativeBaselineOf(baseline)
+  if (!base) return false
+  return creativeSnapshotOf(form) !== base
+}
+
+/**
+ * 相对干净基准是否只改了执行参数（精度档 / 种子 / 步数 / CFG）。
+ *
+ * 这类修改值得保留在表单里（下一次生成仍用这个精度），但不值得新起一张
+ * 「保留的草稿」卡；恢复旧会话时用它过滤历史里只差精度的副本。
+ */
+export function isExecutionOnlyChange(form, baseline) {
+  if (typeof baseline !== 'string' || baseline === '') return false
+  const base = creativeBaselineOf(baseline)
+  if (!base) return false
+  return creativeSnapshotOf(form) === base
+}
+
+/**
+ * 草稿身份：同一段提示词（或同一组参考图）只对应一张草稿卡。
+ *
+ * 卡片本身以提示词作为标题，参数只显示画幅；若把精度 / 种子 / 画幅也纳入身份，
+ * 同一段提示词会分裂出多张看起来几乎一样的「保留的草稿」，这正是用户无法理解
+ * 草稿来源的根因。参数微调仍在草稿表单里保留，只是不再另起一张卡。
+ */
+export function draftIdentityOf(form) {
+  const input = form && typeof form === 'object' ? form : {}
+  const prompt = textOf(input.prompt).trim().replace(/\s+/g, ' ')
+  if (prompt) return `prompt:${prompt}`
+  const refs = referenceFingerprintOf(input.references)
+  if (refs) return `refs:${refs}`
+  const userNegative = textOf(input.negativeLayers ? input.negativeLayers.user : input.negative).trim()
+  if (userNegative) return `negative:${userNegative}`
+  return `form:${formSnapshotOf(input)}`
 }
 
 /** 空白画布只调整模型、画幅等设置时不建立草稿；用户写下的内容与参考图才需要托管。 */
@@ -180,13 +248,10 @@ export const FORM_DRAFT_LRU_LIMIT = 20
  */
 export function formDraftChangesOf(form, baseline) {
   if (typeof baseline !== 'string' || baseline === '') return { prompt: false, params: false }
-  let base
-  try {
-    base = JSON.parse(baseline)
-  } catch {
-    return { prompt: false, params: false }
-  }
-  const current = JSON.parse(formSnapshotOf(form))
+  const normalized = creativeBaselineOf(baseline)
+  if (!normalized) return { prompt: false, params: false }
+  const base = JSON.parse(normalized)
+  const current = JSON.parse(creativeSnapshotOf(form))
   const promptChanged = textOf(current.prompt) !== textOf(base.prompt)
   const paramsChanged = Object.keys(current).some((key) => key !== 'prompt' && current[key] !== base[key])
   return { prompt: promptChanged, params: paramsChanged }
@@ -210,13 +275,10 @@ export function formSectionChangesOf(form, baseline) {
     preset: false,
   }
   if (typeof baseline !== 'string' || baseline === '') return empty
-  let base
-  try {
-    base = JSON.parse(baseline)
-  } catch {
-    return empty
-  }
-  const current = JSON.parse(formSnapshotOf(form))
+  const normalized = creativeBaselineOf(baseline)
+  if (!normalized) return empty
+  const base = JSON.parse(normalized)
+  const current = JSON.parse(creativeSnapshotOf(form))
   return {
     prompt: textOf(current.prompt) !== textOf(base.prompt),
     references: textOf(current.references) !== textOf(base.references),
@@ -225,12 +287,10 @@ export function formSectionChangesOf(form, baseline) {
       || current.height !== base.height
       || textOf(current.ratio) !== textOf(base.ratio),
     negative: textOf(current.negative) !== textOf(base.negative),
+    // 执行参数（精度 / 种子 / 步数 / CFG）不参与创作改动点；高级设置只反映
+    // 视频时长 / 分辨率这类会改变产物的创作项。
     advanced:
-      current.steps !== base.steps
-      || textOf(current.variantId) !== textOf(base.variantId)
-      || current.cfg !== base.cfg
-      || textOf(current.seed) !== textOf(base.seed)
-      || current.duration !== base.duration
+      current.duration !== base.duration
       || textOf(current.resolution) !== textOf(base.resolution),
     count: current.count !== base.count,
     preset: textOf(current.presetId) !== textOf(base.presetId),
@@ -262,8 +322,11 @@ export function formDraftSummaryOf(entry) {
     : formDraftChangesOf(holder.form, holder.baseline)
   let hasPrompt = computed.prompt === true
   let hasParams = computed.params === true
-  // 兜底：若草稿存在但基准丢失，至少标记为参数草稿，避免圆点静默消失。
-  if (!hasPrompt && !hasParams) hasParams = true
+  // 兜底：只有基准丢失时才把草稿当作参数草稿，避免圆点静默消失；
+  // 基准完整且只差执行参数时，这份草稿已不代表创作改动，不应再亮圆点。
+  if (!hasPrompt && !hasParams && !(typeof holder.baseline === 'string' && holder.baseline)) {
+    hasParams = true
+  }
   const items = []
   if (hasPrompt) items.push('prompt')
   if (hasParams) items.push('params')

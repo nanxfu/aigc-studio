@@ -174,12 +174,20 @@ export function Studio(props) {
                 gallery={library.gallery}
                 presets={compute.presets}
                 favorites={library.favorites}
+                collections={library.collections}
+                collectionsBusy={library.collectionsBusy}
+                onCreateCollection={library.createCollection}
+                onRenameCollection={library.renameCollection}
+                onDeleteCollection={library.deleteCollection}
+                onAddToCollection={library.addToCollection}
+                onRemoveFromCollection={library.removeFromCollection}
                 hasMore={library.hasMore}
                 loadingMore={library.loadingMore}
                 onLoadMore={library.loadMore}
                 onRefresh={library.loadHistory}
                 onDelete={library.deleteImages}
                 onExport={library.exportPaths}
+                onExportZip={library.exportCollectionZip}
                 onRedraw={(entry) => actions.openImageTool('inpaint', entry, { recall: true })}
                 onToggleFavorite={library.toggleFavorite}
                 onOpenStudio={(entry) => {

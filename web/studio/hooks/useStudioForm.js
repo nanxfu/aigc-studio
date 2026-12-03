@@ -33,13 +33,17 @@ import { providerVariantPatch } from '../../../shared/variants.js'
 import { enhancePromptRequest } from '../../api/resources.js'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
 import {
+  creativeSnapshotOf,
+  draftIdentityOf,
   draftSourceOf,
   draftViewOf,
   formDraftChangesOf,
   formSnapshotOf,
   hasBlankDraftContent,
+  isExecutionOnlyChange,
   isFormDirty,
   lruWorkFormDrafts,
+  MAX_PREVIOUS_BLANK_DRAFTS,
   newCreationPatch,
   originalPatchOf,
   parkDraftOf,
@@ -220,10 +224,20 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       ? lruWorkFormDrafts(saved.workFormDrafts)
       : {}
   ))
+  // 旧会话里的当前表单是否就是「刚提交的干净版本」：基准缺失时不能当作已提交，
+  // 否则会把用户恢复上来的空白草稿误删。
+  const savedFormClean = Boolean(saved && typeof saved.cleanBaseline === 'string' && saved.cleanBaseline
+    && !isFormDirty(saved.form, saved.cleanBaseline))
   // 纯空白画布草稿槽（origin 为 null 时使用）。
   const [blankDraft, setBlankDraft] = React.useState(() => (
     !initialPrompt && hasBlankDraftContent(saved?.blankDraft?.form)
       && formSnapshotOf(saved.blankDraft.form) !== saved.blankDraft.baseline
+      // 只差执行参数的副本没有创作价值，恢复时直接丢弃。
+      && !isExecutionOnlyChange(saved.blankDraft.form, saved.blankDraft.baseline)
+      // 当前表单就是刚提交的干净版本时，同提示词的空白草稿（哪怕只是画幅 / 精度不同）
+      // 已被这次提交取代，不再恢复成「保留的草稿」。
+      && !(!saved.origin && savedFormClean
+        && draftIdentityOf(saved.blankDraft.form) === draftIdentityOf(saved.form))
       && !(!saved.origin && saved.blankDraft.editing === true
         && formSnapshotOf(saved.blankDraft.form) === saved.cleanBaseline
         && formSnapshotOf(saved.blankDraft.form) === formSnapshotOf(saved.form))
@@ -232,17 +246,22 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   ))
   const [previousBlankDrafts, setPreviousBlankDrafts] = React.useState(() => {
     if (initialPrompt || !Array.isArray(saved?.previousBlankDrafts)) return []
-    const seen = new Set(blankDraft ? [formSnapshotOf(blankDraft.form)] : [])
-    if (!saved.origin && formSnapshotOf(saved.form) === saved.cleanBaseline) {
-      seen.add(saved.cleanBaseline)
+    const seen = new Set(blankDraft ? [draftIdentityOf(blankDraft.form)] : [])
+    if (!saved.origin && savedFormClean) {
+      // 已提交的当前内容不再是草稿：同提示词的历史副本一并丢弃。
+      seen.add(draftIdentityOf(saved.form))
     }
-    return saved.previousBlankDrafts.filter(entry => {
-      if (!hasBlankDraftContent(entry?.form)) return false
-      const signature = formSnapshotOf(entry.form)
-      if (seen.has(signature) || signature === entry.baseline) return false
-      seen.add(signature)
-      return true
-    })
+    return saved.previousBlankDrafts
+      .filter(entry => {
+        if (!hasBlankDraftContent(entry?.form)) return false
+        if (formSnapshotOf(entry.form) === entry.baseline) return false
+        if (isExecutionOnlyChange(entry.form, entry.baseline)) return false
+        const identity = draftIdentityOf(entry.form)
+        if (seen.has(identity)) return false
+        seen.add(identity)
+        return true
+      })
+      .slice(0, MAX_PREVIOUS_BLANK_DRAFTS)
   })
   const previousBlankDraftsRef = React.useRef(previousBlankDrafts)
   previousBlankDraftsRef.current = previousBlankDrafts
@@ -322,7 +341,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
         const next = !previousContracts || (samplingChanged && !providerChanged) ? alignFixedSampling(current, patched) : patched
         if (next === prev) return prev
         const synced = applyNegativePatch(prev, next)
-        if (cleanBaselineRef.current && formSnapshotOf(prev) === cleanBaselineRef.current) {
+        if (cleanBaselineRef.current && !isFormDirty(prev, cleanBaselineRef.current)) {
           const nextBaseline = formSnapshotOf(synced)
           cleanBaselineRef.current = nextBaseline
           setCleanBaseline(nextBaseline)
@@ -442,11 +461,12 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   /**
    * 生成提交成功：把当前表单记为新的干净基准。
    *
-   * 传入提交时的表单对象时先做一次同一性检查：等待期间用户若继续改表单（React 每次
-   * 修改都会产生新对象），新改动没有提交，仍是 dirty，不能被这次成功提示洗白。
+   * 传入提交时的表单对象时先比对「创作内容」：等待期间用户若继续改提示词 /
+   * 画幅 / 张数（React 会产新对象），新改动没有提交，仍是 dirty，不能被洗白；
+   * 只调精度 / 种子 / 步数这类执行参数不算新创作，不能因此拦下草稿清理。
    */
   function markClean(submitted) {
-    if (submitted && formRef.current !== submitted) return false
+    if (submitted && creativeSnapshotOf(formRef.current) !== creativeSnapshotOf(submitted)) return false
     const nextBaseline = formSnapshotOf(formRef.current)
     cleanBaselineRef.current = nextBaseline
     setCleanBaseline(nextBaseline)
@@ -801,9 +821,10 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
 
   function archiveBlankDraft(entry) {
     if (!hasBlankDraftContent(entry?.form)) return
-    const signature = formSnapshotOf(entry.form)
+    const identity = draftIdentityOf(entry.form)
     const next = [{ ...entry, editing: false }, ...previousBlankDraftsRef.current
-      .filter(item => formSnapshotOf(item.form) !== signature)]
+      .filter(item => draftIdentityOf(item.form) !== identity)]
+      .slice(0, MAX_PREVIOUS_BLANK_DRAFTS)
     previousBlankDraftsRef.current = next
     setPreviousBlankDrafts(next)
   }
@@ -814,9 +835,9 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     blankDraftRef.current = next
     setBlankDraft(next)
     if (!next) return
-    const signature = formSnapshotOf(next.form)
+    const identity = draftIdentityOf(next.form)
     const previous = previousBlankDraftsRef.current
-    const remaining = previous.filter(item => formSnapshotOf(item.form) !== signature)
+    const remaining = previous.filter(item => draftIdentityOf(item.form) !== identity)
     if (remaining.length === previous.length) return
     previousBlankDraftsRef.current = remaining
     setPreviousBlankDrafts(remaining)
@@ -925,25 +946,45 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     return openDraft()
   }
 
+  /** 放弃当前保存槽里的空白草稿；正在编辑的草稿不走这张卡，避免误删输入。 */
+  function discardSavedBlankDraft() {
+    const current = blankDraftRef.current
+    if (!current || current.editing === true) return false
+    blankDraftRef.current = null
+    setBlankDraft(null)
+    return true
+  }
+
+  /** 放弃历史列表中的一份空白草稿，只移除这一份，不影响当前画布。 */
+  function discardPreviousDraft(index) {
+    const target = previousBlankDraftsRef.current[index]
+    if (!target) return false
+    const next = previousBlankDraftsRef.current.filter((_, position) => position !== index)
+    previousBlankDraftsRef.current = next
+    setPreviousBlankDrafts(next)
+    return true
+  }
+
   /** 清空当前焦点的草稿槽（提交成功时只清当前作品/空白画布的草稿，不动其它作品）。 */
   function clearDraft() {
     const currentOrigin = originRef.current
-    if (currentOrigin && currentOrigin.path) {
-      if (!workFormDraftsRef.current[currentOrigin.path]) return
+    if (currentOrigin && currentOrigin.path && workFormDraftsRef.current[currentOrigin.path]) {
       const nextDrafts = { ...workFormDraftsRef.current }
       delete nextDrafts[currentOrigin.path]
       workFormDraftsRef.current = nextDrafts
       setWorkFormDrafts(nextDrafts)
-      return
     }
+    // 提交成功意味着这段提示词已经有产物：同提示词的空白草稿（含只差精度 / 画幅 /
+    // 种子的历史副本）都不再是「未提交草稿」，一并清掉，避免任务卡旁边堆一串草稿卡。
+    const identity = draftIdentityOf(formRef.current)
+    const hasIdentity = (entry) => Boolean(entry?.form) && draftIdentityOf(entry.form) === identity
     if (blankDraftRef.current && (blankDraftRef.current.editing
-      || formSnapshotOf(blankDraftRef.current.form) === formSnapshotOf(formRef.current))) {
+      || hasIdentity(blankDraftRef.current))) {
       blankDraftRef.current = null
       setBlankDraft(null)
     }
-    const signature = formSnapshotOf(formRef.current)
     const previous = previousBlankDraftsRef.current
-    const remaining = previous.filter(entry => formSnapshotOf(entry.form) !== signature)
+    const remaining = previous.filter(entry => !hasIdentity(entry))
     if (remaining.length !== previous.length) {
       previousBlankDraftsRef.current = remaining
       setPreviousBlankDrafts(remaining)
@@ -1454,6 +1495,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     blankDraft,
     previousBlankDrafts,
     openPreviousDraft,
+    discardSavedBlankDraft,
+    discardPreviousDraft,
     hasWorkDraft,
     clearWorkDraft,
     draftView,

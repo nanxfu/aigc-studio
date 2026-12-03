@@ -490,6 +490,9 @@ function createMemoryStorage() {
       },
     },
     sessionStorage: options.sessionStorage || createMemoryStorage(),
+    // 跨应用重启的草稿存储：默认不提供，保持既有 sessionStorage 用例的隔离；
+    // 需要验证重启恢复的用例显式传入自己的 memory storage。
+    localStorage: options.localStorage || undefined,
     innerWidth: 1280,
     innerHeight: 800,
     scrollX: 0,

@@ -2295,7 +2295,9 @@ await check('表单提交摘要、脏判定与新建创作补丁', () => {
   assert.equal(logic.isFormDirty(cleanForm, baseline), false)
   assert.equal(logic.isFormDirty({ ...cleanForm }, baseline), false, '值相同的不同对象是干净的')
   assert.equal(logic.isFormDirty({ ...cleanForm, prompt: 'b' }, baseline), true, '改提示词算脏')
-  assert.equal(logic.isFormDirty({ ...cleanForm, seed: '42' }, baseline), true, '改种子算脏')
+  assert.equal(logic.isFormDirty({ ...cleanForm, seed: '42' }, baseline), false, '换种子属于执行参数，不算创作改动')
+  assert.equal(logic.isFormDirty({ ...cleanForm, steps: 8, cfg: 3 }, baseline), false, '换步数 / CFG 属于执行参数')
+  assert.equal(logic.isFormDirty({ ...cleanForm, variantId: 'quality-q8' }, baseline), false, '换精度档属于执行参数')
   assert.equal(logic.isFormDirty({ ...cleanForm, width: 1280 }, baseline), true, '改画幅算脏')
   // 旧表单残留的参考图 / 强度字段不属于主表单，不参与脏判定。
   assert.equal(logic.isFormDirty({ ...cleanForm, reference: { path: 'x' }, strength: 0.8 }, baseline), false)
@@ -2305,6 +2307,22 @@ await check('表单提交摘要、脏判定与新建创作补丁', () => {
   const revertedBaseline = logic.formSnapshotOf(reverted)
   assert.equal(logic.isFormDirty({ ...reverted, prompt: 'a' }, revertedBaseline), true)
   assert.equal(logic.isFormDirty({ ...reverted }, revertedBaseline), false)
+
+  // 草稿身份只看用户写下的内容：同一段提示词的精度 / 画幅 / 种子微调折叠成同一张卡。
+  assert.equal(
+    logic.draftIdentityOf({ ...cleanForm, prompt: 'a' }),
+    logic.draftIdentityOf({ ...cleanForm, prompt: '  a  ', width: 768, height: 1024, seed: '42', variantId: 'quality-q8' }),
+    '同提示词的参数微调属于同一份草稿',
+  )
+  assert.notEqual(logic.draftIdentityOf({ ...cleanForm, prompt: 'a' }), logic.draftIdentityOf({ ...cleanForm, prompt: 'b' }))
+  assert.notEqual(
+    logic.draftIdentityOf({ ...cleanForm, prompt: '', references: ['outputs/a.png'] }),
+    logic.draftIdentityOf({ ...cleanForm, prompt: '', references: ['outputs/b.png'] }),
+    '没有提示词时按参考图区分草稿',
+  )
+  assert.equal(logic.isExecutionOnlyChange({ ...cleanForm, variantId: 'quality-q8' }, baseline), true, '只换精度不值得新起草稿')
+  assert.equal(logic.isExecutionOnlyChange({ ...cleanForm, seed: '42' }, baseline), true, '只改种子不值得新起草稿')
+  assert.equal(logic.isExecutionOnlyChange({ ...cleanForm, width: 1280 }, baseline), false, '改画幅仍要保留草稿')
 
   // 新建创作：清提示词 / 固定种子 + 负向层回到当前预设默认；保留预设与画幅。
   const activePreset = { id: 'realvis-v5', cfg: 5, supportsNegative: true, negativeHint: 'blurry, low quality' }
@@ -3818,10 +3836,18 @@ await check('草稿托管：来源快照、还原补丁与草稿卡展示状态'
       references: true,
       frame: false,
       negative: true,
-      advanced: true,
+      advanced: false,
       count: true,
       preset: false,
     },
+  )
+  // 只换执行参数不产生草稿改动点；视频时长 / 分辨率仍属于创作项。
+  assert.deepEqual(logic.formDraftChangesOf({ ...baseForm, steps: 8, cfg: 3, seed: '9', variantId: 'quality-q8' }, baseline), { prompt: false, params: false })
+  assert.equal(logic.formDraftSummaryOf({ source, form: { ...baseForm, steps: 8 }, baseline }).active, false, '只差执行参数不亮草稿圆点')
+  assert.equal(
+    logic.formSectionChangesOf({ ...baseForm, duration: 8, resolution: '1080p' }, baseline).advanced,
+    true,
+    '视频时长 / 分辨率仍算创作改动',
   )
   assert.deepEqual(logic.formSectionChangesOf(editedForm, ''), {
     prompt: false,

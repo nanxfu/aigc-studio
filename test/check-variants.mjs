@@ -37,7 +37,7 @@ import {
   rerollOverrides,
   retryOverrides,
 } from '../web/logic/generate.js'
-import { formSnapshotOf, formSectionChangesOf } from '../web/logic/form.js'
+import { formSnapshotOf, formSectionChangesOf, isFormDirty } from '../web/logic/form.js'
 import { buildOutpaintToolBody } from '../web/logic/imageTool.js'
 import { JobQueue } from '../server/jobs/queue.js'
 import { presetSelectPatch } from '../web/logic/preset.js'
@@ -137,11 +137,18 @@ await check('新客户端表单：有档位时空值/非法值回落 auto，无�
   assert.equal(variantRequestOf(PUBLIC_PRESETS.find((item) => item.id === 'sdxl-lightning'), 'auto'), '')
 })
 
-await check('切换精度档也算未提交修改，草稿不会丢掉选择', () => {
+await check('切换精度档保存到请求但不标脏', () => {
   const base = { prompt: 'cat', negative: '', presetId: 'z-image-turbo', seed: '42', width: 1024, height: 1024 }
+  const baseline = formSnapshotOf({ ...base, variantId: 'auto' })
   assert.notEqual(
-    formSnapshotOf({ ...base, variantId: 'auto' }),
     formSnapshotOf({ ...base, variantId: 'compact-q4' }),
+    baseline,
+    '精度档仍要进请求快照',
+  )
+  assert.equal(
+    isFormDirty({ ...base, variantId: 'compact-q4' }, baseline),
+    false,
+    '精度切换只是执行参数，不算创作改动，不新起草稿',
   )
 })
 
@@ -321,7 +328,7 @@ await check('FLUX.2 Klein 4B 极速/质量挡位联动：auto 保持极速，qua
   assert.deepEqual(sanaCfg, { kind: 'range', cfg: 4.5, min: 3.5, max: 5.5 })
 })
 
-await check('重复选档不改参数，Q8跨模式/来源往返保留，精度修改定位到高级设置', () => {
+await check('重复选档不改参数，Q8跨模式/来源往返保留，精度修改不产生创作改动点', () => {
   const flux = PUBLIC_PRESETS.find((p) => p.id === 'flux2-klein-4b')
   const localGpu = { modelStates: Object.fromEntries(['local-q8', 'quality-q4', 'quality-q8'].map(id => [`${flux.id}::${id}`, { ready: true }])) }
   const quality = { variantId: 'quality-q8', steps: 43, cfg: 4.5 }
@@ -338,7 +345,8 @@ await check('重复选档不改参数，Q8跨模式/来源往返保留，精度�
   assert.equal(providerVariantPatch(flux, cloud, 'local-gpu', localGpu).variantId, 'quality-q8')
   const q4 = { ...restored, ...variantSelectPatch(flux, 'quality-q4', restored, 'local-gpu', localGpu) }
   assert.equal(q4.precisionPreference, 'q4')
-  assert.equal(formSectionChangesOf(q4, formSnapshotOf(restored)).advanced, true)
+  assert.equal(formSectionChangesOf(q4, formSnapshotOf(restored)).advanced, false, '精度是执行参数，不是创作改动点')
+  assert.equal(isFormDirty(q4, formSnapshotOf(restored)), false)
   assert.equal(presetSelectPatch(flux, quality, [flux]).steps, 32)
 })
 

@@ -63,7 +63,7 @@ import { accountStatusOf } from '../logic/probe.js'
 import { pendingJobsOf, stateJobs } from '../logic/jobs.js'
 import { modePresetCandidateOf, providerNameKeyOf, variantRequestOf } from '../logic/preset.js'
 import { referenceItemOf, referenceListOf, referencePathsOf, referenceUrlOf, supportsReferenceOf } from '../logic/reference.js'
-import { readStudioSession, writeStudioSession } from './sessionSnapshot.js'
+import { readStudioDrafts, readStudioSession, writeStudioDrafts, writeStudioSession } from './sessionSnapshot.js'
 import { useChatThread } from './hooks/useChatThread.js'
 import { useImageTool } from './hooks/useImageTool.js'
 import { useColabLogin, useKaggleLogin } from './hooks/useKaggleLogin.js'
@@ -138,7 +138,8 @@ export function useStudio(props) {
   const state = host.state
 
   // 跨侧栏切换恢复：只在宿主重挂载且外部未显式传参时，从 sessionStorage 恢复上次焦点与草稿。
-  const savedSession = React.useMemo(() => readStudioSession(), [])
+  // 应用重启后 sessionStorage 为空，再退回 localStorage 里只存草稿的长期快照。
+  const savedSession = React.useMemo(() => readStudioSession() || readStudioDrafts(), [])
   const hasExplicitView = Boolean(props && (props.view === 'gallery' || props.view === 'studio' || props.view === 'workshop'))
   const hasExplicitPanel = Boolean(props && (props.panelMode === 'chat' || props.panelMode === 'form'))
   const hasExplicitWorkspace = Boolean(props && (props.workspaceMode === 'work' || props.workspaceMode === 'new_draft'))
@@ -371,6 +372,31 @@ export function useStudio(props) {
   // 左栏参考图槽的导入动作（阶段十五 Phase C2）：拖入 / 选择文件 → /import → 槽位追加。
   const referenceSlot = useReferenceSlot({ t, alive, ui, form, library })
 
+  // 新建画布任务完成 → 舞台已选中新图，这里补上「左栏绑定」的最后一厘米：
+  //  - 表单没有新的创作改动：回填新图参数并绑定 origin，「还原原图 / 继续微调」立即可用；
+  //  - 用户已经在写下一轮内容：保留输入，只提示新图已就绪，不强行覆盖。
+  const completedRecallRef = React.useRef('')
+  React.useEffect(() => {
+    const pending = library.completedDraft
+    if (!pending || !pending.jobId || !pending.path) return
+    if (completedRecallRef.current === pending.jobId) return
+    // 用户在交接前已切到别的作品：作废这次自动绑定，不抢焦点。
+    if (library.selected?.image?.path !== pending.path) {
+      library.clearCompletedDraft?.()
+      return
+    }
+    const entry = entryByPath(pending.path)
+    if (!entry) return
+    completedRecallRef.current = pending.jobId
+    library.clearCompletedDraft?.()
+    if (form.dirty || form.draftEditing) {
+      ui.showToast(t('studio.toast.resultKeptDraft'))
+      return
+    }
+    if (form.origin && form.origin.path && form.origin.path !== pending.path) return
+    form.applyRecall(iteratePatch(entry, form.form, presets, library.items), entry)
+  }, [library.completedDraft, library.selected, form.dirty, form.draftEditing, form.origin])
+
   // 预览与测试用：首次挂载时自动打开指定舞台工具或预设参考图（不影响正常使用路径）。
   const initialImageToolRef = React.useRef(false)
   React.useEffect(() => {
@@ -586,11 +612,10 @@ export function useStudio(props) {
     if (!toolSummary || !toolSummary.active) return formSummary
     return lineageWorkDraftSummary(mergedWorkDrafts[key] || null)
   }
-  // 跨侧栏切换持久化：焦点、当前表单、多作品草稿与工具草稿随变更写入 sessionStorage。
+  // 跨侧栏切换持久化：焦点、当前表单、多作品草稿与工具草稿随变更写入 sessionStorage；
+  // 其中「还在写」的部分另写一份 localStorage，应用重启后仍能接着写。
   React.useEffect(() => {
-    writeStudioSession({
-      view: ui.view,
-      panelMode: ui.panelMode,
+    const draftSnapshot = {
       workspaceMode: library.workspaceMode,
       selectedPath: library.selectedPath,
       newDraftExplicit: library.newDraftExplicit,
@@ -601,9 +626,15 @@ export function useStudio(props) {
       workFormDrafts: form.workFormDrafts,
       blankDraft: form.blankDraft,
       previousBlankDrafts: form.previousBlankDrafts,
+    }
+    writeStudioSession({
+      ...draftSnapshot,
+      view: ui.view,
+      panelMode: ui.panelMode,
       chatDraft: chat.draft,
       imageToolWorkDrafts: imageTool.workDrafts,
     })
+    writeStudioDrafts(draftSnapshot)
   }, [
     ui.view,
     ui.panelMode,
@@ -1177,8 +1208,8 @@ export function useStudio(props) {
     const notice = options.notice !== false
     if (isBareImportOf(target)) {
       if (form.dirty || form.draftEditing) {
-        form.parkDraft()
-        if (notice) ui.showToast(t('studio.toast.draftKept'))
+        const parked = form.parkDraft()
+        if (notice && parked) ui.showToast(t('studio.toast.draftKept'))
       }
       form.detachOrigin()
       return
@@ -1195,8 +1226,12 @@ export function useStudio(props) {
       patch,
     })
     // 先在原焦点上托管（各自进自己的草稿槽），再回填目标作品参数或恢复目标作品草稿。
-    if (decision.park || form.draftEditing) form.parkDraft()
-    if (notice && decision.noticeKey) ui.showToast(t(decision.noticeKey))
+    // 仅精度 / 种子等执行参数变化且没有现成草稿槽时不会新建草稿，提示也要随之收敛。
+    const parked = (decision.park || form.draftEditing) ? form.parkDraft() : null
+    const noticeKey = decision.noticeKey === 'studio.toast.draftKept' && !parked
+      ? 'studio.toast.recalled'
+      : decision.noticeKey
+    if (notice && noticeKey) ui.showToast(t(noticeKey))
     if (decision.action !== 'recall') return
     form.applyRecall(patch, target)
   }
@@ -1269,6 +1304,7 @@ export function useStudio(props) {
     if (!job || typeof job !== 'object') return false
     const isTerminal = job.status === 'done' || job.status === 'failed' || job.status === 'cancelled'
     const outImages = job.output && Array.isArray(job.output.images) ? job.output.images : []
+    const params = job.params && typeof job.params === 'object' ? job.params : null
     const firstOut = outImages.find((img) => img && img.path) || null
     if (isTerminal && firstOut && firstOut.path) {
       ui.setView('studio')
@@ -1294,7 +1330,6 @@ export function useStudio(props) {
       removeQueueJob(job.id)
       return true
     }
-    const params = job.params && typeof job.params === 'object' ? job.params : null
     const sourcePath = (typeof job.parentPath === 'string' && job.parentPath)
       || (params && typeof params.parentPath === 'string' && params.parentPath)
       || (params && params.reference && typeof params.reference.sourcePath === 'string' && params.reference.sourcePath)
@@ -1315,6 +1350,8 @@ export function useStudio(props) {
       const isSameActiveJob = !isTerminal
         && library.workspaceMode === 'new_draft'
         && library.newDraftJobId === job.id
+      // 点自己正在跑的任务卡：执行参数（精度 / 种子 / 步数）不算创作改动，
+      // 保持当前表单即可，不再把同一段提示词的 Q8 版本托管成草稿。
       if (isSameActiveJob && !form.dirty && !form.draftEditing) return true
       if (form.dirty || form.draftEditing) form.parkDraft()
       const targetPreset = presets.find((item) => item && item.id === (job.presetId || params.presetId)) || null
@@ -1976,6 +2013,8 @@ export function useStudio(props) {
       newDraft,
       focusNewDraft,
       openPreviousDraft,
+      discardSavedDraft: form.discardSavedBlankDraft,
+      discardPreviousDraft: form.discardPreviousDraft,
       previewWork,
       dropWorkToStage,
       zoomWork,

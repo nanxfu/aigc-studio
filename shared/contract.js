@@ -83,6 +83,10 @@ export const ROUTES = {
   library: { method: 'GET', path: '/api/library' },
   libraryFavorite: { method: 'POST', path: '/api/library/favorite' },
   libraryDelete: { method: 'POST', path: '/api/library/delete' },
+  // 作品集合（项目/素材组）：创建 / 重命名 / 删除 / 批量加入或移出。
+  libraryCollections: { method: 'POST', path: '/api/library/collections' },
+  // 批量导出所选作品为 ZIP（图片 + 同目录 meta.json）。
+  libraryExport: { method: 'POST', path: '/api/library/export' },
   // 资产工坊（M4.2a/b）：
   //  - save：把本机确定性算子的产物（主图 + 附属通道）落成一个新的复合资产作品，继承版本树；
   //  - export：把某个作品目录整包导出为 ZIP（纯 JS createZip，不新增依赖）；
@@ -219,6 +223,10 @@ export const LIMITS = {
   jobs: { defaultLimit: 20, maxLimit: 100 },
   historyTool: { defaultLimit: 5, maxLimit: 30 },
   libraryDelete: { maxPaths: 200 },
+  // 作品集合：名称长度、集合数量与单个集合的作品数都要有界，避免 library.json 被撑爆。
+  libraryCollections: { maxName: 60, maxCollections: 50, maxPaths: 2000 },
+  // 批量导出：一次最多多少张、合计多少字节，避免把超大集合塞进一个响应。
+  libraryExport: { maxPaths: 100, maxBytes: 256 * 1024 * 1024 },
   // Agent 批量创作（imagen_batch）：单次对话最多规划多少条任务。
   // 队列本身另有 maxPending 上限，两者叠加后不会把云端排队撑爆。
   batch: { maxItems: 8 },
@@ -1272,6 +1280,11 @@ export const ERROR_CODES = {
   invalid_prompt: { layer: 'host', status: 400 },
   invalid_path: { layer: 'host', status: 400 },
   too_many: { layer: 'host', status: 400 },
+  // 作品集合：动作 / 名称 / 重名 / 批量导出体积的业务校验。
+  invalid_action: { layer: 'host', status: 400 },
+  invalid_name: { layer: 'host', status: 400 },
+  duplicate_name: { layer: 'host', status: 400 },
+  too_large: { layer: 'host', status: 400 },
   not_found: { layer: 'host', status: 404 },
   output_missing: { layer: 'host', status: 404 },
   inspirations_upstream_failed: { layer: 'host', status: 502 },

@@ -1217,4 +1217,199 @@ await check('切换作品再反复点击生成中任务卡：恢复任务焦点�
   } finally { client.unmount() }
 })
 
+await check('同提示词不因精度 / 画幅微调堆多张草稿；提交后不再留在任务卡旁', async () => {
+  // 现场还原：已完成一次提交的干净表单 + 同提示词的两份历史草稿（只差精度 / 画幅）+ 另一份不同提示词草稿。
+  // 同提示词的副本应在恢复时就折叠掉；提交后也不得再出现。
+  const current = { prompt: '同一个提示词', presetId: preset.id, width: 1024, height: 1024, count: 3, seed: '0' }
+  const snapshot = {
+    workspaceMode: 'new_draft',
+    form: current,
+    cleanBaseline: formSnapshotOf(current),
+    origin: null,
+    blankDraft: { form: { ...current, width: 792, height: 1024, seed: '309545862' }, editing: false },
+    previousBlankDrafts: [
+      { form: { ...current, variantId: 'quality-q8' }, baseline: formSnapshotOf(current) },
+      { form: { ...current, width: 792, height: 1024, seed: '309545862' }, baseline: formSnapshotOf({ prompt: '上一段提示词' }) },
+      { form: { prompt: '另一份不同的草稿', presetId: preset.id, width: 768, height: 1024 }, baseline: formSnapshotOf({ prompt: '' }) },
+    ],
+  }
+  const sessionStorage = { getItem: () => JSON.stringify(snapshot), setItem: () => {} }
+  const { client, latest } = await mountStudioHarness(draftResponses(), { sessionStorage })
+  try {
+    const s = () => latest.studio
+    assert.equal(s().form.blankDraft, null, '同提示词的空草稿已被这次提交取代')
+    assert.deepEqual(s().form.previousBlankDrafts.map(entry => entry.form.prompt), ['另一份不同的草稿'])
+    assert.equal(await s().actions.generate(), true)
+    await client.settle()
+    await client.rerenderRaw()
+    assert.equal(s().form.blankDraft, null)
+    assert.equal(s().library.savedBlankDraft, null)
+    assert.deepEqual(s().form.previousBlankDrafts.map(entry => entry.form.prompt), ['另一份不同的草稿'])
+  } finally { client.unmount() }
+})
+
+await check('仅切换精度后点自己正在跑的任务卡：不产生同提示词的保留草稿', async () => {
+  const precisionPreset = {
+    ...draftPreset,
+    precisionOptions: [{ id: 'full' }, { id: 'quality-q8' }],
+  }
+  const precisionState = { ...draftState, presets: [precisionPreset] }
+  const running = {
+    id: 'job-running-precision',
+    status: 'running',
+    stageCode: 'running',
+    createdAt: at(-8),
+    presetId: precisionPreset.id,
+    params: {
+      prompt: '同一个提示词', presetId: precisionPreset.id, variantId: 'full',
+      width: 1024, height: 1024, count: 3,
+    },
+    progress: { done: 1, total: 3 },
+  }
+  const responses = studioResponses(precisionState, { items: [workA, workB] }, {
+    '/api/generate': { id: running.id, status: 'queued' },
+    '/api/state': { ...precisionState, jobs: [running] },
+  })
+  const { client, latest } = await mountStudioHarness(responses)
+  try {
+    const s = () => latest.studio
+    s().form.patchForm({ prompt: running.params.prompt, width: 1024, height: 1024, count: 3, variantId: 'full' })
+    await client.rerenderRaw()
+    assert.equal(await s().actions.generate(), true)
+    await client.rerenderRaw()
+    assert.equal(s().library.newDraftJobId, running.id)
+
+    // 只把精度从 full 切到 quality-q8，再点自己的运行卡：保留当前精度，不托管成草稿。
+    s().form.patchForm({ variantId: 'quality-q8' })
+    await client.rerenderRaw()
+    assert.equal(s().form.dirty, false, '精度切换属于执行参数，不标脏')
+    assert.equal(s().actions.reviewJob(running), true)
+    await client.rerenderRaw()
+    assert.equal(s().form.dirty, false)
+    assert.equal(s().form.form.variantId, 'quality-q8')
+    assert.equal(s().form.blankDraft, null)
+    assert.equal(s().library.savedBlankDraft, null)
+    assert.equal(s().form.previousBlankDrafts.length, 0)
+
+    // 切去看别的作品时，仅精度差异也不该新起一张同提示词草稿卡。
+    s().actions.previewWork(entryA)
+    await client.rerenderRaw()
+    assert.equal(s().form.blankDraft, null)
+    assert.equal(s().library.savedBlankDraft, null)
+    assert.equal(s().form.previousBlankDrafts.length, 0)
+    assert.equal(s().library.workspaceMode, 'work')
+  } finally { client.unmount() }
+})
+
+await check('新建画布完成后自动绑定新图；已经写下一轮内容时保留输入', async () => {
+  for (const editWhileWaiting of [false, true]) {
+    const responses = draftResponses({ '/api/generate': { id: 'job-bind', status: 'queued' } })
+    const { client, latest } = await mountStudioHarness(responses)
+    try {
+      const s = () => latest.studio
+      s().form.patchForm({ prompt: '要生成的画面', width: 1024, height: 1024, count: 1 })
+      await client.rerenderRaw()
+      assert.equal(await s().actions.generate(), true)
+      await client.rerenderRaw()
+      if (editWhileWaiting) {
+        s().form.patchForm({ prompt: '等待时想到的下一张' })
+        await client.rerenderRaw()
+      }
+
+      const outputImage = { ...image(41), path: 'imagen-output/job-bind/41.png' }
+      const done = {
+        id: 'job-bind', status: 'done', stageCode: 'done', createdAt: at(-20), finishedAt: at(0),
+        presetId: preset.id,
+        params: { prompt: '要生成的画面', presetId: preset.id, width: 1024, height: 1024, count: 1 },
+        output: { images: [outputImage] },
+      }
+      responses['/api/state'] = { ...draftState, jobs: [done], lastJob: done }
+      responses['/api/history'] = {
+        items: [{ ...workA, jobId: done.id, finishedAt: done.finishedAt, prompt: done.params.prompt, images: [outputImage] }, workA, workB],
+      }
+      await client.advanceTimers(12_000)
+      await client.settle()
+      await client.rerenderRaw()
+
+      assert.equal(s().library.selected.image.path, outputImage.path, '完成后舞台选中新图')
+      if (editWhileWaiting) {
+        assert.equal(s().form.form.prompt, '等待时想到的下一张', '不覆盖用户正在写的下一轮内容')
+        assert.equal(s().form.origin, null, '不把表单强行绑到新图')
+        assert.ok(s().ui.toast.text.includes('已保留'), '明确告知新图已就绪、输入已保留')
+      } else {
+        assert.equal(s().form.form.prompt, '要生成的画面')
+        assert.equal(s().form.origin && s().form.origin.path, outputImage.path, '干净表单自动绑定新图')
+        assert.equal(s().form.dirty, false)
+      }
+    } finally { client.unmount() }
+  }
+})
+
+await check('保留草稿可以逐份放弃，不影响当前画布', async () => {
+  const base = { presetId: preset.id, width: 1024, height: 1024, count: 1 }
+  const snapshot = {
+    workspaceMode: 'new_draft',
+    form: { ...base, prompt: '当前画布' },
+    cleanBaseline: formSnapshotOf({ ...base, prompt: '当前画布' }),
+    origin: null,
+    blankDraft: { form: { ...base, prompt: '保存槽里的草稿' }, editing: false },
+    previousBlankDrafts: [
+      { form: { ...base, prompt: '历史草稿一' } },
+      { form: { ...base, prompt: '历史草稿二' } },
+    ],
+  }
+  const sessionStorage = { getItem: () => JSON.stringify(snapshot), setItem: () => {} }
+  const { client, latest } = await mountStudioHarness(draftResponses(), { sessionStorage })
+  try {
+    const s = () => latest.studio
+    assert.equal(s().library.savedBlankDraft.form.prompt, '保存槽里的草稿')
+    assert.deepEqual(s().form.previousBlankDrafts.map(entry => entry.form.prompt), ['历史草稿一', '历史草稿二'])
+    assert.equal(s().actions.discardSavedDraft(), true)
+    await client.rerenderRaw()
+    assert.equal(s().library.savedBlankDraft, null)
+    assert.equal(s().form.form.prompt, '当前画布', '放弃草稿不碰当前画布')
+    assert.equal(s().actions.discardPreviousDraft(0), true)
+    await client.rerenderRaw()
+    assert.deepEqual(s().form.previousBlankDrafts.map(entry => entry.form.prompt), ['历史草稿二'])
+    assert.equal(s().actions.discardPreviousDraft(0), true)
+    await client.rerenderRaw()
+    assert.deepEqual(s().form.previousBlankDrafts, [])
+  } finally { client.unmount() }
+})
+
+await check('草稿写入长期存储：应用重启（新 sessionStorage）后仍能接着写', async () => {
+  const memoryStorage = () => {
+    const map = new Map()
+    return {
+      getItem: (key) => (map.has(key) ? map.get(key) : null),
+      setItem: (key, value) => { map.set(key, String(value)) },
+      removeItem: (key) => { map.delete(key) },
+      clear: () => { map.clear() },
+    }
+  }
+  const localStorage = memoryStorage()
+  const first = await mountStudioHarness(draftResponses(), {
+    sessionStorage: memoryStorage(),
+    localStorage,
+  })
+  try {
+    first.latest.studio.form.patchForm({ prompt: '跨重启还要继续写的草稿' })
+    await first.client.rerenderRaw()
+    first.latest.studio.form.parkDraft()
+    await first.client.rerenderRaw()
+    assert.equal(first.latest.studio.library.savedBlankDraft.form.prompt, '跨重启还要继续写的草稿')
+  } finally { first.client.unmount() }
+
+  // 模拟关掉应用：sessionStorage 是全新的，只有 localStorage 留下草稿。
+  const second = await mountStudioHarness(draftResponses(), {
+    sessionStorage: memoryStorage(),
+    localStorage,
+  })
+  try {
+    assert.equal(second.latest.studio.library.workspaceMode, 'new_draft')
+    assert.equal(second.latest.studio.library.savedBlankDraft.form.prompt, '跨重启还要继续写的草稿')
+    assert.equal(second.latest.studio.form.form.prompt, '跨重启还要继续写的草稿')
+  } finally { second.client.unmount() }
+})
+
 summary();
