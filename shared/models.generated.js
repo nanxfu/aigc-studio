@@ -285,8 +285,8 @@ export const PUBLIC_PRESETS = [
     "family": "SDXL",
     "short": "Lustify DMD2",
     "description": {
-      "zh": "SDXL 写实无审查极速版：6 步 DMD2 直出（本机 3.05 GB 轻量化 / 另备 v2.0 Q4 原版档）",
-      "en": "Fast uncensored SDXL photorealism: 6-step DMD2 (3.05 GB local GGUF + v2.0 Q4 full tier)"
+      "zh": "SDXL 写实无审查双档：极速 6 步 DMD2（Q8 / FP16）与质量 Endgame 原版（FP16 / v2.0 Q4 轻量）",
+      "en": "Uncensored SDXL photorealism: 6-step DMD2 fast tier (Q8 / FP16) & Endgame full quality tier (FP16 / v2.0 Q4 light)"
     },
     "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
     "params": "3.5B SDXL (DMD2)",
@@ -349,10 +349,70 @@ export const PUBLIC_PRESETS = [
         ]
       },
       {
+        "id": "local-fp16",
+        "label": {
+          "zh": "Endgame DMD2 无损 (FP16 · 6.94 GB)",
+          "en": "Endgame DMD2 Full (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "full",
+        "tier": "fast",
+        "steps": 6,
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 2.5
+        },
+        "stepRange": {
+          "min": 4,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 6,
+          "fine": 8
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-fp16",
+        "label": {
+          "zh": "Lustify Endgame 原版 (FP16 · 6.94 GB)",
+          "en": "Lustify Endgame Full (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "full",
+        "tier": "usable",
+        "steps": 25,
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
         "id": "quality-q4",
         "label": {
-          "zh": "Lustify v2.0 原版 (Q4_K · 2.8 GB)",
-          "en": "Lustify v2.0 Full (Q4_K · 2.8 GB)"
+          "zh": "Lustify v2.0 轻量 (Q4_K · 2.8 GB)",
+          "en": "Lustify v2.0 Light (Q4_K · 2.8 GB)"
         },
         "precision": "GGUF Q4_K",
         "downloadGb": 3.13,
@@ -704,6 +764,62 @@ export const PUBLIC_PRESETS = [
     "promptGuide": "Krea 2 Turbo：用具体自然语言描写主体、构图、材质、光线与风格，首轮使用 1024 输出、8 步与 guidance_scale=0（此管线的 0 表示关闭 CFG）。不使用负向词，不支持首轮参考图与重绘。",
     "requiresRuntimePlan": true,
     "loraLoader": "krea2",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsReference": false,
+    "supportsInpaint": false,
+    "inpaintOnly": false,
+    "supportsNegative": false,
+    "providers": [
+      "colab",
+      "private-worker"
+    ],
+    "sizeOptions": [
+      768,
+      1024
+    ]
+  },
+  {
+    "id": "flux3-klein",
+    "label": "FLUX.3 Image Klein",
+    "family": "FLUX",
+    "short": "FLUX.3 Klein",
+    "description": {
+      "zh": "5.6B DiT + Qwen3-VL-4B，16 步蒸馏文生图（实验接入，需接受许可）",
+      "en": "5.6B DiT + Qwen3-VL-4B, 16-step distilled text-to-image (experimental, license acceptance)"
+    },
+    "repo": "black-forest-labs/flux-3-image-klein",
+    "params": "5.6B DiT + Qwen3-VL-4B",
+    "license": "FLUX Kommunity License",
+    "licenseKind": "restricted",
+    "licenseNotice": {
+      "zh": "年总营收低于 500 万美元的个人与企业可免费商用与自托管，超限需商业授权；请先在 Hugging Face 接受 FLUX Kommunity License 并配置有访问权限的 Token，并遵守内容安全与 AI 标识要求。",
+      "en": "Free commercial use and self-hosting for individuals and businesses under US$5M gross annual revenue; higher revenue requires a commercial license. Accept the FLUX Kommunity License on Hugging Face and configure an authorized token."
+    },
+    "gated": true,
+    "gpus": 1,
+    "downloadGb": null,
+    "size": 1024,
+    "steps": 16,
+    "stepRange": {
+      "min": 4,
+      "max": 20,
+      "step": 1,
+      "fast": 8,
+      "balanced": 16,
+      "fine": 20
+    },
+    "cfg": 0,
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "fast",
+    "negativeHint": "",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "FLUX.3 Image Klein（5.6B 蒸馏，16 步免 CFG）：用自然连贯的长句具体描写主体神态、构图、空间位置、材质与光线；避免堆砌 hyper-realistic、8k 等易触发过锐的标签词和否定词；首轮开放 768/1024 纯文生图，短提示词建议配合工作台提示词增强扩写细节。",
+    "requiresRuntimePlan": true,
+    "loraLoader": "flux3",
     "supportsChinese": true,
     "supportsImg2Img": false,
     "supportsReference": false,
@@ -2956,8 +3072,8 @@ export const PRESETS = [
     "family": "SDXL",
     "short": "Lustify DMD2",
     "description": {
-      "zh": "SDXL 写实无审查极速版：6 步 DMD2 直出（本机 3.05 GB 轻量化 / 另备 v2.0 Q4 原版档）",
-      "en": "Fast uncensored SDXL photorealism: 6-step DMD2 (3.05 GB local GGUF + v2.0 Q4 full tier)"
+      "zh": "SDXL 写实无审查双档：极速 6 步 DMD2（Q8 / FP16）与质量 Endgame 原版（FP16 / v2.0 Q4 轻量）",
+      "en": "Uncensored SDXL photorealism: 6-step DMD2 fast tier (Q8 / FP16) & Endgame full quality tier (FP16 / v2.0 Q4 light)"
     },
     "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
     "params": "3.5B SDXL (DMD2)",
@@ -3020,10 +3136,70 @@ export const PRESETS = [
         ]
       },
       {
+        "id": "local-fp16",
+        "label": {
+          "zh": "Endgame DMD2 无损 (FP16 · 6.94 GB)",
+          "en": "Endgame DMD2 Full (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "full",
+        "tier": "fast",
+        "steps": 6,
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 2.5
+        },
+        "stepRange": {
+          "min": 4,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 6,
+          "fine": 8
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "quality-fp16",
+        "label": {
+          "zh": "Lustify Endgame 原版 (FP16 · 6.94 GB)",
+          "en": "Lustify Endgame Full (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "full",
+        "tier": "usable",
+        "steps": 25,
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
         "id": "quality-q4",
         "label": {
-          "zh": "Lustify v2.0 原版 (Q4_K · 2.8 GB)",
-          "en": "Lustify v2.0 Full (Q4_K · 2.8 GB)"
+          "zh": "Lustify v2.0 轻量 (Q4_K · 2.8 GB)",
+          "en": "Lustify v2.0 Light (Q4_K · 2.8 GB)"
         },
         "precision": "GGUF Q4_K",
         "downloadGb": 3.13,
@@ -3052,12 +3228,106 @@ export const PRESETS = [
     ],
     "variants": [
       {
+        "id": "local-fp16",
+        "mode": "fast",
+        "precisionTier": "full",
+        "label": {
+          "zh": "Endgame DMD2 无损 (FP16 · 6.94 GB)",
+          "en": "Endgame DMD2 Full (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "tier": "fast",
+        "steps": 6,
+        "stepRange": {
+          "min": 4,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 6,
+          "fine": 8
+        },
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 2.5
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "xxxpo13/LUSTIFY_SDXL",
+          "dtype": "fp16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "FP16",
+          "downloadGb": 7.27,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      },
+      {
+        "id": "quality-fp16",
+        "mode": "quality",
+        "precisionTier": "full",
+        "label": {
+          "zh": "Lustify Endgame 原版 (FP16 · 6.94 GB)",
+          "en": "Lustify Endgame Full (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "tier": "usable",
+        "steps": 25,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 7.27,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "xxxpo13/LUSTIFY_SDXL",
+          "dtype": "fp16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "FP16",
+          "downloadGb": 7.27,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      },
+      {
         "id": "quality-q4",
         "mode": "quality",
         "precisionTier": "q4",
         "label": {
-          "zh": "Lustify v2.0 原版 (Q4_K · 2.8 GB)",
-          "en": "Lustify v2.0 Full (Q4_K · 2.8 GB)"
+          "zh": "Lustify v2.0 轻量 (Q4_K · 2.8 GB)",
+          "en": "Lustify v2.0 Light (Q4_K · 2.8 GB)"
         },
         "precision": "GGUF Q4_K",
         "tier": "usable",
@@ -5000,6 +5270,416 @@ export const PRESETS = [
               ]
             }
           ]
+        }
+      }
+    }
+  },
+  {
+    "id": "flux3-klein",
+    "label": "FLUX.3 Image Klein",
+    "family": "FLUX",
+    "short": "FLUX.3 Klein",
+    "description": {
+      "zh": "5.6B DiT + Qwen3-VL-4B，16 步蒸馏文生图（实验接入，需接受许可）",
+      "en": "5.6B DiT + Qwen3-VL-4B, 16-step distilled text-to-image (experimental, license acceptance)"
+    },
+    "repo": "black-forest-labs/flux-3-image-klein",
+    "params": "5.6B DiT + Qwen3-VL-4B",
+    "license": "FLUX Kommunity License",
+    "licenseKind": "restricted",
+    "licenseNotice": {
+      "zh": "年总营收低于 500 万美元的个人与企业可免费商用与自托管，超限需商业授权；请先在 Hugging Face 接受 FLUX Kommunity License 并配置有访问权限的 Token，并遵守内容安全与 AI 标识要求。",
+      "en": "Free commercial use and self-hosting for individuals and businesses under US$5M gross annual revenue; higher revenue requires a commercial license. Accept the FLUX Kommunity License on Hugging Face and configure an authorized token."
+    },
+    "gated": true,
+    "gpus": 1,
+    "downloadGb": null,
+    "size": 1024,
+    "steps": 16,
+    "stepRange": {
+      "min": 4,
+      "max": 20,
+      "step": 1,
+      "fast": 8,
+      "balanced": 16,
+      "fine": 20
+    },
+    "cfg": 0,
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "fast",
+    "negativeHint": "",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "FLUX.3 Image Klein（5.6B 蒸馏，16 步免 CFG）：用自然连贯的长句具体描写主体神态、构图、空间位置、材质与光线；避免堆砌 hyper-realistic、8k 等易触发过锐的标签词和否定词；首轮开放 768/1024 纯文生图，短提示词建议配合工作台提示词增强扩写细节。",
+    "requiresRuntimePlan": true,
+    "loraLoader": "flux3",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsReference": false,
+    "supportsInpaint": false,
+    "inpaintOnly": false,
+    "supportsNegative": false,
+    "providers": [
+      "colab",
+      "private-worker"
+    ],
+    "sizeOptions": [
+      768,
+      1024
+    ],
+    "pipeline": {
+      "loader": "flux3",
+      "base": "black-forest-labs/flux-3-image-klein",
+      "dtype": "bf16",
+      "cpuOffload": true,
+      "deviceMap": null,
+      "lora": null,
+      "variant": null,
+      "accel": {},
+      "scheduler": null,
+      "downloadGb": 18.93,
+      "allowPatterns": [
+        "modular_model_index.json",
+        "text_encoder/chat_template.json",
+        "text_encoder/config.json",
+        "text_encoder/generation_config.json",
+        "text_encoder/merges.txt",
+        "text_encoder/model-00001-of-00002.safetensors",
+        "text_encoder/model-00002-of-00002.safetensors",
+        "text_encoder/model.safetensors.index.json",
+        "text_encoder/preprocessor_config.json",
+        "text_encoder/tokenizer.json",
+        "text_encoder/tokenizer_config.json",
+        "text_encoder/video_preprocessor_config.json",
+        "text_encoder/vocab.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+        "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+        "transformer/diffusion_pytorch_model.safetensors.index.json",
+        "vae/config.json",
+        "vae/diffusion_pytorch_model.safetensors"
+      ]
+    },
+    "runtimePlanSchemaVersion": 1,
+    "editions": [
+      {
+        "id": "distilled",
+        "source": {
+          "repo": "black-forest-labs/flux-3-image-klein",
+          "revision": "3b767ff9b5261d71645e2ec49d87d298d955238d",
+          "files": [
+            {
+              "path": "modular_model_index.json",
+              "bytes": 2115,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "b0ce87edf5923b7ea2dbde5bf182a69c90d522a5"
+              }
+            },
+            {
+              "path": "text_encoder/chat_template.json",
+              "bytes": 5502,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "e49e75bdda104c8de941eb20e0b3765184fb27bc"
+              }
+            },
+            {
+              "path": "text_encoder/config.json",
+              "bytes": 1505,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "22be8bb79043d39840ca5e70d7a2dab80311602c"
+              }
+            },
+            {
+              "path": "text_encoder/generation_config.json",
+              "bytes": 269,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "e116347d7ef42621c7a5957f82c015c38d939c1f"
+              }
+            },
+            {
+              "path": "text_encoder/merges.txt",
+              "bytes": 1671839,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "20024bfe7c83998e9aeaf98a0cd6a2ce6306c2f0"
+              }
+            },
+            {
+              "path": "text_encoder/model-00001-of-00002.safetensors",
+              "bytes": 4967229296,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "30a01a0556622645a3cce87b655bbbbbc1f170c196099f1b666c93202c3339a9"
+              }
+            },
+            {
+              "path": "text_encoder/model-00002-of-00002.safetensors",
+              "bytes": 3908490048,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "046296a2a387efb43b0c997d5833c789604d168834f6e0d3064bf7bb13d002a6"
+              }
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "bytes": 64742,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "3b52de97496e2f4501dfa92a87642f60db3e22a1"
+              }
+            },
+            {
+              "path": "text_encoder/preprocessor_config.json",
+              "bytes": 390,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "2ea84a437d448ff71b08df68fdd949d5cc4ebb64"
+              }
+            },
+            {
+              "path": "text_encoder/tokenizer.json",
+              "bytes": 7032403,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "c6cc1014128b19d1fc46b1d30a23e3b1d35db421"
+              }
+            },
+            {
+              "path": "text_encoder/tokenizer_config.json",
+              "bytes": 10868,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "d3d3763207692c78780f4bf42d4dadf49a5c8012"
+              }
+            },
+            {
+              "path": "text_encoder/video_preprocessor_config.json",
+              "bytes": 385,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "3ba673a5ad7d4d13f54155ecd38b2a94a6dac8fe"
+              }
+            },
+            {
+              "path": "text_encoder/vocab.json",
+              "bytes": 2776833,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "4783fe10ac3adce15ac8f358ef5462739852c569"
+              }
+            },
+            {
+              "path": "transformer/config.json",
+              "bytes": 436,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "84626bbb88a60c8904542727b500b6cdce2b918c"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+              "bytes": 9907529352,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "4f01de41470090586d7a25aa4aec93987724eae45db45b68de2b3f566f438a8b"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+              "bytes": 1189878064,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "6f6217ab2c7ce5ef177ec202f79d4c2ddab78111c4645030c8828ec615d5f02c"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "bytes": 37951,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "8f2daa0415e6bea35c8f7fb643058554050b3ed0"
+              }
+            },
+            {
+              "path": "vae/config.json",
+              "bytes": 808,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "2410d0e0a4b381022ad7ab0ac3007c3c8a5d010c"
+              }
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "bytes": 336213556,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5"
+              }
+            }
+          ]
+        },
+        "license": "FLUX Kommunity License",
+        "licenseKind": "restricted",
+        "gated": true
+      }
+    ],
+    "generationTiers": [
+      {
+        "id": "default",
+        "label": {
+          "zh": "默认",
+          "en": "Default"
+        },
+        "description": {
+          "zh": "16 步蒸馏文生图",
+          "en": "16-step distilled text-to-image"
+        },
+        "default": true,
+        "editions": [
+          "distilled"
+        ]
+      }
+    ],
+    "runtimePlans": [
+      {
+        "id": "distilled-cloud",
+        "revision": 1,
+        "editionId": "distilled",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "colab",
+          "private-worker"
+        ],
+        "legacyVariantId": "full",
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "loader": "flux3",
+          "backends": [
+            "cuda"
+          ],
+          "options": {
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "deviceMap": null,
+            "lora": null,
+            "variant": null,
+            "accel": {}
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "transformer"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "modular_model_index.json"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 16,
+          "cfg": 0,
+          "stepRange": {
+            "min": 4,
+            "max": 20,
+            "step": 1,
+            "fast": 8,
+            "balanced": 16,
+            "fine": 20
+          },
+          "cfgRange": null,
+          "scheduler": null
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": null,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 20320946362,
+          "basis": "unknown",
+          "sizes": [
+            768,
+            1024
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1280,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "full",
+            "auto"
+          ]
+        },
+        "digest": "82e76c1a06aacd1a646b465c07b1a0dfbfed24b6be01b7f35eb53d46e7196ae7"
+      }
+    ],
+    "runtimePolicy": {
+      "distilled-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 0,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
         }
       }
     }

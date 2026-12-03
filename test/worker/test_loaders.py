@@ -95,7 +95,7 @@ class LoaderRegistryBoundaryTest(DaemonUnitTest):
         self.assertEqual(d.SUPPORTED_INPAINT_LOADERS, d.LOADERS.inpaint_names())
         self.assertEqual(
             d.SUPPORTED_LOADERS,
-            ("sdxl", "sdxl-lora", "flux2", "anima", "zimage", "sana-sprint", "qwen-image-2.1", "chroma", "moss_image", "krea2"),
+            ("sdxl", "sdxl-lora", "flux2", "anima", "zimage", "sana-sprint", "qwen-image-2.1", "chroma", "moss_image", "krea2", "flux3"),
         )
         self.assertEqual(d.SUPPORTED_IMG2IMG_LOADERS, ("sdxl", "sdxl-lora", "zimage", "chroma"))
         # 局部重绘对 SDXL 与 Z-Image 开放：与垫图名单独立登记，互不连坐。

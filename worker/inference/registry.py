@@ -27,6 +27,7 @@ from worker.inference.loaders.diffusers import (
     ChromaLoader,
     DiffusersLoader,
     Flux2Loader,
+    Flux3Loader,
     Krea2Loader,
     MossImageLoader,
     QwenImage21Loader,
@@ -144,6 +145,7 @@ def default_registry() -> LoaderRegistry:
                 ChromaLoader(),
                 MossImageLoader(),
                 Krea2Loader(),
+                Flux3Loader(),
             )
         )
     return _DEFAULT_REGISTRY

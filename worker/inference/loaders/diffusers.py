@@ -960,6 +960,141 @@ class Krea2Loader(DiffusersLoader):
         return self._place_pipe(pipe, spec, used_device_map=False, log=log)
 
 
+class _Flux3PipelineAdapter:
+    """Adapt Diffusers ModularPipeline (FLUX.3 distilled) to the Worker pipe contract."""
+
+    def __init__(self, pipe, *, components_manager=None):
+        self._pipe = pipe
+        self._components_manager = components_manager
+
+    def __call__(
+        self,
+        prompt,
+        width: int = 1024,
+        height: int = 1024,
+        num_inference_steps: int = 16,
+        generator=None,
+    ):
+        import types
+
+        kwargs = {
+            "prompt": prompt,
+            "width": width,
+            "height": height,
+            "num_inference_steps": num_inference_steps,
+            "output": "images",
+        }
+        if generator is not None:
+            kwargs["generator"] = generator
+        result = self._pipe(**kwargs)
+        if hasattr(result, "images"):
+            return result
+        return types.SimpleNamespace(images=list(result))
+
+    def enable_model_cpu_offload(self):
+        if self._components_manager is not None:
+            offload = getattr(self._components_manager, "enable_auto_cpu_offload", None)
+            if callable(offload):
+                offload(device="cuda")
+                return
+        offload = getattr(self._pipe, "enable_model_cpu_offload", None)
+        if callable(offload):
+            offload()
+            return
+        raise RuntimeError("FLUX.3 ModularPipeline 缺少 ComponentsManager.enable_auto_cpu_offload")
+
+    def to(self, *args, **kwargs):
+        self._pipe.to(*args, **kwargs)
+        return self
+
+    def __getattr__(self, name: str):
+        return getattr(self._pipe, name)
+
+
+class Flux3Loader(DiffusersLoader):
+    """FLUX.3 Image Klein (5.6B DiT + Qwen3-VL-4B): Diffusers ModularPipeline, no remote code."""
+
+    name = "flux3"
+    default_dtype = "bf16"
+
+    @staticmethod
+    def _resolve_classes(error_cls=RuntimeError):
+        import diffusers
+
+        modular = getattr(diffusers, "ModularPipeline", None)
+        transformer = getattr(diffusers, "Flux3Transformer2DModel", None)
+        if modular is None or transformer is None:
+            raise error_cls(
+                "FLUX.3 Image Klein 需要包含 ModularPipeline 与 Flux3Transformer2DModel 的 diffusers 0.43.0 运行环境"
+            )
+        components_manager_cls = getattr(diffusers, "ComponentsManager", None)
+        if components_manager_cls is None:
+            try:
+                from diffusers.modular_pipelines import ComponentsManager as cm_cls
+
+                components_manager_cls = cm_cls
+            except Exception:
+                components_manager_cls = None
+        return modular, components_manager_cls
+
+    def load(self, spec, ctx):
+        # Fail before downloading ~18.93 GiB on an incompatible Worker environment.
+        self._resolve_classes(ctx.error_cls)
+        return super().load(spec, ctx)
+
+    def construct(
+        self,
+        spec,
+        *,
+        source,
+        local_lora_weight=None,
+        on_lora_download=None,
+        log=print,
+        error_cls=RuntimeError,
+        request_error_cls=ValueError,
+    ):
+        modular_cls, components_manager_cls = self._resolve_classes(error_cls)
+        import torch
+
+        dtype = self._resolve_dtype(spec, request_error_cls=request_error_cls)
+        vae_dtype = getattr(torch, "float32", dtype)
+        local_only = spec.get("maintainedPlan") is not None
+        components_manager = None
+        from_kwargs = {"trust_remote_code": False}
+        if local_only:
+            from_kwargs["local_files_only"] = True
+        if spec.get("cpuOffload") is True:
+            if components_manager_cls is None:
+                raise error_cls("FLUX.3 启用 cpuOffload 需要 diffusers ComponentsManager")
+            components_manager = components_manager_cls()
+            from_kwargs["components_manager"] = components_manager
+        try:
+            pipe = modular_cls.from_pretrained(source, **from_kwargs)
+            # ModularPipeline.blocks returns deepcopy(self._blocks); mutate _blocks directly.
+            blocks = getattr(pipe, "_blocks", None)
+            sub_blocks = getattr(blocks, "sub_blocks", None)
+            if isinstance(sub_blocks, dict):
+                sub_blocks.pop("prompt_upsampler", None)
+            component_names = ["text_encoder", "tokenizer", "transformer", "vae"]
+            load_kwargs = {
+                "names": component_names,
+                "pretrained_model_name_or_path": source,
+                "dtype": {"text_encoder": dtype, "transformer": dtype, "vae": vae_dtype},
+                "use_safetensors": {"text_encoder": True, "transformer": True, "vae": True},
+            }
+            if local_only:
+                load_kwargs["local_files_only"] = True
+            pipe.load_components(**load_kwargs)
+        except Exception as exc:
+            from pipeline_loader import is_gated_repo_error, is_oom_error
+
+            if is_oom_error(exc) or is_gated_repo_error(exc):
+                raise
+            raise error_cls(f"FLUX.3 组件加载失败：{short(exc)}") from exc
+        adapter = _Flux3PipelineAdapter(pipe, components_manager=components_manager)
+        return self._place_pipe(adapter, spec, used_device_map=False, log=log)
+
+
 class MossImageLoader(DiffusersLoader):
     """Load audited, bundled MOSS components; never execute snapshot Python."""
 

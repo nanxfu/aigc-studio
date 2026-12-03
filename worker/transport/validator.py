@@ -455,6 +455,7 @@ MESH3D_PIPELINE_LOADER = "mesh3d"
 MESH3D_MODELS: dict[str, tuple[str, bool, bool]] = {
     "hunyuan3d-2mini": ("tencent/Hunyuan3D-2mini", False, True),
     "hunyuan3d-2.1": ("tencent/Hunyuan3D-2.1", True, True),
+    "trellis2-4b": ("microsoft/TRELLIS.2-4B", True, True),
 }
 
 # 缺省模型 id（与契约 MESH3D.defaultModel 同值）。
@@ -772,7 +773,7 @@ def validate_generate_spec(  # noqa: ANN001
             raise RequestError(f"tasks[{index}].negative_prompt 最长 {neg_max} 个字符")
         width = _int_param(raw.get("width", 1024), f"tasks[{index}].width", width_min, width_max)
         height = _int_param(raw.get("height", 1024), f"tasks[{index}].height", height_min, height_max)
-        if loader in ("moss_image", "krea2") and (width % 16 or height % 16):
+        if loader in ("moss_image", "krea2", "flux3") and (width % 16 or height % 16):
             raise RequestError(f"tasks[{index}] 的宽高必须是 16 的倍数")
         steps = _int_param(raw.get("steps", 4), f"tasks[{index}].steps", steps_min, steps_max)
         raw_cfg = raw.get("cfg", 0.0)
