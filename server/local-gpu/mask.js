@@ -21,6 +21,9 @@ import { deflateSync, inflateSync } from 'node:zlib'
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const CHANNELS_OF = Object.freeze({ 0: 1, 2: 3, 4: 2, 6: 4 })
+/** 单张 PNG 解压输出上限：覆盖 8192² RGBA，同时挡住伪造 IHDR + 高压缩比 bomb。 */
+const MAX_DECODE_EDGE = 8192
+const MAX_DECODE_OUTPUT_BYTES = (MAX_DECODE_EDGE * 4 + 1) * MAX_DECODE_EDGE
 
 const CRC_TABLE = (() => {
   const table = new Int32Array(256)
@@ -163,6 +166,9 @@ function decodePng(buffer, label = 'PNG') {
   if (header.interlace !== 0) return { ok: false, message: `${label}不支持隔行 PNG` }
   const channels = CHANNELS_OF[header.colorType]
   if (!channels) return { ok: false, message: `${label}颜色类型不受支持（只接受灰度 / RGB / RGBA PNG）` }
+  if (header.width > MAX_DECODE_EDGE || header.height > MAX_DECODE_EDGE) {
+    return { ok: false, message: `${label} 尺寸过大` }
+  }
 
   // 收集 IDAT：从 IHDR 之后按块遍历。
   const chunks = []
@@ -179,9 +185,13 @@ function decodePng(buffer, label = 'PNG') {
   }
   if (chunks.length === 0) return { ok: false, message: `${label} PNG 缺少像素数据` }
 
+  const expectedBytes = (header.width * channels + 1) * header.height
+  if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > MAX_DECODE_OUTPUT_BYTES) {
+    return { ok: false, message: `${label} 尺寸过大` }
+  }
   let raw
   try {
-    raw = inflateSync(Buffer.concat(chunks))
+    raw = inflateSync(Buffer.concat(chunks), { maxOutputLength: expectedBytes })
   } catch {
     return { ok: false, message: `${label} PNG 像素数据损坏` }
   }

@@ -165,6 +165,32 @@ async function freeDiskBytes(path) {
   }
 }
 
+/** 已有模型启动时的最小运行 / 临时输出空间（下载空间由 setup.js 单独校验）。 */
+export const RUNTIME_DISK_MIN_BYTES = 1024 * 1024 * 1024
+export const RUNTIME_DISK_WARN_BYTES = 2 * 1024 * 1024 * 1024
+
+/**
+ * 判断已有模型是否值得因为磁盘余量拒绝启动。
+ *
+ * 关键：**不能拿模型自身体积当剩余空间门槛**。模型已经在磁盘上时，下载它不需要额外空间；
+ * 只需要留出推理期间的临时输出 / VAE 解码空间。下载新模型前的 `freeBytes >= missingBytes`
+ * 校验在 setup.js 里完成。
+ *
+ * @param {{ modelExists?: boolean, freeBytes?: number | null }} input
+ * @returns {{ ok: boolean, message?: string, warning?: string }}
+ */
+export function evaluateModelDiskHeadroom({ modelExists = false, freeBytes = null } = {}) {
+  if (!modelExists || !Number.isFinite(Number(freeBytes))) return { ok: true }
+  const free = Number(freeBytes)
+  if (free < RUNTIME_DISK_MIN_BYTES) {
+    return { ok: false, message: '模型所在磁盘余量不足（至少需要 1 GB 运行 / 临时空间）' }
+  }
+  if (free < RUNTIME_DISK_WARN_BYTES) {
+    return { ok: true, warning: '模型所在磁盘余量偏低（不足 2 GB），VAE 解码 / 临时输出可能失败' }
+  }
+  return { ok: true }
+}
+
 /**
  * 用 sd-server 自身列出设备（真实推理后端）。
  *
@@ -277,8 +303,10 @@ export async function probeLocalGpu(config, { env = process.env, timeoutMs = 150
   if (devicesResult.ok && !gpu) errors.push('没有找到可用的 Vulkan / CUDA 设备')
 
   const disk = await freeDiskBytes(safeConfig.modelPath)
-  if (disk && model.bytes !== null && disk.freeBytes < model.bytes) {
-    errors.push('模型所在磁盘余量不足')
+  if (disk) {
+    const headroom = evaluateModelDiskHeadroom({ modelExists: model.exists, freeBytes: disk.freeBytes })
+    if (!headroom.ok) errors.push(headroom.message)
+    else if (headroom.warning) warnings.push(headroom.warning)
   }
 
   return {
@@ -306,5 +334,12 @@ export async function probeLocalGpu(config, { env = process.env, timeoutMs = 150
   }
 }
 
-export const __test = { parseDeviceLines, parseVulkanInfoSummary, fileInfo, freeDiskBytes, enrichDevices }
+export const __test = {
+  parseDeviceLines,
+  parseVulkanInfoSummary,
+  fileInfo,
+  freeDiskBytes,
+  enrichDevices,
+  evaluateModelDiskHeadroom,
+}
 

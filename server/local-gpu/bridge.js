@@ -2,7 +2,7 @@
  * 本机 GPU 的 daemon v2 协议桥。
  *
  * `sd-server` 原生是 `/sdcpp/v1/*` 异步任务 API，而 Host 的 JobQueue 只会说
- * `/health`、`/generate`、`/job`、`/logs`、`/shutdown`。本文件把这层翻译收在一处，
+ * `/health`、`/generate`、`/job`、`/cancel`、`/logs`、`/shutdown`。本文件把这层翻译收在一处，
  * 从而让本机 GPU 复用既有会话状态机、队列、取消、落盘与错误文案，不再造第二条任务链路。
  *
  * 支持文生图、图生图（`init_image` + `strength`）、局部重绘（再加 `mask_image`）
@@ -15,7 +15,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 
-import { LIMITS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
+import { DEFAULT_PRESET, LIMITS, PRESETS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { generationPreviewOf } from '../../shared/generation-preview.js'
 import { resolveLocalGpuModel } from './config.js'
@@ -72,6 +72,29 @@ function imageInfoOf(base64) {
 
 function invalidRequest(message) {
   return { ok: false, status: 400, code: 'invalid_request', message }
+}
+
+/** 取某个本机预设的契约约束；缺省 preset 走产品默认项，未知 id 不静默套用别的模型。 */
+function modelConstraintsOf(presetId) {
+  const id = typeof presetId === 'string' ? presetId.trim() : ''
+  const preset = id
+    ? PRESETS.find((item) => item.id === id)
+    : PRESETS.find((item) => item.id === DEFAULT_PRESET)
+  return {
+    preset,
+    sizeStep: preset?.sizeStep ?? LIMITS.width.step,
+    promptMaxChars: preset?.promptMaxChars ?? LIMITS.prompt.maxChars,
+    stepsRange: preset?.stepsRange ?? { min: LIMITS.steps.min, max: LIMITS.steps.max },
+    cfgRange: preset?.cfgRange ?? { min: LIMITS.cfg.min, max: LIMITS.cfg.max },
+    operations: preset?.supportedOperations ?? {},
+  }
+}
+
+function modelRuntimeChanged(resolvedModel, currentConfig) {
+  if (!resolvedModel) return false
+  const paths = ['modelPath', 'vaePath', 'llmPath', 'llmVisionPath', 'clipLPath', 'clipGPath', 't5xxlPath', 'tokenizerPath']
+  return paths.some((key) => (resolvedModel[key] || '') !== (currentConfig?.[key] || ''))
+    || Boolean(resolvedModel.splitDiffusion) !== Boolean(currentConfig?.splitDiffusion)
 }
 
 function json(res, status, payload) {
@@ -136,8 +159,12 @@ export function buildSdRequest(payload, {
   loraPath = '',
   presetId = '',
   previewMethod = 'proj',
-  allowNativeReferences = localGpuAssetOf(presetId)?.supportsReference === true,
+  allowNativeReferences = null,
 } = {}) {
+  const constraints = modelConstraintsOf(presetId)
+  const nativeReferencesAllowed = allowNativeReferences === null
+    ? constraints.operations.reference === true
+    : allowNativeReferences === true
   if (!isPlainObject(payload)) {
     return { ok: false, status: 400, code: 'invalid_request', message: '请求体必须是 JSON 对象' }
   }
@@ -159,7 +186,7 @@ export function buildSdRequest(payload, {
   }
   let nativeReferenceImages = null
   if (payload.referenceImages !== undefined && payload.referenceImages !== null) {
-    if (allowNativeReferences !== true) {
+    if (!nativeReferencesAllowed) {
       return {
         ok: false,
         status: 400,
@@ -223,14 +250,20 @@ export function buildSdRequest(payload, {
   if (!prompt) {
     return { ok: false, status: 400, code: 'invalid_request', message: '提示词不能为空' }
   }
+  if (prompt.length > constraints.promptMaxChars) {
+    return invalidRequest(`提示词最长 ${constraints.promptMaxChars} 个字符`)
+  }
   const width = Math.round(finiteNumber(task.width) ?? 0)
   const height = Math.round(finiteNumber(task.height) ?? 0)
   const steps = Math.round(finiteNumber(task.steps) ?? 0)
   if (width < 64 || width > 4096 || height < 64 || height > 4096) {
     return { ok: false, status: 400, code: 'invalid_request', message: '本机 GPU 画幅必须在 64~4096 之间' }
   }
-  if (steps < 1 || steps > 1000) {
-    return { ok: false, status: 400, code: 'invalid_request', message: '本机 GPU 步数必须在 1~1000 之间' }
+  if (width % constraints.sizeStep || height % constraints.sizeStep) {
+    return invalidRequest(`画幅宽高必须是 ${constraints.sizeStep} 的倍数`)
+  }
+  if (steps < constraints.stepsRange.min || steps > constraints.stepsRange.max) {
+    return invalidRequest(`本机 GPU 步数必须在 ${constraints.stepsRange.min}~${constraints.stepsRange.max} 之间`)
   }
 
   // 图生图 / 局部重绘：参考图与蒙版都必须先在这里判定，失败时连桥都不用起。
@@ -239,6 +272,16 @@ export function buildSdRequest(payload, {
   let maskImage = ''
   let strength = null
   if (reference) {
+    const mask = base64Of(reference.mask_b64)
+    const operation = mask ? 'inpaint' : 'img2img'
+    if (constraints.operations[operation] !== true) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'capability_missing',
+        message: operation === 'inpaint' ? '当前本机模型不支持局部重绘' : '当前本机模型不支持垫图重绘',
+      }
+    }
     initImage = base64Of(reference.image_b64)
     const info = imageInfoOf(initImage)
     if (!info.ok) {
@@ -247,7 +290,6 @@ export function buildSdRequest(payload, {
     if (info.bytes > LIMITS.reference.maxBytes) {
       return invalidRequest(`参考图超过 ${REFERENCE_LIMIT_MB} MB 上限，请压缩后重试`)
     }
-    const mask = base64Of(reference.mask_b64)
     if (mask) {
       const maskInfo = imageInfoOf(mask)
       // 蒙版只接受 PNG（客户端 canvas 导出）；JPEG 的有损压缩会把黑白边缘糊掉。
@@ -277,6 +319,9 @@ export function buildSdRequest(payload, {
   }
 
   const cfg = finiteNumber(task.cfg)
+  if (cfg !== null && (cfg < constraints.cfgRange.min || cfg > constraints.cfgRange.max)) {
+    return invalidRequest(`本机 GPU CFG 必须在 ${constraints.cfgRange.min}~${constraints.cfgRange.max} 之间`)
+  }
   const seed = Math.round(finiteNumber(task.seed) ?? -1)
   const loraScale = finiteNumber(rawLora?.scale)
   return {
@@ -337,10 +382,14 @@ function progressOf(sdJob, record) {
 function errorOfSdJob(sdJob) {
   const message = sdJob?.error?.message ?? sdJob?.error ?? '本机 GPU 生成失败'
   const text = String(message)
-  const code = /out of memory|OOM|VK_ERROR_OUT_OF_DEVICE_MEMORY|failed to allocate/i.test(text)
+  const code = isOomError(text)
     ? 'oom'
     : 'generation_failed'
   return { code, message: text.slice(0, 1200) }
+}
+
+function isOomError(error) {
+  return /out of memory|OOM|VK_ERROR_OUT_OF_DEVICE_MEMORY|failed to allocate/i.test(String(error?.message ?? error ?? ''))
 }
 
 function previewOfSdJob(sdJob, record) {
@@ -430,6 +479,7 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
       ? 'ROCm'
       : 'Vulkan'
   const asset = localGpuAssetOf(config?.defaultPreset || config?.presetId, config?.defaultVariantId)
+  const operations = modelConstraintsOf(config?.defaultPreset || config?.presetId).operations
   return {
     ok: true,
     phase: ready ? 'ready' : health?.phase === 'error' ? 'error' : 'loading',
@@ -460,11 +510,10 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
       artifact_range: false,
       tools: ['generate'],
       loaders: [asset?.loader || 'sdxl'],
-      // 锁定版 stable-diffusion.cpp 的 FLUX.2 Klein 配方开放 ref_images。
-      reference: asset?.supportsReference === true,
-      // 局部重绘（`mask_image`）是 sd.cpp 的通用能力：非 inpaint 专用权重也能按蒙版重绘
-      // （真机验证：RealVisXL V5 Lightning + 蒙版）。
-      inpaint: true,
+      // 能力位来自模型契约，不再按引擎能力或 loader 字符串推断。
+      img2img: operations.img2img === true,
+      reference: operations.reference === true,
+      inpaint: operations.inpaint === true,
       maintained_plans: true,
     },
   }
@@ -488,6 +537,7 @@ export function createLocalGpuBridge({
   token = '',
   onShutdown = null,
   onEnsureModel = null,
+  onOomDowngrade = null,
   resolveModel = null,
   ensureLora = null,
 } = {}) {
@@ -547,14 +597,7 @@ export function createLocalGpuBridge({
         try { await verifyLocalRuntimePlan(binding, currentConfig, resolvedModel) }
         catch (error) { return { ok: false, status: 400, code: error.code, message: error.message } }
       }
-      const changed =
-        resolvedModel.modelPath !== currentConfig?.modelPath
-        || (resolvedModel.vaePath || '') !== (currentConfig?.vaePath || '')
-        || (resolvedModel.llmPath || '') !== (currentConfig?.llmPath || '')
-        || (resolvedModel.llmVisionPath || '') !== (currentConfig?.llmVisionPath || '')
-        || (resolvedModel.clipLPath || '') !== (currentConfig?.clipLPath || '')
-        || (resolvedModel.clipGPath || '') !== (currentConfig?.clipGPath || '')
-        || (resolvedModel.t5xxlPath || '') !== (currentConfig?.t5xxlPath || '')
+      const changed = modelRuntimeChanged(resolvedModel, currentConfig)
       if (typeof onEnsureModel === 'function' && changed) {
         const switched = await onEnsureModel(presetId, resolvedModel)
         if (switched?.runtime) currentRuntime = switched.runtime
@@ -562,9 +605,7 @@ export function createLocalGpuBridge({
       }
     }
     const asset = localGpuAssetOf(effectivePresetId, variantId)
-    const resolvedLoader = resolvedModel?.loader || resolvedModel?.pipeline?.loader
-    const nativeReferencesSupported = asset?.supportsReference === true
-      && (resolvedLoader ? ['flux2', 'qwen-image-2.1'].includes(resolvedLoader) : true)
+    const nativeReferencesSupported = modelConstraintsOf(effectivePresetId).operations.reference === true
     let loraPath = ''
     const requestedLora = body?.pipeline?.styleLora || (isPlainObject(body?.pipeline?.lora) ? body.pipeline.lora : null)
     if (requestedLora) {
@@ -595,7 +636,9 @@ export function createLocalGpuBridge({
     const integrated = currentRuntime?.hardware?.isIntegrated === true || currentRuntime?.gpu?.isIntegrated === true
     const vaeTiling = typeof currentConfig?.vaeTiling === 'boolean'
       ? currentConfig.vaeTiling
-      : !(Number.isFinite(vramMb) && vramMb >= 12000 && !integrated)
+      : typeof currentRuntime?.tuning?.vaeTiling === 'boolean'
+        ? currentRuntime.tuning.vaeTiling
+        : !(Number.isFinite(vramMb) && vramMb >= 12000 && !integrated)
     const parsed = buildSdRequest(body, {
       sampling: binding ? binding.sampling.scheduler : asset?.sampling,
       vaeTiling,
@@ -629,23 +672,51 @@ export function createLocalGpuBridge({
       result: null,
       error: null,
       lastProgress: null,
+      request: parsed.request,
+      presetId,
+      variantId,
+      resolvedModel,
+      oomRetried: false,
     }
     jobs.set(jobId, record)
     log?.info?.(`local_gpu_submit jobId=${jobId} size=${record.width}x${record.height} steps=${record.steps}`)
     void (async () => {
+      let submitted = null
+      let failure = null
       try {
-        const submitted = await currentRuntime.submit(parsed.request)
+        submitted = await currentRuntime.submit(parsed.request)
+      } catch (error) {
+        failure = error
+      }
+      if (failure && isOomError(failure) && !record.oomRetried && typeof onOomDowngrade === 'function') {
+        record.oomRetried = true
+        try {
+          const downgraded = await onOomDowngrade({ presetId, variantId, resolvedModel, error: failure })
+          if (downgraded) {
+            if (downgraded.runtime) currentRuntime = downgraded.runtime
+            if (downgraded.config) currentConfig = downgraded.config
+            if (downgraded.tuning?.vaeTiling !== false && parsed.request.vae_tiling_params) {
+              parsed.request.vae_tiling_params.enabled = true
+            }
+            submitted = await currentRuntime.submit(parsed.request)
+            failure = null
+            log?.warn?.(`local_gpu_oom_retry jobId=${jobId} level=${downgraded.tuning?.level ?? 'unknown'}`)
+          }
+        } catch (error) {
+          failure = error
+        }
+      }
+      if (!failure) {
         record.sdJobId = submitted?.id ?? null
         record.status = 'running'
-        if (!record.sdJobId) throw new Error('sd-server 没有返回任务 id')
-      } catch (error) {
+        if (!record.sdJobId) failure = new Error('sd-server 没有返回任务 id')
+      }
+      if (failure) {
         record.status = 'failed'
         record.completedAt = Date.now()
         record.error = {
-          code: /out of memory|OOM|failed to allocate/i.test(String(error?.message))
-            ? 'oom'
-            : 'generation_failed',
-          message: String(error?.message ?? error).slice(0, 1200),
+          code: isOomError(failure) ? 'oom' : 'generation_failed',
+          message: String(failure?.message ?? failure).slice(0, 1200),
         }
         log?.warn(`local_gpu_submit_failed jobId=${jobId} code=${record.error.code}`)
       }
@@ -688,9 +759,7 @@ export function createLocalGpuBridge({
         status: 'failed',
         job_id: id,
         error: {
-          code: /out of memory|OOM|failed to allocate/i.test(String(error?.message))
-            ? 'oom'
-            : 'generation_failed',
+          code: isOomError(error) ? 'oom' : 'generation_failed',
           message: `本机 GPU 任务状态读取失败：${String(error?.message ?? error).slice(0, 1000)}`,
         },
         progress: record.lastProgress ?? { done: 0, total: 1 },
@@ -703,12 +772,88 @@ export function createLocalGpuBridge({
     const mapped = mapSdJobToRemote(sdJob, record)
     record.lastProgress = mapped.progress ?? null
     record.preview = mapped.status === 'running' ? mapped.preview ?? null : null
+    if (
+      mapped.status === 'failed'
+      && mapped.error?.code === 'oom'
+      && !record.oomRetried
+      && record.request
+      && typeof onOomDowngrade === 'function'
+    ) {
+      record.oomRetried = true
+      try {
+        const downgraded = await onOomDowngrade({
+          presetId: record.presetId,
+          variantId: record.variantId,
+          resolvedModel: record.resolvedModel,
+          error: new Error(mapped.error.message),
+        })
+        if (downgraded) {
+          if (downgraded.runtime) currentRuntime = downgraded.runtime
+          if (downgraded.config) currentConfig = downgraded.config
+          if (downgraded.tuning?.vaeTiling !== false && record.request.vae_tiling_params) {
+            record.request.vae_tiling_params.enabled = true
+          }
+          const resubmitted = await currentRuntime.submit(record.request)
+          if (resubmitted?.id) {
+            record.sdJobId = resubmitted.id
+            record.status = 'running'
+            record.result = null
+            record.error = null
+            record.lastProgress = null
+            record.preview = null
+            log?.warn?.(`local_gpu_oom_retry jobId=${id} level=${downgraded.tuning?.level ?? 'unknown'}`)
+            return {
+              ok: true,
+              job: {
+                status: 'running',
+                job_id: id,
+                progress: { done: 0, total: 1, step: 0, steps: record.steps },
+              },
+            }
+          }
+        }
+      } catch (error) {
+        log?.warn?.(`local_gpu_oom_retry_failed jobId=${id} message=${String(error?.message ?? error).slice(0, 300)}`)
+      }
+    }
     if (mapped.status === 'done' || mapped.status === 'failed') {
       record.status = mapped.status
       record.completedAt = Date.now()
       record.result = mapped
     }
     return { ok: true, job: mapped }
+  }
+
+  async function cancelJob(rawId) {
+    const id = typeof rawId === 'string' ? rawId.trim() : ''
+    if (!id) return { ok: false, status: 400, code: 'invalid_request', message: '缺少要取消的 id' }
+    const record = jobs.get(id)
+    if (record) {
+      if (record.status === 'done' || record.status === 'failed') {
+        return { ok: false, status: 409, code: 'job_not_cancellable', message: '本机 GPU 任务已经结束' }
+      }
+      if (!record.sdJobId) {
+        return { ok: false, status: 409, code: 'job_not_cancellable', message: '本机 GPU 任务尚未提交到引擎，请稍后重试' }
+      }
+    } else if (id.startsWith('j_')) {
+      return { ok: false, status: 404, code: 'unknown_job', message: '本机 GPU 任务不存在或已过期' }
+    }
+    const sdJobId = record?.sdJobId || id
+    const cancel = currentRuntime?.cancel
+    if (typeof cancel !== 'function') {
+      return { ok: false, status: 409, code: 'cancel_unsupported', message: '当前本机 GPU 引擎不支持取消' }
+    }
+    let cancelled = false
+    try {
+      cancelled = await cancel(sdJobId)
+    } catch {
+      cancelled = false
+    }
+    if (cancelled !== true) {
+      return { ok: false, status: 409, code: 'cancel_failed', message: `本机 GPU 引擎无法取消任务 ${sdJobId}` }
+    }
+    if (record) record.cancelRequested = true
+    return { ok: true, cancelled: true }
   }
 
   async function handler(req, res) {
@@ -745,6 +890,22 @@ export function createLocalGpuBridge({
           return
         }
         json(res, 200, snapshot.job)
+        return
+      }
+      if (pathname === '/cancel' && req.method === 'POST') {
+        let body
+        try {
+          body = JSON.parse((await readBody(req)) || '{}')
+        } catch {
+          fail(res, 400, 'invalid_request', '请求体必须是 JSON 对象')
+          return
+        }
+        const cancelled = await cancelJob(body?.id)
+        if (!cancelled.ok) {
+          fail(res, cancelled.status, cancelled.code, cancelled.message)
+          return
+        }
+        json(res, 200, { ok: true, cancelled: true })
         return
       }
       if (pathname === '/logs' && req.method === 'GET') {

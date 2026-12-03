@@ -28,6 +28,8 @@ export function SettingsLocalGpuSection({
   disabled = false,
   onProbe,
   onOpenLocalModels = null,
+  onResetRuntimeTuning = null,
+  resettingRuntimeTuning = false,
 }) {
   const engineReady = Boolean(view && (view.engineReady || view.ok))
   const setupBusy = setupWorking || ['probing', 'checking', 'downloading', 'saving'].includes(setup?.phase)
@@ -49,6 +51,22 @@ export function SettingsLocalGpuSection({
 
       {view?.overrideByEnv ? (
         <p className="ofs-settings-hint">{t('studio.settings.localGpu.envLocked')}</p>
+      ) : null}
+
+      {view?.runtimeTuning?.message ? (
+        <div className="ofs-settings-hint ofs-local-gpu-tuning" role="status">
+          <span>{view.runtimeTuning.message}</span>
+          {typeof onResetRuntimeTuning === 'function' ? (
+            <button
+              type="button"
+              className="ofs-chip"
+              onClick={onResetRuntimeTuning}
+              disabled={resettingRuntimeTuning}
+            >
+              {t('studio.settings.localGpu.resetTuning')}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {setupBusy || (!engineReady && setup?.supported) ? (

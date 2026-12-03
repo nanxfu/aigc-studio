@@ -200,10 +200,25 @@ export function createLocalGpuSetup({
         freeBytes = Number(info.bavail) * Number(info.bsize)
       }
     } catch {}
-    const targetBytes = asset?.available
-      ? (await Promise.all(asset.files.map(async (file) => (await fileBytes(join(dir, file.file))) === file.bytes ? 0 : file.bytes))).reduce((sum, bytes) => sum + bytes, 0)
-      : 0
-    const totalBytes = state.phase !== 'idle' && state.presetId === presetId ? state.totalBytes : engineBytes + targetBytes
+    let totalModelBytes = 0
+    let existingModelBytes = 0
+    let missingModelBytes = 0
+    if (asset?.available) {
+      for (const file of asset.files ?? []) {
+        totalModelBytes += file.bytes
+        const existing = await cachedFileBytes(join(dir, file.file))
+        if (existing === file.bytes) existingModelBytes += file.bytes
+        else missingModelBytes += file.bytes
+      }
+    }
+    // 下载进行中沿用 state 的「剩余工作量」口径（engineBytesNeeded + missingBytes），
+    // 保证进度条从 0 走到 100%；空闲 / 完成态统一为「引擎 + 模型总大小」，
+    // downloadedBytes 则是磁盘上已经就绪的字节数，避免把待下载量当成已下载量。
+    const activeState = state.phase !== 'idle' && state.presetId === presetId
+    const totalBytes = activeState ? state.totalBytes : engineBytes + totalModelBytes
+    const downloadedBytes = activeState
+      ? state.downloadedBytes
+      : existingModelBytes
     return {
       supported,
       phase: reportingActive ? 'busy' : (presetId && state.presetId !== presetId ? (requestedReady ? 'ready' : 'idle') : state.phase),
@@ -214,7 +229,9 @@ export function createLocalGpuSetup({
       engineBytes,
       available: asset ? asset.available !== false : true,
       totalBytes,
-      downloadedBytes: state.phase !== 'idle' ? state.downloadedBytes : engineBytes ? 0 : targetBytes,
+      downloadedBytes,
+      existingBytes: existingModelBytes,
+      missingBytes: missingModelBytes,
       freeBytes,
       dir,
       models,

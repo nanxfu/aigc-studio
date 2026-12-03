@@ -43,6 +43,48 @@ export async function localGpuEngineReady(destination, backend = 'vulkan') {
 }
 
 /**
+ * 用已校验的新运行时替换目标目录。
+ *
+ * 旧目录先改名为 `.previous`，新目录就位后才删除；新目录 rename 失败时把旧目录改回来，
+ * 避免进程在「已删旧引擎、未装新引擎」之间崩溃后留下不可恢复的空目录。
+ */
+export async function replaceEngineDirectory(runtime, destination) {
+  const backup = `${destination}.previous`
+  let hadPrevious = false
+  try {
+    hadPrevious = (await stat(destination)).isDirectory()
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  if (!hadPrevious) {
+    // A crash can happen after destination -> .previous but before the new
+    // runtime -> destination rename. Restore that sole copy before touching it.
+    try {
+      if ((await stat(backup)).isDirectory()) {
+        await rename(backup, destination)
+        hadPrevious = true
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
+  } else {
+    await rm(backup, { recursive: true, force: true })
+  }
+  if (hadPrevious) await rename(destination, backup)
+  try {
+    await rename(runtime, destination)
+  } catch (error) {
+    if (hadPrevious) {
+      await rename(backup, destination).catch((rollbackError) => {
+        error.rollbackError = rollbackError
+      })
+    }
+    throw error
+  }
+  if (hadPrevious) await rm(backup, { recursive: true, force: true }).catch(() => {})
+}
+
+/**
  * 准备 Vulkan / CUDA 引擎。CUDA 需要同时拉取官方 cudart 运行库。
  * 所有归档先校验 SHA-256，再解压并只复制运行所需二进制到目标目录。
  */
@@ -105,12 +147,7 @@ export async function prepareLocalGpuEngine(destination, {
         if (error?.code !== 'ENOENT') throw error
       }
     }))
-    const backup = `${destination}.previous`
-    await rm(backup, { recursive: true, force: true })
-    if (await fileBytes(join(destination, 'sd-server.exe'))) {
-      await rm(destination, { recursive: true, force: true })
-    }
-    await rename(runtime, destination)
+    await replaceEngineDirectory(runtime, destination)
     onProgress?.(totalBytes, totalBytes)
     return destination
   } finally {

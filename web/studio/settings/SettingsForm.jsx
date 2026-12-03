@@ -207,6 +207,8 @@ export function SettingsForm({
   onCancelLocalGpuSetup,
   localGpuSetup,
   localGpuSetupWorking,
+  onResetLocalGpuRuntimeTuning = null,
+  resettingLocalGpuRuntimeTuning = false,
   saving,
   onOpenLocalModels = null,
   focusToken = false,
@@ -362,6 +364,8 @@ export function SettingsForm({
           disabled={saving}
           onProbe={onProbeLocalGpu}
           onOpenLocalModels={onOpenLocalModels}
+          onResetRuntimeTuning={onResetLocalGpuRuntimeTuning}
+          resettingRuntimeTuning={resettingLocalGpuRuntimeTuning}
         />
       ) : null}
 

@@ -38,6 +38,7 @@ const DEFAULTS = Object.freeze({
   idleTimeoutSec: 300,
   paramsBackend: 'auto',
   vaeTiling: null,
+  offloadToCpu: null,
   extraArgs: [],
 })
 
@@ -70,6 +71,27 @@ function normalizeExtraArgs(value) {
     .slice(0, 32)
 }
 
+/**
+ * OOM 自动降档后的持久化覆盖。只接受 sd-server 实际支持的三个开关，
+ * 并保留一条给 UI 展示的短消息；`null` 表示清除。
+ */
+function normalizeRuntimeTuning(value) {
+  if (!isPlainObject(value)) return null
+  const out = {}
+  if (['cpu', 'disk'].includes(value.paramsBackend)) out.paramsBackend = value.paramsBackend
+  if (typeof value.vaeTiling === 'boolean') out.vaeTiling = value.vaeTiling
+  if (typeof value.offloadToCpu === 'boolean') out.offloadToCpu = value.offloadToCpu
+  const level = cleanString(value.level)
+  if (level) out.level = level.slice(0, 40)
+  const source = cleanString(value.source)
+  if (source) out.source = source.slice(0, 40)
+  const message = cleanString(value.message)
+  if (message) out.message = message.slice(0, 400)
+  const updatedAt = cleanString(value.updatedAt)
+  if (updatedAt) out.updatedAt = updatedAt.slice(0, 40)
+  return Object.keys(out).length > 0 ? out : null
+}
+
 function normalizeModelEntries(rawModels, baseDir) {
   if (!isPlainObject(rawModels)) return {}
   const out = {}
@@ -84,6 +106,8 @@ function normalizeModelEntries(rawModels, baseDir) {
       const value = resolvePath(entry[key], baseDir)
       if (value) next[key] = value
     }
+    const runtimeTuning = normalizeRuntimeTuning(entry.runtimeTuning)
+    if (runtimeTuning) next.runtimeTuning = runtimeTuning
     out[id] = next
   }
   return out
@@ -168,7 +192,9 @@ export function normalizeLocalGpuConfig(raw, { baseDir = process.cwd() } = {}) {
     idleTimeoutSec: normalizeInt(source.idleTimeoutSec, DEFAULTS.idleTimeoutSec, 60, 3600),
     paramsBackend,
     vaeTiling: typeof source.vaeTiling === 'boolean' ? source.vaeTiling : DEFAULTS.vaeTiling,
+    offloadToCpu: typeof source.offloadToCpu === 'boolean' ? source.offloadToCpu : DEFAULTS.offloadToCpu,
     extraArgs: normalizeExtraArgs(source.extraArgs),
+    runtimeTuning: normalizeRuntimeTuning(source.runtimeTuning),
     // 指向文件所在目录，方便排障面板展示；不是新的配置字段。
     baseDir: serverPath ? dirname(serverPath) : baseDir,
   }
@@ -283,6 +309,7 @@ export function resolveLocalGpuModel(config, presetId = '', variantId = '') {
       modelPath: entry.modelPath,
       vaePath: entry.vaePath || '',
       splitDiffusion: Boolean(asset?.splitDiffusion || Object.keys(extra).length > 0),
+      ...(entry.runtimeTuning ? { runtimeTuning: entry.runtimeTuning } : {}),
       ...extra,
     }
   }
@@ -302,6 +329,7 @@ export function resolveLocalGpuModel(config, presetId = '', variantId = '') {
       modelPath: config.modelPath,
       vaePath: config.vaePath || '',
       splitDiffusion: Boolean(config.splitDiffusion || asset?.splitDiffusion || Object.keys(extra).length > 0),
+      ...(config.runtimeTuning ? { runtimeTuning: config.runtimeTuning } : {}),
       ...extra,
     }
   }
@@ -313,6 +341,7 @@ export function publicLocalGpuView(result) {
   const config = result?.config ?? normalizeLocalGpuConfig({}).config
   const engineReady = Boolean(result?.engineReady ?? result?.ok)
   const modelStates = {}
+  const runtimeTunings = {}
   const readyFiles = new Set()
   for (const [id, entry] of Object.entries(config.models ?? {})) {
     const modelAsset = localGpuAssetOf(id)
@@ -333,7 +362,13 @@ export function publicLocalGpuView(result) {
         return false
       }
     })
-    modelStates[id] = { ready, available: modelAsset?.available !== false }
+    const runtimeTuning = normalizeRuntimeTuning(entry.runtimeTuning)
+    modelStates[id] = {
+      ready,
+      available: modelAsset?.available !== false,
+      ...(runtimeTuning ? { runtimeTuning } : {}),
+    }
+    if (runtimeTuning) runtimeTunings[id] = runtimeTuning
     if (ready) {
       for (const name of existing) readyFiles.add(name)
     }
@@ -351,6 +386,12 @@ export function publicLocalGpuView(result) {
   const configuredPresets = [...new Set(Object.entries(modelStates)
     .filter(([, state]) => state.ready)
     .map(([id]) => id.split('::')[0]))]
+  const activeKey = localGpuModelKeyOf(config.defaultPreset || LOCAL_GPU_DEFAULT_PRESET, config.defaultVariantId)
+  const activeEntry = isPlainObject(config.models?.[activeKey]) ? config.models[activeKey] : null
+  const activeTuning = normalizeRuntimeTuning(
+    activeEntry ? activeEntry.runtimeTuning : config.runtimeTuning,
+  )
+  if (activeTuning) runtimeTunings[activeKey] = activeTuning
   const availableAssets = Object.values({ ...LOCAL_GPU_MODEL_ASSETS, ...LOCAL_GPU_VARIANT_ASSETS })
     .filter((item) => item.available)
     .map((item) => ({
@@ -384,6 +425,11 @@ export function publicLocalGpuView(result) {
     threads: config.threads ?? DEFAULTS.threads,
     idleTimeoutSec: config.idleTimeoutSec ?? DEFAULTS.idleTimeoutSec,
     vaeTiling: typeof config.vaeTiling === 'boolean' ? config.vaeTiling : null,
+    offloadToCpu: typeof config.offloadToCpu === 'boolean' ? config.offloadToCpu : null,
+    runtimeTuning: activeTuning
+      ? { ...activeTuning, presetId: activeKey, resetSupported: true }
+      : null,
+    runtimeTunings,
   }
 }
 
@@ -473,23 +519,42 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
     if (typeof patch.vaeTiling === 'boolean') next.vaeTiling = patch.vaeTiling
     else delete next.vaeTiling
   }
+  if (Object.prototype.hasOwnProperty.call(patch, 'offloadToCpu')) {
+    if (typeof patch.offloadToCpu === 'boolean') next.offloadToCpu = patch.offloadToCpu
+    else delete next.offloadToCpu
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'runtimeTuning')) {
+    const runtimeTuning = normalizeRuntimeTuning(patch.runtimeTuning)
+    if (runtimeTuning) next.runtimeTuning = runtimeTuning
+    else delete next.runtimeTuning
+  }
   if (Object.prototype.hasOwnProperty.call(patch, 'models') && isPlainObject(patch.models)) {
-    const models = isPlainObject(currentFile.models) ? { ...currentFile.models } : {}
+    const models = isPlainObject(next.models) ? { ...next.models } : {}
     for (const [rawId, entry] of Object.entries(patch.models)) {
       const id = cleanString(rawId)
       if (!id || !isPlainObject(entry)) continue
-      const mPath = cleanString(entry.modelPath)
-      const vPath = cleanString(entry.vaePath)
+      const existing = isPlainObject(models[id]) ? models[id] : {}
+      const mPath = cleanString(entry.modelPath) || cleanString(existing.modelPath)
       if (!mPath) continue
-      models[id] = {
+      const nextEntry = {
+        ...existing,
         modelPath: mPath,
-        ...(vPath ? { vaePath: vPath } : {}),
-        ...Object.fromEntries(
-          EXTRA_MODEL_PATH_KEYS
-            .filter((key) => cleanString(entry[key]))
-            .map((key) => [key, cleanString(entry[key])]),
-        ),
       }
+      if (Object.prototype.hasOwnProperty.call(entry, 'vaePath')) {
+        if (cleanString(entry.vaePath)) nextEntry.vaePath = cleanString(entry.vaePath)
+        else delete nextEntry.vaePath
+      }
+      for (const key of EXTRA_MODEL_PATH_KEYS) {
+        if (!Object.prototype.hasOwnProperty.call(entry, key)) continue
+        if (cleanString(entry[key])) nextEntry[key] = cleanString(entry[key])
+        else delete nextEntry[key]
+      }
+      if (Object.prototype.hasOwnProperty.call(entry, 'runtimeTuning')) {
+        const runtimeTuning = normalizeRuntimeTuning(entry.runtimeTuning)
+        if (runtimeTuning) nextEntry.runtimeTuning = runtimeTuning
+        else delete nextEntry.runtimeTuning
+      }
+      models[id] = nextEntry
     }
     next.models = models
   }
@@ -504,6 +569,25 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
     }
     const activeAsset = localGpuAssetOf(next.defaultPreset, next.defaultVariantId)
     next.splitDiffusion = Boolean(activeAsset?.splitDiffusion || EXTRA_MODEL_PATH_KEYS.some((key) => activeEntry[key]))
+  }
+
+  if (patch.resetRuntimeTuning === true) {
+    const explicitPreset = cleanString(patch.presetId)
+    const explicitVariant = cleanString(patch.variantId)
+    const resetKey = localGpuModelKeyOf(
+      explicitPreset || next.defaultPreset || LOCAL_GPU_DEFAULT_PRESET,
+      explicitPreset ? explicitVariant : next.defaultVariantId,
+    )
+    if (resetKey && isPlainObject(next.models?.[resetKey])) {
+      const models = { ...next.models }
+      const entry = { ...models[resetKey] }
+      delete entry.runtimeTuning
+      models[resetKey] = entry
+      next.models = models
+    }
+    if (!explicitPreset || resetKey === localGpuModelKeyOf(next.defaultPreset || LOCAL_GPU_DEFAULT_PRESET, next.defaultVariantId)) {
+      delete next.runtimeTuning
+    }
   }
 
   if (managed && env.AIGC_STUDIO_BUNDLED_SD_DIR && patch.defaultPreset === LOCAL_GPU_DEFAULT_PRESET && patch.modelPath && isPlainObject(next.models)) {
@@ -575,6 +659,7 @@ export async function removeLocalGpuModelConfig({ root = '', key = '', env = pro
       delete next.vaePath
       for (const extraKey of EXTRA_MODEL_PATH_KEYS) delete next[extraKey]
       delete next.splitDiffusion
+      delete next.runtimeTuning
     }
   }
 
@@ -600,7 +685,16 @@ export function localGpuSignatureOf(config) {
     config?.threads ?? 0,
     config?.idleTimeoutSec ?? 0,
     config?.vaeTiling === true ? '1' : config?.vaeTiling === false ? '0' : 'auto',
+    config?.offloadToCpu === true ? '1' : config?.offloadToCpu === false ? '0' : 'auto',
     Array.isArray(config?.extraArgs) ? config.extraArgs.join('\u0000') : '',
+    config?.runtimeTuning
+      ? [
+          config.runtimeTuning.paramsBackend ?? '',
+          config.runtimeTuning.vaeTiling === true ? '1' : config.runtimeTuning.vaeTiling === false ? '0' : '',
+          config.runtimeTuning.offloadToCpu === true ? '1' : '',
+          config.runtimeTuning.level ?? '',
+        ].join(',')
+      : '',
   ].join('|')
 }
 

@@ -42,6 +42,9 @@ function builtinChecksumOf(lora) {
   return { bytes: Number(builtin.bytes), sha256: String(builtin.sha256).toLowerCase() }
 }
 
+/** 同一目标文件的并发准备工作共享一次，避免两个请求同时下载 / 覆盖 `.part`。 */
+const inflight = new Map()
+
 /**
  * 确保本机 `--lora-model-dir` 内存在指定 LoRA `.safetensors` 文件。
  * 已就绪直接复用（内置 LoRA 核验字节与 SHA-256），缺失时流式下载并原子落盘。
@@ -50,7 +53,8 @@ function builtinChecksumOf(lora) {
  * @param {{ loraDir: string, download?: Function, signal?: AbortSignal, log?: object }} options
  * @returns {Promise<{ path: string, absolutePath: string, downloaded: boolean }>}
  */
-export async function ensureLocalLora(rawLora, { loraDir = '', download = httpStream, signal, log, hfToken = '', store = null } = {}) {
+export async function ensureLocalLora(rawLora, options = {}) {
+  const { loraDir = '' } = options
   const dir = typeof loraDir === 'string' ? loraDir.trim() : ''
   if (!dir) throw new Error('本机 GPU 尚未配置 LoRA 目录')
   const norm = normalizeLoraSpec(rawLora)
@@ -60,6 +64,30 @@ export async function ensureLocalLora(rawLora, { loraDir = '', download = httpSt
   const lora = norm.value
   const relativePath = localLoraFilename(lora)
   const dest = join(dir, relativePath)
+  const existing = inflight.get(dest)
+  if (existing) return existing
+  const task = (async () => {
+    try {
+      return await prepareLocalLora(lora, { ...options, loraDir: dir, relativePath, dest })
+    } finally {
+      if (inflight.get(dest) === task) inflight.delete(dest)
+    }
+  })()
+  inflight.set(dest, task)
+  return task
+}
+
+async function prepareLocalLora(lora, {
+  loraDir,
+  relativePath,
+  dest,
+  download = httpStream,
+  signal,
+  log,
+  hfToken = '',
+  store = null,
+}) {
+  const dir = loraDir
   if (lora.source === 'local') {
     const imported = store?.resolve(lora.assetId)
     if (!imported) throw new Error('本地 LoRA 资产不存在，请重新导入')
@@ -83,11 +111,13 @@ export async function ensureLocalLora(rawLora, { loraDir = '', download = httpSt
 
   await mkdir(dir, { recursive: true })
   const partPath = `${dest}.part`
+  // 无校验和的远端 LoRA 无法证明旧 `.part` 的来源；复用后即使长度正确也可能被投毒。
+  if (!checksum) await rm(partPath, { force: true })
   const url = localLoraUrl(lora)
   log?.info?.(`local_gpu_lora_download repo=${lora.repo} weight=${lora.weight} dest=${relativePath}`)
   const receipt = await download(null, url, {
     destPath: partPath,
-    resume: true,
+    resume: Boolean(checksum),
     ...(hfToken ? { headers: { Authorization: `Bearer ${hfToken}` } } : {}),
     ...(checksum ? { maxBytes: checksum.bytes } : {}),
     timeoutMs: 30 * 60 * 1000,
@@ -101,6 +131,11 @@ export async function ensureLocalLora(rawLora, { loraDir = '', download = httpSt
     }
   } else if (!receipt || !(receipt.bytes > 0)) {
     throw new Error('LoRA 下载为空文件')
+  }
+  const partBytes = await fileSize(partPath)
+  if (!(partBytes > 0) || (receipt?.bytes > 0 && partBytes !== receipt.bytes)) {
+    await rm(partPath, { force: true })
+    throw new Error('LoRA 下载文件大小与回执不一致，已清理')
   }
   signal?.throwIfAborted?.()
   await rename(partPath, dest)

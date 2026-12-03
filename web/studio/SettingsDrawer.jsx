@@ -12,7 +12,7 @@
 import React from 'react'
 
 import { Icon } from './icons.jsx'
-import { fetchLocalGpuConfig, fetchLocalHardware, probeLocalGpuConfig } from '../api/localModels.js'
+import { fetchLocalGpuConfig, fetchLocalHardware, probeLocalGpuConfig, saveLocalGpuConfig } from '../api/localModels.js'
 import { fetchAppSettings, fetchLlmModels, fetchSettings, probeSalad, probeWorker, saveAppSettings, saveSettings } from '../api/resources.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { setLanguage } from '../i18n.js'
@@ -131,6 +131,7 @@ export function SettingsDrawer(props) {
   const [localGpuView, setLocalGpuView] = React.useState(null)
   const [localGpuProbe, setLocalGpuProbe] = React.useState(null)
   const [localGpuProbing, setLocalGpuProbing] = React.useState(false)
+  const [localGpuTuningResetting, setLocalGpuTuningResetting] = React.useState(false)
   const [localGpuHardware, setLocalGpuHardware] = React.useState(null)
   const refreshLocalGpuState = React.useCallback(async () => {
     try {
@@ -283,6 +284,20 @@ export function SettingsDrawer(props) {
   async function cancelLocalGpuSetup() {
     if (localGpuSetupWorking) return
     await gpuSetup.cancel()
+  }
+
+  async function resetLocalGpuRuntimeTuning() {
+    if (localGpuTuningResetting) return
+    setLocalGpuTuningResetting(true)
+    setSaveError(null)
+    const result = await saveLocalGpuConfig({ resetRuntimeTuning: true })
+    setLocalGpuTuningResetting(false)
+    if (result?.ok && result.config) {
+      setLocalGpuView(normalizeLocalGpuView(result.config))
+      try { compute?.refreshState?.() } catch {}
+      return
+    }
+    setSaveError({ code: result?.code || 'internal_error', message: result?.message || t('studio.settings.localGpu.resetTuningFailed') })
   }
 
   /**
@@ -766,6 +781,8 @@ export function SettingsDrawer(props) {
                     onProbeLocalGpu={testLocalGpu}
                     onPrepareLocalGpu={prepareLocalGpu}
                     onCancelLocalGpuSetup={cancelLocalGpuSetup}
+                    onResetLocalGpuRuntimeTuning={resetLocalGpuRuntimeTuning}
+                    resettingLocalGpuRuntimeTuning={localGpuTuningResetting}
                     onOpenLocalModels={() => {
                       pendingWorkshopRef.current = null
                       if (activeTab !== 'local-models') hasSwitchedTabRef.current = true

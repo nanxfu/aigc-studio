@@ -13,11 +13,12 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
 import { promisify } from 'node:util'
 
-import { matchGpuProfile } from '../../shared/gpu-benchmark.js'
+import { benchmarkModelById, matchGpuProfile } from '../../shared/gpu-benchmark.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { createLogger } from '../log.js'
 import { isIntegratedGpuName, pickPreferredDevice, probeLocalGpu } from './probe.js'
 
@@ -28,15 +29,253 @@ const START_TIMEOUT_MS = 60000
 const HEALTH_TIMEOUT_MS = 4000
 const MAX_RESTARTS = 2
 const LOG_LIMIT = 500
+const MIB = 1024 * 1024
+const ENCODER_PATH_KEYS = Object.freeze(['llmPath', 'llmVisionPath', 'clipLPath', 'clipGPath', 't5xxlPath', 'tokenizerPath'])
+
+/** 1024² 画幅下采样 / attention / 临时张量的保守显存余量。 */
+export const LOCAL_GPU_ACTIVATION_BASE_MB = 384
+/** 显存余量低于该比例时保持全速；超过后按 CPU offload / 磁盘换页降档。 */
+export const LOCAL_GPU_VRAM_COMFORT_RATIO = 0.88
+/** 超过该比例视为必须磁盘换页，否则会直接 OOM。 */
+export const LOCAL_GPU_VRAM_TIGHT_RATIO = 1.1
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function clampInt(value, min, max, fallback) {
   const number = Number(value)
   if (!Number.isFinite(number)) return fallback
   return Math.min(max, Math.max(min, Math.round(number)))
+}
+
+/**
+ * 画幅相关的激活 / 采样临时显存估算。1024² 为 384 MB，2048² 约 1.5 GB。
+ * 纯函数，供启动预算与离线测试共用。
+ */
+export function activationOverheadBytes(width = 1024, height = 1024) {
+  const pixels = Math.max(
+    256 * 256,
+    Math.min(4096 * 4096, Math.max(0, Number(width) || 0) * Math.max(0, Number(height) || 0) || 1024 * 1024),
+  )
+  const mb = Math.max(192, Math.round((LOCAL_GPU_ACTIVATION_BASE_MB * pixels) / (1024 * 1024)))
+  return mb * MIB
+}
+
+/**
+ * 模型启动显存预算。
+ *
+ * 优先使用 `gpu-benchmark` 的实测 / 字典档位（`ggufVramMb`），其次使用资产表的
+ * `minVramMb`，最后才回落到「模型 + 编码器 + VAE + 画幅激活余量」公式。
+ * 这样不会把 30 GB 的下载体积误当成常驻显存需求，也能覆盖未登记基准的新模型。
+ */
+export function localGpuBudgetOf({
+  modelBytes = 0,
+  encoderBytes = 0,
+  vaeBytes = 0,
+  width = 1024,
+  height = 1024,
+  presetId = '',
+  variantId = '',
+  profile = null,
+} = {}) {
+  const basePresetId = String(presetId || '').split('::')[0]
+  const activationBytes = activationOverheadBytes(width, height)
+  const weightBytes = Math.max(0, Number(modelBytes) || 0)
+    + Math.max(0, Number(encoderBytes) || 0)
+    + Math.max(0, Number(vaeBytes) || 0)
+  const formulaBytes = weightBytes + activationBytes
+  const benchmark = benchmarkModelById(basePresetId)
+  const benchmarkMatched = Boolean(profile && ['measured', 'dictionary'].includes(String(profile.vramSource || '')))
+  const benchmarkBytes = benchmarkMatched && Number(benchmark?.ggufVramMb) > 0
+    ? Number(benchmark.ggufVramMb) * MIB
+    : 0
+  const asset = localGpuAssetOf(presetId, variantId)
+  const assetBytes = Number(asset?.minVramMb) > 0 ? Number(asset.minVramMb) * MIB : 0
+  const requiredBytes = benchmarkBytes || assetBytes || formulaBytes
+  return {
+    modelBytes: Math.max(0, Number(modelBytes) || 0),
+    encoderBytes: Math.max(0, Number(encoderBytes) || 0),
+    vaeBytes: Math.max(0, Number(vaeBytes) || 0),
+    activationBytes,
+    weightBytes,
+    formulaBytes,
+    benchmarkBytes,
+    assetBytes,
+    requiredBytes,
+    requirementSource: benchmarkBytes ? 'benchmark' : assetBytes ? 'asset' : 'formula',
+    width,
+    height,
+    presetId: basePresetId,
+    variantId,
+  }
+}
+
+/**
+ * 根据显存与模型预算决定 `--params-backend` / `--offload-to-cpu` / `--vae-tiling`。
+ * 纯函数；显式用户配置在 `resolveLocalGpuTuning` 中覆盖这里的结果。
+ */
+export function decideLocalGpuTuning({
+  budget = null,
+  vramMb = null,
+  vramFreeMb = null,
+  integrated = false,
+  presetId = '',
+  variantId = '',
+  profile = null,
+  config = {},
+} = {}) {
+  const resolvedBudget = budget ?? localGpuBudgetOf({
+    modelBytes: config?.modelBytes,
+    encoderBytes: config?.encoderBytes,
+    vaeBytes: config?.vaeBytes,
+    width: config?.width ?? config?.generationWidth,
+    height: config?.height ?? config?.generationHeight,
+    presetId,
+    variantId,
+    profile,
+  })
+  const free = Number(vramFreeMb)
+  const total = Number(vramMb)
+  const availableMb = Number.isFinite(free) && free > 0
+    ? free
+    : Number.isFinite(total) && total > 0 ? total : 0
+  const availableBytes = availableMb * MIB
+  const requiredBytes = Math.max(0, Number(resolvedBudget.requiredBytes) || 0)
+  let level = 'full'
+  let paramsBackend = ''
+  let offloadToCpu = false
+  let vaeTiling = false
+  if (integrated) {
+    level = 'integrated'
+    paramsBackend = 'disk'
+    vaeTiling = true
+  } else if (!availableBytes) {
+    level = 'unknown'
+    paramsBackend = 'disk'
+    vaeTiling = true
+  } else if (requiredBytes > availableBytes * LOCAL_GPU_VRAM_TIGHT_RATIO) {
+    level = 'disk'
+    paramsBackend = 'disk'
+    offloadToCpu = true
+    vaeTiling = true
+  } else if (requiredBytes > availableBytes * LOCAL_GPU_VRAM_COMFORT_RATIO) {
+    level = 'balanced'
+    paramsBackend = 'cpu'
+    offloadToCpu = true
+    vaeTiling = true
+  }
+  return {
+    ...resolvedBudget,
+    level,
+    paramsBackend,
+    offloadToCpu,
+    vaeTiling,
+    availableMb,
+    availableBytes,
+    ratio: availableBytes > 0 ? requiredBytes / availableBytes : null,
+  }
+}
+
+/**
+ * 合并显式配置、OOM 持久化覆盖与自动预算。
+ *
+ * 优先级：显式 `paramsBackend` / `vaeTiling` / `offloadToCpu`（含 extraArgs）>
+ * `local-gpu.json` 中持久化的 `runtimeTuning` > 自动预算。
+ */
+export function resolveLocalGpuTuning({ config = {}, hardware = null, budget = null } = {}) {
+  const safeHardware = isPlainObject(hardware) ? hardware : {}
+  const presetId = config?.defaultPreset || config?.presetId || ''
+  const variantId = config?.defaultVariantId || ''
+  const auto = decideLocalGpuTuning({
+    budget,
+    vramMb: safeHardware.vramMb ?? config?.vramMb,
+    vramFreeMb: safeHardware.vramFreeMb ?? config?.vramFreeMb,
+    integrated: safeHardware.isIntegrated === true || config?.isIntegrated === true,
+    presetId,
+    variantId,
+    profile: safeHardware.profile ?? null,
+    config,
+  })
+  const tuned = isPlainObject(config?.runtimeTuning) ? config.runtimeTuning : null
+  const explicitParams = ['disk', 'cpu'].includes(config?.paramsBackend) ? config.paramsBackend : ''
+  const explicitVae = typeof config?.vaeTiling === 'boolean' ? config.vaeTiling : null
+  const explicitOffload = typeof config?.offloadToCpu === 'boolean' ? config.offloadToCpu : null
+  const extraOffload = Array.isArray(config?.extraArgs) && config.extraArgs.includes('--offload-to-cpu')
+  const tunedParams = ['disk', 'cpu'].includes(tuned?.paramsBackend) ? tuned.paramsBackend : ''
+  const tunedVae = typeof tuned?.vaeTiling === 'boolean' ? tuned.vaeTiling : null
+  const tunedOffload = typeof tuned?.offloadToCpu === 'boolean' ? tuned.offloadToCpu : null
+  const paramsBackend = explicitParams || tunedParams || auto.paramsBackend
+  const vaeTiling = explicitVae !== null ? explicitVae : tunedVae !== null ? tunedVae : auto.vaeTiling
+  const offloadToCpu = explicitOffload !== null
+    ? explicitOffload
+    : extraOffload ? true : tunedOffload !== null ? tunedOffload : auto.offloadToCpu
+  const source = explicitParams || explicitVae !== null || explicitOffload !== null || extraOffload
+    ? 'explicit'
+    : tuned ? 'runtime-tuning' : 'auto'
+  return {
+    ...auto,
+    level: source === 'explicit' ? 'explicit' : tuned?.level || auto.level,
+    paramsBackend,
+    vaeTiling,
+    offloadToCpu,
+    source,
+    auto,
+    runtimeTuning: tuned,
+  }
+}
+
+/**
+ * OOM 降档梯度：VAE 分块 → CPU offload → 磁盘换页。已到顶返回 null。
+ * 每次只前进一级，由 bridge 保证每个任务最多重试一次。
+ */
+export function nextOomTuning(current = {}) {
+  const vaeTiling = current?.vaeTiling === true
+  const paramsBackend = ['disk', 'cpu'].includes(current?.paramsBackend) ? current.paramsBackend : ''
+  const offloadToCpu = current?.offloadToCpu === true
+  const base = { paramsBackend, vaeTiling, offloadToCpu, source: 'oom-downgrade' }
+  if (!vaeTiling) return { ...base, vaeTiling: true, level: 'vae-tiling' }
+  if (!offloadToCpu) return { ...base, offloadToCpu: true, level: 'cpu-offload' }
+  if (paramsBackend !== 'disk') return { ...base, paramsBackend: 'disk', level: 'disk-params' }
+  return null
+}
+
+async function statBytes(filePath) {
+  if (!filePath) return 0
+  try {
+    const info = await stat(filePath)
+    return info.isFile() ? Number(info.size) || 0 : 0
+  } catch {
+    return 0
+  }
+}
+
+/** 读取当前模型 / 编码器 / VAE 的实际字节数，生成启动预算输入。 */
+export async function collectLocalGpuBudget(config, { profile = null } = {}) {
+  const modelBytes = Number.isFinite(Number(config?.modelBytes)) && Number(config.modelBytes) > 0
+    ? Number(config.modelBytes)
+    : await statBytes(config?.modelPath)
+  const encoderBytes = Number.isFinite(Number(config?.encoderBytes)) && Number(config.encoderBytes) > 0
+    ? Number(config.encoderBytes)
+    : (await Promise.all(ENCODER_PATH_KEYS.map((key) => statBytes(config?.[key]))))
+      .reduce((sum, bytes) => sum + bytes, 0)
+  const vaeBytes = Number.isFinite(Number(config?.vaeBytes)) && Number(config.vaeBytes) > 0
+    ? Number(config.vaeBytes)
+    : await statBytes(config?.vaePath)
+  return localGpuBudgetOf({
+    modelBytes,
+    encoderBytes,
+    vaeBytes,
+    width: config?.width ?? config?.generationWidth,
+    height: config?.height ?? config?.generationHeight,
+    presetId: config?.defaultPreset || config?.presetId || '',
+    variantId: config?.defaultVariantId || '',
+    profile,
+  })
 }
 
 /** 行缓冲日志环：Host 日志抽屉按游标增量读取。 */
@@ -134,26 +373,38 @@ async function killTree(child, log) {
 }
 
 /**
- * 按真实显存/统一内存分档生成启动参数（纯函数，离线测试直接断言）。
+ * 按模型体积 + 编码器 + VAE + 画幅激活余量生成启动参数（纯函数，离线测试直接断言）。
  *
- * - < 8 GB 或核显：磁盘换页 + VAE 分块，优先不爆内存；
- * - 8~14 GB 独显：参数放 CPU 并按需 offload，12 GB 以下仍保留 VAE 分块；
- * - >= 14 GB 独显：不再使用磁盘换页或 VAE 分块，让权重常驻显存。
+ * - 模型能舒适放入可用显存：不额外降档；
+ * - 略超显存：CPU offload + VAE 分块；
+ * - 明显超显存：磁盘换页 + CPU offload + VAE 分块；
+ * - 核显 / 显存未知：磁盘换页 + VAE 分块（与历史行为一致）。
  *
- * `config.paramsBackend` / `config.vaeTiling` 的显式值始终优先于自动分档。
+ * `config.paramsBackend` / `config.vaeTiling` / `config.offloadToCpu` 与
+ * `extraArgs` 中的显式开关始终优先于自动预算和 OOM 持久化覆盖。
  */
-export function buildServerArgs(config, { port, device = null, hardware = null } = {}) {
+export function buildServerArgs(config, { port, device = null, hardware = null, budget = null } = {}) {
   const limitSeconds = clampInt(config?.idleTimeoutSec, 60, 3600, 300)
   const threads = clampInt(config?.threads, 0, 128, 0)
   const vramMb = Number(hardware?.vramMb ?? config?.vramMb)
   const integrated = hardware?.isIntegrated === true
     || config?.isIntegrated === true
     || isIntegratedGpuName(hardware?.name || config?.gpuName || '')
-  const tier = integrated || !Number.isFinite(vramMb) || vramMb < 8000
-    ? 'low'
-    : vramMb < 14000
-      ? 'balanced'
-      : 'high'
+  const resolvedBudget = budget ?? localGpuBudgetOf({
+    modelBytes: config?.modelBytes,
+    encoderBytes: config?.encoderBytes,
+    vaeBytes: config?.vaeBytes,
+    width: config?.width ?? config?.generationWidth,
+    height: config?.height ?? config?.generationHeight,
+    presetId: config?.defaultPreset || config?.presetId || '',
+    variantId: config?.defaultVariantId || '',
+    profile: hardware?.profile ?? null,
+  })
+  const tuning = resolveLocalGpuTuning({
+    config,
+    hardware: { ...(isPlainObject(hardware) ? hardware : {}), vramMb, isIntegrated: integrated },
+    budget: resolvedBudget,
+  })
   const splitDiffusion = Boolean(
     config?.splitDiffusion === true
     || config?.llmPath
@@ -161,7 +412,6 @@ export function buildServerArgs(config, { port, device = null, hardware = null }
     || config?.clipGPath
     || config?.t5xxlPath,
   )
-  const explicitParams = ['disk', 'cpu'].includes(config?.paramsBackend) ? config.paramsBackend : ''
   const args = [
     splitDiffusion ? '--diffusion-model' : '-m',
     config.modelPath,
@@ -177,12 +427,7 @@ export function buildServerArgs(config, { port, device = null, hardware = null }
     'info',
   ]
   if (device?.id) args.push('--backend', String(device.id))
-  if (explicitParams) args.push('--params-backend', explicitParams)
-  else if (tier === 'low') args.push('--params-backend', 'disk')
-  else if (tier === 'balanced') {
-    args.push('--params-backend', 'cpu')
-    args.push('--offload-to-cpu')
-  }
+  if (tuning.paramsBackend) args.push('--params-backend', tuning.paramsBackend)
   if (config.vaePath) args.push('--vae', config.vaePath)
   if (config.taesdPath) args.push('--taesd', config.taesdPath, '--taesd-preview-only')
   if (config.loraDir) args.push('--lora-model-dir', config.loraDir, '--lora-apply-mode', 'auto')
@@ -192,14 +437,14 @@ export function buildServerArgs(config, { port, device = null, hardware = null }
   if (config.clipGPath) args.push('--clip_g', config.clipGPath)
   if (config.t5xxlPath) args.push('--t5xxl', config.t5xxlPath)
   if (config.tokenizerPath) args.push('--tokenizer', config.tokenizerPath)
-  if (splitDiffusion && !Array.isArray(config.extraArgs)?.some?.((a) => a === '--diffusion-fa' || a === '--flash-attn' || a === '--fa')) {
+  const hasFaFlag = Array.isArray(config.extraArgs)
+    && config.extraArgs.some((a) => a === '--diffusion-fa' || a === '--flash-attn' || a === '--fa')
+  if (splitDiffusion && !hasFaFlag) {
     args.push('--diffusion-fa')
   }
-  if (typeof config.vaeTiling === 'boolean') {
-    if (config.vaeTiling) args.push('--vae-tiling')
-  } else if (tier === 'low' || (tier === 'balanced' && vramMb < 12000)) {
-    args.push('--vae-tiling')
-  }
+  const hasOffloadFlag = Array.isArray(config.extraArgs) && config.extraArgs.includes('--offload-to-cpu')
+  if (tuning.offloadToCpu && !hasOffloadFlag) args.push('--offload-to-cpu')
+  if (tuning.vaeTiling) args.push('--vae-tiling')
   if (threads > 0) args.push('-t', String(threads))
   if (Array.isArray(config.extraArgs)) args.push(...config.extraArgs)
   return args
@@ -230,6 +475,8 @@ export class LocalGpuRuntime {
     this.gpu = null
     this.device = null
     this.hardware = null
+    this.budget = null
+    this.tuning = null
     this.devices = []
     this.startedAt = null
     this.restarts = 0
@@ -290,17 +537,30 @@ export class LocalGpuRuntime {
     })
     const hardware = {
       vramMb: probeResult.gpu?.vramMb ?? (Number(profile.vramGb) > 0 ? Number(profile.vramGb) * 1024 : null),
+      vramFreeMb: Number.isFinite(Number(probeResult.gpu?.vramFreeMb))
+        ? Number(probeResult.gpu.vramFreeMb)
+        : Number.isFinite(Number(profile.vramGb)) && Number(profile.vramGb) > 0
+          ? Number(profile.vramGb) * 1024
+          : null,
       isIntegrated: probeResult.gpu?.isIntegrated === true || profile.kind === 'integrated' || profile.kind === 'unified',
       name: probeResult.gpu?.name ?? '',
       systemFreeMb: Math.round(Number(probeResult.memory?.freeBytes ?? 0) / (1024 * 1024)),
+      profile,
     }
     this.hardware = hardware
-    const args = buildServerArgs(this.config, { port, device: this.device, hardware })
+    const budget = await collectLocalGpuBudget(this.config, { profile })
+    const tuning = resolveLocalGpuTuning({ config: this.config, hardware, budget })
+    this.budget = budget
+    this.tuning = tuning
+    if (this.stopping) throw new Error('sd-server 启动已取消')
+    const args = buildServerArgs(this.config, { port, device: this.device, hardware, budget })
     this.status = 'loading'
     this.log?.info?.(
       `spawn_local_gpu server=${this.config.serverPath} model=${this.config.modelPath} ` +
         `port=${port} gpu=${probeResult.gpu?.name ?? 'unknown'} device=${this.device?.id ?? 'auto'} ` +
-        `vramMb=${probeResult.gpu?.vramMb ?? 'unknown'}`,
+        `vramMb=${probeResult.gpu?.vramMb ?? 'unknown'} tuning=${tuning.level} ` +
+        `params=${tuning.paramsBackend || 'auto'} offload=${tuning.offloadToCpu ? '1' : '0'} ` +
+        `vaeTiling=${tuning.vaeTiling ? '1' : '0'} requiredMb=${Math.round(tuning.requiredBytes / MIB)}`,
     )
     const child = spawn(this.config.serverPath, args, {
       cwd: dirname(this.config.serverPath),
@@ -315,12 +575,14 @@ export class LocalGpuRuntime {
     child.stdout?.on('data', this.appendLog('stdout'))
     child.stderr?.on('data', this.appendLog('stderr'))
     child.once('error', (error) => {
+      if (this.child !== child) return
       this.lastError = error?.message ?? String(error)
       this.status = 'error'
-      if (this.child === child) this.child = null
+      this.child = null
       this.log?.warn(`sd-server 启动失败：${this.lastError}`)
     })
     child.once('exit', (code, signal) => {
+      if (this.child !== child) return
       this.logs.flush()
       this.child = null
       if (this.stopping) {
@@ -363,7 +625,31 @@ export class LocalGpuRuntime {
       }
       await sleep(350)
     }
-    throw new Error(`sd-server 启动超时：${lastError ?? '未知错误'}`)
+    const child = this.child
+    if (child) {
+      this.log?.warn(`sd-server 启动超时，终止进程 pid=${child.pid ?? 'unknown'}`)
+      let exited = false
+      try {
+        // This is an intentional startup failure, not an unexpected crash.
+        // Suppress the exit handler's auto-restart before killing the child.
+        this.stopping = true
+        child.kill('SIGTERM')
+        exited = await waitForExit(child, 1500)
+        if (!exited) {
+          await killTree(child, this.log)
+          exited = await waitForExit(child, 1000)
+        }
+      } catch (error) {
+        this.log?.warn(`终止启动超时的 sd-server 失败：${error?.message ?? error}`)
+      }
+      if (this.child === child && (exited || child.exitCode !== null)) {
+        this.child = null
+        this.status = 'error'
+      }
+    }
+    const timeoutError = new Error(`sd-server 启动超时：${lastError ?? '未知错误'}`)
+    this.lastError = timeoutError.message
+    throw timeoutError
   }
 
   async writeState() {
@@ -377,6 +663,8 @@ export class LocalGpuRuntime {
           serverPath: this.config.serverPath,
           modelPath: this.config.modelPath,
           startedAt: this.startedAt,
+          // PID 可能被系统复用：清理遗留进程前必须先核对可执行文件名。
+          executableName: basename(String(this.config.serverPath ?? '')),
         }),
         { mode: 0o600 },
       )
@@ -485,6 +773,8 @@ export class LocalGpuRuntime {
       modelId: this.config.modelPath,
       startedAt: this.startedAt,
       status: this.status,
+      budget: this.budget,
+      tuning: this.tuning,
     }
   }
 
@@ -533,6 +823,7 @@ export function getLocalGpuRuntime(config, options = {}) {
     config?.taesdPath,
     config?.loraDir,
     config?.llmPath,
+    config?.llmVisionPath,
     config?.clipLPath,
     config?.clipGPath,
     config?.t5xxlPath,
@@ -542,6 +833,12 @@ export function getLocalGpuRuntime(config, options = {}) {
     config?.idleTimeoutSec,
     config?.vaeTiling === true ? '1' : config?.vaeTiling === false ? '0' : 'auto',
     Array.isArray(config?.extraArgs) ? config.extraArgs.join('\u0000') : '',
+    config?.runtimeTuning ? [
+      config.runtimeTuning.paramsBackend ?? '',
+      config.runtimeTuning.vaeTiling === true ? '1' : config.runtimeTuning.vaeTiling === false ? '0' : '',
+      config.runtimeTuning.offloadToCpu === true ? '1' : '',
+      config.runtimeTuning.level ?? '',
+    ].join(',') : '',
     options.statePath ?? '',
   ].join('|')
   const existing = runtimes.get(key)

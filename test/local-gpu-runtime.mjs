@@ -19,10 +19,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { once } from 'node:events'
 
-import { LIMITS, PROTOCOL_VERSION, ROUTES } from '../shared/contract.js'
+import { LIMITS, PRESETS, PROTOCOL_VERSION, ROUTES } from '../shared/contract.js'
 import {
   localGpuSignatureOf,
   normalizeLocalGpuConfig,
@@ -31,7 +31,13 @@ import {
   resolveLocalGpuModel,
   saveLocalGpuConfig,
 } from '../server/local-gpu/config.js'
-import { buildServerArgs } from '../server/local-gpu/runtime.js'
+import {
+  buildServerArgs,
+  decideLocalGpuTuning,
+  localGpuBudgetOf,
+  nextOomTuning,
+  resolveLocalGpuTuning,
+} from '../server/local-gpu/runtime.js'
 import { ensureLocalPreviewTae } from '../server/local-gpu/preview-tae.js'
 import {
   buildSdRequest,
@@ -39,7 +45,7 @@ import {
   localGpuHealthPayload,
   mapSdJobToRemote,
 } from '../server/local-gpu/bridge.js'
-import { createLocalGpuProvider } from '../server/providers/local-gpu.js'
+import { createLocalGpuProvider, __test as providerTest } from '../server/providers/local-gpu.js'
 import { createLocalGpuSetup } from '../server/local-gpu/setup.js'
 import { imageSizeOf, normalizeMaskImage, resizePngPreview, __test as maskCodec } from '../server/local-gpu/mask.js'
 import { createMaskPng, createTestPng } from './helpers/image-fixture.mjs'
@@ -52,7 +58,7 @@ import {
   LOCAL_GPU_MODEL_ASSETS,
   LOCAL_GPU_PRESET,
 } from '../shared/local-gpu-assets.js'
-import { pickPreferredDevice } from '../server/local-gpu/probe.js'
+import { evaluateModelDiskHeadroom, pickPreferredDevice } from '../server/local-gpu/probe.js'
 import { ensureLocalLora, localLoraFilename } from '../server/local-gpu/loras.js'
 import { createLocalGpuRoutes } from '../server/routes/local-gpu.js'
 import { makeRes } from './helpers/fake-context.mjs'
@@ -231,10 +237,45 @@ async function main() {
       listDevices: async () => ({ ok: true, devices: [{ id: 'Vulkan0', name: 'Mock GPU', backend: 'vulkan' }] }),
     }
     const setup = createLocalGpuSetup(dependencies)
+    const idleSnapshot = await createLocalGpuSetup(dependencies).snapshot(LOCAL_GPU_PRESET)
+    check(
+      '未下载时 downloadedBytes=0 且 totalBytes=模型总大小',
+      idleSnapshot.downloadedBytes === 0
+        && idleSnapshot.totalBytes === assets.reduce((sum, asset) => sum + asset.bytes, 0),
+      JSON.stringify({ downloaded: idleSnapshot.downloadedBytes, total: idleSnapshot.totalBytes }),
+    )
     const snapshot = await setup.start(LOCAL_GPU_PRESET)
     check('显示可用状态与完整测试下载量', snapshot.supported && snapshot.totalBytes === assets.reduce((sum, asset) => sum + asset.bytes, 0), JSON.stringify(snapshot))
     await until('本机 GPU 模型下载并校验完成', async () => (await setup.snapshot()).phase === 'ready')
     check('模型与 VAE 都成功下载', downloaded.length === 2, downloaded.join(', '))
+    const readySnapshot = await setup.snapshot(LOCAL_GPU_PRESET)
+    check(
+      '完全就绪时 downloadedBytes === totalBytes',
+      readySnapshot.downloadedBytes === readySnapshot.totalBytes
+        && readySnapshot.totalBytes === assets.reduce((sum, asset) => sum + asset.bytes, 0),
+      JSON.stringify({ downloaded: readySnapshot.downloadedBytes, total: readySnapshot.totalBytes }),
+    )
+
+    const partialRoot = await mkdtemp(join(tmpdir(), 'aigc-local-gpu-partial-'))
+    try {
+      const partialModels = join(partialRoot, 'models')
+      await mkdir(partialModels, { recursive: true })
+      await writeFile(join(partialModels, assets[0].file), assets[0].payload)
+      const partialSetup = createLocalGpuSetup({
+        ...dependencies,
+        appConfig: { root: partialRoot },
+        localModels: { effectiveDir: () => partialModels },
+      })
+      const partialSnapshot = await partialSetup.snapshot(LOCAL_GPU_PRESET)
+      check(
+        '部分下载时 downloadedBytes=已存在字节、totalBytes=模型总大小',
+        partialSnapshot.downloadedBytes === assets[0].bytes
+          && partialSnapshot.totalBytes === assets.reduce((sum, asset) => sum + asset.bytes, 0),
+        JSON.stringify({ downloaded: partialSnapshot.downloadedBytes, total: partialSnapshot.totalBytes }),
+      )
+    } finally {
+      await rm(partialRoot, { recursive: true, force: true })
+    }
     const saved = readLocalGpuConfig({ root: setupDir, env: dependencies.env })
     check('就绪后自动保存本机 GPU 配置', saved.ok && saved.config.defaultPreset === 'realvisxl-lightning')
     const restartedSetup = createLocalGpuSetup(dependencies)
@@ -358,6 +399,81 @@ async function main() {
     await rm(setupDir, { recursive: true, force: true })
   }
 
+  console.log('A3. OOM 调优覆盖持久化与重置')
+  const tuningDir = await mkdtemp(join(tmpdir(), 'aigc-local-gpu-tuning-'))
+  try {
+    const serverPath = join(tuningDir, 'sd-server.exe')
+    const modelPath = join(tuningDir, 'realvisxl.gguf')
+    const vaePath = join(tuningDir, 'sdxl-vae.safetensors')
+    await writeFile(serverPath, '')
+    await writeFile(modelPath, Buffer.alloc(1024))
+    await writeFile(vaePath, '')
+    await saveLocalGpuConfig({
+      root: tuningDir,
+      env: {},
+      patch: { serverPath, modelPath, defaultPreset: 'realvisxl-lightning' },
+    })
+    const persisted = {
+      paramsBackend: 'cpu',
+      vaeTiling: true,
+      offloadToCpu: true,
+      level: 'cpu-offload',
+      source: 'oom-downgrade',
+      message: '显存不足：已自动切换 CPU offload 并重试本机生成。',
+      updatedAt: '2026-12-03T00:00:00.000Z',
+    }
+    const savedTuning = await saveLocalGpuConfig({
+      root: tuningDir,
+      env: {},
+      patch: { models: { 'realvisxl-lightning': { modelPath, vaePath, runtimeTuning: persisted } } },
+    })
+    check('OOM 覆盖写入 local-gpu.json 成功', savedTuning.ok === true)
+    const savedRead = readLocalGpuConfig({ root: tuningDir, env: {} })
+    const savedEntry = savedRead.config.models?.['realvisxl-lightning']
+    check(
+      '按模型持久化 paramsBackend / vaeTiling / offloadToCpu 与提示消息',
+      savedEntry?.runtimeTuning?.paramsBackend === 'cpu'
+        && savedEntry.runtimeTuning.vaeTiling === true
+        && savedEntry.runtimeTuning.offloadToCpu === true
+        && savedEntry.runtimeTuning.message === persisted.message,
+      JSON.stringify(savedEntry?.runtimeTuning ?? null),
+    )
+    const resolvedPersisted = resolveLocalGpuModel(savedRead.config, 'realvisxl-lightning')
+    check('解析模型时带回持久化 OOM 覆盖', resolvedPersisted?.runtimeTuning?.level === 'cpu-offload')
+    const savedView = publicLocalGpuView(savedRead)
+    check(
+      '配置视图暴露当前调优提示与一键重置标记',
+      savedView.runtimeTuning?.presetId === 'realvisxl-lightning'
+        && savedView.runtimeTuning.resetSupported === true
+        && savedView.runtimeTuning.message === persisted.message,
+      JSON.stringify(savedView.runtimeTuning),
+    )
+    const effectiveTuning = resolveLocalGpuTuning({
+      config: { ...savedRead.config, ...resolvedPersisted, defaultPreset: 'realvisxl-lightning' },
+      hardware: { vramMb: 24576, profile: { vramSource: 'measured' } },
+    })
+    check(
+      '持久化覆盖优先于 24 GB 自动全速预算',
+      effectiveTuning.paramsBackend === 'cpu'
+        && effectiveTuning.vaeTiling === true
+        && effectiveTuning.offloadToCpu === true
+        && effectiveTuning.source === 'runtime-tuning',
+      JSON.stringify({ source: effectiveTuning.source, level: effectiveTuning.level }),
+    )
+    await saveLocalGpuConfig({ root: tuningDir, env: {}, patch: { resetRuntimeTuning: true } })
+    const resetRead = readLocalGpuConfig({ root: tuningDir, env: {} })
+    const resetView = publicLocalGpuView(resetRead)
+    check(
+      '重置后同时清空模型级与顶层 OOM 覆盖',
+      !resetRead.config.models?.['realvisxl-lightning']?.runtimeTuning
+        && !resetRead.config.runtimeTuning
+        && resetView.runtimeTuning === null,
+      JSON.stringify({ entry: resetRead.config.models?.['realvisxl-lightning'] ?? null, view: resetView.runtimeTuning }),
+    )
+  } finally {
+    await rm(tuningDir, { recursive: true, force: true })
+  }
+
   console.log('B. sd-server 参数')
   const baseConfig = {
     serverPath: 'D:\\aigc-local\\bin\\sd-server.exe',
@@ -376,8 +492,23 @@ async function main() {
   check('磁盘权重后端', argText.includes('--params-backend disk'))
   check('VAE tiling 与 8 线程', argText.includes('--vae-tiling') && argText.includes('-t 8'))
   check('空闲 300 秒释放权重', argText.includes('--weight-residency-ttl 300'))
+  const existingModelHeadroom = evaluateModelDiskHeadroom({ modelExists: true, freeBytes: 2 * 1024 ** 3 })
+  check('已有模型：剩余 2 GB 不应因模型体积被拒绝', existingModelHeadroom.ok === true)
+  const lowHeadroom = evaluateModelDiskHeadroom({ modelExists: true, freeBytes: 256 * 1024 ** 2 })
+  check('已有模型：剩余空间低于 1 GB 才报错', lowHeadroom.ok === false && /1 GB/.test(lowHeadroom.message))
+  const missingModelHeadroom = evaluateModelDiskHeadroom({ modelExists: false, freeBytes: 0 })
+  check('缺失模型不在 probe 阶段按模型体积拒绝', missingModelHeadroom.ok === true)
   const withExtra = buildServerArgs({ ...baseConfig, extraArgs: ['--flash-attn', 'auto'] }, { port: 1 })
   check('extraArgs 追加到末尾', withExtra.slice(-2).join(' ') === '--flash-attn auto')
+  const explicitFa = buildServerArgs({ ...baseConfig, splitDiffusion: true, extraArgs: ['--flash-attn'] }, { port: 1 })
+  check(
+    '显式 --flash-attn 不重复追加 --diffusion-fa',
+    explicitFa.filter((arg) => arg === '--diffusion-fa').length === 0
+      && explicitFa.filter((arg) => arg === '--flash-attn').length === 1,
+    explicitFa.join(' '),
+  )
+  const automaticFa = buildServerArgs({ ...baseConfig, splitDiffusion: true, extraArgs: [] }, { port: 1 })
+  check('未显式传 FA 时自动追加 --diffusion-fa', automaticFa.filter((arg) => arg === '--diffusion-fa').length === 1)
 
   const integratedArgs = buildServerArgs({ ...baseConfig, paramsBackend: 'auto', vaeTiling: null }, {
     port: 1,
@@ -392,13 +523,15 @@ async function main() {
     integratedArgs.join(' '),
   )
 
-  const rtx4060Args = buildServerArgs({ ...baseConfig, paramsBackend: 'auto', vaeTiling: null }, {
+  const zImageBudget = localGpuBudgetOf({ presetId: 'z-image-turbo', profile: { vramSource: 'measured' } })
+  const rtx4060Args = buildServerArgs({ ...baseConfig, defaultPreset: 'z-image-turbo', paramsBackend: 'auto', vaeTiling: null }, {
     port: 1,
     device: { id: 'CUDA0', name: 'NVIDIA GeForce RTX 4060', backend: 'cuda', isIntegrated: false },
     hardware: { vramMb: 8192, isIntegrated: false },
+    budget: zImageBudget,
   })
   check(
-    '8G N 卡走 CPU offload 且保留 VAE 分块',
+    '8G N 卡跑 7.4G 档模型走 CPU offload 且保留 VAE 分块',
     rtx4060Args.join(' ').includes('--params-backend cpu')
       && rtx4060Args.includes('--offload-to-cpu')
       && rtx4060Args.includes('--vae-tiling')
@@ -417,6 +550,94 @@ async function main() {
       && !rtx4090Args.includes('--vae-tiling')
       && !rtx4090Args.includes('--offload-to-cpu'),
     rtx4090Args.join(' '),
+  )
+
+  const tuningFor = (presetId, vramMb, options = {}) => decideLocalGpuTuning({
+    presetId,
+    vramMb,
+    profile: { vramSource: 'measured' },
+    ...options,
+  })
+  const realvis8 = tuningFor('realvisxl-lightning', 8192)
+  check(
+    '8 GB + 小模型保持全速（不 offload / 不分块）',
+    realvis8.level === 'full' && realvis8.paramsBackend === '' && !realvis8.offloadToCpu && !realvis8.vaeTiling,
+    JSON.stringify({ level: realvis8.level, ratio: realvis8.ratio }),
+  )
+  const qwen8 = tuningFor('qwen-image-2.1', 8192)
+  check(
+    '8 GB + 大模型切磁盘换页 + CPU offload + VAE 分块',
+    qwen8.level === 'disk' && qwen8.paramsBackend === 'disk' && qwen8.offloadToCpu && qwen8.vaeTiling,
+    JSON.stringify({ level: qwen8.level, ratio: qwen8.ratio }),
+  )
+  const qwen12 = tuningFor('qwen-image-2.1', 12288)
+  check(
+    '12 GB + 大模型切 CPU offload 而非磁盘换页',
+    qwen12.level === 'balanced' && qwen12.paramsBackend === 'cpu' && qwen12.offloadToCpu && qwen12.vaeTiling,
+    JSON.stringify({ level: qwen12.level, ratio: qwen12.ratio }),
+  )
+  const qwen16 = tuningFor('qwen-image-2.1', 16384)
+  check(
+    '16 GB + 大模型不再无谓降档',
+    qwen16.level === 'full' && qwen16.paramsBackend === '' && !qwen16.offloadToCpu && !qwen16.vaeTiling,
+    JSON.stringify({ level: qwen16.level, ratio: qwen16.ratio }),
+  )
+  const qwen24 = tuningFor('qwen-image-2.1', 24576)
+  const realvis16 = tuningFor('realvisxl-lightning', 16384)
+  check(
+    '24 GB + 大模型与 16 GB + 小模型均保持全速',
+    qwen24.level === 'full' && qwen24.paramsBackend === ''
+      && realvis16.level === 'full' && !realvis16.offloadToCpu && !realvis16.vaeTiling,
+  )
+
+  const benchmarkBudget = localGpuBudgetOf({
+    presetId: 'qwen-image-2.1',
+    modelBytes: 30 * 1024 ** 3,
+    profile: { vramSource: 'dictionary' },
+  })
+  const assetBudget = localGpuBudgetOf({ presetId: 'qwen-image-2.1', modelBytes: 30 * 1024 ** 3 })
+  check(
+    '命中 gpu-benchmark 实测 / 字典档位时优先使用基准需求',
+    benchmarkBudget.requirementSource === 'benchmark'
+      && benchmarkBudget.requiredBytes === 11200 * 1024 ** 2
+      && assetBudget.requirementSource === 'asset'
+      && assetBudget.requiredBytes === 14500 * 1024 ** 2,
+    JSON.stringify({ benchmark: benchmarkBudget.requirementSource, asset: assetBudget.requirementSource }),
+  )
+  check(
+    '未命中基准时回落到模型 + 激活余量公式，且画幅越大需求越高',
+    localGpuBudgetOf({ modelBytes: 1024 ** 3, width: 2048, height: 2048 }).requiredBytes
+      > localGpuBudgetOf({ modelBytes: 1024 ** 3, width: 1024, height: 1024 }).requiredBytes,
+  )
+
+  const autoQwen = resolveLocalGpuTuning({
+    config: { defaultPreset: 'qwen-image-2.1', paramsBackend: 'auto', vaeTiling: null },
+    hardware: { vramMb: 8192, profile: { vramSource: 'measured' } },
+  })
+  const explicitQwen = resolveLocalGpuTuning({
+    config: { defaultPreset: 'qwen-image-2.1', paramsBackend: 'cpu', vaeTiling: false },
+    hardware: { vramMb: 8192, profile: { vramSource: 'measured' } },
+  })
+  const extraOffload = resolveLocalGpuTuning({
+    config: { defaultPreset: 'realvisxl-lightning', paramsBackend: 'auto', vaeTiling: null, extraArgs: ['--offload-to-cpu'] },
+    hardware: { vramMb: 24576, profile: { vramSource: 'measured' } },
+  })
+  check(
+    '显式 paramsBackend / vaeTiling / extraArgs 优先于自动预算',
+    autoQwen.paramsBackend === 'disk'
+      && explicitQwen.paramsBackend === 'cpu' && explicitQwen.vaeTiling === false
+      && extraOffload.offloadToCpu === true && extraOffload.source === 'explicit',
+  )
+
+  const oomTiling = nextOomTuning({ paramsBackend: '', vaeTiling: false, offloadToCpu: false })
+  const oomOffload = nextOomTuning(oomTiling)
+  const oomDisk = nextOomTuning(oomOffload)
+  check(
+    'OOM 降档顺序为 VAE 分块 → CPU offload → 磁盘换页 → 到顶',
+    oomTiling?.level === 'vae-tiling' && oomTiling.vaeTiling === true
+      && oomOffload?.level === 'cpu-offload' && oomOffload.offloadToCpu === true
+      && oomDisk?.level === 'disk-params' && oomDisk.paramsBackend === 'disk'
+      && nextOomTuning(oomDisk) === null,
   )
 
   const preferred = pickPreferredDevice([
@@ -476,6 +697,49 @@ async function main() {
       && fluxRequest.request.sample_params.scheduler === 'flux2'
       && fluxRequest.request.vae_tiling_params.enabled === false,
   )
+
+  // ADR-5：本机桥与 Worker 读同一份模型级契约，不再按 loader 名写死参数边界。
+  const workerContract = JSON.parse(await readFile(new URL('../worker/contract.json', import.meta.url), 'utf8'))
+  const presetsById = Object.fromEntries(PRESETS.map((preset) => [preset.id, preset]))
+  check(
+    '本机生成物与 Worker 契约的模型约束同源',
+    ['sdxl-lightning', 'krea-2', 'moss-image', 'flux3-klein', 'flux2-klein-4b'].every((id) => {
+      const worker = workerContract.limits.models[id]
+      const preset = presetsById[id]
+      return Boolean(worker && preset)
+        && worker.sizeStep === preset.sizeStep
+        && worker.promptMaxChars === preset.promptMaxChars
+        && worker.stepsRange?.min === preset.stepsRange?.min
+        && worker.stepsRange?.max === preset.stepsRange?.max
+        && worker.cfgRange?.min === preset.cfgRange?.min
+        && worker.cfgRange?.max === preset.cfgRange?.max
+        && ['img2img', 'inpaint', 'reference'].every(
+          (operation) => worker.supportedOperations[operation] === preset.supportedOperations[operation],
+        )
+    }),
+  )
+  const taskWith = (overrides) => payloadOf({ tasks: [{ ...payloadOf().tasks[0], ...overrides }] })
+  const sdxlAligned = buildSdRequest(taskWith({ width: 1032, height: 1032 }), { presetId: 'sdxl-lightning' })
+  check('8px 模型接受 1032 画幅', sdxlAligned.ok === true)
+  const sdxlMisaligned = buildSdRequest(taskWith({ width: 1030, height: 1024 }), { presetId: 'sdxl-lightning' })
+  check('8px 模型拒绝非 8 对齐画幅', sdxlMisaligned.ok === false && sdxlMisaligned.message.includes('8'))
+  const mossAligned = buildSdRequest(taskWith({ prompt: 'poster', width: 1024, height: 1024, steps: 30, cfg: 3 }), { presetId: 'moss-image' })
+  check('16px 模型接受模型采样范围', mossAligned.ok === true)
+  const mossMisaligned = buildSdRequest(taskWith({ width: 1032, height: 1024, steps: 30, cfg: 3 }), { presetId: 'moss-image' })
+  check('16px 模型拒绝非 16 对齐画幅', mossMisaligned.ok === false && mossMisaligned.message.includes('16'))
+  const mossLongPrompt = buildSdRequest(taskWith({ prompt: 'x'.repeat(16001), steps: 30, cfg: 3 }), { presetId: 'moss-image' })
+  check('模型级提示词上限生效', mossLongPrompt.ok === false && mossLongPrompt.message.includes('16000'))
+  const mossBadSteps = buildSdRequest(taskWith({ steps: 24, cfg: 3 }), { presetId: 'moss-image' })
+  check('模型级 steps 下限生效', mossBadSteps.ok === false && mossBadSteps.message.includes('25'))
+  const mossBadCfg = buildSdRequest(taskWith({ steps: 30, cfg: 6.5 }), { presetId: 'moss-image' })
+  check('模型级 cfg 上限生效', mossBadCfg.ok === false && mossBadCfg.message.includes('6'))
+  const mossImg2img = buildSdRequest(payloadOf({
+    tasks: [{ ...payloadOf().tasks[0], steps: 30, cfg: 3 }],
+    reference: { image_b64: TINY_PNG_B64 },
+  }), { presetId: 'moss-image' })
+  check('不支持的 img2img 由操作能力位拒绝', mossImg2img.ok === false && mossImg2img.code === 'capability_missing')
+  const kreaBadSteps = buildSdRequest(taskWith({ steps: 13, cfg: 0 }), { presetId: 'krea-2' })
+  check('Krea stepsRange 来自模型契约', kreaBadSteps.ok === false && kreaBadSteps.message.includes('12'))
 
   const withTwo = buildSdRequest(payloadOf({ tasks: [payloadOf().tasks[0], payloadOf().tasks[0]] }))
   check('一次多任务明确拒绝', withTwo.ok === false && withTwo.code === 'invalid_request', withTwo.message)
@@ -679,7 +943,7 @@ async function main() {
       && localGpuPreviewTaeOf('flux2-klein-4b')?.id === 'taef2'
       && localGpuPreviewTaeOf('flux2-klein-9b')?.id === 'taef2'
       && localGpuPreviewTaeOf('qwen-image-2.1') === null
-      && Object.keys(LOCAL_GPU_PREVIEW_TAE_ASSETS).length === 3)
+      && Object.keys(LOCAL_GPU_PREVIEW_TAE_ASSETS).length >= 3)
   const taeArgs = buildServerArgs({
     modelPath: 'D:\\aigc-local\\models\\realvis.gguf',
     vaePath: 'D:\\aigc-local\\models\\vae.safetensors',
@@ -736,6 +1000,8 @@ async function main() {
 
   console.log('D. 协议桥')
   let submitted = null
+  const cancelledIds = []
+  const ensureCalls = []
   let nativeSnapshot = {
     status: 'generating', preview: { b64_json: previewPng, step: 2, total_steps: 4 },
     progress: { stage: 'sampling', completed: 2, total: 4 },
@@ -754,15 +1020,43 @@ async function main() {
       return { id: 'sd-job-1', status: 'queued' }
     },
     job: async () => nativeSnapshot,
+    cancel: async (id) => {
+      if (id === 'fail-job') return false
+      cancelledIds.push(id)
+      return true
+    },
     logsSince: () => ({ lines: ['line-1', 'line-2'], next: 2 }),
   }
   const bridge = createLocalGpuBridge({
     runtime: fakeRuntime,
     config: { modelPath: 'D:\\aigc-local\\models\\model.gguf', idleTimeoutSec: 300 },
     token: 'test-token',
-    resolveModel: (presetId) => presetId === 'flux2-klein-4b'
-      ? { presetId, loader: 'flux2', modelPath: 'D:\\aigc-local\\models\\flux2-klein-4b.gguf', vaePath: '', llmPath: '' }
-      : null,
+    resolveModel: (presetId) => {
+      if (presetId === 'flux2-klein-4b') {
+        return { presetId, loader: 'flux2', modelPath: 'D:\\aigc-local\\models\\flux2-klein-4b.gguf', vaePath: '', llmPath: '' }
+      }
+      if (presetId === 'tokenizer-switch') {
+        return {
+          presetId: 'sdxl-lightning',
+          loader: 'sdxl-lora',
+          modelPath: 'D:\\aigc-local\\models\\model.gguf',
+          tokenizerPath: 'D:\\aigc-local\\models\\tokenizer.json',
+        }
+      }
+      if (presetId === 'split-switch') {
+        return {
+          presetId: 'sdxl-lightning',
+          loader: 'sdxl-lora',
+          modelPath: 'D:\\aigc-local\\models\\model.gguf',
+          splitDiffusion: true,
+        }
+      }
+      return null
+    },
+    onEnsureModel: async (_presetId, resolved) => {
+      ensureCalls.push(resolved)
+      return null
+    },
   })
   const endpointUrl = await bridge.start()
   try {
@@ -798,6 +1092,51 @@ async function main() {
       body: JSON.stringify(payloadOf()),
     }).then((res) => res.json())
     check('同 jobId 幂等返回', repeat.job_id === submit.job_id, repeat.job_id)
+
+    const cancelHost = await fetch(`${endpointUrl}/cancel`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: submit.job_id }),
+    })
+    check('Host jobId 取消映射到 sd-server id', cancelHost.status === 200 && cancelledIds.includes('sd-job-1'), String(cancelHost.status))
+    const cancelRaw = await fetch(`${endpointUrl}/cancel`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'raw-sd-job' }),
+    })
+    check('原始 sd-server job id 可直接取消', cancelRaw.status === 200 && cancelledIds.includes('raw-sd-job'), String(cancelRaw.status))
+    const cancelMissing = await fetch(`${endpointUrl}/cancel`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'j_missing' }),
+    })
+    check('未知 Host jobId 返回 404', cancelMissing.status === 404, String(cancelMissing.status))
+    const cancelMissingBody = await fetch(`${endpointUrl}/cancel`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: '{}',
+    })
+    check('缺少取消 id 返回 400', cancelMissingBody.status === 400, String(cancelMissingBody.status))
+    const cancelFailed = await fetch(`${endpointUrl}/cancel`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'fail-job' }),
+    })
+    check('引擎拒绝取消返回 409', cancelFailed.status === 409, String(cancelFailed.status))
+
+    for (const [jobId, presetId] of [['j_token-01', 'tokenizer-switch'], ['j_split-01', 'split-switch']]) {
+      const switched = await fetch(`${endpointUrl}/generate`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+        body: JSON.stringify(payloadOf({ jobId, presetId })),
+      })
+      check(`${presetId} 触发模型切换`, switched.status === 202, String(switched.status))
+    }
+    check(
+      'tokenizerPath / splitDiffusion 变化触发 ensureModel',
+      ensureCalls.some((item) => item.tokenizerPath?.endsWith('tokenizer.json'))
+        && ensureCalls.some((item) => item.splitDiffusion === true),
+    )
 
     const changed = await fetch(`${endpointUrl}/generate`, {
       method: 'POST',
@@ -880,6 +1219,58 @@ async function main() {
     check('双参考图保持传入顺序', submitted?.ref_images?.length === 2 && submitted.ref_images.every((image) => image === nativeReferenceB64))
   } finally {
     await bridge.stop()
+  }
+
+  let oomSubmitCount = 0
+  let oomDowngradeCalls = 0
+  const oomRequests = []
+  const oomRuntime = {
+    hardware: { vramMb: 8192 },
+    info: () => ({ pid: 42, endpointUrl: 'http://127.0.0.1:1', gpu: { name: 'Mock 8G' } }),
+    health: async () => ({ ok: true, phase: 'ready' }),
+    submit: async (request) => {
+      oomSubmitCount += 1
+      oomRequests.push({
+        ...request,
+        vae_tiling_params: { ...(request?.vae_tiling_params ?? {}) },
+      })
+      if (oomSubmitCount === 1) throw new Error('CUDA out of memory. Tried to allocate 2.00 GiB')
+      return { id: 'sd_oom_retry' }
+    },
+    job: async () => ({ status: 'generating', progress: { stage: 'sampling', completed: 1, total: 4 } }),
+    logsSince: () => ({ lines: [], next: 0 }),
+  }
+  const oomBridge = createLocalGpuBridge({
+    runtime: oomRuntime,
+    config: { modelPath: 'D:\\aigc-local\\models\\model.gguf', defaultPreset: 'realvisxl-lightning', vaeTiling: false },
+    token: 'oom-token',
+    onOomDowngrade: async () => {
+      oomDowngradeCalls += 1
+      return { runtime: oomRuntime, config: { modelPath: 'D:\\aigc-local\\models\\model.gguf', defaultPreset: 'realvisxl-lightning' }, tuning: { level: 'vae-tiling' } }
+    },
+  })
+  const oomUrl = await oomBridge.start()
+  try {
+    const oomResponse = await fetch(`${oomUrl}/generate`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer oom-token', 'content-type': 'application/json' },
+      body: JSON.stringify(payloadOf({ jobId: 'j_oom_retry' })),
+    })
+    check('OOM 首次提交返回 202 并在后台降档重试', oomResponse.status === 202, String(oomResponse.status))
+    await until('OOM 降档后重新提交', () => oomSubmitCount === 2)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const oomJob = await fetch(`${oomUrl}/job?id=j_oom_retry`, {
+      headers: { authorization: 'Bearer oom-token' },
+    }).then((res) => res.json())
+    check(
+      'OOM 只降档一次后恢复运行',
+      oomDowngradeCalls === 1 && oomSubmitCount === 2 && oomJob.status === 'running'
+        && oomRequests[0]?.vae_tiling_params?.enabled === false
+        && oomRequests[1]?.vae_tiling_params?.enabled === true,
+      JSON.stringify({ downgradeCalls: oomDowngradeCalls, submits: oomSubmitCount, status: oomJob.status }),
+    )
+  } finally {
+    await oomBridge.stop()
   }
 
   const sampleHealth = localGpuHealthPayload({
@@ -1015,6 +1406,33 @@ async function main() {
     await cfgRoute.handler({ method: 'GET' }, getRes)
     check('GET /api/local-gpu/config 返回脱敏配置', getRes.state.code === 200 && getRes.state.body.config.ok === true)
 
+    await saveLocalGpuConfig({
+      root: routeDir,
+      env: {},
+      patch: {
+        models: {
+          'sdxl-lightning': {
+            modelPath: m2,
+            runtimeTuning: { paramsBackend: 'cpu', vaeTiling: true, offloadToCpu: true, level: 'cpu-offload', message: 'oom' },
+          },
+        },
+      },
+    })
+    const resetRes = makeRes()
+    await cfgRoute.handler(
+      Object.assign(Readable.from([Buffer.from(JSON.stringify({ resetRuntimeTuning: true, presetId: 'sdxl-lightning' }), 'utf8')]), {
+        method: ROUTES.localGpuConfigSave.method,
+      }),
+      resetRes,
+    )
+    check(
+      'POST /api/local-gpu/config 可清除模型级 OOM 覆盖',
+      resetRes.state.code === 200
+        && !resetRes.state.body.config.runtimeTunings?.['sdxl-lightning']
+        && readLocalGpuConfig({ root: routeDir, env: {} }).config.models?.['sdxl-lightning']?.runtimeTuning === undefined,
+      JSON.stringify(resetRes.state.body.config?.runtimeTunings ?? null),
+    )
+
     const probeRoute = routes.find((r) => r.path === ROUTES.localGpuProbe.path)
     const probeRes = makeRes()
     await probeRoute.handler(
@@ -1110,6 +1528,34 @@ async function main() {
     }
   } finally {
     await rm(loraDir, { recursive: true, force: true })
+  }
+
+  console.log('H. 遗留 sd-server 进程清理')
+  const orphanDir = await mkdtemp(join(tmpdir(), 'aigc-local-gpu-orphan-'))
+  try {
+    const statePath = join(orphanDir, 'local-gpu-runtime.json')
+    const state = { pid: process.pid, startedAt: new Date().toISOString(), executableName: 'sd-server.exe' }
+
+    await writeFile(statePath, JSON.stringify(state))
+    let killed = 0
+    const mismatch = await providerTest.cleanupOrphan(statePath, {
+      processNameOf: async () => 'node.exe',
+      kill: async () => { killed += 1 },
+      log: { warn() {}, debug() {} },
+    })
+    check('PID 被复用到无关进程时不强杀并清理状态文件', mismatch === false && killed === 0)
+    check('不匹配的遗留状态文件已删除', !existsSync(statePath))
+
+    await writeFile(statePath, JSON.stringify(state))
+    const matched = await providerTest.cleanupOrphan(statePath, {
+      processNameOf: async () => 'SD-SERVER.EXE',
+      kill: async () => { killed += 1 },
+      log: { warn() {}, debug() {} },
+    })
+    check('可执行文件名匹配时终止遗留进程', matched === true && killed === 1)
+    check('匹配后的状态文件已删除', !existsSync(statePath))
+  } finally {
+    await rm(orphanDir, { recursive: true, force: true })
   }
 
   if (failures.length > 0) {

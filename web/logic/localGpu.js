@@ -49,6 +49,12 @@ export function normalizeLocalGpuView(raw) {
     threads: clampInt(source.threads, 0, 0, 128),
     idleTimeoutSec: clampInt(source.idleTimeoutSec, 300, 60, 3600),
     vaeTiling: typeof source.vaeTiling === 'boolean' ? source.vaeTiling : null,
+    runtimeTuning: source.runtimeTuning && typeof source.runtimeTuning === 'object' && !Array.isArray(source.runtimeTuning)
+      ? source.runtimeTuning
+      : null,
+    runtimeTunings: source.runtimeTunings && typeof source.runtimeTunings === 'object' && !Array.isArray(source.runtimeTunings)
+      ? source.runtimeTunings
+      : {},
   }
 }
 

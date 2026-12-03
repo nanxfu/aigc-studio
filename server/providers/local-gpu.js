@@ -14,18 +14,19 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { TIMEOUTS } from '../../shared/contract.js'
+import { localGpuModelKeyOf } from '../../shared/local-gpu-assets.js'
 import { createLogger } from '../log.js'
 import { requestLogs } from '../remote.js'
 import { createLocalGpuBridge } from '../local-gpu/bridge.js'
-import { localGpuSignatureOf, readLocalGpuConfig, resolveLocalGpuModel } from '../local-gpu/config.js'
+import { localGpuSignatureOf, readLocalGpuConfig, resolveLocalGpuModel, saveLocalGpuConfig } from '../local-gpu/config.js'
 import { ensureLocalLora } from '../local-gpu/loras.js'
 import { ensureLocalPreviewTae } from '../local-gpu/preview-tae.js'
 import { verifyLocalRuntimePlan } from '../local-gpu/plan.js'
-import { getLocalGpuRuntime } from '../local-gpu/runtime.js'
+import { getLocalGpuRuntime, nextOomTuning, resolveLocalGpuTuning } from '../local-gpu/runtime.js'
 import { ProviderError } from './provider.js'
 import { fetchWorkerHealth, workerHandleOf } from './worker-connection.js'
 
@@ -34,6 +35,21 @@ const defaultLog = createLogger({ scope: 'local-gpu' })
 
 /** 当前进程内已启动的本机服务；配置变化时整体替换。 */
 let service = null
+/** 每次服务整体替换 / 停止都递增，旧 transition 据此拒绝写回新实例。 */
+let serviceGeneration = 0
+/** 模型切换与 OOM 降档共用的一条 stop/start 串行链。 */
+let transitionChain = Promise.resolve()
+let switchPromise = null
+let switchKey = ''
+
+function serializeTransition(task) {
+  const run = transitionChain.catch(() => {}).then(task)
+  transitionChain = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
 
 function configErrorOf(result) {
   const detail = Array.isArray(result?.errors) && result.errors.length > 0
@@ -46,7 +62,44 @@ function configErrorOf(result) {
   )
 }
 
-async function cleanupOrphan(statePath) {
+/** 查询 PID 对应的可执行文件名；查询失败返回空串（调用方必须按「无法确认」处理）。 */
+export async function processExecutableName(pid) {
+  const target = Number(pid)
+  if (!Number.isInteger(target) || target <= 0) return ''
+  try {
+    if (process.platform === 'win32') {
+      const { stdout } = await execFileAsync(
+        'tasklist',
+        ['/FI', `PID eq ${target}`, '/FO', 'CSV', '/NH'],
+        { timeout: 5000, windowsHide: true, maxBuffer: 64 * 1024 },
+      )
+      const line = String(stdout ?? '').split(/\r?\n/).map((item) => item.trim()).find((item) => item.startsWith('"'))
+      const match = line ? /^"([^"]+)"/.exec(line) : null
+      return match ? match[1] : ''
+    }
+    try {
+      return (await readFile(`/proc/${target}/comm`, 'utf8')).trim()
+    } catch {
+      const { stdout } = await execFileAsync('ps', ['-p', String(target), '-o', 'comm='], {
+        timeout: 5000,
+        maxBuffer: 64 * 1024,
+      })
+      return String(stdout ?? '').trim().split(/\s+/).pop() ?? ''
+    }
+  } catch {
+    return ''
+  }
+}
+
+async function killProcessTree(pid, { log = defaultLog } = {}) {
+  if (process.platform === 'win32') {
+    await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 8000, windowsHide: true })
+    return
+  }
+  process.kill(pid, 'SIGKILL')
+}
+
+export async function cleanupOrphan(statePath, { processNameOf = processExecutableName, kill = killProcessTree, log = defaultLog } = {}) {
   if (!statePath || !existsSync(statePath)) return false
   let state = null
   try {
@@ -66,24 +119,41 @@ async function cleanupOrphan(statePath) {
     await rm(statePath, { force: true }).catch(() => {})
     return false
   }
+
+  // PID 会被系统复用：必须先核对进程身份，绝不能对任意同号进程 taskkill /T /F。
+  const fallbackName = process.platform === 'win32' ? 'sd-server.exe' : 'sd-server'
+  const expected = basename(String(state?.executableName || state?.serverPath || fallbackName)).toLowerCase()
+  const actual = String(await processNameOf(pid).catch(() => '') || '').trim().toLowerCase()
+  const actualBase = actual ? basename(actual).toLowerCase() : ''
+  if (!actualBase) {
+    log?.warn?.(`跳过清理本机 GPU 遗留 PID=${pid}：无法确认进程身份`)
+    await rm(statePath, { force: true }).catch(() => {})
+    return false
+  }
+  if (actualBase !== expected) {
+    log?.warn?.(`跳过清理本机 GPU 遗留 PID=${pid}：进程名 ${actualBase} != ${expected}`)
+    await rm(statePath, { force: true }).catch(() => {})
+    return false
+  }
   try {
-    if (process.platform === 'win32') {
-      await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 8000, windowsHide: true })
-    } else {
-      process.kill(pid, 'SIGKILL')
-    }
-    defaultLog.warn(`已清理上一次运行遗留的本机 GPU 进程 pid=${pid}`)
+    await kill(pid, { log })
+    log?.warn?.(`已清理上一次运行遗留的本机 GPU 进程 pid=${pid} executable=${actualBase}`)
   } catch (error) {
-    defaultLog.debug(`清理遗留本机 GPU 进程失败（忽略）：${error?.message ?? error}`)
+    log?.warn?.(`清理遗留本机 GPU 进程失败，保留状态文件待下次重试：${error?.message ?? error}`)
+    return false
   }
   await rm(statePath, { force: true }).catch(() => {})
   return true
 }
 
 async function stopService() {
-  if (!service) return { ok: true }
+  serviceGeneration += 1
+  switchPromise = null
+  switchKey = ''
   const current = service
   service = null
+  await transitionChain.catch(() => {})
+  if (!current) return { ok: true }
   await current.bridge.stop().catch(() => {})
   await current.runtime.stop().catch(() => {})
   return { ok: true }
@@ -95,8 +165,6 @@ async function stopService() {
  * @param {{ ctx?: object, log?: object, manager?: object, options?: object }} [input]
  */
 export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager = null, options = {} } = {}) {
-  let switchPromise = null
-
   function readConfig() {
     if (typeof options.getLocalGpuConfig === 'function') {
       const live = options.getLocalGpuConfig()
@@ -116,6 +184,8 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     next.vaePath = resolved.vaePath || ''
     if (resolved.taesdPath) next.taesdPath = resolved.taesdPath
     else delete next.taesdPath
+    if (resolved.runtimeTuning) next.runtimeTuning = resolved.runtimeTuning
+    else delete next.runtimeTuning
     next.loraDir = baseConfig.loraDir || (resolved.modelPath ? join(dirname(resolved.modelPath), 'loras') : '')
     next.splitDiffusion = Boolean(
       resolved.splitDiffusion
@@ -148,34 +218,145 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     }
   }
 
+  async function performSwitch(resolvedModel, generation) {
+    if (generation !== serviceGeneration || !service) return null
+    const owner = service
+    const taesdPath = await resolvePreviewTae(resolvedModel)
+    const nextConfig = applyResolvedModel(owner.config, taesdPath ? { ...resolvedModel, taesdPath } : resolvedModel)
+    if (
+      owner.runtime
+      && localGpuSignatureOf(owner.config) === localGpuSignatureOf(nextConfig)
+      && owner.runtime.alive
+    ) {
+      return { runtime: owner.runtime, config: owner.config }
+    }
+    // 单进程串行切换：先真正结束旧进程，再拉起新模型，避免两份权重叠加占显存。
+    await owner.runtime?.stop().catch(() => {})
+    const nextRuntime = getLocalGpuRuntime(nextConfig, {
+      log,
+      statePath: owner.statePath,
+      env: process.env,
+    })
+    await nextRuntime.start()
+    if (generation !== serviceGeneration || service !== owner) {
+      await nextRuntime.stop().catch(() => {})
+      return null
+    }
+    owner.runtime = nextRuntime
+    owner.config = nextConfig
+    owner.signature = localGpuSignatureOf(nextConfig)
+    log?.info?.(`local_gpu_model_switched model=${nextConfig.modelPath}`)
+    return { runtime: nextRuntime, config: nextConfig }
+  }
+
   async function switchRuntime(resolvedModel) {
     if (!service) return null
-    if (switchPromise) return switchPromise
-    switchPromise = (async () => {
-      const taesdPath = await resolvePreviewTae(resolvedModel)
-      const nextConfig = applyResolvedModel(service.config, taesdPath ? { ...resolvedModel, taesdPath } : resolvedModel)
-      if (
-        service.runtime
-        && localGpuSignatureOf(service.config) === localGpuSignatureOf(nextConfig)
-        && service.runtime.alive
-      ) {
-        return { runtime: service.runtime, config: service.config }
+    const generation = serviceGeneration
+    const targetKey = localGpuSignatureOf(applyResolvedModel(service.config, resolvedModel))
+    if (switchPromise && switchKey === targetKey) return switchPromise
+    const previous = switchPromise
+    switchKey = targetKey
+    const task = (async () => {
+      if (previous) await previous.catch(() => {})
+      return serializeTransition(() => performSwitch(resolvedModel, generation))
+    })()
+    switchPromise = task
+    try {
+      return await task
+    } finally {
+      if (switchPromise === task) {
+        switchPromise = null
+        switchKey = ''
       }
-      // 单进程串行切换：先真正结束旧进程，再拉起新模型，避免两份权重叠加占显存。
-      await service.runtime?.stop().catch(() => {})
-      const nextRuntime = getLocalGpuRuntime(nextConfig, {
+    }
+  }
+
+  function oomTuningMessage(level) {
+    if (level === 'vae-tiling') return '显存不足：已自动开启 VAE 分块并重试本机生成。'
+    if (level === 'cpu-offload') return '显存不足：已自动切换 CPU offload 并重试本机生成。'
+    return '显存不足：已自动切换磁盘换页并重试本机生成。'
+  }
+
+  async function persistRuntimeTuning(presetId, variantId, resolvedModel, tuning) {
+    const currentConfigResult = readConfig()
+    const root = options.configRoot
+      || (currentConfigResult?.configPath ? dirname(currentConfigResult.configPath) : '')
+    if (!root) return null
+    const currentConfig = service?.config ?? currentConfigResult.config
+    const key = localGpuModelKeyOf(
+      presetId || currentConfig.defaultPreset || '',
+      variantId || currentConfig.defaultVariantId || '',
+    )
+    const existingEntry = key && currentConfig.models?.[key] && typeof currentConfig.models[key] === 'object'
+      ? currentConfig.models[key]
+      : null
+    const patch = existingEntry
+      ? {
+          models: {
+            [key]: {
+              ...existingEntry,
+              modelPath: resolvedModel?.modelPath || existingEntry.modelPath,
+              vaePath: resolvedModel?.vaePath || existingEntry.vaePath || '',
+              runtimeTuning: tuning,
+            },
+          },
+        }
+      : { runtimeTuning: tuning }
+    const saved = await saveLocalGpuConfig({ root, env: process.env, patch })
+    if (!saved.ok) log?.warn?.(`保存本机 GPU OOM 降档覆盖失败（忽略）：${saved.message ?? saved.code ?? 'unknown'}`)
+    return saved
+  }
+
+  /**
+   * 单次 OOM 降档：VAE 分块 → CPU offload → 磁盘换页。
+   * 先落盘覆盖，再重启 sd-server；调用方（bridge）保证每个任务只重试一次。
+   */
+  async function downgradeRuntime({ presetId = '', variantId = '', resolvedModel = null, error = null } = {}) {
+    if (!service) return null
+    const generation = serviceGeneration
+    return serializeTransition(async () => {
+      if (generation !== serviceGeneration || !service) return null
+      const owner = service
+      const currentTuning = owner.runtime?.tuning ?? resolveLocalGpuTuning({
+        config: owner.config,
+        hardware: owner.runtime?.hardware ?? {},
+        budget: owner.runtime?.budget ?? null,
+      })
+      const next = nextOomTuning({
+        paramsBackend: currentTuning.paramsBackend,
+        vaeTiling: currentTuning.vaeTiling,
+        offloadToCpu: currentTuning.offloadToCpu,
+      })
+      if (!next) return null
+      const tuning = {
+        ...next,
+        source: 'oom-downgrade',
+        message: oomTuningMessage(next.level),
+        updatedAt: new Date().toISOString(),
+      }
+      await persistRuntimeTuning(presetId, variantId, resolvedModel, tuning)
+      const nextConfig = { ...owner.config, runtimeTuning: tuning }
+      await owner.runtime?.stop().catch(() => {})
+      const runtime = getLocalGpuRuntime(nextConfig, {
         log,
-        statePath: service.statePath,
+        statePath: owner.statePath,
         env: process.env,
       })
-      await nextRuntime.start()
-      service.runtime = nextRuntime
-      service.config = nextConfig
-      service.signature = localGpuSignatureOf(nextConfig)
-      log?.info?.(`local_gpu_model_switched model=${nextConfig.modelPath}`)
-      return { runtime: nextRuntime, config: nextConfig }
-    })().finally(() => { switchPromise = null })
-    return switchPromise
+      await runtime.start()
+      if (generation !== serviceGeneration || service !== owner) {
+        await runtime.stop().catch(() => {})
+        return null
+      }
+      owner.runtime = runtime
+      owner.config = nextConfig
+      owner.signature = localGpuSignatureOf(nextConfig)
+      log?.warn?.(
+        `local_gpu_oom_downgrade presetId=${presetId || nextConfig.defaultPreset || 'default'} level=${next.level} ` +
+          `params=${tuning.paramsBackend || 'auto'} offload=${tuning.offloadToCpu ? '1' : '0'} ` +
+          `vaeTiling=${tuning.vaeTiling ? '1' : '0'} error=${String(error?.message ?? error ?? '').slice(0, 200)}`,
+      )
+      return { runtime, config: nextConfig, tuning }
+    })
   }
 
   async function ensureService(presetId = '', variantId = '', binding = null) {
@@ -197,7 +378,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       return service
     }
     if (service) await stopService()
-    await cleanupOrphan(configResult.statePath)
+    await cleanupOrphan(configResult.statePath, { log })
     const runtime = getLocalGpuRuntime(effectiveConfig, {
       log,
       statePath: configResult.statePath,
@@ -210,6 +391,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       log,
       resolveModel: (id, variant) => resolveLocalGpuModel(readConfig().config, id, variant),
       onEnsureModel: (_id, resolved) => switchRuntime(resolved),
+      onOomDowngrade: (details) => downgradeRuntime(details),
       ensureLora: (lora, cfg) => ensureLocalLora(lora, {
         loraDir: cfg?.loraDir || (cfg?.modelPath ? join(dirname(cfg.modelPath), 'loras') : ''),
         hfToken: options.getHfToken?.() || '',
@@ -222,6 +404,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     })
     const endpointUrl = await bridge.start()
     const health = await bridge.health()
+    serviceGeneration += 1
     service = {
       signature,
       statePath: configResult.statePath,
@@ -311,7 +494,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     async cleanupPending() {
       const configResult = readConfig()
       if (!configResult?.statePath) return null
-      return cleanupOrphan(configResult.statePath)
+      return cleanupOrphan(configResult.statePath, { log })
     },
 
     /**
@@ -354,6 +537,6 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
   }
 }
 
-export const __test = { cleanupOrphan, stopService }
+export const __test = { cleanupOrphan, processExecutableName, stopService }
 
 export default createLocalGpuProvider
