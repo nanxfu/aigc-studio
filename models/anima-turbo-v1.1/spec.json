@@ -1,0 +1,51 @@
+{
+  "id": "anima-turbo-v1.1",
+  "order": 60,
+  "label": "Anima Turbo v1.1",
+  "family": "Anima",
+  "short": "Anima Turbo",
+  "description": {
+    "zh": "8~12 步新一代二次元 DiT，支持自然语言与 Danbooru 标签",
+    "en": "8–12 step next-gen anime DiT supporting natural language and tags"
+  },
+  "repo": "circlestone-labs/Anima",
+  "params": "2B DiT + Qwen3-0.6B",
+  "license": "CircleStone Labs Non-Commercial",
+  "licenseKind": "restricted",
+  "gated": false,
+  "gpus": 1,
+  "tier": "fast",
+  "size": 1024,
+  "sizeStep": 16,
+  "steps": 10,
+  "stepRange": null,
+  "cfg": 1,
+  "cfgRange": {
+    "min": 1,
+    "max": 2
+  },
+  "negativeHint": "",
+  "promptStyle": "danbooru",
+  "qualityPrefix": "masterpiece, best quality",
+  "promptGuide": "二次元专用 DiT（10 步，支持负向词）：以「masterpiece, best quality」开头，按 Danbooru 英文逗号标签顺序书写（人数主体 → 发型瞳色服饰 → 动作神态 → 场景背景 → 构图光影 → 画风），可辅以简短动作短语；避免长篇散文，需要时在 negative 写 worst quality, low quality, bad anatomy。",
+  "sceneTags": [
+    "illustration_or_photo"
+  ],
+  "sizeOptions": [
+    768,
+    1024,
+    1152
+  ],
+  "runtime": "default",
+  "supportsChinese": false,
+  "supportsImg2Img": false,
+  "supportsReference": false,
+  "supportsInpaint": false,
+  "supportsNegative": true,
+  "measured": {
+    "peakVramMb": 8469,
+    "loadSeconds": 102.7,
+    "steadySeconds": 21.56,
+    "downloadGb": 5.25
+  }
+}

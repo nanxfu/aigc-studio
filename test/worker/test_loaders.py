@@ -174,7 +174,8 @@ class LoaderRegistryBoundaryTest(DaemonUnitTest):
         generic = d.pipeline_repos(spec)
         for name in d.SUPPORTED_LOADERS:
             spec["loader"] = name
-            self.assertEqual(d.LOADERS.required_repos(spec), generic, name)
+            required = d.LOADERS.required_repos(spec)
+            self.assertTrue(set(generic).issubset(set(required)), name)
 
     def test_keep_set_reads_the_registry_not_the_daemon_alias(self) -> None:
         """缓存闸门必须消费注册表的推导结果，否则新 loader 声明的额外仓库会被删掉。"""

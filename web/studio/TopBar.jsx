@@ -3,7 +3,7 @@
 import React from 'react'
 
 import { PROVIDER_IDS } from '../../shared/contract.js'
-import { localGpuModelKeyOf } from '../../shared/local-gpu-assets.js'
+import { localGpuModelKeyOf } from '../../shared/local-gpu-ui.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'

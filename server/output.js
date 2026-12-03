@@ -660,6 +660,11 @@ export async function saveJobOutput(ctx, job, results) {
       uncertainties: structuredClone(job.runtimePlan.uncertainties),
     }
   }
+  // 实际执行报告（ADR-2）：记录真正落地的引擎 / 精度 / offload / 是否降级。
+  // 只写 Worker 回报的归一化对象，缺省不伪造；旧产物读取端按 null 处理。
+  const executionReport = results.find((item) => item?.executionReport && typeof item.executionReport === 'object')
+    ?.executionReport
+  if (executionReport) meta.executionReport = structuredClone(executionReport)
   // 交付路径写进 meta：历史条目与「复现同一组图」时可以知道文件也落在工作区哪里。
   if (deliveredPaths.length) meta.deliveredPaths = [...deliveredPaths]
   // 通道清单（GPU 后处理算子）：有通道时才写；没有该字段的旧产物读取端按空数组处理。
@@ -689,6 +694,20 @@ export async function saveJobOutput(ctx, job, results) {
     meta.rootImage = sourceImage ? await resolveRootImage(ctx, sourceImage) : null
     meta.strength = job.params.reference.strength
     if (job.params.reference.mask) meta.inpaint = true
+  }
+  // SDXL ControlNet Union（Phase 1）：只落可复现参数，控制图 base64 永不进 meta。
+  // `sourcePath` 仅用于作品血缘展示；上传画布来源时为 null。
+  if (job.params?.control) {
+    const control = job.params.control
+    meta.control = {
+      mode: typeof control.mode === 'string' ? control.mode : '',
+      strength: Number.isFinite(Number(control.strength)) ? Number(control.strength) : null,
+      end: Number.isFinite(Number(control.end)) ? Number(control.end) : null,
+      invert: control.invert === true,
+    }
+    if (typeof job.control?.sourcePath === 'string' && job.control.sourcePath) {
+      meta.control.sourcePath = job.control.sourcePath
+    }
   }
   // 阶段十五 Phase B：高清放大 / 扩图的派生类型标记。
   //  - upscale：记录倍数与源图尺寸，versionPanel 可显示「高清放大 ×2」而不用再解码图片；
@@ -889,6 +908,9 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     finishedAt: meta.finishedAt ?? null,
     presetId: meta.presetId ?? null,
     ...(meta.runtimePlan ? { generationTier: meta.generationTier ?? null, runtimePlan: runtimePlanIdentity(meta.runtimePlan) } : {}),
+    executionReport: meta.executionReport && typeof meta.executionReport === 'object'
+      ? structuredClone(meta.executionReport)
+      : null,
     // 精度档：旧产物没有该字段时为 null；客户端据此显示「轻量 Q4」等角标。
     variantId: typeof meta.variantId === 'string' && meta.variantId ? meta.variantId : null,
     precision: typeof meta.precision === 'string' && meta.precision ? meta.precision : null,
@@ -927,6 +949,17 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     // 扩图内容框（原图在画布里的归一化矩形）：恒存在，合法对象或 null（旧产物 / 脏数据）。
     outpaintContent: outpaintContent.ok ? outpaintContent.value : null,
     strength: typeof meta.strength === 'number' && Number.isFinite(meta.strength) ? meta.strength : null,
+    // ControlNet 参数（Phase 1）：字段恒存在，合法对象或 null（旧产物 / 纯文生图）。
+    control: meta.control && typeof meta.control === 'object' && !Array.isArray(meta.control)
+      && LIMITS.control.modes.includes(meta.control.mode)
+      ? {
+          mode: meta.control.mode,
+          strength: Number.isFinite(Number(meta.control.strength)) ? Number(meta.control.strength) : null,
+          end: Number.isFinite(Number(meta.control.end)) ? Number(meta.control.end) : null,
+          invert: meta.control.invert === true,
+          sourcePath: outputImagePathOf(meta.control.sourcePath),
+        }
+      : null,
     // 原生参考生图的参考图来源数组（Phase C1）：恒存在，路径数组或 null（旧产物 / 纯文生图）。
     referenceSources: referenceSources.length > 0 ? referenceSources : null,
     // 资产工坊（M4.2）：字段恒存在；旧产物分别是 false / null / null / []。

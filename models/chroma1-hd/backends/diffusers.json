@@ -1,0 +1,247 @@
+{
+  "pipeline": {
+    "loader": "chroma",
+    "base": "lodestones/Chroma1-HD",
+    "dtype": "bf16",
+    "cpuOffload": true,
+    "lora": null,
+    "scheduler": null,
+    "variant": null,
+    "downloadGb": 16.5,
+    "allowPatterns": [
+      "model_index.json",
+      "scheduler/**",
+      "text_encoder/**",
+      "tokenizer/**",
+      "vae/**",
+      "transformer/config.json"
+    ],
+    "quantization": {
+      "scheme": "gguf",
+      "computeDtype": "bf16",
+      "components": {
+        "transformer": {
+          "repo": "silveroxides/Chroma1-Flash-GGUF",
+          "file": "Chroma1-HD-Flash-Q6_K.gguf",
+          "modelClass": "ChromaTransformer2DModel",
+          "configRepo": "lodestones/Chroma1-HD",
+          "configSubfolder": "transformer"
+        }
+      }
+    },
+    "deviceMap": null
+  },
+  "variants": [
+    {
+      "id": "quality-cloud-q6",
+      "mode": "quality",
+      "precisionTier": "q8",
+      "label": {
+        "zh": "云端原版 (Q6_K · 30步)",
+        "en": "Cloud Full (Q6_K · 30 steps)"
+      },
+      "precision": "GGUF Q6_K",
+      "tier": "usable",
+      "steps": 30,
+      "stepRange": {
+        "min": 20,
+        "max": 45,
+        "step": 1,
+        "fast": 24,
+        "balanced": 30,
+        "fine": 40
+      },
+      "cfg": 3.5,
+      "cfgRange": {
+        "min": 2,
+        "max": 7
+      },
+      "runtime": "diffusers",
+      "downloadGb": 16.5,
+      "peakVramMb": null,
+      "providers": [
+        "salad",
+        "private-worker"
+      ],
+      "pipeline": {
+        "loader": "chroma",
+        "base": "lodestones/Chroma1-HD",
+        "dtype": "bf16",
+        "cpuOffload": true,
+        "lora": null,
+        "scheduler": null,
+        "variant": null,
+        "downloadGb": 16.5,
+        "allowPatterns": [
+          "model_index.json",
+          "scheduler/**",
+          "text_encoder/**",
+          "tokenizer/**",
+          "vae/**",
+          "transformer/config.json"
+        ],
+        "quantization": {
+          "scheme": "gguf",
+          "computeDtype": "bf16",
+          "components": {
+            "transformer": {
+              "repo": "silveroxides/Chroma1-HD-GGUF",
+              "file": "Chroma1-HD-Q6_K.gguf",
+              "modelClass": "ChromaTransformer2DModel",
+              "configRepo": "lodestones/Chroma1-HD",
+              "configSubfolder": "transformer"
+            }
+          }
+        },
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": 16.5
+      }
+    },
+    {
+      "id": "local-q8",
+      "mode": "fast",
+      "precisionTier": "q8",
+      "label": {
+        "zh": "极速 Flash (Q8_0)",
+        "en": "Fast Flash (Q8_0)"
+      },
+      "precision": "GGUF Q8_0",
+      "tier": "fast",
+      "steps": 10,
+      "stepRange": {
+        "min": 8,
+        "max": 16,
+        "step": 1,
+        "fast": 8,
+        "balanced": 10,
+        "fine": 14
+      },
+      "cfg": 1.5,
+      "cfgRange": {
+        "min": 1,
+        "max": 3
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 12.8,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "chroma",
+        "base": "silveroxides/Chroma1-Flash-GGUF",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "Q8_0",
+        "downloadGb": 12.8,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    },
+    {
+      "id": "quality-q4",
+      "mode": "quality",
+      "precisionTier": "q4",
+      "label": {
+        "zh": "质量原版 (Q4_K_M)",
+        "en": "Quality Full (Q4_K_M)"
+      },
+      "precision": "GGUF Q4_K_M",
+      "tier": "usable",
+      "steps": 30,
+      "stepRange": {
+        "min": 20,
+        "max": 45,
+        "step": 1,
+        "fast": 24,
+        "balanced": 30,
+        "fine": 40
+      },
+      "cfg": 3.5,
+      "cfgRange": {
+        "min": 2,
+        "max": 7
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 8.63,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "chroma",
+        "base": "silveroxides/Chroma1-HD-GGUF",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "Q4_K_M",
+        "downloadGb": 8.63,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    },
+    {
+      "id": "quality-q8",
+      "mode": "quality",
+      "precisionTier": "q8",
+      "label": {
+        "zh": "质量原版 (Q8_0)",
+        "en": "Quality Full (Q8_0)"
+      },
+      "precision": "GGUF Q8_0",
+      "tier": "usable",
+      "steps": 30,
+      "stepRange": {
+        "min": 20,
+        "max": 45,
+        "step": 1,
+        "fast": 24,
+        "balanced": 30,
+        "fine": 40
+      },
+      "cfg": 3.5,
+      "cfgRange": {
+        "min": 2,
+        "max": 7
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 12.8,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "chroma",
+        "base": "silveroxides/Chroma1-HD-GGUF",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "Q8_0",
+        "downloadGb": 12.8,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    }
+  ]
+}

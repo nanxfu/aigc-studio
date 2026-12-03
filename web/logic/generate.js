@@ -35,6 +35,7 @@ import {
 } from './preset.js'
 import { negativeForSubmit } from './prompt.js'
 import { referenceCapabilityOf, referencePathsOf } from './reference.js'
+import { controlBodyOf, supportsControlNetOf } from './control.js'
 
 /**
  * 表单里的参考图 → 可提交的工作区相对路径。
@@ -110,14 +111,16 @@ export function buildGenerateBody(form, options = {}) {
   // 覆盖项（重试 / 变体）里的 references 优先，其次才是表单槽位；空槽不写字段，
   // 请求体与纯文生图逐字一致。
   const hasOverride = (key) => overrides !== null && Object.prototype.hasOwnProperty.call(overrides, key)
-  const references = referencePathsOf(hasOverride('references') ? overrides.references : input.references)
+  const control = controlBodyOf(hasOverride('control') ? overrides.control : input.control)
+  if (control) body.control = control
+  const references = control ? [] : referencePathsOf(hasOverride('references') ? overrides.references : input.references)
   if (references.length > 0) body.references = references
 
   // 图生图字段只可能来自图片工具（主表单已不挂参考图）：有参考图路径才输出 reference，
   // 否则请求体与纯文生图逐字一致。覆盖项也能改这两个字段，走同一套归一规则。
   // 与 `references` 互斥：同时给出时以原生参考为准，不把两种图片条件混进一个请求。
   const reference = hasOverride('reference') ? overrides.reference : input.reference
-  const referencePath = references.length > 0 ? '' : referencePathOf({ reference })
+  const referencePath = control || references.length > 0 ? '' : referencePathOf({ reference })
   if (referencePath) {
     const strength = hasOverride('strength') ? overrides.strength : input.strength
     // 局部重绘：参考图上带蒙版且当前模型消费 Inpaint 时才提交 reference.mask。
@@ -133,7 +136,7 @@ export function buildGenerateBody(form, options = {}) {
     for (const [key, value] of Object.entries(overrides)) {
       // prompt 已在上面处理；reference / strength / references / lora 只经归一后进入 body，
       // 避免把 url / 槽位项这类展示字段带出去。
-      if (key === 'prompt' || key === 'reference' || key === 'strength' || key === 'references' || key === 'lora') continue
+      if (key === 'prompt' || key === 'reference' || key === 'strength' || key === 'references' || key === 'control' || key === 'lora') continue
       body[key] = value
     }
   }
@@ -222,6 +225,19 @@ export function generateCapabilityOf(options = {}) {
     result.ok = false
     result.reason = 'reference'
     result.blockedKey = referenceCapability.blockedKey
+    return result
+  }
+  const control = controlBodyOf(options.control)
+  if (control && !supportsControlNetOf(preset)) {
+    result.ok = false
+    result.reason = 'control'
+    result.blockedKey = 'studio.control.blockedUnsupported'
+    return result
+  }
+  if (control && referenceCapability.paths.length > 0) {
+    result.ok = false
+    result.reason = 'control'
+    result.blockedKey = 'studio.control.blockedMixed'
     return result
   }
   if (!inpaintOnlyOf(preset)) return result

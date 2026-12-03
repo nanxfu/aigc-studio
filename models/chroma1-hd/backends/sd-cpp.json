@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "Chroma1-HD Flash",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K_M",
+    "precisionTier": "q4",
+    "minVramMb": 9600,
+    "loader": "chroma",
+    "splitDiffusion": true,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "discrete"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "chroma1-hd-flash-q4_k_m-59b7ecbc"
+      },
+      {
+        "key": "vaePath",
+        "ref": "z-image-ae-f5b59a26"
+      },
+      {
+        "key": "t5xxlPath",
+        "ref": "t5-v1_1-xxl-encoder-q4_k_m-6be2b0b7"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "Chroma1-HD Flash Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 13800,
+      "loader": "chroma",
+      "splitDiffusion": true,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "chroma1-hd-flash-q8_0-8dd6330a"
+        },
+        {
+          "key": "vaePath",
+          "ref": "z-image-ae-f5b59a26"
+        },
+        {
+          "key": "t5xxlPath",
+          "ref": "t5-v1_1-xxl-encoder-q4_k_m-6be2b0b7"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q4",
+      "label": "Chroma1-HD 原版 Q4_K_M",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q4_K_M",
+      "precisionTier": "q4",
+      "minVramMb": 9600,
+      "loader": "chroma",
+      "splitDiffusion": true,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "chroma1-hd-q4_k_m-086f561e"
+        },
+        {
+          "key": "vaePath",
+          "ref": "z-image-ae-f5b59a26"
+        },
+        {
+          "key": "t5xxlPath",
+          "ref": "t5-v1_1-xxl-encoder-q4_k_m-6be2b0b7"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q8",
+      "label": "Chroma1-HD 原版 Q8_0",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 13800,
+      "loader": "chroma",
+      "splitDiffusion": true,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "chroma1-hd-q8_0-8c8d6617"
+        },
+        {
+          "key": "vaePath",
+          "ref": "z-image-ae-f5b59a26"
+        },
+        {
+          "key": "t5xxlPath",
+          "ref": "t5-v1_1-xxl-encoder-q4_k_m-6be2b0b7"
+        }
+      ]
+    }
+  ]
+}

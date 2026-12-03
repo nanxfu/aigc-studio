@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 
-import { PRESETS } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
 import { cfgGuidanceOf, stepModeOf, stepTierOf } from '../shared/models-guide.js'
 import { localGpuAssetOf, localGpuAssetsForPreset } from '../shared/local-gpu-assets.js'

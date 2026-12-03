@@ -1,0 +1,62 @@
+{
+  "id": "moss-image",
+  "order": 36,
+  "label": "MOSS-Image",
+  "family": "MOSS-Image",
+  "short": "MOSS",
+  "description": {
+    "zh": "5B DiT + Qwen3.5-9B，中英长文本与 JSON 布局文生图（实验接入）",
+    "en": "5B DiT + Qwen3.5-9B, bilingual long text and JSON layouts (experimental)"
+  },
+  "repo": "OpenMOSS-Team/MOSS-Image-SFT",
+  "params": "5B DiT + Qwen3.5-9B",
+  "license": "Apache-2.0",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "usable",
+  "size": 1024,
+  "sizeStep": 16,
+  "steps": 30,
+  "stepRange": {
+    "min": 25,
+    "max": 50,
+    "step": 1,
+    "fast": 25,
+    "balanced": 30,
+    "fine": 50
+  },
+  "cfg": 3,
+  "cfgRange": {
+    "min": 2.5,
+    "max": 6
+  },
+  "negativeHint": "",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。默认 CFG 3，负向分支跳过第 22 层。",
+  "promptMaxChars": 16000,
+  "sizeOptions": [
+    768,
+    1024,
+    1280
+  ],
+  "runtime": "default",
+  "supportsChinese": true,
+  "supportsImg2Img": false,
+  "supportsReference": false,
+  "supportsInpaint": false,
+  "supportsNegative": true,
+  "providers": [
+    "colab",
+    "private-worker",
+    "local-gpu"
+  ],
+  "requiresRuntimePlan": true,
+  "measured": {
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "downloadGb": null
+  }
+}

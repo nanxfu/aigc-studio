@@ -29,6 +29,13 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
     return [...ids]
   }
   const nullableNumber = (value, path) => require(value === null || positive(value), path, 'expected positive number or explicit null')
+  const versionRequirement = (value) => {
+    if (typeof value === 'string') return /^\d+(?:\.\d+)+$/.test(value)
+    if (!object(value)) return false
+    const exact = typeof value.version === 'string' && /^\d+(?:\.\d+)+$/.test(value.version)
+    const minimum = typeof value.minVersion === 'string' && /^\d+(?:\.\d+)+$/.test(value.minVersion)
+    return exact !== minimum && (!exact || !('minVersion' in value)) && (!minimum || !('version' in value))
+  }
   const editionIds = records(model.editions, 'editions')
   const tierIds = records(model.generationTiers, 'generationTiers')
   records(model.runtimePlans, 'runtimePlans')
@@ -64,13 +71,15 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
     for (const tierId of plan.tierIds) require(model.generationTiers.find((tier) => tier.id === tierId).editions.includes(plan.editionId), path, 'edition not allowed by tier')
     list(plan.providerIds, `${path}.providerIds`, providerIds)
     require(object(plan.runtime) && ['sd-cpp', 'diffusers'].includes(plan.runtime.engine)
-      && typeof plan.runtime.version === 'string' && /^(?:\d+\.\d+\.\d+|master-\d+-[a-f0-9]{7,40})$/.test(plan.runtime.version), `${path}.runtime`, 'engine and fixed version required')
+      && ((typeof plan.runtime.version === 'string' && /^(?:\d+\.\d+\.\d+|master-\d+-[a-f0-9]{7,40})$/.test(plan.runtime.version))
+        || (plan.runtime.version === undefined && typeof plan.runtime.minVersion === 'string' && /^\d+\.\d+\.\d+$/.test(plan.runtime.minVersion)))
+      && !(plan.runtime.version !== undefined && plan.runtime.minVersion !== undefined), `${path}.runtime`, 'engine and fixed version or minimum version required')
     require(text(plan.runtime.loader) && object(plan.runtime.options), `${path}.runtime`, 'loader and explicit loading options required')
     if (plan.runtime.options.dependencyVersions !== undefined) {
       const pins = plan.runtime.options.dependencyVersions
       require(object(pins) && Object.entries(pins).every(([name, version]) =>
         ['torch', 'torchvision', 'transformers', 'accelerate', 'peft'].includes(name)
-        && typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version)), `${path}.runtime.options.dependencyVersions`, 'fixed supported dependency versions required')
+        && versionRequirement(version)), `${path}.runtime.options.dependencyVersions`, 'supported dependency versions required')
     }
     list(plan.runtime.backends, `${path}.runtime.backends`, ['cuda', 'vulkan'])
     require(plan.providerIds.includes('local-gpu') ? plan.providerIds.length === 1 && plan.runtime.engine === 'sd-cpp' : plan.runtime.engine === 'diffusers', path, 'provider/engine mismatch')

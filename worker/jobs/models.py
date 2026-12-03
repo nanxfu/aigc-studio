@@ -51,6 +51,10 @@ class Job:
     # 归一成 ``{"items": [{image_bytes, width, height}, ...]}``。与 reference 互斥（同一个
     # 请求只能走一条参考路径）；None 表示不使用参考图，旧路径行为完全不变。
     reference_images: dict | None = None
+    # SDXL ControlNet Union 控制图（job 级）：提交期只读图片头，归一成
+    # ``{image_bytes, mode, mode_index, strength, end, invert, width, height}``。
+    # 与 reference / reference_images 互斥；None 表示普通生成。
+    control: dict | None = None
     # 产物回传模式（协议 v2）：inline = results[] 带 image_b64（旧 Host）；
     # binary = PNG 落盘，results[] 只带元数据，Host 用 GET /artifact 下载。
     result_mode: str = "inline"

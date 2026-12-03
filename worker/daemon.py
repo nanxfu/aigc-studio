@@ -583,7 +583,7 @@ def _cleanup_before_exit() -> None:
 # 原处才能继续被替换。等切片⑥的 app.py 落地再连同 phase 一起搬。
 # ─────────────────────────────────────────────────────────────────────────────
 
-from pipeline_loader import filter_call_kwargs, is_gated_repo_error, is_oom_error, pipeline_dependency_packages, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
+from pipeline_loader import filter_call_kwargs, is_gated_repo_error, is_oom_error, maintained_dependency_constraints, pipeline_dependency_packages, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
 from worker.infra.process import (  # noqa: E402
     IMPORT_CHECK_CODE,
     IMPORT_CHECK_MODULES,
@@ -610,6 +610,20 @@ def verify_dependencies() -> None:
         detail = " / ".join(tail[-3:]) if tail else "无输出"
         raise LoadError(f"依赖导入自检失败（退出码 {code}）：{detail}")
     log("[verify] 依赖导入自检通过")
+
+
+def verify_plan_dependencies(spec: dict | None = None) -> None:
+    """Fail before downloading if installed versions do not satisfy the plan."""
+    from worker.dependency_plan import dependency_errors, plan_requirements
+
+    target = spec if isinstance(spec, dict) else CONFIG.preload
+    requirements = plan_requirements(target)
+    if not requirements:
+        return
+    errors = dependency_errors(target)
+    if errors:
+        raise LoadError("执行方案依赖校验失败：" + "；".join(errors) + "。固定容器请在镜像构建期锁定依赖。")
+    log("[verify] 执行方案依赖版本匹配")
 
 
 def install_dependencies() -> None:
@@ -642,6 +656,14 @@ def install_dependencies() -> None:
         code, tail = run_streaming_tail(install_argv, "[pip]", 12)
         if code != 0 and constraints and (CONFIG.preload or {}).get("maintainedPlan") is not None:
             raise LoadError(f"固定执行方案依赖安装失败，未放弃版本约束：{tail_summary(tail)}")
+        if code == 0:
+            from worker.dependency_plan import dependency_errors
+            plan_errors = dependency_errors(CONFIG.preload)
+            if plan_errors:
+                raise LoadError(
+                    "执行方案依赖校验失败：" + "；".join(plan_errors)
+                    + "。固定容器请在镜像构建期锁定依赖。"
+                )
         if code != 0 and constraints:
             log(f"[pip] WARN 带约束安装失败（退出码 {code}）：{tail_summary(tail)}")
             log("[pip] 去掉约束重试一次；成功后本次会话按最新兼容组合运行")
@@ -753,6 +775,22 @@ def _load_context() -> LoadContext:
     )
 
 
+def _execution_plan_of(pipeline_spec: dict | None) -> dict | None:
+    """Capture the plan identity and physical runtime facts for /health and results."""
+    if not isinstance(pipeline_spec, dict):
+        return None
+    plan = pipeline_spec.get("executionPlan")
+    if not isinstance(plan, dict):
+        return None
+    return {
+        "id": plan.get("id"),
+        "digest": plan.get("digest"),
+        "runtime": plan.get("runtime"),
+        "components": plan.get("components"),
+        "options": plan.get("options"),
+    }
+
+
 def build_pipeline(pipeline_spec: dict):
     """按 loader 分派到注册表里的策略；返回 (pipe, 人类可读的 loaded 标识)。
 
@@ -787,7 +825,13 @@ def _clear_active_pipeline_locked():  # noqa: ANN202
     STATE.img2img_sig_params = set()
     STATE.inpaint_pipe = None
     STATE.inpaint_sig_params = set()
+    STATE.control_pipe = None
+    STATE.control_sig_params = set()
+    STATE.control_pipe_base_key = None
+    STATE.controlnet = None
+    STATE.controlnet_key = None
     STATE.native_inpaint = False
+    STATE.execution_plan = None
     # 管线已释放：/health 的 effective 回到 null（"当前没有已加载管线"），
     # 而不是继续报上一个模型的 offload 值。
     STATE.cpu_offload_effective = None
@@ -912,12 +956,18 @@ def _activate_pipeline_state(
         STATE.img2img_sig_params = set()
         STATE.inpaint_pipe = None
         STATE.inpaint_sig_params = set()
+        STATE.control_pipe = None
+        STATE.control_sig_params = set()
+        STATE.control_pipe_base_key = None
+        STATE.controlnet = None
+        STATE.controlnet_key = None
         STATE.model_id = str(pipeline_spec.get("base"))
         if identity is not None:
             STATE.loaded = [identity]
         STATE.sig_params = sig_params
         STATE.native_inpaint = pipeline_spec.get("nativeInpaint") is True
         STATE.cpu_offload_effective = pipeline_spec.get("cpuOffload") is True
+        STATE.execution_plan = _execution_plan_of(pipeline_spec)
 
 
 def _try_switch_adapters(
@@ -950,12 +1000,18 @@ def _try_switch_adapters(
         STATE.pipeline_spec = json.loads(json.dumps(pipeline_spec, default=str))
         STATE.adapter_key = adapter_key
         STATE.pipeline_key = combined_pipeline_key(base_key, adapter_key)
+        STATE.execution_plan = _execution_plan_of(pipeline_spec)
         # Derived pipelines share components but may have cached adapter wiring;
         # drop them so the next img2img/inpaint call rebuilds from the switched base.
         STATE.img2img_pipe = None
         STATE.img2img_sig_params = set()
         STATE.inpaint_pipe = None
         STATE.inpaint_sig_params = set()
+        STATE.control_pipe = None
+        STATE.control_sig_params = set()
+        STATE.control_pipe_base_key = None
+        STATE.controlnet = None
+        STATE.controlnet_key = None
         STATE.cpu_offload_effective = pipeline_spec.get("cpuOffload") is True
     set_phase("ready")
     log(f"[load] 底座命中，仅切换 Adapter，用时 {elapsed}s")
@@ -1189,6 +1245,119 @@ def ensure_inpaint_pipeline():
     return pipe
 
 
+def _controlnet_alias_dir(weights: dict) -> str:
+    """把 HF 快照整理成 diffusers 可直接加载的目录。
+
+    ProMax 的配置文件名是 ``config_promax.json``，而 ``ControlNetUnionModel`` 固定读
+    ``config.json``；权重文件名也不是标准名。这里用轻量符号链接（失败则硬链接）组装
+    一个稳定的别名目录，不复制 2.5GB 权重。配置只有 1KB，复制即可。
+    """
+    from hub_download import hub_snapshot_download
+
+    repo = str(weights.get("repo") or "")
+    revision = str(weights.get("revision") or "")
+    weight_file = str(weights.get("file") or "")
+    config_file = str(weights.get("configFile") or "config_promax.json")
+    if not repo or not revision or not weight_file:
+        raise LoadError("ControlNet 权重契约缺少 repo / revision / file")
+    snapshot = hub_snapshot_download(
+        repo,
+        allow_patterns=[weight_file, config_file],
+        revision=revision,
+        log=log,
+    )
+    source_weight = os.path.join(snapshot, weight_file)
+    source_config = os.path.join(snapshot, config_file)
+    if not os.path.isfile(source_weight) or not os.path.isfile(source_config):
+        raise LoadError(f"ControlNet 权重下载不完整：{repo}@{revision[:12]}")
+    alias = os.path.join(tempfile.gettempdir(), "aigc-studio-controlnet", revision)
+    os.makedirs(alias, exist_ok=True)
+    target_config = os.path.join(alias, "config.json")
+    target_weight = os.path.join(alias, "diffusion_pytorch_model.safetensors")
+    if not os.path.isfile(target_config):
+        shutil.copy2(source_config, target_config)
+    if not os.path.exists(target_weight):
+        try:
+            os.symlink(source_weight, target_weight)
+        except OSError:
+            try:
+                os.link(source_weight, target_weight)
+            except OSError as exc:
+                raise LoadError(f"ControlNet 权重目录组装失败：{short(exc)}") from exc
+    return alias
+
+
+def ensure_control_pipeline():
+    """惰性创建 SDXL ControlNet Union 管线：复用底座组件，只额外加载 ControlNet。
+
+    缓存按 ``STATE.base_key`` 失效；与 img2img / inpaint 一样随底座切换、Adapter
+    热切换和 ``release_pipeline()`` 一起释放。ControlNet 模型本身按 revision 缓存，
+    避免同一底座上下反复启用控制时重复读取 2.5GB 权重。
+    """
+    with STATE_LOCK:
+        pipe = STATE.control_pipe
+        base_key = STATE.base_key
+        if pipe is not None and STATE.control_pipe_base_key == base_key:
+            return pipe
+        base_pipe = STATE.pipe
+        base_spec = STATE.pipeline_spec if isinstance(STATE.pipeline_spec, dict) else {}
+        existing_controlnet = STATE.controlnet
+        existing_key = STATE.controlnet_key
+    if base_pipe is None:
+        raise RequestError("ControlNet 需要先加载 SDXL 模型底座")
+    if not str(base_spec.get("loader") or "").startswith("sdxl"):
+        raise RequestError("ControlNet 仅支持 SDXL 模型")
+
+    from diffusers import ControlNetUnionModel, StableDiffusionXLControlNetUnionPipeline
+    import torch
+
+    limits = _limit_spec("control")
+    weights = limits.get("weights") if isinstance(limits, dict) else None
+    weights = weights if isinstance(weights, dict) else {}
+    controlnet_key = f"{weights.get('repo')}@{weights.get('revision')}"
+    controlnet = existing_controlnet if existing_key == controlnet_key and existing_controlnet is not None else None
+    if controlnet is None:
+        alias = _controlnet_alias_dir(weights)
+        base_dtype = getattr(getattr(base_pipe, "unet", None), "dtype", None)
+        dtype = base_dtype if isinstance(base_dtype, torch.dtype) else (
+            torch.float16 if torch.cuda.is_available() else torch.float32
+        )
+        log(f"[load] 首次 ControlNet：加载 {controlnet_key or 'SDXL Union ProMax'}")
+        try:
+            controlnet = ControlNetUnionModel.from_pretrained(
+                alias,
+                torch_dtype=dtype,
+                local_files_only=True,
+                low_cpu_mem_usage=True,
+            )
+        except Exception as exc:
+            if _is_oom(exc):
+                raise
+            raise LoadError(f"ControlNet Union 权重加载失败：{short(exc)}") from exc
+        controlnet.eval()
+
+    log("[load] 从已加载 SDXL 底座派生 ControlNet 管线（不复制 unet/vae/文本编码器）")
+    try:
+        pipe = StableDiffusionXLControlNetUnionPipeline.from_pipe(
+            base_pipe,
+            controlnet=controlnet,
+        )
+        pipe = _apply_pipeline_accel(pipe)
+    except Exception as exc:
+        if _is_oom(exc):
+            raise
+        raise LoadError(f"ControlNet 管线创建失败：{short(exc)}") from exc
+    sig_params = pipe_signature_params(pipe)
+    with STATE_LOCK:
+        STATE.control_pipe = pipe
+        STATE.control_sig_params = sig_params
+        STATE.control_pipe_base_key = base_key
+        STATE.controlnet = controlnet
+        STATE.controlnet_key = controlnet_key
+    log("[load] ControlNet 管线就绪")
+    return pipe
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 请求校验与生成
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1223,9 +1392,11 @@ from worker.inference.reference_codec import (  # noqa: E402
     decode_mask_image as decode_mask_image_impl,
     decode_reference_image as decode_reference_image_impl,
     decode_reference_images as decode_reference_images_impl,
+    decode_control_image as decode_control_image_impl,
     feather_mask_image as feather_mask_image_impl,
     parse_reference_images as parse_reference_images_impl,
     parse_reference_spec as parse_reference_spec_impl,
+    parse_control_spec as parse_control_spec_impl,
     parse_upscale_reference as parse_upscale_reference_impl,
 )
 from worker.inference.game_ops import (  # noqa: E402
@@ -1329,6 +1500,16 @@ def parse_reference_images(raw, pipeline_spec: dict):  # noqa: ANN001
     )
 
 
+def parse_control_spec(raw) -> dict | None:  # noqa: ANN001
+    """提交期校验 SDXL ControlNet Union 控制图；归一回含 ``image_bytes`` 的 job 级对象。"""
+    return parse_control_spec_impl(raw, limits_for=_limit_spec)
+
+
+def decode_control_image(control: dict):  # noqa: ANN201
+    """执行期完整解码 ControlNet 控制图一次（整批共用）。"""
+    return decode_control_image_impl(control, limits_for=_limit_spec)
+
+
 def decode_reference_images(reference_images):  # noqa: ANN001, ANN201
     """执行期把原生参考图列表完整解码一次（逐张转 RGB、长边超 ``maxEdge`` 等比缩小）。"""
     return decode_reference_images_impl(reference_images, limits_for=_limit_spec)
@@ -1422,6 +1603,11 @@ def run_task(  # noqa: ANN001
     reference_strength=None,
     mask_image=None,
     reference_images=None,
+    control_image=None,
+    control_mode=None,
+    control_strength=None,
+    control_end=None,
+    control_invert=None,
     on_step=None,
     on_preview=None,
 ) -> dict:
@@ -1448,18 +1634,38 @@ def run_task(  # noqa: ANN001
     use_reference = reference_image is not None
     use_inpaint = use_reference and mask_image is not None
     use_reference_images = reference_images is not None
+    use_control = control_image is not None
     if mask_image is not None and reference_image is None:
         # 防御性约束：蒙版脱离参考图无法定位重绘区域；execute_job 不会构造这种组合。
         raise RequestError("局部重绘必须同时提供参考图")
     if use_reference_images and (use_reference or use_inpaint):
         # 防御性约束：单图垫图 / 局部重绘与原生参考生图是两条互斥路径（提交期已拦）。
         raise RequestError("原生参考生图与图生图 / 局部重绘不能同时使用")
+    if use_control and (use_reference or use_reference_images):
+        raise RequestError("ControlNet 与图生图 / 局部重绘 / 原生参考图不能同时使用")
     with STATE_LOCK:
         native_inpaint = bool(STATE.native_inpaint)
     if native_inpaint and not use_inpaint:
         # 专用 inpaint 底座不能文生图 / 纯图生图：少了蒙版就没有可重绘的区域。
         raise RequestError("该模型只支持局部重绘（需要参考图与蒙版），不能文生图或纯图生图")
-    if use_inpaint:
+    if use_control:
+        target_pipe = ensure_control_pipeline()
+        with STATE_LOCK:
+            sig = set(STATE.control_sig_params)
+        call_kwargs = {
+            "prompt": task["prompt"],
+            "control_image": [control_image],
+            "control_mode": [int(control_mode)],
+            "controlnet_conditioning_scale": float(control_strength),
+            "control_guidance_start": 0.0,
+            "control_guidance_end": float(control_end),
+            "num_inference_steps": task["steps"],
+            "guidance_scale": task["cfg"],
+            "width": task["width"],
+            "height": task["height"],
+            "generator": generator,
+        }
+    elif use_inpaint:
         target_pipe = ensure_inpaint_pipeline()
         with STATE_LOCK:
             sig = set(STATE.inpaint_sig_params)
@@ -1569,7 +1775,14 @@ def run_task(  # noqa: ANN001
         cfg=task["cfg"],
     )
 
-    if use_inpaint:
+    if use_control:
+        source = getattr(control_image, "_imagen_source_size", control_image.size)
+        log(
+            f"[gen] control {task['name']} mode={control_mode} strength={control_strength} "
+            f"end={control_end} seed={task['seed']} {task['width']}x{task['height']} "
+            f"control={source[0]}x{source[1]}"
+        )
+    elif use_inpaint:
         source = getattr(reference_image, "_imagen_source_size", reference_image.size)
         mask_source = getattr(mask_image, "_imagen_source_size", mask_image.size)
         log(
@@ -1665,6 +1878,17 @@ def run_task(  # noqa: ANN001
         "png_bytes": len(png),
         "image_b64": base64.b64encode(png).decode("ascii"),
     }
+    if use_control:
+        source = getattr(control_image, "_imagen_source_size", control_image.size)
+        result.update({
+            "control": True,
+            "controlMode": int(control_mode),
+            "controlStrength": float(control_strength),
+            "controlEnd": float(control_end),
+            "controlInvert": bool(control_invert),
+            "controlWidth": int(source[0]),
+            "controlHeight": int(source[1]),
+        })
     if use_reference:
         # 图生图额外字段：strength 与缩放后实际送入模型的参考图尺寸（Host 可记录/透传；
         # 文生图 results 结构与改造前完全一致，不含这些键）。
@@ -1689,6 +1913,11 @@ def run_tasks(
     reference_strength=None,  # noqa: ANN001
     mask_image=None,  # noqa: ANN001
     reference_images=None,  # noqa: ANN001
+    control_image=None,  # noqa: ANN001
+    control_mode=None,  # noqa: ANN001
+    control_strength=None,  # noqa: ANN001
+    control_end=None,  # noqa: ANN001
+    control_invert=None,  # noqa: ANN001
     on_step=None,  # noqa: ANN001
     on_preview=None,  # noqa: ANN001
 ) -> list[dict]:
@@ -1710,7 +1939,7 @@ def run_tasks(
                 on_step(0, int(task["steps"]))
             except Exception:
                 pass
-        if reference_image is None and reference_images is None:
+        if reference_image is None and reference_images is None and control_image is None:
             results.append(run_task(pipe, task, on_step=on_step, **preview_kwargs))
         else:
             results.append(
@@ -1721,6 +1950,11 @@ def run_tasks(
                     reference_strength=reference_strength,
                     mask_image=mask_image,
                     reference_images=reference_images,
+                    control_image=control_image,
+                    control_mode=control_mode,
+                    control_strength=control_strength,
+                    control_end=control_end,
+                    control_invert=control_invert,
                     on_step=on_step,
                     **preview_kwargs,
                 )
@@ -1747,6 +1981,26 @@ def _progress_payload(job: Job, done: int) -> dict:
         payload["step"] = max(0, min(int(job.step), int(job.steps)))
         payload["steps"] = int(job.steps)
     return payload
+
+
+def _attach_execution_report(job: Job, results: list, *, spec: dict | None = None,
+                             engine_version: str | None = None, device: str | None = None) -> list:
+    """Attach one normalized report to every completed result item."""
+    if not isinstance(results, list):
+        return results
+    with STATE_LOCK:
+        target = spec if isinstance(spec, dict) else (
+            STATE.pipeline_spec if isinstance(STATE.pipeline_spec, dict) else None
+        )
+        plan = STATE.execution_plan if isinstance(STATE.execution_plan, dict) else None
+        resolved_device = device or STATE.device
+    report = execution_report_of_spec(target, plan=plan, engine_version=engine_version, device=resolved_device)
+    if report is None:
+        return results
+    return [
+        {**item, "executionReport": dict(report)} if isinstance(item, dict) else item
+        for item in results
+    ]
 
 
 def _update_job_progress(job: Job, partial: list[dict]) -> None:
@@ -2261,12 +2515,18 @@ def execute_job(job: Job) -> None:
     reference_image = None
     mask_image = None
     reference_images = None
+    control_image = None
+    control_mode = None
+    control_strength = None
+    control_end = None
+    control_invert = None
     try:
         started = time.time()
         if job.tool == "upscale":
             # 高清放大：独立执行分支，不加载任何扩散 pipeline（INTERFACES §2.1）。
             # 模型与源图的释放都在 run_upscale_job 内部完成（含异常），这里只收结果。
             results, load_seconds = run_upscale_job(job)
+            results = _attach_execution_report(job, results, spec={"loader": "upscale"})
             results = materialize_results(job, results)
             JOB_STORE.set_results(job, results)
             JOB_STORE.record_loaded(job, load_seconds)
@@ -2283,6 +2543,7 @@ def execute_job(job: Job) -> None:
             # 资产工坊 GPU 后处理（remove-bg / pbr）：独立执行分支，不加载扩散 pipeline。
             # 模型加载 / 推理 / 显存释放在 run_workshop_job 内部完成（含异常），这里只收结果。
             results = run_workshop_job(job)
+            results = _attach_execution_report(job, results, spec=job.pipeline)
             results = materialize_results(job, results)
             JOB_STORE.set_results(job, results)
             # 加载与推理在同一个函数里，无法拆分加载耗时：record 0 让 /health 的
@@ -2300,6 +2561,7 @@ def execute_job(job: Job) -> None:
         if job.tool == MESH3D_TOOL:
             # 图生 3D：不加载扩散 pipeline，失败归因沿用 GPU_OP_TOOLS。
             results = run_mesh3d_job(job)
+            results = _attach_execution_report(job, results, spec=job.pipeline)
             results = materialize_results(job, results)
             JOB_STORE.set_results(job, results)
             with STATE_LOCK:
@@ -2309,6 +2571,8 @@ def execute_job(job: Job) -> None:
             _finish_job(job, JOB_STATUS_DONE)
             return
         reference_strength = None
+        if job.control is not None and (job.reference is not None or job.reference_images is not None):
+            raise RequestError("control 与 reference / referenceImages 不能同时使用")
         if job.reference is not None and job.reference_images is not None:
             # 防御性约束：提交期（validator._validate_reference_shapes）已拦掉同时给出，
             # 这里兜一层，避免绕过 HTTP 直接构造 job 的调用方得到意外的推理行为。
@@ -2355,6 +2619,19 @@ def execute_job(job: Job) -> None:
                     f"[gen] reference 参考图 {index} 解码完成："
                     f"{source[0]}x{source[1]} → {reference.size[0]}x{reference.size[1]}"
                 )
+        elif job.control is not None:
+            control_mode_label = job.control.get("mode")
+            control_mode = job.control.get("mode_index")
+            control_strength = job.control.get("strength")
+            control_end = job.control.get("end")
+            control_invert = job.control.get("invert") is True
+            control_image = decode_control_image(job.control)
+            JOB_STORE.clear_control(job)
+            source = getattr(control_image, "_imagen_source_size", control_image.size)
+            log(
+                f"[gen] control {control_mode_label} 解码完成："
+                f"{source[0]}x{source[1]} → {control_image.size[0]}x{control_image.size[1]}"
+            )
         pipe, load_seconds = ensure_pipeline(job.pipeline)
         JOB_STORE.record_loaded(job, load_seconds)
         _set_job_phase(job, "running")
@@ -2381,7 +2658,7 @@ def execute_job(job: Job) -> None:
 
         preview = LatentPreview(report_preview)
 
-        if reference_image is None and reference_images is None:
+        if reference_image is None and reference_images is None and control_image is None:
             results = run_tasks(
                 pipe,
                 job.tasks,
@@ -2398,10 +2675,16 @@ def execute_job(job: Job) -> None:
                 reference_strength=reference_strength,
                 mask_image=mask_image,
                 reference_images=reference_images,
+                control_image=control_image,
+                control_mode=control_mode,
+                control_strength=control_strength,
+                control_end=control_end,
+                control_invert=control_invert,
                 on_step=report_step,
                 on_preview=preview,
             )
         _set_job_phase(job, "finalizing")
+        results = _attach_execution_report(job, results, spec=job.pipeline)
         results = materialize_results(job, results)
         JOB_STORE.set_results(job, results)
         with STATE_LOCK:
@@ -2449,6 +2732,13 @@ def execute_job(job: Job) -> None:
                         close_fn()
                     except Exception:
                         pass
+        if control_image is not None:
+            close_fn = getattr(control_image, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
         try:
             GEN_LOCK.release()
         except RuntimeError:  # pragma: no cover - 理论上不会发生
@@ -2482,7 +2772,9 @@ from worker.observability.health import (  # noqa: E402
     build_payload as health_build_payload,
     clean_version as _clean_version,
     dependency_versions,
+    execution_environment_payload,
     gpu_memory_payload,
+    health_versions,
     snapshot_from as health_snapshot_from,
 )
 from worker.observability.capabilities import (  # noqa: E402
@@ -2492,11 +2784,16 @@ from worker.observability.capabilities import (  # noqa: E402
     mesh3d_capabilities,
     quantization_payload,
 )
+from worker.execution_report import execution_report_of_spec  # noqa: E402
 
 
 def health_payload() -> dict:
     """``/health`` 响应体：先取样（锁即取即放），再取队列深度（见上面的锁顺序）。"""
     snapshot = health_snapshot_from(STATE, BOOT, state_lock=STATE_LOCK, boot_lock=BOOT_LOCK)
+    with STATE_LOCK:
+        plan = dict(STATE.execution_plan) if isinstance(STATE.execution_plan, dict) else None
+        device = STATE.device
+        cpu_offload_effective = STATE.cpu_offload_effective
     from worker.inference.trellis2 import runtime_available as trellis2_runtime_available
     return health_build_payload(
         snapshot,
@@ -2506,6 +2803,7 @@ def health_payload() -> dict:
         capabilities=capabilities_payload(
             loaders=SUPPORTED_LOADERS,
             reference_loaders=SUPPORTED_REFERENCE_LOADERS,
+            control_loaders=LOADERS.control_names(),
             inpaint_loaders=SUPPORTED_INPAINT_LOADERS,
             quantization=quantization_payload(),
             tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL),
@@ -2520,6 +2818,10 @@ def health_payload() -> dict:
         hardware=hardware_payload(),
         # 阶段 0：模式/来源来自 CLI 或环境变量，effective 来自当前已加载管线（见 policy.py）。
         cpu_offload=cpu_offload_payload(effective=snapshot.cpu_offload_effective),
+        execution_environment=execution_environment_payload(
+            plan=plan, device=device, cpu_offload_effective=cpu_offload_effective,
+            loaders=SUPPORTED_LOADERS, gpu_memory=gpu_memory_payload(),
+        ),
         worker_profile=CONFIG.worker_profile,
     )
 
@@ -2557,6 +2859,7 @@ HTTP_API = HttpApi(
     validate_generate_spec=lambda spec: validate_generate_spec(spec),
     parse_reference_spec=lambda raw, pipeline_spec: parse_reference_spec(raw, pipeline_spec),
     parse_reference_images=lambda raw, pipeline_spec: parse_reference_images(raw, pipeline_spec),
+    parse_control_spec=lambda raw: parse_control_spec(raw),
     parse_upscale_reference=lambda raw: parse_upscale_reference(raw),
     build_upscale_task=lambda width, height: build_upscale_task(width, height),
     normalize_job_id=lambda raw: normalize_job_id(raw),

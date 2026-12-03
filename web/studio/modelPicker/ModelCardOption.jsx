@@ -13,7 +13,7 @@ import {
   localGpuAssetOf,
   localGpuModelStateOf,
   localGpuNeededBytesOf,
-} from '../../../shared/local-gpu-assets.js'
+} from '../../../shared/local-gpu-ui.js'
 import { formatSeconds, formatText } from '../../logic/format.js'
 import { downloadProgressOf } from '../../logic/download.js'
 import { presetProviderRestrictionOf } from '../../logic/preset.js'

@@ -187,5 +187,39 @@ export function createLocalGpuRoutes({ appConfig = null, log = null, setup = nul
         })
       },
     },
+    {
+      name: 'local-gpu-controlnet',
+      path: ROUTES.localGpuControlNet.path,
+      method: [ROUTES.localGpuControlNet.method, ROUTES.localGpuControlNetAction.method],
+      async handler(req, res) {
+        if (!setup || typeof setup.prepareControlNet !== 'function') {
+          return sendError(res, 404, 'invalid_request', '当前运行模式不支持准备本机 ControlNet')
+        }
+        if (appConfig) await appConfig.whenReady()
+        if (req.method === ROUTES.localGpuControlNet.method) {
+          const query = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+          const state = await setup.snapshotControlNet(
+            String(query.get('presetId') || '').trim(),
+            String(query.get('variantId') || '').trim(),
+          )
+          return sendJson(res, 200, { ok: true, controlNet: state })
+        }
+        let body
+        try {
+          body = await readJsonBody(req, { maxBytes: 1024, strictObject: true })
+        } catch (error) {
+          return sendError(res, 400, 'invalid_body', error.message)
+        }
+        try {
+          const state = await setup.prepareControlNet(
+            typeof body.presetId === 'string' ? body.presetId.trim().slice(0, 80) : '',
+            typeof body.variantId === 'string' ? body.variantId.trim().slice(0, 80) : '',
+          )
+          sendJson(res, 200, { ok: true, controlNet: state })
+        } catch (error) {
+          sendError(res, 503, 'local_model_prepare_failed', String(error?.message ?? error).slice(0, 900))
+        }
+      },
+    },
   ]
 }

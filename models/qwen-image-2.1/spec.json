@@ -1,0 +1,53 @@
+{
+  "id": "qwen-image-2.1",
+  "order": 35,
+  "label": "Qwen-Image 2.1",
+  "family": "Qwen",
+  "short": "Qwen 2.1",
+  "description": {
+    "zh": "7B DiT + Qwen3-VL-8B（8 步 Turbo），强排版/多图编辑/透明背景（非商用）",
+    "en": "7B DiT + Qwen3-VL-8B (8-step Turbo), strong typography, editing & RGBA (non-commercial)"
+  },
+  "repo": "Qwen/Qwen-Image-2.1-Turbo",
+  "params": "7B DiT + Qwen3-VL-8B",
+  "license": "Qwen Research License",
+  "licenseKind": "restricted",
+  "gated": false,
+  "gpus": 1,
+  "tier": "fast",
+  "size": 1024,
+  "sizeStep": 8,
+  "steps": 8,
+  "stepRange": null,
+  "cfg": 1,
+  "cfgRange": {
+    "min": 1,
+    "max": 3
+  },
+  "negativeHint": "",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "7B DiT + Qwen3-VL-8B（强自然语言、中英排版与多图参考）：支持 50~150 词结构化中英文段落；海报/文字场景用双引号写清文案、字号层级与版面位置；参考编辑时写明保留与修改区域；支持负向词（CFG>1 生效）。",
+  "sizeOptions": [
+    768,
+    1024
+  ],
+  "runtime": "default",
+  "supportsChinese": true,
+  "supportsImg2Img": false,
+  "supportsReference": true,
+  "supportsInpaint": false,
+  "supportsNegative": true,
+  "providers": [
+    "colab",
+    "private-worker",
+    "salad",
+    "local-gpu"
+  ],
+  "measured": {
+    "peakVramMb": 16764,
+    "loadSeconds": 95.9,
+    "steadySeconds": 43.68,
+    "downloadGb": null
+  }
+}

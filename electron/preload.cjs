@@ -17,7 +17,6 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 const BOOTSTRAP_ARG_PREFIX = '--aigc-bootstrap='
-const SERVER_EVENT_CHANNEL = 'aigc:server-event'
 const WINDOW_STATE_CHANNEL = 'aigc:window-state'
 const UPDATER_EVENT_CHANNEL = 'aigc:updater-event'
 const EMPTY_BOOTSTRAP = Object.freeze({ apiBaseUrl: '', authToken: '' })
@@ -213,26 +212,6 @@ const api = {
     },
   },
 
-  /**
-   * 订阅壳层推送的服务事件（{ type: 'ready'|'restarting'|'crashed'|'stopped'|... }）。
-   *
-   * @param {(event: object) => void} callback
-   * @returns {() => void} 取消订阅函数
-   */
-  onServerEvent(callback) {
-    if (typeof callback !== 'function') return () => {}
-    const listener = (_event, payload) => {
-      try {
-        callback(payload)
-      } catch (error) {
-        console.error('[aigcStudio] onServerEvent 回调抛错', error)
-      }
-    }
-    ipcRenderer.on(SERVER_EVENT_CHANNEL, listener)
-    return () => {
-      ipcRenderer.removeListener(SERVER_EVENT_CHANNEL, listener)
-    }
-  },
 }
 
 contextBridge.exposeInMainWorld('aigcStudio', api)

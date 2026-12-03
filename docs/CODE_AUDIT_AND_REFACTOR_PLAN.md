@@ -283,7 +283,7 @@
 | :--- | :--- | :--- |
 | **Phase 0（P0-1 ~ P0-10）** | 已完成 | 启动票据替代 HTML Bearer、FA 参数去重、下载进度口径、已有模型磁盘门槛、事务化工作区切换、多风格 LoRA/Flux2、PID 身份校验、作品库读失败拒写、Provider 探测分派、Electron 15 秒关停预算。 |
 | **Phase 1（P1-1 ~ P1-8）** | 已完成 | 客户端 ONNX/WebGPU/WebGL 生命周期、文件/流/进程竞态、Electron IPC 与更新器、前端鉴权/SSE/React 竞态、Worker 两级缓存与 hotswap/offload 梯度、契约驱动双端校验、本机 GPU 公式预算与 OOM 降档、MCP 对齐。 |
-| **Phase 2（P2-1 ~ P2-5）** | 未开始 | 模型目录 Core-Extension 迁移、巨型文件拆分、架构文档重写仍按后续批次执行。 |
+| **Phase 2（P2-1 ~ P2-5）** | 进行中（P2-1 主体完成） | 已完成：P2-1 全量 15 款模型 Core+Extension 迁移、共享资产去重与四份按端投影（前端产物已剔除 pipeline / 权重 URL；旧 `variants` 兼容投影仍保留，待后续彻底移除）；P2-2 依赖固定/下界协商、`/health.execution_environment` 与 `executionReport`（含 meta.json / history 落盘）；P2-3 `queue.js`（submit/dispatcher/progress/retention）与 `app.js`（runtime/session bridge/routes）拆分；P2-5 Electron `main.mjs` 拆分、`port=0` 启动、异步轮转日志与 `docs/ARCHITECTURE.md` 重写。待办：P2-3 剩余 `session.js` / `app-config.js` / `kaggle/` 目录规整与 `utils/object.js`；P2-4 前端 `Workshop.jsx` / `useStudio.js` 巨型文件拆分与轮询收口；P2-1 彻底移除 `variants` 兼容层；P2-5 真实打包冒烟。 |
 
 **本轮验证**
 
@@ -295,7 +295,18 @@
 - `npm run build:web`：通过（仅既有 chunk 体积警告）。
 - 客户端全量 37/42 步；剩余 5 项已在 `HEAD` 临时快照复现，属于基线既有失败：`check-client-download-flow`、`check-client-quality-tiers` 的精度标签断言，以及 `check-client-tools`、`reference`、`import-client` 的旧空白取景框断言。`logs-diagnostics` 与浏览器 lightbox 在非沙箱环境通过。
 
+**Phase 2（本轮）验证**
+
+- `npm run models:check`：通过（15 款模型目录 + 4 份投影同步）。
+- `npm run contract:check`：通过；`worker/contract.json` 含 `limits.control` 与 15 个模型契约。
+- `npm run test:contract`：5/5 步通过；`node test/check-runtime-plans.mjs` 19/19、`node test/check-variants.mjs` 19/19。
+- `npm run test:host`：63/63 步通过（含 `server/jobs/queue.js` / `server/app.js` 拆分后的全部 Host 用例）。
+- `npm run test:worker`：787/787 通过（非沙箱）。
+- `npm run test:client`：首次 36/42；补齐并行落地的 ControlNet 文案后 `check-client-locale` 单测重跑通过，等效 37/42。剩余 5 项为改造前基线已知失败（download-flow、quality-tiers 精度标签、tools、reference、import-client 旧取景框断言）。
+- `npm run build:web`：通过；构建产物已无 `allowPatterns` / `deviceMap` / `diffusion_pytorch_model`，权重 URL 从 69 处降至 10 处（剩余来自 `shared/local-models.js` 等 UI 合法资产）。
+
 **未完成实测**
 
 - 尚无真实 GPU 上的 8 GB / 16 GB 显存预算与 OOM 降档实机验收。
 - 尚无真实 WebGPU/WebGL 驱动下的工坊反复进出设备冒烟。
+- 尚无真实 Salad / Private Worker 镜像升级后的 `minVersion` 与 `executionReport` 验收。

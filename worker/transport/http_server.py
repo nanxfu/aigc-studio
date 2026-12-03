@@ -88,6 +88,9 @@ class HttpApi:
     publish_event: Callable[[str, dict], None] | None = None
     # EventHub 实例（提供 subscribe/unsubscribe/replay）；None 时 /events 回 404。
     events: Any = None
+    # SDXL ControlNet Union 控制图（tool=generate，与 reference / referenceImages 互斥）。
+    # 测试替身未注入时跳过（正常生产装配见 daemon.HTTP_API）。
+    parse_control_spec: Callable[[Any], Any] | None = None
 
 
 class DaemonHandler(BaseHTTPRequestHandler):
@@ -426,6 +429,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 reference_images = api.parse_reference_images(
                     spec.get("referenceImages"), pipeline_spec
                 )
+            # ControlNet Union 控制图与 reference/referenceImages 互斥，validate_generate_spec
+            # 已拦截 tool 与非支持模型；这里只读图片头并归一强度 / 模式。
+            control = api.parse_control_spec(spec.get("control")) if api.parse_control_spec else None
             job_id = api.normalize_job_id(spec.get("jobId"))
             result_mode = spec.get("result_mode", "inline")
             if not isinstance(result_mode, str) or result_mode not in ("inline", "binary"):
@@ -444,6 +450,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 reference,
                 tool=tool,
                 reference_images=reference_images,
+                control=control,
                 result_mode=result_mode,
             )
         except QueueFullError as exc:

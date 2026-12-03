@@ -14,7 +14,8 @@
  * 本文件只允许纯数据与纯函数，不得 import `node:*`。
  */
 
-import { LIMITS, PRESETS, RATIO_IDS } from './contract.js'
+import { LIMITS, RATIO_IDS } from './contract.js'
+import { PRESETS } from './models.js'
 
 /** 模板占位符：配方模板里唯一的动态部分（主体描述）。 */
 export const SUBJECT_PLACEHOLDER = '{subject}'

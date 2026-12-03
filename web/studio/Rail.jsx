@@ -23,7 +23,7 @@
  */
 
 import React from 'react'
-import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-ui.js'
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 
 import { COUNT_OPTIONS } from '../constants.js'
@@ -38,6 +38,7 @@ import { FrameSection } from './rail/FrameSection.jsx'
 import { ParamsSection } from './rail/ParamsSection.jsx'
 import { PromptSection } from './rail/PromptSection.jsx'
 import { ReferenceSection } from './rail/ReferenceSection.jsx'
+import { ControlSection } from './rail/ControlSection.jsx'
 import { StyleSection } from './rail/StyleSection.jsx'
 
 export function Rail(props) {
@@ -90,6 +91,11 @@ export function Rail(props) {
     referenceSupported,
     referenceSwitchLabel,
     referenceMax,
+    controlSupported,
+    controlModes,
+    controlDefaults,
+    setControl,
+    clearControl,
   } = form
   const { sending, generate, restoreOriginal } = actions
 
@@ -300,6 +306,19 @@ export function Rail(props) {
           onEndWorkDrag={() => ui && typeof ui.setDraggingWork === 'function' && ui.setDraggingWork(null)}
           actions={actions}
           changed={sectionChanges.references}
+        />
+
+        <ControlSection
+          t={t}
+          preset={activePreset}
+          control={fields.control}
+          modes={controlModes}
+          defaults={controlDefaults}
+          disabled={Boolean(sending || locked)}
+          busy={Boolean(actions && actions.referenceUploading)}
+          provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}
+          changed={Boolean(fields.control)}
+          actions={{ setControl, clearControl }}
         />
 
         <div className="ofs-handoff-field" data-received={ui.handoffReceipt ? 'true' : undefined}>

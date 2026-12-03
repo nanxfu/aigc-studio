@@ -1,0 +1,24 @@
+{
+  "pipeline": {
+    "loader": "sdxl-lora",
+    "base": "stabilityai/stable-diffusion-xl-base-1.0",
+    "lora": {
+      "repo": "ByteDance/SDXL-Lightning",
+      "weight": "sdxl_lightning_4step_lora.safetensors"
+    },
+    "scheduler": {
+      "type": "euler",
+      "timestepSpacing": "trailing"
+    },
+    "variant": "fp16",
+    "downloadGb": 6.78,
+    "allowPatterns": [
+      "model_index.json",
+      "**/config.json",
+      "**/*.json",
+      "**/*.txt",
+      "**/*.fp16.safetensors"
+    ],
+    "deviceMap": null
+  }
+}

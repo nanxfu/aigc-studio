@@ -1,0 +1,659 @@
+{
+  "pipeline": {
+    "loader": "moss_image",
+    "base": "OpenMOSS-Team/MOSS-Image-SFT",
+    "dtype": "bf16",
+    "cpuOffload": true,
+    "deviceMap": null,
+    "lora": null,
+    "variant": null,
+    "accel": {},
+    "slg": {
+      "enabled": true,
+      "layer": 22
+    },
+    "dependencyVersions": {
+      "torch": "2.9.1",
+      "torchvision": "0.24.1",
+      "transformers": "5.23.0"
+    },
+    "scheduler": {
+      "type": "flow-match-euler",
+      "shift": 5
+    },
+    "downloadGb": 25.35,
+    "allowPatterns": [
+      "model_index.json",
+      "scheduler/scheduler_config.json",
+      "text_encoder/config.json",
+      "text_encoder/model-00001-of-00004.safetensors",
+      "text_encoder/model-00002-of-00004.safetensors",
+      "text_encoder/model-00003-of-00004.safetensors",
+      "text_encoder/model-00004-of-00004.safetensors",
+      "text_encoder/model.safetensors.index.json",
+      "tokenizer/chat_template.jinja",
+      "tokenizer/tokenizer.json",
+      "tokenizer/tokenizer_config.json",
+      "transformer/config.json",
+      "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+      "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+      "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+      "transformer/diffusion_pytorch_model.safetensors.index.json",
+      "vae/config.json",
+      "vae/diffusion_pytorch_model.safetensors"
+    ]
+  },
+  "runtimePlanSchemaVersion": 1,
+  "editions": [
+    {
+      "id": "sft",
+      "source": {
+        "repo": "OpenMOSS-Team/MOSS-Image-SFT",
+        "revision": "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9",
+        "files": [
+          {
+            "path": "model_index.json",
+            "bytes": 412,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "e0d852161bd5721db9faf3827b6a589cc063840f"
+            }
+          },
+          {
+            "path": "scheduler/scheduler_config.json",
+            "bytes": 494,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "899d57de13c4ed6ee76ed25117e382e99efbfccc"
+            }
+          },
+          {
+            "path": "text_encoder/config.json",
+            "bytes": 2813,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "a745bd0815eddf6b913e3a4ecf9cc9ed5f5f5625"
+            }
+          },
+          {
+            "path": "text_encoder/model-00001-of-00004.safetensors",
+            "bytes": 4973910744,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "abfaa3d3a8612508c85ee8f6da9c734b862f10298b903765c4ad384177c32b0b"
+            }
+          },
+          {
+            "path": "text_encoder/model-00002-of-00004.safetensors",
+            "bytes": 4988364288,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "9112637fa6bf4d07bafd6ae268852b18d3d0c1242f4ee901c5579006e5bd4894"
+            }
+          },
+          {
+            "path": "text_encoder/model-00003-of-00004.safetensors",
+            "bytes": 4954202112,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "956f1ef51d0cfe610b0d22987c0b7821c36e3ce228abceccef523518bcf079dc"
+            }
+          },
+          {
+            "path": "text_encoder/model-00004-of-00004.safetensors",
+            "bytes": 1869001848,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "9e21d20e8adde88c3e0b65d4a0d251f143d98ee9d52db36b4348361091e4e208"
+            }
+          },
+          {
+            "path": "text_encoder/model.safetensors.index.json",
+            "bytes": 64641,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "f0ed1b0ede41b6f8b6e1170abebf8d4468a93779"
+            }
+          },
+          {
+            "path": "tokenizer/chat_template.jinja",
+            "bytes": 7756,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "a585dec894e63da457d9440ec6aa7caa16d20860"
+            }
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "bytes": 19989325,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+            }
+          },
+          {
+            "path": "tokenizer/tokenizer_config.json",
+            "bytes": 1123,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "6913705fa6a05ee4498df98d776803ba8b39f413"
+            }
+          },
+          {
+            "path": "transformer/config.json",
+            "bytes": 240,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "09ba6435c9566086eab63a37366157a97d9fa2d8"
+            }
+          },
+          {
+            "path": "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+            "bytes": 4991978016,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "e40d3444940a0b0fd7cd45ba7959a5bd3d5efd7ddf87aae5ce4d87ce8aa03d01"
+            }
+          },
+          {
+            "path": "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+            "bytes": 4983137016,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "d106da790ec2924ffd8af04b4ffa8f8de281a974b58e55649c3ec596dc8ef033"
+            }
+          },
+          {
+            "path": "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+            "bytes": 189549184,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "11f637ab17c7093344a6110a1e87ffda8e56558dc55183d8e790222cfcdcf52d"
+            }
+          },
+          {
+            "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "bytes": 40298,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "97208f5194db604c0b57f5d3a983dc7ce0e53bb5"
+            }
+          },
+          {
+            "path": "vae/config.json",
+            "bytes": 838,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "3c982a055138a9d5b52bac025c1831949c489a92"
+            }
+          },
+          {
+            "path": "vae/diffusion_pytorch_model.safetensors",
+            "bytes": 249521372,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "c3bdf94dc67ec69b30ea9fe1fa8340085679cae64d019f7c7e4a9921f1a7f17a"
+            }
+          }
+        ]
+      },
+      "license": "Apache-2.0",
+      "licenseKind": "open",
+      "gated": false
+    }
+  ],
+  "generationTiers": [
+    {
+      "id": "default",
+      "label": {
+        "zh": "默认",
+        "en": "Default"
+      },
+      "description": {
+        "zh": "SFT 原版文生图",
+        "en": "SFT text-to-image"
+      },
+      "default": true,
+      "editions": [
+        "sft"
+      ]
+    }
+  ],
+  "runtimePlans": [
+    {
+      "id": "sft-cloud",
+      "revision": 1,
+      "editionId": "sft",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "colab",
+        "private-worker"
+      ],
+      "legacyVariantId": "full",
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "loader": "moss_image",
+        "backends": [
+          "cuda"
+        ],
+        "options": {
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "slg": {
+            "enabled": true,
+            "layer": 22
+          },
+          "dependencyVersions": {
+            "torch": "2.9.1",
+            "torchvision": "0.24.1",
+            "transformers": "5.23.0"
+          }
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "sft",
+            "paths": [
+              "transformer"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "sft",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "sft",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "sft",
+            "paths": [
+              "model_index.json",
+              "scheduler",
+              "tokenizer"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 30,
+        "cfg": 3,
+        "stepRange": {
+          "min": 25,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 50
+        },
+        "cfgRange": {
+          "min": 2.5,
+          "max": 6
+        },
+        "scheduler": {
+          "type": "flow-match-euler",
+          "shift": 5
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 27219772520,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024,
+          1280
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1536,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "full",
+          "auto"
+        ]
+      }
+    },
+    {
+      "id": "sft-local-q4",
+      "revision": 1,
+      "editionId": "sft",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q4",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "moss_image",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": null,
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": null,
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": null,
+            "key": "llmPath"
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": null,
+            "key": "tokenizerPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 30,
+        "cfg": 3,
+        "stepRange": {
+          "min": 25,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 50
+        },
+        "cfgRange": {
+          "min": 2.5,
+          "max": 6
+        },
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 11500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 9364123881,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1280
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1536,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "full",
+          "auto",
+          "local-q4"
+        ]
+      }
+    },
+    {
+      "id": "sft-local-q8",
+      "revision": 1,
+      "editionId": "sft",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q8",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "moss_image",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "local-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "local-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "local-q8",
+            "key": "llmPath"
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "local-q8",
+            "key": "tokenizerPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 30,
+        "cfg": 3,
+        "stepRange": {
+          "min": 25,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 50
+        },
+        "cfgRange": {
+          "min": 2.5,
+          "max": 6
+        },
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 14500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 11742294249,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1280
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1536,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "local-q8"
+        ]
+      }
+    }
+  ],
+  "runtimePolicy": {
+    "sft-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned snapshot download/hash checks, four 1024-square generations and Host metadata passed on rented RTX A6000 via private-worker with CPU offload and expandable_segments disabled. Remains registered: the deployed product image, allocator identity and portable resource requirements need acceptance.",
+        "historicalEvidence": [
+          {
+            "record": "docs/KREA2_AND_MOSS_IMAGE_GPU_VALIDATION_20261202.md",
+            "identityMatch": "partial",
+            "outcome": "positive",
+            "scope": "Exact SFT snapshot and sft-cloud@1 digest on Salad RTX A6000 as an isolated private-worker: 1024-square, 30 steps, CFG 3, CPU offload, bilingual text/layout, warm cache and Host PNG/meta digest passed. No mid-sampling cancellation or resource guarantee.",
+            "gaps": [
+              "Experimental source bundle and explicit expandable_segments:False environment, not an accepted released Worker image",
+              "RAM, disk and minimum per-card requirements remain unknown; observed allocator peak is not minimum VRAM",
+              "Other devices, providers, sampling ranges and sizes are untested"
+            ]
+          },
+          {
+            "record": "docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md",
+            "identityMatch": "partial",
+            "outcome": "positive",
+            "scope": "Exact SFT snapshot and sft-cloud@1 digest: all nine fixed prompts/seeds, 1024-square, 30 steps, CFG 3, CPU offload on RTX A6000. Host PNG/meta digests passed after switching from Krea, and warm cache was reused.",
+            "gaps": [
+              "Experimental source bootstrap and explicit native CUDA allocator, not a released Worker image acceptance",
+              "Single sample per dimension; no numerical quality ranking, mid-sampling cancellation or minimum resource guarantee"
+            ]
+          }
+        ]
+      }
+    },
+    "sft-local-q4": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned Q4_K GGUF manifest for sd-cpp master-1173-95bb623 with Qwen3.5-9B, external tokenizer.json and FLUX.2 VAE; awaits local GPU acceptance."
+      }
+    },
+    "sft-local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 2,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
+      }
+    }
+  }
+}

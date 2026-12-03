@@ -1,0 +1,120 @@
+{
+  "pipeline": {
+    "loader": "sdxl",
+    "base": "votepurchase/waiNSFWIllustrious_v140",
+    "dtype": "bf16",
+    "lora": null,
+    "scheduler": {
+      "type": "euler-a"
+    },
+    "variant": null,
+    "downloadGb": 6.9,
+    "allowPatterns": [
+      "model_index.json",
+      "scheduler/**",
+      "text_encoder/**",
+      "text_encoder_2/**",
+      "tokenizer/**",
+      "tokenizer_2/**",
+      "unet/**",
+      "vae/**"
+    ],
+    "deviceMap": null
+  },
+  "variants": [
+    {
+      "id": "local-q8",
+      "mode": "fast",
+      "precisionTier": "q8",
+      "label": {
+        "zh": "高清 Q8 (3.88 GB)",
+        "en": "High Q8 (3.88 GB)"
+      },
+      "precision": "GGUF Q8_0",
+      "tier": "usable",
+      "steps": 26,
+      "stepRange": {
+        "min": 6,
+        "max": 40,
+        "step": 1,
+        "fast": 20,
+        "balanced": 26,
+        "fine": 34
+      },
+      "cfg": 6,
+      "cfgRange": {
+        "min": 1,
+        "max": 9
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 3.88,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "sdxl",
+        "base": "Coercer/waiNSFWIllustrious_v140_GGUF",
+        "dtype": "bf16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "Q8_0",
+        "downloadGb": 3.88,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    },
+    {
+      "id": "quality-fp16",
+      "mode": "quality",
+      "precisionTier": "full",
+      "label": {
+        "zh": "原版 FP16 (6.94 GB)",
+        "en": "Full FP16 (6.94 GB)"
+      },
+      "precision": "FP16",
+      "tier": "usable",
+      "steps": 26,
+      "stepRange": {
+        "min": 6,
+        "max": 40,
+        "step": 1,
+        "fast": 20,
+        "balanced": 26,
+        "fine": 34
+      },
+      "cfg": 6,
+      "cfgRange": {
+        "min": 1,
+        "max": 9
+      },
+      "runtime": "sd-cpp",
+      "downloadGb": 7.27,
+      "peakVramMb": null,
+      "providers": [
+        "local-gpu"
+      ],
+      "pipeline": {
+        "loader": "sdxl",
+        "base": "Ine007/waiNSFWIllustrious_v140",
+        "dtype": "fp16",
+        "lora": null,
+        "scheduler": null,
+        "variant": "FP16",
+        "downloadGb": 7.27,
+        "deviceMap": null
+      },
+      "measured": {
+        "peakVramMb": null,
+        "loadSeconds": null,
+        "steadySeconds": null,
+        "downloadGb": null
+      }
+    }
+  ]
+}

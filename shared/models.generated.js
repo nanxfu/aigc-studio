@@ -1,6 +1,6 @@
 /**
- * 本文件由 tools/build-assets.mjs 从 models/*.json 生成，请勿手改。
- * 修改模型请编辑 models/<id>.json，然后运行 npm run models:build。
+ * 本文件由 tools/build-assets.mjs 从 models/<id>/{spec,backends/*}.json 生成，请勿手改。
+ * 修改模型请编辑 models/<id>/ 下的源文件，然后运行 npm run models:build。
  */
 export const PUBLIC_PRESETS = [
   {
@@ -39,10 +39,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -92,10 +94,21 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": true,
+    "controlNetModes": [
+      "lineart",
+      "scribble",
+      "canny"
+    ],
+    "controlDefaults": {
+      "strength": 0.55,
+      "end": 0.75
+    },
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": true
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -288,10 +301,21 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": true,
+    "controlNetModes": [
+      "lineart",
+      "scribble",
+      "canny"
+    ],
+    "controlDefaults": {
+      "strength": 0.75,
+      "end": 0.85
+    },
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": true
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -356,10 +380,21 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": true,
+    "controlNetModes": [
+      "lineart",
+      "scribble",
+      "canny"
+    ],
+    "controlDefaults": {
+      "strength": 0.55,
+      "end": 0.75
+    },
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": true
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -553,10 +588,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -601,10 +638,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -707,10 +746,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": true
+      "reference": true,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -808,10 +849,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -908,10 +951,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -1007,10 +1052,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -1091,10 +1138,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": true
+      "reference": true,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -1296,10 +1345,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": true
+      "reference": true,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -1539,10 +1590,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -1737,10 +1790,12 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -1803,10 +1858,21 @@ export const PUBLIC_PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": true,
+    "controlNetModes": [
+      "lineart",
+      "scribble",
+      "canny"
+    ],
+    "controlDefaults": {
+      "strength": 0.75,
+      "end": 0.85
+    },
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": true
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -1939,10 +2005,12 @@ export const PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -2014,10 +2082,21 @@ export const PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": true,
+    "controlNetModes": [
+      "lineart",
+      "scribble",
+      "canny"
+    ],
+    "controlDefaults": {
+      "strength": 0.55,
+      "end": 0.75
+    },
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": true
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -3319,10 +3398,21 @@ export const PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": true,
+    "controlNetModes": [
+      "lineart",
+      "scribble",
+      "canny"
+    ],
+    "controlDefaults": {
+      "strength": 0.75,
+      "end": 0.85
+    },
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": true
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -3409,10 +3499,21 @@ export const PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": true,
+    "controlNetModes": [
+      "lineart",
+      "scribble",
+      "canny"
+    ],
+    "controlDefaults": {
+      "strength": 0.55,
+      "end": 0.75
+    },
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": true
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -3818,10 +3919,12 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -3884,10 +3987,12 @@ export const PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -4122,10 +4227,12 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": true
+      "reference": true,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -4890,10 +4997,12 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -5711,10 +5820,12 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -6419,10 +6530,12 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -7141,10 +7254,12 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": true
+      "reference": true,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -8824,10 +8939,12 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": true,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": true
+      "reference": true,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": false,
@@ -9454,10 +9571,12 @@ export const PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -9897,10 +10016,12 @@ export const PRESETS = [
     "supportsImg2Img": false,
     "supportsReference": false,
     "supportsInpaint": false,
+    "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
       "inpaint": false,
-      "reference": false
+      "reference": false,
+      "control": false
     },
     "inpaintOnly": false,
     "supportsNegative": true,
@@ -9988,10 +10109,21 @@ export const PRESETS = [
     "supportsImg2Img": true,
     "supportsReference": false,
     "supportsInpaint": true,
+    "supportsControlNet": true,
+    "controlNetModes": [
+      "lineart",
+      "scribble",
+      "canny"
+    ],
+    "controlDefaults": {
+      "strength": 0.75,
+      "end": 0.85
+    },
     "supportedOperations": {
       "img2img": true,
       "inpaint": true,
-      "reference": false
+      "reference": false,
+      "control": true
     },
     "inpaintOnly": false,
     "supportsNegative": true,

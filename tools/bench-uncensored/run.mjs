@@ -20,7 +20,8 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { PRESETS, SALAD } from '../../shared/contract.js'
+import { SALAD } from '../../shared/contract.js'
+import { PRESETS } from '../../shared/models.js'
 import { buildSaladContainerSpec, createSaladApi, requiredVramGbOf } from '../../server/providers/salad.js'
 import { probeWorkerConnection } from '../../server/providers/worker-connection.js'
 import { workspaceContext } from '../../test/helpers/fake-context.mjs'

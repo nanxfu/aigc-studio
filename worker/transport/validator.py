@@ -668,12 +668,20 @@ def _validate_reference_shapes(spec: dict, tool: str) -> None:
     """
     has_reference = spec.get("reference") is not None
     has_reference_images = spec.get("referenceImages") is not None
+    has_control = spec.get("control") is not None
     if has_reference_images and tool != "generate":
         raise RequestError("referenceImages 只对 tool=generate 生效")
+    if has_control and tool != "generate":
+        raise RequestError("control 只对 tool=generate 生效")
     if has_reference and has_reference_images:
         raise RequestError(
             "reference 与 referenceImages 不能同时使用："
             "单图垫图重绘与原生参考生图是两条互斥路径"
+        )
+    if has_control and (has_reference or has_reference_images):
+        raise RequestError(
+            "control 与 reference / referenceImages 不能同时使用："
+            "ControlNet 结构控制与垫图 / 原生参考图在 Phase 1 是互斥路径"
         )
 
 
@@ -727,6 +735,8 @@ def _validate_model_operations(spec: dict, model: dict | None) -> None:
     operations = _model_operations(model)
     if spec.get("referenceImages") is not None and operations.get("reference") is not True:
         raise RequestError("该模型不支持原生参考生图")
+    if spec.get("control") is not None and operations.get("control") is not True:
+        raise RequestError("该模型不支持 ControlNet 结构控制")
     reference = spec.get("reference")
     if reference is None:
         return

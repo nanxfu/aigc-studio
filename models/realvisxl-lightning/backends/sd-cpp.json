@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "RealVisXL V5 Lightning",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K",
+    "precisionTier": "q4",
+    "minVramMb": 3100,
+    "loader": "sdxl",
+    "splitDiffusion": false,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "sgm_uniform"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "realvisxl-v5.0-lightning-q4_k-2c821ab5"
+      },
+      {
+        "key": "vaePath",
+        "ref": "sdxl-vae-fp16-fix-235745af"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "RealVisXL V5 Lightning Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 4600,
+      "loader": "sdxl",
+      "splitDiffusion": false,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "sgm_uniform"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "realvisxl-v5.0-lightning-q8_0-394933bd"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q4",
+      "label": "RealVisXL V5.0 原版 Q4_K",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q4_K",
+      "precisionTier": "q4",
+      "minVramMb": 3100,
+      "loader": "sdxl",
+      "splitDiffusion": false,
+      "sampling": {
+        "sampleMethod": "dpm++2m",
+        "scheduler": "karras"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "realvisxl-v5.0-q4_k-0b7fe34a"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q8",
+      "label": "RealVisXL V5.0 原版 Q8_0",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 4600,
+      "loader": "sdxl",
+      "splitDiffusion": false,
+      "sampling": {
+        "sampleMethod": "dpm++2m",
+        "scheduler": "karras"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "realvisxl-v5.0-q8_0-c11beac0"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    }
+  ]
+}

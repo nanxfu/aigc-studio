@@ -100,6 +100,61 @@ def gpu_memory_payload() -> dict | None:
         return None
 
 
+def cuda_version() -> str | None:
+    """CUDA runtime version reported by the loaded torch module (pure version text)."""
+    torch = sys.modules.get("torch")
+    if torch is None:
+        return None
+    try:
+        return clean_version(getattr(torch.version, "cuda", None))
+    except Exception:
+        return None
+
+
+def health_versions() -> dict:
+    """Dependency versions plus the CUDA runtime version for remote planning."""
+    versions = dependency_versions()
+    cuda = cuda_version()
+    if cuda is not None:
+        versions["cuda"] = cuda
+    return versions
+
+
+def execution_environment_payload(*, plan=None, engine_version=None, device=None,
+                                  cpu_offload_effective=None, loaders=(), gpu_memory=None) -> dict:
+    """Normalized "what will run here" summary for Host metadata.
+
+    Read-only and token-free.  The Worker's current loaded plan is
+    authoritative; otherwise fall back to the health-visible versions.
+    """
+    plan = plan if isinstance(plan, dict) else {}
+    runtime = plan.get("runtime") if isinstance(plan.get("runtime"), dict) else {}
+    components = plan.get("components") if isinstance(plan.get("components"), list) else []
+    diffusion = next(
+        (item for item in components if isinstance(item, dict) and item.get("role") == "diffusion"),
+        None,
+    )
+    options = runtime.get("options") if isinstance(runtime.get("options"), dict) else {}
+    offload = options.get("cpuOffload")
+    if offload is None:
+        offload = cpu_offload_effective
+    versions = health_versions()
+    return {
+        "engine": "diffusers" if versions.get("diffusers") else None,
+        "engineVersion": versions.get("diffusers") or engine_version or runtime.get("version") or runtime.get("minVersion"),
+        "precision": (diffusion or {}).get("precision"),
+        "backend": "cuda" if isinstance(device, str) and device.startswith("cuda") else (
+            "cuda" if versions.get("cuda") else None
+        ),
+        "offload": offload if isinstance(offload, bool) else None,
+        "downgraded": False,
+        "loaders": [str(item) for item in loaders if isinstance(item, str) and item],
+        "gpu_memory": gpu_memory if isinstance(gpu_memory, dict) else None,
+        **({"planId": plan.get("id")} if plan.get("id") else {}),
+        **({"planDigest": plan.get("digest")} if plan.get("digest") else {}),
+    }
+
+
 @dataclass(frozen=True)
 class HealthSnapshot:
     """一次 /health 的只读取样：全是标量或列表副本，不含锁、不含可变活对象。"""
@@ -161,6 +216,7 @@ def build_payload(
     capabilities: dict | None = None,
     hardware: dict | None = None,
     cpu_offload: dict | None = None,
+    execution_environment: dict | None = None,
     worker_profile: str = "runtime",
 ) -> dict:
     """组 ``/health`` 响应体（字段顺序与 0.10.0 一致，Host 按名取用）。
@@ -179,8 +235,9 @@ def build_payload(
         "worker_profile": str(worker_profile or "runtime"),
         "hardware": hardware,
         "resources": resources_payload(),
-        # M4.2：依赖版本快照（纯版本号，不含 token / 路径），用于 LKGR 基线与故障归因。
-        "versions": dependency_versions(),
+        # M4.2 / P2-2：依赖版本快照（纯版本号，不含 token / 路径），用于 LKGR 基线、
+        # CUDA 版本协商与故障归因。cuda 仅在 torch 已加载且可读时出现。
+        "versions": health_versions(),
         "model_id": snapshot.model_id,
         "loaded": snapshot.loaded,
         "device": snapshot.device,
@@ -203,4 +260,6 @@ def build_payload(
         # 阶段 0 压测口径：cpuOffload 的模式 / 来源 / 当前管线实际值。
         # 旧 Host 不读该字段，新增不影响既有解析。
         "cpu_offload": cpu_offload or {},
+        # P2-2：实际执行环境（引擎 / 精度 / offload / 计划身份），不含 token。
+        "execution_environment": execution_environment or None,
     }

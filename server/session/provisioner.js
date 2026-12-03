@@ -8,7 +8,8 @@
  * 非空时输出：旧 Host 不下发时 daemon 配置键集合保持不变。
  */
 
-import { PRESETS, PROTOCOL_VERSION, SETTINGS, TIMEOUTS, daemonContract } from '../../shared/contract.js'
+import { PROTOCOL_VERSION, SETTINGS, TIMEOUTS, daemonContract } from '../../shared/contract.js'
+import { PRESETS } from '../../shared/models.js'
 import { cleanLocalModels, normalizeModelSource } from '../../shared/validation.js'
 
 /** 只保留非空字符串并去重；空数组表示「不下发」。 */
@@ -79,7 +80,11 @@ export function buildKernelConfig({
   if (maintained?.engine === 'diffusers') {
     // A maintained execution must install its declared engine, rather than
     // relying on the default latest-version installer to happen to match.
-    const fixed = `diffusers==${maintained.version}`
+    // Dynamic hosts may declare a compatible lower bound; fixed images keep
+    // the exact pin so an image drift fails closed instead of silently recoding.
+    const fixed = maintained.version
+      ? `diffusers==${maintained.version}`
+      : `diffusers>=${maintained.minVersion}`
     // normalize_pip_constraints uses the last constraint for a package. Remove
     // conflicting caller entries so the maintained engine remains unambiguous.
     for (let index = constraints.length - 1; index >= 0; index--) {
@@ -90,10 +95,18 @@ export function buildKernelConfig({
   for (const [name, version] of Object.entries(config.preload?.dependencyVersions ?? {})) {
     // Install paired torch/torchvision only for the selected plan. Retaining
     // an older preinstalled torchvision beside a new torch can break imports.
+    const requirement = typeof version === 'string'
+      ? `==${version}`
+      : version && typeof version.version === 'string'
+        ? `==${version.version}`
+        : version && typeof version.minVersion === 'string'
+          ? `>=${version.minVersion}`
+          : null
+    if (!requirement) continue
     for (let index = constraints.length - 1; index >= 0; index--) {
       if (new RegExp(`^${name}\\s*(?:[<>=!~\\[]|$)`, 'i').test(constraints[index])) constraints.splice(index, 1)
     }
-    constraints.push(`${name}==${version}`)
+    constraints.push(`${name}${requirement}`)
   }
   if (constraints.length) config.pip_constraints = constraints
 

@@ -22,7 +22,8 @@ import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { once } from 'node:events'
 
-import { LIMITS, PRESETS, PROTOCOL_VERSION, ROUTES } from '../shared/contract.js'
+import { LIMITS, PROTOCOL_VERSION, ROUTES } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import {
   localGpuSignatureOf,
   normalizeLocalGpuConfig,

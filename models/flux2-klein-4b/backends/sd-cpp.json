@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "local-q4",
+    "label": "FLUX.2 Klein 4B",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_0",
+    "precisionTier": "q4",
+    "minVramMb": 5400,
+    "loader": "flux2",
+    "splitDiffusion": true,
+    "supportsReference": true,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "flux2"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "flux-2-klein-4b-q4_0-d1023499"
+      },
+      {
+        "key": "vaePath",
+        "ref": "flux2-vae-ca70d220"
+      },
+      {
+        "key": "llmPath",
+        "ref": "qwen3-4b-q4_k_m-f6f85177"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "FLUX.2 Klein 4B Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 7400,
+      "loader": "flux2",
+      "splitDiffusion": true,
+      "supportsReference": true,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "flux2"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "flux-2-klein-4b-q8_0-0bba6951"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-ca70d220"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3-4b-q4_k_m-f6f85177"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q4",
+      "label": "FLUX.2 Klein Base 4B Q4_0",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q4_0",
+      "precisionTier": "q4",
+      "minVramMb": 5400,
+      "loader": "flux2",
+      "splitDiffusion": true,
+      "supportsReference": true,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "flux2"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "flux-2-klein-base-4b-q4_0-c3a28545"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-ca70d220"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3-4b-q4_k_m-f6f85177"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q8",
+      "label": "FLUX.2 Klein Base 4B Q8_0",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 7400,
+      "loader": "flux2",
+      "splitDiffusion": true,
+      "supportsReference": true,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "flux2"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "flux-2-klein-base-4b-q8_0-197fbc64"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-ca70d220"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3-4b-q4_k_m-f6f85177"
+        }
+      ]
+    }
+  ]
+}

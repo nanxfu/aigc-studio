@@ -1,9 +1,21 @@
 /** Offline, fixed-provider planning. No hardware probing, downloads or sessions.
  * Host owns the execution boundary in server/runtime-plans.js. */
 import { localGpuAssetOf } from './local-gpu-assets.js'
+import { normalizeVersion, versionSatisfies } from './version-requirements.js'
 
 const error = (code, message, reasons = []) => ({ ok: false, code, message, reasons })
 const present = (value) => value !== undefined && value !== null && value !== ''
+
+/** A runtime declares either an exact `version` or a `minVersion` lower bound. */
+export function versionMatches(actual, runtime = {}) {
+  if (typeof runtime.minVersion === 'string') {
+    return versionSatisfies(actual, { minVersion: runtime.minVersion })
+  }
+  if (typeof runtime.version === 'string') {
+    return versionSatisfies(actual, { version: runtime.version })
+  }
+  return normalizeVersion(actual) !== null
+}
 
 export function runtimePlanFilesOf(model, plan) {
   const files = new Map()
@@ -71,7 +83,7 @@ function issuesOf(model, plan, request, environment, legacy) {
   if (!environment.backend) uncertain('backend_unknown', '尚未确定运行后端')
   else if (!plan.runtime.backends.includes(environment.backend)) add('backend_mismatch', '当前运行后端不兼容')
   if (!environment.engine || !environment.engineVersion) uncertain('engine_unknown', '尚未确定运行引擎版本')
-  else if (environment.engine !== plan.runtime.engine || environment.engineVersion !== plan.runtime.version) add('engine_mismatch', '当前运行引擎版本不兼容')
+  else if (environment.engine !== plan.runtime.engine || !versionMatches(environment.engineVersion, plan.runtime)) add('engine_mismatch', '当前运行引擎版本不兼容')
   if (environment.configSupported === false) add('loading_config_unsupported', '当前额外引擎参数尚未纳入固定执行方案')
   if (environment.maintainedPlans === false) add('worker_capability_missing', '当前 Worker 尚不支持固定执行方案，请更新后重试')
   const gpu = plan.requirements.gpu

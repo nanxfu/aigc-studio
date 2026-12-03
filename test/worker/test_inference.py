@@ -663,6 +663,11 @@ class ExecuteJobReferenceTest(DaemonUnitTest):
             reference_strength=None,
             mask_image=None,
             reference_images=None,
+            control_image=None,
+            control_mode=None,
+            control_strength=None,
+            control_end=None,
+            control_invert=None,
             on_step=None,
             on_preview=None,
         ):
@@ -700,6 +705,11 @@ class ExecuteJobReferenceTest(DaemonUnitTest):
             reference_strength=None,
             mask_image=None,
             reference_images=None,
+            control_image=None,
+            control_mode=None,
+            control_strength=None,
+            control_end=None,
+            control_invert=None,
             on_step=None,
             on_preview=None,
         ):
@@ -720,7 +730,7 @@ class ExecuteJobReferenceTest(DaemonUnitTest):
         job, _created = self.submit_job_with(None)
         captured: dict = {}
 
-        def fake_run_tasks(pipe, tasks, on_progress=None, on_step=None, on_preview=None):  # noqa: ANN001, ANN202
+        def fake_run_tasks(pipe, tasks, on_progress=None, on_step=None, on_preview=None, **kwargs):  # noqa: ANN001, ANN202
             captured["pipe"] = pipe
             return []
 
@@ -792,6 +802,11 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             reference_strength=None,
             mask_image=None,
             reference_images=None,
+            control_image=None,
+            control_mode=None,
+            control_strength=None,
+            control_end=None,
+            control_invert=None,
             on_step=None,
             on_preview=None,
         ):
@@ -853,6 +868,11 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             reference_strength=None,
             mask_image=None,
             reference_images=None,
+            control_image=None,
+            control_mode=None,
+            control_strength=None,
+            control_end=None,
+            control_invert=None,
             on_step=None,
             on_preview=None,
         ):
@@ -906,6 +926,11 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             reference_strength=None,
             mask_image=None,
             reference_images=None,
+            control_image=None,
+            control_mode=None,
+            control_strength=None,
+            control_end=None,
+            control_invert=None,
             on_step=None,
             on_preview=None,
         ):
@@ -940,6 +965,11 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             reference_strength=None,
             mask_image=None,
             reference_images=None,
+            control_image=None,
+            control_mode=None,
+            control_strength=None,
+            control_end=None,
+            control_invert=None,
             on_step=None,
             on_preview=None,
         ):

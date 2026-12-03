@@ -1,0 +1,70 @@
+{
+  "id": "lustify-endgame-dmd2",
+  "order": 16,
+  "label": "Lustify Endgame DMD2",
+  "family": "SDXL",
+  "short": "Lustify DMD2",
+  "description": {
+    "zh": "SDXL 写实无审查双档：极速 6 步 DMD2（Q8 / FP16）与质量 Endgame 原版（FP16 / Q8 / Q4）",
+    "en": "Uncensored SDXL photorealism: 6-step DMD2 fast tier (Q8 / FP16) & Endgame full quality tier (FP16 / Q8 / Q4)"
+  },
+  "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+  "params": "3.5B SDXL (DMD2)",
+  "license": "CreativeML OpenRAIL++-M",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "fast",
+  "size": 1024,
+  "sizeStep": 8,
+  "steps": 25,
+  "stepRange": {
+    "min": 4,
+    "max": 40,
+    "step": 1,
+    "fast": 6,
+    "balanced": 25,
+    "fine": 32
+  },
+  "cfg": 5,
+  "cfgRange": {
+    "min": 1,
+    "max": 8
+  },
+  "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
+  "sizeOptions": [
+    768,
+    1024,
+    1152
+  ],
+  "runtime": "default",
+  "supportsChinese": false,
+  "supportsImg2Img": true,
+  "supportsReference": false,
+  "supportsInpaint": true,
+  "supportsControlNet": true,
+  "controlNetModes": [
+    "lineart",
+    "scribble",
+    "canny"
+  ],
+  "controlDefaults": {
+    "strength": 0.55,
+    "end": 0.75
+  },
+  "supportsNegative": true,
+  "providers": [
+    "salad",
+    "private-worker",
+    "local-gpu"
+  ],
+  "measured": {
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "downloadGb": 6.9
+  }
+}

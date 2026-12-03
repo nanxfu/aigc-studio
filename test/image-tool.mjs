@@ -16,7 +16,8 @@
 
 import assert from 'node:assert/strict'
 
-import { PRESETS, LIMITS, OUTPAINT, OUTPAINT_ENGINE, UPSCALE } from '../shared/contract.js'
+import { LIMITS, OUTPAINT, OUTPAINT_ENGINE, UPSCALE } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import {
   IMAGE_TOOL_FORMS,
   IMAGE_TOOL_GROUPS,

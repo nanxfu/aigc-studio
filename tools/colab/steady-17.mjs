@@ -35,7 +35,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-import { PRESETS } from '../../shared/contract.js'
+import { PRESETS } from '../../shared/models.js'
 import { mergeSettings } from '../../server/settings.js'
 import { fetchHealth, requestGenerate, requestLogs } from '../../server/remote.js'
 import { SessionManager } from '../../server/session.js'

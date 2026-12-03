@@ -67,11 +67,16 @@ export function resolveHostRuntimePlan(model, request, providerId, environment =
   const pipeline = plan.runtime.engine === 'diffusers' ? {
     loader: plan.runtime.loader,
     base: edition.source.repo,
+    // Frozen plan identity for the Worker report; never trust a later request
+    // to describe which plan actually produced this result.
+    planId: plan.id,
+    planDigest: plan.digest,
     ...structuredClone(plan.runtime.options),
     ...(plan.sampling.scheduler ? { scheduler: structuredClone(plan.sampling.scheduler) } : {}),
     // The Worker consumes this manifest before any prefetch or mounted source.
     maintainedPlan: {
-      engine: plan.runtime.engine, version: plan.runtime.version,
+      engine: plan.runtime.engine,
+      ...(plan.runtime.version !== undefined ? { version: plan.runtime.version } : { minVersion: plan.runtime.minVersion }),
       repo: edition.source.repo, revision: edition.source.revision,
       files: structuredClone(edition.source.files),
       gpu: structuredClone(plan.requirements.gpu),

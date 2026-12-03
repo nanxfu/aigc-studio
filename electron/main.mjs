@@ -27,20 +27,20 @@
 
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, safeStorage, session, shell } from 'electron'
 
 import { createLogger, initShellLogger } from './logger.mjs'
 import { registerNativeBridge, showDesktopNotification } from './native-bridge.mjs'
 import { DEFAULT_STOP_TIMEOUT_MS, ServerHost } from './server-host.mjs'
+import { createSmokeRunner } from './smoke-runner.mjs'
 import { createAppIcon, createTray, isSessionActive } from './tray.mjs'
-import { UPDATER_CHANNELS, createUpdater } from './updater.mjs'
+import { createUpdater } from './updater.mjs'
 import { resolveInstallForm } from './updater/policy.mjs'
+import { broadcastUpdaterState, registerUpdaterIpc } from './updater/ipc.mjs'
 import { detectPreferredLang, normalizeUiLang } from '../shared/locale.js'
-import { classifyUpdateError, normalizeUpdateState } from '../shared/update-state.js'
 import { resolveShellLang, shellText } from './i18n.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -62,21 +62,6 @@ const FAILED_START_CLEANUP_TIMEOUT_MS = 5_000
 /** 服务稳定运行多久后清零重启计数（避免偶发早退耗尽 3 次配额）。 */
 const RESTART_COUNTER_RESET_MS = 60_000
 
-/**
- * 无人值守自检模式（CI/集成验收用）：
- *   AIGC_STUDIO_SMOKE_CAPTURE=<png 绝对路径>  截图后打印 `SMOKE_OK {url,title,capturePath}` 并退出
- *   AIGC_STUDIO_SMOKE_TIMEOUT_MS=<毫秒>       整体超时，默认 60000
- *   AIGC_STUDIO_SMOKE_REQUIRE_IMAGE=1         要求页面至少有一张 `complete && naturalWidth>0` 的图片
- *                                             （有图工作区冒烟用，防「空工作区绿灯、有图就裂」盲区）
- * 该模式不绕过任何启动环节：同样生成 Token/端口、spawn 本地服务、等待 ready、创建窗口加载页面。
- */
-const SMOKE_CAPTURE_PATH = normalizeSmokePath(process.env.AIGC_STUDIO_SMOKE_CAPTURE)
-const SMOKE_MODE = Boolean(SMOKE_CAPTURE_PATH)
-const SMOKE_TIMEOUT_MS = readPositiveInt(process.env.AIGC_STUDIO_SMOKE_TIMEOUT_MS, 60_000)
-const SMOKE_REQUIRE_IMAGE = /^(1|true|yes|on)$/i.test(String(process.env.AIGC_STUDIO_SMOKE_REQUIRE_IMAGE ?? '').trim())
-/** 页面 did-finish-load 后等待多久再截图：覆盖首轮 /api/state 轮询与服务注入完成。 */
-const SMOKE_SETTLE_MS = 2_500
-
 const logger = createLogger('main')
 const serverLogger = createLogger('server-host')
 
@@ -89,6 +74,8 @@ let currentBootstrap = { apiBaseUrl: '', authToken: '' }
 let latestState = null
 let latestProbe = null
 let statePollTimer = null
+/** 进行中的状态轮询：同一个慢请求被复用，不叠加下一次 tick 或手动刷新。 */
+let statePollPromise = null
 let restartTimer = null
 let stableTimer = null
 let restartAttempts = 0
@@ -111,29 +98,44 @@ let serverRestarting = false
  */
 let loadMode = 'production'
 let activeDevServerUrl = DEV_SERVER_URL
-/** 自检模式状态（避免重复截图/重复输出）。 */
-let smokeFinished = false
-let smokeTimer = null
 /** 应用内更新（M2.8 阶段 B）：运行形态、更新器实例与「安装待执行」标志。 */
 let updatePolicy = null
 let updater = null
 let pendingInstall = false
+/** 自检 runner：启动时即创建，用于 uncaught 异常/单实例拒绝等早期失败路径。 */
+const smoke = createSmokeRunner({
+  env: process.env,
+  getMainWindow: () => mainWindow,
+  requestQuit: (reason) => requestQuit(reason),
+  cleanup: () => disposeAllServerHosts(failureCleanupOptions()),
+  exitWithFailure: () => {
+    shutdownComplete = true
+    app.exit(1)
+  },
+  onFailure: () => {
+    quitting = true
+    forceQuit = true
+    invalidateServerLifecycle()
+  },
+  logger,
+})
+const SMOKE_MODE = smoke.enabled
 /** 壳层界面语言（托盘、原生弹窗、通知）：启动时按系统区域初始化，随后同步服务端与用户设置。 */
 let shellLang = 'zh'
 
 process.on('uncaughtException', (error) => {
   logger.error('未捕获异常', error)
-  if (SMOKE_MODE && !smokeFinished) smokeFail(`uncaught-exception ${error?.message ?? error}`)
+  if (SMOKE_MODE && !smoke.isFinished()) void smoke.fail(`uncaught-exception ${error?.message ?? error}`)
 })
 process.on('unhandledRejection', (reason) => {
   logger.error('未处理的 Promise 拒绝', reason)
-  if (SMOKE_MODE && !smokeFinished) smokeFail(`unhandled-rejection ${reason?.message ?? reason}`)
+  if (SMOKE_MODE && !smoke.isFinished()) void smoke.fail(`unhandled-rejection ${reason?.message ?? reason}`)
 })
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   logger.warn('检测到已有 AIGC Studio 实例在运行，本次启动直接退出')
-  if (SMOKE_MODE) smokeFail('another-instance-running')
+  if (SMOKE_MODE) void smoke.fail('another-instance-running')
   app.quit()
 } else {
   app.on('second-instance', () => {
@@ -178,11 +180,7 @@ async function startApp() {
     `AIGC Studio 启动（dev=${IS_DEV} loadMode=${loadMode} appPath=${safeAppPath()} dataDir=${dataDir} ` +
       `updateForm=${updatePolicy.form} canAutoUpdate=${updatePolicy.canAutoUpdate} log=${logger.filePath() || '(未启用文件日志)'}）`,
   )
-  if (SMOKE_MODE) {
-    logger.info(`自检模式已启用：截图=${SMOKE_CAPTURE_PATH} 超时=${SMOKE_TIMEOUT_MS}ms`)
-    smokeTimer = setTimeout(() => smokeFail(`timeout ${SMOKE_TIMEOUT_MS}ms`), SMOKE_TIMEOUT_MS)
-    smokeTimer.unref?.()
-  }
+  smoke.start()
 
   // 1) 拉起本地服务并等待 ready 行
   const ready = await bootServer()
@@ -339,29 +337,15 @@ function readEnvPort() {
   return value
 }
 
-/** 探测一个空闲端口（仅生产态使用；开发态固定端口，避免 Vite 代理指向失效）。 */
-function findFreePort() {
-  return new Promise((resolvePort, reject) => {
-    const probe = createServer()
-    probe.unref()
-    probe.once('error', reject)
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address()
-      const port = address && typeof address === 'object' ? address.port : 0
-      probe.close(() => resolvePort(port))
-    })
-  })
-}
-
+/**
+ * 端口计划：显式环境变量优先；否则直接传 0 让服务自己 bind 后再从 ready 行回报。
+ *
+ * 不在主进程预探测端口，避免「探测到空闲 → 关闭 → 子进程 bind」之间被其它进程抢占的 TOCTOU 窗口。
+ * 0 仍作为唯一的回退（服务端支持，失败时由启动重试/错误处理兜底）。
+ */
 async function planServerPorts() {
   const envPort = readEnvPort()
   if (envPort !== null) return [envPort]
-  try {
-    const free = await findFreePort()
-    if (free > 0) return [free, 0]
-  } catch (error) {
-    logger.warn('探测空闲端口失败，改由服务随机绑定', error)
-  }
   return [0]
 }
 
@@ -405,6 +389,7 @@ function buildServerEnv({ port, token }) {
   const env = {
     ...process.env,
     ELECTRON_RUN_AS_NODE: '1',
+    AIGC_STUDIO_HOSTED: '1',
     AIGC_STUDIO_PORT: String(port),
     AIGC_STUDIO_TOKEN: token,
     AIGC_STUDIO_DATA_DIR: dataDir,
@@ -534,11 +519,8 @@ async function bootServer(options = {}) {
   throw lastError ?? new Error('本地服务启动失败')
 }
 
-/**
- * 服务事件统一入口：推送到渲染进程、维护状态缓存、处理异常退出重启。
- */
+/** 服务事件统一入口：维护状态缓存、处理异常退出重启。 */
 function handleServerEvent(event) {
-  broadcastServerEvent(event)
   if (event.type === 'ready') {
     scheduleRestartCounterReset()
     return
@@ -699,12 +681,7 @@ function createMainWindow(options = {}) {
   })
   win.webContents.on('did-finish-load', () => {
     logger.info(`窗口加载完成 url=${win.webContents.getURL()}`)
-    if (SMOKE_MODE && !smokeFinished) {
-      // 等首轮 /api/state 轮询与页面渲染稳定后再截图。
-      setTimeout(() => {
-        void runSmokeCapture(win)
-      }, SMOKE_SETTLE_MS)
-    }
+    if (SMOKE_MODE) smoke.onWindowLoaded(win)
   })
   // 渲染进程控制台转发到壳层日志：白屏/启动异常时这是第一手现场（仅开发/自检模式，避免生产噪声）。
   win.webContents.on('console-message', (...args) => {
@@ -718,13 +695,13 @@ function createMainWindow(options = {}) {
   })
   win.webContents.on('preload-error', (_event, preloadPath, error) => {
     logger.error(`preload 执行失败 path=${preloadPath}`, error)
-    if (SMOKE_MODE && !smokeFinished) smokeFail(`preload-error ${error?.message ?? error}`)
+    if (SMOKE_MODE) void smoke.fail(`preload-error ${error?.message ?? error}`)
   })
   win.webContents.on('did-fail-load', (_event, code, description, validatedUrl, isMainFrame) => {
     logger.error(`窗口加载失败 code=${code} desc=${description} url=${validatedUrl} mainFrame=${isMainFrame}`)
     // -3 = ERR_ABORTED（窗口重建/导航被取代），不属于加载失败；子 frame 失败也不影响首屏。
-    if (SMOKE_MODE && !smokeFinished && isMainFrame !== false && code !== -3) {
-      smokeFail(`window-load-failed code=${code} desc=${description} url=${validatedUrl}`)
+    if (SMOKE_MODE && isMainFrame !== false && code !== -3) {
+      void smoke.fail(`window-load-failed code=${code} desc=${description} url=${validatedUrl}`)
     }
   })
   win.webContents.on('render-process-gone', (_event, details) => {
@@ -907,108 +884,6 @@ function updateTray() {
 
 // ── 应用内更新（M2.8 阶段 B） ──────────────────────────────────────────────
 
-/**
- * 只读形态的状态：把本地服务的 `/api/state.update` 快照并进统一状态形状。
- * 只读形态（便携 / 解压 / 开发 / macOS 未签名 / Linux AppImage）不下载、不安装。
- */
-function readonlyStateOf(snapshot) {
-  const base = {
-    mode: 'readonly',
-    form: updatePolicy?.form ?? 'unsupported',
-    canAutoUpdate: false,
-    current: app.getVersion(),
-    source: snapshot?.source,
-  }
-  if (!snapshot || typeof snapshot !== 'object' || snapshot.mode === 'electron') {
-    return normalizeUpdateState({ ...base, status: 'idle' })
-  }
-  const status = snapshot.error
-    ? 'error'
-    : snapshot.hasUpdate
-      ? 'available'
-      : snapshot.latest
-        ? 'up-to-date'
-        : 'idle'
-  return normalizeUpdateState({
-    ...base,
-    latest: snapshot.latest,
-    hasUpdate: snapshot.hasUpdate === true,
-    status,
-    releaseUrl: snapshot.releaseUrl,
-    releaseName: snapshot.releaseName,
-    checkedAt: snapshot.checkedAt,
-    error: snapshot.error || null,
-  })
-}
-
-/** 读一次 `/api/state` 并归一成只读状态（失败时返回 idle，不抛错）。 */
-async function readOnlyUpdateState() {
-  const host = serverHost
-  if (!host?.isReady()) return readonlyStateOf(null)
-  try {
-    const payload = await host.request('/api/state', { timeoutMs: STATE_POLL_TIMEOUT_MS })
-    return readonlyStateOf(payload?.update)
-  } catch (error) {
-    logger.debug(`读取只读更新状态失败：${error?.message ?? error}`)
-    return readonlyStateOf(null)
-  }
-}
-
-/** 只读形态的「立即检查」：POST /api/update/check（自动检查关闭时也可用）。 */
-async function readOnlyCheck() {
-  const host = serverHost
-  if (!host?.isReady()) {
-    const state = readonlyStateOf({ error: 'offline' })
-    broadcastUpdaterState(state)
-    return state
-  }
-  try {
-    // 服务端内含 fetch + curl 两段降级，总耗时可能超过 8 秒，这里放宽到 15 秒避免提前超时吞错。
-    const payload = await host.request('/api/update/check', { method: 'POST', timeoutMs: 15_000 })
-    if (payload?.mode === 'electron') return readonlyStateOf(null)
-    const state = readonlyStateOf(payload?.update)
-    // 只读形态没有主进程状态机：手动检查后主动广播一次，顶栏与设置区同步刷新。
-    broadcastUpdaterState(state)
-    return state
-  } catch (error) {
-    logger.warn(`只读版本检查失败：${error?.message ?? error}`)
-    const state = readonlyStateOf({
-      error: {
-        code: classifyUpdateError(error, 'offline'),
-        message: String(error?.message ?? error ?? '').slice(0, 400),
-      },
-    })
-    broadcastUpdaterState(state)
-    return state
-  }
-}
-
-/** 把主进程状态推给所有窗口（渲染进程优先订阅它，回退才轮询 /api/state）。 */
-function broadcastUpdaterState(state) {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      try {
-        win.webContents.send(UPDATER_CHANNELS.event, state)
-      } catch {
-        // 窗口正在销毁：忽略。
-      }
-    }
-  }
-}
-
-/** 打开发布页 / 镜像下载页：只放行 https。 */
-async function openReleaseUrl(rawUrl) {
-  try {
-    const url = new URL(String(rawUrl ?? ''))
-    if (url.protocol !== 'https:') return false
-    await shell.openExternal(url.toString())
-    return true
-  } catch (error) {
-    logger.warn(`打开发布页失败：${error?.message ?? error}`)
-    return false
-  }
-}
-
 /** 实时读取一次 `/api/state`；失败也返回带时间戳的明确状态，调用方不能拿旧缓存冒充新结果。 */
 async function queryServerState() {
   const host = serverHost
@@ -1063,66 +938,56 @@ async function initUpdater() {
       updater = null
     }
   }
-  registerUpdaterIpc()
+  registerUpdaterIpc({
+    getMainWindow: () => mainWindow,
+    getUpdater: () => updater,
+    getUpdatePolicy: () => updatePolicy,
+    getServerHost: () => serverHost,
+    onStateChange: broadcastUpdaterState,
+    logger,
+    stateTimeoutMs: STATE_POLL_TIMEOUT_MS,
+    currentVersion: app.getVersion(),
+  })
   updater?.start()
-}
-
-/** 注册更新相关 IPC；没有 updater 时走只读路径（便携 / 解压 / 开发态）。 */
-function registerUpdaterIpc() {
-  const authorized = (event) => Boolean(
-    mainWindow
-    && !mainWindow.isDestroyed()
-    && event?.sender === mainWindow.webContents,
-  )
-  const handle = (channel, handler) => {
-    ipcMain.removeHandler(channel)
-    ipcMain.handle(channel, (event, ...args) => {
-      if (!authorized(event)) return null
-      return handler(event, ...args)
-    })
-  }
-
-  handle(UPDATER_CHANNELS.state, async () => (updater ? updater.getState() : readOnlyUpdateState()))
-
-  handle(UPDATER_CHANNELS.check, async () => {
-    if (updater) return updater.check({ manual: true })
-    return readOnlyCheck()
-  })
-
-  handle(UPDATER_CHANNELS.download, async () => {
-    if (updater) return updater.download()
-    return readOnlyUpdateState()
-  })
-
-  handle(UPDATER_CHANNELS.install, async () => {
-    if (!updater) return { ok: false, reason: 'unsupported_form' }
-    return updater.install()
-  })
-
-  handle(UPDATER_CHANNELS.installOnQuit, async (_event, value) => {
-    if (updater) return updater.setInstallOnQuit(value === true)
-    return readOnlyUpdateState()
-  })
-
-  handle(UPDATER_CHANNELS.openRelease, async (_event, url) => openReleaseUrl(url))
 }
 
 // ── 状态轮询（/api/state） ─────────────────────────────────────────────────
 
 async function refreshServerState() {
+  if (statePollPromise) return statePollPromise
   const host = serverHost
   if (!host || !host.isReady()) {
     latestProbe = null
     updateTray()
     return
   }
-  latestProbe = await host.probe({ timeoutMs: STATE_POLL_TIMEOUT_MS })
-  if (latestProbe.ok) {
-    try {
-      latestState = await host.request('/api/state', { timeoutMs: STATE_POLL_TIMEOUT_MS })
-    } catch (error) {
-      logger.warn(`读取 /api/state 失败：${error?.message ?? error}`)
+  statePollPromise = refreshServerStateOnce(host)
+  try {
+    await statePollPromise
+  } finally {
+    statePollPromise = null
+  }
+}
+
+async function refreshServerStateOnce(host) {
+  const startedAt = Date.now()
+  try {
+    const payload = await host.request('/api/state', { timeoutMs: STATE_POLL_TIMEOUT_MS })
+    latestState = payload
+    latestProbe = {
+      ok: true,
+      at: Date.now(),
+      durationMs: Date.now() - startedAt,
+      sessionState: payload?.session?.state ?? payload?.session?.status ?? 'unknown',
     }
+  } catch (error) {
+    latestProbe = {
+      ok: false,
+      at: Date.now(),
+      durationMs: Date.now() - startedAt,
+      error: error?.message ?? String(error),
+    }
+    logger.warn(`读取 /api/state 失败：${error?.message ?? error}`)
   }
   updateTray()
 }
@@ -1159,7 +1024,6 @@ function scheduleServerRestart(event = {}) {
   if (quitting || shutdownComplete || forceQuit) return
   if (restartAttempts >= MAX_SERVER_RESTARTS) {
     logger.error(`本地服务已连续异常退出，自动重启达到上限（${MAX_SERVER_RESTARTS} 次）`)
-    broadcastServerEvent({ type: 'server-failed', attempts: restartAttempts })
     showDesktopNotification({
       title: shellText(shellLang, 'notify.serverFailed.title'),
       body: shellText(shellLang, 'notify.serverFailed.body'),
@@ -1173,7 +1037,6 @@ function scheduleServerRestart(event = {}) {
   restartAttempts = attempt
   const detail = `code=${event.code ?? 'unknown'} signal=${event.signal ?? 'none'}`
   logger.warn(`本地服务异常退出（${detail}），${delayMs}ms 后进行第 ${attempt}/${MAX_SERVER_RESTARTS} 次重启`)
-  broadcastServerEvent({ type: 'restarting', attempt, maxAttempts: MAX_SERVER_RESTARTS, delayMs })
   if (restartTimer) clearTimeout(restartTimer)
   restartTimer = setTimeout(() => {
     restartTimer = null
@@ -1211,14 +1074,14 @@ async function restartServer() {
     recreateMainWindow({ showOnReady: true })
     await refreshServerState()
     if (!isServerLifecycleCurrent(generation)) return
-    broadcastServerEvent({ type: 'ready', origin: ready.origin, restarted: true })
     scheduleRestartCounterReset()
   } catch (error) {
     if (error?.code === 'SERVER_START_CANCELLED' || !isServerLifecycleCurrent(generation)) return
     logger.error(`本地服务重启失败：${error?.message ?? error}`)
     scheduleServerRestart({ code: null, signal: null })
   } finally {
-    serverRestarting = false
+    // 退出/启动失败已接管生命周期时保持抑制，避免 window-all-closed 在 shutdown 期间二次 app.quit()。
+    if (isServerLifecycleCurrent(generation)) serverRestarting = false
   }
 }
 
@@ -1335,7 +1198,7 @@ async function failStart(error) {
   startupFailureHandled = true
   logger.error('应用启动失败', error)
   if (SMOKE_MODE) {
-    await smokeFail(`startup-failed ${error?.message ?? error}`)
+    await smoke.fail(`startup-failed ${error?.message ?? error}`)
     return
   }
   try {
@@ -1360,208 +1223,3 @@ async function failStart(error) {
 }
 
 // ── 无人值守自检（SMOKE） ────────────────────────────────────────────────────
-
-/** 输出一行机器可读结果（stdout；前置固定前缀供 CI 正则匹配）。 */
-function smokeEmit(prefix, payload) {
-  const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
-  try {
-    process.stdout.write(`${prefix} ${text}\n`)
-  } catch {
-    // 无 stdout（GUI 进程）时忽略：日志文件里仍有关键过程记录。
-  }
-}
-
-/**
- * 自检成功路径：截图保存到 AIGC_STUDIO_SMOKE_CAPTURE，打印 SMOKE_OK 后走正常退出流程。
- * 截图前已等待 SMOKE_SETTLE_MS，确保页面完成首轮 /api/state 数据渲染。
- */
-async function runSmokeCapture(win) {
-  if (smokeFinished) return
-  try {
-    if (!win || win.isDestroyed()) throw new Error('窗口已销毁')
-    const diagnostics = await collectSmokeDiagnostics(win)
-    logger.info(`SMOKE_DIAG ${JSON.stringify(diagnostics)}`)
-    // 图片校验（本轮新增）：/api/file 的图必须真正解码成功，否则判定失败——
-    // 空工作区自然没有图，所以只有「有图工作区」的用例才会命中下面的断言。
-    const imageCount = Number(diagnostics.imageCount) || 0
-    const imagesLoaded = Number(diagnostics.imagesLoaded) || 0
-    const imageFailures = Number(diagnostics.imageFailures) || 0
-    if (imageFailures > 0) {
-      throw new Error(`image-failed count=${imageFailures} ${(diagnostics.imageFailureDetails || []).join(' | ')}`)
-    }
-    if (SMOKE_REQUIRE_IMAGE && (imageCount === 0 || imagesLoaded === 0)) {
-      throw new Error(`no-image-loaded imageCount=${imageCount} loaded=${imagesLoaded}`)
-    }
-    const image = await win.webContents.capturePage()
-    const png = image.toPNG()
-    if (!png || png.length === 0) throw new Error('capturePage 返回空图片')
-    mkdirSync(dirname(SMOKE_CAPTURE_PATH), { recursive: true })
-    writeFileSync(SMOKE_CAPTURE_PATH, png)
-    smokeFinished = true
-    if (smokeTimer) {
-      clearTimeout(smokeTimer)
-      smokeTimer = null
-    }
-    const payload = {
-      url: win.webContents.getURL(),
-      title: win.webContents.getTitle() || win.getTitle() || '',
-      capturePath: SMOKE_CAPTURE_PATH,
-      imageCount,
-      imagesLoaded,
-    }
-    logger.info(`自检截图完成 bytes=${png.length} url=${payload.url} title=${payload.title} images=${imagesLoaded}/${imageCount}`)
-    smokeEmit('SMOKE_OK', payload)
-    // portable / GUI 包装进程不会把子进程 stdout 转发出来，落一份结果文件给安装包验收读。
-    writeSmokeResultFile({ ok: true, ...payload, diagnostics })
-    // 走正常退出流程：before-quit → 优雅关停本地服务。
-    requestQuit('自检完成')
-  } catch (error) {
-    smokeFail(`capture-failed ${error?.message ?? error}`)
-  }
-}
-
-/**
- * 自检诊断信息：用于 CI 判断「页面到底渲染了什么」而不只是看截图。
- * 只输出非敏感字段（Token 只报长度）。
- *
- * 图片诊断是本轮新增的重点：`<img>` 的请求由浏览器发出、无法携带 Bearer Token，
- * 只有「Session Cookie / 主进程头注入」这条链路正常时才会 complete 且 naturalWidth>0；
- * 空工作区拿不到任何图，因此必须由「带真实图片」的冒烟用例（test/smoke-image.mjs）来兜。
- */
-async function collectSmokeDiagnostics(win) {
-  const script = `(async () => {
-    const root = document.getElementById('root')
-    const bridge = window.aigcStudio
-    const boot = bridge && bridge.bootstrap && typeof bridge.bootstrap === 'object' ? bridge.bootstrap : null
-    const bodyText = document.body && document.body.innerText ? document.body.innerText.trim() : ''
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-    // 等图片加载结束（最多 4 秒）：complete=false 或 naturalWidth=0 都说明资源没成功解码。
-    const deadline = Date.now() + 4000
-    while (Date.now() < deadline) {
-      const list = Array.from(document.images)
-      if (list.length > 0 && list.every((img) => img.complete)) break
-      await sleep(100)
-    }
-    const images = Array.from(document.images).map((img) => ({
-      src: String(img.currentSrc || img.src || '').slice(0, 300),
-      complete: img.complete === true,
-      naturalWidth: img.naturalWidth || 0,
-      naturalHeight: img.naturalHeight || 0
-    }))
-    // 只把「经 /api/file 交付的产物图」当失败判据；图标/头像等非接口资源不计。
-    // 判定口径：complete 为 true 且 naturalWidth 为 0 = 请求已结束但解码失败（401/404/坏字节），
-    // 这才是真回归；complete 为 false 的懒加载图（未进入视口）不算失败，避免误报。
-    const apiImages = images.filter((image) => image.src.includes('/api/file'))
-    const broken = apiImages.filter((image) => image.complete === true && image.naturalWidth === 0)
-    const probe = async (path) => {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 4000)
-      const headers = { accept: 'application/json' }
-      if (boot && typeof boot.authToken === 'string' && boot.authToken) {
-        headers.authorization = 'Bearer ' + boot.authToken
-      }
-      try {
-        const response = await fetch(path, { headers, signal: controller.signal, cache: 'no-store' })
-        return { status: response.status, ok: response.ok }
-      } catch (error) {
-        return { error: String((error && error.message) || error) }
-      } finally {
-        clearTimeout(timer)
-      }
-    }
-    return {
-      readyState: document.readyState,
-      rootChildren: root ? root.childElementCount : -1,
-      rootHtmlLength: root ? root.innerHTML.length : -1,
-      bodyTextLength: bodyText.length,
-      bodyTextSample: bodyText.slice(0, 160),
-      hasInjectedBootstrap: Boolean(window.__AIGC_STUDIO__),
-      hasDesktopBridge: Boolean(bridge),
-      desktopApiBaseUrl: boot && typeof boot.apiBaseUrl === 'string' ? boot.apiBaseUrl : null,
-      desktopTokenLength: boot && typeof boot.authToken === 'string' ? boot.authToken.length : 0,
-      imageTotal: images.length,
-      imageCount: apiImages.length,
-      imagesLoaded: apiImages.filter((image) => image.complete && image.naturalWidth > 0).length,
-      imageFailures: broken.length,
-      imageFailureDetails: broken.slice(0, 3).map((image) => image.src),
-      imageSamples: apiImages.slice(0, 3).map((image) => ({
-        src: image.src,
-        naturalWidth: image.naturalWidth,
-        naturalHeight: image.naturalHeight
-      })),
-      apiProbe: await probe('/api/app-settings'),
-      stateProbe: await probe('/api/state')
-    }
-  })()`
-  try {
-    return await win.webContents.executeJavaScript(script, true)
-  } catch (error) {
-    return { error: String(error?.message ?? error) }
-  }
-}
-
-/** 自检失败路径：打印 SMOKE_FAIL，做有界子进程清理后以非零码结束（避免 CI 遗留服务进程）。 */
-async function smokeFail(reason) {
-  if (smokeFinished) return
-  smokeFinished = true
-  if (smokeTimer) {
-    clearTimeout(smokeTimer)
-    smokeTimer = null
-  }
-  logger.error(`自检失败：${reason}`)
-  smokeEmit('SMOKE_FAIL', String(reason))
-  writeSmokeResultFile({ ok: false, reason: String(reason) })
-  quitting = true
-  forceQuit = true
-  invalidateServerLifecycle()
-  try {
-    await disposeAllServerHosts(failureCleanupOptions())
-  } catch (error) {
-    logger.warn(`自检失败后清理本地服务出错：${error?.message ?? error}`)
-  }
-  shutdownComplete = true
-  app.exit(1)
-}
-
-/**
- * 把自检结果写到 `<capture>.json`。
- *
- * `SMOKE_OK` / `SMOKE_DIAG` 走 stdout，但 portable 版是 NSIS 自解压外壳：
- * 真正的窗口进程由外壳另行拉起，stdout 不再指向调用方管道，控制台判定会全部落空。
- * 安装包验收（test/smoke-packaged.mjs）因此优先读 stdout，读不到时回退这个结果文件。
- */
-function writeSmokeResultFile(payload) {
-  if (!SMOKE_CAPTURE_PATH) return
-  try {
-    writeFileSync(`${SMOKE_CAPTURE_PATH}.json`, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
-  } catch (error) {
-    logger.warn(`写自检结果文件失败：${error?.message ?? error}`)
-  }
-}
-
-/** 解析自检截图路径：空值返回空串；相对路径按当前工作目录解析。 */
-function normalizeSmokePath(value) {
-  if (typeof value !== 'string' || !value.trim()) return ''
-  const trimmed = value.trim()
-  return isAbsolute(trimmed) ? trimmed : resolvePath(process.cwd(), trimmed)
-}
-
-/** 读取正整数环境变量，非法时回退默认值。 */
-function readPositiveInt(value, fallback) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback
-}
-
-// ── 渲染进程事件推送 ──────────────────────────────────────────────────────
-
-function broadcastServerEvent(event) {
-  const payload = { ...event, at: event?.at ?? Date.now() }
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue
-    try {
-      win.webContents.send('aigc:server-event', payload)
-    } catch (error) {
-      logger.debug(`推送服务事件失败：${error?.message ?? error}`)
-    }
-  }
-}

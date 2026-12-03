@@ -11,7 +11,7 @@ import {
   localGpuAllModelAssets,
   localGpuModelStateOf,
   localGpuNeededBytesOf,
-} from '../../../shared/local-gpu-assets.js'
+} from '../../../shared/local-gpu-ui.js'
 import {
   deleteLocalModel,
   downloadLocalModel,

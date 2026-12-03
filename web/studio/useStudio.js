@@ -32,7 +32,7 @@
 import React from 'react'
 
 import { MESH3D, SETTINGS, WORKSHOP } from '../../shared/contract.js'
-import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-ui.js'
 import { fetchLocalHardware } from '../api/localModels.js'
 import { importImageFile, saveSettings, stopSession as stopSessionRequest, submitGenerate } from '../api/resources.js'
 import { submitWorkshopOp } from '../api/workshop.js'
@@ -1062,11 +1062,15 @@ export function useStudio(props) {
         ? overrides.references
         : form.form.references,
     )
+    const requestedControl = overrides && Object.prototype.hasOwnProperty.call(overrides, 'control')
+      ? overrides.control
+      : form.form.control
     const capability = generateCapabilityOf({
       allowPreparation: true,
       preset: effectivePreset,
       presets,
       references: requestedReferences,
+      control: requestedControl,
       // 与顶栏模型卡同源：provider 只在组合层归一一次（compute.provider），不在这里重复推导。
       provider: requestProvider,
       localGpuPresets: state?.localGpu?.configuredPresets,

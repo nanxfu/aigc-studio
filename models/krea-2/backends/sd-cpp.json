@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "Krea 2 Turbo",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K_M",
+    "precisionTier": "q4",
+    "minVramMb": 11500,
+    "loader": "krea2",
+    "splitDiffusion": true,
+    "gated": false,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "discrete"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "krea-2-turbo-q4_k_m-1e23e478"
+      },
+      {
+        "key": "vaePath",
+        "ref": "wan_2.1_vae-2fc39d31"
+      },
+      {
+        "key": "llmPath",
+        "ref": "qwen3vl-4b-instruct-q4_k_m-66358cb1"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "Krea 2 Turbo Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 18500,
+      "loader": "krea2",
+      "splitDiffusion": true,
+      "gated": false,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "krea-2-turbo-q8_0-8be11f7f"
+        },
+        {
+          "key": "vaePath",
+          "ref": "wan_2.1_vae-2fc39d31"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3vl-4b-instruct-q4_k_m-66358cb1"
+        }
+      ]
+    }
+  ]
+}

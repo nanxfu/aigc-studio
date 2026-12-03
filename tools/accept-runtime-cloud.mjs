@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { PRESETS } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { SessionManager } from '../server/session.js'
 import { JobQueue } from '../server/jobs/queue.js'
 import { createRuntimeEnvironment } from '../server/runtime-environment.js'

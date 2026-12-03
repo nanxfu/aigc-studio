@@ -343,6 +343,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/local-gpu/probe` | 探测本机 GPU 设备与权重文件状态（`sd-server --list-devices` / `vulkaninfo` 降级，不启动长驻进程） |
 | GET | `/api/local-gpu/setup` | 查询 Windows x64 本机 GPU 自动准备状态；可传 `presetId` / `variantId`，按所选挡位读取就绪与进度。未指定目标时报告当前准备模型/变体及真实阶段，失败后保留目标和原因，供全局下载队列恢复 |
 | POST | `/api/local-gpu/setup` | `{ action: 'start'|'cancel', presetId?, variantId? }` 校验下载或取消保留断点；缺省只准备引擎。共享 VAE/编码器校验后跳过，磁盘预算和进度只计缺失文件 |
+| GET | `/api/local-gpu/controlnet` | 查询 SDXL 家族共享 ControlNet Union ProMax 权重状态（`presetId` / `variantId`，不触发下载） |
+| POST | `/api/local-gpu/controlnet` | `{ presetId?, variantId? }` 按需下载并校验共享 ControlNet 权重；已就绪时直接返回状态 |
 | POST | `/api/local-gpu/models/delete` | `{ presetId, variantId? }` 清理指定本机生图模型/变体权重并更新 `local-gpu.json`；其他已配置挡位仍在复用的共享文件自动保留 |
 | POST | `/api/agent/chat` | 创作 Agent 对话（SSE；请求体 `{ messages, system?, stream?, stage?, references?, locale?, presetId?, cfg? }`） |
 | GET | `/api/chat` | 读取当前工作区持久化的助手对话历史（`<workspace>/.aigc-studio/chat.json`） |
@@ -1589,6 +1591,8 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
   - `references`（M2.7 已完成）：当前左栏/助手共用的参考图路径列表（`string[]`，服务端宽松归一后注入 Layer 2，与 `stage` 分列）；
   - `locale / presetId / cfg`：UI 语言、当前模型与 CFG（负向词能力说明、本地兜底口径）。
 - **指定模型**：服务端从用户历史中的明确模型指令解析约束，跨澄清保留；工具执行前核对提案、草稿与生成目标，助手建议不覆盖用户要求。用户明确选择替代模型或解除指定后更新约束；该识别不是任意自然语言的完整意图解析。
+- **思考档位**：`llm.reasoningEffort` 为空且模型支持思考时默认 `low`；显式 `off / minimal / medium / high`
+  优先，模型不支持思考时不下发思考参数。
 - **未配置模型**：不再返回 503，而是用本地规则产出一张提案卡（`source: 'local'`），保持「没配模型也能出图」。
 - **SSE 事件**（`stream !== false`）：
 

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "Z-Image Turbo",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K",
+    "precisionTier": "q4",
+    "minVramMb": 7400,
+    "loader": "z-image",
+    "splitDiffusion": true,
+    "sampling": {
+      "sampleMethod": "euler"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "z_image_turbo-q4_k-14b375ab"
+      },
+      {
+        "key": "vaePath",
+        "ref": "z-image-ae-f5b59a26"
+      },
+      {
+        "key": "llmPath",
+        "ref": "qwen3-4b-instruct-2507-q4_k_m-3605803b"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "Z-Image Turbo Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 10200,
+      "loader": "z-image",
+      "splitDiffusion": true,
+      "sampling": {
+        "sampleMethod": "euler"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "z_image_turbo-q8_0-df1c5baa"
+        },
+        {
+          "key": "vaePath",
+          "ref": "z-image-ae-f5b59a26"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3-4b-instruct-2507-q4_k_m-3605803b"
+        }
+      ]
+    }
+  ]
+}

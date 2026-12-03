@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "BigLust v1.6",
+    "available": true,
+    "mode": "quality",
+    "precision": "FP16",
+    "precisionTier": "full",
+    "minVramMb": 7500,
+    "loader": "sdxl",
+    "splitDiffusion": false,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "discrete"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "biglust_v16-4c1e096b"
+      },
+      {
+        "key": "vaePath",
+        "ref": "sdxl-vae-fp16-fix-235745af"
+      }
+    ]
+  }
+}

@@ -8,7 +8,7 @@
 import React from 'react'
 
 import { fetchLocalModels, saveLocalModelsDir } from '../../api/localModels.js'
-import { localGpuDiskUsageBytesOf } from '../../../shared/local-gpu-assets.js'
+import { localGpuDiskUsageBytesOf } from '../../../shared/local-gpu-ui.js'
 import { formatText } from '../../logic/format.js'
 import { desktop } from '../../runtime.js'
 import { Icon } from '../icons.jsx'

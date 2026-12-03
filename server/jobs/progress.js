@@ -1,0 +1,397 @@
+/**
+ * JobQueue progress responsibilities.
+ *
+ * Extracted from queue.js; every function receives the queue instance explicitly.
+ */
+
+import { randomBytes } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { mkdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
+import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
+import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { generationPreviewOf } from '../../shared/generation-preview.js'
+import {
+  workshopCloudProvider,
+  workshopComputeProfileOf,
+} from '../../shared/workshop-compute.js'
+import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
+import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
+import { generateCloudImage } from '../image-api.js'
+import { createLogger } from '../log.js'
+import { saveJobOutput } from '../output.js'
+import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
+import { QueueControls } from './controls.js'
+import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf, pickNext, isTransientError } from './scheduler.js'
+import { presetById } from '../presets.js'
+import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
+import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
+import { logText } from '../redact.js'
+import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
+import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio } from '../video-api.js'
+import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
+import { resolveReferenceImagesPayload, resolveReferencePayload } from './reference-loader.js'
+import {
+  WORKSHOP_TOOLS,
+  clampInt,
+  clampNumber,
+  normalizeDimension,
+  normalizeLoraRequest,
+  normalizeMesh3dRequest,
+  normalizeReference,
+  normalizeReferences,
+  normalizeTool,
+  normalizeUpscaleRequest,
+  normalizeWorkshopOp,
+} from './validator.js'
+import { sessionStateOf } from './protocol.js'
+
+
+export function stageCodeOf(queue, job) {
+  if (job.status === 'waiting-session' && job.modelPreparation) return 'preparing-model'
+  if (job.status === 'running' && job.remoteStage) return job.remoteStage
+  if (job.status === 'running' && job.localStage === 'loading') return 'loading'
+  if (job.status === 'waiting-session') {
+    return job.sessionState === 'warming' ? 'loading' : 'waiting-session'
+  }
+  if (job.status === 'running' || job.status === 'done' || job.status === 'failed') return job.status
+  if (job.status === 'cancelled') return 'cancelled'
+  return 'queued'
+}
+
+
+export function progressOf(queue, job) {
+  if (job.status !== 'running') return null
+  const total = Math.max(1, Math.round(Number(job.progress?.total ?? job.params?.count) || 1))
+  const done = Math.round(Number(job.progress?.done) || 0)
+  const step = Number(job.progress?.step)
+  const steps = Number(job.progress?.steps)
+  return {
+    done: Math.min(total, Math.max(0, done)), total,
+    ...(Number.isFinite(step) && Number.isFinite(steps) && steps > 0
+      ? { step: Math.max(0, Math.min(Math.round(step), Math.round(steps))), steps: Math.round(steps) }
+      : {}),
+  }
+}
+
+
+export function captureProvenance(queue, job, { cloud = false } = {}) {
+  if (cloud) {
+    const cloudPreset = cloudPresetOfConfig(queue.imageApiConfig(), job.presetId)
+    job.device = cloudPreset?.cloud?.vendor ?? null
+    job.deviceCount = null
+    return
+  }
+  const snapshot = queue.session.snapshot()
+  job.device = snapshot && typeof snapshot.device === 'string' && snapshot.device.trim()
+    ? snapshot.device.trim()
+    : null
+  job.deviceCount = Number.isFinite(snapshot?.deviceCount) ? snapshot.deviceCount : null
+}
+
+
+export function remoteCapabilities(queue) {
+  const caps = typeof queue.session?.capabilities === 'function' ? queue.session.capabilities() : null
+  return caps && typeof caps === 'object' ? caps : null
+}
+
+
+export function remoteBinaryEnabled(queue) {
+  const meta = providerMetaOf(queue.session?.provider?.id)
+  if (!meta?.binary) return false
+  const modes = queue.remoteCapabilities()?.result_modes
+  return Array.isArray(modes) && modes.includes('binary')
+}
+
+
+export function remoteEventsEnabled(queue) {
+  const meta = providerMetaOf(queue.session?.provider?.id)
+  if (!meta?.events) return false
+  return queue.remoteCapabilities()?.events === true
+}
+
+
+export function remoteSupportsQuantization(queue, name) {
+  if (!name) return true
+  const caps = queue.remoteCapabilities()
+  if (!caps) return true
+  const formats = Array.isArray(caps.quantization) ? caps.quantization : []
+  return formats.includes(name)
+}
+
+
+export function remoteSupportsMesh3dTexture(queue, modelId) {
+  const caps = queue.remoteCapabilities()
+  // PBR 是 M4.4b 新能力；旧 Worker 没有 capabilities 时无法证明已装 devel
+  // 容器，带贴图任务必须失败关闭，几何白模仍沿用旧兼容路径。
+  if (!caps) return false
+  const mesh3d = caps.mesh3d && typeof caps.mesh3d === 'object' ? caps.mesh3d : null
+  if (!mesh3d || mesh3d.pbr === false) return false
+  const models = Array.isArray(mesh3d.models) ? mesh3d.models : []
+  if (models.length > 0) {
+    return models.some((item) => item && item.id === modelId && item.texture === true)
+  }
+  return mesh3d.pbr === true
+}
+
+
+export function artifactDirOf(queue, job) {
+  return join(tmpdir(), 'aigc-studio', 'artifacts', String(job.id))
+}
+
+
+export function artifactExtensionOf(queue, item, job) {
+  const file = typeof item?.artifact_file === 'string' ? item.artifact_file.trim() : ''
+  const dot = file.lastIndexOf('.')
+  if (dot !== -1) {
+    const ext = file.slice(dot + 1).toLowerCase()
+    if (/^[a-z0-9]{1,8}$/.test(ext)) return ext
+  }
+  const mediaType = String(item?.media_type ?? '').toLowerCase()
+  if (mediaType === 'model/gltf-binary' || item?.mediaType === 'mesh3d' || job?.mediaType === 'mesh3d') {
+    return 'glb'
+  }
+  if (mediaType === 'video/webm') return 'webm'
+  if (mediaType === 'video/mp4' || item?.mediaType === 'video' || job?.mediaType === 'video') {
+    return 'mp4'
+  }
+  return 'png'
+}
+
+
+export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint, token, signal }) {
+  const list = Array.isArray(items) ? items : []
+  const dir = queue.artifactDirOf(job)
+  await mkdir(dir, { recursive: true })
+  const output = []
+  for (const [position, item] of list.entries()) {
+    if (!item || typeof item !== 'object') {
+      output.push(item)
+      continue
+    }
+    if (
+      (typeof item.image_b64 === 'string' && item.image_b64)
+      || (typeof item.glb_b64 === 'string' && item.glb_b64)
+    ) {
+      output.push(item)
+      continue
+    }
+    const sha256 = typeof item.sha256 === 'string' ? item.sha256 : ''
+    if (!sha256) {
+      output.push(item)
+      continue
+    }
+    const index = Number.isInteger(item.index) ? item.index : position
+    const destPath = join(dir, `${remoteJobId}-${index}.${queue.artifactExtensionOf(item, job)}`)
+    await downloadArtifact(endpoint, token, remoteJobId, index, {
+      destPath,
+      sha256,
+      signal,
+      ctx: queue.ctx,
+    })
+    output.push({ ...item, tempPath: destPath })
+  }
+  return output
+}
+
+
+export function generateTimeoutError(queue, job) {
+  return Object.assign(
+    new Error(`等待单张远端结果超过 ${Math.round(queue.generationBudgetMs(job) / 1000)} 秒，结果尚未确认，远端可能仍在处理。请查看运行日志后再决定是否重新生成。`),
+    { code: 'generate_timeout' },
+  )
+}
+
+
+export function generationBudgetMs(queue, job) {
+  return job?.provider === 'local-gpu' && /^quality-q[48]$/.test(job.variantId || '')
+    ? Math.max(queue.options.generateTimeoutMs, 60 * 60 * 1000)
+    : queue.options.generateTimeoutMs
+}
+
+
+export async function runRemoteImage(queue, job, payload, { endpoint, token, total, done, remainingMs }) {
+  const signal = queue.abortController.signal
+  delete job.remoteStage
+  delete job.preview
+  job.progress = { done, total }
+  // A local submit may prepare a private HF LoRA or switch the sd-server model.
+  const submitMs = job.provider === 'local-gpu' ? Math.min(remainingMs, 35 * 60 * 1000) : TIMEOUTS.remoteSubmitMs
+  const submitStartedAt = Date.now()
+  const submitted = await submitGenerate(endpoint, token, payload, submitMs, queue.ctx, signal)
+  job.remoteJobId = submitted.job_id
+
+  // SSE 进度（协议 v2）：只降低延迟，任务终态仍以 /job 为准；断流或旧 Worker 静默回退轮询。
+  // 一个宿主 job 会拆成多张远端 job，事件按 remoteJobId 过滤，避免上一张的步数串到下一张。
+  let stream = null
+  let active = true
+  const phaseRank = { 'remote-queued': 0, loading: 1, running: 2, finalizing: 3 }
+  const advancePhase = (phase) => {
+    const stage = phase === 'queued' ? 'remote-queued' : phase
+    if (stage in phaseRank && (phaseRank[job.remoteStage] ?? -1) <= phaseRank[stage]) job.remoteStage = stage
+  }
+  const receivePreview = (value) => {
+    const preview = generationPreviewOf(value)
+    if (preview && (!job.preview || preview.step > job.preview.step)) job.preview = preview
+  }
+  if (queue.remoteEventsEnabled()) {
+    stream = openEvents(endpoint, token, {
+      signal,
+      onEvent: (event) => {
+        if (!active || event?.event !== 'job' || event?.data?.id !== submitted.job_id) return
+        receivePreview(event.data.preview)
+        if (['queued', 'loading', 'running', 'finalizing'].includes(event.data.phase)) {
+          advancePhase(event.data.phase)
+        }
+        const step = Number(event.data?.progress?.step)
+        const steps = Number(event.data?.progress?.steps)
+        if (!Number.isFinite(step) || !Number.isFinite(steps) || steps <= 0) return
+        const current = job.progress ?? { done, total }
+        job.progress = {
+          ...current,
+          step: Math.max(current.step || 0, Math.max(0, Math.min(Math.round(step), Math.round(steps)))),
+          steps: Math.round(steps),
+        }
+      },
+      onError: () => {},
+    })
+    void stream.ready.catch(() => {
+      // 401/404/网络失败：SSE 只是加速通道，失败不改变任务路径。
+    })
+  }
+
+  let response
+  try {
+    response = await waitForJob(endpoint, token, submitted.job_id, {
+      timeoutMs: Math.max(1, remainingMs - (Date.now() - submitStartedAt)),
+      // 测试可把这些时序调小；生产不传时由 waitForJob 回落到 contract 默认值。
+      // provider 可声明自己的单次轮询超时（Colab 大响应经隧道更慢，8s 不够）。
+      requestMs: queue.session?.provider?.jobRequestTimeoutMs,
+      pollMs: queue.options.pollMs,
+      failureGraceMs: queue.options.pollFailureGraceMs,
+      backoffMaxMs: queue.options.pollBackoffMaxMs,
+      resumeMaxAttempts: queue.options.resumeMaxAttempts,
+      ctx: queue.ctx,
+      signal,
+      // 隧道重建超过容忍窗口后，用同一张的幂等键重投：命中则接回原 job，不重复入队。
+      resubmit: async () => {
+        const resumed = await submitGenerate(endpoint, token, payload, submitMs, queue.ctx, signal)
+        job.remoteJobId = resumed.job_id
+        queue.log.warn(
+          `remote_resume jobId=${job.id} remoteJobId=${resumed.job_id} tool=${job.tool ?? 'generate'} ` +
+            `index=${done + 1}/${total}`,
+        )
+        return resumed.job_id
+      },
+      onProgress: (snapshot) => {
+        receivePreview(snapshot?.preview)
+        const phase = snapshot?.phase || (snapshot?.status === 'queued' ? 'queued'
+          : Number(snapshot?.progress?.steps) > 0 || snapshot?.load_seconds != null ? 'running' : '')
+        if (['queued', 'loading', 'running', 'finalizing'].includes(phase)) {
+          advancePhase(phase)
+        }
+        // 当前张尚未落盘时不能提前把「正在生成」推进到下一张。
+        const completed = done
+        if (snapshot?.status === 'done') job.remoteStage = 'finalizing'
+        // stage 文本保持旧语义（done+1 表示「正在出第几张」），结构化 progress 给准确完成数。
+        // 步数优先取本次 /job 快照（协议 v2 的 progress.step/steps）：这样即使 SSE 被代理
+        // 100 秒超时切断（RunPod HTTP proxy）或旧 daemon 不支持 SSE，轮询也能驱动步数进度。
+        const snapshotStep = Number(snapshot?.progress?.step)
+        const snapshotSteps = Number(snapshot?.progress?.steps)
+        const step = Number.isFinite(snapshotStep) ? snapshotStep : job.progress?.step
+        const steps = Number.isFinite(snapshotSteps) && snapshotSteps > 0 ? snapshotSteps : job.progress?.steps
+        job.progress = {
+          done: completed,
+          total,
+          ...(Number.isFinite(steps) && steps > 0
+            ? { step: Math.max(job.progress?.step || 0, Math.max(0, Math.min(Math.round(step ?? 0), Math.round(steps)))), steps: Math.round(steps) }
+            : {}),
+        }
+        job.stage = snapshot?.status === 'done' ? '正在接收结果' : total > 1 ? `生成中 ${Math.min(completed + 1, total)}/${total}` : '生成中'
+      },
+    })
+  } catch (error) {
+    if (error?.code === 'generate_timeout') throw queue.generateTimeoutError(job)
+    throw error
+  } finally {
+    active = false
+    stream?.close()
+  }
+  if (queue.disposed) {
+    throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
+  }
+  return response
+}
+
+
+export async function persistResult(queue, job, results, { startedAt, modelId }) {
+  if (queue.disposed) {
+    throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
+  }
+  job.finishedAt = isoNow()
+  job.seconds = Math.round((Date.now() - startedAt) / 100) / 10
+  const output = await saveJobOutput(queue.ctx, job, results)
+  if (queue.disposed) {
+    throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
+  }
+  job.output = output
+  job.modelId = modelId ?? job.modelId
+  job.status = 'done'
+  job.error = null
+  job.stage = '完成'
+  job.sessionState = queue.session.snapshot().state
+  queue.options.onJobTelemetry?.('generate_done', {
+    tool: job.tool ?? 'generate',
+    provider: job.provider ?? '',
+    presetId: job.presetId ?? '',
+    device: job.device ?? '',
+    count: job.output?.images?.length ?? job.params?.count ?? 1,
+    seconds: job.seconds ?? 0,
+    source: job.source ?? 'studio',
+  })
+}
+
+
+export async function retainedResults(queue, job) {
+  if ((job.params.count ?? 1) <= 1 || !job.output?.images?.length) return []
+  const retained = []
+  for (const image of job.output.images) {
+    const source = await resolveOutputPath(queue.ctx, image.path)
+    if (!source) throw Object.assign(new Error('已保留产物不存在，请手动重新提交'), { code: 'invalid_path' })
+    retained.push({ tempPath: source.absolute, seed: image.seed, width: image.width, height: image.height, seconds: image.seconds })
+  }
+  return retained
+}
+
+
+export async function finalizeCancelled(queue, job, { startedAt = null, results = [], modelId = null } = {}) {
+  job.cancelRequested = true
+  if (job.status === 'cancelled') {
+    job.sessionState = sessionStateOf(queue.session)
+    if (job.finishedAt == null) job.finishedAt = isoNow()
+    queue.wakeWaiters(job.id)
+    return
+  }
+
+  const completed = Array.isArray(results) ? results : []
+  job.finishedAt = isoNow()
+  if (Number.isFinite(startedAt)) job.seconds = Math.round((Date.now() - startedAt) / 100) / 10
+  if (completed.length > 0 && !queue.disposed) {
+    job.output = await saveJobOutput(queue.ctx, job, completed)
+    job.modelId = modelId ?? job.modelId
+  }
+  job.status = 'cancelled'
+  job.stage = '已取消'
+  job.error = null
+  job.sessionState = sessionStateOf(queue.session)
+  // 只记结构化摘要（jobId/张数），不记 prompt / negativePrompt 正文。
+  queue.log.info(
+    `job_cancelled jobId=${job.id} disposition=cooperative images=${job.output?.images?.length ?? 0} ` +
+      `total=${job.params.count}`,
+  )
+  if (!queue.runningByLane.get(laneOf(job)).has(job)) queue.wakeWaiters(job.id)
+}

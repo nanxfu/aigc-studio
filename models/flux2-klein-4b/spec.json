@@ -1,0 +1,49 @@
+{
+  "id": "flux2-klein-4b",
+  "order": 40,
+  "label": "FLUX.2 Klein 4B",
+  "family": "FLUX",
+  "short": "Klein 4B",
+  "description": {
+    "zh": "下一代前沿架构，商业级质感与光影",
+    "en": "Next-gen architecture, commercial grade"
+  },
+  "repo": "black-forest-labs/FLUX.2-klein-4B",
+  "params": "3.88B",
+  "license": "Apache-2.0",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 2,
+  "tier": "fast",
+  "size": 1024,
+  "sizeStep": 8,
+  "steps": 4,
+  "cfg": 1,
+  "negativeHint": "",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "FLUX.2 4B（原生支持中文与多图参考，不支持负向词）：用 40~110 词具体自然语言描写主体、空间关系、材质与摄影光线，忌堆砌 masterpiece/8k 等 SD 标签；挂参考图时写清要保留的主体、服饰或风格；绝不写 no xxx；极速 4 步档聚焦核心构图，质量 Base 档（50 步）可写细腻材质与复杂光影。",
+  "sizeOptions": [
+    768,
+    1024
+  ],
+  "runtime": "default",
+  "supportsChinese": true,
+  "supportsImg2Img": false,
+  "supportsReference": true,
+  "supportsInpaint": false,
+  "supportsNegative": false,
+  "providers": [
+    "kaggle",
+    "colab",
+    "private-worker",
+    "salad",
+    "local-gpu"
+  ],
+  "measured": {
+    "peakVramMb": 7929,
+    "loadSeconds": 28.2,
+    "steadySeconds": 10.24,
+    "downloadGb": null
+  }
+}

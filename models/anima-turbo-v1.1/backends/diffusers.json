@@ -1,0 +1,27 @@
+{
+  "pipeline": {
+    "loader": "anima",
+    "base": "circlestone-labs/Anima",
+    "weight": "split_files/diffusion_models/anima-turbo-v1.1.safetensors",
+    "textEncoder": {
+      "repo": "circlestone-labs/Anima",
+      "weight": "split_files/text_encoders/qwen_3_06b_base.safetensors"
+    },
+    "vae": {
+      "repo": "Qwen/Qwen-Image",
+      "subfolder": "vae"
+    },
+    "tokenizers": {
+      "repo": "hugging-apps/anima-light-lavender-demo",
+      "repoType": "space"
+    },
+    "dtype": "auto",
+    "shift": 3,
+    "downloadGb": 5.25,
+    "allowPatterns": null,
+    "deviceMap": null,
+    "variant": null,
+    "lora": null,
+    "scheduler": null
+  }
+}

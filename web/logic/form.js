@@ -27,6 +27,7 @@ import { LIMITS } from '../../shared/contract.js'
 import { negativePromptActive } from '../../shared/models-guide.js'
 
 import { hintOf } from './preset.js'
+import { controlFingerprintOf } from './control.js'
 import { negativeLayersPatch, normalizeNegativeLayers } from './prompt.js'
 import { referenceFingerprintOf } from './reference.js'
 
@@ -76,6 +77,7 @@ export function formSnapshotOf(form) {
   snapshot.resolution = textOf(input.resolution)
   // 原生参考图槽（Phase C2）：挂载 / 移除都算未提交修改，只比较有序路径指纹。
   snapshot.references = referenceFingerprintOf(input.references)
+  snapshot.control = controlFingerprintOf(input.control)
   snapshot.styleLora = input.styleLora && typeof input.styleLora === 'object'
     ? JSON.stringify(input.styleLora)
     : ''
@@ -156,6 +158,8 @@ export function draftIdentityOf(form) {
   if (prompt) return `prompt:${prompt}`
   const refs = referenceFingerprintOf(input.references)
   if (refs) return `refs:${refs}`
+  const control = controlFingerprintOf(input.control)
+  if (control) return `control:${control}`
   const userNegative = textOf(input.negativeLayers ? input.negativeLayers.user : input.negative).trim()
   if (userNegative) return `negative:${userNegative}`
   return `form:${formSnapshotOf(input)}`
@@ -167,6 +171,7 @@ export function hasBlankDraftContent(form) {
     textOf(form.prompt).trim()
     || textOf(form.negativeLayers ? form.negativeLayers.user : form.negative).trim()
     || referenceFingerprintOf(form.references)
+    || controlFingerprintOf(form.control)
   ))
 }
 
@@ -193,6 +198,7 @@ export function newCreationPatch(form, preset) {
     prompt: '',
     seed: '',
     references: [],
+    control: null,
     // 未锁定风格时随「新建创作」清空；显式锁定时跨新建创作保留，方便同一游戏项目连续产图。
     ...(input.styleLocked !== true && input.styleLora ? { styleLora: null } : {}),
     ...negativeLayersPatch(layers),

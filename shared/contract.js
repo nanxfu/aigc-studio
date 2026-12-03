@@ -14,6 +14,7 @@
 
 import { LOCAL_MODELS, localModelById } from './local-models.js'
 import { MODELSCOPE_OUTPAINT } from './image-providers.js'
+import { SDXL_CONTROLNET_UNION_PROMAX } from './controlnet-asset.js'
 
 export { BUILTIN_LOCAL_ENGINES, LOCAL_MODELS, localModelById, localModelsForTask } from './local-models.js'
 
@@ -163,6 +164,9 @@ export const ROUTES = {
   localGpuProbe: { method: 'POST', path: '/api/local-gpu/probe' },
   localGpuSetup: { method: 'GET', path: '/api/local-gpu/setup' },
   localGpuSetupAction: { method: 'POST', path: '/api/local-gpu/setup' },
+  // SDXL 家族共享 ControlNet Union ProMax 权重的按需准备（下载 / 校验 / 状态）。
+  localGpuControlNet: { method: 'GET', path: '/api/local-gpu/controlnet' },
+  localGpuControlNetAction: { method: 'POST', path: '/api/local-gpu/controlnet' },
 }
 
 /** 客户端请求用的相对路径（与改造前 `request('imagen-api/state')` 完全同形）。 */
@@ -207,6 +211,26 @@ export const LIMITS = {
   // `inpaintMax` 是带蒙版局部重绘的上限——9 通道 inpaint 模型在全重绘时需要更高替换力度，
   // 只放宽这一档，img2img 行为完全不变。
   strength: { min: 0.2, max: 0.9, inpaintMax: 1.0, step: 0.05, default: 0.6 },
+  // ControlNet 结构控制（SDXL Union ProMax）：与 `reference`（单图垫图）和
+  // `references`（原生多图参考）是三条互斥路径。`control.image/path` 二选一；
+  // strength 按 0.1 步长记录（0.1~2.0 是上游常用区间，Phase 1 只暴露 0.1~1.2），
+  // end 控制条件停止生效的采样进度；本地 sd-server 无 control_end 字段时仅写 meta。
+  control: {
+    modes: ['lineart', 'scribble', 'canny'],
+    maxBytes: 24 * 1024 * 1024,
+    maxEdge: 1536,
+    minEdge: 128,
+    strength: { min: 0.1, max: 1.2, step: 0.05, default: 0.75 },
+    end: { min: 0.2, max: 1, step: 0.05, default: 0.85 },
+    // 本地 sd-server 的 `--control-type` 取值（上游 ProMax 的 control_mode：
+    // lineart/canny 都属于细线索引 3，scribble 属于粗线索引 2）。
+    localTypes: { lineart: 'lineart', scribble: 'scribble', canny: 'canny' },
+    // diffusers StableDiffusionXLControlNetUnionPipeline 的 control_mode 索引
+    // （xinsir controlnet-union-sdxl-1.0：0 openpose / 1 depth / 2 thick-line /
+    // 3 thin-line / 4 normal / 5 segment；lineart/canny 都走 3）。
+    modesIndex: { lineart: 3, scribble: 2, canny: 3 },
+    presets: { standard: { strength: 0.75, end: 0.85 }, distilled: { strength: 0.55, end: 0.75 } },
+  },
   // 局部重绘（Inpaint）蒙版：客户端导出的黑白 PNG（白 = 重绘区域，黑 = 保留区域），
   // 与参考图一起提交；尺寸由远端按参考图精确对齐，因此这里只管字节上限与最小覆盖率。
   // `minCoverage` 是「白色重绘像素占全图的最小比例」：低于它的蒙版视为空蒙版直接拒绝
@@ -1560,38 +1584,15 @@ export const PROTOCOL = {
 }
 
 /**
- * 模型预设目录：唯一数据来源是仓库根目录的 models/*.json。
- *
- * 修改模型请编辑 models/<id>.json，然后运行 `npm run models:build` 生成
- * `shared/models.generated.js`；本文件只做 re-export，不在这里手写预设数据。
- * `node test/check-contract.mjs` 会校验生成文件是否与 models/ 同步。
- *
- * 每个预设的 `pipeline` 是下发给远端 Daemon 的加载描述（字段见 remote/daemon.py
- * 顶部说明）：Daemon 不认识预设 id，只按 loader 分支加载，因此新增预设不需要改 Python。
+ * 模型目录的分端投影（ADR-1）：
+ *  - 本文件只保留 Worker 契约需要的 `MODEL_CONTRACTS` 微投影；
+ *  - Client 读 `shared/model-catalog.js`（`models.ui.generated.js`，无 pipeline / URL）；
+ *  - Host 读 `shared/models.js`（`models.generated.js`，含完整 pipeline 与执行方案）。
  */
-import { PRESETS, PUBLIC_PRESETS } from './models.generated.js'
-import { cloudPresetById } from './image-providers.js'
+import { MODEL_CONTRACTS } from './models.contract.generated.js'
+import { DEFAULT_PRESET, presetById, publicPresets } from './model-catalog.js'
 
-export { PRESETS }
-
-export const DEFAULT_PRESET = 'sdxl-lightning'
-
-/**
- * 按 id 取预设；未知 id 回退到默认项。
- *
- * M3.5 起额外接受云端预设 id（`cloud:<vendor>:<model>`）：它不在 models/*.json 里，
- * 但同样要能被 JobQueue / 参数区 / 模型卡解析，避免为商业 API 再维护第二条目录。
- */
-export function presetById(id) {
-  return PRESETS.find((item) => item.id === id)
-    ?? cloudPresetById(id)
-    ?? PRESETS.find((item) => item.id === DEFAULT_PRESET)
-}
-
-/** 面向 Client 的精简视图（去掉下发远端用的 pipeline 细节，避免双份真相）。 */
-export function publicPresets() {
-  return PUBLIC_PRESETS.map((preset) => ({ ...preset }))
-}
+export { DEFAULT_PRESET, presetById, publicPresets }
 
 /**
  * 下发给远端 daemon 的契约子集（经 lib/kernel.js 注入为 `config.contract`；
@@ -1604,19 +1605,7 @@ export function publicPresets() {
 export function daemonContract() {
   // Worker 不认识预设 id，但 Host 会同时下发 presetId / modelId；这里把两端的
   // 有效约束压成同一份只读投影，Python 侧按 id 或 loader+base 解析，禁止再按 loader 名硬编码。
-  const modelContracts = Object.fromEntries(PRESETS.map((model) => [
-    model.id,
-    {
-      loader: model.pipeline.loader,
-      base: model.pipeline.base,
-      repo: model.repo,
-      sizeStep: model.sizeStep,
-      promptMaxChars: model.promptMaxChars,
-      stepsRange: model.stepsRange,
-      ...(model.cfgRange ? { cfgRange: model.cfgRange } : {}),
-      supportedOperations: model.supportedOperations,
-    },
-  ]))
+  const modelContracts = MODEL_CONTRACTS
   return {
     version: PROTOCOL_VERSION,
     limits: {
@@ -1636,6 +1625,20 @@ export function daemonContract() {
       // 与 reference 互斥（同一个请求只能走其中一条），daemon 的请求体上限按两者较大形状推导。
       referenceImages: LIMITS.referenceImages,
       strength: LIMITS.strength,
+      // SDXL ControlNet Union 结构控制的边界、模式索引与权重固定信息（Worker 读取）。
+      // `modesIndex` 只对 ProMax 权重有意义；`weights` 固定 revision 与 SHA-256，
+      // 便于 Worker 侧按同一份资产下载并校验，不另造第二份清单。
+      control: {
+        ...LIMITS.control,
+        weights: {
+          repo: 'xinsir/controlnet-union-sdxl-1.0',
+          revision: SDXL_CONTROLNET_UNION_PROMAX.revision,
+          file: SDXL_CONTROLNET_UNION_PROMAX.file,
+          configFile: 'config_promax.json',
+          bytes: SDXL_CONTROLNET_UNION_PROMAX.bytes,
+          sha256: SDXL_CONTROLNET_UNION_PROMAX.sha256,
+        },
+      },
       // 局部重绘蒙版边界（与参考图一起下发；daemon 请求体上限也按它推导）。
       mask: LIMITS.mask,
       // 高清放大（tool=upscale）的输入/输出长边上限与放大倍数：远端据此校验源图并回报比例。

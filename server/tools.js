@@ -16,7 +16,8 @@
 import { readFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 
-import { LIMITS, PRESETS, PROVIDERS, UPSCALE } from '../shared/contract.js'
+import { LIMITS, PROVIDERS, UPSCALE } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
 import { promptStyleName } from '../shared/models-guide.js'
 import {

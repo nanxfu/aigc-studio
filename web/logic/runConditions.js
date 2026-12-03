@@ -1,5 +1,5 @@
 /** 模型卡、算力面板与提交入口共用的运行条件；选择/查看本身不执行准备。 */
-import { localGpuAssetOf, localGpuModelKeyOf, localGpuModelStateOf } from '../../shared/local-gpu-assets.js'
+import { localGpuAssetOf, localGpuModelKeyOf, localGpuModelStateOf } from '../../shared/local-gpu-ui.js'
 import { providerIdOf } from '../../shared/models-guide.js'
 import { presetAvailableForProvider, presetProvidersOf, supportsImg2Img, supportsInpaint } from './preset.js'
 

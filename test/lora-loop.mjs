@@ -6,7 +6,7 @@ import { createLocalLoraStore, ensureLocalLora } from '../server/local-gpu/loras
 import { buildSaladContainerSpec } from '../server/providers/salad.js'
 import { styleLoraCompatibility, normalizeLoraSpec } from '../shared/game-styles.js'
 import { buildImageToolBody } from '../web/logic/imageTool.js'
-import { PRESETS } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { JobQueue } from '../server/jobs/queue.js'
 import { createFakeContext } from './helpers/fake-context.mjs'
 import { createMaskPng } from './helpers/image-fixture.mjs'

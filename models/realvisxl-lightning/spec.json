@@ -1,0 +1,63 @@
+{
+  "id": "realvisxl-lightning",
+  "order": 12,
+  "label": "RealVisXL V5 Lightning",
+  "family": "SDXL",
+  "short": "RealVisXL",
+  "description": {
+    "zh": "SDXL 写实模型：极速 4 步 Lightning，质量档支持 V5.0 原版（云端 FP16 / 本机 GGUF）",
+    "en": "SDXL realism model: 4-step Lightning fast tier and full V5.0 quality tier (cloud FP16 / local GGUF)"
+  },
+  "repo": "SG161222/RealVisXL_V5.0_Lightning",
+  "params": "3.5B (GGUF Q4_K)",
+  "license": "CreativeML OpenRAIL++-M",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "fast",
+  "size": 1024,
+  "sizeStep": 8,
+  "steps": 5,
+  "cfg": 1.5,
+  "cfgRange": {
+    "min": 1,
+    "max": 2
+  },
+  "negativeHint": "blurry, low quality, plastic skin, airbrushed, deformed, extra limbs",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "SDXL 写实人像/摄影模型（CLIP 77-token 窗口）：英文控制在 45~65 词以内，核心主体、光影、镜头与肤质放前 30 词；善用实拍镜头与真实纹理词（如 50mm lens, natural skin texture, pores, raking light），避免冗长散文；禁用正向否定词（勿写 no plastic look），排除项写进 negative（CFG>1 生效）。极速档（5 步）聚焦单主体与主光源，质量原版（30 步）可展开复杂材质与环境层次。",
+  "sizeOptions": [
+    512,
+    768,
+    1024
+  ],
+  "runtime": "default",
+  "supportsChinese": false,
+  "supportsImg2Img": true,
+  "supportsReference": false,
+  "supportsInpaint": true,
+  "supportsControlNet": true,
+  "controlNetModes": [
+    "lineart",
+    "scribble",
+    "canny"
+  ],
+  "controlDefaults": {
+    "strength": 0.55,
+    "end": 0.75
+  },
+  "supportsNegative": true,
+  "providers": [
+    "local-gpu",
+    "colab",
+    "private-worker",
+    "salad"
+  ],
+  "measured": {
+    "peakVramMb": null,
+    "loadSeconds": 9.1,
+    "steadySeconds": 43.76,
+    "downloadGb": 2.61
+  }
+}

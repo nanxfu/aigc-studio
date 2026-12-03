@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { PRESETS, PROVIDER_IDS } from '../shared/contract.js'
+import { PROVIDER_IDS } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
 import { localGpuAssetOf } from '../shared/local-gpu-assets.js'
 import { legacyVariantsOf, validateRuntimePlanModel } from '../shared/runtime-plan-schema.js'
@@ -43,10 +44,32 @@ await check('首批三模型方案完整校验，Klein六组合、RealVisXL双�
 await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA-256）', async () => {
   const fixture = JSON.parse(await readFile(new URL('./fixtures/runtime-plan-legacy-snapshots.json', import.meta.url), 'utf8'))
   for (const preset of PRESETS.filter(item => Object.hasOwn(fixture.host, item.id))) {
-    const { editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, ...legacy } = preset
+    // supportsControlNet / supportedOperations.control 是 Phase 2 并行落地的能力位，
+    // 不属于本轮模型目录迁移的兼容性口径：归一后再比对旧 Host 快照。
+    const {
+      editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion,
+      supportsControlNet, controlNetModes, controlDefaults, ...legacyBase
+    } = preset
+    const legacy = {
+      ...legacyBase,
+      ...(legacyBase.supportedOperations
+        ? { supportedOperations: Object.fromEntries(Object.entries(legacyBase.supportedOperations).filter(([key]) => key !== 'control')) }
+        : {}),
+    }
     assert.equal(hash(legacy), fixture.host[preset.id], `${preset.id} Host compatibility drift`)
   }
-  for (const preset of PUBLIC_PRESETS.filter(item => Object.hasOwn(fixture.public, item.id))) assert.equal(hash(preset), fixture.public[preset.id], `${preset.id} public drift`)
+  for (const raw of PUBLIC_PRESETS.filter(item => Object.hasOwn(fixture.public, item.id))) {
+    const {
+      supportsControlNet, controlNetModes, controlDefaults, ...presetBase
+    } = raw
+    const preset = {
+      ...presetBase,
+      ...(presetBase.supportedOperations
+        ? { supportedOperations: Object.fromEntries(Object.entries(presetBase.supportedOperations).filter(([key]) => key !== 'control')) }
+        : {}),
+    }
+    assert.equal(hash(preset), fixture.public[raw.id], `${raw.id} public drift`)
+  }
 })
 await check('MOSS / Krea / FLUX.3 单默认档、固定清单与许可门槛，未测方案不自动推荐', () => {
   for (const id of ['moss-image', 'krea-2', 'flux3-klein']) {

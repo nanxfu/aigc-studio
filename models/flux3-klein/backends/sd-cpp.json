@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "FLUX.3 Image Klein",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K",
+    "precisionTier": "q4",
+    "minVramMb": 7600,
+    "loader": "flux3",
+    "splitDiffusion": true,
+    "gated": false,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "discrete"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "flux3-image-klein-q4_k-19ddbfbe"
+      },
+      {
+        "key": "vaePath",
+        "ref": "flux2-vae-9b-868fe7b3"
+      },
+      {
+        "key": "llmPath",
+        "ref": "qwen3vl-4b-instruct-q4_k_m-66358cb1"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "FLUX.3 Image Klein Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 10800,
+      "loader": "flux3",
+      "splitDiffusion": true,
+      "gated": false,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "flux3-image-klein-q8_0-8b71ffd7"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-9b-868fe7b3"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3vl-4b-instruct-q4_k_m-66358cb1"
+        }
+      ]
+    }
+  ]
+}

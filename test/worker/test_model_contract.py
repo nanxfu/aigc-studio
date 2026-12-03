@@ -24,7 +24,7 @@ class ModelContractTest(DaemonUnitTest):
         self.assertEqual(models["moss-image"]["cfgRange"], {"min": 2.5, "max": 6})
         self.assertEqual(
             models["flux2-klein-4b"]["supportedOperations"],
-            {"img2img": False, "inpaint": False, "reference": True},
+            {"control": False, "img2img": False, "inpaint": False, "reference": True},
         )
 
     def test_size_step_is_model_specific(self):

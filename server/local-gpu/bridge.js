@@ -15,7 +15,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 
-import { DEFAULT_PRESET, LIMITS, PRESETS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
+import { LIMITS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
+import { DEFAULT_PRESET, PRESETS } from '../../shared/models.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { generationPreviewOf } from '../../shared/generation-preview.js'
 import { resolveLocalGpuModel } from './config.js'
@@ -150,6 +151,7 @@ function authOk(req, token) {
  *  - `payload.reference = { image_b64, strength, mask_b64? }` → `init_image` + `strength`
  *    （有蒙版时再加 `mask_image`）；
  *  - `payload.referenceImages` → `ref_images`，按实际本机资产限制参考图数量；
+ *  - `payload.control` → `control_image` + `control_strength` + `control_type`；
  *  - 蒙版沿用 Host / daemon 的约定：白 = 重绘区域、黑 = 保留区域，PNG；
  *  - `strength` 按契约钳制：普通垫图 ≤ `LIMITS.strength.max`，带蒙版到 `inpaintMax`。
  */
@@ -160,6 +162,8 @@ export function buildSdRequest(payload, {
   presetId = '',
   previewMethod = 'proj',
   allowNativeReferences = null,
+  allowControl = null,
+  hasControlNet = false,
 } = {}) {
   const constraints = modelConstraintsOf(presetId)
   const nativeReferencesAllowed = allowNativeReferences === null
@@ -174,6 +178,56 @@ export function buildSdRequest(payload, {
       status: 400,
       code: 'capability_missing',
       message: '本机 GPU 引擎暂不支持远端高清放大：请改用端侧放大，或切换到云端算力来源',
+    }
+  }
+  let controlImage = ''
+  let controlType = ''
+  let controlStrength = null
+  if (payload.control !== undefined && payload.control !== null) {
+    const control = isPlainObject(payload.control) ? payload.control : null
+    const controlAllowed = allowControl === null ? constraints.operations.control === true : allowControl === true
+    if (!controlAllowed) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'capability_missing',
+        message: '当前本机模型不支持 ControlNet 结构控制，请切换到 SDXL 模型',
+      }
+    }
+    if (!hasControlNet) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'local_model_missing',
+        message: 'SDXL ControlNet Union 权重尚未下载：请先在模型卡中准备线稿 / 姿势控制资产',
+      }
+    }
+    const spec = LIMITS.control
+    const mode = control && typeof control.mode === 'string' ? control.mode.trim() : ''
+    if (!spec.modes.includes(mode)) {
+      return invalidRequest(`control.mode 只支持 ${spec.modes.join(' / ')}`)
+    }
+    controlImage = base64Of(control.image_b64)
+    const info = imageInfoOf(controlImage)
+    if (!info.ok) return invalidRequest('ControlNet 控制图必须是 PNG / JPEG 的 base64 数据')
+    if (info.bytes > spec.maxBytes) {
+      const limitMb = Math.round((spec.maxBytes / 1024 / 1024) * 10) / 10
+      return invalidRequest(`ControlNet 控制图超过 ${limitMb} MB 上限`)
+    }
+    const dimensions = imageSizeOf(Buffer.from(controlImage, 'base64'))
+    if (!dimensions) return invalidRequest('ControlNet 控制图尺寸无效')
+    const longEdge = Math.max(dimensions.width, dimensions.height)
+    if (longEdge < spec.minEdge) return invalidRequest(`ControlNet 控制图长边不得小于 ${spec.minEdge}px`)
+    if (longEdge > spec.maxEdge) return invalidRequest(`ControlNet 控制图长边不得超过 ${spec.maxEdge}px，请先缩小图片`)
+    controlType = spec.localTypes[mode] || mode
+    const rawStrength = finiteNumber(control.strength)
+    const clamped = Math.min(spec.strength.max, Math.max(spec.strength.min, rawStrength === null ? spec.strength.default : rawStrength))
+    controlStrength = Math.round(clamped * 100) / 100
+    if (payload.reference !== undefined && payload.reference !== null) {
+      return invalidRequest('ControlNet 与图生图/局部重绘不能同时使用')
+    }
+    if (payload.referenceImages !== undefined && payload.referenceImages !== null) {
+      return invalidRequest('ControlNet 与模型原生参考图不能同时使用')
     }
   }
   if (payload.tool === 'outpaint' && (payload.referenceImages || !base64Of(payload.reference?.mask_b64))) {
@@ -345,6 +399,10 @@ export function buildSdRequest(payload, {
       ...(initImage ? { init_image: initImage, strength } : {}),
       ...(nativeReferenceImages ? { ref_images: nativeReferenceImages } : {}),
       ...(maskImage ? { mask_image: maskImage } : {}),
+      // ControlNet：sd.cpp 的 `control_type` 接受 lineart / scribble / canny 等别名，
+      // 控制图与参考图一样直接使用 base64（不落临时文件）。`end` 当前引擎没有独立字段，
+      // 保留在 Host/远端 meta 中供复现，避免发一个会被忽略的未知参数。
+      ...(controlImage ? { control_image: controlImage, control_strength: controlStrength, control_type: controlType } : {}),
       ...(rawLora && loraPath
         ? { lora: [{ path: loraPath, multiplier: loraScale === null ? 1.0 : loraScale }] }
         : {}),
@@ -514,6 +572,7 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
       img2img: operations.img2img === true,
       reference: operations.reference === true,
       inpaint: operations.inpaint === true,
+      control: operations.control === true,
       maintained_plans: true,
     },
   }
@@ -537,6 +596,7 @@ export function createLocalGpuBridge({
   token = '',
   onShutdown = null,
   onEnsureModel = null,
+  onEnsureControlNet = null,
   onOomDowngrade = null,
   resolveModel = null,
   ensureLora = null,
@@ -606,6 +666,15 @@ export function createLocalGpuBridge({
     }
     const asset = localGpuAssetOf(effectivePresetId, variantId)
     const nativeReferencesSupported = modelConstraintsOf(effectivePresetId).operations.reference === true
+    const wantsControl = body?.control !== undefined && body?.control !== null
+    if (wantsControl && typeof onEnsureControlNet !== 'function') {
+      return {
+        ok: false,
+        status: 400,
+        code: 'capability_missing',
+        message: '本机 GPU ControlNet 权重准备器未挂载',
+      }
+    }
     let loraPath = ''
     const requestedLora = body?.pipeline?.styleLora || (isPlainObject(body?.pipeline?.lora) ? body.pipeline.lora : null)
     if (requestedLora) {
@@ -646,8 +715,32 @@ export function createLocalGpuBridge({
       presetId: effectivePresetId,
       previewMethod: currentConfig?.taesdPath ? 'tae' : 'proj',
       allowNativeReferences: nativeReferencesSupported,
+      allowControl: modelConstraintsOf(effectivePresetId).operations.control === true,
+      // 先按本次请求需要控制权重做参数校验；真正下载 / 重启进程在下方完成。
+      hasControlNet: wantsControl || Boolean(currentConfig?.controlNetPath),
     })
     if (!parsed.ok) return parsed
+    if (wantsControl !== Boolean(currentConfig?.controlNetPath)) {
+      try {
+        const switched = await onEnsureControlNet(wantsControl, resolvedModel || {
+          presetId: effectivePresetId,
+          variantId,
+          modelPath: currentConfig?.modelPath || '',
+        })
+        if (switched?.runtime) currentRuntime = switched.runtime
+        if (switched?.config) currentConfig = switched.config
+        if (wantsControl && !currentConfig?.controlNetPath) {
+          throw Object.assign(new Error('SDXL ControlNet Union 权重未就绪'), { code: 'local_model_missing' })
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          status: 400,
+          code: error?.code === 'local_model_missing' ? 'local_model_missing' : 'local_model_prepare_failed',
+          message: String(error?.message ?? error).slice(0, 900),
+        }
+      }
+    }
     const digest = sha256Of(JSON.stringify({ presetId, variantId, planDigest: binding?.planDigest, modelPath: resolvedModel?.modelPath || currentConfig?.modelPath, request: parsed.request }))
     const existing = jobs.get(jobId)
     if (existing) {

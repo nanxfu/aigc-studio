@@ -1,0 +1,70 @@
+{
+  "id": "biglust-v16",
+  "order": 15,
+  "label": "BigLust v1.6",
+  "family": "SDXL",
+  "short": "BigLust",
+  "description": {
+    "zh": "SDXL 写实无审查标杆，擅长真实肤质、人体光影与局部重绘（云端 BF16 / 本机全精度）",
+    "en": "Uncensored SDXL photorealism benchmark with natural skin, lighting & inpainting (cloud BF16 / local FP16)"
+  },
+  "repo": "John6666/big-lust-v16-sdxl",
+  "params": "3.5B SDXL",
+  "license": "CreativeML OpenRAIL++-M",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "usable",
+  "size": 1024,
+  "sizeStep": 8,
+  "steps": 25,
+  "stepRange": {
+    "min": 18,
+    "max": 40,
+    "step": 1,
+    "fast": 20,
+    "balanced": 25,
+    "fine": 35
+  },
+  "cfg": 5,
+  "cfgRange": {
+    "min": 3,
+    "max": 9
+  },
+  "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：用 45~65 词精炼英文自然语言，优先描述主体、姿势、真实肤质、光线与摄影镜头（如 candid photography, natural skin pores, 50mm lens），排除项放 negativePrompt。",
+  "sizeOptions": [
+    768,
+    1024,
+    1152
+  ],
+  "runtime": "default",
+  "supportsChinese": false,
+  "supportsImg2Img": true,
+  "supportsReference": false,
+  "supportsInpaint": true,
+  "supportsControlNet": true,
+  "controlNetModes": [
+    "lineart",
+    "scribble",
+    "canny"
+  ],
+  "controlDefaults": {
+    "strength": 0.75,
+    "end": 0.85
+  },
+  "supportsNegative": true,
+  "providers": [
+    "salad",
+    "private-worker",
+    "local-gpu"
+  ],
+  "measured": {
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "downloadGb": 6.9
+  }
+}

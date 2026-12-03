@@ -14,7 +14,8 @@
  * （唯一来源是 `models/*.json`）。
  */
 
-import { LIMITS, PROVIDER_IDS, PROVIDERS, SETTINGS, WORKSHOP, publicPresets } from './contract.js'
+import { LIMITS, PROVIDER_IDS, PROVIDERS, SETTINGS, WORKSHOP } from './contract.js'
+import { publicPresets } from './model-catalog.js'
 
 const PROMPT_STYLE_NAMES = {
   danbooru: 'Danbooru 标签',

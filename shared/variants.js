@@ -8,7 +8,7 @@
  * 该模块不 import React / Node / 模型目录，Host 与 Client 可共用。
  */
 
-import { localGpuAssetOf, localGpuAssetsForPreset, localGpuModelStateOf } from './local-gpu-assets.js'
+import { localGpuAssetOf, localGpuAssetsForPreset, localGpuModelStateOf } from './local-gpu-ui.js'
 
 export const FULL_VARIANT_ID = 'full'
 export const AUTO_VARIANT_ID = 'auto'

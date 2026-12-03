@@ -843,6 +843,15 @@ class SdxlLoader(DiffusersLoader):
     name = "sdxl"
     supports_img2img = True
     supports_inpaint = True
+    supports_control = True
+
+    def required_repos(self, spec: dict) -> list[str]:
+        repos = super().required_repos(spec)
+        # 共享 ControlNet 权重不写在每个模型的 pipeline 里；显式保留仓库，避免切模型
+        # 时缓存清理把刚下载的 2.5GB 权重删掉。
+        if "xinsir/controlnet-union-sdxl-1.0" not in repos:
+            repos.append("xinsir/controlnet-union-sdxl-1.0")
+        return repos
 
     def construct(  # noqa: ANN001, ANN201 - 签名与基类一致，参数不逐个标注
         self,
@@ -892,6 +901,13 @@ class SdxlLoraLoader(DiffusersLoader):
 
     name = "sdxl-lora"
     supports_img2img = True
+    supports_control = True
+
+    def required_repos(self, spec: dict) -> list[str]:
+        repos = super().required_repos(spec)
+        if "xinsir/controlnet-union-sdxl-1.0" not in repos:
+            repos.append("xinsir/controlnet-union-sdxl-1.0")
+        return repos
     supports_inpaint = True
 
     def local_lora_weight(self, spec: dict, ctx: LoadContext) -> str | None:

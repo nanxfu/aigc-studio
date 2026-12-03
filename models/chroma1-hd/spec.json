@@ -1,0 +1,60 @@
+{
+  "id": "chroma1-hd",
+  "order": 52,
+  "label": "Chroma1-HD",
+  "family": "Chroma",
+  "short": "Chroma1-HD",
+  "description": {
+    "zh": "8.9B 去蒸馏原生无审查 DiT：支持 Flash 10 步极速档与原版 30 步质量档（云端 Q6_K / 本机 Q4 & Q8）",
+    "en": "8.9B de-distilled uncensored DiT with 10-step Flash fast tier & 30-step full quality tier (cloud Q6_K / local Q4 & Q8)"
+  },
+  "repo": "lodestones/Chroma1-HD",
+  "params": "8.9B DiT + T5-XXL",
+  "license": "Apache-2.0",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "fast",
+  "size": 1024,
+  "sizeStep": 8,
+  "steps": 10,
+  "stepRange": {
+    "min": 8,
+    "max": 45,
+    "step": 1,
+    "fast": 8,
+    "balanced": 10,
+    "fine": 14
+  },
+  "cfg": 1.5,
+  "cfgRange": {
+    "min": 1,
+    "max": 7
+  },
+  "negativeHint": "lowres, bad anatomy, bad hands, plastic skin, airbrushed, CGI, 3d render, deformed, blurry, watermark",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8~12 步（CFG 1~2），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
+  "sizeOptions": [
+    768,
+    1024,
+    1152
+  ],
+  "runtime": "default",
+  "supportsChinese": false,
+  "supportsImg2Img": true,
+  "supportsReference": false,
+  "supportsInpaint": false,
+  "supportsNegative": true,
+  "providers": [
+    "salad",
+    "private-worker",
+    "local-gpu"
+  ],
+  "measured": {
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "downloadGb": 16.5
+  }
+}

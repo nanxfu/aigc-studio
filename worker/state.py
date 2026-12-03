@@ -72,9 +72,19 @@ class RuntimeState:
     # 与 img2img 只在各自缓存里存在一份，两者都指向同一批底座组件。
     inpaint_pipe: object | None = None
     inpaint_sig_params: set = field(default_factory=set)
+    # SDXL ControlNet Union 管线：由 ensure_control_pipeline() 从当前 SDXL 底座
+    # 惰性派生并缓存；与底座共享 unet/vae/text_encoder，只额外持有 ControlNet 权重。
+    control_pipe: object | None = None
+    control_sig_params: set = field(default_factory=set)
+    control_pipe_base_key: str | None = None
+    controlnet: object | None = None
+    controlnet_key: str | None = None
     # 当前底座是否本身就是 inpaint 专用权重（9 通道）：此时 STATE.pipe 已经是 inpaint 管线，
     # 不需要再 from_pipe 派生，也不能跑文生图 / 纯图生图。
     native_inpaint: bool = False
+    # The resolved maintained plan for the active pipeline (if any).  Used to
+    # report exactly what ran without trusting the next request's plan.
+    execution_plan: dict | None = None
     # 阶段 0 压测口径：当前已加载管线实际生效的 cpuOffload（None = 没有已加载管线）。
     # 由 ensure_pipeline 在加载成功 / release_pipeline 在释放时写入，/health 只读上报；
     # 模式与来源不存这里——它们由 worker/inference/policy.py 从 CLI / 环境变量解析。

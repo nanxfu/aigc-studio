@@ -18,7 +18,6 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { LIMITS, PIPELINE_ACCEL_KEYS, PROVIDER_IDS, WORKSHOP } from '../shared/contract.js'
-import { localGpuAssetOf, localGpuAssetsForPreset } from '../shared/local-gpu-assets.js'
 import { legacyVariantsOf, validateRuntimePlanModel } from '../shared/runtime-plan-schema.js'
 import { extendRuntimePlanLock, stampRuntimePlans } from './runtime-plan-digest.mjs'
 
@@ -26,6 +25,9 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const MODELS_DIR = join(ROOT, 'models')
 
 const GENERATED_REL = 'shared/models.generated.js'
+const UI_GENERATED_REL = 'shared/models.ui.generated.js'
+const LOCAL_GENERATED_REL = 'shared/models.local-gpu.generated.js'
+const CONTRACT_GENERATED_REL = 'shared/models.contract.generated.js'
 const PLAN_LOCK_REL = 'shared/runtime-plans.lock.json'
 
 /** 每个模型文件必须存在的顶层字段。只做存在性检查，不搞字段白名单。 */
@@ -251,7 +253,78 @@ function validateVariants(where, model) {
   }
 }
 
-/** 读取并校验 models/ 下的全部资产，按 order 排序返回。 */
+/** 本机 sd-cpp 共享目录（引擎、共享权重、预览 TAE）。 */
+async function loadSharedSdCpp(modelsDir = MODELS_DIR) {
+  const path = join(modelsDir, '_shared', 'sd-cpp.json')
+  let raw
+  try {
+    raw = JSON.parse(await readFile(path, 'utf8'))
+  } catch (error) {
+    fail(`无法读取 ${relative(ROOT, path)}：${error?.message ?? error}`)
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail(`${relative(ROOT, path)} 必须是 JSON 对象`)
+  if (raw.schemaVersion !== 1) fail(`${relative(ROOT, path)} 的 schemaVersion 必须为 1`)
+  const engine = raw.engine
+  if (!engine || typeof engine !== 'object') fail(`${relative(ROOT, path)} 缺少 engine`)
+  for (const name of ['vulkan', 'cuda']) {
+    const entry = engine[name]
+    if (!entry || typeof entry !== 'object') fail(`${relative(ROOT, path)} 的 engine.${name} 缺失`)
+    if (!/^[a-f0-9]{64}$/.test(String(entry.sha256))) {
+      fail(`${relative(ROOT, path)} 的 engine.${name}.sha256 必须是 64 位小写十六进制`)
+    }
+    if (!Number.isSafeInteger(entry.bytes) || entry.bytes <= 0) fail(`${relative(ROOT, path)} 的 engine.${name}.bytes 必须是正整数`)
+  }
+  const files = raw.files
+  if (!files || typeof files !== 'object' || Array.isArray(files)) fail(`${relative(ROOT, path)} 缺少 files`)
+  for (const [id, file] of Object.entries(files)) {
+    if (!id || !file || typeof file !== 'object') fail(`${relative(ROOT, path)} 的 files.${id} 必须是对象`)
+    if (typeof file.file !== 'string' || !file.file.trim()) fail(`${relative(ROOT, path)} 的 files.${id}.file 缺失`)
+    if (!/^[a-f0-9]{64}$/.test(String(file.sha256))) fail(`${relative(ROOT, path)} 的 files.${id}.sha256 必须是 64 位小写十六进制`)
+    if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0) fail(`${relative(ROOT, path)} 的 files.${id}.bytes 必须是正整数`)
+    if (!/\/resolve\/[a-f0-9]{40}\//.test(String(file.url))) fail(`${relative(ROOT, path)} 的 files.${id}.url 必须是固定 revision 的 resolve URL`)
+  }
+  return { ...raw, files }
+}
+
+/** 把 models/<id>/backends/sd-cpp.json 的 ref 展开成完整文件记录；同时回填 bytes。 */
+function expandSdCppAsset(where, asset, catalogFiles) {
+  if (!asset || typeof asset !== 'object' || Array.isArray(asset)) fail(`${where} 必须是对象`)
+  const files = []
+  for (const [index, ref] of (asset.files ?? []).entries()) {
+    const label = `${where}.files[${index}]`
+    if (!ref || typeof ref !== 'object') fail(`${label} 必须是对象`)
+    if (typeof ref.key !== 'string' || !ref.key.trim()) fail(`${label} 缺少 key`)
+    if (typeof ref.ref !== 'string' || !ref.ref) fail(`${label} 缺少 ref（必须引用 models/_shared/sd-cpp.json）`)
+    const file = catalogFiles[ref.ref]
+    if (!file) fail(`${label} 引用了不存在或未登记的共享文件 ${ref.ref}`)
+    files.push({ key: ref.key, file: file.file, url: file.url, bytes: file.bytes, sha256: file.sha256 })
+  }
+  // 显式不可用（available: false，如暂无可靠 GGUF 转换）允许空文件表；其余必须至少一个权重。
+  if (files.length === 0 && asset.available !== false) fail(`${where}.files 不能为空（不可用资产请显式写 available: false）`)
+  return { ...asset, files, bytes: files.reduce((sum, file) => sum + file.bytes, 0) }
+}
+
+function buildSdCppAssets(where, local, catalogFiles, modelId) {
+  const modelAssets = {}
+  const variantAssets = {}
+  if (!local) return { modelAssets, variantAssets }
+  if (local.schemaVersion !== 1) fail(`${where}.schemaVersion 必须为 1`)
+  if (local.default !== undefined) {
+    const asset = expandSdCppAsset(`${where}.default`, local.default, catalogFiles)
+    asset.id = modelId
+    asset.label ??= modelId
+    modelAssets[modelId] = asset
+  }
+  for (const [index, variant] of (local.variants ?? []).entries()) {
+    const asset = expandSdCppAsset(`${where}.variants[${index}]`, variant, catalogFiles)
+    if (typeof asset.variantId !== 'string' || !asset.variantId) fail(`${where}.variants[${index}].variantId 缺失`)
+    asset.id = asset.variantId
+    variantAssets[`${modelId}::${asset.variantId}`] = asset
+  }
+  return { modelAssets, variantAssets }
+}
+
+/** 读取并校验 models/<id>/ 下的全部资产，按 order 排序返回。 */
 export async function loadModels(modelsDir = MODELS_DIR) {
   let entries
   try {
@@ -260,32 +333,58 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     fail(`无法读取 models 目录：${error?.message ?? error}`)
   }
 
-  const files = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.json') && !entry.name.startsWith('.'))
+  const shared = await loadSharedSdCpp(modelsDir)
+  const catalogFiles = shared.files
+
+  const dirs = entries
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && !entry.name.startsWith('.'))
     .map((entry) => entry.name)
     .sort()
-  if (files.length === 0) fail('models/ 下没有任何模型 JSON 文件')
+  if (dirs.length === 0) fail('models/ 下没有任何模型目录')
 
   const models = []
   const seenIds = new Set()
   const seenOrders = new Set()
-  for (const file of files) {
-    const path = join(modelsDir, file)
+  for (const dirName of dirs) {
+    const dir = join(modelsDir, dirName)
+    const specPath = join(dir, 'spec.json')
+    const where = relative(ROOT, specPath)
     let model
     try {
-      model = JSON.parse(await readFile(path, 'utf8'))
+      model = JSON.parse(await readFile(specPath, 'utf8'))
     } catch (error) {
-      fail(`${file} 不是合法 JSON：${error?.message ?? error}`)
+      fail(`${where} 不是合法 JSON：${error?.message ?? error}`)
     }
 
-    const where = relative(ROOT, path)
+    let diffusers = {}
+    const diffusersPath = join(dir, 'backends', 'diffusers.json')
+    try {
+      diffusers = JSON.parse(await readFile(diffusersPath, 'utf8'))
+    } catch (error) {
+      if (error?.code !== 'ENOENT') fail(`${relative(ROOT, diffusersPath)} 不是合法 JSON：${error?.message ?? error}`)
+    }
+    let local = null
+    const localPath = join(dir, 'backends', 'sd-cpp.json')
+    try {
+      local = JSON.parse(await readFile(localPath, 'utf8'))
+    } catch (error) {
+      if (error?.code !== 'ENOENT') fail(`${relative(ROOT, localPath)} 不是合法 JSON：${error?.message ?? error}`)
+    }
+
     if (!model || typeof model !== 'object' || Array.isArray(model)) fail(`${where} 必须是 JSON 对象`)
+    if (!diffusers || typeof diffusers !== 'object' || Array.isArray(diffusers)) fail(`${relative(ROOT, diffusersPath)} 必须是 JSON 对象`)
+    if (local !== null && (!local || typeof local !== 'object' || Array.isArray(local))) fail(`${relative(ROOT, localPath)} 必须是 JSON 对象`)
+    const sd = buildSdCppAssets(relative(ROOT, localPath), local, catalogFiles, model.id ?? dirName)
+    model.sdCpp = { default: sd.modelAssets[model.id ?? dirName] ?? null, variants: sd.variantAssets }
+    model.sharedSdCpp = shared
+
     for (const field of REQUIRED_FIELDS) {
+      if (field === 'pipeline') continue
       if (!(field in model)) fail(`${where} 缺少字段 ${field}`)
     }
 
-    const expectedId = file.replace(/\.json$/, '')
-    if (model.id !== expectedId) fail(`${where} 的 id（${model.id}）必须与文件名（${expectedId}）一致`)
+    const expectedId = dirName
+    if (model.id !== expectedId) fail(`${where} 的 id（${model.id}）必须与目录名（${expectedId}）一致`)
     if (seenIds.has(model.id)) fail(`模型 id 重复：${model.id}`)
     seenIds.add(model.id)
 
@@ -293,7 +392,6 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (seenOrders.has(model.order)) fail(`模型 order 重复：${model.order}（用于决定预设顺序，必须唯一）`)
     seenOrders.add(model.order)
 
-    // 展示字段：家族、触发器短名与中英双语定位描述。卡面直接消费这三项，缺一不可。
     if (typeof model.family !== 'string' || !model.family.trim()) {
       fail(`${where} 的 family 必须是非空字符串（如 SDXL / FLUX）`)
     }
@@ -312,17 +410,17 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (model.runtime !== 'default') {
       fail(`${where} 的 runtime 目前只支持 "default"；特殊运行时模型等后续阶段再开放`)
     }
-    if (!model.pipeline || typeof model.pipeline !== 'object' || Array.isArray(model.pipeline)) {
-      fail(`${where} 的 pipeline 必须是对象`)
+    if (!diffusers.pipeline || typeof diffusers.pipeline !== 'object' || Array.isArray(diffusers.pipeline)) {
+      fail(`${where} 缺少 backends/diffusers.json 的 pipeline`)
     }
-    if (typeof model.pipeline.loader !== 'string' || !model.pipeline.loader) {
+    if (typeof diffusers.pipeline.loader !== 'string' || !diffusers.pipeline.loader) {
       fail(`${where} 的 pipeline.loader 必须是非空字符串`)
     }
     // 推理加速开关（阶段十五 Phase C1 脚手架）：可选对象，只允许契约登记过的布尔键；
     // 缺省（整块省略）表示全部关闭，远端代码路径必须与改造前逐字一致。
     // 未知键直接失败而不是静默忽略：开关名写错会让「以为开了、其实没开」的 A/B 数据失真。
-    if (model.pipeline.accel !== undefined) {
-      const accel = model.pipeline.accel
+    if (diffusers.pipeline.accel !== undefined) {
+      const accel = diffusers.pipeline.accel
       if (!accel || typeof accel !== 'object' || Array.isArray(accel)) {
         fail(`${where} 的 pipeline.accel 必须是对象（允许的键：${PIPELINE_ACCEL_KEYS.join(' / ')}）`)
       }
@@ -336,6 +434,9 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       for (const key of Object.keys(accel)) {
         if (typeof accel[key] !== 'boolean') fail(`${where} 的 pipeline.accel.${key} 必须是布尔值`)
       }
+    }
+    for (const field of ['pipeline', 'variants', 'runtimePlanSchemaVersion', 'editions', 'generationTiers', 'runtimePlans', 'runtimePolicy']) {
+      if (diffusers[field] !== undefined) model[field] = diffusers[field]
     }
     if (!model.measured || typeof model.measured !== 'object' || Array.isArray(model.measured)) {
       fail(`${where} 的 measured 必须是对象（允许指标为 null，表示尚未实测）`)
@@ -356,9 +457,16 @@ export async function loadModels(modelsDir = MODELS_DIR) {
         `${where} 的 pipeline.downloadGb (${model.pipeline.downloadGb}) 与 measured.downloadGb (${model.measured.downloadGb}) 不一致`,
       )
     }
-    validateRuntimePlanModel(model, { providerIds: PROVIDER_IDS, resolveLocalAsset: localGpuAssetOf })
-    const compatibilityVariants = legacyVariantsOf(model)
-    validateVariants(where, compatibilityVariants ? { ...model, variants: compatibilityVariants } : model)
+    validateRuntimePlanModel(model, {
+      providerIds: PROVIDER_IDS,
+      resolveLocalAsset: (presetId, variantId) => {
+        if (presetId !== model.id) return null
+        // 与 shared/local-gpu-assets.js 的键归一保持一致：auto / full / local-q4 都是默认底座别名。
+        if (!variantId || ['auto', 'full', 'local-q4'].includes(variantId)) return model.sdCpp.default
+        return model.sdCpp.variants[`${model.id}::${variantId}`] ?? null
+      },
+    })
+    validateVariants(where, { ...model, variants: legacyVariantsOf(model) })
     if (!Array.isArray(model.sizeOptions) || model.sizeOptions.length === 0) {
       fail(`${where} 的 sizeOptions 必须是非空数组`)
     }
@@ -432,6 +540,40 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (model.supportsInpaint === true && model.supportsImg2Img !== true) {
       fail(`${where} 标了 supportsInpaint 却没标 supportsImg2Img：局部重绘必须基于参考图`)
     }
+    // SDXL ControlNet Union 结构控制（Phase 1）：只允许 SDXL 家族声明；三种模式必须
+    // 是契约白名单的子集，缺省强度必须落在契约边界内。能力位与 reference 路径互斥
+    // 是请求期约束，不由模型文件表达。
+    if (model.supportsControlNet !== undefined && typeof model.supportsControlNet !== 'boolean') {
+      fail(`${where} 的 supportsControlNet 必须是布尔值（缺省按 false 处理）`)
+    }
+    if (model.supportsControlNet === true) {
+      if (String(model.family || '').trim().toUpperCase() !== 'SDXL') {
+        fail(`${where} 标了 supportsControlNet，但当前只允许 SDXL 家族接入 Union ProMax`)
+      }
+      const modes = model.controlNetModes
+      if (!Array.isArray(modes) || modes.length === 0) {
+        fail(`${where} 标了 supportsControlNet 时必须声明非空 controlNetModes 数组`)
+      }
+      const unknownModes = modes.filter((mode) => !LIMITS.control.modes.includes(mode))
+      if (unknownModes.length > 0) {
+        fail(`${where} 的 controlNetModes 含未知模式 ${unknownModes.join(', ')}（允许值：${LIMITS.control.modes.join(' / ')}）`)
+      }
+      if (new Set(modes).size !== modes.length) fail(`${where} 的 controlNetModes 含重复项`)
+    } else if (model.controlNetModes !== undefined) {
+      fail(`${where} 未声明 supportsControlNet 时不能单独出现 controlNetModes`)
+    }
+    if (model.controlDefaults !== undefined) {
+      const defaults = model.controlDefaults
+      if (!defaults || typeof defaults !== 'object' || Array.isArray(defaults)) {
+        fail(`${where} 的 controlDefaults 必须是 { strength, end } 对象`)
+      }
+      for (const [key, spec] of [['strength', LIMITS.control.strength], ['end', LIMITS.control.end]]) {
+        const value = defaults[key]
+        if (!Number.isFinite(value) || value < spec.min || value > spec.max) {
+          fail(`${where} 的 controlDefaults.${key} 必须是 ${spec.min}..${spec.max} 之间的数字`)
+        }
+      }
+    }
     // 专用 inpaint 权重（inpaintOnly）：只用于局部重绘，不能文生图/纯图生图。
     // 必须同时声明 supportsInpaint，且 pipeline 里要标 nativeInpaint（daemon 据此加载专用管线）。
     if ('inpaintOnly' in model && typeof model.inpaintOnly !== 'boolean') {
@@ -486,14 +628,14 @@ export async function loadModels(modelsDir = MODELS_DIR) {
 
 /** 公开预设视图：在预设基础上剔除仅远端消费的 pipeline，供 Client 安全打包。 */
 function projectPublicPresets(presets) {
-  return presets.map(({ pipeline, variants, editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, ...rest }) => rest)
+  return presets.map(({ pipeline, variants, editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, sdCpp, sharedSdCpp, ...rest }) => rest)
 }
 
 /** 契约使用的预设视图：模型事实字段 + 卡面展示字段（family / short / description）。 */
 function projectPresets(models) {
   return models.map((model) => {
     const variants = [...(legacyVariantsOf(model) || [])]
-    for (const local of localGpuAssetsForPreset(model.id)) {
+    for (const local of Object.values(model.sdCpp.variants)) {
       if (!local.available || !local.variantId || variants.some((item) => item.id === local.variantId)) continue
       const downloadGb = Math.round(local.bytes / 1024 ** 3 * 100) / 100
       variants.push({
@@ -515,6 +657,7 @@ function projectPresets(models) {
       img2img: model.supportsImg2Img === true,
       inpaint: model.supportsInpaint === true,
       reference: model.supportsReference === true,
+      control: model.supportsControlNet === true,
     }
     const precisionOptions = variants.length > 0
       ? [
@@ -586,6 +729,11 @@ function projectPresets(models) {
       supportsReference: model.supportsReference === true,
       // 局部重绘（Inpaint）能力：客户端据此决定是否开放涂抹蒙版；daemon 侧同样按 loader 兜底。
       supportsInpaint: model.supportsInpaint === true,
+      // SDXL ControlNet Union 结构控制：客户端据此显示线稿 / 轻涂 / 轮廓入口，
+      // Host / Worker 按同一能力位与模式白名单兜底。
+      supportsControlNet: model.supportsControlNet === true,
+      ...(Array.isArray(model.controlNetModes) ? { controlNetModes: [...model.controlNetModes] } : {}),
+      ...(model.controlDefaults ? { controlDefaults: { ...model.controlDefaults } } : {}),
       // 跨端统一的操作能力对象：bridge / Worker 不再按 loader 字符串自行推断。
       supportedOperations,
       // 专用局部重绘权重：只能带蒙版使用（不做文生图 / 纯图生图），客户端与 daemon 都要拦。
@@ -615,19 +763,108 @@ function projectPresets(models) {
   })
 }
 
-/** 渲染生成文件内容（纯函数；供 check-contract 复用）。 */
-export function renderGenerated(models) {
-  const banner = [
+/** 生成文件头（三份投影共用）。 */
+function bannerOf(sources) {
+  return [
     '/**',
-    ' * 本文件由 tools/build-assets.mjs 从 models/*.json 生成，请勿手改。',
-    ' * 修改模型请编辑 models/<id>.json，然后运行 npm run models:build。',
+    ` * 本文件由 tools/build-assets.mjs 从 ${sources} 生成，请勿手改。`,
+    ' * 修改模型请编辑 models/<id>/ 下的源文件，然后运行 npm run models:build。',
     ' */',
     '',
   ].join('\n')
+}
+
+/** 渲染 Host 兼容层：PRESETS 仍含 pipeline，PUBLIC_PRESETS 已剔除。 */
+export function renderGenerated(models) {
+  const banner = bannerOf('models/<id>/{spec,backends/*}.json')
   const presets = projectPresets(models)
   const publicJson = JSON.stringify(projectPublicPresets(presets), null, 2)
   const presetsJson = JSON.stringify(presets, null, 2)
   return `${banner}export const PUBLIC_PRESETS = ${publicJson}\n\nexport const PRESETS = ${presetsJson}\n`
+}
+
+/** 渲染渲染进程投影：无 pipeline / 权重 URL / 哈希，体积只保留展示需要的体积数字。 */
+export function renderUiGenerated(models) {
+  const projectAsset = (asset) => ({
+    id: asset.id,
+    variantId: asset.variantId,
+    label: asset.label,
+    available: asset.available !== false,
+    ...(asset.mode !== undefined ? { mode: asset.mode } : {}),
+    ...(asset.precision !== undefined ? { precision: asset.precision } : {}),
+    ...(asset.precisionTier !== undefined ? { precisionTier: asset.precisionTier } : {}),
+    ...(asset.minVramMb !== undefined ? { minVramMb: asset.minVramMb } : {}),
+    ...(asset.loader !== undefined ? { loader: asset.loader } : {}),
+    ...(asset.splitDiffusion !== undefined ? { splitDiffusion: asset.splitDiffusion } : {}),
+    ...(asset.supportsReference !== undefined ? { supportsReference: asset.supportsReference } : {}),
+    ...(asset.maxReferences !== undefined ? { maxReferences: asset.maxReferences } : {}),
+    ...(asset.gated !== undefined ? { gated: asset.gated } : {}),
+    ...(asset.reason !== undefined ? { reason: asset.reason } : {}),
+    ...(asset.sampling !== undefined ? { sampling: asset.sampling } : {}),
+    ...(asset.steps !== undefined ? { steps: asset.steps } : {}),
+    ...(asset.cfg !== undefined ? { cfg: asset.cfg } : {}),
+    ...(asset.stepRange !== undefined ? { stepRange: asset.stepRange } : {}),
+    ...(asset.cfgRange !== undefined ? { cfgRange: asset.cfgRange } : {}),
+    bytes: asset.bytes ?? 0,
+    files: (asset.files ?? []).map((file) => ({ key: file.key, file: file.file, bytes: file.bytes })),
+  })
+  const modelAssets = {}
+  const variantAssets = {}
+  for (const model of models) {
+    if (model.sdCpp.default) modelAssets[model.id] = projectAsset(model.sdCpp.default)
+    for (const [key, asset] of Object.entries(model.sdCpp.variants)) variantAssets[key] = projectAsset(asset)
+  }
+  const previewTae = Object.fromEntries(
+    Object.entries(models[0].sharedSdCpp.previewTae ?? {}).map(([key, asset]) => [
+      key,
+      { id: asset.id, loader: asset.loader, file: asset.file, bytes: asset.bytes },
+    ]),
+  )
+  return [
+    bannerOf('models/<id>/{spec,backends/diffusers}.json（仅产品字段）'),
+    `export const PUBLIC_PRESETS = ${JSON.stringify(projectPublicPresets(projectPresets(models)), null, 2)}`,
+    `export const LOCAL_GPU_UI_MODEL_ASSETS = ${JSON.stringify(modelAssets, null, 2)}`,
+    `export const LOCAL_GPU_UI_VARIANT_ASSETS = ${JSON.stringify(variantAssets, null, 2)}`,
+    `export const LOCAL_GPU_UI_PREVIEW_TAE_ASSETS = ${JSON.stringify(previewTae, null, 2)}`,
+    '',
+  ].join('\n')
+}
+
+/** 渲染 Host / Worker 的本机 GPU 投影（含下载 URL 与 SHA-256）。 */
+export function renderLocalGpuGenerated(models) {
+  const modelAssets = {}
+  const variantAssets = {}
+  for (const model of models) {
+    if (model.sdCpp.default) modelAssets[model.id] = model.sdCpp.default
+    for (const [key, asset] of Object.entries(model.sdCpp.variants)) variantAssets[key] = asset
+  }
+  const shared = models[0].sharedSdCpp
+  const body = [
+    `export const LOCAL_GPU_ENGINES = ${JSON.stringify({ vulkan: shared.engine.vulkan, cuda: shared.engine.cuda }, null, 2)}`,
+    `export const LOCAL_GPU_PREVIEW_TAE_ASSETS = ${JSON.stringify(shared.previewTae ?? {}, null, 2)}`,
+    `export const LOCAL_GPU_MODEL_ASSETS = ${JSON.stringify(modelAssets, null, 2)}`,
+    `export const LOCAL_GPU_VARIANT_ASSETS = ${JSON.stringify(variantAssets, null, 2)}`,
+  ].join('\n\n')
+  return `${bannerOf('models/<id>/backends/sd-cpp.json + models/_shared/sd-cpp.json')}${body}\n`
+}
+
+/** 渲染 Worker 契约所需的模型子集（体积极小，供 shared/contract.js 直接 import）。 */
+export function renderContractGenerated(models) {
+  const presets = projectPresets(models)
+  const modelContracts = Object.fromEntries(presets.map((preset) => [
+    preset.id,
+    {
+      loader: preset.pipeline.loader,
+      base: preset.pipeline.base,
+      repo: preset.repo,
+      sizeStep: preset.sizeStep,
+      promptMaxChars: preset.promptMaxChars,
+      stepsRange: preset.stepsRange,
+      ...(preset.cfgRange ? { cfgRange: preset.cfgRange } : {}),
+      supportedOperations: preset.supportedOperations,
+    },
+  ]))
+  return `${bannerOf('models/<id>/{spec,backends/diffusers}.json（Worker 契约子集）')}export const MODEL_CONTRACTS = ${JSON.stringify(modelContracts, null, 2)}\n`
 }
 
 /** 读取生成文件内容；不存在返回 null。 */
@@ -639,6 +876,25 @@ export async function readGenerated() {
   }
 }
 
+/** 读取任一生成物；不存在返回 null。 */
+async function readGeneratedAt(rel) {
+  try {
+    return await readFile(join(ROOT, rel), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** 生成物清单：rel → 渲染函数。 */
+function generatedArtifacts(models) {
+  return [
+    [GENERATED_REL, renderGenerated(models)],
+    [UI_GENERATED_REL, renderUiGenerated(models)],
+    [LOCAL_GENERATED_REL, renderLocalGpuGenerated(models)],
+    [CONTRACT_GENERATED_REL, renderContractGenerated(models)],
+  ]
+}
+
 /** 生成或校验；返回 { ok, models, wrote }，失败抛错。 */
 async function buildAssets({ check = false } = {}) {
   const models = await loadModels()
@@ -648,14 +904,18 @@ async function buildAssets({ check = false } = {}) {
     if (check || !process.argv.includes('--update-plan-lock')) fail('执行方案修订未登记：请运行 npm run models:build -- --update-plan-lock')
     await writeFile(join(ROOT, PLAN_LOCK_REL), `${JSON.stringify(expectedLock, null, 2)}\n`, 'utf8')
   }
-  const expected = renderGenerated(models)
   if (check) {
-    const actual = await readGenerated()
-    if (actual === expected) return { ok: true, models, wrote: false }
-    const reason = actual === null ? '生成文件不存在' : '生成文件与 models/ 不同步'
-    fail(`${reason}：请运行 npm run models:build`)
+    const stale = []
+    for (const [rel, expected] of generatedArtifacts(models)) {
+      const actual = await readGeneratedAt(rel)
+      if (actual !== expected) stale.push(actual === null ? `${rel} 不存在` : `${rel} 与 models/ 不同步`)
+    }
+    if (stale.length === 0) return { ok: true, models, wrote: false }
+    fail(`${stale.join('；')}：请运行 npm run models:build`)
   }
-  await writeFile(join(ROOT, GENERATED_REL), expected, 'utf8')
+  for (const [rel, expected] of generatedArtifacts(models)) {
+    await writeFile(join(ROOT, rel), expected, 'utf8')
+  }
   return { ok: true, models, wrote: true }
 }
 
@@ -667,7 +927,10 @@ async function main() {
     console.log(`模型资产与生成文件一致（${result.models.length} 个：${ids}）`)
     return
   }
-  console.log(`已生成 ${GENERATED_REL}（${result.models.length} 个模型：${ids}）`)
+  console.log(
+    `已生成 ${GENERATED_REL} / ${UI_GENERATED_REL} / ${LOCAL_GENERATED_REL} / ${CONTRACT_GENERATED_REL}` +
+      `（${result.models.length} 个模型：${ids}）`,
+  )
 }
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href

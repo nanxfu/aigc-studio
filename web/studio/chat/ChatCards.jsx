@@ -9,7 +9,7 @@ import React from 'react'
 
 import { LIMITS, publicPresets } from '../../../shared/contract.js'
 import { promptMaxCharsOf } from '../../../shared/models-guide.js'
-import { localGpuAssetOf, localGpuModelStateOf, localGpuNeededBytesOf } from '../../../shared/local-gpu-assets.js'
+import { localGpuAssetOf, localGpuModelStateOf, localGpuNeededBytesOf } from '../../../shared/local-gpu-ui.js'
 import { activeQualityModeOf } from '../../../shared/variants.js'
 
 import { COUNT_OPTIONS } from '../../constants.js'

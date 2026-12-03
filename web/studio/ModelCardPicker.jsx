@@ -20,7 +20,7 @@ import {
   localGpuAssetOf,
   localGpuModelStateOf,
   localGpuNeededBytesOf,
-} from '../../shared/local-gpu-assets.js'
+} from '../../shared/local-gpu-ui.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { refreshImageModels } from '../api/resources.js'
 import { runConditionsOf } from '../logic/runConditions.js'

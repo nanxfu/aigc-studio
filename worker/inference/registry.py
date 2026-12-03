@@ -79,6 +79,10 @@ class LoaderRegistry:
         """
         return tuple(name for name, loader in self._loaders.items() if loader.supports_reference)
 
+    def control_names(self) -> tuple[str, ...]:
+        """支持 SDXL ControlNet Union 结构控制的 loader 名。"""
+        return tuple(name for name, loader in self._loaders.items() if loader.supports_control)
+
     def get(self, name, *, error_cls=RequestError) -> ModelLoader:  # noqa: ANN001
         key = str(name or "").strip()
         loader = self._loaders.get(key)

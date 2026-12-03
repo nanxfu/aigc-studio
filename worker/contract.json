@@ -4,6 +4,56 @@
       "max": 20,
       "min": 0
     },
+    "control": {
+      "end": {
+        "default": 0.85,
+        "max": 1,
+        "min": 0.2,
+        "step": 0.05
+      },
+      "localTypes": {
+        "canny": "canny",
+        "lineart": "lineart",
+        "scribble": "scribble"
+      },
+      "maxBytes": 25165824,
+      "maxEdge": 1536,
+      "minEdge": 128,
+      "modes": [
+        "lineart",
+        "scribble",
+        "canny"
+      ],
+      "modesIndex": {
+        "canny": 3,
+        "lineart": 3,
+        "scribble": 2
+      },
+      "presets": {
+        "distilled": {
+          "end": 0.75,
+          "strength": 0.55
+        },
+        "standard": {
+          "end": 0.85,
+          "strength": 0.75
+        }
+      },
+      "strength": {
+        "default": 0.75,
+        "max": 1.2,
+        "min": 0.1,
+        "step": 0.05
+      },
+      "weights": {
+        "bytes": 2513342408,
+        "configFile": "config_promax.json",
+        "file": "diffusion_pytorch_model_promax.safetensors",
+        "repo": "xinsir/controlnet-union-sdxl-1.0",
+        "revision": "801a4a3fa3d4c936f4feea95b98607bc6726f80c",
+        "sha256": "9fae2e50cb431bfcbe05822b59ec2228df545ef27f711dea8949e9f4ed9f7cdc"
+      }
+    },
     "count": {
       "max": 4,
       "min": 1
@@ -59,6 +109,7 @@
         "sizeStep": 16,
         "stepsRange": null,
         "supportedOperations": {
+          "control": false,
           "img2img": false,
           "inpaint": false,
           "reference": false
@@ -79,6 +130,7 @@
           "min": 18
         },
         "supportedOperations": {
+          "control": true,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -99,6 +151,7 @@
           "min": 8
         },
         "supportedOperations": {
+          "control": false,
           "img2img": true,
           "inpaint": false,
           "reference": false
@@ -112,6 +165,7 @@
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
+          "control": false,
           "img2img": false,
           "inpaint": false,
           "reference": true
@@ -125,6 +179,7 @@
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
+          "control": false,
           "img2img": false,
           "inpaint": false,
           "reference": true
@@ -141,6 +196,7 @@
           "min": 4
         },
         "supportedOperations": {
+          "control": false,
           "img2img": false,
           "inpaint": false,
           "reference": false
@@ -157,6 +213,7 @@
           "min": 6
         },
         "supportedOperations": {
+          "control": false,
           "img2img": false,
           "inpaint": false,
           "reference": false
@@ -177,6 +234,7 @@
           "min": 4
         },
         "supportedOperations": {
+          "control": true,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -197,6 +255,7 @@
           "min": 25
         },
         "supportedOperations": {
+          "control": false,
           "img2img": false,
           "inpaint": false,
           "reference": false
@@ -214,6 +273,7 @@
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
+          "control": false,
           "img2img": false,
           "inpaint": false,
           "reference": true
@@ -231,6 +291,7 @@
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
+          "control": true,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -248,6 +309,7 @@
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
+          "control": false,
           "img2img": false,
           "inpaint": false,
           "reference": false
@@ -261,6 +323,7 @@
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
+          "control": false,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -281,6 +344,7 @@
           "min": 6
         },
         "supportedOperations": {
+          "control": true,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -294,6 +358,7 @@
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
+          "control": false,
           "img2img": true,
           "inpaint": true,
           "reference": false

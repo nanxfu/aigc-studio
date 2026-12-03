@@ -6,7 +6,8 @@
  *  - 边界与默认值全部取自 `./contract.js`，本文件不硬编码契约数字。
  */
 
-import { INTENT, LIMITS, SETTINGS, UI_STATE, publicPresets } from './contract.js'
+import { INTENT, LIMITS, SETTINGS, UI_STATE } from './contract.js'
+import { publicPresets } from './model-catalog.js'
 import { presetAvailableForProvider } from './models-guide.js'
 
 /** HF 仓库 id 形状：`org/name`，两段只含字母数字与 `._-` 且以字母数字开头。 */

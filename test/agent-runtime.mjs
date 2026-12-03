@@ -412,6 +412,30 @@ async function main() {
       assert.ok(secondReq.body.messages.some((m) => m.role === 'tool'), '第二轮应发送标准 role=tool 消息而非 user 文本')
     })
 
+    await check('Agent 思考档位默认 low，显式配置优先', async () => {
+      const runWith = async (reasoningEffort) => {
+        const llm = createLlmService({
+          getConfig: () => ({
+            provider: 'openai',
+            baseUrl: `${mock.origin}/v1`,
+            model: 'gpt-5',
+            apiKey: 'sk-test',
+            ...(reasoningEffort ? { reasoningEffort } : {}),
+          }),
+        })
+        const start = mock.requests.length
+        await createAgentRuntime({ llm, tools: makeRegistry() }).run({
+          messages: [{ role: 'user', content: '帮我画一只蓝猫' }],
+        })
+        const first = mock.requests.slice(start).find((r) => r.pathname === '/v1/chat/completions')
+        return first?.body ?? null
+      }
+
+      assert.equal((await runWith(''))?.reasoning_effort, 'low', '未配置时应默认 low')
+      assert.equal((await runWith('high'))?.reasoning_effort, 'high', '显式档位优先于默认值')
+      assert.equal((await runWith('off'))?.reasoning_effort, undefined, '显式 off 时不应发送思考参数')
+    })
+
     await check('Agent 模型门控：即使 LLM 继续选择旧模型，也不展示提案或提交任务', async () => {
       const uiMock = await startAguiMock()
       try {

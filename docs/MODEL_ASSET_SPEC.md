@@ -2,6 +2,22 @@
 
 本规范定义 `our-free-imagen` 的模型资产组织方式、运行数据记录格式，以及模型从外部引入到验证沉淀的流程。
 
+> **2026-12-04：ADR-1 Core+Extension 迁移已完成（Phase 2 P2-1）**。模型定义不再使用扁平
+> `models/<id>.json`，而是：
+>
+> ```
+> models/_shared/sd-cpp.json          # 跨模型共享的引擎包 / VAE / 文本编码器 / 预览 TAE
+> models/<id>/spec.json               # 引擎无关产品语义（文案、默认采样、能力位、提示词配方）
+> models/<id>/backends/diffusers.json # Python Worker：pipeline / editions / runtimePlans / 变体
+> models/<id>/backends/sd-cpp.json    # 本机 GPU：量化档、精度、minVramMb、文件引用
+> ```
+>
+> `tools/build-assets.mjs` 交叉校验后生成四份投影：`models.ui.generated.js`（前端，无 pipeline /
+> URL）、`models.local-gpu.generated.js`（Host 下载器）、`models.contract.generated.js`
+> （Worker 契约子集）与 `models.generated.js`（Host 兼容层）。前端只允许读
+> `shared/model-catalog.js` / `shared/local-gpu-ui.js`；`shared/contract.js` 不再 re-export 全量
+> 模型表。以下第 1~2 节的扁平文件说明保留为历史口径，实际编辑请以新目录为准。
+
 > **2026-11-30 阶段 1 已完成离线验收，阶段 2 Host 显式绑定已落地**：Klein 4B、RealVisXL 与 Qwen 已加入 `editions / generationTiers / runtimePlans / runtimePolicy`，执行校验契约位于 `shared/runtime-plan-schema.js`，修订摘要由 `shared/runtime-plans.lock.json` 固定。字段与维护命令见 [阶段 1 记录](MODEL_RUNTIME_PHASE1_REPORT.md)，新方案请求的准备/启动/生成/历史绑定与验收见 [Host 记录](MODEL_RUNTIME_HOST2_REPORT.md)，整体规划见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md)。下文的扁平模型、`variants / precisionOptions` 与本机文件表继续支持旧请求；Klein 的旧 variants 已从方案兼容描述投影。自动推荐与普通界面精度隐藏仍待阶段 2 后续完成。文件哈希与运行修订用于固定执行资产，不将历史“不加哈希”的实验约定延伸到发布方案。
 
 ## 1. 原则

@@ -8,7 +8,7 @@ import { createLocalGpuSetup } from '../server/local-gpu/setup.js'
 import { readLocalGpuConfig, resolveLocalGpuModel, publicLocalGpuView } from '../server/local-gpu/config.js'
 import { createLocalGpuBridge } from '../server/local-gpu/bridge.js'
 import { resolveVariant, modeSwitchPatch } from '../shared/variants.js'
-import { PRESETS, publicPresets } from '../shared/contract.js'
+import { PRESETS, publicPresets } from '../shared/models.js'
 import { JobQueue } from '../server/jobs/queue.js'
 
 const root = await mkdtemp(join(tmpdir(), 'aigc-local-variants-'))

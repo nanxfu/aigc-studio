@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "Lustify Endgame DMD2",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q8_0",
+    "precisionTier": "q8",
+    "minVramMb": 4200,
+    "steps": 6,
+    "cfg": 1.5,
+    "stepRange": {
+      "min": 4,
+      "max": 12,
+      "step": 1,
+      "fast": 6,
+      "balanced": 6,
+      "fine": 8
+    },
+    "cfgRange": {
+      "min": 1,
+      "max": 2.5
+    },
+    "loader": "sdxl",
+    "splitDiffusion": false,
+    "sampling": {
+      "sampleMethod": "lcm",
+      "scheduler": "exponential"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "lustify-sdxl-endgamedmd2-sdxl-a0eded22"
+      },
+      {
+        "key": "vaePath",
+        "ref": "sdxl-vae-fp16-fix-235745af"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-fp16",
+      "label": "Lustify Endgame DMD2 FP16",
+      "available": true,
+      "mode": "fast",
+      "precision": "FP16",
+      "precisionTier": "full",
+      "minVramMb": 7500,
+      "loader": "sdxl",
+      "splitDiffusion": false,
+      "sampling": {
+        "sampleMethod": "lcm",
+        "scheduler": "exponential"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "lustifysdxlnsfw_endgamedmd2-d6507210"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-fp16",
+      "label": "Lustify Endgame 原版 FP16",
+      "available": true,
+      "mode": "quality",
+      "precision": "FP16",
+      "precisionTier": "full",
+      "minVramMb": 7500,
+      "loader": "sdxl",
+      "splitDiffusion": false,
+      "sampling": {
+        "sampleMethod": "dpm++2m",
+        "scheduler": "karras"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "lustifysdxlnsfw_endgame-8c7b3ca2"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q8",
+      "label": "Lustify Endgame 原版 Q8_0",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 4600,
+      "loader": "sdxl",
+      "splitDiffusion": false,
+      "sampling": {
+        "sampleMethod": "dpm++2m",
+        "scheduler": "karras"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "lustify-endgame-q8_0-7a80f52c"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q4",
+      "label": "Lustify Endgame 原版 Q4_K",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q4_K",
+      "precisionTier": "q4",
+      "minVramMb": 3200,
+      "loader": "sdxl",
+      "splitDiffusion": false,
+      "sampling": {
+        "sampleMethod": "dpm++2m",
+        "scheduler": "karras"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "lustify-endgame-q4_k-d28ede7c"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    }
+  ]
+}

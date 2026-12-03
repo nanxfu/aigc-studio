@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "Qwen-Image 2.1",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K_M",
+    "precisionTier": "q4",
+    "minVramMb": 14500,
+    "loader": "qwen-image-2.1",
+    "splitDiffusion": true,
+    "supportsReference": true,
+    "maxReferences": 1,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "discrete",
+      "customSigmas": [
+        1,
+        0.978453,
+        0.95418,
+        0.926626,
+        0.89508,
+        0.845148,
+        0.704534,
+        0.414568,
+        0
+      ]
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "qwen-image-2.1-turbo-q4_k_m-8940e8b5"
+      },
+      {
+        "key": "vaePath",
+        "ref": "qwen_image_2.1_vae_bf16-bb21f747"
+      },
+      {
+        "key": "llmPath",
+        "ref": "qwen3vl-8b-instruct-q4_k_m-67d1659b"
+      },
+      {
+        "key": "llmVisionPath",
+        "ref": "mmproj-qwen3vl-8b-instruct-f16-ca524100"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "Qwen-Image 2.1 Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 18000,
+      "loader": "qwen-image-2.1",
+      "splitDiffusion": true,
+      "supportsReference": true,
+      "maxReferences": 1,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "discrete",
+        "customSigmas": [
+          1,
+          0.978453,
+          0.95418,
+          0.926626,
+          0.89508,
+          0.845148,
+          0.704534,
+          0.414568,
+          0
+        ]
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "qwen-image-2.1-turbo-q8_0-399d2ddc"
+        },
+        {
+          "key": "vaePath",
+          "ref": "qwen_image_2.1_vae_bf16-bb21f747"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3vl-8b-instruct-q4_k_m-67d1659b"
+        },
+        {
+          "key": "llmVisionPath",
+          "ref": "mmproj-qwen3vl-8b-instruct-f16-ca524100"
+        }
+      ]
+    }
+  ]
+}

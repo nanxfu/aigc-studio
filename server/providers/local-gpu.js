@@ -23,6 +23,7 @@ import { createLogger } from '../log.js'
 import { requestLogs } from '../remote.js'
 import { createLocalGpuBridge } from '../local-gpu/bridge.js'
 import { localGpuSignatureOf, readLocalGpuConfig, resolveLocalGpuModel, saveLocalGpuConfig } from '../local-gpu/config.js'
+import { ensureLocalControlNet } from '../local-gpu/controlnet.js'
 import { ensureLocalLora } from '../local-gpu/loras.js'
 import { ensureLocalPreviewTae } from '../local-gpu/preview-tae.js'
 import { verifyLocalRuntimePlan } from '../local-gpu/plan.js'
@@ -182,6 +183,10 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     }
     next.modelPath = resolved.modelPath
     next.vaePath = resolved.vaePath || ''
+    // ControlNet 不在普通模型切换中沿用：只有当前请求显式带 control 时才由
+    // switchControlNet() 重新挂载，避免正常任务背着一份 2.5GB 控制权重。
+    if (resolved.controlNetPath) next.controlNetPath = resolved.controlNetPath
+    else delete next.controlNetPath
     if (resolved.taesdPath) next.taesdPath = resolved.taesdPath
     else delete next.taesdPath
     if (resolved.runtimeTuning) next.runtimeTuning = resolved.runtimeTuning
@@ -269,6 +274,63 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
         switchKey = ''
       }
     }
+  }
+
+  /**
+   * 按当前任务切换 sd-server 的 `--control-net`。
+   *
+   * `enabled=true` 时才下载 / 校验共享 ProMax 权重并重启进程；随后的普通任务会再次
+   * 调本函数把路径清掉，保证「不用 ControlNet 的常规出图不挂控制权重」。
+   */
+  async function switchControlNet(enabled, resolvedModel = null) {
+    if (!service) return null
+    const generation = serviceGeneration
+    const owner = service
+    return serializeTransition(async () => {
+      if (generation !== serviceGeneration || service !== owner) return null
+      let controlNetPath = ''
+      if (enabled === true) {
+        const model = resolvedModel || resolveLocalGpuModel(
+          readConfig().config,
+          owner.config.defaultPreset,
+          owner.config.defaultVariantId,
+        )
+        if (!model?.modelPath) throw new ProviderError('local_model_missing', 'ControlNet 需要先准备一个 SDXL 本机模型')
+        const prepared = await ensureLocalControlNet(model.presetId || owner.config.defaultPreset, {
+          modelsDir: dirname(model.modelPath),
+          variantId: model.variantId || owner.config.defaultVariantId || '',
+          hfToken: options.getHfToken?.() || '',
+          log,
+        })
+        controlNetPath = prepared.path
+        if (!controlNetPath) throw new ProviderError('local_model_missing', 'SDXL ControlNet Union 权重不可用')
+      }
+      const nextConfig = { ...owner.config }
+      if (controlNetPath) nextConfig.controlNetPath = controlNetPath
+      else delete nextConfig.controlNetPath
+      if (owner.runtime?.alive && localGpuSignatureOf(owner.config) === localGpuSignatureOf(nextConfig)) {
+        return { runtime: owner.runtime, config: owner.config }
+      }
+      await owner.runtime?.stop().catch(() => {})
+      const runtime = getLocalGpuRuntime(nextConfig, {
+        log,
+        statePath: owner.statePath,
+        env: process.env,
+      })
+      await runtime.start()
+      if (generation !== serviceGeneration || service !== owner) {
+        await runtime.stop().catch(() => {})
+        return null
+      }
+      owner.runtime = runtime
+      owner.config = nextConfig
+      owner.signature = localGpuSignatureOf(nextConfig)
+      log?.info?.(
+        `local_gpu_controlnet_switch enabled=${controlNetPath ? '1' : '0'} ` +
+          `model=${nextConfig.modelPath} path=${controlNetPath || 'none'}`,
+      )
+      return { runtime, config: nextConfig }
+    })
   }
 
   function oomTuningMessage(level) {
@@ -391,6 +453,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       log,
       resolveModel: (id, variant) => resolveLocalGpuModel(readConfig().config, id, variant),
       onEnsureModel: (_id, resolved) => switchRuntime(resolved),
+      onEnsureControlNet: (enabled, resolved) => switchControlNet(enabled, resolved),
       onOomDowngrade: (details) => downgradeRuntime(details),
       ensureLora: (lora, cfg) => ensureLocalLora(lora, {
         loraDir: cfg?.loraDir || (cfg?.modelPath ? join(dirname(cfg.modelPath), 'loras') : ''),

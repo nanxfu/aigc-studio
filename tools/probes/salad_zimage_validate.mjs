@@ -18,7 +18,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { PRESETS, SALAD } from '../../shared/contract.js'
+import { SALAD } from '../../shared/contract.js'
+import { PRESETS } from '../../shared/models.js'
 import { createSaladApi, createSaladProvider } from '../../server/providers/salad.js'
 import { fetchHealth, submitGenerate, waitForJob } from '../../server/remote.js'
 

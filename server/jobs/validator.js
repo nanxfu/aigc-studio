@@ -101,6 +101,78 @@ export function normalizeStrength(value, ceiling = LIMITS.strength.max) {
   return Math.round(Math.min(upper, Math.max(min, aligned)) * 100) / 100
 }
 
+// ---- SDXL ControlNet Union（结构控制）---------------------------------------
+
+/**
+ * 归一 ControlNet 的强度 / 结束进度：按契约边界钳制、按 step 对齐。
+ *
+ * 与 img2img 的 `strength` 是两套独立语义（前者是 ControlNet 条件权重，后者是重绘
+ * 噪声比例），因此不复用 `normalizeStrength` 的 `[0.2, 0.9]` 边界。
+ */
+function normalizeControlNumber(value, spec, fallback) {
+  const number = Number(value)
+  const { min, max, step } = spec
+  const raw = Number.isFinite(number) ? number : fallback
+  const clamped = Math.min(max, Math.max(min, raw))
+  const aligned = min + Math.round((clamped - min) / step) * step
+  return Math.round(Math.min(max, Math.max(min, aligned)) * 100) / 100
+}
+
+/**
+ * 归一化出图请求里的 `control`（SDXL Union ProMax 结构控制）。
+ *
+ * Phase 1 只接受 base64 图像（`image`，可带 data URL 前缀）；体积与 PNG/JPEG 魔数
+ * 校验与参考图共用同一套口径，完整解码在远端做一次。`mode` 必须在契约白名单内，
+ * `strength` / `end` 钳制到契约边界，`invert` 只接受布尔值（缺省 false）。
+ *
+ * 返回 `{ ok: true, value: null | { mode, imageB64, strength, end, invert } }`。
+ *
+ * @param {unknown} request 请求里的 control 字段
+ */
+export function normalizeControl(request) {
+  if (request === undefined || request === null || request === '') return { ok: true, value: null }
+  if (typeof request !== 'object' || Array.isArray(request)) {
+    return { ok: false, code: 'invalid_request', message: 'control 必须是对象' }
+  }
+  const spec = LIMITS.control
+  const mode = typeof request.mode === 'string' ? request.mode.trim() : ''
+  if (!spec.modes.includes(mode)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `control.mode 只支持 ${spec.modes.join(' / ')}，收到 ${mode || '空'}`,
+    }
+  }
+  const rawImage = typeof request.image === 'string' ? request.image.trim() : ''
+  if (!rawImage) {
+    return { ok: false, code: 'invalid_request', message: 'control 需要 image（base64 控制图）' }
+  }
+  const base64 = referenceBase64Of(rawImage)
+  if (!base64) return { ok: false, code: 'invalid_request', message: 'control.image 不是合法的 base64 图片' }
+  const buffer = Buffer.from(base64, 'base64')
+  if (buffer.length === 0) return { ok: false, code: 'invalid_request', message: 'control.image 为空' }
+  if (buffer.length > spec.maxBytes) {
+    const limitMb = Math.round((spec.maxBytes / 1024 / 1024) * 10) / 10
+    return { ok: false, code: 'invalid_request', message: `control.image 超过 ${limitMb} MB 上限` }
+  }
+  if (!hasMagic(buffer, REFERENCE_MAGIC.png) && !hasMagic(buffer, REFERENCE_MAGIC.jpeg)) {
+    return { ok: false, code: 'invalid_request', message: 'control.image 只支持 PNG / JPEG' }
+  }
+  if (request.invert !== undefined && request.invert !== null && typeof request.invert !== 'boolean') {
+    return { ok: false, code: 'invalid_request', message: 'control.invert 必须是布尔值' }
+  }
+  return {
+    ok: true,
+    value: {
+      mode,
+      imageB64: base64,
+      strength: normalizeControlNumber(request.strength, spec.strength, spec.strength.default),
+      end: normalizeControlNumber(request.end, spec.end, spec.end.default),
+      invert: request.invert === true,
+    },
+  }
+}
+
 /** 去掉可选的 data URL 前缀后返回 base64 文本；格式不对返回 null。 */
 function referenceBase64Of(image) {
   if (typeof image !== 'string') return null

@@ -27,7 +27,7 @@ import React from 'react'
 import { LIMITS } from '../../../shared/contract.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'
 import { negativePromptActive, promptMaxCharsOf, stepModeOf } from '../../../shared/models-guide.js'
-import { localGpuAssetOf } from '../../../shared/local-gpu-assets.js'
+import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 
 import { enhancePromptRequest } from '../../api/resources.js'
@@ -81,6 +81,12 @@ import {
   supportsReferenceOf,
 } from '../../logic/reference.js'
 import {
+  controlModesOf,
+  controlDefaultsOf,
+  controlStateOf,
+  supportsControlNetOf,
+} from '../../logic/control.js'
+import {
   collectSelectedTweaks,
   isRefineApplied,
   markAppliedRefineOptions,
@@ -117,6 +123,8 @@ const EMPTY_FORM = {
   resolution: '',
   // 原生参考图槽（Phase C2）：槽位项 `{ path, url, width, height, name }`，上限见契约。
   references: [],
+  // SDXL ControlNet Union 结构控制：单图 + mode/strength/end/invert；空值表示纯文生图。
+  control: null,
   // 风格 LoRA 锁定：styleLora={ id, repo, weight, scale, trigger } | null；styleLocked=跨新建创作保持。
   styleLora: null,
   styleLocked: false,
@@ -304,6 +312,9 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   // 原生参考图能力（Phase C2）：能力位来自当前预设；切换目标取列表里第一个 supportsReference
   // 的预设（首期只有 FLUX.2 Klein 4B），没有候选时界面只给说明、不静默换模型。
   const referenceSupported = supportsReferenceOf(activePreset)
+  const controlSupported = supportsControlNetOf(activePreset)
+  const controlModes = controlModesOf(activePreset)
+  const controlDefaults = controlDefaultsOf(activePreset)
   const referenceSwitchPreset = nativeReferencePresetOf(presets)
   const referenceSwitchLabel = referenceSwitchPreset ? presetLabelOf(referenceSwitchPreset) : ''
   const referenceMax = activePreset?.mediaType === 'video' && Number.isFinite(Number(activePreset?.video?.maxReferences))
@@ -420,13 +431,31 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       : provider
     writeSavedPreset(targetProvider, next.id)
     writeSavedModePreset(next.mediaType === 'video' ? 'video' : 'image', next.id)
-    const selected = applyNegativePatch(formRef.current, presetSelectPatch(next, formRef.current, presets))
+    const selectedBase = applyNegativePatch(formRef.current, presetSelectPatch(next, formRef.current, presets))
+    const selected = supportsControlNetOf(next) ? selectedBase : { ...selectedBase, control: null }
     const updated = alignFixedSampling(next, { ...selected, ...providerVariantPatch(next, selected, targetProvider, localGpu) }, targetProvider)
     formRef.current = updated
     setForm(updated)
   }
 
   // ---- 原生参考图槽（阶段十五 Phase C2） -----------------------------------
+
+  /** 设置 / 更新 SDXL ControlNet 结构控制槽；非法图片或模式直接清空。 */
+  function setControl(value) {
+    const normalized = supportsControlNetOf(activePreset) ? controlStateOf(value) : null
+    const next = { ...formRef.current, control: normalized }
+    formRef.current = next
+    setForm(next)
+    return normalized
+  }
+
+  /** 移除控制图（不影响参考图 / 垫图路径）。 */
+  function clearControl() {
+    if (!formRef.current.control) return
+    const next = { ...formRef.current, control: null }
+    formRef.current = next
+    setForm(next)
+  }
 
   /**
    * 往参考图槽追加一张（作品条目 / 槽位项 / 路径都行）。
@@ -504,6 +533,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     if (saved && saved.form) {
       partial.references = []
+      partial.control = null
       const fallbackBaseline = formSnapshotOf(applyNegativePatch(formRef.current, partial))
       const baseline = typeof saved.baseline === 'string' && saved.baseline ? saved.baseline : fallbackBaseline
       if (isFormDirty(saved.form, baseline)) {
@@ -519,6 +549,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     // 清参考图槽与「干净基准」同源：回填后表单就是那张作品的参数，不残留上一张的参考图。
     partial.references = []
+    partial.control = null
     const next = applyNegativePatch(formRef.current, partial)
     const baseline = formSnapshotOf(next)
     formRef.current = next
@@ -551,6 +582,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       base = { ...selected, ...providerVariantPatch(targetPreset, selected, provider, localGpu) }
     }
     partial.references = []
+    partial.control = null
     const next = applyNegativePatch(base, partial)
     const nextBaseline = formSnapshotOf(next)
     formRef.current = next
@@ -1488,6 +1520,12 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     referenceSwitchPreset,
     referenceSwitchLabel,
     referenceMax,
+    // SDXL ControlNet Union 结构控制：单图槽、能力位与模式默认值。
+    controlSupported,
+    controlModes,
+    controlDefaults,
+    setControl,
+    clearControl,
     // 脏判定：现在只表示「有一次未提交修改，切作品时会被托管进对应作品的草稿槽」。
     dirty,
     cleanBaseline,

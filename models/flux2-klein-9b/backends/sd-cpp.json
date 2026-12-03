@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "FLUX.2 Klein 9B",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K_M",
+    "precisionTier": "q4",
+    "minVramMb": 10500,
+    "loader": "flux2",
+    "splitDiffusion": true,
+    "supportsReference": true,
+    "gated": false,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "flux2"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "flux-2-klein-9b-q4_k_m-23cadc53"
+      },
+      {
+        "key": "vaePath",
+        "ref": "flux2-vae-9b-868fe7b3"
+      },
+      {
+        "key": "llmPath",
+        "ref": "qwen3-8b-q4_k_m-d98cdcbd"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "FLUX.2 Klein 9B Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 15100,
+      "loader": "flux2",
+      "splitDiffusion": true,
+      "supportsReference": true,
+      "gated": false,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "flux2"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "flux-2-klein-9b-q8_0-68957129"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-9b-868fe7b3"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3-8b-q4_k_m-d98cdcbd"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q4",
+      "label": "FLUX.2 Klein Base 9B Q4_K_M",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q4_K_M",
+      "precisionTier": "q4",
+      "minVramMb": 10800,
+      "loader": "flux2",
+      "splitDiffusion": true,
+      "supportsReference": true,
+      "gated": false,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "flux2"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "flux-2-klein-base-9b-q4_k_m-e251d3b2"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-9b-868fe7b3"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3-8b-q4_k_m-d98cdcbd"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-q8",
+      "label": "FLUX.2 Klein Base 9B Q8_0",
+      "available": true,
+      "mode": "quality",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 14900,
+      "loader": "flux2",
+      "splitDiffusion": true,
+      "supportsReference": true,
+      "gated": false,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "flux2"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "flux-2-klein-base-9b-q8_0-0f625ee2"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-9b-868fe7b3"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3-8b-q4_k_m-d98cdcbd"
+        }
+      ]
+    }
+  ]
+}

@@ -13,7 +13,8 @@
  * 绝不破坏用户原有提示词或用硬编码词表假装润色成功。
  */
 
-import { LIMITS, presetById } from '../shared/contract.js'
+import { LIMITS } from '../shared/contract.js'
+import { presetById } from '../shared/models.js'
 import { modelUsageLine, negativeGuidance, promptMaxCharsOf, promptStyleRule } from '../shared/models-guide.js'
 import { extractJsonObject } from './json.js'
 import { hasConfiguredLlm, invokeLlm } from './llm.js'

@@ -2142,6 +2142,35 @@
   color: var(--ofs-warn-ink);
 }
 
+.ofs-control-section .ofs-fieldset { margin-top: 2px; }
+.ofs-control-state { color: var(--ofs-ink-4); font-size: 10px; }
+.ofs-control-modes { display: flex; gap: 4px; margin-bottom: 8px; }
+.ofs-control-modes button {
+  flex: 1; min-height: 30px; border: 1px solid var(--ofs-hairline); border-radius: var(--ofs-r-sm);
+  background: transparent; color: var(--ofs-ink-3); font: inherit; font-size: 11px; cursor: pointer;
+}
+.ofs-control-modes button.is-active { border-color: var(--ofs-accent-soft-border); background: var(--ofs-accent-soft); color: var(--ofs-accent); }
+.ofs-control-modes button:disabled { opacity: .5; cursor: default; }
+.ofs-control-body { display: flex; gap: 10px; align-items: stretch; }
+.ofs-control-preview-frame {
+  position: relative; flex: 0 0 112px; height: 112px; overflow: hidden; border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-md); background: #0d0d0d;
+}
+.ofs-control-preview { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ofs-control-empty {
+  width: 100%; height: 100%; display: grid; place-content: center; gap: 6px; border: 0; background: transparent;
+  color: var(--ofs-ink-3); font: inherit; font-size: 11px; cursor: pointer;
+}
+.ofs-control-processing { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 55%); color: #fff; font-size: 10px; }
+.ofs-control-copy { min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 5px; }
+.ofs-control-actions { display: flex; gap: 10px; }
+.ofs-control-check { display: inline-flex; align-items: center; gap: 6px; color: var(--ofs-ink-2); font-size: 11px; }
+.ofs-control-params { display: grid; gap: 6px; margin-top: 8px; }
+.ofs-control-params label { display: grid; grid-template-columns: 54px 1fr 38px; align-items: center; gap: 6px; color: var(--ofs-ink-2); font-size: 10px; }
+.ofs-control-params input[type='range'] { width: 100%; }
+.ofs-control-params b { text-align: right; font-variant-numeric: tabular-nums; font-size: 10px; }
+.ofs-control-error { color: var(--ofs-warn-ink); }
+
 @media (pointer: coarse) {
   .ofs-step-tick,
   .ofs-style-chip,

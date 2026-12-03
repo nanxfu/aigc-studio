@@ -9,7 +9,7 @@
  *  - 静态基准表 + 本地离线匹配，不依赖远端榜单服务器，也不上报用户隐私硬件信息。
  */
 
-import { localGpuAssetOf } from './local-gpu-assets.js'
+import { localGpuAssetOf } from './local-gpu-ui.js'
 
 /** @typedef {'fp16-ready' | 'gguf-planned' | 'tight' | 'cloud-recommended'} ModelFitStatus */
 

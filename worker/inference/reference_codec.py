@@ -296,6 +296,111 @@ def parse_reference_images(raw, pipeline_spec: dict, *, limits_for, reference_lo
     return {"items": items}
 
 
+def parse_control_spec(raw, *, limits_for) -> dict | None:  # noqa: ANN001
+    """提交期校验 SDXL ControlNet Union 控制图，只读图片头。
+
+    请求形状（Host / Client 共用）::
+
+        {"mode": "lineart" | "scribble" | "canny",
+         "image_b64": "...", "strength": 0.75, "end": 0.85, "invert": true}
+
+    与 ``reference`` / ``referenceImages`` 互斥，且只对 ``tool=generate`` 生效（由
+    ``worker/transport/validator.py`` 统一拦截）。这里只校验载荷与边界，完整解码在
+    ``decode_control_image`` 执行期做一次，避免队列内存里同时保留解码后的 PIL。
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise RequestError("control 必须是对象")
+    limits = limits_for("control")
+    modes = limits.get("modes")
+    allowed = tuple(modes) if isinstance(modes, (list, tuple)) else ()
+    mode = raw.get("mode")
+    if not isinstance(mode, str) or mode not in allowed:
+        raise RequestError(f"control.mode 只支持 {' / '.join(allowed)}，收到 {mode!r}")
+    image_value = raw.get("image_b64")
+    if image_value is None:
+        image_value = raw.get("image")
+    data = _decode_base64_field(
+        image_value,
+        "control.image_b64",
+        int(limits.get("maxBytes") or 0),
+        label="ControlNet 控制图",
+    )
+    min_edge = int(limits.get("minEdge") or 0)
+    max_edge = int(limits.get("maxEdge") or 0)
+    image = _open_image_header(
+        bytes(data),
+        formats=REFERENCE_IMAGE_FORMATS,
+        label="ControlNet 控制图",
+        min_edge=min_edge,
+    )
+    try:
+        width, height = image.size
+    finally:
+        _close_quietly(image)
+    long_edge = max(int(width), int(height))
+    if max_edge > 0 and long_edge > max_edge:
+        raise RequestError(
+            f"ControlNet 控制图长边 {long_edge}px 超过上限 {max_edge}px，请先缩小图片"
+        )
+
+    def number(value, key: str, default: float) -> float:
+        spec = limits.get(key)
+        spec = spec if isinstance(spec, dict) else {}
+        low = float(spec.get("min", 0.0))
+        high = float(spec.get("max", 1.0))
+        fallback = float(spec.get("default", default))
+        if value is None:
+            return fallback
+        if isinstance(value, bool):
+            raise RequestError(f"control.{key} 必须是数字")
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            raise RequestError(f"control.{key} 必须是数字") from None
+        if not math.isfinite(parsed):
+            raise RequestError(f"control.{key} 必须是有限数字")
+        return max(low, min(high, parsed))
+
+    invert = raw.get("invert", False)
+    if invert is None:
+        invert = False
+    if not isinstance(invert, bool):
+        raise RequestError("control.invert 必须是布尔值")
+    indexes = limits.get("modesIndex")
+    indexes = indexes if isinstance(indexes, dict) else {}
+    mode_index = indexes.get(mode)
+    if not isinstance(mode_index, int):
+        raise RequestError("服务端契约缺少 control.modesIndex，无法映射 ControlNet 模式")
+    return {
+        "image_bytes": data,
+        "mode": mode,
+        "mode_index": mode_index,
+        "strength": round(number(raw.get("strength"), "strength", 0.75), 4),
+        "end": round(number(raw.get("end"), "end", 0.85), 4),
+        "invert": invert,
+        "width": int(width),
+        "height": int(height),
+    }
+
+
+def decode_control_image(control: dict, *, limits_for) -> object:  # noqa: ANN001
+    """执行期完整解码 ControlNet 控制图一次（转 RGB，超长边按契约缩小）。"""
+    if not isinstance(control, dict):
+        raise RequestError("control 必须是对象")
+    data = control.get("image_bytes")
+    if not isinstance(data, (bytes, bytearray)) or not data:
+        raise RequestError("ControlNet 控制图数据缺失，无法解码")
+    limits = limits_for("control")
+    return _decode_image_payload(
+        bytes(data),
+        label="ControlNet 控制图",
+        max_edge=int(limits.get("maxEdge") or 0),
+        min_edge=int(limits.get("minEdge") or 0),
+    )
+
+
 def parse_upscale_reference(raw, *, limits_for) -> dict:  # noqa: ANN001
     """``tool=upscale`` 的源图提交期校验：只读图片头，归一成 ``{image_bytes, width, height}``。
 

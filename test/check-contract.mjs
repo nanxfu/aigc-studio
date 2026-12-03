@@ -25,7 +25,7 @@
  * 运行：node test/check-contract.mjs
  */
 
-import { readFile, readdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -36,7 +36,6 @@ import {
   VERSION,
   ROUTES,
   ERROR_CODES,
-  PRESETS,
   PROTOCOL,
   LIMITS,
   PIPELINE_ACCEL_KEYS,
@@ -46,6 +45,7 @@ import {
   daemonContract,
   hostErrorCodes,
 } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
 import { loadModels, renderGenerated, readGenerated } from '../tools/build-assets.mjs'
 import { createCheckRunner } from './helpers/check.mjs'
@@ -730,7 +730,16 @@ async function checkModelCapabilityAssets() {
   let dir = null
   try {
     dir = await mkdtemp(join(tmpdir(), 'imagen-model-assets-'))
-    const base = JSON.parse(await readText('models/flux2-klein-4b.json'))
+    const base = JSON.parse(await readText('models/flux2-klein-4b/spec.json'))
+    const diffusers = JSON.parse(await readText('models/flux2-klein-4b/backends/diffusers.json'))
+    const local = JSON.parse(await readText('models/flux2-klein-4b/backends/sd-cpp.json'))
+    const shared = JSON.parse(await readText('models/_shared/sd-cpp.json'))
+    const modelDir = join(dir, base.id, 'backends')
+    await mkdir(modelDir, { recursive: true })
+    await mkdir(join(dir, '_shared'), { recursive: true })
+    await writeFile(join(dir, '_shared', 'sd-cpp.json'), `${JSON.stringify(shared, null, 2)}\n`, 'utf8')
+    await writeFile(join(modelDir, 'sd-cpp.json'), `${JSON.stringify(local, null, 2)}\n`, 'utf8')
+    await writeFile(join(modelDir, 'diffusers.json'), `${JSON.stringify(diffusers, null, 2)}\n`, 'utf8')
     const cases = [
       [
         '缺少 supportsReference',
@@ -754,7 +763,7 @@ async function checkModelCapabilityAssets() {
       [
         'accel 未知键',
         (() => {
-          const copy = structuredClone(base)
+          const copy = structuredClone(diffusers)
           copy.pipeline = { ...copy.pipeline, accel: { unknownFlag: true } }
           return copy
         })(),
@@ -763,7 +772,7 @@ async function checkModelCapabilityAssets() {
       [
         'accel 非布尔值',
         (() => {
-          const copy = structuredClone(base)
+          const copy = structuredClone(diffusers)
           copy.pipeline = { ...copy.pipeline, accel: { vaeTiling: 1 } }
           return copy
         })(),
@@ -771,8 +780,15 @@ async function checkModelCapabilityAssets() {
       ],
     ]
     for (const [label, model, needle] of cases) {
-      const file = join(dir, `${base.id}.json`)
-      await writeFile(file, `${JSON.stringify(model, null, 2)}\n`, 'utf8')
+      const isBackend = label.startsWith('accel')
+      await writeFile(
+        join(dir, base.id, 'spec.json'),
+        `${JSON.stringify(isBackend ? base : model, null, 2)}\n`,
+        'utf8',
+      )
+      if (isBackend) {
+        await writeFile(join(modelDir, 'diffusers.json'), `${JSON.stringify(model, null, 2)}\n`, 'utf8')
+      }
       let message = null
       try {
         await loadModels(dir)
@@ -781,7 +797,8 @@ async function checkModelCapabilityAssets() {
       }
       if (!message) details.push(`${label}：应被 build-assets 拒绝却通过了`)
       else if (!message.includes(needle)) details.push(`${label}：报错信息缺少「${needle}」（${message}）`)
-      await rm(file, { force: true })
+      await rm(join(dir, base.id, 'spec.json'), { force: true })
+      if (isBackend) await writeFile(join(modelDir, 'diffusers.json'), `${JSON.stringify(diffusers, null, 2)}\n`, 'utf8')
     }
   } catch (error) {
     details.push(`资产校验用例本身失败：${String(error?.message ?? error)}`)

@@ -22,19 +22,69 @@ import sys
 PIP_UNINSTALL = ("torchao",)
 PIP_INSTALL = ("diffusers", "transformers", "accelerate", "peft", "kornia", "timm", "gguf==0.19.0")
 
+# When a maintained plan is active, every package it names becomes an exact
+# constraint instead of a floating reinstall.  Otherwise a dynamic host's
+# ``pip install -U`` can silently move a verified plan to a newer engine.
+PINNED_DEPENDENCY_PACKAGES = ("torch", "torchvision", "transformers", "accelerate", "peft", "diffusers")
+
 
 def pipeline_dependency_packages(spec: dict | None) -> tuple[str, ...]:
-    """Explicit, plan-owned dependency pins; never replace the global baseline."""
+    """Explicit, plan-owned dependency requirements; never replace the global baseline.
+
+    Exact ``version`` pins are used by image-backed containers.  Dynamic
+    environments may declare ``{"minVersion": "x.y.z"}`` instead; inventing an
+    exact pin there would reject a newer compatible build reported by /health.
+    """
     import re
 
     pins = (spec or {}).get("dependencyVersions", {})
     if not isinstance(pins, dict):
         raise ValueError("pipeline.dependencyVersions 必须是对象")
-    allowed = {"torch", "torchvision", "transformers", "accelerate", "peft"}
-    if any(name not in allowed or not isinstance(version, str)
-           or not re.fullmatch(r"\d+\.\d+\.\d+", version) for name, version in pins.items()):
-        raise ValueError("pipeline.dependencyVersions 包含不支持的包或非固定版本")
-    return tuple(f"{name}=={version}" for name, version in pins.items())
+    allowed = {"torch", "torchvision", "transformers", "accelerate", "peft", "diffusers"}
+    requirements: list[str] = []
+    for name, requirement in pins.items():
+        if name not in allowed:
+            raise ValueError("pipeline.dependencyVersions 包含不支持的包")
+        if isinstance(requirement, str):
+            if not re.fullmatch(r"\d+(?:\.\d+)+", requirement):
+                raise ValueError("pipeline.dependencyVersions 包含非固定版本")
+            requirements.append(f"{name}=={requirement}")
+            continue
+        if not isinstance(requirement, dict):
+            raise ValueError("pipeline.dependencyVersions 条目必须是版本字符串或对象")
+        exact = requirement.get("version")
+        minimum = requirement.get("minVersion")
+        if isinstance(exact, str) and re.fullmatch(r"\d+(?:\.\d+)+", exact) and minimum is None:
+            requirements.append(f"{name}=={exact}")
+        elif isinstance(minimum, str) and re.fullmatch(r"\d+(?:\.\d+)+", minimum) and exact is None:
+            requirements.append(f"{name}>={minimum}")
+        else:
+            raise ValueError("pipeline.dependencyVersions 条目必须且只能声明 version 或 minVersion")
+    return tuple(requirements)
+
+
+def maintained_dependency_constraints(spec: dict | None) -> tuple[str, ...]:
+    """Exact pins for every dependency a maintained plan relies on.
+
+    The plan names the engine version and often a paired torch family.  The
+    remaining packages are automatically upgraded by ``PIP_INSTALL``; constrain
+    them too so a container that claims to be image-pinned cannot drift at boot.
+    """
+    spec = spec or {}
+    pins = spec.get("dependencyVersions") or {}
+    if not isinstance(pins, dict):
+        raise ValueError("pipeline.dependencyVersions 必须是对象")
+    manifest = spec.get("maintainedPlan")
+    if not isinstance(manifest, dict):
+        return ()
+    engine = manifest.get("engine")
+    if engine != "diffusers":
+        return ()
+    versions = dict(pins)
+    if isinstance(manifest.get("version"), str):
+        versions.setdefault("diffusers", manifest["version"])
+    requirements = list(pipeline_dependency_packages({"dependencyVersions": versions}))
+    return tuple(requirements)
 
 
 def pip_env() -> dict[str, str]:

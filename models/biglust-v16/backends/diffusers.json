@@ -1,0 +1,24 @@
+{
+  "pipeline": {
+    "loader": "sdxl",
+    "base": "John6666/big-lust-v16-sdxl",
+    "dtype": "bf16",
+    "lora": null,
+    "scheduler": {
+      "type": "euler"
+    },
+    "variant": null,
+    "downloadGb": 6.9,
+    "allowPatterns": [
+      "model_index.json",
+      "scheduler/**",
+      "text_encoder/**",
+      "text_encoder_2/**",
+      "tokenizer/**",
+      "tokenizer_2/**",
+      "unet/**",
+      "vae/**"
+    ],
+    "deviceMap": null
+  }
+}

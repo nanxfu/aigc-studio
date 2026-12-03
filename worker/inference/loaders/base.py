@@ -237,6 +237,8 @@ class ModelLoader:
     # 宽高仍由请求决定，没有 strength / 蒙版语义。与 supports_img2img 是两条不同请求形状，
     # 提交期白名单见 reference_codec.parse_reference_images。
     supports_reference = False
+    # SDXL ControlNet Union 结构控制（Phase 1）：只有 SDXL 家族开启。
+    supports_control = False
     # Whether an inactive full-CUDA base may be parked in CPU RAM by the
     # daemon's one-entry cache.  Non-diffusers runtimes own their own caches.
     supports_base_ram_cache = False

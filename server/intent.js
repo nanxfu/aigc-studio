@@ -15,7 +15,8 @@
  *  - 宿主没有可用模型或输出不可解析时退回同形状的本地结果（原文当提示词与摘要）。
  */
 
-import { INTENT, LIMITS, RATIO_IDS, presetById } from '../shared/contract.js'
+import { INTENT, LIMITS, RATIO_IDS } from '../shared/contract.js'
+import { presetById } from '../shared/models.js'
 import {
   modelCatalogText,
   modelUsageLine,

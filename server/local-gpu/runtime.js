@@ -18,7 +18,7 @@ import { basename, dirname } from 'node:path'
 import { promisify } from 'node:util'
 
 import { benchmarkModelById, matchGpuProfile } from '../../shared/gpu-benchmark.js'
-import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { localGpuAssetOf, localGpuControlNetOf } from '../../shared/local-gpu-assets.js'
 import { createLogger } from '../log.js'
 import { isIntegratedGpuName, pickPreferredDevice, probeLocalGpu } from './probe.js'
 
@@ -77,6 +77,7 @@ export function localGpuBudgetOf({
   modelBytes = 0,
   encoderBytes = 0,
   vaeBytes = 0,
+  controlNetBytes = 0,
   width = 1024,
   height = 1024,
   presetId = '',
@@ -88,6 +89,7 @@ export function localGpuBudgetOf({
   const weightBytes = Math.max(0, Number(modelBytes) || 0)
     + Math.max(0, Number(encoderBytes) || 0)
     + Math.max(0, Number(vaeBytes) || 0)
+    + Math.max(0, Number(controlNetBytes) || 0)
   const formulaBytes = weightBytes + activationBytes
   const benchmark = benchmarkModelById(basePresetId)
   const benchmarkMatched = Boolean(profile && ['measured', 'dictionary'].includes(String(profile.vramSource || '')))
@@ -101,6 +103,7 @@ export function localGpuBudgetOf({
     modelBytes: Math.max(0, Number(modelBytes) || 0),
     encoderBytes: Math.max(0, Number(encoderBytes) || 0),
     vaeBytes: Math.max(0, Number(vaeBytes) || 0),
+    controlNetBytes: Math.max(0, Number(controlNetBytes) || 0),
     activationBytes,
     weightBytes,
     formulaBytes,
@@ -266,10 +269,16 @@ export async function collectLocalGpuBudget(config, { profile = null } = {}) {
   const vaeBytes = Number.isFinite(Number(config?.vaeBytes)) && Number(config.vaeBytes) > 0
     ? Number(config.vaeBytes)
     : await statBytes(config?.vaePath)
+  // ControlNet 只在任务带 control 时加载；预算按「可能要加载」计入，让 8GB 卡提前降档，
+  // 而不是在启用了线稿控制后才 OOM。非 SDXL / 未配置时恒为 0。
+  const controlNetBytes = localGpuControlNetOf(config?.defaultPreset || config?.presetId || '', config?.defaultVariantId || '')
+    ? Number(localGpuControlNetOf(config?.defaultPreset || config?.presetId || '', config?.defaultVariantId || '').bytes) || 0
+    : 0
   return localGpuBudgetOf({
     modelBytes,
     encoderBytes,
     vaeBytes,
+    controlNetBytes,
     width: config?.width ?? config?.generationWidth,
     height: config?.height ?? config?.generationHeight,
     presetId: config?.defaultPreset || config?.presetId || '',
@@ -431,6 +440,10 @@ export function buildServerArgs(config, { port, device = null, hardware = null, 
   if (config.vaePath) args.push('--vae', config.vaePath)
   if (config.taesdPath) args.push('--taesd', config.taesdPath, '--taesd-preview-only')
   if (config.loraDir) args.push('--lora-model-dir', config.loraDir, '--lora-apply-mode', 'auto')
+  // 只有当前模型是 SDXL 且控制权重已下载时才把 ControlNet 挂到引擎上；常规出图
+  // 不出现该参数（零常驻显存），切换模型 / 精度档时由 runtime 重建进程。
+  const controlNet = localGpuControlNetOf(config?.defaultPreset || config?.presetId || '', config?.defaultVariantId || '')
+  if (config.controlNetPath && controlNet) args.push('--control-net', config.controlNetPath)
   if (config.llmPath) args.push('--llm', config.llmPath)
   if (config.llmVisionPath) args.push('--llm_vision', config.llmVisionPath)
   if (config.clipLPath) args.push('--clip_l', config.clipLPath)
@@ -822,6 +835,7 @@ export function getLocalGpuRuntime(config, options = {}) {
     config?.vaePath,
     config?.taesdPath,
     config?.loraDir,
+    config?.controlNetPath,
     config?.llmPath,
     config?.llmVisionPath,
     config?.clipLPath,

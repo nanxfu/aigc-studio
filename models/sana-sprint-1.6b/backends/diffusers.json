@@ -1,0 +1,20 @@
+{
+  "pipeline": {
+    "loader": "sana-sprint",
+    "base": "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers",
+    "dtype": "bf16",
+    "lora": null,
+    "scheduler": null,
+    "variant": null,
+    "downloadGb": 9.07,
+    "allowPatterns": [
+      "model_index.json",
+      "scheduler/**",
+      "text_encoder/**",
+      "tokenizer/**",
+      "transformer/**",
+      "vae/**"
+    ],
+    "deviceMap": null
+  }
+}

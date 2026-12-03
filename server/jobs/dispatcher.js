@@ -1,0 +1,996 @@
+/**
+ * JobQueue dispatcher responsibilities.
+ *
+ * Extracted from queue.js; every function receives the queue instance explicitly.
+ */
+
+import { randomBytes } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { mkdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
+import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
+import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { generationPreviewOf } from '../../shared/generation-preview.js'
+import {
+  workshopCloudProvider,
+  workshopComputeProfileOf,
+} from '../../shared/workshop-compute.js'
+import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
+import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
+import { generateCloudImage } from '../image-api.js'
+import { createLogger } from '../log.js'
+import { saveJobOutput } from '../output.js'
+import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
+import { QueueControls } from './controls.js'
+import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf, pickNext, isTransientError } from './scheduler.js'
+import { presetById } from '../presets.js'
+import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
+import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
+import { logText } from '../redact.js'
+import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
+import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio } from '../video-api.js'
+import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
+import { resolveReferenceImagesPayload as loadReferenceImagesPayload, resolveReferencePayload as loadReferencePayload } from './reference-loader.js'
+import {
+  clampInt,
+  clampNumber,
+  normalizeDimension,
+  normalizeLoraRequest,
+  normalizeMesh3dRequest,
+  normalizeReference,
+  normalizeReferences,
+  normalizeTool,
+  normalizeUpscaleRequest,
+  normalizeWorkshopOp,
+} from './validator.js'
+import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeWorkshopResults, providerGateOf, SESSION_STAGE, sessionStateOf, usesPresetTool } from './protocol.js'
+
+
+export async function runNext(queue, targetLane) {
+  if (queue.disposed || queue.staging || queue.paused || queue.pending.length === 0) return
+  queue.cascadeDependencies()
+  for (const lane of targetLane ? [targetLane] : Object.keys(LANE_CONCURRENCY)) {
+    const active = queue.runningByLane.get(lane)
+    while (active.size < LANE_CONCURRENCY[lane] && !queue.paused && !queue.disposed) {
+      const session = queue.options.getSessionForLane?.(lane) ?? queue.primarySession
+      const job = pickNext(queue.pending, lane, { jobs: queue.jobs, affinityBatching: queue.affinityBatching,
+        session: session.snapshot?.(), previous: queue.previousByLane.get(lane) })
+      if (!job) break
+      queue.dropFromPending(job)
+      active.add(job)
+      void queue.executionContext.run({ session }, () => queue.executeJob(job))
+    }
+  }
+  queue.changed()
+}
+
+
+export async function executeJob(queue, job) {
+  let retrying = false
+
+  try {
+    queue.bindInput(job)
+    await queue.runJob(job)
+  } catch (error) {
+    // 取消路径的收尾在 runJob / cancel() 内完成，这里绝不能把已取消的任务改成 failed：
+    // waiting-session 的取消会让 cancel() 先改状态、runJob 稍后才退出，此时 job 已是终态。
+    if (job.status === 'cancelled') {
+      job.sessionState = sessionStateOf(queue.session)
+    } else {
+      job.status = 'failed'
+      job.stage = '失败'
+      job.finishedAt = isoNow()
+      job.error = describeJobError(error, queue.session.snapshot(), {
+        started: Boolean(job.startedAt),
+        stoppedByUser: queue.session.stoppedByUser === true,
+      })
+      const failure = job.error
+      if (!queue.disposed && !job.cancelRequested && job.attempt < job.maxAttempts && isTransientError({ ...job.error, status: error?.status ?? error?.statusCode })) {
+        job.attempt += 1
+        job.status = 'queued'
+        job.stage = `瞬态异常，自动重试中 (${job.attempt}/${job.maxAttempts})`
+        job.finishedAt = null
+        job.error = null
+        job.retryAt = Date.now() + (queue.options.retryDelaysMs?.[job.attempt - 2] ?? (job.attempt === 2 ? 2000 : 5000))
+        // Partial results are already durable. Resume the remaining range using a distinct idempotency key.
+        const kept = job.output?.images?.length ?? 0
+        job.retryKept = kept
+        retrying = true
+        queue.pending.unshift(job)
+        const timer = setTimeout(() => { queue.retryTimers.delete(timer); void queue.runNext() }, Math.max(0, job.retryAt - Date.now()))
+        timer.unref?.()
+        queue.retryTimers.add(timer)
+      }
+      if (retrying) {
+        queue.log.info(`job_retry jobId=${job.id} code=${failure.code} attempt=${job.attempt}/${job.maxAttempts}`)
+      } else {
+        // 用户手动关机会把底层 session_absent / session_timeout 折叠成 stopped：
+        // 单独记一条 canceled_by_stop，便于在 Host 日志里区分「关机取消」和「真实失败」。
+        if (failure.code === 'stopped') {
+          queue.log.warn(`canceled_by_stop jobId=${job.id} promptLen=${job.params.prompt.length}`)
+        } else {
+          queue.options.onJobTelemetry?.('generate_fail', {
+            tool: job.tool ?? 'generate',
+            provider: job.provider ?? '',
+            presetId: job.presetId ?? '',
+            errorCode: failure.code ?? 'unknown',
+            source: job.source ?? 'studio',
+          })
+        }
+        queue.log.warn(
+          `job_failed jobId=${job.id} code=${failure.code} promptLen=${job.params.prompt.length} message=${logText(failure.message)}`,
+        )
+      }
+    }
+  } finally {
+    if (TERMINAL_STATUS.has(job.status)) delete job.preview
+    // Finish per-attempt cleanup before making the slot available again.
+    await queue.cleanupArtifacts(job)
+    // 守卫：cancel() 可能已经释放槽位并启动了下一个任务，此时 queue.running 不再属于本任务，
+    // 不能在这里清掉别人的占位。
+    queue.runningByLane.get(laneOf(job)).delete(job)
+    if (job.status === 'done') queue.previousByLane.set(laneOf(job), { provider: job.provider, presetId: job.presetId, variantId: job.variantId })
+    // 收尾路径统一唤醒等待者：正常路径此时已是终态；dispose / 异常路径也返回当前快照，
+    // 不把 waitFor 调用方挂死。放在 runNext 里而不是 runJob 内，保证成功与失败只有一处接管。
+    queue.cascadeDependencies()
+    queue.trim()
+    if (TERMINAL_STATUS.has(job.status)) {
+      delete job.retryAt
+      delete job.retryKept
+    }
+    queue.changed({ immediate: true })
+    if (!retrying) queue.wakeWaiters(job.id)
+    if (!queue.disposed) void queue.runNext()
+  }
+}
+
+
+export async function runJob(queue, job) {
+  let startedAt = null
+  try {
+    if (laneOf(job) === 'remote-gpu' && queue.releasingAutoSession) await queue.releasingAutoSession
+    if (job.cancelRequested) throw new JobCancelled()
+
+    if (WORKSHOP_TOOLS.includes(job.tool) && job.execution === 'local') {
+      await queue.runLocalWorkshop(job)
+      return
+    }
+
+    const desiredProvider = job.provider
+    if (job.runtimePlan && !job.runtimePlan.compatibilityOnly && queue.options.inspectRuntimeEnvironment) {
+      const environment = await queue.options.inspectRuntimeEnvironment(desiredProvider, presetById(job.presetId))
+      if (job.cancelRequested) throw new JobCancelled()
+      const checked = resolveHostRuntimePlan(presetById(job.presetId), {
+        ...runtimePlanRequestOf({ ...job.params, tool: job.tool, reference: job.reference, references: job.references }),
+        generationTier: job.runtimePlan.generationTier,
+      }, desiredProvider, environment)
+      if (!checked.ok) throw Object.assign(new Error(checked.message), { code: checked.code })
+      if (checked.binding.planDigest !== job.runtimePlan.planDigest) throw Object.assign(new Error('当前环境已不满足排队时固定的方案，请重新准备后提交'), { code: 'invalid_request' })
+    }
+    if (job.cancelRequested) throw new JobCancelled()
+    const cloud = isCloudApiProvider(desiredProvider)
+    if (desiredProvider === 'local-gpu' && usesPresetTool(job.tool ?? 'generate') && queue.options.prepareLocalGpuModel) {
+      const controller = new AbortController()
+      job.preparationController = controller
+      job.status = 'waiting-session'
+      job.stage = '准备本机模型'
+      job.modelPreparation = { phase: 'checking', downloadedBytes: 0, totalBytes: 0 }
+      queue.changed()
+      try {
+        await queue.options.prepareLocalGpuModel(job.presetId, job.variantId, {
+          signal: AbortSignal.any([controller.signal, queue.abortController.signal]),
+          onProgress: progress => {
+            if (job.cancelRequested || queue.disposed) return
+            job.modelPreparation = progress
+            queue.changed()
+          },
+        })
+      } finally {
+        delete job.preparationController
+        delete job.modelPreparation
+      }
+      if (job.cancelRequested) throw new JobCancelled()
+    }
+    if (usesPresetTool(job.tool ?? 'generate') && desiredProvider) {
+      const localGpuPresets = typeof queue.options.getLocalGpuPresets === 'function'
+        ? queue.options.getLocalGpuPresets()
+        : []
+      const gate = providerGateOf(presetById(job.presetId), desiredProvider, { localGpuPresets })
+      if (gate) throw Object.assign(new Error(gate.message), { code: gate.code })
+    }
+
+    if (cloud) {
+      // 商业生图 API 走无状态 HTTPS 请求：无需唤醒或打断后台正在运行的 Colab / Kaggle GPU 会话。
+      job.sessionState = 'ready'
+    } else {
+      if (queue.session.isReady) {
+        // 队列串行执行；只有当前任务已结束、轮到新任务时才按它入队时的来源换源。
+        const activeProvider = queue.session.snapshot()?.provider
+        if (desiredProvider && activeProvider && desiredProvider !== activeProvider) {
+          queue.log.info(`session_provider_switch jobId=${job.id} from=${activeProvider} to=${desiredProvider}`)
+          job.status = 'waiting-session'
+          job.stage = '准备远端会话'
+          await queue.session.start(job.presetId, {
+            initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
+            provider: job.provider,
+            variantId: job.variantId,
+            runtimePlanBinding: job.runtimePlan,
+          })
+          if (job.cancelRequested) throw new JobCancelled()
+          job.sessionState = queue.session.snapshot().state
+          await queue.waitSessionReady(job)
+        } else {
+          job.sessionState = 'ready'
+        }
+      } else {
+        job.status = 'waiting-session'
+        job.stage = '准备远端会话'
+        const waitStartedAt = Date.now()
+        queue.log.info(
+          `wait_session_start jobId=${job.id} autoStart=${job.autoStart !== false} promptLen=${job.params.prompt.length}`,
+        )
+        try {
+          // 用户手动「关机」后，排队中的任务不得自动把 Kernel 拉起来（否则关机按钮形同虚设）。
+          // 标记只由 SessionManager.stop() 置位、下一次 start() 清除。
+          if (queue.session.stoppedByUser === true) {
+            throw Object.assign(
+              new Error('会话已被手动关闭，未自动启动新的 Kernel；请先在面板点「唤醒」后再试'),
+              { code: 'stopped' },
+            )
+          }
+          if (job.autoStart) {
+            await queue.session.start(job.presetId, {
+              initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
+              provider: job.provider,
+              variantId: job.variantId,
+              runtimePlanBinding: job.runtimePlan,
+            })
+            // start() 可能耗时（推送 Kernel）；返回后立刻检查取消标记，别再进入等待循环。
+            if (job.cancelRequested) throw new JobCancelled()
+          }
+          job.sessionState = queue.session.snapshot().state
+          await queue.waitSessionReady(job)
+          queue.log.info(
+            `wait_session_done jobId=${job.id} elapsedMs=${Date.now() - waitStartedAt} state=${sessionStateOf(queue.session)}`,
+          )
+        } catch (error) {
+          if (isCancellation(error)) {
+            queue.log.info(`wait_session_cancelled jobId=${job.id} elapsedMs=${Date.now() - waitStartedAt}`)
+          } else {
+            queue.log.warn(
+              `wait_session_done jobId=${job.id} elapsedMs=${Date.now() - waitStartedAt} ` +
+                `state=${sessionStateOf(queue.session)} code=${errorKind(error)} message=${logText(error?.message)}`,
+            )
+          }
+          throw error
+        }
+      }
+
+      // 等待中的旧会话刚进入 ready 也要检查，避免只覆盖入队时已经 ready 的情况。
+      if (usesPresetTool(job.tool ?? 'generate') && queue.session.needsReplacementFor?.(job.presetId, {
+        provider: desiredProvider, variantId: job.variantId,
+      })) {
+        queue.log.info(`session_resources_upgrade jobId=${job.id} provider=${desiredProvider} presetId=${job.presetId}`)
+        job.status = 'waiting-session'
+        job.stage = '正在为新模型调整容器资源'
+        await queue.session.start(job.presetId, {
+          initiator: 'job', provider: desiredProvider, variantId: job.variantId,
+          runtimePlanBinding: job.runtimePlan, replace: true,
+        })
+        if (job.cancelRequested) throw new JobCancelled()
+        await queue.waitSessionReady(job)
+      }
+      const { endpoint, token } = queue.session.connection()
+      if (!endpoint || !token) {
+        throw Object.assign(new Error('远端连接不可用'), { code: 'session_absent' })
+      }
+      if (!cloud && (WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op)) {
+        await queue.session.markWorkshopUse?.()
+      }
+    }
+
+    // 出处快照：任务可能在会话切换来源前后执行，落盘时以「真正出图的那次来源」为准。
+    queue.captureProvenance(job, { cloud })
+    if (job.runtimePlan) job.executionEnvironment = queue.session.executionEnvironment ? structuredClone(queue.session.executionEnvironment) : null
+    if (usesPresetTool(job.tool ?? 'generate') && job.provider) {
+      const localGpuPresets = typeof queue.options.getLocalGpuPresets === 'function'
+        ? queue.options.getLocalGpuPresets()
+        : []
+      const gate = providerGateOf(presetById(job.presetId), job.provider, { localGpuPresets })
+      if (gate) throw Object.assign(new Error(gate.message), { code: gate.code })
+    }
+    if (job.quantizationScheme && !queue.remoteSupportsQuantization(job.quantizationScheme)) {
+      throw Object.assign(
+        new Error(
+          `远端 Worker 不支持 ${job.quantizationScheme} 精度档：请升级 Worker 镜像或切回满血 BF16`,
+        ),
+        { code: 'invalid_request' },
+      )
+    }
+    startedAt = Date.now()
+    job.status = 'running'
+    job.stage = '生成中'
+    job.startedAt = isoNow()
+
+    // 远端载荷构造与传输都在本队列的 generate 里，远端协议细节不进路由层。
+    const generateStartedAt = Date.now()
+    queue.log.info(
+      `remote_generate_start jobId=${job.id} tool=${job.tool ?? 'generate'} presetId=${job.presetId} ` +
+        `provider=${job.provider ?? 'unknown'} device=${job.device ?? 'unknown'} ` +
+        `count=${job.params.count} timeoutMs=${queue.options.generateTimeoutMs}`,
+    )
+    let generated
+    try {
+      generated = cloud ? await queue.generateCloud(job) : await queue.generate(job)
+    } catch (error) {
+      if (isCancellation(error)) {
+        queue.log.info(
+          `remote_generate_cancelled jobId=${job.id} tool=${job.tool ?? 'generate'} elapsedMs=${Date.now() - generateStartedAt}`,
+        )
+      } else {
+        queue.log.warn(
+          `remote_generate_failed jobId=${job.id} tool=${job.tool ?? 'generate'} elapsedMs=${Date.now() - generateStartedAt} ` +
+            `count=${job.params.count} code=${errorKind(error)} message=${logText(error?.message)}`,
+        )
+      }
+      throw error
+    }
+    const { results, modelId } = generated
+    queue.log.info(
+      `remote_generate_done jobId=${job.id} tool=${job.tool ?? 'generate'} elapsedMs=${Date.now() - generateStartedAt} ` +
+        `images=${results.length} cancelled=${generated.cancelled === true}`,
+    )
+
+    if (generated.cancelled) {
+      await queue.finalizeCancelled(job, { startedAt, results, modelId })
+      return
+    }
+    await queue.persistResult(job, results, { startedAt, modelId })
+    queue.log.info(
+      `job_done jobId=${job.id} seconds=${job.seconds} images=${job.output?.images?.length ?? results.length}`,
+    )
+  } catch (error) {
+    if (!isCancellation(error)) throw error
+    await queue.finalizeCancelled(job, { startedAt, results: [] })
+  }
+}
+
+
+export async function runLocalWorkshop(queue, job) {
+  const localEngine = queue.options.localWorkshop
+    ?? (job.tool === WORKSHOP.pbr.op ? queue.options.localPbr : null)
+  if (typeof localEngine?.run !== 'function') {
+    throw Object.assign(new Error('本机 CUDA 执行器不可用，请切换云端。'), { code: 'invalid_request' })
+  }
+  const controller = new AbortController()
+  job.localAbortController = controller
+  const signal = AbortSignal.any([controller.signal, queue.abortController.signal])
+  job.status = 'running'
+  job.localStage = 'loading'
+  const label = job.tool === WORKSHOP.cutout.op
+    ? '抠图'
+    : job.tool === WORKSHOP.depth.op
+      ? '深度'
+      : job.tool === WORKSHOP.relight.op
+        ? '重打光'
+        : '材质拆解'
+  job.stage = `准备本机${label}`
+  job.startedAt = isoNow()
+  job.deviceCount = 1
+  job.sessionState = 'ready'
+  const startedAt = Date.now()
+  try {
+    const source = await resolveOutputPath(queue.ctx, job.reference.path)
+    if (!source) throw Object.assign(new Error('源图不存在'), { code: 'invalid_path' })
+    const generated = await localEngine.run({
+      op: job.tool,
+      model: job.workshopModel ?? job.presetId,
+      sourcePath: source.absolute,
+      steps: job.workshopSteps,
+      options: job.workshopOptions,
+      signal,
+      onEvent(event) {
+        job.localStage = event.stage === 'inferring' ? 'running' : 'loading'
+        job.stage = event.stage === 'inferring' ? `本机${label}中` : `准备本机${label}`
+      },
+    })
+    if (job.cancelRequested || queue.disposed) throw new JobCancelled()
+    job.device = generated.device ?? null
+    const results = normalizeWorkshopResults(generated.results, job.tool)
+    await queue.persistResult(job, results, { startedAt, modelId: generated.modelId })
+  } catch (error) {
+    if (signal.aborted || isCancellation(error)) {
+      await queue.finalizeCancelled(job, { startedAt, results: [] })
+    } else throw error
+  } finally {
+    delete job.localAbortController
+  }
+}
+
+
+export async function waitSessionReady(queue, job) {
+  const deadline = Date.now() + queue.options.sessionWaitMs
+  const pollMs = Math.max(5, Number(queue.options.sessionPollMs) || 1000)
+  // 只跟随任务入队时的来源；查看/保存其他来源不迁移已有任务。
+  let lastSwitchedTo = null
+  while (true) {
+    if (queue.disposed) throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
+    if (job.cancelRequested) throw new JobCancelled()
+    const snapshot = queue.session.snapshot()
+    const state = snapshot?.state ?? 'unknown'
+    const desiredProvider = job.provider
+    if (
+      job.autoStart !== false
+      && desiredProvider
+      && snapshot?.provider
+      && snapshot.provider !== desiredProvider
+      && lastSwitchedTo !== desiredProvider
+    ) {
+      lastSwitchedTo = desiredProvider
+      queue.log.info(
+        `wait_session_provider_switch jobId=${job.id} from=${snapshot.provider} to=${desiredProvider}`,
+      )
+      await queue.session.start(job.presetId, {
+        initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
+        provider: job.provider,
+        variantId: job.variantId,
+        runtimePlanBinding: job.runtimePlan,
+      })
+      if (job.cancelRequested) throw new JobCancelled()
+      continue
+    }
+    job.sessionState = state
+    job.stage = SESSION_STAGE[state] ?? job.stage
+    if (state === 'ready') return snapshot
+    if (state === 'error') {
+      throw Object.assign(new Error(snapshot?.error?.message ?? '会话失败'), {
+        code: snapshot?.error?.code ?? 'session_error',
+      })
+    }
+    if (state === 'absent' || state === 'stopping') {
+      throw Object.assign(new Error('会话未启动'), { code: 'session_absent' })
+    }
+    if (Date.now() >= deadline) {
+      throw Object.assign(new Error('等待会话就绪超时'), { code: 'session_timeout' })
+    }
+    await new Promise((resolve) => {
+      const signal = queue.abortController.signal
+      if (signal.aborted) return resolve()
+      const onAbort = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }, pollMs)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+}
+
+
+export function taskPayload(queue, job, preset, index, reference = null, referenceImages = null, resultMode = 'inline') {
+  const params = job.params
+  const isModernOutpaint =
+    job.tool === 'outpaint'
+    && preset?.id === OUTPAINT_ENGINE.presetId
+    && Boolean(reference?.image_b64)
+    && !reference?.mask_b64
+  const selectedPipeline = job.runtimePlan?.pipeline ?? (
+    job.variantPipeline && typeof job.variantPipeline === 'object'
+      ? job.variantPipeline
+      : preset.pipeline)
+  const styleLora = !isModernOutpaint && params.lora && typeof params.lora === 'object'
+    ? params.lora
+    : null
+  const pipeline = isModernOutpaint
+    ? { ...selectedPipeline, lora: OUTPAINT_ENGINE.lora }
+    : styleLora
+      ? {
+          ...selectedPipeline,
+          styleLora: loraWireSpec(styleLora),
+          ...(selectedPipeline.loader === 'flux2' && styleLora.source !== 'local' ? { lora: {
+            repo: styleLora.repo,
+            weight: styleLora.weight,
+            scale: styleLora.scale,
+          } } : {}),
+        }
+      : selectedPipeline
+  const prompt = isModernOutpaint
+    ? (params.prompt ? `${OUTPAINT_ENGINE.prompt}, ${params.prompt}` : OUTPAINT_ENGINE.prompt)
+    : styleLora
+      ? applyLoraTriggerPrompt(params.prompt, styleLora.trigger)
+      : params.prompt
+  const payload = {
+    pipeline,
+    presetId: preset?.id ?? null,
+    ...(job.variantId ? { variantId: job.variantId } : {}),
+    ...(job.runtimePlan ? { runtimePlan: runtimePlanIdentity(job.runtimePlan) } : {}),
+    modelId: job.runtimePlan?.pipeline?.base ?? preset?.repo ?? preset?.id ?? null,
+    jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-${String(index + 1).padStart(2, '0')}`,
+    tasks: [
+      {
+        name: String(index + 1).padStart(2, '0'),
+        prompt,
+        negative_prompt: isModernOutpaint ? '' : params.negativePrompt,
+        // 同批多张按序号递增 seed；超过契约上界时环形回绕，避免远端按 seed>max 直接 400。
+        seed: (params.seed + index) % LIMITS.seed.max,
+        width: params.width,
+        height: params.height,
+        steps: params.steps,
+        cfg: params.cfg,
+      },
+    ],
+  }
+  if (isModernOutpaint) {
+    // 现代扩图（Klein 4B + Outpaint LoRA）：纯绿画布走原生 referenceImages，不走蒙版/strength。
+    payload.referenceImages = [{ image_b64: reference.image_b64 }]
+  } else {
+    if (reference) payload.reference = reference
+    // 原生参考生图（Phase C1）：job 级 referenceImages 数组，一张（或多张）参考图跑整批；
+    // 逐项只含 image_b64（没有 strength / 蒙版），远端按 loader 白名单与契约边界再校验一次。
+    if (referenceImages) payload.referenceImages = referenceImages
+    // SDXL ControlNet Union：Host 只下发已归一化的控制图与参数，远端按同一份契约再校验。
+    if (job.control) {
+      payload.control = {
+        mode: job.control.mode,
+        image_b64: job.control.imageB64,
+        strength: job.control.strength,
+        end: job.control.end,
+        invert: job.control.invert,
+      }
+    }
+  }
+  // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
+  if (resultMode === 'binary') payload.result_mode = 'binary'
+  return payload
+}
+
+
+export async function resolveReferencePayload(queue, job) {
+  return loadReferencePayload(queue.ctx, job.reference, { jobId: job.id, tool: job.tool, log: queue.log })
+}
+
+
+export async function resolveReferenceImagesPayload(queue, job) {
+  return loadReferenceImagesPayload(queue.ctx, job.references, { jobId: job.id, log: queue.log })
+}
+
+
+export function imageApiConfig(queue) {
+  try {
+    const value = queue.options.getImageApiConfig()
+    return value && typeof value === 'object' ? value : null
+  } catch (error) {
+    queue.log.warn(`image_api_config_failed message=${logText(error?.message ?? error)}`)
+    return null
+  }
+}
+
+
+export function resolveCloudVendorCall(queue, config, preset) {
+  const vendorId = preset?.cloud?.vendor || config?.vendor || ''
+  const vendorMeta = imageApiVendorOf(vendorId)
+  const keys = config?.keys && typeof config.keys === 'object' ? config.keys : null
+  const rawKey = keys && typeof keys[vendorId] === 'string'
+    ? keys[vendorId]
+    : vendorId === config?.vendor
+      ? config?.apiKey
+      : ''
+  const apiKey = typeof rawKey === 'string' ? rawKey.trim() : ''
+  let baseUrl = ''
+  if (vendorId === 'custom') {
+    baseUrl = config?.customBaseUrl || (config?.vendor === 'custom' ? config?.baseUrl : '') || ''
+  } else if (vendorId === config?.vendor && config?.baseUrl) {
+    baseUrl = config.baseUrl
+  } else {
+    baseUrl = vendorMeta?.baseUrl || ''
+  }
+  return {
+    vendor: vendorId,
+    vendorLabel: vendorMeta?.label || vendorId || '商业生图 API',
+    model: preset?.cloud?.model || '',
+    baseUrl,
+    apiKey,
+  }
+}
+
+
+export async function generateCloud(queue, job) {
+  const config = queue.imageApiConfig()
+  if (!config) {
+    throw Object.assign(
+      new Error('尚未填写商业 API 的 Key：请到 设置 → 云端算力 → 商业 API 配置后再试'),
+      { code: 'image_api_not_configured' },
+    )
+  }
+  const preset = cloudPresetOfConfig(config, job.presetId)
+  if (!preset) {
+    throw Object.assign(new Error('商业 API 模型不可用：请重新选择可用的云端模型'), {
+      code: 'image_api_unsupported',
+    })
+  }
+  if (queue.options.imageModelCatalog?.availability(preset)?.status === 'unavailable') {
+    throw Object.assign(new Error(`${preset.label} 当前账号不可用，请刷新模型列表或切换其他可用模型`), {
+      code: preset.mediaType === 'video' ? 'video_api_unsupported' : 'image_api_unsupported',
+    })
+  }
+  const vendorCall = queue.resolveCloudVendorCall(config, preset)
+  if (!vendorCall.apiKey) {
+    throw Object.assign(
+      new Error(`尚未填写 ${vendorCall.vendorLabel} 的 API Key：请到 设置 → 云端算力 → 商业 API 配置后再试`),
+      { code: 'image_api_not_configured' },
+    )
+  }
+  // 视频走独立的提交 / 轮询 / 下载链路；落盘仍复用 saveJobOutput。
+  if (preset.mediaType === 'video') {
+    return queue.generateCloudVideo(job, { preset, vendorCall })
+  }
+  const signal = queue.abortController.signal
+  const params = job.params
+  const isOutpaint = job.tool === 'outpaint'
+  const referenceImages = isOutpaint && job.reference?.imageB64
+    ? [{ image_b64: job.reference.imageB64 }]
+    : (Array.isArray(job.references) && job.references.length > 0
+        ? await queue.resolveReferenceImagesPayload(job)
+        : null)
+  const capabilities = isOutpaint && preset.cloud.outpaint
+    ? {
+        ...preset.cloud,
+        maxEdge: preset.cloud.outpaint.maxEdge,
+        maxPixels: preset.cloud.outpaint.maxPixels,
+        supportsOutpaint: true,
+      }
+    : preset.cloud
+  const total = Math.max(1, Math.min(Number(params.count) || 1, preset.cloud.maxCount || 1))
+  const results = await queue.retainedResults(job)
+  job.progress = { done: 0, total }
+  const deadline = Date.now() + queue.generationBudgetMs(job)
+
+  for (let index = results.length; index < total; index += 1) {
+    if (job.cancelRequested || queue.disposed) break
+    if (Date.now() > deadline) throw queue.generateTimeoutError(job)
+    job.progress = { done: results.length, total }
+    job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
+    let image
+    try {
+      image = await generateCloudImage({
+        config: {
+          vendor: vendorCall.vendor,
+          model: vendorCall.model,
+          baseUrl: vendorCall.baseUrl,
+          apiKey: vendorCall.apiKey,
+        },
+        request: {
+          prompt: params.prompt,
+          negativePrompt: params.negativePrompt,
+          width: params.width,
+          height: params.height,
+          steps: params.steps,
+          cfg: params.cfg,
+          // 同批多张按序号递增 seed；模型不支持种子时由适配层自动忽略。
+          seed: (params.seed + index) % LIMITS.seed.max,
+          referenceImages,
+          capabilities,
+          outpaint: isOutpaint,
+        },
+        signal,
+        log: queue.log,
+      })
+    } catch (error) {
+      if (error?.name === 'AbortError' || (signal.aborted && queue.disposed)) {
+        break
+      }
+      queue.options.imageModelCatalog?.observeFailure(preset, error)
+      if (results.length && !queue.disposed) job.output = await saveJobOutput(queue.ctx, job, results)
+      throw error
+    }
+    results.push({
+      image_b64: image.buffer.toString('base64'),
+      width: image.width,
+      height: image.height,
+      seed: image.seed,
+      seconds: image.seconds,
+    })
+    job.progress = { done: results.length, total }
+    queue.log.info(
+      `image_api_done jobId=${job.id} index=${results.length}/${total} vendor=${preset.cloud.vendor} ` +
+        `model=${preset.cloud.model} seconds=${image.seconds}`,
+    )
+  }
+  return {
+    results,
+    modelId: preset.repo,
+    cancelled: job.cancelRequested === true || queue.disposed,
+  }
+}
+
+
+export async function generateCloudVideo(queue, job, { preset, vendorCall }) {
+  const signal = queue.abortController.signal
+  const params = job.params
+  job.progress = { done: 0, total: 1 }
+  job.stage = '提交视频任务'
+  const references = await queue.resolveReferenceImagesPayload(job)
+  const frames = Array.isArray(references)
+    ? references
+      .map((item) => (typeof item?.image_b64 === 'string' ? item.image_b64 : ''))
+      .filter(Boolean)
+    : []
+  const tempDir = queue.artifactDirOf(job)
+  let video
+  try {
+    video = await requestCloudVideo({
+      config: {
+        vendor: vendorCall.vendor,
+        model: vendorCall.model,
+        baseUrl: vendorCall.baseUrl,
+        apiKey: vendorCall.apiKey,
+      },
+      request: {
+        prompt: params.prompt,
+        negativePrompt: params.negativePrompt,
+        width: params.width,
+        height: params.height,
+        duration: params.duration,
+        resolution: params.resolution,
+        ratio: params.ratio,
+        seed: params.seed,
+        frames,
+      },
+      tempDir,
+      signal,
+      log: queue.log,
+      onProgress: ({ phase }) => {
+        if (phase && phase !== job.stage) job.stage = phase
+      },
+    })
+  } catch (error) {
+    if (error?.name === 'AbortError' || (signal.aborted && queue.disposed)) {
+      return { results: [], modelId: preset.repo, cancelled: true }
+    }
+    queue.options.imageModelCatalog?.observeFailure(preset, error)
+    throw error
+  }
+  job.progress = { done: 1, total: 1 }
+  queue.log.info(
+    `video_api_done jobId=${job.id} vendor=${preset.cloud.vendor} model=${preset.cloud.model} ` +
+      `seconds=${video.seconds} bytes=${video.bytes} duration=${video.duration ?? 'fixed'}`,
+  )
+  return {
+    results: [{
+      tempPath: video.tempPath,
+      mediaType: 'video',
+      ext: video.ext,
+      width: video.width,
+      height: video.height,
+      duration: video.duration,
+      seed: video.seed,
+      seconds: video.seconds,
+    }],
+    modelId: preset.repo,
+    cancelled: job.cancelRequested === true || queue.disposed,
+  }
+}
+
+
+export async function generate(queue, job) {
+  const { endpoint, token } = queue.session.connection()
+  if (!endpoint || !token) throw Object.assign(new Error('远端连接不可用'), { code: 'session_absent' })
+  const signal = queue.abortController.signal
+
+  const params = job.params
+  const tool = job.tool ?? 'generate'
+  // 高清放大、图生 3D 与工坊 GPU 算子都固定只出一份（远端是独立分支，不按 count 拆批）。
+  const total = tool === 'upscale' || tool === MESH3D.op || WORKSHOP_TOOLS.includes(tool) ? 1 : params.count
+  const results = await queue.retainedResults(job)
+  let modelId = null
+  // 参考图只在进入生成时解析一次：多张出图共用同一张垫图（不重复读盘 / 编码）。
+  const referencePayload = await queue.resolveReferencePayload(job)
+  // 原生参考图同理：整批 count 共用一个 referenceImages 数组（读盘 + base64 只做一次）。
+  const referenceImagesPayload = await queue.resolveReferenceImagesPayload(job)
+  // 进入远端调用即给出 0/N 的结构化进度，客户端不用等第一次轮询才有进度数据。
+  job.progress = { done: 0, total }
+  // 协议 v2：能力协商通过才请求二进制产物；旧 daemon 自动回退 inline（行为不变）。
+  const binary = queue.remoteBinaryEnabled()
+  // 每个远端 job 有完整等待窗口；下载和前面几张不会吃掉后续图片的预算。
+  const deadline = Date.now() + queue.generationBudgetMs(job)
+
+  if (tool === 'upscale') {
+    // 源图在入队时已校验；执行阶段读盘失败会走 resolveReferencePayload 的 invalid_path。
+    if (!referencePayload?.image_b64) {
+      throw Object.assign(new Error('高清放大缺少源图'), { code: 'invalid_request' })
+    }
+    // 合作式中止点：还没提交远端任务时取消，直接按 cancelled 收尾（与逐张循环的 break 同义）。
+    if (job.cancelRequested || queue.disposed) {
+      return { results, modelId: null, cancelled: true }
+    }
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) throw queue.generateTimeoutError(job)
+
+    // 远端只接受 tool + 源图：不读 pipeline / tasks / strength（幂等键与逐张提交同规则）。
+    const payload = {
+      tool: 'upscale',
+      modelId: UPSCALE.id,
+      jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
+      reference: { image_b64: referencePayload.image_b64 },
+    }
+    if (binary) payload.result_mode = 'binary'
+    const response = await queue.runRemoteImage(job, payload, { endpoint, token, total, done: 0, remainingMs })
+    const prepared = binary
+      ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+      : response.results
+    results.push(...(Array.isArray(prepared) ? prepared : []))
+    modelId = response.model_id ?? UPSCALE.id
+    job.progress = { done: results.length, total }
+    return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
+  }
+
+  if (tool === MESH3D.op) {
+    // 图生 3D（M4.4a）：与 upscale 同构的独立分支——1 个任务、不读扩散 pipeline；
+    const remoteTools = queue.remoteCapabilities()?.tools
+    if (Array.isArray(remoteTools) && !remoteTools.includes(MESH3D.op)) {
+      throw Object.assign(new Error('当前 Worker 未提供 3D 几何生成，请更新 Worker 后重试'), { code: 'load_failed' })
+    }
+    const meshModelId = job.mesh3dModel ?? job.presetId
+    const offeredModels = queue.remoteCapabilities()?.mesh3d?.models
+    if (Array.isArray(offeredModels) && offeredModels.length > 0 && !offeredModels.some((item) => item?.id === meshModelId)) {
+      throw Object.assign(new Error(`当前 Worker 未提供 ${meshModelId}；请连接支持该模型的 Worker 或选择已有模型`), { code: 'load_failed' })
+    }
+    if (meshModelId === 'trellis2-4b' && (!Array.isArray(offeredModels) || !offeredModels.some((item) => item?.id === meshModelId))) {
+      throw Object.assign(new Error('TRELLIS.2 需要 Worker 明确上报该模型能力，请连接独立 TRELLIS.2 Worker'), { code: 'load_failed' })
+    }
+    if (job.mesh3dTexture === true && !queue.remoteSupportsMesh3dTexture(job.mesh3dModel ?? job.presetId)) {
+      throw Object.assign(
+        new Error('当前 Worker 仅支持几何白模；带贴图的 PBR 需要切换到 24GB+ 3D devel Worker'),
+        { code: 'load_failed' },
+      )
+    }
+    // 远端载荷固定为 `{ tool, model, reference:{image_b64}, mesh3d:{model,targetFaces,texture} }`，
+    // 返回 1 个 `.glb`（inline 走 `glb_b64`，binary 走 `/artifact`）。
+    if (!referencePayload?.image_b64) {
+      throw Object.assign(new Error('图生 3D 缺少源图'), { code: 'invalid_request' })
+    }
+    if (job.cancelRequested || queue.disposed) {
+      return { results, modelId: null, cancelled: true }
+    }
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) throw queue.generateTimeoutError(job)
+
+    const meshModel = job.mesh3dModel ?? job.presetId
+    const payload = {
+      tool: MESH3D.op,
+      // 与工坊算子同一口径：顶层 model 与 mesh3d.model 同时下发（daemon 校验两者一致），
+      // 顶层 model 用于日志 / 展示，mesh3d 块承载网格参数。
+      model: meshModel,
+      jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
+      reference: { image_b64: referencePayload.image_b64 },
+      mesh3d: {
+        model: meshModel,
+        targetFaces: Number.isFinite(job.mesh3dTargetFaces)
+          ? job.mesh3dTargetFaces
+          : MESH3D.targetFaces.default,
+        texture: job.mesh3dTexture === true,
+      },
+    }
+    // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
+    if (binary) payload.result_mode = 'binary'
+    const response = await queue.runRemoteImage(job, payload, { endpoint, token, total, done: 0, remainingMs })
+    const prepared = binary
+      ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+      : response.results
+    // 结果归一：数量必须为 1 并补齐 mediaType，落盘侧据此写 01.glb。
+    results.push(...normalizeMesh3dResults(prepared))
+    modelId = response.model_id ?? job.modelId
+    job.progress = { done: results.length, total }
+    return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
+  }
+
+  if (WORKSHOP_TOOLS.includes(tool)) {
+    // 工坊 GPU 算子（M4.2a / M4.2b）：与 upscale 同构的独立分支——1 个任务、不读扩散
+    // pipeline；远端载荷固定为 `{ tool, model, reference:{image_b64}, workshop:{model,steps} }`。
+    // remove-bg 返回 1 个 channel='cutout' 结果，pbr 返回 4 个固定顺序的通道结果。
+    if (!referencePayload?.image_b64) {
+      throw Object.assign(new Error('工坊算子缺少源图'), { code: 'invalid_request' })
+    }
+    if (job.cancelRequested || queue.disposed) {
+      return { results, modelId: null, cancelled: true }
+    }
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) throw queue.generateTimeoutError(job)
+
+    const workshopModel = job.workshopModel ?? job.presetId
+    const workshopSteps = Number.isFinite(job.workshopSteps) ? job.workshopSteps : 0
+    const workshopOptions = job.workshopOptions && typeof job.workshopOptions === 'object'
+      ? job.workshopOptions
+      : undefined
+    const payload = {
+      tool,
+      // 模型 id（Host 契约里的 'rmbg-2.0' / 'birefnet' / 'marigold' / 'chord'）与
+      // workshop 块同时下发：daemon 按 workshop 块做白名单与步数校验，model 用于展示/日志。
+      model: workshopModel,
+      jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
+      reference: { image_b64: referencePayload.image_b64 },
+      workshop: {
+        model: workshopModel,
+        steps: workshopSteps,
+        ...(workshopOptions ? { options: workshopOptions } : {}),
+      },
+    }
+    // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
+    if (binary) payload.result_mode = 'binary'
+    const response = await queue.runRemoteImage(job, payload, { endpoint, token, total, done: 0, remainingMs })
+    const prepared = binary
+      ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+      : response.results
+    // 结果归一：把 channel 按契约顺序排好（inline / binary 两种 result_mode 都覆盖，
+    // binary 时 daemon 元数据缺 channel 也能按 artifact 顺序映射回来），再交给 saveJobOutput。
+    results.push(...normalizeWorkshopResults(prepared, tool))
+    modelId = response.model_id ?? job.modelId
+    job.progress = { done: results.length, total }
+    return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
+  }
+
+  const preset = presetById(job.presetId)
+  if (job.control && queue.remoteCapabilities()?.control !== true) {
+    throw Object.assign(
+      new Error('当前 Worker 未上报 ControlNet 能力，请更新 Worker 镜像后重试'),
+      { code: 'capability_missing' },
+    )
+  }
+  if (job.runtimePlan && queue.remoteCapabilities()?.maintained_plans !== true) {
+    throw Object.assign(new Error('当前 Worker 不支持固定执行方案，请更新 Worker 后重试'), { code: 'capability_missing' })
+  }
+  if (job.params.lora && job.provider !== 'local-gpu' && preset.pipeline.loader !== 'flux2' && queue.remoteCapabilities()?.style_lora !== true) {
+    throw Object.assign(new Error('当前 Worker 镜像尚不支持此模型的风格 LoRA，请更新 Worker 镜像后重试'), { code: 'capability_missing' })
+  }
+  for (let index = results.length; index < total; index += 1) {
+    // 合作式中止点：一张开始前检查取消标记，置位后剩余张数不再提交。
+    if (job.cancelRequested || queue.disposed) break
+
+    const remainingMs = queue.generationBudgetMs(job)
+    job.progress = { done: results.length, total }
+    job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
+
+    const payload = queue.taskPayload(job, preset, index, referencePayload, referenceImagesPayload, binary ? 'binary' : 'inline')
+    try {
+      const response = await queue.runRemoteImage(job, payload, {
+        endpoint,
+        token,
+        total,
+        done: results.length,
+        remainingMs,
+      })
+
+      const prepared = binary
+        ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+        : response.results
+      // Older local bridges omit per-image seeds. The submitted task remains
+      // the authoritative fallback for each separately generated image.
+      results.push(...(Array.isArray(prepared) ? prepared.map(item => ({
+        ...item, seed: item.seed ?? payload.tasks[0].seed,
+      })) : []))
+      modelId = response.model_id ?? modelId ?? preset.repo
+      // Keep the final sampling progress while receiving/saving this image.
+      // runRemoteImage resets it before the next remote task starts.
+      job.progress = { ...job.progress, done: results.length, total }
+      job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
+    } catch (error) {
+      // 后续图片失败也保留已经接回的图片，临时产物在 runNext 收尾前仍可读取。
+      if (results.length > 0 && !queue.disposed) {
+        job.finishedAt = isoNow()
+        job.seconds = Math.round((Date.now() - Date.parse(job.startedAt)) / 100) / 10
+        job.output = await saveJobOutput(queue.ctx, job, results)
+        job.modelId = modelId ?? job.modelId
+      }
+      throw error
+    }
+  }
+
+  return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
+}

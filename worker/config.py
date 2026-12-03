@@ -362,11 +362,11 @@ LIMIT_NESTED_KEYS = ("workshop",)
 
 # 嵌套块里的非数值清单字段：注入契约给了同类型的值就整体覆盖
 # （通道清单；3D / 深度模型目录）。
-LIMIT_LIST_KEYS = ("channels", "models")
+LIMIT_LIST_KEYS = ("channels", "models", "modes")
 
 # 顶层模型约束表是「按模型 id 的完整快照」，不能逐键递归合并：注入契约里缺一个字符串
 # （loader/base）时，逐键合并会把它丢掉，只留下数字字段，最终按 loader+base 匹配失败。
-LIMIT_ATOMIC_KEYS = ("models",)
+LIMIT_ATOMIC_KEYS = ("models", "weights")
 
 
 def contract_limits() -> dict | None:
@@ -465,7 +465,12 @@ def request_body_limit() -> int:
         count, per_image = 0, 0
     if count > 0 and per_image > 0:
         image_bytes = count * per_image
-    shape_bytes = max(reference_bytes, image_bytes, _limit_max_bytes("mesh3d"))
+    shape_bytes = max(
+        reference_bytes,
+        image_bytes,
+        _limit_max_bytes("mesh3d"),
+        _limit_max_bytes("control"),
+    )
     if shape_bytes <= 0:
         return base
     # base64 每 3 字节膨胀成 4 字符；再留 1MB 给 tasks / prompt / jobId 等 JSON 字段。

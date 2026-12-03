@@ -18,7 +18,7 @@ import {
   localGpuAssetsForPreset,
   localGpuModelStateOf,
   localGpuNeededBytesOf,
-} from '../../../shared/local-gpu-assets.js'
+} from '../../../shared/local-gpu-ui.js'
 import { runConditionsOf } from '../../logic/runConditions.js'
 import { autoSwitchProviderOf } from '../../logic/providerSelection.js'
 import { formatSeconds, formatText } from '../../logic/format.js'

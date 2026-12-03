@@ -33,7 +33,8 @@
  * 鉴权与其它 /api 路由一致（由 http-server 层统一校验 Bearer Token）。
  */
 
-import { LIMITS, presetById, publicPresets } from '../../shared/contract.js'
+import { LIMITS } from '../../shared/contract.js'
+import { presetById, publicPresets } from '../../shared/models.js'
 import { presetAvailableForProvider, supportsReferenceOf } from '../../shared/models-guide.js'
 import { resolveVariant } from '../../shared/variants.js'
 import { historyMessages } from '../../shared/validation.js'

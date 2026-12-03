@@ -12,7 +12,8 @@
  * `shared/models-guide.js`，配方来自 `shared/recipes.js`。
  */
 
-import { DEFAULT_PRESET, LIMITS, PRESETS, UPSCALE, presetById } from './contract.js'
+import { LIMITS, UPSCALE } from './contract.js'
+import { DEFAULT_PRESET, PRESETS, presetById } from './models.js'
 import { LORA_SCALE_BOUNDS, styleLoraCatalogText } from './game-styles.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor } from './image-providers.js'
 import { modelCatalogText, modelUsageLine } from './models-guide.js'

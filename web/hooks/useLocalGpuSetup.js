@@ -10,7 +10,7 @@ import {
   deleteLocalGpuModel,
   fetchLocalGpuSetup,
 } from '../api/localModels.js'
-import { localGpuModelKeyOf } from '../../shared/local-gpu-assets.js'
+import { localGpuModelKeyOf } from '../../shared/local-gpu-ui.js'
 import { React } from '../runtime.js'
 
 const ACTIVE_PHASES = new Set(['probing', 'checking', 'downloading', 'saving'])

@@ -19,7 +19,8 @@
 
 import { randomBytes } from 'node:crypto'
 
-import { PRESETS, SALAD, TIMEOUTS } from '../../shared/contract.js'
+import { SALAD, TIMEOUTS } from '../../shared/contract.js'
+import { PRESETS } from '../../shared/models.js'
 import { httpText } from '../net.js'
 import { requestLogs } from '../remote.js'
 import { logText } from '../redact.js'

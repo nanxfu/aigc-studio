@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "default": {
+    "variantId": "",
+    "label": "WAI-NSFW-Illustrious v14",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K_M",
+    "precisionTier": "q4",
+    "minVramMb": 3600,
+    "loader": "sdxl",
+    "splitDiffusion": true,
+    "sampling": {
+      "sampleMethod": "euler_a",
+      "scheduler": "discrete"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "ref": "wainsfwillustrious_v140_q4_k_m-9cc4feb3"
+      },
+      {
+        "key": "clipLPath",
+        "ref": "wainsfwillustrious_v140_clip_l-f7e1ab01"
+      },
+      {
+        "key": "clipGPath",
+        "ref": "wainsfwillustrious_v140_clip_g-590704fc"
+      },
+      {
+        "key": "vaePath",
+        "ref": "sdxl-vae-fp16-fix-235745af"
+      }
+    ]
+  },
+  "variants": [
+    {
+      "variantId": "local-q8",
+      "label": "WAI-NSFW-Illustrious v14 Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0",
+      "precisionTier": "q8",
+      "minVramMb": 4800,
+      "loader": "sdxl",
+      "splitDiffusion": true,
+      "sampling": {
+        "sampleMethod": "euler_a",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "wainsfwillustrious_v140_q8_0-9b71b471"
+        },
+        {
+          "key": "clipLPath",
+          "ref": "wainsfwillustrious_v140_clip_l-f7e1ab01"
+        },
+        {
+          "key": "clipGPath",
+          "ref": "wainsfwillustrious_v140_clip_g-590704fc"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    },
+    {
+      "variantId": "quality-fp16",
+      "label": "WAI-NSFW-Illustrious v14 FP16",
+      "available": true,
+      "mode": "quality",
+      "precision": "FP16",
+      "precisionTier": "full",
+      "minVramMb": 7500,
+      "loader": "sdxl",
+      "splitDiffusion": false,
+      "sampling": {
+        "sampleMethod": "euler_a",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "wainsfwillustrious_v140-bdb59bac"
+        },
+        {
+          "key": "vaePath",
+          "ref": "sdxl-vae-fp16-fix-235745af"
+        }
+      ]
+    }
+  ]
+}

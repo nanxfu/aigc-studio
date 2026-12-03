@@ -139,6 +139,7 @@ class JobStore:
         tool: str = "generate",
         reference_images: dict | None = None,
         result_mode: str = "inline",
+        control: dict | None = None,
     ):
         """入队；``job_id`` 命中已有 job 时原样返回（幂等，不重复入队）。
 
@@ -169,6 +170,7 @@ class JobStore:
                 reference_images=(
                     dict(reference_images) if reference_images is not None else None
                 ),
+                control=dict(control) if control is not None else None,
                 result_mode=str(result_mode or "inline"),
             )
             self._jobs[job.job_id] = job
@@ -181,6 +183,8 @@ class JobStore:
             elif job.reference_images is not None:
                 count = len(job.reference_images.get("items") or [])
                 reference_note = f"，带原生参考图 {count} 张"
+            elif job.control is not None:
+                reference_note = f"，带 ControlNet {job.control.get('mode') or 'control'}"
             log(
                 f"[job] 入队 {job.job_id}（tool={job.tool}，tasks={job.total}，排队 {queue_len}"
                 f"{reference_note}）"
@@ -267,6 +271,11 @@ class JobStore:
         """原生参考图解码完成后释放原始字节（job 公开视图不含参考图）。"""
         with self._lock:
             job.reference_images = None
+
+    def clear_control(self, job: Job) -> None:
+        """ControlNet 控制图解码完成后释放原始字节（不进入公开 payload）。"""
+        with self._lock:
+            job.control = None
 
     def finish(self, job: Job, status: str, error: dict | None = None) -> float:
         """置终态、记结束时间、进淘汰队列并顺带淘汰；返回收尾时刻（供调用方刷新活动时间）。"""

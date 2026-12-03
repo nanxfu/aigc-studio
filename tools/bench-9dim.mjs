@@ -15,7 +15,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { PRESETS } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { SessionManager } from '../server/session.js'
 import { fetchHealth, requestGenerate } from '../server/remote.js'
 import { saveJobOutput } from '../server/output.js'

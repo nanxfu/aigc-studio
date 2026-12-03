@@ -81,6 +81,7 @@ class HealthPayloadTest(DaemonUnitTest):
         # 阶段 0：cpuOffload 压测口径（模式 / 来源 / 当前管线实际值）。
         "cpu_offload",
         "worker_profile",
+        "execution_environment",
     }
 
     def test_fields_are_complete(self) -> None:
@@ -327,6 +328,7 @@ class HealthLockOrderTest(DaemonUnitTest):
                 "hardware",
                 "cpu_offload",
                 "worker_profile",
+                "execution_environment",
             },
         )
 

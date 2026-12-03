@@ -15,7 +15,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describeJob, registerTools } from '../server/tools.js'
-import { LIMITS, PRESETS, RATIO_IDS, UPSCALE } from '../shared/contract.js'
+import { LIMITS, RATIO_IDS, UPSCALE } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor } from '../shared/image-providers.js'
 import {
   RECIPES,

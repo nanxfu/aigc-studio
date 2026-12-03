@@ -376,6 +376,11 @@ class ExecuteJobReferenceImagesTest(DaemonUnitTest):
             reference_strength=None,
             mask_image=None,
             reference_images=None,
+            control_image=None,
+            control_mode=None,
+            control_strength=None,
+            control_end=None,
+            control_invert=None,
             on_step=None,
             on_preview=None,
         ):

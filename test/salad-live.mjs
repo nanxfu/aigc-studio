@@ -17,7 +17,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { PRESETS } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { createSaladApi, createSaladProvider, pickSaladGpu, requiredVramGbOf, saladResourcesFor } from '../server/providers/salad.js'
 import { probeWorkerConnection } from '../server/providers/worker-connection.js'
 import { workspaceContext } from './helpers/fake-context.mjs'

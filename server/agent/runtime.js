@@ -27,6 +27,25 @@ import { DEFAULT_PRESET } from '../../shared/contract.js'
 const DEFAULT_MAX_STEPS = 6
 const EXPLORE_GEN_TOOLS = new Set(['imagen_generate', 'imagen_batch', 'imagen_upscale'])
 const MAX_POST_BUDGET_TURNS = 2
+const THINKING_LEVELS = ['minimal', 'low', 'medium', 'high']
+/**
+ * 创作助手未配置思考档位时的默认值。
+ *
+ * 助手对话要在「有基本推理」与「首字延迟」之间取平衡：`off` 会让需要多步判断的
+ * 提案 / 改词直接凭直觉回答，`medium` 以上又明显拖慢流式响应。模型支持思考时默认
+ * 走 `low`；显式配置 `off` 或模型不支持思考时保持关闭。
+ */
+const DEFAULT_THINKING_LEVEL = 'low'
+
+/** 解析本轮应传给 pi-ai 的思考档位：显式配置优先，未配置时给助手一个轻量默认档。 */
+function thinkingLevelOf(target) {
+  const configured =
+    typeof target?.config?.reasoningEffort === 'string' ? target.config.reasoningEffort.trim() : ''
+  if (THINKING_LEVELS.includes(configured)) return configured
+  if (configured === 'off') return 'off'
+  return target?.model?.reasoning ? DEFAULT_THINKING_LEVEL : 'off'
+}
+
 /** 估算一次生图工具调用会消耗的探索预算张数。 */
 function requestedExploreCount(toolName, args) {
   if (toolName === 'imagen_batch') return Array.isArray(args?.items) ? args.items.length : 0
@@ -155,10 +174,7 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
     const hasTrailingUser = last && last.role === 'user'
     const seedMessages = hasTrailingUser ? agentMessages.slice(0, -1) : agentMessages
 
-    const thinkingLevel =
-      target.model.reasoning && ['minimal', 'low', 'medium', 'high'].includes(target.config.reasoningEffort)
-        ? target.config.reasoningEffort
-        : 'off'
+    const thinkingLevel = thinkingLevelOf(target)
 
     // M3.5 Phase C：探索预算护栏。授权后客户端下发 exploreBudget，运行时强制计数：
     //  - 探索模式的步数上限放大到 maxRounds × 每轮典型步数（查配方/生图/看图/改词），但不无限；

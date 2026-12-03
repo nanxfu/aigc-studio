@@ -43,6 +43,7 @@ const PYTHON = 'python'
  * 无 Electron 二进制时用例内部 SKIP 并返回 0。
  */
 const hostGroup = [
+  'electron-refactor.mjs',
   'server-host.mjs',
   'native-bridge-path-safety.mjs',
   'local-gpu-stability.mjs',

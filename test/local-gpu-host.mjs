@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { readLocalGpuConfig } from '../server/local-gpu/config.js'
-import { PRESETS } from '../shared/contract.js'
+import { PRESETS } from '../shared/models.js'
 import { createMaskPng } from './helpers/image-fixture.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))

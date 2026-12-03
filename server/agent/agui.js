@@ -12,7 +12,8 @@
  * 工具只做「归一 + 返回卡片数据」，不提交任何 GPU 任务。
  */
 
-import { DEFAULT_PRESET, INTENT, LIMITS, PRESETS, RATIO_IDS, presetById } from '../../shared/contract.js'
+import { INTENT, LIMITS, RATIO_IDS } from '../../shared/contract.js'
+import { DEFAULT_PRESET, PRESETS, presetById } from '../../shared/models.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor, cloudPresetById } from '../../shared/image-providers.js'
 import { promptMaxCharsOf, presetAvailableForProvider, presetProvidersOf } from '../../shared/models-guide.js'
 import { resolveVariant } from '../../shared/variants.js'

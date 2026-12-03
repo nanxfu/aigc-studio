@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { localGpuModelStateOf, localGpuNeededBytesOf } from '../../../shared/local-gpu-assets.js'
+import { localGpuModelStateOf, localGpuNeededBytesOf } from '../../../shared/local-gpu-ui.js'
 import { downloadProgressOf, formatTransferBytes } from '../../logic/download.js'
 import { formatText } from '../../logic/format.js'
 import { Icon } from '../icons.jsx'

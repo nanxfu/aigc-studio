@@ -15,6 +15,7 @@ import {
 import { writeFileAtomic } from '../fs-atomic.js'
 import { fileBytes, prepareAsset, validAsset } from './assets.js'
 import { readLocalGpuConfig, removeLocalGpuModelConfig, saveLocalGpuConfig } from './config.js'
+import { ensureLocalControlNet, localControlNetState } from './controlnet.js'
 import { localGpuEngineReady, prepareLocalGpuEngine } from './engine.js'
 import { listDevicesWithServer, pickPreferredDevice } from './probe.js'
 
@@ -82,6 +83,7 @@ export function createLocalGpuSetup({
     : { ...modelAssets, ...(modelAssets === LOCAL_GPU_MODEL_ASSETS ? LOCAL_GPU_VARIANT_ASSETS : {}) }
   let state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
   let active = null
+  let controlActive = null
   let backendCache = ''
   let nvidiaCache = null
   let lastSetupState = null
@@ -346,6 +348,35 @@ export function createLocalGpuSetup({
     return request
   }
 
+  async function prepareControlNet(presetId = '', variantId = '') {
+    await restore()
+    if (active) return { ok: false, busy: true, message: '另一个本机模型正在准备，请等待完成。' }
+    if (controlActive) return controlActive
+    const targetId = presetId || state.presetId || LOCAL_GPU_PRESET
+    const dir = modelsDir() || (root ? join(root, 'models') : '')
+    if (!dir) return { ok: false, message: '本机模型目录不可用' }
+    const controller = new AbortController()
+    const task = ensureLocalControlNet(targetId, {
+      modelsDir: dir,
+      variantId,
+      download,
+      hfToken: getHfToken() || '',
+      signal: controller.signal,
+      log,
+    }).then(() => localControlNetState(targetId, { modelsDir: dir, variantId }))
+      .finally(() => { controlActive = null })
+    controlActive = task
+    return task
+  }
+
+  function snapshotControlNet(presetId = '', variantId = '') {
+    const dir = modelsDir() || (root ? join(root, 'models') : '')
+    return localControlNetState(presetId || state.presetId || LOCAL_GPU_PRESET, {
+      modelsDir: dir,
+      variantId,
+    })
+  }
+
   async function startUnlocked(presetId = '', variantId = '') {
     presetId = localGpuModelKeyOf(presetId, variantId)
     await restore()
@@ -541,5 +572,9 @@ export function createLocalGpuSetup({
     await active.promise
   }
 
-  return { snapshot, start, ensure, cancel, removeModel, dispose, restore, busy: () => Boolean(active) }
+  return {
+    snapshot, start, ensure, cancel, removeModel, dispose, restore,
+    prepareControlNet, snapshotControlNet,
+    busy: () => Boolean(active || controlActive),
+  }
 }
