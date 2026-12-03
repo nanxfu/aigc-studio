@@ -1,6 +1,6 @@
 # TRELLIS.2 4B 接入（2026-12-03）
 
-> **状态：512/2K PBR 实机闭环验收通过。** 独立镜像构建/公开发布、RTX 3090 五次实际 PBR、同节点 2D→PBR→2D、五份实际 GLB 浏览器预览与清理均通过。盾牌/雕塑/机器人三题材已复核；UV 接缝和非水密拓扑仍需后处理，保留实验版。TRELLIS.2 使用同一公开包下独立构建的 `trellis2-sha-*` 标签，普通 Hunyuan 标签不包含其运行时。
+> **状态：512/2K PBR 实机闭环验收通过。** 独立镜像构建/公开发布、RTX 3090 五次实际 PBR、同节点 2D→PBR→2D、五份实际 GLB 浏览器预览与清理均通过。盾牌/雕塑/机器人三题材已复核；UV 接缝和非水密拓扑仍需后处理，保留实验版。TRELLIS.2 使用同一公开包下独立构建的 `trellis2-sha-*` 与 `trellis2-slim-sha-*` 标签，普通 Hunyuan 标签不包含其运行时。
 
 原镜像构建、性能、实际质量、产物哈希与清理证据在 [`TRELLIS2_GPU_VALIDATION_20261203.md`](TRELLIS2_GPU_VALIDATION_20261203.md)。后续多阶段镜像 **3.787 GB / 减少 52.25%** 已通过同配置五次 PBR 与预览复测，当前瘦身版本为 `trellis2-slim-sha-0d830ac`，详见 [`瘦身验收`](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。下文首版性能数字保留原基线口径。
 
@@ -28,7 +28,7 @@ TRELLIS.2 多阶段 runtime 瘦身已完成构建、体积和真实 GPU 复测�
 
 [`Dockerfile.trellis2`](../worker/deploy/Dockerfile.trellis2) 固定 torch 2.6.0 + CUDA 12.4 ABI，devel 阶段独立构建 `CuMesh`、`FlexGEMM`、`o-voxel`、Flash Attention 和 nvdiffrast，新增匹配 runtime 阶段交付。源码/submodule 使用固定 Git commit；主源码同时核验归档 SHA-256，构建结束真实 import 原生扩展。`nvdiffrec` 与 HDR/视频渲染不在当前 GLB 导出路径中，未增加这部分依赖。新 runtime 交付方式的构建/实机结果以瘦身记录为准，不沿用旧镜像的验收结论。
 
-原生构建脚本为 [`build-trellis2.py`](../worker/deploy/build-trellis2.py)。通过 [`worker-trellis2-image.yml`](../.github/workflows/worker-trellis2-image.yml) 手动触发构建，可选择是否推送实验镜像，避免普通 Worker 改动时自动编译整套 CUDA 依赖。本机没有 Docker，已通过隔离验收分支的 GitHub Actions 完成真实原生编译/发布/检查。已验收镜像为 `ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-19df525`，固定 digest `sha256:3ab0d6869dacd6f68980b136a4d67152c4ed1f5a4526da8f83b4ffe8e193a72a`，压缩约 7.931 GB。见 [构建 CI](https://github.com/nanxfu/aigc-studio/actions/runs/46962730365) 与专项实机报告。
+原生构建脚本为 [`build-trellis2.py`](../worker/deploy/build-trellis2.py)。通过 [`worker-trellis2-image.yml`](../.github/workflows/worker-trellis2-image.yml) 手动触发构建，可选择是否推送实验镜像，避免普通 Worker 改动时自动编译整套 CUDA 依赖。本机没有 Docker，已通过隔离验收分支的 GitHub Actions 完成真实原生编译/发布/检查。原基线镜像为 `ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-19df525`，固定 digest `sha256:3ab0d6869dacd6f68980b136a4d67152c4ed1f5a4526da8f83b4ffe8e193a72a`，压缩约 7.931 GB。见 [原构建 CI](https://github.com/nanxfu/aigc-studio/actions/runs/46962730365) 与专项实机报告。当前已验收瘦身镜像为 `ghcr.io/nanxfu/aigc-worker-3d:trellis2-slim-sha-0d830ac`，固定 digest `sha256:2815203a4590a9479f748c9d8b034e4cf5d1c8cf296599bff8cef05d45207d46`；压缩 3.787 GB，原 digest 保留回退。
 
 Salad 下复测已验收配置的命令如下（消耗云 GPU 配额，固定镜像 digest；本轮成功实机证据来自 Vast）：
 

@@ -12,7 +12,8 @@
 | 官方 PyTorch 2.6.0 / CUDA 12.4 devel | 7.391 GB |
 | `aigc-worker:manual-f310715` | 3.414 GB |
 | `aigc-worker-3d:sha-5772b40` | 7.619 GB |
-| `aigc-worker-3d:trellis2-sha-19df525` | 7.931 GB |
+| `aigc-worker-3d:trellis2-sha-19df525`（原基线） | 7.931 GB |
+| `aigc-worker-3d:trellis2-slim-sha-0d830ac`（已验收） | 3.787 GB |
 
 Hunyuan PBR 镜像的 7.391 GB（97.01%）直接继承官方 devel 基底；项目新增层仅 0.228 GB。主要层为 `/opt/conda`（3.276 GB）、系统 CUDA 库（1.374 GB）、CUDA 开发库/编译工具/性能分析工具（2.646 GB）。本机分层报告保存在 `.tmp/worker-image-size-audit/`，按仓库约定忽略。
 
@@ -35,7 +36,7 @@ TRELLIS.2 已验收基线 digest 为 `sha256:3ab0d6869dacd6f68980b136a4d67152c4e
 
 ## 4. 建议实施顺序
 
-先处理 TRELLIS.2 的构建中间文件与最终 runtime 层，完成冷启动/首次 JIT/五样本复测，再将验证过的构建方式用于 Hunyuan。比较压缩下载量、解压体积、节点拉取时间和推理表现；降低镜像体积不等同于缩短模型装配时间，后者单独优化。
+TRELLIS.2 的最终 runtime 层、冷缓存 JIT 与五样本复测已完成。下一步将验证过的构建方式用于 Hunyuan，再优化连续请求的模型装配。比较压缩下载量、解压体积、节点拉取时间和推理表现；降低镜像体积不等同于缩短模型装配时间，后者单独优化。
 
 ## 5. 本轮执行顺序（2026-12-03）
 
