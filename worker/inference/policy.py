@@ -32,6 +32,33 @@ CPU_OFFLOAD_MODES = ("auto", "on", "off")
 DEFAULT_MODE = "auto"
 SPEC_KEY = "cpuOffload"
 
+# Offload gradient. ``sequential_cpu_offload`` remains available only when a
+# caller explicitly asks for it; it is never selected by ``auto``.
+OFFLOAD_STRATEGIES = (
+    "cuda",
+    "model_cpu_offload",
+    "group_offload",
+    "sequential_cpu_offload",
+)
+OFFLOAD_SPEC_KEYS = ("offload", "offloadStrategy", "offloadMode")
+
+_OFFLOAD_ALIASES = {
+    "auto": None,
+    "cuda": "cuda",
+    "full": "cuda",
+    "full_cuda": "cuda",
+    "none": "cuda",
+    "model": "model_cpu_offload",
+    "model_cpu_offload": "model_cpu_offload",
+    "model-level": "model_cpu_offload",
+    "group": "group_offload",
+    "group_offload": "group_offload",
+    "block": "group_offload",
+    "block_level": "group_offload",
+    "sequential": "sequential_cpu_offload",
+    "sequential_cpu_offload": "sequential_cpu_offload",
+}
+
 # shell / docker compose 里常见的写法：接受 true/false/1/0/yes/no，避免"配了但不生效"。
 _ALIASES = {
     "auto": "auto",
@@ -158,3 +185,108 @@ def cpu_offload_payload(*, effective=None) -> dict:  # noqa: ANN001
         "source": source,
         "effective": effective if isinstance(effective, bool) else None,
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 显存 Offload 梯度
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _peak_vram_mb(spec: dict) -> float | None:
+    for key in ("peakVramMb", "peak_vram_mb", "estimatedVramMb", "estimated_vram_mb"):
+        value = spec.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return float(value)
+    return None
+
+
+def explicit_offload_strategy(spec: dict) -> str | None:
+    """Parse an explicit offload override; invalid/auto values return ``None``."""
+    if not isinstance(spec, dict):
+        return None
+    raw = None
+    for key in OFFLOAD_SPEC_KEYS:
+        if spec.get(key) is not None:
+            raw = spec.get(key)
+            break
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return "cuda" if raw is False else None
+    text = str(raw).strip().lower().replace("-", "_").replace(" ", "_")
+    return _OFFLOAD_ALIASES.get(text)
+
+
+def select_offload_strategy(
+    spec: dict,
+    *,
+    total_vram_mb: float | None = None,
+    free_vram_mb: float | None = None,
+    host_ram_gb: float | None = None,
+) -> str:
+    """Choose the least aggressive placement that still fits.
+
+    Explicit user/asset settings win:
+
+    * an explicit ``offload``/``offloadStrategy`` string is honored as-is;
+    * ``cpuOffload: false`` always means full CUDA;
+    * ``cpuOffload: true`` always means CPU offload, but the level is picked
+      from available VRAM (model-level for >=16 GB, block-level group offload
+      below that).  ``sequential_cpu_offload`` is never selected automatically.
+
+    Without an explicit ``cpuOffload``, a known peak-VRAM estimate lets the
+    selector keep the model fully on CUDA when it fits, and otherwise choose a
+    safe offload level.  Legacy specs with no estimate retain the old full-CUDA
+    behavior rather than guessing.
+    """
+    explicit = explicit_offload_strategy(spec)
+    if explicit:
+        return explicit
+    cpu_offload = spec.get("cpuOffload")
+    if cpu_offload is False:
+        return "cuda"
+    peak_mb = _peak_vram_mb(spec)
+    margin_mb = 512.0
+    fits = (
+        peak_mb is not None
+        and free_vram_mb is not None
+        and float(free_vram_mb) >= peak_mb + margin_mb
+    )
+    if cpu_offload is not True:
+        if peak_mb is None:
+            return "cuda"
+        if fits:
+            return "cuda"
+    low_vram = False
+    if isinstance(total_vram_mb, (int, float)) and not isinstance(total_vram_mb, bool):
+        low_vram = float(total_vram_mb) < 16 * 1024
+    elif isinstance(free_vram_mb, (int, float)) and not isinstance(free_vram_mb, bool):
+        low_vram = float(free_vram_mb) < 16 * 1024
+    if low_vram:
+        return "group_offload"
+    return "model_cpu_offload"
+
+
+def gpu_vram_mb() -> tuple[float | None, float | None]:
+    """Best-effort ``(total, free)`` CUDA VRAM values in MiB."""
+    try:
+        import torch
+
+        cuda = getattr(torch, "cuda", None)
+        if cuda is None or not cuda.is_available():
+            return None, None
+        free = total = None
+        try:
+            free_bytes, total_bytes = cuda.mem_get_info()
+            free = float(free_bytes) / (1024**2)
+            total = float(total_bytes) / (1024**2)
+        except Exception:
+            pass
+        if total is None:
+            try:
+                total = float(cuda.get_device_properties(0).total_memory) / (1024**2)
+            except Exception:
+                total = None
+        return total, free
+    except Exception:
+        return None, None

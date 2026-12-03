@@ -15,10 +15,195 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import tempfile
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from cache_ops import pipeline_repos
+
+HASH_CACHE_ENV = "AIGC_WORKER_HASH_CACHE"
+HASH_CACHE_VERSION = 1
+HASH_CACHE_MAX_ENTRIES = 4096
+DEFAULT_HASH_CACHE_PATH = Path(tempfile.gettempdir()) / "aigc-worker-file-hashes.json"
+
+
+def _file_identity(path: Path) -> dict:
+    """Small, comparable identity record for a regular file.
+
+    ``st_ino`` is not available on every filesystem/Windows shim.  When it is
+    missing (or reported as zero) we fall back to path + mtime + size plus
+    ctime, which still invalidates on ordinary replacements and rewrites.  A
+    file whose metadata is unchanged through an in-place write cannot be
+    distinguished by this cache; that is the same contract as the local-gpu
+    plan index and is why callers re-stat before/after hashing.
+    """
+    stat = path.stat()
+    inode = getattr(stat, "st_ino", None)
+    inode = inode if isinstance(inode, int) and inode != 0 else None
+    device = getattr(stat, "st_dev", None)
+    device = device if isinstance(device, int) else None
+    size = int(stat.st_size)
+    mtime_ns = getattr(stat, "st_mtime_ns", None)
+    if mtime_ns is None:
+        mtime_ns = int(getattr(stat, "st_mtime", 0) * 1_000_000_000)
+    record = {
+        "path": os.path.abspath(str(path)),
+        "size": size,
+        "mtime_ns": int(mtime_ns),
+        "dev": device,
+        "ino": inode,
+    }
+    if inode is None:
+        ctime_ns = getattr(stat, "st_ctime_ns", None)
+        if ctime_ns is None:
+            ctime_ns = int(getattr(stat, "st_ctime", 0) * 1_000_000_000)
+        record["ctime_ns"] = int(ctime_ns)
+    return record
+
+
+class FileHashCache:
+    """In-memory + small persisted SHA-256 index keyed by file identity.
+
+    Only digests (not file contents) are stored.  Cache hits require every
+    identity field to match, so replacing a file, changing its size, or touching
+    its mtime can never return the previous digest.  Persistence is best effort:
+    a read-only work dir or corrupt index degrades to an in-memory cache.
+    """
+
+    def __init__(
+        self,
+        path: str | os.PathLike[str] | None = None,
+        *,
+        max_entries: int = HASH_CACHE_MAX_ENTRIES,
+    ) -> None:
+        if path is None:
+            path = os.environ.get(HASH_CACHE_ENV) or DEFAULT_HASH_CACHE_PATH
+        self.path = Path(path).expanduser()
+        self.max_entries = max(1, int(max_entries))
+        self._entries: dict[str, dict] = {}
+        self._lock = threading.RLock()
+        self._loaded = False
+        self.hits = 0
+        self.misses = 0
+
+    @staticmethod
+    def _key(path: str) -> str:
+        return os.path.abspath(path)
+
+    @staticmethod
+    def _matches(entry: dict, current: dict) -> bool:
+        return all(entry.get(field) == value for field, value in current.items())
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        try:
+            document = json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(document, dict) or document.get("version") != HASH_CACHE_VERSION:
+            return
+        rows = document.get("entries")
+        if not isinstance(rows, list):
+            return
+        for row in rows[-self.max_entries :]:
+            if not isinstance(row, dict):
+                continue
+            path = row.get("path")
+            digest = row.get("digest")
+            if not isinstance(path, str) or not isinstance(digest, str) or len(digest) != 64:
+                continue
+            entry = {
+                key: row.get(key)
+                for key in ("path", "size", "mtime_ns", "dev", "ino", "ctime_ns")
+                if key in row
+            }
+            self._entries[self._key(path)] = {"identity": entry, "digest": digest.lower()}
+
+    def _persist(self) -> None:
+        rows = []
+        for key, item in self._entries.items():
+            row = dict(item["identity"])
+            row["path"] = key
+            row["digest"] = item["digest"]
+            rows.append(row)
+        document = {"version": HASH_CACHE_VERSION, "entries": rows[-self.max_entries :]}
+        temporary = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_name(
+                f"{self.path.name}.tmp-{os.getpid()}-{threading.get_ident()}"
+            )
+            temporary.write_text(
+                json.dumps(document, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            os.replace(temporary, self.path)
+        except Exception:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+    def cached_sha256(self, path: str | os.PathLike[str]) -> str:
+        """Return a SHA-256 digest, reusing it only for the exact file identity."""
+        absolute = self._key(str(path))
+        current = _file_identity(Path(absolute))
+        with self._lock:
+            self._load()
+            cached = self._entries.get(absolute)
+            if cached is not None and self._matches(cached["identity"], current):
+                self.hits += 1
+                return cached["digest"]
+            self.misses += 1
+        digest = _hash_file_sha256(Path(absolute))
+        after = _file_identity(Path(absolute))
+        if after != current:
+            # The file changed while hashing.  Retry once with the new snapshot;
+            # never cache a digest that may describe a mixture of both versions.
+            current = after
+            digest = _hash_file_sha256(Path(absolute))
+            after = _file_identity(Path(absolute))
+            if after != current:
+                raise RuntimeError(f"文件在计算 SHA-256 时持续变化：{absolute}")
+        with self._lock:
+            self._entries.pop(absolute, None)
+            self._entries[absolute] = {"identity": after, "digest": digest}
+            while len(self._entries) > self.max_entries:
+                self._entries.pop(next(iter(self._entries)))
+            self._persist()
+        return digest
+
+    def clear(self, *, persist: bool = False) -> None:
+        """Drop the index (tests / diagnostics)."""
+        with self._lock:
+            self._entries.clear()
+            self._loaded = True
+            if persist:
+                self._persist()
+
+
+def _hash_file_sha256(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+_FILE_HASH_CACHE = FileHashCache()
+
+
+def cached_file_sha256(path: str | os.PathLike[str], *, cache: FileHashCache | None = None) -> str:
+    """Module-level SHA-256 helper used by fixed-plan verification."""
+    return (cache or _FILE_HASH_CACHE).cached_sha256(path)
 
 
 @dataclass
@@ -52,6 +237,9 @@ class ModelLoader:
     # 宽高仍由请求决定，没有 strength / 蒙版语义。与 supports_img2img 是两条不同请求形状，
     # 提交期白名单见 reference_codec.parse_reference_images。
     supports_reference = False
+    # Whether an inactive full-CUDA base may be parked in CPU RAM by the
+    # daemon's one-entry cache.  Non-diffusers runtimes own their own caches.
+    supports_base_ram_cache = False
 
     def apply_accel(self, pipe, spec: dict, *, log=print):  # noqa: ANN001, ANN201
         """应用模型资产 ``pipeline.accel`` 里的推理加速开关；默认无操作。
@@ -72,6 +260,14 @@ class ModelLoader:
 
     def load(self, spec: dict, ctx: LoadContext):  # noqa: ANN201 - 返回 diffusers pipe 或 anima 运行时
         raise NotImplementedError(f"{type(self).__name__} 未实现 load()")
+
+    def switch_adapters(self, pipe, spec: dict, ctx: LoadContext) -> bool:  # noqa: ANN001
+        """Switch LoRA/style adapters without rebuilding the base (default: no).
+
+        Non-diffusers runtimes report ``False`` so the daemon does a normal
+        reload instead of pretending a partial switch succeeded.
+        """
+        return False
 
     # ---- 各家族共用的前置 ----
 
@@ -156,13 +352,16 @@ class ModelLoader:
             algorithm = file.get("hash", {}).get("algorithm")
             if algorithm not in ("sha256", "git-sha1"):
                 raise ctx.request_error_cls("固定执行方案包含未知哈希算法")
-            digest = hashlib.sha256() if algorithm == "sha256" else hashlib.sha1()
-            if algorithm == "git-sha1":
+            if algorithm == "sha256":
+                actual = cached_file_sha256(path)
+            else:
+                digest = hashlib.sha1()
                 digest.update(f"blob {file['bytes']}\0".encode())
-            with path.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-                    digest.update(chunk)
-            if digest.hexdigest() != file["hash"].get("value"):
+                with path.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+                        digest.update(chunk)
+                actual = digest.hexdigest()
+            if actual != file["hash"].get("value"):
                 raise ctx.error_cls(f"固定执行方案文件校验失败：{file['path']}")
         ctx.log(f"[plan] 固定快照校验通过：{repo}@{revision}，{len(files)} 个文件")
         return str(root)

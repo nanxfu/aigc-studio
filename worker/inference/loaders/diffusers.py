@@ -26,12 +26,14 @@ if/elif。
 from __future__ import annotations
 
 import functools
+import gc
 import inspect
 import math
 import os
 
 from pipeline_loader import apply_scheduler, from_pretrained_with_variant_fallback
 from worker.inference.loaders.base import LoadContext, ModelLoader
+from worker.inference.policy import gpu_vram_mb, select_offload_strategy
 from worker.text import short
 
 # 推理加速开关的远端镜像（阶段十五 Phase C1 脚手架）：键名必须与 shared/contract.js 的
@@ -47,6 +49,7 @@ CACHE_TYPES = ("firstBlock",)
 FLUX2_LORA_ADAPTER = "imagen-flux2-lora"
 STYLE_LORA_ADAPTER = "imagen-style"
 ACCEL_LORA_ADAPTER = "imagen-acceleration"
+ADAPTER_STATE_ATTR = "_imagen_adapter_state"
 
 
 def _style_lora_entries(spec: dict, error_cls) -> list[tuple[str, str, float]]:  # noqa: ANN001
@@ -72,11 +75,20 @@ def _has_style_lora(spec: dict) -> bool:
 
 
 def mount_style_lora(pipe, spec, *, local_weight=None, local_weights=None, existing_adapters=None, log=print, error_cls=RuntimeError):
-    """Mount one or more style LoRAs separately from required acceleration adapters, before offload."""
+    """Mount one or more style LoRAs separately from existing adapters, before offload.
+
+    ``existing_adapters`` accepts adapter names or ``(name, weight)`` pairs (or a mapping)
+    so the final ``set_adapters`` call keeps main adapters active with their own weights.
+    """
     entries = _style_lora_entries(spec, error_cls)
     if not entries:
         return
-    resolved_locals = list(local_weights) if isinstance(local_weights, (list, tuple)) else []
+    if isinstance(local_weights, (list, tuple)):
+        resolved_locals = list(local_weights)
+    elif local_weights:
+        resolved_locals = [local_weights]
+    else:
+        resolved_locals = []
     if not resolved_locals and local_weight:
         resolved_locals = [local_weight]
     try:
@@ -96,9 +108,18 @@ def mount_style_lora(pipe, spec, *, local_weight=None, local_weights=None, exist
             style_names.append(adapter_name)
             style_scales.append(scale)
             log(f"[load] 风格 LoRA 已挂载：{repo}/{weight} adapter={adapter_name} scale={scale}")
-        base_names = list(existing_adapters or [])
+        base_names = []
+        base_weights = []
+        existing = existing_adapters.items() if isinstance(existing_adapters, dict) else (existing_adapters or [])
+        for item in existing:
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                name, weight = item
+            else:
+                name, weight = item, 1.0
+            base_names.append(name)
+            base_weights.append(float(weight))
         names = base_names + style_names
-        weights = [1.0] * len(base_names) + style_scales
+        weights = base_weights + style_scales
         pipe.set_adapters(names, adapter_weights=weights)
     except Exception as exc:
         raise error_cls(f"风格 LoRA 挂载失败：{short(exc)}") from exc
@@ -120,7 +141,9 @@ def _local_lora_weight(spec: dict, ctx: LoadContext) -> str | None:
     return ctx.cache.resolve_local_weight(repo, weight)
 
 
-def _lora_config(spec: dict, request_error_cls) -> tuple[str, str, float] | None:  # noqa: ANN001
+def _lora_config(
+    spec: dict, request_error_cls, *, label: str = "flux2"
+) -> tuple[str, str, float] | None:  # noqa: ANN001
     """解析 ``pipeline.lora``：缺省返回 None；存在但字段/类型非法 → request_error。
 
     ``scale`` 是可选权重系数，缺省 1.0（不调用 ``set_adapters``）；只接受有限数字，
@@ -130,21 +153,261 @@ def _lora_config(spec: dict, request_error_cls) -> tuple[str, str, float] | None
     if raw is None:
         return None
     if not isinstance(raw, dict):
-        raise request_error_cls("flux2 的 lora 配置必须是对象")
+        raise request_error_cls(f"{label} 的 lora 配置必须是对象")
     repo = str(raw.get("repo") or "").strip()
     weight = str(raw.get("weight") or "").strip()
     if not repo or not weight:
-        raise request_error_cls("flux2 的 lora 配置需要 lora.repo 与 lora.weight")
+        raise request_error_cls(f"{label} 的 lora 配置需要 lora.repo 与 lora.weight")
     scale = raw.get("scale")
     if scale is None:
         # 资产模板里可选键常写 null（scheduler / variant / deviceMap 同款）：按缺省处理。
         return repo, weight, 1.0
     if isinstance(scale, bool) or not isinstance(scale, (int, float)):
-        raise request_error_cls("flux2 的 lora.scale 必须是数字")
+        raise request_error_cls(f"{label} 的 lora.scale 必须是数字")
     scale_value = float(scale)
     if not math.isfinite(scale_value):
-        raise request_error_cls("flux2 的 lora.scale 必须是有限数字")
+        raise request_error_cls(f"{label} 的 lora.scale 必须是有限数字")
     return repo, weight, scale_value
+
+
+class _HotswapUnsupported(RuntimeError):
+    """Internal signal: use the controlled unload/reload fallback."""
+
+
+def build_adapter_plan(spec: dict, loader_name: str, request_error_cls) -> list[dict]:  # noqa: ANN001
+    """Describe the active main/style adapters for a diffusers pipeline.
+
+    Adapter names are stable by role (main LoRA / style N), which lets repeated
+    style switches replace weights in place instead of accumulating adapter
+    names.  Only ``sdxl-lora`` and ``flux2`` use ``pipeline.lora``; other
+    families treat it as absent, matching their constructors.
+    """
+    plan: list[dict] = []
+    lora = None
+    if loader_name in ("sdxl-lora", "flux2"):
+        lora = _lora_config(spec, request_error_cls, label=loader_name)
+        if loader_name == "sdxl-lora" and lora is None:
+            raise request_error_cls("sdxl-lora 需要 lora.repo 与 lora.weight")
+    if lora is not None:
+        repo, weight, scale = lora
+        plan.append(
+            {
+                "name": ACCEL_LORA_ADAPTER if loader_name == "sdxl-lora" else FLUX2_LORA_ADAPTER,
+                "role": "main",
+                "repo": repo,
+                "weight": weight,
+                "scale": scale,
+            }
+        )
+    entries = _style_lora_entries(spec, request_error_cls)
+    for index, (repo, weight, scale) in enumerate(entries):
+        name = STYLE_LORA_ADAPTER if len(entries) == 1 else f"{STYLE_LORA_ADAPTER}-{index}"
+        plan.append(
+            {
+                "name": name,
+                "role": "style",
+                "repo": repo,
+                "weight": weight,
+                "scale": scale,
+            }
+        )
+    return plan
+
+
+def _adapter_source(entry: dict) -> tuple[str, str]:
+    return str(entry.get("repo") or ""), str(entry.get("weight") or "")
+
+
+def _loaded_adapters(pipe) -> dict[str, dict]:  # noqa: ANN001
+    state = getattr(pipe, ADAPTER_STATE_ATTR, None)
+    loaded = state.get("loaded") if isinstance(state, dict) else None
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _remember_adapters(pipe, plan: list[dict]) -> None:  # noqa: ANN001
+    loaded = {
+        entry["name"]: {
+            "repo": entry["repo"],
+            "weight": entry["weight"],
+            "scale": entry["scale"],
+        }
+        for entry in plan
+    }
+    try:
+        setattr(
+            pipe,
+            ADAPTER_STATE_ATTR,
+            {"loaded": loaded, "active": [entry["name"] for entry in plan]},
+        )
+    except Exception:
+        # Minimal test doubles / third-party wrappers may not allow attributes.
+        # Runtime switching then conservatively falls back to unload + reload.
+        pass
+
+
+def remember_loaded_adapters(pipe, spec: dict, loader_name: str, request_error_cls) -> None:  # noqa: ANN001
+    """Record what the regular construct path mounted (used by later swaps)."""
+    _remember_adapters(pipe, build_adapter_plan(spec, loader_name, request_error_cls))
+
+
+def _resolve_adapter_path(entry: dict, ctx: LoadContext) -> str:
+    repo, weight = _adapter_source(entry)
+    local = ctx.cache.resolve_local_weight(repo, weight)
+    if local:
+        return str(local)
+    from hub_download import hub_file_download
+
+    downloaded = hub_file_download(repo, weight, log=ctx.log)
+    if not downloaded:
+        raise RuntimeError(f"LoRA 权重下载未返回路径：{repo}/{weight}")
+    return str(downloaded)
+
+
+def _load_adapter(pipe, entry: dict, ctx: LoadContext, *, hotswap: bool = False) -> None:  # noqa: ANN001
+    loader = getattr(pipe, "load_lora_weights", None)
+    if not callable(loader):
+        raise _HotswapUnsupported("管线没有 load_lora_weights()")
+    path = _resolve_adapter_path(entry, ctx)
+    kwargs = {"adapter_name": entry["name"]}
+    if hotswap:
+        kwargs["hotswap"] = True
+    loader(os.path.dirname(path) or ".", weight_name=os.path.basename(path), **kwargs)
+
+
+def _set_active_adapters(pipe, plan: list[dict]) -> None:  # noqa: ANN001
+    if not plan:
+        return
+    setter = getattr(pipe, "set_adapters", None)
+    if not callable(setter):
+        raise _HotswapUnsupported("管线没有 set_adapters()")
+    setter(
+        [entry["name"] for entry in plan],
+        adapter_weights=[float(entry["scale"]) for entry in plan],
+    )
+
+
+def _delete_unused_adapters(pipe, loaded: dict[str, dict], plan: list[dict]) -> None:  # noqa: ANN001
+    unused = sorted(set(loaded) - {entry["name"] for entry in plan})
+    if not unused:
+        return
+    delete = getattr(pipe, "delete_adapters", None)
+    if not callable(delete):
+        raise _HotswapUnsupported("管线没有 delete_adapters()，无法释放旧 Adapter")
+    delete(unused)
+
+
+def _assert_no_text_encoder_hotswap(pipe, plan: list[dict]) -> None:  # noqa: ANN001
+    """Text-encoder LoRA hotswap is not portable; fall back before accepting it."""
+    lister = getattr(pipe, "get_list_adapters", None)
+    if not callable(lister):
+        return
+    listing = lister()
+    if not isinstance(listing, dict):
+        return
+    desired = {entry["name"] for entry in plan}
+    for component, names in listing.items():
+        if "text_encoder" not in str(component).lower():
+            continue
+        if not isinstance(names, (list, tuple, set)):
+            continue
+        if desired.intersection(str(name) for name in names):
+            raise _HotswapUnsupported(f"Adapter 命中 Text Encoder（{component}），不支持 hotswap")
+
+
+def _unload_and_clear(pipe, ctx: LoadContext) -> None:  # noqa: ANN001
+    unload = getattr(pipe, "unload_lora_weights", None)
+    if not callable(unload):
+        raise _HotswapUnsupported("管线没有 unload_lora_weights()")
+    unload()
+    gc.collect()
+    ctx.release_gpu()
+
+
+def _fallback_reload(pipe, plan: list[dict], ctx: LoadContext) -> None:  # noqa: ANN001
+    """Controlled fallback: unload every adapter, reclaim VRAM, then reload."""
+    _unload_and_clear(pipe, ctx)
+    for entry in plan:
+        _load_adapter(pipe, entry, ctx, hotswap=False)
+    _set_active_adapters(pipe, plan)
+    _remember_adapters(pipe, plan)
+
+
+def switch_pipeline_adapters(
+    pipe,  # noqa: ANN001
+    spec: dict,
+    ctx: LoadContext,
+    *,
+    loader_name: str,
+) -> str:
+    """Switch LoRA/style adapters on an already-loaded base pipeline.
+
+    Returns the strategy used (``set_adapters`` / ``hotswap`` / ``fallback`` /
+    ``cleared``).  No pipeline ``.to("cpu")`` call is made here; that is
+    especially important while model/group offload hooks are active.
+    """
+    plan = build_adapter_plan(spec, loader_name, ctx.request_error_cls)
+    desired_names = {entry["name"] for entry in plan}
+    loaded = dict(_loaded_adapters(pipe))
+    if not plan:
+        if loaded:
+            try:
+                _unload_and_clear(pipe, ctx)
+            except Exception as exc:  # noqa: BLE001 - 分类后上抛
+                raise ctx.error_cls(f"Adapter 卸载失败：{short(exc)}") from exc
+        _remember_adapters(pipe, [])
+        ctx.log("[load] Adapter 切换：已清空全部 LoRA/style")
+        return "cleared"
+
+    unchanged = all(
+        entry["name"] in loaded
+        and _adapter_source(loaded[entry["name"]]) == _adapter_source(entry)
+        for entry in plan
+    )
+    if unchanged and set(loaded) == desired_names:
+        try:
+            _set_active_adapters(pipe, plan)
+        except Exception as exc:  # noqa: BLE001
+            ctx.log(f"[load] WARN set_adapters 失败，回退重载 Adapter：{short(exc)}")
+        else:
+            _remember_adapters(pipe, plan)
+            ctx.log(
+                "[load] Adapter 切换：set_adapters（"
+                + ", ".join(f"{entry['name']}={entry['scale']}" for entry in plan)
+                + "）"
+            )
+            return "set_adapters"
+
+    try:
+        enable = getattr(pipe, "enable_lora_hotswap", None)
+        loader = getattr(pipe, "load_lora_weights", None)
+        if not callable(enable) or not callable(loader):
+            raise _HotswapUnsupported("管线未提供 enable_lora_hotswap/load_lora_weights")
+        enable()
+        for entry in plan:
+            previous = loaded.get(entry["name"])
+            if previous is not None and _adapter_source(previous) == _adapter_source(entry):
+                continue
+            _load_adapter(pipe, entry, ctx, hotswap=True)
+        _set_active_adapters(pipe, plan)
+        _delete_unused_adapters(pipe, loaded, plan)
+        _assert_no_text_encoder_hotswap(pipe, plan)
+        _remember_adapters(pipe, plan)
+        ctx.log("[load] Adapter 切换：Diffusers 原生 hotswap")
+        return "hotswap"
+    except Exception as exc:  # noqa: BLE001 - unsupported/broken hotswap always falls back
+        if isinstance(exc, ctx.request_error_cls):
+            raise
+        ctx.log(f"[load] WARN hotswap 不可用，回退 unload + reload：{short(exc)}")
+        try:
+            _fallback_reload(pipe, plan, ctx)
+        except Exception as fallback_exc:  # noqa: BLE001
+            if isinstance(fallback_exc, ctx.request_error_cls):
+                raise
+            raise ctx.error_cls(
+                f"Adapter 切换失败（hotswap 与回退均失败）：{short(fallback_exc)}"
+            ) from fallback_exc
+        ctx.log("[load] Adapter 切换：受控 unload + reload 回退完成")
+        return "fallback"
 
 
 def _transformer_cache_unsupported(transformer) -> str | None:  # noqa: ANN001
@@ -246,6 +509,8 @@ def _apply_experimental_cache(pipe, config, *, log=print) -> None:  # noqa: ANN0
 class DiffusersLoader(ModelLoader):
     """Diffusers 家族模板：``load`` 负责前置与错误分类，子类只实现 ``construct``。"""
 
+    supports_base_ram_cache = True
+
     def load(self, spec: dict, ctx: LoadContext):  # noqa: ANN201
         source = self.prepare_base(spec, ctx)
         try:
@@ -258,17 +523,18 @@ class DiffusersLoader(ModelLoader):
             }
             if "local_quantized_weight" in inspect.signature(self.construct).parameters:
                 construct_kwargs["local_quantized_weight"] = self.local_quantized_weight(spec, ctx)
+            local_styles = []
             if _has_style_lora(spec):
                 entries = _style_lora_entries(spec, ctx.request_error_cls)
                 local_styles = [ctx.cache.resolve_local_weight(repo, weight) for repo, weight, _ in entries]
-                if len(local_styles) == 1:
-                    construct_kwargs["local_style_weight"] = local_styles[0]
-                elif "local_style_weights" in inspect.signature(self.construct).parameters:
-                    construct_kwargs["local_style_weights"] = local_styles
+            construct_kwargs["local_style_weight"] = local_styles[0] if len(local_styles) == 1 else None
+            construct_kwargs["local_style_weights"] = local_styles
             pipe = self.construct(spec, **construct_kwargs)
             # construct 成功后应用加速开关（可选、缺省不做任何事）。放在 try 内：
             # 显式开启的加速项失败要按加载失败上报，而不是留下半套配置静默跑。
-            return self.apply_accel(pipe, spec, log=ctx.log)
+            pipe = self.apply_accel(pipe, spec, log=ctx.log)
+            remember_loaded_adapters(pipe, spec, self.name, ctx.request_error_cls)
+            return pipe
         except Exception as exc:  # noqa: BLE001 - 分类后原样上抛，不吞异常
             # 请求非法（缺 lora 配置等）不清显存：它发生在加载之前，清了也没用。
             if isinstance(exc, ctx.request_error_cls):
@@ -340,12 +606,19 @@ class DiffusersLoader(ModelLoader):
         """命中预挂载的 LoRA 权重文件；默认没有外部权重。"""
         return None
 
+    def switch_adapters(self, pipe, spec: dict, ctx: LoadContext) -> bool:  # noqa: ANN001
+        """Swap adapters on a cached base; return ``True`` when handled."""
+        switch_pipeline_adapters(pipe, spec, ctx, loader_name=self.name)
+        return True
+
     def construct(
         self,
         spec: dict,
         *,
         source: str,
         local_lora_weight: str | None = None,
+        local_style_weight: str | None = None,
+        local_style_weights: list[str | None] | None = None,
         on_lora_download=None,  # noqa: ANN001 - 下载回调，仅验证 payload 使用
         log=print,  # noqa: ANN001
         error_cls=RuntimeError,  # noqa: ANN001
@@ -409,13 +682,20 @@ class DiffusersLoader(ModelLoader):
         default_map: str | None = None,
         log=print,  # noqa: ANN001
     ) -> tuple[bool, int]:
-        """决定加载时是否传 ``device_map``；``cpuOffload`` 与单卡都跳过分片。"""
-        cpu_offload = spec.get("cpuOffload") is True
+        """决定加载时是否传 ``device_map``；任何 offload 档与单卡都跳过分片。"""
+        total_vram_mb, free_vram_mb = gpu_vram_mb()
+        strategy = select_offload_strategy(
+            spec, total_vram_mb=total_vram_mb, free_vram_mb=free_vram_mb
+        )
+        cpu_offload = strategy != "cuda"
         device_count = cls._cuda_device_count()
         raw_map = spec.get("deviceMap")
         device_map = str(raw_map).strip() if raw_map else (default_map or "")
         if cpu_offload:
-            log(f"[load] {spec.get('loader') or 'diffusers'} 将启用 cpuOffload，跳过 device_map 分片")
+            log(
+                f"[load] {spec.get('loader') or 'diffusers'} 将启用 {strategy}，"
+                "跳过 device_map 分片"
+            )
             return False, device_count
         if not device_map:
             return False, device_count
@@ -430,21 +710,127 @@ class DiffusersLoader(ModelLoader):
 
     @staticmethod
     def _place_pipe(pipe, spec: dict, *, used_device_map: bool, log=print):  # noqa: ANN001, ANN205
-        """完成管线设备放置：``cpuOffload`` 优先，其次保留 ``device_map``，否则移至 cuda。"""
-        if spec.get("cpuOffload") is True:
-            offload = getattr(pipe, "enable_model_cpu_offload", None)
-            if callable(offload):
-                offload()
-                log("[load] 已启用 enable_model_cpu_offload()")
+        """Complete placement using the full-CUDA -> model -> group gradient.
+
+        ``sequential_cpu_offload`` is honored only when explicitly requested by
+        ``offload``/``offloadStrategy``; it is never an automatic fallback.
+        """
+        total_vram_mb, free_vram_mb = gpu_vram_mb()
+        strategy = select_offload_strategy(
+            spec, total_vram_mb=total_vram_mb, free_vram_mb=free_vram_mb
+        )
+        if strategy == "cuda":
+            if used_device_map:
                 return pipe
-            if spec.get("maintainedPlan") is not None:
-                raise RuntimeError("固定执行方案需要 cpuOffload，当前管线不支持；未回退")
-            log("[load] WARN 管线不支持 enable_model_cpu_offload()，回退到 .to('cuda')")
+            moved = pipe.to("cuda")
+            log(
+                f"[load] 管线已移至 cuda（execution_device={getattr(moved, '_execution_device', 'cuda')}）"
+            )
+            return moved
+
+        if strategy == "group_offload":
+            group = getattr(pipe, "enable_group_offload", None)
+            if callable(group):
+                try:
+                    group(
+                        onload_device=_torch_device("cuda"),
+                        offload_device=_torch_device("cpu"),
+                        offload_type="block_level",
+                    )
+                    log(
+                        "[load] 已启用 enable_group_offload("
+                        "onload_device='cuda', offload_device='cpu', offload_type='block_level')"
+                    )
+                    return pipe
+                except Exception as exc:  # noqa: BLE001 - 旧版/不兼容管线自动回退
+                    log(f"[load] WARN enable_group_offload 失败，回退 model_cpu_offload：{short(exc)}")
+            else:
+                log("[load] WARN 管线不支持 enable_group_offload，回退 model_cpu_offload")
+            strategy = "model_cpu_offload"
+
+        if strategy == "sequential_cpu_offload":
+            sequential = getattr(pipe, "enable_sequential_cpu_offload", None)
+            if callable(sequential):
+                sequential()
+                log("[load] 已启用显式请求的 enable_sequential_cpu_offload()")
+                return pipe
+            log("[load] WARN 管线不支持 enable_sequential_cpu_offload，回退 model_cpu_offload")
+            strategy = "model_cpu_offload"
+
+        offload = getattr(pipe, "enable_model_cpu_offload", None)
+        if callable(offload):
+            offload()
+            log("[load] 已启用 enable_model_cpu_offload()")
+            return pipe
+        if spec.get("maintainedPlan") is not None:
+            raise RuntimeError("固定执行方案需要 cpuOffload，当前管线不支持；未回退")
+        log("[load] WARN 管线不支持 enable_model_cpu_offload()，回退到 .to('cuda')")
         if used_device_map:
             return pipe
         moved = pipe.to("cuda")
         log(f"[load] 管线已移至 cuda（execution_device={getattr(moved, '_execution_device', 'cuda')}）")
         return moved
+
+
+def _torch_device(name: str):  # noqa: ANN202
+    """Return ``torch.device(name)`` when torch is available, else the device string."""
+    try:
+        import torch  # type: ignore
+
+        device_ctor = getattr(torch, "device", None)
+        if callable(device_ctor):
+            return device_ctor(name)
+    except Exception:
+        pass
+    return name
+
+
+def _resolve_gguf_compute_dtype(
+    quantization: dict,
+    *,
+    request_error_cls,
+    log=print,  # noqa: ANN001
+):  # noqa: ANN001, ANN201
+    """Resolve ``quantization.computeDtype`` with a Turing-safe BF16 fallback."""
+    import torch
+
+    raw = quantization.get("computeDtype")
+    key = str(raw if raw is not None else "bf16").strip().lower()
+    mapping = {
+        "bf16": ("bfloat16", getattr(torch, "bfloat16", None)),
+        "bfloat16": ("bfloat16", getattr(torch, "bfloat16", None)),
+        "fp16": ("float16", getattr(torch, "float16", None)),
+        "float16": ("float16", getattr(torch, "float16", None)),
+        "fp32": ("float32", getattr(torch, "float32", None)),
+        "float32": ("float32", getattr(torch, "float32", None)),
+    }
+    resolved = mapping.get(key)
+    if resolved is None or resolved[1] is None:
+        raise request_error_cls(
+            f"不支持的 quantization.computeDtype={raw!r}（仅支持 bf16 / fp16 / fp32）"
+        )
+    label, dtype = resolved
+    if label == "bfloat16":
+        try:
+            cuda = getattr(torch, "cuda", None)
+            if callable(getattr(cuda, "is_available", None)) and cuda.is_available():
+                major, _minor = cuda.get_device_capability(0)
+                if int(major) < 8:
+                    dtype = getattr(torch, "float16", None)
+                    if dtype is None:
+                        raise request_error_cls(
+                            "当前 torch 不支持 bfloat16，且没有 float16 可用于 Turing GPU"
+                        )
+                    label = "float16"
+                    log(
+                        "[load] WARN GPU compute capability < 8.0（Turing/T4），"
+                        "quantization.computeDtype=bf16 已降级为 fp16"
+                    )
+        except request_error_cls:
+            raise
+        except Exception:  # noqa: BLE001 - 探测失败时保留配置值
+            pass
+    return dtype, label
 
 
 class SdxlLoader(DiffusersLoader):
@@ -465,6 +851,7 @@ class SdxlLoader(DiffusersLoader):
         source,
         local_lora_weight=None,
         local_style_weight=None,
+        local_style_weights=None,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -489,7 +876,14 @@ class SdxlLoader(DiffusersLoader):
             error_cls=error_cls,
         )
         apply_scheduler(pipe, spec, log=log)
-        mount_style_lora(pipe, spec, local_weight=local_style_weight, log=log, error_cls=error_cls)
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=False, log=log)
 
 
@@ -511,6 +905,7 @@ class SdxlLoraLoader(DiffusersLoader):
         source,
         local_lora_weight=None,
         local_style_weight=None,
+        local_style_weights=None,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -533,10 +928,25 @@ class SdxlLoraLoader(DiffusersLoader):
             error_cls=error_cls,
         )
         apply_scheduler(pipe, spec, default_type="euler", log=log)
-        adapter_kwargs = {"adapter_name": ACCEL_LORA_ADAPTER} if _has_style_lora(spec) else {}
+        # Always give the main LoRA a stable name so a later style-only switch
+        # can set/delete adapters deterministically instead of inheriting
+        # PEFT's process-dependent ``default_0``.
+        adapter_kwargs = {"adapter_name": ACCEL_LORA_ADAPTER}
+
+        def load_weights(source, **kwargs):  # noqa: ANN001, ANN202
+            try:
+                pipe.load_lora_weights(source, **kwargs)
+            except TypeError as exc:
+                # Very small third-party test doubles / older mixins may not
+                # accept adapter_name; retry only for that specific argument.
+                if "adapter_name" not in str(exc):
+                    raise
+                retry = {key: value for key, value in kwargs.items() if key != "adapter_name"}
+                pipe.load_lora_weights(source, **retry)
+
         if local_lora_weight:
             log(f"[load] 使用预挂载 LoRA 权重：{local_lora_weight}")
-            pipe.load_lora_weights(
+            load_weights(
                 os.path.dirname(local_lora_weight) or ".",
                 weight_name=os.path.basename(local_lora_weight),
                 **adapter_kwargs,
@@ -549,15 +959,23 @@ class SdxlLoraLoader(DiffusersLoader):
             if on_lora_download is not None:
                 on_lora_download(downloaded)
             if active_model_source() == "modelscope" and downloaded:
-                pipe.load_lora_weights(
+                load_weights(
                     os.path.dirname(downloaded) or ".",
                     weight_name=os.path.basename(downloaded),
                     **adapter_kwargs,
                 )
             else:
-                pipe.load_lora_weights(lora_repo, weight_name=lora_weight, **adapter_kwargs)
+                load_weights(lora_repo, weight_name=lora_weight, **adapter_kwargs)
         log(f"[load] LoRA 已挂载：{lora_repo}/{lora_weight}")
-        mount_style_lora(pipe, spec, local_weight=local_style_weight, existing_adapters=[ACCEL_LORA_ADAPTER], log=log, error_cls=error_cls)
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            existing_adapters=[(ACCEL_LORA_ADAPTER, 1.0)],
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=False, log=log)
 
 
@@ -593,6 +1011,7 @@ class Flux2Loader(DiffusersLoader):
         lora,
         *,
         local_lora_weight=None,
+        hotswap=False,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -603,13 +1022,16 @@ class Flux2Loader(DiffusersLoader):
             load_lora = getattr(pipe, "load_lora_weights", None)
             if not callable(load_lora):
                 raise RuntimeError("该管线没有 load_lora_weights()，不能挂载 LoRA")
+            hotswap_requested = bool(hotswap)
             if local_lora_weight:
                 log(f"[load] 使用预挂载 LoRA 权重：{local_lora_weight}")
-                load_lora(
-                    os.path.dirname(local_lora_weight) or ".",
-                    weight_name=os.path.basename(local_lora_weight),
-                    adapter_name=FLUX2_LORA_ADAPTER,
-                )
+                load_kwargs = {
+                    "weight_name": os.path.basename(local_lora_weight),
+                    "adapter_name": FLUX2_LORA_ADAPTER,
+                }
+                if hotswap_requested:
+                    load_kwargs["hotswap"] = True
+                load_lora(os.path.dirname(local_lora_weight) or ".", **load_kwargs)
             else:
                 from hub_download import active_model_source, hub_file_download
 
@@ -618,13 +1040,18 @@ class Flux2Loader(DiffusersLoader):
                 if on_lora_download is not None:
                     on_lora_download(downloaded)
                 if active_model_source() == "modelscope" and downloaded:
-                    load_lora(
-                        os.path.dirname(downloaded) or ".",
-                        weight_name=os.path.basename(downloaded),
-                        adapter_name=FLUX2_LORA_ADAPTER,
-                    )
+                    load_kwargs = {
+                        "weight_name": os.path.basename(downloaded),
+                        "adapter_name": FLUX2_LORA_ADAPTER,
+                    }
+                    if hotswap_requested:
+                        load_kwargs["hotswap"] = True
+                    load_lora(os.path.dirname(downloaded) or ".", **load_kwargs)
                 else:
-                    load_lora(repo, weight_name=weight, adapter_name=FLUX2_LORA_ADAPTER)
+                    load_kwargs = {"weight_name": weight, "adapter_name": FLUX2_LORA_ADAPTER}
+                    if hotswap_requested:
+                        load_kwargs["hotswap"] = True
+                    load_lora(repo, **load_kwargs)
             if scale != 1.0:
                 set_adapters = getattr(pipe, "set_adapters", None)
                 if not callable(set_adapters):
@@ -644,6 +1071,7 @@ class Flux2Loader(DiffusersLoader):
         source,
         local_lora_weight=None,
         local_style_weight=None,
+        local_style_weights=None,
         local_quantized_weight=None,
         on_lora_download=None,
         log=print,
@@ -675,16 +1103,25 @@ class Flux2Loader(DiffusersLoader):
         )
         # LoRA 在转设备/cpuOffload 前挂载：注入的适配器层跟随管线一起上卡或挂 offload hook；
         # device_map="balanced" 路径不转设备，直接挂在已分片的 transformer 上。
-        if lora is not None and not _has_style_lora(spec):
+        if lora is not None:
             self._mount_lora(
                 pipe,
                 lora,
                 local_lora_weight=local_lora_weight,
+                hotswap=spec.get("adapterHotswap") is True,
                 on_lora_download=on_lora_download,
                 log=log,
                 error_cls=error_cls,
             )
-        mount_style_lora(pipe, spec, local_weight=local_style_weight, log=log, error_cls=error_cls)
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            existing_adapters=[(FLUX2_LORA_ADAPTER, lora[2])] if lora is not None else None,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)
 
 
@@ -703,6 +1140,7 @@ class ZImageLoader(DiffusersLoader):
         source,
         local_lora_weight=None,
         local_style_weight=None,
+        local_style_weights=None,
         local_quantized_weight=None,
         on_lora_download=None,
         log=print,
@@ -719,6 +1157,7 @@ class ZImageLoader(DiffusersLoader):
                 quantization=quantization,
                 local_quantized_weight=local_quantized_weight,
                 local_style_weight=local_style_weight,
+                local_style_weights=local_style_weights,
                 log=log,
                 error_cls=error_cls,
                 request_error_cls=request_error_cls,
@@ -731,7 +1170,14 @@ class ZImageLoader(DiffusersLoader):
             factory, source, kwargs, self.name, log=log, error_cls=error_cls
         )
         apply_scheduler(pipe, spec, log=log)
-        mount_style_lora(pipe, spec, local_weight=local_style_weight, log=log, error_cls=error_cls)
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)
 
     @staticmethod
@@ -763,7 +1209,6 @@ class ZImageLoader(DiffusersLoader):
     ):
         """通用 GGUF DiT 主干加载：供 Z-Image / FLUX.2 / Chroma 共用。"""
         import diffusers
-        import torch
 
         components = quantization.get("components")
         transformer_spec = components.get("transformer") if isinstance(components, dict) else None
@@ -795,17 +1240,23 @@ class ZImageLoader(DiffusersLoader):
         config_subfolder = str(transformer_spec.get("configSubfolder") or "transformer").strip()
         if isinstance(source, str) and source and os.path.isdir(os.path.join(source, config_subfolder)):
             config_repo = source
+        compute_dtype, compute_label = _resolve_gguf_compute_dtype(
+            quantization, request_error_cls=request_error_cls, log=log
+        )
         kwargs = {
             "config": config_repo,
             "subfolder": config_subfolder,
-            "quantization_config": config_cls(compute_dtype=torch.bfloat16),
+            "quantization_config": config_cls(compute_dtype=compute_dtype),
         }
         signature = inspect.signature(model_cls.from_single_file)
         if "dtype" in signature.parameters:
-            kwargs["dtype"] = torch.bfloat16
+            kwargs["dtype"] = compute_dtype
         else:
-            kwargs["torch_dtype"] = torch.bfloat16
-        log(f"[load] 加载 {model_class_name} GGUF 主干（{quantization.get('scheme')}）…")
+            kwargs["torch_dtype"] = compute_dtype
+        log(
+            f"[load] 加载 {model_class_name} GGUF 主干"
+            f"（{quantization.get('scheme')} / computeDtype={compute_label}）…"
+        )
         return model_cls.from_single_file(str(gguf_path), **kwargs)
 
     def _construct_gguf(  # noqa: ANN001, ANN201
@@ -816,6 +1267,7 @@ class ZImageLoader(DiffusersLoader):
         quantization,
         local_quantized_weight=None,
         local_style_weight=None,
+        local_style_weights=None,
         log=print,
         error_cls=RuntimeError,
         request_error_cls=ValueError,
@@ -841,7 +1293,14 @@ class ZImageLoader(DiffusersLoader):
             factory, source, pipe_kwargs, self.name, log=log, error_cls=error_cls
         )
         apply_scheduler(pipe, spec, log=log)
-        mount_style_lora(pipe, spec, local_weight=local_style_weight, log=log, error_cls=error_cls)
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)
 
 
@@ -869,6 +1328,8 @@ class SanaSprintLoader(DiffusersLoader):
         *,
         source,
         local_lora_weight=None,
+        local_style_weight=None,
+        local_style_weights=None,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -901,6 +1362,14 @@ class SanaSprintLoader(DiffusersLoader):
 
             pipe.vae.decode = _decode_fp32
             log("[load] sana-sprint: GPU 无原生 bf16（sm<80），VAE 已升为 fp32")
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)
 
 
@@ -922,6 +1391,8 @@ class QwenImage21Loader(DiffusersLoader):
         *,
         source,
         local_lora_weight=None,
+        local_style_weight=None,
+        local_style_weights=None,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -935,6 +1406,14 @@ class QwenImage21Loader(DiffusersLoader):
         pipe = from_pretrained_with_variant_fallback(
             factory, source, kwargs, self.name, log=log, error_cls=error_cls
         )
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)
 
 
@@ -944,8 +1423,9 @@ class Krea2Loader(DiffusersLoader):
     name = "krea2"
     default_dtype = "bf16"
 
-    def construct(self, spec, *, source, local_lora_weight=None, on_lora_download=None,
-                  log=print, error_cls=RuntimeError, request_error_cls=ValueError):
+    def construct(self, spec, *, source, local_lora_weight=None, local_style_weight=None,
+                  local_style_weights=None, on_lora_download=None, log=print,
+                  error_cls=RuntimeError, request_error_cls=ValueError):
         import diffusers
 
         factory = getattr(diffusers, "Krea2Pipeline", None)
@@ -957,6 +1437,14 @@ class Krea2Loader(DiffusersLoader):
         )
         # Turbo's native scheduler reads is_distilled from model_index.json and
         # applies mu=1.15. Replacing it with an SD Euler scheduler is incorrect.
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=False, log=log)
 
 
@@ -1048,6 +1536,8 @@ class Flux3Loader(DiffusersLoader):
         *,
         source,
         local_lora_weight=None,
+        local_style_weight=None,
+        local_style_weights=None,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -1092,6 +1582,14 @@ class Flux3Loader(DiffusersLoader):
                 raise
             raise error_cls(f"FLUX.3 组件加载失败：{short(exc)}") from exc
         adapter = _Flux3PipelineAdapter(pipe, components_manager=components_manager)
+        mount_style_lora(
+            adapter,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(adapter, spec, used_device_map=False, log=log)
 
 
@@ -1120,8 +1618,9 @@ class MossImageLoader(DiffusersLoader):
         self._check_dependencies(ctx.error_cls, spec.get("dependencyVersions"))
         return super().load(spec, ctx)
 
-    def construct(self, spec, *, source, local_lora_weight=None, on_lora_download=None,
-                  log=print, error_cls=RuntimeError, request_error_cls=ValueError):
+    def construct(self, spec, *, source, local_lora_weight=None, local_style_weight=None,
+                  local_style_weights=None, on_lora_download=None, log=print,
+                  error_cls=RuntimeError, request_error_cls=ValueError):
         self._check_dependencies(error_cls, spec.get("dependencyVersions"))
         from worker.inference.moss_image import load_moss_pipeline
 
@@ -1138,6 +1637,14 @@ class MossImageLoader(DiffusersLoader):
             if is_oom_error(exc):
                 raise
             raise error_cls(f"MOSS-Image 组件加载失败：{short(exc)}") from exc
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=False, log=log)
 
 
@@ -1156,6 +1663,7 @@ class ChromaLoader(DiffusersLoader):
         source,
         local_lora_weight=None,
         local_style_weight=None,
+        local_style_weights=None,
         local_quantized_weight=None,
         on_lora_download=None,
         log=print,
@@ -1183,5 +1691,12 @@ class ChromaLoader(DiffusersLoader):
             factory, source, kwargs, self.name, log=log, error_cls=error_cls
         )
         apply_scheduler(pipe, spec, log=log)
-        mount_style_lora(pipe, spec, local_weight=local_style_weight, log=log, error_cls=error_cls)
+        mount_style_lora(
+            pipe,
+            spec,
+            local_weight=local_style_weight,
+            local_weights=local_style_weights,
+            log=log,
+            error_cls=error_cls,
+        )
         return self._place_pipe(pipe, spec, used_device_map=used_device_map, log=log)

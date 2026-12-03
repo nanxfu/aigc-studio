@@ -707,6 +707,14 @@ from worker.inference.policy import (  # noqa: E402
     cpu_offload_payload,
     describe as describe_cpu_offload,
 )
+from worker.inference.cache_policy import (  # noqa: E402
+    cache_ram_limit_gb,
+    combined_pipeline_key,
+    estimate_spec_gb,
+    host_ram_gb,
+    should_cache_inactive_base,
+    split_pipeline_cache_keys,
+)
 from worker.inference.registry import LoadContext, default_registry  # noqa: E402
 from worker.infra.cache import CacheManager  # noqa: E402
 
@@ -758,40 +766,246 @@ def build_pipeline(pipeline_spec: dict):
     return LOADERS.build(pipeline_spec, _load_context())
 
 
+def _clear_active_pipeline_locked():  # noqa: ANN202
+    """Detach the active pipeline fields while holding ``STATE_LOCK``."""
+    pipe = STATE.pipe
+    spec = STATE.pipeline_spec
+    base_key = STATE.base_key
+    adapter_key = STATE.adapter_key
+    STATE.pipe = None
+    STATE.pipeline_key = None
+    STATE.base_key = None
+    STATE.adapter_key = None
+    # 惰性派生 img2img / inpaint 时要按同一份 spec 重新应用 accel，释放时必须一起清。
+    STATE.pipeline_spec = None
+    STATE.model_id = None
+    STATE.loaded = []
+    STATE.sig_params = set()
+    # 图生图 / 局部重绘管线与 txt2img 共用组件，这里只清引用；下面释放 pipe 后由 GC
+    # 一次性回收，不会重复卸载权重，也不会留下指向旧模型的悬空句柄。
+    STATE.img2img_pipe = None
+    STATE.img2img_sig_params = set()
+    STATE.inpaint_pipe = None
+    STATE.inpaint_sig_params = set()
+    STATE.native_inpaint = False
+    # 管线已释放：/health 的 effective 回到 null（"当前没有已加载管线"），
+    # 而不是继续报上一个模型的 offload 值。
+    STATE.cpu_offload_effective = None
+    return pipe, spec, base_key, adapter_key
+
+
+def _clear_ram_cache_locked():  # noqa: ANN202
+    pipe = STATE.ram_cached_pipe
+    spec = STATE.ram_cached_pipeline_spec
+    base_key = STATE.ram_cached_base_key
+    adapter_key = STATE.ram_cached_adapter_key
+    STATE.ram_cached_pipe = None
+    STATE.ram_cached_pipeline_spec = None
+    STATE.ram_cached_base_key = None
+    STATE.ram_cached_adapter_key = None
+    return pipe, spec, base_key, adapter_key
+
+
+def _detach_active_pipeline():  # noqa: ANN202
+    with STATE_LOCK:
+        return _clear_active_pipeline_locked()
+
+
+def _dispose_pipeline(pipe) -> None:  # noqa: ANN001
+    if pipe is None:
+        return
+    # anima 运行时持有文本 embedding 缓存，卸载前先显式清掉。
+    release = getattr(pipe, "release", None)
+    if callable(release):
+        try:
+            release()
+        except Exception as exc:
+            log(f"[load] 清理 pipeline 缓存失败：{short(exc)}")
+    try:
+        del pipe
+    except Exception:
+        pass
+
+
+def _cache_active_pipeline_in_ram() -> bool:
+    """Move the active full-CUDA base to the one-entry CPU-RAM cache."""
+    with STATE_LOCK:
+        pipe, spec, base_key = STATE.pipe, STATE.pipeline_spec, STATE.base_key
+        adapter_key = STATE.adapter_key
+    if pipe is None or not isinstance(spec, dict) or not base_key:
+        return False
+    try:
+        loader = LOADERS.get(spec.get("loader"))
+    except RequestError:
+        return False
+    if not getattr(loader, "supports_base_ram_cache", False):
+        return False
+    # Do not move an offloaded/device-mapped pipeline: its hooks own component
+    # placement, and a whole-pipeline .to("cpu") would corrupt that contract.
+    if spec.get("cpuOffload") is True or spec.get("deviceMap"):
+        return False
+    limit = cache_ram_limit_gb()
+    if not should_cache_inactive_base(limit, host_ram_gb(), estimate_spec_gb(spec)):
+        return False
+    with STATE_LOCK:
+        old_cached, _old_spec, _old_base, _old_adapter = _clear_ram_cache_locked()
+        detached, detached_spec, detached_base, detached_adapter = _clear_active_pipeline_locked()
+    _dispose_pipeline(old_cached)
+    if detached is None:
+        return False
+    try:
+        moved = detached.to("cpu")
+        if moved is not None:
+            detached = moved
+    except Exception as exc:  # noqa: BLE001 - failed move must release, not keep a half-cache
+        log(f"[cache] WARN 底座移入 CPU RAM 失败，改为释放：{short(exc)}")
+        _dispose_pipeline(detached)
+        gc.collect()
+        free_cuda_cache()
+        return False
+    with STATE_LOCK:
+        STATE.ram_cached_pipe = detached
+        STATE.ram_cached_pipeline_spec = detached_spec
+        STATE.ram_cached_base_key = detached_base
+        STATE.ram_cached_adapter_key = detached_adapter
+    gc.collect()
+    free_cuda_cache()
+    log(f"[cache] 底座已移入 CPU RAM（仅 1 个非活跃底座，上限 {limit:g} GB）：{detached_base}")
+    return True
+
+
+def _take_ram_cached_pipeline(base_key: str):  # noqa: ANN202
+    """Pop the cached base matching ``base_key`` (caller owns disposal)."""
+    with STATE_LOCK:
+        if STATE.ram_cached_pipe is None or STATE.ram_cached_base_key != base_key:
+            return None
+        return _clear_ram_cache_locked()
+
+
 def release_pipeline() -> None:
     with STATE_LOCK:
-        pipe = STATE.pipe
-        STATE.pipe = None
-        STATE.pipeline_key = None
-        # 惰性派生 img2img / inpaint 时要按同一份 spec 重新应用 accel，释放时必须一起清。
-        STATE.pipeline_spec = None
-        STATE.model_id = None
-        STATE.loaded = []
-        STATE.sig_params = set()
-        # 图生图 / 局部重绘管线与 txt2img 共用组件，这里只清引用；下面释放 pipe 后由 GC
-        # 一次性回收，不会重复卸载权重，也不会留下指向旧模型的悬空句柄。
+        active, _spec, _base, _adapter = _clear_active_pipeline_locked()
+        cached, _cached_spec, _cached_base, _cached_adapter = _clear_ram_cache_locked()
+    _dispose_pipeline(active)
+    _dispose_pipeline(cached)
+    gc.collect()
+    free_cuda_cache()
+
+
+def _activate_pipeline_state(
+    pipe,
+    pipeline_spec: dict,
+    base_key: str,
+    adapter_key: str,
+    *,
+    identity: str | None = None,
+) -> None:  # noqa: ANN001
+    """Publish a loaded/restored pipeline under both cache identities."""
+    sig_params = pipe_signature_params(pipe)
+    with STATE_LOCK:
+        STATE.pipe = pipe
+        STATE.pipeline_key = combined_pipeline_key(base_key, adapter_key)
+        STATE.base_key = base_key
+        STATE.adapter_key = adapter_key
+        STATE.pipeline_spec = json.loads(json.dumps(pipeline_spec, default=str))
         STATE.img2img_pipe = None
         STATE.img2img_sig_params = set()
         STATE.inpaint_pipe = None
         STATE.inpaint_sig_params = set()
-        STATE.native_inpaint = False
-        # 管线已释放：/health 的 effective 回到 null（"当前没有已加载管线"），
-        # 而不是继续报上一个模型的 offload 值。
-        STATE.cpu_offload_effective = None
-    if pipe is not None:
-        # anima 运行时持有文本 embedding 缓存，卸载前先显式清掉。
-        release = getattr(pipe, "release", None)
-        if callable(release):
-            try:
-                release()
-            except Exception as exc:
-                log(f"[load] 清理 pipeline 缓存失败：{short(exc)}")
-        try:
-            del pipe
-        except Exception:
-            pass
-    gc.collect()
-    free_cuda_cache()
+        STATE.model_id = str(pipeline_spec.get("base"))
+        if identity is not None:
+            STATE.loaded = [identity]
+        STATE.sig_params = sig_params
+        STATE.native_inpaint = pipeline_spec.get("nativeInpaint") is True
+        STATE.cpu_offload_effective = pipeline_spec.get("cpuOffload") is True
+
+
+def _try_switch_adapters(
+    pipeline_spec: dict,
+    base_key: str,
+    adapter_key: str,
+    previous_phase: str,
+) -> float | None:
+    """Try an adapter-only switch on the active base; ``None`` means reload."""
+    with STATE_LOCK:
+        pipe = STATE.pipe
+        active_base = STATE.base_key
+        active_adapter = STATE.adapter_key
+    if pipe is None or active_base != base_key or active_adapter == adapter_key:
+        return None
+    loader = LOADERS.get(pipeline_spec.get("loader"), error_cls=RequestError)
+    started = time.time()
+    try:
+        handled = loader.switch_adapters(pipe, pipeline_spec, _load_context())
+    except RequestError:
+        set_phase(previous_phase)
+        raise
+    except Exception as exc:  # noqa: BLE001 - fall back to a full reload below
+        log(f"[load] WARN Adapter 热切换失败，回退底座重载：{short(exc)}")
+        return None
+    if not handled:
+        return None
+    elapsed = round(time.time() - started, 1)
+    with STATE_LOCK:
+        STATE.pipeline_spec = json.loads(json.dumps(pipeline_spec, default=str))
+        STATE.adapter_key = adapter_key
+        STATE.pipeline_key = combined_pipeline_key(base_key, adapter_key)
+        # Derived pipelines share components but may have cached adapter wiring;
+        # drop them so the next img2img/inpaint call rebuilds from the switched base.
+        STATE.img2img_pipe = None
+        STATE.img2img_sig_params = set()
+        STATE.inpaint_pipe = None
+        STATE.inpaint_sig_params = set()
+        STATE.cpu_offload_effective = pipeline_spec.get("cpuOffload") is True
+    set_phase("ready")
+    log(f"[load] 底座命中，仅切换 Adapter，用时 {elapsed}s")
+    return elapsed
+
+
+def _restore_ram_cached_pipeline(
+    pipeline_spec: dict,
+    base_key: str,
+    adapter_key: str,
+    previous_phase: str,
+) -> tuple[object, float] | None:
+    """Restore the one inactive full-CUDA base from CPU RAM, if it matches."""
+    cached = _take_ram_cached_pipeline(base_key)
+    if cached is None:
+        return None
+    pipe, _cached_spec, cached_base, cached_adapter = cached
+    started = time.time()
+    try:
+        moved = pipe.to("cuda")
+        if moved is not None:
+            pipe = moved
+        if cached_adapter != adapter_key:
+            loader = LOADERS.get(pipeline_spec.get("loader"), error_cls=RequestError)
+            if not loader.switch_adapters(pipe, pipeline_spec, _load_context()):
+                raise RuntimeError("该 loader 不支持 Adapter 切换")
+    except RequestError:
+        set_phase(previous_phase)
+        _dispose_pipeline(pipe)
+        gc.collect()
+        free_cuda_cache()
+        raise
+    except Exception as exc:  # noqa: BLE001
+        log(f"[cache] WARN CPU RAM 底座恢复失败，改为重新加载：{short(exc)}")
+        _dispose_pipeline(pipe)
+        gc.collect()
+        free_cuda_cache()
+        return None
+    elapsed = round(time.time() - started, 1)
+    identity = f"{pipeline_spec.get('loader')}:{pipeline_spec.get('base')}"
+    _activate_pipeline_state(
+        pipe,
+        pipeline_spec,
+        base_key,
+        adapter_key,
+        identity=identity,
+    )
+    set_phase("ready")
+    log(f"[load] 已从 CPU RAM 恢复底座 {cached_base}，用时 {elapsed}s")
+    return pipe, elapsed
 
 
 def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
@@ -802,16 +1016,48 @@ def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
     命中上一次的管线，A/B 拿到的是旧加载耗时与旧显存峰值（见 worker/inference/policy.py）。
     """
     pipeline_spec, cpu_offload = apply_cpu_offload_policy(pipeline_spec)
-    key = json.dumps(pipeline_spec, sort_keys=True, ensure_ascii=False, default=str)
+    base_key, adapter_key = split_pipeline_cache_keys(pipeline_spec)
     with STATE_LOCK:
-        if STATE.pipe is not None and STATE.pipeline_key == key:
+        if (
+            STATE.pipe is not None
+            and STATE.base_key == base_key
+            and STATE.adapter_key == adapter_key
+        ):
             return STATE.pipe, 0.0
         has_existing = STATE.pipe is not None
+        same_base = STATE.pipe is not None and STATE.base_key == base_key
+        cache_target = (
+            STATE.ram_cached_pipe is not None and STATE.ram_cached_base_key == base_key
+        )
         previous_phase = "ready" if STATE.phase == "ready" else STATE.phase
 
-    if has_existing:
-        log("[load] 请求的 pipeline 与已加载的不一致，先卸载旧模型")
+    if same_base:
+        switched = _try_switch_adapters(
+            pipeline_spec, base_key, adapter_key, previous_phase
+        )
+        if switched is not None:
+            return STATE.pipe, switched
+        log("[load] 同底座 Adapter 切换未完成，回退完整重载")
         release_pipeline()
+        has_existing = False
+
+    if cache_target:
+        log("[load] 命中 CPU RAM 中的非活跃底座，先释放当前底座")
+        active, _spec, _base, _adapter = _detach_active_pipeline()
+        _dispose_pipeline(active)
+        gc.collect()
+        free_cuda_cache()
+        restored = _restore_ram_cached_pipeline(
+            pipeline_spec, base_key, adapter_key, previous_phase
+        )
+        if restored is not None:
+            return restored
+        has_existing = False
+    elif has_existing:
+        log("[load] 请求的 pipeline 与已加载的不一致，先卸载旧模型")
+        if not _cache_active_pipeline_in_ram():
+            release_pipeline()
+        has_existing = False
 
     set_phase("loading", f"加载 {pipeline_spec.get('base')}")
     if cpu_offload.get("mode") != "auto" or cpu_offload.get("overridden"):
@@ -833,20 +1079,13 @@ def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
         raise
 
     elapsed = round(time.time() - started, 1)
-    sig_params = pipe_signature_params(pipe)
-    with STATE_LOCK:
-        STATE.pipe = pipe
-        STATE.pipeline_key = key
-        # 保存一份 pipeline 描述：from_pipe 派生 img2img / inpaint 后要按它重新应用 accel。
-        STATE.pipeline_spec = json.loads(json.dumps(pipeline_spec, default=str))
-        STATE.model_id = str(pipeline_spec.get("base"))
-        STATE.loaded = [identity]
-        STATE.sig_params = sig_params
-        STATE.native_inpaint = pipeline_spec.get("nativeInpaint") is True
-        # /health 的压测口径：本次请求的 offload 值（未声明即 False，与加载器判定一致）。
-        # 极少数管线没有 enable_model_cpu_offload()，加载器会 WARN 并回退 .to("cuda")，
-        # 此时这里仍报 true——回退会在日志里留痕，压测读数请以日志 + 显存峰值为准。
-        STATE.cpu_offload_effective = pipeline_spec.get("cpuOffload") is True
+    _activate_pipeline_state(
+        pipe,
+        pipeline_spec,
+        base_key,
+        adapter_key,
+        identity=identity,
+    )
     # 显存峰值口径（INFERENCE_ACCELERATION_RESEARCH §4.3.5 复测建议②）：from_pretrained 与
     # device_map 分片装载会把进程级 max_memory_allocated 顶到加载峰值，不重置的话后续
     # /health 读数仍然是"历史最大值"，真机 A/B 档位之间无法比较。重置放在加载成功之后，
