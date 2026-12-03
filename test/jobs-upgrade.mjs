@@ -13,6 +13,14 @@ const root = await mkdtemp(join(tmpdir(), 'queue-upgrade-'))
 const queues = []
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes }); return { promise, resolve } }
 const tick = () => new Promise(resolve => setImmediate(resolve))
+const waitUntil = async (predicate, label) => {
+  const deadline = Date.now() + 1500
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.fail(label)
+}
 function session(provider = 'kaggle') {
   return { snapshot: () => ({ state: 'ready', provider }), isReady: true,
     connection: () => ({ endpoint: 'http://127.0.0.1:1', token: 'test' }), start: async () => { throw Error('Unexpected session start') } }
@@ -64,16 +72,49 @@ try {
   })
 
   await check('transient retry wakes waiters only at terminal, exhaustion and exclusions', async () => {
-    const q = queue(); let attempts = 0
+    const telemetry = []
+    const q = queue({
+      retryDelaysMs: [80, 5],
+      onJobTelemetry: (event, payload) => telemetry.push({ event, ...payload }),
+    })
+    let attempts = 0
     q.runJob = async job => { attempts++; if (attempts === 1) throw Object.assign(Error('network error'), { code: 'ECONNRESET' }); job.status = 'done' }
     const a = submit(q, 'retry')
+    await waitUntil(() => attempts === 1 && q.jobs[0].status === 'queued', '首轮失败后任务应进入待重试状态')
+    assert.equal(q.jobs[0].error, null, '重试分支必须清空上一次错误')
+    assert.equal(q.jobs[0].attempt, 2)
+    assert.equal(telemetry.filter(item => item.event === 'generate_fail').length, 0, '待重试不能上报 generate_fail')
     const final = await q.waitFor(a.id, 1)
     assert.equal(final.status, 'done'); assert.equal(final.attempt, 2); assert.equal(attempts, 2)
+    assert.equal(telemetry.filter(item => item.event === 'generate_fail').length, 0, '重试成功后仍不应上报失败')
     q.runJob = async () => { throw Object.assign(Error('HTTP 503'), { status: 503 }) }
     const b = submit(q, 'exhaust')
-    assert.equal((await q.waitFor(b.id, 1)).status, 'failed'); assert.equal(q.get(b.id).attempt, 2)
+    const exhausted = await q.waitFor(b.id, 1)
+    assert.equal(exhausted.status, 'failed'); assert.equal(q.get(b.id).attempt, 2)
+    assert.ok(q.get(b.id).error, '重试耗尽后应保留最终错误')
+    assert.equal(telemetry.filter(item => item.event === 'generate_fail').length, 1, '只有最终失败上报一次 generate_fail')
     for (const code of ['oom', 'stopped', 'cancelled', 'invalid_request', 'auth_required', 'image_api_unauthorized']) assert.equal(isTransientError({ code, message: 'HTTP 503' }), false)
     assert.equal(isTransientError({ code: 'image_api_failed', status: 429 }), true)
+    q.dispose()
+  })
+
+  await check('generation timeout uses the job-specific budget', async () => {
+    const q = queue()
+    const job = {
+      id: 'j_timeout', status: 'running', stage: '生成中', tool: 'upscale',
+      provider: 'local-gpu', variantId: 'quality-q8', params: { count: 1 },
+      reference: { imageB64: PNG }, attempt: 1, cancelRequested: false,
+    }
+    q.retainedResults = async () => []
+    q.resolveReferencePayload = async () => ({ image_b64: PNG })
+    q.resolveReferenceImagesPayload = async () => null
+    q.remoteBinaryEnabled = () => false
+    q.generationBudgetMs = value => (value === job ? 0 : 50_000)
+    await assert.rejects(
+      () => q.generate(job),
+      error => error?.code === 'generate_timeout' && /超过 0 秒/.test(error.message),
+      '超时文案必须使用传入 job 的预算',
+    )
     q.dispose()
   })
 
@@ -122,6 +163,12 @@ try {
     q.dispose()
     const raw = await readFile(join(directory, '.aigc/queue-state.json'), 'utf8')
     assert.ok(!raw.includes(PNG)); assert.ok(raw.includes('queueBlob'))
+    const snapshotEntries = await readdir(join(directory, '.aigc'))
+    assert.deepEqual(
+      snapshotEntries.filter(name => name.startsWith('queue-state.json.tmp-')),
+      [],
+      '原子快照不得残留临时文件',
+    )
     let calls = 0
     const restored = queue({ persistence: true }, ctx)
     restored.runJob = async job => { calls++; assert.equal(job.reference.imageB64, PNG); assert.equal(job.reference.maskB64, PNG); job.status = 'done' }

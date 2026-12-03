@@ -6,15 +6,16 @@
  */
 
 import { readFile, rm, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 import { CHAT_HISTORY } from '../shared/contract.js'
 import { storedChatMessage } from '../shared/chat-history.js'
-import { createSerialQueue, removeStaleTemps, writeFileAtomic } from './fs-atomic.js'
+import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
 import { META_DIR, workspaceRoot } from './paths.js'
 
 const CHAT_FILE = 'chat.json'
 const TEMP_PREFIX = `${CHAT_FILE}.tmp-`
+// 读与写共用同一串行队列：读取/删除损坏文件时绝不能碰到另一个写入中的 .tmp-*。
 const serialize = createSerialQueue()
 
 /** 对话历史文件的绝对路径。 */
@@ -61,7 +62,6 @@ async function readChatUnlocked(ctx) {
   if (!info?.isFile()) return []
   if (info.size > CHAT_HISTORY.maxBytes) {
     await rm(path, { force: true }).catch(() => {})
-    await removeStaleTemps(dirname(path), TEMP_PREFIX)
     return []
   }
 
@@ -80,7 +80,6 @@ async function readChatUnlocked(ctx) {
   }
   if (!isPlainObject(parsed) || parsed.version !== CHAT_HISTORY.version || !Array.isArray(parsed.messages)) {
     await rm(path, { force: true }).catch(() => {})
-    await removeStaleTemps(dirname(path), TEMP_PREFIX)
     return []
   }
   return normalizeStoredChatMessages(parsed.messages)
@@ -92,7 +91,6 @@ async function writeChatUnlocked(ctx, rawMessages) {
   const fitted = serializeWithinBudget(normalized)
   if (fitted.messages.length === 0) {
     await rm(path, { force: true }).catch(() => {})
-    await removeStaleTemps(dirname(path), TEMP_PREFIX)
     return []
   }
 
@@ -109,7 +107,7 @@ async function writeChatUnlocked(ctx, rawMessages) {
 
 /** 读取当前工作区的对话历史（损坏或超限回落空数组，不抛异常）。 */
 export function readChatHistory(ctx) {
-  return readChatUnlocked(ctx)
+  return serialize(() => readChatUnlocked(ctx))
 }
 
 /** 原子写入当前工作区的对话历史；空数组等价清空文件。 */

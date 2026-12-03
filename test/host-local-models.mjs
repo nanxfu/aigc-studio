@@ -13,8 +13,8 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 
 import { LOCAL_MODELS, ROUTES, localModelById } from '../shared/contract.js'
@@ -193,6 +193,39 @@ async function main() {
       assert.ok(sha256(payload).length === 64)
     })
 
+    await check('流式 SHA-256 拒绝同尺寸损坏权重，清理后重下且不整文件 readFile', async () => {
+      const corruptDir = join(tmp, 'corrupt-models')
+      const corruptPath = join(corruptDir, ...visionSpec.file.split('/'))
+      await mkdir(dirname(corruptPath), { recursive: true })
+      await writeFile(corruptPath, Buffer.alloc(0))
+      await truncate(corruptPath, visionSpec.bytes)
+      let fetchCount = 0
+      const manager = createLocalModelManager({
+        ctx,
+        appConfig,
+        env: { AIGC_STUDIO_LOCAL_MODELS_DIR: corruptDir },
+        fetchImpl: async () => {
+          fetchCount += 1
+          return { ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) }
+        },
+        log: SILENT_LOG,
+      })
+
+      const listing = await manager.listModels({ ctx })
+      assert.equal(
+        listing.models.find((model) => model.id === visionSpec.id)?.status,
+        'ready',
+        '列表可先按字节数命中，完整哈希留给 ensureModel',
+      )
+      await assert.rejects(() => manager.ensureModel(visionSpec.id), /下载失败/)
+      assert.equal(fetchCount, 1, '同尺寸但哈希不符时必须判损坏并重下')
+      assert.equal(await stat(corruptPath).catch(() => null), null, '损坏权重应被清理')
+
+      const source = await readFile(new URL('../server/local-models.js', import.meta.url), 'utf8')
+      assert.match(source, /createReadStream\(path\)/, '完整校验必须使用流式读取')
+      assert.doesNotMatch(source, /readFile\(path\)/, '完整校验不得把模型整文件读入内存')
+    })
+
     await check('支持启用/停用本机模型开关，持久化到 app-config 并联动 workshop-vision', async () => {
       const manager = createLocalModelManager({ ctx, appConfig, env: {}, log: SILENT_LOG })
       const routes = createLocalModelsRoutes({ ctx, appConfig, localModels: manager, log: SILENT_LOG })
@@ -209,6 +242,10 @@ async function main() {
       assert.equal(offRes.state.body.model.disabledBy, 'user')
       assert.equal(vision.isDisabled(), true)
       await assert.rejects(() => manager.ensureModel(visionSpec.id))
+      const disabledStart = await manager.startDownload(visionSpec.id)
+      assert.equal(disabledStart.ok, false)
+      assert.equal(disabledStart.code, 'local_model_unavailable')
+      assert.match(disabledStart.message, /已在设置中停用/, '用户停用不能误报成环境变量关闭')
 
       // 重新构造一个 appConfig 读取磁盘，确认开关已持久化。
       const reloadedConfig = createAppConfig({ dataDir, log: SILENT_LOG })

@@ -1376,10 +1376,19 @@ async function main() {
       }
     })
 
-    await check('chat-store 与 /api/chat 路由：工作区对话落盘、损坏回落与清空', async () => {
+    await check('chat-store 与 /api/chat 路由：工作区对话落盘、临时文件隔离、损坏回落与清空', async () => {
       const wsDir = await mkdtemp(join(tmpdir(), 'aigc-chat-ws-'))
       try {
-        const ctx = { config: { outputDir: wsDir } }
+        const ctx = {
+          config: { outputDir: wsDir },
+          get(name) {
+            return name === 'workingDirectory' ? { defaultDirectory: wsDir } : undefined
+          },
+        }
+        const metaDir = join(wsDir, '.aigc-studio')
+        const inflightTemp = join(metaDir, 'chat.json.tmp-inflight')
+        await mkdir(metaDir, { recursive: true })
+        await writeFile(inflightTemp, '{"partial":', 'utf8')
         const routes = createChatRoutes({ ctx, log: console })
         const route = routes[0]
         const apiServer = createServer((req, res) => route.handler(req, res))
@@ -1389,6 +1398,11 @@ async function main() {
           const base = `http://127.0.0.1:${port}/api/chat`
           const empty = await (await fetch(base)).json()
           assert.deepEqual(empty.messages, [])
+          assert.equal(
+            await readFile(inflightTemp, 'utf8'),
+            '{"partial":',
+            '读取路径不得删除并发写入中的 chat.json.tmp-*',
+          )
 
           const saved = await (await fetch(base, {
             method: 'POST',
@@ -1404,6 +1418,7 @@ async function main() {
           assert.equal(saved.ok, true)
           assert.equal(saved.messages.length, 2, '未完成任务气泡不应落盘')
           assert.equal(saved.messages[1].stage, 'done', '中断中的 Agent 气泡应收敛为 done')
+          await assert.rejects(() => readFile(inflightTemp, 'utf8'), /ENOENT/, '写入路径才清理遗留临时文件')
 
           const completed = await (await fetch(base, {
             method: 'POST',

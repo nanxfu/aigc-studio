@@ -12,11 +12,12 @@
  *  - 写入统一走 `serialize()` 的进程内串行队列，读-改-写不会交错丢更新；
  *  - 落盘用「同目录临时文件 + rename」原子替换，读者永远看到完整旧文件或完整新文件，
  *    进程在写入中途被杀也只会留下一个可忽略的临时文件；
- *  - 文件损坏时 readLibrary 返回空库并附 `notes`（不静默），下一次写入前会先把
- *    损坏文件重命名为 `library.json.corrupt-<时间戳>` 备份，避免覆盖后无法追溯。
+ *  - 文件损坏时 readLibrary 只用于展示：返回空库并附 `notes`（不静默）；**写入路径不会把
+ *    读取失败当成空库**，I/O 错误或 JSON 损坏一律返回 `library_unreadable`，原文件保持不动，
+ *    避免「读失败 → 空库 → 覆写」永久清空用户收藏。只有 ENOENT 才按合法空库处理。
  */
 
-import { readFile, rename } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
@@ -92,28 +93,8 @@ function parseLibrary(text) {
 /** 串行化所有写入任务：前一个失败不阻塞后一个。任务在调用时同步入队。 */
 const serialize = createSerialQueue()
 
-/** 已存在的文件如果不是合法 JSON，先改名备份，保留用户原始数据。 */
-async function backupCorruptLibrary(path) {
-  let text
-  try {
-    text = await readFile(path, 'utf8')
-  } catch {
-    return null
-  }
-  try {
-    JSON.parse(text)
-    return null
-  } catch {
-    const backup = `${path}.corrupt-${Date.now()}`
-    await rename(path, backup).catch(() => null)
-    return backup
-  }
-}
-
 async function writeLibraryFile(ctx, data) {
   const path = libraryPath(ctx)
-  await backupCorruptLibrary(path)
-
   const text = `${JSON.stringify({ favorites: data.favorites, deleted: data.deleted, collections: data.collections }, null, 2)}\n`
   await writeFileAtomic(path, text, {
     ensureDir: true,
@@ -136,9 +117,45 @@ export async function readLibrary(ctx) {
   } catch (error) {
     if (error?.code === 'ENOENT') return emptyLibrary()
     if (error instanceof SyntaxError) {
-      return { ...emptyLibrary(), notes: ['library.json 已损坏，暂按空库显示；下次收藏/删除前会备份原文件'] }
+      return { ...emptyLibrary(), notes: ['library.json 已损坏，暂按空库显示；写操作已锁定，原文件保持不动'] }
     }
     return { ...emptyLibrary(), notes: [`读取 library.json 失败：${String(error?.code ?? error)}`] }
+  }
+}
+
+/**
+ * 写入路径的严格读取：ENOENT → 合法空库；其余 I/O / 解析失败直接抛错。
+ *
+ * 公开的 `readLibrary` 为了 GET 展示可以降级为空库 + notes，但写操作绝不能把降级结果
+ * 合并后落盘——那会永久清空用户收藏。
+ */
+async function readLibraryForWrite(ctx) {
+  let text
+  try {
+    text = await readFile(libraryPath(ctx), 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return emptyLibrary()
+    throw Object.assign(
+      new Error(`读取 library.json 失败：${String(error?.code ?? error)}`),
+      { code: 'library_unreadable', cause: error },
+    )
+  }
+  try {
+    return parseLibrary(text)
+  } catch (error) {
+    throw Object.assign(
+      new Error('library.json 不是合法 JSON，已拒绝写入以保护现有收藏'),
+      { code: 'library_unreadable', cause: error },
+    )
+  }
+}
+
+function unreadableResult(error, extra = {}) {
+  return {
+    ok: false,
+    code: 'library_unreadable',
+    message: String(error?.message ?? error),
+    ...extra,
   }
 }
 
@@ -146,42 +163,49 @@ export async function readLibrary(ctx) {
 export async function setFavorite(ctx, path, favorite) {
   const target = String(path ?? '').trim().replace(/\\/g, '/')
   if (!target) return { ok: false, code: 'invalid_path', favorites: [] }
-  const library = await serialize(async () => {
-    const current = await readLibrary(ctx)
-    const set = new Set(current.favorites)
-    if (favorite) set.add(target)
-    else set.delete(target)
-    return writeLibraryFile(ctx, { favorites: [...set].sort(), deleted: current.deleted, collections: current.collections })
-  })
-  return { ok: true, favorites: library.favorites }
+  try {
+    const library = await serialize(async () => {
+      const current = await readLibraryForWrite(ctx)
+      const set = new Set(current.favorites)
+      if (favorite) set.add(target)
+      else set.delete(target)
+      return writeLibraryFile(ctx, { favorites: [...set].sort(), deleted: current.deleted, collections: current.collections })
+    })
+    return { ok: true, favorites: library.favorites }
+  } catch (error) {
+    return unreadableResult(error, { favorites: [] })
+  }
 }
 
 /** 记录删除：只登记路径，文件由调用方在确认可删后移除。 */
 export async function recordDeleted(ctx, paths) {
   const wanted = Array.isArray(paths) ? paths.filter((item) => typeof item === 'string' && item.trim()) : []
-  const library = await serialize(async () => {
-    const current = await readLibrary(ctx)
-    const stamp = new Date().toISOString()
-    const known = new Set(current.deleted.map((item) => item.path))
-    for (const path of wanted) {
-      const target = String(path).trim().replace(/\\/g, '/')
-      if (known.has(target)) continue
-      current.deleted.unshift({ path: target, at: stamp })
-      known.add(target)
-    }
-    current.deleted = current.deleted.slice(0, MAX_DELETED)
-    const deletedSet = new Set(current.deleted.map((item) => item.path))
-    const favorites = current.favorites.filter((path) => !deletedSet.has(path))
-    // 集合是路径的引用：删图后要把路径从所有集合里摘掉，避免集合里留下裂图。
-    const collections = current.collections.map((collection) => {
-      const kept = collection.paths.filter((path) => !deletedSet.has(path))
-      return kept.length === collection.paths.length
-        ? collection
-        : { ...collection, paths: kept, updatedAt: stamp }
+  try {
+    return await serialize(async () => {
+      const current = await readLibraryForWrite(ctx)
+      const stamp = new Date().toISOString()
+      const known = new Set(current.deleted.map((item) => item.path))
+      for (const path of wanted) {
+        const target = String(path).trim().replace(/\\/g, '/')
+        if (known.has(target)) continue
+        current.deleted.unshift({ path: target, at: stamp })
+        known.add(target)
+      }
+      current.deleted = current.deleted.slice(0, MAX_DELETED)
+      const deletedSet = new Set(current.deleted.map((item) => item.path))
+      const favorites = current.favorites.filter((path) => !deletedSet.has(path))
+      // 集合是路径的引用：删图后要把路径从所有集合里摘掉，避免集合里留下裂图。
+      const collections = current.collections.map((collection) => {
+        const kept = collection.paths.filter((path) => !deletedSet.has(path))
+        return kept.length === collection.paths.length
+          ? collection
+          : { ...collection, paths: kept, updatedAt: stamp }
+      })
+      return writeLibraryFile(ctx, { favorites, deleted: current.deleted, collections })
     })
-    return writeLibraryFile(ctx, { favorites, deleted: current.deleted, collections })
-  })
-  return library
+  } catch (error) {
+    return { ...emptyLibrary(), ...unreadableResult(error) }
+  }
 }
 
 /**
@@ -203,45 +227,49 @@ export async function updateCollections(ctx, payload = {}) {
   const allowed = new Set(['create', 'rename', 'delete', 'add', 'remove'])
   if (!allowed.has(action)) return { ok: false, code: 'invalid_action', collections: [] }
 
-  return serialize(async () => {
-    const current = await readLibrary(ctx)
-    let collections = current.collections.slice()
-    const stamp = new Date().toISOString()
-    const index = id ? collections.findIndex((item) => item.id === id) : -1
+  try {
+    return await serialize(async () => {
+      const current = await readLibraryForWrite(ctx)
+      let collections = current.collections.slice()
+      const stamp = new Date().toISOString()
+      const index = id ? collections.findIndex((item) => item.id === id) : -1
 
-    if (action === 'create') {
-      if (!name) return { ok: false, code: 'invalid_name', collections }
-      if (collections.length >= MAX_COLLECTIONS) return { ok: false, code: 'too_many', collections }
-      if (nameTaken(collections, name)) return { ok: false, code: 'duplicate_name', collections }
-      collections.unshift({
-        id: `col-${randomUUID()}`,
-        name,
-        paths,
-        createdAt: stamp,
-        updatedAt: stamp,
-      })
-    } else {
-      if (index < 0) return { ok: false, code: 'not_found', collections }
-      const target = collections[index]
-      if (action === 'rename') {
+      if (action === 'create') {
         if (!name) return { ok: false, code: 'invalid_name', collections }
-        if (nameTaken(collections, name, target.id)) return { ok: false, code: 'duplicate_name', collections }
-        collections[index] = { ...target, name, updatedAt: stamp }
-      } else if (action === 'delete') {
-        collections = collections.filter((item) => item.id !== target.id)
-      } else if (action === 'add') {
-        collections[index] = { ...target, paths: normalize([...target.paths, ...paths]), updatedAt: stamp }
-      } else if (action === 'remove') {
-        const removing = new Set(paths)
-        collections[index] = { ...target, paths: target.paths.filter((path) => !removing.has(path)), updatedAt: stamp }
+        if (collections.length >= MAX_COLLECTIONS) return { ok: false, code: 'too_many', collections }
+        if (nameTaken(collections, name)) return { ok: false, code: 'duplicate_name', collections }
+        collections.unshift({
+          id: `col-${randomUUID()}`,
+          name,
+          paths,
+          createdAt: stamp,
+          updatedAt: stamp,
+        })
+      } else {
+        if (index < 0) return { ok: false, code: 'not_found', collections }
+        const target = collections[index]
+        if (action === 'rename') {
+          if (!name) return { ok: false, code: 'invalid_name', collections }
+          if (nameTaken(collections, name, target.id)) return { ok: false, code: 'duplicate_name', collections }
+          collections[index] = { ...target, name, updatedAt: stamp }
+        } else if (action === 'delete') {
+          collections = collections.filter((item) => item.id !== target.id)
+        } else if (action === 'add') {
+          collections[index] = { ...target, paths: normalize([...target.paths, ...paths]), updatedAt: stamp }
+        } else if (action === 'remove') {
+          const removing = new Set(paths)
+          collections[index] = { ...target, paths: target.paths.filter((path) => !removing.has(path)), updatedAt: stamp }
+        }
       }
-    }
 
-    const library = await writeLibraryFile(ctx, {
-      favorites: current.favorites,
-      deleted: current.deleted,
-      collections,
+      const library = await writeLibraryFile(ctx, {
+        favorites: current.favorites,
+        deleted: current.deleted,
+        collections,
+      })
+      return { ok: true, collections: library.collections }
     })
-    return { ok: true, collections: library.collections }
-  })
+  } catch (error) {
+    return { ...unreadableResult(error), collections: [] }
+  }
 }

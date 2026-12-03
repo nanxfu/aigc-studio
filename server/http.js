@@ -76,6 +76,8 @@ export function readJsonBody(req, maxBytesOrOptions = MAX_BODY_BYTES) {
       finish(resolve, value && typeof value === 'object' ? value : {})
     })
     req.on('error', (error) => finish(reject, error))
+    req.on('aborted', () => finish(reject, Object.assign(new Error('请求体读取已中断'), { code: 'aborted' })))
+    req.on('close', () => finish(reject, Object.assign(new Error('请求体读取已中断'), { code: 'aborted' })))
   })
 }
 
@@ -106,5 +108,7 @@ export function readRawBody(req, maxBytes = MAX_BODY_BYTES) {
     })
     req.on('end', () => finish(resolve, Buffer.concat(chunks)))
     req.on('error', (error) => finish(reject, error))
+    req.on('aborted', () => finish(reject, Object.assign(new Error('请求体读取已中断'), { code: 'aborted' })))
+    req.on('close', () => finish(reject, Object.assign(new Error('请求体读取已中断'), { code: 'aborted' })))
   })
 }

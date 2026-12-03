@@ -1574,11 +1574,13 @@ export class JobQueue extends QueueControls {
           started: Boolean(job.startedAt),
           stoppedByUser: this.session.stoppedByUser === true,
         })
+        const failure = job.error
         if (!this.disposed && !job.cancelRequested && job.attempt < job.maxAttempts && isTransientError({ ...job.error, status: error?.status ?? error?.statusCode })) {
           job.attempt += 1
           job.status = 'queued'
           job.stage = `瞬态异常，自动重试中 (${job.attempt}/${job.maxAttempts})`
           job.finishedAt = null
+          job.error = null
           job.retryAt = Date.now() + (this.options.retryDelaysMs?.[job.attempt - 2] ?? (job.attempt === 2 ? 2000 : 5000))
           // Partial results are already durable. Resume the remaining range using a distinct idempotency key.
           const kept = job.output?.images?.length ?? 0
@@ -1589,22 +1591,26 @@ export class JobQueue extends QueueControls {
           timer.unref?.()
           this.retryTimers.add(timer)
         }
-        // 用户手动关机会把底层 session_absent / session_timeout 折叠成 stopped：
-        // 单独记一条 canceled_by_stop，便于在 Host 日志里区分「关机取消」和「真实失败」。
-        if (job.error.code === 'stopped') {
-          log.warn(`canceled_by_stop jobId=${job.id} promptLen=${job.params.prompt.length}`)
+        if (retrying) {
+          log.info(`job_retry jobId=${job.id} code=${failure.code} attempt=${job.attempt}/${job.maxAttempts}`)
         } else {
-          this.options.onJobTelemetry?.('generate_fail', {
-            tool: job.tool ?? 'generate',
-            provider: job.provider ?? '',
-            presetId: job.presetId ?? '',
-            errorCode: job.error.code ?? 'unknown',
-            source: job.source ?? 'studio',
-          })
+          // 用户手动关机会把底层 session_absent / session_timeout 折叠成 stopped：
+          // 单独记一条 canceled_by_stop，便于在 Host 日志里区分「关机取消」和「真实失败」。
+          if (failure.code === 'stopped') {
+            log.warn(`canceled_by_stop jobId=${job.id} promptLen=${job.params.prompt.length}`)
+          } else {
+            this.options.onJobTelemetry?.('generate_fail', {
+              tool: job.tool ?? 'generate',
+              provider: job.provider ?? '',
+              presetId: job.presetId ?? '',
+              errorCode: failure.code ?? 'unknown',
+              source: job.source ?? 'studio',
+            })
+          }
+          log.warn(
+            `job_failed jobId=${job.id} code=${failure.code} promptLen=${job.params.prompt.length} message=${logText(failure.message)}`,
+          )
         }
-        log.warn(
-          `job_failed jobId=${job.id} code=${job.error.code} promptLen=${job.params.prompt.length} message=${logText(job.error.message)}`,
-        )
       }
     } finally {
       if (TERMINAL_STATUS.has(job.status)) delete job.preview
@@ -2422,7 +2428,7 @@ export class JobQueue extends QueueControls {
 
     for (let index = results.length; index < total; index += 1) {
       if (job.cancelRequested || this.disposed) break
-      if (Date.now() > deadline) throw this.generateTimeoutError()
+      if (Date.now() > deadline) throw this.generateTimeoutError(job)
       job.progress = { done: results.length, total }
       job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
       let image
@@ -2602,7 +2608,7 @@ export class JobQueue extends QueueControls {
         return { results, modelId: null, cancelled: true }
       }
       const remainingMs = deadline - Date.now()
-      if (remainingMs <= 0) throw this.generateTimeoutError()
+      if (remainingMs <= 0) throw this.generateTimeoutError(job)
 
       // 远端只接受 tool + 源图：不读 pipeline / tasks / strength（幂等键与逐张提交同规则）。
       const payload = {
@@ -2651,7 +2657,7 @@ export class JobQueue extends QueueControls {
         return { results, modelId: null, cancelled: true }
       }
       const remainingMs = deadline - Date.now()
-      if (remainingMs <= 0) throw this.generateTimeoutError()
+      if (remainingMs <= 0) throw this.generateTimeoutError(job)
 
       const meshModel = job.mesh3dModel ?? job.presetId
       const payload = {
@@ -2693,7 +2699,7 @@ export class JobQueue extends QueueControls {
         return { results, modelId: null, cancelled: true }
       }
       const remainingMs = deadline - Date.now()
-      if (remainingMs <= 0) throw this.generateTimeoutError()
+      if (remainingMs <= 0) throw this.generateTimeoutError(job)
 
       const workshopModel = job.workshopModel ?? job.presetId
       const workshopSteps = Number.isFinite(job.workshopSteps) ? job.workshopSteps : 0

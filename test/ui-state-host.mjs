@@ -191,12 +191,17 @@ async function scenarioReadWrite() {
     await assertMode(join(workspace, '.aigc-studio'), uiStatePath(ctx))
   })
 
-  await check('原子写前清理上次中断留下的临时文件', async () => {
+  await check('读取不删并发写入中的临时文件，原子写清理遗留临时文件', async () => {
     const workspace = await makeWorkspace()
     const ctx = workspaceContext(workspace)
     const dir = join(workspace, '.aigc-studio')
     await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, 'ui-state.json.tmp-stale'), '{"broken":', 'utf8')
+    const staleTemp = join(dir, 'ui-state.json.tmp-stale')
+    const inflightTemp = join(dir, 'ui-state.json.tmp-inflight')
+    await writeFile(staleTemp, '{"broken":', 'utf8')
+    await writeFile(inflightTemp, '{"active":', 'utf8')
+    assert.deepEqual(await readUiState(ctx), defaultUiState())
+    assert.equal(await readFile(inflightTemp, 'utf8'), '{"active":', '读取路径不得删除并发写入中的临时文件')
     await writeUiState(ctx, { advancedOpen: true })
     const entries = await readdir(dir)
     assert.deepEqual(

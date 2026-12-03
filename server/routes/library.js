@@ -34,7 +34,12 @@ export function createLibraryRoutes({ ctx, log }) {
         const body = await readBodyOr(req, null, log)
         if (!body || typeof body.path !== 'string') return sendError(res, 400, 'invalid_body', '缺少 path')
         const result = await setFavorite(ctx, body.path, body.favorite !== false)
-        if (!result.ok) return sendError(res, 400, result.code, '路径无效')
+        if (!result.ok) {
+          if (result.code === 'library_unreadable') {
+            return sendError(res, 500, result.code, result.message || '作品库读取失败，已拒绝写入以保护现有收藏')
+          }
+          return sendError(res, 400, result.code, '路径无效')
+        }
         sendJson(res, 200, result)
       },
     },
@@ -66,6 +71,7 @@ export function createLibraryRoutes({ ctx, log }) {
             duplicate_name: '已有同名集合',
             too_many: `集合数量已达上限（${LIMITS.libraryCollections.maxCollections}）`,
             not_found: '集合不存在',
+            library_unreadable: '作品库读取失败，已拒绝写入以保护现有收藏',
           }
           return sendError(res, 400, result.code, messages[result.code] || '集合操作未完成')
         }
@@ -136,6 +142,9 @@ export function createLibraryRoutes({ ctx, log }) {
           }
         }
         const library = await recordDeleted(ctx, removed)
+        if (library.ok === false) {
+          return sendError(res, 500, library.code, library.message || '作品库读取失败，已拒绝写入以保护现有收藏')
+        }
         sendJson(res, 200, { ok: failed.length === 0, removed, failed, favorites: library.favorites })
       },
     },

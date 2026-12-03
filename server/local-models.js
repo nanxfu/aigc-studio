@@ -12,7 +12,7 @@
 
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 
 import { LOCAL_MODELS, localModelById } from '../shared/local-models.js'
@@ -27,8 +27,10 @@ const DEFAULT_DOWNLOAD_TIMEOUT_MS = 300_000
 const DEFAULT_COOLDOWN_MS = 60_000
 const DISABLED_VALUES = new Set(['0', 'false', 'off', 'disabled', 'no'])
 
-function sha256Of(buffer) {
-  return createHash('sha256').update(buffer).digest('hex')
+async function sha256OfFile(path) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest('hex')
 }
 
 function errorText(error) {
@@ -42,12 +44,13 @@ function fail(code, message) {
 /**
  * 读取 HTTP 响应体：优先流式读取以便暴露实时进度；测试 mock 只提供 arrayBuffer() 时自动兜底。
  */
-async function readResponseBuffer(response, onChunk) {
+async function readResponseBuffer(response, onChunk, hash = null) {
   const reader = response?.body && typeof response.body.getReader === 'function'
     ? response.body.getReader()
     : null
   if (!reader) {
     const buffer = Buffer.from(await response.arrayBuffer())
+    hash?.update(buffer)
     onChunk?.(buffer.length)
     return buffer
   }
@@ -58,6 +61,7 @@ async function readResponseBuffer(response, onChunk) {
     if (done) break
     if (!value) continue
     const piece = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+    hash?.update(piece)
     chunks.push(piece)
     received += piece.length
     onChunk?.(received)
@@ -163,9 +167,8 @@ export function createLocalModelManager(options = {}) {
     if (!fullHash) {
       return info.size === spec.bytes
     }
-    const buffer = await readFile(path).catch(() => null)
-    if (!buffer) return false
-    const digest = sha256Of(buffer)
+    const digest = await sha256OfFile(path).catch(() => null)
+    if (!digest) return false
     if (digest !== spec.sha256) return false
     verifiedStatCache.set(path, { size: info.size, mtimeMs: info.mtimeMs, sha256: digest })
     return true
@@ -219,13 +222,14 @@ export function createLocalModelManager(options = {}) {
         }
         const headerLen = Number(response.headers?.get?.('content-length'))
         if (Number.isFinite(headerLen) && headerLen > 0) state.totalBytes = headerLen
+        const hash = createHash('sha256')
         const buffer = await readResponseBuffer(response, (received) => {
           state.downloadedBytes = received
-        })
+        }, hash)
         if (Number.isFinite(spec.bytes) && spec.bytes > 0 && buffer.length !== spec.bytes) {
           throw new Error(`${spec.label} 大小不符：expected ${spec.bytes}, got ${buffer.length}`)
         }
-        const digest = sha256Of(buffer)
+        const digest = hash.digest('hex')
         if (spec.sha256 && digest !== spec.sha256) {
           throw new Error(`${spec.label} SHA-256 校验失败：${digest}`)
         }
@@ -351,7 +355,13 @@ export function createLocalModelManager(options = {}) {
   async function startDownload(id, { ctx: ctxOverride } = {}) {
     const spec = localModelById(id)
     if (!spec) return fail(LOCAL_MODEL_NOT_FOUND, `未登记的本机模型：${id}`)
-    if (isModelDisabled(spec)) return fail(LOCAL_MODEL_UNAVAILABLE, `${spec.label} 已通过环境变量关闭`)
+    const disabledBy = disabledReasonOf(spec)
+    if (disabledBy) {
+      return fail(
+        LOCAL_MODEL_UNAVAILABLE,
+        disabledBy === 'env' ? `${spec.label} 已通过环境变量关闭` : `${spec.label} 已在设置中停用`,
+      )
+    }
     const existing = await findExisting(spec, ctxOverride, { fullHash: true })
     if (existing) {
       return { ok: true, model: await describeModel(spec, ctxOverride) }

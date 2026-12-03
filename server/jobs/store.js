@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { writeFileAtomicSync } from '../fs-atomic.js'
 import { TERMINAL_STATUS } from './scheduler.js'
 
 // Snapshots contain request data only, never live controllers, session secrets or previews.
@@ -13,6 +14,9 @@ const JOB_FIELDS = ['id', 'status', 'stage', 'tool', 'mediaType', 'presetId', 'p
 
 export class QueueStore {
   constructor(root, onError = () => {}) {
+    // Keep reading/writing the legacy `.aigc` location. Moving queue recovery to META_DIR
+    // (`.aigc-studio`) is a separate data migration; changing it here would strand snapshots
+    // created by every existing installation.
     this.directory = join(root, '.aigc')
     this.blobs = join(this.directory, 'queue-blobs')
     this.file = join(this.directory, 'queue-state.json')
@@ -63,9 +67,19 @@ export class QueueStore {
           return value
         }))
       })
-      const temp = `${this.file}.tmp`
-      writeFileSync(temp, JSON.stringify({ version: 1, pending: snapshot.pending, paused: snapshot.paused, affinityBatching: snapshot.affinityBatching, jobs }), { mode: 0o600 })
-      renameSync(temp, this.file)
+      // QueueControls.flush() is synchronous by contract (dispose must persist before returning),
+      // so use fs-atomic's sync variant of the same unique-temp + Windows-retry implementation.
+      writeFileAtomicSync(
+        this.file,
+        JSON.stringify({ version: 1, pending: snapshot.pending, paused: snapshot.paused, affinityBatching: snapshot.affinityBatching, jobs }),
+        {
+          ensureDir: true,
+          fileMode: 0o600,
+          cleanStale: true,
+          tempPrefix: `${basename(this.file)}.tmp-`,
+          encoding: 'utf8',
+        },
+      )
       for (const name of readdirSync(this.blobs)) {
         if (/^j_[a-f0-9]+\.[a-f0-9]+\.bin$/.test(name) && !used.has(name)) unlinkSync(join(this.blobs, name))
       }

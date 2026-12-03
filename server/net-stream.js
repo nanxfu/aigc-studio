@@ -169,9 +169,14 @@ async function viaCurl(ctx, url, { headers, destPath, timeoutMs, signal, maxByte
   }
   const { command, argv } = buildCurlInvocation({ url, destPath, timeoutMs, headerConfigPath })
 
+  let child = null
+  let abort = null
   try {
     await mkdir(dirname(destPath), { recursive: true })
-    const child = spawn(command, argv, {
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error('aborted')
+    }
+    child = spawn(command, argv, {
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
     })
@@ -180,13 +185,13 @@ async function viaCurl(ctx, url, { headers, destPath, timeoutMs, signal, maxByte
       stderr += String(chunk)
       if (stderr.length > 4000) stderr = stderr.slice(-4000)
     })
-    const abort = () => child.kill()
+    abort = () => child.kill()
     signal?.addEventListener('abort', abort, { once: true })
+    if (signal?.aborted) abort()
     const code = await new Promise((resolve, reject) => {
       child.on('error', reject)
       child.on('close', resolve)
     })
-    signal?.removeEventListener('abort', abort)
     if (code !== 0) {
       const error = new Error(`curl 下载失败（exit ${code}）：${stderr.trim().slice(-300)}`)
       error.code = 'artifact_failed'
@@ -205,6 +210,7 @@ async function viaCurl(ctx, url, { headers, destPath, timeoutMs, signal, maxByte
     await hashExisting(destPath, hash)
     return { status: 200, bytes, sha256: hash.digest('hex'), etag: null, via: 'curl' }
   } finally {
+    if (child && abort) signal?.removeEventListener('abort', abort)
     if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {})
   }
 }

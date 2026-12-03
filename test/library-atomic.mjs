@@ -211,7 +211,7 @@ async function main() {
     assert.equal(finalLibrary.favorites.length, 30, '全部写完后 30 条收藏都应存在')
   })
 
-  await check('损坏文件：readLibrary 给 notes，写入前备份原文件且新库可用', async () => {
+  await check('损坏文件：readLibrary 给 notes，写入被拒绝且原文件保持完整', async () => {
     const workspace = await makeWorkspace()
     const ctx = libraryContext(workspace)
     const corrupt = '{"favorites": ["imagen-output/old/a.png"], '
@@ -223,16 +223,15 @@ async function main() {
     assert.ok(Array.isArray(before.notes) && before.notes.length > 0, '损坏时应返回可展示的 notes，而不是静默空库')
 
     const saved = await setFavorite(ctx, 'imagen-output/new/b.png', true)
-    assert.equal(saved.ok, true)
-    assert.deepEqual(saved.favorites, ['imagen-output/new/b.png'])
+    assert.equal(saved.ok, false)
+    assert.equal(saved.code, 'library_unreadable')
+    assert.equal(await readFile(libraryFile(workspace), 'utf8'), corrupt, '读取失败时绝不能覆写原文件')
 
-    const disk = await readLibraryFile(workspace)
-    assert.deepEqual(disk.favorites, ['imagen-output/new/b.png'])
-
-    const entries = await readdir(join(workspace, '.aigc-studio'))
-    const backup = entries.find((name) => name.startsWith('library.json.corrupt-'))
-    assert.ok(backup, `损坏文件应被备份，实际目录：${entries.join(', ')}`)
-    assert.equal(await readFile(join(workspace, '.aigc-studio', backup), 'utf8'), corrupt, '备份应保留原始内容')
+    const deleted = await recordDeleted(ctx, ['imagen-output/old/a.png'])
+    assert.equal(deleted.ok, false)
+    const collected = await updateCollections(ctx, { action: 'create', name: '不应创建' })
+    assert.equal(collected.ok, false)
+    assert.equal(await readFile(libraryFile(workspace), 'utf8'), corrupt, '所有写路径都必须拒绝覆写损坏文件')
   })
 
   await check('写入失败不破坏旧状态：目标不可替换时抛错且旧目录原样保留', async () => {
@@ -243,7 +242,9 @@ async function main() {
     const marker = join(target, 'marker.txt')
     await writeFile(marker, 'keep', 'utf8')
 
-    await assert.rejects(() => setFavorite(ctx, 'imagen-output/x/a.png', true))
+    const result = await setFavorite(ctx, 'imagen-output/x/a.png', true)
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'library_unreadable')
 
     assert.equal((await stat(target)).isDirectory(), true, '失败写入不应删除/替换已有目标')
     assert.equal(await readFile(marker, 'utf8'), 'keep', '已有内容不应被截断')
