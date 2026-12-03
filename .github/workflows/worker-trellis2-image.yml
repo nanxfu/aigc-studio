@@ -8,6 +8,10 @@ on:
         description: Push experimental image to GHCR after build
         type: boolean
         default: false
+      existing_image:
+        description: Optional immutable GHCR digest to re-audit without rebuilding
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -32,9 +36,17 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - name: Compute image name
         id: image
+        env:
+          EXISTING_IMAGE: ${{ inputs.existing_image }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          echo "tag=ghcr.io/${owner}/aigc-worker-3d:trellis2-slim-sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          existing="$EXISTING_IMAGE"
+          if [ -n "$existing" ]; then
+            [[ "$existing" =~ ^ghcr[.]io/${owner}/aigc-worker-3d@sha256:[a-f0-9]{64}$ ]] || exit 1
+            echo "tag=$existing" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=ghcr.io/${owner}/aigc-worker-3d:trellis2-slim-sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Log in to GHCR with retry
         if: inputs.push
         env:
@@ -46,6 +58,7 @@ jobs:
           done
           exit 1
       - uses: docker/build-push-action@v6
+        if: inputs.existing_image == ''
         with:
           context: .
           file: worker/deploy/Dockerfile.trellis2
@@ -56,7 +69,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=worker-trellis2-slim
           provenance: false
       - name: Pull published image
-        if: inputs.push
+        if: inputs.push || inputs.existing_image != ''
         run: |
           for attempt in 1 2 3; do
             if docker pull "${{ steps.image.outputs.tag }}"; then exit 0; fi
@@ -80,7 +93,7 @@ jobs:
       - name: Audit final runtime and measure size
         env:
           IMAGE: ${{ steps.image.outputs.tag }}
-          PUBLISHED: ${{ inputs.push }}
+          PUBLISHED: ${{ inputs.push || inputs.existing_image != '' }}
         run: |
           mkdir -p image-audit
           docker run --rm --entrypoint python3 -v "$PWD/image-audit:/audit" "$IMAGE" \

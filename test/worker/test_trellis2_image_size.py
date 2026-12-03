@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "worker/deploy/check-trellis2-image-size.py"
@@ -17,10 +17,11 @@ spec.loader.exec_module(size)
 
 
 class ImageSizeTests(unittest.TestCase):
-    def measure(self, *, published=True, uncompressed=9_000_000_000, layers=(2_000_000_000, 500_000_000)):
+    def measure(self, *, published=True, uncompressed=9_000_000_000, layers=(2_000_000_000, 500_000_000),
+                image="ghcr.io/test/worker:slim"):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "report.json"
-            args = [str(SCRIPT), "ghcr.io/test/worker:slim", "--output", str(target)]
+            args = [str(SCRIPT), image, "--output", str(target)]
             if published:
                 args.append("--published")
             index = {"manifests": [
@@ -36,6 +37,7 @@ class ImageSizeTests(unittest.TestCase):
             exit_code = 0
             with patch.object(sys, "argv", args), \
                  patch.object(size.subprocess, "check_output", return_value=json.dumps([{"Size": uncompressed}])), \
+                 patch.object(size, "measure_uncompressed", return_value=uncompressed), \
                  patch.object(size, "get", side_effect=responses) as requests, contextlib.redirect_stdout(io.StringIO()):
                 try:
                     size.main()
@@ -48,6 +50,7 @@ class ImageSizeTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(report["compressedBytes"], 2_500_000_000)
         self.assertEqual(report["uncompressedBytes"], 9_000_000_000)
+        self.assertIn("docker export", report["uncompressedMethod"])
         self.assertEqual(report["sizeGate"], "pass")
         self.assertEqual(report["layers"][0]["command"], "COPY layer-0")
         self.assertTrue(calls[2].args[0].endswith("/manifests/amd"))
@@ -71,6 +74,31 @@ class ImageSizeTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertNotIn("compressedBytes", report)
         self.assertEqual(report["sizeGate"], "uncompressed-only")
+
+    def test_registry_digest_is_not_misparsed_as_a_tag(self):
+        _, status, calls = self.measure(image="ghcr.io/test/worker@sha256:fixed")
+        self.assertEqual(status, 0)
+        self.assertTrue(calls[1].args[0].endswith("/test/worker/manifests/sha256:fixed"))
+
+    def test_uncompressed_export_counts_stream_and_removes_only_created_container(self):
+        process = Mock(stdout=io.BytesIO(b"uncompressed-rootfs-tar"))
+        process.wait.return_value = 0
+        with patch.object(size.subprocess, "check_output", return_value="task-container\n"), \
+             patch.object(size.subprocess, "Popen", return_value=process) as launch, \
+             patch.object(size.subprocess, "run") as cleanup:
+            self.assertEqual(size.measure_uncompressed("image"), len(b"uncompressed-rootfs-tar"))
+        self.assertEqual(launch.call_args.args[0], ["docker", "export", "task-container"])
+        self.assertEqual(cleanup.call_args.args[0], ["docker", "rm", "task-container"])
+
+    def test_export_failure_still_removes_created_container(self):
+        process = Mock(stdout=io.BytesIO(b"partial-tar"))
+        process.wait.return_value = 1
+        with patch.object(size.subprocess, "check_output", return_value="task-container\n"), \
+             patch.object(size.subprocess, "Popen", return_value=process), \
+             patch.object(size.subprocess, "run") as cleanup:
+            with self.assertRaisesRegex(RuntimeError, "export failed"):
+                size.measure_uncompressed("image")
+        self.assertEqual(cleanup.call_args.args[0], ["docker", "rm", "task-container"])
 
 
 if __name__ == "__main__":

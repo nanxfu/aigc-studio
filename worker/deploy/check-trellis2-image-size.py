@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import urllib.request
 
 
@@ -18,6 +19,30 @@ def get(url, headers=None):
         return json.load(response), response.headers.get("Docker-Content-Digest")
 
 
+def measure_uncompressed(image):
+    """Docker's containerd store reports compressed bytes in image inspect Size.
+
+    Export a never-started container as a plain tar stream instead. This measures
+    the flattened rootfs including tar headers, independently of storage backend.
+    """
+    container = subprocess.check_output(["docker", "create", "--entrypoint", "/bin/true", image], text=True).strip()
+    try:
+        with tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(["docker", "export", container], stdout=subprocess.PIPE, stderr=errors)
+            count = 0
+            while chunk := process.stdout.read(16 * 1024 * 1024):
+                count += len(chunk)
+            process.stdout.close()
+            if process.wait() != 0:
+                errors.seek(0)
+                raise RuntimeError("docker export failed: " + errors.read().decode(errors="replace"))
+            if not count:
+                raise RuntimeError("docker export returned an empty root filesystem")
+            return count
+    finally:
+        subprocess.run(["docker", "rm", container], check=True, stdout=subprocess.DEVNULL)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("image")
@@ -28,12 +53,15 @@ def main():
     parser.add_argument("--max-uncompressed-bytes", type=int, default=14_000_000_000)
     options = parser.parse_args()
     local = json.loads(subprocess.check_output(["docker", "image", "inspect", options.image], text=True))[0]
-    result = {"image": options.image, "uncompressedBytes": local["Size"],
+    result = {"image": options.image, "dockerInspectSizeBytes": local["Size"],
+              "uncompressedBytes": measure_uncompressed(options.image),
+              "uncompressedMethod": "docker export: uncompressed flattened rootfs tar, including tar headers",
               "baselineCompressedBytes": options.baseline_compressed_bytes,
               "maxCompressedRatio": options.max_ratio, "maxUncompressedBytes": options.max_uncompressed_bytes}
     if options.published:
         assert options.image.startswith("ghcr.io/"), "size audit expects a GHCR image"
-        repository, reference = options.image.removeprefix("ghcr.io/").rsplit(":", 1)
+        image_path = options.image.removeprefix("ghcr.io/")
+        repository, reference = image_path.split("@", 1) if "@" in image_path else image_path.rsplit(":", 1)
         auth, _ = get(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{repository}:pull")
         headers = {"Authorization": f"Bearer {auth['token']}", "Accept": ACCEPT}
         root = f"https://ghcr.io/v2/{repository}"
