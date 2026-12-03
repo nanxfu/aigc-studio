@@ -2,6 +2,20 @@
 
 ## 未发布
 
+### TRELLIS.2 4B 云端 PBR 与实机验收（2026-12-03）
+
+- 新增独立 TRELLIS.2 512/2K PBR 运行时与工坊实验版选项，锁定主模型、辅助编码器和 16 个权重文件（11.01 GB）。Host 按模型能力拒绝错投；许可提示保留 DINOv3 辅助权重的独立条款。
+- 独立镜像 `aigc-worker-3d:trellis2-sha-19df525` 已构建/公开发布（压缩 7.931 GB），修复派生 RoPE 缓存、`plyfile` 依赖及 Transformers 5.23 DINOv3 层命名。RTX 3090 同节点三次盾牌、雕塑、机器人 PBR 全部成功；缓存请求 140.65–146.26s（含装配 93–107s），PBR 结束分配/保留显存 8/24 MiB，返回 2D 10.01s。
+- 五份实际 GLB 的六显示模式、四方向材质预览与 320px 缩略图写回通过，实例和临时 SSH key 已清理。网格非水密且有 UV 接缝，保留实验版；不宣称生产拓扑或打印就绪。Worker 3D 53 项、Host 17/17、契约 15/15及工作台构建通过。
+- 提交级镜像来自隔离验收分支，默认分支合并与正式 Release Tag 尚待收口。镜像瘦身已登记且前置基线满足，尚未实施。见 [实机验收](docs/TRELLIS2_GPU_VALIDATION_20261203.md)与[瘦身计划](docs/WORKER_IMAGE_SLIMMING_PLAN.md)。
+
+### MOSS-Image / Krea 2 接入与九维样片（2026-12-03）
+
+- 新增固定 revision、逐文件字节数及哈希校验的 MOSS-Image SFT / Krea 2 Turbo 云端文生图方案；Host 绑定执行身份并将摘要保留到产物元数据。MOSS 支持 16,000 字符输入包络（编码上限含模板 4,096 token），Krea 默认 8 步 / CFG 0，并展示 HF 授权与许可提示。
+- 按 Kaggle → Salad 顺序验证：当前完整 BF16 方案无法用 Kaggle 双 T4 的显存相加执行；在 Salad 租用 RTX A6000，经私有 Worker 链路完成两款各 9 张、共 18/18 样本。模型卡海报、工作台九维预览与网站中英文展示已补齐，网站尚未部署。
+- 修复 WSL2 上 `expandable_segments:True` 导致的 CUDA unknown error，保留用户显式分配器设置。九维单张推理耗时中位数为 Krea 50.99s、MOSS 66.86s；本轮估算 $0.2193，容器已清理。资源观测不视为最低硬件保证，两款仍为 `registered / autoRecommend:false`，发布镜像、本机和 Krea 2K 待验收。
+- 隔离验证：契约组 5/5、客户端逻辑 102/102、工作台与网站构建、样片完整性及浏览器检查通过；外壳测试 59/79，与 `15ddb40` 基线失败项一致。代码提交为 `afd2ab0`、`70c71fa`；详见 [接入记录](docs/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 与 [九维实测](docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+
 ### 本机精度选择与下载队列状态修复（2026-12-02）
 
 - 明确选择尚未下载的 Q8 也同步到生成表单；关闭重开模型卡、生成前拦截和下载请求均保留同一精度档。选择本身不启动下载，失败模型也须点击下载或重试按钮才重新准备。
