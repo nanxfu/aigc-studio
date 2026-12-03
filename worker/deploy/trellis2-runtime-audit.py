@@ -54,7 +54,11 @@ def audit_runtime():
         with path.open("rb") as binary:
             if binary.read(4) != b"\x7fELF":
                 continue
-        result = subprocess.run(["ldd", str(path)], env=environment, text=True, capture_output=True)
+        # auditwheel bundles are resolved through the importing extension's RPATH.
+        # Inspecting a bundled library alone loses that parent search path; supply its own
+        # sibling directory only for this ldd invocation, matching the wheel's import context.
+        link_environment = dict(environment, LD_LIBRARY_PATH=f"{path.parent}:{environment['LD_LIBRARY_PATH']}")
+        result = subprocess.run(["ldd", str(path)], env=link_environment, text=True, capture_output=True)
         missing = [line.strip() for line in result.stdout.splitlines() if "not found" in line]
         # libcuda is supplied by the NVIDIA container runtime on GPU hosts, never baked in.
         unexpected = [line for line in missing if not line.startswith("libcuda.so.1 ")]
