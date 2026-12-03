@@ -2687,12 +2687,6 @@
   cursor: pointer;
 }
 
-.ofs-inspire-masonry.is-refreshing {
-  opacity: 0.45;
-  pointer-events: none;
-  transition: opacity 160ms ease;
-}
-
 .ofs-inspire-scroll {
   flex: 1 1 auto;
   min-height: 0;

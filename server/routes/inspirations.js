@@ -6,9 +6,10 @@
 
 import { ROUTES } from '../../shared/contract.js'
 import { sendError, sendJson } from '../http.js'
-import { fetchInspirationFeed } from '../inspirations.js'
+import { createInspirationFeed } from '../inspirations.js'
 
-export function createInspirationRoutes({ log, fetchImpl } = {}) {
+export function createInspirationRoutes({ log, fetchImpl, cacheFile } = {}) {
+  const feed = createInspirationFeed({ cacheFile })
   return [
     {
       name: 'inspirations',
@@ -22,7 +23,7 @@ export function createInspirationRoutes({ log, fetchImpl } = {}) {
         const limit = url.searchParams.get('limit') || undefined
         const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true'
         try {
-          const data = await fetchInspirationFeed({ sort, period, cursor, limit, refresh, fetchImpl })
+          const data = await feed.fetch({ sort, period, cursor, limit, refresh, fetchImpl })
           sendJson(res, 200, { ok: true, ...data })
         } catch (error) {
           log?.warn?.('inspirations.fetch_failed', {

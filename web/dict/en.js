@@ -1622,6 +1622,7 @@ export const en = {
   'studio.inspire.noMore': 'End of feed',
   'studio.inspire.loadFailedTitle': 'Could not load inspiration feed',
   'studio.inspire.loadFailed': 'Check your connection and try again',
+  'studio.inspire.cachedFallback': 'Could not update. Showing your previous inspiration; you can keep browsing or retry.',
   'studio.inspire.retry': 'Retry',
   'studio.inspire.emptyTitle': 'No ideas in this range yet',
   'studio.inspire.emptyHint': 'Try another time range, or start with an idea below.',

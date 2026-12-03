@@ -197,7 +197,7 @@ export const scenarios = {
     state: { defaultPreset: 'sdxl-lightning', presets: [preset], session: { state: 'absent', error: null }, jobs: [] },
     history: { items: [] },
     props: {},
-    expect: ['画面预览', '云端尚未启动'],
+    expect: ['发现灵感', '云端尚未启动'],
     reject: [],
     structure: {
       required: {
@@ -216,8 +216,8 @@ export const scenarios = {
         'ofs-spec-summary': 1,
         'ofs-stage': 1,
         'ofs-figure--empty': 1,
-        'ofs-empty-card': 1,
-        'ofs-empty-title': 1,
+        'ofs-inspire-wall': 1,
+        'ofs-inspire-fallback': 1,
         'ofs-examples': 1,
         'ofs-example': '1+',
         'ofs-filmstrip': 1,

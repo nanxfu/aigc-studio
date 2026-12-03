@@ -2,7 +2,7 @@
  * 草稿舞台的视觉灵感墙（InspirationWall）：
  *  - 从宿主代理拉取公开生图作品流，按原图宽高比排布多列瀑布流；
  *  - 点击任意画面弹出沉浸式大图预览（左图右词、支持键盘左右翻页），一键「做同款」直接带入左栏表单；
- *  - 模块级缓存上次拉取结果，切作品再回草稿舞台时瞬时呈现；
+ *  - 持久缓存上次列表，过期时先展示再后台更新，网络异常仍可继续浏览；
  *  - 离线或上游异常时优雅降级为重试 + 本地文字灵感（InspirationPicker）。
  */
 
@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom'
 import { fetchInspirations } from '../../api/resources.js'
 import { formatText } from '../../logic/format.js'
 import { matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
+import { inspirationCache } from '../../logic/inspirationCache.js'
 import { Icon } from '../icons.jsx'
 import { useFocusTrap } from '../hooks/useFocusTrap.js'
 import { motionAllowed } from '../workMotion.js'
@@ -31,39 +32,6 @@ const PERIOD_OPTIONS = [
 ]
 
 const SKELETON_RATIOS = [0.75, 1, 0.67, 1.33, 0.8, 0.72, 1.25, 0.75]
-
-const FEED_CACHE_TTL_MS = 3 * 60 * 1000
-const FEED_CACHE_MAX = 12
-
-// 模块级分桶记忆缓存：切走再切回草稿舞台或来回切标签时瞬时呈现。
-const feedBuckets = new Map()
-const feedMemory = {
-  sort: 'Most Reactions',
-  period: 'Month',
-}
-
-function bucketKeyOf(sort, period) {
-  return `${sort}|${period}`
-}
-
-function readBucket(sort, period) {
-  const entry = feedBuckets.get(bucketKeyOf(sort, period))
-  if (!entry) return null
-  if (Date.now() - entry.at > FEED_CACHE_TTL_MS) {
-    feedBuckets.delete(bucketKeyOf(sort, period))
-    return null
-  }
-  return entry
-}
-
-function writeBucket(sort, period, items, nextCursor) {
-  const key = bucketKeyOf(sort, period)
-  if (feedBuckets.size >= FEED_CACHE_MAX && !feedBuckets.has(key)) {
-    const oldest = feedBuckets.keys().next().value
-    if (oldest !== undefined) feedBuckets.delete(oldest)
-  }
-  feedBuckets.set(key, { items, nextCursor, at: Date.now() })
-}
 
 function formatReactions(count) {
   const n = Number(count) || 0
@@ -101,10 +69,14 @@ function InspirationCard({ item, t, applied, onOpen, onQuickUse }) {
   const [loaded, setLoaded] = React.useState(false)
   const [failed, setFailed] = React.useState(false)
   const [src, setSrc] = React.useState(item.thumbUrl || item.previewUrl || item.originalUrl)
+  const imageRef = React.useRef(null)
 
-  React.useEffect(() => {
-    setSrc(item.thumbUrl || item.previewUrl || item.originalUrl)
-    setLoaded(false)
+  React.useLayoutEffect(() => {
+    const nextSrc = item.thumbUrl || item.previewUrl || item.originalUrl
+    setSrc(nextSrc)
+    // 命中浏览器图片缓存时可能早于 effect 完成加载，直接读取解码状态避免重复显影。
+    const image = imageRef.current
+    setLoaded(Boolean(image?.getAttribute('src') === nextSrc && image.complete && image.naturalWidth > 0))
     setFailed(false)
   }, [item.id, item.thumbUrl, item.previewUrl, item.originalUrl])
 
@@ -124,6 +96,7 @@ function InspirationCard({ item, t, applied, onOpen, onQuickUse }) {
           onClick={() => onOpen(item)}
         >
           <img
+            ref={imageRef}
             src={src}
             alt={item.prompt.slice(0, 120)}
             loading="lazy"
@@ -501,14 +474,19 @@ export function InspirationWall({
   onApplyItem,
   onToast,
 }) {
-  const [sort, setSort] = React.useState(feedMemory.sort)
-  const [period, setPeriod] = React.useState(feedMemory.period)
-  const initialBucket = readBucket(feedMemory.sort, feedMemory.period)
+  const [initial] = React.useState(() => {
+    const selection = inspirationCache.selection()
+    return { ...selection, bucket: inspirationCache.read(selection.sort, selection.period) }
+  })
+  const [sort, setSort] = React.useState(initial.sort)
+  const [period, setPeriod] = React.useState(initial.period)
+  const initialBucket = initial.bucket
   const [items, setItems] = React.useState(initialBucket ? initialBucket.items : [])
   const [nextCursor, setNextCursor] = React.useState(initialBucket ? initialBucket.nextCursor : null)
   const [loading, setLoading] = React.useState(!initialBucket)
   const [loadingMore, setLoadingMore] = React.useState(false)
   const [error, setError] = React.useState('')
+  const [showingCached, setShowingCached] = React.useState(Boolean(initialBucket?.stale))
   const [previewIndex, setPreviewIndex] = React.useState(-1)
   const [appliedId, setAppliedId] = React.useState('')
   const [notice, setNotice] = React.useState('')
@@ -524,8 +502,14 @@ export function InspirationWall({
   const sentinelRef = React.useRef(null)
   const requestSeqRef = React.useRef(0)
   const abortRef = React.useRef(null)
+  const itemsRef = React.useRef(items)
+  const bucketAtRef = React.useRef(initialBucket?.at)
+  const pendingRef = React.useRef(false)
+  const tRef = React.useRef(t)
+  tRef.current = t
 
   React.useEffect(() => () => {
+    requestSeqRef.current += 1
     abortRef.current?.abort()
   }, [])
 
@@ -546,25 +530,28 @@ export function InspirationWall({
     cursor = '',
     append = false,
     refresh = false,
+    background = false,
   }) => {
+    if (append && pendingRef.current) return
     const seq = ++requestSeqRef.current
-    if (!append) {
-      abortRef.current?.abort()
-    }
+    abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
+    pendingRef.current = true
 
     if (append) {
       setLoadingMore(true)
     } else {
       setLoading(true)
+      setLoadingMore(false)
       setError('')
-      if (scrollRef.current) {
+      setShowingCached(itemsRef.current.length > 0)
+      if (!background && scrollRef.current) {
         scrollRef.current.scrollTo({ top: 0, behavior: 'instant' })
       }
     }
 
-    const res = await fetchInspirations({
+    let res = await fetchInspirations({
       sort: targetSort,
       period: targetPeriod,
       cursor: cursor || undefined,
@@ -574,8 +561,23 @@ export function InspirationWall({
     })
     if (seq !== requestSeqRef.current || controller.signal.aborted) return
 
+    // 新端口 / 新进程下先拿宿主磁盘缓存，再异步请求新内容，旧卡片始终可操作。
+    if (!append && !refresh && res.ok && res.data?.stale && Array.isArray(res.data.items)) {
+      const cached = res.data
+      itemsRef.current = cached.items
+      bucketAtRef.current = cached.cachedAt
+      setItems(cached.items)
+      setNextCursor(cached.nextCursor || null)
+      setShowingCached(true)
+      inspirationCache.write(targetSort, targetPeriod, cached.items, cached.nextCursor, cached.cachedAt)
+      background = true
+      res = await fetchInspirations({ sort: targetSort, period: targetPeriod, limit: 24, refresh: true, signal: controller.signal })
+      if (seq !== requestSeqRef.current || controller.signal.aborted) return
+    }
+    pendingRef.current = false
+
     if (!res.ok || !res.data || !Array.isArray(res.data.items)) {
-      setError(res.message || t('studio.inspire.loadFailed'))
+      setError(res.message || tRef.current('studio.inspire.loadFailed'))
       setLoading(false)
       setLoadingMore(false)
       return
@@ -583,39 +585,54 @@ export function InspirationWall({
 
     const incoming = res.data.items
     const next = typeof res.data.nextCursor === 'string' ? res.data.nextCursor : null
-    setItems((prev) => {
-      const merged = append
-        ? (() => {
-            const seen = new Set(prev.map((entry) => entry.id))
-            return [...prev, ...incoming.filter((entry) => !seen.has(entry.id))]
-          })()
-        : incoming
-      feedMemory.sort = targetSort
-      feedMemory.period = targetPeriod
-      writeBucket(targetSort, targetPeriod, merged, next)
-      return merged
-    })
+    const previousItems = itemsRef.current
+    const seen = new Set(append ? previousItems.map(entry => entry.id) : [])
+    const merged = append ? [...previousItems] : []
+    for (const entry of incoming) {
+      if (seen.has(entry.id)) continue
+      seen.add(entry.id)
+      merged.push(entry)
+    }
+    itemsRef.current = merged
+    // 翻页不能让首屏的旧数据重新变为新鲜。
+    const at = append ? bucketAtRef.current : (res.data.cachedAt || Date.now())
+    bucketAtRef.current = at
+    inspirationCache.write(targetSort, targetPeriod, merged, next, at)
+    setItems(merged)
     setNextCursor(next)
+    setShowingCached(false)
+    if (!append) setPreviewIndex(previous => {
+      const id = previousItems[previous]?.id
+      return background && id ? merged.findIndex(entry => entry.id === id) : -1
+    })
     setError('')
     setLoading(false)
     setLoadingMore(false)
-  }, [t])
+  }, [])
 
-  // 首次或筛选变化时加载（命中分桶缓存时瞬时切换）。
-  React.useEffect(() => {
-    feedMemory.sort = sort
-    feedMemory.period = period
-    const hit = readBucket(sort, period)
-    if (hit && hit.items.length > 0) {
-      abortRef.current?.abort()
+  // 筛选变化时在绘制前切换桶，避免短暂显示上一筛选的卡片。
+  React.useLayoutEffect(() => {
+    inspirationCache.select(sort, period)
+    requestSeqRef.current += 1
+    abortRef.current?.abort()
+    pendingRef.current = false
+    setPreviewIndex(-1)
+    const hit = inspirationCache.read(sort, period)
+    itemsRef.current = hit?.items || []
+    bucketAtRef.current = hit?.at
+    setShowingCached(Boolean(hit?.stale))
+    setError('')
+    setLoadingMore(false)
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+    if (hit) {
       setItems(hit.items)
       setNextCursor(hit.nextCursor)
-      setError('')
       setLoading(false)
-      if (scrollRef.current) scrollRef.current.scrollTop = 0
-      setLoadingMore(false)
+      if (hit.stale) void loadPage({ targetSort: sort, targetPeriod: period, refresh: true, background: true })
       return
     }
+    setItems([])
+    setNextCursor(null)
     void loadPage({ targetSort: sort, targetPeriod: period, append: false })
   }, [sort, period, loadPage])
 
@@ -626,7 +643,7 @@ export function InspirationWall({
       return undefined
     }
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
+      if (!pendingRef.current && entries.some((entry) => entry.isIntersecting)) {
         void loadPage({ targetSort: sort, targetPeriod: period, cursor: nextCursor, append: true })
       }
     }, { root: scrollRef.current, rootMargin: '320px 0px' })
@@ -723,7 +740,7 @@ export function InspirationWall({
         {error && items.length > 0 ? (
           <div className="ofs-inspire-inline-error" role="alert">
             <Icon name="alert" size={14} />
-            <span className="ofs-inspire-inline-error-text">{error}</span>
+            <span className="ofs-inspire-inline-error-text">{showingCached ? t('studio.inspire.cachedFallback') : error}</span>
             <button
               type="button"
               className="ofs-inspire-inline-retry"
@@ -774,7 +791,7 @@ export function InspirationWall({
           </div>
         ) : (
           <>
-            <div className={`ofs-inspire-masonry${loading ? ' is-refreshing' : ''}`} style={{ '--ofs-inspire-cols': String(columnCount) }}>
+            <div className="ofs-inspire-masonry" style={{ '--ofs-inspire-cols': String(columnCount) }}>
               {columns.map((col, colIndex) => (
                 <div key={colIndex} className="ofs-inspire-col">
                   {col.map(({ item, index }) => (
@@ -798,6 +815,7 @@ export function InspirationWall({
                 <button
                   type="button"
                   className="ofs-inspire-more-btn"
+                  disabled={loading}
                   onClick={() => void loadPage({ targetSort: sort, targetPeriod: period, cursor: nextCursor, append: true })}
                 >
                   {t('studio.inspire.loadMore')}

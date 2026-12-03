@@ -3,20 +3,24 @@
  *
  * 设计要点：
  *  - 严格 SFW（`nsfw=None`），并且过滤掉视频与缺少 prompt 元数据的条目；
- *  - 利用 Civitai CDN 的宽度变换参数生成轻量缩略图（width=450）与高清预览图（width=1280）；
- *  - 内置短时 TTL 内存缓存（默认 3 分钟），减少切页与反复筛选对上游的冲击；
+ *  - 利用 Civitai CDN 的宽度变换参数生成轻量缩略图（width=480）与高清预览图（width=1280）；
+ *  - 列表缓存 3 分钟内直接复用，24 小时内的旧数据先返回，由客户端后台更新；
+ *  - 桌面端持久化到应用数据目录，跨服务重启 / 本地端口变化仍然可用；
  *  - 返回结构与具体第三方解耦，便于未来接入更多公开图源。
  */
 
+import { readFile, stat } from 'node:fs/promises'
+
+import { INSPIRATION_CACHE, inspirationCacheAge, validInspirationItems } from '../shared/inspiration-cache.js'
+import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
+
 const CIVITAI_IMAGES_ENDPOINT = 'https://civitai.com/api/v1/images'
-const CACHE_TTL_MS = 3 * 60 * 1000
 const CACHE_MAX_ENTRIES = 40
+const CACHE_MAX_BYTES = 4 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 12_000
 
 export const INSPIRATION_SORTS = ['Most Reactions', 'Most Collected', 'Newest']
 export const INSPIRATION_PERIODS = ['Day', 'Week', 'Month', 'AllTime']
-
-const cache = new Map()
 
 function readPositiveNumber(value) {
   const n = Number(value)
@@ -99,52 +103,87 @@ function cacheKeyOf({ sort, period, cursor, limit }) {
   return `${sort}|${period}|${cursor}|${limit}`
 }
 
-function getCached(key, now = Date.now()) {
-  const entry = cache.get(key)
-  if (!entry) return null
-  if (now - entry.at > CACHE_TTL_MS) {
-    cache.delete(key)
-    return null
+/** 每个宿主独立缓存；相同分页的并发请求合并，失败与损坏缓存均不影响下一次重试。 */
+export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
+  const cache = new Map()
+  const pending = new Map()
+  const serialize = createSerialQueue()
+  const ready = (async () => {
+    if (!cacheFile) return
+    try {
+      const info = await stat(cacheFile)
+      if (!info.isFile() || info.size > CACHE_MAX_BYTES) return
+      const saved = JSON.parse(await readFile(cacheFile, 'utf8'))
+      if (saved?.version !== 1 || !Array.isArray(saved.entries)) return
+      for (const entry of saved.entries.slice(-CACHE_MAX_ENTRIES)) {
+        const value = entry?.value
+        if (typeof entry?.key !== 'string' || inspirationCacheAge(entry.at, now()) > INSPIRATION_CACHE.retainMs
+          || !INSPIRATION_SORTS.includes(value?.sort) || !INSPIRATION_PERIODS.includes(value?.period)
+          || !validInspirationItems(value.items) || value.items.length > 100
+          || (value.nextCursor !== null && typeof value.nextCursor !== 'string')) continue
+        cache.set(entry.key, { at: entry.at, value })
+      }
+    } catch { /* 缓存缺失、损坏或不可读均回落到网络。 */ }
+  })()
+
+  async function persist() {
+    if (!cacheFile) return
+    await serialize(async () => {
+      const entries = [...cache].filter(([, entry]) => inspirationCacheAge(entry.at, now()) <= INSPIRATION_CACHE.retainMs)
+        .map(([key, entry]) => ({ key, ...entry }))
+      let text
+      do {
+        text = JSON.stringify({ version: 1, entries })
+        if (Buffer.byteLength(text) <= CACHE_MAX_BYTES) break
+        entries.shift()
+      } while (true)
+      await writeFileAtomic(cacheFile, text, { ensureDir: true, fileMode: 0o600 })
+    }).catch(() => {})
   }
-  return entry.value
-}
 
-function setCached(key, value, now = Date.now()) {
-  if (cache.size >= CACHE_MAX_ENTRIES) {
-    const oldestKey = cache.keys().next().value
-    if (oldestKey !== undefined) cache.delete(oldestKey)
+  return {
+    clear: () => cache.clear(),
+    async fetch(options = {}) {
+      await ready
+      const sort = INSPIRATION_SORTS.includes(options.sort) ? options.sort : 'Most Reactions'
+      const period = INSPIRATION_PERIODS.includes(options.period) ? options.period : 'Month'
+      const cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
+      const limit = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
+      const key = cacheKeyOf({ sort, period, cursor, limit })
+      const hit = cache.get(key)
+      const age = hit ? inspirationCacheAge(hit.at, now()) : Infinity
+      if (!options.refresh && age <= INSPIRATION_CACHE.retainMs) {
+        cache.delete(key)
+        cache.set(key, hit)
+        return { ...hit.value, cached: true, cachedAt: hit.at, stale: age > INSPIRATION_CACHE.freshMs }
+      }
+      if (age > INSPIRATION_CACHE.retainMs) cache.delete(key)
+      if (pending.has(key)) return pending.get(key)
+      const task = (async () => {
+        const value = await fetchUpstream({ ...options, sort, period, cursor, limit })
+        const at = now()
+        cache.delete(key)
+        cache.set(key, { at, value })
+        if (cache.size > CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value)
+        await persist()
+        return { ...value, cached: false, cachedAt: at, stale: false }
+      })()
+      pending.set(key, task)
+      try { return await task } finally { pending.delete(key) }
+    },
   }
-  cache.set(key, { at: now, value })
 }
 
-export function clearInspirationsCache() {
-  cache.clear()
-}
+const defaultFeed = createInspirationFeed()
+export const fetchInspirationFeed = options => defaultFeed.fetch(options)
+export const clearInspirationsCache = () => defaultFeed.clear()
 
-/**
- * 拉取一页灵感提示词流。
- *
- * @param {object} [options]
- * @param {string} [options.sort]
- * @param {string} [options.period]
- * @param {string} [options.cursor]
- * @param {number} [options.limit]
- * @param {boolean} [options.refresh]
- * @param {typeof fetch} [options.fetchImpl]
- */
-export async function fetchInspirationFeed(options = {}) {
+async function fetchUpstream(options = {}) {
   const sort = INSPIRATION_SORTS.includes(options.sort) ? options.sort : 'Most Reactions'
   const period = INSPIRATION_PERIODS.includes(options.period) ? options.period : 'Month'
   const cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
   const desired = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
-  const refresh = options.refresh === true
   const fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : fetch
-
-  const key = cacheKeyOf({ sort, period, cursor, limit: desired })
-  if (!refresh) {
-    const hit = getCached(key)
-    if (hit) return { ...hit, cached: true }
-  }
 
   // 上游约 65%~85% 条目含 prompt，多拉一部分保证过滤后每页足够饱满。
   const upstreamLimit = Math.min(100, Math.max(40, Math.ceil(desired * 1.6)))
@@ -205,6 +244,5 @@ export async function fetchInspirationFeed(options = {}) {
     items,
     nextCursor,
   }
-  setCached(key, result)
-  return { ...result, cached: false }
+  return result
 }

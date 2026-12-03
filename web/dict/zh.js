@@ -1622,6 +1622,7 @@ export const zh = {
   'studio.inspire.noMore': '已经到底了',
   'studio.inspire.loadFailedTitle': '灵感流暂时无法加载',
   'studio.inspire.loadFailed': '请检查网络连接后重试',
+  'studio.inspire.cachedFallback': '暂时无法更新，正在显示上次的灵感。你可以继续浏览或重试。',
   'studio.inspire.retry': '重试',
   'studio.inspire.emptyTitle': '这个范围内还没有灵感',
   'studio.inspire.emptyHint': '试试其他时间范围，或从下面的灵感示例开始。',
