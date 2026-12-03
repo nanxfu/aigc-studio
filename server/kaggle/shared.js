@@ -1,5 +1,5 @@
 /**
- * Kaggle CLI（`lib/kaggle.js`）与直连 API（`lib/kaggle-direct.js`）共享的纯逻辑与策略常量：
+ * Kaggle CLI（`server/kaggle/cli.js`）与直连 API（`server/kaggle/direct.js`）共享的纯逻辑与策略常量：
  * 鉴权探测退避、10 分钟用户名缓存、Kernel 日志噪音清洗，以及探测结果/提示文本拼装。
  */
 

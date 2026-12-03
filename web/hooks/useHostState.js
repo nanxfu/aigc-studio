@@ -10,6 +10,7 @@ const EMPTY_SNAPSHOT = { state: null, error: null }
 
 let snapshot = EMPTY_SNAPSHOT
 const subscribers = new Set()
+const backgroundSubscribers = new Set()
 let timer = null
 let generation = 0
 let inFlight = false
@@ -28,9 +29,21 @@ function notify() {
   for (const listener of [...subscribers]) listener(snapshot)
 }
 
+function hasBackgroundDemand() {
+  return backgroundSubscribers.size > 0
+}
+
+function canScheduleBackground() {
+  if (!hasBackgroundDemand()) return false
+  // Idle snapshots do not need hidden-page polling; the shared store resumes
+  // as soon as a job is active or the page becomes visible again.
+  return activeJobOf(snapshot.state) !== null
+}
+
 function tick() {
   timer = null
-  if (subscribers.size === 0 || document.hidden) return Promise.resolve(snapshot)
+  if (subscribers.size === 0) return Promise.resolve(snapshot)
+  if (document.hidden && !hasBackgroundDemand()) return Promise.resolve(snapshot)
   if (inFlight && inFlightPromise) return inFlightPromise
   inFlight = true
   const myGen = generation
@@ -53,7 +66,7 @@ function tick() {
       snapshot = { state: snapshot.state, error: { code: result.code, message: result.message } }
     }
     notify()
-    if (subscribers.size > 0 && myGen === generation && !document.hidden) {
+    if (subscribers.size > 0 && myGen === generation && (!document.hidden || canScheduleBackground())) {
       timer = setTimeout(tick, delay)
     }
     return snapshot
@@ -65,6 +78,7 @@ function tick() {
 function onVisible() {
   if (document.hidden) {
     clearTimer()
+    if (hasBackgroundDemand() && canScheduleBackground()) tick()
     return
   }
   clearTimer()
@@ -90,16 +104,17 @@ function mutate(updater) {
   inFlightPromise = null
   snapshot = { ...snapshot, state: nextState }
   notify()
-  if (subscribers.size > 0 && typeof document !== 'undefined' && !document.hidden) {
+  if (subscribers.size > 0 && typeof document !== 'undefined' && (!document.hidden || canScheduleBackground())) {
     clearTimer()
     timer = setTimeout(tick, TIMEOUTS.clientStatePollMs)
   }
   return snapshot
 }
 
-function subscribe(listener) {
+function subscribe(listener, options = {}) {
   const first = subscribers.size === 0
   subscribers.add(listener)
+  if (options.background === true) backgroundSubscribers.add(listener)
   if (!first) return
   if (!listeningVisibility) {
     document.addEventListener('visibilitychange', onVisible)
@@ -109,6 +124,7 @@ function subscribe(listener) {
 }
 
 function unsubscribe(listener) {
+  backgroundSubscribers.delete(listener)
   subscribers.delete(listener)
   if (subscribers.size > 0) return
   resetHostStateStore()
@@ -120,6 +136,7 @@ export function resetHostStateStore() {
   generation += 1
   inFlight = false
   inFlightPromise = null
+  backgroundSubscribers.clear()
   if (listeningVisibility) {
     document.removeEventListener('visibilitychange', onVisible)
     listeningVisibility = false
@@ -127,14 +144,17 @@ export function resetHostStateStore() {
   snapshot = EMPTY_SNAPSHOT
 }
 
-export function useHostState() {
+export function useHostState(options = {}) {
   const [current, setCurrent] = React.useState(() => snapshot)
+  const enabled = options.enabled !== false
+  const background = options.background === true
 
   React.useEffect(() => {
-    subscribe(setCurrent)
+    if (!enabled) return undefined
+    subscribe(setCurrent, { background })
     setCurrent(snapshot)
     return () => unsubscribe(setCurrent)
-  }, [])
+  }, [background, enabled])
 
   return { state: current.state, error: current.error, refresh, mutate }
 }

@@ -297,6 +297,27 @@ function specOf(name) {
 }
 
 /**
+ * 把生成工具的模型目录拆成结构化片段。
+ *
+ * 工具描述仍以 `shared/tool-specs.js` 为唯一文案来源，这里只标记可被运行时
+ * 按账号目录替换的静态段，避免在请求链路上用正则切中文文本。标题缺失时直接抛错，
+ * 让规格漂移在启动/测试阶段暴露，而不是把旧目录悄悄发给模型。
+ */
+function generateDescriptionParts(description) {
+  const modelCatalogStart = description.indexOf('\n可用模型（presetId')
+  const styleLoraStart = description.indexOf('\n内置风格 LoRA（lora.id', modelCatalogStart)
+  if (modelCatalogStart < 0) {
+    throw new Error('imagen_generate 工具描述缺少模型目录段')
+  }
+  const modelCatalogEnd = styleLoraStart < 0 ? description.length : styleLoraStart
+  return [
+    { id: 'guidance', text: description.slice(0, modelCatalogStart) },
+    { id: 'modelCatalog', text: description.slice(modelCatalogStart, modelCatalogEnd) },
+    ...(styleLoraStart < 0 ? [] : [{ id: 'styleLoraCatalog', text: description.slice(styleLoraStart) }]),
+  ]
+}
+
+/**
  * 注册 7 个 Agent 工具；宿主没有 tools 服务时静默跳过。
  *
  * @param {object} ctx 宿主上下文
@@ -315,6 +336,7 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
   ctx.tools.register({
     name: 'imagen_generate',
     description: generateSpec.description,
+    descriptionParts: generateDescriptionParts(generateSpec.description),
     parameters: generateSpec.parameters,
     output: textOutput,
     async execute(args = {}) {

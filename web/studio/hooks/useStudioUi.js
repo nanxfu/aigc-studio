@@ -7,11 +7,11 @@
 
 import React from 'react'
 
-import { TIMEOUTS, UI_STATE } from '../../../shared/contract.js'
+import { UI_STATE } from '../../../shared/contract.js'
 
-import { fetchState, fetchUiState, saveUiState } from '../../api/resources.js'
+import { fetchUiState, saveUiState } from '../../api/resources.js'
+import { useStudioHostState } from '../HostStateContext.js'
 import { KAGGLE_INSTALL_COMMAND } from '../../logic/guidance.js'
-import { activeJobOf } from '../../logic/jobs.js'
 import { completionNotice, isCompletion, stripNoticePrefix } from '../../logic/notice.js'
 import { buildUiStatePatch, uiStateViewOf } from '../../logic/uiState.js'
 
@@ -335,6 +335,11 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
  * 用同样的活跃轮询间隔补一条轻量 /state 请求，才能及时改标题。
  */
 export function useCompletionNotice({ t, ui, job, activeJob }) {
+  // The shared host-state store remains the single /api/state poller. This
+  // subscription only asks it to keep running while the tab is hidden so the
+  // title / completion toast can observe a terminal job.
+  const host = useStudioHostState({ background: true })
+  const latestJob = host.state ? host.state.lastJob || null : job
   // undefined = 还没挂载过；null = 已知的「无任务」快照。
   const previousRef = React.useRef(undefined)
   const pendingRef = React.useRef(false)
@@ -370,32 +375,11 @@ export function useCompletionNotice({ t, ui, job, activeJob }) {
 
   // 常规轮询带来的任务快照变化。
   React.useEffect(() => {
-    judge(job)
-  }, [judge, job && job.id, job && job.status, job && (job.finishedAt ?? '')])
+    judge(latestJob)
+  }, [judge, latestJob && latestJob.id, latestJob && latestJob.status, latestJob && (latestJob.finishedAt ?? '')])
 
-  // 可见性切换：隐藏时补轮询，返回时恢复标题并提示。
+  // 可见性切换：共享 store 在后台继续拉取；这里只负责标题与提示收尾。
   React.useEffect(() => {
-    let timer = null
-    let alive = true
-
-    function stop() {
-      if (timer !== null) {
-        clearTimeout(timer)
-        timer = null
-      }
-    }
-
-    async function tick() {
-      timer = null
-      const result = await fetchState()
-      if (!alive) return
-      const state = result && result.ok && result.data && typeof result.data === 'object' ? result.data : null
-      if (state) judge(state.lastJob || null)
-      // 队列彻底空下来就停止补轮询；还有排队/生成任务时继续，直到用户回到页面。
-      const busy = Boolean(activeJob) || Boolean(state && activeJobOf(state))
-      if (alive && document.hidden && busy) timer = setTimeout(tick, TIMEOUTS.clientStateActivePollMs)
-    }
-
     function rememberHidden() {
       hiddenJobRef.current = previousRef.current ?? null
     }
@@ -403,10 +387,9 @@ export function useCompletionNotice({ t, ui, job, activeJob }) {
     function onVisibility() {
       if (document.hidden) {
         rememberHidden()
-        if (activeJob && timer === null) tick()
+        if (activeJob) host.refresh()
         return
       }
-      stop()
       const hiddenJob = hiddenJobRef.current
       hiddenJobRef.current = null
       if (pendingRef.current) {
@@ -423,12 +406,10 @@ export function useCompletionNotice({ t, ui, job, activeJob }) {
     // 挂载时页面已在后台（例如从后台标签打开）也按隐藏处理，开始补轮询。
     if (document.hidden && activeJob) {
       rememberHidden()
-      tick()
+      host.refresh()
     }
     return () => {
-      alive = false
-      stop()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [activeJob && activeJob.id, judge])
+  }, [activeJob && activeJob.id, host.refresh, judge])
 }

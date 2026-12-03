@@ -12,7 +12,7 @@
  *    `https://www.kaggle.com/account/api/oauth/token`（kaggle_http_client.py:249-250）；
  *  - scopes 默认 `["resources.admin:*"]`（kaggle/api/kaggle_api_extended.py:1860-1869）。
  *
- * 从 `lib/kaggle-oauth.js` 拆出：这里只有纯函数与常量，不触碰网络、浏览器与文件系统。
+ * 从旧版 Kaggle OAuth 聚合门面拆出：这里只有纯函数与常量，不触碰网络、浏览器与文件系统。
  */
 
 import { createHash, randomBytes } from 'node:crypto'

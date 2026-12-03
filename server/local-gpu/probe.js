@@ -20,12 +20,9 @@ import { dirname } from 'node:path'
 import { promisify } from 'node:util'
 
 import { parseNvidiaSmiCsv } from '../hardware-probe.js'
+import { isPlainObject } from '../utils/object.js'
 
 const execFileAsync = promisify(execFile)
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 export function isIntegratedGpuName(name) {
   const text = String(name ?? '').toLowerCase()

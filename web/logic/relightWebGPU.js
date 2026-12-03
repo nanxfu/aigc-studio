@@ -12,6 +12,7 @@
  */
 
 import { normalPixelsFromDepth, resizeDepth } from './depthFx.js'
+import { colorTuple, createWebGpuContext, writeRgbaTexture } from './webgpuContext.js'
 
 const WGSL_COMMON = /* wgsl */ `
 struct Params {
@@ -446,17 +447,6 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
 }
 `
 
-function colorTuple(hex) {
-  const text = typeof hex === 'string' ? hex.trim().replace(/^#/, '') : ''
-  const full = text.length === 3 ? text.split('').map((ch) => ch + ch).join('') : text
-  if (!/^[0-9a-f]{6}$/i.test(full)) return [1, 1, 1]
-  return [
-    Number.parseInt(full.slice(0, 2), 16) / 255,
-    Number.parseInt(full.slice(2, 4), 16) / 255,
-    Number.parseInt(full.slice(4, 6), 16) / 255,
-  ]
-}
-
 function constantPixels(width, height, value) {
   const data = new Uint8ClampedArray(width * height * 4)
   for (let i = 0; i < data.length; i += 4) {
@@ -468,131 +458,56 @@ function constantPixels(width, height, value) {
   return { width, height, data }
 }
 
-let gpuStatePromise = null
-let gpuState = null
-let gpuGeneration = 0
-let gpuFailed = false
+const gpu = createWebGpuContext({
+  createState({ device, format, canvas, ctx }) {
+    const shadowPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_SHADOW_AO_WGSL }), entryPoint: 'main' },
+    })
+    const denoisePipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_DENOISE_WGSL }), entryPoint: 'main' },
+    })
+    const directPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_DIRECT_WGSL }), entryPoint: 'main' },
+    })
+    const giPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_GI_WGSL }), entryPoint: 'main' },
+    })
+    const blitPipeline = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: device.createShaderModule({ code: BLIT_WGSL }), entryPoint: 'vs' },
+      fragment: { module: device.createShaderModule({ code: BLIT_WGSL }), entryPoint: 'fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-list' },
+    })
 
-function destroyGpuState(state) {
-  if (!state) return
-  state.disposed = true
-  if (state.textures) {
-    Object.values(state.textures).forEach((tex) => { try { tex?.destroy?.() } catch {} })
-  }
-  state.textures = null
-  state.bindGroups = null
-  try { state.uniformBuffer?.destroy?.() } catch {}
-  state.uniformBuffer = null
-  try { state.ctx?.unconfigure?.() } catch {}
-  try { state.device?.destroy?.() } catch {}
-  state.device = null
-}
+    const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+    const uniformBuffer = device.createBuffer({
+      size: 96,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    })
 
-function resetGpuState(state) {
-  if (state && gpuState !== state) return
-  const target = state || gpuState
-  gpuGeneration += 1
-  gpuState = null
-  gpuStatePromise = null
-  destroyGpuState(target)
-}
+    return {
+      shadowPipeline,
+      denoisePipeline,
+      directPipeline,
+      giPipeline,
+      blitPipeline,
+      sampler,
+      uniformBuffer,
+      buffers: [uniformBuffer],
+    }
+  },
+})
 
 /** 主动释放物理打光 WebGPU 管线、纹理、uniform 缓冲与 Device。 */
 export async function disposePhysicalRelightWebGPU() {
-  const pending = gpuStatePromise
-  const current = gpuState
-  gpuGeneration += 1
-  gpuState = null
-  gpuStatePromise = null
-  if (current) destroyGpuState(current)
-  if (pending) {
-    try {
-      const initialized = await pending
-      if (initialized && initialized !== current) destroyGpuState(initialized)
-    } catch {}
-  }
+  await gpu.dispose()
 }
 
 export { disposePhysicalRelightWebGPU as dispose }
-
-async function ensureGPU() {
-  if (gpuFailed || typeof navigator === 'undefined' || !navigator.gpu || typeof document === 'undefined') {
-    return null
-  }
-  if (!gpuStatePromise) {
-    const generation = gpuGeneration
-    gpuStatePromise = (async () => {
-      try {
-        const adapter = await navigator.gpu.requestAdapter()
-        if (!adapter) return null
-        const device = await adapter.requestDevice()
-        if (!device) return null
-        const format = navigator.gpu.getPreferredCanvasFormat()
-        const canvas = document.createElement('canvas')
-        const ctx = canvas.getContext('webgpu')
-        if (!ctx) return null
-
-        const shadowPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_SHADOW_AO_WGSL }), entryPoint: 'main' },
-        })
-        const denoisePipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_DENOISE_WGSL }), entryPoint: 'main' },
-        })
-        const directPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_DIRECT_WGSL }), entryPoint: 'main' },
-        })
-        const giPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_GI_WGSL }), entryPoint: 'main' },
-        })
-        const blitPipeline = device.createRenderPipeline({
-          layout: 'auto',
-          vertex: { module: device.createShaderModule({ code: BLIT_WGSL }), entryPoint: 'vs' },
-          fragment: { module: device.createShaderModule({ code: BLIT_WGSL }), entryPoint: 'fs', targets: [{ format }] },
-          primitive: { topology: 'triangle-list' },
-        })
-
-        const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
-        const uniformBuffer = device.createBuffer({
-          size: 96,
-          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        })
-
-        const state = {
-          device,
-          format,
-          canvas,
-          ctx,
-          shadowPipeline,
-          denoisePipeline,
-          directPipeline,
-          giPipeline,
-          blitPipeline,
-          sampler,
-          uniformBuffer,
-          width: 0,
-          height: 0,
-          textures: null,
-          bindGroups: null,
-        }
-        device.lost?.then(() => { resetGpuState(state) }).catch(() => {})
-        if (generation !== gpuGeneration) {
-          destroyGpuState(state)
-          return null
-        }
-        gpuState = state
-        return state
-      } catch {
-        if (generation === gpuGeneration) gpuFailed = true
-        return null
-      }
-    })()
-  }
-  return gpuStatePromise
-}
 
 function ensureSurfaceResources(state, width, height) {
   const { device, canvas, ctx, format } = state
@@ -691,18 +606,6 @@ function ensureSurfaceResources(state, width, height) {
   state.height = height
 }
 
-function writeRgbaTexture(device, texture, pixels, width, height) {
-  const raw = pixels.data instanceof Uint8Array
-    ? pixels.data
-    : new Uint8Array(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength)
-  device.queue.writeTexture(
-    { texture },
-    raw,
-    { bytesPerRow: width * 4 },
-    [width, height, 1],
-  )
-}
-
 /**
  * 用 WebGPU 计算着色器渲染一帧物理动态打光。
  *
@@ -714,7 +617,7 @@ function writeRgbaTexture(device, texture, pixels, width, height) {
  */
 export async function renderPhysicalRelightWebGPU(image, depth, options = {}) {
   if (!image?.data || !image.width || !image.height || !depth?.data) return null
-  const state = await ensureGPU()
+  const state = await gpu.ensure()
   if (!state || state.disposed) return null
   const width = Number(image.width)
   const height = Number(image.height)
@@ -852,7 +755,7 @@ export async function renderPhysicalRelightWebGPU(image, depth, options = {}) {
     await device.queue.onSubmittedWorkDone()
     return { canvas, pixels: null }
   } catch {
-    resetGpuState(state)
+    gpu.reset(state)
     return null
   }
 }

@@ -1,15 +1,16 @@
 /**
- * Kaggle 访问方式（传输层）选择器（v0.9 M2 试验特性）。
+ * Kaggle 访问方式（传输层）选择器（`server/kaggle/transport.js`）。
  *
  * 两种实现同形状、同语义：
- *  - `cli`：本机 `kaggle` CLI（`lib/kaggle.js`，默认、稳定）；
- *  - `direct`：Node 直接调 Kaggle JSON API（`lib/kaggle-direct.js`，不依赖本机 CLI）。
+ *  - `cli`：本机 `kaggle` CLI（`./cli.js`，默认、稳定）；
+ *  - `direct`：Node 直接调 Kaggle JSON API（`./direct.js`，不依赖本机 CLI）。
  *
  * 关键约束：**每次调用都重新读取当前设置**。工作台切换访问方式后，下一次唤醒 / 探测 / 轮询
  * 就生效，不需要重载插件；`SessionManager` 的 deps 只注入本模块的包装函数，状态机零改动。
  */
 
-import { SETTINGS } from '../shared/contract.js'
+import { SETTINGS } from '../../shared/contract.js'
+import { createLogger } from '../log.js'
 import {
   deleteKernel as cliDeleteKernel,
   kaggleUsername as cliKaggleUsername,
@@ -17,7 +18,7 @@ import {
   kernelStatus as cliKernelStatus,
   probeKaggle as cliProbeKaggle,
   pushKernel as cliPushKernel,
-} from './kaggle.js'
+} from './cli.js'
 import {
   deleteKernel as directDeleteKernel,
   kaggleUsername as directKaggleUsername,
@@ -25,8 +26,7 @@ import {
   kernelStatus as directKernelStatus,
   probeKaggle as directProbeKaggle,
   pushKernel as directPushKernel,
-} from './kaggle-direct.js'
-import { createLogger } from './log.js'
+} from './direct.js'
 
 /** 两种传输方式的实现表：键必须是契约 `SETTINGS.kaggleTransports` 的取值。 */
 const IMPLEMENTATIONS = {

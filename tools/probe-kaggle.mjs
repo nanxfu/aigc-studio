@@ -2,7 +2,7 @@
 /**
  * Kaggle 环境探测（只读，不推 Kernel、不消耗 GPU 配额）。
  *
- * 与客户端启动时的 `/api/state` 探测走同一条代码路径（server/kaggle-direct.js 的 probeKaggle）：
+ * 与客户端启动时的 `/api/state` 探测走同一条代码路径（server/kaggle/direct.js 的 probeKaggle）：
  * 读取本机凭据 → access token 过期则用 refresh_token 续期 → 调 ListKernels 鉴权探测 + 配额统计。
  *
  * 用法：
@@ -16,7 +16,7 @@
 
 import { spawn } from 'node:child_process'
 
-import { probeKaggle } from '../server/kaggle-direct.js'
+import { probeKaggle } from '../server/kaggle/direct.js'
 
 const DEFAULT_TIMEOUT_MS = 20_000
 

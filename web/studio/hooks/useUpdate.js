@@ -11,7 +11,8 @@
 
 import React from 'react'
 
-import { checkUpdate, fetchState } from '../../api/resources.js'
+import { checkUpdate } from '../../api/resources.js'
+import { useStudioHostState } from '../HostStateContext.js'
 import { desktop } from '../../runtime.js'
 import {
   normalizeUpdateState,
@@ -25,7 +26,13 @@ const FALLBACK_POLL_MS = 60_000
 export function useUpdate(options = {}) {
   const bridge = desktop()?.updater ?? null
   const pollMs = Number(options.pollMs) > 0 ? Number(options.pollMs) : FALLBACK_POLL_MS
-  const [state, setState] = React.useState(null)
+  const host = useStudioHostState({ enabled: !bridge })
+  const [bridgeState, setBridgeState] = React.useState(null)
+  const hostState = React.useMemo(
+    () => (host.state ? updateStateOf(host.state.update) : null),
+    [host.state],
+  )
+  const state = bridge ? bridgeState : hostState
   const [busy, setBusy] = React.useState(false)
   /** 最近一次「立即安装」被护栏拦下的原因（session_active / queue_active / ...）。 */
   const [gate, setGate] = React.useState(null)
@@ -36,7 +43,7 @@ export function useUpdate(options = {}) {
     mountedRef.current = true
     const apply = (next) => {
       if (!mountedRef.current) return
-      setState(normalizeUpdateState(next))
+      setBridgeState(normalizeUpdateState(next))
     }
 
     if (bridge && typeof bridge.getState === 'function') {
@@ -54,18 +61,11 @@ export function useUpdate(options = {}) {
       }
     }
 
-    let timer = null
-    const load = async () => {
-      const result = await fetchState()
-      if (!mountedRef.current || !result?.ok) return
-      const next = updateStateOf(result.data?.update)
-      if (next) setState(next)
-    }
-    void load()
-    timer = setInterval(load, pollMs)
+    // Browser / detached clients have no update bridge. The shared host-state
+    // store is the sole /api/state poller; this hook only projects its update
+    // slice into the existing update view model.
     return () => {
       mountedRef.current = false
-      clearInterval(timer)
     }
   }, [bridge, pollMs])
 
@@ -86,20 +86,20 @@ export function useUpdate(options = {}) {
     try {
       if (bridge && typeof bridge.check === 'function') {
         const next = await invoke(() => bridge.check())
-        if (next) setState(normalizeUpdateState(next))
+        if (next) setBridgeState(normalizeUpdateState(next))
         return next
       }
       const result = await checkUpdate()
       if (result?.ok) {
         const next = updateStateOf(result.data?.update)
-        if (next) setState(next)
+        host.refresh()
         return next
       }
       return null
     } finally {
       if (mountedRef.current) setBusy(false)
     }
-  }, [bridge, busy, invoke])
+  }, [bridge, busy, host.refresh, invoke])
 
   const download = React.useCallback(async () => {
     if (downloadLockRef.current || busy || !bridge || typeof bridge.download !== 'function') return null
@@ -107,7 +107,7 @@ export function useUpdate(options = {}) {
     setBusy(true)
     try {
       const next = await invoke(() => bridge.download())
-      if (next) setState(normalizeUpdateState(next))
+      if (next) setBridgeState(normalizeUpdateState(next))
       return next
     } finally {
       downloadLockRef.current = false
@@ -135,7 +135,7 @@ export function useUpdate(options = {}) {
     if (!bridge || typeof bridge.setInstallOnQuit !== 'function') return null
     const next = await invoke(() => bridge.setInstallOnQuit(value === true))
     if (next) {
-      setState(normalizeUpdateState(next))
+      setBridgeState(normalizeUpdateState(next))
       // 选了「退出时安装」就不再强调刚才的拦截原因。
       if (value === true) setGate(null)
     }

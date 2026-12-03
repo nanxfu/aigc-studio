@@ -7,10 +7,10 @@
  *
  * 假 React 支持的 API：
  *   - createElement、jsx / jsxs / jsxDEV、Fragment
- *   - useState、useReducer、useRef、useId、useMemo、useCallback
+ *   - createContext、useContext、useState、useReducer、useRef、useId、useMemo、useCallback
  *   - useEffect、useLayoutEffect（同一套"渲染后执行 + deps 变化时清理"逻辑）
  *   - memo（只做组件包装，不做 props 相等短路）
- *   - 其余 hook（useContext / useSyncExternalStore / useImperativeHandle / forwardRef 等）
+ *   - 其余 hook（useSyncExternalStore / useImperativeHandle / forwardRef 等）
  *     未实现，调用时会抛出带说明的错误，避免调用方只看到 "undefined is not a function"。
  *
  * 已知语义差异（够用即可，不追求与 React 等价）：
@@ -42,7 +42,7 @@ const sameDeps = (previous, next) => {
 }
 
 /** 假 React 已实现的 hook / API 清单；报错信息复用它，避免两处漂移。 */
-const SUPPORTED_HOOKS = 'useState/useReducer/useRef/useId/useMemo/useCallback/useEffect/useLayoutEffect/memo'
+const SUPPORTED_HOOKS = 'createContext/useContext/useState/useReducer/useRef/useId/useMemo/useCallback/useEffect/useLayoutEffect/memo'
 
 /**
  * 最小 React 替身 + 状态循环。
@@ -57,6 +57,7 @@ function createRenderer(now) {
   let dirty = false
   let unmounted = false
   let nextId = 0
+  const contextValues = new Map()
 
   const createElement = (type, props, ...children) => {
     const rawProps = props ?? {}
@@ -109,6 +110,19 @@ function createRenderer(now) {
     const wrapped = (props) => component(props)
     wrapped.displayName = `Memo(${component.displayName || component.name || 'Component'})`
     return wrapped
+  }
+
+  function createContext(defaultValue) {
+    const context = {
+      _defaultValue: defaultValue,
+      _studioContext: true,
+    }
+    const Provider = (props) => props?.children ?? null
+    Provider._studioContext = true
+    Provider._context = context
+    Provider.displayName = 'Context.Provider'
+    context.Provider = Provider
+    return context
   }
 
   const React = {
@@ -175,12 +189,16 @@ function createRenderer(now) {
       slots[index] = { fn, deps }
       return fn
     },
+    useContext(context) {
+      currentHookSlot()
+      return contextValues.has(context) ? contextValues.get(context) : context?._defaultValue
+    },
+    createContext,
     memo,
   }
 
   // 未实现的 hook / API：调用时给出可操作的报错，替代 "undefined is not a function"。
   const UNSUPPORTED_APIS = [
-    'useContext',
     'useSyncExternalStore',
     'useImperativeHandle',
     'useInsertionEffect',
@@ -188,7 +206,6 @@ function createRenderer(now) {
     'useDeferredValue',
     'useDebugValue',
     'useOptimistic',
-    'createContext',
     'forwardRef',
     'startTransition',
   ]
@@ -270,6 +287,21 @@ function createRenderer(now) {
       return expandChildList(fragChildren, `${path}.F`, visited)
     }
     if (typeof node.type === 'function') {
+      if (node.type._studioContext) {
+        const context = node.type._context
+        const hadValue = contextValues.has(context)
+        const previous = contextValues.get(context)
+        contextValues.set(context, node.props?.value)
+        try {
+          const childProp = node.children.length === 0
+            ? node.props.children
+            : (node.children.length === 1 ? node.children[0] : node.children)
+          return expandNode(childProp, `${path}>`, visited)
+        } finally {
+          if (hadValue) contextValues.set(context, previous)
+          else contextValues.delete(context)
+        }
+      }
       const inst = acquireInstance(path, node.type)
       visited.add(path)
       const prevActive = activeInstance

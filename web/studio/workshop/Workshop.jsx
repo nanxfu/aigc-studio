@@ -16,65 +16,50 @@ import React from 'react'
 import { IMPORT, WORKSHOP } from '../../../shared/contract.js'
 import {
   evaluateWorkshopCompute,
-  isWorkshopCloudProvider,
 } from '../../../shared/workshop-compute.js'
-import { normalizeWorkshopPerceptionTag } from '../../../shared/workshop-scenes.js'
 import { importImageFile } from '../../api/resources.js'
 import { resourceFetch } from '../../api.js'
 import {
-  perceiveWorkshopVision,
-  saveWorkshopPerceptionTag,
-  saveWorkshopAsset,
   vectorizeWorkshopImage,
 } from '../../api/workshop.js'
 import { transcodeWebpDataUrl } from '../imageFile.js'
 import { formatText } from '../../logic/format.js'
 import {
   applyDepthFx,
-  depthMapFromPixels,
-  fogSettingsFromPreset,
   normalPixelsFromDepth,
   pixelsFromDepth,
   resizeDepth,
   resizePixels,
 } from '../../logic/depthFx.js'
-import { disposeDepthFxWebGL, renderDepthFxWebGL } from '../../logic/depthFxWebGL.js'
-import { disposeDepthFxWebGPU, renderDepthFxWebGPU } from '../../logic/depthFxWebGPU.js'
+import { renderDepthFxWebGL } from '../../logic/depthFxWebGL.js'
+import { renderDepthFxWebGPU } from '../../logic/depthFxWebGPU.js'
 import { rootOfItem } from '../../logic/lineage.js'
 import { runLocalCutout } from '../../logic/localCutout.js'
-import { LOCAL_DEPTH_MODELS, runLocalDepth } from '../../logic/localDepth.js'
-import { runLocalVisionPerception } from '../../logic/localVision.js'
+import { runLocalDepth } from '../../logic/localDepth.js'
 import { applyPhysicalRelight } from '../../logic/relight.js'
-import { disposePhysicalRelightWebGL, renderPhysicalRelightWebGL } from '../../logic/relightWebGL.js'
-import { disposePhysicalRelightWebGPU, renderPhysicalRelightWebGPU } from '../../logic/relightWebGPU.js'
+import { renderPhysicalRelightWebGL } from '../../logic/relightWebGL.js'
+import { renderPhysicalRelightWebGPU } from '../../logic/relightWebGPU.js'
 import { jobCountText, jobStatusText } from '../../logic/status.js'
 import {
-  applyWorkshopPerceptionTag,
   isWorkshopTool,
-  mergeWorkshopPerception,
   nextToolSuggestions,
-  perceiveWorkshopWork,
-  resolveWorkshopRootContext,
-  workshopPerceptionTagFromResult,
   workshopToolGroups,
 } from '../../logic/workshopPerception.js'
 import { Icon } from '../icons.jsx'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
-import { useLatestPreview } from '../hooks/useLatestPreview.js'
-import { parallaxPose, spatialPreviewIsActive, spatialPreviewIsAnimated } from './spatialPreview.js'
+import { parallaxPose, spatialPreviewIsActive } from './spatialPreview.js'
 import { WorkshopParams, readGuideOpen, writeGuideOpen } from './WorkshopParams.jsx'
 import { WorkshopStage } from './WorkshopStage.jsx'
+import { WorkshopSpatialPreview } from './WorkshopSpatialPreview.jsx'
 import { WorkshopWorksCard } from './WorkshopWorksCard.jsx'
 import { Mesh3DAction } from './Mesh3DAction.jsx'
 import {
   buildChannelList,
   buildRecentWorkGroups,
-  channelLabelOf,
   createInitialWorkshopState,
   primaryChannelOfEntry,
   selectionKeyOf,
   workKeyOf,
-  workNameOf,
   workshopReducer,
 } from './workshopState.js'
 import {
@@ -86,7 +71,6 @@ import {
   drawPixels,
   fileToDataUrl,
   imageUrlToDataUrl,
-  pixelsOfUrl,
   pixelsToDataUrl,
   seamMaeSafe,
   sliceSpriteFramesSafe,
@@ -94,6 +78,19 @@ import {
   svgToDataUrl,
   workshopVisionPixels,
 } from './pixels.js'
+import { useWorkshopPixels } from './useWorkshopPixels.js'
+import { useWorkshopPerception, resolveInitialTool } from './useWorkshopPerception.js'
+import { useWorkshopDepthFx } from './useWorkshopDepthFx.js'
+import { useWorkshopExport } from './useWorkshopExport.js'
+import {
+  CUTOUT_MODEL_KEY,
+  CUTOUT_TIER_KEY,
+  EXECUTION_PREF_KEYS,
+  executionOf,
+  readStoredChoice,
+  suggestionOf,
+  writeStoredChoice,
+} from './workshopPreferences.js'
 
 /** 工具条图标：与工具语义一一对应，缺省用 image。 */
 const TOOL_ICONS = {
@@ -117,94 +114,6 @@ const TOOL_CLUSTERS = [
   { id: 'game3d', labelKey: 'studio.workshop.group.game3d', tools: [...TOOL_GROUPS.game3d, 'mesh3d'] },
   { id: 'atmosphere', labelKey: 'studio.workshop.group.atmosphere', tools: TOOL_GROUPS.atmosphere },
 ]
-
-/**
- * 冷启动等待 L2 的上限：首次模型下载 / 慢 Worker 不能把工具落焦无限期挂在安全态。
- * 超时即 abort 并回退 L1；下次进入作品时标签仍是 `l1-heuristic`，会再补跑一次。
- */
-const L2_SETTLE_TIMEOUT_MS = 2500
-
-/** 前端感知标签缓存（Phase 2.5）：让「切走再切回」立刻命中，避免重复 L2。 */
-const PERCEPTION_CACHE_MAX_ENTRIES = 32
-const perceptionCache = new Map()
-
-const EXECUTION_PREF_KEYS = Object.freeze({
-  cutout: 'aigc-studio.workshop.cutout.execution',
-  pbr: 'aigc-studio.workshop.pbr.execution',
-  depth: 'aigc-studio.workshop.depth.execution',
-  relight: 'aigc-studio.workshop.relight.execution',
-})
-const CUTOUT_TIER_KEY = 'aigc-studio.workshop.cutout.tier'
-const CUTOUT_MODEL_KEY = 'aigc-studio.workshop.cutout.model'
-const DEPTH_MODEL_KEY = 'aigc-studio.workshop.depth.localModel'
-
-function readStoredChoice(key, allowed) {
-  try {
-    const value = typeof window !== 'undefined' ? window.localStorage?.getItem(key) : ''
-    return allowed.includes(value) ? value : ''
-  } catch {
-    return ''
-  }
-}
-
-function writeStoredChoice(key, value) {
-  try {
-    if (typeof window !== 'undefined') window.localStorage?.setItem(key, value)
-  } catch {}
-}
-
-/**
- * 默认执行位置：
- *  - 用户显式选择优先；
- *  - 云端主来源 + 尚未缓存时先停云端，避免静默触发 GB 级下载（UI 会给出非阻塞切换条）；
- *  - 其余情况按硬件推荐，资源充足即本机。
- */
-function executionOf(capability, preference, provider) {
-  if (!capability?.localEligible) return 'cloud'
-  if (preference === 'local' || preference === 'cloud') return preference
-  if (isWorkshopCloudProvider(provider) && capability.needsDownload === true) return 'cloud'
-  return capability.recommended === 'local' ? 'local' : 'cloud'
-}
-
-function suggestionOf(capability, execution, preference, provider) {
-  return Boolean(
-    capability?.localEligible
-    && execution === 'cloud'
-    && !preference
-    && isWorkshopCloudProvider(provider),
-  )
-}
-
-function readPerceptionCache(key) {
-  if (!key) return null
-  const tag = perceptionCache.get(key)
-  if (!tag) return null
-  perceptionCache.delete(key)
-  perceptionCache.set(key, tag)
-  return tag
-}
-
-function writePerceptionCache(key, tag) {
-  if (!key || !tag) return
-  perceptionCache.delete(key)
-  perceptionCache.set(key, tag)
-  while (perceptionCache.size > PERCEPTION_CACHE_MAX_ENTRIES) {
-    const oldest = perceptionCache.keys().next().value
-    if (!oldest) break
-    perceptionCache.delete(oldest)
-  }
-}
-
-/** 测试隔离 / 工作区切换用：清空当前会话的感知标签缓存。 */
-export function clearWorkshopPerceptionCache() {
-  perceptionCache.clear()
-}
-
-/** 从作品条目取有效持久化标签（优先图级，再回落条目级）；版本过旧 / 脏数据由共享归一器返回 null。 */
-function perceptionTagOfEntry(entry) {
-  return normalizeWorkshopPerceptionTag(entry && entry.image ? entry.image.workshopPerception : null)
-    || normalizeWorkshopPerceptionTag(entry && entry.item ? entry.item.workshopPerception : null)
-}
 
 function ToolCluster(props) {
   const { t, cluster, activeTool, recommendedTools, onSelect } = props
@@ -263,17 +172,6 @@ function ToolCluster(props) {
 /** 本地工具：渲染进程直接出结果；GPU 工具走任务队列。 */
 const LOCAL_TOOLS = new Set(['pixel-snap', 'sprite-slice', 'tile', 'depth-fx', 'relight'])
 const GPU_TOOLS = new Set(['cutout', 'pbr'])
-
-function disposeSpatialGpuResources() {
-  Promise.resolve(disposeDepthFxWebGPU()).catch(() => {})
-  Promise.resolve(disposePhysicalRelightWebGPU()).catch(() => {})
-  try {
-    disposeDepthFxWebGL()
-  } catch {}
-  try {
-    disposePhysicalRelightWebGL()
-  } catch {}
-}
 
 /** 每个工具的参数初始值：边界全部取自 shared/contract.js 的 WORKSHOP。 */
 function defaultParams() {
@@ -348,37 +246,7 @@ function defaultParams() {
   }
 }
 
-/** 统计 SVG 的路径元素数量与体积（KB），用于矢量面板与画布诊断。 */
-function svgStatsOf(svg) {
-  if (typeof svg !== 'string' || !svg.trim()) return null
-  const matches = svg.match(/<(?:path|circle|rect|polygon|polyline|line|ellipse)\b/gi)
-  const paths = matches ? matches.length : 0
-  const bytes = typeof TextEncoder === 'function' ? new TextEncoder().encode(svg).length : svg.length
-  const kb = Math.max(0.1, Math.round((bytes / 1024) * 10) / 10)
-  return { paths, kb }
-}
-
-/** 计算首屏落焦工具：仅采信持久化/缓存感知标签与确定性硬先验。 */
-function resolveInitialTool({ pinnedInitialTool, entry, works, workspaceKey, compute }) {
-  if (pinnedInitialTool) return pinnedInitialTool
-  const persistedTag = perceptionTagOfEntry(entry) || readPerceptionCache(selectionKeyOf(entry, workspaceKey))
-  if (persistedTag && isWorkshopTool(persistedTag.recommendedTools[0])) {
-    return persistedTag.recommendedTools[0]
-  }
-  const item = entry && entry.item
-    ? { ...entry.item, ...resolveWorkshopRootContext(entry.item, works) }
-    : null
-  if (item) {
-    const id = item.rootPresetId || item.presetId || ''
-    const list = compute && Array.isArray(compute.presets) ? compute.presets : []
-    const initialPreset = id ? list.find((candidate) => candidate && candidate.id === id) || null : null
-    const initial = perceiveWorkshopWork({ pixels: null, item, preset: initialPreset })
-    if (initial.derived.hardPrior && isWorkshopTool(initial.recommendedTools[0])) {
-      return initial.recommendedTools[0]
-    }
-  }
-  return TOOL_GROUPS.plane[0]
-}
+export { clearWorkshopPerceptionCache } from './useWorkshopPerception.js'
 
 export function Workshop(props) {
   const { t, ui, compute, library, actions } = props
@@ -511,45 +379,10 @@ export function Workshop(props) {
     }
   })
 
-  const [detected, setDetected] = React.useState(null)
-  const [loadedPixels, setLoadedPixels] = React.useState(null)
-  const [pixelLoadFailed, setPixelLoadFailed] = React.useState(false)
-  const [vision, setVision] = React.useState(null)
-  const [visionStatus, setVisionStatus] = React.useState('idle')
-  const [upgradedTag, setUpgradedTag] = React.useState(null)
-  const [spriteFrames, setSpriteFrames] = React.useState(null)
-  const [seam, setSeam] = React.useState(null)
-  const [livePixelPreview, setLivePixelPreview] = React.useState('')
-  const [liveTilePreview, setLiveTilePreview] = React.useState('')
-  const [liveTileSeam, setLiveTileSeam] = React.useState(null)
   const [fetchedSvg, setFetchedSvg] = React.useState('')
-  const [depthState, setDepthState] = React.useState({
-    key: '',
-    loading: false,
-    depth: null,
-    normal: null,
-    source: '',
-    modelId: '',
-    elapsedMs: 0,
-    error: '',
-  })
-  const [materialState, setMaterialState] = React.useState({
-    key: '',
-    albedo: null,
-    normal: null,
-    roughness: null,
-    metallic: null,
-  })
-  const [spatialLivePreview, setSpatialLivePreview] = React.useState(null)
   const [spatialBypass, setSpatialBypass] = React.useState(false)
   const [compareSpatial, setCompareSpatial] = React.useState(false)
   const [showDepthPreview, setShowDepthPreview] = React.useState(false)
-  const [depthBusy, setDepthBusy] = React.useState('')
-  const [depthJobId, setDepthJobId] = React.useState('')
-  const [parallaxPhase, setParallaxPhase] = React.useState(0)
-  const [depthCloudModel, setDepthCloudModel] = React.useState(WORKSHOP.depth.defaultCloudModel)
-  const depthAbortRef = React.useRef(null)
-  const depthCanceledRef = React.useRef(false)
 
   const [cutoutTierState, setCutoutTierState] = React.useState(() => {
     const initial = props.initialCutoutTier
@@ -618,53 +451,6 @@ export function Workshop(props) {
     writeStoredChoice(EXECUTION_PREF_KEYS.pbr, value)
   }
 
-  const [depthPreference, setDepthPreference] = React.useState(() => {
-    const initial = props.initialDepthExecution
-    return ['edge', 'local', 'cloud'].includes(initial)
-      ? initial
-      : readStoredChoice(EXECUTION_PREF_KEYS.depth, ['edge', 'local', 'cloud'])
-  })
-  const [depthLocalModel, setDepthLocalModel] = React.useState(() => {
-    const initial = props.initialDepthLocalModel
-    return WORKSHOP.depth.models.some((model) => model.id === initial && model.runtime === 'gpu-worker')
-      ? initial
-      : (readStoredChoice(DEPTH_MODEL_KEY, WORKSHOP.depth.models.map((model) => model.id))
-        || WORKSHOP.depth.defaultCloudModel)
-  })
-  const [edgeDepthModel, setEdgeDepthModel] = React.useState(() => {
-    const initial = props.initialEdgeDepthModel
-    return [LOCAL_DEPTH_MODELS.da3, LOCAL_DEPTH_MODELS.zip].includes(initial)
-      ? initial
-      : (readStoredChoice('workshop.depth.edgeModel', [LOCAL_DEPTH_MODELS.da3, LOCAL_DEPTH_MODELS.zip])
-        || LOCAL_DEPTH_MODELS.da3)
-  })
-  function setEdgeDepthModelPersisted(value) {
-    if (![LOCAL_DEPTH_MODELS.da3, LOCAL_DEPTH_MODELS.zip].includes(value)) return
-    setEdgeDepthModel(value)
-    writeStoredChoice('workshop.depth.edgeModel', value)
-  }
-  const depthLocalCapability = evaluateWorkshopCompute(compute?.hardware, {
-    op: 'depth',
-    model: depthLocalModel,
-  })
-  const depthExecution = (() => {
-    if (depthPreference === 'cloud') return 'cloud'
-    if (depthPreference === 'local' && depthLocalCapability.localEligible) return 'local'
-    if (depthPreference === 'edge') return 'edge'
-    return depthLocalCapability.localEligible && depthLocalCapability.needsDownload === false
-      ? 'local'
-      : 'edge'
-  })()
-  function setDepthExecution(value) {
-    if (value === 'local' && !depthLocalCapability.localEligible) return
-    setDepthPreference(value)
-    writeStoredChoice(EXECUTION_PREF_KEYS.depth, value)
-  }
-  function setDepthLocalModelPersisted(value) {
-    setDepthLocalModel(value)
-    writeStoredChoice(DEPTH_MODEL_KEY, value)
-  }
-
   // Settings can send a new tool request while this workshop is already mounted.
   // Keep the current work and parameters, applying only the requested tool/path.
   const lastLaunchRequestRef = React.useRef(props.launchRequest)
@@ -683,29 +469,6 @@ export function Workshop(props) {
     if (saved) setSavedWorkshopCloudProvider(value)
     return Boolean(saved)
   }, [compute?.setWorkshopCloudProvider])
-
-  const [relightPreference, setRelightPreference] = React.useState(() => {
-    const initial = props.initialRelightExecution
-    return ['local', 'cloud'].includes(initial)
-      ? initial
-      : readStoredChoice(EXECUTION_PREF_KEYS.relight, ['local', 'cloud'])
-  })
-  const relightCapability = evaluateWorkshopCompute(compute?.hardware, {
-    op: 'relight',
-    model: WORKSHOP.relight.defaultModel,
-  })
-  const relightExecution = executionOf(relightCapability, relightPreference, workshopChannel)
-  const relightSuggestion = suggestionOf(
-    relightCapability,
-    relightExecution,
-    relightPreference,
-    workshopChannel,
-  )
-  function setRelightExecution(value) {
-    if (value === 'local' && !relightCapability.localEligible) return
-    setRelightPreference(value)
-    writeStoredChoice(EXECUTION_PREF_KEYS.relight, value)
-  }
 
   const [guideOpen, setGuideOpen] = React.useState(readGuideOpen)
 
@@ -729,26 +492,47 @@ export function Workshop(props) {
   const sourcePath = activeWork && activeWork.image ? (activeWork.image.path || '') : ''
   React.useEffect(() => { actions?.setWorkshopFocus?.(sourcePath) }, [sourcePath])
   const selectedKey = selectionKeyOf(activeWork, workspaceKey)
-  const persistedPerceptionTag = React.useMemo(() => perceptionTagOfEntry(activeWork), [activeWork])
-  const cachedPerceptionTag = React.useMemo(() => readPerceptionCache(selectedKey), [selectedKey])
-  const effectiveTag = upgradedTag && upgradedTag.key === selectedKey
-    ? upgradedTag.tag
-    : (persistedPerceptionTag || cachedPerceptionTag)
 
   const lastInitialPathRef = React.useRef(initialPath)
   const selfSavedPathRef = React.useRef('')
   const pixelCellPinnedRef = React.useRef(false)
-  const tagWriteKeysRef = React.useRef(new Set())
-  const pinnedToolRef = React.useRef(pinnedTool)
-  pinnedToolRef.current = pinnedTool
 
   const testPixels = props.testSourcePixels || null
-  const sourcePixels = loadedPixels
-    && loadedPixels.key === selectedKey
-    && loadedPixels.url === sourceUrl
-    && loadedPixels.testPixels === testPixels
-    ? loadedPixels.pixels
-    : null
+  const pixels = useWorkshopPixels({
+    sourceUrl,
+    selectedKey,
+    testPixels,
+    workspaceKey,
+    tool,
+    params,
+    setParams,
+    pixelCellPinnedRef,
+  })
+  const {
+    detected,
+    setDetected,
+    sourcePixels,
+    pixelLoadFailed,
+    spriteFrames,
+    setSpriteFrames,
+    seam,
+    setSeam,
+    livePixelPreview,
+    liveTilePreview,
+    liveTileSeam,
+  } = pixels
+  const perceptionState = useWorkshopPerception({
+    selected,
+    works,
+    compute,
+    sourcePixels,
+    selectedKey,
+    sourceUrl,
+    sourcePath,
+    pinnedTool,
+    dispatch,
+  })
+  const { perception, effectiveTag, visionStatus } = perceptionState
 
   /** 外部（动作坞「进工坊」/ 再次进入）带着新作品进来：同步焦点（忽略自己刚刚保存回写的路径）。 */
   React.useEffect(() => {
@@ -764,216 +548,11 @@ export function Workshop(props) {
     }
   }, [initialPath, initialEntry, pinnedInitialTool])
 
-  /** 纯异步像素解码：不修改任何 UI 开关状态，只负责把源图解码成 RGBA 供算子使用。 */
   React.useEffect(() => {
-    setSpriteFrames(null)
-    setSeam(null)
-    setDetected(null)
-    setLivePixelPreview('')
-    setLiveTilePreview('')
-    setLiveTileSeam(null)
     setFetchedSvg('')
-    if (testPixels) {
-      setPixelLoadFailed(false)
-      setLoadedPixels({ key: selectedKey, url: sourceUrl, testPixels, pixels: testPixels })
-      return undefined
-    }
-    if (!sourceUrl) {
-      setPixelLoadFailed(false)
-      setLoadedPixels(null)
-      return undefined
-    }
-    setPixelLoadFailed(false)
-    setLoadedPixels(null)
-    let alive = true
-    pixelsOfUrl(sourceUrl, { namespace: workspaceKey }).then((pixels) => {
-      if (!alive) return
-      if (!pixels) {
-        setPixelLoadFailed(true)
-        return
-      }
-      setLoadedPixels({ key: selectedKey, url: sourceUrl, testPixels: null, pixels })
-    }, () => {
-      if (alive) setPixelLoadFailed(true)
-    })
-    return () => {
-      alive = false
-    }
-  }, [sourceUrl, selectedKey, testPixels, workspaceKey])
-
-  /** 像素对齐的实时预览（180ms 防抖）。 */
-  React.useEffect(() => {
-    if (tool !== 'pixel-snap' || !sourcePixels || !canUseCanvas()) {
-      setLivePixelPreview('')
-      return undefined
-    }
-    let alive = true
-    const timer = setTimeout(() => {
-      if (!alive) return
-      const snapped = snapPixelArtSafe(sourcePixels, { ...params.pixel })
-      if (!snapped) return
-      const canvas = createCanvas(snapped.width, snapped.height)
-      if (!canvas || !drawPixels(canvas, { width: snapped.width, height: snapped.height, data: snapped.data })) return
-      const url = canvasDataUrl(canvas)
-      if (alive && url) setLivePixelPreview(url)
-    }, 180)
-    return () => {
-      alive = false
-      clearTimeout(timer)
-    }
-  }, [
-    tool,
-    sourcePixels,
-    params.pixel.cell,
-    params.pixel.colors,
-    params.pixel.alphaThreshold,
-    params.pixel.scale,
-  ])
-
-  /** 像素工具：自动探测格距（只在高置信度且用户未手改格距时采用）。 */
-  React.useEffect(() => {
-    if (!sourcePixels || tool !== 'pixel-snap') return
-    const grid = detectPixelGridSafe(sourcePixels, { alphaCut: params.pixel.alphaThreshold })
-    setDetected(grid)
-    if (grid && grid.cell > 1 && grid.confidence >= 0.55 && !pixelCellPinnedRef.current) {
-      setParams((previous) => (previous.pixel.cell === grid.cell
-        ? previous
-        : { ...previous, pixel: { ...previous.pixel, cell: grid.cell } }))
-    }
-  }, [sourcePixels, tool])
-
-  /** 平铺工具：接缝 MAE 读数。 */
-  React.useEffect(() => {
-    if (!sourcePixels || tool !== 'tile') return
-    setSeam(seamMaeSafe(sourcePixels))
-  }, [sourcePixels, tool])
-
-  /** 平铺工具：开启「边缘混边」后实时防抖预览混边结果与新接缝误差。 */
-  React.useEffect(() => {
-    if (tool !== 'tile' || !params.tile.blend || !sourcePixels || !canUseCanvas()) {
-      setLiveTilePreview('')
-      setLiveTileSeam(null)
-      return undefined
-    }
-    let alive = true
-    const timer = setTimeout(() => {
-      if (!alive) return
-      const processed = blendSeamEdgesSafe(sourcePixels, { borderRatio: params.tile.blendRatio })
-      if (!processed) return
-      const nextSeam = seamMaeSafe(processed)
-      const canvas = createCanvas(processed.width, processed.height)
-      if (!canvas || !drawPixels(canvas, { width: processed.width, height: processed.height, data: processed.data })) return
-      const url = canvasDataUrl(canvas)
-      if (alive) {
-        if (url) setLiveTilePreview(url)
-        if (nextSeam) setLiveTileSeam(nextSeam)
-      }
-    }, 120)
-    return () => {
-      alive = false
-      clearTimeout(timer)
-    }
-  }, [tool, sourcePixels, params.tile.blend, params.tile.blendRatio])
-
-  /** 序列帧工具：按行列切帧。 */
-  React.useEffect(() => {
-    if (!sourcePixels || tool !== 'sprite-slice') return
-    setSpriteFrames(sliceSpriteFramesSafe(sourcePixels, {
-      rows: params.sprite.rows,
-      cols: params.sprite.cols,
-      trimAlpha: params.sprite.trimAlpha,
-    }))
-  }, [sourcePixels, tool, params.sprite.rows, params.sprite.cols, params.sprite.trimAlpha])
+  }, [sourceUrl, selectedKey])
 
   // ── 深度 / PBR 通道读取（M4.2e）────────────────────────────────
-  const depthChannel = React.useMemo(
-    () => channelList.find((item) => item.role === 'depth' && item.url) || null,
-    [channelList],
-  )
-  const normalChannel = React.useMemo(
-    () => channelList.find((item) => item.role === 'normal' && item.url) || null,
-    [channelList],
-  )
-  const localDepthKey = selectedKey ? `local:${selectedKey}:${sourceUrl}` : ''
-
-  React.useEffect(() => {
-    if (!['depth-fx', 'relight'].includes(tool)) return undefined
-    if (depthState.depth && depthState.key === localDepthKey) return undefined
-    if (depthChannel?.url && depthState.depth && depthState.key === `${selectedKey}:${depthChannel.url}`) {
-      return undefined
-    }
-    if (!depthChannel?.url) {
-      setDepthState((previous) => (
-        previous.key === `${selectedKey}:none`
-          ? previous
-          : { key: `${selectedKey}:none`, loading: false, depth: null, normal: null, source: '', modelId: '', elapsedMs: 0, error: '' }
-      ))
-      return undefined
-    }
-    let alive = true
-    setDepthState((previous) => (
-      previous.key === `${selectedKey}:loading` && previous.loading
-        ? previous
-        : { ...previous, key: `${selectedKey}:loading`, loading: true, error: '' }
-    ))
-    Promise.all([
-      depthChannel.testPixels
-        ? Promise.resolve(depthChannel.testPixels)
-        : pixelsOfUrl(depthChannel.url, { namespace: workspaceKey }),
-      normalChannel?.url
-        ? (normalChannel.testPixels ? Promise.resolve(normalChannel.testPixels) : pixelsOfUrl(normalChannel.url, { namespace: workspaceKey }))
-        : Promise.resolve(null),
-    ]).then(([depthPixels, normalPixels]) => {
-      if (!alive) return
-      const depth = depthPixels ? depthMapFromPixels(depthPixels) : null
-      if (!depth) {
-        setDepthState({
-          key: `${selectedKey}:error`,
-          loading: false,
-          depth: null,
-          normal: null,
-          source: '',
-          modelId: '',
-          elapsedMs: 0,
-          error: '无法读取 depth 通道',
-        })
-        return
-      }
-      setDepthState({
-        key: `${selectedKey}:${depthChannel.url}`,
-        loading: false,
-        depth,
-        normal: normalPixels || null,
-        source: 'channel',
-        modelId: 'channel',
-        elapsedMs: 0,
-        error: '',
-      })
-    }, () => {
-      if (alive) {
-        setDepthState({
-          key: `${selectedKey}:error`,
-          loading: false,
-          depth: null,
-          normal: null,
-          source: '',
-          modelId: '',
-          elapsedMs: 0,
-          error: '无法读取 depth 通道',
-        })
-      }
-    })
-    return () => {
-      alive = false
-    }
-  }, [tool, selectedKey, sourceUrl, workspaceKey, depthChannel?.url, normalChannel?.url, localDepthKey])
-
-  React.useEffect(() => {
-    if (tool !== 'depth-fx' && tool !== 'relight') return undefined
-    return () => {
-      disposeSpatialGpuResources()
-    }
-  }, [tool])
 
   const lastDepthFxPosePathRef = React.useRef(selected?.image?.path || '')
   React.useEffect(() => {
@@ -1005,117 +584,6 @@ export function Workshop(props) {
     } }))
   }, [selected?.image?.path, selected?.item?.workshopTool, selected?.item?.workshopParams])
 
-  React.useEffect(() => {
-    if (tool !== 'relight') return undefined
-    const channels = Array.isArray(channelList) ? channelList : []
-    const find = (role) => channels.find((item) => item.role === role && item.url)?.url || ''
-    const urls = {
-      albedo: find('albedo'),
-      normal: find('normal'),
-      roughness: find('roughness'),
-      metallic: find('metallic'),
-    }
-    if (!urls.albedo) {
-      setMaterialState((previous) => (
-        previous.key === `${selectedKey}:none`
-          ? previous
-          : { key: `${selectedKey}:none`, albedo: null, normal: null, roughness: null, metallic: null }
-      ))
-      return undefined
-    }
-    let alive = true
-    Promise.all(
-      Object.entries(urls).map(([role, url]) => (
-        url ? pixelsOfUrl(url, { namespace: workspaceKey }).then((pixels) => [role, pixels]) : Promise.resolve([role, null])
-      )),
-    ).then((entries) => {
-      if (!alive) return
-      const next = { key: `${selectedKey}:${urls.albedo}`, albedo: null, normal: null, roughness: null, metallic: null }
-      for (const [role, pixels] of entries) next[role] = pixels || null
-      setMaterialState(next)
-    }, () => {
-      if (alive) {
-        setMaterialState({
-          key: `${selectedKey}:error`,
-          albedo: null,
-          normal: null,
-          roughness: null,
-          metallic: null,
-        })
-      }
-    })
-    return () => {
-      alive = false
-    }
-  }, [tool, selectedKey, workspaceKey, channelList])
-
-  /** 云端 depth 任务完成后，从新作品目录的 channels 读取深度与法线。 */
-  React.useEffect(() => {
-    const jobId = depthJobId
-    if (!jobId) return
-    const jobContext = depthJobContextRef.current?.jobId === jobId
-      ? depthJobContextRef.current
-      : null
-    const entry = galleryWorks.find((item) => item && item.item && item.item.jobId === jobId)
-    if (!entry) return
-    setDepthJobId('')
-    depthJobContextRef.current = null
-    const channels = Array.isArray(entry.item?.channels) ? entry.item.channels : []
-    const depthUrl = channels.find((item) => item.role === 'depth' && item.url)?.url || ''
-    const normalUrl = channels.find((item) => item.role === 'normal' && item.url)?.url || ''
-    if (!depthUrl) {
-      dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.failed') })
-      setDepthBusy('')
-      return
-    }
-    setDepthBusy('loading')
-    Promise.all([
-      pixelsOfUrl(depthUrl, { namespace: workspaceKey }),
-      normalUrl ? pixelsOfUrl(normalUrl, { namespace: workspaceKey }) : Promise.resolve(null),
-    ]).then(([depthPixels, normalPixels]) => {
-      const depth = depthPixels ? depthMapFromPixels(depthPixels) : null
-      if (!depth) throw new Error('depth channel unreadable')
-      setDepthState({
-        key: jobContext?.key || localDepthKey || `${selectedKey}:cloud`,
-        loading: false,
-        depth,
-        normal: normalPixels || null,
-        source: jobContext?.execution === 'local' ? 'local-cuda' : 'cloud',
-        modelId: entry.item?.presetId || (
-          jobContext?.execution === 'local' ? depthLocalModel : depthCloudModel
-        ),
-        elapsedMs: 0,
-        error: '',
-      })
-      setDepthBusy('')
-      dispatch({ type: 'SET_OP_DONE', opDone: true })
-      if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.workshop.depth.done'), 'success')
-    }).catch(() => {
-      setDepthBusy('')
-      setDepthState({
-        key: `${selectedKey}:error`,
-        loading: false,
-        depth: null,
-        normal: null,
-        source: '',
-        modelId: '',
-        elapsedMs: 0,
-        error: 'depth channel unreadable',
-      })
-      dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.failed') })
-    })
-  }, [
-    galleryWorks,
-    selectedKey,
-    workspaceKey,
-    localDepthKey,
-    depthCloudModel,
-    depthLocalModel,
-    t,
-    ui,
-    depthJobId,
-  ])
-
   const isSpatialPreviewActive = spatialPreviewIsActive({
     tool,
     channel,
@@ -1130,307 +598,53 @@ export function Workshop(props) {
       && activeWork?.item?.workshopParams?.cameraState === 'fixed',
   })
 
-  React.useEffect(() => {
-    if (!spatialPreviewIsAnimated({
-      active: isSpatialPreviewActive,
-      tool,
-      depthMode: params.depthFx.mode,
-      cameraState: params.depthFx.cameraState,
-    })) {
-      setParallaxPhase(0)
-      return undefined
-    }
-    let frame = 0
-    let last = 0
-    const tick = (time) => {
-      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      if (!document.hidden && !reduced && (!last || time - last >= WORKSHOP.depthFx.parallax.frameMs)) {
-        last = time
-        setParallaxPhase((previous) => (previous + 0.08) % (Math.PI * 2))
-      }
-      frame = requestAnimationFrame(tick)
-    }
-    if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(tick)
-    return () => {
-      if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
-    }
-  }, [isSpatialPreviewActive, tool, params.depthFx.mode, params.depthFx.cameraState, params.relight.tab])
-
-  // 预缩放预览图与几何通道只随源图/深度/模式变化：
-  // `depth-fx` 在 GPU 路径下保留舞台全清晰度（最高 1600px），不再强压到 512px/320px 糊图。
-  const spatialPreviewInputs = React.useMemo(() => {
-    if (!isSpatialPreviewActive || !sourcePixels || !depthState.depth || !canUseCanvas()) return null
-    if (tool === 'depth-fx') {
-      const previewPixels = Math.max(sourcePixels.width, sourcePixels.height) <= 1600
-        ? sourcePixels
-        : resizePixels(sourcePixels, 1600)
-      if (!previewPixels) return null
-      const normalPixels = params.depthFx.mode === 'fog' && depthState.normal
-        ? resizePixels(depthState.normal, Math.max(previewPixels.width, previewPixels.height))
-        : null
-      return {
-        previewPixels,
-        rawDepth: depthState.depth,
-        normalPixels,
-      }
-    }
-    const previewEdge = Math.max(WORKSHOP.depthFx.previewMaxEdge, 640)
-    const previewPixels = resizePixels(sourcePixels, previewEdge)
-    if (!previewPixels) return null
-    const depth = resizeDepth(depthState.depth, previewPixels.width, previewPixels.height)
-    if (!depth) return null
-    let normalPixels = null
-    const normalSource = materialState.normal ? materialState.normal : depthState.normal
-    if (normalSource) normalPixels = resizePixels(normalSource, Math.max(previewPixels.width, previewPixels.height))
-    if (!normalPixels) normalPixels = normalPixelsFromDepth(depth)
-    return {
-      previewPixels,
-      depth,
-      normalPixels,
-      albedo: materialState.albedo
-        ? resizePixels(materialState.albedo, Math.max(previewPixels.width, previewPixels.height))
-        : previewPixels,
-      roughness: materialState.roughness
-        ? resizePixels(materialState.roughness, Math.max(previewPixels.width, previewPixels.height))
-        : null,
-      metallic: materialState.metallic
-        ? resizePixels(materialState.metallic, Math.max(previewPixels.width, previewPixels.height))
-        : null,
-    }
-  }, [isSpatialPreviewActive, sourcePixels, depthState, materialState, tool, params.depthFx.mode])
-
-  useLatestPreview(async (isCurrent) => {
-    if (!spatialPreviewInputs) {
-      setSpatialLivePreview(null)
-      return
-    }
-    const publishCanvas = (canvas) => {
-      if (!isCurrent() || !canvas) return
-      setSpatialLivePreview((prev) => ({ type: 'canvas', canvas, frame: (prev?.frame || 0) + 1 }))
-    }
-    if (tool === 'depth-fx') {
-      const { previewPixels, rawDepth, normalPixels } = spatialPreviewInputs
-      const settings = params.depthFx
-      const pose = parallaxPose(settings, parallaxPhase)
-      const common = {
-        mode: settings.mode,
-        color: settings.color,
-        density: settings.density,
-        startDepth: settings.startDepth,
-        falloff: settings.falloff,
-        groundBias: settings.groundBias,
-        horizon: settings.horizon,
-        blend: settings.blend,
-        anchors: settings.anchors,
-        strokes: settings.strokes,
-        normal: normalPixels,
-        desaturate: settings.desaturate,
-        haze: settings.haze,
-        contrast: settings.contrast,
-        focusX: settings.focusX,
-        focusY: settings.focusY,
-        aperture: settings.aperture,
-        blur: settings.blur,
-        tiltShift: settings.tiltShift,
-        amplitude: settings.amplitude,
-        ...pose,
-      }
-      const webgpuResult = await renderDepthFxWebGPU(previewPixels, rawDepth, common)
-      if (!isCurrent()) return
-      if (webgpuResult?.canvas) {
-        publishCanvas(webgpuResult.canvas)
-        return
-      }
-      const webglResult = renderDepthFxWebGL(previewPixels, rawDepth, common)
-      if (webglResult?.canvas) {
-        publishCanvas(webglResult.canvas)
-        return
-      }
-      // 纯无 GPU 兜底才降采样跑 CPU 预览，避免主线程卡顿。
-      const cpuEdge = settings.mode === 'dof'
-        ? Math.min(320, WORKSHOP.depthFx.previewMaxEdge)
-        : WORKSHOP.depthFx.previewMaxEdge
-      const cpuPixels = resizePixels(previewPixels, cpuEdge)
-      const cpuDepth = cpuPixels ? resizeDepth(rawDepth, cpuPixels.width, cpuPixels.height) : null
-      const cpuNormal = normalPixels && cpuPixels
-        ? resizePixels(normalPixels, Math.max(cpuPixels.width, cpuPixels.height))
-        : null
-      const rendered = cpuPixels && cpuDepth
-        ? applyDepthFx(cpuPixels, cpuDepth, { ...common, normal: cpuNormal })
-        : null
-      const canvas = rendered ? createCanvas(rendered.width, rendered.height) : null
-      if (canvas && drawPixels(canvas, rendered)) publishCanvas(canvas)
-      return
-    }
-
-    const { previewPixels, depth, normalPixels } = spatialPreviewInputs
-    const relightOptions = {
-      albedo: spatialPreviewInputs.albedo,
-      normal: normalPixels,
-      hasPbrNormal: Boolean(materialState.normal),
-      roughness: spatialPreviewInputs.roughness,
-      metallic: spatialPreviewInputs.metallic,
-      lightX: params.relight.lightX,
-      lightY: params.relight.lightY,
-      lightZ: params.relight.lightZ,
-      intensity: params.relight.intensity,
-      color: params.relight.color,
-      rim: params.relight.rim,
-      ambient: params.relight.ambient,
-      shadow: params.relight.shadow,
-      spot: params.relight.spot,
-      gi: params.relight.gi,
-    }
-    const webgpuResult = await renderPhysicalRelightWebGPU(previewPixels, depth, relightOptions)
-    if (!isCurrent()) return
-    if (webgpuResult?.canvas) {
-      publishCanvas(webgpuResult.canvas)
-      return
-    }
-    const webglCanvas = renderPhysicalRelightWebGL(previewPixels, depth, relightOptions)
-    if (webglCanvas) {
-      publishCanvas(webglCanvas)
-      return
-    }
-    const rendered = applyPhysicalRelight(previewPixels, depth, relightOptions)
-    const canvas = rendered ? createCanvas(rendered.width, rendered.height) : null
-    if (canvas && drawPixels(canvas, rendered)) publishCanvas(canvas)
-  }, [spatialPreviewInputs, tool, params, parallaxPhase, materialState.normal], `${sourcePath}:${tool}:${params.depthFx.mode}:${params.relight.tab}:${isSpatialPreviewActive}`)
-
-  // ── 场景感知（L1 + L2）────────────────────────────────────────
-  const perceptionItem = React.useMemo(() => {
-    const item = selected && selected.item ? selected.item : null
-    return item ? { ...item, ...resolveWorkshopRootContext(item, works) } : null
-  }, [selected, works])
-
-  const preset = React.useMemo(() => {
-    const id = perceptionItem ? (perceptionItem.rootPresetId || perceptionItem.presetId || '') : ''
-    if (!id) return null
-    const list = compute && Array.isArray(compute.presets) ? compute.presets : []
-    return list.find((entry) => entry && entry.id === id) || null
-  }, [compute && compute.presets, perceptionItem])
-
-  const l1Perception = React.useMemo(() => perceiveWorkshopWork({
-    pixels: sourcePixels,
-    item: perceptionItem,
-    preset,
-  }), [sourcePixels, perceptionItem, preset])
-
-  React.useEffect(() => {
-    setVision(null)
-    if (!sourcePixels || !selectedKey) {
-      setVisionStatus('idle')
-      return undefined
-    }
-    if (effectiveTag && effectiveTag.source === 'l1+l2') {
-      setVisionStatus('skipped')
-      return undefined
-    }
-    const pixels = workshopVisionPixels(sourcePixels)
-    if (!pixels) {
-      setVisionStatus('failed')
-      return undefined
-    }
-    setVisionStatus('loading')
-    const controller = typeof AbortController === 'function' ? new AbortController() : null
-    let alive = true
-    let timedOut = false
-    const settleTimer = setTimeout(() => {
-      if (!alive) return
-      timedOut = true
-      controller?.abort()
-      setVisionStatus('failed')
-    }, L2_SETTLE_TIMEOUT_MS)
-    const runVision = async () => {
-      if (typeof Worker === 'function') {
-        const localRes = await runLocalVisionPerception(pixels, controller ? { signal: controller.signal } : {})
-        if (localRes.ok || localRes.disabled) return localRes
-      }
-      return perceiveWorkshopVision(pixels, controller ? { signal: controller.signal } : {})
-    }
-    void runVision().then((res) => {
-      if (!alive || timedOut) return
-      clearTimeout(settleTimer)
-      if (!res || !res.ok || !res.perception) {
-        setVisionStatus(res && res.disabled ? 'skipped' : 'failed')
-        return
-      }
-      if (pinnedToolRef.current) {
-        setVisionStatus('skipped')
-        return
-      }
-      setVision({ key: selectedKey, pixels: sourcePixels, perception: res.perception })
-      setVisionStatus('ready')
-    }, () => {
-      if (!alive || timedOut) return
-      clearTimeout(settleTimer)
-      setVisionStatus('failed')
-    })
-    return () => {
-      alive = false
-      clearTimeout(settleTimer)
-      controller?.abort()
-    }
-  }, [sourcePixels, selectedKey, sourceUrl])
-
-  const activeVision = vision && vision.key === selectedKey && vision.pixels === sourcePixels
-    ? vision.perception
-    : null
-  const livePerception = React.useMemo(
-    () => mergeWorkshopPerception(l1Perception, activeVision),
-    [l1Perception, activeVision],
-  )
-  const perception = React.useMemo(() => {
-    if (!effectiveTag) return livePerception
-    if (effectiveTag.source === 'l1-heuristic' && activeVision) return livePerception
-    return applyWorkshopPerceptionTag(l1Perception, effectiveTag)
-  }, [effectiveTag, livePerception, l1Perception, activeVision])
-
-  React.useEffect(() => {
-    if (!selectedKey || !sourcePixels) return
-    if (effectiveTag && effectiveTag.source === 'l1+l2') return
-    if (visionStatus !== 'ready' && visionStatus !== 'failed' && visionStatus !== 'skipped') return
-    const tag = workshopPerceptionTagFromResult(perception)
-    if (!tag) return
-    if (effectiveTag) {
-      if (effectiveTag.source === tag.source) return
-      if (tag.source !== 'l1+l2') return
-    }
-    setUpgradedTag({ key: selectedKey, tag })
-    writePerceptionCache(selectedKey, tag)
-    if (!sourcePath) return
-    const writeKey = `${selectedKey}:${tag.source}`
-    if (tagWriteKeysRef.current.has(writeKey)) return
-    tagWriteKeysRef.current.add(writeKey)
-    void saveWorkshopPerceptionTag({ path: sourcePath, tag }).then((res) => {
-      if (!res || !res.ok) tagWriteKeysRef.current.delete(writeKey)
-    }, () => {
-      tagWriteKeysRef.current.delete(writeKey)
-    })
-  }, [perception, sourcePixels, selectedKey, sourcePath, effectiveTag, visionStatus])
-
-  React.useEffect(() => {
-    if (!selectedKey || pinnedTool) return
-    const recommended = perception.recommendedTools[0]
-    if (!isWorkshopTool(recommended)) return
-    const liveL1Heuristic = Boolean(
-      effectiveTag
-      && effectiveTag.source === 'l1-heuristic'
-      && activeVision
-      && visionStatus === 'ready',
-    )
-    if (effectiveTag && !liveL1Heuristic) {
-      dispatch({ type: 'AUTO_FOCUS_TOOL', tool: recommended, key: `tag:${selectedKey}:${effectiveTag.source}:${effectiveTag.updatedAt}` })
-      return
-    }
-    if (sourcePixels) {
-      if (visionStatus !== 'ready' && visionStatus !== 'failed' && visionStatus !== 'skipped') return
-      dispatch({ type: 'AUTO_FOCUS_TOOL', tool: recommended, key: `settled:${selectedKey}` })
-      return
-    }
-    if (!perception.derived || !perception.derived.hardPrior) return
-    dispatch({ type: 'AUTO_FOCUS_TOOL', tool: recommended, key: `prior:${selectedKey}` })
-  }, [perception, sourcePixels, selectedKey, pinnedTool, effectiveTag, activeVision, visionStatus])
+  const parallaxPhaseRef = React.useRef(0)
+  const depthFx = useWorkshopDepthFx({
+    props,
+    compute,
+    ui,
+    dispatch,
+    t,
+    tool,
+    params,
+    channelList,
+    galleryWorks,
+    selectedKey,
+    sourceUrl,
+    sourcePixels,
+    workspaceKey,
+    showDepthPreview,
+    isSpatialPreviewActive,
+  })
+  const {
+    localDepthKey,
+    depthState,
+    setDepthState,
+    materialState,
+    depthBusy,
+    setDepthBusy,
+    depthJobId,
+    setDepthJobId,
+    depthCloudModel,
+    setDepthCloudModel,
+    depthAbortRef,
+    depthCanceledRef,
+    depthJobContextRef,
+    depthExecution,
+    setDepthExecution,
+    setDepthPreference,
+    depthLocalModel,
+    setDepthLocalModel,
+    edgeDepthModel,
+    setEdgeDepthModel,
+    depthLocalCapability,
+    relightExecution,
+    relightCapability,
+    relightSuggestion,
+    setRelightExecution,
+    depthPreviewUrl,
+    spatialPreviewInputs,
+  } = depthFx
 
   // ── GPU 后处理任务进度（抹除背景 / PBR）─────────────────────────
   const focusedJob = compute && compute.focusedJob ? compute.focusedJob : null
@@ -1440,7 +654,6 @@ export function Workshop(props) {
   const opSubmittedRef = React.useRef(false)
   const pendingOutputJobIdRef = React.useRef('')
   const pendingDepthJobIdRef = React.useRef('')
-  const depthJobContextRef = React.useRef(null)
   const depthDragRef = React.useRef(null)
   const spatialDragRef = React.useRef(null)
 
@@ -1499,30 +712,10 @@ export function Workshop(props) {
     ? Math.max(1, WORKSHOP.tile.repeat)
     : 1
 
-  const depthPreviewUrl = React.useMemo(() => {
-    if (!showDepthPreview || !depthState.depth || !canUseCanvas()) return ''
-    let targetDepth = depthState.depth
-    if (sourcePixels?.width && sourcePixels?.height) {
-      const ratio = Math.min(1, 768 / Math.max(sourcePixels.width, sourcePixels.height))
-      const previewW = Math.max(1, Math.round(sourcePixels.width * ratio))
-      const previewH = Math.max(1, Math.round(sourcePixels.height * ratio))
-      if (targetDepth.width !== previewW || targetDepth.height !== previewH) {
-        targetDepth = resizeDepth(targetDepth, previewW, previewH) || targetDepth
-      }
-    }
-    const depthPixels = pixelsFromDepth(targetDepth)
-    return depthPixels ? pixelsToDataUrl(depthPixels) : ''
-  }, [showDepthPreview, depthState.depth, sourcePixels])
-
   const preview = React.useMemo(() => {
     if (tool === 'mesh3d') return sourceUrl ? { type: 'image', url: sourceUrl } : null
     if (showDepthPreview && depthPreviewUrl && ['depth-fx', 'relight'].includes(tool)) {
       return { type: 'image', url: depthPreviewUrl }
-    }
-    if (isSpatialPreviewActive && spatialLivePreview) {
-      return typeof spatialLivePreview === 'string'
-        ? { type: 'image', url: spatialLivePreview }
-        : spatialLivePreview
     }
     const primaryRole = primaryChannelOfEntry(activeWork)
     const ownTool = activeWork && activeWork.item ? activeWork.item.workshopTool : ''
@@ -1557,7 +750,7 @@ export function Workshop(props) {
     if (sourcePixels && tool === 'tile' && params.tile.blend && liveTilePreview) return { type: 'image', url: liveTilePreview }
     if (sourceUrl) return { type: 'image', url: sourceUrl }
     return { type: 'empty' }
-  }, [channel, channelList, resultSvg, result, savedResult, activeWork, tool, livePixelPreview, liveTilePreview, params.tile.blend, sourceUrl, selectedUrl, sourcePixels, isSpatialPreviewActive, spatialLivePreview, showDepthPreview, depthPreviewUrl])
+  }, [channel, channelList, resultSvg, result, savedResult, activeWork, tool, livePixelPreview, liveTilePreview, params.tile.blend, sourceUrl, selectedUrl, sourcePixels, showDepthPreview, depthPreviewUrl])
 
   React.useEffect(() => {
     if (resultSvg) {
@@ -1590,8 +783,6 @@ export function Workshop(props) {
     }
   }, [resultSvg, preview && preview.type, preview && preview.url])
 
-  const activeSvgText = resultSvg || fetchedSvg
-  const svgStats = React.useMemo(() => svgStatsOf(activeSvgText), [activeSvgText])
   const previewRatio = selected && selected.image && selected.image.width > 0 && selected.image.height > 0
     ? selected.image.width / selected.image.height
     : 1
@@ -1599,34 +790,24 @@ export function Workshop(props) {
   const canPlay = tool === 'sprite-slice'
     && Boolean(spriteFrames && Array.isArray(spriteFrames.frames) && spriteFrames.frames.length > 0)
   const canTile = tool === 'tile'
-
-  function payloadOf(target) {
-    if (!target || !target.primary || !target.primary.data) return null
-    const channels = Array.isArray(target.channels) ? target.channels : []
-    const cleanChannels = channels
-      .filter((item) => item && item.role && typeof item.data === 'string' && item.data)
-      .slice(0, WORKSHOP.channels.maxCount)
-      .map((item) => ({
-        role: item.role,
-        label: item.label || channelLabelOf(t, item.role),
-        format: item.format || 'png',
-        data: item.data,
-      }))
-    const toolId = WORKSHOP.tools.includes(target.tool) ? target.tool : tool
-    const baseName = workNameOf(activeWork && activeWork.image) || 'workshop'
-    return {
-      base: sourcePath ? { path: sourcePath } : undefined,
-      tool: toolId,
-      name: `${baseName.replace(/\.[a-z0-9]+$/i, '')}-${toolId}.png`.slice(0, WORKSHOP.save.maxNameChars),
-      primary: {
-        data: target.primary.data,
-        width: Number(target.primary.width) || 0,
-        height: Number(target.primary.height) || 0,
-      },
-      channels: cleanChannels,
-      meta: target.meta && typeof target.meta === 'object' ? target.meta : undefined,
-    }
-  }
+  const exporter = useWorkshopExport({
+    t,
+    ui,
+    actions,
+    dispatch,
+    tool,
+    sourcePath,
+    activeWork,
+    setSavedWorks,
+    selfSavedPathRef,
+    resultSvg,
+    fetchedSvg,
+  })
+  const {
+    commitResult,
+    handleCopySvg,
+    svgStats,
+  } = exporter
 
   const opRunning = runningJob
     && ['remove-bg', 'pbr', 'depth', 'relight'].includes(runningJob.tool)
@@ -1709,49 +890,6 @@ export function Workshop(props) {
     if (grid && grid.cell > 1) patchParams('pixel', { cell: grid.cell })
   }
 
-  async function commitResult(nextResult, toastKey, options = {}) {
-    if (!nextResult) return null
-    const payload = payloadOf(nextResult)
-    dispatch({ type: 'SET_RESULT', result: nextResult })
-    if (!payload) {
-      dispatch({ type: 'SET_STATUS', status: t('studio.workshop.canvasUnavailable') })
-      return null
-    }
-    dispatch({ type: 'SET_BUSY', busy: 'save' })
-    try {
-      const response = await saveWorkshopAsset(payload)
-      if (!response.ok) {
-        dispatch({
-          type: 'SET_STATUS',
-          status: `${t('studio.workshop.saveFailed')}${response.message ? `：${response.message}` : ''}`,
-        })
-        if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.workshop.saveFailed'), 'error')
-        return null
-      }
-      const entry = response.entry || null
-      if (entry && entry.image) {
-        selfSavedPathRef.current = entry.image.path || ''
-        setSavedWorks((previous) => [entry, ...previous.filter((item) => workKeyOf(item) !== workKeyOf(entry))])
-      }
-      dispatch({
-        type: 'COMMIT_SAVED',
-        result: nextResult,
-        entry,
-        autoChannel: options.autoChannel || '',
-        opDone: options.opDone,
-      })
-      if (entry && entry.image && actions && typeof actions.workshopSaved === 'function') {
-        actions.workshopSaved(entry)
-      }
-      if (ui && typeof ui.showToast === 'function') {
-        ui.showToast(t(toastKey || 'studio.workshop.saved'), 'success')
-      }
-      return entry
-    } finally {
-      dispatch({ type: 'SET_BUSY', busy: '' })
-    }
-  }
-
   function handleCancelDepth() {
     depthCanceledRef.current = true
     if (depthAbortRef.current) {
@@ -1795,7 +933,6 @@ export function Workshop(props) {
     setSpatialBypass(true)
     setCompareSpatial(false)
     setShowDepthPreview(false)
-    setSpatialLivePreview(null)
     dispatch({ type: 'SET_STATUS', status: '' })
   }
 
@@ -2164,7 +1301,7 @@ export function Workshop(props) {
           ? resizePixels(depthState.normal, Math.max(sourcePixels.width, sourcePixels.height))
           : normalPixelsFromDepth(fullDepth)
         const settings = params.depthFx
-        const { shiftX: savedShiftX, shiftY: savedShiftY } = parallaxPose(settings, parallaxPhase)
+        const { shiftX: savedShiftX, shiftY: savedShiftY } = parallaxPose(settings, parallaxPhaseRef.current)
         const applyOptions = {
           mode: settings.mode,
           color: settings.color,
@@ -2527,19 +1664,6 @@ export function Workshop(props) {
     else if (ui && typeof ui.setView === 'function') ui.setView('studio')
   }
 
-  function handleCopySvg() {
-    if (!activeSvgText) return
-    if (ui && typeof ui.copyText === 'function') {
-      ui.copyText(activeSvgText, t('studio.workshop.vector.copied'))
-      return
-    }
-    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(activeSvgText).then(() => {
-        if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.workshop.vector.copied'), 'success')
-      }).catch(() => {})
-    }
-  }
-
   const canApply = Boolean(activeWork && activeWork.image)
   const canRunGpu = Boolean(activeWork && activeWork.image && sourcePath)
   const depthReady = Boolean(depthState.depth)
@@ -2578,6 +1702,90 @@ export function Workshop(props) {
               : handleSpatialPointer,
           }
         : null
+  const stageHandoff = primaryHandoff ? (
+    <button
+      type="button"
+      className="ofs-workshop-continue"
+      data-tool={primaryHandoff.tool}
+      data-needs-save={handoffNeedsSave ? 'true' : 'false'}
+      title={handoffNeedsSave
+        ? `${t(primaryHandoff.reasonKey)} · ${t('studio.workshop.handoff.saveFirst')}`
+        : t(primaryHandoff.reasonKey)}
+      disabled={busy !== ''}
+      onClick={() => { void handleHandoff(primaryHandoff.tool) }}
+    >
+      <Icon name={TOOL_ICONS[primaryHandoff.tool] || 'image'} size={12} />
+      {formatText(t('studio.workshop.handoff.action'), {
+        label: t(`studio.workshop.handoff.to.${primaryHandoff.tool}`),
+      })}
+      <Icon name="chevronRight" size={11} />
+    </button>
+  ) : null
+  const stageNotice = showStudioHint ? (
+    <div className="ofs-workshop-canvas-hint" role="note">
+      <span className="ofs-workshop-canvas-hint-text">{t('studio.workshop.canvasHint.text')}</span>
+      <button
+        type="button"
+        className="ofs-workshop-canvas-hint-link"
+        onClick={handleCloseWorkshop}
+      >
+        {t('studio.workshop.canvasHint.action')}
+        <Icon name="chevronRight" size={11} />
+      </button>
+      <button
+        type="button"
+        className="ofs-workshop-canvas-hint-close"
+        aria-label={t('studio.workshop.canvasHint.dismiss')}
+        onClick={() => dispatch({ type: 'DISMISS_STUDIO_HINT' })}
+      >
+        <Icon name="close" size={11} />
+      </button>
+    </div>
+  ) : null
+  const stageProps = {
+    t,
+    tool,
+    repeat,
+    playing,
+    canPlay,
+    onTogglePlay: () => canPlay && dispatch({ type: 'TOGGLE_PLAY' }),
+    channelList,
+    activeChannel: channel,
+    onChannel: (nextChannel) => dispatch({ type: 'SELECT_CHANNEL', channel: nextChannel }),
+    tilePreview,
+    canTile,
+    onToggleTilePreview: () => canTile && dispatch({ type: 'TOGGLE_TILE_PREVIEW' }),
+    cell: params.pixel.cell,
+    rows: params.sprite.rows,
+    cols: params.sprite.cols,
+    spriteFrames,
+    frameMs: params.sprite.frameMs,
+    sourceWidth: Number(selected && selected.image ? selected.image.width : 0) || 0,
+    sourceHeight: Number(selected && selected.image ? selected.image.height : 0) || 0,
+    sourceUrl,
+    sourcePath,
+    svgStats,
+    canCompareSvg: Boolean(sourceUrl && preview && preview.type === 'svg'),
+    compareSvg,
+    onToggleCompareSvg: () => dispatch({ type: 'TOGGLE_COMPARE_SVG' }),
+    onCopySvg: handleCopySvg,
+    previewRatio,
+    spatialInteraction: stageInteraction,
+    canCompareSpatial,
+    compareSpatial,
+    onToggleCompareSpatial: () => {
+      setShowDepthPreview(false)
+      setCompareSpatial((previous) => !previous)
+    },
+    canShowDepth,
+    showDepthPreview,
+    onToggleDepthPreview: () => {
+      setCompareSpatial(false)
+      setShowDepthPreview((previous) => !previous)
+    },
+    handoff: stageHandoff,
+    notice: stageNotice,
+  }
   return (
     <section className="ofs-workshop" data-view-enter={props.viewEnter ? 'true' : undefined}>
       <header className="ofs-workshop-head">
@@ -2675,9 +1883,9 @@ export function Workshop(props) {
                 depthExecution={depthExecution}
                 setDepthExecution={setDepthExecution}
                 edgeDepthModel={edgeDepthModel}
-                setEdgeDepthModel={setEdgeDepthModelPersisted}
+                setEdgeDepthModel={setEdgeDepthModel}
                 depthLocalModel={depthLocalModel}
-                setDepthLocalModel={setDepthLocalModelPersisted}
+                setDepthLocalModel={setDepthLocalModel}
                 depthLocalCapability={depthLocalCapability}
                 depthCloudModel={depthCloudModel}
                 setDepthCloudModel={setDepthCloudModel}
@@ -2720,88 +1928,17 @@ export function Workshop(props) {
         </aside>
 
         <section className="ofs-workshop-canvas-wrap">
-          <WorkshopStage
-            t={t}
-            tool={tool}
+          <WorkshopSpatialPreview
             preview={preview}
-            repeat={repeat}
-            playing={playing}
-            canPlay={canPlay}
-            onTogglePlay={() => canPlay && dispatch({ type: 'TOGGLE_PLAY' })}
-            channelList={channelList}
-            activeChannel={channel}
-            onChannel={(nextChannel) => dispatch({ type: 'SELECT_CHANNEL', channel: nextChannel })}
-            tilePreview={tilePreview}
-            canTile={canTile}
-            onToggleTilePreview={() => canTile && dispatch({ type: 'TOGGLE_TILE_PREVIEW' })}
-            cell={params.pixel.cell}
-            rows={params.sprite.rows}
-            cols={params.sprite.cols}
-            spriteFrames={spriteFrames}
-            frameMs={params.sprite.frameMs}
-            sourceWidth={Number(selected && selected.image ? selected.image.width : 0) || 0}
-            sourceHeight={Number(selected && selected.image ? selected.image.height : 0) || 0}
-            sourceUrl={sourceUrl}
+            stageProps={stageProps}
+            active={isSpatialPreviewActive}
+            inputs={spatialPreviewInputs}
+            tool={tool}
             sourcePath={sourcePath}
-            svgStats={svgStats}
-            canCompareSvg={Boolean(sourceUrl && preview && preview.type === 'svg')}
-            compareSvg={compareSvg}
-            onToggleCompareSvg={() => dispatch({ type: 'TOGGLE_COMPARE_SVG' })}
-            onCopySvg={handleCopySvg}
-            previewRatio={previewRatio}
-            spatialInteraction={stageInteraction}
-            canCompareSpatial={canCompareSpatial}
-            compareSpatial={compareSpatial}
-            onToggleCompareSpatial={() => {
-              setShowDepthPreview(false)
-              setCompareSpatial((previous) => !previous)
-            }}
-            canShowDepth={canShowDepth}
-            showDepthPreview={showDepthPreview}
-            onToggleDepthPreview={() => {
-              setCompareSpatial(false)
-              setShowDepthPreview((previous) => !previous)
-            }}
-            handoff={primaryHandoff ? (
-              <button
-                type="button"
-                className="ofs-workshop-continue"
-                data-tool={primaryHandoff.tool}
-                data-needs-save={handoffNeedsSave ? 'true' : 'false'}
-                title={handoffNeedsSave
-                  ? `${t(primaryHandoff.reasonKey)} · ${t('studio.workshop.handoff.saveFirst')}`
-                  : t(primaryHandoff.reasonKey)}
-                disabled={busy !== ''}
-                onClick={() => { void handleHandoff(primaryHandoff.tool) }}
-              >
-                <Icon name={TOOL_ICONS[primaryHandoff.tool] || 'image'} size={12} />
-                {formatText(t('studio.workshop.handoff.action'), {
-                  label: t(`studio.workshop.handoff.to.${primaryHandoff.tool}`),
-                })}
-                <Icon name="chevronRight" size={11} />
-              </button>
-            ) : null}
-            notice={showStudioHint ? (
-              <div className="ofs-workshop-canvas-hint" role="note">
-                <span className="ofs-workshop-canvas-hint-text">{t('studio.workshop.canvasHint.text')}</span>
-                <button
-                  type="button"
-                  className="ofs-workshop-canvas-hint-link"
-                  onClick={handleCloseWorkshop}
-                >
-                  {t('studio.workshop.canvasHint.action')}
-                  <Icon name="chevronRight" size={11} />
-                </button>
-                <button
-                  type="button"
-                  className="ofs-workshop-canvas-hint-close"
-                  aria-label={t('studio.workshop.canvasHint.dismiss')}
-                  onClick={() => dispatch({ type: 'DISMISS_STUDIO_HINT' })}
-                >
-                  <Icon name="close" size={11} />
-                </button>
-              </div>
-            ) : null}
+            depthSettings={params.depthFx}
+            relightSettings={params.relight}
+            hasPbrNormal={Boolean(materialState.normal)}
+            phaseRef={parallaxPhaseRef}
           />
           {!canUseCanvas() || pixelLoadFailed ? (
             <p className="ofs-workshop-capability">{t('studio.workshop.capabilityMissing')}</p>

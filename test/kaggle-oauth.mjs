@@ -31,7 +31,7 @@ import {
   createKaggleLogin,
   extractAuthorizationCode,
   quotePlus,
-} from '../server/kaggle-oauth.js'
+} from '../server/kaggle/oauth.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()

@@ -82,9 +82,17 @@ export function createToolRegistry() {
     const normalized = {
       name: tool.name.trim(),
       description: typeof tool.description === 'string' ? tool.description : '',
+      descriptionParts: Array.isArray(tool.descriptionParts)
+        ? tool.descriptionParts
+          .filter((part) => part && typeof part.id === 'string' && typeof part.text === 'string')
+          .map((part) => ({ id: part.id, text: part.text }))
+        : null,
       parameters: tool.parameters && typeof tool.parameters === 'object' ? tool.parameters : { type: 'object', properties: {} },
       output: tool.output,
       execute: tool.execute,
+    }
+    if (!normalized.description && normalized.descriptionParts) {
+      normalized.description = normalized.descriptionParts.map((part) => part.text).join('')
     }
     tools.set(normalized.name, normalized)
     return () => {
@@ -168,6 +176,7 @@ export function createToolRegistry() {
       name: tool.name,
       label: tool.name,
       description: tool.description,
+      descriptionParts: tool.descriptionParts,
       parameters: tool.parameters,
       async execute(_toolCallId, params) {
         const executed = await execute(tool.name, params)

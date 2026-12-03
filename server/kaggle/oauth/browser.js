@@ -5,7 +5,7 @@
  * （`browserCommand`）、以及 spawn 系统命令的打开器（`createDefaultBrowserOpener`）。
  * 打开失败（命令不存在 / spawn 超时）返回 false，由登录管理器降级为 manual 模式。
  *
- * 从 `lib/kaggle-oauth.js` 拆出：与 OAuth 协议和登录状态机无关，只有进程与平台判断。
+ * 从旧版 Kaggle OAuth 聚合门面拆出：与 OAuth 协议和登录状态机无关，只有进程与平台判断。
  */
 
 import { spawn } from 'node:child_process'

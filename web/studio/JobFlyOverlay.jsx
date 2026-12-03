@@ -10,6 +10,7 @@ import React from 'react'
 
 import { canAnimatePresence } from './hooks/usePresence.js'
 import { Icon } from './icons.jsx'
+import { getStudioDomNode } from './studioDomRefs.js'
 
 const FLY_DURATION_MS = 520
 const FLY_FALLBACK_MS = 620
@@ -17,8 +18,7 @@ const FLIGHT_END_OFFSET = 0.78
 const FLIGHT_STEPS = 8
 
 function findQueueTarget() {
-  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null
-  return document.querySelector('[data-queue-target="true"]')
+  return getStudioDomNode('queueTarget')
 }
 
 function lerp(start, end, t) {

@@ -36,7 +36,7 @@ import { localGpuAssetOf } from '../../shared/local-gpu-ui.js'
 import { fetchLocalHardware } from '../api/localModels.js'
 import { importImageFile, saveSettings, stopSession as stopSessionRequest, submitGenerate } from '../api/resources.js'
 import { submitWorkshopOp } from '../api/workshop.js'
-import { useHostState } from '../hooks/useHostState.js'
+import { useStudioHostState } from './HostStateContext.js'
 import { getLanguage, translator } from '../i18n.js'
 import { desktop } from '../runtime.js'
 import { formDraftSummaryOf, mergeWorkDrafts } from '../logic/form.js'
@@ -64,6 +64,7 @@ import { pendingJobsOf, stateJobs } from '../logic/jobs.js'
 import { modePresetCandidateOf, providerNameKeyOf, variantRequestOf } from '../logic/preset.js'
 import { referenceItemOf, referenceListOf, referencePathsOf, referenceUrlOf, supportsReferenceOf } from '../logic/reference.js'
 import { readStudioDrafts, readStudioSession, writeStudioDrafts, writeStudioSession } from './sessionSnapshot.js'
+import { getStudioDomNode, getStudioDomRect } from './studioDomRefs.js'
 import { useChatThread } from './hooks/useChatThread.js'
 import { useImageTool } from './hooks/useImageTool.js'
 import { useColabLogin, useKaggleLogin } from './hooks/useKaggleLogin.js'
@@ -125,6 +126,13 @@ function useAlive() {
   }, [])
 }
 
+/** Stable facade for event handlers whose implementation closes over latest state. */
+function useLatestCallback(callback) {
+  const ref = React.useRef(callback)
+  ref.current = callback
+  return React.useCallback((...args) => ref.current(...args), [])
+}
+
 export function useStudio(props) {
   const t = translator(props)
   // 界面语言：优先看调用方显式传入的 t（入口层 / 测试会带上 .lang），
@@ -133,7 +141,7 @@ export function useStudio(props) {
     ? String(props.t.lang).toLowerCase().startsWith('zh') ? 'zh' : 'en'
     : ''
   const isEn = propLanguage ? propLanguage === 'en' : getLanguage() !== 'zh'
-  const host = useHostState()
+  const host = useStudioHostState()
   const alive = useAlive()
   const state = host.state
 
@@ -489,13 +497,7 @@ export function useStudio(props) {
 
   /** 抓取右侧舞台当前相纸屏幕位置，用于切模型 / 设为参考图时的副本飞入动画。 */
   function captureStagePrintRect() {
-    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null
-    const node = document.querySelector('.ofs-stage .ofs-print .ofs-image')
-      || document.querySelector('.ofs-stage .ofs-print')
-    if (!node || typeof node.getBoundingClientRect !== 'function') return null
-    const rect = node.getBoundingClientRect()
-    if (!rect || rect.width <= 0 || rect.height <= 0) return null
-    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+    return getStudioDomRect('stagePrint')
   }
 
   function triggerReferenceFly(target, fromRect) {
@@ -516,13 +518,11 @@ export function useStudio(props) {
 
   /** 抓取生成提交按钮屏幕位置，用于「加入队列」抛物线飞入动效。 */
   function captureGenerateOriginRect() {
-    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null
+    if (typeof document === 'undefined') return null
     const active = document.activeElement
     const trigger = (active && typeof active.closest === 'function'
       && active.closest('.ofs-generate, .ofs-tool-submit, .ofs-chat-send, .ofs-dock-button'))
-      || document.querySelector('.ofs-generate')
-      || document.querySelector('.ofs-tool-submit')
-      || document.querySelector('.ofs-chat-send')
+      || getStudioDomNode('generateOrigin', 'toolSubmit', 'chatSend')
     if (!trigger || typeof trigger.getBoundingClientRect !== 'function') return null
     const rect = trigger.getBoundingClientRect()
     if (!rect || rect.width <= 0 || rect.height <= 0) return null
@@ -597,11 +597,11 @@ export function useStudio(props) {
     () => mergeWorkDrafts(imageTool.workDrafts, form.workFormDrafts),
     [imageTool.workDrafts, form.workFormDrafts],
   )
-  function clearAnyWorkDraft(path) {
+  const clearAnyWorkDraft = React.useCallback((path) => {
     imageTool.clearWorkDraft(path)
     form.clearWorkDraft(path)
-  }
-  function combinedWorkDraftSummary(value) {
+  }, [form.clearWorkDraft, imageTool.clearWorkDraft])
+  const combinedWorkDraftSummary = React.useCallback((value) => {
     const key = typeof value === 'string'
       ? value.trim()
       : (value && value.image && typeof value.image.path === 'string' ? value.image.path.trim() : '')
@@ -611,30 +611,40 @@ export function useStudio(props) {
     const formSummary = formDraftSummaryOf(formEntry)
     if (!toolSummary || !toolSummary.active) return formSummary
     return lineageWorkDraftSummary(mergedWorkDrafts[key] || null)
-  }
+  }, [form.workFormDrafts, imageTool.workDraftSummary, mergedWorkDrafts])
   // 跨侧栏切换持久化：焦点、当前表单、多作品草稿与工具草稿随变更写入 sessionStorage；
   // 其中「还在写」的部分另写一份 localStorage，应用重启后仍能接着写。
+  const draftPersistTimerRef = React.useRef(null)
+  const draftPersistRef = React.useRef(null)
   React.useEffect(() => {
-    const draftSnapshot = {
-      workspaceMode: library.workspaceMode,
-      selectedPath: library.selectedPath,
-      newDraftExplicit: library.newDraftExplicit,
-      newDraftJobId: library.newDraftJobId,
-      form: form.form,
-      cleanBaseline: form.cleanBaseline,
-      origin: form.origin,
-      workFormDrafts: form.workFormDrafts,
-      blankDraft: form.blankDraft,
-      previousBlankDrafts: form.previousBlankDrafts,
+    function persistDraftSnapshot() {
+      const draftSnapshot = {
+        workspaceMode: library.workspaceMode,
+        selectedPath: library.selectedPath,
+        newDraftExplicit: library.newDraftExplicit,
+        newDraftJobId: library.newDraftJobId,
+        form: form.form,
+        cleanBaseline: form.cleanBaseline,
+        origin: form.origin,
+        workFormDrafts: form.workFormDrafts,
+        blankDraft: form.blankDraft,
+        previousBlankDrafts: form.previousBlankDrafts,
+      }
+      writeStudioSession({
+        ...draftSnapshot,
+        view: ui.view,
+        panelMode: ui.panelMode,
+        chatDraft: chat.draft,
+        imageToolWorkDrafts: imageTool.workDrafts,
+      })
+      writeStudioDrafts(draftSnapshot)
     }
-    writeStudioSession({
-      ...draftSnapshot,
-      view: ui.view,
-      panelMode: ui.panelMode,
-      chatDraft: chat.draft,
-      imageToolWorkDrafts: imageTool.workDrafts,
-    })
-    writeStudioDrafts(draftSnapshot)
+    draftPersistRef.current = persistDraftSnapshot
+    if (draftPersistTimerRef.current) clearTimeout(draftPersistTimerRef.current)
+    draftPersistTimerRef.current = setTimeout(() => {
+      draftPersistTimerRef.current = null
+      persistDraftSnapshot()
+    }, 400)
   }, [
     ui.view,
     ui.panelMode,
@@ -651,17 +661,24 @@ export function useStudio(props) {
     chat.draft,
     imageTool.workDrafts,
   ])
-  function selectWorkImage(entry) {
+  React.useEffect(() => () => {
+    if (draftPersistTimerRef.current) {
+      clearTimeout(draftPersistTimerRef.current)
+      draftPersistTimerRef.current = null
+      draftPersistRef.current?.()
+    }
+  }, [])
+  const selectWorkImage = React.useCallback((entry) => {
     ui.setCompareOpen(false)
     return library.selectImage(entry)
-  }
+  }, [library.selectImage, ui.setCompareOpen])
 
   const parkedDraftForm = library.workspaceMode !== 'new_draft'
     ? form.blankDraft?.form
     : null
   const draftCardForm = parkedDraftForm || form.form
   const draftCardPreset = presets.find(item => item.id === draftCardForm.presetId)
-  const libraryView = {
+  const libraryView = React.useMemo(() => ({
     ...library,
     workspaceKey: state?.workspace?.current || '',
     selectImage: selectWorkImage,
@@ -694,7 +711,21 @@ export function useStudio(props) {
     workDraftSummary: combinedWorkDraftSummary,
     // 无原参数的作品限制表单重跑；不限制助手输入与用户确认的新提案。
     importLocked,
-  }
+  }), [
+    library,
+    state?.workspace?.current,
+    selectWorkImage,
+    openPath,
+    draftCardForm,
+    draftCardPreset,
+    form.blankDraft,
+    form.previousBlankDrafts,
+    draftView,
+    mergedWorkDrafts,
+    clearAnyWorkDraft,
+    combinedWorkDraftSummary,
+    importLocked,
+  ])
 
   /**
    * 手动唤醒 / 重排携带的精度档：优先跟随队头任务已解析的档位，其次当前表单。
@@ -819,22 +850,40 @@ export function useStudio(props) {
   const hardware = (state && state.hardware) || probedHardware || null
 
   const localUpscaleAllJobs = Array.isArray(imageTool.localUpscaleJobs) ? imageTool.localUpscaleJobs : []
-  const localUpscalePendingJobs = localUpscaleAllJobs.filter((job) => job && (job.status === 'running' || job.status === 'queued'))
-  const localUpscaleFinishedJobs = localUpscaleAllJobs.filter((job) => job && (job.status === 'done' || job.status === 'failed'))
-  const pendingQueueJobs = [...localUpscalePendingJobs, ...(Array.isArray(control.pendingJobs) ? control.pendingJobs : [])]
-  const combinedRetainedQueueJobs = [...localUpscaleFinishedJobs, ...retainedQueueJobs]
-  const queueJobs = [...pendingQueueJobs, ...combinedRetainedQueueJobs]
-  const workshopPendingJobs = pendingQueueJobs.filter((job) => ['mesh3d', WORKSHOP.cutout.op, WORKSHOP.pbr.op, WORKSHOP.depth.op, WORKSHOP.relight.op].includes(job?.tool))
+  const localUpscalePendingJobs = React.useMemo(
+    () => localUpscaleAllJobs.filter((job) => job && (job.status === 'running' || job.status === 'queued')),
+    [localUpscaleAllJobs],
+  )
+  const localUpscaleFinishedJobs = React.useMemo(
+    () => localUpscaleAllJobs.filter((job) => job && (job.status === 'done' || job.status === 'failed')),
+    [localUpscaleAllJobs],
+  )
+  const pendingQueueJobs = React.useMemo(
+    () => [...localUpscalePendingJobs, ...(Array.isArray(control.pendingJobs) ? control.pendingJobs : [])],
+    [localUpscalePendingJobs, control.pendingJobs],
+  )
+  const combinedRetainedQueueJobs = React.useMemo(
+    () => [...localUpscaleFinishedJobs, ...retainedQueueJobs],
+    [localUpscaleFinishedJobs, retainedQueueJobs],
+  )
+  const queueJobs = React.useMemo(
+    () => [...pendingQueueJobs, ...combinedRetainedQueueJobs],
+    [pendingQueueJobs, combinedRetainedQueueJobs],
+  )
+  const workshopPendingJobs = React.useMemo(
+    () => pendingQueueJobs.filter((job) => ['mesh3d', WORKSHOP.cutout.op, WORKSHOP.pbr.op, WORKSHOP.depth.op, WORKSHOP.relight.op].includes(job?.tool)),
+    [pendingQueueJobs],
+  )
 
-  const cancelQueueJob = (jobId) => {
+  const cancelQueueJob = React.useCallback((jobId) => {
     if (typeof jobId === 'string' && jobId.startsWith('local-upscale-')) {
       return imageTool.cancelLocalUpscale(jobId)
     }
     return typeof control.cancelJob === 'function' ? control.cancelJob(jobId) : false
-  }
+  }, [control.cancelJob, imageTool.cancelLocalUpscale])
 
   // 组件层拿到的云端域：宿主派生状态 + 启停动作，startSession 已绑定当前表单预设。
-  const compute = {
+  const compute = React.useMemo(() => ({
     ...control,
     cancelJob: cancelQueueJob,
     pendingJobs: pendingQueueJobs,
@@ -894,7 +943,36 @@ export function useStudio(props) {
     refreshState: host.refresh,
     removeQueueJob,
     clearFinishedQueue,
-  }
+  }), [
+    control,
+    cancelQueueJob,
+    pendingQueueJobs,
+    workshopPendingJobs,
+    configuredProviders,
+    sessionPreparing,
+    providerSaving,
+    state,
+    presets,
+    defaultPreset,
+    form.form.presetId,
+    gatedPresetId,
+    ui,
+    startSession,
+    requeueSession,
+    queueNotice,
+    retryHost,
+    kaggleLogin,
+    provider,
+    workshopCloudProvider,
+    workshopConfiguredProviders,
+    switchProvider,
+    hardware,
+    colabLogin,
+    host.refresh,
+    removeQueueJob,
+    clearFinishedQueue,
+    alive,
+  ])
 
   // 队列留存：跟踪本次会话出现过的活动任务，并在它们离开活动队列时做终态归档。
   //  - done / failed：保留到用户查看、手动移除或清空为止；
@@ -1994,6 +2072,111 @@ export function useStudio(props) {
   const guidanceKind = guidanceCode && !guidanceDismissed ? guidanceKindOf(guidanceCode) : ''
   const guidanceSurface = guidanceSurfaceOf(guidanceKind)
 
+  const actionImplRef = React.useRef(null)
+  actionImplRef.current = {
+    generate,
+    newDraft,
+    focusNewDraft,
+    openPreviousDraft,
+    discardSavedDraft: form.discardSavedBlankDraft,
+    discardPreviousDraft: form.discardPreviousDraft,
+    previewWork,
+    dropWorkToStage,
+    zoomWork,
+    reroll,
+    openImageTool,
+    activateImport,
+    importFrame,
+    restoreOriginal,
+    retryFocusedJob,
+    resetToSafe,
+    addReference,
+    removeReference,
+    swapReferences,
+    switchCreationMode,
+    applyModePreset,
+    useAsReference,
+    switchToReferencePreset,
+    referenceToImg2img,
+    uploadReferenceFiles: referenceSlot.uploadFiles,
+    reviewJob,
+    openWorkshop,
+    closeWorkshop,
+    workshopSaved,
+    runWorkshopOp,
+    runMesh3d,
+    setWorkshopFocus: (path) => { workshopFocusRef.current = path },
+  }
+  const callAction = React.useCallback((name, args) => {
+    const handler = actionImplRef.current && actionImplRef.current[name]
+    return typeof handler === 'function' ? handler(...args) : undefined
+  }, [])
+  const actions = React.useMemo(() => {
+    const fn = (name) => (...args) => callAction(name, args)
+    return {
+      sending,
+      generate: fn('generate'),
+      newDraft: fn('newDraft'),
+      focusNewDraft: fn('focusNewDraft'),
+      openPreviousDraft: fn('openPreviousDraft'),
+      discardSavedDraft: fn('discardSavedDraft'),
+      discardPreviousDraft: fn('discardPreviousDraft'),
+      previewWork: fn('previewWork'),
+      dropWorkToStage: fn('dropWorkToStage'),
+      zoomWork: fn('zoomWork'),
+      reroll: fn('reroll'),
+      openImageTool: fn('openImageTool'),
+      activateImport: fn('activateImport'),
+      importFrame: fn('importFrame'),
+      restoreOriginal: fn('restoreOriginal'),
+      retryFocusedJob: fn('retryFocusedJob'),
+      resetToSafe: fn('resetToSafe'),
+      addReference: fn('addReference'),
+      removeReference: fn('removeReference'),
+      swapReferences: fn('swapReferences'),
+      switchCreationMode: fn('switchCreationMode'),
+      applyModePreset: fn('applyModePreset'),
+      useAsReference: fn('useAsReference'),
+      switchToReferencePreset: fn('switchToReferencePreset'),
+      referenceToImg2img: fn('referenceToImg2img'),
+      uploadReferenceFiles: fn('uploadReferenceFiles'),
+      referenceUploading: referenceSlot.busy,
+      referenceFly,
+      clearReferenceFly,
+      queueFly,
+      clearQueueFly,
+      justQueuedAt,
+      reviewJob: fn('reviewJob'),
+      openWorkshop: fn('openWorkshop'),
+      closeWorkshop: fn('closeWorkshop'),
+      workshopSaved: fn('workshopSaved'),
+      runWorkshopOp: fn('runWorkshopOp'),
+      runMesh3d: fn('runMesh3d'),
+      workshopEntry,
+      workshopInitialTool,
+      workshopLaunchOptions,
+      workshopOpBusy,
+      workshopJobId,
+      mesh3dJobId,
+      mesh3dError,
+      setWorkshopFocus: fn('setWorkshopFocus'),
+    }
+  }, [
+    callAction,
+    sending,
+    referenceSlot.busy,
+    referenceFly,
+    queueFly,
+    justQueuedAt,
+    workshopEntry,
+    workshopInitialTool,
+    workshopLaunchOptions,
+    workshopOpBusy,
+    workshopJobId,
+    mesh3dJobId,
+    mesh3dError,
+  ])
+
   return {
     t,
     isEn,
@@ -2012,55 +2195,6 @@ export function useStudio(props) {
       dismissed: guidanceDismissed,
       dismiss: dismissGuidance,
     },
-    actions: {
-      sending,
-      generate,
-      newDraft,
-      focusNewDraft,
-      openPreviousDraft,
-      discardSavedDraft: form.discardSavedBlankDraft,
-      discardPreviousDraft: form.discardPreviousDraft,
-      previewWork,
-      dropWorkToStage,
-      zoomWork,
-      reroll,
-      openImageTool,
-      activateImport,
-      importFrame,
-      restoreOriginal,
-      retryFocusedJob,
-      resetToSafe,
-      // 左栏参考图槽（阶段十五 Phase C2）：增删 / 导入 / 换模型 / 送到舞台重绘。
-      addReference,
-      removeReference,
-      swapReferences,
-      switchCreationMode,
-      applyModePreset,
-      useAsReference,
-      switchToReferencePreset,
-      referenceToImg2img,
-      uploadReferenceFiles: referenceSlot.uploadFiles,
-      referenceUploading: referenceSlot.busy,
-      referenceFly,
-      clearReferenceFly,
-      queueFly,
-      clearQueueFly,
-      justQueuedAt,
-      reviewJob,
-      // 资产工坊（M4.2a / M4.2b）：入口 / 返回 / GPU 后处理提交 / 保存后收尾。
-      openWorkshop,
-      closeWorkshop,
-      workshopSaved,
-      runWorkshopOp,
-      runMesh3d,
-      workshopEntry,
-      workshopInitialTool,
-      workshopLaunchOptions,
-      workshopOpBusy,
-      workshopJobId,
-      mesh3dJobId,
-      mesh3dError,
-      setWorkshopFocus: (path) => { workshopFocusRef.current = path },
-    },
+    actions,
   }
 }

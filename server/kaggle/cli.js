@@ -1,5 +1,5 @@
 /**
- * kaggle CLI 探测与调用工具。
+ * kaggle CLI 探测与调用工具（`server/kaggle/cli.js`）。
  *
  * 关键运行约束（详见 docs/SPEC.md 第 4 节与 docs/ARCHITECTURE.md）：
  *  - 不使用 `kaggle auth login` 的本地回显判断登录态（仅为本地记录，不代表 API 连通）；
@@ -10,10 +10,10 @@
 
 // kaggle 2.x 每次都是独立 Python 进程启动，本机实测单次 9~15 秒；20 秒上限过于贴近，
 // 冷启动或机器繁忙时会被误判成「CLI 不存在/鉴权失败」。统一放宽（值见 shared/contract.js）。
-import { TIMEOUTS } from '../shared/contract.js'
-import { createUsernameCache, finalizeProbeResult, runAuthRetry, simplifyKernelLog } from './kaggle-shared.js'
-import { createLogger } from './log.js'
-import { logText } from './redact.js'
+import { TIMEOUTS } from '../../shared/contract.js'
+import { createLogger } from '../log.js'
+import { logText } from '../redact.js'
+import { createUsernameCache, finalizeProbeResult, runAuthRetry, simplifyKernelLog } from './shared.js'
 
 const log = createLogger({ scope: 'kaggle' })
 

@@ -33,6 +33,7 @@ import {
 import { WORKSHOP_CLOUD_PROVIDER_IDS } from '../shared/workshop-compute.js'
 import { createSerialQueue, removeStaleTemps, writeFileAtomic } from './fs-atomic.js'
 import { META_DIR } from './paths.js'
+import { isPlainObject } from './utils/object.js'
 
 const SETTINGS_FILE = 'settings.json'
 const TEMP_PREFIX = `${SETTINGS_FILE}.tmp-`
@@ -63,10 +64,6 @@ const OVERRIDE_FIELDS = [
 ]
 
 // ---- 基础判断 -----------------------------------------------------------
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 function hasOwn(value, key) {
   return Object.prototype.hasOwnProperty.call(value, key)

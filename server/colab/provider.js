@@ -81,6 +81,13 @@ export class ColabProvider {
     this.lastPingAt = 0
     this.lastRefreshAt = 0
     this.authHint = 'Colab 尚未授权：请在指引卡或设置抽屉里点击「登录 Google / Colab」完成授权'
+    this.sessionLabels = {
+      provisioning: '正在连接 Colab 实例',
+      handshake: '已连接 Colab，正在等待 Worker 握手',
+      waitingEndpoint: 'Colab 实例创建中，等待隧道地址',
+      stoppedProvisioning: '已停止 Colab 实例申请并请求释放；释放失败时下次启动会继续补清理',
+      stoppedWorker: '已停止 Colab 实例并结束计费',
+    }
     // M0 实测：1.4MB 结果经 Cloudflare 隧道约 13s，默认 8s 轮询必然超时。
     this.jobRequestTimeoutMs = 30_000
   }
@@ -364,6 +371,29 @@ export class ColabProvider {
     return { ok: true }
   }
 
+  /** 释放未确认时，状态机按阶段决定中止切换或保留错误现场。 */
+  releaseFailure(result, { phase = '' } = {}) {
+    if (result?.ok !== false) return null
+    const detail = 'Colab 实例释放未确认，请重试关机；实例可能仍在计费'
+    return {
+      label: 'Colab',
+      detail,
+      abandonDetail: '原 Colab 实例释放未确认，请重试关机后切换来源',
+      abandonError: 'Colab 实例尚未释放，已停止切换算力来源',
+      stopDetail: detail,
+    }
+  }
+
+  /** 卸载/关机时从会话记录取回尚未进入 this.handle 的实例句柄。 */
+  handleFromRecord(record) {
+    return record?.provider === 'colab' ? (record.handle ?? null) : null
+  }
+
+  /** 启动已经作废：补一次 teardown，避免已申请的 Colab 实例继续计费。 */
+  async cleanupRejectedProvision(manager, handle) {
+    return this.teardown(manager, handle, { reason: 'abandoned_start' })
+  }
+
   /** 落盘所需的补清理记录；没有 assignment 时返回 null（不写无意义记录）。 */
   buildPendingCleanupRecord(session = {}, secret = {}) {
     const handle = this.lastHandle
@@ -555,6 +585,13 @@ export class ColabProvider {
     return text ? text.slice(-4000) : null
   }
 }
+
+/** 工厂入口：与 server/providers/ 其余来源保持同一种注册形态。 */
+export function createColabProvider(input = {}) {
+  return new ColabProvider(input)
+}
+
+export default createColabProvider
 
 /** 远端启动失败码 → 会话失败码（未登记的回退 remote_error）。 */
 function mapBootError(code) {

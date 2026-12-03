@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { probeKaggle, runCli } from '../server/kaggle.js'
+import { probeKaggle, runCli } from '../server/kaggle/cli.js'
 import { readLibrary, recordDeleted, setFavorite, updateCollections } from '../server/library.js'
 import { saveJobOutput, stamp } from '../server/output.js'
 import { createCheckRunner } from './helpers/check.mjs'

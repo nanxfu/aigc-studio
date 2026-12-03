@@ -13,6 +13,7 @@
 
 import { normalPixelsFromDepth } from './depthFx.js'
 import { renderBufferKey } from './renderBufferKey.js'
+import { colorTuple, createWebGpuContext, writeRgbaTexture } from './webgpuContext.js'
 
 const MAX_SPATIAL_POINTS = 100
 
@@ -1064,204 +1065,109 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
 }
 `
 
-function colorTuple(hex) {
-  const text = typeof hex === 'string' ? hex.trim().replace(/^#/, '') : ''
-  const full = text.length === 3 ? text.split('').map((ch) => ch + ch).join('') : text
-  if (!/^[0-9a-f]{6}$/i.test(full)) return [1, 1, 1]
-  return [
-    Number.parseInt(full.slice(0, 2), 16) / 255,
-    Number.parseInt(full.slice(2, 4), 16) / 255,
-    Number.parseInt(full.slice(4, 6), 16) / 255,
-  ]
-}
-
-let gpuStatePromise = null
-let gpuState = null
-let gpuGeneration = 0
-let gpuFailed = false
-
-function destroyGpuState(state) {
-  if (!state) return
-  state.disposed = true
-  if (state.textures) {
-    Object.values(state.textures).forEach((tex) => {
-      if (tex && typeof tex.destroy === 'function') {
-        try { tex.destroy() } catch {}
-      }
+const gpu = createWebGpuContext({
+  createState({ device, format, canvas, ctx }) {
+    const viewCanvas = document.createElement('canvas')
+    const refineDepthPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_REFINE_DEPTH_WGSL }), entryPoint: 'main' },
     })
-  }
-  state.textures = null
-  state.bindGroups = null
-  const buffers = [state.uniformBuffer, state.pointsBuffer, ...(state.jfaBuffers || [])]
-  for (const buffer of buffers) {
-    try { buffer?.destroy?.() } catch {}
-  }
-  state.uniformBuffer = null
-  state.pointsBuffer = null
-  state.jfaBuffers = []
-  try { state.ctx?.unconfigure?.() } catch {}
-  try { state.device?.destroy?.() } catch {}
-  state.device = null
-}
+    const crispDepthPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_CRISP_DEPTH_WGSL }), entryPoint: 'main' },
+    })
+    const bgMaskPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_BG_MASK_WGSL }), entryPoint: 'main' },
+    })
+    const bgFloodPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_BG_FLOOD_WGSL }), entryPoint: 'main' },
+    })
+    const bgFallbackPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_BG_FALLBACK_WGSL }), entryPoint: 'main' },
+    })
+    const parallaxMpiPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_PARALLAX_RAY_WGSL }), entryPoint: 'main' },
+    })
+    const fogAtmosPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_FOG_ATMOS_WGSL }), entryPoint: 'main' },
+    })
+    const dofCocPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_DOF_COC_WGSL }), entryPoint: 'main' },
+    })
+    const dofBokehPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_DOF_BOKEH_WGSL }), entryPoint: 'main' },
+    })
+    const dofCompositePipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_DOF_COMPOSITE_WGSL }), entryPoint: 'main' },
+    })
+    const blitPipeline = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: device.createShaderModule({ code: BLIT_WGSL }), entryPoint: 'vs' },
+      fragment: { module: device.createShaderModule({ code: BLIT_WGSL }), entryPoint: 'fs', targets: [{ format }] },
+      primitive: { topology: 'triangle-list' },
+    })
 
-function resetGpuState(state) {
-  if (state && gpuState !== state) return
-  const target = state || gpuState
-  gpuGeneration += 1
-  gpuState = null
-  gpuStatePromise = null
-  destroyGpuState(target)
-}
+    const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+    const uniformBuffer = device.createBuffer({
+      size: 128,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    })
+    const pointsBuffer = device.createBuffer({
+      size: MAX_SPATIAL_POINTS * 32,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    })
+    const jfaStrides = [128, 64, 32, 16, 8, 4, 2]
+    const jfaBuffers = jfaStrides.map((stride) => {
+      const buf = device.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      })
+      device.queue.writeBuffer(buf, 0, new Int32Array([stride, 0, 0, 0]))
+      return buf
+    })
+
+    return {
+      viewCanvas,
+      refineDepthPipeline,
+      crispDepthPipeline,
+      bgMaskPipeline,
+      bgFloodPipeline,
+      bgFallbackPipeline,
+      parallaxMpiPipeline,
+      fogAtmosPipeline,
+      dofCocPipeline,
+      dofBokehPipeline,
+      dofCompositePipeline,
+      blitPipeline,
+      sampler,
+      uniformBuffer,
+      pointsBuffer,
+      jfaBuffers,
+      buffers: [uniformBuffer, pointsBuffer, ...jfaBuffers],
+      rawDepthW: 0,
+      rawDepthH: 0,
+      sourceSig: '',
+      depthSig: '',
+      normalSig: '',
+      bgInpaintedSig: '',
+    }
+  },
+})
 
 /** 主动释放 WebGPU 管线、纹理、缓冲区与 Device（工具切离或页面卸载时调用）。 */
 export async function disposeDepthFxWebGPU() {
-  const pending = gpuStatePromise
-  const current = gpuState
-  gpuGeneration += 1
-  gpuState = null
-  gpuStatePromise = null
-  if (current) destroyGpuState(current)
-  if (pending) {
-    try {
-      const initialized = await pending
-      if (initialized && initialized !== current) destroyGpuState(initialized)
-    } catch {}
-  }
+  await gpu.dispose()
 }
 
 export { disposeDepthFxWebGPU as dispose }
-
-async function ensureGPU() {
-  if (gpuFailed || typeof navigator === 'undefined' || !navigator.gpu || typeof document === 'undefined') {
-    return null
-  }
-  if (!gpuStatePromise) {
-    const generation = gpuGeneration
-    gpuStatePromise = (async () => {
-      try {
-        const adapter = await navigator.gpu.requestAdapter()
-        if (!adapter) return null
-        const device = await adapter.requestDevice()
-        if (!device) return null
-        const format = navigator.gpu.getPreferredCanvasFormat()
-        const canvas = document.createElement('canvas')
-        const viewCanvas = document.createElement('canvas')
-        const ctx = canvas.getContext('webgpu')
-        if (!ctx) return null
-
-        const refineDepthPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_REFINE_DEPTH_WGSL }), entryPoint: 'main' },
-        })
-        const crispDepthPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_CRISP_DEPTH_WGSL }), entryPoint: 'main' },
-        })
-        const bgMaskPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_BG_MASK_WGSL }), entryPoint: 'main' },
-        })
-        const bgFloodPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_BG_FLOOD_WGSL }), entryPoint: 'main' },
-        })
-        const bgFallbackPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_BG_FALLBACK_WGSL }), entryPoint: 'main' },
-        })
-        const parallaxMpiPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_PARALLAX_RAY_WGSL }), entryPoint: 'main' },
-        })
-        const fogAtmosPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_FOG_ATMOS_WGSL }), entryPoint: 'main' },
-        })
-        const dofCocPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_DOF_COC_WGSL }), entryPoint: 'main' },
-        })
-        const dofBokehPipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_DOF_BOKEH_WGSL }), entryPoint: 'main' },
-        })
-        const dofCompositePipeline = device.createComputePipeline({
-          layout: 'auto',
-          compute: { module: device.createShaderModule({ code: COMPUTE_DOF_COMPOSITE_WGSL }), entryPoint: 'main' },
-        })
-        const blitPipeline = device.createRenderPipeline({
-          layout: 'auto',
-          vertex: { module: device.createShaderModule({ code: BLIT_WGSL }), entryPoint: 'vs' },
-          fragment: { module: device.createShaderModule({ code: BLIT_WGSL }), entryPoint: 'fs', targets: [{ format }] },
-          primitive: { topology: 'triangle-list' },
-        })
-
-        const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
-        const uniformBuffer = device.createBuffer({
-          size: 128,
-          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        })
-        const pointsBuffer = device.createBuffer({
-          size: MAX_SPATIAL_POINTS * 32,
-          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-        })
-        const jfaStrides = [128, 64, 32, 16, 8, 4, 2]
-        const jfaBuffers = jfaStrides.map((stride) => {
-          const buf = device.createBuffer({
-            size: 16,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-          })
-          device.queue.writeBuffer(buf, 0, new Int32Array([stride, 0, 0, 0]))
-          return buf
-        })
-
-        const state = {
-          device,
-          format,
-          canvas,
-          viewCanvas,
-          ctx,
-          refineDepthPipeline,
-          crispDepthPipeline,
-          bgMaskPipeline,
-          bgFloodPipeline,
-          bgFallbackPipeline,
-          parallaxMpiPipeline,
-          fogAtmosPipeline,
-          dofCocPipeline,
-          dofBokehPipeline,
-          dofCompositePipeline,
-          blitPipeline,
-          sampler,
-          uniformBuffer,
-          pointsBuffer,
-          jfaBuffers,
-          width: 0,
-          height: 0,
-          rawDepthW: 0,
-          rawDepthH: 0,
-          textures: null,
-          bindGroups: null,
-          sourceSig: '',
-          depthSig: '',
-          normalSig: '',
-          bgInpaintedSig: '',
-        }
-        device.lost?.then(() => { resetGpuState(state) }).catch(() => {})
-        if (generation !== gpuGeneration) {
-          destroyGpuState(state)
-          return null
-        }
-        gpuState = state
-        return state
-      } catch {
-        if (generation === gpuGeneration) gpuFailed = true
-        return null
-      }
-    })()
-  }
-  return gpuStatePromise
-}
 
 function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
   const { device, canvas, ctx, format } = state
@@ -1454,18 +1360,6 @@ function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
   state.bgInpaintedSig = ''
 }
 
-function writeRgbaTexture(device, texture, pixels, width, height) {
-  const raw = pixels.data instanceof Uint8Array
-    ? pixels.data
-    : new Uint8Array(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength)
-  device.queue.writeTexture(
-    { texture },
-    raw,
-    { bytesPerRow: width * 4 },
-    [width, height, 1],
-  )
-}
-
 function constantNormalPixels(width, height) {
   const data = new Uint8ClampedArray(width * height * 4)
   for (let i = 0; i < data.length; i += 4) {
@@ -1490,7 +1384,7 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
   if (!image?.data || !image.width || !image.height || !depth?.data || !depth.width || !depth.height) {
     return null
   }
-  const state = await ensureGPU()
+  const state = await gpu.ensure()
   if (!state || state.disposed) return null
 
   const width = Number(image.width)
@@ -1733,7 +1627,7 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
     }
     return { canvas, pixels: null }
   } catch {
-    resetGpuState(state)
+    gpu.reset(state)
     return null
   }
 }

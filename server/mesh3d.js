@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto'
 
 import { MESH3D } from '../shared/contract.js'
+import { isPlainObject } from './utils/object.js'
 
 /** glTF 二进制容器常量（见 glTF 2.0 规范 §4.4.1）。 */
 const GLB_MAGIC = 0x46546c67 // 'glTF'（小端读出的 uint32）
@@ -37,10 +38,6 @@ const MATERIAL_TEXTURE_KEYS = [
 
 function invalid(message) {
   return { ok: false, message }
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 /** 读一个 accessor 的元素数量；声明非法时返回 null（脏数据不参与统计，也不因此判失败）。 */

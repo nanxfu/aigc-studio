@@ -1,13 +1,13 @@
 {
-  "note": "Canonical SHA-256 of presets (excludes new runtime-plan maintenance fields only).",
+  "note": "Canonical SHA-256 of presets after runtime-plan migrations. Host snapshots also exclude the retired top-level variants projection; public snapshots remain unchanged.",
   "host": {
     "sdxl-lightning": "10207e5e094d979218c0590725a9495fb4d78fac39af3fbb70a8dc40d361ff35",
-    "realvisxl-lightning": "53dfa98dca8f0083f3bbd591103cd7c7a1202ff77ca31e77fe53b49d869b3f42",
+    "realvisxl-lightning": "8c52468e521d5f234b4c6453e516724103c2be873f8773e991eaf68eb7bad1a4",
     "sana-sprint-1.6b": "fc8b8562642fa23700923a6b13196a448e3aee3e9a2e6d1ed7fcae65f31d5419",
-    "z-image-turbo": "fe966835f607bdf6352a824cd3d785afb13465c6ea3149cccf41b61a760b95d4",
-    "qwen-image-2.1": "f628b9ffaf6564f9d833e75bc1402bfc0bd0ede13365d57de7d4a8a5c3e79be7",
-    "flux2-klein-4b": "1e656f5f724155cb7fe7b98aa574239303272f4d403d2546b2085f1c454ef33c",
-    "flux2-klein-9b": "8d71dc29b178ac7798ed949682e1e3d6b9bbd0bbc5941320b6acb147d3b44f09",
+    "z-image-turbo": "8e952c78b0165400396427f4bf730e855191fd80abc4c2b0e40bf9a5623e2013",
+    "qwen-image-2.1": "cfd03a37f5d39609193b0e7b0e17ad309455f6281916c481c955ebab57ca6827",
+    "flux2-klein-4b": "7f83af86a41ef22ac8f8c09d4b59b8652c4ecfc3d4aefd3968518dff7f8ab0dc",
+    "flux2-klein-9b": "9bfe8e414da06972948e620a87e8d7d1978fae0bd6269f91c9358a1518372407",
     "anima-turbo-v1.1": "ee43db78db867f53b705dbed2f0f70d7e33dff1f9ee1b335d8fac1d1cdfbd11b"
   },
   "public": {

@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto'
 
 import { SALAD, TIMEOUTS } from '../../shared/contract.js'
 import { PRESETS } from '../../shared/models.js'
+import { variantOf } from '../../shared/variants.js'
 import { httpText } from '../net.js'
 import { requestLogs } from '../remote.js'
 import { logText } from '../redact.js'
@@ -100,9 +101,7 @@ export function saladTierOf(value) {
 /** 从模型资产估算单卡 Salad 需要的显存（双卡资产需乘以 gpus；峰值 + 2GB 余量，最低 12GB）。 */
 export function requiredVramGbOf(presetId, variantId = '') {
   const preset = PRESETS.find((item) => item.id === presetId)
-  const variant = variantId
-    ? (Array.isArray(preset?.variants) ? preset.variants.find((item) => item.id === variantId) : null)
-    : null
+  const variant = variantId ? variantOf(preset, variantId) : null
   const peakMb = finiteOf(variant?.peakVramMb ?? preset?.peakVramMb ?? preset?.measured?.peakVramMb, 0)
   if (peakMb <= 0) return 16
   const gpus = Math.max(1, finiteOf(preset?.gpus, 1))
@@ -117,9 +116,7 @@ export function requiredVramGbOf(presetId, variantId = '') {
  */
 export function saladResourcesFor(presetId, variantId = '') {
   const preset = PRESETS.find((item) => item.id === presetId)
-  const variant = variantId
-    ? (Array.isArray(preset?.variants) ? preset.variants.find((item) => item.id === variantId) : null)
-    : null
+  const variant = variantId ? variantOf(preset, variantId) : null
   const pipeline = variant?.pipeline && typeof variant.pipeline === 'object'
     ? variant.pipeline
     : preset?.pipeline
@@ -670,6 +667,23 @@ export function createSaladProvider({
     id: 'salad',
     kind: 'worker',
     label: 'SaladCloud',
+    sessionLabels: {
+      provisioning: '正在创建 Salad 容器',
+      handshake: 'Salad 节点已就绪，正在等待 Worker 握手',
+      waitingEndpoint: 'Salad 容器创建中，等待节点与镜像就绪',
+      stoppedProvisioning: '已停止 Salad 容器创建并请求删除容器组；删除失败时下次启动会继续补清理',
+      stoppedWorker: '已停止 Salad 容器并结束按秒计费',
+    },
+
+    /** 切换来源时 Salad 必须确认容器组已删除；手动关机的错误界面由状态机通用路径处理。 */
+    releaseFailure(result, { phase = '' } = {}) {
+      if (phase !== 'abandon' || result?.ok === true) return null
+      return {
+        label: 'Salad',
+        abandonDetail: '原 Salad 实例释放未确认，请重试关机后切换来源',
+        abandonError: 'Salad 实例尚未释放，已停止切换算力来源',
+      }
+    },
 
     async provision(run, { presetId = '', variantId = '', onProgress = () => {} } = {}) {
       const config = saladConfig()

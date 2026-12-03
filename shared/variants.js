@@ -9,6 +9,7 @@
  */
 
 import { localGpuAssetOf, localGpuAssetsForPreset, localGpuModelStateOf } from './local-gpu-ui.js'
+import { variantProfilesOf } from './runtime-plan-schema.js'
 
 export const FULL_VARIANT_ID = 'full'
 export const AUTO_VARIANT_ID = 'auto'
@@ -52,12 +53,34 @@ export function variantRequestOf(preset, current) {
   return AUTO_VARIANT_ID
 }
 
+/** Host-side variant inventory: maintained plans first, local backend assets second. */
+function variantsOfPreset(preset) {
+  const variants = [...(variantProfilesOf(preset) || [])]
+  const seen = new Set(variants.map((item) => item.id))
+  for (const asset of localGpuAssetsForPreset(preset?.id)) {
+    if (!asset?.available || !asset.variantId || seen.has(asset.variantId)) continue
+    const downloadGb = Math.round(asset.bytes / 1024 ** 3 * 100) / 100
+    variants.push({
+      id: asset.variantId,
+      label: { zh: asset.precision, en: asset.precision },
+      precision: `GGUF ${asset.precision}`,
+      precisionTier: asset.precisionTier,
+      runtime: 'sd-cpp',
+      downloadGb,
+      peakVramMb: null,
+      providers: ['local-gpu'],
+      pipeline: { ...preset.pipeline, downloadGb },
+    })
+    seen.add(asset.variantId)
+  }
+  return variants
+}
+
 /** 取某个具体 variant（不含 full）；未知返回 null。 */
 export function variantOf(preset, variantId) {
   const id = typeof variantId === 'string' ? variantId.trim() : ''
   if (!id || id === FULL_VARIANT_ID) return null
-  const list = Array.isArray(preset?.variants) ? preset.variants : []
-  return list.find((item) => item && item.id === id) || null
+  return variantsOfPreset(preset).find((item) => item.id === id) || null
 }
 
 function providerOf(raw) {
@@ -181,7 +204,7 @@ function variantResult(preset, variant) {
  */
 function hasLocalQualityVariants(preset) {
   if (!preset || typeof preset !== 'object') return false
-  if (Array.isArray(preset.variants) && preset.variants.some((item) => item?.mode === 'quality' && providerAllowedOf(preset, item, 'local-gpu'))) return true
+  if (variantsOfPreset(preset).some((item) => item?.mode === 'quality' && providerAllowedOf(preset, item, 'local-gpu'))) return true
   return localGpuAssetsForPreset(preset.id).some((item) => item?.available && item.mode === 'quality')
 }
 
@@ -198,7 +221,7 @@ export function resolveVariant(preset, requestedVariantId, provider) {
   }
   const raw = typeof requestedVariantId === 'string' ? requestedVariantId.trim() : ''
   const effectiveProvider = providerOf(provider)
-  const variants = Array.isArray(preset.variants) ? preset.variants.filter((item) => item && item.id) : []
+  const variants = variantsOfPreset(preset)
   if (effectiveProvider === 'local-gpu' && !hasLocalQualityVariants(preset)) {
     const local = localGpuAssetOf(preset.id, !raw || ['auto', 'full'].includes(raw) ? '' : raw)
     if (local?.available) {
@@ -361,7 +384,9 @@ function pickModeVariant(preset, mode, form, provider, localGpu) {
 export function providerVariantPatch(preset, form = {}, provider = '', localGpu = null) {
   const options = precisionOptionsOf(preset)
   const source = providerOf(provider)
-  if (source === 'local-gpu' && !variantOf(preset, 'local-q4')) {
+  // 公开快照缺 precisionOptions 时只能依赖本机资产清单；不要因为生成的
+  // variantsOfPreset 能从资产表补出 local-q4 就把空快照当成完整计划。
+  if (source === 'local-gpu' && !options.some((item) => item.id === 'local-q4')) {
     const activeMode = activeQualityModeOf(preset, form.variantId)
     const allAssets = localGpuAssetsForPreset(preset?.id).filter((item) => item.available)
     const modeAssets = allAssets.filter((item) => (activeMode === 'quality' ? item.mode === 'quality' : item.mode !== 'quality'))
@@ -401,7 +426,7 @@ export function generationSecondsOf(preset, variantId, provider = '', fields = n
 
 /** 双模式模型的有效采样范围，由 Host 入队兜底，其他模型保留原有自定义步数能力。 */
 export function validateVariantSampling(preset, variant, request) {
-  if (!(qualityModesOf(preset).hasModes || preset?.variants?.some((item) => item.mode === 'quality')) || !variant) return { ok: true }
+  if (!(qualityModesOf(preset).hasModes || variantsOfPreset(preset).some((item) => item.mode === 'quality')) || !variant) return { ok: true }
   if (request?.cfg != null && request.cfg !== '' && variant.cfgRange
     && (!Number.isFinite(Number(request.cfg)) || Number(request.cfg) < variant.cfgRange.min || Number(request.cfg) > variant.cfgRange.max)) {
     return { ok: false, code: 'invalid_request', message: `当前档位 CFG 须为 ${variant.cfgRange.min}–${variant.cfgRange.max}，请调整后重试` }

@@ -28,7 +28,7 @@ import {
 } from '../shared/models-guide.js'
 import { historyMessages, normalizeClarify, normalizeModelHint } from '../shared/validation.js'
 import { extractJsonObject } from './json.js'
-import { invokeLlm } from './llm.js'
+import { invokeLlm } from './host-llm.js'
 import { createLogger } from './log.js'
 
 const log = createLogger({ scope: 'intent' })

@@ -9,9 +9,10 @@ function canonical(value) {
 }
 
 /** Hash resolved execution content, including the reused asset table. Release
- * priority, measurements and compatibility display fields are not execution. */
+ * priority, measurements, aliases and presentation compatibility fields are not
+ * execution. */
 export function runtimePlanDigest(model, plan) {
-  const { digest, compatibility, ...execution } = plan
+  const { digest, compatibility, presentation, ...execution } = plan
   const edition = model.editions.find((item) => item.id === plan.editionId)
   const engineAssets = plan.runtime.engine === 'sd-cpp'
     ? plan.runtime.backends.map((backend) => LOCAL_GPU_ENGINES[backend]) : null

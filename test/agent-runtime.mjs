@@ -35,7 +35,7 @@ import { DEFAULT_PRESET, presetById, publicPresets } from '../shared/contract.js
 import { CLOUD_PRESET_ID_PATTERN } from '../shared/image-providers.js'
 import { piModelOf } from '../server/llm/config.js'
 import { createLlmService } from '../server/llm/service.js'
-import { hasLocalKaggleCredentials } from '../server/kaggle-client.js'
+import { hasLocalKaggleCredentials } from '../server/kaggle/client.js'
 import { createAgentRoutes } from '../server/routes/agent.js'
 import { createChatRoutes } from '../server/routes/chat.js'
 

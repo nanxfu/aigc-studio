@@ -22,6 +22,7 @@ import { LIMITS } from '../../../shared/contract.js'
 
 import { formatText, percentOf } from '../../logic/format.js'
 import { presetLabelOf } from '../../logic/generate.js'
+import { toolSubmitRef } from '../studioDomRefs.js'
 
 export function ToolSubmitBar(props) {
   const {
@@ -118,6 +119,7 @@ export function ToolSubmitBar(props) {
         <div className="ofs-tool-actions">
           <button
             type="button"
+            ref={toolSubmitRef}
             className="ofs-btn is-primary ofs-tool-submit"
             disabled={canSubmit !== true || busy}
             aria-busy={busy ? 'true' : undefined}

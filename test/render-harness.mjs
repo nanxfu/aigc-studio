@@ -81,7 +81,7 @@ await check('渲染：hook 探针（useReducer/useMemo/useId/useLayoutEffect/mem
   assert.ok(JSON.stringify(serializeTree(tree)).includes('memo-child-ok'), 'memo 包装的子组件应被序列化展开')
   assert.match(HarnessProbe.displayName || '', /^Memo\(/, 'memo 应保留 displayName')
   // 未实现的 hook 要给出明确报错，而不是 undefined is not a function。
-  assert.throws(() => client.react.useContext({}), /未实现 useContext/)
+  assert.throws(() => client.react.useSyncExternalStore(() => {}, () => {}), /未实现 useSyncExternalStore/)
 })
 
 summary()

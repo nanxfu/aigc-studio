@@ -301,7 +301,16 @@ try {
   })
 
   await check('切换来源遇到 Colab 释放失败时中止切换并保留现场', async () => {
-    const provider = { id: 'colab', teardown: async () => ({ ok: false }) }
+    const provider = {
+      id: 'colab',
+      teardown: async () => ({ ok: false }),
+      releaseFailure: (result, { phase } = {}) => result?.ok === false && phase === 'abandon'
+        ? {
+          abandonDetail: '原 Colab 实例释放未确认，请重试关机后切换来源',
+          abandonError: 'Colab 实例尚未释放，已停止切换算力来源',
+        }
+        : null,
+    }
     const mgr = new SessionManager({ ctx, log, options: { provider: 'colab' }, deps: { provider, requestShutdown: async () => true } })
     mgr.handle = { kind: 'colab', assignmentEndpoint: 'switch-vm' }
     mgr.session = { ...mgr.session, state: 'ready', provider: 'colab' }

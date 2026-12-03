@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path'
 
 import { removeStaleTemps, writeFileAtomic, writeFileAtomicSync } from '../fs-atomic.js'
 import { META_DIR, workspaceRoot } from '../paths.js'
+import { isPlainObject } from '../utils/object.js'
 
 export const PENDING_CLEANUP_VERSION = 2
 /** 旧版本（仅 Kaggle、无 provider 字段）；读取时就地迁移，写盘一律 v2。 */
@@ -37,10 +38,6 @@ const TEMP_PREFIX = `${PENDING_FILE}.tmp-`
 /** 待清理记录文件的绝对路径。 */
 export function pendingCleanupPath(ctx) {
   return join(workspaceRoot(ctx), META_DIR, ctx?.queueSessionNamespace === 'local-gpu' ? 'local-gpu' : '', PENDING_FILE)
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function stringOrNull(value) {

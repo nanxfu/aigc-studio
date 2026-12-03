@@ -18,83 +18,546 @@
     ],
     "deviceMap": null
   },
-  "variants": [
+  "runtimePlanSchemaVersion": 1,
+  "editions": [
     {
-      "id": "compact-q4",
-      "label": {
-        "zh": "轻量 Q4",
-        "en": "Compact Q4"
+      "id": "turbo",
+      "source": {
+        "repo": "Tongyi-MAI/Z-Image-Turbo",
+        "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
+        "files": [
+          {
+            "path": "model_index.json",
+            "bytes": 467,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "570c63a7c5580f63d0a8ed622324f50015dcf914"
+            }
+          },
+          {
+            "path": "scheduler/scheduler_config.json",
+            "bytes": 173,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "2349bc43351afa730341d07dd44fce4ace1c4257"
+            }
+          },
+          {
+            "path": "text_encoder/config.json",
+            "bytes": 726,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "e49eccdc32f36da9c09cfa0e737084f9e0105e5e"
+            }
+          },
+          {
+            "path": "text_encoder/generation_config.json",
+            "bytes": 239,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "20a8a9156fc8c3f25295ca067f61fdf120d517c5"
+            }
+          },
+          {
+            "path": "text_encoder/model-00001-of-00003.safetensors",
+            "bytes": 3957900840,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "328a91d3122359d5547f9d79521205bc0a46e1f79a792dfe650e99fc2d651223"
+            }
+          },
+          {
+            "path": "text_encoder/model-00002-of-00003.safetensors",
+            "bytes": 3987450520,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "6cd087b316306a68c562436b5492edbcf6e16c6dba3a1308279caa5a58e21ca5"
+            }
+          },
+          {
+            "path": "text_encoder/model-00003-of-00003.safetensors",
+            "bytes": 99630640,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "7ca841ee75b9c61267c0c6148fd8d096d3d21b6d3e161256a9b878154f91fc52"
+            }
+          },
+          {
+            "path": "text_encoder/model.safetensors.index.json",
+            "bytes": 32819,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "95c0a0059df040d75dc6c396b174382cf61d2f91"
+            }
+          },
+          {
+            "path": "tokenizer/merges.txt",
+            "bytes": 1671853,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+            }
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "bytes": 11422654,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+            }
+          },
+          {
+            "path": "tokenizer/tokenizer_config.json",
+            "bytes": 9732,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "417d038a63fa3de29cfde265caedae14d1a58d92"
+            }
+          },
+          {
+            "path": "tokenizer/vocab.json",
+            "bytes": 2776833,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "4783fe10ac3adce15ac8f358ef5462739852c569"
+            }
+          },
+          {
+            "path": "transformer/config.json",
+            "bytes": 473,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "c579190a5e03d602a2fd9647221c9d0d9441f150"
+            }
+          },
+          {
+            "path": "vae/config.json",
+            "bytes": 805,
+            "hash": {
+              "algorithm": "git-sha1",
+              "value": "894fa30ac1950cef422189d2d4cef11043c62875"
+            }
+          },
+          {
+            "path": "vae/diffusion_pytorch_model.safetensors",
+            "bytes": 167666902,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3"
+            }
+          }
+        ]
       },
-      "precision": "GGUF Q4_K_M",
-      "runtime": "diffusers",
-      "downloadGb": 11.23,
-      "peakVramMb": 14100,
-      "providers": [
+      "license": "Apache-2.0",
+      "licenseKind": "open",
+      "gated": false
+    },
+    {
+      "id": "turbo-gguf",
+      "source": {
+        "repo": "unsloth/Z-Image-Turbo-GGUF",
+        "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+        "files": [
+          {
+            "path": "z-image-turbo-Q4_K_M.gguf",
+            "bytes": 3850130496,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "4ab6bceb1f0b82c9e725f123848018eac662a6fc1d467c019e13e701afb7b55c"
+            }
+          }
+        ]
+      },
+      "license": "Apache-2.0",
+      "licenseKind": "open",
+      "gated": false
+    }
+  ],
+  "generationTiers": [
+    {
+      "id": "default",
+      "label": {
+        "zh": "默认",
+        "en": "Default"
+      },
+      "description": {
+        "zh": "使用 Z-Image Turbo 的现有云端量化与本机权重方案",
+        "en": "Use the existing Z-Image Turbo cloud quantization and local weights"
+      },
+      "default": true,
+      "editions": [
+        "turbo",
+        "turbo-gguf"
+      ]
+    }
+  ],
+  "runtimePlans": [
+    {
+      "id": "compact-q4-cloud",
+      "revision": 1,
+      "editionId": "turbo-gguf",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
         "colab",
         "private-worker",
         "salad"
       ],
-      "pipeline": {
+      "legacyVariantId": "compact-q4",
+      "compatibility": {
+        "aliases": [
+          "compact-q4"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "backends": [
+          "cuda"
+        ],
         "loader": "zimage",
-        "base": "Tongyi-MAI/Z-Image-Turbo",
-        "dtype": "bf16",
-        "cpuOffload": true,
-        "lora": null,
-        "scheduler": null,
-        "variant": null,
-        "downloadGb": 11.23,
-        "downloads": [
-          {
-            "repo": "Tongyi-MAI/Z-Image-Turbo",
-            "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
-            "allowPatterns": [
-              "model_index.json",
-              "scheduler/**",
-              "text_encoder/**",
-              "tokenizer/**",
-              "vae/**",
-              "transformer/config.json"
-            ]
+        "options": {
+          "loader": "zimage",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/Z-Image-Turbo-GGUF",
+                "file": "z-image-turbo-Q4_K_M.gguf",
+                "modelClass": "ZImageTransformer2DModel",
+                "configRepo": "Tongyi-MAI/Z-Image-Turbo",
+                "configSubfolder": "transformer"
+              },
+              "textEncoder": {
+                "mode": "base",
+                "repo": "Tongyi-MAI/Z-Image-Turbo",
+                "subfolder": "text_encoder"
+              },
+              "vae": {
+                "mode": "base",
+                "repo": "Tongyi-MAI/Z-Image-Turbo",
+                "subfolder": "vae"
+              }
+            }
           },
-          {
-            "repo": "unsloth/Z-Image-Turbo-GGUF",
-            "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
-            "files": [
+          "deviceMap": null
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo-gguf",
+            "paths": [
               "z-image-turbo-Q4_K_M.gguf"
             ]
           }
-        ],
-        "quantization": {
-          "scheme": "gguf",
-          "computeDtype": "bf16",
-          "components": {
-            "transformer": {
-              "repo": "unsloth/Z-Image-Turbo-GGUF",
-              "file": "z-image-turbo-Q4_K_M.gguf",
-              "modelClass": "ZImageTransformer2DModel",
-              "configRepo": "Tongyi-MAI/Z-Image-Turbo",
-              "configSubfolder": "transformer"
-            },
-            "textEncoder": {
-              "mode": "base",
-              "repo": "Tongyi-MAI/Z-Image-Turbo",
-              "subfolder": "text_encoder"
-            },
-            "vae": {
-              "mode": "base",
-              "repo": "Tongyi-MAI/Z-Image-Turbo",
-              "subfolder": "vae"
-            }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "FP16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "text_encoder"
+            ]
           }
         },
-        "deviceMap": null
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "model_index.json"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 9,
+        "cfg": 0,
+        "stepRange": null,
+        "cfgRange": null,
+        "scheduler": null
       },
-      "measured": {
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 14100,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "compact-q4",
+        "label": {
+          "zh": "轻量 Q4",
+          "en": "Compact Q4"
+        },
+        "precision": "GGUF Q4_K_M",
+        "runtime": "diffusers",
+        "downloadGb": 11.23,
         "peakVramMb": 14100,
-        "loadSeconds": 43,
-        "steadySeconds": 5.85,
-        "downloadGb": null
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "pipeline": {
+          "loader": "zimage",
+          "base": "Tongyi-MAI/Z-Image-Turbo",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 11.23,
+          "downloads": [
+            {
+              "repo": "Tongyi-MAI/Z-Image-Turbo",
+              "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
+              "allowPatterns": [
+                "model_index.json",
+                "scheduler/**",
+                "text_encoder/**",
+                "tokenizer/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "unsloth/Z-Image-Turbo-GGUF",
+              "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+              "files": [
+                "z-image-turbo-Q4_K_M.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/Z-Image-Turbo-GGUF",
+                "file": "z-image-turbo-Q4_K_M.gguf",
+                "modelClass": "ZImageTransformer2DModel",
+                "configRepo": "Tongyi-MAI/Z-Image-Turbo",
+                "configSubfolder": "transformer"
+              },
+              "textEncoder": {
+                "mode": "base",
+                "repo": "Tongyi-MAI/Z-Image-Turbo",
+                "subfolder": "text_encoder"
+              },
+              "vae": {
+                "mode": "base",
+                "repo": "Tongyi-MAI/Z-Image-Turbo",
+                "subfolder": "vae"
+              }
+            }
+          },
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": 14100,
+          "loadSeconds": 43,
+          "steadySeconds": 5.85,
+          "downloadGb": null
+        }
+      }
+    },
+    {
+      "id": "local-q8",
+      "revision": 1,
+      "editionId": "turbo",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q8",
+      "compatibility": {
+        "aliases": [
+          "local-q8"
+        ]
+      },
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "z-image",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "z-image-turbo",
+            "variantId": "local-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "z-image-turbo",
+            "variantId": "local-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "z-image-turbo",
+            "variantId": "local-q8",
+            "key": "llmPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 9,
+        "cfg": 0,
+        "stepRange": null,
+        "cfgRange": null,
+        "scheduler": {
+          "sampleMethod": "euler"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 10200,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "precisionTier": "q8",
+        "runtime": "sd-cpp",
+        "downloadGb": 8.61,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "zimage",
+          "base": "Tongyi-MAI/Z-Image-Turbo",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 8.61,
+          "allowPatterns": [
+            "model_index.json",
+            "scheduler/**",
+            "text_encoder/**",
+            "tokenizer/**",
+            "transformer/**",
+            "vae/**"
+          ],
+          "deviceMap": null
+        }
       }
     }
-  ]
+  ],
+  "runtimePolicy": {
+    "compact-q4-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Migrated from the retired top-level variants projection; presentation now lives beside the owning runtime plan."
+      }
+    },
+    "local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+      }
+    }
+  }
 }

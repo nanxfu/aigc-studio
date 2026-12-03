@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 
 import { SALAD } from '../../shared/contract.js'
 import { PRESETS } from '../../shared/models.js'
+import { variantOf } from '../../shared/variants.js'
 import { createSaladApi, createSaladProvider } from '../../server/providers/salad.js'
 import { fetchHealth, submitGenerate, waitForJob } from '../../server/remote.js'
 
@@ -231,7 +232,7 @@ async function main() {
     throw new Error('缺少 SALAD_API_KEY / SALAD_ORG')
   }
   const preset = PRESETS.find((item) => item.id === PRESET_ID)
-  const compact = preset?.variants?.find((item) => item.id === VARIANT_ID)
+  const compact = variantOf(preset, VARIANT_ID)
   if (!compact?.pipeline) throw new Error('找不到 z-image-turbo compact-q4 pipeline')
 
   const outputDir = resolve(

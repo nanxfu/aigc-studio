@@ -323,3 +323,10 @@ export class KaggleProvider {
     return logs?.tail ?? null
   }
 }
+
+/** 工厂入口：与 server/providers/ 其余来源保持同一种注册形态。 */
+export function createKaggleProvider(input = {}) {
+  return new KaggleProvider(input)
+}
+
+export default createKaggleProvider

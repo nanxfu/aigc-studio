@@ -2,10 +2,10 @@
 /**
  * 真机 Kaggle OAuth 闭环验收脚本（v0.9 M2 试验特性）。
  *
- * 用与工作台「在浏览器中登录 Kaggle」完全相同的代码路径（server/kaggle-oauth.js）完成一次真实
+ * 用与工作台「在浏览器中登录 Kaggle」完全相同的代码路径（server/kaggle/oauth.js）完成一次真实
  * OAuth 2.0 + PKCE 授权：打开本机浏览器 → 本地回环回调收码 → 换取令牌 → 写入
  * `~/.kaggle/credentials.json`（与 `kaggle auth login` 同格式）→ 再用直连客户端
- * （server/kaggle-direct.js）查一次真实配额，确认凭据可用。只读配额，不触发 GPU。
+ * （server/kaggle/direct.js）查一次真实配额，确认凭据可用。只读配额，不触发 GPU。
  *
  *   node tools/kaggle-login.mjs                 # 浏览器模式（推荐）
  *   node tools/kaggle-login.mjs --manual        # 无头环境：打印授权链接，粘贴授权码
@@ -22,8 +22,8 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
-import { kagglePaths, probeKaggle } from '../server/kaggle-direct.js'
-import { browserCommand, createDefaultBrowserOpener, createKaggleLogin } from '../server/kaggle-oauth.js'
+import { kagglePaths, probeKaggle } from '../server/kaggle/direct.js'
+import { browserCommand, createDefaultBrowserOpener, createKaggleLogin } from '../server/kaggle/oauth.js'
 import { KAGGLE_LOGIN } from '../shared/contract.js'
 
 const args = process.argv.slice(2)

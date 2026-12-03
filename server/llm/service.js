@@ -7,7 +7,7 @@
  *    Ollama / 自定义兼容端点）、`openai-responses`（OpenAI Responses 与 OpenCode
  *    中走 Responses 的模型）、`anthropic-messages`（Anthropic 及其兼容网关）、
  *    `google-generative-ai`（Gemini 原生 v1beta）；
- *  - 对 `server/llm.js` 保持既有 `getSelection / stream / prepareCall / complete / describe` 契约，
+ *  - 对 `server/host-llm.js` 保持既有 `getSelection / stream / prepareCall / complete / describe` 契约，
  *    使提示词润色（enhance）与意图解析（intent）零改动切换至 `pi-ai`；
  *  - 同时提供标准 `streamFn`（`AssistantMessageEventStream`）与 `piModel()` 给
  *    `server/agent/runtime.js`（`@earendil-works/pi-agent-core`）复用。
@@ -263,7 +263,7 @@ export function createLlmService(options = {}) {
     return meta && meta.requiresKey === false ? 'not-required' : ''
   }
 
-  /** 宿主侧「当前选中模型」：未配置完整时返回 null，让 server/llm.js 走本地兜底。 */
+  /** 宿主侧「当前选中模型」：未配置完整时返回 null，让 server/host-llm.js 走本地兜底。 */
   function getSelection() {
     const config = currentConfig()
     if (!isLlmConfigured(config)) return null

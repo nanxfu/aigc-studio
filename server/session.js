@@ -36,7 +36,7 @@ import { randomBytes } from 'node:crypto'
 import { PROVIDER_IDS, SETTINGS, TIMEOUTS } from '../shared/contract.js'
 import { normalizeModelSource } from '../shared/validation.js'
 import { resolveVariant } from '../shared/variants.js'
-import { kaggleUsername, kernelLogs, kernelStatus, pushKernel } from './kaggle.js'
+import { kaggleUsername, kernelLogs, kernelStatus, pushKernel } from './kaggle/cli.js'
 import { buildKernelFolder, removeKernelFolder } from './kernel.js'
 import { createLogger } from './log.js'
 import { presetById } from './presets.js'
@@ -79,6 +79,13 @@ const DEFAULT_DEPS = {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** provider 可选能力：释放未确认时返回中止/错误现场描述；未实现按成功处理。 */
+function releaseFailureOf(provider, result, phase) {
+  return typeof provider?.releaseFailure === 'function'
+    ? provider.releaseFailure(result, { phase })
+    : null
 }
 
 /**
@@ -562,7 +569,7 @@ export class SessionManager {
    * 返回是否送达：`dispose()` 据此决定是否清掉待清理记录与会话记录。
    */
   shutdownRemote() {
-    const handle = this.handle ?? (this.provider.id === 'colab' ? this.provider.lastHandle : null)
+    const handle = this.handle ?? this.provider.lastHandle ?? null
     const endpoint = this.session.endpointUrl ?? handle?.endpointUrl ?? null
     const token = this.secret.token
     // Colab 在拿到隧道地址前就可能已经在计费：只要有 provider 句柄就必须释放，
@@ -783,19 +790,22 @@ export class SessionManager {
           this.log.debug('放弃会话时释放远端实例失败（忽略）', logText(error?.message ?? error, 200))
           return { ok: false }
         })
-      if ((oldProvider.id === 'colab' && released?.ok === false)
-        || (oldProvider.id === 'salad' && released?.ok !== true)) {
-        const label = oldProvider.id === 'salad' ? 'Salad' : 'Colab'
+      const failure = releaseFailureOf(oldProvider, released, 'abandon')
+      if (failure) {
         this.handle = handle
         this.secret = { token, topic: null }
-        this.session = { ...oldSession, state: 'error', detail: `原 ${label} 实例释放未确认，请重试关机后切换来源`,
-          error: { code: 'remote_error', message: `${label} 实例尚未释放，已停止切换算力来源` } }
+        this.session = {
+          ...oldSession,
+          state: 'error',
+          detail: failure.abandonDetail ?? failure.detail,
+          error: { code: failure.code ?? 'remote_error', message: failure.abandonError ?? failure.detail },
+        }
         await this.persistSession({ force: true })
         return false
       }
     }
     // 排队条目可能留在 Kaggle 队列里之后才被调度到，删掉旧 Kernel 避免空转烧配额。
-    if (kernelId && oldProvider.id === 'kaggle') void this.discardStaleKernel(kernelId, reason)
+    if (kernelId && typeof oldProvider.deleteKernel === 'function') void this.discardStaleKernel(kernelId, reason)
 
     await this.clearPersistedSession()
   }
@@ -948,6 +958,7 @@ export class SessionManager {
       // 商业生图 API：没有可管理的远端会话，状态机只做「凭据校验 → ready」，
       // 不挂健康轮询、不落会话记录、不参与空闲关机。
       const cloudApi = isCloudApiProvider(this.provider.id)
+      const labels = this.provider.sessionLabels ?? {}
       this.session = emptySession({ ...this.options, provider: this.provider.id })
       // 新会话的能力位从零开始：/health 到达前不假设 binary / SSE 可用。
       this.remoteCapabilities = null
@@ -960,7 +971,7 @@ export class SessionManager {
       if (runtimePlanBinding) this.session.runtimePlan = runtimePlanIdentity(runtimePlanBinding)
       this.transition('provisioning', { phase: 'push' })
       this.session.detail = worker
-        ? (this.provider.id === 'salad' ? '正在创建 Salad 容器' : '正在连接私有 Worker')
+        ? (labels.provisioning ?? '正在连接私有 Worker')
         : cloudApi
           ? '正在校验生图 API 凭据'
           : '正在准备 Kernel 目录'
@@ -1029,7 +1040,7 @@ export class SessionManager {
         // 容器前同步落盘，因此这里即使没有 endpoint 也能在异常退出后释放计费资源。
         if (!endpointUrl && handle?.awaitEndpoint === true) {
           this.transition('provisioning', { phase: 'queue' })
-          this.session.detail = handle?.detail ?? 'Salad 容器创建中，等待节点与镜像就绪'
+          this.session.detail = handle?.detail ?? labels.waitingEndpoint ?? '等待 Worker 节点就绪'
           this.watch()
           return this.snapshot()
         }
@@ -1038,9 +1049,7 @@ export class SessionManager {
         }
         this.session.endpointUrl = endpointUrl
         this.transition('connecting', { phase: 'tunnel' })
-        this.session.detail = this.provider.id === 'salad'
-          ? 'Salad 节点已就绪，正在等待 Worker 握手'
-          : '已连接私有 Worker，正在握手'
+        this.session.detail = labels.handshake ?? '已连接私有 Worker，正在握手'
         this.persistSession({ force: true })
         this.startHealthLoop()
         return this.snapshot()
@@ -1082,8 +1091,8 @@ export class SessionManager {
         onProgress: (event) => { if (!this.isStale(epoch)) this.applyProvisionProgress(event) },
       })
       if (this.isStale(epoch)) {
-        if (provisioningProvider.id === 'colab') {
-          await provisioningProvider.teardown(this, handle, { reason: 'abandoned_start' })
+        if (typeof provisioningProvider.cleanupRejectedProvision === 'function') {
+          await provisioningProvider.cleanupRejectedProvision(this, handle)
           return this.snapshot()
         }
         return this.abandonStart(null, handle?.kernelId ?? null)
@@ -1336,6 +1345,7 @@ export class SessionManager {
   async stop() {
     const before = this.session.state
     const kernelId = this.session.kernelId
+    const labels = this.provider.sessionLabels ?? {}
     this.log.info(`stop_requested from=${before} kernelId=${kernelId ?? 'none'}`)
     // 递增代次：在飞的启动 / 轮询从这一刻起全部失效，不能再写回状态或挂定时器。
     this.epoch += 1
@@ -1357,14 +1367,16 @@ export class SessionManager {
     let shutdownToken = this.secret.token
     if (!shutdownEndpoint || !shutdownToken) {
       const record = await readSessionRecord(this.ctx)
-      if (!this.handle && record?.provider === 'colab' && this.provider.id === 'colab') this.handle = record.handle
+      if (!this.handle && typeof this.provider.handleFromRecord === 'function') {
+        this.handle = this.provider.handleFromRecord(record) ?? null
+      }
       if (record && isTrustedEndpoint(record.endpointUrl, this.options.trustedTunnelDomains)) {
         shutdownEndpoint = record.endpointUrl
         shutdownToken = record.token
       }
     }
     // 排队阶段主动关机：Kernel 可能仍在 Kaggle 队列里排队，删除它避免之后被调度到空转。
-    if (before === 'provisioning' && kernelId && this.provider.id === 'kaggle' && !this.options.devEndpoint) {
+    if (before === 'provisioning' && kernelId && typeof this.provider.deleteKernel === 'function' && !this.options.devEndpoint) {
       void this.discardStaleKernel(kernelId, 'stop_while_queued')
     }
     // 关机通知与临时目录清理统一交给 provider（幂等，重复调用不会报错）。
@@ -1373,11 +1385,12 @@ export class SessionManager {
       { ...(this.handle ?? {}), endpointUrl: shutdownEndpoint, token: shutdownToken, folderDir: this.kernelFolder },
       { removeFolder: true },
     )
-    if (this.provider.id === 'colab' && releaseResult?.ok === false) {
+    const failure = releaseFailureOf(this.provider, releaseResult, 'stop')
+    if (failure) {
       const pending = this.pendingCleanupRecord()
       if (pending) writePendingCleanupSync(this.ctx, pending)
       this.transition('error')
-      this.session.error = { code: 'remote_error', message: 'Colab 实例释放未确认，请重试关机；实例可能仍在计费' }
+      this.session.error = { code: failure.code ?? 'remote_error', message: failure.stopDetail ?? failure.detail }
       this.session.detail = this.session.error.message
       await this.persistSession({ force: true })
       return this.snapshot()
@@ -1397,17 +1410,14 @@ export class SessionManager {
     this.logTransition('stopping', this.session.state, { phase: null, elapsedMs: stoppingElapsedMs })
     this.session.detail =
       before === 'provisioning'
-        ? (this.provider.id === 'salad'
-          ? '已停止 Salad 容器创建并请求删除容器组；删除失败时下次启动会继续补清理'
-          : `已放弃这次排队并清理旧 Kernel（${kernelId ?? '未知'}）；若清理失败，Kernel 上线后无人接管会自行退出`)
+        ? (labels.stoppedProvisioning
+          ?? `已放弃这次排队并清理旧 Kernel（${kernelId ?? '未知'}）；若清理失败，Kernel 上线后无人接管会自行退出`)
         : before === 'absent'
           ? null
           : isCloudApiProvider(this.provider.id)
             ? '已断开商业生图 API（云端无需关机，可随时重新连接）'
             : isWorkerProvider(this.provider.id)
-              ? (this.provider.id === 'salad'
-                ? '已停止 Salad 容器并结束按秒计费'
-                : '已断开与私有 Worker 的连接（共享 Worker 继续运行）')
+              ? (labels.stoppedWorker ?? '已断开与私有 Worker 的连接（共享 Worker 继续运行）')
               : '已关机'
     // 用户主动关机后不再需要启动恢复；记录里的 token 也一并从磁盘清掉。
     await this.clearPersistedSession()

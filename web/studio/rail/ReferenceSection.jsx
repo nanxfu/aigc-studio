@@ -32,6 +32,7 @@ import {
 import { Icon } from '../icons.jsx'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
+import { registerReferenceSlot } from '../studioDomRefs.js'
 
 /** 从作品选择一次最多列几张：复用已加载的历史分页，不新造页面。 */
 const PICK_LIMIT = 8
@@ -211,6 +212,7 @@ export function ReferenceSection(props) {
             <div
               className="ofs-ref-cell"
               key={item.path}
+              ref={(node) => registerReferenceSlot(item.path, node)}
               data-ref-path={item.path}
               data-ref-flying={flyingPath === item.path ? 'true' : undefined}
             >

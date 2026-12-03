@@ -2233,176 +2233,6 @@ export const PRESETS = [
         ]
       }
     ],
-    "variants": [
-      {
-        "id": "quality",
-        "mode": "quality",
-        "precisionTier": "full",
-        "label": {
-          "zh": "质量 V5.0 原版 (FP16)",
-          "en": "Quality V5.0 Base (FP16)"
-        },
-        "precision": "FP16",
-        "tier": "usable",
-        "runtime": "diffusers",
-        "downloadGb": 6.47,
-        "peakVramMb": null,
-        "providers": [
-          "colab",
-          "private-worker",
-          "salad"
-        ],
-        "pipeline": {
-          "loader": "sdxl",
-          "dtype": "fp16",
-          "base": "SG161222/RealVisXL_V5.0",
-          "lora": null,
-          "scheduler": {
-            "type": "dpmpp-2m-karras"
-          },
-          "variant": "fp16",
-          "downloadGb": 6.47,
-          "allowPatterns": [
-            "model_index.json",
-            "**/config.json",
-            "**/*.json",
-            "**/*.txt",
-            "**/*.fp16.safetensors"
-          ],
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        },
-        "steps": 30,
-        "cfg": 5.5,
-        "cfgRange": {
-          "min": 4,
-          "max": 7
-        },
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 30,
-          "fine": 45
-        }
-      },
-      {
-        "id": "quality-q4",
-        "mode": "quality",
-        "precisionTier": "q4",
-        "label": {
-          "zh": "质量 V5.0 原版 (Q4_K)",
-          "en": "Quality V5.0 Base (Q4_K)"
-        },
-        "precision": "GGUF Q4_K",
-        "tier": "usable",
-        "runtime": "sd-cpp",
-        "downloadGb": 2.92,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl-gguf",
-          "base": "off-grid-ai/realvisxl-v5.0-GGUF",
-          "variant": "Q4_K",
-          "downloadGb": 2.92,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        },
-        "steps": 30,
-        "cfg": 5.5,
-        "cfgRange": {
-          "min": 4,
-          "max": 7
-        },
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 30,
-          "fine": 45
-        }
-      },
-      {
-        "id": "quality-q8",
-        "mode": "quality",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "质量 V5.0 原版 (Q8_0)",
-          "en": "Quality V5.0 Base (Q8_0)"
-        },
-        "precision": "GGUF Q8_0",
-        "tier": "usable",
-        "runtime": "sd-cpp",
-        "downloadGb": 4.2,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl-gguf",
-          "base": "off-grid-ai/realvisxl-v5.0-GGUF",
-          "variant": "Q8_0",
-          "downloadGb": 4.2,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        },
-        "steps": 30,
-        "cfg": 5.5,
-        "cfgRange": {
-          "min": 4,
-          "max": 7
-        },
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 30,
-          "fine": 45
-        }
-      },
-      {
-        "id": "local-q8",
-        "label": {
-          "zh": "Q8_0",
-          "en": "Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "precisionTier": "q8",
-        "runtime": "sd-cpp",
-        "downloadGb": 4.2,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl-gguf",
-          "base": "off-grid-ai/realvisxl-v5.0-lightning-GGUF",
-          "variant": "Q4_K",
-          "downloadGb": 4.2,
-          "deviceMap": null
-        }
-      }
-    ],
     "sizeOptions": [
       512,
       768,
@@ -2958,50 +2788,64 @@ export const PRESETS = [
         "compatibility": {
           "aliases": [
             "quality"
+          ]
+        },
+        "presentation": {
+          "id": "quality",
+          "mode": "quality",
+          "precisionTier": "full",
+          "label": {
+            "zh": "质量 V5.0 原版 (FP16)",
+            "en": "Quality V5.0 Base (FP16)"
+          },
+          "precision": "FP16",
+          "tier": "usable",
+          "runtime": "diffusers",
+          "downloadGb": 6.47,
+          "peakVramMb": null,
+          "providers": [
+            "colab",
+            "private-worker",
+            "salad"
           ],
-          "variant": {
-            "id": "quality",
-            "mode": "quality",
-            "precisionTier": "full",
-            "label": {
-              "zh": "质量 V5.0 原版 (FP16)",
-              "en": "Quality V5.0 Base (FP16)"
+          "pipeline": {
+            "loader": "sdxl",
+            "dtype": "fp16",
+            "base": "SG161222/RealVisXL_V5.0",
+            "lora": null,
+            "scheduler": {
+              "type": "dpmpp-2m-karras"
             },
-            "precision": "FP16",
-            "tier": "usable",
-            "runtime": "diffusers",
+            "variant": "fp16",
             "downloadGb": 6.47,
-            "peakVramMb": null,
-            "providers": [
-              "colab",
-              "private-worker",
-              "salad"
+            "allowPatterns": [
+              "model_index.json",
+              "**/config.json",
+              "**/*.json",
+              "**/*.txt",
+              "**/*.fp16.safetensors"
             ],
-            "pipeline": {
-              "loader": "sdxl",
-              "dtype": "fp16",
-              "base": "SG161222/RealVisXL_V5.0",
-              "lora": null,
-              "scheduler": {
-                "type": "dpmpp-2m-karras"
-              },
-              "variant": "fp16",
-              "downloadGb": 6.47,
-              "allowPatterns": [
-                "model_index.json",
-                "**/config.json",
-                "**/*.json",
-                "**/*.txt",
-                "**/*.fp16.safetensors"
-              ],
-              "deviceMap": null
-            },
-            "measured": {
-              "peakVramMb": null,
-              "loadSeconds": null,
-              "steadySeconds": null,
-              "downloadGb": null
-            }
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          },
+          "steps": 30,
+          "cfg": 5.5,
+          "cfgRange": {
+            "min": 4,
+            "max": 7
+          },
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 30,
+            "fine": 45
           }
         },
         "digest": "5870833e483049bddf515c1a6b5cded252c4b448d89cc9ab28a86bd81eab70aa"
@@ -3110,36 +2954,50 @@ export const PRESETS = [
         "compatibility": {
           "aliases": [
             "quality-q4"
+          ]
+        },
+        "presentation": {
+          "id": "quality-q4",
+          "mode": "quality",
+          "precisionTier": "q4",
+          "label": {
+            "zh": "质量 V5.0 原版 (Q4_K)",
+            "en": "Quality V5.0 Base (Q4_K)"
+          },
+          "precision": "GGUF Q4_K",
+          "tier": "usable",
+          "runtime": "sd-cpp",
+          "downloadGb": 2.92,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
           ],
-          "variant": {
-            "id": "quality-q4",
-            "mode": "quality",
-            "precisionTier": "q4",
-            "label": {
-              "zh": "质量 V5.0 原版 (Q4_K)",
-              "en": "Quality V5.0 Base (Q4_K)"
-            },
-            "precision": "GGUF Q4_K",
-            "tier": "usable",
-            "runtime": "sd-cpp",
+          "pipeline": {
+            "loader": "sdxl-gguf",
+            "base": "off-grid-ai/realvisxl-v5.0-GGUF",
+            "variant": "Q4_K",
             "downloadGb": 2.92,
+            "deviceMap": null
+          },
+          "measured": {
             "peakVramMb": null,
-            "providers": [
-              "local-gpu"
-            ],
-            "pipeline": {
-              "loader": "sdxl-gguf",
-              "base": "off-grid-ai/realvisxl-v5.0-GGUF",
-              "variant": "Q4_K",
-              "downloadGb": 2.92,
-              "deviceMap": null
-            },
-            "measured": {
-              "peakVramMb": null,
-              "loadSeconds": null,
-              "steadySeconds": null,
-              "downloadGb": null
-            }
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          },
+          "steps": 30,
+          "cfg": 5.5,
+          "cfgRange": {
+            "min": 4,
+            "max": 7
+          },
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 30,
+            "fine": 45
           }
         },
         "digest": "e853cfc29790d824e4d6790b7601df54331f96c766772d7f642a098a121dbdf5"
@@ -3248,36 +3106,50 @@ export const PRESETS = [
         "compatibility": {
           "aliases": [
             "quality-q8"
+          ]
+        },
+        "presentation": {
+          "id": "quality-q8",
+          "mode": "quality",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "质量 V5.0 原版 (Q8_0)",
+            "en": "Quality V5.0 Base (Q8_0)"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "usable",
+          "runtime": "sd-cpp",
+          "downloadGb": 4.2,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
           ],
-          "variant": {
-            "id": "quality-q8",
-            "mode": "quality",
-            "precisionTier": "q8",
-            "label": {
-              "zh": "质量 V5.0 原版 (Q8_0)",
-              "en": "Quality V5.0 Base (Q8_0)"
-            },
-            "precision": "GGUF Q8_0",
-            "tier": "usable",
-            "runtime": "sd-cpp",
+          "pipeline": {
+            "loader": "sdxl-gguf",
+            "base": "off-grid-ai/realvisxl-v5.0-GGUF",
+            "variant": "Q8_0",
             "downloadGb": 4.2,
+            "deviceMap": null
+          },
+          "measured": {
             "peakVramMb": null,
-            "providers": [
-              "local-gpu"
-            ],
-            "pipeline": {
-              "loader": "sdxl-gguf",
-              "base": "off-grid-ai/realvisxl-v5.0-GGUF",
-              "variant": "Q8_0",
-              "downloadGb": 4.2,
-              "deviceMap": null
-            },
-            "measured": {
-              "peakVramMb": null,
-              "loadSeconds": null,
-              "steadySeconds": null,
-              "downloadGb": null
-            }
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          },
+          "steps": 30,
+          "cfg": 5.5,
+          "cfgRange": {
+            "min": 4,
+            "max": 7
+          },
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 30,
+            "fine": 45
           }
         },
         "digest": "2d5e307214028ca2638ddd92f3f2cdebb4db90e772cdb0496e83b1d58845aedf"
@@ -3313,7 +3185,7 @@ export const PRESETS = [
         "validation": {
           "level": "registered",
           "evidence": [],
-          "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+          "note": "Compatibility registration only; existing measurements are not plan-scoped GPU acceptance."
         }
       },
       "base-cloud": {
@@ -3661,196 +3533,6 @@ export const PRESETS = [
         ]
       }
     ],
-    "variants": [
-      {
-        "id": "local-fp16",
-        "mode": "fast",
-        "precisionTier": "full",
-        "label": {
-          "zh": "Endgame DMD2 无损 (FP16 · 6.94 GB)",
-          "en": "Endgame DMD2 Full (FP16 · 6.94 GB)"
-        },
-        "precision": "FP16",
-        "tier": "fast",
-        "steps": 6,
-        "stepRange": {
-          "min": 4,
-          "max": 12,
-          "step": 1,
-          "fast": 6,
-          "balanced": 6,
-          "fine": 8
-        },
-        "cfg": 1.5,
-        "cfgRange": {
-          "min": 1,
-          "max": 2.5
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 7.27,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl",
-          "base": "xxxpo13/LUSTIFY_SDXL",
-          "dtype": "fp16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "FP16",
-          "downloadGb": 7.27,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "quality-fp16",
-        "mode": "quality",
-        "precisionTier": "full",
-        "label": {
-          "zh": "Lustify Endgame 原版 (FP16 · 6.94 GB)",
-          "en": "Lustify Endgame Full (FP16 · 6.94 GB)"
-        },
-        "precision": "FP16",
-        "tier": "usable",
-        "steps": 25,
-        "stepRange": {
-          "min": 18,
-          "max": 40,
-          "step": 1,
-          "fast": 20,
-          "balanced": 25,
-          "fine": 35
-        },
-        "cfg": 5,
-        "cfgRange": {
-          "min": 3,
-          "max": 8
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 7.27,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl",
-          "base": "xxxpo13/LUSTIFY_SDXL",
-          "dtype": "fp16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "FP16",
-          "downloadGb": 7.27,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "quality-q8",
-        "mode": "quality",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "Lustify Endgame 原版 (Q8_0 · 4.18 GB)",
-          "en": "Lustify Endgame Full (Q8_0 · 4.18 GB)"
-        },
-        "precision": "GGUF Q8_0",
-        "tier": "usable",
-        "steps": 25,
-        "stepRange": {
-          "min": 18,
-          "max": 40,
-          "step": 1,
-          "fast": 20,
-          "balanced": 25,
-          "fine": 35
-        },
-        "cfg": 5,
-        "cfgRange": {
-          "min": 3,
-          "max": 8
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 4.51,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl",
-          "base": "nanxfu/lustify-endgame-gguf",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "Q8_0",
-          "downloadGb": 4.51,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "quality-q4",
-        "mode": "quality",
-        "precisionTier": "q4",
-        "label": {
-          "zh": "Lustify Endgame 原版 (Q4_K · 2.8 GB)",
-          "en": "Lustify Endgame Full (Q4_K · 2.8 GB)"
-        },
-        "precision": "GGUF Q4_K",
-        "tier": "usable",
-        "steps": 25,
-        "stepRange": {
-          "min": 18,
-          "max": 40,
-          "step": 1,
-          "fast": 20,
-          "balanced": 25,
-          "fine": 35
-        },
-        "cfg": 5,
-        "cfgRange": {
-          "min": 3,
-          "max": 8
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 3.13,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl",
-          "base": "nanxfu/lustify-endgame-gguf",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "Q4_K",
-          "downloadGb": 3.13,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      }
-    ],
     "sizeOptions": [
       768,
       1024,
@@ -3877,6 +3559,798 @@ export const PRESETS = [
         "vae/**"
       ],
       "deviceMap": null
+    },
+    "runtimePlanSchemaVersion": 1,
+    "editions": [
+      {
+        "id": "dmd2",
+        "source": {
+          "repo": "xxxpo13/LUSTIFY_SDXL",
+          "revision": "48c860f06d94174fb8e1469477630b53a8f16660",
+          "files": [
+            {
+              "path": "lustifySDXLNSFW_endgameDMD2.safetensors",
+              "bytes": 6938066874,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d6507210883702affe8ca166274ef9b1bb3a7c45e331a56825712d794d756e89"
+              }
+            },
+            {
+              "path": "sdxl-vae-fp16-fix.safetensors",
+              "bytes": 334641162,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+              }
+            }
+          ]
+        },
+        "license": "CreativeML OpenRAIL++-M",
+        "licenseKind": "open",
+        "gated": false
+      },
+      {
+        "id": "endgame",
+        "source": {
+          "repo": "xxxpo13/LUSTIFY_SDXL",
+          "revision": "48c860f06d94174fb8e1469477630b53a8f16660",
+          "files": [
+            {
+              "path": "lustifySDXLNSFW_endgame.safetensors",
+              "bytes": 6938043264,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "8c7b3ca29623c55c876fea72723ab5d464d8606c60056caae40cfbc173beb1f1"
+              }
+            },
+            {
+              "path": "sdxl-vae-fp16-fix.safetensors",
+              "bytes": 334641162,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+              }
+            }
+          ]
+        },
+        "license": "CreativeML OpenRAIL++-M",
+        "licenseKind": "open",
+        "gated": false
+      },
+      {
+        "id": "endgame-gguf",
+        "source": {
+          "repo": "nanxfu/lustify-endgame-gguf",
+          "revision": "3696b14313d923f29c4eb4281e401902a7e7cb3f",
+          "files": [
+            {
+              "path": "lustify-endgame-Q8_0.gguf",
+              "bytes": 4180189536,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "7a80f52c8fa54aeaf883ceabf53479ccd11458397405ca5cbd147dccf96f81ab"
+              }
+            },
+            {
+              "path": "sdxl-vae-fp16-fix.safetensors",
+              "bytes": 334641162,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+              }
+            },
+            {
+              "path": "lustify-endgame-Q4_K.gguf",
+              "bytes": 2797755680,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d28ede7cc215d57e3a751f31a825e56fa4e0ff4cab8efd8f7e636cb984cf6a21"
+              }
+            }
+          ]
+        },
+        "license": "CreativeML OpenRAIL++-M",
+        "licenseKind": "open",
+        "gated": false
+      }
+    ],
+    "generationTiers": [
+      {
+        "id": "fast",
+        "label": {
+          "zh": "极速",
+          "en": "Fast"
+        },
+        "description": {
+          "zh": "DMD2 6 步极速档",
+          "en": "Six-step DMD2 fast tier"
+        },
+        "default": true,
+        "editions": [
+          "dmd2"
+        ]
+      },
+      {
+        "id": "quality",
+        "label": {
+          "zh": "质量",
+          "en": "Quality"
+        },
+        "description": {
+          "zh": "Endgame 原版质量档",
+          "en": "Endgame full quality tier"
+        },
+        "default": false,
+        "editions": [
+          "endgame",
+          "endgame-gguf"
+        ]
+      }
+    ],
+    "runtimePlans": [
+      {
+        "id": "local-fp16",
+        "revision": 1,
+        "editionId": "dmd2",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-fp16",
+        "compatibility": {
+          "aliases": [
+            "local-fp16"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "sdxl",
+          "options": {
+            "splitDiffusion": false
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "local-fp16",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "local-fp16",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "embedded",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "local-fp16",
+              "key": "modelPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 6,
+          "cfg": 1.5,
+          "stepRange": {
+            "min": 4,
+            "max": 12,
+            "step": 1,
+            "fast": 6,
+            "balanced": 6,
+            "fine": 8
+          },
+          "cfgRange": {
+            "min": 1,
+            "max": 2.5
+          },
+          "scheduler": {
+            "sampleMethod": "lcm",
+            "scheduler": "exponential"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "inpaint",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 7500,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "local-fp16",
+          "mode": "fast",
+          "precisionTier": "full",
+          "label": {
+            "zh": "Endgame DMD2 无损 (FP16 · 6.94 GB)",
+            "en": "Endgame DMD2 Full (FP16 · 6.94 GB)"
+          },
+          "precision": "FP16",
+          "tier": "fast",
+          "steps": 6,
+          "stepRange": {
+            "min": 4,
+            "max": 12,
+            "step": 1,
+            "fast": 6,
+            "balanced": 6,
+            "fine": 8
+          },
+          "cfg": 1.5,
+          "cfgRange": {
+            "min": 1,
+            "max": 2.5
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 7.27,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "sdxl",
+            "base": "xxxpo13/LUSTIFY_SDXL",
+            "dtype": "fp16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "FP16",
+            "downloadGb": 7.27,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "bafef4d2738be868af0b93f918c0edf9c814fc29e65e1a05c753aa8a3485cabd"
+      },
+      {
+        "id": "quality-fp16",
+        "revision": 1,
+        "editionId": "endgame",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "quality-fp16",
+        "compatibility": {
+          "aliases": [
+            "quality-fp16"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "sdxl",
+          "options": {
+            "splitDiffusion": false
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-fp16",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-fp16",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "embedded",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-fp16",
+              "key": "modelPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 25,
+          "cfg": 5,
+          "stepRange": {
+            "min": 18,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 25,
+            "fine": 35
+          },
+          "cfgRange": {
+            "min": 3,
+            "max": 8
+          },
+          "scheduler": {
+            "sampleMethod": "dpm++2m",
+            "scheduler": "karras"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "inpaint",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 7500,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "quality-fp16",
+          "mode": "quality",
+          "precisionTier": "full",
+          "label": {
+            "zh": "Lustify Endgame 原版 (FP16 · 6.94 GB)",
+            "en": "Lustify Endgame Full (FP16 · 6.94 GB)"
+          },
+          "precision": "FP16",
+          "tier": "usable",
+          "steps": 25,
+          "stepRange": {
+            "min": 18,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 25,
+            "fine": 35
+          },
+          "cfg": 5,
+          "cfgRange": {
+            "min": 3,
+            "max": 8
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 7.27,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "sdxl",
+            "base": "xxxpo13/LUSTIFY_SDXL",
+            "dtype": "fp16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "FP16",
+            "downloadGb": 7.27,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "cd939e4d180d35ec4e455dc3d87335476dd8ebc957536666a00cf09e3b1b4725"
+      },
+      {
+        "id": "quality-q8",
+        "revision": 1,
+        "editionId": "endgame-gguf",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "quality-q8",
+        "compatibility": {
+          "aliases": [
+            "quality-q8"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "sdxl",
+          "options": {
+            "splitDiffusion": false
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "embedded",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-q8",
+              "key": "modelPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 25,
+          "cfg": 5,
+          "stepRange": {
+            "min": 18,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 25,
+            "fine": 35
+          },
+          "cfgRange": {
+            "min": 3,
+            "max": 8
+          },
+          "scheduler": {
+            "sampleMethod": "dpm++2m",
+            "scheduler": "karras"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "inpaint",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 4600,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "quality-q8",
+          "mode": "quality",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "Lustify Endgame 原版 (Q8_0 · 4.18 GB)",
+            "en": "Lustify Endgame Full (Q8_0 · 4.18 GB)"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "usable",
+          "steps": 25,
+          "stepRange": {
+            "min": 18,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 25,
+            "fine": 35
+          },
+          "cfg": 5,
+          "cfgRange": {
+            "min": 3,
+            "max": 8
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 4.51,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "sdxl",
+            "base": "nanxfu/lustify-endgame-gguf",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "Q8_0",
+            "downloadGb": 4.51,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "e0fe40194350decb480cb2fa0a692ab753ea52db14ecab0a695b26afd307dd03"
+      },
+      {
+        "id": "quality-q4",
+        "revision": 1,
+        "editionId": "endgame-gguf",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "quality-q4",
+        "compatibility": {
+          "aliases": [
+            "quality-q4"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "sdxl",
+          "options": {
+            "splitDiffusion": false
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-q4",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-q4",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "embedded",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "lustify-endgame-dmd2",
+              "variantId": "quality-q4",
+              "key": "modelPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 25,
+          "cfg": 5,
+          "stepRange": {
+            "min": 18,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 25,
+            "fine": 35
+          },
+          "cfgRange": {
+            "min": 3,
+            "max": 8
+          },
+          "scheduler": {
+            "sampleMethod": "dpm++2m",
+            "scheduler": "karras"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "inpaint",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 3200,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "quality-q4",
+          "mode": "quality",
+          "precisionTier": "q4",
+          "label": {
+            "zh": "Lustify Endgame 原版 (Q4_K · 2.8 GB)",
+            "en": "Lustify Endgame Full (Q4_K · 2.8 GB)"
+          },
+          "precision": "GGUF Q4_K",
+          "tier": "usable",
+          "steps": 25,
+          "stepRange": {
+            "min": 18,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 25,
+            "fine": 35
+          },
+          "cfg": 5,
+          "cfgRange": {
+            "min": 3,
+            "max": 8
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 3.13,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "sdxl",
+            "base": "nanxfu/lustify-endgame-gguf",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "Q4_K",
+            "downloadGb": 3.13,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "6a819c2243ec12644cf1c91e92016ad14b79444d609659341cdc8343b989d64f"
+      }
+    ],
+    "runtimePolicy": {
+      "local-fp16": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 0,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the retired top-level variants projection; presentation now lives beside the owning runtime plan."
+        }
+      },
+      "quality-fp16": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 1,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "quality-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 2,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "quality-q4": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 3,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      }
     }
   },
   {
@@ -4049,119 +4523,6 @@ export const PRESETS = [
         ]
       }
     ],
-    "variants": [
-      {
-        "id": "compact-q4",
-        "label": {
-          "zh": "轻量 Q4",
-          "en": "Compact Q4"
-        },
-        "precision": "GGUF Q4_K_M",
-        "runtime": "diffusers",
-        "downloadGb": 11.23,
-        "peakVramMb": 14100,
-        "providers": [
-          "colab",
-          "private-worker",
-          "salad"
-        ],
-        "pipeline": {
-          "loader": "zimage",
-          "base": "Tongyi-MAI/Z-Image-Turbo",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 11.23,
-          "downloads": [
-            {
-              "repo": "Tongyi-MAI/Z-Image-Turbo",
-              "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
-              "allowPatterns": [
-                "model_index.json",
-                "scheduler/**",
-                "text_encoder/**",
-                "tokenizer/**",
-                "vae/**",
-                "transformer/config.json"
-              ]
-            },
-            {
-              "repo": "unsloth/Z-Image-Turbo-GGUF",
-              "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
-              "files": [
-                "z-image-turbo-Q4_K_M.gguf"
-              ]
-            }
-          ],
-          "quantization": {
-            "scheme": "gguf",
-            "computeDtype": "bf16",
-            "components": {
-              "transformer": {
-                "repo": "unsloth/Z-Image-Turbo-GGUF",
-                "file": "z-image-turbo-Q4_K_M.gguf",
-                "modelClass": "ZImageTransformer2DModel",
-                "configRepo": "Tongyi-MAI/Z-Image-Turbo",
-                "configSubfolder": "transformer"
-              },
-              "textEncoder": {
-                "mode": "base",
-                "repo": "Tongyi-MAI/Z-Image-Turbo",
-                "subfolder": "text_encoder"
-              },
-              "vae": {
-                "mode": "base",
-                "repo": "Tongyi-MAI/Z-Image-Turbo",
-                "subfolder": "vae"
-              }
-            }
-          },
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": 14100,
-          "loadSeconds": 43,
-          "steadySeconds": 5.85,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "local-q8",
-        "label": {
-          "zh": "Q8_0",
-          "en": "Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "precisionTier": "q8",
-        "runtime": "sd-cpp",
-        "downloadGb": 8.61,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "zimage",
-          "base": "Tongyi-MAI/Z-Image-Turbo",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 8.61,
-          "allowPatterns": [
-            "model_index.json",
-            "scheduler/**",
-            "text_encoder/**",
-            "tokenizer/**",
-            "transformer/**",
-            "vae/**"
-          ],
-          "deviceMap": null
-        }
-      }
-    ],
     "sizeOptions": [
       768,
       1024,
@@ -4185,6 +4546,550 @@ export const PRESETS = [
         "vae/**"
       ],
       "deviceMap": null
+    },
+    "runtimePlanSchemaVersion": 1,
+    "editions": [
+      {
+        "id": "turbo",
+        "source": {
+          "repo": "Tongyi-MAI/Z-Image-Turbo",
+          "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
+          "files": [
+            {
+              "path": "model_index.json",
+              "bytes": 467,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "570c63a7c5580f63d0a8ed622324f50015dcf914"
+              }
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "bytes": 173,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "2349bc43351afa730341d07dd44fce4ace1c4257"
+              }
+            },
+            {
+              "path": "text_encoder/config.json",
+              "bytes": 726,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "e49eccdc32f36da9c09cfa0e737084f9e0105e5e"
+              }
+            },
+            {
+              "path": "text_encoder/generation_config.json",
+              "bytes": 239,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "20a8a9156fc8c3f25295ca067f61fdf120d517c5"
+              }
+            },
+            {
+              "path": "text_encoder/model-00001-of-00003.safetensors",
+              "bytes": 3957900840,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "328a91d3122359d5547f9d79521205bc0a46e1f79a792dfe650e99fc2d651223"
+              }
+            },
+            {
+              "path": "text_encoder/model-00002-of-00003.safetensors",
+              "bytes": 3987450520,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "6cd087b316306a68c562436b5492edbcf6e16c6dba3a1308279caa5a58e21ca5"
+              }
+            },
+            {
+              "path": "text_encoder/model-00003-of-00003.safetensors",
+              "bytes": 99630640,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "7ca841ee75b9c61267c0c6148fd8d096d3d21b6d3e161256a9b878154f91fc52"
+              }
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "bytes": 32819,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "95c0a0059df040d75dc6c396b174382cf61d2f91"
+              }
+            },
+            {
+              "path": "tokenizer/merges.txt",
+              "bytes": 1671853,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer.json",
+              "bytes": 11422654,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "bytes": 9732,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "417d038a63fa3de29cfde265caedae14d1a58d92"
+              }
+            },
+            {
+              "path": "tokenizer/vocab.json",
+              "bytes": 2776833,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "4783fe10ac3adce15ac8f358ef5462739852c569"
+              }
+            },
+            {
+              "path": "transformer/config.json",
+              "bytes": 473,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "c579190a5e03d602a2fd9647221c9d0d9441f150"
+              }
+            },
+            {
+              "path": "vae/config.json",
+              "bytes": 805,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "894fa30ac1950cef422189d2d4cef11043c62875"
+              }
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "bytes": 167666902,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3"
+              }
+            }
+          ]
+        },
+        "license": "Apache-2.0",
+        "licenseKind": "open",
+        "gated": false
+      },
+      {
+        "id": "turbo-gguf",
+        "source": {
+          "repo": "unsloth/Z-Image-Turbo-GGUF",
+          "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+          "files": [
+            {
+              "path": "z-image-turbo-Q4_K_M.gguf",
+              "bytes": 3850130496,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "4ab6bceb1f0b82c9e725f123848018eac662a6fc1d467c019e13e701afb7b55c"
+              }
+            }
+          ]
+        },
+        "license": "Apache-2.0",
+        "licenseKind": "open",
+        "gated": false
+      }
+    ],
+    "generationTiers": [
+      {
+        "id": "default",
+        "label": {
+          "zh": "默认",
+          "en": "Default"
+        },
+        "description": {
+          "zh": "使用 Z-Image Turbo 的现有云端量化与本机权重方案",
+          "en": "Use the existing Z-Image Turbo cloud quantization and local weights"
+        },
+        "default": true,
+        "editions": [
+          "turbo",
+          "turbo-gguf"
+        ]
+      }
+    ],
+    "runtimePlans": [
+      {
+        "id": "compact-q4-cloud",
+        "revision": 1,
+        "editionId": "turbo-gguf",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "legacyVariantId": "compact-q4",
+        "compatibility": {
+          "aliases": [
+            "compact-q4"
+          ]
+        },
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "backends": [
+            "cuda"
+          ],
+          "loader": "zimage",
+          "options": {
+            "loader": "zimage",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "unsloth/Z-Image-Turbo-GGUF",
+                  "file": "z-image-turbo-Q4_K_M.gguf",
+                  "modelClass": "ZImageTransformer2DModel",
+                  "configRepo": "Tongyi-MAI/Z-Image-Turbo",
+                  "configSubfolder": "transformer"
+                },
+                "textEncoder": {
+                  "mode": "base",
+                  "repo": "Tongyi-MAI/Z-Image-Turbo",
+                  "subfolder": "text_encoder"
+                },
+                "vae": {
+                  "mode": "base",
+                  "repo": "Tongyi-MAI/Z-Image-Turbo",
+                  "subfolder": "vae"
+                }
+              }
+            },
+            "deviceMap": null
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "turbo-gguf",
+              "paths": [
+                "z-image-turbo-Q4_K_M.gguf"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "turbo",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "turbo",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "turbo",
+              "paths": [
+                "model_index.json"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 9,
+          "cfg": 0,
+          "stepRange": null,
+          "cfgRange": null,
+          "scheduler": null
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "inpaint",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 14100,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "compact-q4",
+          "label": {
+            "zh": "轻量 Q4",
+            "en": "Compact Q4"
+          },
+          "precision": "GGUF Q4_K_M",
+          "runtime": "diffusers",
+          "downloadGb": 11.23,
+          "peakVramMb": 14100,
+          "providers": [
+            "colab",
+            "private-worker",
+            "salad"
+          ],
+          "pipeline": {
+            "loader": "zimage",
+            "base": "Tongyi-MAI/Z-Image-Turbo",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "downloadGb": 11.23,
+            "downloads": [
+              {
+                "repo": "Tongyi-MAI/Z-Image-Turbo",
+                "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
+                "allowPatterns": [
+                  "model_index.json",
+                  "scheduler/**",
+                  "text_encoder/**",
+                  "tokenizer/**",
+                  "vae/**",
+                  "transformer/config.json"
+                ]
+              },
+              {
+                "repo": "unsloth/Z-Image-Turbo-GGUF",
+                "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+                "files": [
+                  "z-image-turbo-Q4_K_M.gguf"
+                ]
+              }
+            ],
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "unsloth/Z-Image-Turbo-GGUF",
+                  "file": "z-image-turbo-Q4_K_M.gguf",
+                  "modelClass": "ZImageTransformer2DModel",
+                  "configRepo": "Tongyi-MAI/Z-Image-Turbo",
+                  "configSubfolder": "transformer"
+                },
+                "textEncoder": {
+                  "mode": "base",
+                  "repo": "Tongyi-MAI/Z-Image-Turbo",
+                  "subfolder": "text_encoder"
+                },
+                "vae": {
+                  "mode": "base",
+                  "repo": "Tongyi-MAI/Z-Image-Turbo",
+                  "subfolder": "vae"
+                }
+              }
+            },
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": 14100,
+            "loadSeconds": 43,
+            "steadySeconds": 5.85,
+            "downloadGb": null
+          }
+        },
+        "digest": "3ab0427142ed762eada81aa7243de4757fd6459b3a18a9830057311868e62765"
+      },
+      {
+        "id": "local-q8",
+        "revision": 1,
+        "editionId": "turbo",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q8",
+        "compatibility": {
+          "aliases": [
+            "local-q8"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "z-image",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "z-image-turbo",
+              "variantId": "local-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "z-image-turbo",
+              "variantId": "local-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "z-image-turbo",
+              "variantId": "local-q8",
+              "key": "llmPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 9,
+          "cfg": 0,
+          "stepRange": null,
+          "cfgRange": null,
+          "scheduler": {
+            "sampleMethod": "euler"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "inpaint",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 10200,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "local-q8",
+          "label": {
+            "zh": "Q8_0",
+            "en": "Q8_0"
+          },
+          "precision": "GGUF Q8_0",
+          "precisionTier": "q8",
+          "runtime": "sd-cpp",
+          "downloadGb": 8.61,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "zimage",
+            "base": "Tongyi-MAI/Z-Image-Turbo",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "downloadGb": 8.61,
+            "allowPatterns": [
+              "model_index.json",
+              "scheduler/**",
+              "text_encoder/**",
+              "tokenizer/**",
+              "transformer/**",
+              "vae/**"
+            ],
+            "deviceMap": null
+          }
+        },
+        "digest": "1e4e4c3c8980e6a20f73fc0ed9bd02c240d515db9206e746a8ad8785c9740a43"
+      }
+    ],
+    "runtimePolicy": {
+      "compact-q4-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 0,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the retired top-level variants projection; presentation now lives beside the owning runtime plan."
+        }
+      },
+      "local-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 1,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      }
     }
   },
   {
@@ -4272,42 +5177,6 @@ export const PRESETS = [
         "providers": [
           "local-gpu"
         ]
-      }
-    ],
-    "variants": [
-      {
-        "id": "local-q8",
-        "label": {
-          "zh": "Q8_0",
-          "en": "Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "precisionTier": "q8",
-        "runtime": "sd-cpp",
-        "downloadGb": 13.51,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "qwen-image-2.1",
-          "base": "Qwen/Qwen-Image-2.1-Turbo",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 13.51,
-          "allowPatterns": [
-            "model_index.json",
-            "processor/**",
-            "scheduler/**",
-            "text_encoder/**",
-            "transformer/**",
-            "vae/**"
-          ],
-          "deviceMap": null
-        }
       }
     ],
     "sizeOptions": [
@@ -5040,67 +5909,6 @@ export const PRESETS = [
         "providers": [
           "local-gpu"
         ]
-      }
-    ],
-    "variants": [
-      {
-        "id": "local-q8",
-        "label": {
-          "zh": "Q8_0",
-          "en": "Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "precisionTier": "q8",
-        "runtime": "sd-cpp",
-        "downloadGb": 10.94,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "moss_image",
-          "base": "OpenMOSS-Team/MOSS-Image-SFT",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "deviceMap": null,
-          "lora": null,
-          "variant": null,
-          "accel": {},
-          "slg": {
-            "enabled": true,
-            "layer": 22
-          },
-          "dependencyVersions": {
-            "torch": "2.9.1",
-            "torchvision": "0.24.1",
-            "transformers": "5.23.0"
-          },
-          "scheduler": {
-            "type": "flow-match-euler",
-            "shift": 5
-          },
-          "downloadGb": 10.94,
-          "allowPatterns": [
-            "model_index.json",
-            "scheduler/scheduler_config.json",
-            "text_encoder/config.json",
-            "text_encoder/model-00001-of-00004.safetensors",
-            "text_encoder/model-00002-of-00004.safetensors",
-            "text_encoder/model-00003-of-00004.safetensors",
-            "text_encoder/model-00004-of-00004.safetensors",
-            "text_encoder/model.safetensors.index.json",
-            "tokenizer/chat_template.jinja",
-            "tokenizer/tokenizer.json",
-            "tokenizer/tokenizer_config.json",
-            "transformer/config.json",
-            "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
-            "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
-            "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
-            "transformer/diffusion_pytorch_model.safetensors.index.json",
-            "vae/config.json",
-            "vae/diffusion_pytorch_model.safetensors"
-          ]
-        }
       }
     ],
     "sizeOptions": [
@@ -5865,53 +6673,6 @@ export const PRESETS = [
         ]
       }
     ],
-    "variants": [
-      {
-        "id": "local-q8",
-        "label": {
-          "zh": "Q8_0",
-          "en": "Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "precisionTier": "q8",
-        "runtime": "sd-cpp",
-        "downloadGb": 15.33,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "krea2",
-          "base": "krea/Krea-2-Turbo",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "deviceMap": null,
-          "lora": null,
-          "variant": null,
-          "accel": {},
-          "scheduler": {
-            "type": "flow-match-euler"
-          },
-          "downloadGb": 15.33,
-          "allowPatterns": [
-            "model_index.json",
-            "scheduler/scheduler_config.json",
-            "text_encoder/config.json",
-            "text_encoder/model.safetensors",
-            "tokenizer/chat_template.jinja",
-            "tokenizer/tokenizer.json",
-            "tokenizer/tokenizer_config.json",
-            "transformer/config.json",
-            "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
-            "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
-            "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
-            "transformer/diffusion_pytorch_model.safetensors.index.json",
-            "vae/config.json",
-            "vae/diffusion_pytorch_model.safetensors"
-          ]
-        }
-      }
-    ],
     "sizeOptions": [
       768,
       1024
@@ -6573,56 +7334,6 @@ export const PRESETS = [
         "providers": [
           "local-gpu"
         ]
-      }
-    ],
-    "variants": [
-      {
-        "id": "local-q8",
-        "label": {
-          "zh": "Q8_0",
-          "en": "Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "precisionTier": "q8",
-        "runtime": "sd-cpp",
-        "downloadGb": 8.37,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "flux3",
-          "base": "black-forest-labs/flux-3-image-klein",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "deviceMap": null,
-          "lora": null,
-          "variant": null,
-          "accel": {},
-          "scheduler": null,
-          "downloadGb": 8.37,
-          "allowPatterns": [
-            "modular_model_index.json",
-            "text_encoder/chat_template.json",
-            "text_encoder/config.json",
-            "text_encoder/generation_config.json",
-            "text_encoder/merges.txt",
-            "text_encoder/model-00001-of-00002.safetensors",
-            "text_encoder/model-00002-of-00002.safetensors",
-            "text_encoder/model.safetensors.index.json",
-            "text_encoder/preprocessor_config.json",
-            "text_encoder/tokenizer.json",
-            "text_encoder/tokenizer_config.json",
-            "text_encoder/video_preprocessor_config.json",
-            "text_encoder/vocab.json",
-            "transformer/config.json",
-            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
-            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
-            "transformer/diffusion_pytorch_model.safetensors.index.json",
-            "vae/config.json",
-            "vae/diffusion_pytorch_model.safetensors"
-          ]
-        }
       }
     ],
     "sizeOptions": [
@@ -7420,206 +8131,6 @@ export const PRESETS = [
         ]
       }
     ],
-    "variants": [
-      {
-        "id": "quality",
-        "mode": "quality",
-        "precisionTier": "full",
-        "label": {
-          "zh": "质量 Base (BF16)",
-          "en": "Quality Base (BF16)"
-        },
-        "precision": "BF16",
-        "tier": "usable",
-        "runtime": "diffusers",
-        "downloadGb": 16,
-        "peakVramMb": null,
-        "providers": [
-          "kaggle",
-          "colab",
-          "private-worker",
-          "salad"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "dtype": "bf16",
-          "base": "black-forest-labs/FLUX.2-klein-base-4B",
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 16,
-          "allowPatterns": [
-            "model_index.json",
-            "scheduler/**",
-            "text_encoder/**",
-            "tokenizer/**",
-            "transformer/**",
-            "vae/**"
-          ],
-          "deviceMap": "balanced"
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        },
-        "steps": 32,
-        "cfg": 4,
-        "cfgRange": {
-          "min": 3,
-          "max": 5
-        },
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 32,
-          "fine": 50
-        }
-      },
-      {
-        "id": "local-q4",
-        "mode": "fast",
-        "precisionTier": "q4",
-        "label": {
-          "zh": "极速 GGUF Q4_0",
-          "en": "Fast GGUF Q4_0"
-        },
-        "precision": "GGUF Q4_0",
-        "tier": "fast",
-        "runtime": "sd-cpp",
-        "downloadGb": 4.77,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-4B",
-          "dtype": "fp16",
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 4.77,
-          "deviceMap": null
-        },
-        "steps": 4,
-        "cfg": 1
-      },
-      {
-        "id": "local-q8",
-        "mode": "fast",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "极速 GGUF Q8_0",
-          "en": "Fast GGUF Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "tier": "fast",
-        "runtime": "sd-cpp",
-        "downloadGb": 6.49,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-4B",
-          "dtype": "fp16",
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 6.49,
-          "deviceMap": null
-        },
-        "steps": 4,
-        "cfg": 1
-      },
-      {
-        "id": "quality-q4",
-        "mode": "quality",
-        "precisionTier": "q4",
-        "label": {
-          "zh": "质量 Base GGUF Q4_0",
-          "en": "Quality Base GGUF Q4_0"
-        },
-        "precision": "GGUF Q4_0",
-        "tier": "usable",
-        "runtime": "sd-cpp",
-        "downloadGb": 4.77,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-base-4B",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 4.77,
-          "deviceMap": null
-        },
-        "steps": 32,
-        "cfg": 4,
-        "cfgRange": {
-          "min": 3,
-          "max": 5
-        },
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 32,
-          "fine": 50
-        }
-      },
-      {
-        "id": "quality-q8",
-        "mode": "quality",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "质量 Base GGUF Q8_0",
-          "en": "Quality Base GGUF Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "tier": "usable",
-        "runtime": "sd-cpp",
-        "downloadGb": 6.49,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-base-4B",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 6.49,
-          "deviceMap": null
-        },
-        "steps": 32,
-        "cfg": 4,
-        "cfgRange": {
-          "min": 3,
-          "max": 5
-        },
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 32,
-          "fine": 50
-        }
-      }
-    ],
     "sizeOptions": [
       768,
       1024
@@ -8227,50 +8738,64 @@ export const PRESETS = [
         "compatibility": {
           "aliases": [
             "quality"
+          ]
+        },
+        "presentation": {
+          "id": "quality",
+          "mode": "quality",
+          "precisionTier": "full",
+          "label": {
+            "zh": "质量 Base (BF16)",
+            "en": "Quality Base (BF16)"
+          },
+          "precision": "BF16",
+          "tier": "usable",
+          "runtime": "diffusers",
+          "downloadGb": 16,
+          "peakVramMb": null,
+          "providers": [
+            "kaggle",
+            "colab",
+            "private-worker",
+            "salad"
           ],
-          "variant": {
-            "id": "quality",
-            "mode": "quality",
-            "precisionTier": "full",
-            "label": {
-              "zh": "质量 Base (BF16)",
-              "en": "Quality Base (BF16)"
-            },
-            "precision": "BF16",
-            "tier": "usable",
-            "runtime": "diffusers",
+          "pipeline": {
+            "loader": "flux2",
+            "dtype": "bf16",
+            "base": "black-forest-labs/FLUX.2-klein-base-4B",
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
             "downloadGb": 16,
-            "peakVramMb": null,
-            "providers": [
-              "kaggle",
-              "colab",
-              "private-worker",
-              "salad"
+            "allowPatterns": [
+              "model_index.json",
+              "scheduler/**",
+              "text_encoder/**",
+              "tokenizer/**",
+              "transformer/**",
+              "vae/**"
             ],
-            "pipeline": {
-              "loader": "flux2",
-              "dtype": "bf16",
-              "base": "black-forest-labs/FLUX.2-klein-base-4B",
-              "lora": null,
-              "scheduler": null,
-              "variant": null,
-              "downloadGb": 16,
-              "allowPatterns": [
-                "model_index.json",
-                "scheduler/**",
-                "text_encoder/**",
-                "tokenizer/**",
-                "transformer/**",
-                "vae/**"
-              ],
-              "deviceMap": "balanced"
-            },
-            "measured": {
-              "peakVramMb": null,
-              "loadSeconds": null,
-              "steadySeconds": null,
-              "downloadGb": null
-            }
+            "deviceMap": "balanced"
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          },
+          "steps": 32,
+          "cfg": 4,
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
           }
         },
         "digest": "a1480dbe52400a289521851784947faa5d064c01275cd3d0ad242f9c9f5d7cb3"
@@ -8368,34 +8893,36 @@ export const PRESETS = [
             "local-q4",
             "full",
             "auto"
+          ]
+        },
+        "presentation": {
+          "id": "local-q4",
+          "mode": "fast",
+          "precisionTier": "q4",
+          "label": {
+            "zh": "极速 GGUF Q4_0",
+            "en": "Fast GGUF Q4_0"
+          },
+          "precision": "GGUF Q4_0",
+          "tier": "fast",
+          "runtime": "sd-cpp",
+          "downloadGb": 4.77,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
           ],
-          "variant": {
-            "id": "local-q4",
-            "mode": "fast",
-            "precisionTier": "q4",
-            "label": {
-              "zh": "极速 GGUF Q4_0",
-              "en": "Fast GGUF Q4_0"
-            },
-            "precision": "GGUF Q4_0",
-            "tier": "fast",
-            "runtime": "sd-cpp",
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-4B",
+            "dtype": "fp16",
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
             "downloadGb": 4.77,
-            "peakVramMb": null,
-            "providers": [
-              "local-gpu"
-            ],
-            "pipeline": {
-              "loader": "flux2",
-              "base": "black-forest-labs/FLUX.2-klein-4B",
-              "dtype": "fp16",
-              "lora": null,
-              "scheduler": null,
-              "variant": null,
-              "downloadGb": 4.77,
-              "deviceMap": null
-            }
-          }
+            "deviceMap": null
+          },
+          "steps": 4,
+          "cfg": 1
         },
         "digest": "5452d741a4d3342aeae26a20345873590a3daa0996b7959d7133d5b266111b1a"
       },
@@ -8490,34 +9017,36 @@ export const PRESETS = [
         "compatibility": {
           "aliases": [
             "local-q8"
+          ]
+        },
+        "presentation": {
+          "id": "local-q8",
+          "mode": "fast",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "极速 GGUF Q8_0",
+            "en": "Fast GGUF Q8_0"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "fast",
+          "runtime": "sd-cpp",
+          "downloadGb": 6.49,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
           ],
-          "variant": {
-            "id": "local-q8",
-            "mode": "fast",
-            "precisionTier": "q8",
-            "label": {
-              "zh": "极速 GGUF Q8_0",
-              "en": "Fast GGUF Q8_0"
-            },
-            "precision": "GGUF Q8_0",
-            "tier": "fast",
-            "runtime": "sd-cpp",
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-4B",
+            "dtype": "fp16",
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
             "downloadGb": 6.49,
-            "peakVramMb": null,
-            "providers": [
-              "local-gpu"
-            ],
-            "pipeline": {
-              "loader": "flux2",
-              "base": "black-forest-labs/FLUX.2-klein-4B",
-              "dtype": "fp16",
-              "lora": null,
-              "scheduler": null,
-              "variant": null,
-              "downloadGb": 6.49,
-              "deviceMap": null
-            }
-          }
+            "deviceMap": null
+          },
+          "steps": 4,
+          "cfg": 1
         },
         "digest": "c272da00515b7ba976d77a2d6041b388a01cf5ba4d688955b1f94e86186379fc"
       },
@@ -8622,33 +9151,47 @@ export const PRESETS = [
         "compatibility": {
           "aliases": [
             "quality-q4"
+          ]
+        },
+        "presentation": {
+          "id": "quality-q4",
+          "mode": "quality",
+          "precisionTier": "q4",
+          "label": {
+            "zh": "质量 Base GGUF Q4_0",
+            "en": "Quality Base GGUF Q4_0"
+          },
+          "precision": "GGUF Q4_0",
+          "tier": "usable",
+          "runtime": "sd-cpp",
+          "downloadGb": 4.77,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
           ],
-          "variant": {
-            "id": "quality-q4",
-            "mode": "quality",
-            "precisionTier": "q4",
-            "label": {
-              "zh": "质量 Base GGUF Q4_0",
-              "en": "Quality Base GGUF Q4_0"
-            },
-            "precision": "GGUF Q4_0",
-            "tier": "usable",
-            "runtime": "sd-cpp",
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-base-4B",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
             "downloadGb": 4.77,
-            "peakVramMb": null,
-            "providers": [
-              "local-gpu"
-            ],
-            "pipeline": {
-              "loader": "flux2",
-              "base": "black-forest-labs/FLUX.2-klein-base-4B",
-              "dtype": "bf16",
-              "lora": null,
-              "scheduler": null,
-              "variant": null,
-              "downloadGb": 4.77,
-              "deviceMap": null
-            }
+            "deviceMap": null
+          },
+          "steps": 32,
+          "cfg": 4,
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
           }
         },
         "digest": "1c67f509d1b21236ce248acba8e770bc43b4e3059259a11b0c8fe9aeacc06296"
@@ -8754,33 +9297,47 @@ export const PRESETS = [
         "compatibility": {
           "aliases": [
             "quality-q8"
+          ]
+        },
+        "presentation": {
+          "id": "quality-q8",
+          "mode": "quality",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "质量 Base GGUF Q8_0",
+            "en": "Quality Base GGUF Q8_0"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "usable",
+          "runtime": "sd-cpp",
+          "downloadGb": 6.49,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
           ],
-          "variant": {
-            "id": "quality-q8",
-            "mode": "quality",
-            "precisionTier": "q8",
-            "label": {
-              "zh": "质量 Base GGUF Q8_0",
-              "en": "Quality Base GGUF Q8_0"
-            },
-            "precision": "GGUF Q8_0",
-            "tier": "usable",
-            "runtime": "sd-cpp",
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-base-4B",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
             "downloadGb": 6.49,
-            "peakVramMb": null,
-            "providers": [
-              "local-gpu"
-            ],
-            "pipeline": {
-              "loader": "flux2",
-              "base": "black-forest-labs/FLUX.2-klein-base-4B",
-              "dtype": "bf16",
-              "lora": null,
-              "scheduler": null,
-              "variant": null,
-              "downloadGb": 6.49,
-              "deviceMap": null
-            }
+            "deviceMap": null
+          },
+          "steps": 32,
+          "cfg": 4,
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
           }
         },
         "digest": "6bacb7b4308f7af39ec56cb4de3cc20d9e69185e507490df9102672757089b9d"
@@ -8858,7 +9415,7 @@ export const PRESETS = [
         "validation": {
           "level": "registered",
           "evidence": [],
-          "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+          "note": "Compatibility registration only; existing measurements are not plan-scoped GPU acceptance."
         }
       },
       "distilled-local-q4": {
@@ -9129,374 +9686,6 @@ export const PRESETS = [
         ]
       }
     ],
-    "variants": [
-      {
-        "id": "quality",
-        "mode": "quality",
-        "precisionTier": "full",
-        "label": {
-          "zh": "质量 Base (BF16)",
-          "en": "Quality Base (BF16)"
-        },
-        "precision": "BF16",
-        "tier": "usable",
-        "steps": 32,
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 32,
-          "fine": 50
-        },
-        "cfg": 4,
-        "cfgRange": {
-          "min": 3,
-          "max": 5
-        },
-        "runtime": "diffusers",
-        "downloadGb": 34.7,
-        "peakVramMb": null,
-        "providers": [
-          "colab",
-          "private-worker",
-          "salad"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-base-9B",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 34.7,
-          "allowPatterns": [
-            "model_index.json",
-            "scheduler/**",
-            "text_encoder/**",
-            "tokenizer/**",
-            "transformer/**",
-            "vae/**"
-          ],
-          "deviceMap": "balanced"
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "quality-q4",
-        "mode": "quality",
-        "precisionTier": "q4",
-        "label": {
-          "zh": "质量 Base (Q4_K_M)",
-          "en": "Quality Base (Q4_K_M)"
-        },
-        "precision": "GGUF Q4_K_M",
-        "tier": "usable",
-        "steps": 32,
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 32,
-          "fine": 50
-        },
-        "cfg": 4,
-        "cfgRange": {
-          "min": 3,
-          "max": 5
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 10.5,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "unsloth/FLUX.2-klein-base-9B-GGUF",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "Q4_K_M",
-          "downloadGb": 10.5,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "quality-q8",
-        "mode": "quality",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "质量 Base (Q8_0)",
-          "en": "Quality Base (Q8_0)"
-        },
-        "precision": "GGUF Q8_0",
-        "tier": "usable",
-        "steps": 32,
-        "stepRange": {
-          "min": 20,
-          "max": 50,
-          "step": 1,
-          "fast": 25,
-          "balanced": 32,
-          "fine": 50
-        },
-        "cfg": 4,
-        "cfgRange": {
-          "min": 3,
-          "max": 5
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 14.3,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "unsloth/FLUX.2-klein-base-9B-GGUF",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "Q8_0",
-          "downloadGb": 14.3,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "q4-k-m",
-        "label": {
-          "zh": "轻量 Q4_K_M",
-          "en": "Compact Q4_K_M"
-        },
-        "precision": "GGUF Q4_K_M",
-        "runtime": "diffusers",
-        "downloadGb": 21.8,
-        "peakVramMb": 12800,
-        "providers": [
-          "colab",
-          "private-worker",
-          "salad"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-9B",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 21.8,
-          "downloads": [
-            {
-              "repo": "black-forest-labs/FLUX.2-klein-9B",
-              "allowPatterns": [
-                "model_index.json",
-                "scheduler/**",
-                "text_encoder/**",
-                "tokenizer/**",
-                "vae/**",
-                "transformer/config.json"
-              ]
-            },
-            {
-              "repo": "unsloth/FLUX.2-klein-9B-GGUF",
-              "revision": "6db9b2d0479c",
-              "files": [
-                "flux-2-klein-9b-Q4_K_M.gguf"
-              ]
-            }
-          ],
-          "quantization": {
-            "scheme": "gguf",
-            "computeDtype": "bf16",
-            "components": {
-              "transformer": {
-                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
-                "file": "flux-2-klein-9b-Q4_K_M.gguf",
-                "modelClass": "Flux2Transformer2DModel",
-                "configRepo": "black-forest-labs/FLUX.2-klein-9B",
-                "configSubfolder": "transformer"
-              }
-            }
-          },
-          "deviceMap": null
-        }
-      },
-      {
-        "id": "q6-k",
-        "label": {
-          "zh": "均衡 Q6_K",
-          "en": "Balanced Q6_K"
-        },
-        "precision": "GGUF Q6_K",
-        "runtime": "diffusers",
-        "downloadGb": 24,
-        "peakVramMb": 14800,
-        "providers": [
-          "colab",
-          "private-worker",
-          "salad"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-9B",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 24,
-          "downloads": [
-            {
-              "repo": "black-forest-labs/FLUX.2-klein-9B",
-              "allowPatterns": [
-                "model_index.json",
-                "scheduler/**",
-                "text_encoder/**",
-                "tokenizer/**",
-                "vae/**",
-                "transformer/config.json"
-              ]
-            },
-            {
-              "repo": "unsloth/FLUX.2-klein-9B-GGUF",
-              "revision": "6db9b2d0479c",
-              "files": [
-                "flux-2-klein-9b-Q6_K.gguf"
-              ]
-            }
-          ],
-          "quantization": {
-            "scheme": "gguf",
-            "computeDtype": "bf16",
-            "components": {
-              "transformer": {
-                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
-                "file": "flux-2-klein-9b-Q6_K.gguf",
-                "modelClass": "Flux2Transformer2DModel",
-                "configRepo": "black-forest-labs/FLUX.2-klein-9B",
-                "configSubfolder": "transformer"
-              }
-            }
-          },
-          "deviceMap": null
-        }
-      },
-      {
-        "id": "q8-0",
-        "label": {
-          "zh": "高清 Q8_0",
-          "en": "High Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "runtime": "diffusers",
-        "downloadGb": 26.4,
-        "peakVramMb": 16800,
-        "providers": [
-          "colab",
-          "private-worker",
-          "salad"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-9B",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 26.4,
-          "downloads": [
-            {
-              "repo": "black-forest-labs/FLUX.2-klein-9B",
-              "allowPatterns": [
-                "model_index.json",
-                "scheduler/**",
-                "text_encoder/**",
-                "tokenizer/**",
-                "vae/**",
-                "transformer/config.json"
-              ]
-            },
-            {
-              "repo": "unsloth/FLUX.2-klein-9B-GGUF",
-              "revision": "6db9b2d0479c",
-              "files": [
-                "flux-2-klein-9b-Q8_0.gguf"
-              ]
-            }
-          ],
-          "quantization": {
-            "scheme": "gguf",
-            "computeDtype": "bf16",
-            "components": {
-              "transformer": {
-                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
-                "file": "flux-2-klein-9b-Q8_0.gguf",
-                "modelClass": "Flux2Transformer2DModel",
-                "configRepo": "black-forest-labs/FLUX.2-klein-9B",
-                "configSubfolder": "transformer"
-              }
-            }
-          },
-          "deviceMap": null
-        }
-      },
-      {
-        "id": "local-q8",
-        "label": {
-          "zh": "Q8_0",
-          "en": "Q8_0"
-        },
-        "precision": "GGUF Q8_0",
-        "precisionTier": "q8",
-        "runtime": "sd-cpp",
-        "downloadGb": 14.54,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "flux2",
-          "base": "black-forest-labs/FLUX.2-klein-9B",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 14.54,
-          "allowPatterns": [
-            "model_index.json",
-            "scheduler/**",
-            "text_encoder/**",
-            "tokenizer/**",
-            "transformer/**",
-            "vae/**"
-          ],
-          "deviceMap": "balanced"
-        }
-      }
-    ],
     "sizeOptions": [
       768,
       1024
@@ -9519,6 +9708,1676 @@ export const PRESETS = [
         "vae/**"
       ],
       "deviceMap": "balanced"
+    },
+    "runtimePlanSchemaVersion": 1,
+    "editions": [
+      {
+        "id": "distilled",
+        "source": {
+          "repo": "black-forest-labs/FLUX.2-klein-9B",
+          "revision": "1498bcb8aaebb230bae82c34b02ecc4087beebac",
+          "files": [
+            {
+              "path": "model_index.json",
+              "bytes": 446,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "554a39bf1019138dd0b28809b745df8ef33657c8"
+              }
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "bytes": 486,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "7e53605e2643440b310fa554f087641893883c5f"
+              }
+            },
+            {
+              "path": "text_encoder/config.json",
+              "bytes": 1538,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "dd0d909c489845c5042d866f0d9f258784a90304"
+              }
+            },
+            {
+              "path": "text_encoder/generation_config.json",
+              "bytes": 214,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "f5af93d0c7764fa38e3b1cd3aaba1b6307246d3b"
+              }
+            },
+            {
+              "path": "text_encoder/model-00001-of-00004.safetensors",
+              "bytes": 4902257696,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "c0dc64934ae0f730ddc80d99af44968d01a89e8454df07d762096ea1356446bc"
+              }
+            },
+            {
+              "path": "text_encoder/model-00002-of-00004.safetensors",
+              "bytes": 4915960368,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d58533b468c31caa0222540a8aefddea1d74dc6e1fee928da8556d3d85729d6e"
+              }
+            },
+            {
+              "path": "text_encoder/model-00003-of-00004.safetensors",
+              "bytes": 4983068496,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "74927fec432e050365bf757bb30348f560a44394efac89f492680b7c910b64fd"
+              }
+            },
+            {
+              "path": "text_encoder/model-00004-of-00004.safetensors",
+              "bytes": 1580230264,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "cb73f466fade5716702bda38d4e3b321c9358c39889e46fb9d613fb038bfcb2f"
+              }
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "bytes": 32914,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "991332e2a7dada9479948259f715fe1f6c69db54"
+              }
+            },
+            {
+              "path": "tokenizer/added_tokens.json",
+              "bytes": 707,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "b54f9135e44c1e81047e8d05cb027af8bc039eed"
+              }
+            },
+            {
+              "path": "tokenizer/chat_template.jinja",
+              "bytes": 4168,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "01be9b307daa2d425f7c168c9fb145a286e0afb4"
+              }
+            },
+            {
+              "path": "tokenizer/merges.txt",
+              "bytes": 1671853,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+              }
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "bytes": 613,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "ac23c0aaa2434523c494330aeb79c58395378103"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer.json",
+              "bytes": 11422654,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "bytes": 5404,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "ddaf69808214a44fdd26d3785b66c1367c78277a"
+              }
+            },
+            {
+              "path": "tokenizer/vocab.json",
+              "bytes": 2776833,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "4783fe10ac3adce15ac8f358ef5462739852c569"
+              }
+            },
+            {
+              "path": "transformer/config.json",
+              "bytes": 542,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "028532655afc211b01866fc5059b61a53af736be"
+              }
+            },
+            {
+              "path": "vae/config.json",
+              "bytes": 821,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "c3f38eb4c188a96a462519159356bd0fcc28cd14"
+              }
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "bytes": 168120878,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04"
+              }
+            }
+          ]
+        },
+        "license": "FLUX Non-Commercial License",
+        "licenseKind": "restricted",
+        "gated": true
+      },
+      {
+        "id": "base",
+        "source": {
+          "repo": "black-forest-labs/FLUX.2-klein-base-9B",
+          "revision": "8e4154e4c94c6eb08644d0761d404e1c28d325c2",
+          "files": [
+            {
+              "path": "model_index.json",
+              "bytes": 422,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "8bd1147173cb71f16e20819cbb8b7955695f5a16"
+              }
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "bytes": 486,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "7e53605e2643440b310fa554f087641893883c5f"
+              }
+            },
+            {
+              "path": "text_encoder/config.json",
+              "bytes": 1538,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "dd0d909c489845c5042d866f0d9f258784a90304"
+              }
+            },
+            {
+              "path": "text_encoder/generation_config.json",
+              "bytes": 214,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "f5af93d0c7764fa38e3b1cd3aaba1b6307246d3b"
+              }
+            },
+            {
+              "path": "text_encoder/model-00001-of-00004.safetensors",
+              "bytes": 4902257696,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "c0dc64934ae0f730ddc80d99af44968d01a89e8454df07d762096ea1356446bc"
+              }
+            },
+            {
+              "path": "text_encoder/model-00002-of-00004.safetensors",
+              "bytes": 4915960368,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d58533b468c31caa0222540a8aefddea1d74dc6e1fee928da8556d3d85729d6e"
+              }
+            },
+            {
+              "path": "text_encoder/model-00003-of-00004.safetensors",
+              "bytes": 4983068496,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "74927fec432e050365bf757bb30348f560a44394efac89f492680b7c910b64fd"
+              }
+            },
+            {
+              "path": "text_encoder/model-00004-of-00004.safetensors",
+              "bytes": 1580230264,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "cb73f466fade5716702bda38d4e3b321c9358c39889e46fb9d613fb038bfcb2f"
+              }
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "bytes": 32914,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "991332e2a7dada9479948259f715fe1f6c69db54"
+              }
+            },
+            {
+              "path": "tokenizer/added_tokens.json",
+              "bytes": 707,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "b54f9135e44c1e81047e8d05cb027af8bc039eed"
+              }
+            },
+            {
+              "path": "tokenizer/chat_template.jinja",
+              "bytes": 4168,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "01be9b307daa2d425f7c168c9fb145a286e0afb4"
+              }
+            },
+            {
+              "path": "tokenizer/merges.txt",
+              "bytes": 1671853,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+              }
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "bytes": 613,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "ac23c0aaa2434523c494330aeb79c58395378103"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer.json",
+              "bytes": 11422654,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "bytes": 5404,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "ddaf69808214a44fdd26d3785b66c1367c78277a"
+              }
+            },
+            {
+              "path": "tokenizer/vocab.json",
+              "bytes": 2776833,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "4783fe10ac3adce15ac8f358ef5462739852c569"
+              }
+            },
+            {
+              "path": "transformer/config.json",
+              "bytes": 532,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "18be32de66f7a23e012bea711592a1388e6451da"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+              "bytes": 9801069272,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "1f63382abfccc0a8cbd034555010ebe9f94c5a33ffcc55ac08900ef2893e57b8"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+              "bytes": 8356121608,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d891d8c65a14816e84148cb81d9455acd666f66ef703df497659ff0b1c1516ca"
+              }
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "bytes": 24875,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "53b7e151560e69b6b242208b98da4eb25b0111c6"
+              }
+            },
+            {
+              "path": "vae/config.json",
+              "bytes": 821,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "c3f38eb4c188a96a462519159356bd0fcc28cd14"
+              }
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "bytes": 168120878,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04"
+              }
+            }
+          ]
+        },
+        "license": "FLUX Non-Commercial License",
+        "licenseKind": "restricted",
+        "gated": true
+      },
+      {
+        "id": "distilled-gguf",
+        "source": {
+          "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+          "revision": "6db9b2d0479c98795589c94c9beef5cc818c6966",
+          "files": [
+            {
+              "path": "flux-2-klein-9b-Q4_K_M.gguf",
+              "bytes": 5673900320,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "23cadc53168a1b9c607a79d2b8cf942deeb0b48dcdb6024bf757360c7a746c19"
+              }
+            },
+            {
+              "path": "flux-2-klein-9b-Q6_K.gguf",
+              "bytes": 7865162016,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "6405d601eb37c4625d023ea11bdc93fba06842a1e78f66119e7b5983a0eb9545"
+              }
+            },
+            {
+              "path": "flux-2-klein-9b-Q8_0.gguf",
+              "bytes": 10245691680,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "68957129335ce59ddadcb771f9c375f0ceb587b9c03a104e427fe303d3aab4c6"
+              }
+            }
+          ]
+        },
+        "license": "FLUX Non-Commercial License",
+        "licenseKind": "restricted",
+        "gated": true
+      }
+    ],
+    "generationTiers": [
+      {
+        "id": "fast",
+        "label": {
+          "zh": "极速",
+          "en": "Fast"
+        },
+        "description": {
+          "zh": "蒸馏版 4 步与本机量化权重",
+          "en": "Distilled 4-step and local quantized weights"
+        },
+        "default": true,
+        "editions": [
+          "distilled",
+          "distilled-gguf"
+        ]
+      },
+      {
+        "id": "quality",
+        "label": {
+          "zh": "质量",
+          "en": "Quality"
+        },
+        "description": {
+          "zh": "Base 原版权重与独立采样范围",
+          "en": "Base weights with their own sampling range"
+        },
+        "default": false,
+        "editions": [
+          "base"
+        ]
+      }
+    ],
+    "runtimePlans": [
+      {
+        "id": "quality-cloud",
+        "revision": 1,
+        "editionId": "base",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "legacyVariantId": "quality",
+        "compatibility": {
+          "aliases": [
+            "quality"
+          ]
+        },
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "backends": [
+            "cuda"
+          ],
+          "loader": "flux2",
+          "options": {
+            "loader": "flux2",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "deviceMap": "balanced"
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "base",
+              "paths": [
+                "transformer"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "base",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "base",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "base",
+              "paths": [
+                "model_index.json"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 32,
+          "cfg": 4,
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
+          },
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "scheduler": null
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "reference"
+          ],
+          "maxReferences": 2,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": null,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "unknown",
+          "sizes": [
+            768,
+            1024
+          ]
+        },
+        "presentation": {
+          "id": "quality",
+          "mode": "quality",
+          "precisionTier": "full",
+          "label": {
+            "zh": "质量 Base (BF16)",
+            "en": "Quality Base (BF16)"
+          },
+          "precision": "BF16",
+          "tier": "usable",
+          "steps": 32,
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
+          },
+          "cfg": 4,
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "runtime": "diffusers",
+          "downloadGb": 34.7,
+          "peakVramMb": null,
+          "providers": [
+            "colab",
+            "private-worker",
+            "salad"
+          ],
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-base-9B",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "downloadGb": 34.7,
+            "allowPatterns": [
+              "model_index.json",
+              "scheduler/**",
+              "text_encoder/**",
+              "tokenizer/**",
+              "transformer/**",
+              "vae/**"
+            ],
+            "deviceMap": "balanced"
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "1fa5ffb1d016609db59993bb17c5315f264ef1ed09e708c26b589d1b2ecbf3fe"
+      },
+      {
+        "id": "quality-q4-local",
+        "revision": 1,
+        "editionId": "base",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "quality-q4",
+        "compatibility": {
+          "aliases": [
+            "quality-q4"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "flux2",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "quality-q4",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "quality-q4",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "quality-q4",
+              "key": "llmPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 32,
+          "cfg": 4,
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
+          },
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "flux2"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "reference"
+          ],
+          "maxReferences": 2,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 10800,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ]
+        },
+        "presentation": {
+          "id": "quality-q4",
+          "mode": "quality",
+          "precisionTier": "q4",
+          "label": {
+            "zh": "质量 Base (Q4_K_M)",
+            "en": "Quality Base (Q4_K_M)"
+          },
+          "precision": "GGUF Q4_K_M",
+          "tier": "usable",
+          "steps": 32,
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
+          },
+          "cfg": 4,
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 10.5,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "flux2",
+            "base": "unsloth/FLUX.2-klein-base-9B-GGUF",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "Q4_K_M",
+            "downloadGb": 10.5,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "3c8881d6967c44b2bd8e94bee0c9ac5fb0ed87a36f30732e59b1c25a3e29494c"
+      },
+      {
+        "id": "quality-q8-local",
+        "revision": 1,
+        "editionId": "base",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "quality-q8",
+        "compatibility": {
+          "aliases": [
+            "quality-q8"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "flux2",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "quality-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "quality-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "quality-q8",
+              "key": "llmPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 32,
+          "cfg": 4,
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
+          },
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "flux2"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "reference"
+          ],
+          "maxReferences": 2,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 14900,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ]
+        },
+        "presentation": {
+          "id": "quality-q8",
+          "mode": "quality",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "质量 Base (Q8_0)",
+            "en": "Quality Base (Q8_0)"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "usable",
+          "steps": 32,
+          "stepRange": {
+            "min": 20,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 32,
+            "fine": 50
+          },
+          "cfg": 4,
+          "cfgRange": {
+            "min": 3,
+            "max": 5
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 14.3,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "flux2",
+            "base": "unsloth/FLUX.2-klein-base-9B-GGUF",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "Q8_0",
+            "downloadGb": 14.3,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "652f7bef105fa2ee323f156940da5eb6ee2703de79cec5348c38380507e6f9d0"
+      },
+      {
+        "id": "q4-k-m-cloud",
+        "revision": 1,
+        "editionId": "distilled-gguf",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "legacyVariantId": "q4-k-m",
+        "compatibility": {
+          "aliases": [
+            "q4-k-m"
+          ]
+        },
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "backends": [
+            "cuda"
+          ],
+          "loader": "flux2",
+          "options": {
+            "loader": "flux2",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                  "file": "flux-2-klein-9b-Q4_K_M.gguf",
+                  "modelClass": "Flux2Transformer2DModel",
+                  "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                  "configSubfolder": "transformer"
+                }
+              }
+            },
+            "deviceMap": null
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled-gguf",
+              "paths": [
+                "flux-2-klein-9b-Q4_K_M.gguf"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "model_index.json"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 4,
+          "cfg": 1,
+          "stepRange": null,
+          "cfgRange": null,
+          "scheduler": null
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "reference"
+          ],
+          "maxReferences": 2,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 12800,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ]
+        },
+        "presentation": {
+          "id": "q4-k-m",
+          "label": {
+            "zh": "轻量 Q4_K_M",
+            "en": "Compact Q4_K_M"
+          },
+          "precision": "GGUF Q4_K_M",
+          "runtime": "diffusers",
+          "downloadGb": 21.8,
+          "peakVramMb": 12800,
+          "providers": [
+            "colab",
+            "private-worker",
+            "salad"
+          ],
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-9B",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "downloadGb": 21.8,
+            "downloads": [
+              {
+                "repo": "black-forest-labs/FLUX.2-klein-9B",
+                "allowPatterns": [
+                  "model_index.json",
+                  "scheduler/**",
+                  "text_encoder/**",
+                  "tokenizer/**",
+                  "vae/**",
+                  "transformer/config.json"
+                ]
+              },
+              {
+                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                "revision": "6db9b2d0479c",
+                "files": [
+                  "flux-2-klein-9b-Q4_K_M.gguf"
+                ]
+              }
+            ],
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                  "file": "flux-2-klein-9b-Q4_K_M.gguf",
+                  "modelClass": "Flux2Transformer2DModel",
+                  "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                  "configSubfolder": "transformer"
+                }
+              }
+            },
+            "deviceMap": null
+          }
+        },
+        "digest": "a8c8b647b097c60cc78309e241557b9fa08b7392b71f8ad45d3fa644fda7fd14"
+      },
+      {
+        "id": "q6-k-cloud",
+        "revision": 1,
+        "editionId": "distilled-gguf",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "legacyVariantId": "q6-k",
+        "compatibility": {
+          "aliases": [
+            "q6-k"
+          ]
+        },
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "backends": [
+            "cuda"
+          ],
+          "loader": "flux2",
+          "options": {
+            "loader": "flux2",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                  "file": "flux-2-klein-9b-Q6_K.gguf",
+                  "modelClass": "Flux2Transformer2DModel",
+                  "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                  "configSubfolder": "transformer"
+                }
+              }
+            },
+            "deviceMap": null
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q6_K",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled-gguf",
+              "paths": [
+                "flux-2-klein-9b-Q6_K.gguf"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "model_index.json"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 4,
+          "cfg": 1,
+          "stepRange": null,
+          "cfgRange": null,
+          "scheduler": null
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "reference"
+          ],
+          "maxReferences": 2,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 14800,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ]
+        },
+        "presentation": {
+          "id": "q6-k",
+          "label": {
+            "zh": "均衡 Q6_K",
+            "en": "Balanced Q6_K"
+          },
+          "precision": "GGUF Q6_K",
+          "runtime": "diffusers",
+          "downloadGb": 24,
+          "peakVramMb": 14800,
+          "providers": [
+            "colab",
+            "private-worker",
+            "salad"
+          ],
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-9B",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "downloadGb": 24,
+            "downloads": [
+              {
+                "repo": "black-forest-labs/FLUX.2-klein-9B",
+                "allowPatterns": [
+                  "model_index.json",
+                  "scheduler/**",
+                  "text_encoder/**",
+                  "tokenizer/**",
+                  "vae/**",
+                  "transformer/config.json"
+                ]
+              },
+              {
+                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                "revision": "6db9b2d0479c",
+                "files": [
+                  "flux-2-klein-9b-Q6_K.gguf"
+                ]
+              }
+            ],
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                  "file": "flux-2-klein-9b-Q6_K.gguf",
+                  "modelClass": "Flux2Transformer2DModel",
+                  "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                  "configSubfolder": "transformer"
+                }
+              }
+            },
+            "deviceMap": null
+          }
+        },
+        "digest": "755ba01da7a457b90186eb8f159907018538b4e734ae2165711d1bda45ec4701"
+      },
+      {
+        "id": "q8-0-cloud",
+        "revision": 1,
+        "editionId": "distilled-gguf",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "colab",
+          "private-worker",
+          "salad"
+        ],
+        "legacyVariantId": "q8-0",
+        "compatibility": {
+          "aliases": [
+            "q8-0"
+          ]
+        },
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "backends": [
+            "cuda"
+          ],
+          "loader": "flux2",
+          "options": {
+            "loader": "flux2",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                  "file": "flux-2-klein-9b-Q8_0.gguf",
+                  "modelClass": "Flux2Transformer2DModel",
+                  "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                  "configSubfolder": "transformer"
+                }
+              }
+            },
+            "deviceMap": null
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled-gguf",
+              "paths": [
+                "flux-2-klein-9b-Q8_0.gguf"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distilled",
+              "paths": [
+                "model_index.json"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 4,
+          "cfg": 1,
+          "stepRange": null,
+          "cfgRange": null,
+          "scheduler": null
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "reference"
+          ],
+          "maxReferences": 2,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 16800,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ]
+        },
+        "presentation": {
+          "id": "q8-0",
+          "label": {
+            "zh": "高清 Q8_0",
+            "en": "High Q8_0"
+          },
+          "precision": "GGUF Q8_0",
+          "runtime": "diffusers",
+          "downloadGb": 26.4,
+          "peakVramMb": 16800,
+          "providers": [
+            "colab",
+            "private-worker",
+            "salad"
+          ],
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-9B",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "downloadGb": 26.4,
+            "downloads": [
+              {
+                "repo": "black-forest-labs/FLUX.2-klein-9B",
+                "allowPatterns": [
+                  "model_index.json",
+                  "scheduler/**",
+                  "text_encoder/**",
+                  "tokenizer/**",
+                  "vae/**",
+                  "transformer/config.json"
+                ]
+              },
+              {
+                "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                "revision": "6db9b2d0479c",
+                "files": [
+                  "flux-2-klein-9b-Q8_0.gguf"
+                ]
+              }
+            ],
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "unsloth/FLUX.2-klein-9B-GGUF",
+                  "file": "flux-2-klein-9b-Q8_0.gguf",
+                  "modelClass": "Flux2Transformer2DModel",
+                  "configRepo": "black-forest-labs/FLUX.2-klein-9B",
+                  "configSubfolder": "transformer"
+                }
+              }
+            },
+            "deviceMap": null
+          }
+        },
+        "digest": "80e44158d360decd55212c7a7e133f05fa33174d3637abcf07bceb9f3aeee77e"
+      },
+      {
+        "id": "local-q8",
+        "revision": 1,
+        "editionId": "distilled",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q8",
+        "compatibility": {
+          "aliases": [
+            "local-q8"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "flux2",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "local-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "local-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux2-klein-9b",
+              "variantId": "local-q8",
+              "key": "llmPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 4,
+          "cfg": 1,
+          "stepRange": null,
+          "cfgRange": null,
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "flux2"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "reference"
+          ],
+          "maxReferences": 2,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 15100,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ]
+        },
+        "presentation": {
+          "id": "local-q8",
+          "label": {
+            "zh": "Q8_0",
+            "en": "Q8_0"
+          },
+          "precision": "GGUF Q8_0",
+          "precisionTier": "q8",
+          "runtime": "sd-cpp",
+          "downloadGb": 14.54,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "flux2",
+            "base": "black-forest-labs/FLUX.2-klein-9B",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "downloadGb": 14.54,
+            "allowPatterns": [
+              "model_index.json",
+              "scheduler/**",
+              "text_encoder/**",
+              "tokenizer/**",
+              "transformer/**",
+              "vae/**"
+            ],
+            "deviceMap": "balanced"
+          }
+        },
+        "digest": "43f1852babb6786289c6c8b0ea055f1cc21c577556e16e60ccf497aae7446d77"
+      }
+    ],
+    "runtimePolicy": {
+      "quality-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 0,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the retired top-level variants projection; presentation now lives beside the owning runtime plan."
+        }
+      },
+      "quality-q4-local": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 1,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "quality-q8-local": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 2,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "q4-k-m-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 3,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "q6-k-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 4,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "q8-0-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 5,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "local-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 6,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      }
     }
   },
   {
@@ -9725,219 +11584,6 @@ export const PRESETS = [
         ]
       }
     ],
-    "variants": [
-      {
-        "id": "quality-cloud-q6",
-        "mode": "quality",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "云端原版 (Q6_K · 30步)",
-          "en": "Cloud Full (Q6_K · 30 steps)"
-        },
-        "precision": "GGUF Q6_K",
-        "tier": "usable",
-        "steps": 30,
-        "stepRange": {
-          "min": 20,
-          "max": 45,
-          "step": 1,
-          "fast": 24,
-          "balanced": 30,
-          "fine": 40
-        },
-        "cfg": 3.5,
-        "cfgRange": {
-          "min": 2,
-          "max": 7
-        },
-        "runtime": "diffusers",
-        "downloadGb": 16.5,
-        "peakVramMb": null,
-        "providers": [
-          "salad",
-          "private-worker"
-        ],
-        "pipeline": {
-          "loader": "chroma",
-          "base": "lodestones/Chroma1-HD",
-          "dtype": "bf16",
-          "cpuOffload": true,
-          "lora": null,
-          "scheduler": null,
-          "variant": null,
-          "downloadGb": 16.5,
-          "allowPatterns": [
-            "model_index.json",
-            "scheduler/**",
-            "text_encoder/**",
-            "tokenizer/**",
-            "vae/**",
-            "transformer/config.json"
-          ],
-          "quantization": {
-            "scheme": "gguf",
-            "computeDtype": "bf16",
-            "components": {
-              "transformer": {
-                "repo": "silveroxides/Chroma1-HD-GGUF",
-                "file": "Chroma1-HD-Q6_K.gguf",
-                "modelClass": "ChromaTransformer2DModel",
-                "configRepo": "lodestones/Chroma1-HD",
-                "configSubfolder": "transformer"
-              }
-            }
-          },
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": 16.5
-        }
-      },
-      {
-        "id": "local-q8",
-        "mode": "fast",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "极速 Flash (Q8_0)",
-          "en": "Fast Flash (Q8_0)"
-        },
-        "precision": "GGUF Q8_0",
-        "tier": "fast",
-        "steps": 10,
-        "stepRange": {
-          "min": 8,
-          "max": 16,
-          "step": 1,
-          "fast": 8,
-          "balanced": 10,
-          "fine": 14
-        },
-        "cfg": 1.5,
-        "cfgRange": {
-          "min": 1,
-          "max": 3
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 12.8,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "chroma",
-          "base": "silveroxides/Chroma1-Flash-GGUF",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "Q8_0",
-          "downloadGb": 12.8,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "quality-q4",
-        "mode": "quality",
-        "precisionTier": "q4",
-        "label": {
-          "zh": "质量原版 (Q4_K_M)",
-          "en": "Quality Full (Q4_K_M)"
-        },
-        "precision": "GGUF Q4_K_M",
-        "tier": "usable",
-        "steps": 30,
-        "stepRange": {
-          "min": 20,
-          "max": 45,
-          "step": 1,
-          "fast": 24,
-          "balanced": 30,
-          "fine": 40
-        },
-        "cfg": 3.5,
-        "cfgRange": {
-          "min": 2,
-          "max": 7
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 8.63,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "chroma",
-          "base": "silveroxides/Chroma1-HD-GGUF",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "Q4_K_M",
-          "downloadGb": 8.63,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "quality-q8",
-        "mode": "quality",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "质量原版 (Q8_0)",
-          "en": "Quality Full (Q8_0)"
-        },
-        "precision": "GGUF Q8_0",
-        "tier": "usable",
-        "steps": 30,
-        "stepRange": {
-          "min": 20,
-          "max": 45,
-          "step": 1,
-          "fast": 24,
-          "balanced": 30,
-          "fine": 40
-        },
-        "cfg": 3.5,
-        "cfgRange": {
-          "min": 2,
-          "max": 7
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 12.8,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "chroma",
-          "base": "silveroxides/Chroma1-HD-GGUF",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "Q8_0",
-          "downloadGb": 12.8,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      }
-    ],
     "sizeOptions": [
       768,
       1024,
@@ -9974,6 +11620,935 @@ export const PRESETS = [
         }
       },
       "deviceMap": null
+    },
+    "runtimePlanSchemaVersion": 1,
+    "editions": [
+      {
+        "id": "flash",
+        "source": {
+          "repo": "silveroxides/Chroma1-Flash-GGUF",
+          "revision": "b0a50e822dbd7ade978a76808a395cfb60c8f66f",
+          "files": [
+            {
+              "path": "Chroma1-HD-Flash-Q4_K_M.gguf",
+              "bytes": 5566533792,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "59b7ecbc09e8ebe6b260b01da93c9edf465289ef8650e510a637b58a144eaa49"
+              }
+            },
+            {
+              "path": "z-image-ae.safetensors",
+              "bytes": 167666902,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3"
+              }
+            },
+            {
+              "path": "t5-v1_1-xxl-encoder-Q4_K_M.gguf",
+              "bytes": 2896123072,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "6be2b0b7e2de7cf2919340c88cb802a103a997ce46c53131cec91958c1db1af4"
+              }
+            },
+            {
+              "path": "Chroma1-HD-Flash-Q8_0.gguf",
+              "bytes": 9735409824,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "8dd6330a785a342a92ffc827979e883dc9504ed262d2cf65c678c0ef1b7f7063"
+              }
+            }
+          ]
+        },
+        "license": "Apache-2.0",
+        "licenseKind": "open",
+        "gated": false
+      },
+      {
+        "id": "base",
+        "source": {
+          "repo": "lodestones/Chroma1-HD",
+          "revision": "0e0c60ece1e82b17cb7f77342d765ba5024c40c0",
+          "files": [
+            {
+              "path": "model_index.json",
+              "bytes": 494,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "3766e2b9c9921bc3dbee32dd137f29ddb0cbaa85"
+              }
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "bytes": 482,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "1876155ecfc2ff4f1d03d9d51136dae67e294904"
+              }
+            },
+            {
+              "path": "text_encoder/config.json",
+              "bytes": 741,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "7b49ed844ac688510aeda1d22e4975f4477c4f36"
+              }
+            },
+            {
+              "path": "text_encoder/model-00001-of-00002.safetensors",
+              "bytes": 4994582224,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "ec87bffd1923e8b2774a6d240c922a41f6143081d52cf83b8fe39e9d838c893e"
+              }
+            },
+            {
+              "path": "text_encoder/model-00002-of-00002.safetensors",
+              "bytes": 4530066360,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "a5640855b301fcdbceddfa90ae8066cd9414aff020552a201a255ecf2059da00"
+              }
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "bytes": 19921,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "2ec5af72751ce5482cdc10d7c2ea353f791c8bb7"
+              }
+            },
+            {
+              "path": "tokenizer/added_tokens.json",
+              "bytes": 2593,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "3f5132007c4fcf42b75b65c8b6aa49c7098bcdf4"
+              }
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "bytes": 2543,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+              }
+            },
+            {
+              "path": "tokenizer/spiece.model",
+              "bytes": 791656,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+              }
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "bytes": 20847,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "ab25e5b781898f1326d306c8313c0f7562280db4"
+              }
+            },
+            {
+              "path": "transformer/config.json",
+              "bytes": 490,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "7f1a47d431e695bd9096c3cf41ae86addcb21ae3"
+              }
+            },
+            {
+              "path": "vae/config.json",
+              "bytes": 819,
+              "hash": {
+                "algorithm": "git-sha1",
+                "value": "61d8c2c328b253952fc10cf77afd955fdde2675f"
+              }
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "bytes": 167666902,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3"
+              }
+            }
+          ]
+        },
+        "license": "Apache-2.0",
+        "licenseKind": "open",
+        "gated": false
+      },
+      {
+        "id": "base-gguf",
+        "source": {
+          "repo": "silveroxides/Chroma1-HD-GGUF",
+          "revision": "d3b77bf4eb5b84c0b50e9a1e83f6e8074ed85f82",
+          "files": [
+            {
+              "path": "Chroma1-HD-Q6_K.gguf",
+              "bytes": 7650971808,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "53d3619d77acfa8ee78c700cca1eb45a6c856e6d9563301140a3a04957657379"
+              }
+            }
+          ]
+        },
+        "license": "Apache-2.0",
+        "licenseKind": "open",
+        "gated": false
+      }
+    ],
+    "generationTiers": [
+      {
+        "id": "fast",
+        "label": {
+          "zh": "极速",
+          "en": "Fast"
+        },
+        "description": {
+          "zh": "Flash 极速档",
+          "en": "Flash fast tier"
+        },
+        "default": true,
+        "editions": [
+          "flash"
+        ]
+      },
+      {
+        "id": "quality",
+        "label": {
+          "zh": "质量",
+          "en": "Quality"
+        },
+        "description": {
+          "zh": "原版质量档",
+          "en": "Full quality tier"
+        },
+        "default": false,
+        "editions": [
+          "base",
+          "base-gguf"
+        ]
+      }
+    ],
+    "runtimePlans": [
+      {
+        "id": "quality-cloud-q6",
+        "revision": 1,
+        "editionId": "base-gguf",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "salad",
+          "private-worker"
+        ],
+        "legacyVariantId": "quality-cloud-q6",
+        "compatibility": {
+          "aliases": [
+            "quality-cloud-q6"
+          ]
+        },
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "backends": [
+            "cuda"
+          ],
+          "loader": "chroma",
+          "options": {
+            "loader": "chroma",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "silveroxides/Chroma1-HD-GGUF",
+                  "file": "Chroma1-HD-Q6_K.gguf",
+                  "modelClass": "ChromaTransformer2DModel",
+                  "configRepo": "lodestones/Chroma1-HD",
+                  "configSubfolder": "transformer"
+                }
+              }
+            },
+            "deviceMap": null
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q6_K",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "base-gguf",
+              "paths": [
+                "Chroma1-HD-Q6_K.gguf"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "base",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "base",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "base",
+              "paths": [
+                "model_index.json"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 30,
+          "cfg": 3.5,
+          "stepRange": {
+            "min": 20,
+            "max": 45,
+            "step": 1,
+            "fast": 24,
+            "balanced": 30,
+            "fine": 40
+          },
+          "cfgRange": {
+            "min": 2,
+            "max": 7
+          },
+          "scheduler": null
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": null,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "unknown",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "quality-cloud-q6",
+          "mode": "quality",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "云端原版 (Q6_K · 30步)",
+            "en": "Cloud Full (Q6_K · 30 steps)"
+          },
+          "precision": "GGUF Q6_K",
+          "tier": "usable",
+          "steps": 30,
+          "stepRange": {
+            "min": 20,
+            "max": 45,
+            "step": 1,
+            "fast": 24,
+            "balanced": 30,
+            "fine": 40
+          },
+          "cfg": 3.5,
+          "cfgRange": {
+            "min": 2,
+            "max": 7
+          },
+          "runtime": "diffusers",
+          "downloadGb": 16.5,
+          "peakVramMb": null,
+          "providers": [
+            "salad",
+            "private-worker"
+          ],
+          "pipeline": {
+            "loader": "chroma",
+            "base": "lodestones/Chroma1-HD",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "lora": null,
+            "scheduler": null,
+            "variant": null,
+            "downloadGb": 16.5,
+            "allowPatterns": [
+              "model_index.json",
+              "scheduler/**",
+              "text_encoder/**",
+              "tokenizer/**",
+              "vae/**",
+              "transformer/config.json"
+            ],
+            "quantization": {
+              "scheme": "gguf",
+              "computeDtype": "bf16",
+              "components": {
+                "transformer": {
+                  "repo": "silveroxides/Chroma1-HD-GGUF",
+                  "file": "Chroma1-HD-Q6_K.gguf",
+                  "modelClass": "ChromaTransformer2DModel",
+                  "configRepo": "lodestones/Chroma1-HD",
+                  "configSubfolder": "transformer"
+                }
+              }
+            },
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": 16.5
+          }
+        },
+        "digest": "d52521b240e4ebafdb4718750a1ff459d8121f870ddabe99a880f2e48aa31884"
+      },
+      {
+        "id": "local-q8",
+        "revision": 1,
+        "editionId": "flash",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q8",
+        "compatibility": {
+          "aliases": [
+            "local-q8"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "chroma",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "local-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "local-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "local-q8",
+              "key": "t5xxlPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 10,
+          "cfg": 1.5,
+          "stepRange": {
+            "min": 8,
+            "max": 16,
+            "step": 1,
+            "fast": 8,
+            "balanced": 10,
+            "fine": 14
+          },
+          "cfgRange": {
+            "min": 1,
+            "max": 3
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 13800,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "local-q8",
+          "mode": "fast",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "极速 Flash (Q8_0)",
+            "en": "Fast Flash (Q8_0)"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "fast",
+          "steps": 10,
+          "stepRange": {
+            "min": 8,
+            "max": 16,
+            "step": 1,
+            "fast": 8,
+            "balanced": 10,
+            "fine": 14
+          },
+          "cfg": 1.5,
+          "cfgRange": {
+            "min": 1,
+            "max": 3
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 12.8,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "chroma",
+            "base": "silveroxides/Chroma1-Flash-GGUF",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "Q8_0",
+            "downloadGb": 12.8,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "d7c9873caa72a0c83ec25af028b99ad7d2dd2a2df8aca093a8c704c503cf22a8"
+      },
+      {
+        "id": "quality-q4",
+        "revision": 1,
+        "editionId": "base",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "quality-q4",
+        "compatibility": {
+          "aliases": [
+            "quality-q4"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "chroma",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "quality-q4",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "quality-q4",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "quality-q4",
+              "key": "t5xxlPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 30,
+          "cfg": 3.5,
+          "stepRange": {
+            "min": 20,
+            "max": 45,
+            "step": 1,
+            "fast": 24,
+            "balanced": 30,
+            "fine": 40
+          },
+          "cfgRange": {
+            "min": 2,
+            "max": 7
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 9600,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "quality-q4",
+          "mode": "quality",
+          "precisionTier": "q4",
+          "label": {
+            "zh": "质量原版 (Q4_K_M)",
+            "en": "Quality Full (Q4_K_M)"
+          },
+          "precision": "GGUF Q4_K_M",
+          "tier": "usable",
+          "steps": 30,
+          "stepRange": {
+            "min": 20,
+            "max": 45,
+            "step": 1,
+            "fast": 24,
+            "balanced": 30,
+            "fine": 40
+          },
+          "cfg": 3.5,
+          "cfgRange": {
+            "min": 2,
+            "max": 7
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 8.63,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "chroma",
+            "base": "silveroxides/Chroma1-HD-GGUF",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "Q4_K_M",
+            "downloadGb": 8.63,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "fa549ea0b0f0894bfd7db12ca987360edc54c2440d1c3a95db858112952fcda4"
+      },
+      {
+        "id": "quality-q8",
+        "revision": 1,
+        "editionId": "base",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "quality-q8",
+        "compatibility": {
+          "aliases": [
+            "quality-q8"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "chroma",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "quality-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "quality-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "chroma1-hd",
+              "variantId": "quality-q8",
+              "key": "t5xxlPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 30,
+          "cfg": 3.5,
+          "stepRange": {
+            "min": 20,
+            "max": 45,
+            "step": 1,
+            "fast": 24,
+            "balanced": 30,
+            "fine": 40
+          },
+          "cfgRange": {
+            "min": 2,
+            "max": 7
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 13800,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "quality-q8",
+          "mode": "quality",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "质量原版 (Q8_0)",
+            "en": "Quality Full (Q8_0)"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "usable",
+          "steps": 30,
+          "stepRange": {
+            "min": 20,
+            "max": 45,
+            "step": 1,
+            "fast": 24,
+            "balanced": 30,
+            "fine": 40
+          },
+          "cfg": 3.5,
+          "cfgRange": {
+            "min": 2,
+            "max": 7
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 12.8,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "chroma",
+            "base": "silveroxides/Chroma1-HD-GGUF",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "Q8_0",
+            "downloadGb": 12.8,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "992bf83f406beb687da129ac05317ec3a6b8520f6974350c86d8ebbaa5225753"
+      }
+    ],
+    "runtimePolicy": {
+      "quality-cloud-q6": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 0,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the retired top-level variants projection; presentation now lives beside the owning runtime plan."
+        }
+      },
+      "local-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 1,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "quality-q4": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 2,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      },
+      "quality-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 3,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      }
     }
   },
   {
@@ -10211,102 +12786,6 @@ export const PRESETS = [
         ]
       }
     ],
-    "variants": [
-      {
-        "id": "local-q8",
-        "mode": "fast",
-        "precisionTier": "q8",
-        "label": {
-          "zh": "高清 Q8 (3.88 GB)",
-          "en": "High Q8 (3.88 GB)"
-        },
-        "precision": "GGUF Q8_0",
-        "tier": "usable",
-        "steps": 26,
-        "stepRange": {
-          "min": 6,
-          "max": 40,
-          "step": 1,
-          "fast": 20,
-          "balanced": 26,
-          "fine": 34
-        },
-        "cfg": 6,
-        "cfgRange": {
-          "min": 1,
-          "max": 9
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 3.88,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl",
-          "base": "Coercer/waiNSFWIllustrious_v140_GGUF",
-          "dtype": "bf16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "Q8_0",
-          "downloadGb": 3.88,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      },
-      {
-        "id": "quality-fp16",
-        "mode": "quality",
-        "precisionTier": "full",
-        "label": {
-          "zh": "原版 FP16 (6.94 GB)",
-          "en": "Full FP16 (6.94 GB)"
-        },
-        "precision": "FP16",
-        "tier": "usable",
-        "steps": 26,
-        "stepRange": {
-          "min": 6,
-          "max": 40,
-          "step": 1,
-          "fast": 20,
-          "balanced": 26,
-          "fine": 34
-        },
-        "cfg": 6,
-        "cfgRange": {
-          "min": 1,
-          "max": 9
-        },
-        "runtime": "sd-cpp",
-        "downloadGb": 7.27,
-        "peakVramMb": null,
-        "providers": [
-          "local-gpu"
-        ],
-        "pipeline": {
-          "loader": "sdxl",
-          "base": "Ine007/waiNSFWIllustrious_v140",
-          "dtype": "fp16",
-          "lora": null,
-          "scheduler": null,
-          "variant": "FP16",
-          "downloadGb": 7.27,
-          "deviceMap": null
-        },
-        "measured": {
-          "peakVramMb": null,
-          "loadSeconds": null,
-          "steadySeconds": null,
-          "downloadGb": null
-        }
-      }
-    ],
     "sizeOptions": [
       768,
       1024,
@@ -10333,6 +12812,447 @@ export const PRESETS = [
         "vae/**"
       ],
       "deviceMap": null
+    },
+    "runtimePlanSchemaVersion": 1,
+    "editions": [
+      {
+        "id": "illustrious-gguf",
+        "source": {
+          "repo": "Coercer/waiNSFWIllustrious_v140_GGUF",
+          "revision": "ba8ff42c35042ee5ab719d7390ad442b60e03e9b",
+          "files": [
+            {
+              "path": "waiNSFWIllustrious_v140_Q8_0.gguf",
+              "bytes": 2736430048,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "9b71b471de72193fec8e2ba937859031c58452fb9a1dc7e3a3d72254396aa9b7"
+              }
+            },
+            {
+              "path": "waiNSFWIllustrious_v140_clip_l.safetensors",
+              "bytes": 123676324,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "f7e1ab01e62d61c16b5a4d405e2ac211e754090c172182cec66dd947d2851c76"
+              }
+            },
+            {
+              "path": "waiNSFWIllustrious_v140_clip_g.safetensors",
+              "bytes": 694726188,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "590704fc0c33c05184339cc6515b663a4a6286ac204e74b71ae068253dc5e9eb"
+              }
+            },
+            {
+              "path": "sdxl-vae-fp16-fix.safetensors",
+              "bytes": 334641162,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+              }
+            }
+          ]
+        },
+        "license": "Fair AI Public License 1.0-SD",
+        "licenseKind": "open",
+        "gated": false
+      },
+      {
+        "id": "illustrious-fp16",
+        "source": {
+          "repo": "Ine007/waiNSFWIllustrious_v140",
+          "revision": "597b3a43f33194abf0df44db060c7371c5da00a7",
+          "files": [
+            {
+              "path": "waiNSFWIllustrious_v140.safetensors",
+              "bytes": 6938040682,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "bdb59bac77d94ae7a55ff893170f9554c3f349e48a1b73c0c17c0b7c6f4d41a2"
+              }
+            },
+            {
+              "path": "sdxl-vae-fp16-fix.safetensors",
+              "bytes": 334641162,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+              }
+            }
+          ]
+        },
+        "license": "Fair AI Public License 1.0-SD",
+        "licenseKind": "open",
+        "gated": false
+      }
+    ],
+    "generationTiers": [
+      {
+        "id": "fast",
+        "label": {
+          "zh": "极速",
+          "en": "Fast"
+        },
+        "description": {
+          "zh": "Q8 极速档",
+          "en": "Q8 fast tier"
+        },
+        "default": true,
+        "editions": [
+          "illustrious-gguf"
+        ]
+      },
+      {
+        "id": "quality",
+        "label": {
+          "zh": "质量",
+          "en": "Quality"
+        },
+        "description": {
+          "zh": "FP16 原版质量档",
+          "en": "FP16 full quality tier"
+        },
+        "default": false,
+        "editions": [
+          "illustrious-fp16"
+        ]
+      }
+    ],
+    "runtimePlans": [
+      {
+        "id": "local-q8",
+        "revision": 1,
+        "editionId": "illustrious-gguf",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q8",
+        "compatibility": {
+          "aliases": [
+            "local-q8"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "sdxl",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "wai-nsfw-illustrious",
+              "variantId": "local-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "wai-nsfw-illustrious",
+              "variantId": "local-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "wai-nsfw-illustrious",
+              "variantId": "local-q8",
+              "key": "clipLPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 26,
+          "cfg": 6,
+          "stepRange": {
+            "min": 6,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 26,
+            "fine": 34
+          },
+          "cfgRange": {
+            "min": 1,
+            "max": 9
+          },
+          "scheduler": {
+            "sampleMethod": "euler_a",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "inpaint",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 4800,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "local-q8",
+          "mode": "fast",
+          "precisionTier": "q8",
+          "label": {
+            "zh": "高清 Q8 (3.88 GB)",
+            "en": "High Q8 (3.88 GB)"
+          },
+          "precision": "GGUF Q8_0",
+          "tier": "usable",
+          "steps": 26,
+          "stepRange": {
+            "min": 6,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 26,
+            "fine": 34
+          },
+          "cfg": 6,
+          "cfgRange": {
+            "min": 1,
+            "max": 9
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 3.88,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "sdxl",
+            "base": "Coercer/waiNSFWIllustrious_v140_GGUF",
+            "dtype": "bf16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "Q8_0",
+            "downloadGb": 3.88,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "9aa7eff18f68f0eb53caaf4ea25bc2327f443374a41834761b70fab563379e87"
+      },
+      {
+        "id": "quality-fp16",
+        "revision": 1,
+        "editionId": "illustrious-fp16",
+        "tierIds": [
+          "quality"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "quality-fp16",
+        "compatibility": {
+          "aliases": [
+            "quality-fp16"
+          ]
+        },
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "sdxl",
+          "options": {
+            "splitDiffusion": false
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "wai-nsfw-illustrious",
+              "variantId": "quality-fp16",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "wai-nsfw-illustrious",
+              "variantId": "quality-fp16",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "embedded",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "wai-nsfw-illustrious",
+              "variantId": "quality-fp16",
+              "key": "modelPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 26,
+          "cfg": 6,
+          "stepRange": {
+            "min": 6,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 26,
+            "fine": 34
+          },
+          "cfgRange": {
+            "min": 1,
+            "max": 9
+          },
+          "scheduler": {
+            "sampleMethod": "euler_a",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate",
+            "img2img",
+            "inpaint",
+            "outpaint"
+          ],
+          "maxReferences": 0,
+          "transparent": null,
+          "adapters": null
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 7500,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": null,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1152
+          ]
+        },
+        "presentation": {
+          "id": "quality-fp16",
+          "mode": "quality",
+          "precisionTier": "full",
+          "label": {
+            "zh": "原版 FP16 (6.94 GB)",
+            "en": "Full FP16 (6.94 GB)"
+          },
+          "precision": "FP16",
+          "tier": "usable",
+          "steps": 26,
+          "stepRange": {
+            "min": 6,
+            "max": 40,
+            "step": 1,
+            "fast": 20,
+            "balanced": 26,
+            "fine": 34
+          },
+          "cfg": 6,
+          "cfgRange": {
+            "min": 1,
+            "max": 9
+          },
+          "runtime": "sd-cpp",
+          "downloadGb": 7.27,
+          "peakVramMb": null,
+          "providers": [
+            "local-gpu"
+          ],
+          "pipeline": {
+            "loader": "sdxl",
+            "base": "Ine007/waiNSFWIllustrious_v140",
+            "dtype": "fp16",
+            "lora": null,
+            "scheduler": null,
+            "variant": "FP16",
+            "downloadGb": 7.27,
+            "deviceMap": null
+          },
+          "measured": {
+            "peakVramMb": null,
+            "loadSeconds": null,
+            "steadySeconds": null,
+            "downloadGb": null
+          }
+        },
+        "digest": "45a3e43924c107382f63905008d28b472548b3a9ecd92f6f865d89045bc2b21f"
+      }
+    ],
+    "runtimePolicy": {
+      "local-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 0,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the retired top-level variants projection; presentation now lives beside the owning runtime plan."
+        }
+      },
+      "quality-fp16": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 1,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+        }
+      }
     }
   }
 ]

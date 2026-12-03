@@ -1,5 +1,5 @@
 /**
- * Node 直连 Kaggle JSON API（试验特性，设置项 `kaggleTransport = 'direct'`）。
+ * Node 直连 Kaggle JSON API（试验特性，`server/kaggle/direct.js`）。
  *
  * 与 `lib/kaggle.js`（本机 `kaggle` CLI）提供相同的五个出口、相同返回形状：
  * `probeKaggle` / `kaggleUsername` / `pushKernel` / `kernelStatus` / `kernelLogs`，
@@ -34,7 +34,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { TIMEOUTS } from '../shared/contract.js'
+import { TIMEOUTS } from '../../shared/contract.js'
 import {
   buildAuthCandidates,
   callWithAuth,
@@ -47,9 +47,10 @@ import {
   readCredentialsFile,
   refreshAccessToken,
   writeCredentialsFile,
-} from './kaggle-client.js'
-import { createUsernameCache, finalizeProbeResult, runAuthRetry, simplifyKernelLog } from './kaggle-shared.js'
-import { logText } from './redact.js'
+} from './client.js'
+import { logText } from '../redact.js'
+import { isPlainObject } from '../utils/object.js'
+import { createUsernameCache, finalizeProbeResult, runAuthRetry, simplifyKernelLog } from './shared.js'
 
 export {
   credentialsExpired,
@@ -90,10 +91,6 @@ const LIST_KERNELS_PROBE_BODY = {
   page: 1,
   pageSize: 1,
   pageToken: '',
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function nonEmptyString(value) {

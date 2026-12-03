@@ -40,7 +40,7 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
   const tierIds = records(model.generationTiers, 'generationTiers')
   records(model.runtimePlans, 'runtimePlans')
   require(model.runtimePlanSchemaVersion === RUNTIME_PLAN_SCHEMA_VERSION, 'runtimePlanSchemaVersion', 'unsupported version')
-  require(!model.variants, 'variants', 'migrated models derive variants from runtimePlans.compatibility')
+  require(!model.variants, 'variants', 'top-level variants are retired; declare runtimePlans[].presentation instead')
   for (const edition of model.editions) {
     const path = `editions.${edition.id}`
     require(text(edition.license) && ['open', 'restricted'].includes(edition.licenseKind) && typeof edition.gated === 'boolean', path, 'license, licenseKind and gated required')
@@ -63,6 +63,7 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
     require(typeof tier.default === 'boolean' && text(tier.label?.zh) && text(tier.label?.en) && text(tier.description?.zh) && text(tier.description?.en), `generationTiers.${tier.id}`, 'default and bilingual label/description required')
   }
   const aliases = new Set()
+  const presentationIds = new Set()
   for (const plan of model.runtimePlans) {
     const path = `runtimePlans.${plan.id}`
     require(Number.isSafeInteger(plan.revision) && plan.revision > 0, path, 'positive revision required')
@@ -139,6 +140,22 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
     require(text(plan.legacyVariantId) && object(compatibility), path, 'legacy mapping required')
     list(compatibility.aliases, `${path}.compatibility.aliases`)
     require(compatibility.aliases.includes(plan.legacyVariantId), path, 'legacy id must be an alias')
+    const presentation = plan.presentation
+    if (presentation !== undefined) {
+      require(object(presentation) && text(presentation.id), `${path}.presentation`, 'presentation id required')
+      require(presentation.id !== 'full', `${path}.presentation.id`, 'full is reserved for the base preset')
+      require(!presentationIds.has(presentation.id), `${path}.presentation.id`, `duplicate presentation id ${presentation.id}`)
+      presentationIds.add(presentation.id)
+      require(compatibility.aliases.includes(presentation.id), `${path}.presentation.id`, 'presentation id must be a compatibility alias')
+      require(object(presentation.label) && text(presentation.label.zh) && text(presentation.label.en), `${path}.presentation.label`, 'bilingual label required')
+      require(text(presentation.precision), `${path}.presentation.precision`, 'precision required')
+      require(presentation.mode === undefined || ['fast', 'quality'].includes(presentation.mode), `${path}.presentation.mode`, 'unknown mode')
+      require(presentation.precisionTier === undefined || ['full', 'q8', 'q4'].includes(presentation.precisionTier), `${path}.presentation.precisionTier`, 'unknown precision tier')
+      require(presentation.tier === undefined || ['fast', 'usable'].includes(presentation.tier), `${path}.presentation.tier`, 'unknown product tier')
+      require(positive(presentation.downloadGb), `${path}.presentation.downloadGb`, 'positive download size required')
+      nullableNumber(presentation.peakVramMb, `${path}.presentation.peakVramMb`)
+      require(object(presentation.pipeline) && text(presentation.pipeline.loader), `${path}.presentation.pipeline`, 'legacy pipeline required')
+    }
     for (const provider of plan.providerIds) for (const alias of compatibility.aliases) {
       const key = `${provider}:${alias}`
       require(!aliases.has(key), path, `ambiguous historical alias ${key}`)
@@ -183,19 +200,21 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
   for (const tier of model.generationTiers) require(model.runtimePlans.some((plan) => plan.tierIds.includes(tier.id)), 'generationTiers', 'tier has no runtime plans')
 }
 
-/** Only Klein's existing explicit variants are projected here; other local variants
- * continue to use the shared asset table's existing projection during phase 1. */
-export function legacyVariantsOf(model) {
-  if (!model.runtimePlans) return model.variants
-  const variants = model.runtimePlans.filter((plan) => plan.compatibility?.variant).map((plan) => {
+/** Product-facing variant metadata is stored in the plan that owns its execution. */
+export function variantProfilesOf(model) {
+  const variants = (model.runtimePlans ?? []).filter((plan) => plan.presentation).map((plan) => {
     const { steps, cfg, stepRange, cfgRange } = plan.sampling
-    return {
-      ...plan.compatibility.variant,
-      steps,
-      cfg,
-      ...(cfgRange ? { cfgRange } : {}),
-      ...(stepRange ? { stepRange } : {}),
+    const presentation = plan.presentation
+    const profile = {
+      ...presentation,
+      providers: [...plan.providerIds],
+      runtime: plan.runtime.engine,
     }
+    if ('steps' in presentation) profile.steps = steps
+    if ('cfg' in presentation) profile.cfg = cfg
+    if ('stepRange' in presentation) profile.stepRange = stepRange
+    if ('cfgRange' in presentation) profile.cfgRange = cfgRange
+    return profile
   })
   return variants.length ? variants : undefined
 }

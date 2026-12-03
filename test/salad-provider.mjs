@@ -450,6 +450,11 @@ try {
         id: 'salad', kind: 'worker',
         async provision() { created += 1 },
         async teardown() { return { ok: false } },
+        releaseFailure(result, { phase } = {}) {
+          return phase === 'abandon' && result?.ok !== true
+            ? { abandonDetail: '原 Salad 实例释放未确认，请重试关机后切换来源', abandonError: 'Salad 实例尚未释放，已停止切换算力来源' }
+            : null
+        },
         buildPendingCleanupRecord() { return null },
       } },
     })

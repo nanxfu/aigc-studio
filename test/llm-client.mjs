@@ -7,7 +7,7 @@
  *  - Anthropic：POST /v1/messages（含 `?beta=true` 查询串，SSE `event:` + `text_delta` / `stop_reason`）。
  *
  * 断言：流式分片类型与文本汇总、终止原因归一、工具调用累积、鉴权头与请求形状、
- * HTTP 错误归一，以及 `server/llm.js` 的 invokeLlm 在构造 ctx 下收集最终文本。
+ * HTTP 错误归一，以及 `server/host-llm.js` 的 invokeLlm 在构造 ctx 下收集最终文本。
  *
  * 运行：node test/llm-client.mjs
  */
@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 
 import { createCheckRunner } from './helpers/check.mjs'
-import { invokeLlm } from '../server/llm.js'
+import { invokeLlm } from '../server/host-llm.js'
 import { createLlmService } from '../server/llm/service.js'
 
 const { check, summary } = createCheckRunner()

@@ -12,6 +12,7 @@ import { CHAT_HISTORY } from '../shared/contract.js'
 import { storedChatMessage } from '../shared/chat-history.js'
 import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
 import { META_DIR, workspaceRoot } from './paths.js'
+import { isPlainObject } from './utils/object.js'
 
 const CHAT_FILE = 'chat.json'
 const TEMP_PREFIX = `${CHAT_FILE}.tmp-`
@@ -21,10 +22,6 @@ const serialize = createSerialQueue()
 /** 对话历史文件的绝对路径。 */
 export function chatHistoryPath(ctx) {
   return join(workspaceRoot(ctx), META_DIR, CHAT_FILE)
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function settledStage(stage) {

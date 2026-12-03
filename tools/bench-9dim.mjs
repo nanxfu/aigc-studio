@@ -25,7 +25,7 @@ import {
   kernelLogs as directKernelLogs,
   kernelStatus as directKernelStatus,
   pushKernel as directPushKernel,
-} from '../server/kaggle-direct.js'
+} from '../server/kaggle/direct.js'
 import { readHfToken } from './verify-model.mjs'
 import { BENCH_DIMS, COLAB_MODELS, KAGGLE_MODELS } from './bench-9dim-prompts.mjs'
 

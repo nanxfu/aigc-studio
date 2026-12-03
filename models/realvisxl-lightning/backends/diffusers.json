@@ -547,50 +547,64 @@
       "compatibility": {
         "aliases": [
           "quality"
+        ]
+      },
+      "presentation": {
+        "id": "quality",
+        "mode": "quality",
+        "precisionTier": "full",
+        "label": {
+          "zh": "质量 V5.0 原版 (FP16)",
+          "en": "Quality V5.0 Base (FP16)"
+        },
+        "precision": "FP16",
+        "tier": "usable",
+        "runtime": "diffusers",
+        "downloadGb": 6.47,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad"
         ],
-        "variant": {
-          "id": "quality",
-          "mode": "quality",
-          "precisionTier": "full",
-          "label": {
-            "zh": "质量 V5.0 原版 (FP16)",
-            "en": "Quality V5.0 Base (FP16)"
+        "pipeline": {
+          "loader": "sdxl",
+          "dtype": "fp16",
+          "base": "SG161222/RealVisXL_V5.0",
+          "lora": null,
+          "scheduler": {
+            "type": "dpmpp-2m-karras"
           },
-          "precision": "FP16",
-          "tier": "usable",
-          "runtime": "diffusers",
+          "variant": "fp16",
           "downloadGb": 6.47,
-          "peakVramMb": null,
-          "providers": [
-            "colab",
-            "private-worker",
-            "salad"
+          "allowPatterns": [
+            "model_index.json",
+            "**/config.json",
+            "**/*.json",
+            "**/*.txt",
+            "**/*.fp16.safetensors"
           ],
-          "pipeline": {
-            "loader": "sdxl",
-            "dtype": "fp16",
-            "base": "SG161222/RealVisXL_V5.0",
-            "lora": null,
-            "scheduler": {
-              "type": "dpmpp-2m-karras"
-            },
-            "variant": "fp16",
-            "downloadGb": 6.47,
-            "allowPatterns": [
-              "model_index.json",
-              "**/config.json",
-              "**/*.json",
-              "**/*.txt",
-              "**/*.fp16.safetensors"
-            ],
-            "deviceMap": null
-          },
-          "measured": {
-            "peakVramMb": null,
-            "loadSeconds": null,
-            "steadySeconds": null,
-            "downloadGb": null
-          }
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        },
+        "steps": 30,
+        "cfg": 5.5,
+        "cfgRange": {
+          "min": 4,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 45
         }
       }
     },
@@ -698,36 +712,50 @@
       "compatibility": {
         "aliases": [
           "quality-q4"
+        ]
+      },
+      "presentation": {
+        "id": "quality-q4",
+        "mode": "quality",
+        "precisionTier": "q4",
+        "label": {
+          "zh": "质量 V5.0 原版 (Q4_K)",
+          "en": "Quality V5.0 Base (Q4_K)"
+        },
+        "precision": "GGUF Q4_K",
+        "tier": "usable",
+        "runtime": "sd-cpp",
+        "downloadGb": 2.92,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
         ],
-        "variant": {
-          "id": "quality-q4",
-          "mode": "quality",
-          "precisionTier": "q4",
-          "label": {
-            "zh": "质量 V5.0 原版 (Q4_K)",
-            "en": "Quality V5.0 Base (Q4_K)"
-          },
-          "precision": "GGUF Q4_K",
-          "tier": "usable",
-          "runtime": "sd-cpp",
+        "pipeline": {
+          "loader": "sdxl-gguf",
+          "base": "off-grid-ai/realvisxl-v5.0-GGUF",
+          "variant": "Q4_K",
           "downloadGb": 2.92,
+          "deviceMap": null
+        },
+        "measured": {
           "peakVramMb": null,
-          "providers": [
-            "local-gpu"
-          ],
-          "pipeline": {
-            "loader": "sdxl-gguf",
-            "base": "off-grid-ai/realvisxl-v5.0-GGUF",
-            "variant": "Q4_K",
-            "downloadGb": 2.92,
-            "deviceMap": null
-          },
-          "measured": {
-            "peakVramMb": null,
-            "loadSeconds": null,
-            "steadySeconds": null,
-            "downloadGb": null
-          }
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        },
+        "steps": 30,
+        "cfg": 5.5,
+        "cfgRange": {
+          "min": 4,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 45
         }
       }
     },
@@ -835,36 +863,50 @@
       "compatibility": {
         "aliases": [
           "quality-q8"
+        ]
+      },
+      "presentation": {
+        "id": "quality-q8",
+        "mode": "quality",
+        "precisionTier": "q8",
+        "label": {
+          "zh": "质量 V5.0 原版 (Q8_0)",
+          "en": "Quality V5.0 Base (Q8_0)"
+        },
+        "precision": "GGUF Q8_0",
+        "tier": "usable",
+        "runtime": "sd-cpp",
+        "downloadGb": 4.2,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
         ],
-        "variant": {
-          "id": "quality-q8",
-          "mode": "quality",
-          "precisionTier": "q8",
-          "label": {
-            "zh": "质量 V5.0 原版 (Q8_0)",
-            "en": "Quality V5.0 Base (Q8_0)"
-          },
-          "precision": "GGUF Q8_0",
-          "tier": "usable",
-          "runtime": "sd-cpp",
+        "pipeline": {
+          "loader": "sdxl-gguf",
+          "base": "off-grid-ai/realvisxl-v5.0-GGUF",
+          "variant": "Q8_0",
           "downloadGb": 4.2,
+          "deviceMap": null
+        },
+        "measured": {
           "peakVramMb": null,
-          "providers": [
-            "local-gpu"
-          ],
-          "pipeline": {
-            "loader": "sdxl-gguf",
-            "base": "off-grid-ai/realvisxl-v5.0-GGUF",
-            "variant": "Q8_0",
-            "downloadGb": 4.2,
-            "deviceMap": null
-          },
-          "measured": {
-            "peakVramMb": null,
-            "loadSeconds": null,
-            "steadySeconds": null,
-            "downloadGb": null
-          }
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        },
+        "steps": 30,
+        "cfg": 5.5,
+        "cfgRange": {
+          "min": 4,
+          "max": 7
+        },
+        "stepRange": {
+          "min": 20,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 45
         }
       }
     }
@@ -899,7 +941,7 @@
       "validation": {
         "level": "registered",
         "evidence": [],
-        "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+        "note": "Compatibility registration only; existing measurements are not plan-scoped GPU acceptance."
       }
     },
     "base-cloud": {

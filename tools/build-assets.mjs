@@ -18,7 +18,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { LIMITS, PIPELINE_ACCEL_KEYS, PROVIDER_IDS, WORKSHOP } from '../shared/contract.js'
-import { legacyVariantsOf, validateRuntimePlanModel } from '../shared/runtime-plan-schema.js'
+import { validateRuntimePlanModel, variantProfilesOf } from '../shared/runtime-plan-schema.js'
 import { extendRuntimePlanLock, stampRuntimePlans } from './runtime-plan-digest.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -73,65 +73,6 @@ function fail(message) {
   throw new Error(message)
 }
 
-function validateProviders(where, providers) {
-  if (providers === undefined) return
-  if (!Array.isArray(providers) || providers.length === 0) {
-    fail(`${where} 的 providers 必须是非空数组（允许值：${PROVIDER_IDS.join(' / ')}）`)
-  }
-  const unknown = providers.filter((id) => !PROVIDER_IDS.includes(id))
-  if (unknown.length > 0) {
-    fail(`${where} 的 providers 含未知来源 ${unknown.join(', ')}（允许值：${PROVIDER_IDS.join(' / ')}）`)
-  }
-  if (new Set(providers).size !== providers.length) {
-    fail(`${where} 的 providers 有重复项：${providers.join(', ')}`)
-  }
-}
-
-function validateMeasured(where, measured, { required = false } = {}) {
-  if (measured === undefined && !required) return
-  if (!measured || typeof measured !== 'object' || Array.isArray(measured)) {
-    fail(`${where} 的 measured 必须是对象（允许指标为 null，表示尚未实测）`)
-  }
-  for (const field of MEASURED_FIELDS) {
-    const value = measured[field]
-    if (value !== null && value !== undefined && !Number.isFinite(value)) {
-      fail(`${where} 的 measured.${field} 必须是数字或 null`)
-    }
-  }
-}
-
-function validateQuantization(where, pipeline) {
-  const quantization = pipeline?.quantization
-  if (quantization === undefined) return
-  if (!quantization || typeof quantization !== 'object' || Array.isArray(quantization)) {
-    fail(`${where} 的 pipeline.quantization 必须是对象`)
-  }
-  if (quantization.scheme !== 'gguf') {
-    fail(`${where} 的 pipeline.quantization.scheme 目前只支持 "gguf"`)
-  }
-  const components = quantization.components
-  if (!components || typeof components !== 'object' || Array.isArray(components)) {
-    fail(`${where} 的 pipeline.quantization.components 必须是对象`)
-  }
-  const transformer = components.transformer
-  if (!transformer || typeof transformer !== 'object' || !transformer.repo || !transformer.file) {
-    fail(`${where} 的 pipeline.quantization.components.transformer 需要 repo 与 file`)
-  }
-  for (const name of ['textEncoder', 'vae']) {
-    const component = components[name]
-    if (component === undefined) continue
-    if (!component || typeof component !== 'object' || component.mode !== 'base') {
-      fail(`${where} 的 pipeline.quantization.components.${name}.mode 目前只支持 "base"`)
-    }
-  }
-  if (quantization.computeDtype !== undefined && typeof quantization.computeDtype !== 'string') {
-    fail(`${where} 的 pipeline.quantization.computeDtype 必须是字符串`)
-  }
-}
-
-const VARIANT_MODES = ['fast', 'quality']
-const PRECISION_TIERS = ['full', 'q8', 'q4']
-
 function validateStepRange(where, range, defaultSteps) {
   if (range === undefined || range === null) return
   if (typeof range !== 'object' || Array.isArray(range)) fail(`${where} 的 stepRange 必须是对象或 null`)
@@ -158,98 +99,6 @@ function validateCfgRange(where, range, defaultCfg) {
   }
   if (Number.isFinite(defaultCfg) && (defaultCfg < range.min || defaultCfg > range.max)) {
     fail(`${where} 的默认 cfg=${defaultCfg} 超出 cfgRange [${range.min}, ${range.max}]`)
-  }
-}
-
-function validateVariants(where, model) {
-  if (model.variants === undefined) return
-  if (!Array.isArray(model.variants) || model.variants.length === 0) {
-    fail(`${where} 的 variants 必须是非空数组`)
-  }
-  const seen = new Set()
-  for (const [index, variant] of model.variants.entries()) {
-    const label = `${where} 的 variants[${index}]`
-    if (!variant || typeof variant !== 'object' || Array.isArray(variant)) {
-      fail(`${label} 必须是对象`)
-    }
-    const id = typeof variant.id === 'string' ? variant.id.trim() : ''
-    if (!id) fail(`${label} 缺少 id`)
-    if (id === 'full') fail(`${label} 的 id 不能是保留值 "full"`)
-    if (seen.has(id)) fail(`${label} 的 id 重复：${id}`)
-    seen.add(id)
-    if (variant.mode !== undefined && !VARIANT_MODES.includes(variant.mode)) {
-      fail(`${label} 的 mode 只支持 ${VARIANT_MODES.join(' / ')}`)
-    }
-    if (variant.precisionTier !== undefined && !PRECISION_TIERS.includes(variant.precisionTier)) {
-      fail(`${label} 的 precisionTier 只支持 ${PRECISION_TIERS.join(' / ')}`)
-    }
-    if (variant.tier !== undefined && !['fast', 'usable'].includes(variant.tier)) {
-      fail(`${label} 的 tier 只支持 fast / usable`)
-    }
-    if (variant.steps !== undefined && (!Number.isFinite(variant.steps) || variant.steps < 1 || variant.steps > 60)) {
-      fail(`${label} 的 steps 必须是 1~60 之间的数字`)
-    }
-    if (variant.cfg !== undefined && (!Number.isFinite(variant.cfg) || variant.cfg < 0 || variant.cfg > 20)) {
-      fail(`${label} 的 cfg 必须是 0~20 之间的数字`)
-    }
-    validateStepRange(label, variant.stepRange, variant.steps ?? model.steps)
-    validateCfgRange(label, variant.cfgRange, variant.cfg ?? model.cfg)
-    if (!variant.label || typeof variant.label !== 'object' || Array.isArray(variant.label)) {
-      fail(`${label} 缺少 label 对象`)
-    }
-    for (const lang of ['zh', 'en']) {
-      if (typeof variant.label[lang] !== 'string' || !variant.label[lang].trim()) {
-        fail(`${label} 的 label.${lang} 必须是非空字符串`)
-      }
-    }
-    if (typeof variant.precision !== 'string' || !variant.precision.trim()) {
-      fail(`${label} 的 precision 必须是非空字符串`)
-    }
-    if (variant.runtime !== undefined && !['diffusers', 'sd-cpp'].includes(variant.runtime)) {
-      fail(`${label} 的 runtime 只支持 diffusers / sd-cpp`)
-    }
-    if (!Number.isFinite(variant.downloadGb) || variant.downloadGb <= 0) {
-      fail(`${label} 的 downloadGb 必须是正数`)
-    }
-    if (variant.peakVramMb !== null && variant.peakVramMb !== undefined && !Number.isFinite(variant.peakVramMb)) {
-      fail(`${label} 的 peakVramMb 必须是数字或 null`)
-    }
-    validateProviders(label, variant.providers)
-    validateMeasured(label, variant.measured)
-    if (variant.measured?.downloadGb !== null && variant.measured?.downloadGb !== undefined
-      && variant.measured.downloadGb !== variant.downloadGb) {
-      fail(`${label} 的 downloadGb (${variant.downloadGb}) 与 measured.downloadGb (${variant.measured.downloadGb}) 不一致`)
-    }
-    if (!variant.pipeline || typeof variant.pipeline !== 'object' || Array.isArray(variant.pipeline)) {
-      fail(`${label} 缺少 pipeline 对象`)
-    }
-    if (typeof variant.pipeline.loader !== 'string' || !variant.pipeline.loader) {
-      fail(`${label} 的 pipeline.loader 必须是非空字符串`)
-    }
-    if (variant.pipeline.downloadGb !== undefined && variant.pipeline.downloadGb !== null
-      && variant.pipeline.downloadGb !== variant.downloadGb) {
-      fail(`${label} 的 pipeline.downloadGb 必须与 variant.downloadGb 相等`)
-    }
-    if (variant.pipeline.downloads !== undefined) {
-      if (!Array.isArray(variant.pipeline.downloads) || variant.pipeline.downloads.length === 0) {
-        fail(`${label} 的 pipeline.downloads 必须是非空数组`)
-      }
-      for (const [downloadIndex, entry] of variant.pipeline.downloads.entries()) {
-        const downloadLabel = `${label} 的 pipeline.downloads[${downloadIndex}]`
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-          fail(`${downloadLabel} 必须是对象`)
-        }
-        if (typeof entry.repo !== 'string' || !entry.repo.trim()) {
-          fail(`${downloadLabel} 缺少 repo`)
-        }
-        const hasFiles = Array.isArray(entry.files) && entry.files.length > 0
-        const hasPatterns = Array.isArray(entry.allowPatterns) && entry.allowPatterns.length > 0
-        if (!hasFiles && !hasPatterns) {
-          fail(`${downloadLabel} 需要 files 或 allowPatterns`)
-        }
-      }
-    }
-    validateQuantization(label, variant.pipeline)
   }
 }
 
@@ -435,7 +284,10 @@ export async function loadModels(modelsDir = MODELS_DIR) {
         if (typeof accel[key] !== 'boolean') fail(`${where} 的 pipeline.accel.${key} 必须是布尔值`)
       }
     }
-    for (const field of ['pipeline', 'variants', 'runtimePlanSchemaVersion', 'editions', 'generationTiers', 'runtimePlans', 'runtimePolicy']) {
+    if (diffusers.variants !== undefined) {
+      fail(`${where} 的顶层 variants 已废弃；请将展示、采样与兼容管线写入 backends/diffusers.json 的 runtimePlans[].presentation`)
+    }
+    for (const field of ['pipeline', 'runtimePlanSchemaVersion', 'editions', 'generationTiers', 'runtimePlans', 'runtimePolicy']) {
       if (diffusers[field] !== undefined) model[field] = diffusers[field]
     }
     if (!model.measured || typeof model.measured !== 'object' || Array.isArray(model.measured)) {
@@ -466,7 +318,6 @@ export async function loadModels(modelsDir = MODELS_DIR) {
         return model.sdCpp.variants[`${model.id}::${variantId}`] ?? null
       },
     })
-    validateVariants(where, { ...model, variants: legacyVariantsOf(model) })
     if (!Array.isArray(model.sizeOptions) || model.sizeOptions.length === 0) {
       fail(`${where} 的 sizeOptions 必须是非空数组`)
     }
@@ -628,13 +479,13 @@ export async function loadModels(modelsDir = MODELS_DIR) {
 
 /** 公开预设视图：在预设基础上剔除仅远端消费的 pipeline，供 Client 安全打包。 */
 function projectPublicPresets(presets) {
-  return presets.map(({ pipeline, variants, editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, sdCpp, sharedSdCpp, ...rest }) => rest)
+  return presets.map(({ pipeline, editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, sdCpp, sharedSdCpp, ...rest }) => rest)
 }
 
 /** 契约使用的预设视图：模型事实字段 + 卡面展示字段（family / short / description）。 */
 function projectPresets(models) {
   return models.map((model) => {
-    const variants = [...(legacyVariantsOf(model) || [])]
+    const variants = [...(variantProfilesOf(model) || [])]
     for (const local of Object.values(model.sdCpp.variants)) {
       if (!local.available || !local.variantId || variants.some((item) => item.id === local.variantId)) continue
       const downloadGb = Math.round(local.bytes / 1024 ** 3 * 100) / 100
@@ -746,10 +597,9 @@ function projectPresets(models) {
       // 算力来源能力位（可选）：显式声明时才输出该字段，缺省 = Kaggle / Colab 都可用。
       // 未声明的模型不写空数组 / null，保证既有 10 个模型的对外快照逐字不变。
       ...(Array.isArray(model.providers) ? { providers: [...model.providers] } : {}),
-      // 精度档（可选）：只声明 variants 的模型才生成；Client 用 precisionOptions 画选择器，
-      // Host 用 variants 里完整的 pipeline 做实际加载。
+      // 精度档（可选）：Client 用 precisionOptions 画选择器，Host 从
+      // runtimePlans[].presentation 取得完整加载描述；不再生成顶层 variants。
       ...(precisionOptions ? { precisionOptions } : {}),
-      ...(variants.length > 0 ? { variants } : {}),
       sizeOptions: model.sizeOptions,
       pipeline: model.pipeline,
       ...(model.runtimePlans ? {

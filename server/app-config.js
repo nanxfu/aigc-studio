@@ -12,33 +12,64 @@
  *  - LLM 字段的校验与脱敏复用 `server/llm/config.js`（与运行时归一化同一口径）。
  */
 
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rm, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
-import { PROVIDER_IDS, normalizeBaseUrl, normalizeLlmConfig, normalizeLlmPatch } from './llm/config.js'
-import { IMAGE_API, SALAD } from '../shared/contract.js'
-import { localModelById } from '../shared/local-models.js'
+import { SALAD } from '../shared/contract.js'
 import { publicLlmProviders } from '../shared/llm-providers.js'
-import {
-  IMAGE_API_VENDOR_IDS,
-  imageApiVendorOf,
-  normalizeImageApiBaseUrl,
-  parseCustomModelIds,
-} from '../shared/image-providers.js'
-import { UPDATE_SOURCES, normalizeMirrorUrl } from '../shared/update-state.js'
 import { normalizeUiLang } from '../shared/locale.js'
+import { applyImageApiSettingsPatch, normalizeImageApiKeys, normalizeImageApiState, withNormalizedImageApi } from './app-config/image-api.js'
+import { applyLocalModelToggle, normalizeLocalModelsDir } from './app-config/local-models.js'
+import { defaultDataDir, normalizeAbsolutePath } from './app-config/paths.js'
+import { applyPreferencesPatch } from './app-config/preferences.js'
+import { applySaladSettingsPatch, normalizeSaladState, withNormalizedSalad } from './app-config/salad.js'
+import {
+  APP_CONFIG_SCHEMA,
+  COMPUTE_KEYS,
+  DEFAULT_TELEMETRY,
+  DEFAULT_UPDATE,
+  MAX_RECENT_WORKSPACES,
+  UI_LANGS,
+  UI_THEMES,
+  cloneState,
+  defaultState,
+  normalizeComputeState,
+  normalizeDisabledLocalModels,
+  normalizeLlmStored,
+  normalizeTelemetryState,
+  normalizeUiState,
+  normalizeUpdateSettings,
+  normalizeWorkspaceState,
+  validateUpdatePatch,
+} from './app-config/state.js'
+import { WORKER_TOKEN_MAX_CHARS, applyWorkerSettingsPatch } from './app-config/worker.js'
+import { decryptSecret, encryptSecret, parseCredentialKey } from './app-config/credentials.js'
 import { createSerialQueue, removeStaleTemps, writeFileAtomic } from './fs-atomic.js'
+import { normalizeLlmConfig } from './llm/config.js'
 import { createLogger } from './log.js'
 import { normalizeWorkerEndpoint } from './providers/worker-url.js'
+import { isPlainObject } from './utils/object.js'
+
+export {
+  APP_CONFIG_SCHEMA,
+  COMPUTE_KEYS,
+  DEFAULT_TELEMETRY,
+  DEFAULT_UPDATE,
+  MAX_RECENT_WORKSPACES,
+  UI_LANGS,
+  UI_THEMES,
+  defaultDataDir,
+  normalizeComputeState,
+  normalizeImageApiState,
+  normalizeSaladState,
+  normalizeUpdateSettings,
+  normalizeWorkspaceState,
+  validateUpdatePatch,
+}
 
 const defaultLog = createLogger({ scope: 'app-config' })
 
-/** app-config.json 结构版本；未来不兼容变更时递增并在 load 里迁移。 */
-export const APP_CONFIG_SCHEMA = 1
-/** 最近工作区列表上限。 */
-export const MAX_RECENT_WORKSPACES = 12
 /** 配置文件体积上限：防手改出超大 JSON 拖慢启动。 */
 const MAX_CONFIG_BYTES = 256 * 1024
 const CONFIG_FILE = 'app-config.json'
@@ -53,372 +84,6 @@ const LLM_TEMP_PREFIX = `${LLM_CREDENTIALS_FILE}.tmp-`
 const WORKER_TEMP_PREFIX = `${WORKER_CREDENTIALS_FILE}.tmp-`
 const IMAGE_API_TEMP_PREFIX = `${IMAGE_API_CREDENTIALS_FILE}.tmp-`
 const SALAD_TEMP_PREFIX = `${SALAD_CREDENTIALS_FILE}.tmp-`
-/** Worker Token 上限：防止手改 / 粘贴超大内容拖慢请求与日志。 */
-const WORKER_TOKEN_MAX_CHARS = 512
-
-export const UI_LANGS = Object.freeze(['zh', 'en'])
-export const UI_THEMES = Object.freeze(['light', 'dark', 'system'])
-
-/** 可持久化到 app-config.compute 的 createApp config 覆盖项（白名单）。 */
-export const COMPUTE_KEYS = Object.freeze([
-  'accelerator',
-  'idleTimeoutSec',
-  'provider',
-  'colabGpu',
-  'colabHighRam',
-  'kaggleTransport',
-  'modelSource',
-  'hfToken',
-  'datasetSources',
-  'localModels',
-  'pipConstraints',
-  'defaultPreset',
-  'provisionTimeoutMinutes',
-  'queueSlowMinutes',
-  'queueStalledMinutes',
-  'sessionWaitMinutes',
-  'generateTimeoutSeconds',
-  'fallbackTunnelCommand',
-  'fallbackTunnelUrlRegex',
-  'trustedTunnelDomains',
-  // 私有 Worker 的非敏感字段（M3.1）：{ endpointUrl }；Token 在 credentials/workers.json。
-  'privateWorker',
-  // 商业生图 API 的非敏感字段（M3.5）：{ vendor, model, baseUrl }；
-  // Key 按服务商存在 credentials/image-api.json（加密，公开视图只回 hasApiKey）。
-  'imageApi',
-  // SaladCloud 的非敏感字段（M3.6）：{ org, project, tier }；
-  // Salad-Api-Key 单独存在 credentials/salad.json（加密，公开视图只回 hasApiKey）。
-  'salad',
-])
-
-/**
- * 更新配置的默认值（独立 `update` 段，不跟随工作区）。
- *
- * 历史包袱：`updateCheck` 曾经放在 `compute` 里，但 `/api/settings` 与
- * `/api/app-settings` 都没有字段能落盘，等于从未真正生效。这里迁移到独立段，
- * 见 `normalizeUpdateSettings`。
- */
-export const DEFAULT_UPDATE = Object.freeze({
-  updateCheck: true,
-  updateSource: 'github',
-  updateMirrorUrl: '',
-})
-
-export const DEFAULT_TELEMETRY = Object.freeze({
-  enabled: true,
-  installId: '',
-})
-const TELEMETRY_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/
-
-/** 默认全局数据目录：Windows `%APPDATA%\aigc-studio`、macOS Application Support、Linux XDG。 */
-export function defaultDataDir(env = process.env) {
-  if (typeof env.AIGC_STUDIO_DATA_DIR === 'string' && env.AIGC_STUDIO_DATA_DIR.trim()) {
-    return resolve(env.AIGC_STUDIO_DATA_DIR.trim())
-  }
-  if (process.platform === 'win32') {
-    const base = typeof env.APPDATA === 'string' && env.APPDATA ? env.APPDATA : join(homedir(), 'AppData', 'Roaming')
-    return join(base, 'aigc-studio')
-  }
-  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'aigc-studio')
-  const base = typeof env.XDG_CONFIG_HOME === 'string' && env.XDG_CONFIG_HOME ? env.XDG_CONFIG_HOME : join(homedir(), '.config')
-  return join(base, 'aigc-studio')
-}
-
-// ---- 基础判断 -----------------------------------------------------------
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
-
-function hasOwn(value, key) {
-  return Object.prototype.hasOwnProperty.call(value, key)
-}
-
-/** 绝对路径归一：非字符串 / 空串 / 含 NUL / 相对路径一律返回 null。 */
-function normalizeAbsolutePath(value) {
-  if (typeof value !== 'string') return null
-  const text = value.trim()
-  if (!text || text.includes('\0') || !isAbsolute(text)) return null
-  return resolve(text)
-}
-
-function defaultState(defaultLang = 'zh') {
-  const lang = UI_LANGS.includes(defaultLang) ? defaultLang : 'zh'
-  return {
-    schema: APP_CONFIG_SCHEMA,
-    workspace: { current: null, recent: [] },
-    ui: { lang, theme: 'system' },
-    onboarding: { version: 1, status: 'pending' },
-    llm: { provider: 'openai', baseUrl: '', model: '', reasoningEffort: '' },
-    compute: {},
-    update: { ...DEFAULT_UPDATE },
-    telemetry: { ...DEFAULT_TELEMETRY },
-    localModelsDir: '',
-    disabledLocalModels: [],
-  }
-}
-
-function normalizeDisabledLocalModels(raw) {
-  if (!Array.isArray(raw)) return []
-  const seen = new Set()
-  const out = []
-  for (const item of raw) {
-    if (typeof item !== 'string') continue
-    const id = item.trim()
-    if (!id || seen.has(id) || !localModelById(id)) continue
-    seen.add(id)
-    out.push(id)
-  }
-  return out
-}
-
-function cloneState(current, overrides = {}) {
-  return {
-    schema: APP_CONFIG_SCHEMA,
-    workspace: { current: current.workspace.current, recent: [...current.workspace.recent] },
-    ui: { ...current.ui },
-    onboarding: { ...current.onboarding },
-    llm: { ...current.llm },
-    compute: { ...current.compute },
-    update: { ...current.update },
-    telemetry: { ...current.telemetry },
-    localModelsDir: current.localModelsDir || '',
-    disabledLocalModels: [...(current.disabledLocalModels || [])],
-    ...overrides,
-  }
-}
-
-// ---- 字段归一 -----------------------------------------------------------
-
-/** 工作区状态：current 必须是绝对路径；recent 去重、限长、只留绝对路径。 */
-export function normalizeWorkspaceState(raw) {
-  const value = isPlainObject(raw) ? raw : {}
-  const current = normalizeAbsolutePath(value.current)
-  const recent = []
-  if (Array.isArray(value.recent)) {
-    for (const item of value.recent) {
-      const path = normalizeAbsolutePath(item)
-      if (!path || recent.includes(path)) continue
-      recent.push(path)
-      if (recent.length >= MAX_RECENT_WORKSPACES) break
-    }
-  }
-  if (current && !recent.includes(current)) {
-    recent.unshift(current)
-    if (recent.length > MAX_RECENT_WORKSPACES) recent.length = MAX_RECENT_WORKSPACES
-  }
-  return { current, recent }
-}
-
-/** 界面设置：非法值逐字段回退默认。 */
-function normalizeUiState(raw, defaultLang = 'zh') {
-  const value = isPlainObject(raw) ? raw : {}
-  const fallbackLang = UI_LANGS.includes(defaultLang) ? defaultLang : 'zh'
-  return {
-    lang: UI_LANGS.includes(value.lang) ? value.lang : fallbackLang,
-    theme: UI_THEMES.includes(value.theme) ? value.theme : 'system',
-  }
-}
-
-/** 遥测配置：默认开启；installId 只允许合法短标识符，缺失时由 load() 生成并落盘。 */
-function normalizeTelemetryState(raw) {
-  const value = isPlainObject(raw) ? raw : {}
-  const installId = typeof value.installId === 'string' && TELEMETRY_ID_RE.test(value.installId.trim())
-    ? value.installId.trim()
-    : ''
-  return {
-    enabled: typeof value.enabled === 'boolean' ? value.enabled : true,
-    installId,
-  }
-}
-
-/** LLM 非敏感字段：provider / baseUrl / model / reasoningEffort（apiKey 不在这里）。 */
-const REASONING_EFFORTS = Object.freeze(['', 'off', 'minimal', 'low', 'medium', 'high'])
-
-/**
- * LLM 非敏感字段：provider / baseUrl / model / reasoningEffort（apiKey 不在这里）。
- *
- * 这里存「用户实际填写的值」而不是预设补全值：空 baseUrl 落盘仍是空串，
- * 由调用侧（server/llm/config.js）在运行期回填预设默认地址。
- */
-function normalizeLlmStored(raw) {
-  const value = isPlainObject(raw) ? raw : {}
-  return {
-    provider: PROVIDER_IDS.includes(value.provider) ? value.provider : 'openai',
-    baseUrl: normalizeBaseUrl(value.baseUrl) ?? '',
-    model: typeof value.model === 'string' ? value.model.trim().slice(0, 200) : '',
-    reasoningEffort:
-      typeof value.reasoningEffort === 'string' && REASONING_EFFORTS.includes(value.reasoningEffort.trim())
-        ? value.reasoningEffort.trim()
-        : '',
-  }
-}
-
-/** 算力覆盖项：只保留白名单键，浅拷贝原值（深校验交给 settings / app.js 的既有逻辑）。 */
-export function normalizeComputeState(raw) {
-  if (!isPlainObject(raw)) return {}
-  const value = {}
-  for (const key of COMPUTE_KEYS) {
-    if (!hasOwn(raw, key)) continue
-    const item = raw[key]
-    if (item === null || typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
-      value[key] = item
-    } else if (Array.isArray(item)) {
-      value[key] = item.filter((entry) => entry === null || ['string', 'number', 'boolean'].includes(typeof entry))
-    } else if (isPlainObject(item)) {
-      value[key] = { ...item }
-    }
-  }
-  return value
-}
-
-/**
- * 更新配置：独立 `update` 段（规格 §3.5）。
- *
- * 读取时逐字段回退默认值；旧版把 `updateCheck` 写在 `compute` 里，这里做一次性迁移，
- * 迁移后以 `update.updateCheck` 为准（`compute` 不再保留该键）。
- */
-export function normalizeUpdateSettings(raw, legacyUpdateCheck) {
-  const value = isPlainObject(raw) ? raw : {}
-  const fallbackSource = UPDATE_SOURCES.includes(value.updateSource) ? value.updateSource : DEFAULT_UPDATE.updateSource
-  const mirror = normalizeMirrorUrl(value.updateMirrorUrl, {
-    allowInsecure: process.env.AIGC_STUDIO_UPDATE_DEV === '1',
-  })
-  return {
-    updateCheck: typeof value.updateCheck === 'boolean'
-      ? value.updateCheck
-      : typeof legacyUpdateCheck === 'boolean' ? legacyUpdateCheck : DEFAULT_UPDATE.updateCheck,
-    updateSource: fallbackSource,
-    updateMirrorUrl: mirror ?? '',
-  }
-}
-
-/**
- * 校验并合并一次 update patch（POST /api/app-settings）。
- *
- * 与读取不同，显式提交的非法值必须报错，不能静默纠正：
- *  - `updateCheck` 必须是布尔；
- *  - `updateSource` 只能是 github / custom；
- *  - `updateMirrorUrl` 只接受 https（开发联调允许回环 http），禁止 userinfo/query/fragment；
- *  - source=custom 时必须已有合法镜像地址。
- *
- * @returns {{ ok: true, value: object } | { ok: false, message: string }}
- */
-export function validateUpdatePatch(current, patch, options = {}) {
-  if (!isPlainObject(patch)) return { ok: false, message: 'update 必须是 JSON 对象' }
-  const next = { ...DEFAULT_UPDATE, ...(isPlainObject(current) ? current : {}) }
-  if (hasOwn(patch, 'updateCheck')) {
-    if (typeof patch.updateCheck !== 'boolean') {
-      return { ok: false, message: 'updateCheck 必须是布尔值' }
-    }
-    next.updateCheck = patch.updateCheck
-  }
-  if (hasOwn(patch, 'updateSource')) {
-    if (!UPDATE_SOURCES.includes(patch.updateSource)) {
-      return { ok: false, message: `updateSource 必须是 ${UPDATE_SOURCES.join(' / ')} 之一` }
-    }
-    next.updateSource = patch.updateSource
-  }
-  if (hasOwn(patch, 'updateMirrorUrl')) {
-    if (typeof patch.updateMirrorUrl !== 'string') {
-      return { ok: false, message: 'updateMirrorUrl 必须是字符串' }
-    }
-    const normalized = normalizeMirrorUrl(patch.updateMirrorUrl, {
-      allowInsecure: options.allowInsecure === true || process.env.AIGC_STUDIO_UPDATE_DEV === '1',
-    })
-    if (normalized === null) {
-      return { ok: false, message: '更新镜像地址必须是 https://，且不能包含用户名/密码、查询串或片段' }
-    }
-    next.updateMirrorUrl = normalized
-  }
-  if (next.updateSource === 'custom' && !next.updateMirrorUrl) {
-    return { ok: false, message: '使用自定义更新源时必须填写镜像地址' }
-  }
-  return { ok: true, value: next }
-}
-
-/**
- * 商业生图 API 的非敏感配置（`compute.imageApi`）：只含 vendor / model / baseUrl。
- *
- * 读取时逐字段回退（未知服务商回到默认项；非法 Base URL 丢弃回默认端点），
- * 保证手改坏一个字段不会让设置页整体不可用。Key 从不进入这里。
- */
-export function normalizeImageApiState(raw) {
-  const value = isPlainObject(raw) ? raw : {}
-  const vendorId = IMAGE_API_VENDOR_IDS.includes(value.vendor) ? value.vendor : IMAGE_API_VENDOR_IDS[0]
-  const vendor = imageApiVendorOf(vendorId)
-  const model = typeof value.model === 'string' ? value.model.trim().slice(0, IMAGE_API.modelMaxChars) : ''
-  const baseRaw = typeof value.baseUrl === 'string' ? value.baseUrl.trim().slice(0, IMAGE_API.baseUrlMaxChars) : ''
-  const allowInsecure = process.env.AIGC_STUDIO_IMAGE_API_DEV === '1'
-  const baseUrl = baseRaw ? normalizeImageApiBaseUrl(baseRaw, { allowInsecure }) : ''
-  const customModelRaw = typeof value.customModel === 'string'
-    ? value.customModel.trim().slice(0, IMAGE_API.modelMaxChars)
-    : vendorId === 'custom'
-      ? model
-      : ''
-  const customBaseRaw = typeof value.customBaseUrl === 'string'
-    ? value.customBaseUrl.trim().slice(0, IMAGE_API.baseUrlMaxChars)
-    : vendorId === 'custom'
-      ? baseRaw
-      : ''
-  const customBaseUrl = customBaseRaw ? normalizeImageApiBaseUrl(customBaseRaw, { allowInsecure }) : ''
-  return {
-    vendor: vendorId,
-    model: model || vendor.models[0]?.id || '',
-    baseUrl: baseUrl === null ? '' : baseUrl,
-    customModel: customModelRaw,
-    customBaseUrl: customBaseUrl === null ? '' : customBaseUrl,
-  }
-}
-
-/** Salad 组织 / 项目 id：转小写并为空或符合 API 约束；供读取时逐字段兜底。 */
-function normalizeSaladId(value, pattern) {
-  if (typeof value !== 'string') return ''
-  const text = value.trim().toLowerCase()
-  return text && pattern.test(text) ? text : ''
-}
-
-/**
- * SaladCloud 的非敏感配置（`compute.salad`）：org / project / tier。
- *
- * API Key 从不进入这里；未知档位回到默认 medium，空项目回到 default，
- * 非法 id 丢弃为空串，避免手改坏配置后启动阶段反复打 API。
- */
-export function normalizeSaladState(raw) {
-  const value = isPlainObject(raw) ? raw : {}
-  return {
-    org: normalizeSaladId(value.org, SALAD.orgPattern),
-    project: normalizeSaladId(value.project, SALAD.projectPattern) || SALAD.defaultProject,
-    tier: SALAD.tierIds.includes(value.tier) ? value.tier : SALAD.defaultTier,
-  }
-}
-
-/** 凭据文件里的 Key 映射：只保留已登记服务商与非空字符串。 */
-function normalizeImageApiKeys(raw) {
-  const value = isPlainObject(raw) ? raw : {}
-  const keys = {}
-  for (const id of IMAGE_API_VENDOR_IDS) {
-    const item = value[id]
-    if (typeof item === 'string' && item.trim()) keys[id] = item.trim().slice(0, IMAGE_API.apiKeyMaxChars)
-  }
-  return keys
-}
-
-/** 读取时把 `compute.imageApi` 归一；其它 compute 字段原样保留。 */
-function withNormalizedImageApi(compute) {
-  const next = { ...compute }
-  const imageApi = normalizeImageApiState(next.imageApi)
-  next.imageApi = imageApi
-  return next
-}
-
-/** 读取时把 `compute.salad` 归一；不改变其它 compute 字段。 */
-function withNormalizedSalad(compute) {
-  const next = { ...compute }
-  next.salad = normalizeSaladState(next.salad)
-  return next
-}
-
 // ---- 磁盘 I/O -----------------------------------------------------------
 
 async function readJsonFile(filePath) {
@@ -435,37 +100,6 @@ async function readJsonFile(filePath) {
   } catch {
     return null
   }
-}
-
-/** 解析主进程提供的 32 字节 AES-256-GCM 密钥（64 位 hex）；无效则返回 null（退回 0600 文件）。 */
-function parseCredentialKey(raw) {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (!/^[0-9a-f]{64}$/i.test(trimmed)) return null
-  return Buffer.from(trimmed, 'hex')
-}
-
-function encryptSecret(plaintext, key) {
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', key, iv)
-  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
-  const tag = cipher.getAuthTag()
-  return {
-    schema: APP_CONFIG_SCHEMA,
-    enc: 'aes-256-gcm',
-    iv: iv.toString('base64'),
-    tag: tag.toString('base64'),
-    data: encrypted.toString('base64'),
-  }
-}
-
-function decryptSecret(record, key) {
-  const iv = Buffer.from(String(record.iv ?? ''), 'base64')
-  const tag = Buffer.from(String(record.tag ?? ''), 'base64')
-  const data = Buffer.from(String(record.data ?? ''), 'base64')
-  const decipher = createDecipheriv('aes-256-gcm', key, iv)
-  decipher.setAuthTag(tag)
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8')
 }
 
 /**
@@ -900,20 +534,10 @@ export function createAppConfig(options = {}) {
     /** 切换指定本机模型启用状态并持久化到 app-config.json。 */
     setLocalModelEnabled(id, enabled) {
       return serialize(async () => {
-        if (!localModelById(id)) {
-          return { ok: false, code: 'invalid_request', message: `未知本机模型：${id}` }
-        }
-        if (typeof enabled !== 'boolean') {
-          return { ok: false, code: 'invalid_request', message: 'enabled 必须是布尔值' }
-        }
-        const set = new Set(state.disabledLocalModels || [])
-        if (enabled) set.delete(id)
-        else set.add(id)
-        const nextList = [...set]
-        const prevList = state.disabledLocalModels || []
-        if (nextList.length === prevList.length && nextList.every((v, i) => v === prevList[i])) {
-          return { ok: true, disabledLocalModels: nextList }
-        }
+        const toggled = applyLocalModelToggle(state.disabledLocalModels, id, enabled)
+        if (!toggled.ok) return toggled
+        if (!toggled.changed) return { ok: true, disabledLocalModels: toggled.disabledLocalModels }
+        const nextList = toggled.disabledLocalModels
         const next = cloneState(state, { disabledLocalModels: nextList })
         try {
           await writeConfig(next)
@@ -929,18 +553,12 @@ export function createAppConfig(options = {}) {
     /** 保存自定义本机模型目录（空串恢复默认；非空必须为绝对路径并确保目录可创建）。 */
     saveLocalModelsDir(rawDir) {
       return serialize(async () => {
-        if (typeof rawDir !== 'string') {
-          return { ok: false, code: 'invalid_request', message: 'dir 必须是字符串' }
-        }
-        const trimmed = rawDir.trim()
-        let nextDir = ''
-        if (trimmed) {
-          const normalized = normalizeAbsolutePath(trimmed)
-          if (!normalized) {
-            return { ok: false, code: 'invalid_request', message: '本机模型目录必须是有效的绝对路径' }
-          }
+        const normalized = normalizeLocalModelsDir(rawDir)
+        if (!normalized.ok) return normalized
+        const nextDir = normalized.dir
+        if (nextDir) {
           try {
-            await mkdir(normalized, { recursive: true })
+            await mkdir(nextDir, { recursive: true })
           } catch (error) {
             return {
               ok: false,
@@ -948,7 +566,6 @@ export function createAppConfig(options = {}) {
               message: `本机模型目录无法创建或不可访问：${String(error?.message ?? error).slice(0, 200)}`,
             }
           }
-          nextDir = normalized
         }
         if (nextDir === (state.localModelsDir || '')) return { ok: true, dir: nextDir }
         const next = cloneState(state, { localModelsDir: nextDir })
@@ -1002,105 +619,18 @@ export function createAppConfig(options = {}) {
      */
     saveSettings(patch) {
       return serialize(async () => {
-        if (!isPlainObject(patch)) {
-          return { ok: false, code: 'invalid_request', message: '设置必须是 JSON 对象' }
-        }
-        const next = cloneState(state)
-        let nextApiKey = apiKey
-        let configDirty = false
-        let credentialsDirty = false
-
-        if (hasOwn(patch, 'onboarding')) {
-          if (!isPlainObject(patch.onboarding) || patch.onboarding.version !== 1
-            || !['completed', 'skipped'].includes(patch.onboarding.status)) {
-            return { ok: false, code: 'invalid_request', message: 'onboarding 必须包含 version: 1 和 completed / skipped 状态' }
-          }
-          next.onboarding = { version: 1, status: patch.onboarding.status }
-          configDirty = true
-        }
-
-        if (hasOwn(patch, 'ui')) {
-          if (!isPlainObject(patch.ui)) {
-            return { ok: false, code: 'invalid_request', message: 'ui 必须是 JSON 对象' }
-          }
-          // 与 server/settings.js 的口径一致：显式提交的非法值返回 invalid_request，不静默纠正。
-          if (hasOwn(patch.ui, 'lang') && !UI_LANGS.includes(patch.ui.lang)) {
-            return { ok: false, code: 'invalid_request', message: `lang 必须是 ${UI_LANGS.join(' / ')} 之一` }
-          }
-          if (hasOwn(patch.ui, 'theme') && !UI_THEMES.includes(patch.ui.theme)) {
-            return { ok: false, code: 'invalid_request', message: `theme 必须是 ${UI_THEMES.join(' / ')} 之一` }
-          }
-          const ui = normalizeUiState({ ...next.ui, ...patch.ui })
-          if (ui.lang !== next.ui.lang || ui.theme !== next.ui.theme) {
-            next.ui = ui
-            configDirty = true
-          }
-        }
-
-        if (hasOwn(patch, 'llm')) {
-          if (!isPlainObject(patch.llm)) {
-            return { ok: false, code: 'invalid_request', message: 'llm 必须是 JSON 对象' }
-          }
-          const clear = patch.clearLlmApiKey === true || patch.llm.clearLlmApiKey === true
-          const normalized = normalizeLlmPatch({ ...patch.llm, ...(clear ? { clearLlmApiKey: true } : {}) })
-          if (!normalized.ok) return { ok: false, code: 'invalid_request', message: normalized.message }
-          for (const field of ['provider', 'baseUrl', 'model', 'reasoningEffort']) {
-            if (hasOwn(normalized.value, field) && normalized.value[field] !== next.llm[field]) {
-              next.llm[field] = normalized.value[field]
-              configDirty = true
-            }
-          }
-          if (hasOwn(normalized.value, 'apiKey') && normalized.value.apiKey !== nextApiKey) {
-            nextApiKey = normalized.value.apiKey
-            credentialsDirty = true
-          }
-        }
-
-        // 顶层 clearLlmApiKey 与 llm.clearLlmApiKey 等价，且优先于同请求里的 apiKey。
-        if (patch.clearLlmApiKey === true && nextApiKey !== '') {
-          nextApiKey = ''
-          credentialsDirty = true
-        }
-
-        // 更新配置：独立段，安装包 / 便携版 / 浏览器态统一走这里，不跟随工作区。
-        if (hasOwn(patch, 'update')) {
-          const validated = validateUpdatePatch(next.update, patch.update)
-          if (!validated.ok) {
-            return { ok: false, code: 'invalid_request', message: validated.message }
-          }
-          for (const field of ['updateCheck', 'updateSource', 'updateMirrorUrl']) {
-            if (validated.value[field] !== next.update[field]) {
-              next.update[field] = validated.value[field]
-              configDirty = true
-            }
-          }
-        }
-
-        if (hasOwn(patch, 'telemetry')) {
-          if (!isPlainObject(patch.telemetry)) {
-            return { ok: false, code: 'invalid_request', message: 'telemetry 必须是 JSON 对象' }
-          }
-          if (hasOwn(patch.telemetry, 'enabled')) {
-            if (typeof patch.telemetry.enabled !== 'boolean') {
-              return { ok: false, code: 'invalid_request', message: 'telemetry.enabled 必须是布尔值' }
-            }
-            if (patch.telemetry.enabled !== next.telemetry.enabled) {
-              next.telemetry = { ...next.telemetry, enabled: patch.telemetry.enabled }
-              configDirty = true
-            }
-          }
-        }
-
-        if (!configDirty && !credentialsDirty) return { ok: true }
+        const applied = applyPreferencesPatch(cloneState(state), apiKey, patch)
+        if (!applied.ok) return applied
+        if (!applied.configDirty && !applied.credentialsDirty) return { ok: true }
         try {
-          if (credentialsDirty) await writeLlmCredentials(nextApiKey)
-          if (configDirty) await writeConfig(next)
+          if (applied.credentialsDirty) await writeLlmCredentials(applied.nextApiKey)
+          if (applied.configDirty) await writeConfig(applied.next)
         } catch (error) {
           log.warn('保存全局配置失败', String(error?.message ?? error).slice(0, 300))
           return { ok: false, code: 'internal_error', message: '设置保存失败，请检查应用数据目录权限' }
         }
-        state = next
-        apiKey = nextApiKey
+        state = applied.next
+        apiKey = applied.nextApiKey
         return { ok: true }
       })
     },
@@ -1116,63 +646,27 @@ export function createAppConfig(options = {}) {
      */
     saveWorkerSettings(patch) {
       return serialize(async () => {
-        if (!isPlainObject(patch)) {
-          return { ok: false, code: 'invalid_request', message: 'worker 设置必须是 JSON 对象' }
-        }
-        let nextEndpoint = workerEndpointUrl
-        let nextToken = workerToken
-        let configDirty = false
-        let credentialsDirty = false
-
-        if (hasOwn(patch, 'endpointUrl')) {
-          if (typeof patch.endpointUrl !== 'string') {
-            return { ok: false, code: 'invalid_request', message: 'endpointUrl 必须是字符串' }
-          }
-          const raw = patch.endpointUrl.trim()
-          if (!raw) {
-            nextEndpoint = ''
-          } else {
-            const normalized = normalizeWorkerEndpoint(raw)
-            if (!normalized.ok) return { ok: false, code: 'invalid_request', message: normalized.message }
-            nextEndpoint = normalized.endpointUrl
-          }
-          if (nextEndpoint !== workerEndpointUrl) configDirty = true
-        }
-
-        if (patch.clearToken === true) {
-          if (workerToken) {
-            nextToken = ''
-            credentialsDirty = true
-          }
-        } else if (hasOwn(patch, 'token')) {
-          if (typeof patch.token !== 'string') {
-            return { ok: false, code: 'invalid_request', message: 'token 必须是字符串' }
-          }
-          const token = patch.token.trim()
-          if (token.length > WORKER_TOKEN_MAX_CHARS) {
-            return { ok: false, code: 'invalid_request', message: `Token 不能超过 ${WORKER_TOKEN_MAX_CHARS} 字符` }
-          }
-          if (token && token !== workerToken) {
-            nextToken = token
-            credentialsDirty = true
-          }
-        }
-
-        if (!configDirty && !credentialsDirty) return { ok: true }
+        const applied = applyWorkerSettingsPatch({
+          endpointUrl: workerEndpointUrl,
+          token: workerToken,
+          patch,
+        })
+        if (!applied.ok) return applied
+        if (!applied.configDirty && !applied.credentialsDirty) return { ok: true }
 
         const next = { ...state, compute: { ...state.compute } }
-        if (nextEndpoint) next.compute.privateWorker = { endpointUrl: nextEndpoint }
+        if (applied.endpointUrl) next.compute.privateWorker = { endpointUrl: applied.endpointUrl }
         else delete next.compute.privateWorker
         try {
-          if (credentialsDirty) await writeWorkerCredentials(nextToken)
-          if (configDirty) await writeConfig(next)
+          if (applied.credentialsDirty) await writeWorkerCredentials(applied.token)
+          if (applied.configDirty) await writeConfig(next)
         } catch (error) {
           log.warn('保存私有 Worker 配置失败', String(error?.message ?? error).slice(0, 300))
           return { ok: false, code: 'internal_error', message: '设置保存失败，请检查应用数据目录权限' }
         }
         state = next
-        workerEndpointUrl = nextEndpoint
-        workerToken = nextToken
+        workerEndpointUrl = applied.endpointUrl
+        workerToken = applied.token
         return { ok: true }
       })
     },
@@ -1191,128 +685,31 @@ export function createAppConfig(options = {}) {
      */
     saveImageApiSettings(patch) {
       return serialize(async () => {
-        if (!isPlainObject(patch)) {
-          return { ok: false, code: 'invalid_request', message: '生图 API 设置必须是 JSON 对象' }
-        }
-        const current = normalizeImageApiState(state.compute?.imageApi)
-        let vendorId = current.vendor
-        let model = current.model
-        let baseUrl = current.baseUrl
-        let customModel = current.customModel
-        let customBaseUrl = current.customBaseUrl
-        let nextKeys = { ...imageApiKeys }
-        let configDirty = false
-        let credentialsDirty = false
-
-        if (hasOwn(patch, 'vendor')) {
-          if (!IMAGE_API_VENDOR_IDS.includes(patch.vendor)) {
-            return { ok: false, code: 'invalid_request', message: `vendor 必须是 ${IMAGE_API_VENDOR_IDS.join(' / ')} 之一` }
-          }
-          if (patch.vendor !== vendorId) {
-            vendorId = patch.vendor
-            if (vendorId === 'custom') {
-              model = customModel
-              baseUrl = customBaseUrl
-            } else {
-              // 换内置服务商时回落其首个模型（实际选模由顶栏模型胶囊决定）；保留 custom 配置不丢失。
-              model = imageApiVendorOf(vendorId).models[0]?.id ?? ''
-              baseUrl = ''
-            }
-            configDirty = true
-          }
-        }
-
-        if (hasOwn(patch, 'model')) {
-          if (typeof patch.model !== 'string') {
-            return { ok: false, code: 'invalid_request', message: 'model 必须是字符串' }
-          }
-          const value = patch.model.trim().slice(0, IMAGE_API.modelMaxChars)
-          const vendor = imageApiVendorOf(vendorId)
-          if (!value && !vendor.dynamicModel) {
-            return { ok: false, code: 'invalid_request', message: 'model 不能为空' }
-          }
-          if (value !== model) {
-            model = value
-            configDirty = true
-          }
-          if (vendor.dynamicModel && value !== customModel) {
-            customModel = value
-            configDirty = true
-          }
-        }
-
-        if (hasOwn(patch, 'baseUrl')) {
-          if (typeof patch.baseUrl !== 'string') {
-            return { ok: false, code: 'invalid_request', message: 'baseUrl 必须是字符串' }
-          }
-          const raw = patch.baseUrl.trim().slice(0, IMAGE_API.baseUrlMaxChars)
-          const normalized = raw
-            ? normalizeImageApiBaseUrl(raw, { allowInsecure: process.env.AIGC_STUDIO_IMAGE_API_DEV === '1' })
-            : ''
-          if (normalized === null) {
-            return {
-              ok: false,
-              code: 'invalid_request',
-              message: 'baseUrl 必须是 https://（开发态允许回环 http），且不能包含用户名/密码、查询串或片段',
-            }
-          }
-          if (normalized !== baseUrl) {
-            baseUrl = normalized
-            configDirty = true
-          }
-          if (imageApiVendorOf(vendorId).dynamicModel && normalized !== customBaseUrl) {
-            customBaseUrl = normalized
-            configDirty = true
-          }
-        }
-
-        // 自定义端点必须有端点与至少 1 个模型，否则「保存成功但永远调不通」。
-        if (imageApiVendorOf(vendorId).dynamicModel) {
-          if (!baseUrl) {
-            return { ok: false, code: 'invalid_request', message: '自定义端点必须填写 Base URL' }
-          }
-          if (parseCustomModelIds(model).length === 0) {
-            return { ok: false, code: 'invalid_request', message: '自定义端点必须填写至少一个模型 id' }
-          }
-        }
-
-        if (patch.clearApiKey === true) {
-          if (nextKeys[vendorId]) {
-            delete nextKeys[vendorId]
-            credentialsDirty = true
-          }
-        } else if (hasOwn(patch, 'apiKey')) {
-          if (typeof patch.apiKey !== 'string') {
-            return { ok: false, code: 'invalid_request', message: 'apiKey 必须是字符串' }
-          }
-          const key = patch.apiKey.trim()
-          if (key.length > IMAGE_API.apiKeyMaxChars) {
-            return { ok: false, code: 'invalid_request', message: `apiKey 不能超过 ${IMAGE_API.apiKeyMaxChars} 字符` }
-          }
-          if (key && key !== nextKeys[vendorId]) {
-            nextKeys[vendorId] = key
-            credentialsDirty = true
-          }
-        }
-
-        if (!configDirty && !credentialsDirty) return { ok: true }
+        const applied = applyImageApiSettingsPatch({
+          current: state.compute?.imageApi,
+          keys: imageApiKeys,
+          patch,
+          allowInsecure: process.env.AIGC_STUDIO_IMAGE_API_DEV === '1',
+        })
+        if (!applied.ok) return applied
+        if (!applied.configDirty && !applied.credentialsDirty) return { ok: true }
 
         const next = {
           ...state,
           compute: {
             ...state.compute,
-            imageApi: { vendor: vendorId, model, baseUrl, customBaseUrl, customModel },
+            imageApi: applied.value,
           },
         }
         try {
-          if (credentialsDirty) await writeImageApiCredentials(nextKeys)
-          if (configDirty) await writeConfig(next)
+          if (applied.credentialsDirty) await writeImageApiCredentials(applied.keys)
+          if (applied.configDirty) await writeConfig(next)
         } catch (error) {
           log.warn('保存商业生图 API 配置失败', String(error?.message ?? error).slice(0, 300))
           return { ok: false, code: 'internal_error', message: '设置保存失败，请检查应用数据目录权限' }
         }
         state = next
-        imageApiKeys = normalizeImageApiKeys(nextKeys)
+        imageApiKeys = applied.keys
         return { ok: true }
       })
     },
@@ -1330,89 +727,27 @@ export function createAppConfig(options = {}) {
      */
     saveSaladSettings(patch) {
       return serialize(async () => {
-        if (!isPlainObject(patch)) {
-          return { ok: false, code: 'invalid_request', message: 'Salad 设置必须是 JSON 对象' }
-        }
-        const current = normalizeSaladState(state.compute?.salad)
-        let org = current.org
-        let project = current.project
-        let tier = current.tier
-        let nextApiKey = saladApiKey
-        let configDirty = false
-        let credentialsDirty = false
-
-        if (hasOwn(patch, 'org')) {
-          if (typeof patch.org !== 'string') {
-            return { ok: false, code: 'invalid_request', message: 'org 必须是字符串' }
-          }
-          const value = patch.org.trim().toLowerCase()
-          if (value && !SALAD.orgPattern.test(value)) {
-            return { ok: false, code: 'invalid_request', message: 'org 只能包含小写字母、数字和连字符，且以字母开头' }
-          }
-          if (value !== org) {
-            org = value
-            configDirty = true
-          }
-        }
-
-        if (hasOwn(patch, 'project')) {
-          if (typeof patch.project !== 'string') {
-            return { ok: false, code: 'invalid_request', message: 'project 必须是字符串' }
-          }
-          const value = patch.project.trim().toLowerCase() || SALAD.defaultProject
-          if (!SALAD.projectPattern.test(value)) {
-            return { ok: false, code: 'invalid_request', message: 'project 只能包含小写字母、数字和连字符，且以字母开头' }
-          }
-          if (value !== project) {
-            project = value
-            configDirty = true
-          }
-        }
-
-        if (hasOwn(patch, 'tier')) {
-          if (!SALAD.tierIds.includes(patch.tier)) {
-            return { ok: false, code: 'invalid_request', message: `tier 必须是 ${SALAD.tierIds.join(' / ')} 之一` }
-          }
-          if (patch.tier !== tier) {
-            tier = patch.tier
-            configDirty = true
-          }
-        }
-
-        if (patch.clearApiKey === true) {
-          if (saladApiKey) {
-            nextApiKey = ''
-            credentialsDirty = true
-          }
-        } else if (hasOwn(patch, 'apiKey')) {
-          if (typeof patch.apiKey !== 'string') {
-            return { ok: false, code: 'invalid_request', message: 'apiKey 必须是字符串' }
-          }
-          const key = patch.apiKey.trim()
-          if (key.length > SALAD.apiKeyMaxChars) {
-            return { ok: false, code: 'invalid_request', message: `apiKey 不能超过 ${SALAD.apiKeyMaxChars} 字符` }
-          }
-          if (key && key !== saladApiKey) {
-            nextApiKey = key
-            credentialsDirty = true
-          }
-        }
-
-        if (!configDirty && !credentialsDirty) return { ok: true }
+        const applied = applySaladSettingsPatch({
+          current: state.compute?.salad,
+          apiKey: saladApiKey,
+          patch,
+        })
+        if (!applied.ok) return applied
+        if (!applied.configDirty && !applied.credentialsDirty) return { ok: true }
 
         const next = {
           ...state,
-          compute: { ...state.compute, salad: { org, project, tier } },
+          compute: { ...state.compute, salad: applied.value },
         }
         try {
-          if (credentialsDirty) await writeSaladCredentials(nextApiKey)
-          if (configDirty) await writeConfig(next)
+          if (applied.credentialsDirty) await writeSaladCredentials(applied.apiKey)
+          if (applied.configDirty) await writeConfig(next)
         } catch (error) {
           log.warn('保存 Salad 配置失败', String(error?.message ?? error).slice(0, 300))
           return { ok: false, code: 'internal_error', message: '设置保存失败，请检查应用数据目录权限' }
         }
         state = next
-        saladApiKey = nextApiKey
+        saladApiKey = applied.apiKey
         return { ok: true }
       })
     },

@@ -83,7 +83,7 @@ import {
   kernelLogs as directKernelLogs,
   kernelStatus as directKernelStatus,
   pushKernel as directPushKernel,
-} from '../server/kaggle-direct.js'
+} from '../server/kaggle/direct.js'
 import { PRESETS, presetById } from '../server/presets.js'
 import { LIMITS, OUTPAINT, UPSCALE, WORKSHOP } from '../shared/contract.js'
 import { downloadArtifact, fetchHealth, requestGenerate, requestLogs, submitGenerate, waitForJob } from '../server/remote.js'

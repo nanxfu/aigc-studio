@@ -20,6 +20,7 @@ import { promisify } from 'node:util'
 import { benchmarkModelById, matchGpuProfile } from '../../shared/gpu-benchmark.js'
 import { localGpuAssetOf, localGpuControlNetOf } from '../../shared/local-gpu-assets.js'
 import { createLogger } from '../log.js'
+import { isPlainObject } from '../utils/object.js'
 import { isIntegratedGpuName, pickPreferredDevice, probeLocalGpu } from './probe.js'
 
 const execFileAsync = promisify(execFile)
@@ -49,10 +50,6 @@ export const LOCAL_GPU_INTEGRATED_NO_TILING_VRAM_MB = 6144
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function clampInt(value, min, max, fallback) {
@@ -309,10 +306,15 @@ export async function collectLocalGpuBudget(config, { profile = null } = {}) {
   const vaeBytes = Number.isFinite(Number(config?.vaeBytes)) && Number(config.vaeBytes) > 0
     ? Number(config.vaeBytes)
     : await statBytes(config?.vaePath)
-  // ControlNet 只在任务带 control 时加载；预算按「可能要加载」计入，让 8GB 卡提前降档，
-  // 而不是在启用了线稿控制后才 OOM。非 SDXL / 未配置时恒为 0。
-  const controlNetBytes = localGpuControlNetOf(config?.defaultPreset || config?.presetId || '', config?.defaultVariantId || '')
-    ? Number(localGpuControlNetOf(config?.defaultPreset || config?.presetId || '', config?.defaultVariantId || '').bytes) || 0
+  // ControlNet 只在当前启动配置实际挂载了 `--control-net` 时计入显存预算；
+  // 常规文生图 / img2img 不加载 ControlNet（零常驻显存），避免把 8GB/12GB 显卡误判降档。
+  const controlNetAsset = config?.controlNetPath
+    ? localGpuControlNetOf(config?.defaultPreset || config?.presetId || '', config?.defaultVariantId || '')
+    : null
+  const controlNetBytes = config?.controlNetPath
+    ? (Number.isFinite(Number(config?.controlNetBytes)) && Number(config.controlNetBytes) > 0
+      ? Number(config.controlNetBytes)
+      : (await statBytes(config.controlNetPath)) || Number(controlNetAsset?.bytes) || 0)
     : 0
   return localGpuBudgetOf({
     modelBytes,

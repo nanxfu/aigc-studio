@@ -192,7 +192,6 @@ function samplingContractOf(preset) {
   return JSON.stringify([
     recipe(preset),
     (preset.precisionOptions || []).map(recipe),
-    (preset.variants || []).map(recipe),
   ])
 }
 

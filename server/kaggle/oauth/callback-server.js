@@ -5,7 +5,7 @@
  * 监听 127.0.0.1、把回跳 URL 解析成结构化结果（`parseCallback`）、回执 HTML，
  * 以及关闭服务时的「超时强关剩余连接」（`closeServer`）。
  *
- * 从 `lib/kaggle-oauth.js` 拆出：这里只管 HTTP 与端口，不碰登录状态机；
+ * 从旧版 Kaggle OAuth 聚合门面拆出：这里只管 HTTP 与端口，不碰登录状态机；
  * 校验 state、收敛成功/失败仍由 `./session.js` 决定（通过 `onRequest` / `onRequestError` 注入）。
  */
 

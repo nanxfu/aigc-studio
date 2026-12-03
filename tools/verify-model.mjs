@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 
 import { TIMEOUTS } from '../shared/contract.js'
 import { resolveHostRuntimePlan } from '../server/runtime-plans.js'
-import { downloadKernelOutput, kaggleUsername, kernelLogs, kernelStatus, pushKernel } from '../server/kaggle.js'
+import { downloadKernelOutput, kaggleUsername, kernelLogs, kernelStatus, pushKernel } from '../server/kaggle/cli.js'
 import { buildKernelFolder, randomSlug, removeKernelFolder } from '../server/kernel.js'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))

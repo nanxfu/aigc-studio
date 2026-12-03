@@ -17,7 +17,7 @@ import { LIMITS } from '../shared/contract.js'
 import { presetById } from '../shared/models.js'
 import { modelUsageLine, negativeGuidance, promptMaxCharsOf, promptStyleRule } from '../shared/models-guide.js'
 import { extractJsonObject } from './json.js'
-import { hasConfiguredLlm, invokeLlm } from './llm.js'
+import { hasConfiguredLlm, invokeLlm } from './host-llm.js'
 import { createLogger } from './log.js'
 
 const log = createLogger({ scope: 'enhance' })

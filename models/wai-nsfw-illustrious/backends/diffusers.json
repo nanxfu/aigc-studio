@@ -21,100 +21,443 @@
     ],
     "deviceMap": null
   },
-  "variants": [
+  "runtimePlanSchemaVersion": 1,
+  "editions": [
+    {
+      "id": "illustrious-gguf",
+      "source": {
+        "repo": "Coercer/waiNSFWIllustrious_v140_GGUF",
+        "revision": "ba8ff42c35042ee5ab719d7390ad442b60e03e9b",
+        "files": [
+          {
+            "path": "waiNSFWIllustrious_v140_Q8_0.gguf",
+            "bytes": 2736430048,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "9b71b471de72193fec8e2ba937859031c58452fb9a1dc7e3a3d72254396aa9b7"
+            }
+          },
+          {
+            "path": "waiNSFWIllustrious_v140_clip_l.safetensors",
+            "bytes": 123676324,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "f7e1ab01e62d61c16b5a4d405e2ac211e754090c172182cec66dd947d2851c76"
+            }
+          },
+          {
+            "path": "waiNSFWIllustrious_v140_clip_g.safetensors",
+            "bytes": 694726188,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "590704fc0c33c05184339cc6515b663a4a6286ac204e74b71ae068253dc5e9eb"
+            }
+          },
+          {
+            "path": "sdxl-vae-fp16-fix.safetensors",
+            "bytes": 334641162,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+            }
+          }
+        ]
+      },
+      "license": "Fair AI Public License 1.0-SD",
+      "licenseKind": "open",
+      "gated": false
+    },
+    {
+      "id": "illustrious-fp16",
+      "source": {
+        "repo": "Ine007/waiNSFWIllustrious_v140",
+        "revision": "597b3a43f33194abf0df44db060c7371c5da00a7",
+        "files": [
+          {
+            "path": "waiNSFWIllustrious_v140.safetensors",
+            "bytes": 6938040682,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "bdb59bac77d94ae7a55ff893170f9554c3f349e48a1b73c0c17c0b7c6f4d41a2"
+            }
+          },
+          {
+            "path": "sdxl-vae-fp16-fix.safetensors",
+            "bytes": 334641162,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+            }
+          }
+        ]
+      },
+      "license": "Fair AI Public License 1.0-SD",
+      "licenseKind": "open",
+      "gated": false
+    }
+  ],
+  "generationTiers": [
+    {
+      "id": "fast",
+      "label": {
+        "zh": "极速",
+        "en": "Fast"
+      },
+      "description": {
+        "zh": "Q8 极速档",
+        "en": "Q8 fast tier"
+      },
+      "default": true,
+      "editions": [
+        "illustrious-gguf"
+      ]
+    },
+    {
+      "id": "quality",
+      "label": {
+        "zh": "质量",
+        "en": "Quality"
+      },
+      "description": {
+        "zh": "FP16 原版质量档",
+        "en": "FP16 full quality tier"
+      },
+      "default": false,
+      "editions": [
+        "illustrious-fp16"
+      ]
+    }
+  ],
+  "runtimePlans": [
     {
       "id": "local-q8",
-      "mode": "fast",
-      "precisionTier": "q8",
-      "label": {
-        "zh": "高清 Q8 (3.88 GB)",
-        "en": "High Q8 (3.88 GB)"
-      },
-      "precision": "GGUF Q8_0",
-      "tier": "usable",
-      "steps": 26,
-      "stepRange": {
-        "min": 6,
-        "max": 40,
-        "step": 1,
-        "fast": 20,
-        "balanced": 26,
-        "fine": 34
-      },
-      "cfg": 6,
-      "cfgRange": {
-        "min": 1,
-        "max": 9
-      },
-      "runtime": "sd-cpp",
-      "downloadGb": 3.88,
-      "peakVramMb": null,
-      "providers": [
+      "revision": 1,
+      "editionId": "illustrious-gguf",
+      "tierIds": [
+        "fast"
+      ],
+      "providerIds": [
         "local-gpu"
       ],
-      "pipeline": {
-        "loader": "sdxl",
-        "base": "Coercer/waiNSFWIllustrious_v140_GGUF",
-        "dtype": "bf16",
-        "lora": null,
-        "scheduler": null,
-        "variant": "Q8_0",
-        "downloadGb": 3.88,
-        "deviceMap": null
+      "legacyVariantId": "local-q8",
+      "compatibility": {
+        "aliases": [
+          "local-q8"
+        ]
       },
-      "measured": {
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "wai-nsfw-illustrious",
+            "variantId": "local-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "wai-nsfw-illustrious",
+            "variantId": "local-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "wai-nsfw-illustrious",
+            "variantId": "local-q8",
+            "key": "clipLPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 26,
+        "cfg": 6,
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "scheduler": {
+          "sampleMethod": "euler_a",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 4800,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "local-q8",
+        "mode": "fast",
+        "precisionTier": "q8",
+        "label": {
+          "zh": "高清 Q8 (3.88 GB)",
+          "en": "High Q8 (3.88 GB)"
+        },
+        "precision": "GGUF Q8_0",
+        "tier": "usable",
+        "steps": 26,
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "cfg": 6,
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 3.88,
         "peakVramMb": null,
-        "loadSeconds": null,
-        "steadySeconds": null,
-        "downloadGb": null
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "Coercer/waiNSFWIllustrious_v140_GGUF",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q8_0",
+          "downloadGb": 3.88,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
       }
     },
     {
       "id": "quality-fp16",
-      "mode": "quality",
-      "precisionTier": "full",
-      "label": {
-        "zh": "原版 FP16 (6.94 GB)",
-        "en": "Full FP16 (6.94 GB)"
-      },
-      "precision": "FP16",
-      "tier": "usable",
-      "steps": 26,
-      "stepRange": {
-        "min": 6,
-        "max": 40,
-        "step": 1,
-        "fast": 20,
-        "balanced": 26,
-        "fine": 34
-      },
-      "cfg": 6,
-      "cfgRange": {
-        "min": 1,
-        "max": 9
-      },
-      "runtime": "sd-cpp",
-      "downloadGb": 7.27,
-      "peakVramMb": null,
-      "providers": [
+      "revision": 1,
+      "editionId": "illustrious-fp16",
+      "tierIds": [
+        "quality"
+      ],
+      "providerIds": [
         "local-gpu"
       ],
-      "pipeline": {
-        "loader": "sdxl",
-        "base": "Ine007/waiNSFWIllustrious_v140",
-        "dtype": "fp16",
-        "lora": null,
-        "scheduler": null,
-        "variant": "FP16",
-        "downloadGb": 7.27,
-        "deviceMap": null
+      "legacyVariantId": "quality-fp16",
+      "compatibility": {
+        "aliases": [
+          "quality-fp16"
+        ]
       },
-      "measured": {
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "wai-nsfw-illustrious",
+            "variantId": "quality-fp16",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "wai-nsfw-illustrious",
+            "variantId": "quality-fp16",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "wai-nsfw-illustrious",
+            "variantId": "quality-fp16",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 26,
+        "cfg": 6,
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "scheduler": {
+          "sampleMethod": "euler_a",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 7500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "quality-fp16",
+        "mode": "quality",
+        "precisionTier": "full",
+        "label": {
+          "zh": "原版 FP16 (6.94 GB)",
+          "en": "Full FP16 (6.94 GB)"
+        },
+        "precision": "FP16",
+        "tier": "usable",
+        "steps": 26,
+        "stepRange": {
+          "min": 6,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 26,
+          "fine": 34
+        },
+        "cfg": 6,
+        "cfgRange": {
+          "min": 1,
+          "max": 9
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 7.27,
         "peakVramMb": null,
-        "loadSeconds": null,
-        "steadySeconds": null,
-        "downloadGb": null
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "Ine007/waiNSFWIllustrious_v140",
+          "dtype": "fp16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "FP16",
+          "downloadGb": 7.27,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
       }
     }
-  ]
+  ],
+  "runtimePolicy": {
+    "local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Migrated from the retired top-level variants projection; presentation now lives beside the owning runtime plan."
+      }
+    },
+    "quality-fp16": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+      }
+    }
+  }
 }

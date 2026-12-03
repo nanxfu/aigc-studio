@@ -17,9 +17,9 @@
  */
 
 import { PROVIDER_IDS, PROVIDERS } from '../../shared/contract.js'
-import { ColabProvider } from '../colab/provider.js'
+import { createColabProvider } from '../colab/provider.js'
 import { createCloudApiProvider } from './cloud-api.js'
-import { KaggleProvider } from './kaggle.js'
+import { createKaggleProvider } from './kaggle.js'
 import { createLocalGpuProvider } from './local-gpu.js'
 import { createPrivateWorkerProvider } from './private-worker.js'
 import { createSaladProvider } from './salad.js'
@@ -90,9 +90,9 @@ export function instanceLostMessage(providerId) {
 export function createProvider(id, { ctx, deps = {}, log, manager = null, options = {} } = {}) {
   switch (id) {
     case 'kaggle':
-      return new KaggleProvider({ ctx, deps, log, manager })
+      return createKaggleProvider({ ctx, deps, log, manager })
     case 'colab':
-      return new ColabProvider({ ctx, log, manager, options })
+      return createColabProvider({ ctx, log, manager, options })
     case 'private-worker':
       return createPrivateWorkerProvider({ ctx, log, manager, options })
     case 'local-gpu':

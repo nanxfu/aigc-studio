@@ -15,6 +15,7 @@ import { referenceListOf, referenceMaxCount } from '../../logic/reference.js'
 import { filesOf, hasFilePayload, hasWorkDragPayload, workDragPathOf } from '../drag.js'
 import { CHAT_REF_ACCEPT, ChatReferenceBar } from '../ChatReferenceBar.jsx'
 import { Icon } from '../icons.jsx'
+import { chatSendRef } from '../studioDomRefs.js'
 
 function entryMatchesPath(entry, path) {
   if (!path) return Boolean(entry)
@@ -267,6 +268,7 @@ export function ChatComposer(props) {
             {canStop ? (
               <button
                 type="button"
+                ref={chatSendRef}
                 className="ofs-chat-send ofs-chat-stop"
                 onClick={stopAgent}
                 aria-label={t('studio.chat.agent.stop')}
@@ -277,6 +279,7 @@ export function ChatComposer(props) {
             ) : (
               <button
                 type="button"
+                ref={chatSendRef}
                 className="ofs-chat-send"
                 onClick={onSend}
                 disabled={sending || interpreting || draft.trim().length === 0 || locked}

@@ -22,6 +22,7 @@ import {
 } from '../shared/validation.js'
 import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
 import { META_DIR, workspaceRoot } from './paths.js'
+import { isPlainObject } from './utils/object.js'
 
 export { defaultUiState, normalizeUiStatePatch }
 
@@ -33,10 +34,6 @@ const serialize = createSerialQueue()
 /** 界面状态文件的绝对路径。 */
 export function uiStatePath(ctx) {
   return join(workspaceRoot(ctx), META_DIR, UI_STATE_FILE)
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function hasOwn(value, key) {

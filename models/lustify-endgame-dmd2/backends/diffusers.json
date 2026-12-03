@@ -21,194 +21,792 @@
     ],
     "deviceMap": null
   },
-  "variants": [
+  "runtimePlanSchemaVersion": 1,
+  "editions": [
+    {
+      "id": "dmd2",
+      "source": {
+        "repo": "xxxpo13/LUSTIFY_SDXL",
+        "revision": "48c860f06d94174fb8e1469477630b53a8f16660",
+        "files": [
+          {
+            "path": "lustifySDXLNSFW_endgameDMD2.safetensors",
+            "bytes": 6938066874,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "d6507210883702affe8ca166274ef9b1bb3a7c45e331a56825712d794d756e89"
+            }
+          },
+          {
+            "path": "sdxl-vae-fp16-fix.safetensors",
+            "bytes": 334641162,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+            }
+          }
+        ]
+      },
+      "license": "CreativeML OpenRAIL++-M",
+      "licenseKind": "open",
+      "gated": false
+    },
+    {
+      "id": "endgame",
+      "source": {
+        "repo": "xxxpo13/LUSTIFY_SDXL",
+        "revision": "48c860f06d94174fb8e1469477630b53a8f16660",
+        "files": [
+          {
+            "path": "lustifySDXLNSFW_endgame.safetensors",
+            "bytes": 6938043264,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "8c7b3ca29623c55c876fea72723ab5d464d8606c60056caae40cfbc173beb1f1"
+            }
+          },
+          {
+            "path": "sdxl-vae-fp16-fix.safetensors",
+            "bytes": 334641162,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+            }
+          }
+        ]
+      },
+      "license": "CreativeML OpenRAIL++-M",
+      "licenseKind": "open",
+      "gated": false
+    },
+    {
+      "id": "endgame-gguf",
+      "source": {
+        "repo": "nanxfu/lustify-endgame-gguf",
+        "revision": "3696b14313d923f29c4eb4281e401902a7e7cb3f",
+        "files": [
+          {
+            "path": "lustify-endgame-Q8_0.gguf",
+            "bytes": 4180189536,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "7a80f52c8fa54aeaf883ceabf53479ccd11458397405ca5cbd147dccf96f81ab"
+            }
+          },
+          {
+            "path": "sdxl-vae-fp16-fix.safetensors",
+            "bytes": 334641162,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
+            }
+          },
+          {
+            "path": "lustify-endgame-Q4_K.gguf",
+            "bytes": 2797755680,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "d28ede7cc215d57e3a751f31a825e56fa4e0ff4cab8efd8f7e636cb984cf6a21"
+            }
+          }
+        ]
+      },
+      "license": "CreativeML OpenRAIL++-M",
+      "licenseKind": "open",
+      "gated": false
+    }
+  ],
+  "generationTiers": [
+    {
+      "id": "fast",
+      "label": {
+        "zh": "极速",
+        "en": "Fast"
+      },
+      "description": {
+        "zh": "DMD2 6 步极速档",
+        "en": "Six-step DMD2 fast tier"
+      },
+      "default": true,
+      "editions": [
+        "dmd2"
+      ]
+    },
+    {
+      "id": "quality",
+      "label": {
+        "zh": "质量",
+        "en": "Quality"
+      },
+      "description": {
+        "zh": "Endgame 原版质量档",
+        "en": "Endgame full quality tier"
+      },
+      "default": false,
+      "editions": [
+        "endgame",
+        "endgame-gguf"
+      ]
+    }
+  ],
+  "runtimePlans": [
     {
       "id": "local-fp16",
-      "mode": "fast",
-      "precisionTier": "full",
-      "label": {
-        "zh": "Endgame DMD2 无损 (FP16 · 6.94 GB)",
-        "en": "Endgame DMD2 Full (FP16 · 6.94 GB)"
-      },
-      "precision": "FP16",
-      "tier": "fast",
-      "steps": 6,
-      "stepRange": {
-        "min": 4,
-        "max": 12,
-        "step": 1,
-        "fast": 6,
-        "balanced": 6,
-        "fine": 8
-      },
-      "cfg": 1.5,
-      "cfgRange": {
-        "min": 1,
-        "max": 2.5
-      },
-      "runtime": "sd-cpp",
-      "downloadGb": 7.27,
-      "peakVramMb": null,
-      "providers": [
+      "revision": 1,
+      "editionId": "dmd2",
+      "tierIds": [
+        "fast"
+      ],
+      "providerIds": [
         "local-gpu"
       ],
-      "pipeline": {
-        "loader": "sdxl",
-        "base": "xxxpo13/LUSTIFY_SDXL",
-        "dtype": "fp16",
-        "lora": null,
-        "scheduler": null,
-        "variant": "FP16",
-        "downloadGb": 7.27,
-        "deviceMap": null
+      "legacyVariantId": "local-fp16",
+      "compatibility": {
+        "aliases": [
+          "local-fp16"
+        ]
       },
-      "measured": {
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "local-fp16",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "local-fp16",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "local-fp16",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 6,
+        "cfg": 1.5,
+        "stepRange": {
+          "min": 4,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 6,
+          "fine": 8
+        },
+        "cfgRange": {
+          "min": 1,
+          "max": 2.5
+        },
+        "scheduler": {
+          "sampleMethod": "lcm",
+          "scheduler": "exponential"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 7500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "local-fp16",
+        "mode": "fast",
+        "precisionTier": "full",
+        "label": {
+          "zh": "Endgame DMD2 无损 (FP16 · 6.94 GB)",
+          "en": "Endgame DMD2 Full (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "tier": "fast",
+        "steps": 6,
+        "stepRange": {
+          "min": 4,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 6,
+          "fine": 8
+        },
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 2.5
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 7.27,
         "peakVramMb": null,
-        "loadSeconds": null,
-        "steadySeconds": null,
-        "downloadGb": null
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "xxxpo13/LUSTIFY_SDXL",
+          "dtype": "fp16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "FP16",
+          "downloadGb": 7.27,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
       }
     },
     {
       "id": "quality-fp16",
-      "mode": "quality",
-      "precisionTier": "full",
-      "label": {
-        "zh": "Lustify Endgame 原版 (FP16 · 6.94 GB)",
-        "en": "Lustify Endgame Full (FP16 · 6.94 GB)"
-      },
-      "precision": "FP16",
-      "tier": "usable",
-      "steps": 25,
-      "stepRange": {
-        "min": 18,
-        "max": 40,
-        "step": 1,
-        "fast": 20,
-        "balanced": 25,
-        "fine": 35
-      },
-      "cfg": 5,
-      "cfgRange": {
-        "min": 3,
-        "max": 8
-      },
-      "runtime": "sd-cpp",
-      "downloadGb": 7.27,
-      "peakVramMb": null,
-      "providers": [
+      "revision": 1,
+      "editionId": "endgame",
+      "tierIds": [
+        "quality"
+      ],
+      "providerIds": [
         "local-gpu"
       ],
-      "pipeline": {
-        "loader": "sdxl",
-        "base": "xxxpo13/LUSTIFY_SDXL",
-        "dtype": "fp16",
-        "lora": null,
-        "scheduler": null,
-        "variant": "FP16",
-        "downloadGb": 7.27,
-        "deviceMap": null
+      "legacyVariantId": "quality-fp16",
+      "compatibility": {
+        "aliases": [
+          "quality-fp16"
+        ]
       },
-      "measured": {
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-fp16",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-fp16",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-fp16",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 25,
+        "cfg": 5,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "scheduler": {
+          "sampleMethod": "dpm++2m",
+          "scheduler": "karras"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 7500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "quality-fp16",
+        "mode": "quality",
+        "precisionTier": "full",
+        "label": {
+          "zh": "Lustify Endgame 原版 (FP16 · 6.94 GB)",
+          "en": "Lustify Endgame Full (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "tier": "usable",
+        "steps": 25,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 7.27,
         "peakVramMb": null,
-        "loadSeconds": null,
-        "steadySeconds": null,
-        "downloadGb": null
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "xxxpo13/LUSTIFY_SDXL",
+          "dtype": "fp16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "FP16",
+          "downloadGb": 7.27,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
       }
     },
     {
       "id": "quality-q8",
-      "mode": "quality",
-      "precisionTier": "q8",
-      "label": {
-        "zh": "Lustify Endgame 原版 (Q8_0 · 4.18 GB)",
-        "en": "Lustify Endgame Full (Q8_0 · 4.18 GB)"
-      },
-      "precision": "GGUF Q8_0",
-      "tier": "usable",
-      "steps": 25,
-      "stepRange": {
-        "min": 18,
-        "max": 40,
-        "step": 1,
-        "fast": 20,
-        "balanced": 25,
-        "fine": 35
-      },
-      "cfg": 5,
-      "cfgRange": {
-        "min": 3,
-        "max": 8
-      },
-      "runtime": "sd-cpp",
-      "downloadGb": 4.51,
-      "peakVramMb": null,
-      "providers": [
+      "revision": 1,
+      "editionId": "endgame-gguf",
+      "tierIds": [
+        "quality"
+      ],
+      "providerIds": [
         "local-gpu"
       ],
-      "pipeline": {
-        "loader": "sdxl",
-        "base": "nanxfu/lustify-endgame-gguf",
-        "dtype": "bf16",
-        "lora": null,
-        "scheduler": null,
-        "variant": "Q8_0",
-        "downloadGb": 4.51,
-        "deviceMap": null
+      "legacyVariantId": "quality-q8",
+      "compatibility": {
+        "aliases": [
+          "quality-q8"
+        ]
       },
-      "measured": {
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-q8",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 25,
+        "cfg": 5,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "scheduler": {
+          "sampleMethod": "dpm++2m",
+          "scheduler": "karras"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 4600,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "quality-q8",
+        "mode": "quality",
+        "precisionTier": "q8",
+        "label": {
+          "zh": "Lustify Endgame 原版 (Q8_0 · 4.18 GB)",
+          "en": "Lustify Endgame Full (Q8_0 · 4.18 GB)"
+        },
+        "precision": "GGUF Q8_0",
+        "tier": "usable",
+        "steps": 25,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 4.51,
         "peakVramMb": null,
-        "loadSeconds": null,
-        "steadySeconds": null,
-        "downloadGb": null
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "nanxfu/lustify-endgame-gguf",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q8_0",
+          "downloadGb": 4.51,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
       }
     },
     {
       "id": "quality-q4",
-      "mode": "quality",
-      "precisionTier": "q4",
-      "label": {
-        "zh": "Lustify Endgame 原版 (Q4_K · 2.8 GB)",
-        "en": "Lustify Endgame Full (Q4_K · 2.8 GB)"
-      },
-      "precision": "GGUF Q4_K",
-      "tier": "usable",
-      "steps": 25,
-      "stepRange": {
-        "min": 18,
-        "max": 40,
-        "step": 1,
-        "fast": 20,
-        "balanced": 25,
-        "fine": 35
-      },
-      "cfg": 5,
-      "cfgRange": {
-        "min": 3,
-        "max": 8
-      },
-      "runtime": "sd-cpp",
-      "downloadGb": 3.13,
-      "peakVramMb": null,
-      "providers": [
+      "revision": 1,
+      "editionId": "endgame-gguf",
+      "tierIds": [
+        "quality"
+      ],
+      "providerIds": [
         "local-gpu"
       ],
-      "pipeline": {
-        "loader": "sdxl",
-        "base": "nanxfu/lustify-endgame-gguf",
-        "dtype": "bf16",
-        "lora": null,
-        "scheduler": null,
-        "variant": "Q4_K",
-        "downloadGb": 3.13,
-        "deviceMap": null
+      "legacyVariantId": "quality-q4",
+      "compatibility": {
+        "aliases": [
+          "quality-q4"
+        ]
       },
-      "measured": {
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "splitDiffusion": false
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-q4",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-q4",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "lustify-endgame-dmd2",
+            "variantId": "quality-q4",
+            "key": "modelPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 25,
+        "cfg": 5,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "scheduler": {
+          "sampleMethod": "dpm++2m",
+          "scheduler": "karras"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 3200,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "quality-q4",
+        "mode": "quality",
+        "precisionTier": "q4",
+        "label": {
+          "zh": "Lustify Endgame 原版 (Q4_K · 2.8 GB)",
+          "en": "Lustify Endgame Full (Q4_K · 2.8 GB)"
+        },
+        "precision": "GGUF Q4_K",
+        "tier": "usable",
+        "steps": 25,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 3.13,
         "peakVramMb": null,
-        "loadSeconds": null,
-        "steadySeconds": null,
-        "downloadGb": null
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "nanxfu/lustify-endgame-gguf",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q4_K",
+          "downloadGb": 3.13,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
       }
     }
-  ]
+  ],
+  "runtimePolicy": {
+    "local-fp16": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Migrated from the retired top-level variants projection; presentation now lives beside the owning runtime plan."
+      }
+    },
+    "quality-fp16": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+      }
+    },
+    "quality-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 2,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+      }
+    },
+    "quality-q4": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 3,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Migrated from the former top-level variants projection; execution data retained in the plan presentation."
+      }
+    }
+  }
 }

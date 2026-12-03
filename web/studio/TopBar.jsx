@@ -22,6 +22,7 @@ import { ProviderIcon } from './settings/providerIcons.jsx'
 import { StudioIcon } from './StudioIcon.jsx'
 import { UpdateEntry } from './UpdateEntry.jsx'
 import { WindowControls } from './WindowControls.jsx'
+import { queueTargetRef } from './studioDomRefs.js'
 
 /** 接收 { t, ui, compute, form, library }；ui/compute/form/library 是领域对象。 */
 export function TopBar(props) {
@@ -119,6 +120,10 @@ export function TopBar(props) {
   const pillRef = React.useRef(null)
   const queueWrapRef = React.useRef(null)
   const queueBtnRef = React.useRef(null)
+  const setQueueButtonRef = React.useCallback((node) => {
+    queueBtnRef.current = node
+    queueTargetRef(node)
+  }, [])
   const tabsRef = React.useRef(null)
   const creationMenuRef = React.useRef(null)
   const creationTriggerRef = React.useRef(null)
@@ -683,7 +688,7 @@ export function TopBar(props) {
           {showQueue ? (
             <div className="ofs-pill-wrap ofs-queue-wrap" ref={queueWrapRef}>
               <button
-                ref={queueBtnRef}
+                ref={setQueueButtonRef}
                 type="button"
                 className={`ofs-queue-btn${pendingJobs.length + downloadActiveCount > 0 ? ' is-busy' : ''}${compute.queueNotice ? ' is-stalled' : ''}`}
                 data-queue-target="true"

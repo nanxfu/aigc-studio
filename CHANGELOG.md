@@ -9,6 +9,15 @@
 - 本机按需切换共享 ControlNet Union ProMax 权重（固定字节数 + SHA-256），提供独立准备入口；常规任务不挂 `--control-net`。云端按需加载 `ControlNetUnionModel` 并通过 `from_pipe` 复用 SDXL 底座。
 - 验证：模型/契约生成与校验通过、本机 GPU 离线回归全通过、Worker 787/787、前端生产构建通过。真实 SDXL + ProMax 出图画质与 8/12/16GB 显存峰值仍需 GPU 实机验收。
 
+### 代码审计 Phase 2 架构整改（2026-12-04）
+
+- P2-1：15 款模型完成 Core+Extension 迁移与四份按端投影；移除旧 `variants` / `legacyVariantsOf` 兼容层，`shared/variants.js` 改由 `runtimePlans[].presentation` 与本机资产清单构建，Host 变体清单单源化。
+- P2-2：依赖精确固定或 `minVersion` 下界协商；Worker `/health` 上报 `execution_environment`；每次结果附带 `executionReport` 并写入 `meta.json` 与 `/history`。
+- P2-3：`queue.js`（submit/dispatcher/progress/retention）、`app.js`（runtime/session bridge/routes）、`app-config.js`（1,438→776 行，按域拆分）与 `session.js`（Provider 能力钩子）完成拆分；顶层 `kaggle*.js` 迁入 `server/kaggle/`，`server/llm.js` 改名 `server/host-llm.js`，`isPlainObject` 单源到 `server/utils/object.js`。
+- P2-4：`Workshop.jsx` 2,711→1,957 行（pixels/perception/depthFx/export 四个域 hook + 叶子画布，视差 rAF 下沉）；`useStudio` 引入 HostState 上下文、DOM ref 注册表与 400ms 草稿防抖；`/api/state` 轮询单源；`depthFxWebGPU` / `relightWebGPU` 共用 `webgpuContext.js`。
+- P2-5：Electron `main.mjs` 拆分、`port=0` 启动、异步轮转日志、`docs/ARCHITECTURE.md` 同步；真实打包 `npm run pack` 与 `npm run test:packaged` 10/10 通过。
+- 验证：`models:check` / `contract:check` / `test:contract`（5/5）通过，Host 63/63、Worker 787/787、本机 GPU 全通过、`build:web` 通过；客户端 37/42，剩余 5 项为改造前既有基线失败。真实 GPU 显存/OOM、WebGPU/WebGL 设备切换与 Salad/Private Worker 镜像升级仍需实机验收。
+
 ### 代码审计 Phase 0 / Phase 1 整改（2026-12-03）
 
 - Phase 0 十项高危问题清零：HTML 不再暴露 Bearer Token（浏览器改用一次性票据换 Token）、本机 GPU 参数/进度/磁盘门槛修复、工作区切换事务化并同步队列/设置/日志/runtime.json、多风格 LoRA 与 Flux2 主 LoRA 修复、PID 身份校验、作品库读失败拒写、Provider 探测分流，以及 Electron 15 秒关停预算。

@@ -10,6 +10,7 @@
 import React from 'react'
 
 import { canAnimatePresence } from './hooks/usePresence.js'
+import { getReferenceSlot } from './studioDomRefs.js'
 
 const FLY_DURATION_MS = 580
 const FLY_FALLBACK_MS = 680
@@ -17,14 +18,7 @@ const FLIGHT_END_OFFSET = 0.74
 const FLIGHT_STEPS = 8
 
 function findReferenceCell(path) {
-  if (!path || typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return null
-  const nodes = document.querySelectorAll('[data-ref-path]')
-  for (const node of nodes) {
-    if (node && typeof node.getAttribute === 'function' && node.getAttribute('data-ref-path') === path) {
-      return node
-    }
-  }
-  return null
+  return getReferenceSlot(path)
 }
 
 function lerp(start, end, t) {

@@ -1,9 +1,9 @@
 /**
- * 底层 Kaggle JSON API HTTP 客户端与本地凭据管理。
+ * 底层 Kaggle JSON API HTTP 客户端与本地凭据管理（`server/kaggle/client.js`）。
  *
- * 与传输层实现（`lib/kaggle-direct.js`）及浏览器 OAuth 登录管理器（`lib/kaggle-oauth.js`）解耦：
+ * 与传输层实现（`server/kaggle/direct.js`）及浏览器 OAuth 登录管理器（`server/kaggle/oauth`）解耦：
  * 两者共用本模块的凭据路径、读写、过期判定、Bearer/Basic 候选解析、Token 续期/自省与
- * `kaggleApiRequest`，消除 `kaggle-oauth -> kaggle-direct` 的反向依赖。
+ * `kaggleApiRequest`，消除 `oauth -> direct` 的反向依赖。
  *
  * 协议基准见本机 `kaggle` 2.2.5 / `kagglesdk` 0.1.38 源码：
  *  - 请求地址：`POST https://api.kaggle.com/v1/<service>/<Method>`
@@ -16,11 +16,12 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { TIMEOUTS } from '../shared/contract.js'
-import { writeFileAtomic } from './fs-atomic.js'
-import { createLogger } from './log.js'
-import { httpText } from './net.js'
-import { logText } from './redact.js'
+import { TIMEOUTS } from '../../shared/contract.js'
+import { writeFileAtomic } from '../fs-atomic.js'
+import { createLogger } from '../log.js'
+import { httpText } from '../net.js'
+import { logText } from '../redact.js'
+import { isPlainObject } from '../utils/object.js'
 
 const log = createLogger({ scope: 'kaggle' })
 
@@ -42,10 +43,6 @@ const EXPIRY_SKEW_MS = 30 * 60 * 1000
 
 function errorType(error) {
   return String(error?.name ?? error?.code ?? (error instanceof Error ? 'Error' : typeof error))
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
 function nonEmptyString(value) {

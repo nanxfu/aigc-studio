@@ -2,7 +2,7 @@
 /**
  * Kaggle 直连客户端（v0.9 M2）的离线回归：不联网、不执行外部命令。
  *
- * 协议基准：本机 `kaggle` CLI 2.2.5 / `kagglesdk` 0.1.38 源码（见 server/kaggle-direct.js 顶部注释）：
+ * 协议基准：本机 `kaggle` CLI 2.2.5 / `kagglesdk` 0.1.38 源码（见 server/kaggle/direct.js 顶部注释）：
  *  - `POST https://api.kaggle.com/v1/<service>.<Service>/<Method>`，JSON 为 camelCase；
  *  - Python `timedelta` 序列化为 `<seconds>.<nanos>s`（Quota 的 timeUsed / totalTimeAllowed）；
  *  - 401/403 → auth_required，网络层异常 → unknown。
@@ -35,7 +35,7 @@ import {
   pushKernel,
   readCredentialsFile,
   simplifyKernelLog,
-} from '../server/kaggle-direct.js'
+} from '../server/kaggle/direct.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()

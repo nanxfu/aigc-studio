@@ -157,9 +157,13 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
         }
       }
       constrain(parameters)
-      // 工具说明也内嵌静态目录，必须一并移除，避免与本轮核验目录矛盾。
-      const description = tool.description.replace(/\n可用模型（presetId[\s\S]*?(?=\n内置风格 LoRA|$)/,
-        '\n模型选择仅以本轮系统提示中的账号可用目录为准；不要根据历史工具目录猜测模型。')
+      // 工具说明内嵌的静态目录按结构化片段移除，避免与本轮核验目录矛盾。
+      const description = Array.isArray(tool.descriptionParts) && tool.descriptionParts.length > 0
+        ? `${tool.descriptionParts
+          .filter((part) => part.id !== 'modelCatalog')
+          .map((part) => part.text)
+          .join('')}\n模型选择仅以本轮系统提示中的账号可用目录为准；不要根据历史工具目录猜测模型。`
+        : tool.description
       return { ...tool, description, parameters }
     })
     const agentMessages = toAgentMessages(input.messages, target.model)

@@ -24,6 +24,7 @@ import { imageSizeOf, normalizeMaskImage, resizePngPreview } from './mask.js'
 import { createLogger } from '../log.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan } from '../runtime-plans.js'
+import { isPlainObject } from '../utils/object.js'
 import { verifyLocalRuntimePlan } from './plan.js'
 
 const defaultLog = createLogger({ scope: 'local-gpu' })
@@ -35,10 +36,6 @@ const IMAGE_DATA_URL_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i
 const REFERENCE_LIMIT_MB = Math.round((LIMITS.reference.maxBytes / 1024 / 1024) * 10) / 10
 const NATIVE_REFERENCE_LIMIT_MB = Math.round((LIMITS.referenceImages.maxBytes / 1024 / 1024) * 10) / 10
 const MASK_LIMIT_MB = Math.round((LIMITS.mask.maxBytes / 1024 / 1024) * 10) / 10
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 function finiteNumber(value) {
   if (value === null || value === undefined || typeof value === 'boolean') return null

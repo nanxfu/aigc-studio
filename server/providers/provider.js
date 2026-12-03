@@ -81,6 +81,12 @@ export class ProviderError extends Error {
  *   重启补清理：只凭落盘记录释放上一次进程留下的实例，不依赖会话状态机。
  * @property {(run: object, handle: object, options?: object) => Promise<string | null>} readLogs
  *   可选能力；不支持时返回 null。
+ * @property {(result: object, context: { phase: 'abandon'|'stop' }) => object | null} [releaseFailure]
+ *   释放未确认时由 provider 给出是否中止切换、展示文案与错误码。
+ * @property {object} [sessionLabels] 状态机展示文案（provisioning / handshake / waitingEndpoint / stopped*）。
+ * @property {(record: object) => object | null} [handleFromRecord] 从会话记录恢复 provider 私有句柄。
+ * @property {(manager: object, handle: object) => Promise<void>} [cleanupRejectedProvision]
+ *   启动作废后由 provider 释放已经申请到的实例。
  */
 
 /**

@@ -8,7 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SessionManager } from '../server/session.js'
-import * as kaggle from '../server/kaggle-direct.js'
+import * as kaggle from '../server/kaggle/direct.js'
 import { downloadArtifact, fetchHealth, requestLogs, submitGenerate, waitForJob } from '../server/remote.js'
 import { inspectGlb } from '../server/mesh3d.js'
 

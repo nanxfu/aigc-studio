@@ -198,10 +198,12 @@ Host 将其写入作品 `meta.json.executionReport` 并在 `/history` 透传，�
 
 ## 7. Web Client（web/）
 
-- `web/studio/useStudio.js` 是状态编排层；`useHostState.js` 是 `/api/state` 单次轮询源，
-  其他 Hook 不得独立再起轮询；
+- `web/studio/useStudio.js` 是状态编排层；`HostStateContext.js` 包装 `useHostState.js`
+  作为 `/api/state` 唯一轮询源，`useUpdate` / `useStudioUi` 只投影其状态；
 - 模型目录只读 UI 投影；本机资产查询走 `shared/local-gpu-ui.js`；
-- 工坊（`web/studio/workshop/`）分离像素工具、深度/重打光 WebGPU/WebGL 渲染与导出；
+- 工坊（`web/studio/workshop/`）按 `useWorkshop{Pixels,Perception,DepthFx,Export}` 拆分，
+  视差逐帧更新收敛在 `WorkshopSpatialPreview` 叶子；深度/重打光共用
+  `web/logic/webgpuContext.js` 的 device/纹理生命周期；
   所有 GPU 资源在组件卸载或切离工具时 `dispose()`；
 - ONNX 推理 Worker 使用容量 1~2 的会话 LRU，推理结束释放输入/输出张量；
 - 所有 `fetch` 统一走 `web/api/`，自动附带鉴权头；SSE 解析兼容 `\r\n\r\n` 与 `\n\n`。

@@ -12,7 +12,7 @@
  * 安全约束：code / code_verifier / access_token / refresh_token 绝不进入日志、错误文本与对外视图；
  * 对外 `view()` 只有契约 `KAGGLE_LOGIN` 的字段。
  *
- * 从 `lib/kaggle-oauth.js` 拆出：授权请求构造在 `./pkce.js`，浏览器拉起在 `./browser.js`，
+ * 从旧版 Kaggle OAuth 聚合门面拆出：授权请求构造在 `./pkce.js`，浏览器拉起在 `./browser.js`，
  * 回环回调接收在 `./callback-server.js`；本文件只保留状态机与令牌交换。
  */
 
@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 
 import { KAGGLE_LOGIN, TIMEOUTS } from '../../../shared/contract.js'
-import { introspectAccessToken, kaggleApiRequest, kagglePaths, writeCredentialsFile } from '../../kaggle-client.js'
+import { introspectAccessToken, kaggleApiRequest, kagglePaths, writeCredentialsFile } from '../client.js'
 import { createLogger } from '../../log.js'
 import { canOpenBrowser, createDefaultBrowserOpener } from './browser.js'
 import {

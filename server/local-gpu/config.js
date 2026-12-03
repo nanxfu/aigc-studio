@@ -23,6 +23,7 @@ import {
   LOCAL_GPU_VARIANT_ASSETS,
   localGpuEngineOf,
 } from '../../shared/local-gpu-assets.js'
+import { isPlainObject } from '../utils/object.js'
 
 const EXTRA_MODEL_PATH_KEYS = Object.freeze(['clipLPath', 'clipGPath', 't5xxlPath', 'llmPath', 'llmVisionPath', 'tokenizerPath'])
 /** SDXL Union ProMax 是跨预设共享的可选控制权重，不参与模型完整性判定。 */
@@ -43,10 +44,6 @@ const DEFAULTS = Object.freeze({
   offloadToCpu: null,
   extraArgs: [],
 })
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
 
 function cleanString(value) {
   return typeof value === 'string' ? value.trim() : ''

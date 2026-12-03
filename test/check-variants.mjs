@@ -14,6 +14,7 @@ import { PRESETS } from '../shared/models.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
 import { cfgGuidanceOf, stepModeOf, stepTierOf } from '../shared/models-guide.js'
 import { localGpuAssetOf, localGpuAssetsForPreset } from '../shared/local-gpu-assets.js'
+import { variantProfilesOf } from '../shared/runtime-plan-schema.js'
 import {
   AUTO_VARIANT_ID,
   FULL_VARIANT_ID,
@@ -134,6 +135,31 @@ await check('公开快照只暴露 precisionOptions，不泄露 pipeline / varia
 
   const plain = PUBLIC_PRESETS.find((item) => item.id === 'sdxl-lightning')
   assert.equal(Object.hasOwn(plain, 'precisionOptions'), false)
+})
+
+await check('旧 variants 已移除，公开精度选项由 runtimePlans / backends 单源派生', () => {
+  for (const preset of PRESETS) {
+    assert.equal(Object.hasOwn(preset, 'variants'), false, `${preset.id} still exposes legacy variants`)
+    const profiles = variantProfilesOf(preset) ?? []
+    const planIds = new Set(profiles.map((item) => item.id))
+    const localIds = new Set(localGpuAssetsForPreset(preset.id)
+      .filter((asset) => asset.available && asset.variantId)
+      .map((asset) => asset.variantId))
+    for (const profile of profiles) {
+      const plan = preset.runtimePlans.find((item) => (
+        item.presentation?.id === profile.id
+      ))
+      assert.ok(plan, `${preset.id}/${profile.id} has no owning runtime plan`)
+      assert.ok(plan.compatibility.aliases.includes(profile.id), `${preset.id}/${profile.id} is not a compatibility alias`)
+      for (const field of ['steps', 'cfg', 'stepRange', 'cfgRange']) {
+        if (field in profile) assert.deepEqual(profile[field], plan.sampling[field], `${preset.id}/${profile.id}.${field} presentation drift`)
+      }
+    }
+    for (const option of precisionOptionsOf(preset)) {
+      if (option.id === FULL_VARIANT_ID) continue
+      assert.ok(planIds.has(option.id) || localIds.has(option.id), `${preset.id}/${option.id} has no runtime plan or backend asset`)
+    }
+  }
 })
 
 await check('客户端请求体透传 variantId，空值不写字段', () => {

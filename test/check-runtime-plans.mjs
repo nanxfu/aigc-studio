@@ -5,7 +5,7 @@ import { PROVIDER_IDS } from '../shared/contract.js'
 import { PRESETS } from '../shared/models.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
 import { localGpuAssetOf } from '../shared/local-gpu-assets.js'
-import { legacyVariantsOf, validateRuntimePlanModel } from '../shared/runtime-plan-schema.js'
+import { validateRuntimePlanModel, variantProfilesOf } from '../shared/runtime-plan-schema.js'
 import { resolveRuntimePlan, runtimePlanFilesOf } from '../shared/runtime-plans.js'
 import { resolveVariant } from '../shared/variants.js'
 import { loadModels, renderGenerated } from '../tools/build-assets.mjs'
@@ -115,7 +115,7 @@ await check('校验拒绝缺失字段、重复ID、悬空引用和多个默认�
   failMutation((m) => { m.generationTiers[0].default = false }, /exactly one/)
   failMutation((m) => { m.runtimePlans[0].tierIds = ['missing'] }, /unknown reference/)
   failMutation((m) => { m.generationTiers[1].editions = ['distilled'] }, /edition not allowed/)
-  failMutation((m) => { m.variants = [{}] }, /derive variants/)
+  failMutation((m) => { m.variants = [{}] }, /top-level variants/)
 })
 await check('校验拒绝浮动revision、伪造hash、越界采样、别名冲突和未验证默认', () => {
   failMutation((m) => { m.editions[0].source.revision = 'main' }, /immutable/)
@@ -169,7 +169,7 @@ await check('Klein六组合新旧采样、CFG、pipeline和权重身份对照一
     assert.deepEqual(result.internal.sampling.stepRange, old.stepRange)
     assert.deepEqual(result.internal.sampling.cfgRange, old.cfgRange)
     assert.equal(result.internal.editionId, plan.legacyVariantId.startsWith('quality') ? 'base' : 'distilled')
-    if (plan.compatibility.variant) assert.deepEqual(legacyVariantsOf(klein).find((item) => item.id === old.id).pipeline, old.pipeline)
+    if (plan.presentation) assert.deepEqual(variantProfilesOf(klein).find((item) => item.id === old.id).pipeline, old.pipeline)
   }
 })
 await check('无新字段保持旧full，本机full显式映射Q4且不冒充全精度', () => {

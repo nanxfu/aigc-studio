@@ -10,7 +10,7 @@ import { JobQueue } from '../server/jobs/queue.js'
 import { createRuntimeEnvironment } from '../server/runtime-environment.js'
 import { fetchHealth, requestLogs } from '../server/remote.js'
 import { readHfToken } from './verify-model.mjs'
-import * as direct from '../server/kaggle-direct.js'
+import * as direct from '../server/kaggle/direct.js'
 import { accessToken, ccuInfo, listAssignments } from '../server/colab/client.js'
 import { logText } from '../server/redact.js'
 

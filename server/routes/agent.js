@@ -33,7 +33,7 @@
  * 鉴权与其它 /api 路由一致（由 http-server 层统一校验 Bearer Token）。
  */
 
-import { LIMITS } from '../../shared/contract.js'
+import { LIMITS, ROUTES } from '../../shared/contract.js'
 import { presetById, publicPresets } from '../../shared/models.js'
 import { presetAvailableForProvider, supportsReferenceOf } from '../../shared/models-guide.js'
 import { resolveVariant } from '../../shared/variants.js'
@@ -223,8 +223,8 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
   return [
     {
       name: 'agentChat',
-      path: '/api/agent/chat',
-      method: 'POST',
+      path: ROUTES.agentChat.path,
+      method: ROUTES.agentChat.method,
       async handler(req, res) {
         let body = null
         try {

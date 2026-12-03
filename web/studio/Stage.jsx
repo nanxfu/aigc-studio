@@ -18,6 +18,7 @@ import { Icon } from './icons.jsx'
 import { desktop } from '../runtime.js'
 import { usePresence } from './hooks/usePresence.js'
 import { useStageTransition } from './hooks/useStageTransition.js'
+import { stagePrintRef } from './studioDomRefs.js'
 import { formatLocalUpscaleStage } from './hooks/useImageTool.js'
 import { imageRect, takeWorkMotion } from './workMotion.js'
 import { CompareSlider } from './stage/CompareSlider.jsx'
@@ -817,7 +818,7 @@ export function Stage(props) {
     content = (
       <section ref={stageRef} className={isMesh3d ? 'ofs-stage is-mesh3d' : isDraftFork ? 'ofs-stage is-draft-fork' : 'ofs-stage'} data-view-enter={viewEnter ? 'true' : undefined}>
         <figure className={isDraftFork ? 'ofs-figure is-draft-fork' : 'ofs-figure'} style={isDraftFork ? { '--ofs-fork-preview-r': String(forkRatio) } : undefined}>
-          <div className="ofs-print-slot">
+          <div className="ofs-print-slot" ref={stagePrintRef}>
             {isMesh3d ? <Mesh3DViewer key={imageKey} image={image} t={t} onPreviewSaved={() => library.loadHistory?.()} /> : compareOpen && compareUrl ? (
               <CompareSlider
                 // 拉帘内部有分隔线位置等本地状态：换作品时按图路径重建，不沿用上一张的分隔位置。

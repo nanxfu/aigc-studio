@@ -22,6 +22,7 @@ import { join, resolve } from 'node:path'
 
 import { SALAD } from '../../shared/contract.js'
 import { PRESETS } from '../../shared/models.js'
+import { variantOf } from '../../shared/variants.js'
 import { buildSaladContainerSpec, createSaladApi, requiredVramGbOf } from '../../server/providers/salad.js'
 import { probeWorkerConnection } from '../../server/providers/worker-connection.js'
 import { workspaceContext } from '../../test/helpers/fake-context.mjs'
@@ -118,8 +119,8 @@ async function workerRequest(endpointUrl, pathname, { token = '', method = 'GET'
 
 function buildPipelineSpec(preset, variantId = '') {
   const basePipeline = structuredClone(preset.pipeline ?? {})
-  if (variantId && Array.isArray(preset.variants)) {
-    const v = preset.variants.find((item) => item.id === variantId)
+  if (variantId) {
+    const v = variantOf(preset, variantId)
     if (!v) throw new Error(`预设 ${preset.id} 缺少 variantId=${variantId}`)
     Object.assign(basePipeline, structuredClone(v.pipeline ?? {}))
   }

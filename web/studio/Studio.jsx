@@ -33,11 +33,20 @@ import { useStudioLogs } from './hooks/useStudioLogs.js'
 import { canAnimatePresence, usePresence } from './hooks/usePresence.js'
 import { useCompletionNotice } from './hooks/useStudioUi.js'
 import { useStudio } from './useStudio.js'
+import { HostStateProvider } from './HostStateContext.js'
 import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
 import { PhotoRetouchAtlasDrawer } from './PhotoRetouchAtlasDrawer.jsx'
 import { PHOTO_RETOUCH_ATLAS_ENABLED } from '../../shared/photo-recipes.js'
 
 export function Studio(props) {
+  return (
+    <HostStateProvider>
+      <StudioView {...props} />
+    </HostStateProvider>
+  )
+}
+
+function StudioView(props) {
   const { t, isEn, ui, compute, form, chat, library, imageTool, guidance, actions } = useStudio(props)
   const status = compute.status
   const [onboardingOpen, setOnboardingOpen] = React.useState(Boolean(props.defaultOnboardingOpen))

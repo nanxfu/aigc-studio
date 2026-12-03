@@ -40,6 +40,7 @@ import { PromptSection } from './rail/PromptSection.jsx'
 import { ReferenceSection } from './rail/ReferenceSection.jsx'
 import { ControlSection } from './rail/ControlSection.jsx'
 import { StyleSection } from './rail/StyleSection.jsx'
+import { generateOriginRef } from './studioDomRefs.js'
 
 export function Rail(props) {
   const { t, isEn, ui, form, actions, library, embedded, compute } = props
@@ -415,6 +416,7 @@ export function Rail(props) {
           return (
             <button
               type="button"
+              ref={generateOriginRef}
               className={sending ? 'ofs-btn is-primary ofs-generate is-busy' : 'ofs-btn is-primary ofs-generate'}
               onClick={() => generate()}
               disabled={sending || !hasPrompt || locked}
