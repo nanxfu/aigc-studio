@@ -2603,6 +2603,14 @@ export class JobQueue extends QueueControls {
       if (Array.isArray(remoteTools) && !remoteTools.includes(MESH3D.op)) {
         throw Object.assign(new Error('当前 Worker 未提供 3D 几何生成，请更新 Worker 后重试'), { code: 'load_failed' })
       }
+      const meshModelId = job.mesh3dModel ?? job.presetId
+      const offeredModels = this.remoteCapabilities()?.mesh3d?.models
+      if (Array.isArray(offeredModels) && offeredModels.length > 0 && !offeredModels.some((item) => item?.id === meshModelId)) {
+        throw Object.assign(new Error(`当前 Worker 未提供 ${meshModelId}；请连接支持该模型的 Worker 或选择已有模型`), { code: 'load_failed' })
+      }
+      if (meshModelId === 'trellis2-4b' && (!Array.isArray(offeredModels) || !offeredModels.some((item) => item?.id === meshModelId))) {
+        throw Object.assign(new Error('TRELLIS.2 需要 Worker 明确上报该模型能力，请连接独立 TRELLIS.2 Worker'), { code: 'load_failed' })
+      }
       if (job.mesh3dTexture === true && !this.remoteSupportsMesh3dTexture(job.mesh3dModel ?? job.presetId)) {
         throw Object.assign(
           new Error('当前 Worker 仅支持几何白模；带贴图的 PBR 需要切换到 24GB+ 3D devel Worker'),

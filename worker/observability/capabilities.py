@@ -27,7 +27,7 @@ def has_mesh3d_pbr_ops() -> bool:
         return False
 
 
-def mesh3d_capabilities(*, geometry: bool = True, pbr: bool = False, models=None) -> dict:
+def mesh3d_capabilities(*, geometry: bool = True, pbr: bool = False, trellis2: bool = False, models=None) -> dict:
     """生成 3D 能力子块，保证 /health 与 ready 握手口径一致且不虚标 PBR。"""
     if models is None:
         models = []
@@ -35,9 +35,11 @@ def mesh3d_capabilities(*, geometry: bool = True, pbr: bool = False, models=None
             models.append({"id": "hunyuan3d-2mini", "texture": False})
         if pbr:
             models.append({"id": "hunyuan3d-2.1", "texture": True})
+        if trellis2:
+            models.append({"id": "trellis2-4b", "texture": True})
     return {
         "geometry": bool(geometry),
-        "pbr": bool(pbr),
+        "pbr": bool(pbr or trellis2),
         "models": list(models),
     }
 

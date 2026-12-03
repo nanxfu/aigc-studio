@@ -237,6 +237,7 @@ FALLBACK_CONTRACT = {
             "models": [
                 {"id": "hunyuan3d-2mini", "repo": "tencent/Hunyuan3D-2mini", "texture": False},
                 {"id": "hunyuan3d-2.1", "repo": "tencent/Hunyuan3D-2.1", "texture": True},
+                {"id": "trellis2-4b", "repo": "microsoft/TRELLIS.2-4B", "texture": True},
             ],
             "targetFaces": {"default": 40000, "max": 200000, "min": 4000},
             "texture": False,

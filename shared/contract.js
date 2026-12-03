@@ -776,9 +776,9 @@ export const WORKSHOP = {
  * 输入强制 RGBA：图生 3D 对背景极敏感，validator 在提交期就拒绝没有透明通道的图，
  * 由界面前置去背（本机 `rmbg-1.4` / 工坊 `BiRefNet`），而不是让模型硬跑脏背景。
  *
- * 模型目录：a 段只接 `Hunyuan3D-2mini`（合并权重 3.82 GB、零 CUDA 扩展）出**几何白模**；
- * `texture: false` 表示该模型没有贴图能力，请求里的 `texture: true` 在提交期即被拒绝。
- * 权重 revision 与逐文件 SHA-256 见 worker/inference/mesh3d-assets.json，本常量只承载边界。
+ * 模型目录：2mini 出几何白模，2.1 与实验版 TRELLIS.2 提供 PBR；
+ * Worker 必须明确提供所选模型能力，不能把一种 PBR 运行时等同于另一种。
+ * 固定资产见 mesh3d-assets.json / trellis2-assets.json，本常量只承载共享边界。
  */
 export const MESH3D = {
   op: 'mesh3d',
@@ -809,6 +809,20 @@ export const MESH3D = {
       minVramGb: 24,
       runtime: 'gpu-worker',
       note: '带 Albedo / Roughness / Metallic PBR 贴图 · 需 3d-devel 容器与 24 GB+ 显存',
+    },
+    {
+      id: 'trellis2-4b',
+      repo: 'microsoft/TRELLIS.2-4B',
+      label: 'TRELLIS.2 4B (PBR)',
+      grade: '512 · 11.0 GB · 24GB+ 容器',
+      license: 'MIT；DINOv3 辅助权重另有许可',
+      licenseKind: 'mit',
+      texture: true,
+      requiresProfile: '3d-devel',
+      minVramGb: 24,
+      runtime: 'gpu-worker',
+      experimental: true,
+      note: '原生 PBR · 独立 TRELLIS.2 Worker · RTX 3090 512/2K 实机通过，拓扑需后处理',
     },
   ]),
   /** 源图边界：与工坊 PBR 同一量级；VAE 分辨率固定，喂超大图只会白等。 */

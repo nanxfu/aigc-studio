@@ -90,6 +90,7 @@ const hostGroup = [
   'host-local-pbr.mjs',
   // 图生 3D（M4.4a-1）：契约 / 提交期校验 / GLB 校验与落盘 / 截断产物的拒绝分支。
   'host-mesh3d.mjs',
+  'mesh3d-live-checks.mjs',
   'game-styles.mjs',
   'lora-loop.mjs',
   'local-gpu-variants.mjs',

@@ -2258,6 +2258,7 @@ from worker.observability.capabilities import (  # noqa: E402
 def health_payload() -> dict:
     """``/health`` 响应体：先取样（锁即取即放），再取队列深度（见上面的锁顺序）。"""
     snapshot = health_snapshot_from(STATE, BOOT, state_lock=STATE_LOCK, boot_lock=BOOT_LOCK)
+    from worker.inference.trellis2 import runtime_available as trellis2_runtime_available
     return health_build_payload(
         snapshot,
         version=protocol_version(),
@@ -2274,6 +2275,7 @@ def health_payload() -> dict:
             mesh3d=mesh3d_capabilities(
                 geometry=True,
                 pbr=(CONFIG.worker_profile == "3d-devel" and has_mesh3d_pbr_ops()),
+                trellis2=(CONFIG.worker_profile == "3d-devel" and trellis2_runtime_available()),
             ),
         ),
         hardware=hardware_payload(),

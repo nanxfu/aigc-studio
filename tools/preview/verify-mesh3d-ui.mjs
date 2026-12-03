@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
@@ -28,6 +28,7 @@ import { mesh3dFixture } from './mesh3d-fixture.mjs'
 
 const CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const DEV_TOKEN = 'mesh3d-ui-verify-token'
+const VERIFY_MODEL = process.argv.includes('--trellis2') ? 'trellis2-4b' : 'hunyuan3d-2.1'
 
 /** 构造真实可解码的 256×256 RGBA PNG（四周全透明、中心不透明彩色盾牌色块）。 */
 function makeTransparentRgbaPng(width = 256, height = 256) {
@@ -115,6 +116,7 @@ function startMockWorker(glbBytes, pbrGlbBytes) {
                 models: [
                   { id: 'hunyuan3d-2mini', texture: false },
                   { id: 'hunyuan3d-2.1', texture: true },
+                  ...(VERIFY_MODEL === 'trellis2-4b' ? [{ id: 'trellis2-4b', texture: true }] : []),
                 ],
               }
             : { geometry: true, pbr: false, models: [{ id: 'hunyuan3d-2mini', texture: false }] },
@@ -178,6 +180,7 @@ function startMockWorker(glbBytes, pbrGlbBytes) {
 
 async function main() {
   const root = await mkdtemp(join(tmpdir(), 'aigc-mesh3d-ui-'))
+  assert.ok(root.startsWith(join(tmpdir(), 'aigc-mesh3d-ui-')), 'Verification cleanup must stay in its temporary workspace')
   const dataDir = join(root, 'data')
   const workspace = join(root, 'workspace')
   const glbBytes = mesh3dFixture()
@@ -295,13 +298,25 @@ async function main() {
     const selects = page.locator('.ofs-mesh3d-action label select')
     const modelSelect = selects.nth(1)
     const facesSelect = selects.last()
-    await modelSelect.selectOption('hunyuan3d-2.1')
+    if (VERIFY_MODEL !== 'trellis2-4b') {
+      await modelSelect.selectOption('trellis2-4b')
+      await page.waitForFunction(() => document.querySelector('.ofs-mesh3d-action .ofs-workshop-apply')?.disabled === true)
+      assert.match(await page.locator('.ofs-mesh3d-action .ofs-workshop-model-warn').innerText(), /MIT.*DINOv3/)
+      assert.ok((await page.locator('.ofs-mesh3d-action [role="status"]').allTextContents()).some((text) => /未提供|does not provide/.test(text)))
+      assert.equal(generatePayloads.length, 0, 'unsupported model must not be submitted')
+    }
+    await modelSelect.selectOption(VERIFY_MODEL)
+    const shots = process.argv.includes('--shots') ? join(process.cwd(), 'bench-results', 'trellis2-ui') : null
     await facesSelect.selectOption('10000')
     const submitBtn = page.locator('.ofs-mesh3d-action .ofs-workshop-apply')
     await page.waitForFunction(() => {
       const btn = document.querySelector('.ofs-mesh3d-action .ofs-workshop-apply')
       return Boolean(btn && !btn.disabled)
     }, { timeout: 10000 })
+    if (shots) {
+      await mkdir(shots, { recursive: true })
+      await page.screenshot({ path: join(shots, `${VERIFY_MODEL}-form.png`) })
+    }
     await submitBtn.click()
 
     // 4. 等待后台生成完成并自动切回舞台显示 Mesh3DViewer
@@ -329,7 +344,7 @@ async function main() {
     // 断言客户端提交与 Worker 接收契约完整（含 M4.4b PBR 参数透传）
     assert.equal(generatePayloads.length, 1, 'should submit exactly one /api/generate mesh3d request')
     assert.equal(generatePayloads[0].tool, 'mesh3d')
-    assert.equal(generatePayloads[0].mesh3d?.model, 'hunyuan3d-2.1')
+    assert.equal(generatePayloads[0].mesh3d?.model, VERIFY_MODEL)
     assert.equal(generatePayloads[0].mesh3d?.texture, true)
     assert.equal(generatePayloads[0].mesh3d?.targetFaces, 10000)
     assert.equal(generatePayloads[0].reference?.sourcePath, seedPath)
@@ -347,6 +362,7 @@ async function main() {
     await toolbar.getByRole('button', { name: /法线|Normals/i }).click()
     await toolbar.getByRole('button', { name: /材质|Material/i }).click()
     await toolbar.getByRole('button', { name: /复位|Reset/i }).click()
+    if (shots) await page.screenshot({ path: join(shots, `${VERIFY_MODEL}-viewer.png`) })
 
     // 等待 preview.png 写回成功（HTTP 200）
     await page.waitForFunction(async (token) => {
@@ -363,6 +379,7 @@ async function main() {
     const history = await historyRes.json()
     const meshItem = history.items.find((item) => item.images?.some((img) => img.mediaType === 'mesh3d'))
     assert.ok(meshItem, 'history should contain generated mesh3d item')
+    assert.equal(meshItem.mesh3d.model, VERIFY_MODEL)
     assert.equal(meshItem.rootImage, seedPath, 'mesh3d item should preserve rootImage lineage')
     assert.equal(meshItem.images[0].mesh?.hasTexture, true, 'PBR GLB should record hasTexture=true')
     assert.ok(meshItem.images[0].mesh?.pbrChannels?.includes('albedo'), 'PBR GLB should record albedo channel')
@@ -394,7 +411,7 @@ async function main() {
     assert.equal(await page.locator('.ofs-stage button', { hasText: /局部重绘|Inpaint/i }).count(), 0)
     assert.deepEqual(pageErrors, [], `unexpected pageerrors: ${pageErrors.join('; ')}`)
 
-    console.log('PASS M4.4a-4 real UI click verification: dock -> workshop mesh3d -> submit(10000) -> /artifact GLB -> Mesh3DViewer -> 320x320 preview -> 2D/3D switch')
+    console.log(`PASS ${VERIFY_MODEL} real UI click verification: dock -> workshop mesh3d -> submit(10000) -> /artifact GLB -> Mesh3DViewer -> 320x320 preview -> 2D/3D switch`)
   } finally {
     if (browser) await browser.close().catch(() => {})
     if (standalone) await standalone.shutdown('verify-done').catch(() => {})

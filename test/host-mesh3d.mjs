@@ -413,6 +413,11 @@ async function main() {
         }
         assert.equal(app.queue.remoteSupportsMesh3dTexture(MESH3D.defaultModel), false)
         assert.equal(app.queue.remoteSupportsMesh3dTexture('hunyuan3d-2.1'), true)
+        const view = app.session.snapshot()
+        assert.deepEqual(view.capabilities.mesh3d.models, app.session.remoteCapabilities.mesh3d.models)
+        view.capabilities.mesh3d.models[0].id = 'mutated'
+        assert.equal(app.session.remoteCapabilities.mesh3d.models[0].id, MESH3D.defaultModel)
+        assert.equal(Object.keys(view.capabilities).length, 1)
 
         // 真正走队列执行分支：runtime 节点收到带贴图任务时在提交远端前拦截。
         app.session.remoteCapabilities = {
@@ -438,6 +443,24 @@ async function main() {
       } finally {
         app.session.remoteCapabilities = savedCaps
       }
+    })
+
+    await check('TRELLIS.2 必须由 Worker 明确上报模型，白模模式同样拒绝错投', async () => {
+      const savedCaps = app.session.remoteCapabilities
+      const before = mock.state.generateBodies.length
+      try {
+        for (const caps of [null, { mesh3d: { pbr: true, models: [] } }, { tools: ['mesh3d'], mesh3d: { pbr: true, models: [{ id: 'hunyuan3d-2.1', texture: true }] } }]) {
+          app.session.remoteCapabilities = caps
+          for (const texture of [false, true]) {
+            await assert.rejects(() => app.queue.generate({
+              id: `j_trellis_gate_${texture}`, tool: MESH3D.op, presetId: 'trellis2-4b',
+              mesh3dModel: 'trellis2-4b', mesh3dTexture: texture, mesh3dTargetFaces: 40000,
+              reference: { path: sourceRelative }, params: { targetFaces: 40000 },
+            }), (error) => error.code === 'load_failed' && /TRELLIS|trellis/.test(error.message))
+          }
+        }
+        assert.equal(mock.state.generateBodies.length, before)
+      } finally { app.session.remoteCapabilities = savedCaps }
     })
 
     await check('POST /api/generate（tool=mesh3d）→ done → 01.glb + meta 网格统计', async () => {

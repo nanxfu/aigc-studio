@@ -43,6 +43,7 @@ import { presetById } from './presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity, validateRuntimePlanBinding } from './runtime-plans.js'
 import { createProvider, instanceLostMessage, isCloudApiProvider, isWorkerProvider, providerMetaOf } from './providers/index.js'
 import { ProviderError, providerIdOf } from './providers/provider.js'
+import { publicCapabilitiesOf } from './providers/worker-connection.js'
 import { logText } from './redact.js'
 import { isTrustedEndpoint, requestShutdown } from './remote.js'
 import { isKernelAlive, isKernelQueued } from './session/health.js'
@@ -143,7 +144,7 @@ export class SessionManager {
     this.failedTunnelEndpoints = new Map()
     // 失败现场抢救去重：同一个 Kernel 只拉一次日志尾，避免失败路径重复打远端。
     this.rescuedKernels = new Set()
-    // 远端能力协商（协议 v2）：/health.capabilities 的内存快照，不进对外 state。
+    // 远端能力协商（协议 v2）：完整能力载荷仅驻留内存，对外只公开过滤后的 3D 子块。
     // JobQueue 用它决定 binary / SSE 是否可用；旧 daemon 没有该字段时保持 null。
     this.remoteCapabilities = null
     // 远端算力 Provider：默认按静态配置里的来源；`deps.provider` 可由测试直接注入。
@@ -176,6 +177,9 @@ export class SessionManager {
     value.startedByJob = this.startedByJob
     value.startedByWorkshopJob = this.startedByWorkshopJob
     value.workshopUsed = this.workshopUsedThisSession === true
+    const publicCaps = publicCapabilitiesOf({ capabilities: this.remoteCapabilities })
+    // Expose only the 3D diagnostic whitelist used for model selection.
+    value.capabilities = publicCaps?.mesh3d ? { mesh3d: publicCaps.mesh3d } : null
     return value
   }
 

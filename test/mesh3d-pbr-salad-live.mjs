@@ -3,7 +3,7 @@
  * M4.4b SaladCloud 24GB (aigc-worker-3d:edge) 真机闭环验收脚本（默认不进 npm test）。
  *
  * 验收内容：
- *  1. 启动 ghcr.io/nanxfu/aigc-worker-3d:edge（24GB+ GPU, 24GB RAM, 80GB 盘）；
+ *  1. 启动预编译 3D 镜像（24GB+ GPU, 20GB RAM, 50GB 盘）；
  *  2. 校验 /health：worker_profile=3d-devel, capabilities.mesh3d.geometry=true, pbr=true；
  *  3. 2D -> 3D PBR -> 2D 显存切换闭环：
  *     - Step A: 2D 生图（sdxl-lightning 4 步，校验合法 PNG）；
@@ -23,12 +23,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { PRESETS } from '../shared/contract.js'
+import { MESH3D, PRESETS } from '../shared/contract.js'
 import { downloadArtifact } from '../server/remote.js'
-import { buildSaladContainerSpec, createSaladApi, pickSaladGpu } from '../server/providers/salad.js'
+import { buildSaladContainerSpec, createSaladApi } from '../server/providers/salad.js'
 import { probeWorkerConnection } from '../server/providers/worker-connection.js'
 import { workspaceContext } from './helpers/fake-context.mjs'
-import { cleanupSaladGroup, requirePbrGlb } from './helpers/mesh3d-live-checks.mjs'
+import { cleanupSaladGroup, requirePbrGlb, requirePngArtifact, requireSwitchMemory, selectLiveSaladGpus } from './helpers/mesh3d-live-checks.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -43,7 +43,7 @@ function hasFlag(name) {
   return process.argv.includes(`--${name}`)
 }
 
-async function workerRequest(endpointUrl, pathname, { token = '', method = 'GET', body = null, timeoutMs = 30_000 } = {}) {
+export async function workerRequest(endpointUrl, pathname, { token = '', method = 'GET', body = null, timeoutMs = 30_000 } = {}) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
@@ -72,7 +72,7 @@ async function workerRequest(endpointUrl, pathname, { token = '', method = 'GET'
   }
 }
 
-async function submitAndWaitJob(endpointUrl, token, payload, label, timeoutSec) {
+export async function submitAndWaitJob(endpointUrl, token, payload, label, timeoutSec) {
   const startedAt = Date.now()
   const deadline = startedAt + timeoutSec * 1000
   const sub = await workerRequest(endpointUrl, '/generate', {
@@ -147,10 +147,6 @@ async function submitAndWaitJob(endpointUrl, token, payload, label, timeoutSec) 
   throw new Error(`/generate(${label}) 超时（${timeoutSec}s）`)
 }
 
-function isValidPng(buf) {
-  return buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
-}
-
 async function main() {
   const apiKey = String(process.env.SALAD_API_KEY ?? '').trim()
   const org = String(process.env.SALAD_ORG ?? '').trim().toLowerCase()
@@ -161,7 +157,11 @@ async function main() {
     process.exit(2)
   }
 
-  const image = argOf('image', 'ghcr.io/nanxfu/aigc-worker-3d:edge')
+  const modelId = argOf('model', 'hunyuan3d-2.1')
+  const model = MESH3D.models.find((item) => item.id === modelId && item.texture === true)
+  if (!model) throw new Error('请选择支持 PBR 的 mesh3d 模型')
+  const image = argOf('image', modelId === 'trellis2-4b' ? '' : 'ghcr.io/nanxfu/aigc-worker-3d:edge')
+  if (!image) throw new Error('TRELLIS.2 镜像待构建，请通过 --image 指定已构建镜像')
   const tier = argOf('tier', 'medium')
   const gpuOverride = argOf('gpu', '')
   const pendingTimeoutSec = Math.max(120, Number(argOf('pending-timeout-sec', '600')) || 600)
@@ -169,8 +169,19 @@ async function main() {
   const pbrTimeoutSec = Math.max(300, Number(argOf('pbr-timeout-sec', '1800')) || 1800)
   const skip2dSwitch = hasFlag('skip-2d-switch')
   const multiGpu = hasFlag('multi-gpu')
-  const maxPrice = Number(argOf('max-price', '0.25')) || 0.25
+  const maxPrice = Number(argOf('max-price', '0.25'))
   const sourcePath = resolve(root, argOf('source', 'bench-results/gpu-live/2026-11-23T15-36-01/02-cutout-birefnet.png'))
+  const repeatCount = Math.max(1, Math.min(3, Number(argOf('repeats', '1')) || 1))
+  const sourceListPath = argOf('source-list', '')
+  const extraSources = sourceListPath ? JSON.parse(await readFile(resolve(root, sourceListPath), 'utf8')) : []
+  if (!Array.isArray(extraSources) || extraSources.length > 4 || extraSources.some((path) => typeof path !== 'string')) {
+    throw new Error('source-list 必须为至多四个 PNG 路径的 JSON 数组')
+  }
+  const extraInputs = [
+    ...Array.from({ length: repeatCount - 1 }, (_, index) => ({ label: `repeat-${index + 2}`, path: sourcePath })),
+    ...extraSources.map((path, index) => ({ label: `sample-${index + 1}`, path: resolve(root, path) })),
+  ]
+  for (const input of extraInputs) input.imageB64 = (await readFile(input.path)).toString('base64')
 
   const outDir = join(root, 'bench-results', 'mesh3d-pbr-salad', new Date().toISOString().replace(/[:.]/g, '-'))
   await mkdir(outDir, { recursive: true })
@@ -186,6 +197,7 @@ async function main() {
   const report = {
     startedAt: new Date().toISOString(),
     image,
+    model: modelId,
     tier,
     groupName,
     gpu: null,
@@ -193,10 +205,13 @@ async function main() {
     health: null,
     step2dBefore: null,
     step3dPbr: null,
+    sourcePath,
+    extraPbr: [],
     step2dAfter: null,
     cleanup: null,
     error: null,
   }
+  const checkpoint = () => writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2), 'utf8')
 
   let createAttempted = false
   let runningAt = null
@@ -213,13 +228,14 @@ async function main() {
   try {
     const startedAt = Date.now()
     const gpusDoc = await api.listGpuClasses({ org, apiKey })
-    const picked = pickSaladGpu(gpusDoc?.items, {
+    const { picked, pool, hourlyPrice } = selectLiveSaladGpus(gpusDoc?.items, {
       tier,
-      requiredVramGb: 24,
+      maxPrice,
       override: gpuOverride,
+      multiGpu,
     })
     report.gpu = { id: picked.id, name: picked.name, vramGb: picked.vramGb }
-    report.hourlyPrice = Number(picked?.prices?.[tier] ?? 0)
+    report.hourlyPrice = hourlyPrice
     console.log(`[salad-3d] image=${image} gpu=${picked.name} (${picked.vramGb}GB) tier=${tier} ($${report.hourlyPrice}/hr)`)
 
     const spec = buildSaladContainerSpec({
@@ -231,22 +247,11 @@ async function main() {
       image,
       presetId: 'sdxl-lightning',
     })
-    if (multiGpu && Array.isArray(gpusDoc?.items)) {
-      const pool = gpusDoc.items.filter((g) => {
-        const name = String(g?.name ?? '')
-        if (!/(3090|A5000|5090 Laptop|4090 D|4090 \(24)/i.test(name)) return false
-        const priceObj = (g.prices || []).find((p) => p.priority === tier)
-        const price = Number(priceObj?.price ?? 999)
-        return price > 0 && price <= maxPrice
-      })
-      if (pool.length > 0) {
-        spec.container.resources.gpu_classes = pool.map((g) => g.id)
-        report.gpuPool = pool.map((g) => g.name)
-        console.log(`[salad-3d] multi-gpu pool (${pool.length}): ${report.gpuPool.join(', ')}`)
-      }
-    }
+    spec.container.resources.gpu_classes = pool.map((g) => g.id)
+    report.gpuPool = pool.map((g) => ({ id: g.id, name: g.name, hourlyPrice: g.prices[tier] }))
+    console.log(`[salad-3d] gpu pool (${pool.length}): ${pool.map((g) => g.name).join(', ')}`)
     // 20GB RAM + 50GB 临时盘：覆盖 7.37GB Shape + 6.88GB Paint 权重，同时保持充足的 Salad 节点池
-    spec.container.resources.memory = 20480
+    spec.container.resources.memory = modelId === 'trellis2-4b' ? 32768 : 20480
     spec.container.resources.storage_amount = 50 * 1024 * 1024 * 1024
     spec.container.environment_variables.AIGC_WORKER_PROFILE = '3d-devel'
     spec.container.environment_variables.AIGC_WORKER_MODEL = ''
@@ -311,9 +316,13 @@ async function main() {
       hardware: health.hardware ?? null,
     }
     console.log(`[salad-3d] health:`, JSON.stringify(report.health))
+    await checkpoint()
     if (report.health.worker_profile !== '3d-devel') throw new Error('Worker profile 不是 3d-devel')
     if (health.capabilities?.mesh3d?.pbr !== true) {
       throw new Error(`容器未上报 capabilities.mesh3d.pbr=true: ${JSON.stringify(health.capabilities?.mesh3d)}`)
+    }
+    if (!health.capabilities.mesh3d.models?.some((item) => item.id === modelId && item.texture === true)) {
+      throw new Error(`Worker 未上报 ${modelId} 模型能力`)
     }
 
     // Step A: 2D 生图（2D -> 3D -> 2D 切换前半段）
@@ -339,9 +348,12 @@ async function main() {
         '2d-before',
         600,
       )
-      report.step2dBefore = { ok: r2d1.ok, elapsedSec: r2d1.elapsedSec, bytes: r2d1.bytes, validPng: r2d1.ok && isValidPng(r2d1.buffer), error: r2d1.error ?? null }
-      if (!r2d1.ok || !isValidPng(r2d1.buffer)) throw new Error(`2D 前置生图失败: ${JSON.stringify(r2d1.error || r2d1.logsTail)}`)
+      report.step2dBefore = { ok: false, elapsedSec: r2d1.elapsedSec, bytes: r2d1.bytes, error: r2d1.error ?? null, logsTail: r2d1.logsTail }
+      if (!r2d1.ok) throw new Error(`2D 前置生图失败: ${JSON.stringify(r2d1.error || r2d1.logsTail)}`)
+      const png = requirePngArtifact(r2d1.buffer, r2d1.artifact)
+      Object.assign(report.step2dBefore, { ok: true, validPng: true, png, sha256: r2d1.sha256, gpuMemory: r2d1.gpuMemory, workerResult: r2d1.result })
       await writeFile(join(outDir, '00-2d-before.png'), r2d1.buffer)
+      await checkpoint()
     }
 
     // Step B: Hunyuan3D-2.1 PBR 生成
@@ -353,16 +365,16 @@ async function main() {
         jobId: `mesh3d-pbr-salad-${Date.now()}`,
         result_mode: 'binary',
         reference: { image_b64: sourceB64 },
-        mesh3d: { model: 'hunyuan3d-2.1', targetFaces: 40000, texture: true },
+        mesh3d: { model: modelId, targetFaces: 40000, texture: true },
       },
       'mesh3d-pbr',
       pbrTimeoutSec,
     )
     if (!r3d.ok) {
       report.step3dPbr = { ok: false, elapsedSec: r3d.elapsedSec, error: r3d.error, logsTail: r3d.logsTail }
-      throw new Error(`Hunyuan3D-2.1 PBR 失败: ${JSON.stringify(r3d.error)}\n${r3d.logsTail}`)
+      throw new Error(`${modelId} PBR 失败: ${JSON.stringify(r3d.error)}\n${r3d.logsTail}`)
     }
-    const glbPath = join(outDir, '01-hunyuan3d-2.1-pbr.glb')
+    const glbPath = join(outDir, `01-${modelId}-pbr.glb`)
     await writeFile(glbPath, r3d.buffer)
     const inspection = requirePbrGlb(r3d.buffer, r3d.artifact)
     report.step3dPbr = {
@@ -375,6 +387,26 @@ async function main() {
       inspection,
     }
     console.log(`[salad-3d] PBR GLB ok:`, JSON.stringify(report.step3dPbr))
+    await checkpoint()
+
+    for (const [index, input] of extraInputs.entries()) {
+      const generated = await submitAndWaitJob(endpointUrl, workerToken, {
+        tool: 'mesh3d', jobId: `mesh3d-${input.label}-${Date.now()}`, result_mode: 'binary',
+        reference: { image_b64: input.imageB64 },
+        mesh3d: { model: modelId, targetFaces: 40000, texture: true },
+      }, input.label, pbrTimeoutSec)
+      const record = { label: input.label, sourcePath: input.path, ok: false, elapsedSec: generated.elapsedSec,
+        error: generated.error ?? null, logsTail: generated.logsTail }
+      report.extraPbr.push(record)
+      if (!generated.ok) throw new Error(`${input.label} PBR 失败: ${JSON.stringify(generated.error)}\n${generated.logsTail}`)
+      record.inspection = requirePbrGlb(generated.buffer, generated.artifact)
+      record.file = `${String(index + 2).padStart(2, '0')}-${input.label}-${modelId}-pbr.glb`
+      await writeFile(join(outDir, record.file), generated.buffer)
+      Object.assign(record, { ok: true, bytes: generated.bytes, sha256: generated.sha256,
+        workerResult: generated.result, gpuMemory: generated.gpuMemory })
+      await checkpoint()
+      console.log(`[salad-3d] ${input.label} PBR GLB ok: ${generated.bytes} bytes, ${generated.elapsedSec}s, GPU=${JSON.stringify(generated.gpuMemory)}`)
+    }
 
     // Step C: 3D -> 2D 显存切换验证
     if (!skip2dSwitch) {
@@ -399,9 +431,19 @@ async function main() {
         '2d-after',
         600,
       )
-      report.step2dAfter = { ok: r2d2.ok, elapsedSec: r2d2.elapsedSec, bytes: r2d2.bytes, validPng: r2d2.ok && isValidPng(r2d2.buffer), error: r2d2.error ?? null }
-      if (!r2d2.ok || !isValidPng(r2d2.buffer)) throw new Error(`3D->2D 恢复生图失败: ${JSON.stringify(r2d2.error || r2d2.logsTail)}`)
+      report.step2dAfter = { ok: false, elapsedSec: r2d2.elapsedSec, bytes: r2d2.bytes, error: r2d2.error ?? null, logsTail: r2d2.logsTail }
+      if (!r2d2.ok) throw new Error(`3D->2D 恢复生图失败: ${JSON.stringify(r2d2.error || r2d2.logsTail)}`)
+      const png = requirePngArtifact(r2d2.buffer, r2d2.artifact)
+      Object.assign(report.step2dAfter, { ok: true, validPng: true, png, sha256: r2d2.sha256, gpuMemory: r2d2.gpuMemory, workerResult: r2d2.result })
       await writeFile(join(outDir, '02-2d-after.png'), r2d2.buffer)
+      report.switchMemory = requireSwitchMemory(report.step2dBefore.gpuMemory, r3d.gpuMemory, r2d2.gpuMemory, {
+        vramMb: Number(health.hardware?.vram_total_mb),
+      })
+      report.extraPbrMemory = report.extraPbr.map((entry) => requireSwitchMemory(
+        report.step2dBefore.gpuMemory, entry.gpuMemory, r2d2.gpuMemory,
+        { vramMb: Number(health.hardware?.vram_total_mb) },
+      ))
+      await checkpoint()
     }
 
     report.acceptance = skip2dSwitch ? 'pbr-only-pass' : 'pass'
@@ -427,4 +469,4 @@ async function main() {
   }
 }
 
-main()
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
