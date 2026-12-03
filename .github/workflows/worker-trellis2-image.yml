@@ -1,6 +1,6 @@
 name: worker-trellis2-image
 
-# Heavy native build is opt-in while GPU acceptance is pending.
+# Heavy native build remains opt-in. Slim candidates do not replace the GPU-accepted digest.
 on:
   workflow_dispatch:
     inputs:
@@ -34,7 +34,7 @@ jobs:
         id: image
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          echo "tag=ghcr.io/${owner}/aigc-worker-3d:trellis2-sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "tag=ghcr.io/${owner}/aigc-worker-3d:trellis2-slim-sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
       - name: Log in to GHCR with retry
         if: inputs.push
         env:
@@ -52,8 +52,8 @@ jobs:
           tags: ${{ steps.image.outputs.tag }}
           push: ${{ inputs.push }}
           load: ${{ !inputs.push }}
-          cache-from: type=gha,scope=worker-trellis2
-          cache-to: type=gha,mode=max,scope=worker-trellis2
+          cache-from: type=gha,scope=worker-trellis2-slim
+          cache-to: type=gha,mode=max,scope=worker-trellis2-slim
           provenance: false
       - name: Pull published image
         if: inputs.push
@@ -77,6 +77,24 @@ jobs:
           assert not any(m["id"] == "hunyuan3d-2.1" for m in caps["models"])
           print(caps)
           '
+      - name: Audit final runtime and measure size
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+          PUBLISHED: ${{ inputs.push }}
+        run: |
+          mkdir -p image-audit
+          docker run --rm --entrypoint python3 -v "$PWD/image-audit:/audit" "$IMAGE" \
+            worker/deploy/trellis2-runtime-audit.py --output /audit/runtime.json
+          args=()
+          if [ "$PUBLISHED" = "true" ]; then args+=(--published); fi
+          python3 worker/deploy/check-trellis2-image-size.py "$IMAGE" "${args[@]}" --output image-audit/size.json
+          docker history --no-trunc "$IMAGE" > image-audit/history.txt
+      - name: Upload image audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trellis2-slim-image-audit
+          path: image-audit/
       - name: Registry logout
         if: always()
         run: docker logout ghcr.io
