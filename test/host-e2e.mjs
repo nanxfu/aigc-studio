@@ -331,6 +331,7 @@ async function main() {
       'imagen_stage_context',
       'imagen_upscale',
       'ui_ask_clarify',
+      'ui_offer_choices',
       'ui_propose_explore',
       'ui_propose_generation',
     ])

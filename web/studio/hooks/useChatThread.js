@@ -21,6 +21,7 @@
 import React from 'react'
 
 import { negativePromptActive } from '../../../shared/models-guide.js'
+import { chatDecisionOf } from '../../../shared/chat-decision.js'
 
 import { fetchChatHistory, saveChatHistory, streamAgentChat } from '../../api/resources.js'
 import { stateJobs } from '../../logic/jobs.js'
@@ -321,7 +322,11 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     const userId = (messageSeq.current += 1)
     const assistantId = (messageSeq.current += 1)
     setMessages((prev) => [
-      ...prev,
+      ...prev.map(message => {
+        if (!message.decision || message.decision.selected || message.decision.dismissed) return message
+        const selected = options.decisionResponse?.messageId === message.id ? options.decisionResponse.value : ''
+        return { ...message, decision: { ...message.decision, ...(selected ? { selected } : { dismissed: true }) } }
+      }),
       { id: userId, role: 'user', text: value },
       {
         id: assistantId,
@@ -401,6 +406,12 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
         summary: '',
         clarify,
       }))
+    }
+
+    const applyDecision = (event) => {
+      const decision = chatDecisionOf(event)
+      if (!decision) return
+      updateAssistant(msg => ({ ...msg, kind: 'decision', stage: 'done', decision }))
     }
 
     // M3.5 Phase C：探索方案卡落地为独立的 intent 形态（explore 字段），复用 intent 卡外壳。
@@ -511,6 +522,8 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
           applyProposal(event)
         } else if (event.type === 'clarify') {
           applyClarify(event)
+        } else if (event.type === 'decision') {
+          applyDecision(event)
         } else if (event.type === 'explore') {
           applyExplore(event)
         } else if (event.type === 'explore-progress') {
@@ -568,12 +581,17 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       if (done.pending && typeof done.pending === 'object') {
         if (done.pending.type === 'proposal') applyProposal(done.pending)
         else if (done.pending.type === 'clarify') applyClarify(done.pending)
+        else if (done.pending.type === 'decision') applyDecision(done.pending)
         else if (done.pending.type === 'explore') applyExplore(done.pending)
       }
       const doneImages = Array.isArray(done.images) ? done.images : []
       updateAssistant((msg) => {
         // 已产出卡片：保留卡片形态，不把 done 的兜底文案盖到卡片上。
         if (msg.kind === 'intent') return { ...msg, stage: 'done' }
+        if (msg.kind === 'decision') return {
+          ...msg, stage: 'done',
+          images: Array.isArray(msg.images) && msg.images.length > 0 ? msg.images : doneImages,
+        }
         const text = (typeof done.text === 'string' && done.text) || msg.text || ''
         const merged = Array.isArray(msg.images) && msg.images.length > 0 ? msg.images : doneImages
         return {
@@ -598,6 +616,20 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       stage: 'failed',
       text: msg.text || errorText(t, result),
     }))
+  }
+
+  /** Resolve only a current, unanswered option; interpret's ref blocks repeated clicks. */
+  function resolveDecision(messageId, value) {
+    if (interpreting || interpretingRef.current) return false
+    const message = messagesRef.current.find(item => item.id === messageId && item.kind === 'decision')
+    if (!message?.decision || message.decision.selected || message.decision.dismissed) return false
+    const decision = chatDecisionOf(message.decision)
+    const option = decision?.options.find(item => item.value === value)
+    if (!option) return false
+    const reply = [decision.question, `${t('studio.chat.decision.reply')}${option.label}`,
+      ...(option.value !== option.label ? [option.value] : [])].join('\n')
+    void interpret(reply, { decisionResponse: { messageId, value: option.value } })
+    return true
   }
 
   /**
@@ -1058,6 +1090,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     stopAgent,
     interpret,
     resolveClarify,
+    resolveDecision,
     startExplore,
     updateIntent,
     updateIntentField,

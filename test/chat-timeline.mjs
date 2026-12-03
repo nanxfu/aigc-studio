@@ -34,6 +34,8 @@ import { intentHistory } from '../web/logic/intent.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { createTestClient } from './helpers/render.mjs'
 import { NOW } from './helpers/client-fixtures.mjs'
+import { chatDecisionOf } from '../shared/chat-decision.js'
+import { storedChatMessage } from '../shared/chat-history.js'
 
 const { check, summary } = createCheckRunner()
 const t = fallbackTranslate('zh')
@@ -884,6 +886,86 @@ await check('hook：sessionStorage 为空时从 Host /api/chat 恢复并回写�
     assert.deepEqual(clearPosts[clearPosts.length - 1].body.messages, [], 'newChat 应立即清空 Host 对话记录')
   } finally {
     client.unmount()
+  }
+})
+
+await check('决策卡：限制数量、去重并保留单个推荐，历史包含问题和选项', async () => {
+  const decision = chatDecisionOf({ question: '怎么继续？', options: [
+    { label: '第一项', value: 'a', recommended: true },
+    { label: '重复值', value: 'a' },
+    { label: '第二项', value: 'b', recommended: true },
+    { label: '第三项' }, { label: '第四项' }, { label: '第五项' },
+  ] })
+  assert.equal(decision.options.length, 4)
+  assert.equal(decision.options.filter(option => option.recommended).length, 1)
+  assert.equal(chatDecisionOf({ question: '', options: decision.options }), null)
+  const stored = storedChatMessage({ id: 77, role: 'assistant', kind: 'decision', decision: { ...decision, selected: 'b' } })
+  assert.equal(stored.decision.selected, 'b')
+  const history = agentThreadMessages([stored], '选择第二项')
+  assert.ok(history[0].content.includes('怎么继续？'))
+  assert.ok(history[0].content.includes('第二项'))
+})
+
+await check('hook：SSE 与 done 决策卡一致，选择带上下文、挡连点并保留收据，自由回复关闭旧卡', async () => {
+  for (const streaming of [false, true]) {
+    const decision = { type: 'decision', question: '下一步想怎么调整？', options: [
+      { label: '柔和光线', value: '保留构图，改用柔光', description: '降低反差', recommended: true },
+      { label: '更换构图', value: '重新探索构图', description: '更换取景方向' },
+    ] }
+    const images = [{ path: 'outputs/cabin.png', url: '/api/file?path=cabin.png' }]
+    const client = await createTestClient({ now: NOW, testBuild: true, responses: { '/api/agent/chat': { pending: decision, images } } })
+    const latest = {}
+    const h = client.react.createElement
+    function Harness() {
+      latest.chat = client.hooks.useChatThread({
+        t, isEn: false, alive: async promise => promise, state: { lastJob: null },
+        form: { form: { presetId: 'sdxl-lightning', references: [] }, negativeActive: false }, generate: async () => true,
+      })
+      return h('div', {}, String(latest.chat.messages.length))
+    }
+    try {
+      await client.mountRaw(Harness, {})
+      await client.settle()
+      const baseFetch = globalThis.fetch
+      globalThis.fetch = async (url, init) => {
+        if (!String(url).includes('/api/agent/chat')) return baseFetch(url, init)
+        // Use real Response bodies for both transports, retaining the request recorder.
+        await baseFetch(url, init)
+        if (streaming) {
+          const events = [{ type: 'tool-result', name: 'imagen_generate', ok: true, images }, decision,
+            { type: 'done', text: '', pending: decision }]
+          return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+            headers: { 'content-type': 'text/event-stream' },
+          })
+        }
+        return new Response(JSON.stringify({ pending: decision, images }), { headers: { 'content-type': 'application/json' } })
+      }
+      await latest.chat.interpret('给我建议')
+      await client.settle()
+      await client.rerenderRaw()
+      const card = latest.chat.messages.find(message => message.kind === 'decision')
+      assert.equal(card?.decision.question, decision.question)
+      assert.equal(card.images[0].path, images[0].path, 'SSE 与 done-only 都保留同轮产物图')
+      assert.equal(latest.chat.resolveDecision(card.id, '不存在'), false)
+      assert.equal(latest.chat.resolveDecision(card.id, decision.options[0].value), true)
+      assert.equal(latest.chat.resolveDecision(card.id, decision.options[1].value), false, '同一 tick 连点不能重复请求')
+      await client.settle()
+      await client.rerenderRaw()
+      const requests = client.requests.filter(request => request.path === '/api/agent/chat')
+      assert.equal(requests.length, 2)
+      const reply = requests[1].body.messages.at(-1).content
+      assert.ok(reply.includes(decision.question) && reply.includes('柔和光线') && reply.includes('保留构图，改用柔光'))
+      assert.ok(requests[1].body.messages.some(message => message.role === 'assistant' && message.content.includes(decision.question)))
+      assert.equal(latest.chat.messages.find(message => message.id === card.id).decision.selected, decision.options[0].value)
+      assert.equal(latest.chat.messages.find(message => message.id === card.id).images[0].path, images[0].path, '选择后产物仍在历史卡中')
+      assert.equal(latest.chat.resolveDecision(card.id, decision.options[0].value), false, '作答后的历史卡不能再次提交')
+      const pending = latest.chat.messages.find(message => message.decision && !message.decision.selected)
+      await latest.chat.interpret('我想换一个主题')
+      await client.settle()
+      await client.rerenderRaw()
+      assert.equal(latest.chat.messages.find(message => message.id === pending.id).decision.dismissed, true)
+      assert.equal(latest.chat.resolveDecision(pending.id, decision.options[0].value), false)
+    } finally { client.unmount() }
   }
 })
 

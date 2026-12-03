@@ -208,6 +208,17 @@ async function startAguiMock() {
           draft: { prompt: 'draft cat in rain', summaryZh: '雨夜猫草稿', presetId: 'sdxl-lightning', count: 1 },
         }),
       }
+    } else if (text.includes('决策')) {
+      call = {
+        name: 'ui_offer_choices',
+        arguments: JSON.stringify({
+          question: '接下来想怎么调整？',
+          options: [
+            { label: '调整光线', description: '保留构图，让画面更柔和。', value: '保留构图并调整柔和光线', recommended: true },
+            { label: '探索构图', description: '尝试不同的取景方向。' },
+          ],
+        }),
+      }
     } else if (text.includes('舞台')) {
       call = { name: 'imagen_stage_context', arguments: '{}' }
     } else if (text.includes('探索')) {
@@ -757,6 +768,34 @@ async function main() {
         assert.equal(result.pending?.type, 'clarify')
         assert.equal(result.stopReason, 'awaiting-user')
         assert.equal(agui.requests.length, 1)
+      } finally {
+        await agui.close().catch(() => {})
+      }
+    })
+
+    await check('AGUI 决策选项：发出 decision 并结束本轮，非法选项不挂起', async () => {
+      const agui = await startAguiMock()
+      try {
+        const registry = makeAguiRegistry()
+        const invalid = await registry.execute('ui_offer_choices', {
+          question: '怎么调整？', options: [{ label: '同一个' }, { label: '同一个' }],
+        })
+        assert.equal(invalid.data?.ui, undefined, '去重后不足两个选项不能挂起')
+        const llm = createLlmService({
+          getConfig: () => ({ provider: 'openai', baseUrl: `${agui.origin}/v1`, model: 'gpt-4o-mini', apiKey: 'sk-test' }),
+        })
+        const events = []
+        const result = await createAgentRuntime({ llm, tools: registry }).run({
+          messages: [{ role: 'user', content: '给我几个决策选项' }],
+          onEvent: event => events.push(event),
+        })
+        const decision = events.find(event => event.type === 'decision')
+        assert.equal(decision?.question, '接下来想怎么调整？')
+        assert.equal(decision.options[0].recommended, true)
+        assert.equal(decision.options[1].value, '探索构图', '未给 value 时使用可见标题')
+        assert.equal(result.pending?.type, 'decision', '非流式响应同样携带方案卡')
+        assert.equal(result.stopReason, 'awaiting-user')
+        assert.equal(agui.requests.length, 1, '等待选择期间不继续调用模型')
       } finally {
         await agui.close().catch(() => {})
       }

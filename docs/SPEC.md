@@ -1586,6 +1586,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 | `tool-start` / `tool-result` | `{ step, toolCallId, name, arguments?, ok, text, images? }` | 工具步骤 |
 | `proposal` | `{ step, toolCallId?, summaryZh, prompt, negativePrompt?, presetId, ratioId?, count, seed?, notes? }` | 生图确认卡（`ui_propose_generation`） |
 | `clarify` | `{ step, toolCallId?, question, dimensions, options, draft? }` | 澄清卡（`ui_ask_clarify`），`draft` 供「先按当前设置」直接还原提案卡 |
+| `decision` | `{ step, toolCallId?, question, options: [{ label, description, value, recommended }] }` | 方案选项卡（`ui_offer_choices`），点选后作为下一轮用户输入 |
 | `explore` | `{ step, toolCallId?, strategy, maxRounds, maxImages, estCost, presetId, basePrompt, notes }` | 探索方案卡（`ui_propose_explore`，M3.5 Phase C），展示硬预算等待授权 |
 | `job-bound` | `{ step, toolCallId, jobId, presetId, count, prompt }` | 绑定真实任务，前端显示实时进度 |
 | `explore-progress` | `{ step, produced, maxImages, maxRounds }` | 探索预算进度（每次生图工具后累计，M3.5 Phase C） |
@@ -1593,13 +1594,21 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 | `done` | `{ steps, stopReason, text, images, pending? }` | 收口；`pending` 为挂起等待交互的卡片 |
 | `error` | `{ code, message }` | 失败 |
 
-> 展示 `proposal` / `clarify` / `explore` 后本轮立即以 `stopReason: 'awaiting-user'` 结束，不再多跑一次 LLM。
+> 展示 `proposal` / `clarify` / `decision` / `explore` 后本轮立即以 `stopReason: 'awaiting-user'` 结束，不再多跑一次 LLM。
 > **探索授权（M3.5 Phase C）**：前端点「开始探索」时把 `exploreBudget: { maxRounds, maxImages }` 随下一轮
 > `POST /api/agent/chat` 下发；运行时据此放大步数上限并强制计数，达到 `maxImages` 发 `budget-exhausted`
 > 并以 `stopReason: 'budget-exhausted'` 收敛（`beforeToolCall` + `finishTurn` 双保险），用户随时点「停止生成」
 > 由既有 `AbortSignal` 链路中止。未下发预算时保持默认 6 步上限，不自动批量抽卡。
 > 系统提示词采用三层注入：角色与护栏（默认确认卡、参数真实性）→ 实时上下文（模型目录、GPU 会话状态、
 > 舞台焦点）→ 领域提示词规范（五要素、去空洞词、否定词防误译、防多轮粘连）。
+
+**方案选项卡（2026-12-03）**：
+
+- `ui_offer_choices` 用于比较创作方向、建议或下一步；需求补全继续使用 `ui_ask_clarify`，生成参数确认使用 `ui_propose_generation`。选项工具只展示方案，不执行 GPU 任务。
+- 工具入参为 `{ question, options: [{ label, description, value?, recommended? }] }`。共享归一逻辑为 `shared/chat-decision.js`：问题最多 180 字符、标题 60、说明 180、回传值 800；按标题或回传值去重，最多保留 4 项且至少需要 2 项，最多保留一个推荐标记。`value` 缺失时回落到标题；可见文案使用 UI 语言，回传语义须与标题、说明一致。
+- `decision` 事件与 `done.pending: { type: 'decision', ... }` 共用同一形状。客户端收到 `application/json` 回退响应时解析 JSON，不能因为响应有可读 body 就按 SSE 读取；同轮 `images` 在两条路径下均保留。
+- 消息形状为 `{ kind: 'decision', decision: { question, options, selected?, dismissed? }, images?, ... }`。点选将问题、选项标题及不同于标题的 `value` 作为下一轮用户消息，原卡记录 `selected`（选项回传值）并收起选项。自由回复将未回答卡标记为 `dismissed: true`；正在处理、已回答或已收起的卡片不重复提交。
+- 对话历史保留方案问题、选项、选择状态及产物图；选项卡与既有结果网格、图片操作同时显示。点选方向不扩大为未声明的直接出图、额外付费或批量授权；已授权的探索轮内不再次展示方案卡打断执行。
 
 #### `POST /api/update/check`
 
@@ -1992,6 +2001,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
     任务 / 错误气泡不进上下文）；Host 裁剪后作为多轮消息送入模型，`history` 非空时优先于 `previousPrompt`。
     确认卡默认随机种子，只有显式勾选「沿用上张构图」且表单未手填种子时才沿用上一张，避免跨主题对话构图僵化。
 13. **空态示例**：点击灵感示例只填入对话草稿，不改动参数表单。
+14. **方案选项卡（2026-12-03）**：问题下方提供 2～4 个整行可点击的方案，标题和说明并列呈现取舍，可用「推荐」文字标记一项。点选即续聊并显示「已选择」记录；「我有别的想法」聚焦现有输入框，保留草稿，发送自由回复后收起旧选项。两类入口均支持键盘，点击区域至少 44px；与同轮图片和图片操作共存，保持中英文与浅深主题同构。数据和状态规则见 §2.7 的 `decision` 事件。
 
 ### 5.12 第九批交互补充（排队分级与换新实例重排，0.12.0）
 

@@ -293,11 +293,16 @@ export function agentThreadMessages(list, nextUserText) {
     const exploreText = item.explore && typeof item.explore.strategy === 'string'
       ? `[探索方案] ${item.explore.strategy.trim()}（最多 ${item.explore.maxRounds} 轮 / ${item.explore.maxImages} 张）`
       : ''
-    const text = item.kind === 'intent'
+    const decisionText = item.decision && typeof item.decision.question === 'string'
+      ? [typeof item.text === 'string' ? item.text.trim() : '', item.decision.question,
+        ...(Array.isArray(item.decision.options) ? item.decision.options : [])
+          .map(option => `${option.label}: ${option.description || option.value || option.label}`)].filter(Boolean).join('\n')
+      : ''
+    const text = decisionText || (item.kind === 'intent'
       ? (exploreText || (typeof item.summary === 'string' && item.summary.trim()
         ? item.summary.trim()
         : (typeof item.prompt === 'string' && item.prompt.trim()) || (question ? `[Clarify] ${question}` : '')))
-      : (typeof item.text === 'string' ? item.text.trim() : '')
+      : (typeof item.text === 'string' ? item.text.trim() : ''))
     const paths = []
     for (const image of Array.isArray(item.images) ? item.images : []) {
       const path = image && typeof image.path === 'string' ? image.path.trim() : ''
@@ -362,6 +367,7 @@ const TOOL_LABEL_KEYS = Object.freeze({
   imagen_cancel: 'studio.chat.toolName.cancel',
   ui_propose_generation: 'studio.chat.toolName.propose',
   ui_ask_clarify: 'studio.chat.toolName.clarify',
+  ui_offer_choices: 'studio.chat.toolName.choices',
   ui_propose_explore: 'studio.chat.toolName.explore',
 })
 

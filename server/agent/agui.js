@@ -17,6 +17,7 @@ import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor, cloudPresetById } from '..
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { buildInspectBlocks } from './inspect.js'
 import { currentTurnContext } from './turn-context.js'
+import { chatDecisionOf, DECISION_LIMITS } from '../../shared/chat-decision.js'
 
 /**
  * 内置商业 API 的文生图预设（`cloud:<vendor>:<model>`）。
@@ -151,6 +152,45 @@ function normalizeOptions(value) {
  */
 export function registerAguiTools(registry, options = {}) {
   if (!registry || typeof registry.register !== 'function') return
+
+  registry.register({
+    name: 'ui_offer_choices',
+    description:
+      '向用户展示可点击的「方案选项卡」，用于决定创作方向、比较建议、选择下一步或处理失败后的可行路径。' +
+      '给出 2~4 个具体且互斥的选项，每项用短标题和一句说明交代效果、取舍或费用，可标记一个推荐项。' +
+      '用户点选后，value 会连同问题和选项标题作为下一轮用户输入；value 必须与可见标题和说明一致，不得暗藏额外操作。' +
+      '优先用本工具承接「你想选哪种 / 要不要继续 / 接下来可以」等决策，不要只在正文列编号让用户打字。' +
+      '本工具不执行操作；调用后立即结束本轮并等待用户选择。新建生图仍须遵守生成确认规则。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['question', 'options'],
+      properties: {
+        question: { type: 'string', maxLength: DECISION_LIMITS.question, description: '一句话说明现在需要用户决定什么，使用用户的界面语言' },
+        options: {
+          type: 'array', minItems: 2, maxItems: DECISION_LIMITS.options,
+          items: {
+            type: 'object', additionalProperties: false, required: ['label', 'description'],
+            properties: {
+              label: { type: 'string', maxLength: DECISION_LIMITS.label, description: '具体的行动或方案名称' },
+              description: { type: 'string', maxLength: DECISION_LIMITS.description, description: '一句话说明选择的效果和取舍；涉及费用或切换算力时明确说明' },
+              value: { type: 'string', maxLength: DECISION_LIMITS.value, description: '发送给助手的完整选择语义；省略时使用 label' },
+              recommended: { type: 'boolean', description: '是否推荐此项，最多一个' },
+            },
+          },
+        },
+      },
+    },
+    output: textOutput,
+    async execute(args = {}) {
+      const decision = chatDecisionOf(args)
+      if (!decision) return { text: '未展示方案选项：需要非空 question 和至少两个不同的有效选项，请补齐后重试。' }
+      return {
+        text: `已展示方案选项「${decision.question}」。本轮到此结束，等待用户点选，不要继续执行操作。`,
+        data: { ui: { type: 'decision', ...decision } },
+      }
+    },
+  })
 
   registry.register({
     name: 'ui_propose_generation',

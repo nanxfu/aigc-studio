@@ -15,6 +15,7 @@ import { gridImagesOf, lastUserPromptBefore, strengthLabelOf } from '../logic/ch
 import { formatText } from '../logic/format.js'
 import { AgentStepTimeline, ClarifyCard, CopyMiniButton, ExploreCard, ExploreProgress, IntentCard, isWorkingStage, modelLabelOf } from './chat/ChatCards.jsx'
 import { ChatComposer } from './chat/ChatComposer.jsx'
+import { ChatDecisionCard } from './chat/ChatDecisionCard.jsx'
 import { ChatEmptyState } from './chat/ChatEmptyState.jsx'
 import { ChatMarkdown } from './chat/ChatMarkdown.jsx'
 import { ChatResultGrid, FocusActionBar, ThreadImage } from './chat/ChatResultGrid.jsx'
@@ -75,6 +76,7 @@ export function ChatPanel(props) {
     toggleIntentLockSeed,
     canLockSeed,
     resolveClarify,
+    resolveDecision,
     startExplore,
     newChat,
     canUndoClear,
@@ -393,7 +395,36 @@ export function ChatPanel(props) {
     }),
   )
 
+  function renderResults(message) {
+    return (
+      <ChatResultGrid
+        t={t}
+        message={message}
+        compare={Boolean(compareSets[message.id])}
+        onToggleCompare={toggleCompareSet}
+        focus={focus}
+        focusEntry={focusEntry}
+        locked={locked}
+        interpreting={interpreting}
+        onOpenImage={openGridImage}
+        onMarkBroken={markBroken}
+        onCompare={compareFocus}
+        onContinue={continueFocus}
+        onRegenerate={regenerateFocus}
+        onVariant={variantFocus}
+        onZoom={zoomFocus}
+        onCloseFocus={focusClear}
+      />
+    )
+  }
+
   function renderAssistant(message, index) {
+    if (message.kind === 'decision' && message.decision) {
+      return <ChatDecisionCard key={message.id} t={t} message={message} resolve={resolveDecision}
+        disabled={interpreting || sending} onCustom={() => composerInputRef.current?.focus()}>
+        {renderResults(message)}
+      </ChatDecisionCard>
+    }
     if (message.kind === 'intent') {
       if (message.clarify) {
         return <ClarifyCard key={message.id} t={t} message={message} resolve={resolveClarify} locked={false} />
@@ -498,24 +529,7 @@ export function ChatPanel(props) {
 
         {working ? <span className="ofs-chat-shimmer" aria-hidden="true" /> : null}
 
-        <ChatResultGrid
-          t={t}
-          message={message}
-          compare={Boolean(compareSets[message.id])}
-          onToggleCompare={toggleCompareSet}
-          focus={focus}
-          focusEntry={focusEntry}
-          locked={locked}
-          interpreting={interpreting}
-          onOpenImage={openGridImage}
-          onMarkBroken={markBroken}
-          onCompare={compareFocus}
-          onContinue={continueFocus}
-          onRegenerate={regenerateFocus}
-          onVariant={variantFocus}
-          onZoom={zoomFocus}
-          onCloseFocus={focusClear}
-        />
+        {renderResults(message)}
 
         {showCopy ? (
           <div className="ofs-msg-foot">

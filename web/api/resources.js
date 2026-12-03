@@ -569,7 +569,8 @@ export async function streamAgentChat({ messages, system, locale, presetId, cfg,
         message: (envelope && envelope.message) || `HTTP ${res.status}`,
       }
     }
-    if (!res.body || typeof res.body.getReader !== 'function') {
+    const contentType = res.headers?.get?.('content-type') || ''
+    if (contentType.includes('application/json') || !res.body || typeof res.body.getReader !== 'function') {
       const data = await res.json().catch(() => null)
       if (data && typeof onEvent === 'function') onEvent({ type: 'done', ...data })
       return { ok: true, status: res.status, data }

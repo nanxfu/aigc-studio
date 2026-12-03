@@ -64,7 +64,7 @@ function assistantTextOf(message) {
 function uiPayloadOf(result) {
   const ui = result?.details?.data?.ui
   if (!ui || typeof ui !== 'object') return null
-  if (ui.type !== 'proposal' && ui.type !== 'clarify' && ui.type !== 'explore') return null
+  if (!['proposal', 'clarify', 'explore', 'decision'].includes(ui.type)) return null
   return ui
 }
 
@@ -73,6 +73,7 @@ function uiEventTypeOf(type) {
   if (type === 'proposal') return 'proposal'
   if (type === 'clarify') return 'clarify'
   if (type === 'explore') return 'explore'
+  if (type === 'decision') return 'decision'
   return 'tool-result'
 }
 

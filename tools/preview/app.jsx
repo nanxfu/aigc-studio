@@ -34,6 +34,7 @@ import { SettingsDrawer } from '../../web/studio/SettingsDrawer.jsx'
 import { Stage } from '../../web/studio/Stage.jsx'
 import { Studio } from '../../web/studio/Studio.jsx'
 import { TopBar } from '../../web/studio/TopBar.jsx'
+import { useChatThread } from '../../web/studio/hooks/useChatThread.js'
 
 const noop = () => {}
 
@@ -55,9 +56,25 @@ function installApiMock(scenario, library) {
   let localModels = scenario.localModels
   const logins = { kaggle: { state: 'idle', mode: 'browser' }, colab: { state: 'idle', mode: 'browser' } }
   const realFetch = window.fetch.bind(window)
+  let decisionAsked = false
   window.fetch = async (input, init) => {
     const rawUrl = typeof input === 'string' ? input : input?.url || ''
     const url = new URL(rawUrl, window.location.origin)
+    if (url.pathname === '/api/agent/chat' && scenario.kind === 'chat-decisions') {
+      window.__CHAT_DECISION_REQUESTS__ = (window.__CHAT_DECISION_REQUESTS__ || 0) + 1
+      if (!decisionAsked && scenario.decisionDoneOnly) {
+        decisionAsked = true
+        return jsonResponse({ pending: { type: 'decision', ...scenario.decision }, images: scenario.decisionImages || [] })
+      }
+      const events = decisionAsked
+        ? [{ type: 'text', text: '好的，我会沿着这个方向细化方案，再交给你确认。' }, { type: 'done', text: '好的，我会沿着这个方向细化方案，再交给你确认。' }]
+        : [{ type: 'decision', ...scenario.decision }, { type: 'done', pending: { type: 'decision', ...scenario.decision } }]
+      if (!decisionAsked && scenario.decisionImages?.length) events.unshift({ type: 'tool-result', name: 'imagen_generate', ok: true, images: scenario.decisionImages })
+      decisionAsked = true
+      return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    }
     if (url.pathname === '/api/state') {
       return jsonResponse(scenario.state)
     }
@@ -151,9 +168,30 @@ function chatFormStub() {
   }
 }
 
+function ChatDecisionPreview({ t, scenario }) {
+  const form = React.useMemo(chatFormStub, [])
+  const chat = useChatThread({ t, isEn: false, alive: async promise => promise, state: scenario.state, form, generate: async () => false })
+  const started = React.useRef(false)
+  React.useEffect(() => {
+    if (started.current) return
+    started.current = true
+    void chat.interpret('想做一张森林里的小屋，帮我想几个画面方向。')
+  }, [])
+  return (
+    <div className="ofs-root"><div className="ofs-app"><div className="ofs-body">
+      <ChatPanel t={t} ui={{ panelMode: 'chat', setPanelMode: noop, showToast: noop }}
+        form={form} chat={chat} compute={{ presets: scenario.state.presets }}
+        library={{ openMessage: noop }} actions={{ sending: false }} />
+      <div className="ofs-main" />
+    </div></div></div>
+  )
+}
+
 function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false }) {
   const lang = scenario.lang === 'en' ? 'en' : 'zh'
   const t = React.useMemo(() => fallbackTranslate(lang), [lang])
+
+  if (scenario.kind === 'chat-decisions') return <ChatDecisionPreview t={t} scenario={scenario} />
 
   if (scenario.kind === 'studio') {
     return <Studio t={t} defaultDemoSettled={isShot} {...(scenario.props ?? {})} />

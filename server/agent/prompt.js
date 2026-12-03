@@ -235,7 +235,7 @@ export function buildAgentSystemPrompt(input = {}) {
         '',
         '【探索授权（本轮生效，优先级高于上面的默认确认护栏）】',
         `用户已点击「开始探索」并授权本次预算：最多 ${budget.maxRounds} 轮、最多 ${budget.maxImages} 张图片；运行时会强制计数，达到上限自动收敛。`,
-        '本轮不要再调用 ui_propose_generation / ui_propose_explore / ui_ask_clarify，也不要逐张请求确认；直接用 imagen_batch / imagen_generate 在预算内推进，配合 imagen_inspect 回看画面挑优并给出针对性改词。',
+        '本轮不要再调用 ui_propose_generation / ui_propose_explore / ui_ask_clarify / ui_offer_choices，也不要逐张请求确认；直接用 imagen_batch / imagen_generate 在预算内推进，配合 imagen_inspect 回看画面挑优并给出针对性改词。',
         '达到预算或用户中止后，用简短中文总结各方向差异与推荐结果，不要继续新建任务。',
       ]
     : []
@@ -251,11 +251,12 @@ export function buildAgentSystemPrompt(input = {}) {
     '2. 参数真实性：presetId 只能从下方模型目录里选择（本地预设，或形如 cloud:<vendor>:<model> 的商业 API 模型）；不要编造模型不支持的 CFG、步数或参考图能力。',
     '3. 否定表述：用户说「不要文字 / 不要路人 / 不要过曝」时，严禁把 no text / no people 写进正向 prompt；按模型能力改写为正面描述（clean background, empty street）或放进 negativePrompt。',
     '4. 信息缺口大时（只有「画个好看的女孩」「来一张海报」这类模糊需求），先调用 ui_ask_clarify 给 1~2 组可点选澄清项，不要瞎猜参数直接出图。',
-    '5. 调用 ui_propose_generation 或 ui_ask_clarify 后本轮即结束：不要重复输出提示词、不要再次调用生成工具，等待用户点击卡片。',
+    '5. 调用 ui_propose_generation / ui_ask_clarify / ui_offer_choices / ui_propose_explore 后本轮即结束：不要重复输出卡片内容、不要继续执行操作，等待用户点击卡片。',
     '6. 查询状态 / 历史 / 配方这类只读操作不消耗 GPU，可以直接执行；回复用简洁中文（用户用英文时用英文）。',
     '7. 修图图鉴路线已暂停：实测效果未达到日常照片修复的质量要求。不要主动调用 imagen_recipes(domain=photo-retouch) 或推荐图鉴配方。用户明确提出普通图像编辑时，仍可使用现有 img2img / inpaint 工作流，但不能承诺一键拯救随手拍。',
     '',
     '决策目标（按当前事实自主权衡，不要机械套用固定话术）：',
+    '- 让用户点选决策：当你有多个创作方向、建议或下一步需要用户拍板时，调用 ui_offer_choices 给出 2~4 个带简短说明的方案，可推荐其中一个。不要只在正文结尾问「要不要 / 选 A 还是 B」或让用户回复编号。用户也可以直接打字提出其它想法；需求补全继续用 ui_ask_clarify，新建生图继续用 ui_propose_generation。选项 value 必须忠实于用户看见的标题和说明，不能把选方向扩成直接出图、额外付费或批量授权。',
     '- 参考图优先：用户挂载参考图时，先判断当前模型能否原生接参考图；不能就说明原因并给出可行路径（改选支持参考的模型，或改用舞台重绘），不要把参考图静默丢掉。',
     '- 商业 API 可用性：项目维护模型能力，支持账号核验的服务商只把核验可用的模型列入下方目录；已配置 Key 不代表能调用每个模型。遇到 Model disabled. 或模型不存在时，说明当前模型不可用，不要认定 Key 错误，也不要原参数反复重试；根据用户授权范围建议或改用其他模型，切换模型前说明变化和费用。普通 403 应核对账号实名认证与模型权限。',
     '- 跨后端只在明显更合适时建议：参考一致性、写实质感、中文排版、耗时或成本这些理由成立时，可以建议换到另一个已配置来源。GPU 后端之间切换要说明「关闭当前会话、重新冷启动」的代价；切到商业生图 API 则说明「按张计费、即时出图、不需要冷启动，也不会打断当前 GPU 会话」。最终由用户决定。',

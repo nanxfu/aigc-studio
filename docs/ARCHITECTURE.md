@@ -333,6 +333,14 @@ daemon 与 Host 出图路由都按 `reference.maxBytes + mask.maxBytes` 推导�
 超时与空串降级的行为不变。请求侧 `history` 是可选数组：客户端只回传最近若干条消息，Host 再按 `LIMITS.intentHistory`
 裁剪（条数、单条长度、`user` / `assistant` 角色白名单），非法项直接丢弃；`history` 非空时优先于旧的 `previousPrompt`。
 
+#### 单轨 Agent 的方案决策扩展（2026-12-03）
+
+当前助手统一走 `POST /api/agent/chat`。`server/agent/agui.js` 注册 `ui_offer_choices`，通过 `shared/chat-decision.js` 将问题和 2～4 个选项归一为 `data.ui.type: 'decision'`；`server/agent/runtime.js` 发出同名 SSE 事件并以 `awaiting-user` 收口，`done.pending` 为非流式回退保留同一卡片。
+
+客户端 `web/api/resources.js` 按内容类型区分 SSE 与 JSON 响应；`useChatThread.js` 消费两条路径，将消息落为 `kind: 'decision'` 并保留同轮产物图。`resolveDecision` 校验当前未回答选项，使用既有同步请求锁防止重复提交，将带问题上下文的选择作为下一轮输入，原卡记录 `selected`；自由回复则记录 `dismissed`。状态随现有工作区对话历史持久化。
+
+`ChatDecisionCard.jsx` 负责方案与选择回执，`ChatPanel.jsx` 共用结果网格渲染以保留图片操作。`agentThreadMessages` 将方案问题、选项和先前正文写回模型上下文；生成确认与探索预算仍沿用既有工具。字段约束见 [SPEC.md §2.7](SPEC.md#post-apiagentchat)，验收记录见 [AGUI 规划 §七](LLM_CAPABILITY_AND_AGUI_PLAN.md#七方案选项卡2026-12-03已实施)。
+
 ### 2.21 客户端版本检查（Standalone 更新基线）
 只在「GitHub Releases 上有没有更新版本」这一个问题上做只读检查，和云端会话版本无关（未来自动更新/热更新演进方案见 `docs/AUTO_UPDATE_PLAN.md`）：
 

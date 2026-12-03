@@ -33,6 +33,7 @@ async function mountChatPanel(options = {}) {
     modes: [],
     toasts: [],
     resolved: [],
+    decisions: [],
     locked: [],
     patches: [],
     applied: [],
@@ -70,6 +71,7 @@ async function mountChatPanel(options = {}) {
     toggleIntentLockSeed: (id) => calls.locked.push(id),
     canLockSeed: options.canLockSeed !== false,
     resolveClarify: (id, option) => calls.resolved.push({ id, option }),
+    resolveDecision: (id, option) => calls.decisions.push({ id, option }),
     startExplore: (id) => calls.startExplores.push(id),
     newChat: () => calls.cleared.push(true),
     // 单图聚焦返回栈（缺省不聚焦）：渲染用例只关心视图与回调，栈语义在 chat-timeline 里测。
@@ -2341,6 +2343,46 @@ await check('清空对话可撤销，恢复完整线程与输入并串行写盘'
     await client.rerenderRaw()
     assert.equal(latest.chat.draft, '尚未发送的细节', '输入按工作区隔离保留')
   } finally { client.unmount() }
+})
+
+await check('方案选项：中英说明、推荐标记与一键回传，完成后只保留选择记录', async () => {
+  const message = {
+    id: 501, role: 'assistant', kind: 'decision', stage: 'done', text: '',
+    images: [{ path: 'outputs/cabin.png', url: '/api/file?path=cabin.png' }],
+    decision: {
+      question: '下一步想怎么调整？',
+      options: [
+        { label: '柔和光线', description: '保留构图，降低明暗反差。', value: 'soft light', recommended: true },
+        { label: '更换构图', description: '重新探索主体的位置。', value: 'new composition' },
+      ],
+    },
+  }
+  for (const locale of ['zh', 'en']) {
+    const { client, tree, calls } = await mountChatPanel({ locale, messages: [message] })
+    try {
+      const options = findClass(tree, 'ofs-decision-option')
+      assert.equal(options.length, 2)
+      assert.equal(findClass(tree, 'ofs-msg-grid').length, 1, '结果图与下一步选项必须同时可见')
+      assert.equal(options[0].props.disabled, false)
+      assert.ok(collectText(options[0]).join('').includes('保留构图'))
+      assert.equal(collectText(findClass(tree, 'ofs-decision-recommended')[0]).join(''), locale === 'zh' ? '推荐' : 'Recommended')
+      options[0].props.onClick()
+      assert.deepEqual(calls.decisions, [{ id: 501, option: 'soft light' }])
+      findClass(tree, 'ofs-msg-grid-item')[0].props.onClick()
+      assert.deepEqual(calls.opens, ['outputs/cabin.png'], '决策卡内图片仍可打开')
+    } finally { client.unmount() }
+  }
+  for (const state of [{ selected: 'soft light' }, { dismissed: true }]) {
+    const { client, tree } = await mountChatPanel({ messages: [{ ...message, decision: { ...message.decision, ...state } }] })
+    try {
+      assert.equal(findClass(tree, 'ofs-decision-option').length, 0, '历史卡不允许重复作答')
+      assert.equal(findClass(tree, 'ofs-decision-receipt').length, 1)
+      assert.equal(findClass(tree, 'ofs-msg-grid').length, 1, '选择后仍保留结果图')
+    } finally { client.unmount() }
+  }
+  const { client, tree } = await mountChatPanel({ messages: [message], interpreting: true })
+  try { assert.ok(findClass(tree, 'ofs-decision-option').every(option => option.props.disabled)) }
+  finally { client.unmount() }
 })
 
 summary()

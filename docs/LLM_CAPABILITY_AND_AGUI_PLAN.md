@@ -277,3 +277,17 @@ M1.5 阶段已引入 `@earendil-works/pi-ai` 与 `@earendil-works/pi-agent-core`
 | 无 Key 静默降级不报错 | ✅ 服务端本地兜底提案卡（`test/agent-runtime.mjs`） |
 | 默认弹确认卡、明确「直接生成」才直接执行 | ✅ 系统提示词护栏 + `ui_propose_generation` 默认路径 |
 | 多轮切换主题不粘连、否定表述不直译 | ✅ Layer 3 规范注入（提示词约束，非硬编码转换） |
+
+## 七、方案选项卡（2026-12-03，已实施）
+
+让用户通过点选决定 AI 的创作提议，减少回复编号或重复输入方案名称。新增通用 `ui_offer_choices` 工具，与需求澄清、生成确认及探索授权各自保持明确职责。
+
+- **模型能力**：工具接收一句问题与 2～4 个具体选项，每项包含标题、简短说明、可选回传语义及推荐标记。提示词引导 Agent 在比较方向、建议和下一步时主动使用；`value` 不得暗含超出可见文案的操作。调用后本轮立即挂起，等待用户选择；已授权探索轮内不重复提问。
+- **协议与归一**：`shared/chat-decision.js` 在服务端和客户端共用长度限制、去重与单推荐归一；运行时发出 `decision`，终态通过 `done.pending` 保留同一卡片。`streamAgentChat` 按 `application/json` 识别回退响应，SSE 与 JSON 均保留同轮图片。
+- **用户交互**：整行选项可点击，包含标题、说明与可选「推荐」文字。点选将带问题上下文的选择作为下一轮输入，并将原卡收敛为「已选择」记录；「我有别的想法」聚焦现有输入框，保留输入草稿，自由回复后收起旧选项。支持中英双语、浅深主题、键盘和至少 44px 点击区域。
+- **状态与结果**：`kind: 'decision'` 使用 `selected` / `dismissed` 记录交互状态，沿用工作区历史持久化。同步 ref 锁拒绝重复点击，已回答/已收起的历史卡不再提交。同轮生成结果、查看大图及既有图片操作与方案卡共存；点选创作方向不替代生成确认或扩大预算授权。
+- **实现位置**：服务端 `server/agent/{agui,prompt,runtime}.js`；共享契约 `shared/chat-decision.js`；前端 `web/studio/chat/ChatDecisionCard.jsx`、`ChatPanel.jsx`、`hooks/useChatThread.js`、`web/logic/chat.js` 和 `web/api/resources.js`。详细字段与状态见 [SPEC.md §2.7](SPEC.md#post-apiagentchat)。
+
+验收：`check-client-chat` 40/40、`chat-timeline` 16/16、`agent-runtime` 29/29、`host-e2e` 65/65，共 150 项通过；工作台和官网构建通过。真实 Chromium 核对中英、浅深、1280×900 / 390×844、键盘提交、防连点、自定义回复，以及 SSE / JSON 携图方案的选择前后保留。独立复核发现的结果网格遗漏和自定义回复触控尺寸均已修复并复验；验证使用受控模型响应，未新增真实 LLM 或 GPU 推理验收。
+
+本地演示：运行 `node tools/preview.mjs` 后访问 `http://127.0.0.1:5179/__preview?scenario=chat-decisions&clean=1`（端口可通过 `AIGC_PREVIEW_PORT` 调整）。示例为合成对话，使用真实 React 组件和线程逻辑，未调用付费模型或生成服务。

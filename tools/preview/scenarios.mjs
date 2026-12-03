@@ -1208,6 +1208,17 @@ export function buildScenarios() {
       history: historyItems,
       hoverSelector: '.ofs-gallery-card',
     },
+    'chat-decisions': {
+      kind: 'chat-decisions', state: states.ready, history: [],
+      decision: {
+        question: '这间森林小屋，你想先往哪个方向走？',
+        options: [
+          { label: '清晨薄雾', description: '柔和散射光与朦胧树影，画面安静、自然。', value: '选择清晨薄雾方向，先细化提示词方案', recommended: true },
+          { label: '雨夜灯火', description: '湿润的木屋与暖色窗光，突出冷暖对比。', value: '选择雨夜灯火方向，先细化提示词方案' },
+          { label: '童话插画', description: '夸张的屋顶与植物形态，适合故事绘本。', value: '选择童话插画方向，先细化提示词方案' },
+        ],
+      },
+    },
     'chat-standalone': {
       kind: 'chat',
       state: states.ready,
