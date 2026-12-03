@@ -213,6 +213,11 @@ async function runSingleTask({ endpointUrl, token, pipeline, preset, candidate, 
     }
     await new Promise((r) => setTimeout(r, 3000))
   }
+  const logsRes = await workerRequest(endpointUrl, '/logs?since=0', { token, timeoutMs: 10_000 }).catch(() => null)
+  const lines = Array.isArray(logsRes?.json?.lines) ? logsRes.json.lines : []
+  if (lines.length > 0) {
+    console.error(`[bench] timeout logsTail:\n${lines.slice(-25).join('\n')}`)
+  }
   throw new Error(`任务超时 (${timeoutSec}s)`)
 }
 
@@ -426,7 +431,14 @@ async function runBatchOnSharedSalad({ tasks, defaults, outDir, envCfg }) {
         name: groupName,
         apiKey: envCfg.apiKey,
         allow404: true,
+      }).catch((err) => {
+        console.warn(`[bench] 轮询网络抖动（自动重试）: ${err?.message ?? err}`)
+        return null
       })
+      if (!doc) {
+        await new Promise((r) => setTimeout(r, 4000))
+        continue
+      }
       const st = String(doc?.current_state?.status ?? 'pending')
       const counts = doc?.current_state?.instance_status_counts ?? {}
       const key = `${st}:${counts.allocating_count ?? 0}/${counts.creating_count ?? 0}/${counts.running_count ?? 0}`

@@ -117,10 +117,10 @@
     {
       "id": "flux2-klein-9b-q4",
       "label": "FLUX.2 Klein 9B (GGUF Q4_K_M)",
-      "enabled": true,
+      "enabled": false,
       "presetId": "flux2-klein-9b",
       "variantId": "q4-k-m",
-      "notes": "Unsloth Q4_K_M 量化主干(5.67GB)，4步原生参考编辑"
+      "notes": "Unsloth Q4_K_M 量化主干(5.67GB)，4步原生参考编辑（Qwen3-8B text_encoder 需 >=24GB 内存容器）"
     },
     {
       "id": "flux2-klein-9b-q8",
@@ -132,7 +132,7 @@
     },
     {
       "id": "chroma1-hd",
-      "label": "Chroma1-HD (Apache-2.0 原生无审查 DiT)",
+      "label": "Chroma1-HD Q6_K (Apache-2.0 原生无审查 DiT)",
       "enabled": true,
       "presetId": "z-image-turbo",
       "steps": 30,
@@ -146,17 +146,30 @@
         "lora": null,
         "scheduler": null,
         "variant": null,
-        "downloadGb": 26.0,
+        "downloadGb": 16.5,
         "allowPatterns": [
           "model_index.json",
           "scheduler/**",
           "text_encoder/**",
           "tokenizer/**",
-          "transformer/**",
-          "vae/**"
-        ]
+          "vae/**",
+          "transformer/config.json"
+        ],
+        "quantization": {
+          "scheme": "gguf",
+          "computeDtype": "bf16",
+          "components": {
+            "transformer": {
+              "repo": "silveroxides/Chroma1-HD-GGUF",
+              "file": "Chroma1-HD-Q6_K.gguf",
+              "modelClass": "ChromaTransformer2DModel",
+              "configRepo": "lodestones/Chroma1-HD",
+              "configSubfolder": "transformer"
+            }
+          }
+        }
       },
-      "notes": "8.9B 去蒸馏 Apache-2.0 原生无审查现代 DiT，支持负向词与真实 CFG"
+      "notes": "8.9B 去蒸馏 Apache-2.0 原生无审查现代 DiT（GGUF Q6_K 量化主干；按实际显存与 offload 配置验收）"
     }
   ],
   "prompts": [
