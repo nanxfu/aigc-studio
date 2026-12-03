@@ -42,7 +42,8 @@
   "supportsReference": false,
   "providers": [
     "colab",
-    "private-worker"
+    "private-worker",
+    "local-gpu"
   ],
   "sizeOptions": [
     768,
@@ -394,6 +395,218 @@
           "auto"
         ]
       }
+    },
+    {
+      "id": "distilled-local-q4",
+      "revision": 1,
+      "editionId": "distilled",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q4",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "flux3",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "flux3-klein",
+            "variantId": null,
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "flux3-klein",
+            "variantId": null,
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "flux3-klein",
+            "variantId": null,
+            "key": "llmPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 16,
+        "cfg": 0,
+        "stepRange": {
+          "min": 4,
+          "max": 20,
+          "step": 1,
+          "fast": 8,
+          "balanced": 16,
+          "fine": 20
+        },
+        "cfgRange": null,
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 7600,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 6347516060,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "full",
+          "auto",
+          "local-q4"
+        ]
+      }
+    },
+    {
+      "id": "distilled-local-q8",
+      "revision": 1,
+      "editionId": "distilled",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q8",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "flux3",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "flux3-klein",
+            "variantId": "local-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "flux3-klein",
+            "variantId": "local-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "flux3-klein",
+            "variantId": "local-q8",
+            "key": "llmPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 16,
+        "cfg": 0,
+        "stepRange": {
+          "min": 4,
+          "max": 20,
+          "step": 1,
+          "fast": 8,
+          "balanced": 16,
+          "fine": 20
+        },
+        "cfgRange": null,
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 10800,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 8985208988,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "local-q8"
+        ]
+      }
     }
   ],
   "runtimePolicy": {
@@ -405,6 +618,26 @@
         "level": "registered",
         "evidence": [],
         "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
+      }
+    },
+    "distilled-local-q4": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance and existing local model regression."
+      }
+    },
+    "distilled-local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 2,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
       }
     }
   }

@@ -218,7 +218,7 @@ try {
     const engine = localGpuEngineOf('vulkan')
     await writeFile(join(dir, LOCAL_GPU_ENGINE_MARKER), engine.sha256)
     const config = { serverPath: join(dir, 'sd-server.exe'), engineBackend: 'vulkan', extraArgs: [] }
-    const binding = { runtime: { engine: 'sd-cpp', version: 'master-1133-52491bd', backends: ['vulkan'], options: { splitDiffusion: false } },
+    const binding = { runtime: { engine: 'sd-cpp', version: 'master-1173-95bb623', backends: ['vulkan'], options: { splitDiffusion: false } },
       components: [{ asset: { key: 'modelPath' } }], files: [{ key: 'modelPath', bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }] }
     await verifyLocalRuntimePlan(binding, config, { modelPath: path })
     await writeFile(path, Buffer.from('model-two'))

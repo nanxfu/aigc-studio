@@ -43,7 +43,8 @@
   "supportsReference": false,
   "providers": [
     "colab",
-    "private-worker"
+    "private-worker",
+    "local-gpu"
   ],
   "sizeOptions": [
     768,
@@ -417,6 +418,246 @@
           "auto"
         ]
       }
+    },
+    {
+      "id": "sft-local-q4",
+      "revision": 1,
+      "editionId": "sft",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q4",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "moss_image",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": null,
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": null,
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": null,
+            "key": "llmPath"
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": null,
+            "key": "tokenizerPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 30,
+        "cfg": 3,
+        "stepRange": {
+          "min": 25,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 50
+        },
+        "cfgRange": {
+          "min": 2.5,
+          "max": 6
+        },
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 11500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 9364123881,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1280
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1536,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "full",
+          "auto",
+          "local-q4"
+        ]
+      }
+    },
+    {
+      "id": "sft-local-q8",
+      "revision": 1,
+      "editionId": "sft",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q8",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "moss_image",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "local-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "local-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "local-q8",
+            "key": "llmPath"
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "local-q8",
+            "key": "tokenizerPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 30,
+        "cfg": 3,
+        "stepRange": {
+          "min": 25,
+          "max": 50,
+          "step": 1,
+          "fast": 25,
+          "balanced": 30,
+          "fine": 50
+        },
+        "cfgRange": {
+          "min": 2.5,
+          "max": 6
+        },
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 14500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 11742294249,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1280
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1536,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "local-q8"
+        ]
+      }
     }
   ],
   "runtimePolicy": {
@@ -451,6 +692,26 @@
             ]
           }
         ]
+      }
+    },
+    "sft-local-q4": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned Q4_K GGUF manifest for sd-cpp master-1173-95bb623 with Qwen3.5-9B, external tokenizer.json and FLUX.2 VAE; awaits local GPU acceptance."
+      }
+    },
+    "sft-local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 2,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
       }
     }
   }

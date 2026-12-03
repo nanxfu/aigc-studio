@@ -33,7 +33,7 @@ try {
       diskInfo: async () => ({ bavail: 100000, bsize: 4096 }), now: () => time })
     const facts = await environment.inspect('local-gpu', realvis)
     assert.equal(facts.engine, 'sd-cpp')
-    assert.equal(facts.engineVersion, 'master-1133-52491bd')
+    assert.equal(facts.engineVersion, 'master-1173-95bb623')
     assert.equal(facts.gpus[0].freeVramMb, null)
     assert.equal(facts.deviceClass, 'integrated:amd radeon(tm) 880m graphics')
     assert.equal(facts.freeDiskBytes, 409600000)

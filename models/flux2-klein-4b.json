@@ -696,7 +696,7 @@
     },
     {
       "id": "distilled-local-q4",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled",
       "tierIds": [
         "fast"
@@ -707,7 +707,7 @@
       "legacyVariantId": "local-q4",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1133-52491bd",
+        "version": "master-1173-95bb623",
         "backends": [
           "vulkan",
           "cuda"
@@ -819,7 +819,7 @@
     },
     {
       "id": "distilled-local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled",
       "tierIds": [
         "fast"
@@ -830,7 +830,7 @@
       "legacyVariantId": "local-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1133-52491bd",
+        "version": "master-1173-95bb623",
         "backends": [
           "vulkan",
           "cuda"
@@ -940,7 +940,7 @@
     },
     {
       "id": "base-local-q4",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -951,7 +951,7 @@
       "legacyVariantId": "quality-q4",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1133-52491bd",
+        "version": "master-1173-95bb623",
         "backends": [
           "vulkan",
           "cuda"
@@ -1071,7 +1071,7 @@
     },
     {
       "id": "base-local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -1082,7 +1082,7 @@
       "legacyVariantId": "quality-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1133-52491bd",
+        "version": "master-1173-95bb623",
         "backends": [
           "vulkan",
           "cuda"

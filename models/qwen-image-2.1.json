@@ -351,7 +351,7 @@
     },
     {
       "id": "turbo-local-q4",
-      "revision": 1,
+      "revision": 2,
       "editionId": "turbo",
       "tierIds": [
         "default"
@@ -362,7 +362,7 @@
       "legacyVariantId": "full",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1133-52491bd",
+        "version": "master-1173-95bb623",
         "backends": [
           "vulkan",
           "cuda"
@@ -471,7 +471,7 @@
     },
     {
       "id": "turbo-local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "turbo",
       "tierIds": [
         "default"
@@ -482,7 +482,7 @@
       "legacyVariantId": "local-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1133-52491bd",
+        "version": "master-1173-95bb623",
         "backends": [
           "vulkan",
           "cuda"

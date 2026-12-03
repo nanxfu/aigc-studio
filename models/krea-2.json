@@ -42,7 +42,8 @@
   "supportsReference": false,
   "providers": [
     "colab",
-    "private-worker"
+    "private-worker",
+    "local-gpu"
   ],
   "sizeOptions": [
     768,
@@ -355,6 +356,218 @@
           "auto"
         ]
       }
+    },
+    {
+      "id": "turbo-local-q4",
+      "revision": 1,
+      "editionId": "turbo",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q4",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "krea2",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "krea-2",
+            "variantId": null,
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "BF16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "krea-2",
+            "variantId": null,
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "krea-2",
+            "variantId": null,
+            "key": "llmPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 8,
+        "cfg": 0,
+        "stepRange": {
+          "min": 6,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 8,
+          "fine": 12
+        },
+        "cfgRange": null,
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 11500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 10237386214,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "full",
+          "auto",
+          "local-q4"
+        ]
+      }
+    },
+    {
+      "id": "turbo-local-q8",
+      "revision": 1,
+      "editionId": "turbo",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "local-q8",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1173-95bb623",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "krea2",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "krea-2",
+            "variantId": "local-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "BF16",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "krea-2",
+            "variantId": "local-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "krea-2",
+            "variantId": "local-q8",
+            "key": "llmPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 8,
+        "cfg": 0,
+        "stepRange": {
+          "min": 6,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 8,
+          "fine": 12
+        },
+        "cfgRange": null,
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 18500,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 16457055716,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "local-q8"
+        ]
+      }
     }
   ],
   "runtimePolicy": {
@@ -379,6 +592,26 @@
             ]
           }
         ]
+      }
+    },
+    "turbo-local-q4": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned Q4_K_M GGUF manifest for sd-cpp master-1173-95bb623 with Wan2.1 VAE and Qwen3-VL-4B; awaits local GPU acceptance."
+      }
+    },
+    "turbo-local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 2,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
       }
     }
   }

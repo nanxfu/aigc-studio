@@ -10,7 +10,7 @@
 export const LOCAL_GPU_PRESET = 'realvisxl-lightning'
 export const LOCAL_GPU_ENGINE_MARKER = 'engine.sha256'
 
-const RELEASE_TAG = 'master-1133-52491bd'
+const RELEASE_TAG = 'master-1173-95bb623'
 const RELEASE_BASE = `https://github.com/leejet/stable-diffusion.cpp/releases/download/${RELEASE_TAG}`
 
 /**
@@ -20,16 +20,16 @@ const RELEASE_BASE = `https://github.com/leejet/stable-diffusion.cpp/releases/do
 export const LOCAL_GPU_ENGINE = Object.freeze({
   id: 'vulkan',
   label: 'Vulkan',
-  file: 'sd-master-52491bd-bin-win-vulkan-x64.zip',
-  url: `${RELEASE_BASE}/sd-master-52491bd-bin-win-vulkan-x64.zip`,
-  bytes: 31_077_895,
-  sha256: '976ed26dfc06c16b720fdf272d6445cdd7fe42056f2b1f53e4359e25d5a1d1f1',
+  file: 'sd-master-95bb623-bin-win-vulkan-x64.zip',
+  url: `${RELEASE_BASE}/sd-master-95bb623-bin-win-vulkan-x64.zip`,
+  bytes: 31_164_286,
+  sha256: '0cd1da6fd75e941f0b7475a626b6dbd194a43f8509fee5faed23fc6faba4c21d',
   archives: Object.freeze([
     Object.freeze({
-      file: 'sd-master-52491bd-bin-win-vulkan-x64.zip',
-      url: `${RELEASE_BASE}/sd-master-52491bd-bin-win-vulkan-x64.zip`,
-      bytes: 31_077_895,
-      sha256: '976ed26dfc06c16b720fdf272d6445cdd7fe42056f2b1f53e4359e25d5a1d1f1',
+      file: 'sd-master-95bb623-bin-win-vulkan-x64.zip',
+      url: `${RELEASE_BASE}/sd-master-95bb623-bin-win-vulkan-x64.zip`,
+      bytes: 31_164_286,
+      sha256: '0cd1da6fd75e941f0b7475a626b6dbd194a43f8509fee5faed23fc6faba4c21d',
     }),
   ]),
 })
@@ -37,16 +37,16 @@ export const LOCAL_GPU_ENGINE = Object.freeze({
 export const LOCAL_GPU_CUDA_ENGINE = Object.freeze({
   id: 'cuda',
   label: 'CUDA',
-  file: 'sd-master-52491bd-bin-win-cuda12-x64.zip',
-  url: `${RELEASE_BASE}/sd-master-52491bd-bin-win-cuda12-x64.zip`,
-  bytes: 976_650_737,
-  sha256: '328d385394e571a6dd3d4e85d3097f9ccad372511f761f3beced83d69fd0a7cd',
+  file: 'sd-master-95bb623-bin-win-cuda12-x64.zip',
+  url: `${RELEASE_BASE}/sd-master-95bb623-bin-win-cuda12-x64.zip`,
+  bytes: 991_734_702,
+  sha256: '560ec2d8420345715785f6197e395b95effeee33274925a91c779c9bddb0b985',
   archives: Object.freeze([
     Object.freeze({
-      file: 'sd-master-52491bd-bin-win-cuda12-x64.zip',
-      url: `${RELEASE_BASE}/sd-master-52491bd-bin-win-cuda12-x64.zip`,
-      bytes: 413_198_691,
-      sha256: '328d385394e571a6dd3d4e85d3097f9ccad372511f761f3beced83d69fd0a7cd',
+      file: 'sd-master-95bb623-bin-win-cuda12-x64.zip',
+      url: `${RELEASE_BASE}/sd-master-95bb623-bin-win-cuda12-x64.zip`,
+      bytes: 428_282_656,
+      sha256: '560ec2d8420345715785f6197e395b95effeee33274925a91c779c9bddb0b985',
     }),
     Object.freeze({
       file: 'cudart-sd-bin-win-cu12-x64.zip',
@@ -87,12 +87,20 @@ const CHROMA_FLASH_GGUF_REVISION = 'b0a50e822dbd7ade978a76808a395cfb60c8f66f'
 const T5XXL_GGUF_REVISION = '005a6ea51a7d0b84d677b3e633bb52a8c85a83d9'
 const BIGLUST_V16_REVISION = 'aaf5ea94c0275f2f9f691fd0fd6ab95b5816a8eb'
 const LUSTIFY_DMD2_REVISION = '97f25b89261527a471c24220dfc49dbb79eb035d'
-const LUSTIFY_V20_Q4_REVISION = '7b7ca6353a0f1eb44c63126d05976349aa175567'
+const LUSTIFY_ENDGAME_GGUF_REVISION = '3696b14313d923f29c4eb4281e401902a7e7cb3f'
+const LUSTIFY_ENDGAME_FP16_REVISION = '48c860f06d94174fb8e1469477630b53a8f16660'
 const WAI_ILLUSTRIOUS_V14_REVISION = '597b3a43f33194abf0df44db060c7371c5da00a7'
 const WAI_ILLUSTRIOUS_V14_GGUF_REVISION = 'ba8ff42c35042ee5ab719d7390ad442b60e03e9b'
 const TAESDXL_REVISION = 'b20258aaef75ef61e659c1e0f14f251cf0ad153e'
 const TAEF1_REVISION = 'b1b2d00e9e440cfbf3dedb34266864da86016ceb'
 const TAEF2_REVISION = 'bd244ebfe4398c84fbf312a2f1c868c676b500e3'
+const FLUX3_KLEIN_GGUF_REVISION = '57dfa91df2284f4985a4107c399d05d12e0f9b63'
+const MOSS_IMAGE_GGUF_REVISION = '2df0cb525ccf55467c6f8a9ee52fa8310db23b34'
+const MOSS_IMAGE_SFT_REVISION = 'f972bd4b4b9e3852133cc5da954d87bc32cd8fb9'
+const KREA2_TURBO_GGUF_REVISION = 'ac1417a9e773b4244b683744b5264f5944d0ff0f'
+const QWEN3_VL_4B_GGUF_REVISION = '1cd86afb9a95c410a6038ab3b40d8b578c892266'
+const QWEN35_9B_GGUF_REVISION = '3885219b6810b007914f3a7950a8d1b469d598a5'
+const WAN21_VAE_REVISION = 'd6258323e18f14c60d37899da97ca555f3118259'
 
 /**
  * 按模型家族（loader）索引的轻量预览解码器（TAE）。
@@ -128,6 +136,22 @@ export const LOCAL_GPU_PREVIEW_TAE_ASSETS = Object.freeze({
   flux2: Object.freeze({
     id: 'taef2',
     loader: 'flux2',
+    file: 'taef2.safetensors',
+    url: `https://huggingface.co/madebyollin/taef2/resolve/${TAEF2_REVISION}/taef2.safetensors`,
+    bytes: 10_723_524,
+    sha256: '701d31c0ecbef3b609fe236e2e3a65ffb17f3a94237acdd771e8ea3194df557a',
+  }),
+  flux3: Object.freeze({
+    id: 'taef2',
+    loader: 'flux3',
+    file: 'taef2.safetensors',
+    url: `https://huggingface.co/madebyollin/taef2/resolve/${TAEF2_REVISION}/taef2.safetensors`,
+    bytes: 10_723_524,
+    sha256: '701d31c0ecbef3b609fe236e2e3a65ffb17f3a94237acdd771e8ea3194df557a',
+  }),
+  moss_image: Object.freeze({
+    id: 'taef2',
+    loader: 'moss_image',
     file: 'taef2.safetensors',
     url: `https://huggingface.co/madebyollin/taef2/resolve/${TAEF2_REVISION}/taef2.safetensors`,
     bytes: 10_723_524,
@@ -429,6 +453,124 @@ export const LOCAL_GPU_MODEL_ASSETS = Object.freeze({
       sampling: Object.freeze({ sampleMethod: 'euler_a', scheduler: 'discrete' }),
     },
   ),
+  'flux3-klein': asset(
+    'flux3-klein',
+    'FLUX.3 Image Klein',
+    [
+      {
+        key: 'modelPath',
+        file: 'flux3-image-klein-Q4_K.gguf',
+        url: `https://huggingface.co/leejet/flux-3-image-klein-GGUF/resolve/${FLUX3_KLEIN_GGUF_REVISION}/flux3-image-klein-Q4_K.gguf`,
+        bytes: 3_514_023_104,
+        sha256: '19ddbfbed61da4bb16ebf169aaf48e9e5db43aba557be1ee537e9f00f586092e',
+      },
+      {
+        key: 'vaePath',
+        file: 'flux2-vae-9b.safetensors',
+        url: 'https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/vae/flux2-vae.safetensors',
+        bytes: 336_211_292,
+        sha256: '868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3',
+      },
+      {
+        key: 'llmPath',
+        file: 'Qwen3VL-4B-Instruct-Q4_K_M.gguf',
+        url: `https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/${QWEN3_VL_4B_GGUF_REVISION}/Qwen3VL-4B-Instruct-Q4_K_M.gguf`,
+        bytes: 2_497_281_664,
+        sha256: '66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a',
+      },
+    ],
+    {
+      mode: 'fast',
+      precision: 'Q4_K',
+      precisionTier: 'q4',
+      gated: false,
+      minVramMb: 7600,
+      loader: 'flux3',
+      splitDiffusion: true,
+      sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'discrete' }),
+    },
+  ),
+  'krea-2': asset(
+    'krea-2',
+    'Krea 2 Turbo',
+    [
+      {
+        key: 'modelPath',
+        file: 'Krea-2-Turbo-Q4_K_M.gguf',
+        url: `https://huggingface.co/Abiray/Krea-2-Turbo-GGUF/resolve/${KREA2_TURBO_GGUF_REVISION}/Krea-2-Turbo-Q4_K_M.gguf`,
+        bytes: 7_486_289_232,
+        sha256: '1e23e478144ce4c1adc6854efe2ff52930a836cf4e0008b6a0e41d235d9bdd07',
+      },
+      {
+        key: 'vaePath',
+        file: 'wan_2.1_vae.safetensors',
+        url: `https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/${WAN21_VAE_REVISION}/split_files/vae/wan_2.1_vae.safetensors`,
+        bytes: 253_815_318,
+        sha256: '2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b',
+      },
+      {
+        key: 'llmPath',
+        file: 'Qwen3VL-4B-Instruct-Q4_K_M.gguf',
+        url: `https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/${QWEN3_VL_4B_GGUF_REVISION}/Qwen3VL-4B-Instruct-Q4_K_M.gguf`,
+        bytes: 2_497_281_664,
+        sha256: '66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a',
+      },
+    ],
+    {
+      mode: 'fast',
+      precision: 'Q4_K_M',
+      precisionTier: 'q4',
+      gated: false,
+      minVramMb: 11500,
+      loader: 'krea2',
+      splitDiffusion: true,
+      sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'discrete' }),
+    },
+  ),
+  'moss-image': asset(
+    'moss-image',
+    'MOSS-Image SFT',
+    [
+      {
+        key: 'modelPath',
+        file: 'MOSS-Image-SFT-Q4_K.gguf',
+        url: `https://huggingface.co/leejet/MOSS-Image-SFT-GGUF/resolve/${MOSS_IMAGE_GGUF_REVISION}/MOSS-Image-SFT-Q4_K.gguf`,
+        bytes: 3_327_400_800,
+        sha256: '902dbb0364d8b313cd91792b3cfe7c87b987386f0c5414986f3f1027b82b2225',
+      },
+      {
+        key: 'vaePath',
+        file: 'flux2-vae-9b.safetensors',
+        url: 'https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/vae/flux2-vae.safetensors',
+        bytes: 336_211_292,
+        sha256: '868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3',
+      },
+      {
+        key: 'llmPath',
+        file: 'Qwen3.5-9B-Q4_K_M.gguf',
+        url: `https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/${QWEN35_9B_GGUF_REVISION}/Qwen3.5-9B-Q4_K_M.gguf`,
+        bytes: 5_680_522_464,
+        sha256: '03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8',
+      },
+      {
+        key: 'tokenizerPath',
+        file: 'moss-qwen3.5-tokenizer.json',
+        url: `https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/resolve/${MOSS_IMAGE_SFT_REVISION}/tokenizer/tokenizer.json`,
+        bytes: 19_989_325,
+        sha256: '06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523',
+      },
+    ],
+    {
+      mode: 'fast',
+      precision: 'Q4_K',
+      precisionTier: 'q4',
+      gated: false,
+      minVramMb: 11500,
+      loader: 'moss_image',
+      splitDiffusion: true,
+      sampling: Object.freeze({ sampleMethod: 'euler', scheduler: 'discrete' }),
+    },
+  ),
   'sana-sprint-1.6b': Object.freeze({
     id: 'sana-sprint-1.6b',
     label: 'SANA-Sprint 1.6B',
@@ -511,6 +653,15 @@ export const LOCAL_GPU_VARIANT_ASSETS = Object.freeze({
   'qwen-image-2.1::local-q8': localQ8Variant('qwen-image-2.1', 'qwen-image-2.1-turbo-Q8_0.gguf',
     'https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q8_0.gguf',
     7_640_860_480, '399d2ddc3636f36456e2f5bfa57187da4e38721bc046430317f42a9eab5b1712', 18000),
+  'flux3-klein::local-q8': localQ8Variant('flux3-klein', 'flux3-image-klein-Q8_0.gguf',
+    `https://huggingface.co/leejet/flux-3-image-klein-GGUF/resolve/${FLUX3_KLEIN_GGUF_REVISION}/flux3-image-klein-Q8_0.gguf`,
+    6_151_716_032, '8b71ffd749bcacbd50cc0acca4f2d31a044c94412743e1e780db99bf13f89752', 10800),
+  'krea-2::local-q8': localQ8Variant('krea-2', 'Krea-2-Turbo-Q8_0.gguf',
+    `https://huggingface.co/Abiray/Krea-2-Turbo-GGUF/resolve/${KREA2_TURBO_GGUF_REVISION}/Krea-2-Turbo-Q8_0.gguf`,
+    13_705_958_734, '8be11f7fa2b63cab28be213246001195ebe04f271a703b351461e0b775e3f775', 18500),
+  'moss-image::local-q8': localQ8Variant('moss-image', 'MOSS-Image-SFT-Q8_0.gguf',
+    `https://huggingface.co/leejet/MOSS-Image-SFT-GGUF/resolve/${MOSS_IMAGE_GGUF_REVISION}/MOSS-Image-SFT-Q8_0.gguf`,
+    5_705_571_168, '740040af6492ae5f951d5b7a8cb56927c1a02e64696f4bd4bd124bb798ce5635', 14500),
   'flux2-klein-4b::local-q8': fluxVariant('local-q8', 'flux-2-klein-4b-Q8_0.gguf', FLUX_REVISION, 'leejet/FLUX.2-klein-4B-GGUF', 4_300_629_440, '0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28', 'fast', 'Q8_0'),
   'flux2-klein-4b::quality-q4': fluxVariant('quality-q4', 'flux-2-klein-base-4b-Q4_0.gguf', 'd12671125306ca6b5f6db1b33ed4c80c8511a53f', 'leejet/FLUX.2-klein-base-4B-GGUF', 2_460_378_560, 'c3a2854510677b7aa37dd7547d908c54889a76c6d6aa3ffe902fcaa092d1328b', 'quality', 'Q4_0'),
   'flux2-klein-4b::quality-q8': fluxVariant('quality-q8', 'flux-2-klein-base-4b-Q8_0.gguf', 'd12671125306ca6b5f6db1b33ed4c80c8511a53f', 'leejet/FLUX.2-klein-base-4B-GGUF', 4_300_629_440, '197fbc64147d4f0a0ddf4c9e667b05a3790a73ed12f92d391f0f4d286ee30fe8', 'quality', 'Q8_0'),
@@ -554,11 +705,45 @@ export const LOCAL_GPU_VARIANT_ASSETS = Object.freeze({
     minVramMb: 7500,
     sampling: Object.freeze({ sampleMethod: 'euler_a', scheduler: 'discrete' }),
   }),
-  'lustify-endgame-dmd2::quality-q4': localQualityVariant('lustify-endgame-dmd2', 'quality-q4', 'Lustify v2.0 Q4_K',
-    'lustify_v20_q4k.gguf',
-    `https://huggingface.co/MomoSoft/lustify-v20-sdxl-q4k-gguf/resolve/${LUSTIFY_V20_Q4_REVISION}/lustify_v20_q4k.gguf`,
-    2_797_752_960, '07fea948f289665655d669895acbb83c56160ba2b948edf5e3672f6b2feff799',
-    'Q4_K', 'q4', 3200, { sampleMethod: 'euler', scheduler: 'discrete' }),
+  'lustify-endgame-dmd2::local-fp16': asset('local-fp16', 'Lustify Endgame DMD2 FP16', [
+    {
+      key: 'modelPath',
+      file: 'lustifySDXLNSFW_endgameDMD2.safetensors',
+      url: `https://huggingface.co/xxxpo13/LUSTIFY_SDXL/resolve/${LUSTIFY_ENDGAME_FP16_REVISION}/lustifySDXLNSFW_endgameDMD2.safetensors`,
+      bytes: 6_938_066_874,
+      sha256: 'd6507210883702affe8ca166274ef9b1bb3a7c45e331a56825712d794d756e89',
+    },
+    {
+      key: 'vaePath',
+      file: 'sdxl-vae-fp16-fix.safetensors',
+      url: 'https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/207b116dae70ace3637169f1ddd2434b91b3a8cd/sdxl_vae.safetensors',
+      bytes: 334_641_162,
+      sha256: '235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1',
+    },
+  ], {
+    loader: 'sdxl',
+    splitDiffusion: false,
+    mode: 'fast',
+    precision: 'FP16',
+    precisionTier: 'full',
+    minVramMb: 7500,
+    sampling: Object.freeze({ sampleMethod: 'lcm', scheduler: 'exponential' }),
+  }),
+  'lustify-endgame-dmd2::quality-fp16': localQualityVariant('lustify-endgame-dmd2', 'quality-fp16', 'Lustify Endgame 原版 FP16',
+    'lustifySDXLNSFW_endgame.safetensors',
+    `https://huggingface.co/xxxpo13/LUSTIFY_SDXL/resolve/${LUSTIFY_ENDGAME_FP16_REVISION}/lustifySDXLNSFW_endgame.safetensors`,
+    6_938_043_264, '8c7b3ca29623c55c876fea72723ab5d464d8606c60056caae40cfbc173beb1f1',
+    'FP16', 'full', 7500, { sampleMethod: 'dpm++2m', scheduler: 'karras' }),
+  'lustify-endgame-dmd2::quality-q8': localQualityVariant('lustify-endgame-dmd2', 'quality-q8', 'Lustify Endgame 原版 Q8_0',
+    'lustify-endgame-Q8_0.gguf',
+    `https://huggingface.co/nanxfu/lustify-endgame-gguf/resolve/${LUSTIFY_ENDGAME_GGUF_REVISION}/lustify-endgame-Q8_0.gguf`,
+    4_180_189_536, '7a80f52c8fa54aeaf883ceabf53479ccd11458397405ca5cbd147dccf96f81ab',
+    'Q8_0', 'q8', 4600, { sampleMethod: 'dpm++2m', scheduler: 'karras' }),
+  'lustify-endgame-dmd2::quality-q4': localQualityVariant('lustify-endgame-dmd2', 'quality-q4', 'Lustify Endgame 原版 Q4_K',
+    'lustify-endgame-Q4_K.gguf',
+    `https://huggingface.co/nanxfu/lustify-endgame-gguf/resolve/${LUSTIFY_ENDGAME_GGUF_REVISION}/lustify-endgame-Q4_K.gguf`,
+    2_797_755_680, 'd28ede7cc215d57e3a751f31a825e56fa4e0ff4cab8efd8f7e636cb984cf6a21',
+    'Q4_K', 'q4', 3200, { sampleMethod: 'dpm++2m', scheduler: 'karras' }),
 })
 
 export function localGpuModelKeyOf(presetId, variantId = '') {

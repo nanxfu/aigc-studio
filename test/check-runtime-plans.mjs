@@ -17,7 +17,7 @@ const klein = models.find((model) => model.id === 'flux2-klein-4b')
 const qwen = models.find((model) => model.id === 'qwen-image-2.1')
 const realvis = models.find((model) => model.id === 'realvisxl-lightning')
 const validate = (model) => validateRuntimePlanModel(model, { providerIds: PROVIDER_IDS, resolveLocalAsset: localGpuAssetOf })
-const env = { providerId: 'local-gpu', engine: 'sd-cpp', engineVersion: 'master-1133-52491bd', backend: 'vulkan',
+const env = { providerId: 'local-gpu', engine: 'sd-cpp', engineVersion: 'master-1173-95bb623', backend: 'vulkan',
   deviceClass: 'test-device', gpus: [{ freeVramMb: 24000 }], ramMb: 64000, freeDiskBytes: 1e12 }
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical)
@@ -48,17 +48,19 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
   }
   for (const preset of PUBLIC_PRESETS.filter(item => Object.hasOwn(fixture.public, item.id))) assert.equal(hash(preset), fixture.public[preset.id], `${preset.id} public drift`)
 })
-await check('MOSS / Krea 单默认档、固定清单与许可门槛，未测方案不自动推荐', () => {
-  for (const id of ['moss-image', 'krea-2']) {
+await check('MOSS / Krea / FLUX.3 单默认档、固定清单与许可门槛，未测方案不自动推荐', () => {
+  for (const id of ['moss-image', 'krea-2', 'flux3-klein']) {
     const model = models.find(item => item.id === id)
     validate(model)
     assert.deepEqual(model.generationTiers.map(tier => tier.id), ['default'])
-    assert.equal(model.runtimePlans.length, 1)
+    assert.equal(model.runtimePlans.length, 3)
     assert.equal(model.requiresRuntimePlan, true)
     const plan = model.runtimePlans[0]
     assert.deepEqual(plan.capabilities.operations, ['generate'])
-    assert.equal(model.runtimePolicy[plan.id].autoRecommend, false)
-    assert.equal(model.runtimePolicy[plan.id].validation.level, 'registered')
+    for (const item of model.runtimePlans) {
+      assert.equal(model.runtimePolicy[item.id].autoRecommend, false)
+      assert.equal(model.runtimePolicy[item.id].validation.level, 'registered')
+    }
     assert.equal(plan.requirements.gpu.perCardVramMb, null)
     const cloud = { ...env, providerId: 'colab', engine: 'diffusers', engineVersion: '0.43.0', backend: 'cuda', licenseAccepted: true }
     assert.equal(resolveRuntimePlan(model, { generationTier: 'default' }, cloud).ok, false)
@@ -68,7 +70,12 @@ await check('MOSS / Krea 单默认档、固定清单与许可门槛，未测方�
     assert.equal(resolveRuntimePlan(model, { variantId: 'full', width: 1280, height: 720 }, cloud).ok, true)
     assert.equal(resolveRuntimePlan(model, { variantId: 'full', width: 1032 }, cloud).ok, false)
     assert.equal(runtimePlanFilesOf(model, plan).some(file => file.path.endsWith('.py')), false)
-    assert.equal(resolveRuntimePlan(model, { variantId: 'full' }, { ...cloud, providerId: 'local-gpu' }).ok, false)
+    const localQ4 = resolveRuntimePlan(model, { variantId: 'local-q4' }, { ...env, licenseAccepted: true })
+    assert.equal(localQ4.ok, true)
+    assert.equal(localQ4.internal.runtime.version, 'master-1173-95bb623')
+    const localQ8 = resolveRuntimePlan(model, { variantId: 'local-q8' }, { ...env, licenseAccepted: true })
+    assert.equal(localQ8.ok, true)
+    assert.equal(localQ8.internal.runtime.version, 'master-1173-95bb623')
   }
   const krea = models.find(item => item.id === 'krea-2')
   assert.equal(krea.gated, true)

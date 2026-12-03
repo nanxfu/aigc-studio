@@ -285,8 +285,8 @@ export const PUBLIC_PRESETS = [
     "family": "SDXL",
     "short": "Lustify DMD2",
     "description": {
-      "zh": "SDXL 写实无审查双档：极速 6 步 DMD2（Q8 / FP16）与质量 Endgame 原版（FP16 / v2.0 Q4 轻量）",
-      "en": "Uncensored SDXL photorealism: 6-step DMD2 fast tier (Q8 / FP16) & Endgame full quality tier (FP16 / v2.0 Q4 light)"
+      "zh": "SDXL 写实无审查双档：极速 6 步 DMD2（Q8 / FP16）与质量 Endgame 原版（FP16 / Q8 / Q4）",
+      "en": "Uncensored SDXL photorealism: 6-step DMD2 fast tier (Q8 / FP16) & Endgame full quality tier (FP16 / Q8 / Q4)"
     },
     "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
     "params": "3.5B SDXL (DMD2)",
@@ -409,10 +409,40 @@ export const PUBLIC_PRESETS = [
         ]
       },
       {
+        "id": "quality-q8",
+        "label": {
+          "zh": "Lustify Endgame 原版 (Q8_0 · 4.18 GB)",
+          "en": "Lustify Endgame Full (Q8_0 · 4.18 GB)"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 4.51,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q8",
+        "tier": "usable",
+        "steps": 25,
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
         "id": "quality-q4",
         "label": {
-          "zh": "Lustify v2.0 轻量 (Q4_K · 2.8 GB)",
-          "en": "Lustify v2.0 Light (Q4_K · 2.8 GB)"
+          "zh": "Lustify Endgame 原版 (Q4_K · 2.8 GB)",
+          "en": "Lustify Endgame Full (Q4_K · 2.8 GB)"
         },
         "precision": "GGUF Q4_K",
         "downloadGb": 3.13,
@@ -715,7 +745,39 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": true,
     "providers": [
       "colab",
-      "private-worker"
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 25.35,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 10.94,
+        "peakVramMb": null,
+        "precisionTier": "q8",
+        "providers": [
+          "local-gpu"
+        ]
+      }
     ],
     "sizeOptions": [
       768,
@@ -772,7 +834,39 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": false,
     "providers": [
       "colab",
-      "private-worker"
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 33.23,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 15.33,
+        "peakVramMb": null,
+        "precisionTier": "q8",
+        "providers": [
+          "local-gpu"
+        ]
+      }
     ],
     "sizeOptions": [
       768,
@@ -828,7 +922,39 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": false,
     "providers": [
       "colab",
-      "private-worker"
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 18.93,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 8.37,
+        "peakVramMb": null,
+        "precisionTier": "q8",
+        "providers": [
+          "local-gpu"
+        ]
+      }
     ],
     "sizeOptions": [
       768,
@@ -2268,7 +2394,7 @@ export const PRESETS = [
     "runtimePlans": [
       {
         "id": "lightning-local-q4",
-        "revision": 3,
+        "revision": 4,
         "editionId": "lightning",
         "tierIds": [
           "fast"
@@ -2279,7 +2405,7 @@ export const PRESETS = [
         "legacyVariantId": "full",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -2367,11 +2493,11 @@ export const PRESETS = [
             "local-q4"
           ]
         },
-        "digest": "b660978be70d45116c8ebd0178120009846af3ed66b4ab09f43beede019f4e8e"
+        "digest": "008d2d0fe81d7ec3ab2eafa926b538885fd4b811289b50e1fefc12ca5e297572"
       },
       {
         "id": "lightning-local-q8",
-        "revision": 3,
+        "revision": 4,
         "editionId": "lightning",
         "tierIds": [
           "fast"
@@ -2382,7 +2508,7 @@ export const PRESETS = [
         "legacyVariantId": "local-q8",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -2468,7 +2594,7 @@ export const PRESETS = [
             "local-q8"
           ]
         },
-        "digest": "813a48b90ffd197636603c748b26ac7844290e86311abdef40b2db4f4524cdc1"
+        "digest": "2b68c59e03da5bafaa089efbb26732db4d6d10cccc1eadb5799279b451e5ec91"
       },
       {
         "id": "base-cloud",
@@ -2647,7 +2773,7 @@ export const PRESETS = [
       },
       {
         "id": "base-local-q4",
-        "revision": 2,
+        "revision": 3,
         "editionId": "base",
         "tierIds": [
           "quality"
@@ -2658,7 +2784,7 @@ export const PRESETS = [
         "legacyVariantId": "quality-q4",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -2781,11 +2907,11 @@ export const PRESETS = [
             }
           }
         },
-        "digest": "f91e6956d19b79dd608cb538658def8e45288c28563a104e493227ff3eacfed4"
+        "digest": "e853cfc29790d824e4d6790b7601df54331f96c766772d7f642a098a121dbdf5"
       },
       {
         "id": "base-local-q8",
-        "revision": 2,
+        "revision": 3,
         "editionId": "base",
         "tierIds": [
           "quality"
@@ -2796,7 +2922,7 @@ export const PRESETS = [
         "legacyVariantId": "quality-q8",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -2919,7 +3045,7 @@ export const PRESETS = [
             }
           }
         },
-        "digest": "3aa63452a3188472e770c0d6ae82885c0e095cf16fcf6c0899a71cd7127ec0b1"
+        "digest": "2d5e307214028ca2638ddd92f3f2cdebb4db90e772cdb0496e83b1d58845aedf"
       }
     ],
     "runtimePolicy": {
@@ -3072,8 +3198,8 @@ export const PRESETS = [
     "family": "SDXL",
     "short": "Lustify DMD2",
     "description": {
-      "zh": "SDXL 写实无审查双档：极速 6 步 DMD2（Q8 / FP16）与质量 Endgame 原版（FP16 / v2.0 Q4 轻量）",
-      "en": "Uncensored SDXL photorealism: 6-step DMD2 fast tier (Q8 / FP16) & Endgame full quality tier (FP16 / v2.0 Q4 light)"
+      "zh": "SDXL 写实无审查双档：极速 6 步 DMD2（Q8 / FP16）与质量 Endgame 原版（FP16 / Q8 / Q4）",
+      "en": "Uncensored SDXL photorealism: 6-step DMD2 fast tier (Q8 / FP16) & Endgame full quality tier (FP16 / Q8 / Q4)"
     },
     "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
     "params": "3.5B SDXL (DMD2)",
@@ -3196,10 +3322,40 @@ export const PRESETS = [
         ]
       },
       {
+        "id": "quality-q8",
+        "label": {
+          "zh": "Lustify Endgame 原版 (Q8_0 · 4.18 GB)",
+          "en": "Lustify Endgame Full (Q8_0 · 4.18 GB)"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 4.51,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q8",
+        "tier": "usable",
+        "steps": 25,
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
         "id": "quality-q4",
         "label": {
-          "zh": "Lustify v2.0 轻量 (Q4_K · 2.8 GB)",
-          "en": "Lustify v2.0 Light (Q4_K · 2.8 GB)"
+          "zh": "Lustify Endgame 原版 (Q4_K · 2.8 GB)",
+          "en": "Lustify Endgame Full (Q4_K · 2.8 GB)"
         },
         "precision": "GGUF Q4_K",
         "downloadGb": 3.13,
@@ -3322,12 +3478,59 @@ export const PRESETS = [
         }
       },
       {
+        "id": "quality-q8",
+        "mode": "quality",
+        "precisionTier": "q8",
+        "label": {
+          "zh": "Lustify Endgame 原版 (Q8_0 · 4.18 GB)",
+          "en": "Lustify Endgame Full (Q8_0 · 4.18 GB)"
+        },
+        "precision": "GGUF Q8_0",
+        "tier": "usable",
+        "steps": 25,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "runtime": "sd-cpp",
+        "downloadGb": 4.51,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "nanxfu/lustify-endgame-gguf",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": null,
+          "variant": "Q8_0",
+          "downloadGb": 4.51,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": null
+        }
+      },
+      {
         "id": "quality-q4",
         "mode": "quality",
         "precisionTier": "q4",
         "label": {
-          "zh": "Lustify v2.0 轻量 (Q4_K · 2.8 GB)",
-          "en": "Lustify v2.0 Light (Q4_K · 2.8 GB)"
+          "zh": "Lustify Endgame 原版 (Q4_K · 2.8 GB)",
+          "en": "Lustify Endgame Full (Q4_K · 2.8 GB)"
         },
         "precision": "GGUF Q4_K",
         "tier": "usable",
@@ -3353,7 +3556,7 @@ export const PRESETS = [
         ],
         "pipeline": {
           "loader": "sdxl",
-          "base": "MomoSoft/lustify-v20-sdxl-q4k-gguf",
+          "base": "nanxfu/lustify-endgame-gguf",
           "dtype": "bf16",
           "lora": null,
           "scheduler": null,
@@ -4105,7 +4308,7 @@ export const PRESETS = [
       },
       {
         "id": "turbo-local-q4",
-        "revision": 1,
+        "revision": 2,
         "editionId": "turbo",
         "tierIds": [
           "default"
@@ -4116,7 +4319,7 @@ export const PRESETS = [
         "legacyVariantId": "full",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -4222,11 +4425,11 @@ export const PRESETS = [
             "local-q4"
           ]
         },
-        "digest": "7a8d6b347efb505b454fc76c8322b2ff333f934c5ef42ff895c324abacc8c74c"
+        "digest": "cfe36813349c8feb8bc3824b3376cc9484472a16fc063ca4db722d01f36c7834"
       },
       {
         "id": "turbo-local-q8",
-        "revision": 1,
+        "revision": 2,
         "editionId": "turbo",
         "tierIds": [
           "default"
@@ -4237,7 +4440,7 @@ export const PRESETS = [
         "legacyVariantId": "local-q8",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -4341,7 +4544,7 @@ export const PRESETS = [
             "local-q8"
           ]
         },
-        "digest": "dfc227482274c55db2f7fd47b58c1a24b978472844de426179fde52df9e55ffc"
+        "digest": "17242dd715138bfb4ec9525f890a0868dff83655806333e481eee8a64c5a86bc"
       }
     ],
     "runtimePolicy": {
@@ -4484,7 +4687,100 @@ export const PRESETS = [
     "supportsNegative": true,
     "providers": [
       "colab",
-      "private-worker"
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 25.35,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 10.94,
+        "peakVramMb": null,
+        "precisionTier": "q8",
+        "providers": [
+          "local-gpu"
+        ]
+      }
+    ],
+    "variants": [
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "precisionTier": "q8",
+        "runtime": "sd-cpp",
+        "downloadGb": 10.94,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "moss_image",
+          "base": "OpenMOSS-Team/MOSS-Image-SFT",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "slg": {
+            "enabled": true,
+            "layer": 22
+          },
+          "dependencyVersions": {
+            "torch": "2.9.1",
+            "torchvision": "0.24.1",
+            "transformers": "5.23.0"
+          },
+          "scheduler": {
+            "type": "flow-match-euler",
+            "shift": 5
+          },
+          "downloadGb": 10.94,
+          "allowPatterns": [
+            "model_index.json",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model-00001-of-00004.safetensors",
+            "text_encoder/model-00002-of-00004.safetensors",
+            "text_encoder/model-00003-of-00004.safetensors",
+            "text_encoder/model-00004-of-00004.safetensors",
+            "text_encoder/model.safetensors.index.json",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ]
+        }
+      }
     ],
     "sizeOptions": [
       768,
@@ -4852,6 +5148,248 @@ export const PRESETS = [
           ]
         },
         "digest": "d7b66827ed0a61a506b46d229255d8668d76371a593eb4d318f28f42aa58d523"
+      },
+      {
+        "id": "sft-local-q4",
+        "revision": 1,
+        "editionId": "sft",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q4",
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "moss_image",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": null,
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": null,
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": null,
+              "key": "llmPath"
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": null,
+              "key": "tokenizerPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 30,
+          "cfg": 3,
+          "stepRange": {
+            "min": 25,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 30,
+            "fine": 50
+          },
+          "cfgRange": {
+            "min": 2.5,
+            "max": 6
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 11500,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 9364123881,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1280
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1536,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "full",
+            "auto",
+            "local-q4"
+          ]
+        },
+        "digest": "597b880600e752b45f583ad23a0603efc167d56a1dbcfc20ce472695a1f5cda0"
+      },
+      {
+        "id": "sft-local-q8",
+        "revision": 1,
+        "editionId": "sft",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q8",
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "moss_image",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "local-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "local-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "local-q8",
+              "key": "llmPath"
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "local-q8",
+              "key": "tokenizerPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 30,
+          "cfg": 3,
+          "stepRange": {
+            "min": 25,
+            "max": 50,
+            "step": 1,
+            "fast": 25,
+            "balanced": 30,
+            "fine": 50
+          },
+          "cfgRange": {
+            "min": 2.5,
+            "max": 6
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 14500,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 11742294249,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1280
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1536,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "local-q8"
+          ]
+        },
+        "digest": "3bf8b4dd62e3b16e5a20bc4545998ff608ac618d167e5d7e027782ec54d09d22"
       }
     ],
     "runtimePolicy": {
@@ -4886,6 +5424,26 @@ export const PRESETS = [
               ]
             }
           ]
+        }
+      },
+      "sft-local-q4": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 1,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Pinned Q4_K GGUF manifest for sd-cpp master-1173-95bb623 with Qwen3.5-9B, external tokenizer.json and FLUX.2 VAE; awaits local GPU acceptance."
+        }
+      },
+      "sft-local-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 2,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
         }
       }
     }
@@ -4939,7 +5497,86 @@ export const PRESETS = [
     "supportsNegative": false,
     "providers": [
       "colab",
-      "private-worker"
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 33.23,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 15.33,
+        "peakVramMb": null,
+        "precisionTier": "q8",
+        "providers": [
+          "local-gpu"
+        ]
+      }
+    ],
+    "variants": [
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "precisionTier": "q8",
+        "runtime": "sd-cpp",
+        "downloadGb": 15.33,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "krea2",
+          "base": "krea/Krea-2-Turbo",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "scheduler": {
+            "type": "flow-match-euler"
+          },
+          "downloadGb": 15.33,
+          "allowPatterns": [
+            "model_index.json",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model.safetensors",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ]
+        }
+      }
     ],
     "sizeOptions": [
       768,
@@ -5246,6 +5883,220 @@ export const PRESETS = [
           ]
         },
         "digest": "56cb0917589054702b14248f2bcdaad454d39b355589bb492d942c1170139f0a"
+      },
+      {
+        "id": "turbo-local-q4",
+        "revision": 1,
+        "editionId": "turbo",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q4",
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "krea2",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "krea-2",
+              "variantId": null,
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "BF16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "krea-2",
+              "variantId": null,
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "krea-2",
+              "variantId": null,
+              "key": "llmPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 8,
+          "cfg": 0,
+          "stepRange": {
+            "min": 6,
+            "max": 12,
+            "step": 1,
+            "fast": 6,
+            "balanced": 8,
+            "fine": 12
+          },
+          "cfgRange": null,
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 11500,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 10237386214,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1280,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "full",
+            "auto",
+            "local-q4"
+          ]
+        },
+        "digest": "f2690bfed596df9ff534bad95220694229aaa0dc6e6a2a8dab3519558a5ca1f0"
+      },
+      {
+        "id": "turbo-local-q8",
+        "revision": 1,
+        "editionId": "turbo",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q8",
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "krea2",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "krea-2",
+              "variantId": "local-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "BF16",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "krea-2",
+              "variantId": "local-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "krea-2",
+              "variantId": "local-q8",
+              "key": "llmPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 8,
+          "cfg": 0,
+          "stepRange": {
+            "min": 6,
+            "max": 12,
+            "step": 1,
+            "fast": 6,
+            "balanced": 8,
+            "fine": 12
+          },
+          "cfgRange": null,
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 18500,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 16457055716,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1280,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "local-q8"
+          ]
+        },
+        "digest": "f25fe2143d36b6e50e49b14331a8fe1117c7dd4d92d41f540ca1ae7b7749d307"
       }
     ],
     "runtimePolicy": {
@@ -5270,6 +6121,26 @@ export const PRESETS = [
               ]
             }
           ]
+        }
+      },
+      "turbo-local-q4": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 1,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Pinned Q4_K_M GGUF manifest for sd-cpp master-1173-95bb623 with Wan2.1 VAE and Qwen3-VL-4B; awaits local GPU acceptance."
+        }
+      },
+      "turbo-local-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 2,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
         }
       }
     }
@@ -5323,7 +6194,89 @@ export const PRESETS = [
     "supportsNegative": false,
     "providers": [
       "colab",
-      "private-worker"
+      "private-worker",
+      "local-gpu"
+    ],
+    "precisionOptions": [
+      {
+        "id": "full",
+        "label": {
+          "zh": "满血 BF16",
+          "en": "Full BF16"
+        },
+        "precision": "BF16",
+        "downloadGb": 18.93,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 8.37,
+        "peakVramMb": null,
+        "precisionTier": "q8",
+        "providers": [
+          "local-gpu"
+        ]
+      }
+    ],
+    "variants": [
+      {
+        "id": "local-q8",
+        "label": {
+          "zh": "Q8_0",
+          "en": "Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "precisionTier": "q8",
+        "runtime": "sd-cpp",
+        "downloadGb": 8.37,
+        "peakVramMb": null,
+        "providers": [
+          "local-gpu"
+        ],
+        "pipeline": {
+          "loader": "flux3",
+          "base": "black-forest-labs/flux-3-image-klein",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "scheduler": null,
+          "downloadGb": 8.37,
+          "allowPatterns": [
+            "modular_model_index.json",
+            "text_encoder/chat_template.json",
+            "text_encoder/config.json",
+            "text_encoder/generation_config.json",
+            "text_encoder/merges.txt",
+            "text_encoder/model-00001-of-00002.safetensors",
+            "text_encoder/model-00002-of-00002.safetensors",
+            "text_encoder/model.safetensors.index.json",
+            "text_encoder/preprocessor_config.json",
+            "text_encoder/tokenizer.json",
+            "text_encoder/tokenizer_config.json",
+            "text_encoder/video_preprocessor_config.json",
+            "text_encoder/vocab.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ]
+        }
+      }
     ],
     "sizeOptions": [
       768,
@@ -5669,6 +6622,220 @@ export const PRESETS = [
           ]
         },
         "digest": "82e76c1a06aacd1a646b465c07b1a0dfbfed24b6be01b7f35eb53d46e7196ae7"
+      },
+      {
+        "id": "distilled-local-q4",
+        "revision": 1,
+        "editionId": "distilled",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q4",
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "flux3",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux3-klein",
+              "variantId": null,
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux3-klein",
+              "variantId": null,
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux3-klein",
+              "variantId": null,
+              "key": "llmPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 16,
+          "cfg": 0,
+          "stepRange": {
+            "min": 4,
+            "max": 20,
+            "step": 1,
+            "fast": 8,
+            "balanced": 16,
+            "fine": 20
+          },
+          "cfgRange": null,
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 7600,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 6347516060,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1280,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "full",
+            "auto",
+            "local-q4"
+          ]
+        },
+        "digest": "af84339a9854ec116fd0f499a31276261aacc9d48a2a3c2720449ecfa121e660"
+      },
+      {
+        "id": "distilled-local-q8",
+        "revision": 1,
+        "editionId": "distilled",
+        "tierIds": [
+          "default"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "local-q8",
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1173-95bb623",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "flux3",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux3-klein",
+              "variantId": "local-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux3-klein",
+              "variantId": "local-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "flux3-klein",
+              "variantId": "local-q8",
+              "key": "llmPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 16,
+          "cfg": 0,
+          "stepRange": {
+            "min": 4,
+            "max": 20,
+            "step": 1,
+            "fast": 8,
+            "balanced": 16,
+            "fine": 20
+          },
+          "cfgRange": null,
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 10800,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 8985208988,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1280,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "local-q8"
+          ]
+        },
+        "digest": "45aeac0add579ea47e869246128a1f976d19c3d1bd4bc48ed06c5f10b973293e"
       }
     ],
     "runtimePolicy": {
@@ -5680,6 +6847,26 @@ export const PRESETS = [
           "level": "registered",
           "evidence": [],
           "note": "Source manifest from HF API metadata, not a completed weight download or GPU acceptance. Exact files are verified at Worker load. Resource thresholds and quality remain unmeasured."
+        }
+      },
+      "distilled-local-q4": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 1,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Pinned GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance and existing local model regression."
+        }
+      },
+      "distilled-local-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 2,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
         }
       }
     }
@@ -6733,7 +7920,7 @@ export const PRESETS = [
       },
       {
         "id": "distilled-local-q4",
-        "revision": 1,
+        "revision": 2,
         "editionId": "distilled",
         "tierIds": [
           "fast"
@@ -6744,7 +7931,7 @@ export const PRESETS = [
         "legacyVariantId": "local-q4",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -6853,11 +8040,11 @@ export const PRESETS = [
             }
           }
         },
-        "digest": "5496d70ffa501b3187229c928999490566531efba6a62f111589f9de139eec50"
+        "digest": "5452d741a4d3342aeae26a20345873590a3daa0996b7959d7133d5b266111b1a"
       },
       {
         "id": "distilled-local-q8",
-        "revision": 1,
+        "revision": 2,
         "editionId": "distilled",
         "tierIds": [
           "fast"
@@ -6868,7 +8055,7 @@ export const PRESETS = [
         "legacyVariantId": "local-q8",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -6975,11 +8162,11 @@ export const PRESETS = [
             }
           }
         },
-        "digest": "6cb6be24632db96362df3383dde6341819e0e1478012a8fcd19ea5b5cbbbf0ab"
+        "digest": "c272da00515b7ba976d77a2d6041b388a01cf5ba4d688955b1f94e86186379fc"
       },
       {
         "id": "base-local-q4",
-        "revision": 1,
+        "revision": 2,
         "editionId": "base",
         "tierIds": [
           "quality"
@@ -6990,7 +8177,7 @@ export const PRESETS = [
         "legacyVariantId": "quality-q4",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -7107,11 +8294,11 @@ export const PRESETS = [
             }
           }
         },
-        "digest": "26f8b4e70182a13edcf938692d97b07b44b7b28235eee819328a3d66bcf51154"
+        "digest": "1c67f509d1b21236ce248acba8e770bc43b4e3059259a11b0c8fe9aeacc06296"
       },
       {
         "id": "base-local-q8",
-        "revision": 1,
+        "revision": 2,
         "editionId": "base",
         "tierIds": [
           "quality"
@@ -7122,7 +8309,7 @@ export const PRESETS = [
         "legacyVariantId": "quality-q8",
         "runtime": {
           "engine": "sd-cpp",
-          "version": "master-1133-52491bd",
+          "version": "master-1173-95bb623",
           "backends": [
             "vulkan",
             "cuda"
@@ -7239,7 +8426,7 @@ export const PRESETS = [
             }
           }
         },
-        "digest": "87725485bb21c8bd8fddbeb33664b11030450401005dd304284634842f3c3bcf"
+        "digest": "6bacb7b4308f7af39ec56cb4de3cc20d9e69185e507490df9102672757089b9d"
       }
     ],
     "runtimePolicy": {
