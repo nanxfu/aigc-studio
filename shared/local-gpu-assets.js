@@ -373,6 +373,7 @@ export const LOCAL_GPU_MODEL_ASSETS = Object.freeze({
       },
     ],
     {
+      mode: 'quality',
       precision: 'FP16',
       precisionTier: 'full',
       minVramMb: 7500,
@@ -405,6 +406,10 @@ export const LOCAL_GPU_MODEL_ASSETS = Object.freeze({
       precision: 'Q8_0',
       precisionTier: 'q8',
       minVramMb: 4200,
+      steps: 6,
+      cfg: 1.5,
+      stepRange: Object.freeze({ min: 4, max: 12, step: 1, fast: 6, balanced: 6, fine: 8 }),
+      cfgRange: Object.freeze({ min: 1, max: 2.5 }),
       loader: 'sdxl',
       splitDiffusion: false,
       sampling: Object.freeze({ sampleMethod: 'lcm', scheduler: 'exponential' }),

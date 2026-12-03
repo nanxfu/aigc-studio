@@ -23,12 +23,15 @@ import { createCheckRunner } from './helpers/check.mjs'
 import { createAppConfig } from '../server/app-config.js'
 import { createAgentRuntime } from '../server/agent/runtime.js'
 import { buildAgentSystemPrompt } from '../server/agent/prompt.js'
+import { requestedModelOf } from '../server/agent/model-selection.js'
+import { storedChatMessage } from '../shared/chat-history.js'
+import { runWithTurnContext } from '../server/agent/turn-context.js'
 import { registerTools } from '../server/tools.js'
 import { registerAguiTools } from '../server/agent/agui.js'
 import { buildInspectBlocks } from '../server/agent/inspect.js'
 import { convertToLlm } from '../server/agent/message-adapter.js'
 import { createToolRegistry, extractGeneratedImages } from '../server/agent/tools.js'
-import { DEFAULT_PRESET, presetById } from '../shared/contract.js'
+import { DEFAULT_PRESET, presetById, publicPresets } from '../shared/contract.js'
 import { CLOUD_PRESET_ID_PATTERN } from '../shared/image-providers.js'
 import { piModelOf } from '../server/llm/config.js'
 import { createLlmService } from '../server/llm/service.js'
@@ -37,6 +40,34 @@ import { createAgentRoutes } from '../server/routes/agent.js'
 import { createChatRoutes } from '../server/routes/chat.js'
 
 const { check, summary } = createCheckRunner()
+
+await check('明确指定模型跨澄清保留，仅用户明确换模时更新；版本就绪事实不混淆', () => {
+  const presets = publicPresets()
+  const history = [{ role: 'user', content: '使用BigLust生成一张照片' }, { role: 'assistant', content: '建议用Lustify' }, { role: 'user', content: '晨光，手机随手拍' }]
+  assert.equal(requestedModelOf(history, presets), 'biglust-v16')
+  assert.equal(requestedModelOf([...history, { role: 'user', content: '改用Lustify DMD2' }], presets), 'lustify-endgame-dmd2')
+  assert.equal(requestedModelOf([{ role: 'user', content: '不要使用BigLust' }], presets), '')
+  const system = buildAgentSystemPrompt({ provider: 'local-gpu', presets: presets.filter(p => p.id === 'lustify-endgame-dmd2'), localGpu: { modelStates: { 'lustify-endgame-dmd2::quality-q8': { ready: true } } } })
+  assert.match(system, /full（极速 \/ Q8_0 \/ 6步 \/ CFG 1.5）：需下载/)
+  assert.match(system, /quality-q8（质量 \/ Q8_0 \/ 25步 \/ CFG 5）：已下载/)
+})
+
+await check('历史UI工具凭已展示卡片恢复完成，未收到结果的普通工具标为中断', () => {
+  const message = storedChatMessage({ role: 'assistant', stage: 'done', proposal: true, tools: [{ name: 'ui_propose_generation', status: 'running' }, { name: 'imagen_history', status: 'running' }] })
+  assert.equal(message.tools[0].status, 'done')
+  assert.equal(message.tools[1].status, 'interrupted')
+})
+
+await check('提案固定本机版本与采样参数，质量Q8不能冒充默认DMD2 Q8', async () => {
+  const registry = makeAguiRegistry()
+  const fast = await runWithTurnContext({ provider: 'local-gpu' }, () => registry.execute('ui_propose_generation', { presetId: 'lustify-endgame-dmd2', prompt: 'a ceramic mug', variantId: 'full' }))
+  assert.equal(fast.data.ui.variantId, 'full')
+  assert.equal(fast.data.ui.steps, 6)
+  assert.equal(fast.data.ui.cfg, 1.5)
+  const quality = await runWithTurnContext({ provider: 'local-gpu' }, () => registry.execute('ui_propose_generation', { presetId: 'lustify-endgame-dmd2', prompt: 'a ceramic mug', variantId: 'quality-q8' }))
+  assert.equal(quality.data.ui.variantId, 'quality-q8')
+  assert.equal(quality.data.ui.steps, 25)
+})
 
 await check('Agent 本机目录：分别告知已下载、需下载与无本机权重', () => {
   const system = buildAgentSystemPrompt({ provider: 'local-gpu', presets: [
@@ -399,6 +430,19 @@ async function main() {
         const generate = uiMock.requests[0].body.tools.find((item) => item.function.name === 'imagen_generate')
         assert.ok(!generate.function.description.includes('cloud:siliconflow:black-forest-labs/FLUX.1-dev'),
           '生图工具说明不能重新塞回静态目录里的不可用模型')
+      } finally { await uiMock.close() }
+    })
+
+    await check('Agent 显式选模约束：目录里其他模型可用也不能替换用户指定模型', async () => {
+      const uiMock = await startAguiMock()
+      try {
+        const llm = createLlmService({ getConfig: () => ({ provider: 'openai', baseUrl: `${uiMock.origin}/v1`, model: 'gpt-4o-mini', apiKey: 'sk-test' }) })
+        const result = await createAgentRuntime({ llm, tools: makeAguiRegistry() }).run({
+          messages: [{ role: 'user', content: '使用BigLust，给我提案' }],
+          requestedModelId: 'biglust-v16', allowedPresetIds: ['sdxl-lightning', 'biglust-v16'],
+        })
+        assert.equal(result.pending, null, 'mock 试图推荐 sdxl-lightning 必须被阻止')
+        assert.ok(result.toolResults.some(item => !item.ok))
       } finally { await uiMock.close() }
     })
 

@@ -36,6 +36,7 @@ import { createLogger, installFileLog } from './log.js'
 import { createLocalModelManager } from './local-models.js'
 import { publicLocalGpuView, readLocalGpuConfig } from './local-gpu/config.js'
 import { createLocalGpuSetup } from './local-gpu/setup.js'
+import { localGpuModelStateOf } from '../shared/local-gpu-assets.js'
 import { DEFAULT_PRESET, presetById, publicPresets } from './presets.js'
 import { registerRoutes, toInt } from './route-kit.js'
 import { createAgentRoutes } from './routes/agent.js'
@@ -313,6 +314,11 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       localWorkshop,
       loraStore: loras,
       getLocalGpuPresets: () => publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })).configuredPresets,
+      prepareLocalGpuModel: async (presetId, variantId, options) => {
+        const view = publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }))
+        if (view.engineReady && localGpuModelStateOf(presetId, view, variantId || 'full').downloaded) return
+        await localGpuSetup.ensure(presetId, variantId, options)
+      },
       // 商业生图 API 的连接配置（含 Key，仅进程内使用）。
       getImageApiConfig: () => appConfig?.getImageApiConfig?.() ?? null,
       imageModelCatalog,

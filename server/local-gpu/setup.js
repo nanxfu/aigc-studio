@@ -85,6 +85,7 @@ export function createLocalGpuSetup({
   let backendCache = ''
   let nvidiaCache = null
   let lastSetupState = null
+  let starting = Promise.resolve()
 
   const modelsDir = () => localModels?.effectiveDir() || (root ? join(root, 'models') : '')
   const engineDirOf = (backend) => (
@@ -321,7 +322,14 @@ export function createLocalGpuSetup({
     await writeSavedState(lastSetupState)
   }
 
-  async function start(presetId = '', variantId = '') {
+  function start(presetId = '', variantId = '') {
+    // Both the queue and manual download buttons can arrive in the same tick.
+    const request = starting.then(() => startUnlocked(presetId, variantId))
+    starting = request.catch(() => {})
+    return request
+  }
+
+  async function startUnlocked(presetId = '', variantId = '') {
     presetId = localGpuModelKeyOf(presetId, variantId)
     await restore()
     if (active) return snapshot(presetId || state.presetId)
@@ -357,10 +365,11 @@ export function createLocalGpuSetup({
           totalBytes: state.totalBytes,
           message: '',
         }
+        return { ...state }
       }).catch((error) => {
         if (controller.signal.aborted) {
           state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
-          return
+          return { ...state }
         }
         const message = error?.message || String(error)
         log?.warn?.(`local_gpu_setup_failed ${message}`)
@@ -371,13 +380,15 @@ export function createLocalGpuSetup({
           totalBytes: state.totalBytes,
           message,
         }
+        return { ...state }
       }).finally(() => { active = null })
-      active = { controller, promise }
+      active = { controller, promise, presetId: targetId }
     }
     return snapshot(targetId)
   }
 
   async function cancel(presetId = state.presetId) {
+    await starting
     if (active && state.phase !== 'saving') {
       active.controller.abort()
       await active.promise
@@ -386,6 +397,51 @@ export function createLocalGpuSetup({
       state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
     }
     return snapshot(presetId)
+  }
+
+  /** Wait for the exact asset. Aborting a task detaches it from the shared download. */
+  async function ensure(presetId, variantId = '', { signal, onProgress } = {}) {
+    const key = localGpuModelKeyOf(presetId, variantId)
+    const check = () => signal?.throwIfAborted()
+    const wait = (promise) => new Promise((resolveWait, reject) => {
+      const abort = () => reject(signal.reason)
+      if (signal?.aborted) return abort()
+      signal?.addEventListener('abort', abort, { once: true })
+      Promise.resolve(promise).then(resolveWait, reject).finally(() => signal?.removeEventListener('abort', abort))
+    })
+    const report = () => onProgress?.({
+      phase: active && state.presetId !== key ? 'waiting' : state.phase,
+      downloadedBytes: state.presetId === key ? state.downloadedBytes : 0,
+      totalBytes: state.presetId === key ? state.totalBytes : targetOf(key)?.bytes ?? 0,
+    })
+    check()
+    // A different model may already be downloading from the settings page.
+    let initial
+    while (true) {
+      check()
+      await wait(starting)
+      if (active && state.presetId !== key) {
+        report()
+        await wait(active.promise)
+        continue
+      }
+      initial = await wait(start(key))
+      check()
+      if (initial?.phase !== 'busy') break
+    }
+    if (!initial) throw Object.assign(new Error('当前环境不支持自动准备本机模型'), { code: 'local_model_unavailable' })
+    const transfer = active?.presetId === key ? active : null
+    report()
+    const timer = setInterval(report, 700)
+    timer.unref?.()
+    try {
+      const outcome = transfer ? await wait(transfer.promise) : initial
+      check()
+      if (outcome.presetId !== key || outcome.phase !== 'ready') {
+        throw Object.assign(new Error(outcome.message || '模型准备已取消，请重试任务'), { code: 'local_model_prepare_failed' })
+      }
+      report()
+    } finally { clearInterval(timer) }
   }
 
   function normalizePathKey(filePath) {
@@ -462,10 +518,11 @@ export function createLocalGpuSetup({
   }
 
   async function dispose() {
+    await starting
     if (!active) return
     active.controller.abort()
     await active.promise
   }
 
-  return { snapshot, start, cancel, removeModel, dispose, restore, busy: () => Boolean(active) }
+  return { snapshot, start, ensure, cancel, removeModel, dispose, restore, busy: () => Boolean(active) }
 }

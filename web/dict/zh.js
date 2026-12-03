@@ -1,5 +1,11 @@
 /** 中文文案。键集合必须与 en.js 完全一致。 */
 export const zh = {
+  'studio.progress.preparingModel': '正在准备本机模型…',
+  'studio.progress.downloadingModel': '正在下载本机模型 · {percent}%',
+  'studio.progress.waitingModel': '等待其他模型下载完成…',
+  'studio.chat.intent.prepareGenerate': '下载并生成',
+  'studio.chat.intent.prepareHint': '首次需下载约 {size} GB，完成后自动生成。',
+  'studio.chat.agent.toolInterrupted': '已中断',
   'studio.mesh3d.convert': '转 3D 模型',
   'studio.mesh3d.title': '3D 模型',
   'studio.mesh3d.formHint': '在舞台旋转检查、切换显示或导出 GLB。新建创作可继续生成图片。',
@@ -416,6 +422,7 @@ export const zh = {
   'error.code.protocol_mismatch': '私有 Worker 协议版本与客户端不一致，请升级 Worker 或客户端',
   'error.code.capability_missing': '私有 Worker 缺少所需能力（模型加载器或工具），请换模型或升级 Worker',
   'error.code.local_model_missing': '本机模型或所选精度档尚未下载',
+  'error.code.local_model_prepare_failed': '本机模型准备未完成，请检查网络或磁盘后重试任务',
   'error.code.session_in_use': '当前会话仍在使用中，请等待任务结束后再连接其他算力',
   'session.state.localModelMissing': '模型待下载',
   'studio.compute.sessionInUse': '当前会话仍在使用中。已有任务会继续执行；新来源的任务可加入队列。请等待任务结束，并关闭当前会话后再连接其他算力。',

@@ -334,6 +334,7 @@ export class JobQueue extends QueueControls {
    * 与「等 Kernel 排队」区分开，英文界面才能分别显示等待与加载。
    */
   stageCodeOf(job) {
+    if (job.status === 'waiting-session' && job.modelPreparation) return 'preparing-model'
     if (job.status === 'running' && job.remoteStage) return job.remoteStage
     if (job.status === 'running' && job.localStage === 'loading') return 'loading'
     if (job.status === 'waiting-session') {
@@ -402,6 +403,7 @@ export class JobQueue extends QueueControls {
       // 产物媒体类型（M4.1 视频 / M4.4a 3D）：排队卡与舞台按它选视图；旧任务缺省 image。
       mediaType: job.mediaType === 'video' ? 'video' : job.mediaType === 'mesh3d' ? 'mesh3d' : 'image',
       progress: this.progressOf(job),
+      modelPreparation: job.modelPreparation ? { ...job.modelPreparation } : null,
       preview: job.status === 'running' ? job.preview ?? null : null,
       presetId: job.presetId,
       // 本次任务实际运行的算力来源与设备：排队卡 / 舞台进度可据此显示「Colab · L4」。
@@ -1496,6 +1498,7 @@ export class JobQueue extends QueueControls {
 
     if (job.status === 'queued' || job.status === 'waiting-session') {
       const wasWaitingSession = job.status === 'waiting-session'
+      job.preparationController?.abort(new JobCancelled())
       this.dropFromPending(job)
       job.cancelRequested = true
       job.status = 'cancelled'
@@ -1653,6 +1656,28 @@ export class JobQueue extends QueueControls {
       }
       if (job.cancelRequested) throw new JobCancelled()
       const cloud = isCloudApiProvider(desiredProvider)
+      if (desiredProvider === 'local-gpu' && usesPresetTool(job.tool ?? 'generate') && this.options.prepareLocalGpuModel) {
+        const controller = new AbortController()
+        job.preparationController = controller
+        job.status = 'waiting-session'
+        job.stage = '准备本机模型'
+        job.modelPreparation = { phase: 'checking', downloadedBytes: 0, totalBytes: 0 }
+        this.changed()
+        try {
+          await this.options.prepareLocalGpuModel(job.presetId, job.variantId, {
+            signal: AbortSignal.any([controller.signal, this.abortController.signal]),
+            onProgress: progress => {
+              if (job.cancelRequested || this.disposed) return
+              job.modelPreparation = progress
+              this.changed()
+            },
+          })
+        } finally {
+          delete job.preparationController
+          delete job.modelPreparation
+        }
+        if (job.cancelRequested) throw new JobCancelled()
+      }
       if (usesPresetTool(job.tool ?? 'generate') && desiredProvider) {
         const localGpuPresets = typeof this.options.getLocalGpuPresets === 'function'
           ? this.options.getLocalGpuPresets()

@@ -14,7 +14,8 @@
 
 import { DEFAULT_PRESET, INTENT, LIMITS, PRESETS, RATIO_IDS, presetById } from '../../shared/contract.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor, cloudPresetById } from '../../shared/image-providers.js'
-import { promptMaxCharsOf } from '../../shared/models-guide.js'
+import { promptMaxCharsOf, presetAvailableForProvider, presetProvidersOf } from '../../shared/models-guide.js'
+import { resolveVariant } from '../../shared/variants.js'
 import { buildInspectBlocks } from './inspect.js'
 import { currentTurnContext } from './turn-context.js'
 import { chatDecisionOf, DECISION_LIMITS } from '../../shared/chat-decision.js'
@@ -212,6 +213,7 @@ export function registerAguiTools(registry, options = {}) {
           description: '可选：英文负向词。仅当所选模型真的消费负向词时填写，否则留空',
         },
         presetId: textToImagePresetSchema(`推荐模型预设 id（本地预设，或云端模型 cloud:<vendor>:<model>；自定义端点写 cloud:custom:<model>），默认 ${DEFAULT_PRESET}；具体写法与专长见模型目录`),
+        variantId: { type: 'string', description: '具体权重版本，如 full（当前来源默认版）、local-fp16、quality-q8。只能使用本轮目录里的版本，确认后固定此版本。' },
         ratioId: { type: 'string', enum: RATIO_IDS, description: '画幅比例；用户没说尺寸时省略' },
         width: { type: 'integer', description: `可选宽度 ${LIMITS.width.min}-${LIMITS.width.max}` },
         height: { type: 'integer', description: `可选高度 ${LIMITS.height.min}-${LIMITS.height.max}` },
@@ -226,6 +228,12 @@ export function registerAguiTools(registry, options = {}) {
       if (!prompt) return { text: '未展示确认卡：prompt 不能为空。请先组织英文提示词后重试。' }
       const presetId = presetIdOf(args.presetId)
       const preset = presetById(presetId)
+      const currentProvider = currentTurnContext().provider || ''
+      const provider = !currentProvider || presetId.startsWith('cloud:') ? ''
+        : presetAvailableForProvider(preset, currentProvider) ? currentProvider : presetProvidersOf(preset)[0]
+      const variant = !presetId.startsWith('cloud:') && provider
+        ? resolveVariant(preset, args.variantId || 'full', provider) : null
+      if (variant?.ok === false) throw new Error(variant.message)
       const ratioId = RATIO_IDS.includes(textOf(args.ratioId)) ? textOf(args.ratioId) : ''
       const count = clampInt(args.count, LIMITS.count.min, LIMITS.count.max, LIMITS.count.min)
       const width = clampInt(args.width, LIMITS.width.min, LIMITS.width.max, preset?.size || null)
@@ -237,6 +245,7 @@ export function registerAguiTools(registry, options = {}) {
         prompt,
         negativePrompt: textOf(args.negativePrompt, LIMITS.negativePrompt.maxChars),
         presetId,
+        ...(variant ? { variantId: variant.id, steps: variant.steps, cfg: variant.cfg } : {}),
         ratioId,
         width,
         height,

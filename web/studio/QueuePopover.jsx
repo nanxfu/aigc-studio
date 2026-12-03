@@ -16,7 +16,7 @@ import { WORKSHOP } from '../../shared/contract.js'
 import { routePath } from '../api.js'
 import { useNow } from '../hooks/useNow.js'
 import { downloadProgressOf, formatTransferBytes } from '../logic/download.js'
-import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { localGpuAssetOf, localGpuModelKeyOf } from '../../shared/local-gpu-assets.js'
 import { activeQualityModeOf } from '../../shared/variants.js'
 import { formatDuration, formatSeconds, formatText, jobElapsed } from '../logic/format.js'
 import { isJobCancellable, isJobCancelling, pendingJobsOf } from '../logic/jobs.js'
@@ -99,7 +99,8 @@ export function QueuePopover(props) {
   const retainedJobs = Array.isArray(compute?.retainedJobs) ? compute.retainedJobs : []
   const downloadSetup = localDownload?.setup
   const downloadFailed = downloadSetup?.phase === 'error'
-  const activeCount = pendingJobs.length + Number(Boolean(downloadSetup && !downloadFailed))
+  const downloadJob = pendingJobs.find(job => job.stageCode === 'preparing-model' && downloadSetup?.presetId === localGpuModelKeyOf(job.presetId, job.variantId || ''))
+  const activeCount = pendingJobs.length + Number(Boolean(downloadSetup && !downloadFailed && !downloadJob))
   const visibleJobs = Array.isArray(compute?.queueJobs)
     ? compute.queueJobs
     : [...pendingJobs, ...retainedJobs]

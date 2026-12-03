@@ -122,7 +122,7 @@ export function gridLabelOf(t, count) {
 export function bubblePatch(t, job, current) {
   const base = current && typeof current === 'object' ? current : {}
   if (!job || typeof job !== 'object') return null
-  if (job.status === 'waiting-session') return { stage: 'queued', text: t('studio.chat.waitingSession') }
+  if (job.status === 'waiting-session') return { stage: 'queued', text: job.stageCode === 'preparing-model' ? jobProgressText(t, job, job.sessionState) : t('studio.chat.waitingSession') }
   if (job.status === 'queued') return { stage: 'queued', text: t('studio.chat.queued') }
   if (job.status === 'running') return { stage: 'running', text: job.stageCode ? jobProgressText(t, job, job.sessionState) : t('studio.chat.running') }
   if (job.status === 'done') {

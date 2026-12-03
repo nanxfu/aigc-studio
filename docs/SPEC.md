@@ -116,7 +116,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `status` | 含义 |
 | :--- | :--- |
 | `queued` | 已入本地队列，尚未开始 |
-| `waiting-session` | 正在等待/唤醒远端会话 |
+| `waiting-session` | 正在准备本机模型或等待/唤醒会话；本机文件准备使用 `stageCode: preparing-model` 与 `modelPreparation: { phase, downloadedBytes, totalBytes }`，完成后同一任务继续生成 |
 | `running` | 远端生成中 |
 | `done` | 完成，`output` 内有图片 |
 | `failed` | 失败，`error` 内是错误码与原因 |
@@ -128,7 +128,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 `shared/contract.js` 的 `ERROR_CODES`；下表的 `HTTP` 列是宿主直接返回该码时的状态码。
 远端 daemon 的 `{ error: { code, message } }` 由宿主原样透传（`remote` 层 5 个码在宿主字典中也有文案）。
 
-**Host 层（46 个）**
+**Host 层（47 个）**
 
 | 错误码 | HTTP | 触发场景 |
 | :--- | ---: | :--- |
@@ -186,7 +186,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `worker_unauthorized` | — | 私有 Worker Token 缺失或错误：重新填写 Token |
 | `protocol_mismatch` | — | Host↔Worker 协议主版本不一致：升级 Worker 或客户端 |
 | `capability_missing` | — | Worker 缺少所需工具 / 模型加载器：换模型或升级 Worker |
-| `local_model_missing` | 400 | 本机模型或当前精度档未下载：打开模型卡下载后再启动 / 生成 |
+| `local_model_missing` | 400 | 本机桥缺少所选模型映射，或手动启动时权重未下载：提供对应版本下载入口；支持自动准备的生成入口先入队准备 |
+| `local_model_prepare_failed` | 503 | 本机模型准备 / 引擎加载前置失败或准备过程被取消：保留任务并给出可执行指引 |
 | `session_in_use` | 409 | 当前会话仍被使用：保留已有任务，等待完成并关闭旧会话后再手动跨源连接 |
 | `artifact_failed` | — | 二进制产物下载或 `sha256` 校验失败：可重试；仍失败看 Worker 日志 |
 | `image_api_not_configured` | 400 | 尚未选择商业生图 API 服务商 / 模型或填写 Key（配置缺失，不是调用失败） |
@@ -1580,6 +1581,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
   - `stage`：舞台当前选中图摘要 `{ imagePath, presetId, width, height, seed, prompt }`；
   - `references`（M2.7 已完成）：当前左栏/助手共用的参考图路径列表（`string[]`，服务端宽松归一后注入 Layer 2，与 `stage` 分列）；
   - `locale / presetId / cfg`：UI 语言、当前模型与 CFG（负向词能力说明、本地兜底口径）。
+- **指定模型**：服务端从用户历史中的明确模型指令解析约束，跨澄清保留；工具执行前核对提案、草稿与生成目标，助手建议不覆盖用户要求。用户明确选择替代模型或解除指定后更新约束；该识别不是任意自然语言的完整意图解析。
 - **未配置模型**：不再返回 503，而是用本地规则产出一张提案卡（`source: 'local'`），保持「没配模型也能出图」。
 - **SSE 事件**（`stream !== false`）：
 
@@ -1588,7 +1590,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 | `reasoning-delta` | `{ step, text }` | 思考过程（前端折叠展示） |
 | `text-delta` / `text` | `{ step, text }` | 正文流 |
 | `tool-start` / `tool-result` | `{ step, toolCallId, name, arguments?, ok, text, images? }` | 工具步骤 |
-| `proposal` | `{ step, toolCallId?, summaryZh, prompt, negativePrompt?, presetId, ratioId?, count, seed?, notes? }` | 生图确认卡（`ui_propose_generation`） |
+| `proposal` | `{ step, toolCallId?, summaryZh, prompt, negativePrompt?, presetId, variantId?, steps?, cfg?, ratioId?, width?, height?, count, seed?, notes? }` | 生图确认卡（`ui_propose_generation`）；非商业 API 的已解析提案固定版本与采样参数 |
 | `clarify` | `{ step, toolCallId?, question, dimensions, options, draft? }` | 澄清卡（`ui_ask_clarify`），`draft` 供「先按当前设置」直接还原提案卡 |
 | `decision` | `{ step, toolCallId?, question, options: [{ label, description, value, recommended }] }` | 方案选项卡（`ui_offer_choices`），点选后作为下一轮用户输入 |
 | `explore` | `{ step, toolCallId?, strategy, maxRounds, maxImages, estCost, presetId, basePrompt, notes }` | 探索方案卡（`ui_propose_explore`，M3.5 Phase C），展示硬预算等待授权 |
@@ -1599,12 +1601,22 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 | `error` | `{ code, message }` | 失败 |
 
 > 展示 `proposal` / `clarify` / `decision` / `explore` 后本轮立即以 `stopReason: 'awaiting-user'` 结束，不再多跑一次 LLM。
+> UI 卡片事件同时结算相同 `toolCallId` 的工具步骤，不额外重复发送 `tool-result`；`done.pending` 保留该 ID 供回退响应恢复。历史中已有结果卡的 UI 工具恢复为完成，缺结果的运行中工具标为中断。
 > **探索授权（M3.5 Phase C）**：前端点「开始探索」时把 `exploreBudget: { maxRounds, maxImages }` 随下一轮
 > `POST /api/agent/chat` 下发；运行时据此放大步数上限并强制计数，达到 `maxImages` 发 `budget-exhausted`
 > 并以 `stopReason: 'budget-exhausted'` 收敛（`beforeToolCall` + `finishTurn` 双保险），用户随时点「停止生成」
 > 由既有 `AbortSignal` 链路中止。未下发预算时保持默认 6 步上限，不自动批量抽卡。
 > 系统提示词采用三层注入：角色与护栏（默认确认卡、参数真实性）→ 实时上下文（模型目录、GPU 会话状态、
 > 舞台焦点）→ 领域提示词规范（五要素、去空洞词、否定词防误译、防多轮粘连）。
+
+**本机生成准备（2026-12-03）**：
+
+- 确认卡以具体 `variantId / steps / cfg` 提交；旧本机卡片没有版本时补齐目标模型的本机默认版本，不借用当前表单的其他版本。带入参数面板保留同一组字段。
+- 可下载版本尚未就绪时显示「下载并生成」及首次下载量，点击后经 `POST /api/generate` 创建任务。宿主在该任务下完成文件下载、字节与 SHA-256 校验和引擎准备，再继续生成；表单后续编辑不改变任务快照。
+- 准备期间 `status = waiting-session`、`stageCode = preparing-model`；`modelPreparation` 包含 `phase`（`checking / waiting / probing / downloading / saving / ready`）与字节进度。`waiting` 表示等待其他模型下载，准备完成前界面下载百分比最多为 99%。
+- 取消生成任务立即结束其等待，不取消共享文件下载；独立下载可另行取消，等待它的任务以 `local_model_prepare_failed` 结束。失败重试创建引用原任务的新任务；同一次准备与生成沿用一个任务 ID。重启后按原任务快照确认恢复。
+- Agent、确认卡和模型列表按具体版本说明就绪状态；顶栏双档摘要同时显示模式与精度。Lustify 默认本机 DMD2 Q8 为 6 步、CFG 1.5、LCM / exponential；质量档与云端使用各自采样配置。
+- 当前固定的是既有版本和采样字段，不等于全目录已迁移到带修订号的 `runtimePlan`。验证与限制见 [交付记录](AGENT_MODEL_PREPARATION_20261203.md)。
 
 **方案选项卡（2026-12-03）**：
 

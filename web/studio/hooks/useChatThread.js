@@ -22,6 +22,7 @@ import React from 'react'
 
 import { negativePromptActive } from '../../../shared/models-guide.js'
 import { chatDecisionOf } from '../../../shared/chat-decision.js'
+import { resolveVariant } from '../../../shared/variants.js'
 
 import { fetchChatHistory, saveChatHistory, streamAgentChat } from '../../api/resources.js'
 import { stateJobs } from '../../logic/jobs.js'
@@ -358,6 +359,10 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     }
 
     // 提案卡落地：复用 intent 卡（kind='intent'）的渲染与「按此生成 / 带入参数面板」路径。
+    const settleUiTool = (event) => {
+      if (!event.toolCallId) return
+      updateAssistant(msg => ({ ...msg, tools: (msg.tools || []).map(tool => tool.id === event.toolCallId ? { ...tool, status: 'done' } : tool) }))
+    }
     const applyProposal = (event) => {
       const prompt = typeof event.prompt === 'string' ? event.prompt.trim() : ''
       if (!prompt) return
@@ -376,6 +381,9 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
           ? null
           : (Number.isFinite(Number(event.seed)) && Number(event.seed) >= 0 ? Math.trunc(Number(event.seed)) : null),
         presetId: proposalPresetOf(event.presetId, state && state.presets),
+        ...(typeof event.variantId === 'string' ? { variantId: event.variantId } : {}),
+        ...(typeof event.steps === 'number' ? { steps: event.steps } : {}),
+        ...(typeof event.cfg === 'number' ? { cfg: event.cfg } : {}),
         // Agent 选好的像素尺寸（可选）：提交时优先于旧模型的画幅。
         width: event.width === null || event.width === undefined || event.width === ''
           ? null
@@ -519,12 +527,16 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
             },
           }))
         } else if (event.type === 'proposal') {
+          settleUiTool(event)
           applyProposal(event)
         } else if (event.type === 'clarify') {
+          settleUiTool(event)
           applyClarify(event)
         } else if (event.type === 'decision') {
+          settleUiTool(event)
           applyDecision(event)
         } else if (event.type === 'explore') {
+          settleUiTool(event)
           applyExplore(event)
         } else if (event.type === 'explore-progress') {
           // 探索进度：更新当前运行中助手气泡（以及兼容静态 explore 卡）的实时预算进度。
@@ -579,6 +591,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       const done = result.data || {}
       // 非流式 / 代理吞掉 SSE 时只有 done：用 done.pending 补齐卡片（与事件路径同一份数据）。
       if (done.pending && typeof done.pending === 'object') {
+        settleUiTool(done.pending)
         if (done.pending.type === 'proposal') applyProposal(done.pending)
         else if (done.pending.type === 'clarify') applyClarify(done.pending)
         else if (done.pending.type === 'decision') applyDecision(done.pending)
@@ -798,16 +811,20 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     // 否则按切换后 selectPreset 会写入的目标推荐 CFG 判断。
     // 旧宿主只下发 `{ id }` 这种缺能力字段的预设时无法判断，退回表单现有状态。
     const targetPreset = target.preset && typeof target.preset === 'object' ? target.preset : null
+    // Older saved cards have no version. Give them a fixed default of their target model.
+    if (context.provider === 'local-gpu' && targetPreset && !message.variantId) {
+      const variant = resolveVariant(targetPreset, 'full', 'local-gpu')
+      if (variant.ok) message = { ...message, variantId: variant.id, steps: variant.steps, cfg: variant.cfg }
+    }
     const switchingPreset = Boolean(targetPreset && targetPreset.id !== form.form.presetId)
     const targetHasAbility = Boolean(targetPreset && (
       typeof targetPreset.supportsNegative === 'boolean'
       || typeof targetPreset.negativeHint === 'string'
       || targetPreset.cloud
     ))
-    const targetCfg = switchingPreset && Number.isFinite(Number(targetPreset.cfg))
-      ? Number(targetPreset.cfg)
-      : form.form.cfg
-    const negativeActive = switchingPreset && targetHasAbility
+    const targetCfg = typeof message.cfg === 'number' ? message.cfg
+      : switchingPreset && Number.isFinite(Number(targetPreset.cfg)) ? Number(targetPreset.cfg) : form.form.cfg
+    const negativeActive = (switchingPreset || typeof message.cfg === 'number') && targetHasAbility
       ? negativePromptActive(targetPreset, targetCfg)
       : form.negativeActive === true
     const overrides = intentOverrides(message, { negativeActive })
@@ -857,6 +874,9 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
         }
       }
     }
+    if (typeof message.variantId === 'string') overrides.variantId = message.variantId
+    if (typeof message.steps === 'number') overrides.steps = message.steps
+    if (typeof message.cfg === 'number') overrides.cfg = message.cfg
     // 卡片显式给了固定种子才沿用；否则默认随机，避免跨主题构图僵化。
     // 注意 Number(null) === 0：null / 空串必须先按「没有种子」处理。
     const rawSeed = message.seed

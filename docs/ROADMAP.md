@@ -1,5 +1,7 @@
 # AIGC Studio 独立客户端演进路线图与待办清单（ROADMAP）
 
+> **助手选模与本机自动准备（2026-12-03，已实施）**：明确指定模型跨澄清保留并在工具执行前核对；确认卡固定权重版本与采样参数，缺权重时先入队、下载校验后继续生成。补齐取消、共享下载、失败重试、重启确认恢复、具体版本状态与 UI 工具终态；Lustify 本机默认 DMD2 Q8 对齐 6 步 / CFG 1.5。离线专项、真实 Chromium 隔离流程及工作台/官网构建通过；真实大权重下载与 GPU 画质、任意自然语言意图解析、全目录 runtimePlan 迁移和提示词 token 预算仍未验收或实施。详见 [交付记录](AGENT_MODEL_PREPARATION_20261203.md)。
+
 > **全仓代码审计与架构整改规划（2026-12-03，待执行）**：已完成 `server/`、`models/`、`server/local-gpu/`、`worker/`、`web/`、`shared/`、`electron/`、`mcp/` 全仓静态审计与高危核验，并拍板 5 项模型体系架构决策（ADR-1~5：Core-Extension 按端投影、多后端混合绑定、本机显存预算+OOM自降档、Worker 两级缓存+LoRA `hotswap`+哈希缓存、契约驱动双端校验）。整改分 Phase 0（P0 止血 10 项）/ Phase 1（显存泄漏、并发竞态与 ADR-3~5）/ Phase 2（ADR-1~2、巨型文件拆分与架构文档同步），执行方案见 [`CODE_AUDIT_AND_REFACTOR_PLAN.md`](CODE_AUDIT_AND_REFACTOR_PLAN.md)。
 
 > **M4.4 更新（2026-12-03）**：2mini 几何、Hunyuan PBR 与 TRELLIS.2 512/2K 运行闭环均已验收。TRELLIS.2 多阶段镜像进一步从 **7.931 GB 降至 3.787 GB（减少 52.25%）**，冷缓存 JIT、同配置五次实际 PBR/返回 2D/预览与清理通过，见 [瘦身验收](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。保留实验版；下一步为 [Hunyuan 瘦身迁移](WORKER_IMAGE_SLIMMING_PLAN.md)、[重复装配提速与交付后处理](TRELLIS2_INTEGRATION.md#5-下一步优先级trellis2-瘦身已验收)。TRELLIS.2 实现已在本地默认分支 `7b98710` 整合，正式 Tag 与默认分支推送尚待完成。工作区产物分类及未提交边界见 [排查记录](WORKSPACE_ARTIFACT_AUDIT_20261203.md)。

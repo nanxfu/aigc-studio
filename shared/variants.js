@@ -204,6 +204,7 @@ export function resolveVariant(preset, requestedVariantId, provider) {
     if (local?.available) {
       return {
         ...fullResult(preset),
+        ...localSamplingOf(local),
         id: !raw || ['auto', 'full'].includes(raw) ? FULL_VARIANT_ID : raw,
         precision: local.precision || '',
         precisionTier: local.precisionTier || null,
@@ -223,6 +224,7 @@ export function resolveVariant(preset, requestedVariantId, provider) {
     if (localAsset?.available) {
       return {
         ...fullResult(preset),
+        ...localSamplingOf(localAsset),
         id: localId,
         precision: localAsset.precision || '',
         precisionTier: localAsset.precisionTier || null,
@@ -265,14 +267,18 @@ export function resolveVariant(preset, requestedVariantId, provider) {
   return variantResult(preset, variant)
 }
 
-/**
- * 将所选精度/模式挡位合并成有效的预设视图（steps / cfg / stepRange / tier）。
- * 未传或选 `auto` / `full` 时原样返回预设，不影响既有调用方。
- */
-export function effectivePresetForVariant(preset, variantId) {
+function localSamplingOf(asset) {
+  return Object.fromEntries(['steps', 'cfg', 'stepRange', 'cfgRange'].filter(key => asset?.[key] !== undefined).map(key => [key, asset[key]]))
+}
+
+/** Merge the selected edition's sampling. Local default aliases use local asset defaults. */
+export function effectivePresetForVariant(preset, variantId, provider = '') {
   if (!preset || typeof preset !== 'object') return preset
   const raw = typeof variantId === 'string' ? variantId.trim() : ''
-  if (!raw || raw === AUTO_VARIANT_ID || raw === FULL_VARIANT_ID) return preset
+  if (!raw || raw === AUTO_VARIANT_ID || raw === FULL_VARIANT_ID) {
+    const sampling = provider === 'local-gpu' ? localSamplingOf(localGpuAssetOf(preset.id, raw)) : {}
+    return Object.keys(sampling).length ? { ...preset, ...sampling } : preset
+  }
   const option = optionOf(preset, raw) || variantOf(preset, raw)
   if (!option || typeof option !== 'object') return preset
   return {
@@ -396,6 +402,10 @@ export function generationSecondsOf(preset, variantId, provider = '', fields = n
 /** 双模式模型的有效采样范围，由 Host 入队兜底，其他模型保留原有自定义步数能力。 */
 export function validateVariantSampling(preset, variant, request) {
   if (!(qualityModesOf(preset).hasModes || preset?.variants?.some((item) => item.mode === 'quality')) || !variant) return { ok: true }
+  if (request?.cfg != null && request.cfg !== '' && variant.cfgRange
+    && (!Number.isFinite(Number(request.cfg)) || Number(request.cfg) < variant.cfgRange.min || Number(request.cfg) > variant.cfgRange.max)) {
+    return { ok: false, code: 'invalid_request', message: `当前档位 CFG 须为 ${variant.cfgRange.min}–${variant.cfgRange.max}，请调整后重试` }
+  }
   const raw = request?.steps
   if (raw === undefined || raw === null || raw === '') return { ok: true }
   const steps = Number(raw)
@@ -436,11 +446,12 @@ export function modeSwitchPatch(preset, nextMode, form = {}, provider = '', loca
   const precisionPreference = precisionPreferenceOf(preset, form)
   const preferencePatch = precisionPreference ? { precisionPreference } : {}
   if (nextMode === 'fast') {
+    const effective = effectivePresetForVariant(preset, target.id, effectiveProvider)
     const patch = {
       ...preferencePatch,
       variantId: target.id,
-      steps: Number.isFinite(Number(preset?.steps)) ? Number(preset.steps) : 4,
-      cfg: Number.isFinite(Number(preset?.cfg)) ? Number(preset.cfg) : 1,
+      steps: Number.isFinite(Number(effective?.steps)) ? Number(effective.steps) : 4,
+      cfg: Number.isFinite(Number(effective?.cfg)) ? Number(effective.cfg) : 1,
     }
     if (currentMode === 'quality') {
       if (Number.isFinite(Number(form?.steps))) patch.qualitySteps = Number(form.steps)
@@ -477,7 +488,7 @@ export function variantSelectPatch(preset, variantId, form = {}, provider = '', 
   const preferencePatch = ['q4', 'q8'].includes(tier) ? { precisionPreference: tier } : {}
   if (prevMode !== nextMode) {
     const patch = modeSwitchPatch(preset, nextMode, form, provider, localGpu)
-    const effective = effectivePresetForVariant(preset, id)
+    const effective = effectivePresetForVariant(preset, id, provider)
     if (nextMode === 'quality' && effective?.stepRange) {
       patch.steps = clampStepValue(patch.steps, effective.stepRange, Number(effective.steps) || 32)
     } else if (nextMode === 'fast' && Number.isFinite(Number(effective?.steps))) {

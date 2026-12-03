@@ -21,7 +21,8 @@
 
 import { LIMITS, PROVIDERS, RATIO_IDS } from '../../shared/contract.js'
 import { modelCatalogText, promptGuideOf, providerDisplayName, supportsReferenceOf } from '../../shared/models-guide.js'
-import { localGpuModelStateOf } from '../../shared/local-gpu-assets.js'
+import { localGpuAssetsForPreset, localGpuModelStateOf } from '../../shared/local-gpu-assets.js'
+import { resolveVariant } from '../../shared/variants.js'
 
 function localModelLines(input) {
   if (input.provider !== 'local-gpu') return []
@@ -29,10 +30,16 @@ function localModelLines(input) {
   return [
     '- 本机模型文件状态（硬件兼容不代表已下载）：',
     ...presets.map((preset) => {
-      const state = localGpuModelStateOf(preset.id, input.localGpu)
-      return `  - ${preset.id}：${state.downloaded ? '已下载' : state.downloadable ? '需先下载' : '暂无受支持的本机权重'}。`
+      const state = localGpuModelStateOf(preset.id, input.localGpu, 'full')
+      const variants = localGpuAssetsForPreset(preset.id).filter(asset => asset.available).map(asset => {
+        const id = asset.variantId || 'full'
+        const ready = localGpuModelStateOf(preset.id, input.localGpu, id).downloaded
+        const variant = resolveVariant(preset, id, 'local-gpu')
+        return `${id}（${asset.mode === 'quality' ? '质量' : '极速'} / ${asset.precision} / ${variant.steps ?? '—'}步 / CFG ${variant.cfg ?? '—'}）：${ready ? '已下载' : '需下载'}，约 ${(asset.bytes / 1024 ** 3).toFixed(1)} GB`
+      })
+      return `  - ${preset.id}：${state.downloaded ? '已下载' : state.downloadable ? '需先下载' : '暂无受支持的本机权重'}（默认版本）；${variants.join('；')}。`
     }),
-    '- 优先推荐已下载且满足任务的本机模型。推荐未下载模型时必须说明需先在模型卡下载；没有本机权重的模型不能声称可在本机运行。切到商业生图 API 时需说明按张计费。',
+    '- 用户明确指定的模型优先，不能因未下载而换模型。未指定时优先已下载且满足任务的版本。确认卡点击生成后，任务会自动下载并校验所选版本，完成后继续生成；应说明首次下载体积。没有本机权重的模型不能声称可在本机运行。切到商业生图 API 时需说明按张计费。',
   ]
 }
 
@@ -247,6 +254,7 @@ export function buildAgentSystemPrompt(input = {}) {
     ...exploreAuthorization,
     '',
     '硬性规则（必须遵守）：',
+    ...(input.requestedModelId ? [`用户明确指定模型：${input.requestedModelId}。提案、草稿和生成必须保持这个模型；无法运行时说明障碍并让用户选替代项。`] : []),
     `1. 默认确认护栏：除非用户使用「直接生成 / 立即出图 / 直接放大 / 批量跑 N 张」这类明确执行措辞，否则所有新建生图请求（本机 / GPU / 商业 API）必须调用 ui_propose_generation 给出确认卡，严禁绕过确认卡直接调用 imagen_generate / imagen_batch。`,
     '2. 参数真实性：presetId 只能从下方模型目录里选择（本地预设，或形如 cloud:<vendor>:<model> 的商业 API 模型）；不要编造模型不支持的 CFG、步数或参考图能力。',
     '3. 否定表述：用户说「不要文字 / 不要路人 / 不要过曝」时，严禁把 no text / no people 写进正向 prompt；按模型能力改写为正面描述（clean background, empty street）或放进 negativePrompt。',

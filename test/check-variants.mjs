@@ -49,6 +49,21 @@ const zImage = PRESETS.find((item) => item.id === 'z-image-turbo')
 const zImagePublic = PUBLIC_PRESETS.find((item) => item.id === 'z-image-turbo')
 const sdxl = PRESETS.find((item) => item.id === 'sdxl-lightning')
 
+await check('Lustify 本机默认 DMD2 Q8 使用6步低CFG，云端与原版质量档保留25步', () => {
+  const model = PRESETS.find(item => item.id === 'lustify-endgame-dmd2')
+  const local = resolveVariant(model, 'full', 'local-gpu')
+  assert.equal(local.steps, 6)
+  assert.equal(local.cfg, 1.5)
+  assert.equal(effectivePresetForVariant(model, 'full', 'local-gpu').steps, 6)
+  assert.equal(resolveVariant(model, 'full', 'salad').steps, 25)
+  assert.equal(resolveVariant(model, 'quality-q8', 'local-gpu').steps, 25)
+  assert.equal(variantSelectPatch(model, 'full', { variantId: 'quality-q8', steps: 25, cfg: 5 }, 'local-gpu').cfg, 1.5)
+  const queue = new JobQueue({ ctx: {}, session: { snapshot: () => ({ state: 'absent' }) }, defaultPreset: model.id, options: { provider: 'local-gpu' } })
+  queue.runNext = async () => {}
+  assert.equal(queue.submit({ prompt: 'a mug', presetId: model.id, variantId: 'full', cfg: 5, steps: 6 }).ok, false, '云端 CFG 不能套在本机极速权重上')
+  queue.dispose()
+})
+
 await check('Z-Image 满血档从 pipeline 回退读取下载体积', () => {
   const result = resolveVariant(zImage, undefined, 'salad')
   assert.equal(result.ok, true)

@@ -35,8 +35,10 @@
 
 import { LIMITS, presetById, publicPresets } from '../../shared/contract.js'
 import { presetAvailableForProvider, supportsReferenceOf } from '../../shared/models-guide.js'
+import { resolveVariant } from '../../shared/variants.js'
 import { historyMessages } from '../../shared/validation.js'
 import { buildAgentSystemPrompt } from '../agent/prompt.js'
+import { requestedModelOf } from '../agent/model-selection.js'
 import { parseIntent } from '../intent.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 import { normalizeReferences } from '../jobs/validator.js'
@@ -154,7 +156,7 @@ function localProposalPreset({ presetId, references, provider, presets }) {
  *
  * @returns {Promise<object|null>} proposal payload；输入为空时返回 null
  */
-async function localProposal({ llm, messages, locale, presetId, cfg, provider, references, presets }) {
+async function localProposal({ llm, messages, locale, presetId, cfg, provider, references, presets, requestedModelId }) {
   if (Array.isArray(presets) && !presets.some((item) => item.id === presetId)) return null
   const text = lastUserText(messages)
   if (!text) return null
@@ -171,9 +173,11 @@ async function localProposal({ llm, messages, locale, presetId, cfg, provider, r
     { get: (name) => (name === 'llm' ? llm : null) },
     { text, locale, presetId, cfg, provider, history },
   )
-  const target = localProposalPreset({ presetId, references, provider, presets })
+  const target = requestedModelId ? { presetId: requestedModelId, switched: false }
+    : localProposalPreset({ presetId, references, provider, presets })
   const targetPreset = presetById(target.presetId)
   const targetLabel = targetPreset ? (targetPreset.label || targetPreset.id) : ''
+  const variant = provider === 'local-gpu' && targetPreset ? resolveVariant(targetPreset, 'full', provider) : null
   const baseNotes = locale === 'en'
     ? 'Local mode: configure a model for richer plans.'
     : '本地模式：配置模型后可获得更完整的创作方案。'
@@ -188,6 +192,7 @@ async function localProposal({ llm, messages, locale, presetId, cfg, provider, r
     prompt: result.prompt || text,
     negativePrompt: result.negative || '',
     presetId: target.presetId,
+    ...(variant?.ok ? { variantId: variant.id, steps: variant.steps, cfg: variant.cfg } : {}),
     ratioId: result.ratioId || '',
     count: 1,
     seed: null,
@@ -255,7 +260,8 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
         const promptPresets = availablePresets
           .filter((item) => !item || !item.cloud || cloudVendors.includes(item.cloud.vendor))
           .filter((item) => !item?.cloud?.availability || item.cloud.availability.status === 'available')
-        const requestedPresetId = typeof body?.presetId === 'string' ? body.presetId : ''
+        const requestedModelId = requestedModelOf(messages, availablePresets)
+        const requestedPresetId = requestedModelId || (typeof body?.presetId === 'string' ? body.presetId : '')
         const presetId = promptPresets.some((item) => item.id === requestedPresetId)
           ? requestedPresetId : promptPresets[0]?.id || ''
         const preset = promptPresets.find((item) => item.id === presetId) ?? null
@@ -310,6 +316,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
           : buildAgentSystemPrompt({
               locale,
               provider,
+              requestedModelId,
               backends,
               hfTokenConfigured,
               presetId,
@@ -329,7 +336,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
         if (!configured) {
           let proposal = null
           try {
-            proposal = await localProposal({ llm, messages, locale, presetId, cfg, provider, references, presets: promptPresets })
+            proposal = await localProposal({ llm, messages, locale, presetId, cfg, provider, references, presets: promptPresets, requestedModelId })
           } catch (error) {
             log.warn(`agent_local_fallback_failed detail=${String(error?.message ?? error).slice(0, 200)}`)
           }
@@ -379,7 +386,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
         const agent = await getRuntime()
         if (!wantsStream) {
           try {
-            const result = await agent.run({ messages, system, stage, locale, provider, exploreBudget,
+            const result = await agent.run({ messages, system, stage, locale, provider, exploreBudget, requestedModelId,
               allowedPresetIds: promptPresets.map((item) => item.id) })
             return sendJson(res, 200, result)
           } catch (error) {
@@ -411,6 +418,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
             stage,
             locale,
             provider,
+            requestedModelId,
             allowedPresetIds: promptPresets.map((item) => item.id),
             exploreBudget,
             signal: abortController.signal,

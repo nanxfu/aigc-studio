@@ -3,6 +3,7 @@
 import React from 'react'
 
 import { PROVIDER_IDS } from '../../shared/contract.js'
+import { localGpuModelKeyOf } from '../../shared/local-gpu-assets.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
@@ -34,8 +35,14 @@ export function TopBar(props) {
   // 顶栏跨创作/作品库常驻，保持下载轮询与队列入口不随模型卡卸载而消失。
   const gpuSetup = useLocalGpuSetup({ onReady: compute.refreshState })
   React.useEffect(() => { void gpuSetup.refresh() }, [])
+  const preparingJob = (compute.queueJobs || []).find(job => job.stageCode === 'preparing-model')
+  const preparingKey = preparingJob ? `${preparingJob.presetId}::${preparingJob.variantId || ''}` : ''
+  React.useEffect(() => {
+    if (preparingKey) void gpuSetup.refresh()
+  }, [preparingKey, preparingJob?.modelPreparation?.phase, gpuSetup.setup?.phase])
   const hasDownload = Boolean(gpuSetup.setup && (gpuSetup.cancelling || ['probing', 'checking', 'downloading', 'saving', 'error'].includes(gpuSetup.setup.phase)))
-  const downloadActiveCount = hasDownload && gpuSetup.setup.phase !== 'error' ? 1 : 0
+  const taskOwnsDownload = preparingJob && gpuSetup.setup?.presetId === localGpuModelKeyOf(preparingJob.presetId, preparingJob.variantId || '')
+  const downloadActiveCount = hasDownload && !taskOwnsDownload && gpuSetup.setup.phase !== 'error' ? 1 : 0
 
   // 顶栏跟随当前选择的算力来源（compute.provider），确保在下拉里切换后端后立刻反映到胶囊与弹层；
   // 若旧会话仍在另一家后端运行，通过 pendingSwitchFrom 在弹层内提示「下次生成或启动时自动切换」。

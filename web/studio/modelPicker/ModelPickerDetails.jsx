@@ -155,7 +155,7 @@ export function ModelPickerDetails({
           <Icon name="chevronDown" size={12} />
         </summary>
         <div className="ofs-model-detail-body">
-          <span className="ofs-model-spec">{specOf(t, effectivePresetForVariant(detailPreset, detailVariantId))}</span>
+          <span className="ofs-model-spec">{specOf(t, effectivePresetForVariant(detailPreset, detailVariantId, provider))}</span>
           {detailPreset.license ? <span className="ofs-model-spec">{detailPreset.license}</span> : null}
           <p className="ofs-model-foot">{t(LABELS.footer)}</p>
         </div>

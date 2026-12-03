@@ -3,7 +3,7 @@ import { localGpuAssetOf, localGpuModelKeyOf, localGpuModelStateOf } from '../..
 import { providerIdOf } from '../../shared/models-guide.js'
 import { presetAvailableForProvider, presetProvidersOf, supportsImg2Img, supportsInpaint } from './preset.js'
 
-export function runConditionsOf({ provider, preset, variantId = '', operation = 'generate', localGpu, references, nativeOutpaint = false } = {}) {
+export function runConditionsOf({ provider, preset, variantId = '', operation = 'generate', localGpu, references, nativeOutpaint = false, allowPreparation = false } = {}) {
   const source = providerIdOf(provider)
   const model = preset?.short || preset?.label || preset?.id || ''
   const result = { ok: true, reason: '', blockedKey: '', blockedParams: null, recovery: '', downloaded: false, downloadable: false }
@@ -17,8 +17,8 @@ export function runConditionsOf({ provider, preset, variantId = '', operation = 
     const state = localGpuModelStateOf(preset.id, localGpu, variantId)
     Object.assign(result, state, { variantId, modelKey: localGpuModelKeyOf(preset.id, variantId), asset: localGpuAssetOf(preset.id, variantId) })
     // 环境字段缺失时保持旧宿主兼容，明确未准备时引导设置。
-    if (localGpu && localGpu.engineReady === false && localGpu.ok !== true) return block('local-engine-missing', 'studio.compute.localGpu.configureHint', 'settings')
-    if (!state.downloaded) return block(state.supported ? 'local-model-missing' : 'local-model-unavailable', state.supported ? 'studio.preset.localDownloadFirst' : 'studio.preset.localUnavailable', state.downloadable ? 'download' : 'models')
+    if (localGpu && localGpu.engineReady === false && localGpu.ok !== true && !(allowPreparation && state.supported)) return block('local-engine-missing', 'studio.compute.localGpu.configureHint', 'settings')
+    if (!state.downloaded && !(allowPreparation && state.downloadable)) return block(state.supported ? 'local-model-missing' : 'local-model-unavailable', state.supported ? 'studio.preset.localDownloadFirst' : 'studio.preset.localUnavailable', state.downloadable ? 'download' : 'models')
     if (nativeOutpaint) return block('tool', 'studio.compute.localGpu.toolUnsupported')
     if (Array.isArray(references) && references.length > 0) {
       if (!result.asset?.supportsReference) return block('tool', 'studio.compute.localGpu.toolUnsupported')

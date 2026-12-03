@@ -55,6 +55,7 @@ const SESSION_CODES = new Set([
 const GENERATION_CODES = new Set([
   'generation_failed',
   'generate_failed',
+  'local_model_prepare_failed',
   'generate_timeout',
   'load_failed',
   'invalid_request',

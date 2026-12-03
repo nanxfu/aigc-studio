@@ -11,12 +11,13 @@
  *     本机硬件预测分组，支持从云端自动切到 `local-gpu`，并在 `local-gpu` 下对可运行但未配
  *     权重的模型保留本机配置提示；
  *  5. 算力弹层（ComputePopover）支持直接切换后端，跨后端切换时同步状态并提示后台旧会话；
- *  6. `generateCapabilityOf` 拦截未声明/未映射 `local-gpu` 的模型，映射后放行。
+ *  6. `generateCapabilityOf` 区分不支持与未下载；实际生成允许宿主准备可下载版本。
  *
  * 运行：node test/check-client-local-gpu.mjs
  */
 
 import assert from 'node:assert/strict'
+import { publicPresets } from '../shared/contract.js'
 
 import { evaluateDeviceCapability, matchGpuProfile } from '../shared/gpu-benchmark.js'
 import { LOCAL_GPU_ENGINE } from '../shared/local-gpu-assets.js'
@@ -792,11 +793,12 @@ await check('下载失败可重试，菜单关闭后仍可取消，取消失败�
   } finally { client.unmount() }
 })
 
-await check('助手提交未下载本机模型：不创建失败任务，打开模型卡并保留提示词', async () => {
+await check('助手提交未下载本机模型：固定版本入队，由宿主准备后生成', async () => {
   const client = await createTestClient({ now: NOW, testBuild: true, responses: {
     '/api/state': { provider: 'local-gpu', defaultPreset: fluxLocalPreset.id, presets: [fluxLocalPreset],
       localGpu: { engineReady: true, configuredPresets: [] }, session: { state: 'absent', provider: 'local-gpu' }, jobs: [] },
     '/api/history': { items: [] }, '/api/library': { favorites: [], deleted: [] },
+    '/api/generate': { ok: true, id: 'queued-with-model-preparation' },
   } })
   let studio
   function Harness() {
@@ -807,14 +809,38 @@ await check('助手提交未下载本机模型：不创建失败任务，打开�
     await client.mountRaw(Harness, {})
     await client.settle()
     assert.equal(studio.compute.provider, 'local-gpu')
-    const ok = await studio.chat.generateIntent({ id: 'local-proposal', kind: 'intent', proposal: true, prompt: 'a quiet mountain lake', presetId: fluxLocalPreset.id, count: 1 })
+    const ok = await studio.chat.generateIntent({ id: 'local-proposal', kind: 'intent', proposal: true, prompt: 'a quiet mountain lake', presetId: fluxLocalPreset.id, variantId: 'local-q4', count: 1 })
     await client.settle()
     await client.rerenderRaw()
-    assert.equal(ok, false)
-    assert.ok(!client.requests.some((call) => call.path === '/api/generate'), '未下载时不入队')
-    assert.equal(studio.ui.modelPickerRequest.presetId, fluxLocalPreset.id, '缺少本机挡位时打开模型卡下载入口')
+    assert.equal(ok, true)
+    const requests = client.requests.filter((call) => call.path === '/api/generate')
+    assert.equal(requests.length, 1, '只提交一次，由宿主续跑')
+    assert.equal(requests[0].body.variantId, 'local-q4')
+    assert.equal(studio.ui.modelPickerRequest, null)
     assert.equal(studio.form.form.prompt, 'a quiet mountain lake')
-    assert.ok(studio.ui.toast?.text.includes('尚未下载'))
+  } finally { client.unmount() }
+})
+
+await check('Lustify真实表单与旧确认卡：使用本机6步CFG1.5且固定默认Q8，质量Q8不会替代', async () => {
+  const model = publicPresets().find(preset => preset.id === 'lustify-endgame-dmd2')
+  const client = await createTestClient({ now: NOW, testBuild: true, responses: {
+    '/api/state': { provider: 'local-gpu', defaultPreset: model.id, presets: [model], localGpu: { engineReady: true, configuredPresets: [model.id], modelStates: { [`${model.id}::quality-q8`]: { ready: true } } }, session: { state: 'absent', provider: 'local-gpu' }, jobs: [] },
+    '/api/history': { items: [] }, '/api/library': { favorites: [], deleted: [] },
+    '/api/generate': { id: 'lustify-fixed-default', status: 'waiting-session' },
+  } })
+  let studio
+  function Harness() { studio = client.hooks.useStudio({ t: client.internals.i18n.fallbackTranslate('zh') }); return client.react.createElement('div') }
+  try {
+    await client.mountRaw(Harness, {}); await client.settle(); await client.rerenderRaw()
+    assert.equal(studio.form.form.steps, 6)
+    assert.equal(studio.form.form.cfg, 1.5)
+    studio.form.patchForm({ variantId: 'quality-q8', steps: 25, cfg: 5 })
+    await client.rerenderRaw()
+    assert.equal(await studio.chat.generateIntent({ id: 'legacy-lustify', proposal: true, presetId: model.id, prompt: 'a ceramic mug', count: 1 }), true)
+    const body = client.requests.find(request => request.path === '/api/generate').body
+    assert.equal(body.variantId, 'full')
+    assert.equal(body.steps, 6)
+    assert.equal(body.cfg, 1.5)
   } finally { client.unmount() }
 })
 

@@ -969,4 +969,38 @@ await check('hook：SSE 与 done 决策卡一致，选择带上下文、挡连�
   }
 })
 
+await check('hook：UI结果事件结算对应工具，版本和采样随提案透传生成', async () => {
+  const client = await createTestClient({ now: NOW, testBuild: true, responses: {} })
+  const previousFetch = globalThis.fetch
+  const latest = {}, generated = []
+  const preset = publicPresets().find(p => p.id === 'lustify-endgame-dmd2')
+  let fields = { presetId: preset.id, variantId: 'quality-q8', cfg: 5, steps: 25, seed: '' }
+  const proposal = { type: 'proposal', toolCallId: 'proposal-1', presetId: preset.id, variantId: 'full', steps: 6, cfg: 1.5, prompt: 'a ceramic mug', negativePrompt: 'blurry' }
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).includes('/api/agent/chat')) return previousFetch(url, options)
+    const events = [{ type: 'tool-start', toolCallId: 'proposal-1', name: 'ui_propose_generation' }, proposal, { type: 'done', pending: proposal }]
+    return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })
+  }
+  function Harness() {
+    latest.chat = client.hooks.useChatThread({ t, alive: async p => p, state: { provider: 'local-gpu', presets: [preset] }, getProviderContext: () => ({ provider: 'local-gpu' }),
+      form: { form: fields, negativeActive: true, patchForm: patch => { fields = { ...fields, ...patch }; return fields } },
+      generate: async (overrides) => { generated.push(overrides); return true },
+    })
+    return client.react.createElement('div')
+  }
+  try {
+    await client.mountRaw(Harness, {})
+    await latest.chat.interpret('使用Lustify DMD2画一个杯子')
+    await client.rerenderRaw()
+    const card = latest.chat.messages.find(message => message.proposal)
+    assert.equal(card.tools[0].status, 'done')
+    assert.equal(card.variantId, 'full')
+    await latest.chat.generateIntent(card)
+    assert.equal(generated[0].variantId, 'full')
+    assert.equal(generated[0].steps, 6)
+    assert.equal(generated[0].cfg, 1.5)
+    assert.equal(fields.variantId, 'full')
+  } finally { globalThis.fetch = previousFetch; client.unmount() }
+})
+
 summary()

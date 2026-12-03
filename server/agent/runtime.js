@@ -27,7 +27,6 @@ import { DEFAULT_PRESET } from '../../shared/contract.js'
 const DEFAULT_MAX_STEPS = 6
 const EXPLORE_GEN_TOOLS = new Set(['imagen_generate', 'imagen_batch', 'imagen_upscale'])
 const MAX_POST_BUDGET_TURNS = 2
-
 /** 估算一次生图工具调用会消耗的探索预算张数。 */
 function requestedExploreCount(toolName, args) {
   if (toolName === 'imagen_batch') return Array.isArray(args?.items) ? args.items.length : 0
@@ -206,6 +205,12 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
         const selectsModel = ['imagen_generate', 'imagen_batch', 'ui_propose_generation', 'ui_propose_explore', 'ui_ask_clarify'].includes(toolCall?.name)
           && (toolCall.name !== 'ui_ask_clarify' || args?.draft)
         const requestedPreset = selectsModel ? args?.presetId || args?.draft?.presetId || DEFAULT_PRESET : ''
+        const selectedIds = toolCall?.name === 'imagen_batch'
+          ? (args?.items || []).map(item => item.presetId || DEFAULT_PRESET)
+          : selectsModel ? [requestedPreset] : []
+        if (input.requestedModelId && selectedIds.some(id => id !== input.requestedModelId)) {
+          return { block: true, reason: `用户明确指定 ${input.requestedModelId}，必须保留该模型。未下载会由任务自动准备；若无法执行，请解释障碍并让用户明确选择替代模型，不能擅自换模。` }
+        }
         if (allowedPresetIds && requestedPreset && !allowedPresetIds.has(requestedPreset)) {
           return { block: true, reason: '该模型不在本轮账号可用目录中，请从当前目录选择；无法核验时请先刷新模型卡，不要重复请求不可用模型。' }
         }
@@ -314,6 +319,7 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
           }
         }
         const entry = {
+          toolCallId: event.toolCallId,
           name: event.toolName,
           ok: !event.isError,
           text,
@@ -324,7 +330,7 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
 
         const ui = uiPayloadOf(result)
         if (ui) {
-          pending = ui
+          pending = { ...ui, toolCallId: event.toolCallId }
           // 结构化卡片事件：前端只消费事件，不关心是哪个工具产生的（M3.5 起含 explore）。
           emit({
             type: uiEventTypeOf(ui.type),
@@ -368,7 +374,7 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
           }
         }
 
-        // UI 工具不再单独发 tool-result：卡片本身就是结果，避免时间线里出现重复条目。
+        // UI payloads are also terminal tool receipts; the client settles their call ID.
         if (!ui) {
           emit({
             type: 'tool-result',
@@ -396,6 +402,7 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
       locale: input.locale === 'en' ? 'en' : 'zh',
       provider: typeof input.provider === 'string' ? input.provider : '',
     }
+    log?.info?.(`agent_turn sessionId=${sessionId} provider=${target.model.provider} model=${target.model.id} thinking=${thinkingLevel} requestedModel=${input.requestedModelId || '-'} compute=${turnContext.provider}`)
 
     try {
       await runWithTurnContext(turnContext, async () => {

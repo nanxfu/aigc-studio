@@ -122,6 +122,9 @@ export function intentFormPatch(intent, ratios, options = {}) {
     patch.height = ratio.height
   }
   patch.count = intentCount(intent.count)
+  if (typeof intent.variantId === 'string') patch.variantId = intent.variantId
+  if (typeof intent.steps === 'number') patch.steps = intent.steps
+  if (typeof intent.cfg === 'number') patch.cfg = intent.cfg
   if (options && options.negativeActive === true) patch.negative = intentNegative(intent.negative)
   return patch
 }

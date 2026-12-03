@@ -207,10 +207,11 @@ export function pickVariantForMode(preset, mode, provider, currentVariantId = ''
 
 export function variantSummaryOf(t, preset, id, provider, isEn) {
   const options = precisionChoicesOf(preset, provider, id)
-  if (options.length < 2) return ''
   const localDefault = provider === 'local-gpu' && ['', 'full', 'auto'].includes(id)
   const option = localDefault ? options.find((item) => item.id === 'local-q4') || options[0] : options.find((item) => item.id === id)
-  return id === 'auto' && !localDefault ? t('studio.precisionAuto') : precisionTextOf(option, isEn)
+  const precision = id === 'auto' && !localDefault ? t('studio.precisionAuto') : precisionTextOf(option, isEn)
+  const modes = modeChoicesOf(preset, provider)
+  return [modes.length > 1 ? t(activeQualityModeOf(preset, id) === 'quality' ? 'studio.qualityMode.quality' : 'studio.qualityMode.fast') : '', options.length > 1 || modes.length > 1 ? precision : ''].filter(Boolean).join(' · ')
 }
 
 export function descriptionOf(preset, isEn, t) {

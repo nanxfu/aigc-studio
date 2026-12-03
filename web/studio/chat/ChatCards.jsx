@@ -9,6 +9,8 @@ import React from 'react'
 
 import { LIMITS, publicPresets } from '../../../shared/contract.js'
 import { promptMaxCharsOf } from '../../../shared/models-guide.js'
+import { localGpuAssetOf, localGpuModelStateOf, localGpuNeededBytesOf } from '../../../shared/local-gpu-assets.js'
+import { activeQualityModeOf } from '../../../shared/variants.js'
 
 import { COUNT_OPTIONS } from '../../constants.js'
 import { proposalTargetOf, toolLabelOf } from '../../logic/chat.js'
@@ -254,6 +256,7 @@ export function AgentStepTimeline({ t, message }) {
                 ? t('studio.chat.agent.toolDone')
                 : status === 'failed'
                   ? t('studio.chat.agent.toolFailed')
+                  : status === 'interrupted' ? t('studio.chat.agent.toolInterrupted')
                   : t('studio.chat.agent.toolRunning')
               const label = toolLabelOf(t, tool.name)
               return (
@@ -266,7 +269,7 @@ export function AgentStepTimeline({ t, message }) {
                   <span className="ofs-chat-tool-state" aria-hidden="true">
                     {status === 'done' ? (
                       <Icon name="check" size={10} />
-                    ) : status === 'failed' ? (
+                    ) : status === 'failed' || status === 'interrupted' ? (
                       <Icon name="alert" size={10} />
                     ) : (
                       <span className="ofs-dot ofs-chat-dot is-warn is-live" />
@@ -433,9 +436,18 @@ export function IntentCard(props) {
         : formatText(t('studio.chat.intent.crossHint'), { provider: crossLabel })))
     : ''
 
+  const localVariant = message.variantId || 'full'
+  const localAsset = compute?.provider === 'local-gpu' ? localGpuAssetOf(message.presetId, localVariant) : null
+  const needsDownload = Boolean(localAsset?.available && !localGpuModelStateOf(message.presetId, compute?.localGpu, localVariant).downloaded)
+  const prepareHint = needsDownload && !submitted ? formatText(t('studio.chat.intent.prepareHint'), {
+    size: (localGpuNeededBytesOf(localAsset, compute?.localGpu) / 1024 ** 3).toFixed(1),
+  }) : ''
+  const variantLabel = localAsset ? [t(activeQualityModeOf(target?.preset, localVariant) === 'quality' ? 'studio.qualityMode.quality' : 'studio.qualityMode.fast'), localAsset.precision].filter(Boolean).join(' · ') : ''
   const generateLabel = crossTarget && crossLabel
     ? formatText(t('studio.chat.intent.switchGenerate'), { provider: crossLabel })
-    : (submitted && !editingSubmitted ? t('studio.chat.intent.generateAgain') : t('studio.chat.intent.generate'))
+    : submitted && !editingSubmitted ? t('studio.chat.intent.generateAgain')
+    : needsDownload ? t('studio.chat.intent.prepareGenerate')
+    : t('studio.chat.intent.generate')
 
   const ratioText = ratioLabelOf(t, message.ratioId)
 
@@ -465,6 +477,7 @@ export function IntentCard(props) {
       {/* 规格胶囊行：模型 / 画幅比例 / 固定种子，只展示一次不重复。 */}
       <div className="ofs-intent-pills">
         {presetLabel ? <span className="ofs-chip ofs-intent-pill is-model">{presetLabel}</span> : null}
+        {variantLabel ? <span className="ofs-chip ofs-intent-pill">{variantLabel}</span> : null}
         <span className="ofs-chip ofs-intent-pill">{ratioText}</span>
         {message.seed !== null && message.seed !== undefined ? (
           <span className="ofs-chip ofs-intent-pill">{`${t('studio.meta.seed')} ${message.seed}`}</span>
@@ -480,6 +493,7 @@ export function IntentCard(props) {
       ) : null}
 
       {notes ? <p className="ofs-intent-note">{notes}</p> : null}
+      {prepareHint ? <p className="ofs-intent-note" role="status">{prepareHint}</p> : null}
 
       {crossHintText && expanded ? (
         <p className="ofs-intent-cross">{crossHintText}</p>

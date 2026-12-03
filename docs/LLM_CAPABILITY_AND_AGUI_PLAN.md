@@ -81,12 +81,12 @@ M1.5 阶段已引入 `@earendil-works/pi-ai` 与 `@earendil-works/pi-agent-core`
 | `text-delta` / `text` | `{ step, text }` | 对话正文 Markdown 流式渲染 |
 | `tool-start` / `tool-result` | `{ step, toolCallId, name, arguments?, ok, text }` | 紧凑型工具步骤胶囊（如检索配方、查询历史），默认折叠详情 |
 | `clarify` | `{ step, toolCallId, question, dimensions: [{ id, label, multi?, options: [{ label, value }] }] }` | 渲染 **澄清卡**：用户点击选项（或输入自定义补充）后，直接自动拼接为下一轮 `user` 消息提交给 Agent |
-| `proposal` | `{ step, toolCallId, summaryZh, prompt, negativePrompt?, presetId, ratioId?, width?, height?, count, seed?, notes? }` | 渲染 **生图确认卡**（核心交互）：保留并升级原确认卡的全部能力 |
+| `proposal` | `{ step, toolCallId, summaryZh, prompt, negativePrompt?, presetId, variantId?, steps?, cfg?, ratioId?, width?, height?, count, seed?, notes? }` | 渲染 **生图确认卡**（核心交互）：固定具体版本和采样参数 |
 | `job-bound` | `{ step, toolCallId, jobId, presetId, count, prompt }` | 当确认卡被点击执行、或 Agent 直接调用 `imagen_generate` / `imagen_batch` / `imagen_upscale` 时，绑定作业进度气泡 |
 | `done` / `error` | `{ steps, stopReason, text, images }` / `{ code, message }` | 本轮结束收口；如已产出 `proposal` 或 `clarify` 则挂起等待用户交互 |
 
 > **关键设计细节（`proposal` / `clarify` 与 `pi-agent-core` 的配合）**：
-> 当 Agent 调用 `ui_propose_generation` 或 `ui_ask_clarify` 时，该工具在服务端返回“已向用户展示确认卡/澄清卡，等待用户交互确认”的简洁 `toolResult`，同时通过 `finishTurn`（或指令约束）结束当前回合，防止模型在等待用户点击前继续空转；用户点击确认卡上的「按此生成」后，前端直接走 `/api/jobs` 提交生图任务（无需多跑一次 LLM），并把结果同步回聊天记录与上下文，保证最低延迟与零额外 Token 消耗。
+> 当 Agent 调用 `ui_propose_generation` 或 `ui_ask_clarify` 时，该工具在服务端返回“已向用户展示确认卡/澄清卡，等待用户交互确认”的简洁 `toolResult`，同时通过 `finishTurn`（或指令约束）结束当前回合，防止模型在等待用户点击前继续空转；用户点击确认卡后，前端直接走 `POST /api/generate` 提交生图任务（无需多跑一次 LLM），并把结果同步回聊天记录与上下文。本机缺少可下载权重时，任务在同一 ID 下先准备文件再继续生成。
 
 ### 3.2 AGUI 四大核心视觉组件规范
 
@@ -291,3 +291,9 @@ M1.5 阶段已引入 `@earendil-works/pi-ai` 与 `@earendil-works/pi-agent-core`
 验收：`check-client-chat` 40/40、`chat-timeline` 16/16、`agent-runtime` 29/29、`host-e2e` 65/65，共 150 项通过；工作台和官网构建通过。真实 Chromium 核对中英、浅深、1280×900 / 390×844、键盘提交、防连点、自定义回复，以及 SSE / JSON 携图方案的选择前后保留。独立复核发现的结果网格遗漏和自定义回复触控尺寸均已修复并复验；验证使用受控模型响应，未新增真实 LLM 或 GPU 推理验收。
 
 本地演示：运行 `node tools/preview.mjs` 后访问 `http://127.0.0.1:5179/__preview?scenario=chat-decisions&clean=1`（端口可通过 `AIGC_PREVIEW_PORT` 调整）。示例为合成对话，使用真实 React 组件和线程逻辑，未调用付费模型或生成服务。
+
+## 八、明确选模与本机自动准备（2026-12-03，已实施）
+
+用户明确指定的出图模型跨澄清保留，执行层在提案、草稿与生成工具调用前核对；助手建议不覆盖该约束。确认卡绑定具体 `variantId / steps / cfg`，本机缺少可下载权重时先创建生成任务，在同一任务下完成文件准备后继续。版本就绪状态逐项提供，Lustify 默认本机 DMD2 Q8 与原版质量 Q8 分别使用自己的文件和采样参数。
+
+UI 结果卡事件同时结算相同 `toolCallId`，`done.pending` 保留关联 ID；历史中已有结果卡的 UI 工具恢复为完成，缺结果的普通工具显示中断。取消共享下载与取消任务等待分别处理，失败重试和重启确认恢复保留原始请求快照。协议、验证与范围见 [交付记录](AGENT_MODEL_PREPARATION_20261203.md)；真实大权重下载、GPU 画质、全目录执行方案修订和提示词 token 预算不据此宣称完成。

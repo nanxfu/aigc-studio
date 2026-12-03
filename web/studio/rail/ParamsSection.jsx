@@ -304,7 +304,7 @@ export function ParamsSection({
   const modesInfo = !isVideo ? qualityModesOf(activePreset) : { hasModes: false, modes: [] }
   const activeMode = modesInfo.hasModes ? activeQualityModeOf(activePreset, fields.variantId) : 'fast'
   const effectivePreset = modesInfo.hasModes
-    ? effectivePresetForVariant(activePreset, fields.variantId)
+    ? effectivePresetForVariant(activePreset, fields.variantId, provider)
     : activePreset
   const qualityAllowed = !modesInfo.hasModes || variantModeAllowedForProvider(activePreset, 'quality', provider)
   const modeTicksRef = React.useRef(null)

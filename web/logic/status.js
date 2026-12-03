@@ -271,7 +271,7 @@ export function idleShutdownOf(session) {
  * `cancelled` 是终态而非「正在做的事」：它只用于把任务收敛成「已取消」文案，
  * 取消中的 running 任务靠 `cancelRequested` 单独提示「正在停止…」。
  */
-const STAGE_CODES = new Set(['queued', 'remote-queued', 'waiting-session', 'loading', 'running', 'finalizing', 'done', 'failed', 'cancelled'])
+const STAGE_CODES = new Set(['queued', 'remote-queued', 'waiting-session', 'preparing-model', 'loading', 'running', 'finalizing', 'done', 'failed', 'cancelled'])
 
 function stageCodeOf(job) {
   // 任务一旦收敛为 cancelled，即便旧宿主残留 stageCode=running 也按终态展示。
@@ -339,6 +339,14 @@ export function jobProgressText(t, job, sessionState) {
   const stage = stageCodeOf(job)
   if (stage === 'cancelled') return jobStatusText(t, 'cancelled')
   if (job.cancelRequested === true) return localized(t, 'studio.job.cancelling') || ''
+  if (stage === 'preparing-model') {
+    const preparation = job.modelPreparation
+    const total = Number(preparation?.totalBytes)
+    if (preparation?.phase === 'downloading' && total > 0) {
+      return formatText(t('studio.progress.downloadingModel'), { percent: Math.min(99, Math.max(0, Math.floor((Number(preparation.downloadedBytes) || 0) * 100 / total))) })
+    }
+    return t(preparation?.phase === 'waiting' ? 'studio.progress.waitingModel' : 'studio.progress.preparingModel')
+  }
   if (job.localUpscale === true && typeof job.stageLabel === 'string' && job.stageLabel.trim()) {
     return job.stageLabel.trim()
   }

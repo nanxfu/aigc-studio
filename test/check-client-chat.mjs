@@ -141,6 +141,19 @@ async function mountChatPanel(options = {}) {
     throw error
   }
 }
+await check('渲染：本机提案显示固定版本、首次下载代价与下载并生成，已下载其他版本不误报就绪', async () => {
+  const mounted = await mountChatPanel({
+    compute: { provider: 'local-gpu', presets: publicPresets(), localGpu: { engineReady: true, modelStates: { 'lustify-endgame-dmd2::quality-q8': { ready: true } } } },
+    messages: [{ id: 'local-version', role: 'assistant', kind: 'intent', stage: 'done', proposal: true, presetId: 'lustify-endgame-dmd2', variantId: 'full', prompt: 'a ceramic mug', count: 1 }],
+  })
+  try {
+    const text = collectText(mounted.tree).join(' ')
+    assert.match(text, /下载并生成/)
+    assert.match(text, /首次需下载约/)
+    assert.match(text, /极速.*Q8_0/)
+  } finally { mounted.client.unmount() }
+})
+
 await check('渲染：确认卡摘要优先、张数分段、模型建议与带入参数面板', async () => {
   const message = {
     id: 1,

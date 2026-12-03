@@ -1,5 +1,11 @@
 /** 英文文案。键集合必须与 zh.js 完全一致。 */
 export const en = {
+  'studio.progress.preparingModel': 'Preparing local model…',
+  'studio.progress.downloadingModel': 'Downloading local model · {percent}%',
+  'studio.progress.waitingModel': 'Waiting for another model download…',
+  'studio.chat.intent.prepareGenerate': 'Download and generate',
+  'studio.chat.intent.prepareHint': 'Downloads about {size} GB first, then generates automatically.',
+  'studio.chat.agent.toolInterrupted': 'Interrupted',
   'studio.mesh3d.convert': 'Convert to 3D',
   'studio.mesh3d.title': '3D model',
   'studio.mesh3d.formHint': 'Inspect, change display mode, or export GLB on the stage. Start a new creation to generate images.',
@@ -416,6 +422,7 @@ export const en = {
   'error.code.protocol_mismatch': 'The private worker protocol version is incompatible. Upgrade the worker or the app',
   'error.code.capability_missing': 'The private worker lacks a required capability (loader or tool). Switch models or upgrade the worker',
   'error.code.local_model_missing': 'The local model or selected precision is not downloaded',
+  'error.code.local_model_prepare_failed': 'Local model preparation did not finish. Check network or disk space, then retry the task',
   'error.code.session_in_use': 'The session is in use. Wait for its tasks to finish before connecting to another provider',
   'session.state.localModelMissing': 'Download needed',
   'studio.compute.sessionInUse': 'The session is still in use. Existing tasks will continue, and you can queue tasks for the new provider. Wait for tasks to finish and close the current session before connecting elsewhere.',

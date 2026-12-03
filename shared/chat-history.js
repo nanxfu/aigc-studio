@@ -36,6 +36,14 @@ export function storedChatMessage(item) {
   }
 
   const next = { ...item }
+  if (Array.isArray(next.tools)) next.tools = next.tools.map(tool => {
+    if (tool.status !== 'running') return tool
+    const shown = (tool.name === 'ui_propose_generation' && item.proposal)
+      || (tool.name === 'ui_ask_clarify' && item.clarify)
+      || (tool.name === 'ui_offer_choices' && item.decision)
+      || (tool.name === 'ui_propose_explore' && item.explore)
+    return { ...tool, status: shown ? 'done' : 'interrupted' }
+  })
   if (next.stage === 'running' || next.stage === 'pending') next.stage = 'done'
   return next
 }

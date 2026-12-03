@@ -162,9 +162,9 @@ function writeSavedModePreset(mode, presetId) {
  * 避免旧会话或旧作品残留的过期步数（如升级前的 4 步）与当前 UI 锁定显示的推荐步数撕裂；
  * 若固定步数本身已变化（说明快照来自配方升级前），一并把 CFG 刷新到当前推荐值。
  */
-function alignFixedSampling(preset, state) {
+function alignFixedSampling(preset, state, provider) {
   if (!preset || !state) return state
-  const effective = effectivePresetForVariant(preset, state.variantId)
+  const effective = effectivePresetForVariant(preset, state.variantId, provider)
   if (stepModeOf(effective) !== 'fixed') return state
   const fixedSteps = Number(effective?.steps)
   if (!Number.isFinite(fixedSteps)) return state
@@ -330,7 +330,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       // 换来源保持创作模式与参数；只将同一精度偏好映射成该来源可执行的变体。
       if (current && providerChanged && provider === 'local-gpu') {
         const mapped = { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
-        const next = previousContracts ? mapped : alignFixedSampling(current, mapped)
+        const next = previousContracts ? mapped : alignFixedSampling(current, mapped, provider)
         return next === prev ? prev : applyNegativePatch(prev, next)
       }
       if (current && (!providerChanged || allowedOnProvider(current))) {
@@ -338,7 +338,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
           ? { ...prev, ...providerVariantPatch(current, prev, provider, localGpu) }
           : prev
         const samplingChanged = !previousContracts || previousContracts.get(current.id) !== samplingContracts.get(current.id)
-        const next = !previousContracts || (samplingChanged && !providerChanged) ? alignFixedSampling(current, patched) : patched
+        const next = !previousContracts || (samplingChanged && !providerChanged) ? alignFixedSampling(current, patched, provider) : patched
         if (next === prev) return prev
         const synced = applyNegativePatch(prev, next)
         if (cleanBaselineRef.current && !isFormDirty(prev, cleanBaselineRef.current)) {
@@ -360,7 +360,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
             : fallbackPool[0].id
       const item = presets.find((option) => option.id === initial)
       if (!item) return prev
-      return applyNegativePatch(prev, presetSelectPatch(item, prev, presets))
+      const selected = applyNegativePatch(prev, presetSelectPatch(item, prev, presets))
+      return alignFixedSampling(item, { ...selected, ...providerVariantPatch(item, selected, provider, localGpu) }, provider)
     })
   }, [presets.length, defaultPreset, provider, localGpuPresetKey, samplingContractKey])
 
@@ -411,7 +412,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     writeSavedPreset(targetProvider, next.id)
     writeSavedModePreset(next.mediaType === 'video' ? 'video' : 'image', next.id)
     const selected = applyNegativePatch(formRef.current, presetSelectPatch(next, formRef.current, presets))
-    const updated = { ...selected, ...providerVariantPatch(next, selected, targetProvider, localGpu) }
+    const updated = alignFixedSampling(next, { ...selected, ...providerVariantPatch(next, selected, targetProvider, localGpu) }, targetProvider)
     formRef.current = updated
     setForm(updated)
   }
@@ -1097,20 +1098,22 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
    * 预设 id 与负向词门控都按有效预设判断，但左栏表单本身不变。
    */
   function buildBody(overrides, options = {}) {
+    // selectPreset + patchForm may have run in the same click before React renders.
+    const currentForm = formRef.current
     const presetOverride = options.preset && typeof options.preset === 'object' ? options.preset : null
     const basePreset = presetOverride || activePreset
-    const variantId = variantRequestOf(basePreset, form.variantId)
-    const effectivePreset = effectivePresetForVariant(basePreset, variantId)
+    const variantId = variantRequestOf(basePreset, overrides?.variantId ?? currentForm.variantId)
+    const effectivePreset = effectivePresetForVariant(basePreset, variantId, options.provider || provider)
     const effectiveCfg = overrides && Object.prototype.hasOwnProperty.call(overrides, 'cfg')
       ? overrides.cfg
-      : form.cfg
+      : currentForm.cfg
     // 提交值以两层合并结果为准，并按 negativeActive 门控（不可用时置空串）。
     const body = buildGenerateBody(
       {
-        ...form,
-        presetId: effectivePreset ? effectivePreset.id : form.presetId,
+        ...currentForm,
+        presetId: effectivePreset ? effectivePreset.id : currentForm.presetId,
         variantId,
-        negative: negativePromptOf(form),
+        negative: negativePromptOf(currentForm),
       },
       {
         defaultPreset,
@@ -1122,7 +1125,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     const submitBasePreset = body.presetId && body.presetId !== basePreset?.id
       ? presets.find((item) => item.id === body.presetId) || basePreset
       : basePreset
-    const submitPreset = effectivePresetForVariant(submitBasePreset, body.variantId || variantId)
+    const submitPreset = effectivePresetForVariant(submitBasePreset, body.variantId || variantId, options.provider || provider)
     if (stepModeOf(submitPreset) === 'fixed' && Number.isFinite(Number(submitPreset?.steps))) {
       body.steps = Number(submitPreset.steps)
     }
@@ -1185,6 +1188,11 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     const patch = {
       prompt,
       count: clampInt(intent.count, LIMITS.count.min, LIMITS.count.max, 1),
+    }
+    if (intent.presetId === formRef.current.presetId) {
+      if (typeof intent.variantId === 'string') patch.variantId = intent.variantId
+      if (typeof intent.steps === 'number') patch.steps = intent.steps
+      if (typeof intent.cfg === 'number') patch.cfg = intent.cfg
     }
     const ratio = DEFAULT_RATIOS.find((item) => item.id === intent.ratioId)
     if (ratio) {

@@ -1063,6 +1063,7 @@ export function useStudio(props) {
         : form.form.references,
     )
     const capability = generateCapabilityOf({
+      allowPreparation: true,
       preset: effectivePreset,
       presets,
       references: requestedReferences,
