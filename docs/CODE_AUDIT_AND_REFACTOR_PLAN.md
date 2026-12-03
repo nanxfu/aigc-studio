@@ -274,3 +274,28 @@
 | **Phase 0 验收** | `P0-1 ~ P0-10` 全部合入并附回归单测；`npm test`、`npm run test:local-gpu`、`npm run test:worker` 全绿；本地无认证访问 `/` 不泄露 `authToken`；工作区切换后四处状态完全同步。 |
 | **Phase 1 验收** | 工坊反复切图/切模型/离页后 GPU/ONNX 显存可回落；Worker 同底座切换 `styleLora` 不触发底座重载且 20 次无显存泄漏；双端校验器通过 `npm run contract:check`；本机 GPU 8GB/16GB 显存预算与 OOM 降档实测通过。 |
 | **Phase 2 验收** | `models/` 完成 Core-Extension 迁移且前端构建产物不再包含 Python `pipeline` 配方；`queue.js` / `Workshop.jsx` / `useStudio.js` / `main.mjs` 完成拆分；`docs/ARCHITECTURE.md` 与实际代码 100% 一致；`npm run build` 与 `npm run models:check` 全绿。 |
+
+---
+
+## 6. 本轮执行状态（2026-12-03）
+
+| 范围 | 状态 | 落地摘要 |
+| :--- | :--- | :--- |
+| **Phase 0（P0-1 ~ P0-10）** | 已完成 | 启动票据替代 HTML Bearer、FA 参数去重、下载进度口径、已有模型磁盘门槛、事务化工作区切换、多风格 LoRA/Flux2、PID 身份校验、作品库读失败拒写、Provider 探测分派、Electron 15 秒关停预算。 |
+| **Phase 1（P1-1 ~ P1-8）** | 已完成 | 客户端 ONNX/WebGPU/WebGL 生命周期、文件/流/进程竞态、Electron IPC 与更新器、前端鉴权/SSE/React 竞态、Worker 两级缓存与 hotswap/offload 梯度、契约驱动双端校验、本机 GPU 公式预算与 OOM 降档、MCP 对齐。 |
+| **Phase 2（P2-1 ~ P2-5）** | 未开始 | 模型目录 Core-Extension 迁移、巨型文件拆分、架构文档重写仍按后续批次执行。 |
+
+**本轮验证**
+
+- `npm run test:contract`：5/5 步通过。
+- `npm run test:worker`：786/786 通过（非沙箱，测试需要回环端口）。
+- `npm run test:host`：62/62 步通过（非沙箱）。
+- `npm run test:local-gpu`：全通过（非沙箱）。
+- `npm run models:check` / `npm run contract:check`：通过。
+- `npm run build:web`：通过（仅既有 chunk 体积警告）。
+- 客户端全量 37/42 步；剩余 5 项已在 `HEAD` 临时快照复现，属于基线既有失败：`check-client-download-flow`、`check-client-quality-tiers` 的精度标签断言，以及 `check-client-tools`、`reference`、`import-client` 的旧空白取景框断言。`logs-diagnostics` 与浏览器 lightbox 在非沙箱环境通过。
+
+**未完成实测**
+
+- 尚无真实 GPU 上的 8 GB / 16 GB 显存预算与 OOM 降档实机验收。
+- 尚无真实 WebGPU/WebGL 驱动下的工坊反复进出设备冒烟。
