@@ -16,6 +16,7 @@ await check('RealVisXL Q8：点选、关闭重开、生成预检、下载目标�
   const client = await createTestClient({ now: NOW, responses: {
     '/api/state': { provider: 'local-gpu', defaultPreset: preset.id, presets: [preset], localGpu, session: { state: 'absent' }, jobs: [] },
     '/api/history': { items: [] }, '/api/library': { favorites: [], deleted: [] },
+    '/api/generate': { id: 'job-q8-preview' },
     '/api/local-gpu/setup': call => ({ ok: true, setup: { phase: call.method === 'POST' ? 'downloading' : 'idle', presetId: call.method === 'POST' ? key : '', downloadedBytes: 0, totalBytes: 1000 } }),
   } })
   let studio
@@ -29,7 +30,7 @@ await check('RealVisXL Q8：点选、关闭重开、生成预检、下载目标�
     q8.props.onClick({ stopPropagation() {} })
     tree = await client.rerenderRaw()
     assert.equal(studio.form.form.variantId, 'local-q8')
-    assert.equal(nodesByClass(tree, 'ofs-model-selected-variant').map(text).join(), 'Q8')
+    assert.equal(nodesByClass(tree, 'ofs-model-selected-variant').map(text).join(), '极速 · Q8')
     assert.ok(nodesByClass(tree, 'ofs-model-menu').length)
     assert.ok(!client.requests.some(call => call.method === 'POST' && call.path === '/api/local-gpu/setup'))
     nodesByClass(tree, 'ofs-model')[0].props.onClick()
@@ -39,9 +40,11 @@ await check('RealVisXL Q8：点选、关闭重开、生成预检、下载目标�
     assert.equal(nodesByClass(tree, 'ofs-model-variant-chip').find(item => item.props['aria-label']?.endsWith(' · Q8')).props['aria-pressed'], true)
     studio.form.patchForm({ prompt: 'a glass vase on a table' })
     await client.rerenderRaw()
-    assert.equal(await studio.actions.generate(), false)
+    assert.equal(await studio.actions.generate(), true)
     tree = await client.rerenderRaw()
-    assert.equal(studio.ui.modelPickerRequest.variantId, 'local-q8')
+    const submitted = client.requests.find(call => call.method === 'POST' && call.path === '/api/generate')
+    assert.equal(submitted?.body?.variantId, 'local-q8', '可下载模型由 Host 随任务准备，提交体保留同一精度档')
+    assert.ok(!client.requests.some(call => call.method === 'POST' && call.path === '/api/local-gpu/setup'), '客户端不在提交前抢先启动下载')
     assert.equal(studio.form.buildBody().variantId, 'local-q8')
     nodesByClass(tree, 'ofs-model-download').find(item => text(item).includes('下载')).props.onClick({ stopPropagation() {} })
     await client.settle()

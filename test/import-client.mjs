@@ -822,7 +822,7 @@ async function main() {
       assert.ok(thumbs.includes(importedImage.url), '目标导入图已进入参考图槽')
       const text = collectText(afterRef).join(' | ')
       assert.ok(text.includes('已设为参考图'), '入槽后给出可见提示')
-      assert.equal(nodesByClassToken(afterRef, 'ofs-draft-blank').length, 1, '已切到新建画布的空白取景框')
+      assert.equal(nodesByClassToken(afterRef, 'ofs-inspire-wall').length, 1, '已切到新建画布的灵感墙')
       assert.equal(nodesByClassToken(afterRef, 'ofs-panel-scroll')[0].props.inert, undefined, '左栏恢复可编辑')
     } finally {
       client.unmount()

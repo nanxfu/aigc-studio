@@ -675,7 +675,7 @@ await check('集成：动作坞「设为参考图」切入新建草稿、入槽�
     await client.settle()
     tree = await client.rerenderRaw()
     assert.equal(nodesByClass(tree, 'ofs-ref-cell').length, 1, '当前作品进入参考槽')
-    assert.equal(nodesByClass(tree, 'ofs-draft-blank').length, 1, '点设为参考图后舞台切入新建草稿取景框')
+    assert.equal(nodesByClass(tree, 'ofs-inspire-wall').length, 1, '点设为参考图后舞台保持新建草稿灵感墙')
     const draftDockWrap = nodesByClass(tree, 'ofs-stage-draft-dock')[0]
     assert.ok(draftDockWrap, '新建草稿舞台应展示底部工具栏占位')
     const draftDock = nodesByClass(draftDockWrap, 'ofs-dock')[0]

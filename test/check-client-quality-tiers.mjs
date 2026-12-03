@@ -84,7 +84,7 @@ try {
   assert.equal(findNodes(tree, n => n.props?.['data-variant-mode']).length, 0, '模型卡没有版本行或二维表格')
   assert.equal(collectText(chip).join(''), 'Q8')
   assert.ok(!collectText(tree).join('').includes('当前挡位'), '选中状态使用aria-pressed与视觉样式，不添加重复文字')
-  assert.equal(findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant').map(n => collectText(n).join(''))[0], 'Q4')
+  assert.equal(findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant').map(n => collectText(n).join(''))[0], '质量 · Q4')
   assert.equal(findNodes(tree, n => n.props?.className === 'ofs-model-name ofs-width-stack')[0].children.some(n => n?.props?.className === 'ofs-model-selected-variant'), false, '变体摘要不能进入重叠测宽网格')
   client.unmount()
 
@@ -103,7 +103,7 @@ try {
     localGpu: { engineReady: true, modelStates: { [`${flux.id}::quality-q8`]: { ready: true } } },
     open: true, onChange() {}, onOpenChange() {},
   })
-  assert.equal(collectText(findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant')[0]).join(''), 'Q4')
+  assert.equal(collectText(findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant')[0]).join(''), '极速 · Q4')
   const autoChoice = findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip') && n.props['aria-pressed'])
   assert.equal(autoChoice.length, 1)
   assert.match(autoChoice[0].props['aria-label'], /Q4$/, '自动默认值必须与后端保持一致，不能跳到唯一已下载的质量Q8')
@@ -114,7 +114,11 @@ try {
       open: true, onChange() {}, onOpenChange() {},
     })
     assert.equal(findNodes(tree, n => n.props?.className?.includes('ofs-model-variant-chip')).length, 0, '每个档位只有一种精度时不渲染选择器')
-    assert.equal(findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant').length, 0, '单精度不重复放到顶栏')
+    assert.equal(
+      findNodes(tree, n => n.props?.className === 'ofs-model-selected-variant').map(n => collectText(n).join('')).join(''),
+      variantId === 'quality' ? '质量' : '极速',
+      '云端双挡位只显示挡位，不重复单一精度',
+    )
     client.unmount()
   }
   for (const id of ['realvisxl-lightning', 'z-image-turbo', 'flux2-klein-9b', 'qwen-image-2.1']) {

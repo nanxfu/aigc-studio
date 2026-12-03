@@ -1286,12 +1286,12 @@ await check('渲染：显式新建绘图态——舞台取景框 + 作品条草�
     // 0.13.0：打开工作台时默认进入新建创作态（舞台取景框 + 作品条草稿卡 + 灵感示例）。
     let tree = await client.mountRaw(client.components.Studio, {})
     assertStructure('initial-new-draft-stage', tree, {
-      required: { 'ofs-stage--draft': 1, 'ofs-figure--draft': 1, 'ofs-draft-backdrop': 1, 'ofs-frame--draft': 1, 'ofs-draft-card': 1, 'ofs-draft-viewfinder': 1, 'ofs-draft-state': 1, 'ofs-head-new': 1 },
+      required: { 'ofs-stage--draft': 1, 'ofs-figure--draft': 1, 'ofs-figure--inspire': 1, 'ofs-inspire-wall': 1, 'ofs-draft-card': 1, 'ofs-draft-viewfinder': 1, 'ofs-draft-state': 1, 'ofs-head-new': 1 },
       forbidden: ['ofs-image', 'ofs-figure--empty'],
     })
     assert.equal(nodesByClass(tree, 'ofs-tuning').length, 0, '新建态不占用微调来源空白行')
     const text = collectText(tree).join(' | ')
-    assert.ok(text.includes('一张还没生成的新画布'), '舞台应说明这是尚未生成的新画布')
+    assert.ok(text.includes('发现灵感'), '新建舞台应展示灵感墙作为起稿入口')
     assert.ok(text.includes('正在配置新画布'), '作品条草稿卡应显示未提交态')
     // SPEC §5.19.2：全新画布上只改参数（比例 / 张数）不算「未提交草稿」，卡片保持「正在配置新画布」。
     // 回归：此前 newDraftCard.draft 把「new_draft 且 dirty」也算草稿，用户仅切换比例 / 张数时
