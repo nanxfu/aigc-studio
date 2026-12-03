@@ -44,6 +44,8 @@ TRELLIS.2 的最终 runtime 层、冷缓存 JIT 与五样本复测已完成。�
 
 ## 6. 实施记录
 
+- 工作区实现归档：`7b98710` 已将 TRELLIS.2 接入、Host/UI 门禁和瘦身构建脚本整合到本地默认分支；已验收镜像 digest 保持一致。其余工作区产物及并发边界见 [`工作区排查`](WORKSPACE_ARTIFACT_AUDIT_20261203.md)。
+
 - 文档提交：`c362687`（主工作区，仅 M4.4 文档）；隔离瘦身分支 `codex/worker-trellis2-slim` 基于已验收 `19df525`，保留其他模型/界面并发改动。
 - 多阶段实现：`afca01d`。devel 阶段通过 `--system-site-packages` venv 复用基础 torch，编译原生扩展；最终使用匹配的 torch 2.6.0 / CUDA 12.4 runtime 基底，只复制 venv 增量、推理 Python 源码、依赖许可和 FlexGEMM autotune 数据库。没有整目录复制 `/opt/conda` 或 CUDA toolkit。
 - 最终镜像保留 GCC/libc 头文件供 Triton C driver JIT；通过 [`trellis2-runtime-audit.py`](../worker/deploy/trellis2-runtime-audit.py) 检查 `.pth` 目标、Python/torch ABI、2D/3D 导入及 venv 中全部 ELF 动态链接，真实 GPU 使用 `--gpu` 在独立冷缓存子进程验证首次 JIT/热 kernel。

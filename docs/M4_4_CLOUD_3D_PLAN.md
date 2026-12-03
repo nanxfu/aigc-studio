@@ -1,6 +1,6 @@
 # M4.4 专项规划：云端 GPU 3D 资产自部署闭环
 
-> **状态（2026-12-03）**：M4.4a-1～a-4、Hunyuan PBR b-0/b-1 与 TRELLIS.2 b-2 的运行闭环均已通过。2mini 完成 RTX 3090/T4 三次几何；工坊真实 UI 点击、GLB 落盘/预览/缩略图与版本关系通过。Hunyuan 2.1 在 RTX 4090 完成 PBR，并在 RTX 3090 通过 2D→PBR→2D（§6.2c/d）；TRELLIS.2 在 RTX 3090 完成三次盾牌、雕塑、机器人共五次 512/2K PBR与同节点返回 2D，见 [`实机验收`](TRELLIS2_GPU_VALIDATION_20261203.md)。TRELLIS.2 保留实验版：UV 接缝、非水密与碎片需要后处理。TRELLIS.2 瘦身镜像已验收（压缩 3.787 GB，减少 52.25%）。下一步优先 Hunyuan 瘦身迁移和重复装配提速；正式 Release Tag、默认分支收口、更多题材/分辨率对照与可选 SPAR3D 仍待完成。工坊路由与来源语义以 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
+> **状态（2026-12-03）**：M4.4a-1～a-4、Hunyuan PBR b-0/b-1 与 TRELLIS.2 b-2 的运行闭环均已通过。2mini 完成 RTX 3090/T4 三次几何；工坊真实 UI 点击、GLB 落盘/预览/缩略图与版本关系通过。Hunyuan 2.1 在 RTX 4090 完成 PBR，并在 RTX 3090 通过 2D→PBR→2D（§6.2c/d）；TRELLIS.2 在 RTX 3090 完成三次盾牌、雕塑、机器人共五次 512/2K PBR与同节点返回 2D，见 [`实机验收`](TRELLIS2_GPU_VALIDATION_20261203.md)。TRELLIS.2 保留实验版：UV 接缝、非水密与碎片需要后处理。TRELLIS.2 瘦身镜像已验收（压缩 3.787 GB，减少 52.25%）。下一步优先 Hunyuan 瘦身迁移和重复装配提速；正式 Release Tag、默认分支推送、更多题材/分辨率对照与可选 SPAR3D 仍待完成。工坊路由与来源语义以 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
 > **上位文档**：[`ROADMAP.md`](ROADMAP.md)、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)
 
 > **镜像瘦身补充（2026-12-03）**：TRELLIS.2 多阶段 runtime 镜像已发布并通过同配置五次 PBR/返回 2D/实际预览与清理；压缩 **3.787 GB（减少 52.25%）**、rootfs 导出 **7.553 GB**，冷缓存 Triton JIT 通过。缓存请求 **135.12–144.88s**，返回 2D **10.41s**，见 [`瘦身验收`](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。下一步镜像任务为 Hunyuan 迁移，装配提速与拓扑后处理继续独立推进。
@@ -105,7 +105,7 @@
 - 历史记录：该轮 `npm test` 全量 **86/86 步**、契约 **15/15**与 `npm run build` 通过。2026-11-29 当前工作区收口后，全量 `npm test` **88/88 步**、`npm run build:web`、`host-mesh3d` **15/15**、`host-local-pbr` **18/18** 与会话恢复 **88 项**通过。
 - 真实 Chrome：GLB 可见几何像素、显示模式、键盘操作、复位、导出、WebGL 丢失重载、去背图入口、320×320 PNG 编码验证；1440×900 / 1024×720、浅深色与 390px 工坊截图。独立界面复核的许可遮挡及触控尺寸两项均修复；窄屏按钮/面数选择框实测 44px。预览用 torus 是明确标记的合成几何，**不是模型生成样本**。
 - [`test/mesh3d-live.mjs`](../test/mesh3d-live.mjs) 为可重复 T4 验收入口，默认复用已有 BiRefNet 透明盾牌，连续生成 3 次，二进制下载、SHA/GLB 校验、记录每次耗时与显存，并在 finally 关闭实例。执行 `node test/mesh3d-live.mjs [透明PNG路径]` 消耗 Kaggle 免费 GPU 配额。首次排队 20 分钟超时、未开始生成；后续真实 T4 失败、兼容修复与 3090 成功记录见 §6。
-- **当前验收范围（2026-12-03）**：2mini 几何、Hunyuan PBR、TRELLIS.2 512/2K PBR、真实工坊 UI/实际 GLB 预览和两种 PBR 运行时的同节点显存切换均通过。TRELLIS.2 三题材有基本可视质量证据，非生产拓扑承诺。TRELLIS.2 瘦身镜像已完成独立体积与实机回归（缓存 135.12–144.88s、返回 2D 10.41s）。下一步为 Hunyuan 瘦身迁移、装配提速、网格/接缝后处理；正式 Tag、默认分支收口、更多题材/高分辨率对照与 SPAR3D 另行推进。
+- **当前验收范围（2026-12-03）**：2mini 几何、Hunyuan PBR、TRELLIS.2 512/2K PBR、真实工坊 UI/实际 GLB 预览和两种 PBR 运行时的同节点显存切换均通过。TRELLIS.2 三题材有基本可视质量证据，非生产拓扑承诺。TRELLIS.2 瘦身镜像已完成独立体积与实机回归（缓存 135.12–144.88s、返回 2D 10.41s）。下一步为 Hunyuan 瘦身迁移、装配提速、网格/接缝后处理；正式 Tag、默认分支推送、更多题材/高分辨率对照与 SPAR3D 另行推进。
 
 ## 6. 真实 GPU 验收与兼容修复（2026-11-28 / 2026-12-02 / 2026-12-03）
 

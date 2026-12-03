@@ -107,7 +107,7 @@ node --env-file=.env test/mesh3d-pbr-salad-live.mjs \
 
 **TRELLIS.2 瘦身版本已验收**：`ghcr.io/nanxfu/aigc-worker-3d:trellis2-slim-sha-0d830ac`，固定为 `ghcr.io/nanxfu/aigc-worker-3d@sha256:2815203a4590a9479f748c9d8b034e4cf5d1c8cf296599bff8cef05d45207d46`。压缩 **3.787 GB（减少 52.25%）**、未压缩 rootfs 导出 **7.553 GB**；同配置五次 PBR、首次 Triton JIT/热 kernel、2D→PBR→2D、五份 GLB 预览与清理通过。缓存请求 135.12–144.88s、返回 2D 10.41s，原 `trellis2-sha-19df525` digest 保留回退。模型权重仍另行下载，见 [`瘦身验收`](../../docs/WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。
 
-各镜像均为提交级验收版本，TRELLIS.2 实现分支尚未合并默认分支。连接时以 `capabilities.mesh3d.models` 确认模型；同属 `3d-devel` profile 不代表两种 PBR 运行时可互换。Hunyuan 瘦身迁移与重复装配提速的顺序见 [`接入记录 §5`](../../docs/TRELLIS2_INTEGRATION.md#5-下一步优先级trellis2-瘦身已验收)。
+各镜像均为提交级验收版本，TRELLIS.2 实现已在本地默认分支 `7b98710` 整合，默认分支推送与正式 Release Tag 尚待完成。连接时以 `capabilities.mesh3d.models` 确认模型；同属 `3d-devel` profile 不代表两种 PBR 运行时可互换。Hunyuan 瘦身迁移与重复装配提速的顺序见 [`接入记录 §5`](../../docs/TRELLIS2_INTEGRATION.md#5-下一步优先级trellis2-瘦身已验收)。
 
 ### 2.2 显存策略开关（`cpuOffload` 压测）
 

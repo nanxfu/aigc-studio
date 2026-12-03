@@ -4,7 +4,7 @@
 
 ## 1. 构建与发布证据
 
-- 隔离验收分支 `codex/trellis2-gpu-acceptance`，从主工作区提取 TRELLIS.2 所需修改，保留其他并发工作。默认分支未合并本轮验收分支。
+- 隔离验收分支 `codex/trellis2-gpu-acceptance`，从主工作区提取 TRELLIS.2 所需修改，保留其他并发工作。该轮镜像验收时默认分支尚未合并实现；后续在本地默认分支 `7b98710` 整合实现，本文性能数据仍对应原验收镜像。
 - 原生编译：CuMesh、FlexGEMM、nvdiffrast、o-voxel、Flash Attention。首轮构建成功编译扩展后，GPU 专属 Python 初始化在无 GPU 的 CI 触发 Triton `0 active drivers`；改为直接加载七个 native 扩展做 ABI 校验，真实 GPU 继续执行完整初始化。
 - [公开镜像拉取/ABI/能力验收 CI 46943785869](https://github.com/nanxfu/aigc-studio/actions/runs/46943785869) 通过；Registry 网络 EOF 由拉取/登录重试及复用已构建 digest 发布解决。
 - GPU 定点修复：派生 RoPE 缓存保持严格学习参数装配；补齐 `plyfile==1.1.2`；Transformers 5.23 DINOv3 的 nested encoder layers 适配保持上游归一化前特征。

@@ -9,7 +9,7 @@
 - [构建/发布与最终 runtime 检查 CI 47045487373](https://github.com/nanxfu/aigc-studio/actions/runs/47045487373) 通过。最终镜像七个原生扩展导入、177 个 venv ELF 动态链接、2D/3D Python 依赖与能力探测通过；无未解析库依赖，`nvcc` 和 `/opt/trellis2-build` 均不存在。GCC、libc/Python 头文件保留以支持 Triton 首次 C driver 编译。
 - 候选标签：`ghcr.io/nanxfu/aigc-worker-3d:trellis2-slim-sha-0d830ac`。
 - 固定新镜像：`ghcr.io/nanxfu/aigc-worker-3d@sha256:2815203a4590a9479f748c9d8b034e4cf5d1c8cf296599bff8cef05d45207d46`。
-- 回退镜像：`ghcr.io/nanxfu/aigc-worker-3d@sha256:3ab0d6869dacd6f68980b136a4d67152c4ed1f5a4526da8f83b4ffe8e193a72a`。原性能/质量证据见 [原 GPU 验收](TRELLIS2_GPU_VALIDATION_20261203.md)。两者均为实验提交级镜像，正式 Release Tag 和默认分支实现整合仍待完成。
+- 回退镜像：`ghcr.io/nanxfu/aigc-worker-3d@sha256:3ab0d6869dacd6f68980b136a4d67152c4ed1f5a4526da8f83b4ffe8e193a72a`。原性能/质量证据见 [原 GPU 验收](TRELLIS2_GPU_VALIDATION_20261203.md)。两者均为实验提交级镜像，实现已整合到本地默认分支 `7b98710`；正式 Release Tag 和默认分支推送仍待完成。
 
 ## 2. 两种体积口径与分层
 
@@ -73,4 +73,4 @@ Vast **RTX 3090 单卡**，报价 **36865584**、Bulgaria、驱动 **595.99.02**
 
 成功实例运行态 **946.191s**，按 $0.213778/小时估算计算费 **$0.05619**。不含加载期间、磁盘/网络等费用，不是实际总账单。Worker 3D 离线 **53/53**、体积工具 **7/7**、构建/独立体积 CI 和本次真实 GPU/浏览器闭环均通过。
 
-下一步将验证过的多阶段方式迁移到 Hunyuan 镜像（原压缩 7.619 GB），再优化 TRELLIS.2 连续请求的模型装配。默认分支实现整合与正式版本标签独立收口；保留原 digest 供回退。
+下一步将验证过的多阶段方式迁移到 Hunyuan 镜像（原压缩 7.619 GB），再优化 TRELLIS.2 连续请求的模型装配。默认分支实现整合已在 `7b98710` 完成，默认分支推送与正式版本标签独立收口；保留原 digest 供回退。
