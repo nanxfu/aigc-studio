@@ -1,6 +1,6 @@
 # 私有 GPU Worker 部署
 
-**云端 3D（2026-11-28，源码已接入、镜像未发布）**：`tool=mesh3d` 使用固定 revision/SHA 的 Hunyuan3D-2mini 白模运行时，首次按需准备形状依赖与约 3.82 GB 合并权重。真实 RTX 3090 连续三次通过（缓存请求约 46s、峰值 4,241 MiB，详见 [`专项规划 §6`](../../docs/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)）；修复了 Transformers 5 DINOv2 权重映射，并跳过上游无关 PyMeshLab 聚合入口，**不需要 libGL / PyMeshLab / CUDA 扩展**。T4 修复后性能仍因排队未完成。此前发布的 LoRA 镜像不包含这些源码，需更新源码或构建新镜像；已上报 `/health.capabilities.tools` 的节点若不含 `mesh3d`，Host 在远端提交前提示更新。基础 2D 镜像依赖清单本轮未增加 3D 依赖。
+**云端 3D（2026-12-03，预编译 PBR 镜像与混合切换已验收）**：`tool=mesh3d` 支持固定 revision/SHA 的 Hunyuan3D-2mini 白模和 Hunyuan3D-2.1 完整 PBR。2mini 已通过 RTX 3090 与 Kaggle T4 三次几何验收（T4 缓存 76.1–76.3s、峰值 4,242 MiB），无需 CUDA 扩展 / libGL / PyMeshLab。PBR 使用独立 `ghcr.io/nanxfu/aigc-worker-3d:sha-5772b40` 镜像（预编译 `custom_rasterizer` + `mesh_inpaint_processor`），RTX 4090 24GB 实机通过（333.1s、峰值 13,696 MiB、结束 8 MiB），不需要 `bpy` / `pymeshlab` / `pytorch_lightning`。Host 依据 `/health.capabilities.mesh3d` 检查模型与 PBR 能力；普通 runtime 节点不会虚标 PBR。RTX 3090 同节点 2D→PBR→2D 切换也已通过（PBR 结束分配/保留 8/20 MiB，恢复 2D 8.56s，容器清理确认不存在）。正式 `worker-3d-v*` Tag 尚未发布，基础 2D 镜像独立维护；详见 [`专项规划 §6`](../../docs/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
 
 长驻 Worker 是「固定地址 + Bearer Token」的 HTTP 服务，不依赖 ntfy / cloudflared。
 本文覆盖 Docker、systemd、SSH 隧道与反代四种形态，以及排障命令。
@@ -77,6 +77,35 @@ npm run worker:check        # 等价于 python tools/check-worker-image.py
 `worker/requirements-gpu.txt` 是否被解除锁定、或是否有大体积包被意外装进镜像。
 2026-11-22 实测：**压缩 3.16GB（15 层）/ 未压缩 6.07GB**；现成公开镜像
 `ghcr.io/nanxfu/aigc-worker:edge`（`worker-v*` Tag 构建后为版本号与 `latest`），可匿名拉取。
+
+### 2.1a 完整 3D PBR 镜像
+
+Hunyuan3D-2.1 使用独立预编译镜像；建议 24GB+ NVIDIA GPU、20GB+ 主机内存与 50GB+ 可写磁盘。权重在首次任务下载并逐文件校验，镜像内不包含权重。已验收的提交级镜像为 `ghcr.io/nanxfu/aigc-worker-3d:sha-5772b40`；正式 `worker-3d-v*` Tag 发布后才产生对应版本号与 `:devel` 别名。
+
+```bash
+export AIGC_WORKER_TOKEN="$(cat worker-token.txt)"
+docker run -d --name aigc-worker-3d --gpus all \
+  -p 127.0.0.1:8765:8765 \
+  -e AIGC_WORKER_TOKEN -e AIGC_WORKER_PROFILE=3d-devel \
+  -v hf-cache:/models/hf \
+  ghcr.io/nanxfu/aigc-worker-3d:sha-5772b40
+```
+
+连接后检查 `/health.worker_profile` 为 `3d-devel`、`capabilities.mesh3d.geometry` 和 `pbr` 均为 `true`，且 `models` 包含 `hunyuan3d-2.1`。`BUILD_3D_OPS=0` 的本机构建只具备白模能力；需要完整 PBR 时使用已发布镜像，或按 `worker-3d-image` CI 固定源码/哈希并预编译双扩展。
+
+可在仓库根目录执行混合切换验收（使用 `.env` 中的 Salad 凭据，消耗按秒算力）：
+
+```bash
+node --env-file=.env test/mesh3d-pbr-salad-live.mjs \
+  --image ghcr.io/nanxfu/aigc-worker-3d:sha-5772b40 \
+  --multi-gpu --max-price 0.25
+```
+
+脚本依次执行 SDXL-Lightning → Hunyuan3D-2.1 PBR → SDXL-Lightning，记录二进制产物、哈希、像素尺寸与显存；要求 PBR 结束后分配/保留显存均 ≤128 MiB，并在结束后删除本次容器组、通过明确的 404 复查清理。报告写入本机 `bench-results/mesh3d-pbr-salad/`；网络查询失败不能视为清理成功。多卡池成本按池内最高挂牌价估算，非实付账单。
+
+**TRELLIS.2 实验镜像**已通过独立构建/发布、原生 ABI、RTX 3090 五次 512/2K PBR 与同节点显存切换验收，固定版本为 `ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-19df525`（digest 见 [`实机验收`](../../docs/TRELLIS2_GPU_VALIDATION_20261203.md)）。缓存请求约 141–146s，PBR 结束分配/保留 8/24 MiB，恢复 2D 10.01s；UV 接缝和非水密拓扑需后处理。普通 Hunyuan PBR 标签不提供该模型。镜像瘦身已登记为后续任务：[`WORKER_IMAGE_SLIMMING_PLAN.md`](../../docs/WORKER_IMAGE_SLIMMING_PLAN.md)。
+
+两个镜像均为提交级验收版本，TRELLIS.2 验收分支尚未合并默认分支。连接时以 `capabilities.mesh3d.models` 确认模型；同属 `3d-devel` profile 不代表两种 PBR 运行时可互换。下一步多阶段瘦身与重复装配提速的顺序见 [`接入记录 §5`](../../docs/TRELLIS2_INTEGRATION.md#5-下一步优先级规划未实施)。
 
 ### 2.2 显存策略开关（`cpuOffload` 压测）
 

@@ -4,11 +4,13 @@
 
 > **创作与工坊交互补充（2026-11-28）**：灵感可预读并原样带入，种子可即时抽取固定，对比可按住查看原图；序列帧支持保留播放头，PBR 查看使用同版本同尺寸的四张贴图。作品库与助手的复制反馈等待剪贴板写入成功，助手交接摘要读取实际表单；模型就绪入口保护设置草稿，后台完成提醒保持当前视图并显式回看。无新增 API 契约，行为和验证边界见 [`DELIGHT_ITERATION_20261128.md`](DELIGHT_ITERATION_20261128.md)。
 
-> **云端 3D（M4.4a，2026-11-28）**：`POST /api/generate` 的 `tool: mesh3d` 接收透明背景 PNG，可用 `reference.sourcePath` 保留缩放输入的来源作品。`POST /api/mesh3d/preview` 接收 `{ path, data }`，为当前工作区已登记的 GLB 写入静态预览；`GET /api/history` 通过 `images[].previewUrl` 返回。舞台以懒加载 Three.js 预览、旋转缩放、线框/法线和 GLB 导出；列表不创建 WebGL 上下文。RTX 3090 已通过三次闭环，T4 与镜像发布待补，详见 [`专项验收 §6`](M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
+> **云端 3D（M4.4，2026-12-03）**：`POST /api/generate` 的 `tool: mesh3d` 接收透明背景 PNG，可用 `reference.sourcePath` 保留缩放输入的来源作品。`POST /api/mesh3d/preview` 接收 `{ path, data }`，为当前工作区已登记的 GLB 写入静态预览；`GET /api/history` 通过 `images[].previewUrl` 返回。舞台以懒加载 Three.js 预览、旋转缩放、线框/法线和 GLB 导出；列表不创建 WebGL 上下文。RTX 3090/T4 已通过三次几何闭环；预编译 3D 镜像与 RTX 4090 的 Hunyuan3D-2.1 PBR 实机生成已通过（2026-12-02）；RTX 3090 同节点 2D→PBR→2D 显存切换于 2026-12-03 通过（PBR 结束分配/保留 8/20 MiB，恢复 2D 8.56s），详见 [`专项验收 §6`](M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
 
 > **数据单一来源**：路由、错误码、参数边界、超时、预设与远端协议字段统一由 [`shared/contract.js`](../shared/contract.js) 定义；
 > 本文档只描述语义、请求/响应形状与使用约束，不重复维护数值。`node test/check-contract.mjs` 会校验
 > 宿主注册的路由、宿主错误码、客户端文案与本文档是否跟随契约。
+
+> **TRELLIS.2 实验版（2026-12-03）**：`mesh3d.model: "trellis2-4b"` 使用独立预编译运行时，仅当 Worker 明确上报该模型时才允许提交。公开会话快照含经过诊断过滤的 `capabilities.mesh3d` 副本（无已知 3D 能力时为 `null`），供界面提前拦截；原始远端能力与凭据不公开。默认 512/2K，独立镜像与 RTX 3090 五次实际 PBR/显存切换/浏览器预览已通过；拓扑与 UV 接缝需后处理，见 [`实机验收`](TRELLIS2_GPU_VALIDATION_20261203.md)。
 >
 > **版本**：产品版本 `0.18.2`（与 `package.json`、`shared/contract.js` 的 `APP_VERSION` 一致）；Host↔Worker 协议版本 `2.0.0`（`PROTOCOL_VERSION`）。自 M3.0 起两者独立升级：产品版本按发布节奏前进，协议版本只在字段/语义不兼容时提升主版本。本文档覆盖截至产品 `0.18.2` / 协议 `2.0.0` 的全部契约与接口。
 

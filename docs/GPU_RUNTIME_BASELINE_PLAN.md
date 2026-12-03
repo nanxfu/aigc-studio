@@ -1,8 +1,10 @@
 # GPU 运行环境基线规划（RunPod / Vast 方向）
 
-> 状态：**阶段 0 已完成（2026-11-22，CI 实测通过）**，待阶段 1 真机 MVP 验收；全程未启动任何 GPU 实例。
+> 状态：**阶段 0 已完成（2026-11-22，CI 实测通过）**。本文保留该轮 2D 基线及阶段 1/2 原始验收清单；此后独立 3D 运行时已在真实 GPU 验收，不代表本文所有 2D MVP 项均已通过。
 > 目标读者：负责 GPU 平台接入 / 镜像构建 / 模型运行环境的专员。
 > 关联文档：[`GPU_PROVIDER_COMPARISON.md`](GPU_PROVIDER_COMPARISON.md)、[`AUTODL_WORKER_RESEARCH.md`](AUTODL_WORKER_RESEARCH.md)、[`M3_PRIVATE_WORKER_AND_MCP_PLAN.md`](M3_PRIVATE_WORKER_AND_MCP_PLAN.md)。
+
+> **3D 镜像与基线更新（2026-12-03）**：Hunyuan PBR `sha-5772b40` 压缩 7.619 GB；独立 TRELLIS.2 `trellis2-sha-19df525` 压缩 7.931 GB，并通过 RTX 3090 五次 512/2K PBR、同节点显存切换和实际 GLB 预览。数据见 [`TRELLIS2_GPU_VALIDATION_20261203.md`](TRELLIS2_GPU_VALIDATION_20261203.md)。多阶段 runtime 瘦身前置条件已满足，计划见 [`WORKER_IMAGE_SLIMMING_PLAN.md`](WORKER_IMAGE_SLIMMING_PLAN.md)；模型权重单独下载，不计入镜像体积。本文的旧 2D 体积闸门不作为 3D 解压体积已通过的证据。
 
 ---
 
