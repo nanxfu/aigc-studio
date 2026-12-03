@@ -35,14 +35,14 @@ if (selectedModels && (!selectedModels.size || [...selectedModels].some(id => !O
 
 /** 无审查模型优先从 uncensored-showcase 挑选最具代表性的 NSFW 能力海报（SFW 版已暂存 _sfw_backup/）。 */
 const SHOWCASE_POSTER_BY_MODEL = Object.freeze({
-  'biglust-v16': 'm02-male-bedroom-morning',
+  'biglust-v16': 'm03-male-rain-neon-leather',
   'lustify-endgame-dmd2': 's01-boudoir-silk',
   'chroma1-hd': 's08-dark-fantasy-siren',
   'wai-nsfw-illustrious': 's05-lace-chiaroscuro',
 })
 
 const MALE_POSTER_BY_MODEL = Object.freeze({
-  'biglust-v16': 'm02-male-bedroom-morning',
+  'biglust-v16': 'm03-male-rain-neon-leather',
   'lustify-endgame-dmd2': 'm02-male-bedroom-morning',
   'chroma1-hd': 'm03-male-rain-neon-leather',
   'wai-nsfw-illustrious': 'm04-male-anime-bara-hero',

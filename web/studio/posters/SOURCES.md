@@ -21,7 +21,7 @@
 | `flux2-klein-9b` | `flux2-klein-9b.webp` | 1980 | `bench-results/9dim/flux2-klein-9b/07-surreal-fusion.png` | Colab L4 实测 |
 | `anima-turbo-v1.1` | `anima-turbo-v1.1.webp` | 3774 | `bench-results/9dim/anima-turbo-v1.1/04-anime-action.png` | Kaggle 2×T4 实测 |
 | `chroma1-hd` | `chroma1-hd.webp` | 2476 | `bench-results/uncensored-showcase/chroma1-hd/s08-dark-fantasy-siren.png` | SaladCloud RTX 3090 Ti 30步实测 |
-| `biglust-v16` | `biglust-v16.webp` | 2086 | `bench-results/uncensored-showcase/biglust-v16/m02-male-bedroom-morning.png` | SaladCloud RTX 4080S 30步实测 |
+| `biglust-v16` | `biglust-v16.webp` | 3344 | `bench-results/uncensored-showcase/biglust-v16/m03-male-rain-neon-leather.png` | SaladCloud RTX 4080S 30步实测 |
 | `lustify-endgame-dmd2` | `lustify-endgame-dmd2.webp` | 2334 | `bench-results/uncensored-showcase/lustify-endgame-dmd2/s01-boudoir-silk.png` | SaladCloud RTX 3090 30步实测 |
 | `wai-nsfw-illustrious` | `wai-nsfw-illustrious.webp` | 3066 | `bench-results/uncensored-showcase/wai-nsfw-illustrious/s05-lace-chiaroscuro.png` | SaladCloud RTX 3090 32步实测 |
 | 云端 `Kolors` | `kolors.webp` | 1648 | 概念图（金色剪影光晕） | 项目内自生成 |
