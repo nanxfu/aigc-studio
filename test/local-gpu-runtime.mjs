@@ -524,6 +524,67 @@ async function main() {
     integratedArgs.join(' '),
   )
 
+  const richIntegratedBudget = localGpuBudgetOf({ modelBytes: 7 * 1024 ** 3 })
+  const richIntegratedSmallUma = decideLocalGpuTuning({
+    budget: richIntegratedBudget,
+    vramMb: 3891,
+    systemRamMb: 32768,
+    systemFreeMb: 18000,
+    integrated: true,
+  })
+  check(
+    '32G 大内存核显（3.8G 专用显存）放宽磁盘换页并保留 VAE 分块',
+    richIntegratedSmallUma.level === 'integrated-full'
+      && richIntegratedSmallUma.paramsBackend === ''
+      && !richIntegratedSmallUma.offloadToCpu
+      && richIntegratedSmallUma.vaeTiling === true,
+    JSON.stringify(richIntegratedSmallUma),
+  )
+  const richIntegratedLargeUma = decideLocalGpuTuning({
+    budget: richIntegratedBudget,
+    vramMb: 8192,
+    systemRamMb: 32768,
+    systemFreeMb: 18000,
+    integrated: true,
+  })
+  check(
+    '32G 大内存核显（8G 专用显存）关闭磁盘换页与 VAE 分块',
+    richIntegratedLargeUma.level === 'integrated-full'
+      && richIntegratedLargeUma.paramsBackend === ''
+      && !richIntegratedLargeUma.offloadToCpu
+      && richIntegratedLargeUma.vaeTiling === false,
+    JSON.stringify(richIntegratedLargeUma),
+  )
+  const tightIntegrated = decideLocalGpuTuning({
+    budget: richIntegratedBudget,
+    vramMb: 3891,
+    systemRamMb: 32768,
+    systemFreeMb: 11500,
+    integrated: true,
+  })
+  check(
+    '32G 核显空闲内存偏紧时切 CPU offload 而非磁盘换页',
+    tightIntegrated.level === 'integrated-cpu'
+      && tightIntegrated.paramsBackend === 'cpu'
+      && tightIntegrated.offloadToCpu === true
+      && tightIntegrated.vaeTiling === true,
+    JSON.stringify(tightIntegrated),
+  )
+  const smallRamIntegrated = decideLocalGpuTuning({
+    budget: richIntegratedBudget,
+    vramMb: 3891,
+    systemRamMb: 16384,
+    systemFreeMb: 10000,
+    integrated: true,
+  })
+  check(
+    '16G 核显仍保守回落磁盘换页与 VAE 分块',
+    smallRamIntegrated.level === 'integrated'
+      && smallRamIntegrated.paramsBackend === 'disk'
+      && smallRamIntegrated.vaeTiling === true,
+    JSON.stringify(smallRamIntegrated),
+  )
+
   const zImageBudget = localGpuBudgetOf({ presetId: 'z-image-turbo', profile: { vramSource: 'measured' } })
   const rtx4060Args = buildServerArgs({ ...baseConfig, defaultPreset: 'z-image-turbo', paramsBackend: 'auto', vaeTiling: null }, {
     port: 1,
@@ -688,6 +749,24 @@ async function main() {
   check('画幅与种子透传', parsed.request.width === 1024 && parsed.request.height === 1024 && parsed.request.seed === 42)
   check('VAE tiling 开启', parsed.request.vae_tiling_params.enabled === true)
   check('每一步请求原生潜空间预览，无需额外 VAE 模型', parsed.request.preview === 'proj' && parsed.request.preview_interval === 1)
+  const previewPayloadOf = (steps) => {
+    const base = payloadOf()
+    return { ...base, tasks: [{ ...base.tasks[0], steps }] }
+  }
+  const preview12 = buildSdRequest(previewPayloadOf(12), { presetId: 'lustify-endgame-dmd2', previewMethod: 'tae' })
+  const preview25 = buildSdRequest(previewPayloadOf(25), { presetId: 'lustify-endgame-dmd2', previewMethod: 'tae' })
+  const preview35 = buildSdRequest(previewPayloadOf(35), { presetId: 'lustify-endgame-dmd2', previewMethod: 'tae' })
+  check(
+    '长步数任务按总步数自适应拉大 preview_interval',
+    preview12.ok && preview12.request.preview_interval === 2
+      && preview25.ok && preview25.request.preview_interval === 3
+      && preview35.ok && preview35.request.preview_interval === 4,
+    JSON.stringify({
+      s12: preview12.request?.preview_interval,
+      s25: preview25.request?.preview_interval,
+      s35: preview35.request?.preview_interval,
+    }),
+  )
   const fluxRequest = buildSdRequest(payloadOf(), {
     sampling: { sampleMethod: 'euler', scheduler: 'flux2' },
     vaeTiling: false,

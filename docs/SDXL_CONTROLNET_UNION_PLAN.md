@@ -1,8 +1,13 @@
 # SDXL ControlNet Union ProMax 接入调研与实施方案
 
-> 状态：待调研（Phase 0）→ 待实施（Phase 1）  
+> 状态：Phase 0 已完成、Phase 1 已实现（2026-12-04），真实 SDXL + ProMax 画质验收待本机/云端 GPU 实跑  
 > 目标读者：Coding 专员 / 架构维护者  
 > 关联底座：SDXL 家族（`biglust-v16`、`lustify-endgame-dmd2`、`wai-nsfw-illustrious`，顺带受益 `realvisxl-lightning`）
+
+> 实施结论：锁定引擎已支持 `--control-net` / `control_type`；本地按任务挂载 ProMax 权重，
+> 云端使用 diffusers `StableDiffusionXLControlNetUnionPipeline.from_pipe`。ProMax 固定 revision
+> `801a4a3f…`、2,513,342,408 字节、SHA-256 `9fae2e50…f7cdc`。本地引擎没有
+> `control_end` 字段，`end` 只落元数据；云端按 `control_guidance_end` 执行。
 
 ---
 

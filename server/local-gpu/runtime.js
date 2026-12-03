@@ -38,6 +38,14 @@ export const LOCAL_GPU_ACTIVATION_BASE_MB = 384
 export const LOCAL_GPU_VRAM_COMFORT_RATIO = 0.88
 /** 超过该比例视为必须磁盘换页，否则会直接 OOM。 */
 export const LOCAL_GPU_VRAM_TIGHT_RATIO = 1.1
+/** 大内存核显放宽统一内存预算的最低整机内存门槛（24 GB）。 */
+export const LOCAL_GPU_INTEGRATED_MIN_RAM_MB = 24 * 1024
+/** 核显使用统一内存时至少为操作系统保留的空闲内存（4 GB）。 */
+export const LOCAL_GPU_INTEGRATED_OS_RESERVE_MB = 4096
+/** Windows 核显共享 GPU 内存池占整机内存的保守上限比例。 */
+export const LOCAL_GPU_INTEGRATED_SHARE_RATIO = 0.55
+/** 核显专用显存达到该阈值（6 GB）时才关闭 VAE 分块，避免小专用池在解码阶段突发 OOM。 */
+export const LOCAL_GPU_INTEGRATED_NO_TILING_VRAM_MB = 6144
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -126,6 +134,8 @@ export function decideLocalGpuTuning({
   budget = null,
   vramMb = null,
   vramFreeMb = null,
+  systemRamMb = null,
+  systemFreeMb = null,
   integrated = false,
   presetId = '',
   variantId = '',
@@ -144,19 +154,47 @@ export function decideLocalGpuTuning({
   })
   const free = Number(vramFreeMb)
   const total = Number(vramMb)
-  const availableMb = Number.isFinite(free) && free > 0
+  let availableMb = Number.isFinite(free) && free > 0
     ? free
     : Number.isFinite(total) && total > 0 ? total : 0
-  const availableBytes = availableMb * MIB
+  let availableBytes = availableMb * MIB
   const requiredBytes = Math.max(0, Number(resolvedBudget.requiredBytes) || 0)
   let level = 'full'
   let paramsBackend = ''
   let offloadToCpu = false
   let vaeTiling = false
   if (integrated) {
-    level = 'integrated'
-    paramsBackend = 'disk'
-    vaeTiling = true
+    const ramMb = Number(systemRamMb)
+    const freeRamMb = Number(systemFreeMb)
+    const hasRichUnifiedRam = Number.isFinite(ramMb) && ramMb >= LOCAL_GPU_INTEGRATED_MIN_RAM_MB
+    if (hasRichUnifiedRam && requiredBytes > 0) {
+      const sharedCapMb = Math.round(ramMb * LOCAL_GPU_INTEGRATED_SHARE_RATIO)
+      const freeCapMb = Number.isFinite(freeRamMb) && freeRamMb > 0
+        ? Math.max(0, freeRamMb - LOCAL_GPU_INTEGRATED_OS_RESERVE_MB)
+        : sharedCapMb
+      const dedicatedMb = availableMb
+      availableMb = Math.max(dedicatedMb, Math.min(sharedCapMb, freeCapMb))
+      availableBytes = availableMb * MIB
+      if (availableBytes > 0 && requiredBytes <= availableBytes * LOCAL_GPU_VRAM_COMFORT_RATIO) {
+        level = 'integrated-full'
+        paramsBackend = ''
+        offloadToCpu = false
+        vaeTiling = dedicatedMb < LOCAL_GPU_INTEGRATED_NO_TILING_VRAM_MB
+      } else if (availableBytes > 0 && requiredBytes <= availableBytes * LOCAL_GPU_VRAM_TIGHT_RATIO) {
+        level = 'integrated-cpu'
+        paramsBackend = 'cpu'
+        offloadToCpu = true
+        vaeTiling = true
+      } else {
+        level = 'integrated'
+        paramsBackend = 'disk'
+        vaeTiling = true
+      }
+    } else {
+      level = 'integrated'
+      paramsBackend = 'disk'
+      vaeTiling = true
+    }
   } else if (!availableBytes) {
     level = 'unknown'
     paramsBackend = 'disk'
@@ -198,6 +236,8 @@ export function resolveLocalGpuTuning({ config = {}, hardware = null, budget = n
     budget,
     vramMb: safeHardware.vramMb ?? config?.vramMb,
     vramFreeMb: safeHardware.vramFreeMb ?? config?.vramFreeMb,
+    systemRamMb: safeHardware.systemRamMb ?? config?.systemRamMb,
+    systemFreeMb: safeHardware.systemFreeMb ?? config?.systemFreeMb,
     integrated: safeHardware.isIntegrated === true || config?.isIntegrated === true,
     presetId,
     variantId,
@@ -557,6 +597,7 @@ export class LocalGpuRuntime {
           : null,
       isIntegrated: probeResult.gpu?.isIntegrated === true || profile.kind === 'integrated' || profile.kind === 'unified',
       name: probeResult.gpu?.name ?? '',
+      systemRamMb,
       systemFreeMb: Math.round(Number(probeResult.memory?.freeBytes ?? 0) / (1024 * 1024)),
       profile,
     }

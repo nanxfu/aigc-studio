@@ -1,8 +1,10 @@
 # MiniMax-H3 家族（HyperFlow H3 Flash / 10Eros-Max）本机及云端视频生成接入调研交接文档
 
 - **日期**：2026-12-03
-- **状态**：前期可行性评估完成，待 Coding 专员深度核查与实机冒烟验证
+- **状态**：已完成文档核查（2026-12-04），待 24GB NVIDIA 实机冒烟；核查报告见 [MINIMAX_H3_LOCAL_VIDEO_RESEARCH_VERIFICATION_20261204.md](MINIMAX_H3_LOCAL_VIDEO_RESEARCH_VERIFICATION_20261204.md)
 - **目标读者**：负责后续技术调研、原型验证与方案落地的 Coding 专员
+
+> **核查更新（2026-12-04）**：当前 `master-1173-95bb623` 已包含 H3、HyperFlow two-time 与 `/sdcpp/v1/vid_gen`，无需再升级引擎；原文的 `JOB_TTL_MS`、8GB 显存、输出封装和 10Eros v1.0 GGUF 判断需要按核查报告修正。本机为 AMD 880M 核显，无法完成 H3 视频实机验收。
 
 ---
 

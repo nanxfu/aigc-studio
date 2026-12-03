@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### SDXL ControlNet Union ProMax 结构控制（2026-12-04）
+
+- 四个 SDXL 预设（BigLust、Lustify、WAI、RealVisXL）新增 `lineart / scribble / canny` 结构控制能力；左栏新增单图控制槽，白底线稿自动反色、Canny 端侧提边并实时预览。
+- 新增独立 `control` 请求契约与 Host/Worker 双重校验，和 `reference` / `references` 在 Phase 1 互斥；元数据只记录模式、强度、结束进度与反色，不落控制图 base64。
+- 本机按需切换共享 ControlNet Union ProMax 权重（固定字节数 + SHA-256），提供独立准备入口；常规任务不挂 `--control-net`。云端按需加载 `ControlNetUnionModel` 并通过 `from_pipe` 复用 SDXL 底座。
+- 验证：模型/契约生成与校验通过、本机 GPU 离线回归全通过、Worker 787/787、前端生产构建通过。真实 SDXL + ProMax 出图画质与 8/12/16GB 显存峰值仍需 GPU 实机验收。
+
 ### 代码审计 Phase 0 / Phase 1 整改（2026-12-03）
 
 - Phase 0 十项高危问题清零：HTML 不再暴露 Bearer Token（浏览器改用一次性票据换 Token）、本机 GPU 参数/进度/磁盘门槛修复、工作区切换事务化并同步队列/设置/日志/runtime.json、多风格 LoRA 与 Flux2 主 LoRA 修复、PID 身份校验、作品库读失败拒写、Provider 探测分流，以及 Electron 15 秒关停预算。

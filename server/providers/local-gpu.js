@@ -23,7 +23,7 @@ import { createLogger } from '../log.js'
 import { requestLogs } from '../remote.js'
 import { createLocalGpuBridge } from '../local-gpu/bridge.js'
 import { localGpuSignatureOf, readLocalGpuConfig, resolveLocalGpuModel, saveLocalGpuConfig } from '../local-gpu/config.js'
-import { ensureLocalControlNet } from '../local-gpu/controlnet.js'
+import { localControlNetState } from '../local-gpu/controlnet.js'
 import { ensureLocalLora } from '../local-gpu/loras.js'
 import { ensureLocalPreviewTae } from '../local-gpu/preview-tae.js'
 import { verifyLocalRuntimePlan } from '../local-gpu/plan.js'
@@ -296,13 +296,17 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
           owner.config.defaultVariantId,
         )
         if (!model?.modelPath) throw new ProviderError('local_model_missing', 'ControlNet 需要先准备一个 SDXL 本机模型')
-        const prepared = await ensureLocalControlNet(model.presetId || owner.config.defaultPreset, {
+        const state = await localControlNetState(model.presetId || owner.config.defaultPreset, {
           modelsDir: dirname(model.modelPath),
           variantId: model.variantId || owner.config.defaultVariantId || '',
-          hfToken: options.getHfToken?.() || '',
-          log,
         })
-        controlNetPath = prepared.path
+        if (!state.ready) {
+          throw new ProviderError(
+            'local_model_missing',
+            'SDXL ControlNet Union 权重尚未准备：请先在结构控制面板点「准备共享权重」后重试',
+          )
+        }
+        controlNetPath = state.path
         if (!controlNetPath) throw new ProviderError('local_model_missing', 'SDXL ControlNet Union 权重不可用')
       }
       const nextConfig = { ...owner.config }

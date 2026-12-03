@@ -155,6 +155,14 @@ function authOk(req, token) {
  *  - 蒙版沿用 Host / daemon 的约定：白 = 重绘区域、黑 = 保留区域，PNG；
  *  - `strength` 按契约钳制：普通垫图 ≤ `LIMITS.strength.max`，带蒙版到 `inpaintMax`。
  */
+function previewIntervalOf(steps) {
+  const count = Number(steps)
+  if (!Number.isFinite(count) || count <= 8) return 1
+  if (count <= 16) return 2
+  if (count <= 28) return 3
+  return 4
+}
+
 export function buildSdRequest(payload, {
   sampling = null,
   vaeTiling = true,
@@ -411,7 +419,7 @@ export function buildSdRequest(payload, {
       output_compression: 100,
       // Prefer TAE preview when sd-server loaded --taesd --taesd-preview-only; fallback to proj.
       preview: previewMethod === 'tae' ? 'tae' : 'proj',
-      preview_interval: 1,
+      preview_interval: previewIntervalOf(steps),
     },
   }
 }

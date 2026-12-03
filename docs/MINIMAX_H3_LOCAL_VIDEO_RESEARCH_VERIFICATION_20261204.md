@@ -163,7 +163,7 @@ if (record.completedAt && record.completedAt < Date.now() - JOB_TTL_MS) jobs.del
 - `TenStrip/10Eros-Max` revision `e2411fbe43e7a4629e271aba9aad68fe3a5c0137`，有 v1.0 8stepTurbo safetensors（37.46GB）和 INT8（21.32GB），**没有 v1.0 GGUF**。
 - `Abiray/10Eros-Max-Turbo-Beta7-GGUF` revision `7cb7c1c94c994af5cc0adb3acb6c7b6a26eb0c52`，Q4_K_M 文件 11,564,180,576 字节（10.77GiB），SHA-256 `f3cc25a3434f8a99d755f40be7185cb1df207702414dbe157b821bad69976945`。
 - 该 GGUF 的 README 只给出 ComfyUI `UnetLoaderGGUF` 用法，没有 sd.cpp 配方；10Eros 的 “Fast Omni timestep / refolded / hybrid” 是否被 sd.cpp 的 H3 loader 完整识别，未验证。
-- 10Eros 比 Flash Q4 大 2.34GiB，且不是 14B 剪枝权重；不能假设它与 Flash 同显存档位。
+- 10Eros 比 Flash Q4 大 2.34GiB；不能按 Flash 的 14B 剪枝体积推算它的显存档位。
 
 ## 6. 性能与硬件判断
 ### 6.1 官方 Flash 数据（ComfyUI，1344×768，6 步）
