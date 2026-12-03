@@ -198,6 +198,58 @@ try {
     assert.deepEqual(await recordedAssignments(ctx), [])
   })
 
+  await check('申请 POST 返回 503 后核对拿到新 XSRF token 视为未创建，自动清理不死锁；异常结构仍拦截', async () => {
+    await writeCredentials(freshCredentials())
+    let firstNbh = null
+    let postCount = 0
+    globalThis.fetch = async (url, options) => {
+      const address = new URL(url)
+      if (address.pathname === '/tun/m/assign') {
+        if (options.method === 'POST') {
+          postCount++
+          return json({}, 503)
+        }
+        firstNbh = address.searchParams.get('nbh')
+        return json({ token: 'xsrf-1' })
+      }
+      throw new Error(`unexpected call: ${url}`)
+    }
+    const provider = new ColabProvider({ ctx, log })
+    await assert.rejects(
+      provider.provision({}, { daemonConfig: {} }),
+      error => error.code === 'push_failed' && /503/.test(error.message),
+    )
+    assert.equal(postCount, 1)
+    assert.equal((await recordedAssignments(ctx)).length, 1)
+
+    // 1) 核对返回异常结构（既无 endpoint 也无 token）→ 仍视为未确认，保留记录并给出准确提示
+    globalThis.fetch = async (url, options) => {
+      const address = new URL(url)
+      if (address.pathname === '/tun/m/assign' && options.method === 'GET') {
+        assert.equal(address.searchParams.get('nbh'), firstNbh)
+        return json({})
+      }
+      throw new Error(`unexpected call: ${url}`)
+    }
+    await assert.rejects(
+      provider.provision({}, { daemonConfig: {} }),
+      error => error.code === 'remote_error' && /申请状态尚未确认/.test(error.message),
+    )
+    assert.equal((await recordedAssignments(ctx)).length, 1)
+
+    // 2) 核对返回新的 XSRF token（无 endpoint）→ Colab 明确告知未建出实例，自动清除记录并放行
+    globalThis.fetch = async (url, options) => {
+      const address = new URL(url)
+      if (address.pathname === '/tun/m/assign' && options.method === 'GET') {
+        assert.equal(address.searchParams.get('nbh'), firstNbh)
+        return json({ token: 'xsrf-fresh' })
+      }
+      throw new Error(`unexpected call: ${url}`)
+    }
+    assert.equal(await provider.cleanupAssignments(), true)
+    assert.deepEqual(await recordedAssignments(ctx), [])
+  })
+
   await check('控制面 401 先静默刷新并重试，不立即要求重新授权', async () => {
     await writeCredentials(freshCredentials()); let refreshes = 0, controlCalls = 0
     globalThis.fetch = async url => {

@@ -29,6 +29,7 @@ import { VERSION } from '../../shared/contract.js'
 import { Icon } from './icons.jsx'
 import { fetchLogs, fetchState } from '../api/resources.js'
 import {
+  COLAB_WEB_URL,
   KAGGLE_ACCESS_TOKEN_PATH,
   KAGGLE_ACCOUNT_URL,
   KAGGLE_CREDENTIAL_PATH,
@@ -248,12 +249,30 @@ export function GuidanceCard(props) {
               ? t('studio.guidance.session.localGpuHint')
               : provider === 'cloud-api'
                 ? t('studio.guidance.session.cloudApiHint')
-                : undefined,
-          actions: [{
-            key: 'connect',
-            label: providerText(t, 'studio.guidance.sleep.action', provider),
-            run: startSession,
-          }],
+                : colabProvider
+                  ? t('studio.guidance.session.colabHint')
+                  : undefined,
+          actions: [
+            {
+              key: 'connect',
+              label: providerText(t, 'studio.guidance.sleep.action', provider),
+              run: startSession,
+            },
+            ...(colabProvider
+              ? [
+                  {
+                    key: 'settings',
+                    label: providerText(t, 'studio.guidance.gpu.action', provider),
+                    run: typeof openSettings === 'function' ? () => openSettings(null, 'compute') : undefined,
+                  },
+                  {
+                    key: 'openColab',
+                    label: t('studio.guidance.session.openColab'),
+                    href: COLAB_WEB_URL,
+                  },
+                ]
+              : []),
+          ],
         },
     generate: {
       title: t(errorCode === 'generate_timeout' ? 'studio.guidance.timeout.title' : 'studio.guidance.generic.title'),

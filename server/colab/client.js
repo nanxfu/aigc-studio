@@ -526,17 +526,37 @@ export async function assign({ token, accelerator = 'L4', highRam = false, varia
     if (error instanceof ProbeError && error.status === 400) {
       throw new ProbeError(`申请被拒（400）：账号没有 ${accelerator} 的配额或权益。`, { status: 400 })
     }
+    if (error instanceof ProbeError && error.status === 503) {
+      const unavailable = new ProbeError(
+        `Colab 暂时无可用 ${accelerator} 实例（503），请稍后重试或换一档 GPU。`,
+        { status: 503, body: error.body },
+      )
+      // POST 已发出且返回 5xx 时，仍按同一 nbh 做一次 GET 核对，确认未建出孤儿 VM 后自动放行。
+      unavailable.assignmentUncertain = true
+      throw unavailable
+    }
     // POST 已发出时，网络中断/5xx 无法证明 VM 未创建；调用方按同一 nbh 核对。
     error.assignmentUncertain = !error.status || error.status >= 500
     throw error
   }
 }
 
-/** 仅 GET 核对原申请，绝不 POST 分配第二台实例。 */
+/**
+ * 仅 GET 核对原申请，绝不 POST 分配第二台实例。
+ * - `assigned`：该 nbh 下确有活跃实例；
+ * - `unassigned`：控制面返回了新的 XSRF token（无 endpoint），明确表示上次申请未建出实例；
+ * - `unknown`：返回结构异常，无法确认。
+ */
 export async function lookupAssignment({ token, nbh, accelerator, highRam = false }) {
   const params = assignQuery({ nbh, accelerator, highRam, variant: accelerator === 'NONE' ? 'DEFAULT' : 'GPU' })
   const result = await colabRequest(`${COLAB.tun}/assign`, { token, params })
-  return result?.endpoint && result.runtimeProxyInfo ? result : null
+  if (result?.endpoint && result.runtimeProxyInfo) {
+    return { status: 'assigned', assignment: result }
+  }
+  if (typeof result?.token === 'string' && result.token.length > 0 && !result.endpoint) {
+    return { status: 'unassigned', assignment: null }
+  }
+  return { status: 'unknown', assignment: null }
 }
 
 /** 释放实例：GET 取 XSRF token → 带 X-Goog-Colab-Token 发 POST。 */

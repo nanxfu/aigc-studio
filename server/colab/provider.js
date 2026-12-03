@@ -171,7 +171,9 @@ export class ColabProvider {
     const token = await this.#token()
     const accountId = credentialAccount(await readCredentials())
     // 未释放的旧 VM 先清理，失败时阻止继续分配，避免重试累积费用。
-    if (!await this.cleanupAssignments()) throw new ProviderError('remote_error', '旧 Colab 实例尚未释放，请检查网络或原账号后重试')
+    if (!await this.cleanupAssignments()) {
+      throw new ProviderError('remote_error', this.#cleanupFailureMessage())
+    }
     await this.#assertAccount(accountId)
     if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
 
@@ -473,21 +475,50 @@ export class ColabProvider {
     }
   }
 
+  #cleanupFailureMessage() {
+    if (this.lastCleanupIssue === 'account_mismatch') {
+      return '请登录创建旧 Colab 实例的原 Google 账号并释放实例后再重试'
+    }
+    if (this.lastCleanupIssue === 'unconfirmed_request') {
+      return '上次 Colab 申请状态尚未确认，请检查网络或到 Colab 网页确认无残留实例后重试'
+    }
+    return '旧 Colab 实例尚未释放，请检查网络或原账号后重试'
+  }
+
   /** 启动时清理无恢复记录的 VM；每个实例独立记录，失败不会覆盖其它清理责任。 */
   async cleanupAssignments({ preserveEndpoint = null } = {}) {
     const records = await recordedAssignments(this.ctx)
     let ok = true
+    let issue = null
+    const markIssue = (next) => {
+      ok = false
+      // 优先级：账号不匹配 > 已有实例释放失败 > 申请状态未确认
+      if (!issue || next === 'account_mismatch' || (next === 'unreleased_endpoint' && issue === 'unconfirmed_request')) {
+        issue = next
+      }
+    }
     for (const record of records) {
       if (!record.cleanup && record.endpoint === preserveEndpoint) continue
       if (record.requestId) {
         try {
           await this.#assertAccount(record.accountId)
-          const found = await lookupAssignment({ token: await this.#token(), nbh: record.requestId, accelerator: record.accelerator, highRam: record.highRam })
-          if (!found) {
-            this.log.warn('colab_assignment_unconfirmed 请在 Colab 网页确认上次申请状态后重试')
-            ok = false
+          const lookup = await lookupAssignment({
+            token: await this.#token(),
+            nbh: record.requestId,
+            accelerator: record.accelerator,
+            highRam: record.highRam,
+          })
+          if (lookup.status === 'unassigned') {
+            this.log.info(`colab_assignment_not_created requestId=${record.requestId.slice(0, 8)}`)
+            await forgetAssignment(this.ctx, record.requestId)
             continue
           }
+          if (lookup.status !== 'assigned' || !lookup.assignment) {
+            this.log.warn('colab_assignment_unconfirmed 请在 Colab 网页确认上次申请状态后重试')
+            markIssue('unconfirmed_request')
+            continue
+          }
+          const found = lookup.assignment
           if (found.endpoint === preserveEndpoint && records.some(item => item.endpoint === found.endpoint && !item.cleanup)) {
             await forgetAssignment(this.ctx, record.requestId)
             continue
@@ -495,17 +526,25 @@ export class ColabProvider {
           const handle = { assignmentEndpoint: found.endpoint, accountId: record.accountId }
           rememberAssignment(this.ctx, handle, { cleanup: true })
           await forgetAssignment(this.ctx, record.requestId)
-          if (!(await this.teardown(null, handle, { reason: 'uncertain_assignment' })).ok) ok = false
-        } catch {
-          ok = false
+          if (!(await this.teardown(null, handle, { reason: 'uncertain_assignment' })).ok) markIssue('unreleased_endpoint')
+        } catch (error) {
+          if (error instanceof ProviderError && error.code === 'auth_required') {
+            markIssue('account_mismatch')
+          } else {
+            this.log.warn(`colab_assignment_lookup_failed detail=${error?.message ?? error}`)
+            markIssue('unconfirmed_request')
+          }
         }
         continue
       }
       const result = await this.teardown(null, {
         assignmentEndpoint: record.endpoint, kernelId: record.kernelId, accountId: record.accountId,
       }, { reason: 'recorded_cleanup' })
-      if (!result.ok) ok = false
+      if (!result.ok) {
+        markIssue(result.detail?.includes('Google 账号') ? 'account_mismatch' : 'unreleased_endpoint')
+      }
     }
+    this.lastCleanupIssue = ok ? null : issue
     return ok
   }
 

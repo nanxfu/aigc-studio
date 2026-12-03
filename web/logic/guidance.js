@@ -30,6 +30,8 @@ export const KAGGLE_ACCESS_TOKEN_PATH = '%USERPROFILE%\\.kaggle\\access_token'
 export const KAGGLE_LEGACY_CREDENTIAL_PATH = '%USERPROFILE%\\.kaggle\\kaggle.json'
 /** Colab OAuth 凭据默认落盘位置。 */
 export const COLAB_CREDENTIAL_PATH = '%USERPROFILE%\\.imagen\\colab-credentials.json'
+/** Colab 网页端入口：用于检查或手动停止残留的运行时会话。 */
+export const COLAB_WEB_URL = 'https://colab.research.google.com/'
 
 /** 会话级错误：可以「重新唤醒」。 */
 const SESSION_CODES = new Set([
