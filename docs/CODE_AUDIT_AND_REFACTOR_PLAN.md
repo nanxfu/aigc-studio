@@ -302,12 +302,13 @@
 - `npm run test:contract`：5/5 步通过；`node test/check-runtime-plans.mjs` 19/19、`node test/check-variants.mjs` 20/20。
 - `npm run test:host`：63/63 步通过（含 `server/jobs/queue.js` / `server/app.js` 拆分后的全部 Host 用例）。
 - `npm run test:worker`：787/787 通过（非沙箱）。
-- `npm run test:client`：37/42；剩余 5 项为改造前基线已知失败（download-flow、quality-tiers 精度标签、tools、reference、import-client 旧取景框断言）；`check-client-provider-transitions` 23/23、`check-client-resource-lifecycle` 7/7、`check-client-depth-fx` 15/15。
+- `npm run test:client`：42/42；已把精度标签、灵感墙与「下载并生成」旧断言更新到当前 UI；`check-client-provider-transitions` 23/23、`check-client-resource-lifecycle` 7/7、`check-client-depth-fx` 15/15。
 - `npm run build:web`：通过；构建产物已无 `allowPatterns` / `deviceMap` / `diffusion_pytorch_model`，权重 URL 从 69 处降至 10 处（剩余来自 `shared/local-models.js` 等 UI 合法资产）。
 - `npm run pack`：通过；`npm run test:packaged` 10/10（渲染、`/api/state`、产物图加载、退出清理）。
 
 **未完成实测**
 
+- 实机验收步骤与证据要求见 [`docs/REAL_GPU_ACCEPTANCE.md`](REAL_GPU_ACCEPTANCE.md)。
 - 尚无真实 GPU 上的 8 GB / 16 GB 显存预算与 OOM 降档实机验收。
 - 尚无真实 WebGPU/WebGL 驱动下的工坊反复进出设备冒烟。
 - 尚无真实 Salad / Private Worker 镜像升级后的 `minVersion` 与 `executionReport` 验收。
