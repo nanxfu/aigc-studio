@@ -1,6 +1,6 @@
 # TRELLIS.2 独立镜像与 GPU 验收（2026-12-03）
 
-> **状态：512/2K PBR 实机闭环验收通过。** 独立原生镜像构建/公开发布、RTX 3090 同节点五次 PBR、2D→PBR→2D 显存切换、五份实际 GLB 浏览器预览及清理全部通过。三题材可视质量已复核；拓扑/UV 接缝仍需后处理，保留实验版。镜像瘦身已单独记录在 [WORKER_IMAGE_SLIMMING_PLAN.md](WORKER_IMAGE_SLIMMING_PLAN.md)，尚未实施。
+> **状态：原镜像 512/2K PBR 实机闭环验收通过。** 独立原生镜像构建/公开发布、RTX 3090 同节点五次 PBR、2D→PBR→2D 显存切换、五份实际 GLB 浏览器预览及清理全部通过。三题材可视质量已复核；拓扑/UV 接缝仍需后处理，保留实验版。镜像瘦身已开始，进展在 [WORKER_IMAGE_SLIMMING_PLAN.md](WORKER_IMAGE_SLIMMING_PLAN.md) 单独记录；本文数据对应原 digest。
 
 ## 1. 构建与发布证据
 

@@ -24,9 +24,9 @@ Host 对所选模型做明确能力检查，`texture=false` 也不能向不支�
 
 ## 3. 独立镜像与验收入口
 
-镜像瘦身的前置 GPU 基线已通过：[`WORKER_IMAGE_SLIMMING_PLAN.md`](WORKER_IMAGE_SLIMMING_PLAN.md)。下一步可以实施多阶段 runtime 交付，并用相同输入复测；首次 Triton JIT 的运行期依赖也须保留和验证。
+镜像瘦身已开始多阶段 runtime 实施，构建与复测状态见 [`WORKER_IMAGE_SLIMMING_PLAN.md`](WORKER_IMAGE_SLIMMING_PLAN.md)。首次 Triton JIT 的运行期依赖保留并单独验证；原已验收 digest 继续作为回退基线。
 
-[`Dockerfile.trellis2`](../worker/deploy/Dockerfile.trellis2) 沿用 torch 2.6.0 + CUDA 12.4 devel ABI，独立构建 `CuMesh`、`FlexGEMM`、`o-voxel`、Flash Attention 和 nvdiffrast。源码/submodule 使用固定 Git commit；主源码同时核验归档 SHA-256，构建结束真实 import 原生扩展。`nvdiffrec` 与 HDR/视频渲染不在当前 GLB 导出路径中，未增加这部分依赖。
+[`Dockerfile.trellis2`](../worker/deploy/Dockerfile.trellis2) 固定 torch 2.6.0 + CUDA 12.4 ABI，devel 阶段独立构建 `CuMesh`、`FlexGEMM`、`o-voxel`、Flash Attention 和 nvdiffrast，新增匹配 runtime 阶段交付。源码/submodule 使用固定 Git commit；主源码同时核验归档 SHA-256，构建结束真实 import 原生扩展。`nvdiffrec` 与 HDR/视频渲染不在当前 GLB 导出路径中，未增加这部分依赖。新 runtime 交付方式的构建/实机结果以瘦身记录为准，不沿用旧镜像的验收结论。
 
 原生构建脚本为 [`build-trellis2.py`](../worker/deploy/build-trellis2.py)。通过 [`worker-trellis2-image.yml`](../.github/workflows/worker-trellis2-image.yml) 手动触发构建，可选择是否推送实验镜像，避免普通 Worker 改动时自动编译整套 CUDA 依赖。本机没有 Docker，已通过隔离验收分支的 GitHub Actions 完成真实原生编译/发布/检查。已验收镜像为 `ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-19df525`，固定 digest `sha256:3ab0d6869dacd6f68980b136a4d67152c4ed1f5a4526da8f83b4ffe8e193a72a`，压缩约 7.931 GB。见 [构建 CI](https://github.com/nanxfu/aigc-studio/actions/runs/46962730365) 与专项实机报告。
 
@@ -46,11 +46,11 @@ TRELLIS.2 必须显式指定镜像，不会默认套用 Hunyuan 镜像。验收�
 - Linux 原生构建、镜像 ABI/能力检查、RTX 3090 实机五次 PBR、2D→PBR→2D 和五份实际模型浏览器验收均通过。PBR 结束分配/保留显存 8/24 MiB，返回 2D 10.01s，实例已删除并确认不存在。
 - `npm run build:web`、契约 **15/15**与现有 Worker 镜像基线检查通过。后续任务为镜像瘦身、拓扑/接缝后处理、更多题材与同条件 Hunyuan 对照；本轮通过运行/材料/基本可视质量验收，仍保留实验标记。
 
-## 5. 下一步优先级（规划，未实施）
+## 5. 下一步优先级（镜像瘦身进行中）
 
 | 顺序 | 工作 | 依据与验收目标 |
 | :--- | :--- | :--- |
-| 1 | 多阶段镜像瘦身 | 当前压缩 7.931 GB；去除构建残留、审计运行库和首次 JIT 依赖，固定输入复测，降低分发体积而不丢失推理能力。 |
+| 1 | 多阶段镜像瘦身（进行中） | 原镜像压缩 7.931 GB；多阶段实现与最终运行库/JIT 检查已提交，Linux CI 构建中；体积和固定输入实机复测待完成。 |
 | 2 | 连续生成的模型装配提速 | 缓存请求仍为 140.65–146.26s，其中装配 93–107s，纯推理/导出约 29–37s。评估 CPU 内存驻留与有界缓存、装配路径；GPU 任务结束仍须释放，2D 切换和异常清理继续验收。 |
 | 3 | 网格/贴图交付后处理 | 已有 UV 接缝、非水密和较多连通片。按用途验证清理碎片、法线、接缝与材质导出，保留原模型和版本关系；GLB 可预览不等于可直接打印/绑定动画。 |
 | 4 | 同条件模型/分辨率对照 | 在同一 GPU、同一输入及统一目标面数下比较 Hunyuan 与 TRELLIS.2，再决定是否增加 1024/cascade。当前 512 显存实测不能外推到更高分辨率。 |

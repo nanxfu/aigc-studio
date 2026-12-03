@@ -1,6 +1,6 @@
 # Worker 镜像瘦身待办（2026-12-03）
 
-> **状态：前置基线已通过，待实施。** TRELLIS.2 的独立镜像和 RTX 3090 五次 512/2K PBR、同节点 2D→PBR→2D 已验收，见 [`TRELLIS2_GPU_VALIDATION_20261203.md`](TRELLIS2_GPU_VALIDATION_20261203.md)。下一步可以开始多阶段构建，再以相同输入复测瘦身版本；本计划尚无瘦身体积或性能实测。
+> **状态：TRELLIS.2 多阶段实现已提交，Linux 镜像构建中。** 原独立镜像和 RTX 3090 五次 512/2K PBR、同节点 2D→PBR→2D 基线已验收，见 [`TRELLIS2_GPU_VALIDATION_20261203.md`](TRELLIS2_GPU_VALIDATION_20261203.md)。瘦身版本的体积、冷缓存 JIT 与真实 GPU 复测尚待记录，原 digest 继续作为回退基线。
 
 ## 1. 实际分层基线
 
@@ -39,3 +39,11 @@ TRELLIS.2 已验收基线 digest 为 `sha256:3ab0d6869dacd6f68980b136a4d67152c4e
 ## 5. 本轮执行顺序（2026-12-03）
 
 先提交 M4.4 相关文档，固定已验收 digest、体积与 GPU 数据；随后实施 TRELLIS.2 多阶段构建。构建/链接检查与真实 GPU 回归分别记录，候选镜像通过完整验收前继续使用原 digest。Hunyuan 的构建方式在 TRELLIS.2 验证后再迁移。文档提交不等同于隔离验收分支的实现已合并，也不代表正式 Release 已发布。
+
+## 6. 实施记录
+
+- 文档提交：`c362687`（主工作区，仅 M4.4 文档）；隔离瘦身分支 `codex/worker-trellis2-slim` 基于已验收 `19df525`，保留其他模型/界面并发改动。
+- 多阶段实现：`afca01d`。devel 阶段通过 `--system-site-packages` venv 复用基础 torch，编译原生扩展；最终使用匹配的 torch 2.6.0 / CUDA 12.4 runtime 基底，只复制 venv 增量、推理 Python 源码、依赖许可和 FlexGEMM autotune 数据库。没有整目录复制 `/opt/conda` 或 CUDA toolkit。
+- 最终镜像保留 GCC/libc 头文件供 Triton C driver JIT；通过 [`trellis2-runtime-audit.py`](../worker/deploy/trellis2-runtime-audit.py) 检查 `.pth` 目标、Python/torch ABI、2D/3D 导入及 venv 中全部 ELF 动态链接，真实 GPU 使用 `--gpu` 在独立冷缓存子进程验证首次 JIT/热 kernel。
+- 新增独立 3D 体积闸门：发布镜像压缩层总和须至少低于 7,930,971,029 字节基线的 20%，解压体积上限 14 GB（十进制）；这是候选验收条件，尚非实测结果。未发布模式只检查解压口径，报告明确标记。
+- 3D 回归 **53/53**、现有镜像基线检查、Python 语法与工作流 YAML 检查通过。[Linux 构建 CI 47041174025](https://github.com/nanxfu/aigc-studio/actions/runs/47041174025) 正在执行；候选标签 `trellis2-slim-sha-afca01d`，不会覆盖已验收标签。

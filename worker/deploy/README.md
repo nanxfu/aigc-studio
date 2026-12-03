@@ -105,7 +105,7 @@ node --env-file=.env test/mesh3d-pbr-salad-live.mjs \
 
 **TRELLIS.2 实验镜像**已通过独立构建/发布、原生 ABI、RTX 3090 五次 512/2K PBR 与同节点显存切换验收，固定版本为 `ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-19df525`（digest 见 [`实机验收`](../../docs/TRELLIS2_GPU_VALIDATION_20261203.md)）。缓存请求约 141–146s，PBR 结束分配/保留 8/24 MiB，恢复 2D 10.01s；UV 接缝和非水密拓扑需后处理。普通 Hunyuan PBR 标签不提供该模型。镜像瘦身已登记为后续任务：[`WORKER_IMAGE_SLIMMING_PLAN.md`](../../docs/WORKER_IMAGE_SLIMMING_PLAN.md)。
 
-两个镜像均为提交级验收版本，TRELLIS.2 验收分支尚未合并默认分支。连接时以 `capabilities.mesh3d.models` 确认模型；同属 `3d-devel` profile 不代表两种 PBR 运行时可互换。下一步多阶段瘦身与重复装配提速的顺序见 [`接入记录 §5`](../../docs/TRELLIS2_INTEGRATION.md#5-下一步优先级规划未实施)。
+两个镜像均为提交级验收版本，TRELLIS.2 验收分支尚未合并默认分支。连接时以 `capabilities.mesh3d.models` 确认模型；同属 `3d-devel` profile 不代表两种 PBR 运行时可互换。TRELLIS.2 多阶段瘦身正在构建，候选使用 `trellis2-slim-sha-*` 独立标签；构建/体积与真实 GPU 复测通过前，以原 digest 为回退基线。进展与重复装配提速的顺序见 [`接入记录 §5`](../../docs/TRELLIS2_INTEGRATION.md#5-下一步优先级镜像瘦身进行中)。
 
 ### 2.2 显存策略开关（`cpuOffload` 压测）
 
