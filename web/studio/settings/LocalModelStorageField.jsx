@@ -21,9 +21,10 @@ function formatBytes(bytes) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-export function LocalModelStorageField({ t, onChanged = null, onStateChange = null, collapsible = false, localGpu = null }) {
+export function LocalModelStorageField({ t, onChanged = null, onStateChange = null, collapsible = false, summary = false, usageModels = null, localGpu = null }) {
   const [expanded, setExpanded] = React.useState(false)
   const fieldId = React.useId()
+  const inputRef = React.useRef(null)
   const [data, setData] = React.useState({ dir: '', defaultDir: '', customDir: '', overrideDir: '', models: [] })
   const [draft, setDraft] = React.useState('')
   const [saving, setSaving] = React.useState(false)
@@ -33,6 +34,10 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
   const [reloadKey, setReloadKey] = React.useState(0)
   const lockRef = React.useRef(false)
   const dirty = !loading && !data.overrideDir && draft.trim() !== data.customDir
+  const showEditor = summary ? expanded : !collapsible || expanded
+  React.useEffect(() => {
+    if (summary && expanded) inputRef.current?.focus()
+  }, [summary, expanded])
   const bridge = desktop()
   const canPickDirectory = Boolean(bridge && typeof bridge.pickDirectory === 'function')
 
@@ -89,13 +94,27 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
     await save(picked)
   }
 
-  const readyBytes = data.models
+  const readyBytes = (usageModels || data.models)
     .filter((item) => item.status === 'ready')
     .reduce((sum, item) => sum + (Number(item.bytes) || 0), 0) + localGpuDiskUsageBytesOf(localGpu)
 
   return (
     <div className="ofs-settings-field" data-testid="local-model-storage">
-      {collapsible ? (
+      {summary ? (
+        <>
+          <div className="ofs-settings-label-row">
+            <span className="ofs-settings-label">{t('settings.localModels.dirTitle')}</span>
+            <span className="ofs-settings-muted">{formatText(t('settings.localModels.diskUsage'), { size: formatBytes(readyBytes) })}</span>
+          </div>
+          <div className="ofs-local-storage-summary">
+            <span className="ofs-local-storage-path" title={data.dir || data.defaultDir}>{loading ? t('studio.settings.loading') : data.dir || data.defaultDir || '—'}</span>
+            {!data.overrideDir ? <button type="button" className="ofs-settings-text-btn" aria-expanded={expanded} aria-controls={fieldId} disabled={loading || saving} onClick={() => setExpanded(open => !open)}>
+              {t(expanded ? 'settings.localModels.doneEditing' : 'settings.localModels.changeDir')}
+            </button> : null}
+          </div>
+          {data.overrideDir ? <small className="ofs-settings-hint">{t('settings.localModels.overrideHint')}</small> : null}
+        </>
+      ) : collapsible ? (
         <button
           type="button"
           className="ofs-settings-advanced-toggle ofs-local-gpu-storage-toggle"
@@ -119,9 +138,10 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
           </span>
         </div>
       )}
-      <div id={fieldId} hidden={collapsible && !expanded}>
+      <div id={fieldId} hidden={!showEditor}>
         <div className="ofs-local-models-dir-row">
           <input
+            ref={inputRef}
             type="text"
             className="ofs-settings-input ofs-grow"
             value={draft}
@@ -159,7 +179,7 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
             </button>
           ) : null}
         </div>
-        {!collapsible || data.overrideDir ? (
+        {!summary && (!collapsible || data.overrideDir) ? (
           <small className="ofs-settings-hint ofs-storage-path" title={data.dir || data.defaultDir}>
             {data.overrideDir
               ? t('settings.localModels.overrideHint')

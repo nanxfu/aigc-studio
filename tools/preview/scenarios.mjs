@@ -766,6 +766,15 @@ export function buildScenarios() {
     'settings-models': localModelSettings,
     'settings-models-dark': { ...localModelSettings, dark: true },
     'settings-models-en': { ...localModelSettings, lang: 'en' },
+    'settings-models-managed': {
+      ...localModelSettings,
+      localGpuView: { engineReady: true, modelStates: { 'flux2-klein-4b': { ready: true }, 'flux2-klein-4b::local-q8': { ready: true } } },
+    },
+    'settings-models-gpu-downloading': {
+      ...localModelSettings,
+      localGpuView: { engineReady: true, modelStates: {} },
+      localGpuSetup: { phase: 'downloading', presetId: 'flux2-klein-4b::local-q8', downloadedBytes: 2 * 1024 ** 3, totalBytes: 4 * 1024 ** 3 },
+    },
     'settings-models-downloading': { ...localModelSettings, localModels: { ...localModelSettings.localModels, models: localModelSettings.localModels.models.map((item, index) => index === 1 ? { ...item, status: 'downloading', downloadedBytes: item.bytes * 0.42 } : item) } },
     'settings-models-error': { ...localModelSettings, localModels: { ...localModelSettings.localModels, models: localModelSettings.localModels.models.map((item, index) => index === 1 ? { ...item, status: 'error', error: 'Connection interrupted' } : item) } },
     'settings-update': updateSettings,

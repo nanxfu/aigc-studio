@@ -953,6 +953,10 @@ await check('渲染：设置居中双栏弹窗、4 Tab 切换、生效提示与 
     // 2.5) 切换到「本机模型」Tab：只展示统一目录、按需辅助模型与只读内置能力。
     tabBtn('local-models').props.onClick()
     await refresh()
+    const builtinToggle = findNodes(tree, node => node.type === 'button' && collectText(node).join('').includes('随包内置算子与本机生图引擎'))[0]
+    assert.equal(builtinToggle.props['aria-expanded'], false, '内置能力默认收起')
+    builtinToggle.props.onClick()
+    await refresh()
     const localModelsText = collectText(tree).join(' | ')
     for (const needle of [
       '本机模型目录',
@@ -1175,6 +1179,8 @@ await check('设置：更新源与本机模型目录未保存时同样受关闭�
     )
 
     tab('local-models').props.onClick()
+    await refresh()
+    findNodes(tree, node => node.type === 'button' && collectText(node).join('') === '更改')[0].props.onClick()
     await refresh()
     const storageInput = findNodes(tree, node => node.type === 'input' && node.props?.value === 'D:/aigc-local/models')[0]
     assert.ok(storageInput, '缺少本机模型目录输入框')

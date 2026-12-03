@@ -1,8 +1,7 @@
 /**
  * 「本机模型」页签：统一管理视觉 / 抠图 / 深度 / 超分等端侧 ONNX 与存储目录。
  *
- * 生图算力硬件、引擎状态与绘画权重下载都在「生图算力」页签和顶栏模型卡中，
- * 就绪后说明对应能力，并在保存设置草稿后衔接到使用入口。
+ * 已下载与进行中的项目优先；生图版本按模型归组，其余目录通过添加入口展开。
  */
 
 import React from 'react'
@@ -23,9 +22,10 @@ import {
 import { useLocalGpuSetup } from '../../hooks/useLocalGpuSetup.js'
 import { normalizeLocalGpuView } from '../../logic/localGpu.js'
 import { formatText } from '../../logic/format.js'
-import { downloadProgressOf, formatTransferBytes } from '../../logic/download.js'
+import { downloadProgressOf } from '../../logic/download.js'
 import { Icon } from '../icons.jsx'
 import { LocalModelStorageField } from './LocalModelStorageField.jsx'
+import { LocalGpuModelGroup } from './LocalGpuModelGroup.jsx'
 import { settingsErrorText } from '../../logic/settings.js'
 
 function formatBytes(bytes) {
@@ -52,6 +52,7 @@ export function SettingsLocalModelsSection({
   const [confirmDeleteId, setConfirmDeleteId] = React.useState('')
   const [confirmDeleteGpuKey, setConfirmDeleteGpuKey] = React.useState('')
   const [gpuError, setGpuError] = React.useState('')
+  const [deletingKey, setDeletingKey] = React.useState('')
   const [storageState, setStorageState] = React.useState({ dirty: false, busy: false, canSave: false })
   const storageActionsRef = React.useRef({})
   const actionLockRef = React.useRef(false)
@@ -59,6 +60,10 @@ export function SettingsLocalModelsSection({
   const refreshSeqRef = React.useRef(0)
   const previousModels = React.useRef(new Map())
   const [justReady, setJustReady] = React.useState([])
+  const [catalogOpen, setCatalogOpen] = React.useState(false)
+  const catalogToggleRef = React.useRef(null)
+  const builtinId = React.useId()
+  const [builtinOpen, setBuiltinOpen] = React.useState(false)
   const localGpu = propLocalGpu || fetchedLocalGpu
   const refreshLocalGpu = React.useCallback(async () => {
     try { await onLocalGpuChanged?.() } catch {}
@@ -103,6 +108,7 @@ export function SettingsLocalModelsSection({
     const completed = nextModels.filter(item => item.status === 'ready' && previousModels.current.get(item.id) === 'downloading').map(item => item.id)
     if (completed.length) setJustReady(previous => [...new Set([...previous, ...completed])])
     previousModels.current = new Map(nextModels.map(item => [item.id, item.status]))
+    setError('')
     setModels(nextModels)
   }, [t.lang])
 
@@ -133,6 +139,7 @@ export function SettingsLocalModelsSection({
       if (!aliveRef.current) return
       setConfirmDeleteId('')
       if (!res.ok) setError(settingsErrorText(t, res) || t('studio.settings.loadFailed'))
+      else if (action === deleteLocalModel && !catalogOpen) catalogToggleRef.current?.focus()
     } catch { if (aliveRef.current) setError(t('studio.settings.loadFailed')) }
     finally { actionLockRef.current = false; if (aliveRef.current) setBusyId('') }
   }
@@ -146,8 +153,30 @@ export function SettingsLocalModelsSection({
     () => localGpuAllModelAssets().filter((item) => item.available !== false),
     [],
   )
-  const vramGb = Number(hardware?.evaluation?.profile?.vramGb) || 0
-
+  const modelGroups = React.useMemo(() => {
+    const groups = new Map()
+    for (const item of localGenAssets) {
+      if (!groups.has(item.presetId)) groups.set(item.presetId, [])
+      groups.get(item.presetId).push(item)
+    }
+    return [...groups.values()]
+  }, [localGenAssets])
+  const gpuGroupManaged = items => items.some(item => (
+    localGpuModelStateOf(item.presetId, localGpu, item.variantId).downloaded
+    || ((gpuSetup.setup?.presetId === item.key || gpuSetup.busyKey === item.key)
+      && (gpuSetup.active || ['error', 'ready'].includes(gpuSetup.setup?.phase)))
+  ))
+  const auxiliaryManaged = item => ['ready', 'downloading', 'error'].includes(item.status) || item.disabled || item.id === busyId || item.id === confirmDeleteId
+  const groupPriority = items => items.some(item => (
+    (gpuSetup.setup?.presetId === item.key || gpuSetup.busyKey === item.key)
+    && (gpuSetup.active || gpuSetup.setup?.phase === 'error')
+  )) ? 0 : gpuGroupManaged(items) ? 1 : 2
+  const visibleGroups = modelGroups.filter(items => catalogOpen || gpuGroupManaged(items))
+    .sort((a, b) => groupPriority(a) - groupPriority(b))
+  const modelPriority = item => ['downloading', 'error'].includes(item.status) ? 0 : auxiliaryManaged(item) ? 1 : 2
+  const visibleModels = models.filter(item => catalogOpen || auxiliaryManaged(item))
+    .sort((a, b) => modelPriority(a) - modelPriority(b))
+  const managedCount = modelGroups.filter(gpuGroupManaged).length + models.filter(auxiliaryManaged).length
   async function handleGpuDownload(item) {
     if (gpuSetup.active || actionLockRef.current) return
     setGpuError('')
@@ -160,13 +189,15 @@ export function SettingsLocalModelsSection({
       totalBytes: (neededBytes || item.bytes) + (!localGpu?.engineReady ? Number(localGpu?.engineBytes) || 0 : 0),
       message: '',
     })
-    if (aliveRef.current && res && !res.ok && res.message) setGpuError(res.message)
+    if (aliveRef.current && res && !res.ok && !res.setup && res.message) setGpuError(res.message)
   }
 
   async function handleGpuDelete(item) {
     if (gpuSetup.active || actionLockRef.current) return
     setGpuError('')
+    setDeletingKey(item.key)
     const res = await gpuSetup.remove(item.presetId, item.variantId)
+    setDeletingKey('')
     if (!aliveRef.current) return
     setConfirmDeleteGpuKey('')
     if (!res?.ok) {
@@ -174,154 +205,61 @@ export function SettingsLocalModelsSection({
       return
     }
     await refreshLocalGpu()
+    if (!catalogOpen) catalogToggleRef.current?.focus()
+  }
+
+  async function handleGpuCancel(item) {
+    const result = await gpuSetup.cancel(item.presetId, item.variantId)
+    if (result?.ok && !catalogOpen && aliveRef.current) catalogToggleRef.current?.focus()
   }
 
   return (
     <div className="ofs-settings-pane ofs-local-models">
-      <LocalModelStorageField t={t} localGpu={localGpu} onChanged={() => { void refresh(); void refreshLocalGpu() }} onStateChange={reportStorage} />
+      <LocalModelStorageField t={t} summary usageModels={models} localGpu={localGpu} onChanged={() => { void refresh(); void refreshLocalGpu() }} onStateChange={reportStorage} />
 
       {error ? <p className="ofs-settings-error" role="alert">{error}</p> : null}
 
-      <div className="ofs-settings-section">
-        <div className="ofs-settings-block-head">
-          <div className="ofs-settings-block-copy">
-            <span className="ofs-settings-block-title">{t('settings.localModels.genTitle')}</span>
-            <span className="ofs-settings-block-sub">{t('settings.localModels.genHint')}</span>
-          </div>
-          <button
-            type="button"
-            className="ofs-chip"
-            disabled={loading || Boolean(busyId) || gpuSetup.working}
-            onClick={() => { setGpuError(''); void refreshLocalGpu() }}
-          >
-            <Icon name="refresh" size={12} />
-            {t('settings.localModels.refresh')}
+      <div className="ofs-local-library-toolbar">
+        <span className="ofs-settings-label">{t(catalogOpen ? 'settings.localModels.catalog' : 'settings.localModels.managed')}</span>
+        <div className="ofs-local-model-actions">
+          <button ref={catalogToggleRef} type="button" className="ofs-chip" aria-expanded={catalogOpen} onClick={() => setCatalogOpen(open => !open)}>
+            {t(catalogOpen ? 'settings.localModels.closeCatalog' : 'settings.localModels.add')}
+            <Icon name={catalogOpen ? 'chevronDown' : 'plus'} size={12} />
           </button>
-        </div>
-        {gpuError ? <p className="ofs-settings-error" role="alert">{gpuError}</p> : null}
-        <div className="ofs-local-models-list">
-          {localGenAssets.map((item) => {
-            const ready = localGpuModelStateOf(item.presetId, localGpu, item.variantId).downloaded
-            const isSetupTarget = gpuSetup.setup?.presetId === item.key || gpuSetup.busyKey === item.key
-            const isDownloading = Boolean(isSetupTarget && (gpuSetup.active || ['probing', 'checking', 'downloading', 'saving'].includes(gpuSetup.setup?.phase)))
-            const isError = Boolean(isSetupTarget && gpuSetup.setup?.phase === 'error' && !isDownloading)
-            const neededBytes = localGpuNeededBytesOf(item, localGpu)
-            const hasSharedDiscount = !ready && neededBytes > 0 && neededBytes < item.bytes
-            const totalBytes = Number(gpuSetup.setup?.totalBytes) || neededBytes || item.bytes
-            const downloadedBytes = Number(gpuSetup.setup?.downloadedBytes) || 0
-            const pct = downloadProgressOf({ ...gpuSetup.setup, totalBytes, downloadedBytes }).percent
-            const downloadPhase = gpuSetup.cancelling ? 'cancelling' : gpuSetup.setup?.phase || 'checking'
-            const minVramGb = item.minVramMb ? (item.minVramMb / 1024).toFixed(1).replace(/\.0$/, '') : ''
-            const vramTight = Boolean(vramGb > 0 && item.minVramMb && vramGb * 1024 < item.minVramMb)
-            const badgeClass = ready ? 'is-ok' : isError ? 'is-error' : ''
-            const statusText = ready
-              ? t('settings.localModels.status.ready')
-              : isDownloading
-                ? downloadPhase === 'downloading' && pct !== null
-                  ? formatText(t('settings.localModels.status.downloading'), { pct })
-                  : t(`studio.queue.download.${downloadPhase}`)
-                : isError
-                  ? t('settings.localModels.status.error')
-                  : t('settings.localModels.status.missing')
-            const metaParts = [
-              formatBytes(item.bytes),
-              hasSharedDiscount ? formatText(t('settings.localModels.genIncremental'), { size: formatBytes(neededBytes) }) : '',
-              minVramGb ? formatText(t(vramTight ? 'settings.localModels.genVramTight' : 'settings.localModels.genVramNeed'), { vram: minVramGb }) : '',
-            ].filter(Boolean)
-            return (
-              <div key={item.key} className="ofs-local-model-card" data-local-gen-id={item.key}>
-                <div className="ofs-local-model-head" aria-busy={isDownloading}>
-                  <div className="ofs-local-model-title-wrap">
-                    <span className="ofs-local-model-title">{item.label}</span>
-                    <span className="ofs-local-model-meta">{metaParts.join(' · ')}</span>
-                  </div>
-                  <span className={`ofs-settings-block-badge ${badgeClass}`.trim()}>{statusText}</span>
-                </div>
-                {isDownloading ? (
-                  <div className="ofs-local-model-download">
-                    <progress
-                      className="ofs-local-model-progress"
-                      aria-label={formatText(t('settings.localModels.downloadProgress'), { model: item.label })}
-                      value={downloadPhase === 'downloading' && pct !== null ? pct : undefined}
-                      max={100}
-                    />
-                    <span className="ofs-local-model-meta">{formatBytes(downloadedBytes)}{totalBytes > 0 ? ` / ${formatBytes(totalBytes)}` : ''}{downloadPhase === 'downloading' && Number.isFinite(gpuSetup.bytesPerSecond) ? ` · ${formatTransferBytes(gpuSetup.bytesPerSecond)}/s` : ''}</span>
-                  </div>
-                ) : null}
-                {isError && gpuSetup.setup?.message ? (
-                  <p className="ofs-local-model-err" role="alert">{gpuSetup.setup.message}</p>
-                ) : null}
-                <div className="ofs-local-model-foot">
-                  <span className="ofs-local-model-repo">{item.files.map((f) => f.file).join(' · ')}</span>
-                  <div className="ofs-local-model-actions">
-                    {ready ? (
-                      <button
-                        type="button"
-                        className="ofs-chip"
-                        disabled={gpuSetup.active || Boolean(busyId)}
-                        onClick={() => setConfirmDeleteGpuKey(item.key)}
-                      >
-                        <Icon name="trash" size={12} />
-                        {t('settings.localModels.delete')}
-                      </button>
-                    ) : isDownloading ? (
-                      <button
-                        type="button"
-                        className="ofs-chip"
-                        disabled={gpuSetup.cancelling || gpuSetup.setup?.phase === 'saving'}
-                        onClick={() => void gpuSetup.cancel(item.presetId, item.variantId)}
-                      >
-                        {t('studio.preset.fit.localCancel')}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="ofs-chip"
-                        disabled={gpuSetup.active || Boolean(busyId)}
-                        onClick={() => void handleGpuDownload(item)}
-                      >
-                        <Icon name="download" size={12} />
-                        {isError ? t('studio.settings.retry') : t('settings.localModels.download')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {confirmDeleteGpuKey === item.key ? (
-                  <div className="ofs-local-model-confirm">
-                    <p role="alert">{formatText(t('settings.localModels.genConfirmDelete'), { model: item.label })}</p>
-                    <div className="ofs-local-model-actions">
-                      <button type="button" className="ofs-chip" disabled={gpuSetup.working} onClick={() => setConfirmDeleteGpuKey('')}>{t('settings.localModels.keep')}</button>
-                      <button type="button" className="ofs-chip" disabled={gpuSetup.working} onClick={() => void handleGpuDelete(item)}>{t('settings.localModels.confirmClear')}</button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            )
-          })}
+          <button type="button" className="ofs-chip" disabled={loading || Boolean(busyId) || gpuSetup.working} onClick={() => { setError(''); setGpuError(''); void refresh(); void refreshLocalGpu() }}>
+            <Icon name="refresh" size={12} />{t('settings.localModels.refresh')}
+          </button>
         </div>
       </div>
+      {loading ? <p className="ofs-settings-note" role="status">{t('studio.settings.loading')}</p> : null}
+      {gpuError ? <p className="ofs-settings-error" role="alert">{gpuError}</p> : null}
+      {!loading && !catalogOpen && managedCount === 0 && !error ? <p className="ofs-settings-muted">{t('settings.localModels.noManaged')}</p> : null}
 
-      <div className="ofs-settings-section">
-        <div className="ofs-settings-block-head">
-          <div className="ofs-settings-block-copy">
-            <span className="ofs-settings-block-title">{t('settings.localModels.listTitle')}</span>
-            <span className="ofs-settings-block-sub">{t('settings.localModels.listHint')}</span>
-          </div>
-          <button
-            type="button"
-            className="ofs-chip"
-            disabled={loading || Boolean(busyId)}
-            onClick={() => { setError(''); void refresh() }}
-          >
-            <Icon name="refresh" size={12} />
-            {t('settings.localModels.refresh')}
-          </button>
-        </div>
-
-        {loading ? <p className="ofs-settings-note">{t('studio.settings.loading')}</p> : null}
-
+      {visibleGroups.length > 0 ? <section className="ofs-settings-section">
+        <h3 className="ofs-local-section-title">{t('settings.localModels.genTitle')}</h3>
         <div className="ofs-local-models-list">
-          {models.map((item) => {
+          {visibleGroups.map(items => <LocalGpuModelGroup
+            key={items[0].presetId}
+            t={t}
+            items={items}
+            localGpu={localGpu}
+            hardware={hardware}
+            setup={{ ...gpuSetup, deletingKey }}
+            busy={Boolean(busyId)}
+            onDownload={handleGpuDownload}
+            onDelete={handleGpuDelete}
+            onCancel={handleGpuCancel}
+            confirmKey={confirmDeleteGpuKey}
+            onConfirm={setConfirmDeleteGpuKey}
+            onCancelConfirm={() => setConfirmDeleteGpuKey('')}
+          />)}
+        </div>
+      </section> : null}
+
+      {visibleModels.length > 0 ? <section className="ofs-settings-section">
+        <h3 className="ofs-local-section-title">{t('settings.localModels.listTitle')}</h3>
+        <div className="ofs-local-models-list">
+          {visibleModels.map((item) => {
             const task = item.task || LOCAL_MODELS.find(model => model.id === item.id)?.task
             const tool = { vision: 'pixel-snap', cutout: 'cutout', depth: 'depth-fx', upscale: 'upscale' }[task]
             const knownTotal = Number(item.totalBytes) > 0
@@ -350,7 +288,7 @@ export function SettingsLocalModelsSection({
                   <div className="ofs-local-model-title-wrap">
                     <span className="ofs-local-model-title">{item.label}</span>
                     <span className="ofs-local-model-meta">
-                      {[formatBytes(item.bytes), item.runtime?.toUpperCase(), item.license?.name].filter(Boolean).join(' · ')}
+                      {[formatBytes(item.bytes), task ? t(`settings.localModels.task.${task}`) : '', item.license?.name].filter(Boolean).join(' · ')}
                     </span>
                   </div>
                   <span className={`ofs-settings-block-badge ${badgeClass}`.trim()}>{statusText}</span>
@@ -372,12 +310,16 @@ export function SettingsLocalModelsSection({
                   </div>
                 ) : null}
                 <div className="ofs-local-model-foot">
-                  <span className="ofs-local-model-repo" title={item.repo}>{item.repo}</span>
+                  <details className="ofs-settings-details ofs-local-file-details">
+                    <summary>{t('settings.localModels.details')}</summary>
+                    <p className="ofs-local-file-copy">{item.repo}<br />{item.runtime?.toUpperCase()} · {item.license?.name}</p>
+                    {item.optional && item.status !== 'ready' && !item.disabled ? <button type="button" className="ofs-settings-text-btn" disabled={Boolean(busyId) || item.status === 'downloading' || item.disabledBy === 'env'} onClick={() => void handleToggle(item)}>{t('settings.localModels.disable')}</button> : null}
+                  </details>
                   <div className="ofs-local-model-actions">
-                    {item.optional ? (
+                    {item.optional && (item.status === 'ready' || item.disabled) ? (
                       <button
                         type="button"
-                        className="ofs-chip"
+                        className="ofs-settings-text-btn"
                         disabled={Boolean(busyId) || item.status === 'downloading' || item.disabledBy === 'env'}
                         onClick={() => void handleToggle(item)}
                       >
@@ -420,17 +362,15 @@ export function SettingsLocalModelsSection({
             )
           })}
         </div>
-        {!loading && models.length === 0 && !error ? <p className="ofs-settings-hint" role="status">{t('settings.localModels.empty')}</p> : null}
-      </div>
+      </section> : null}
 
-      <div className="ofs-settings-section ofs-local-builtin-section">
-        <div className="ofs-settings-block-head">
-          <div className="ofs-settings-block-copy">
-            <span className="ofs-settings-block-title">{t('settings.localModels.builtinTitle')}</span>
-            <span className="ofs-settings-block-sub">{t('settings.localModels.builtinHint')}</span>
-          </div>
-        </div>
-        <div className="ofs-local-models-list">
+      <section className="ofs-settings-section ofs-local-builtin-section">
+        <button type="button" className="ofs-settings-advanced-toggle" aria-expanded={builtinOpen} aria-controls={builtinId} onClick={() => setBuiltinOpen(open => !open)}>
+          <span>{t('settings.localModels.builtinTitle')}</span>
+          <span className="ofs-settings-advanced-readout">{BUILTIN_LOCAL_ENGINES.length}</span>
+          <Icon name={builtinOpen ? 'chevronDown' : 'chevronRight'} size={13} />
+        </button>
+        {builtinOpen ? <div id={builtinId} className="ofs-local-models-list">
           {BUILTIN_LOCAL_ENGINES.map((engine) => {
             const isBuiltin = engine.status === 'builtin'
             const badgeClass = isBuiltin ? 'is-ok' : ''
@@ -449,8 +389,8 @@ export function SettingsLocalModelsSection({
               </div>
             )
           })}
-        </div>
-      </div>
+        </div> : null}
+      </section>
     </div>
   )
 }

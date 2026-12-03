@@ -957,7 +957,11 @@ await check('模型卡多精度芯片与设置页统一管理：切换变体、�
     tree = await mounted.client.rerenderRaw()
     const text = textOf(tree)
     assert.ok(text.includes('本机生图模型与精度'), '切到本机模型页后应展示本机生图模型区块')
-    assert.ok(text.includes('共享组件已复用'), '未下载的 Q8 变体应明确标识增量下载与共享复用')
+    const fluxGroup = findNodes(tree, n => n.props?.['data-model-group'] === fluxLocalPreset.id)[0]
+    assert.ok(fluxGroup, '已下载模型默认出现在管理列表')
+    findNodes(fluxGroup, n => n.type === 'button' && n.props?.['aria-expanded'] === false)[0].props.onClick()
+    tree = await mounted.client.rerenderRaw()
+    assert.ok(textOf(tree).includes('共享组件已复用'), '展开模型后，未下载的 Q8 变体应明确标识增量下载与共享复用')
     const q4Card = findNodes(tree, (n) => n.props?.['data-local-gen-id'] === fluxLocalPreset.id)[0]
     const delBtn = findNodes(q4Card, (n) => n.type === 'button' && collectText(n).join('').includes('清理'))[0]
     delBtn.props.onClick()
