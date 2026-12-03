@@ -307,6 +307,7 @@ export function ComputePopover(props) {
     if (!salad?.org || !salad?.hasApiKey) {
       checkMessages = [{ tone: 'idle', text: t('studio.compute.salad.configureHint') }]
     }
+    checkMessages.push({ tone: 'idle', text: t('studio.compute.salad.billingHint') })
   } else if (isColab) {
     const email = (colabAuth && colabAuth.email) || ''
     const authorized = accountStatus === 'ok'
