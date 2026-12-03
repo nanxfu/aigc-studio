@@ -6,6 +6,8 @@
 
 > **3D 镜像与基线更新（2026-12-03）**：Hunyuan PBR `sha-5772b40` 压缩 7.619 GB；独立 TRELLIS.2 `trellis2-sha-19df525` 压缩 7.931 GB，并通过 RTX 3090 五次 512/2K PBR、同节点显存切换和实际 GLB 预览。数据见 [`TRELLIS2_GPU_VALIDATION_20261203.md`](TRELLIS2_GPU_VALIDATION_20261203.md)。多阶段 runtime 瘦身前置条件已满足，计划见 [`WORKER_IMAGE_SLIMMING_PLAN.md`](WORKER_IMAGE_SLIMMING_PLAN.md)；模型权重单独下载，不计入镜像体积。本文的旧 2D 体积闸门不作为 3D 解压体积已通过的证据。
 
+> **TRELLIS.2 多阶段验收补充**：`trellis2-slim-sha-0d830ac` 压缩 **3.787 GB（减少 52.25%）**，未压缩 rootfs 导出 **7.553 GB**，独立 3D 体积闸门与冷缓存 JIT/五次实际 PBR/显存切换/预览均通过。Docker containerd store 的 `inspect Size` 不能作为本轮解压证据，改用未压缩 `docker export` 流计量。详见 [`瘦身验收`](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)；Hunyuan 迁移待完成。
+
 ---
 
 ## 1. 背景与诉求

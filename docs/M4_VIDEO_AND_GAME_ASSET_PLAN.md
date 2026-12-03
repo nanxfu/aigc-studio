@@ -4,6 +4,8 @@
 > **上位文档**：[`ROADMAP.md`](ROADMAP.md)、[`AIGC_STUDIO_STANDALONE_PLAN.md`](AIGC_STUDIO_STANDALONE_PLAN.md)  
 > **前置与延伸**：[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)（M3.5 双轨算力）、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)（24GB Ampere/Ada + `cu124` + `runtime` 无 `nvcc` 镜像）、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e 深度几何底座与光影空间特效）
 
+> **M4.4 镜像更新（2026-12-03）**：TRELLIS.2 多阶段镜像压缩 **3.787 GB / 减少 52.25%**，rootfs 导出 **7.553 GB**；同配置五次 PBR、冷缓存 JIT、同节点返回 2D、实际预览与清理均通过，见 [`瘦身验收`](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。镜像下一步为 Hunyuan 迁移；模型装配 **88–102s** 继续单独优化。
+
 ---
 
 ## 1. 产品原则与已确认边界

@@ -3,6 +3,8 @@
 > **状态（2026-12-03）**：M4.4a-1～a-4、Hunyuan PBR b-0/b-1 与 TRELLIS.2 b-2 的运行闭环均已通过。2mini 完成 RTX 3090/T4 三次几何；工坊真实 UI 点击、GLB 落盘/预览/缩略图与版本关系通过。Hunyuan 2.1 在 RTX 4090 完成 PBR，并在 RTX 3090 通过 2D→PBR→2D（§6.2c/d）；TRELLIS.2 在 RTX 3090 完成三次盾牌、雕塑、机器人共五次 512/2K PBR与同节点返回 2D，见 [`实机验收`](TRELLIS2_GPU_VALIDATION_20261203.md)。TRELLIS.2 保留实验版：UV 接缝、非水密与碎片需要后处理。下一步优先镜像瘦身和重复装配提速；正式 Release Tag、默认分支收口、更多题材/分辨率对照与可选 SPAR3D 仍待完成。工坊路由与来源语义以 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
 > **上位文档**：[`ROADMAP.md`](ROADMAP.md)、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)
 
+> **镜像瘦身补充（2026-12-03）**：TRELLIS.2 多阶段 runtime 镜像已发布并通过同配置五次 PBR/返回 2D/实际预览与清理；压缩 **3.787 GB（减少 52.25%）**、rootfs 导出 **7.553 GB**，冷缓存 Triton JIT 通过。缓存请求 **135.12–144.88s**，返回 2D **10.41s**，见 [`瘦身验收`](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。下一步镜像任务为 Hunyuan 迁移，装配提速与拓扑后处理继续独立推进。
+
 ---
 
 ## 1. 目标与明确边界

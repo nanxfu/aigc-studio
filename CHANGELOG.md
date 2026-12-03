@@ -7,7 +7,8 @@
 - 新增独立 TRELLIS.2 512/2K PBR 运行时与工坊实验版选项，锁定主模型、辅助编码器和 16 个权重文件（11.01 GB）。Host 按模型能力拒绝错投；许可提示保留 DINOv3 辅助权重的独立条款。
 - 独立镜像 `aigc-worker-3d:trellis2-sha-19df525` 已构建/公开发布（压缩 7.931 GB），修复派生 RoPE 缓存、`plyfile` 依赖及 Transformers 5.23 DINOv3 层命名。RTX 3090 同节点三次盾牌、雕塑、机器人 PBR 全部成功；缓存请求 140.65–146.26s（含装配 93–107s），PBR 结束分配/保留显存 8/24 MiB，返回 2D 10.01s。
 - 五份实际 GLB 的六显示模式、四方向材质预览与 320px 缩略图写回通过，实例和临时 SSH key 已清理。网格非水密且有 UV 接缝，保留实验版；不宣称生产拓扑或打印就绪。Worker 3D 53 项、Host 17/17、契约 15/15及工作台构建通过。
-- 提交级镜像来自隔离验收分支，默认分支合并与正式 Release Tag 尚待收口。镜像瘦身已登记且前置基线满足，尚未实施。见 [实机验收](docs/TRELLIS2_GPU_VALIDATION_20261203.md)与[瘦身计划](docs/WORKER_IMAGE_SLIMMING_PLAN.md)。
+- TRELLIS.2 多阶段瘦身镜像 `trellis2-slim-sha-0d830ac` 已公开发布并验收：压缩 **3.787 GB（减少 52.25%）**、未压缩 rootfs 导出 **7.553 GB**，177 个 ELF 链接与首次 Triton JIT、五次实际 PBR/全部浏览器预览、同节点切回 2D 和资源清理通过。缓存请求 135.12–144.88s，PBR 结束分配/保留 8/24 MiB，返回 2D 10.41s；原 digest 保留回退，详见 [瘦身验收](docs/WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。
+- 提交级镜像来自隔离验收分支，默认分支合并与正式 Release Tag 尚待收口。Hunyuan 瘦身迁移与模型装配提速继续登记在 [瘦身计划](docs/WORKER_IMAGE_SLIMMING_PLAN.md)。
 
 ### MOSS-Image / Krea 2 接入与九维样片（2026-12-03）
 

@@ -103,9 +103,11 @@ node --env-file=.env test/mesh3d-pbr-salad-live.mjs \
 
 脚本依次执行 SDXL-Lightning → Hunyuan3D-2.1 PBR → SDXL-Lightning，记录二进制产物、哈希、像素尺寸与显存；要求 PBR 结束后分配/保留显存均 ≤128 MiB，并在结束后删除本次容器组、通过明确的 404 复查清理。报告写入本机 `bench-results/mesh3d-pbr-salad/`；网络查询失败不能视为清理成功。多卡池成本按池内最高挂牌价估算，非实付账单。
 
-**TRELLIS.2 实验镜像**已通过独立构建/发布、原生 ABI、RTX 3090 五次 512/2K PBR 与同节点显存切换验收，固定版本为 `ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-19df525`（digest 见 [`实机验收`](../../docs/TRELLIS2_GPU_VALIDATION_20261203.md)）。缓存请求约 141–146s，PBR 结束分配/保留 8/24 MiB，恢复 2D 10.01s；UV 接缝和非水密拓扑需后处理。普通 Hunyuan PBR 标签不提供该模型。镜像瘦身已登记为后续任务：[`WORKER_IMAGE_SLIMMING_PLAN.md`](../../docs/WORKER_IMAGE_SLIMMING_PLAN.md)。
+**TRELLIS.2 原实验镜像** `ghcr.io/nanxfu/aigc-worker-3d:trellis2-sha-19df525` 已通过独立构建/发布、原生 ABI、RTX 3090 五次 512/2K PBR 与同节点显存切换验收（digest 见 [`原实机验收`](../../docs/TRELLIS2_GPU_VALIDATION_20261203.md)）。原缓存请求约 141–146s，PBR 结束分配/保留 8/24 MiB，恢复 2D 10.01s，现保留作为回退基线。UV 接缝和非水密拓扑需后处理；普通 Hunyuan PBR 标签不提供该模型。
 
-两个镜像均为提交级验收版本，TRELLIS.2 验收分支尚未合并默认分支。连接时以 `capabilities.mesh3d.models` 确认模型；同属 `3d-devel` profile 不代表两种 PBR 运行时可互换。下一步多阶段瘦身与重复装配提速的顺序见 [`接入记录 §5`](../../docs/TRELLIS2_INTEGRATION.md#5-下一步优先级规划未实施)。
+**TRELLIS.2 瘦身版本已验收**：`ghcr.io/nanxfu/aigc-worker-3d:trellis2-slim-sha-0d830ac`，固定为 `ghcr.io/nanxfu/aigc-worker-3d@sha256:2815203a4590a9479f748c9d8b034e4cf5d1c8cf296599bff8cef05d45207d46`。压缩 **3.787 GB（减少 52.25%）**、未压缩 rootfs 导出 **7.553 GB**；同配置五次 PBR、首次 Triton JIT/热 kernel、2D→PBR→2D、五份 GLB 预览与清理通过。缓存请求 135.12–144.88s、返回 2D 10.41s，原 `trellis2-sha-19df525` digest 保留回退。模型权重仍另行下载，见 [`瘦身验收`](../../docs/WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。
+
+各镜像均为提交级验收版本，TRELLIS.2 实现分支尚未合并默认分支。连接时以 `capabilities.mesh3d.models` 确认模型；同属 `3d-devel` profile 不代表两种 PBR 运行时可互换。Hunyuan 瘦身迁移与重复装配提速的顺序见 [`接入记录 §5`](../../docs/TRELLIS2_INTEGRATION.md#5-下一步优先级trellis2-瘦身已验收)。
 
 ### 2.2 显存策略开关（`cpuOffload` 压测）
 
