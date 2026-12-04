@@ -48,7 +48,8 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
     // 不属于本轮模型目录迁移的兼容性口径：归一后再比对旧 Host 快照。
     const {
       editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion,
-      supportsControlNet, controlNetModes, controlDefaults, ...legacyBase
+      supportsControlNet, controlNetModes, controlDefaults,
+      sizeRange, executionSizeRange, recommendedMaxPixels, ...legacyBase
     } = preset
     const legacy = {
       ...legacyBase,
@@ -60,7 +61,8 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
   }
   for (const raw of PUBLIC_PRESETS.filter(item => Object.hasOwn(fixture.public, item.id))) {
     const {
-      supportsControlNet, controlNetModes, controlDefaults, ...presetBase
+      supportsControlNet, controlNetModes, controlDefaults,
+      sizeRange, executionSizeRange, recommendedMaxPixels, ...presetBase
     } = raw
     const preset = {
       ...presetBase,

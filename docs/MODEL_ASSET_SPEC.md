@@ -53,6 +53,14 @@
   "gpus": 1,
   "tier": "fast",
   "size": 1024,
+  "sizeStep": 8,
+  "sizeRange": {
+    "min": 256,
+    "max": 1536,
+    "maxPixels": 2097152,
+    "step": 8
+  },
+  "recommendedMaxPixels": 1048576,
   "steps": 4,
   "cfg": 0,
   "negativeHint": "blurry, low quality, deformed, extra limbs",
@@ -100,6 +108,9 @@
 | `label` / `family` / `short` / `description` | 界面用的人类数据：完整商业名 / 家族徽标 / 触发器短名 / 双语定位描述 |
 | `params` / `license` / `licenseKind` / `gated` / `gpus` / `tier` | 说明与筛选用的人类数据 |
 | `size` / `steps` / `cfg` / `sizeOptions` / `negativeHint` | 推荐默认参数 |
+| `sizeStep` / `sizeRange` | 模型原生对齐步长与像素包络。当前允许 `8 / 16 / 32`；`sizeRange.step` 必须等于 `sizeStep`，`min/max` 必须按该步长对齐，且 `maxPixels >= min²`。 |
+| `executionSizeRange`（生成字段） | 构建时把原生 `sizeRange` 与全部已登记 runtime plan 的 `requirements.sizeRange` 取交集后写入 UI / Host / Worker 投影。它在 `diffusers.json` 与 `spec.json` 的公开投影中存在，不写回源 `spec.json`。 |
+| `recommendedMaxPixels` | 已验证的画质/显存推荐面积，必须不超过原生 `sizeRange.maxPixels`。高分辨率档位只在目标面积与实际对齐后面积都落入该范围时开放。 |
 | `promptStyle` / `qualityPrefix` / `promptGuide` | 提示词配方：提示词的书写口径、质量词前缀与单模型细则，见 §2.1 |
 | `runtime` | 运行时底座。当前只允许 `"default"`（统一验证过的环境） |
 | `supportsImg2Img` | 图生图（垫图重绘）能力。可缺省，缺省按 `false`；只有能用 `AutoPipelineForImage2Image.from_pipe` 复用整管的模型才能标 `true`，见 §2.2 |
@@ -110,6 +121,8 @@
 | `providers` | 算力来源能力位：模型能在哪些远端后端运行。可缺省，缺省 = 除 `cloud-api` 外全部已知来源可用；显式给出时必须是非空、无重复且已登记的来源数组，见 §2.5 |
 | `pipeline` | 下发给远端 Daemon 的加载描述；`downloadGb` 用于下载前磁盘预检；可选 `accel` 推理加速开关，见 §2.4 |
 | `measured` | 靶场实测指标：峰值显存、加载耗时、稳态耗时、实际下载量。未实测的字段填 `null` |
+
+当前对齐步长基线：FLUX.2 Klein 4B/9B、FLUX.3 Klein、Qwen-Image 2.1、Z-Image Turbo、MOSS-Image、Krea 2、Anima Turbo、Chroma1-HD 使用 16px；SDXL 家族、BigLust、Lustify、WAI、RealVisXL 使用 8px。Sana 的 32px 通路已由构建与 Worker 契约预留，模型资产仍需真机桶对齐证据后切换。
 
 `runtime` 规则：
 

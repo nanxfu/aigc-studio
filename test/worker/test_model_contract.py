@@ -19,6 +19,13 @@ class ModelContractTest(DaemonUnitTest):
         models = CONTRACT_DOC["limits"]["models"]
         self.assertEqual(models["sdxl-lightning"]["sizeStep"], 8)
         self.assertEqual(models["flux3-klein"]["sizeStep"], 16)
+        for model_id in ("flux2-klein-4b", "flux2-klein-9b", "qwen-image-2.1", "z-image-turbo", "chroma1-hd"):
+            self.assertEqual(models[model_id]["sizeStep"], 16, model_id)
+        self.assertEqual(models["sdxl-lightning"]["sizeRange"]["max"], 1536)
+        self.assertEqual(models["qwen-image-2.1"]["sizeRange"]["max"], 2752)
+        self.assertEqual(models["qwen-image-2.1"]["sizeRange"]["maxPixels"], 4227072)
+        self.assertEqual(models["krea-2"]["sizeRange"]["max"], 1280)
+        self.assertEqual(models["moss-image"]["sizeRange"]["max"], 1536)
         self.assertEqual(models["moss-image"]["promptMaxChars"], 16000)
         self.assertEqual(models["krea-2"]["stepsRange"], {"min": 6, "max": 12})
         self.assertEqual(models["moss-image"]["cfgRange"], {"min": 2.5, "max": 6})
@@ -39,6 +46,23 @@ class ModelContractTest(DaemonUnitTest):
         with self.assertRaisesRegex(d.RequestError, "16"):
             d.validate_generate_spec(
                 generate_spec("flux3", "black-forest-labs/flux-3-image-klein", width=1032, steps=16, cfg=0)
+            )
+
+    def test_model_size_range_and_pixel_budget_are_enforced(self):
+        with self.assertRaisesRegex(d.RequestError, "1024"):
+            d.validate_generate_spec(
+                generate_spec("sana-sprint", "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers", width=1032, height=1032, steps=2)
+            )
+        with self.assertRaisesRegex(d.RequestError, "4227072"):
+            d.validate_generate_spec(
+                generate_spec(
+                    "qwen-image-2.1",
+                    "Qwen/Qwen-Image-2.1-Turbo",
+                    width=2752,
+                    height=2048,
+                    steps=8,
+                    cfg=1,
+                )
             )
 
     def test_prompt_max_chars_is_model_specific(self):

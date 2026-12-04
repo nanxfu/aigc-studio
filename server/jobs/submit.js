@@ -11,6 +11,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
+import {
+  generationRatioIdOf,
+  generationTierIdForSize,
+  normalizeGenerationSize,
+} from '../../shared/generation-size.js'
 import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
 import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
@@ -417,20 +422,27 @@ export function submitValidated(queue, request = {}, meta = {}) {
     }
     const capabilities = cloudPreset.cloud
     const isOutpaint = tool === 'outpaint'
+    const rangeOnlyCloudPreset = { ...cloudPreset, sizeVariants: undefined }
+    const requestedCloudSize = normalizeGenerationSize(request.width, request.height, rangeOnlyCloudPreset)
+    const canonicalCloudSize = normalizeGenerationSize(
+      requestedCloudSize.width,
+      requestedCloudSize.height,
+      cloudPreset,
+    )
     const outpaintWidth = isOutpaint
       ? normalizeDimension(request.width, cloudPreset.size, {
           min: OUTPAINT.minEdge,
           max: OUTPAINT.maxEdge,
           step: LIMITS.width.step,
         })
-      : normalizeDimension(request.width, cloudPreset.size, LIMITS.width)
+      : canonicalCloudSize.width
     const outpaintHeight = isOutpaint
       ? normalizeDimension(request.height, cloudPreset.size, {
           min: OUTPAINT.minEdge,
           max: OUTPAINT.maxEdge,
           step: LIMITS.height.step,
         })
-      : normalizeDimension(request.height, cloudPreset.size, LIMITS.height)
+      : canonicalCloudSize.height
     if (isOutpaint && outpaintWidth * outpaintHeight > OUTPAINT.maxPixels) {
       return {
         ok: false,
@@ -452,6 +464,19 @@ export function submitValidated(queue, request = {}, meta = {}) {
         : '',
       width: outpaintWidth,
       height: outpaintHeight,
+      ...(!isOutpaint && capabilities.sizeMode === 'fixed'
+        ? {
+            requestedWidth: requestedCloudSize.width,
+            requestedHeight: requestedCloudSize.height,
+            requestedRatioId: generationRatioIdOf(requestedCloudSize.width, requestedCloudSize.height),
+            sizeTierId: generationTierIdForSize(
+              requestedCloudSize.width,
+              requestedCloudSize.height,
+              rangeOnlyCloudPreset,
+              { availableOnly: true },
+            ),
+          }
+        : {}),
       steps: !isOutpaint && capabilities.supportsSteps
         ? clampInt(request.steps, LIMITS.steps.min, LIMITS.steps.max, cloudPreset.steps)
         : 0,
@@ -973,14 +998,34 @@ export function submitValidated(queue, request = {}, meta = {}) {
     const requestedSteps = fixedSteps !== null
       ? fixedSteps
       : (request.steps == null || request.steps === '' ? bindingSampling?.steps ?? variant?.steps ?? preset.steps : request.steps)
+    const rangeOnlyPreset = { ...preset, sizeVariants: undefined }
+    const requestedGenerationSize = normalizeGenerationSize(request.width, request.height, rangeOnlyPreset)
+    const generationSize = normalizeGenerationSize(
+      requestedGenerationSize.width,
+      requestedGenerationSize.height,
+      preset,
+    )
     params = {
       prompt,
       negativePrompt:
         typeof request.negativePrompt === 'string'
           ? request.negativePrompt.trim().slice(0, LIMITS.negativePrompt.maxChars)
           : '',
-      width: normalizeDimension(request.width, preset.size, LIMITS.width),
-      height: normalizeDimension(request.height, preset.size, LIMITS.height),
+      width: generationSize.width,
+      height: generationSize.height,
+      ...(generationSize.changed || requestedGenerationSize.changed
+        ? {
+            requestedWidth: requestedGenerationSize.width,
+            requestedHeight: requestedGenerationSize.height,
+            requestedRatioId: generationRatioIdOf(requestedGenerationSize.width, requestedGenerationSize.height),
+            sizeTierId: generationTierIdForSize(
+              requestedGenerationSize.width,
+              requestedGenerationSize.height,
+              rangeOnlyPreset,
+              { availableOnly: true },
+            ),
+          }
+        : {}),
       steps: clampInt(requestedSteps, LIMITS.steps.min, LIMITS.steps.max, variant?.steps ?? preset.steps),
       cfg: clampNumber(request.cfg == null || request.cfg === '' ? bindingSampling?.cfg ?? variant?.cfg ?? preset.cfg : request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
       seed,

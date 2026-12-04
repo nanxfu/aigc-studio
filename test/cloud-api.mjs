@@ -138,10 +138,37 @@ await check('清单：云端预设可被 presetById 解析，本地模型不能�
   assert.equal(editPreset.supportsReference, true)
   assert.equal(editPreset.cloud.semanticEdit, true)
   assert.equal(editPreset.cloud.maxEdge, 2048)
+  assert.equal(editPreset.sizeRange.max, 2048)
+  assert.equal(editPreset.sizeRange.maxPixels, 2048 * 2048)
   const outpaintPreset = presetById('cloud:modelscope:black-forest-labs/FLUX.2-klein-4B')
   assert.equal(outpaintPreset.supportsOutpaint, true)
   assert.equal(outpaintPreset.cloud.outpaint.lora, 'fal/flux-2-klein-4B-outpaint-lora')
   assert.equal(outpaintPreset.cloud.outpaint.maxEdge, 1536)
+
+  // OpenAI Images accepts fixed output enums, so its UI policy must describe
+  // the largest standard output rather than falling back to a square 1024².
+  const gptImage = cloudPresetOf('openai', 'gpt-image-1')
+  assert.equal(gptImage.sizeRange.max, 1536)
+  assert.equal(gptImage.sizeRange.maxPixels, 1536 * 1024)
+  assert.equal(gptImage.cloud.sizeMode, 'fixed')
+  assert.deepEqual(gptImage.cloud.supportedRatios, ['1:1', '3:2', '2:3'])
+  assert.deepEqual(
+    gptImage.sizeVariants.map(({ width, height }) => [width, height]),
+    [[1024, 1024], [1536, 1024], [1024, 1536]],
+  )
+  const dalle = cloudPresetOf('openai', 'dall-e-3')
+  assert.equal(dalle.sizeRange.max, 1792)
+  assert.equal(dalle.sizeRange.maxPixels, 1792 * 1024)
+  assert.deepEqual(dalle.cloud.supportedRatios, ['1:1', '16:9', '9:16'])
+
+  const kolors = cloudPresetOf('siliconflow', 'Kwai-Kolors/Kolors')
+  assert.deepEqual(
+    kolors.sizeVariants
+      .filter((variant) => variant.ratioId === '3:4')
+      .map(({ width, height }) => [width, height]),
+    [[960, 1280], [768, 1024]],
+    '同一比例下的两个官方尺寸都必须保留，UI 才能逐个选择',
+  )
 })
 
 /** 构造带指定宽高的最小 PNG（用于验证云端适配层按真实图片头解析尺寸）。 */
@@ -179,6 +206,67 @@ await check('适配：OpenAI Images 返回 b64，按能力位省略负向词 / �
     assert.equal(Object.prototype.hasOwnProperty.call(body, 'num_inference_steps'), false)
   } finally {
     await mock.close()
+  }
+})
+
+await check('队列：OpenAI 宽幅请求保留非方形输入并由适配层映射固定枚举', async () => {
+  const workspace = await makeWorkspace()
+  const openAiPng = pngOf(1536, 1024)
+  const mock = await startMock((req, res) => {
+    if (req.url === '/v1/images/generations') {
+      return jsonReply(res, 200, { data: [{ b64_json: openAiPng.toString('base64') }] })
+    }
+    jsonReply(res, 404, { message: 'not found' })
+  })
+  const ctx = { get: (name) => (name === 'workingDirectory' ? { defaultDirectory: workspace } : undefined) }
+  const session = {
+    isReady: true,
+    snapshot: () => ({ state: 'ready', provider: 'cloud-api', device: 'openai', deviceCount: null }),
+    connection: () => ({ endpoint: null, token: null }),
+    start: async () => ({ state: 'ready' }),
+  }
+  const queue = new JobQueue({
+    ctx,
+    session,
+    defaultPreset: 'cloud:openai:gpt-image-1',
+    options: {
+      getProvider: () => 'cloud-api',
+      getImageApiConfig: () => ({
+        vendor: 'openai',
+        model: 'gpt-image-1',
+        baseUrl: `${mock.baseUrl}/v1`,
+        apiKey: 'sk-test',
+      }),
+      sessionPollMs: 10,
+    },
+  })
+  try {
+    const submitted = queue.submit({
+      prompt: 'a wide architectural study',
+      presetId: 'cloud:openai:gpt-image-1',
+      width: 1400,
+      height: 800,
+    })
+    assert.equal(submitted.ok, true)
+    assert.deepEqual([submitted.job.params.width, submitted.job.params.height], [1536, 1024])
+    const done = await queue.waitFor(submitted.job.id, 5)
+    assert.equal(done.status, 'done', JSON.stringify(done.error))
+    const body = JSON.parse(mock.requests.at(-1).body)
+    assert.equal(body.size, '1536x1024')
+    assert.equal(done.params.requestedWidth, 1400, '队列快照应保留用户请求宽度')
+    assert.equal(done.params.requestedHeight, 800, '队列快照应保留用户请求高度')
+    assert.equal(done.params.requestedRatioId, '16:9', '队列快照应保留用户请求比例')
+    assert.equal(done.params.sizeTierId, '1k', '队列快照应保留用户尺寸档位')
+    const meta = JSON.parse(await readFile(
+      join(workspace, done.output.images[0].path.replace(/^outputs\//, 'outputs/')).replace(/[^/\\]+$/, 'meta.json'),
+      'utf8',
+    ))
+    assert.equal(meta.params.requestedWidth, 1400, 'meta 应保留用户请求宽度')
+    assert.equal(meta.params.requestedHeight, 800, 'meta 应保留用户请求高度')
+  } finally {
+    queue.dispose()
+    await mock.close()
+    await rm(workspace, { recursive: true, force: true })
   }
 })
 

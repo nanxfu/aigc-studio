@@ -5,11 +5,11 @@
  * 不再有风格词表、风格负向层与暗箱后缀拼接。
  *
  * id 清单与顺序来自 `shared/contract.js` 的 `RATIO_IDS`（唯一来源），
- * 本文件只保留「id → 像素」数据；分辨率档位（长边）由 `src/logic/preset.js`
- * 按预设的 `sizeOptions` 换算，不在本文件重复。
+ * 本文件只保留默认「id → 像素」数据；真实档位换算由
+ * `shared/generation-size.js` 按当前模型能力执行，不在本文件重复。
  *
- * 宽高必须落在 docs/SPEC.md 的约束里（8 的整数倍、256~1536），
- * 因此比例换算出的像素值都先钳制再使用。
+ * 宽高先交给契约全局边界钳制；具体档位与模型能力在
+ * `shared/generation-size.js` 中统一换算。
  */
 
 import { RATIO_IDS } from '../../shared/contract.js'
@@ -23,6 +23,9 @@ const RATIO_SPECS = {
   '9:16': { width: 720, height: 1280 },
   '4:3': { width: 1152, height: 864 },
   '3:4': { width: 864, height: 1152 },
+  '3:2': { width: 1248, height: 832 },
+  '2:3': { width: 832, height: 1248 },
+  '21:9': { width: 1536, height: 656 },
 }
 
 export const DEFAULT_RATIOS = RATIO_IDS

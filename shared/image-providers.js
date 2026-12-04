@@ -38,6 +38,10 @@ export const MODELSCOPE_OUTPAINT = Object.freeze({
   green: '#00FF00',
 })
 
+/** Freeze provider-owned output enums; the scheduler canonicalizes through this list. */
+const canonicalSizeSet = (...sizes) => Object.freeze(sizes.map(([width, height, ratioId]) =>
+  Object.freeze({ width, height, ratioId: String(ratioId || '') })))
+
 /**
  * 服务商清单。
  *
@@ -74,6 +78,17 @@ export const IMAGE_API_VENDORS = Object.freeze({
         params: '20B',
         description: { zh: '通义千问 20B 图像模型，中文语义与文字排版强', en: 'Qwen 20B image model, strong Chinese semantics and typography' },
         size: 1328,
+        maxEdge: 1664,
+        maxPixels: 1328 * 1328,
+        sizeVariants: canonicalSizeSet(
+          [1328, 1328, '1:1'],
+          [1664, 928, '16:9'],
+          [928, 1664, '9:16'],
+          [1472, 1140, '4:3'],
+          [1140, 1472, '3:4'],
+          [1584, 1056, '3:2'],
+          [1056, 1584, '2:3'],
+        ),
         steps: 20,
         cfg: 3.5,
         supportsChinese: true,
@@ -94,6 +109,14 @@ export const IMAGE_API_VENDORS = Object.freeze({
         params: '可图',
         description: { zh: '快手可图文生图，中英文与写实人像稳定', en: 'Kuaishou Kolors, stable CN/EN prompts and portraits' },
         size: 1024,
+        maxEdge: 1440,
+        maxPixels: 960 * 1280,
+        sizeVariants: canonicalSizeSet(
+          [1024, 1024, '1:1'],
+          [960, 1280, '3:4'],
+          [768, 1024, '3:4'],
+          [720, 1280, '9:16'],
+        ),
         steps: 20,
         cfg: 7.5,
         supportsChinese: true,
@@ -426,6 +449,15 @@ export const IMAGE_API_VENDORS = Object.freeze({
         params: '12B',
         description: { zh: 'fal 托管的 4 步极速 FLUX', en: 'fal-hosted 4-step FLUX schnell' },
         size: 1024,
+        maxEdge: 1024,
+        maxPixels: 1024 * 1024,
+        sizeVariants: canonicalSizeSet(
+          [1024, 1024, '1:1'],
+          [1024, 768, '4:3'],
+          [768, 1024, '3:4'],
+          [1024, 576, '16:9'],
+          [576, 1024, '9:16'],
+        ),
         steps: 4,
         cfg: 0,
         supportsChinese: false,
@@ -446,6 +478,15 @@ export const IMAGE_API_VENDORS = Object.freeze({
         params: '12B',
         description: { zh: 'fal 托管的多步 FLUX，细节更完整', en: 'fal-hosted multi-step FLUX with richer detail' },
         size: 1024,
+        maxEdge: 1024,
+        maxPixels: 1024 * 1024,
+        sizeVariants: canonicalSizeSet(
+          [1024, 1024, '1:1'],
+          [1024, 768, '4:3'],
+          [768, 1024, '3:4'],
+          [1024, 576, '16:9'],
+          [576, 1024, '9:16'],
+        ),
         steps: 28,
         cfg: 3.5,
         supportsChinese: false,
@@ -466,6 +507,15 @@ export const IMAGE_API_VENDORS = Object.freeze({
         params: 'Pro',
         description: { zh: '旗舰 FLUX Pro，构图与质感更稳', en: 'Flagship FLUX Pro for composition and fidelity' },
         size: 1024,
+        maxEdge: 1024,
+        maxPixels: 1024 * 1024,
+        sizeVariants: canonicalSizeSet(
+          [1024, 1024, '1:1'],
+          [1024, 768, '4:3'],
+          [768, 1024, '3:4'],
+          [1024, 576, '16:9'],
+          [576, 1024, '9:16'],
+        ),
         steps: 0,
         cfg: 0,
         supportsChinese: false,
@@ -502,6 +552,10 @@ export const IMAGE_API_VENDORS = Object.freeze({
         params: 'GPT 图像',
         description: { zh: 'OpenAI 原生图像模型，指令跟随与多语文字强', en: 'OpenAI native image model with strong instruction following' },
         size: 1024,
+        maxEdge: 1536,
+        // Standard GPT Image aspect outputs are 1536×1024 / 1024×1536.
+        maxPixels: 1536 * 1024,
+        sizeVariants: canonicalSizeSet([1024, 1024, '1:1'], [1536, 1024, '3:2'], [1024, 1536, '2:3']),
         steps: 0,
         cfg: 0,
         supportsChinese: true,
@@ -522,6 +576,10 @@ export const IMAGE_API_VENDORS = Object.freeze({
         params: 'DALL·E',
         description: { zh: 'DALL·E 3，单张 1024/1792 画幅', en: 'DALL·E 3, single image at 1024/1792 sizes' },
         size: 1024,
+        maxEdge: 1792,
+        // DALL·E 3's largest image enum is 1792×1024 / 1024×1792.
+        maxPixels: 1792 * 1024,
+        sizeVariants: canonicalSizeSet([1024, 1024, '1:1'], [1792, 1024, '16:9'], [1024, 1792, '9:16']),
         steps: 0,
         cfg: 0,
         supportsChinese: true,
@@ -706,6 +764,26 @@ export function cloudPresetOf(vendorId, modelId) {
   if (videoApiModelOf(vendor.id, modelId)) return cloudVideoPresetOf(vendor.id, modelId)
   const model = imageApiModelOf(vendor.id, modelId)
   if (!model) return null
+  const sizeVariants = Array.isArray(model.sizeVariants)
+    ? Object.freeze(model.sizeVariants.map((variant) => Object.freeze({
+        width: variant.width,
+        height: variant.height,
+        ratioId: variant.ratioId,
+      })))
+    : null
+  const maxEdge = Number.isFinite(Number(model.maxEdge))
+    ? Number(model.maxEdge)
+    : sizeVariants?.length
+      ? Math.max(...sizeVariants.flatMap((variant) => [variant.width, variant.height]))
+      : Number(model.size) || 1024
+  const maxPixels = Number.isFinite(Number(model.maxPixels))
+    ? Number(model.maxPixels)
+    : sizeVariants?.length
+      ? Math.max(...sizeVariants.map((variant) => variant.width * variant.height))
+      : maxEdge * maxEdge
+  const minEdge = Number.isFinite(Number(model.minEdge))
+    ? Number(model.minEdge)
+    : 256
   return {
     id: cloudPresetIdOf(vendor.id, model.id),
     label: model.label,
@@ -719,6 +797,14 @@ export function cloudPresetOf(vendorId, modelId) {
     gated: false,
     gpus: 0,
     size: model.size ?? 1024,
+    sizeStep: sizeVariants ? 1 : 8,
+    sizeRange: {
+      min: minEdge,
+      max: maxEdge,
+      maxPixels,
+      step: sizeVariants ? 1 : 8,
+    },
+    ...(sizeVariants ? { sizeVariants } : {}),
     steps: model.supportsSteps ? (model.steps ?? 0) : 0,
     stepRange: model.supportsSteps ? { min: 1, max: 50, step: 1, fast: 8, balanced: model.steps ?? 20, fine: 36 } : null,
     cfg: model.supportsGuidance ? (model.cfg ?? 0) : 0,
@@ -757,7 +843,12 @@ export function cloudPresetOf(vendorId, modelId) {
             maxPixels: model.outpaint.maxPixels,
           }
         : null,
-      maxEdge: Number.isFinite(Number(model.maxEdge)) ? Number(model.maxEdge) : null,
+      maxEdge,
+      maxPixels,
+      sizeMode: sizeVariants ? 'fixed' : 'range',
+      supportedRatios: sizeVariants
+        ? [...new Set(sizeVariants.map((variant) => variant.ratioId).filter(Boolean))]
+        : null,
       maxCount: model.maxCount ?? 4,
       estCostPerImage: model.estCostPerImage ?? null,
       freeQuota: vendor.freeQuota === true,

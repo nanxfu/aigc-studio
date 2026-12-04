@@ -207,6 +207,18 @@
       "bytes": 13705958734,
       "sha256": "8be11f7fa2b63cab28be213246001195ebe04f271a703b351461e0b775e3f775"
     },
+    "lustify-endgame-clip_g-9c6d9f98": {
+      "file": "lustify-endgame-clip_g.safetensors",
+      "url": "https://huggingface.co/John6666/lustify-sdxl-nsfwsfw-endgame-sdxl/resolve/fc35e1aebfe71fa307187014783b49068ccdb752/text_encoder_2/model.safetensors",
+      "bytes": 1389382176,
+      "sha256": "9c6d9f98051b3d821664af73afd15f9e7262df3492d799b74fe48fa2e8d38de5"
+    },
+    "lustify-endgame-clip_l-13def757": {
+      "file": "lustify-endgame-clip_l.safetensors",
+      "url": "https://huggingface.co/John6666/lustify-sdxl-nsfwsfw-endgame-sdxl/resolve/fc35e1aebfe71fa307187014783b49068ccdb752/text_encoder/model.safetensors",
+      "bytes": 246144152,
+      "sha256": "13def7575c87ca89a13a720e5f9bba26ce12edfa28f75c2281924cfed0cb2c88"
+    },
     "lustify-endgame-q4_k-d28ede7c": {
       "file": "lustify-endgame-Q4_K.gguf",
       "url": "https://huggingface.co/nanxfu/lustify-endgame-gguf/resolve/3696b14313d923f29c4eb4281e401902a7e7cb3f/lustify-endgame-Q4_K.gguf",

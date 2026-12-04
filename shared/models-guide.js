@@ -16,6 +16,7 @@
 
 import { LIMITS, PROVIDER_IDS, PROVIDERS, SETTINGS, WORKSHOP } from './contract.js'
 import { publicPresets } from './model-catalog.js'
+import { normalizeGenerationSize } from './generation-size.js'
 
 const PROMPT_STYLE_NAMES = {
   danbooru: 'Danbooru 标签',
@@ -391,9 +392,12 @@ export function cfgGuidanceOf(preset) {
  */
 export function safeResetPatch(preset) {
   const rawSize = Number(preset?.size)
-  const size = Number.isFinite(rawSize) && rawSize > 0
-    ? Math.min(Math.max(Math.round(rawSize / LIMITS.width.step) * LIMITS.width.step, LIMITS.width.min), LIMITS.width.max)
-    : 1024
+  const resetSize = normalizeGenerationSize(
+    Number.isFinite(rawSize) && rawSize > 0 ? rawSize : 1024,
+    Number.isFinite(rawSize) && rawSize > 0 ? rawSize : 1024,
+    preset || {},
+    { preferRecommended: true },
+  )
   const rawSteps = Number(preset?.steps)
   const steps = Number.isFinite(rawSteps)
     ? Math.min(Math.max(Math.round(rawSteps), LIMITS.steps.min), LIMITS.steps.max)
@@ -402,7 +406,7 @@ export function safeResetPatch(preset) {
   const cfg = Number.isFinite(rawCfg)
     ? Math.min(Math.max(rawCfg, LIMITS.cfg.min), LIMITS.cfg.max)
     : 1
-  return { width: size, height: size, steps, cfg }
+  return { width: resetSize.width, height: resetSize.height, steps, cfg }
 }
 
 // ── 工坊场景标签（M4.2c）────────────────────────────────────────────────

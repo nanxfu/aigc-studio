@@ -255,3 +255,55 @@ H3 Community License 的关键条款（原文见 `MiniMaxAI/MiniMax-H3/LICENSE`�
 - 10Eros Beta7 GGUF：https://huggingface.co/Abiray/10Eros-Max-Turbo-Beta7-GGUF
 - 项目已有 3090 实测：`docs/H3_VIDEO_GPU_LIVE_20261126.md`
 - 项目已有探针：`tools/probes/h3_sdcpp_probe.py`、`tools/probes/h3-sdcpp-assets.json`
+
+## 11. 补充核查：Qwen3.5-9B 与 4B/8B ClipProj 方案（2026-12-04 追加）
+### 11.1 `Alissonerdx/Qwen3.5-9B-Minimax-H3` 的真实形态
+仓库 revision：`d47830a2576ffac2f20ff31bcf754d73250dea33`。
+
+- 根目录只有 **projection（0.36GiB）+ LoRA（0.13GiB）**，没有适配器 GGUF，也没有完整 9B 文本编码器。
+- `minimax_h3_qwen3.5_9b_projection.safetensors` 的 header 已核对：`W [4096,5120]`、`mean_in/std_in [4096]`、`mean_out/std_out [5120]`、`mlp.0 [8192,4096]`、`mlp.2 [5120,8192]`。这些张量名和维度与 sd.cpp 的 `ClipProjConnector` 对齐，**格式层面不是障碍**。
+- 基座是 `Qwen/Qwen3.5-9B`（`model_type=qwen3_5`、32 层、hidden 4096、混合线性注意力）；其 GGUF 存在，例如 `unsloth/Qwen3.5-9B-GGUF` 的 Q4_K_M 为 5.29GB。但 9B 适配器本身没有 GGUF，LoRA 仍是 safetensors。
+
+**不能直接接入 sd.cpp 的原因（按严重度排序）：**
+
+1. **训练 tap 不一致。** 9B 模型卡明确写 projection/LoRA 使用 `tap=20`；sd.cpp 在 H3 路径把 ClipProj 的输出层硬编码为 `24`（`src/conditioning/llm_conditioner.cpp:720-721`）。直接把 projection 接进去会取错隐藏层，输出分布不对。
+2. **架构不一致。** sd.cpp 的 H3 路径固定使用 `LLMArch::QWEN3_VL`（`llm_conditioner.cpp:99`）；`QWEN3_5` 只在 MOSS-Image 路径使用（`:102-104`）。Qwen3.5-9B 的 GGUF 需要 `QWEN3_5` 加载器，当前 H3 分支不会自动切过去。
+3. **LoRA 没有被 sd.cpp 合并。** 9B 的 projection-only 指标是 text cosine `0.8919` / overall `0.8396`；联合 LoRA 后才是 `0.9507` / `0.9193`。sd.cpp 的 H3 文本编码路径没有“给 text encoder 合并 LoRA”的入口，直接用 projection 会明显掉质量。
+4. **训练目标只覆盖 Ref2VA。** 模型卡把它定位为 MiniMax-H3 **Ref2VA** 的多模态编码器；T2VA / FL2VA 没有验证数据。不能用它直接替代 Flash 的文本/首帧生成。
+
+**结论：** 9B 的 projection 文件格式兼容 sd.cpp，但语义上不兼容当前实现。要落地至少需要上游改三处：H3 分支识别 `qwen3_5`、ClipProj tap 可配置（20）、text-encoder LoRA 合并或离线转换。这不是“换个 `--llm` 参数”的成本，应先作为独立 spike，而不是首版方案。
+
+### 11.2 sd.cpp 原生可用的“8B 档”
+如果目标只是比 4B 更好的提示词/多语言表现，优先试 **Qwen3-VL-8B + ClipProj 8B**，不要先用 Qwen3.5-9B：
+
+| 方案 | 文本编码器 | Projection | Flash Q4 整套 | sd.cpp 现状 |
+| --- | --- | --- | ---: | --- |
+| 4B ClipProj | `Qwen3VL-4B-Instruct-Q4_K_M.gguf` 2.49GB + mmproj 0.84GB | `mmh3-4b-ClipProj-v3.1-mlp` 0.50GB | 约 17.4GiB | 4B 已随 base H3 Q3 在 3090 验证；Flash 需另测 |
+| 8B ClipProj | `Qwen3VL-8B-Instruct-Q4_K_M.gguf` 5.03GB + mmproj 1.16GB | `mmh3-8b-ClipProj-v3.1-mlp` 0.60GB | 约 20.2GiB | 同一套 4096→5120 / tap24 契约，参数级兼容 |
+| Qwen3.5-9B | `Qwen3.5-9B-Q4_K_M.gguf` 5.29GB | 9B projection 0.36GiB + LoRA | 约 19.3GiB | 需要改 arch + tap + LoRA，不能直接跑 |
+
+ClipProj 官方 v3.1 报告给出的 held-out cosine：4B `0.7944`，8B `0.7970`；并明确写“image scores 没有可测量差距”，主要收益在多语言发音。**所以 8B 是轻微升级，不是 9B 级别的跃迁；4B 仍是性价比最高的首选。**
+
+### 11.3 880M 核显能否跑 4B ClipProj 冒烟
+技术上“能加载”的概率不低，但“跑完整 480p 5 秒”没有产品意义：
+
+- 4B ClipProj + Flash Q4 整套约 **17.4GiB**；本机 27.8GB 内存、163GB 空闲磁盘，纸面够用。
+- 880M 是 UMA 核显（约 4GB 专用显存，可共享系统内存），没有 24GB 级显存；官方 16GB GPU 都未测，8GB 更无数据。
+- 3090 的 480p/124 帧/20 步实测中位 323 秒；880M 计算规模远低于 3090，完整 5 秒/6 步可能到 **1–3 小时**，且有 17GiB 权重 + 激活导致的 OOM/系统卡顿风险。
+- 合理的 bounded smoke 是 **480p、5 帧、1 步**，加 `--params-backend disk --offload-to-cpu --max-vram ... --vae-tiling`；通过后再试 **33 帧、1 步**。这能拿到“能加载、能出音视频、单步耗时”的数据，但不能当作 5 秒成片性能或产品验收。
+
+**建议：** 先用 24GB 3090/4090 做 Flash Q4 + 4B ClipProj 的画质/耗时基线；880M 只做可选的加载冒烟。若 4B 画质可接受，再考虑 8B ClipProj；9B 作为独立上游兼容性课题，不进入当前排期。
+
+## 12. 24GB 4090 基线实测（2026-12-04 完成）
+已在单张 RTX 4090 24GB（加拿大节点，CUDA 12.4）完成 `Flash Q4_K_M + 4B ClipProj v3.1 MLP` 与 `32B 文本端` 的对照，共 8 条 124 帧 T2VA：
+
+| 档位 | 480p 冷进程 | 720p 冷进程 | GPU 峰值 | 进程 RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 4B ClipProj | 80.9–81.9s | 239.0s | 13,415 / 18,615MiB | 9,277MiB |
+| 32B | 89.3–89.7s | 246.2s | 13,415 / 18,615MiB | 16,606MiB |
+
+- 4B 在三条 480p 提示词上均通过主体、动作、字幕/对白与 32kHz stereo 校验；32B 通常更暖、更有细节，4B 略平但可用。
+- 4B 比 32B 快约 9%（480p）和 3%（720p），RSS 低约 44%；GPU 峰值相同。
+- 本轮 Vast 实例总账单 **$0.722**（GPU $0.598、下载 $0.099、存储/上传 $0.025）；32B 增量下载没有耗尽余额。
+
+完整方法、逐条指标、接触表、成本与限制见 [MINIMAX_H3_FLASH_4B_BASELINE_20261204.md](MINIMAX_H3_FLASH_4B_BASELINE_20261204.md)。结论：**24GB 默认接 4B ClipProj，32B 作为可选高画质档**；下一步补 15 秒、Ref2VA 和多 seed。

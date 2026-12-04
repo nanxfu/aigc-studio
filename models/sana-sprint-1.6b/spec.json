@@ -17,6 +17,13 @@
   "tier": "fast",
   "size": 1024,
   "sizeStep": 8,
+  "sizeRange": {
+    "min": 256,
+    "max": 1024,
+    "maxPixels": 1048576,
+    "step": 8
+  },
+  "recommendedMaxPixels": 1048576,
   "steps": 2,
   "stepRange": null,
   "cfg": 4.5,

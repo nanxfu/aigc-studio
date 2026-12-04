@@ -663,8 +663,9 @@
 
 /* ── 画面比例 ───────────────────────────────────────────────── */
 .ofs-ratio-row {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .ofs-ratio {
@@ -719,7 +720,64 @@
 .ofs-ratio-glyph--9-16 { width: 14px; height: 25px; }
 .ofs-ratio-glyph--4-3 { width: 22px; height: 17px; }
 .ofs-ratio-glyph--3-4 { width: 17px; height: 22px; }
+.ofs-ratio-glyph--3-2 { width: 23px; height: 16px; }
+.ofs-ratio-glyph--2-3 { width: 16px; height: 23px; }
 .ofs-ratio-glyph--21-9 { width: 28px; height: 12px; }
+
+.ofs-size-tier-block {
+  margin-top: 10px;
+}
+
+.ofs-size-tier-label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--ofs-ink-4);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.ofs-size-tier-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ofs-size-tier {
+  appearance: none;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-card);
+  color: var(--ofs-ink-3);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ofs-size-tier small {
+  overflow: hidden;
+  width: 100%;
+  color: var(--ofs-ink-4);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-size-tier.is-on {
+  border-color: var(--ofs-accent);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-accent);
+}
+
+.ofs-size-tier:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
 
 .ofs-ratio-row--video {
   display: grid;
@@ -740,6 +798,13 @@
   font-size: 11px;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
+}
+
+.ofs-ratio small {
+  color: var(--ofs-ink-4);
+  font-size: 8px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 /* ── 高级设置与排除项的字段 ──────────────────────────────────── */

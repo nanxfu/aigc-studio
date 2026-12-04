@@ -146,10 +146,11 @@ def captured(command: list[str], timeout: float = 60, env: dict | None = None) -
     return result.stdout + result.stderr
 
 
-def engine_info(binary: Path) -> dict:
+def engine_info(binary: Path, expected_revision: str = "") -> dict:
     version = captured([str(binary), "--version"]).strip()
-    if MANIFEST["sourceRevision"][:7] not in version:
-        raise ValueError(f"Expected sd.cpp {MANIFEST['sourceRevision'][:7]}, got: {version}")
+    expected = (expected_revision or MANIFEST["sourceRevision"])[:7]
+    if expected not in version:
+        raise ValueError(f"Expected sd.cpp {expected}, got: {version}")
     help_text = captured([str(binary), "--help"])
     for flag in ("--audio-vae", "--video-frames", "--backend", "--offload-to-cpu", "--flash-attn"):
         if flag not in help_text:
@@ -180,6 +181,8 @@ def generation_command(binary: Path, args, model_dir: Path, output: Path) -> lis
                "--fps", "24", "--video-frames", str(args.frames),
                "--seed", str(args.seed), "--prompt", args.prompt,
                "--output", str(output), "-v"]
+    if "sigmas" in selected:
+        command += ["--sigmas", selected["sigmas"]]
     if "connector" in selected:
         command += ["--embeddings-connectors", str(model_dir / selected["connector"]),
                     "--llm_vision", str(model_dir / selected["vision"])]
@@ -343,6 +346,8 @@ def main() -> int:
     parser.add_argument("--placement", choices=("cpu-text", "split-components", "split-dit"),
                         default="cpu-text", help="cpu-text: single GPU; other modes: two GPUs selected by --gpu 0,1")
     parser.add_argument("--timeout", type=float, default=1800)
+    parser.add_argument("--engine-revision", default="",
+                        help="expected sd.cpp revision prefix when testing a newer build")
     args = parser.parse_args()
     profile_steps = MANIFEST["profiles"][args.profile].get("steps")
     if args.steps is None:
@@ -365,6 +370,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=False)
     model_dir = Path(args.model_dir).resolve()
     report = {"action": args.action, "status": "failed", "source_revision": MANIFEST["sourceRevision"],
+              "engine_revision": args.engine_revision or MANIFEST["sourceRevision"],
               "started_at": datetime.now(timezone.utc).isoformat(), "inference_completed": False}
     try:
         report["inventory"] = inventory(args.profile, model_dir, args.verify_remote)
@@ -392,7 +398,7 @@ def main() -> int:
             binary = prepare_engine(Path(args.engine_dir).resolve()) if args.prepare_engine else Path(args.sd_bin).resolve()
             if not args.sd_bin and not args.prepare_engine:
                 raise ValueError("Pass --sd-bin; Windows check can instead use --prepare-engine")
-            report["engine"] = engine_info(binary)
+            report["engine"] = engine_info(binary, args.engine_revision)
             report["planned_argv"] = generation_command(binary, args, model_dir, out / "native.avi")
             if args.action == "check":
                 url = (f"https://raw.githubusercontent.com/{MANIFEST['sourceRepo']}/{MANIFEST['sourceRevision']}/"

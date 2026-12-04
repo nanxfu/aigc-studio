@@ -161,7 +161,7 @@ FAIL_JOB_CHOICES = ("none", "oom", "load_failed", "generation_failed")
 # --phase 取值域：auto = 按 --warm-seconds 推导；其余与 worker/daemon.py 的 /health.phase 一致。
 PHASE_CHOICES = ("auto", "ready", "installing", "loading", "error")
 
-CONTRACT_PATH = Path(__file__).resolve().parent.parent / "remote" / "contract.json"
+CONTRACT_PATH = Path(__file__).resolve().parent.parent / "worker" / "contract.json"
 
 # 契约文件缺失/损坏时的兜底：**数值必须与 worker/contract.json 同值**，否则 mock 与真 daemon
 # 的边界会静默漂移（host-e2e 里 mock 放行的请求，真 daemon 会 400，反之亦然）。
@@ -284,6 +284,11 @@ FALLBACK_CONTRACT = {
         },
     },
 }
+try:
+    if CONTRACT_PATH.is_file():
+        FALLBACK_CONTRACT = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    pass
 _LIMIT_NUMERIC_KEYS = (
     "min",
     "max",

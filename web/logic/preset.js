@@ -54,22 +54,11 @@ export {
 
 import { clampInt, clampNumber, clampSize } from './clamp.js'
 import { negativeLayersPatch, resolveNegativeLayers } from './prompt.js'
+import { generationRatioIdOf, normalizeGenerationSize } from '../../shared/generation-size.js'
 
 /** 提示词是否含中日韩字符。 */
 export function detectCjk(text) {
   return /[\u3400-\u9fff]/.test(String(text ?? ''))
-}
-
-/** 最大公约数：用于把像素宽高约分成最简长宽比。 */
-function gcd(left, right) {
-  let a = Math.abs(left)
-  let b = Math.abs(right)
-  while (b) {
-    const next = a % b
-    a = b
-    b = next
-  }
-  return a || 1
 }
 
 /**
@@ -77,14 +66,10 @@ function gcd(left, right) {
  *
  * 高亮反馈必须按「画幅」而不是按像素精确相等：`768 × 768` 和 `1024 × 1024` 都是 1:1，
  * 点方形档 `768` 之后上方「1:1」应当保持高亮；`800 × 600` 同样是 4:3。
- * 用最大公约数约分成最简比再比对，避免浮点容差带来「相近就算匹配」的歧义。
+ * 档位换算后的像素常因对齐不严格等于最简比，因此比较比例并在 2.5% 内匹配。
  */
 export function ratioIdOf(width, height) {
-  const w = Math.round(Number(width))
-  const h = Math.round(Number(height))
-  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return ''
-  const divisor = gcd(w, h)
-  const id = `${w / divisor}:${h / divisor}`
+  const id = generationRatioIdOf(width, height)
   return RATIO_IDS.includes(id) ? id : ''
 }
 
@@ -207,8 +192,9 @@ export function presetSelectPatch(next, current, presets) {
   // 避免把上一款模型的 compact id 带进请求体。
   patch.variantId = variantRequestOf(target, form.variantId)
   if (!hasActiveSize) {
-    patch.width = clampSize(target.size || form.width)
-    patch.height = clampSize(target.size || form.height)
+    const size = normalizeGenerationSize(target.size || form.width, target.size || form.height, target)
+    patch.width = size.width
+    patch.height = size.height
   } else {
     // 若从低分辨率模型（如 512×512 Turbo）切到最低安全尺寸更大的模型，按原画幅等比放大避免畸变。
     const options = Array.isArray(target.sizeOptions)
@@ -221,8 +207,15 @@ export function presetSelectPatch(next, current, presets) {
     const targetSize = clampSize(target.size || minSafe)
     if (minSafe > 0 && curLong > 0 && curLong < minSafe && targetSize > curLong) {
       const scale = targetSize / curLong
-      patch.width = clampSize(curW * scale)
-      patch.height = clampSize(curH * scale)
+      const size = normalizeGenerationSize(curW * scale, curH * scale, target, { preferRecommended: true })
+      patch.width = size.width
+      patch.height = size.height
+    } else {
+      const size = normalizeGenerationSize(curW, curH, target, { preferRecommended: true })
+      if (size.width !== curW || size.height !== curH) {
+        patch.width = size.width
+        patch.height = size.height
+      }
     }
   }
   const effectiveTarget = effectivePresetForVariant(target, patch.variantId)

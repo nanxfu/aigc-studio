@@ -64,6 +64,7 @@ export function Rail(props) {
     ratioId,
     activePreset,
     applyRatio,
+    applyResolutionTier,
     applyCustomSize,
     applyCfg,
     resetSeed,
@@ -329,11 +330,13 @@ export function Rail(props) {
           height={fields.height}
           frameSizeText={frameSizeText}
           ratioId={isVideo ? activeVideoRatio : ratioId}
+          preset={activePreset}
           video={isVideo ? (activePreset?.video || {}) : null}
           resolution={fields.resolution}
           hasFirstFrame={hasFirstFrame}
           firstFrame={firstFrame}
           applyRatio={applyRatio}
+          applyResolutionTier={applyResolutionTier}
           applyCustomSize={applyCustomSize}
           changed={sectionChanges.frame}
         />

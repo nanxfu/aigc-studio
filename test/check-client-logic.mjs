@@ -58,6 +58,8 @@ import {
 import { ACTIVE_STATUS } from '../web/constants.js'
 import { DEFAULT_RATIOS } from '../web/studio/presets.js'
 import { RATIO_IDS, LIMITS, LOGS, KAGGLE_LOGIN, PROVIDER_IDS, PROVIDERS, SETTINGS, UI_STATE } from '../shared/contract.js'
+import { generationRatioIdOf } from '../shared/generation-size.js'
+import { cloudPresetOf } from '../shared/image-providers.js'
 
 const t = fallbackTranslate('zh')
 const te = fallbackTranslate('en')
@@ -67,7 +69,7 @@ const at = (offsetSec) => new Date(NOW + offsetSec * 1000).toISOString()
 const { check, summary } = createCheckRunner()
 
 await check('参数钳制符合 SPEC 第 2 节硬性约束', () => {
-  assert.equal(logic.clampSize(99999), 1536)
+  assert.equal(logic.clampSize(99999), LIMITS.width.max)
   assert.equal(logic.clampSize(1), 256)
   assert.equal(logic.clampSize(1000), 1000)
   assert.equal(logic.clampSize(253), 256, '应向上取到 8 的整数倍')
@@ -1955,6 +1957,23 @@ await check('画面比例由契约唯一登记，静态风格数据已删除', (
   assert.equal('STYLE_IDS' in contract, false, 'contract.js 不应再导出 STYLE_IDS')
 })
 
+await check('跨模型保留画幅并按目标模型推荐面积回落', () => {
+  const target = PUBLIC_PRESETS.find((item) => item.id === 'sdxl-lightning')
+  const patch = logic.presetSelectPatch(target, {
+    presetId: 'flux2-klein-4b',
+    width: 1920,
+    height: 1088,
+    steps: 4,
+    cfg: 1,
+  }, PUBLIC_PRESETS)
+  assert.equal(patch.presetId, 'sdxl-lightning')
+  assert.ok(Number.isInteger(patch.width) && Number.isInteger(patch.height))
+  assert.equal(generationRatioIdOf(patch.width, patch.height), '16:9')
+  assert.ok(patch.width * patch.height <= target.recommendedMaxPixels)
+  assert.equal(patch.width % target.sizeStep, 0)
+  assert.equal(patch.height % target.sizeStep, 0)
+})
+
 await check('切换预设按负向能力写入模型负向词层', () => {
   const lightning = { id: 'sdxl-lightning', size: 1024, steps: 4, cfg: 0, negativeHint: 'blurry, low quality, deformed, extra limbs', supportsNegative: true }
   const base = { id: 'sdxl-base', size: 1024, steps: 25, cfg: 7, negativeHint: 'blurry, low quality, deformed, extra limbs', supportsNegative: true }
@@ -2030,8 +2049,8 @@ await check('切换预设按负向能力写入模型负向词层', () => {
     { ...form, presetId: '' },
     all,
   )
-  assert.equal(oversized.width, LIMITS.width.max)
-  assert.equal(oversized.height, LIMITS.height.max)
+  assert.ok(oversized.width <= LIMITS.width.max && oversized.height <= LIMITS.height.max)
+  assert.ok(oversized.width * oversized.height <= LIMITS.size.maxPixels)
   assert.equal(oversized.steps, LIMITS.steps.max)
   assert.equal(oversized.cfg, LIMITS.cfg.max)
   assert.deepEqual(logic.presetSelectPatch(null, form, all), {})
@@ -2382,6 +2401,76 @@ await check('生成变体参数', () => {
   assert.equal(more.negativePrompt, 'blur')
 })
 
+await check('固定尺寸云端作品回填与重试保留用户原始画幅', () => {
+  const openAi = cloudPresetOf('openai', 'gpt-image-1')
+  const entry = {
+    image: { path: 'p', seed: 9, width: 1536, height: 1024 },
+    item: {
+      prompt: 'wide scene',
+      presetId: openAi.id,
+      params: {
+        prompt: 'wide scene',
+        width: 1536,
+        height: 1024,
+        requestedWidth: 1368,
+        requestedHeight: 768,
+        requestedRatioId: '16:9',
+        sizeTierId: '1k',
+        steps: 0,
+        cfg: 0,
+        seed: 9,
+      },
+    },
+  }
+  const patch = logic.iteratePatch(entry, {}, [openAi])
+  assert.equal(patch.width, 1368)
+  assert.equal(patch.height, 768)
+  const reroll = logic.rerollOverrides(entry, [openAi])
+  assert.equal(reroll.width, 1368)
+  assert.equal(reroll.height, 768)
+  const retry = logic.retryOverrides(entry.item)
+  assert.equal(retry.width, 1368)
+  assert.equal(retry.height, 768)
+})
+
+await check('已下线视频模型仍按视频参数回填，不进入图片尺寸归一化', () => {
+  const entry = {
+    image: { path: 'legacy.mp4', width: 640, height: 640 },
+    item: {
+      prompt: 'legacy motion',
+      presetId: 'retired-video-model',
+      mediaType: 'video',
+      params: { duration: 5, resolution: '768p', ratio: '16:9', width: 1280, height: 720 },
+    },
+  }
+  const patch = logic.iteratePatch(entry, { presetId: 'sdxl-lightning' }, [
+    { id: 'sdxl-lightning', size: 1024, sizeStep: 8, sizeRange: { min: 256, max: 1536, maxPixels: 2097152, step: 8 } },
+  ])
+  assert.equal(patch.mediaType, 'video')
+  assert.equal(patch.duration, 5)
+  assert.equal(patch.resolution, '768p')
+  assert.equal(patch.ratio, '16:9')
+  const reroll = logic.rerollOverrides(entry, [], [], { id: 'sdxl-lightning', size: 1024 })
+  assert.equal(reroll.duration, 5)
+  assert.equal(reroll.resolution, '768p')
+  assert.equal(reroll.ratio, '16:9')
+
+  const fixedWan = {
+    image: { path: 'legacy-fixed.mp4', width: 640, height: 640 },
+    item: {
+      prompt: 'legacy fixed motion',
+      presetId: 'retired-wan-model',
+      mediaType: 'video',
+      params: { duration: null, resolution: '', ratio: '16:9', width: 640, height: 640 },
+    },
+  }
+  const fixedPatch = logic.iteratePatch(fixedWan, { presetId: 'sdxl-lightning' }, [])
+  assert.equal(fixedPatch.mediaType, 'video')
+  assert.equal(fixedPatch.ratio, '16:9')
+  const fixedReroll = logic.rerollOverrides(fixedWan, [])
+  assert.equal(fixedReroll.ratio, '16:9')
+})
+
 // ── 阶段十五 Phase B 补修：高清放大产物的回填 / 重新生成不污染扩散参数 ──────
 const NON_DIFFUSION_PRESETS = [
   { id: 'sdxl-lightning', size: 1024, steps: 4, cfg: 0 },
@@ -2481,7 +2570,7 @@ await check('放大产物回填：父作品缺失 / 链式放大 / 普通作品�
   assert.equal(degraded.seed, '', '降级后种子恢复随机')
   assert.equal(Object.prototype.hasOwnProperty.call(degraded, 'cfg'), false, '推荐 cfg=0 时不写 cfg 0')
   assert.equal(JSON.stringify(degraded).includes('realesrgan'), false)
-  // 没有 upscaleSource 时把放大记录尺寸钳到契约上限（2048 → 1536）。
+  // 没有 upscaleSource 时把放大记录尺寸钳到契约全局上限。
   const noSourceItem = { ...fixtures.upscaleItem, upscaleSource: undefined }
   const clamped = logic.iteratePatch(
     { image: fixtures.upscaleImage, item: noSourceItem },
@@ -2489,8 +2578,8 @@ await check('放大产物回填：父作品缺失 / 链式放大 / 普通作品�
     NON_DIFFUSION_PRESETS,
     [noSourceItem],
   )
-  assert.equal(clamped.width, LIMITS.width.max, '放大后的 2048 必须钳到契约上限')
-  assert.equal(clamped.height, LIMITS.height.max)
+  assert.equal(clamped.width, 2048, '合法 2048 像素不应被新的全局绝对上限误改')
+  assert.equal(clamped.height, 2048)
   // 当前预设是专用 inpaint 权重（不能文生图）：降级时换成第一个可文生图预设。
   const fromInpaintForm = logic.iteratePatch(
     fixtures.upscaleEntry,

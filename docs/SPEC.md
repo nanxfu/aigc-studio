@@ -629,7 +629,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `presetId` | string | 可选，未知 id 回退默认预设；`upscale` 忽略该字段 |
 | `variantId` | string | 云端未传或 `auto` 使用全精度 `full`，显式量化档返回 400；云端 `quality` 为 BF16。本机提供 Q4/Q8，Klein 4B 未传/`auto`/旧 `full` 解析为 `local-q4`，另支持 `local-q8` / `quality-q4` / `quality-q8`；RealVisXL、Z-Image、Klein 9B、Qwen 本机 `full` 表示默认 Q4、`local-q8` 表示 Q8。具体档须命中实际本机资产，不静默回退 |
 | `lora` | object | 可选风格：内置 `{ id, scale? }`、HF `{ repo, weight, family?, basePresetId?, compatibleModes?, scale?, trigger? }` 或本机 `{ source: 'local', assetId, scale?, trigger? }`；只用于 `tool=generate`（含图生图/蒙版重绘）。Host 校验底座/模式，本地资产从托管记录恢复兼容范围，只允许 `local-gpu` |
-| `width` / `height` | integer | 256~1536，按 8 的倍数对齐；缺省取预设 `size`。`upscale` 传源图宽高（长边不得超过 `UPSCALE.maxInputEdge` = 2048）；`outpaint` 传扩张后画布宽高 |
+| `width` / `height` | integer | 全局绝对边界 256~3072，并按所选模型的 `executionSizeRange.step` 对齐；该范围是原生 `sizeRange` 与全部已登记 runtime plan 的交集，字段缺失时回退 `sizeRange`。模型级 `min` / `max` / `maxPixels` 更严格时优先。固定枚举云服务商会在入队时落到其真实输出尺寸。`upscale` 传源图宽高（长边不得超过 `UPSCALE.maxInputEdge` = 2048）；`outpaint` 传扩张后画布宽高 |
 | `steps` | integer | 1~60；缺省取预设 `steps` |
 | `cfg` | number | 0~20；缺省取预设 `cfg` |
 | `seed` | integer | 0~2147483647；省略则随机。多张时第 `i` 张为 `seed + i` |
@@ -1321,7 +1321,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 ```
 
 - `prompt` **恒为英文**，不随 `locale` 变化；`negative` 也恒为英文。
-- `ratioId` 只取契约 `RATIO_IDS`（`1:1` / `16:9` / `9:16` / `4:3` / `3:4`），模型无法判断时为空串；不再有风格字段。
+- `ratioId` 只取契约 `RATIO_IDS`（`1:1` / `16:9` / `9:16` / `4:3` / `3:4` / `3:2` / `2:3` / `21:9`），模型无法判断时为空串；不再有风格字段。
 - `negative`：仅在 `negativePromptActive(preset, cfg)` 为 true 时可能非空，否则**必须为空串**（避免把无效参数带进表单）；长度受 `LIMITS.negativePrompt.maxChars` 限制。
 - `summary`：给用户确认用的本轮画面概述（UI 语言），只进界面、不发给生图模型；截断到 `INTENT.summaryMaxChars`。
 - `clarify`：`null` 或 `{ "question": string, "options": string[] }`。`question` ≤ `INTENT.clarifyQuestionMaxChars`；`options` 去重后 2~4 条、每条 ≤ `INTENT.clarifyOptionMaxChars`，不足 2 条时整条丢弃。澄清轮仍必须给出草稿 `prompt`，不再要求空提示词。
@@ -1671,8 +1671,8 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 | `prompt` | string | 是 | 画面描述，建议英文，不超过 2000 字符 |
 | `negativePrompt` | string | 否 | 排除项（反向提示词）。只在所选模型真的消费负向词且 `CFG > 0` 时生效；`CFG=0` 的极速模型或不支持负向词的模型会忽略它，需要排除内容时改用正面描述 |
 | `presetId` | string | 否 | 预设 id（枚举来自契约 `PRESETS` 剔除 `inpaintOnly` 专用重绘权重），默认 `sdxl-lightning`；具体写法与专长见工具描述里的模型库 |
-| `width` | integer | 否 | 宽度 256–1536，默认取预设 |
-| `height` | integer | 否 | 高度 256–1536，默认取预设 |
+| `width` | integer | 否 | 全局边界 256–3072，默认取预设；Host/Worker 继续按模型 `sizeRange` 与 `maxPixels` 收束 |
+| `height` | integer | 否 | 全局边界 256–3072，默认取预设；Host/Worker 继续按模型 `sizeRange` 与 `maxPixels` 收束 |
 | `steps` | integer | 否 | 采样步数 1–60，默认取预设 |
 | `cfg` | number | 否 | CFG 0–20，默认取预设 |
 | `seed` | integer | 否 | 随机种子，省略则随机 |
@@ -1709,7 +1709,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 | :--- | :--- | :---: | :--- |
 | `items` | array | 是 | 任务列表，1–`LIMITS.batch.maxItems`（8）条；每项 `{ prompt(必填), negativePrompt?, seed?, saveTo? }`，`additionalProperties: false` |
 | `presetId` | string | 否 | 公共预设 id（枚举来自契约 `PRESETS` 剔除 `inpaintOnly` 专用重绘权重），默认 `sdxl-lightning` |
-| `width` / `height` | integer | 否 | 公共宽高 256–1536，默认取预设 |
+| `width` / `height` | integer | 否 | 公共宽高 256–3072，默认取预设；模型级范围与总像素上限同样生效 |
 | `steps` | integer | 否 | 公共采样步数 1–60，默认取预设 |
 | `cfg` | number | 否 | 公共 CFG 0–20，默认取预设 |
 | `waitSeconds` | integer | 否 | **本次调用的总等待预算**（0–600，默认 90），不是每条任务的预算；预算用尽后返回未完成任务 `jobId`，任务仍在后台继续 |
@@ -1983,10 +1983,10 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 
 1. **宽高编辑草稿**：宽 / 高输入框的编辑过程只维护本地草稿，失焦或按 `Enter` 才归一化写回表单；清空或纯空白
    失焦时恢复修改前的合法值（例如 `800`），不会因 `Number('') === 0` 静默跳成契约下限 `256`。输入有效数字
-   但越界或不是 `8` 的整数倍时，仍按契约边界钳制并对齐 `LIMITS.width.step`。
-2. **比例高亮语义**：比例高亮按约分后的长宽比匹配（`ratioIdOf()`），不再要求像素精确相等——在 `1:1` 比例下点档位
+   但越界或未按当前模型 `sizeRange.step` 对齐时，按模型边界与总像素面积归一化。
+2. **比例高亮语义**：比例高亮按归一化宽高比匹配（`ratioIdOf()`），不再要求像素精确相等——在 `1:1` 比例下点档位
    `768` / `1152` 同样高亮 `1:1`，`800 × 600` 高亮 `4:3`；比例高亮始终是当前尺寸的匹配反馈。
-3. **文案与边界单一来源**：自定义宽高的边界说明从 `LIMITS.width` 注入（`formatText`），不写死数字；窄屏下
+3. **文案与边界单一来源**：自定义宽高由 `shared/generation-size.js` 把全局、模型与云端边界求交后驱动；窄屏下
    「宽 × 高」保持单行不溢出。
 4. **尺寸控件收口**：宽高输入与档位选择都在「画面设置」内，不再出现在「高级设置」；「高级设置」只保留采样参数
    （步数 / 引导强度 / 随机种子）与当前模型可用时的排除项。
@@ -2001,8 +2001,12 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
    默认 `CFG=0` 的极速模型与不支持负向词的 `flux2-klein-4b` 默认不显示排除项；抬高 CFG 后出现，回到默认后再隐藏。
    隐藏时不渲染、不提交，避免「填了但后端忽略」；首次把 CFG 从不可用抬到可用且模型推荐词非空时，自动补上推荐负向词。
 3. **画面设置与参考图互斥**：有参考图时不再渲染比例 / 档位 / 宽高控件，只在标题右侧显示尺寸读数，并在正文说明
-   「出图尺寸跟随参考图 {size}」；没有宽高信息时显示「出图尺寸跟随参考图」。文生图时结构为：5 个画幅比例 →
-   分辨率档位（长边，取当前预设 `sizeOptions`，短边按比例换算并对齐 8px）→「自定义宽高」折叠（草稿 + 失焦 / 回车提交）。
+   「出图尺寸跟随参考图 {size}」；没有宽高信息时显示「出图尺寸跟随参考图」。文生图时结构为：8 个画幅比例 →
+   独立清晰度档位（1K / 1.5K / 2K，按目标面积、当前画幅、模型 `executionSizeRange` / `recommendedMaxPixels` 实时换算）→
+   「自定义宽高」折叠（草稿 + 失焦 / 回车提交）。未通过模型推荐面积或执行边界验证的档位禁用，并在控件下方给出可读原因。
+   OpenAI、fal.ai 与 SiliconFlow 固定枚举模型逐个展示其实际支持的固定尺寸（同一比例可保留多个官方尺寸），隐藏无意义的档位和自由宽高；入队参数先规范化到真实输出尺寸，同时在任务参数里保留 `requestedWidth` / `requestedHeight` / `requestedRatioId` / `sizeTierId`，供历史回填和重试恢复用户原始选择。
+
+   本机 GPU 在 `>1.2MP` 首次请求时串行重启 `sd-server` 并启用文本编码器 CPU 执行；远端 Diffusers 同时启用幂等 VAE tiling/slicing。多图仍按 batch=1 逐张执行，高分图片之间释放 CUDA 分配器缓存。
 4. **生成张数提权**：生成张数 1~4 改为页脚左侧带「张数」标签的分段选择器；立即生成按钮下方常驻规格摘要
    「`1024 × 1024 · 1:1 · 2 张`」，有参考图时补「参考图」，提示词为空时显示「先写画面描述」。
 5. **高级设置自解释**：折叠态标题右侧显示读数摘要（如「4 步 · CFG 0 · 随机种子」）；随机种子输入框旁提供
@@ -2312,8 +2316,8 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
    点击胶片条回填或「重新生成」时先按 `item.sourceImage` 在已加载历史里回溯父作品的真实扩散参数
    （最多 8 层、防成环；跳过裸导入父作品）；父作品不在已加载分页或被删除时走降级补丁——只保留
    有效提示词 / 排除项、尺寸取 `upscaleSource`（或钳到契约上限）、步数 / CFG 取当前表单或第一个
-   可文生图预设的推荐值。**任何情况下都不会把 `realesrgan-x2plus`、`steps: 0` 或放大后
-   （>1536px）的尺寸写进左栏表单或发成「重新生成」请求。**
+   可文生图预设的推荐值。**任何情况下都不会把 `realesrgan-x2plus`、`steps: 0` 或超过当前模型
+   `sizeRange` / `recommendedMaxPixels` 的放大后尺寸写进左栏表单或发成「重新生成」请求。**
 2. **扩图画布（`outpaint`，canvas 形态）**：动作坞点「扩图」进入画布态（与局部涂抹互斥，一次只开一个工具）。
    - **比例胶囊**：顶部固定「四边扩 20%（默认）」「16:9」「9:16」「4:3」四项，切换即重算画布；
      四边扩 = 画布尺寸 ×1.2、通常四边都有留白；目标画幅模式下内容等比放入后只在一个轴上加留白，

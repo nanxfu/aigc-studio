@@ -25,6 +25,13 @@
 import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
+import {
+  generationSizeForRatio,
+  generationTierIdForSize,
+  normalizeGenerationSize,
+  tierGenerationSize,
+  tierGenerationSizeForAspect,
+} from '../../../shared/generation-size.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'
 import { negativePromptActive, promptMaxCharsOf, stepModeOf } from '../../../shared/models-guide.js'
 import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
@@ -32,6 +39,7 @@ import { providerVariantPatch } from '../../../shared/variants.js'
 
 import { enhancePromptRequest } from '../../api/resources.js'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
+import { formatText } from '../../logic/format.js'
 import {
   creativeSnapshotOf,
   draftIdentityOf,
@@ -51,7 +59,6 @@ import {
 import { buildGenerateBody, presetLabelOf } from '../../logic/generate.js'
 import {
   creationModeOf,
-  customSizePatch,
   detectCjk,
   effectivePresetForVariant,
   hintOf,
@@ -430,9 +437,18 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       : provider
     writeSavedPreset(targetProvider, next.id)
     writeSavedModePreset(next.mediaType === 'video' ? 'video' : 'image', next.id)
+    const previousSize = [formRef.current.width, formRef.current.height]
     const selectedBase = applyNegativePatch(formRef.current, presetSelectPatch(next, formRef.current, presets))
     const selected = supportsControlNetOf(next) ? selectedBase : { ...selectedBase, control: null }
     const updated = alignFixedSampling(next, { ...selected, ...providerVariantPatch(next, selected, targetProvider, localGpu) }, targetProvider)
+    if (ui && typeof ui.showToast === 'function'
+      && (Number(updated.width) !== Number(previousSize[0]) || Number(updated.height) !== Number(previousSize[1]))) {
+      ui.showToast(formatText(t('studio.toast.sizeAdjusted'), {
+        from: `${previousSize[0]} × ${previousSize[1]}`,
+        to: `${updated.width} × ${updated.height}`,
+        model: next.label || next.short || next.id,
+      }))
+    }
     formRef.current = updated
     setForm(updated)
   }
@@ -1183,7 +1199,31 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     const ratio = DEFAULT_RATIOS.find((item) => item.id === id)
     if (!ratio) return
-    const size = ratioToSize(ratio)
+    const preset = presets.find((item) => item.id === formRef.current.presetId) || null
+    const tierId = generationTierIdForSize(
+      formRef.current.width,
+      formRef.current.height,
+      preset,
+      { availableOnly: true },
+    )
+    const tierSize = preset ? tierGenerationSize(id, tierId, preset) : null
+    const size = tierSize || ratioToSize(ratio)
+    patchForm({ ratio: '', width: size.width, height: size.height })
+  }
+
+  /** 只改尺寸档位，保持当前画幅比例；比例无法识别时回落到 1:1。 */
+  function applyResolutionTier(tierId) {
+    const currentPreset = presets.find((item) => item.id === formRef.current.presetId) || null
+    if (!currentPreset || Array.isArray(currentPreset.sizeVariants)) return
+    const ratioId = ratioIdOf(formRef.current.width, formRef.current.height)
+    const size = ratioId
+      ? tierGenerationSize(ratioId, tierId, currentPreset)
+      : tierGenerationSizeForAspect(
+          Number(formRef.current.width) / Number(formRef.current.height),
+          tierId,
+          currentPreset,
+        )
+    if (!size || !size.available) return
     patchForm({ ratio: '', width: size.width, height: size.height })
   }
 
@@ -1236,7 +1276,10 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     const ratio = DEFAULT_RATIOS.find((item) => item.id === intent.ratioId)
     if (ratio) {
-      const size = ratioToSize(ratio)
+      const currentPreset = presets.find((item) => item.id === formRef.current.presetId) || null
+      const size = currentPreset
+        ? generationSizeForRatio(ratio.id, currentPreset, formRef.current.width, formRef.current.height)
+        : ratioToSize(ratio)
       patch.width = size.width
       patch.height = size.height
     }
@@ -1249,7 +1292,15 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
 
   /** 自定义宽/高输入：只改对应一边，边界与步长由 customSizePatch 钳制。 */
   function applyCustomSize(partial) {
-    patchForm(customSizePatch(partial))
+    const currentPreset = presets.find((item) => item.id === formRef.current.presetId) || null
+    const current = formRef.current
+    const input = partial && typeof partial === 'object' ? partial : {}
+    const size = normalizeGenerationSize(
+      Object.prototype.hasOwnProperty.call(input, 'width') ? input.width : current.width,
+      Object.prototype.hasOwnProperty.call(input, 'height') ? input.height : current.height,
+      currentPreset || {},
+    )
+    patchForm({ width: size.width, height: size.height })
   }
 
   function dismissRefineNotice() {
@@ -1486,7 +1537,14 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       const matchedRatio = matchRatioIdForDimensions(item.width, item.height)
       const ratioObj = DEFAULT_RATIOS.find((entry) => entry.id === matchedRatio)
       if (ratioObj) {
-        const size = ratioToSize(ratioObj)
+        const size = targetPreset
+          ? generationSizeForRatio(
+              ratioObj.id,
+              targetPreset,
+              formRef.current.width,
+              formRef.current.height,
+            )
+          : ratioToSize(ratioObj)
         patch.ratio = ''
         patch.width = size.width
         patch.height = size.height
@@ -1565,6 +1623,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     negativeLayers: form.negativeLayers,
     englishPromptHint,
     applyRatio,
+    applyResolutionTier,
     applyCustomSize,
     applyCfg,
     resetSeed,

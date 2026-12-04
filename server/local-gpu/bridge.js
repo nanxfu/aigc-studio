@@ -16,11 +16,13 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 
 import { LIMITS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
+import { generationSizePolicyOf, normalizeGenerationSize } from '../../shared/generation-size.js'
 import { DEFAULT_PRESET, PRESETS } from '../../shared/models.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { generationPreviewOf } from '../../shared/generation-preview.js'
 import { resolveLocalGpuModel } from './config.js'
 import { imageSizeOf, normalizeMaskImage, resizePngPreview } from './mask.js'
+import { LOCAL_GPU_HIGH_RESOLUTION_PIXELS, localGpuClipOnCpuConfigured } from './runtime.js'
 import { createLogger } from '../log.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan } from '../runtime-plans.js'
@@ -81,6 +83,7 @@ function modelConstraintsOf(presetId) {
   return {
     preset,
     sizeStep: preset?.sizeStep ?? LIMITS.width.step,
+    sizePolicy: generationSizePolicyOf(preset || {}),
     promptMaxChars: preset?.promptMaxChars ?? LIMITS.prompt.maxChars,
     stepsRange: preset?.stepsRange ?? { min: LIMITS.steps.min, max: LIMITS.steps.max },
     cfgRange: preset?.cfgRange ?? { min: LIMITS.cfg.min, max: LIMITS.cfg.max },
@@ -315,11 +318,14 @@ export function buildSdRequest(payload, {
   const width = Math.round(finiteNumber(task.width) ?? 0)
   const height = Math.round(finiteNumber(task.height) ?? 0)
   const steps = Math.round(finiteNumber(task.steps) ?? 0)
-  if (width < 64 || width > 4096 || height < 64 || height > 4096) {
-    return { ok: false, status: 400, code: 'invalid_request', message: '本机 GPU 画幅必须在 64~4096 之间' }
-  }
+  const normalizedSize = normalizeGenerationSize(width, height, constraints.preset || {})
   if (width % constraints.sizeStep || height % constraints.sizeStep) {
     return invalidRequest(`画幅宽高必须是 ${constraints.sizeStep} 的倍数`)
+  }
+  if (normalizedSize.width !== width || normalizedSize.height !== height) {
+    return invalidRequest(
+      `画幅超出当前模型范围（允许最长边 ${constraints.sizePolicy.max}px、最多 ${constraints.sizePolicy.maxPixels} 像素）`,
+    )
   }
   if (steps < constraints.stepsRange.min || steps > constraints.stepsRange.max) {
     return invalidRequest(`本机 GPU 步数必须在 ${constraints.stepsRange.min}~${constraints.stepsRange.max} 之间`)
@@ -602,6 +608,7 @@ export function createLocalGpuBridge({
   onShutdown = null,
   onEnsureModel = null,
   onEnsureControlNet = null,
+  onEnsureClipOnCpu = null,
   onOomDowngrade = null,
   resolveModel = null,
   ensureLora = null,
@@ -725,6 +732,10 @@ export function createLocalGpuBridge({
       hasControlNet: wantsControl || Boolean(currentConfig?.controlNetPath),
     })
     if (!parsed.ok) return parsed
+    const highResolution = parsed.request.width * parsed.request.height > LOCAL_GPU_HIGH_RESOLUTION_PIXELS
+    if (highResolution && parsed.request.vae_tiling_params) {
+      parsed.request.vae_tiling_params.enabled = true
+    }
     if (wantsControl !== Boolean(currentConfig?.controlNetPath)) {
       try {
         const switched = await onEnsureControlNet(wantsControl, resolvedModel || {
@@ -743,6 +754,41 @@ export function createLocalGpuBridge({
           status: 400,
           code: error?.code === 'local_model_missing' ? 'local_model_missing' : 'local_model_prepare_failed',
           message: String(error?.message ?? error).slice(0, 900),
+        }
+      }
+    }
+    if (highResolution && !localGpuClipOnCpuConfigured(currentConfig)) {
+      const canSwitch = typeof onEnsureClipOnCpu === 'function'
+        || typeof currentRuntime?.enableClipOnCpuForHighResolution === 'function'
+      if (!canSwitch) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'capability_missing',
+          message: '高分本机生成需要将文本编码器移到 CPU，但当前运行器未提供进程切换能力',
+        }
+      }
+      try {
+        const switched = typeof onEnsureClipOnCpu === 'function'
+          ? await onEnsureClipOnCpu(resolvedModel || {
+              presetId: effectivePresetId,
+              variantId,
+              modelPath: currentConfig?.modelPath || '',
+            })
+          : typeof currentRuntime?.enableClipOnCpuForHighResolution === 'function'
+            ? await currentRuntime.enableClipOnCpuForHighResolution()
+            : null
+        if (switched?.runtime) currentRuntime = switched.runtime
+        if (switched?.config) currentConfig = switched.config
+        if (!localGpuClipOnCpuConfigured(currentConfig)) {
+          throw new Error('高分模式未启用文本编码器 CPU 卸载')
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          status: 500,
+          code: 'local_model_prepare_failed',
+          message: `高分本机显存保护准备失败：${String(error?.message ?? error).slice(0, 900)}`,
         }
       }
     }

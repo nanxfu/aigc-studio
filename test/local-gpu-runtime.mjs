@@ -35,6 +35,10 @@ import {
 import {
   buildServerArgs,
   decideLocalGpuTuning,
+  disposeLocalGpuRuntimes,
+  getLocalGpuRuntime,
+  LOCAL_GPU_HIGH_RESOLUTION_PIXELS,
+  localGpuClipOnCpuConfigured,
   localGpuBudgetOf,
   nextOomTuning,
   resolveLocalGpuTuning,
@@ -121,6 +125,14 @@ async function main() {
     check('线程数归一', good.config.threads === 8, String(good.config.threads))
     check('默认按硬件自动选择权重后端', good.config.paramsBackend === 'auto', good.config.paramsBackend)
     check('默认按显存自动决定 VAE tiling', good.config.vaeTiling === null, String(good.config.vaeTiling))
+    check('默认不在低分请求强制文本编码器 CPU', good.config.clipOnCpu === false, String(good.config.clipOnCpu))
+    const explicitClip = normalizeLocalGpuConfig({ serverPath, modelPath, vaePath, clipOnCpu: true }, { baseDir: dir })
+    check(
+      '显式高分文本编码器 CPU 策略进入配置签名',
+      explicitClip.ok
+        && localGpuClipOnCpuConfigured(explicitClip.config)
+        && localGpuSignatureOf(explicitClip.config) !== localGpuSignatureOf(good.config),
+    )
     const qwenFiles = Object.fromEntries(['modelPath', 'vaePath', 'llmPath', 'llmVisionPath'].map(key => [key, join(dir, `${key}.bin`)]))
     for (const file of Object.values(qwenFiles)) await writeFile(file, '')
     const savedQwen = await saveLocalGpuConfig({ root: dir, env: {}, patch: {
@@ -492,7 +504,47 @@ async function main() {
   check('只监听回环地址', argText.includes('--listen-ip 127.0.0.1') && argText.includes('--listen-port 17860'))
   check('磁盘权重后端', argText.includes('--params-backend disk'))
   check('VAE tiling 与 8 线程', argText.includes('--vae-tiling') && argText.includes('-t 8'))
+  const clipArgs = buildServerArgs({ ...baseConfig, clipOnCpu: true }, { port: 1 })
+  check(
+    '高分文本编码器 CPU 策略只追加一次兼容参数',
+    clipArgs.filter((arg) => arg === '--clip-on-cpu').length === 1,
+    clipArgs.join(' '),
+  )
+  const explicitBackendClipArgs = buildServerArgs({
+    ...baseConfig,
+    clipOnCpu: true,
+    extraArgs: ['--backend', 'te=cpu,diffusion=Vulkan0'],
+  }, { port: 1 })
+  check(
+    '显式 te=cpu 后端分配不与兼容参数重复',
+    !explicitBackendClipArgs.includes('--clip-on-cpu'),
+    explicitBackendClipArgs.join(' '),
+  )
   check('空闲 300 秒释放权重', argText.includes('--weight-residency-ttl 300'))
+  const runtimeCacheOptions = {
+    statePath: join(tmpdir(), `aigc-runtime-cache-${process.pid}`),
+  }
+  const clipRuntimeA = getLocalGpuRuntime(
+    { ...baseConfig, clipOnCpu: false },
+    runtimeCacheOptions,
+  )
+  const clipRuntimeB = getLocalGpuRuntime(
+    { ...baseConfig, clipOnCpu: true },
+    runtimeCacheOptions,
+  )
+  const widthRuntime = getLocalGpuRuntime(
+    { ...baseConfig, width: 2048, height: 1152 },
+    runtimeCacheOptions,
+  )
+  const offloadSignature = localGpuSignatureOf({ ...baseConfig, offloadToCpu: true })
+  check(
+    'clip/offload/尺寸参与不同运行实例的缓存键',
+    clipRuntimeA !== clipRuntimeB
+      && clipRuntimeA !== widthRuntime
+      && offloadSignature !== localGpuSignatureOf(baseConfig)
+      && localGpuSignatureOf({ ...baseConfig, clipOnCpu: true }) !== localGpuSignatureOf(baseConfig),
+  )
+  await disposeLocalGpuRuntimes()
   const existingModelHeadroom = evaluateModelDiskHeadroom({ modelExists: true, freeBytes: 2 * 1024 ** 3 })
   check('已有模型：剩余 2 GB 不应因模型体积被拒绝', existingModelHeadroom.ok === true)
   const lowHeadroom = evaluateModelDiskHeadroom({ modelExists: true, freeBytes: 256 * 1024 ** 2 })
@@ -1107,9 +1159,11 @@ async function main() {
     },
     logsSince: () => ({ lines: ['line-1', 'line-2'], next: 2 }),
   }
+  let bridgeConfig = { modelPath: 'D:\\aigc-local\\models\\model.gguf', idleTimeoutSec: 300 }
+  let clipOnCpuSwitches = 0
   const bridge = createLocalGpuBridge({
     runtime: fakeRuntime,
-    config: { modelPath: 'D:\\aigc-local\\models\\model.gguf', idleTimeoutSec: 300 },
+    config: bridgeConfig,
     token: 'test-token',
     resolveModel: (presetId) => {
       if (presetId === 'flux2-klein-4b') {
@@ -1136,6 +1190,11 @@ async function main() {
     onEnsureModel: async (_presetId, resolved) => {
       ensureCalls.push(resolved)
       return null
+    },
+    onEnsureClipOnCpu: async () => {
+      clipOnCpuSwitches += 1
+      bridgeConfig = { ...bridgeConfig, clipOnCpu: true }
+      return { runtime: fakeRuntime, config: bridgeConfig }
     },
   })
   const endpointUrl = await bridge.start()
@@ -1165,6 +1224,32 @@ async function main() {
     check('协议桥接受提交', submit.job_id === 'j_abcd1234-01', submit.job_id)
     await new Promise((resolve) => setTimeout(resolve, 30))
     check('提交到 sd-server 的请求已映射', submitted?.sample_params?.sample_steps === 4, JSON.stringify(submitted?.sample_params ?? {}))
+    check('普通 1K 请求不触发文本编码器 CPU 重启', clipOnCpuSwitches === 0, String(clipOnCpuSwitches))
+
+    const highResTask = {
+      ...payloadOf().tasks[0],
+      width: 1536,
+      height: 1024,
+    }
+    const highRes = await fetch(`${endpointUrl}/generate`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify(payloadOf({ jobId: 'j_high_res_clip_1', tasks: [highResTask] })),
+    }).then((res) => res.json())
+    await until('高分请求准备 clip-on-cpu', () => clipOnCpuSwitches === 1 && submitted?.vae_tiling_params?.enabled === true)
+    check(
+      '高分请求重启到 TE CPU 并强制 VAE tiling',
+      highRes.job_id === 'j_high_res_clip_1'
+        && 1536 * 1024 > LOCAL_GPU_HIGH_RESOLUTION_PIXELS
+        && submitted?.vae_tiling_params?.enabled === true,
+      JSON.stringify({ switches: clipOnCpuSwitches, tiling: submitted?.vae_tiling_params?.enabled }),
+    )
+    await fetch(`${endpointUrl}/generate`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' },
+      body: JSON.stringify(payloadOf({ jobId: 'j_high_res_clip_2', tasks: [highResTask] })),
+    })
+    check('后续高分请求复用 TE CPU 进程', clipOnCpuSwitches === 1, String(clipOnCpuSwitches))
 
     const repeat = await fetch(`${endpointUrl}/generate`, {
       method: 'POST',

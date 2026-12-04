@@ -187,6 +187,7 @@ IMPORT_CHECK_MODULES = ("torch", "diffusers", "transformers", "accelerate", "pef
 # （`d.REFERENCE_IMAGE_FORMATS` 这类外部引用保持不变）。loader 白名单与垫图能力不在这里
 # 维护：唯一真源是 `worker/inference/registry.py`，见下面的 `LOADERS`。
 from worker.inference.reference_codec import REFERENCE_IMAGE_FORMATS  # noqa: E402
+from worker.inference import quant_accel  # noqa: E402
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 异步 job 协议（0.5.0）
@@ -1301,6 +1302,7 @@ def ensure_control_pipeline():
             return pipe
         base_pipe = STATE.pipe
         base_spec = STATE.pipeline_spec if isinstance(STATE.pipeline_spec, dict) else {}
+        cpu_offload_effective = bool(STATE.cpu_offload_effective)
         existing_controlnet = STATE.controlnet
         existing_key = STATE.controlnet_key
     if base_pipe is None:
@@ -1315,13 +1317,19 @@ def ensure_control_pipeline():
     weights = limits.get("weights") if isinstance(limits, dict) else None
     weights = weights if isinstance(weights, dict) else {}
     controlnet_key = f"{weights.get('repo')}@{weights.get('revision')}"
+    base_unet = getattr(base_pipe, "unet", None)
+    base_dtype = getattr(base_unet, "dtype", None)
+    dtype = base_dtype if isinstance(base_dtype, torch.dtype) else (
+        torch.float16 if torch.cuda.is_available() else torch.float32
+    )
+    use_cpu_offload = bool(
+        cpu_offload_effective
+        or base_spec.get("cpuOffload") is True
+        or getattr(base_unet, "_hf_hook", None) is not None
+    )
     controlnet = existing_controlnet if existing_key == controlnet_key and existing_controlnet is not None else None
     if controlnet is None:
         alias = _controlnet_alias_dir(weights)
-        base_dtype = getattr(getattr(base_pipe, "unet", None), "dtype", None)
-        dtype = base_dtype if isinstance(base_dtype, torch.dtype) else (
-            torch.float16 if torch.cuda.is_available() else torch.float32
-        )
         log(f"[load] 首次 ControlNet：加载 {controlnet_key or 'SDXL Union ProMax'}")
         try:
             controlnet = ControlNetUnionModel.from_pretrained(
@@ -1336,12 +1344,26 @@ def ensure_control_pipeline():
             raise LoadError(f"ControlNet Union 权重加载失败：{short(exc)}") from exc
         controlnet.eval()
 
+    if not use_cpu_offload:
+        target_device = getattr(base_unet, "device", None) or getattr(base_pipe, "device", None)
+        if target_device is not None and getattr(target_device, "type", None) != "meta":
+            try:
+                controlnet = controlnet.to(device=target_device, dtype=dtype)
+            except Exception as exc:
+                if _is_oom(exc):
+                    raise
+                raise LoadError(f"ControlNet 权重迁移至 {target_device} 失败：{short(exc)}") from exc
+
     log("[load] 从已加载 SDXL 底座派生 ControlNet 管线（不复制 unet/vae/文本编码器）")
     try:
         pipe = StableDiffusionXLControlNetUnionPipeline.from_pipe(
             base_pipe,
             controlnet=controlnet,
         )
+        if use_cpu_offload:
+            offload = getattr(pipe, "enable_model_cpu_offload", None)
+            if callable(offload):
+                offload()
         pipe = _apply_pipeline_accel(pipe)
     except Exception as exc:
         if _is_oom(exc):
@@ -1725,6 +1747,15 @@ def run_task(  # noqa: ANN001
             "height": task["height"],
             "generator": generator,
         }
+    guard_width, guard_height = (
+        reference_image.size if reference_image is not None else (task["width"], task["height"])
+    )
+    quant_accel.enable_high_resolution_vae_guard(
+        target_pipe,
+        guard_width,
+        guard_height,
+        log=log,
+    )
     # 随机数生成器必须与 pipeline 实际执行设备一致：device_map 分层装载（Flux.2）时
     # 执行设备可能是 cpu，用 cuda generator 会报 "Cannot generate a cpu tensor from a generator of type cuda"。
     try:
@@ -1930,7 +1961,7 @@ def run_tasks(
     """
     results: list[dict] = []
     preview_kwargs = {"on_preview": on_preview} if on_preview is not None else {}
-    for task in tasks:
+    for index, task in enumerate(tasks):
         with STATE_LOCK:
             STATE.last_active = time.time()
         if on_step is not None and task.get("steps"):
@@ -1964,6 +1995,13 @@ def run_tasks(
                 on_progress(results)
             except Exception as exc:  # pragma: no cover - 进度回调不应影响出图
                 log(f"[job] WARN 进度回调失败：{short(exc)}")
+        # High-resolution tasks stay batch=1. Release allocator cache between
+        # images so reserved decode blocks do not accumulate into the next peak;
+        # loaded model weights stay resident.
+        if index + 1 < len(tasks) and quant_accel.is_high_resolution_generation(
+            task.get("width"), task.get("height")
+        ):
+            free_cuda_cache()
     return results
 
 

@@ -10,6 +10,7 @@
 
 import assert from 'node:assert/strict'
 import { LIMITS, presetById, publicPresets } from '../shared/contract.js'
+import { generationSizeForRatio } from '../shared/generation-size.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { assertStructure, collectText, findNodes, findClass, textareaOfClass, createTestClient } from './helpers/render.mjs'
 import {
@@ -929,19 +930,20 @@ await check('渲染：单轨 Agent 状态流（SSE 提案 / 澄清 / 张数 / �
     await client.rerenderRaw()
 
     // 按此生成：提示词 / 张数 / 比例尺寸 / 排除项进入覆盖项，并回填表单。
+    const intentSize = generationSizeForRatio('16:9', realvis, 1024, 1024)
     await latest.chat.generateIntent(latest.chat.messages[1])
     assert.deepEqual(calls.generates, [{
       prompt: proposal.prompt,
       count: 2,
       negativePrompt: 'blurry, low quality',
-      width: 1280,
-      height: 720,
+      width: intentSize.width,
+      height: intentSize.height,
     }], '生成覆盖项应带编辑后的张数与比例尺寸')
     assert.deepEqual(calls.patches.at(-1), {
       prompt: proposal.prompt,
       count: 2,
-      width: 1280,
-      height: 720,
+      width: intentSize.width,
+      height: intentSize.height,
       negative: 'blurry, low quality',
     }, '确认卡参数应回填表单')
 
@@ -1121,11 +1123,12 @@ await check('渲染：带入参数面板写入真实表单（useStudio + handoff
     assert.equal(latest.studio.form.form.presetId, 'realvis-v5')
     assert.equal(latest.studio.form.negativeActive, true)
     const message = { prompt: '  rainy street, neon lights  ', ratioId: '16:9', negative: 'blurry', count: 3, kind: 'intent' }
+    const handoffSize = generationSizeForRatio('16:9', realvis, 1024, 1024)
     assert.equal(latest.studio.chat.handoffIntent(message), true, '带入成功应返回 true')
     await client.rerenderRaw()
     assert.equal(latest.studio.form.form.prompt, 'rainy street, neon lights', '提示词去空白后写入表单')
-    assert.equal(latest.studio.form.form.width, 1280, '比例换算成宽高')
-    assert.equal(latest.studio.form.form.height, 720)
+    assert.equal(latest.studio.form.form.width, handoffSize.width, '比例按当前档位与模型能力换算宽高')
+    assert.equal(latest.studio.form.form.height, handoffSize.height)
     assert.equal(latest.studio.form.form.count, 3, '张数写入表单')
     assert.equal(latest.studio.form.form.negative, 'blurry', '负向词可用时写入表单')
     assert.equal(latest.studio.ui.handoffReceipt.count, 3, '交接确认反映实际带入张数')
@@ -1145,6 +1148,22 @@ await check('渲染：带入参数面板写入真实表单（useStudio + handoff
     latest.studio.form.patchForm({ prompt: 'Edited draft' })
     await client.rerenderRaw()
     assert.equal(latest.studio.ui.handoffReceipt, null, '开始改写即收起交接确认')
+
+    // 灵感一键做同款也走同一套档位换算，不再回落到固定 1280×720。
+    const inspirationSize = generationSizeForRatio(
+      '16:9',
+      preset,
+      latest.studio.form.form.width,
+      latest.studio.form.form.height,
+    )
+    const inspiration = latest.studio.form.applyInspirationItem(
+      { prompt: 'inspiration frame', width: 1600, height: 900, baseModel: 'SDXL' },
+      { switchModel: false, applyFrame: true },
+    )
+    await client.rerenderRaw()
+    assert.equal(inspiration.ratioId, '16:9')
+    assert.equal(latest.studio.form.form.width, inspirationSize.width)
+    assert.equal(latest.studio.form.form.height, inspirationSize.height)
   } finally {
     client.unmount()
   }
@@ -1404,7 +1423,7 @@ await check('渲染：胶卷点击回填参数、草稿托管与新建创作边�
     // 新建创作：清提示词 / 固定 seed，负向层回到当前预设默认，保留模型与画幅。
     form().applyRatio('16:9')
     await client.rerenderRaw()
-    assert.equal(form().form.width, 1280)
+    assert.equal(form().form.width, 1368)
     form().newCreation()
     await client.rerenderRaw()
     assert.equal(form().form.prompt, '', '新建创作清空提示词')
@@ -1414,8 +1433,8 @@ await check('渲染：胶卷点击回填参数、草稿托管与新建创作边�
     assert.equal(form().form.negative, '', 'CFG=0 的预设默认不启用负向词')
     assert.deepEqual(form().form.negativeLayers, { model: '', user: '' })
     assert.equal(form().form.presetId, 'sdxl-lightning', '保留当前模型预设')
-    assert.equal(form().form.width, 1280, '保留当前画幅比例（宽）')
-    assert.equal(form().form.height, 720, '保留当前画幅比例（高）')
+    assert.equal(form().form.width, 1368, '保留当前画幅比例（宽）')
+    assert.equal(form().form.height, 768, '保留当前画幅比例（高）')
     assert.equal(form().tuning, null, '清除微调来源标记')
     assert.equal(form().dirty, false, '新建创作后是干净状态')
     assert.ok(latest.studio.ui.toast && latest.studio.ui.toast.text.includes('已开始新的创作'), '新建创作应给轻提示')
@@ -1518,7 +1537,7 @@ await check('渲染：意图纯函数（history / 澄清 / 模型建议归一）
     assert.equal(pure.intentModelHint({ presetId: 'flux2-klein-4b', reason: '  ' }, 'sdxl-lightning'), null)
     // 比例归一：只认契约比例。
     assert.equal(pure.intentRatio('16:9'), '16:9')
-    assert.equal(pure.intentRatio('21:9'), '')
+    assert.equal(pure.intentRatio('21:9'), '21:9')
   } finally {
     client.unmount()
   }

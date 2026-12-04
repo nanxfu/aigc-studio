@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { LIMITS } from '../shared/contract.js'
+import { cloudPresetOf } from '../shared/image-providers.js'
 import {
   cancelJob as cancelJobRequest,
   cancelKaggleLogin,
@@ -1829,9 +1830,14 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     selectPreset: () => {},
     ratioId: '1:1',
     applyRatio: (id) => calls.ratio.push(id),
-    sizeTiers: [768, 1024, 1152],
-    selectedTier: 1024,
-    applyTier: (tier) => calls.tier.push(tier),
+    activePreset: {
+      id: 'sdxl-lightning',
+      size: 1024,
+      sizeStep: 8,
+      sizeRange: { min: 256, max: 1536, maxPixels: 2097152, step: 8 },
+      recommendedMaxPixels: 2097152,
+    },
+    applyResolutionTier: (tier) => calls.tier.push(tier),
     applyCustomSize: (partial) => calls.custom.push(partial),
     applyCfg: () => {},
     resetSeed: () => {},
@@ -1883,7 +1889,7 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     let text = textOf(tree)
     assert.ok(text.includes('转为英文'), '提示词区应有「转为英文」按钮')
     assert.ok(text.includes('润色'), '润色按钮仍在，二者并列')
-    // 画面设置：画幅比例 → 自定义宽高折叠；标题栏显示实时像素读数。
+    // 画面设置：画幅比例 × 清晰度档位 → 自定义宽高折叠；标题栏显示实时像素读数。
     // 比例按钮各自带着 1:1 / 16:9 的读数，界面不再单起一行「画幅比例」标签，
     // 分组名以 aria-label 保留给读屏。
     assert.ok(
@@ -1895,7 +1901,7 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     )
     assert.ok(text.includes('1024 × 1024'), '画面设置标题栏应有当前像素读数')
     assert.ok(text.includes('自定义宽高'), '画面设置应有自定义宽高折叠入口')
-    assert.ok(!text.includes('分辨率档位'), '不再有分辨率档位行')
+    assert.ok(text.includes('清晰度档位'), '画面设置应有清晰度档位')
     assert.ok(!text.includes('推荐尺寸'), '0.10.0 起不再有方形推荐尺寸行')
     assert.ok(!text.includes('风格'), '参数面板不再有风格预设')
     // 页脚规格摘要：尺寸 · 比例 · 张数。
@@ -1911,17 +1917,29 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     assert.notEqual(translateButton.props.disabled, true)
     translateButton.props.onClick()
     assert.equal(calls.translate, 1, '点击应调用 translate()')
-    // 画幅比例：5 个按钮，当前 1:1 高亮；点击交给 applyRatio。
+    // 画幅比例：8 个按钮，当前 1:1 高亮；点击交给 applyRatio。
     const ratioButtons = findNodes(
       tree,
       (node) => node.type === 'button'
         && typeof node.props?.className === 'string'
         && node.props.className.split(' ').includes('ofs-ratio'),
     )
-    assert.equal(ratioButtons.length, 5)
+    assert.equal(ratioButtons.length, 8)
     assert.equal(ratioButtons[0].props['aria-pressed'], true, '宽高 1024×1024 时 1:1 高亮')
     ratioButtons[1].props.onClick()
     assert.deepEqual(calls.ratio, ['16:9'], '点击比例应交给 applyRatio')
+    const tierButtons = findNodes(
+      tree,
+      (node) => node.type === 'button'
+        && typeof node.props?.className === 'string'
+        && node.props.className.split(' ').includes('ofs-size-tier'),
+    )
+    assert.equal(tierButtons.length, 3, '应有 1K / 1.5K / 2K 三个清晰度档位')
+    assert.equal(tierButtons[0].props['aria-pressed'], true, '1024² 应对应 1K')
+    assert.equal(tierButtons[1].props.disabled, false, '推荐面积允许 1.5K')
+    assert.equal(tierButtons[2].props.disabled, true, '未验收的 2K 档位应禁用')
+    tierButtons[1].props.onClick()
+    assert.deepEqual(calls.tier, ['1.5k'], '点击档位应只改变清晰度')
     // 自定义宽高默认折叠；展开后才渲染输入框。
     const toggle = customToggleOf(tree)
     assert.ok(toggle, '缺少自定义宽高折叠入口')
@@ -1934,16 +1952,16 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     assert.equal(widthInputOf(expanded).props.value, '1024')
     assert.equal(widthInputOf(expanded).props.type, 'number')
     assert.equal(widthInputOf(expanded).props.min, LIMITS.width.min)
-    assert.equal(widthInputOf(expanded).props.max, LIMITS.width.max)
+    assert.equal(widthInputOf(expanded).props.max, 1536)
     assert.equal(widthInputOf(expanded).props.step, LIMITS.width.step)
-    assert.equal(heightInputOf(expanded).props.max, LIMITS.height.max)
-    // 输入过程只落在本地草稿，不写表单；失焦才归一化提交，且宽高互不联动。
+    assert.equal(heightInputOf(expanded).props.max, 1536)
+    // 输入过程只落在本地草稿，不写表单；失焦才按模型范围归一化并提交。
     widthInputOf(expanded).props.onChange({ target: { value: '720' } })
     assert.equal(calls.patch.length, 0, '输入过程不应把原始文本写进表单')
     expanded = await client.rerenderRaw()
     assert.equal(widthInputOf(expanded).props.value, '720', '草稿即时反映输入')
     widthInputOf(expanded).props.onBlur()
-    assert.deepEqual(calls.custom, [{ width: 720 }], '修改宽只提交宽，高不联动')
+    assert.deepEqual(calls.custom, [{ width: 720, height: 1024 }], '修改宽时高保持安全值')
     // 清空后失焦：恢复修改前的合法值（1024），既不提交也不跳成 256。
     expanded = await client.rerenderRaw()
     widthInputOf(expanded).props.onChange({ target: { value: '' } })
@@ -1958,13 +1976,15 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     heightInputOf(expanded).props.onChange({ target: { value: '99999' } })
     expanded = await client.rerenderRaw()
     heightInputOf(expanded).props.onBlur()
-    assert.deepEqual(calls.custom.at(-1), { height: LIMITS.height.max }, '超界按契约上限钳制')
+    assert.equal(calls.custom.at(-1).height, 1536, '极端高度按模型上限收束')
+    assert.equal(calls.custom.at(-1).width % 8, 0, '极端高度收束后的宽度仍按步长对齐')
     expanded = await client.rerenderRaw()
-    assert.equal(widthInputOf(expanded).props.value, '1024', '改高后宽仍保持 1024')
+    assert.equal(widthInputOf(expanded).props.value, '256', '极端宽高比提交前显示归一后的宽度')
     heightInputOf(expanded).props.onChange({ target: { value: '253' } })
     expanded = await client.rerenderRaw()
     heightInputOf(expanded).props.onBlur()
-    assert.deepEqual(calls.custom.at(-1), { height: LIMITS.height.min }, '非 8 倍数按 step 对齐')
+    assert.equal(calls.custom.at(-1).height, 256, '低于下限时按模型 min 对齐')
+    assert.equal(calls.custom.at(-1).width % 8, 0, '归一后的宽度仍按步长对齐')
     // 回车等价失焦，方便「改完直接按 Enter」。
     const heightForEnter = heightInputOf(expanded)
     let blurred = 0
@@ -1997,6 +2017,80 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     )[0]
     assert.equal(translatingButton.props.disabled, true, '翻译中按钮禁用')
     translatingClient.unmount()
+  } finally {
+    client.unmount()
+  }
+})
+
+await check('渲染：固定枚举云端模型只展示真实支持的画幅并隐藏自由尺寸', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  const t = client.internals.i18n.fallbackTranslate('zh')
+  const fixedPreset = cloudPresetOf('openai', 'gpt-image-1')
+  const calls = { ratio: [], tier: [], custom: [] }
+  const tree = await client.mountRaw(client.components.Rail, {
+    t,
+    ui: {
+      advancedOpen: false,
+      setAdvancedOpen: () => {},
+      toggleAdvancedOpen: () => {},
+      negativeOpen: false,
+      setNegativeOpen: () => {},
+      panelMode: 'form',
+      setPanelMode: () => {},
+    },
+    form: {
+      form: {
+        prompt: 'wide architecture',
+        negative: '',
+        negativeLayers: { model: '', user: '' },
+        presetId: fixedPreset.id,
+        width: 1536,
+        height: 1024,
+        steps: 0,
+        cfg: 0,
+        seed: '',
+        count: 1,
+      },
+      patchForm: () => {},
+      selectPreset: () => {},
+      ratioId: '3:2',
+      applyRatio: (id) => calls.ratio.push(id),
+      activePreset: fixedPreset,
+      applyResolutionTier: (tier) => calls.tier.push(tier),
+      applyCustomSize: (size) => calls.custom.push(size),
+      applyCfg: () => {},
+      resetSeed: () => {},
+      negativeActive: false,
+      negativeHint: '',
+      refineGroups: [],
+      refineSource: '',
+      enhancing: false,
+      enhance: () => {},
+      translating: false,
+      translate: () => {},
+      toggleRefine: () => {},
+      useInspiration: () => {},
+      englishPromptHint: false,
+    },
+    actions: { sending: false, generate: () => {} },
+  })
+  try {
+    const ratioButtons = findNodes(
+      tree,
+      (node) => node.type === 'button'
+        && typeof node.props?.className === 'string'
+        && node.props.className.split(' ').includes('ofs-ratio'),
+    )
+    assert.equal(ratioButtons.length, 3)
+    assert.deepEqual(
+      ratioButtons.map((button) => collectText(button).join('')),
+      ['1:11024×1024', '3:21536×1024', '2:31024×1536'],
+    )
+    assert.equal(nodesByClass(tree, 'ofs-size-tier').length, 0, '固定枚举没有可独立切换的档位')
+    assert.equal(nodesByClass(tree, 'ofs-custom-toggle').length, 0, '固定枚举不提供任意宽高输入')
+    assert.ok(collectText(tree).join(' ').includes('固定尺寸'), '应解释 API 只接受服务商固定尺寸')
+    ratioButtons[1].props.onClick()
+    assert.deepEqual(calls.custom, [{ width: 1536, height: 1024 }], '固定尺寸按钮提交精确服务商枚举')
   } finally {
     client.unmount()
   }

@@ -1,6 +1,6 @@
 # SDXL ControlNet Union ProMax 接入调研与实施方案
 
-> 状态：Phase 0 已完成、Phase 1 已实现（2026-12-04），真实 SDXL + ProMax 画质验收待本机/云端 GPU 实跑  
+> 状态：Phase 0 已完成、Phase 1 已实现；本地 Vulkan + ProMax 已实跑 RealVisXL 与修复后的 Lustify DMD2（2026-12-04），云端 Diffusers、BigLust / WAI 仍待 GPU 验收
 > 目标读者：Coding 专员 / 架构维护者  
 > 关联底座：SDXL 家族（`biglust-v16`、`lustify-endgame-dmd2`、`wai-nsfw-illustrious`，顺带受益 `realvisxl-lightning`）
 
@@ -32,6 +32,12 @@
 - **单权重覆盖全部 SDXL**：仿照 `server/local-gpu/preview-tae.js` 的家族共享模式，按需下载 1 份权重即可服务项目内所有 SDXL 预设（3 个 NSFW SDXL + `realvisxl-lightning`）。
 - **按需加载，零常规惩罚**：常规文生图 / img2img / inpaint 完全不加载 ControlNet，不增加常驻显存与推理耗时。
 - **MVP 零 AI 预处理器**：Phase 1 先打通 **`lineart`（线稿/姿势草图）**、**`scribble`（涂鸦/宽松轮廓）**、**`canny`（边缘提取）**，仅靠轻量像素处理（灰度/白底反色/边缘提取）即可直接承接姿势草图与线稿上色，不引入额外 ONNX / Python 预处理器大模型。
+
+### 1.2.1 实机画质边界（2026-12-04）
+
+- 黑底白线的**火柴人 / 关节圆圈姿势图**确实能被强约束复现，但写实 SDXL 会把它们解释成实体线材、珠子或木偶；负向词无法可靠地消除这个语义。它适合抽象姿势示意与草图上色，不适合直接要求模型把每个线条骨架“变成人”。
+- 对真实照片 / 人像先提取 **Canny 轮廓**，更适合“沿原人物和姿势重画”：本机 RealVisXL 对照在 `strength=0.65` 时保持双人舞蹈站位与牵手关系，输出正常人物、无白底线稿残留。该值是初始参考，不能代替三个指定模型的标定。
+- 实际使用应区分两种输入：干净的角色线稿用于 `lineart`；实拍或已成形人物用于 `canny`。白底黑线会自动反色，反色只修正极性，不改变线稿的语义。
 
 ### 1.3 明确的非目标（Non-Goals）
 - **不为 `chroma1-hd` 强接 ControlNet**：Chroma 去掉了 CLIP-L 并修改了调制层，外部 FLUX.1 ControlNet 兼容性碎片化且本地 `sd-server` 缺乏稳定支持。Chroma1-HD 维持「大段自然语言 + img2img」定位；强姿势/线稿需求由 SDXL + Union ProMax 承接，或通过「原生参考图模型定构图 → img2img 转画风」接力。
@@ -71,6 +77,48 @@
 - 用同一张双人姿势线稿图分别测试以下两组模型，标定推荐默认值：
   - 标准步数（25～26 步）：`biglust-v16`、`wai-nsfw-illustrious`（预期 `strength ≈ 0.70–0.80`，`controlEnd ≈ 0.80–0.90`）；
   - 极速蒸馏（4～6 步）：`lustify-endgame-dmd2`（DMD2 档）、`realvisxl-lightning`（预期 `strength ≈ 0.50–0.65`，`controlEnd ≈ 0.70–0.80`，避免画面发硬、发灰）。
+
+### 2.5 Phase 1 本地 Vulkan 实机结果（2026-12-04）
+
+测试环境为 Windows x64、AMD Radeon 880M UMA、32 GB 系统内存、Vulkan 1.4，锁定 `sd-server` `95bb623`。ProMax 文件下载后 SHA-256 与固定清单一致；启动日志确认读取全部 **863/863 tensors**，并识别出 `ControlNet weights: 2398.31 MiB`。请求级 `control_type=lineart/canny/scribble` 均完成出图，没有未知类型错误或静默忽略。
+
+| 对照 | 参数 | 耗时 | 观察 |
+| :--- | :--- | :---: | :--- |
+| RealVisXL Lightning Q8，lineart | 6 步、CFG 1.5、强度 0.75 | 133.6 s | 双人骨架与关节圆圈高度保留，但生成线材 / 木偶，不是人物 |
+| RealVisXL Lightning Q8，无控制基线 | 同 prompt / seed，不传 ControlNet | 97.2 s | 正常双人舞者基线；与 lineart 输出差异明显，确认控制字段实际生效 |
+| RealVisXL Lightning Q8，scribble | 6 步、CFG 1.5、强度 0.75 | 127.5 s | 同样保留线材语义；与 lineart 的输出不同 |
+| RealVisXL Lightning Q8，真人 Canny | 6 步、CFG 1.5、强度 0.65 | 143.7 s | 保留双人舞姿与牵手关系，输出为自然人物，无线稿残留 |
+
+该机为统一内存核显，Windows GPU 总提交峰值约 **12.4 GB**（系统还包含约 4.5 GB 其他 GPU 使用）；进程私有内存峰值约 **8.7 GB**。这不是独显 VRAM 峰值，不能外推到 8 / 12 / 16 GB 独显。首次 Vulkan 图执行较慢，6 步完整生成约 97～144 秒，不代表 NVIDIA CUDA 性能。
+
+当时实机发现本地 Lustify DMD2 UNet-only GGUF 缺少文本编码器；随后已通过配套 CLIP-L / CLIP-G 资产与 split-diffusion 启动方式修正，并完成下方复测。修复前的失败由模型资产缺项导致，与 ProMax 加载无关。
+
+输出与采样报告保存在忽略目录：
+- `bench-results/controlnet-local-20261204-realvis/`：lineart、无控制与 scribble PNG、引擎日志、内存采样及像素差异图；lineart 与无控制的 MAE 为 31.524，`>30` 像素占 33.89%。
+- `bench-results/controlnet-local-20261204-edge/`：真人边缘 Canny PNG、引擎日志与运行报告。
+- 输入火柴人图与真人边缘预处理图在 `.tmp/` 下留存。
+
+云端任务使用 Vast RTX 3090，挂牌 `$0.22067/h`，上传与下载流量费各 `$0.000001302/GB`。子代理在报告回传前断流，本机未收到远端出图与显存证据；实例由 Host 直接销毁，并从账户实例列表确认缺席，清理凭据见 `bench-results/controlnet-vast-63927015-cleanup.json`。本轮不把 `from_pipe`、CPU offload、释放显存或云端三模型画质记为通过。后续复测必须坚持流量费过滤与总预算上限。
+
+#### Lustify DMD2 本地修复后复测（2026-12-04）
+
+修复为 UNet-only DMD2 GGUF 配对独立 CLIP-L / CLIP-G 后，`sd-server 95bb623` 按 `--diffusion-model`、`--clip_l`、`--clip_g` 加载通过：日志报告 conditioner **1564.36 MiB**，ControlNet **2398.31 MiB**，DMD2 GGUF 读取 **1680/1680 tensors**。本地输入复测：
+
+| 对照 | 参数 | 耗时 | 观察 |
+| :--- | :--- | :---: | :--- |
+| Lustify DMD2，火柴人 lineart | 6 步、CFG 1.5、LCM / exponential、强度 0.55 | 206.6 s | 输出是正常人物，但原参考里的后仰 / 扶腰互动没有可靠保留；没有线稿残留。此线稿语义对写实模型不合适。 |
+| Lustify DMD2，同一火柴人 Canny | 6 步、CFG 1.5、强度 0.65 | 200.4 s | Canny 不会把纯关节骨架变成人物，反而强化线材 / 关节球语义；它不是处理火柴人的替代模式。 |
+| Lustify DMD2，真人舞者 Canny | 6 步、CFG 1.5、强度 0.65 | 129.6 s | 保持双人站位、牵手与前倾关系，输出正常人物，无白底边缘残留；这是本机实测较可靠的写实控图方式。 |
+
+Lustify 复测进程私有内存峰值约 **10.5 GB**，Windows GPU 总提交峰值约 **13.8 GB**（UMA，含系统及其它进程使用），不能视为独显 VRAM。结果、采样和日志在 `bench-results/controlnet-local-20261204-lustify/` 与 `bench-results/controlnet-local-20261204-lustify-edge/`。
+
+#### 云端复测状态
+
+最新一轮严格筛选 Vast RTX 3090（上传 / 下载费均为 `$0/GB`，下行 688.2 Mbps，挂牌 `$0.28191/h`）。开启 HF Xet 高性能传输后，ProMax 2.51 GB 权重下载约 **26.3 s / 91.3 MB/s**，BigLust snapshot 也已缓存；Worker `/health` 返回 `phase=ready` 且 `capabilities.control=true`。不过测试脚本先提交的 BigLust 8 步 smoke 被 Worker 按模型契约拒绝（BigLust 最低 18 步），因此尚未执行推理；为满足 30 分钟硬预算，实例运行 **29.5 分钟**即销毁，并确认 Vast 活动实例列表为空。挂牌估算 GPU 费用 **`$0.1386`**、流量费 `$0`。清理记录见 `bench-results/controlnet-vast-63947563-cleanup.json`。云端 from_pipe、CPU offload、人偶双模式及 WAI 阶段仍待使用合法步数重跑。
+
+#### 附件双人立体人偶图本地复测（2026-12-04）
+
+使用用户提供的 **768×1024 双人立体人偶姿势图**；角点亮度检测为白底，自动反相成黑底白线后以同一输入运行 Lustify DMD2 6 步、CFG 1.5、LCM / exponential：`lineart strength=0.55 end=0.80` 用时 **151.8 s**，`scribble strength=0.55 end=0.80` 用时 **155.9 s**。两张输出都保留了站立者支撑仰卧者的双人关系，姿势准确；轮廓 / 关节圆环仍然明显，主体仍有立体人偶感，因此“保姿势”通过，“脱离玩偶 / 关节圆圈感”未通过。输出与报告位于 `bench-results/controlnet-local-20261204-dolls-lustify/`；反相控制图为 `.tmp/controlnet-two-dolls-inverted.png`。
 
 ---
 
@@ -149,7 +197,7 @@
 
 ## 5. 验收标准（Definition of Done）
 
-1. **核心场景验收**：使用白底黑线双人互动姿势草图，分别在 `biglust-v16`、`lustify-endgame-dmd2`（6 步与 25 步）、`wai-nsfw-illustrious` 上通过 `lineart` 模式出图：
+1. **核心场景验收**：使用一致的人像姿势参考，分别在 `biglust-v16`、`lustify-endgame-dmd2`（6 步与 25 步）、`wai-nsfw-illustrious` 上通过适合输入语义的 `lineart` 或 `canny` 模式出图：
    - 人物双人交互姿势准确继承；
    - 画面完全脱离白底黑线稿感，无残留关节圆圈；
    - 输出 `meta.json` 完整记录控制参数，支持重新生成复现。

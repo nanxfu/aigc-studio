@@ -92,28 +92,7 @@ AUTH_TOKEN = "test-token-0123456789"
 # 与 shared/contract.js 的 daemonContract() 同形：daemon 只消费 version 与 limits。
 CONTRACT = {
     "version": CONTRACT_VERSION,
-    "limits": {
-        "width": {"min": 256, "max": 1536, "step": 8},
-        "height": {"min": 256, "max": 1536, "step": 8},
-        "steps": {"min": 1, "max": 60},
-        "cfg": {"min": 0, "max": 20},
-        "count": {"min": 1, "max": 4},
-        "seed": {"max": 2147483647},
-        "prompt": {"maxChars": 2000},
-        # 模型级约束：与 worker/contract.json 同源，校验器按 presetId / loader+base 解析。
-        "models": CONTRACT_DOC["limits"]["models"],
-        # 图生图边界同样从生成物读取：用例一律以契约值为准，不写死数值。
-        "reference": CONTRACT_DOC["limits"]["reference"],
-        # 原生参考图（supportsReference）的独立边界：与 reference 隔离的张数 / 字节 / 长边。
-        "referenceImages": CONTRACT_DOC["limits"]["referenceImages"],
-        "strength": CONTRACT_DOC["limits"]["strength"],
-        # 局部重绘蒙版上限（与参考图一起下发；请求体上限公式也按它推导）。
-        "mask": CONTRACT_DOC["limits"]["mask"],
-        # 高清放大（tool=upscale）：倍数与输入长边上限，Host 与 daemon 共用同一份。
-        "upscale": CONTRACT_DOC["limits"]["upscale"],
-        # 资产工坊 GPU 后处理（tool=remove-bg / pbr）：源图边界 / pbr 步数 / 通道清单。
-        "workshop": CONTRACT_DOC["limits"]["workshop"],
-    },
+    "limits": CONTRACT_DOC["limits"],
 }
 
 

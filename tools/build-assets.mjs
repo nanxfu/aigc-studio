@@ -47,6 +47,7 @@ const REQUIRED_FIELDS = [
   'tier',
   'size',
   'sizeStep',
+  'sizeRange',
   'steps',
   'cfg',
   'negativeHint',
@@ -321,8 +322,32 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (!Array.isArray(model.sizeOptions) || model.sizeOptions.length === 0) {
       fail(`${where} 的 sizeOptions 必须是非空数组`)
     }
-    if (model.sizeStep !== 8 && model.sizeStep !== 16) {
-      fail(`${where} 的 sizeStep 只能是 8 或 16`)
+    if (![8, 16, 32].includes(model.sizeStep)) {
+      fail(`${where} 的 sizeStep 只能是 8 / 16 / 32`)
+    }
+    const sizeRange = model.sizeRange
+    if (!sizeRange || typeof sizeRange !== 'object' || Array.isArray(sizeRange)) {
+      fail(`${where} 的 sizeRange 必须是对象`)
+    }
+    for (const key of ['min', 'max', 'maxPixels', 'step']) {
+      if (!Number.isSafeInteger(sizeRange[key]) || sizeRange[key] <= 0) {
+        fail(`${where} 的 sizeRange.${key} 必须是正整数`)
+      }
+    }
+    if (sizeRange.min > sizeRange.max || sizeRange.step !== model.sizeStep) {
+      fail(`${where} 的 sizeRange 必须满足 min <= max 且 step 与 sizeStep 一致`)
+    }
+    if (sizeRange.min % sizeRange.step !== 0 || sizeRange.max % sizeRange.step !== 0) {
+      fail(`${where} 的 sizeRange.min/max 必须是 sizeRange.step 的整数倍`)
+    }
+    if (sizeRange.min * sizeRange.min > sizeRange.maxPixels) {
+      fail(`${where} 的 sizeRange.maxPixels 不能小于 min²`)
+    }
+    if (model.recommendedMaxPixels !== undefined
+      && (!Number.isSafeInteger(model.recommendedMaxPixels)
+        || model.recommendedMaxPixels <= 0
+        || model.recommendedMaxPixels > sizeRange.maxPixels)) {
+      fail(`${where} 的 recommendedMaxPixels 必须是 1..sizeRange.maxPixels 的整数`)
     }
     // 提示词配方：意图解析据此切换英文提示词的书写口径；qualityPrefix 允许为空串。
     if (typeof model.promptStyle !== 'string' || !PROMPT_STYLES.includes(model.promptStyle)) {
@@ -482,6 +507,39 @@ function projectPublicPresets(presets) {
   return presets.map(({ pipeline, editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, sdCpp, sharedSdCpp, ...rest }) => rest)
 }
 
+function greatestCommonDivisor(left, right) {
+  let a = Math.abs(left)
+  let b = Math.abs(right)
+  while (b) [a, b] = [b, a % b]
+  return a || 1
+}
+
+/** Native model capacity intersected with every maintained execution plan. */
+function executionSizeRangeOf(model) {
+  const native = model.sizeRange
+  const ranges = (Array.isArray(model.runtimePlans) ? model.runtimePlans : [])
+    .map((plan) => plan?.requirements?.sizeRange)
+    .filter((range) => range && typeof range === 'object' && !Array.isArray(range))
+  if (ranges.length === 0) return { ...native }
+  const steps = [native.step, ...ranges.map((range) => Number(range.step)).filter(Number.isSafeInteger)]
+  const step = steps.reduce((result, value) => (result / greatestCommonDivisor(result, value)) * value, 1)
+  const min = Math.max(native.min, ...ranges.map((range) => Number(range.min) || native.min))
+  const max = Math.min(native.max, ...ranges.map((range) => Number(range.max) || native.max))
+  const alignedMin = Math.ceil(min / step) * step
+  const alignedMax = Math.floor(max / step) * step
+  const planMaxPixels = Math.min(...ranges.map((range) => {
+    const explicit = Number(range.maxPixels)
+    if (Number.isSafeInteger(explicit) && explicit > 0) return explicit
+    const edge = Number(range.max)
+    return Number.isSafeInteger(edge) && edge > 0 ? edge * edge : native.maxPixels
+  }))
+  const maxPixels = Math.min(native.maxPixels, planMaxPixels)
+  if (alignedMin > alignedMax || alignedMin * alignedMin > maxPixels) {
+    fail(`模型 ${model.id} 的原生范围与运行方案范围没有可用交集`)
+  }
+  return { min: alignedMin, max: alignedMax, maxPixels, step }
+}
+
 /** 契约使用的预设视图：模型事实字段 + 卡面展示字段（family / short / description）。 */
 function projectPresets(models) {
   return models.map((model) => {
@@ -556,6 +614,11 @@ function projectPresets(models) {
       downloadGb: model.measured.downloadGb,
       size: model.size,
       sizeStep: model.sizeStep,
+      sizeRange: { ...model.sizeRange },
+      executionSizeRange: executionSizeRangeOf(model),
+      ...(model.recommendedMaxPixels !== undefined
+        ? { recommendedMaxPixels: model.recommendedMaxPixels }
+        : {}),
       steps: model.steps,
       stepRange: model.stepRange || null,
       stepsRange,
@@ -708,6 +771,10 @@ export function renderContractGenerated(models) {
       base: preset.pipeline.base,
       repo: preset.repo,
       sizeStep: preset.sizeStep,
+      sizeRange: preset.executionSizeRange || preset.sizeRange,
+      ...(preset.recommendedMaxPixels !== undefined
+        ? { recommendedMaxPixels: preset.recommendedMaxPixels }
+        : {}),
       promptMaxChars: preset.promptMaxChars,
       stepsRange: preset.stepsRange,
       ...(preset.cfgRange ? { cfgRange: preset.cfgRange } : {}),

@@ -2,12 +2,22 @@
 
 ## 未发布
 
+### 高分辨率生图基础与画幅/档位解耦（2026-12-04）
+
+- 15 款本地模型新增统一的 `sizeRange`（长边、总像素与对齐步长）和 `recommendedMaxPixels`；生成阶段再与全部已登记 runtime plan 取交集为 `executionSizeRange`，公开预设、Host、本机 bridge 与 Worker 契约共用同一份可执行边界。
+- 画面设置扩展为 8 种画幅，并加入独立的 1K / 1.5K / 2K 清晰度档位。档位按目标面积与当前画幅换算，只开放落在模型推荐面积内的选项；超出推荐面积的自定义尺寸显示风险提示，跨模型切换会保留画幅并回落到目标模型的安全范围。
+- 普通生成、云端适配、历史回填、本机协议桥与 Worker 均按模型范围归一化；OpenAI、SiliconFlow、fal 的固定枚举通过 `sizeVariants` 在入队前落到真实输出尺寸，并保留用户原始画幅/档位供回填与重试，固定 API 的界面不再展示虚构档位或自由尺寸。
+- 高分请求超过 1.2MP 时为实际执行的 Diffusers 管线幂等启用 VAE tiling + slicing；Host / Worker 保持单次 batch=1、逐张串行，并在高分图片之间释放 CUDA 分配器缓存。Worker 即使收到未登记模型，也受全局 4,227,072 像素与步长约束。
+- 本机 `local-gpu` 首次进入高分请求时串行重启 `sd-server`，追加一次兼容参数 `--clip-on-cpu`（等价于 `--backend te=cpu`）并强制本次请求启用 VAE tiling；同一次本机服务内后续高分任务复用该进程。
+- FLUX.2 Klein 4B/9B、Qwen-Image 2.1、Z-Image Turbo、Chroma1-HD 的 `sizeStep` 与 `sizeRange.step` 修正为 16px；SDXL 家族仍为 8px。
+- 验证：契约 6/6、客户端逻辑 105/105 与渲染外壳 80/80 通过；Host 全量、本机 GPU 运行测试与 Worker 793 项通过。2K 档位仍默认关闭，待具名 GPU 的显存峰值、耗时与画质证据回填 `recommendedMaxPixels` 后再开放。
+
 ### SDXL ControlNet Union ProMax 结构控制（2026-12-04）
 
 - 四个 SDXL 预设（BigLust、Lustify、WAI、RealVisXL）新增 `lineart / scribble / canny` 结构控制能力；左栏新增单图控制槽，白底线稿自动反色、Canny 端侧提边并实时预览。
 - 新增独立 `control` 请求契约与 Host/Worker 双重校验，和 `reference` / `references` 在 Phase 1 互斥；元数据只记录模式、强度、结束进度与反色，不落控制图 base64。
 - 本机按需切换共享 ControlNet Union ProMax 权重（固定字节数 + SHA-256），提供独立准备入口；常规任务不挂 `--control-net`。云端按需加载 `ControlNetUnionModel` 并通过 `from_pipe` 复用 SDXL 底座。
-- 验证：模型/契约生成与校验通过、本机 GPU 离线回归全通过、Worker 787/787、前端生产构建通过。真实 SDXL + ProMax 出图画质与 8/12/16GB 显存峰值仍需 GPU 实机验收。
+- 验证：模型/契约生成与校验通过、Worker 787/787、前端生产构建通过；AMD Radeon 880M Vulkan + pinned `sd-server` `95bb623` 实际加载 ProMax 并完成 RealVisXL、修复后 Lustify DMD2 与用户附件人偶图测试。附件图反相后，Lustify 6 步 lineart / scribble（均强度 0.55、end 0.80）保留双人支撑姿势，但残留明显人偶关节圆环。Vast 严格 0/0 流量费 RTX 3090 上 ProMax 下载 91.3 MB/s、Worker `phase=ready` / `control=true`；HTTP smoke 因 BigLust 8 步低于合法最小 18 步被请求校验拒绝，未产生云端图片。实例 29.5 分钟后销毁，估算 GPU 费 `$0.1386`、流量费 `$0`。云端常驻/offload from_pipe 与 WAI 阶段待用合法步数复测。重跑五项本机回归时，`local-gpu-variants`、`check-variants`（21/21）与 `model-preparation`（6/6）通过；`check-runtime-plans` 为 18/19（`sdxl-lightning` Host compatibility digest 漂移），`local-gpu-runtime` 有两项画幅步幅拒绝断言失败。
 
 ### 代码审计 Phase 2 架构整改（2026-12-04）
 

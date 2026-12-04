@@ -122,6 +122,71 @@ class TestQuantAccel(unittest.TestCase):
         quant_accel.apply_video_runtime_opts(FakePipe(), plan, log=lambda _msg: None)
         self.assertEqual(calls, ["attn:sage", "vae_tiling", "vae_slicing", "cpu_offload"])
 
+    def test_high_resolution_vae_tiling_is_area_gated_and_idempotent(self) -> None:
+        calls: list[str] = []
+
+        class FakeVae:
+            def enable_tiling(self) -> None:
+                calls.append("tiling")
+
+            def enable_slicing(self) -> None:
+                calls.append("slicing")
+
+        class FakePipe:
+            vae = FakeVae()
+
+        pipe = FakePipe()
+        self.assertFalse(
+            quant_accel.enable_high_resolution_vae_guard(
+                pipe, 1024, 1024, log=lambda _msg: None
+            )
+        )
+        self.assertEqual(calls, [])
+        self.assertTrue(
+            quant_accel.enable_high_resolution_vae_guard(
+                pipe, 1408, 1024, log=lambda _msg: None
+            )
+        )
+        self.assertFalse(
+            quant_accel.enable_high_resolution_vae_guard(
+                pipe, 2048, 2048, log=lambda _msg: None
+            )
+        )
+        self.assertEqual(calls, ["tiling", "slicing"])
+
+    def test_high_resolution_vae_guard_uses_wrapper_and_fails_open(self) -> None:
+        calls: list[str] = []
+
+        class WrapperPipe:
+            def enable_vae_tiling(self) -> None:
+                calls.append("wrapper")
+
+        wrapper = WrapperPipe()
+        self.assertTrue(
+            quant_accel.enable_high_resolution_vae_guard(
+                wrapper, 1536, 1024, log=lambda _msg: None
+            )
+        )
+        self.assertEqual(calls, ["wrapper"])
+
+        class FailingVae:
+            def enable_tiling(self) -> None:
+                raise RuntimeError("unsupported")
+
+        class FailingPipe:
+            vae = FailingVae()
+
+        self.assertFalse(
+            quant_accel.enable_high_resolution_vae_guard(
+                FailingPipe(), 1536, 1024, log=lambda _msg: None
+            )
+        )
+
+    def test_high_resolution_area_helper_matches_guard_threshold(self) -> None:
+        self.assertFalse(quant_accel.is_high_resolution_generation(1024, 1024))
+        self.assertTrue(quant_accel.is_high_resolution_generation(1536, 1024))
+        self.assertFalse(quant_accel.is_high_resolution_generation("bad", 1024))
+
 
 class TestDepthGeometry(unittest.TestCase):
     """M4.2e-1：深度归一与法线生成的纯函数。"""

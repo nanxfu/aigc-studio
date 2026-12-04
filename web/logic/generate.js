@@ -19,6 +19,7 @@
  */
 
 import { LIMITS, UPSCALE, VIDEO } from '../../shared/contract.js'
+import { normalizeGenerationSize } from '../../shared/generation-size.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { effectivePresetForVariant } from '../../shared/variants.js'
@@ -340,6 +341,8 @@ function recallOf(entry, presets) {
   const height = positiveSize(image && image.height)
     ?? positiveSize(params && params.height)
     ?? positiveSize(preset && preset.size)
+  const requestedWidth = positiveSize(params && params.requestedWidth)
+  const requestedHeight = positiveSize(params && params.requestedHeight)
   const effectivePreset = effectivePresetForVariant(preset, item?.variantId)
   const steps = finiteNumber(params && params.steps) ?? finiteNumber(effectivePreset && effectivePreset.steps)
   const cfg = finiteNumber(params && params.cfg) ?? finiteNumber(effectivePreset && effectivePreset.cfg)
@@ -349,6 +352,7 @@ function recallOf(entry, presets) {
   const duration = finiteNumber(params && params.duration)
   const resolution = params && typeof params.resolution === 'string' ? params.resolution : ''
   const ratio = params && typeof params.ratio === 'string' ? params.ratio : ''
+  const mediaType = item?.mediaType === 'video' || params?.mediaType === 'video' ? 'video' : ''
   // 无档位记录的旧作品来自基础权重，不能借用当前表单的质量底座。
   const variantId = item && typeof item.variantId === 'string' && item.variantId.trim()
     ? item.variantId.trim()
@@ -365,6 +369,8 @@ function recallOf(entry, presets) {
     prompt,
     width,
     height,
+    requestedWidth,
+    requestedHeight,
     steps,
     cfg,
     seed,
@@ -372,6 +378,7 @@ function recallOf(entry, presets) {
     duration,
     resolution,
     ratio,
+    mediaType,
   }
 }
 
@@ -439,6 +446,9 @@ function isImportLockInheritingItem(item) {
 function isNonDiffusionItem(item, presets) {
   if (!item || typeof item !== 'object') return false
   if (isUpscaleItem(item) || item.outpaint === true || isWorkshopItem(item)) return true
+  const params = item.params && typeof item.params === 'object' ? item.params : null
+  if (item.mediaType === 'video' || params?.mediaType === 'video'
+    || finiteNumber(params?.duration) !== null || Boolean(params?.resolution)) return false
   const presetId = typeof item.presetId === 'string' ? item.presetId.trim() : ''
   if (!presetId) return false
   const list = Array.isArray(presets) ? presets.filter((preset) => preset && preset.id) : []
@@ -650,9 +660,17 @@ function degradedIteratePatch(entry, form, presets) {
   const params = item.params && typeof item.params === 'object' ? item.params : null
   if (params && typeof params.negativePrompt === 'string') patch.negative = params.negativePrompt
   const size = fallbackSizeOf(entry)
-  if (size.width !== null) patch.width = size.width
-  if (size.height !== null) patch.height = size.height
   const preset = legalDiffusionPresetOf(presets, form && typeof form === 'object' ? form.presetId : '')
+  if (size.width !== null || size.height !== null) {
+    const normalized = normalizeGenerationSize(
+      size.width ?? form?.width ?? preset?.size,
+      size.height ?? form?.height ?? preset?.size,
+      preset || {},
+      { preferRecommended: true },
+    )
+    patch.width = normalized.width
+    patch.height = normalized.height
+  }
   Object.assign(patch, fallbackTuningOf(preset))
   if (Object.keys(patch).length > 0) patch.seed = ''
   return patch
@@ -669,9 +687,18 @@ function degradedRerollOverrides(entry, presets, fallbackPreset) {
   const params = item.params && typeof item.params === 'object' ? item.params : null
   if (params && typeof params.negativePrompt === 'string') overrides.negativePrompt = params.negativePrompt
   const size = fallbackSizeOf(entry)
-  if (size.width !== null) overrides.width = size.width
-  if (size.height !== null) overrides.height = size.height
-  Object.assign(overrides, fallbackTuningOf(legalDiffusionPresetOf(presets, fallbackPreset)))
+  const preset = legalDiffusionPresetOf(presets, fallbackPreset)
+  if (size.width !== null || size.height !== null) {
+    const normalized = normalizeGenerationSize(
+      size.width ?? preset?.size,
+      size.height ?? preset?.size,
+      preset || {},
+      { preferRecommended: true },
+    )
+    overrides.width = normalized.width
+    overrides.height = normalized.height
+  }
+  Object.assign(overrides, fallbackTuningOf(preset))
   return overrides
 }
 
@@ -726,6 +753,22 @@ export function iteratePatch(entry, form, presets, items) {
     const target = presetOf(presets, recall.presetId)
     if (target) patch.mediaType = target.mediaType === 'video' ? 'video' : 'image'
   }
+  if (recall.mediaType === 'video' || recall.duration !== null || recall.resolution) patch.mediaType = 'video'
+  if ((recall.width !== null || recall.height !== null) && patch.mediaType !== 'video') {
+    const target = recall.presetId ? presetOf(presets, recall.presetId) : null
+    if (target?.sizeVariants && recall.requestedWidth !== null && recall.requestedHeight !== null) {
+      patch.width = recall.requestedWidth
+      patch.height = recall.requestedHeight
+    } else {
+      const normalized = normalizeGenerationSize(
+        recall.requestedWidth ?? recall.width ?? form?.width ?? target?.size,
+        recall.requestedHeight ?? recall.height ?? form?.height ?? target?.size,
+        target || {},
+      )
+      patch.width = normalized.width
+      patch.height = normalized.height
+    }
+  }
   if (recall.lora) {
     patch.styleLora = recall.lora
   } else if (form && form.styleLora && form.styleLocked !== true) {
@@ -769,14 +812,29 @@ export function rerollOverrides(entry, presets, items, fallbackPreset) {
   const references = referencePathsOf((item && item.referenceSources) || (itemParams && itemParams.referenceSources))
   const overrides = { prompt, seed: -1, count: 1, references }
   if (recall.negative !== null) overrides.negativePrompt = recall.negative
-  if (recall.width !== null) overrides.width = recall.width
-  if (recall.height !== null) overrides.height = recall.height
+  if (recall.requestedWidth !== null || recall.width !== null) overrides.width = recall.requestedWidth ?? recall.width
+  if (recall.requestedHeight !== null || recall.height !== null) overrides.height = recall.requestedHeight ?? recall.height
   if (recall.steps !== null) overrides.steps = recall.steps
   if (recall.cfg !== null) overrides.cfg = recall.cfg
   if (recall.duration !== null) overrides.duration = recall.duration
   if (recall.resolution) overrides.resolution = recall.resolution
   if (recall.ratio) overrides.ratio = recall.ratio
   if (recall.presetId) overrides.presetId = recall.presetId
+  const recalledVideo = recall.mediaType === 'video' || recall.duration !== null || Boolean(recall.resolution)
+  if ((recall.width !== null || recall.height !== null) && !recalledVideo) {
+    const target = recall.presetId ? presetOf(presets, recall.presetId) : null
+    const normalized = normalizeGenerationSize(
+      recall.requestedWidth ?? recall.width ?? target?.size,
+      recall.requestedHeight ?? recall.height ?? target?.size,
+      target || {},
+    )
+    overrides.width = target?.sizeVariants && recall.requestedWidth !== null
+      ? recall.requestedWidth
+      : normalized.width
+    overrides.height = target?.sizeVariants && recall.requestedHeight !== null
+      ? recall.requestedHeight
+      : normalized.height
+  }
   if (recall.variantId && recall.presetId) {
     const target = presetOf(presets, recall.presetId)
     const requested = variantRequestOf(target, recall.variantId)
@@ -807,8 +865,8 @@ export function retryOverrides(source) {
   const overrides = { prompt, seed: -1 }
   const count = finiteNumber(params.count)
   if (count !== null) overrides.count = Math.min(4, Math.max(1, Math.round(count)))
-  const width = positiveSize(params.width)
-  const height = positiveSize(params.height)
+  const width = positiveSize(params.requestedWidth) ?? positiveSize(params.width)
+  const height = positiveSize(params.requestedHeight) ?? positiveSize(params.height)
   if (width !== null) overrides.width = width
   if (height !== null) overrides.height = height
   const steps = finiteNumber(params.steps)

@@ -66,7 +66,8 @@ class BuildConfigTest(DaemonUnitTest):
         self.assertEqual(config.preset_id, "sdxl-lightning")
         self.assertEqual(config.log_level, "debug")
         self.assertEqual(config.version, "0.4.1")
-        self.assertEqual(config.contract["limits"]["width"]["max"], 1536)
+        self.assertEqual(config.contract["limits"]["width"]["max"], 3072)
+        self.assertEqual(config.contract["limits"]["size"]["maxPixels"], 4227072)
         self.assertTrue(config.allow_no_auth)
 
     def test_known_config_keys_match_dataclass_fields(self) -> None:
@@ -463,10 +464,10 @@ class MockDaemonContractTest(DaemonUnitTest):
     def test_fallback_copy_matches_contract_json(self) -> None:
         mock_module = self.load_mock()
         self.assertEqual(mock_module.FALLBACK_CONTRACT, CONTRACT_DOC)
-        # 收紧后的默认边界（行为变更）：256–1536 / steps≤60 / cfg≤20 / 每批 ≤4。
+        # 全局绝对边界与模型级尺寸范围共同约束：256–3072 / steps≤60 / cfg≤20 / 每批 ≤4。
         limits = mock_module.FALLBACK_CONTRACT["limits"]
         self.assertEqual(limits["width"]["min"], 256)
-        self.assertEqual(limits["width"]["max"], 1536)
+        self.assertEqual(limits["width"]["max"], 3072)
         self.assertEqual(limits["steps"]["max"], 60)
         self.assertEqual(limits["cfg"]["max"], 20)
         self.assertEqual(limits["count"]["max"], 4)

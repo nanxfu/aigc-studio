@@ -55,9 +55,10 @@ export function variantRequestOf(preset, current) {
 
 /** Host-side variant inventory: maintained plans first, local backend assets second. */
 function variantsOfPreset(preset) {
+  if (!preset || typeof preset !== 'object') return []
   const variants = [...(variantProfilesOf(preset) || [])]
   const seen = new Set(variants.map((item) => item.id))
-  for (const asset of localGpuAssetsForPreset(preset?.id)) {
+  for (const asset of localGpuAssetsForPreset(preset.id)) {
     if (!asset?.available || !asset.variantId || seen.has(asset.variantId)) continue
     const downloadGb = Math.round(asset.bytes / 1024 ** 3 * 100) / 100
     variants.push({
@@ -69,7 +70,7 @@ function variantsOfPreset(preset) {
       downloadGb,
       peakVramMb: null,
       providers: ['local-gpu'],
-      pipeline: { ...preset.pipeline, downloadGb },
+      pipeline: preset.pipeline && typeof preset.pipeline === 'object' ? { ...preset.pipeline, downloadGb } : { downloadGb },
     })
     seen.add(asset.variantId)
   }
@@ -332,6 +333,7 @@ export function qualityModesOf(preset) {
 
 /** 当前表单选中的出图挡位（'fast' | 'quality'）。 */
 export function activeQualityModeOf(preset, variantId) {
+  if (!preset || typeof preset !== 'object') return 'fast'
   const raw = typeof variantId === 'string' ? variantId.trim() : ''
   const option = raw && raw !== AUTO_VARIANT_ID ? (optionOf(preset, raw) || variantOf(preset, raw)) : null
   if (option?.mode === 'quality' || localGpuAssetOf(preset?.id, raw)?.mode === 'quality') return 'quality'

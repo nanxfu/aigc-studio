@@ -26,6 +26,17 @@ STEP_CACHE_MODES = ("auto", "none", "teacache", "first_block")
 MIN_STEPS_FOR_CACHE = 12
 # 24GB 及以下单卡阈值（MB），触发视频显存自动保护（VAE 分块 + T5 CPU 卸载）。
 LOW_VRAM_VIDEO_THRESHOLD_MB = 25000
+# High-resolution image generation crosses this area before full-frame VAE decode
+# can dominate peak memory. Tiling is request-driven and idempotent per pipeline.
+HIGH_RESOLUTION_VAE_TILING_PIXELS = 1_200_000
+
+
+def is_high_resolution_generation(width, height) -> bool:  # noqa: ANN001
+    """Return whether a request crosses the image VAE memory-protection threshold."""
+    try:
+        return int(width) * int(height) > HIGH_RESOLUTION_VAE_TILING_PIXELS
+    except (TypeError, ValueError):
+        return False
 
 
 def _has_module(name: str) -> bool:
@@ -306,3 +317,44 @@ def apply_video_runtime_opts(pipe, plan: VideoAccelPlan, *, log=print):  # noqa:
     if plan.model_cpu_offload and hasattr(pipe, "enable_model_cpu_offload"):
         pipe.enable_model_cpu_offload()
     return pipe
+
+
+def enable_high_resolution_vae_guard(pipe, width, height, *, log=print) -> bool:  # noqa: ANN001, ANN201
+    """Enable request-level VAE protections once for a high-resolution image.
+
+    Modern Diffusers exposes this on ``pipe.vae``; older pipelines may expose a
+    wrapper method on the pipeline itself. The helper is intentionally tolerant
+    because image loaders use different component layouts. Slicing is included
+    as a future batch safeguard even though current generation paths submit one
+    image per pipeline call.
+    """
+    if not is_high_resolution_generation(width, height):
+        return False
+    vae = getattr(pipe, "vae", None)
+    changed = False
+    for attr, vae_method_name, pipe_method_name, label in (
+        ("_imagen_high_res_vae_tiling_guarded", "enable_tiling", "enable_vae_tiling", "tiling"),
+        ("_imagen_high_res_vae_slicing_guarded", "enable_slicing", "enable_vae_slicing", "slicing"),
+    ):
+        if getattr(pipe, attr, False):
+            continue
+        method = getattr(vae, vae_method_name, None)
+        target = f"vae.{vae_method_name}"
+        if not callable(method):
+            method = getattr(pipe, pipe_method_name, None)
+            target = pipe_method_name
+        if not callable(method):
+            log(f"[vae] WARN 高分请求但管线未暴露 VAE {label} 接口，保持默认解码")
+            continue
+        try:
+            method()
+        except Exception as exc:  # noqa: BLE001 - optional optimization must not block generation
+            log(f"[vae] WARN 高分 VAE {label} 启用失败：{exc}")
+            continue
+        try:
+            setattr(pipe, attr, True)
+        except Exception:  # pragma: no cover - unusual immutable wrapper
+            pass
+        changed = True
+        log(f"[vae] 高分请求 {int(width)}x{int(height)} 已启用 {target}")
+    return changed

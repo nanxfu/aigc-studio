@@ -20,6 +20,7 @@
 
 import React from 'react'
 
+import { generationSizeForRatio } from '../../../shared/generation-size.js'
 import { negativePromptActive } from '../../../shared/models-guide.js'
 import { chatDecisionOf } from '../../../shared/chat-decision.js'
 import { resolveVariant } from '../../../shared/variants.js'
@@ -55,6 +56,7 @@ import {
 } from '../../logic/intent.js'
 import { referencePathsOf } from '../../logic/reference.js'
 import { providerLabelOf } from '../../logic/status.js'
+import { ratioIdOf } from '../../logic/preset.js'
 import { chatMessagesForStore, clearChatSnapshot, readChatSnapshot, writeChatSnapshot } from '../chatSnapshot.js'
 import { DEFAULT_RATIOS } from '../presets.js'
 
@@ -847,8 +849,9 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     }
     const ratio = DEFAULT_RATIOS.find((item) => item.id === message.ratioId)
     if (ratio) {
-      overrides.width = ratio.width
-      overrides.height = ratio.height
+      const size = generationSizeForRatio(ratio.id, targetPreset || {}, form.form.width, form.form.height)
+      overrides.width = size.width
+      overrides.height = size.height
     } else {
       // 提案卡直接给了像素尺寸（Agent 按模型能力选的）时优先采用，避免沿用旧模型的画幅。
       const cardWidth = Number(message.width)
@@ -909,6 +912,11 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       form.selectPreset(presetInfo, target.kind === 'cross' ? { provider: target.targetProvider } : undefined)
     }
     const patch = intentFormPatch(message, DEFAULT_RATIOS, { negativeActive })
+    if (ratio) {
+      const size = generationSizeForRatio(ratio.id, targetPreset || {}, form.form.width, form.form.height)
+      patch.width = size.width
+      patch.height = size.height
+    }
     const submittedForm = form.patchForm(patch)
     if (typeof form.clearOrigin === 'function') form.clearOrigin()
     const ok = await generate(overrides, {
@@ -962,9 +970,9 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     if (!applied) return false
     if (typeof form.clearOrigin === 'function') form.clearOrigin()
     const received = typeof form.currentForm === 'function' ? form.currentForm() : null
-    const receivedRatio = received && DEFAULT_RATIOS.find(ratio => ratio.width === Number(received.width) && ratio.height === Number(received.height))
+    const receivedRatio = received ? ratioIdOf(received.width, received.height) : ''
     ui?.showHandoffReceipt?.({ cross,
-      ratio: received ? (receivedRatio?.id || `${received.width} × ${received.height}`) : (message.ratioId || ''),
+      ratio: received ? (receivedRatio || `${received.width} × ${received.height}`) : (message.ratioId || ''),
       count: received ? received.count : intentCount(message.count),
       model: presetLabelOfId(received?.presetId || (cross ? form.form.presetId : preset || form.form.presetId)) })
     if (cross) {

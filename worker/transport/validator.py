@@ -816,16 +816,24 @@ def validate_generate_spec(  # noqa: ANN001
 
     width_limit = limits_for("width")
     height_limit = limits_for("height")
+    size_limit = limits_for("size")
     steps_limit = limits_for("steps")
     cfg_limit = limits_for("cfg")
     seed_limit = limits_for("seed")
     prompt_limit = limits_for("prompt")
     prompt_max = int((model or {}).get("promptMaxChars") or prompt_limit.get("maxChars") or 0)
     neg_max = int(limits_for("negativePrompt").get("maxChars") or 0)
-    width_min, width_max = int(width_limit["min"]), int(width_limit["max"])
-    height_min, height_max = int(height_limit["min"]), int(height_limit["max"])
+    model_size_range = (model or {}).get("sizeRange")
+    if not isinstance(model_size_range, dict):
+        model_size_range = {}
+    width_min = max(int(width_limit["min"]), int(model_size_range.get("min") or 0))
+    width_max = min(int(width_limit["max"]), int(model_size_range.get("max") or width_limit["max"]))
+    height_min = max(int(height_limit["min"]), int(model_size_range.get("min") or 0))
+    height_max = min(int(height_limit["max"]), int(model_size_range.get("max") or height_limit["max"]))
     size_step = int((model or {}).get("sizeStep") or width_limit.get("step") or 8)
-    if size_step not in (8, 16):
+    size_max_pixels = int(model_size_range.get("maxPixels") or (model_size_range.get("max") or width_max) ** 2)
+    global_max_pixels = int(size_limit.get("maxPixels") or width_limit["max"] * height_limit["max"])
+    if size_step not in (8, 16, 32):
         size_step = int(width_limit.get("step") or 8)
     steps_range = _model_range(model, "stepsRange", steps_limit)
     cfg_range = _model_range(model, "cfgRange", cfg_limit)
@@ -855,8 +863,12 @@ def validate_generate_spec(  # noqa: ANN001
             raise RequestError(f"tasks[{index}].negative_prompt 最长 {neg_max} 个字符")
         width = _int_param(raw.get("width", 1024), f"tasks[{index}].width", width_min, width_max)
         height = _int_param(raw.get("height", 1024), f"tasks[{index}].height", height_min, height_max)
-        if model is not None and (width % size_step or height % size_step):
+        if width % size_step or height % size_step:
             raise RequestError(f"tasks[{index}] 的宽高必须是 {size_step} 的倍数")
+        if width * height > global_max_pixels:
+            raise RequestError(f"tasks[{index}] 的画幅超过全局 {global_max_pixels} 像素上限")
+        if model is not None and width * height > size_max_pixels:
+            raise RequestError(f"tasks[{index}] 的画幅超过模型 {size_max_pixels} 像素上限")
         steps = _int_param(raw.get("steps", 4), f"tasks[{index}].steps", steps_min, steps_max)
         raw_cfg = raw.get("cfg", 0.0)
         if isinstance(raw_cfg, bool):

@@ -17,6 +17,13 @@
   "tier": "fast",
   "size": 1024,
   "sizeStep": 8,
+  "sizeRange": {
+    "min": 256,
+    "max": 1536,
+    "maxPixels": 2097152,
+    "step": 8
+  },
+  "recommendedMaxPixels": 1048576,
   "steps": 4,
   "cfg": 0,
   "negativeHint": "blurry, low quality, deformed, extra limbs",

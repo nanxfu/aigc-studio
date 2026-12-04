@@ -202,6 +202,7 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
 
 /** Product-facing variant metadata is stored in the plan that owns its execution. */
 export function variantProfilesOf(model) {
+  if (!model || typeof model !== 'object') return undefined
   const variants = (model.runtimePlans ?? []).filter((plan) => plan.presentation).map((plan) => {
     const { steps, cfg, stepRange, cfgRange } = plan.sampling
     const presentation = plan.presentation

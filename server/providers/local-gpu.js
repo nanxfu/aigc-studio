@@ -27,7 +27,12 @@ import { localControlNetState } from '../local-gpu/controlnet.js'
 import { ensureLocalLora } from '../local-gpu/loras.js'
 import { ensureLocalPreviewTae } from '../local-gpu/preview-tae.js'
 import { verifyLocalRuntimePlan } from '../local-gpu/plan.js'
-import { getLocalGpuRuntime, nextOomTuning, resolveLocalGpuTuning } from '../local-gpu/runtime.js'
+import {
+  getLocalGpuRuntime,
+  localGpuClipOnCpuConfigured,
+  nextOomTuning,
+  resolveLocalGpuTuning,
+} from '../local-gpu/runtime.js'
 import { ProviderError } from './provider.js'
 import { fetchWorkerHealth, workerHandleOf } from './worker-connection.js'
 
@@ -337,6 +342,40 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     })
   }
 
+  /**
+   * 高分请求首次进入时把文本编码器固定到 CPU。`sd-server` 的后端分配只在
+   * 模型加载阶段生效，因此沿用现有串行 stop/start，而不是给 img_gen 请求传伪参数。
+   * 该模式在本次本机服务生命周期内保持，避免低分/高分来回重启。
+   */
+  async function switchHighResolutionClipOnCpu() {
+    if (!service) return null
+    const generation = serviceGeneration
+    return serializeTransition(async () => {
+      const owner = service
+      if (generation !== serviceGeneration || service !== owner) return null
+      if (localGpuClipOnCpuConfigured(owner.config)) {
+        return { runtime: owner.runtime, config: owner.config }
+      }
+      const nextConfig = { ...owner.config, clipOnCpu: true }
+      await owner.runtime?.stop().catch(() => {})
+      const runtime = getLocalGpuRuntime(nextConfig, {
+        log,
+        statePath: owner.statePath,
+        env: process.env,
+      })
+      await runtime.start()
+      if (generation !== serviceGeneration || service !== owner) {
+        await runtime.stop().catch(() => {})
+        return null
+      }
+      owner.runtime = runtime
+      owner.config = nextConfig
+      owner.signature = localGpuSignatureOf(nextConfig)
+      log?.info?.(`local_gpu_high_res_clip_on_cpu model=${nextConfig.modelPath}`)
+      return { runtime, config: nextConfig }
+    })
+  }
+
   function oomTuningMessage(level) {
     if (level === 'vae-tiling') return '显存不足：已自动开启 VAE 分块并重试本机生成。'
     if (level === 'cpu-offload') return '显存不足：已自动切换 CPU offload 并重试本机生成。'
@@ -436,6 +475,11 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       )
     }
     const effectiveConfig = applyResolvedModel(configResult.config, target)
+    if (service?.config?.clipOnCpu === true
+      && effectiveConfig.modelPath === service.config.modelPath
+      && effectiveConfig.defaultVariantId === service.config.defaultVariantId) {
+      effectiveConfig.clipOnCpu = true
+    }
     if (binding) await verifyLocalRuntimePlan(binding, effectiveConfig, target)
     const taesdPath = await resolvePreviewTae(target)
     if (taesdPath) effectiveConfig.taesdPath = taesdPath
@@ -458,6 +502,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       resolveModel: (id, variant) => resolveLocalGpuModel(readConfig().config, id, variant),
       onEnsureModel: (_id, resolved) => switchRuntime(resolved),
       onEnsureControlNet: (enabled, resolved) => switchControlNet(enabled, resolved),
+      onEnsureClipOnCpu: () => switchHighResolutionClipOnCpu(),
       onOomDowngrade: (details) => downgradeRuntime(details),
       ensureLora: (lora, cfg) => ensureLocalLora(lora, {
         loraDir: cfg?.loraDir || (cfg?.modelPath ? join(dirname(cfg.modelPath), 'loras') : ''),

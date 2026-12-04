@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import sys
+import time
 import types
 from unittest import mock
 
@@ -188,6 +189,43 @@ class RunTaskTest(DaemonUnitTest):
         self.assertEqual(result["name"], TASKS[0]["name"])
         self.assertEqual(result["png_bytes"], len(b"fake-png"))
         self.assertEqual(base64.b64decode(result["image_b64"]), b"fake-png")
+
+
+class RunTasksBatchProtectionTest(DaemonUnitTest):
+    """Multiple high-resolution images stay serial and release cache between calls."""
+
+    def test_high_resolution_batch_is_serial_and_releases_between_images(self) -> None:
+        tasks = [
+            dict(TASKS[0], name="01", width=1536, height=1024),
+            dict(TASKS[0], name="02", width=1536, height=1024),
+        ]
+        active = 0
+        max_active = 0
+        freed = 0
+        order: list[str] = []
+
+        def fake_run_task(_pipe, task, **_kwargs):  # noqa: ANN001, ANN202
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            order.append(task["name"])
+            time.sleep(0.001)
+            active -= 1
+            return {"name": task["name"]}
+
+        def fake_free() -> None:
+            nonlocal freed
+            freed += 1
+
+        with mock.patch.object(d, "run_task", side_effect=fake_run_task), mock.patch.object(
+            d, "free_cuda_cache", side_effect=fake_free
+        ):
+            results = d.run_tasks(object(), tasks)
+
+        self.assertEqual([item["name"] for item in results], ["01", "02"])
+        self.assertEqual(order, ["01", "02"])
+        self.assertEqual(max_active, 1, "high-resolution images must not overlap")
+        self.assertEqual(freed, 1, "release allocator cache before the second image")
 
 
 class Img2ImgPipelineTest(DaemonUnitTest):

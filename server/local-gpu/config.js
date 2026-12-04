@@ -42,6 +42,7 @@ const DEFAULTS = Object.freeze({
   paramsBackend: 'auto',
   vaeTiling: null,
   offloadToCpu: null,
+  clipOnCpu: false,
   extraArgs: [],
 })
 
@@ -200,6 +201,7 @@ export function normalizeLocalGpuConfig(raw, { baseDir = process.cwd() } = {}) {
     paramsBackend,
     vaeTiling: typeof source.vaeTiling === 'boolean' ? source.vaeTiling : DEFAULTS.vaeTiling,
     offloadToCpu: typeof source.offloadToCpu === 'boolean' ? source.offloadToCpu : DEFAULTS.offloadToCpu,
+    clipOnCpu: source.clipOnCpu === true,
     extraArgs: normalizeExtraArgs(source.extraArgs),
     runtimeTuning: normalizeRuntimeTuning(source.runtimeTuning),
     // 指向文件所在目录，方便排障面板展示；不是新的配置字段。
@@ -702,6 +704,7 @@ export function localGpuSignatureOf(config) {
     config?.idleTimeoutSec ?? 0,
     config?.vaeTiling === true ? '1' : config?.vaeTiling === false ? '0' : 'auto',
     config?.offloadToCpu === true ? '1' : config?.offloadToCpu === false ? '0' : 'auto',
+    config?.clipOnCpu === true ? '1' : '0',
     Array.isArray(config?.extraArgs) ? config.extraArgs.join('\u0000') : '',
     config?.runtimeTuning
       ? [

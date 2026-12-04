@@ -155,8 +155,10 @@ test('matchRatioIdForDimensions maps image aspect ratios to closest studio ratio
   assert.equal(matchRatioIdForDimensions(1024, 1024), '1:1')
   assert.equal(matchRatioIdForDimensions(1920, 1080), '16:9')
   assert.equal(matchRatioIdForDimensions(720, 1280), '9:16')
-  assert.equal(matchRatioIdForDimensions(832, 1248), '3:4')
+  assert.equal(matchRatioIdForDimensions(832, 1248), '2:3')
   assert.equal(matchRatioIdForDimensions(1200, 900), '4:3')
+  assert.equal(matchRatioIdForDimensions(1248, 832), '3:2')
+  assert.equal(matchRatioIdForDimensions(1536, 656), '21:9')
 })
 
 test('disk cache survives a new host and returns stale data before contacting the source', async () => {

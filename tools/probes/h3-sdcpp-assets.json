@@ -44,9 +44,37 @@
       "steps": 8,
       "flowShift": 12.0,
       "conditioning": "experimental Qwen3-VL-4B + ClipProj; LightX2V Turbo 8-step baked into a community GGUF checkpoint"
+    },
+    "flash-q4-4b": {
+      "diffusion": "fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q4_K_M.gguf",
+      "text": "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+      "vision": "mmproj-Qwen3VL-4B-Instruct-F16.gguf",
+      "connector": "mmh3-4b-ClipProj-v3.1-mlp.safetensors",
+      "steps": 6,
+      "sigmas": "hyperflow-h3-flash-6",
+      "conditioning": "HyperFlow H3 Flash Q4_K_M + Qwen3-VL-4B + ClipProj v3.1 MLP"
+    },
+    "flash-q4-32b": {
+      "diffusion": "fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q4_K_M.gguf",
+      "text": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+      "steps": 6,
+      "sigmas": "hyperflow-h3-flash-6",
+      "conditioning": "HyperFlow H3 Flash Q4_K_M + original MiniMax-H3 Qwen3-VL-32B encoder (control)"
     }
   },
   "files": {
+    "fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q4_K_M.gguf": {
+      "repo": "VideoRebirthAI/hyperflow-h3-flash",
+      "revision": "6834923e1a9ca4d15a2349a622b6677bea1404cb",
+      "bytes": 9053456480,
+      "sha256": "ee251661dffdebfa4a8c2555d2967b642f0efe9f2e350830a6e5c691935e23c3"
+    },
+    "mmh3-4b-ClipProj-v3.1-mlp.safetensors": {
+      "repo": "NicoLab28/ClipProj-MiniMax-H3",
+      "revision": "2ebdbcdc27a29a9607efdb221a9afcb9a0cdd808",
+      "bytes": 503423800,
+      "sha256": "902a9b96ed041aedf7463251c59d917fba94963b944dd3196c00b23ff0f2b6b0"
+    },
     "split/diffusion_models/minimax_h3_fl2va_turbo_Q4_K_M.gguf": {
       "repo": "ChrisColeTech/minimax-h3-turbo-GGUF",
       "revision": "490f6dca88bd4ee9aac76a0055e5ee5793a18237",

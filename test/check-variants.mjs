@@ -30,6 +30,7 @@ import {
   resolveVariant,
   variantLabelOf,
   variantModeAllowedForProvider,
+  variantOf,
   variantRequestOf,
 } from '../shared/variants.js'
 import {
@@ -482,6 +483,15 @@ await check('固定步数模型收到过期步数请求时由校验拒绝或队�
   const quality = localQueue.submit({ prompt: 'portrait', presetId: realvis.id, variantId: 'quality-q8', width: 1024, height: 1024, steps: 28, cfg: 5.5, count: 1 })
   assert.equal(quality.ok, true)
   assert.equal(quality.job.params.steps, 28, '质量档声明了 stepRange，仍保留用户自定义步数')
+})
+
+await check('preset 为空时 variantProfilesOf / variantOf / activeQualityModeOf 安全兜底不抛错', () => {
+  assert.equal(variantProfilesOf(null), undefined)
+  assert.equal(variantProfilesOf(undefined), undefined)
+  assert.equal(variantOf(null, 'local-q4'), null)
+  assert.equal(variantOf(undefined, 'compact-q4'), null)
+  assert.equal(activeQualityModeOf(null, 'local-q4'), 'fast')
+  assert.equal(activeQualityModeOf(undefined, 'quality'), 'fast')
 })
 
 summary()

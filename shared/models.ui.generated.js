@@ -22,6 +22,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": 6.78,
     "size": 1024,
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "steps": 4,
     "stepRange": null,
     "stepsRange": null,
@@ -73,6 +86,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": 2.61,
     "size": 1024,
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "steps": 5,
     "stepRange": null,
     "stepsRange": null,
@@ -270,6 +296,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": 6.9,
     "size": 1024,
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "steps": 25,
     "stepRange": {
       "min": 18,
@@ -349,6 +388,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": 6.9,
     "size": 1024,
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "steps": 25,
     "stepRange": {
       "min": 4,
@@ -567,6 +619,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": null,
     "size": 1024,
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1024,
+      "maxPixels": 1048576,
+      "step": 8
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1024,
+      "maxPixels": 1048576,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "steps": 2,
     "stepRange": null,
     "stepsRange": null,
@@ -620,7 +685,20 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "steps": 9,
     "stepRange": null,
     "stepsRange": null,
@@ -724,7 +802,20 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2752,
+      "maxPixels": 4227072,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 2752,
+      "maxPixels": 4227072,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "steps": 8,
     "stepRange": null,
     "stepsRange": null,
@@ -817,6 +908,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": null,
     "size": 1024,
     "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2736,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2359296,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "steps": 30,
     "stepRange": {
       "min": 25,
@@ -923,6 +1027,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": null,
     "size": 1024,
     "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1280,
+      "maxPixels": 1638400,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "steps": 8,
     "stepRange": {
       "min": 6,
@@ -1024,6 +1141,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": null,
     "size": 1024,
     "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1280,
+      "maxPixels": 1638400,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "steps": 16,
     "stepRange": {
       "min": 4,
@@ -1120,7 +1250,20 @@ export const PUBLIC_PRESETS = [
     "gpus": 2,
     "downloadGb": null,
     "size": 1024,
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "steps": 4,
     "stepRange": null,
     "stepsRange": null,
@@ -1327,7 +1470,20 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": null,
     "size": 1024,
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "steps": 4,
     "stepRange": null,
     "stepsRange": null,
@@ -1558,7 +1714,20 @@ export const PUBLIC_PRESETS = [
     "gpus": 1,
     "downloadGb": 16.5,
     "size": 1024,
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 16
+    },
+    "recommendedMaxPixels": 1572864,
     "steps": 10,
     "stepRange": {
       "min": 8,
@@ -1769,6 +1938,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": 5.25,
     "size": 1024,
     "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 16
+    },
+    "recommendedMaxPixels": 1572864,
     "steps": 10,
     "stepRange": null,
     "stepsRange": null,
@@ -1827,6 +2009,19 @@ export const PUBLIC_PRESETS = [
     "downloadGb": 6.9,
     "size": 1024,
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "executionSizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "steps": 26,
     "stepRange": {
       "min": 6,
@@ -2035,9 +2230,9 @@ export const LOCAL_GPU_UI_MODEL_ASSETS = {
     "mode": "fast",
     "precision": "Q8_0",
     "precisionTier": "q8",
-    "minVramMb": 4200,
+    "minVramMb": 5200,
     "loader": "sdxl",
-    "splitDiffusion": false,
+    "splitDiffusion": true,
     "sampling": {
       "sampleMethod": "lcm",
       "scheduler": "exponential"
@@ -2056,12 +2251,22 @@ export const LOCAL_GPU_UI_MODEL_ASSETS = {
       "min": 1,
       "max": 2.5
     },
-    "bytes": 3383220042,
+    "bytes": 5018746370,
     "files": [
       {
         "key": "modelPath",
         "file": "lustify-sdxl-endgamedmd2-sdxl.gguf",
         "bytes": 3048578880
+      },
+      {
+        "key": "clipLPath",
+        "file": "lustify-endgame-clip_l.safetensors",
+        "bytes": 246144152
+      },
+      {
+        "key": "clipGPath",
+        "file": "lustify-endgame-clip_g.safetensors",
+        "bytes": 1389382176
       },
       {
         "key": "vaePath",

@@ -181,8 +181,11 @@ export function clientPath(route) {
 export const LIMITS = {
   prompt: { maxChars: 2000 },
   negativePrompt: { maxChars: 1000 },
-  width: { min: 256, max: 1536, step: 8 },
-  height: { min: 256, max: 1536, step: 8 },
+  width: { min: 256, max: 3072, step: 8 },
+  height: { min: 256, max: 3072, step: 8 },
+  // Model-specific sizeRange/maxPixels further narrows this outer image budget.
+  // Keep the global execution boundary conservative until each backend is verified.
+  size: { maxPixels: 4227072 },
   steps: { min: 1, max: 60 },
   cfg: { min: 0, max: 20 },
   count: { min: 1, max: 4 },
@@ -1257,7 +1260,7 @@ export const CHAT_HISTORY = {
  * 0.10.0 起移除静态「风格预设」：风格由提示词内容与模型本身表达，
  * 不再有 STYLE_IDS / styleId 这套暗箱后缀机制。
  */
-export const RATIO_IDS = ['1:1', '16:9', '9:16', '4:3', '3:4']
+export const RATIO_IDS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9']
 
 /**
  * 对话意图解析（`POST /api/intent`）的结构边界。
@@ -1612,6 +1615,7 @@ export function daemonContract() {
       models: modelContracts,
       width: LIMITS.width,
       height: LIMITS.height,
+      size: LIMITS.size,
       steps: LIMITS.steps,
       cfg: LIMITS.cfg,
       count: LIMITS.count,

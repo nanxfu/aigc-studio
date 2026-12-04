@@ -8,6 +8,13 @@ export const MODEL_CONTRACTS = {
     "base": "stabilityai/stable-diffusion-xl-base-1.0",
     "repo": "stabilityai/stable-diffusion-xl-base-1.0 + ByteDance/SDXL-Lightning",
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "promptMaxChars": 2000,
     "stepsRange": null,
     "supportedOperations": {
@@ -22,6 +29,13 @@ export const MODEL_CONTRACTS = {
     "base": "off-grid-ai/realvisxl-v5.0-lightning-GGUF",
     "repo": "SG161222/RealVisXL_V5.0_Lightning",
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "promptMaxChars": 2000,
     "stepsRange": null,
     "cfgRange": {
@@ -40,6 +54,13 @@ export const MODEL_CONTRACTS = {
     "base": "John6666/big-lust-v16-sdxl",
     "repo": "John6666/big-lust-v16-sdxl",
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "promptMaxChars": 2000,
     "stepsRange": {
       "min": 18,
@@ -61,6 +82,13 @@ export const MODEL_CONTRACTS = {
     "base": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
     "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "promptMaxChars": 2000,
     "stepsRange": {
       "min": 4,
@@ -82,6 +110,13 @@ export const MODEL_CONTRACTS = {
     "base": "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers",
     "repo": "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers",
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1024,
+      "maxPixels": 1048576,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "promptMaxChars": 2000,
     "stepsRange": null,
     "cfgRange": {
@@ -99,7 +134,14 @@ export const MODEL_CONTRACTS = {
     "loader": "zimage",
     "base": "Tongyi-MAI/Z-Image-Turbo",
     "repo": "Tongyi-MAI/Z-Image-Turbo",
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "promptMaxChars": 2000,
     "stepsRange": null,
     "supportedOperations": {
@@ -113,7 +155,14 @@ export const MODEL_CONTRACTS = {
     "loader": "qwen-image-2.1",
     "base": "Qwen/Qwen-Image-2.1-Turbo",
     "repo": "Qwen/Qwen-Image-2.1-Turbo",
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2752,
+      "maxPixels": 4227072,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "promptMaxChars": 2000,
     "stepsRange": null,
     "cfgRange": {
@@ -132,6 +181,13 @@ export const MODEL_CONTRACTS = {
     "base": "OpenMOSS-Team/MOSS-Image-SFT",
     "repo": "OpenMOSS-Team/MOSS-Image-SFT",
     "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2359296,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "promptMaxChars": 16000,
     "stepsRange": {
       "min": 25,
@@ -153,6 +209,13 @@ export const MODEL_CONTRACTS = {
     "base": "krea/Krea-2-Turbo",
     "repo": "krea/Krea-2-Turbo",
     "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 1280,
+      "maxPixels": 1638400,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "promptMaxChars": 2000,
     "stepsRange": {
       "min": 6,
@@ -170,6 +233,13 @@ export const MODEL_CONTRACTS = {
     "base": "black-forest-labs/flux-3-image-klein",
     "repo": "black-forest-labs/flux-3-image-klein",
     "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 1280,
+      "maxPixels": 1638400,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "promptMaxChars": 2000,
     "stepsRange": {
       "min": 4,
@@ -186,7 +256,14 @@ export const MODEL_CONTRACTS = {
     "loader": "flux2",
     "base": "black-forest-labs/FLUX.2-klein-4B",
     "repo": "black-forest-labs/FLUX.2-klein-4B",
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "promptMaxChars": 2000,
     "stepsRange": null,
     "supportedOperations": {
@@ -200,7 +277,14 @@ export const MODEL_CONTRACTS = {
     "loader": "flux2",
     "base": "black-forest-labs/FLUX.2-klein-9B",
     "repo": "black-forest-labs/FLUX.2-klein-9B",
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 2048,
+      "maxPixels": 4194304,
+      "step": 16
+    },
+    "recommendedMaxPixels": 2097152,
     "promptMaxChars": 2000,
     "stepsRange": null,
     "supportedOperations": {
@@ -214,7 +298,14 @@ export const MODEL_CONTRACTS = {
     "loader": "chroma",
     "base": "lodestones/Chroma1-HD",
     "repo": "lodestones/Chroma1-HD",
-    "sizeStep": 8,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 16
+    },
+    "recommendedMaxPixels": 1572864,
     "promptMaxChars": 2000,
     "stepsRange": {
       "min": 8,
@@ -236,6 +327,13 @@ export const MODEL_CONTRACTS = {
     "base": "circlestone-labs/Anima",
     "repo": "circlestone-labs/Anima",
     "sizeStep": 16,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 16
+    },
+    "recommendedMaxPixels": 1572864,
     "promptMaxChars": 2000,
     "stepsRange": null,
     "cfgRange": {
@@ -254,6 +352,13 @@ export const MODEL_CONTRACTS = {
     "base": "votepurchase/waiNSFWIllustrious_v140",
     "repo": "votepurchase/waiNSFWIllustrious_v140",
     "sizeStep": 8,
+    "sizeRange": {
+      "min": 256,
+      "max": 1536,
+      "maxPixels": 2097152,
+      "step": 8
+    },
+    "recommendedMaxPixels": 1048576,
     "promptMaxChars": 2000,
     "stepsRange": {
       "min": 6,

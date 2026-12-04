@@ -59,7 +59,7 @@
       "min": 1
     },
     "height": {
-      "max": 1536,
+      "max": 3072,
       "min": 256,
       "step": 8
     },
@@ -105,7 +105,14 @@
         },
         "loader": "anima",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 1572864,
         "repo": "circlestone-labs/Anima",
+        "sizeRange": {
+          "max": 1536,
+          "maxPixels": 2097152,
+          "min": 256,
+          "step": 16
+        },
         "sizeStep": 16,
         "stepsRange": null,
         "supportedOperations": {
@@ -123,7 +130,14 @@
         },
         "loader": "sdxl",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 1048576,
         "repo": "John6666/big-lust-v16-sdxl",
+        "sizeRange": {
+          "max": 1536,
+          "maxPixels": 2097152,
+          "min": 256,
+          "step": 8
+        },
         "sizeStep": 8,
         "stepsRange": {
           "max": 40,
@@ -144,8 +158,15 @@
         },
         "loader": "chroma",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 1572864,
         "repo": "lodestones/Chroma1-HD",
-        "sizeStep": 8,
+        "sizeRange": {
+          "max": 1536,
+          "maxPixels": 2097152,
+          "min": 256,
+          "step": 16
+        },
+        "sizeStep": 16,
         "stepsRange": {
           "max": 45,
           "min": 8
@@ -161,8 +182,15 @@
         "base": "black-forest-labs/FLUX.2-klein-4B",
         "loader": "flux2",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 2097152,
         "repo": "black-forest-labs/FLUX.2-klein-4B",
-        "sizeStep": 8,
+        "sizeRange": {
+          "max": 2048,
+          "maxPixels": 4194304,
+          "min": 256,
+          "step": 16
+        },
+        "sizeStep": 16,
         "stepsRange": null,
         "supportedOperations": {
           "control": false,
@@ -175,8 +203,15 @@
         "base": "black-forest-labs/FLUX.2-klein-9B",
         "loader": "flux2",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 2097152,
         "repo": "black-forest-labs/FLUX.2-klein-9B",
-        "sizeStep": 8,
+        "sizeRange": {
+          "max": 2048,
+          "maxPixels": 4194304,
+          "min": 256,
+          "step": 16
+        },
+        "sizeStep": 16,
         "stepsRange": null,
         "supportedOperations": {
           "control": false,
@@ -189,7 +224,14 @@
         "base": "black-forest-labs/flux-3-image-klein",
         "loader": "flux3",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 2097152,
         "repo": "black-forest-labs/flux-3-image-klein",
+        "sizeRange": {
+          "max": 1280,
+          "maxPixels": 1638400,
+          "min": 256,
+          "step": 16
+        },
         "sizeStep": 16,
         "stepsRange": {
           "max": 20,
@@ -206,7 +248,14 @@
         "base": "krea/Krea-2-Turbo",
         "loader": "krea2",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 2097152,
         "repo": "krea/Krea-2-Turbo",
+        "sizeRange": {
+          "max": 1280,
+          "maxPixels": 1638400,
+          "min": 256,
+          "step": 16
+        },
         "sizeStep": 16,
         "stepsRange": {
           "max": 12,
@@ -227,7 +276,14 @@
         },
         "loader": "sdxl",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 1048576,
         "repo": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+        "sizeRange": {
+          "max": 1536,
+          "maxPixels": 2097152,
+          "min": 256,
+          "step": 8
+        },
         "sizeStep": 8,
         "stepsRange": {
           "max": 40,
@@ -248,7 +304,14 @@
         },
         "loader": "moss_image",
         "promptMaxChars": 16000,
+        "recommendedMaxPixels": 2097152,
         "repo": "OpenMOSS-Team/MOSS-Image-SFT",
+        "sizeRange": {
+          "max": 1536,
+          "maxPixels": 2359296,
+          "min": 256,
+          "step": 16
+        },
         "sizeStep": 16,
         "stepsRange": {
           "max": 50,
@@ -269,8 +332,15 @@
         },
         "loader": "qwen-image-2.1",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 2097152,
         "repo": "Qwen/Qwen-Image-2.1-Turbo",
-        "sizeStep": 8,
+        "sizeRange": {
+          "max": 2752,
+          "maxPixels": 4227072,
+          "min": 256,
+          "step": 16
+        },
+        "sizeStep": 16,
         "stepsRange": null,
         "supportedOperations": {
           "control": false,
@@ -287,7 +357,14 @@
         },
         "loader": "sdxl-gguf",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 1048576,
         "repo": "SG161222/RealVisXL_V5.0_Lightning",
+        "sizeRange": {
+          "max": 1536,
+          "maxPixels": 2097152,
+          "min": 256,
+          "step": 8
+        },
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
@@ -305,7 +382,14 @@
         },
         "loader": "sana-sprint",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 1048576,
         "repo": "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_diffusers",
+        "sizeRange": {
+          "max": 1024,
+          "maxPixels": 1048576,
+          "min": 256,
+          "step": 8
+        },
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
@@ -319,7 +403,14 @@
         "base": "stabilityai/stable-diffusion-xl-base-1.0",
         "loader": "sdxl-lora",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 1048576,
         "repo": "stabilityai/stable-diffusion-xl-base-1.0 + ByteDance/SDXL-Lightning",
+        "sizeRange": {
+          "max": 1536,
+          "maxPixels": 2097152,
+          "min": 256,
+          "step": 8
+        },
         "sizeStep": 8,
         "stepsRange": null,
         "supportedOperations": {
@@ -337,7 +428,14 @@
         },
         "loader": "sdxl",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 1048576,
         "repo": "votepurchase/waiNSFWIllustrious_v140",
+        "sizeRange": {
+          "max": 1536,
+          "maxPixels": 2097152,
+          "min": 256,
+          "step": 8
+        },
         "sizeStep": 8,
         "stepsRange": {
           "max": 40,
@@ -354,8 +452,15 @@
         "base": "Tongyi-MAI/Z-Image-Turbo",
         "loader": "zimage",
         "promptMaxChars": 2000,
+        "recommendedMaxPixels": 2097152,
         "repo": "Tongyi-MAI/Z-Image-Turbo",
-        "sizeStep": 8,
+        "sizeRange": {
+          "max": 2048,
+          "maxPixels": 4194304,
+          "min": 256,
+          "step": 16
+        },
+        "sizeStep": 16,
         "stepsRange": null,
         "supportedOperations": {
           "control": false,
@@ -385,6 +490,9 @@
     "seed": {
       "max": 2147483647
     },
+    "size": {
+      "maxPixels": 4227072
+    },
     "steps": {
       "max": 60,
       "min": 1
@@ -403,7 +511,7 @@
       "maxOutputEdge": 4096
     },
     "width": {
-      "max": 1536,
+      "max": 3072,
       "min": 256,
       "step": 8
     },

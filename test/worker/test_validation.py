@@ -99,13 +99,28 @@ class ValidateSpecTest(DaemonUnitTest):
         _, _, tasks, _ = d.validate_generate_spec(make_spec([{"prompt": "字" * 2000}]))
         self.assertEqual(len(tasks[0]["prompt"]), 2000)
 
-    def test_dimensions_are_floored_to_step(self) -> None:
+    def test_dimensions_must_match_step(self) -> None:
         self.contract_config()
-        _, _, tasks, _ = d.validate_generate_spec(make_spec([{"prompt": "p", "width": 1535, "height": 263}]))
-        self.assertEqual(tasks[0]["width"] % 8, 0)
-        self.assertEqual(tasks[0]["height"] % 8, 0)
-        self.assertLessEqual(tasks[0]["width"], 1536)
-        self.assertGreaterEqual(tasks[0]["height"], 256)
+        with self.assertRaises(d.RequestError):
+            d.validate_generate_spec(make_spec([{"prompt": "p", "width": 1535, "height": 263}]))
+        _, _, tasks, _ = d.validate_generate_spec(
+            make_spec([{"prompt": "p", "width": 1536, "height": 256}])
+        )
+        self.assertEqual((tasks[0]["width"], tasks[0]["height"]), (1536, 256))
+
+    def test_unknown_model_still_obeys_global_pixel_budget_and_step(self) -> None:
+        self.contract_config()
+        pipeline = make_pipeline(base="org/unregistered-model")
+        with self.assertRaises(d.RequestError) as ctx:
+            d.validate_generate_spec(
+                make_spec([{"prompt": "p", "width": 3072, "height": 2048}], pipeline)
+            )
+        self.assertIn("全局", str(ctx.exception))
+        with self.assertRaises(d.RequestError) as ctx:
+            d.validate_generate_spec(
+                make_spec([{"prompt": "p", "width": 1004, "height": 1024}], pipeline)
+            )
+        self.assertIn("倍数", str(ctx.exception))
 
     def test_falls_back_to_builtin_contract(self) -> None:
         """无注入契约 = 旧 Host / 本地调试：边界取自内置 contract.json（Batch 3 起）。

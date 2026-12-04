@@ -33,6 +33,17 @@ const LOG_LIMIT = 500
 const MIB = 1024 * 1024
 const ENCODER_PATH_KEYS = Object.freeze(['llmPath', 'llmVisionPath', 'clipLPath', 'clipGPath', 't5xxlPath', 'tokenizerPath'])
 
+/** Above this area, move the text encoder execution backend to CPU before sampling. */
+export const LOCAL_GPU_HIGH_RESOLUTION_PIXELS = 1_200_000
+
+/** Pinned sd-server accepts the compatibility alias; modern syntax is `--backend te=cpu`. */
+export function localGpuClipOnCpuConfigured(config = {}) {
+  if (config?.clipOnCpu === true) return true
+  const args = Array.isArray(config?.extraArgs) ? config.extraArgs : []
+  return args.some((arg, index) => arg === '--clip-on-cpu'
+    || (arg === '--backend' && /\bte\s*=\s*cpu\b/i.test(String(args[index + 1] ?? ''))))
+}
+
 /** 1024² 画幅下采样 / attention / 临时张量的保守显存余量。 */
 export const LOCAL_GPU_ACTIVATION_BASE_MB = 384
 /** 显存余量低于该比例时保持全速；超过后按 CPU offload / 磁盘换页降档。 */
@@ -499,6 +510,9 @@ export function buildServerArgs(config, { port, device = null, hardware = null, 
   }
   const hasOffloadFlag = Array.isArray(config.extraArgs) && config.extraArgs.includes('--offload-to-cpu')
   if (tuning.offloadToCpu && !hasOffloadFlag) args.push('--offload-to-cpu')
+  if (config.clipOnCpu === true && !localGpuClipOnCpuConfigured({ extraArgs: config.extraArgs })) {
+    args.push('--clip-on-cpu')
+  }
   if (tuning.vaeTiling) args.push('--vae-tiling')
   if (threads > 0) args.push('-t', String(threads))
   if (Array.isArray(config.extraArgs)) args.push(...config.extraArgs)
@@ -616,7 +630,8 @@ export class LocalGpuRuntime {
         `port=${port} gpu=${probeResult.gpu?.name ?? 'unknown'} device=${this.device?.id ?? 'auto'} ` +
         `vramMb=${probeResult.gpu?.vramMb ?? 'unknown'} tuning=${tuning.level} ` +
         `params=${tuning.paramsBackend || 'auto'} offload=${tuning.offloadToCpu ? '1' : '0'} ` +
-        `vaeTiling=${tuning.vaeTiling ? '1' : '0'} requiredMb=${Math.round(tuning.requiredBytes / MIB)}`,
+        `vaeTiling=${tuning.vaeTiling ? '1' : '0'} clipOnCpu=${this.config.clipOnCpu === true ? '1' : '0'} ` +
+        `requiredMb=${Math.round(tuning.requiredBytes / MIB)}`,
     )
     const child = spawn(this.config.serverPath, args, {
       cwd: dirname(this.config.serverPath),
@@ -799,6 +814,18 @@ export class LocalGpuRuntime {
     })
   }
 
+  /** Restart this owned process once with the text encoder pinned to CPU. */
+  async enableClipOnCpuForHighResolution() {
+    if (localGpuClipOnCpuConfigured(this.config)) {
+      return { runtime: this, config: this.config }
+    }
+    this.config = { ...this.config, clipOnCpu: true }
+    const wasAlive = this.alive
+    if (wasAlive) await this.stop()
+    await this.start()
+    return { runtime: this, config: this.config }
+  }
+
   async job(id) {
     if (!this.alive) throw new Error(this.lastError ?? 'sd-server 未运行')
     return this.requestJson(`/sdcpp/v1/jobs/${encodeURIComponent(id)}`, { timeoutMs: 10000 })
@@ -889,7 +916,15 @@ export function getLocalGpuRuntime(config, options = {}) {
     config?.threads,
     config?.idleTimeoutSec,
     config?.vaeTiling === true ? '1' : config?.vaeTiling === false ? '0' : 'auto',
+    config?.offloadToCpu === true ? '1' : config?.offloadToCpu === false ? '0' : 'auto',
+    config?.clipOnCpu === true ? '1' : '0',
     Array.isArray(config?.extraArgs) ? config.extraArgs.join('\u0000') : '',
+    config?.width ?? config?.generationWidth ?? '',
+    config?.height ?? config?.generationHeight ?? '',
+    config?.modelBytes ?? '',
+    config?.encoderBytes ?? '',
+    config?.vaeBytes ?? '',
+    config?.controlNetBytes ?? '',
     config?.runtimeTuning ? [
       config.runtimeTuning.paramsBackend ?? '',
       config.runtimeTuning.vaeTiling === true ? '1' : config.runtimeTuning.vaeTiling === false ? '0' : '',

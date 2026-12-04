@@ -17,6 +17,13 @@
   "tier": "usable",
   "size": 1024,
   "sizeStep": 16,
+  "sizeRange": {
+    "min": 256,
+    "max": 2736,
+    "maxPixels": 4194304,
+    "step": 16
+  },
+  "recommendedMaxPixels": 2097152,
   "steps": 30,
   "stepRange": {
     "min": 25,

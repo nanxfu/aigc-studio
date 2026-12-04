@@ -7,7 +7,7 @@
     "mode": "fast",
     "precision": "Q8_0",
     "precisionTier": "q8",
-    "minVramMb": 4200,
+    "minVramMb": 5200,
     "steps": 6,
     "cfg": 1.5,
     "stepRange": {
@@ -23,7 +23,7 @@
       "max": 2.5
     },
     "loader": "sdxl",
-    "splitDiffusion": false,
+    "splitDiffusion": true,
     "sampling": {
       "sampleMethod": "lcm",
       "scheduler": "exponential"
@@ -32,6 +32,14 @@
       {
         "key": "modelPath",
         "ref": "lustify-sdxl-endgamedmd2-sdxl-a0eded22"
+      },
+      {
+        "key": "clipLPath",
+        "ref": "lustify-endgame-clip_l-13def757"
+      },
+      {
+        "key": "clipGPath",
+        "ref": "lustify-endgame-clip_g-9c6d9f98"
       },
       {
         "key": "vaePath",

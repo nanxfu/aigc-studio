@@ -168,7 +168,7 @@ export const LOCAL_GPU_MODEL_ASSETS = {
     "mode": "fast",
     "precision": "Q8_0",
     "precisionTier": "q8",
-    "minVramMb": 4200,
+    "minVramMb": 5200,
     "steps": 6,
     "cfg": 1.5,
     "stepRange": {
@@ -184,7 +184,7 @@ export const LOCAL_GPU_MODEL_ASSETS = {
       "max": 2.5
     },
     "loader": "sdxl",
-    "splitDiffusion": false,
+    "splitDiffusion": true,
     "sampling": {
       "sampleMethod": "lcm",
       "scheduler": "exponential"
@@ -198,6 +198,20 @@ export const LOCAL_GPU_MODEL_ASSETS = {
         "sha256": "a0eded22536aeaef2f8258ce1e01db5e7d8ffce9430ad1c2e626e61199259e86"
       },
       {
+        "key": "clipLPath",
+        "file": "lustify-endgame-clip_l.safetensors",
+        "url": "https://huggingface.co/John6666/lustify-sdxl-nsfwsfw-endgame-sdxl/resolve/fc35e1aebfe71fa307187014783b49068ccdb752/text_encoder/model.safetensors",
+        "bytes": 246144152,
+        "sha256": "13def7575c87ca89a13a720e5f9bba26ce12edfa28f75c2281924cfed0cb2c88"
+      },
+      {
+        "key": "clipGPath",
+        "file": "lustify-endgame-clip_g.safetensors",
+        "url": "https://huggingface.co/John6666/lustify-sdxl-nsfwsfw-endgame-sdxl/resolve/fc35e1aebfe71fa307187014783b49068ccdb752/text_encoder_2/model.safetensors",
+        "bytes": 1389382176,
+        "sha256": "9c6d9f98051b3d821664af73afd15f9e7262df3492d799b74fe48fa2e8d38de5"
+      },
+      {
         "key": "vaePath",
         "file": "sdxl-vae-fp16-fix.safetensors",
         "url": "https://huggingface.co/madebyollin/sdxl-vae-fp16-fix/resolve/207b116dae70ace3637169f1ddd2434b91b3a8cd/sdxl_vae.safetensors",
@@ -205,7 +219,7 @@ export const LOCAL_GPU_MODEL_ASSETS = {
         "sha256": "235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1"
       }
     ],
-    "bytes": 3383220042,
+    "bytes": 5018746370,
     "id": "lustify-endgame-dmd2"
   },
   "sana-sprint-1.6b": {

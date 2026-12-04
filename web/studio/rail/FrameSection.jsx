@@ -7,10 +7,18 @@
 
 import React from 'react'
 
-import { LIMITS } from '../../../shared/contract.js'
+import { VIDEO } from '../../../shared/contract.js'
+import {
+  GENERATION_SIZE_TIERS,
+  generationRatioIdOf,
+  generationSizePolicyOf,
+  generationTierIdForSize,
+  normalizeGenerationSize,
+  tierGenerationSize,
+  tierGenerationSizeForAspect,
+} from '../../../shared/generation-size.js'
 
 import { formatText } from '../../logic/format.js'
-import { clampSize } from '../../logic/clamp.js'
 import { Icon } from '../icons.jsx'
 import { DEFAULT_RATIOS } from '../presets.js'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
@@ -22,8 +30,9 @@ import { Fieldset } from './Fieldset.jsx'
  * 表单里只存合法数字，这里再归一一次，保证「输入框看到的」与「将提交的」是同一个值；
  * 旧快照 / 测试夹具里出现空串时也不会渲染出空白或 `undefined`。
  */
-function sizeDraftOf(width, height) {
-  return { width: String(clampSize(width)), height: String(clampSize(height)) }
+function sizeDraftOf(width, height, preset) {
+  const size = normalizeGenerationSize(width, height, preset || {})
+  return { width: String(size.width), height: String(size.height) }
 }
 
 export function FrameSection({
@@ -32,38 +41,48 @@ export function FrameSection({
   height,
   frameSizeText,
   ratioId,
+  preset = null,
   video = null,
   resolution = '',
   hasFirstFrame = false,
   firstFrame = null,
   applyRatio,
+  applyResolutionTier,
   applyCustomSize,
   changed = false,
 }) {
   // 宽/高输入框的编辑草稿：表单里只存合法数字，输入过程中的原始文本（含空串）先落在本地，
   // 失焦 / 回车时再归一化提交。外部改动（比例、档位、切换模型、带回参数）通过下面这个
   // effect 同步回草稿，保证输入框、读数与将提交的宽高永远是同一个值。
-  const [sizeDraft, setSizeDraft] = React.useState(() => sizeDraftOf(width, height))
+  const [sizeDraft, setSizeDraft] = React.useState(() => sizeDraftOf(width, height, preset))
   const syncedSize = React.useRef(undefined)
+  const presetSignature = JSON.stringify([
+    preset?.id || '',
+    preset?.sizeRange || null,
+    preset?.executionSizeRange || null,
+    preset?.sizeVariants || null,
+  ])
   React.useEffect(() => {
     const previous = syncedSize.current
-    syncedSize.current = { width, height }
+    syncedSize.current = { width, height, presetSignature }
     // 首次挂载的草稿已经由 useState 初始化，不需要再写一次状态。
     if (!previous) return
-    if (previous.width === width && previous.height === height) return
-    setSizeDraft(sizeDraftOf(width, height))
-  }, [width, height])
+    if (previous.width === width && previous.height === height && previous.presetSignature === presetSignature) return
+    setSizeDraft(sizeDraftOf(width, height, preset))
+  }, [width, height, preset, presetSignature])
 
   // 「自定义宽高」默认折叠；输入草稿逻辑不变，展开后才渲染输入框。
   const [customOpen, setCustomOpen] = React.useState(false)
   const animateOpen = useAnimateOpen()
   const onCustomSize = typeof applyCustomSize === 'function' ? applyCustomSize : () => {}
+  const onResolutionTier = typeof applyResolutionTier === 'function' ? applyResolutionTier : () => {}
+  const tierHelpId = React.useId()
 
   const isVideo = Boolean(video && typeof video === 'object')
   if (isVideo) {
     const videoRatios = Array.isArray(video.ratios) && video.ratios.length > 0
       ? video.ratios
-      : DEFAULT_RATIOS.map((item) => item.id)
+      : VIDEO.ratios
     const activeVideoRatio = videoRatios.includes(ratioId)
       ? ratioId
       : (video.defaultRatio || videoRatios[0] || '16:9')
@@ -116,19 +135,49 @@ export function FrameSection({
   /** 提交草稿：空值 / 纯空白恢复修改前的合法值（不写表单）；否则钳制后写回表单。 */
   function commitSizeDraft(key) {
     const raw = String(sizeDraft[key] ?? '').trim()
-    const currentValue = key === 'width' ? width : height
     if (!raw) {
-      setSizeDraft((prev) => ({ ...prev, [key]: String(clampSize(currentValue)) }))
+      setSizeDraft((prev) => ({ ...prev, [key]: sizeDraftOf(width, height, preset)[key] }))
       return
     }
-    const value = clampSize(raw)
-    setSizeDraft((prev) => ({ ...prev, [key]: String(value) }))
-    if (value !== clampSize(currentValue)) onCustomSize({ [key]: value })
+    const requested = normalizeGenerationSize(
+      key === 'width' ? raw : width,
+      key === 'height' ? raw : height,
+      preset || {},
+    )
+    const value = key === 'width' ? requested.width : requested.height
+    setSizeDraft((prev) => ({
+      ...prev,
+      width: String(requested.width),
+      height: String(requested.height),
+    }))
+    if (requested.width !== Number(width) || requested.height !== Number(height)) {
+      onCustomSize({ width: requested.width, height: requested.height })
+    }
   }
 
+  const policy = generationSizePolicyOf(preset || {})
+  const activeTierId = generationTierIdForSize(width, height, preset || {})
+  const sizeVariants = Array.isArray(preset?.sizeVariants) ? preset.sizeVariants : []
+  const fixedSizePreset = sizeVariants.length > 0
+  const ratioOptions = fixedSizePreset ? [] : DEFAULT_RATIOS
+  const tierSamples = GENERATION_SIZE_TIERS.map((tier) => ({
+    ...tier,
+    size: ratioId
+      ? tierGenerationSize(ratioId, tier.id, preset || {})
+      : tierGenerationSizeForAspect(Number(width) / Number(height), tier.id, preset || {}),
+  }))
+  const hasUnavailableTier = tierSamples.some((tier) => !tier.size?.available)
   const sizeFields = [
-    { key: 'width', label: t('studio.rail.width'), limits: LIMITS.width },
-    { key: 'height', label: t('studio.rail.height'), limits: LIMITS.height },
+    {
+      key: 'width',
+      label: t('studio.rail.width'),
+      limits: { min: policy.min, max: policy.max, step: policy.step },
+    },
+    {
+      key: 'height',
+      label: t('studio.rail.height'),
+      limits: { min: policy.min, max: policy.max, step: policy.step },
+    },
   ]
 
   return (
@@ -137,10 +186,30 @@ export function FrameSection({
       changed={changed}
       action={<span className="ofs-fieldset-readout ofs-frame-readout">{frameSizeText}</span>}
     >
-      {/* 画幅比例不再单独起一行标签：五个按钮各自带着比例读数（1:1 / 16:9 …），
+      {/* 画幅比例独立于尺寸档位：八个按钮各自带着比例读数（1:1 / 16:9 …），
           标题行的尺寸读数已经在说明这一组改的是什么。 */}
-      <div className="ofs-ratio-row" role="group" aria-label={t('studio.rail.ratio')}>
-        {DEFAULT_RATIOS.map((ratio) => (
+      <div
+        className="ofs-ratio-row"
+        role="group"
+        aria-label={fixedSizePreset ? t('studio.rail.sizeFixedChoice') : t('studio.rail.ratio')}
+      >
+        {fixedSizePreset ? sizeVariants.map((variant) => {
+          const variantRatio = variant.ratioId || generationRatioIdOf(variant.width, variant.height)
+          const active = width === variant.width && height === variant.height
+          return (
+            <button
+              type="button"
+              key={`${variant.width}x${variant.height}`}
+              className={active ? 'ofs-ratio is-on' : 'ofs-ratio'}
+              onClick={() => onCustomSize({ width: variant.width, height: variant.height })}
+              aria-pressed={active}
+            >
+              <span className={`ofs-ratio-glyph ofs-ratio-glyph--${(variantRatio || '1:1').replace(':', '-')}`} aria-hidden="true" />
+              <span className="ofs-ratio-label">{variantRatio || 'Custom'}</span>
+              <small>{variant.width}×{variant.height}</small>
+            </button>
+          )
+        }) : ratioOptions.map((ratio) => (
           <button
             type="button"
             key={ratio.id}
@@ -154,8 +223,45 @@ export function FrameSection({
         ))}
       </div>
 
-      {/* 自定义宽高：默认折叠，编辑过程走本地草稿，失焦才提交。 */}
-      <div className="ofs-frame-custom">
+      {fixedSizePreset ? (
+        <p className="ofs-hint is-left ofs-size-fixed-note">{t('studio.rail.sizeFixed')}</p>
+      ) : (
+        <div className="ofs-size-tier-block">
+          <span className="ofs-size-tier-label">{t('studio.rail.sizeTier')}</span>
+          <div className="ofs-size-tier-row" role="group" aria-label={t('studio.rail.sizeTier')}>
+            {tierSamples.map((tier) => {
+              const available = Boolean(tier.size?.available)
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  className={activeTierId === tier.id && available ? 'ofs-size-tier is-on' : 'ofs-size-tier'}
+                  disabled={!available}
+                  aria-pressed={activeTierId === tier.id && available}
+                  aria-describedby={!available ? tierHelpId : undefined}
+                  onClick={() => onResolutionTier(tier.id)}
+                >
+                  <span>{t(`studio.rail.sizeTier.${tier.id}`)}</span>
+                  <small>{tier.size ? `${tier.size.width}×${tier.size.height}` : ''}</small>
+                </button>
+              )
+            })}
+          </div>
+          {hasUnavailableTier ? (
+            <p id={tierHelpId} className="ofs-hint is-left ofs-size-tier-help" role="status">
+              {t('studio.rail.sizeTierUnavailable')}
+            </p>
+          ) : null}
+        </div>
+      )}
+      {policy.recommendedMaxPixels && width * height > policy.recommendedMaxPixels ? (
+        <p className="ofs-hint is-left ofs-size-over-recommended">
+          {t('studio.rail.sizeOverRecommended')}
+        </p>
+      ) : null}
+
+      {/* 固定枚举 API 没有可自由编辑的宽高；只有范围型模型展示自定义尺寸。 */}
+      {fixedSizePreset ? null : <div className="ofs-frame-custom">
         <button
           type="button"
           className="ofs-custom-toggle"
@@ -194,7 +300,7 @@ export function FrameSection({
             </div>
           </div>
         </Drawer>
-      </div>
+      </div>}
     </Fieldset>
   )
 }
