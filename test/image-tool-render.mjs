@@ -54,7 +54,7 @@ function presetOf(id, extra = {}) {
 }
 
 const PRESETS = [
-  presetOf('sdxl-lightning'),
+  presetOf('sdxl-lightning', { supportsHiresFix: true }),
   presetOf('sdxl-inpaint', {
     inpaintOnly: true,
     steps: 30,
@@ -62,7 +62,11 @@ const PRESETS = [
     supportsNegative: true,
     negativeHint: 'blurry, low quality',
   }),
-  presetOf('flux2-klein-4b', { supportsImg2Img: false, supportsInpaint: false }),
+  presetOf('flux2-klein-4b', {
+    supportsImg2Img: false,
+    supportsInpaint: false,
+    supportsHiresFix: false,
+  }),
 ]
 
 const image = {
@@ -96,7 +100,12 @@ const byClassOne = (tree, className) => {
 }
 const buttonByText = (tree, text) => {
   const button = findNodes(tree, (node) => node.type === 'button').find((node) => textOf(node).includes(text))
-  assert.ok(button, `应存在文案为「${text}」的按钮`)
+  assert.ok(
+    button,
+    `应存在文案为「${text}」的按钮；实际按钮：${
+      findNodes(tree, (node) => node.type === 'button').map(textOf).join(' | ')
+    }`,
+  )
   return button
 }
 
@@ -204,7 +213,7 @@ async function main() {
   /** 状态变更后把最新树刷出来（假 React 不自动调度 useEffect 之后的渲染）。 */
   const refresh = () => client.rerenderRaw()
 
-  await check('动作坞：图片处理 / 创作复用 / 资产工坊三组，四个工具全部可用', async () => {
+  await check('动作坞：图片处理 / 创作复用 / 资产工坊三组，五个处理工具全部可用', async () => {
     const { tree } = await mountStage()
     const classes = collectClasses(tree)
     assert.equal(classes['ofs-dock'], 1)
@@ -216,27 +225,26 @@ async function main() {
     const buttons = allButtons.filter(
       (button) => typeof button.props.className === 'string' && button.props.className.split(/\s+/).includes('ofs-dock-button'),
     )
-    assert.equal(buttons.length, 8, '四个图片工具 + 重新生成 + 设为参考图 + 进工坊 + 转 3D 模型')
-    // 阶段十五 Phase B：高清放大 / 扩图已开放，不再有禁用占位。
+    assert.equal(buttons.length, 9, '五个图片工具 + 重新生成 + 设为参考图 + 进工坊 + 转 3D 模型')
     const disabled = buttons.filter((button) => button.props['aria-disabled'] === 'true' || button.props.disabled === true)
     assert.equal(disabled.length, 0, '不应再有禁用占位')
     const usable = buttons.filter((button) => button.props['aria-disabled'] !== 'true' && button.props.disabled !== true)
     assert.deepEqual(
       usable.map(textOf),
-      ['局部重绘', '整图重绘', '高清放大', '扩图', '再抽一张', '设为参考图', '进工坊↗', '转3D模型'],
+      ['局部重绘', '整图重绘', '高清精修', '极速2×放大', '扩图', '再抽一张', '设为参考图', '进工坊↗', '转3D模型'],
     )
-    for (const tool of usable.slice(0, 4)) assert.equal(typeof tool.props.onClick, 'function', '四个工具都应绑定动作')
+    for (const tool of usable.slice(0, 5)) assert.equal(typeof tool.props.onClick, 'function', '五个工具都应绑定动作')
     // 创作复用组的两个动作都要绑定回调（「设为参考图」把当前作品送进左栏参考槽）。
-    assert.equal(typeof usable[4].props.onClick, 'function', '重新生成应绑定动作')
-    assert.equal(typeof usable[5].props.onClick, 'function', '设为参考图应绑定动作')
+    assert.equal(typeof usable[5].props.onClick, 'function', '重新生成应绑定动作')
+    assert.equal(typeof usable[6].props.onClick, 'function', '设为参考图应绑定动作')
     // 资产工坊组（M4.2a）：进工坊入口。
-    assert.equal(typeof usable[6].props.onClick, 'function', '进工坊应绑定动作')
+    assert.equal(typeof usable[7].props.onClick, 'function', '进工坊应绑定动作')
     assert.ok(groups[2].props['aria-label'], '资产工坊组要可读')
   })
 
   await check('高清放大：点击即提交（不进入编辑态），toast 专用文案', async () => {
     const { tree, harness, ui } = await mountStage()
-    buttonByText(tree, '高清放大').props.onClick()
+    buttonByText(tree, '极速2×放大').props.onClick()
     await client.settle()
     const next = await refresh()
     assert.equal(harness.api().editorOpen, false, '即时工具不进入编辑态')
@@ -255,12 +263,36 @@ async function main() {
     assert.equal(harness.api().pendingTool.sourceMode, 'upscale')
   })
 
+  await check('高清精修：点击即提交低强度两阶段请求，不误走本机 Real-ESRGAN', async () => {
+    const { tree, harness, ui } = await mountStage()
+    buttonByText(tree, '高清精修').props.onClick()
+    await client.settle()
+    const next = await refresh()
+    assert.equal(harness.api().editorOpen, false, '即时工具不进入编辑态')
+    assert.equal(byClass(next, 'ofs-tool-bar').length, 0)
+    const request = [...client.requests].reverse().find((entry) => entry.path === '/api/generate')
+    assert.ok(request, '应发出 POST /api/generate')
+    assert.equal(request.body.tool, undefined, '精修复用普通 generate 工具')
+    assert.equal(request.body.presetId, 'sdxl-lightning')
+    assert.equal(request.body.width, 2048)
+    assert.equal(request.body.height, 2048)
+    assert.deepEqual(request.body.reference, { path: image.path, strength: 0.35 })
+    assert.deepEqual(request.body.hiresFix, {
+      enabled: true,
+      scale: 2,
+      strength: 0.35,
+      tiled: 'auto',
+    })
+    assert.ok(ui.toasts.includes('已提交高清精修任务'))
+    assert.equal(harness.api().pendingTool.sourceMode, 'hires-fix')
+  })
+
   await check('高清放大：源图长边超限时按钮置灰且提交被拦并给明确尺寸提示', async () => {
     const bigImage = { ...image, width: 2560, height: 1024 }
     const bigItem = { ...item, images: [bigImage] }
     const { tree, harness, ui } = await mountStage({ selected: { image: bigImage, item: bigItem } })
     const generateBefore = client.requests.filter((entry) => entry.path === '/api/generate').length
-    const btn = buttonByText(tree, '高清放大')
+    const btn = buttonByText(tree, '极速2×放大')
     assert.equal(btn.props.disabled, true, '已知超限图的高清放大按钮应置灰禁用')
     assert.match(String(btn.props.title || ''), /2560×1024px/, '禁用按钮 tooltip 应标出当前图尺寸')
     await harness.api().submitInstant('upscale', { image: bigImage, item: bigItem })
@@ -309,7 +341,7 @@ async function main() {
       onLocalUpscaled: (value, meta) => callbacks.push({ value, meta }),
     })
     const generateBefore = client.requests.filter((item) => item.path === '/api/generate').length
-    buttonByText(tree, '高清放大').props.onClick()
+    buttonByText(tree, '极速2×放大').props.onClick()
     await client.settle()
     const next = await refresh()
     assert.deepEqual(stages, ['runner'])

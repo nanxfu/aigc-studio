@@ -19,7 +19,7 @@ import { jobProgressText } from './status.js'
 const MAX_RESULT_IMAGES = LIMITS.count.max
 
 /** 舞台图片工具里会镜像到助手线程的工具 id（局部 / 整图 / 高清放大 / 扩图）。 */
-const MIRROR_TOOLS = Object.freeze(['inpaint', 'img2img', 'upscale', 'outpaint'])
+const MIRROR_TOOLS = Object.freeze(['inpaint', 'img2img', 'upscale', 'hires-fix', 'outpaint'])
 
 function textOf(value) {
   return typeof value === 'string' ? value.trim() : ''

@@ -331,9 +331,19 @@ class _PlacementPipe:
         self.calls.append(("to", device))
         return self
 
-    def enable_group_offload(self, onload_device, *, offload_device="cpu", offload_type="block_level", **kwargs):
+    def enable_group_offload(
+        self,
+        onload_device,
+        *,
+        offload_device="cpu",
+        offload_type="block_level",
+        num_blocks_per_group=None,
+        **kwargs,
+    ):
         if self.group_error is not None:
             raise self.group_error
+        if offload_type == "block_level" and num_blocks_per_group is None:
+            raise ValueError("num_blocks_per_group is required for block_level")
         self.calls.append(
             (
                 "group",
@@ -341,6 +351,7 @@ class _PlacementPipe:
                     "onload_device": onload_device,
                     "offload_device": offload_device,
                     "offload_type": offload_type,
+                    "num_blocks_per_group": num_blocks_per_group,
                     **kwargs,
                 },
             )
@@ -369,6 +380,7 @@ class OffloadPlacementTest(unittest.TestCase):
                         "onload_device": "device(cuda)",
                         "offload_device": "device(cpu)",
                         "offload_type": "block_level",
+                        "num_blocks_per_group": 1,
                     },
                 )
             ],

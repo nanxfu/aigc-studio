@@ -41,6 +41,7 @@ import {
   stepTierOf,
 } from '../shared/models-guide.js'
 import { normalizeModelHint } from '../shared/validation.js'
+import { normalizeHiresFix } from '../shared/hires-fix.js'
 import * as contract from '../shared/contract.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
 import * as studioPresets from '../web/studio/presets.js'
@@ -58,7 +59,11 @@ import {
 import { ACTIVE_STATUS } from '../web/constants.js'
 import { DEFAULT_RATIOS } from '../web/studio/presets.js'
 import { RATIO_IDS, LIMITS, LOGS, KAGGLE_LOGIN, PROVIDER_IDS, PROVIDERS, SETTINGS, UI_STATE } from '../shared/contract.js'
-import { generationRatioIdOf } from '../shared/generation-size.js'
+import {
+  generationRatioIdOf,
+  normalizeGenerationSize,
+  tierGenerationSize,
+} from '../shared/generation-size.js'
 import { cloudPresetOf } from '../shared/image-providers.js'
 
 const t = fallbackTranslate('zh')
@@ -1846,6 +1851,42 @@ await check('请求体：有蒙版时输出 reference.mask，无蒙版时保持�
   assert.equal(overridden.reference.strength, 0.4)
 })
 
+await check('高清精修：请求体白名单、历史回填与重试保留两阶段计划', () => {
+  const plan = normalizeHiresFix({
+    enabled: true,
+    scale: '2',
+    strength: 0.38,
+    tiled: 'auto',
+    ignored: 'must-not-pass',
+  })
+  assert.deepEqual(plan, { enabled: true, scale: 2, strength: 0.4, tiled: 'auto' })
+  const body = logic.buildGenerateBody({
+    prompt: 'rainy street',
+    presetId: 'sdxl-lightning',
+    width: 2048,
+    height: 2048,
+    steps: 4,
+    cfg: 0,
+    count: 1,
+    hiresFix: { ...plan, ignored: 'must-not-pass' },
+  })
+  assert.deepEqual(body.hiresFix, plan)
+  const entry = {
+    image: { path: 'outputs/hires/01.png', width: 2048, height: 2048, seed: 7 },
+    item: {
+      presetId: 'sdxl-lightning',
+      prompt: 'rainy street',
+      params: { prompt: 'rainy street', width: 2048, height: 2048, hiresFix: plan },
+    },
+  }
+  const patch = logic.iteratePatch(entry, { presetId: 'sdxl-lightning' }, PUBLIC_PRESETS)
+  assert.deepEqual(patch.hiresFix, plan)
+  const reroll = logic.rerollOverrides(entry, PUBLIC_PRESETS, [entry])
+  assert.deepEqual(reroll.hiresFix, plan)
+  const retry = logic.retryOverrides(entry.item)
+  assert.deepEqual(retry.hiresFix, plan)
+})
+
 // 0.13.0：参考图 / 蒙版 / 重绘强度迁到舞台图片工具，主表单快照只比较纯文生图字段。
 await check('表单快照：纯文生图字段 + 原生参考图槽指纹（旧 reference / strength 不参与）', () => {
   const base = {
@@ -2191,6 +2232,19 @@ await check('比例高亮按长宽比匹配，而不是像素精确相等', () =
   assert.equal(logic.ratioIdOf('', ''), '', '缺失值不匹配任何比例')
   assert.equal(logic.ratioIdOf(null, 1024), '')
   assert.equal(logic.ratioIdOf(1024, 0), '')
+})
+
+await check('高清精修：最终 2K 档位不再被模型原生执行范围提前压回', () => {
+  const sdxl = PUBLIC_PRESETS.find((item) => item.id === 'sdxl-lightning')
+  assert.ok(sdxl)
+  const native = tierGenerationSize('1:1', '2k', sdxl)
+  assert.equal(native.available, false)
+  const refined = tierGenerationSize('1:1', '2k', sdxl, { allowHiresFix: true })
+  assert.equal(refined.available, true)
+  assert.equal(refined.hiresFixRequired, true)
+  assert.deepEqual([refined.width, refined.height], [2048, 2048])
+  const finalSize = normalizeGenerationSize(2048, 1152, sdxl, { hiresFix: true })
+  assert.deepEqual([finalSize.width, finalSize.height], [2048, 1152])
 })
 
 await check('中文提示词检测与英文软提示判定', () => {

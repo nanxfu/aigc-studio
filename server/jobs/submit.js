@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
+import { hiresFixBaseSize, normalizeHiresFix } from '../../shared/hires-fix.js'
 import {
   generationRatioIdOf,
   generationTierIdForSize,
@@ -102,6 +103,19 @@ export function submitValidated(queue, request = {}, meta = {}) {
     return toolResult
   }
   const tool = toolResult.tool
+  const hiresFix = normalizeHiresFix(request.hiresFix)
+  if (hiresFix && tool !== 'generate') {
+    return { ok: false, code: 'invalid_request', message: 'Hires Fix 只支持普通出图' }
+  }
+  if (hiresFix && ((request.reference && typeof request.reference === 'object' && request.reference.mask)
+    || (Array.isArray(request.references) && request.references.length > 0)
+    || request.control)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: 'Hires Fix 暂不支持蒙版、多图参考或 ControlNet；请使用单张整图',
+    }
+  }
 
   const prompt = typeof request.prompt === 'string' ? request.prompt.trim() : ''
   // 只有文生图要求提示词：高清放大没有提示词语义；扩图的提示词由客户端始终携带，
@@ -186,6 +200,13 @@ export function submitValidated(queue, request = {}, meta = {}) {
     return { ok: false, code: 'invalid_request', message: '本机 CUDA 执行器不可用，请切换云端。' }
   }
   if (isCloudApiProvider(hostProvider) && !localWorkshopRequested && !cloudWorkshopRequested && tool !== MESH3D.op && !WORKSHOP_TOOLS.includes(tool)) {
+    if (hiresFix) {
+      return {
+        ok: false,
+        code: 'image_api_unsupported',
+        message: '高清精修需要自部署 Diffusers Worker：商业 API 暂不支持两阶段 Hires Fix',
+      }
+    }
     if (tool !== 'generate' && tool !== 'outpaint') {
       return {
         ok: false,
@@ -796,8 +817,37 @@ export function submitValidated(queue, request = {}, meta = {}) {
 
   // 高清放大不走扩散预设：presetId / modelId 固定记超分模型标识（不进模型选择器）。
   const preset = tool === 'upscale' ? null : presetById(request.presetId ?? queue.defaultPreset)
+  if (hiresFix && preset?.supportsHiresFix !== true) {
+    return {
+      ok: false,
+      code: 'capability_missing',
+      message: '当前模型不支持 Hires Fix：请切换到支持低强度图生图精修的模型',
+    }
+  }
+  if (hiresFix && hostProvider === 'local-gpu') {
+    return {
+      ok: false,
+      code: 'capability_missing',
+      message: '本机 stable-diffusion.cpp 暂不支持两阶段 Hires Fix，请切换到云端 Diffusers Worker',
+    }
+  }
+  const hiresBase = hiresFix && preset
+    ? hiresFixBaseSize(request.width, request.height, {
+        scale: hiresFix.scale,
+        step: preset.sizeStep,
+        min: preset.executionSizeRange?.min ?? preset.sizeRange?.min ?? LIMITS.width.min,
+        max: Math.min(
+          preset.executionSizeRange?.max ?? preset.sizeRange?.max ?? LIMITS.width.max,
+          LIMITS.width.max,
+        ),
+        maxPixels: preset.executionSizeRange?.maxPixels
+          ?? preset.sizeRange?.maxPixels
+          ?? LIMITS.size.maxPixels,
+      })
+    : null
   const planned = resolveHostRuntimePlan(preset, {
     ...request,
+    ...(hiresBase ? { width: hiresBase.width, height: hiresBase.height } : {}),
     operation: tool === 'outpaint' ? 'outpaint' : control ? 'generate' : reference ? (reference.maskB64 ? 'inpaint' : 'img2img') : 'generate',
     referenceCount: references?.length ?? 0,
     adapters: request.lora && request.lora.id !== 'none' ? [request.lora.id || request.lora.assetId || request.lora.repo || 'custom'] : [],
@@ -999,11 +1049,17 @@ export function submitValidated(queue, request = {}, meta = {}) {
       ? fixedSteps
       : (request.steps == null || request.steps === '' ? bindingSampling?.steps ?? variant?.steps ?? preset.steps : request.steps)
     const rangeOnlyPreset = { ...preset, sizeVariants: undefined }
-    const requestedGenerationSize = normalizeGenerationSize(request.width, request.height, rangeOnlyPreset)
+    const requestedGenerationSize = normalizeGenerationSize(
+      request.width,
+      request.height,
+      rangeOnlyPreset,
+      { hiresFix: Boolean(hiresFix) },
+    )
     const generationSize = normalizeGenerationSize(
       requestedGenerationSize.width,
       requestedGenerationSize.height,
       preset,
+      { hiresFix: Boolean(hiresFix) },
     )
     params = {
       prompt,
@@ -1022,7 +1078,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
               requestedGenerationSize.width,
               requestedGenerationSize.height,
               rangeOnlyPreset,
-              { availableOnly: true },
+              { availableOnly: true, allowHiresFix: Boolean(hiresFix) },
             ),
           }
         : {}),
@@ -1061,6 +1117,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
       }
     }
     if (lora) params.lora = { ...lora }
+    if (hiresFix) params.hiresFix = { ...hiresFix }
   }
 
   const job = {

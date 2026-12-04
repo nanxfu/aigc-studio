@@ -31,7 +31,13 @@ class ModelContractTest(DaemonUnitTest):
         self.assertEqual(models["moss-image"]["cfgRange"], {"min": 2.5, "max": 6})
         self.assertEqual(
             models["flux2-klein-4b"]["supportedOperations"],
-            {"control": False, "img2img": False, "inpaint": False, "reference": True},
+            {
+                "control": False,
+                "hiresFix": False,
+                "img2img": False,
+                "inpaint": False,
+                "reference": True,
+            },
         )
 
     def test_size_step_is_model_specific(self):
@@ -64,6 +70,67 @@ class ModelContractTest(DaemonUnitTest):
                     cfg=1,
                 )
             )
+
+    def test_hires_fix_uses_final_target_and_model_safe_base(self):
+        spec = generate_spec(
+            "sdxl-lora",
+            "stabilityai/stable-diffusion-xl-base-1.0",
+            width=2048,
+            height=2048,
+            steps=4,
+            cfg=0,
+        )
+        spec["presetId"] = "sdxl-lightning"
+        spec["hiresFix"] = {"enabled": True, "scale": 2, "strength": 0.35, "tiled": "auto"}
+        _, _, tasks, _ = d.validate_generate_spec(spec)
+        self.assertEqual((tasks[0]["width"], tasks[0]["height"]), (2048, 2048))
+        self.assertEqual((tasks[0]["hires_fix"]["baseWidth"], tasks[0]["hires_fix"]["baseHeight"]), (1024, 1024))
+        self.assertTrue(tasks[0]["hires_fix"]["tiledActive"])
+
+    def test_hires_fix_rejects_non_img2img_models_and_image_conditions(self):
+        request = generate_spec(
+            "flux2",
+            "black-forest-labs/FLUX.2-klein-base-4B",
+            width=2048,
+            height=2048,
+            steps=4,
+            cfg=1,
+        )
+        request["presetId"] = "flux2-klein-4b"
+        request["hiresFix"] = {"scale": 2}
+        with self.assertRaisesRegex(d.RequestError, "Hires Fix"):
+            d.validate_generate_spec(request)
+        base = generate_spec(
+            "sdxl-lora",
+            "stabilityai/stable-diffusion-xl-base-1.0",
+            width=2048,
+            height=2048,
+            steps=4,
+            cfg=0,
+        )
+        base["presetId"] = "sdxl-lightning"
+        base["hiresFix"] = {"scale": 2}
+        base["reference"] = {"image_b64": "AAAA", "mask_b64": "BBBB"}
+        with self.assertRaisesRegex(d.RequestError, "蒙版"):
+            d.validate_generate_spec(base)
+
+    def test_hires_fix_accepts_one_existing_image_without_mask(self):
+        request = generate_spec(
+            "sdxl-lora",
+            "stabilityai/stable-diffusion-xl-base-1.0",
+            width=2048,
+            height=2048,
+            steps=4,
+            cfg=0,
+        )
+        request["presetId"] = "sdxl-lightning"
+        request["hiresFix"] = {"scale": 2, "tiled": "on"}
+        request["reference"] = {
+            "image_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+            "strength": 0.35,
+        }
+        _, _, tasks, _ = d.validate_generate_spec(request)
+        self.assertTrue(tasks[0]["hires_fix"]["tiledActive"])
 
     def test_prompt_max_chars_is_model_specific(self):
         long_prompt = "字" * 16000

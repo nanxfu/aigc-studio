@@ -358,11 +358,11 @@ LIMIT_NUMERIC_KEYS = (
 
 # 契约 limits 里的嵌套结构：注入契约的嵌套块要按「单个数值键」递归合并，而不是整体丢弃。
 # workshop 是第一个嵌套项（cutout / pbr / channels 三层），旧 Host 不下发时回落内置 contract.json。
-LIMIT_NESTED_KEYS = ("workshop",)
+LIMIT_NESTED_KEYS = ("workshop", "hiresFix")
 
 # 嵌套块里的非数值清单字段：注入契约给了同类型的值就整体覆盖
 # （通道清单；3D / 深度模型目录）。
-LIMIT_LIST_KEYS = ("channels", "models", "modes")
+LIMIT_LIST_KEYS = ("channels", "models", "modes", "scales", "tiledModes")
 
 # 顶层模型约束表是「按模型 id 的完整快照」，不能逐键递归合并：注入契约里缺一个字符串
 # （loader/base）时，逐键合并会把它丢掉，只留下数字字段，最终按 loader+base 匹配失败。

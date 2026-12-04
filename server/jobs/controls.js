@@ -59,6 +59,7 @@ export class QueueControls {
     Object.assign(job.requestSnapshot, { provider: job.provider, presetId: job.presetId, count: job.params.count, seed: job.params.seed })
     if (job.tool === 'generate' && !job.inputBinding) {
       for (const key of ['width', 'height', 'steps', 'cfg']) job.requestSnapshot[key] = job.params[key]
+      if (job.params.hiresFix) job.requestSnapshot.hiresFix = structuredClone(job.params.hiresFix)
     }
     if (job.variantId) job.requestSnapshot.variantId = job.variantId
     if (job.runtimePlan && !job.runtimePlan.compatibilityOnly) job.requestSnapshot.runtimePlan = runtimePlanIdentity(job.runtimePlan)

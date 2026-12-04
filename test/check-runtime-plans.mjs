@@ -49,12 +49,18 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
     const {
       editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion,
       supportsControlNet, controlNetModes, controlDefaults,
+      supportsHiresFix,
       sizeRange, executionSizeRange, recommendedMaxPixels, ...legacyBase
     } = preset
     const legacy = {
       ...legacyBase,
       ...(legacyBase.supportedOperations
-        ? { supportedOperations: Object.fromEntries(Object.entries(legacyBase.supportedOperations).filter(([key]) => key !== 'control')) }
+        ? {
+            supportedOperations: Object.fromEntries(
+              Object.entries(legacyBase.supportedOperations)
+                .filter(([key]) => !['control', 'hiresFix'].includes(key)),
+            ),
+          }
         : {}),
     }
     assert.equal(hash(legacy), fixture.host[preset.id], `${preset.id} Host compatibility drift`)
@@ -62,12 +68,18 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
   for (const raw of PUBLIC_PRESETS.filter(item => Object.hasOwn(fixture.public, item.id))) {
     const {
       supportsControlNet, controlNetModes, controlDefaults,
+      supportsHiresFix,
       sizeRange, executionSizeRange, recommendedMaxPixels, ...presetBase
     } = raw
     const preset = {
       ...presetBase,
       ...(presetBase.supportedOperations
-        ? { supportedOperations: Object.fromEntries(Object.entries(presetBase.supportedOperations).filter(([key]) => key !== 'control')) }
+        ? {
+            supportedOperations: Object.fromEntries(
+              Object.entries(presetBase.supportedOperations)
+                .filter(([key]) => !['control', 'hiresFix'].includes(key)),
+            ),
+          }
         : {}),
     }
     assert.equal(hash(preset), fixture.public[raw.id], `${raw.id} public drift`)

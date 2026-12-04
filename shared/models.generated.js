@@ -50,11 +50,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl-lora",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": false
@@ -118,6 +120,7 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl-gguf",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -132,6 +135,7 @@ export const PUBLIC_PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -338,6 +342,7 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -352,6 +357,7 @@ export const PUBLIC_PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -430,6 +436,7 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -444,6 +451,7 @@ export const PUBLIC_PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -651,11 +659,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sana-sprint",
     "supportsChinese": false,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -714,11 +724,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "zimage",
     "supportsChinese": true,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": false
@@ -835,11 +847,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "qwen-image-2.1",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": true,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -951,11 +965,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "moss_image",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -1066,11 +1082,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "krea2",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -1180,11 +1198,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "flux3",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -1279,11 +1299,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "flux2",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": true,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -1499,11 +1521,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "flux2",
     "supportsChinese": false,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": true,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -1757,11 +1781,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "chroma",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -1970,11 +1996,13 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "anima",
     "supportsChinese": false,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -2051,6 +2079,7 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -2065,6 +2094,7 @@ export const PUBLIC_PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -2211,11 +2241,13 @@ export const PRESETS = [
     "loraLoader": "sdxl-lora",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": false
@@ -2301,6 +2333,7 @@ export const PRESETS = [
     "loraLoader": "sdxl-gguf",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -2315,6 +2348,7 @@ export const PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -3502,6 +3536,7 @@ export const PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -3516,6 +3551,7 @@ export const PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -3616,6 +3652,7 @@ export const PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -3630,6 +3667,7 @@ export const PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -4651,11 +4689,13 @@ export const PRESETS = [
     "loraLoader": "sana-sprint",
     "supportsChinese": false,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -4732,11 +4772,13 @@ export const PRESETS = [
     "loraLoader": "zimage",
     "supportsChinese": true,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": false
@@ -5416,11 +5458,13 @@ export const PRESETS = [
     "loraLoader": "qwen-image-2.1",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": true,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -6163,11 +6207,13 @@ export const PRESETS = [
     "loraLoader": "moss_image",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -6938,11 +6984,13 @@ export const PRESETS = [
     "loraLoader": "krea2",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -7614,11 +7662,13 @@ export const PRESETS = [
     "loraLoader": "flux3",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -8301,11 +8351,13 @@ export const PRESETS = [
     "loraLoader": "flux2",
     "supportsChinese": true,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": true,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -9845,11 +9897,13 @@ export const PRESETS = [
     "loraLoader": "flux2",
     "supportsChinese": false,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": true,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -11792,11 +11846,13 @@ export const PRESETS = [
     "loraLoader": "chroma",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -12966,11 +13022,13 @@ export const PRESETS = [
     "loraLoader": "anima",
     "supportsChinese": false,
     "supportsImg2Img": false,
+    "supportsHiresFix": false,
     "supportsReference": false,
     "supportsInpaint": false,
     "supportsControlNet": false,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -13072,6 +13130,7 @@ export const PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -13086,6 +13145,7 @@ export const PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
+import { hiresFixBaseSize } from '../../shared/hires-fix.js'
 import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
 import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
@@ -164,8 +165,29 @@ export async function runJob(queue, job) {
     if (job.runtimePlan && !job.runtimePlan.compatibilityOnly && queue.options.inspectRuntimeEnvironment) {
       const environment = await queue.options.inspectRuntimeEnvironment(desiredProvider, presetById(job.presetId))
       if (job.cancelRequested) throw new JobCancelled()
-      const checked = resolveHostRuntimePlan(presetById(job.presetId), {
-        ...runtimePlanRequestOf({ ...job.params, tool: job.tool, reference: job.reference, references: job.references }),
+      const runtimePreset = presetById(job.presetId)
+      const runtimeBase = job.params.hiresFix
+        ? hiresFixBaseSize(job.params.width, job.params.height, {
+            scale: job.params.hiresFix.scale,
+            step: runtimePreset.sizeStep,
+            min: runtimePreset.executionSizeRange?.min ?? runtimePreset.sizeRange?.min ?? LIMITS.width.min,
+            max: Math.min(
+              runtimePreset.executionSizeRange?.max ?? runtimePreset.sizeRange?.max ?? LIMITS.width.max,
+              LIMITS.width.max,
+            ),
+            maxPixels: runtimePreset.executionSizeRange?.maxPixels
+              ?? runtimePreset.sizeRange?.maxPixels
+              ?? LIMITS.size.maxPixels,
+          })
+        : null
+      const checked = resolveHostRuntimePlan(runtimePreset, {
+        ...runtimePlanRequestOf({
+          ...job.params,
+          ...(runtimeBase ? { width: runtimeBase.width, height: runtimeBase.height } : {}),
+          tool: job.tool,
+          reference: job.reference,
+          references: job.references,
+        }),
         generationTier: job.runtimePlan.generationTier,
       }, desiredProvider, environment)
       if (!checked.ok) throw Object.assign(new Error(checked.message), { code: checked.code })
@@ -545,6 +567,9 @@ export function taskPayload(queue, job, preset, index, reference = null, referen
         invert: job.control.invert,
       }
     }
+  }
+  if (params.hiresFix && typeof params.hiresFix === 'object') {
+    payload.hiresFix = { ...params.hiresFix }
   }
   // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
   if (resultMode === 'binary') payload.result_mode = 'binary'

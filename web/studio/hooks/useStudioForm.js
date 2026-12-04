@@ -35,6 +35,7 @@ import {
 import { supportsStyleLora } from '../../../shared/game-styles.js'
 import { negativePromptActive, promptMaxCharsOf, stepModeOf } from '../../../shared/models-guide.js'
 import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
+import { normalizeHiresFix } from '../../../shared/hires-fix.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 
 import { enhancePromptRequest } from '../../api/resources.js'
@@ -132,6 +133,7 @@ const EMPTY_FORM = {
   references: [],
   // SDXL ControlNet Union 结构控制：单图 + mode/strength/end/invert；空值表示纯文生图。
   control: null,
+  hiresFix: null,
   // 风格 LoRA 锁定：styleLora={ id, repo, weight, scale, trigger } | null；styleLocked=跨新建创作保持。
   styleLora: null,
   styleLocked: false,
@@ -1204,11 +1206,20 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       formRef.current.width,
       formRef.current.height,
       preset,
-      { availableOnly: true },
+      { availableOnly: true, allowHiresFix: preset?.supportsHiresFix === true },
     )
-    const tierSize = preset ? tierGenerationSize(id, tierId, preset) : null
+    const tierSize = preset
+      ? tierGenerationSize(id, tierId, preset, { allowHiresFix: preset.supportsHiresFix === true })
+      : null
     const size = tierSize || ratioToSize(ratio)
-    patchForm({ ratio: '', width: size.width, height: size.height })
+    patchForm({
+      ratio: '',
+      width: size.width,
+      height: size.height,
+      hiresFix: size.hiresFixRequired
+        ? normalizeHiresFix({ enabled: true, scale: 2, strength: 0.35, tiled: 'auto' })
+        : null,
+    })
   }
 
   /** 只改尺寸档位，保持当前画幅比例；比例无法识别时回落到 1:1。 */
@@ -1217,14 +1228,24 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     if (!currentPreset || Array.isArray(currentPreset.sizeVariants)) return
     const ratioId = ratioIdOf(formRef.current.width, formRef.current.height)
     const size = ratioId
-      ? tierGenerationSize(ratioId, tierId, currentPreset)
+      ? tierGenerationSize(ratioId, tierId, currentPreset, {
+          allowHiresFix: currentPreset.supportsHiresFix === true,
+        })
       : tierGenerationSizeForAspect(
           Number(formRef.current.width) / Number(formRef.current.height),
           tierId,
           currentPreset,
+          { allowHiresFix: currentPreset.supportsHiresFix === true },
         )
     if (!size || !size.available) return
-    patchForm({ ratio: '', width: size.width, height: size.height })
+    patchForm({
+      ratio: '',
+      width: size.width,
+      height: size.height,
+      hiresFix: size.hiresFixRequired
+        ? normalizeHiresFix({ enabled: true, scale: 2, strength: 0.35, tiled: 'auto' })
+        : null,
+    })
   }
 
   /**
@@ -1295,12 +1316,23 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     const currentPreset = presets.find((item) => item.id === formRef.current.presetId) || null
     const current = formRef.current
     const input = partial && typeof partial === 'object' ? partial : {}
+    const supportsHiresFix = currentPreset?.supportsHiresFix === true
     const size = normalizeGenerationSize(
       Object.prototype.hasOwnProperty.call(input, 'width') ? input.width : current.width,
       Object.prototype.hasOwnProperty.call(input, 'height') ? input.height : current.height,
       currentPreset || {},
+      { hiresFix: supportsHiresFix },
     )
-    patchForm({ width: size.width, height: size.height })
+    const nativeSize = normalizeGenerationSize(size.width, size.height, currentPreset || {})
+    const requiresHiresFix = supportsHiresFix
+      && (nativeSize.width !== size.width || nativeSize.height !== size.height)
+    patchForm({
+      width: size.width,
+      height: size.height,
+      hiresFix: requiresHiresFix
+        ? normalizeHiresFix(current.hiresFix || { enabled: true, scale: 2, strength: 0.35, tiled: 'auto' })
+        : null,
+    })
   }
 
   function dismissRefineNotice() {

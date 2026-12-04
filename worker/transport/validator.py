@@ -28,6 +28,7 @@ import random
 import re
 
 from worker.errors import RequestError
+from worker.inference.hires_fix import normalize_hires_fix
 from worker.inference.reference_codec import (
     REFERENCE_IMAGE_FORMATS,
     _close_quietly,
@@ -764,6 +765,7 @@ def validate_generate_spec(  # noqa: ANN001
     limits_for,
     max_tasks,
     supported_loaders,
+    supported_img2img_loaders=(),
     upscale_pipeline: dict,
     upscale_model_id: str,
 ):
@@ -778,6 +780,13 @@ def validate_generate_spec(  # noqa: ANN001
 
     tool = normalize_tool(spec)
     _validate_reference_shapes(spec, tool)
+    hires_fix_raw = spec.get("hiresFix")
+    hires_fix_requested = (
+        hires_fix_raw not in (None, False, "")
+        and not (isinstance(hires_fix_raw, dict) and hires_fix_raw.get("enabled") is False)
+    )
+    if hires_fix_requested and tool != "generate":
+        raise RequestError("hiresFix 只对 tool=generate 生效")
     if tool in WORKSHOP_TOOLS:
         # 工坊 GPU 后处理（remove-bg / pbr）：与 upscale 同样不读 pipeline / tasks，
         # 源图头校验 + 任务合成都在本分支完成（步数与模型白名单见 validate_workshop_spec）。
@@ -807,6 +816,19 @@ def validate_generate_spec(  # noqa: ANN001
         raise RequestError("pipeline.base 必须是 owner/name 仓库标识或绝对路径")
     model = _model_contract(spec, pipeline_spec, limits_for=limits_for)
     _validate_model_operations(spec, model)
+    if hires_fix_requested:
+        reference = spec.get("reference")
+        if isinstance(reference, dict) and reference.get("mask_b64") is not None:
+            raise RequestError("hiresFix 暂不支持蒙版重绘，请只提供整图参考图")
+        if spec.get("referenceImages") is not None:
+            raise RequestError("hiresFix 暂不支持原生多图参考，请使用单张整图 reference")
+        if spec.get("control") is not None:
+            raise RequestError("hiresFix 首版不能同时使用 ControlNet 结构控制")
+        operations = _model_operations(model)
+        if model is not None and operations.get("hiresFix") is not True:
+            raise RequestError("该模型不支持 Hires Fix 所需的低强度图生图精修")
+        if model is None and loader not in tuple(supported_img2img_loaders):
+            raise RequestError(f"loader {loader!r} 未声明 Hires Fix 精修能力")
 
     tasks_raw = spec.get("tasks")
     if not isinstance(tasks_raw, list) or not tasks_raw:
@@ -826,10 +848,14 @@ def validate_generate_spec(  # noqa: ANN001
     model_size_range = (model or {}).get("sizeRange")
     if not isinstance(model_size_range, dict):
         model_size_range = {}
-    width_min = max(int(width_limit["min"]), int(model_size_range.get("min") or 0))
-    width_max = min(int(width_limit["max"]), int(model_size_range.get("max") or width_limit["max"]))
-    height_min = max(int(height_limit["min"]), int(model_size_range.get("min") or 0))
-    height_max = min(int(height_limit["max"]), int(model_size_range.get("max") or height_limit["max"]))
+    model_width_min = max(int(width_limit["min"]), int(model_size_range.get("min") or 0))
+    model_width_max = min(int(width_limit["max"]), int(model_size_range.get("max") or width_limit["max"]))
+    model_height_min = max(int(height_limit["min"]), int(model_size_range.get("min") or 0))
+    model_height_max = min(int(height_limit["max"]), int(model_size_range.get("max") or height_limit["max"]))
+    width_min = int(width_limit["min"]) if hires_fix_requested else model_width_min
+    width_max = int(width_limit["max"]) if hires_fix_requested else model_width_max
+    height_min = int(height_limit["min"]) if hires_fix_requested else model_height_min
+    height_max = int(height_limit["max"]) if hires_fix_requested else model_height_max
     size_step = int((model or {}).get("sizeStep") or width_limit.get("step") or 8)
     size_max_pixels = int(model_size_range.get("maxPixels") or (model_size_range.get("max") or width_max) ** 2)
     global_max_pixels = int(size_limit.get("maxPixels") or width_limit["max"] * height_limit["max"])
@@ -867,7 +893,7 @@ def validate_generate_spec(  # noqa: ANN001
             raise RequestError(f"tasks[{index}] 的宽高必须是 {size_step} 的倍数")
         if width * height > global_max_pixels:
             raise RequestError(f"tasks[{index}] 的画幅超过全局 {global_max_pixels} 像素上限")
-        if model is not None and width * height > size_max_pixels:
+        if model is not None and not hires_fix_requested and width * height > size_max_pixels:
             raise RequestError(f"tasks[{index}] 的画幅超过模型 {size_max_pixels} 像素上限")
         steps = _int_param(raw.get("steps", 4), f"tasks[{index}].steps", steps_min, steps_max)
         raw_cfg = raw.get("cfg", 0.0)
@@ -904,4 +930,25 @@ def validate_generate_spec(  # noqa: ANN001
                 "cfg": cfg,
             }
         )
+    if hires_fix_requested:
+        targets = {(task["width"], task["height"]) for task in tasks}
+        if len(targets) != 1:
+            raise RequestError("hiresFix 的整批任务必须使用同一最终画幅")
+        target_width, target_height = next(iter(targets))
+        try:
+            hires_fix = normalize_hires_fix(
+                hires_fix_raw,
+                target_width=target_width,
+                target_height=target_height,
+                size_step=size_step,
+                model_min=max(model_width_min, model_height_min),
+                model_max=min(model_width_max, model_height_max),
+                model_max_pixels=size_max_pixels,
+                limits=limits_for("hiresFix"),
+            )
+        except ValueError as exc:
+            raise RequestError(str(exc)) from None
+        if hires_fix is not None:
+            for task in tasks:
+                task["hires_fix"] = dict(hires_fix)
     return pipeline_spec, str(model_id), tasks, tool

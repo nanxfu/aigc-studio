@@ -401,6 +401,7 @@ def run(options) -> int:  # noqa: ANN001
         "capabilities": d.capabilities_payload(
             loaders=d.SUPPORTED_LOADERS,
             reference_loaders=d.SUPPORTED_REFERENCE_LOADERS,
+            img2img_loaders=d.SUPPORTED_IMG2IMG_LOADERS,
             inpaint_loaders=d.SUPPORTED_INPAINT_LOADERS,
             worker_profile=d.CONFIG.worker_profile,
             mesh3d=d.mesh3d_capabilities(),

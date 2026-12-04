@@ -19,6 +19,7 @@ export const MODEL_CONTRACTS = {
     "stepsRange": null,
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": false
@@ -44,6 +45,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -72,6 +74,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -100,6 +103,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -125,6 +129,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -146,6 +151,7 @@ export const MODEL_CONTRACTS = {
     "stepsRange": null,
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": false
@@ -171,6 +177,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -199,6 +206,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -223,6 +231,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -247,6 +256,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -268,6 +278,7 @@ export const MODEL_CONTRACTS = {
     "stepsRange": null,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -289,6 +300,7 @@ export const MODEL_CONTRACTS = {
     "stepsRange": null,
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": true,
       "control": false
@@ -317,6 +329,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -342,6 +355,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": false,
+      "hiresFix": false,
       "inpaint": false,
       "reference": false,
       "control": false
@@ -370,6 +384,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true

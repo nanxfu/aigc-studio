@@ -185,6 +185,7 @@ export function modelUsageLine(preset) {
     `提示词写法：${promptStyleName(preset.promptStyle)}`,
     `默认 CFG ${cfgText}（${negative}）`,
     preset.supportsImg2Img === true ? '支持垫图' : '',
+    preset.supportsHiresFix === true ? '支持高清精修' : '',
     preset.supportsReference === true ? '支持参考图' : '',
     restriction ? `仅 ${providerDisplayName(restriction)}` : '',
     preset.gated === true ? '需 HF Token' : '',

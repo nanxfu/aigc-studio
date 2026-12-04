@@ -44,6 +44,15 @@ def normalize_execution_report(value) -> dict | None:  # noqa: ANN001
         "offload": _bool(value.get("offload")),
         "downgraded": value.get("downgraded") is True,
     }
+    offload_strategy = _text(value.get("offloadStrategy"), 40)
+    if offload_strategy:
+        report["offloadStrategy"] = offload_strategy
+    blocks = value.get("groupBlocksPerGroup")
+    if isinstance(blocks, int) and not isinstance(blocks, bool) and blocks > 0:
+        report["groupBlocksPerGroup"] = blocks
+    layerwise = _text(value.get("layerwiseCasting"), 60)
+    if layerwise:
+        report["layerwiseCasting"] = layerwise
     plan_id = _text(value.get("planId"))
     if plan_id:
         report["planId"] = plan_id
@@ -54,7 +63,8 @@ def normalize_execution_report(value) -> dict | None:  # noqa: ANN001
 
 
 def execution_report_of_spec(spec: dict | None, *, plan: dict | None = None, engine_version=None,
-                             device=None, downgraded=False) -> dict | None:  # noqa: ANN001
+                             device=None, downgraded=False, offload_strategy=None,
+                             group_blocks_per_group=None, layerwise_casting=None) -> dict | None:  # noqa: ANN001
     """Build a report from the pipeline spec that was actually loaded."""
     if not isinstance(spec, dict):
         return None
@@ -78,6 +88,9 @@ def execution_report_of_spec(spec: dict | None, *, plan: dict | None = None, eng
         "backend": backend,
         "offload": offload if isinstance(offload, bool) else None,
         "downgraded": downgraded is True,
+        "offloadStrategy": offload_strategy,
+        "groupBlocksPerGroup": group_blocks_per_group,
+        "layerwiseCasting": layerwise_casting,
         "planId": plan.get("id") or spec.get("planId"),
         "planDigest": plan.get("digest") or spec.get("planDigest"),
     })

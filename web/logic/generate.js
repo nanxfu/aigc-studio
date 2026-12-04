@@ -21,6 +21,7 @@
 import { LIMITS, UPSCALE, VIDEO } from '../../shared/contract.js'
 import { normalizeGenerationSize } from '../../shared/generation-size.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
+import { normalizeHiresFix } from '../../shared/hires-fix.js'
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { effectivePresetForVariant } from '../../shared/variants.js'
 import { runConditionsOf } from './runConditions.js'
@@ -137,10 +138,14 @@ export function buildGenerateBody(form, options = {}) {
     for (const [key, value] of Object.entries(overrides)) {
       // prompt 已在上面处理；reference / strength / references / lora 只经归一后进入 body，
       // 避免把 url / 槽位项这类展示字段带出去。
-      if (key === 'prompt' || key === 'reference' || key === 'strength' || key === 'references' || key === 'control' || key === 'lora') continue
+      if (key === 'prompt' || key === 'reference' || key === 'strength' || key === 'references' || key === 'control' || key === 'lora' || key === 'hiresFix') continue
       body[key] = value
     }
   }
+  const hiresFix = normalizeHiresFix(
+    hasOverride('hiresFix') ? overrides.hiresFix : input.hiresFix,
+  )
+  if (hiresFix && input.mediaType !== 'video') body.hiresFix = hiresFix
   const hasLoraOverride = overrides !== null && Object.prototype.hasOwnProperty.call(overrides, 'lora')
   if (options.loraActive !== false) {
     const loraSource = hasLoraOverride ? overrides.lora : input.styleLora
@@ -239,6 +244,20 @@ export function generateCapabilityOf(options = {}) {
     result.ok = false
     result.reason = 'control'
     result.blockedKey = 'studio.control.blockedMixed'
+    return result
+  }
+  const requestedHiresFix = normalizeHiresFix(options.hiresFix)
+  if (requestedHiresFix && preset?.supportsHiresFix !== true) {
+    result.ok = false
+    result.reason = 'preset'
+    result.blockedKey = 'studio.form.blockedHiresFixUnsupported'
+    return result
+  }
+  if (requestedHiresFix
+    && ['local-gpu', 'cloud-api'].includes(providerIdOf(options.provider))) {
+    result.ok = false
+    result.reason = 'provider'
+    result.blockedKey = 'studio.form.blockedHiresFixProvider'
     return result
   }
   if (!inpaintOnlyOf(preset)) return result
@@ -359,6 +378,7 @@ function recallOf(entry, presets) {
     : (preset?.precisionOptions?.length > 1 ? 'full' : '')
   const loraNorm = normalizeLoraSpec(params && params.lora)
   const lora = loraNorm.ok ? loraNorm.value : null
+  const hiresFix = normalizeHiresFix(params?.hiresFix || item?.hiresFix)
   return {
     image,
     item,
@@ -379,6 +399,7 @@ function recallOf(entry, presets) {
     resolution,
     ratio,
     mediaType,
+    hiresFix,
   }
 }
 
@@ -749,6 +770,7 @@ export function iteratePatch(entry, form, presets, items) {
   if (recall.duration !== null) patch.duration = recall.duration
   if (recall.resolution) patch.resolution = recall.resolution
   if (recall.ratio) patch.ratio = recall.ratio
+  if (recall.hiresFix || form?.hiresFix) patch.hiresFix = recall.hiresFix
   if (recall.presetId) {
     const target = presetOf(presets, recall.presetId)
     if (target) patch.mediaType = target.mediaType === 'video' ? 'video' : 'image'
@@ -764,6 +786,7 @@ export function iteratePatch(entry, form, presets, items) {
         recall.requestedWidth ?? recall.width ?? form?.width ?? target?.size,
         recall.requestedHeight ?? recall.height ?? form?.height ?? target?.size,
         target || {},
+        { hiresFix: Boolean(recall.hiresFix) },
       )
       patch.width = normalized.width
       patch.height = normalized.height
@@ -827,6 +850,7 @@ export function rerollOverrides(entry, presets, items, fallbackPreset) {
       recall.requestedWidth ?? recall.width ?? target?.size,
       recall.requestedHeight ?? recall.height ?? target?.size,
       target || {},
+      { hiresFix: Boolean(recall.hiresFix) },
     )
     overrides.width = target?.sizeVariants && recall.requestedWidth !== null
       ? recall.requestedWidth
@@ -841,6 +865,7 @@ export function rerollOverrides(entry, presets, items, fallbackPreset) {
     if (requested === recall.variantId) overrides.variantId = requested
   }
   if (recall.lora) overrides.lora = recall.lora
+  if (recall.hiresFix) overrides.hiresFix = recall.hiresFix
   return overrides
 }
 
@@ -887,5 +912,7 @@ export function retryOverrides(source) {
   if (typeof variantId === 'string' && variantId.trim()) overrides.variantId = variantId.trim()
   const loraNorm = normalizeLoraSpec(params.lora)
   if (loraNorm.ok && loraNorm.value) overrides.lora = loraNorm.value
+  const hiresFix = normalizeHiresFix(params.hiresFix)
+  if (hiresFix) overrides.hiresFix = hiresFix
   return overrides
 }

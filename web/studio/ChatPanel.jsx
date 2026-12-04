@@ -24,7 +24,7 @@ import { PanelModeTabs } from './PanelModeTabs.jsx'
 import { PhotoRetouchRecommendation } from './chat/PhotoRetouchRecommendation.jsx'
 import { PHOTO_RETOUCH_ATLAS_ENABLED } from '../../shared/photo-recipes.js'
 
-const MIRROR_TOOL_IDS = Object.freeze(['inpaint', 'img2img', 'upscale', 'outpaint'])
+const MIRROR_TOOL_IDS = Object.freeze(['inpaint', 'img2img', 'upscale', 'hires-fix', 'outpaint'])
 
 function formSyncTitle(t, source) {
   if (source === 'variant') return t('studio.chat.formSync.variant')

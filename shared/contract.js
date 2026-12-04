@@ -214,6 +214,18 @@ export const LIMITS = {
   // `inpaintMax` 是带蒙版局部重绘的上限——9 通道 inpaint 模型在全重绘时需要更高替换力度，
   // 只放宽这一档，img2img 行为完全不变。
   strength: { min: 0.2, max: 0.9, inpaintMax: 1.0, step: 0.05, default: 0.6 },
+  // 两阶段高清修复：tasks[].width/height 始终表示最终成片尺寸，远端从该尺寸与
+  // scale 独立推导阶段一构图尺寸；单张 reference 可跳过阶段一直接精修。
+  hiresFix: {
+    scales: [1.5, 2],
+    defaultScale: 2,
+    strength: { min: 0.2, max: 0.5, step: 0.05, default: 0.35 },
+    tiledModes: ['auto', 'on', 'off'],
+    defaultTiled: 'auto',
+    tileSize: 1024,
+    tileOverlap: 128,
+    tiledAbovePixels: 2 * 1024 * 1024,
+  },
   // ControlNet 结构控制（SDXL Union ProMax）：与 `reference`（单图垫图）和
   // `references`（原生多图参考）是三条互斥路径。`control.image/path` 二选一；
   // strength 按 0.1 步长记录（0.1~2.0 是上游常用区间，Phase 1 只暴露 0.1~1.2），
@@ -1629,6 +1641,7 @@ export function daemonContract() {
       // 与 reference 互斥（同一个请求只能走其中一条），daemon 的请求体上限按两者较大形状推导。
       referenceImages: LIMITS.referenceImages,
       strength: LIMITS.strength,
+      hiresFix: LIMITS.hiresFix,
       // SDXL ControlNet Union 结构控制的边界、模式索引与权重固定信息（Worker 读取）。
       // `modesIndex` 只对 ProMax 权重有意义；`weights` 固定 revision 与 SHA-256，
       // 便于 Worker 侧按同一份资产下载并校验，不另造第二份清单。

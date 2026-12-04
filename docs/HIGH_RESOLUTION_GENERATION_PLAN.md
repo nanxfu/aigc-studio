@@ -1,7 +1,7 @@
 # 高分辨率生图、画幅/档位解耦与显存优化调研及实施规划
 
 > 日期：2026-12-04
-> 状态：官方资料复核完成；尺寸能力契约、画幅/档位解耦与高分 VAE tiling 基线已实施，2K 开放仍待真机证据
+> 状态：官方资料复核完成；尺寸能力契约、画幅/档位解耦、高分 VAE/权重显存保护、两阶段 Hires Fix 与分块精修已落地；2K 原生直出上限仍待真机证据
 > 关联文档：[`ROADMAP.md`](ROADMAP.md)、[`SPEC.md`](SPEC.md)、[`MODEL_TIERS_AND_RUNTIME_PLANS.md`](MODEL_TIERS_AND_RUNTIME_PLANS.md)、[`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)
 
 ---
@@ -16,7 +16,7 @@
 4. **高分显存保护已接入基线**：
    - 远端 Diffusers 对实际目标管线执行 `>1.2MP` 时幂等启用 VAE tiling + slicing；多图保持逐张 batch=1，并在图片间释放 CUDA 分配器缓存；
    - 本地 `sd-server` 首次收到 `>1.2MP` 请求时串行重启并追加一次 `--clip-on-cpu`，同时强制本次请求开启 VAE tiling；该模式在本机服务生命周期内保持，避免低/高分反复重载；
-   - 尚未引入 **两阶段高清修复（Hires Fix / Tiled Hires Fix）**，小显存 GPU 与 SDXL 系模型无法在保持构图稳定的前提下产出 2K/4K 级真高频细节（现有 Real-ESRGAN 2× 仅做像素超分，不新增语义纹理）。
+   - 已引入 **两阶段高清修复（Hires Fix / Tiled Hires Fix）**：先在约 1K 稳定构图，再以 Lanczos 桥接、低强度 Img2Img 和 1024px/128px overlap 的羽化分块补充语义纹理；现有 Real-ESRGAN 2× 仍作为零重绘的极速路径独立保留。
 
 ---
 
@@ -175,6 +175,13 @@ $$
 - 完成 `krea-2` 与 `moss-image` 的 2K 真机画质与显存压测，核实后分别将当前 runtime plan 上限从 `1280` / `1536` 放宽，再同步原生规格与 `executionSizeRange`；
 - 记录各模型在 1K / 1.5K / 2K 下的实测显存与耗时基准，回填到 `models/*/backends/*.json` 显存预算表（与 ADR-3 显存预检联动）。
 
+**当前进度**：
+- 修正低显存 group offload 的 Diffusers 0.43 参数错误：`block_level` 现在显式传 `num_blocks_per_group=1`，不再静默回退到 model CPU offload；
+- `quant_accel` 新增高分权重保护：仅当请求 `> 1.2MP`、Ampere+、总显存 `≤ 20GB` 且模型未使用 GGUF/TorchAO 时，尝试 `float8_e4m3fn` 存储 + 当前 BF16/FP16 计算；可通过 `AIGC_WORKER_LAYERWISE_CASTING=auto|on|off` 控制；
+- layerwise casting 与现有 group offload 叠加，失败只记录降级，不阻断出图；T4（sm_75）和 fp32 管线不会被自动开启；
+- `executionReport` 现在可记录实际 `offloadStrategy`、`groupBlocksPerGroup` 与 `layerwiseCasting`，便于真机验收区分“计划开启”和“实际生效”；
+- Krea / MOSS 的 runtime plan 上限仍保持 `1280` / `1536`。本机没有可审计的 12–20GB GPU 1.5K/2K 数据，因此本轮不伪造 benchmark，也不提前放宽生产门控。
+
 ### Phase 4：两阶段高清修复（Hires Fix）与分块扩散（Tiled Hires Fix）
 - **后端协议与管线**：在生成请求中新增可选 `hiresFix: { enabled, scale: 1.5 | 2, strength: 0.35, tiled: 'auto' | true | false }`（或复用任务组两阶段流水线）：
   - 阶段 1 按 1K 跑文生图定构图；
@@ -183,3 +190,13 @@ $$
   - 对 SDXL / Anima / Chroma 等原生 1K 模型，用户选择 `2K` 目标时可直接提供「1K 生成 + 2K 高清精修」一键开关；
   - 舞台图片工具栏在现有「极速 2× 放大（Real-ESRGAN）」旁提供「高清精修放大（重绘细节）」。
 - **验收标准**：8GB/12GB 本地或 T4 云端卡上，SDXL 与 FLUX 均可通过 Hires Fix 稳定产出 `2048×2048` 高细节成片，无接缝、无双头、不 OOM。
+
+**当前进度**：
+- `POST /api/generate` 已接受 job 级 `hiresFix: { enabled, scale, strength, tiled }`；`tasks[].width/height` 固定表示最终成片尺寸，阶段一尺寸由 Worker 结合模型步长与执行范围独立推导；
+- 支持 `scale=1.5|2`、`strength=0.20..0.50`（默认 `0.35`）、`tiled=auto|on|off`；`auto` 在目标超过约 2MP 时分块；
+- 纯文生图路径执行“稳定尺寸构图 → Lanczos → 低强度 Img2Img 精修”；现有作品可提交单张 `reference` 走“源图 → 最终尺寸 → 精修”，不重复第一阶段；
+- 分块固定为 1024px、128px overlap，使用余弦羽化逐块融合，逐块 batch=1 并在块间释放 CUDA allocator cache；不提供失败后偷偷降级为整图 2K 的风险路径；
+- Host 保留最终 `width/height`，并将规范化后的 `hiresFix` 写入任务、远端载荷、PNG/meta 与 history；重新生成 / 失败重试会恢复同一精修计划；
+- 前端在 SDXL / Z-Image / Chroma 等具备 `supportsImg2Img` 的模型上开放 `2K · 精修` 档位，并在舞台图片动作坞提供独立的「高清精修」即时入口；商业 API 与 local-gpu 明确禁用；
+- 当前不宣称 FLUX Hires Fix 已通过：Diffusers 0.43 没有可直接复用的 FLUX.2 Klein Img2Img pipeline，不能把无 `strength` 语义的原生参考接口伪装成精修。该项继续保留为上游适配后的验收要求；
+- 仍需在命名 GPU / T4 上完成 8GB、12GB、SDXL 与 FLUX 的 2048² 真机画质、接缝、耗时和 OOM 验收；本轮只完成协议、执行管线和离线测试闭环。

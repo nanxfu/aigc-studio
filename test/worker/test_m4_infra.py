@@ -187,6 +187,130 @@ class TestQuantAccel(unittest.TestCase):
         self.assertTrue(quant_accel.is_high_resolution_generation(1536, 1024))
         self.assertFalse(quant_accel.is_high_resolution_generation("bad", 1024))
 
+    def test_high_resolution_weight_guard_casts_low_vram_once(self) -> None:
+        calls: list[dict] = []
+
+        class FakeTransformer:
+            dtype = "bf16"
+
+            def enable_layerwise_casting(self, **kwargs) -> None:
+                calls.append(kwargs)
+
+        class FakePipe:
+            transformer = FakeTransformer()
+
+        fake_torch = SimpleNamespace(
+            float8_e4m3fn="float8_e4m3fn",
+            float32="float32",
+            bfloat16="bfloat16",
+            cuda=SimpleNamespace(
+                is_available=lambda: True,
+                get_device_capability=lambda _index=0: (8, 6),
+            ),
+        )
+        pipe = FakePipe()
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}):
+            self.assertTrue(
+                quant_accel.enable_high_resolution_weight_guard(
+                    pipe,
+                    2048,
+                    2048,
+                    vram_mb=16384,
+                    log=lambda _msg: None,
+                )
+            )
+            self.assertFalse(
+                quant_accel.enable_high_resolution_weight_guard(
+                    pipe,
+                    2048,
+                    2048,
+                    vram_mb=16384,
+                    log=lambda _msg: None,
+                )
+            )
+        self.assertEqual(
+            calls,
+            [{
+                "storage_dtype": "float8_e4m3fn",
+                "compute_dtype": "bf16",
+                "non_blocking": False,
+            }],
+        )
+
+    def test_high_resolution_weight_guard_respects_area_vram_and_failure(self) -> None:
+        class FailTransformer:
+            dtype = "float16"
+
+            def enable_layerwise_casting(self, **_kwargs) -> None:
+                raise RuntimeError("unsupported forward")
+
+        class FailPipe:
+            transformer = FailTransformer()
+
+        fake_torch = SimpleNamespace(
+            float8_e4m3fn="float8_e4m3fn",
+            float32="float32",
+            float16="float16",
+            cuda=SimpleNamespace(
+                is_available=lambda: True,
+                get_device_capability=lambda _index=0: (8, 6),
+            ),
+        )
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}):
+            self.assertFalse(
+                quant_accel.enable_high_resolution_weight_guard(
+                    FailPipe(), 1024, 1024, vram_mb=12288, log=lambda _msg: None
+                )
+            )
+            self.assertFalse(
+                quant_accel.enable_high_resolution_weight_guard(
+                    FailPipe(), 2048, 2048, vram_mb=24576, log=lambda _msg: None
+                )
+            )
+            self.assertFalse(
+                quant_accel.enable_high_resolution_weight_guard(
+                    FailPipe(), 2048, 2048, vram_mb=12288, log=lambda _msg: None
+                )
+            )
+
+    def test_high_resolution_weight_guard_skips_turing_and_quantized_models(self) -> None:
+        class Transformer:
+            dtype = "float16"
+
+            def enable_layerwise_casting(self, **_kwargs) -> None:
+                raise AssertionError("must not run")
+
+        class Pipe:
+            transformer = Transformer()
+
+        fake_torch = SimpleNamespace(
+            float8_e4m3fn="float8_e4m3fn",
+            float32="float32",
+            float16="float16",
+            cuda=SimpleNamespace(
+                is_available=lambda: True,
+                get_device_capability=lambda _index=0: (7, 5),
+            ),
+        )
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}):
+            self.assertFalse(
+                quant_accel.enable_high_resolution_weight_guard(
+                    Pipe(), 2048, 2048, vram_mb=15360, log=lambda _msg: None
+                )
+            )
+        fake_torch.cuda.get_device_capability = lambda _index=0: (8, 6)
+        with mock.patch.dict(sys.modules, {"torch": fake_torch}):
+            self.assertFalse(
+                quant_accel.enable_high_resolution_weight_guard(
+                    Pipe(),
+                    2048,
+                    2048,
+                    vram_mb=15360,
+                    pipeline_spec={"quantization": {"scheme": "gguf"}},
+                    log=lambda _msg: None,
+                )
+            )
+
 
 class TestDepthGeometry(unittest.TestCase):
     """M4.2e-1：深度归一与法线生成的纯函数。"""

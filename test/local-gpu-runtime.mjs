@@ -845,7 +845,7 @@ async function main() {
         && worker.stepsRange?.max === preset.stepsRange?.max
         && worker.cfgRange?.min === preset.cfgRange?.min
         && worker.cfgRange?.max === preset.cfgRange?.max
-        && ['img2img', 'inpaint', 'reference'].every(
+        && ['img2img', 'hiresFix', 'inpaint', 'reference'].every(
           (operation) => worker.supportedOperations[operation] === preset.supportedOperations[operation],
         )
     }),

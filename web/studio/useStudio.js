@@ -1149,6 +1149,9 @@ export function useStudio(props) {
       presets,
       references: requestedReferences,
       control: requestedControl,
+      hiresFix: overrides && Object.prototype.hasOwnProperty.call(overrides, 'hiresFix')
+        ? overrides.hiresFix
+        : form.form.hiresFix,
       // 与顶栏模型卡同源：provider 只在组合层归一一次（compute.provider），不在这里重复推导。
       provider: requestProvider,
       localGpuPresets: state?.localGpu?.configuredPresets,

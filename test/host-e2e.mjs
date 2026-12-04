@@ -551,6 +551,7 @@ async function main() {
   })
 
   let firstJob = null
+  let hiresExistingJob = null
   await check('生成 2 张并落盘', async () => {
     const { status, body } = await json(host.origin, '/api/generate', {
       method: 'POST',
@@ -605,6 +606,74 @@ async function main() {
     assert.equal(meta.jobId, body.id)
     assert.equal(meta.images.length, 2)
     assert.equal(meta.params.prompt, '测试用的荷花池塘')
+  })
+
+  await check('高清精修：最终尺寸进入队列，hiresFix 原样下发远端并写入 meta', async () => {
+    const { status, body } = await json(host.origin, '/api/generate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'high detail greenhouse',
+        presetId: 'sdxl-lightning',
+        width: 2048,
+        height: 2048,
+        steps: 4,
+        cfg: 0,
+        seed: 23,
+        count: 1,
+        waitSeconds: 30,
+        hiresFix: { enabled: true, scale: 2, strength: 0.38, tiled: 'auto' },
+      }),
+    })
+    assert.equal(status, 200, JSON.stringify(body))
+    assert.equal(body.status, 'done', JSON.stringify(body))
+    assert.equal(body.params.width, 2048)
+    assert.equal(body.params.height, 2048)
+    assert.deepEqual(body.params.hiresFix, {
+      enabled: true,
+      scale: 2,
+      strength: 0.4,
+      tiled: 'auto',
+    })
+    const call = mock.state.generateBodies.find((entry) => entry.jobId?.startsWith(`${body.id}-`))
+    assert.ok(call, '高清精修应提交到远端')
+    assert.equal(call.tasks[0].width, 2048)
+    assert.equal(call.tasks[0].height, 2048)
+    assert.deepEqual(call.hiresFix, body.params.hiresFix)
+    const meta = JSON.parse(await readFile(join(workspace, ...body.output.metaFile.split('/')), 'utf8'))
+    assert.deepEqual(meta.params.hiresFix, body.params.hiresFix)
+    assert.deepEqual(meta.hiresFix, body.params.hiresFix)
+  })
+
+  await check('高清精修：现有作品走单图精修，保留 sourceImage 版本链', async () => {
+    const sourcePath = firstJob.output.images[0].path
+    const { status, body } = await json(host.origin, '/api/generate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        prompt: firstJob.params.prompt,
+        presetId: 'sdxl-lightning',
+        width: 1024,
+        height: 1024,
+        steps: 4,
+        cfg: 0,
+        seed: 31,
+        count: 1,
+        waitSeconds: 30,
+        reference: { path: sourcePath, strength: 0.35 },
+        hiresFix: { enabled: true, scale: 2, strength: 0.35, tiled: 'auto' },
+      }),
+    })
+    assert.equal(status, 200, JSON.stringify(body))
+    assert.equal(body.status, 'done', JSON.stringify(body))
+    hiresExistingJob = body
+    assert.equal(body.params.reference.sourcePath, sourcePath)
+    const call = mock.state.generateBodies.find((entry) => entry.jobId?.startsWith(`${body.id}-`))
+    assert.ok(call?.reference?.image_b64)
+    assert.deepEqual(call.hiresFix, body.params.hiresFix)
+    const meta = JSON.parse(await readFile(join(workspace, ...body.output.metaFile.split('/')), 'utf8'))
+    assert.equal(meta.sourceImage, sourcePath)
+    assert.deepEqual(meta.hiresFix, body.params.hiresFix)
   })
 
   await check('参数越界被钳制', async () => {
@@ -2439,8 +2508,11 @@ async function main() {
     const selfRoot = firstJob.output.images[0].path
     const self = await json(host.origin, `/api/history/tree?root=${encodeURIComponent(selfRoot)}`)
     assert.equal(self.status, 200)
-    assert.deepEqual(self.body.items.map((item) => item.jobId), [firstJob.id])
-    assert.equal(self.body.items[0].rootImage, null)
+    assert.deepEqual(
+      self.body.items.map((item) => item.jobId).sort(),
+      [firstJob.id, hiresExistingJob.id].sort(),
+    )
+    assert.equal(self.body.items.find((entry) => entry.jobId === firstJob.id).rootImage, null)
 
     // root 缺失 / 空串 / 越界 / 非产物目录：统一 400 invalid_request。
     const cases = [

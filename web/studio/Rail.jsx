@@ -104,7 +104,9 @@ export function Rail(props) {
   const hasPrompt = fields.prompt.trim().length > 0
   const currentWidth = clampSize(fields.width)
   const currentHeight = clampSize(fields.height)
-  const frameSizeText = `${currentWidth} × ${currentHeight}`
+  const frameSizeText = `${currentWidth} × ${currentHeight}${
+    fields.hiresFix ? ` · ${t('studio.rail.sizeTier.hiresFixShort')}` : ''
+  }`
 
   // 未提交草稿（1A 多作品草稿）：顶部不再堆文字状态条；改用分组标题旁的就地变化点 + 页脚
   // 「恢复原参数 + 生成新图」对偶按钮直接传达当前修改范围与提交后果。
@@ -331,6 +333,9 @@ export function Rail(props) {
           frameSizeText={frameSizeText}
           ratioId={isVideo ? activeVideoRatio : ratioId}
           preset={activePreset}
+          hiresFix={fields.hiresFix}
+          hiresFixAvailable={activePreset?.supportsHiresFix === true
+            && !['local-gpu', 'cloud-api'].includes(compute && compute.provider)}
           video={isVideo ? (activePreset?.video || {}) : null}
           resolution={fields.resolution}
           hasFirstFrame={hasFirstFrame}

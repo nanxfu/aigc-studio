@@ -1836,6 +1836,7 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
       sizeStep: 8,
       sizeRange: { min: 256, max: 1536, maxPixels: 2097152, step: 8 },
       recommendedMaxPixels: 2097152,
+      supportsHiresFix: true,
     },
     applyResolutionTier: (tier) => calls.tier.push(tier),
     applyCustomSize: (partial) => calls.custom.push(partial),
@@ -1937,9 +1938,11 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     assert.equal(tierButtons.length, 3, '应有 1K / 1.5K / 2K 三个清晰度档位')
     assert.equal(tierButtons[0].props['aria-pressed'], true, '1024² 应对应 1K')
     assert.equal(tierButtons[1].props.disabled, false, '推荐面积允许 1.5K')
-    assert.equal(tierButtons[2].props.disabled, true, '未验收的 2K 档位应禁用')
+    assert.equal(tierButtons[2].props.disabled, false, '支持精修的模型应开放 2K 最终尺寸')
+    assert.ok(collectText(tierButtons[2]).join('').includes('精修'), '2K 档位应标明精修')
     tierButtons[1].props.onClick()
-    assert.deepEqual(calls.tier, ['1.5k'], '点击档位应只改变清晰度')
+    tierButtons[2].props.onClick()
+    assert.deepEqual(calls.tier, ['1.5k', '2k'], '点击档位应只改变清晰度')
     // 自定义宽高默认折叠；展开后才渲染输入框。
     const toggle = customToggleOf(tree)
     assert.ok(toggle, '缺少自定义宽高折叠入口')

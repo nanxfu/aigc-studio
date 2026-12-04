@@ -30,8 +30,8 @@ import { Fieldset } from './Fieldset.jsx'
  * 表单里只存合法数字，这里再归一一次，保证「输入框看到的」与「将提交的」是同一个值；
  * 旧快照 / 测试夹具里出现空串时也不会渲染出空白或 `undefined`。
  */
-function sizeDraftOf(width, height, preset) {
-  const size = normalizeGenerationSize(width, height, preset || {})
+function sizeDraftOf(width, height, preset, hiresFix = null) {
+  const size = normalizeGenerationSize(width, height, preset || {}, { hiresFix: Boolean(hiresFix) })
   return { width: String(size.width), height: String(size.height) }
 }
 
@@ -42,6 +42,8 @@ export function FrameSection({
   frameSizeText,
   ratioId,
   preset = null,
+  hiresFix = null,
+  hiresFixAvailable = null,
   video = null,
   resolution = '',
   hasFirstFrame = false,
@@ -54,7 +56,7 @@ export function FrameSection({
   // 宽/高输入框的编辑草稿：表单里只存合法数字，输入过程中的原始文本（含空串）先落在本地，
   // 失焦 / 回车时再归一化提交。外部改动（比例、档位、切换模型、带回参数）通过下面这个
   // effect 同步回草稿，保证输入框、读数与将提交的宽高永远是同一个值。
-  const [sizeDraft, setSizeDraft] = React.useState(() => sizeDraftOf(width, height, preset))
+  const [sizeDraft, setSizeDraft] = React.useState(() => sizeDraftOf(width, height, preset, hiresFix))
   const syncedSize = React.useRef(undefined)
   const presetSignature = JSON.stringify([
     preset?.id || '',
@@ -68,8 +70,8 @@ export function FrameSection({
     // 首次挂载的草稿已经由 useState 初始化，不需要再写一次状态。
     if (!previous) return
     if (previous.width === width && previous.height === height && previous.presetSignature === presetSignature) return
-    setSizeDraft(sizeDraftOf(width, height, preset))
-  }, [width, height, preset, presetSignature])
+    setSizeDraft(sizeDraftOf(width, height, preset, hiresFix))
+  }, [width, height, preset, presetSignature, hiresFix])
 
   // 「自定义宽高」默认折叠；输入草稿逻辑不变，展开后才渲染输入框。
   const [customOpen, setCustomOpen] = React.useState(false)
@@ -136,13 +138,14 @@ export function FrameSection({
   function commitSizeDraft(key) {
     const raw = String(sizeDraft[key] ?? '').trim()
     if (!raw) {
-      setSizeDraft((prev) => ({ ...prev, [key]: sizeDraftOf(width, height, preset)[key] }))
+      setSizeDraft((prev) => ({ ...prev, [key]: sizeDraftOf(width, height, preset, hiresFix)[key] }))
       return
     }
     const requested = normalizeGenerationSize(
       key === 'width' ? raw : width,
       key === 'height' ? raw : height,
       preset || {},
+      { hiresFix: Boolean(hiresFix) },
     )
     const value = key === 'width' ? requested.width : requested.height
     setSizeDraft((prev) => ({
@@ -155,18 +158,29 @@ export function FrameSection({
     }
   }
 
-  const policy = generationSizePolicyOf(preset || {})
-  const activeTierId = generationTierIdForSize(width, height, preset || {})
+  const policy = generationSizePolicyOf(preset || {}, { hiresFix: Boolean(hiresFix) })
+  const supportsHiresFix = hiresFixAvailable === null
+    ? preset?.supportsHiresFix === true
+    : hiresFixAvailable === true
+  const activeTierId = generationTierIdForSize(width, height, preset || {}, {
+    allowHiresFix: supportsHiresFix,
+  })
   const sizeVariants = Array.isArray(preset?.sizeVariants) ? preset.sizeVariants : []
   const fixedSizePreset = sizeVariants.length > 0
   const ratioOptions = fixedSizePreset ? [] : DEFAULT_RATIOS
   const tierSamples = GENERATION_SIZE_TIERS.map((tier) => ({
     ...tier,
     size: ratioId
-      ? tierGenerationSize(ratioId, tier.id, preset || {})
-      : tierGenerationSizeForAspect(Number(width) / Number(height), tier.id, preset || {}),
+      ? tierGenerationSize(ratioId, tier.id, preset || {}, { allowHiresFix: supportsHiresFix })
+      : tierGenerationSizeForAspect(
+          Number(width) / Number(height),
+          tier.id,
+          preset || {},
+          { allowHiresFix: supportsHiresFix },
+        ),
   }))
   const hasUnavailableTier = tierSamples.some((tier) => !tier.size?.available)
+  const hasHiresTier = tierSamples.some((tier) => tier.size?.hiresFixRequired)
   const sizeFields = [
     {
       key: 'width',
@@ -242,7 +256,10 @@ export function FrameSection({
                   onClick={() => onResolutionTier(tier.id)}
                 >
                   <span>{t(`studio.rail.sizeTier.${tier.id}`)}</span>
-                  <small>{tier.size ? `${tier.size.width}×${tier.size.height}` : ''}</small>
+                  <small>
+                    {tier.size ? `${tier.size.width}×${tier.size.height}` : ''}
+                    {tier.size?.hiresFixRequired ? ` · ${t('studio.rail.sizeTier.hiresFixShort')}` : ''}
+                  </small>
                 </button>
               )
             })}
@@ -250,6 +267,13 @@ export function FrameSection({
           {hasUnavailableTier ? (
             <p id={tierHelpId} className="ofs-hint is-left ofs-size-tier-help" role="status">
               {t('studio.rail.sizeTierUnavailable')}
+            </p>
+          ) : null}
+          {hasHiresTier ? (
+            <p className="ofs-hint is-left ofs-size-tier-help" role="status">
+              {hiresFix
+                ? t('studio.rail.sizeTier.hiresFixActive')
+                : t('studio.rail.sizeTier.hiresFixHint')}
             </p>
           ) : null}
         </div>

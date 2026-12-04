@@ -964,6 +964,11 @@ export async function mountTopBarExpanded(session, computeOverrides = {}, topPro
 }
 
 // 支持垫图 / 局部重绘的普通预设；专用局部重绘权重（inpaintOnly）只在图片工具里可选。
-export const toolPreset = { ...preset, supportsImg2Img: true, supportsInpaint: true }
+export const toolPreset = {
+  ...preset,
+  supportsImg2Img: true,
+  supportsInpaint: true,
+  supportsHiresFix: true,
+}
 
 export const LOGIN_PATH = '/api/kaggle/login'

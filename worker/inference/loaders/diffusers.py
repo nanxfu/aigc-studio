@@ -721,8 +721,16 @@ class DiffusersLoader(ModelLoader):
         )
         if strategy == "cuda":
             if used_device_map:
+                try:
+                    setattr(pipe, "_imagen_offload_strategy", "device_map")
+                except Exception:
+                    pass
                 return pipe
             moved = pipe.to("cuda")
+            try:
+                setattr(moved, "_imagen_offload_strategy", "cuda")
+            except Exception:
+                pass
             log(
                 f"[load] 管线已移至 cuda（execution_device={getattr(moved, '_execution_device', 'cuda')}）"
             )
@@ -736,10 +744,17 @@ class DiffusersLoader(ModelLoader):
                         onload_device=_torch_device("cuda"),
                         offload_device=_torch_device("cpu"),
                         offload_type="block_level",
+                        num_blocks_per_group=1,
                     )
+                    try:
+                        setattr(pipe, "_imagen_offload_strategy", "group_offload")
+                        setattr(pipe, "_imagen_group_blocks_per_group", 1)
+                    except Exception:
+                        pass
                     log(
                         "[load] 已启用 enable_group_offload("
-                        "onload_device='cuda', offload_device='cpu', offload_type='block_level')"
+                        "onload_device='cuda', offload_device='cpu', "
+                        "offload_type='block_level', num_blocks_per_group=1)"
                     )
                     return pipe
                 except Exception as exc:  # noqa: BLE001 - 旧版/不兼容管线自动回退
@@ -752,6 +767,10 @@ class DiffusersLoader(ModelLoader):
             sequential = getattr(pipe, "enable_sequential_cpu_offload", None)
             if callable(sequential):
                 sequential()
+                try:
+                    setattr(pipe, "_imagen_offload_strategy", "sequential_cpu_offload")
+                except Exception:
+                    pass
                 log("[load] 已启用显式请求的 enable_sequential_cpu_offload()")
                 return pipe
             log("[load] WARN 管线不支持 enable_sequential_cpu_offload，回退 model_cpu_offload")
@@ -760,6 +779,10 @@ class DiffusersLoader(ModelLoader):
         offload = getattr(pipe, "enable_model_cpu_offload", None)
         if callable(offload):
             offload()
+            try:
+                setattr(pipe, "_imagen_offload_strategy", "model_cpu_offload")
+            except Exception:
+                pass
             log("[load] 已启用 enable_model_cpu_offload()")
             return pipe
         if spec.get("maintainedPlan") is not None:
@@ -768,6 +791,10 @@ class DiffusersLoader(ModelLoader):
         if used_device_map:
             return pipe
         moved = pipe.to("cuda")
+        try:
+            setattr(moved, "_imagen_offload_strategy", "cuda")
+        except Exception:
+            pass
         log(f"[load] 管线已移至 cuda（execution_device={getattr(moved, '_execution_device', 'cuda')}）")
         return moved
 

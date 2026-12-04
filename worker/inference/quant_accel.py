@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from dataclasses import asdict, dataclass
 
 QUANT_MODES = ("auto", "none", "torchao_fp8", "torchao_int8", "gguf")
@@ -29,6 +30,13 @@ LOW_VRAM_VIDEO_THRESHOLD_MB = 25000
 # High-resolution image generation crosses this area before full-frame VAE decode
 # can dominate peak memory. Tiling is request-driven and idempotent per pipeline.
 HIGH_RESOLUTION_VAE_TILING_PIXELS = 1_200_000
+# Layerwise casting is lossy and expensive to toggle. Keep it request-gated on
+# cards where weights plus a high-resolution activation working set compete for
+# the same memory. Group offload already covers lower cards; this band covers
+# the 12-16GB class called out by the high-resolution plan.
+LAYERWISE_CASTING_MAX_VRAM_MB = 20_000
+LAYERWISE_CASTING_ENV = "AIGC_WORKER_LAYERWISE_CASTING"
+LAYERWISE_CASTING_MODES = ("auto", "on", "off")
 
 
 def is_high_resolution_generation(width, height) -> bool:  # noqa: ANN001
@@ -358,3 +366,102 @@ def enable_high_resolution_vae_guard(pipe, width, height, *, log=print) -> bool:
         changed = True
         log(f"[vae] 高分请求 {int(width)}x{int(height)} 已启用 {target}")
     return changed
+
+
+def enable_high_resolution_weight_guard(
+    pipe,
+    width,
+    height,
+    *,
+    vram_mb=None,
+    compute_dtype=None,
+    pipeline_spec=None,
+    log=print,
+) -> bool:  # noqa: ANN001, ANN201
+    """Enable FP8 storage / high-precision compute for high-resolution requests.
+
+    Diffusers documents layerwise casting as composable with group offload. It
+    stores eligible transformer leaves as ``float8_e4m3fn`` and upcasts them only
+    around each forward. Precision-sensitive modules are skipped by Diffusers'
+    default patterns.
+
+    The helper is deliberately conservative:
+
+    * only high-resolution requests qualify;
+    * only 20GB-and-smaller devices qualify;
+    * the model must expose ``enable_layerwise_casting`` and CUDA must expose a
+      float8 storage dtype;
+    * an explicit ``compute_dtype`` or the model's current dtype is preserved;
+      fp32 models are skipped because storing fp32 as fp8 is the riskiest
+      compression path and was not part of the 12-16GB plan.
+
+    Failures are logged and returned as ``False`` because this is an optional
+    memory optimization, not part of generation correctness. The decision is
+    cached on the pipeline/transformer so derived img2img pipelines that share
+    the same transformer do not reapply hooks.
+    """
+    mode = str(os.environ.get(LAYERWISE_CASTING_ENV, "auto")).strip().lower()
+    if mode not in LAYERWISE_CASTING_MODES:
+        log(f"[quant_accel] WARN {LAYERWISE_CASTING_ENV}={mode!r} 非法，回落 auto")
+        mode = "auto"
+    if mode == "off" or not is_high_resolution_generation(width, height):
+        return False
+    spec = pipeline_spec if isinstance(pipeline_spec, dict) else {}
+    if spec.get("quantization") or spec.get("quantizedFile"):
+        return False
+    try:
+        import torch
+
+        cuda = getattr(torch, "cuda", None)
+        if cuda is None or not cuda.is_available():
+            return False
+        capability = cuda.get_device_capability(0)
+        if tuple(int(part) for part in capability[:2]) < (8, 0):
+            if mode == "auto":
+                return False
+            log("[quant_accel] WARN pre-Ampere GPU 不启用 layerwise casting")
+            return False
+        if not isinstance(vram_mb, (int, float)) or isinstance(vram_mb, bool):
+            if vram_mb is None:
+                vram_mb = float(cuda.get_device_properties(0).total_memory) / (1024**2)
+    except Exception:
+        return False
+    if mode == "auto" and float(vram_mb) > LAYERWISE_CASTING_MAX_VRAM_MB:
+        return False
+
+    transformer = getattr(pipe, "transformer", None)
+    enable = getattr(transformer, "enable_layerwise_casting", None)
+    if not callable(enable):
+        return False
+    marker = "_imagen_high_res_layerwise_casting"
+    if getattr(transformer, marker, False):
+        return False
+
+    try:
+        storage_dtype = getattr(torch, "float8_e4m3fn", None)
+        if storage_dtype is None:
+            log("[quant_accel] WARN 当前 torch 不支持 float8_e4m3fn，跳过 layerwise casting")
+            return False
+        dtype = compute_dtype
+        if dtype is None:
+            dtype = getattr(transformer, "dtype", None)
+        if dtype is None:
+            dtype = getattr(torch, "bfloat16", None)
+        if dtype == getattr(torch, "float32", object()):
+            log("[quant_accel] fp32 管线不自动启用 layerwise casting")
+            return False
+        enable(storage_dtype=storage_dtype, compute_dtype=dtype, non_blocking=False)
+    except Exception as exc:  # noqa: BLE001 - optional optimization must fail open
+        log(f"[quant_accel] WARN 高分 layerwise casting 启用失败：{exc}")
+        return False
+    try:
+        setattr(transformer, marker, True)
+        setattr(transformer, "_imagen_layerwise_casting", "fp8_e4m3fn")
+        setattr(pipe, "_imagen_layerwise_casting", "fp8_e4m3fn")
+    except Exception:  # pragma: no cover - immutable wrappers
+        pass
+    log(
+        "[quant_accel] 高分 layerwise casting 已启用"
+        f"（vram={round(float(vram_mb))}MB, compute={getattr(dtype, '__str__', lambda: dtype)()}）"
+    )
+    return True

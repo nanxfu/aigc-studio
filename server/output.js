@@ -577,6 +577,9 @@ export async function saveJobOutput(ctx, job, results) {
       duration: mediaType === 'video' ? (result.duration ?? null) : null,
       // 3D 产物的网格统计（M4.4a）：读取端不解析 GLB 即可显示顶点 / 三角面 / 材质数。
       ...(meshEntry ? { mesh: meshEntry.stats } : {}),
+      ...(result?.hiresFix && typeof result.hiresFix === 'object'
+        ? { hiresFix: structuredClone(result.hiresFix) }
+        : {}),
     })
     records.push({
       file,
@@ -587,6 +590,9 @@ export async function saveJobOutput(ctx, job, results) {
       height,
       ...(mediaType === 'video' ? { duration: result.duration ?? null } : {}),
       ...(meshEntry ? { mesh: meshEntry.stats } : {}),
+      ...(result?.hiresFix && typeof result.hiresFix === 'object'
+        ? { hiresFix: structuredClone(result.hiresFix) }
+        : {}),
       prompt: job.params.prompt,
       negativePrompt: job.params.negativePrompt ?? '',
     })
@@ -659,6 +665,12 @@ export async function saveJobOutput(ctx, job, results) {
       compatibilityOnly: job.runtimePlan.compatibilityOnly,
       uncertainties: structuredClone(job.runtimePlan.uncertainties),
     }
+  }
+  if (job.params?.hiresFix && typeof job.params.hiresFix === 'object') {
+    const primary = results.find((result) => result?.hiresFix && typeof result.hiresFix === 'object')
+    meta.hiresFix = primary?.hiresFix
+      ? structuredClone(primary.hiresFix)
+      : structuredClone(job.params.hiresFix)
   }
   // 实际执行报告（ADR-2）：记录真正落地的引擎 / 精度 / offload / 是否降级。
   // 只写 Worker 回报的归一化对象，缺省不伪造；旧产物读取端按 null 处理。

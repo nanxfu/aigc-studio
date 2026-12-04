@@ -187,6 +187,7 @@ IMPORT_CHECK_MODULES = ("torch", "diffusers", "transformers", "accelerate", "pef
 # （`d.REFERENCE_IMAGE_FORMATS` 这类外部引用保持不变）。loader 白名单与垫图能力不在这里
 # 维护：唯一真源是 `worker/inference/registry.py`，见下面的 `LOADERS`。
 from worker.inference.reference_codec import REFERENCE_IMAGE_FORMATS  # noqa: E402
+from worker.inference import hires_fix as hires_fix_runtime  # noqa: E402
 from worker.inference import quant_accel  # noqa: E402
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1597,6 +1598,7 @@ def validate_generate_spec(spec) -> tuple[dict, str, list[dict], str]:  # noqa: 
         limits_for=_limit_spec,
         max_tasks=_max_tasks(),
         supported_loaders=SUPPORTED_LOADERS,
+        supported_img2img_loaders=SUPPORTED_IMG2IMG_LOADERS,
         upscale_pipeline=UPSCALE_PIPELINE_SPEC,
         upscale_model_id=UPSCALE_ID,
     )
@@ -1754,6 +1756,22 @@ def run_task(  # noqa: ANN001
         target_pipe,
         guard_width,
         guard_height,
+        log=log,
+    )
+    # Phase 3: on 12-20GB cards, combine FP8 storage/BF16-or-FP16 compute with
+    # the block-level group offload selected by the loader. This is request
+    # gated so 1K generation keeps the original full-precision path.
+    with STATE_LOCK:
+        active_pipeline_spec = (
+            dict(STATE.pipeline_spec)
+            if isinstance(STATE.pipeline_spec, dict)
+            else None
+        )
+    quant_accel.enable_high_resolution_weight_guard(
+        target_pipe,
+        guard_width,
+        guard_height,
+        pipeline_spec=active_pipeline_spec,
         log=log,
     )
     # 随机数生成器必须与 pipeline 实际执行设备一致：device_map 分层装载（Flux.2）时
@@ -1936,6 +1954,176 @@ def run_task(  # noqa: ANN001
     return result
 
 
+def run_hires_fix_task(
+    pipe,
+    task: dict,
+    plan: dict,
+    *,
+    reference_image=None,  # noqa: ANN001
+    on_step=None,  # noqa: ANN001
+    on_preview=None,  # noqa: ANN001
+) -> dict:
+    """Run composition at the model-safe size, then low-strength img2img refinement.
+
+    The requested task width/height are final dimensions. Stage 1 uses the
+    normalized ``baseWidth/baseHeight``; Lanczos bridges to the exact final
+    canvas; stage 2 either refines the whole image or overlapping 1024px tiles.
+    Only the final image is returned.
+    """
+    from PIL import Image
+
+    def image_from_result(result):  # noqa: ANN001, ANN202
+        encoded = result.get("image_b64") if isinstance(result, dict) else None
+        if not encoded:
+            raise RuntimeError("Hires Fix 子阶段没有返回图片")
+        image = Image.open(io.BytesIO(base64.b64decode(encoded)))
+        try:
+            image.load()
+            return image.convert("RGB")
+        finally:
+            image.close()
+
+    total_started = time.time()
+    base_task = {
+        **task,
+        "width": int(plan["baseWidth"]),
+        "height": int(plan["baseHeight"]),
+    }
+    if reference_image is not None:
+        log(
+            f"[hires] {task['name']} 单图精修 "
+            f"{reference_image.size[0]}x{reference_image.size[1]} "
+            f"→ {task['width']}x{task['height']}"
+        )
+        stage1_seconds = 0.0
+        bridge_source = reference_image.convert("RGB")
+    else:
+        log(
+            f"[hires] {task['name']} 阶段 1 构图 "
+            f"{base_task['width']}x{base_task['height']} "
+            f"→ 最终 {task['width']}x{task['height']}"
+        )
+        stage1_started = time.time()
+        stage1 = run_task(
+            pipe,
+            base_task,
+            on_step=on_step,
+            **({"on_preview": on_preview} if on_preview is not None else {}),
+        )
+        stage1_seconds = round(time.time() - stage1_started, 2)
+        bridge_source = image_from_result(stage1)
+    final_image = bridge_source.resize(
+        (int(task["width"]), int(task["height"])),
+        Image.Resampling.LANCZOS,
+    )
+    bridge_source.close()
+    final_width, final_height = final_image.size
+    tiled = plan.get("tiledActive") is True
+    strength = float(plan["strength"])
+    stage2_started = time.time()
+    tile_count = 1
+    try:
+        if tiled:
+            boxes = hires_fix_runtime.tile_regions(
+                final_width,
+                final_height,
+                tile_size=int(plan.get("tileSize") or 1024),
+                overlap=int(plan.get("tileOverlap") or 128),
+            )
+            tile_count = len(boxes)
+            canvas = final_image.copy()
+            try:
+                for tile_index, box in enumerate(boxes, start=1):
+                    source_tile = canvas.crop(box)
+                    tile_width, tile_height = source_tile.size
+                    tile_task = {
+                        **task,
+                        "name": f"{task['name']}-tile-{tile_index:02d}",
+                        "seed": (int(task["seed"]) + tile_index) % 2_147_483_647,
+                        "width": tile_width,
+                        "height": tile_height,
+                    }
+                    refined_result = run_task(
+                        pipe,
+                        tile_task,
+                        reference_image=source_tile,
+                        reference_strength=strength,
+                        on_step=on_step,
+                        **({"on_preview": on_preview} if on_preview is not None else {}),
+                    )
+                    refined_tile = image_from_result(refined_result)
+                    try:
+                        hires_fix_runtime.blend_tile(
+                            canvas,
+                            refined_tile,
+                            box,
+                            overlap=int(plan.get("tileOverlap") or 128),
+                        )
+                    finally:
+                        refined_tile.close()
+                        source_tile.close()
+                    free_cuda_cache()
+                    log(f"[hires] {task['name']} 分块 {tile_index}/{tile_count} 完成")
+            finally:
+                final_image.close()
+                final_image = canvas
+        else:
+            refined_result = run_task(
+                pipe,
+                task,
+                reference_image=final_image,
+                reference_strength=strength,
+                on_step=on_step,
+                **({"on_preview": on_preview} if on_preview is not None else {}),
+            )
+            refined = image_from_result(refined_result)
+            final_image.close()
+            final_image = refined
+        _sync_cuda()
+        stage2_seconds = round(time.time() - stage2_started, 2)
+        png = _encode_png(final_image)
+        width, height = final_image.size
+    finally:
+        close_fn = getattr(final_image, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception:
+                pass
+    seconds = round(time.time() - total_started, 2)
+    log(
+        f"[hires] {task['name']} 完成，{seconds}s，"
+        f"tiled={str(tiled).lower()} tiles={tile_count}"
+    )
+    return {
+        "name": task["name"],
+        "seed": task["seed"],
+        "seconds": seconds,
+        "width": int(width),
+        "height": int(height),
+        "steps": task["steps"],
+        "cfg": task["cfg"],
+        "png_bytes": len(png),
+        "image_b64": base64.b64encode(png).decode("ascii"),
+        "hiresFix": {
+            "scale": float(plan["scale"]),
+            "strength": strength,
+            "tiled": bool(tiled),
+            "tiledMode": plan["tiled"],
+            "tileSize": int(plan.get("tileSize") or 1024),
+            "tileOverlap": int(plan.get("tileOverlap") or 128),
+            "tileCount": int(tile_count),
+            "baseWidth": int(base_task["width"]),
+            "baseHeight": int(base_task["height"]),
+            "finalWidth": int(width),
+            "finalHeight": int(height),
+            "stage1Seconds": stage1_seconds,
+            "stage2Seconds": stage2_seconds,
+            "bridge": "lanczos",
+        },
+    }
+
+
 def run_tasks(
     pipe,
     tasks: list[dict],
@@ -1951,6 +2139,7 @@ def run_tasks(
     control_invert=None,  # noqa: ANN001
     on_step=None,  # noqa: ANN001
     on_preview=None,  # noqa: ANN001
+    hires_fix=None,  # noqa: ANN001
 ) -> list[dict]:
     """串行跑完一批任务；``on_progress`` 拿到「已完成的结果列表」副本，用于刷新 job 进度。
 
@@ -1970,7 +2159,20 @@ def run_tasks(
                 on_step(0, int(task["steps"]))
             except Exception:
                 pass
-        if reference_image is None and reference_images is None and control_image is None:
+        if hires_fix is not None:
+            if reference_images is not None or control_image is not None or mask_image is not None:
+                raise RequestError("Hires Fix 暂不能与原生多图参考、ControlNet 或蒙版同时使用")
+            results.append(
+                run_hires_fix_task(
+                    pipe,
+                    task,
+                    hires_fix,
+                    reference_image=reference_image,
+                    on_step=on_step,
+                    on_preview=on_preview,
+                )
+            )
+        elif reference_image is None and reference_images is None and control_image is None:
             results.append(run_task(pipe, task, on_step=on_step, **preview_kwargs))
         else:
             results.append(
@@ -2032,7 +2234,16 @@ def _attach_execution_report(job: Job, results: list, *, spec: dict | None = Non
         )
         plan = STATE.execution_plan if isinstance(STATE.execution_plan, dict) else None
         resolved_device = device or STATE.device
-    report = execution_report_of_spec(target, plan=plan, engine_version=engine_version, device=resolved_device)
+        pipe = STATE.pipe
+    report = execution_report_of_spec(
+        target,
+        plan=plan,
+        engine_version=engine_version,
+        device=resolved_device,
+        offload_strategy=getattr(pipe, "_imagen_offload_strategy", None),
+        group_blocks_per_group=getattr(pipe, "_imagen_group_blocks_per_group", None),
+        layerwise_casting=getattr(pipe, "_imagen_layerwise_casting", None),
+    )
     if report is None:
         return results
     return [
@@ -2695,6 +2906,11 @@ def execute_job(job: Job) -> None:
             })
 
         preview = LatentPreview(report_preview)
+        hires_fix_kwargs = (
+            {"hires_fix": job.hires_fix}
+            if job.hires_fix is not None
+            else {}
+        )
 
         if reference_image is None and reference_images is None and control_image is None:
             results = run_tasks(
@@ -2703,6 +2919,7 @@ def execute_job(job: Job) -> None:
                 on_progress=lambda partial: _update_job_progress(job, partial),
                 on_step=report_step,
                 on_preview=preview,
+                **hires_fix_kwargs,
             )
         else:
             results = run_tasks(
@@ -2720,6 +2937,7 @@ def execute_job(job: Job) -> None:
                 control_invert=control_invert,
                 on_step=report_step,
                 on_preview=preview,
+                **hires_fix_kwargs,
             )
         _set_job_phase(job, "finalizing")
         results = _attach_execution_report(job, results, spec=job.pipeline)
@@ -2841,6 +3059,7 @@ def health_payload() -> dict:
         capabilities=capabilities_payload(
             loaders=SUPPORTED_LOADERS,
             reference_loaders=SUPPORTED_REFERENCE_LOADERS,
+            img2img_loaders=SUPPORTED_IMG2IMG_LOADERS,
             control_loaders=LOADERS.control_names(),
             inpaint_loaders=SUPPORTED_INPAINT_LOADERS,
             quantization=quantization_payload(),

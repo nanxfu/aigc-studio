@@ -30,6 +30,7 @@ import { hintOf } from './preset.js'
 import { controlFingerprintOf } from './control.js'
 import { negativeLayersPatch, normalizeNegativeLayers } from './prompt.js'
 import { referenceFingerprintOf } from './reference.js'
+import { normalizeHiresFix } from '../../shared/hires-fix.js'
 
 /** 与生成结果相关的字段；展示用的负向层数据由合并文本代表，不单独比较。 */
 const SNAPSHOT_FIELDS = ['prompt', 'negative', 'presetId', 'variantId', 'seed']
@@ -78,6 +79,7 @@ export function formSnapshotOf(form) {
   // 原生参考图槽（Phase C2）：挂载 / 移除都算未提交修改，只比较有序路径指纹。
   snapshot.references = referenceFingerprintOf(input.references)
   snapshot.control = controlFingerprintOf(input.control)
+  snapshot.hiresFix = normalizeHiresFix(input.hiresFix)
   snapshot.styleLora = input.styleLora && typeof input.styleLora === 'object'
     ? JSON.stringify(input.styleLora)
     : ''
@@ -199,6 +201,7 @@ export function newCreationPatch(form, preset) {
     seed: '',
     references: [],
     control: null,
+    hiresFix: null,
     // 未锁定风格时随「新建创作」清空；显式锁定时跨新建创作保留，方便同一游戏项目连续产图。
     ...(input.styleLocked !== true && input.styleLora ? { styleLora: null } : {}),
     ...negativeLayersPatch(layers),

@@ -55,6 +55,9 @@ class Job:
     # ``{image_bytes, mode, mode_index, strength, end, invert, width, height}``。
     # 与 reference / reference_images 互斥；None 表示普通生成。
     control: dict | None = None
+    # Two-stage Hires Fix plan. Target dimensions stay in ``tasks``; this block
+    # carries the derived base canvas, strength and tiling decision.
+    hires_fix: dict | None = None
     # 产物回传模式（协议 v2）：inline = results[] 带 image_b64（旧 Host）；
     # binary = PNG 落盘，results[] 只带元数据，Host 用 GET /artifact 下载。
     result_mode: str = "inline"

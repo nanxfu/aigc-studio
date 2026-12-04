@@ -61,7 +61,7 @@ function canonicalSizeVariantOf(preset, width, height) {
 }
 
 /** Resolve the executable size policy by intersecting model and global limits. */
-export function generationSizePolicyOf(preset = {}) {
+export function generationSizePolicyOf(preset = {}, { hiresFix = false } = {}) {
   const range = preset && typeof preset.executionSizeRange === 'object'
     ? preset.executionSizeRange
     : preset && typeof preset.sizeRange === 'object'
@@ -72,6 +72,15 @@ export function generationSizePolicyOf(preset = {}) {
     ? Number(range.step)
     : positiveInteger(Number(preset?.sizeStep)) ? Number(preset.sizeStep) : LIMITS.width.step
   const minimum = positiveInteger(Number(range.min)) ? Number(range.min) : LIMITS.width.min
+  if (hiresFix) {
+    return Object.freeze({
+      min: Math.max(LIMITS.width.min, minimum),
+      max: LIMITS.width.max,
+      maxPixels: globalMaxPixels,
+      step,
+      recommendedMaxPixels: null,
+    })
+  }
   return Object.freeze({
     min: Math.max(LIMITS.width.min, minimum),
     max: Math.min(LIMITS.width.max, positiveInteger(Number(range.max)) ? Number(range.max) : LIMITS.width.max),
@@ -87,8 +96,11 @@ export function generationSizePolicyOf(preset = {}) {
  * Clamp a requested image while preserving its aspect ratio. Axes are aligned
  * first, then the pair is scaled to the tighter edge/pixel limit.
  */
-export function normalizeGenerationSize(width, height, preset = {}, { preferRecommended = false } = {}) {
-  const policy = generationSizePolicyOf(preset)
+export function normalizeGenerationSize(width, height, preset = {}, {
+  preferRecommended = false,
+  hiresFix = false,
+} = {}) {
+  const policy = generationSizePolicyOf(preset, { hiresFix })
   const maxPixels = preferRecommended && policy.recommendedMaxPixels
     ? Math.min(policy.maxPixels, policy.recommendedMaxPixels)
     : policy.maxPixels
@@ -139,17 +151,20 @@ export function normalizeGenerationSize(width, height, preset = {}, { preferReco
 }
 
 /** Compute an area-anchored tier while preserving any numeric aspect ratio. */
-export function tierGenerationSizeForAspect(aspect, tierId, preset = {}) {
+export function tierGenerationSizeForAspect(aspect, tierId, preset = {}, {
+  allowHiresFix = false,
+  hiresFix = false,
+} = {}) {
   const tierIndex = GENERATION_SIZE_TIERS.findIndex((item) => item.id === tierId)
   const tier = GENERATION_SIZE_TIERS[tierIndex]
   const targetAspect = Number(aspect)
   if (!(targetAspect > 0) || !tier) return null
-  const policy = generationSizePolicyOf(preset)
+  const policy = generationSizePolicyOf(preset, { hiresFix })
   const fittedTier = (candidate) => normalizeGenerationSize(
     Math.sqrt(candidate.targetPixels * targetAspect),
     Math.sqrt(candidate.targetPixels / targetAspect),
     preset,
-    { preferRecommended: true },
+    { preferRecommended: true, hiresFix },
   )
   const fitted = fittedTier(tier)
   const previous = tierIndex > 0 ? fittedTier(GENERATION_SIZE_TIERS[tierIndex - 1]) : null
@@ -160,32 +175,58 @@ export function tierGenerationSizeForAspect(aspect, tierId, preset = {}) {
   const withinBudget = tier.targetPixels <= recommendedLimit
     && fittedArea <= recommendedLimit
     && tier.targetPixels <= policy.maxPixels
-  const available = tier.id === '1k' || (withinBudget && offersMorePixels)
+  const nativeAvailable = tier.id === '1k' || (withinBudget && offersMorePixels)
+  let hiresSize = null
+  let hiresFixRequired = false
+  if (allowHiresFix && tier.id !== '1k') {
+    const hiresPolicy = generationSizePolicyOf(preset, { hiresFix: true })
+    const hiresWidth = Math.max(
+      hiresPolicy.step,
+      Math.round(Math.sqrt(tier.targetPixels * targetAspect) / hiresPolicy.step) * hiresPolicy.step,
+    )
+    const hiresHeight = Math.max(
+      hiresPolicy.step,
+      Math.round(Math.sqrt(tier.targetPixels / targetAspect) / hiresPolicy.step) * hiresPolicy.step,
+    )
+    const withinHiresBudget = Math.max(hiresWidth, hiresHeight) <= hiresPolicy.max
+      && hiresWidth * hiresHeight <= hiresPolicy.maxPixels
+    if (withinHiresBudget && !nativeAvailable) {
+      hiresSize = { width: hiresWidth, height: hiresHeight }
+      hiresFixRequired = true
+    }
+  }
+  const available = nativeAvailable || hiresFixRequired
   return {
     ...fitted,
+    ...(hiresSize || {}),
     ratioId: '',
     tierId,
     targetPixels: tier.targetPixels,
     available,
+    nativeAvailable,
+    hiresFixRequired,
     recommended: available,
   }
 }
 
 /** Compute the area-anchored dimensions for one contract ratio and size tier. */
-export function tierGenerationSize(ratioId, tierId, preset = {}) {
+export function tierGenerationSize(ratioId, tierId, preset = {}, options = {}) {
   const ratio = GENERATION_RATIOS[ratioId]
   if (!ratio) return null
-  const result = tierGenerationSizeForAspect(ratio.width / ratio.height, tierId, preset)
+  const result = tierGenerationSizeForAspect(ratio.width / ratio.height, tierId, preset, options)
   return result ? { ...result, ratioId } : null
 }
 
 /** Pick the tier whose target area is nearest to the current image. */
-export function generationTierIdForSize(width, height, preset = {}, { availableOnly = false } = {}) {
+export function generationTierIdForSize(width, height, preset = {}, {
+  availableOnly = false,
+  allowHiresFix = false,
+} = {}) {
   const area = Math.max(1, Number(width) || 0) * Math.max(1, Number(height) || 0)
   let best = GENERATION_SIZE_TIERS[0].id
   let distance = Infinity
   for (const tier of GENERATION_SIZE_TIERS) {
-    const sample = tierGenerationSize('1:1', tier.id, preset)
+    const sample = tierGenerationSize('1:1', tier.id, preset, { allowHiresFix })
     if (!sample || (availableOnly && !sample.available)) continue
     const current = Math.abs(Math.log(area / (sample.width * sample.height)))
     if (current < distance) {
@@ -197,9 +238,12 @@ export function generationTierIdForSize(width, height, preset = {}, { availableO
 }
 
 /** Recompute one ratio while preserving the closest available size tier. */
-export function generationSizeForRatio(ratioId, preset = {}, width, height) {
-  const tierId = generationTierIdForSize(width, height, preset, { availableOnly: true })
-  return tierGenerationSize(ratioId, tierId, preset)
+export function generationSizeForRatio(ratioId, preset = {}, width, height, options = {}) {
+  const tierId = generationTierIdForSize(width, height, preset, {
+    availableOnly: true,
+    allowHiresFix: options.allowHiresFix === true,
+  })
+  return tierGenerationSize(ratioId, tierId, preset, options)
 }
 
 /** Return the closest contract ratio using a small tolerance for aligned pixels. */

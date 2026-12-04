@@ -182,6 +182,7 @@ export function presetSelectPatch(next, current, presets) {
   if (!target) return {}
   const form = current && typeof current === 'object' ? current : {}
   const hasActiveSize = Boolean(form.presetId) && Number(form.width) > 0 && Number(form.height) > 0
+  const keepHiresFix = target.supportsHiresFix === true && Boolean(form.hiresFix)
   const patch = {
     presetId: target.id,
     qualitySteps: null,
@@ -192,7 +193,12 @@ export function presetSelectPatch(next, current, presets) {
   // 避免把上一款模型的 compact id 带进请求体。
   patch.variantId = variantRequestOf(target, form.variantId)
   if (!hasActiveSize) {
-    const size = normalizeGenerationSize(target.size || form.width, target.size || form.height, target)
+    const size = normalizeGenerationSize(
+      target.size || form.width,
+      target.size || form.height,
+      target,
+      { hiresFix: keepHiresFix },
+    )
     patch.width = size.width
     patch.height = size.height
   } else {
@@ -207,17 +213,28 @@ export function presetSelectPatch(next, current, presets) {
     const targetSize = clampSize(target.size || minSafe)
     if (minSafe > 0 && curLong > 0 && curLong < minSafe && targetSize > curLong) {
       const scale = targetSize / curLong
-      const size = normalizeGenerationSize(curW * scale, curH * scale, target, { preferRecommended: true })
+      const size = normalizeGenerationSize(
+        curW * scale,
+        curH * scale,
+        target,
+        { preferRecommended: true, hiresFix: keepHiresFix },
+      )
       patch.width = size.width
       patch.height = size.height
     } else {
-      const size = normalizeGenerationSize(curW, curH, target, { preferRecommended: true })
+      const size = normalizeGenerationSize(
+        curW,
+        curH,
+        target,
+        { preferRecommended: true, hiresFix: keepHiresFix },
+      )
       if (size.width !== curW || size.height !== curH) {
         patch.width = size.width
         patch.height = size.height
       }
     }
   }
+  if (!target.supportsHiresFix) patch.hiresFix = null
   const effectiveTarget = effectivePresetForVariant(target, patch.variantId)
   const steps = clampInt(effectiveTarget.steps, LIMITS.steps.min, LIMITS.steps.max, null)
   if (steps !== null) patch.steps = steps

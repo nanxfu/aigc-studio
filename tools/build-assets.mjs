@@ -564,6 +564,8 @@ function projectPresets(models) {
     const promptMaxChars = model.promptMaxChars ?? LIMITS.prompt.maxChars
     const supportedOperations = {
       img2img: model.supportsImg2Img === true,
+      // Hires Fix reuses the img2img recipe with one additional tile blender.
+      hiresFix: model.supportsImg2Img === true,
       inpaint: model.supportsInpaint === true,
       reference: model.supportsReference === true,
       control: model.supportsControlNet === true,
@@ -639,6 +641,9 @@ function projectPresets(models) {
       supportsChinese: model.supportsChinese === true,
       // 图生图（垫图重绘）能力：客户端据此决定是否允许放参考图；daemon 侧还会按 loader 兜底。
       supportsImg2Img: model.supportsImg2Img === true,
+      // Two-stage, low-strength img2img is available only when the same loader
+      // can derive an img2img pipeline from the loaded base.
+      supportsHiresFix: model.supportsImg2Img === true,
       // 模型原生参考生图能力：客户端据此开放「1~N 张参考图」槽位；daemon 侧按 loader 白名单兜底。
       supportsReference: model.supportsReference === true,
       // 局部重绘（Inpaint）能力：客户端据此决定是否开放涂抹蒙版；daemon 侧同样按 loader 兜底。

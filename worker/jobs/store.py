@@ -151,6 +151,8 @@ class JobStore:
         返回 ``(job, created)``：created=False 表示命中了幂等键（同一 jobId 无论 tool 如何，
         命中即返回原 job——幂等键语义不变）。
         """
+        prepared_tasks = [dict(task) for task in tasks]
+        hires_fix = prepared_tasks[0].pop("hires_fix", None) if prepared_tasks else None
         with self._cond:
             self.prune()
             if job_id:
@@ -164,13 +166,14 @@ class JobStore:
                 job_id=job_id or self._new_id(),
                 model_id=str(model_id),
                 pipeline=dict(pipeline_spec),
-                tasks=list(tasks),
+                tasks=prepared_tasks,
                 tool=str(tool or "generate"),
                 reference=dict(reference) if reference is not None else None,
                 reference_images=(
                     dict(reference_images) if reference_images is not None else None
                 ),
                 control=dict(control) if control is not None else None,
+                hires_fix=dict(hires_fix) if isinstance(hires_fix, dict) else None,
                 result_mode=str(result_mode or "inline"),
             )
             self._jobs[job.job_id] = job
