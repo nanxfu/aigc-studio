@@ -251,10 +251,11 @@ export async function httpStream(ctx, url, options = {}) {
       maxBytes,
       onProgress: options.onProgress,
     })
-  } catch (error) {
-    if (options.signal?.aborted) throw error
+  } catch (initialError) {
+    let fetchError = initialError
+    if (options.signal?.aborted) throw fetchError
     // 416：本地文件已不小于远端资源（上次其实已下完），删掉重下一次，避免永久卡在坏前缀。
-    if (error?.status === 416 && existing > 0) {
+    if (fetchError?.status === 416 && existing > 0) {
       await rm(destPath, { force: true }).catch(() => {})
       const retryHeaders = { ...headers }
       delete retryHeaders.range
@@ -269,12 +270,12 @@ export async function httpStream(ctx, url, options = {}) {
         })
       } catch (retryError) {
         if (options.signal?.aborted) throw retryError
-        error = retryError
+        fetchError = retryError
       }
     }
     // 401/404 等 HTTP 语义错误不降级：换通道只会得到同一个结果。
-    if (error?.status && error.status !== 408 && error.status !== 429 && error.status < 500) throw error
-    log.warn('fetch 下载失败，降级 curl', `${errorType(error)}：${String(error?.message ?? error).slice(0, 200)}`)
+    if (fetchError?.status && fetchError.status !== 408 && fetchError.status !== 429 && fetchError.status < 500) throw fetchError
+    log.warn('fetch 下载失败，降级 curl', `${errorType(fetchError)}：${String(fetchError?.message ?? fetchError).slice(0, 200)}`)
     return viaCurl(ctx, url, {
       headers: options.headers ?? {},
       destPath,

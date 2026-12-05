@@ -588,8 +588,8 @@ def _cleanup_before_exit() -> None:
 from pipeline_loader import filter_call_kwargs, is_gated_repo_error, is_oom_error, maintained_dependency_constraints, pipeline_dependency_packages, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
 from worker.infra.process import (  # noqa: E402
     IMPORT_CHECK_CODE,
-    IMPORT_CHECK_MODULES,
-    PIP_CONSTRAINTS,
+    IMPORT_CHECK_MODULES,  # noqa: F811
+    PIP_CONSTRAINTS,  # noqa: F811
     merge_pip_constraints as merge_pip_constraints_impl,
     package_name,
     run_command_tail,
@@ -954,7 +954,6 @@ def _cache_active_pipeline_in_ram() -> bool:
     """Move the active full-CUDA base to the one-entry CPU-RAM cache."""
     with STATE_LOCK:
         pipe, spec, base_key = STATE.pipe, STATE.pipeline_spec, STATE.base_key
-        adapter_key = STATE.adapter_key
     if pipe is None or not isinstance(spec, dict) or not base_key:
         return False
     try:

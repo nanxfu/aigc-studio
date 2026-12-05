@@ -75,8 +75,6 @@ def _rgb_array(path):
 
 def _stats(diff, region):
     """统计某区域（布尔掩码）内的像素差指标。"""
-    import numpy as np
-
     pixels = int(region.sum())
     if pixels == 0:
         return {"pixels": 0, "meanAbsDiff": None, "changedRatio": None, "maxAbsDiff": None}

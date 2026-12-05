@@ -1,0 +1,52 @@
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+include = [
+  "worker/**/*.py",
+  "tools/*.py",
+  "test/worker/**/*.py",
+]
+extend-exclude = [
+  "worker/inference/vendor",
+  "tools/launch-film",
+  "tools/promo",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+skip-magic-trailing-comma = false
+
+[tool.ruff.lint]
+# 第一阶段聚焦真 Bug 与基础卫生（E/F/W），忽略纯历史行宽与单行语句风格
+select = ["E", "F", "W"]
+ignore = [
+  "E501", # 历史代码与中文日志存在少量超长行
+  "E701", # 历史代码中存在少量单行 if/def 写法
+  "E702", # 历史代码中存在少量分号同行语句
+  "E731", # 历史代码中存在 1 处 lambda 赋值
+]
+
+[tool.ruff.lint.per-file-ignores]
+# daemon.py 是对外兼容转发层，有意集中 re-export 子模块符号；support.py 为测试夹具汇聚模块
+"worker/daemon.py" = ["F401", "E402"]
+"test/worker/support.py" = ["F401", "E402"]
+"test/worker/**/*.py" = ["E402"]
+"tools/relight/*-probe.py" = ["E402"]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = [
+  "worker",
+  "tools/*.py",
+]
+exclude = [
+  "worker/inference/vendor",
+]
+
+[tool.ty.rules]
+# worker 运行在 Kaggle/Colab GPU 镜像中，CI 轻量环境未安装 torch/diffusers 等重型依赖
+unresolved-import = "ignore"

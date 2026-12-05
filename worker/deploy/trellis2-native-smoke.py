@@ -6,7 +6,7 @@ import types
 
 
 def main():
-    import torch
+    import torch  # noqa: F401  # preload torch CUDA libs before native extensions
     for name in ("cumesh", "flex_gemm", "flex_gemm.kernels", "o_voxel"):
         parent = name.rpartition(".")[0]
         paths = sys.modules[parent].__path__ if parent else None

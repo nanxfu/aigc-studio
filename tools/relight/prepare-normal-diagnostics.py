@@ -1,7 +1,6 @@
 """Freeze CPU normal diagnostics, including mirror TTA; do not alter prior evidence."""
 import hashlib
 import json
-import sys
 import time
 from pathlib import Path
 
