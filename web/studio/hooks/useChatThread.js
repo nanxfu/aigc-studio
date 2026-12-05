@@ -522,15 +522,6 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
             }
             return { ...msg, tools, images: merged }
           })
-        } else if (event.type === 'photo-atlas') {
-          const items = Array.isArray(event.items) ? event.items : []
-          updateAssistant((msg) => ({
-            ...msg,
-            photoAtlas: {
-              items,
-              total: Number(event.total) || items.length,
-            },
-          }))
         } else if (event.type === 'proposal') {
           settleUiTool(event)
           applyProposal(event)

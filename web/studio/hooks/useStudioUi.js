@@ -104,9 +104,6 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
   // 提示词双栏对比弹窗：挂载在 Studio 根部（脱离左栏 backdrop-filter/overflow 限制）。
   const [promptCompareOpen, setPromptCompareOpen] = React.useState(false)
   const promptCompareReturnRef = React.useRef(null)
-  // 修图图鉴抽屉：与日志 / 设置一样保留触发点，关闭后把焦点还回去。
-  const [photoAtlasOpen, setPhotoAtlasOpen] = React.useState(false)
-  const photoAtlasReturnRef = React.useRef(null)
   const advancedOpenRef = React.useRef(advancedOpen)
   advancedOpenRef.current = advancedOpen
 
@@ -262,18 +259,6 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
     if (target && typeof target.focus === 'function' && target.isConnected !== false) target.focus()
   }
 
-  function openPhotoAtlas(trigger) {
-    photoAtlasReturnRef.current = trigger || (typeof document !== 'undefined' ? document.activeElement : null)
-    setPhotoAtlasOpen(true)
-  }
-
-  function closePhotoAtlas() {
-    setPhotoAtlasOpen(false)
-    const target = photoAtlasReturnRef.current
-    photoAtlasReturnRef.current = null
-    if (target && typeof target.focus === 'function' && target.isConnected !== false) target.focus()
-  }
-
   return {
     view,
     setView,
@@ -321,9 +306,6 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
     promptCompareOpen,
     openPromptCompare,
     closePromptCompare,
-    photoAtlasOpen,
-    openPhotoAtlas,
-    closePhotoAtlas,
   }
 }
 

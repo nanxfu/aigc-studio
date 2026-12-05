@@ -25,67 +25,6 @@
   animation: ofs-fade-in 160ms ease;
 }
 
-/* 修图图鉴：舞台动作坞和 Agent 推荐卡共用的只读参考抽屉。 */
-.ofs-photo-atlas {
-  position: fixed;
-  inset: 0;
-  z-index: 101;
-  display: flex;
-  justify-content: flex-end;
-  background: rgb(16 16 18 / 38%);
-  backdrop-filter: blur(2px);
-  animation: ofs-fade-in 160ms ease;
-}
-.ofs-photo-atlas-panel {
-  display: flex;
-  flex-direction: column;
-  width: min(760px, 100%);
-  height: 100%;
-  border-left: 1px solid var(--ofs-window-border);
-  background: var(--ofs-card-solid);
-  box-shadow: var(--ofs-shadow-window);
-  animation: ofs-slide-in 210ms cubic-bezier(.22,1,.36,1);
-}
-.ofs-photo-atlas[data-exiting="true"] { pointer-events: none; animation: ofs-fade-out 170ms var(--ofs-ease-in) forwards; }
-.ofs-photo-atlas[data-exiting="true"] .ofs-photo-atlas-panel { animation: ofs-slide-out 170ms var(--ofs-ease-in) forwards; }
-.ofs-photo-atlas-head { display: flex; gap: 18px; justify-content: space-between; padding: 24px 24px 16px; border-bottom: 1px solid var(--ofs-hairline); }
-.ofs-photo-atlas-kicker { margin: 0 0 5px; color: var(--ofs-ink-3); font: 10px var(--ofs-mono); letter-spacing: .12em; }
-.ofs-photo-atlas-head h2 { margin: 0; font-size: 22px; letter-spacing: -.025em; }
-.ofs-photo-atlas-head p:last-child { margin: 7px 0 0; color: var(--ofs-ink-3); font-size: 12px; line-height: 1.5; }
-.ofs-photo-atlas-search { display: flex; align-items: center; gap: 8px; margin: 16px 24px 10px; padding: 0 11px; min-height: 36px; border: 1px solid var(--ofs-hairline); border-radius: 9px; color: var(--ofs-ink-3); background: var(--ofs-sunken); }
-.ofs-photo-atlas-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ofs-ink); font: inherit; font-size: 12px; }
-.ofs-photo-atlas-search button { display: grid; place-items: center; border: 0; background: transparent; color: var(--ofs-ink-3); cursor: pointer; }
-.ofs-photo-atlas-chips { display: flex; gap: 6px; overflow-x: auto; padding: 0 24px 14px; scrollbar-width: thin; }
-.ofs-photo-atlas-chips button { flex: 0 0 auto; padding: 6px 10px; border: 1px solid var(--ofs-hairline); border-radius: 999px; background: transparent; color: var(--ofs-ink-2); font-size: 11px; cursor: pointer; }
-.ofs-photo-atlas-chips button.is-on { border-color: var(--ofs-ink); background: var(--ofs-ink); color: var(--ofs-card-solid); }
-.ofs-photo-atlas-body { display: grid; grid-template-columns: minmax(205px, .82fr) minmax(0, 1.18fr); min-height: 0; flex: 1; border-top: 1px solid var(--ofs-hairline); }
-.ofs-photo-atlas-list { min-height: 0; overflow: auto; padding: 10px 10px 24px; border-right: 1px solid var(--ofs-hairline); }
-.ofs-photo-atlas-list button { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 11px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--ofs-ink); text-align: left; cursor: pointer; }
-.ofs-photo-atlas-list button:hover, .ofs-photo-atlas-list button.is-on { border-color: var(--ofs-hairline); background: var(--ofs-sunken); }
-.ofs-photo-atlas-item-title { font-size: 12px; font-weight: 600; line-height: 1.35; }
-.ofs-photo-atlas-item-meta { color: var(--ofs-ink-3); font-size: 10.5px; }
-.ofs-photo-atlas-empty { margin: 16px 10px; color: var(--ofs-ink-3); font-size: 12px; line-height: 1.6; }
-.ofs-photo-atlas-detail { min-width: 0; overflow: auto; padding: 24px; }
-.ofs-photo-atlas-detail-head { display: flex; justify-content: space-between; gap: 14px; }
-.ofs-photo-atlas-category { color: var(--ofs-ink-3); font: 10px var(--ofs-mono); letter-spacing: .08em; }
-.ofs-photo-atlas-detail h3 { margin: 7px 0 0; font-size: 20px; line-height: 1.25; }
-.ofs-photo-atlas-source { color: var(--ofs-ink-4); font: 10px var(--ofs-mono); }
-.ofs-photo-atlas-poster { display: grid; place-items: center; min-height: 96px; margin-top: 16px; border: 1px dashed var(--ofs-hairline); border-radius: 10px; background: var(--ofs-sunken); color: var(--ofs-ink-4); font-size: 10px; }
-.ofs-photo-atlas-poster.is-ready { display: block; overflow: hidden; border-style: solid; }
-.ofs-photo-atlas-poster img { display: block; width: 100%; max-height: 210px; object-fit: cover; }
-.ofs-photo-atlas-intro { margin: 14px 0 0; color: var(--ofs-ink-2); font-size: 12px; line-height: 1.65; }
-.ofs-photo-atlas-prompt { margin: 16px 0 0; padding: 14px; max-height: 300px; overflow: auto; border: 1px solid var(--ofs-hairline); border-radius: 10px; background: var(--ofs-sunken); color: var(--ofs-ink-2); font: 11px/1.75 var(--ofs-sans); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ofs-photo-atlas-missing { margin: 16px 0 0; padding: 14px; border: 1px dashed var(--ofs-hairline); border-radius: 10px; color: var(--ofs-ink-3); font-size: 12px; line-height: 1.6; }
-.ofs-photo-atlas-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
-.ofs-photo-atlas-tags span { padding: 4px 7px; border-radius: 5px; background: var(--ofs-sunken); color: var(--ofs-ink-3); font-size: 10px; }
-.ofs-photo-atlas-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-
-@media (max-width: 650px) {
-  .ofs-photo-atlas-body { grid-template-columns: 1fr; }
-  .ofs-photo-atlas-list { max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--ofs-hairline); }
-  .ofs-photo-atlas-detail { padding: 18px; }
-}
-
 .ofs-logs[data-exiting="true"],
 .ofs-settings[data-exiting="true"] {
   pointer-events: none;
