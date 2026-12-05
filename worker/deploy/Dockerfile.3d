@@ -7,6 +7,8 @@
 ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel
 FROM ${BASE_IMAGE}
 
+ARG AIGC_WORKER_BUILD_ID=local
+
 LABEL org.opencontainers.image.title="aigc-worker-3d" \
       org.opencontainers.image.description="AIGC Studio 24GB+ 3D devel worker" \
       org.opencontainers.image.source="https://github.com/nanxfu/aigc-studio" \
@@ -19,6 +21,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
+    AIGC_WORKER_BUILD_ID=${AIGC_WORKER_BUILD_ID} \
     HF_HOME=/models/hf \
     HF_HUB_CACHE=/models/hf/hub \
     HF_XET_HIGH_PERFORMANCE=1 \
@@ -33,12 +36,13 @@ RUN apt-get update \
 WORKDIR /app
 COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
 COPY worker/requirements-gpu-3d.txt /app/worker/requirements-gpu-3d.txt
-RUN python3 -m pip install -r /app/worker/requirements-gpu.txt -r /app/worker/requirements-gpu-3d.txt
+COPY worker/requirements-gpu-workshop.txt /app/worker/requirements-gpu-workshop.txt
+RUN python3 -m pip install -r /app/worker/requirements-gpu.txt -r /app/worker/requirements-gpu-3d.txt -r /app/worker/requirements-gpu-workshop.txt
 
 COPY worker /app/worker
 
 RUN python3 -c "\
-import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, jinja2, trimesh, skimage, cv2, omegaconf, fast_simplification; \
+import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, jinja2, trimesh, skimage, cv2, omegaconf, fast_simplification, vtracer, scipy; \
 assert torch.__version__.startswith('2.6.0'), torch.__version__; \
 assert torch.version.cuda == '12.4', torch.version.cuda; \
 assert torchvision.__version__.startswith('0.21.0'), torchvision.__version__; \

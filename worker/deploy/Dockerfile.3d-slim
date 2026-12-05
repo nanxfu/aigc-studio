@@ -1,0 +1,76 @@
+# Hunyuan3D-2.1 PBR runtime: compile in devel, deliver on the matching runtime ABI.
+#
+# Mirrors the accepted TRELLIS.2 slimming strategy (docs/plans/WORKER_IMAGE_SLIMMING_PLAN.md):
+# the CUDA/C++ extensions and the Python delta live in a venv on top of the base
+# interpreter; the final stage is the official *runtime* image, so the 2.6 GB of
+# nvcc / CUDA headers / Nsight never ship.  Compressed baseline of the devel image
+# was 7.619 GB; expected result is in the same ~3.8 GB band as TRELLIS.2.
+ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel
+ARG RUNTIME_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+ARG AIGC_WORKER_BUILD_ID=local
+
+FROM ${BASE_IMAGE} AS builder
+ARG DEBIAN_FRONTEND=noninteractive
+ARG AIGC_WORKER_BUILD_ID=local
+ARG TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0"
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
+    PATH=/opt/hunyuan3d-env/bin:${PATH} \
+    TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST}
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git ca-certificates build-essential ninja-build && rm -rf /var/lib/apt/lists/*
+# Reuse the base torch/CUDA packages; copying all of /opt/conda would duplicate the
+# single largest runtime layer for no benefit.
+RUN /opt/conda/bin/python3 -m venv --system-site-packages /opt/hunyuan3d-env
+WORKDIR /app
+COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
+COPY worker/requirements-gpu-3d.txt /app/worker/requirements-gpu-3d.txt
+COPY worker/requirements-gpu-workshop.txt /app/worker/requirements-gpu-workshop.txt
+RUN python3 -m pip install \
+        -r /app/worker/requirements-gpu.txt \
+        -r /app/worker/requirements-gpu-3d.txt \
+        -r /app/worker/requirements-gpu-workshop.txt
+# Extension sources are vendored and SHA-256 pin-checked by worker-3d-image.yml.
+COPY worker/third_party/3d_ops /app/worker/third_party/3d_ops
+RUN test -d /app/worker/third_party/3d_ops/custom_rasterizer \
+    && test -f /app/worker/third_party/3d_ops/DifferentiableRenderer/mesh_inpaint_processor.cpp \
+    && python3 -m pip install --no-build-isolation /app/worker/third_party/3d_ops/custom_rasterizer \
+    && SITE_PKG="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
+    && EXT_SUFFIX="$(python3 -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')" \
+    && c++ -O3 -Wall -shared -std=c++11 -fPIC $(python3 -m pybind11 --includes) \
+        /app/worker/third_party/3d_ops/DifferentiableRenderer/mesh_inpaint_processor.cpp \
+        -o "${SITE_PKG}/mesh_inpaint_processor${EXT_SUFFIX}" \
+    && python3 -c "import sys, torch; assert sys.version_info[:2] == (3, 11); assert torch.__version__.startswith('2.6.0'); assert torch.version.cuda == '12.4'; import torchvision; assert torchvision.__version__.startswith('0.21.0'); import custom_rasterizer, mesh_inpaint_processor; print('hunyuan pbr ops ok')" \
+    && command -v nvcc
+
+FROM ${RUNTIME_IMAGE} AS runtime
+LABEL org.opencontainers.image.title="aigc-worker-3d-hunyuan3d" \
+      org.opencontainers.image.description="AIGC Studio Hunyuan3D-2.1 PBR worker (slim runtime)" \
+      org.opencontainers.image.source="https://github.com/nanxfu/aigc-studio" \
+      org.opencontainers.image.licenses="MIT"
+ARG DEBIAN_FRONTEND=noninteractive
+ARG AIGC_WORKER_BUILD_ID=local
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
+    PATH=/opt/hunyuan3d-env/bin:${PATH} \
+    AIGC_WORKER_BUILD_ID=${AIGC_WORKER_BUILD_ID} \
+    HF_HOME=/models/hf HF_HUB_CACHE=/models/hf/hub HF_XET_HIGH_PERFORMANCE=1 \
+    AIGC_WORKER_PROFILE=3d-devel AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+# Triton compiles a small C driver at first use, and the C++ extension needs the
+# runtime linker.  Keep gcc/libc headers and binutils, not the CUDA toolkit.
+# libgfortran5 provides libquadmath.so.0 for scipy's bundled libgfortran.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl ca-certificates gcc libc6-dev binutils libgfortran5 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=builder /opt/hunyuan3d-env /opt/hunyuan3d-env
+# Worker source only: vendored extension sources and build intermediates stay in the builder.
+COPY worker /app/worker
+RUN rm -rf /app/worker/third_party \
+    && python3 worker/deploy/hunyuan3d-runtime-audit.py --output /app/hunyuan3d-runtime-audit.json \
+    && mkdir -p /models/hf/hub /tmp/aigc-artifacts
+COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
+RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint
+EXPOSE 8765
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8765/healthz || exit 1
+ENTRYPOINT ["/usr/local/bin/aigc-worker-entrypoint"]
+CMD []

@@ -27,6 +27,10 @@
 ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
 FROM ${BASE_IMAGE}
 
+# Baked build identity: scopes persistent Triton/Inductor caches to this image.
+# CI passes the commit SHA; a local build falls back to "local".
+ARG AIGC_WORKER_BUILD_ID=local
+
 LABEL org.opencontainers.image.title="aigc-worker" \
       org.opencontainers.image.description="AIGC Studio private GPU worker (protocol v2, no model weights)" \
       org.opencontainers.image.source="https://github.com/nanxfu/aigc-studio" \
@@ -39,6 +43,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
+    AIGC_WORKER_BUILD_ID=${AIGC_WORKER_BUILD_ID} \
     HF_HOME=/models/hf \
     HF_HUB_CACHE=/models/hf/hub \
     HF_XET_HIGH_PERFORMANCE=1 \
@@ -59,12 +64,17 @@ WORKDIR /app
 # 先只拷依赖清单，利用层缓存：改业务代码不必重装 torch。
 # 不升级 pip：conda 镜像自带版本足够解析锁定清单，升级 pip 只会引入新的漂移面。
 COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
-RUN python3 -m pip install -r /app/worker/requirements-gpu.txt
+# Workshop operators (omegaconf / vtracer / opencv-headless / scipy) are baked in:
+# the first remove-bg / pbr / depth task must not start an online pip install.
+COPY worker/requirements-gpu-workshop.txt /app/worker/requirements-gpu-workshop.txt
+RUN python3 -m pip install \
+        -r /app/worker/requirements-gpu.txt \
+        -r /app/worker/requirements-gpu-workshop.txt
 
 # 依赖对齐断言（阶段 0 验收项）：版本与 CUDA 轮子任一不符就让构建失败。
 # 同时验证推理栈可导入——这比只看 pip 退出码更能挡住"解析成功但 import 失败"的组合。
 RUN python3 -c "\
-import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, gguf, jinja2; \
+import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, gguf, jinja2, omegaconf, vtracer, cv2, scipy; \
 assert torch.__version__.startswith('2.6.0'), torch.__version__; \
 assert torch.version.cuda == '12.4', torch.version.cuda; \
 assert torchvision.__version__.startswith('0.21.0'), torchvision.__version__; \
@@ -74,7 +84,8 @@ assert accelerate.__version__ == '1.15.0', accelerate.__version__; \
 assert peft.__version__ == '0.21.3', peft.__version__; \
 assert huggingface_hub.__version__ == '1.33.0', huggingface_hub.__version__; \
 assert tuple(int(p) for p in jinja2.__version__.split('.')[:3]) >= (3, 1, 6), jinja2.__version__; \
-print('deps ok:', torch.__version__, torchvision.__version__, diffusers.__version__, transformers.__version__, 'jinja2', jinja2.__version__)"
+assert omegaconf.__version__ == '2.3.0', omegaconf.__version__; \
+print('deps ok:', torch.__version__, torchvision.__version__, diffusers.__version__, transformers.__version__, 'jinja2', jinja2.__version__, 'omegaconf', omegaconf.__version__)"
 
 # Worker 只依赖仓库根的 worker/ 包；shared/、前端与测试不需要进镜像（见 .dockerignore）。
 COPY worker /app/worker

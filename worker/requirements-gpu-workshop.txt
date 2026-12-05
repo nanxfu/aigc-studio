@@ -1,0 +1,17 @@
+# Workshop GPU operators (remove-bg / pbr / depth / relight + vectorize).
+#
+# These packages used to be installed on demand inside `worker/inference/game_ops.py`
+# while a task was already running.  That made the first workshop job pay an
+# unpredictable network + resolver cost.  Bake them into the image instead; dynamic
+# hosts (Kaggle/Colab) still fall back to `_ensure_pip_packages()` at runtime.
+#
+# Versions match worker/requirements-gpu-3d.txt so a 3D build resolving all three
+# files cannot end up with two different wheels.  Total compressed cost ~85 MiB.
+omegaconf==2.3.0
+opencv-python-headless==4.11.0.86
+scipy==1.15.2
+imageio==2.37.0
+# Ubisoft CHORD / Depth Anything 3 config + dependency shims.
+addict==2.4.0
+# Raster -> SVG (pure CPU). Only imported by the vectorize path.
+vtracer==1.0.0

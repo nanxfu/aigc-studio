@@ -72,22 +72,39 @@
    - 位置：`worker/pipeline_loader.py`、`worker/inference/game_ops.py`、`worker/deploy/start-container.sh`。
    - 策略：检测 `shutil.which("uv")`（部分云镜像已预装 `uv`），存在时自动走 `uv pip install --python <sys.executable> --system` 并发下载解包；不存在时无缝回退 `python -m pip`。
 
-### Phase 2：容器化与 3D 镜像编译前移 + 缓存持久化
+### Phase 2：容器化与 3D 镜像编译前移 + 缓存持久化（最小切片已落地，待真机验收）
 
 > 目标：让 Docker / Salad / Vast / AutoDL 真正做到“拉完镜像即推理”，消除运行期编译与突发性 `pip install`。
 
 1. **将工坊运行期按需依赖收进基础/3D 镜像**
    - 位置：`worker/requirements-gpu.txt`、`worker/inference/game_ops.py`、`worker/deploy/Dockerfile*`。
    - 策略：将 `omegaconf`、`vtracer` 等轻量且许可合规的工坊依赖锁定进镜像构建期清单，`_ensure_pip_packages()` 仅作动态环境（Kaggle/Colab）兜底，容器内不再触发在线装包。
+   - **落地**：新增 `worker/requirements-gpu-workshop.txt`（`omegaconf==2.3.0` / `opencv-python-headless==4.11.0.86` /
+     `scipy==1.15.2` / `imageio==2.37.0` / `addict==2.4.0` / `vtracer==1.0.0`，wheel 合计约 **85 MiB**）。
+     `Dockerfile`、`Dockerfile.3d`、`Dockerfile.3d-slim`、`Dockerfile.trellis2` 全部安装；`_ensure_pip_packages()` 仅作
+     Kaggle/Colab 兜底，固定镜像可设 `AIGC_WORKSHOP_AUTO_INSTALL=off`，缺包时直接报错而不是在线补装。
 2. **Hunyuan 3D 镜像迁至多阶段瘦身（对齐 TRELLIS.2）**
    - 位置：`worker/deploy/Dockerfile.3d`（承接 [`WORKER_IMAGE_SLIMMING_PLAN.md`](WORKER_IMAGE_SLIMMING_PLAN.md) 未完成项）。
    - 策略：devel 阶段预编译 `custom_rasterizer` + `mesh_inpaint_processor`，runtime 阶段仅携带增量 venv 与推理源码，将压缩体积从 7.619 GB 压至 ~3.8 GB 档位，显著缩短 Salad / Vast 冷拉镜像时间。
+   - **落地**：新增 `worker/deploy/Dockerfile.3d-slim`（与 `Dockerfile.trellis2` 同构：devel 编译 → runtime 只带 venv 增量 +
+     `/app/worker`，构建期删除 `third_party`）与 `worker/deploy/hunyuan3d-runtime-audit.py`（双扩展导入、venv 全量 ELF `ldd`、
+     断言无 `nvcc` 与构建源码残留、保留 `gcc`/libc 头文件供 Triton 首次 driver JIT）。`Dockerfile.3d` 保留为构建/编译档；
+     Hunyuan 发布工作流尚未切到 slim 文件，替换前必须完成 §5 真机验收。
 3. **持久化 Triton / Inductor JIT 缓存（`TRITON_CACHE_DIR`）**
    - 位置：`worker/deploy/docker-entrypoint.sh`、`worker/deploy/start-container.sh`、`worker/worker_server.py`。
    - 策略：在有数据盘/挂载卷的环境（如 AutoDL `/root/autodl-tmp`、RunPod `/workspace`、自有服务器 `--work-dir`）中，自动将 `TRITON_CACHE_DIR`（及 `TORCHINDUCTOR_CACHE_DIR`）指向 `<work_dir>/triton-cache`（仅在用户未显式覆盖时 `setdefault`），跨重启直接命中已编译 `.cubin`，避免每次冷启重走 GCC/Triton JIT。
+   - **落地**：`worker/infra/compile_cache.py` 统一装配 `TRITON_CACHE_DIR` / `TORCHINDUCTOR_CACHE_DIR` / `CUDA_CACHE_PATH`，
+     实际布局 `<work_dir>/compile-cache/<image-fingerprint>/{triton,inductor,cuda}`。指纹 = Python 版本 + torch/torchvision/triton
+     发行版本 + torch 模块路径/大小/mtime + 可选 `AIGC_WORKER_BUILD_ID`（CI 传 commit SHA），镜像升级后旧 `.cubin` 自动失配。
+     写入时机严格在 `import torch` 之前（`worker_server --work-dir` 与两个容器入口）；入口脚本只在持久卷上启用
+     （排除 overlay/tmpfs），显式环境变量与 `AIGC_COMPILE_CACHE=off` 始终优先。
 4. **租用容器脚本 `start-container.sh` 增量跳过与 `uv` 适配**
    - 位置：`worker/deploy/start-container.sh`。
    - 策略：写入环境指纹标记（基于 `requirements-gpu.txt` SHA-256 + Python 路径），同一容器重启且清单未变时自动跳过重复 `pip install`；需要安装时优先用 `uv`。
+   - **落地**：`worker/deploy/deps_fingerprint.py` 维护 `<data>/.deps-fingerprint.json`。指纹覆盖 resolved 清单
+     （base + workshop）内容、解释器绝对路径与版本、预装 torch 版本、可选 build id；跳过的前提是**同时**逐条校验已安装
+     版本（缺包 / 半清空的 site-packages 会重新安装），安装后无条件再复核一次才写标记。`uv pip install` 失败回退
+     `python -m pip`。
 
 ### Phase 3：Kaggle 离线 Wheelhouse 加速（可选进阶）
 
@@ -113,3 +130,23 @@
 1. **离线单测全绿**：覆盖“版本已满足跳过”、“部分缺失增量安装”、“`maintainedPlan` 精确版本冲突不跳过”、“`torchao` 存在/不存在分支”、“`uv` 可用/不可用回退”、“主进程校验失败正确映射为 `load_failed`”。
 2. **Colab / Kaggle 真机 A/B 实测**：同一模型（如 `qwen-image-2.1` / `flux2-klein-4b`）冷启动对比改造前基线日志，`installing` + `verify` 总耗时可观测下降 **≥50%**，且出图质量与产物 `runtimePlan` digest 一致。
 3. **容器与 3D 回归**：`docker-entrypoint.sh` / `start-container.sh` 二次重启零 `pip` 调用；持久化卷环境下二次启动 Triton 缓存命中（无重编日志）；Hunyuan 瘦身镜像通过双扩展导入、完整 PBR 与同节点 2D→PBR→2D 显存切换回归。
+
+### 5.1 Phase 2 验收分工（2026-12-05）
+
+**本地已完成（离线可复现）**
+
+- `npm run worker:check`：镜像基线、工坊依赖锁定、四个 Dockerfile 安装清单、缓存装配与指纹脚本一致性全部通过。
+- `npm run test:worker`：852 项通过，含新增 `test/worker/test_cold_start_phase2.py`（缓存指纹分片、显式覆盖优先、禁用开关、
+  非持久挂载排除、依赖指纹读写与版本校验、`AIGC_WORKSHOP_AUTO_INSTALL=off`）。
+- `python -m ruff check .` 通过；Biome 无新增错误。
+
+**待真机验收（离线无法证明，禁止写成已通过）**
+
+- 真实镜像构建与体积：`Dockerfile.3d-slim` 的压缩层总量、`docker export` rootfs、双扩展 `ldd` 与 Triton 首次 JIT；
+  目标对齐 TRELLIS.2 的 ~3.8 GB 档位，需 CI 产出 digest 后核验。
+- 冷拉取 A/B：同区域 Vast / Salad 上 `aigc-worker-3d:sha-5772b40`（7.619 GB）对 slim 候选的首次拉取 + 解压耗时。
+- 缓存命中 A/B：持久卷下第二次冷启动的 `[boot-timing]` 与 Triton `.cubin` 命中；同时验证镜像升级后 fingerprint
+  变化确实触发重编，而不是误用旧缓存。
+- 二次重启零 `pip`：AutoDL / RunPod 连续两次 `start-container.sh`，第二次应打印「依赖指纹…跳过」且无 pip 输出。
+- Hunyuan PBR 回归：完整 PBR、同节点 2D→PBR→2D 显存切换、GLB 内嵌贴图与结束显存 ≤128 MiB。
+- Kaggle / Colab：Phase 2 未改 Phase 1 路径，A/B 数据仍按 Phase 1 验收清单执行。

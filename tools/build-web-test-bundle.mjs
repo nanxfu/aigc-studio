@@ -21,7 +21,8 @@
  *   node tools/build-web-test-bundle.mjs          等价 --test
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -85,8 +86,29 @@ async function readIfExists(path) {
 }
 
 async function writeTestArtifact(text) {
+  // 原子写（临时文件 + rename）：并行测试进程 / 编辑器同时构建时会共享这个产物，
+  // 直接覆盖会让并发读者读到半截内容，报「web.test.js 没有注册 factory」。
+  //
+  // Windows 上多个测试进程同时 rename 会撞 EPERM/EACCES/EBUSY（目标文件被另一个
+  // 进程短暂持有），这不是内容错误；有界重试即可，Linux CI 上一次就成功。
   await mkdir(dirname(TEST_ARTIFACT), { recursive: true })
-  await writeFile(TEST_ARTIFACT, text, 'utf8')
+  const temp = `${TEST_ARTIFACT}.${process.pid}.tmp`
+  try {
+    await writeFile(temp, text, 'utf8')
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await rename(temp, TEST_ARTIFACT)
+        return
+      } catch (error) {
+        const retriable = ['EPERM', 'EACCES', 'EBUSY'].includes(error?.code)
+        if (!retriable || attempt >= 6) throw error
+        await delay(25 * attempt)
+      }
+    }
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {})
+    throw error
+  }
 }
 
 async function main() {

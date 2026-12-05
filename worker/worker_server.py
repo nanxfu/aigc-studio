@@ -184,6 +184,10 @@ def _apply_work_dir_defaults(work_dir: str) -> None:
     """把 --work-dir 联动到 HF_HOME 与产物目录：租用容器的系统盘通常很小，
     不显式改这两个目录会把十几 GB 权重与临时产物写爆系统盘。
     用户显式设置的环境变量优先（setdefault 不覆盖）。
+
+    Phase 2：同一数据盘也承载 Triton / TorchInductor / CUDA driver JIT 缓存。
+    必须在 ``import torch`` 之前写入——一旦 torch/triton 已经导入，再改环境变量
+    不会改变它们的缓存目录。这里的调用发生在 worker.daemon 的 runtime_boot 之前。
     """
     if not work_dir:
         return
@@ -195,6 +199,17 @@ def _apply_work_dir_defaults(work_dir: str) -> None:
         # HF_HOME 已经隐含 $HF_HOME/hub；显式写出来只是让日志 / 排障更直观。
         os.environ.setdefault("HF_HUB_CACHE", str(root / "hf" / "hub"))
     os.environ.setdefault("AIGC_WORKER_ARTIFACT_DIR", str(root / "artifacts"))
+    from worker.infra.compile_cache import configure_for_work_dir
+
+    cache_report = configure_for_work_dir(str(root))
+    if cache_report and cache_report.get("set"):
+        log_ring.log(
+            f"[config] JIT 缓存已落盘：root={cache_report['root']} "
+            f"fingerprint={cache_report['fingerprint']} "
+            f"vars={','.join(sorted(cache_report['set']))}"
+        )
+    elif cache_report and cache_report.get("disabled"):
+        log_ring.log("[config] AIGC_COMPILE_CACHE=off：跳过 JIT 缓存落盘")
     log_ring.log(
         f"[config] work_dir 联动缓存：HF_HOME={os.environ['HF_HOME']} "
         f"artifact_dir={os.environ['AIGC_WORKER_ARTIFACT_DIR']}"

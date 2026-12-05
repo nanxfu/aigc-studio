@@ -65,6 +65,8 @@ jobs:
           tags: ${{ steps.image.outputs.tag }}
           push: ${{ inputs.push }}
           load: ${{ !inputs.push }}
+          build-args: |
+            AIGC_WORKER_BUILD_ID=${{ github.sha }}
           cache-from: type=gha,scope=worker-trellis2-slim
           cache-to: type=gha,mode=max,scope=worker-trellis2-slim
           provenance: false

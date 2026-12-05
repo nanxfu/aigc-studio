@@ -129,6 +129,7 @@ jobs:
           file: worker/deploy/Dockerfile.3d
           build-args: |
             BUILD_3D_OPS=1
+            AIGC_WORKER_BUILD_ID=${{ github.sha }}
           tags: ${{ steps.tags.outputs.tags }}
           push: ${{ steps.tags.outputs.push == 'true' }}
           load: ${{ steps.tags.outputs.push != 'true' }}

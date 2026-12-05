@@ -492,7 +492,12 @@ def _normalize_pip_spec(spec: str, *, has_git: bool) -> str:
 
 
 def _ensure_pip_packages(requirements: list[tuple[str, str]], *, purpose: str) -> None:
-    """按需确保轻量运行期依赖可导入；缺失时仅补装未安装项。"""
+    """按需确保轻量运行期依赖可导入；缺失时仅补装未安装项。
+
+    容器镜像已经把工坊依赖预装到 ``requirements-gpu-workshop.txt``，这里通常只做
+    一次 ``importlib.metadata`` 探测就返回。Kaggle/Colab 没有镜像构建期，仍保留
+    在线补装作为兜底；``AIGC_WORKSHOP_AUTO_INSTALL=off`` 可强制关闭（固定容器）。
+    """
     import importlib
     import importlib.util
     import os
@@ -508,6 +513,17 @@ def _ensure_pip_packages(requirements: list[tuple[str, str]], *, purpose: str) -
             missing.append((import_name, pip_spec))
     if not missing:
         return
+    if str(os.environ.get("AIGC_WORKSHOP_AUTO_INSTALL") or "").strip().lower() in (
+        "0",
+        "off",
+        "false",
+        "no",
+    ):
+        specs = " ".join(spec for _, spec in missing)
+        raise MissingDependencyError(
+            f"{purpose} 需要依赖 {specs}；当前已禁用运行期自动安装"
+            "（AIGC_WORKSHOP_AUTO_INSTALL=off），请在镜像中预装后重试"
+        )
     has_git = shutil.which("git") is not None
     specs_to_install = [_normalize_pip_spec(spec, has_git=has_git) for _, spec in missing]
     try:

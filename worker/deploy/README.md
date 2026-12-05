@@ -37,12 +37,20 @@ docker compose -f worker/deploy/docker-compose.yml logs -f worker
 - 端口默认绑定 `127.0.0.1:8765`（只给本机/SSH 隧道用）；
 - 模型缓存在命名卷 `hf-cache`（`/models/hf`），容器重建不重下权重；
 - 依赖在镜像构建期安装，启动带 `--no-install`；
+- 工坊依赖（`omegaconf` / `opencv-python-headless` / `scipy` / `imageio` / `addict` / `vtracer`）已烘进
+  `worker/requirements-gpu-workshop.txt`，首次 remove-bg / pbr / depth 任务不会联网 pip；固定镜像可设
+  `AIGC_WORKSHOP_AUTO_INSTALL=off`，缺包时直接报错；
 - 健康检查走免鉴权的 `/healthz`；
 - 受限模型需要 HuggingFace Token：在 compose 的 `environment` 里加 `HF_TOKEN`，
   或启动参数加 `--hf-token`（两者都只注入进程环境，不落日志）。
 
 裸机 / 租用容器用 `--work-dir /root/autodl-tmp` 时，Worker 会自动把 `HF_HOME`
 与 `AIGC_WORKER_ARTIFACT_DIR` 指到该盘（已显式设置的环境变量优先），避免写爆系统盘。
+
+同一数据盘还承载 `compile-cache/<image-fingerprint>/{triton,inductor,cuda}`：Triton / TorchInductor /
+CUDA driver 在 import 时决定缓存目录，所以必须在 `import torch` 之前写入。指纹包含 Python、torch/torchvision/triton
+版本与 torch 模块身份，镜像升级后不会误用旧 ABI 的 `.cubin`。`AIGC_COMPILE_CACHE=off` 可关闭；显式设置的
+`TRITON_CACHE_DIR` 等变量永远优先。容器入口只在真正持久化的卷上启用（overlay / tmpfs 会被排除）。
 
 公网访问：让 Caddy/Nginx 终止 TLS 后反代到 `127.0.0.1:8765`，或直接用 SSH 隧道。
 **不要**把 8765 明文暴露到公网。

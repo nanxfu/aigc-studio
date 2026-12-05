@@ -31,9 +31,33 @@ if [ -n "${HF_HOME:-}" ]; then
   fi
 fi
 
+# JIT 缓存（Phase 2）：Triton / TorchInductor / CUDA driver 在 import 时决定缓存目录，
+# 所以必须在 exec python 之前写进环境。只在真正挂载的卷上启用——overlay 容器层与
+# tmpfs 重启即失效，缓存写进去只会让镜像层变大。缓存目录再按 image fingerprint 分片，
+# 镜像升级后不会命中旧 ABI 的 cubin。显式设置的环境变量与 AIGC_COMPILE_CACHE=off 优先。
+if [ "$(printf '%s' "${AIGC_COMPILE_CACHE:-}" | tr '[:upper:]' '[:lower:]')" != "off" ]; then
+  # 放在 HF_HOME 同卷：模型卷（RunPod /workspace、命名卷 /models/hf）本来就持久，
+  # 而 /models 本身可能仍是容器 overlay 层，用它做挂载判定会误判为非持久。
+  CACHE_ROOT="${AIGC_COMPILE_CACHE_DIR:-${HF_HOME:-/models/hf}/compile-cache}"
+  CACHE_ENV_FILE=/tmp/aigc-compile-cache.env
+  rm -f "$CACHE_ENV_FILE"
+  if python3 /app/worker/infra/compile_cache.py \
+      --root "$CACHE_ROOT" --mount-check "$CACHE_ROOT" --write-env "$CACHE_ENV_FILE" 2>/dev/null; then
+    if [ -s "$CACHE_ENV_FILE" ]; then
+      # shellcheck disable=SC1090
+      . "$CACHE_ENV_FILE"
+      echo "[entrypoint] JIT 缓存已落盘：triton=$TRITON_CACHE_DIR" >&2
+    else
+      echo "[entrypoint] 未检测到持久化挂载，跳过 JIT 缓存落盘" >&2
+    fi
+  else
+    echo "[entrypoint] WARN JIT 缓存配置失败，继续用默认临时目录" >&2
+  fi
+fi
+
 # 显存与下载策略：默认开启 hf_xet 高性能并发拉取以压低冷启动时间。
 export HF_XET_HIGH_PERFORMANCE="${HF_XET_HIGH_PERFORMANCE:-1}"
-echo "[entrypoint] cpu_offload=${AIGC_WORKER_CPU_OFFLOAD:-auto} hf_home=${HF_HOME:-unset} hf_xet=${HF_XET_HIGH_PERFORMANCE}" >&2
+echo "[entrypoint] cpu_offload=${AIGC_WORKER_CPU_OFFLOAD:-auto} hf_home=${HF_HOME:-unset} hf_xet=${HF_XET_HIGH_PERFORMANCE} triton_cache=${TRITON_CACHE_DIR:-unset} inductor_cache=${TORCHINDUCTOR_CACHE_DIR:-unset}" >&2
 
 set -- --host "${AIGC_WORKER_HOST:-auto}" --port "${AIGC_WORKER_PORT:-8765}" --no-install "$@"
 if [ -s "$TOKEN_FILE" ]; then

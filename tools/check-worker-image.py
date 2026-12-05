@@ -30,9 +30,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = ROOT / "worker" / "deploy" / "Dockerfile"
 DOCKERFILE_3D = ROOT / "worker" / "deploy" / "Dockerfile.3d"
+DOCKERFILE_3D_SLIM = ROOT / "worker" / "deploy" / "Dockerfile.3d-slim"
+DOCKERFILE_TRELLIS2 = ROOT / "worker" / "deploy" / "Dockerfile.trellis2"
 REQUIREMENTS = ROOT / "worker" / "requirements-gpu.txt"
 REQUIREMENTS_3D = ROOT / "worker" / "requirements-gpu-3d.txt"
+REQUIREMENTS_WORKSHOP = ROOT / "worker" / "requirements-gpu-workshop.txt"
 ENTRYPOINT = ROOT / "worker" / "deploy" / "docker-entrypoint.sh"
+START_CONTAINER = ROOT / "worker" / "deploy" / "start-container.sh"
+COMPILE_CACHE = ROOT / "worker" / "infra" / "compile_cache.py"
+DEPS_FINGERPRINT = ROOT / "worker" / "deploy" / "deps_fingerprint.py"
+REQUIREMENTS_TRELLIS2 = ROOT / "worker" / "requirements-gpu-trellis2.txt"
 COMPOSE = ROOT / "worker" / "deploy" / "docker-compose.yml"
 DOCKERIGNORE = ROOT / ".dockerignore"
 
@@ -62,6 +69,15 @@ MODULE_ALIASES = {
 REQUIRED_PINS = ("torch", "torchvision", "diffusers", "transformers", "accelerate", "peft", "huggingface-hub")
 REQUIRED_3D_PINS = ("trimesh", "scikit-image", "opencv-python-headless", "omegaconf", "fast-simplification")
 REQUIRED_3D_IMPORTS = ("trimesh", "skimage", "cv2", "omegaconf", "fast_simplification")
+
+# Phase 2：工坊运行期依赖必须烘进镜像，且每个 Dockerfile 都要真的安装它。
+REQUIRED_WORKSHOP_PINS = ("omegaconf", "opencv-python-headless", "scipy", "vtracer")
+WORKSHOP_DOCKERFILES = {
+    "deploy/Dockerfile": DOCKERFILE,
+    "deploy/Dockerfile.3d": DOCKERFILE_3D,
+    "deploy/Dockerfile.3d-slim": DOCKERFILE_3D_SLIM,
+    "deploy/Dockerfile.trellis2": DOCKERFILE_TRELLIS2,
+}
 
 failures: list[str] = []
 notes: list[str] = []
@@ -229,6 +245,56 @@ def check_3d_image(dockerfile_3d: str, requirements_3d: str, base_pins: dict[str
             fail(f"Dockerfile.3d 构建期导入断言缺少 3D 依赖 {mod}")
 
 
+def check_workshop_baked(dockerfiles: dict[str, str], requirements_workshop: str) -> None:
+    """Phase 2：工坊按需依赖必须锁定并烘进每个云镜像。
+
+    否则第一次 remove-bg / pbr / depth 任务会在推理中途跑 pip，把「拉完即推理」
+    变成不可预期的联网等待。
+    """
+    pins = parse_pins(requirements_workshop)
+    for name in REQUIRED_WORKSHOP_PINS:
+        if name not in pins:
+            fail(f"requirements-gpu-workshop.txt 未精确锁定 {name}（缺少 `{name}==<version>`）")
+    for label, text in dockerfiles.items():
+        if "requirements-gpu-workshop.txt" not in text:
+            fail(f"{label} 未安装 requirements-gpu-workshop.txt：工坊依赖会退回运行期在线安装")
+
+
+def check_compile_cache_wiring(compile_cache: str, entrypoint: str, start_container: str) -> None:
+    """缓存变量必须在 import torch 前写入，且必须有指纹分片。"""
+    for variable in ("TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR"):
+        if variable not in compile_cache:
+            fail(f"compile_cache.py 未处理 {variable}")
+    if "image_fingerprint" not in compile_cache:
+        fail("compile_cache.py 缺少 image_fingerprint：镜像升级后会命中旧 ABI 的 cubin")
+    if "compile_cache.py" not in entrypoint:
+        fail("docker-entrypoint.sh 未调用 compile_cache.py：容器内首次 Triton JIT 不会落盘")
+    if "compile_cache.py" not in start_container:
+        fail("start-container.sh 未调用 compile_cache.py：租用容器重启后仍会重新 JIT")
+
+
+def check_start_container_fingerprint(start_container: str) -> None:
+    """依赖指纹必须覆盖清单 + 解释器，并在安装后复核。"""
+    required = (
+        "deps_fingerprint.py",
+        "verify --requirements",
+        "--marker",
+        "--skip-marker",
+        "uv pip install",
+        "requirements-gpu-workshop.txt",
+    )
+    for needle in required:
+        if needle not in start_container:
+            fail(f"start-container.sh 缺少 {needle!r}：依赖跳过或 uv 回退不完整")
+
+
+def check_deps_fingerprint_script(text: str) -> None:
+    """指纹算法必须包含 torch 版本与文件内容，否则镜像升级后可能误跳过。"""
+    for needle in ("torch=", "_file_digest", "version=", "importlib.metadata"):
+        if needle not in text:
+            fail(f"deps_fingerprint.py 缺失 {needle!r}：指纹不足以识别镜像/清单变化")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="校验 Worker 镜像基线与依赖锁定是否自洽")
     parser.add_argument("--quiet", action="store_true", help="只输出失败项与结论")
@@ -238,9 +304,16 @@ def main(argv: list[str] | None = None) -> int:
     dockerfile_3d = read(DOCKERFILE_3D)
     requirements = read(REQUIREMENTS)
     requirements_3d = read(REQUIREMENTS_3D)
+    requirements_workshop = read(REQUIREMENTS_WORKSHOP)
     entrypoint = read(ENTRYPOINT)
+    start_container = read(START_CONTAINER)
+    compile_cache = read(COMPILE_CACHE)
+    deps_fingerprint = read(DEPS_FINGERPRINT)
     compose = read(COMPOSE)
     dockerignore = read(DOCKERIGNORE)
+    workshop_dockerfiles = {
+        label: read(path) for label, path in WORKSHOP_DOCKERFILES.items()
+    }
 
     pins = parse_pins(requirements)
     base_torch = check_base_image(dockerfile)
@@ -250,11 +323,18 @@ def main(argv: list[str] | None = None) -> int:
     check_assertions(dockerfile, pins, base_torch)
     check_entrypoint(entrypoint)
     check_3d_image(dockerfile_3d, requirements_3d, pins)
+    check_workshop_baked(workshop_dockerfiles, requirements_workshop)
+    check_compile_cache_wiring(compile_cache, entrypoint, start_container)
+    check_start_container_fingerprint(start_container)
+    check_deps_fingerprint_script(deps_fingerprint)
     check_no_mirror(
         {
             "deploy/Dockerfile": dockerfile,
             "deploy/Dockerfile.3d": dockerfile_3d,
+            "deploy/Dockerfile.3d-slim": workshop_dockerfiles["deploy/Dockerfile.3d-slim"],
+            "deploy/Dockerfile.trellis2": workshop_dockerfiles["deploy/Dockerfile.trellis2"],
             "deploy/docker-entrypoint.sh": entrypoint,
+            "deploy/start-container.sh": start_container,
             "deploy/docker-compose.yml": compose,
         }
     )
@@ -273,7 +353,10 @@ def main(argv: list[str] | None = None) -> int:
         for line in failures:
             print(f"  - {line}", file=sys.stderr)
         return 1
-    print(f"[worker-image] OK 检查项通过（锁定 {len(REQUIRED_PINS)} 个核心依赖 + {len(REQUIRED_3D_PINS)} 个 3D 依赖）")
+    print(
+        f"[worker-image] OK 检查项通过（锁定 {len(REQUIRED_PINS)} 个核心依赖 + "
+        f"{len(REQUIRED_3D_PINS)} 个 3D 依赖 + {len(REQUIRED_WORKSHOP_PINS)} 个工坊依赖）"
+    )
     return 0
 
 

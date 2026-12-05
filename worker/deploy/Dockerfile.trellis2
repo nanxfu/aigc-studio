@@ -1,8 +1,10 @@
 # Dedicated TRELLIS.2 runtime: compile with devel, deliver with the matching runtime ABI.
 ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel
 ARG RUNTIME_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+ARG AIGC_WORKER_BUILD_ID=local
 FROM ${BASE_IMAGE} AS builder
 ARG DEBIAN_FRONTEND=noninteractive
+ARG AIGC_WORKER_BUILD_ID=local
 ARG TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0"
 ARG MAX_JOBS=2
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
@@ -15,6 +17,8 @@ RUN /opt/conda/bin/python3 -m venv --system-site-packages /opt/trellis2-env
 WORKDIR /app
 COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
 RUN python3 -m pip install -r /app/worker/requirements-gpu.txt
+COPY worker/requirements-gpu-workshop.txt /app/worker/requirements-gpu-workshop.txt
+RUN python3 -m pip install -r /app/worker/requirements-gpu-workshop.txt
 COPY worker/requirements-gpu-trellis2.txt /app/worker/requirements-gpu-trellis2.txt
 RUN python3 -m pip install --no-build-isolation -r /app/worker/requirements-gpu-trellis2.txt
 COPY worker/inference/trellis2-assets.json /app/worker/inference/trellis2-assets.json
@@ -27,9 +31,11 @@ FROM ${RUNTIME_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="aigc-worker-trellis2" \
       org.opencontainers.image.source="https://github.com/nanxfu/aigc-studio"
 ARG DEBIAN_FRONTEND=noninteractive
+ARG AIGC_WORKER_BUILD_ID=local
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
     PATH=/opt/trellis2-env/bin:${PATH} \
     HF_HOME=/models/hf HF_HUB_CACHE=/models/hf/hub HF_XET_HIGH_PERFORMANCE=1 \
+    AIGC_WORKER_BUILD_ID=${AIGC_WORKER_BUILD_ID} \
     AIGC_WORKER_PROFILE=3d-devel AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts \
     ATTN_BACKEND=flash_attn SPARSE_ATTN_BACKEND=flash_attn SPARSE_CONV_BACKEND=flex_gemm \
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True

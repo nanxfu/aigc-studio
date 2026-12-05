@@ -7,11 +7,11 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { bundle } from '../../tools/build-web-test-bundle.mjs'
 import { ROOT, loadClient, TEST_ARTIFACT } from '../load-client.mjs'
+import { writeFileAtomic } from './atomic-write.mjs'
 
 /** 收集整棵树里的文本节点（数字转字符串；布尔子节点按空处理）。 */
 export const collectText = (node, out = []) => {
@@ -150,8 +150,12 @@ const BUNDLE_ARTIFACT = process.env.OFS_TEST_BUNDLE
 const ensureTestBuild = () => {
   if (!testBuildPromise) {
     testBuildPromise = (async () => {
-      await mkdir(dirname(BUNDLE_ARTIFACT), { recursive: true })
-      await writeFile(BUNDLE_ARTIFACT, await bundle({ test: true }), 'utf8')
+      // 原子写：并行测试进程共享同一产物文件，直接覆盖会让别的进程读到半截内容。
+      // tolerateConcurrent：并发进程各自都会尝试覆盖，rename 撞上读者时会 EPERM，
+      // 只要对方已经写成同样内容就视为成功。
+      await writeFileAtomic(BUNDLE_ARTIFACT, await bundle({ test: true }), {
+        tolerateConcurrent: true,
+      })
     })()
   }
   return testBuildPromise
