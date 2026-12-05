@@ -294,6 +294,9 @@ export class ServerHost extends EventEmitter {
 
   async #stopInternal(timeoutMs) {
     const child = this.#child
+    this.#logger.debug(
+      `[stop] begin gen=${this.#stopGeneration} hasChild=${Boolean(child)} state=${this.#state}`,
+    )
     if (!child) {
       // 若已经走过带派的宽限期强行结束（子进程在宽限期内自行退出、或已到达并使流程结束），
       // #handleExit 会把 #child 置空。此时 #forcedKillUsed 记录「当时确实超时过」，
