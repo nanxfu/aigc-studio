@@ -7,7 +7,16 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
+import { resolveElectronBinary } from './helpers/electron-binary.mjs'
+
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const { binary, reason } = resolveElectronBinary()
+if (!binary) {
+  // 与 smoke-image.mjs 的既有约定一致：没有 Electron 二进制时 SKIP 并返回 0，
+  // 不能直接 spawn 一个不存在的路径（CI 的 ELECTRON_SKIP_BINARY_DOWNLOAD=1 就会这样）。
+  console.log(`SKIP 未找到 Electron 二进制（${reason}），跳过 lightbox 浏览器回归`)
+  process.exit(0)
+}
 const directory = await mkdtemp(join(tmpdir(), 'aigc-lightbox-'))
 try {
   await build({
@@ -43,7 +52,6 @@ try {
   await writeFile(join(directory, 'index.html'), '<!doctype html><html><head><link rel="stylesheet" href="app.css"><style>html,body,#root,.ofs-root{height:100%;margin:0}.ofs-root{display:flex}</style></head><body><div id="root"></div><script src="app.js"></script></body></html>')
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
-  const binary = join(root, 'node_modules/electron/dist', process.platform === 'win32' ? 'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron')
   const code = await new Promise((resolveExit, reject) => {
     const child = spawn(binary, [join(root, 'test/helpers/lightbox-browser.cjs'), join(directory, 'index.html')], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     child.stdout.pipe(process.stdout)

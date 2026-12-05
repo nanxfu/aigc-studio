@@ -46,10 +46,20 @@ export function createSmokeRunner(options) {
   const requireImage = /^(1|true|yes|on)$/i.test(String(env.AIGC_STUDIO_SMOKE_REQUIRE_IMAGE ?? '').trim())
   /** 页面 did-finish-load 后等待多久再截图：覆盖首轮 /api/state 轮询与服务注入完成。 */
   const settleMs = 2_500
+  /**
+   * 单轮等待产物图解码的上限。冷启动 runner 上首轮 /api/file 可能晚于 settleMs 才返回，
+   * 4s 会让「图还在下载」被误判成「图坏了」；这里放宽到 10s，并配合多轮重试。
+   */
+  const imageWaitMs = readPositiveInt(env.AIGC_STUDIO_SMOKE_IMAGE_TIMEOUT_MS, 10_000)
+  /** 首轮判定「有图但没解码成功」时的重试次数（不算真正失败）。 */
+  const captureRetries = readPositiveInt(env.AIGC_STUDIO_SMOKE_CAPTURE_RETRIES, 3)
+  /** 重试前的等待时间：让首轮 /api/file 请求有机会完成。 */
+  const retryDelayMs = readPositiveInt(env.AIGC_STUDIO_SMOKE_RETRY_DELAY_MS, 1_500)
 
   let finished = false
   let timer = null
   let settleTimer = null
+  let retryTimer = null
 
   function emit(prefix, payload) {
     const text = typeof payload === 'string' ? payload : JSON.stringify(payload)
@@ -78,6 +88,22 @@ export function createSmokeRunner(options) {
       clearTimeout(settleTimer)
       settleTimer = null
     }
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
+  }
+
+  /** 只清重试 / 首帧定时器，保留全局 timeout watchdog（重试不应让总超时失效）。 */
+  function clearRetryTimers() {
+    if (settleTimer) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
   }
 
   async function fail(reason) {
@@ -103,11 +129,13 @@ export function createSmokeRunner(options) {
       const boot = bridge && bridge.bootstrap && typeof bridge.bootstrap === 'object' ? bridge.bootstrap : null
       const bodyText = document.body && document.body.innerText ? document.body.innerText.trim() : ''
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-      // 等图片加载结束（最多 4 秒）：complete=false 或 naturalWidth=0 都说明资源没成功解码。
-      const deadline = Date.now() + 4000
+      // 等产物图加载结束：complete=false 或 naturalWidth=0 都说明资源还没成功解码。
+      // 明确等 /api/file 图，而不是等全部 document.images（图标等无关资源会拖长时间）。
+      const isApiFile = (img) => String(img.currentSrc || img.src || '').includes('/api/file')
+      const deadline = Date.now() + ${imageWaitMs}
       while (Date.now() < deadline) {
-        const list = Array.from(document.images)
-        if (list.length > 0 && list.every((img) => img.complete)) break
+        const list = Array.from(document.images).filter(isApiFile)
+        if (list.length > 0 && list.every((img) => img.complete && img.naturalWidth > 0)) break
         await sleep(100)
       }
       const images = Array.from(document.images).map((img) => ({
@@ -166,7 +194,7 @@ export function createSmokeRunner(options) {
     }
   }
 
-  async function capture(win = getMainWindow?.()) {
+  async function capture(win = getMainWindow?.(), attempt = 1) {
     if (finished) return
     try {
       if (!win || win.isDestroyed()) throw new Error('窗口已销毁')
@@ -180,6 +208,17 @@ export function createSmokeRunner(options) {
         throw new Error(`image-failed count=${imageFailures} ${(diagnostics.imageFailureDetails || []).join(' | ')}`)
       }
       if (requireImage && (imageCount === 0 || imagesLoaded === 0)) {
+        // 有图但还没解码成功，优先当作「慢」而不是「坏」：清掉已定的截图定时器后重试。
+        // 真正坏掉的图会走上面的 imageFailures 分支，不会被重试掩盖。
+        if (attempt < captureRetries) {
+          logger.warn(`图片尚未解码（第 ${attempt} 次，count=${imageCount} loaded=${imagesLoaded}），${retryDelayMs}ms 后重试`)
+          clearRetryTimers()
+          retryTimer = setTimeout(() => {
+            retryTimer = null
+            void capture(win, attempt + 1)
+          }, retryDelayMs)
+          return
+        }
         throw new Error(`no-image-loaded imageCount=${imageCount} loaded=${imagesLoaded}`)
       }
       const image = await win.webContents.capturePage()

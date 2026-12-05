@@ -110,6 +110,12 @@ app.whenReady().then(async () => {
     console.error(error)
     app.exit(1)
   } finally {
-    if (win.webContents.debugger.isAttached()) win.webContents.debugger.detach()
+    // app.exit() 会立刻销毁窗口；此时再碰 webContents 会抛 "Object has been destroyed"，
+    // 变成未处理的 Promise 拒绝——CI 日志里会混进噪声，极端时序下还会影响退出码。
+    try {
+      if (!win.isDestroyed() && win.webContents.debugger.isAttached()) win.webContents.debugger.detach()
+    } catch {
+      // 窗口已销毁时无需清理 debugger。
+    }
   }
 })

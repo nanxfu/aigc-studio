@@ -1,5 +1,17 @@
 # 更新日志 (CHANGELOG)
 
+## 未发布
+
+### CI 稳定性收口（根因修复，非重跑绕过）
+
+近期 `ci` / `release` 反复在 push 后变红，逐条定位到四个独立根因，均已从机制上修复：
+
+- **Electron 缺失不是 SKIP 而是 ENOENT**：`ci.yml` 故意设置 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`，但 `test/check-client-lightbox.mjs` 硬编码 `node_modules/electron/dist/electron` 并直接 spawn，CI 因此报 `spawn … ENOENT`。新增 `test/helpers/electron-binary.mjs` 统一解析二进制；两个测试在缺失时干净 SKIP 并返回 0。
+- **Python 测试依赖缺失被当成失败**：Worker 单测少数用例确实会 import `numpy` / `packaging` / `Pillow`，CI 与 release runner 都没装，于是从 `SKIP` 变成 `ERROR`（`v0.19.0` 的 `ModuleNotFoundError: numpy / packaging` 即此）。依赖收敛到 `test/requirements-test.txt`，两个 workflow 用 `-r` 安装。
+- **工具版本漂移**：`ruff` / `ty` 不锁版本，上游新增规则会让「没改代码的 CI」变红。版本收敛到 `test/requirements-lint.txt` 并锁定；同时修正 `pyproject.toml` 里过期的 ty 规则名（`unresolved-import` → `import-not-found`）。
+- **冒烟测试时序竞态**：`electron/smoke-runner.mjs` 只等 4s 且无重试，慢 runner 上把「图还没下载完」误判成「图坏了」。改为专门等待 `/api/file` 图、放宽窗口并做有界重试。
+- **本地门禁缺席**：`lefthook.yml` 之前从未安装（lefthook 不是依赖、也无 prepare 钩子），提交时只有 CI 兜底。现随 `npm install` 自动装 pre-commit / pre-push，push 前即可发现同类红灯。
+
 ## 0.19.1 (2026-12-05)
 
 - 修复 `0.19.0` Release 构建中的 Worker 测试环境差异：Windows runner 不预装 `numpy` / `packaging`，测试 job 现在只补这两个轻量依赖，不改 GPU 运行时镜像。

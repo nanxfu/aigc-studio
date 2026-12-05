@@ -1,5 +1,9 @@
-# Optional local git hooks (install via: npx lefthook install)
-# Runs fast (<2s) lint checks on staged files only before committing.
+# 本地 git hooks（安装：npm run hooks:install；已随 npm install 的 prepare 自动安装）。
+# 目的：把 CI 里最常见的两类红灯前移到提交时——
+#   pre-commit：暂存文件上的 Biome / Ruff 行内风格（秒级）；
+#   pre-push  ：与 GitHub 同口径的离线门禁（lint + 依赖单一来源 + 同步检查 + contract），
+#               避免「push 完才发现 CI 红」的往返。
+# 完整门禁（client / host / worker / build:web）仍交给 CI，本地不强制跑满，防止慢到被绕过。
 pre-commit:
   parallel: true
   commands:
@@ -10,4 +14,13 @@ pre-commit:
     ruff:
       glob: "*.py"
       exclude: "(^worker/inference/vendor/|^tools/launch-film/|^tools/promo/)"
-      run: ruff check {staged_files}
+      # 通过包装脚本调用：Ruff 未安装时提示安装并放行，不让「没有 Ruff」变成「无法提交」。
+      # 硬门禁仍是 CI 的 `npm run lint:py`。
+      run: python tools/precommit-ruff.py {staged_files}
+
+pre-push:
+  commands:
+    fast:
+      run: npm run check:fast
+    deps:
+      run: npm run lint:deps

@@ -49,4 +49,5 @@ exclude = [
 
 [tool.ty.rules]
 # worker 运行在 Kaggle/Colab GPU 镜像中，CI 轻量环境未安装 torch/diffusers 等重型依赖
-unresolved-import = "ignore"
+# 注意：ty 1.2 把 `unresolved-import` 改名为 `import-not-found`；保留旧名会刷 renamed-rule 警告。
+import-not-found = "ignore"

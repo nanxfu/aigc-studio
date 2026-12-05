@@ -846,9 +846,9 @@ await check('渲染：助手与变体请求保持纯文生图', async () => {
     client.unmount()
   }
 })
-// 失败重试分流：纯文生图任务重放参数；图片工具任务引导回动作坞恢复（决策 D5）。
-await check('渲染：失败重试只重放纯文生图，图片工具任务引导回动作坞', async () => {
-  // 1) 纯文生图失败任务：按任务参数重试，请求体无 reference。
+// 失败重试分流：纯文生图失败任务交给宿主按原参数重试；图片工具任务引导回动作坞恢复（决策 D5）。
+await check('渲染：失败重试走宿主 job/retry（纯文生图），图片工具任务引导回动作坞', async () => {
+  // 1) 纯文生图失败任务：命中宿主重试接口，不把参数压成本地重放的新生成请求。
   const textResponses = {
     '/api/state': {
       ...readyState,
@@ -865,20 +865,18 @@ await check('渲染：失败重试只重放纯文生图，图片工具任务引�
     '/api/history': { items: [historyItem] },
     '/api/library': { favorites: [], deleted: [] },
     '/api/generate': { id: 'job-retried', status: 'queued' },
+    '/api/job/retry': { accepted: true, rejected: [] },
   }
   const first = await mountToolStudio(textResponses)
   try {
-    const before = generateCalls(first.client).length
-    first.latest.studio.actions.retryFocusedJob()
+    const generateBefore = generateCalls(first.client).length
+    const retriesBefore = first.client.requests.filter((item) => item.path === '/api/job/retry').length
+    await first.latest.studio.actions.retryFocusedJob()
     await first.client.settle()
-    const submitted = generateCalls(first.client).pop()
-    assert.equal(generateCalls(first.client).length, before + 1, '纯文生图失败任务应直接重试')
-    assert.equal(submitted.body.prompt, '失败的画面', '提示词按失败任务恢复')
-    assert.equal(submitted.body.width, 1152)
-    assert.equal(submitted.body.height, 648)
-    assert.equal(submitted.body.count, 2)
-    assert.equal(submitted.body.presetId, 'sdxl-lightning')
-    assert.ok(!('reference' in submitted.body), '纯文生图重试不得携带参考图')
+    const retries = first.client.requests.filter((item) => item.path === '/api/job/retry')
+    assert.equal(retries.length, retriesBefore + 1, '纯文生图失败任务应调用宿主 job/retry')
+    assert.equal(retries.pop().body.id, 'job-failed-text', '宿主重试带原任务 id')
+    assert.equal(generateCalls(first.client).length, generateBefore, '宿主重试不应再本地重放 /api/generate')
   } finally {
     first.client.unmount()
   }
@@ -902,10 +900,12 @@ await check('渲染：失败重试只重放纯文生图，图片工具任务引�
   const second = await mountToolStudio(toolResponses)
   try {
     const before = generateCalls(second.client).length
+    const retriesBefore = second.client.requests.filter((item) => item.path === '/api/job/retry').length
     second.latest.studio.actions.retryFocusedJob()
     await second.client.settle()
     await second.client.rerenderRaw()
     assert.equal(generateCalls(second.client).length, before, '工具任务不得被压成文生图重试')
+    assert.equal(second.client.requests.filter((item) => item.path === '/api/job/retry').length, retriesBefore, '工具任务也不应走宿主文生图重试')
     assert.ok(second.latest.studio.ui.toast && second.latest.studio.ui.toast.text.includes('图片工具任务请在舞台动作坞中点「继续编辑」恢复后重新提交'), '工具任务失败要引导回动作坞恢复')
   } finally {
     second.client.unmount()

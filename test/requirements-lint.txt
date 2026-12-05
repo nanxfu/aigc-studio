@@ -1,0 +1,11 @@
+# CI 的 Python 静态检查工具（Ruff 语法规则 + ty 类型检查）。
+#
+# 为什么钉死版本：ruff / ty 会在 minor 版本里新增规则或收紧推断，历史上多次出现
+# 「没改任何代码，CI 的 Lint Python / Typecheck 步骤自己变红」。升级应当是独立 PR：
+# 改这里 → 跑 python tools/check-test-deps.py → 修完新规则 → 再合入。
+#
+# ty 目前仍在 Phase 1 advisory（ci.yml 里 continue-on-error），但版本漂移会让
+# 「本地 0 诊断、CI 130 诊断」的对比失效，所以同样锁定。
+
+ruff==0.17.6
+ty==1.2.0

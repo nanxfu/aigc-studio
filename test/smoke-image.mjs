@@ -23,16 +23,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { createCheckRunner } from './helpers/check.mjs'
+import { resolveElectronBinary } from './helpers/electron-binary.mjs'
 import { seedWorkspaceWithImage } from './helpers/image-fixture.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
-const ELECTRON_BIN = join(
-  ROOT,
-  'node_modules',
-  'electron',
-  'dist',
-  process.platform === 'win32' ? 'electron.exe' : 'electron',
-)
+const { binary: ELECTRON_BIN, reason: ELECTRON_SKIP_REASON } = resolveElectronBinary()
 const VITE_BIN = join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js')
 const WEB_DIST = join(ROOT, 'dist', 'web')
 const SMOKE_TIMEOUT_MS = 180_000
@@ -122,8 +117,8 @@ function killTree(pid) {
 // ── 用例 ────────────────────────────────────────────────────────────────────
 
 async function main() {
-  if (!existsSync(ELECTRON_BIN)) {
-    console.log(`SKIP 未找到 Electron 二进制（${ELECTRON_BIN}），跳过桌面图片冒烟`)
+  if (!ELECTRON_BIN) {
+    console.log(`SKIP 未找到 Electron 二进制（${ELECTRON_BIN ?? ELECTRON_SKIP_REASON}），跳过桌面图片冒烟`)
     return
   }
 

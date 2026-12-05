@@ -27,6 +27,9 @@ from unittest import mock
 
 HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 HAS_PILLOW = importlib.util.find_spec("PIL") is not None
+# estimate_depth 会 import torch 选择 device，即使走 DA3 / MoGe 的假模型分支也一样。
+# 只按 numpy + Pillow 放行会让「装了 Pillow 但没装 torch」的环境从 SKIP 变成 ERROR。
+HAS_TORCH = importlib.util.find_spec("torch") is not None
 
 from support import (  # noqa: E402
     CONTRACT_DOC,
@@ -603,7 +606,7 @@ class WorkshopHttpProtocolTest(DaemonUnitTest):
 
 
 class DepthAndRelightLoaderTests(unittest.TestCase):
-    @unittest.skipUnless(HAS_NUMPY and HAS_PILLOW, "需要 Pillow 与 NumPy")
+    @unittest.skipUnless(HAS_NUMPY and HAS_PILLOW and HAS_TORCH, "需要 Pillow、NumPy 与 torch")
     def test_estimate_depth_routes_da3_and_moge_and_preserves_native_normal(self) -> None:
         import numpy as np
         from PIL import Image

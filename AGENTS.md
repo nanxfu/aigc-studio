@@ -17,12 +17,20 @@ Before opening or updating a PR, run the standard verification gate from the rep
 npm run check
 ```
 
-`npm run check` runs Biome lint, model & contract sync checks (`models:check`, `contract:check`), offline test suites (`test:contract`, `test:client`, `test:host`, `test:worker`), and `build:web`.
+`npm run check` runs Biome lint, Python dependency-pin consistency (`lint:deps`), model & contract sync checks (`models:check`, `contract:check`), offline test suites (`test:contract`, `test:client`, `test:host`, `test:worker`), and `build:web`.
 
 - For fast iteration during development, run `npm run check:fast` (Biome lint + sync checks + contract tests) or the targeted suite (`test:client`, `test:host`, `test:worker`).
 - For Python changes under `worker/` or `tools/*.py`, also run `npm run lint:py` (Ruff) and `npm run typecheck:py` (Astral `ty`).
 - For changes touching `shared/contract.js`, `web/api/`, `web/logic/`, or `server/jobs/`, also run `npm run typecheck`.
 - Follow the repository's formatting rules in `biome.json` (2-space indent, LF, single quotes in JS, double quotes in JSX, no semicolons) and `pyproject.toml` (Python 3.11, 4-space indent, double quotes).
+
+## CI parity rules (do not regress these)
+
+- **Never hardcode Python package versions in workflows.** Test deps live in `test/requirements-test.txt`, lint tools in `test/requirements-lint.txt`; workflows install them with `-r`. `python tools/check-test-deps.py` (wired into `npm run check` and both workflows) fails on any drift.
+- **Never add an unpinned install or a new third-party import to a Worker test without updating its `skipUnless`.** A test that imports `torch`/`numpy`/`PIL`/`trimesh` must gate on *all* of them, otherwise "dependency missing" becomes an `ERROR` instead of a `SKIP` — the single biggest source of green-local/red-CI.
+- **Electron-dependent tests must skip, not crash, when the binary is absent.** Resolve it through `test/helpers/electron-binary.mjs`; `ci.yml` sets `ELECTRON_SKIP_BINARY_DOWNLOAD=1` on purpose.
+- **Node version comes from `.nvmrc`** (`node-version-file` in workflows). Update `.nvmrc`, not individual workflow files.
+- **Timing waits in Electron smoke tests must be bounded and retried**, not a single fixed window; see `electron/smoke-runner.mjs`.
 
 ## Verification scripts
 

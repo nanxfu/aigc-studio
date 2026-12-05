@@ -1,0 +1,21 @@
+# Worker 离线单测（test/worker/run.py）在 CI / Release runner 上需要的第三方包。
+#
+# 为什么单独一份：
+#  - 这套用例的设计目标是「绝大多数只依赖标准库」，但少数用例确实会 import 第三方包：
+#      numpy        —— 深度几何 / 工坊算子的纯数组分支；
+#      packaging    —— MOSS / Krea 的固定依赖版本校验（worker/inference/loaders/diffusers.py）；
+#      Pillow       —— 构造真实 PNG/JPEG 头、像素级断言。
+#  - 缺包时这些用例不是 SKIP 而是 ERROR（见 test/worker/test_workshop.py 的 HAS_TORCH 门禁），
+#    于是「本地全绿、CI 全红」反复出现。
+#
+# 版本口径：
+#  - numpy / Pillow 与 worker/requirements-gpu.txt 保持一致，避免 CI 与真机镜像行为分叉；
+#  - packaging 是纯 Python 包，不进入 GPU 镜像锁定，但要求与 torch/diffusers 的流传解析兼容。
+#
+# 升级方式：改这里的同时改 .github/workflows/{ci,release}.yml 的安装行，然后跑
+#   python tools/check-test-deps.py
+# 校验三处一致（脚本会同时被 npm run check 调用，CI 也会执行）。
+
+numpy==2.3.4
+packaging==26.4
+pillow==13.0.0

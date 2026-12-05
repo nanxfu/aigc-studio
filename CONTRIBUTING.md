@@ -33,9 +33,16 @@ npm run dev
 
 ## 提交前验证
 
-提交 PR 前请至少在本地跑通相关离线验证组：
+提交 PR 前建议直接跑与 CI 同口径的一键门禁（`npm run check`，约 3–5 分钟）：
 
 ```bash
+npm run check
+```
+
+只想快速迭代时可用 `npm run check:fast`（Biome + 依赖单一来源 + 同步检查 + 契约测试）。分项命令：
+
+```bash
+npm run lint:deps       # Python 依赖在 requirements 与 workflow 安装行间一致
 npm run models:check
 npm run contract:check
 npm run test:contract
@@ -44,6 +51,43 @@ npm run test:host
 npm run test:worker
 npm run build:web
 ```
+
+### 本地钩子（把 CI 红灯前移）
+
+仓库自带 `lefthook.yml`，`npm install` 后会自动安装（也可手动 `npm run hooks:install`）：
+
+- **pre-commit**：只对暂存文件跑 Biome / Ruff，秒级；
+- **pre-push**：跑 `check:fast` 与 `lint:deps`，push 前就能发现与 CI 同样的红灯。
+
+钩子安装失败不会阻断 `npm ci`（CI 环境会跳过）；完整门禁始终由 GitHub Actions 兜底。
+
+### Python 依赖与工具版本（单一来源）
+
+CI 的 Python 包版本只允许在两处维护，改动后用脚本校验，禁止在 workflow 里手写版本：
+
+| 作用 | 文件 | 使用方 |
+| --- | --- | --- |
+| Worker 单测依赖 | `test/requirements-test.txt` | `ci.yml`、`release.yml` |
+| 静态检查工具 | `test/requirements-lint.txt` | `ci.yml` |
+
+```bash
+python tools/check-test-deps.py   # 三处不一致即非零退出（CI 与本机同一条命令）
+```
+
+本机跑 Python 静态检查前，先用锁定版本装工具（CI 同样读这份文件）：
+
+```bash
+python -m pip install -r test/requirements-test.txt -r test/requirements-lint.txt
+npm run lint:py && npm run typecheck:py
+```
+
+Node 版本以 `.nvmrc` 为单一来源，CI / Release 都通过 `node-version-file` 读取。
+
+### 测试依赖的写法约定
+
+写 `test/worker` 用例时，凡是在函数体里 `import torch / numpy / PIL / trimesh`，
+`skipUnless` 必须把这些包**全部**列进去——只装了一部分的环境里，缺包是 `ERROR` 而不是 `SKIP`。
+这也是历史上「本地全绿、CI 全红」的主要来源之一。
 
 如修改了官网 `site/`，请在 `site/` 目录下执行 `npm run build`。
 

@@ -34,8 +34,10 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
     ATTN_BACKEND=flash_attn SPARSE_ATTN_BACKEND=flash_attn SPARSE_CONV_BACKEND=flex_gemm \
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # Triton builds a small C driver wrapper on first use. Keep gcc/libc headers, not the CUDA toolkit.
+# libgfortran5 provides libquadmath.so.0, which scipy's bundled libgfortran links against; without it
+# the runtime audit's ldd pass fails on an otherwise-healthy image (pytorch/pytorch runtime image ships no libgfortran).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ca-certificates gcc libc6-dev binutils && rm -rf /var/lib/apt/lists/*
+    curl ca-certificates gcc libc6-dev binutils libgfortran5 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /opt/trellis2-env /opt/trellis2-env
 COPY --from=builder /opt/trellis2 /opt/trellis2
