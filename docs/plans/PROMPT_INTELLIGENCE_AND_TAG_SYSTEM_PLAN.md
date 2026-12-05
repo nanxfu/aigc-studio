@@ -2,6 +2,36 @@
 
 > 目标：将 **离线中英双语词典 + 实时标签质检（L1）**、**多语语义检索 + 专用离线扩写小模型（L2）** 与 **模型专属词表雷达（L3）** 全部纳入 **开箱即用（OOBE）必做能力**，在不配置外部 LLM API、不抢占生图显存的前提下，显著降低中文用户使用 Danbooru 系与写实系模型的提示词门槛。
 
+## 0. 实施状态（2026-12-06）
+
+| 阶段 | 状态 | 落地位置 |
+| :--- | :--- | :--- |
+| **Phase 1 / L1 闭环** | ✅ 已完成 | 见 §0.1 |
+| **Phase 2 / L3 雷达 + 句子感知** | 🟡 接口就绪，探针与句内感知待实现 | 亲和度已贯通检索排序、质检与路由入参；待补 `tools/probe-model-tags.py`、句内短语扫描与 SDXL 75-Token 预算条（见 §6） |
+| **Phase 3 / L2-A 语义检索** | ⬜ 未开始 | — |
+| **Phase 4 / L2-B 离线扩写** | ⬜ 未开始（按 custom_lora_and_video_plan §5 降级为可选插件） | — |
+
+### 0.1 L1 交付明细
+
+| 交付 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| 词库构建 | `tools/build-tag-lexicon.mjs` | `npm run lexicon:build` / `lexicon:check`，已接入 `npm run check` 与 GitHub CI |
+| 词库输入 | `tools/data/{danbooru-tags.csv,danbooru-zh/*,photo-terms.json,tag-aliases.json}` | 全部 MIT 来源，vendored 提交；`tools/data/README.md` 记录更新流程 |
+| 词库产物 | `shared/data/tag-lexicon.v1.json` + `tag-lexicon.meta.json` | 30,199 条（Danbooru Top 30k + 203 摄影/运镜锚点），**1.63 MB**，中文覆盖 23,498 条 |
+| 拼音表 | `shared/data/pinyin.json`（`tools/gen-pinyin.py` 生成） | 3,945 个汉字，支持 `hs` / `heisi` 联想 |
+| 检索索引 | `shared/tag-lexicon.js` | Trie 前缀 + 中文 / 拼音 / 别名哈希 + 词级索引；单次检索实测 0.02–3ms |
+| 质检器 | `shared/prompt-linter.js` | 9 类静态规则 + LoRA 3 条 + I2V 2 条 + L3 2 条，全部带确定性修复补丁 |
+| 宿主路由 | `server/routes/tags.js` + `server/prompt-engine/lexicon.js` | 懒加载词库，`GET /api/tags/search`、`POST /api/tags/lint`、`GET /api/tags/status` |
+| 前端 | `web/studio/rail/{TagSuggest,PromptLintBar}.jsx`、`web/logic/promptTags.js`、`web/studio/hooks/usePromptTags.js` | 光标处联想下拉（↑/↓/Tab/Enter/Esc）、双语胶囊、质检条与一键修复 |
+| 测试 | `test/check-client-prompt-tags.mjs`（18 项）、`test/check-client-prompt-ui.mjs`（9 项）、`test/tags-host.mjs`（8 项） | 纯逻辑 + 湿渲染 + 真 HTTP 路由 |
+
+**验收对照**：离线输入中文 5ms 内出标准 Tag（实测 0.02–3ms）✅；9 类质检规则覆盖并单测 ✅；
+`natural` 模型写长句零误报 ✅；安装包增量 1.63 MB（预算 2.5 MB）✅。
+
+**下一步（Phase 2）**：
+1. 实现 `tools/probe-model-tags.py` 生成 `models/<presetId>/tag-affinity.json`，由 `npm run models:build` 合并进资产，前端按 `presetId` 读取后透传给 `usePromptTags({ affinity })`；
+2. 同步落地 **§6.1 句内短语扫描** 与 **§6.2 CLIP 75-Token 预算感知**，让 `lustify-endgame-dmd2`、`biglust-v16` 等写实/自然语言模型在用户写英文短句或混合提示词时也能实时点亮 L3 亲和度与注意力衰减提醒。
+
 ---
 
 ## 1. 背景与第一性原理分析
@@ -155,24 +185,59 @@ L1 解决“知道关键词怎么拼、怎么排雷”，但当用户脑海里�
 
 ---
 
-## 6. 工程目录规划与接口契约
+## 6. 自然语言句子感知与生效度评估方案（Natural Prompt Awareness）
 
-### 6.1 模块落位
+L1/L3 现有链路以**逗号切分后的整段精确查表**为核心，对纯 Danbooru 标签串很准，但在写实/自然语言模型（如 `lustify-endgame-dmd2`、`biglust-v16`、FLUX、Qwen-Image）下，当用户输入 1~2 句连贯英文或「短锚点 + 英文描写从句」的混合提示词时，整句会被视为单个巨型片段，导致联想哑火、L3 强/弱词雷达无法命中、也无法感知句子的实际生效度。
+
+为在不增加日常显存占用的前提下补齐英文句子感知，按「生成前实时（必做）」与「生成后复盘（可选）」分为三层渐进落地：
+
+### 6.1 Layer A（必做 · 随 Phase 2 落地）：句内短语扫描与词边界联想
+1. **句内 n-gram 短语扫描（`shared/prompt-linter.js`）**：
+   - 当 `style === 'natural'` 且某个逗号片段词数 `>= 3` 时，不再只用整段 `term.key` 查表，而是对片段运行 **1~4 词滑动窗口（最长匹配优先，跳过已占用区间）**，匹配 L3 `affinity.strong` / `affinity.weak` 与词库摄影/光影锚点。
+   - 诊断项附带短语原文与区间信息（`span: { start, end }`、`phrase`），前端可在长句下方直接展示「句内命中的强响应锚点（如 `35mm film`、`shallow depth of field`）」与「弱响应词提醒」，让 L3 在自然语言句子里同样可用。
+   - `model.style_mismatch` 仅在短标签（`<= 2` 词）数量 `>= 8`、占比 `>= 70%` 且不存在 `>= 6` 词的自然语言从句时触发，避免误伤 SDXL 写实混合写法。
+2. **自然语言光标词边界联想（`web/logic/promptTags.js`）**：
+   - `caretToken` 在 `style === 'natural'` 下支持识别当前光标所在的**词/连续中文片段**（以空白、逗号、句号为边界），避免写英文句子中途无法触发中文/摄影词联想；
+   - `applyTagInsert` 在句中插入自然短语时，仅在处于标签列表末尾时自动补 `, `，句中插入保留空格衔接，不强行切断句子。
+
+### 6.2 Layer B（必做 · 纯前端零显存）：SDXL CLIP 75-Token 分块与位置衰减感知
+- **痛点**：SDXL 家族（`lustify-endgame-dmd2`、`biglust-v16`、`wai-nsfw-illustrious` 等）使用双 CLIP 75-token 分块机制，首块（1–75 tokens）权重最高，跨块后语义绑定减弱、超过 2 块尾部细节容易被稀释。相比泛泛建议“写成短句”，直接展示 token 预算对判断英文句子是否生效实用得多。
+- **实现方案（`shared/prompt-tokens.js`）**：
+  - 仅对 `family === 'SDXL'` 等 CLIP 分块模型启用（FLUX / Qwen 等长上下文编码器不误报）；
+  - 使用纯 JS 轻量 CLIP BPE 分词器（离线静态表，压缩后 ≤ 300 KB，0 显存，单次 `< 2ms`）实时计算总 token 数与分块位置（`Chunk 1: 1–75`、`Chunk 2: 76–150`、`Chunk 3: 151+`）；
+  - 前端在输入框底栏显示紧凑预算胶囊（如 `58 / 75 · 首块满权重` / `112 / 150 · 第 2 块，核心主体建议前移`）；
+  - 接入 `lintPrompt`：超过 150 tokens 时给出温和 `info` 级提示（`clip.chunk_overflow`），不阻塞生图。
+
+### 6.3 Layer C（可选 · 仅成图后按需触发）：成图分句生效度复盘
+生成前只能预测“模型吃不吃这些词”，若需在成图后验证**某半句英文到底有没有在画面里生效**，预留两条不占日常显存的后置路线：
+1. **分句语义对齐打分（VQAScore 思路，推荐主路线）**：
+   - 兼容所有后端（包括 `sd.cpp` GGUF 与云端 Worker），无需侵入采样器内部。
+   - 用户在图库/成图详情点击「检查提示词生效度」时，将英文 prompt 按逗号/从句拆为 3~8 条原子描述，逐条向 VLM/VQA（优先复用已配置外部 VLM API，后续可接本地小 VLM 用完即卸）提问 `"Does this image clearly depict '<clause>'?"`，返回每条从句的命中状态（高命中 / 弱体现 / 未生效），直观定位被模型吞掉的句子。
+2. **Cross-Attention 词级归因热力图（DAAM 思路，探索项）**：
+   - 仅适用于 PyTorch / Diffusers 后端，在去噪步中聚合 UNet Cross-Attention 权重输出每个词的激活强度与空间热力图。由于本机主力后端以 `sd.cpp`（GGUF）为主，暂不作为主线阻塞，仅在 Diffusers 诊断模式下按需探索。
+
+---
+
+## 7. 工程目录规划与接口契约
+
+### 7.1 模块落位
 - `shared/data/tag-lexicon.v1.json.gz`：L1 压缩中英双语词库（Danbooru Top 30k + 摄影词 2k）。
-- `shared/prompt-linter.js`：L1 纯函数质检引擎（前后端同源，零外部依赖）。
+- `shared/prompt-linter.js`：L1 纯函数质检引擎（前后端同源，零外部依赖；Phase 2 扩展句内 n-gram 短语扫描与 `clip.chunk_overflow`）。
+- `shared/prompt-tokens.js`：CLIP 75-Token 轻量分词与分块位置计算（纯前端/共享纯函数，0 显存）。
 - `server/prompt-engine/lexicon.js`：L1 词库加载、Trie/拼音/中文检索与 L3 亲和重排。
 - `server/prompt-engine/semantic.js`：L2-A ONNX 多语 Embedding 检索与后台下载管理。
 - `server/prompt-engine/expander.js`：L2-B `TIPO-200M` GGUF CPU 扩写托管（含 60s 空闲卸载）。
-- `server/routes/prompts.js`：扩展路由 `/api/tags/search`、`/api/tags/lint`、`/api/tags/expand`、`/api/tags/status`。
+- `server/routes/tags.js`：宿主路由 `/api/tags/search`、`/api/tags/lint`、`/api/tags/status`（后续扩展 `/api/tags/expand`）。
 - `tools/build-tag-lexicon.mjs`：L1 词库清洗、去重、压缩与 L2-A 向量库构建脚本。
 - `tools/probe-model-tags.py`：L3 模型离线词表探针脚本。
-- `web/studio/prompt/`：前端联想浮层、双语悬浮胶囊、质检提示条与一键修复 UI。
+- `web/studio/rail/`：前端联想浮层、双语悬浮胶囊、CLIP Token 预算指示、质检提示条与一键修复 UI。
 
-### 6.2 分阶段实施路线与验收标准
+### 7.2 分阶段实施路线与验收标准
 
 | 阶段 | 核心交付 | 验收标准 |
 | :--- | :--- | :--- |
-| **Phase 1（L1 闭环）** | 构建 `tag-lexicon.v1.json.gz`、`shared/prompt-linter.js`、前端联想下拉 + 悬浮中文译文 + 实时质检条 | 离线零网络下输入中文 5ms 内出标准 Tag；覆盖全部 9 类质检规则并单测通过；安装包增量 ≤ 2.5 MB |
-| **Phase 2（L3 雷达）** | 完成 `tools/probe-model-tags.py`，为首批主力模型（`biglust-v16`、`lustify-endgame-dmd2`、`sdxl-lightning`、`anima-turbo-v1.1`）生成 `tag-affinity.json` 并接入重排与质检 | 切换模型时联想排序与弱响应提醒即时生效；客户端新增内存 < 5 MB，0 GPU 占用 |
+| **Phase 1（L1 闭环）** | 构建 `tag-lexicon.v1.json`、`shared/prompt-linter.js`、前端联想下拉 + 悬浮中文译文 + 实时质检条 | 离线零网络下输入中文 5ms 内出标准 Tag；覆盖全部 9 类质检规则并单测通过；安装包增量 ≤ 2.5 MB（✅ 已完成） |
+| **Phase 2（L3 雷达 + 句子感知）** | 完成 `tools/probe-model-tags.py` 生成主力模型 `tag-affinity.json`；落地 **§6.1 句内短语扫描 + 词边界联想** 与 **§6.2 CLIP 75-Token 预算条** | 切换模型时联想排序与弱响应提醒即时生效；在 `lustify-endgame-dmd2` / `biglust-v16` 写连贯英文句子也能命中 L3 强/弱锚点并显示 Chunk 1/2 预算；客户端新增内存 < 5 MB，0 GPU 占用 |
 | **Phase 3（L2-A 语义检索）** | 接入 `multilingual-e5-small` INT8 ONNX + 预计算向量库，实现首次启动静默拉取与混合召回 | 输入自然中文长短语可稳定召回对应标准 Tag；生图期间自动暂停后台下载；单次查询 < 50ms |
-| **Phase 4（L2-B 离线扩写）** | 接入 `TIPO-200M` Q4 GGUF 纯 CPU 扩写并与 [server/enhance.js](../../server/enhance.js) 融合 | 未配置外部 LLM API 时仍可一键离线扩写高质量标签；60s 空闲自动卸载，内存回落；不抢占 `sd-server` 显存 |
+| **Phase 4（L2-B 离线扩写 · 可选）** | 接入 `TIPO-200M` Q4 GGUF 纯 CPU 扩写并与 [server/enhance.js](../../server/enhance.js) 融合 | 未配置外部 LLM API 时仍可一键离线扩写高质量标签；60s 空闲自动卸载，内存回落；不抢占 `sd-server` 显存 |
+| **Phase 5（Layer C 成图复盘 · 可选）** | 在图库/成图详情按需接入分句 VQAScore 对齐复盘（兼容 `sd.cpp` 与云端后端） | 仅用户手动触发时运行；能把英文长句拆成 3~8 条从句并标出成图命中/漏画项，不增加日常显存常驻 |

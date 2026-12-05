@@ -10,6 +10,8 @@
 
 import React from 'react'
 
+import { applyLintFix } from '../../../shared/prompt-linter.js'
+
 import { enhancePromptRequest } from '../../api/resources.js'
 import { translateOutcomeOf } from '../../logic/prompt.js'
 import {
@@ -21,6 +23,7 @@ import {
   toggleRefineSelection,
   toggleRefineTerm,
 } from '../../logic/refine.js'
+import { usePromptTags } from './usePromptTags.js'
 
 export function usePromptRefine({
   t,
@@ -30,6 +33,9 @@ export function usePromptRefine({
   formPrompt,
   formRef,
   patchForm,
+  activePreset,
+  mediaMode = 'image',
+  activeLoras = [],
 }) {
   const [refineGroups, setRefineGroups] = React.useState([])
   const [refineSource, setRefineSource] = React.useState('')
@@ -39,6 +45,22 @@ export function usePromptRefine({
   const [enhancing, setEnhancing] = React.useState(false)
   const [mergingRefine, setMergingRefine] = React.useState(false)
   const [translating, setTranslating] = React.useState(false)
+  // 光标位置由输入框回报：联想需要知道「用户正在写哪个词」，中段编辑才不会失效。
+  const [promptCaret, setPromptCaret] = React.useState(0)
+
+  // L1：联想与质检。模型口径来自当前预设的 `promptStyle`；`activeLoras` / `mediaMode`
+  // 是给自定义 LoRA 卡与视频工作台预留的插槽，主表单目前按纯文生图处理。
+  const promptStyle =
+    activePreset && typeof activePreset.promptStyle === 'string' ? activePreset.promptStyle : ''
+  const tags = usePromptTags({
+    alive,
+    prompt: formPrompt,
+    caret: promptCaret,
+    style: promptStyle,
+    activeLoras,
+    mediaMode,
+    affinity: null,
+  })
 
   const refineOriginPromptRef = React.useRef(refineOriginPrompt)
   refineOriginPromptRef.current = refineOriginPrompt
@@ -227,6 +249,27 @@ export function usePromptRefine({
     clearRefineState()
   }
 
+  /** L1 一键修复：应用质检补丁；修复后不关闭润色态，用户可继续编辑或再修下一条。 */
+  function applyLintRecommendation(issue) {
+    if (!issue || !issue.fix) return
+    const separator = promptStyle === 'danbooru' ? ', ' : promptStyle === 'natural' ? '. ' : ', '
+    const next = applyLintFix(formRef.current.prompt, issue.fix, { separator })
+    if (next === formRef.current.prompt) return
+    patchForm({ prompt: next })
+    setPromptCaret(next.length)
+  }
+
+  /** 输入框回报光标：用于联想上下文。 */
+  function trackCaret(caret) {
+    if (Number.isFinite(caret)) setPromptCaret(caret)
+  }
+
+  /** 忽略一条质检建议：只从当前会话的列表里移除，不写盘。 */
+  function dismissLintIssue(id) {
+    if (typeof id !== 'string' || !id) return
+    tags.dismissIssues(id)
+  }
+
   /** 旧短语拼接入口保留作纯兼容兜底。 */
   function toggleRefine(term) {
     patchForm({ prompt: toggleRefineTerm(formPrompt, term, refineSeparator(formPrompt)) })
@@ -257,5 +300,21 @@ export function usePromptRefine({
     applyRefineTweaks,
     restoreRefineOrigin,
     toggleRefine,
+    // L1 提示词智能：联想候选、质检结果与一键修复；`trackCaret` 由输入框回报光标。
+    promptStyle,
+    promptCaret,
+    trackCaret,
+    tagSuggestions: tags.suggestions,
+    tagSuggestOpen: tags.suggestOpen,
+    tagSuggestIndex: tags.suggestIndex,
+    tagSuggestStyle: promptStyle,
+    tagSuggestMove: tags.moveSuggestion,
+    tagSuggestClose: tags.closeSuggestions,
+    tagSuggestHover: tags.setSuggestIndex,
+    lintIssues: tags.issues,
+    lintIntrospect: tags.introspect,
+    lexiconStatus: tags.status,
+    dismissLintIssue,
+    applyLintRecommendation,
   }
 }

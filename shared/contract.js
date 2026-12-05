@@ -119,6 +119,11 @@ export const ROUTES = {
   localModelsHardware: { method: 'GET', path: '/api/local-models/hardware' },
   enhance: { method: 'POST', path: '/api/enhance' },
   intent: { method: 'POST', path: '/api/intent' },
+  // L1 提示词智能：词库联想（GET ?q=&limit=&style=）、实时质检（POST 文本 + 模型口径）、
+  // 词库状态（GET：条数 / 中文覆盖 / 版本）。词库随安装包内置，0 网络、0 显存。
+  tagsSearch: { method: 'GET', path: '/api/tags/search' },
+  tagsLint: { method: 'POST', path: '/api/tags/lint' },
+  tagsStatus: { method: 'GET', path: '/api/tags/status' },
   inspirations: { method: 'GET', path: '/api/inspirations' },
   // 姿势库代理（ai-pose-gallery-zh 按需缓存）：目录聚合（SFW 默认过滤）与缩略图/深度图读取。
   posesCatalog: { method: 'GET', path: '/api/poses/catalog' },

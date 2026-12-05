@@ -254,6 +254,9 @@ export function useStudioForm({
   // 事件回调里要读最新表单（不依赖渲染闭包），异步动作与快照计算都用它。
   const formRef = React.useRef(form)
   formRef.current = form
+  // 当前预设是负向词能力与提示词书写口径的唯一来源（L1 联想 / 质检也用它）；
+  // 必须早于 usePromptRefine，不能挪到下面的派生段。
+  const activePreset = presets.find((item) => item.id === form.presetId) || null
   const { clearRefineState, ...refineApi } = usePromptRefine({
     t,
     isEn,
@@ -262,6 +265,8 @@ export function useStudioForm({
     formPrompt: form.prompt,
     formRef,
     patchForm,
+    // L1 联想 / 质检需要当前模型的提示词口径（danbooru / natural / concise）。
+    activePreset,
   })
   const cleanBaselineRef = React.useRef(cleanBaseline)
   cleanBaselineRef.current = cleanBaseline
@@ -283,8 +288,6 @@ export function useStudioForm({
   // 768×768 与 1024×1024 都算 1:1，800×600 算 4:3；切换预设改变宽高时也不会停在旧值上。
   const ratioId = ratioIdOf(form.width, form.height)
 
-  // 当前预设是负向词能力与提示词书写口径的唯一来源。
-  const activePreset = presets.find((item) => item.id === form.presetId) || null
   const runtimeSessionKey = [
     runtimeSession?.state || '',
     runtimeSession?.provider || '',

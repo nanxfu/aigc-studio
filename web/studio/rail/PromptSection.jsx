@@ -9,10 +9,13 @@ import { LIMITS } from '../../../shared/contract.js'
 
 import { Tooltip } from '../../components/Tooltip.jsx'
 import { formatText } from '../../logic/format.js'
+import { applyTagInsert, caretToken } from '../../logic/promptTags.js'
 import { Icon } from '../icons.jsx'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
+import { PromptLintBar } from './PromptLintBar.jsx'
 import { PromptCompareModal } from './PromptCompareModal.jsx'
+import { TagSuggest } from './TagSuggest.jsx'
 
 const PROMPT_MAX = LIMITS.prompt.maxChars
 
@@ -43,6 +46,21 @@ export function PromptSection({
   canReset = false,
   resetDisabled = false,
   onResetParams,
+  // L1 提示词智能：联想候选 / 质检结果 / 模型口径（由 usePromptTags 注入）。
+  tagSuggestions = [],
+  tagSuggestOpen = false,
+  tagSuggestIndex = -1,
+  tagSuggestStyle = '',
+  onTagSuggestPick,
+  onTagSuggestClose,
+  onTagSuggestMove,
+  onTagSuggestHover,
+  lintIssues = [],
+  onLintFix,
+  onLintDismiss,
+  lexiconCount = 0,
+  onCaretChange,
+  promptStyle = '',
 }) {
   // 润色建议默认展开，头部可收起。
   const [refineOpen, setRefineOpen] = React.useState(true)
@@ -123,6 +141,23 @@ export function PromptSection({
     if (typeof onOpenAssistantSettings === 'function') onOpenAssistantSettings()
   }
 
+  /** 插入联想候选：替换光标片段并补逗号，然后把光标放回新词之后。 */
+  function pickSuggestion(item) {
+    if (!item || typeof item.tag !== 'string' || !item.tag) return
+    const input = inputRef.current
+    const caret = input && Number.isFinite(input.selectionStart) ? input.selectionStart : prompt.length
+    const token = caretToken(prompt, caret)
+    const next = applyTagInsert(prompt, token, item.tag, { style: tagSuggestStyle })
+    patchForm({ prompt: next.text })
+    if (typeof onTagSuggestPick === 'function') onTagSuggestPick(item)
+    if (input) {
+      requestAnimationFrame(() => {
+        input.focus()
+        input.setSelectionRange(next.caret, next.caret)
+      })
+    }
+  }
+
   const resetAction = canReset && typeof onResetParams === 'function' ? (
     <button
       type="button"
@@ -147,25 +182,86 @@ export function PromptSection({
       )}
     >
       <div className="ofs-composer">
-        <textarea
-          ref={inputRef}
-          className="ofs-composer-input"
-          aria-label={t('studio.prompt')}
-          value={prompt}
-          maxLength={promptMaxChars}
-          placeholder={t('studio.promptPlaceholder')}
-          spellCheck={false}
-          onChange={(event) => patchForm({ prompt: event.target.value })}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
-              event.preventDefault()
-              generate()
+        <div className="ofs-composer-anchor">
+          <textarea
+            ref={inputRef}
+            className="ofs-composer-input"
+            aria-label={t('studio.prompt')}
+            aria-autocomplete={tagSuggestOpen ? 'list' : undefined}
+            aria-controls={tagSuggestOpen ? 'ofs-tag-suggest' : undefined}
+            aria-activedescendant={
+              tagSuggestOpen && tagSuggestIndex >= 0 ? `ofs-tag-suggest-${tagSuggestIndex}` : undefined
             }
-          }}
-        />
+            value={prompt}
+            maxLength={promptMaxChars}
+            placeholder={lexiconCount > 0 ? t('studio.promptPlaceholderTags') : t('studio.promptPlaceholder')}
+            spellCheck={false}
+            onChange={(event) => {
+              patchForm({ prompt: event.target.value })
+              // 键盘输入不会稳定触发 onSelect，光标位置必须在这里一并回报，
+              // 否则联想永远停在「光标 0」而查不到当前正在写的词。
+              if (typeof onCaretChange === 'function') onCaretChange(event.target.selectionStart)
+            }}
+            onSelect={(event) => {
+              if (typeof onCaretChange === 'function') onCaretChange(event.target.selectionStart)
+            }}
+            onClick={(event) => {
+              if (typeof onCaretChange === 'function') onCaretChange(event.target.selectionStart)
+            }}
+            onBlur={() => {
+              // 点击候选时 mousedown 已 preventDefault，不会触发 blur；这里只处理真的失焦。
+              if (typeof onTagSuggestClose === 'function') onTagSuggestClose()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+                event.preventDefault()
+                generate()
+                return
+              }
+              if (!tagSuggestOpen) return
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault()
+                if (typeof onTagSuggestMove === 'function') onTagSuggestMove(event.key === 'ArrowDown' ? 1 : -1)
+                return
+              }
+              if (event.key === 'Tab' || (event.key === 'Enter' && !event.isComposing)) {
+                const item = tagSuggestions[tagSuggestIndex] ?? tagSuggestions[0]
+                if (!item) return
+                event.preventDefault()
+                pickSuggestion(item)
+                return
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                if (typeof onTagSuggestClose === 'function') onTagSuggestClose()
+              }
+            }}
+          />
+          {tagSuggestOpen && tagSuggestions.length > 0 ? (
+            <TagSuggest
+              id="ofs-tag-suggest"
+              items={tagSuggestions}
+              activeIndex={tagSuggestIndex}
+              style={tagSuggestStyle}
+              onPick={pickSuggestion}
+              onHover={typeof onTagSuggestHover === 'function' ? onTagSuggestHover : undefined}
+            />
+          ) : null}
+        </div>
         <div className="ofs-composer-foot">
           <span className="ofs-counter">
             {promptLength} / {promptMaxChars}
+            {lexiconCount > 0 ? (
+              <span
+                className="ofs-lexicon-chip"
+                title={formatText(t('studio.lint.lexicon'), { count: lexiconCount })}
+              >
+                ·
+                {lexiconCount >= 1000 ? `${(lexiconCount / 1000).toFixed(1)}k` : lexiconCount}
+                {' '}
+                {t('studio.lint.lexiconUnit')}
+              </span>
+            ) : null}
           </span>
           <span className="ofs-composer-actions-wrap" ref={actionsWrapRef}>
             {showUnconfigured ? (
@@ -224,6 +320,17 @@ export function PromptSection({
       {englishPromptHint ? (
         <p className="ofs-hint is-left ofs-prompt-lang-hint">{t('studio.prompt.englishHint')}</p>
       ) : null}
+
+      <PromptLintBar
+        t={t}
+        issues={lintIssues}
+        onFix={(issue) => {
+          if (typeof onLintFix === 'function') onLintFix(issue)
+        }}
+        onDismiss={(issue) => {
+          if (typeof onLintDismiss === 'function') onLintDismiss(issue.id)
+        }}
+      />
 
       {refineGroups.length > 0 || hasOrigin ? (
         <div className="ofs-refine">

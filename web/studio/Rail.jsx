@@ -87,6 +87,20 @@ export function Rail(props) {
     applyRefineTweaks,
     restoreRefineOrigin,
     toggleRefine,
+    // L1 提示词智能：联想候选 / 质检结果 / 一键修复（usePromptTags 聚合而来）。
+    promptStyle,
+    trackCaret,
+    tagSuggestions,
+    tagSuggestOpen,
+    tagSuggestIndex,
+    tagSuggestStyle,
+    tagSuggestMove,
+    tagSuggestClose,
+    tagSuggestHover,
+    lintIssues,
+    lexiconStatus,
+    dismissLintIssue,
+    applyLintRecommendation,
     englishPromptHint,
     newCreation,
     draftView,
@@ -298,6 +312,20 @@ export function Rail(props) {
               ? () => ui.openSettings(null, 'assistant')
               : undefined
           }
+          tagSuggestions={tagSuggestions}
+          tagSuggestOpen={tagSuggestOpen}
+          tagSuggestIndex={tagSuggestIndex}
+          tagSuggestStyle={tagSuggestStyle}
+          onTagSuggestPick={tagSuggestClose}
+          onTagSuggestMove={tagSuggestMove}
+          onTagSuggestHover={tagSuggestHover}
+          onTagSuggestClose={tagSuggestClose}
+          lintIssues={lintIssues}
+          onLintFix={applyLintRecommendation}
+          onLintDismiss={dismissLintIssue}
+          lexiconCount={lexiconStatus && Number.isFinite(lexiconStatus.tags) ? lexiconStatus.tags : 0}
+          onCaretChange={trackCaret}
+          promptStyle={promptStyle}
           canReset={Boolean(draftActive && canRestore)}
           resetDisabled={Boolean(sending || locked)}
           onResetParams={() => restoreOriginal()}

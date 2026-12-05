@@ -20,6 +20,10 @@ import { GuidanceCard } from './studio/GuidanceCard.jsx'
 import { PipelineBar } from './studio/PipelineBar.jsx'
 import { QueueNotice } from './studio/QueueNotice.jsx'
 import { Rail } from './studio/Rail.jsx'
+// L1 提示词智能：联想浮层 / 质检条 / 提示词分区（渲染测试直接挂载断言）。
+import { PromptLintBar } from './studio/rail/PromptLintBar.jsx'
+import { PromptSection } from './studio/rail/PromptSection.jsx'
+import { TagSuggest } from './studio/rail/TagSuggest.jsx'
 import { ChatPanel } from './studio/ChatPanel.jsx'
 import { Stage } from './studio/Stage.jsx'
 import { TopBar } from './studio/TopBar.jsx'
@@ -85,6 +89,9 @@ export const __test = {
     PipelineBar,
     QueueNotice,
     Rail,
+    PromptSection,
+    TagSuggest,
+    PromptLintBar,
     ChatPanel,
     Stage,
     TopBar,

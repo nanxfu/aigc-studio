@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "note": "人工校正的高价值别名 → 规范主词。上游别名表存在把常见英文短语指向冷门同名标签的情况（如 sailor_uniform → sailor），这里以 Danbooru 实际语义覆盖：别名命中时优先落到规范主词。",
+  "aliases": {
+    "sailor_uniform": "serafuku",
+    "sailor_suit": "serafuku",
+    "sailor_fuku": "serafuku",
+    "sailor_dress": "serafuku",
+    "school_uniform": "serafuku",
+    "japanese_school_uniform": "serafuku",
+    "pantyhose_under_shorts": "pantyhose",
+    "solo_female": "solo",
+    "1girls": "1girl",
+    "longhair": "long_hair",
+    "shorthair": "short_hair",
+    "nekomimi": "cat_ears",
+    "eyewear": "glasses",
+    "big_breasts": "large_breasts",
+    "looking_at_camera": "looking_at_viewer",
+    "eye_contact": "looking_at_viewer",
+    "depth_of_field_blur": "depth_of_field",
+    "photo_realistic": "photorealistic",
+    "very_high_resolution": "absurdres",
+    "high_resolution": "highres",
+    "bangs_across_forehead": "blunt_bangs"
+  }
+}

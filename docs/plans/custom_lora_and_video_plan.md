@@ -10,6 +10,12 @@
 
 ## 1. 背景与核心范式转变
 
+> **前置进度（2026-12-06）**：Phase 0（`PROMPT_INTELLIGENCE` L1 闭环）已完成——
+> 内置 30,199 条中英词库（1.63 MB）、9 类质检规则、光标联想与一键修复已上线，
+> 并预留 `activeLoras` / `mediaMode` 两个动态插槽（`shared/prompt-linter.js` 已实现
+> `lora.missing_trigger` / `lora.weight_out_of_range` / `lora.style_conflict` 与
+> `video.no_motion` / `video.static_heavy`，Phase 1/2 只需把真实数据接进 Hook）。
+
 ### 1.1 问题复盘
 
 1. **固定模型组合效率低、追不上社区**：此前在解决 NSFW 与垂直画风时，仅引入了 ControlNet（当前 `LIMITS.controlEnabled = false`），未开放自定义 LoRA，而是试图让 AI 从固定模型搭配中选择方案。实际运行中 AI 盲选效率低、命中率差，且无法覆盖社区快速迭代的垂直底座与 LoRA。

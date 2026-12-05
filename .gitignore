@@ -29,3 +29,6 @@ AGENTS.local.md
 # 静态分析与类型检查缓存
 .ruff_cache/
 *.tsbuildinfo
+
+# codebase-memory 本地索引产物（每次自动重索引都会重写，仅本地保留）
+.codebase-memory/

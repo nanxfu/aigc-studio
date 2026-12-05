@@ -1,0 +1,98 @@
+/**
+ * L1 提示词智能路由：联想 / 质检 / 词库状态。
+ *
+ * 三条路由都只读内存词库，不联网、不占 GPU；客户端在词库未就绪时自动隐藏联想与质检，
+ * 因此这里失败只会让功能降级，不会阻塞出图。
+ */
+
+import { ROUTES } from '../../shared/contract.js'
+import { sendJson } from '../http.js'
+import { lexiconStatus, lintTagPrompt, searchTags } from '../prompt-engine/lexicon.js'
+import { parseQuery, readBodyOr, toInt } from '../route-kit.js'
+
+/** 读取 `activeLoras`：只保留渲染层需要的字段，非法项直接丢弃。 */
+function readLoras(value) {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item) => item && typeof item === 'object')
+    .slice(0, 12)
+    .map((item) => ({
+      name: typeof item.name === 'string' ? item.name.slice(0, 120) : '',
+      triggers: Array.isArray(item.triggers)
+        ? item.triggers.filter((t) => typeof t === 'string' && t.trim()).slice(0, 8)
+        : [],
+      weight: Number.isFinite(Number(item.weight)) ? Number(item.weight) : undefined,
+      weightRange:
+        item.weightRange && typeof item.weightRange === 'object'
+          ? {
+              min: Number(item.weightRange.min),
+              max: Number(item.weightRange.max),
+            }
+          : undefined,
+      conflicts: Array.isArray(item.conflicts)
+        ? item.conflicts.filter((t) => typeof t === 'string' && t.trim()).slice(0, 12)
+        : undefined,
+      kind: typeof item.kind === 'string' ? item.kind : undefined,
+    }))
+}
+
+/** L3 亲和度：只保留强响应分与弱响应词，数值越界直接丢弃。 */
+function readAffinity(value) {
+  if (!value || typeof value !== 'object') return null
+  const strong = {}
+  if (value.strong && typeof value.strong === 'object') {
+    for (const [tag, score] of Object.entries(value.strong).slice(0, 4000)) {
+      const number = Number(score)
+      if (typeof tag === 'string' && Number.isFinite(number))
+        strong[tag] = Math.min(1, Math.max(0, number))
+    }
+  }
+  const weak = Array.isArray(value.weak)
+    ? value.weak.filter((tag) => typeof tag === 'string' && tag.trim()).slice(0, 2000)
+    : []
+  if (Object.keys(strong).length === 0 && weak.length === 0) return null
+  return { strong, weak }
+}
+
+export function createTagRoutes({ log }) {
+  return [
+    {
+      name: 'tags-search',
+      path: ROUTES.tagsSearch.path,
+      method: ROUTES.tagsSearch.method,
+      async handler(req, res) {
+        const query = parseQuery(req, log)
+        const items = await searchTags({
+          q: query.get('q') ?? '',
+          limit: toInt(query.get('limit'), 12, 1, 50),
+          style: query.get('style') ?? '',
+        })
+        sendJson(res, 200, { ok: true, items })
+      },
+    },
+    {
+      name: 'tags-lint',
+      path: ROUTES.tagsLint.path,
+      method: ROUTES.tagsLint.method,
+      async handler(req, res) {
+        const body = await readBodyOr(req, {}, log)
+        const issues = await lintTagPrompt({
+          text: typeof body?.text === 'string' ? body.text.slice(0, 4000) : '',
+          style: typeof body?.style === 'string' ? body.style : '',
+          mediaMode: typeof body?.mediaMode === 'string' ? body.mediaMode : '',
+          activeLoras: readLoras(body?.activeLoras),
+          affinity: readAffinity(body?.affinity),
+        })
+        sendJson(res, 200, { ok: true, issues })
+      },
+    },
+    {
+      name: 'tags-status',
+      path: ROUTES.tagsStatus.path,
+      method: ROUTES.tagsStatus.method,
+      async handler(_req, res) {
+        sendJson(res, 200, { ok: true, status: await lexiconStatus() })
+      },
+    },
+  ]
+}

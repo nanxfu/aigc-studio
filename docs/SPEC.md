@@ -1347,6 +1347,55 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 - **响应**：`{ "ok": true, "dir": "…/imagen-output" }`（dryRun 时多一个 `"dryRun": true`）。
 - **错误**：`404 output_missing`（目录不存在）、`500 reveal_failed`（调起失败）。
 
+#### `GET /api/tags/search`
+
+L1 标签联想：在随包内置的双语词库（30,199 条 Danbooru Top-30k + 摄影 / 运镜锚点）里按
+「中文 / 拼音 / 英文前缀 / 词中命中」检索标准标签。纯内存、0 网络、0 显存，首次调用懒加载并常驻。
+
+- **查询参数**（均可选）：
+  - `q`：正在输入的片段；空串直接返回空数组
+  - `limit`：候选条数，默认 `12`，钳制到 `1..50`
+  - `style`：当前模型口径，`danbooru`（抬高词频）/ `natural`（抬高摄影词、压低元标签）；其它值按不限口径处理
+- **响应**：`{ "ok": true, "items": TagSuggestion[] }`
+
+每条 `TagSuggestion`：`tag`（规范下划线词）、`zh`（中文译名数组，最多 3 个）、`cat`（0 通用 / 1 画师 /
+3 作品 / 4 角色 / 5 元标签 / 6 摄影 / 7 运镜）、`count`（Danbooru 图片数，摄影词为 0）、
+`match`（`exact` / `zhExact` / `alias` / `prefix` / `zhPrefix` / `pinyin` / `word` / `contains` 等）、
+`score`、`affinity`（模型亲和度，未接入 L3 时为 0）、`weak`（是否在当前模型上响应很弱）。
+
+#### `POST /api/tags/lint`
+
+L1 提示词质检：把当前文本与模型口径交给共享纯函数 `shared/prompt-linter.js`，返回可一键应用的诊断列表。
+
+- **请求体**：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `text` | string | 必填。提示词正文，超过 4000 字符截断 |
+| `style` | string | 可选。`danbooru` 启用别名归一与拼写纠正；`natural` / `concise` 关闭这两条避免长句误报 |
+| `mediaMode` | string | 可选。`i2v` / `t2v` 启用运镜预检（缺动作词、静态词占比过高） |
+| `activeLoras` | array | 可选。`{ name, triggers[], weight, weightRange{min,max}, conflicts[] }`，最多 12 条；触发词缺失 / 权重越界 / 风格冲突分别报 `lora.*` |
+| `affinity` | object | 可选。`{ strong: { tag: 0..1 }, weak: string[] }`，驱动 `model.low_affinity` / `model.strong_affinity` |
+
+- **响应**：`{ "ok": true, "issues": LintIssue[] }`
+
+`LintIssue`：`id`（如 `syntax.unbalanced_parens` / `weight.out_of_range` / `tag.alias` / `tag.typo` /
+`tag.conflict` / `video.no_motion` / `lora.missing_trigger`）、`level`（`error` / `warning` / `info`）、
+`message`（中英文案由前端本地化键决定展示）、`tag`（可定位到具体标签）、`fix`（可选补丁）。
+
+`fix` 是**位置化**补丁，只改目标区域、不重写整段，因此用户点修复前继续编辑也不会被覆盖：
+`{ kind: 'target', action: 'append' | 'strip', text }`（括号补全）、
+`{ kind: 'punctuation' }`（中文标点逐字替换）、
+`{ kind: 'weight', from, value }`（权重钳制）、
+`{ kind: 'remove', from }`（去重 / 去冲突）、
+`{ kind: 'append', tag }`（补 LoRA 触发词）。
+
+#### `GET /api/tags/status`
+
+内置词库状态：用于确认安装包里的词库可用、并给前端「内置 N 个标签」提示。
+
+- **响应**：`{ "ok": true, "status": { ready, version, tags, withChinese, photoTerms, categories } }`
+
 #### `GET /api/inspirations`
 
 草稿舞台视觉灵感提示词代理接口：由宿主转发并清洗公开生图社区作品流（当前上游为 Civitai Public REST API，免鉴权），避免浏览器 CORS 与前端直连限流。

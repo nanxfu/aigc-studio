@@ -51,6 +51,7 @@ const hostGroup = [
   'llm-client.mjs',
   'llm-models.mjs',
   'inspirations.mjs',
+  'tags-host.mjs',
   'agent-runtime.mjs',
   'agent-batch.mjs',
   'net-fallback.mjs',

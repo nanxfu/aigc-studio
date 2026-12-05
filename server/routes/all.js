@@ -34,6 +34,7 @@ import { createRuntimePlanRoutes } from './runtime-plans.js'
 import { createSaladRoutes } from './salad.js'
 import { createSessionRoutes } from './session.js'
 import { createSettingsRoutes } from './settings.js'
+import { createTagRoutes } from './tags.js'
 import { createTraceRoutes } from './traces.js'
 import { createUiStateRoutes } from './ui-state.js'
 import { createUpdateRoutes } from './update.js'
@@ -112,6 +113,8 @@ export function registerAllRoutes({
     // 提示词路由（润色 / 意图解析）：意图的模型推荐按当前算力来源过滤，
     // 与 JobQueue 的 getProvider 同一份设置读数，切换来源后下一次解析即生效。
     ...createPromptRoutes({ ctx, log, getProvider: () => settings.current().provider, getPresets: () => statePayload().presets }),
+    // L1 提示词智能（词库联想 / 实时质检 / 词库状态）：随包内置词库，只读内存，0 网络 0 显存。
+    ...createTagRoutes({ log }),
     // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览。
     ...createInspirationRoutes({ log, cacheFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspirations.json') : undefined }),
     // 姿势库：代理并按需缓存 ai-pose-gallery-zh 索引、白模缩略图与高清深度图。

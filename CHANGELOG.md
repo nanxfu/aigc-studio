@@ -2,6 +2,31 @@
 
 ## 未发布
 
+### 提示词智能 L1：内置中英词库、实时联想与一键质检（2026-12-06）
+
+不配置外部 LLM、不占显存，开箱即可完成「中文想法 → 规范英文标签」的闭环，也是自定义 LoRA 卡与
+视频工作台（`docs/plans/custom_lora_and_video_plan.md` Phase 0）的前置能力。
+
+- **内置词库**：新增 `tools/build-tag-lexicon.mjs`（`npm run lexicon:build` / `lexicon:check`，已接入
+  `npm run check` 与 CI），由仓库内 vendored 的 MIT 数据源（Danbooru Top-30k、amenorira 中文译名、
+  本项目摄影词表）生成 `shared/data/tag-lexicon.v1.json`：**30,199 条 / 1.63 MB**，其中 23,498 条带中文译名，
+  另有 201 个摄影锚点与 29 个运镜锚点。Top 2,000 标签中文覆盖 100%，Top 3,000 覆盖 99.9%。
+  拼音表 `shared/data/pinyin.json` 由 `tools/gen-pinyin.py` 离线生成，支持 `hs` / `heisi` 输入。
+- **检索层**：`shared/tag-lexicon.js` 用二分前缀 + 中文 / 拼音 / 别名哈希 + 词级索引，单次检索实测
+  **0.02–3 ms**；按 `promptStyle` 重排（`natural` 抬摄影词、压二次元元标签），并接受 L3 亲和度与弱响应词表。
+- **质检器**：`shared/prompt-linter.js` 覆盖括号 / 中文标点 / 权重越界 / 重复 / 别名 / 拼写 / 语义冲突 /
+  风格错配 / 模型弱响应，另含 LoRA 触发词·权重·风格冲突与 I2V 运镜预检。所有修复都是**位置化补丁**
+  （只改目标区域、不重写整段），用户在点修复前继续编辑也不会被覆盖。
+- **宿主**：`server/prompt-engine/lexicon.js` 懒加载词库常驻内存；新增 `GET /api/tags/search`、
+  `POST /api/tags/lint`、`GET /api/tags/status`，全部只读内存、0 网络 0 显存。
+- **前端**：左栏提示词框内光标处联想下拉（中文 / 拼音 / 英文前缀，↑/↓ 选择、Tab/Enter 插入、Esc 收起）、
+  候选显示「英文原词 · 中文译名 · 热度 · 分类 · 推荐标」，质检条按级别配色并支持一键修复 / 单条忽略；
+  空态占位与角标显示内置词库规模。
+- **预留插槽**：`activeLoras` / `mediaMode` / `affinity` 已从 Hook 贯通到路由与质检器，
+  Phase 1 自定义 LoRA 卡与 Phase 2 视频工作台只需填入真实数据，无需再改接口。
+- 验证：`check-client-prompt-tags` 20/20、`check-client-prompt-ui` 9/9、`tags-host` 8/8；
+  contract 15/15、client 47/47、host 70/70；真实浏览器（Vite + Edge）实测三种输入与一键修复均正常。
+
 ### CI 稳定性收口（根因修复，非重跑绕过）
 
 近期 `ci` / `release` 反复在 push 后变红，逐条定位到四个独立根因，均已从机制上修复：
