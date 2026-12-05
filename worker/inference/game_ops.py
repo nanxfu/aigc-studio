@@ -511,13 +511,13 @@ def _ensure_pip_packages(requirements: list[tuple[str, str]], *, purpose: str) -
     has_git = shutil.which("git") is not None
     specs_to_install = [_normalize_pip_spec(spec, has_git=has_git) for _, spec in missing]
     try:
-        if importlib.util.find_spec("pip") is not None:
+        uv_bin = (os.environ.get("AIGC_STUDIO_UV_PATH") or "").strip() or shutil.which("uv")
+        if uv_bin:
+            cmd = [uv_bin, "pip", "install", "--python", sys.executable, "--system", "-q", *specs_to_install]
+        elif importlib.util.find_spec("pip") is not None:
             cmd = [sys.executable, "-m", "pip", "install", "-q", "--progress-bar", "off", *specs_to_install]
         else:
-            uv_bin = (os.environ.get("AIGC_STUDIO_UV_PATH") or "").strip() or shutil.which("uv")
-            if not uv_bin:
-                raise RuntimeError("当前 Python 环境既没有 pip，也未找到 uv")
-            cmd = [uv_bin, "pip", "install", "--python", sys.executable, "-q", *specs_to_install]
+            raise RuntimeError("当前 Python 环境既没有 pip，也未找到 uv")
         subprocess.check_call(cmd)
         for import_name, _ in missing:
             importlib.import_module(import_name)

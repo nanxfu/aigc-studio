@@ -585,7 +585,7 @@ def _cleanup_before_exit() -> None:
 # 原处才能继续被替换。等切片⑥的 app.py 落地再连同 phase 一起搬。
 # ─────────────────────────────────────────────────────────────────────────────
 
-from pipeline_loader import filter_call_kwargs, is_gated_repo_error, is_oom_error, maintained_dependency_constraints, pipeline_dependency_packages, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
+from pipeline_loader import PIP_INSTALL, PIP_UNINSTALL, detect_uv_bin, filter_call_kwargs, is_gated_repo_error, is_oom_error, maintained_dependency_constraints, optional_dependency_packages, pipeline_dependency_packages, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
 from worker.infra.process import (  # noqa: E402
     IMPORT_CHECK_CODE,
     IMPORT_CHECK_MODULES,  # noqa: F811
@@ -605,12 +605,70 @@ def merge_pip_constraints(injected) -> list[str]:  # noqa: ANN001
     return merge_pip_constraints_impl(injected, PIP_CONSTRAINTS)
 
 
-def verify_dependencies() -> None:
-    """安装后导入自检；失败抛 LoadError（由 runtime_boot 转成 load_failed）。"""
+_PROCESS_RUN_COMMAND_TAIL = run_command_tail
+_LAST_INSTALL_CHANGED: bool | None = None
+
+
+def _verify_dependencies_subprocess() -> None:
     code, tail = run_command_tail([sys.executable, "-c", IMPORT_CHECK_CODE], "[verify]")
     if code != 0:
         detail = " / ".join(tail[-3:]) if tail else "无输出"
         raise LoadError(f"依赖导入自检失败（退出码 {code}）：{detail}")
+    log("[verify] 依赖导入自检通过")
+
+
+def verify_dependencies(*, packages_changed: bool | None = None, isolated: bool | None = None) -> None:
+    """安装后导入自检；失败抛 LoadError（由 runtime_boot 转成 load_failed）。"""
+    use_subprocess = (
+        isolated is True
+        or (
+            isolated is None
+            and (
+                os.environ.get("AIGC_VERIFY_SUBPROCESS", "").strip() == "1"
+                or run_command_tail is not _PROCESS_RUN_COMMAND_TAIL
+            )
+        )
+    )
+    if use_subprocess:
+        _verify_dependencies_subprocess()
+        return
+
+    changed = _LAST_INSTALL_CHANGED if packages_changed is None else packages_changed
+    if changed is None:
+        changed = True
+
+    if not changed and CONFIG.preload:
+        from worker.dependency_plan import installed_version
+
+        missing: list[str] = []
+        found: list[str] = []
+        for name in IMPORT_CHECK_MODULES:
+            ver = installed_version(name)
+            if ver is None:
+                missing.append(name)
+            else:
+                found.append(f"{name}=={ver}")
+        if missing:
+            raise LoadError(f"依赖导入自检失败：缺少 {', '.join(missing)}")
+        log(f"[verify] 未改动依赖且即将预加载，跳过子进程重导（metadata：{' / '.join(found)}）")
+        log("[verify] 依赖导入自检通过")
+        return
+
+    import importlib
+
+    try:
+        if changed:
+            importlib.invalidate_caches()
+        loaded: list[str] = []
+        for name in IMPORT_CHECK_MODULES:
+            module = importlib.import_module(name)
+            loaded.append(f"{name}=={getattr(module, '__version__', 'unknown')}")
+        diffusers_mod = importlib.import_module("diffusers")
+        if getattr(diffusers_mod, "DiffusionPipeline", None) is None:
+            raise ImportError("cannot import name 'DiffusionPipeline' from 'diffusers'")
+    except Exception as exc:  # noqa: BLE001 - 导入/ABI 异常统一映射为 load_failed
+        raise LoadError(f"依赖导入自检失败：{short(exc)}") from exc
+    log(f"[verify] 主进程导入校验完成：{' / '.join(loaded)}")
     log("[verify] 依赖导入自检通过")
 
 
@@ -629,55 +687,98 @@ def verify_plan_dependencies(spec: dict | None = None) -> None:
 
 
 def install_dependencies() -> None:
-    """按 bench/lightning/run.py 已验证过的顺序处理依赖。
+    """按需检查并增量安装依赖（Phase 1 冷启动优化）。"""
+    global _LAST_INSTALL_CHANGED
+    from worker.dependency_plan import (
+        conflicting_packages_installed,
+        dependency_errors,
+        resolve_install_packages,
+    )
 
-    安装策略（0.4.1）：
-      1. 默认不钉版本，装最新兼容组合 —— 硬编码版本上限会与 diffusers 新版的
-         huggingface-hub 要求冲突（见 PIP_CONSTRAINTS 注释）；
-      2. 用户在 Host 配置了 `pipConstraints` 时带 `-c` 安装；若带约束解析失败，
-         自动去掉约束重试一次，并在日志里说明，避免一次错误配置把整个会话卡死；
-      3. 安装失败时把 pip 输出的最后几行带进 LoadError，界面能直接看到原因。
-    """
-    set_phase("installing", "卸载 torchao 并升级 diffusers 相关依赖")
-    run_streaming(pip_uninstall_argv(), "[pip]")
+    set_phase("installing", "检查并按需安装 diffusers 相关依赖")
+    t_check = time.monotonic()
+    conflicts = conflicting_packages_installed(PIP_UNINSTALL)
     constraints = merge_pip_constraints(CONFIG.pip_constraints)
+    optional_packages = optional_dependency_packages(CONFIG.preload)
     extra_packages = pipeline_dependency_packages(CONFIG.preload)
-    plain_argv = pip_install_argv(extra_packages=extra_packages)
-    constraints_dir: str | None = None
-    try:
-        if constraints:
-            constraints_dir = tempfile.mkdtemp(prefix="imagen-constraints-")
-            constraints_path = write_constraints_file(constraints, directory=constraints_dir)
-            # 约束本身不含敏感信息，完整打印便于对照「为什么装的是这个版本」。
-            log(f"[pip] 依赖约束（Host 注入）：{' | '.join(constraints)}")
-            install_argv = pip_install_argv(constraints_path, extra_packages=extra_packages)
-        else:
-            log("[pip] 未配置版本约束：安装最新兼容组合（需要复现时用 pipConstraints 钉死已验证版本）")
-            install_argv = plain_argv
+    target_packages = [*PIP_INSTALL, *optional_packages, *extra_packages]
+    to_install, retry_packages, skipped = resolve_install_packages(
+        target_packages,
+        spec=CONFIG.preload,
+        constraints=constraints,
+    )
+    deps_check_sec = time.monotonic() - t_check
 
-        code, tail = run_streaming_tail(install_argv, "[pip]", 12)
-        if code != 0 and constraints and (CONFIG.preload or {}).get("maintainedPlan") is not None:
-            raise LoadError(f"固定执行方案依赖安装失败，未放弃版本约束：{tail_summary(tail)}")
-        if code == 0:
-            from worker.dependency_plan import dependency_errors
-            plan_errors = dependency_errors(CONFIG.preload)
-            if plan_errors:
-                raise LoadError(
-                    "执行方案依赖校验失败：" + "；".join(plan_errors)
-                    + "。固定容器请在镜像构建期锁定依赖。"
-                )
-        if code != 0 and constraints:
-            log(f"[pip] WARN 带约束安装失败（退出码 {code}）：{tail_summary(tail)}")
-            log("[pip] 去掉约束重试一次；成功后本次会话按最新兼容组合运行")
-            code, tail = run_streaming_tail(plain_argv, "[pip]", 12)
+    if skipped:
+        log(f"[pip] 已满足版本要求，跳过安装：{', '.join(skipped)}")
+
+    t_pip = time.monotonic()
+    packages_changed = False
+    if conflicts:
+        conflict_desc = ", ".join(f"{name}=={ver}" for name, ver in conflicts)
+        log(f"[pip] 检测到冲突预装包（{conflict_desc}），执行卸载")
+        run_streaming(pip_uninstall_argv([name for name, _ in conflicts]), "[pip]")
+        packages_changed = True
+    else:
+        log("[pip] 未检测到冲突预装包（torchao），跳过卸载")
+
+    uv_bin = detect_uv_bin()
+    installer_label = "skipped(all_satisfied)"
+    if to_install:
+        packages_changed = True
+        total_targets = len(to_install) + len(skipped)
+        installer_label = f"{'uv' if uv_bin else 'pip'}({len(to_install)}/{total_targets})"
+        plain_argv = pip_install_argv(packages=retry_packages or to_install)
+        constraints_dir: str | None = None
+        try:
+            if constraints:
+                constraints_dir = tempfile.mkdtemp(prefix="imagen-constraints-")
+                constraints_path = write_constraints_file(constraints, directory=constraints_dir)
+                log(f"[pip] 依赖约束（Host 注入）：{' | '.join(constraints)}")
+                install_argv = pip_install_argv(constraints_path, packages=to_install)
+            else:
+                log("[pip] 未配置版本约束：按需安装缺失或低于基线的依赖（需要复现时用 pipConstraints 钉死已验证版本）")
+                install_argv = plain_argv
+
+            code, tail = run_streaming_tail(install_argv, "[pip]", 12)
+            if code != 0 and constraints and (CONFIG.preload or {}).get("maintainedPlan") is not None:
+                raise LoadError(f"固定执行方案依赖安装失败，未放弃版本约束：{tail_summary(tail)}")
             if code == 0:
-                log("[pip] WARN 未使用版本约束安装成功：如需固定版本，请修正 pipConstraints")
-        if code != 0:
-            raise LoadError(f"pip install 失败（退出码 {code}）：{tail_summary(tail)}")
-    finally:
-        if constraints_dir:
-            shutil.rmtree(constraints_dir, ignore_errors=True)
+                plan_errors = dependency_errors(CONFIG.preload)
+                if plan_errors:
+                    raise LoadError(
+                        "执行方案依赖校验失败：" + "；".join(plan_errors)
+                        + "。固定容器请在镜像构建期锁定依赖。"
+                    )
+            if code != 0 and constraints:
+                log(f"[pip] WARN 带约束安装失败（退出码 {code}）：{tail_summary(tail)}")
+                log("[pip] 去掉约束重试一次；成功后本次会话按最新兼容组合运行")
+                code, tail = run_streaming_tail(plain_argv, "[pip]", 12)
+                if code == 0:
+                    log("[pip] WARN 未使用版本约束安装成功：如需固定版本，请修正 pipConstraints")
+            if code != 0:
+                raise LoadError(f"pip install 失败（退出码 {code}）：{tail_summary(tail)}")
+        finally:
+            if constraints_dir:
+                shutil.rmtree(constraints_dir, ignore_errors=True)
+    else:
+        plan_errors = dependency_errors(CONFIG.preload)
+        if plan_errors:
+            raise LoadError(
+                "执行方案依赖校验失败：" + "；".join(plan_errors)
+                + "。固定容器请在镜像构建期锁定依赖。"
+            )
+    pip_sec = time.monotonic() - t_pip
+    _LAST_INSTALL_CHANGED = packages_changed
+
+    t_verify = time.monotonic()
     verify_dependencies()
+    verify_sec = time.monotonic() - t_verify
+    log(
+        f"[boot-timing] deps_check={deps_check_sec:.2f}s "
+        f"pip={pip_sec:.2f}s({installer_label}) "
+        f"verify={verify_sec:.2f}s"
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────

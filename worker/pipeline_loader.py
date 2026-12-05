@@ -15,12 +15,15 @@
 
 import inspect
 import os
+import shutil
 import sys
 
 # 与 bench/lightning/run.py 完全一致：镜像自带 torchao 0.10.0 与新版 diffusers 冲突，
 # 必须先卸载；随后升级这 4 个包。
 PIP_UNINSTALL = ("torchao",)
-PIP_INSTALL = ("diffusers", "transformers", "accelerate", "peft", "kornia", "timm", "gguf==0.19.0")
+PIP_INSTALL_CORE = ("diffusers", "transformers", "accelerate", "peft")
+PIP_INSTALL_OPTIONAL = ("kornia", "timm", "gguf==0.19.0")
+PIP_INSTALL = PIP_INSTALL_CORE
 
 # When a maintained plan is active, every package it names becomes an exact
 # constraint instead of a floating reinstall.  Otherwise a dynamic host's
@@ -95,17 +98,57 @@ def pip_env() -> dict[str, str]:
     return env
 
 
-def pip_uninstall_argv() -> list[str]:
-    """返回卸载冲突预装包（torchao）的 pip argv。"""
-    return [sys.executable, "-m", "pip", "uninstall", "-y", "-q", *PIP_UNINSTALL]
+def optional_dependency_packages(spec: dict | None) -> tuple[str, ...]:
+    """按模型加载器或量化配置返回按需依赖（不再无条件随文生图预加载安装）。"""
+    if not isinstance(spec, dict):
+        return ()
+    loader = str(spec.get("loader") or "").strip().lower()
+    quant = spec.get("quantization")
+    needs_gguf = (
+        loader == "sdxl-gguf"
+        or bool(spec.get("ggufFile"))
+        or (isinstance(quant, dict) and str(quant.get("scheme") or "").strip().lower() == "gguf")
+    )
+    return ("gguf==0.19.0",) if needs_gguf else ()
 
 
-def pip_install_argv(constraints_path: str | None = None, *, extra_packages=()) -> list[str]:
-    """返回安装 diffusers 核心依赖的 pip argv；可选附加 -c 约束文件。"""
-    argv = [sys.executable, "-m", "pip", "install", "-U", "--progress-bar", "off"]
+def detect_uv_bin() -> str | None:
+    """探测环境中可用的 uv 可执行文件；不存在时返回 None（回退 pip）。"""
+    return (os.environ.get("AIGC_STUDIO_UV_PATH") or "").strip() or shutil.which("uv")
+
+
+def pip_uninstall_argv(
+    packages: tuple[str, ...] | list[str] | None = None,
+    *,
+    use_uv: bool | None = None,
+) -> list[str]:
+    """返回卸载冲突预装包（默认 torchao）的 argv；存在 uv 时优先走 uv pip uninstall。"""
+    targets = PIP_UNINSTALL if packages is None else tuple(packages)
+    uv_bin = None if use_uv is False else detect_uv_bin()
+    if uv_bin:
+        return [uv_bin, "pip", "uninstall", "--python", sys.executable, "--system", *targets]
+    return [sys.executable, "-m", "pip", "uninstall", "-y", "-q", *targets]
+
+
+def pip_install_argv(
+    constraints_path: str | None = None,
+    *,
+    extra_packages=(),
+    packages: tuple[str, ...] | list[str] | None = None,
+    upgrade: bool = False,
+    use_uv: bool | None = None,
+) -> list[str]:
+    """返回安装依赖的 argv：优先 uv pip install --system，不可用时回退 pip；默认不加 -U。"""
+    uv_bin = None if use_uv is False else detect_uv_bin()
+    if uv_bin:
+        argv = [uv_bin, "pip", "install", "--python", sys.executable, "--system"]
+    else:
+        argv = [sys.executable, "-m", "pip", "install", "--progress-bar", "off"]
+    if upgrade:
+        argv.append("-U")
     if constraints_path:
         argv.extend(["-c", constraints_path])
-    argv.extend(PIP_INSTALL)
+    argv.extend(PIP_INSTALL if packages is None else packages)
     argv.extend(extra_packages)
     return argv
 
