@@ -1964,6 +1964,7 @@ export const en = {
   // ── SDXL ControlNet Union ────────────────────────────────────
   'studio.control.blockedUnsupported': 'This model does not support ControlNet. Switch to an SDXL preset.',
   'studio.control.blockedMixed': 'Structure control and reference/img2img cannot be combined in Phase 1; keep one image condition.',
+  'studio.control.blockedDisabled': 'Structure control (ControlNet) is temporarily disabled in this release. Remove the control image before generating.',
   'studio.control.weightPrepare': 'Prepare shared weight',
   'studio.control.weightPreparing': 'Preparing…',
   'studio.control.weightReady': 'Shared ControlNet weight is ready.',

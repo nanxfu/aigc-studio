@@ -1966,6 +1966,7 @@ export const zh = {
   // ── SDXL ControlNet Union 结构控制 ───────────────────────────
   'studio.control.blockedUnsupported': '当前模型不支持 ControlNet 结构控制，请切换到 SDXL 模型',
   'studio.control.blockedMixed': '结构控制与参考图 / 垫图暂不能同时使用，请只保留一种图像条件',
+  'studio.control.blockedDisabled': '结构控制（ControlNet）当前版本已暂时关闭，请先移除控制图再生成',
   'studio.control.weightPrepare': '准备共享权重',
   'studio.control.weightPreparing': '准备中…',
   'studio.control.weightReady': 'ControlNet 共享权重已就绪。',

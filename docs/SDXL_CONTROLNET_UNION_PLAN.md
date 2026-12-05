@@ -4,6 +4,15 @@
 > 目标读者：Coding 专员 / 架构维护者  
 > 关联底座：SDXL 家族（`biglust-v16`、`lustify-endgame-dmd2`、`wai-nsfw-illustrious`，顺带受益 `realvisxl-lightning`）
 
+> **2026-12-05 发版冻结：`LIMITS.controlEnabled = false`。**
+> 为不阻塞发版，结构控制入口已整体下线：左栏面板与工坊「作为深度控图」隐藏，客户端预检、
+> 宿主 `normalizeControl`、Worker 请求校验与本机权重接口同时返回 `capability_missing`；
+> 旧会话残留控制图在装载时丢弃。恢复只需把该布尔值改回 `true` 并重新生成
+> `worker/contract.json` + 重建前端。已知待修项（留待恢复后集中处理）：
+> 队列重启丢控制图（`server/jobs/store.js` 的 `JOB_FIELDS` 缺 `control`）、工坊深度图
+> `source` 非图片 URL 导致切模式/反相失败、控制图 128px 下限两端校验、已入队失败任务
+> 应改走宿主 `retry(id)` 而不是前端拼覆盖参数。
+
 > 实施结论：锁定引擎已支持 `--control-net` / `control_type`；本地按任务挂载 ProMax 权重，
 > 云端使用 diffusers `StableDiffusionXLControlNetUnionPipeline.from_pipe`。ProMax 固定 revision
 > `801a4a3f…`、2,513,342,408 字节、SHA-256 `9fae2e50…f7cdc`。本地引擎没有

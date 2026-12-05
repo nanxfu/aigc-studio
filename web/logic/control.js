@@ -19,6 +19,15 @@ export const CONTROL_MODES = Object.freeze(['lineart', 'scribble', 'canny', 'dep
 const NO_AUTO_INVERT_MODES = new Set(['canny', 'depth'])
 
 /**
+ * 结构控制功能总闸（发版前临时关闭；恢复只改 `LIMITS.controlEnabled`）。
+ *
+ * 面板、工坊入口、客户端预检都从这里读，避免在组件里散落开关判断。
+ */
+export function controlFeatureEnabled() {
+  return LIMITS.controlEnabled === true
+}
+
+/**
  * 该模式是否允许「按纸边亮度自动反色」。
  *
  * 极性红线：只有线稿 / 轻涂可以自动反相；`canny` 固定黑底白边，`depth` 必须是
@@ -32,7 +41,8 @@ export function controlAutoInvertAllowed(mode) {
 }
 
 export function supportsControlNetOf(preset) {
-  return Boolean(preset && typeof preset === 'object' && preset.supportsControlNet === true)
+  return controlFeatureEnabled()
+    && Boolean(preset && typeof preset === 'object' && preset.supportsControlNet === true)
 }
 
 export function controlModesOf(preset) {

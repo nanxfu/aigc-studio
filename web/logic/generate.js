@@ -37,7 +37,7 @@ import {
 } from './preset.js'
 import { negativeForSubmit } from './prompt.js'
 import { referenceCapabilityOf, referencePathsOf } from './reference.js'
-import { controlBodyOf, supportsControlNetOf } from './control.js'
+import { controlBodyOf, controlFeatureEnabled, supportsControlNetOf } from './control.js'
 
 /**
  * 表单里的参考图 → 可提交的工作区相对路径。
@@ -234,6 +234,13 @@ export function generateCapabilityOf(options = {}) {
     return result
   }
   const control = controlBodyOf(options.control)
+  // 总闸关闭：表单 / 草稿里残留的控制图要明确拦下，不能静默降级成文生图。
+  if (control && !controlFeatureEnabled()) {
+    result.ok = false
+    result.reason = 'control'
+    result.blockedKey = 'studio.control.blockedDisabled'
+    return result
+  }
   if (control && !supportsControlNetOf(preset)) {
     result.ok = false
     result.reason = 'control'

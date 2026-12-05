@@ -90,6 +90,7 @@ import {
   supportsReferenceOf,
 } from '../../logic/reference.js'
 import {
+  controlFeatureEnabled,
   controlModesOf,
   controlDefaultsOf,
   controlStateOf,
@@ -142,6 +143,22 @@ const EMPTY_FORM = {
 
 const SAVED_PRESET_PREFIX = 'aigc_studio_preset:'
 const SAVED_MODE_PRESET_PREFIX = 'aigc_studio_mode_preset:'
+
+/**
+ * 总闸关闭时净化一份持久化表单：控制槽清空，且它不再算作「草稿内容」。
+ *
+ * 否则旧会话里只挂了控制图、没写提示词的空白草稿会在启动时恢复出来，
+ * 而面板已隐藏、用户无法移除，只能被预检永久拦下。
+ */
+function sanitizePersistedForm(value) {
+  if (!value || typeof value !== 'object' || controlFeatureEnabled()) return value
+  return { ...value, control: null }
+}
+
+function sanitizeBlankDraft(entry) {
+  if (!entry || typeof entry !== 'object' || !entry.form) return entry
+  return { ...entry, form: sanitizePersistedForm(entry.form) }
+}
 
 function readSavedPreset(provider) {
   if (!provider || typeof window === 'undefined' || !window.localStorage) return ''
@@ -223,7 +240,9 @@ export function useStudioForm({
   const saved = initialSession && typeof initialSession === 'object' ? initialSession : null
   const [form, setForm] = React.useState(() => {
     if (!initialPrompt && saved && saved.form && typeof saved.form === 'object') {
-      return { ...EMPTY_FORM, ...saved.form }
+      // 总闸关闭后控制面板会隐藏；旧会话 / 草稿里残留的控制图用户已无从移除，
+      // 若继续保留会让每次生成都被预检拦下，因此装载时直接丢弃。
+      return sanitizePersistedForm({ ...EMPTY_FORM, ...saved.form })
     }
     return {
       ...EMPTY_FORM,
@@ -251,7 +270,12 @@ export function useStudioForm({
   // 多作品左栏表单草稿表：按作品 path 独立存放未提交的参数/提示词草稿，互不覆盖。
   const [workFormDrafts, setWorkFormDrafts] = React.useState(() => (
     !initialPrompt && saved && saved.workFormDrafts && typeof saved.workFormDrafts === 'object'
-      ? lruWorkFormDrafts(saved.workFormDrafts)
+      ? lruWorkFormDrafts(Object.fromEntries(
+          Object.entries(saved.workFormDrafts).map(([key, entry]) => [
+            key,
+            entry && typeof entry === 'object' ? { ...entry, form: sanitizePersistedForm(entry.form) } : entry,
+          ]),
+        ))
       : {}
   ))
   // 旧会话里的当前表单是否就是「刚提交的干净版本」：基准缺失时不能当作已提交，
@@ -271,7 +295,7 @@ export function useStudioForm({
       && !(!saved.origin && saved.blankDraft.editing === true
         && formSnapshotOf(saved.blankDraft.form) === saved.cleanBaseline
         && formSnapshotOf(saved.blankDraft.form) === formSnapshotOf(saved.form))
-      ? saved.blankDraft
+      ? sanitizeBlankDraft(saved.blankDraft)
       : null
   ))
   const [previousBlankDrafts, setPreviousBlankDrafts] = React.useState(() => {
@@ -282,6 +306,7 @@ export function useStudioForm({
       seen.add(draftIdentityOf(saved.form))
     }
     return saved.previousBlankDrafts
+      .map(sanitizeBlankDraft)
       .filter(entry => {
         if (!hasBlankDraftContent(entry?.form)) return false
         if (formSnapshotOf(entry.form) === entry.baseline) return false

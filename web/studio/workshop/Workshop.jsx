@@ -24,6 +24,7 @@ import {
 } from '../../api/workshop.js'
 import { transcodeWebpDataUrl } from '../imageFile.js'
 import { formatText } from '../../logic/format.js'
+import { controlFeatureEnabled } from '../../logic/control.js'
 import {
   applyDepthFx,
   normalPixelsFromDepth,
@@ -1671,6 +1672,7 @@ export function Workshop(props) {
    * 「白近黑远」连续灰阶并切回创作台；这里只做可用性判断与反馈。
    */
   function handleUseDepthAsControl() {
+    if (!controlFeatureEnabled()) return
     if (!depthState.depth) {
       if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.control.depthMissing'), 'error')
       return
@@ -1908,7 +1910,7 @@ export function Workshop(props) {
                 depthCloudModel={depthCloudModel}
                 setDepthCloudModel={setDepthCloudModel}
                 onComputeDepth={handleComputeDepth}
-                onUseDepthAsControl={handleUseDepthAsControl}
+                onUseDepthAsControl={controlFeatureEnabled() ? handleUseDepthAsControl : undefined}
                 onCancelDepth={handleCancelDepth}
                 onClearSpatialPoints={clearSpatialPoints}
                 onCancelSpatial={handleCancelSpatial}

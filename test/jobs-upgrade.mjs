@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { JobQueue } from '../server/jobs/queue.js'
 import { isTransientError, laneOf, pickNext } from '../server/jobs/scheduler.js'
 import { createJobRoutes } from '../server/routes/jobs.js'
+import { normalizeControl } from '../server/jobs/validator.js'
+import { LIMITS } from '../shared/contract.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()
@@ -37,6 +39,53 @@ const submit = (q, prompt, extra = {}) => {
   assert.ok(result.ok, result.message)
   return result.job
 }
+
+await check('ControlNet 契约：depth 通过归一化，未知模式与非法 invert 被拒绝', async () => {
+  // 结构控制有发版总闸；这一组断言的是「开启时」的归一化语义。
+  const previousEnabled = LIMITS.controlEnabled
+  LIMITS.controlEnabled = true
+  try {
+  const depth = normalizeControl({
+    mode: 'depth',
+    image: `data:image/png;base64,${PNG}`,
+    strength: 0.65,
+    end: 0.75,
+    invert: false,
+  })
+  assert.equal(depth.ok, true, depth.message)
+  assert.equal(depth.value.mode, 'depth')
+  assert.equal(depth.value.strength, 0.65)
+  assert.equal(depth.value.end, 0.75)
+  assert.equal(depth.value.invert, false)
+
+  const inverted = normalizeControl({
+    mode: 'depth',
+    image: `data:image/png;base64,${PNG}`,
+    invert: true,
+  })
+  assert.equal(inverted.ok, true, inverted.message)
+  assert.equal(inverted.value.invert, true)
+
+  const unknown = normalizeControl({ mode: 'openpose', image: `data:image/png;base64,${PNG}` })
+  assert.equal(unknown.ok, false)
+  assert.match(unknown.message, /depth/)
+
+  const badInvert = normalizeControl({ mode: 'depth', image: `data:image/png;base64,${PNG}`, invert: 'yes' })
+  assert.equal(badInvert.ok, false)
+  assert.equal(badInvert.code, 'invalid_request')
+
+    // 总闸关闭：任何来源携带 control 都在入队阶段被拒绝。
+    LIMITS.controlEnabled = false
+    const disabled = normalizeControl({
+      mode: 'depth',
+      image: `data:image/png;base64,${PNG}`,
+    })
+    assert.equal(disabled.ok, false)
+    assert.equal(disabled.code, 'capability_missing')
+  } finally {
+    LIMITS.controlEnabled = previousEnabled
+  }
+})
 
 try {
   await check('pause preserves running, resume dispatches and reorder validates queued only', async () => {

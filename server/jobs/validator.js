@@ -131,6 +131,15 @@ function normalizeControlNumber(value, spec, fallback) {
  */
 export function normalizeControl(request) {
   if (request === undefined || request === null || request === '') return { ok: true, value: null }
+  // 功能总闸关闭时，任何来源（UI / MCP / 直接 API）携带 control 都直接拒绝，
+  // 与客户端隐藏入口保持同一口径，避免站在队列里才发现不支持。
+  if (LIMITS.controlEnabled !== true) {
+    return {
+      ok: false,
+      code: 'capability_missing',
+      message: '结构控制（ControlNet）当前版本已暂时关闭',
+    }
+  }
   if (typeof request !== 'object' || Array.isArray(request)) {
     return { ok: false, code: 'invalid_request', message: 'control 必须是对象' }
   }

@@ -9,7 +9,7 @@
  * @module server/routes/local-gpu
  */
 
-import { ROUTES, TIMEOUTS } from '../../shared/contract.js'
+import { LIMITS, ROUTES, TIMEOUTS } from '../../shared/contract.js'
 import { localGpuModelKeyOf } from '../../shared/local-gpu-assets.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 import {
@@ -192,6 +192,11 @@ export function createLocalGpuRoutes({ appConfig = null, log = null, setup = nul
       path: ROUTES.localGpuControlNet.path,
       method: [ROUTES.localGpuControlNet.method, ROUTES.localGpuControlNetAction.method],
       async handler(req, res) {
+        // 结构控制总闸关闭时，权重状态查询与准备入口一并停用，
+        // 避免面板隐藏后仍有后台接口在拉取 / 下载 2.5 GB 权重。
+        if (LIMITS.controlEnabled !== true) {
+          return sendError(res, 404, 'capability_missing', '结构控制（ControlNet）当前版本已暂时关闭')
+        }
         if (!setup || typeof setup.prepareControlNet !== 'function') {
           return sendError(res, 404, 'invalid_request', '当前运行模式不支持准备本机 ControlNet')
         }

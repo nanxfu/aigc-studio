@@ -2,6 +2,14 @@
 
 ## 未发布
 
+### 发版前临时关闭结构控制入口（2026-12-05）
+
+- 在 `shared/contract.js` 增加功能总闸 `LIMITS.controlEnabled`，当前为 `false`：左栏结构控制面板、工坊「作为深度控图」入口一并隐藏；客户端预检、宿主 `normalizeControl`、Worker 请求校验、本机权重准备接口同时拒绝 `control` 载荷（`capability_missing`）。
+- 关闭期间旧会话 / 草稿中残留的控制图在装载时直接丢弃（含多作品草稿与空白草稿），避免面板隐藏后用户无法移除、每次生成都被拦下。
+- 同时修正左栏「未提交修改」圆点：改为与干净基准的 `control` 指纹比较，提交成功后圆点会熄灭（此前只要挂着控制图就常亮）。
+- 恢复方式：仅把 `LIMITS.controlEnabled` 改回 `true` 并重新生成 `worker/contract.json`、重新构建前端，不做任何分支逻辑改动。待后续集中修复：队列重启丢控制图（`server/jobs/store.js` 的 `JOB_FIELDS` 缺 `control`）、工坊深度图 `source` 非图片 URL 导致切模式失败、控制图 128px 下限两端校验、已入队失败任务改走宿主 `retry(id)`。
+- 验证：`test:client` 44/44、`test:host` 67/67、contract 6/6、Worker 825 通过，`npm run build:web` 通过。
+
 ### 性能统计本机 GPU 归因修复（2026-12-05）
 
 - 修复本机 GPU 生图在「性能与统计」中显示「其他」接近 100%：协议桥此前只回传 `load_seconds`，未把 sd-server 的逐张生成耗时写入 `results[].seconds`，导致账本 `inferMs=0`，而前端只能把总耗时余量归入 `other`。

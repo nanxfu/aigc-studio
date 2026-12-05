@@ -11,6 +11,7 @@ import React from 'react'
 import { request, routePath } from '../../api.js'
 import {
   CONTROL_MODES,
+  controlFeatureEnabled,
   controlDefaultsOf,
   controlStateOf,
   renderControlImage,
@@ -59,7 +60,7 @@ export function ControlSection({
   const mode = current?.mode || (availableModes.includes(preferredMode) ? preferredMode : availableModes[0])
 
   React.useEffect(() => {
-    if (provider !== 'local-gpu' || !preset || preset.supportsControlNet !== true) return undefined
+    if (!controlFeatureEnabled() || provider !== 'local-gpu' || !preset || preset.supportsControlNet !== true) return undefined
     let alive = true
     request(`${routePath('localGpuControlNet')}?presetId=${encodeURIComponent(preset.id || '')}`, { method: 'GET' })
       .then((result) => {
@@ -69,7 +70,7 @@ export function ControlSection({
     return () => { alive = false }
   }, [provider, preset?.id, preset?.supportsControlNet])
 
-  if (!preset || preset.supportsControlNet !== true) return null
+  if (!controlFeatureEnabled() || !preset || preset.supportsControlNet !== true) return null
 
   async function prepareWeight() {
     setWeightBusy(true)

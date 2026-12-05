@@ -778,6 +778,13 @@ def validate_generate_spec(  # noqa: ANN001
     if not isinstance(spec, dict):
         raise RequestError("请求体必须是 JSON 对象")
 
+    # 结构控制总闸：Host 通过契约下发 ``limits.control.enabled``；关闭时任何
+    # control 载荷都在入队阶段拒绝，与 Host 的 ``normalizeControl`` 保持同一口径。
+    if spec.get("control") is not None:
+        control_limits = limits_for("control")
+        if isinstance(control_limits, dict) and control_limits.get("enabled") is False:
+            raise RequestError("结构控制（ControlNet）当前版本已暂时关闭")
+
     tool = normalize_tool(spec)
     _validate_reference_shapes(spec, tool)
     hires_fix_raw = spec.get("hiresFix")

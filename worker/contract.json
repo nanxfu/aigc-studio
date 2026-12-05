@@ -5,6 +5,7 @@
       "min": 0
     },
     "control": {
+      "enabled": false,
       "end": {
         "default": 0.85,
         "max": 1,

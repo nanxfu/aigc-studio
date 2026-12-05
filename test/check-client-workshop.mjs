@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict'
 
-import { WORKSHOP } from '../shared/contract.js'
+import { LIMITS, WORKSHOP } from '../shared/contract.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { SCENE_SAMPLES } from './helpers/workshop-samples.mjs'
 import { toolsForScene } from '../web/logic/workshopPerception.js'
@@ -2536,7 +2536,7 @@ await check('M4.2e 空间滤镜：本机深度→即时预览→应用落盘 dep
   const client = await createTestClient({ now: NOW, responses, testBuild: true, canvas: true })
   try {
     const mounted = workshopProps(client, {
-        gallery: [sourceEntry],
+      gallery: [sourceEntry],
       initialEntry: sourceEntry,
       props: {
         initialTool: 'depth-fx',
@@ -2566,6 +2566,20 @@ await check('M4.2e 空间滤镜：本机深度→即时预览→应用落盘 dep
     assert.equal(depthCalls, 1, '点计算深度应只跑一次本机模型')
     assert.equal(nodesByClass(tree, 'ofs-workshop-depth-state')[0].props['data-ready'], 'true')
     assert.equal(nodesByClass(tree, 'ofs-workshop-spatial-layer')[0].props['data-mode'], 'fog')
+    // Phase 2A：深度就绪后提供「作为姿势深度控图」动作，把同一份深度直接交给结构控制槽；
+    // 结构控制总闸关闭时该入口必须隐藏（发版前临时关闭，恢复只改 LIMITS.controlEnabled）。
+    if (LIMITS.controlEnabled === true) {
+      assert.equal(countByClass(tree, 'ofs-workshop-depth-control'), 1, '深度就绪后应出现深度控图动作')
+      const controlCalls = []
+      mounted.props.actions.useDepthAsControl = (input) => { controlCalls.push(input); return true }
+      nodesByClass(tree, 'ofs-workshop-depth-control')[0].props.onClick()
+      await client.settle()
+      assert.equal(controlCalls.length, 1, '点深度控图应只调用一次交接动作')
+      assert.equal(controlCalls[0]?.depth?.width, depth.width, '交接的必须是工坊已算好的同一份深度场')
+      assert.equal(controlCalls[0]?.depth?.height, depth.height)
+    } else {
+      assert.equal(countByClass(tree, 'ofs-workshop-depth-control'), 0, '总闸关闭时工坊不应出现深度控图入口')
+    }
     nodesByClass(tree, 'ofs-workshop-apply')[0].props.onClick()
     await client.settle()
     const saveReq = client.requests.find((item) => item.path === '/api/workshop/save')

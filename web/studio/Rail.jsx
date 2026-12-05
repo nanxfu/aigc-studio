@@ -32,6 +32,7 @@ import { formSectionChangesOf, styleLoraChangedOf } from '../logic/form.js'
 import { formatText } from '../logic/format.js'
 import { presetLabelOf } from '../logic/generate.js'
 import { referenceListOf } from '../logic/reference.js'
+import { controlFeatureEnabled, controlFingerprintOf } from '../logic/control.js'
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
 import { FrameSection } from './rail/FrameSection.jsx'
@@ -142,6 +143,18 @@ export function Rail(props) {
     }
   })()
   const styleChanged = Boolean(draftActive && typeof cleanBaseline === 'string' && cleanBaseline && styleLoraChangedOf(fields, cleanBaseline))
+  // 结构控制的「未提交修改」点：与干净基准里的 control 指纹比较，
+  // 而不是「有图就亮」——提交成功后同一张控制图仍是基准的一部分，圆点应熄灭。
+  const controlChanged = (() => {
+    if (!controlFeatureEnabled() || !fields.control) return false
+    if (typeof cleanBaseline !== 'string' || !cleanBaseline) return false
+    try {
+      const base = JSON.parse(cleanBaseline)
+      return controlFingerprintOf(fields.control) !== String(base.control || '')
+    } catch {
+      return false
+    }
+  })()
   const startNewCreation = typeof newCreation === 'function' ? newCreation : () => {}
   // 受限模型（gated）预检：未配置 HF Token 时，生成一定会失败；在左栏直接给出可执行提示。
   const gatedTokenMissing = Boolean(
@@ -322,7 +335,7 @@ export function Rail(props) {
           disabled={Boolean(sending || locked)}
           busy={Boolean(actions && actions.referenceUploading)}
           provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}
-          changed={Boolean(fields.control)}
+          changed={controlChanged}
           actions={{ setControl, clearControl }}
         />
 

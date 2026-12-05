@@ -185,6 +185,10 @@ export function clientPath(route) {
  * 值是"钳制边界"而不是"校验报错边界"：越界一律自动校正，见 docs/SPEC.md §2.2。
  */
 export const LIMITS = {
+  // 功能总闸：`false` 时整条 SDXL ControlNet Union 结构控制链路对用户不可见，
+  // 面板 / 工坊入口隐藏、客户端预检与宿主入队同时拒绝。发版前临时关闭用；
+  // 恢复时只改这一个布尔值，不做任何分叉逻辑。
+  controlEnabled: false,
   prompt: { maxChars: 2000 },
   negativePrompt: { maxChars: 1000 },
   width: { min: 256, max: 3072, step: 8 },
@@ -1659,6 +1663,8 @@ export function daemonContract() {
       // 便于 Worker 侧按同一份资产下载并校验，不另造第二份清单。
       control: {
         ...LIMITS.control,
+        // 总闸同步给 Worker：关闭时远端在入队阶段就拒绝 control，不进入模型加载。
+        enabled: LIMITS.controlEnabled === true,
         weights: {
           repo: 'xinsir/controlnet-union-sdxl-1.0',
           revision: SDXL_CONTROLNET_UNION_PROMAX.revision,

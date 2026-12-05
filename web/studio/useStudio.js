@@ -65,7 +65,7 @@ import { modePresetCandidateOf, providerNameKeyOf, variantRequestOf } from '../l
 import { referenceItemOf, referenceListOf, referencePathsOf, referenceUrlOf, supportsReferenceOf } from '../logic/reference.js'
 import { pixelsFromDepth } from '../logic/depthFx.js'
 import { pixelsToDataUrl } from './workshop/pixels.js'
-import { supportsControlNetOf } from '../logic/control.js'
+import { controlFeatureEnabled, supportsControlNetOf } from '../logic/control.js'
 import { readStudioDrafts, readStudioSession, writeStudioDrafts, writeStudioSession } from './sessionSnapshot.js'
 import { getStudioDomNode, getStudioDomRect } from './studioDomRefs.js'
 import { useChatThread } from './hooks/useChatThread.js'
@@ -1605,6 +1605,7 @@ export function useStudio(props) {
    * @returns {boolean} 是否成功写入结构控制槽
    */
   function useDepthAsControl({ depth, name = '', presetId = '' } = {}) {
+    if (!controlFeatureEnabled()) return false
     if (!depth || !depth.data || !depth.width || !depth.height) {
       ui.showToast(t('studio.control.depthMissing'))
       return false
