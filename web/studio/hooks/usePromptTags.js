@@ -103,6 +103,7 @@ export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaM
           mediaMode,
           activeLoras: lorasRef.current,
           affinity: affinityRef.current || undefined,
+          family,
         }),
       )
       if (!result || lintSequence.current !== id) return
@@ -116,7 +117,7 @@ export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaM
         lintTimer.current = null
       }
     }
-  }, [alive, lorasKey, mediaMode, prompt, style])
+  }, [alive, family, lorasKey, mediaMode, prompt, style])
 
   // 词库状态只问一次：拿到条数后 UI 才显示「内置 N 个标签」这类确定信息。
   React.useEffect(() => {

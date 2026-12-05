@@ -215,12 +215,14 @@ export function searchTagsRequest({ q, limit, style } = {}) {
  * `activeLoras` 与 `mediaMode` 是给自定义 LoRA 卡与视频工作台预留的动态插槽；
  * 当前主表单不传时按纯文生图处理。
  */
-export function lintTagsRequest({ text, style, mediaMode, activeLoras, affinity } = {}) {
+export function lintTagsRequest({ text, style, mediaMode, activeLoras, affinity, family } = {}) {
   const path = optionalRoutePath('tagsLint')
   if (!path) return missingRoute('tagsLint')
   const body = { text: typeof text === 'string' ? text : '' }
   if (typeof style === 'string' && style) body.style = style
   if (typeof mediaMode === 'string' && mediaMode) body.mediaMode = mediaMode
+  // `family` 决定是否计算 CLIP 75-token 预算：只有 SDXL 家族需要。
+  if (typeof family === 'string' && family) body.family = family
   if (Array.isArray(activeLoras) && activeLoras.length > 0) body.activeLoras = activeLoras
   if (affinity && typeof affinity === 'object') body.affinity = affinity
   return request(path, { method: 'POST', body: JSON.stringify(body) })
