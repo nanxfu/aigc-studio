@@ -39,7 +39,7 @@ import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
 import { normalizeHiresFix } from '../../../shared/hires-fix.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 
-import { enhancePromptRequest, previewRuntimePlan } from '../../api/resources.js'
+import { previewRuntimePlan } from '../../api/resources.js'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
 import { formatText } from '../../logic/format.js'
 import {
@@ -77,7 +77,6 @@ import {
   negativeLayersPatch,
   negativePromptOf,
   resolveNegativeLayers,
-  translateOutcomeOf,
 } from '../../logic/prompt.js'
 import {
   referenceAdd,
@@ -90,6 +89,20 @@ import {
   supportsReferenceOf,
 } from '../../logic/reference.js'
 import {
+  archiveBlankDraftList,
+  clearDraftTransition,
+  clearWorkDraftTransition,
+  discardPreviousDraftTransition,
+  discardSavedBlankDraftTransition,
+  openDraftTransition,
+  openPreviousDraftTransition,
+  parkDraftTransition,
+  replaceBlankDraftState,
+  restoreOriginalTransition,
+  restoreStudioFormSession,
+  sanitizePersistedForm,
+} from '../../logic/studioTransition.js'
+import {
   controlFeatureEnabled,
   controlModesOf,
   controlDefaultsOf,
@@ -97,17 +110,9 @@ import {
   isControlImageSource,
   supportsControlNetOf,
 } from '../../logic/control.js'
-import {
-  collectSelectedTweaks,
-  isRefineApplied,
-  markAppliedRefineOptions,
-  normalizeRefineGroups,
-  refineSeparator,
-  toggleRefineSelection,
-  toggleRefineTerm,
-} from '../../logic/refine.js'
 import { DEFAULT_RATIOS, ratioToSize } from '../presets.js'
 import { matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
+import { usePromptRefine } from './usePromptRefine.js'
 
 const EMPTY_FORM = {
   prompt: '',
@@ -151,15 +156,6 @@ const SAVED_MODE_PRESET_PREFIX = 'aigc_studio_mode_preset:'
  * 否则旧会话里只挂了控制图、没写提示词的空白草稿会在启动时恢复出来，
  * 而面板已隐藏、用户无法移除，只能被预检永久拦下。
  */
-function sanitizePersistedForm(value) {
-  if (!value || typeof value !== 'object' || controlFeatureEnabled()) return value
-  return { ...value, control: null }
-}
-
-function sanitizeBlankDraft(entry) {
-  if (!entry || typeof entry !== 'object' || !entry.form) return entry
-  return { ...entry, form: sanitizePersistedForm(entry.form) }
-}
 
 function readSavedPreset(provider) {
   if (!provider || typeof window === 'undefined' || !window.localStorage) return ''
@@ -239,97 +235,34 @@ export function useStudioForm({
   const { presets, defaultPreset } = preset
   const localGpuPresetKey = Array.isArray(localGpuPresets) ? localGpuPresets.join(',') : ''
   const saved = initialSession && typeof initialSession === 'object' ? initialSession : null
-  const [form, setForm] = React.useState(() => {
-    if (!initialPrompt && saved && saved.form && typeof saved.form === 'object') {
-      // 总闸关闭后控制面板会隐藏；旧会话 / 草稿里残留的控制图用户已无从移除，
-      // 若继续保留会让每次生成都被预检拦下，因此装载时直接丢弃。
-      return sanitizePersistedForm({ ...EMPTY_FORM, ...saved.form })
-    }
-    return {
-      ...EMPTY_FORM,
-      prompt: initialPrompt,
-    }
-  })
-  const [refineGroups, setRefineGroups] = React.useState([])
-  const [refineSource, setRefineSource] = React.useState('')
-  const [refineOriginPrompt, setRefineOriginPrompt] = React.useState('')
-  const [refineSelectedIds, setRefineSelectedIds] = React.useState([])
-  const [refineNotice, setRefineNotice] = React.useState(null)
-  const [enhancing, setEnhancing] = React.useState(false)
-  const [mergingRefine, setMergingRefine] = React.useState(false)
-  const [translating, setTranslating] = React.useState(false)
+  const restoredSession = React.useMemo(
+    () => restoreStudioFormSession({ saved, initialPrompt, emptyForm: EMPTY_FORM }),
+    // 仅在首次挂载时按初始快照初始化状态，与原有 useState lazy initializer 语义一致。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+  const [form, setForm] = React.useState(() => restoredSession.form)
   const [runtimeSizePolicy, setRuntimeSizePolicy] = React.useState(null)
-  // 干净基准快照：最近一次「生成提交 / 从作品回填 / 新建创作 / 初始预设同步」时的表单，
-  // 与当前表单不一致即为 dirty（dirty 现在意味着「有一次要被托管的未提交修改」）。
-  const [cleanBaseline, setCleanBaseline] = React.useState(() => (
-    !initialPrompt && saved && typeof saved.cleanBaseline === 'string' ? saved.cleanBaseline : ''
-  ))
-  // 参数来源作品：当前表单是哪张作品的原始参数；同时充当「还原原图」的还原目标。
-  const [origin, setOrigin] = React.useState(() => (
-    !initialPrompt && saved && saved.origin && typeof saved.origin === 'object' ? saved.origin : null
-  ))
-  // 多作品左栏表单草稿表：按作品 path 独立存放未提交的参数/提示词草稿，互不覆盖。
-  const [workFormDrafts, setWorkFormDrafts] = React.useState(() => (
-    !initialPrompt && saved && saved.workFormDrafts && typeof saved.workFormDrafts === 'object'
-      ? lruWorkFormDrafts(Object.fromEntries(
-          Object.entries(saved.workFormDrafts).map(([key, entry]) => [
-            key,
-            entry && typeof entry === 'object' ? { ...entry, form: sanitizePersistedForm(entry.form) } : entry,
-          ]),
-        ))
-      : {}
-  ))
-  // 旧会话里的当前表单是否就是「刚提交的干净版本」：基准缺失时不能当作已提交，
-  // 否则会把用户恢复上来的空白草稿误删。
-  const savedFormClean = Boolean(saved && typeof saved.cleanBaseline === 'string' && saved.cleanBaseline
-    && !isFormDirty(saved.form, saved.cleanBaseline))
-  // 纯空白画布草稿槽（origin 为 null 时使用）。
-  const [blankDraft, setBlankDraft] = React.useState(() => (
-    !initialPrompt && hasBlankDraftContent(saved?.blankDraft?.form)
-      && formSnapshotOf(saved.blankDraft.form) !== saved.blankDraft.baseline
-      // 只差执行参数的副本没有创作价值，恢复时直接丢弃。
-      && !isExecutionOnlyChange(saved.blankDraft.form, saved.blankDraft.baseline)
-      // 当前表单就是刚提交的干净版本时，同提示词的空白草稿（哪怕只是画幅 / 精度不同）
-      // 已被这次提交取代，不再恢复成「保留的草稿」。
-      && !(!saved.origin && savedFormClean
-        && draftIdentityOf(saved.blankDraft.form) === draftIdentityOf(saved.form))
-      && !(!saved.origin && saved.blankDraft.editing === true
-        && formSnapshotOf(saved.blankDraft.form) === saved.cleanBaseline
-        && formSnapshotOf(saved.blankDraft.form) === formSnapshotOf(saved.form))
-      ? sanitizeBlankDraft(saved.blankDraft)
-      : null
-  ))
-  const [previousBlankDrafts, setPreviousBlankDrafts] = React.useState(() => {
-    if (initialPrompt || !Array.isArray(saved?.previousBlankDrafts)) return []
-    const seen = new Set(blankDraft ? [draftIdentityOf(blankDraft.form)] : [])
-    if (!saved.origin && savedFormClean) {
-      // 已提交的当前内容不再是草稿：同提示词的历史副本一并丢弃。
-      seen.add(draftIdentityOf(saved.form))
-    }
-    return saved.previousBlankDrafts
-      .map(sanitizeBlankDraft)
-      .filter(entry => {
-        if (!hasBlankDraftContent(entry?.form)) return false
-        if (formSnapshotOf(entry.form) === entry.baseline) return false
-        if (isExecutionOnlyChange(entry.form, entry.baseline)) return false
-        const identity = draftIdentityOf(entry.form)
-        if (seen.has(identity)) return false
-        seen.add(identity)
-        return true
-      })
-      .slice(0, MAX_PREVIOUS_BLANK_DRAFTS)
-  })
+  // 干净基准快照、参数来源作品、多作品表单草稿表与空白画布草稿统一由 studioTransition 恢复。
+  const [cleanBaseline, setCleanBaseline] = React.useState(() => restoredSession.cleanBaseline)
+  const [origin, setOrigin] = React.useState(() => restoredSession.origin)
+  const [workFormDrafts, setWorkFormDrafts] = React.useState(() => restoredSession.workFormDrafts)
+  const [blankDraft, setBlankDraft] = React.useState(() => restoredSession.blankDraft)
+  const [previousBlankDrafts, setPreviousBlankDrafts] = React.useState(() => restoredSession.previousBlankDrafts)
   const previousBlankDraftsRef = React.useRef(previousBlankDrafts)
   previousBlankDraftsRef.current = previousBlankDrafts
   // 事件回调里要读最新表单（不依赖渲染闭包），异步动作与快照计算都用它。
   const formRef = React.useRef(form)
   formRef.current = form
-  const refineOriginPromptRef = React.useRef(refineOriginPrompt)
-  refineOriginPromptRef.current = refineOriginPrompt
-  const refineGroupsRef = React.useRef(refineGroups)
-  refineGroupsRef.current = refineGroups
-  const refineSelectedIdsRef = React.useRef(refineSelectedIds)
-  refineSelectedIdsRef.current = refineSelectedIds
+  const { clearRefineState, ...refineApi } = usePromptRefine({
+    t,
+    isEn,
+    alive,
+    ui,
+    formPrompt: form.prompt,
+    formRef,
+    patchForm,
+  })
   const cleanBaselineRef = React.useRef(cleanBaseline)
   cleanBaselineRef.current = cleanBaseline
   /** 表单 updater 是纯函数：只登记待同步的干净基准，真正 setState 放到提交后的 effect。 */
@@ -530,18 +463,6 @@ export function useStudioForm({
     cleanBaselineRef.current = pending
     setCleanBaseline(pending)
   }, [form])
-
-  /** 清空润色关联态（切换作品 / 新建创作 / 切换工作区时一并清理）。 */
-  function clearRefineState() {
-    refineOriginPromptRef.current = ''
-    refineGroupsRef.current = []
-    refineSelectedIdsRef.current = []
-    setRefineGroups([])
-    setRefineSource('')
-    setRefineOriginPrompt('')
-    setRefineSelectedIds([])
-    setRefineNotice(null)
-  }
 
   /** 表单补丁统一入口：负向层数据与展示文本在这里保持同步。 */
   function patchForm(partial) {
@@ -1049,231 +970,102 @@ export function useStudioForm({
     return Boolean(key && workFormDraftsRef.current[key] && workFormDraftsRef.current[key].form)
   }
 
+  function snapshotFormState() {
+    return {
+      form: formRef.current,
+      cleanBaseline: cleanBaselineRef.current,
+      origin: originRef.current,
+      workFormDrafts: workFormDraftsRef.current,
+      blankDraft: blankDraftRef.current,
+      previousBlankDrafts: previousBlankDraftsRef.current,
+    }
+  }
+
+  function commitFormState(next) {
+    if (next.form !== formRef.current) {
+      formRef.current = next.form
+      setForm(next.form)
+    }
+    if (next.cleanBaseline !== cleanBaselineRef.current) {
+      cleanBaselineRef.current = next.cleanBaseline
+      setCleanBaseline(next.cleanBaseline)
+    }
+    if (next.origin !== originRef.current) {
+      originRef.current = next.origin
+      setOrigin(next.origin)
+    }
+    if (next.workFormDrafts !== workFormDraftsRef.current) {
+      workFormDraftsRef.current = next.workFormDrafts
+      setWorkFormDrafts(next.workFormDrafts)
+    }
+    if (next.blankDraft !== blankDraftRef.current) {
+      blankDraftRef.current = next.blankDraft
+      setBlankDraft(next.blankDraft)
+    }
+    if (next.previousBlankDrafts !== previousBlankDraftsRef.current) {
+      previousBlankDraftsRef.current = next.previousBlankDrafts
+      setPreviousBlankDrafts(next.previousBlankDrafts)
+    }
+  }
+
   function archiveBlankDraft(entry) {
-    if (!hasBlankDraftContent(entry?.form)) return
-    const identity = draftIdentityOf(entry.form)
-    const next = [{ ...entry, editing: false }, ...previousBlankDraftsRef.current
-      .filter(item => draftIdentityOf(item.form) !== identity)]
-      .slice(0, MAX_PREVIOUS_BLANK_DRAFTS)
+    const next = archiveBlankDraftList(previousBlankDraftsRef.current, entry)
+    if (next === previousBlankDraftsRef.current) return
     previousBlankDraftsRef.current = next
     setPreviousBlankDrafts(next)
   }
 
-  // 同一份内容只属于一个槽位；恢复或编辑到历史快照时一并移除旧副本。
   function replaceBlankDraft(entry) {
-    const next = hasBlankDraftContent(entry?.form) ? entry : null
-    blankDraftRef.current = next
-    setBlankDraft(next)
-    if (!next) return
-    const identity = draftIdentityOf(next.form)
-    const previous = previousBlankDraftsRef.current
-    const remaining = previous.filter(item => draftIdentityOf(item.form) !== identity)
-    if (remaining.length === previous.length) return
-    previousBlankDraftsRef.current = remaining
-    setPreviousBlankDrafts(remaining)
+    commitFormState(replaceBlankDraftState(snapshotFormState(), entry))
   }
 
-  /**
-   * 托管当前未提交修改：
-   *  - 来自作品时写入 `workFormDrafts[origin.path]`，不同作品互不覆盖；
-   *  - 空白新建画布时写入 `blankDraft`。
-   */
   function parkDraft() {
-    const currentOrigin = originRef.current
-    const baseline = cleanBaselineRef.current
-    const isDirty = isFormDirty(formRef.current, baseline)
-    if (currentOrigin && currentOrigin.path) {
-      if (!isDirty) return workFormDraftsRef.current[currentOrigin.path] || null
-      const nextEntry = {
-        source: currentOrigin,
-        form: formRef.current,
-        baseline,
-        changed: formDraftChangesOf(formRef.current, baseline),
-        lastTouchedAt: Date.now(),
-      }
-      const nextDrafts = lruWorkFormDrafts({
-        ...workFormDraftsRef.current,
-        [currentOrigin.path]: nextEntry,
-      })
-      workFormDraftsRef.current = nextDrafts
-      setWorkFormDrafts(nextDrafts)
-      return nextEntry
-    }
-    const prevBlank = blankDraftRef.current
-    const parked = prevBlank && prevBlank.editing === true
-    if (!hasBlankDraftContent(formRef.current)) {
-      if (parked) replaceBlankDraft(null)
-      return parked ? null : prevBlank
-    }
-    if (!isDirty && !parked) return prevBlank
-    const nextBlank = {
-      ...parkDraftOf(prevBlank, null, formRef.current),
-      baseline: baseline || (prevBlank && prevBlank.baseline) || '',
-    }
-    if (prevBlank && !parked && formSnapshotOf(prevBlank.form) !== formSnapshotOf(nextBlank.form)) {
-      archiveBlankDraft(prevBlank)
-    }
-    replaceBlankDraft(nextBlank)
-    return nextBlank
+    const res = parkDraftTransition(snapshotFormState())
+    commitFormState(res.state)
+    return res.parked
   }
 
-  /**
-   * 点最左端新建画布卡：先把当前作品的未提交改动托管进它自己的草稿槽，
-   * 若存在空白画布草稿则恢复它，否则返回 false 交由调用方进入干净空白画布。
-   */
   function openDraft() {
     ui?.dismissHandoffReceipt?.()
-    const currentOrigin = originRef.current
-    if (currentOrigin && currentOrigin.path && isFormDirty(formRef.current, cleanBaselineRef.current)) {
-      parkDraft()
-    }
-    const prevBlank = blankDraftRef.current
-    if (prevBlank && prevBlank.form) {
-      if (!currentOrigin && !prevBlank.editing && isFormDirty(formRef.current, cleanBaselineRef.current)
-        && formSnapshotOf(formRef.current) !== formSnapshotOf(prevBlank.form)) {
-        archiveBlankDraft({ form: formRef.current, baseline: cleanBaselineRef.current, editing: false })
-      }
-      const fallbackBaseline = formSnapshotOf(
-        applyNegativePatch(prevBlank.form, newCreationPatch(prevBlank.form, activePreset)),
-      )
-      const baseline = typeof prevBlank.baseline === 'string' && prevBlank.baseline
-        ? prevBlank.baseline
-        : fallbackBaseline
-      const nextBlank = { ...prevBlank, editing: true }
-      formRef.current = prevBlank.form
-      cleanBaselineRef.current = baseline
-      originRef.current = null
-      setForm(prevBlank.form)
-      setCleanBaseline(baseline)
-      setOrigin(null)
-      replaceBlankDraft(nextBlank)
-      return true
-    }
-    if (!currentOrigin && hasBlankDraftContent(formRef.current) && isFormDirty(formRef.current, cleanBaselineRef.current)) {
-      const baseline = cleanBaselineRef.current
-      const nextBlank = {
-        ...parkDraftOf(null, null, formRef.current),
-        baseline,
-        editing: true,
-      }
-      replaceBlankDraft(nextBlank)
-      return true
-    }
-    return false
+    const res = openDraftTransition(snapshotFormState(), { activePreset })
+    commitFormState(res.state)
+    return res.opened
   }
 
   function openPreviousDraft(index) {
-    const target = previousBlankDraftsRef.current[index]
-    if (!target?.form) return false
-    parkDraft()
-    archiveBlankDraft(blankDraftRef.current)
-    const signature = formSnapshotOf(target.form)
-    const remaining = previousBlankDraftsRef.current.filter(entry => formSnapshotOf(entry.form) !== signature)
-    previousBlankDraftsRef.current = remaining
-    setPreviousBlankDrafts(remaining)
-    const active = { ...target, editing: true }
-    replaceBlankDraft(active)
-    return openDraft()
+    ui?.dismissHandoffReceipt?.()
+    const res = openPreviousDraftTransition(snapshotFormState(), index, { activePreset })
+    commitFormState(res.state)
+    return res.opened
   }
 
-  /** 放弃当前保存槽里的空白草稿；正在编辑的草稿不走这张卡，避免误删输入。 */
   function discardSavedBlankDraft() {
-    const current = blankDraftRef.current
-    if (!current || current.editing === true) return false
-    blankDraftRef.current = null
-    setBlankDraft(null)
-    return true
+    const res = discardSavedBlankDraftTransition(snapshotFormState())
+    commitFormState(res.state)
+    return res.discarded
   }
 
-  /** 放弃历史列表中的一份空白草稿，只移除这一份，不影响当前画布。 */
   function discardPreviousDraft(index) {
-    const target = previousBlankDraftsRef.current[index]
-    if (!target) return false
-    const next = previousBlankDraftsRef.current.filter((_, position) => position !== index)
-    previousBlankDraftsRef.current = next
-    setPreviousBlankDrafts(next)
-    return true
+    const res = discardPreviousDraftTransition(snapshotFormState(), index)
+    commitFormState(res.state)
+    return res.discarded
   }
 
-  /** 清空当前焦点的草稿槽（提交成功时只清当前作品/空白画布的草稿，不动其它作品）。 */
   function clearDraft() {
-    const currentOrigin = originRef.current
-    if (currentOrigin && currentOrigin.path && workFormDraftsRef.current[currentOrigin.path]) {
-      const nextDrafts = { ...workFormDraftsRef.current }
-      delete nextDrafts[currentOrigin.path]
-      workFormDraftsRef.current = nextDrafts
-      setWorkFormDrafts(nextDrafts)
-    }
-    // 提交成功意味着这段提示词已经有产物：同提示词的空白草稿（含只差精度 / 画幅 /
-    // 种子的历史副本）都不再是「未提交草稿」，一并清掉，避免任务卡旁边堆一串草稿卡。
-    const identity = draftIdentityOf(formRef.current)
-    const hasIdentity = (entry) => Boolean(entry?.form) && draftIdentityOf(entry.form) === identity
-    if (blankDraftRef.current && (blankDraftRef.current.editing
-      || hasIdentity(blankDraftRef.current))) {
-      blankDraftRef.current = null
-      setBlankDraft(null)
-    }
-    const previous = previousBlankDraftsRef.current
-    const remaining = previous.filter(entry => !hasIdentity(entry))
-    if (remaining.length !== previous.length) {
-      previousBlankDraftsRef.current = remaining
-      setPreviousBlankDrafts(remaining)
-    }
+    const res = clearDraftTransition(snapshotFormState())
+    commitFormState(res.state)
   }
 
-  /** 按路径清空某张作品的左栏表单草稿（胶片条圆点 / 版本面板清空按钮调用）。 */
   function clearWorkDraft(path) {
-    const key = typeof path === 'string' ? path.trim() : ''
-    if (!key) return false
-    const hadStored = Boolean(workFormDraftsRef.current[key])
-    if (hadStored) {
-      const nextDrafts = { ...workFormDraftsRef.current }
-      delete nextDrafts[key]
-      workFormDraftsRef.current = nextDrafts
-      setWorkFormDrafts(nextDrafts)
-    }
-    const currentOrigin = originRef.current
-    if (currentOrigin && currentOrigin.path === key && isFormDirty(formRef.current, cleanBaselineRef.current)) {
-      const patch = originalPatchOf(currentOrigin)
-      if (patch) {
-        const next = applyNegativePatch(formRef.current, { ...patch, references: [] })
-        const nextBaseline = formSnapshotOf(next)
-        formRef.current = next
-        cleanBaselineRef.current = nextBaseline
-        setForm(next)
-        setCleanBaseline(nextBaseline)
-      }
-      return true
-    }
-    return hadStored
+    const res = clearWorkDraftTransition(snapshotFormState(), path)
+    commitFormState(res.state)
+    return res.cleared
   }
 
-  /**
-   * 还原原图（§6.1.5）：恢复来源作品的原始参数、清掉该作品的草稿，回到干净基准。
-   *
-   * 参考图槽属于被放弃的那份草稿，一并清空（来源作品的参数里没有槽位）。
-   *
-   * 返回来源作品（供组合层切回该作品的预览焦点）；没有可还原的来源时返回 null。
-   */
   function restoreOriginal() {
-    const source = originRef.current
-    const patch = originalPatchOf(source)
-    if (!patch) return null
-    const next = applyNegativePatch(formRef.current, { ...patch, references: [] })
-    const nextBaseline = formSnapshotOf(next)
-    formRef.current = next
-    cleanBaselineRef.current = nextBaseline
-    originRef.current = source
-    setForm(next)
-    setCleanBaseline(nextBaseline)
-    setOrigin(source)
-    if (source && source.path && workFormDraftsRef.current[source.path]) {
-      const nextDrafts = { ...workFormDraftsRef.current }
-      delete nextDrafts[source.path]
-      workFormDraftsRef.current = nextDrafts
-      setWorkFormDrafts(nextDrafts)
-    }
-    return source
+    const res = restoreOriginalTransition(snapshotFormState())
+    commitFormState(res.state)
+    return res.source
   }
 
   // 实时托管：
@@ -1506,184 +1298,6 @@ export function useStudioForm({
     })
   }
 
-  function dismissRefineNotice() {
-    setRefineNotice(null)
-  }
-
-  async function enhance(options = {}) {
-    if (enhancing || mergingRefine) return
-    const action = options && options.action === 'refresh' ? 'refresh' : 'initial'
-    const currentPrompt = formRef.current.prompt
-    if (!currentPrompt.trim()) {
-      ui.showToast(t('studio.promptHint'))
-      return
-    }
-    setRefineNotice(null)
-    setEnhancing(true)
-    try {
-      const result = await alive(enhancePromptRequest({
-        prompt: currentPrompt,
-        presetId: formRef.current.presetId,
-        cfg: formRef.current.cfg,
-        locale: isEn ? 'en' : 'zh',
-        action,
-      }))
-      if (!result) return
-      if (!result.ok) {
-        ui.fail(result.code, result.message)
-        return
-      }
-      const data = result.data || {}
-      if (data.note === 'llm_unconfigured') {
-        setRefineNotice({ kind: 'unconfigured', anchor: 'enhance' })
-        return
-      }
-      if (data.source !== 'model') {
-        ui.showToast(t(data.note === 'llm_content_filter' ? 'studio.enhance.contentFilter' : 'studio.enhance.unavailable'))
-        return
-      }
-      const groups = normalizeRefineGroups(data.groups)
-      const rewritten = typeof data.prompt === 'string' ? data.prompt.trim() : ''
-      if (action !== 'refresh' && !refineOriginPromptRef.current) {
-        refineOriginPromptRef.current = currentPrompt
-        setRefineOriginPrompt(currentPrompt)
-      }
-      if (action !== 'refresh' && rewritten) {
-        patchForm({ prompt: rewritten })
-      }
-      refineGroupsRef.current = groups
-      refineSelectedIdsRef.current = []
-      setRefineGroups(groups)
-      setRefineSource('model')
-      setRefineSelectedIds([])
-    } finally {
-      // 卸载时 alive 返回 null 会提前 return，这里保证按钮的 loading 状态一定复位。
-      setEnhancing(false)
-    }
-  }
-
-  /**
-   * 一键英译：把当前提示词交给宿主模型翻译。
-   *
-   * `note='llm_unconfigured'` 弹出引导去设置的气泡框；其余本地降级按「未翻译」提示，不改表单。
-   */
-  async function translate() {
-    if (translating || enhancing || mergingRefine) return
-    const currentPrompt = formRef.current.prompt
-    if (!currentPrompt.trim()) {
-      ui.showToast(t('studio.promptHint'))
-      return
-    }
-    setRefineNotice(null)
-    setTranslating(true)
-    try {
-      const result = await alive(enhancePromptRequest({
-        prompt: currentPrompt,
-        presetId: formRef.current.presetId,
-        locale: isEn ? 'en' : 'zh',
-        mode: 'translate',
-      }))
-      if (!result) return
-      if (!result.ok) {
-        ui.fail(result.code, result.message)
-        return
-      }
-      const outcome = translateOutcomeOf(result.data)
-      if (!outcome.ok) {
-        if (outcome.note === 'llm_unconfigured') {
-          setRefineNotice({ kind: 'unconfigured', anchor: 'translate' })
-          return
-        }
-        ui.showToast(t(outcome.note === 'llm_content_filter' ? 'studio.enhance.contentFilter' : 'studio.translate.local'))
-        return
-      }
-      patchForm({ prompt: outcome.prompt })
-      ui.showToast(t('studio.translate.done'))
-    } finally {
-      setTranslating(false)
-    }
-  }
-
-  /** 多选微调：点选/取消某个建议胶囊，只改勾选集合，不立刻改写提示词。 */
-  function toggleRefineOption(id) {
-    setRefineSelectedIds((prev) => {
-      const next = toggleRefineSelection(prev, id)
-      refineSelectedIdsRef.current = next
-      return next
-    })
-  }
-
-  /** 清空已勾选的微调方向。 */
-  function clearRefineSelection() {
-    refineSelectedIdsRef.current = []
-    setRefineSelectedIds([])
-  }
-
-  /** 将勾选的微调方向交给大模型语义揉合进当前提示词。 */
-  async function applyRefineTweaks() {
-    if (mergingRefine || enhancing) return
-    const selectedIds = refineSelectedIdsRef.current
-    const tweaks = collectSelectedTweaks(refineGroupsRef.current, selectedIds)
-    if (tweaks.length === 0) return
-    const currentPrompt = formRef.current.prompt
-    if (!currentPrompt.trim()) {
-      ui.showToast(t('studio.promptHint'))
-      return
-    }
-    setRefineNotice(null)
-    setMergingRefine(true)
-    try {
-      const result = await alive(enhancePromptRequest({
-        prompt: currentPrompt,
-        presetId: formRef.current.presetId,
-        cfg: formRef.current.cfg,
-        locale: isEn ? 'en' : 'zh',
-        action: 'merge',
-        tweaks,
-      }))
-      if (!result) return
-      if (!result.ok) {
-        ui.fail(result.code, result.message)
-        return
-      }
-      const data = result.data || {}
-      if (data.note === 'llm_unconfigured') {
-        setRefineNotice({ kind: 'unconfigured', anchor: 'enhance' })
-        return
-      }
-      const merged = typeof data.prompt === 'string' ? data.prompt.trim() : ''
-      if (data.source !== 'model' || !merged) {
-        ui.showToast(t('studio.enhance.unavailable'))
-        return
-      }
-      if (!refineOriginPromptRef.current) {
-        refineOriginPromptRef.current = currentPrompt
-        setRefineOriginPrompt(currentPrompt)
-      }
-      patchForm({ prompt: merged })
-      const nextGroups = markAppliedRefineOptions(refineGroupsRef.current, selectedIds)
-      refineGroupsRef.current = nextGroups
-      refineSelectedIdsRef.current = []
-      setRefineGroups(nextGroups)
-      setRefineSelectedIds([])
-    } finally {
-      setMergingRefine(false)
-    }
-  }
-
-  /** 一键还原到首次润色前的原文，并清理本轮润色状态。 */
-  function restoreRefineOrigin() {
-    const originText = refineOriginPromptRef.current
-    if (!originText) return
-    patchForm({ prompt: originText })
-    clearRefineState()
-  }
-
-  /** 旧短语拼接入口保留作纯兼容兜底。 */
-  function toggleRefine(term) {
-    patchForm({ prompt: toggleRefineTerm(form.prompt, term, refineSeparator(form.prompt)) })
-  }
-
   /** 灵感预设：提示词为空时直接填入（Rail 只在空提示词时展示这些入口）。 */
   function useInspiration(text) {
     const value = String(text ?? '').trim()
@@ -1835,29 +1449,7 @@ export function useStudioForm({
     applyCfg,
     resetSeed,
     applyIntent,
-    refineGroups: refineGroups.map((group) => ({
-      ...group,
-      options: group.options.map((option) => ({
-        ...option,
-        selected: refineSelectedIds.includes(option.id),
-        applied: Boolean(option.applied) || isRefineApplied(form.prompt, option.text),
-      })),
-    })),
-    refineSource,
-    refineOriginPrompt,
-    refineSelectedIds,
-    refineNotice,
-    dismissRefineNotice,
-    enhancing,
-    mergingRefine,
-    enhance,
-    translating,
-    translate,
-    toggleRefineOption,
-    clearRefineSelection,
-    applyRefineTweaks,
-    restoreRefineOrigin,
-    toggleRefine,
+    ...refineApi,
     useInspiration,
     applyInspirationItem,
   }
