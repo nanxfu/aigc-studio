@@ -222,11 +222,43 @@
   letter-spacing: normal;
 }
 
+.ofs-model-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .ofs-model-head span:last-child {
   color: var(--ofs-ink-3);
   font-size: 11px;
   font-weight: 500;
   letter-spacing: .02em;
+}
+
+.ofs-model-exp-toggle {
+  appearance: none;
+  padding: 2px 7px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ofs-ink-3);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.ofs-model-exp-toggle:hover {
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-2);
+}
+
+.ofs-model-exp-toggle.is-on {
+  border-color: var(--ofs-accent-soft-border);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-accent);
 }
 
 .ofs-model-tabs {
@@ -599,6 +631,11 @@
   color: var(--ofs-ink-3);
 }
 
+.ofs-model-tags > .ofs-model-experimental {
+  color: var(--ofs-warn, var(--ofs-ink-2));
+  font-weight: 550;
+}
+
 .ofs-model-controls {
   display: flex;
   flex-wrap: wrap;
@@ -813,7 +850,14 @@
   transition: transform var(--ofs-time-control) var(--ofs-ease-out);
 }
 
-.ofs-model-unavailable[open] .ofs-model-unavailable-caret {
+.ofs-model-experimental-group {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-model-unavailable[open] .ofs-model-unavailable-caret,
+.ofs-model-experimental-group[open] .ofs-model-unavailable-caret {
   transform: rotate(180deg);
 }
 

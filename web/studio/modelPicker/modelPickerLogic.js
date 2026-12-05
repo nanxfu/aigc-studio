@@ -53,11 +53,13 @@ export const MENU_ID = 'ofs-model-menu'
 /** 模型海报：按模型 id 对应 web/studio/posters/*.webp，构建期内联为 data URL。 */
 export const POSTERS = {
   'sdxl-lightning': posterLightning,
+  'realvisxl-lightning': posterLightning,
   'sana-sprint-1.6b': posterSana,
   'z-image-turbo': posterZImage,
   'qwen-image-2.1': posterQwen,
   'flux2-klein-4b': posterFlux,
   'flux2-klein-9b': posterFlux9b,
+  'flux3-klein': posterFlux,
   'anima-turbo-v1.1': posterAnima,
   'chroma1-hd': posterChroma,
   'biglust-v16': posterBigLust,
@@ -259,6 +261,47 @@ export function isFastPreset(preset) {
   return Number.isFinite(steps) && steps > 0 && steps <= 8
 }
 
+const EXPERIMENTAL_DESC_RE = /(?:实验接入|\bexperimental\b)/i
+
+/**
+ * 判定模型是否属于实验/注册态（尚未完成全量实机基线验收的前沿接入模型）：
+ *  1. 显式声明 `preset.experimental === true`（显式 `false` 则视为已毕业常规模型）；
+ *  2. 强依赖固定 runtimePlan 且尚无实机测速/显存基线（如 moss-image / krea-2 / flux3-klein）；
+ *  3. 中英文描述中显式标注「实验接入」或 `experimental`。
+ */
+export function isExperimentalPreset(preset) {
+  if (!preset || typeof preset !== 'object') return false
+  if (preset.experimental === true) return true
+  if (preset.experimental === false) return false
+  if (preset.requiresRuntimePlan === true) {
+    const hasMeasured = [preset.peakVramMb, preset.loadSeconds, preset.steadySeconds]
+      .some((value) => Number.isFinite(Number(value)) && Number(value) > 0)
+    if (!hasMeasured) return true
+  }
+  const desc = preset.description
+  if (typeof desc === 'string') return EXPERIMENTAL_DESC_RE.test(desc)
+  if (desc && typeof desc === 'object') {
+    return EXPERIMENTAL_DESC_RE.test(String(desc.zh || ''))
+      || EXPERIMENTAL_DESC_RE.test(String(desc.en || ''))
+  }
+  return false
+}
+
+/** 按实验开关将列表分为常规主列表与实验折叠区（开启开关时全部并入主列表）。 */
+export function splitExperimentalPresets(list, showExperimental = false) {
+  const items = Array.isArray(list) ? list : []
+  if (showExperimental) {
+    return { stableItems: items, experimentalItems: [] }
+  }
+  const stableItems = []
+  const experimentalItems = []
+  for (const item of items) {
+    if (isExperimentalPreset(item)) experimentalItems.push(item)
+    else stableItems.push(item)
+  }
+  return { stableItems, experimentalItems }
+}
+
 export function formatDownloadSize(bytes) {
   const value = Number(bytes)
   if (!Number.isFinite(value) || value <= 0) return ''
@@ -435,6 +478,7 @@ export function partitionPickerItems({
   hardware,
   modelStateOf,
   isCloudKeyMissing,
+  showExperimental = false,
 }) {
   const localContext = provider === 'local-gpu'
   const groupedLocal = localContext
@@ -443,11 +487,16 @@ export function partitionPickerItems({
 
   if (groupedLocal) {
     const groups = { ready: [], download: [] }
+    const experimentalItems = []
     const otherProviderItems = []
     for (const item of visibleList) {
       const modelState = modelStateOf(item)
       if (!modelState.supported) {
         otherProviderItems.push(item)
+        continue
+      }
+      if (!showExperimental && isExperimentalPreset(item)) {
+        experimentalItems.push(item)
         continue
       }
       const fit = evaluatePresetLocalFit(item, hardware?.evaluation, localGpu)
@@ -466,22 +515,26 @@ export function partitionPickerItems({
         .filter((key) => groups[key].length > 0)
         .map((key) => ({ key, items: groups[key] })),
       currentItems: [],
+      experimentalItems,
       otherProviderItems,
     }
   }
 
   const currentItems = []
+  const experimentalItems = []
   const otherProviderItems = []
   for (const item of visibleList) {
     const allowed = isPresetAllowedOnProvider(item, provider, localGpu)
     const itemBlocked = item.inpaintOnly === true || !allowed || isCloudKeyMissing(item)
     if (itemBlocked) otherProviderItems.push(item)
+    else if (!showExperimental && isExperimentalPreset(item)) experimentalItems.push(item)
     else currentItems.push(item)
   }
   return {
     mode: 'standard',
     localGroups: [],
     currentItems,
+    experimentalItems,
     otherProviderItems,
   }
 }
