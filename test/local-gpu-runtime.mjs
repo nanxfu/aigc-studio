@@ -992,6 +992,38 @@ async function main() {
     upscaleBridge.message,
   )
 
+  // Phase 2A：depth 控制图原样透传 `control_type=depth`，不经过线稿的极性改写。
+  const depthPngB64 = createTestPng(256, 256).toString('base64')
+  const depthControl = buildSdRequest(payloadOf({
+    control: { mode: 'depth', image_b64: depthPngB64, strength: 0.65, end: 0.75, invert: false },
+  }), { presetId: 'realvisxl-lightning', hasControlNet: true })
+  check(
+    'depth 控制图映射 control_type=depth 且原样透传像素',
+    depthControl.ok === true
+      && depthControl.request.control_type === 'depth'
+      && depthControl.request.control_strength === 0.65
+      && depthControl.request.control_image === depthPngB64,
+    depthControl.ok ? JSON.stringify({ type: depthControl.request.control_type }) : depthControl.message,
+  )
+  const depthInverted = buildSdRequest(payloadOf({
+    control: { mode: 'depth', image_b64: depthPngB64, strength: 0.6, invert: true },
+  }), { presetId: 'realvisxl-lightning', hasControlNet: true })
+  check(
+    'depth 的 invert 只作元数据，本机桥不改写控制图字节',
+    depthInverted.ok === true && depthInverted.request.control_image === depthPngB64,
+    depthInverted.ok ? 'unchanged' : depthInverted.message,
+  )
+  const controlWithoutWeight = buildSdRequest(payloadOf({
+    control: { mode: 'depth', image_b64: depthPngB64 },
+  }), { presetId: 'realvisxl-lightning', hasControlNet: false })
+  check('未挂载 ProMax 权重时 depth 明确拒绝而非静默丢弃',
+    controlWithoutWeight.ok === false && controlWithoutWeight.code === 'local_model_missing')
+  const controlOnChroma = buildSdRequest(payloadOf({
+    control: { mode: 'depth', image_b64: depthPngB64 },
+  }), { presetId: 'chroma1-hd', hasControlNet: true })
+  check('非 SDXL 模型的 depth 请求明确拒绝',
+    controlOnChroma.ok === false && controlOnChroma.code === 'capability_missing')
+
   // 蒙版尺寸归一：sd.cpp 要求 mask_image 与 init_image 同宽高，客户端涂抹画布长边上限 1024。
   const initPng = createTestPng(40, 24)
   const maskPng = createMaskPng(64, 64)

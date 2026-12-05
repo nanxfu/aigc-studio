@@ -19,12 +19,15 @@ import { LIMITS, RATIO_IDS, UPSCALE } from '../shared/contract.js'
 import { PRESETS } from '../shared/models.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor } from '../shared/image-providers.js'
 import {
+  CONTROL_MODE_RECIPES,
   RECIPES,
   RECIPE_CATEGORIES,
   SUBJECT_PLACEHOLDER,
   categoryLabelOf,
+  controlModeRecipeOf,
   searchRecipes,
   templateFor,
+  validateControlModes,
   validateRecipes,
 } from '../shared/recipes.js'
 import { createCheckRunner } from './helpers/check.mjs'
@@ -581,6 +584,29 @@ async function main() {
     assert.equal(all.total, RECIPES.length)
     assert.equal(all.items.length, RECIPES.length)
     assert.equal(all.hint, '')
+  })
+
+  await check('控制模式配方与契约 / 模型能力一致：depth 保持白近黑远且不自动反相', () => {
+    assert.deepEqual(validateControlModes(), [], '控制模式配方自检不应有问题')
+    assert.deepEqual(
+      CONTROL_MODE_RECIPES.map((recipe) => recipe.mode).sort(),
+      [...LIMITS.control.modes].sort(),
+      '每个契约模式都必须有且只有一条控制配方',
+    )
+    assert.equal(LIMITS.control.modesIndex.depth, 1)
+    assert.equal(LIMITS.control.localTypes.depth, 'depth')
+    const depth = controlModeRecipeOf('depth')
+    assert.equal(depth.polarity, 'white-near-black-far')
+    assert.equal(depth.autoInvert, false)
+    assert.equal(controlModeRecipeOf('canny').autoInvert, false)
+    assert.equal(controlModeRecipeOf('lineart').autoInvert, true)
+    for (const recipe of CONTROL_MODE_RECIPES) {
+      for (const presetId of recipe.recommendedPresets) {
+        const preset = PRESETS.find((item) => item.id === presetId)
+        assert.ok(preset?.supportsControlNet === true, `${presetId} 未声明 ControlNet`)
+        assert.ok(preset.controlNetModes.includes(recipe.mode), `${presetId} 未声明 ${recipe.mode}`)
+      }
+    }
   })
 
   await check('工具描述引导先检索配方再显式组装 prompt', () => {

@@ -11,7 +11,7 @@ A desktop AIGC workbench built with Electron, React, and Node.js.<br/>
 You do not need to install Python, PyTorch, or ComfyUI. Use free GPUs on Kaggle or Colab, rent a GPU by the second, connect a commercial API, or try local AMD / Intel integrated graphics. Generation, video, inpainting, and upscaling all happen in one workspace.<br/>
 After an image is generated, you can align pixel art, remove backgrounds, convert artwork to SVG, and split images into PBR texture maps without switching between several applications.<br/>
 
-[![Version](https://img.shields.io/badge/Version-0.18.2-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
+[![Version](https://img.shields.io/badge/Version-0.19.0-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
 [![Website](https://img.shields.io/badge/Website-aigc--studio--8rj.pages.dev%2Fen-e6613e?style=flat-square)](https://aigc-studio-8rj.pages.dev/en)
 [![Electron](https://img.shields.io/badge/Electron-Desktop-47848F?style=flat-square)](https://www.electronjs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-black?style=flat-square)](package.json)

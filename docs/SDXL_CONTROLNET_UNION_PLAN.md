@@ -368,6 +368,49 @@ Stage 1 已与 `MODERN_NSFW_DIT_RESEARCH_PLAN.md` 合并，在**同一台** Vast
 2. **Node / 前端测试**：补充 `depthPixels` 单测（连续灰阶未被二值化、`invert=true` 精确 `255 - gray`、`autoInvert=false`）；跑通 `check-variants`、`check-runtime-plans`、`local-gpu-runtime`、`local-gpu-variants` 及前端构建检查。
 3. **本机真机验收（零云端费用）**：用本机已有 SDXL 模型 + `two-dolls-depth.webp` 走 Host 真实链路提交 1 次 `mode="depth"` 出图，核验 `meta.json` 与成品图，收口更新本文档与 `CHANGELOG.md`。
 
+#### 4.3.5 Phase 2A 实施与验收结果（2026-12-05 已完成）
+
+**结论：`depth` 全栈打通，本机真实链路出图验收通过；零云端费用、零新增模型权重、零 ONNX 依赖。**
+
+**① 本机引擎前置核验（4.3.2，`95bb623`）**
+
+- 引擎二进制内包含 `this ControlNet is a union model and needs a control type (openpose, depth, scribble, canny, normal, segment…)` 与 `control type '%s' is not supported by this ControlNet Union` 两段诊断文案，启动日志报 `controlnet union: num_control_types = 8, num_fusion_layers = 1`、`ControlNet weights: 2398.31 MiB`、`863/863 tensors`。
+- 直接对 `img_gen` 提交 `control_type: "depth"`（RealVisXL Q4_K，768×1024，6 步 / CFG 1.5，`control_strength=0.65`）：出图 72.9 s，无任何 `unknown control_type` / `ignored` / 回退警告；引擎生成的 `generation_info` 明确写出 `controlnet::apply(positive, control_model, control_pixels, strength = control_strength, type = "depth")`。同 seed 无控制基线 60.8 s，两图 MAE 46.194、`>30` 像素占 73.78%，证明控制字段真实生效而非静默忽略。产物与日志：`bench-results/depth-local-20261205/{depth-s065,baseline}.png`、`smoke.json`、`sd-server.log`。
+- 复核：未发现需要别名（`depthmap` 等）或本机不支持的情况，`localTypes.depth = 'depth'` 直接可用。
+
+**② 全栈改动落地（4.3.3）**
+
+- 契约：`shared/contract.js` 的 `LIMITS.control.modes` / `localTypes` / `modesIndex` 追加 `depth`（索引 `1`）；`worker/contract.json` 由 `node tools/gen-contract-json.mjs` 同步重生成（含 mock `test/mock-daemon.py`）。
+- 模型：四个 SDXL 预设 `controlNetModes` 追加 `depth`，`node tools/build-assets.mjs` 重生成 `models*.generated.js`。
+- 配方：`shared/recipes.js` 新增 `CONTROL_MODE_RECIPES`（四模式的极性 / 自动反色 / 推荐底座）与 `validateControlModes()`、`controlModeRecipeOf()`，把「深度必须白近黑远、不得自动反相」写成可执行自检。
+- 云端：`worker/inference/reference_codec.py` 的 `parse_control_spec()` 放行 `depth`；`decode_control_image()` 仅在 `mode in ("lineart","scribble") and invert is True` 时反转，`depth` 无论 `invert` 真假都原像素直传。
+- 本机：`server/local-gpu/bridge.js` 通过 `localTypes[mode]` 透传 `control_type=depth`；`server/jobs/validator.js` 的 `normalizeControl()` 直接接受 `depth`（契约驱动，无需硬编码）。
+- 前端：`web/logic/control.js` 的 `CONTROL_MODES` 追加 `depth`，新增 `depthPixels()`（BT.601 灰度、连续 0–255、`invert` 时精确 `255-gray`、不改源像素）与 `controlAutoInvertAllowed()`；`renderControlImage()` 对 `depth` 走独立分支，绝不经过 `lineArtPixels()` 的阈值压噪。
+- UI：`web/studio/rail/ControlSection.jsx` 新增「深度图」模式，切到 `depth` 时 `invert=false`、保留手动反相开关（文案改为「反相（近黑远白）」）；`web/studio/workshop/WorkshopParams.jsx` + `Workshop.jsx` + `useStudioForm.js` + `useStudio.js` 新增「作为姿势深度控图」：把工坊已算好的 `0=近 / 1=远` 深度场经 `pixelsFromDepth()` 转成「白近黑远」连续灰阶 PNG，直接写入结构控制槽并回到创作台；当前预设不支持时自动切到第一个声明 `depth` 的 SDXL 预设。中英文字典同步补齐。
+
+**③ 回归与测试**
+
+| 套件 | 结果 |
+| :--- | :--- |
+| Worker（`python -m unittest discover -s test/worker -q`） | **825/825 通过**；`test_controlnet_polarity.py` 9/9（新增 `depth` 契约索引、`parse_control_spec` 放行、`invert=False/True` 均逐像素不变） |
+| 契约 / 资产 | `tools/build-assets.mjs --check`、`gen-contract-json.mjs --check` 一致；`check-contract.mjs` **15/15** |
+| Node 全量（`node test/run-all.mjs`） | **116/116 步全部通过**（含 `check-variants` 21/21、`check-runtime-plans` 20/20、`local-gpu-runtime` 全部通过、`local-gpu-variants`、`check-client-workshop` 56/56、`agent-batch` 23/23、`jobs-upgrade` 17/17） |
+| 前端 / 官网构建 | `npm run build`（Vite + 官网 Astro）通过；仅有既有的 chunk 体积与 `import.meta` CJS 警告 |
+| `depthPixels` 新增单测 | 连续灰阶未二值化、`invert=true` 精确 `255-gray`、源像素不被改写、`depth/canny` 禁止自动反色 —— 4/4 通过（并入 `check-client-depth-fx.mjs` 19/19） |
+| 桥 / Host 校验新增断言 | `control_type=depth` 原样透传、`invert` 仅元数据不改字节、未挂权重 / 非 SDXL 明确拒绝；`normalizeControl` 放行 `depth`、拒绝未知模式与非法 `invert` |
+
+**④ 本机真实链路出图验收（4.3.4-3，零云端费用）**
+
+- 独立测试数据目录 + 独立 Host（端口 59359，不触碰用户正在运行的应用）→ `POST /api/generate`（`provider=local-gpu`、`presetId=realvisxl-lightning`、`variantId=local-q8`、768×1024、5 步 / CFG 1.5、`control={mode:"depth", strength:0.65, end:0.75, invert:false}`）→ Host 自动按需挂载 `--control-net` 的 ProMax 并重启 `sd-server` → 采样完成。
+- 结果：任务 `j_ea011e9a` 状态 `done`，墙钟 262.5 s（含 Q8 权重加载与 ProMax 挂载），产物 `outputs/20261205-172934-j_ea011e9a/01.png`（768×1024，1.49 MB）。`meta.json` 的 `provider=local-gpu`、`variantId=local-q8`、`params.control` 与顶层 `control` 均完整记录 `{mode:"depth", strength:0.65, end:0.75, invert:false}`，可复现。
+- 画质：双人交叠姿势 1:1 还原（站立者支撑仰卧者的体位、四肢归属与前后关系都正确），真人肤质 / 头发 / 衣物自然，**无白线光晕、无关节圆环、无白底残留**，与 4.2 节 Stage 1 云端 4090 的 `depth` 结论一致。仅双脚踝处略暗呈短袜状，可用 Prompt（`bare feet`）或轻微重绘改善。
+
+**⑤ 已知边界**
+
+- 本机 UMA 核显（AMD Radeon 880M）上 Q8 SDXL + ProMax 的单张 depth 出图约 4 分钟；这是本机硬件表现，不代表独显 CUDA。
+- 工坊交接目前把整张深度场按 `control.maxEdge`（1536）以内直接导出；超出部分沿用既有控制图长边限制，不做额外裁剪。
+- 自动估深（Depth Anything V2 Small ONNX）仍属 Phase 2B，本轮未引入；当前 `depth` 面向 3D 摆姿软件导出的深度图。
+
 ---
 
 ## 5. 验收标准（Definition of Done）

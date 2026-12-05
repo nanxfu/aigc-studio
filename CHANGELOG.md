@@ -1,6 +1,13 @@
 # 更新日志 (CHANGELOG)
 
-## 未发布
+## 0.19.0 (2026-12-05)
+
+在 `0.18.2` 基础上完成 **自适应高分生图与 2K 精修**、**本机性能埋点与统计看板**、**ControlNet 深度控图与发版关闸**、**任务队列多通道/恢复与创作助手决策卡**、**TRELLIS.2 3D 自部署与 MOSS-Image / Krea 2 云端方案**，以及 **代码审计 Phase 0–2 架构整改**。
+
+### 发布收口
+
+- 产品版本统一提升至 `0.19.0`。本批新增契约字段、模型资产与 Host / Worker 行为变更，建议整包升级；Host↔Worker 协议版本仍为 `2.0.0`，不影响已握手 Worker 的兼容性。
+- 结构控制入口在发版前暂时关闭（`LIMITS.controlEnabled = false`），相关已知问题与恢复步骤见下方「发版前临时关闭结构控制入口」。
 
 ### 发版前临时关闭结构控制入口（2026-12-05）
 
@@ -16,6 +23,16 @@
 - 本机桥现通过轮询 sd-server 的 `loading / preparing` 阶段回填模型加载耗时，并按 `started → completed` 扣除加载与最终 PNG `encoding` 后回传单张推理耗时；批量返回时按张均分，保持汇总不超过实际生成耗时。
 - 旧版本留下的 `local-gpu` 记录没有可回填的推理字段，看板对这类记录使用实测 `execMs - downloadMs - loadMs` 归入推理，其他来源仍不猜测缺失字段。
 - 验证：`test/local-gpu-runtime.mjs` 与 `test/stats-logic.mjs` 覆盖完成态耗时、编码扣减与旧本地记录回退。
+
+### Phase 2A：ControlNet `depth` 模式全栈开放（2026-12-05）
+
+- 契约与资产：`LIMITS.control` 新增 `depth`（`localTypes.depth='depth'`、`modesIndex.depth=1`）；BigLust / Lustify / RealVisXL / WAI 四个 SDXL 预设的 `controlNetModes` 追加 `depth`，`worker/contract.json` 与 `models*.generated.js` 重新生成。ProMax 权重、Revision 与 SHA-256 不变，零新增模型权重。
+- 极性双红线：`web/logic/control.js` 新增 `depthPixels()`，只做 BT.601 灰度，保留连续 0–255 灰阶，绝不复用 `lineArtPixels()` 的阈值压噪；默认 `invert=false / autoInvert=false`，仅手动勾选时输出 `255-gray`。`worker/inference/reference_codec.py::decode_control_image()` 只对 `lineart/scribble + invert=true` 反转，`depth` 无论 `invert` 真假都按原像素直传。
+- 前端：左栏结构控制新增「深度图」模式；工坊空间工具在深度就绪后新增「作为姿势深度控图」——把已算好的深度场转成白近黑远连续灰阶 PNG，写入控制槽并回到创作台（当前预设不支持时自动切到声明 `depth` 的 SDXL 预设）。中英文字典同步补齐。
+- 配方与校验：`shared/recipes.js` 新增 `CONTROL_MODE_RECIPES` / `validateControlModes()`，把「depth 白近黑远、不自动反相」写成可执行自检；`normalizeControl()` 与桥接层按契约放行 `depth`，未挂 ProMax 或非 SDXL 模型明确拒绝。
+- 本机引擎核验（`95bb623`）：`controlnet union: num_control_types = 8`；`img_gen` 提交 `control_type="depth"` 出图 72.9 s，`generation_info` 记录 `controlnet::apply(..., type = "depth")`，无未知类型或静默回退；同 seed 无控制基线 MAE 46.194、`>30` 像素占 73.78%。产物在 `bench-results/depth-local-20261205/`。
+- 本机真实链路验收：独立 Host + `POST /api/generate`（RealVisXL Q8、768×1024、5 步 / CFG 1.5、`depth 0.65/0.75`、`invert=false`）产出 `outputs/20261205-172934-j_ea011e9a/01.png`，任务 `done`、262.5 s，`meta.json` 完整记录控制参数；双人姿势 1:1 还原，无白线光晕与关节圆环。零云端费用。
+- 验证：Worker **825/825**（`test_controlnet_polarity.py` 9/9）、契约 **15/15**、Node 全量 **116/116 步**、`depthPixels` 单测 4/4、前端与官网生产构建通过。
 
 ### 性能与统计看板打磨（2026-12-05）
 
