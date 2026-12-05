@@ -28,6 +28,7 @@ import { createLocalGpuRoutes } from './local-gpu.js'
 import { createLocalModelsRoutes } from './local-models.js'
 import { createLocalUpscaleRoutes } from './local-upscale.js'
 import { createLogRoutes } from './logs.js'
+import { createPoseRoutes } from './poses.js'
 import { createPromptRoutes } from './prompts.js'
 import { createRuntimePlanRoutes } from './runtime-plans.js'
 import { createSaladRoutes } from './salad.js'
@@ -113,6 +114,8 @@ export function registerAllRoutes({
     ...createPromptRoutes({ ctx, log, getProvider: () => settings.current().provider, getPresets: () => statePayload().presets }),
     // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览。
     ...createInspirationRoutes({ log, cacheFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspirations.json') : undefined }),
+    // 姿势库：代理并按需缓存 ai-pose-gallery-zh 索引、白模缩略图与高清深度图。
+    ...createPoseRoutes({ log, cacheDir: appConfig?.root ? join(appConfig.root, 'cache', 'poses') : undefined }),
     // 运行设置：GET 读脱敏视图 / POST 保存覆盖项（hfToken 只回布尔与来源）。
     ...createSettingsRoutes({ settings, session, log, onTelemetry: trackTelemetry }),
     // 本地性能账本：设置抽屉「性能与统计」看板的汇总 / 明细 / 导出 / 清空。

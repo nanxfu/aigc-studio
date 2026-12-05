@@ -324,6 +324,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/tags/lint` | L1 提示词质检与一键修复 |
 | GET | `/api/tags/status` | L1 内置词库状态 |
 | GET | `/api/inspirations` | 代理拉取公开生图灵感作品流与提示词元数据（SFW 过滤 + 短时缓存；上游不可达回 `502 inspirations_upstream_failed`） |
+| GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
+| GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
 | POST | `/api/reveal` | 在文件管理器中打开产物目录 |
 | GET | `/api/settings` | 读取运行设置的脱敏视图（`hfToken` 只回布尔与来源） |
 | POST | `/api/settings` | 保存运行设置（空闲关机 / 加速器 / HF Token / 预挂载 / 依赖约束） |
@@ -1359,6 +1361,25 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 - **响应**：`{ "ok": true, "source": "civitai", "sort": "...", "period": "...", "items": [...], "nextCursor": string | null, "cached": boolean }`
   每条 `item` 包含 `id / source / thumbUrl / previewUrl / originalUrl / width / height / prompt / negativePrompt / baseModel / modelName / steps / cfgScale / sampler / seed / author / reactions / postUrl`。
 - **错误**：上游超时或非 2xx 时回 `502 inspirations_upstream_failed`。
+
+#### `GET /api/poses/catalog`
+
+姿势库目录接口：代理拉取并本地缓存 `ai-pose-gallery-zh` 的 `pose-zh.json`（7 天 TTL，超时或断网时降级复用过期本地缓存），按姿势组聚合返回供工作台「姿势」弹窗检索。
+
+- **查询参数**（均可选）：
+  - `sfw`：`0` / `false` 时包含 18+ 姿势分区；默认 `1`（仅返回 `全身单人・标准系` 与 `上半身单人 / 可爱系` 共 490 条 / 98 组）
+  - `refresh`：`1` / `true` 时跳过本地 7 天缓存强制拉新
+- **响应**：`{ "ok": true, "source": "ai-pose-gallery-zh", "sfw": boolean, "totalItems": number, "totalGroups": number, "systems": string[], "categories": string[], "groups": PoseGroup[], "cached": boolean }`
+- **错误**：无可用本地缓存且上游不可达时回 `502 poses_upstream_failed`。
+
+#### `GET /api/poses/asset`
+
+姿势素材按需代理与磁盘缓存接口：客户端预览看素体白模缩略图（`kind=thumb`），提交生成时拉取对应高清深度图（`kind=depth`）送入 ControlNet `depth` 链路。
+
+- **查询参数**：
+  - `id`：姿势条目 ID（严格白名单 `^[A-Za-z0-9_-]{3,80}$`）
+  - `kind`：`thumb`（`thumbs/<id>.jpg`，`image/jpeg`）、`preview`（`img/<id>.png`，`image/png`）或 `depth`（`img/depth/<id>.webp`，`image/webp`）
+- **错误**：参数非法回 `400 invalid_request`；上游不可达回 `502 poses_upstream_failed`。
 
 ### 2.4 运行设置（settings）
 

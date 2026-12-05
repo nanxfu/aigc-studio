@@ -120,6 +120,9 @@ export const ROUTES = {
   enhance: { method: 'POST', path: '/api/enhance' },
   intent: { method: 'POST', path: '/api/intent' },
   inspirations: { method: 'GET', path: '/api/inspirations' },
+  // 姿势库代理（ai-pose-gallery-zh 按需缓存）：目录聚合（SFW 默认过滤）与缩略图/深度图读取。
+  posesCatalog: { method: 'GET', path: '/api/poses/catalog' },
+  posesAsset: { method: 'GET', path: '/api/poses/asset' },
   reveal: { method: 'POST', path: '/api/reveal' },
   // 运行设置抽屉：GET 读脱敏视图（hfToken 只回布尔与来源），POST 保存用户覆盖项。
   settings: { method: 'GET', path: '/api/settings' },
@@ -188,10 +191,8 @@ export function clientPath(route) {
  * 值是"钳制边界"而不是"校验报错边界"：越界一律自动校正，见 docs/SPEC.md §2.2。
  */
 export const LIMITS = {
-  // 功能总闸：`false` 时整条 SDXL ControlNet Union 结构控制链路对用户不可见，
-  // 面板 / 工坊入口隐藏、客户端预检与宿主入队同时拒绝。发版前临时关闭用；
-  // 恢复时只改这一个布尔值，不做任何分叉逻辑。
-  controlEnabled: false,
+  // 功能总闸：通过姿势库向用户暴露 SDXL 深度图姿势控制（底层复用 ControlNet Union ProMax）。
+  controlEnabled: true,
   prompt: { maxChars: 2000 },
   negativePrompt: { maxChars: 1000 },
   width: { min: 256, max: 3072, step: 8 },
@@ -1420,6 +1421,7 @@ export const ERROR_CODES = {
   not_found: { layer: 'host', status: 404 },
   output_missing: { layer: 'host', status: 404 },
   inspirations_upstream_failed: { layer: 'host', status: 502 },
+  poses_upstream_failed: { layer: 'host', status: 502 },
   reveal_failed: { layer: 'host', status: 500 },
   internal_error: { layer: 'host', status: 500 },
   // 作品库读取失败（I/O / JSON 损坏）：写操作拒绝覆盖，避免清空用户收藏。

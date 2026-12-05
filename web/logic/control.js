@@ -15,6 +15,14 @@ import { LIMITS } from '../../shared/contract.js'
 
 export const CONTROL_MODES = Object.freeze(['lineart', 'scribble', 'canny', 'depth'])
 
+export const POSE_ADHERENCE_LEVELS = Object.freeze(['loose', 'balanced', 'strict'])
+
+const POSE_ADHERENCE_BASE = Object.freeze({
+  loose: Object.freeze({ strength: 0.55, end: 0.7 }),
+  balanced: Object.freeze({ strength: 0.75, end: 0.85 }),
+  strict: Object.freeze({ strength: 0.95, end: 0.95 }),
+})
+
 /** 默认不做「按纸边自动反色」判定的模式（极性由用户显式选择）。 */
 const NO_AUTO_INVERT_MODES = new Set(['canny', 'depth'])
 
@@ -67,6 +75,31 @@ export function controlDefaultsOf(preset) {
   }
 }
 
+function roundStep(value, step, bounds) {
+  const stepped = Math.round(value / step) * step
+  const clamped = Math.min(bounds.max, Math.max(bounds.min, stepped))
+  return Number(clamped.toFixed(2))
+}
+
+/**
+ * 将「宽松 / 标准 / 严格」三档姿势贴合度映射为 ControlNet 的 `strength / end`。
+ * 蒸馏模型（`controlDefaults` 低于标准默认值）按默认比例自动衰减，避免过约束出伪影。
+ */
+export function poseAdherenceParamsOf(level, preset = null) {
+  const key = POSE_ADHERENCE_LEVELS.includes(level) ? level : 'balanced'
+  const spec = LIMITS.control
+  const base = POSE_ADHERENCE_BASE[key]
+  const std = spec.presets?.standard || POSE_ADHERENCE_BASE.balanced
+  const defaults = controlDefaultsOf(preset)
+  const strengthRatio = std.strength > 0 ? defaults.strength / std.strength : 1
+  const endRatio = std.end > 0 ? defaults.end / std.end : 1
+  return {
+    adherence: key,
+    strength: roundStep(base.strength * strengthRatio, spec.strength.step || 0.05, spec.strength),
+    end: roundStep(base.end * endRatio, spec.end.step || 0.05, spec.end),
+  }
+}
+
 function finiteOr(value, fallback) {
   const number = Number(value)
   return Number.isFinite(number) ? number : fallback
@@ -95,6 +128,12 @@ export function controlStateOf(value) {
   const mode = typeof value.mode === 'string' ? value.mode.trim() : ''
   if (!image || !CONTROL_MODES.includes(mode)) return null
   const spec = LIMITS.control
+  const adherence = POSE_ADHERENCE_LEVELS.includes(value.adherence) ? value.adherence : ''
+  const poseId = typeof value.poseId === 'string' ? value.poseId.trim() : ''
+  const poseName = typeof value.poseName === 'string' ? value.poseName.trim() : ''
+  const poseAngle = typeof value.poseAngle === 'string' ? value.poseAngle.trim() : ''
+  const poseGroupKey = typeof value.poseGroupKey === 'string' ? value.poseGroupKey.trim() : ''
+  const preview = isControlImageSource(value.preview) ? value.preview.trim() : ''
   return {
     mode,
     image,
@@ -104,6 +143,12 @@ export function controlStateOf(value) {
     invert: value.invert === true,
     width: Math.max(0, Math.round(finiteOr(value.width, 0))),
     height: Math.max(0, Math.round(finiteOr(value.height, 0))),
+    ...(poseId ? { poseId } : {}),
+    ...(poseName ? { poseName } : {}),
+    ...(poseAngle ? { poseAngle } : {}),
+    ...(poseGroupKey ? { poseGroupKey } : {}),
+    ...(preview ? { preview } : {}),
+    ...(adherence ? { adherence } : {}),
   }
 }
 
@@ -269,13 +314,47 @@ function loadImage(source) {
 }
 
 /**
+ * 深度图画幅适配：当目标宽高比与源深度图偏差超过 8% 时，等比居中缩放并用
+ * 最外圈边缘像素延伸（edge-clamp）填补留边，既不拉扁人物，也不在边界制造纯黑断崖。
+ */
+function drawDepthFitted(ctx, image, width, height, targetWidth, targetHeight) {
+  const rawW = image.naturalWidth || image.width
+  const rawH = image.naturalHeight || image.height
+  const targetRatio = targetWidth > 0 && targetHeight > 0 ? targetWidth / targetHeight : 0
+  const sourceRatio = rawW > 0 && rawH > 0 ? rawW / rawH : 0
+  if (!targetRatio || !sourceRatio || Math.abs(targetRatio - sourceRatio) / sourceRatio <= 0.08) {
+    ctx.drawImage(image, 0, 0, width, height)
+    return
+  }
+  const scale = Math.min(width / rawW, height / rawH)
+  const drawW = Math.max(1, Math.round(rawW * scale))
+  const drawH = Math.max(1, Math.round(rawH * scale))
+  const offsetX = Math.floor((width - drawW) / 2)
+  const offsetY = Math.floor((height - drawH) / 2)
+  // 左右留边：拉伸左右最外 1px 边缘像素。
+  if (offsetX > 0) {
+    ctx.drawImage(image, 0, 0, 1, rawH, 0, offsetY, offsetX, drawH)
+    ctx.drawImage(image, rawW - 1, 0, 1, rawH, offsetX + drawW, offsetY, width - offsetX - drawW, drawH)
+  }
+  // 上下留边：拉伸上下最外 1px 边缘像素。
+  if (offsetY > 0) {
+    ctx.drawImage(image, 0, 0, rawW, 1, offsetX, 0, drawW, offsetY)
+    ctx.drawImage(image, 0, rawH - 1, rawW, 1, offsetX, offsetY + drawH, drawW, height - offsetY - drawH)
+  }
+  ctx.drawImage(image, offsetX, offsetY, drawW, drawH)
+}
+
+/**
  * 浏览器端预处理：缩放 → 灰度/反色或 Canny / 深度直传 → PNG data URL。
  *
  * `invert` 传 null / undefined 时，只有 lineart / scribble 会按线稿边缘亮度自动判定；
  * canny 固定黑底白边，depth 默认「白近黑远」不自动反相（只有显式 `invert === true`
  * 才输出 `255 - gray`）。
  */
-export async function renderControlImage(source, { mode, invert = null } = {}) {
+export async function renderControlImage(
+  source,
+  { mode, invert = null, targetWidth = 0, targetHeight = 0 } = {},
+) {
   if (typeof source !== 'string' || !source || typeof document === 'undefined') return null
   const image = await loadImage(source)
   const rawWidth = image.naturalWidth || image.width
@@ -285,15 +364,34 @@ export async function renderControlImage(source, { mode, invert = null } = {}) {
     throw new Error(`控制图尺寸过小（${rawWidth}×${rawHeight}），宽和高都至少需要 ${minEdge}px`)
   }
   const maxEdge = Number(LIMITS.control.maxEdge) || 1536
-  const scale = Math.min(1, maxEdge / Math.max(rawWidth, rawHeight))
-  const width = Math.max(1, Math.round(rawWidth * scale))
-  const height = Math.max(1, Math.round(rawHeight * scale))
+  let outW = rawWidth
+  let outH = rawHeight
+  if (mode === 'depth' && targetWidth > 0 && targetHeight > 0) {
+    const targetRatio = targetWidth / targetHeight
+    const sourceRatio = rawWidth / rawHeight
+    if (Math.abs(targetRatio - sourceRatio) / sourceRatio > 0.08) {
+      if (targetRatio >= 1) {
+        outH = Math.max(rawHeight, Math.min(maxEdge, Math.round(targetHeight)))
+        outW = Math.max(1, Math.round(outH * targetRatio))
+      } else {
+        outW = Math.max(rawWidth, Math.min(maxEdge, Math.round(targetWidth)))
+        outH = Math.max(1, Math.round(outW / targetRatio))
+      }
+    }
+  }
+  const scale = Math.min(1, maxEdge / Math.max(outW, outH))
+  const width = Math.max(1, Math.round(outW * scale))
+  const height = Math.max(1, Math.round(outH * scale))
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return null
-  ctx.drawImage(image, 0, 0, width, height)
+  if (mode === 'depth') {
+    drawDepthFitted(ctx, image, width, height, targetWidth, targetHeight)
+  } else {
+    ctx.drawImage(image, 0, 0, width, height)
+  }
   const pixels = ctx.getImageData(0, 0, width, height)
   const autoInvertAllowed = controlAutoInvertAllowed(mode)
   const autoInvert = autoInvertAllowed ? shouldInvertLineArt(pixels.data, width, height) : false

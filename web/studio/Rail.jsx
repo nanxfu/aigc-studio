@@ -39,7 +39,7 @@ import { FrameSection } from './rail/FrameSection.jsx'
 import { ParamsSection } from './rail/ParamsSection.jsx'
 import { PromptSection } from './rail/PromptSection.jsx'
 import { ReferenceSection } from './rail/ReferenceSection.jsx'
-import { ControlSection } from './rail/ControlSection.jsx'
+import { PoseSection } from './rail/PoseSection.jsx'
 import { StyleSection } from './rail/StyleSection.jsx'
 import { generateOriginRef } from './studioDomRefs.js'
 
@@ -326,12 +326,12 @@ export function Rail(props) {
           changed={sectionChanges.references}
         />
 
-        <ControlSection
+        <PoseSection
           t={t}
           preset={activePreset}
           control={fields.control}
-          modes={controlModes}
-          defaults={controlDefaults}
+          targetWidth={fields.width}
+          targetHeight={fields.height}
           disabled={Boolean(sending || locked)}
           busy={Boolean(actions && actions.referenceUploading)}
           provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}
