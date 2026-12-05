@@ -32,9 +32,21 @@ export function PromptLintBar({ t, issues, onFix, onDismiss }) {
     <div className={`ofs-lint is-${severity}`} role="status" aria-live="polite">
       <ul className="ofs-lint-list">
         {visible.map((issue) => (
-          <li className={`ofs-lint-item is-${issue.level}`} key={`${issue.id}-${issue.tag ?? ''}`}>
+          <li
+            className={`ofs-lint-item is-${issue.level}`}
+            key={`${issue.id}-${issue.tag ?? ''}-${issue.span?.start ?? ''}`}
+          >
             <Icon name={LEVEL_ICON[issue.level] ?? 'alert'} size={12} />
-            <span className="ofs-lint-text">{clip(issue.message)}</span>
+            <span className="ofs-lint-text">
+              {clip(issue.message)}
+              {/* 句内 NLP 命中的诊断带 span：显示「第 N 段」比只给一句描述更好定位。 */}
+              {issue.span ? (
+                <span className="ofs-lint-span">
+                  {' '}
+                  {formatText(t('studio.lint.atChar'), { pos: issue.span.start + 1 })}
+                </span>
+              ) : null}
+            </span>
             {issue.fix ? (
               <button
                 type="button"

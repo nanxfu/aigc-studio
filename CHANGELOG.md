@@ -7,6 +7,11 @@
 不配置外部 LLM、不占显存，开箱即可完成「中文想法 → 规范英文标签」的闭环，也是自定义 LoRA 卡与
 视频工作台（`docs/plans/custom_lora_and_video_plan.md` Phase 0）的前置能力。
 
+**Phase 2 §6.1（句子感知，本批）**：`scanSentencePhrases()` 对 3 词以上的逗号片段做 1~4 词最长匹配、
+跳过已占用区间，把 L3 强 / 弱锚点在连贯英文句子里也识别出来（诊断带 `phrase` / `span`，
+质检条显示起止字符），并支持把口语写法一键换成词表规范短语；自然语言模式下 `caretToken` 改为按词边界
+取片段、句中插入不再强制补逗号，写整句时联想同样可用。
+
 - **内置词库**：新增 `tools/build-tag-lexicon.mjs`（`npm run lexicon:build` / `lexicon:check`，已接入
   `npm run check` 与 CI），由仓库内 vendored 的 MIT 数据源（Danbooru Top-30k、amenorira 中文译名、
   本项目摄影词表）生成 `shared/data/tag-lexicon.v1.json`：**30,199 条 / 1.63 MB**，其中 23,498 条带中文译名，

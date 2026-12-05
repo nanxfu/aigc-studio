@@ -826,6 +826,7 @@ export const zh = {
   'studio.lint.collapse': '收起',
   'studio.lint.lexicon': '内置 {count} 个标签',
   'studio.lint.lexiconUnit': '标签词库',
+  'studio.lint.atChar': '第 {pos} 个字符起',
   'studio.negative': '排除项',
   'studio.negativePlaceholder': '画面中不希望出现的元素（如模糊、文字）',
   'studio.negativeTooltip': '画面中不希望出现的元素。仅在所选模型支持负向词且引导强度 (CFG) > 0 时可用；默认 4 步极速模型的 CFG 为 0，不适用排除项。',

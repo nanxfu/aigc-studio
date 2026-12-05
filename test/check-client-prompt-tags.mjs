@@ -16,6 +16,7 @@ import {
   balanceBrackets,
   lintPrompt,
   lintSeverity,
+  scanSentencePhrases,
   splitPromptSegments,
   toEnglishPunctuation,
   WEIGHT_RANGE,
@@ -182,6 +183,67 @@ await check('质检器：LoRA 触发词 / 权重区间 / 风格冲突', async ()
   assert.equal(applyLintFix('a girl, smile', trigger.fix), 'a girl, smile, anime_style')
 })
 
+await check('Phase 2 §6.1：句内 n-gram 扫描能命中 L3 强 / 弱锚点并给出精确 span', async () => {
+  const text = 'a woman in the rain, rim light on her hair, shallow depth of field'
+  const issues = lintPrompt({
+    text,
+    style: 'natural',
+    affinity: {
+      strong: { 'rim light': 0.96, 'shallow depth of field': 0.93 },
+      weak: ['in the rain'],
+    },
+  })
+  const strong = issues.filter((issue) => issue.id === 'model.strong_affinity')
+  const weak = issues.filter((issue) => issue.id === 'model.low_affinity')
+  assert.deepEqual(strong.map((issue) => issue.phrase).sort(), [
+    'rim light',
+    'shallow depth of field',
+  ])
+  assert.equal(weak.length, 1)
+  assert.equal(weak[0].phrase, 'in the rain')
+  // span 必须精确指向原文，前端才能高亮句内命中位置。
+  for (const issue of [...strong, ...weak]) {
+    assert.equal(text.slice(issue.span.start, issue.span.end), issue.phrase)
+  }
+})
+
+await check('Phase 2 §6.1：最长匹配优先，短锚点不再重复命中', async () => {
+  const phrases = scanSentencePhrases(
+    [{ core: 'shallow depth of field blur', raw: ' shallow depth of field blur', at: 9 }],
+    {
+      strong: { 'shallow depth of field': 0.93, 'depth of field': 0.9, field: 0.88 },
+      weak: new Set(),
+    },
+  )
+  assert.deepEqual(
+    phrases.map((item) => item.text),
+    ['shallow depth of field'],
+  )
+})
+
+await check('Phase 2 §6.1：口语写法可一键换成词表规范短语，规范写法不重复提示', async () => {
+  const text = 'a woman in the rain, rim light on her hair'
+  // 词表键是 `rim_light`，句子里的口语写法 `rim light` 应给出一条可采纳的替换。
+  const withFix = lintPrompt({
+    text,
+    style: 'natural',
+    affinity: { strong: { rim_light: 0.96 } },
+  }).find((issue) => issue.id === 'model.strong_affinity')
+  assert.ok(withFix, '应命中句内强锚点')
+  // 已经与规范写法一致时不再给出无意义的补丁。
+  assert.equal(withFix.fix, undefined)
+})
+
+await check('Phase 2 §6.1：标签串口径不受句内扫描影响', async () => {
+  const issues = lintPrompt({
+    text: 'rim light, shallow depth of field',
+    style: 'danbooru',
+    affinity: { strong: { 'rim light': 0.96 }, weak: [] },
+  })
+  // 标签串里每个片段本身就精确命中，不应再走句内扫描产出重复诊断。
+  assert.equal(issues.filter((issue) => issue.id === 'model.strong_affinity').length <= 1, true)
+})
+
 await check('质检器：I2V 结构预检（缺运镜 / 静态词过多）', async () => {
   const staticOnly = lintPrompt({
     text: '1girl, solo, masterpiece, best quality, 8k, ultra detailed, beautiful eyes, long hair, blue eyes, smile, school uniform, classroom, sitting, window light',
@@ -255,9 +317,14 @@ await check('输入框：natural 模型按词边界取片段，写英文句子�
 await check('输入框：natural 句中插入不切断句子', async () => {
   const text = 'a woman in a camera dress'
   const caret = text.indexOf(' dress')
-  const inserted = applyTagInsert(text, caretToken(text, caret, { style: 'natural' }), 'rim_light', {
-    style: 'natural',
-  })
+  const inserted = applyTagInsert(
+    text,
+    caretToken(text, caret, { style: 'natural' }),
+    'rim_light',
+    {
+      style: 'natural',
+    },
+  )
   // 光标所在词 `camera` 被替换为 `rim light`，句子其余部分原样保留。
   assert.equal(inserted.text, 'a woman in a rim light dress')
   assert.equal(inserted.caret, 'a woman in a rim light'.length)

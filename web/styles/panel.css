@@ -2786,6 +2786,11 @@
   min-width: 0;
 }
 
+.ofs-lint-span {
+  color: var(--ofs-ink-4);
+  font-variant-numeric: tabular-nums;
+}
+
 .ofs-lint-fix {
   flex: none;
   font-size: 10.5px;

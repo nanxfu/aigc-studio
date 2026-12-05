@@ -826,6 +826,7 @@ export const en = {
   'studio.lint.collapse': 'Collapse',
   'studio.lint.lexicon': '{count} tags built in',
   'studio.lint.lexiconUnit': 'tag lexicon',
+  'studio.lint.atChar': 'starts at character {pos}',
   'studio.negative': 'Exclusions',
   'studio.negativePlaceholder': 'What should stay out of the picture (blur, text)',
   'studio.negativeTooltip': 'Elements you do not want in the image. Available only when the selected model consumes negative prompts and guidance (CFG) is above 0; the default 4-step models run at CFG 0 and ignore exclusions.',

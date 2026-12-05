@@ -186,6 +186,66 @@ function levelRank(level) {
 }
 
 /**
+ * 句内 n-gram 短语扫描（`natural` 模型专用，纯字符串，零依赖）。
+ *
+ * 对每个 3 词以上的逗号片段，从最长窗口开始滑动；命中后跳过已占用区间，
+ * 避免 `shallow depth of field` 又额外产出 `depth of field` / `of field`。
+ *
+ * @param {Array<{core: string, raw: string}>} terms
+ * @param {{ strong: Record<string, number>, weak: Set<string>, maxWords?: number }} opts
+ * @returns {Array<{ kind: 'strong'|'weak', tag: string, text: string, score: number,
+ *   span: { start: number, end: number } }>}
+ */
+export function scanSentencePhrases(terms, opts = {}) {
+  // 亲和度表来自 L3 产物，键是自然短语（`rim light`）；句内短语按标签口径归一成
+  // 下划线键，两边必须先对齐，否则永远命中不到。
+  const strongRaw = opts.strong && typeof opts.strong === 'object' ? opts.strong : {}
+  const strong = new Map()
+  for (const [tag, score] of Object.entries(strongRaw)) {
+    const value = Number(score)
+    if (Number.isFinite(value)) strong.set(normalizeTagKey(tag), value)
+  }
+  const weakRaw = opts.weak instanceof Set ? opts.weak : new Set()
+  const weak = new Set([...weakRaw].map((tag) => normalizeTagKey(tag)))
+  const maxWords = Number.isFinite(opts.maxWords) ? Math.max(2, Math.min(6, opts.maxWords)) : 4
+  const results = []
+  for (const term of Array.isArray(terms) ? terms : []) {
+    const raw = String(term?.raw ?? '')
+    const core = String(term?.core ?? '')
+    const words = core.split(/\s+/).filter(Boolean)
+    // 片段起点由切分阶段记录（`at`）；缺失时退回按 raw 内的位置估算。
+    const base = Number.isFinite(term?.at) ? term.at + Math.max(0, raw.indexOf(core)) : 0
+    if (words.length < 3) continue
+
+    const taken = new Array(words.length).fill(false)
+    for (let size = Math.min(maxWords, words.length); size >= 2; size -= 1) {
+      for (let start = 0; start + size <= words.length; start += 1) {
+        let free = true
+        for (let i = start; i < start + size; i += 1) if (taken[i]) free = false
+        if (!free) continue
+        const phrase = words.slice(start, start + size).join(' ')
+        const key = normalizeTagKey(phrase)
+        const weakHit = weak.has(key)
+        const score = strong.get(key) ?? Number.NaN
+        if (!weakHit && !(Number.isFinite(score) && score >= 0.85)) continue
+        for (let i = start; i < start + size; i += 1) taken[i] = true
+        const before = words.slice(0, start).join(' ')
+        const charStart = base + (before ? before.length + 1 : 0)
+        results.push({
+          kind: weakHit ? 'weak' : 'strong',
+          tag: key,
+          text: phrase,
+          canonical: key.replace(/_/g, ' '),
+          score: weakHit ? 0 : score,
+          span: { start: charStart, end: charStart + phrase.length },
+        })
+      }
+    }
+  }
+  return results
+}
+
+/**
  * 主质检入口。
  *
  * @param {{
@@ -248,7 +308,8 @@ export function lintPrompt(input = {}) {
     if (!core) continue
     const key = normalizeTagKey(core)
     if (!key) continue
-    termList.push({ key, core, raw: segment.text })
+    // `at` 是片段起点在原文中的绝对偏移，句内短语扫描据此给出精确 span。
+    termList.push({ key, core, raw: segment.text, at: segment.start })
     if (seen.has(key)) {
       issues.push({
         id: 'tag.duplicate',
@@ -344,6 +405,46 @@ export function lintPrompt(input = {}) {
           message: `「${term.key}」在当前模型上响应很强（${Math.round(hit * 100)}%）。`,
         })
       }
+    }
+  }
+
+  // ── natural sentence phrases ──────────────────────────────────────────
+  // 自然语言模型下，逗号片段常常是整句，L3 强 / 弱锚点永远整句查不到。
+  // 这里对 3 词以上的片段做 1~4 词滑动窗口（最长优先、跳过已占用区间），
+  // 把句内命中的摄影 / 光影锚点也纳入亲和度诊断。
+  if (style === 'natural' && affinity) {
+    const phrases = scanSentencePhrases(termList, { strong, weak: weakSet, maxWords: 4 })
+    for (const phrase of phrases) {
+      if (phrase.kind === 'weak') {
+        issues.push({
+          id: 'model.low_affinity',
+          level: 'info',
+          tag: phrase.tag,
+          phrase: phrase.text,
+          span: phrase.span,
+          message: `句内「${phrase.text}」在当前模型上响应较弱，可考虑换成同类强响应词。`,
+        })
+        continue
+      }
+      issues.push({
+        id: 'model.strong_affinity',
+        level: 'info',
+        tag: phrase.tag,
+        phrase: phrase.text,
+        span: phrase.span,
+        // 句内锚点给一个可点选的动作：把口语化写法换成词表里的规范短语，
+        // 用户能在长句里直接采纳，不用自己回填。
+        fix:
+          phrase.canonical && phrase.canonical !== phrase.text
+            ? {
+                kind: 'phrase',
+                from: phrase.text,
+                to: phrase.canonical,
+                span: phrase.span,
+              }
+            : undefined,
+        message: `句内「${phrase.text}」是当前模型的强响应锚点（${Math.round(phrase.score * 100)}%）。`,
+      })
     }
   }
 
@@ -575,6 +676,20 @@ export function applyLintFix(text, fix, options = {}) {
     return value
   }
   if (fix.kind === 'punctuation') return toEnglishPunctuation(value)
+  if (fix.kind === 'phrase') {
+    // 句内短语替换：只在原文仍包含该短语时按位置改写，避免误伤别处同名词。
+    const from = String(fix.from ?? '')
+    const to = String(fix.to ?? '')
+    if (!from || !to) return value
+    if (
+      fix.span &&
+      Number.isFinite(fix.span.start) &&
+      value.slice(fix.span.start, fix.span.end) === from
+    ) {
+      return value.slice(0, fix.span.start) + to + value.slice(fix.span.end)
+    }
+    return value.includes(from) ? value.replace(from, to) : value
+  }
   if (fix.kind === 'weight') {
     // 只在仍能匹配到那段权重语法时改写；用户已改动过就放弃，避免误伤新内容。
     const segment = String(fix.from ?? '')
