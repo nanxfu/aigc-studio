@@ -231,7 +231,11 @@ export function buildSdRequest(payload, {
     const dimensions = imageSizeOf(Buffer.from(controlImage, 'base64'))
     if (!dimensions) return invalidRequest('ControlNet 控制图尺寸无效')
     const longEdge = Math.max(dimensions.width, dimensions.height)
-    if (longEdge < spec.minEdge) return invalidRequest(`ControlNet 控制图长边不得小于 ${spec.minEdge}px`)
+    if (dimensions.width < spec.minEdge || dimensions.height < spec.minEdge) {
+      return invalidRequest(
+        `ControlNet 控制图尺寸过小（${dimensions.width}×${dimensions.height}），宽和高都至少需要 ${spec.minEdge}px`,
+      )
+    }
     if (longEdge > spec.maxEdge) return invalidRequest(`ControlNet 控制图长边不得超过 ${spec.maxEdge}px，请先缩小图片`)
     controlType = spec.localTypes[mode] || mode
     const rawStrength = finiteNumber(control.strength)

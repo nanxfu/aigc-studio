@@ -35,8 +35,6 @@ import { useCompletionNotice } from './hooks/useStudioUi.js'
 import { useStudio } from './useStudio.js'
 import { HostStateProvider } from './HostStateContext.js'
 import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
-import { PhotoRetouchAtlasDrawer } from './PhotoRetouchAtlasDrawer.jsx'
-import { PHOTO_RETOUCH_ATLAS_ENABLED } from '../../shared/photo-recipes.js'
 
 export function Studio(props) {
   return (
@@ -280,21 +278,6 @@ function StudioView(props) {
           onRestoreOrigin={form.restoreRefineOrigin}
         />
       ) : null}
-
-        {PHOTO_RETOUCH_ATLAS_ENABLED && ui.photoAtlasOpen ? (
-          <PhotoRetouchAtlasDrawer
-            t={t}
-            stageEntry={library && library.selected && library.selected.image ? library.selected : null}
-            exiting={false}
-            onClose={ui.closePhotoAtlas}
-            onApply={(prompt, mode, atlasItem) => {
-              const entry = library && library.selected && library.selected.image ? library.selected : null
-              if (!entry) return false
-              ui.closePhotoAtlas()
-              return actions.openImageTool(mode === 'inpaint' ? 'inpaint' : 'img2img', entry, { keepPanel: false, atlasPrompt: prompt, photoRetouch: atlasItem })
-            }}
-          />
-        ) : null}
 
       <ReferenceFlyOverlay
         fly={actions && actions.referenceFly ? actions.referenceFly : null}

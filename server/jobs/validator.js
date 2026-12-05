@@ -20,6 +20,7 @@
 import { LIMITS, MESH3D, OUTPAINT, REQUEST_TOOLS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
 import { clampInt, clampNumber } from '../../shared/validation.js'
+import { parseImageHeader } from '../image-meta.js'
 import { OUTPUT_DIR, isOutputDirName } from '../paths.js'
 
 export { clampInt, clampNumber }
@@ -166,6 +167,18 @@ export function normalizeControl(request) {
   }
   if (!hasMagic(buffer, REFERENCE_MAGIC.png) && !hasMagic(buffer, REFERENCE_MAGIC.jpeg)) {
     return { ok: false, code: 'invalid_request', message: 'control.image 只支持 PNG / JPEG' }
+  }
+  const header = parseImageHeader(buffer)
+  if (!header) {
+    return { ok: false, code: 'invalid_request', message: 'control.image 图片头损坏或不受支持' }
+  }
+  const minEdge = Number(spec.minEdge) || 0
+  if (minEdge > 0 && (header.width < minEdge || header.height < minEdge)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `control.image 尺寸过小（${header.width}×${header.height}），宽和高都至少需要 ${minEdge}px`,
+    }
   }
   if (request.invert !== undefined && request.invert !== null && typeof request.invert !== 'boolean') {
     return { ok: false, code: 'invalid_request', message: 'control.invert 必须是布尔值' }

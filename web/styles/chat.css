@@ -2240,23 +2240,6 @@
   font-size: 12px;
 }
 
-.ofs-photo-recommendation { margin: 12px 0 4px; padding: 12px; border: 1px solid var(--ofs-hairline); border-radius: 12px; background: var(--ofs-sunken); }
-.ofs-photo-recommendation-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-.ofs-photo-recommendation-mark { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--ofs-card-solid); color: var(--ofs-ink-2); }
-.ofs-photo-recommendation-head div { display: flex; flex-direction: column; gap: 2px; }
-.ofs-photo-recommendation-head strong { font-size: 11.5px; }
-.ofs-photo-recommendation-head span { color: var(--ofs-ink-3); font-size: 10px; }
-.ofs-photo-recommendation-list { display: grid; gap: 8px; }
-.ofs-photo-recommendation-card { padding: 10px; border: 1px solid var(--ofs-hairline); border-radius: 9px; background: var(--ofs-card-solid); }
-.ofs-photo-recommendation-card-head { display: flex; justify-content: space-between; gap: 8px; }
-.ofs-photo-recommendation-card-head strong { font-size: 11.5px; }
-.ofs-photo-recommendation-card-head span { color: var(--ofs-ink-3); font-size: 10px; }
-.ofs-photo-recommendation-poster { display: block; width: 100%; max-height: 110px; margin-top: 8px; border-radius: 7px; object-fit: cover; }
-.ofs-photo-recommendation-card p { margin: 6px 0 0; color: var(--ofs-ink-3); font-size: 10.5px; line-height: 1.5; }
-.ofs-photo-recommendation-prompt { display: -webkit-box; margin-top: 8px; overflow: hidden; color: var(--ofs-ink-2); font-size: 10.5px; line-height: 1.55; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
-.ofs-photo-recommendation-missing { margin-top: 8px; color: var(--ofs-ink-3); font-size: 10.5px; }
-.ofs-photo-recommendation-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
-
 /* ── 窄屏适配 ───────────────────────────────────────────────── */
 @media (max-width: 820px) {
   .ofs-panel--chat .ofs-thread {

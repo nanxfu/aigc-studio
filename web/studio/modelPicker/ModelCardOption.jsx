@@ -26,6 +26,7 @@ import {
   etaOf,
   formatDownloadSize,
   isBlockedByActiveEdit,
+  isExperimentalPreset,
   isPresetAllowedOnProvider,
   modeChoicesOf,
   nameOf,
@@ -72,6 +73,7 @@ export function ModelCardOption({
   const selected = preset.id === active.id
   const image = posterOf(preset)
   const isDefault = preset.id === defaultPreset
+  const isExperimental = isExperimentalPreset(preset)
   const imageToolOnly = preset.inpaintOnly === true
   const restrictedProvider = presetProviderRestrictionOf(preset)
   const autoSwitchTo = autoSwitchTargetOf(preset, provider, configuredProviderSet, session, isCloudKeyMissing, localGpu)
@@ -245,6 +247,11 @@ export function ModelCardOption({
           ) : null}
           {missingKey ? (
             <span className="ofs-model-missing-key">{t('studio.preset.missingKeyBadge')}</span>
+          ) : null}
+          {isExperimental ? (
+            <span className="ofs-model-experimental" title={t('studio.preset.experimentalHint')}>
+              {t('studio.preset.experimentalBadge')}
+            </span>
           ) : null}
           {gated && !unavailable ? (
             <span className="ofs-model-gated">{t(LABELS.gated)}</span>

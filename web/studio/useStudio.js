@@ -1627,7 +1627,9 @@ export function useStudio(props) {
       || null
     const written = form.setControlFromDepth(data, {
       preset: form.controlSupported ? null : deepPreset,
-      source: name ? `workshop:${name}` : 'workshop:depth',
+      source: data,
+      width: depth.width,
+      height: depth.height,
     })
     if (!written) {
       ui.showToast(t('studio.control.depthUnavailable'))
@@ -2053,6 +2055,18 @@ export function useStudio(props) {
     if (focusedParams && focusedParams.reference) {
       ui.showToast(t('studio.imageTool.retryMoved'))
       return false
+    }
+    const canHostRetry = Boolean(
+      focused
+      && typeof focused.id === 'string'
+      && focused.id
+      && !focused.id.startsWith('local-upscale-')
+      && (focused.status === 'failed' || focused.status === 'cancelled')
+      && typeof control.queueAction === 'function',
+    )
+    if (canHostRetry) {
+      ui.setError(null)
+      return control.queueAction('retry', { id: focused.id })
     }
     const overrides = retryOverrides(focused) || (pending ? retryOverrides(pending) : null)
     if (!overrides) {

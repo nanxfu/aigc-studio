@@ -94,6 +94,7 @@ import {
   controlModesOf,
   controlDefaultsOf,
   controlStateOf,
+  isControlImageSource,
   supportsControlNetOf,
 } from '../../logic/control.js'
 import {
@@ -620,7 +621,10 @@ export function useStudioForm({
    * 若当前预设不支持 ControlNet，先切到 `presetOverride`（由调用方给出一个支持
    * depth 的 SDXL 预设），再写槽位；写入失败返回 null 且不改表单。
    */
-  function setControlFromDepth(image, { preset: presetOverride = null, source = '', strength = null, end = null } = {}) {
+  function setControlFromDepth(
+    image,
+    { preset: presetOverride = null, source = '', width = 0, height = 0, strength = null, end = null } = {},
+  ) {
     if (typeof image !== 'string' || !image.startsWith('data:image/')) return null
     let targetPreset = activePreset
     if (supportsControlNetOf(targetPreset) !== true && presetOverride) {
@@ -632,10 +636,12 @@ export function useStudioForm({
     return setControl({
       mode: 'depth',
       image,
-      source,
+      source: isControlImageSource(source) ? source : image,
       invert: false,
       strength: strength == null ? defaults.strength : strength,
       end: end == null ? defaults.end : end,
+      width,
+      height,
     }, targetPreset)
   }
 

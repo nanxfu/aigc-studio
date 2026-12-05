@@ -6,7 +6,7 @@ import { TERMINAL_STATUS } from './scheduler.js'
 // Snapshots contain request data only, never live controllers, session secrets or previews.
 const JOB_FIELDS = ['id', 'status', 'stage', 'tool', 'mediaType', 'presetId', 'provider', 'creationProvider',
   'variantId', 'precision', 'downloadGb', 'quantizationScheme', 'runtimePlan', 'params', 'reference',
-  'references', 'saveTo', 'modelId', 'source', 'autoStart', 'execution', 'workshopModel',
+  'references', 'control', 'saveTo', 'modelId', 'source', 'autoStart', 'execution', 'workshopModel',
   'workshopSteps', 'workshopOptions', 'mesh3d', 'createdAt', 'startedAt', 'finishedAt', 'seconds',
   'output', 'error', 'priority', 'retryOf', 'attempt', 'maxAttempts', 'groupId', 'groupLabel',
   'dependsOn', 'inputBinding', 'upstreamError', 'requestSnapshot',

@@ -72,6 +72,22 @@ function finiteOr(value, fallback) {
   return Number.isFinite(number) ? number : fallback
 }
 
+/** 判定字符串是否为可供 `<img>` 加载的图片源（过滤 `workshop:...` 等非 URL 标记）。 */
+export function isControlImageSource(value) {
+  if (typeof value !== 'string') return false
+  const text = value.trim()
+  if (!text) return false
+  return /^data:image\/[a-z0-9.+-]+;base64,/i.test(text)
+    || /^(?:blob:|https?:\/\/|\/)/i.test(text)
+}
+
+/** 返回用于重新预处理（切模式 / 切反相）的可解码图片源；`source` 非图片 URL 时回落到 `image`。 */
+export function controlSourceOf(value) {
+  const control = controlStateOf(value)
+  if (!control) return ''
+  return isControlImageSource(control.source) ? control.source : control.image
+}
+
 /** 归一控制槽；没有合法图片时返回 null。 */
 export function controlStateOf(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -82,7 +98,7 @@ export function controlStateOf(value) {
   return {
     mode,
     image,
-    source: typeof value.source === 'string' ? value.source : '',
+    source: isControlImageSource(value.source) ? value.source.trim() : '',
     strength: Math.min(spec.strength.max, Math.max(spec.strength.min, finiteOr(value.strength, spec.strength.default))),
     end: Math.min(spec.end.max, Math.max(spec.end.min, finiteOr(value.end, spec.end.default))),
     invert: value.invert === true,
@@ -262,10 +278,16 @@ function loadImage(source) {
 export async function renderControlImage(source, { mode, invert = null } = {}) {
   if (typeof source !== 'string' || !source || typeof document === 'undefined') return null
   const image = await loadImage(source)
+  const rawWidth = image.naturalWidth || image.width
+  const rawHeight = image.naturalHeight || image.height
+  const minEdge = Number(LIMITS.control.minEdge) || 0
+  if (minEdge > 0 && (rawWidth < minEdge || rawHeight < minEdge)) {
+    throw new Error(`控制图尺寸过小（${rawWidth}×${rawHeight}），宽和高都至少需要 ${minEdge}px`)
+  }
   const maxEdge = Number(LIMITS.control.maxEdge) || 1536
-  const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth || image.width, image.naturalHeight || image.height))
-  const width = Math.max(1, Math.round((image.naturalWidth || image.width) * scale))
-  const height = Math.max(1, Math.round((image.naturalHeight || image.height) * scale))
+  const scale = Math.min(1, maxEdge / Math.max(rawWidth, rawHeight))
+  const width = Math.max(1, Math.round(rawWidth * scale))
+  const height = Math.max(1, Math.round(rawHeight * scale))
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height

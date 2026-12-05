@@ -6,7 +6,9 @@ import { JobQueue } from '../server/jobs/queue.js'
 import { isTransientError, laneOf, pickNext } from '../server/jobs/scheduler.js'
 import { createJobRoutes } from '../server/routes/jobs.js'
 import { normalizeControl } from '../server/jobs/validator.js'
+import { deflateSync } from 'node:zlib'
 import { LIMITS } from '../shared/contract.js'
+import { controlSourceOf, controlStateOf, isControlImageSource } from '../web/logic/control.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()
@@ -40,51 +42,106 @@ const submit = (q, prompt, extra = {}) => {
   return result.job
 }
 
-await check('ControlNet 契约：depth 通过归一化，未知模式与非法 invert 被拒绝', async () => {
+
+function makePngBase64(width, height) {
+  function crc32(buf) {
+    let c = 0xffffffff
+    for (let i = 0; i < buf.length; i++) {
+      c ^= buf[i]
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1))
+    }
+    return (c ^ 0xffffffff) >>> 0
+  }
+  function chunk(type, data) {
+    const out = Buffer.alloc(12 + data.length)
+    out.writeUInt32BE(data.length, 0)
+    out.write(type, 4, 4, 'ascii')
+    data.copy(out, 8)
+    out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length)
+    return out
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 2
+  const raw = Buffer.alloc((width * 3 + 1) * height, 0)
+  const idat = deflateSync(raw)
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', idat),
+    chunk('IEND', Buffer.alloc(0)),
+  ]).toString('base64')
+}
+const PNG_128 = makePngBase64(128, 128)
+const PNG_127x128 = makePngBase64(127, 128)
+const PNG_128x127 = makePngBase64(128, 127)
+
+await check('ControlNet 契约：depth 通过归一化，128px 下限、未知模式与非法 invert 被拒绝', async () => {
   // 结构控制有发版总闸；这一组断言的是「开启时」的归一化语义。
   const previousEnabled = LIMITS.controlEnabled
   LIMITS.controlEnabled = true
   try {
-  const depth = normalizeControl({
-    mode: 'depth',
-    image: `data:image/png;base64,${PNG}`,
-    strength: 0.65,
-    end: 0.75,
-    invert: false,
-  })
-  assert.equal(depth.ok, true, depth.message)
-  assert.equal(depth.value.mode, 'depth')
-  assert.equal(depth.value.strength, 0.65)
-  assert.equal(depth.value.end, 0.75)
-  assert.equal(depth.value.invert, false)
+    const depth = normalizeControl({
+      mode: 'depth',
+      image: `data:image/png;base64,${PNG_128}`,
+      strength: 0.65,
+      end: 0.75,
+      invert: false,
+    })
+    assert.equal(depth.ok, true, depth.message)
+    assert.equal(depth.value.mode, 'depth')
+    assert.equal(depth.value.strength, 0.65)
+    assert.equal(depth.value.end, 0.75)
+    assert.equal(depth.value.invert, false)
 
-  const inverted = normalizeControl({
-    mode: 'depth',
-    image: `data:image/png;base64,${PNG}`,
-    invert: true,
-  })
-  assert.equal(inverted.ok, true, inverted.message)
-  assert.equal(inverted.value.invert, true)
+    const inverted = normalizeControl({
+      mode: 'depth',
+      image: `data:image/png;base64,${PNG_128}`,
+      invert: true,
+    })
+    assert.equal(inverted.ok, true, inverted.message)
+    assert.equal(inverted.value.invert, true)
 
-  const unknown = normalizeControl({ mode: 'openpose', image: `data:image/png;base64,${PNG}` })
-  assert.equal(unknown.ok, false)
-  assert.match(unknown.message, /depth/)
+    for (const tiny of [PNG, PNG_127x128, PNG_128x127]) {
+      const rejected = normalizeControl({ mode: 'depth', image: `data:image/png;base64,${tiny}` })
+      assert.equal(rejected.ok, false)
+      assert.equal(rejected.code, 'invalid_request')
+      assert.match(rejected.message, /128/)
+    }
 
-  const badInvert = normalizeControl({ mode: 'depth', image: `data:image/png;base64,${PNG}`, invert: 'yes' })
-  assert.equal(badInvert.ok, false)
-  assert.equal(badInvert.code, 'invalid_request')
+    const unknown = normalizeControl({ mode: 'openpose', image: `data:image/png;base64,${PNG_128}` })
+    assert.equal(unknown.ok, false)
+    assert.match(unknown.message, /depth/)
+
+    const badInvert = normalizeControl({ mode: 'depth', image: `data:image/png;base64,${PNG_128}`, invert: 'yes' })
+    assert.equal(badInvert.ok, false)
+    assert.equal(badInvert.code, 'invalid_request')
 
     // 总闸关闭：任何来源携带 control 都在入队阶段被拒绝。
     LIMITS.controlEnabled = false
     const disabled = normalizeControl({
       mode: 'depth',
-      image: `data:image/png;base64,${PNG}`,
+      image: `data:image/png;base64,${PNG_128}`,
     })
     assert.equal(disabled.ok, false)
     assert.equal(disabled.code, 'capability_missing')
   } finally {
     LIMITS.controlEnabled = previousEnabled
   }
+})
+
+await check('ControlNet 前端控制源清洗：过滤 workshop:* 非图片 URL 并回落到 image', async () => {
+  const dataUrl = `data:image/png;base64,${PNG_128}`
+  assert.equal(isControlImageSource('workshop:depth'), false)
+  assert.equal(isControlImageSource('workshop:demo.png'), false)
+  assert.equal(isControlImageSource(dataUrl), true)
+  const cleaned = controlStateOf({ mode: 'depth', image: dataUrl, source: 'workshop:depth' })
+  assert.equal(cleaned.source, '')
+  assert.equal(controlSourceOf({ mode: 'depth', image: dataUrl, source: 'workshop:depth' }), dataUrl)
+  const valid = controlStateOf({ mode: 'depth', image: dataUrl, source: dataUrl })
+  assert.equal(valid.source, dataUrl)
 })
 
 try {

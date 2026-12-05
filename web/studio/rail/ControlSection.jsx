@@ -13,6 +13,7 @@ import {
   CONTROL_MODES,
   controlFeatureEnabled,
   controlDefaultsOf,
+  controlSourceOf,
   controlStateOf,
   renderControlImage,
 } from '../../logic/control.js'
@@ -140,12 +141,12 @@ export function ControlSection({
     }
     // canny / depth 不自动反色：显式传 false，避免线稿的纸边判定被沿用到深度图。
     const nextInvert = nextMode === 'canny' || nextMode === 'depth' ? false : null
-    void applySource(current.source || current.image, nextMode, nextInvert)
+    void applySource(controlSourceOf(current), nextMode, nextInvert)
   }
 
   function toggleInvert() {
     if (!current || processing || current.mode === 'canny') return
-    void applySource(current.source || current.image, current.mode, !current.invert)
+    void applySource(controlSourceOf(current), current.mode, !current.invert)
   }
 
   function patchNumber(key, value) {

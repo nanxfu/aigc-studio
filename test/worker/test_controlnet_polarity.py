@@ -56,8 +56,8 @@ def _depth_png(values) -> bytes:
 
     高度必须 ≥ 契约 ``control.minEdge``（128），否则解码阶段会按「控制图过小」拒绝。
     """
-    width = len(values)
-    image = _RealPILImage.new("RGB", (width, 128))
+    width = max(128, len(values))
+    image = _RealPILImage.new("RGB", (width, 128), (0, 0, 0))
     for y in range(128):
         for x, value in enumerate(values):
             image.putpixel((x, y), (value, value, value))
@@ -89,7 +89,7 @@ class ControlDepthContractTest(unittest.TestCase):
         self.assertEqual(spec["mode"], "depth")
         self.assertEqual(spec["mode_index"], 1)
         self.assertFalse(spec["invert"])
-        self.assertEqual((spec["width"], spec["height"]), (6, 128))
+        self.assertEqual((spec["width"], spec["height"]), (128, 128))
 
 
 @unittest.skipUnless(HAS_PILLOW, "需要真实 Pillow 才能断言像素")
@@ -141,7 +141,7 @@ class ControlNetPolarityTest(unittest.TestCase):
         values = [0, 32, 90, 128, 200, 255]
         image = _decode("depth", False, _depth_png(values))
         try:
-            self.assertEqual(image.size, (len(values), 128))
+            self.assertEqual(image.size, (128, 128))
             self.assertEqual(image.mode, "RGB")
             for x, value in enumerate(values):
                 self.assertEqual(image.getpixel((x, 0)), (value, value, value))
@@ -160,6 +160,28 @@ class ControlNetPolarityTest(unittest.TestCase):
         finally:
             image.close()
 
+
+    def test_parse_and_decode_reject_under_128px(self):
+        import base64
+        from worker.errors import RequestError
+
+        for size in ((64, 64), (127, 128), (128, 127)):
+            buf = io.BytesIO()
+            _RealPILImage.new("RGB", size, "white").save(buf, format="PNG")
+            raw = buf.getvalue()
+            b64 = base64.b64encode(raw).decode("ascii")
+            with self.assertRaises(RequestError) as parse_ctx:
+                codec.parse_control_spec(
+                    {"mode": "depth", "image_b64": b64, "invert": False},
+                    limits_for=_limits_for,
+                )
+            self.assertIn("128px", str(parse_ctx.exception))
+            with self.assertRaises(RequestError) as dec_ctx:
+                codec.decode_control_image(
+                    {"mode": "depth", "invert": False, "image_bytes": raw},
+                    limits_for=_limits_for,
+                )
+            self.assertIn("128px", str(dec_ctx.exception))
 
 if __name__ == "__main__":
     unittest.main()

@@ -45,6 +45,7 @@ import {
   etaOf,
   formatDownloadSize,
   isBlockedByActiveEdit,
+  isExperimentalPreset,
   isPresetAllowedOnProvider,
   matchesTab,
   nameOf,
@@ -81,6 +82,8 @@ export function ModelCardPicker(props) {
     requestedPresetId = '',
     requestedVariantId,
     variantId = '',
+    showExperimental: showExperimentalProp,
+    onShowExperimentalChange = null,
     open,
     onOpenChange,
   } = props
@@ -129,6 +132,14 @@ export function ModelCardPicker(props) {
   const [activeModality, setActiveModality] = React.useState('all')
   const [noticePreset, setNoticePreset] = React.useState(null)
   const [unavailableExpanded, setUnavailableExpanded] = React.useState(false)
+  const [experimentalExpanded, setExperimentalExpanded] = React.useState(false)
+  const [showExperimentalLocal, setShowExperimentalLocal] = React.useState(false)
+  const showExperimental = typeof showExperimentalProp === 'boolean' ? showExperimentalProp : showExperimentalLocal
+  const toggleShowExperimental = () => {
+    const next = !showExperimental
+    if (typeof onShowExperimentalChange === 'function') onShowExperimentalChange(next)
+    else setShowExperimentalLocal(next)
+  }
   const [hoveredPresetId, setHoveredPresetId] = React.useState(null)
   const [detailsOpen, setDetailsOpen] = React.useState(false)
   const [catalogRefreshing, setCatalogRefreshing] = React.useState(false)
@@ -265,6 +276,7 @@ export function ModelCardPicker(props) {
       setNoticePreset(null)
       setDetailsOpen(false)
       setUnavailableExpanded(false)
+      setExperimentalExpanded(false)
     }
   }, [menuPresence.mounted])
 
@@ -313,6 +325,9 @@ export function ModelCardPicker(props) {
     const defaultTab = defaultModelTabIdOf(tabs, { provider, active, imageApi })
     setActiveTabId(defaultTab)
     setActiveModality('all')
+    if (active && isExperimentalPreset(active) && !showExperimental) {
+      setExperimentalExpanded(true)
+    }
     setIsOpening(true)
     if (openingTimerRef.current) globalThis.clearTimeout(openingTimerRef.current)
     openingTimerRef.current = globalThis.setTimeout(() => {
@@ -628,9 +643,32 @@ export function ModelCardPicker(props) {
       hardware,
       modelStateOf,
       isCloudKeyMissing,
+      showExperimental,
     })
 
     let runningIndex = 0
+    const renderExperimentalFold = (items) => {
+      if (items.length === 0) return null
+      return (
+        <details
+          className="ofs-model-group ofs-model-experimental-group"
+          data-experimental-group="true"
+          open={experimentalExpanded}
+          onToggle={(event) => setExperimentalExpanded(event.currentTarget.open)}
+        >
+          <summary className="ofs-model-group-head is-experimental ofs-model-unavailable-summary">
+            <i className="ofs-dot is-pending" aria-hidden="true" />
+            <span className="ofs-model-group-title">{t('studio.preset.experimentalGroup')}</span>
+            <span className="ofs-model-group-count">{items.length}</span>
+            <Icon name="chevronDown" size={12} className="ofs-model-unavailable-caret" />
+          </summary>
+          <div className="ofs-model-unavailable-list">
+            {items.map((preset) => renderOption(preset, runningIndex++))}
+          </div>
+        </details>
+      )
+    }
+
     const renderUnavailableFold = (items) => {
       if (items.length === 0) return null
       return (
@@ -669,15 +707,17 @@ export function ModelCardPicker(props) {
               </div>
             )
           })}
+          {renderExperimentalFold(partitioned.experimentalItems)}
           {renderUnavailableFold(partitioned.otherProviderItems)}
         </>
       )
     }
 
-    if (partitioned.currentItems.length > 0 && partitioned.otherProviderItems.length > 0) {
+    if (partitioned.experimentalItems.length > 0 || (partitioned.currentItems.length > 0 && partitioned.otherProviderItems.length > 0)) {
       return (
         <>
           {partitioned.currentItems.map((preset) => renderOption(preset, runningIndex++))}
+          {renderExperimentalFold(partitioned.experimentalItems)}
           {renderUnavailableFold(partitioned.otherProviderItems)}
         </>
       )
@@ -809,7 +849,20 @@ export function ModelCardPicker(props) {
             >
               <div className="ofs-model-head">
                 <span>{t(LABELS.menuTitle)}</span>
-                <span>{t(LABELS.measured)}</span>
+                <span className="ofs-model-head-right">
+                  {visibleList.some((item) => isExperimentalPreset(item)) ? (
+                    <button
+                      type="button"
+                      className={`ofs-model-exp-toggle${showExperimental ? ' is-on' : ''}`}
+                      aria-pressed={showExperimental ? 'true' : 'false'}
+                      data-experimental-toggle="true"
+                      onClick={toggleShowExperimental}
+                    >
+                      {t('studio.preset.showExperimental')}
+                    </button>
+                  ) : null}
+                  <span>{t(LABELS.measured)}</span>
+                </span>
               </div>
               {list.some((item) => item.cloud?.vendor === 'siliconflow') && configuredCloudSet?.has('siliconflow') ? (
                 <div className="ofs-model-catalog">
