@@ -1928,7 +1928,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 2. **设置生效提示**：当前云端实例运行中时，抽屉顶部展示温和提示「当前云端实例已运行，修改将在下次唤醒时生效」，不阻断编辑与保存。
 3. **空闲倒计时**：顶栏 GPU 状态弹层在会话就绪时展示「已空闲 X 分钟 / 满 Y 分钟自动关机」，数据来自会话快照的 `idleSeconds` 与 `idleTimeoutSec`；远端未上报时不显示该行（不展示 0 或猜测值）。
 4. **新手卡点加固**：
-   - `cli_missing` 卡除「复制安装命令」外，明确提示 Windows 用户：安装后若仍提示找不到命令，请确认 Python Scripts 目录已加入系统 PATH 并重启 DSH Desktop。
+   - `cli_missing` 卡除「复制安装命令」外，明确提示 Windows 用户：安装后若仍提示找不到命令，请确认 Python Scripts 目录已加入系统 PATH 并重启 AIGC Studio。
    - `auth_required` 卡明确 `kaggle auth login` 会把 OAuth 凭据写入 `%USERPROFILE%\.kaggle\credentials.json`
      （含 `refresh_token`，过期可自动续期），同时说明网页端生成的 `%USERPROFILE%\.kaggle\access_token`
      与旧版 `%USERPROFILE%\.kaggle\kaggle.json` 仍然兼容，并提供打开 Kaggle 账户设置获取 API Token 的按钮。

@@ -1,5 +1,5 @@
 ---
-name: Imagen Studio Design System
+name: AIGC Studio Design System
 description: '一间黑白灰的印相室：画布居中，控制件退到边缘的灰阶卡片里。'
 colors:
   studio-ink: "#141416"
@@ -111,7 +111,7 @@ components:
 # UI 设计规范与系统设计令牌 (DESIGN)
 
 <!-- impeccable:design-map -->
-Name: Imagen Studio Design System
+Name: AIGC Studio Design System
 Colors: studio-ink #141416, ink-lift #2b2b30, ink-soft #3f3f46, ink-on #ffffff, ink-wash #f0f0f2, ink-wash-edge #dedee3, print-white #ffffff, frosted-shell rgb(255 255 255 / 86%), ground-base #f5f5f6, ground-mist #f1f1f2 (+18 more in the frontmatter)
 Spacing: pad 18px, gap 14px
 Radius: xl 24px, lg 18px, md 14px, sm 10px, input 9px, action 8px, micro 6px, paper 3px, pill 999px

@@ -1,6 +1,6 @@
 # 重型模型量化前置探针（P-01 / P-02）
 
-对应 [`docs/MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md`](../../docs/MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md) §4.0。
+对应 [`docs/archive/completed-plans/MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md`](../../docs/archive/completed-plans/MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md) §4.0。
 目标：在改 `models/*.json`、`variants[]`、UI 或云端 `sd-cpp` 运行时之前，先用单卡拿到真机证据。
 
 ## 环境
