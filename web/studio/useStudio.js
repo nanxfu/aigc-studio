@@ -261,6 +261,7 @@ export function useStudio(props) {
     provider,
     localGpuPresets,
     localGpu: state?.localGpu,
+    runtimeSession: control.session,
     initialPrompt,
     initialSession: !initialPrompt ? savedSession : null,
   })

@@ -26,6 +26,7 @@ import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
 import {
+  applyRuntimeSizePolicy,
   generationSizeForRatio,
   generationTierIdForSize,
   normalizeGenerationSize,
@@ -38,7 +39,7 @@ import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
 import { normalizeHiresFix } from '../../../shared/hires-fix.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 
-import { enhancePromptRequest } from '../../api/resources.js'
+import { enhancePromptRequest, previewRuntimePlan } from '../../api/resources.js'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
 import { formatText } from '../../logic/format.js'
 import {
@@ -204,7 +205,19 @@ function samplingContractOf(preset) {
   ])
 }
 
-export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', localGpuPresets = [], localGpu = null, initialPrompt, initialSession }) {
+export function useStudioForm({
+  t,
+  isEn,
+  alive,
+  ui,
+  preset,
+  provider = '',
+  localGpuPresets = [],
+  localGpu = null,
+  runtimeSession = null,
+  initialPrompt,
+  initialSession,
+}) {
   const { presets, defaultPreset } = preset
   const localGpuPresetKey = Array.isArray(localGpuPresets) ? localGpuPresets.join(',') : ''
   const saved = initialSession && typeof initialSession === 'object' ? initialSession : null
@@ -225,6 +238,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
   const [enhancing, setEnhancing] = React.useState(false)
   const [mergingRefine, setMergingRefine] = React.useState(false)
   const [translating, setTranslating] = React.useState(false)
+  const [runtimeSizePolicy, setRuntimeSizePolicy] = React.useState(null)
   // 干净基准快照：最近一次「生成提交 / 从作品回填 / 新建创作 / 初始预设同步」时的表单，
   // 与当前表单不一致即为 dirty（dirty 现在意味着「有一次要被托管的未提交修改」）。
   const [cleanBaseline, setCleanBaseline] = React.useState(() => (
@@ -312,6 +326,94 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
 
   // 当前预设是负向词能力与提示词书写口径的唯一来源。
   const activePreset = presets.find((item) => item.id === form.presetId) || null
+  const runtimeSessionKey = [
+    runtimeSession?.state || '',
+    runtimeSession?.provider || '',
+    runtimeSession?.device || '',
+    runtimeSession?.startedAt || '',
+    runtimeSession?.error?.code || '',
+    provider === 'local-gpu' ? localGpu?.engineReady === true : '',
+  ].join('|')
+  const runtimePreviewReady = provider === 'local-gpu'
+    ? runtimeSession?.state === 'ready' || localGpu?.ok === true
+    : Boolean(runtimeSession?.state === 'ready'
+      && (!runtimeSession.provider || runtimeSession.provider === provider))
+  const runtimePreviewable = Boolean(
+    activePreset
+    && activePreset.mediaType !== 'video'
+    && provider !== 'cloud-api'
+    && (activePreset.requiresRuntimePlan === true || (activePreset.precisionOptions?.length ?? 0) > 1),
+  )
+  const runtimePreviewRequestRef = React.useRef(0)
+
+  // Runtime preview is advisory UI metadata. A cold, failed or stale preview
+  // always restores the existing model-wide executionSizeRange.
+  React.useEffect(() => {
+    const requestId = runtimePreviewRequestRef.current + 1
+    runtimePreviewRequestRef.current = requestId
+    let cancelled = false
+    if (!runtimePreviewReady || !runtimePreviewable) {
+      setRuntimeSizePolicy(null)
+      return () => { cancelled = true }
+    }
+    const variantId = form.variantId && !['auto', 'full'].includes(form.variantId)
+      ? form.variantId
+      : ''
+    void previewRuntimePlan({
+      presetId: activePreset.id,
+      provider,
+      operation: 'generate',
+      width: activePreset.size,
+      height: activePreset.size,
+      ...(variantId ? { variantId } : {}),
+    }).then((result) => {
+      if (cancelled || runtimePreviewRequestRef.current !== requestId) return
+      const policy = result?.ok && result.data?.ok ? result.data.sizePolicy : null
+      setRuntimeSizePolicy(policy && typeof policy === 'object' ? policy : null)
+    })
+    return () => { cancelled = true }
+  }, [
+    activePreset?.id,
+    activePreset?.size,
+    form.variantId,
+    provider,
+    runtimePreviewReady,
+    runtimePreviewable,
+    runtimeSessionKey,
+  ])
+
+  // Keep render-time sizing decisions and the actual form value on the same
+  // policy. When preview drops to null, this clamps a previously opened 2K
+  // value back to the conservative global range.
+  const framePreset = activePreset
+    ? applyRuntimeSizePolicy(activePreset, runtimeSizePolicy)
+    : null
+  React.useEffect(() => {
+    if (!framePreset || framePreset.mediaType === 'video') return
+    const current = formRef.current
+    const size = normalizeGenerationSize(
+      current.width,
+      current.height,
+      framePreset,
+      { hiresFix: Boolean(current.hiresFix && framePreset.supportsHiresFix === true) },
+    )
+    if (size.width === Number(current.width) && size.height === Number(current.height)) return
+    const next = { ...current, width: size.width, height: size.height }
+    formRef.current = next
+    setForm(next)
+  }, [
+    activePreset?.id,
+    runtimeSizePolicy,
+    framePreset,
+    form.width,
+    form.height,
+    form.hiresFix,
+  ])
+
+  function sizePresetFor(item) {
+    return item?.id && item.id === activePreset?.id && framePreset ? framePreset : item
+  }
+
   const creationMode = creationModeOf(activePreset, form)
   const negativeHint = hintOf(activePreset)
   const negativeActive = negativePromptActive(activePreset, form.cfg)
@@ -380,7 +482,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
             : fallbackPool[0].id
       const item = presets.find((option) => option.id === initial)
       if (!item) return prev
-      const selected = applyNegativePatch(prev, presetSelectPatch(item, prev, presets))
+      const sizedItem = sizePresetFor(item)
+      const selected = applyNegativePatch(prev, presetSelectPatch(sizedItem, prev, presets))
       return alignFixedSampling(item, { ...selected, ...providerVariantPatch(item, selected, provider, localGpu) }, provider)
     })
   }, [presets.length, defaultPreset, provider, localGpuPresetKey, samplingContractKey])
@@ -440,7 +543,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     writeSavedPreset(targetProvider, next.id)
     writeSavedModePreset(next.mediaType === 'video' ? 'video' : 'image', next.id)
     const previousSize = [formRef.current.width, formRef.current.height]
-    const selectedBase = applyNegativePatch(formRef.current, presetSelectPatch(next, formRef.current, presets))
+    const sizedNext = sizePresetFor(next)
+    const selectedBase = applyNegativePatch(formRef.current, presetSelectPatch(sizedNext, formRef.current, presets))
     const selected = supportsControlNetOf(next) ? selectedBase : { ...selectedBase, control: null }
     const updated = alignFixedSampling(next, { ...selected, ...providerVariantPatch(next, selected, targetProvider, localGpu) }, targetProvider)
     if (ui && typeof ui.showToast === 'function'
@@ -595,7 +699,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     let base = formRef.current
     if (targetPreset && targetPreset.id) {
-      const selected = applyNegativePatch(base, presetSelectPatch(targetPreset, base, presets))
+      const selected = applyNegativePatch(base, presetSelectPatch(sizePresetFor(targetPreset), base, presets))
       base = { ...selected, ...providerVariantPatch(targetPreset, selected, provider, localGpu) }
     }
     partial.references = []
@@ -703,7 +807,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       setWorkFormDrafts(nextDrafts)
     }
     let nextForm = nextPreset
-      ? applyNegativePatch(formRef.current, presetSelectPatch(nextPreset, formRef.current, presets))
+      ? applyNegativePatch(formRef.current, presetSelectPatch(sizePresetFor(nextPreset), formRef.current, presets))
       : { ...formRef.current }
     if (options && options.clearPrompt === true) {
       nextForm = applyNegativePatch(nextForm, newCreationPatch(nextForm, resolvedPreset))
@@ -1201,7 +1305,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     const ratio = DEFAULT_RATIOS.find((item) => item.id === id)
     if (!ratio) return
-    const preset = presets.find((item) => item.id === formRef.current.presetId) || null
+    const preset = sizePresetFor(presets.find((item) => item.id === formRef.current.presetId) || null)
     const tierId = generationTierIdForSize(
       formRef.current.width,
       formRef.current.height,
@@ -1224,7 +1328,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
 
   /** 只改尺寸档位，保持当前画幅比例；比例无法识别时回落到 1:1。 */
   function applyResolutionTier(tierId) {
-    const currentPreset = presets.find((item) => item.id === formRef.current.presetId) || null
+    const currentPreset = sizePresetFor(presets.find((item) => item.id === formRef.current.presetId) || null)
     if (!currentPreset || Array.isArray(currentPreset.sizeVariants)) return
     const ratioId = ratioIdOf(formRef.current.width, formRef.current.height)
     const size = ratioId
@@ -1297,7 +1401,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     }
     const ratio = DEFAULT_RATIOS.find((item) => item.id === intent.ratioId)
     if (ratio) {
-      const currentPreset = presets.find((item) => item.id === formRef.current.presetId) || null
+      const currentPreset = sizePresetFor(presets.find((item) => item.id === formRef.current.presetId) || null)
       const size = currentPreset
         ? generationSizeForRatio(ratio.id, currentPreset, formRef.current.width, formRef.current.height)
         : ratioToSize(ratio)
@@ -1313,7 +1417,7 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
 
   /** 自定义宽/高输入：只改对应一边，边界与步长由 customSizePatch 钳制。 */
   function applyCustomSize(partial) {
-    const currentPreset = presets.find((item) => item.id === formRef.current.presetId) || null
+    const currentPreset = sizePresetFor(presets.find((item) => item.id === formRef.current.presetId) || null)
     const current = formRef.current
     const input = partial && typeof partial === 'object' ? partial : {}
     const supportsHiresFix = currentPreset?.supportsHiresFix === true
@@ -1569,10 +1673,11 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
       const matchedRatio = matchRatioIdForDimensions(item.width, item.height)
       const ratioObj = DEFAULT_RATIOS.find((entry) => entry.id === matchedRatio)
       if (ratioObj) {
-        const size = targetPreset
+        const sizedTargetPreset = sizePresetFor(targetPreset)
+        const size = sizedTargetPreset
           ? generationSizeForRatio(
               ratioObj.id,
-              targetPreset,
+              sizedTargetPreset,
               formRef.current.width,
               formRef.current.height,
             )
@@ -1600,6 +1705,8 @@ export function useStudioForm({ t, isEn, alive, ui, preset, provider = '', local
     buildBody,
     ratioId,
     activePreset,
+    framePreset,
+    runtimeSizePolicy,
     creationMode,
     // 原生参考图槽（Phase C2）：槽位本体在 form 上，读写动作与能力派生在这里。
     addReference,

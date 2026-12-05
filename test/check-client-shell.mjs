@@ -1837,6 +1837,7 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
       sizeRange: { min: 256, max: 1536, maxPixels: 2097152, step: 8 },
       recommendedMaxPixels: 2097152,
       supportsHiresFix: true,
+      hiresFixMaxPixels: 4194304,
     },
     applyResolutionTier: (tier) => calls.tier.push(tier),
     applyCustomSize: (partial) => calls.custom.push(partial),
@@ -2022,6 +2023,97 @@ await check('渲染：画面设置比例 / 档位 / 自定义宽高与页脚规�
     translatingClient.unmount()
   } finally {
     client.unmount()
+  }
+})
+
+await check('预览 sizePolicy 仅在实际 provider 会话就绪且成功时解锁 2K，失败严格回落', async () => {
+  const providerPreset = {
+    ...preset,
+    id: 'provider-preview-fixture',
+    label: 'Provider Preview',
+    short: 'Preview',
+    size: 1024,
+    sizeStep: 16,
+    sizeRange: { min: 256, max: 2048, maxPixels: 2048 * 2048, step: 16 },
+    executionSizeRange: { min: 256, max: 2048, maxPixels: 2048 * 2048, step: 16 },
+    recommendedMaxPixels: 1024 * 1024,
+    providers: ['colab'],
+    precisionOptions: [
+      { id: 'full', precision: 'BF16' },
+      { id: 'q8-0-cloud', precision: 'FP8' },
+    ],
+    requiresRuntimePlan: true,
+  }
+  const state = {
+    provider: 'colab',
+    configuredProviders: ['colab'],
+    defaultPreset: providerPreset.id,
+    presets: [providerPreset],
+    session: { state: 'ready', provider: 'colab', device: 'NVIDIA L4', startedAt: at(-30), error: null },
+    jobs: [],
+    lastJob: null,
+    queue: { policy: {} },
+  }
+  const responses = studioResponses(state, { items: [] }, {
+    '/api/runtime-plan/preview': {
+      ok: true,
+      sizePolicy: {
+        min: 256,
+        max: 2048,
+        maxPixels: 2048 * 2048,
+        step: 16,
+        recommendedMaxPixels: 2048 * 2048,
+      },
+    },
+  })
+  const client = await createTestClient({ now: NOW, responses, testBuild: true })
+  const tierButtonOf = (tree) => findNodes(
+    tree,
+    (node) => node.type === 'button'
+      && typeof node.props?.className === 'string'
+      && node.props.className.split(' ').includes('ofs-size-tier')
+      && collectText(node).join('').includes('2K'),
+  )[0]
+  try {
+    const unlocked = await client.mountRaw(client.components.Studio, {})
+    assert.equal(tierButtonOf(unlocked).props.disabled, false, 'L4 成功 preview 应开放 2K')
+    const previewRequests = client.requests.filter(request => request.path === '/api/runtime-plan/preview')
+    assert.equal(previewRequests.length, 1)
+    assert.equal(previewRequests[0].body.provider, 'colab')
+    assert.equal(previewRequests[0].body.presetId, providerPreset.id)
+    assert.equal(client.fetches.includes('/api/session/start'), false, 'UI preview 不得冷启动实例')
+  } finally {
+    client.unmount()
+  }
+
+  const failedClient = await createTestClient({
+    now: NOW,
+    responses: studioResponses(state, { items: [] }),
+    testBuild: true,
+  })
+  try {
+    const fallback = await failedClient.mountRaw(failedClient.components.Studio, {})
+    assert.equal(tierButtonOf(fallback).props.disabled, true, 'preview 失败时沿用全局 recommendedMaxPixels')
+  } finally {
+    failedClient.unmount()
+  }
+
+  const coldClient = await createTestClient({
+    now: NOW,
+    responses: studioResponses({
+      ...state,
+      session: { state: 'absent', provider: 'colab', error: null },
+    }, { items: [] }, {
+      '/api/runtime-plan/preview': responses['/api/runtime-plan/preview'],
+    }),
+    testBuild: true,
+  })
+  try {
+    const cold = await coldClient.mountRaw(coldClient.components.Studio, {})
+    assert.equal(tierButtonOf(cold).props.disabled, true, '会话未就绪不得请求或采用 preview')
+    assert.equal(coldClient.requests.some(request => request.path === '/api/runtime-plan/preview'), false)
+  } finally {
+    coldClient.unmount()
   }
 })
 

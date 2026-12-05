@@ -5,6 +5,13 @@ import { normalizeVersion, versionSatisfies } from './version-requirements.js'
 
 const error = (code, message, reasons = []) => ({ ok: false, code, message, reasons })
 const present = (value) => value !== undefined && value !== null && value !== ''
+const VALIDATION_RANK = Object.freeze({ registered: 0, cli: 1, product: 2, recommended: 3 })
+
+function validationPolicyAllows(policy, minimumValidation) {
+  const actual = VALIDATION_RANK[policy?.validation?.level] ?? -1
+  const minimum = VALIDATION_RANK[minimumValidation] ?? VALIDATION_RANK.recommended
+  return actual >= minimum && (policy.validation.level !== 'recommended' || policy.autoRecommend === true)
+}
 
 /** A runtime declares either an exact `version` or a `minVersion` lower bound. */
 export function versionMatches(actual, runtime = {}) {
@@ -38,7 +45,30 @@ export function runtimePlanFilesOf(model, plan) {
   return [...files.values()]
 }
 
-function issuesOf(model, plan, request, environment, legacy) {
+/** Reuse the exact scope predicate for plan resolution and provider-aware size
+ * policy. Evidence remains the only source of validated device/capability facts. */
+export function runtimePlanEvidenceMatches(model, plan, request = {}, environment = {}, evidence) {
+  if (!evidence) return false
+  const operation = request.operation || 'generate'
+  const referenceCount = request.referenceCount ?? 0
+  return evidence.planDigest === plan.digest
+    && evidence.runtimeVersion === plan.runtime.version
+    && evidence.deviceClass === environment.deviceClass
+    && evidence.backends.includes(environment.backend)
+    && evidence.operations.includes(operation)
+    && (!evidence.loading || Object.entries(evidence.loading).every(([key, value]) => environment.loading?.[key] === value))
+    && (referenceCount === 0 || evidence.operations.includes('reference'))
+    && referenceCount <= evidence.maxReferences
+    && (!request.transparent || evidence.transparent)
+    && (request.adapters || []).every((adapter) => evidence.adapters.includes(adapter))
+    && ['steps', 'cfg'].every((field) => {
+      const value = request[field] ?? plan.sampling[field]
+      return evidence.sampling?.[field] && value >= evidence.sampling[field].min && value <= evidence.sampling[field].max
+    })
+    && ['width', 'height'].every((field) => evidence.sizes.includes(request[field] ?? model.size))
+}
+
+function issuesOf(model, plan, request, environment, legacy, { minimumValidation = 'recommended' } = {}) {
   const reasons = []
   const unknown = []
   const add = (code, message) => reasons.push({ code, message })
@@ -109,18 +139,10 @@ function issuesOf(model, plan, request, environment, legacy) {
   const policy = model.runtimePolicy[plan.id]
   if (!policy.allowNewJobs) add('plan_retired', '方案已停止接受新任务')
   if (!legacy) {
-    if (!policy.autoRecommend || policy.validation.level !== 'recommended') add('not_validated', '方案尚未通过自动推荐验收')
-    else if (!policy.validation.evidence.some((evidence) => evidence.planDigest === plan.digest
-      && evidence.runtimeVersion === plan.runtime.version && evidence.deviceClass === environment.deviceClass
-      && evidence.backends.includes(environment.backend) && evidence.operations.includes(operation)
-      && (!evidence.loading || Object.entries(evidence.loading).every(([key, value]) => environment.loading?.[key] === value))
-      && (referenceCount === 0 || evidence.operations.includes('reference')) && referenceCount <= evidence.maxReferences
-      && (!request.transparent || evidence.transparent) && (request.adapters || []).every((adapter) => evidence.adapters.includes(adapter))
-      && ['steps', 'cfg'].every((field) => {
-        const value = request[field] ?? plan.sampling[field]
-        return evidence.sampling?.[field] && value >= evidence.sampling[field].min && value <= evidence.sampling[field].max
-      })
-      && ['width', 'height'].every((field) => evidence.sizes.includes(request[field] ?? model.size)))) {
+    if (!validationPolicyAllows(policy, minimumValidation)) add('not_validated', '方案尚未通过当前用途所需的验收等级')
+    else if (!policy.validation.evidence.some((evidence) => (
+      runtimePlanEvidenceMatches(model, plan, request, environment, evidence)
+    ))) {
       add('evidence_scope', '现有验收证据未覆盖当前设备或操作需求')
     }
   }
@@ -130,9 +152,10 @@ function issuesOf(model, plan, request, environment, legacy) {
 /** Request: generationTier and/or historical variantId, operation and capabilities.
  * Environment: explicit providerId, actual engine/backend/GPU facts and cache.
  * A legacy mapping can be inspected even if unvalidated; it is never a recommendation. */
-export function resolveRuntimePlan(model, request = {}, environment = {}) {
+export function resolveRuntimePlan(model, request = {}, environment = {}, { minimumValidation = 'recommended' } = {}) {
   if (!model?.runtimePlans?.length) return error('unmaintained_model', '该模型尚未迁移到执行方案维护表')
   if (!environment.providerId || typeof environment.providerId !== 'string') return error('invalid_request', '必须固定本次算力来源')
+  if (!Object.hasOwn(VALIDATION_RANK, minimumValidation)) return error('invalid_request', '未知执行方案验收等级')
   for (const field of ['generationTier', 'variantId']) {
     if (request[field] !== undefined && request[field] !== null && typeof request[field] !== 'string') return error('invalid_request', `${field} 必须是字符串`)
   }
@@ -153,7 +176,10 @@ export function resolveRuntimePlan(model, request = {}, environment = {}) {
     if (tierId && !candidates.some((plan) => plan.tierIds.includes(tierId))) return error('tier_variant_conflict', 'generationTier 与 variantId 冲突')
   } else candidates = candidates.filter((plan) => plan.tierIds.includes(tier.id))
   if (!candidates.length) return error('no_candidate', '当前来源没有该档位的执行方案')
-  const evaluated = candidates.map((plan) => ({ plan, ...issuesOf(model, plan, request, environment, legacy) }))
+  const evaluated = candidates.map((plan) => ({
+    plan,
+    ...issuesOf(model, plan, request, environment, legacy, { minimumValidation }),
+  }))
   const available = evaluated.filter((item) => item.reasons.length === 0).sort((a, b) => (
     a.unknown.length - b.unknown.length
     || model.runtimePolicy[a.plan.id].priority - model.runtimePolicy[b.plan.id].priority

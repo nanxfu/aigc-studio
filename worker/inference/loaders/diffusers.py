@@ -758,8 +758,16 @@ class DiffusersLoader(ModelLoader):
                     )
                     return pipe
                 except Exception as exc:  # noqa: BLE001 - 旧版/不兼容管线自动回退
+                    try:
+                        setattr(pipe, "_imagen_memory_fallback", "group_offload_failed")
+                    except Exception:
+                        pass
                     log(f"[load] WARN enable_group_offload 失败，回退 model_cpu_offload：{short(exc)}")
             else:
+                try:
+                    setattr(pipe, "_imagen_memory_fallback", "group_offload_unsupported")
+                except Exception:
+                    pass
                 log("[load] WARN 管线不支持 enable_group_offload，回退 model_cpu_offload")
             strategy = "model_cpu_offload"
 
@@ -773,6 +781,14 @@ class DiffusersLoader(ModelLoader):
                     pass
                 log("[load] 已启用显式请求的 enable_sequential_cpu_offload()")
                 return pipe
+            try:
+                setattr(
+                    pipe,
+                    "_imagen_memory_fallback",
+                    "sequential_cpu_offload_unsupported",
+                )
+            except Exception:
+                pass
             log("[load] WARN 管线不支持 enable_sequential_cpu_offload，回退 model_cpu_offload")
             strategy = "model_cpu_offload"
 
@@ -787,8 +803,16 @@ class DiffusersLoader(ModelLoader):
             return pipe
         if spec.get("maintainedPlan") is not None:
             raise RuntimeError("固定执行方案需要 cpuOffload，当前管线不支持；未回退")
+        try:
+            setattr(pipe, "_imagen_memory_fallback", "model_cpu_offload_unsupported")
+        except Exception:
+            pass
         log("[load] WARN 管线不支持 enable_model_cpu_offload()，回退到 .to('cuda')")
         if used_device_map:
+            try:
+                setattr(pipe, "_imagen_offload_strategy", "device_map")
+            except Exception:
+                pass
             return pipe
         moved = pipe.to("cuda")
         try:

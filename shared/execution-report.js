@@ -9,7 +9,7 @@ import { normalizeVersion } from './version-requirements.js'
 
 export const EXECUTION_REPORT_KEYS = [
   'engine', 'engineVersion', 'precision', 'backend', 'offload', 'downgraded', 'planId', 'planDigest',
-  'offloadStrategy', 'groupBlocksPerGroup', 'layerwiseCasting',
+  'offloadStrategy', 'groupBlocksPerGroup', 'layerwiseCasting', 'memoryFallback',
 ]
 
 const text = (value, limit = 160) => typeof value === 'string' && value.trim()
@@ -36,6 +36,7 @@ export function normalizeExecutionReport(value) {
       ? { groupBlocksPerGroup: value.groupBlocksPerGroup }
       : {}),
     ...(text(value.layerwiseCasting, 60) ? { layerwiseCasting: text(value.layerwiseCasting, 60) } : {}),
+    ...(text(value.memoryFallback, 120) ? { memoryFallback: text(value.memoryFallback, 120) } : {}),
     ...(text(value.planId) ? { planId: text(value.planId) } : {}),
     ...(/^[a-f0-9]{64}$/.test(value.planDigest || '') ? { planDigest: value.planDigest } : {}),
   }

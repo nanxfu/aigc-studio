@@ -24,6 +24,7 @@
     "step": 8
   },
   "recommendedMaxPixels": 1048576,
+  "hiresFixMaxPixels": 4194304,
   "steps": 4,
   "cfg": 0,
   "negativeHint": "blurry, low quality, deformed, extra limbs",

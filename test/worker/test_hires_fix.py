@@ -242,6 +242,115 @@ class HiresFixRuntimeTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][2], (1024, 1024))
 
+    def test_accumulator_leaves_zero_base_bleed_in_overlaps_and_corners(self) -> None:
+        boxes = hires_fix.tile_regions(1536, 1536, tile_size=1024, overlap=128)
+        self.assertEqual(len(boxes), 4)
+        fallback = Image.new("RGB", (1536, 1536), (0, 0, 0))
+        acc = hires_fix.TileBlendAccumulator(1536, 1536, overlap=128)
+        tile = Image.new("RGB", (1024, 1024), (255, 40, 10))
+        try:
+            for box in boxes:
+                acc.add(tile, box)
+            out = acc.finalize(fallback=fallback)
+        finally:
+            tile.close()
+            fallback.close()
+        try:
+            # Seam center (x=768, y=200) and 4-way corner center (x=768, y=768)
+            # must be 100% refined color with zero black fallback bleed.
+            self.assertEqual(out.getpixel((768, 200)), (255, 40, 10))
+            self.assertEqual(out.getpixel((768, 768)), (255, 40, 10))
+            self.assertEqual(out.getpixel((0, 0)), (255, 40, 10))
+            self.assertEqual(out.getpixel((1535, 1535)), (255, 40, 10))
+        finally:
+            out.close()
+
+    def test_tiled_runtime_crops_clean_bridge_and_reports_monotonic_progress(self) -> None:
+        tile_inputs = []
+        step_events = []
+        preview_stages = []
+
+        def png_b64(image):
+            buffer = io.BytesIO()
+            image.save(buffer, format="PNG")
+            return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+        def fake_run_task(_pipe, task, reference_image=None, reference_strength=None, on_step=None, on_preview=None):
+            if on_preview is not None:
+                preview_stages.append(task["name"])
+            sub_total = 4 if reference_image is None else 2
+            if on_step is not None:
+                for step in range(1, sub_total + 1):
+                    on_step(step, sub_total)
+            if reference_image is None:
+                img = Image.new("RGB", (task["width"], task["height"]), (10, 20, 30))
+            else:
+                tile_inputs.append(reference_image.getpixel((0, 0)))
+                img = Image.new("RGB", reference_image.size, (200, 150, 100))
+            try:
+                encoded = png_b64(img)
+                size = img.size
+            finally:
+                img.close()
+            return {
+                "name": task["name"],
+                "seed": task["seed"],
+                "seconds": 0.05,
+                "width": size[0],
+                "height": size[1],
+                "steps": task["steps"],
+                "cfg": task["cfg"],
+                "image_b64": encoded,
+            }
+
+        plan = {
+            "enabled": True,
+            "scale": 2,
+            "strength": 0.5,
+            "tiled": "on",
+            "baseWidth": 768,
+            "baseHeight": 768,
+            "finalWidth": 1536,
+            "finalHeight": 1536,
+            "tiledActive": True,
+            "tileSize": 1024,
+            "tileOverlap": 128,
+        }
+        task = {
+            "name": "01",
+            "prompt": "x",
+            "negative_prompt": "",
+            "seed": 42,
+            "width": 1536,
+            "height": 1536,
+            "steps": 4,
+            "cfg": 1,
+        }
+        with mock.patch.object(d, "run_task", side_effect=fake_run_task), mock.patch.object(d, "free_cuda_cache"):
+            result = d.run_hires_fix_task(
+                None,
+                task,
+                plan,
+                on_step=lambda s, t: step_events.append((s, t)),
+                on_preview=lambda *_args: None,
+            )
+        # Every tile must read the clean (10, 20, 30) bridge, never a prior (200, 150, 100) tile.
+        self.assertEqual(tile_inputs, [(10, 20, 30)] * 4)
+        # Only stage 1 receives full-canvas on_preview; tiled passes skip local tile jitter.
+        self.assertEqual(preview_stages, ["01"])
+        # Global progress must be strictly non-decreasing with a constant total.
+        totals = {total for _, total in step_events}
+        self.assertEqual(len(totals), 1)
+        steps = [step for step, _ in step_events]
+        self.assertEqual(steps, sorted(steps))
+        self.assertEqual(steps[-1], next(iter(totals)))
+        # Decoded final image center corner must be 100% refined color.
+        final_img = Image.open(io.BytesIO(base64.b64decode(result["image_b64"])))
+        try:
+            self.assertEqual(final_img.getpixel((768, 768)), (200, 150, 100))
+        finally:
+            final_img.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 import { LIMITS } from '../shared/contract.js'
 import {
+  applyRuntimeSizePolicy,
   generationRatioIdOf,
   generationSizeForRatio,
   generationSizePolicyOf,
@@ -65,6 +66,37 @@ await check('尺寸策略同时受模型、全局与对齐步长约束', () => {
   assert.ok(result.width <= policy.max && result.height <= policy.max)
   assert.ok(result.width * result.height <= policy.maxPixels)
   assert.equal(generationRatioIdOf(result.width, result.height), '16:9')
+})
+
+await check('runtime size policy 可独立解锁，并在缺失时严格回退全局交集', () => {
+  const preset = {
+    id: 'provider-aware-fixture',
+    size: 1024,
+    sizeStep: 16,
+    sizeRange: { min: 256, max: 2048, maxPixels: 4_194_304, step: 16 },
+    executionSizeRange: { min: 256, max: 1536, maxPixels: 2_359_296, step: 16 },
+    recommendedMaxPixels: 2_097_152,
+  }
+  assert.equal(applyRuntimeSizePolicy(preset, null), preset, 'preview 缺失时必须复用原预设对象')
+  assert.equal(normalizeGenerationSize(2048, 2048, preset).width, 1536)
+  assert.equal(tierGenerationSize('1:1', '2k', preset).available, false)
+
+  const unlocked = applyRuntimeSizePolicy(preset, {
+    min: 256,
+    max: 2048,
+    maxPixels: 4_194_304,
+    step: 16,
+    recommendedMaxPixels: 4_194_304,
+  })
+  const normalized = normalizeGenerationSize(2048, 2048, unlocked)
+  assert.deepEqual([normalized.width, normalized.height], [2048, 2048])
+  assert.equal(tierGenerationSize('1:1', '2k', unlocked).available, true)
+  assert.deepEqual(preset.executionSizeRange, {
+    min: 256,
+    max: 1536,
+    maxPixels: 2_359_296,
+    step: 16,
+  }, '应用策略不得修改原始预设')
 })
 
 await check('固定枚举云端模型在归一化阶段落到真实输出尺寸', () => {

@@ -158,10 +158,8 @@ def tile_regions(width, height, *, tile_size=1024, overlap=128):
     ]
 
 
-def feather_mask(width, height, *, overlap, left_edge, top_edge, right_edge, bottom_edge):
-    """Build a separable cosine feather mask; canvas-edge sides stay opaque."""
-    from PIL import Image
-
+def _feather_axes(width, height, *, overlap, left_edge, top_edge, right_edge, bottom_edge):
+    """Build separable 1D cosine feather weights; canvas-edge sides stay 1.0."""
     width = max(1, int(width))
     height = max(1, int(height))
     overlap = max(1, min(int(overlap), width, height))
@@ -185,6 +183,24 @@ def feather_mask(width, height, *, overlap, left_edge, top_edge, right_edge, bot
                 y_weights[height - overlap + index],
                 0.5 + 0.5 * math.cos(math.pi * index / overlap),
             )
+    return x_weights, y_weights
+
+
+def feather_mask(width, height, *, overlap, left_edge, top_edge, right_edge, bottom_edge):
+    """Build a separable cosine feather mask; canvas-edge sides stay opaque."""
+    from PIL import Image
+
+    width = max(1, int(width))
+    height = max(1, int(height))
+    x_weights, y_weights = _feather_axes(
+        width,
+        height,
+        overlap=overlap,
+        left_edge=left_edge,
+        top_edge=top_edge,
+        right_edge=right_edge,
+        bottom_edge=bottom_edge,
+    )
     mask = Image.new("L", (width, height))
     pixels = mask.load()
     for y in range(height):
@@ -192,6 +208,106 @@ def feather_mask(width, height, *, overlap, left_edge, top_edge, right_edge, bot
         for x in range(width):
             pixels[x, y] = max(0, min(255, round(x_weights[x] * yw * 255)))
     return mask
+
+
+class TileBlendAccumulator:
+    """Normalized cosine-weighted tile accumulator (zero unrefined bleed).
+
+    Sequential ``Image.paste`` with feathered edges leaks 25%–56% of the blurry
+    Lanczos base image into tile seams and 4-way corners. Accumulating
+    ``sum(tile * weight) / sum(weight)`` guarantees 100% refined pixels across
+    every overlap band and corner intersection.
+    """
+
+    def __init__(self, width, height, *, overlap=128):
+        self.width = max(1, int(width))
+        self.height = max(1, int(height))
+        self.overlap = max(1, int(overlap))
+        try:
+            import numpy as np
+        except ImportError:  # pragma: no cover - fallback when numpy absent
+            np = None
+        self._np = np
+        if np is not None:
+            self._rgb = np.zeros((self.height, self.width, 3), dtype=np.float32)
+            self._weight = np.zeros((self.height, self.width), dtype=np.float32)
+        else:
+            size = self.width * self.height
+            self._rgb = [[0.0, 0.0, 0.0] for _ in range(size)]
+            self._weight = [0.0] * size
+
+    def add(self, refined, box) -> None:
+        left, top, right, bottom = box
+        tile_w = right - left
+        tile_h = bottom - top
+        x_weights, y_weights = _feather_axes(
+            tile_w,
+            tile_h,
+            overlap=self.overlap,
+            left_edge=left == 0,
+            top_edge=top == 0,
+            right_edge=right == self.width,
+            bottom_edge=bottom == self.height,
+        )
+        # Keep a tiny positive floor so outer overlap edges still contribute if
+        # only one tile lands on a boundary pixel (avoids division by zero).
+        eps = 1e-4
+        if self._np is not None:
+            np = self._np
+            xw = np.maximum(np.asarray(x_weights, dtype=np.float32), eps)
+            yw = np.maximum(np.asarray(y_weights, dtype=np.float32), eps)
+            weights = yw[:, None] * xw[None, :]
+            tile_arr = np.asarray(refined.convert("RGB"), dtype=np.float32)
+            self._rgb[top:bottom, left:right, :] += tile_arr * weights[:, :, None]
+            self._weight[top:bottom, left:right] += weights
+            return
+        rgb_tile = refined.convert("RGB")
+        src = rgb_tile.load()
+        for ty in range(tile_h):
+            yw = max(y_weights[ty], eps)
+            row_offset = (top + ty) * self.width + left
+            for tx in range(tile_w):
+                w = yw * max(x_weights[tx], eps)
+                r, g, b = src[tx, ty]
+                idx = row_offset + tx
+                cell = self._rgb[idx]
+                cell[0] += r * w
+                cell[1] += g * w
+                cell[2] += b * w
+                self._weight[idx] += w
+
+    def finalize(self, *, fallback=None):
+        from PIL import Image
+
+        if self._np is not None:
+            np = self._np
+            mask = self._weight > 0
+            safe_w = np.where(mask, self._weight, 1.0)
+            out = self._rgb / safe_w[:, :, None]
+            if fallback is not None and not bool(np.all(mask)):
+                fb = np.asarray(fallback.convert("RGB"), dtype=np.float32)
+                out = np.where(mask[:, :, None], out, fb)
+            arr = np.clip(np.rint(out), 0, 255).astype(np.uint8)
+            return Image.fromarray(arr, mode="RGB")
+
+        result = Image.new("RGB", (self.width, self.height))
+        dst = result.load()
+        fb_px = fallback.convert("RGB").load() if fallback is not None else None
+        for y in range(self.height):
+            row = y * self.width
+            for x in range(self.width):
+                idx = row + x
+                w = self._weight[idx]
+                if w > 0:
+                    r, g, b = self._rgb[idx]
+                    dst[x, y] = (
+                        max(0, min(255, round(r / w))),
+                        max(0, min(255, round(g / w))),
+                        max(0, min(255, round(b / w))),
+                    )
+                elif fb_px is not None:
+                    dst[x, y] = fb_px[x, y]
+        return result
 
 
 def blend_tile(canvas, refined, box, *, overlap):

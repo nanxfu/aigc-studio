@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { PROVIDER_IDS } from '../shared/contract.js'
 import { PRESETS } from '../shared/models.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
+import { normalizeExecutionReport } from '../shared/execution-report.js'
 import { localGpuAssetOf } from '../shared/local-gpu-assets.js'
 import { validateRuntimePlanModel, variantProfilesOf } from '../shared/runtime-plan-schema.js'
 import { resolveRuntimePlan, runtimePlanFilesOf } from '../shared/runtime-plans.js'
@@ -32,6 +33,18 @@ const failMutation = (mutate, pattern) => {
   assert.throws(() => validate(copy), pattern)
 }
 
+await check('执行报告区分实际回退策略，不把失败的 group offload 冒充为已启用', () => {
+  const report = normalizeExecutionReport({
+    engine: 'diffusers',
+    offload: true,
+    offloadStrategy: 'model_cpu_offload',
+    memoryFallback: 'group_offload_failed',
+  })
+  assert.equal(report.offloadStrategy, 'model_cpu_offload')
+  assert.equal(report.memoryFallback, 'group_offload_failed')
+  assert.equal(Object.hasOwn(report, 'groupBlocksPerGroup'), false)
+})
+
 await check('首批三模型方案完整校验，Klein六组合、RealVisXL双档五组合、Qwen单档独立', () => {
   for (const model of [klein, qwen, realvis]) validate(model)
   assert.equal(klein.runtimePlans.length, 6)
@@ -49,7 +62,7 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
     const {
       editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion,
       supportsControlNet, controlNetModes, controlDefaults,
-      supportsHiresFix,
+      supportsHiresFix, hiresFixMaxPixels,
       sizeRange, executionSizeRange, recommendedMaxPixels, ...legacyBase
     } = preset
     const legacy = {
@@ -68,7 +81,7 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
   for (const raw of PUBLIC_PRESETS.filter(item => Object.hasOwn(fixture.public, item.id))) {
     const {
       supportsControlNet, controlNetModes, controlDefaults,
-      supportsHiresFix,
+      supportsHiresFix, hiresFixMaxPixels,
       sizeRange, executionSizeRange, recommendedMaxPixels, ...presetBase
     } = raw
     const preset = {
@@ -141,6 +154,12 @@ await check('校验拒绝浮动revision、伪造hash、越界采样、别名冲�
   failMutation((m) => { m.runtimePlans[1].compatibility.aliases.push('full') }, /ambiguous/)
   failMutation((m) => { m.runtimePolicy[m.runtimePlans[0].id].autoRecommend = true }, /unverified/)
   failMutation((m) => { m.runtimePlans[0].requirements.gpu.sharding = false }, /multi-GPU/)
+  failMutation((m) => {
+    m.runtimePlans[0].requirements.sizeRange = { min: 256, max: 2048, step: 16, maxPixels: 0 }
+  }, /maxPixels|pixel budget/)
+  failMutation((m) => {
+    m.runtimePlans[0].requirements.sizeRange = { min: 256, max: 2048, step: 16, maxPixels: 16_777_216 }
+  }, /maxPixels|pixel budget/)
   failMutation((m) => { m.runtimePolicy[m.runtimePlans[0].id].validation.historicalEvidence[0].planDigest = 'a'.repeat(64) }, /invent a plan digest/)
 })
 await check('执行digest稳定，推荐顺序与证据说明不改digest，采样/文件内容会改digest', () => {

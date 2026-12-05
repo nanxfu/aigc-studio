@@ -181,9 +181,11 @@ async function main() {
 
   await check('toolPresetOf：高清精修只选声明支持 Hires Fix 的模型', () => {
     assert.equal(toolPresetOf([lightning, flux2], 'sdxl-lightning', 'hires-fix').preset.id, 'sdxl-lightning')
-    const fallback = toolPresetOf([flux2, zimage], 'flux2-klein-4b', 'hires-fix')
-    assert.equal(fallback.preset.id, 'z-image-turbo')
+    const verified = { id: 'verified-hires', supportsHiresFix: true }
+    const fallback = toolPresetOf([flux2, zimage, verified], 'flux2-klein-4b', 'hires-fix')
+    assert.equal(fallback.preset.id, 'verified-hires')
     assert.equal(fallback.switched, true)
+    assert.deepEqual(toolPresetOf([flux2, zimage], 'flux2-klein-4b', 'hires-fix').preset, null)
     assert.deepEqual(toolPresetOf([flux2], 'flux2-klein-4b', 'hires-fix').preset, null)
   })
 

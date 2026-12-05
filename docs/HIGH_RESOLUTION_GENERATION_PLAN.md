@@ -186,9 +186,9 @@ $$
 - **后端协议与管线**：在生成请求中新增可选 `hiresFix: { enabled, scale: 1.5 | 2, strength: 0.35, tiled: 'auto' | true | false }`（或复用任务组两阶段流水线）：
   - 阶段 1 按 1K 跑文生图定构图；
   - 阶段 2 自动放大后走低强度 Img2Img 精修；显存不足或目标 `> 2MP` 时自动启用 **Tiled Diffusion（1024 瓦片 + 128px 重叠高斯融合）**，将显存峰值锁死在 1K 水平；
-- **前端一键体验**：
-  - 对 SDXL / Anima / Chroma 等原生 1K 模型，用户选择 `2K` 目标时可直接提供「1K 生成 + 2K 高清精修」一键开关；
-  - 舞台图片工具栏在现有「极速 2× 放大（Real-ESRGAN）」旁提供「高清精修放大（重绘细节）」。
+- **前端交互边界（语义收口）**：
+  - **左栏出图**：对 SDXL 等原生 1K 模型，在清晰度档位提供 `2K · 精修`，由 Hires Fix 作为底层两阶段出图能力一键产出 2048²；
+  - **舞台动作坞**：**只保留唯一的一键「高清放大」（Real-ESRGAN 2×）**，全仓术语统一为「高清放大」，不再并排暴露「高清精修」/「极速 2× 放大」两个易混淆入口（肢体/局部修补由「局部重绘」承担）。
 - **验收标准**：8GB/12GB 本地或 T4 云端卡上，SDXL 与 FLUX 均可通过 Hires Fix 稳定产出 `2048×2048` 高细节成片，无接缝、无双头、不 OOM。
 
 **当前进度**：
@@ -197,6 +197,47 @@ $$
 - 纯文生图路径执行“稳定尺寸构图 → Lanczos → 低强度 Img2Img 精修”；现有作品可提交单张 `reference` 走“源图 → 最终尺寸 → 精修”，不重复第一阶段；
 - 分块固定为 1024px、128px overlap，使用余弦羽化逐块融合，逐块 batch=1 并在块间释放 CUDA allocator cache；不提供失败后偷偷降级为整图 2K 的风险路径；
 - Host 保留最终 `width/height`，并将规范化后的 `hiresFix` 写入任务、远端载荷、PNG/meta 与 history；重新生成 / 失败重试会恢复同一精修计划；
-- 前端在 SDXL / Z-Image / Chroma 等具备 `supportsImg2Img` 的模型上开放 `2K · 精修` 档位，并在舞台图片动作坞提供独立的「高清精修」即时入口；商业 API 与 local-gpu 明确禁用；
+- 前端在已验收的 1K 模型（当前为 `sdxl-lightning`）上开放左栏 `2K · 精修` 档位；**舞台动作坞收敛回唯一的一键「高清放大」（Real-ESRGAN 2×），移除舞台坞独立的「高清精修」入口并将文案恢复为「高清放大」**，避免与「高清放大」/「局部重绘」产生心智重叠；商业 API 与 local-gpu 仍明确禁用 Hires Fix；
 - 当前不宣称 FLUX Hires Fix 已通过：Diffusers 0.43 没有可直接复用的 FLUX.2 Klein Img2Img pipeline，不能把无 `strength` 语义的原生参考接口伪装成精修。该项继续保留为上游适配后的验收要求；
 - 仍需在命名 GPU / T4 上完成 8GB、12GB、SDXL 与 FLUX 的 2048² 真机画质、接缝、耗时和 OOM 验收；本轮只完成协议、执行管线和离线测试闭环。
+
+### 5.1 真机验收记录（2026-12-05）
+
+| 环境 | 用例 | 耗时 | CUDA allocator 峰值 | 结论 |
+| :--- | :--- | ---: | ---: | :--- |
+| Tesla T4 14,912 MiB | SDXL `1024²` 基线 | 6.93s | 10,232 MiB | 通过 |
+| Tesla T4 14,912 MiB | SDXL `2048²` · 2× 精修 / 9 tiles | 66.06s（墙钟约 105.9s） | 10,232 MiB | 通过；无可见接缝 |
+| RTX 3090 24,124 MiB | SDXL `1024²` 基线 | 9.57s | 5,479 MiB | 通过 |
+| RTX 3090 24,124 MiB | SDXL `2048²` · 2× 精修 / 9 tiles | 43.25s | 5,639 MiB | 通过；无可见接缝 |
+
+- T4 证据目录：[`bench-results/highres-gpu/20261204-t4-r3/`](../bench-results/highres-gpu/20261204-t4-r3/)；2K 图在四组 tile 边界附近的梯度比分别为 `0.8272 / 0.7069 / 0.8790 / 0.9963`，未出现高于周围纹理的硬边界。
+- RTX 3090 证据目录：[`bench-results/highres-gpu/vast-20261205/cloud-64129533/`](../bench-results/highres-gpu/vast-20261205/cloud-64129533/)；同一指标为 `0.9966 / 0.9265 / 1.0065 / 0.9250`。1K 基线本身即为双鹤构图，2K 精修保留该构图，没有在 tile 阶段新增主体。
+- 因此当前只解锁 `sdxl-lightning` 的 `hiresFixMaxPixels=4,194,304`。原生 2K 仍锁定，其他模型的原生 2K 也没有因为 SDXL 精修通过而解锁。
+- 同一 24G 批次在 FLUX.2 固定快照完整校验后，止于 `Loading pipeline components 80%`。GPU 仅约 `586 MiB`，进程无 Python traceback，随后客户端收到 `ECONNRESET`；这是 32GB 宿主在 CPU offload 完整构图管线时被内核终止，不是 CUDA OOM。该批次未把 FLUX/Qwen/Krea/MOSS 标为通过。
+- Colab L4 与 T4 在多次重试中持续返回 `503`，没有留下实例。Krea HF 访问已验证可读，但没有取得 2K 推理数据。
+- 下一轮全模型单实例矩阵应将宿主 RAM 提高到至少 64GB，并在首个 Worker 失联时立即终止后续用例。32GB 宿主只可用于已证明能在该容量内完成的单模型实验，不能作为 FLUX/Qwen/Krea/MOSS 的通过环境。
+
+---
+
+## 6. 后续迭代规划（2K 解锁与进阶内存/显存优化压测）
+
+当前已完成 Phase 1–4 主体代码、`sdxl-lightning` 2K 分块精修双卡（T4 / 3090）真机验收、归一化加权分块融合（零十字角残留）、单调全局进度、卸载内存彻底回收（`malloc_trim`）及 RAM 软告警。预检不阻止健康容器启动，只在加载前对可用内存偏低的主机写 WARN，避免把 `/proc/meminfo` 与 cgroup 口径差异误当成硬失败。后续按以下三步推进，**先压测拿真实收益数据，再决定是否引入云端量化档**：
+
+### 迭代 1：2K 真机压测与逐模型解锁
+- **目标模型**：`flux2-klein-4b/9b`、`qwen-image-2.1`、`z-image-turbo`、`krea-2`、`moss-image`（保持当前未量化 BF16/FP16 基线）。
+- **执行方式**：租用 24GB 显存且宿主可用 RAM ≥ 64GB 的实例（或结合迭代 2 的磁盘卸载在 32GB 机器上复测），实测 `1.5K` / `2K` 峰值显存、宿主 RAM、耗时与画质。
+- **解锁动作**：验收通过后，将对应模型的 `recommendedMaxPixels` 提升至 `4,194,304`（同步放宽 `krea-2` / `flux3-klein` / `moss-image` 的 `runtimePlans` 尺寸上限）并回填显存预算；其他 SDXL 家族模型（`realvisxl-lightning`、`biglust-v16` 等）按需复用 `hiresFixMaxPixels=4,194,304` 开放 `2K · 精修`。
+
+### 迭代 2：进阶内存（RAM）与显存（VRAM）优化收益实测
+以下 4 项现代方案按实测收益逐项评估接入，核心目标是**在 16–32GB RAM + 16–24GB VRAM 主流云卡上低门槛跑通 2K**：
+1. **Diffusers 磁盘级分组卸载（`enable_group_offload(..., offload_to_disk_path=...)`）**：将非活跃层落到 NVMe SSD，实测能否在 16–32GB RAM 宿主稳定加载 16–30GB 未量化大模型，彻底消除 64GB RAM 门槛。
+2. **Group Offload 异步 CUDA 流（`use_stream=True`）**：与当前同步 `block_level` 做 A/B 对比，验证边算边预取对 PCIe 传输拖慢的削减幅度。
+3. **文本编码器独立卸载 + 24GB 卡按需免全局 CPU Offload**：验证编码后立刻释放 8GB TE、仅让 DiT 常驻 24GB 显存对 RAM 峰值和首图/热图耗时的改善。
+4. **2K 注意力加速（`SageAttention` / `FlashAttention-2`）**：复用 `quant_accel.py` 已预留的注意力后端入口，在容器镜像补装后实测 1.5K/2K 扩散速度提升与画质一致性。
+
+以上四项留到下一轮集中实测，当前不进入云端生产资产。FLUX/Qwen/Krea/MOSS 的本轮 2K 压测也未完成：必须先在至少 64GB RAM 的 24GB GPU 宿主上完成单实例串行矩阵，记录每模型实际显存、宿主 RAM、耗时、PNG 与边界画质，才能逐项提升 `recommendedMaxPixels` 或放宽运行方案范围。云端模型暂不新增量化执行档；若后续实测表明未量化基线在目标机器上的内存或耗时不可接受，再依据数据立专项。
+
+### 迭代 3：基于压测结论的长期演进
+- **云端预量化权重（按需）**：若迭代 1–2 压测后，未量化 BF16 在 32GB RAM / 16GB VRAM 下的耗时或内存成本仍偏高，再按数据决策是否给云端主力模型补齐 FP8 / GGUF 量化执行档。
+- **FLUX Hires Fix**：待上游 Diffusers 补齐 FLUX.2 Klein 带 `strength` 语义的 Img2Img 管线后，接入并验收 FLUX 2K 分块精修。
+- **本机 GPU 精细化**：24GB+ 本地大显存卡可按显存余量跳过 `>1.2MP` 强制 `--clip-on-cpu`。

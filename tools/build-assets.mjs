@@ -349,6 +349,15 @@ export async function loadModels(modelsDir = MODELS_DIR) {
         || model.recommendedMaxPixels > sizeRange.maxPixels)) {
       fail(`${where} 的 recommendedMaxPixels 必须是 1..sizeRange.maxPixels 的整数`)
     }
+    if (model.hiresFixMaxPixels !== undefined
+      && (!Number.isSafeInteger(model.hiresFixMaxPixels)
+        || model.hiresFixMaxPixels <= 0
+        || model.hiresFixMaxPixels > LIMITS.size.maxPixels)) {
+      fail(`${where} 的 hiresFixMaxPixels 必须是 1..${LIMITS.size.maxPixels} 的整数`)
+    }
+    if (model.hiresFixMaxPixels !== undefined && model.supportsImg2Img !== true) {
+      fail(`${where} 标了 hiresFixMaxPixels 却没有 supportsImg2Img`)
+    }
     // 提示词配方：意图解析据此切换英文提示词的书写口径；qualityPrefix 允许为空串。
     if (typeof model.promptStyle !== 'string' || !PROMPT_STYLES.includes(model.promptStyle)) {
       fail(`${where} 的 promptStyle 必须是 ${PROMPT_STYLES.join(' | ')} 之一`)
@@ -565,7 +574,7 @@ function projectPresets(models) {
     const supportedOperations = {
       img2img: model.supportsImg2Img === true,
       // Hires Fix reuses the img2img recipe with one additional tile blender.
-      hiresFix: model.supportsImg2Img === true,
+      hiresFix: model.supportsImg2Img === true && Number.isSafeInteger(model.hiresFixMaxPixels),
       inpaint: model.supportsInpaint === true,
       reference: model.supportsReference === true,
       control: model.supportsControlNet === true,
@@ -621,6 +630,9 @@ function projectPresets(models) {
       ...(model.recommendedMaxPixels !== undefined
         ? { recommendedMaxPixels: model.recommendedMaxPixels }
         : {}),
+      ...(model.hiresFixMaxPixels !== undefined
+        ? { hiresFixMaxPixels: model.hiresFixMaxPixels }
+        : {}),
       steps: model.steps,
       stepRange: model.stepRange || null,
       stepsRange,
@@ -643,7 +655,8 @@ function projectPresets(models) {
       supportsImg2Img: model.supportsImg2Img === true,
       // Two-stage, low-strength img2img is available only when the same loader
       // can derive an img2img pipeline from the loaded base.
-      supportsHiresFix: model.supportsImg2Img === true,
+      supportsHiresFix: model.supportsImg2Img === true
+        && Number.isSafeInteger(model.hiresFixMaxPixels),
       // 模型原生参考生图能力：客户端据此开放「1~N 张参考图」槽位；daemon 侧按 loader 白名单兜底。
       supportsReference: model.supportsReference === true,
       // 局部重绘（Inpaint）能力：客户端据此决定是否开放涂抹蒙版；daemon 侧同样按 loader 兜底。

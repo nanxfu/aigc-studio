@@ -135,6 +135,11 @@ export function validateRuntimePlanModel(model, { providerIds, resolveLocalAsset
         && Number.isInteger(range.step) && range.min > 0 && range.min <= range.max && range.step > 0
         && requirements.sizes.every(size => size >= range.min && size <= range.max && size % range.step === 0),
       `${path}.requirements.sizeRange`, 'invalid dimension range')
+      if (range.maxPixels !== undefined) {
+        require(Number.isSafeInteger(range.maxPixels) && range.maxPixels >= range.min * range.min
+          && range.maxPixels <= range.max * range.max,
+        `${path}.requirements.sizeRange.maxPixels`, 'invalid pixel budget')
+      }
     }
     const compatibility = plan.compatibility
     require(text(plan.legacyVariantId) && object(compatibility), path, 'legacy mapping required')

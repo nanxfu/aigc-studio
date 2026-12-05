@@ -168,7 +168,7 @@
         },
         "supportedOperations": {
           "control": true,
-          "hiresFix": true,
+          "hiresFix": false,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -197,7 +197,7 @@
         },
         "supportedOperations": {
           "control": false,
-          "hiresFix": true,
+          "hiresFix": false,
           "img2img": true,
           "inpaint": false,
           "reference": false
@@ -320,7 +320,7 @@
         },
         "supportedOperations": {
           "control": true,
-          "hiresFix": true,
+          "hiresFix": false,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -401,7 +401,7 @@
         "stepsRange": null,
         "supportedOperations": {
           "control": true,
-          "hiresFix": true,
+          "hiresFix": false,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -478,7 +478,7 @@
         },
         "supportedOperations": {
           "control": true,
-          "hiresFix": true,
+          "hiresFix": false,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -500,7 +500,7 @@
         "stepsRange": null,
         "supportedOperations": {
           "control": false,
-          "hiresFix": true,
+          "hiresFix": false,
           "img2img": true,
           "inpaint": true,
           "reference": false

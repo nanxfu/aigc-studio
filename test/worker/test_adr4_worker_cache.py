@@ -12,6 +12,7 @@ import sys
 import tempfile
 import types
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -20,6 +21,7 @@ from support import DaemonUnitTest, d
 import worker.inference.cache_policy as cache_policy
 import worker.inference.loaders.base as base_loader
 import worker.inference.loaders.diffusers as diffusers_loader
+from worker.execution_report import execution_report_of_spec
 from worker.inference import policy
 from worker.inference.loaders.base import FileHashCache, LoadContext
 from worker.inference.loaders.diffusers import (
@@ -388,11 +390,54 @@ class OffloadPlacementTest(unittest.TestCase):
 
     def test_group_offload_error_falls_back_to_model_offload(self) -> None:
         pipe = _PlacementPipe(group_error=TypeError("unsupported block_level"))
+        logs: list[str] = []
         with mock.patch.dict(sys.modules, {"torch": _fake_torch_with_vram(12)}):
             diffusers_loader.DiffusersLoader._place_pipe(
-                pipe, {"loader": "flux2", "cpuOffload": True}, used_device_map=False
+                pipe,
+                {"loader": "flux2", "cpuOffload": True},
+                used_device_map=False,
+                log=logs.append,
             )
         self.assertEqual(pipe.calls, [("model",)])
+        self.assertEqual(pipe._imagen_offload_strategy, "model_cpu_offload")
+        self.assertFalse(hasattr(pipe, "_imagen_group_blocks_per_group"))
+        self.assertEqual(pipe._imagen_memory_fallback, "group_offload_failed")
+        self.assertTrue(any("WARN enable_group_offload 失败" in line for line in logs))
+        self.assertFalse(any("已启用 enable_group_offload" in line for line in logs))
+
+    def test_group_offload_missing_api_is_not_reported_as_enabled(self) -> None:
+        class ModelOnlyPipe:
+            def __init__(self) -> None:
+                self.calls: list[str] = []
+
+            def enable_model_cpu_offload(self):
+                self.calls.append("model")
+
+        pipe = ModelOnlyPipe()
+        logs: list[str] = []
+        with mock.patch.dict(sys.modules, {"torch": _fake_torch_with_vram(12)}):
+            diffusers_loader.DiffusersLoader._place_pipe(
+                pipe,
+                {"loader": "flux2", "cpuOffload": True},
+                used_device_map=False,
+                log=logs.append,
+            )
+        self.assertEqual(pipe.calls, ["model"])
+        self.assertEqual(pipe._imagen_offload_strategy, "model_cpu_offload")
+        self.assertEqual(pipe._imagen_memory_fallback, "group_offload_unsupported")
+        self.assertTrue(any("管线不支持 enable_group_offload" in line for line in logs))
+
+    def test_execution_report_exposes_fallback_without_claiming_group_offload(self) -> None:
+        report = execution_report_of_spec(
+            {"loader": "flux2", "dtype": "bf16"},
+            engine_version="0.43.0",
+            device="cuda:0",
+            offload_strategy="model_cpu_offload",
+            memory_fallback="group_offload_failed",
+        )
+        self.assertEqual(report["offloadStrategy"], "model_cpu_offload")
+        self.assertEqual(report["memoryFallback"], "group_offload_failed")
+        self.assertNotIn("groupBlocksPerGroup", report)
 
     def test_model_offload_on_16gb_or_larger(self) -> None:
         pipe = _PlacementPipe()
@@ -417,6 +462,8 @@ class OffloadPlacementTest(unittest.TestCase):
                 pipe, {"loader": "flux2", "cpuOffload": True}, used_device_map=False
             )
         self.assertEqual(pipe.calls, [("to", "cuda")])
+        self.assertEqual(pipe._imagen_offload_strategy, "cuda")
+        self.assertEqual(pipe._imagen_memory_fallback, "model_cpu_offload_unsupported")
 
 
 class _AdapterPipe:
@@ -565,14 +612,39 @@ class RamCacheGateTest(unittest.TestCase):
         self.assertFalse(cache_policy.should_cache_inactive_base(8, None, 4))
         self.assertFalse(cache_policy.should_cache_inactive_base(4, 64, 8))
 
+    def test_host_ram_budget_uses_artifact_size_and_explicit_override(self) -> None:
+        self.assertEqual(
+            d.required_host_ram_mb({"downloadGb": 16}),
+            int(16 * 1024 * 1.10) + 4096 + 1,
+        )
+        self.assertEqual(d.required_host_ram_mb({"downloadGb": 16, "ramMb": 24000}), 24000)
+        self.assertEqual(
+            d.required_host_ram_mb({"maintainedPlan": {"ramMb": 32000}}),
+            32000,
+        )
+
+    def test_host_ram_budget_warns_without_blocking_pipeline_construction(self) -> None:
+        spec = {"loader": "flux2", "base": "org/flux", "downloadGb": 16}
+        logged = []
+        with mock.patch.object(d, "log", side_effect=logged.append):
+            self.assertTrue(d.check_host_ram_for_load(spec, available_mb=8192))
+            self.assertFalse(d.check_host_ram_for_load(spec, available_mb=30000))
+        self.assertEqual(len(logged), 1)
+        self.assertIn("WARN 宿主可用内存偏紧", logged[0])
+        self.assertNotIn("64GB", logged[0])
+
 
 class _RamPipe:
     def __init__(self) -> None:
         self.device = None
+        self.removed_hooks = 0
 
     def to(self, device):
         self.device = device
         return self
+
+    def remove_all_hooks(self):
+        self.removed_hooks += 1
 
 
 class RamCacheDaemonTest(DaemonUnitTest):
@@ -611,6 +683,18 @@ class RamCacheDaemonTest(DaemonUnitTest):
         self.assertIsNone(d.STATE.pipe)
         self.assertIs(d.STATE.ram_cached_pipe, pipe)
 
+    def test_active_offload_hook_is_never_moved_as_a_whole_pipeline(self) -> None:
+        pipe = self._set_active(
+            {"loader": "sdxl", "base": "org/base", "downloadGb": 4}
+        )
+        pipe._imagen_offload_strategy = "model_cpu_offload"
+        with mock.patch.object(d, "cache_ram_limit_gb", return_value=8), mock.patch.object(
+            d, "host_ram_gb", return_value=64
+        ), mock.patch.object(d, "free_cuda_cache"):
+            self.assertFalse(d._cache_active_pipeline_in_ram())
+        self.assertIsNone(pipe.device)
+        self.assertIs(d.STATE.pipe, pipe)
+
     def test_host_ram_below_48gb_stays_disabled(self) -> None:
         pipe = self._set_active(
             {"loader": "sdxl", "base": "org/base", "downloadGb": 4}
@@ -632,6 +716,44 @@ class RamCacheDaemonTest(DaemonUnitTest):
             self.assertFalse(d._cache_active_pipeline_in_ram())
         self.assertIsNone(pipe.device)
         self.assertIs(d.STATE.pipe, pipe)
+
+    def test_release_clears_caller_reference_before_gc_and_heap_trim(self) -> None:
+        pipe = self._set_active(
+            {"loader": "sdxl", "base": "org/base", "downloadGb": 4}
+        )
+        pipe.cycle = pipe
+        reference = weakref.ref(pipe)
+        del pipe
+        calls = []
+
+        def cache_released():
+            calls.append(reference())
+
+        with mock.patch.object(d, "free_cuda_cache", side_effect=cache_released), mock.patch.object(
+            d, "trim_process_heap"
+        ) as trim:
+            d.release_pipeline()
+
+        self.assertEqual(calls, [None])
+        trim.assert_called_once_with()
+
+    def test_ram_restore_resets_peak_instrumentation(self) -> None:
+        spec = {"loader": "sdxl", "base": "org/base", "downloadGb": 4}
+        base_key, adapter_key = cache_policy.split_pipeline_cache_keys(spec)
+        pipe = _RamPipe()
+        with mock.patch.object(
+            d,
+            "_take_ram_cached_pipeline",
+            return_value=(pipe, dict(spec), base_key, adapter_key),
+        ), mock.patch.object(d, "_activate_pipeline_state"), mock.patch.object(
+            d, "reset_peak_memory_stats"
+        ) as reset, mock.patch.object(d, "set_phase"):
+            restored = d._restore_ram_cached_pipeline(
+                spec, base_key, adapter_key, "ready"
+            )
+        self.assertIsNotNone(restored)
+        self.assertEqual(pipe.device, "cuda")
+        reset.assert_called_once_with()
 
 
 class DaemonAdapterCacheTest(DaemonUnitTest):

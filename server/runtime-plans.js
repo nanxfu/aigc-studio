@@ -1,11 +1,20 @@
 /** Host boundary for opt-in maintained execution. Legacy-only requests retain
  * their executor; a tier or replay identity opts into binding and verification.
  * Client-supplied execution content is never trusted. */
-import { resolveRuntimePlan, runtimePlanFilesOf } from '../shared/runtime-plans.js'
+import {
+  resolveRuntimePlan,
+  runtimePlanEvidenceMatches,
+  runtimePlanFilesOf,
+} from '../shared/runtime-plans.js'
 
 const fail = (code, message, reasons = []) => ({ ok: false, code, message, reasons })
 const present = value => value !== undefined && value !== null && value !== ''
 const identityKeys = ['modelId', 'generationTier', 'editionId', 'planId', 'planRevision', 'planDigest', 'providerId']
+const withoutRuntimeSizePolicy = (result) => (
+  result && typeof result === 'object' && !Object.hasOwn(result, 'sizePolicy')
+    ? { ...result, sizePolicy: null }
+    : result
+)
 
 export function runtimePlanIdentity(binding) {
   return binding ? Object.fromEntries(identityKeys.map(key => [key, binding[key]])) : null
@@ -21,7 +30,9 @@ export function runtimePlanRequestOf(request = {}) {
   }
 }
 
-export function resolveHostRuntimePlan(model, request, providerId, environment = {}) {
+export function resolveHostRuntimePlan(model, request, providerId, environment = {}, {
+  minimumValidation = 'recommended',
+} = {}) {
   if (model?.requiresRuntimePlan && request.generationTier === undefined && request.runtimePlan === undefined) {
     const tier = model.generationTiers.find(item => item.default)
     request = { ...request, generationTier: tier.id, variantId: request.variantId || 'full' }
@@ -47,7 +58,7 @@ export function resolveHostRuntimePlan(model, request, providerId, environment =
     if (present(request.variantId) && !plan.compatibility.aliases.includes(request.variantId)) return fail('invalid_request', '历史执行方案与 variantId 冲突')
     selectedRequest = { ...request, generationTier: expected.generationTier, variantId: plan.legacyVariantId }
   }
-  const resolved = resolveRuntimePlan(model, selectedRequest, { ...environment, providerId })
+  const resolved = resolveRuntimePlan(model, selectedRequest, { ...environment, providerId }, { minimumValidation })
   if (!resolved.ok) {
     const messages = [...new Set((resolved.reasons || []).flatMap(item => item.reasons || [item]).map(item => item.message).filter(Boolean))]
     return fail('invalid_request', [resolved.message, ...messages].join('；'), [{ code: resolved.code, reasons: resolved.reasons }])
@@ -92,20 +103,73 @@ export function resolveHostRuntimePlan(model, request, providerId, environment =
   return { ok: true, public: resolved.public, binding }
 }
 
+function selectedPlanSizePolicyOf(model, plan, request, environment) {
+  const policy = model.runtimePolicy?.[plan.id]
+  if (!policy || !['product', 'recommended'].includes(policy.validation?.level)) return null
+  if (!Number.isSafeInteger(plan.requirements?.gpu?.perCardVramMb)
+    || plan.requirements.gpu.perCardVramMb <= 0) return null
+  const range = plan.requirements?.sizeRange
+  if (!range || typeof range !== 'object' || Array.isArray(range)) return null
+  const evidence = policy.validation.evidence.filter((item) => (
+    runtimePlanEvidenceMatches(model, plan, request, environment, item)
+  ))
+  if (evidence.length === 0) return null
+  const evidenceMaxEdge = Math.max(...evidence.flatMap((item) => item.sizes))
+  const nativeMaxEdge = Number(model.sizeRange?.max)
+  const max = Math.min(range.max, evidenceMaxEdge, Number.isFinite(nativeMaxEdge) ? nativeMaxEdge : range.max)
+  const min = Math.max(range.min, Number(model.sizeRange?.min) || range.min)
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || max < min) return null
+  const nativeMaxPixels = Number(model.sizeRange?.maxPixels)
+  const declaredMaxPixels = Number(range.maxPixels)
+  if (!Number.isSafeInteger(declaredMaxPixels) || declaredMaxPixels <= 0) return null
+  const evidenceMaxPixels = evidenceMaxEdge * evidenceMaxEdge
+  const maxPixels = Math.min(
+    max * max,
+    evidenceMaxPixels,
+    declaredMaxPixels,
+    Number.isSafeInteger(nativeMaxPixels) && nativeMaxPixels > 0 ? nativeMaxPixels : max * max,
+  )
+  if (!Number.isSafeInteger(maxPixels) || maxPixels < min * min) return null
+  return {
+    min,
+    max,
+    maxPixels,
+    step: range.step,
+    recommendedMaxPixels: maxPixels,
+  }
+}
+
 /** A side-effect-free preview may report unknown resources; execution rejects
  * them for automatic selection. Neither path trusts environment from the body. */
 export function previewHostRuntimePlan(model, request, providerId, environment = {}) {
   if (request.generationTier !== undefined && (typeof request.generationTier !== 'string' || !request.generationTier.trim())) {
-    return fail('invalid_request', 'generationTier 必须是非空档位标识')
+    return withoutRuntimeSizePolicy(fail('invalid_request', 'generationTier 必须是非空档位标识'))
   }
   const normalized = runtimePlanRequestOf(request)
-  const resolved = resolveHostRuntimePlan(model, normalized, providerId, environment)
-  if (resolved.ok && resolved.binding) return { ok: true, plan: resolved.public, runtimePlan: runtimePlanIdentity(resolved.binding) }
-  if (request.runtimePlan !== undefined) return resolved
-  const pure = resolveRuntimePlan(model, normalized, { ...environment, providerId })
-  if (!pure.ok) return { ...pure, code: 'invalid_request' }
-  if (pure.public.status !== 'unknown' && !resolved.ok) return resolved
-  return { ok: true, plan: pure.public, runtimePlan: runtimePlanIdentity({ ...pure.internal, generationTier: pure.public.generationTier }) }
+  const resolved = resolveHostRuntimePlan(model, normalized, providerId, environment, {
+    minimumValidation: 'product',
+  })
+  if (resolved.ok && resolved.binding) {
+    const plan = model.runtimePlans.find((item) => item.id === resolved.binding.planId)
+    return {
+      ok: true,
+      plan: resolved.public,
+      runtimePlan: runtimePlanIdentity(resolved.binding),
+      sizePolicy: selectedPlanSizePolicyOf(model, plan, normalized, { ...environment, providerId }),
+    }
+  }
+  if (request.runtimePlan !== undefined) return withoutRuntimeSizePolicy(resolved)
+  const pure = resolveRuntimePlan(model, normalized, { ...environment, providerId }, {
+    minimumValidation: 'product',
+  })
+  if (!pure.ok) return withoutRuntimeSizePolicy({ ...pure, code: 'invalid_request' })
+  if (pure.public.status !== 'unknown' && !resolved.ok) return withoutRuntimeSizePolicy(resolved)
+  return {
+    ok: true,
+    plan: pure.public,
+    runtimePlan: runtimePlanIdentity({ ...pure.internal, generationTier: pure.public.generationTier }),
+    sizePolicy: null,
+  }
 }
 
 /** Binding supplied internally by the queue: compare identity, then use its

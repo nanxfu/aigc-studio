@@ -702,6 +702,71 @@ def free_cuda_cache() -> None:
         log(f"[cuda] empty_cache 失败：{short(exc)}")
 
 
+def trim_process_heap() -> None:
+    """Best-effort return freed glibc arenas to the OS after a model unload."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+
+        trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
+        if callable(trim):
+            trim(0)
+    except Exception:
+        # Non-glibc Linux runtimes and hardened allocators may not expose it.
+        pass
+
+
+def required_host_ram_mb(spec: dict) -> int | None:
+    """Conservative load-time RAM budget from immutable artifact size."""
+    if not isinstance(spec, dict):
+        return None
+    explicit = spec.get("ramMb")
+    if isinstance(explicit, int) and not isinstance(explicit, bool) and explicit > 0:
+        return explicit
+    manifest_ram = spec.get("maintainedPlan", {}).get("ramMb") if isinstance(
+        spec.get("maintainedPlan"), dict
+    ) else None
+    if isinstance(manifest_ram, int) and not isinstance(manifest_ram, bool) and manifest_ram > 0:
+        return manifest_ram
+    for key in ("downloadGb", "download_gb"):
+        value = spec.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            # from_pretrained constructs the complete pipeline before offload hooks
+            # are installed. Add 10% construction overhead and a 4 GiB process reserve.
+            return int(math.ceil(float(value) * 1024 * 1.10)) + 4096
+    return None
+
+
+def check_host_ram_for_load(spec: dict, *, available_mb: int | None = None) -> bool:
+    """Warn before a large CPU pipeline load when free host RAM looks tight.
+
+    Kept as a soft warning instead of a hard LoadError: container ``/proc/meminfo``
+    often differs from cgroup limits, ``downloadGb`` can overstate actual loaded
+    weights (e.g. quantized / GPU-resident loads), and hard-blocking would lock
+    out healthy 16–32 GiB hosts or Kaggle/Colab runtimes. Returns ``True`` when
+    a low-RAM warning was emitted.
+    """
+    required = required_host_ram_mb(spec)
+    if required is None:
+        return False
+    available = available_mb
+    if available is None:
+        from worker.observability.capabilities import resources_payload
+
+        available = resources_payload().get("ram_free_mb")
+    if not isinstance(available, int) or isinstance(available, bool):
+        return False
+    if available < required:
+        label = spec.get("base") or spec.get("loader") or "pipeline"
+        log(
+            f"[load] WARN 宿主可用内存偏紧，继续尝试加载 {label}："
+            f"可用 {available} MiB，保守估算 {required} MiB（若触发内核 OOM，请优先使用量化档或更大内存主机）"
+        )
+        return True
+    return False
+
+
 def reset_peak_memory_stats() -> None:
     """把 CUDA 显存峰值统计重置到当前时刻（best-effort，失败只记日志）。
 
@@ -867,10 +932,22 @@ def _dispose_pipeline(pipe) -> None:  # noqa: ANN001
             release()
         except Exception as exc:
             log(f"[load] 清理 pipeline 缓存失败：{short(exc)}")
-    try:
-        del pipe
-    except Exception:
-        pass
+    candidates = [pipe]
+    components = getattr(pipe, "components", None)
+    if isinstance(components, dict):
+        candidates.extend(components.values())
+    seen = set()
+    for candidate in candidates:
+        if candidate is None or id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        remove_all_hooks = getattr(candidate, "remove_all_hooks", None)
+        if not callable(remove_all_hooks):
+            continue
+        try:
+            remove_all_hooks()
+        except Exception as exc:
+            log(f"[load] 清理 offload hooks 失败：{short(exc)}")
 
 
 def _cache_active_pipeline_in_ram() -> bool:
@@ -888,7 +965,12 @@ def _cache_active_pipeline_in_ram() -> bool:
         return False
     # Do not move an offloaded/device-mapped pipeline: its hooks own component
     # placement, and a whole-pipeline .to("cpu") would corrupt that contract.
-    if spec.get("cpuOffload") is True or spec.get("deviceMap"):
+    actual_strategy = getattr(pipe, "_imagen_offload_strategy", None)
+    if (
+        spec.get("cpuOffload") is True
+        or spec.get("deviceMap")
+        or actual_strategy not in (None, "cuda")
+    ):
         return False
     limit = cache_ram_limit_gb()
     if not should_cache_inactive_base(limit, host_ram_gb(), estimate_spec_gb(spec)):
@@ -897,6 +979,10 @@ def _cache_active_pipeline_in_ram() -> bool:
         old_cached, _old_spec, _old_base, _old_adapter = _clear_ram_cache_locked()
         detached, detached_spec, detached_base, detached_adapter = _clear_active_pipeline_locked()
     _dispose_pipeline(old_cached)
+    old_cached = None
+    gc.collect()
+    trim_process_heap()
+    free_cuda_cache()
     if detached is None:
         return False
     try:
@@ -906,7 +992,9 @@ def _cache_active_pipeline_in_ram() -> bool:
     except Exception as exc:  # noqa: BLE001 - failed move must release, not keep a half-cache
         log(f"[cache] WARN 底座移入 CPU RAM 失败，改为释放：{short(exc)}")
         _dispose_pipeline(detached)
+        detached = None
         gc.collect()
+        trim_process_heap()
         free_cuda_cache()
         return False
     with STATE_LOCK:
@@ -934,7 +1022,10 @@ def release_pipeline() -> None:
         cached, _cached_spec, _cached_base, _cached_adapter = _clear_ram_cache_locked()
     _dispose_pipeline(active)
     _dispose_pipeline(cached)
+    active = None
+    cached = None
     gc.collect()
+    trim_process_heap()
     free_cuda_cache()
 
 
@@ -1043,13 +1134,17 @@ def _restore_ram_cached_pipeline(
     except RequestError:
         set_phase(previous_phase)
         _dispose_pipeline(pipe)
+        pipe = None
         gc.collect()
+        trim_process_heap()
         free_cuda_cache()
         raise
     except Exception as exc:  # noqa: BLE001
         log(f"[cache] WARN CPU RAM 底座恢复失败，改为重新加载：{short(exc)}")
         _dispose_pipeline(pipe)
+        pipe = None
         gc.collect()
+        trim_process_heap()
         free_cuda_cache()
         return None
     elapsed = round(time.time() - started, 1)
@@ -1061,6 +1156,7 @@ def _restore_ram_cached_pipeline(
         adapter_key,
         identity=identity,
     )
+    reset_peak_memory_stats()
     set_phase("ready")
     log(f"[load] 已从 CPU RAM 恢复底座 {cached_base}，用时 {elapsed}s")
     return pipe, elapsed
@@ -1103,7 +1199,9 @@ def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
         log("[load] 命中 CPU RAM 中的非活跃底座，先释放当前底座")
         active, _spec, _base, _adapter = _detach_active_pipeline()
         _dispose_pipeline(active)
+        active = None
         gc.collect()
+        trim_process_heap()
         free_cuda_cache()
         restored = _restore_ram_cached_pipeline(
             pipeline_spec, base_key, adapter_key, previous_phase
@@ -1122,6 +1220,7 @@ def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
         log(f"[load] 显存策略覆写：{describe_cpu_offload(cpu_offload)}")
     # 只读诊断：首次加载前记下 HF 缓存与 /kaggle/working 的挂载点/剩余空间（进程内只打一次）。
     CACHE.log_probe_once()
+    check_host_ram_for_load(pipeline_spec)
     started = time.time()
     try:
         # M4.1：真正下载/加载前按需清理旧模型缓存。切模型时 release_pipeline 已先执行
@@ -1984,6 +2083,42 @@ def run_hires_fix_task(
             image.close()
 
     total_started = time.time()
+    tiled = plan.get("tiledActive") is True
+    strength = float(plan["strength"])
+    overlap = int(plan.get("tileOverlap") or 128)
+    tile_size = int(plan.get("tileSize") or 1024)
+    planned_boxes = (
+        hires_fix_runtime.tile_regions(
+            int(task["width"]),
+            int(task["height"]),
+            tile_size=tile_size,
+            overlap=overlap,
+        )
+        if tiled
+        else None
+    )
+    tile_count = len(planned_boxes) if planned_boxes is not None else 1
+    base_steps = max(1, int(task.get("steps") or 1))
+    stage1_budget = 0 if reference_image is not None else base_steps
+    tile_budget = max(1, int(round(base_steps * strength)))
+    grand_total_steps = max(1, stage1_budget + tile_count * tile_budget)
+    last_reported_step = 0
+
+    def make_stage_step_cb(offset: int, budget: int):
+        if on_step is None:
+            return None
+
+        def _cb(step, total):  # noqa: ANN001, ANN202
+            nonlocal last_reported_step
+            sub_total = max(1, int(total or budget))
+            ratio = max(0.0, min(1.0, float(step) / float(sub_total)))
+            mapped = min(grand_total_steps, offset + int(round(ratio * budget)))
+            if mapped >= last_reported_step:
+                last_reported_step = mapped
+                on_step(mapped, grand_total_steps)
+
+        return _cb
+
     base_task = {
         **task,
         "width": int(plan["baseWidth"]),
@@ -2007,7 +2142,7 @@ def run_hires_fix_task(
         stage1 = run_task(
             pipe,
             base_task,
-            on_step=on_step,
+            on_step=make_stage_step_cb(0, stage1_budget),
             **({"on_preview": on_preview} if on_preview is not None else {}),
         )
         stage1_seconds = round(time.time() - stage1_started, 2)
@@ -2018,62 +2153,59 @@ def run_hires_fix_task(
     )
     bridge_source.close()
     final_width, final_height = final_image.size
-    tiled = plan.get("tiledActive") is True
-    strength = float(plan["strength"])
     stage2_started = time.time()
-    tile_count = 1
     try:
         if tiled:
-            boxes = hires_fix_runtime.tile_regions(
+            boxes = planned_boxes or hires_fix_runtime.tile_regions(
                 final_width,
                 final_height,
-                tile_size=int(plan.get("tileSize") or 1024),
-                overlap=int(plan.get("tileOverlap") or 128),
+                tile_size=tile_size,
+                overlap=overlap,
             )
             tile_count = len(boxes)
-            canvas = final_image.copy()
-            try:
-                for tile_index, box in enumerate(boxes, start=1):
-                    source_tile = canvas.crop(box)
-                    tile_width, tile_height = source_tile.size
-                    tile_task = {
-                        **task,
-                        "name": f"{task['name']}-tile-{tile_index:02d}",
-                        "seed": (int(task["seed"]) + tile_index) % 2_147_483_647,
-                        "width": tile_width,
-                        "height": tile_height,
-                    }
-                    refined_result = run_task(
-                        pipe,
-                        tile_task,
-                        reference_image=source_tile,
-                        reference_strength=strength,
-                        on_step=on_step,
-                        **({"on_preview": on_preview} if on_preview is not None else {}),
-                    )
-                    refined_tile = image_from_result(refined_result)
-                    try:
-                        hires_fix_runtime.blend_tile(
-                            canvas,
-                            refined_tile,
-                            box,
-                            overlap=int(plan.get("tileOverlap") or 128),
-                        )
-                    finally:
-                        refined_tile.close()
-                        source_tile.close()
-                    free_cuda_cache()
-                    log(f"[hires] {task['name']} 分块 {tile_index}/{tile_count} 完成")
-            finally:
-                final_image.close()
-                final_image = canvas
+            accumulator = hires_fix_runtime.TileBlendAccumulator(
+                final_width,
+                final_height,
+                overlap=overlap,
+            )
+            for tile_index, box in enumerate(boxes, start=1):
+                # Crop from the unmodified Lanczos bridge so overlapping bands
+                # are never refined twice or tinted by earlier tiles.
+                source_tile = final_image.crop(box)
+                tile_width, tile_height = source_tile.size
+                tile_task = {
+                    **task,
+                    "name": f"{task['name']}-tile-{tile_index:02d}",
+                    "seed": (int(task["seed"]) + tile_index) % 2_147_483_647,
+                    "width": tile_width,
+                    "height": tile_height,
+                }
+                tile_offset = stage1_budget + (tile_index - 1) * tile_budget
+                refined_result = run_task(
+                    pipe,
+                    tile_task,
+                    reference_image=source_tile,
+                    reference_strength=strength,
+                    on_step=make_stage_step_cb(tile_offset, tile_budget),
+                )
+                refined_tile = image_from_result(refined_result)
+                try:
+                    accumulator.add(refined_tile, box)
+                finally:
+                    refined_tile.close()
+                    source_tile.close()
+                free_cuda_cache()
+                log(f"[hires] {task['name']} 分块 {tile_index}/{tile_count} 完成")
+            blended = accumulator.finalize(fallback=final_image)
+            final_image.close()
+            final_image = blended
         else:
             refined_result = run_task(
                 pipe,
                 task,
                 reference_image=final_image,
                 reference_strength=strength,
-                on_step=on_step,
+                on_step=make_stage_step_cb(stage1_budget, tile_budget),
                 **({"on_preview": on_preview} if on_preview is not None else {}),
             )
             refined = image_from_result(refined_result)
@@ -2243,6 +2375,7 @@ def _attach_execution_report(job: Job, results: list, *, spec: dict | None = Non
         offload_strategy=getattr(pipe, "_imagen_offload_strategy", None),
         group_blocks_per_group=getattr(pipe, "_imagen_group_blocks_per_group", None),
         layerwise_casting=getattr(pipe, "_imagen_layerwise_casting", None),
+        memory_fallback=getattr(pipe, "_imagen_memory_fallback", None),
     )
     if report is None:
         return results

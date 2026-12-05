@@ -54,7 +54,7 @@ function presetOf(id, extra = {}) {
 }
 
 const PRESETS = [
-  presetOf('sdxl-lightning', { supportsHiresFix: true }),
+  presetOf('sdxl-lightning', { supportsHiresFix: true, hiresFixMaxPixels: 4194304 }),
   presetOf('sdxl-inpaint', {
     inpaintOnly: true,
     steps: 30,

@@ -127,6 +127,40 @@ try {
     assert.equal(queue.jobs[1].runtimePlan.planDigest, quality.binding.planDigest)
     queue.dispose()
   })
+  await check('方案选定后才按该 plan sizeRange 归一化，无 runtimePlan 旧路径仍用全局交集', () => {
+    const krea = PRESETS.find(item => item.id === 'krea-2')
+    const plan = krea.runtimePlans.find(item => item.id === 'turbo-cloud')
+    const originalRange = plan.requirements.sizeRange ? structuredClone(plan.requirements.sizeRange) : null
+    plan.requirements.sizeRange = { min: 256, max: 2048, maxPixels: 2048 * 2048, step: 16 }
+    const queue = new JobQueue({
+      ctx: {},
+      session: { snapshot: () => ({ state: 'ready', provider: 'colab' }) },
+      defaultPreset: krea.id,
+      options: {
+        provider: 'colab',
+        getHfToken: () => 'test-token',
+        getRuntimeEnvironment: () => ({ licenseAccepted: true }),
+      },
+    })
+    queue.runNext = async () => {}
+    try {
+      const planned = queue.submit({ presetId: krea.id, prompt: '2k', width: 2048, height: 2048 })
+      assert.equal(planned.ok, true, planned.message)
+      assert.equal(planned.job.params.width, 2048)
+      assert.equal(planned.job.params.height, 2048)
+      assert.equal(planned.job.runtimePlan.planId, 'turbo-cloud')
+      const sdxl = PRESETS.find(item => item.id === 'sdxl-lightning')
+      const legacy = queue.submit({ presetId: sdxl.id, prompt: 'legacy', width: 2048, height: 2048 })
+      assert.equal(legacy.ok, true, legacy.message)
+      assert.equal(Boolean(legacy.job.runtimePlan), false)
+      assert.ok(legacy.job.params.width <= sdxl.executionSizeRange.max)
+      assert.ok(legacy.job.params.width < 2048, '无 plan 时仍必须被全局范围钳制')
+    } finally {
+      if (originalRange) plan.requirements.sizeRange = originalRange
+      else delete plan.requirements.sizeRange
+      queue.dispose()
+    }
+  })
   await check('会话启动固定 preload 与快照；另一活跃方案不能被手动覆盖', async () => {
     const manager = new SessionManager({ ctx: {}, defaultPreset: model.id, options: { provider: 'kaggle' } })
     let captured

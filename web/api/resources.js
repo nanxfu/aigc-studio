@@ -144,6 +144,18 @@ export function runProbe(signal) {
 }
 
 /**
+ * Side-effect-free runtime plan preview. The Host derives provider, GPU,
+ * backend and evidence scope itself; this request never starts a session.
+ */
+export function previewRuntimePlan(body, signal) {
+  return request(routePath('runtimePlanPreview'), {
+    method: 'POST',
+    ...(signal ? { signal } : {}),
+    body: JSON.stringify(body && typeof body === 'object' ? body : {}),
+  })
+}
+
+/**
  * 提示词增强：
  *  - `mode='refine'`（缺省）：按模型配方改写主稿并返回动态微调建议，传入 `tweaks` 时执行语义揉合；
  *    `note='llm_unconfigured'` 表示未配置大模型，`note='llm_unavailable'` 表示调用失败；

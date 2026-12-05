@@ -53,6 +53,9 @@ def normalize_execution_report(value) -> dict | None:  # noqa: ANN001
     layerwise = _text(value.get("layerwiseCasting"), 60)
     if layerwise:
         report["layerwiseCasting"] = layerwise
+    memory_fallback = _text(value.get("memoryFallback"), 120)
+    if memory_fallback:
+        report["memoryFallback"] = memory_fallback
     plan_id = _text(value.get("planId"))
     if plan_id:
         report["planId"] = plan_id
@@ -64,7 +67,8 @@ def normalize_execution_report(value) -> dict | None:  # noqa: ANN001
 
 def execution_report_of_spec(spec: dict | None, *, plan: dict | None = None, engine_version=None,
                              device=None, downgraded=False, offload_strategy=None,
-                             group_blocks_per_group=None, layerwise_casting=None) -> dict | None:  # noqa: ANN001
+                             group_blocks_per_group=None, layerwise_casting=None,
+                             memory_fallback=None) -> dict | None:  # noqa: ANN001
     """Build a report from the pipeline spec that was actually loaded."""
     if not isinstance(spec, dict):
         return None
@@ -91,6 +95,7 @@ def execution_report_of_spec(spec: dict | None, *, plan: dict | None = None, eng
         "offloadStrategy": offload_strategy,
         "groupBlocksPerGroup": group_blocks_per_group,
         "layerwiseCasting": layerwise_casting,
+        "memoryFallback": memory_fallback,
         "planId": plan.get("id") or spec.get("planId"),
         "planDigest": plan.get("digest") or spec.get("planDigest"),
     })

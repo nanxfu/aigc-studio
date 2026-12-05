@@ -33,6 +33,39 @@ function alignDown(value, step) {
   return Math.max(step, Math.floor(value / step) * step)
 }
 
+/**
+ * Apply a validated runtime-plan size policy without creating a second size
+ * registry. A null policy deliberately returns the original preset so callers
+ * keep using the conservative model-wide execution range.
+ */
+export function applyRuntimeSizePolicy(preset = {}, sizePolicy = null) {
+  if (!sizePolicy || typeof sizePolicy !== 'object' || Array.isArray(sizePolicy)) return preset
+  const base = preset && typeof preset === 'object' ? preset : {}
+  const current = base.executionSizeRange && typeof base.executionSizeRange === 'object'
+    ? base.executionSizeRange
+    : base.sizeRange && typeof base.sizeRange === 'object'
+      ? base.sizeRange
+      : {}
+  const range = {
+    min: positiveInteger(Number(sizePolicy.min)) ? Number(sizePolicy.min) : current.min,
+    max: positiveInteger(Number(sizePolicy.max)) ? Number(sizePolicy.max) : current.max,
+    maxPixels: positiveInteger(Number(sizePolicy.maxPixels)) ? Number(sizePolicy.maxPixels) : current.maxPixels,
+    step: positiveInteger(Number(sizePolicy.step))
+      ? Number(sizePolicy.step)
+      : positiveInteger(Number(current.step)) ? Number(current.step) : base.sizeStep,
+  }
+  const recommendedMaxPixels = positiveInteger(Number(sizePolicy.recommendedMaxPixels))
+    ? Number(sizePolicy.recommendedMaxPixels)
+    : positiveInteger(Number(base.recommendedMaxPixels))
+      ? Number(base.recommendedMaxPixels)
+      : null
+  return {
+    ...base,
+    executionSizeRange: range,
+    ...(recommendedMaxPixels ? { recommendedMaxPixels } : {}),
+  }
+}
+
 function canonicalSizeVariantOf(preset, width, height) {
   const variants = Array.isArray(preset?.sizeVariants) ? preset.sizeVariants : []
   const candidates = variants
@@ -178,8 +211,15 @@ export function tierGenerationSizeForAspect(aspect, tierId, preset = {}, {
   const nativeAvailable = tier.id === '1k' || (withinBudget && offersMorePixels)
   let hiresSize = null
   let hiresFixRequired = false
-  if (allowHiresFix && tier.id !== '1k') {
-    const hiresPolicy = generationSizePolicyOf(preset, { hiresFix: true })
+  if (allowHiresFix && tier.id !== '1k' && positiveInteger(Number(preset.hiresFixMaxPixels))) {
+    const globalHiresPolicy = generationSizePolicyOf(preset, { hiresFix: true })
+    const hiresPolicy = {
+      ...globalHiresPolicy,
+      maxPixels: Math.min(
+        globalHiresPolicy.maxPixels,
+        Number(preset.hiresFixMaxPixels),
+      ),
+    }
     const hiresWidth = Math.max(
       hiresPolicy.step,
       Math.round(Math.sqrt(tier.targetPixels * targetAspect) / hiresPolicy.step) * hiresPolicy.step,

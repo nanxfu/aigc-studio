@@ -63,6 +63,7 @@ export function Rail(props) {
     patchForm,
     ratioId,
     activePreset,
+    framePreset,
     applyRatio,
     applyResolutionTier,
     applyCustomSize,
@@ -332,7 +333,7 @@ export function Rail(props) {
           height={fields.height}
           frameSizeText={frameSizeText}
           ratioId={isVideo ? activeVideoRatio : ratioId}
-          preset={activePreset}
+          preset={framePreset || activePreset}
           hiresFix={fields.hiresFix}
           hiresFixAvailable={activePreset?.supportsHiresFix === true
             && !['local-gpu', 'cloud-api'].includes(compute && compute.provider)}

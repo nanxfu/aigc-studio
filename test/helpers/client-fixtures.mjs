@@ -1036,6 +1036,7 @@ export const toolPreset = {
   supportsImg2Img: true,
   supportsInpaint: true,
   supportsHiresFix: true,
+  hiresFixMaxPixels: 4194304,
 }
 
 export const LOGIN_PATH = '/api/kaggle/login'

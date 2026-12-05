@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
 import { hiresFixBaseSize, normalizeHiresFix } from '../../shared/hires-fix.js'
 import {
+  applyRuntimeSizePolicy,
   generationRatioIdOf,
   generationTierIdForSize,
   normalizeGenerationSize,
@@ -1049,16 +1050,19 @@ export function submitValidated(queue, request = {}, meta = {}) {
       ? fixedSteps
       : (request.steps == null || request.steps === '' ? bindingSampling?.steps ?? variant?.steps ?? preset.steps : request.steps)
     const rangeOnlyPreset = { ...preset, sizeVariants: undefined }
+    const planSizeRange = planned.binding?.requirements?.sizeRange ?? null
+    const runtimeRangeOnlyPreset = applyRuntimeSizePolicy(rangeOnlyPreset, planSizeRange)
+    const runtimePreset = applyRuntimeSizePolicy(preset, planSizeRange)
     const requestedGenerationSize = normalizeGenerationSize(
       request.width,
       request.height,
-      rangeOnlyPreset,
+      runtimeRangeOnlyPreset,
       { hiresFix: Boolean(hiresFix) },
     )
     const generationSize = normalizeGenerationSize(
       requestedGenerationSize.width,
       requestedGenerationSize.height,
-      preset,
+      runtimePreset,
       { hiresFix: Boolean(hiresFix) },
     )
     params = {
@@ -1077,7 +1081,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
             sizeTierId: generationTierIdForSize(
               requestedGenerationSize.width,
               requestedGenerationSize.height,
-              rangeOnlyPreset,
+              runtimeRangeOnlyPreset,
               { availableOnly: true, allowHiresFix: Boolean(hiresFix) },
             ),
           }
