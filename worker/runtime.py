@@ -11,6 +11,8 @@ GPU/依赖/预加载分支——否则私有 Worker 与云端 daemon 的失败�
 
 from __future__ import annotations
 
+import time
+
 from log_ring import log
 from worker.text import short
 
@@ -40,6 +42,7 @@ def runtime_boot(
     short_fn=short,  # noqa: ANN001
 ) -> None:
     """后台线程入口：探测 GPU → 装依赖 →（可选）预加载模型 → ``phase=ready``。"""
+    t_boot = time.monotonic()
     torch_error = ""
     device_name = None
     device_count = 0
@@ -66,12 +69,16 @@ def runtime_boot(
             fail_boot("gpu_unavailable", GPU_UNAVAILABLE_MESSAGE)
         return
 
+    cuda_probe_sec = time.monotonic() - t_boot
+    t_deps = time.monotonic()
     try:
         install_dependencies()
     except Exception as exc:  # noqa: BLE001 - 依赖安装失败由 fail_boot 归一
         fail_boot("load_failed", short_fn(exc))
         return
 
+    deps_sec = time.monotonic() - t_deps
+    t_preload = time.monotonic()
     preload = config.preload
     if preload:
         try:
@@ -88,4 +95,10 @@ def runtime_boot(
         need_ready = state.phase != "ready"
     if need_ready:
         set_phase("ready", "依赖已就绪，等待首个生成请求下发 pipeline")
+    preload_sec = time.monotonic() - t_preload
+    total_sec = time.monotonic() - t_boot
+    log_fn(
+        f"[boot-timing] cuda_probe={cuda_probe_sec:.2f}s "
+        f"install_deps={deps_sec:.2f}s preload={preload_sec:.2f}s total={total_sec:.2f}s"
+    )
     log_fn("[boot] 运行时就绪，可以接单")
