@@ -7,7 +7,7 @@
 | 阶段 | 状态 | 落地位置 |
 | :--- | :--- | :--- |
 | **Phase 1 / L1 闭环** | ✅ 已完成 | 见 §0.1 |
-| **Phase 2 / L3 雷达 + 句子感知** | 🟡 §6.1 句内扫描与自然语言词边界已落地；探针脚本与 CLIP 预算条待实现 | 亲和度已贯通检索排序、质检与路由入参，句内诊断带 `phrase` / `span` 并可一键换成规范短语；待补 `tools/probe-model-tags.py` 与 SDXL 75-Token 预算条（见 §6.2） |
+| **Phase 2 / L3 雷达 + 句子感知** | 🟡 §6.1 句内扫描、§6.2 CLIP 预算已落地；L3 探针产物待实现 | 句内诊断带 `phrase` / `span` 并可一键换成规范短语；SDXL 输入框显示 `token/75` 与块数、超 2 块给 `clip.chunk_overflow`；待补 `tools/probe-model-tags.py` 生成各模型 `tag-affinity.json`（见 §5.1） |
 | **Phase 3 / L2-A 语义检索** | ⬜ 未开始 | — |
 | **Phase 4 / L2-B 离线扩写** | ⬜ 未开始（按 custom_lora_and_video_plan §5 降级为可选插件） | — |
 
@@ -203,6 +203,12 @@ L1/L3 现有链路以**逗号切分后的整段精确查表**为核心，对纯 
    - `applyTagInsert` 在句中插入自然短语时，仅在处于标签列表末尾时自动补 `, `，句中插入保留空格衔接，不强行切断句子。
 
 ### 6.2 Layer B（必做 · 纯前端零显存）：SDXL CLIP 75-Token 分块与位置衰减感知
+
+> **已落地（2026-12-06）**：`shared/clip-tokens.js` + `shared/data/clip-bpe.json`（官方 CLIP BPE，
+> 49,408 token）实现纯 JS 分词，与 Python `CLIPTokenizer.encode()` 逐 id 对齐（11 条基准，单次 < 1ms）；
+> `POST /api/tags/budget` 只对 `family === 'sdxl'` 返回预算，输入框底栏显示 `内容 token / 75 · 第 N 块`，
+> 超 150 tokens 时质检器追加 `clip.chunk_overflow`（info，不阻塞）。
+
 - **痛点**：SDXL 家族（`lustify-endgame-dmd2`、`biglust-v16`、`wai-nsfw-illustrious` 等）使用双 CLIP 75-token 分块机制，首块（1–75 tokens）权重最高，跨块后语义绑定减弱、超过 2 块尾部细节容易被稀释。相比泛泛建议“写成短句”，直接展示 token 预算对判断英文句子是否生效实用得多。
 - **实现方案（`shared/prompt-tokens.js`）**：
   - 仅对 `family === 'SDXL'` 等 CLIP 分块模型启用（FLUX / Qwen 等长上下文编码器不误报）；

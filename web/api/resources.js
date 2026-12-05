@@ -194,6 +194,61 @@ export function parseIntentRequest({ text, previousPrompt, locale, presetId, cfg
   })
 }
 
+/**
+ * L1 联想：按光标片段查内置词库（离线、0 显存）。
+ *
+ * `style` 只影响排序（`natural` 抬摄影词、`danbooru` 抬标签热度），不改变词表。
+ * 旧宿主没有该路由时返回 `route_missing`，调用方静默关闭联想。
+ */
+export function searchTagsRequest({ q, limit, style } = {}) {
+  const path = optionalRoutePath('tagsSearch')
+  if (!path) return missingRoute('tagsSearch')
+  const params = new URLSearchParams({ q: typeof q === 'string' ? q : '' })
+  if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.floor(Number(limit))))
+  if (typeof style === 'string' && style) params.set('style', style)
+  return request(`${path}?${params.toString()}`, { method: 'GET' })
+}
+
+/**
+ * L1 质检：返回 `{ ok, issues }`，每条 issue 带 `level` 与可选一次修复补丁。
+ *
+ * `activeLoras` 与 `mediaMode` 是给自定义 LoRA 卡与视频工作台预留的动态插槽；
+ * 当前主表单不传时按纯文生图处理。
+ */
+export function lintTagsRequest({ text, style, mediaMode, activeLoras, affinity } = {}) {
+  const path = optionalRoutePath('tagsLint')
+  if (!path) return missingRoute('tagsLint')
+  const body = { text: typeof text === 'string' ? text : '' }
+  if (typeof style === 'string' && style) body.style = style
+  if (typeof mediaMode === 'string' && mediaMode) body.mediaMode = mediaMode
+  if (Array.isArray(activeLoras) && activeLoras.length > 0) body.activeLoras = activeLoras
+  if (affinity && typeof affinity === 'object') body.affinity = affinity
+  return request(path, { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** 词库状态（条数 / 中文覆盖 / 版本）：用于确认内置词库是否随包可用。 */
+export function fetchTagStatus() {
+  const path = optionalRoutePath('tagsStatus')
+  if (!path) return missingRoute('tagsStatus')
+  return request(path, { method: 'GET' })
+}
+
+/**
+ * CLIP 75-token 预算：只对 SDXL 家族返回 `{ enabled: true, budget }`，
+ * 其它家族返回 `enabled: false`，前端据此隐藏预算胶囊（长上下文编码器不适用）。
+ */
+export function fetchClipBudget({ text, family } = {}) {
+  const path = optionalRoutePath('tagsBudget')
+  if (!path) return missingRoute('tagsBudget')
+  return request(path, {
+    method: 'POST',
+    body: JSON.stringify({
+      text: typeof text === 'string' ? text : '',
+      family: typeof family === 'string' ? family : '',
+    }),
+  })
+}
+
 /** 灵感提示词流：从宿主代理拉取公开生图作品与提示词。 */
 export function fetchInspirations({ sort, period, cursor, limit, refresh, signal } = {}) {
   const params = new URLSearchParams()

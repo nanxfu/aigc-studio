@@ -52,6 +52,8 @@ export function usePromptRefine({
   // 是给自定义 LoRA 卡与视频工作台预留的插槽，主表单目前按纯文生图处理。
   const promptStyle =
     activePreset && typeof activePreset.promptStyle === 'string' ? activePreset.promptStyle : ''
+  const promptFamily =
+    activePreset && typeof activePreset.family === 'string' ? activePreset.family : ''
   const tags = usePromptTags({
     alive,
     prompt: formPrompt,
@@ -60,6 +62,7 @@ export function usePromptRefine({
     activeLoras,
     mediaMode,
     affinity: null,
+    family: promptFamily,
   })
 
   const refineOriginPromptRef = React.useRef(refineOriginPrompt)
@@ -314,6 +317,7 @@ export function usePromptRefine({
     lintIssues: tags.issues,
     lintIntrospect: tags.introspect,
     lexiconStatus: tags.status,
+    clipBudget: tags.clipBudget,
     dismissLintIssue,
     applyLintRecommendation,
   }

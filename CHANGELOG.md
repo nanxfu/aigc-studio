@@ -2,10 +2,34 @@
 
 ## 未发布
 
+### 图生 3D 迁入创作域与统一算力路由（2026-12-06）
+
+`mesh3d` 从「工坊 → 游戏与 3D」迁入「创作（图片 / 视频 / 3D）」，工坊回归纯 2D 加工；3D 面板内
+独立的「工坊云端通道」下拉框已移除，由顶栏算力胶囊按工具能力统一展示借用节点。
+
+- **创作 3D 表单**：顶栏创作菜单与 `ModelCardPicker` 的 `3D` 模态均进入原地 3D 模式；左栏只保留
+  源图槽、自动去背、三款契约模型（`Hunyuan3D 2mini` / `2.1` / `TRELLIS.2 4B`）与 10k/40k/100k
+  面档位。舞台动作坞「转 3D 模型」改为原地切态并带上当前作品，不再跳转工坊。
+- **自动前置去背**：默认开启。源图已是合格透明 RGBA 时直接复用；否则提交前在本机端侧跑
+  `rmbg-1.4`，输出统一缩到契约长边 1024。关闭开关后回退严格 RGBA 校验。
+- **算力路由**：客户端不再读取 / 持久化 / 下发 `workshopCloudProvider`；Host 保留旧字段兼容解析，
+  现行请求由任务调度按 `tool=mesh3d` 能力自动借用活跃 / 已配置云 GPU，未配置时在面板与胶囊提示配置。
+  PBR 模型缺少 `3d-devel` / `mesh3d.pbr` 能力时在表单底部前置拦截。
+- **工坊收敛**：移除 `Mesh3DAction.jsx`、工坊工具条 3D 入口、面板内云端通道下拉框与设置页对应开关；
+  保留 2D 工具与 `WORKSHOP.tools` 契约不变。作品库仍按 `mediaType: 'mesh3d'` / `preview.png` 展示。
+- 验证：`npm run check`（contract 15/15、client 47/47、host 70/70、worker 856 项、web 构建）通过；
+  `check-client-workshop` 57/57、`check-client-tools` 28/28、`check-client-logic` 108/108。
+
 ### 提示词智能 L1：内置中英词库、实时联想与一键质检（2026-12-06）
 
 不配置外部 LLM、不占显存，开箱即可完成「中文想法 → 规范英文标签」的闭环，也是自定义 LoRA 卡与
 视频工作台（`docs/plans/custom_lora_and_video_plan.md` Phase 0）的前置能力。
+
+**Phase 2 §6.2（CLIP 预算，本批）**：新增 `shared/clip-tokens.js` 与随包词表
+`shared/data/clip-bpe.json`（官方 CLIP BPE，1.05 MB / gzip 398 KB），纯 JS 分词与 Python
+`CLIPTokenizer` 逐 id 对齐（11 条基准）。SDXL 家族输入框底栏显示 `内容 token / 75` 与块数，
+超过 2 块转暖色并在质检器给出 `clip.chunk_overflow`（info，不阻塞）；FLUX / Qwen 等长上下文
+编码器不提示。新增 `POST /api/tags/budget`。
 
 **Phase 2 §6.1（句子感知，本批）**：`scanSentencePhrases()` 对 3 词以上的逗号片段做 1~4 词最长匹配、
 跳过已占用区间，把 L3 强 / 弱锚点在连贯英文句子里也识别出来（诊断带 `phrase` / `span`，

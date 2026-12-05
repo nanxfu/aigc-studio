@@ -7,7 +7,7 @@
 
 import { ROUTES } from '../../shared/contract.js'
 import { sendJson } from '../http.js'
-import { lexiconStatus, lintTagPrompt, searchTags } from '../prompt-engine/lexicon.js'
+import { clipBudgetFor, lexiconStatus, lintTagPrompt, searchTags } from '../prompt-engine/lexicon.js'
 import { parseQuery, readBodyOr, toInt } from '../route-kit.js'
 
 /** 读取 `activeLoras`：只保留渲染层需要的字段，非法项直接丢弃。 */
@@ -80,10 +80,25 @@ export function createTagRoutes({ log }) {
           text: typeof body?.text === 'string' ? body.text.slice(0, 4000) : '',
           style: typeof body?.style === 'string' ? body.style : '',
           mediaMode: typeof body?.mediaMode === 'string' ? body.mediaMode : '',
+          family: typeof body?.family === 'string' ? body.family : '',
           activeLoras: readLoras(body?.activeLoras),
           affinity: readAffinity(body?.affinity),
         })
         sendJson(res, 200, { ok: true, issues })
+      },
+    },
+    {
+      name: 'tags-budget',
+      path: ROUTES.tagsBudget.path,
+      method: ROUTES.tagsBudget.method,
+      async handler(req, res) {
+        const body = await readBodyOr(req, {}, log)
+        const result = clipBudgetFor({
+          text: typeof body?.text === 'string' ? body.text.slice(0, 4000) : '',
+          // 只有 SDXL 家族启用 75-token 分块提示。
+          family: typeof body?.family === 'string' ? body.family : '',
+        })
+        sendJson(res, 200, { ok: true, ...result })
       },
     },
     {

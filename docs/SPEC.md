@@ -323,6 +323,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/tags/search` | L1 标签联想（中文 / 拼音 / 英文前缀） |
 | POST | `/api/tags/lint` | L1 提示词质检与一键修复 |
 | GET | `/api/tags/status` | L1 内置词库状态 |
+| POST | `/api/tags/budget` | SDXL CLIP 75-token 预算与分块位置 |
 | GET | `/api/inspirations` | 代理拉取公开生图灵感作品流与提示词元数据（SFW 过滤 + 短时缓存；上游不可达回 `502 inspirations_upstream_failed`） |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |

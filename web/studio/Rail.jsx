@@ -99,6 +99,7 @@ export function Rail(props) {
     tagSuggestHover,
     lintIssues,
     lexiconStatus,
+    clipBudget,
     dismissLintIssue,
     applyLintRecommendation,
     englishPromptHint,
@@ -324,6 +325,7 @@ export function Rail(props) {
           onLintFix={applyLintRecommendation}
           onLintDismiss={dismissLintIssue}
           lexiconCount={lexiconStatus && Number.isFinite(lexiconStatus.tags) ? lexiconStatus.tags : 0}
+          clipBudget={clipBudget}
           onCaretChange={trackCaret}
           promptStyle={promptStyle}
           canReset={Boolean(draftActive && canRestore)}

@@ -131,6 +131,47 @@ test('POST /api/tags/lint tolerates a malformed body and empty text', async () =
   assert.deepEqual(broken.body.issues, [])
 })
 
+test('POST /api/tags/budget returns a 75-token budget for SDXL only', async () => {
+  const sdxl = await json(origin, ROUTES.tagsBudget.path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      text: 'rim light, shallow depth of field, 85mm lens',
+      family: 'SDXL',
+    }),
+  })
+  assert.equal(sdxl.status, 200)
+  assert.equal(sdxl.body.enabled, true)
+  assert.equal(sdxl.body.budget.chunkSize, 75)
+  assert.equal(sdxl.body.budget.chunks, 1)
+  assert.equal(sdxl.body.budget.overflow, false)
+
+  const flux = await json(origin, ROUTES.tagsBudget.path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: 'a long natural sentence here', family: 'FLUX' }),
+  })
+  assert.equal(flux.body.enabled, false)
+  assert.equal(flux.body.budget, null)
+})
+
+test('POST /api/tags/lint only reports clip overflow for SDXL', async () => {
+  const long = Array.from({ length: 220 }, (_, i) => `tag${i}`).join(', ')
+  const sdxl = await json(origin, ROUTES.tagsLint.path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: long, style: 'danbooru', family: 'SDXL' }),
+  })
+  assert.ok(sdxl.body.issues.some((issue) => issue.id === 'clip.chunk_overflow'))
+
+  const flux = await json(origin, ROUTES.tagsLint.path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: long, style: 'danbooru', family: 'FLUX' }),
+  })
+  assert.equal(flux.body.issues.some((issue) => issue.id === 'clip.chunk_overflow'), false)
+})
+
 test('lexiconStatus is cheap to call repeatedly (module-level cache)', async () => {
   const first = await lexiconStatus()
   const started = Date.now()

@@ -452,6 +452,26 @@
   white-space: nowrap;
 }
 
+/* CLIP 75-token 预算：ok 灰、info 常规、超 2 块时转暖色提醒。 */
+.ofs-clip-budget {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  white-space: nowrap;
+  color: var(--ofs-ink-3);
+  background: var(--ofs-sunken);
+}
+
+.ofs-clip-budget.is-info {
+  color: var(--ofs-ink-2);
+}
+
+.ofs-clip-budget.is-warn {
+  color: var(--ofs-warn-ink);
+  background: var(--ofs-warn-soft);
+}
+
 .ofs-text-action {
   appearance: none;
   display: inline-flex;

@@ -59,6 +59,7 @@ export function PromptSection({
   onLintFix,
   onLintDismiss,
   lexiconCount = 0,
+  clipBudget = null,
   onCaretChange,
   promptStyle = '',
 }) {
@@ -251,6 +252,18 @@ export function PromptSection({
         <div className="ofs-composer-foot">
           <span className="ofs-counter">
             {promptLength} / {promptMaxChars}
+            {clipBudget ? (
+              <span
+                className={`ofs-clip-budget is-${clipBudget.tone}`}
+                title={formatText(t('studio.clip.budgetHint'), {
+                  chunks: clipBudget.chunks,
+                  chunkSize: clipBudget.chunkSize,
+                })}
+              >
+                · {clipBudget.content} / {clipBudget.chunkSize}
+                {clipBudget.chunks > 1 ? ` · ${formatText(t('studio.clip.chunkN'), { n: clipBudget.chunks })}` : ''}
+              </span>
+            ) : null}
             {lexiconCount > 0 ? (
               <span
                 className="ofs-lexicon-chip"

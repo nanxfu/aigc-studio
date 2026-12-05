@@ -7,11 +7,13 @@
  * 检索逻辑本身在 `shared/tag-lexicon.js`，与浏览器侧同源，避免两套排序口径。
  */
 
+import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { lintPrompt } from '../../shared/prompt-linter.js'
+import { clipBudgetOf, encodeClip, loadClipBpe } from '../../shared/clip-tokens.js'
 import { createTagIndex } from '../../shared/tag-lexicon.js'
 import { createLogger } from '../log.js'
 
@@ -21,9 +23,11 @@ const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 export const LEXICON_JSON = join(ROOT, 'shared/data/tag-lexicon.v1.json')
 export const LEXICON_META = join(ROOT, 'shared/data/tag-lexicon.meta.json')
 export const PINYIN_JSON = join(ROOT, 'shared/data/pinyin.json')
+export const CLIP_BPE_JSON = join(ROOT, 'shared/data/clip-bpe.json')
 
 let loading = null
 let loaded = null
+let clipBpeData = null
 
 async function readJson(path, fallback) {
   try {
@@ -75,6 +79,34 @@ export async function lexiconStatus() {
 }
 
 /**
+ * 懒加载 CLIP BPE 词表（1.05 MB / gzip 398 KB）。只在需要预算条时解析一次。
+ * 词表缺失时返回 null，调用方静默关闭预算条而不是报错。
+ */
+export function loadClipTokens() {
+  if (clipBpeData) return clipBpeData
+  if (!existsSync(CLIP_BPE_JSON)) return null
+  clipBpeData = loadClipBpe(JSON.parse(readFileSync(CLIP_BPE_JSON, 'utf8')))
+  return clipBpeData
+}
+
+/**
+ * CLIP 75-token 预算：只对 SDXL 家族（双 CLIP、按 75 token 分块）计算，
+ * FLUX / Qwen 等长上下文编码器不做提示，避免误报。
+ *
+ * @param {{ text?: string, family?: string }} input
+ * @returns {{ enabled: boolean, budget: object|null }}
+ */
+export function clipBudgetFor(input = {}) {
+  const family = typeof input.family === 'string' ? input.family.trim().toLowerCase() : ''
+  if (family !== 'sdxl') return { enabled: false, budget: null }
+  const bpeData = loadClipTokens()
+  if (!bpeData) return { enabled: false, budget: null }
+  const text = typeof input.text === 'string' ? input.text : ''
+  const ids = encodeClip(bpeData, text)
+  return { enabled: true, budget: clipBudgetOf(ids.length) }
+}
+
+/**
  * 联想：`/api/tags/search?q=&limit=&style=`。
  *
  * @param {{ q?: string, limit?: number, style?: string, affinity?: object }} query
@@ -97,6 +129,8 @@ export async function searchTags(query = {}) {
  */
 export async function lintTagPrompt(input = {}) {
   const { index } = await loadLexicon()
+  // SDXL 家族才计算 CLIP 75-token 预算；其它编码器（FLUX / Qwen）不提示。
+  const clip = clipBudgetFor({ text: input.text, family: input.family })
   return lintPrompt({
     text: input.text,
     style: input.style,
@@ -104,6 +138,7 @@ export async function lintTagPrompt(input = {}) {
     activeLoras: input.activeLoras,
     affinity: input.affinity,
     lexicon: { lookup: index.lookup, search: index.search, describe: index.describe },
+    clipTokens: clip.enabled && clip.budget ? clip.budget.count : null,
   })
 }
 

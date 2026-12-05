@@ -14,6 +14,7 @@
  */
 
 import { isCjkText, normalizeTagKey, TAG_CATEGORY } from './tag-lexicon.js'
+import { clipBudgetIssue, clipBudgetOf } from './clip-tokens.js'
 
 export const LINT_LEVELS = Object.freeze(['error', 'warning', 'info'])
 
@@ -562,6 +563,15 @@ export function lintPrompt(input = {}) {
         message: '当前模型吃 Danbooru 标签串，长句会被切碎；建议改成逗号分隔的短语。',
       })
     }
+  }
+
+  // ── clip budget ───────────────────────────────────────────────────────
+  // 只对 SDXL 家族生效（调用方按 family 传入 tokenCount）；超过 2 块时温和提醒。
+  const clipTokens = Number(input.clipTokens)
+  if (Number.isFinite(clipTokens) && clipTokens > 0) {
+    const budget = clipBudgetOf(clipTokens)
+    const clipIssue = clipBudgetIssue(budget)
+    if (clipIssue) issues.push(clipIssue)
   }
 
   issues.sort((a, b) => levelRank(a.level) - levelRank(b.level))

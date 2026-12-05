@@ -12,7 +12,7 @@
 
 import React from 'react'
 
-import { fetchTagStatus, lintTagsRequest, searchTagsRequest } from '../../api/resources.js'
+import { fetchClipBudget, fetchTagStatus, lintTagsRequest, searchTagsRequest } from '../../api/resources.js'
 import { caretToken } from '../../logic/promptTags.js'
 
 const SUGGEST_DEBOUNCE_MS = 120
@@ -20,21 +20,24 @@ const LINT_DEBOUNCE_MS = 220
 const SUGGEST_MIN_CHARS = 1
 const SUGGEST_LIMIT = 8
 
-export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaMode, affinity }) {
+export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaMode, affinity, family }) {
   const [suggestions, setSuggestions] = React.useState([])
   const [suggestOpen, setSuggestOpen] = React.useState(false)
   const [suggestIndex, setSuggestIndex] = React.useState(-1)
   const [issues, setIssues] = React.useState([])
   const [introspect, setIntrospect] = React.useState(null)
   const [status, setStatus] = React.useState(null)
+  const [clipBudget, setClipBudget] = React.useState(null)
 
   // `natural` 模型按词边界取片段（写连贯英文时也能联想），标签串按逗号取。
   const token = React.useMemo(() => caretToken(prompt, caret, { style }), [prompt, caret, style])
   const query = token ? token.query : ''
   const suggestTimer = React.useRef(null)
   const lintTimer = React.useRef(null)
+  const budgetTimer = React.useRef(null)
   const sequence = React.useRef(0)
   const lintSequence = React.useRef(0)
+  const budgetSequence = React.useRef(0)
   // 「忽略这条」按「规则 id + 当时的完整文本」记：文本没变就继续忽略，
   // 用户改了提示词就重新评估（那条诊断可能已经不成立，或位置已经变了）。
   const dismissedRef = React.useRef(new Map())
@@ -129,6 +132,30 @@ export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaM
     }
   }, [alive])
 
+  // CLIP 75-token 预算：只有 SDXL 家族有意义；其它模型后端会返回 enabled:false。
+  React.useEffect(() => {
+    if (budgetTimer.current !== null) clearTimeout(budgetTimer.current)
+    const text = String(prompt ?? '')
+    if (!text.trim() || String(family ?? '').toLowerCase() !== 'sdxl') {
+      setClipBudget(null)
+      return undefined
+    }
+    budgetTimer.current = setTimeout(async () => {
+      budgetTimer.current = null
+      budgetSequence.current += 1
+      const id = budgetSequence.current
+      const result = await alive(fetchClipBudget({ text, family }))
+      if (!result || budgetSequence.current !== id) return
+      setClipBudget(result.ok && result.data?.enabled ? result.data.budget : null)
+    }, LINT_DEBOUNCE_MS)
+    return () => {
+      if (budgetTimer.current !== null) {
+        clearTimeout(budgetTimer.current)
+        budgetTimer.current = null
+      }
+    }
+  }, [alive, family, prompt])
+
   function closeSuggestions() {
     setSuggestOpen(false)
     setSuggestIndex(-1)
@@ -152,6 +179,7 @@ export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaM
 
   return {
     status,
+    clipBudget,
     token,
     suggestions,
     suggestOpen,

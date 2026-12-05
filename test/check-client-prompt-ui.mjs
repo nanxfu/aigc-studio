@@ -258,6 +258,35 @@ await check('交互：Esc 收起联想，方向键移动选中项', async () => 
   client.unmount()
 })
 
+await check('渲染：SDXL 预算胶囊显示当前 token 与块数，超限转暖色', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  const tree = await mountExpanded(client, client.components.PromptSection, baseProps({
+    clipBudget: {
+      count: 162,
+      content: 160,
+      chunks: 3,
+      chunkSize: 75,
+      inChunk: 10,
+      firstChunkFull: true,
+      overflow: true,
+      tone: 'warn',
+    },
+  }))
+  const budget = nodesByClass(tree, 'ofs-clip-budget')[0]
+  assert.ok(budget.props.className.includes('is-warn'))
+  const text = collectText(budget).join('')
+  assert.ok(text.includes('160'), text)
+  assert.ok(text.includes('75'), text)
+  client.unmount()
+})
+
+await check('渲染：非 SDXL 模型不显示预算胶囊', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  const tree = await mountExpanded(client, client.components.PromptSection, baseProps({ clipBudget: null }))
+  assert.equal(nodesByClass(tree, 'ofs-clip-budget').length, 0)
+  client.unmount()
+})
+
 await check('渲染：输入框带 listbox ARIA 与候选 id 关联', async () => {
   const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
   const tree = await mountExpanded(
