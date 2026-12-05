@@ -41,7 +41,7 @@ const REQUEST_TIMEOUT_MS = 40 * 60 * 1000
 const PROVISION_TIMEOUT_MS = 25 * 60 * 1000
 const ENDPOINT_WAIT_SECONDS = 90
 const PRELOAD_PRESET_ID = 'sdxl-lightning'
-const DEFAULT_MIN_RAM_GB = 48
+const DEFAULT_MIN_RAM_GB = 32
 const MIB = 1024 * 1024
 const GIB = 1024 * 1024 * 1024
 const MOSS_PIP_CONSTRAINTS = Object.freeze([
@@ -117,7 +117,7 @@ function usage() {
     '  --cases <ids-or-specs>       default case ids, or model:WxH[:hires]',
     '  --report <path>              JSON report (default: .tmp/colab/highres-acceptance.json)',
     '  --out <dir>                  PNG directory (default: .tmp/colab/highres-acceptance)',
-    '  --min-ram-gb <number>        minimum host RAM before GPU start (default: 48; 0 disables)',
+    '  --min-ram-gb <number>        minimum host RAM before GPU start (default: 32; 0 disables)',
     '  --check                      offline structural check; no network or GPU',
     '  --dry-run                    resolve/write the matrix; no network or GPU',
     '  --acceptance-override        bypass preflight size/VRAM gates for a patched acceptance Worker',

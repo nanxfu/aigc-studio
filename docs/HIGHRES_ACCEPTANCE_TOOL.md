@@ -7,12 +7,14 @@
 ```powershell
 node tools/colab/highres-acceptance.mjs --check --gpu L4
 node tools/colab/highres-acceptance.mjs --dry-run --gpu L4
-node tools/colab/highres-acceptance.mjs --dry-run --gpu L4 --min-ram-gb 32
+node tools/colab/highres-acceptance.mjs --dry-run --gpu L4
 ```
 
 这两个模式不联网、不创建 `SessionManager`、不启动 GPU。`--dry-run` 会写出结构化计划，但不会创建 PNG 目录。
 
-启动真实任务前会读取当前 Node 进程所在主机的物理内存。默认要求至少 `48 GiB`，低于阈值时所有 case 都是 `host_ram_insufficient`，工具会在读取 Colab 凭据和创建 `SessionManager` 之前退出。高内存主机可用 `--min-ram-gb <number>` 调整阈值，`0` 表示关闭该闸门；例如故障复现主机只有 `32 GiB` 时应保留默认 `48`，而不是为了强行运行改成 `32`。若客户端和远端 Worker 不在同一台机器，主机预检不能证明 Worker 的 RAM，执行前仍需确认 Worker 资源规格。
+启动真实任务前会读取当前 Node 进程所在主机的物理内存。默认最低 `32 GiB`，低于阈值时所有 case 都是 `host_ram_insufficient`，工具会在读取 Colab 凭据和创建 `SessionManager` 之前退出；可用 `--min-ram-gb <number>` 提高或降低阈值，`0` 表示关闭该闸门。若客户端和远端 Worker 不在同一台机器，主机预检不能证明 Worker 的 RAM，执行前仍需确认 Worker 资源规格。
+
+Worker 侧的同一容量检查只写 `WARN`，不会硬拦加载：容器 `/proc/meminfo` 与 cgroup 口径可能不同，`downloadGb` 也可能高估量化或纯 GPU 常驻模型的真实占用。32 GiB 宿主已经实测在加载 FLUX 时被内核终止，因此它不是 FLUX/Qwen/Krea/MOSS 全量验收的成功环境；正式全量矩阵建议显式传 `--min-ram-gb 64`，32 GiB 仅用于已证明可完成的单模型实验。
 
 ## 真机运行
 

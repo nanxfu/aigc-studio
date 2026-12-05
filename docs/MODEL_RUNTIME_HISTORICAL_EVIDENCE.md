@@ -2,7 +2,7 @@
 
 核对日期：2026-11-30。结论：维护结构迁移不使历史实测失效，不要求逐模型全量重跑。先关联旧报告及其实际环境，补齐执行身份能从已有记录恢复的字段；只对变更和证据缺口做补测。
 
-2026-12-03 增补 MOSS / Krea 九维证据；下方 2026-11-24 的七款 / 63 张与 2026-11-30 的账号状态均保留为对应日期的历史记录。
+2026-12-03 增补 MOSS / Krea 九维证据；2026-12-05 增补 SDXL 2K Hires Fix 双卡证据。下方 2026-11-24 的七款 / 63 张与 2026-11-30 的账号状态均保留为对应日期的历史记录。
 
 此前验收记录中“其它 10 个方案只有维护登记与离线证据”的说法不完整：它只描述本次执行范围，遗漏了已经存在的云端 HTTP、效果样张和 CLI 实测。这里修正该口径。历史证据不能伪填成当时不存在的新 plan digest，但不应因此丢弃其结论。
 
@@ -43,6 +43,12 @@ Krea 为 8 步 / CFG 0，MOSS 为 30 步 / CFG 3。
 不等于已发布 Worker 镜像验收。保持 `registered / autoRecommend:false`，不将单样本观察、
 allocator 峰值推成质量排名、最低显存或其他尺寸/设备保证。采样中取消、本机与 Krea 2K 尚未覆盖。
 详见 [完整九维报告](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md) 与 [首轮 GPU 诊断](KREA2_AND_MOSS_IMAGE_GPU_VALIDATION_20261202.md)。
+
+### 2026-12-05 SDXL 2K Hires Fix 双卡验收
+
+- T4 16GB：`bench-results/highres-gpu/20261204-t4-r3/report.json`。SDXL Lightning 1024² 基线与 2048² 分块精修（9 个 1024 瓦片、128px 重叠、strength 0.35）均成功；推理分别为 6.93s / 66.06s，CUDA allocator 峰值均为 10,232 MiB。2K 图四组 tile 邻域梯度比为 0.8272 / 0.7069 / 0.8790 / 0.9963，无可见硬接缝。
+- RTX 3090 24GB：`bench-results/highres-gpu/vast-20261205/cloud-64129533/`。同参数推理分别为 9.57s / 43.25s，allocator 峰值为 5,479 / 5,639 MiB；梯度比为 0.9966 / 0.9265 / 1.0065 / 0.9250。1K 基线本身即为双鹤构图，2K 精修未新增主体。
+- 复用范围只包括 `sdxl-lightning` 的 Hires Fix 2K 档，对应 `hiresFixMaxPixels=4,194,304`；不能据此开放原生 2K 或其他模型的 2K。FLUX/Qwen/Krea/MOSS 的同批 2K 未取得通过证据，仍保持原门控。
 
 ### Klein 4B 原生参考图与扩图
 
