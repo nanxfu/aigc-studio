@@ -148,6 +148,22 @@ export async function runRestore(mgr) {
     return null
   }
 
+  // Vast 实例是按小时/秒计费的市场机器：应用重启后 Host 侧的 SSH 隧道与临时私钥都已失效，
+  // 无法作为长驻 Worker 接管；保留实例只会继续计费。启动时直接销毁并清记录，
+  // 下次「连接」按当前偏好与预算重新抢单。
+  if (record.provider === 'vast') {
+    const vast = mgr.providerFor(record)
+    const released = await Promise.resolve(vast.releaseRecord?.(record)).catch((error) => {
+      mgr.log.debug('Vast 记录释放失败', logText(error?.message ?? error, 200))
+      return false
+    })
+    mgr.log.info(
+      `restore_vast_destroy id=${record.handle?.workerId ?? record.instanceId ?? 'none'} released=${released}`,
+    )
+    if (released) await mgr.clearPersistedSession()
+    return null
+  }
+
   // 记录属于另一个来源时，后续轮询必须换成记录自己的实现（Colab / Worker 都不是 Kaggle）。
   const recordProvider = mgr.providerFor(record)
   if (mgr.provider.id !== recordProvider.id) {

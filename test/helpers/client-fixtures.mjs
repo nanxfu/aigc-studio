@@ -828,6 +828,38 @@ export async function mountSettingsDrawer(props = {}, options = {}) {
       }
       return { ok: true, status: 200, json: async () => ({ ok: probe.ok === true, probe }) }
     }
+    if (path === '/api/vast/preview' && method === 'POST') {
+      const preview = options.vastPreview ?? {
+        ok: true,
+        tier: 0,
+        tierLabel: '理想池',
+        matchedCount: 2,
+        candidates: [
+          {
+            offerId: 7001,
+            hostId: 501,
+            gpuName: 'RTX 4090',
+            vramGb: 24,
+            score: 92.5,
+            tags: ['免流量费'],
+            estimate: { effectiveSessionCost: 0.42, dphTotal: 0.42, coldStartSec: 48, inetDownCostPerGb: 0 },
+          },
+          {
+            offerId: 7002,
+            hostId: 502,
+            gpuName: 'RTX 3090',
+            vramGb: 24,
+            score: 88.1,
+            tags: [],
+            estimate: { effectiveSessionCost: 0.31, dphTotal: 0.29, coldStartSec: 62, inetDownCostPerGb: 0.001 },
+          },
+        ],
+        recommended: null,
+        hint: null,
+        error: null,
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: preview.ok === true, preview }) }
+    }
     if (path === '/api/local-gpu/config' && method === 'GET') {
       const config = options.localGpuView ?? {
         ok: false,

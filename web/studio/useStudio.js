@@ -932,6 +932,7 @@ export function useStudio(props) {
     switchProvider,
     imageApi: (state && state.imageApi) || null,
     salad: (state && state.salad) || null,
+    vast: (state && state.vast) || null,
     localGpu: (state && state.localGpu) || null,
     hardware,
     colabAuth: (state && state.colabAuth) || null,

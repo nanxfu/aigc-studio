@@ -45,6 +45,7 @@ export const COMPUTE_KEYS = Object.freeze([
   'privateWorker',
   'imageApi',
   'salad',
+  'vast',
 ])
 
 /**

@@ -13,7 +13,7 @@ import React from 'react'
 
 import { Icon } from './icons.jsx'
 import { fetchLocalGpuConfig, fetchLocalHardware, probeLocalGpuConfig, saveLocalGpuConfig } from '../api/localModels.js'
-import { fetchAppSettings, fetchLlmModels, fetchSettings, probeSalad, probeWorker, saveAppSettings, saveSettings } from '../api/resources.js'
+import { fetchAppSettings, fetchLlmModels, fetchSettings, previewVastHosts, probeSalad, probeWorker, saveAppSettings, saveSettings } from '../api/resources.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { setLanguage } from '../i18n.js'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
@@ -31,6 +31,7 @@ import {
   buildImageApiPatch,
   buildLlmPatch,
   buildSaladPatch,
+  buildVastPatch,
   buildUiPatch,
   buildWorkerPatch,
   hasAppSettingsChanges,
@@ -40,6 +41,7 @@ import {
   providerSwitchPatch,
   saladFormOf,
   uiFormOf,
+  vastFormOf,
   workerFormOf,
 } from '../logic/appSettings.js'
 import {
@@ -127,10 +129,13 @@ export function SettingsDrawer(props) {
   const [workerForm, setWorkerForm] = React.useState(null)
   const [imageApiForm, setImageApiForm] = React.useState(null)
   const [saladForm, setSaladForm] = React.useState(null)
+  const [vastForm, setVastForm] = React.useState(null)
   const [workerProbe, setWorkerProbe] = React.useState(null)
   const [workerProbing, setWorkerProbing] = React.useState(false)
   const [saladProbe, setSaladProbe] = React.useState(null)
   const [saladProbing, setSaladProbing] = React.useState(false)
+  const [vastPreview, setVastPreview] = React.useState(null)
+  const [vastPreviewing, setVastPreviewing] = React.useState(false)
   const [localGpuView, setLocalGpuView] = React.useState(null)
   const [localGpuProbe, setLocalGpuProbe] = React.useState(null)
   const [localGpuProbing, setLocalGpuProbing] = React.useState(false)
@@ -200,6 +205,7 @@ export function SettingsDrawer(props) {
       setUiForm(uiFormOf(next))
       setWorkerForm(workerFormOf(next))
       setSaladForm(saladFormOf(next))
+      setVastForm(vastFormOf(next))
       const baseImageApi = imageApiFormOf(next)
       const targetVendor = ui?.settingsTarget?.vendor
       setImageApiForm(
@@ -261,6 +267,13 @@ export function SettingsDrawer(props) {
     setSaveError(null)
     setSaladForm((previous) => (previous ? { ...previous, ...patch } : previous))
     setSaladProbe(null)
+  }
+
+  function patchVastForm(patch) {
+    setSaveError(null)
+    setVastForm((previous) => (previous ? { ...previous, ...patch } : previous))
+    // 偏好 / 预算变化后旧试算结果不再成立，清掉以便重新试算。
+    setVastPreview(null)
   }
 
   async function testLocalGpu() {
@@ -381,6 +394,38 @@ export function SettingsDrawer(props) {
     })
   }
 
+  /** Vast 实时试算：只读查询 Top-K 与空池反推预算，不创建实例、不产生费用。 */
+  async function testVastPreview() {
+    if (!vastForm || vastPreviewing) return
+    setVastPreviewing(true)
+    setVastPreview(null)
+    const presetId = form && form.presetId ? form.presetId : ''
+    const result = await previewVastHosts({
+      apiKey: vastForm.apiKey,
+      presetId,
+      preference: vastForm.preference,
+      maxHourlyBudget: vastForm.maxHourlyBudget,
+      sessionMode: vastForm.sessionMode,
+      minReliability: vastForm.minReliability,
+    })
+    setVastPreviewing(false)
+    const preview = result && result.ok && result.data && result.data.preview && typeof result.data.preview === 'object'
+      ? result.data.preview
+      : null
+    // Host 恒以 HTTP 200 + { ok, preview } 返回：`preview.ok` 为 false 时带空池反推预算。
+    if (preview && (preview.ok === true || preview.ok === false)) {
+      setVastPreview(preview)
+      return
+    }
+    setVastPreview({
+      ok: false,
+      error: {
+        code: (result && result.code) || 'remote_error',
+        message: (result && result.message) || '',
+      },
+    })
+  }
+
   async function fetchModels() {
     if (!llmForm || llmModelsLoading) return
     const key = `${llmForm.provider}|${llmForm.baseUrl || ''}|${llmForm.apiKey ? 'typed' : 'saved'}`
@@ -417,15 +462,17 @@ export function SettingsDrawer(props) {
   const imageApiDirty = hasAppSettingsChanges(imageApiPatch)
   const saladPatch = saladForm && appView ? buildSaladPatch(saladForm, appView) : {}
   const saladDirty = hasAppSettingsChanges(saladPatch)
+  const vastPatch = vastForm && appView ? buildVastPatch(vastForm, appView) : {}
+  const vastDirty = hasAppSettingsChanges(vastPatch)
   // 私有 Worker 的地址 / Token 与商业生图 API 的服务商 / Key 都走 /api/app-settings
   // （全局加密凭据），本机 GPU 配置走 /api/local-gpu/config，其余算力项走 /api/settings。
   const workerNeedsAppView = Boolean(
-    form && (form.provider === 'private-worker' || form.provider === 'cloud-api' || form.provider === 'salad'),
+    form && (form.provider === 'private-worker' || form.provider === 'cloud-api' || form.provider === 'salad' || form.provider === 'vast'),
   )
   const canSaveCompute = status === 'ready'
     && Boolean(form)
     && !saving
-    && (computeDirty || workerDirty || imageApiDirty || saladDirty)
+    && (computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty)
     && validation.ok
     && (!workerNeedsAppView || appStatus === 'ready')
   const tokenSource = view ? t(hfTokenSourceKey(view.hfTokenSource)) : ''
@@ -433,7 +480,7 @@ export function SettingsDrawer(props) {
   const llmPatch = llmForm && appView ? buildLlmPatch(llmForm, appView) : {}
   const assistantDirty = hasAppSettingsChanges(llmPatch)
   const canSaveAssistant = appStatus === 'ready' && Boolean(llmForm) && !llmSaving && assistantDirty
-  const computeHasChanges = computeDirty || workerDirty || imageApiDirty || saladDirty
+  const computeHasChanges = computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty
   const auxiliaryHasChanges = Object.values(auxiliary).some(state => state.dirty)
   const auxiliaryBusy = Object.values(auxiliary).some(state => state.busy)
   const auxiliaryCanSave = Object.values(auxiliary).every(state => !state.dirty || state.canSave)
@@ -548,6 +595,23 @@ export function SettingsDrawer(props) {
       setSaladProbe(null)
     }
 
+    if (vastDirty) {
+      const vastResult = await saveAppSettings(vastPatch)
+      const nextApp = appSettingsViewOf(vastResult)
+      if (!nextApp) {
+        saveLockRef.current = false
+        setSaving(false)
+        setSaveError({
+          code: (vastResult && vastResult.code) || 'internal_error',
+          message: (vastResult && vastResult.message) || '',
+        })
+        return false
+      }
+      setAppView(nextApp)
+      setVastForm(vastFormOf(nextApp))
+      setVastPreview(null)
+    }
+
     if (computeDirty) {
       const result = await saveSettings(payload)
       const next = settingsViewOf(result)
@@ -561,7 +625,7 @@ export function SettingsDrawer(props) {
       setForm(formFromSettings(next))
     }
     // 只改了生图 API 的服务商 / 模型或本机 GPU 路径时也要刷新宿主快照：/state 会同步最新 configuredProviders 与 localGpu。
-    if (typeof onSaved === 'function' && (computeDirty || workerDirty || imageApiDirty || saladDirty)) void onSaved()
+    if (typeof onSaved === 'function' && (computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty)) void onSaved()
 
     saveLockRef.current = false
     setSaving(false)
@@ -639,7 +703,7 @@ export function SettingsDrawer(props) {
   const activeTabMeta = SETTINGS_TABS.find((tab) => tab.id === activeTab) || SETTINGS_TABS[0]
   const tabDirty = {
     assistant: assistantDirty,
-    compute: computeDirty || workerDirty || imageApiDirty || saladDirty,
+    compute: computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty,
     stats: false,
     'local-models': auxiliary['local-models']?.dirty,
     appearance: false,
@@ -782,6 +846,12 @@ export function SettingsDrawer(props) {
                     saladProbing={saladProbing}
                     patchSalad={patchSaladForm}
                     onProbeSalad={testSalad}
+                    vast={vastForm}
+                    vastView={appView && appView.vast ? appView.vast : null}
+                    vastPreview={vastPreview}
+                    vastPreviewing={vastPreviewing}
+                    patchVast={patchVastForm}
+                    onPreviewVast={testVastPreview}
                     workshopConfiguredProviders={compute?.workshopConfiguredProviders || []}
                     localGpuView={localGpuView}
                     localGpuProbe={localGpuProbe}

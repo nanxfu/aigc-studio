@@ -845,6 +845,93 @@
   letter-spacing: 0.04em;
 }
 
+.ofs-vast-billing {
+  padding-top: 6px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-vast-billing ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.ofs-vast .ofs-settings-option .ofs-settings-block-badge {
+  margin-left: auto;
+  padding: 1px 5px;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.ofs-vast .ofs-settings-range {
+  width: 100%;
+  accent-color: var(--ofs-accent);
+}
+
+.ofs-vast-preview {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 10px;
+  background: var(--ofs-sunken);
+}
+
+.ofs-vast-candidates {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ofs-vast-candidate {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ofs-hairline);
+}
+
+.ofs-vast-candidate:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.ofs-vast-candidate-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ofs-vast-candidate-gpu {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ofs-ink);
+}
+
+.ofs-vast-candidate-score {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ofs-ink);
+}
+
+.ofs-vast-candidate-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-vast-candidate-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 @media (max-width: 720px) {
   .ofs-salad-ids {
     grid-template-columns: minmax(0, 1fr);

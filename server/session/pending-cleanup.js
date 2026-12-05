@@ -84,6 +84,24 @@ function normalizeRecord(value) {
   if (!savedAt || Number.isNaN(Date.parse(savedAt))) return null
   const rawAttempts = Number(value.attempts)
   const attempts = Number.isFinite(rawAttempts) ? Math.max(0, Math.round(rawAttempts)) : 0
+  // Vast.ai 的补清理只需要实例 id（DELETE /instances/{id}/ 会销毁并停止计费）；
+  // API Key 从当前加密配置读取，不复制进记录。
+  if (!legacy && value.provider === 'vast') {
+    const instanceId =
+      Number.isFinite(Number(value.instanceId)) && Number(value.instanceId) > 0
+        ? Math.trunc(Number(value.instanceId))
+        : null
+    const hostId = stringOrNull(value.hostId != null ? String(value.hostId) : null)
+    if (!instanceId) return null
+    return {
+      version: PENDING_CLEANUP_VERSION,
+      provider: 'vast',
+      savedAt,
+      instanceId,
+      hostId,
+      attempts,
+    }
+  }
   // Salad 的补清理只需要容器组名；API Key 从当前加密配置读取，不复制进记录。
   if (!legacy && value.provider === 'salad') {
     const groupName = stringOrNull(value.groupName) ?? stringOrNull(value.handle?.groupName)

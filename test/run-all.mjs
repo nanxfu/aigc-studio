@@ -88,6 +88,8 @@ const hostGroup = [
   'image-model-catalog.mjs',
   'salad-provider.mjs',
   'cloud-video.mjs',
+  'vast-provider.mjs',
+  'vast-host-selector.mjs',
   // 资产工坊（M4.2a/b）：复合资产包落盘 / ZIP 导出 / SVG 矢量，与抹除背景 / PBR 的队列链路。
   'host-workshop.mjs',
   'host-workshop-gpu.mjs',

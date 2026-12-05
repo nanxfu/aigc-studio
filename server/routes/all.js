@@ -37,6 +37,7 @@ import { createTraceRoutes } from './traces.js'
 import { createUiStateRoutes } from './ui-state.js'
 import { createUpdateRoutes } from './update.js'
 import { createWorkerRoutes } from './worker.js'
+import { createVastRoutes } from './vast.js'
 import { createWorkshopRoutes } from './workshop.js'
 import { createWorkspaceRoutes } from './workspace.js'
 
@@ -153,6 +154,8 @@ export function registerAllRoutes({
     // 创作 Agent 对话（SSE）：仅在装配层注入 llm + tools 时注册，测试替身环境自动跳过。
     ...(llm && toolRegistry
       ? createAgentRoutes({
+    // Vast.ai 主机选择器实时预览（只读）：按心理预期档位返回 Top-K 候选与空池预算提示。
+    ...createVastRoutes({ appConfig, ctx, log }),
           llm,
           tools: toolRegistry,
           runtime: createAgentRuntime({ llm, tools: toolRegistry, log }),

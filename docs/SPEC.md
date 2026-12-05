@@ -56,7 +56,7 @@
 开发模式（`devEndpoint`）不读写该记录。
 
 **记录版本（M3.0）**：notebook 型来源（Kaggle / Colab）仍写 `version: 1` 的扁平记录，旧客户端可读；
-长驻 Worker 型来源（`private-worker` / `local-gpu` / `salad`）写 `version: 2`：
+长驻 Worker 型来源（`private-worker` / `local-gpu` / `salad` / `vast`）写 `version: 2`：
 `{ version, provider, endpointUrl, token, handle: { workerId, protocolVersion }, presetId, state, ... }`，
 不含 `kernelId / topic`。新客户端同时接受 v1/v2；v2 里的未知 `provider` 整条记录判无效并清理，
 **不会**回退成 Kaggle。恢复时会按记录自己的来源切换 provider：Worker 先 `GET /health`，就绪直接接管；
@@ -67,13 +67,14 @@
 **卸载补清理（0.8.1 / M3.6）**：`dispose()` 不阻塞卸载，关机或删除容器只是 best-effort。若通知没能发出或失败，
 Host 会**同步**把补清理所需的最小信息写入 `<workspace>/.aigc-studio/pending-cleanup.json`
 （原子写，目录 0700 / 文件 0600），并删除 `session.json`（用户已明确退出，下次启动不应被 `restore()` 接手）。
-Kaggle 记录含 `endpointUrl / token / kernelId / topic`；Colab 只需 `handle.assignmentEndpoint`、可选 `kernelId / accountId`，释放凭据从当前 OAuth 存储读取，不要求隧道就绪；Salad 记录只含 `groupName`（API Key 从当前加密配置读取）。
+Kaggle 记录含 `endpointUrl / token / kernelId / topic`；Colab 只需 `handle.assignmentEndpoint`、可选 `kernelId / accountId`，释放凭据从当前 OAuth 存储读取，不要求隧道就绪；Salad 记录只含 `groupName`、Vast 记录只含 `instanceId / hostId`（API Key 从当前加密配置读取）。
 下次插件启动时先 `cleanupPendingSession()`，再执行 `restore()`：
 
 - 补发成功 → 清掉待清理记录与残留会话记录；
 - 补发失败 → `attempts` 累加后保留，等待下次启动再试；
 - Kaggle：记录超过 24 小时、补发满 5 次或地址不可信 → 丢弃并记一条 warn；Colab 的旧单条 pending-cleanup 仍按 24 小时/5 次处理，但独立 assignment 责任记录不因此丢弃。
 - Salad：不设 TTL / 尝试次数上限；只要记录还在就持续尝试 `DELETE /containers/{groupName}`，成功或 API 明确 404 后清记录，避免残留容器继续按秒计费。
+- Vast：不设 TTL / 尝试次数上限；只要记录还在就持续尝试 `DELETE /instances/{id}/`，成功或 API 明确 404 后清记录，绝不停留在 `stop` 状态，避免「只 stop 不 destroy」持续计费。
 
 记录含远端 Bearer Token，只落盘、不进日志；开发模式（`devEndpoint`）不写该记录。
 
@@ -319,6 +320,9 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/local-models/hardware` | 本机只读硬件探测与算力天梯评估（显卡、显存/统一内存、磁盘余量与 7 款模型适配清单） |
 | POST | `/api/enhance` | 提示词润色 / 英译 |
 | POST | `/api/intent` | 对话意图解析 |
+| GET | `/api/tags/search` | L1 标签联想（中文 / 拼音 / 英文前缀） |
+| POST | `/api/tags/lint` | L1 提示词质检与一键修复 |
+| GET | `/api/tags/status` | L1 内置词库状态 |
 | GET | `/api/inspirations` | 代理拉取公开生图灵感作品流与提示词元数据（SFW 过滤 + 短时缓存；上游不可达回 `502 inspirations_upstream_failed`） |
 | POST | `/api/reveal` | 在文件管理器中打开产物目录 |
 | GET | `/api/settings` | 读取运行设置的脱敏视图（`hfToken` 只回布尔与来源） |
@@ -337,6 +341,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/llm/models` | 获取 Provider 的模型列表（Host 代理 `/models`，失败降级 `pi-ai` 内置目录） |
 | POST | `/api/worker/probe` | 探测私有 Worker（入参 `{ endpointUrl?, token? }`；返回脱敏 phase / protocolVersion / hardware / error，不落 Token） |
 | POST | `/api/salad/probe` | 只读探测 SaladCloud 账号（`apiKey / org / project`，返回配额与资源计数，不创建容器） |
+| POST | `/api/vast/preview` | 只读预览 Vast.ai 主机选择器（`preference / maxHourlyBudget / sessionMode / presetId`，返回 Top-K 候选与空池预算提示，不创建实例） |
 | GET | `/api/local-gpu/config` | 读取本机 GPU 配置（`local-gpu.json` + 环境变量合并后的脱敏视图与校验结果） |
 | POST | `/api/local-gpu/config` | 保存本机 GPU 配置到应用数据目录 `local-gpu.json`（`serverPath` / `modelPath` / `vaePath` / `paramsBackend` / `models` 等） |
 | POST | `/api/local-gpu/loras/import` | `{ path, family, basePresetId?, compatibleModes? }` 导入本机 `.safetensors`（16 B–2 GiB），校验文件头与张量偏移，返回 `{ ok, lora: { source: 'local', assetId, name, family, basePresetId, compatibleModes, bytes } }`；SHA-256 托管，原文件可移动，仅限本机挂载 |
@@ -627,7 +632,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | :--- | :--- | :--- |
 | `tool` | string | 可选，缺省 `generate`；取值 `REQUEST_TOOLS`（`generate` / `upscale` / `outpaint` / `mesh3d`），其它值 400 `invalid_request`。各类请求的差异见下方「高清放大」「扩图」与「图生 3D」 |
 | `provider` | string | 可选，取契约 `PROVIDER_IDS`；非法值 400 `invalid_request`。省略时取请求接收时的运行设置；入队后固定为 `job.provider`，后续切换设置不迁移已有任务。工坊任务中表示提交时的创作来源上下文，实际执行来源可由工坊路由另行解析 |
-| `workshopCloudProvider` | string | 可选，仅 `tool=mesh3d`：显式工坊云端通道偏好，取 `kaggle` / `colab` / `salad` / `private-worker`；非法值 400 `invalid_request`。自动模式不传此字段 |
+| `workshopCloudProvider` | string | 可选，仅 `tool=mesh3d`：显式工坊云端通道偏好，取 `kaggle` / `colab` / `salad` / `private-worker`；非法值 400 `invalid_request`。自动模式不传此字段（待迁入创作 3D 并统一算力胶囊后废弃前端下发，见 [`3D_CREATION_SEMANTICS_REDESIGN.md`](plans/3D_CREATION_SEMANTICS_REDESIGN.md)） |
 | `prompt` | string | `generate` / `outpaint` 必填，trim 后 1~2000 字符；空则 400 `invalid_prompt`。`upscale` 可空（只作为产物标题记录） |
 | `negativePrompt` | string | 可选，截断到 1000 字符；默认空 |
 | `presetId` | string | 可选，未知 id 回退默认预设；`upscale` 忽略该字段 |
@@ -1499,7 +1504,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 
 #### `GET/POST /api/app-settings`
 
-- `GET` 返回 `{ ok, settings: { ui, llm, update, worker, imageApi, salad, workspace, version } }`；`llm` 永不回传 Key 原文：
+- `GET` 返回 `{ ok, settings: { ui, llm, update, worker, imageApi, salad, vast, workspace, version } }`；`llm` 永不回传 Key 原文：
   `{ provider, baseUrl, model, hasApiKey, apiKeySource, reasoningEffort, providers, configured }`。
 - `worker` 是私有 Worker 的脱敏连接摘要 `{ endpointUrl, tokenConfigured }`；Token 永不回传。
   地址存 `app-config.compute.privateWorker.endpointUrl`，Token 存 `credentials/workers.json`
@@ -1509,9 +1514,12 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
   `credentials/image-api.json`（AES-256-GCM，与 LLM Key 同口径），公开视图只回布尔与已配置服务商 id。
 - `salad` 是 SaladCloud 的脱敏摘要 `{ org, project, tier, hasApiKey }`：组织 / 项目 / 档位存
   `app-config.compute.salad`，`Salad-Api-Key` 存 `credentials/salad.json`（AES-256-GCM，同口径）。
+- `vast` 是 Vast.ai 的脱敏摘要 `{ preference, sessionMode, maxHourlyBudget, minReliability, hasApiKey }`：
+  选机偏好 / 预算 / 使用方式 / 可靠性下限存 `app-config.compute.vast`，API Key 存
+  `credentials/vast.json`（AES-256-GCM，同口径）；公开视图只回布尔。
 - `providers` 是 `shared/llm-providers.js` 的脱敏元数据（`id / label / group / api / requiresKey /
   defaultModel / defaultBaseUrl / aliases / modelSource`），前端不再维护 Provider 白名单。
-- `POST` 只接受白名单字段（`ui`、`llm`、`clearLlmApiKey`、`workspace`、`update`、`worker`、`imageApi`、`salad`）；`llm` 的字段为
+- `POST` 只接受白名单字段（`ui`、`llm`、`clearLlmApiKey`、`workspace`、`update`、`worker`、`imageApi`、`salad`、`vast`）；`llm` 的字段为
   `provider / baseUrl / model / apiKey / reasoningEffort`。`worker` 的字段为
   `endpointUrl / token / clearToken`：空 `endpointUrl` 清除配置，`token` 留空保持不变，
   `clearToken: true` 显式清除；非法地址（非回环 http、带凭据/query）返回
@@ -2637,6 +2645,8 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 ### 5.30 第二十六批交互补充（算力与模型作用域分层：顶栏收敛创作域、工坊/3D 云端自治，已实施）
 
 > 状态：已实施（2026-11-29；对应 `算力与模型作用域分层` ROADMAP 项，方案与验证记录见 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](archive/completed-plans/WORKSHOP_HYBRID_COMPUTE_PLAN.md) §9）。自动模式的工坊云 GPU 优先级为活跃云 GPU 会话 → 创作云 GPU 来源 → 已配置云 GPU → Kaggle；显式工坊通道优先于自动解析，自动结果不持久化。
+>
+> **后续演进规划（2026-12-06）**：图生 3D 将从「工坊」迁入「创作（图片 / 视频 / 3D）」域，左栏默认开启本机自动去背，并移除 3D 面板内独立的 `workshopCloudProvider` 下拉框，改由顶栏算力胶囊按模型能力自动借用并实时展示云端节点，详见 [`3D_CREATION_SEMANTICS_REDESIGN.md`](plans/3D_CREATION_SEMANTICS_REDESIGN.md)。
 
 1. **顶栏模型选择卡（`ModelCardPicker`）限定创作域**：模型选择卡只服务「创作」页左栏的生图 / 视频预设，切到「工坊」或「作品库」时从顶栏收起，避免非创作视图产生“模型预设会影响工坊 / 3D”的心智干扰。
 2. **创作算力与工坊/3D 执行路由解耦**：顶栏选择的 `compute.provider` 语义收敛为**创作页主算力路由**（生图 / 视频）；工坊端侧算子、本机 CUDA 算子与需云端 GPU 的工坊任务（含 `mesh3d` 图生 3D）均不受创作页所选 `cloud-api` / `local-gpu` 阻断，且执行工坊任务绝不回写或篡改创作页的 `compute.provider`。

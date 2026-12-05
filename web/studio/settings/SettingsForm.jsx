@@ -23,6 +23,7 @@ import { SettingsRuntimeSection } from './SettingsRuntimeSection.jsx'
 import { SettingsCloudApiSection } from './SettingsCloudApiSection.jsx'
 import { SettingsLocalGpuSection } from './SettingsLocalGpuSection.jsx'
 import { SettingsSaladSection } from './SettingsSaladSection.jsx'
+import { SettingsVastSection } from './SettingsVastSection.jsx'
 import { SettingsWorkerSection } from './SettingsWorkerSection.jsx'
 
 /**
@@ -197,6 +198,12 @@ export function SettingsForm({
   saladProbing,
   patchSalad,
   onProbeSalad,
+  vast,
+  vastView,
+  vastPreview,
+  vastPreviewing,
+  patchVast,
+  onPreviewVast,
   workshopConfiguredProviders = [],
   localGpuView,
   localGpuProbe,
@@ -215,7 +222,7 @@ export function SettingsForm({
 }) {
   // 空闲关机 / HF Token / 权重预挂载只对 notebook 与自有 Worker 有意义：
   // 商业生图 API 与本机 GPU（自有配置面板）不展示 Kaggle/Colab 通用段。
-  const workerLike = form.provider === 'private-worker' || form.provider === 'local-gpu' || form.provider === 'salad'
+  const workerLike = form.provider === 'private-worker' || form.provider === 'local-gpu' || form.provider === 'salad' || form.provider === 'vast'
   const usesRemoteDaemon = !workerLike && form.provider !== 'cloud-api'
   const [providerChoicesOpen, setProviderChoicesOpen] = React.useState(false)
   const providerChoicesId = React.useId()
@@ -347,6 +354,18 @@ export function SettingsForm({
           probing={saladProbing}
           onPatch={patchSalad}
           onProbe={onProbeSalad}
+        />
+      ) : null}
+
+      {form.provider === 'vast' ? (
+        <SettingsVastSection
+          t={t}
+          form={vast}
+          view={vastView}
+          preview={vastPreview}
+          previewing={vastPreviewing}
+          onPatch={patchVast}
+          onPreview={onPreviewVast}
         />
       ) : null}
 

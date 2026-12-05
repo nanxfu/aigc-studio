@@ -23,6 +23,7 @@ import { createKaggleProvider } from './kaggle.js'
 import { createLocalGpuProvider } from './local-gpu.js'
 import { createPrivateWorkerProvider } from './private-worker.js'
 import { createSaladProvider } from './salad.js'
+import { createVastProvider } from './vast.js'
 
 export { PROVIDERS, PROVIDER_IDS }
 
@@ -73,6 +74,9 @@ export function instanceLostMessage(providerId) {
   if (providerId === 'salad') {
     return 'Salad 容器已停止、被抢占或无法连接：请重新连接；重新拉起后模型权重会重新下载'
   }
+  if (providerId === 'vast') {
+    return 'Vast 实例已销毁、被抢占或 SSH 隧道中断：请重新连接；重新拉起后模型权重会重新下载并重新计费'
+  }
   return isWorkerProvider(providerId)
     ? '无法连接私有 Worker：请检查 Worker 进程、地址、防火墙或 SSH 隧道后点「连接」重试'
     : '远端实例已不存在或已停止，点「唤醒」可重新启动会话'
@@ -101,6 +105,8 @@ export function createProvider(id, { ctx, deps = {}, log, manager = null, option
       return createCloudApiProvider({ ctx, log, manager, options })
     case 'salad':
       return createSaladProvider({ ctx, log, manager, options })
+    case 'vast':
+      return createVastProvider({ ctx, log, manager, options })
     default:
       throw new Error(`未注册的算力来源：${String(id)}（可选：${PROVIDER_IDS.join(' / ')}）`)
   }

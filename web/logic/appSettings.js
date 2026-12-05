@@ -23,7 +23,7 @@ import {
   IMAGE_API_VENDOR_IDS,
   imageApiVendorOf,
 } from '../../shared/image-providers.js'
-import { SALAD } from '../../shared/contract.js'
+import { SALAD, VAST } from '../../shared/contract.js'
 
 /** 界面语言（应用设置只支持这两档）。 */
 export const APP_LANGUAGES = ['zh', 'en']
@@ -86,6 +86,7 @@ export function normalizeAppSettingsView(view) {
   const worker = objectOf(source.worker)
   const imageApi = objectOf(source.imageApi)
   const salad = objectOf(source.salad)
+  const vast = objectOf(source.vast)
   const hasApiKey = llm.hasApiKey === true
   const apiKeySource = LLM_API_KEY_SOURCES.includes(llm.apiKeySource)
     ? llm.apiKeySource
@@ -139,6 +140,17 @@ export function normalizeAppSettingsView(view) {
       project: textOf(salad.project).toLowerCase() || SALAD.defaultProject,
       tier: SALAD.tierIds.includes(salad.tier) ? salad.tier : SALAD.defaultTier,
       hasApiKey: salad.hasApiKey === true,
+    },
+    vast: {
+      preference: VAST.preferenceIds.includes(vast.preference) ? vast.preference : VAST.defaultPreference,
+      sessionMode: VAST.sessionModeIds.includes(vast.sessionMode) ? vast.sessionMode : VAST.defaultSessionMode,
+      maxHourlyBudget: Number.isFinite(Number(vast.maxHourlyBudget))
+        ? Math.max(VAST.minHourlyBudget, Math.min(VAST.maxHourlyBudget, Number(vast.maxHourlyBudget)))
+        : VAST.defaultMaxHourlyBudget,
+      minReliability: Number.isFinite(Number(vast.minReliability))
+        ? Math.max(0.9, Math.min(0.999, Number(vast.minReliability)))
+        : VAST.defaultMinReliability,
+      hasApiKey: vast.hasApiKey === true,
     },
     version: textOf(source.version),
   }
@@ -421,6 +433,75 @@ export function buildSaladPatch(form, view) {
     if (apiKey) patch.apiKey = apiKey
   }
   return Object.keys(patch).length > 0 ? { salad: patch } : {}
+}
+
+/** Vast.ai 脱敏视图 → 表单（API Key 永远从空串开始，留空表示保持不变）。 */
+export function vastFormOf(view) {
+  const vast = objectOf(view && view.vast)
+  return {
+    preference: VAST.preferenceIds.includes(vast.preference) ? vast.preference : VAST.defaultPreference,
+    sessionMode: VAST.sessionModeIds.includes(vast.sessionMode) ? vast.sessionMode : VAST.defaultSessionMode,
+    maxHourlyBudget: Number.isFinite(Number(vast.maxHourlyBudget))
+      ? Number(vast.maxHourlyBudget)
+      : VAST.defaultMaxHourlyBudget,
+    minReliability: Number.isFinite(Number(vast.minReliability))
+      ? Number(vast.minReliability)
+      : VAST.defaultMinReliability,
+    hasApiKey: vast.hasApiKey === true,
+    apiKey: '',
+    clearApiKey: false,
+  }
+}
+
+/**
+ * Vast.ai 表单 → POST /api/app-settings 补丁。
+ *
+ * 只提交真正变化的字段；预算按 0.05 步进归一（与空池反推提示同粒度）。
+ * API Key 留空表示保持不变，清除时提交 clearApiKey。
+ */
+export function buildVastPatch(form, view) {
+  const source = objectOf(form)
+  const base = objectOf(view && view.vast)
+  const patch = {}
+  const preference = VAST.preferenceIds.includes(source.preference) ? source.preference : VAST.defaultPreference
+  const sessionMode = VAST.sessionModeIds.includes(source.sessionMode) ? source.sessionMode : VAST.defaultSessionMode
+  const basePreference = VAST.preferenceIds.includes(base.preference) ? base.preference : VAST.defaultPreference
+  const baseSessionMode = VAST.sessionModeIds.includes(base.sessionMode) ? base.sessionMode : VAST.defaultSessionMode
+  if (preference !== basePreference) patch.preference = preference
+  if (sessionMode !== baseSessionMode) patch.sessionMode = sessionMode
+
+  const budgetRaw = Number(source.maxHourlyBudget)
+  if (Number.isFinite(budgetRaw)) {
+    const budget = Math.round(
+      Math.max(VAST.minHourlyBudget, Math.min(VAST.maxHourlyBudget, budgetRaw)) * 20,
+    ) / 20
+    const baseBudget = Number.isFinite(Number(base.maxHourlyBudget))
+      ? Number(base.maxHourlyBudget)
+      : VAST.defaultMaxHourlyBudget
+    if (budget !== budgetBase(baseBudget)) patch.maxHourlyBudget = budget
+  }
+
+  const reliabilityRaw = Number(source.minReliability)
+  if (Number.isFinite(reliabilityRaw)) {
+    const reliability = Math.max(0.9, Math.min(0.999, reliabilityRaw))
+    const baseReliability = Number.isFinite(Number(base.minReliability))
+      ? Number(base.minReliability)
+      : VAST.defaultMinReliability
+    if (Math.abs(reliability - baseReliability) > 0.0005) patch.minReliability = Number(reliability.toFixed(3))
+  }
+
+  if (source.clearApiKey === true) {
+    patch.clearApiKey = true
+  } else {
+    const apiKey = textOf(source.apiKey)
+    if (apiKey) patch.apiKey = apiKey
+  }
+  return Object.keys(patch).length > 0 ? { vast: patch } : {}
+}
+
+/** 预算基线对齐 0.05 步进，避免「表单显示 0.550000001」误判为改动。 */
+function budgetBase(value) {
+  return Math.round(Number(value) * 20) / 20
 }
 
 /**

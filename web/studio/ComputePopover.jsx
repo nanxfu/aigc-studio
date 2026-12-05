@@ -64,7 +64,8 @@ export function ComputePopover(props) {
   const isLocalGpu = activeProviderId === 'local-gpu'
   const isRemoteWorker = activeProviderId === 'private-worker'
   const isSalad = activeProviderId === 'salad'
-  const isWorkerLike = isRemoteWorker || isLocalGpu || isSalad
+  const isVast = activeProviderId === 'vast'
+  const isWorkerLike = isRemoteWorker || isLocalGpu || isSalad || isVast
   const isColab = activeProviderId === 'colab'
   const hasProviderBadge = activeProviderId === 'kaggle' || isColab || isWorkerLike || isCloudApi
   // 弹层标题用完整来源名，不背胶囊里为省宽度加的（GPU 型号）后缀——型号在下面的读数行里。
@@ -73,6 +74,7 @@ export function ComputePopover(props) {
 
   const localGpu = (compute && compute.localGpu) || (snapshot && snapshot.localGpu) || null
   const salad = (compute && compute.salad) || (snapshot && snapshot.salad) || null
+  const vast = (compute && compute.vast) || (snapshot && snapshot.vast) || null
   const hardware = (compute && compute.hardware) || (snapshot && snapshot.hardware) || null
   const worker = (compute && compute.worker) || (snapshot && snapshot.privateWorker) || null
   const workerEndpointHost = (() => {
@@ -308,6 +310,25 @@ export function ComputePopover(props) {
       checkMessages = [{ tone: 'idle', text: t('studio.compute.salad.configureHint') }]
     }
     checkMessages.push({ tone: 'idle', text: t('studio.compute.salad.billingHint') })
+  } else if (isVast) {
+    const budget = Number.isFinite(Number(vast?.maxHourlyBudget)) ? Number(vast.maxHourlyBudget) : null
+    checkRows = [
+      {
+        tone: vast?.hasApiKey ? 'ok' : 'idle',
+        key: t('studio.compute.vast.apiKey'),
+        val: vast?.hasApiKey ? t('studio.compute.worker.tokenSet') : t('studio.compute.worker.tokenMissing'),
+      },
+      {
+        tone: 'ok',
+        key: t('studio.compute.vast.budget'),
+        val: budget !== null ? `$${budget.toFixed(2)}/h` : t('value.unknown'),
+        title: vast?.preference ? t(`studio.settings.vast.preference.${vast.preference}`) : undefined,
+      },
+    ]
+    if (!vast?.hasApiKey) {
+      checkMessages = [{ tone: 'idle', text: t('studio.compute.vast.configureHint') }]
+    }
+    checkMessages.push({ tone: 'idle', text: t('studio.compute.vast.billingHint') })
   } else if (isColab) {
     const email = (colabAuth && colabAuth.email) || ''
     const authorized = accountStatus === 'ok'
@@ -435,6 +456,7 @@ export function ComputePopover(props) {
     : (isLocalGpu && !localEngineReady)
       || (isRemoteWorker && !worker)
       || (isSalad && (!salad?.org || !salad?.hasApiKey))
+      || (isVast && !vast?.hasApiKey)
       || (isCloudApi && !hasCloudKey)
   const setupActionLabel = isLocalGpu
     ? t('studio.compute.localGpu.openSettings')
@@ -442,7 +464,9 @@ export function ComputePopover(props) {
       ? t('studio.compute.worker.openSettings')
       : isSalad
         ? t('studio.compute.salad.openSettings')
-        : t('studio.compute.cloudApi.openSettings')
+        : isVast
+          ? t('studio.compute.vast.openSettings')
+          : t('studio.compute.cloudApi.openSettings')
 
   const actionKind = status.canStart ? 'start' : 'stop'
   const needsModelDownloadAction = Boolean(

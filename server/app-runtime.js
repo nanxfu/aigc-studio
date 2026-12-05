@@ -233,6 +233,8 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       getImageApiConfig: () => appConfig?.getImageApiConfig?.() ?? null,
       // SaladCloud（M3.6）：API Key / org / project / 档位，保存后下次连接生效。
       getSaladConfig: () => appConfig?.getSaladConfig?.() ?? null,
+      // Vast.ai（M3.7）：API Key + 选机偏好 / 预算 / 使用方式，保存后下次连接生效。
+      getVastConfig: () => appConfig?.getVastConfig?.() ?? null,
       getHfToken: () => settings.current().hfToken,
       loraStore: loras,
       // 本机 GPU（M3.4）：local-gpu.json + AIGC_STUDIO_LOCAL_GPU_* 环境变量；
@@ -425,6 +427,19 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
               : `已配置：${salad.org} / ${salad.project} · ${salad.tier}`,
         }
       }
+      if (id === 'vast') {
+        const vast = appConfig?.publicVastView?.() ?? null
+        const configured = Boolean(vast?.hasApiKey)
+        const preferenceLabels = { budget: '省钱优先', balanced: '均衡', fast: '速度优先' }
+        const label = preferenceLabels[vast?.preference] ?? '均衡'
+        return {
+          id,
+          configured,
+          note: configured
+            ? `已配置：${label} · ≤$${Number(vast.maxHourlyBudget).toFixed(2)}/h`
+            : '未填写 Vast API Key',
+        }
+      }
       if (id === 'local-gpu') {
         const localGpuResult = readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })
         const localGpu = publicLocalGpuView(localGpuResult)
@@ -456,6 +471,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     const imageApi = appConfig?.publicImageView?.() ?? null
     const privateWorker = appConfig?.publicWorkerView?.() ?? null
     const salad = appConfig?.publicSaladView?.() ?? null
+    const vast = appConfig?.publicVastView?.() ?? null
     const localGpuResult = readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })
     // 统一把「本地模型 + 全部内置商业 API 精选模型」一起下发给工作台模型胶囊：
     // 未接入/未配置 Key 的模型在胶囊里置灰展示并引导去设置，避免用户在模型列表里“找不到入口”；
@@ -508,6 +524,9 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       if (currentProvider === 'salad' || activeSessionProvider === 'salad'
         || (salad?.org && salad?.hasApiKey)) {
         configured.push('salad')
+      }
+      if (currentProvider === 'vast' || activeSessionProvider === 'vast' || vast?.hasApiKey) {
+        configured.push('vast')
       }
       return configured
     }
@@ -563,6 +582,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       // 商业生图 API 的脱敏摘要（服务商 / 模型 / 端点 + 是否已配置 Key）。
       imageApi,
       salad,
+      vast,
       hfTokenConfigured: Boolean(currentSettings.hfToken),
       workspace: workspaceView(),
       llmConfigured: Boolean(llm?.getSelection?.()),

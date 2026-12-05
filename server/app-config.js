@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
-import { SALAD } from '../shared/contract.js'
+import { SALAD, VAST } from '../shared/contract.js'
 import { publicLlmProviders } from '../shared/llm-providers.js'
 import { normalizeUiLang } from '../shared/locale.js'
 import { applyImageApiSettingsPatch, normalizeImageApiKeys, normalizeImageApiState, withNormalizedImageApi } from './app-config/image-api.js'
@@ -24,6 +24,7 @@ import { applyLocalModelToggle, normalizeLocalModelsDir } from './app-config/loc
 import { defaultDataDir, normalizeAbsolutePath } from './app-config/paths.js'
 import { applyPreferencesPatch } from './app-config/preferences.js'
 import { applySaladSettingsPatch, normalizeSaladState, withNormalizedSalad } from './app-config/salad.js'
+import { applyVastSettingsPatch, normalizeVastState, withNormalizedVast } from './app-config/vast.js'
 import {
   APP_CONFIG_SCHEMA,
   COMPUTE_KEYS,
@@ -79,11 +80,13 @@ const WORKER_CREDENTIALS_FILE = 'workers.json'
 // 商业生图 API 的 Key 按服务商分仓保存（切换服务商不会丢上一家的 Key）。
 const IMAGE_API_CREDENTIALS_FILE = 'image-api.json'
 const SALAD_CREDENTIALS_FILE = 'salad.json'
+const VAST_CREDENTIALS_FILE = 'vast.json'
 const TEMP_PREFIX = `${CONFIG_FILE}.tmp-`
 const LLM_TEMP_PREFIX = `${LLM_CREDENTIALS_FILE}.tmp-`
 const WORKER_TEMP_PREFIX = `${WORKER_CREDENTIALS_FILE}.tmp-`
 const IMAGE_API_TEMP_PREFIX = `${IMAGE_API_CREDENTIALS_FILE}.tmp-`
 const SALAD_TEMP_PREFIX = `${SALAD_CREDENTIALS_FILE}.tmp-`
+const VAST_TEMP_PREFIX = `${VAST_CREDENTIALS_FILE}.tmp-`
 // ---- 磁盘 I/O -----------------------------------------------------------
 
 async function readJsonFile(filePath) {
@@ -119,6 +122,7 @@ export function createAppConfig(options = {}) {
   const workerCredentialsPath = join(credentialsDir, WORKER_CREDENTIALS_FILE)
   const imageApiCredentialsPath = join(credentialsDir, IMAGE_API_CREDENTIALS_FILE)
   const saladCredentialsPath = join(credentialsDir, SALAD_CREDENTIALS_FILE)
+  const vastCredentialsPath = join(credentialsDir, VAST_CREDENTIALS_FILE)
   const serialize = createSerialQueue()
 
   let state = defaultState(defaultLang)
@@ -128,6 +132,7 @@ export function createAppConfig(options = {}) {
   // 商业生图 API：服务商 id → Key（只在进程内保存，落盘走加密凭据文件）。
   let imageApiKeys = {}
   let saladApiKey = ''
+  let vastApiKey = ''
   let loaded = false
 
   async function writeConfig(next) {
@@ -231,6 +236,27 @@ export function createAppConfig(options = {}) {
     await chmod(credentialsDir, 0o700).catch(() => {})
   }
 
+  /** Vast API Key：与 LLM / Worker / Salad Key 同一套 AES-256-GCM 口径。 */
+  async function writeVastCredentials(nextApiKey) {
+    if (!nextApiKey) {
+      await rm(vastCredentialsPath, { force: true }).catch(() => {})
+      return
+    }
+    const payload = secretKey
+      ? encryptSecret(nextApiKey, secretKey)
+      : { schema: APP_CONFIG_SCHEMA, apiKey: nextApiKey }
+    const text = `${JSON.stringify(payload, null, 2)}\n`
+    await writeFileAtomic(vastCredentialsPath, text, {
+      ensureDir: true,
+      dirMode: 0o700,
+      fileMode: 0o600,
+      cleanStale: true,
+      tempPrefix: VAST_TEMP_PREFIX,
+      encoding: 'utf8',
+    })
+    await chmod(credentialsDir, 0o700).catch(() => {})
+  }
+
   async function load() {
     await mkdir(credentialsDir, { recursive: true, mode: 0o700 }).catch(() => {})
     await removeStaleTemps(root, TEMP_PREFIX).catch(() => {})
@@ -238,6 +264,7 @@ export function createAppConfig(options = {}) {
     await removeStaleTemps(credentialsDir, WORKER_TEMP_PREFIX).catch(() => {})
     await removeStaleTemps(credentialsDir, IMAGE_API_TEMP_PREFIX).catch(() => {})
     await removeStaleTemps(credentialsDir, SALAD_TEMP_PREFIX).catch(() => {})
+    await removeStaleTemps(credentialsDir, VAST_TEMP_PREFIX).catch(() => {})
 
     const raw = await readJsonFile(configPath)
     const next = defaultState(defaultLang)
@@ -271,6 +298,8 @@ export function createAppConfig(options = {}) {
       next.compute = withNormalizedImageApi(next.compute)
       // SaladCloud 凭据 / 档位：非敏感字段同样逐字段回退。
       next.compute = withNormalizedSalad(next.compute)
+      // Vast.ai 选机偏好：非敏感字段逐字段回退。
+      next.compute = withNormalizedVast(next.compute)
     } else if (raw !== null) {
       log.warn('app-config.json 不是合法 JSON 对象，已回退默认配置')
       workerEndpointUrl = ''
@@ -393,6 +422,34 @@ export function createAppConfig(options = {}) {
       await writeSaladCredentials(saladApiKey).catch(() => {})
     }
 
+    // Vast API Key：单值加密凭据；损坏 / 缺主密钥都按未配置处理。
+    const vastCredentials = await readJsonFile(vastCredentialsPath)
+    let needsVastEncryptMigration = false
+    if (typeof vastCredentials === 'string') {
+      vastApiKey = vastCredentials.trim().slice(0, VAST.apiKeyMaxChars)
+      needsVastEncryptMigration = Boolean(secretKey && vastApiKey)
+    } else if (isPlainObject(vastCredentials) && vastCredentials.enc === 'aes-256-gcm') {
+      if (secretKey) {
+        try {
+          vastApiKey = decryptSecret(vastCredentials, secretKey).trim().slice(0, VAST.apiKeyMaxChars)
+        } catch (error) {
+          log.warn('解密 vast.json 失败，已回退为空 Key', String(error?.message ?? error).slice(0, 200))
+          vastApiKey = ''
+        }
+      } else {
+        log.warn('检测到加密的 vast.json，但未提供主密钥，无法读取')
+        vastApiKey = ''
+      }
+    } else if (isPlainObject(vastCredentials) && typeof vastCredentials.apiKey === 'string') {
+      vastApiKey = vastCredentials.apiKey.trim().slice(0, VAST.apiKeyMaxChars)
+      needsVastEncryptMigration = Boolean(secretKey && vastApiKey)
+    } else {
+      vastApiKey = ''
+    }
+    if (needsVastEncryptMigration) {
+      await writeVastCredentials(vastApiKey).catch(() => {})
+    }
+
     let telemetryInitialized = false
     if (!next.telemetry.installId) {
       next.telemetry = { ...next.telemetry, installId: randomUUID() }
@@ -414,6 +471,7 @@ export function createAppConfig(options = {}) {
     await chmod(workerCredentialsPath, 0o600).catch(() => {})
     await chmod(imageApiCredentialsPath, 0o600).catch(() => {})
     await chmod(saladCredentialsPath, 0o600).catch(() => {})
+    await chmod(vastCredentialsPath, 0o600).catch(() => {})
     return api
   }
 
@@ -436,6 +494,7 @@ export function createAppConfig(options = {}) {
     workerCredentialsPath,
     imageApiCredentialsPath,
     saladCredentialsPath,
+    vastCredentialsPath,
 
     whenReady() {
       return ready
@@ -475,6 +534,12 @@ export function createAppConfig(options = {}) {
       return { ...config, apiKey: saladApiKey, hasApiKey: Boolean(saladApiKey) }
     },
 
+    /** 内部完整 Vast 配置（含 API Key，仅 Provider / 预览路由使用）。 */
+    getVastConfig() {
+      const config = normalizeVastState(state.compute?.vast)
+      return { ...config, apiKey: vastApiKey, hasApiKey: Boolean(vastApiKey) }
+    },
+
     /** 对外脱敏摘要：服务商 / 模型 / 端点 + 是否有 Key；Key 原文永不离开进程。 */
     publicImageView() {
       const config = normalizeImageApiState(state.compute?.imageApi)
@@ -492,6 +557,11 @@ export function createAppConfig(options = {}) {
     /** 对外脱敏摘要：组织 / 项目 / 档位 + 是否已有 Key；Key 原文永不离开进程。 */
     publicSaladView() {
       return { ...normalizeSaladState(state.compute?.salad), hasApiKey: Boolean(saladApiKey) }
+    },
+
+    /** 对外脱敏摘要：偏好 / 预算 / 使用方式 + 是否已有 Key；Key 原文永不离开进程。 */
+    publicVastView() {
+      return { ...normalizeVastState(state.compute?.vast), hasApiKey: Boolean(vastApiKey) }
     },
 
     /** 对外脱敏摘要：只回地址与 tokenConfigured。 */
@@ -607,6 +677,8 @@ export function createAppConfig(options = {}) {
         imageApi: api.publicImageView(),
         // SaladCloud：只回组织 / 项目 / 档位与「是否已配置 Key」。
         salad: api.publicSaladView(),
+        // Vast.ai：只回选机偏好 / 预算 / 使用方式与「是否已配置 Key」。
+        vast: api.publicVastView(),
       }
     },
 
@@ -748,6 +820,43 @@ export function createAppConfig(options = {}) {
         }
         state = next
         saladApiKey = applied.apiKey
+        return { ok: true }
+      })
+    },
+
+    /**
+     * 保存 Vast.ai 选机配置（M3.7）。
+     *
+     * - `preference` / `sessionMode` / `maxHourlyBudget` / `minReliability`：写 app-config.compute.vast；
+     * - `apiKey`：留空保持；`clearApiKey: true` 删除加密凭据；
+     * - API Key 只写 credentials/vast.json，非敏感字段写 app-config.compute.vast。
+     *
+     * @param {{ preference?: string, sessionMode?: string, maxHourlyBudget?: number,
+     *   minReliability?: number, apiKey?: string, clearApiKey?: boolean }} patch
+     */
+    saveVastSettings(patch) {
+      return serialize(async () => {
+        const applied = applyVastSettingsPatch({
+          current: state.compute?.vast,
+          apiKey: vastApiKey,
+          patch,
+        })
+        if (!applied.ok) return applied
+        if (!applied.configDirty && !applied.credentialsDirty) return { ok: true }
+
+        const next = {
+          ...state,
+          compute: { ...state.compute, vast: applied.value },
+        }
+        try {
+          if (applied.credentialsDirty) await writeVastCredentials(applied.apiKey)
+          if (applied.configDirty) await writeConfig(next)
+        } catch (error) {
+          log.warn('保存 Vast 配置失败', String(error?.message ?? error).slice(0, 300))
+          return { ok: false, code: 'internal_error', message: '设置保存失败，请检查应用数据目录权限' }
+        }
+        state = next
+        vastApiKey = applied.apiKey
         return { ok: true }
       })
     },

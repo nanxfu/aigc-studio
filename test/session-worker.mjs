@@ -204,7 +204,7 @@ function makeSession({ workspace, endpoint, protocolVersion = PROTOCOL_VERSION, 
 
 async function scenarioRegistry() {
   console.log('\n── A 注册表与能力位')
-  check('契约登记 6 个来源', PROVIDER_IDS.length === 6, PROVIDER_IDS.join(', '))
+  check('契约登记 7 个来源', PROVIDER_IDS.length === 7, PROVIDER_IDS.join(', '))
   check('kaggle/colab 是 notebook 型', !isWorkerProvider('kaggle') && !isWorkerProvider('colab'))
   check(
     'private-worker/local-gpu 是 worker 型',

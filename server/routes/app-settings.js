@@ -19,7 +19,7 @@ import { ROUTES, TIMEOUTS } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 
 /** 白名单字段（用于日志记录字段名；其余字段由归一化函数忽略）。 */
-const KNOWN_FIELDS = ['ui', 'onboarding', 'llm', 'clearLlmApiKey', 'workspace', 'update', 'telemetry', 'worker', 'imageApi', 'salad']
+const KNOWN_FIELDS = ['ui', 'onboarding', 'llm', 'clearLlmApiKey', 'workspace', 'update', 'telemetry', 'worker', 'imageApi', 'salad', 'vast']
 
 function fieldNamesOf(body) {
   return KNOWN_FIELDS.filter((name) => Object.prototype.hasOwnProperty.call(body, name)).join(',')
@@ -141,6 +141,17 @@ export function createAppSettingsRoutes({
       }
     }
 
+    // Vast.ai（M3.7）：偏好 / 预算 / 使用方式落全局配置，API Key 落独立加密凭据。
+    if (Object.prototype.hasOwnProperty.call(body, 'vast')) {
+      const vastResult = await appConfig.saveVastSettings(body.vast)
+      if (!vastResult.ok) {
+        const code = vastResult.code === 'internal_error' ? 'internal_error' : 'invalid_request'
+        const status = code === 'internal_error' ? 500 : 400
+        log?.info?.(`app_settings_rejected code=${code} fields=vast`)
+        return sendError(res, status, code, vastResult.message)
+      }
+    }
+
     const patch = {}
     if (Object.prototype.hasOwnProperty.call(body, 'ui')) patch.ui = body.ui
     if (Object.prototype.hasOwnProperty.call(body, 'onboarding')) patch.onboarding = body.onboarding
@@ -175,6 +186,9 @@ export function createAppSettingsRoutes({
     }
     if (Object.prototype.hasOwnProperty.call(body, 'salad')) {
       onTelemetry?.('provider_configured', { provider: 'salad' })
+    }
+    if (Object.prototype.hasOwnProperty.call(body, 'vast')) {
+      onTelemetry?.('provider_configured', { provider: 'vast' })
     }
     log?.info?.(`app_settings_saved fields=${fieldNamesOf(body) || 'none'}`)
     sendJson(res, 200, { ok: true, settings: view() })

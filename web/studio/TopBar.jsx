@@ -58,7 +58,7 @@ export function TopBar(props) {
   const borrowedWorkshopSession = Boolean(
     liveProviderChanged
     && (session?.workshopUsed === true || session?.startedByWorkshopJob === true || sessionHasWorkshopJob)
-    && ['kaggle', 'colab', 'salad', 'private-worker'].includes(liveSessionProvider),
+    && ['kaggle', 'colab', 'salad', 'private-worker', 'vast'].includes(liveSessionProvider),
   )
   const pendingSwitchFrom = liveProviderChanged && !borrowedWorkshopSession ? liveSessionProvider : ''
   const sessionProviderId = borrowedWorkshopSession
@@ -89,7 +89,7 @@ export function TopBar(props) {
     () => [...new Set(PROVIDER_IDS.map((id) => providerLabelOf(t, id)).filter(Boolean))],
     [t],
   )
-  const isWorker = computeSessionProviderId === 'private-worker' || computeSessionProviderId === 'local-gpu' || computeSessionProviderId === 'salad'
+  const isWorker = computeSessionProviderId === 'private-worker' || computeSessionProviderId === 'local-gpu' || computeSessionProviderId === 'salad' || computeSessionProviderId === 'vast'
   // 私有 Worker 没有配额：胶囊里补上真实 GPU 型号，让「连上的到底是哪台机器」一眼可见。
   const workerDevice = isWorker && status.ready && effectiveSession && effectiveSession.device
     ? `（${deviceShortOf(effectiveSession.device)}）`

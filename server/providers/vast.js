@@ -1,0 +1,690 @@
+/**
+ * Vast.ai 按需租卡算力（M3.7）。
+ *
+ * 与 SaladCloud 的差异：
+ *  - 市场型平台：库存逐台挂牌，Host 用选机内核（vast-host-selector.js）挑 Top-K 抢单，
+ *    首选被抢 / 创建失败时自动回退下一台；
+ *  - 实例有 SSH：Worker 监听容器回环，Host 生成本机临时密钥 + `ssh -L` 本地转发会合，
+ *    不把 8765 暴露公网；
+ *  - 没有持久卷：模型权重在首个任务现场下载，实例销毁即丢；
+ *  - 按小时/秒计费且「停机保盘」也收费：teardown / 启动补清理一律 DELETE 销毁实例，
+ *    绝不停留 stop 状态，避免「只 stop 不 destroy」持续计费。
+ *
+ * 设计约束：
+ *  - API Key 只在进程内使用，不进入 handle / 日志 / 快照；
+ *  - SSH 私钥落工作区私有目录，会话结束即删除；
+ *  - 单拍轮询不建定时器，节奏由 SessionManager 控制；
+ *  - 创建前先同步写待清理记录（实例 id 落盘后才计费），异常退出后启动补清理销毁实例。
+ *
+ * @module server/providers/vast
+ */
+
+import { randomBytes } from 'node:crypto'
+import { join } from 'node:path'
+
+import { TIMEOUTS, VAST } from '../../shared/contract.js'
+import { workspaceRoot } from '../paths.js'
+import { requestLogs } from '../remote.js'
+import { logText } from '../redact.js'
+import {
+  clearPendingCleanup,
+  readPendingCleanup,
+  writePendingCleanup,
+} from '../session/pending-cleanup.js'
+import {
+  VAST_DEAD_STATES,
+  VAST_RUNNING_STATES,
+  buildVastCreateBody,
+  buildVastOnStart,
+  createVastApi,
+  instanceIdOf,
+  instanceStateOf,
+  sshInfoOf,
+} from './vast-api.js'
+import { previewVastHosts, resolveWorkloadProfile, VAST_SELECTOR_DEFAULTS } from './vast-host-selector.js'
+import { createVastSsh } from './vast-ssh.js'
+import { ProviderError } from './provider.js'
+
+export const VAST_INSTANCE_LABEL = 'aigc-studio'
+
+function stringOf(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function finiteOf(value, fallback = 0) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : fallback
+}
+
+/**
+ * 抢单回退队列：把选机预览的候选转成「offer + askId」列表。
+ * 选机内核按 host_id 去重且只回 Top-K；askId 与 offerId 在 Vast 上相同（同一个挂牌）。
+ */
+export function candidatesOfSelection(selection, maxAttempts = VAST.createAttempts) {
+  const list = Array.isArray(selection?.candidates) ? selection.candidates : []
+  return list
+    .filter((item) => item && Number.isFinite(Number(item.offerId)))
+    .slice(0, Math.max(1, maxAttempts))
+    .map((item) => ({
+      askId: Number(item.offerId),
+      offerId: Number(item.offerId),
+      hostId: item.hostId != null ? String(item.hostId) : '',
+      gpuName: item.gpuName ?? '',
+      vramGb: finiteOf(item.vramGb, 0),
+      dphTotal: finiteOf(item.estimate?.dphTotal, 0),
+      coldStartSec: finiteOf(item.estimate?.coldStartSec, 0),
+      score: finiteOf(item.score, 0),
+      directPortCount: finiteOf(item.directPortCount, 0),
+    }))
+}
+
+/** 密钥目录：`<workspace>/.aigc-studio/vast-ssh/<random>`，随会话销毁清理。 */
+function sshDirFor(ctx) {
+  return join(workspaceRoot(ctx), '.aigc-studio', 'vast-ssh', randomBytes(4).toString('hex'))
+}
+
+/**
+ * 创建 Vast Provider。
+ *
+ * @param {{ ctx?: object, log?: object, manager?: object, options?: object,
+ *   api?: object, ssh?: object, selector?: Function }} [input]
+ *   - `options.getVastConfig()`：装配层注入的 getter，返回 `{ apiKey, preference,
+ *     maxHourlyBudget, sessionMode, ... }`；
+ *   - `api` / `ssh` / `selector`：离线测试替身（不触网、不 spawn）。
+ */
+export function createVastProvider({
+  ctx = null,
+  log = null,
+  manager = null,
+  options = {},
+  api: injectedApi = null,
+  ssh: injectedSsh = null,
+  selector = previewVastHosts,
+} = {}) {
+  const api = injectedApi ?? createVastApi({ ctx, log })
+  const ssh = injectedSsh ?? createVastSsh()
+  const running = new Map()
+  const cooldown = new Map()
+  let currentInstanceId = null
+
+  /** 当前生效的 Vast 连接与选机配置；API Key 缺失时给出可执行错误。 */
+  function vastConfig() {
+    const live = typeof options.getVastConfig === 'function' ? options.getVastConfig() : null
+    const apiKey = stringOf(live?.apiKey ?? options.vastApiKey)
+    if (!apiKey) {
+      throw new ProviderError(
+        'auth_required',
+        '尚未填写 Vast API Key：请到 设置 → 云端算力 → Vast.ai 填写后重试',
+      )
+    }
+    if (apiKey.length > VAST.apiKeyMaxChars) {
+      throw new ProviderError(
+        'auth_required',
+        `Vast API Key 超过 ${VAST.apiKeyMaxChars} 字符，请检查是否粘贴了多余内容`,
+      )
+    }
+    const preference = VAST.preferenceIds.includes(live?.preference)
+      ? live.preference
+      : VAST_SELECTOR_DEFAULTS.preference
+    const sessionMode = VAST.sessionModeIds.includes(live?.sessionMode)
+      ? live.sessionMode
+      : VAST_SELECTOR_DEFAULTS.sessionMode
+    const budgetRaw = finiteOf(live?.maxHourlyBudget, VAST.defaultMaxHourlyBudget)
+    const maxHourlyBudget = Math.min(VAST.maxHourlyBudget, Math.max(VAST.minHourlyBudget, budgetRaw))
+    return {
+      apiKey,
+      preference,
+      sessionMode,
+      maxHourlyBudget,
+      minReliability: finiteOf(live?.minReliability, VAST.defaultMinReliability),
+      allow48GbUpgrade: live?.allow48GbUpgrade !== false,
+      preferDirectPort: live?.preferDirectPort !== false,
+      verifiedOnly: live?.verifiedOnly !== false,
+      excludeCountries: Array.isArray(live?.excludeCountries)
+        ? live.excludeCountries
+        : [...VAST.defaultExcludeCountries],
+      preferredCountries: Array.isArray(live?.preferredCountries) ? live.preferredCountries : [],
+      image: stringOf(live?.image) || VAST.workerImage,
+    }
+  }
+
+  function cooling(kind, id) {
+    if (id === null || id === undefined || id === '') return false
+    const until = cooldown.get(`${kind}:${id}`)
+    return Number.isFinite(until) && until > Date.now()
+  }
+
+  function cooldownHost(hostId) {
+    if (hostId) cooldown.set(`host:${hostId}`, Date.now() + VAST.cooldownMs)
+  }
+
+  /** 本地冷却 id 列表（注入选机内核，跳过近期失败的机器）。 */
+  function blockedIds(kind) {
+    const out = []
+    const now = Date.now()
+    for (const [key, until] of cooldown.entries()) {
+      if (until <= now) {
+        cooldown.delete(key)
+        continue
+      }
+      const [entryKind, value] = key.split(':')
+      if (entryKind === kind && value) out.push(value)
+    }
+    return out
+  }
+
+  function trackingFor(instanceId) {
+    const id = Number(instanceId)
+    if (!Number.isFinite(id)) return null
+    let item = running.get(id)
+    if (!item) {
+      item = {
+        instanceId: id,
+        hostId: '',
+        gpuName: '',
+        vramGb: 0,
+        createdAt: Date.now(),
+        provisionedAt: 0,
+        tunnel: null,
+        keyPath: '',
+        ssh: null,
+        pollFailures: 0,
+        lastState: '',
+        endpointUrl: '',
+      }
+      running.set(id, item)
+    }
+    return item
+  }
+
+  async function clearOwnedPending(instanceId) {
+    if (!ctx || !instanceId) return
+    try {
+      const record = await readPendingCleanup(ctx)
+      if (record?.provider === 'vast' && Number(record.instanceId) === Number(instanceId)) {
+        await clearPendingCleanup(ctx)
+      }
+    } catch {}
+  }
+
+  /** 关隧道 / 删私钥（销毁前后都要做，幂等）。 */
+  async function releaseLocal(item) {
+    if (!item) return
+    try {
+      item.tunnel?.close?.()
+    } catch {}
+    if (item.keyPath) await ssh.removeKey(item.keyPath).catch(() => {})
+    item.tunnel = null
+    item.endpointUrl = ''
+  }
+
+  /** 销毁实例并清理本地句柄 / 隧道 / 私钥；404 视为已释放。失败返回 false 但保留待清理记录。 */
+  async function destroyInstance(config, instanceId, { reason = 'teardown' } = {}) {
+    const id = Number(instanceId)
+    if (!Number.isFinite(id) || id <= 0) return true
+    const item = running.get(id)
+    await releaseLocal(item)
+    try {
+      await api.destroyInstance({ id, apiKey: config?.apiKey })
+    } catch (error) {
+      log?.warn?.(
+        `vast_destroy_failed id=${id} reason=${reason} code=${error?.code ?? 'none'} ` +
+          `detail=${logText(error?.message, 240)}`,
+      )
+      return false
+    }
+    running.delete(id)
+    if (currentInstanceId === id) currentInstanceId = null
+    await clearOwnedPending(id)
+    log?.info?.(`vast_destroyed id=${id} reason=${reason}`)
+    return true
+  }
+
+  /** 单台尝试：注入 SSH 公钥 + onstart，PUT /asks/{id}/ 创建，返回实例 id。 */
+  async function createOnCandidate({ config, candidate, publicKey, workload, token, signal, run }) {
+    if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
+      throw new ProviderError('stale', '启动流程已作废')
+    }
+    const body = buildVastCreateBody({
+      offer: { id: candidate.offerId, disk_space: workload.diskGb },
+      publicKey,
+      onStart: buildVastOnStart({ port: VAST.workerPort }),
+      workload,
+      image: config.image,
+      label: VAST_INSTANCE_LABEL,
+      env: {
+        // Worker 原生读取该环境变量作为 Bearer Token；不写进命令行、不进日志。
+        AIGC_WORKER_TOKEN: token,
+        AIGC_WORKER_PORT: String(VAST.workerPort),
+        HF_HOME: '/workspace/hf',
+        HF_HUB_CACHE: '/workspace/hf/hub',
+        HF_XET_HIGH_PERFORMANCE: '1',
+      },
+    })
+    const payload = await api.createInstance({
+      askId: candidate.askId,
+      body,
+      apiKey: config.apiKey,
+      signal,
+    })
+    const instanceId = instanceIdOf(payload)
+    if (!instanceId) {
+      throw new ProviderError(
+        'push_failed',
+        `Vast 创建实例未返回实例 id（ask=${candidate.askId}）：可能已被他人抢先租走`,
+      )
+    }
+    return instanceId
+  }
+
+  /** 实例 running 后建立 SSH 隧道，返回本机 endpoint。 */
+  async function ensureTunnel(item) {
+    if (item.tunnel?.alive?.() && item.endpointUrl) return item.endpointUrl
+    if (!item.ssh) throw new ProviderError('tunnel_timeout', 'Vast 实例尚未分配 SSH 端口')
+    const localPort = await ssh.pickPort()
+    const tunnel = ssh.openTunnel({
+      keyPath: item.keyPath,
+      host: item.ssh.host,
+      port: item.ssh.port,
+      localPort,
+      remotePort: VAST.workerPort,
+    })
+    item.tunnel = tunnel
+    item.endpointUrl = `http://127.0.0.1:${localPort}`
+    log?.info?.(`vast_tunnel_open id=${item.instanceId} localPort=${localPort}`)
+    return item.endpointUrl
+  }
+
+  return {
+    id: 'vast',
+    kind: 'worker',
+    label: 'Vast.ai',
+    sessionLabels: {
+      provisioning: '正在按预算挑选 Vast 主机',
+      handshake: 'Vast 实例已就绪，正在通过 SSH 隧道连接 Worker',
+      waitingEndpoint: 'Vast 实例启动中，等待 SSH 就绪',
+      stoppedProvisioning: '已停止 Vast 实例创建并请求销毁；销毁失败时下次启动会继续补清理',
+      stoppedWorker: '已销毁 Vast 实例并停止计费',
+    },
+
+    /** 实例是计费资源：销毁未确认时中止切换，避免留下孤儿实例。 */
+    releaseFailure(result, { phase = '' } = {}) {
+      if (result?.ok !== false) return null
+      if (phase === 'abandon') {
+        return {
+          label: 'Vast.ai',
+          abandonDetail: '原 Vast 实例销毁未确认，请重试关机后切换来源',
+          abandonError: 'Vast 实例尚未销毁，已停止切换算力来源',
+        }
+      }
+      // 手动停止时销毁失败：状态机按 stopDetail/detail 写错误文案；实例仍在计费，
+      // 必须让用户知道并去控制台确认，而不是显示「已关机」。
+      return {
+        label: 'Vast.ai',
+        detail: 'Vast 实例销毁未确认：已保留待清理记录，下次启动会继续销毁；请确认 Vast 控制台没有残留实例，避免继续计费',
+      }
+    },
+
+    async provision(run, { presetId = '', variantId = '', onProgress = () => {} } = {}) {
+      const config = vastConfig()
+      const workload = resolveWorkloadProfile({ presetId, variantId })
+      onProgress({ phase: 'push', detail: '正在查询 Vast 实时库存并挑选主机' })
+
+      const selection = await selector({
+        apiKey: config.apiKey,
+        presetId,
+        variantId,
+        options: {
+          preference: config.preference,
+          maxHourlyBudget: config.maxHourlyBudget,
+          sessionMode: config.sessionMode,
+          minReliability: config.minReliability,
+          allow48GbUpgrade: config.allow48GbUpgrade,
+          preferDirectPort: config.preferDirectPort,
+          verifiedOnly: config.verifiedOnly,
+          excludeCountries: config.excludeCountries,
+          preferredCountries: config.preferredCountries,
+          blockedHostIds: blockedIds('host'),
+          blockedMachineIds: blockedIds('machine'),
+          topK: VAST.createAttempts,
+        },
+        gpuNames: null,
+        limit: VAST.bundleLimit,
+        ctx,
+        signal: run?.signal,
+      })
+      if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
+        throw new ProviderError('stale', '启动流程已作废')
+      }
+      if (!selection?.ok) {
+        const message = selection?.hint?.message
+          ?? selection?.error?.message
+          ?? 'Vast 当前没有满足预算与安全护栏的主机'
+        throw new ProviderError(
+          selection?.error?.code === 'auth_required' ? 'auth_required' : 'gpu_unavailable',
+          message,
+        )
+      }
+      const candidates = candidatesOfSelection(selection)
+      if (candidates.length === 0) {
+        throw new ProviderError('gpu_unavailable', 'Vast 库存里没有可抢的主机，请稍后重试或放宽预算')
+      }
+
+      const key = await ssh.generateKey({ dir: sshDirFor(ctx), label: VAST_INSTANCE_LABEL })
+      const token = randomBytes(32).toString('hex')
+      if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
+        await ssh.removeKey(key.keyPath).catch(() => {})
+        throw new ProviderError('stale', '启动流程已作废')
+      }
+
+      let chosen = null
+      let instanceId = null
+      let lastError = null
+      for (const candidate of candidates) {
+        if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
+          throw new ProviderError('stale', '启动流程已作废')
+        }
+        if (cooling('host', candidate.hostId)) continue
+        onProgress({
+          phase: 'queue',
+          detail: `正在抢单 ${candidate.gpuName || 'GPU'}（$${candidate.dphTotal.toFixed(2)}/h）`,
+          persist: true,
+        })
+        try {
+          instanceId = await createOnCandidate({
+            config,
+            candidate,
+            publicKey: key.publicKey,
+            workload,
+            token,
+            signal: run?.signal,
+            run,
+          })
+          chosen = candidate
+          break
+        } catch (error) {
+          if (error?.code === 'stale' || error?.name === 'AbortError') throw error
+          lastError = error
+          cooldownHost(candidate.hostId)
+          log?.warn?.(
+            `vast_create_failed ask=${candidate.askId} host=${candidate.hostId || 'none'} ` +
+              `code=${error?.code ?? 'none'} detail=${logText(error?.message, 200)}，尝试下一台`,
+          )
+        }
+      }
+      if (!chosen || !instanceId) {
+        await ssh.removeKey(key.keyPath).catch(() => {})
+        throw new ProviderError(
+          lastError?.code === 'auth_required' ? 'auth_required' : 'gpu_unavailable',
+          `Vast 抢单失败（尝试 ${candidates.length} 台均不可用）：${lastError?.message ?? '库存已被抢空，请稍后重试'}`,
+          { cause: lastError },
+        )
+      }
+      if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
+        await destroyInstance(config, instanceId, { reason: 'abandoned_start' }).catch(() => {})
+        await ssh.removeKey(key.keyPath).catch(() => {})
+        throw new ProviderError('stale', '启动流程已作废')
+      }
+
+      const record = {
+        version: 2,
+        provider: 'vast',
+        savedAt: new Date().toISOString(),
+        instanceId,
+        hostId: chosen.hostId || null,
+        attempts: 0,
+      }
+      const markerOk = ctx
+        ? await writePendingCleanup(ctx, record)
+          .then((value) => Boolean(value))
+          .catch(() => false)
+        : false
+      if (!markerOk) {
+        // 实例已在计费：无法落盘补清理记录时立即销毁，绝不留孤儿实例。
+        await destroyInstance(config, instanceId, { reason: 'pending_marker_failed' }).catch(() => {})
+        await ssh.removeKey(key.keyPath).catch(() => {})
+        throw new ProviderError(
+          'push_failed',
+          '无法写入 Vast 待清理记录，已销毁刚创建的实例（避免应用异常退出后持续计费）',
+        )
+      }
+
+      currentInstanceId = instanceId
+      const item = trackingFor(instanceId)
+      Object.assign(item, {
+        hostId: chosen.hostId || '',
+        keyPath: key.keyPath,
+        gpuName: chosen.gpuName,
+        vramGb: chosen.vramGb,
+        createdAt: Date.now(),
+      })
+      log?.info?.(
+        `vast_provision asked host=${chosen.hostId || 'none'} gpu=${chosen.gpuName} ` +
+          `dph=${chosen.dphTotal.toFixed(3)} instance=${instanceId}`,
+      )
+
+      const handle = {
+        kind: 'worker',
+        provider: 'vast',
+        workerId: `vast-${instanceId}`,
+        instanceId,
+        hostId: chosen.hostId || null,
+        endpointUrl: null,
+        protocolVersion: null,
+        owned: true,
+        awaitEndpoint: true,
+        gpuName: chosen.gpuName,
+        vramGb: chosen.vramGb,
+        detail: `Vast ${chosen.gpuName || 'GPU'} 实例已创建，等待启动与 SSH 就绪`,
+      }
+      // Bearer Token 交给状态机单独保管（不进 handle / 记录）。
+      return { handle, token }
+    },
+
+    /** 单拍推进实例到 running 后建隧道，返回本机 endpoint；未就绪返回 null。 */
+    async pollEndpoint(run, handle = {}) {
+      const config = vastConfig()
+      const id = Number(handle?.instanceId)
+      if (!Number.isFinite(id) || id <= 0) throw new ProviderError('gpu_unavailable', 'Vast 句柄缺少实例 id')
+      const item = trackingFor(id)
+      if (item.tunnel?.alive?.() && item.endpointUrl) return { endpointUrl: item.endpointUrl }
+
+      let state
+      try {
+        state = await api.getInstance({ id, apiKey: config.apiKey, signal: run?.signal })
+        item.pollFailures = 0
+      } catch (error) {
+        const transient = error?.code === 'worker_unreachable' || error?.code === 'remote_error'
+        if (!transient) throw error
+        item.pollFailures = (item.pollFailures ?? 0) + 1
+        log?.warn?.(
+          `vast_poll_transient id=${id} failures=${item.pollFailures}/5 code=${error.code} ` +
+            `detail=${logText(error?.message, 200)}`,
+        )
+        if (item.pollFailures < 5) return null
+        throw error
+      }
+      if (!state) {
+        throw new ProviderError('gpu_unavailable', 'Vast 实例已不存在（可能被平台回收），请重新连接')
+      }
+
+      const status = instanceStateOf(state)
+      if (status !== item.lastState) {
+        item.lastState = status
+        log?.info?.(`vast_poll id=${id} status=${status}`)
+      }
+      if (VAST_DEAD_STATES.includes(status)) {
+        throw new ProviderError(
+          'gpu_unavailable',
+          `Vast 实例已${status === 'failed' ? '失败' : '退出'}（${status}），请重新连接`,
+        )
+      }
+
+      const elapsed = Date.now() - item.createdAt
+      if (!VAST_RUNNING_STATES.includes(status) && elapsed >= VAST.provisionDeadlineMs) {
+        const minutes = Math.round(VAST.provisionDeadlineMs / 60000)
+        // 超时实例仍在计费：销毁后抛 queue_timeout。
+        await destroyInstance(config, id, { reason: 'provision_timeout' }).catch(() => {})
+        throw new ProviderError(
+          'queue_timeout',
+          `Vast 实例在 ${minutes} 分钟内未进入 running（最后状态 ${status}）；已销毁实例避免继续计费`,
+        )
+      }
+      if (!VAST_RUNNING_STATES.includes(status)) return null
+
+      const sshInfo = sshInfoOf(state)
+      if (!sshInfo) {
+        // running 但 SSH 端口尚未分配：继续等下一拍。
+        return null
+      }
+      item.ssh = sshInfo
+      item.provisionedAt ||= Date.now()
+      return { endpointUrl: await ensureTunnel(item) }
+    },
+
+    /** ready 后心跳丢失时查实例状态；SSH 隧道掉线则重建。 */
+    async checkAlive(run, handle = {}) {
+      let config
+      try {
+        config = vastConfig()
+      } catch (error) {
+        return { alive: false, status: error?.code ?? 'auth_required', missing: false }
+      }
+      const id = Number(handle?.instanceId ?? currentInstanceId)
+      if (!Number.isFinite(id) || id <= 0) return { alive: false, status: 'gpu_unavailable', missing: true }
+      try {
+        const state = await api.getInstance({ id, apiKey: config.apiKey, signal: run?.signal })
+        if (!state) return { alive: false, status: 'gpu_unavailable', missing: true }
+        const status = instanceStateOf(state)
+        if (VAST_DEAD_STATES.includes(status)) return { alive: false, status, missing: false }
+        const item = trackingFor(id)
+        if (VAST_RUNNING_STATES.includes(status) && item.ssh && !item.tunnel?.alive?.()) {
+          // 隧道进程意外退出：重建一条（同一实例、同一私钥）。
+          await ensureTunnel(item).catch((error) => {
+            log?.warn?.(`vast_tunnel_reopen_failed id=${id} detail=${logText(error?.message, 200)}`)
+          })
+        }
+        return { alive: true, status }
+      } catch (error) {
+        // 控制面超时 / 5xx：只能说明状态未知，不能据此销毁仍可能计费的实例。
+        return { alive: null, status: error?.code ?? 'worker_unreachable', missing: false }
+      }
+    },
+
+    async keepAlive() {
+      return { ok: true, detail: 'vast: instance managed by host' }
+    },
+
+    /** 销毁实例；任何失败都返回 ok:false，由状态机写待清理记录、下次启动补销毁。 */
+    async teardown(run, handle = {}, { reason = 'teardown' } = {}) {
+      const id = Number(handle?.instanceId ?? currentInstanceId)
+      const validId = Number.isFinite(id) && id > 0
+      const item = validId ? running.get(id) : null
+      // 先关隧道 / 删密钥，避免销毁后还留一条 SSH 连接。
+      await releaseLocal(item)
+      if (!validId) return { ok: true, detail: 'vast: no instance' }
+      let config
+      try {
+        config = vastConfig()
+      } catch (error) {
+        // Key 缺失（用户清除）时无法销毁：留下待清理记录，配置恢复后下次启动销毁。
+        return { ok: false, detail: error?.message ?? 'vast config missing' }
+      }
+      const ok = await destroyInstance(config, id, { reason })
+      return { ok, detail: ok ? 'vast instance destroyed' : 'vast destroy failed' }
+    },
+
+    /**
+     * 启动补清理：销毁上次异常退出留下的实例。
+     * 实例按小时/秒计费，不设「超时推定已结束」：只有 API 明确 404 才清记录。
+     */
+    async cleanupPending(record) {
+      if (!record || record.provider !== 'vast') return null
+      const instanceId = Number(record.instanceId)
+      if (!Number.isFinite(instanceId) || instanceId <= 0) {
+        manager?.log?.warn?.('pending_cleanup_discard reason=invalid_instance provider=vast')
+        await clearPendingCleanup(ctx)
+        return false
+      }
+      let config
+      try {
+        config = vastConfig()
+      } catch (error) {
+        manager?.log?.warn?.(`pending_cleanup_retry provider=vast reason=${error?.code ?? 'config'}`)
+        return false
+      }
+      const attempts = Math.max(0, finiteOf(record.attempts, 0))
+      try {
+        await api.destroyInstance({ id: instanceId, apiKey: config.apiKey })
+      } catch (error) {
+        const nextAttempts = attempts + 1
+        manager?.log?.warn?.(
+          `pending_cleanup_retry provider=vast attempt=${nextAttempts} id=${instanceId} ` +
+            `code=${error?.code ?? 'none'}`,
+        )
+        await writePendingCleanup(ctx, { ...record, attempts: nextAttempts }).catch(() => null)
+        return false
+      }
+      manager?.log?.info?.(`pending_cleanup_done provider=vast id=${instanceId}`)
+      if (currentInstanceId === instanceId) currentInstanceId = null
+      running.delete(instanceId)
+      await clearPendingCleanup(ctx)
+      await manager?.clearPersistedSession?.()
+      return true
+    },
+
+    /** 卸载时同步落盘的补清理记录（实例 id + 主机 id 是销毁与排障的最小信息）。 */
+    buildPendingCleanupRecord() {
+      const id = currentInstanceId ?? [...running.keys()].at(-1) ?? null
+      if (!id) return null
+      return {
+        version: 2,
+        provider: 'vast',
+        savedAt: new Date().toISOString(),
+        instanceId: id,
+        hostId: running.get(id)?.hostId || null,
+        attempts: 0,
+      }
+    },
+
+    /**
+     * 启动恢复时销毁上次运行留下的实例（M3.7）。
+     *
+     * Vast 实例是计费资源，且 Host 侧的 SSH 隧道 / 临时私钥不落盘，重启后无法接管；
+     * 这里只从记录里的 `handle.workerId`（`vast-<instanceId>`）或显式 `instanceId`
+     * 解析实例 id 并 `DELETE`，绝不停留在 stop 状态。失败时返回 false，交由下次启动补清理。
+     */
+    async releaseRecord(record) {
+      const raw = String(record?.handle?.workerId ?? record?.workerId ?? '')
+      const match = /^vast-(\d+)$/.exec(raw)
+      const instanceId = Number(match?.[1] ?? record?.instanceId)
+      if (!Number.isFinite(instanceId) || instanceId <= 0) return false
+      let config
+      try {
+        config = vastConfig()
+      } catch {
+        return false
+      }
+      return destroyInstance(config, instanceId, { reason: 'restore' }).catch(() => false)
+    },
+
+    /** 日志尾：复用 Worker /logs 协议；隧道尚未建立时返回 null。 */
+    async readLogs(run, handle = {}) {
+      const id = Number(handle?.instanceId ?? currentInstanceId)
+      const item = Number.isFinite(id) && id > 0 ? running.get(id) : null
+      const endpointUrl = stringOf(handle?.endpointUrl) || item?.endpointUrl || ''
+      const token = stringOf(run?.secret?.token)
+      if (!endpointUrl || !token) return null
+      try {
+        const payload = await requestLogs(endpointUrl, token, 0, TIMEOUTS.remoteLogsMs, ctx)
+        const lines = Array.isArray(payload?.lines) ? payload.lines.filter((line) => typeof line === 'string') : []
+        return lines.length > 0 ? lines.join('\n') : null
+      } catch (error) {
+        log?.debug?.('读取 Vast Worker 日志失败（忽略）', logText(error?.message, 200))
+        return null
+      }
+    },
+  }
+}
+
+export default createVastProvider

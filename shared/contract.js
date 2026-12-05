@@ -158,6 +158,9 @@ export const ROUTES = {
   // SaladCloud 连接探测（M3.6）：用未保存的 API Key / org / project 只读校验账号与配额，
   // 不创建容器组；响应只含组织、项目、配额与容器名，不回 Key。
   saladProbe: { method: 'POST', path: '/api/salad/probe' },
+  // Vast.ai 主机选择器实时预览（只读）：入参偏好/预算/使用时长/模型，
+  // 返回 Top-K 候选与空池反推预算，不创建实例、不回 Key。
+  vastPreview: { method: 'POST', path: '/api/vast/preview' },
   // 本机 GPU 可视化配置与探测（M3.4 架构收敛）：读写 <userData>/local-gpu.json 并支持设备探测。
   localGpuConfig: { method: 'GET', path: '/api/local-gpu/config' },
   localGpuConfigSave: { method: 'POST', path: '/api/local-gpu/config' },
@@ -1083,6 +1086,25 @@ export const PROVIDERS = Object.freeze({
     binary: true,
     events: true,
   }),
+  // Vast.ai 按秒/按小时租卡（M3.7）：Host 用市场 API 抢单创建实例、经 SSH 隧道会合
+  // Worker，随时销毁停止计费。
+  // - 没有持久卷，模型权重在首次任务时现场下载，实例销毁即丢失；
+  // - Host 负责创建 / 抢单回退 / 隧道 / 销毁，所以 owned=true、pendingCleanup=true；
+  // - 应用异常退出后不接管旧实例：启动补清理会销毁残留实例，避免继续计费；
+  // - 远端进程就是 Worker，因此 binary / events 能力与私有 Worker 相同。
+  vast: Object.freeze({
+    kind: 'worker',
+    group: 'cloud-gpu',
+    enabled: true,
+    reattach: false,
+    pendingCleanup: true,
+    remoteShutdown: false,
+    idleTimeout: false,
+    logs: true,
+    binary: true,
+    events: true,
+    owned: true,
+  }),
   'local-gpu': Object.freeze({
     kind: 'worker',
     group: 'private',
@@ -1125,7 +1147,7 @@ export const PROVIDERS = Object.freeze({
  *  - private：私有部署（本机 GPU 直连 + 远程私有 Worker）
  */
 export const PROVIDER_GROUPS = Object.freeze([
-  Object.freeze({ id: 'cloud-gpu', providers: Object.freeze(['kaggle', 'colab', 'salad']) }),
+  Object.freeze({ id: 'cloud-gpu', providers: Object.freeze(['kaggle', 'colab', 'salad', 'vast']) }),
   Object.freeze({ id: 'cloud-api', providers: Object.freeze(['cloud-api']) }),
   Object.freeze({ id: 'private', providers: Object.freeze(['local-gpu', 'private-worker']) }),
 ])
@@ -1227,6 +1249,55 @@ export const SALAD = Object.freeze({
   // 避免节点一直 downloading 时白烧 45 分钟。
   provisionDeadlineMs: 15 * 60 * 1000,
   requestTimeoutMs: 15000,
+})
+
+/** Vast.ai 主机选择器共享口径（只读预览与后续 Provider 选机共用）。 */
+export const VAST = Object.freeze({
+  apiBaseUrl: 'https://console.vast.ai/api/v0',
+  preferenceIds: Object.freeze(['budget', 'balanced', 'fast']),
+  defaultPreference: 'balanced',
+  sessionModeIds: Object.freeze(['quick', 'standard', 'heavy']),
+  defaultSessionMode: 'standard',
+  defaultMaxHourlyBudget: 0.55,
+  minHourlyBudget: 0.1,
+  maxHourlyBudget: 10,
+  defaultMinReliability: 0.97,
+  minCudaVersion: 12.4,
+  minComputeCap: 800,
+  minDiskBwMbPerSec: 300,
+  maxCircuitBreakerDownCostPerGb: 0.01,
+  minDurationSec: 3600,
+  apiKeyMaxChars: 512,
+  requestTimeoutMs: 25000,
+  defaultExcludeCountries: Object.freeze(['CN']),
+  defaultGpuCandidates: Object.freeze([
+    'RTX 3090',
+    'RTX 4090',
+    'RTX A5000',
+    'RTX A6000',
+    'L40S',
+    'RTX 5090',
+  ]),
+  // ---- Provider（M3.7）------------------------------------------------------
+  // Worker 镜像与 Salad 共用同一份提交级 digest：镜像内含 Worker 与入口脚本。
+  workerImage:
+    'ghcr.io/nanxfu/aigc-worker@sha256:679870fa8e5c922f20f6661af9fae97029a0cde21deefa0dc2806dcd1be29f5a',
+  workerPort: 8765,
+  instanceIdPattern: /^[0-9]+$/,
+  // 抢单回退：首选主机创建失败（被抢 / 校验失败）时依次尝试 Top-K，最多尝试台数。
+  createAttempts: 4,
+  // 单次库存查询拉取上限（按 dph_total 升序后交给选机内核）。
+  bundleLimit: 200,
+  // 实例创建到 running 的总预算，超时抛 queue_timeout 并销毁实例，避免空烧。
+  provisionDeadlineMs: 15 * 60 * 1000,
+  instancePollMs: 5000,
+  // SSH 隧道建立到 /healthz 就绪的预算（镜像冷启 + 权重加载之前，只等进程起来）。
+  tunnelReadyMs: 120000,
+  sshConnectTimeoutSec: 15,
+  sshKeygenTimeoutMs: 15000,
+  tunnelKeepAliveSec: 15,
+  // 运行时冷却：主机抢单失败 / 实例异常后的本地黑名单时长。
+  cooldownMs: 30 * 60 * 1000,
 })
 
 /**

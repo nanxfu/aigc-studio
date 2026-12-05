@@ -629,6 +629,32 @@ export function fetchLlmModels({ provider, baseUrl, apiKey, showAll } = {}) {
  *
  * 请求体除对话历史外还带：
  *  - `locale`：UI 语言（摘要 / 澄清问题用哪种语言写）；
+/**
+ * Vast.ai 主机选择器实时预览（POST /api/vast/preview，只读）。
+ *
+ * 入参偏好 / 预算 / 使用时长 / 模型；返回 Top-K 候选与空池反推预算。
+ * 不创建实例、不产生费用；API Key 留空时 Host 只在无保存凭据时才要求填写。
+ *
+ * @param {{ apiKey?: string, presetId?: string, variantId?: string, workloadId?: string,
+ *   preference?: string, maxHourlyBudget?: number, sessionMode?: string,
+ *   minReliability?: number, topK?: number }} [input]
+ */
+export function previewVastHosts(input = {}) {
+  const path = optionalRoutePath('vastPreview')
+  if (!path) return missingRoute('vastPreview')
+  const body = {}
+  const strings = ['apiKey', 'presetId', 'variantId', 'workloadId', 'preference', 'sessionMode']
+  for (const field of strings) {
+    if (typeof input[field] === 'string' && input[field].trim()) body[field] = input[field].trim()
+  }
+  const numbers = ['maxHourlyBudget', 'minReliability', 'topK']
+  for (const field of numbers) {
+    const value = Number(input[field])
+    if (Number.isFinite(value)) body[field] = value
+  }
+  return request(path, { method: 'POST', body: JSON.stringify(body) })
+}
+
  *  - `presetId` / `cfg`：当前模型与 CFG（决定负向词能力说明与本地兜底口径）；
  *  - `stage`：舞台选中图摘要（`imagePath` / `presetId` / 宽高 / seed / prompt），
  *    让「把当前这张图…」这类指令有明确对象。
