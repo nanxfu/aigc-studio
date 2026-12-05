@@ -855,7 +855,7 @@ await check('渲染：设置居中双栏弹窗、4 Tab 切换、生效提示与 
   try {
     // 1) 默认落在「创作助手」Tab：顶部连通状态 + 服务商图标 + 统一单保存按钮。
     const assistantText = collectText(tree).join(' | ')
-    for (const needle of ['设置', '创作助手', '生图算力', '本机模型', '外观与通用', '版本与更新', '已就绪 · OpenAI / gpt-5-mini', '服务商', 'API Key', '模型', '获取模型', '关闭', '保存模型设置']) {
+    for (const needle of ['设置', '创作助手', '生图算力', '性能与统计', '本机模型', '外观与通用', '版本与更新', '已就绪 · OpenAI / gpt-5-mini', '服务商', 'API Key', '模型', '获取模型', '关闭', '保存模型设置']) {
       assert.ok(assistantText.includes(needle), `[settings-assistant] 缺少文案：${needle}\n实际：${assistantText}`)
     }
     assertStructure('settings-modal-assistant', tree, {
@@ -863,7 +863,7 @@ await check('渲染：设置居中双栏弹窗、4 Tab 切换、生效提示与 
         'ofs-settings': 1,
         'ofs-settings-panel': 1,
         'ofs-settings-sidebar': 1,
-        'ofs-settings-nav-item': 5,
+        'ofs-settings-nav-item': 6,
         'ofs-settings-main': 1,
         'ofs-settings-head': 1,
         'ofs-settings-body': 1,

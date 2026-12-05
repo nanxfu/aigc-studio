@@ -44,7 +44,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     hardwareProbe, imageModelCatalog, kaggleLogin, localGpuSetup, localModels,
     localSession, localWorkshop, loras, probes, queue, remoteSession,
     runtimeEnvironment, session, settings, statePayload, telemetry, toolRegistry,
-    trackTelemetry, updateChecker, updateOwner, workspaceManager, workspaceSwitcher, llm,
+    trackTelemetry, traces, updateChecker, updateOwner, workspaceManager, workspaceSwitcher, llm,
   } = deps
 
   const routes = registerAllRoutes({
@@ -52,7 +52,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     toolRegistry, settings, session, queue, probes, statePayload, backendSummaries,
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,
-    colabLogin, updateChecker, updateOwner, trackTelemetry, log,
+    colabLogin, updateChecker, updateOwner, trackTelemetry, traces, log,
   })
   registerRoutes(ctx, routes)
 

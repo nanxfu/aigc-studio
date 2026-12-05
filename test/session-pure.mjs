@@ -115,8 +115,10 @@ async function scenarioState() {
     assert.equal(value.phase, null)
     assert.equal(value.idleTimeoutSec, 1800)
     assert.equal(value.tunnelProvider, null)
-    // 新增 idleSeconds（M3.4）与 provider / providerUsage（2b）后字段数由 17 变为 20。
-    assert.equal(Object.keys(value).length, 20)
+    // idleSeconds（M3.4）、provider / providerUsage（2b）之后，性能埋点又加了
+    // vramTotalMb（设备规格）、provisionStartedAt / sessionTraceEmitted（唤醒计时，
+    // 随 emptySession 一起在每轮 start 重置）。
+    assert.equal(Object.keys(value).length, 23)
   })
 
   await check('normalizeTunnelProvider 只放行契约取值域内的通道', () => {
@@ -270,6 +272,41 @@ async function scenarioTimers() {
     } finally {
       session.clearTimers()
     }
+  })
+
+  await check('会话埋点：provisioning 起计时，ready 记 done、fail 记 failed，每轮只一次', async () => {
+    const events = []
+    const session = new SessionManager({
+      ctx: {},
+      defaultPreset: 'sdxl-turbo',
+      options: { onTrace: (event) => events.push(event) },
+    })
+    // 进入 provisioning 记录起点
+    session.transition('provisioning', { phase: 'push' })
+    assert.ok(session.session.provisionStartedAt > 0, '进入 provisioning 应记计时起点')
+    session.session.device = 'Tesla T4'
+    session.session.vramTotalMb = 15360
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    session.transition('ready', { phase: null })
+    assert.equal(events.length, 1)
+    assert.equal(events[0].type, 'session')
+    assert.equal(events[0].status, 'done')
+    assert.equal(events[0].device, 'Tesla T4')
+    assert.equal(events[0].vramTotalMb, 15360)
+    assert.ok(events[0].provisionMs >= 0)
+    // 重复 ready 与后续错误态都不重复记同一轮
+    session.transition('ready', { phase: null })
+    session.fail('session_ended', '实例结束')
+    assert.equal(events.length, 1, '同一轮会话只记一次')
+
+    // 新一轮（整体替换 session 后）失败记 failed，并带错误码
+    session.session = emptySession({ provider: 'kaggle' })
+    session.transition('provisioning', { phase: 'push' })
+    session.fail('queue_timeout', '排队超时')
+    assert.equal(events.length, 2)
+    assert.equal(events[1].status, 'failed')
+    assert.equal(events[1].errorCode, 'queue_timeout')
+    assert.ok(events[1].provisionMs >= 0)
   })
 
   await check('轮询循环单飞自调度：上一拍未结束时不重叠执行', async () => {

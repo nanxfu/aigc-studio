@@ -492,6 +492,62 @@ export function saveAppSettings(payload) {
 }
 
 /**
+ * 本地性能账本（跨工作区）：
+ *  - `fetchTracesSummary({ range, provider, presetId })` → 看板 KPI / 趋势 / 排行；
+ *  - `fetchTracesRuns({ ... })` → 分页明细；
+ *  - `fetchTracesExport({ format, range })` → 脱敏文件 Blob + filename；
+ *  - `clearTraces()` → 清空本机账本。
+ *
+ * 旧宿主没有这些路由时返回 `{ ok: false, status: 404 }`，调用方按「不可用」降级展示。
+ */
+export function fetchTracesSummary({ range = '30d', provider = '', presetId = '' } = {}) {
+  const path = optionalRoutePath('tracesSummary')
+  if (!path) return missingRoute('tracesSummary')
+  const query = new URLSearchParams({ range })
+  if (provider) query.set('provider', provider)
+  if (presetId) query.set('presetId', presetId)
+  return request(`${path}?${query.toString()}`, { method: 'GET' })
+}
+
+export function fetchTracesRuns({
+  range = '30d', type = 'all', provider = '', presetId = '', status = '', limit = 50, offset = 0,
+} = {}) {
+  const path = optionalRoutePath('tracesRuns')
+  if (!path) return missingRoute('tracesRuns')
+  const query = new URLSearchParams({
+    range, type, limit: String(limit), offset: String(offset),
+  })
+  if (provider) query.set('provider', provider)
+  if (presetId) query.set('presetId', presetId)
+  if (status) query.set('status', status)
+  return request(`${path}?${query.toString()}`, { method: 'GET' })
+}
+
+/** 导出脱敏账本：返回 `{ ok, blob, filename }`，由调用方触发下载。 */
+export async function fetchTracesExport({ format = 'json', range = 'all', provider = '' } = {}) {
+  const path = optionalRoutePath('tracesExport')
+  if (!path) return missingRoute('tracesExport')
+  const query = new URLSearchParams({ format, range })
+  if (provider) query.set('provider', provider)
+  try {
+    const res = await resourceFetch(apiUrl(`${path}?${query.toString()}`), { method: 'GET' })
+    if (!res.ok) return { ok: false, status: res.status, code: `http_${res.status}`, message: `HTTP ${res.status}` }
+    const blob = await res.blob()
+    const disposition = res.headers.get('content-disposition') ?? ''
+    const match = /filename="([^"]+)"/.exec(disposition)
+    return { ok: true, status: res.status, blob, filename: match ? match[1] : `aigc-studio-traces.${format}` }
+  } catch (cause) {
+    return { ok: false, status: 0, code: 'network', message: String(cause?.message ?? cause) }
+  }
+}
+
+export function clearTraces() {
+  const path = optionalRoutePath('tracesClear')
+  if (!path) return missingRoute('tracesClear')
+  return request(path, { method: 'DELETE' })
+}
+
+/**
  * 私有 Worker 连接探测（POST /api/worker/probe）。
  *
  * `endpointUrl` / `token` 都可省略：地址缺省用已保存值，Token 只有探测同一地址时

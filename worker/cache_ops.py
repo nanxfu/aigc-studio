@@ -596,6 +596,7 @@ def prefetch_weights(base: str, allow_patterns, *, log=print) -> str | None:  # 
     """按白名单预拉取（ModelScope 模式下返回本地快照目录供直接加载）。"""
     from hub_download import active_model_source, hub_snapshot_download
 
+    global _LAST_DOWNLOAD_SECONDS
     source = active_model_source()
     if not allow_patterns and source != "modelscope":
         log(f"[load] 未配置 allowPatterns，跳过预下载：{base}")
@@ -605,7 +606,9 @@ def prefetch_weights(base: str, allow_patterns, *, log=print) -> str | None:  # 
         count = len(allow_patterns) if allow_patterns else 0
         log(f"[load] 预下载 {base}（源={source}，白名单 {count} 条）…")
         local_dir = hub_snapshot_download(base, allow_patterns=allow_patterns, source=source, log=log)
-        log(f"[load] 预下载完成，用时 {round(time.time() - started, 1)}s")
+        elapsed = time.time() - started
+        _LAST_DOWNLOAD_SECONDS += elapsed
+        log(f"[load] 预下载完成，用时 {round(elapsed, 1)}s")
         return local_dir if source == "modelscope" and isinstance(local_dir, str) else None
     except Exception as exc:
         # 预下载只是加速与控盘手段，失败后继续尝试直接 from_pretrained。
@@ -619,6 +622,7 @@ def prefetch_downloads(downloads: list[dict], *, log=print) -> None:  # noqa: AN
     与 ``prefetch_weights`` 一样是加速与控盘手段：单个文件失败只记录日志，
     真正的加载错误由 loader 的下载/from_pretrained 给出。
     """
+    global _LAST_DOWNLOAD_SECONDS
     if not downloads:
         return
     from hub_download import hub_file_download, hub_snapshot_download
@@ -637,4 +641,20 @@ def prefetch_downloads(downloads: list[dict], *, log=print) -> None:  # noqa: AN
                 hub_snapshot_download(repo, allow_patterns=patterns, revision=revision, log=log)
         except Exception as exc:  # noqa: BLE001 - 预下载失败不阻断，交给真实加载报错
             log(f"[load] 预下载 {repo} 失败（继续直接加载）：{_cache_short(exc)}")
-    log(f"[load] 多仓预下载完成，用时 {round(time.time() - started, 1)}s")
+    elapsed = time.time() - started
+    _LAST_DOWNLOAD_SECONDS += elapsed
+    log(f"[load] 多仓预下载完成，用时 {round(elapsed, 1)}s")
+
+
+# 本轮加载触发的权重下载累计耗时（秒）。Host 用它在性能看板上把「下载」与「加载」拆开：
+# 一旦 from_pretrained / snapshot_download 命中缓存，这个值保持 0。由 daemon 在
+# ensure_pipeline 前后读取并清零，避免跨任务串味（多任务串行时每个 job 独立计时）。
+_LAST_DOWNLOAD_SECONDS = 0.0
+
+
+def take_download_seconds() -> float:
+    """读取并清零本轮权重下载耗时（秒，保留 1 位小数）。"""
+    global _LAST_DOWNLOAD_SECONDS
+    value = round(_LAST_DOWNLOAD_SECONDS, 1)
+    _LAST_DOWNLOAD_SECONDS = 0.0
+    return value

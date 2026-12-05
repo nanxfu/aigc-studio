@@ -23,6 +23,7 @@ import '../../web/styles/chat.css'
 import '../../web/styles/import.css'
 import '../../web/styles/workshop.css'
 import '../../web/styles/onboarding.css'
+import '../../web/styles/stats.css'
 import '../../web/styles/responsive.css'
 
 import { fallbackTranslate, setLanguage } from '../../web/i18n.js'
@@ -114,6 +115,16 @@ function installApiMock(scenario, library) {
     }
     if (url.pathname === '/api/ui-state') {
       return jsonResponse({})
+    }
+    // 性能账本（设置 → 性能与统计）：场景自带汇总 / 明细替身。
+    if (url.pathname === '/api/traces/summary' && scenario.tracesSummary) {
+      return jsonResponse({ ok: true, summary: scenario.tracesSummary })
+    }
+    if (url.pathname === '/api/traces/runs' && scenario.tracesRuns) {
+      return jsonResponse({ ok: true, items: scenario.tracesRuns, total: scenario.tracesRuns.length, hasMore: false })
+    }
+    if (url.pathname === '/api/traces' && init?.method === 'DELETE') {
+      return jsonResponse({ ok: true, removed: 2 })
     }
     // 运行设置（云端算力页）：场景自带脱敏视图，未提供时回空对象让页面停在加载态。
     if (url.pathname === '/api/settings') {

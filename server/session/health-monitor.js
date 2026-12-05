@@ -21,6 +21,10 @@ export function applyHealthDetails(mgr, health) {
     ? structuredClone(health.execution_environment) : null
   if (health?.device) mgr.session.device = health.device
   if (health?.device_count != null) mgr.session.deviceCount = health.device_count
+  // 显存总量（MB）：/health.hardware.vram_total_mb 是协议 v2 的设备规格字段；
+  // 旧 daemon 没有时保持 null，看板按「未知」展示，不做推断。
+  const vramTotal = Number(health?.hardware?.vram_total_mb)
+  if (Number.isFinite(vramTotal) && vramTotal > 0) mgr.session.vramTotalMb = Math.round(vramTotal)
   if (health?.model_id) mgr.session.modelId = health.model_id
   if (health?.idle_timeout_sec) mgr.session.idleTimeoutSec = health.idle_timeout_sec
   // 远端空闲倒计时（M3.4）：只接受有限数字，异常值不覆盖上一次有效值。

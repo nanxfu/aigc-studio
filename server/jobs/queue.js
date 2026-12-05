@@ -17,7 +17,7 @@ import { runtimePlanIdentity } from '../runtime-plans.js'
 import { QueueControls } from './controls.js'
 import { runNext, executeJob, runJob, runLocalWorkshop, waitSessionReady, taskPayload, resolveReferencePayload, resolveReferenceImagesPayload, imageApiConfig, resolveCloudVendorCall, generateCloud, generateCloudVideo, generate } from './dispatcher.js'
 import { JobCancelled, isoNow } from './errors.js'
-import { stageCodeOf, progressOf, captureProvenance, remoteCapabilities, remoteBinaryEnabled, remoteEventsEnabled, remoteSupportsQuantization, remoteSupportsMesh3dTexture, artifactDirOf, artifactExtensionOf, fetchArtifacts, generateTimeoutError, generationBudgetMs, runRemoteImage, persistResult, retainedResults, finalizeCancelled } from './progress.js'
+import { stageCodeOf, progressOf, captureProvenance, remoteCapabilities, remoteBinaryEnabled, remoteEventsEnabled, remoteSupportsQuantization, remoteSupportsMesh3dTexture, artifactDirOf, artifactExtensionOf, fetchArtifacts, generateTimeoutError, generationBudgetMs, runRemoteImage, persistResult, retainedResults, finalizeCancelled, traceMetricsOf, emitRunTrace } from './progress.js'
 import { sessionStateOf } from './protocol.js'
 import { trim, dropFromPending, releaseAutoStartedSession, cleanupArtifacts } from './retention.js'
 import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf } from './scheduler.js'
@@ -265,6 +265,7 @@ export class JobQueue extends QueueControls {
       job.finishedAt = isoNow()
       job.error = null
       job.sessionState = sessionStateOf(this.session)
+      emitRunTrace(this, job, traceMetricsOf(job, []), 'canceled')
       // 等待会话的任务此刻占用串行槽位：立刻让出，后续任务不必等等待循环超时。
       // runNext 的 finally 用 `this.running === job` 守卫，不会误清掉下一个任务的占位。
       this.runningByLane.get(laneOf(job)).delete(job)

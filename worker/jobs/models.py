@@ -75,6 +75,10 @@ class Job:
     results: list = field(default_factory=list)
     error: dict | None = None
     load_seconds: float | None = None
+    # 本次任务触发的权重下载耗时（秒，缓存命中为 0）；Host 性能看板用来拆分下载 / 加载。
+    download_seconds: float | None = None
+    # 本次任务观测到的显存峰值（MB，CUDA 不可用或 torch 未加载时为 None）。
+    peak_vram_mb: int | None = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     finished_at: float | None = None

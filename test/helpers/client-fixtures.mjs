@@ -687,6 +687,54 @@ export const settingsView = {
   effectiveOnNextSession: true,
 }
 
+/** 性能账本汇总（GET /api/traces/summary）的默认替身：覆盖 KPI / 分段 / 趋势 / 排行 / 失败分布。 */
+export const tracesSummaryView = {
+  range: '30d',
+  provider: null,
+  presetId: null,
+  kpis: {
+    runs: 42, ok: 40, failed: 2, canceled: 0, successRate: 95.2,
+    sessions: 9, sessionFailed: 1, sessionSuccessRate: 88.9,
+    avgProvisionMs: 96000, medianProvisionMs: 88000, p95ProvisionMs: 184000,
+    p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200,
+    coldRate: 21.4, peakVramMb: 14100,
+    topProvider: 'salad', topPresetId: 'z-image-turbo', topPresetRuns: 18,
+  },
+  phaseBreakdown: [
+    { provider: 'salad', count: 18, queueWaitMs: 320, downloadMs: null, loadMs: 42100, inferMs: 12800, execMs: 55200, totalMs: 57400 },
+    { provider: 'kaggle', count: 24, queueWaitMs: 210000, downloadMs: null, loadMs: 0, inferMs: 9000, execMs: 9600, totalMs: 220000 },
+  ],
+  dailyTrend: [
+    { day: '2026-11-30', ok: 4, fail: 0, canceled: 0, sessions: 1, medianTotalMs: 52000 },
+    { day: '2026-12-01', ok: 6, fail: 1, canceled: 0, sessions: 2, medianTotalMs: 57400 },
+  ],
+  byProvider: [
+    { provider: 'salad', runs: 18, ok: 18, failed: 0, canceled: 0, successRate: 100, coldRate: 30, p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200, avgLoadMs: 42100, avgInferMs: 12800, peakVramMb: 14100, sessions: 5, sessionSuccessRate: 80, avgProvisionMs: 184200, p50ProvisionMs: 180000, p95ProvisionMs: 240000 },
+    { provider: 'kaggle', runs: 24, ok: 22, failed: 2, canceled: 0, successRate: 91.7, coldRate: 12.5, p50TotalMs: 220000, p95TotalMs: 260000, p50ColdMs: null, p50WarmMs: 210000, avgLoadMs: 0, avgInferMs: 9000, peakVramMb: null, sessions: 4, sessionSuccessRate: 100, avgProvisionMs: 30000, p50ProvisionMs: 28000, p95ProvisionMs: 40000 },
+  ],
+  byModel: [
+    { provider: 'salad', presetId: 'z-image-turbo', runs: 18, ok: 18, failed: 0, canceled: 0, successRate: 100, coldRate: 30, p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200, avgLoadMs: 42100, avgInferMs: 12800, peakVramMb: 14100 },
+    { provider: 'kaggle', presetId: 'sdxl-lightning', runs: 24, ok: 22, failed: 2, canceled: 0, successRate: 91.7, coldRate: 12.5, p50TotalMs: 220000, p95TotalMs: 260000, p50ColdMs: null, p50WarmMs: 210000, avgLoadMs: 0, avgInferMs: 9000, peakVramMb: null },
+  ],
+  errorDistribution: [
+    { errorCode: 'oom', type: 'run', count: 2, providers: [{ provider: 'kaggle', count: 2 }] },
+  ],
+  totalRecords: 51,
+  fileSizeBytes: 20480,
+}
+
+/** 性能账本明细（GET /api/traces/runs）的默认替身。 */
+export const tracesRunsView = [
+  {
+    v: 1, type: 'run', ts: 1796400000000, provider: 'salad', tool: 'generate', presetId: 'z-image-turbo',
+    status: 'done', coldStart: true, queueWaitMs: 320, loadMs: 42100, inferMs: 12800, totalMs: 57400, peakVramMb: 14100,
+  },
+  {
+    v: 1, type: 'session', ts: 1796390000000, provider: 'kaggle', device: 'Tesla T4', status: 'failed',
+    provisionMs: 184200, errorCode: 'queue_timeout',
+  },
+]
+
 /**
  * 全局应用设置脱敏视图（GET/POST /api/app-settings 的 settings 字段）：
  * 形状按 shared/contract.js 与 server/app-config.js 的约定固定，apiKey 永不回原文。
@@ -727,6 +775,25 @@ export async function mountSettingsDrawer(props = {}, options = {}) {
     if (path === '/api/settings' && method === 'POST' && !options.failPost) {
       const saved = options.savedView ?? view
       return { ok: true, status: 200, json: async () => ({ ok: true, settings: saved }) }
+    }
+    // 性能账本看板（设置 → 性能与统计）：默认给一份可渲染的汇总，测试可覆盖。
+    if (path === '/api/traces/summary' && method === 'GET') {
+      if (options.failTracesSummary) {
+        return { ok: false, status: 500, json: async () => ({ error: { code: 'internal_error', message: 'boom' } }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, summary: options.tracesSummary ?? tracesSummaryView }) }
+    }
+    if (path === '/api/traces/runs' && method === 'GET') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          items: options.tracesRuns ?? tracesRunsView,
+          total: (options.tracesRuns ?? tracesRunsView).length,
+          hasMore: false,
+        }),
+      }
     }
     // 独立客户端设置（创作助手模型 / 界面）：与运行设置并行读取，默认返回可用的脱敏视图。
     if (path === '/api/app-settings' && method === 'GET' && !options.failAppGet) {

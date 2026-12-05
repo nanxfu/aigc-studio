@@ -758,8 +758,56 @@ export function buildScenarios() {
     localGpuHardware: { evaluation: { profile: { shortName: 'Radeon 880M', vramGb: 10 }, tier: { badge: 'C · 轻量化入门' } } },
     localModels: { dir: 'C:/Users/creator/AppData/Roaming/aigc-studio/models', defaultDir: 'C:/Users/creator/AppData/Roaming/aigc-studio/models', customDir: '', models: [{ status: 'ready', bytes: 3.2 * 1024 ** 3 }] },
   }
+  // 性能与统计看板：真实形状的汇总 / 明细替身（与 server/traces.js 的返回口径一致）。
+  const statsSettings = {
+    kind: 'settings', tab: 'stats',
+    tracesSummary: {
+      range: '30d', provider: null, presetId: null,
+      kpis: {
+        runs: 42, ok: 40, failed: 2, canceled: 0, successRate: 95.2,
+        sessions: 9, sessionFailed: 1, sessionSuccessRate: 88.9,
+        avgProvisionMs: 96000, medianProvisionMs: 88000, p95ProvisionMs: 184000,
+        p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200,
+        coldRate: 21.4, peakVramMb: 14100, topProvider: 'salad', topPresetId: 'z-image-turbo', topPresetRuns: 18,
+      },
+      phaseBreakdown: [
+        { provider: 'salad', count: 18, queueWaitMs: 320, downloadMs: 15400, loadMs: 42100, inferMs: 12800, execMs: 55200, totalMs: 57400 },
+        { provider: 'kaggle', count: 24, queueWaitMs: 210000, downloadMs: null, loadMs: 0, inferMs: 9000, execMs: 9600, totalMs: 220000 },
+      ],
+      dailyTrend: [
+        { day: '2026-11-26', ok: 4, fail: 0, canceled: 0, sessions: 1, medianTotalMs: 52000 },
+        { day: '2026-11-27', ok: 3, fail: 1, canceled: 0, sessions: 0, medianTotalMs: 61000 },
+        { day: '2026-11-28', ok: 6, fail: 0, canceled: 0, sessions: 2, medianTotalMs: 48000 },
+        { day: '2026-11-30', ok: 5, fail: 0, canceled: 0, sessions: 2, medianTotalMs: 57400 },
+        { day: '2026-12-01', ok: 6, fail: 1, canceled: 0, sessions: 2, medianTotalMs: 63000 },
+        { day: '2026-12-02', ok: 8, fail: 0, canceled: 0, sessions: 1, medianTotalMs: 51000 },
+        { day: '2026-12-04', ok: 10, fail: 0, canceled: 0, sessions: 1, medianTotalMs: 46000 },
+      ],
+      byProvider: [
+        { provider: 'salad', runs: 18, ok: 18, failed: 0, canceled: 0, successRate: 100, coldRate: 30, p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200, avgLoadMs: 42100, avgInferMs: 12800, peakVramMb: 14100, sessions: 5, sessionSuccessRate: 80, avgProvisionMs: 184200, p50ProvisionMs: 180000, p95ProvisionMs: 240000 },
+        { provider: 'kaggle', runs: 24, ok: 22, failed: 2, canceled: 0, successRate: 91.7, coldRate: 12.5, p50TotalMs: 220000, p95TotalMs: 260000, p50ColdMs: null, p50WarmMs: 210000, avgLoadMs: 0, avgInferMs: 9000, peakVramMb: null, sessions: 4, sessionSuccessRate: 100, avgProvisionMs: 30000, p50ProvisionMs: 28000, p95ProvisionMs: 40000 },
+      ],
+      byModel: [
+        { provider: 'salad', presetId: 'z-image-turbo', runs: 18, ok: 18, failed: 0, canceled: 0, successRate: 100, coldRate: 30, p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200, avgLoadMs: 42100, avgInferMs: 12800, peakVramMb: 14100 },
+        { provider: 'kaggle', presetId: 'sdxl-lightning', runs: 24, ok: 22, failed: 2, canceled: 0, successRate: 91.7, coldRate: 12.5, p50TotalMs: 220000, p95TotalMs: 260000, p50ColdMs: null, p50WarmMs: 210000, avgLoadMs: 0, avgInferMs: 9000, peakVramMb: null },
+      ],
+      errorDistribution: [
+        { errorCode: 'oom', type: 'run', count: 2, providers: [{ provider: 'kaggle', count: 2 }] },
+      ],
+      totalRecords: 51,
+      fileSizeBytes: 20480,
+    },
+    tracesRuns: [
+      { v: 1, type: 'run', ts: 1796400000000, provider: 'salad', tool: 'generate', presetId: 'z-image-turbo', status: 'done', coldStart: true, queueWaitMs: 320, downloadMs: 15400, loadMs: 42100, inferMs: 12800, totalMs: 57400, peakVramMb: 14100 },
+      { v: 1, type: 'session', ts: 1796390000000, provider: 'kaggle', device: 'Tesla T4', status: 'failed', provisionMs: 184200, errorCode: 'queue_timeout' },
+      { v: 1, type: 'run', ts: 1796380000000, provider: 'kaggle', tool: 'generate', presetId: 'sdxl-lightning', status: 'failed', coldStart: false, loadMs: 0, inferMs: 0, totalMs: 4000, errorCode: 'oom' },
+    ],
+  }
   return {
     'settings-assistant': assistantSettings,
+    'settings-stats': statsSettings,
+    'settings-stats-dark': { ...statsSettings, dark: true },
+    'settings-stats-en': { ...statsSettings, lang: 'en' },
     'settings-assistant-dark': { ...assistantSettings, dark: true },
     'settings-assistant-en': { ...assistantSettings, lang: 'en' },
     'settings-assistant-empty': { ...assistantSettings, appSettings: { llm: { provider: 'openai', configured: false } } },

@@ -167,6 +167,12 @@ export const ROUTES = {
   // SDXL 家族共享 ControlNet Union ProMax 权重的按需准备（下载 / 校验 / 状态）。
   localGpuControlNet: { method: 'GET', path: '/api/local-gpu/controlnet' },
   localGpuControlNetAction: { method: 'POST', path: '/api/local-gpu/controlnet' },
+  // 本地性能账本（跨工作区）：看板汇总 / 分页明细 / 脱敏导出 / 清空。
+  // 同一 path 一条路由，handler 内按 method 分发（GET 汇总、DELETE 清空）。
+  tracesSummary: { method: 'GET', path: '/api/traces/summary' },
+  tracesRuns: { method: 'GET', path: '/api/traces/runs' },
+  tracesExport: { method: 'GET', path: '/api/traces/export' },
+  tracesClear: { method: 'DELETE', path: '/api/traces' },
 }
 
 /** 客户端请求用的相对路径（与改造前 `request('imagen-api/state')` 完全同形）。 */

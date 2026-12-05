@@ -20,6 +20,8 @@ export const TELEMETRY_EVENTS = Object.freeze([
   'app_launch',
   'generate_done',
   'generate_fail',
+  'session_ready',
+  'session_fail',
   'workshop_op',
   'provider_configured',
   'mcp_call',

@@ -191,6 +191,8 @@ class JobProtocolTest(DaemonUnitTest):
         self.assertIsNone(payload["results"])
         self.assertIsNone(payload["error"])
         self.assertIsNone(payload["load_seconds"])
+        self.assertIsNone(payload["download_seconds"])
+        self.assertIsNone(payload["peak_vram_mb"])
         self.assertEqual(payload["job_id"], job.job_id)
         self.assertEqual(payload["phase"], "queued")
 
@@ -312,6 +314,19 @@ class JobProtocolTest(DaemonUnitTest):
         self.assertEqual(d.STATE.jobs_done, 2)
         self.assertIsNone(job.error)
         self.assertLogContains("完成：2 张")
+
+    def test_record_resources_reports_download_and_peak_vram(self) -> None:
+        """性能看板的分段字段：下载耗时 / 显存峰值经 /job 透传；None 不覆盖已有值。"""
+        job, _ = self.submit()
+        d.JOB_STORE.record_resources(job, download_seconds=12.5, peak_vram_mb=9123)
+        payload = d.JOB_STORE.payload(job)
+        self.assertEqual(payload["download_seconds"], 12.5)
+        self.assertEqual(payload["peak_vram_mb"], 9123)
+        # 只更新显存、不传下载耗时：已有下载值保留，不被 None 清掉。
+        d.JOB_STORE.record_resources(job, peak_vram_mb=9800)
+        payload = d.JOB_STORE.payload(job)
+        self.assertEqual(payload["download_seconds"], 12.5)
+        self.assertEqual(payload["peak_vram_mb"], 9800)
 
     def test_execute_job_failure_records_error(self) -> None:
         job, _ = self.submit()

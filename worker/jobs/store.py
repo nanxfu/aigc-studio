@@ -110,6 +110,8 @@ class JobStore:
                 "created_at": iso_time(job.created_at),
                 "updated_at": iso_time(job.updated_at),
                 "load_seconds": job.load_seconds,
+                "download_seconds": job.download_seconds,
+                "peak_vram_mb": job.peak_vram_mb,
                 "results": list(job.results) if job.status == JOB_STATUS_DONE else None,
                 "error": dict(job.error) if job.error else None,
             }
@@ -263,6 +265,15 @@ class JobStore:
     def record_loaded(self, job: Job, load_seconds: float) -> None:
         with self._lock:
             job.load_seconds = load_seconds
+            job.updated_at = self._clock()
+
+    def record_resources(self, job: Job, *, download_seconds=None, peak_vram_mb=None) -> None:
+        """记录本次任务的分段资源开销（下载耗时 / 显存峰值）；None 表示不可用，不覆盖已有值。"""
+        with self._lock:
+            if download_seconds is not None:
+                job.download_seconds = download_seconds
+            if peak_vram_mb is not None:
+                job.peak_vram_mb = int(peak_vram_mb)
             job.updated_at = self._clock()
 
     def clear_reference(self, job: Job) -> None:

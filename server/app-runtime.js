@@ -35,6 +35,7 @@ import { createWorkspaceSwitcher } from './workspace-switch.js'
 import { SessionManager } from './session.js'
 import { createSettingsStore } from './settings.js'
 import { createTelemetry } from './telemetry.js'
+import { createTraceLedger } from './traces.js'
 import { createUpdateChecker } from './update-check.js'
 import { createSessionBridge } from './app-session-bridge.js'
 
@@ -151,6 +152,39 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     log,
   })
   const trackTelemetry = (event, props) => telemetry.track(event, props)
+  // 本地性能账本（跨工作区）：与匿名遥测同源事件，但无条件落盘；
+  // 关闭遥测只停止上报，本地看板数据不受影响。
+  // 落盘根目录必须脱离工作区：用 appConfig 的系统数据目录（生产 standalone 恒有值）。
+  // appConfig 缺失（测试替身 / 嵌入且未注入 app-config）时根为空串，账本自动禁用——
+  // 绝不能让测试写进开发者的 %APPDATA% 或仓库源码树。
+  const traces = extra.traces ?? createTraceLedger({
+    root: appConfig?.root ?? '',
+    log,
+  })
+  /** 会话 / 任务埋点统一入口：先写本地账本，再按需上报精简遥测。 */
+  const onTrace = (event) => {
+    if (!event || typeof event !== 'object') return
+    if (event.type === 'session') {
+      void traces.recordSession(event)
+      if (event.status === 'failed') {
+        trackTelemetry('session_fail', {
+          provider: event.provider ?? '',
+          provisionMs: event.provisionMs ?? 0,
+          errorCode: event.errorCode || 'unknown',
+        })
+      } else {
+        trackTelemetry('session_ready', {
+          provider: event.provider ?? '',
+          device: event.device ?? '',
+          vramTotalMb: event.vramTotalMb ?? 0,
+          provisionMs: event.provisionMs ?? 0,
+          coldStart: event.coldStart === true,
+        })
+      }
+      return
+    }
+    void traces.recordRun(event)
+  }
   const runtimeEnvironment = extra.runtimeEnvironment ?? createRuntimeEnvironment({
     root: appConfig?.root ?? '', modelsDir: () => localModels.effectiveDir(), getSession: () => remoteSession,
   })
@@ -208,6 +242,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       inspectRuntimeEnvironment: (provider, model) => runtimeEnvironment.inspect(provider, model),
       getRuntimeEnvironment: (provider, modelId) => runtimeEnvironment.snapshot(provider, modelId),
       allowInsecureEndpoint: config.imageApiAllowInsecure === true || process.env.AIGC_STUDIO_IMAGE_API_DEV === '1',
+      onTrace,
     },
     // 每次启动会话前读取最新合并设置（工作台修改后无需重启服务即可在下次唤醒生效）。
     // Kaggle 相关调用统一经传输层分发：cli / direct 同形状，SessionManager 状态机不感知差异。
@@ -265,6 +300,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       getImageApiConfig: () => appConfig?.getImageApiConfig?.() ?? null,
       imageModelCatalog,
       onJobTelemetry: trackTelemetry,
+      onTrace,
       inspectRuntimeEnvironment: (provider, model) => runtimeEnvironment.inspect(provider, model),
       getRuntimeEnvironment: (provider, modelId) => runtimeEnvironment.snapshot(provider, modelId),
     },
@@ -679,7 +715,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     kaggleLogin, kaggleTransport, localGpuSetup, localModels, localSession,
     localWorkshop, log, loras, probes, queue, remoteSession, runtimeEnvironment,
     selectedSession, session, settings, statePayload, telemetry, toolRegistry,
-    trackTelemetry, updateChecker, updateOwner, workspaceManager, workspaceSwitcher,
+    trackTelemetry, traces, onTrace, updateChecker, updateOwner, workspaceManager, workspaceSwitcher,
     workspaceView, llm,
   }
 }

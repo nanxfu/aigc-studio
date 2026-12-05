@@ -141,6 +141,9 @@ export class SessionManager {
       trustedTunnelDomains: [],
       ...options,
     }
+    // 性能埋点回调（可选）：由装配层注入，写本地账本 / 上报匿名遥测。
+    // 缺省为 null，会话状态机在测试与离线场景下不产生任何额外 I/O。
+    this.onTrace = typeof this.options.onTrace === 'function' ? this.options.onTrace : null
     // 字段初始值来自 state.js，但仍挂在实例上（测试直接断言这些字段）。
     Object.assign(this, createSessionFields(this.options))
     // 轮询单飞表：同一轮询上一拍还在飞时复用同一个 Promise（见 singleFlight）。
@@ -384,12 +387,46 @@ export class SessionManager {
   transition(nextState, { phase = undefined, elapsedMs = undefined } = {}) {
     const from = this.session.state
     const fromPhase = this.session.phase ?? null
+    // 唤醒计时起点：从「从未启动 / 上次结束」进入 provisioning 的第一拍开始记，
+    // 后续 connecting / warming 不重置；stop 重置整个 session 时随之清零。
+    if (nextState === 'provisioning' && !this.session.provisionStartedAt) {
+      this.session.provisionStartedAt = Date.now()
+    }
     this.session.state = nextState
     if (phase !== undefined) this.session.phase = phase ?? null
     const toPhase = this.session.phase ?? null
     // 状态与阶段都没变时不重复记（同一拍重复调用 transition 不应刷屏）。
     if (from === nextState && fromPhase === toPhase) return
     this.logTransition(from, nextState, { fromPhase, phase: toPhase, elapsedMs })
+    if (nextState === 'ready') this.emitSessionTrace('done')
+  }
+
+  /**
+   * 写一条唤醒埋点（每个 provision 轮次只记一次）。
+   *
+   * 本地账本与云端遥测共用同一份脱敏结构；关闭匿名遥测只影响上报，本地照常记录。
+   */
+  emitSessionTrace(status) {
+    if (!this.onTrace || this.session.sessionTraceEmitted) return
+    if (!['ready', 'provisioning', 'connecting', 'warming', 'error'].includes(this.session.state)) return
+    const startedAt = Number(this.session.provisionStartedAt) || 0
+    const provisionMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : null
+    this.session.sessionTraceEmitted = true
+    const snapshot = this.snapshot()
+    try {
+      this.onTrace({
+        type: 'session',
+        provider: snapshot.provider ?? this.provider.id,
+        device: snapshot.device ?? '',
+        vramTotalMb: snapshot.vramTotalMb ?? null,
+        status,
+        provisionMs,
+        coldStart: true,
+        errorCode: snapshot.error?.code ?? '',
+      })
+    } catch (error) {
+      this.log.debug('会话埋点写入失败（忽略）', logText(error?.message ?? error, 200))
+    }
   }
 
   /** 只记一条跃迁日志：用于 `this.session` 被整体替换（stop 清理 / restore 接管记录）的场景。 */
@@ -1486,6 +1523,7 @@ export class SessionManager {
     this.log.warn(
       `fail code=${code} from=${from} elapsedMs=${Math.max(0, Math.round(elapsedMs))} message=${logText(text)}`,
     )
+    this.emitSessionTrace('failed')
     // 记录保留：失败/超时后远端 Kernel 可能仍在运行，下次启动 restore() 才能据此清理。
     this.persistSession({ force: true })
     // 失败时远端可能仍在运行（push 超时 / 隧道超时后 Kernel 还活着）：尽力通知它退出，

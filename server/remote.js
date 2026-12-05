@@ -351,6 +351,10 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
           status: 'ok',
           model_id: last.model_id,
           load_seconds: last.load_seconds,
+          // 协议扩展（可选）：Worker 单列下载耗时与显存峰值；旧 daemon 缺字段时为 undefined，
+          // 调用方按 null 处理，不影响既有行为。
+          download_seconds: last.download_seconds,
+          peak_vram_mb: last.peak_vram_mb,
           results,
         }
       }

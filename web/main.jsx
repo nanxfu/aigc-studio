@@ -26,6 +26,7 @@ import './styles/chat.css'
 import './styles/import.css'
 import './styles/workshop.css'
 import './styles/onboarding.css'
+import './styles/stats.css'
 import './styles/responsive.css'
 
 import { detectPreferredLang } from '../shared/locale.js'

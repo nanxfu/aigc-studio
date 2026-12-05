@@ -49,6 +49,7 @@ import {
   normalizeWorkshopOp,
 } from './validator.js'
 import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeWorkshopResults, providerGateOf, SESSION_STAGE, sessionStateOf, usesPresetTool } from './protocol.js'
+import { emitRunTrace, traceMetricsOf } from './progress.js'
 
 
 export async function runNext(queue, targetLane) {
@@ -109,6 +110,12 @@ export async function executeJob(queue, job) {
       if (retrying) {
         queue.log.info(`job_retry jobId=${job.id} code=${failure.code} attempt=${job.attempt}/${job.maxAttempts}`)
       } else {
+        // 性能账本：只有最终失败才记（瞬态重试在上面的分支已跳过），
+        // 手动关机折叠出的 stopped 单独记为 canceled，与看板状态口径一致。
+        try {
+          const metrics = traceMetricsOf(job, [], { startedAt: job.startedAt ? Date.parse(job.startedAt) : null })
+          if (metrics) emitRunTrace(queue, job, metrics, failure.code === 'stopped' ? 'canceled' : 'failed')
+        } catch {}
         // 用户手动关机会把底层 session_absent / session_timeout 折叠成 stopped：
         // 单独记一条 canceled_by_stop，便于在 Host 日志里区分「关机取消」和「真实失败」。
         if (failure.code === 'stopped') {
@@ -119,6 +126,7 @@ export async function executeJob(queue, job) {
             provider: job.provider ?? '',
             presetId: job.presetId ?? '',
             errorCode: failure.code ?? 'unknown',
+            elapsedMs: job.startedAt ? Math.max(0, Date.now() - Date.parse(job.startedAt)) : 0,
             source: job.source ?? 'studio',
           })
         }

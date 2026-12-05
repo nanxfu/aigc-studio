@@ -321,10 +321,33 @@ export async function runRemoteImage(queue, job, payload, { endpoint, token, tot
     active = false
     stream?.close()
   }
+  applyRemoteMetrics(job, response)
   if (queue.disposed) {
     throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
   }
   return response
+}
+
+/**
+ * 把 `/job` 快照里的可选性能字段写进 job（供看板与云端遥测取用）。
+ *
+ * 全部字段都是向后兼容的可选扩展：旧 Worker 不回报时保持默认（加载 0 / 下载 undefined / 显存 null），
+ * 非法值（负值 / NaN）一律忽略，绝不让脏数据污染聚合。
+ */
+export function applyRemoteMetrics(job, response) {
+  if (!job || typeof job !== 'object') return job
+  // Worker 回报的模型加载耗时（秒）：热机复用管线为 0，冷加载时用于区分冷启首图。
+  const loadSeconds = Number(response?.load_seconds)
+  if (Number.isFinite(loadSeconds) && loadSeconds >= 0) job.loadSeconds = loadSeconds
+  // 下载耗时（协议扩展，缓存命中为 0）：与加载耗时分开记账，看板据此拆出「下载」段。
+  if (response?.download_seconds !== undefined && response?.download_seconds !== null) {
+    const downloadSeconds = Number(response.download_seconds)
+    if (Number.isFinite(downloadSeconds) && downloadSeconds >= 0) job.downloadSeconds = downloadSeconds
+  }
+  // 显存峰值（协议 v2 可选字段，旧 Worker 缺省时保持 null）。
+  const peakVram = Number(response?.peak_vram_mb ?? response?.gpu_memory?.max_allocated_mb)
+  if (Number.isFinite(peakVram) && peakVram > 0) job.peakVramMb = Math.round(peakVram)
+  return job
 }
 
 
@@ -344,6 +367,8 @@ export async function persistResult(queue, job, results, { startedAt, modelId })
   job.error = null
   job.stage = '完成'
   job.sessionState = queue.session.snapshot().state
+  const metrics = traceMetricsOf(job, results, { startedAt })
+  emitRunTrace(queue, job, metrics, 'done')
   queue.options.onJobTelemetry?.('generate_done', {
     tool: job.tool ?? 'generate',
     provider: job.provider ?? '',
@@ -351,8 +376,83 @@ export async function persistResult(queue, job, results, { startedAt, modelId })
     device: job.device ?? '',
     count: job.output?.images?.length ?? job.params?.count ?? 1,
     seconds: job.seconds ?? 0,
+    coldStart: metrics.coldStart,
+    queueWaitMs: metrics.queueWaitMs,
+    downloadMs: metrics.downloadMs,
+    loadMs: metrics.loadMs,
+    inferMs: metrics.inferMs,
+    totalMs: metrics.totalMs,
+    peakVramMb: metrics.peakVramMb,
     source: job.source ?? 'studio',
   })
+}
+
+/** 写一条本地性能账本记录（云端遥测由 onJobTelemetry 另行裁剪上报）。 */
+export function emitRunTrace(queue, job, metrics, status) {
+  if (typeof queue.options.onTrace !== 'function') return
+  try {
+    queue.options.onTrace({
+      type: 'run',
+      provider: job.provider ?? '',
+      vendor: job.vendor ?? '',
+      tool: job.tool ?? 'generate',
+      presetId: job.presetId ?? '',
+      variantId: job.variantId ?? '',
+      device: job.device ?? '',
+      width: job.params?.width ?? null,
+      height: job.params?.height ?? null,
+      steps: job.params?.steps ?? null,
+      count: job.output?.images?.length ?? job.params?.count ?? 1,
+      status,
+      coldStart: metrics.coldStart === true,
+      queueWaitMs: metrics.queueWaitMs,
+      downloadMs: metrics.downloadMs,
+      loadMs: metrics.loadMs,
+      inferMs: metrics.inferMs,
+      execMs: metrics.execMs,
+      totalMs: metrics.totalMs,
+      peakVramMb: metrics.peakVramMb,
+      source: job.source ?? 'studio',
+      errorCode: job.error?.code ?? '',
+    })
+  } catch {}
+}
+
+/**
+ * 任务分段耗时（看板与云端遥测共用同一口径）。
+ *
+ * - queueWaitMs：入队 → 真正开始执行（含等待会话就绪）；
+ * - loadMs：Worker 本次回报的模型加载耗时；缺省 0（热机复用）；
+ * - inferMs：results[].seconds 求和，不含下载 / 加载 / 回传；
+ * - execMs：开始执行 → 产物落盘；totalMs：入队 → 产物落盘；
+ * - coldStart：loadMs > 1000 视为冷加载首图；下载阶段尚未单列，先按加载口径判断。
+ */
+export function traceMetricsOf(job, results = [], { startedAt = null } = {}) {
+  const createdAt = Date.parse(job.createdAt ?? '')
+  const executionStartedAt = Number.isFinite(startedAt) ? startedAt : Date.parse(job.startedAt ?? '')
+  const finishedAt = Date.now()
+  const loadMs = Number.isFinite(job.loadSeconds) ? Math.round(job.loadSeconds * 1000) : 0
+  const downloadMs = Number.isFinite(job.downloadSeconds) ? Math.round(job.downloadSeconds * 1000) : null
+  const inferSeconds = Array.isArray(results)
+    ? results.reduce((sum, item) => sum + (Number.isFinite(Number(item?.seconds)) ? Number(item.seconds) : 0), 0)
+    : 0
+  const inferMs = Math.round(inferSeconds * 1000)
+  const execMs = Number.isFinite(executionStartedAt) ? Math.max(0, finishedAt - executionStartedAt) : null
+  const totalMs = Number.isFinite(createdAt) ? Math.max(0, finishedAt - createdAt) : execMs
+  const queueWaitMs = Number.isFinite(createdAt) && Number.isFinite(executionStartedAt)
+    ? Math.max(0, executionStartedAt - createdAt)
+    : null
+  return {
+    queueWaitMs,
+    downloadMs,
+    loadMs,
+    inferMs,
+    execMs,
+    totalMs,
+    peakVramMb: Number.isFinite(job.peakVramMb) ? job.peakVramMb : null,
+    // 冷启动口径：模型需要冷加载（>1s）或本次触发了权重下载。
+    coldStart: loadMs > 1000 || (Number.isFinite(downloadMs) && downloadMs > 0),
+  }
 }
 
 
@@ -388,6 +488,7 @@ export async function finalizeCancelled(queue, job, { startedAt = null, results 
   job.stage = '已取消'
   job.error = null
   job.sessionState = sessionStateOf(queue.session)
+  emitRunTrace(queue, job, traceMetricsOf(job, completed, { startedAt }), 'canceled')
   // 只记结构化摘要（jobId/张数），不记 prompt / negativePrompt 正文。
   queue.log.info(
     `job_cancelled jobId=${job.id} disposition=cooperative images=${job.output?.images?.length ?? 0} ` +

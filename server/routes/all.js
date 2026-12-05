@@ -33,6 +33,7 @@ import { createRuntimePlanRoutes } from './runtime-plans.js'
 import { createSaladRoutes } from './salad.js'
 import { createSessionRoutes } from './session.js'
 import { createSettingsRoutes } from './settings.js'
+import { createTraceRoutes } from './traces.js'
 import { createUiStateRoutes } from './ui-state.js'
 import { createUpdateRoutes } from './update.js'
 import { createWorkerRoutes } from './worker.js'
@@ -69,6 +70,7 @@ export function registerAllRoutes({
   updateChecker,
   updateOwner,
   trackTelemetry,
+  traces,
   log,
 }) {
   return [
@@ -112,6 +114,8 @@ export function registerAllRoutes({
     ...createInspirationRoutes({ log, cacheFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspirations.json') : undefined }),
     // 运行设置：GET 读脱敏视图 / POST 保存覆盖项（hfToken 只回布尔与来源）。
     ...createSettingsRoutes({ settings, session, log, onTelemetry: trackTelemetry }),
+    // 本地性能账本：设置抽屉「性能与统计」看板的汇总 / 明细 / 导出 / 清空。
+    ...createTraceRoutes({ traces, log }),
     // 工作台界面状态：GET 读归一化视图 / POST 合并白名单字段（同一 path、method 分发）。
     ...createUiStateRoutes({ ctx, log }),
     // 创作助手对话历史：GET 读 / POST 写 `<workspace>/.aigc-studio/chat.json`（跨重启保留）。

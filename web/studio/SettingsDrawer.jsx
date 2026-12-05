@@ -22,6 +22,8 @@ import { SettingsLlmSection, SettingsUiSection } from './settings/SettingsAppSec
 import { SettingsForm } from './settings/SettingsForm.jsx'
 import { SettingsLocalModelsSection } from './settings/SettingsLocalModelsSection.jsx'
 import { SettingsUpdateSection } from './settings/SettingsUpdateSection.jsx'
+import { SettingsStatsSection } from './settings/stats/SettingsStatsSection.jsx'
+import { StatsWideModal } from './settings/stats/StatsWideModal.jsx'
 import { formatText } from '../logic/format.js'
 import { normalizeLocalGpuView } from '../logic/localGpu.js'
 import {
@@ -53,6 +55,7 @@ import {
 const SETTINGS_TABS = [
   { id: 'assistant', icon: 'sparkles', labelKey: 'settings.nav.assistant' },
   { id: 'compute', icon: 'sliders', labelKey: 'settings.nav.compute' },
+  { id: 'stats', icon: 'clock', labelKey: 'settings.nav.stats' },
   { id: 'local-models', icon: 'folder', labelKey: 'settings.nav.localModels' },
   { id: 'appearance', icon: 'sun', labelKey: 'settings.nav.appearance' },
   { id: 'update', icon: 'download', labelKey: 'settings.nav.update' },
@@ -133,6 +136,11 @@ export function SettingsDrawer(props) {
   const [localGpuProbing, setLocalGpuProbing] = React.useState(false)
   const [localGpuTuningResetting, setLocalGpuTuningResetting] = React.useState(false)
   const [localGpuHardware, setLocalGpuHardware] = React.useState(null)
+  const [statsView, setStatsView] = React.useState(null)
+  const [statsWideOpen, setStatsWideOpen] = React.useState(false)
+  const [statsRefreshKey, setStatsRefreshKey] = React.useState(0)
+  const statsWideOpenerRef = React.useRef(null)
+  const reportStats = React.useCallback((state) => setStatsView(state), [])
   const refreshLocalGpuState = React.useCallback(async () => {
     try {
       const next = await fetchLocalGpuConfig()
@@ -446,6 +454,9 @@ export function SettingsDrawer(props) {
   }
 
   function requestClose() {
+    // 宽屏性能弹层叠在设置之上时，Esc / 遮罩点击只关弹层（由它自己的焦点陷阱处理），
+    // 不能顺带把整个设置抽屉也关掉。
+    if (statsWideOpen) return
     if (saveLockRef.current || anySaving || Object.values(auxiliaryRef.current).some(state => state.busy) || exiting) return
     if (closeRequested) { keepEditing(); return }
     if (hasUnsavedChanges) setCloseRequested(true)
@@ -629,6 +640,7 @@ export function SettingsDrawer(props) {
   const tabDirty = {
     assistant: assistantDirty,
     compute: computeDirty || workerDirty || imageApiDirty || saladDirty,
+    stats: false,
     'local-models': auxiliary['local-models']?.dirty,
     appearance: false,
     update: auxiliary.update?.dirty,
@@ -795,6 +807,19 @@ export function SettingsDrawer(props) {
               </>
             ) : null}
 
+            {activeTab === 'stats' ? (
+              <SettingsStatsSection
+                t={t}
+                refreshKey={statsRefreshKey}
+                telemetryEnabled={uiForm ? uiForm.telemetryEnabled !== false : true}
+                onView={reportStats}
+                onOpenWide={(event) => {
+                  statsWideOpenerRef.current = event?.currentTarget ?? null
+                  setStatsWideOpen(true)
+                }}
+              />
+            ) : null}
+
             {activeTab === 'appearance' ? (
               <SettingsUiSection
                 t={t}
@@ -898,6 +923,21 @@ export function SettingsDrawer(props) {
           ) : null}
         </div>
       </div>
+      {statsWideOpen && activeTab === 'stats' ? (
+        <StatsWideModal
+          t={t}
+          summary={statsView?.summary ?? null}
+          range={statsView?.range ?? '30d'}
+          provider={statsView?.provider ?? ''}
+          telemetryEnabled={uiForm ? uiForm.telemetryEnabled !== false : true}
+          onClose={() => setStatsWideOpen(false)}
+          onCleared={() => {
+            setStatsRefreshKey((key) => key + 1)
+          }}
+          showToast={ui && typeof ui.showToast === 'function' ? ui.showToast : null}
+          returnFocusRef={statsWideOpenerRef}
+        />
+      ) : null}
     </div>
   )
 }

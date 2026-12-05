@@ -2306,6 +2306,36 @@ def _finish_job(job: Job, status: str, error: dict | None = None) -> None:
         STATE.last_active = now
 
 
+def _record_job_resources(job: Job) -> None:
+    """记录本次任务的分段资源开销：权重下载耗时与显存峰值。
+
+    - ``download_seconds``：本轮加载触发的权重下载累计耗时（缓存命中为 0），
+      由 :func:`cache_ops.take_download_seconds` 读取后清零，避免跨任务串味；
+    - ``peak_vram_mb``：只读已加载 torch 的 ``max_allocated_mb``（加载成功后已重置），
+      CUDA 不可用 / torch 未加载时为 None，Host 按「未知」展示。
+
+    两者都是 best-effort：读取失败只记日志，绝不影响任务成败或产物。
+    """
+    try:
+        from cache_ops import take_download_seconds
+
+        download_seconds = take_download_seconds()
+    except Exception as exc:  # noqa: BLE001 - 观测口径不能影响任务
+        download_seconds = None
+        log(f"[perf] 读取下载耗时失败（忽略）：{short(exc)}")
+    peak_vram_mb = None
+    try:
+        memory = gpu_memory_payload()
+        if isinstance(memory, dict) and memory.get("max_allocated_mb") is not None:
+            peak_vram_mb = int(memory["max_allocated_mb"])
+    except Exception as exc:  # noqa: BLE001 - 同上
+        log(f"[perf] 读取显存峰值失败（忽略）：{short(exc)}")
+    try:
+        JOB_STORE.record_resources(job, download_seconds=download_seconds, peak_vram_mb=peak_vram_mb)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[perf] 写入分段资源失败（忽略）：{short(exc)}")
+
+
 # ── 高清放大（tool=upscale）：模型句柄与结果组装 ────────────────────────────
 
 
@@ -2883,6 +2913,7 @@ def execute_job(job: Job) -> None:
             )
         pipe, load_seconds = ensure_pipeline(job.pipeline)
         JOB_STORE.record_loaded(job, load_seconds)
+        _record_job_resources(job)
         _set_job_phase(job, "running")
         with STATE_LOCK:
             STATE.last_active = time.time()

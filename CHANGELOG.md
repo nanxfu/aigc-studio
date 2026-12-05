@@ -2,6 +2,17 @@
 
 ## 未发布
 
+### 性能埋点、本地账本与设置页数据看板（2026-12-05）
+
+- 新增 `server/traces.js`：跨工作区追加写入 `%APPDATA%\aigc-studio\traces\runs.jsonl`，只保留白名单脱敏字段（prompt / 参考图 / 路径 / Token 一律在入口丢弃）；10 MB 滚动归档 `runs-YYYYMM.jsonl` 并只留最近 3 个归档；异步写失败静默记 debug，不影响出图主流程。
+- `SessionManager` 在进入 `provisioning` 时开始计时、`ready` / `error` 时落一条 `session` 事件（含唤醒耗时、设备、显存总量与错误码）；`JobQueue` 在任务终态（done / failed / canceled）落 `run` 事件（排队 / 下载 / 加载 / 推理 / 总耗时、冷启标识、显存峰值）。
+- 新增 `/api/traces/summary`（KPI、分段耗时、每日趋势、Provider / 模型排行、失败分布）、`/api/traces/runs`（分页明细）、`/api/traces/export`（JSON / CSV 脱敏导出）、`DELETE /api/traces`（清空）。
+- 设置抽屉新增「性能与统计」页签：4 张 KPI 卡、纯 SVG 分段堆叠条与双轨趋势图、常用组合排行、空态引导；「展开宽屏视图」弹层提供 Provider × 模型对比矩阵（可排序）、失败诊断分布、可筛选 / 分页的最近运行明细、导出与清空二次确认。图表只用 CSS 变量配色，浅 / 深色主题与 `prefers-reduced-motion` 自动适配。
+- 匿名遥测白名单新增 `session_ready` / `session_fail`；`generate_done` 增补分段字段、`generate_fail` 增补 `elapsedMs`；关闭遥测只停止上报，本地账本照常记录。
+- `site/functions/schema.sql` 补齐唤醒 P50/P95 / 成功率、冷 vs 热分段拆解、唤醒与生图失败错误码排行等 D1 聚合 SQL。
+- Worker 可选单列 `download_seconds`（本轮权重下载累计耗时，缓存命中为 0）与 `peak_vram_mb`（`max_allocated_mb`）；Host 缺省回退 `null`，看板据此把「下载」与「加载」拆开。
+- 验证：新增 `test/traces.mjs`（13）、`test/traces-route.mjs`（1）、`test/traces-wiring.mjs`（4）、`test/stats-logic.mjs`（10）、`test/check-client-stats.mjs`（7）与真实浏览器 `test/browser-stats-check.mjs`（5，浅色 / 深色 / 英文 / 宽屏 Esc 焦点 / 清空确认）；Host 67/67、地方前端生产构建与官网 `npm run build` 通过、Worker 816 项与契约 15/15 通过。客户端整组 43/44，唯一失败 `image-tool.mjs` 来自本次工作之外、既有的 `shared/models.generated.js` hiresFix 未提交改动。
+
 ### 高分辨率生图基础与画幅/档位解耦（2026-12-04）
 
 - 15 款本地模型新增统一的 `sizeRange`（长边、总像素与对齐步长）和 `recommendedMaxPixels`；生成阶段再与全部已登记 runtime plan 取交集为 `executionSizeRange`，公开预设、Host、本机 bridge 与 Worker 契约共用同一份可执行边界。

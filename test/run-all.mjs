@@ -109,6 +109,12 @@ const hostGroup = [
   'updater-main.mjs',
   'app-settings-update.mjs',
   'telemetry.mjs',
+  // 性能埋点本地账本：写入 / 脱敏 / 聚合 / 滚动归档 / 导出清空 / 路由。
+  'traces.mjs',
+  'traces-route.mjs',
+  'traces-wiring.mjs',
+  // 真实浏览器（Edge / Chromium）看板渲染回归；无浏览器时用例内部 SKIP。
+  'browser-stats-check.mjs',
   'onboarding-host.mjs',
   'locale-detection.mjs',
 ]
@@ -116,7 +122,7 @@ const hostGroup = [
 const contractGroup = ['check-contract.mjs', 'check-variants.mjs', 'check-runtime-plans.mjs', 'generation-size.mjs', 'tool-specs.mjs', 'agent-batch.mjs']
 
 /** client 组里非 check-client-* 的固定条目（顺序与旧 test:client 一致）。 */
-const clientTail = ['image-tool.mjs', 'reference.mjs', 'image-tool-render.mjs', 'outpaint.mjs', 'chat-timeline.mjs', 'import-client.mjs', 'render-harness.mjs', 'lineage.mjs', 'logs-diagnostics.mjs']
+const clientTail = ['image-tool.mjs', 'reference.mjs', 'image-tool-render.mjs', 'outpaint.mjs', 'chat-timeline.mjs', 'import-client.mjs', 'render-harness.mjs', 'lineage.mjs', 'logs-diagnostics.mjs', 'stats-logic.mjs']
 
 /** worker 组：Python 执行端测试（原 test/remote/run.py，改名后为 test/worker/run.py）。 */
 const workerGroup = [{ command: PYTHON, args: [join('test', 'worker', 'run.py')], name: 'test/worker/run.py' }]
