@@ -9,15 +9,21 @@ import React from 'react'
 
 import { fetchTracesSummary } from '../../../api/resources.js'
 import {
+  errorRowsOf,
+  errorKeyOf,
+  failureTone,
   formatBytes,
   formatDurationMs,
   formatPercent,
   isSummaryEmpty,
+  presetLabelOf,
+  providerOptionsOf,
   rankRowsOf,
   rateTone,
   trendPointsOf,
 } from '../../../logic/stats.js'
-import { StatsPhaseBars, StatsTrendChart, providerLabelOf } from './StatsCharts.jsx'
+import { Icon } from '../../icons.jsx'
+import { StatsErrorBars, StatsPhaseBars, StatsTrendChart, providerLabelOf } from './StatsCharts.jsx'
 
 const RANGES = ['7d', '30d', '90d', 'all']
 
@@ -39,6 +45,7 @@ export function SettingsStatsSection({
   const [provider, setProvider] = React.useState('')
   const [status, setStatus] = React.useState('loading')
   const [summary, setSummary] = React.useState(null)
+  const [unfiltered, setUnfiltered] = React.useState(null)
   const [error, setError] = React.useState(null)
   const [reloadKey, setReloadKey] = React.useState(0)
 
@@ -50,6 +57,8 @@ export function SettingsStatsSection({
       if (!alive) return
       if (result?.ok && result.data?.summary) {
         setSummary(result.data.summary)
+        // 未过滤时这份汇总本身就是候选来源，省掉下面那次重复请求。
+        if (!provider) setUnfiltered(result.data.summary)
         setStatus('ready')
         return
       }
@@ -63,16 +72,34 @@ export function SettingsStatsSection({
     }
   }, [range, provider, reloadKey, refreshKey])
 
+  // 候选来源：筛选生效后，另取一份同范围、不带 provider 的汇总喂下拉框；
+  // 未过滤时复用上面的汇总，不重复请求；失败时静默回退。
+  React.useEffect(() => {
+    if (!provider) return undefined
+    let alive = true
+    fetchTracesSummary({ range }).then((result) => {
+      if (!alive) return
+      if (result?.ok && result.data?.summary) setUnfiltered(result.data.summary)
+      else setUnfiltered(null)
+    })
+    return () => {
+      alive = false
+    }
+  }, [range, provider, reloadKey, refreshKey])
+
   const kpis = summary?.kpis ?? {}
   const empty = status === 'ready' && isSummaryEmpty(summary)
-  const providerOptions = React.useMemo(() => {
-    const list = Array.isArray(summary?.byProvider) ? summary.byProvider : []
-    const ids = new Set(list.map((row) => row.provider).filter(Boolean))
-    if (provider) ids.add(provider)
-    return [...ids]
-  }, [summary, provider])
+  // Provider 候选来自「不带 provider 过滤」的同范围汇总：带过滤的响应只剩当前来源。
+  const providerOptions = React.useMemo(
+    () => providerOptionsOf(unfiltered, provider),
+    [unfiltered, provider],
+  )
   const trendPoints = React.useMemo(() => trendPointsOf(summary?.dailyTrend, 45), [summary])
   const rankRows = React.useMemo(() => rankRowsOf(summary, 5), [summary])
+  const errorRows = React.useMemo(
+    () => errorRowsOf(summary?.errorDistribution).map((row) => ({ ...row, label: t(errorKeyOf(row.errorCode)) })),
+    [summary, t],
+  )
 
   // 把当前汇总与筛选回传给抽屉，宽屏弹层复用同一份数据（避免二次拉取）。
   React.useEffect(() => {
@@ -106,8 +133,8 @@ export function SettingsStatsSection({
               onChange={(event) => setProvider(event.target.value)}
             >
               <option value="">{t('settings.stats.filterAll')}</option>
-              {providerOptions.map((id) => (
-                <option key={id} value={id}>{providerLabelOf(id)}</option>
+              {providerOptions.map((option) => (
+                <option key={option.id} value={option.id}>{providerLabelOf(option.id)}</option>
               ))}
             </select>
           ) : null}
@@ -142,14 +169,14 @@ export function SettingsStatsSection({
 
       {status === 'ready' && !empty ? (
         <>
-          <div className="ofs-stats-kpis">
-            <div className={`ofs-stats-kpi ${rateTone(kpis.successRate)}`}>
+          <div className="ofs-stats-readout">
+            <div className={`ofs-stats-kpi is-lead ${rateTone(kpis.successRate)}`}>
               <span className="ofs-stats-kpi-label">{t('settings.stats.kpi.runs')}</span>
               <span className="ofs-stats-kpi-value">
                 {kpis.runs ?? 0}
                 <small>{t('settings.stats.kpi.successRate')} {formatPercent(kpis.successRate)}</small>
               </span>
-              <span className="ofs-stats-kpi-sub">
+              <span className={`ofs-stats-kpi-sub ${failureTone(kpis)}`}>
                 {t('settings.stats.kpi.failed')
                   .replace('{count}', String(kpis.failed ?? 0))
                   .replace('{canceled}', String(kpis.canceled ?? 0))}
@@ -180,14 +207,14 @@ export function SettingsStatsSection({
             </div>
             <div className="ofs-stats-kpi">
               <span className="ofs-stats-kpi-label">{t('settings.stats.kpi.top')}</span>
-              <span className="ofs-stats-kpi-value" style={{ fontSize: 15 }}>
+              <span className="ofs-stats-kpi-value is-text">
                 {kpis.topProvider ? providerLabelOf(kpis.topProvider) : t('settings.stats.kpi.topEmpty')}
               </span>
               <span className="ofs-stats-kpi-sub">
                 {kpis.topPresetId
                   ? t('settings.stats.kpi.topSub')
                     .replace('{provider}', providerLabelOf(kpis.topProvider))
-                    .replace('{preset}', kpis.topPresetId)
+                    .replace('{preset}', presetLabelOf(kpis.topPresetId))
                     .replace('{runs}', String(kpis.topPresetRuns ?? 0))
                   : formatBytes(summary?.fileSizeBytes)}
               </span>
@@ -212,6 +239,16 @@ export function SettingsStatsSection({
             <StatsTrendChart points={trendPoints} t={t} />
           </section>
 
+          {errorRows.length > 0 ? (
+            <section className="ofs-stats-card">
+              <div className="ofs-stats-card-head">
+                <h4 className="ofs-stats-card-title">{t('settings.stats.errors.title')}</h4>
+                <span className="ofs-stats-card-hint">{t('settings.stats.errors.hint')}</span>
+              </div>
+              <StatsErrorBars rows={errorRows} t={t} />
+            </section>
+          ) : null}
+
           <section className="ofs-stats-card">
             <div className="ofs-stats-card-head">
               <h4 className="ofs-stats-card-title">{t('settings.stats.rank.title')}</h4>
@@ -235,11 +272,11 @@ export function SettingsStatsSection({
                     {rankRows.map((row) => (
                       <tr key={`${row.provider}|${row.presetId}`}>
                         <td className="is-strong">{providerLabelOf(row.provider)}</td>
-                        <td title={row.presetId}>{row.presetId}</td>
+                        <td className="is-model" title={row.presetId}>{presetLabelOf(row.presetId)}</td>
                         <td>{row.runs}</td>
                         <td className="is-strong">{formatDurationMs(row.p50TotalMs)}</td>
                         <td>{formatPercent(row.coldRate)}</td>
-                        <td>{formatPercent(row.successRate)}</td>
+                        <td className={rateTone(row.successRate)}>{formatPercent(row.successRate)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -248,13 +285,19 @@ export function SettingsStatsSection({
             )}
           </section>
 
-          <p className="ofs-stats-note">
-            {telemetryEnabled
-              ? t('settings.stats.wide.telemetryOn')
-              : t('settings.stats.wide.telemetryOff')}
-            {' · '}
-            {t('settings.stats.size').replace('{size}', formatBytes(summary?.fileSizeBytes))}
-          </p>
+          <footer className="ofs-stats-foot">
+            <span className="ofs-stats-foot-local">
+              <Icon name="lock" size={13} />
+              {t('settings.stats.footLocal')}
+            </span>
+            <span className="ofs-stats-foot-meta">
+              {telemetryEnabled
+                ? t('settings.stats.wide.telemetryOn')
+                : t('settings.stats.wide.telemetryOff')}
+              {' · '}
+              {t('settings.stats.size').replace('{size}', formatBytes(summary?.fileSizeBytes))}
+            </span>
+          </footer>
         </>
       ) : null}
     </div>

@@ -55,7 +55,7 @@ try {
       for (const needle of [
         '性能与统计', '生成总次数', '95.2%', '后端平均唤醒', '端到端生图耗时',
         '耗时构成', '排队', '加载', '推理', '近期生成量与中位耗时', '常用组合排行',
-        'z-image-turbo', 'Salad', 'Kaggle',
+        'Z-Image Turbo', 'SDXL Lightning', 'Salad', 'Kaggle', '失败诊断',
       ]) {
         assert.ok(text.includes(needle), `紧凑看板缺少文案：${needle}\n实际：${text}`)
       }
@@ -141,9 +141,11 @@ try {
       assert.ok(dialog.length >= 1, '宽屏视图应以 role="dialog" 渲染')
       const runsRequest = mounted.calls.find((item) => item.path === '/api/traces/runs')
       assert.ok(runsRequest, '打开宽屏视图应请求明细')
-      const sortable = findNodes(tree, (node) => node.type === 'th' && String(node.props?.className ?? '').includes('ofs-stats-sortable'))[0]
-      assert.ok(sortable, '矩阵表头应可排序')
-      sortable.props.onClick({ preventDefault() {}, stopPropagation() {} })
+      const sortableHeader = findNodes(tree, (node) => node.type === 'th' && String(node.props?.className ?? '').includes('ofs-stats-sortable'))[0]
+      assert.ok(sortableHeader, '矩阵表头应可排序')
+      const sortButton = findNodes(sortableHeader, (node) => node.type === 'button')[0]
+      assert.ok(sortButton, '排序表头内应是真按钮（键盘可达）')
+      sortButton.props.onClick({ preventDefault() {}, stopPropagation() {} })
       await mounted.client.settle(2)
       tree = await mounted.client.rerenderRaw()
       assert.ok(textOf(tree).includes('Provider × 模型对比矩阵'))

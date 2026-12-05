@@ -7,7 +7,14 @@
 
 .ofs-stats,
 .ofs-stats-wide {
-  --ofs-stats-download: color-mix(in srgb, var(--ofs-ink-2) 55%, var(--ofs-ok) 45%);
+  /* 四段耗时用一条明度阶梯：排队最淡、其他居中、加载最深、推理留绿色。
+     下载只在真有图片回传时出现，不与推理争夺同一块注意力。 */
+  --ofs-stats-queue: color-mix(in srgb, var(--ofs-ink-4) 32%, transparent);
+  --ofs-stats-download: color-mix(in srgb, var(--ofs-ink-4) 72%, transparent);
+  --ofs-stats-load: color-mix(in srgb, var(--ofs-ink-3) 90%, transparent);
+  --ofs-stats-infer: var(--ofs-ok);
+  --ofs-stats-other: color-mix(in srgb, var(--ofs-ink-4) 50%, transparent);
+  --ofs-stats-fail: var(--ofs-error);
 }
 
 .ofs-stats {
@@ -16,8 +23,8 @@
   gap: 16px;
 }
 
-/* 页签容器已带内边距，看板自身不再重复（避免上下留白叠加）。 */
-.ofs-stats.ofs-settings-pane { padding: 0; }
+/* 与「创作助手 / 本机模型」同一条内边距：留白由 pane 提供，页签容器本身不铺白。 */
+.ofs-stats.ofs-settings-pane { padding: 18px 22px 22px; }
 
 .ofs-stats-head {
   display: flex;
@@ -35,10 +42,10 @@
 
 .ofs-stats-subtitle {
   margin: 0;
-  color: var(--ofs-ink-2);
-  font-size: 11.5px;
-  line-height: 1.5;
-  max-width: 62ch;
+  color: var(--ofs-ink-3);
+  font-size: 12px;
+  line-height: 1.55;
+  max-width: 52ch;
 }
 
 .ofs-stats-toolbar {
@@ -100,28 +107,37 @@
   background-repeat: no-repeat;
 }
 
-.ofs-stats-kpis {
+/* 读数面：一张横向铺开的样张，而不是四张等大的卡片。
+   首格（次数 + 成功率）承担主角，其余三项是同一张纸上的并列读数。 */
+.ofs-stats-readout {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-card);
+  box-shadow: var(--ofs-shadow-card);
+  overflow: hidden;
 }
 
 .ofs-stats-kpi {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 12px 14px;
-  border: 1px solid var(--ofs-card-border);
-  border-radius: var(--ofs-r-md);
-  background: var(--ofs-card);
-  box-shadow: var(--ofs-shadow-card);
+  gap: 4px;
+  padding: 12px 14px 13px;
+  border-left: 1px solid var(--ofs-hairline);
   min-width: 0;
 }
+
+.ofs-stats-kpi:nth-child(odd) { border-left: 0; }
+.ofs-stats-kpi:nth-child(n + 3) { border-top: 1px solid var(--ofs-hairline); }
 
 .ofs-stats-kpi-label {
   color: var(--ofs-ink-3);
   font-size: 11px;
   letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ofs-stats-kpi-value {
@@ -129,29 +145,50 @@
   align-items: baseline;
   gap: 6px;
   color: var(--ofs-ink);
-  font-size: 22px;
-  line-height: 1.1;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-stats-kpi.is-lead .ofs-stats-kpi-value {
+  font-size: 27px;
+}
+
+.ofs-stats-kpi-value.is-text {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 .ofs-stats-kpi-value small {
   color: var(--ofs-ink-3);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 400;
+  letter-spacing: 0;
 }
 
 .ofs-stats-kpi-sub {
-  color: var(--ofs-ink-2);
-  font-size: 11px;
+  color: var(--ofs-ink-3);
+  font-size: 10.5px;
   line-height: 1.45;
   /* 允许换行：P50/P95/冷热对比这类长副标在窄看板里不截断成省略号。 */
   overflow-wrap: anywhere;
 }
 
+.ofs-stats-kpi-sub.is-warn { color: var(--ofs-warn-ink); }
+
 .ofs-stats-kpi.is-good .ofs-stats-kpi-value { color: var(--ofs-ok); }
 .ofs-stats-kpi.is-warn .ofs-stats-kpi-value { color: var(--ofs-warn-ink); }
+
+/* 卡片内的成功率档位：与 KPI 同一套绿 / 橙语义。 */
+.ofs-stats-table td.is-good { color: var(--ofs-ok); }
+.ofs-stats-table td.is-warn { color: var(--ofs-warn-ink); }
+.ofs-stats-table td.is-model { color: var(--ofs-ink); }
 
 .ofs-stats-card {
   display: flex;
@@ -170,10 +207,11 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .ofs-stats-card-title {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--ofs-ink);
   margin: 0;
@@ -197,6 +235,10 @@
   font-family: var(--ofs-font);
 }
 
+.ofs-stats-chart text.is-count { fill: var(--ofs-ink-3); }
+.ofs-stats-chart text.is-latency { fill: var(--ofs-ink-2); }
+.ofs-stats-chart text.is-date { fill: var(--ofs-ink-3); }
+
 .ofs-stats-chart-legend {
   display: flex;
   flex-wrap: wrap;
@@ -218,11 +260,19 @@
   display: inline-block;
 }
 
+/* 图例色块与图表分段共用同一组变量，避免「图例说绿、条却是蓝」。 */
+.ofs-stats-swatch.is-queue { background: var(--ofs-stats-queue); }
+.ofs-stats-swatch.is-download { background: var(--ofs-stats-download); }
+.ofs-stats-swatch.is-load { background: var(--ofs-stats-load); }
+.ofs-stats-swatch.is-infer { background: var(--ofs-stats-infer); }
+.ofs-stats-swatch.is-other { background: var(--ofs-stats-other); }
+
 .ofs-stats-phase-rows {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+
 
 .ofs-stats-phase-row {
   display: grid;
@@ -250,10 +300,17 @@
 .ofs-stats-phase-seg {
   display: block;
   height: 100%;
+  min-width: 1px;
   transition: filter var(--ofs-time-control) var(--ofs-ease-out);
 }
 
 .ofs-stats-phase-seg:hover { filter: brightness(1.12); }
+
+.ofs-stats-phase-seg.is-queue { background: var(--ofs-stats-queue); }
+.ofs-stats-phase-seg.is-download { background: var(--ofs-stats-download); }
+.ofs-stats-phase-seg.is-load { background: var(--ofs-stats-load); }
+.ofs-stats-phase-seg.is-infer { background: var(--ofs-stats-infer); }
+.ofs-stats-phase-seg.is-other { background: var(--ofs-stats-other); }
 
 .ofs-stats-phase-total {
   color: var(--ofs-ink);
@@ -271,7 +328,7 @@
 
 .ofs-stats-error-row {
   display: grid;
-  grid-template-columns: minmax(90px, 140px) minmax(0, 1fr) 40px;
+  grid-template-columns: minmax(90px, 140px) minmax(0, 1fr) 62px;
   align-items: center;
   gap: 10px;
   font-size: 11.5px;
@@ -285,25 +342,38 @@
 }
 
 .ofs-stats-error-count {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 5px;
   color: var(--ofs-ink);
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+.ofs-stats-error-count small {
+  color: var(--ofs-ink-3);
+  font-size: 10px;
 }
 
 .ofs-stats-chart .is-axis { stroke: var(--ofs-hairline); }
 .ofs-stats-chart .is-grid { stroke: var(--ofs-hairline); stroke-dasharray: 2 3; }
 .ofs-stats-chart .is-legend-label { fill: var(--ofs-ink-2); font-size: 9.5px; }
 
-.ofs-stats-seg-queue { fill: var(--ofs-idle); }
-.ofs-stats-seg-download { fill: #7a8ca3; }
-.ofs-stats-seg-load { fill: var(--ofs-warn); }
-.ofs-stats-seg-infer { fill: var(--ofs-ok); }
-.ofs-stats-seg-other { fill: var(--ofs-ink-4); }
+.ofs-stats-seg-queue { fill: var(--ofs-stats-queue); }
+.ofs-stats-seg-download { fill: var(--ofs-stats-download); }
+.ofs-stats-seg-load { fill: var(--ofs-stats-load); }
+.ofs-stats-seg-infer { fill: var(--ofs-stats-infer); }
+.ofs-stats-seg-other { fill: var(--ofs-stats-other); }
 
 .ofs-stats-seg-ok { fill: var(--ofs-ok); }
-.ofs-stats-seg-fail { fill: var(--ofs-warn); }
+.ofs-stats-seg-fail { fill: var(--ofs-stats-fail); }
 
 .ofs-stats-line { fill: none; stroke: var(--ofs-ink); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+
+.ofs-stats-dot { fill: var(--ofs-card); stroke: var(--ofs-ink); stroke-width: 1.4; }
+
+.ofs-stats-trend { display: flex; flex-direction: column; gap: 2px; }
 
 .ofs-stats-bar {
   transition: opacity var(--ofs-time-control) var(--ofs-ease-out);
@@ -430,13 +500,35 @@
 
 .ofs-stats-wide-foot .ofs-grow { flex: 1; }
 
-.ofs-stats-sortable {
+/* 排序表头：整格是一个真按钮，键盘可达、焦点环走全局 :focus-visible。
+   th 的 padding 归零（需压过 .ofs-stats-table th），按钮复用同样的 6px 8px，
+   这样排序列表头的文字与非排序表头落在同一条垂直基线上。 */
+.ofs-stats-table th.ofs-stats-sortable { padding: 0; }
+
+.ofs-stats-sortable button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--ofs-r-micro, 6px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
-  user-select: none;
+  transition: color 140ms ease;
 }
 
-.ofs-stats-sortable:hover { color: var(--ofs-ink); }
-.ofs-stats-sortable .is-active { color: var(--ofs-ink); }
+.ofs-stats-sortable button:hover { color: var(--ofs-ink); }
+
+.ofs-stats-sortable button.is-active { color: var(--ofs-ink); }
+
+.ofs-stats-sort-arrow { color: var(--ofs-ink); font-size: 10px; }
 
 .ofs-stats-error-bar {
   display: flex;
@@ -452,7 +544,7 @@
   display: block;
   height: 100%;
   border-radius: 4px;
-  background: var(--ofs-warn);
+  background: color-mix(in srgb, var(--ofs-error) 72%, var(--ofs-ink-4));
 }
 
 .ofs-stats-mini-bar {
@@ -466,6 +558,11 @@
 }
 
 .ofs-stats-mini-bar span { height: 100%; }
+.ofs-stats-mini-bar span.is-queue { background: var(--ofs-stats-queue); }
+.ofs-stats-mini-bar span.is-download { background: var(--ofs-stats-download); }
+.ofs-stats-mini-bar span.is-load { background: var(--ofs-stats-load); }
+.ofs-stats-mini-bar span.is-infer { background: var(--ofs-stats-infer); }
+.ofs-stats-mini-bar span.is-other { background: var(--ofs-stats-other); }
 
 .ofs-stats-pager {
   display: flex;
@@ -486,6 +583,45 @@
   font-size: 11.5px;
 }
 
+/* ── 底注 / 状态 / 排序表头 ─────────────────────────────────── */
+.ofs-stats-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+  color: var(--ofs-ink-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.ofs-stats-foot-local {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-stats-foot-local .ofs-icon { flex: 0 0 auto; }
+
+.ofs-stats-foot-meta { color: var(--ofs-ink-3); }
+
+.ofs-stats-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: var(--ofs-r-pill);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ofs-stats-status.is-ok { color: var(--ofs-ok); background: var(--ofs-ok-soft); }
+.ofs-stats-status.is-fail { color: var(--ofs-error); background: var(--ofs-error-soft); }
+.ofs-stats-status.is-muted { color: var(--ofs-ink-3); background: var(--ofs-sunken); }
+
 @keyframes ofs-stats-fade {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -497,8 +633,21 @@
 }
 
 @media (max-width: 720px) {
-  .ofs-stats-kpis { grid-template-columns: 1fr; }
+  .ofs-stats-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ofs-stats-kpi:nth-child(3),
+  .ofs-stats-kpi:nth-child(4) { border-top: 1px solid var(--ofs-hairline); }
+  .ofs-stats-kpi:nth-child(3) { border-left: 0; }
   .ofs-stats-wide-panel { max-height: 96vh; }
+  .ofs-stats-wide { padding: 2vh 2vw; }
+}
+
+@media (max-width: 520px) {
+  .ofs-stats-readout { grid-template-columns: 1fr; }
+  .ofs-stats-kpi { border-left: 0; }
+  .ofs-stats-kpi:nth-child(n) { border-top: 1px solid var(--ofs-hairline); }
+  .ofs-stats-kpi:first-child { border-top: 0; }
+  .ofs-stats-head { flex-direction: column; align-items: stretch; }
+  .ofs-stats-toolbar { margin-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

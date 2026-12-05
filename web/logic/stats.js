@@ -5,6 +5,8 @@
  * 旧 Host 或样本不足时返回 null / 空数组，由组件决定展示「—」还是空态。
  */
 
+import { PUBLIC_PRESETS } from '../../shared/model-catalog.js'
+
 const PHASE_KEYS = ['queueWaitMs', 'downloadMs', 'loadMs', 'inferMs']
 
 /**
@@ -154,6 +156,83 @@ export function matrixRowsOf(summary, sortKey = 'runs', direction = 'desc') {
 }
 
 export const STATS_MATRIX_COLUMNS = Object.freeze(MATRIX_COLUMNS)
+
+const MODEL_LABELS = new Map(
+  PUBLIC_PRESETS.filter((preset) => preset && preset.id).map((preset) => [
+    preset.id,
+    preset.label || preset.short || preset.id,
+  ]),
+)
+
+/**
+ * 模型 id → 产品名（与模型选择卡一致）。
+ * 账本里存的是稳定 id（`z-image-turbo`），看板面向用户展示的应是「Z-Image Turbo」；
+ * 未知 id（旧版本已下线 / 云端预设）原样回退，不凭空造名。
+ */
+export function presetLabelOf(id) {
+  const text = typeof id === 'string' ? id.trim() : ''
+  if (!text) return '—'
+  return MODEL_LABELS.get(text) ?? text
+}
+
+/**
+ * Provider 筛选候选：取「当前范围」的 byProvider 排行。
+ *
+ * 关键点：汇总请求带着 `provider` 过滤，返回的 byProvider 只剩当前那一个来源，
+ * 直接用它会得到只有一个选项的下拉框，切不回其它来源。候选必须在未过滤的汇总里取，
+ * 组件因此单独拉一份不带 provider 的汇总喂给这里。
+ *
+ * @param {object|null} unfilteredSummary 不带 provider 过滤的汇总
+ * @param {string} selected 当前选中值（即使暂时不在榜单里也保留）
+ * @returns {Array<{ id: string, runs: number }>}
+ */
+export function providerOptionsOf(unfilteredSummary, selected = '') {
+  const rows = Array.isArray(unfilteredSummary?.byProvider) ? unfilteredSummary.byProvider : []
+  const seen = new Set()
+  const options = []
+  for (const row of rows) {
+    const id = row && typeof row.provider === 'string' ? row.provider : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    options.push({ id, runs: Number(row.runs) || 0 })
+  }
+  const chosen = typeof selected === 'string' ? selected.trim() : ''
+  if (chosen && !seen.has(chosen)) options.unshift({ id: chosen, runs: 0 })
+  return options
+}
+
+const ERROR_SEVERITY = new Map([
+  ['oom', 0], ['load_failed', 1], ['model_gated', 2], ['generate_failed', 3], ['empty_result', 4],
+  ['health_failed', 5], ['queue_timeout', 6], ['tunnel_timeout', 7], ['session_timeout', 8],
+  ['session_ended', 9], ['session_absent', 10], ['generate_timeout', 11], ['push_failed', 12],
+  ['worker_unreachable', 13], ['worker_unauthorized', 14], ['capability_missing', 15],
+  ['auth_required', 16], ['remote_error', 17],
+])
+
+/**
+ * 失败诊断排序：先按次数降序，同次数时按「越接近显存 / 加载这类根因越靠前」。
+ * 后端已按次数排过序，这里只补一个稳定的同分次序，避免图表顺序随机。
+ */
+export function errorRowsOf(errorDistribution) {
+  const rows = Array.isArray(errorDistribution) ? errorDistribution.filter((row) => row && row.count > 0) : []
+  return [...rows].sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count
+    const sa = ERROR_SEVERITY.get(a.errorCode) ?? 99
+    const sb = ERROR_SEVERITY.get(b.errorCode) ?? 99
+    return sa - sb
+  })
+}
+
+/**
+ * 失败次数提示的语义档位：占比 ≥20% 抬为橙色，避免把零星失败染成警报色。
+ */
+export function failureTone(kpis) {
+  const failed = numericOf(kpis?.failed)
+  const runs = numericOf(kpis?.runs)
+  if (!failed || failed <= 0) return ''
+  if (runs && runs > 0 && failed / runs >= 0.2) return 'is-warn'
+  return ''
+}
 
 /**
  * 趋势图数据：按天补齐（范围内无记录的日子补 0），只保留有记录的日期区间。

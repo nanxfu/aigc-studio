@@ -12,12 +12,16 @@ import assert from 'node:assert/strict'
 import { createCheckRunner } from './helpers/check.mjs'
 import {
   errorKeyOf,
+  errorRowsOf,
+  failureTone,
   formatBytes,
   formatDurationMs,
   formatPercent,
   isSummaryEmpty,
   matrixRowsOf,
   phaseSegmentsOf,
+  presetLabelOf,
+  providerOptionsOf,
   rankRowsOf,
   rateTone,
   recordSegmentsOf,
@@ -89,6 +93,46 @@ await check('rankRowsOf：按次数截断并过滤 0 次组合', async () => {
   const rows = rankRowsOf(summaryView, 5)
   assert.equal(rows.length, 2)
   assert.equal(rows[0].presetId, 'a')
+})
+
+await check('providerOptionsOf：从未过滤汇总取候选，当前选中即使掉出榜单也保留', async () => {
+  const unfiltered = {
+    byProvider: [
+      { provider: 'salad', runs: 18 },
+      { provider: 'kaggle', runs: 24 },
+      { provider: 'salad', runs: 2 },
+    ],
+  }
+  assert.deepEqual(providerOptionsOf(unfiltered).map((option) => option.id), ['salad', 'kaggle'])
+  assert.deepEqual(providerOptionsOf(null, 'colab'), [{ id: 'colab', runs: 0 }])
+  assert.deepEqual(providerOptionsOf(unfiltered, 'colab').map((option) => option.id), ['colab', 'salad', 'kaggle'])
+  assert.deepEqual(providerOptionsOf(unfiltered, 'kaggle').map((option) => option.id), ['salad', 'kaggle'])
+})
+
+await check('presetLabelOf：账本 id 映射为产品名，未知 id 原样回退', async () => {
+  assert.equal(presetLabelOf('z-image-turbo'), 'Z-Image Turbo')
+  assert.equal(presetLabelOf('sdxl-lightning'), 'SDXL Lightning')
+  assert.equal(presetLabelOf('cloud:openai:gpt-image-1'), 'cloud:openai:gpt-image-1')
+  assert.equal(presetLabelOf(''), '—')
+  assert.equal(presetLabelOf(null), '—')
+})
+
+await check('errorRowsOf：次数降序，同次数时根因类错误靠前', async () => {
+  const rows = errorRowsOf([
+    { errorCode: 'generate_timeout', count: 2 },
+    { errorCode: 'oom', count: 2 },
+    { errorCode: 'queue_timeout', count: 2 },
+    { errorCode: 'oom', count: 5 },
+    { errorCode: 'ignored', count: 0 },
+  ])
+  assert.deepEqual(rows.map((row) => row.errorCode), ['oom', 'oom', 'queue_timeout', 'generate_timeout'])
+})
+
+await check('failureTone：无失败或占比低保持中性，≥20% 抬为橙色', async () => {
+  assert.equal(failureTone({ runs: 10, failed: 0 }), '')
+  assert.equal(failureTone({ runs: 100, failed: 5 }), '')
+  assert.equal(failureTone({ runs: 10, failed: 2 }), 'is-warn')
+  assert.equal(failureTone(null), '')
 })
 
 await check('matrixRowsOf：默认按 runs 降序，可切数值列与升序，缺失值排末尾', async () => {

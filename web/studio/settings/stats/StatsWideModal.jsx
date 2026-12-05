@@ -11,11 +11,14 @@ import { clearTraces, fetchTracesExport, fetchTracesRuns } from '../../../api/re
 import { useFocusTrap } from '../../hooks/useFocusTrap.js'
 import {
   STATS_MATRIX_COLUMNS,
+  errorRowsOf,
   errorKeyOf,
   formatDurationMs,
   formatPercent,
   matrixRowsOf,
+  presetLabelOf,
   recordSegmentsOf,
+  rateTone,
 } from '../../../logic/stats.js'
 import { StatsErrorBars, providerLabelOf } from './StatsCharts.jsx'
 
@@ -43,14 +46,6 @@ function shortTime(ts) {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-const MINI_COLORS = {
-  queue: 'var(--ofs-idle)',
-  download: 'var(--ofs-stats-download)',
-  load: 'var(--ofs-warn)',
-  infer: 'var(--ofs-ok)',
-  other: 'var(--ofs-ink-4)',
-}
-
 function MiniBar({ segments }) {
   if (!segments.length) return <span className="ofs-stats-note">—</span>
   return (
@@ -58,7 +53,8 @@ function MiniBar({ segments }) {
       {segments.map((segment) => (
         <span
           key={segment.key}
-          style={{ width: `${Math.max(segment.ratio * 100, 2)}%`, background: MINI_COLORS[segment.key] }}
+          className={`is-${segment.key}`}
+          style={{ width: `${Math.max(segment.ratio * 100, 2)}%` }}
         />
       ))}
     </span>
@@ -125,8 +121,7 @@ export function StatsWideModal({
 
   const matrixRows = React.useMemo(() => matrixRowsOf(summary, sortKey, sortDir), [summary, sortKey, sortDir])
   const errorRows = React.useMemo(() => {
-    const rows = Array.isArray(summary?.errorDistribution) ? summary.errorDistribution : []
-    return rows.map((row) => ({ ...row, label: t(errorKeyOf(row.errorCode)) }))
+    return errorRowsOf(summary?.errorDistribution).map((row) => ({ ...row, label: t(errorKeyOf(row.errorCode)) }))
   }, [summary, t])
   const pages = Math.max(1, Math.ceil(page.total / PAGE_SIZE))
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1
@@ -228,12 +223,19 @@ export function StatsWideModal({
                       {STATS_MATRIX_COLUMNS.map((column) => (
                         <th
                           key={column}
-                          className={`ofs-stats-sortable${sortKey === column ? ' is-active' : ''}`}
-                          onClick={() => toggleSort(column)}
+                          className="ofs-stats-sortable"
                           aria-sort={sortKey === column ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
                         >
-                          {t(COLUMN_LABEL_KEYS[column])}
-                          {sortKey === column ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
+                          <button
+                            type="button"
+                            className={sortKey === column ? 'is-active' : undefined}
+                            onClick={() => toggleSort(column)}
+                          >
+                            {t(COLUMN_LABEL_KEYS[column])}
+                            {sortKey === column
+                              ? <span className="ofs-stats-sort-arrow" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+                              : null}
+                          </button>
                         </th>
                       ))}
                     </tr>
@@ -242,16 +244,16 @@ export function StatsWideModal({
                     {matrixRows.map((row) => (
                       <tr key={`${row.provider}|${row.presetId}`}>
                         <td className="is-strong">{providerLabelOf(row.provider)}</td>
-                        <td title={row.presetId}>{row.presetId}</td>
+                        <td className="is-model" title={row.presetId}>{presetLabelOf(row.presetId)}</td>
                         <td>{row.runs}</td>
-                        <td>{formatPercent(row.successRate)}</td>
+                        <td className={rateTone(row.successRate)}>{formatPercent(row.successRate)}</td>
                         <td className="is-strong">{formatDurationMs(row.p50TotalMs)}</td>
                         <td>{formatDurationMs(row.p95TotalMs)}</td>
                         <td>{formatDurationMs(row.p50ColdMs)}</td>
                         <td>{formatDurationMs(row.p50WarmMs)}</td>
                         <td>{formatDurationMs(row.avgLoadMs)}</td>
                         <td>{formatDurationMs(row.avgInferMs)}</td>
-                        <td>{row.peakVramMb === null || row.peakVramMb === undefined ? '—' : `${row.peakVramMb} MB`}</td>
+                        <td>{row.peakVramMb === null || row.peakVramMb === undefined ? '—' : `${Math.round(row.peakVramMb / 102.4) / 10} GB`}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -339,9 +341,13 @@ export function StatsWideModal({
                           <td title={record.presetId || record.device || ''}>
                             {isSession
                               ? (record.device || '—')
-                              : `${record.presetId || '—'}${record.tool && record.tool !== 'generate' ? ` · ${record.tool}` : ''}`}
+                              : `${presetLabelOf(record.presetId)}${record.tool && record.tool !== 'generate' ? ` · ${record.tool}` : ''}`}
                           </td>
-                          <td>{t(statusKey)}</td>
+                          <td>
+                            <span className={`ofs-stats-status is-${record.status === 'failed' ? 'fail' : record.status === 'canceled' ? 'muted' : 'ok'}`}>
+                              {t(statusKey)}
+                            </span>
+                          </td>
                           <td>
                             {isSession
                               ? <MiniBar segments={record.provisionMs ? [{ key: 'load', ms: record.provisionMs, ratio: 1 }] : []} />
@@ -417,7 +423,7 @@ export function StatsWideModal({
           </button>
           <button
             type="button"
-            className="ofs-chip"
+            className="ofs-chip is-danger"
             disabled={confirming || clearing}
             onClick={() => { setConfirming(true); setNotice(null) }}
           >
