@@ -38,6 +38,11 @@ jobs:
         with:
           python-version: '3.11'
 
+      # Worker 单测只依赖标准库，但少数用例会读取 numpy / packaging；Release runner
+      # 不预装这两个包，缺了就只剩环境相关的假失败。只装测试依赖，不装 GPU 栈。
+      - name: Install Worker test dependencies
+        run: python -m pip install --disable-pip-version-check numpy packaging
+
       - name: Install dependencies
         run: npm ci
 

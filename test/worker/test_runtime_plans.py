@@ -44,14 +44,16 @@ class MaintainedPlanTest(DaemonUnitTest):
         self.download = mock.patch("hub_download.hub_snapshot_download", return_value=str(self.root)).start()
 
     def test_exact_snapshot_manifest_and_local_loading(self):
-        self.assertEqual(self.loader.prepare_base(self.spec, self.ctx), str(self.root))
+        # Windows runner 会把 Temp 目录交给 8.3 短路径（RUNNER~1），而 prepare_base
+        # 返回解析后的长路径；比较路径语义而不是原始字符串。
+        self.assertEqual(Path(self.loader.prepare_base(self.spec, self.ctx)).resolve(), self.root.resolve())
         self.download.assert_called_once_with("test/model", revision="a" * 40,
                                               allow_patterns=["model_index.json", "model.safetensors"], log=self.ctx.log)
         self.cache.prefetch_weights.assert_not_called()
 
     def test_mount_integrity_checked_without_network(self):
         self.cache.resolve_local_model.return_value = str(self.root)
-        self.assertEqual(self.loader.prepare_base(self.spec, self.ctx), str(self.root))
+        self.assertEqual(Path(self.loader.prepare_base(self.spec, self.ctx)).resolve(), self.root.resolve())
         self.download.assert_not_called()
         (self.root / "model.safetensors").write_bytes(b"X" * len(b"immutable-weights"))
         with self.assertRaisesRegex(RuntimeError, "校验失败"):
