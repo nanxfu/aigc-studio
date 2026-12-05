@@ -18,7 +18,7 @@
 > `shared/model-catalog.js` / `shared/local-gpu-ui.js`；`shared/contract.js` 不再 re-export 全量
 > 模型表。以下第 1~2 节的扁平文件说明保留为历史口径，实际编辑请以新目录为准。
 
-> **2026-11-30 阶段 1 已完成离线验收，阶段 2 Host 显式绑定已落地**：Klein 4B、RealVisXL 与 Qwen 已加入 `editions / generationTiers / runtimePlans / runtimePolicy`，执行校验契约位于 `shared/runtime-plan-schema.js`，修订摘要由 `shared/runtime-plans.lock.json` 固定。字段与维护命令见 [阶段 1 记录](MODEL_RUNTIME_PHASE1_REPORT.md)，新方案请求的准备/启动/生成/历史绑定与验收见 [Host 记录](MODEL_RUNTIME_HOST2_REPORT.md)，整体规划见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md)。下文的扁平模型、`variants / precisionOptions` 与本机文件表继续支持旧请求；Klein 的旧 variants 已从方案兼容描述投影。自动推荐与普通界面精度隐藏仍待阶段 2 后续完成。文件哈希与运行修订用于固定执行资产，不将历史“不加哈希”的实验约定延伸到发布方案。
+> **2026-11-30 阶段 1 已完成离线验收，阶段 2 Host 显式绑定已落地**：Klein 4B、RealVisXL 与 Qwen 已加入 `editions / generationTiers / runtimePlans / runtimePolicy`，执行校验契约位于 `shared/runtime-plan-schema.js`，修订摘要由 `shared/runtime-plans.lock.json` 固定。字段与维护命令见 [阶段 1 记录](archive/reports/MODEL_RUNTIME_PHASE1_REPORT.md)，新方案请求的准备/启动/生成/历史绑定与验收见 [Host 记录](archive/reports/MODEL_RUNTIME_HOST2_REPORT.md)，整体规划见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](plans/MODEL_TIERS_AND_RUNTIME_PLANS.md)。下文的扁平模型、`variants / precisionOptions` 与本机文件表继续支持旧请求；Klein 的旧 variants 已从方案兼容描述投影。自动推荐与普通界面精度隐藏仍待阶段 2 后续完成。文件哈希与运行修订用于固定执行资产，不将历史“不加哈希”的实验约定延伸到发布方案。
 
 ## 1. 原则
 
@@ -523,7 +523,7 @@ JSON 示例（与 `supportsNegative` 同级、平铺在顶层；阶段十七已�
 - Salad 4090 真机（cpuOffload）：快节点 compact 冷启 `5.48min`、默认区域慢节点 `21.8min`；
   3090 默认区域 `16.4min`，3090 Ti 慢节点可达 `29.8min`；热图约 `12.8–21.7s`、峰值 `7,876 MiB`；
   社区节点带宽差异必须按节点记录，不能写死承诺；
-- 详细探针与成本见 [`MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md`](MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md) §9.5。
+- 详细探针与成本见 [`MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md`](archive/completed-plans/MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md) §9.5。
 
 ## 3. 录入与验证流程
 
@@ -592,7 +592,7 @@ npm test               → 全仓回归
   - 成功后样张保存到 `.tmp/verify/<id>.png`，控制台打印显存/加载/首图/稳态/下载体积；`--write` 把 `measured` 写回原 JSON；
   - 失败按 `pip_conflict / cuda_oom / import_error / download_failed / disk_full / invalid_config / timeout / auth_required / push_failed / kernel_error` 分类，并打印最后 20 行日志，退出码非 0。
 - [x] **阶段 C：Agent 操作闭环**：新增 [`skills/model-asset-intake/SKILL.md`](../skills/model-asset-intake/SKILL.md)，覆盖「外部链接 → 草稿 → dry-run → 真机验证（先确认配额）→ 失败自愈 → 入库 → build/check/test」全流程；skill 与本文档互为入口。
-- [x] **阶段 D：模型资产扩容（2026-11-11）**：按 [`docs/MODEL_EXPERIMENT_GUIDE.md`](MODEL_EXPERIMENT_GUIDE.md) 完成 4 个 SDXL 系列候选的 Kaggle 真机验证并入库（`playground-v2.5`、`realvis-v5`、`animagine-xl-3.1`、`hyper-sdxl-8step`），模型总数 4 → 8；`measured` 全部由 `tools/verify-model.mjs --write` 回填。实测结果与草案修正见该指南 1.4 节。
-- [x] **阶段 E：新增 loader `anima`（2026-11-11）**：`anima-light-lavender` 是单文件 ComfyUI checkpoint（Cosmos-Predict2 2B DiT + Qwen3-0.6B 文本编码器 + Qwen-Image VAE + Qwen2/T5 双分词器），没有 diffusers 仓库结构，因此新增 loader `anima`：Anima 运行时抽成单份源码 `worker/anima_runtime.py`（模型定义、结构化 caption、euler+simple 采样、CFG-Zero★、dtype 策略、文本编码器卸载与缓存、VAE 解码兜底），`worker/daemon.py` 与 `tools/payload/verify-model.py` 各保留一行带 `@@INLINE@@` 标记的 import，由 `server/kernel.js` 在打包时内联成自包含单文件，`pipeline` 增加 `weight` / `textEncoder` / `vae` / `tokenizers` / `dtype` / `shift` 字段。`models/` 模型总数 8 → 9；实测由 `tools/verify-model.mjs --write` 回填（峰值显存 8470 MB / 加载 43.5 s / 稳态 80.64 s / 下载 5.25 GiB）。模型事实、loader 契约、T4 上的 bf16/fp16 数值问题与三轮修复记录见 [`ANIMA_LOADER_SPEC.md`](ANIMA_LOADER_SPEC.md)。
+- [x] **阶段 D：模型资产扩容（2026-11-11）**：按 [`docs/MODEL_EXPERIMENT_GUIDE.md`](plans/MODEL_EXPERIMENT_GUIDE.md) 完成 4 个 SDXL 系列候选的 Kaggle 真机验证并入库（`playground-v2.5`、`realvis-v5`、`animagine-xl-3.1`、`hyper-sdxl-8step`），模型总数 4 → 8；`measured` 全部由 `tools/verify-model.mjs --write` 回填。实测结果与草案修正见该指南 1.4 节。
+- [x] **阶段 E：新增 loader `anima`（2026-11-11）**：`anima-light-lavender` 是单文件 ComfyUI checkpoint（Cosmos-Predict2 2B DiT + Qwen3-0.6B 文本编码器 + Qwen-Image VAE + Qwen2/T5 双分词器），没有 diffusers 仓库结构，因此新增 loader `anima`：Anima 运行时抽成单份源码 `worker/anima_runtime.py`（模型定义、结构化 caption、euler+simple 采样、CFG-Zero★、dtype 策略、文本编码器卸载与缓存、VAE 解码兜底），`worker/daemon.py` 与 `tools/payload/verify-model.py` 各保留一行带 `@@INLINE@@` 标记的 import，由 `server/kernel.js` 在打包时内联成自包含单文件，`pipeline` 增加 `weight` / `textEncoder` / `vae` / `tokenizers` / `dtype` / `shift` 字段。`models/` 模型总数 8 → 9；实测由 `tools/verify-model.mjs --write` 回填（峰值显存 8470 MB / 加载 43.5 s / 稳态 80.64 s / 下载 5.25 GiB）。模型事实、loader 契约、T4 上的 bf16/fp16 数值问题与三轮修复记录见 [`ANIMA_LOADER_SPEC.md`](archive/completed-plans/ANIMA_LOADER_SPEC.md)。
 - [ ] **后续：特殊运行时**：按实际需求再开放 `runtime` 取值与 Host 重启会话提示；当前不实现。
-- [ ] **前沿大模型预研**：超大规模开源底座技术调研与部署规格详见 [`docs/MINIMAX_H3_IMAGE_SPEC.md`](MINIMAX_H3_IMAGE_SPEC.md)（针对 MiniMax-H3-Image 33.1B 的硬件边界、量化与部署路径评估）；Kaggle 真机可行性结论见该文档第 7 节。
+- [ ] **前沿大模型预研**：超大规模开源底座技术调研与部署规格详见 [`docs/MINIMAX_H3_IMAGE_SPEC.md`](archive/completed-plans/MINIMAX_H3_IMAGE_SPEC.md)（针对 MiniMax-H3-Image 33.1B 的硬件边界、量化与部署路径评估）；Kaggle 真机可行性结论见该文档第 7 节。

@@ -53,7 +53,7 @@ The workbench also includes a creative assistant. It can turn a natural-language
 
 The images below were generated with the open-source models included in AIGC Studio. The benchmark uses the same prompts for every model so that style, detail, and text rendering can be compared under the same conditions.
 
-[Nine-dimension benchmark prompts](docs/MODEL_BENCHMARK_PROMPTS.md) · [Online A/B comparison](https://aigc-studio-8rj.pages.dev/en/models) · [MOSS / Krea samples and posters](docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)
+[Nine-dimension benchmark prompts](docs/plans/MODEL_BENCHMARK_PROMPTS.md) · [Online A/B comparison](https://aigc-studio-8rj.pages.dev/en/models) · [MOSS / Krea samples and posters](docs/archive/reports/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)
 
 On December 3, 2026, MOSS-Image and Krea 2 Turbo each completed nine fixed-prompt, fixed-seed samples. Model posters, workbench previews, and local website galleries are included. These RTX A6000 runs use each model's default sampling settings and are recorded separately from earlier T4 / L4 results. One sample per dimension is not a statistical blind evaluation or a performance ranking. The new website galleries have not been deployed.
 
@@ -390,7 +390,7 @@ Model definitions live in [`models/`](models/). The table lists commonly used mo
 | `MOSS-Image` (experimental) | Bilingual long text and JSON layout generation; 30 steps / CFG 3 by default | Colab / private worker | Apache-2.0 |
 | `Krea 2 Turbo` (experimental) | 12B text-to-image; eight steps / CFG 0 by default | Colab / private worker (HF authorization required) | Krea 2 Community License |
 
-Both new models remain `registered / autoRecommend:false` and support text-to-image only. Local GPU, the Salad product route, references, and image editing are not enabled. MOSS accepts up to 16,000 characters, with an actual encoding limit of 4,096 tokens including the template. Krea requires license acceptance and an authorized token; companies with under US$1M total revenue in the past 12 months may use it commercially for free, while higher revenue or externally hosted APIs require enterprise permission. See the [integration record](docs/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) for pinned weights, A6000 results, and remaining acceptance work.
+Both new models remain `registered / autoRecommend:false` and support text-to-image only. Local GPU, the Salad product route, references, and image editing are not enabled. MOSS accepts up to 16,000 characters, with an actual encoding limit of 4,096 tokens including the template. Krea requires license acceptance and an authorized token; companies with under US$1M total revenue in the past 12 months may use it commercially for free, while higher revenue or externally hosted APIs require enterprise permission. See the [integration record](docs/archive/reports/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) for pinned weights, A6000 results, and remaining acceptance work.
 
 Commercial APIs provide additional models:
 

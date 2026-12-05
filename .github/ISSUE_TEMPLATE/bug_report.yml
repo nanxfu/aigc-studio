@@ -1,0 +1,77 @@
+name: Bug 反馈
+description: 反馈程序崩溃、出图失败、算力连接异常或界面交互问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！排查问题最快的方式是点击工作台顶栏状态胶囊 →「查看运行日志」→「复制诊断信息」（已自动脱敏，不含 Token 与提示词）并粘贴到下方。
+
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 例如 v0.19.0，或从源码运行的 commit SHA
+      placeholder: v0.19.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows 11 / 10 (安装包)
+        - Windows 11 / 10 (源码运行)
+        - macOS (源码运行)
+        - Linux (源码运行)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: 使用的算力来源
+      options:
+        - Kaggle
+        - Google Colab
+        - SaladCloud
+        - 私有 GPU Worker
+        - 本机 GPU (Vulkan / CUDA)
+        - 商业 API (硅基流动 / 魔搭 / fal / OpenAI)
+        - 不涉及特定算力（界面 / 工坊 / 作品库）
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请简要说明你做了什么操作、实际发生了什么、预期行为是什么。
+      placeholder: |
+        1. 选择算力来源与模型：...
+        2. 执行操作：...
+        3. 实际结果：...
+        4. 预期结果：...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息 / 报错日志
+      description: 粘贴「复制诊断信息」内容或控制台报错（请确认不含个人 API Key / Cookie）。
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已确认粘贴的日志中不包含个人 API Key、HF Token 或 Cookie
+          required: true
+        - label: 我已浏览过 docs/TROUBLESHOOTING.md 中的常见排查项
+          required: false

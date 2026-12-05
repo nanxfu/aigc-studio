@@ -1,0 +1,44 @@
+name: 功能建议
+description: 提出新模型支持、算力来源、工坊工具或交互体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的使用场景或痛点是什么？
+      description: 描述真实工作流中的卡点，比直接写实现方式更有助于评估。
+      placeholder: 例如：我在做游戏像素素材时，经常需要……
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的产品形态或交互方式
+      description: 简述你理想中的入口位置、参数或输出形式。
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属模块
+      options:
+        - 生图与模型预设
+        - 算力来源与冷启动
+        - 资产工坊 / 3D
+        - 创作助手 / MCP
+        - 作品库 / 队列 / 性能统计
+        - 安装包与跨平台支持
+        - 文档与上手引导
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充参考（可选）
+      description: 如有参考项目、论文链接、模型地址或界面草图可贴在这里。
+    validations:
+      required: false

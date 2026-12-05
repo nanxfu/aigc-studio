@@ -1,6 +1,17 @@
 # 故障排查与已知环境问题 (TROUBLESHOOTING)
 
-本文档记录 Kaggle 远端环境的已知坑、判断依据与处理方式。原则是：**能在本地复现或从错误尾部读出的，写进代码与测试；不能稳定获取的外部文档不作为运行时依赖。**
+本文档覆盖 AIGC Studio 在 **本机 Vulkan/CUDA、Kaggle、Google Colab、SaladCloud、私有 Worker 与商业 API** 六种算力来源下的常见故障、判断依据与处理方式。原则是：**能在本地复现或从错误尾部读出的，写进代码与测试；提 Issue 时请优先粘贴应用内「复制诊断信息」。**
+
+## 快速排障入口（按算力来源）
+
+| 算力来源 | 常见故障 | 直达位置 / 参考 |
+| :--- | :--- | :--- |
+| **通用 / 首次排查** | 拿不到日志、需要提 Issue 或查看脱敏运行态快照 | 本页 [§0 先拿到错误详情](#0-先拿到错误详情) |
+| **本机 GPU（Vulkan / CUDA）** | `sd-server` 启动失败、权重校验失败、显存不足或 OOM 降档 | [`plans/LOCAL_GPU_VULKAN_PLAN.md`](plans/LOCAL_GPU_VULKAN_PLAN.md) 与设置页「性能与统计 → 失败诊断」 |
+| **Google Colab** | OAuth 授权失败、A100/L4 503 排队、实例未释放或断线重连 | [`COLAB_TROUBLESHOOTING.md`](COLAB_TROUBLESHOOTING.md) |
+| **SaladCloud** | 切换大模型后心跳丢失、网关返回 HTML、慢节点重分配 | 本页下方「SaladCloud：切换大模型后心跳丢失或网关返回 HTML」 |
+| **Kaggle** | 手机号未绑定降级 CPU、队列排队超时、隧道中断或依赖安装失败 | 本页正文各节 |
+| **商业 API（SiliconFlow / ModelScope / fal / OpenAI）** | 账号不可用、模型核验失败或内容审核降级 | 在设置页点击「刷新模型可用性」并核对 API Key 与模型权限 |
 
 ---
 
@@ -15,7 +26,7 @@
 如果界面已回到离线态、日志拉不到，可以按下面的「手动取日志」执行：
 
 ```powershell
-$env:OUR_FREE_IMAGEN_LOG = "debug"   # 重启 DSH 后宿主会输出 [imagen:*] 事件
+$env:AIGC_STUDIO_LOG = "debug"   # 重启应用后本地 Host 会输出详细调试日志
 kaggle kernels logs <kernelId> --utf8  # kernelId 在会话快照 kernelId 字段
 ```
 
@@ -31,7 +42,7 @@ kaggle kernels logs <kernelId> --utf8  # kernelId 在会话快照 kernelId 字�
 - 曾就绪的会话在就绪及切模型加载期间保留默认 120 秒连续失联恢复窗口；短暂网关抖动继续重试，明确停止/不存在或超出窗口才结束并释放资源。恢复窗口内仍可能计费，用户可主动停止会话。
 - 检查残留资源时，应同时查询容器组列表、故障组是否仍存在和组织已用副本配额；不要只根据工作台的离线提示判断已停止计费。只读命令 `node --env-file=.env tools/probe-salad.mjs --json` 可查看本机配置组织/项目的资源摘要，切勿在排查时误加创建或清理参数，也不要分享 API Key / Worker Token。
 
-2026-12-02 的完整事故时间线、修复范围、历史资源核验与实测限制见 [Salad 切模型排查记录](SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。该记录中的容器数量是标注时刻的快照，不能代表此后的实时状态。源码修复需重启服务；已有安装包需重新构建，未确认最初失联由 OOM 引起。
+2026-12-02 的完整事故时间线、修复范围、历史资源核验与实测限制见 [Salad 切模型排查记录](archive/reports/SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。该记录中的容器数量是标注时刻的快照，不能代表此后的实时状态。源码修复需重启服务；已有安装包需重新构建，未确认最初失联由 OOM 引起。
 
 ---
 
@@ -226,7 +237,7 @@ LKGR（Last Known Good Revision）是一组**在真实 Kaggle GPU 上跑通过�
 | 0.43.0 | 5.23.0 | 1.15.0 | 0.21.3 | 1.33.0 | sdxl-lightning 文生图 + 垫图重绘（M3 图生图，同会话 from_pipe 复用底座）/ Kaggle 2×Tesla T4 | 2026-11-13 |
 
 > 表中 2026-11-13 行的 Anima 模型是当时的 `anima-light-lavender`（已在阶段十七下线，由
-> `anima-turbo-v1.1` 接替）；新增验证请使用现役 7 款模型，历史行只作回退依据，不覆盖。
+> `anima-turbo-v1.1` 接替）；新增验证请使用现役内置模型，历史行只作回退依据，不覆盖。
 >
 > 同次实测的完整版本快照：python 3.13.16、torch 2.11.0+cu130、safetensors 0.8.0、pillow 13.0.0
 > （`report.json` 的 `versions` 字段）。三个模型在**同一会话**内连续切换均出图成功，

@@ -1,16 +1,16 @@
 # 技术规格与接口契约 (SPEC)
 
-> **MOSS-Image / Krea 2 云端实验方案（2026-12-03）**：两款均为单 `default` 档，仅声明 Colab / 私有 Worker 文生图，普通生成请求也由 Host 绑定固定方案；权重按 revision 下载并逐文件核验，摘要随产物/历史保留。MOSS 为 30 步 / CFG 3、16,000 字符输入包络、含模板 4,096 token 编码限制；Krea Turbo 为 8 步 / CFG 0，需接受许可及获准 HF Token。参考图、重绘、本机与 Krea 2K 未开放。A6000 各九张出图及海报/预览通过，发布镜像与最低资源仍待验收，保持 `registered / autoRecommend:false`；详见 [接入记录](KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 和 [九维测试](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+> **MOSS-Image / Krea 2 云端实验方案（2026-12-03）**：两款均为单 `default` 档，仅声明 Colab / 私有 Worker 文生图，普通生成请求也由 Host 绑定固定方案；权重按 revision 下载并逐文件核验，摘要随产物/历史保留。MOSS 为 30 步 / CFG 3、16,000 字符输入包络、含模板 4,096 token 编码限制；Krea Turbo 为 8 步 / CFG 0，需接受许可及获准 HF Token。参考图、重绘、本机与 Krea 2K 未开放。A6000 各九张出图及海报/预览通过，发布镜像与最低资源仍待验收，保持 `registered / autoRecommend:false`；详见 [接入记录](archive/reports/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 和 [九维测试](archive/reports/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
 
-> **创作与工坊交互补充（2026-11-28）**：灵感可预读并原样带入，种子可即时抽取固定，对比可按住查看原图；序列帧支持保留播放头，PBR 查看使用同版本同尺寸的四张贴图。作品库与助手的复制反馈等待剪贴板写入成功，助手交接摘要读取实际表单；模型就绪入口保护设置草稿，后台完成提醒保持当前视图并显式回看。无新增 API 契约，行为和验证边界见 [`DELIGHT_ITERATION_20261128.md`](DELIGHT_ITERATION_20261128.md)。
+> **创作与工坊交互补充（2026-11-28）**：灵感可预读并原样带入，种子可即时抽取固定，对比可按住查看原图；序列帧支持保留播放头，PBR 查看使用同版本同尺寸的四张贴图。作品库与助手的复制反馈等待剪贴板写入成功，助手交接摘要读取实际表单；模型就绪入口保护设置草稿，后台完成提醒保持当前视图并显式回看。无新增 API 契约，行为和验证边界见 [`DELIGHT_ITERATION_20261128.md`](archive/reports/DELIGHT_ITERATION_20261128.md)。
 
-> **云端 3D（M4.4，2026-12-03）**：`POST /api/generate` 的 `tool: mesh3d` 接收透明背景 PNG，可用 `reference.sourcePath` 保留缩放输入的来源作品。`POST /api/mesh3d/preview` 接收 `{ path, data }`，为当前工作区已登记的 GLB 写入静态预览；`GET /api/history` 通过 `images[].previewUrl` 返回。舞台以懒加载 Three.js 预览、旋转缩放、线框/法线和 GLB 导出；列表不创建 WebGL 上下文。RTX 3090/T4 已通过三次几何闭环；预编译 3D 镜像与 RTX 4090 的 Hunyuan3D-2.1 PBR 实机生成已通过（2026-12-02）；RTX 3090 同节点 2D→PBR→2D 显存切换于 2026-12-03 通过（PBR 结束分配/保留 8/20 MiB，恢复 2D 8.56s），详见 [`专项验收 §6`](M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
+> **云端 3D（M4.4，2026-12-03）**：`POST /api/generate` 的 `tool: mesh3d` 接收透明背景 PNG，可用 `reference.sourcePath` 保留缩放输入的来源作品。`POST /api/mesh3d/preview` 接收 `{ path, data }`，为当前工作区已登记的 GLB 写入静态预览；`GET /api/history` 通过 `images[].previewUrl` 返回。舞台以懒加载 Three.js 预览、旋转缩放、线框/法线和 GLB 导出；列表不创建 WebGL 上下文。RTX 3090/T4 已通过三次几何闭环；预编译 3D 镜像与 RTX 4090 的 Hunyuan3D-2.1 PBR 实机生成已通过（2026-12-02）；RTX 3090 同节点 2D→PBR→2D 显存切换于 2026-12-03 通过（PBR 结束分配/保留 8/20 MiB，恢复 2D 8.56s），详见 [`专项验收 §6`](plans/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
 
 > **数据单一来源**：路由、错误码、参数边界、超时、预设与远端协议字段统一由 [`shared/contract.js`](../shared/contract.js) 定义；
 > 本文档只描述语义、请求/响应形状与使用约束，不重复维护数值。`node test/check-contract.mjs` 会校验
 > 宿主注册的路由、宿主错误码、客户端文案与本文档是否跟随契约。
 
-> **TRELLIS.2 实验版（2026-12-03）**：`mesh3d.model: "trellis2-4b"` 使用独立预编译运行时，仅当 Worker 明确上报该模型时才允许提交。公开会话快照含经过诊断过滤的 `capabilities.mesh3d` 副本（无已知 3D 能力时为 `null`），供界面提前拦截；原始远端能力与凭据不公开。默认 512/2K，独立镜像与 RTX 3090 五次实际 PBR/显存切换/浏览器预览已通过；拓扑与 UV 接缝需后处理，见 [`实机验收`](TRELLIS2_GPU_VALIDATION_20261203.md)。
+> **TRELLIS.2 实验版（2026-12-03）**：`mesh3d.model: "trellis2-4b"` 使用独立预编译运行时，仅当 Worker 明确上报该模型时才允许提交。公开会话快照含经过诊断过滤的 `capabilities.mesh3d` 副本（无已知 3D 能力时为 `null`），供界面提前拦截；原始远端能力与凭据不公开。默认 512/2K，独立镜像与 RTX 3090 五次实际 PBR/显存切换/浏览器预览已通过；拓扑与 UV 接缝需后处理，见 [`实机验收`](archive/reports/TRELLIS2_GPU_VALIDATION_20261203.md)。
 >
 > **版本**：产品版本 `0.19.0`（与 `package.json`、`shared/contract.js` 的 `APP_VERSION` 一致）；Host↔Worker 协议版本 `2.0.0`（`PROTOCOL_VERSION`）。自 M3.0 起两者独立升级：产品版本按发布节奏前进，协议版本只在字段/语义不兼容时提升主版本。本文档覆盖截至产品 `0.19.0` / 协议 `2.0.0` 的全部契约与接口。
 
@@ -77,7 +77,7 @@ Kaggle 记录含 `endpointUrl / token / kernelId / topic`；Colab 只需 `handle
 
 记录含远端 Bearer Token，只落盘、不进日志；开发模式（`devEndpoint`）不写该记录。
 
-**Colab 独立实例责任记录（2026-11-30）**：`<workspace>/.aigc-studio/colab-assignments/<sha256>.json` 每个申请/实例一条。申请前登记随机 `requestId`（原始 nbh）、加速器、High-RAM 与账号指纹；收到分配结果后立即登记 `endpoint / kernelId / accountId / cleanup / savedAt` 并移除申请记录。初始化和释放失败保留记录，避免单条 pending-cleanup 被后续实例覆盖。启动先清理遗留责任，保留有有效 session 记录且未请求清理的活跃实例。申请 POST 响应丢失时仅以同 nbh 做 GET 核对，不再 POST；无法确认则阻止新增分配，保留记录供核对。记录不含 OAuth 或代理 token。旧账号资源未释放时阻止替换为另一账号；旧版没有账号指纹的记录保持兼容。协议与真机验证边界见 [Colab 审计与修补记录](COLAB_PROVIDER_AUDIT_2026-11-30.md)。
+**Colab 独立实例责任记录（2026-11-30）**：`<workspace>/.aigc-studio/colab-assignments/<sha256>.json` 每个申请/实例一条。申请前登记随机 `requestId`（原始 nbh）、加速器、High-RAM 与账号指纹；收到分配结果后立即登记 `endpoint / kernelId / accountId / cleanup / savedAt` 并移除申请记录。初始化和释放失败保留记录，避免单条 pending-cleanup 被后续实例覆盖。启动先清理遗留责任，保留有有效 session 记录且未请求清理的活跃实例。申请 POST 响应丢失时仅以同 nbh 做 GET 核对，不再 POST；无法确认则阻止新增分配，保留记录供核对。记录不含 OAuth 或代理 token。旧账号资源未释放时阻止替换为另一账号；旧版没有账号指纹的记录保持兼容。协议与真机验证边界见 [Colab 审计与修补记录](archive/reports/COLAB_PROVIDER_AUDIT_2026-11-30.md)。
 
 **排队分级与「换新实例重排」（0.12.0）**：Kaggle 免费 GPU 的排队时长不稳定——本机历史日志里 6 次正常会话从推送完成到
 隧道会合约 14–22 秒（从会话启动算 18–30 秒；Kernel 日志反推容器启动在推送后 3–6 秒），但偶发队列条目卡住（45 分钟仍
@@ -109,7 +109,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 - 曾进入 `ready` 的 Salad 会话在 `ready / warming` 失联时保留地址并继续探活，使用 `recoveryTimeoutMs`（默认取 `TIMEOUTS.recoveryMs`）限制连续失联时长。控制面超时或异常响应属于状态未知；明确停止或不存在可立即结束，恢复窗口用尽才以 `health_failed` 释放容器。一次成功心跳重置窗口，既不按快速重试次数判死，也不无限等待。
 - `/generate` 与 `/job` 收到网关 HTML 或 curl 失败时保留 HTTP / 网络归因，不记为成功响应的 JSON 协议错误；远端 JSON 业务错误继续透传原始 `code / message`。
 
-默认值见 `shared/contract.js`，实现与回归入口、历史现场及实测限制见 [Salad 切模型排查记录](SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。本节不改变产品版本或 Host↔Worker 协议版本。
+默认值见 `shared/contract.js`，实现与回归入口、历史现场及实测限制见 [Salad 切模型排查记录](archive/reports/SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。本节不改变产品版本或 Host↔Worker 协议版本。
 
 ### 1.2 任务状态（Job Status）
 
@@ -1631,7 +1631,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 - 准备期间 `status = waiting-session`、`stageCode = preparing-model`；`modelPreparation` 包含 `phase`（`checking / waiting / probing / downloading / saving / ready`）与字节进度。`waiting` 表示等待其他模型下载，准备完成前界面下载百分比最多为 99%。
 - 取消生成任务立即结束其等待，不取消共享文件下载；独立下载可另行取消，等待它的任务以 `local_model_prepare_failed` 结束。失败重试创建引用原任务的新任务；同一次准备与生成沿用一个任务 ID。重启后按原任务快照确认恢复。
 - Agent、确认卡和模型列表按具体版本说明就绪状态；顶栏双档摘要同时显示模式与精度。Lustify 默认本机 DMD2 Q8 为 6 步、CFG 1.5、LCM / exponential；质量档与云端使用各自采样配置。
-- 当前固定的是既有版本和采样字段，不等于全目录已迁移到带修订号的 `runtimePlan`。验证与限制见 [交付记录](AGENT_MODEL_PREPARATION_20261203.md)。
+- 当前固定的是既有版本和采样字段，不等于全目录已迁移到带修订号的 `runtimePlan`。验证与限制见 [交付记录](archive/reports/AGENT_MODEL_PREPARATION_20261203.md)。
 
 **方案选项卡（2026-12-03）**：
 
@@ -1803,7 +1803,7 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 
 2026-12-03 新增 MOSS / Krea 的 RTX A6000 九维记录：1024²、BF16 + CPU offload，
 分别为 30 步 / CFG 3 与 8 步 / CFG 0，九张推理中位数 66.86s / 50.99s。
-该组测量单独记录于 [九维报告](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)，不混入旧 T4 / L4 性能表，
+该组测量单独记录于 [九维报告](archive/reports/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)，不混入旧 T4 / L4 性能表，
 也不回填为跨设备的统一 `measured` 值或最低显存门槛。
 
 `presets` 的公开视图随模型资产下发提示词与能力字段：`negativeHint`（该预设推荐的负向提示词，切换预设或把 CFG 抬到可用时自动回填模型负向层）、
@@ -2088,7 +2088,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.14 第十批交互补充（工作台双向同步与创作流转，0.12.0）
 
-> 设计依据：[STUDIO_SYNC_AND_ITERATION_DESIGN.md](STUDIO_SYNC_AND_ITERATION_DESIGN.md)。
+> 设计依据：[STUDIO_SYNC_AND_ITERATION_DESIGN.md](archive/completed-plans/STUDIO_SYNC_AND_ITERATION_DESIGN.md)。
 
 1. **「新建对话」取代「清空对话」**：助手面板底部按钮语义是「开一个新上下文」，不是删记录。点击后清空线程与输入草稿；正在解析意图时点击，旧请求返回会被线程代次守卫整条丢弃，不会写进新上下文。
 2. **表单提交同步进助手但不出现在模型上下文里**：从参数面板点生成后，助手线程出现一张参数同步卡（模型、比例与像素、张数、是否含参考图、种子策略，用胶囊呈现），与普通用户气泡在结构上区分；点击生成变体 / 重试来源的卡片各有标题。这类记录带 `kind='form'`，`intentHistory()` 会跳过，**不进入**发给意图模型的多轮上下文——在表单里顺手跑一张别的题材不会带偏后续对话。
@@ -2099,7 +2099,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.15 第十一批交互补充（画布局部重绘 Inpaint，0.12.0）
 
-> 设计依据：[AGENT_BATCH_AND_INPAINT_PLAN.md](AGENT_BATCH_AND_INPAINT_PLAN.md) §三。
+> 设计依据：[AGENT_BATCH_AND_INPAINT_PLAN.md](archive/completed-plans/AGENT_BATCH_AND_INPAINT_PLAN.md) §三。
 
 1. **入口与能力门控**：用「以此图重绘」挂上参考图后，画面预览出现「局部涂抹」；只有当前预设
    `supportsInpaint = true`（首期 SDXL 家族）才渲染入口，不支持的模型隐藏入口并说明原因。切到不支持
@@ -2141,7 +2141,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.16 第十二批交互补充（状态流转与局部重绘可用性修复，0.12.0）
 
-> 规划与问题清单见 [STUDIO_STATE_FLOW_AND_INPAINT_FIX_PLAN.md](STUDIO_STATE_FLOW_AND_INPAINT_FIX_PLAN.md)，
+> 规划与问题清单见 [STUDIO_STATE_FLOW_AND_INPAINT_FIX_PLAN.md](archive/completed-plans/STUDIO_STATE_FLOW_AND_INPAINT_FIX_PLAN.md)，
 > 本节只记录已生效的交互规则。
 
 1. **胶片条保留参考图（决策 1）**：创作区胶卷点击的优先级固定为「切换预览 → 表单有参考图（含蒙版）则
@@ -2184,7 +2184,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.17 第十三批交互补充（舞台图片处理工具栏与交互解耦，阶段十二）
 
-> 设计依据：[STAGE_IMAGE_TOOLS_PLAN.md](STAGE_IMAGE_TOOLS_PLAN.md)（方案 B）。
+> 设计依据：[STAGE_IMAGE_TOOLS_PLAN.md](archive/completed-plans/STAGE_IMAGE_TOOLS_PLAN.md)（方案 B）。
 
 1. **左栏主表单回归纯文生图**：参数面板不再承载参考图、蒙版与重绘强度，任何一次面板生成都是纯文生图
    （请求体不出现 `reference`）；「以此图重绘 / 挂参考图」链路与 `ReferenceSection` 一并删除。
@@ -2221,7 +2221,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.18 第十四批交互补充（显式新建绘图、多作品草稿与树状版本管理，阶段十三）
 
-> 设计依据：[WORKSPACE_DRAFTS_AND_VERSIONING_PLAN.md](WORKSPACE_DRAFTS_AND_VERSIONING_PLAN.md)。
+> 设计依据：[WORKSPACE_DRAFTS_AND_VERSIONING_PLAN.md](archive/completed-plans/WORKSPACE_DRAFTS_AND_VERSIONING_PLAN.md)。
 
 1. **显式新建绘图态**：参数面板「新建创作」改为显式进入新建绘图态——舞台切为模糊动态背景 + 取景框
    （`prefers-reduced-motion` 下退化为静态），底部作品条最左端出现新建草稿卡（画幅比例、预设、
@@ -2257,7 +2257,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.19 第十五批交互补充（交互语义对齐、双向助手闭环与本地导入，阶段十五 Phase A）
 
-> 设计依据：[STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md](STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md) §四 Phase A。
+> 设计依据：[STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md](archive/completed-plans/STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md) §四 Phase A。
 
 1. **动作语义收敛**：舞台动作坞下线「带回参数」（胶片条点击已自动回填），「生成变体」统一改名
    **「重新生成」**（按当前作品提示词与参数、换随机种子重抽 1 张纯文生图，产生新根 `v1`）。
@@ -2301,7 +2301,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.20 第十六批交互补充（高清放大与扩图后处理闭环，阶段十五 Phase B）
 
-> 设计依据：[STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md](STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md) §四 Phase B。
+> 设计依据：[STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md](archive/completed-plans/STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md) §四 Phase B。
 > 两个工具都在舞台动作坞（`ImageDock`）里一步直达，产物统一作为当前作品的派生子版本进入版本树；
 > 编辑态与左栏表单完全隔离，不写 `form`、不污染 `intentHistory`。
 >
@@ -2367,7 +2367,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.21 第十七批交互补充（左栏原生参考图槽，阶段十五 Phase C2）
 
-> 设计依据：[STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md](STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md)
+> 设计依据：[STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md](archive/completed-plans/STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md)
 > §2.2 / §2.3 与 Phase C2；Host 协议（请求体 `references`、产物 `meta.referenceSources`）以 §2.2 为准，
 > 本节只定义客户端交互与状态语义。
 >
@@ -2606,7 +2606,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.28 第二十四批交互补充（工坊静默感知、应用即落盘与 `workshop` 版本语义，M4.2c）
 
-> 承接 5.26 / 5.27：工坊「能加工」之后，解决它与其他界面之间的三处割裂——按用途找工具靠猜、本地算子与 GPU 算子是两套保存心智、工坊产物在版本树里被当成「整图重绘」。以下为主旨，逐条实施记录见 [`WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md) §6。
+> 承接 5.26 / 5.27：工坊「能加工」之后，解决它与其他界面之间的三处割裂——按用途找工具靠猜、本地算子与 GPU 算子是两套保存心智、工坊产物在版本树里被当成「整图重绘」。以下为主旨，逐条实施记录见 [`WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](archive/completed-plans/WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md) §6。
 
 1. **单行分栏顶栏 + 静默感知（Phase 1b）**：`.ofs-workshop-head` 压到单行，六个工具按 `平面与提取`（抹除背景 / SVG 矢量 / 无缝平铺）与 `游戏与 3D`（像素对齐 / 序列帧 / PBR 拆解）分栏**一次平铺**，两枚独立胶囊各带滑块；去掉标题块、`返回创作` 按钮与 6 枚场景芯片，感知改由 [`web/logic/workshopPerception.js`](web/logic/workshopPerception.js)（L1：`preset.sceneTags` + `rootPrompt` / `rootPresetId` 溯源 + 256px 采样像素特征，Choice / Noul / Score 三原语，`<10ms`）在后台决定首屏工具与推荐点；完整画作只在画布顶边飘一条可关闭的「返回创作台精修」轻提示。
 2. **参数卡的工具说明（Phase 1b / 后续打磨）**：说明与 Before/After 示意图收进标题行 `?`（无偏好时默认展开，可点 `?` 收起并记 `localStorage`），探测读数保持单行；模型许可内联在「模型」标签行右侧，受限模型提醒仅在选中时出现。
@@ -2636,7 +2636,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.30 第二十六批交互补充（算力与模型作用域分层：顶栏收敛创作域、工坊/3D 云端自治，已实施）
 
-> 状态：已实施（2026-11-29；对应 `算力与模型作用域分层` ROADMAP 项，方案与验证记录见 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](WORKSHOP_HYBRID_COMPUTE_PLAN.md) §9）。自动模式的工坊云 GPU 优先级为活跃云 GPU 会话 → 创作云 GPU 来源 → 已配置云 GPU → Kaggle；显式工坊通道优先于自动解析，自动结果不持久化。
+> 状态：已实施（2026-11-29；对应 `算力与模型作用域分层` ROADMAP 项，方案与验证记录见 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](archive/completed-plans/WORKSHOP_HYBRID_COMPUTE_PLAN.md) §9）。自动模式的工坊云 GPU 优先级为活跃云 GPU 会话 → 创作云 GPU 来源 → 已配置云 GPU → Kaggle；显式工坊通道优先于自动解析，自动结果不持久化。
 
 1. **顶栏模型选择卡（`ModelCardPicker`）限定创作域**：模型选择卡只服务「创作」页左栏的生图 / 视频预设，切到「工坊」或「作品库」时从顶栏收起，避免非创作视图产生“模型预设会影响工坊 / 3D”的心智干扰。
 2. **创作算力与工坊/3D 执行路由解耦**：顶栏选择的 `compute.provider` 语义收敛为**创作页主算力路由**（生图 / 视频）；工坊端侧算子、本机 CUDA 算子与需云端 GPU 的工坊任务（含 `mesh3d` 图生 3D）均不受创作页所选 `cloud-api` / `local-gpu` 阻断，且执行工坊任务绝不回写或篡改创作页的 `compute.provider`。
@@ -2661,13 +2661,13 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.32 模型与出图档位的目标交互（2026-11-30，Host 显式绑定已实现、自动推荐与 UI 待迁移）
 
-实施契约、当前模型盘点与验收见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](MODEL_TIERS_AND_RUNTIME_PLANS.md)。本节定义整体目标，当前已实施范围以下面的 Host 进展为准。
+实施契约、当前模型盘点与验收见 [MODEL_TIERS_AND_RUNTIME_PLANS.md](plans/MODEL_TIERS_AND_RUNTIME_PLANS.md)。本节定义整体目标，当前已实施范围以下面的 Host 进展为准。
 
-2026-11-30 Host 实施进展：新方案请求已支持档位/旧精度一致性校验、入队固定 plan 修订、精确历史身份复现、准备/启动/生成和产物绑定；旧请求保持兼容。指定本机 HTTP 链路已验收，自动精度推荐与 UI 迁移尚未上线，详见 [Host 第二阶段记录](MODEL_RUNTIME_HOST2_REPORT.md)。
+2026-11-30 Host 实施进展：新方案请求已支持档位/旧精度一致性校验、入队固定 plan 修订、精确历史身份复现、准备/启动/生成和产物绑定；旧请求保持兼容。指定本机 HTTP 链路已验收，自动精度推荐与 UI 迁移尚未上线，详见 [Host 第二阶段记录](archive/reports/MODEL_RUNTIME_HOST2_REPORT.md)。
 
-后续环境接入：`POST /api/runtime-plan/preview` 只读采集当前来源的引擎、设备资源与已校验文件缓存；生成/启动/准备复用同一事实来源，异步提交在探测前固定来源与请求。未连接云端不租机，核显共享内存不当作独立显存，未知资源不显示就绪。历史证据已关联，RealVisXL 指定设备为 product 级；自动推荐仍待资源范围验收，见[环境记录](MODEL_RUNTIME_ENVIRONMENT_REPORT.md)。
+后续环境接入：`POST /api/runtime-plan/preview` 只读采集当前来源的引擎、设备资源与已校验文件缓存；生成/启动/准备复用同一事实来源，异步提交在探测前固定来源与请求。未连接云端不租机，核显共享内存不当作独立显存，未知资源不显示就绪。历史证据已关联，RealVisXL 指定设备为 product 级；自动推荐仍待资源范围验收，见[环境记录](archive/reports/MODEL_RUNTIME_ENVIRONMENT_REPORT.md)。
 
-云端档位状态：Klein 极速与 Qwen 档已有各自范围内的固定链路验收。Klein Base 已校验固定权重并完成双 T4 模型加载，但尚无 Host 出图结果，因此保持未验收且不自动推荐；这不改变已通过档位的状态。详见[云端验收记录](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。
+云端档位状态：Klein 极速与 Qwen 档已有各自范围内的固定链路验收。Klein Base 已校验固定权重并完成双 T4 模型加载，但尚无 Host 出图结果，因此保持未验收且不自动推荐；这不改变已通过档位的状态。详见[云端验收记录](archive/reports/MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。
 
 1. **模型 + 体验档位**：用户选择模型；单方案模型直接采用默认，有经过验证的区别才提供极速/质量。原版、蒸馏、Q4/Q8和运行引擎由内部执行方案维护，不作为默认必选项。
 2. **方案自动、后果透明**：先在当前已选来源内匹配精度/引擎，后续再按算力偏好与授权预算跨源。界面显示就绪、增量下载、合理依据的等待/费用与解决动作；切换模型/档位本身不启动或租机。
