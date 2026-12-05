@@ -33,6 +33,7 @@ ignore = [
 "worker/daemon.py" = ["F401", "E402"]
 "test/worker/support.py" = ["F401", "E402"]
 "test/worker/**/*.py" = ["E402"]
+"tools/relight/*-probe.py" = ["E402"]
 
 [tool.ty.environment]
 python-version = "3.11"

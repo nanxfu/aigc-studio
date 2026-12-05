@@ -55,8 +55,7 @@ jobs:
           npm run models:check
           npm run contract:check
 
-      - name: Lint Python (Ruff, Phase 1 advisory)
-        continue-on-error: true
+      - name: Lint Python (Ruff)
         run: npm run lint:py
 
       - name: Typecheck JS boundaries (TypeScript, Phase 1 advisory)

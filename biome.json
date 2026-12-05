@@ -89,7 +89,7 @@
       },
       "suspicious": {
         "noAsyncPromiseExecutor": "error",
-        "noCatchAssign": "warn",
+        "noCatchAssign": "error",
         "noClassAssign": "error",
         "noCompareNegZero": "error",
         "noDebugger": "error",
@@ -98,7 +98,7 @@
         "noDuplicateJsxProps": "error",
         "noDuplicateObjectKeys": "error",
         "noDuplicateParameters": "error",
-        "noDuplicateProperties": "warn",
+        "noDuplicateProperties": "error",
         "noFallthroughSwitchClause": "error",
         "noFunctionAssign": "error",
         "noGlobalAssign": "error",

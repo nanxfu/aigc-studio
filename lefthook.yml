@@ -1,0 +1,13 @@
+# Optional local git hooks (install via: npx lefthook install)
+# Runs fast (<2s) lint checks on staged files only before committing.
+pre-commit:
+  parallel: true
+  commands:
+    biome:
+      glob: "*.{js,mjs,cjs,jsx,css,json}"
+      exclude: "(^dist/|^release/|^site/|^tools/launch-film/|^tools/promo/|\\.generated\\.js$|package-lock\\.json$|worker/contract\\.json$)"
+      run: npx biome lint {staged_files}
+    ruff:
+      glob: "*.py"
+      exclude: "(^worker/inference/vendor/|^tools/launch-film/|^tools/promo/)"
+      run: ruff check {staged_files}

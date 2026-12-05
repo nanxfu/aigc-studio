@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 import numpy as np
 from scipy.optimize import nnls
-from PIL import Image,ImageDraw,ImageFont,ImageOps
+from PIL import Image,ImageDraw,ImageFont
 root=Path(__file__).resolve().parents[2]
 out=root/'.tmp/relight-intrinsic-lighting-2026-11-30'
 suffix=('-steps20'if '--steps20'in sys.argv else'')+('-res768'if '--res768'in sys.argv else'')

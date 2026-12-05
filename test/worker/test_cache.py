@@ -19,9 +19,7 @@ from support import (
     DAEMON_PATH,
     DaemonUnitTest,
     d,
-    dir_count_usage,
     fake_usage,
-    make_cache_dir,
     worker_cache,
 )
 

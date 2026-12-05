@@ -1,7 +1,7 @@
 """One compact visual makes the resolution correction and retained failure explicit."""
 import json
 from pathlib import Path
-from PIL import Image,ImageDraw,ImageFont,ImageOps
+from PIL import Image,ImageDraw,ImageFont
 
 root=Path(__file__).resolve().parents[2]
 out=root/'.tmp/relight-intrinsic-lighting-2026-11-30'
