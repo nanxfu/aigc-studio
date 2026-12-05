@@ -84,7 +84,7 @@
 > 详细基线数据、改造点与验收标准见 [`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](plans/CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)，与权重预挂载 / 镜像瘦身正交互补。
 
 - [ ] **Phase 1（Kaggle / Colab 动态依赖与自检瘦身）**：拆分核心必装集与按需包（`kornia`/`timm`/`gguf`），装前按 `importlib.metadata` 校验版本并去掉无脑 `-U`，仅检测到冲突 `torchao` 时卸载；消除 `verify_dependencies()` 独立子进程重复冷导入（Colab 基线单步 17s）；探测 `uv` 优先加速并输出 `[boot-timing]` 分项耗时。
-- [ ] **Phase 2（容器/3D 编译前移与缓存持久化）**：将 `game_ops.py` 运行期依赖（`omegaconf`/`vtracer` 等）固化进镜像；承接 Hunyuan 3D 多阶段瘦身迁移（压缩 7.62 GB → ~3.8 GB）；在持久化卷环境自动配置 `TRITON_CACHE_DIR` 复用编译产物；`start-container.sh` 增加清单 SHA-256 指纹跳过重复 `pip install`。
+- [x] **Phase 2 最小切片（容器/3D 编译前移与缓存持久化）**：`requirements-gpu-workshop.txt` 已把所有云镜像的工坊运行期依赖烘进构建期；新增 `Dockerfile.3d-slim` + `hunyuan3d-runtime-audit.py`（Hunyuan 多阶段候选，手动触发 CI 构建）；`worker/infra/compile_cache.py` 按 image fingerprint 分片落盘 `TRITON_CACHE_DIR` / `TORCHINDUCTOR_CACHE_DIR` / `CUDA_CACHE_PATH`；`deps_fingerprint.py` 让 `start-container.sh` 在清单与已安装版本都匹配时跳过 `pip install` 并优先 `uv`。真机验收（镜像体积/冷拉、Triton 命中、Hunyuan PBR、二次重启零 pip）尚未完成，见规划 §5.1。
 - [ ] **Phase 3（可选：Kaggle 离线 Wheelhouse Dataset）**：在 Phase 1 真机 A/B 后按需复用 `datasetSources` 挂载本地 wheel 目录（`--find-links`），降低弱网下载抖动。
 
 ## 近期推进：高分辨率生图、画幅/档位解耦与显存优化（2026-12-05，Phase 1–4 已落地，进入压测解锁期）

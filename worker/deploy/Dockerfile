@@ -84,8 +84,12 @@ assert accelerate.__version__ == '1.15.0', accelerate.__version__; \
 assert peft.__version__ == '0.21.3', peft.__version__; \
 assert huggingface_hub.__version__ == '1.33.0', huggingface_hub.__version__; \
 assert tuple(int(p) for p in jinja2.__version__.split('.')[:3]) >= (3, 1, 6), jinja2.__version__; \
-assert omegaconf.__version__ == '2.3.0', omegaconf.__version__; \
-print('deps ok:', torch.__version__, torchvision.__version__, diffusers.__version__, transformers.__version__, 'jinja2', jinja2.__version__, 'omegaconf', omegaconf.__version__)"
+import importlib.metadata as md; \
+assert md.version('omegaconf') == '2.3.0', md.version('omegaconf'); \
+assert md.version('vtracer') == '1.0.0', md.version('vtracer'); \
+assert md.version('opencv-python-headless') == '4.11.0.86'; \
+assert md.version('scipy') == '1.15.2'; \
+print('deps ok:', torch.__version__, torchvision.__version__, diffusers.__version__, transformers.__version__, 'jinja2', jinja2.__version__, 'workshop', md.version('omegaconf'))"
 
 # Worker 只依赖仓库根的 worker/ 包；shared/、前端与测试不需要进镜像（见 .dockerignore）。
 COPY worker /app/worker

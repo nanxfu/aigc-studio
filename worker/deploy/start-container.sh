@@ -130,6 +130,11 @@ if [[ "$NO_INSTALL" -eq 0 ]]; then
     log "检测到预装 torch，按锁定清单增量安装（跳过 torch / torchvision）"
     "$PYTHON_BIN" -c "import torch; print('[deps] 预装 torch 版本：' + torch.__version__)" \
       || log "WARN 预装 torch 无法导入，建议重装为 2.6.0+cu124"
+    # 指纹跳过只保证"没变"，不保证"够新"：低于锁定版本的 torch 会让后续 diffusers
+    # 导入失败，必须在安装前就明确拒绝，而不是等第一次推理才炸。
+    "$PYTHON_BIN" "$REPO_ROOT/worker/deploy/deps_fingerprint.py" check-torch \
+      --requirements "$RESOLVED_REQ.tmp" \
+      || { log "预装 torch 低于锁定版本；请换镜像，或删除该判断后让脚本重装 torch"; exit 1; }
   else
     mv "$RESOLVED_REQ.tmp" "$RESOLVED_REQ"
     log "未检测到 torch，按 requirements 清单安装（cu124，约 3GB）"
@@ -145,7 +150,7 @@ if [[ "$NO_INSTALL" -eq 0 ]]; then
   else
     if command -v uv >/dev/null 2>&1; then
       log "使用 uv 安装依赖（并发下载解包）"
-      if ! uv pip install --python "$PYTHON_BIN" --system -r "$RESOLVED_REQ"; then
+      if ! uv pip install --python "$PYTHON_BIN" --system --index-strategy unsafe-best-match -r "$RESOLVED_REQ"; then
         log "WARN uv 安装失败，回退 python -m pip"
         "$PYTHON_BIN" -m pip install --no-cache-dir -r "$RESOLVED_REQ"
       fi

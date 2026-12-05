@@ -208,6 +208,11 @@ def _apply_work_dir_defaults(work_dir: str) -> None:
             f"fingerprint={cache_report['fingerprint']} "
             f"vars={','.join(sorted(cache_report['set']))}"
         )
+    elif cache_report and cache_report.get("skipped"):
+        log_ring.log(
+            f"[config] work_dir 不是持久挂载（{cache_report['skipped']}）："
+            "跳过 JIT 缓存落盘，避免写满临时盘"
+        )
     elif cache_report and cache_report.get("disabled"):
         log_ring.log("[config] AIGC_COMPILE_CACHE=off：跳过 JIT 缓存落盘")
     log_ring.log(

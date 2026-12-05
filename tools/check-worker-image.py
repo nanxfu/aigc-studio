@@ -278,6 +278,7 @@ def check_start_container_fingerprint(start_container: str) -> None:
     required = (
         "deps_fingerprint.py",
         "verify --requirements",
+        "check-torch",
         "--marker",
         "--skip-marker",
         "uv pip install",
@@ -290,7 +291,7 @@ def check_start_container_fingerprint(start_container: str) -> None:
 
 def check_deps_fingerprint_script(text: str) -> None:
     """指纹算法必须包含 torch 版本与文件内容，否则镜像升级后可能误跳过。"""
-    for needle in ("torch=", "_file_digest", "version=", "importlib.metadata"):
+    for needle in ("torch=", "_file_digest", "version=", "importlib.metadata", "torch_floor_problem"):
         if needle not in text:
             fail(f"deps_fingerprint.py 缺失 {needle!r}：指纹不足以识别镜像/清单变化")
 

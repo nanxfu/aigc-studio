@@ -1,0 +1,157 @@
+name: worker-3d-slim-image
+
+# Hunyuan3D-2.1 多阶段瘦身候选镜像。只在手动触发时构建：它需要重新编译两个
+# CUDA/C++ 扩展，跑在每次 push 上会显著拉长 CI。验收通过前不替换已验收的
+# `aigc-worker-3d:sha-5772b40`，也不自动发布。
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: '构建后推送到 GHCR（默认仅本地构建 + 审计）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: worker-3d-slim-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      # 原 devel 镜像压缩 7.619 GB；要求至少减少 20%，并独立卡 rootfs 导出量。
+      BASELINE_COMPRESSED_BYTES: '7619000000'
+      MAX_ROOTFS_BYTES: '14000000000'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check image baseline
+        run: python3 tools/check-worker-image.py
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune -af
+          df -h /
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Compute image name
+        id: image
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "tag=ghcr.io/${owner}/aigc-worker-3d:hunyuan-slim-sha-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Vendor pinned Hunyuan3D-2.1 3D ops
+        shell: bash
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import hashlib, json, pathlib, shutil, tarfile, urllib.request
+          manifest = json.loads(pathlib.Path("worker/inference/mesh3d-assets.json").read_text(encoding="utf-8"))
+          spec = manifest["pbrModels"]["hunyuan3d-2.1"]
+          url = spec["sourceUrl"]
+          expected = spec["sourceSha256"]
+          assert expected and len(expected) == 64, "sourceSha256 must be pinned"
+          archive = pathlib.Path("/tmp/hunyuan3d-2.1-src.tar.gz")
+          urllib.request.urlretrieve(url, archive)
+          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+          assert actual == expected, f"source sha256 mismatch: {actual} != {expected}"
+          dest = pathlib.Path("worker/third_party/3d_ops")
+          if dest.exists():
+            shutil.rmtree(dest)
+          dest.mkdir(parents=True, exist_ok=True)
+          with tarfile.open(archive, "r:gz") as tf:
+            for member in tf.getmembers():
+              parts = pathlib.PurePosixPath(member.name).parts
+              if len(parts) < 3 or parts[1] != "hy3dpaint":
+                continue
+              if parts[2] not in ("custom_rasterizer", "DifferentiableRenderer"):
+                continue
+              rel = pathlib.PurePosixPath(*parts[2:])
+              target = dest / pathlib.Path(*rel.parts)
+              if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+              elif member.isfile():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with tf.extractfile(member) as src, target.open("wb") as dst:
+                  shutil.copyfileobj(src, dst)
+          assert (dest / "custom_rasterizer" / "setup.py").exists()
+          assert (dest / "DifferentiableRenderer" / "mesh_inpaint_processor.cpp").exists()
+          print("Vendored pinned 3D ops ok:", expected[:12])
+          PY
+
+      - name: Log in to GHCR with retry
+        if: inputs.push
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in 1 2 3; do
+            if printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+
+      - name: Build slim image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: worker/deploy/Dockerfile.3d-slim
+          tags: ${{ steps.image.outputs.tag }}
+          push: ${{ inputs.push }}
+          load: ${{ !inputs.push }}
+          build-args: |
+            AIGC_WORKER_BUILD_ID=${{ github.sha }}
+          cache-from: type=gha,scope=worker-3d-slim
+          cache-to: type=gha,mode=max,scope=worker-3d-slim
+          provenance: false
+
+      - name: Pull published image
+        if: inputs.push
+        run: |
+          for attempt in 1 2 3; do
+            if docker pull "${{ steps.image.outputs.tag }}"; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+
+      - name: Verify 3D capability without GPU
+        run: |
+          docker run --rm --entrypoint python3 "${{ steps.image.outputs.tag }}" -c '
+          from worker.observability.capabilities import has_mesh3d_pbr_ops, mesh3d_capabilities
+          assert has_mesh3d_pbr_ops()
+          caps = mesh3d_capabilities(pbr=True)
+          assert any(m["id"] == "hunyuan3d-2.1" for m in caps["models"])
+          print(caps)
+          '
+
+      - name: Audit final runtime and measure size
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+        run: |
+          mkdir -p image-audit
+          docker run --rm --entrypoint python3 -v "$PWD/image-audit:/audit" "$IMAGE" \
+            worker/deploy/hunyuan3d-runtime-audit.py --output /audit/runtime.json
+          args=()
+          if [ "${{ inputs.push }}" = "true" ]; then args+=(--published); fi
+          python3 worker/deploy/check-trellis2-image-size.py "$IMAGE" "${args[@]}" \
+            --baseline-compressed-bytes "$BASELINE_COMPRESSED_BYTES" \
+            --max-uncompressed-bytes "$MAX_ROOTFS_BYTES" \
+            --output image-audit/size.json
+          docker history --no-trunc "$IMAGE" > image-audit/history.txt
+
+      - name: Upload image audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hunyuan-slim-image-audit
+          path: image-audit/
+
+      - name: Registry logout
+        if: always()
+        run: docker logout ghcr.io

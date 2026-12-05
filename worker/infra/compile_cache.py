@@ -30,6 +30,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -218,11 +219,25 @@ def configure(
     return report
 
 
-def configure_for_work_dir(work_dir: str, env: dict[str, str] | None = None) -> dict | None:
-    """Convenience wrapper for ``--work-dir`` based launches; no-op without a work dir."""
+def configure_for_work_dir(
+    work_dir: str,
+    env: dict[str, str] | None = None,
+    *,
+    require_persistent: bool = True,
+) -> dict | None:
+    """Convenience wrapper for ``--work-dir`` based launches; no-op without a work dir.
+
+    ``require_persistent`` keeps Kaggle/Colab (overlay root) from filling their 20 GB
+    session disk with compiled kernels.  An explicit ``AIGC_COMPILE_CACHE_DIR`` always
+    wins, because the operator has then stated that the path is durable.
+    """
     root = cache_root_for_work_dir(work_dir, env)
     if root is None:
         return None
+    values = _values(env)
+    explicit = bool(str(values.get(ROOT_ENV) or "").strip())
+    if require_persistent and not explicit and not is_persistent_mount(work_dir):
+        return {"root": str(root), "skipped": "not-a-persistent-mount"}
     return configure(root, env)
 
 
@@ -255,7 +270,7 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     report = configure(options.root)
     if options.write_env:
-        lines = [f"{name}='{value}'" for name, value in report["set"].items()]
+        lines = [f"export {name}={shlex.quote(value)}" for name, value in report["set"].items()]
         Path(options.write_env).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
         return 0
     if options.json:

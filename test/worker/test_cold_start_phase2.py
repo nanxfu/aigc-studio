@@ -81,6 +81,16 @@ class CompileCacheTest(unittest.TestCase):
             Path("/explicit"),
         )
 
+    def test_work_dir_requires_persistent_mount_unless_explicit(self) -> None:
+        # 本机临时目录不是持久卷：默认必须跳过，避免 Colab/Kaggle 临时盘被缓存写满。
+        self.assertEqual(
+            compile_cache.configure_for_work_dir(str(self.root), {}),
+            {"root": str(self.root / "compile-cache"), "skipped": "not-a-persistent-mount"},
+        )
+        explicit = {compile_cache.ROOT_ENV: str(self.root / "explicit")}
+        report = compile_cache.configure_for_work_dir(str(self.root), explicit)
+        self.assertTrue(report["set"], "显式 AIGC_COMPILE_CACHE_DIR 应生效")
+
     def test_mount_persistence_excludes_overlay_and_root(self) -> None:
         volume = self.root / "models"
         workspace = self.root / "workspace"
@@ -104,9 +114,14 @@ class CompileCacheTest(unittest.TestCase):
             ["--root", str(self.root / "base"), "--write-env", str(target)]
         )
         self.assertEqual(code, 0)
-        text = target.read_text(encoding="utf-8")
-        self.assertIn("TRITON_CACHE_DIR='", text)
-        self.assertIn("TORCHINDUCTOR_CACHE_DIR='", text)
+        lines = [line for line in target.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(lines), 3)
+        for line in lines:
+            self.assertTrue(line.startswith("export "), line)
+        text = "\n".join(lines)
+        self.assertIn("export TRITON_CACHE_DIR=", text)
+        self.assertIn("export TORCHINDUCTOR_CACHE_DIR=", text)
+        self.assertIn("export CUDA_CACHE_PATH=", text)
 
 
 class DepsFingerprintTest(unittest.TestCase):
@@ -156,6 +171,43 @@ class DepsFingerprintTest(unittest.TestCase):
             [],
         )
 
+    def test_unpinned_declarations_must_be_present(self) -> None:
+        extra = self.root / "unpinned.txt"
+        extra.write_text("phase2-unpinned-missing\n", encoding="utf-8")
+        problems = deps_fingerprint.verify_installed([extra])
+        self.assertIn("phase2-unpinned-missing 未安装", problems)
+        self.assertEqual(
+            [
+                item
+                for item in deps_fingerprint.verify_installed(
+                    [extra], skip=["phase2-unpinned-missing"]
+                )
+            ],
+            [],
+        )
+
+    def test_range_constraints_are_enforced(self) -> None:
+        from unittest import mock
+
+        ranged = self.root / "ranged.txt"
+        ranged.write_text("jinja2>=3.1.6\nhf-xet>=1.2.0,<2.0.0\n", encoding="utf-8")
+        with mock.patch.object(
+            deps_fingerprint,
+            "_distribution_version",
+            side_effect=lambda name: {"jinja2": "3.1.5", "hf-xet": "2.0.0"}.get(name),
+        ):
+            problems = deps_fingerprint.verify_installed([ranged])
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(any("jinja2" in p and "3.1.5" in p for p in problems))
+        self.assertTrue(any("hf-xet" in p and "2.0.0" in p for p in problems))
+
+        with mock.patch.object(
+            deps_fingerprint,
+            "_distribution_version",
+            side_effect=lambda name: {"jinja2": "3.1.6", "hf-xet": "1.3.0"}.get(name),
+        ):
+            self.assertEqual(deps_fingerprint.verify_installed([ranged]), [])
+
     def test_marker_round_trip_and_mismatch(self) -> None:
         key = deps_fingerprint.fingerprint([self.requirements], env={})
         deps_fingerprint.write_marker(self.marker, key, [self.requirements])
@@ -183,6 +235,21 @@ class DepsFingerprintTest(unittest.TestCase):
         self.assertEqual(code, 0)
         written = json.loads(self.marker.read_text(encoding="utf-8"))["fingerprint"]
         self.assertEqual(written, deps_fingerprint.fingerprint([self.requirements], env={}))
+
+    def test_torch_floor_gate_rejects_older_preinstalled_release(self) -> None:
+        # 本机 torch 2.8.0 >= 锁定 2.6.0：应放行。
+        self.assertIsNone(deps_fingerprint.torch_floor_problem([self.requirements]))
+        newer = self.root / "newer.txt"
+        newer.write_text("torch==99.0.0\n", encoding="utf-8")
+        self.assertIn("低于锁定版本", deps_fingerprint.torch_floor_problem([newer]) or "")
+        # CLI 同样必须拒绝，而不是落进 verify 分支。
+        self.assertEqual(
+            deps_fingerprint._main(["check-torch", "--requirements", str(newer)]), 1
+        )
+        self.assertEqual(
+            deps_fingerprint._main(["check-torch", "--requirements", str(self.requirements)]),
+            0,
+        )
 
 
 class WorkshopDependencyBakedTest(unittest.TestCase):

@@ -30,7 +30,9 @@ RUN python3 -m pip install \
         -r /app/worker/requirements-gpu-3d.txt \
         -r /app/worker/requirements-gpu-workshop.txt
 # Extension sources are vendored and SHA-256 pin-checked by worker-3d-image.yml.
-COPY worker/third_party/3d_ops /app/worker/third_party/3d_ops
+# Copy the whole worker tree (not just third_party) so a local build without vendored
+# sources fails inside RUN with a readable message rather than at COPY.
+COPY worker /app/worker
 RUN test -d /app/worker/third_party/3d_ops/custom_rasterizer \
     && test -f /app/worker/third_party/3d_ops/DifferentiableRenderer/mesh_inpaint_processor.cpp \
     && python3 -m pip install --no-build-isolation /app/worker/third_party/3d_ops/custom_rasterizer \

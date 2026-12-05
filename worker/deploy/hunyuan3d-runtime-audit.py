@@ -56,7 +56,9 @@ def audit_runtime() -> dict:
         importlib.import_module(name)
 
     purelib = Path(sysconfig.get_path("purelib"))
-    assert (purelib / "mesh_inpaint_processor" + sysconfig.get_config_var("EXT_SUFFIX")).is_file()
+    ext_suffix = str(sysconfig.get_config_var("EXT_SUFFIX") or "")
+    assert ext_suffix, "EXT_SUFFIX unavailable"
+    assert (purelib / f"mesh_inpaint_processor{ext_suffix}").is_file()
     assert any(purelib.glob("custom_rasterizer*.so")), "custom_rasterizer extension missing"
 
     # Supply the actual CUDA/torch library directories to ldd without modifying the

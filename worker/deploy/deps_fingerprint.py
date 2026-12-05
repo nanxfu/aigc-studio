@@ -20,6 +20,7 @@ CLI (invoked with the target interpreter, not the repo's Python):
     python deps_fingerprint.py verify --requirements ... --marker <data>/.deps.json
     python deps_fingerprint.py verify --requirements ... --skip-marker
     python deps_fingerprint.py write --requirements ... --marker <data>/.deps.json
+    python deps_fingerprint.py check-torch --requirements ...
 
 Exit codes: 0 = satisfied / written, 1 = install needed, 2 = usage or IO error.
 """
@@ -42,6 +43,10 @@ BUILD_ID_ENV = "AIGC_WORKER_BUILD_ID"
 FINGERPRINT_VERSION = 2
 
 PIN_RE = re.compile(r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*(?P<version>[^\s;#]+)")
+CONSTRAINT_RE = re.compile(
+    r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(?P<specs>(?:>=|<=|!=|>|<)\s*[^\s,;#]+(?:\s*,\s*(?:>=|<=|!=|>|<)\s*[^\s,;#]+)*)\s*$"
+)
+CLAUSE_RE = re.compile(r"(>=|<=|!=|>|<)\s*([^\s,;#]+)")
 NAME_RE = re.compile(r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)")
 
 
@@ -73,6 +78,23 @@ def parse_pins(paths) -> dict[str, str]:
     return pins
 
 
+def parse_constraints(paths) -> dict[str, list[tuple[str, str]]]:
+    """Return ``{normalized_name: [(op, version), ...]}`` for range-constrained lines."""
+    constraints: dict[str, list[tuple[str, str]]] = {}
+    for path in paths:
+        text = Path(path).read_text(encoding="utf-8")
+        for line in _effective_lines(text):
+            if "@" in line or ";" in line or "==" in line:
+                continue
+            match = CONSTRAINT_RE.match(line)
+            if not match:
+                continue
+            clauses = CLAUSE_RE.findall(match.group("specs"))
+            if clauses:
+                constraints[normalize_name(match.group("name"))] = clauses
+    return constraints
+
+
 def declared_names(paths) -> list[str]:
     """Package names without pins (e.g. ``sentencepiece``): useful for diagnostics."""
     names: list[str] = []
@@ -80,6 +102,8 @@ def declared_names(paths) -> list[str]:
         text = Path(path).read_text(encoding="utf-8")
         for line in _effective_lines(text):
             if "@" in line or "==" in line or ";" in line:
+                continue
+            if CONSTRAINT_RE.match(line):
                 continue
             match = NAME_RE.match(line)
             if match:
@@ -136,6 +160,100 @@ def verify_pins(pins: dict[str, str], *, skip=()) -> list[str]:
     return problems
 
 
+def _compare_releases(actual: str, target: str) -> int | None:
+    found = _release_tuple(actual)
+    wanted = _release_tuple(target)
+    if found is None or wanted is None:
+        return None
+    length = max(len(found), len(wanted))
+    padded_found = found + (0,) * (length - len(found))
+    padded_wanted = wanted + (0,) * (length - len(wanted))
+    if padded_found < padded_wanted:
+        return -1
+    if padded_found > padded_wanted:
+        return 1
+    return 0
+
+
+def _satisfies_clause(actual: str, op: str, target: str) -> bool:
+    cmp = _compare_releases(actual, target)
+    if cmp is None:
+        return False
+    if op == ">=":
+        return cmp >= 0
+    if op == "<=":
+        return cmp <= 0
+    if op == ">":
+        return cmp > 0
+    if op == "<":
+        return cmp < 0
+    if op == "!=":
+        return cmp != 0
+    return False
+
+
+def verify_installed(paths, *, skip=()) -> list[str]:
+    """Exact pins and range constraints must match; unpinned declarations must be present.
+
+    Unpinned transitive helpers (``sentencepiece`` / ``protobuf`` / ``einops`` /
+    ``kornia`` / ``timm``) are not version-gated, but a half-wiped site-packages must
+    not be mistaken for "nothing to install".
+    """
+    skip_names = {normalize_name(name) for name in skip}
+    pins = parse_pins(paths)
+    problems = verify_pins(pins, skip=skip_names)
+    constraints = parse_constraints(paths)
+    for name, clauses in sorted(constraints.items()):
+        if name in skip_names or name in pins:
+            continue
+        spec_text = ",".join(f"{op}{ver}" for op, ver in clauses)
+        actual = _distribution_version(name)
+        if actual is None:
+            problems.append(f"{name} 未安装（需要 {spec_text}）")
+        elif not all(_satisfies_clause(actual, op, ver) for op, ver in clauses):
+            problems.append(f"{name} 版本 {actual} 不满足 {spec_text}")
+    for name in declared_names(paths):
+        if name in skip_names or name in pins or name in constraints:
+            continue
+        if _distribution_version(name) is None:
+            problems.append(f"{name} 未安装")
+    return problems
+
+
+def _release_tuple(version: str) -> tuple[int, ...] | None:
+    text = str(version or "").strip().split("+", 1)[0]
+    match = re.match(r"^(\d+(?:\.\d+)*)", text)
+    if not match:
+        return None
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
+def torch_floor_problem(paths) -> str | None:
+    """Reject a rented image whose preinstalled torch is older than our pin.
+
+    ``start-container.sh`` deliberately skips reinstalling torch/torchvision, so a
+    base image that drifted backwards would otherwise pass the fingerprint check while
+    the pinned diffusers/transformers stack cannot import.  Compare only the release
+    part: wheel local tags (``+cu124``) never affect ABI compatibility here.
+    """
+    pinned = parse_pins(paths).get("torch")
+    if not pinned:
+        return None
+    actual = _distribution_version("torch")
+    if actual is None:
+        return None
+    wanted = _release_tuple(pinned)
+    found = _release_tuple(actual)
+    if wanted is None or found is None:
+        return None
+    length = max(len(wanted), len(found))
+    padded_wanted = wanted + (0,) * (length - len(wanted))
+    padded_found = found + (0,) * (length - len(found))
+    if padded_found < padded_wanted:
+        return f"预装 torch {actual} 低于锁定版本 {pinned}"
+    return None
+
+
 def read_marker(path: Path) -> dict | None:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -180,7 +298,7 @@ def _paths_requested(options) -> list[Path]:
 
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Requirements fingerprint for rented containers")
-    parser.add_argument("mode", choices=("fingerprint", "verify", "write"))
+    parser.add_argument("mode", choices=("fingerprint", "verify", "write", "check-torch"))
     parser.add_argument("--requirements", action="append", required=True)
     parser.add_argument("--marker")
     parser.add_argument("--skip", action="append", default=[], help="Package to ignore (repeatable)")
@@ -191,6 +309,14 @@ def _main(argv: list[str] | None = None) -> int:
     )
     options = parser.parse_args(argv)
     paths = _paths_requested(options)
+
+    if options.mode == "check-torch":
+        problem = torch_floor_problem(paths)
+        if problem:
+            print(f"[deps] {problem}；请换用匹配镜像或允许重装 torch", file=sys.stderr)
+            return 1
+        print("[deps] 预装 torch 版本满足锁定下限")
+        return 0
 
     if options.mode == "fingerprint":
         print(fingerprint(paths))
@@ -203,7 +329,7 @@ def _main(argv: list[str] | None = None) -> int:
         print("[deps] 已写入依赖指纹")
         return 0
 
-    problems = verify_pins(parse_pins(paths), skip=options.skip)
+    problems = verify_installed(paths, skip=options.skip)
     if problems:
         print("[deps] 依赖不满足：" + "；".join(problems), file=sys.stderr)
         return 1
