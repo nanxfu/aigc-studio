@@ -1391,6 +1391,28 @@ L1 提示词质检：把当前文本与模型口径交给共享纯函数 `shared
 `{ kind: 'remove', from }`（去重 / 去冲突）、
 `{ kind: 'append', tag }`（补 LoRA 触发词）。
 
+#### `POST /api/tags/budget`
+
+SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高、第 2 块之后主体绑定变弱。
+该接口用随包分发的官方 CLIP BPE 词表（49,408 token）逐字计算真实 token 数，
+供输入框显示预算胶囊与 `clip.chunk_overflow` 提醒。纯 CPU、单次 < 1ms、0 显存。
+
+- **请求体**：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `text` | string | 必填。提示词正文，超过 4000 字符截断 |
+| `family` | string | 模型家族；仅 `sdxl`（不区分大小写）启用，其它返回 `enabled: false` |
+
+- **响应**：`{ "ok": true, "enabled": boolean, "budget": ClipBudget | null }`
+
+`ClipBudget`：`count`（含起止符 token 数）、`content`（用户内容 token 数）、`chunks`（编码器块数）、
+`chunkSize`（75）、`inChunk`（内容落在当前块第几个 token）、`firstChunkFull`、
+`overflow`（内容超过 150 tokens）、`tone`（`ok` / `info` / `warn`）。
+
+`POST /api/tags/lint` 接受可选的 `family`：为 `sdxl` 且 token 超过 150 时追加
+`clip.chunk_overflow`（`info` 级，不阻塞生图）。
+
 #### `GET /api/tags/status`
 
 内置词库状态：用于确认安装包里的词库可用、并给前端「内置 N 个标签」提示。
