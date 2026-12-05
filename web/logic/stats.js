@@ -65,7 +65,11 @@ export function formatPercent(value) {
  * 四段之外的余量（例如总耗时里的产物回传 / 落盘）归入 `other`，保证总和等于 totalMs；
  * totalMs 缺失时按四段之和计算，other 为 0。
  *
- * @param {{queueWaitMs?:number|null,downloadMs?:number|null,loadMs?:number|null,inferMs?:number|null,totalMs?:number|null}} row
+ * 旧版本本机 GPU 记录没有 `inferMs`（桥接层尚未回传单张耗时），但 `execMs` 是实测值。
+ * 对这类记录用 `execMs - downloadMs - loadMs` 回退，避免把整段 GPU 计算误归入 `other`。
+ * 其他来源仍严格使用已上报字段，不用执行耗时猜测推理耗时。
+ *
+ * @param {{provider?:string,queueWaitMs?:number|null,downloadMs?:number|null,loadMs?:number|null,inferMs?:number|null,execMs?:number|null,totalMs?:number|null}} row
  * @returns {{segments: Array<{key:'queue'|'download'|'load'|'infer'|'other', ms:number, ratio:number}>, totalMs:number}|null}
  */
 export function phaseSegmentsOf(row) {
@@ -74,6 +78,15 @@ export function phaseSegmentsOf(row) {
     const number = Number(row[key])
     return Number.isFinite(number) && number > 0 ? number : 0
   })
+  const execMs = numericOf(row.execMs)
+  if (
+    row.provider === 'local-gpu'
+    && values[3] === 0
+    && execMs !== null
+    && execMs > 0
+  ) {
+    values[3] = Math.max(0, execMs - values[1] - values[2])
+  }
   const sum = values.reduce((acc, value) => acc + value, 0)
   const declared = numericOf(row.totalMs)
   const totalMs = declared !== null && declared > 0 ? Math.max(declared, sum) : sum
@@ -99,7 +112,9 @@ export function recordSegmentsOf(record) {
     downloadMs: record.downloadMs,
     loadMs: record.loadMs,
     inferMs: record.inferMs,
+    execMs: record.execMs,
     totalMs: record.totalMs,
+    provider: record.provider,
   })
   return phase ? phase.segments : []
 }

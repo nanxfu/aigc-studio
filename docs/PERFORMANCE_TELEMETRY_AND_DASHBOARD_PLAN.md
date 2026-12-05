@@ -40,7 +40,7 @@
 | `queueWaitMs` | `ms` | 任务在本地队列排队 + 等待会话就绪的耗时（`generateStartedAt - job.createdAt`） |
 | `downloadMs` | `ms` | Worker 侧本次任务触发的模型权重下载耗时（缓存命中为 `0`；初期若 Worker 未单列则记 `null`，后续由 Worker 细分回填） |
 | `loadMs` | `ms` | Worker 侧模型加载/装配耗时（对应 `snapshot.load_seconds * 1000`；热机复用管线时为 `0`） |
-| `inferMs` | `ms` | 纯模型推理/采样耗时（`sum(results[].seconds) * 1000`，不含下载、加载与产物回传） |
+| `inferMs` | `ms` | 纯模型推理/采样耗时（`sum(results[].seconds) * 1000`，不含下载、加载与产物回传）；本机 GPU 由协议桥观测 sd-server `loading / preparing` 阶段回填 `loadMs`，并用 `started → completed` 扣除加载与最终 `encoding` 后回填推理耗时。旧版本本地记录缺少该字段时，看板仅对本机来源用 `execMs - downloadMs - loadMs` 回退，防止整段 GPU 计算被误记为“其他”。 |
 | `totalMs` | `ms` | 端到端总耗时（从任务提交/开始执行到产物落盘完成；看板同时区分「执行耗时 `execMs`」与「含排队总耗时 `totalMs`」） |
 | `coldStart` | `boolean` | 本次任务是否触发了模型冷加载（`loadMs > 1000` 或 `downloadMs > 0`），用于区分**冷启首图**与**热机稳态** |
 | `peakVramMb` | `MB` | 本次任务观测到的显存峰值（来自 Worker `/job` 或 `/health.gpu_memory.max_allocated_mb`，不可用时为 `null`） |

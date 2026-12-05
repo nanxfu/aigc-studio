@@ -1067,11 +1067,15 @@ async function main() {
 
   const done = mapSdJobToRemote({
     status: 'completed',
+    started: 1_000,
+    completed: 61_000,
+    progress: { stage: 'encoding', stage_elapsed_ms: 2_000 },
     result: { images: [{ b64_json: 'aGVsbG8=' }] },
-  }, { id: 'j_1-01', steps: 4, width: 1024, height: 1024, modelId: 'model.gguf', seed: 43 })
+  }, { id: 'j_1-01', steps: 4, width: 1024, height: 1024, modelId: 'model.gguf', seed: 43, loadSeconds: 5 })
   check('完成态映射 done', done.status === 'done' && done.results[0].image_b64 === 'aGVsbG8=', done.status)
   check('完成态保留实际单张种子', done.results[0].seed === 43)
   check('完成态带步数', done.progress.step === 4 && done.progress.steps === 4)
+  check('完成态回传纯生成耗时并扣除模型加载与最终编码', done.results[0].seconds === 53, String(done.results[0].seconds))
 
   const running = mapSdJobToRemote({
     status: 'generating',
@@ -1342,22 +1346,53 @@ async function main() {
     })
     check('同 jobId 不同参数被拒绝', changed.status === 409, String(changed.status))
 
+    nativeSnapshot = {
+      status: 'generating',
+      progress: { stage: 'loading', elapsed_ms: 6_000, stage_elapsed_ms: 6_000 },
+    }
+    const loadingJob = await fetch(`${endpointUrl}/job?id=${submit.job_id}`, {
+      headers: { authorization: 'Bearer test-token' },
+    }).then((res) => res.json())
+    check('桥观测模型加载阶段', loadingJob.status === 'running')
+    nativeSnapshot = {
+      status: 'generating',
+      progress: { stage: 'preparing', elapsed_ms: 8_000, stage_elapsed_ms: 2_000 },
+    }
+    await fetch(`${endpointUrl}/job?id=${submit.job_id}`, {
+      headers: { authorization: 'Bearer test-token' },
+    })
+    nativeSnapshot = {
+      status: 'generating',
+      preview: { b64_json: previewPng, step: 2, total_steps: 4 },
+      progress: { stage: 'sampling', completed: 2, total: 4, elapsed_ms: 14_000, stage_elapsed_ms: 6_000 },
+    }
     const intermediateJob = await fetch(`${endpointUrl}/job?id=${submit.job_id}`, {
       headers: { authorization: 'Bearer test-token' },
     }).then((res) => res.json())
     check('真实桥轮询在完成前提供 PNG 预览', intermediateJob.status === 'running'
       && intermediateJob.preview?.step === 2 && intermediateJob.preview?.url.startsWith('data:image/png;base64,'))
-    nativeSnapshot = { status: 'generating', progress: { stage: 'vae_decode', completed: 0, total: 1 } }
+    nativeSnapshot = {
+      status: 'generating',
+      progress: { stage: 'vae_decode', completed: 0, total: 1, elapsed_ms: 20_000, stage_elapsed_ms: 1_000 },
+    }
     const decodingJob = await fetch(`${endpointUrl}/job?id=${submit.job_id}`, {
       headers: { authorization: 'Bearer test-token' },
     }).then((res) => res.json())
     check('桥在后续查询保留预览', decodingJob.preview?.url === intermediateJob.preview?.url)
-    nativeSnapshot = { status: 'completed', result: { images: [{ b64_json: 'aGVsbG8=' }] }, progress: { completed: 4, total: 4, unit: 'steps' } }
+    nativeSnapshot = {
+      status: 'completed',
+      result: { images: [{ b64_json: 'aGVsbG8=' }] },
+      progress: { stage: 'encoding', completed: 4, total: 4, unit: 'steps', elapsed_ms: 28_000, stage_elapsed_ms: 1_000 },
+    }
     const job = await fetch(`${endpointUrl}/job?id=${submit.job_id}`, {
       headers: { authorization: 'Bearer test-token' },
     }).then((res) => res.json())
     check('任务完成映射', job.status === 'done' && job.results[0].image_b64 === 'aGVsbG8=', job.status)
     check('桥返回提交时的种子', job.results[0].seed === 42)
+    check('桥拆分冷加载与纯生成耗时', job.load_seconds === 8 && job.results[0].seconds === 19, JSON.stringify({
+      loadSeconds: job.load_seconds,
+      inferSeconds: job.results[0].seconds,
+    }))
 
     const logs = await fetch(`${endpointUrl}/logs?since=0`, {
       headers: { authorization: 'Bearer test-token' },

@@ -76,6 +76,24 @@ await check('phaseSegmentsOf：totalMs 缺失按分段之和补齐；全 0 返�
   assert.equal(phaseSegmentsOf({ queueWaitMs: 0, totalMs: 0 }), null)
 })
 
+await check('phaseSegmentsOf：旧 local-gpu 记录缺 infer 时用 execMs 回退，其他来源不猜测', async () => {
+  const local = phaseSegmentsOf({
+    provider: 'local-gpu', queueWaitMs: 1964, loadMs: 0, inferMs: 0, execMs: 808196, totalMs: 810160,
+  })
+  assert.ok(local)
+  const localByKey = Object.fromEntries(local.segments.map((segment) => [segment.key, segment]))
+  assert.equal(localByKey.infer.ms, 808196)
+  assert.equal(localByKey.other, undefined)
+
+  const cloud = phaseSegmentsOf({
+    provider: 'cloud-api', queueWaitMs: 0, inferMs: 0, execMs: 800, totalMs: 1000,
+  })
+  assert.ok(cloud)
+  const cloudByKey = Object.fromEntries(cloud.segments.map((segment) => [segment.key, segment]))
+  assert.equal(cloudByKey.infer, undefined)
+  assert.equal(cloudByKey.other.ms, 1000)
+})
+
 await check('recordSegmentsOf：会话记录没有分段，生图记录有', async () => {
   assert.deepEqual(recordSegmentsOf({ type: 'session', provisionMs: 5000 }), [])
   const segments = recordSegmentsOf({ type: 'run', loadMs: 2000, inferMs: 5000, totalMs: 7000 })

@@ -502,6 +502,67 @@ function previewOfSdJob(sdJob, record) {
   }) || previous
 }
 
+function isLoadStage(stage) {
+  return stage === 'loading' || stage === 'preparing'
+}
+
+function addLoadStageDuration(record, stage, durationMs) {
+  if (!isLoadStage(stage) || !(durationMs > 0)) return
+  record.loadStageMs = (Number(record.loadStageMs) || 0) + durationMs
+}
+
+/**
+ * 轮询观测 sd-server 阶段变化，累计模型加载耗时。
+ *
+ * API 只保留当前阶段的 `stage_elapsed_ms`，所以不能在完成时直接拆出历史阶段。
+ * Host 以 250ms 轮询，每次用 `elapsed_ms` 增量补上上一阶段从最后一次观测到切换
+ * 之间的尾巴；`loading` / `preparing` 归入加载，采样、条件编码与 VAE 解码仍算推理。
+ */
+function observeNativeStage(record, sdJob) {
+  const progress = sdJob?.progress
+  const stage = typeof progress?.stage === 'string' ? progress.stage : ''
+  const elapsedMs = finiteNumber(progress?.elapsed_ms)
+  if (!stage || elapsedMs === null) return null
+  const stageElapsedMs = Math.max(0, finiteNumber(progress?.stage_elapsed_ms) ?? 0)
+  const previous = record.nativeStage
+  if (!previous) {
+    record.nativeStage = { stage, elapsedMs, stageElapsedMs }
+  } else if (previous.stage !== stage) {
+    const deltaMs = Math.max(0, elapsedMs - previous.elapsedMs)
+    const tailMs = Math.max(0, deltaMs - stageElapsedMs)
+    addLoadStageDuration(record, previous.stage, previous.stageElapsedMs + tailMs)
+    record.nativeStage = { stage, elapsedMs, stageElapsedMs }
+  } else {
+    record.nativeStage = {
+      stage,
+      elapsedMs: Math.max(previous.elapsedMs, elapsedMs),
+      stageElapsedMs: Math.max(previous.stageElapsedMs, stageElapsedMs),
+    }
+  }
+  return Math.round(Math.max(0, Number(record.loadStageMs) || 0)) / 1000
+}
+
+/**
+ * sd-server 的实际生成耗时（秒），不含任务排队与最终图片编码。
+ *
+ * native job 的 `started` / `completed` 是毫秒级 Unix 时间戳；完成时保留最后一个
+ * `encoding` 阶段，可用 `stage_elapsed_ms` 把 PNG 编码从模型计算中扣掉。缺少这些
+ * 扩展字段的旧引擎返回 null，Host 会保持原来的缺失语义，不虚构耗时。
+ */
+function inferenceSecondsOfSdJob(sdJob, loadSeconds = null) {
+  const started = finiteNumber(sdJob?.started)
+  const completed = finiteNumber(sdJob?.completed)
+  const elapsedMs = started !== null && completed !== null && completed >= started
+    ? completed - started
+    : finiteNumber(sdJob?.progress?.elapsed_ms)
+  if (elapsedMs === null || elapsedMs < 0) return null
+  const encodingMs = String(sdJob?.progress?.stage ?? '') === 'encoding'
+    ? Math.max(0, finiteNumber(sdJob?.progress?.stage_elapsed_ms) ?? 0)
+    : 0
+  const loadMs = Number.isFinite(loadSeconds) ? Math.max(0, loadSeconds * 1000) : 0
+  return Math.round(Math.max(0, elapsedMs - loadMs - encodingMs) / 10) / 100
+}
+
 /**
  * sd-server 任务快照 → Host `/job` 形状。
  *
@@ -524,6 +585,12 @@ export function mapSdJobToRemote(sdJob, record) {
         job_id: record.id,
         error: { code: 'generation_failed', message: '本机 GPU 没有返回图片' },
       }
+    }
+    const seconds = inferenceSecondsOfSdJob(sdJob, record.loadSeconds)
+    if (seconds !== null) {
+      // Host 逐张提交，正常只有一张；若引擎批量返回多张，则按张均分，保证汇总不超总耗时。
+      const perImageSeconds = Math.round((seconds / results.length) * 100) / 100
+      for (const result of results) result.seconds = perImageSeconds
     }
     return {
       status: 'done',
@@ -933,6 +1000,8 @@ export function createLocalGpuBridge({
       record.result = failed
       return { ok: true, job: failed }
     }
+    const loadSeconds = observeNativeStage(record, sdJob)
+    if (loadSeconds !== null) record.loadSeconds = loadSeconds
     const mapped = mapSdJobToRemote(sdJob, record)
     record.lastProgress = mapped.progress ?? null
     record.preview = mapped.status === 'running' ? mapped.preview ?? null : null
@@ -965,6 +1034,9 @@ export function createLocalGpuBridge({
             record.error = null
             record.lastProgress = null
             record.preview = null
+            delete record.nativeStage
+            delete record.loadStageMs
+            delete record.loadSeconds
             log?.warn?.(`local_gpu_oom_retry jobId=${id} level=${downgraded.tuning?.level ?? 'unknown'}`)
             return {
               ok: true,
