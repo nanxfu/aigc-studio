@@ -1,6 +1,17 @@
 # 故障排查与已知环境问题 (TROUBLESHOOTING)
 
-本文档记录 Kaggle 远端环境的已知坑、判断依据与处理方式。原则是：**能在本地复现或从错误尾部读出的，写进代码与测试；不能稳定获取的外部文档不作为运行时依赖。**
+本文档覆盖 AIGC Studio 在 **本机 Vulkan/CUDA、Kaggle、Google Colab、SaladCloud、私有 Worker 与商业 API** 六种算力来源下的常见故障、判断依据与处理方式。原则是：**能在本地复现或从错误尾部读出的，写进代码与测试；提 Issue 时请优先粘贴应用内「复制诊断信息」。**
+
+## 快速排障入口（按算力来源）
+
+| 算力来源 | 常见故障 | 直达位置 / 参考 |
+| :--- | :--- | :--- |
+| **通用 / 首次排查** | 拿不到日志、需要提 Issue 或查看脱敏运行态快照 | 本页 [§0 先拿到错误详情](#0-先拿到错误详情) |
+| **本机 GPU（Vulkan / CUDA）** | `sd-server` 启动失败、权重校验失败、显存不足或 OOM 降档 | [`plans/LOCAL_GPU_VULKAN_PLAN.md`](plans/LOCAL_GPU_VULKAN_PLAN.md) 与设置页「性能与统计 → 失败诊断」 |
+| **Google Colab** | OAuth 授权失败、A100/L4 503 排队、实例未释放或断线重连 | [`COLAB_TROUBLESHOOTING.md`](COLAB_TROUBLESHOOTING.md) |
+| **SaladCloud** | 切换大模型后心跳丢失、网关返回 HTML、慢节点重分配 | 本页下方「SaladCloud：切换大模型后心跳丢失或网关返回 HTML」 |
+| **Kaggle** | 手机号未绑定降级 CPU、队列排队超时、隧道中断或依赖安装失败 | 本页正文各节 |
+| **商业 API（SiliconFlow / ModelScope / fal / OpenAI）** | 账号不可用、模型核验失败或内容审核降级 | 在设置页点击「刷新模型可用性」并核对 API Key 与模型权限 |
 
 ---
 
@@ -15,7 +26,7 @@
 如果界面已回到离线态、日志拉不到，可以按下面的「手动取日志」执行：
 
 ```powershell
-$env:OUR_FREE_IMAGEN_LOG = "debug"   # 重启 DSH 后宿主会输出 [imagen:*] 事件
+$env:AIGC_STUDIO_LOG = "debug"   # 重启应用后本地 Host 会输出详细调试日志
 kaggle kernels logs <kernelId> --utf8  # kernelId 在会话快照 kernelId 字段
 ```
 
@@ -31,7 +42,7 @@ kaggle kernels logs <kernelId> --utf8  # kernelId 在会话快照 kernelId 字�
 - 曾就绪的会话在就绪及切模型加载期间保留默认 120 秒连续失联恢复窗口；短暂网关抖动继续重试，明确停止/不存在或超出窗口才结束并释放资源。恢复窗口内仍可能计费，用户可主动停止会话。
 - 检查残留资源时，应同时查询容器组列表、故障组是否仍存在和组织已用副本配额；不要只根据工作台的离线提示判断已停止计费。只读命令 `node --env-file=.env tools/probe-salad.mjs --json` 可查看本机配置组织/项目的资源摘要，切勿在排查时误加创建或清理参数，也不要分享 API Key / Worker Token。
 
-2026-12-02 的完整事故时间线、修复范围、历史资源核验与实测限制见 [Salad 切模型排查记录](SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。该记录中的容器数量是标注时刻的快照，不能代表此后的实时状态。源码修复需重启服务；已有安装包需重新构建，未确认最初失联由 OOM 引起。
+2026-12-02 的完整事故时间线、修复范围、历史资源核验与实测限制见 [Salad 切模型排查记录](archive/reports/SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。该记录中的容器数量是标注时刻的快照，不能代表此后的实时状态。源码修复需重启服务；已有安装包需重新构建，未确认最初失联由 OOM 引起。
 
 ---
 
@@ -85,7 +96,7 @@ peft<1
 
 | 尾部关键字 | 原因 | 处理 |
 | :--- | :--- | :--- |
-| `Could not find a version that satisfies` / `ResolutionImpossible` | `pipConstraints` 里自己写的版本组合不可解析 | 删掉或放宽 `pipConstraints`，让插件装最新兼容组合 |
+| `Could not find a version that satisfies` / `ResolutionImpossible` | `pipConstraints` 里自己写的版本组合不可解析 | 删掉或放宽 `pipConstraints`，让远端 Worker 安装最新兼容组合 |
 | `Could not build wheels for ...` | 镜像缺少编译工具，通常是某个依赖需要本地编译 | 先不钉版本重试；仍失败时把包名与镜像版本信息贴出来 |
 | `Read timed out` / `ConnectionResetError` / `Temporary failure in name resolution` | Kaggle 容器到 PyPI 的网络抖动 | 重试会话；反复出现可换镜像源（见 1.3） |
 | `No space left on device` | `/kaggle/working` 或根分区写满 | 见第 3 节磁盘问题；清空旧权重缓存后重试 |
@@ -95,7 +106,7 @@ peft<1
 `pipConstraints` 只在**你自己验证过**的时候使用，例如：
 
 ```yaml
-# 插件配置示例：整组配套钉死（版本号需按实际验证结果填写）
+# 运行配置示例：整组配套钉死（版本号需按实际验证结果填写）
 pipConstraints:
   - diffusers==0.42.1
   - transformers==5.22.2
@@ -104,7 +115,7 @@ pipConstraints:
   - peft==0.21.2
 ```
 
-只钉单个包（例如 `transformers==5.22.2`）通常没问题，但不要把「上限」当成固化手段：生态里任何一个包的大版本跃迁都可能改变依赖图。当前没有单独的 pip 镜像源配置项，如果你的环境需要 PyPI 镜像，建议在 Kaggle 侧用 `pip config` 或自带 `PIP_INDEX_URL`（插件不代管网络出口配置）。
+只钉单个包（例如 `transformers==5.22.2`）通常没问题，但不要把「上限」当成固化手段：生态里任何一个包的大版本跃迁都可能改变依赖图。当前没有单独的 pip 镜像源配置项，如果你的环境需要 PyPI 镜像，建议在 Kaggle 侧用 `pip config` 或自带 `PIP_INDEX_URL`（应用不代管网络出口配置）。
 
 遇到依赖冲突时，优先参考第 8 节的「已知良好版本参考（LKGR）」——那是一组在真机上验证过的组合，可直接填进设置抽屉的 `pipConstraints`。
 
@@ -173,7 +184,7 @@ Host 侧网络问题（代理环境）由 `server/net.js` 处理：内置 fetch 
 - 会话记录在 `<workspace>/.aigc-studio/session.json`，含远端 token，只落盘、不进日志。
 - 正常关机（`session/stop`）或成功卸载会删除记录；进程崩溃留下的记录会在下次启动时探活、重新会合或清理。
 - 卸载时关机通知失败的场景（例如退出瞬间隧道断开）会另写 `<workspace>/.aigc-studio/pending-cleanup.json`：
-  下次插件启动先补发一次 `/shutdown`，成功即删除；失败会累计次数，补发满 5 次或记录超过 24 小时自动放弃。
+  下次应用启动先补发一次 `/shutdown`，成功即删除；失败会累计次数，补发满 5 次或记录超过 24 小时自动放弃。
   两个记录都含远端 token，只落盘；排查时可以连同 `session.json` 一起删除（远端 Kernel 会按空闲超时自行退出）。
 - 如果怀疑记录异常（例如工作区从别的机器拷过来），删除该文件即可，下次启动会当成「无历史会话」。
 - 开发模式（注入 `devEndpoint`）不读写该记录。
@@ -216,7 +227,7 @@ LKGR（Last Known Good Revision）是一组**在真实 Kaggle GPU 上跑通过�
 
 使用前先明确三点：
 
-- **这不是插件的默认行为**。`worker/daemon.py` 的 `PIP_CONSTRAINTS` 默认仍是空对象 `{}`，每次冷启动都按镜像当前状态安装最新兼容组合，再用导入自检兜底；本表只是可选的「回退基线」。
+- **这不是应用的默认行为**。`worker/daemon.py` 的 `PIP_CONSTRAINTS` 默认仍是空对象 `{}`，每次冷启动都按镜像当前状态安装最新兼容组合，再用导入自检兜底；本表只是可选的「回退基线」。
 - **只在出问题时用**。日常不需要预先钉版本：生态里任何一次大版本跃迁都会改变依赖图，钉死旧组合反而可能把 pip 卡在更老的版本上。
 - **表中的组合必须来自真机实测**（`npm run test:gpu`），不要手填「看起来合理」的版本号。
 
@@ -226,7 +237,7 @@ LKGR（Last Known Good Revision）是一组**在真实 Kaggle GPU 上跑通过�
 | 0.43.0 | 5.23.0 | 1.15.0 | 0.21.3 | 1.33.0 | sdxl-lightning 文生图 + 垫图重绘（M3 图生图，同会话 from_pipe 复用底座）/ Kaggle 2×Tesla T4 | 2026-11-13 |
 
 > 表中 2026-11-13 行的 Anima 模型是当时的 `anima-light-lavender`（已在阶段十七下线，由
-> `anima-turbo-v1.1` 接替）；新增验证请使用现役 7 款模型，历史行只作回退依据，不覆盖。
+> `anima-turbo-v1.1` 接替）；新增验证请使用现役内置模型，历史行只作回退依据，不覆盖。
 >
 > 同次实测的完整版本快照：python 3.13.16、torch 2.11.0+cu130、safetensors 0.8.0、pillow 13.0.0
 > （`report.json` 的 `versions` 字段）。三个模型在**同一会话**内连续切换均出图成功，
@@ -336,3 +347,16 @@ CLI 与直连两种模式都能读到同一份凭据。
 | 带透明通道的 PNG 作参考图 | 远端解码参考图时统一转 RGB（alpha 不参与条件），透明区域的 RGB 残值仍会被编码；透明背景的参考图建议先按白底合成再上传 |
 | 想生成透明背景（抠图素材 / 贴纸） | 当前仅 `qwen-image-2.1`（仅 Colab）可稳定产出：提示词明确写 `transparent background, sticker style` 等要求时返回 **RGBA PNG**，alpha 端到端保留（远端原样编码、Host 原样落盘、浏览器按 alpha 合成）。真机实测（2026-11-20，L4，1024²）：alpha=0 占 7.9%、alpha≤1 占 65.3%、完全不透明占 32.9%。注意**透明区的 RGB 仍有残留**（实测偏紫），消费端必须按 alpha 合成，直接丢弃 alpha 当 RGB 用会得到紫底图 |
 | 透明背景图在工作台里看起来"有底色" | 舞台按 alpha 合成、透出的是工作台背景色，属正常渲染；需要白底预览或导出时，请用本地图片工具合成到白底 |
+
+---
+
+## 本机 GPU（Vulkan / CUDA）常见排查
+
+- **`sd-server` 启动失败或闪退**：在「设置 → 算力与运行 → 本机 GPU」核对显卡识别与引擎校验状态；点击顶栏状态胶囊 →「查看运行日志」查看 `sd-server` stderr 尾部。
+- **显存不足 / OOM 自动降档**：单张高分出图会自动追加 `--clip-on-cpu` 与 VAE Tiling；若反复 OOM，建议在模型卡切换更低量化档（如 Q8 → Q4）或降低清晰度档位（1.5K → 1K），并在「设置 → 性能与统计 → 失败诊断」查看具体错误码与显存峰值。
+- **已有模型误报空间不足或权重哈希不匹配**：删除工作区模型缓存中未下完的 `.part` 文件后点击重新校验/下载。
+
+## 商业生图 API（SiliconFlow / ModelScope / fal / OpenAI）常见排查
+
+- **账号下模型不可用或 401/403**：在「设置 → 商业 API」核对 API Key 与自定义端点地址后点击「刷新模型可用性」；硅基流动等服务商按账号实时核验可用模型，未核验通过的模型会被前端与 Agent 拦截。
+- **内容审核拦截（`content_filter`）**：商业模型或文字助手触发服务商内容审查时会明确返回降级提示，可调整提示词或切换至私有 Worker / 本机 GPU 执行。

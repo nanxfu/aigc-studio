@@ -1,6 +1,6 @@
 # 真机验收手册（M2）
 
-> 关联：[`ROADMAP.md`](ROADMAP.md) 的 M2 里程碑、[`MIGRATION_NOTES.md`](MIGRATION_NOTES.md) §9、
+> 关联：[`ROADMAP.md`](ROADMAP.md) 的 M2 里程碑、[`MIGRATION_NOTES.md`](archive/completed-plans/MIGRATION_NOTES.md) §9、
 > 排障手册：[`TROUBLESHOOTING.md`](TROUBLESHOOTING.md)
 > 适用版本：`0.14.0`（Phase 1 + M1.5 + M2 交付）
 

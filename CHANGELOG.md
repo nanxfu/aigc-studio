@@ -115,12 +115,12 @@
 - 明确指定 BigLust 等模型后，要求跨澄清保留；工具执行前阻止擅自换模。确认卡固定具体权重版本、步数和 CFG，Agent 按版本读取文件状态，避免原版质量 Q8 已下载却误报极速 DMD2 Q8 就绪。
 - 缺少可下载的本机权重时，点击「下载并生成」立即创建任务，下载、校验和引擎准备完成后按原请求继续；期间修改表单不改变已提交任务。共享下载、取消等待、失败重试和重启确认恢复已覆盖，任务与关联下载不重复计数。
 - 修正 Lustify 本机默认 DMD2 Q8 为 6 步、CFG 1.5；顶栏显示「极速/质量 · 精度」，UI 工具返回卡片后结束执行状态，并修复旧历史残留。
-- 自动准备专项 6/6、版本契约 19/19、本机客户端 21/21、聊天 41/41、时间线 17/17、外壳 79/79、公共契约 15/15 及工作台/官网构建通过。Chromium 使用隔离文件与模拟推理走通确认到 PNG 落盘；未新增真实大权重下载或 GPU 画质验收。范围与剩余事项见 [交付记录](docs/AGENT_MODEL_PREPARATION_20261203.md)。
+- 自动准备专项 6/6、版本契约 19/19、本机客户端 21/21、聊天 41/41、时间线 17/17、外壳 79/79、公共契约 15/15 及工作台/官网构建通过。Chromium 使用隔离文件与模拟推理走通确认到 PNG 落盘；未新增真实大权重下载或 GPU 画质验收。范围与剩余事项见 [交付记录](docs/archive/reports/AGENT_MODEL_PREPARATION_20261203.md)。
 
 ### 工作区稳定产物归档（2026-12-03）
 
 - 分 8 个提交归档 55 个稳定文件：TRELLIS.2 完整接入/瘦身、Colab 申请恢复、本机模型管理、Lustify 定义、海报、Salad 检查、基准工具与整改规划。TRELLIS.2 实现已整合到本地默认分支 `7b98710`，已验收镜像 digest 保留。
-- Worker 744/744、模型/契约与生产构建、真实 TRELLIS.2 浏览器链路通过。离线全组首次 97/102；4 项在旧基线复现，Electron 图片冒烟单独复测 5/5，未将全组记为全绿。正在变化的草稿、助手、自动准备模型和合集工作保留。见 [产物排查](docs/WORKSPACE_ARTIFACT_AUDIT_20261203.md)。
+- Worker 744/744、模型/契约与生产构建、真实 TRELLIS.2 浏览器链路通过。离线全组首次 97/102；4 项在旧基线复现，Electron 图片冒烟单独复测 5/5，未将全组记为全绿。正在变化的草稿、助手、自动准备模型和合集工作保留。见 [产物排查](docs/archive/reports/WORKSPACE_ARTIFACT_AUDIT_20261203.md)。
 
 ### 创作助手思考档位默认 low（2026-12-03）
 
@@ -146,22 +146,22 @@
 - 新增 `ui_offer_choices`：AI 可提供 2～4 个带简短说明的方案并标记一个推荐项，用户点选后直接继续对话，也可以通过「我有别的想法」回到输入框。
 - 选择后保留问题与「已选择」记录，自由回复会收起旧选项；防止连点重复请求。选择方向继续遵守既有生成确认与探索预算规则。
 - 同轮图片及查看大图等操作与选项一同保留；SSE 与 JSON 回退响应均可恢复方案卡和图片。支持中英双语、浅深主题、键盘操作与至少 44px 的自定义回复点击区域。
-- 聊天渲染 40/40、线程 16/16、Agent 29/29、Host 65/65 检查及应用/官网构建通过；真实 Chromium 验证桌面、390px 窄屏、连点、自定义回复和图片保留。预览使用受控响应，未新增真实 LLM 或 GPU 出图验收。协议见 [SPEC](docs/SPEC.md#post-apiagentchat)，实现说明见 [AGUI 记录](docs/LLM_CAPABILITY_AND_AGUI_PLAN.md#七方案选项卡2026-12-03已实施)。
+- 聊天渲染 40/40、线程 16/16、Agent 29/29、Host 65/65 检查及应用/官网构建通过；真实 Chromium 验证桌面、390px 窄屏、连点、自定义回复和图片保留。预览使用受控响应，未新增真实 LLM 或 GPU 出图验收。协议见 [SPEC](docs/SPEC.md#post-apiagentchat)，实现说明见 [AGUI 记录](docs/archive/completed-plans/LLM_CAPABILITY_AND_AGUI_PLAN.md#七方案选项卡2026-12-03已实施)。
 
 ### TRELLIS.2 4B 云端 PBR 与实机验收（2026-12-03）
 
 - 新增独立 TRELLIS.2 512/2K PBR 运行时与工坊实验版选项，锁定主模型、辅助编码器和 16 个权重文件（11.01 GB）。Host 按模型能力拒绝错投；许可提示保留 DINOv3 辅助权重的独立条款。
 - 独立镜像 `aigc-worker-3d:trellis2-sha-19df525` 已构建/公开发布（压缩 7.931 GB），修复派生 RoPE 缓存、`plyfile` 依赖及 Transformers 5.23 DINOv3 层命名。RTX 3090 同节点三次盾牌、雕塑、机器人 PBR 全部成功；缓存请求 140.65–146.26s（含装配 93–107s），PBR 结束分配/保留显存 8/24 MiB，返回 2D 10.01s。
 - 五份实际 GLB 的六显示模式、四方向材质预览与 320px 缩略图写回通过，实例和临时 SSH key 已清理。网格非水密且有 UV 接缝，保留实验版；不宣称生产拓扑或打印就绪。Worker 3D 53 项、Host 17/17、契约 15/15及工作台构建通过。
-- TRELLIS.2 多阶段瘦身镜像 `trellis2-slim-sha-0d830ac` 已公开发布并验收：压缩 **3.787 GB（减少 52.25%）**、未压缩 rootfs 导出 **7.553 GB**，177 个 ELF 链接与首次 Triton JIT、五次实际 PBR/全部浏览器预览、同节点切回 2D 和资源清理通过。缓存请求 135.12–144.88s，PBR 结束分配/保留 8/24 MiB，返回 2D 10.41s；原 digest 保留回退，详见 [瘦身验收](docs/WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。
-- 提交级镜像来自隔离验收分支，默认分支合并与正式 Release Tag 尚待收口。Hunyuan 瘦身迁移与模型装配提速继续登记在 [瘦身计划](docs/WORKER_IMAGE_SLIMMING_PLAN.md)。
+- TRELLIS.2 多阶段瘦身镜像 `trellis2-slim-sha-0d830ac` 已公开发布并验收：压缩 **3.787 GB（减少 52.25%）**、未压缩 rootfs 导出 **7.553 GB**，177 个 ELF 链接与首次 Triton JIT、五次实际 PBR/全部浏览器预览、同节点切回 2D 和资源清理通过。缓存请求 135.12–144.88s，PBR 结束分配/保留 8/24 MiB，返回 2D 10.41s；原 digest 保留回退，详见 [瘦身验收](docs/archive/reports/WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。
+- 提交级镜像来自隔离验收分支，默认分支合并与正式 Release Tag 尚待收口。Hunyuan 瘦身迁移与模型装配提速继续登记在 [瘦身计划](docs/plans/WORKER_IMAGE_SLIMMING_PLAN.md)。
 
 ### MOSS-Image / Krea 2 接入与九维样片（2026-12-03）
 
 - 新增固定 revision、逐文件字节数及哈希校验的 MOSS-Image SFT / Krea 2 Turbo 云端文生图方案；Host 绑定执行身份并将摘要保留到产物元数据。MOSS 支持 16,000 字符输入包络（编码上限含模板 4,096 token），Krea 默认 8 步 / CFG 0，并展示 HF 授权与许可提示。
 - 按 Kaggle → Salad 顺序验证：当前完整 BF16 方案无法用 Kaggle 双 T4 的显存相加执行；在 Salad 租用 RTX A6000，经私有 Worker 链路完成两款各 9 张、共 18/18 样本。模型卡海报、工作台九维预览与网站中英文展示已补齐，网站尚未部署。
 - 修复 WSL2 上 `expandable_segments:True` 导致的 CUDA unknown error，保留用户显式分配器设置。九维单张推理耗时中位数为 Krea 50.99s、MOSS 66.86s；本轮估算 $0.2193，容器已清理。资源观测不视为最低硬件保证，两款仍为 `registered / autoRecommend:false`，发布镜像、本机和 Krea 2K 待验收。
-- 隔离验证：契约组 5/5、客户端逻辑 102/102、工作台与网站构建、样片完整性及浏览器检查通过；外壳测试 59/79，与 `15ddb40` 基线失败项一致。代码提交为 `afd2ab0`、`70c71fa`；详见 [接入记录](docs/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 与 [九维实测](docs/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+- 隔离验证：契约组 5/5、客户端逻辑 102/102、工作台与网站构建、样片完整性及浏览器检查通过；外壳测试 59/79，与 `15ddb40` 基线失败项一致。代码提交为 `afd2ab0`、`70c71fa`；详见 [接入记录](docs/archive/reports/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 与 [九维实测](docs/archive/reports/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
 
 ### 本机精度选择与下载队列状态修复（2026-12-02）
 
@@ -175,7 +175,7 @@
 - 切换模型前检查容器显存、系统内存与临时盘，容量不足时先确认释放旧容器再重新申请；释放失败保留清理现场并中止新建。
 - CPU 卸载模型按权重体积预留系统内存与工作区，Qwen-Image 2.1 从 24GiB 调整为估算 40GiB；已分配 Gateway DNS 仍须等待容器组 `running` 后才握手。
 - 已就绪及切模型加载期间的 Salad 心跳丢失按持续时长恢复，默认保留 120 秒窗口；控制面暂时不可达不判为容器死亡。网关 HTML 与 curl 失败保留 HTTP / 网络归因。
-- 相关 10 组离线回归通过；未重新租用 GPU 复现，最初断连是否由 OOM 引起仍未确认。故障时间线、只读资源核验与生效范围见 [排查记录](docs/SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。
+- 相关 10 组离线回归通过；未重新租用 GPU 复现，最初断连是否由 OOM 引起仍未确认。故障时间线、只读资源核验与生效范围见 [排查记录](docs/archive/reports/SALAD_MODEL_SWITCH_INCIDENT_2026-12-02.md)。
 
 ## 0.18.2 (2026-11-29)
 
@@ -192,7 +192,7 @@
 ### Delight 体验收口、逐帧与材质查看及过渡动效打磨（2026-11-28）
 
 - **创作与审阅体验**：新增灵感预览、种子骰子与按住对比原图；完善已选作品托盘、助手参数交接回执、本机模型工具入口与后台成图提醒，并清理舞台、工坊与完成通知的过渡动画竞争。
-- **工坊逐帧与材质**：序列帧播放头与「完整图集 / 逐帧预览」切换集中至时间线并补齐键盘操作；PBR 查看增加反照率原色对照、光源复位与立即跟手，严格校验跨版本/同尺寸拼接。详见 [`DELIGHT_ITERATION_20261128.md`](docs/DELIGHT_ITERATION_20261128.md)。
+- **工坊逐帧与材质**：序列帧播放头与「完整图集 / 逐帧预览」切换集中至时间线并补齐键盘操作；PBR 查看增加反照率原色对照、光源复位与立即跟手，严格校验跨版本/同尺寸拼接。详见 [`DELIGHT_ITERATION_20261128.md`](docs/archive/reports/DELIGHT_ITERATION_20261128.md)。
 
 ### 算力切换、任务来源与本机模型准备（2026-11-29）
 
@@ -206,7 +206,7 @@
 
 - Worker 接入固定源码 / 权重 revision 与 SHA-256 的 Hunyuan3D-2mini：3.82 GB 合并权重、透明 RGBA 预检、5 步 turbo、网格简化及原始 GLB 二进制交付；任务间释放扩散 / 几何模型，专属缓存 LRU 默认 30 GiB。修复 Transformers 5 DINOv2 键名 / SwiGLU 兼容与 headless PyMeshLab 聚合导入问题，无需 CUDA 扩展或 libGL，基础 2D 镜像依赖清单未变。
 - 工坊「游戏与 3D」与舞台动作坞新增「转 3D 模型」，支持输入缩放与来源版本继承、重复提交抑制、完成自动查看及后台不抢焦点；保持 `mesh3d` 为独立任务。Three.js 懒加载提供旋转 / 缩放 / 键盘操作、材质 / 线框 / 法线、复位与 GLB 导出；首次预览通过 `POST /api/mesh3d/preview` 写回 320×320 PNG，列表只显示静态缩略图。
-- 真实 RTX 3090 同一透明盾牌 / seed 连续三次生成通过：每份 40,000 三角面 / 961,092 字节，缓存完整请求约 46s、峰值 4,241 MiB，Host 落盘 / 预览 / 缩略图写回均通过；实例及 Kaggle Kernel 已清理。`npm test` 86/86 步、Worker 683 项（3D 专项 38 项）、Host 3D 15/15 与构建通过，详见 [`专项验收`](docs/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
+- 真实 RTX 3090 同一透明盾牌 / seed 连续三次生成通过：每份 40,000 三角面 / 961,092 字节，缓存完整请求约 46s、峰值 4,241 MiB，Host 落盘 / 预览 / 缩略图写回均通过；实例及 Kaggle Kernel 已清理。`npm test` 86/86 步、Worker 683 项（3D 专项 38 项）、Host 3D 15/15 与构建通过，详见 [`专项验收`](docs/plans/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
 - 修复后 T4 性能、工坊真实点击提交、2D→3D→2D 混合切换、多题材质量与新 Worker 镜像发布仍待完成。当前为非商用几何白模，样例非水密，无纹理 / UV / PBR 或直接 3D 打印保证；SPAR3D 与旗舰 PBR 容器继续待实施。
 
 ### 个人创作闭环：本地 LoRA、重绘继承与 FLUX.2 本机四档（2026-11-28）
@@ -220,7 +220,7 @@
 
 ### M4.4a-1 图生 3D 契约与落盘（2026-11-27）
 
-> 对应 [`M4_4_CLOUD_3D_PLAN.md`](docs/M4_4_CLOUD_3D_PLAN.md) 的分段推进：先用零 CUDA 编译的轻量模型把「自有云 GPU 生成 `.glb` → 二进制回传 → Host 落盘 → Three.js 预览」的协议跑通，再上 24GB `devel` 容器。本条目只含 **a-1（契约与落盘，离线可验收）**，真实几何推理在 a-2 接入。
+> 对应 [`M4_4_CLOUD_3D_PLAN.md`](docs/plans/M4_4_CLOUD_3D_PLAN.md) 的分段推进：先用零 CUDA 编译的轻量模型把「自有云 GPU 生成 `.glb` → 二进制回传 → Host 落盘 → Three.js 预览」的协议跑通，再上 24GB `devel` 容器。本条目只含 **a-1（契约与落盘，离线可验收）**，真实几何推理在 a-2 接入。
 
 - **契约**：[`shared/contract.js`](shared/contract.js) 新增 `MESH3D`（模型目录 `hunyuan3d-2mini`、源图长边 256–1024、原始字节 ≤ 8 MiB、产物 ≤ 30 MB、`targetFaces` 4000–200000、`texture: false` 白模）；`REQUEST_TOOLS` 与 `PROTOCOL.daemon.requestTools` 增加 `mesh3d`，`daemonContract().limits.mesh3d` 下发远端并重新生成 `worker/contract.json`。3D 是任务不是通道，**不新增** `WORKSHOP.tools`，也不写 `meta.channels[]`。
 - **远端校验**：[`worker/transport/validator.py`](worker/transport/validator.py) 新增 `tool=mesh3d`：不读扩散 `pipeline`，源图只收带 Alpha 的 PNG（RGBA / LA / P+`tRNS`），校验模型白名单、`targetFaces` 钳制与 `texture` 能力。[`worker/daemon.py`](worker/daemon.py) 新增 `run_mesh3d_job` 占位——a-1 阶段以 `mesh3d_unavailable` + `load_failed` 明确失败，不落进扩散分支；[`worker/jobs/artifacts.py`](worker/jobs/artifacts.py) 的 binary 模式支持 `glb_b64`（`0.glb` + `model/gltf-binary` + sha256）。
@@ -230,7 +230,7 @@
 
 ### M3.4 本机 GPU 图生图与局部重绘（2026-11-27）
 
-> 对应 [`LOCAL_GPU_VULKAN_PLAN.md`](docs/LOCAL_GPU_VULKAN_PLAN.md) §0.2：本机 Vulkan 从「只能文生图」补到「垫图 + 蒙版重绘」，并在 AMD Radeon 880M 上完成真机验收。
+> 对应 [`LOCAL_GPU_VULKAN_PLAN.md`](docs/plans/LOCAL_GPU_VULKAN_PLAN.md) §0.2：本机 Vulkan 从「只能文生图」补到「垫图 + 蒙版重绘」，并在 AMD Radeon 880M 上完成真机验收。
 
 - **协议桥**：[`server/local-gpu/bridge.js`](server/local-gpu/bridge.js) 把 Host 的 `reference.image_b64` / `mask_b64` / `strength` 映射为 `/sdcpp/v1/img_gen` 的 `init_image` / `mask_image` / `strength`；强度按契约钳制（普通垫图 ≤ 0.9、带蒙版到 1.0，`null`/空值回落默认值），参考图只收 PNG / JPEG 并校验体积，失败在桥入口给出可读原因；请求体上限与远端生成请求同口径（32 MB）。
 - **蒙版尺寸归一**：新增 [`server/local-gpu/mask.js`](server/local-gpu/mask.js)（纯 Node、零图像库）——读 PNG / JPEG 头部宽高（兼容连续 `0xFF` 填充字节），蒙版解码为灰度后最近邻缩放到与底图同宽高，再编码为 1 通道 PNG。sd.cpp 要求两者严格同尺寸（否则只报 `VAE encode failed`），而客户端涂抹画布长边上限 1024；实测 1024² RGBA 蒙版缩放到 1536×1024 约 93 ms。
@@ -243,7 +243,7 @@
 
 ### M3.5 Phase D：ModelScope 在线工具扩展与本机端侧超分（2026-11-27）
 
-> 对应 [`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](docs/MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md) 的 S1 / S2 / S3：商业 API 从「文生图 / 参考图编辑」扩到绿边画布扩图，同时把 Real-ESRGAN 2× 超分下沉到本机 ONNX，不再依赖云端 GPU。
+> 对应 [`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](docs/archive/completed-plans/MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md) 的 S1 / S2 / S3：商业 API 从「文生图 / 参考图编辑」扩到绿边画布扩图，同时把 Real-ESRGAN 2× 超分下沉到本机 ONNX，不再依赖云端 GPU。
 
 - **ModelScope 在线扩图**：[`shared/image-providers.js`](shared/image-providers.js) 为 `black-forest-labs/FLUX.2-klein-4B` 增加 `supportsOutpaint`、`1536×1024 / 1.6MP` 画布边界与受控 `fal/flux-2-klein-4B-outpaint-lora` 配置；[`server/image-api.js`](server/image-api.js) 只在该工具路径注入 `loras`，[`server/jobs/queue.js`](server/jobs/queue.js) 放行带 `sourcePath` / `outpaintContent` 的绿边画布，并按标准 `tool='outpaint'` 落盘。舞台扩图在 `cloud-api` + ModelScope 下自动选中该模型；其它云端模型给出明确切换提示。
 - **语义编辑模型**：新增 `Qwen/Qwen-Image-Edit-2511`（参考图、2048 上限、约 75s），模型卡显示「语义编辑 · 非蒙版」；Agent Prompt 明确“只改涂抹区、周围完全不变”应切到 GPU Worker 的局部重绘，不得用云端参考图编辑冒充 inpaint。
@@ -254,7 +254,7 @@
 
 ### M4.2e 深度几何、空间滤镜与双轨动态打光（2026-11-27）
 
-> 对应 [`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](docs/WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)：工坊从「平面 / 游戏资产」扩展到「光影与空间」，一次深度推理即可复用雾效、大气透视、景深、2.5D 视差与物理打光。
+> 对应 [`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](docs/archive/completed-plans/WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)：工坊从「平面 / 游戏资产」扩展到「光影与空间」，一次深度推理即可复用雾效、大气透视、景深、2.5D 视差与物理打光。
 
 - **端侧深度底座**：[`shared/local-models.js`](shared/local-models.js) 新增 `da3-small-int8`（`ohaiibuzzle/DA3-ONNX`，37,027,601 B）。实际下载校验 SHA-256 通过，ONNX CPU 前向输入 `image [1,3,378,504]`、输出 `depth [1,378,504]`，约 `187.5 ms`；浏览器走统一 Inference Web Worker。新增 [`web/logic/localDepth.js`](web/logic/localDepth.js) 负责张量构造、分位归一与“远 = 大 → 近 0 / 远 1”转换。
 - **契约与通道**：`WORKSHOP.tools` 扩展为 8 项，新增 `depth-fx` / `relight`；通道白名单新增 `depth / depthfx / relit`；`REQUEST_TOOLS` 与 daemon `requestTools` 增加 `depth / relight`，`WORKSHOP.depth` / `depthFx` / `relight` 登记模型、许可、参数边界与预览预算。
@@ -266,7 +266,7 @@
 
 ### M4.2f 工坊三层混合算力与通用本机 CUDA Runner（2026-11-27）
 
-> 对应 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](docs/WORKSHOP_HYBRID_COMPUTE_PLAN.md)：工坊不再只有 PBR 能走本机，PBR / 高质量深度 / IC-Light 统一进入「端侧 ONNX → 本机 CUDA → 云端 GPU」三层调度。
+> 对应 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](docs/archive/completed-plans/WORKSHOP_HYBRID_COMPUTE_PLAN.md)：工坊不再只有 PBR 能走本机，PBR / 高质量深度 / IC-Light 统一进入「端侧 ONNX → 本机 CUDA → 云端 GPU」三层调度。
 
 - **统一能力矩阵**：[`shared/workshop-compute.js`](shared/workshop-compute.js) 新增 `WORKSHOP_COMPUTE_PROFILES` 与 `evaluateWorkshopCompute`，覆盖 `marigold`、`chord`、`da3-small`、`da3mono-large`、`da3-large`、`moge-2-vitl`、`ic-light`；统一输出 `localEligible / recommended / badge / reasonCode / needsDownload / downloadText`，并保留 `evaluateLocalPbr` 旧形状。
 - **缓存状态与 UI**：`/api/local-models/hardware` 与 `/api/state.hardware` 返回 `localWorkshop: { envCached, cachedModels }`（旧 `localPbr.prepared` 保留一版）；PBR / 深度 / IC-Light 各显示「端侧秒算 / 本机 GPU 可跑 / 建议上云 / 仅云端」徽章。云端主来源 + 未缓存时先停云端，并给出非阻塞「切换为本机运行 / 继续用云端」提示，执行偏好按工具独立记忆，绝不修改全局生图 Provider。
@@ -296,12 +296,12 @@
 
 ### GTM 与发布收口（2026-11-24）
 
-- **项目门面与评测文档**：大修根目录 [`README.md`](README.md)（补齐商业生图/视频 API、6 项资产工坊、11 家 LLM、MCP 与官网/5 篇指南链接），并将 9 维统一盲测提示词迁出至独立文档 [`docs/MODEL_BENCHMARK_PROMPTS.md`](docs/MODEL_BENCHMARK_PROMPTS.md)。
+- **项目门面与评测文档**：大修根目录 [`README.md`](README.md)（补齐商业生图/视频 API、6 项资产工坊、11 家 LLM、MCP 与官网/5 篇指南链接），并将 9 维统一盲测提示词迁出至独立文档 [`docs/MODEL_BENCHMARK_PROMPTS.md`](docs/plans/MODEL_BENCHMARK_PROMPTS.md)。
 - **版本收口与发布包**：全仓产品版本收口为 `0.16.0`（协议版本保持 `2.0.0`），预埋官网 Cloudflare Web Analytics 与 Umami 自定义下载按钮事件追踪，并同步准备 GitHub Release Notes 与分渠道首发文案包。
 
 ### M4.2c 工坊静默感知与极简引导（2026-11-24）
 
-> 对应 [`docs/WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](docs/WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md)：工坊的「类 Jev」感知层在本地静默工作，界面则收束成黑白灰工作室该有的样子——单行顶栏、工具分栏一次平铺、控件优先的参数卡、画布操作区一个接力胶囊。**Phase 1a** 落地感知底座与 Host 溯源；**Phase 1b** 按评审把初版 UI 收束回产品调性；**Phase 1c** 移除底栏、统一「应用即落盘」，并补齐版本树里的 `workshop` 语义；**Phase 1d** 收口切图与手动参数；**Phase 2** 接入端侧 L2 视觉感知，并在不打断用户的前提下渐进微调。
+> 对应 [`docs/WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](docs/archive/completed-plans/WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md)：工坊的「类 Jev」感知层在本地静默工作，界面则收束成黑白灰工作室该有的样子——单行顶栏、工具分栏一次平铺、控件优先的参数卡、画布操作区一个接力胶囊。**Phase 1a** 落地感知底座与 Host 溯源；**Phase 1b** 按评审把初版 UI 收束回产品调性；**Phase 1c** 移除底栏、统一「应用即落盘」，并补齐版本树里的 `workshop` 语义；**Phase 1d** 收口切图与手动参数；**Phase 2** 接入端侧 L2 视觉感知，并在不打断用户的前提下渐进微调。
 
 #### Phase 1a：感知底座与溯源
 
@@ -352,7 +352,7 @@
 
 ### M4.2a/b 资产工坊与复合资产包（2026-11-23）
 
-> 对应 [`docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md`](docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md) 的 M4.2 后半段：出图之后的高频加工第一次有了落点——独立「工坊」页、复合资产包（一张作品带多通道）、纯本机确定性算子，以及走任务队列的抹除背景 / PBR 拆解。同时修复切视频工作台时的 `presetAvailableForProvider` 未定义崩溃。
+> 对应 [`docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md`](docs/plans/M4_VIDEO_AND_GAME_ASSET_PLAN.md) 的 M4.2 后半段：出图之后的高频加工第一次有了落点——独立「工坊」页、复合资产包（一张作品带多通道）、纯本机确定性算子，以及走任务队列的抹除背景 / PBR 拆解。同时修复切视频工作台时的 `presetAvailableForProvider` 未定义崩溃。
 
 - **修复（切视频工作台报错）**：[`web/logic/preset.js`](web/logic/preset.js) 用 `export ... from` 转发算力来源判定，但模块内的 `modePresetCandidateOf()` 会直接调用 `presetAvailableForProvider`；纯 re-export 不建立本地绑定，切「视频」时抛 `ReferenceError: presetAvailableForProvider is not defined`、界面无反应。改为先 import 再 export，并在 [`test/check-client-video.mjs`](test/check-client-video.mjs) 补带 `provider` 的候选解析回归用例。
 - **契约（`shared/contract.js`）**：新增 `WORKSHOP`（六类工具 id、通道角色 / 格式白名单、保存与导出体积上限、像素 / 序列帧 / 平铺 / 矢量 / 抹除背景 / PBR 的算子边界与模型清单）与 4 条路由（`/api/workshop/save`、`/export`、`/vectorize`、`/op`）；`REQUEST_TOOLS` 扩展为五类（`generate / upscale / outpaint / remove-bg / pbr`），`daemonContract().limits.workshop` 随协议下发远端；新增 host 错误码 `vectorizer_unavailable`（503）。
@@ -380,17 +380,17 @@
 
 ### M4.2 视频舞台与抽帧接力（2026-11-23）
 
-> 对应 [`docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md`](docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md) 的 M4.2 前半段：视频产物第一次「能看、能玩、能接着做」——原生播放、逐分辨率读数、首尾帧一键取回成普通作品。
+> 对应 [`docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md`](docs/plans/M4_VIDEO_AND_GAME_ASSET_PLAN.md) 的 M4.2 前半段：视频产物第一次「能看、能玩、能接着做」——原生播放、逐分辨率读数、首尾帧一键取回成普通作品。
 
 - **舞台播放**：视频作品在 [`web/studio/Stage.jsx`](web/studio/Stage.jsx) 用原生 `<video controls autoPlay loop playsInline preload="metadata">` 播放（`/api/file` 早已支持 Range 206 与 `video/mp4`），放大层同样换成 `<video>`；不再挂「点开大图」「对比原图」「以此图重绘」这些图片专属动作，动作坞整体让位。
 - **抽帧接力**：新增 [`web/logic/video.js`](web/logic/video.js)（目标时刻 `frameSeekOf` / 产物命名 `frameNameOf` / 画布尺寸 `frameCanvasSize` / 可抽帧判定）与舞台抽帧条（`取首帧` / `取尾帧`）：渲染进程用 `<canvas>` 把该帧导成 PNG，经 `/api/import` 落成一张**普通作品**——之后既能进参考图槽做 I2V，也能直接开图片工具重绘，版本树与历史全部复用现有链路，Host 不依赖 ffmpeg。[`web/studio/useStudio.js`](web/studio/useStudio.js) 新增 `importFrame` action（复用导入预检与体积护栏）。
 - **读数口径**：题注、胶片条、聊天气泡统一显示片长（`5 秒`）而不是生成耗时；聊天聚焦视图的视频结果换成带控制条的播放器，隐藏「继续涂抹」这类图像动作。
 - **双模式工作台与视频创作体验完善**：顶栏新增 `[生图 | 视频]` 创作模式切换，与 [`ModelCardPicker.jsx`](web/studio/ModelCardPicker.jsx) 双向联动并恢复「本地 / 各服务商」主 Tab + 次级模态筛选条；视频左栏替换为「视频画幅」（含 `21:9`、挂首帧自动锁定）、一级展开的「视频参数」、带 `首帧 / 尾帧` 角标与「对调首尾」的首尾帧槽（过滤视频作品）；视频空白/等待态舞台改用暗色导演取景框与运镜灵感；修复请求体显式透传 `ratio` 防止 `21:9` 768p 被宽高钳制误判。
-- **文档与测试**：[`docs/DESIGN.md`](docs/DESIGN.md) 更新 §14、[`docs/ROADMAP.md`](docs/ROADMAP.md) 与 [`docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md`](docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md) 同步 M4.2 前半与 M4.2a/b 规格；[`test/check-client-cloud.mjs`](test/check-client-cloud.mjs) 与 [`test/check-client-video.mjs`](test/check-client-video.mjs) 补全二维模型卡、模式切换、视频画幅/首尾帧与导演取景框用例；`npm run test:client` 22/22 步通过，`npm run build:web` 构建通过。
+- **文档与测试**：[`docs/DESIGN.md`](docs/DESIGN.md) 更新 §14、[`docs/ROADMAP.md`](docs/ROADMAP.md) 与 [`docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md`](docs/plans/M4_VIDEO_AND_GAME_ASSET_PLAN.md) 同步 M4.2 前半与 M4.2a/b 规格；[`test/check-client-cloud.mjs`](test/check-client-cloud.mjs) 与 [`test/check-client-video.mjs`](test/check-client-video.mjs) 补全二维模型卡、模式切换、视频画幅/首尾帧与导演取景框用例；`npm run test:client` 22/22 步通过，`npm run build:web` 构建通过。
 
 ### M4.1 硅基流动视频主链路（2026-11-23）
 
-> 对应 [`docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md`](docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md) 的 M4.0 / M4.1：把商业 API 从「文生图」扩展到「文生视频 / 首尾帧图生视频」，并让视频产物进入同一套任务、落盘、历史与舞台。
+> 对应 [`docs/M4_VIDEO_AND_GAME_ASSET_PLAN.md`](docs/plans/M4_VIDEO_AND_GAME_ASSET_PLAN.md) 的 M4.0 / M4.1：把商业 API 从「文生图」扩展到「文生视频 / 首尾帧图生视频」，并让视频产物进入同一套任务、落盘、历史与舞台。
 
 - **共享目录**：[`shared/image-providers.js`](shared/image-providers.js) 为硅基流动新增视频模型目录（现役 `MiniMaxAI/MiniMax-H3`，另保留 `Wan-AI/Wan2.2-T2V-A14B` / `Wan-AI/Wan2.2-I2V-A14B` 兼容条目、默认模型卡不展示），与生图模型共用 `cloud:<vendor>:<model>` 预设 id；新增 `cloudVideoPresetOf()` / `videoApiModelOf()`，预设带 `mediaType: 'video'`、`category: 'video'` 与 `video` 能力块（时长档位 / 分辨率 / 画幅 / 首尾帧上限）。模型卡按既有 `presetCategoryOf` 自动出现「视频」分类。
 - **契约**：[`shared/contract.js`](shared/contract.js) 新增 `VIDEO`（5–15 秒、480p/768p、6 种画幅、15 分钟轮询预算、128 MiB 下载上限）与 6 个 `video_api_*` 错误码；[`server/image-api.js`](server/image-api.js) 的错误归一支持 `codePrefix`，视频复用同一套「余额 → 鉴权 → 限流 → 能力 → 其他」判定。
@@ -402,7 +402,7 @@
 
 ### M3.5 Phase B/C：Agent 视觉回看与探索护栏（2026-11-23）
 
-> 对应 [`docs/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](docs/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md) Phase B / C。补齐「Agent 真的看得见图」与「授权后按硬预算自动抽卡」两块能力；`npm test` 57/57 步全绿。
+> 对应 [`docs/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](docs/archive/completed-plans/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md) Phase B / C。补齐「Agent 真的看得见图」与「授权后按硬预算自动抽卡」两块能力；`npm test` 57/57 步全绿。
 
 - **视觉回看（Phase B）**：新增 [`server/agent/inspect.js`](server/agent/inspect.js) 与 `imagen_inspect` 只读工具。沿用 Host 零图像依赖原则（不引入 sharp / jimp / PIL），直接读产物字节转 pi-ai 原生 `image` 块，靠 `INTENT.inspectMaxBytes`（2MB）/ `inspectMaxImages`（4）与 `resolveOutputPath` 路径护栏控制成本；视觉门控由 pi-ai 在 LLM 边界完成（纯文本模型自动忽略），[`server/llm/config.js`](server/llm/config.js) 的 `piModelOf()` 接入全量 `pi-ai` 内置目录与推荐列表（未命中时才回退 `modelCapabilitiesOf`），`server/agent/tools.js` 新增 `content` 透传通道并补齐 `imagen_batch` 产图提取。系统提示 Layer 3 固化四维审图规范与「针对具体缺陷改词」要求。
 - **探索护栏（Phase C 服务端）**：`ui_propose_explore` 方案卡（策略 / 轮数 / 总张数 / 预估费用）触发新的 `explore` SSE 事件；授权后 `exploreBudget` 经 `streamAgentChat` → `/api/agent/chat` → `agent.run` 全链路下发，运行时按轮数放大步数上限（封顶 40）、`beforeToolCall` 做单次前瞻余量拦截（失败提交不扣预算）、逐次累计产图数并发 `explore-progress`，达到 `maxImages` 发 `budget-exhausted` 并封禁后续生图工具同时保留最终文字总结轮，最终以 `stopReason='budget-exhausted'` 收敛。未授权时保持默认 6 步，不自动抽卡。
@@ -423,7 +423,7 @@
 
 ### M3.5 Phase A：商业生图 API（2026-11-23）
 
-> 对应 [`docs/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](docs/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md) Phase A：先打通「填 Key → 文生图 → 落本地 outputs」的主链路，Agent 看图（Phase B）与探索预算（Phase C）后续迭代。
+> 对应 [`docs/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](docs/archive/completed-plans/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md) Phase A：先打通「填 Key → 文生图 → 落本地 outputs」的主链路，Agent 看图（Phase B）与探索预算（Phase C）后续迭代。
 
 - **契约与清单**：新增 [`shared/image-providers.js`](shared/image-providers.js) 作为商业生图服务商与云端模型的唯一来源（硅基流动 / fal.ai / OpenAI / 自定义 OpenAI 兼容端点），模型声明能力位（负向词 / 步数 / 引导强度 / 种子 / 单次张数 / 预估单价）；`shared/contract.js` 的 `PROVIDERS` 新增 `cloud-api`（`kind: 'cloud-api'`，0 秒就绪、无生命周期管理），并新增 6 个可执行错误码（`image_api_not_configured / unauthorized / rate_limited / insufficient_balance / unsupported / failed`）与双语文案。
 - **云端模型进现有目录**：`presetById()` 支持 `cloud:<vendor>:<model>` 预设；`/api/state.presets` 在 `cloud-api` 下只下发当前服务商的云端模型，切回 Kaggle / Colab / 私有 Worker 时恢复本地 7 个 diffusers 预设。本地预设的缺省可用来源改为「除 cloud-api 外的全部来源」，避免商业 API 下出现「看起来可选、点了必失败」的模型卡。
@@ -436,7 +436,7 @@
 
 ### GPU 运行时基线阶段 0（2026-11-22）
 
-> 对应 [`docs/GPU_RUNTIME_BASELINE_PLAN.md`](docs/GPU_RUNTIME_BASELINE_PLAN.md) §10 阶段 0：只做镜像与压测准备，不启动任何 GPU 实例。
+> 对应 [`docs/GPU_RUNTIME_BASELINE_PLAN.md`](docs/plans/GPU_RUNTIME_BASELINE_PLAN.md) §10 阶段 0：只做镜像与压测准备，不启动任何 GPU 实例。
 
 - **镜像基线**：[`worker/deploy/Dockerfile`](worker/deploy/Dockerfile) 从 `nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04`（Python 3.10）切到 `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`（Python 3.11 + torch 2.6.0 + CUDA 12.4），base 经 `ARG BASE_IMAGE` 传入以便 CI 固定 digest；构建期断言解释器版本、`torch 2.6.0`、`torch.version.cuda == '12.4'` 与六个核心包的精确版本，任一不符即失败。
 - **依赖锁定**：[`worker/requirements-gpu.txt`](worker/requirements-gpu.txt) 全部精确锁定（`torch==2.6.0+cu124` / `torchvision==0.21.0+cu124` / `diffusers==0.43.0` / `transformers==5.23.0` / `accelerate==1.15.0` / `peft==0.21.3` / `huggingface_hub==1.33.0` / `safetensors==0.8.0` / `pillow==13.0.0`），避免 pip 在构建期把预装 torch 换成新版。
@@ -473,7 +473,7 @@
 
 - 新增 [`worker/deploy/start-container.sh`](worker/deploy/start-container.sh)：自动选数据盘（`/root/autodl-tmp` → `/workspace` → 当前目录）、复用/生成 0600 Token、预装 torch 时只增量装 diffusers、后台启动并等待 `/healthz`。
 - `worker/worker_server.py` 新增 `--prepare-only` 与 `--preload-json`：无卡模式只装依赖 + 按白名单预拉权重，不启动 HTTP、不检查 CUDA。
-- **状态（已冻结）**：AutoDL 实名后创建 `v-48g` 实例实测，因基础镜像 Python 3.8 不兼容及 `v-48g` 单价过高，68 分钟 0 产出后已关机止损并冻结 AutoDL 接入（见 [`docs/AUTODL_WORKER_RESEARCH.md`](docs/AUTODL_WORKER_RESEARCH.md) §7/§9），转向 RunPod / Vast.ai 容器方案（见 [`docs/GPU_RUNTIME_BASELINE_PLAN.md`](docs/GPU_RUNTIME_BASELINE_PLAN.md)）。
+- **状态（已冻结）**：AutoDL 实名后创建 `v-48g` 实例实测，因基础镜像 Python 3.8 不兼容及 `v-48g` 单价过高，68 分钟 0 产出后已关机止损并冻结 AutoDL 接入（见 [`docs/AUTODL_WORKER_RESEARCH.md`](docs/archive/research/AUTODL_WORKER_RESEARCH.md) §7/§9），转向 RunPod / Vast.ai 容器方案（见 [`docs/GPU_RUNTIME_BASELINE_PLAN.md`](docs/plans/GPU_RUNTIME_BASELINE_PLAN.md)）。
 
 ### M3.0 底座 / M3.1-a 私有 Worker 服务（2026-11-22）
 

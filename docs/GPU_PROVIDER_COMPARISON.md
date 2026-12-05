@@ -1,6 +1,6 @@
 # GPU 服务商选型：RunPod / Vast.ai / AutoDL（2026-11-22）
 
-> **2026-11-26 成本修订，覆盖本文早期平台推荐**：RunPod / Vast 专用 Provider 开发均暂缓。Vast H3 视频实测的下载费用 `$0.157` 超过六条生成费估算合计约 `$0.110`，不适合目标低频用户反复冷启的默认入口。Vast 保留为工程实验平台及 `private-worker` 自备端点；不要求用户长期租模型卷。依据见 [实测账单](H3_VIDEO_GPU_LIVE_20261126.md) 与 [量化/算力方案](MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md)。以下价格和架构比较保留为历史记录，不能仅按 GPU 小时价推断单条成本。
+> **2026-11-26 成本修订，覆盖本文早期平台推荐**：RunPod / Vast 专用 Provider 开发均暂缓。Vast H3 视频实测的下载费用 `$0.157` 超过六条生成费估算合计约 `$0.110`，不适合目标低频用户反复冷启的默认入口。Vast 保留为工程实验平台及 `private-worker` 自备端点；不要求用户长期租模型卷。依据见 [实测账单](archive/reports/H3_VIDEO_GPU_LIVE_20261126.md) 与 [量化/算力方案](archive/completed-plans/MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md)。以下价格和架构比较保留为历史记录，不能仅按 GPU 小时价推断单条成本。
 
 > 结论先行：**可以转向，而且容器原生平台比 AutoDL 更适合本项目。**
 > 我们的私有 Worker 已经是「Docker 镜像 + HTTP API + Bearer Token」，RunPod / Vast 都支持
@@ -122,7 +122,7 @@ Vast 是市场型平台，host 质量参差；优先选 verified、on-demand、�
 
 ## 7. 下一步（待确认）
 
-> 运行环境的版本基线、GPU 公约数与镜像分层已单独整理为 [`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)，供环境/平台专员审阅。
+> 运行环境的版本基线、GPU 公约数与镜像分层已单独整理为 [`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md)，供环境/平台专员审阅。
 
 1. 增加一个 GitHub Actions workflow：tag 时构建并推送 `ghcr.io/<owner>/aigc-worker:<tag>`；
 2. 在 RunPod 建 Template + Network Volume，按 §3.1 跑一次 sdxl 文生图 / 放大 / 局部重绘；

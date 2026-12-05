@@ -36,7 +36,7 @@ python tools/spatial/report.py --root 'D:\document\development\aigc-studio' --ou
 - 两层聚类、颜色直线估计和低频 Pull-Push 都是参考实现，不代表完整 matting、多层重建或语义补全。Alpha 边界的颜色恢复、背景补洞分别保留对照开关。
 - 测试计时包括相应 API 的等待/回读；模型计时不含下载与预处理。CPU 原型逐帧耗时不能作为 WebGPU 帧率。
 - 现有渲染器的缓存指纹仅采样六个值。评测每张图使用新页面、不同深度模型使用独立模块状态，避免碰撞污染实验；此处尚未修改产品代码。
-- 快速不等于默认更好。最终选择见 `docs/WORKSHOP_SPATIAL_SOTA_RESEARCH.md` 的本轮实验记录。
+- 快速不等于默认更好。最终选择见 `docs/archive/research/WORKSHOP_SPATIAL_SOTA_RESEARCH.md` 的本轮实验记录。
 
 ## 检查
 

@@ -4,75 +4,90 @@
 
 ## Platform
 
-web
+desktop（Electron 44 + React 19 + Vite + 本地 Node.js 20+ Standalone Host）
 
 ## Users
 
-在 DSH Desktop 桌面端工作的个人创作者、设计师与开发者。本机没有高端显卡（或不愿配置本地复杂 CUDA / PyTorch 环境），但需要连续出图、对比挑选并沉淀到本地工作区。辅助人群：在对话中直接让 AI 画图的 DSH 会话用户。
+在个人电脑上工作的独立创作者、游戏美术、设计师与开发者。本机未必配备高端独立显卡（或不愿维护复杂的 Python / CUDA / ComfyUI 环境），需要在一个轻量桌面工作台内完成出图、精修、资产后处理、对比挑选与本地归档；同时覆盖希望通过 MCP 让外部 AI 客户端调用生图与队列能力的开发者。
 
 ## Product Purpose
 
-把 Kaggle 免费 GPU 额度与 Google Colab（Pro）算力接进 DSH Desktop，作为桌面插件提供“整页独立工作台 + 对话内工具调用”。在面板中配置提示词与参数、连续出图，图片资产 100% 留存在本地工作区的 `outputs/` 目录。成功标准是：开机一次，连续出图，极速档（`SDXL Lightning`）单张稳定在 6 秒左右。
+将 **6 种算力来源**（免费云 GPU、按秒计费容器、私有 GPU Worker、商业 API 与本机核显/独显）接入同一套独立桌面工作台，打通「创作出图 → 局部编辑 / 高清放大 / 扩图 → 资产工坊后处理 / 实验 3D → 本地作品库归档」的完整链路。所有原图、视频、3D `.glb` 资产与 `meta.json` 参数 100% 留存在本地工作区的 `outputs/` 目录，断网可回看与复现。
 
 ## Positioning
 
-不依赖本机显卡、不经过第三方商业图床、无需打开繁重 WebUI 的轻量级生图工作台。复用同一个云端 GPU 实例（Kaggle 或 Colab），同时支持整页独立工作台与对话内自然语言出图。
+界面留在本地、算力自由切换的开源跨平台 AIGC 桌面工作台。不绑死高端本机独显、不经过第三方商业图床、无需在多个独立软件间来回切换即可完成生成与游戏/设计资产后处理。
 
 ## Operating Context
 
-- **宿主环境**：DSH Desktop 插件架构。`main` 插槽呈现整页独立工作台，侧栏与状态徽章作为辅助入口。
-- **云端算力**：
-  - 远端可运行于 Kaggle GPU 容器（分配 2×Tesla T4，CUDA 12.x）或 Google Colab（免费档 T4，Colab Pro 的 L4 / A100）；
-  - Kaggle：账号必须完成手机号绑定（未绑定会被平台静默降级为 CPU）；首次唤醒需排队调度与环境初始化（约 3~10 分钟）；实例空闲满 30 分钟自动关机释放，避免浪费每周 30 小时的免费额度；
-  - Colab：通过 Notebook 挂载与隧道直连；显存需求更高的模型（`Z-Image Turbo`、`Qwen-Image 2.1`、`FLUX.2 Klein 9B`）仅在此来源可用，分配受平台容量影响（如 A100 高内存档可能返回 503 排队）；
-  - 运行设置中的算力来源与模型资产 `providers` 能力位共同决定模型可选性，不匹配时模型卡置灰并说明原因。
-- **资产留存**：所有生成图片落盘于当前本地工作区的 `outputs/` 目录，URL 直连宿主本地静态文件服务，不上传任何外部图床。
-- **国际化**：中英双语必须严格同构，文案键集合一致（`web/dict/zh.js` 与 `en.js`）。
+- **独立桌面宿主**：基于 Electron 桌面壳（`electron/`）启动本地回环 HTTP 服务（`server/standalone.js`，`port=0` 随机端口 + Bearer Token / HttpOnly Cookie 双级鉴权），提供系统托盘保活、任务栏角标、后台完成通知、文件夹定位与应用内自动更新（`electron-updater`）。
+- **6 种算力来源（`server/providers/`）**：
+  - **Kaggle（`kaggle`）**：免费 2×Tesla T4（需账号绑定手机号），支持内置 OAuth 直连与空闲自动关机；
+  - **Google Colab（`colab`）**：免费 T4 或 Colab Pro L4 / A100，内置 Google OAuth 授权与逐实例持久清理责任；
+  - **SaladCloud（`salad`）**：按秒计费容器算力，支持预算档位、区域优选、慢节点重分配与 120 秒失联恢复窗口；
+  - **私有 GPU Worker（`private-worker`）**：对接自建/租用长驻 Docker/systemd Worker，支持协议 v2 原生二进制产物与 SSE 步数回传；
+  - **本机 GPU（`local-gpu`）**：内嵌 `stable-diffusion.cpp`（Vulkan / CUDA）与 GGUF 量化模型，支持 AMD / Intel 核显与独立显卡，具备显存预算、OOM 自动降档与本地 LoRA 导入；
+  - **商业生图与视频 API（`cloud-api`）**：接入硅基流动（SiliconFlow）、魔搭（ModelScope）、fal.ai、OpenAI Images 及自定义 OpenAI 兼容端点，零冷启动即点即出，支持账号级模型可用性核验。
+- **资产本地化与多工作区**：支持多工作区事务化切换；所有生成产物落盘于当前工作区的 `outputs/` 目录，集合与收藏存于 `library.json`，支持批量导出清单与 ZIP（图片 + `meta.json`），零外部图床上传。
+- **性能观测与隐私边界**：跨工作区维护本地脱敏运行账本（`%APPDATA%\aigc-studio\traces\runs.jsonl`，10 MB 滚动归档，入口丢弃提示词/路径/Token），并在「设置 → 性能与统计」提供纯 SVG 看板与 JSON/CSV 导出；匿名遥测可随时关闭，关闭后本地账本照常记录。
+- **国际化**：中英双语严格同构，文案键集合由自动化测试强制校验一致（`web/dict/zh.js` 与 `web/dict/en.js`）。
 
 ## Capabilities and Constraints
 
-- **模型预设**：支持 7 款现代模型——SDXL Lightning（默认；SDXL + 4 步 LoRA）、SANA-Sprint 1.6B（1.6B 线性 DiT，2 步极速）、Z-Image Turbo（6B S3-DiT，写实摄影、中英双语文字与原生局部重绘，仅 Colab）、Qwen-Image 2.1（7B DiT + Qwen3-VL，强排版、多图参考编辑与透明背景输出，非商用，仅 Colab）、FLUX.2 Klein 4B（Apache-2.0，多图参考与扩图引擎）、FLUX.2 Klein 9B（9B 蒸馏编辑模型，HF gated、非商用，仅 Colab）、Anima Turbo v1.1（2B 二次元 DiT，非商用）；名称、家族与定位以 `models/*.json` 为唯一来源。模型资产可用 `providers` 能力位声明可用算力来源：`z-image-turbo`、`qwen-image-2.1`、`flux2-klein-9b` 声明 `["colab"]`，其余 4 款 Kaggle / Colab 均可用；当前来源不可用的模型在模型卡置灰并标「仅 Colab」，生成前预检与 Host 入队双重拦截，不静默换模型。
-- **画面调优**：5 组画幅比例（1:1、16:9、9:16、4:3、3:4）、分辨率档位（长边，取自预设 `sizeOptions`，短边按比例换算）、自定义宽高折叠、高级设置（步数、CFG、种子）；生成张数 1~4 提权到页脚常驻。有参考图时「画面设置」自动让位于「出图尺寸跟随参考图」，不再展示可点却无效的尺寸控件。
-- **能力驱动的显隐**：排除项只在所选模型真的消费负向词、且引导强度高于可用阈值时出现；7 款默认参数下多数隐藏（CFG 为 0 的极速模型与 `FLUX.2 Klein` 家族默认不展示），隐藏时不渲染、不提交无效参数，用户抬高 CFG 后可用。参考图、局部重绘、扩图入口只在当前模型真正支持时出现。
-- **提示词工坊**：支持中英文自然语言输入；提示词为空时提供 5 组开箱即用的启发式场景灵感卡；支持大模型四维润色（光影、材质、构图、氛围，可收起 / 展开）与一键转英文。
-- **工作台交互**：单轨创作面板（320px）、自适应居中画面预览、底部最近生成横向栏、全宽瀑布流作品画廊。
-- **本地资产管理**：支持在画廊中按时间线归档、提示词与模型搜索、带回参数（Recall）、生成变体（Variant）、复制文件绝对路径、一键打开系统资源管理器。
-- **图生图与局部重绘**：可用画廊作品作参考图整图重绘，也可在参考图上涂抹蒙版只改局部区域（画笔 / 橡皮擦 / 清空 / 反选，触控与键盘可用）。图生图 / 局部重绘由支持该能力的模型执行：Kaggle 侧由 `sdxl-lightning` 兜底（SDXL 底座复用已加载权重，不额外占显存），Colab 侧也可走 `z-image-turbo` 的原生局部重绘；专用 9 通道 `sdxl-inpaint` 权重已下线。
-- **模型原生参考生图**：`FLUX.2 Klein 4B`、`FLUX.2 Klein 9B`（仅 Colab）与 `Qwen-Image 2.1`（仅 Colab）支持 1~2 张参考图作为模型图像条件；三者均按模型原生的参考 / 编辑语义工作，属弱参考，构图与主体仍由提示词与种子主导，不做强一致承诺。参考图可带 RGBA 输入，远端解码时统一转 RGB（alpha 通道不参与条件）。
-- **透明背景输出**：`Qwen-Image 2.1`（仅 Colab）在提示词明确要求「透明背景 / 贴纸」时返回真透明 RGBA PNG，alpha 端到端保留（远端原样编码、Host 原样落盘、浏览器按 alpha 合成）；真机实测（2026-11-20，Colab L4）透明区 alpha≤1 占 65.3%，但透明区 RGB 仍残留（偏紫），消费端必须按 alpha 合成，不能丢弃 alpha 当 RGB 使用。
-- **扩图**：舞台画布按四边扩 20% / 16:9 / 9:16 / 4:3 扩张，默认走 `flux2-klein-4b` + Outpaint LoRA 的纯绿画布条件生图；远端预设列表缺少现代扩图引擎时才回退通用局部重绘。新增区域用原图边缘像素延拓填充，产物作为原图子版本归档。
-- **创作流转**：底部胶卷点击自动回填该作品参数（保留原图 Seed）并保护未提交草稿；参数面板与创作助手之间的同步记录带参数摘要但不进入对话上下文；「新建对话」开启新上下文，「新建创作」只清掉绑定上一张作品的状态。
-- **对话助手**：大模型自然语言意图解析，注入 7 款模型的书写规则、负向词能力与专长；支持通用澄清（问题 + 2~4 个选项）、多轮上下文（最近对话回传）、模型建议弱提示与本地兜底。生成参数确认卡摘要优先，英文提示词 / 排除项 / 张数可内联编辑，可「按此生成」或「带入参数面板」继续调参与批量抽卡。另提供 `imagen_batch`（一次规划 1~8 条独立任务，单条失败隔离、总等待有预算）与 `imagen_recipes`（只读检索透明的风格提示词模板，不做暗箱拼接）。
+- **15 款内置开源模型 + 商业 API 目录**：
+  - 模型元数据采用 Core + Extension 分目录架构（`models/<id>/spec.json` + `backends/*.json`），经 `tools/build-assets.mjs` 编译期按端投影，前端仅消费无权重 URL/Python 配方的 `PUBLIC_PRESETS`。
+  - 15 款内置模型覆盖 7 大家族：
+    - **SDXL 家族**：`sdxl-lightning`（默认 4 步极速，已解锁 `2K · 精修`）、`realvisxl-lightning`（写实极速）、`biglust-v16`、`lustify-endgame-dmd2`、`wai-nsfw-illustrious`；
+    - **FLUX 家族**：`flux2-klein-4b`（Apache-2.0，多图参考与扩图引擎）、`flux2-klein-9b`（9B 蒸馏编辑模型）、`flux3-klein`（云端实验 `registered`）；
+    - **Z-Image / Qwen / SANA / Chroma / Anima / MOSS / Krea**：`z-image-turbo`（6B，双语文字与原生局部重绘）、`qwen-image-2.1`（强排版、多图参考编辑与真透明 RGBA 输出）、`sana-sprint-1.6b`（2 步极速）、`chroma1-hd`、`anima-turbo-v1.1`（二次元）、`moss-image`（云端实验，支持 16,000 字符输入包络）、`krea-2`（云端实验，需 HF 许可与 Token）。
+  - 模型可用性由当前算力来源、模型 `providers` 能力位与 `runtimePlans` 共同约束，不匹配或缺失本机权重时明确提示并拦截，不静默换模型。
+- **8 种画幅 × `1K / 1.5K / 2K` 清晰度解耦**：
+  - 支持 **8 种画幅比例**（`1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3`、`21:9`）与 **3 档清晰度**（`1K`、`1.5K`、`2K`）正交组合，外加折叠自定义宽高与推荐面积提示。
+  - 全局绝对尺寸上限为长边 **3072px**、总像素 **4,227,072px²（约 4.23MP）**；对齐步长按家族区分（SDXL 为 8px，FLUX / Qwen / Z-Image / Chroma / MOSS / Krea / Anima 为 16px）。各模型通过 `sizeRange` 与 `recommendedMaxPixels` 限定安全范围，跨模型切换自动保留画幅并安全回落；`sdxl-lightning` 在左栏开放两阶段归一化分块 `2K · 精修`（Hires Fix）；高分请求自动启用动态 VAE Tiling/Slicing、本机 `--clip-on-cpu` 与 FP8 Layerwise Casting 等显存保护。
+- **能力驱动的显隐与编辑工作流**：
+  - 负向提示词、模型原生参考图（1~2 张）、局部涂抹重绘、整图重绘、扩图（绿边画布 + `flux2-klein-4b` Outpaint LoRA 或 ModelScope 在线扩图）与一键 2× 高清放大（云端 CUDA Real-ESRGAN 或本机端侧 ONNX WebGPU/WASM 超分）均按当前模型与算力能力动态呈现。
+  - 裸导入图及其无参数放大产物实行焦点隔离与左栏锁定，避免编辑态与纯文生图态混杂。
+  - SDXL ControlNet Union ProMax（`lineart` / `scribble` / `canny` / `depth`）已完成全栈接入，当前版本（`v0.19.0`）通过 `LIMITS.controlEnabled = false` 临时关闸，待后续集中修复重启持久化等已知问题后重新开放。
+- **资产工坊（Workshop）与实验 3D**：
+  - 资产工坊内置 **8 项后处理工具**，覆盖游戏与设计素材全链路：像素对齐（`pixel-snap`）、序列帧切分（`sprite-slice`）、无缝平铺（`tile`）、SVG 矢量化（`vectorize`）、背景抠图（`cutout`）、PBR 材质拆解（`pbr`，支持 Ubisoft CHORD 云端/本机 CUDA 混合调度）、深度空间特效（`depth-fx`）与动态打光（`relight`）；配套场景化引导与端侧 ONNX 视觉感知。
+  - **实验 3D（`mesh3d`）**：支持 `Hunyuan3D-2mini`（纯几何白模）、`Hunyuan3D-2.1`（PBR 贴图，24GB+ `3d-devel` 容器）与 `TRELLIS.2 4B`（原生 PBR，独立瘦身镜像 3.787 GB，实验版），内置 Three.js 交互预览、多视角缩略图写回与 `.glb` 导出。
+- **创作助手（AGUI）与 MCP Server**：
+  - 创作助手基于 `pi-ai` + `pi-agent-core` 构建，内置 **12 家 LLM 服务商**（DeepSeek / Kimi / 通义千问 / 硅基流动 / 魔搭 / OpenCode Zen / OpenRouter / Gemini / OpenAI / Anthropic / Ollama / 自定义），默认思考档位 `low`，未配置 Key 时静默降级为本地规则提案卡。
+  - 单轨 AGUI 交互涵盖提案卡（`ui_propose_generation`）、多维澄清卡（`ui_ask_clarify`）、方案选项卡（`ui_offer_choices`）与作业绑定卡，支持显式参考图、跨模型/跨算力一步调度、缺权重自动入队下载及多模态探索抽卡。
+  - 标准 **MCP Server**（`mcp/server.mjs`，stdio + `runtime.json` 自动发现）对外暴露 **7 个工具**：`imagen_generate`、`imagen_upscale`、`imagen_batch`、`imagen_recipes`、`imagen_session`、`imagen_history`、`imagen_cancel`。
+- **多通道任务队列与创作流转**：
+  - 支持多通道并发调度（远端 / 本机 / 商业 API / 工坊）、队列暂停/重排/原生重试与原子 JSON 重启恢复。
+  - 创作输入与运行配置分层：调整精度、步数、种子不标脏、不分裂草稿；草稿按提示词去重并跨重启持久化；作品库支持时间线归档、树状版本对比、集合管理与批量导出。
 - **技术与架构约束**：
-  1. 客户端 Bundle：单文件打包（`client.js`），CSS 文本内联注入，不依赖外部 CSS 加载器或宿主样式管线。
-  2. 图像资产内联：模型选择卡的 7 张模型海报由 6 份独立 WebP 覆盖（5 张为模型专属选图；`flux2-klein-9b` 复用 Klein 4B 海报文件，`anima-turbo-v1.1` 沿用原 Anima 手办概念图、仅改名），以 112/96px WebP 在构建期转成 data URL（base64 合计 17460 字符、含 `data:` 前缀 17598 字符，仍 ≤20KB 预算），运行时零外部图片请求、离线可用；其余界面不引入外部位图资产与字体，图标采用统一风格手写 SVG（1.6px 圆角描边），字体统一使用系统 UI 字栈。
-  3. 尺寸规范：输出图片尺寸限定在 256~1536 像素之间，且宽高必须是 8 的整数倍。
+  1. **构建与投影边界**：前端经 Vite 构建至 `dist/web`，只导入 `shared/model-catalog.js` 与 `shared/local-gpu-ui.js`，构建产物严禁包含 Python 推理配方或权重直链。
+  2. **离线视觉资产**：模型海报与图标均内置随包分发，运行时零外部字体或图片依赖，图标统一采用 1.6px 圆角描边手写 SVG。
+  3. **协议版本解耦**：产品版本（`APP_VERSION`）与 Host↔Worker 协议版本（`PROTOCOL_VERSION = 2.0.0`）分离，客户端小版本更新不强迫私有 Worker 同步升级。
 
 ## Brand Commitments
 
-- 产品名「生图工作台 / Imagen Studio」；
-- 中文语气现代、专业、克制（术语与界面文案规范见 [`docs/SPEC.md`](SPEC.md) §5.1 与 [`docs/DESIGN.md`](DESIGN.md)）；
+- 产品名统一为 **AIGC Studio**（中文简称「创作工作室 / AIGC Studio」）；
+- 视觉延续「黑白灰数字印相室」克制美学，中文语气现代、专业、克制（规范见 [`docs/SPEC.md`](SPEC.md) 与 [`docs/DESIGN.md`](DESIGN.md)）；
 - 图标统一采用 1.6px 圆角描边线稿；
-- 中英双语必须严格同时成立且同构。
+- 中英双语必须严格同时成立且键集合同构。
 
 ## Evidence on Hand
 
-- 模型选择卡的 6 份海报文件均来自 Pexels（可商用，来源与作者见 `web/studio/posters/SOURCES.md`）：其中 3 张为阶段十七新增（`sana-sprint-1.6b` / `z-image-turbo` / `qwen-image-2.1`），2 张沿用旧图（`sdxl-lightning`、`flux2-klein-4b`，`flux2-klein-9b` 复用后者），`anima-turbo-v1.1` 沿用原 Anima 手办概念图（仅重命名）；其余视觉资产为 `icon.svg` 与 `web/studio/icons.jsx` 的手写 SVG 图标；
-- 模型示例墙 7 张真机成片（`docs/assets/showcase/`，见 `manifest.json`）：2 张既有的 Kaggle 2×T4 样张 + 5 张 Colab L4 / T4 的同一提示词跨模型对照；
-- 预览与测试中的渐变占位图为合成示例数据；
-- 界面视觉真相以 `tools/preview.mjs`（Vite + 真实 Chromium/React 19 预览）生成的截图与实时代码为准。
+- 模型示例墙与九维对比样张存放于 `docs/assets/showcase/`（含 `manifest.json`）与 `site/public/assets/bench/`，均由真实 GPU（Kaggle 2×T4、Colab L4、RTX 3090/4090、RTX A6000）实测产出；
+- 编辑工作流（局部重绘、扩图 LoRA、双参考图、2× 放大）真机验收图存于 `docs/assets/live-acceptance/`；
+- 界面视觉与交互真相以 `tools/preview.mjs`（Vite + 真实 Chromium / React 19）生成的截图与实时代码为准；
+- 性能与显存基线以 `bench-results/` 及 `docs/archive/reports/` 下带日期的实机验收记录为准，离线测试不替代真实 GPU 验收。
 
 ## Product Principles
 
-1. **图片是绝对主角**：界面控件退到边缘卡片中，画布与作品占据最大视觉重心。
-2. **等待过程完全透明**：排队、连接与出图是明确的状态条与阶段说明，杜绝阻塞式黑盒转圈。
-3. **专业能力顺手可达**：高级参数默认收拢保持轻盈，需要微调时一步展开。
-4. **资产绝对本地化**：图片路径直接可见、可复制，完全杜绝第三方依赖与隐私泄露。
-5. **状态先于装饰**：任何视觉效果不能削弱状态感知、任务进度与交互可用性。
+1. **图片是绝对主角**：界面控件退到边缘灰阶卡片中，画布与作品占据最大视觉重心。
+2. **等待过程完全透明**：排队、连接、下载、加载与推理均呈现清晰阶段与实时进度，杜绝阻塞式黑盒转圈。
+3. **专业能力顺手可达**：高级采样、LoRA、工坊参数默认收拢保持轻盈，需要微调时一步展开。
+4. **资产绝对本地化**：生成产物、版本链与性能账本全部落盘本机，路径直接可见可导出，零隐私外泄。
+5. **状态先于装饰**：任何动效与视觉装饰不得削弱算力状态感知、任务队列反馈与交互可用性。
 
 ## Accessibility & Inclusion
 
-- **快捷键交互**：`Ctrl/Cmd + Enter` 立即提交生成，`Esc` 退出大图预览与抽屉。
-- **焦点感知**：所有交互元素具备清晰键盘焦点环（Focus Ring）。
-- **动效减退**：严格支持系统级 `prefers-reduced-motion`，减退模式下禁用一切过渡动画。
-- **色彩可读性**：正文与背景保持 ≥ 4.5:1 对比度，深浅色主题均保持清晰可辨。
+- **快捷键交互**：`Ctrl/Cmd + Enter` 立即提交生成，`Esc` 退出大图预览、宽屏视图与抽屉。
+- **焦点感知**：所有交互元素（含宽屏统计排序表头、时间线播放头与抽屉关闭回焦）具备清晰键盘焦点环。
+- **动效减退**：严格支持系统级 `prefers-reduced-motion`，减退模式下禁用过渡位移动效。
+- **色彩可读性**：正文与背景保持 ≥ 4.5:1 对比度，图表仅使用 CSS 变量配色，浅/深色主题自动适配且清晰可辨。

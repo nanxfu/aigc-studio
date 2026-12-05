@@ -12,4 +12,4 @@ Colab 保留应用内 Google OAuth。正常 access token 过期由 refresh token
 | 开发脚本提示凭据受系统保护 | 桌面保存的 Colab token 可能为 AES-256-GCM 密文。通过桌面受保护环境运行，或显式提供对应 `AIGC_STUDIO_CREDENTIAL_KEY`；不要把密钥、token 或凭据文件发到日志/聊天，也不要把密文覆盖成明文。 |
 | 重启后实例仍在但暂时没有连接 | 应用会重建 Kernel WS 保活通道；检查网络及原账号授权，仍失败可尝试关机后重建。首次握手失败会允许后续心跳重连。 |
 
-桌面默认凭据位于 `<appData>/credentials/colab-credentials.json`；独立模块默认回退 `~/.aigc-studio/colab-credentials.json`。实例责任记录位于 `<workspace>/.aigc-studio/colab-assignments/`，不含 OAuth token；释放成功后才删除。详情与真机验收边界见 [Colab 审计与修补记录](COLAB_PROVIDER_AUDIT_2026-11-30.md)。
+桌面默认凭据位于 `<appData>/credentials/colab-credentials.json`；独立模块默认回退 `~/.aigc-studio/colab-credentials.json`。实例责任记录位于 `<workspace>/.aigc-studio/colab-assignments/`，不含 OAuth token；释放成功后才删除。详情与真机验收边界见 [Colab 审计与修补记录](archive/reports/COLAB_PROVIDER_AUDIT_2026-11-30.md)。

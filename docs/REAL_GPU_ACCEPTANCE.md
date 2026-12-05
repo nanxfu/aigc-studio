@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Force -Path $env:EVIDENCE | Out-Null
 ```
 
 每项结束把 `*.log` / `*.json` / `*.png` 放进子目录，并在
-[`docs/CODE_AUDIT_AND_REFACTOR_PLAN.md`](CODE_AUDIT_AND_REFACTOR_PLAN.md) 的验收结论里
+[`docs/CODE_AUDIT_AND_REFACTOR_PLAN.md`](archive/completed-plans/CODE_AUDIT_AND_REFACTOR_PLAN.md) 的验收结论里
 追加一行「机器 / 结论 / 证据文件」。
 
 ## 1. 本机 GPU：8 GB / 16 GB 显存预算与 OOM 降档

@@ -1,37 +1,37 @@
 # AIGC Studio 独立客户端演进路线图与待办清单（ROADMAP）
 
-> **性能埋点、本地账本与设置页数据看板规划（2026-12-05，待执行）**：建立“本地 `runs.jsonl` 账本 + 云端 Cloudflare D1 匿名遥测”双轨同源观测体系，补齐后端唤醒（`session_ready` / `session_fail`）与任务分段耗时（排队/下载/加载/推理/显存峰值/冷启标识）埋点；客户端在设置抽屉新增「性能与统计」页签（纯轻量 SVG 自绘堆叠耗时图与趋势图）及「展开宽屏视图」（多维矩阵、失败诊断、分页明细与 JSON/CSV 导出），团队侧通过 `site/functions/schema.sql` 聚合 SQL 在 D1 Console 查询全量指标。详见 [`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)。
+> **性能埋点、本地账本与设置页数据看板（2026-12-05，已完成）**：建立“本地 `runs.jsonl` 账本 + 云端 Cloudflare D1 匿名遥测”双轨同源观测体系，补齐后端唤醒（`session_ready` / `session_fail`）与任务分段耗时（排队/下载/加载/推理/显存峰值/冷启标识）埋点；客户端在设置抽屉新增「性能与统计」页签（纯轻量 SVG 自绘堆叠耗时图与趋势图）及「展开宽屏视图」（多维矩阵、失败诊断、分页明细与 JSON/CSV 导出），团队侧通过 `site/functions/schema.sql` 聚合 SQL 在 D1 Console 查询全量指标。详见 [`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](archive/completed-plans/PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)。
 
-> **高分辨率生图、画幅/档位解耦与显存优化规划（2026-12-05，Phase 1–4 主体落地，待 2K 压测与进阶优化）**：已完成全仓 15 款模型原生边界建模、8 种画幅 × `1K/1.5K/2K` 解耦 UI、高分动态 VAE Tiling/Slicing、本机 `--clip-on-cpu`、FP8 Layerwise Casting + Group Offload、两阶段 Hires Fix（归一化加权分块融合 + 全局单调进度）及卸载内存彻底回收；**T4 16GB / RTX 3090 24GB 上 SDXL 2K 分块精修已真机验收通过**（显存峰值与 1K 持平、无接缝），`sdxl-lightning` 已解锁 `2K · 精修`，FLUX/Qwen/Krea/MOSS 保持当前档位。下一步为未量化主力模型 2K 真机压测解锁，以及 `offload_to_disk_path` / `use_stream=True` / TE 独立卸载 / `SageAttention` 收益实测（压测后再决定是否引入云端量化档），详见 [`HIGH_RESOLUTION_GENERATION_PLAN.md`](HIGH_RESOLUTION_GENERATION_PLAN.md)。
+> **高分辨率生图、画幅/档位解耦与显存优化规划（2026-12-05，Phase 1–4 主体落地，待 2K 压测与进阶优化）**：已完成全仓 15 款模型原生边界建模、8 种画幅 × `1K/1.5K/2K` 解耦 UI、高分动态 VAE Tiling/Slicing、本机 `--clip-on-cpu`、FP8 Layerwise Casting + Group Offload、两阶段 Hires Fix（归一化加权分块融合 + 全局单调进度）及卸载内存彻底回收；**T4 16GB / RTX 3090 24GB 上 SDXL 2K 分块精修已真机验收通过**（显存峰值与 1K 持平、无接缝），`sdxl-lightning` 已解锁 `2K · 精修`，FLUX/Qwen/Krea/MOSS 保持当前档位。下一步为未量化主力模型 2K 真机压测解锁，以及 `offload_to_disk_path` / `use_stream=True` / TE 独立卸载 / `SageAttention` 收益实测（压测后再决定是否引入云端量化档），详见 [`HIGH_RESOLUTION_GENERATION_PLAN.md`](plans/HIGH_RESOLUTION_GENERATION_PLAN.md)。
 
-> **云端 GPU 冷启动优化规划（2026-12-04，待执行）**：聚焦云端会话启动链路上除模型权重下载外的依赖安装、环境自检、运行期补装与原生/JIT 编译耗时。拆为 Phase 1（Kaggle/Colab 按需增量装包、去掉无脑 `-U`、消除 `verify_dependencies()` 独立子进程重复冷导入、优先 `uv`）、Phase 2（工坊运行期依赖打进镜像、Hunyuan 3D 多阶段瘦身迁移、持久化 `TRITON_CACHE_DIR`、`start-container.sh` 指纹跳过）与 Phase 3（可选 Kaggle 离线 Wheelhouse 挂载），详见 [`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)。
+> **云端 GPU 冷启动优化规划（2026-12-04，待执行）**：聚焦云端会话启动链路上除模型权重下载外的依赖安装、环境自检、运行期补装与原生/JIT 编译耗时。拆为 Phase 1（Kaggle/Colab 按需增量装包、去掉无脑 `-U`、消除 `verify_dependencies()` 独立子进程重复冷导入、优先 `uv`）、Phase 2（工坊运行期依赖打进镜像、Hunyuan 3D 多阶段瘦身迁移、持久化 `TRITON_CACHE_DIR`、`start-container.sh` 指纹跳过）与 Phase 3（可选 Kaggle 离线 Wheelhouse 挂载），详见 [`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](plans/CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)。
 
-> **助手选模与本机自动准备（2026-12-03，已实施）**：明确指定模型跨澄清保留并在工具执行前核对；确认卡固定权重版本与采样参数，缺权重时先入队、下载校验后继续生成。补齐取消、共享下载、失败重试、重启确认恢复、具体版本状态与 UI 工具终态；Lustify 本机默认 DMD2 Q8 对齐 6 步 / CFG 1.5。离线专项、真实 Chromium 隔离流程及工作台/官网构建通过；真实大权重下载与 GPU 画质、任意自然语言意图解析、全目录 runtimePlan 迁移和提示词 token 预算仍未验收或实施。详见 [交付记录](AGENT_MODEL_PREPARATION_20261203.md)。
+> **助手选模与本机自动准备（2026-12-03，已实施）**：明确指定模型跨澄清保留并在工具执行前核对；确认卡固定权重版本与采样参数，缺权重时先入队、下载校验后继续生成。补齐取消、共享下载、失败重试、重启确认恢复、具体版本状态与 UI 工具终态；Lustify 本机默认 DMD2 Q8 对齐 6 步 / CFG 1.5。离线专项、真实 Chromium 隔离流程及工作台/官网构建通过；真实大权重下载与 GPU 画质、任意自然语言意图解析、全目录 runtimePlan 迁移和提示词 token 预算仍未验收或实施。详见 [交付记录](archive/reports/AGENT_MODEL_PREPARATION_20261203.md)。
 
-> **全仓代码审计与架构整改规划（2026-12-03，待执行）**：已完成 `server/`、`models/`、`server/local-gpu/`、`worker/`、`web/`、`shared/`、`electron/`、`mcp/` 全仓静态审计与高危核验，并拍板 5 项模型体系架构决策（ADR-1~5：Core-Extension 按端投影、多后端混合绑定、本机显存预算+OOM自降档、Worker 两级缓存+LoRA `hotswap`+哈希缓存、契约驱动双端校验）。整改分 Phase 0（P0 止血 10 项）/ Phase 1（显存泄漏、并发竞态与 ADR-3~5）/ Phase 2（ADR-1~2、巨型文件拆分与架构文档同步），执行方案见 [`CODE_AUDIT_AND_REFACTOR_PLAN.md`](CODE_AUDIT_AND_REFACTOR_PLAN.md)。
+> **全仓代码审计与架构整改（2026-12-04，Phase 0–2 已完成）**：已完成 `server/`、`models/`、`server/local-gpu/`、`worker/`、`web/`、`shared/`、`electron/`、`mcp/` 全仓静态审计与高危核验，并拍板 5 项模型体系架构决策（ADR-1~5：Core-Extension 按端投影、多后端混合绑定、本机显存预算+OOM自降档、Worker 两级缓存+LoRA `hotswap`+哈希缓存、契约驱动双端校验）。整改分 Phase 0（P0 止血 10 项）/ Phase 1（显存泄漏、并发竞态与 ADR-3~5）/ Phase 2（ADR-1~2、巨型文件拆分与架构文档同步），执行方案见 [`CODE_AUDIT_AND_REFACTOR_PLAN.md`](archive/completed-plans/CODE_AUDIT_AND_REFACTOR_PLAN.md)。
 
-> **M4.4 更新（2026-12-03）**：2mini 几何、Hunyuan PBR 与 TRELLIS.2 512/2K 运行闭环均已验收。TRELLIS.2 多阶段镜像进一步从 **7.931 GB 降至 3.787 GB（减少 52.25%）**，冷缓存 JIT、同配置五次实际 PBR/返回 2D/预览与清理通过，见 [瘦身验收](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。保留实验版；下一步为 [Hunyuan 瘦身迁移](WORKER_IMAGE_SLIMMING_PLAN.md)、[重复装配提速与交付后处理](TRELLIS2_INTEGRATION.md#5-下一步优先级trellis2-瘦身已验收)。TRELLIS.2 实现已在本地默认分支 `7b98710` 整合，正式 Tag 与默认分支推送尚待完成。工作区产物分类及未提交边界见 [排查记录](WORKSPACE_ARTIFACT_AUDIT_20261203.md)。
+> **M4.4 更新（2026-12-03）**：2mini 几何、Hunyuan PBR 与 TRELLIS.2 512/2K 运行闭环均已验收。TRELLIS.2 多阶段镜像进一步从 **7.931 GB 降至 3.787 GB（减少 52.25%）**，冷缓存 JIT、同配置五次实际 PBR/返回 2D/预览与清理通过，见 [瘦身验收](archive/reports/WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。保留实验版；下一步为 [Hunyuan 瘦身迁移](plans/WORKER_IMAGE_SLIMMING_PLAN.md)、[重复装配提速与交付后处理](archive/reports/TRELLIS2_INTEGRATION.md#5-下一步优先级trellis2-瘦身已验收)。TRELLIS.2 实现已随 `v0.19.0` 正式整合发布。工作区产物分类及未提交边界见 [排查记录](archive/reports/WORKSPACE_ARTIFACT_AUDIT_20261203.md)。
 
-> **MOSS-Image / Krea 2（2026-12-03）**：云端实验接入与固定权重校验已完成，Krea 授权阻挡已解除；同一 RTX A6000 上各 9 张固定题集、Host 图片/元数据、模型海报、工作台预览及网站双语展示均通过。两款保持 `registered / autoRecommend:false`；发布镜像、资源最低门槛、本机 GGUF/引擎回归、采样中取消和 Krea 2K 仍待验收。Salad 仅作实验租卡基础设施，产品方案仍限 Colab / 私有 Worker；网站新增区尚未部署。实施提交 `afd2ab0`、`70c71fa`，见 [接入记录](KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 与 [九维测试](KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+> **MOSS-Image / Krea 2（2026-12-03）**：云端实验接入与固定权重校验已完成，Krea 授权阻挡已解除；同一 RTX A6000 上各 9 张固定题集、Host 图片/元数据、模型海报、工作台预览及网站双语展示均通过。两款保持 `registered / autoRecommend:false`；发布镜像、资源最低门槛、本机 GGUF/引擎回归、采样中取消和 Krea 2K 仍待验收。Salad 仅作实验租卡基础设施，产品方案仍限 Colab / 私有 Worker；网站新增区尚未部署。实施提交 `afd2ab0`、`70c71fa`，见 [接入记录](archive/reports/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 与 [九维测试](archive/reports/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
 
 > **桌面检视与动效深化（2026-12-03）**：按用户要求降低空间滤镜优先级，完成舞台查看/编辑位置交接、版本与作品库来源交接、筛选/批选位移，以及模型样片九宫格展开归位和解码后题注同步。真实 Edge 覆盖浅色 1440×960、深色 1024×720、减弱动态、延迟加载、快速往返、涂抹暂存、扩图换比例与焦点恢复；无页面运行错误。交互反馈 5/5、工坊 56/56、版本关系 20/20 通过。客户端全组 29/39 文件通过，10 个失败文件与撤去本轮改动的同工作区基线具有相同失败项（主要为渲染未收敛，另一本机目录数量断言）；未将其记为全绿。记录见 `tools/.preview/desktop-overdrive/`，设计见 `DESIGN.md`“桌面检视与位置交接”。
 
 > **无审查模型预设、双轨实测与画质修复（2026-12-02 ~ 12-03，私密自用阶段）**：新增 `chroma1-hd`（云端 Flash/原版 Q6_K + 本机 Flash/原版 Q4 & Q8 四档）、`biglust-v16`（SDXL 写实无审查）、`lustify-endgame-dmd2`（云端原版 BF16 + `dpmpp-2m-sde-karras` 25 步 / 本机 3.05 GB DMD2 Q8 极速 + v2.0 Q4 原版档）与 `wai-nsfw-illustrious`（切至正确 `scaling_factor=0.13025` 的 `votepurchase/waiNSFWIllustrious_v140` 根治发灰问题，本机 Q4/Q8/FP16 三档）共 4 款预设，算力限定 `salad / private-worker / local-gpu`；同步接入通用 SDXL `DMD2 4-step` LoRA、放开 Chroma LoRA 挂载与本机导入、补齐商业 LLM `content-filter` 降级提示；完成 SaladCloud 4 容器并行双轨实测（9 维 UI 样片 + 14 场景上限 Showcase 含 4 组健壮男性海报），补齐 `ModelSamplePreview` 99 张实测样本与 NSFW 能力海报（SFW / 男性 / 女性三套备选海报分类留存）。
 
-> **修图图鉴暂停（2026-12-01）**：用户评审 27 张照片、4 个模型、3 类提示词共 327 张候选后，认为尚未达到拯救日常随手拍的成片标准，暂存此路线。关闭产品入口和助手图鉴推荐，样片与实验工具单独 stash，保留离线选片页、原图和运行记录；不继续批量试图或晋级样片。恢复说明见 [PHOTO_RETOUCH_ATLAS.md](PHOTO_RETOUCH_ATLAS.md)。
+> **修图图鉴暂停（2026-12-01）**：用户评审 27 张照片、4 个模型、3 类提示词共 327 张候选后，认为尚未达到拯救日常随手拍的成片标准，暂存此路线。关闭产品入口和助手图鉴推荐，样片与实验工具单独 stash，保留离线选片页、原图和运行记录；不继续批量试图或晋级样片。恢复说明见 [PHOTO_RETOUCH_ATLAS.md](plans/PHOTO_RETOUCH_ATLAS.md)。
 
-> **Colab 授权与实例管理修补（2026-11-30）**：保留现有 Node OAuth provider；完成 PKCE/回调校验、取消与凭据提交隔离、刷新合并与确定失效分类、桌面凭据加密、逐实例持久清理责任、关机/切换释放确认和 WS 恢复修补。Colab 专项 15/15、OAuth 6/6、登录界面 12/12 通过；Google 端 PKCE、长时间运行和断网恢复待专项真机验收。完整退出/撤销授权入口及自有 OAuth client 尚未新增，详见 [审计与实施记录](COLAB_PROVIDER_AUDIT_2026-11-30.md)。
+> **Colab 授权与实例管理修补（2026-11-30）**：保留现有 Node OAuth provider；完成 PKCE/回调校验、取消与凭据提交隔离、刷新合并与确定失效分类、桌面凭据加密、逐实例持久清理责任、关机/切换释放确认和 WS 恢复修补。Colab 专项 15/15、OAuth 6/6、登录界面 12/12 通过；Google 端 PKCE、长时间运行和断网恢复待专项真机验收。完整退出/撤销授权入口及自有 OAuth client 尚未新增，详见 [审计与实施记录](archive/reports/COLAB_PROVIDER_AUDIT_2026-11-30.md)。
 
-> **上位架构**：[`AIGC_STUDIO_STANDALONE_PLAN.md`](AIGC_STUDIO_STANDALONE_PLAN.md)
-> **专项规划**：[`LLM_CAPABILITY_AND_AGUI_PLAN.md`](LLM_CAPABILITY_AND_AGUI_PLAN.md)（生图 Agent / AGUI / Provider 接入规划）、[`AUTO_UPDATE_PLAN.md`](AUTO_UPDATE_PLAN.md)（发布流水线与自动更新架构）、[`M3_PRIVATE_WORKER_AND_MCP_PLAN.md`](M3_PRIVATE_WORKER_AND_MCP_PLAN.md)（私有 Worker / 协议 v2 / MCP）、[`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)（本机非 N 卡 / AMD 核显 Vulkan `stable-diffusion.cpp` 验证与资源平缓优化方案）、[`LOCAL_INFERENCE_AND_MODELS_PLAN.md`](LOCAL_INFERENCE_AND_MODELS_PLAN.md)（本机端侧 ONNX 统一托管与 WebGPU Worker 管线）、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)（RunPod / Vast.ai 容器运行环境基线与分阶段验收）、[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)（商业生图 API 接入与 Agent 探索式批量抽卡）、[`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)（ModelScope `API-Inference` 在线扩图/语义编辑扩展与本机端侧 ONNX 超分放大）、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)（M4 视频量化部署与游戏素材/UI 基础设施）、[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)（M4.4 云端 GPU 3D 自部署闭环：轻量 `.glb` 探路 + 24GB `devel` PBR 容器 + Three.js 预览）、[`WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md)（工坊场景化引导、防迷宫分层与类 Jev 智能感知）、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e 工坊 `MoGe-2` / `DA3` 深度几何底座、雾效/透视/景深/视差与双轨动态打光）、[`WORKSHOP_RELIGHT_UPGRADE_PLAN.md`](WORKSHOP_RELIGHT_UPGRADE_PLAN.md)（工坊实时动态打光 WebGPU / 端侧几何 / SOTA 重打光升级选型与甜点试验规划）、[`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](WORKSHOP_HYBRID_COMPUTE_PLAN.md)（M4.2f 工坊强本机 GPU 混合调度、三层算力分级与云/本地智能切换提示）、[`QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md`](QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md)（出图挡位联动、通用 LoRA 资产化与推理管线升级）、[`JOB_QUEUE_UPGRADE_PLAN.md`](JOB_QUEUE_UPGRADE_PLAN.md)（任务队列升级：可控性与容错、多通道并发与亲和性调度、轻量持久化恢复、批次与轻流水线编排）、[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)（中文官网、宣传物料与 SEO / GEO 落地方案）、[`CODE_AUDIT_AND_REFACTOR_PLAN.md`](CODE_AUDIT_AND_REFACTOR_PLAN.md)（全仓代码审计、P0/P1 缺陷清零、模型体系 ADR-1~5 与 P2 架构重构执行计划）、[`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)（云端 GPU 冷启动依赖安装、自检与编译阶段优化规划）、[`HIGH_RESOLUTION_GENERATION_PLAN.md`](HIGH_RESOLUTION_GENERATION_PLAN.md)（高分辨率生图、画幅/尺寸档位解耦、全模型分辨率硬上限与显存优化/Hires Fix 规划）、[`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)（性能埋点、本地 `runs.jsonl` 账本、Cloudflare D1 聚合 SQL 与设置页可视化看板规划）
-> **迁移记录**：[`MIGRATION_NOTES.md`](MIGRATION_NOTES.md)
+> **上位架构**：[`AIGC_STUDIO_STANDALONE_PLAN.md`](archive/completed-plans/AIGC_STUDIO_STANDALONE_PLAN.md)
+> **专项规划**：[`LLM_CAPABILITY_AND_AGUI_PLAN.md`](archive/completed-plans/LLM_CAPABILITY_AND_AGUI_PLAN.md)（生图 Agent / AGUI / Provider 接入规划）、[`AUTO_UPDATE_PLAN.md`](archive/completed-plans/AUTO_UPDATE_PLAN.md)（发布流水线与自动更新架构）、[`M3_PRIVATE_WORKER_AND_MCP_PLAN.md`](archive/completed-plans/M3_PRIVATE_WORKER_AND_MCP_PLAN.md)（私有 Worker / 协议 v2 / MCP）、[`LOCAL_GPU_VULKAN_PLAN.md`](plans/LOCAL_GPU_VULKAN_PLAN.md)（本机非 N 卡 / AMD 核显 Vulkan `stable-diffusion.cpp` 验证与资源平缓优化方案）、[`LOCAL_INFERENCE_AND_MODELS_PLAN.md`](archive/completed-plans/LOCAL_INFERENCE_AND_MODELS_PLAN.md)（本机端侧 ONNX 统一托管与 WebGPU Worker 管线）、[`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md)（RunPod / Vast.ai 容器运行环境基线与分阶段验收）、[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](archive/completed-plans/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)（商业生图 API 接入与 Agent 探索式批量抽卡）、[`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](archive/completed-plans/MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)（ModelScope `API-Inference` 在线扩图/语义编辑扩展与本机端侧 ONNX 超分放大）、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](plans/M4_VIDEO_AND_GAME_ASSET_PLAN.md)（M4 视频量化部署与游戏素材/UI 基础设施）、[`M4_4_CLOUD_3D_PLAN.md`](plans/M4_4_CLOUD_3D_PLAN.md)（M4.4 云端 GPU 3D 自部署闭环：轻量 `.glb` 探路 + 24GB `devel` PBR 容器 + Three.js 预览）、[`WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](archive/completed-plans/WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md)（工坊场景化引导、防迷宫分层与类 Jev 智能感知）、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](archive/completed-plans/WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e 工坊 `MoGe-2` / `DA3` 深度几何底座、雾效/透视/景深/视差与双轨动态打光）、[`WORKSHOP_RELIGHT_UPGRADE_PLAN.md`](archive/completed-plans/WORKSHOP_RELIGHT_UPGRADE_PLAN.md)（工坊实时动态打光 WebGPU / 端侧几何 / SOTA 重打光升级选型与甜点试验规划）、[`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](archive/completed-plans/WORKSHOP_HYBRID_COMPUTE_PLAN.md)（M4.2f 工坊强本机 GPU 混合调度、三层算力分级与云/本地智能切换提示）、[`QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md`](archive/completed-plans/QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md)（出图挡位联动、通用 LoRA 资产化与推理管线升级）、[`JOB_QUEUE_UPGRADE_PLAN.md`](archive/completed-plans/JOB_QUEUE_UPGRADE_PLAN.md)（任务队列升级：可控性与容错、多通道并发与亲和性调度、轻量持久化恢复、批次与轻流水线编排）、[`WEBSITE_SEO_GEO_PLAN.md`](archive/completed-plans/WEBSITE_SEO_GEO_PLAN.md)（中文官网、宣传物料与 SEO / GEO 落地方案）、[`CODE_AUDIT_AND_REFACTOR_PLAN.md`](archive/completed-plans/CODE_AUDIT_AND_REFACTOR_PLAN.md)（全仓代码审计、P0/P1 缺陷清零、模型体系 ADR-1~5 与 P2 架构重构执行计划）、[`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](plans/CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)（云端 GPU 冷启动依赖安装、自检与编译阶段优化规划）、[`HIGH_RESOLUTION_GENERATION_PLAN.md`](plans/HIGH_RESOLUTION_GENERATION_PLAN.md)（高分辨率生图、画幅/尺寸档位解耦、全模型分辨率硬上限与显存优化/Hires Fix 规划）、[`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](archive/completed-plans/PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)（性能埋点、本地 `runs.jsonl` 账本、Cloudflare D1 聚合 SQL 与设置页可视化看板规划）
+> **迁移记录**：[`MIGRATION_NOTES.md`](archive/completed-plans/MIGRATION_NOTES.md)
 > **历史插件路线图**：已归档至 [`archive/LEGACY_PLUGIN_ROADMAP.md`](archive/LEGACY_PLUGIN_ROADMAP.md)
-> **模型与档位维护方向（2026-11-30，阶段 2 Host 显式绑定已验收）**：用户只选模型和出图档位，背后的版本/精度/引擎/GPU组合由维护表负责。三款模型 11 个方案、校验/修订台账/兼容投影/纯解析已落地；Host 已贯通显式方案的准备、启动、任务与历史，自动推荐与界面迁移待完成，详见 [Host 记录](MODEL_RUNTIME_HOST2_REPORT.md)。
-> **Delight 体验收口（2026-11-28）**：灵感预览、种子骰子与按住看原图，以及序列帧时间线、四贴图材质查看、已选作品托盘、助手参数交接、本机模型就绪入口和后台成图提醒均已完成。构建与客户端 **33/33 步**通过，中英 / 浅深色 / 手机 / 键盘 / 减少动态效果与失败恢复已验证；详见 [`DELIGHT_ITERATION_20261128.md`](DELIGHT_ITERATION_20261128.md)。
-> **个人创作闭环收口（2026-11-28）**：本地 LoRA 导入、HF Token、SDXL/Z-Image 风格与重绘继承、本机 Klein 极速/Base Q4/Q8 已完成代码、离线及浏览器验证；Worker 新镜像已发布并通过真实 Diffusers/PEFT CPU 检查。完整模型 GPU 出图仍未补测，详见 [`QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md`](QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md) 第六节。远端本地文件上传、`recommendedLoras` 联动与全面真机回归未纳入本轮；其余冻结方向不据此恢复实施。
-> **当前基线**：Phase 1（`eeb43fd`）+ 修复轮（`4ba6dc7`）+ M1.5（`1d4a1db`）+ **M2 安装包交付与真机验收（进行中）** + **M2.6 导入图焦点隔离（已完成）** + **M2.7 助手显式参考图与多后端调度（已完成）** + **M2.8 发布通道与应用内更新（A/B 代码已落地，真实升级演练待版本收口）** + **M3.0 协议与 Provider 底座（已完成，2026-11-22）** + **M3.1-a Worker 服务 / M3.1-b Host 接入与设置 UI（已完成，2026-11-22）** + **M3.2 云端协议 v2 / M3.3 MCP Server（已完成，2026-11-22）** + **GPU 运行时基线阶段 0（镜像/依赖/权限/压测开关/CI 已完成并实测 3.16GB 压缩 / 6.07GB 未压缩，2026-11-22）** + **M3.4 本机 Vulkan 文生图闭环（AMD Radeon 880M 真机 + Host 接入已完成，2026-11-25；图生图 / 局部重绘 2026-11-27）** + **M3.5 商业生图 API、Agent 探索抽卡与 Phase D 在线扩图 / 语义编辑 / 端侧超分全部完成（2026-11-27）** + **M4.0 底座算子 / M4.1 硅基流动视频主链路 / M4.2 多模态工作台与资产工坊（已完成，2026-11-23）** + **M4.2c 工坊引导与感知 Phase 1a/1b/1c/1d + Phase 2 端侧 L2（已完成，2026-11-25）** + **M4.2d 游戏 LoRA 风格锁定与 Ubisoft CHORD PBR（已完成并通过 Kaggle 2×T4 对比验收，2026-11-26）** + **M4.2e 深度几何 / 空间滤镜 / 双轨打光（工程闭环与离线验收完成，2026-11-27）**；M4.3 视频量化规划已按 H3 单卡实测收敛（2026-11-27），M4.4a-1～a-4 与 b-0/b-1 已通过 RTX 3090/T4 三次几何、真实工坊点击、预编译 PBR 镜像及 RTX 4090 完整 PBR 验收；RTX 3090 同节点 2D→PBR→2D 显存切换于 2026-12-03 通过，主链路收口。TRELLIS.2 b-2 也通过 RTX 3090 五次 512/2K PBR和同节点返回 2D。TRELLIS.2 瘦身镜像已验收（压缩 3.787 GB，减少 52.25%）；Hunyuan 瘦身迁移/装配提速/拓扑后处理、正式 Tag/默认分支推送、更多题材/分辨率对照与可选 SPAR3D 后续推进（[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)）。
+> **模型与档位维护方向（2026-11-30，阶段 2 Host 显式绑定已验收）**：用户只选模型和出图档位，背后的版本/精度/引擎/GPU组合由维护表负责。三款模型 11 个方案、校验/修订台账/兼容投影/纯解析已落地；Host 已贯通显式方案的准备、启动、任务与历史，自动推荐与界面迁移待完成，详见 [Host 记录](archive/reports/MODEL_RUNTIME_HOST2_REPORT.md)。
+> **Delight 体验收口（2026-11-28）**：灵感预览、种子骰子与按住看原图，以及序列帧时间线、四贴图材质查看、已选作品托盘、助手参数交接、本机模型就绪入口和后台成图提醒均已完成。构建与客户端 **33/33 步**通过，中英 / 浅深色 / 手机 / 键盘 / 减少动态效果与失败恢复已验证；详见 [`DELIGHT_ITERATION_20261128.md`](archive/reports/DELIGHT_ITERATION_20261128.md)。
+> **个人创作闭环收口（2026-11-28）**：本地 LoRA 导入、HF Token、SDXL/Z-Image 风格与重绘继承、本机 Klein 极速/Base Q4/Q8 已完成代码、离线及浏览器验证；Worker 新镜像已发布并通过真实 Diffusers/PEFT CPU 检查。完整模型 GPU 出图仍未补测，详见 [`QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md`](archive/completed-plans/QUALITY_TIERS_AND_LORA_PIPELINE_PLAN.md) 第六节。远端本地文件上传、`recommendedLoras` 联动与全面真机回归未纳入本轮；其余冻结方向不据此恢复实施。
+> **当前基线**：Phase 1（`eeb43fd`）+ 修复轮（`4ba6dc7`）+ M1.5（`1d4a1db`）+ **M2 安装包交付与真机验收（进行中）** + **M2.6 导入图焦点隔离（已完成）** + **M2.7 助手显式参考图与多后端调度（已完成）** + **M2.8 发布通道与应用内更新（A/B 代码已落地，真实升级演练待版本收口）** + **M3.0 协议与 Provider 底座（已完成，2026-11-22）** + **M3.1-a Worker 服务 / M3.1-b Host 接入与设置 UI（已完成，2026-11-22）** + **M3.2 云端协议 v2 / M3.3 MCP Server（已完成，2026-11-22）** + **GPU 运行时基线阶段 0（镜像/依赖/权限/压测开关/CI 已完成并实测 3.16GB 压缩 / 6.07GB 未压缩，2026-11-22）** + **M3.4 本机 Vulkan 文生图闭环（AMD Radeon 880M 真机 + Host 接入已完成，2026-11-25；图生图 / 局部重绘 2026-11-27）** + **M3.5 商业生图 API、Agent 探索抽卡与 Phase D 在线扩图 / 语义编辑 / 端侧超分全部完成（2026-11-27）** + **M4.0 底座算子 / M4.1 硅基流动视频主链路 / M4.2 多模态工作台与资产工坊（已完成，2026-11-23）** + **M4.2c 工坊引导与感知 Phase 1a/1b/1c/1d + Phase 2 端侧 L2（已完成，2026-11-25）** + **M4.2d 游戏 LoRA 风格锁定与 Ubisoft CHORD PBR（已完成并通过 Kaggle 2×T4 对比验收，2026-11-26）** + **M4.2e 深度几何 / 空间滤镜 / 双轨打光（工程闭环与离线验收完成，2026-11-27）**；M4.3 视频量化规划已按 H3 单卡实测收敛（2026-11-27），M4.4a-1～a-4 与 b-0/b-1 已通过 RTX 3090/T4 三次几何、真实工坊点击、预编译 PBR 镜像及 RTX 4090 完整 PBR 验收；RTX 3090 同节点 2D→PBR→2D 显存切换于 2026-12-03 通过，主链路收口。TRELLIS.2 b-2 也通过 RTX 3090 五次 512/2K PBR和同节点返回 2D。TRELLIS.2 瘦身镜像已验收（压缩 3.787 GB，减少 52.25%）；Hunyuan 瘦身迁移/装配提速/拓扑后处理、正式 Tag/默认分支推送、更多题材/分辨率对照与可选 SPAR3D 后续推进（[`M4_4_CLOUD_3D_PLAN.md`](plans/M4_4_CLOUD_3D_PLAN.md)）。
 >
-> **规划迭代（2026-11-23）**：M2.8 拆为「发布通道 → 应用内更新」两段（[`M2_8_RELEASE_AND_UPDATER_SPEC.md`](M2_8_RELEASE_AND_UPDATER_SPEC.md)）；M3 拆为 4 个可独立验收的子阶段（[`M3_PRIVATE_WORKER_AND_MCP_PLAN.md`](M3_PRIVATE_WORKER_AND_MCP_PLAN.md)）；新增 **M3.5（商业生图 API 与 Agent 探索抽卡）**，确立「商业 API 日常主力 + Kaggle / 私有 Worker 批量兜底」的双轨方向。
+> **规划迭代（2026-11-23）**：M2.8 拆为「发布通道 → 应用内更新」两段（[`M2_8_RELEASE_AND_UPDATER_SPEC.md`](plans/M2_8_RELEASE_AND_UPDATER_SPEC.md)）；M3 拆为 4 个可独立验收的子阶段（[`M3_PRIVATE_WORKER_AND_MCP_PLAN.md`](archive/completed-plans/M3_PRIVATE_WORKER_AND_MCP_PLAN.md)）；新增 **M3.5（商业生图 API 与 Agent 探索抽卡）**，确立「商业 API 日常主力 + Kaggle / 私有 Worker 批量兜底」的双轨方向。
 
 
 ---
@@ -43,45 +43,45 @@
 | **M1** | 独立客户端基线与链路修复 | 剥离 DSH 宿主；Electron + Vite + 本地服务 + Cookie/Bearer 双级鉴权 + HTTP Range + 多工作区 | ✅ 已完成 |
 | **M1.5** | **`pi` 底座升级 & 桌面端交互打磨** | **接入 `pi-ai` / `pi-agent-core`；打通创作助手 Agent 闭环；重构顶栏入口、工作区精细切换、安全加固与原生桌面能力** | ✅ 已完成 |
 | **M2** | 真机出图回归 & 安装包交付 | 真实 Kaggle/Colab 全链路真机出图 + NSIS/便携版安装包 + 干净环境安装验证 | ✅ 自动化部分完成；剩余人工托盘/页面联调 |
-| **M2.5** | **LLM 能力扩容 & 助手单轨化（AGUI）** | **11 家 Provider 接入 + 模糊搜索 + 模型自动获取；废除快卡/Agent 双轨；提案卡 / 澄清卡 / 作业卡成为标准交互** | ✅ 已完成 |
+| **M2.5** | **LLM 能力扩容 & 助手单轨化（AGUI）** | **12 家 Provider 接入 + 模糊搜索 + 模型自动获取；废除快卡/Agent 双轨；提案卡 / 澄清卡 / 方案选项卡 / 作业卡成为标准交互** | ✅ 已完成 |
 | **M2.6** | **导入图焦点隔离与左栏锁定** | **移除 `is-unlinked` 临时分流条；裸导入图及其无参数放大产物锁定左栏表单/助手，仅保留舞台加工、「设为参考图」自动切新画布与「新建创作」出口（[`SPEC.md §5.23`](SPEC.md#523-第十九批交互补充无参数导入图焦点隔离与左栏锁定已完成)）** | ✅ 已完成 |
 | **M2.7** | **助手显式参考图与多后端智能调度** | **助手输入区外露共用参考图槽；补全模型参考能力与多后端凭据/热机实时上下文（非僵化 Prompt）；支持提案卡跨模型与跨后端「切换并生成」一步到位（[`SPEC.md §5.24`](SPEC.md#524-第二十批交互补充助手显式参考图多后端上下文与一步到位调度已完成)）** | ✅ 已完成 |
-| **M2.8** | **发布通道与应用内更新** | **阶段 A：打 Tag → GitHub Actions → Release 资产（`latest.yml` / `sha512` / `.blockmap`）；阶段 B：`electron-updater` NSIS 差分更新、无签名构建的完整性校验、防烧额度安装护栏、弱网/镜像源（[`M2_8_RELEASE_AND_UPDATER_SPEC.md`](M2_8_RELEASE_AND_UPDATER_SPEC.md)）** | 🚧 A/B 代码已落地；真实 Tag 升级演练待版本收口 |
+| **M2.8** | **发布通道与应用内更新** | **阶段 A：打 Tag → GitHub Actions → Release 资产（`latest.yml` / `sha512` / `.blockmap`）；阶段 B：`electron-updater` NSIS 差分更新、无签名构建的完整性校验、防烧额度安装护栏、弱网/镜像源（[`M2_8_RELEASE_AND_UPDATER_SPEC.md`](plans/M2_8_RELEASE_AND_UPDATER_SPEC.md)）** | 🚧 A/B 代码已落地；真实 Tag 升级演练待版本收口 |
 | **M3.0** | **协议与 Provider 底座** | **产品版本 / 协议版本分离；Provider 注册表；会话记录 v1/v2 兼容；不动 Kaggle/Colab 行为** | ✅ 已完成 |
-| **M3.1** | **私有 GPU Worker** | **长驻 `worker_server` + Docker/systemd；`private-worker` provider；原生 binary 产物 + SSE；Token 加密与连接探测** | 🚧 M3.1-a/b 已完成；AutoDL 冻结，M3.1-c 转向 RunPod / Vast.ai（[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md) **阶段 0 已完成**，待阶段 1 真机 MVP） |
+| **M3.1** | **私有 GPU Worker** | **长驻 `worker_server` + Docker/systemd；`private-worker` provider；原生 binary 产物 + SSE；Token 加密与连接探测** | 🚧 M3.1-a/b 已完成；AutoDL 冻结，M3.1-c 转向 RunPod / Vast.ai（[`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md) **阶段 0 已完成**，待阶段 1 真机 MVP） |
 | **M3.2** | **云端协议 v2** | **Kaggle/Colab daemon 跟进 binary/SSE；扩散步数进度；断流续传；旧 Host 兼容回退** | ✅ 已完成（2026-11-22） |
 | **M3.3** | **MCP Server** | **stdio + `runtime.json` 发现；7 个工具映射本地 `/api/*`；打包与外部客户端验收** | ✅ 已完成（2026-11-22） |
-| **M3.4** | **本机 GPU（可选）** | **非 N 卡 / 核显 Vulkan 文生图闭环（`stable-diffusion.cpp` + GGUF）；Host 托管进程、协议桥、模型卡与真机基线（见 [`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)）；N 卡 CUDA 按需路径** | 🚧 文生图 + 图生图 / 局部重绘已真机验收；Klein 原生参考图已完成 Host 桥接与离线验证，完整 Klein 权重 Vulkan 真机验收待补；N 卡 CUDA / macOS / Linux 待续 |
-| **M3.5** | **商业生图 API 与 Agent 探索抽卡** | **`cloud-api` 算力接入（SiliconFlow / ModelScope / fal.ai / OpenAI 兼容）；Agent 多模态视觉回看与预算护栏批量变体；ModelScope 在线扩图 / 语义编辑与本机端侧超分（[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)、[`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)）** | ✅ Phase A/B/C/D 全部完成（2026-11-27） |
+| **M3.4** | **本机 GPU（可选）** | **非 N 卡 / 核显 Vulkan 文生图闭环（`stable-diffusion.cpp` + GGUF）；Host 托管进程、协议桥、模型卡与真机基线（见 [`LOCAL_GPU_VULKAN_PLAN.md`](plans/LOCAL_GPU_VULKAN_PLAN.md)）；N 卡 CUDA 按需路径** | 🚧 文生图 + 图生图 / 局部重绘已真机验收；Klein 原生参考图已完成 Host 桥接与离线验证，完整 Klein 权重 Vulkan 真机验收待补；N 卡 CUDA / macOS / Linux 待续 |
+| **M3.5** | **商业生图 API 与 Agent 探索抽卡** | **`cloud-api` 算力接入（SiliconFlow / ModelScope / fal.ai / OpenAI 兼容）；Agent 多模态视觉回看与预算护栏批量变体；ModelScope 在线扩图 / 语义编辑与本机端侧超分（[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](archive/completed-plans/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)、[`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](archive/completed-plans/MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)）** | ✅ Phase A/B/C/D 全部完成（2026-11-27） |
 | **M3.6** | **SaladCloud 按秒容器算力** | **零持久卷 `hf_xet` 现场拉取 + IPv6 双栈 Worker + 区域优选/慢节点 `reallocate` + 预算档位 UI（默认 `medium`、隐藏内部显卡选型）** | 🚧 正式 Provider / 设置 / 补清理已完成（2026-11-25）；扩展卡池压测待补 |
-| **M3.7** | **任务队列升级与多通道调度** | **队列暂停/重排/原生重试、remote/local/workshop/cloud 四通道并发与亲和性调度、原子 JSON 恢复、任务组依赖流水线** | ✅ Phase 1–4 已落地；本机/商业 API 真实并发、补跑与重启恢复通过；双 GPU 冷启动和 CUDA 工坊待补（[验收记录](JOB_QUEUE_LIVE_ACCEPTANCE_20261202.md)，2026-12-02） |
-| **模型维护** | **模型与出图档位统一维护** | **用户只选模型和档位；内部维护版本、量化、引擎与 GPU/provider 组合，分阶段迁移并保留历史兼容（[专项规划](MODEL_TIERS_AND_RUNTIME_PLANS.md)）** | 🚧 阶段 2 Host 显式绑定及本机验收完成；自动推荐与界面待迁移 |
-| **工程治理** | **全仓代码审计与架构整改** | **P0 安全/逻辑/数据丢失缺陷止血 + ONNX/WebGPU 显存与并发治理 + 模型体系 ADR-1~5（Core-Extension 投影 / LoRA `hotswap` / 显存预算 / 双端契约校验）+ 四大巨型文件拆分（[`CODE_AUDIT_AND_REFACTOR_PLAN.md`](CODE_AUDIT_AND_REFACTOR_PLAN.md)）** | 📋 规划已定稿（2026-12-03）；待分阶段交给 Coding 专员执行 |
-| **云端冷启动** | **云端 GPU 依赖与编译阶段优化** | **Kaggle/Colab 按需增量安装 + 消除 `verify_dependencies()` 重复冷导入 + 优先 `uv`；容器工坊依赖固化 + Hunyuan 多阶段瘦身 + 持久化 `TRITON_CACHE_DIR` + 启动分项耗时埋点（[`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)）** | 📋 规划已定稿（2026-12-04）；待分阶段实施与真机 A/B 验收 |
-| **高分辨率生图** | **尺寸放开、画幅/档位解耦与显存突破** | **全局绝对边界与全模型 `sizeRange`；8 种画幅 × `1K/1.5K/2K` 档位解耦；动态 VAE Tiling/Slicing / `--clip-on-cpu` / FP8 Layerwise Casting + Group Offload；两阶段 Hires Fix & Tiled Diffusion（[`HIGH_RESOLUTION_GENERATION_PLAN.md`](HIGH_RESOLUTION_GENERATION_PLAN.md)）** | 🚧 Phase 1–4 主体与 SDXL 2K 真机验收已完成（2026-12-05）；待 FLUX/Qwen/Krea/MOSS 2K 压测解锁与进阶内存/显存优化实测 |
-| **性能看板** | **性能埋点、本地账本与设置页数据看板** | **本地 `runs.jsonl` 账本 + Cloudflare D1 匿名性能埋点（后端唤醒/冷启拆解/分段耗时/显存峰值）；设置抽屉「性能与统计」纯 SVG 看板 + 宽屏明细弹层与导出；D1 Console 聚合 SQL（[`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)）** | 📋 规划已定稿（2026-12-05）；待分阶段实施 |
-| **M4** | AI 视频、游戏/UI 基础设施与云端 3D 资产闭环 | 硅基流动/量化自建视频 + 轻量确定性游戏/UI 资产管线 + 云端 GPU `.glb` & Three.js 闭环（[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)） | 🚧 M4.1–M4.2f（含 Ubisoft CHORD / 深度空间 / 双轨打光 / 三层混合算力）已完成；M4.3（按 H3 单卡实测收敛为三阶段）待实施；M4.4a-1～a-4 与 b-0/b-1 已完成（2026-12-02）：3090/T4 三次几何、真实工坊 UI 点击及 RTX 4090 PBR 均通过；同节点 2D→PBR→2D 显存切换于 2026-12-03 通过；TRELLIS.2 b-2 的 RTX 3090 五次 512/2K PBR/返回 2D/预览也通过；TRELLIS.2 瘦身镜像已验收（3.787 GB）；保留实验版，Hunyuan 瘦身迁移/装配提速/拓扑后处理与正式 Tag/默认分支推送待续 |
-| **GTM** | **中文官网、宣传物料与 SEO / GEO** | **暗房光桌独立 Astro 静态官网 + 真机实测对比 + 滚动粘性叙事 + 长尾指南页与 Cloudflare Pages 部署（[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)）** | 🚧 官网加固、真机工坊对照、5 篇 SEO/GEO 指南、OG 图、统计埋点、README 大修与 Cloudflare Pages 上线已完成（`0.18.2` 收口）；待按需刷新最新截图/短片 |
+| **M3.7** | **任务队列升级与多通道调度** | **队列暂停/重排/原生重试、remote/local/workshop/cloud 四通道并发与亲和性调度、原子 JSON 恢复、任务组依赖流水线** | ✅ Phase 1–4 已落地；本机/商业 API 真实并发、补跑与重启恢复通过；双 GPU 冷启动和 CUDA 工坊待补（[验收记录](archive/reports/JOB_QUEUE_LIVE_ACCEPTANCE_20261202.md)，2026-12-02） |
+| **模型维护** | **模型与出图档位统一维护** | **用户只选模型和档位；内部维护版本、量化、引擎与 GPU/provider 组合，分阶段迁移并保留历史兼容（[专项规划](plans/MODEL_TIERS_AND_RUNTIME_PLANS.md)）** | 🚧 阶段 2 Host 显式绑定及本机验收完成；自动推荐与界面待迁移 |
+| **工程治理** | **全仓代码审计与架构整改** | **P0 安全/逻辑/数据丢失缺陷止血 + ONNX/WebGPU 显存与并发治理 + 模型体系 ADR-1~5（Core-Extension 投影 / LoRA `hotswap` / 显存预算 / 双端契约校验）+ 四大巨型文件拆分（[`CODE_AUDIT_AND_REFACTOR_PLAN.md`](archive/completed-plans/CODE_AUDIT_AND_REFACTOR_PLAN.md)）** | ✅ Phase 0–2 代码与离线验收已完成（2026-12-04）；剩余实机项见 [`REAL_GPU_ACCEPTANCE.md`](REAL_GPU_ACCEPTANCE.md) |
+| **云端冷启动** | **云端 GPU 依赖与编译阶段优化** | **Kaggle/Colab 按需增量安装 + 消除 `verify_dependencies()` 重复冷导入 + 优先 `uv`；容器工坊依赖固化 + Hunyuan 多阶段瘦身 + 持久化 `TRITON_CACHE_DIR` + 启动分项耗时埋点（[`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](plans/CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)）** | 📋 规划已定稿（2026-12-04）；待分阶段实施与真机 A/B 验收 |
+| **高分辨率生图** | **尺寸放开、画幅/档位解耦与显存突破** | **全局绝对边界与全模型 `sizeRange`；8 种画幅 × `1K/1.5K/2K` 档位解耦；动态 VAE Tiling/Slicing / `--clip-on-cpu` / FP8 Layerwise Casting + Group Offload；两阶段 Hires Fix & Tiled Diffusion（[`HIGH_RESOLUTION_GENERATION_PLAN.md`](plans/HIGH_RESOLUTION_GENERATION_PLAN.md)）** | 🚧 Phase 1–4 主体与 SDXL 2K 真机验收已完成（2026-12-05）；待 FLUX/Qwen/Krea/MOSS 2K 压测解锁与进阶内存/显存优化实测 |
+| **性能看板** | **性能埋点、本地账本与设置页数据看板** | **本地 `runs.jsonl` 账本 + Cloudflare D1 匿名性能埋点（后端唤醒/冷启拆解/分段耗时/显存峰值）；设置抽屉「性能与统计」纯 SVG 看板 + 宽屏明细弹层与导出；D1 Console 聚合 SQL（[`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](archive/completed-plans/PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)）** | ✅ Phase 1–3、看板打磨与本机 GPU 归因修复已完成（2026-12-05） |
+| **M4** | AI 视频、游戏/UI 基础设施与云端 3D 资产闭环 | 硅基流动/量化自建视频 + 轻量确定性游戏/UI 资产管线 + 云端 GPU `.glb` & Three.js 闭环（[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](plans/M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`M4_4_CLOUD_3D_PLAN.md`](plans/M4_4_CLOUD_3D_PLAN.md)） | 🚧 M4.1–M4.2f（含 Ubisoft CHORD / 深度空间 / 双轨打光 / 三层混合算力）已完成；M4.3（按 H3 单卡实测收敛为三阶段）待实施；M4.4a-1～a-4 与 b-0/b-1 已完成（2026-12-02）：3090/T4 三次几何、真实工坊 UI 点击及 RTX 4090 PBR 均通过；同节点 2D→PBR→2D 显存切换于 2026-12-03 通过；TRELLIS.2 b-2 的 RTX 3090 五次 512/2K PBR/返回 2D/预览也通过；TRELLIS.2 瘦身镜像已验收（3.787 GB）；保留实验版，Hunyuan 瘦身迁移/装配提速/拓扑后处理与正式 Tag/默认分支推送待续 |
+| **GTM** | **中文官网、宣传物料与 SEO / GEO** | **暗房光桌独立 Astro 静态官网 + 真机实测对比 + 滚动粘性叙事 + 长尾指南页与 Cloudflare Pages 部署（[`WEBSITE_SEO_GEO_PLAN.md`](archive/completed-plans/WEBSITE_SEO_GEO_PLAN.md)）** | 🚧 官网加固、真机工坊对照、5 篇 SEO/GEO 指南、OG 图、统计埋点、README 大修与 Cloudflare Pages 上线已完成（`0.18.2` 收口）；待按需刷新最新截图/短片 |
 
-## 近期推进：性能埋点、本地账本与设置页数据看板（2026-12-05，待执行）
+## 近期推进：性能埋点、本地账本与设置页数据看板（2026-12-05，已完成）
 
-> 完整指标口径、隐私边界、接口设计与三阶段验收标准见 [`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)。
+> 完整指标口径、隐私边界、接口设计与三阶段验收标准见 [`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](archive/completed-plans/PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)。
 
-- [ ] **Phase 1（埋点补齐、本地账本与 D1 扩展）**：新增 `server/traces.js`（`%APPDATA%\aigc-studio\traces\runs.jsonl` 异步追加、滚动归档、P50/P95 聚合与导出/清空）及 `server/routes/traces.js`；在 `session.js` / `dispatcher.js` / `progress.js` 补齐 `session_ready`、`session_fail` 与任务分段耗时（`queueWaitMs`/`loadMs`/`inferMs`/`totalMs`/`coldStart`/`peakVramMb`）；更新 `server/telemetry.js`、`site/functions/api/telemetry.js` 白名单与 `site/functions/schema.sql` D1 Console 聚合 SQL。
-- [ ] **Phase 2（设置抽屉「性能与统计」紧凑看板）**：新增设置抽屉「性能与统计」页签（`SettingsStatsSection.jsx` + 纯轻量 SVG `StatsCharts.jsx`），展示核心 KPI 卡、分段耗时堆叠条、每日趋势图、Provider/模型排行与空态引导。
-- [ ] **Phase 3（宽屏明细弹层、导出清理与验收）**：实现 `StatsWideModal.jsx`（多维排序矩阵、失败错误码分布、分页筛选明细表、脱敏 JSON/CSV 导出与二次确认清空），完成中英文/浅深色/焦点恢复与脱敏端到端回归。
+- [x] **Phase 1（埋点补齐、本地账本与 D1 扩展）**：新增 `server/traces.js`（`%APPDATA%\aigc-studio\traces\runs.jsonl` 异步追加、滚动归档、P50/P95 聚合与导出/清空）及 `server/routes/traces.js`；在 `session.js` / `dispatcher.js` / `progress.js` 补齐 `session_ready`、`session_fail` 与任务分段耗时（`queueWaitMs`/`loadMs`/`inferMs`/`totalMs`/`coldStart`/`peakVramMb`）；更新 `server/telemetry.js`、`site/functions/api/telemetry.js` 白名单与 `site/functions/schema.sql` D1 Console 聚合 SQL。
+- [x] **Phase 2（设置抽屉「性能与统计」紧凑看板）**：新增设置抽屉「性能与统计」页签（`SettingsStatsSection.jsx` + 纯轻量 SVG `StatsCharts.jsx`），展示核心 KPI 卡、分段耗时堆叠条、每日趋势图、Provider/模型排行与空态引导。
+- [x] **Phase 3（宽屏明细弹层、导出清理与验收）**：实现 `StatsWideModal.jsx`（多维排序矩阵、失败错误码分布、分页筛选明细表、脱敏 JSON/CSV 导出与二次确认清空），完成中英文/浅深色/焦点恢复与脱敏端到端回归。
 
-## 近期推进：全仓代码审计与架构整改（2026-12-03，待执行）
+## 近期推进：全仓代码审计与架构整改（2026-12-04，Phase 0–2 已完成）
 
-> 执行手册与精确文件行号见 [`CODE_AUDIT_AND_REFACTOR_PLAN.md`](CODE_AUDIT_AND_REFACTOR_PLAN.md)，分三阶段交付，严禁破坏工作区无关改动。
+> 执行手册与精确文件行号见 [`CODE_AUDIT_AND_REFACTOR_PLAN.md`](archive/completed-plans/CODE_AUDIT_AND_REFACTOR_PLAN.md)，分三阶段交付，严禁破坏工作区无关改动。
 
-- [ ] **Phase 0（P0 立即止血，10 项）**：修复 `/` HTML 注入 `authToken` 鉴权绕过、`local-gpu` 3 个逻辑缺陷（`--diffusion-fa` 去重恒真 / 下载进度反置 / 已有模型磁盘余量误拒）、工作区切换四处分裂、`diffusers.py` 的 `styleLora` 崩溃与 Flux2 丢主 LoRA、`cleanupOrphan` PID 校验、`library.js` 读失败清空收藏、`POST /api/probe` 穿透误调 Kaggle、Electron 3s vs 10s 关机宽限期冲突。
-- [ ] **Phase 1（P1 稳定性与模型调度，8 项）**：补齐 ONNX & WebGPU/WebGL 显存释放、后端并发读写与流/进程泄漏修复、Electron IPC 安全边界与 Updater 状态机修复、前端裸 `fetch` 鉴权与 SSE/React 竞态修复、MCP 行为对齐；落地 **ADR-3**（本机显存公式预算+OOM 自动降档）、**ADR-4**（Worker `base/adapter` 两级缓存+Diffusers `hotswap`+`(inode,mtime,size)` 哈希缓存+大内存门控 RAM 缓存）、**ADR-5**（契约 JSON 驱动双端通用校验器）。
-- [ ] **Phase 2（P2 架构演进，5 项）**：落地 **ADR-1**（`models/<id>/spec.json` + `backends/*.json` 分目录与编译期按端投影，剥离前端 9,926 行模型配方）与 **ADR-2**（可控容器不可变锁定 + 动态云端/本机能力协商与 `executionReport`）；拆分 `queue.js` / `Workshop.jsx` / `useStudio.js` / `main.mjs` 四大巨型文件、合并 3 套 `/api/state` 轮询、日志异步轮转，并同步重写 `docs/ARCHITECTURE.md`。
+- [x] **Phase 0（P0 立即止血，10 项）**：修复 `/` HTML 注入 `authToken` 鉴权绕过、`local-gpu` 3 个逻辑缺陷（`--diffusion-fa` 去重恒真 / 下载进度反置 / 已有模型磁盘余量误拒）、工作区切换四处分裂、`diffusers.py` 的 `styleLora` 崩溃与 Flux2 丢主 LoRA、`cleanupOrphan` PID 校验、`library.js` 读失败清空收藏、`POST /api/probe` 穿透误调 Kaggle、Electron 3s vs 10s 关机宽限期冲突。
+- [x] **Phase 1（P1 稳定性与模型调度，8 项）**：补齐 ONNX & WebGPU/WebGL 显存释放、后端并发读写与流/进程泄漏修复、Electron IPC 安全边界与 Updater 状态机修复、前端裸 `fetch` 鉴权与 SSE/React 竞态修复、MCP 行为对齐；落地 **ADR-3**（本机显存公式预算+OOM 自动降档）、**ADR-4**（Worker `base/adapter` 两级缓存+Diffusers `hotswap`+`(inode,mtime,size)` 哈希缓存+大内存门控 RAM 缓存）、**ADR-5**（契约 JSON 驱动双端通用校验器）。
+- [x] **Phase 2（P2 架构演进，5 项）**：落地 **ADR-1**（`models/<id>/spec.json` + `backends/*.json` 分目录与编译期按端投影，剥离前端 9,926 行模型配方）与 **ADR-2**（可控容器不可变锁定 + 动态云端/本机能力协商与 `executionReport`）；拆分 `queue.js` / `Workshop.jsx` / `useStudio.js` / `main.mjs` 四大巨型文件、合并 3 套 `/api/state` 轮询、日志异步轮转，并同步重写 `docs/ARCHITECTURE.md`。
 
 ## 近期推进：云端 GPU 冷启动优化（2026-12-04，待执行）
 
-> 详细基线数据、改造点与验收标准见 [`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)，与权重预挂载 / 镜像瘦身正交互补。
+> 详细基线数据、改造点与验收标准见 [`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](plans/CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)，与权重预挂载 / 镜像瘦身正交互补。
 
 - [ ] **Phase 1（Kaggle / Colab 动态依赖与自检瘦身）**：拆分核心必装集与按需包（`kornia`/`timm`/`gguf`），装前按 `importlib.metadata` 校验版本并去掉无脑 `-U`，仅检测到冲突 `torchao` 时卸载；消除 `verify_dependencies()` 独立子进程重复冷导入（Colab 基线单步 17s）；探测 `uv` 优先加速并输出 `[boot-timing]` 分项耗时。
 - [ ] **Phase 2（容器/3D 编译前移与缓存持久化）**：将 `game_ops.py` 运行期依赖（`omegaconf`/`vtracer` 等）固化进镜像；承接 Hunyuan 3D 多阶段瘦身迁移（压缩 7.62 GB → ~3.8 GB）；在持久化卷环境自动配置 `TRITON_CACHE_DIR` 复用编译产物；`start-container.sh` 增加清单 SHA-256 指纹跳过重复 `pip install`。
@@ -89,7 +89,7 @@
 
 ## 近期推进：高分辨率生图、画幅/档位解耦与显存优化（2026-12-05，Phase 1–4 已落地，进入压测解锁期）
 
-> 全仓模型原生分辨率硬上限盘点、真机验收数据、后续压测与进阶优化方案见 [`HIGH_RESOLUTION_GENERATION_PLAN.md`](HIGH_RESOLUTION_GENERATION_PLAN.md)。
+> 全仓模型原生分辨率硬上限盘点、真机验收数据、后续压测与进阶优化方案见 [`HIGH_RESOLUTION_GENERATION_PLAN.md`](plans/HIGH_RESOLUTION_GENERATION_PLAN.md)。
 
 - [x] **Phase 1（契约边界、模型能力与显存止血）**：已完成全局绝对边界 `3072px` / `4,227,072px²`、15 款开源模型的 `sizeRange` / `recommendedMaxPixels`、Host / 本机 bridge / Worker 三端归一化、`>1.2MP` 动态 `vae_tiling`/`vae_slicing`、本机高分 `--clip-on-cpu`、逐张缓存回收、卸载清引用 + `malloc_trim(0)` 及 RAM 软告警。
 - [x] **Phase 2（画幅比例与清晰度档位解耦 UI）**：已完成 `3:2` / `2:3` / `21:9` 扩展、8 种画幅 × `1K/1.5K/2K` 正交切换、模型安全回落、自定义尺寸步长与推荐面积提示；主力模型已开放 `1.5K`，商业 API 放通至平台上限。
@@ -101,19 +101,19 @@
 
 ## 近期推进：模型与出图档位维护（2026-11-30）
 
-**阶段 1 已收口；阶段 2 的 Host 显式执行绑定与本机验收完成。** Klein 4B 六组合、RealVisXL 本机历史别名与 Qwen 参考能力差异已进入维护表；P1-01～P1-07 完成离线校验。Host 新方案请求已贯通准备/启动/队列/产物，见 [Host 记录](MODEL_RUNTIME_HOST2_REPORT.md)。下一步关联历史身份与真实环境，开放证据覆盖范围内的自动推荐，再迁移界面；只补测变化和缺口。11 个方案保持 registered，不以离线通过升级自动推荐。
+**阶段 1 已收口；阶段 2 的 Host 显式执行绑定与本机验收完成。** Klein 4B 六组合、RealVisXL 本机历史别名与 Qwen 参考能力差异已进入维护表；P1-01～P1-07 完成离线校验。Host 新方案请求已贯通准备/启动/队列/产物，见 [Host 记录](archive/reports/MODEL_RUNTIME_HOST2_REPORT.md)。下一步关联历史身份与真实环境，开放证据覆盖范围内的自动推荐，再迁移界面；只补测变化和缺口。11 个方案保持 registered，不以离线通过升级自动推荐。
 
-**阶段 1 验收**：离线全量 90/90 步、Worker 686/686 项通过；RealVisXL Q4 在 AMD 880M / Vulkan 完成三轮 1024² 文生图、图生图、局部重绘及另轮取消/清理验证。其它 10 个方案未在该轮复跑，先关联历史数据；详见 [验收记录](MODEL_RUNTIME_ACCEPTANCE_20261130.md)。
+**阶段 1 验收**：离线全量 90/90 步、Worker 686/686 项通过；RealVisXL Q4 在 AMD 880M / Vulkan 完成三轮 1024² 文生图、图生图、局部重绘及另轮取消/清理验证。其它 10 个方案未在该轮复跑，先关联历史数据；详见 [验收记录](archive/reports/MODEL_RUNTIME_ACCEPTANCE_20261130.md)。
 
-**Host2 验收**：Host 52/52 步、Worker 694 项、扩充方案检查 10/10 项与契约组 5/5 通过；同一设备完成新方案身份下的生成、编辑、取消与进程清理，产物/历史 digest 一致。云端固定提交链路仍待部署验收，自动推荐未开放；详见 [Host 记录](MODEL_RUNTIME_HOST2_REPORT.md)。
+**Host2 验收**：Host 52/52 步、Worker 694 项、扩充方案检查 10/10 项与契约组 5/5 通过；同一设备完成新方案身份下的生成、编辑、取消与进程清理，产物/历史 digest 一致。云端固定提交链路仍待部署验收，自动推荐未开放；详见 [Host 记录](archive/reports/MODEL_RUNTIME_HOST2_REPORT.md)。
 
-**环境预检与证据关联**：Host 53/53 步、Worker 697 项、环境专项 8/8 与 MCP 专项 10/10 通过。只读预检、真实逐卡资源、本机哈希缓存、异步提交和执行前复核已接入；历史效果与负面证据关联维护表，RealVisXL Q4 为指定设备 product 级。实际预检不启动会话或入队，后续显式出图 digest 一致。资源需求仍有缺口，自动推荐继续关闭，见[环境记录](MODEL_RUNTIME_ENVIRONMENT_REPORT.md)。
+**环境预检与证据关联**：Host 53/53 步、Worker 697 项、环境专项 8/8 与 MCP 专项 10/10 通过。只读预检、真实逐卡资源、本机哈希缓存、异步提交和执行前复核已接入；历史效果与负面证据关联维护表，RealVisXL Q4 为指定设备 product 级。实际预检不启动会话或入队，后续显式出图 digest 一致。资源需求仍有缺口，自动推荐继续关闭，见[环境记录](archive/reports/MODEL_RUNTIME_ENVIRONMENT_REPORT.md)。
 
-**云端固定方案实测**：已使用软件凭证在 Kaggle 双 T4 跑通 Klein 极速、Colab L4 跑通 Qwen 的固定提交准备/哈希验证、1024² 文生图、单参考及热机出图，产物 digest 一致，维护状态提升为 product；Colab 已释放且 assignments=0、消耗速率=0。修正维护方案依赖版本约束不能被安装失败回退丢弃，Worker 698 项通过，见[云端验收记录](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。本机缺口不阻止云端推进。
+**云端固定方案实测**：已使用软件凭证在 Kaggle 双 T4 跑通 Klein 极速、Colab L4 跑通 Qwen 的固定提交准备/哈希验证、1024² 文生图、单参考及热机出图，产物 digest 一致，维护状态提升为 product；Colab 已释放且 assignments=0、消耗速率=0。修正维护方案依赖版本约束不能被安装失败回退丢弃，Worker 698 项通过，见[云端验收记录](archive/reports/MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。本机缺口不阻止云端推进。
 
-**Klein Base 后续尝试**：固定权重校验与双 T4 模型加载通过，Host 出图因首次等待上限不足、之后 Kaggle 隧道错误和 GPU 队列超时而未完成。Base 保持 `registered / autoRecommend:false`；该缺口只限制 Base 质量档，不影响已通过的 Klein 极速和 Qwen 档。验收入口现支持延长任务等待，详见[云端验收记录](MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。
+**Klein Base 后续尝试**：固定权重校验与双 T4 模型加载通过，Host 出图因首次等待上限不足、之后 Kaggle 隧道错误和 GPU 队列超时而未完成。Base 保持 `registered / autoRecommend:false`；该缺口只限制 Base 质量档，不影响已通过的 Klein 极速和 Qwen 档。验收入口现支持延长任务等待，详见[云端验收记录](archive/reports/MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md)。
 
-**历史复用补充**：已找回 7 款模型 63 张云端九维度样张、Klein 单/双参考图及 Qwen CLI 能力/失败记录；迁移先复用并关联，只补测变更和缺口。Kaggle/Colab 已配置凭证均在线验证可用，见 [历史实测复用清单](MODEL_RUNTIME_HISTORICAL_EVIDENCE.md)。
+**历史复用补充**：已找回 7 款模型 63 张云端九维度样张、Klein 单/双参考图及 Qwen CLI 能力/失败记录；迁移先复用并关联，只补测变更和缺口。Kaggle/Colab 已配置凭证均在线验证可用，见 [历史实测复用清单](archive/reports/MODEL_RUNTIME_HISTORICAL_EVIDENCE.md)。
 
 **阶段 1 验收边界**：保持现有运行默认和界面行为，旧 `variantId`、模型身份、Klein 双档位与 Qwen 本机单参考规则兼容；离线通过不计为新方案 GPU 验收。
 
@@ -123,7 +123,7 @@
 - [ ] **阶段 3：真实硬件与算力偏好**。在已授权来源和预算内推荐GPU/provider；不换模型、不静默降档、不抢活跃会话，目标组合逐项真机验收。
 - [ ] **阶段 4：逐模型维护与回退**。扩展其它模型和新候选；新默认须有证据，旧方案修订保留供历史读取与复现。
 
-后续入口为 [Host 第二阶段记录的剩余事项](MODEL_RUNTIME_HOST2_REPORT.md#剩余边界与下一步)，复用历史证据补齐真实环境与目标范围，再开放自动推荐和迁移界面。
+后续入口为 [Host 第二阶段记录的剩余事项](archive/reports/MODEL_RUNTIME_HOST2_REPORT.md#剩余边界与下一步)，复用历史证据补齐真实环境与目标范围，再开放自动推荐和迁移界面。
 
 ---
 
@@ -196,7 +196,7 @@
 
 ## M2.5：LLM 能力扩容与助手单轨化 / AGUI（已完成）
 
-> 对应专项规划 [`LLM_CAPABILITY_AND_AGUI_PLAN.md`](LLM_CAPABILITY_AND_AGUI_PLAN.md)，2026-11-21 一次性落地 A→D。
+> 对应专项规划 [`LLM_CAPABILITY_AND_AGUI_PLAN.md`](archive/completed-plans/LLM_CAPABILITY_AND_AGUI_PLAN.md)，2026-11-21 一次性落地 A→D。
 
 ### 1. Provider 接入与配置零门槛
 - [x] **单源 Provider 清单** `shared/llm-providers.js`：11 家（DeepSeek / Kimi / 千问 / 硅基流动 /
@@ -224,7 +224,7 @@
 #### 方案决策扩展（2026-12-03）
 
 - [x] **通用方案选项卡**：新增 `ui_offer_choices` / `decision` 事件，提供 2～4 个带说明的方案和一个可选推荐项；点选续聊，自定义回复沿用输入框，已选择/已收起状态随对话持久化。
-- [x] **结果与请求边界**：保留同轮图片和操作，SSE / JSON 响应同构，防连点重复提交；生成确认和已授权探索预算继续生效。聊天 40/40、线程 16/16、Agent 29/29、Host 65/65及应用/官网构建通过，真实浏览器覆盖中英/浅深/390px/键盘与图片保留。详见 [实施记录](LLM_CAPABILITY_AND_AGUI_PLAN.md#七方案选项卡2026-12-03已实施)。
+- [x] **结果与请求边界**：保留同轮图片和操作，SSE / JSON 响应同构，防连点重复提交；生成确认和已授权探索预算继续生效。聊天 40/40、线程 16/16、Agent 29/29、Host 65/65及应用/官网构建通过，真实浏览器覆盖中英/浅深/390px/键盘与图片保留。详见 [实施记录](archive/completed-plans/LLM_CAPABILITY_AND_AGUI_PLAN.md#七方案选项卡2026-12-03已实施)。
 
 ### 3. 提示词与舞台上下文
 - [x] **三层注入**（`server/agent/prompt.js`）：角色与确认护栏 / 实时模型目录 + GPU 会话状态 + 舞台焦点 /
@@ -269,7 +269,7 @@
 
 ## M2.8：发布通道与应用内更新（阶段 A/B 代码已落地）
 
-> **执行规格**：[`M2_8_RELEASE_AND_UPDATER_SPEC.md`](M2_8_RELEASE_AND_UPDATER_SPEC.md)；设计取舍见 [`AUTO_UPDATE_PLAN.md`](AUTO_UPDATE_PLAN.md)。
+> **执行规格**：[`M2_8_RELEASE_AND_UPDATER_SPEC.md`](plans/M2_8_RELEASE_AND_UPDATER_SPEC.md)；设计取舍见 [`AUTO_UPDATE_PLAN.md`](archive/completed-plans/AUTO_UPDATE_PLAN.md)。
 >
 > **拆成两段**：阶段 A 先把「打 Tag → CI 出包 → Release 资产」做成可复现链路；阶段 B 再接 `electron-updater`。A 不做完不进入 B。
 >
@@ -301,7 +301,7 @@
 
 ## M3：私有 Worker、协议 v2 与 MCP（M3.0 / M3.1-a/b / M3.2 / M3.3 已完成，M3.1-c 待真机、M3.4 可选）
 
-> **专项规划**：[`M3_PRIVATE_WORKER_AND_MCP_PLAN.md`](M3_PRIVATE_WORKER_AND_MCP_PLAN.md)、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)（RunPod / Vast.ai 运行环境基线与阶段 0–3 验收）。
+> **专项规划**：[`M3_PRIVATE_WORKER_AND_MCP_PLAN.md`](archive/completed-plans/M3_PRIVATE_WORKER_AND_MCP_PLAN.md)、[`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md)（RunPod / Vast.ai 运行环境基线与阶段 0–3 验收）。
 >
 > **命名说明**：这里的 M3 指私有 Worker / 协议 v2 / MCP 阶段；历史文档中 0.12.0 的「M3 图生图」是旧编号，勿混淆。
 >
@@ -328,9 +328,9 @@
 
 - [x] **Host Provider**：`server/providers/private-worker.js` 实现 `provision/pollEndpoint/checkAlive/keepAlive/teardown/cleanupPending/readLogs`；共享 Worker 默认只断开不关机；Token 加密存储、非回环强制 HTTPS。
 - [x] **设置与 UI**：设置抽屉按 provider 切换字段（地址/Token/测试连接/协议版本/GPU 型号）；新增 `POST /api/worker/probe`；顶栏显示「私有 Worker · 已连接/不可达/鉴权失败」；会话动作改为「连接/断开」。
-- [ ] **M3.1-c 真机验收**：Docker 一条命令启动；生成/放大/参考生图/局部重绘四项通过；断开不杀共享 Worker；Token 不出现在响应/日志/状态快照；租用云 GPU 容器（AutoDL 等）部署/省钱/网络探索见 [`AUTODL_WORKER_RESEARCH.md`](AUTODL_WORKER_RESEARCH.md)。**2026-11-22 进展与决策**：AutoDL 实名后创建 `v-48g` 实例实测，因基础镜像 Python 3.8 不兼容及 `v-48g` 单价 ¥30.30/小时过高，68 分钟消耗 ¥35.5、0 产出并已关机止损；**AutoDL 接入冻结**，转向容器原生平台 **RunPod / Vast.ai**（不锁死单家）。选型对比见 [`GPU_PROVIDER_COMPARISON.md`](GPU_PROVIDER_COMPARISON.md)，运行环境基线见 [`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)。
+- [ ] **M3.1-c 真机验收**：Docker 一条命令启动；生成/放大/参考生图/局部重绘四项通过；断开不杀共享 Worker；Token 不出现在响应/日志/状态快照；租用云 GPU 容器（AutoDL 等）部署/省钱/网络探索见 [`AUTODL_WORKER_RESEARCH.md`](archive/research/AUTODL_WORKER_RESEARCH.md)。**2026-11-22 进展与决策**：AutoDL 实名后创建 `v-48g` 实例实测，因基础镜像 Python 3.8 不兼容及 `v-48g` 单价 ¥30.30/小时过高，68 分钟消耗 ¥35.5、0 产出并已关机止损；**AutoDL 接入冻结**，转向容器原生平台 **RunPod / Vast.ai**（不锁死单家）。选型对比见 [`GPU_PROVIDER_COMPARISON.md`](GPU_PROVIDER_COMPARISON.md)，运行环境基线见 [`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md)。
   - [x] **阶段 0：镜像与压测准备（不烧 GPU，2026-11-22 完成并 CI 实测）**：`worker/deploy/Dockerfile` 切到 `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`（Python 3.11）并改为 root 运行；`worker/requirements-gpu.txt` 精确锁定 cu124 推理栈；新增 `worker/inference/policy.py`（`AIGC_WORKER_CPU_OFFLOAD` / `--cpu-offload` 的 auto/on/off 覆写，参与管线缓存键，`/health.cpu_offload` 上报）；新增 `.github/workflows/worker-image.yml`（清理 runner 磁盘 → 构建 → 体积闸门 ≤8GB/≤10GB → 无卡冒烟 → 推送 GHCR）与 `tools/check-worker-image.py`（`npm run worker:check`）；CI 实测**压缩 3.16GB / 未压缩 6.07GB**，镜像 `ghcr.io/nanxfu/aigc-worker:edge`（digest `sha256:0963c3aa…`，公开可拉取），Python 单测 566 项通过（新增 `test/worker/test_policy.py` 17 项）。
-  - [ ] **阶段 1：MVP 端到端验收（待执行）**：RunPod A5000 24G（或 Vast 4090）+ 40–50GB Pod 卷，只验 `sdxl-lightning` + `flux2-klein-4b`（约 22.8GB）与四大工具、binary 下载、步数轮询、取消与断线重连；Token 不进日志；关机后计费归零。**配置清单与逐项验收见 [`RUNPOD_STAGE1_RUNBOOK.md`](RUNPOD_STAGE1_RUNBOOK.md)**。
+  - [ ] **阶段 1：MVP 端到端验收（待执行）**：RunPod A5000 24G（或 Vast 4090）+ 40–50GB Pod 卷，只验 `sdxl-lightning` + `flux2-klein-4b`（约 22.8GB）与四大工具、binary 下载、步数轮询、取消与断线重连；Token 不进日志；关机后计费归零。**配置清单与逐项验收见 [`RUNPOD_STAGE1_RUNBOOK.md`](plans/RUNPOD_STAGE1_RUNBOOK.md)**。
   - [ ] **阶段 2：全模型补齐与 `cpuOffload` 跨卡 A/B（待执行）**：24GB 开 offload 对比 32GB/48GB 关 offload，记录 `load_seconds` / `infer_seconds` / `max_allocated_mb` 与单张成本。
 
 ### M3.2：云端协议 v2（已完成）
@@ -341,7 +341,7 @@
 - [x] **Host 跟进**：新增 `server/net-stream.js`（流式下载 + sha256 + Range 续传）；`remote.downloadArtifact()`；`jobs/queue` 先下载再 `saveJobOutput`（支持 `tempPath`）；`openEvents()` 订阅进度，断流回退轮询。
 - [x] **兼容**：旧 Host 对新 daemon 仍走 inline；新 Host 对旧 daemon 自动回退；`gpu-live.mjs --binary` 对比字节与峰值内存。
 - [x] **离线验收**：`test/remote-v2.mjs` 覆盖完整下载 / 206 续传 / 哈希不一致重试 / SSE 解析 / binary 落盘 / inline 兼容；任务卡显示「第 x/y 张 · 12/28 步」。
-- [ ] **真机验收**：`gpu-live.mjs --binary` 与云端真机回归待按 [`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md) 转向 RunPod / Vast.ai 后一并执行（AutoDL 已冻结，见 `AUTODL_WORKER_RESEARCH.md` §7/§9）。
+- [ ] **真机验收**：`gpu-live.mjs --binary` 与云端真机回归待按 [`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md) 转向 RunPod / Vast.ai 后一并执行（AutoDL 已冻结，见 `AUTODL_WORKER_RESEARCH.md` §7/§9）。
 
 ### M3.3：MCP Server（已完成）
 
@@ -355,7 +355,7 @@
 ### M3.4：本机 GPU（可选）
 > **交互修补（2026-11-29，已完成）**：切换本机保留当前模型、精度档和参数，不启动/下载、不影响已有云端任务；缺模型或当前精度档在模型卡/算力弹层显示就地下载入口，真正执行才拦截。新增 `local_model_missing` 与对应下载指引，下载开始/轮询/取消/选用贯通精度档。新增回归 24 项，客户端 34/34 步、后端 51/51 步、契约 4/4 步、应用/官网构建及真实 Chromium 浅/深色、窄屏与 Q8 请求检查通过；未运行真实 GPU 生图。
 > **增量交付（2026-11-28）**：本机 LoRA 文件/HF 双来源、兼容底座校验、舞台重绘快照继承、Klein 4B 极速与 Base 各 Q4_0/Q8_0 共四档已接通；VAE/Qwen3 共享路径与 SHA-256，`presetId + variantId` 贯通配置/setup/生成/bridge。核显资源估算只提示，质量任务预算至少 60 分钟；本机新增完整模型画质未验收。
-> **专项方案（非 N 卡 / AMD 核显 Vulkan 路线，2026-11-23）**：[`LOCAL_GPU_VULKAN_PLAN.md`](LOCAL_GPU_VULKAN_PLAN.md)
+> **专项方案（非 N 卡 / AMD 核显 Vulkan 路线，2026-11-23）**：[`LOCAL_GPU_VULKAN_PLAN.md`](plans/LOCAL_GPU_VULKAN_PLAN.md)
 > **实施记录（2026-11-25）**：AMD Radeon 880M（RDNA 3.5 / Vulkan 1.4）真机闭环完成。
 > **实施记录（2026-11-27，图生图 / 局部重绘）**：协议桥把 `init_image` / `mask_image` / `strength` 映射进 `/sdcpp/v1/img_gen`；`realvisxl-lightning` 打开 `supportsImg2Img` / `supportsInpaint`；蒙版按 1 通道灰度 PNG、最近邻缩放到与底图同宽高（sd.cpp 要求严格同尺寸，客户端涂抹画布长边上限 1024）；原生参考图、绿画布扩图与远端超分在入队及桥入口拒绝并给出可执行提示。真机：512² 图生图 13.66s / 局部重绘 14.49s，768² 26.83s / 30.18s，Host 全链路 512² 14.63s / 16.29s，未涂抹区平均像素差约 2.2（VAE 重解码级差异）。
 > **实施记录（2026-11-29，Klein 原生参考图）**：锁定版 sd.cpp Klein 配方启用 `ref_images`；Host 将公共 `referenceImages` 有序映射到该字段，并按模型限制能力，保留张数 / 文件 / 尺寸 / 总请求体校验。桥和队列离线覆盖通过；当前机器没有 Klein 完整权重，Vulkan 真机编辑与画质验收待补。绿画布扩图及远端超分仍在本机前置拒绝。
@@ -369,13 +369,13 @@
 - [x] **Windows 一键准备（2026-11-25）**：Electron `beforePack` 锁定 Vulkan 引擎版本并解压到安装资源；首次设置确认后先预检真实 Vulkan 设备与系统盘/模型盘空间，再执行引擎/权重下载、SHA-256 校验、断点续传、取消及重启状态恢复，成功后配置后端并启动本机 GPU 会话。
 - [x] **验收（AMD Radeon 880M）**：`sd-cli` 512² **10.48s**、1024² **48.45s**（采样 26.3s + VAE 19.6s，峰值工作集 2.94 GB）；`sd-server` 冷 52.88s / 热 43.76s（1024²）；Host 全链路 512² **23.14s** / 1024² **62.47s**、会话 2.99s 就绪；60 秒级任务期间 `/health` 未误判；断开后 `sd-server` 确定退出。`test/local-gpu-runtime.mjs` 离线全绿，`test/local-gpu-live.mjs` / `test/local-gpu-host.mjs` 真机通过。
 - [x] **图像编辑真机验收（2026-11-27）**：512² 图生图 **13.66s** / 局部重绘 **14.49s**，768² **26.83s** / **30.18s**，1024² 局部重绘 73.86s；底图与请求画幅不一致时引擎按请求画幅缩放（512² 底图 + 640×512 请求通过）；蒙版白 = 重绘、黑 = 保留，未涂抹区平均差约 2.2；`test/local-gpu-live.mjs` 增加半尺寸蒙版用例，`test/local-gpu-host.mjs` 覆盖 Host 全链路 `meta.inpaint` / `strength` 落盘。
-- [ ] **后续**：Klein 原生参考图 Vulkan 真机与画质验收、N 卡 CUDA 真机、设置页安装 / 路径选择器与模型切换热加载的进一步收敛、macOS / Linux Vulkan 真机、低内存游戏电脑流式推理与启动入口适配（调研与规划见 [`LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md`](LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md)）。
+- [ ] **后续**：Klein 原生参考图 Vulkan 真机与画质验收、N 卡 CUDA 真机、设置页安装 / 路径选择器与模型切换热加载的进一步收敛、macOS / Linux Vulkan 真机、低内存游戏电脑流式推理与启动入口适配（调研与规划见 [`LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md`](archive/completed-plans/LOCAL_GPU_STREAMING_AND_LAUNCHER_PLAN.md)）。
 
 ---
 
 ## M3.5：商业生图 API 与 Agent 探索式批量抽卡（Phase A / B / C / D 已完成）
 
-> **专项规划**：[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)
+> **专项规划**：[`CLOUD_API_AND_AGENT_EXPLORE_PLAN.md`](archive/completed-plans/CLOUD_API_AND_AGENT_EXPLORE_PLAN.md)
 >
 > **背景与定位（2026-11-23）**：云容器运维（AutoDL 冻结 / RunPod 阶段 1 暂缓）在桌面端零散出图场景下成本与维护负担偏高，转为「**商业生图 API（日常主力，0 等待按张付费）+ 免费 Kaggle / 私有 Worker（批量抽卡、自研 LoRA 扩图与超分兜底）**」双轨架构；同时打通 Agent 视觉反馈，支持探索式多轮变体精修。
 >
@@ -412,7 +412,7 @@
 - [x] **ModelScope 生态首期接入（已完成，2026-11-27）**
   - [x] 接入魔搭 `API-Inference` LLM（`Qwen3.5-35B-A3B` 等）与异步生图/Base64 参考图编辑（`Z-Image-Turbo`、`Qwen-Image-2.1-Turbo` / `2.1`、`FLUX.2-klein-4B` / `9B`），补充选型入口与能力角标；
   - [x] Worker 端统一下载器 `worker/hub_download.py` 与设置项 `modelSource`（`huggingface` / `hf-mirror` / `modelscope`），加速自部署实例拉取模型。
-- [x] **Phase D：ModelScope 在线工具扩展与本机端侧超分（已完成，详见 [`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)）**
+- [x] **Phase D：ModelScope 在线工具扩展与本机端侧超分（已完成，详见 [`MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md`](archive/completed-plans/MODELSCOPE_API_AND_LOCAL_UPSCALE_PLAN.md)）**
   - [x] **S1：ModelScope 在线扩图 (`outpaint`)**：`FLUX.2-klein-4B` 解锁 `supportsOutpaint`、`server/image-api.js` 透传受控 `loras`（`fal/flux-2-klein-4B-outpaint-lora`）并按扩图总像素口径（`1536×1024`）放行、`JobQueue` 与舞台 `扩图` 工具分流；
   - [x] **S2：ModelScope 语义编辑模型接入**：在目录中补充 `Qwen/Qwen-Image-Edit-2511` 用于自然语言局部改图，与严格像素蒙版 `inpaint` 明确区隔预期；
   - [x] **S3：本机端侧 ONNX 超分 (`local-upscale`)**：Real-ESRGAN FP16/FP32 ONNX 纳入统一注册表与 Worker 管线（WebGPU 优先 / WASM 兜底），固定 `192×192` 瓦片 + overlap 融合，无云端 GPU 直接 `2×` 放大并落盘子版本。
@@ -457,9 +457,9 @@
 
 ## M4：AI 视频生成、游戏素材 / UI 基础设施与 3D 资产闭环（M4.1 视频主链路、M4.2 多模态工作台与资产工坊完成；M4.3 已收敛待实施；M4.4a 与 b-1/b-2 PBR 实机闭环完成）
 
-> **专项规划**：[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e 深度几何底座与光影空间特效）、[`WORKSHOP_RELIGHT_UPGRADE_PLAN.md`](WORKSHOP_RELIGHT_UPGRADE_PLAN.md)（`relight` WebGPU / 端侧几何 / AI 重打光升级选型草案）、[`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](WORKSHOP_HYBRID_COMPUTE_PLAN.md)（M4.2f 工坊强本机 GPU 混合调度与云/本地智能推荐）、[`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)（纯云端 GPU 3D 自部署闭环）、[`LOCAL_INFERENCE_AND_MODELS_PLAN.md`](LOCAL_INFERENCE_AND_MODELS_PLAN.md)（本机模型统一管理与 WebGPU Worker 管线）
+> **专项规划**：[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](plans/M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md`](archive/completed-plans/WORKSHOP_DEPTH_AND_LIGHTING_PLAN.md)（M4.2e 深度几何底座与光影空间特效）、[`WORKSHOP_RELIGHT_UPGRADE_PLAN.md`](archive/completed-plans/WORKSHOP_RELIGHT_UPGRADE_PLAN.md)（`relight` WebGPU / 端侧几何 / AI 重打光升级选型草案）、[`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](archive/completed-plans/WORKSHOP_HYBRID_COMPUTE_PLAN.md)（M4.2f 工坊强本机 GPU 混合调度与云/本地智能推荐）、[`M4_4_CLOUD_3D_PLAN.md`](plans/M4_4_CLOUD_3D_PLAN.md)（纯云端 GPU 3D 自部署闭环）、[`LOCAL_INFERENCE_AND_MODELS_PLAN.md`](archive/completed-plans/LOCAL_INFERENCE_AND_MODELS_PLAN.md)（本机模型统一管理与 WebGPU Worker 管线）
 >
-> **实施策略（2026-11-26 更新）**：面向通用个人创作者，商业 API 以**硅基流动**为主力（图/视频），游戏/UI 走**轻量确定性算子（路线 A）**；**模型选型坚持效果优先，不因非商用/研究限制舍弃较优模型（如 `RMBG-2.0`、`Ubisoft CHORD`、`Hunyuan3D` 系列），仅在界面显式标识协议属性（复用 `licenseKind`）**；3D 明确收敛为**纯云端 GPU 自部署闭环（暂不接商业 3D API）**，分「15–16 GB 轻量 `.glb` 闭环探路（M4.4a）→ 24 GB+ `aigc-worker-3d:devel` 完整 PBR 容器（M4.4b）」两阶段推进，详见 [`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)。
+> **实施策略（2026-11-26 更新）**：面向通用个人创作者，商业 API 以**硅基流动**为主力（图/视频），游戏/UI 走**轻量确定性算子（路线 A）**；**模型选型坚持效果优先，不因非商用/研究限制舍弃较优模型（如 `RMBG-2.0`、`Ubisoft CHORD`、`Hunyuan3D` 系列），仅在界面显式标识协议属性（复用 `licenseKind`）**；3D 明确收敛为**纯云端 GPU 自部署闭环（暂不接商业 3D API）**，分「15–16 GB 轻量 `.glb` 闭环探路（M4.4a）→ 24 GB+ `aigc-worker-3d:devel` 完整 PBR 容器（M4.4b）」两阶段推进，详见 [`M4_4_CLOUD_3D_PLAN.md`](plans/M4_4_CLOUD_3D_PLAN.md)。
 >
 > **规划迭代（2026-11-27）**：M4.3 从「LTX-2 / Wan 2.2 双模型先行」收敛为「**先接已实测的 H3 Turbo Q4（单 3090 24GB）→ 协议与产物闭环 → 质量 / 成本门禁 → 按真实缺口再评估第二运行时**」；M4.4 的待拍板项按专项规划建议收敛（`Hunyuan3D-2mini` 先行、入口放工坊「游戏与 3D」分栏 + 舞台动作坞、默认输入为单张去背 RGBA），并拆成「契约落盘 → Worker 几何 → 预览与入口 → 旗舰 PBR」四段独立验收。两者共用的「预编译引擎 / 资产清单 / `/artifact` 二进制 / 能力位前置拦截」抽为**共同底座**，不各造一套。
 
@@ -471,7 +471,7 @@
   - ✅ **M4.2b（已完成，2026-11-23）**：SOTA 像素对齐（边缘周期网格自动探测 + **Oklab** 调色盘量化 + Alpha 硬边）、序列帧切片（网格叠加 + 逐帧动画预览 + `atlas.json` / `spritesheet` 通道）、`Marigold` / `Ubisoft CHORD` PBR 材质拆解与「原图 + 四通道」切换条；GPU 算子走 `remove-bg` / `pbr` 任务队列，mock daemon 与 worker 单测覆盖，真机 GPU 验收待补（见专项规划 §5 待办）。
 - [x] **M4.2c 工坊智能感知与极简引导（Phase 1a / 1b / 1c / 1d / 2 / 2.5 已完成，2026-11-25）**：
   - ✅ **Phase 1a（已完成，2026-11-24）**：L1 感知引擎落在纯逻辑 [`web/logic/workshopPerception.js`](../web/logic/workshopPerception.js)，融合 `preset.sceneTags` + `rootPrompt` / `rootPresetId`（Host 沿 `rootImage` 溯源，只读字段）+ 256px 采样像素特征，输出 Choice / Noul / Score 三原语，`<10ms` 出首屏态且无模型、无网络；接力「先保存再切焦点」策略已锁定。
-  - ✅ **Phase 1b（已完成，2026-11-24）**：按工具领域（`平面与提取` | `游戏与 3D`）单行分栏全部平铺、带 Icon 与滑动切换高亮（去掉了「返回创作」与折叠开关）；移除通栏 6 枚场景标签，感知转入静默，只在画布顶边留一条可关闭的「返回创作台精修」轻提示；参数卡改为控件优先（`?` 按需展开说明与 Before/After）、模型警告仅在选中受限模型时出现；同时修复 `samples.jsx` 箭头字符串传参与抠图示意透底两处渲染缺陷，词典净减 21 键、`workshop.css` 重写（详见 [`WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md) §2 与 §6.4）。
+  - ✅ **Phase 1b（已完成，2026-11-24）**：按工具领域（`平面与提取` | `游戏与 3D`）单行分栏全部平铺、带 Icon 与滑动切换高亮（去掉了「返回创作」与折叠开关）；移除通栏 6 枚场景标签，感知转入静默，只在画布顶边留一条可关闭的「返回创作台精修」轻提示；参数卡改为控件优先（`?` 按需展开说明与 Before/After）、模型警告仅在选中受限模型时出现；同时修复 `samples.jsx` 箭头字符串传参与抠图示意透底两处渲染缺陷，词典净减 21 键、`workshop.css` 重写（详见 [`WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md`](archive/completed-plans/WORKSHOP_GUIDED_UX_AND_PERCEPTION_PLAN.md) §2 与 §6.4）。
   - ✅ **Phase 1c（已完成，2026-11-24）**：移除 `.ofs-workshop-foot` 底栏（「保存到作品库 / 导出 ZIP」下线，`GET /api/workshop/export` 契约保留），本机算子与矢量改为「点应用 / 生成 SVG 即落盘 + Toast + 失败保留结果」，排队与报错落到参数按钮下方一行小字；接力胶囊迁入画布右下角操作区并直接复用已保存的新作品；[`web/logic/lineage.js`](../web/logic/lineage.js) 与 [`VersionPanel.jsx`](../web/studio/filmstrip/VersionPanel.jsx) 补齐独立 `workshop` 版本语义（工具名 + 通道数，含在途 `remove-bg` / `pbr` 幽灵行）；同时修复胶囊滑块「文字与底色错位」与最近作品缩略图「4 列挤成一团 + 半行裁切」两处体验缺陷（详见该规划 §6.5）。
   - ✅ **Phase 1d（已完成，2026-11-24）**：像素状态绑定作品路径与 URL，换图等待期间清除旧检测读数和照片提示，新像素到位后仍可自动落焦；用户等待期间手选工具或修改格距均优先保留，低于 `0.55` 置信度的格距只提示、显式「自动探测」可重新采用；旧派生记录按已加载图库的 `rootImage` 补齐原生提示词 / 模型先验（Host 字段优先，导入图与工坊作品名安全降级）。工坊渲染 **24/24**、感知 **19/19**、本机算子 **13/13**、客户端全组 **26/26 步**与生产构建通过；真实 Chromium 核对 `900×560` 深色六工具（说明展开时提交区均可见、整页无横向溢出）及浅色布局（详见该规划 §6.6）。
   - ✅ **Phase 2（已完成，2026-11-25）**：新增可选 `POST /api/workshop/perceive`，客户端只上传 256×256 RGB base64；Host 按固定 revision / 字节数 / SHA-256 懒下载 MobileCLIP-S0 FP16 视觉编码器（约 22.9 MB）到工作区缓存，复用 `onnxruntime-web` Session 并串行推理，与随包分发的静态 int8 场景 / Noul 锚点（约 14 KB）匹配。L1 先同步出首屏，L2 仅在 `top1 ≥ 0.5`、`margin ≥ 0.12` 且不推翻透明通道 / 像素格 / 序列帧格线 / 接缝等硬证据时微调一次；用户已手选工具或换图后迟到结果整体丢弃，任何失败静默保留 L1。模型权重受 Apple ML-MobileCLIP License 约束，当前不宣称可商用。Host 视觉 **10/10**、工坊渲染 **29/29**、感知 **25/25** 通过（含本机真实 FP16 前向）；全量回归与构建结果见规划 §6.7。Phase 3（云端语义）仍待推进。
@@ -485,18 +485,18 @@
   - [x] **M4.2f-1 能力矩阵与交互提示**：统一 `evaluateWorkshopCompute` 评估器，扩展 `/api/local-models/hardware` 返回共享环境 / 模型缓存状态，升级工坊四态徽章、未缓存时云端停靠与云/本地双向非侵入轻提示；PBR / 深度 / IC-Light 执行偏好独立记忆。
   - [x] **M4.2f-2 通用 `local-cuda` Runner 与队列调度**：新增 `server/local-cuda-runner.js` 与 `worker/local_workshop.py`，共享既有 `runtime/local-pbr/` 运行时并接入 `DA3Mono-Large` / `DA3-Large` / `MoGe-2 ViT-L` / `IC-Light`；执行前二次显存复核，Windows 进程树与 POSIX 进程组取消均已接入；并已完成 `cloud-api` 放行、`uv venv --seed` 预装深度依赖与无 `git` 安装回退修补（离线回归全通）。
   - [ ] **M4.2f-3 真机 CUDA 校验（暂缓，待具备 NVIDIA 显卡环境后补测）**：当前开发机无 NVIDIA GPU，已暂缓真实 CUDA 执行；待后续有 8 GB 与 12 GB+ N 卡环境时，再补跑三算子耗时 / 峰值显存（校准 `WORKSHOP_COMPUTE_PROFILES` 门槛）、Windows `taskkill /T /F` 显存回收与无 N 卡降级实测。
-- [ ] **M4.2g 动态打光（`relight`）体验与 WebGPU / SOTA 方案升级（物理轨已完成合入 `324fec1`；AI 轨方向桥接于 2026-11-29 接入，真机视觉验收待做，详见 [`WORKSHOP_RELIGHT_UPGRADE_PLAN.md`](WORKSHOP_RELIGHT_UPGRADE_PLAN.md)）**：
+- [ ] **M4.2g 动态打光（`relight`）体验与 WebGPU / SOTA 方案升级（物理轨已完成合入 `324fec1`；AI 轨方向桥接于 2026-11-29 接入，真机视觉验收待做，详见 [`WORKSHOP_RELIGHT_UPGRADE_PLAN.md`](archive/completed-plans/WORKSHOP_RELIGHT_UPGRADE_PLAN.md)）**：
   - [x] **物理打光 WebGPU 升级与端侧深度选型验证（`324fec1`，2026-11-27）**：7 组多图实测淘汰 `MoGe-2 ViT-S`（剪纸光晕）与端侧 `DA3-Base` / `DA3Mono-Large Q4F16` 放大方案，确立 `DA3-Small` + WebGPU 甜点 1（`r32float` 深度 + 32 步投射阴影 + 7×7 双边去噪 + SSAO + 高频微凹凸 + 线性 GGX PBR + 自发光保护）与甜点 3（`2.5D 环境反弹光 GI` 开关）正式合入，并开放 `lightZ` / 投射阴影 / 聚光收束控件及 WebGL1/CPU 兜底。
   - [x] **AI 轨光球方向图桥接（甜点 4，接线完成，真机视觉验收待做）**：画布光球 X/Y/Z 与色温生成柔和方向条件图，传入现有 `IC-Light` 前景条件路径；新一代重打光模型继续按卡资源评估。
-  - [x] **2026-11-29 重打光候选复核与小步试验**：[`WORKSHOP_RELIGHT_SOTA_RESEARCH.md`](WORKSHOP_RELIGHT_SOTA_RESEARCH.md) 区分Cosmos/UniRelight授权、Lotus几何与LBM前景融合任务，补充已发布PIXLRelight候选；四图 × 左右灯位 × 七种消融共56张，含gain-only控制；隔离ORT 1.31.1仍未通过ShadeNet WebGPU数值门槛。AMD 880M预计算法线的512无GI预览p95约9.7ms，768无GI约16.4ms（不含舞台显示）；暂不替换默认模型。
+  - [x] **2026-11-29 重打光候选复核与小步试验**：[`WORKSHOP_RELIGHT_SOTA_RESEARCH.md`](archive/research/WORKSHOP_RELIGHT_SOTA_RESEARCH.md) 区分Cosmos/UniRelight授权、Lotus几何与LBM前景融合任务，补充已发布PIXLRelight候选；四图 × 左右灯位 × 七种消融共56张，含gain-only控制；隔离ORT 1.31.1仍未通过ShadeNet WebGPU数值门槛。AMD 880M预计算法线的512无GI预览p95约9.7ms，768无GI约16.4ms（不含舞台显示）；暂不替换默认模型。
   - [x] **斑驳诊断与质量优先实验（专项§8）**：四张旧问题图逐字节复现，6项独立解析shader检查通过；168张新对照拆分法线伪起伏与旧光照叠加。Lotus-D固定权重实际CPU推理512px约12–15s一次准备，灰材质几何比ShadeNet规整，直接着色仍有旧阴影。研究调度模拟1秒计算、50次连续输入仅2次执行，丢弃旧结果；用户允许约1秒更新，帧率不再作为优先筛选门槛。
   - [x] **同强度/旧光补偿与真实浏览器续测（2026-11-30，专项§9）**：32张方向响应统一到0.15/0.35 stops，Lotus在光滑碗面仍较少斑驳；16张九系数旧光拟合输出保留纹理但未解决硬阴影。研究调度器浏览器计时器绑定修复；实际1秒CPU Worker负载下50输入仅2次执行、最新结果约1.58s、rAF间隔p95约17.5ms，切图/取消通过。正式UI/默认模型尚未替换。
   - [x] **实际Worker预览核心与高亮/边缘保护（2026-11-30，专项§10）**：研究JavaScript核心准备旧光估计与几何缓存，真实CPU Worker完成64张消融、96步灯轨迹和120次实际调参；完整保护16组结果零新增饱和，alpha精确保留。512级改灯往返p95约274–645ms；队列每图30输入仅2次计算、最后参数可见约1.20–1.52s。发际旧轮廓光和旧硬阴影仍未过默认接入门槛，不替换产品默认模型。
   - [x] **混合边缘与本征模型推荐配置复核（2026-11-30，专项§11–12）**：6类解析混合场景+两图自动软分层证明边缘合成不等于去旧光；固定Marigold-IID-Lighting实际CPU推理，比较256/4步、256/20步、768/4步，推荐尺寸将解析重打光MAE从0.0388降到0.0178并保住纹理，低分辨率失败不再作为模型上限。真实两图512/768共4次推理、24模型成图、16同核心对照；推荐尺寸CPU准备约84–98s，直接底色替换仍改写细节，暂不改默认模型。
-  - [x] **架构重选与现成模型发布核查（2026-11-30）**：[`WORKSHOP_RELIGHT_ARCHITECTURE_RETHINK.md`](WORKSHOP_RELIGHT_ARCHITECTURE_RETHINK.md)核对14仓库、7模型与3个demo，提出将高质量主线由手工PBR再着色转为源图条件神经变换、按场景选型；优先Klein4B室外光球LoRA和PIXLRelight室内对照，FreeLit/DiFaReli++作专项候选，OLAT缓存为中期研究。仅调研/架构提案，候选推理和预览成片一致性待实测。
+  - [x] **架构重选与现成模型发布核查（2026-11-30）**：[`WORKSHOP_RELIGHT_ARCHITECTURE_RETHINK.md`](archive/research/WORKSHOP_RELIGHT_ARCHITECTURE_RETHINK.md)核对14仓库、7模型与3个demo，提出将高质量主线由手工PBR再着色转为源图条件神经变换、按场景选型；优先Klein4B室外光球LoRA和PIXLRelight室内对照，FreeLit/DiFaReli++作专项候选，OLAT缓存为中期研究。仅调研/架构提案，候选推理和预览成片一致性待实测。
   - [x] **本地打光预览阶段收口（2026-11-30）**：当前端侧物理打光可用于灯位、方向和氛围预览，用户接受约1秒级更新；缓存条件后的研究Worker往返p95约274–645ms，节流队列保留最新输入。旧硬阴影、发丝亮边和本征误差仍限制成片，研究Worker未接入正式UI；本地阶段先告一段落，详见升级规划第0节与专项§10。
   - [ ] **恢复打光研发后的神经重塑验收**：转回本功能后，优先对照室外Klein4B Sun-Direction与室内PIXLRelight，测画质、预览/成片一致性及完整准备/更新成本；验证胜出后再规划模型分档和正式UI接入。
-- [ ] **M4.2h 空间滤镜成熟化与轻量端侧感知（研究/缓存修复已完成，产品部分闭环于 2026-11-29 接入，质量门槛仍待验收）**：专项记录见 [`WORKSHOP_SPATIAL_SOTA_RESEARCH.md`](WORKSHOP_SPATIAL_SOTA_RESEARCH.md)，复现实验见 [`tools/spatial/README.md`](../tools/spatial/README.md)。默认继续使用 DA3-Small 与现有视差管线。
+- [ ] **M4.2h 空间滤镜成熟化与轻量端侧感知（研究/缓存修复已完成，产品部分闭环于 2026-11-29 接入，质量门槛仍待验收）**：专项记录见 [`WORKSHOP_SPATIAL_SOTA_RESEARCH.md`](archive/research/WORKSHOP_SPATIAL_SOTA_RESEARCH.md)，复现实验见 [`tools/spatial/README.md`](../tools/spatial/README.md)。默认继续使用 DA3-Small 与现有视差管线。
   - [x] **E0 固定评测与两轮 E1/E2 对照**：16 张真实图 + 4 类解析场景 × 8 个等幅方向，冻结输入/渲染器哈希，保留软 Alpha、颜色恢复、二维 Pull-Push、样例块补洞和多层深度归属的逐项对照与失败例；完成 ShadeNet、ZipDepth、SHARP/UniSHARP、Qwen 分层及新一代打光方案的来源核查。第一轮模型/原型结果见专项 §8，第二轮实际客户端路径见 §9。
   - [x] **ZipDepth FP32 实际客户端预处理与原推理 Worker 复核**：固定官方源码/权重，保留原前向图导出，修正上游导出 helper 的平均池化近似；16 图两模型 Worker 与直接执行的归一化结果逐值一致。首图后处理链中位数 ZipDepth 约 **141ms**、现有 DA3 约 **3.80s**（均不含下载、图片解码与滤镜渲染）；局部画质未胜出，FP16 WebGPU 超误差门槛，不替换默认。
   - [x] **正式空间滤镜换图缓存修复**：WebGPU/WebGL 的少量抽样值指纹改为数组身份 + revision，防止同尺寸换图/换深度时复用旧纹理；真实浏览器验证两后端的源图、深度和原地编辑 revision 刷新。空间滤镜 **14/14**、研究检查、客户端 **31/31 步**及 `npm run build:web` 通过。
@@ -505,7 +505,7 @@
   - [ ] **E4 姿态元数据首轮闭环（真实 UI 验收待做）**：视差提供循环预览与固定当前帧；应用保存实际 shift 与 `cameraState=fixed`，Host 限幅、落入工坊参数并在重开时恢复。自动姿态重置、已变形主图避免二次视差与真实浏览器往返仍待验收；高精度深度可逆保存、视角变化后的深度/法线像素对齐与循环视频导出语义仍待处理。
 - [x] **工坊体验深化：逐帧与材质查看（2026-11-28）**：接续已有序列帧播放器和 PBR 组合预览，将播放/暂停、上/下一帧与播放头集中在时间线；新增「完整图集 / 逐帧预览」滑动胶囊，切图集暂停、往返保留当前帧，换作品/网格回首帧；补齐方向键、空格与 Home / End 操作以及当前缩略图条内定位。PBR 增加反照率原色对照、光源复位与立即跟手标记；组合效果不再高亮单通道，换通道/作品/工具关闭组合预览，拒绝跨版本/尺寸不一致的四图拼接。本提交工坊渲染 **50/50**、客户端 **33/33 步**通过；真实 Chromium 检查中英、浅/深色、1440×900 / 1024×720 / 900×560 / 390×844、减弱动态、逐帧像素与视图往返、光源鼠标/键盘、原色对照、CPU 降级与贴图失败恢复。设计规则见 [`DESIGN.md`](DESIGN.md)。
 - [x] **算力与模型作用域分层（2026-11-29）**：顶栏 `ModelCardPicker` 仅在创作视图渲染；创作 `compute.provider` 与工坊 / `mesh3d` 执行路由分离，本机 CUDA 执行直达本机，云端工坊由显式偏好或统一自动优先级选择；自动复用不写入偏好。工坊 GPU 参数区与 3D 面板提供独立通道选择；借用云会话标记持久化并在恢复后由顶栏展示，弹层提供实际会话的停止、日志与设置入口；本机 CUDA 工坊任务不标记云端借用。验证：全量 `npm test` 88/88 步、`npm run build:web`、`host-local-pbr` 18/18、`session-restore` 88 项、`host-mesh3d` 15/15。
-- [ ] **M4.3 私有 Worker 视频生成与 H3 量化主链路（规划迭代 2026-11-27，待实施）**：商业 API 仍是视频的日常默认路径，M4.3 只服务**自有 GPU / 私有 Worker** 的批量、隐私与零边际成本场景。原「`LTX-2 Distilled` + `Wan 2.2 TI2V-5B` 双模型先行」调整为「**先接已实测的 H3 Turbo Q4，再按质量缺口决定是否引入第二运行时**」，依据 [`H3_VIDEO_GPU_LIVE_20261126.md`](H3_VIDEO_GPU_LIVE_20261126.md)（单 RTX 3090、832×480 / 124 帧 / 含 32kHz 立体声：8 步 Turbo 中位 **149.3s**、峰值 **16.29 GiB**、单条生成费约 **`$0.0115`**；20 步基础 Q3 为 **323.4s** / **13.84 GiB**）与 [`H3_VIDEO_ACCELERATION_RESEARCH.md`](H3_VIDEO_ACCELERATION_RESEARCH.md)。
+- [ ] **M4.3 私有 Worker 视频生成与 H3 量化主链路（规划迭代 2026-11-27，待实施）**：商业 API 仍是视频的日常默认路径，M4.3 只服务**自有 GPU / 私有 Worker** 的批量、隐私与零边际成本场景。原「`LTX-2 Distilled` + `Wan 2.2 TI2V-5B` 双模型先行」调整为「**先接已实测的 H3 Turbo Q4，再按质量缺口决定是否引入第二运行时**」，依据 [`H3_VIDEO_GPU_LIVE_20261126.md`](archive/reports/H3_VIDEO_GPU_LIVE_20261126.md)（单 RTX 3090、832×480 / 124 帧 / 含 32kHz 立体声：8 步 Turbo 中位 **149.3s**、峰值 **16.29 GiB**、单条生成费约 **`$0.0115`**；20 步基础 Q3 为 **323.4s** / **13.84 GiB**）与 [`H3_VIDEO_ACCELERATION_RESEARCH.md`](archive/research/H3_VIDEO_ACCELERATION_RESEARCH.md)。
   - [ ] **M4.3a 协议与产物管线（离线可验收，不烧 GPU）**：
     - `REQUEST_TOOLS` / `PROTOCOL.daemon.requestTools` / [`worker/transport/validator.py`](../worker/transport/validator.py) 增加 `tool=video`：只读 `video{}`（时长 / 帧率 / 分辨率 / 是否带音轨），不读扩散 `pipeline` 白名单；
     - [`shared/contract.js`](../shared/contract.js) 新增 `VIDEO` 边界（时长 1–10s、帧率 8–30、帧数 ≤240、单产物 ≤64MB），与 `WORKSHOP` 平级，`worker/contract.json` 同步重生成；
@@ -522,10 +522,10 @@
     - 验收（24GB 单卡）：480p / 5s / 8 步中位 ≤180s、峰值 ≤18 GiB、连续 2 条不 OOM、取消 ≤5s 释放显存、断线重连后仍可续查任务。
   - [ ] **M4.3c 质量与成本门禁（不通过不上线）**：
     - 三条难度梯度（自然场景 / 产品 / 快速运动）与 `cloud-api` MiniMax-H3 **同提示词**对照，判「动作稳定性 / 主体一致性 / 音画同步」；音频目前只有响度统计，必须补人工听审；
-    - 成本按「冷启下载 + 首次加载 + 热请求」三段记账，单条成本 = 整机小时价 × 秒数 ÷ 3600 ÷ 合格率；低频用户不默认冷启（与 Vast 暂缓决策一致，见 [`MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md`](MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md) §1）；
+    - 成本按「冷启下载 + 首次加载 + 热请求」三段记账，单条成本 = 整机小时价 × 秒数 ÷ 3600 ÷ 合格率；低频用户不默认冷启（与 Vast 暂缓决策一致，见 [`MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md`](archive/completed-plans/MODEL_QUANTIZATION_AND_CLOUD_GPU_PLAN.md) §1）；
     - **第二运行时按缺口引入（当前无自有实测数据）**：`LTX-2` 与 `Wan 2.2` 目前只有公开权重与立项估算（专项规划 §2.1 的「7–11s / 2–4 分钟」无 bench 产物，分辨率 / 步数 / 是否含音频与加载的口径也不同），**接入前必须先跑单卡探针**（下载量 / 加载 / 8 步 FP8 或 GGUF / 峰值显存 / 画质）；两者都要 `diffusers` + 14B/19B 级重依赖，与 H3 的 sd.cpp 单二进制路径不是同一量级；仅当 H3 在首尾帧 / 768p / 中文对白 / 多参考上不达标时才启动；`quant_accel.resolve_video_plan` 目前只是策略层（只产配置对象），需要配套真正的 loader；FP8 需 SM89+，**8 步蒸馏路径默认关闭 TeaCache**（`MIN_STEPS_FOR_CACHE = 12`）；
     - **明确不做**：不向 T4 / 16GB 承诺 H3 Turbo（实测峰值 16.29 GiB 已越过 T4 的 15GB）；不在容器里现场编译 CUDA；不自动租 Vast 类按量实例；不引入 ComfyUI 节点栈。
-- [x] **M4.4 云端 GPU 3D 资产主链路闭环（2026-12-03，详见 [`M4_4_CLOUD_3D_PLAN.md`](M4_4_CLOUD_3D_PLAN.md)）**：自有云 GPU 生成 `.glb` → 二进制回传 → Host 落盘 → Three.js 预览，本机只负责预览。a-1～a-4、3090/T4 三次几何、工坊真实 UI 点击、b-0/b-1 预编译镜像与 RTX 4090 完整 PBR、RTX 3090 同节点 2D→PBR→2D 显存切换均已通过。混合切换 PBR 峰值 13,693 MiB，结束分配/保留 8/20 MiB，恢复 2D 8.56s，容器清理确认不存在。TRELLIS.2 b-2 也已通过 RTX 3090 五次 512/2K PBR与同节点返回 2D。TRELLIS.2 瘦身镜像也已完成构建与实机回归（压缩 3.787 GB，减少 52.25%）。保留实验版，Hunyuan 瘦身迁移/装配提速/拓扑后处理、正式 `worker-3d-v*` Tag/默认分支推送和 SPAR3D 待续。
+- [x] **M4.4 云端 GPU 3D 资产主链路闭环（2026-12-03，详见 [`M4_4_CLOUD_3D_PLAN.md`](plans/M4_4_CLOUD_3D_PLAN.md)）**：自有云 GPU 生成 `.glb` → 二进制回传 → Host 落盘 → Three.js 预览，本机只负责预览。a-1～a-4、3090/T4 三次几何、工坊真实 UI 点击、b-0/b-1 预编译镜像与 RTX 4090 完整 PBR、RTX 3090 同节点 2D→PBR→2D 显存切换均已通过。混合切换 PBR 峰值 13,693 MiB，结束分配/保留 8/20 MiB，恢复 2D 8.56s，容器清理确认不存在。TRELLIS.2 b-2 也已通过 RTX 3090 五次 512/2K PBR与同节点返回 2D。TRELLIS.2 瘦身镜像也已完成构建与实机回归（压缩 3.787 GB，减少 52.25%）。保留实验版，Hunyuan 瘦身迁移/装配提速/拓扑后处理、正式 `worker-3d-v*` Tag/默认分支推送和 SPAR3D 待续。
   - [x] **M4.4a-1 契约与落盘（历史基线，2026-11-27）**：`REQUEST_TOOLS` / `requestTools` / validator 增 `tool=mesh3d`（单张 RGBA，可选 `texture` / `targetFaces`）；[`server/paths.js`](../server/paths.js) 补 GLB MIME、Range 与资源扩展名；Host 落盘前校验 GLB，并统一预检 Alpha / 边长。**本条记录中的 `cloud-api` / `local-gpu` 来源拒绝是当时的规则，已由 2026-11-29 算力作用域分层取代；当前来源路由见 [`SPEC.md §5.30`](SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施)。**
   - [x] **M4.4a-2 Worker 几何生成（RTX 3090 与 Kaggle Tesla T4 ×2 双实机三次验收均通过，2026-12-02）**：固定源码/权重 revision 与 SHA-256，核实单个 3.82 GB safetensors 已合并 DiT/conditioner/VAE；RGBA 实际透明内容检查、先卸载扩散管线、5 步 turbo + marching cubes + trimesh 简化/GLB 导出、原始字节 binary 交付、30 GiB 专属 LRU 与异常清显存已落地。真实 RTX 3090（缓存 36.7–37.2s、峰值 4241 MiB、结束 8 MiB）与 **Kaggle Tesla T4 ×2（Transformers 5.24.1 / torch 2.11.0+cu130，缓存加载+推理+导出 76.1–76.3s ≤120s、峰值 4242 MiB、结束 9 MiB、三次 SHA-256 一致、Kernel 自动清理 `absent`）** 均连续三次通过；3D 专项 41 项通过。
   - [x] **M4.4a-3 前端 `Mesh3DViewer`（已完成并通过浏览器验证，2026-11-28）**：Three.js 独立懒加载（约 gzip 151 kB）；旋转缩放/键盘/归一居中/线框/法线/统计/GLB 导出、WebGL 丢失重试与离开 dispose；首次渲染生成 320×320 PNG，经 `POST /api/mesh3d/preview` 校验写回，胶片条/作品库静态缩略图 + `3D` 标记；版本树透传 mesh3d 媒体及父链。1440/1024、浅深色与窄屏检查通过，预览场景使用明确标记的合成几何。
@@ -534,24 +534,24 @@
   - [x] **M4.4b-1 旗舰 PBR 容器与 `Hunyuan3D-2.1` 实机闭环（2026-12-02，SaladCloud RTX 4090 24GB 实机验收通过）**：独立 `worker/deploy/Dockerfile.3d`（`cudnn9-devel` + CI `BUILD_3D_OPS=1` 预编译 `custom_rasterizer` + `mesh_inpaint_processor`，已发布 `ghcr.io/nanxfu/aigc-worker-3d:edge` / `sha-5772b40`）；`/health` 仅在 `3d-devel` 且双预编译扩展真实可用时上报 `mesh3d.pbr: true`；`mesh3d-assets.json` 锁定 25 个权重文件与源码归档 `sourceSha256`；`mesh3d.py` 对齐上游 `Hunyuan3DDiTFlowMatchingPipeline` / `Hunyuan3DPaintConfig` 并用纯 `trimesh` 打包二进制内嵌 PBR `.glb`（零 `bpy`/`pymeshlab`/`pytorch_lightning`）。**SaladCloud RTX 4090 24GB 实机完整 PBR 验收通过**（[`test/mesh3d-pbr-salad-live.mjs`](../test/mesh3d-pbr-salad-live.mjs)：加载+推理+导出 333.1s，Stage 1 171.7s + Stage 2 159.2s，**峰值显存 13,696 MiB，结束 8 MiB**，产出 7.66 MiB（8,033,428 字节） 内嵌 `albedo`+`metallicRoughness` `.glb` 并通过 `inspectGlb` 与真实 Chromium `Mesh3DViewer` 渲染，容器自动清理 `confirmedAbsent=true`）。RTX 3090 同节点 2D→PBR→2D 显存切换已通过（2026-12-03，专项规划 §6.2d）；TRELLIS.2 的独立 b-2 实机闭环见下条；后续按需打正式 Tag、推送默认分支、验证更多题材并优化镜像/交付质量。
     - [x] **M4.4b-0 devel 容器与能力门禁（2026-11-29）**：新增独立 `worker/deploy/Dockerfile.3d`、`requirements-gpu-3d.txt` 与 `.github/workflows/worker-3d-image.yml`；容器通过 `AIGC_WORKER_PROFILE=3d-devel` / `/health.worker_profile` / `capabilities.mesh3d` 显式标识运行时。Host 对带贴图的 3D 任务先检查远端 `mesh3d.pbr` / 模型能力位，普通 runtime 节点返回可执行的切换提示；该条为 b-0 历史基线；b-1 已完成双扩展预编译、真实 PBR 能力探测与 RTX 4090 推理验收。
   - **共同底座（与 M4.3 共用，不重复造）**：资产清单（固定 revision + 逐文件 SHA-256）、`/artifact` 二进制 + Range、`/health.capabilities` 能力位 + Host 前置拦截、前端 `mediaType` 三态（image / video / mesh3d）单点判定。
-  - [x] **TRELLIS.2 镜像瘦身（2026-12-03）**：devel 编译/runtime 交付、177 个 ELF 动态链接与冷缓存 JIT、独立体积 CI 及 RTX 3090 五次 PBR/返回 2D/预览/清理均通过。压缩 **3.787 GB（减少 52.25%）**、未压缩 rootfs 导出 **7.553 GB**，见 [`瘦身验收`](WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。
-  - [ ] **Hunyuan 镜像瘦身迁移**：原压缩 7.619 GB；使用已验证的多阶段方式，独立复测双扩展、完整 PBR 和显存切换。见 [`WORKER_IMAGE_SLIMMING_PLAN.md`](WORKER_IMAGE_SLIMMING_PLAN.md)。
-  - [ ] **TRELLIS.2 连续生成装配提速（待实施）**：瘦身版缓存请求为 135.12–144.88s，模型装配占 88–102s；评估 CPU 内存驻留/有界缓存并保留 GPU 释放、2D 切换与异常清理，不把扣装配耗时当作实际请求时间。见 [`后续优先级`](TRELLIS2_INTEGRATION.md#5-下一步优先级trellis2-瘦身已验收)。
+  - [x] **TRELLIS.2 镜像瘦身（2026-12-03）**：devel 编译/runtime 交付、177 个 ELF 动态链接与冷缓存 JIT、独立体积 CI 及 RTX 3090 五次 PBR/返回 2D/预览/清理均通过。压缩 **3.787 GB（减少 52.25%）**、未压缩 rootfs 导出 **7.553 GB**，见 [`瘦身验收`](archive/reports/WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。
+  - [ ] **Hunyuan 镜像瘦身迁移**：原压缩 7.619 GB；使用已验证的多阶段方式，独立复测双扩展、完整 PBR 和显存切换。见 [`WORKER_IMAGE_SLIMMING_PLAN.md`](plans/WORKER_IMAGE_SLIMMING_PLAN.md)。
+  - [ ] **TRELLIS.2 连续生成装配提速（待实施）**：瘦身版缓存请求为 135.12–144.88s，模型装配占 88–102s；评估 CPU 内存驻留/有界缓存并保留 GPU 释放、2D 切换与异常清理，不把扣装配耗时当作实际请求时间。见 [`后续优先级`](archive/reports/TRELLIS2_INTEGRATION.md#5-下一步优先级trellis2-瘦身已验收)。
   - [ ] **3D 资产交付后处理（待实施）**：按用途验证碎片/法线/网格修复、UV 接缝与贴图导出，保留原 GLB 和版本链；先做同条件 Hunyuan/TRELLIS 题材对照，再决定扩大到 1024/cascade 或 SPAR3D。
-  - [x] **M4.4b-2 TRELLIS.2 4B 原生 PBR（2026-12-03，512/2K 实机闭环通过，保留实验版）**：固定 16 文件/11.01 GB，独立原生镜像已构建发布为 `aigc-worker-3d:trellis2-sha-19df525`（压缩 7.931 GB）。RTX 3090 同节点三次盾牌+雕塑+机器人全部 PBR 成功；缓存请求 140.65–146.26s，PyTorch 峰值 2,685 MiB、结束分配/保留 8/24 MiB，返回 2D 10.01s；五份实际 GLB 浏览器六模式/四方向及缩略图写回通过，实例删除确认不存在。Worker 3D 53 项、Host 17/17；模型细节可辨识，但 UV 接缝/非水密拓扑仍需后处理。见 [`实机验收`](TRELLIS2_GPU_VALIDATION_20261203.md)。
+  - [x] **M4.4b-2 TRELLIS.2 4B 原生 PBR（2026-12-03，512/2K 实机闭环通过，保留实验版）**：固定 16 文件/11.01 GB，独立原生镜像已构建发布为 `aigc-worker-3d:trellis2-sha-19df525`（压缩 7.931 GB）。RTX 3090 同节点三次盾牌+雕塑+机器人全部 PBR 成功；缓存请求 140.65–146.26s，PyTorch 峰值 2,685 MiB、结束分配/保留 8/24 MiB，返回 2D 10.01s；五份实际 GLB 浏览器六模式/四方向及缩略图写回通过，实例删除确认不存在。Worker 3D 53 项、Host 17/17；模型细节可辨识，但 UV 接缝/非水密拓扑仍需后处理。见 [`实机验收`](archive/reports/TRELLIS2_GPU_VALIDATION_20261203.md)。
 
 ---
 
 ## GTM：中文官网、宣传物料与 SEO / GEO（主体上线，剩截图/短片刷新）
 
-> **专项规划**：[`WEBSITE_SEO_GEO_PLAN.md`](WEBSITE_SEO_GEO_PLAN.md)（独立工程位于 `site/`，不影响主客户端与 Electron 打包）。
+> **专项规划**：[`WEBSITE_SEO_GEO_PLAN.md`](archive/completed-plans/WEBSITE_SEO_GEO_PLAN.md)（独立工程位于 `site/`，不影响主客户端与 Electron 打包）。
 
 - [x] **暗房光桌官网主体与交互落地（`c8704a4`，2026-11-24）**：完成暗房/日光双主题系统、全视口幻灯机首屏 + 35mm 胶片长卷、垂直领域 100vh 滚动幕帘叙事（`DomainStory.astro`）、桌面工作台反色插页粘性叙事（全尺寸含分屏自适应）、同题 7 模型 A/B + 2.4× 放大镜实测（`BenchCompare.astro`，接入 28 张真机 WebP）、工坊交互实验室（`WorkshopLab.astro`），以及 `/`、`/models`、`/workshop`、`/guides/free-gpu-no-comfyui` 与 SEO/GEO 基础设施。
 - [x] **上线体验加固与 Cloudflare Pages 就绪（2026-11-24）**：通过 `@fontsource/noto-serif-sc`（unicode-range 分片）与 `@fontsource/instrument-serif` 实现零 Google Fonts 外链自托管；补齐 `≤ 900px` 移动端折叠导航抽屉；实现按 OS 识别的下载入口并诚实标注首批仅验证 Windows x64（macOS / Linux 支持源码运行）；新增 `PUBLIC_SITE_URL` 环境变量驱动动态 `robots.txt` / `llms.txt` / `sitemap`、`.node-version`、`wrangler.toml` 与 Cloudflare Pages `_headers` 强缓存配置。
 - [x] **真机工坊对照与 OG 封面图落地（2026-11-24）**：从实测 GPU 产出与本机算子结果导出高清 WebP 与 `.svg` 至 `site/public/assets/workshop/`，全面替换 `WorkshopLab.astro` 的 CSS 假滤镜示意（BiRefNet 透明底、VTracer 实算 SVG、余弦混边 2×2 平铺、Oklab 像素对齐、4 帧真实动画回放、Marigold 四通道 PBR）；生成 1200×630 暗房风 `og-cover.png`（可由 `site/scripts/generate-assets.py` 一键复现）。
 - [x] **全套 5 篇 SEO / GEO 长尾种子页与指南索引（2026-11-24）**：补齐 `/guides` 总索引及 `aigc-studio-vs-comfyui`、`ai-pixel-art-sprite`、`ai-image-to-svg`、`mcp-claude-cursor-image` 4 篇指南页，配齐 `Article` / `FAQPage` / `CollectionPage` JSON-LD 与互链，`llms.txt` 与 `sitemap-0.xml` 完整收录 9 个页面。
-- [x] **根目录 `README.md` 大修与盲测模板拆出（2026-11-24）**：将 9 维盲测英文提示词迁出至 [`MODEL_BENCHMARK_PROMPTS.md`](MODEL_BENCHMARK_PROMPTS.md)；README 补齐商业生图/视频 API、6 项资产工坊、11 家 LLM、MCP、官网及 5 篇指南入口，产品版本收口为 `0.16.0`。
+- [x] **根目录 `README.md` 大修与盲测模板拆出（2026-11-24）**：将 9 维盲测英文提示词迁出至 [`MODEL_BENCHMARK_PROMPTS.md`](plans/MODEL_BENCHMARK_PROMPTS.md)；README 补齐商业生图/视频 API、6 项资产工坊、11 家 LLM、MCP、官网及 5 篇指南入口，产品版本收口为 `0.16.0`。
 - [x] **官网埋点预埋与 `pages.dev` 过渡配置（2026-11-24）**：`site/src/layouts/BaseLayout.astro` 支持 `PUBLIC_CF_BEACON_TOKEN`（Cloudflare Web Analytics）与 `PUBLIC_UMAMI_WEBSITE_ID`（`download-client` 自定义点击事件），清理冲突的 `pnpm` 锁文件，默认域名兜底对齐已上线的 `https://aigc-studio-8rj.pages.dev`。
-- [x] **冷启动发布包就绪（2026-11-24，2026-11-29 对齐 `0.18.2`）**：完成 Release Notes 模板与分渠道首发文案草稿（[`GTM_LAUNCH_PACK.md`](GTM_LAUNCH_PACK.md)），并同步中英文 `README` 互链、`/en` 官网跳转与 `0.18.2` 全端版本号。
+- [x] **冷启动发布包就绪（2026-11-24，2026-11-29 对齐 `0.18.2`）**：完成 Release Notes 模板与分渠道首发文案草稿（[`GTM_LAUNCH_PACK.md`](archive/completed-plans/GTM_LAUNCH_PACK.md)），并同步中英文 `README` 互链、`/en` 官网跳转与 `0.18.2` 全端版本号。
 - [x] **Cloudflare Pages 控制台建站与官网上线（已完成）**：已连接 GitHub 仓库（Root `site` / Build `npm run build` / Output `dist`）并正式上线，后续随 `master` 推送自动同步最新版本元信息（`0.18.2`）。
 - [ ] **实机 UI 截图与宣传短片刷新（待软件 UI 优化稳定后）**：替换桌面工作台最新实机截图，补拍高质量 6–8 秒静音循环短片与 15–20 秒核心主宣传片。
