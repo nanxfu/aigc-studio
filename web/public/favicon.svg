@@ -12,6 +12,6 @@
   <rect x="32" y="32" width="960" height="960" rx="204" fill="url(#t)"/>
   <rect x="35" y="35" width="954" height="954" rx="201" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="6"/>
   <path d="M236 772 L462 232 L572 232 L434 562 L584 562 L542 662 L392 662 L346 772 Z" fill="url(#p)"/>
-  <path d="M582 326 L776 772 L662 772 L528 456 Z" fill="#F3F3F0"/>
+  <path d="M582 326 L776 772 L662 772 L528 456 Z" fill="url(#p)"/>
   <circle cx="728" cy="296" r="54" fill="#E6613E"/>
 </svg>

@@ -624,12 +624,6 @@ export function fetchLlmModels({ provider, baseUrl, apiKey, showAll } = {}) {
 }
 
 /**
- * 创作 Agent SSE 流式对话（POST /api/agent/chat）。
- * 按 `data: <JSON>\n\n` 逐条回调 `onEvent`，遇到网络/HTTP 错返回 `{ ok: false, code, message }`。
- *
- * 请求体除对话历史外还带：
- *  - `locale`：UI 语言（摘要 / 澄清问题用哪种语言写）；
-/**
  * Vast.ai 主机选择器实时预览（POST /api/vast/preview，只读）。
  *
  * 入参偏好 / 预算 / 使用时长 / 模型；返回 Top-K 候选与空池反推预算。
@@ -655,6 +649,12 @@ export function previewVastHosts(input = {}) {
   return request(path, { method: 'POST', body: JSON.stringify(body) })
 }
 
+/**
+ * 创作 Agent SSE 流式对话（POST /api/agent/chat）。
+ * 按 `data: <JSON>\n\n` 逐条回调 `onEvent`，遇到网络/HTTP 错返回 `{ ok: false, code, message }`。
+ *
+ * 请求体除对话历史外还带：
+ *  - `locale`：UI 语言（摘要 / 澄清问题用哪种语言写）；
  *  - `presetId` / `cfg`：当前模型与 CFG（决定负向词能力说明与本地兜底口径）；
  *  - `stage`：舞台选中图摘要（`imagePath` / `presetId` / 宽高 / seed / prompt），
  *    让「把当前这张图…」这类指令有明确对象。

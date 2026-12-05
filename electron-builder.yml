@@ -5,7 +5,8 @@
 #    也必须以真实文件路径被读取/上传，打进 asar 后无法直接使用；
 #  - files 用白名单，只带运行必需目录（源码、测试、文档、构建脚本不进安装包）；
 #  - 图标资产由 tools/build-icons.py 生成：icon.ico（Windows 16~256）、
-#    icon.icns（macOS 16~1024）、icon.png（1024，托盘与 Linux/macOS 兜底）。
+#    icon.icns（macOS 16~1024）、icon.png（1024，窗口与 Linux/macOS 兜底）、
+#    tray/（系统托盘专用小尺寸位图与 macOS 菜单栏模板图）。
 
 appId: com.nanxfu.aigcstudio
 productName: AIGC Studio
@@ -36,6 +37,7 @@ files:
   - package.json
   - build/icon.png
   - build/icon.ico
+  - build/tray/**
   - electron/**
   - server/**
   - shared/**

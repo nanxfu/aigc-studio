@@ -75,6 +75,11 @@ jobs:
           npm run models:check
           npm run contract:check
 
+      - name: Check icon assets
+        # 安装包 / 窗口 / 托盘三层图标必须同源生成：build/icon.* 与 build/tray/* 缺失或尺寸表
+        # 漂移时这里直接失败，避免「托盘是个小 A、安装包是另一张图」这类不一致再回到产物里。
+        run: npm run icons:check
+
       - name: Lint Python (Ruff)
         run: npm run lint:py
 

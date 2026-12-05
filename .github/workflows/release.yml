@@ -62,6 +62,10 @@ jobs:
             node tools/check-release-version.mjs
           fi
 
+      - name: Check icon assets
+        # 发布前再校验一次图标：安装包 / 窗口 / 托盘三层同源，缺资产就不出品。
+        run: npm run icons:check
+
       - name: Contract tests
         run: npm run test:contract
 

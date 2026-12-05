@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成应用图标资产（build/icon.png / icon.ico / icon.icns）。
+"""生成应用图标资产（build/icon.* 与 build/tray/*）。
 
 设计采用「暗房光桌 · 裁切 A 与安全灯点」方案（对齐工作室黑白灰 + #E6613E 视觉语言）：
 墨黑渐变圆角磁贴（#19191D → #101013）+ 细微倒角高光框 + 两页斜切相纸构成的几何「A」
@@ -7,12 +7,14 @@
 
 使用参数化矢量坐标在 4× 超采样下重绘并 LANCZOS 降采样，产出：
 
-  build/icon.png   1024×1024  PNG（macOS / Linux 打包与运行时托盘图标源）
+  build/icon.png   1024×1024  PNG（macOS / Linux 打包与窗口图标源）
   build/icon.ico   16/24/32/48/64/128/256 多尺寸 Windows 图标（NSIS 与窗口图标）
   build/icon.icns  16/32/64/128/256/512/1024 多尺寸 macOS 图标
+  build/tray/tray-{16,20,24,32}.png  系统托盘彩色位图（同一母版为小尺寸做光学补偿）
+  build/tray/trayTemplate{,@2x}.png   macOS 菜单栏模板图（单色，跟随菜单栏亮暗）
 
 用法：
-  python tools/build-icons.py           # 重新生成三份资产
+  python tools/build-icons.py           # 重新生成全部资产
   python tools/build-icons.py --check    # 只校验现有资产（尺寸 / 尺寸表 / 无缺失）
   python tools/build-icons.py --sync-site  # 同步生成官网 site/public/assets/logo.png
 
@@ -78,13 +80,34 @@ ICNS_SIZES = [16, 32, 64, 128, 256, 512, 1024]
 # ICNS 类型码（PNG 数据）。ic07~ic10 已是 128~1024，icp4~icp6 覆盖小图标。
 ICNS_TYPES = {16: b"icp4", 32: b"icp5", 64: b"icp6", 128: b"ic07", 256: b"ic08", 512: b"ic09", 1024: b"ic10"}
 
+# ---- 托盘图标：独立的小尺寸母版 ----
+# 安装包 / 窗口图标在 128~1024 下阅读；系统托盘只有 16~32 物理像素。把 1024 母版直接缩小，
+# 「A」的笔画会细到发灰、安全灯点糊成一粒脏点，和安装包图标看起来像两个东西。
+# 这里按同一套几何参数重画一版托盘母版：更少留白、A 略放大、灯点更饱满、倒角框提到 18%
+# 白（深色任务栏上仍能看出磁贴边缘），再由它派生 16/20/24/32 与 macOS 模板图。
+TRAY_DIR = BUILD_DIR / "tray"
+TRAY_MARGIN = 44
+TRAY_RADIUS = 190
+TRAY_A_SCALE = 1.06
+TRAY_DOT_CENTER = (742, 272)
+TRAY_DOT_RADIUS = 62
+TRAY_RIM_COLOR = (255, 255, 255, 46)
+TRAY_RIM_STROKE = 10
+TRAY_SIZES = [16, 20, 24, 32]
 
-def diagonal_gradient_layer(size: int, c_from: tuple[int, int, int], c_to: tuple[int, int, int]) -> Image.Image:
+
+def diagonal_gradient_layer(
+    size: int,
+    c_from: tuple[int, int, int],
+    c_to: tuple[int, int, int],
+    margin: int = MARGIN,
+    tile: int = TILE,
+) -> Image.Image:
     """按 (x + y) 对角线生成线性渐变；t=0 在磁贴左上角，t=1 在右下角。"""
     small = 256
     step = size / small
-    span = 2 * TILE * SS
-    x0 = MARGIN * SS
+    span = 2 * tile * SS
+    x0 = margin * SS
     layer = Image.new("RGB", (small, small))
     px = layer.load()
     for y in range(small):
@@ -113,8 +136,8 @@ def vertical_gradient_layer(size: int, c_from: tuple[int, int, int], c_to: tuple
     return strip.resize((size, size), Image.BILINEAR)
 
 
-def rounded_mask(box, radius: int) -> Image.Image:
-    mask = Image.new("L", (CANVAS * SS, CANVAS * SS), 0)
+def rounded_mask(box, radius: int, size: int = CANVAS * SS) -> Image.Image:
+    mask = Image.new("L", (size, size), 0)
     ImageDraw.Draw(mask).rounded_rectangle(box, radius=radius, fill=255)
     return mask
 
@@ -123,30 +146,46 @@ def scale_poly(points: list[tuple[int, int]], factor: int) -> list[tuple[int, in
     return [(x * factor, y * factor) for x, y in points]
 
 
-def render_master() -> Image.Image:
-    """在 SS 倍画布上绘制母图，降采样到 1024。"""
+def render_tile(
+    *,
+    margin: int,
+    radius: int,
+    rim_color: tuple[int, int, int, int],
+    rim_stroke: int,
+    a_scale: float,
+    dot_center: tuple[int, int],
+    dot_radius: int,
+) -> Image.Image:
+    """按给定几何参数在 SS 倍画布上绘制母图，降采样到 1024。
+
+    安装包图标与托盘图标共用这一套形状，只是小尺寸母版把留白收紧、A 放大、灯点加大、
+    倒角框加亮——同一枚图标，为不同像素尺寸做光学补偿，而不是两套设计。
+    """
     size = CANVAS * SS
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    tile_grad = diagonal_gradient_layer(size, TILE_GRADIENT_FROM, TILE_GRADIENT_TO).convert("RGBA")
+    tile = CANVAS - margin * 2
+    tile_grad = diagonal_gradient_layer(
+        size, TILE_GRADIENT_FROM, TILE_GRADIENT_TO, margin=margin, tile=tile
+    ).convert("RGBA")
 
-    x0, y0 = MARGIN * SS, MARGIN * SS
-    tile_box = (x0, y0, x0 + TILE * SS - 1, y0 + TILE * SS - 1)
-    canvas.paste(tile_grad, (0, 0), rounded_mask(tile_box, TILE_RADIUS * SS))
+    x0, y0 = margin * SS, margin * SS
+    tile_box = (x0, y0, x0 + tile * SS - 1, y0 + tile * SS - 1)
+    canvas.paste(tile_grad, (0, 0), rounded_mask(tile_box, radius * SS, size))
 
     # 细微倒角高光边框，保证在深色任务栏/暗房背景上也有清晰边缘
-    rim_inset = (RIM_STROKE // 2) * SS
+    rim_inset = (rim_stroke // 2) * SS
     rim_box = (
         x0 + rim_inset,
         y0 + rim_inset,
-        x0 + TILE * SS - 1 - rim_inset,
-        y0 + TILE * SS - 1 - rim_inset,
+        x0 + tile * SS - 1 - rim_inset,
+        y0 + tile * SS - 1 - rim_inset,
     )
     rim_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     ImageDraw.Draw(rim_layer).rounded_rectangle(
         rim_box,
-        radius=(TILE_RADIUS - RIM_STROKE // 2) * SS,
-        outline=RIM_COLOR,
-        width=RIM_STROKE * SS,
+        radius=max(0, (radius - rim_stroke // 2) * SS),
+        outline=rim_color,
+        width=rim_stroke * SS,
     )
     canvas = Image.alpha_composite(canvas, rim_layer)
 
@@ -154,18 +193,53 @@ def render_master() -> Image.Image:
     paper_grad = vertical_gradient_layer(size, PAPER_TOP, PAPER_BOTTOM, PAPER_GRADIENT_Y0, PAPER_GRADIENT_Y1).convert("RGBA")
     paper_mask = Image.new("L", (size, size), 0)
     mask_draw = ImageDraw.Draw(paper_mask)
-    mask_draw.polygon(scale_poly(LEFT_WING_POLY, SS), fill=255)
-    mask_draw.polygon(scale_poly(RIGHT_LEG_POLY, SS), fill=255)
+    # 坐标先在 1024 设计空间里以中心缩放，再乘超采样倍数落到 mask 画布上。
+    center = CANVAS / 2
+    # 以画布中心为原点缩放 A：小尺寸母版只放大字形，不改变斜切角度与相纸构图。
+    def scale_about_center(points: list[tuple[int, int]]) -> list[tuple[float, float]]:
+        return [
+            (((x - center) * a_scale + center) * SS, ((y - center) * a_scale + center) * SS)
+            for x, y in points
+        ]
+
+    mask_draw.polygon(scale_about_center(LEFT_WING_POLY), fill=255)
+    mask_draw.polygon(scale_about_center(RIGHT_LEG_POLY), fill=255)
     canvas.paste(paper_grad, (0, 0), paper_mask)
 
     # 暗房安全灯校准点
     dot_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    dx, dy = SAFELIGHT_CENTER[0] * SS, SAFELIGHT_CENTER[1] * SS
-    dr = SAFELIGHT_RADIUS * SS
+    dx, dy = dot_center[0] * SS, dot_center[1] * SS
+    dr = dot_radius * SS
     ImageDraw.Draw(dot_layer).ellipse((dx - dr, dy - dr, dx + dr - 1, dy + dr - 1), fill=SAFELIGHT_COLOR)
     canvas = Image.alpha_composite(canvas, dot_layer)
 
     return canvas.resize((CANVAS, CANVAS), Image.LANCZOS)
+
+
+def render_master() -> Image.Image:
+    """安装包 / 窗口图标母版（1024）：标准留白与倒角框。"""
+    return render_tile(
+        margin=MARGIN,
+        radius=TILE_RADIUS,
+        rim_color=RIM_COLOR,
+        rim_stroke=RIM_STROKE,
+        a_scale=1.0,
+        dot_center=SAFELIGHT_CENTER,
+        dot_radius=SAFELIGHT_RADIUS,
+    )
+
+
+def render_tray_master() -> Image.Image:
+    """托盘图标母版（1024）：收紧留白、放大 A 与灯点、加亮倒角框。"""
+    return render_tile(
+        margin=TRAY_MARGIN,
+        radius=TRAY_RADIUS,
+        rim_color=TRAY_RIM_COLOR,
+        rim_stroke=TRAY_RIM_STROKE,
+        a_scale=TRAY_A_SCALE,
+        dot_center=TRAY_DOT_CENTER,
+        dot_radius=TRAY_DOT_RADIUS,
+    )
 
 
 def render_size(master: Image.Image, size: int) -> Image.Image:
@@ -192,6 +266,36 @@ def render_tray_data_url(master: Image.Image, size: int = 64) -> str:
     buf = io.BytesIO()
     render_size(master, size).save(buf, format="PNG", optimize=True)
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def render_tray_glyph_master() -> Image.Image:
+    """macOS 菜单栏模板图母版：只画 A 与安全灯点，不带磁贴底色。
+
+    模板图会被系统按亮/暗菜单栏重新上色（必须纯黑 + 透明）。保留磁贴会得到一块实心方块，
+    因此这里只画字形，并把 A 与灯点的比例按小尺寸补偿放大。
+    """
+    size = CANVAS * SS
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    mask = Image.new("L", (size, size), 0)
+    mask_draw = ImageDraw.Draw(mask)
+    center = CANVAS / 2
+    glyph_scale = 1.16
+
+    def scaled(points: list[tuple[int, int]]) -> list[tuple[float, float]]:
+        return [
+            (((x - center) * glyph_scale + center) * SS, ((y - center) * glyph_scale + center) * SS)
+            for x, y in points
+        ]
+
+    mask_draw.polygon(scaled(LEFT_WING_POLY), fill=255)
+    mask_draw.polygon(scaled(RIGHT_LEG_POLY), fill=255)
+    dx, dy = TRAY_DOT_CENTER[0] * SS, TRAY_DOT_CENTER[1] * SS
+    dr = (TRAY_DOT_RADIUS + 6) * SS
+    mask_draw.ellipse((dx - dr, dy - dr, dx + dr - 1, dy + dr - 1), fill=255)
+
+    black = Image.new("RGBA", (size, size), (0, 0, 0, 255))
+    canvas.paste(black, (0, 0), mask)
+    return canvas.resize((CANVAS, CANVAS), Image.LANCZOS)
 
 
 def ico_entries(path: Path) -> list[int]:
@@ -230,6 +334,22 @@ def build(sync_site: bool = False) -> int:
     print(f"已生成 {png.relative_to(ROOT)}（{CANVAS}×{CANVAS}）")
     print(f"已生成 {ico.relative_to(ROOT)}（{ico_entries(ico)}）")
     print(f"已生成 {icns.relative_to(ROOT)}（{icns_entries(icns)}）")
+
+    # 托盘：彩色小尺寸母版 + macOS 单色模板图。系统托盘不读打包图标，必须单独出资产。
+    tray_master = render_tray_master()
+    TRAY_DIR.mkdir(parents=True, exist_ok=True)
+    tray_png = TRAY_DIR / "tray.png"
+    tray_master.save(tray_png, format="PNG", optimize=True)
+    for size in TRAY_SIZES:
+        render_size(tray_master, size).save(TRAY_DIR / f"tray-{size}.png", format="PNG", optimize=True)
+    glyph = render_tray_glyph_master()
+    # macOS 模板图按 pt 命名：1x = 16pt，@2x = 32px；系统按菜单栏亮暗重新上色。
+    for size, suffix in ((16, ''), (32, '@2x')):
+        render_size(glyph, size).save(
+            TRAY_DIR / f"trayTemplate{suffix}.png", format="PNG", optimize=True
+        )
+    print(f"已生成 {tray_png.relative_to(ROOT)}（托盘中/大尺寸 + macOS 模板图）")
+
     if sync_site:
         SITE_LOGO_PATH.parent.mkdir(parents=True, exist_ok=True)
         master.save(SITE_LOGO_PATH, format="PNG", optimize=True)
@@ -272,6 +392,24 @@ def check() -> int:
             ok = False
         else:
             print(f"PASS {icns.relative_to(ROOT)}：{entries}")
+
+    # 托盘资产：彩色图 + 模板图都要在，且尺寸表完整（漏一个尺寸会让某些 DPI 下拉糊）。
+    tray_png = TRAY_DIR / "tray.png"
+    if not tray_png.exists():
+        print(f"缺少 {tray_png.relative_to(ROOT)}（运行 python tools/build-icons.py 生成）")
+        ok = False
+    else:
+        missing = [s for s in TRAY_SIZES if not (TRAY_DIR / f"tray-{s}.png").exists()]
+        if missing:
+            print(f"缺少托盘尺寸 {missing}")
+            ok = False
+        else:
+            print(f"PASS {tray_png.relative_to(ROOT)}：{TRAY_SIZES}")
+    for name in ("trayTemplate.png", "trayTemplate@2x.png"):
+        path = TRAY_DIR / name
+        if not path.exists():
+            print(f"缺少 {path.relative_to(ROOT)}（macOS 菜单栏模板图）")
+            ok = False
     return 0 if ok else 1
 
 
@@ -279,7 +417,7 @@ def main(argv: list[str]) -> int:
     if "--check" in argv:
         return check()
     if "--tray-data-url" in argv:
-        print(render_tray_data_url(render_master()))
+        print(render_tray_data_url(render_tray_master()))
         return 0
     return build(sync_site="--sync-site" in argv)
 

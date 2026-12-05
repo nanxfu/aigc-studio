@@ -36,7 +36,7 @@ import { createLogger, initShellLogger } from './logger.mjs'
 import { registerNativeBridge, showDesktopNotification } from './native-bridge.mjs'
 import { DEFAULT_STOP_TIMEOUT_MS, ServerHost } from './server-host.mjs'
 import { createSmokeRunner } from './smoke-runner.mjs'
-import { createAppIcon, createTray, isSessionActive } from './tray.mjs'
+import { createTray, createWindowIcon, isSessionActive } from './tray.mjs'
 import { createUpdater } from './updater.mjs'
 import { resolveInstallForm } from './updater/policy.mjs'
 import { broadcastUpdaterState, registerUpdaterIpc } from './updater/ipc.mjs'
@@ -397,6 +397,9 @@ function buildServerEnv({ port, token }) {
     ...(app.isPackaged ? { AIGC_STUDIO_BUNDLED_SD_DIR: join(process.resourcesPath, 'local-gpu') } : {}),
     // 开发态（Vite 5173 页面）放宽 Origin 校验，排障时渲染进程可能直连本地服务。
     AIGC_STUDIO_DEV: process.env.AIGC_STUDIO_DEV ?? (loadMode === 'dev-server' ? '1' : '0'),
+    // 未打包运行（npm run dev / npx electron .）一律不上报匿名遥测：本机重复启动与
+    // 半成品任务会污染生产 D1 的真实用户分布；打包安装版才计入统计。本地账本不受影响。
+    AIGC_STUDIO_TELEMETRY_DISABLED: process.env.AIGC_STUDIO_TELEMETRY_DISABLED ?? (app.isPackaged ? '0' : '1'),
     // NSIS 安装态：更新由主进程 electron-updater 独占，服务端只读检查器不再发请求。
     ...(updatePolicy?.canAutoUpdate ? { AIGC_STUDIO_UPDATE_OWNER: 'electron' } : {}),
     ...(credentialKey ? { AIGC_STUDIO_CREDENTIAL_KEY: credentialKey } : {}),
@@ -612,7 +615,7 @@ function createMainWindow(options = {}) {
     title: 'AIGC Studio',
     backgroundColor: '#0b0d12',
     autoHideMenuBar: true,
-    icon: createAppIcon(),
+    icon: createWindowIcon(),
     // 交通灯垂直对齐 58px 顶栏的中心（tab 区 18px 外壳留白 + 29px 半高 - 8px 半高）。
     ...(isMac
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 38 } }

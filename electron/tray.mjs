@@ -5,9 +5,11 @@
  * 避免用户误关窗口导致 Kaggle/Colab 挂机空烧配额；托盘同时提供只读算力状态
  * 与「彻底退出」入口。
  *
- * 图标不依赖外部资源：内嵌 64×64 的 base64 PNG（墨黑圆角方块 + 裁切白「A」+ 安全灯红点），
- * 打包后（asar:false）与开发态都能直接创建 nativeImage；优先读 build/icon.png，
- * 缺失时退回下列与当前主图标同源的内置数据 URL。
+ * 图标分两级：
+ *  - 窗口图标读 build/icon.png（1024）与 build/icon.ico（多尺寸）；
+ *  - 托盘图标读 build/tray/ 下的小尺寸母版（16/20/24/32 + macOS 模板图），
+ *    由 tools/build-icons.py 与安装包图标同源生成；
+ * 两者都带回退的内置数据 URL，保证打包漏文件时托盘不会空白。
  */
 
 import { existsSync } from 'node:fs'
@@ -21,7 +23,18 @@ import { resolveShellLang, shellText } from './i18n.mjs'
 import { createLogger } from './logger.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const ICON_PNG_PATH = join(dirname(__dirname), 'build', 'icon.png')
+const BUILD_DIR = join(dirname(__dirname), 'build')
+const ICON_PNG_PATH = join(BUILD_DIR, 'icon.png')
+const ICON_ICO_PATH = join(BUILD_DIR, 'icon.ico')
+const TRAY_DIR = join(BUILD_DIR, 'tray')
+
+/** 托盘位图按 Windows DPI 档位提供多表示：100% / 125% / 150% / 200%。 */
+const TRAY_REPRESENTATIONS = [
+  { file: 'tray-16.png', scaleFactor: 1 },
+  { file: 'tray-20.png', scaleFactor: 1.25 },
+  { file: 'tray-24.png', scaleFactor: 1.5 },
+  { file: 'tray-32.png', scaleFactor: 2 },
+]
 
 /** 64×64 RGBA PNG：墨黑渐变圆角方块 + 裁切白 A 字 + #E6613E 安全灯点（与 build/icon.png 同源）。 */
 const APP_ICON_DATA_URL =
@@ -99,6 +112,65 @@ export function createAppIcon(size = 64) {
 }
 
 /**
+ * BrowserWindow 图标：Windows 传 .ico 让系统按 DPI/位置挑 16~256 的原生尺寸，
+ * 比把 1024 PNG 缩放更锐利；其余平台用 PNG。缺失时回退 createAppIcon()。
+ */
+export function createWindowIcon() {
+  // Windows 直接给 .ico 路径：Chromium 会按窗口/任务栏 DPI 挑 16~256 的原生帧，
+  // 比先读成单帧 NativeImage 再缩放更锐利。
+  if (process.platform === 'win32' && existsSync(ICON_ICO_PATH)) return ICON_ICO_PATH
+  try {
+    if (existsSync(ICON_PNG_PATH)) {
+      const loaded = nativeImage.createFromPath(ICON_PNG_PATH)
+      if (!loaded.isEmpty()) return loaded
+    }
+  } catch {}
+  return createAppIcon()
+}
+
+/**
+ * 托盘图标：读 build/tray/ 的小尺寸母版，按 DPI 档位附加多表示。
+ * macOS 用模板图（单色，跟随菜单栏亮暗）；模板图缺失时退回彩色小图。
+ */
+export function createTrayIcon(options = {}) {
+  const platform = options.platform ?? process.platform
+  const load = (name) => {
+    try {
+      const path = join(TRAY_DIR, name)
+      if (!existsSync(path)) return null
+      const image = nativeImage.createFromPath(path)
+      return image.isEmpty() ? null : image
+    } catch {
+      return null
+    }
+  }
+
+  if (platform === 'darwin') {
+    const template = load('trayTemplate.png')
+    if (template) {
+      // 模板图按 16pt 声明，Retina 用 @2x 表示补齐；系统据此按菜单栏亮暗重新上色。
+      const retina = load('trayTemplate@2x.png')
+      if (retina) template.addRepresentation({ scaleFactor: 2, dataURL: retina.toDataURL() })
+      template.setTemplateImage(true)
+      return template
+    }
+  }
+
+  const base = load('tray-16.png')
+  if (!base) {
+    // 打包漏了 tray/ 时退回旧的内联 64px，避免托盘空白。
+    return createAppIcon(16)
+  }
+  // 同一张图带多档表示，系统按任务栏 DPI 自动挑最接近的原生尺寸，避免 100%~200% 缩放发虚。
+  for (const entry of TRAY_REPRESENTATIONS) {
+    if (entry.file === 'tray-16.png') continue
+    const image = load(entry.file)
+    if (image) base.addRepresentation({ scaleFactor: entry.scaleFactor, dataURL: image.toDataURL() })
+  }
+  return base
+}
+
+/**
  * 创建托盘并返回控制器。
  *
  * @param {object} options
@@ -115,8 +187,7 @@ export function createTray(options = {}) {
 
   let tray
   try {
-    // Windows 托盘按 16×16 逻辑尺寸显示；给 16 再让系统按 DPI 缩放，避免图标过大。
-    tray = new Tray(createAppIcon(16))
+    tray = new Tray(createTrayIcon())
   } catch (error) {
     log.error('创建系统托盘失败（窗口功能不受影响）', error)
     return null

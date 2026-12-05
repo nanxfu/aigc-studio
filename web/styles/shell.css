@@ -160,10 +160,8 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
-  color: var(--ofs-accent-ink);
-  background: var(--ofs-accent-grad);
-  box-shadow: var(--ofs-shadow-accent);
+  /* 图标自带墨黑磁贴与倒角边，这里只做承载：不再叠加第二层底色/投影。 */
+  border-radius: 7px;
   transition: transform var(--ofs-time-control) var(--ofs-ease-spring), box-shadow var(--ofs-time-control) ease;
 }
 
@@ -178,6 +176,10 @@
 }
 
 .ofs-brand-mark svg {
+  display: block;
+  /* 让磁贴铺满 30px 容器：与安装包图标同一视觉边距，而不是缩成内嵌小徽章。 */
+  width: 100%;
+  height: 100%;
   transition: transform var(--ofs-time-feedback) var(--ofs-ease-spring);
 }
 
@@ -186,7 +188,7 @@
 }
 
 .ofs-brand:hover .ofs-brand-mark svg {
-  transform: rotate(-6deg) scale(1.06);
+  transform: scale(1.04);
 }
 
 .ofs-brand:hover .ofs-brand-mark::after {
