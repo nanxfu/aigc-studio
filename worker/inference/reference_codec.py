@@ -95,7 +95,14 @@ def _coerce_strength(value, *, limits_for, has_mask: bool = False) -> float:  # 
     return round(min(max(number, low), high), 4)
 
 
-def _open_image_header(image_bytes: bytes, *, formats, label: str, min_edge: int = 0):  # noqa: ANN202
+def _open_image_header(
+    image_bytes: bytes,
+    *,
+    formats,
+    label: str,
+    min_edge: int = 0,
+    min_short_edge: int = 0,
+):  # noqa: ANN202
     """只读图片头部：校验容器格式与可选的最小长边，返回未 load 的 PIL Image。
 
     调用方负责 ``close()``。这里不解码像素，因此提交期就能把「看头部即可发现」的问题
@@ -119,6 +126,11 @@ def _open_image_header(image_bytes: bytes, *, formats, label: str, min_edge: int
         image.close()
         raise RequestError(f"{label}必须是 {expected}（收到 {image_format or '未知格式'}）")
     width, height = image.size
+    if min_short_edge > 0 and (width < min_short_edge or height < min_short_edge):
+        image.close()
+        raise RequestError(
+            f"{label}尺寸过小（{width}x{height}），宽和高都至少需要 {min_short_edge}px"
+        )
     if min_edge > 0 and max(width, height) < min_edge:
         image.close()
         raise RequestError(f"{label}长边至少 {min_edge}px（收到 {width}x{height}）")
@@ -338,6 +350,7 @@ def parse_control_spec(raw, *, limits_for) -> dict | None:  # noqa: ANN001
         formats=REFERENCE_IMAGE_FORMATS,
         label="ControlNet 控制图",
         min_edge=min_edge,
+        min_short_edge=min_edge,
     )
     try:
         width, height = image.size
@@ -406,11 +419,13 @@ def decode_control_image(control: dict, *, limits_for) -> object:  # noqa: ANN00
     if not isinstance(data, (bytes, bytearray)) or not data:
         raise RequestError("ControlNet 控制图数据缺失，无法解码")
     limits = limits_for("control")
+    min_edge = int(limits.get("minEdge") or 0)
     image = _decode_image_payload(
         bytes(data),
         label="ControlNet 控制图",
         max_edge=int(limits.get("maxEdge") or 0),
-        min_edge=int(limits.get("minEdge") or 0),
+        min_edge=min_edge,
+        min_short_edge=min_edge,
     )
     mode = control.get("mode")
     # 只对线稿/涂鸦按 invert 还原极性；canny 与 depth 都不参与反转。
@@ -469,7 +484,9 @@ def parse_upscale_reference(raw, *, limits_for) -> dict:  # noqa: ANN001
     return {"image_bytes": data, "width": width, "height": height}
 
 
-def _decode_image_payload(data: bytes, *, label: str, max_edge: int, min_edge: int = 0):  # noqa: ANN202
+def _decode_image_payload(
+    data: bytes, *, label: str, max_edge: int, min_edge: int = 0, min_short_edge: int = 0
+):  # noqa: ANN202
     """执行期完整解码一张图片一次：转 RGB，长边超过 ``max_edge`` 时等比 LANCZOS 缩小。
 
     参考图（单图垫图）与原生参考图列表共用同一套解码口径：提交期只读过图片头，这里才真正
@@ -477,7 +494,11 @@ def _decode_image_payload(data: bytes, *, label: str, max_edge: int, min_edge: i
     原始尺寸挂在 ``_imagen_source_size`` 上，供 run_task 打「原尺寸 → 送入尺寸」日志。
     """
     image = _open_image_header(
-        bytes(data), formats=REFERENCE_IMAGE_FORMATS, label=label, min_edge=min_edge
+        bytes(data),
+        formats=REFERENCE_IMAGE_FORMATS,
+        label=label,
+        min_edge=min_edge,
+        min_short_edge=min_short_edge,
     )
     source_size = image.size
     try:
