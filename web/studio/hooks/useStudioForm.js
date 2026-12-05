@@ -39,7 +39,7 @@ import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
 import { normalizeHiresFix } from '../../../shared/hires-fix.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 
-import { enhancePromptRequest, previewRuntimePlan } from '../../api/resources.js'
+import { previewRuntimePlan } from '../../api/resources.js'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
 import { formatText } from '../../logic/format.js'
 import {
@@ -77,7 +77,6 @@ import {
   negativeLayersPatch,
   negativePromptOf,
   resolveNegativeLayers,
-  translateOutcomeOf,
 } from '../../logic/prompt.js'
 import {
   referenceAdd,
@@ -111,17 +110,9 @@ import {
   isControlImageSource,
   supportsControlNetOf,
 } from '../../logic/control.js'
-import {
-  collectSelectedTweaks,
-  isRefineApplied,
-  markAppliedRefineOptions,
-  normalizeRefineGroups,
-  refineSeparator,
-  toggleRefineSelection,
-  toggleRefineTerm,
-} from '../../logic/refine.js'
 import { DEFAULT_RATIOS, ratioToSize } from '../presets.js'
 import { matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
+import { usePromptRefine } from './usePromptRefine.js'
 
 const EMPTY_FORM = {
   prompt: '',
@@ -251,14 +242,6 @@ export function useStudioForm({
     [],
   )
   const [form, setForm] = React.useState(() => restoredSession.form)
-  const [refineGroups, setRefineGroups] = React.useState([])
-  const [refineSource, setRefineSource] = React.useState('')
-  const [refineOriginPrompt, setRefineOriginPrompt] = React.useState('')
-  const [refineSelectedIds, setRefineSelectedIds] = React.useState([])
-  const [refineNotice, setRefineNotice] = React.useState(null)
-  const [enhancing, setEnhancing] = React.useState(false)
-  const [mergingRefine, setMergingRefine] = React.useState(false)
-  const [translating, setTranslating] = React.useState(false)
   const [runtimeSizePolicy, setRuntimeSizePolicy] = React.useState(null)
   // 干净基准快照、参数来源作品、多作品表单草稿表与空白画布草稿统一由 studioTransition 恢复。
   const [cleanBaseline, setCleanBaseline] = React.useState(() => restoredSession.cleanBaseline)
@@ -271,12 +254,15 @@ export function useStudioForm({
   // 事件回调里要读最新表单（不依赖渲染闭包），异步动作与快照计算都用它。
   const formRef = React.useRef(form)
   formRef.current = form
-  const refineOriginPromptRef = React.useRef(refineOriginPrompt)
-  refineOriginPromptRef.current = refineOriginPrompt
-  const refineGroupsRef = React.useRef(refineGroups)
-  refineGroupsRef.current = refineGroups
-  const refineSelectedIdsRef = React.useRef(refineSelectedIds)
-  refineSelectedIdsRef.current = refineSelectedIds
+  const { clearRefineState, ...refineApi } = usePromptRefine({
+    t,
+    isEn,
+    alive,
+    ui,
+    formPrompt: form.prompt,
+    formRef,
+    patchForm,
+  })
   const cleanBaselineRef = React.useRef(cleanBaseline)
   cleanBaselineRef.current = cleanBaseline
   /** 表单 updater 是纯函数：只登记待同步的干净基准，真正 setState 放到提交后的 effect。 */
@@ -477,18 +463,6 @@ export function useStudioForm({
     cleanBaselineRef.current = pending
     setCleanBaseline(pending)
   }, [form])
-
-  /** 清空润色关联态（切换作品 / 新建创作 / 切换工作区时一并清理）。 */
-  function clearRefineState() {
-    refineOriginPromptRef.current = ''
-    refineGroupsRef.current = []
-    refineSelectedIdsRef.current = []
-    setRefineGroups([])
-    setRefineSource('')
-    setRefineOriginPrompt('')
-    setRefineSelectedIds([])
-    setRefineNotice(null)
-  }
 
   /** 表单补丁统一入口：负向层数据与展示文本在这里保持同步。 */
   function patchForm(partial) {
@@ -1324,184 +1298,6 @@ export function useStudioForm({
     })
   }
 
-  function dismissRefineNotice() {
-    setRefineNotice(null)
-  }
-
-  async function enhance(options = {}) {
-    if (enhancing || mergingRefine) return
-    const action = options && options.action === 'refresh' ? 'refresh' : 'initial'
-    const currentPrompt = formRef.current.prompt
-    if (!currentPrompt.trim()) {
-      ui.showToast(t('studio.promptHint'))
-      return
-    }
-    setRefineNotice(null)
-    setEnhancing(true)
-    try {
-      const result = await alive(enhancePromptRequest({
-        prompt: currentPrompt,
-        presetId: formRef.current.presetId,
-        cfg: formRef.current.cfg,
-        locale: isEn ? 'en' : 'zh',
-        action,
-      }))
-      if (!result) return
-      if (!result.ok) {
-        ui.fail(result.code, result.message)
-        return
-      }
-      const data = result.data || {}
-      if (data.note === 'llm_unconfigured') {
-        setRefineNotice({ kind: 'unconfigured', anchor: 'enhance' })
-        return
-      }
-      if (data.source !== 'model') {
-        ui.showToast(t(data.note === 'llm_content_filter' ? 'studio.enhance.contentFilter' : 'studio.enhance.unavailable'))
-        return
-      }
-      const groups = normalizeRefineGroups(data.groups)
-      const rewritten = typeof data.prompt === 'string' ? data.prompt.trim() : ''
-      if (action !== 'refresh' && !refineOriginPromptRef.current) {
-        refineOriginPromptRef.current = currentPrompt
-        setRefineOriginPrompt(currentPrompt)
-      }
-      if (action !== 'refresh' && rewritten) {
-        patchForm({ prompt: rewritten })
-      }
-      refineGroupsRef.current = groups
-      refineSelectedIdsRef.current = []
-      setRefineGroups(groups)
-      setRefineSource('model')
-      setRefineSelectedIds([])
-    } finally {
-      // 卸载时 alive 返回 null 会提前 return，这里保证按钮的 loading 状态一定复位。
-      setEnhancing(false)
-    }
-  }
-
-  /**
-   * 一键英译：把当前提示词交给宿主模型翻译。
-   *
-   * `note='llm_unconfigured'` 弹出引导去设置的气泡框；其余本地降级按「未翻译」提示，不改表单。
-   */
-  async function translate() {
-    if (translating || enhancing || mergingRefine) return
-    const currentPrompt = formRef.current.prompt
-    if (!currentPrompt.trim()) {
-      ui.showToast(t('studio.promptHint'))
-      return
-    }
-    setRefineNotice(null)
-    setTranslating(true)
-    try {
-      const result = await alive(enhancePromptRequest({
-        prompt: currentPrompt,
-        presetId: formRef.current.presetId,
-        locale: isEn ? 'en' : 'zh',
-        mode: 'translate',
-      }))
-      if (!result) return
-      if (!result.ok) {
-        ui.fail(result.code, result.message)
-        return
-      }
-      const outcome = translateOutcomeOf(result.data)
-      if (!outcome.ok) {
-        if (outcome.note === 'llm_unconfigured') {
-          setRefineNotice({ kind: 'unconfigured', anchor: 'translate' })
-          return
-        }
-        ui.showToast(t(outcome.note === 'llm_content_filter' ? 'studio.enhance.contentFilter' : 'studio.translate.local'))
-        return
-      }
-      patchForm({ prompt: outcome.prompt })
-      ui.showToast(t('studio.translate.done'))
-    } finally {
-      setTranslating(false)
-    }
-  }
-
-  /** 多选微调：点选/取消某个建议胶囊，只改勾选集合，不立刻改写提示词。 */
-  function toggleRefineOption(id) {
-    setRefineSelectedIds((prev) => {
-      const next = toggleRefineSelection(prev, id)
-      refineSelectedIdsRef.current = next
-      return next
-    })
-  }
-
-  /** 清空已勾选的微调方向。 */
-  function clearRefineSelection() {
-    refineSelectedIdsRef.current = []
-    setRefineSelectedIds([])
-  }
-
-  /** 将勾选的微调方向交给大模型语义揉合进当前提示词。 */
-  async function applyRefineTweaks() {
-    if (mergingRefine || enhancing) return
-    const selectedIds = refineSelectedIdsRef.current
-    const tweaks = collectSelectedTweaks(refineGroupsRef.current, selectedIds)
-    if (tweaks.length === 0) return
-    const currentPrompt = formRef.current.prompt
-    if (!currentPrompt.trim()) {
-      ui.showToast(t('studio.promptHint'))
-      return
-    }
-    setRefineNotice(null)
-    setMergingRefine(true)
-    try {
-      const result = await alive(enhancePromptRequest({
-        prompt: currentPrompt,
-        presetId: formRef.current.presetId,
-        cfg: formRef.current.cfg,
-        locale: isEn ? 'en' : 'zh',
-        action: 'merge',
-        tweaks,
-      }))
-      if (!result) return
-      if (!result.ok) {
-        ui.fail(result.code, result.message)
-        return
-      }
-      const data = result.data || {}
-      if (data.note === 'llm_unconfigured') {
-        setRefineNotice({ kind: 'unconfigured', anchor: 'enhance' })
-        return
-      }
-      const merged = typeof data.prompt === 'string' ? data.prompt.trim() : ''
-      if (data.source !== 'model' || !merged) {
-        ui.showToast(t('studio.enhance.unavailable'))
-        return
-      }
-      if (!refineOriginPromptRef.current) {
-        refineOriginPromptRef.current = currentPrompt
-        setRefineOriginPrompt(currentPrompt)
-      }
-      patchForm({ prompt: merged })
-      const nextGroups = markAppliedRefineOptions(refineGroupsRef.current, selectedIds)
-      refineGroupsRef.current = nextGroups
-      refineSelectedIdsRef.current = []
-      setRefineGroups(nextGroups)
-      setRefineSelectedIds([])
-    } finally {
-      setMergingRefine(false)
-    }
-  }
-
-  /** 一键还原到首次润色前的原文，并清理本轮润色状态。 */
-  function restoreRefineOrigin() {
-    const originText = refineOriginPromptRef.current
-    if (!originText) return
-    patchForm({ prompt: originText })
-    clearRefineState()
-  }
-
-  /** 旧短语拼接入口保留作纯兼容兜底。 */
-  function toggleRefine(term) {
-    patchForm({ prompt: toggleRefineTerm(form.prompt, term, refineSeparator(form.prompt)) })
-  }
-
   /** 灵感预设：提示词为空时直接填入（Rail 只在空提示词时展示这些入口）。 */
   function useInspiration(text) {
     const value = String(text ?? '').trim()
@@ -1653,29 +1449,7 @@ export function useStudioForm({
     applyCfg,
     resetSeed,
     applyIntent,
-    refineGroups: refineGroups.map((group) => ({
-      ...group,
-      options: group.options.map((option) => ({
-        ...option,
-        selected: refineSelectedIds.includes(option.id),
-        applied: Boolean(option.applied) || isRefineApplied(form.prompt, option.text),
-      })),
-    })),
-    refineSource,
-    refineOriginPrompt,
-    refineSelectedIds,
-    refineNotice,
-    dismissRefineNotice,
-    enhancing,
-    mergingRefine,
-    enhance,
-    translating,
-    translate,
-    toggleRefineOption,
-    clearRefineSelection,
-    applyRefineTweaks,
-    restoreRefineOrigin,
-    toggleRefine,
+    ...refineApi,
     useInspiration,
     applyInspirationItem,
   }
