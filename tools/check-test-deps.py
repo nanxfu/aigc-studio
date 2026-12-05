@@ -31,12 +31,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # (requirements 文件, 必须安装它的 workflow)
 SOURCES = [
-    (ROOT / "test" / "requirements-test.txt", "test/requirements-test.txt", ["ci.yml", "release.yml"]),
+    (
+        ROOT / "test" / "requirements-test.txt",
+        "test/requirements-test.txt",
+        ["ci.yml", "release.yml"],
+    ),
     (ROOT / "test" / "requirements-lint.txt", "test/requirements-lint.txt", ["ci.yml"]),
 ]
-WORKFLOWS = {
-    name: ROOT / ".github" / "workflows" / name for name in ("ci.yml", "release.yml")
-}
+WORKFLOWS = {name: ROOT / ".github" / "workflows" / name for name in ("ci.yml", "release.yml")}
 
 # `numpy==2.3.4` / `pillow==13.0.0` 这类精确锁定；允许分隔符两侧有空格。
 PIN_RE = re.compile(r"(?P<name>[A-Za-z0-9_.-]+)\s*==\s*(?P<version>[0-9][^\s;#]*)")
@@ -72,9 +74,18 @@ def read_pins(text: str) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="校验 Python 测试依赖在 requirements 与 workflows 间一致")
+    # Windows 的默认 stdout 编码是 cp1252（GitHub Actions 的 PowerShell 也一样），
+    # 直接 print 中文会抛 UnicodeEncodeError 让检查本身失败——把「校验通过」变成「CI 红」。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(
+        description="校验 Python 测试依赖在 requirements 与 workflows 间一致"
+    )
     parser.add_argument("--quiet", action="store_true", help="只输出失败项与结论")
-    parser.add_argument("--fix-preview", action="store_true", help="打印可直接粘贴的 requirements 文本")
+    parser.add_argument(
+        "--fix-preview", action="store_true", help="打印可直接粘贴的 requirements 文本"
+    )
     options = parser.parse_args(argv)
 
     for path in [source for source, _, _ in SOURCES]:
@@ -96,7 +107,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         for name, version in pins.items():
             if name in expected and expected[name] != version:
-                print(f"{path.relative_to(ROOT)}: {name} 与另一份 requirements 的版本冲突", file=sys.stderr)
+                print(
+                    f"{path.relative_to(ROOT)}: {name} 与另一份 requirements 的版本冲突",
+                    file=sys.stderr,
+                )
                 return 1
             expected[name] = version
             required_by.setdefault(name, []).extend(workflows)
@@ -120,14 +134,16 @@ def main(argv: list[str] | None = None) -> int:
             if name in direct:
                 # 行内锁定优先级最高：它若与单一来源冲突，必须报错，不能被 -r 引用掩盖。
                 if direct[name] != version:
-                    failures.append(f"{label}: {name} 的行内锁版本为 {direct[name]}，但 {source} 要求 {version}")
+                    failures.append(
+                        f"{label}: {name} 的行内锁版本为 {direct[name]}，但 {source} 要求 {version}"
+                    )
                 continue
             if source not in referenced:
-                failures.append(
-                    f"{label}: 没有安装 {name}（既未引用 {source}，也没有显式锁定）"
-                )
+                failures.append(f"{label}: 没有安装 {name}（既未引用 {source}，也没有显式锁定）")
         if bare:
-            failures.append(f"{label}: 存在未锁版本的安装 {bare}（请改为 -r requirements 或 name==version）")
+            failures.append(
+                f"{label}: 存在未锁版本的安装 {bare}（请改为 -r requirements 或 name==version）"
+            )
         for name in direct:
             if name not in expected:
                 failures.append(f"{label}: 行内锁定 {name} 未登记在 test/requirements-*.txt")
@@ -135,7 +151,9 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         for failure in failures:
             print(f"FAIL {failure}")
-        print("\n修复：workflow 用 `-r test/requirements-{test,lint}.txt` 引用单一来源，不要在行内手写版本。")
+        print(
+            "\n修复：workflow 用 `-r test/requirements-{test,lint}.txt` 引用单一来源，不要在行内手写版本。"
+        )
         return 1
     if not options.quiet:
         print(f"通过：{len(expected)} 个 Python 依赖在 requirements 与 workflow 安装行间一致")

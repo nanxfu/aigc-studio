@@ -320,6 +320,14 @@ class PipConstraintsTest(DaemonUnitTest):
     def test_install_dependencies_default_has_no_constraints(self) -> None:
         calls: list[list[str]] = []
         verified: list[bool] = []
+        # 冷启动优化后 resolve_install_packages 会跳过「已满足」的包；本机装齐依赖时
+        # to_install 为空、根本不会有 pip 调用（call 记录为空导致 IndexError）。这里模拟干净镜像
+        # 的依赖态（全部未安装），确保确实走到安装分支，再断言默认不带 -c —— 用例本意。
+        missing = mock.patch(
+            "worker.dependency_plan.installed_version", return_value=None, create=True
+        )
+        missing.start()
+        self.addCleanup(missing.stop)
 
         def fake_install(argv, _prefix, tail_lines=12):  # noqa: ANN001, ANN202
             calls.append(list(argv))
@@ -401,6 +409,12 @@ class PipConstraintsTest(DaemonUnitTest):
         verify.assert_not_called()
 
     def test_install_failure_carries_pip_tail(self) -> None:
+        # 同上：模拟干净镜像（依赖未安装），确保真的发起安装，才能验证失败时把 pip 尾部带进错误信息。
+        missing = mock.patch(
+            "worker.dependency_plan.installed_version", return_value=None, create=True
+        )
+        missing.start()
+        self.addCleanup(missing.stop)
         with mock.patch.object(
             d,
             "run_streaming_tail",

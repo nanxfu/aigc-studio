@@ -20,16 +20,27 @@ import sys
 
 def ruff_command() -> list[str] | None:
     """优先用当前解释器的模块（与 requirements-lint.txt 的安装方式一致）。"""
-    if subprocess.run(
-        [sys.executable, "-c", "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('ruff') else 1)"],
-        capture_output=True,
-    ).returncode == 0:
+    if (
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('ruff') else 1)",
+            ],
+            capture_output=True,
+        ).returncode
+        == 0
+    ):
         return [sys.executable, "-m", "ruff"]
     found = shutil.which("ruff")
     return [found] if found else None
 
 
 def main(argv: list[str]) -> int:
+    # Windows 的默认 stdout 编码可能是 cp1252，直接 print 中文会抛 UnicodeEncodeError。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     files = [path for path in argv if path.endswith(".py")]
     if not files:
         return 0

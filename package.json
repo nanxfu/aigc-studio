@@ -64,9 +64,10 @@
     "format:py": "python -m ruff format .",
     "typecheck": "tsc -p tsconfig.json",
     "typecheck:py": "python -m ty check",
-    "check:fast": "npm run lint && npm run models:check && npm run contract:check && npm run test:contract",
+    "check:fast": "npm run lint && npm run lint:deps && npm run lint:electron && npm run models:check && npm run contract:check && npm run test:contract",
     "lint:deps": "python tools/check-test-deps.py",
-    "check": "npm run lint && npm run lint:deps && npm run models:check && npm run contract:check && npm run test:contract && npm run test:client && npm run test:host && npm run test:worker && npm run build:web"
+    "lint:electron": "node tools/check-electron-require.mjs",
+    "check": "npm run lint && npm run lint:deps && npm run lint:electron && npm run models:check && npm run contract:check && npm run test:contract && npm run test:client && npm run test:host && npm run test:worker && npm run build:web"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^1.6.0",
