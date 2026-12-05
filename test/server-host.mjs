@@ -34,12 +34,22 @@ if (mode !== 'no-ready') {
 process.stdin.on('error', () => {})
 process.stdin.resume()
 if (mode === 'ignore-eof') {
+  // 模拟「忽略一切优雅关闭信号」：生产 server/standalone.js 会监听 SIGTERM 走优雅收尾，
+  // 这里必须显式吞掉 SIGTERM，否则 POSIX 宿主上 Node 默认行为（约 5ms 直接退出）会打断
+  // 宽限期等待，让「走强制结束兜底」用例走不到超时日志。
+  process.on('SIGTERM', () => {})
   setInterval(() => {}, 1000)
 } else {
-  process.stdin.on('end', () => {
+  // 与生产一致：SIGTERM 与 stdin EOF 都路由到同一个幂等的收尾函数。
+  let scheduled = false
+  const scheduleExit = () => {
+    if (scheduled) return
+    scheduled = true
     if (delay > 0) setTimeout(() => process.exit(0), delay)
     else process.exit(0)
-  })
+  }
+  process.on('SIGTERM', scheduleExit)
+  process.stdin.on('end', scheduleExit)
 }
 `
 
