@@ -27,16 +27,13 @@ const { check, summary } = createCheckRunner()
 const FIXTURE_SOURCE = `
 const mode = process.env.FIXTURE_MODE || 'ready'
 const delay = Number(process.env.FIXTURE_EXIT_DELAY_MS || 0)
-if (mode !== 'no-ready') {
-  const ready = { type: 'ready', port: 5130, token: 'server-host-test-token', origin: 'http://127.0.0.1:5130' }
-  process.stdout.write(JSON.stringify(ready) + '\\n')
-}
+// 与生产 server/standalone.js 一致：先完成 stdin 与 SIGTERM 监听注册，最后再输出 ready 行。
+// 否则 POSIX 下父进程收到 ready 后立刻发送 SIGTERM 时，子进程可能还在初始化 stdin，
+// 尚未注册 SIGTERM 处理器而被默认信号行为直接终止。
 process.stdin.on('error', () => {})
 process.stdin.resume()
 if (mode === 'ignore-eof') {
-  // 模拟「忽略一切优雅关闭信号」：生产 server/standalone.js 会监听 SIGTERM 走优雅收尾，
-  // 这里必须显式吞掉 SIGTERM，否则 POSIX 宿主上 Node 默认行为（约 5ms 直接退出）会打断
-  // 宽限期等待，让「走强制结束兜底」用例走不到超时日志。
+  // 模拟「忽略一切优雅关闭信号」：必须显式吞掉 SIGTERM，否则 POSIX 默认行为会打断宽限期等待。
   process.on('SIGTERM', () => {})
   setInterval(() => {}, 1000)
 } else {
@@ -50,6 +47,10 @@ if (mode === 'ignore-eof') {
   }
   process.on('SIGTERM', scheduleExit)
   process.stdin.on('end', scheduleExit)
+}
+if (mode !== 'no-ready') {
+  const ready = { type: 'ready', port: 5130, token: 'server-host-test-token', origin: 'http://127.0.0.1:5130' }
+  process.stdout.write(JSON.stringify(ready) + '\\n')
 }
 `
 
