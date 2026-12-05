@@ -206,9 +206,9 @@ await check('渲染：大图预览的「以此图重绘」直接打开局部涂�
     client.unmount()
   }
 })
-// 动作坞结构：图片处理五项、创作复用一项、资产工坊两项；
+// 动作坞结构：图片处理四项、创作复用两项、资产工坊两项；
 // 旧「复制路径 / 继续重绘」已删除。
-await check('渲染：动作坞按图片处理 / 创作复用 / 资产工坊分组，五个处理工具全部可用', async () => {
+await check('渲染：动作坞按图片处理 / 创作复用 / 资产工坊分组，四个处理工具全部可用', async () => {
   const client = await createTestClient({
     now: NOW,
         responses: studioResponses({ ...readyState, presets: [toolPreset], defaultPreset: 'sdxl-lightning' }, { items: [historyItem] }),
@@ -225,18 +225,19 @@ await check('渲染：动作坞按图片处理 / 创作复用 / 资产工坊分�
     assert.deepEqual(groups.map((group) => group.props['data-group']), ['process', 'reuse', 'asset'])
     assert.equal(groups[0].props['aria-label'], '图片处理', '图片处理组要可读')
     assert.ok(groups[2].props['aria-label'], '资产工坊组要可读')
-    // 图片处理组：局部重绘 / 整图重绘 / 高清精修 / 极速放大 / 扩图。
+    // 图片处理组：局部重绘 / 整图重绘 / 高清放大 / 扩图。
+    // Hires Fix 只属于左栏 `2K · 精修` 档位，不再在舞台坞单独暴露。
     const processButtons = groups[0].children.filter((child) => child && child.type === 'button')
     const processLabels = processButtons.map((node) => collectText(node).join(''))
-    assert.deepEqual(processLabels, ['局部重绘', '整图重绘', '高清精修', '极速 2× 放大', '扩图'])
-    const [inpaintButton, img2imgButton, hiresFixButton, upscaleButton, outpaintButton] = processButtons
-    for (const button of [inpaintButton, img2imgButton, hiresFixButton, upscaleButton, outpaintButton]) {
-      assert.equal(typeof button.props.onClick, 'function', '五个图片工具都应可点击')
+    assert.deepEqual(processLabels, ['局部重绘', '整图重绘', '高清放大', '扩图'])
+    const [inpaintButton, img2imgButton, upscaleButton, outpaintButton] = processButtons
+    for (const button of [inpaintButton, img2imgButton, upscaleButton, outpaintButton]) {
+      assert.equal(typeof button.props.onClick, 'function', '四个图片工具都应可点击')
       assert.equal(button.props['aria-disabled'], undefined, '不再有禁用占位')
     }
-    assert.equal(hiresFixButton.props.title, '高清精修', '精修按钮要有独立 title')
-    assert.equal(upscaleButton.props.title, '极速 2× 放大', '快速放大按钮要与精修区分')
+    assert.equal(upscaleButton.props.title, '高清放大')
     assert.equal(outpaintButton.props.title, '扩图')
+    assert.ok(!processLabels.includes('高清精修'), '舞台坞不再有高清精修入口')
     // 创作复用组：阶段十五 Phase A1 起只剩「重新生成」（「带回参数」已下线）。
     const reuseText = collectText(groups[1]).join(' | ')
     assert.ok(!reuseText.includes('带回参数'), '「带回参数」已从动作坞下线')

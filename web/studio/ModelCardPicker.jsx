@@ -50,6 +50,7 @@ import {
   nameOf,
   neededProviderOf,
   partitionPickerItems,
+  pickerVariantsOf,
   posterOf,
   precisionChoicesOf,
   providerText,
@@ -101,7 +102,10 @@ export function ModelCardPicker(props) {
       return precisionOptionsOf(item).length > 0 ? 'full' : ''
     }
     if (item.id === value && ['', 'auto', 'full'].includes(candidate) && options.some((option) => option.id === 'local-q4')) return 'local-q4'
-    return options.find((option) => localGpuModelStateOf(item.id, localGpu, option.id).downloaded)?.id
+    // 未选中的卡片没有 Host 的 auto 语义，优先落到任意已下载挡位；
+    // 否则只下载质量 Q8 时会被误分到「需下载」组。
+    const lookupOptions = item.id !== value && !candidate ? pickerVariantsOf(item, provider) : options
+    return lookupOptions.find((option) => localGpuModelStateOf(item.id, localGpu, option.id).downloaded)?.id
       || options[0]?.id || ''
   }
 

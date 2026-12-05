@@ -301,12 +301,16 @@ def parse_control_spec(raw, *, limits_for) -> dict | None:  # noqa: ANN001
 
     请求形状（Host / Client 共用）::
 
-        {"mode": "lineart" | "scribble" | "canny",
+        {"mode": "lineart" | "scribble" | "canny" | "depth",
          "image_b64": "...", "strength": 0.75, "end": 0.85, "invert": true}
 
     与 ``reference`` / ``referenceImages`` 互斥，且只对 ``tool=generate`` 生效（由
     ``worker/transport/validator.py`` 统一拦截）。这里只校验载荷与边界，完整解码在
     ``decode_control_image`` 执行期做一次，避免队列内存里同时保留解码后的 PIL。
+
+    ``depth`` 是 Phase 2A 新增的连续灰阶条件：像素必须原样送进 ProMax（MiDaS 约定
+    「白近黑远」），客户端产出的已经是最终像素，因此这里放行 ``depth``，解码阶段也
+    不做任何反转。
     """
     if raw is None:
         return None
@@ -386,19 +390,42 @@ def parse_control_spec(raw, *, limits_for) -> dict | None:  # noqa: ANN001
 
 
 def decode_control_image(control: dict, *, limits_for) -> object:  # noqa: ANN001
-    """执行期完整解码 ControlNet 控制图一次（转 RGB，超长边按契约缩小）。"""
+    """执行期完整解码 ControlNet 控制图一次（转 RGB，超长边按契约缩小）。
+
+    ``invert`` 是客户端的预处理结果标记：``lineart`` / ``scribble`` 的
+    ``invert=True`` 表示传入图已经是黑底白线，而 Diffusers/ProMax 需要标准
+    黑线白底，因此在这里还原一次。``canny`` 固定黑底白边，不参与反转。
+
+    ``depth``（Phase 2A）**无论 ``invert`` 真假都不二次反转**：前端已经按用户选择
+    产出最终「白近黑远」连续灰阶（手动反相时是 ``255 - gray``），云端必须原样直传，
+    否则会把深度前后关系整张翻掉。本地 ``sd-server`` 走自己的 bridge，不经过本函数。
+    """
     if not isinstance(control, dict):
         raise RequestError("control 必须是对象")
     data = control.get("image_bytes")
     if not isinstance(data, (bytes, bytearray)) or not data:
         raise RequestError("ControlNet 控制图数据缺失，无法解码")
     limits = limits_for("control")
-    return _decode_image_payload(
+    image = _decode_image_payload(
         bytes(data),
         label="ControlNet 控制图",
         max_edge=int(limits.get("maxEdge") or 0),
         min_edge=int(limits.get("minEdge") or 0),
     )
+    mode = control.get("mode")
+    # 只对线稿/涂鸦按 invert 还原极性；canny 与 depth 都不参与反转。
+    if mode in ("lineart", "scribble") and control.get("invert") is True:
+        from PIL import ImageOps
+
+        source_size = getattr(image, "_imagen_source_size", image.size)
+        inverted = ImageOps.invert(image.convert("RGB"))
+        _close_quietly(image)
+        try:
+            inverted._imagen_source_size = source_size
+        except Exception:  # pragma: no cover - PIL Image 允许挂属性，仅作防御
+            pass
+        image = inverted
+    return image
 
 
 def parse_upscale_reference(raw, *, limits_for) -> dict:  # noqa: ANN001

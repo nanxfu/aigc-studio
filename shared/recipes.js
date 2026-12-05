@@ -30,6 +30,62 @@ export const RECIPE_CATEGORIES = [
   { id: 'concept', label: '概念场景' },
 ]
 
+/**
+ * ControlNet 结构控制模式的「配方」：把每种模式的输入语义、极性与推荐底座收敛到
+ * 一处，供 Agent 检索、UI 提示与测试共用。
+ *
+ * 关键约束（Phase 2A 红线）：
+ *  - `depth` 是**连续灰阶**，白近黑远（MiDaS 约定），默认不自动反相、不做阈值化；
+ *    只有用户明确提供黑近白远的 Z-buffer 图时才手动反相为 `255 - gray`；
+ *  - `lineart` / `scribble` 才允许按纸边亮度自动反色，且云端会按 `invert` 还原成
+ *    黑线白底；
+ *  - `canny` 固定黑底白边，不参与反相。
+ */
+export const CONTROL_MODE_RECIPES = [
+  {
+    mode: 'lineart',
+    title: '线稿 / 姿势草图',
+    tags: ['线稿', '姿势', '草图', 'lineart', 'pose'],
+    recommendedPresets: ['biglust-v16', 'wai-nsfw-illustrious', 'lustify-endgame-dmd2', 'realvisxl-lightning'],
+    polarity: 'black-lines-on-white',
+    autoInvert: true,
+    defaultPreset: 'standard',
+    notes: '白底黑线自动反色为黑底白线；Diffusers 后端再按 invert 还原成标准黑线白底。',
+  },
+  {
+    mode: 'scribble',
+    title: '轻涂 / 宽松轮廓',
+    tags: ['轻涂', '涂鸦', '轮廓', 'scribble'],
+    recommendedPresets: ['biglust-v16', 'wai-nsfw-illustrious', 'lustify-endgame-dmd2', 'realvisxl-lightning'],
+    polarity: 'black-lines-on-white',
+    autoInvert: true,
+    defaultPreset: 'standard',
+    notes: '保留笔触走向与明暗；与 lineart 同样允许自动反色。',
+  },
+  {
+    mode: 'canny',
+    title: '实拍轮廓',
+    tags: ['轮廓', '边缘', '实拍', 'canny', 'edge'],
+    recommendedPresets: ['biglust-v16', 'wai-nsfw-illustrious', 'lustify-endgame-dmd2', 'realvisxl-lightning'],
+    polarity: 'white-edges-on-black',
+    autoInvert: false,
+    defaultPreset: 'standard',
+    notes: '前端用 Canvas 提取边缘，固定黑底白边，不参与反相。',
+  },
+  {
+    mode: 'depth',
+    title: '深度图 / 空间姿势',
+    tags: ['深度', '深度图', '空间', '姿势', 'depth', 'z-buffer', '3d'],
+    recommendedPresets: ['biglust-v16', 'lustify-endgame-dmd2', 'realvisxl-lightning', 'wai-nsfw-illustrious'],
+    polarity: 'white-near-black-far',
+    autoInvert: false,
+    defaultPreset: 'standard',
+    notes:
+      '直传 3D 摆姿软件导出的连续灰阶深度图（白近黑远），保留 0–255 全部灰阶，不做阈值化；' +
+      '黑近白远的 Z-buffer 需手动反相；云端对 depth 绝不二次反转。',
+  },
+]
+
 /** 配方检索的默认返回条数（上限由配方总数决定，不写死数字）。 */
 const DEFAULT_SEARCH_LIMIT = 5
 
@@ -395,6 +451,82 @@ export function validateRecipes() {
       if (template.length > LIMITS.prompt.maxChars) {
         issues.push(`${where}：写法 ${preset.promptStyle} 的模板超过 ${LIMITS.prompt.maxChars} 字符`)
       }
+    }
+  }
+  return issues
+}
+
+/** 按模式取控制配方；未知模式返回 null。 */
+export function controlModeRecipeOf(mode) {
+  return CONTROL_MODE_RECIPES.find((recipe) => recipe.mode === mode) ?? null
+}
+
+/**
+ * ControlNet 模式自检（Phase 2A）：保证「契约白名单 ↔ 控制配方 ↔ 模型能力」三处一致。
+ *
+ * 校验项：
+ *  - 每条控制配方都登记在 `LIMITS.control.modes`，且每个契约模式都有配方（不多不少）；
+ *  - 推荐预设真实存在、确实声明了 `supportsControlNet` 且 `controlNetModes` 含该模式；
+ *  - 极性红线：`depth` 必须 `autoInvert === false` 且是连续灰阶语义，`canny` 也不自动反相，
+ *    `lineart` / `scribble` 才允许自动反色。
+ *
+ * @returns {string[]} 问题描述数组（空数组表示通过）
+ */
+export function validateControlModes() {
+  const issues = []
+  const contractModes = [...LIMITS.control.modes]
+  const registered = CONTROL_MODE_RECIPES.map((recipe) => recipe.mode)
+
+  for (const mode of registered) {
+    if (!contractModes.includes(mode)) {
+      issues.push(`控制配方 ${mode} 未登记在 LIMITS.control.modes`)
+    }
+  }
+  for (const mode of contractModes) {
+    if (!registered.includes(mode)) {
+      issues.push(`契约模式 ${mode} 缺少控制配方`)
+    }
+    const index = LIMITS.control.modesIndex?.[mode]
+    const localType = LIMITS.control.localTypes?.[mode]
+    if (!Number.isInteger(index)) issues.push(`契约模式 ${mode} 缺少 modesIndex`)
+    if (typeof localType !== 'string' || localType === '') {
+      issues.push(`契约模式 ${mode} 缺少 localTypes`)
+    }
+  }
+  if (new Set(registered).size !== registered.length) {
+    issues.push('CONTROL_MODE_RECIPES 含重复 mode')
+  }
+
+  for (const recipe of CONTROL_MODE_RECIPES) {
+    const where = `控制配方 ${recipe.mode}`
+    const declaredAutoInvert = recipe.autoInvert === true
+    if (recipe.mode === 'depth' || recipe.mode === 'canny') {
+      if (declaredAutoInvert) issues.push(`${where} 不得自动反相（极性红线）`)
+    }
+    if (recipe.mode === 'depth' && recipe.polarity !== 'white-near-black-far') {
+      issues.push(`${where} 极性必须是 white-near-black-far（MiDaS 约定）`)
+    }
+    if (!Array.isArray(recipe.recommendedPresets) || recipe.recommendedPresets.length === 0) {
+      issues.push(`${where}：recommendedPresets 必须是非空数组`)
+      continue
+    }
+    for (const presetId of recipe.recommendedPresets) {
+      const preset = presetOf(presetId)
+      if (!preset) {
+        issues.push(`${where}：推荐预设不存在（${presetId}）`)
+        continue
+      }
+      if (preset.supportsControlNet !== true) {
+        issues.push(`${where}：推荐预设未声明 supportsControlNet（${presetId}）`)
+        continue
+      }
+      const modes = Array.isArray(preset.controlNetModes) ? preset.controlNetModes : []
+      if (!modes.includes(recipe.mode)) {
+        issues.push(`${where}：推荐预设 ${presetId} 的 controlNetModes 不含该模式`)
+      }
+    }
+    if (typeof recipe.notes !== 'string' || recipe.notes.trim() === '') {
+      issues.push(`${where}：notes 不能为空`)
     }
   }
   return issues

@@ -948,6 +948,20 @@
   align-self: flex-start;
 }
 
+/* 深度就绪后并排两个动作：作为姿势深度控图 / 重新计算；窄栏下自动换行。 */
+.ofs-workshop-depth-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ofs-workshop-depth-actions .ofs-workshop-depth-control {
+  border-color: var(--ofs-accent-soft-border);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-accent);
+}
+
 .ofs-workshop-compute-seg button:disabled {
   cursor: not-allowed;
   opacity: 0.45;

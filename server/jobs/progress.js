@@ -214,7 +214,15 @@ export function generationBudgetMs(queue, job) {
 }
 
 
-export async function runRemoteImage(queue, job, payload, { endpoint, token, total, done, remainingMs }) {
+export async function runRemoteImage(queue, job, payload, {
+  endpoint,
+  token,
+  total,
+  done,
+  remainingMs,
+  prefetched = null,
+  onReadyForPrefetch = null,
+}) {
   const signal = queue.abortController.signal
   delete job.remoteStage
   delete job.preview
@@ -222,8 +230,22 @@ export async function runRemoteImage(queue, job, payload, { endpoint, token, tot
   // A local submit may prepare a private HF LoRA or switch the sd-server model.
   const submitMs = job.provider === 'local-gpu' ? Math.min(remainingMs, 35 * 60 * 1000) : TIMEOUTS.remoteSubmitMs
   const submitStartedAt = Date.now()
-  const submitted = await submitGenerate(endpoint, token, payload, submitMs, queue.ctx, signal)
+  const submitted = prefetched?.job_id
+    ? prefetched
+    : await submitGenerate(endpoint, token, payload, submitMs, queue.ctx, signal)
   job.remoteJobId = submitted.job_id
+
+  let prefetchTriggered = false
+  const maybeTriggerPrefetch = (step, steps, phase) => {
+    if (prefetchTriggered || typeof onReadyForPrefetch !== 'function') return
+    if (job.cancelRequested || queue.disposed) return
+    const pastHalf = Number.isFinite(step) && Number.isFinite(steps) && steps > 0
+      && step >= Math.max(1, Math.ceil(steps * 0.5))
+    if (pastHalf || phase === 'finalizing') {
+      prefetchTriggered = true
+      onReadyForPrefetch()
+    }
+  }
 
   // SSE 进度（协议 v2）：只降低延迟，任务终态仍以 /job 为准；断流或旧 Worker 静默回退轮询。
   // 一个宿主 job 会拆成多张远端 job，事件按 remoteJobId 过滤，避免上一张的步数串到下一张。
@@ -271,7 +293,8 @@ export async function runRemoteImage(queue, job, payload, { endpoint, token, tot
       // 测试可把这些时序调小；生产不传时由 waitForJob 回落到 contract 默认值。
       // provider 可声明自己的单次轮询超时（Colab 大响应经隧道更慢，8s 不够）。
       requestMs: queue.session?.provider?.jobRequestTimeoutMs,
-      pollMs: queue.options.pollMs,
+      // 本机 GPU 走 127.0.0.1 回环，无网络隧道开销；缩短轮询间隔消除张间 0~2s 空等。
+      pollMs: queue.options.pollMs ?? (job.provider === 'local-gpu' ? 250 : undefined),
       failureGraceMs: queue.options.pollFailureGraceMs,
       backoffMaxMs: queue.options.pollBackoffMaxMs,
       resumeMaxAttempts: queue.options.resumeMaxAttempts,
@@ -311,6 +334,7 @@ export async function runRemoteImage(queue, job, payload, { endpoint, token, tot
             ? { step: Math.max(job.progress?.step || 0, Math.max(0, Math.min(Math.round(step ?? 0), Math.round(steps)))), steps: Math.round(steps) }
             : {}),
         }
+        maybeTriggerPrefetch(job.progress?.step, job.progress?.steps, snapshot?.status === 'done' ? 'finalizing' : phase)
         job.stage = snapshot?.status === 'done' ? '正在接收结果' : total > 1 ? `生成中 ${Math.min(completed + 1, total)}/${total}` : '生成中'
       },
     })

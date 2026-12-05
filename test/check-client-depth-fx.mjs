@@ -14,6 +14,12 @@ import assert from 'node:assert/strict'
 
 import { WORKSHOP } from '../shared/contract.js'
 import { localModelById } from '../shared/local-models.js'
+import {
+  CONTROL_MODES,
+  controlAutoInvertAllowed,
+  controlStateOf,
+  depthPixels,
+} from '../web/logic/control.js'
 import { renderBufferKey } from '../web/logic/renderBufferKey.js'
 import {
   applyDepthFx,
@@ -535,6 +541,65 @@ await check('GPU 缓存：抽样像素相同的新图/深度也失效，同一�
   const nextDepth = new Float32Array(depth)
   nextDepth[7] = 0.9
   assert.notEqual(renderBufferKey(depth), renderBufferKey(nextDepth))
+})
+
+await check('深度控制：depthPixels 保留连续 0–255 灰阶，不做线稿阈值化', () => {
+  // 一条 0/40/90/128/170/220/255 的连续灰阶带；线稿阈值会把 40/90 压成 0。
+  const values = [0, 40, 90, 128, 170, 220, 255, 33]
+  const source = new Uint8ClampedArray(values.length * 4)
+  for (let i = 0; i < values.length; i += 1) {
+    source[i * 4] = values[i]
+    source[i * 4 + 1] = values[i]
+    source[i * 4 + 2] = values[i]
+    source[i * 4 + 3] = 255
+  }
+  const out = depthPixels(source, values.length, 1)
+  for (let i = 0; i < values.length; i += 1) {
+    const offset = i * 4
+    assert.equal(out[offset], values[i], `第 ${i} 个像素灰阶必须原样保留`)
+    assert.equal(out[offset + 1], values[i])
+    assert.equal(out[offset + 2], values[i])
+    assert.equal(out[offset + 3], 255)
+  }
+  const unique = new Set(Array.from({ length: values.length }, (_, i) => out[i * 4]))
+  assert.equal(unique.size, new Set(values).size, '连续灰阶不得被二值化')
+})
+
+await check('深度控制：invert=true 精确输出 255 - gray，且不影响源像素', () => {
+  const values = [0, 1, 63, 128, 200, 254, 255]
+  const source = new Uint8ClampedArray(values.length * 4)
+  for (let i = 0; i < values.length; i += 1) {
+    source[i * 4] = values[i]
+    source[i * 4 + 1] = values[i]
+    source[i * 4 + 2] = values[i]
+    source[i * 4 + 3] = 255
+  }
+  const before = Array.from(source)
+  const out = depthPixels(source, values.length, 1, { invert: true })
+  for (let i = 0; i < values.length; i += 1) {
+    assert.equal(out[i * 4], 255 - values[i])
+    assert.equal(out[i * 4 + 1], 255 - values[i])
+    assert.equal(out[i * 4 + 2], 255 - values[i])
+  }
+  assert.deepEqual(Array.from(source), before, 'depthPixels 不得原地修改源图')
+})
+
+await check('深度控制：depth 与 canny 均禁止自动反色，lineart/scribble 允许', () => {
+  assert.equal(controlAutoInvertAllowed('depth'), false)
+  assert.equal(controlAutoInvertAllowed('canny'), false)
+  assert.equal(controlAutoInvertAllowed('lineart'), true)
+  assert.equal(controlAutoInvertAllowed('scribble'), true)
+  assert.deepEqual([...CONTROL_MODES], ['lineart', 'scribble', 'canny', 'depth'])
+})
+
+await check('深度控制：深度槽默认 invert=false，手工反相可持久化为 true', () => {
+  const base = { mode: 'depth', image: 'data:image/png;base64,AAAA', strength: 0.75, end: 0.85, width: 512, height: 512 }
+  const normal = controlStateOf(base)
+  assert.equal(normal.mode, 'depth')
+  assert.equal(normal.invert, false)
+  const inverted = controlStateOf({ ...base, invert: true })
+  assert.equal(inverted.invert, true)
+  assert.equal(controlStateOf({ ...base, mode: 'openpose' }), null, '未登记模式必须被拒绝')
 })
 
 summary()

@@ -34,7 +34,6 @@ ASSETS = [
     ('distilled/ltx-2.5-22b-distilled-UD-Q4_K_XL.gguf', 'diffusion_models', 14000234880, '55442750eb0013d94fffaa4dadb577c5f4dc07107ec04389d41444f6e517d980'),
     ('vae/ltx-2.5-video-vae-conv-bf16.safetensors', 'vae', 1452269922, '685b06ee3d9b2039647698fc4ea33175112462fc374e2777312c907897dfce8d'),
     ('vae/ltx-2.5-audio-vae-bf16.safetensors', 'vae', 364866540, 'c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5'),
-    ('latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors', 'latent_upscale_models', 995778752, 'eb5a71fe4068ee87ccdb1c3aa635e547ca76bd2d30ae20ae889f2c325c0677e8'),
 ]
 
 
@@ -194,9 +193,10 @@ def prepare():
                 download(f'https://huggingface.co/robertbschuette/LTX-2.5-Quantized/resolve/{TE_REV}/{filename}', ROOT / 'models/text_encoders' / filename, 10604342914, 'bdd2d205d795b9692d2beea357dd28f3c530cccadcdf88ce64f5d978e3573a68')
         stage('model_download_verify', models)
 
+
         def server():
             out = (WORK / 'comfy.log').open('a')
-            args = [sys.executable, '-u', 'main.py', '--listen', '127.0.0.1', '--port', '8188', '--disable-auto-launch', '--preview-method', 'none', '--disable-product-tips', '--disable-all-custom-nodes', '--whitelist-custom-nodes', 'ComfyUI-GGUF']
+            args = [sys.executable, '-u', 'main.py', '--listen', '127.0.0.1', '--port', '8188', '--disable-auto-launch', '--preview-method', 'none', '--disable-product-tips', '--lowvram', '--disable-dynamic-vram', '--disable-pinned-memory', '--disable-async-offload', '--disable-triton-backend', '--disable-all-custom-nodes', '--whitelist-custom-nodes', 'ComfyUI-GGUF']
             process = subprocess.Popen(args, cwd=ROOT, stdout=out, stderr=out)
             STATE['comfy_pid'] = process.pid
             end = time.monotonic() + 180
@@ -344,3 +344,4 @@ class DualStackServer(ThreadingHTTPServer):
 
 threading.Thread(target=prepare, daemon=True).start()
 DualStackServer(('::', 8765), Handler).serve_forever()
+

@@ -59,6 +59,7 @@ import {
   createInitialWorkshopState,
   primaryChannelOfEntry,
   selectionKeyOf,
+  workNameOf,
   workKeyOf,
   workshopReducer,
 } from './workshopState.js'
@@ -1664,6 +1665,23 @@ export function Workshop(props) {
     else if (ui && typeof ui.setView === 'function') ui.setView('studio')
   }
 
+  /**
+   * 工坊深度图 → 创作台结构控制（Phase 2A）：把已算好的深度场写成 `depth` 控制图。
+   * 深度来源在工坊内部是 `0 = 近 / 1 = 远`，`useDepthAsControl` 负责编码成
+   * 「白近黑远」连续灰阶并切回创作台；这里只做可用性判断与反馈。
+   */
+  function handleUseDepthAsControl() {
+    if (!depthState.depth) {
+      if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.control.depthMissing'), 'error')
+      return
+    }
+    if (!actions || typeof actions.useDepthAsControl !== 'function') return
+    actions.useDepthAsControl({
+      depth: depthState.depth,
+      name: workNameOf(activeWork && activeWork.image),
+    })
+  }
+
   const canApply = Boolean(activeWork && activeWork.image)
   const canRunGpu = Boolean(activeWork && activeWork.image && sourcePath)
   const depthReady = Boolean(depthState.depth)
@@ -1890,6 +1908,7 @@ export function Workshop(props) {
                 depthCloudModel={depthCloudModel}
                 setDepthCloudModel={setDepthCloudModel}
                 onComputeDepth={handleComputeDepth}
+                onUseDepthAsControl={handleUseDepthAsControl}
                 onCancelDepth={handleCancelDepth}
                 onClearSpatialPoints={clearSpatialPoints}
                 onCancelSpatial={handleCancelSpatial}

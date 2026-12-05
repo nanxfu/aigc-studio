@@ -27,12 +27,12 @@ import { createLogger } from '../log.js'
 import { saveJobOutput } from '../output.js'
 import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
 import { QueueControls } from './controls.js'
-import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf, pickNext, isTransientError } from './scheduler.js'
+import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf, pickNext, isTransientError, runtimeAffinityOf } from './scheduler.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
 import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
 import { logText } from '../redact.js'
-import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
+import { cancelRemoteJob, downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
 import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio } from '../video-api.js'
 import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
 import { resolveReferenceImagesPayload as loadReferenceImagesPayload, resolveReferencePayload as loadReferencePayload } from './reference-loader.js'
@@ -142,7 +142,14 @@ export async function executeJob(queue, job) {
     // 守卫：cancel() 可能已经释放槽位并启动了下一个任务，此时 queue.running 不再属于本任务，
     // 不能在这里清掉别人的占位。
     queue.runningByLane.get(laneOf(job)).delete(job)
-    if (job.status === 'done') queue.previousByLane.set(laneOf(job), { provider: job.provider, presetId: job.presetId, variantId: job.variantId })
+    if (job.status === 'done') {
+      queue.previousByLane.set(laneOf(job), {
+        provider: job.provider,
+        presetId: job.presetId,
+        variantId: job.variantId,
+        ...runtimeAffinityOf(job),
+      })
+    }
     // 收尾路径统一唤醒等待者：正常路径此时已是终态；dispose / 异常路径也返回当前快照，
     // 不把 waitFor 调用方挂死。放在 runNext 里而不是 runJob 内，保证成功与失败只有一处接管。
     queue.cascadeDependencies()
@@ -982,47 +989,96 @@ export async function generate(queue, job) {
   if (job.params.lora && job.provider !== 'local-gpu' && preset.pipeline.loader !== 'flux2' && queue.remoteCapabilities()?.style_lora !== true) {
     throw Object.assign(new Error('当前 Worker 镜像尚不支持此模型的风格 LoRA，请更新 Worker 镜像后重试'), { code: 'capability_missing' })
   }
-  for (let index = results.length; index < total; index += 1) {
-    // 合作式中止点：一张开始前检查取消标记，置位后剩余张数不再提交。
-    if (job.cancelRequested || queue.disposed) break
-
-    const remainingMs = queue.generationBudgetMs(job)
-    job.progress = { done: results.length, total }
-    job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
-
-    const payload = queue.taskPayload(job, preset, index, referencePayload, referenceImagesPayload, binary ? 'binary' : 'inline')
+  // 本机 GPU 多张生成支持 depth=1 预提交：当前张采样过半后把下一张提前送入 sd-server 队列，
+  // 让当前张的 PNG 编码 / 回传 / 落盘与下一张推理无缝重叠，消除张间 GPU 掉底。
+  const enableLocalPrefetch = job.provider === 'local-gpu' && total > 1
+  let prefetched = null
+  const cancelPrefetched = async () => {
+    if (!prefetched) return
+    const pendingPrefetch = prefetched
+    prefetched = null
     try {
-      const response = await queue.runRemoteImage(job, payload, {
-        endpoint,
-        token,
-        total,
-        done: results.length,
-        remainingMs,
-      })
-
-      const prepared = binary
-        ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
-        : response.results
-      // Older local bridges omit per-image seeds. The submitted task remains
-      // the authoritative fallback for each separately generated image.
-      results.push(...(Array.isArray(prepared) ? prepared.map(item => ({
-        ...item, seed: item.seed ?? payload.tasks[0].seed,
-      })) : []))
-      modelId = response.model_id ?? modelId ?? preset.repo
-      // Keep the final sampling progress while receiving/saving this image.
-      // runRemoteImage resets it before the next remote task starts.
-      job.progress = { ...job.progress, done: results.length, total }
-      job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
-    } catch (error) {
-      // 后续图片失败也保留已经接回的图片，临时产物在 runNext 收尾前仍可读取。
-      if (results.length > 0 && !queue.disposed) {
-        job.finishedAt = isoNow()
-        job.seconds = Math.round((Date.now() - Date.parse(job.startedAt)) / 100) / 10
-        job.output = await saveJobOutput(queue.ctx, job, results)
-        job.modelId = modelId ?? job.modelId
+      const submitted = await pendingPrefetch.promise
+      if (submitted?.job_id) {
+        await cancelRemoteJob(endpoint, token, submitted.job_id, 5000, queue.ctx)
       }
-      throw error
+    } catch {
+      // best-effort：预提交本身失败或取消失败不影响主流程收敛。
     }
+  }
+  try {
+    for (let index = results.length; index < total; index += 1) {
+      // 合作式中止点：一张开始前检查取消标记，置位后剩余张数不再提交。
+      if (job.cancelRequested || queue.disposed) break
+
+      const remainingMs = queue.generationBudgetMs(job)
+      job.progress = { done: results.length, total }
+      job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
+
+      const payload = prefetched && prefetched.index === index
+        ? prefetched.payload
+        : queue.taskPayload(job, preset, index, referencePayload, referenceImagesPayload, binary ? 'binary' : 'inline')
+      let preSubmitted = null
+      if (prefetched && prefetched.index === index) {
+        const pendingPrefetch = prefetched
+        prefetched = null
+        try {
+          preSubmitted = await pendingPrefetch.promise
+        } catch {
+          // 预提交失败时静默回退到常规提交，不误杀当前张。
+          preSubmitted = null
+        }
+      }
+      const hasNext = enableLocalPrefetch && index + 1 < total
+      const onReadyForPrefetch = hasNext
+        ? () => {
+            if (prefetched || job.cancelRequested || queue.disposed) return
+            const nextIndex = index + 1
+            const nextPayload = queue.taskPayload(job, preset, nextIndex, referencePayload, referenceImagesPayload, binary ? 'binary' : 'inline')
+            const submitMs = Math.min(queue.generationBudgetMs(job), 35 * 60 * 1000)
+            const promise = submitGenerate(endpoint, token, nextPayload, submitMs, queue.ctx, signal)
+            promise.catch(() => {})
+            prefetched = { index: nextIndex, payload: nextPayload, promise }
+          }
+        : undefined
+      try {
+        const response = await queue.runRemoteImage(job, payload, {
+          endpoint,
+          token,
+          total,
+          done: results.length,
+          remainingMs,
+          ...(preSubmitted ? { prefetched: preSubmitted } : {}),
+          ...(onReadyForPrefetch ? { onReadyForPrefetch } : {}),
+        })
+
+        const prepared = binary
+          ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+          : response.results
+        // Older local bridges omit per-image seeds. The submitted task remains
+        // the authoritative fallback for each separately generated image.
+        results.push(...(Array.isArray(prepared) ? prepared.map(item => ({
+          ...item, seed: item.seed ?? payload.tasks[0].seed,
+        })) : []))
+        modelId = response.model_id ?? modelId ?? preset.repo
+        // Keep the final sampling progress while receiving/saving this image.
+        // runRemoteImage resets it before the next remote task starts.
+        job.progress = { ...job.progress, done: results.length, total }
+        job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
+      } catch (error) {
+        await cancelPrefetched()
+        // 后续图片失败也保留已经接回的图片，临时产物在 runNext 收尾前仍可读取。
+        if (results.length > 0 && !queue.disposed) {
+          job.finishedAt = isoNow()
+          job.seconds = Math.round((Date.now() - Date.parse(job.startedAt)) / 100) / 10
+          job.output = await saveJobOutput(queue.ctx, job, results)
+          job.modelId = modelId ?? job.modelId
+        }
+        throw error
+      }
+    }
+  } finally {
+    await cancelPrefetched()
   }
 
   return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }

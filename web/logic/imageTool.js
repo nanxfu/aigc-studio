@@ -15,12 +15,14 @@
  * 阶段十二只有 inpaint（canvas）与 img2img（inline）两个真实可用的工具；
  * 阶段十五 Phase B 点亮了高清放大（instant，远端轻量超分）与扩图（canvas，
  * 客户端合成画布 + 蒙版后按普通 inpaint 提交）。
+ *
+ * 舞台动作坞只保留唯一的一键「高清放大」。Hires Fix 是左栏清晰度档位的两阶段
+ * 出图能力（`2K · 精修`），协议、Host 校验与历史回填见 `shared/hires-fix.js`，
+ * 不再在这里暴露与「高清放大」重叠的即时入口。
  */
 
 import { LIMITS, OUTPAINT, OUTPAINT_ENGINE, UPSCALE } from '../../shared/contract.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
-import { normalizeGenerationSize } from '../../shared/generation-size.js'
-import { normalizeHiresFix } from '../../shared/hires-fix.js'
 import { activeQualityModeOf, effectivePresetForVariant, modeSwitchPatch } from '../../shared/variants.js'
 
 import { clampInt, clampNumber, clampSize } from './clamp.js'
@@ -90,15 +92,6 @@ export const IMAGE_TOOLS = Object.freeze([
     ready: true,
   }),
   Object.freeze({
-    id: 'hires-fix',
-    form: 'instant',
-    group: 'process',
-    icon: 'sparkles',
-    capability: 'supportsHiresFix',
-    labelKey: 'studio.imageTool.hiresFix',
-    ready: true,
-  }),
-  Object.freeze({
     id: 'upscale',
     form: 'instant',
     group: 'process',
@@ -164,18 +157,6 @@ export function toolPresetOf(presets, currentId, toolId) {
   if (tool.id === 'upscale') return missing
   const wanted = typeof currentId === 'string' ? currentId.trim() : ''
   const current = wanted ? list.find((item) => item.id === wanted) || null : null
-
-  if (tool.id === 'hires-fix') {
-    if (current?.supportsHiresFix === true) {
-      return { preset: current, switched: false, fallback: false }
-    }
-    const fallback = list.find((item) => item.supportsHiresFix === true) || null
-    return {
-      preset: fallback,
-      switched: Boolean(fallback && fallback.id !== current?.id),
-      fallback: Boolean(fallback),
-    }
-  }
 
   if (tool.id === 'inpaint') {
     if (supportsInpaint(current)) return { preset: current, switched: false, fallback: false }
@@ -437,61 +418,6 @@ export function buildUpscaleToolBody(input) {
 }
 
 /**
- * Build an image-to-Hires-Fix request from an existing work.
- *
- * The target is the final image size. The Worker skips text-to-image for this
- * request, resizes the source with Lanczos and performs the low-strength
- * diffusion refinement (tiled automatically above ~2MP).
- */
-export function buildHiresFixToolBody(input) {
-  const source = input && typeof input === 'object' ? input : {}
-  const target = source.target && typeof source.target === 'object' ? source.target : null
-  const targetPath = typeof source.targetPath === 'string' && source.targetPath.trim()
-    ? source.targetPath.trim()
-    : workKeyOf(target)
-  const preset = source.preset && typeof source.preset === 'object' && source.preset.id
-    ? source.preset
-    : null
-  if (!targetPath || !preset || preset.supportsHiresFix !== true) return null
-  const width = positiveSize(source.targetWidth) ?? positiveSize(target?.width)
-  const height = positiveSize(source.targetHeight) ?? positiveSize(target?.height)
-  if (width === null || height === null) return null
-  const maxScale = 2
-  const proposed = normalizeGenerationSize(width * maxScale, height * maxScale, preset, { hiresFix: true })
-  const scale = proposed.width >= width * 1.5 && proposed.height >= height * 1.5
-    ? maxScale
-    : 1.5
-  const finalSize = normalizeGenerationSize(width * scale, height * scale, preset, { hiresFix: true })
-  if (finalSize.width < width * 1.5 || finalSize.height < height * 1.5) return null
-  const prompt = (typeof source.prompt === 'string' ? source.prompt.trim() : '')
-    .slice(0, LIMITS.prompt.maxChars)
-  const targetPrompt = typeof source.targetPrompt === 'string' ? source.targetPrompt.trim() : ''
-  const submittedPrompt = (prompt || targetPrompt).slice(0, LIMITS.prompt.maxChars)
-  if (!submittedPrompt) return null
-  const plan = normalizeHiresFix(source.hiresFix || {
-    enabled: true,
-    scale,
-    strength: 0.35,
-    tiled: 'auto',
-  }) || normalizeHiresFix({ enabled: true, scale, strength: 0.35, tiled: 'auto' })
-  return {
-    presetId: preset.id,
-    prompt: submittedPrompt,
-    negativePrompt: source.negativeActive === true ? hintOf(preset) : '',
-    width: finalSize.width,
-    height: finalSize.height,
-    steps: source.steps ?? presetSteps(preset),
-    cfg: source.cfg ?? presetCfg(preset),
-    seed: '',
-    count: 1,
-    waitSeconds: 0,
-    autoStart: true,
-    reference: { path: targetPath, strength: plan.strength },
-    hiresFix: plan,
-  }
-}
-
-/**
  * 扩图请求体（`tool: 'outpaint'`，INTERFACES §3.1）。
  *
  * 远端不新增推理能力：这里提交的是一张已经合成好的画布（`reference.image`）+ 白=新增区的
@@ -651,26 +577,6 @@ export function imageToolBlockedKeyOf(input) {
       return 'studio.imageTool.upscaleTooLarge'
     }
     return ''
-  }
-  if (tool.id === 'hires-fix') {
-    if (!source.preset || source.preset.supportsHiresFix !== true) {
-      return 'studio.imageTool.hiresFixUnsupported'
-    }
-    const target = source.target && typeof source.target === 'object' ? source.target : null
-    const prompt = source.prompt || source.targetPrompt
-    if (typeof prompt !== 'string' || !prompt.trim()) return 'studio.imageTool.blockedNoPrompt'
-    const width = positiveSize(source.targetWidth) ?? positiveSize(target && target.width)
-    const height = positiveSize(source.targetHeight) ?? positiveSize(target && target.height)
-    if (width === null || height === null) return ''
-    const probe = buildHiresFixToolBody({
-      target,
-      targetPath,
-      targetPrompt: source.targetPrompt,
-      prompt: source.prompt,
-      preset: source.preset,
-      negativeActive: source.negativeActive,
-    })
-    return probe ? '' : 'studio.imageTool.hiresFixTooLarge'
   }
   if (!source.preset || typeof source.preset !== 'object' || !source.preset.id) {
     return 'studio.imageTool.blockedNoPreset'

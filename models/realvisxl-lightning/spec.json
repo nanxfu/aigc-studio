@@ -48,7 +48,8 @@
   "controlNetModes": [
     "lineart",
     "scribble",
-    "canny"
+    "canny",
+    "depth"
   ],
   "controlDefaults": {
     "strength": 0.55,

@@ -1,6 +1,6 @@
 # SDXL ControlNet Union ProMax 接入调研与实施方案
 
-> 状态：Phase 0 已完成、Phase 1 已实现；本地 Vulkan + ProMax 已实跑 RealVisXL 与修复后的 Lustify DMD2（2026-12-04），云端 Diffusers、BigLust / WAI 仍待 GPU 验收
+> 状态：Phase 0 已完成；**Phase 1 工程收口（2026-12-05 确认，实机证据 2026-12-04）**；Phase 2 方案 B 已立项。本地 Vulkan + ProMax 与云端 Diffusers/RTX 3090 的 BigLust + WAI 实推理均已完成；lineart 极性补丁已落地（Worker 在 `lineart/scribble + invert=true` 时还原黑线白底），单测 5/5。BigLust 恢复真人面部/头发/服装，但白线光晕在 `end 0.55` 与 `0.75` 都存在，提前结束不能消除；WAI 26 步 / CFG 6 offload 两张干净无白边。画质遗留项转入 Phase 2，不阻塞 Phase 1 工程收口。
 > 目标读者：Coding 专员 / 架构维护者  
 > 关联底座：SDXL 家族（`biglust-v16`、`lustify-endgame-dmd2`、`wai-nsfw-illustrious`，顺带受益 `realvisxl-lightning`）
 
@@ -8,6 +8,8 @@
 > 云端使用 diffusers `StableDiffusionXLControlNetUnionPipeline.from_pipe`。ProMax 固定 revision
 > `801a4a3f…`、2,513,342,408 字节、SHA-256 `9fae2e50…f7cdc`。本地引擎没有
 > `control_end` 字段，`end` 只落元数据；云端按 `control_guidance_end` 执行。
+> 2026-12-04 云端实测发现 `lineart` 自动反色后的白线黑底与 Diffusers/ProMax 预期相反，
+> 需按后端还原为标准黑线白底；详见 2.5 节“极性缺陷”。
 
 ---
 
@@ -112,13 +114,107 @@
 
 Lustify 复测进程私有内存峰值约 **10.5 GB**，Windows GPU 总提交峰值约 **13.8 GB**（UMA，含系统及其它进程使用），不能视为独显 VRAM。结果、采样和日志在 `bench-results/controlnet-local-20261204-lustify/` 与 `bench-results/controlnet-local-20261204-lustify-edge/`。
 
-#### 云端复测状态
+#### 早期云端失败记录（已被下文最终复测覆盖）
 
-最新一轮严格筛选 Vast RTX 3090（上传 / 下载费均为 `$0/GB`，下行 688.2 Mbps，挂牌 `$0.28191/h`）。开启 HF Xet 高性能传输后，ProMax 2.51 GB 权重下载约 **26.3 s / 91.3 MB/s**，BigLust snapshot 也已缓存；Worker `/health` 返回 `phase=ready` 且 `capabilities.control=true`。不过测试脚本先提交的 BigLust 8 步 smoke 被 Worker 按模型契约拒绝（BigLust 最低 18 步），因此尚未执行推理；为满足 30 分钟硬预算，实例运行 **29.5 分钟**即销毁，并确认 Vast 活动实例列表为空。挂牌估算 GPU 费用 **`$0.1386`**、流量费 `$0`。清理记录见 `bench-results/controlnet-vast-63947563-cleanup.json`。云端 from_pipe、CPU offload、人偶双模式及 WAI 阶段仍待使用合法步数重跑。
+在最终复测前，曾出现 Worker 包路径不匹配、BigLust 冷下载断流、watchdog 时基错误、以及 300 秒推理超时把正在加载的 Worker 杀掉等问题。这些早期实例均已从账户列表确认缺席；其运行分钟数与估价不可作为账单。最终复测使用单独实例 `64044769` 完成，结果见下文。
 
 #### 附件双人立体人偶图本地复测（2026-12-04）
 
-使用用户提供的 **768×1024 双人立体人偶姿势图**；角点亮度检测为白底，自动反相成黑底白线后以同一输入运行 Lustify DMD2 6 步、CFG 1.5、LCM / exponential：`lineart strength=0.55 end=0.80` 用时 **151.8 s**，`scribble strength=0.55 end=0.80` 用时 **155.9 s**。两张输出都保留了站立者支撑仰卧者的双人关系，姿势准确；轮廓 / 关节圆环仍然明显，主体仍有立体人偶感，因此“保姿势”通过，“脱离玩偶 / 关节圆圈感”未通过。输出与报告位于 `bench-results/controlnet-local-20261204-dolls-lustify/`；反相控制图为 `.tmp/controlnet-two-dolls-inverted.png`。
+使用用户提供的 **768×1024 双人立体人偶姿势图**；角点亮度检测为白底，自动反相成黑底白线后以同一输入运行 Lustify DMD2 6 步、CFG 1.5、LCM / exponential：`lineart strength=0.55 end=0.80` 用时 **151.8 s**，`scribble strength=0.55 end=0.80` 用时 **155.9 s**。两张输出都保留了站立者支撑仰卧者的双人关系，姿势准确；轮廓 / 关节圆环仍然明显，主体仍有立体人偶感，因此“保姿势”通过，“脱离玩偶 / 关节圆圈感”未通过。输出与报告位于 `bench-results/controlnet-local-20261204-dolls-lustify/`；原图归档为 `assets/controlnet/two-dolls-source.png`，反色控制图为 `assets/controlnet/two-dolls-inverted.png`。
+
+![双人立体人偶姿势图](assets/controlnet/two-dolls-source.png)
+
+> 归档文件：原图 `docs/assets/controlnet/two-dolls-source.png`（768×1024，523,724 B / 511.4 KB）；反色控制图 `docs/assets/controlnet/two-dolls-inverted.png`（768×1024，440,240 B / 429.9 KB）。两份文件 SHA-256 与 `.tmp` 原始副本一致。
+
+#### 测试提示词修正后复测（2026-12-04）
+
+正向提示词改为真人服装、头发、肤质和自然光影的照片描述，负向加入 `mannequin / doll / joint lines`，不再在正向提示词里提示生成人偶。附件按 768×1024 保持原始纵横比、白底自动反相，Lustify DMD2 6 步、CFG 1.5、LCM / exponential：lineart `strength=0.45` 用时 **119.5 s**；scribble `strength=0.45` 用时 **109.4 s**。两张图都生成了真人外观，原双人支撑构图仍可辨；但膝 / 肘圆环被模型转换成肤色或运动服标记，人物头部与肩部布局有偏差，严格姿势及消除关节语义验收未通过。文件见 `bench-results/controlnet-corrected-20261204/local/`。
+
+#### 云端 BigLust 最终实机复测（2026-12-04，RTX 3090）
+
+**环境与下载。** 唯一实例 `64044769`：RTX 3090 24 GB、日本/台湾节点候选最终选中台湾 747.5 Mbps 节点，挂牌 `$0.22067/h`，下载/上传流量约 `$1.30/TB`。容器内启用 `HF_HUB_ENABLE_HF_TRANSFER=1`、`HF_XET_HIGH_PERFORMANCE=1`，ProMax 2.51 GB 用 **160.5 s / 15.66 MB/s**，BigLust 6.94 GB 用 **324.3 s / 21.41 MB/s**（三路 curl 聚合）。权重缓存一直保留到实例销毁，没有再重建容器重下。
+
+**请求预检。** BigLust 25 步 / CFG 5、WAI 26 步 / CFG 6，lineart / scribble × `0.65/0.55`、`0.70/0.75` 共 8 组请求全部通过 Worker 契约校验；正向 Prompt 已改为真人服装/头发/肤质/自然光影描述，负向包含 `mannequin / doll / joint lines`。
+
+**常驻 GPU（resident）实测。**
+
+| 输出 | 参数 | 墙钟耗时 | 峰值显存 | 观察 |
+| :--- | :--- | :---: | :---: | :--- |
+| BigLust lineart | 25 步、CFG 5、`0.65 / end 0.55`、反色 | 338.2 s（含首载 208.1 s + ProMax 56 s） | 20,340 MiB | 双人支撑姿势保留；膝/肘圆环基本消失；但人物变成扁平插画，头部被解释成帽子/头盔，无真人脸 |
+| BigLust lineart | 同上，`0.70 / end 0.75`、反色 | 58.5 s | 20,340 MiB | 同风格；更强/更晚的控制没有把插画拉回写实 |
+| BigLust scribble | `0.65 / end 0.55`、反色 | 56.5 s | 20,340 MiB | 姿势保留，边缘更松，仍是扁平插画 |
+| BigLust scribble | `0.70 / end 0.75`、反色 | 56.6 s | 20,340 MiB | 与上一档接近 |
+| BigLust lineart | `0.65 / end 0.55`、**原图黑线白底** | 52.7 s | 20,340 MiB | **真人男性面部/短发、女性头发/肤质/运动服和自然光影恢复**；双人姿势保留；但腿部/手臂外沿有白底线稿光晕，胯部有白色竖带 |
+| BigLust 无控制基线 | 25 步、CFG 5 | 40.3 s | 20,340 MiB | 正常写实双人构图，但与参考姿势无关，确认控制字段真实生效 |
+
+`from_pipe` 检查 `unet/vae/text_encoder/text_encoder_2` 全部为同一对象；Worker 日志记录 `control mode=3/2`、`strength`/`end` 与请求一致，无未知类型或静默忽略。
+
+**CPU offload 实测。** 同容器切 `--cpu-offload on` 后重新加载底座：`enable_model_cpu_offload()` 成功，lineart `0.65/0.55` 墙钟 532.1 s（含加载；采样 190 s），峰值 **16,092 MiB**；scribble 159.3 s、峰值 16,092 MiB；无控制基线 99.2 s、峰值 10,806 MiB。**没有出现 `cpu vs cuda` 设备不匹配报错**；offload 与 resident 三组同参图 SHA-256 **完全一致**，说明设备路径没有改变数值结果。
+
+**显存释放。** 常驻进程退出后 GPU 14 MiB；offload 进程退出后 GPU 14 MiB；显存回收采样为 `allocated 8.12 MiB / reserved 20 MiB`，`STATE.control_pipe/controlnet` 已清空。最终清理时实例列表为空，实例已确认缺席。
+
+**关键质量结论（极性缺陷）。** 对 Diffusers/ProMax 而言，**自动反色后的“白线黑底”是错误分布**：它会让 BigLust 走扁平插画并把头部变成帽状；**原始“黑线白底”才恢复真人肤质、头发、服装和光影**，但会留下白底线稿光晕/竖带。当前 Worker 只把 `control.invert` 写入元数据，并未在解码后真正反转。本轮夹具为对齐当前 Worker 的 no-op 行为，发送 `invert:false` 但控制图已反色；UI 正常路径会发送 `invert:true`。因此产品侧需要二选一：
+1. Worker 在 `decode_control_image` 后按 `control.invert === true` 反转回黑线白底，Host 继续发送 UI 已经反色的图；
+2. 或 Host 对云端 Diffusers 后端发送原图，不再复用本地 sd.cpp 的自动反色结果。
+本地 `sd-server` 仍需要黑底白线，所以不能简单地把全局自动反色删掉；应按后端区分极性，或在 Worker 统一还原为标准黑线白底。
+
+**本轮测试夹具修复（均已在 `.tmp` 脚本中验证）。** 生成函数原先硬编码 `lineart`，scribble 实际从未跑过；推理超时 300 s 对首载（import 55 s + 底座 208 s + ProMax 56 s）不够，已调到 900 s；`nvidia-smi` 每 0.5 s 轮询会在 CUDA 初始化时挂起，已降为 5 s 并容错；探针原先 patch 顶层 `daemon` 而 Worker 使用 `worker.daemon`，已改为 patch 同一模块；受控任务解码后 `job.control` 会被清空，探针误在 `finally` 里释放整条管线，已改为在任务开始时锁定 `controlled`；`HF_HUB_OFFLINE=1` 会阻止 ProMax revision 解析，已移除。offload 进程退出等待已在最终脚本中改为 SIGKILL 后继续采样；最终两次退出均成功回收。WAI 单文件 curl 600 s 上限也已在同一容器内调至 1800 s，并成功续传。
+
+**清理与费用。** 实例 `64044769` 运行 136.0 分钟，GPU 名义 `$0.500`；另有一次日本节点 `64043544` 在 `GPU error, unable to start instance` 后 7.9 分钟取消，名义 `$0.033`。账户余额从 `$0.6822` 降到 `$0.2076`，**两实例合计实际扣减约 `$0.4746`**（含极少量存储/流量）。Vast `/v0/charges/` 的合法 `format=tree` 查询仍返回 HTTP 500，无法给出逐项官方账单；cleanup JSON、运行日志和出图在 `bench-results/controlnet-corrected-20261204/cloud-64044769/`。
+
+#### 极性补丁与最终云端复测（2026-12-04，实例 64076715）
+
+**补丁。** `worker/inference/reference_codec.py::decode_control_image()` 现在在 `mode in ("lineart", "scribble")` 且 `invert is True` 时执行一次 `ImageOps.invert`，把客户端已反色的白线黑底还原为标准黑线白底；`canny` 不参与反转，本地 `sd-server` 仍走自己的 bridge，不受影响。新增 `test/worker/test_controlnet_polarity.py` 覆盖 lineart/scribble 反转、invert=false 保持、canny 不反转、`_imagen_source_size` 保留；单测 **5/5**，相邻 `test_reference` 84/84、`test_reference_images` 36/36、`test_inference` 48/48 全过。真实控制图回归：反转后与原图逐像素 `mean=0.0 / max=0`，canny 反转前后也完全一致。
+
+**BigLust 最终实测（25 步 / CFG 5，`invert=true`）。**
+
+| 输出 | 参数 | 墙钟耗时 | 采样 | 峰值显存 | 观察 |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| BigLust lineart | `0.65 / end 0.55` | 354.1 s（首载） | 57.4 s | 20,341 MiB | 真人男性面部/短发、女性头发/肤质/运动服和光影恢复；双人姿势保留；**腿部/手臂外沿仍有白线光晕，胯部白色竖带仍在** |
+| BigLust lineart | `0.70 / end 0.75` | 53.5 s | 46.4 s | 20,341 MiB | 与上一档接近；更晚/更强的控制没有消除光晕，姿势略更硬 |
+| BigLust 无控制基线 | 25 步 / CFG 5 | 42.0 s | 31.2 s | 20,341 MiB | 正常写实构图，确认控制字段生效 |
+
+**结论：`control_guidance_end` 提前到 0.55 不能消除白线光晕。** 0.55 与 0.75 两张都保留了明显的白色轮廓/竖带；极性补丁解决的是“扁平插画/帽状头”，不是白底残留。光晕更像来自控制图白色填充/白色背景被模型当作轮廓，而不是控制持续时间；后续若要彻底去除，需要在预处理阶段输出“纯边缘、无白色填充”的线稿，或改用 Canny / 两段式方案 B。
+
+**WAI 最终实测（26 步 / CFG 6，offload）。** WAI 13.8 GB 首次单文件 curl 600 秒上限不够，调至 1800 秒后在同容器续传完成，未重下 BigLust。
+
+| 输出 | 参数 | 墙钟耗时 | 峰值显存 | 观察 |
+| :--- | :--- | :---: | :---: | :--- |
+| WAI lineart | `0.65 / end 0.55` | 719.1 s（首载 271.6 s + ProMax + 采样 191.9 s） | 16,095 MiB | 二次元人物、双人支撑姿势保留；画面干净，无明显白线光晕 |
+| WAI lineart | `0.70 / end 0.75` | 142.9 s | 16,093 MiB | 同风格；姿势略更硬，仍无白边 |
+
+**保险丝误停与恢复（测试夹具事故）。** 本轮精简终验在 WAI 加载阶段被 65 分钟自动停机保险丝误停；BigLust 三张已落盘、WAI 13.8 GB 权重在磁盘保留。随后**重启同一实例**并原地续跑，未重建容器、未重下权重；WAI 两张与最终报告完整。该保险丝是为防跑飞设置的测试夹具，不是产品逻辑；后续不再用它中断验收。
+
+**本轮清理与费用。** 实例 `64076715` 运行 102.5 分钟，GPU 名义 `$0.377`；实例已确认缺席，账户活动实例为空。账户余额因信用卡充值变化，不能作为本轮实际消耗的可靠差值；Vast charges API 仍无法给出逐项官方账单。
+
+最终对照图：`bench-results/controlnet-corrected-20261204/contact-sheet-final.png`；BigLust 报告在 `cloud-64076715/results/report.json`，WAI 报告在 `cloud-64076715/report-wai.json`。
+
+**阶段验收状态（2026-12-04，最终）：**
+
+| 验收项 | 状态 | 证据 / 边界 |
+| :--- | :---: | :--- |
+| 本地 `sd-server 95bb623` 加载 ProMax，`control_type=lineart/scribble/canny` 生效 | **PASS** | 863/863 tensors、2398.31 MiB；请求级 mode 均完成出图，无未知类型或静默忽略 |
+| 本地 Lustify DMD2 6 步真人 Prompt A/B | **PARTIAL** | lineart 119.5 s / scribble 109.4 s；真人材质改善，但膝/肘圆环与头肩布局仍有偏差 |
+| 云端 Diffusers `from_pipe` 常驻推理 | **PASS** | 共享组件同一对象；BigLust 25 步首图 338.2 s，后续 52–58 s，峰值 20,340 MiB |
+| 云端 `cpuOffload` 推理无设备不匹配 | **PASS** | lineart 532.1 s、峰值 16,092 MiB；无 `cpu vs cuda`；与 resident 同参图 SHA-256 完全一致 |
+| 极性补丁与单测 | **PASS** | `decode_control_image` 按 mode/invert 还原；新测 5/5，相邻 84/36/48 全过；真实图 mean=0 / max=0 |
+| 云端显存释放 | **PASS** | BigLust 退出后 GPU 14 MiB；WAI 退出后最终 11 MiB（退出瞬间 643 MiB）；`control_pipe/controlnet` 已清空 |
+| BigLust 画质与参数标定 | **PARTIAL** | 真人面部/头发/服装恢复；白线光晕在 `end 0.55` 与 `0.75` 均存在；提前结束不能消除 |
+| WAI 26 步 / CFG 6 实机 | **PASS** | 2 张 lineart，峰值 16,095 / 16,093 MiB；二次元画面干净，无明显白边；offload 无设备不匹配 |
+
+#### Phase 1 收口结论（2026-12-05）
+
+**结论：按“工程链路收口”关闭 Phase 1；不按“画质全部达标”关闭。** 双端契约、ProMax 加载、`from_pipe`、resident/offload、显存释放、极性补丁与 BigLust/WAI 实机均已闭环，足以支撑产品接入。以下画质项作为**已知限制**转 Phase 2，不作为 Phase 1 阻塞项：
+
+- BigLust：真人面部/头发/服装恢复，但白线光晕在 `end 0.55` 与 `0.75` 均存在；`control_guidance_end` 提前不能消除，需边缘-only 预处理或方案 B。
+- Lustify DMD2 6 步：真人材质改善，但膝/肘圆环仍会变成肤色或衣服痕迹。
+- WAI：26 步 / CFG 6 整体干净、无白边，女性面部仍有二次元夸张/局部畸形。
+
+如果“完全无白底线稿感”被定义为 Phase 1 硬性 DoD，则 BigLust 仍应保持 PARTIAL；本收口不把它写成 PASS。Phase 2 已确定采用方案 B（原生参考图 → SDXL img2img），后续单开任务推进。
+
+#### 提示词及步数校验结果
+
+租云前的 preflight 使用 Worker 当前 `worker/contract.json` 校验 BigLust 25 步 / CFG 5、WAI 26 步 / CFG 6 及四组 ControlNet 参数（lineart / scribble × `0.65/0.55`、`0.70/0.75`），全部通过；并断言正向 Prompt 不含 `mannequin / doll / joint`。该结果只说明请求符合当前契约；最终实机执行与画质见上一节。
 
 ---
 
@@ -192,6 +288,76 @@ Lustify 复测进程私有内存峰值约 **10.5 GB**，Windows GPU 总提交峰
 - 引入轻量 ONNX 预处理器（DWPose / Depth Anything V2 Small）；
 - 在 `control.mode` 中开放 `openpose`（索引 `0`）与 `depth`（索引 `1`）；
 - 继续复用同一份 `xinsir/controlnet-union-sdxl-1.0` ProMax 权重。
+
+### 4.1 双人交叠人偶图的 Phase 2 选型评估（2026-12-04）
+
+> 结论先行：**本轮的“人偶线稿 → 真人”问题，优先级最高的不是 Depth/OpenPose，而是先用现有原生参考图模型把人偶图重绘成去圆环的真人/二次元底图，再接力 SDXL img2img。** Depth/OpenPose 更适合“真人照片 → 姿势/空间条件”，不适合直接消除人偶关节语义。
+
+| 方案 | 对双人交叠人偶图的适配 | 代价 / 风险 | 工程结论 |
+| :--- | :--- | :--- | :--- |
+| **A1 Depth Anything V2 Small ONNX** | 深度图天然忽略关节圆圈/十字线，只保留前后体积；双人交叠时前后关系通常可保留。但两个人贴得很近时深度会融成一个体积，左右腿/手臂归属容易丢失。 | ONNX 约 50 MB 级，CPU/GPU 预处理约几十毫秒；需要新增 `depth` 模式、归一化与后端打包；对“精确双人姿势”提升有限。 | **可作为 Phase 2 的低风险补充**，优先用于“空间层次/前后关系”而非精确骨架。 |
+| **A2 DWPose ONNX** | 能提取关键点并过滤线稿圆环，适合真人照片的骨架迁移；但双人交叠时容易 ID 互换、左右肢错配，需要多人解析和骨架渲染，错误会直接放大到 ControlNet。 | 模型与依赖更大（百 MB 级），预处理百毫秒级；双人遮挡鲁棒性和调参成本最高。 | **不建议作为人偶图首选**；只在“真人照片 → 骨架”需求明确时再做。 |
+| **B 现有 FLUX.2 Klein / Qwen-Image 2.1 原生参考图 → SDXL img2img `0.55~0.65`** | 直接把“人偶图”当参考，让原生参考模型重绘为真人/二次元底图，天然去掉关节圆圈；再用 SDXL img2img 换画风。双人关系由参考模型理解，不依赖骨架解析。 | 两段式：第一段 20–60 s、第二段 40–60 s；需要两次模型加载/显存切换；但全部是已有能力，零新权重、零 ONNX 打包。 | **推荐优先做**；最小改造是加一个“两段式去人偶”工作流预设，而不是新增预处理器。 |
+
+**推荐落地顺序：**
+1. **先修云端极性**（Worker 按 `control.invert` 还原黑线白底，或 Host 对 Diffusers 后端发送原图），再用白底原图复测 `0.65/0.55` 与 `0.70/0.75`，确认白线光晕是否随 `end` 提前而消失。
+2. **Phase 2 先做方案 B**：用现有 FLUX.2 Klein/Qwen-Image 参考图生成“去圆环真人底图”，再 SDXL img2img `0.55~0.65`；不新增模型资产，只增加工作流编排和进度/失败提示。
+3. 若仍需要“真人照片直接提姿势”，再评估 **Depth Anything V2 Small**；DWPose 放到最后，除非多人遮挡鲁棒性有明确验收数据。
+
+### 4.2 Stage 1 实机横评与人工审图复核（2026-12-05）
+
+Stage 1 已与 `MODERN_NSFW_DIT_RESEARCH_PLAN.md` 合并，在**同一台** Vast RTX 4090 24 GB 实例上完成；实例已销毁，账户无活动实例。完整数据与同屏对照图见 [`bench-results/modern-nsfw-dit-20261204/summary.json`](../bench-results/modern-nsfw-dit-20261204/summary.json) 与 [`contact-sheet.png`](../bench-results/modern-nsfw-dit-20261204/contact-sheet.png)。
+
+| 路线 | 首段 | 二段 | 人工审图复核结论 |
+| --- | --- | --- | --- |
+| Phase 1 `lineart` | 人偶草图 → BigLust + ProMax `lineart` | — | 真人材质恢复，但白线光晕与白色竖带在 `end 0.55/0.75` 均存在；不通过 |
+| 方案 B 官方原版 | 官方 FLUX.2 Klein 9B，无自定义 TE/LoRA | BigLust img2img `0.55` | 无硬拒答/强制穿衣，但**俯视对称双人姿势坍缩为普通侧面抱姿**，姿势保真度不通过 |
+| 方案 B C-F9D / C-F9B | Distilled/Base 9B + Huihui TE + 0x7 | BigLust img2img `0.55` | 写实肤质与光影最佳，但**同样把原图俯视对称姿势改成了侧面抱姿**；适合自由生图/宽松语义参考，**不适合精准控姿势** |
+| 方案 B C-Q21T | Qwen 2.1 Base + Omni + Turbo8（8 步） | BigLust img2img `0.55` | 紧贴轮廓，但下方倒立人偶头残留成带十字线假头且旁生第二女头（双头畸形）并留白边；不可用 |
+| **Phase 2A `depth`（胜出）** | **深度图 → BigLust + ProMax `depth`（`control_mode=1`）** | **—** | **唯一同时做到“姿势 1:1 精准还原 + 彻底消除白边光晕与关节圆环 + 单段 10.8 s 出图”的路线**；零新增大模型权重、零 gated/许可冲突；仅双脚踝处偏暗呈短袜状，可通过 Prompt（如 `bare feet`）或轻微重绘改善 |
+
+**最终拍板决策（2026-12-05，替代旧版方案 B 立项）**：
+- **精准控姿势主线**：放弃两段式 FLUX 9B / Qwen 2.1 方案 B，**立即推进 Phase 2A——在现有 SDXL ControlNet Union ProMax 上开放 `depth` 模式（`control_mode=1`）**，先打通直传深度图（适配 DesignDoll / Blender / PoseMyArt 等 3D 摆姿软件导出），后续再按需在 Phase 2B 评估轻量 Depth Anything V2 Small ONNX（~50 MB）自动估深。
+- **现代 DiT（FLUX 9B Uncensored）定位**：与“精准控姿势”解耦，留作未来“自由构图 / 宽松语义参考”需求单独评估，不背负 `0x7` 许可冲突包袱。
+
+---
+
+### 4.3 Phase 2A：`depth` 模式实施规划（直传深度图全栈打通）
+
+> **本期范围**：复用 Phase 1 已有 ProMax 权重（`xinsir/controlnet-union-sdxl-1.0`），全栈开放 `depth` 模式。**本期不引入 ONNX 自动估深依赖、不修改 `lineart`/`scribble`/`canny` 现有行为、不租用云端 GPU**（云端 `control_mode=1` 已在 Stage 1 RTX 4090 完成真实出图验证）。
+
+#### 4.3.1 两条关键技术红线
+1. **深度图灰度与极性约定（前端严禁二值化）**：
+   - ProMax `depth`（`control_mode=1`）遵循 MiDaS 标准：**白近黑远，连续 0–255 灰阶**。
+   - `web/logic/control.js` 严禁复用带阈值截断的 `lineArtPixels()`；需新增 `depthPixels(source, width, height, { invert })`，保留完整连续灰阶。默认 `invert = false`、`autoInvert = false`（不做白底自动反色），仅当用户手动勾选反相时输出 `255 - gray`（适配黑近白远 Z-buffer 导出图）。
+2. **云端 Worker 严禁二次反转**：
+   - `worker/inference/reference_codec.py` 的 `decode_control_image()` 保持只对 `mode in ("lineart", "scribble") and invert is True` 执行 `ImageOps.invert`；
+   - `mode == "depth"` 在前端已产出最终的“白近黑远”像素，云端与本地均**按原像素直传**，无论 `control.invert` 为 `true` 或 `false` 都不再二次反转。
+
+#### 4.3.2 本机 `sd-server`（`master-1173-95bb623`）前置核验
+- 动手改代码前，先用仓库托管引擎 `.aigc-studio-data/runtime/local-gpu/engine-vulkan/sd-server.exe`（`95bb623`）+ `bench-results/modern-nsfw-dit-20261204/inputs/two-dolls-depth.webp` 做 1 次 smoke test，核实 `img_gen` 对 `control_type: "depth"` 的真实识别与生效情况（检查日志无 unknown control_type 警告或静默回退）；若需其他别名或本机暂不支持，按实测结果明确处理，绝不静默降级。
+
+#### 4.3.3 逐文件改动清单
+- **契约与资产**：
+  - `shared/contract.js`（`LIMITS.control`）：`modes` 追加 `'depth'`，`localTypes.depth = 'depth'`（以 4.3.2 实测为准），`modesIndex.depth = 1`；
+  - `worker/contract.json`：同步更新 `control.modes`、`control.localTypes`、`control.modesIndex`；
+  - `models/biglust-v16/spec.json`、`models/lustify-endgame-dmd2/spec.json`、`models/realvisxl-lightning/spec.json`、`models/wai-nsfw-illustrious/spec.json`：`controlNetModes` 追加 `"depth"`，执行 `node tools/build-assets.mjs` 重新生成 `shared/models*.generated.js`；
+  - `shared/recipes.js`：补齐 `depth` 模式校验与配方复现。
+- **云端 Worker**：
+  - `worker/inference/reference_codec.py`：`parse_control_spec()` 放行 `depth`；`decode_control_image()` 确认 `depth` 不触发 `ImageOps.invert`；
+  - `worker/daemon.py` / `worker/jobs/`：确认 `modesIndex["depth"] == 1` 与 `meta.json` 记录正常。
+- **本机 GPU 与校验**：
+  - `server/local-gpu/bridge.js`：确认 `controlType` 从 `LIMITS.control.localTypes[mode]` 透传 `depth`；
+  - `server/jobs/validator.js`：确认 `depth` 通过契约校验。
+- **前端 Studio UI**：
+  - `web/logic/control.js`：`CONTROL_MODES` 追加 `'depth'`，新增 `depthPixels()` 并在 `renderControlImage()` 中分支处理；
+  - `web/studio/rail/ControlSection.jsx`：`MODE_KEYS` 新增 `depth`，切到 `depth` 时默认 `invert = false`、保留手动反相开关（提示“默认白近黑远；黑近白远可反相”）；
+  - `web/studio/workshop/WorkshopParams.jsx`、`web/dict/zh.js`、`web/dict/en.js`：补齐 `深度图` / `Depth` 标签与提示。
+
+#### 4.3.4 Phase 2A 验收清单
+1. **Python 单测**：在 `test/worker/test_controlnet_polarity.py` 新增 `depth` 校验与不反转断言（`invert=False` 与 `invert=True` 均逐像素保持原图、`modesIndex["depth"] == 1`），运行 `python -m unittest discover -s test/worker -q` 全通过。
+2. **Node / 前端测试**：补充 `depthPixels` 单测（连续灰阶未被二值化、`invert=true` 精确 `255 - gray`、`autoInvert=false`）；跑通 `check-variants`、`check-runtime-plans`、`local-gpu-runtime`、`local-gpu-variants` 及前端构建检查。
+3. **本机真机验收（零云端费用）**：用本机已有 SDXL 模型 + `two-dolls-depth.webp` 走 Host 真实链路提交 1 次 `mode="depth"` 出图，核验 `meta.json` 与成品图，收口更新本文档与 `CHANGELOG.md`。
 
 ---
 

@@ -128,7 +128,8 @@ export const PUBLIC_PRESETS = [
     "controlNetModes": [
       "lineart",
       "scribble",
-      "canny"
+      "canny",
+      "depth"
     ],
     "controlDefaults": {
       "strength": 0.55,
@@ -350,7 +351,8 @@ export const PUBLIC_PRESETS = [
     "controlNetModes": [
       "lineart",
       "scribble",
-      "canny"
+      "canny",
+      "depth"
     ],
     "controlDefaults": {
       "strength": 0.75,
@@ -444,7 +446,8 @@ export const PUBLIC_PRESETS = [
     "controlNetModes": [
       "lineart",
       "scribble",
-      "canny"
+      "canny",
+      "depth"
     ],
     "controlDefaults": {
       "strength": 0.55,
@@ -2087,7 +2090,8 @@ export const PUBLIC_PRESETS = [
     "controlNetModes": [
       "lineart",
       "scribble",
-      "canny"
+      "canny",
+      "depth"
     ],
     "controlDefaults": {
       "strength": 0.75,
@@ -2342,7 +2346,8 @@ export const PRESETS = [
     "controlNetModes": [
       "lineart",
       "scribble",
-      "canny"
+      "canny",
+      "depth"
     ],
     "controlDefaults": {
       "strength": 0.55,
@@ -3545,7 +3550,8 @@ export const PRESETS = [
     "controlNetModes": [
       "lineart",
       "scribble",
-      "canny"
+      "canny",
+      "depth"
     ],
     "controlDefaults": {
       "strength": 0.75,
@@ -3661,7 +3667,8 @@ export const PRESETS = [
     "controlNetModes": [
       "lineart",
       "scribble",
-      "canny"
+      "canny",
+      "depth"
     ],
     "controlDefaults": {
       "strength": 0.55,
@@ -13139,7 +13146,8 @@ export const PRESETS = [
     "controlNetModes": [
       "lineart",
       "scribble",
-      "canny"
+      "canny",
+      "depth"
     ],
     "controlDefaults": {
       "strength": 0.75,

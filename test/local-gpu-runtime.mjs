@@ -521,6 +521,7 @@ async function main() {
     explicitBackendClipArgs.join(' '),
   )
   check('空闲 300 秒释放权重', argText.includes('--weight-residency-ttl 300'))
+  check('不再下发已移除的 --weight-staging-ttl', !argText.includes('--weight-staging-ttl'), argText)
   const runtimeCacheOptions = {
     statePath: join(tmpdir(), `aigc-runtime-cache-${process.pid}`),
   }
@@ -591,6 +592,19 @@ async function main() {
       && !richIntegratedSmallUma.offloadToCpu
       && richIntegratedSmallUma.vaeTiling === true,
     JSON.stringify(richIntegratedSmallUma),
+  )
+  const richIntegratedArgs = buildServerArgs({ ...baseConfig, paramsBackend: 'auto', vaeTiling: null }, {
+    port: 1,
+    device: { id: 'Vulkan0', name: 'AMD Radeon 880M', backend: 'vulkan', isIntegrated: true },
+    hardware: { vramMb: 3891, systemRamMb: 32768, systemFreeMb: 18000, isIntegrated: true },
+    budget: richIntegratedBudget,
+  })
+  check(
+    '大内存核显开启 VAE 分块时使用 512x512 + 0.25 重叠避免 256px 过碎分块',
+    richIntegratedArgs.includes('--vae-tiling')
+      && richIntegratedArgs.join(' ').includes('--vae-tile-size 512x512')
+      && richIntegratedArgs.join(' ').includes('--vae-tile-overlap 0.25'),
+    richIntegratedArgs.join(' '),
   )
   const richIntegratedLargeUma = decideLocalGpuTuning({
     budget: richIntegratedBudget,
@@ -818,6 +832,24 @@ async function main() {
       s25: preview25.request?.preview_interval,
       s35: preview35.request?.preview_interval,
     }),
+  )
+  const integratedTae25 = buildSdRequest(previewPayloadOf(25), {
+    presetId: 'lustify-endgame-dmd2',
+    previewMethod: 'tae',
+    integrated: true,
+    vaeTiling: true,
+    vaeTileSize: 512,
+    vaeTileOverlap: 0.25,
+  })
+  check(
+    '核显 TAESD 预览翻倍拉大间隔，且透传 512x512 + 0.25 VAE 分块参数',
+    integratedTae25.ok
+      && integratedTae25.request.preview_interval === 6
+      && integratedTae25.request.vae_tiling_params.enabled === true
+      && integratedTae25.request.vae_tiling_params.tile_size_w === 512
+      && integratedTae25.request.vae_tiling_params.tile_size_h === 512
+      && integratedTae25.request.vae_tiling_params.target_overlap === 0.25,
+    JSON.stringify(integratedTae25.request),
   )
   const fluxRequest = buildSdRequest(payloadOf(), {
     sampling: { sampleMethod: 'euler', scheduler: 'flux2' },

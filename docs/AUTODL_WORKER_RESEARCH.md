@@ -114,6 +114,8 @@
 
 ## 6. 专题 F：跨平台推理性能与费用 Trace 账本（自用作为真实数据源）
 
+> **2026-12-05 演进说明**：本节构想已独立收口为正式专项规划 [`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)（升级为“本地 `runs.jsonl` 账本 + Cloudflare D1 匿名性能埋点 + 设置页纯 SVG 可视化看板”双轨方案），后续实施以该文档为准。
+
 为长期积累不同平台（Kaggle / Colab / AutoDL / Vast / RunPod）、不同卡型、不同传输方式与 7 套模型的真实耗时与成本数据，设计极轻量的本地 Trace 账本（可在 M3.1-c 之后或 M3.2 顺手接入）：
 
 1. **存储路径与格式**：

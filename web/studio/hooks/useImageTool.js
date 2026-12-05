@@ -13,7 +13,7 @@
  *  - 提交失败保留底图 / 提示词 / 蒙版（收起编辑态，dock 可「继续编辑」）；
  *  - 提交成功清空草稿并回调 `onSubmitted(job, meta)`，`pendingTool` 留给阶段十三的幽灵节点。
  *
- * 阶段十五 Phase B：高清放大是 `instant` 工具——`openTool()` 不进入编辑态，直接组装
+ * 阶段十五 Phase B：高清放大是唯一的 `instant` 工具——`openTool()` 不进入编辑态，直接组装
  * `buildUpscaleToolBody()` 提交；扩图是画布工具——编辑器导出画布后写入 `draft.canvas`
  * （大 base64 只留在内存草稿里，不进 `workDrafts`），`submit()` 按三种 builder 分派。
  *
@@ -36,7 +36,6 @@ import { presetAvailableForProvider } from '../../logic/preset.js'
 import { referenceUrlOf } from '../../logic/reference.js'
 import {
   buildImageToolBody,
-  buildHiresFixToolBody,
   buildOutpaintToolBody,
   buildUpscaleToolBody,
   imageToolBlockedKeyOf,
@@ -393,7 +392,7 @@ export function useImageTool({
   /**
    * 打开工具。
    *
-   * - 高清放大 / 高清精修是零参数即时工具：绑定底图后**不进入编辑态**，直接组装请求体提交；
+   * - 高清放大是零参数即时工具：绑定底图后**不进入编辑态**，直接组装请求体提交；
    * - 扩图与局部重绘进入画布编辑态，扩图额外恢复比例 / 锚点草稿（画布由编辑器重新导出）；
    * - 自动选模：恢复草稿时沿用原预设，否则优先沿用当前预设（工具草稿 → 左栏当前预设 →
    *   宿主默认预设），不支持时切到工具兜底预设并 toast 说明，**不改左栏表单**；
@@ -501,7 +500,7 @@ export function useImageTool({
   }
 
   /**
-   * 即时工具（高清放大 / 高清精修）的提交：不进入编辑态、不写 workDrafts。
+   * 即时工具（高清放大）的提交：不进入编辑态、不写 workDrafts。
    *
    * 成功提示 `studio.imageTool.upscaleSubmitted`；`pendingTool` 与普通工具同形，
    * 幽灵节点 / 助手镜像据此显示。源图长边超限由前置校验拦下并给出明确提示。
@@ -521,13 +520,6 @@ export function useImageTool({
   }
 
   async function sendInstantPrepared(tool, target, targetProvider) {
-    if (tool.id === 'hires-fix' && ['local-gpu', 'cloud-api'].includes(targetProvider)) {
-      ui.showToast(t('studio.imageTool.hiresFixSelfHosted'))
-      return false
-    }
-    const targetPreset = rawList.find((item) => item.id === currentPresetId)
-      || rawList.find((item) => item.id === defaultPreset)
-      || null
     const blocked = imageToolBlockedKeyOf({
       tool: tool.id,
       target,
@@ -535,7 +527,6 @@ export function useImageTool({
       targetPrompt: target.prompt,
       targetWidth: target.width,
       targetHeight: target.height,
-      preset: targetPreset,
     })
     if (blocked) {
       if (blocked === 'studio.imageTool.upscaleTooLarge' && target.width && target.height) {
@@ -549,17 +540,7 @@ export function useImageTool({
       }
       return false
     }
-    const body = tool.id === 'hires-fix'
-      ? buildHiresFixToolBody({
-          target,
-          targetPath: target.path,
-          targetPrompt: target.prompt,
-          preset: targetPreset,
-          negativeActive: negativePromptActive(targetPreset, targetPreset?.cfg),
-          steps: currentForm?.steps,
-          cfg: currentForm?.cfg,
-        })
-      : buildUpscaleToolBody({ target, targetPrompt: target.prompt })
+    const body = buildUpscaleToolBody({ target, targetPrompt: target.prompt })
     if (!body) {
       ui.showToast(t('studio.imageTool.blockedTarget'))
       return false
@@ -567,7 +548,7 @@ export function useImageTool({
     const preferLocal = typeof shouldUseLocalUpscale === 'function'
       ? shouldUseLocalUpscale(targetProvider) === true
       : ['local-gpu', 'cloud-api'].includes(targetProvider)
-    if (tool.id === 'upscale' && preferLocal) {
+    if (preferLocal) {
       // 立即释放提交闸门，允许用户继续为其它作品排队本机放大。
       inFlightRef.current = false
       setSubmitting(false)
@@ -588,9 +569,7 @@ export function useImageTool({
           rootImage: (target.item && target.item.rootImage) || target.path,
           sourceMode: tool.id,
         })
-        ui.showToast(t(tool.id === 'hires-fix'
-          ? 'studio.imageTool.hiresFixSubmitted'
-          : 'studio.imageTool.upscaleSubmitted'))
+        ui.showToast(t('studio.imageTool.upscaleSubmitted'))
         if (typeof onSubmitted === 'function') {
           onSubmitted(result.data, { tool: tool.id, target, body })
         }

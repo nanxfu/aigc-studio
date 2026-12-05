@@ -195,12 +195,17 @@ FALLBACK_CONTRACT = {
         "cfg": {"max": 20, "min": 0},
         "control": {
             "end": {"default": 0.85, "max": 1, "min": 0.2, "step": 0.05},
-            "localTypes": {"canny": "canny", "lineart": "lineart", "scribble": "scribble"},
+            "localTypes": {
+                "canny": "canny",
+                "depth": "depth",
+                "lineart": "lineart",
+                "scribble": "scribble",
+            },
             "maxBytes": 25165824,
             "maxEdge": 1536,
             "minEdge": 128,
-            "modes": ["lineart", "scribble", "canny"],
-            "modesIndex": {"canny": 3, "lineart": 3, "scribble": 2},
+            "modes": ["lineart", "scribble", "canny", "depth"],
+            "modesIndex": {"canny": 3, "depth": 1, "lineart": 3, "scribble": 2},
             "presets": {
                 "distilled": {"end": 0.75, "strength": 0.55},
                 "standard": {"end": 0.85, "strength": 0.75},

@@ -1,14 +1,35 @@
 /**
  * SDXL ControlNet Union 的客户端纯逻辑与轻量图像预处理。
  *
- * 控制图最终必须以「黑底白线」送入模型：线稿 / 草图的常见输入是白底黑线，因此
- * 上传后按四边平均亮度自动判定是否反色；用户可手动覆盖。Canny 模式用 Canvas
+ * 三种线稿类控制图以「黑底白线」送入本地模型：线稿 / 草图的常见输入是白底黑线，
+ * 因此上传后按四边平均亮度自动判定是否反色；用户可手动覆盖。Canny 模式用 Canvas
  * 灰度 + Gaussian + Sobel 生成边缘，不引入额外依赖。
+ *
+ * `depth`（Phase 2A）走完全不同的口径：ProMax 遵循 MiDaS 约定「白近黑远、连续
+ * 0–255 灰阶」，因此**严禁复用 `lineArtPixels()` 的阈值压噪**，而是新增
+ * `depthPixels()` 原样保留全部灰阶。默认 `invert=false / autoInvert=false`，
+ * 只有用户手动勾选反相时才输出 `255 - gray`（适配黑近白远 Z-buffer）。
  */
 
 import { LIMITS } from '../../shared/contract.js'
 
-export const CONTROL_MODES = Object.freeze(['lineart', 'scribble', 'canny'])
+export const CONTROL_MODES = Object.freeze(['lineart', 'scribble', 'canny', 'depth'])
+
+/** 默认不做「按纸边自动反色」判定的模式（极性由用户显式选择）。 */
+const NO_AUTO_INVERT_MODES = new Set(['canny', 'depth'])
+
+/**
+ * 该模式是否允许「按纸边亮度自动反色」。
+ *
+ * 极性红线：只有线稿 / 轻涂可以自动反相；`canny` 固定黑底白边，`depth` 必须是
+ * 「白近黑远」连续灰阶，二者都绝不能复用线稿的纸边判定。
+ *
+ * @param {string} mode
+ * @returns {boolean}
+ */
+export function controlAutoInvertAllowed(mode) {
+  return !NO_AUTO_INVERT_MODES.has(mode)
+}
 
 export function supportsControlNetOf(preset) {
   return Boolean(preset && typeof preset === 'object' && preset.supportsControlNet === true)
@@ -130,6 +151,35 @@ function lineArtPixels(source, width, height, { invert, scribble }) {
   return out
 }
 
+/**
+ * 深度图预处理：保留连续 0–255 灰阶，**不做任何阈值化 / 对比度拉伸**。
+ *
+ * ProMax 的 `depth`（`control_mode=1`）按 MiDaS 约定解释灰度：白 = 近、黑 = 远。
+ * 线稿用的 `lineArtPixels()` 会把低于阈值的像素压成纯黑、其余拉伸到 96+，对深度图
+ * 等于丢失前后层次，因此这里只做两件事：
+ *  1. 按 ITU-R BT.601 亮度权重转灰度（与 `grayscale()` 同一口径，保证端云一致）；
+ *  2. 用户显式要求反相时输出 `255 - gray`（适配黑近白远的 Z-buffer 导出图）。
+ *
+ * @param {Uint8ClampedArray|Uint8Array} source RGBA 像素
+ * @param {number} width
+ * @param {number} height
+ * @param {{ invert?: boolean }} [options]
+ * @returns {Uint8ClampedArray} RGBA 像素（alpha 恒为 255）
+ */
+export function depthPixels(source, width, height, { invert = false } = {}) {
+  const gray = grayscale(source, width, height)
+  const out = new Uint8ClampedArray(width * height * 4)
+  for (let i = 0; i < gray.length; i += 1) {
+    const value = invert ? 255 - gray[i] : gray[i]
+    const offset = i * 4
+    out[offset] = value
+    out[offset + 1] = value
+    out[offset + 2] = value
+    out[offset + 3] = 255
+  }
+  return out
+}
+
 function blur3(data, width, height) {
   const out = new Float32Array(width * height)
   const kernel = [1, 2, 1, 2, 4, 2, 1, 2, 1]
@@ -193,9 +243,11 @@ function loadImage(source) {
 }
 
 /**
- * 浏览器端预处理：缩放 → 灰度/反色或 Canny → PNG data URL。
+ * 浏览器端预处理：缩放 → 灰度/反色或 Canny / 深度直传 → PNG data URL。
  *
- * `invert` 传 null / undefined 时按线稿边缘亮度自动判定；canny 固定黑底白边。
+ * `invert` 传 null / undefined 时，只有 lineart / scribble 会按线稿边缘亮度自动判定；
+ * canny 固定黑底白边，depth 默认「白近黑远」不自动反相（只有显式 `invert === true`
+ * 才输出 `255 - gray`）。
  */
 export async function renderControlImage(source, { mode, invert = null } = {}) {
   if (typeof source !== 'string' || !source || typeof document === 'undefined') return null
@@ -211,11 +263,16 @@ export async function renderControlImage(source, { mode, invert = null } = {}) {
   if (!ctx) return null
   ctx.drawImage(image, 0, 0, width, height)
   const pixels = ctx.getImageData(0, 0, width, height)
-  const autoInvert = shouldInvertLineArt(pixels.data, width, height)
-  const useInvert = mode === 'canny' ? false : (typeof invert === 'boolean' ? invert : autoInvert)
+  const autoInvertAllowed = controlAutoInvertAllowed(mode)
+  const autoInvert = autoInvertAllowed ? shouldInvertLineArt(pixels.data, width, height) : false
+  const useInvert = !autoInvertAllowed
+    ? invert === true
+    : (typeof invert === 'boolean' ? invert : autoInvert)
   const output = mode === 'canny'
     ? cannyPixels(pixels.data, width, height)
-    : lineArtPixels(pixels.data, width, height, { invert: useInvert, scribble: mode === 'scribble' })
+    : mode === 'depth'
+      ? depthPixels(pixels.data, width, height, { invert: useInvert })
+      : lineArtPixels(pixels.data, width, height, { invert: useInvert, scribble: mode === 'scribble' })
   const out = ctx.createImageData(width, height)
   out.data.set(output)
   ctx.putImageData(out, 0, 0)

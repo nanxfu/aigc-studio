@@ -153,6 +153,15 @@ try {
       assert.deepEqual(order, top ? ['B', 'A', 'A'] : ['A', 'A', 'B']); q.dispose()
     }
     assert.equal(pickNext([], 'remote-gpu', { jobs: [] }), null)
+    const controlJob = { id: 'c1', provider: 'local-gpu', presetId: 'sdxl', variantId: 'q8', status: 'queued', control: { mode: 'canny' }, params: { width: 1024, height: 1024 } }
+    const plainJob = { id: 'p1', provider: 'local-gpu', presetId: 'sdxl', variantId: 'q8', status: 'queued', control: null, params: { width: 1024, height: 1024 } }
+    assert.equal(
+      pickNext([controlJob, plainJob], 'local-gpu', {
+        jobs: [controlJob, plainJob],
+        previous: { provider: 'local-gpu', presetId: 'sdxl', variantId: 'q8', hasControl: false, highResolution: false },
+      })?.id,
+      'p1',
+    )
   })
 
   await check('snapshot restores image and mask paused, no session call until recovery resume', async () => {

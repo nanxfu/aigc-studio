@@ -481,8 +481,6 @@ export function buildServerArgs(config, { port, device = null, hardware = null, 
     '127.0.0.1',
     '--listen-port',
     String(port),
-    '--weight-staging-ttl',
-    String(limitSeconds),
     '--weight-residency-ttl',
     String(limitSeconds),
     '--log-level',
@@ -513,7 +511,19 @@ export function buildServerArgs(config, { port, device = null, hardware = null, 
   if (config.clipOnCpu === true && !localGpuClipOnCpuConfigured({ extraArgs: config.extraArgs })) {
     args.push('--clip-on-cpu')
   }
-  if (tuning.vaeTiling) args.push('--vae-tiling')
+  if (tuning.vaeTiling) {
+    args.push('--vae-tiling')
+    const hasTileSize = Array.isArray(config.extraArgs)
+      && config.extraArgs.some((a) => a === '--vae-tile-size' || a === '--vae-relative-tile-size')
+    const hasTileOverlap = Array.isArray(config.extraArgs)
+      && config.extraArgs.includes('--vae-tile-overlap')
+    // sd-server 默认 256x256 + 0.5 重叠会把 1360x760 切成 ~50 块，在核显上 VAE 解码耗时超 60s；
+    // 非极端 disk 换页模式下改用 512x512 + 0.25 重叠，把块数降到 6~8 块同时保留分块防 OOM。
+    if (tuning.level !== 'disk' && tuning.level !== 'unknown') {
+      if (!hasTileSize) args.push('--vae-tile-size', '512x512')
+      if (!hasTileOverlap) args.push('--vae-tile-overlap', '0.25')
+    }
+  }
   if (threads > 0) args.push('-t', String(threads))
   if (Array.isArray(config.extraArgs)) args.push(...config.extraArgs)
   return args

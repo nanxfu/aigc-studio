@@ -155,20 +155,26 @@ function authOk(req, token) {
  *  - 蒙版沿用 Host / daemon 的约定：白 = 重绘区域、黑 = 保留区域，PNG；
  *  - `strength` 按契约钳制：普通垫图 ≤ `LIMITS.strength.max`，带蒙版到 `inpaintMax`。
  */
-function previewIntervalOf(steps) {
+function previewIntervalOf(steps, { previewMethod = 'proj', integrated = false } = {}) {
   const count = Number(steps)
-  if (!Number.isFinite(count) || count <= 8) return 1
-  if (count <= 16) return 2
-  if (count <= 28) return 3
-  return 4
+  // 核显上 TAESD 预览每次解码耗时 1.7~3.5s，频繁打断采样会造成周期性 GPU 锯齿；
+  // 放宽一倍间隔以兼顾进度可见性与采样吞吐。
+  const scale = integrated && previewMethod === 'tae' ? 2 : 1
+  if (!Number.isFinite(count) || count <= 8) return 1 * scale
+  if (count <= 16) return 2 * scale
+  if (count <= 28) return 3 * scale
+  return 4 * scale
 }
 
 export function buildSdRequest(payload, {
   sampling = null,
   vaeTiling = true,
+  vaeTileSize = null,
+  vaeTileOverlap = null,
   loraPath = '',
   presetId = '',
   previewMethod = 'proj',
+  integrated = false,
   allowNativeReferences = null,
   allowControl = null,
   hasControlNet = false,
@@ -417,12 +423,21 @@ export function buildSdRequest(payload, {
       ...(rawLora && loraPath
         ? { lora: [{ path: loraPath, multiplier: loraScale === null ? 1.0 : loraScale }] }
         : {}),
-      vae_tiling_params: { enabled: vaeTiling !== false },
+      vae_tiling_params: {
+        enabled: vaeTiling !== false,
+        ...(vaeTiling !== false && Number.isFinite(Number(vaeTileSize)) && Number(vaeTileSize) > 0
+          ? {
+              tile_size_w: Math.round(Number(vaeTileSize)),
+              tile_size_h: Math.round(Number(vaeTileSize)),
+              ...(Number.isFinite(Number(vaeTileOverlap)) ? { target_overlap: Number(vaeTileOverlap) } : {}),
+            }
+          : {}),
+      },
       output_format: 'png',
       output_compression: 100,
       // Prefer TAE preview when sd-server loaded --taesd --taesd-preview-only; fallback to proj.
       preview: previewMethod === 'tae' ? 'tae' : 'proj',
-      preview_interval: previewIntervalOf(steps),
+      preview_interval: previewIntervalOf(steps, { previewMethod, integrated }),
     },
   }
 }
@@ -720,12 +735,17 @@ export function createLocalGpuBridge({
       : typeof currentRuntime?.tuning?.vaeTiling === 'boolean'
         ? currentRuntime.tuning.vaeTiling
         : !(Number.isFinite(vramMb) && vramMb >= 12000 && !integrated)
+    const tuningLevel = currentRuntime?.tuning?.level ?? ''
+    const vaeTileSize = tuningLevel && tuningLevel !== 'disk' && tuningLevel !== 'unknown' ? 512 : null
     const parsed = buildSdRequest(body, {
       sampling: binding ? binding.sampling.scheduler : asset?.sampling,
       vaeTiling,
+      vaeTileSize,
+      vaeTileOverlap: vaeTileSize ? 0.25 : null,
       loraPath,
       presetId: effectivePresetId,
       previewMethod: currentConfig?.taesdPath ? 'tae' : 'proj',
+      integrated,
       allowNativeReferences: nativeReferencesSupported,
       allowControl: modelConstraintsOf(effectivePresetId).operations.control === true,
       // 先按本次请求需要控制权重做参数校验；真正下载 / 重启进程在下方完成。

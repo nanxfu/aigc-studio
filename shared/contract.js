@@ -234,10 +234,15 @@ export const LIMITS = {
   },
   // ControlNet 结构控制（SDXL Union ProMax）：与 `reference`（单图垫图）和
   // `references`（原生多图参考）是三条互斥路径。`control.image/path` 二选一；
-  // strength 按 0.1 步长记录（0.1~2.0 是上游常用区间，Phase 1 只暴露 0.1~1.2），
+  // strength 按 0.1 步长记录（0.1~2.0 是上游常用区间，只暴露 0.1~1.2），
   // end 控制条件停止生效的采样进度；本地 sd-server 无 control_end 字段时仅写 meta。
+  //
+  // `depth`（Phase 2A）直传 3D 摆姿软件导出的深度图，**不做任何阈值化**：ProMax
+  // 遵循 MiDaS 约定「白近黑远、连续 0–255 灰阶」，客户端仅在用户手动反相时输出
+  // `255 - gray`（适配黑近白远 Z-buffer）。云端 `decode_control_image` 对 `depth`
+  // 绝不二次反转；本地 `sd-server` 按原像素直传。
   control: {
-    modes: ['lineart', 'scribble', 'canny'],
+    modes: ['lineart', 'scribble', 'canny', 'depth'],
     maxBytes: 24 * 1024 * 1024,
     maxEdge: 1536,
     minEdge: 128,
@@ -245,11 +250,12 @@ export const LIMITS = {
     end: { min: 0.2, max: 1, step: 0.05, default: 0.85 },
     // 本地 sd-server 的 `--control-type` 取值（上游 ProMax 的 control_mode：
     // lineart/canny 都属于细线索引 3，scribble 属于粗线索引 2）。
-    localTypes: { lineart: 'lineart', scribble: 'scribble', canny: 'canny' },
+    // `depth` 已在仓库托管的本机 `95bb623` 引擎实测被 `controlnet::apply(type = "depth")` 接收。
+    localTypes: { lineart: 'lineart', scribble: 'scribble', canny: 'canny', depth: 'depth' },
     // diffusers StableDiffusionXLControlNetUnionPipeline 的 control_mode 索引
     // （xinsir controlnet-union-sdxl-1.0：0 openpose / 1 depth / 2 thick-line /
     // 3 thin-line / 4 normal / 5 segment；lineart/canny 都走 3）。
-    modesIndex: { lineart: 3, scribble: 2, canny: 3 },
+    modesIndex: { lineart: 3, scribble: 2, canny: 3, depth: 1 },
     presets: { standard: { strength: 0.75, end: 0.85 }, distilled: { strength: 0.55, end: 0.75 } },
   },
   // 局部重绘（Inpaint）蒙版：客户端导出的黑白 PNG（白 = 重绘区域，黑 = 保留区域），

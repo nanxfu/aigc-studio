@@ -407,6 +407,30 @@ export async function requestShutdown(endpoint, token, timeoutMs = TIMEOUTS.remo
 }
 
 /**
+ * 取消远端/本机桥接中的排队任务（best-effort，主要用于撤回预提交但未轮到的张数）。
+ * @param {string} endpoint
+ * @param {string} token
+ * @param {string} jobId
+ * @param {number} [timeoutMs]
+ * @param {object} [ctx]
+ */
+export async function cancelRemoteJob(endpoint, token, jobId, timeoutMs = 5000, ctx = null) {
+  if (!endpoint || !token || !jobId) return false
+  try {
+    const result = await httpText(ctx, remoteEndpointUrl(endpoint, '/cancel'), {
+      method: 'POST',
+      headers: { ...authHeaders(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ id: jobId }),
+      timeoutMs,
+    })
+    return result.ok
+  } catch (error) {
+    log.debug('远端任务取消失败（忽略）', error?.message ?? error)
+    return false
+  }
+}
+
+/**
  * 日志抽屉：从 daemon 拉增量日志（since = 上次游标）。
  * reserved: ROADMAP 日志抽屉接入后启用（当前无调用方，保留协议实现）。
  * @param {string} endpoint

@@ -13,6 +13,7 @@
       },
       "localTypes": {
         "canny": "canny",
+        "depth": "depth",
         "lineart": "lineart",
         "scribble": "scribble"
       },
@@ -22,10 +23,12 @@
       "modes": [
         "lineart",
         "scribble",
-        "canny"
+        "canny",
+        "depth"
       ],
       "modesIndex": {
         "canny": 3,
+        "depth": 1,
         "lineart": 3,
         "scribble": 2
       },

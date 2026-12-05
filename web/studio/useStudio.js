@@ -63,6 +63,9 @@ import { accountStatusOf } from '../logic/probe.js'
 import { pendingJobsOf, stateJobs } from '../logic/jobs.js'
 import { modePresetCandidateOf, providerNameKeyOf, variantRequestOf } from '../logic/preset.js'
 import { referenceItemOf, referenceListOf, referencePathsOf, referenceUrlOf, supportsReferenceOf } from '../logic/reference.js'
+import { pixelsFromDepth } from '../logic/depthFx.js'
+import { pixelsToDataUrl } from './workshop/pixels.js'
+import { supportsControlNetOf } from '../logic/control.js'
 import { readStudioDrafts, readStudioSession, writeStudioDrafts, writeStudioSession } from './sessionSnapshot.js'
 import { getStudioDomNode, getStudioDomRect } from './studioDomRefs.js'
 import { useChatThread } from './hooks/useChatThread.js'
@@ -1588,6 +1591,53 @@ export function useStudio(props) {
     ui.setView('studio')
   }
 
+  /**
+   * 工坊深度图 → ControlNet `depth` 控制图（Phase 2A 的主角路径）。
+   *
+   * 把工坊已经算好的归一化深度场（`0 = 近 / 1 = 远`）转成 ProMax 需要的
+   * 「白近黑远、连续 0–255 灰阶」PNG，写进左栏结构控制槽并回到创作台。
+   * 优先沿用当前预设；当前预设不支持 ControlNet 时，切到第一个声明了 `depth`
+   * 的 SDXL 预设。全程不做阈值化、不自动反相。
+   *
+   * @param {{ depth?: object, name?: string, presetId?: string }} input
+   *   `depth` 是 `web/logic/depthFx.js` 的 `{width,height,data:Float32Array}`；
+   *   `presetId` 是工坊希望优先使用的底座（当前不支持时才会切）。
+   * @returns {boolean} 是否成功写入结构控制槽
+   */
+  function useDepthAsControl({ depth, name = '', presetId = '' } = {}) {
+    if (!depth || !depth.data || !depth.width || !depth.height) {
+      ui.showToast(t('studio.control.depthMissing'))
+      return false
+    }
+    // 深度场 → 灰阶 RGBA：`pixelsFromDepth` 是既有的「近白远黑」编码，与 ProMax 一致。
+    const pixels = pixelsFromDepth(depth)
+    const data = pixels ? pixelsToDataUrl(pixels) : ''
+    if (!data) {
+      ui.showToast(t('studio.control.depthMissing'))
+      return false
+    }
+    const deepPreset = presets.find((item) => item.id === presetId
+      && supportsControlNetOf(item)
+      && Array.isArray(item.controlNetModes)
+      && item.controlNetModes.includes('depth'))
+      || presets.find((item) => supportsControlNetOf(item)
+        && Array.isArray(item.controlNetModes)
+        && item.controlNetModes.includes('depth'))
+      || null
+    const written = form.setControlFromDepth(data, {
+      preset: form.controlSupported ? null : deepPreset,
+      source: name ? `workshop:${name}` : 'workshop:depth',
+    })
+    if (!written) {
+      ui.showToast(t('studio.control.depthUnavailable'))
+      return false
+    }
+    ui.setView('studio')
+    ui.setZoom(false)
+    ui.showToast(t('studio.control.depthImported'), 'success')
+    return true
+  }
+
   async function runMesh3d({ sourcePath, imageB64, targetFaces, model, texture }) {
     if (workshopLockRef.current) return { ok: false, message: t('studio.mesh3d.submitting') }
     workshopLockRef.current = true
@@ -2106,6 +2156,7 @@ export function useStudio(props) {
     reviewJob,
     openWorkshop,
     closeWorkshop,
+    useDepthAsControl,
     workshopSaved,
     runWorkshopOp,
     runMesh3d,
@@ -2153,6 +2204,7 @@ export function useStudio(props) {
       reviewJob: fn('reviewJob'),
       openWorkshop: fn('openWorkshop'),
       closeWorkshop: fn('closeWorkshop'),
+      useDepthAsControl: fn('useDepthAsControl'),
       workshopSaved: fn('workshopSaved'),
       runWorkshopOp: fn('runWorkshopOp'),
       runMesh3d: fn('runMesh3d'),

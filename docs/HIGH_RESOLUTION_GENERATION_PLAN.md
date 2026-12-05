@@ -199,7 +199,7 @@ $$
 - Host 保留最终 `width/height`，并将规范化后的 `hiresFix` 写入任务、远端载荷、PNG/meta 与 history；重新生成 / 失败重试会恢复同一精修计划；
 - 前端在已验收的 1K 模型（当前为 `sdxl-lightning`）上开放左栏 `2K · 精修` 档位；**舞台动作坞收敛回唯一的一键「高清放大」（Real-ESRGAN 2×），移除舞台坞独立的「高清精修」入口并将文案恢复为「高清放大」**，避免与「高清放大」/「局部重绘」产生心智重叠；商业 API 与 local-gpu 仍明确禁用 Hires Fix；
 - 当前不宣称 FLUX Hires Fix 已通过：Diffusers 0.43 没有可直接复用的 FLUX.2 Klein Img2Img pipeline，不能把无 `strength` 语义的原生参考接口伪装成精修。该项继续保留为上游适配后的验收要求；
-- 仍需在命名 GPU / T4 上完成 8GB、12GB、SDXL 与 FLUX 的 2048² 真机画质、接缝、耗时和 OOM 验收；本轮只完成协议、执行管线和离线测试闭环。
+- SDXL 的 2048² 分块精修已在 T4 16GB 与 RTX 3090 24GB 上完成画质、接缝、耗时和显存验收；FLUX 的 2048² Hires Fix 仍待上游 Img2Img 适配，未把协议接通当作产品通过。
 
 ### 5.1 真机验收记录（2026-12-05）
 

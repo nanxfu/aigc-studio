@@ -368,7 +368,7 @@ function SpatialDepthSetup(props) {
     t, computeHardware, depthState, depthBusy, depthExecution, setDepthExecution,
     edgeDepthModel, setEdgeDepthModel,
     depthLocalModel, setDepthLocalModel, depthLocalCapability, depthCloudModel,
-    setDepthCloudModel, onComputeDepth, disabled,
+    setDepthCloudModel, onComputeDepth, onUseDepthAsControl, disabled,
   } = props
   const ready = Boolean(depthState?.depth)
   const edgeModels = [
@@ -411,10 +411,18 @@ function SpatialDepthSetup(props) {
         <span>{text}</span>
       </div>
       {ready ? (
-        <button type="button" className="ofs-chip ofs-workshop-depth-reset"
-          disabled={disabled || Boolean(depthBusy)} onClick={() => onComputeDepth(depthExecution)}>
-          {t('studio.workshop.depth.recompute')}
-        </button>
+        <div className="ofs-workshop-depth-actions">
+          {typeof onUseDepthAsControl === 'function' ? (
+            <button type="button" className="ofs-chip ofs-workshop-depth-control"
+              disabled={disabled || Boolean(depthBusy)} onClick={onUseDepthAsControl}>
+              {t('studio.workshop.depth.useAsControl')}
+            </button>
+          ) : null}
+          <button type="button" className="ofs-chip ofs-workshop-depth-reset"
+            disabled={disabled || Boolean(depthBusy)} onClick={() => onComputeDepth(depthExecution)}>
+            {t('studio.workshop.depth.recompute')}
+          </button>
+        </div>
       ) : (
         <>
           <div className="ofs-field">
@@ -593,6 +601,7 @@ export function WorkshopParams(props) {
     depthCloudModel,
     setDepthCloudModel,
     onComputeDepth,
+    onUseDepthAsControl,
     onCancelDepth,
     onClearSpatialPoints,
     onCancelSpatial,
@@ -628,7 +637,7 @@ export function WorkshopParams(props) {
     t, computeHardware, depthState, depthBusy, depthExecution, setDepthExecution,
     edgeDepthModel, setEdgeDepthModel,
     depthLocalModel, setDepthLocalModel, depthLocalCapability, depthCloudModel,
-    setDepthCloudModel, onComputeDepth, onCancelDepth, disabled, canApply,
+    setDepthCloudModel, onComputeDepth, onUseDepthAsControl, onCancelDepth, disabled, canApply,
   }
   const readout = guideReadout(t, tool, { detected })
   const cloudOptions = Array.isArray(configuredProviders)

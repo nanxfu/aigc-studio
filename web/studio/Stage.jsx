@@ -357,21 +357,13 @@ export function Stage(props) {
         }),
       }
     }
-    const capabilityReady = tool.id !== 'hires-fix' || (
-      formPreset?.supportsHiresFix === true
-      && !['local-gpu', 'cloud-api'].includes(compute && compute.provider)
-    )
     return {
       ...tool,
       label: t(tool.labelKey),
-      enabled: tool.ready === true && capabilityReady,
+      enabled: tool.ready === true,
       hint: tool.ready !== true
         ? t(tool.plannedKey || 'studio.imageTool.planned')
-        : (!capabilityReady
-            ? t(tool.id === 'hires-fix'
-                ? 'studio.imageTool.hiresFixUnsupported'
-                : 'studio.imageTool.blockedNoPreset')
-            : ''),
+        : '',
     }
   })
   // 草稿状态：关闭编辑态但仍留有已涂蒙版 / 扩图草稿时，给「继续编辑」一个读数。

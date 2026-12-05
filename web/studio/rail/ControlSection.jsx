@@ -1,8 +1,9 @@
 /**
  * 左栏「结构控制」小节（SDXL ControlNet Union ProMax）。
  *
- * 单图输入 + 三种模式（线稿 / 轻涂 / 轮廓）。上传后立即执行浏览器端预处理，
- * 预览始终是最终送入模型的「黑底白线」图；线稿默认按纸边亮度自动反色。
+ * 单图输入 + 四种模式（线稿 / 轻涂 / 轮廓 / 深度）。上传后立即执行浏览器端预处理，
+ * 预览始终是最终送入模型的像素：线稿类默认按纸边亮度自动反色成黑底白线，深度图则
+ * 原样保留「白近黑远」连续灰阶，只有手动勾选反相时才输出 255 - gray。
  */
 
 import React from 'react'
@@ -21,6 +22,7 @@ const MODE_KEYS = {
   lineart: 'studio.control.mode.lineart',
   scribble: 'studio.control.mode.scribble',
   canny: 'studio.control.mode.canny',
+  depth: 'studio.control.mode.depth',
 }
 
 const ACCEPT = 'image/png,image/jpeg,image/webp'
@@ -135,7 +137,9 @@ export function ControlSection({
       setPreferredMode(nextMode)
       return
     }
-    void applySource(current.source || current.image, nextMode, nextMode === 'canny' ? false : null)
+    // canny / depth 不自动反色：显式传 false，避免线稿的纸边判定被沿用到深度图。
+    const nextInvert = nextMode === 'canny' || nextMode === 'depth' ? false : null
+    void applySource(current.source || current.image, nextMode, nextInvert)
   }
 
   function toggleInvert() {
@@ -212,7 +216,7 @@ export function ControlSection({
                 {current.mode !== 'canny' ? (
                   <label className="ofs-control-check">
                     <input type="checkbox" checked={current.invert === true} disabled={isWorking} onChange={toggleInvert} />
-                    <span>{t('studio.control.autoInvert')}</span>
+                    <span>{t(current.mode === 'depth' ? 'studio.control.invertDepth' : 'studio.control.autoInvert')}</span>
                   </label>
                 ) : null}
               </>

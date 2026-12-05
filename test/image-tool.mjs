@@ -2,7 +2,7 @@
  * 舞台图片工具核心层的离线测试（不联网、不需要 React / DOM）。
  *
  * 覆盖 `src/logic/imageTool.js` 的冻结接口（INTERFACES.md §4.1 / §4.3）：
- *   - 工具注册表与描述符字段（阶段十五 Phase B 起四个工具全部 ready）；
+ *   - 工具注册表与描述符字段（舞台动作坞四个工具全部 ready，Hires Fix 只属于左栏）；
  *   - 自动选模 / 兜底（inpaint 沿用当前模型优先、outpaint 优先专用 9 通道权重、
  *     img2img 跳过 inpaintOnly、upscale 不选模）；
  *   - 强度默认档与上限（canvas + 蒙版放宽到 inpaintMax、outpaint 默认 1.0）；
@@ -23,7 +23,6 @@ import {
   IMAGE_TOOL_GROUPS,
   IMAGE_TOOLS,
   OUTPAINT_DEFAULT_PROMPT,
-  buildHiresFixToolBody,
   buildImageToolBody,
   buildOutpaintToolBody,
   buildUpscaleToolBody,
@@ -85,10 +84,10 @@ async function main() {
     assert.ok(Object.isFrozen(IMAGE_TOOL_GROUPS))
     assert.deepEqual([...IMAGE_TOOL_GROUPS], ['process', 'reuse'])
     assert.ok(Object.isFrozen(IMAGE_TOOLS))
-    assert.equal(IMAGE_TOOLS.length, 5)
+    assert.equal(IMAGE_TOOLS.length, 4)
 
     const ids = IMAGE_TOOLS.map((tool) => tool.id)
-    assert.deepEqual(ids, ['inpaint', 'img2img', 'hires-fix', 'upscale', 'outpaint'])
+    assert.deepEqual(ids, ['inpaint', 'img2img', 'upscale', 'outpaint'])
     for (const tool of IMAGE_TOOLS) {
       assert.ok(Object.isFrozen(tool), `${tool.id} 描述符应冻结`)
       assert.ok(IMAGE_TOOL_FORMS.includes(tool.form), `${tool.id} 的 form 未登记`)
@@ -105,14 +104,15 @@ async function main() {
         assert.equal(tool.plannedKey, 'studio.imageTool.planned')
       }
     }
-    assert.deepEqual(IMAGE_TOOLS.filter((tool) => tool.ready).map((tool) => tool.id), ['inpaint', 'img2img', 'hires-fix', 'upscale', 'outpaint'])
+    assert.deepEqual(IMAGE_TOOLS.filter((tool) => tool.ready).map((tool) => tool.id), ['inpaint', 'img2img', 'upscale', 'outpaint'])
     assert.equal(imageToolOf('inpaint').form, 'canvas')
     assert.equal(imageToolOf('img2img').form, 'inline')
     assert.equal(imageToolOf('upscale').form, 'instant')
-    assert.equal(imageToolOf('hires-fix').form, 'instant')
     assert.equal(imageToolOf('outpaint').form, 'canvas')
     assert.equal(imageToolOf('upscale').capability, null)
-    assert.equal(imageToolOf('hires-fix').capability, 'supportsHiresFix')
+    // 舞台动作坞只保留一键「高清放大」：Hires Fix 不注册为舞台工具，
+    // 只通过左栏清晰度档位（`2K · 精修`）与 `hiresFix` 协议下发。
+    assert.equal(imageToolOf('hires-fix'), null)
     assert.equal(imageToolOf('nope'), null)
     assert.equal(imageToolOf(''), null)
     assert.equal(imageToolOf(null), null)
@@ -177,16 +177,6 @@ async function main() {
     // 高清放大是无参工具，不参与自动选模；未知工具同样返回空。
     assert.equal(toolPresetOf([lightning], 'sdxl-lightning', 'upscale').preset, null)
     assert.equal(toolPresetOf([lightning], 'sdxl-lightning', 'nope').preset, null)
-  })
-
-  await check('toolPresetOf：高清精修只选声明支持 Hires Fix 的模型', () => {
-    assert.equal(toolPresetOf([lightning, flux2], 'sdxl-lightning', 'hires-fix').preset.id, 'sdxl-lightning')
-    const verified = { id: 'verified-hires', supportsHiresFix: true }
-    const fallback = toolPresetOf([flux2, zimage, verified], 'flux2-klein-4b', 'hires-fix')
-    assert.equal(fallback.preset.id, 'verified-hires')
-    assert.equal(fallback.switched, true)
-    assert.deepEqual(toolPresetOf([flux2, zimage], 'flux2-klein-4b', 'hires-fix').preset, null)
-    assert.deepEqual(toolPresetOf([flux2], 'flux2-klein-4b', 'hires-fix').preset, null)
   })
 
   await check('toolPresetOf：outpaint 优先现代 FLUX 扩图引擎，缺失时回退 SDXL Inpaint', () => {
@@ -438,34 +428,6 @@ async function main() {
     assert.equal(buildUpscaleToolBody({ target: {} }), null)
   })
 
-  await check('buildHiresFixToolBody：现有作品进入低强度扩散精修并保留最终尺寸', () => {
-    const target = {
-      path: 'imagen-output/job-1/07.png',
-      width: 1024,
-      height: 1024,
-      prompt: 'a glass greenhouse at dawn',
-    }
-    const body = buildHiresFixToolBody({
-      target,
-      targetPath: target.path,
-      targetPrompt: target.prompt,
-      preset: lightning,
-      negativeActive: false,
-    })
-    assert.ok(body)
-    assert.equal(body.presetId, 'sdxl-lightning')
-    assert.equal(body.width, 2048)
-    assert.equal(body.height, 2048)
-    assert.deepEqual(body.reference, { path: target.path, strength: 0.35 })
-    assert.deepEqual(body.hiresFix, {
-      enabled: true,
-      scale: 2,
-      strength: 0.35,
-      tiled: 'auto',
-    })
-    assert.equal(buildHiresFixToolBody({ ...body, target, preset: flux2 }), null)
-  })
-
   await check('buildOutpaintToolBody：画布 + 蒙版 + 来源路径 + 强度（默认 1.0）', () => {
     const body = buildOutpaintToolBody({
       targetPath: 'imagen-output/job-1/07.png',
@@ -699,35 +661,6 @@ async function main() {
       targetWidth: UPSCALE.maxInputEdge + 64,
       targetHeight: 1024,
     }), 'studio.imageTool.upscaleTooLarge')
-  })
-
-  await check('imageToolBlockedKeyOf：高清精修校验模型、提示词与全局像素预算', () => {
-    const base = {
-      tool: 'hires-fix',
-      target: { path: 'imagen-output/a/01.png', width: 1024, height: 1024, prompt: '荷花' },
-      targetPath: 'imagen-output/a/01.png',
-      targetPrompt: '荷花',
-      preset: lightning,
-    }
-    assert.equal(imageToolBlockedKeyOf(base), '')
-    assert.equal(
-      imageToolBlockedKeyOf({ ...base, preset: flux2 }),
-      'studio.imageTool.hiresFixUnsupported',
-    )
-    assert.equal(
-      imageToolBlockedKeyOf({ ...base, targetPrompt: '', target: { ...base.target, prompt: '' } }),
-      'studio.imageTool.blockedNoPrompt',
-    )
-    assert.equal(
-      imageToolBlockedKeyOf({
-        ...base,
-        targetWidth: 1536,
-        targetHeight: 864,
-        target: { ...base.target, width: 1536, height: 864 },
-      }),
-      '',
-      '4MP 内、可达到至少 1.5× 的画幅仍允许精修',
-    )
   })
 
   await check('imageToolBlockedKeyOf：outpaint 依次检查预设 / 画布（空提示词允许留空延展）', () => {

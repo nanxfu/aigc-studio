@@ -561,9 +561,15 @@ export function useStudioForm({
 
   // ---- 原生参考图槽（阶段十五 Phase C2） -----------------------------------
 
-  /** 设置 / 更新 SDXL ControlNet 结构控制槽；非法图片或模式直接清空。 */
-  function setControl(value) {
-    const normalized = supportsControlNetOf(activePreset) ? controlStateOf(value) : null
+  /**
+   * 设置 / 更新 SDXL ControlNet 结构控制槽；非法图片或模式直接清空。
+   *
+   * `presetOverride` 只在「先切模型再立刻写槽」的跨域动作里使用（例如工坊深度图
+   * 转结构控制）：此时闭包里的 `activePreset` 还没随 `selectPreset` 重渲染。
+   */
+  function setControl(value, presetOverride = null) {
+    const targetPreset = presetOverride || activePreset
+    const normalized = supportsControlNetOf(targetPreset) ? controlStateOf(value) : null
     const next = { ...formRef.current, control: normalized }
     formRef.current = next
     setForm(next)
@@ -576,6 +582,36 @@ export function useStudioForm({
     const next = { ...formRef.current, control: null }
     formRef.current = next
     setForm(next)
+  }
+
+  /**
+   * 把工坊已算好的深度图作为 ControlNet `depth` 控制图带入创作台。
+   *
+   * 与左栏上传路径的区别：工坊内部的深度场是 `0 = 近 / 1 = 远` 的归一化 Float32，
+   * 这里统一转成 ProMax 需要的「白近黑远、连续 0–255 灰阶」PNG data URL，**不做任何
+   * 阈值化**，也不走线稿的自动反色。`invert` 恒为 false：如果源作品是 3D 软件直接
+   * 导出的黑近白远 Z-buffer，用户仍可在左栏手动勾选反相预览。
+   *
+   * 若当前预设不支持 ControlNet，先切到 `presetOverride`（由调用方给出一个支持
+   * depth 的 SDXL 预设），再写槽位；写入失败返回 null 且不改表单。
+   */
+  function setControlFromDepth(image, { preset: presetOverride = null, source = '', strength = null, end = null } = {}) {
+    if (typeof image !== 'string' || !image.startsWith('data:image/')) return null
+    let targetPreset = activePreset
+    if (supportsControlNetOf(targetPreset) !== true && presetOverride) {
+      selectPreset(presetOverride)
+      targetPreset = presetOverride
+    }
+    if (supportsControlNetOf(targetPreset) !== true) return null
+    const defaults = controlDefaultsOf(targetPreset)
+    return setControl({
+      mode: 'depth',
+      image,
+      source,
+      invert: false,
+      strength: strength == null ? defaults.strength : strength,
+      end: end == null ? defaults.end : end,
+    }, targetPreset)
   }
 
   /**
@@ -1721,6 +1757,7 @@ export function useStudioForm({
     controlModes,
     controlDefaults,
     setControl,
+    setControlFromDepth,
     clearControl,
     // 脏判定：现在只表示「有一次未提交修改，切作品时会被托管进对应作品的草稿槽」。
     dirty,

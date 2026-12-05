@@ -15,6 +15,17 @@ export function dependenciesReady(job, jobs) {
   return (job.dependsOn ?? []).every(id => jobs.find(item => item.id === id)?.status === 'done')
 }
 
+const HIGH_RES_PIXELS = 1_200_000
+
+export function runtimeAffinityOf(job) {
+  const width = Number(job?.params?.width)
+  const height = Number(job?.params?.height)
+  return {
+    hasControl: Boolean(job?.control),
+    highResolution: Number.isFinite(width) && Number.isFinite(height) && width * height > HIGH_RES_PIXELS,
+  }
+}
+
 export function pickNext(pending, lane, { jobs, affinityBatching = true, session = null, previous = null, now = Date.now() }) {
   const candidates = pending.filter(job => laneOf(job) === lane && job.status === 'queued'
     && (!job.retryAt || job.retryAt <= now) && dependenciesReady(job, jobs))
@@ -26,9 +37,20 @@ export function pickNext(pending, lane, { jobs, affinityBatching = true, session
     ? (previous?.provider === session.provider ? previous : session)
     : previous
   if (!ready) return peers[0]
-  return peers.find(job => job.provider === ready.provider && job.presetId === ready.presetId
+  const sameVariant = peers.filter(job => job.provider === ready.provider && job.presetId === ready.presetId
     && (job.variantId ?? null) === (ready.variantId ?? null))
-    ?? peers.find(job => job.provider === ready.provider && job.presetId === ready.presetId)
+  if (sameVariant.length > 0) {
+    if (lane === 'local-gpu' && typeof ready.hasControl === 'boolean') {
+      const exactRuntime = sameVariant.find(job => {
+        const affinity = runtimeAffinityOf(job)
+        return affinity.hasControl === ready.hasControl
+          && (typeof ready.highResolution !== 'boolean' || affinity.highResolution === ready.highResolution)
+      })
+      if (exactRuntime) return exactRuntime
+    }
+    return sameVariant[0]
+  }
+  return peers.find(job => job.provider === ready.provider && job.presetId === ready.presetId)
     ?? peers[0]
 }
 

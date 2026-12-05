@@ -108,6 +108,29 @@ try {
   assert.equal(autoChoice.length, 1)
   assert.match(autoChoice[0].props['aria-label'], /Q4$/, '自动默认值必须与后端保持一致，不能跳到唯一已下载的质量Q8')
   client.unmount()
+  const lustify = presets.find(item => item.id === 'lustify-endgame-dmd2')
+  const inactivePicks = []
+  tree = await client.mountRaw(client.components.ModelCardPicker, {
+    t, presets: [lustify, flux], value: flux.id, variantId: 'local-q8', provider: 'local-gpu',
+    localGpu: { engineReady: true, modelStates: {
+      [`${flux.id}::local-q8`]: { ready: true },
+      [`${lustify.id}::quality-q8`]: { ready: true },
+    } },
+    open: true, onChange: (preset, meta) => inactivePicks.push({ id: preset.id, variantId: meta?.variantId }), onOpenChange() {},
+  })
+  const readyGroup = findNodes(tree, n => n.props?.['data-local-group'] === 'ready')[0]
+  const downloadGroup = findNodes(tree, n => n.props?.['data-local-group'] === 'download')[0]
+  assert.ok(findNodes(readyGroup, n => n.props?.['data-preset-id'] === lustify.id).length > 0,
+    '未选中的 Lustify 只下载质量 Q8 时应归入已下载组')
+  assert.equal(findNodes(downloadGroup, n => n.props?.['data-preset-id'] === lustify.id).length, 0,
+    '已下载的质量 Q8 不能被默认极速档误判为需下载')
+  const lustifyOption = findNodes(tree, n => n.props?.['data-preset-id'] === lustify.id)[0]
+  assert.ok(collectText(lustifyOption).join('').includes('已配置'))
+  const inactiveQ8 = findNodes(lustifyOption, n => n.type === 'button' && n.props['aria-label']?.endsWith(' · Q8'))[0]
+  assert.equal(inactiveQ8.props['aria-pressed'], true, '未选中卡片应默认展示已下载的质量 Q8')
+  lustifyOption.props.onClick()
+  assert.deepEqual(inactivePicks, [{ id: lustify.id, variantId: 'quality-q8' }])
+  client.unmount()
   for (const variantId of ['full', 'quality']) {
     tree = await client.mountRaw(client.components.ModelCardPicker, {
       t, presets: [flux], value: flux.id, variantId, provider: 'kaggle',

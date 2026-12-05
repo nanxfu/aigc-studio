@@ -2,12 +2,26 @@
 
 ## 未发布
 
+### 性能与统计看板打磨（2026-12-05）
+
+- 紧凑看板恢复与「创作助手 / 本机模型」一致的内边距（`18px 22px 22px`），副标题不再贴边裁切；读数改成一张横向样张：次数 + 成功率当主角，唤醒 / 端到端耗时 / 最常用组合并列，`720px` 收成 2×1、`520px` 收成单列，390px 无横向溢出。
+- 修复来源筛选自锁：候选改为取「同范围、不带 `provider`」的汇总（`providerOptionsOf`），选中 Kaggle 后「全部来源」与其它来源仍在；无筛选时复用同一次请求，不重复拉取。模型一律显示产品名（`presetLabelOf`，如 Z-Image Turbo），成功率按绿 / 橙档位上色。
+- 图表收敛配色与刻度：耗时构成改为一条灰阶阶梯（排队最淡 → 加载最深）+ 推理绿 + 失败红，图例色块与分段共用同一组变量；趋势图补右轴中位耗时刻度、折线节点圆点与足够底边距，基线不再压日期；新增紧凑「失败诊断」卡，按根因优先稳定排序并显示次数 + 占比。
+- 宽屏视图：排序表头改为真按钮（键盘可达）并与静态表头基线对齐；显存按 GB、`0ms` 归一、状态用成功 / 失败 / 取消胶囊，清空改用危险态胶囊；底部补「仅本机记录 · 遥测 · 账本体积」注脚。
+- 验证：`test/stats-logic.mjs` 14/14、`test/check-client-stats.mjs` 7/7、`test/traces*.mjs` 18/18，`check-client-locale` 中英键同构通过；浅色 / 深色 / 英文与 390px 真实浏览器截图复核。
+
+### 舞台动作坞高清放大收口（2026-12-05）
+
+- 舞台图片工具注册表移除 `hires-fix` 即时入口，动作坞图片处理组收敛为「局部重绘 / 整图重绘 / 高清放大 / 扩图」四项；`web/studio/Stage.jsx` 去掉对应能力门控，`useImageTool` 的即时提交只保留 Real-ESRGAN 2× 高清放大。
+- `studio.imageTool.upscale` 中英文案恢复为统一的「高清放大 / Upscale」，删除仅服务舞台即时精修的 `hiresFix*` 文案键；左栏 `2K · 精修`、`shared/hires-fix.js`、Host/Worker `hiresFix` 协议与历史回填/重试逻辑保持不变。
+- 验证：`npm run test:client` 44/44 通过（含 `image-tool.mjs`、`image-tool-render.mjs` 与全部 `check-client-*.mjs`），`npm run test:contract` 6/6 通过，前端与官网生产构建通过。
+
 ### 性能埋点、本地账本与设置页数据看板（2026-12-05）
 
 - 新增 `server/traces.js`：跨工作区追加写入 `%APPDATA%\aigc-studio\traces\runs.jsonl`，只保留白名单脱敏字段（prompt / 参考图 / 路径 / Token 一律在入口丢弃）；10 MB 滚动归档 `runs-YYYYMM.jsonl` 并只留最近 3 个归档；异步写失败静默记 debug，不影响出图主流程。
 - `SessionManager` 在进入 `provisioning` 时开始计时、`ready` / `error` 时落一条 `session` 事件（含唤醒耗时、设备、显存总量与错误码）；`JobQueue` 在任务终态（done / failed / canceled）落 `run` 事件（排队 / 下载 / 加载 / 推理 / 总耗时、冷启标识、显存峰值）。
 - 新增 `/api/traces/summary`（KPI、分段耗时、每日趋势、Provider / 模型排行、失败分布）、`/api/traces/runs`（分页明细）、`/api/traces/export`（JSON / CSV 脱敏导出）、`DELETE /api/traces`（清空）。
-- 设置抽屉新增「性能与统计」页签：4 张 KPI 卡、纯 SVG 分段堆叠条与双轨趋势图、常用组合排行、空态引导；「展开宽屏视图」弹层提供 Provider × 模型对比矩阵（可排序）、失败诊断分布、可筛选 / 分页的最近运行明细、导出与清空二次确认。图表只用 CSS 变量配色，浅 / 深色主题与 `prefers-reduced-motion` 自动适配。
+- 设置抽屉新增「性能与统计」页签：KPI 读数面、纯 SVG 分段堆叠条与双轨趋势图、常用组合排行、失败诊断与空态引导（读数面与图表在后续「性能与统计看板打磨」中收敛）；「展开宽屏视图」弹层提供 Provider × 模型对比矩阵（可排序）、失败诊断分布、可筛选 / 分页的最近运行明细、导出与清空二次确认。图表只用 CSS 变量配色，浅 / 深色主题与 `prefers-reduced-motion` 自动适配。
 - 匿名遥测白名单新增 `session_ready` / `session_fail`；`generate_done` 增补分段字段、`generate_fail` 增补 `elapsedMs`；关闭遥测只停止上报，本地账本照常记录。
 - `site/functions/schema.sql` 补齐唤醒 P50/P95 / 成功率、冷 vs 热分段拆解、唤醒与生图失败错误码排行等 D1 聚合 SQL。
 - Worker 可选单列 `download_seconds`（本轮权重下载累计耗时，缓存命中为 0）与 `peak_vram_mb`（`max_allocated_mb`）；Host 缺省回退 `null`，看板据此把「下载」与「加载」拆开。
@@ -21,6 +35,19 @@
 - 高分请求超过 1.2MP 时为实际执行的 Diffusers 管线幂等启用 VAE tiling + slicing；Host / Worker 保持单次 batch=1、逐张串行，并在高分图片之间释放 CUDA 分配器缓存。Worker 即使收到未登记模型，也受全局 4,227,072 像素与步长约束。
 - 本机 `local-gpu` 首次进入高分请求时串行重启 `sd-server`，追加一次兼容参数 `--clip-on-cpu`（等价于 `--backend te=cpu`）并强制本次请求启用 VAE tiling；同一次本机服务内后续高分任务复用该进程。
 - FLUX.2 Klein 4B/9B、Qwen-Image 2.1、Z-Image Turbo、Chroma1-HD 的 `sizeStep` 与 `sizeRange.step` 修正为 16px；SDXL 家族仍为 8px。
+
+### ControlNet Prompt 与附件重跑记录（2026-12-04）
+
+- 本地 Lustify DMD2 6 步复跑使用真人摄影正向 Prompt、`mannequin / doll / joint lines` 负向词，附件双人支撑姿势保持 768×1024；lineart / scribble `strength=0.45` 分别用时 119.5 / 109.4 秒。人物材质较旧人偶 Prompt 自然，但关节标记与姿势偏差仍可见。
+- 云端最终用单台 Vast RTX 3090（实例 `64044769`）完成 BigLust 25 步 / CFG 5 的 resident 与 `cpuOffload` 实测：ProMax 2.51 GB 下载 160.5 s / 15.66 MB/s，BigLust 6.94 GB 下载 324.3 s / 21.41 MB/s；常驻首张 338.2 s（含加载），后续同参图 52–58 s，峰值 20,340 MiB；offload lineart 532.1 s、峰值 16,092 MiB，无 `cpu vs cuda` 报错；offload 与 resident 三组同参图 SHA-256 完全一致，进程退出后 GPU 14 MiB。
+- 实机发现云端 Diffusers/ProMax 的**极性缺陷**：自动反色后的白线黑底会把 BigLust 压成扁平插画、头部变成帽状；原图黑线白底才恢复真人肤质/头发/光影，但会有白底线稿光晕。当前 Worker 只记录 `control.invert` 而未执行反转，后续需按后端区分极性或在 Worker 统一还原黑线白底。
+- 本轮修复了测试夹具中的硬编码 `lineart`、300 s 首载超时、`nvidia-smi` 高频轮询、顶层 `daemon` 与 `worker.daemon` 双重模块、受控任务误释放管线、`HF_HUB_OFFLINE` 阻止 ProMax revision 解析等问题；offload 进程退出等待已改为 SIGKILL 后继续采样。
+- 极性补丁落地：`worker/inference/reference_codec.py::decode_control_image()` 在 `lineart` / `scribble` 且 `invert=true` 时反转回黑线白底，`canny` 不变；新增 `test/worker/test_controlnet_polarity.py`，5/5 通过，相邻 `test_reference` 84/84、`test_reference_images` 36/36、`test_inference` 48/48 通过。真实控制图反转后与原图逐像素 `mean=0.0 / max=0`。
+- 最终云端实例 `64076715`：BigLust 两张 `invert=true`（`0.65/0.55` 354.1 s、`0.70/0.75` 53.5 s，峰值 20,341 MiB）恢复真人面部/头发/服装；但白线光晕在 `end 0.55` 与 `0.75` 都仍存在，提前结束不能消除。WAI 26 步 / CFG 6 offload 两张（`0.65/0.55` 719.1 s、`0.70/0.75` 142.9 s，峰值 16,095 / 16,093 MiB）画面干净、无明显白边。实例最终 GPU 11 MiB，已确认缺席；GPU 名义 `$0.377`。
+- 保险丝事故：65 分钟自动停机保险丝在 WAI 加载时误停实例；重启同一实例、保留磁盘与 WAI 13.8 GB 权重后原地续跑，未重建容器/未重下权重，最终结果完整。后续不再用该保险丝中断验收。
+- **Phase 1 工程收口（2026-12-05 确认）**：双端契约、ProMax 加载、`from_pipe`、resident/offload、显存释放、极性补丁与 BigLust/WAI 实机闭环；BigLust 白线光晕、Lustify 6 步关节残留与 WAI 面部细节作为已知画质限制转 Phase 2，不阻塞工程收口。若“无白底线稿感”作为硬性 DoD，BigLust 仍保持 PARTIAL，不写成 PASS。
+- Phase 2 方案 B 已立项（原生参考图 → SDXL img2img 两段式），不新增 ONNX；Depth/OpenPose 保留为按需扩展，后续单开任务。实测图、报告与 clean-up 文件在 `bench-results/controlnet-corrected-20261204/`。
+- 附件双人立体人偶图原图（768×1024，511.4 KB）与反色控制图（768×1024，429.9 KB）已归档到 `docs/assets/controlnet/`，计划文档改为稳定相对路径并嵌入原图，不再依赖 `.tmp`。
 - 验证：契约 6/6、客户端逻辑 105/105 与渲染外壳 80/80 通过；Host 全量、本机 GPU 运行测试与 Worker 793 项通过。2K 档位仍默认关闭，待具名 GPU 的显存峰值、耗时与画质证据回填 `recommendedMaxPixels` 后再开放。
 
 ### SDXL ControlNet Union ProMax 结构控制（2026-12-04）
@@ -28,7 +55,7 @@
 - 四个 SDXL 预设（BigLust、Lustify、WAI、RealVisXL）新增 `lineart / scribble / canny` 结构控制能力；左栏新增单图控制槽，白底线稿自动反色、Canny 端侧提边并实时预览。
 - 新增独立 `control` 请求契约与 Host/Worker 双重校验，和 `reference` / `references` 在 Phase 1 互斥；元数据只记录模式、强度、结束进度与反色，不落控制图 base64。
 - 本机按需切换共享 ControlNet Union ProMax 权重（固定字节数 + SHA-256），提供独立准备入口；常规任务不挂 `--control-net`。云端按需加载 `ControlNetUnionModel` 并通过 `from_pipe` 复用 SDXL 底座。
-- 验证：模型/契约生成与校验通过、Worker 787/787、前端生产构建通过；AMD Radeon 880M Vulkan + pinned `sd-server` `95bb623` 实际加载 ProMax 并完成 RealVisXL、修复后 Lustify DMD2 与用户附件人偶图测试。附件图反相后，Lustify 6 步 lineart / scribble（均强度 0.55、end 0.80）保留双人支撑姿势，但残留明显人偶关节圆环。Vast 严格 0/0 流量费 RTX 3090 上 ProMax 下载 91.3 MB/s、Worker `phase=ready` / `control=true`；HTTP smoke 因 BigLust 8 步低于合法最小 18 步被请求校验拒绝，未产生云端图片。实例 29.5 分钟后销毁，估算 GPU 费 `$0.1386`、流量费 `$0`。云端常驻/offload from_pipe 与 WAI 阶段待用合法步数复测。重跑五项本机回归时，`local-gpu-variants`、`check-variants`（21/21）与 `model-preparation`（6/6）通过；`check-runtime-plans` 为 18/19（`sdxl-lightning` Host compatibility digest 漂移），`local-gpu-runtime` 有两项画幅步幅拒绝断言失败。
+- 验证：模型/契约生成与校验通过、Worker 787/787、前端生产构建通过；AMD Radeon 880M Vulkan + pinned `sd-server` `95bb623` 实际加载 ProMax 并完成 RealVisXL、修复后 Lustify DMD2 与用户附件人偶图测试。附件图反相后，Lustify 6 步 lineart / scribble（均强度 0.55、end 0.80）保留双人支撑姿势，但残留明显人偶关节圆环。Vast 严格 0/0 流量费 RTX 3090 上 ProMax 下载 91.3 MB/s、Worker `phase=ready` / `control=true`；HTTP smoke 因 BigLust 8 步低于合法最小 18 步被请求校验拒绝，未产生云端图片。实例 29.5 分钟后销毁，估算 GPU 费 `$0.1386`、流量费 `$0`。云端常驻/offload from_pipe 已在后续单实例 `64044769` 复测通过；WAI 暂缓，详见上方“ControlNet Prompt 与附件重跑记录”。重跑五项本机回归时，`local-gpu-variants`、`check-variants`（21/21）与 `model-preparation`（6/6）通过；`check-runtime-plans` 为 18/19（`sdxl-lightning` Host compatibility digest 漂移），`local-gpu-runtime` 有两项画幅步幅拒绝断言失败。
 
 ### 代码审计 Phase 2 架构整改（2026-12-04）
 
