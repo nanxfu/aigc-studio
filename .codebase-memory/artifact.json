@@ -1,0 +1,11 @@
+{
+    "schema_version": 2,
+    "commit": "835c14881708efba0406841641fe27c41cbddbbf",
+    "indexed_at": "2026-12-05T14:42:58Z",
+    "project": "aigc-studio",
+    "nodes": 20830,
+    "edges": 82718,
+    "original_size": 53870592,
+    "compressed_size": 11363597,
+    "compression_level": 9
+}
