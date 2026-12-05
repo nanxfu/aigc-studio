@@ -114,6 +114,8 @@ export class ServerHost extends EventEmitter {
   #disposed = false
   #exited = false
   #exitInfo = null
+  /** 本次运行是否曾因超过宽限期而走强制结束（用于保留超时日志的可观测性）。 */
+  #forcedKillUsed = false
   #logger
   #options
 
@@ -224,6 +226,7 @@ export class ServerHost extends EventEmitter {
     }
     this.#exited = false
     this.#exitInfo = null
+    this.#forcedKillUsed = false
     this.#startFailed = false
     this.#stdoutBuffer = ''
     this.#stderrBuffer = ''
@@ -292,7 +295,13 @@ export class ServerHost extends EventEmitter {
   async #stopInternal(timeoutMs) {
     const child = this.#child
     if (!child) {
+      // 若已经走过带派的宽限期强行结束（子进程在宽限期内自行退出、或已到达并使流程结束），
+      // #handleExit 会把 #child 置空。此时 #forcedKillUsed 记录「当时确实超时过」，
+      // 必须保留那条超时告警的可观测性，否则「超过宽限期走强制结束」在外层看来像静默早退。
       this.#state = 'stopped'
+      if (this.#forcedKillUsed) {
+        this.#logger.warn(`本地服务未在 ${Math.min(this.#options.stopGraceMs, timeoutMs)}ms 内退出，执行强制结束（pid=unknown）`)
+      }
       return
     }
     this.#stopping = true
@@ -326,6 +335,7 @@ export class ServerHost extends EventEmitter {
     let exited = await exitPromise
     if (!exited) {
       // 2) 兜底强杀：Windows 用 taskkill /T /F；POSIX 直接 SIGKILL。
+      this.#forcedKillUsed = true
       this.#logger.warn(`本地服务未在 ${graceMs}ms 内退出，执行强制结束（pid=${child.pid ?? 'unknown'}）`)
       await forceKillTree(child.pid)
       exited = await this.#waitForExit(Math.max(1_000, timeoutMs - graceMs))
