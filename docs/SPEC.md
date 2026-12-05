@@ -12,7 +12,7 @@
 
 > **TRELLIS.2 实验版（2026-12-03）**：`mesh3d.model: "trellis2-4b"` 使用独立预编译运行时，仅当 Worker 明确上报该模型时才允许提交。公开会话快照含经过诊断过滤的 `capabilities.mesh3d` 副本（无已知 3D 能力时为 `null`），供界面提前拦截；原始远端能力与凭据不公开。默认 512/2K，独立镜像与 RTX 3090 五次实际 PBR/显存切换/浏览器预览已通过；拓扑与 UV 接缝需后处理，见 [`实机验收`](archive/reports/TRELLIS2_GPU_VALIDATION_20261203.md)。
 >
-> **版本**：产品版本 `0.19.0`（与 `package.json`、`shared/contract.js` 的 `APP_VERSION` 一致）；Host↔Worker 协议版本 `2.0.0`（`PROTOCOL_VERSION`）。自 M3.0 起两者独立升级：产品版本按发布节奏前进，协议版本只在字段/语义不兼容时提升主版本。本文档覆盖截至产品 `0.19.0` / 协议 `2.0.0` 的全部契约与接口。
+> **版本**：产品版本 `0.19.1`（与 `package.json`、`shared/contract.js` 的 `APP_VERSION` 一致）；Host↔Worker 协议版本 `2.0.0`（`PROTOCOL_VERSION`）。自 M3.0 起两者独立升级：产品版本按发布节奏前进，协议版本只在字段/语义不兼容时提升主版本。本文档覆盖截至产品 `0.19.1` / 协议 `2.0.0` 的全部契约与接口。
 
 ---
 

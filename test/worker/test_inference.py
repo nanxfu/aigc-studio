@@ -21,7 +21,6 @@ from support import (
     d,
     fake_torch_module,
     make_pipeline,
-    make_reference,
 )
 
 

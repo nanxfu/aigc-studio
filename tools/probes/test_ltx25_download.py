@@ -1,13 +1,11 @@
 """Exercise actual byte-range assembly and restart against a local HTTP server."""
 import ast
-from concurrent.futures import ThreadPoolExecutor
 import http.server
 import json
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-import urllib.request
 
 
 class RangeDownloadTest(unittest.TestCase):

@@ -1,6 +1,6 @@
 {
   "name": "aigc-studio",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "private": true,
   "type": "module",
   "description": "AIGC Studio — standalone desktop AIGC workbench (image / video / 3D) backed by Kaggle / Colab / private GPU workers",
@@ -52,7 +52,17 @@
     "release:dry": "npm run build:web && electron-builder --win nsis portable --publish never && node tools/verify-release.mjs",
     "update:mock": "node tools/mock-update-feed.mjs",
     "mcp": "node mcp/server.mjs",
-    "mcp:config": "node mcp/server.mjs --print-config"
+    "mcp:config": "node mcp/server.mjs --print-config",
+    "lint": "biome lint .",
+    "lint:fix": "biome lint --write .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint:py": "ruff check .",
+    "format:py": "ruff format .",
+    "typecheck": "tsc -p tsconfig.json",
+    "typecheck:py": "ty check",
+    "check:fast": "npm run lint && npm run models:check && npm run contract:check && npm run test:contract",
+    "check": "npm run lint && npm run models:check && npm run contract:check && npm run test:contract && npm run test:client && npm run test:host && npm run test:worker && npm run build:web"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^1.6.0",
@@ -70,6 +80,9 @@
     "electron": "^44.4.2",
     "electron-builder": "^26.0.12",
     "esbuild": "^0.25.12",
-    "vite": "^7.3.6"
+    "vite": "^7.3.6",
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
   }
 }

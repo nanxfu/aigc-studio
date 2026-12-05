@@ -45,7 +45,7 @@ from tunnel import (
     CLOUDFLARED_PATH,
     CLOUDFLARED_SHA256,
     CLOUDFLARED_VERSION,
-    DEFAULT_CUSTOM_URL_RE,
+    DEFAULT_CUSTOM_URL_RE,  # noqa: F401
     build_tunnel_plan_for,
     download_cloudflared_once_from,
     drain_tunnel_output_for,

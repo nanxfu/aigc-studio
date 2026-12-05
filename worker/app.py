@@ -38,7 +38,7 @@ from worker.text import short
 
 # 运行时启动（GPU 探测 / 依赖 / 预加载）与失败文案抽到 worker/runtime.py，
 # DaemonApp 与长驻 WorkerServerApp 共用同一段实现；这里 re-export 保持旧取数点不变。
-from worker.runtime import GPU_UNAVAILABLE_MESSAGE, runtime_boot as run_runtime_boot  # noqa: E402
+from worker.runtime import GPU_UNAVAILABLE_MESSAGE, runtime_boot as run_runtime_boot  # noqa: E402, F401
 
 
 def log_environment() -> None:
