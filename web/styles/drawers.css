@@ -364,6 +364,12 @@
   color: var(--ofs-ink);
 }
 
+.ofs-settings-status.is-error {
+  border-color: color-mix(in oklab, var(--ofs-error) 28%, transparent);
+  background: var(--ofs-error-soft);
+  color: var(--ofs-error);
+}
+
 .ofs-settings-status-text {
   min-width: 0;
   overflow: hidden;
@@ -819,14 +825,80 @@
   gap: 6px;
 }
 
+.ofs-salad {
+  gap: 14px;
+}
+
+.ofs-salad-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .ofs-salad-ids {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 12px;
 }
 
-.ofs-salad-billing {
-  padding-top: 6px;
+.ofs-salad-probe-ok {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.ofs-salad-probe-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ofs-salad-probe-containers {
+  padding: 1px 6px;
+  border: 1px solid color-mix(in oklab, var(--ofs-warn) 30%, transparent);
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-warn-soft);
+  color: var(--ofs-warn-ink);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.ofs-salad .ofs-settings-options.ofs-salad-tiers {
+  gap: 6px;
+}
+
+.ofs-salad .ofs-settings-option {
+  height: auto;
+  min-height: 48px;
+  padding: 7px 10px;
+  gap: 2px;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+.ofs-salad .ofs-settings-option .ofs-settings-block-badge {
+  margin-left: auto;
+  padding: 1px 5px;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.ofs-salad a.ofs-settings-text-btn {
+  text-decoration: none;
+}
+
+.ofs-salad a.ofs-settings-text-btn:hover,
+.ofs-salad a.ofs-settings-text-btn:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ofs-salad-billing-section {
+  padding-top: 12px;
   border-top: 1px solid var(--ofs-hairline);
 }
 
@@ -837,11 +909,8 @@
   padding-left: 18px;
 }
 
-.ofs-salad .ofs-settings-option .ofs-settings-block-badge {
-  margin-left: auto;
-  padding: 1px 5px;
-  font-size: 9px;
-  letter-spacing: 0.04em;
+.ofs-settings-input[aria-invalid="true"] {
+  border-color: color-mix(in oklab, var(--ofs-error) 55%, transparent);
 }
 
 .ofs-vast-billing {
@@ -1092,7 +1161,7 @@
   white-space: nowrap;
 }
 
-/* 试算进行中：一条推进的扫描线，让等待有边界。 */
+/* 试算 / 探测进行中：一条推进的扫描线，让等待有边界。 */
 .ofs-vast-scan {
   position: relative;
   overflow: hidden;
