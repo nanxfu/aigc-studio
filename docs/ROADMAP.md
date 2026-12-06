@@ -1,5 +1,9 @@
 # AIGC Studio 独立客户端演进路线图与待办清单（ROADMAP）
 
+> **提示词智能 L1 + Phase 2 句子感知 / L3 雷达（2026-12-06，已完成）**：内置 30,199 条中英词库（1.63 MB，Top 2000 中文覆盖 100%），离线联想 0.02–3ms；9 类质检规则 + LoRA / I2V 扩展规则，修复补丁全部位置化，不覆盖用户后续编辑。Phase 2 §6.1 句内 1~4 词 n-gram 扫描让 L3 锚点在整句里也能命中（带 `phrase` / `span`），§6.2 纯 JS CLIP BPE（官方 49,408 token）与 Python `CLIPTokenizer` 逐 id 对齐，SDXL 输入框显示 `token / 75 · 第 N 块` 并在超 2 块时给 `clip.chunk_overflow`。L3 链路（`tools/probe-model-tags.py`、`models:check` 校验、`GET /api/tags/affinity`、按 `presetId` 重排）已就绪，待 GPU 产出真实 `tag-affinity.json`。详见 [`PROMPT_INTELLIGENCE_AND_TAG_SYSTEM_PLAN.md`](plans/PROMPT_INTELLIGENCE_AND_TAG_SYSTEM_PLAN.md)。
+
+> **自定义 LoRA 读卡器第 1 层（2026-12-06，已完成）**：`shared/lora-card.js` 从 `.safetensors` 头部识别 SDXL/FLUX/Wan/LTX 架构指纹、维度 / alpha、`ss_tag_frequency` 训练触发词（原词锁定）与经验权重区间；本地导入时底座不符直接拒绝，风格面板展示读卡摘要与可点击触发词胶囊。第 2 层（SHA-256 反查）与第 3 层（AI 语义读卡）、配方与视频工作台待推进。详见 [`custom_lora_and_video_plan.md`](plans/custom_lora_and_video_plan.md)。
+
 > **性能埋点、本地账本与设置页数据看板（2026-12-05，已完成）**：建立“本地 `runs.jsonl` 账本 + 云端 Cloudflare D1 匿名遥测”双轨同源观测体系，补齐后端唤醒（`session_ready` / `session_fail`）与任务分段耗时（排队/下载/加载/推理/显存峰值/冷启标识）埋点；客户端在设置抽屉新增「性能与统计」页签（纯轻量 SVG 自绘堆叠耗时图与趋势图）及「展开宽屏视图」（多维矩阵、失败诊断、分页明细与 JSON/CSV 导出），团队侧通过 `site/functions/schema.sql` 聚合 SQL 在 D1 Console 查询全量指标。详见 [`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](archive/completed-plans/PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)。
 
 > **高分辨率生图、画幅/档位解耦与显存优化规划（2026-12-05，Phase 1–4 主体落地，待 2K 压测与进阶优化）**：已完成全仓 15 款模型原生边界建模、8 种画幅 × `1K/1.5K/2K` 解耦 UI、高分动态 VAE Tiling/Slicing、本机 `--clip-on-cpu`、FP8 Layerwise Casting + Group Offload、两阶段 Hires Fix（归一化加权分块融合 + 全局单调进度）及卸载内存彻底回收；**T4 16GB / RTX 3090 24GB 上 SDXL 2K 分块精修已真机验收通过**（显存峰值与 1K 持平、无接缝），`sdxl-lightning` 已解锁 `2K · 精修`，FLUX/Qwen/Krea/MOSS 保持当前档位。下一步为未量化主力模型 2K 真机压测解锁，以及 `offload_to_disk_path` / `use_stream=True` / TE 独立卸载 / `SageAttention` 收益实测（压测后再决定是否引入云端量化档），详见 [`HIGH_RESOLUTION_GENERATION_PLAN.md`](plans/HIGH_RESOLUTION_GENERATION_PLAN.md)。

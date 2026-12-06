@@ -28,9 +28,23 @@
 **验收对照**：离线输入中文 5ms 内出标准 Tag（实测 0.02–3ms）✅；9 类质检规则覆盖并单测 ✅；
 `natural` 模型写长句零误报 ✅；安装包增量 1.63 MB（预算 2.5 MB）✅。
 
-**下一步（Phase 2）**：
-1. 实现 `tools/probe-model-tags.py` 生成 `models/<presetId>/tag-affinity.json`，由 `npm run models:build` 合并进资产，前端按 `presetId` 读取后透传给 `usePromptTags({ affinity })`；
-2. 同步落地 **§6.1 句内短语扫描** 与 **§6.2 CLIP 75-Token 预算感知**，让 `lustify-endgame-dmd2`、`biglust-v16` 等写实/自然语言模型在用户写英文短句或混合提示词时也能实时点亮 L3 亲和度与注意力衰减提醒。
+### 0.2 Phase 2 交付明细（2026-12-06）
+
+| 交付 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| 句内扫描 | `shared/prompt-linter.js` | `scanSentencePhrases()` 对 3 词以上片段做 1~4 词最长匹配、跳过已占用区间；诊断带 `phrase` / `span`，可一键换成规范短语 |
+| 词边界联想 | `web/logic/promptTags.js` | `caretToken(…, { style: 'natural' })` 按空白 / 标点取词，句中插入不强制补逗号 |
+| CLIP 预算 | `shared/clip-tokens.js` + `shared/data/clip-bpe.json` | 官方 CLIP BPE（49,408 token / gzip 398 KB），与 Python `CLIPTokenizer` **11 条基准逐 id 对齐**，单次 < 1ms |
+| 预算接口 | `POST /api/tags/budget` | 仅 `family === 'sdxl'` 返回 `{ chunkSize: 75, chunks, overflow, tone }`；FLUX / Qwen 静默 |
+| 预算 UI | `web/studio/rail/PromptSection.jsx` | 底栏 `内容 token / 75 · 第 N 块`，超 2 块转暖色；质检器给 `clip.chunk_overflow`（info，不阻塞） |
+| 词表雷达 | `tools/probe-model-tags.py`（`npm run tags:probe`） | 阶段 1 读 safetensors 头部词频；阶段 2/3 缺 torch/CUDA/权重时明确 SKIP，绝不伪造 |
+| 亲和度加载 | `server/prompt-engine/affinity.js` | presetId 白名单、分数 0..1、4000/2000 条上限；缺文件降级为 null |
+| 亲和度路由 | `GET /api/tags/affinity` | 按预设返回强 / 弱响应词；`search` / `lint` 接受 `presetId` 做「热度 × 亲和度」重排与弱词降权 |
+| 资产校验 | `tools/build-assets.mjs` | `models:check` 校验可选 `tag-affinity.json` 并在预设上标记 `hasTagAffinity` |
+| 测试 | `test/check-clip-tokens.mjs`（7）、`test/tags-host.mjs`（13）、`test/check-client-prompt-tags.mjs`（27）、`test/check-client-prompt-ui.mjs`（11） | 真实 CLIP 基准 id、临时 models 目录驱动真实重排、湿渲染 |
+
+**剩余工作**：真实亲和度数据需在 GPU 上跑 `npm run tags:probe -- --preset <id> <weights>` 生成
+`models/<presetId>/tag-affinity.json`；当前仓库不随包任何亲和度文件，功能保持静默就绪。
 
 ---
 
