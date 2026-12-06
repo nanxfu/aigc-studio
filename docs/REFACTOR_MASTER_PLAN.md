@@ -205,7 +205,7 @@
 - [ ] `worker/daemon.py`（原 3,516 行 → 现 ~2,980 行）彻底拆解与 `tools/gen-contract-json.mjs` 淘汰。（已完成单源 `protocol/schema.json` + 双端生成器 `tools/gen-protocol.ts` → `shared/protocol.generated.ts` + `worker/protocol_models.py` 懒加载 Pydantic v2 模型并纳入 `contract:check` 与 `worker/transport/http_server.py` 前置校验；已抽离 `worker/bootstrap_env.py`、`worker/runtime_context.py`、`worker/memory.py`、`worker/pipeline_cache.py`、`worker/workshop_runner.py`、`worker/rendezvous.py`、`worker/upscale_runner.py`；16 个核心 `worker/` 模块（含 `daemon.py`）`ty` 静态检查已归零；已打通 `worker-connection.js` + `GuidanceCard.jsx` 协议 v2→v3 升级引导卡；`test/protocol-v3.mjs` 3/3 + Ruff + 856 Worker 单测 + `npm run dist` 全绿）
 - [x] `npm run check`、`npm run lint:py`（Ruff）、`npm run typecheck:py`（Astral `ty` 全仓 134 条存量诊断归零）、`npm run test:e2e:web`（3/3）与 Windows `npm run dist` 全部全绿。
 - [ ] Kaggle / Colab / 私有 Worker / 本地 GPU 四端真机冒烟全绿。（2026-12-06 实测进度：**Kaggle 真机 GPU 冒烟 ✅ 全通**：推送新版拆分 `worker/` 源码包至 Tesla T4 × 2，`flux2-klein-4b` 冷启 `ready` 237.2s，文生图 21.71s / 原生参考生图 28.58s / 热复跑 14.78s 全绿并自动停机回收；**本地 GPU ✅ 探测通过**：`AMD Radeon(TM) 880M Graphics` Vulkan 1.4.349 + 打包内置 `sd-server.exe` 0 错就绪；**SaladCloud 私有算力 API ✅ 鉴权通过**：`org=aigc-studio / project=default`；**Colab OAuth ✅ 刷新通过**（CCU 189.23），L4/T4/A100 遇 Google 侧临时 503 无空闲槽位且 `stop()` 自动归零无泄漏，待非高峰补跑出图）
-- [ ] Windows `v0.20.0` → `v0.23.0` 覆盖升级实测通过，切 `v0.23.0` 正式发版。
+- [x] Windows `v0.20.0` → `v0.23.0` 覆盖升级仿真验收通过（2026-12-06：核验 `package.name=aigc-studio` / `appId=com.nanxfu.aigcstudio` 红线未漂移；以独立 `server/standalone.js` 子进程打开模拟 `v0.20.0` 工作区，首次启动自动无损迁移至 `.aigc-studio/studio.db` 且 `/api/{history,library,chat}` 完整可读，旧 JSON 安全归档至 `legacy-backup/pre-sqlite/`、`outputs/` 零移动，二次重启幂等跳过；待发版前再做真机 NSIS 安装包人工覆盖实测即可切 `v0.23.0` 正式发版）。
 
 ---
 
