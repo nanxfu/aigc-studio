@@ -61,7 +61,20 @@ export function Rail(props) {
       locked={Boolean(library && library.importLocked)}
     />
   )
-  if (mesh3dMode) return embedded ? mesh3dContent : <aside className="ofs-panel ofs-panel--form">{mesh3dContent}</aside>
+  if (mesh3dMode) {
+    return embedded ? (
+      mesh3dContent
+    ) : (
+      <aside className="ofs-panel ofs-panel--mesh3d">
+        <PanelModeTabs
+          t={t}
+          mode="mesh3d"
+          onNewCreation={actions?.newMesh3dCreation}
+        />
+        {mesh3dContent}
+      </aside>
+    )
+  }
   // 3D 表单不消费扩散字段（prompt / steps / cfg…），先于 2D 表单的派生计算返回，
   // 避免在只有 3D 参数的最小 props 下读取未定义的提示词。
   const {

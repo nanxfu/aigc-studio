@@ -38,6 +38,7 @@ import { Lightbox } from './stage/Lightbox.jsx'
 import { MaskEditor } from './stage/MaskEditor.jsx'
 import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
 import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
+import { Mesh3DStage } from './stage/Mesh3DStage.jsx'
 import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
 import { ShotStrip } from './stage/ShotStrip.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
@@ -623,6 +624,23 @@ export function Stage(props) {
             <span className="ofs-progress-label">{progressText}</span>
           </div>
         ) : null}
+      </section>
+    )
+  } else if (ui.panelMode === 'mesh3d' && !isMesh3d) {
+    content = (
+      <section ref={stageRef} className="ofs-stage is-mesh3d is-mesh3d-staging" data-view-enter={viewEnter ? 'true' : undefined}>
+        <div className="ofs-figure">
+          <div className="ofs-print-slot" ref={stagePrintRef}>
+            <Mesh3DStage
+              t={t}
+              ui={ui}
+              form={form}
+              actions={actions}
+              library={library}
+              compute={compute}
+            />
+          </div>
+        </div>
       </section>
     )
   } else if (activeJob && (showNewDraft || !image)

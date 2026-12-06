@@ -134,14 +134,18 @@ function StudioView(props: StudioProps) {
       className={`ofs-panel ${mesh3dMode ? 'ofs-panel--mesh3d' : chatMode ? 'ofs-panel--chat' : 'ofs-panel--form'}`}
       data-view-enter={enteringStudio ? 'true' : undefined}
     >
-      {mesh3dMode ? null : (
-        <PanelModeTabs
-          t={t}
-          mode={ui.panelMode}
-          setMode={ui.setPanelMode}
-          onNewCreation={startNewCreation}
-        />
-      )}
+      <PanelModeTabs
+        t={t}
+        mode={ui.panelMode}
+        setMode={ui.setPanelMode}
+        onNewCreation={
+          mesh3dMode
+            ? typeof actions?.newMesh3dCreation === 'function'
+              ? actions.newMesh3dCreation
+              : startNewCreation
+            : startNewCreation
+        }
+      />
       <div key={ui.panelMode} className={`ofs-panel-body${panelEnterClass}`}>
         {chatMode ? <ChatPanel embedded /> : <Rail embedded />}
       </div>

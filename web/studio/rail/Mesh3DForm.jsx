@@ -1,11 +1,9 @@
 /**
- * 创作左栏的 3D 专用表单（图生 3D）。
+ * 创作左栏的 3D 专用表单（图生 3D）与 3D 资产检视侧栏。
  *
- * 只保留 3D 任务真正消费的输入：源图、是否自动去背、模型与目标三角面数。
- * Prompt / 负向词 / 画幅 / 步数 / CFG / LoRA / 生成张数都不属于 3D 任务，不渲染、不提交。
- *
- * 源图槽与 2D 创作共用同一份 `form.references`（单张）：这样可以沿用作品库选取、
- * 拖放与草稿托管的既有语义，同时提交时只取第一张。
+ * 只保留 3D 任务真正消费的输入：源图（含自动去背）、3D 模型与目标三角面数。
+ * 源图槽与 2D 创作共用同一份 `form.references`（单张），沿用作品库选取、
+ * 拖放与草稿托管的既有语义，提交时只取第一张。
  */
 
 import React from 'react'
@@ -21,17 +19,24 @@ import {
   normalizeMesh3dFaces,
   normalizeMesh3dModel,
 } from '../../logic/mesh3dForm.js'
-import { referenceListOf } from '../../logic/reference.js'
+import { referenceListOf, referenceUrlOf } from '../../logic/reference.js'
 import { filesOf, hasFilePayload, hasWorkDragPayload, workDragPathOf } from '../drag.js'
-import { Icon } from '../icons.jsx'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
+import { Icon } from '../icons.jsx'
 import { Fieldset } from './Fieldset.jsx'
 
 /** 从作品选择一次最多列几张（与 2D 参考槽同口径，复用已加载历史）。 */
 const PICK_LIMIT = 8
 
-/** 分段控件里的模型名去掉统一的 PBR 后缀；能力由右侧读数与详情说明承担。 */
-function modelTabLabelOf(model) {
+/** 面数档位对应的语义短标签（轻量 / 标准 / 精细）。 */
+const FACE_TIER_KEY = {
+  10000: 'studio.mesh3d.faceTierLow',
+  40000: 'studio.mesh3d.faceTierStd',
+  100000: 'studio.mesh3d.faceTierHigh',
+}
+
+/** 去掉模型名末尾重复的 `(PBR)` 后缀，能力由右侧语义徽章统一表达。 */
+function cleanModelLabelOf(model) {
   return String(model?.label || '').replace(/\s*\(PBR\)$/, '')
 }
 
@@ -81,9 +86,7 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
   const [sourcePixels, setSourcePixels] = React.useState(null)
   const activePathRef = React.useRef('')
   const [preflight, setPreflight] = React.useState(null)
-  const modelSegRef = React.useRef(null)
   const faceSegRef = React.useRef(null)
-  useSlidingThumb(modelSegRef, modelId)
   useSlidingThumb(faceSegRef, String(faces))
 
   /** 参数变化即让上一次提交结果失效，避免旧的成功 / 失败提示挂在新配置上。 */
@@ -174,20 +177,80 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
     if (input && typeof input.click === 'function') input.click()
   }
 
+  // 查看已生成的 3D 资产：左栏呈现资产元数据、来源图谱与一键重做入口。
   if (viewingMesh) {
+    const meshImage = library.selected.image
+    const meshItem = library.selected.item || {}
+    const meshMeta = meshImage.mesh || {}
+    const sourcePath =
+      (typeof meshItem.sourceImage === 'string' && meshItem.sourceImage.trim()) ||
+      (typeof meshItem.params?.sourceImage === 'string' && meshItem.params.sourceImage.trim()) ||
+      ''
+    const sourceUrl = sourcePath ? referenceUrlOf(sourcePath) : ''
+    const usedModelId = meshMeta.model || meshItem.params?.mesh3d?.model || ''
+    const usedModel = usedModelId ? mesh3dModelOf(usedModelId) : null
+    const hasTexture = Boolean(meshMeta.hasTexture || meshItem.params?.mesh3d?.texture)
+
     return (
       <div className="ofs-mesh3d-form">
         <div className="ofs-panel-scroll">
-          <div className="ofs-mesh3d-intro">
-            <span className="ofs-mesh3d-intro-icon">
-              <Icon name="cube" size={16} />
-            </span>
-            <div>
-              <h3>{t('studio.mesh3d.title')}</h3>
-              <p>{t('studio.mesh3d.formHint')}</p>
-            </div>
-          </div>
+          <Fieldset
+            title={t('studio.mesh3d.title')}
+            action={
+              <span className="ofs-fieldset-readout">
+                {hasTexture ? t('studio.mesh3d.badgePbr') : t('studio.mesh3d.badgeGeometry')}
+              </span>
+            }
+          >
+            <p className="ofs-mesh3d-inspect-hint">{t('studio.mesh3d.formHint')}</p>
+            <dl className="ofs-mesh3d-specs">
+              {usedModel ? (
+                <div className="ofs-mesh3d-spec-row">
+                  <dt>{t('studio.mesh3d.model')}</dt>
+                  <dd>{cleanModelLabelOf(usedModel)}</dd>
+                </div>
+              ) : null}
+              <div className="ofs-mesh3d-spec-row">
+                <dt>{t('studio.mesh3d.triangles')}</dt>
+                <dd>
+                  {Number.isFinite(Number(meshMeta.triangles))
+                    ? Number(meshMeta.triangles).toLocaleString()
+                    : '—'}
+                </dd>
+              </div>
+              <div className="ofs-mesh3d-spec-row">
+                <dt>{t('studio.mesh3d.materialsLabel')}</dt>
+                <dd>{meshMeta.materials ?? '—'}</dd>
+              </div>
+            </dl>
+          </Fieldset>
+
+          {sourcePath ? (
+            <Fieldset title={t('studio.mesh3d.sourceLineage')}>
+              <div className="ofs-mesh3d-lineage-card">
+                <span className="ofs-mesh3d-lineage-thumb">
+                  <img src={sourceUrl} alt={sourcePath} draggable={false} />
+                </span>
+                <div className="ofs-mesh3d-lineage-copy">
+                  <p className="ofs-mesh3d-source-name" title={sourcePath}>
+                    {sourcePath.split(/[\\/]/).pop() || sourcePath}
+                  </p>
+                  <button
+                    type="button"
+                    className="ofs-mesh3d-inline-link"
+                    onClick={() => {
+                      actions?.newMesh3dCreation?.()
+                      actions?.setMesh3dSource?.(sourcePath)
+                    }}
+                  >
+                    {t('studio.mesh3d.rerunWithSource')}
+                  </button>
+                </div>
+              </div>
+            </Fieldset>
+          ) : null}
         </div>
+
         <div className="ofs-panel-foot">
           <button
             type="button"
@@ -195,15 +258,15 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
             onClick={() => actions?.newMesh3dCreation?.()}
           >
             <Icon name="plus" size={16} />
-            {t('studio.rail.newCreation')}
+            {t('studio.mesh3d.newMesh3d')}
           </button>
           <button
             type="button"
-            className="ofs-btn ofs-mesh3d-back"
+            className="ofs-btn is-quiet ofs-mesh3d-back"
             onClick={() => actions?.switchCreationMode?.('image')}
           >
             <Icon name="image" size={14} />
-            {t('studio.creationType.image')}
+            {t('studio.mesh3d.backToImage')}
           </button>
         </div>
       </div>
@@ -296,8 +359,6 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
           return
         }
       }
-      // 只有「已经带透明前景」的图才跳过本机 rmbg；全透明 / 全不透明都交给 Host 明确拒绝，
-      // 不在这里空转一次去背。
       if (needsCutout) {
         setCutoutBusy(true)
         setStatus(t('studio.mesh3d.autoCutoutRunning'))
@@ -327,23 +388,36 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
     }
   }
 
+  const providerName = t(
+    `studio.preset.providerName.${
+      ['kaggle', 'colab', 'salad', 'private-worker', 'vast'].includes(compute?.session?.provider)
+        ? compute.session.provider
+        : compute?.workshopCloudProvider || 'kaggle'
+    }`,
+  )
+
+  const alphaBadge = sourcePixels
+    ? !alpha.visible
+      ? { tone: 'error', text: t('studio.mesh3d.stageAlphaEmptyShort') }
+      : alpha.ok
+        ? { tone: 'ok', text: t('studio.mesh3d.stageAlphaReadyShort') }
+        : autoCutout
+          ? { tone: 'neutral', text: t('studio.mesh3d.stageWillCutoutShort') }
+          : { tone: 'warn', text: t('studio.mesh3d.stageNeedAlphaShort') }
+    : null
+
   return (
     <div className="ofs-mesh3d-form">
       <div className="ofs-panel-scroll">
-        <div className="ofs-mesh3d-intro">
-          <span className="ofs-mesh3d-intro-icon">
-            <Icon name="cube" size={16} />
-          </span>
-          <div className="ofs-mesh3d-intro-copy">
-            <h3>{t('studio.mesh3d.creationTitle')}</h3>
-            <p title={t('studio.mesh3d.creationHint')}>{t('studio.mesh3d.creationHint')}</p>
-          </div>
-        </div>
-
         <Fieldset
           title={t('studio.mesh3d.source')}
-          hint={t('studio.mesh3d.sourceOptional')}
-          action={<span className="ofs-fieldset-readout">{references.length} / 1</span>}
+          action={
+            <span className="ofs-fieldset-readout">
+              {source && sourcePixels
+                ? `${sourcePixels.width} × ${sourcePixels.height}`
+                : t('studio.mesh3d.sourceOptional')}
+            </span>
+          }
         >
           <div
             className={`ofs-mesh3d-source${dragging ? ' is-dragging' : ''}`}
@@ -352,52 +426,79 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
             onDragLeave={onDragLeave}
             onDrop={onDrop}
           >
-            <div className="ofs-mesh3d-source-row">
-              {source ? (
-                <div className="ofs-mesh3d-source-card">
-                  <span className="ofs-mesh3d-source-thumb">
-                    <img src={source.url} alt={source.name || source.path} draggable={false} />
-                    <button
-                      type="button"
-                      className="ofs-ref-remove"
-                      title={t('studio.reference.remove')}
-                      aria-label={t('studio.reference.remove')}
-                      onClick={() => actions?.removeReference?.(source.path)}
-                    >
-                      <Icon name="close" size={11} />
-                    </button>
-                  </span>
+            {source ? (
+              <div className="ofs-mesh3d-source-loaded">
+                <span className="ofs-mesh3d-source-thumb">
+                  <img src={source.url} alt={source.name || source.path} draggable={false} />
+                  <button
+                    type="button"
+                    className="ofs-ref-remove"
+                    title={t('studio.reference.remove')}
+                    aria-label={t('studio.reference.remove')}
+                    onClick={() => actions?.removeReference?.(source.path)}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                </span>
+                <div className="ofs-mesh3d-source-info">
                   <p className="ofs-mesh3d-source-name" title={source.path}>
                     {source.name || source.path}
                   </p>
+                  {alphaBadge ? (
+                    <span className={`ofs-mesh3d-status-badge is-${alphaBadge.tone}`}>
+                      <span className="ofs-mesh3d-status-dot" aria-hidden="true" />
+                      {alphaBadge.text}
+                    </span>
+                  ) : null}
+                  <div className="ofs-mesh3d-source-inline-actions">
+                    <button
+                      type="button"
+                      className="ofs-mesh3d-inline-link"
+                      onClick={openPicker}
+                      disabled={Boolean(actions?.referenceUploading)}
+                    >
+                      {t('studio.mesh3d.replaceSource')}
+                    </button>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      className="ofs-mesh3d-inline-link"
+                      aria-expanded={picking}
+                      onClick={() => setPicking((open) => !open)}
+                    >
+                      {t('studio.reference.pickWork')}
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                <div className="ofs-mesh3d-source-empty">
-                  <Icon name="image" size={20} />
-                  <p>{dragging ? t('studio.mesh3d.sourceDrop') : t('studio.mesh3d.sourceEmpty')}</p>
-                </div>
-              )}
-              <div className="ofs-mesh3d-source-actions">
-                <button
-                  type="button"
-                  className="ofs-btn"
-                  onClick={openPicker}
-                  disabled={Boolean(actions?.referenceUploading)}
-                >
-                  <Icon name="plus" size={14} />
-                  {t('studio.import.choose')}
-                </button>
-                <button
-                  type="button"
-                  className={picking ? 'ofs-btn is-on' : 'ofs-btn'}
-                  aria-expanded={picking}
-                  onClick={() => setPicking((open) => !open)}
-                >
-                  <Icon name="images" size={14} />
-                  {t('studio.reference.pickWork')}
-                </button>
               </div>
-            </div>
+            ) : (
+              <div className="ofs-mesh3d-source-empty-box">
+                <p className="ofs-mesh3d-source-empty-text">
+                  {dragging ? t('studio.mesh3d.sourceDrop') : t('studio.mesh3d.sourceEmpty')}
+                </p>
+                <div className="ofs-mesh3d-source-btn-row">
+                  <button
+                    type="button"
+                    className="ofs-btn is-quiet"
+                    onClick={openPicker}
+                    disabled={Boolean(actions?.referenceUploading)}
+                  >
+                    <Icon name="plus" size={14} />
+                    {t('studio.import.choose')}
+                  </button>
+                  <button
+                    type="button"
+                    className={picking ? 'ofs-btn is-quiet is-on' : 'ofs-btn is-quiet'}
+                    aria-expanded={picking}
+                    onClick={() => setPicking((open) => !open)}
+                  >
+                    <Icon name="images" size={14} />
+                    {t('studio.reference.pickWork')}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <input
               ref={inputRef}
               type="file"
@@ -417,6 +518,7 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
                 }
               }}
             />
+
             {picking ? (
               <div
                 className="ofs-mesh3d-picker"
@@ -443,57 +545,25 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
                 )}
               </div>
             ) : null}
+
+            <div className="ofs-mesh3d-switch">
+              <span>
+                <strong>{t('studio.mesh3d.autoCutout')}</strong>
+                <small>{t('studio.mesh3d.autoCutoutHint')}</small>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoCutout ? 'true' : 'false'}
+                aria-label={t('studio.mesh3d.autoCutout')}
+                className={autoCutout ? 'ofs-mesh3d-switch-btn is-on' : 'ofs-mesh3d-switch-btn'}
+                onClick={() => changeParameter({ mesh3dAutoCutout: !autoCutout })}
+              >
+                <span className="ofs-mesh3d-switch-thumb" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </Fieldset>
-
-        <Fieldset title={t('studio.mesh3d.prepare')}>
-          <div className="ofs-mesh3d-switch">
-            <span>
-              <strong>{t('studio.mesh3d.autoCutout')}</strong>
-              <small>{t('studio.mesh3d.autoCutoutHint')}</small>
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoCutout ? 'true' : 'false'}
-              aria-label={t('studio.mesh3d.autoCutout')}
-              className={autoCutout ? 'ofs-mesh3d-switch-btn is-on' : 'ofs-mesh3d-switch-btn'}
-              onClick={() => changeParameter({ mesh3dAutoCutout: !autoCutout })}
-            >
-              <span className="ofs-mesh3d-switch-thumb" aria-hidden="true" />
-            </button>
-          </div>
-          {sourcePixels ? (
-            <p className="ofs-hint is-left">
-              {!alpha.visible
-                ? t('studio.mesh3d.alphaEmpty')
-                : needsCutout && autoCutout
-                  ? t('studio.mesh3d.autoCutoutWillRun')
-                  : alpha.ok
-                    ? t('studio.mesh3d.alphaReady')
-                    : t('studio.mesh3d.autoCutoutOffHint')}
-            </p>
-          ) : null}
-        </Fieldset>
-
-        <div className="ofs-mesh3d-routing" role="note">
-          <Icon name="cloud" size={13} />
-          <span>
-            {formatText(t('studio.mesh3d.cloudBorrow'), {
-              // 3D 只走自有云 GPU：创作来源是商业 API / 本机时显示实际借用节点，不冒充执行来源。
-              provider: t(
-                `studio.preset.providerName.${
-                  ['kaggle', 'colab', 'salad', 'private-worker', 'vast'].includes(
-                    compute?.session?.provider,
-                  )
-                    ? compute.session.provider
-                    : compute?.workshopCloudProvider || 'kaggle'
-                }`,
-              ),
-              profile: selectedModel.requiresProfile,
-            })}
-          </span>
-        </div>
 
         <Fieldset
           title={t('studio.mesh3d.model')}
@@ -506,66 +576,63 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
           }
         >
           <div
-            ref={modelSegRef}
-            className="ofs-seg ofs-mesh3d-model-seg"
+            className="ofs-mesh3d-model-list"
             role="radiogroup"
             aria-label={t('studio.mesh3d.model')}
-            style={{ gridTemplateColumns: `repeat(${MESH3D.models.length}, minmax(0, 1fr))` }}
           >
-            <span className="ofs-seg-thumb" aria-hidden="true" />
-            {MESH3D.models.map((model) => (
-              <button
-                type="button"
-                key={model.id}
-                role="radio"
-                data-value={model.id}
-                data-thumb-key={model.id}
-                aria-checked={model.id === selectedModel.id}
-                aria-label={[
-                  model.label,
-                  model.texture ? t('studio.mesh3d.badgePbr') : t('studio.mesh3d.badgeGeometry'),
-                  model.experimental ? t('studio.mesh3d.experimental') : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                tabIndex={model.id === selectedModel.id ? 0 : -1}
-                className={
-                  model.id === selectedModel.id
-                    ? 'ofs-mesh3d-model ofs-mesh3d-model-tab is-on'
-                    : 'ofs-mesh3d-model ofs-mesh3d-model-tab'
-                }
-                onClick={() => changeParameter({ mesh3dModel: model.id })}
-                onKeyDown={(event) =>
-                  moveRadioSelection(
-                    event,
-                    MESH3D.models.map((item) => item.id),
-                    selectedModel.id,
-                    (id) => changeParameter({ mesh3dModel: id }),
-                  )
-                }
-              >
-                <span className="ofs-mesh3d-model-tab-label">{modelTabLabelOf(model)}</span>
-                {model.experimental ? (
-                  <span className="ofs-mesh3d-model-tab-dot" aria-hidden="true" />
-                ) : null}
-              </button>
-            ))}
+            {MESH3D.models.map((model) => {
+              const selected = model.id === selectedModel.id
+              return (
+                <button
+                  type="button"
+                  key={model.id}
+                  role="radio"
+                  data-value={model.id}
+                  aria-checked={selected}
+                  tabIndex={selected ? 0 : -1}
+                  className={selected ? 'ofs-mesh3d-model-card is-on' : 'ofs-mesh3d-model-card'}
+                  onClick={() => changeParameter({ mesh3dModel: model.id })}
+                  onKeyDown={(event) =>
+                    moveRadioSelection(
+                      event,
+                      MESH3D.models.map((item) => item.id),
+                      selectedModel.id,
+                      (id) => changeParameter({ mesh3dModel: id }),
+                    )
+                  }
+                >
+                  <span className="ofs-mesh3d-model-radio" aria-hidden="true" />
+                  <span className="ofs-mesh3d-model-body">
+                    <span className="ofs-mesh3d-model-head">
+                      <span className="ofs-mesh3d-model-name">{cleanModelLabelOf(model)}</span>
+                      <span className="ofs-mesh3d-model-tags">
+                        {model.experimental ? (
+                          <span className="ofs-mesh3d-tag is-exp">
+                            {t('studio.mesh3d.experimental')}
+                          </span>
+                        ) : null}
+                        <span className="ofs-mesh3d-tag">
+                          {model.texture
+                            ? t('studio.mesh3d.badgePbrShort')
+                            : t('studio.mesh3d.badgeGeoShort')}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="ofs-mesh3d-model-sub">{model.grade}</span>
+                  </span>
+                </button>
+              )
+            })}
           </div>
-          <div className="ofs-mesh3d-model-detail">
-            <p className="ofs-mesh3d-model-title">{selectedModel.label}</p>
-            <p className="ofs-mesh3d-model-note" title={selectedModel.note}>
-              {selectedModel.note}
-            </p>
-            <p className="ofs-mesh3d-model-meta">
-              {selectedModel.grade}
-              {' · '}
-              {selectedModel.requiresProfile === '3d-devel'
-                ? t('studio.mesh3d.requires3dDevel')
-                : t('studio.mesh3d.requiresRuntime')}
-              {selectedModel.experimental ? ` · ${t('studio.mesh3d.experimental')}` : ''}
-            </p>
-          </div>
-          <p className="ofs-hint is-left">
+          <p className="ofs-mesh3d-model-footnote">
+            {t(
+              selectedModel.id === 'trellis2-4b'
+                ? 'studio.mesh3d.estimateTrellis2'
+                : selectedModel.texture
+                  ? 'studio.mesh3d.estimatePbr'
+                  : 'studio.mesh3d.estimate',
+            )}
+            {' · '}
             {t(
               selectedModel.licenseKind === 'mit'
                 ? 'studio.mesh3d.licenseMitAuxiliary'
@@ -574,36 +641,19 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
           </p>
         </Fieldset>
 
-        <p
-          className="ofs-hint is-left ofs-mesh3d-estimate"
-          title={t(
-            selectedModel.id === 'trellis2-4b'
-              ? 'studio.mesh3d.estimateTrellis2'
-              : selectedModel.texture
-                ? 'studio.mesh3d.estimatePbr'
-                : 'studio.mesh3d.estimate',
-          )}
+        <Fieldset
+          title={t('studio.mesh3d.faces')}
+          action={
+            <span className="ofs-fieldset-readout">
+              {faces.toLocaleString()} {t('studio.mesh3d.triangles')}
+            </span>
+          }
         >
-          {t(
-            selectedModel.id === 'trellis2-4b'
-              ? 'studio.mesh3d.estimateTrellis2'
-              : selectedModel.texture
-                ? 'studio.mesh3d.estimatePbr'
-                : 'studio.mesh3d.estimate',
-          )}
-        </p>
-      </div>
-
-      <div className="ofs-panel-foot">
-        <div className="ofs-mesh3d-foot-row">
-          <span className="ofs-mesh3d-foot-label" id="ofs-mesh3d-faces-label">
-            {t('studio.mesh3d.faces')}
-          </span>
           <div
             ref={faceSegRef}
             className="ofs-seg ofs-mesh3d-face-seg"
             role="radiogroup"
-            aria-labelledby="ofs-mesh3d-faces-label"
+            aria-label={t('studio.mesh3d.faces')}
             style={{ gridTemplateColumns: `repeat(${MESH3D_FACE_OPTIONS.length}, minmax(0, 1fr))` }}
           >
             <span className="ofs-seg-thumb" aria-hidden="true" />
@@ -631,11 +681,15 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
                   )
                 }
               >
-                {value.toLocaleString()}
+                <span className="ofs-mesh3d-face-num">{(value / 1000).toFixed(0)}k</span>
+                <span className="ofs-mesh3d-face-tier">{t(FACE_TIER_KEY[value])}</span>
               </button>
             ))}
           </div>
-        </div>
+        </Fieldset>
+      </div>
+
+      <div className="ofs-panel-foot">
         {gateText && source ? (
           <p className="ofs-hint is-left ofs-mesh3d-gate" role="status">
             <Icon name="alert" size={12} />
@@ -657,10 +711,20 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
           {t(submitLabelKeyOf({ busy, cutoutBusy, queued }))}
         </button>
         {actions?.mesh3dError || status ? (
-          <p className="ofs-hint is-left" role="status">
+          <p className="ofs-hint is-left ofs-mesh3d-status" role="status">
             {actions?.mesh3dError || status}
           </p>
-        ) : null}
+        ) : (
+          <p className="ofs-mesh3d-foot-spec" role="note">
+            <Icon name="cloud" size={12} />
+            <span>
+              {formatText(t('studio.mesh3d.cloudBorrow'), {
+                provider: providerName,
+                profile: selectedModel.requiresProfile,
+              })}
+            </span>
+          </p>
+        )}
       </div>
     </div>
   )
