@@ -1279,6 +1279,34 @@ export const VAST = Object.freeze({
   apiKeyMaxChars: 512,
   requestTimeoutMs: 25000,
   defaultExcludeCountries: Object.freeze(['CN']),
+  // 评分维度顺序：设置页的「权重构成条」与选机内核的 breakdown 共用同一份口径。
+  scoreKeys: Object.freeze(['cost', 'coldStart', 'compute', 'reliability', 'storage']),
+  // 选机偏好的底层权重。面板直接读这份数据画权重构成，不在组件里复制数字。
+  preferenceWeights: Object.freeze({
+    budget: Object.freeze({
+      cost: 0.52,
+      coldStart: 0.16,
+      compute: 0.14,
+      reliability: 0.1,
+      storage: 0.08,
+    }),
+    balanced: Object.freeze({
+      cost: 0.38,
+      coldStart: 0.24,
+      compute: 0.22,
+      reliability: 0.1,
+      storage: 0.06,
+    }),
+    fast: Object.freeze({
+      cost: 0.18,
+      coldStart: 0.32,
+      compute: 0.36,
+      reliability: 0.1,
+      storage: 0.04,
+    }),
+  }),
+  // 预计使用方式 → 摊薄一次性冷启/流量费的期望小时数。
+  sessionModeHours: Object.freeze({ quick: 0.35, standard: 1, heavy: 2.5 }),
   defaultGpuCandidates: Object.freeze([
     'RTX 3090',
     'RTX 4090',

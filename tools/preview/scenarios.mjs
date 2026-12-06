@@ -734,6 +734,84 @@ export const CHAT_MESSAGES = [
 ]
 
 export function buildScenarios() {
+  const vastScenario = {
+    kind: 'settings',
+    tab: 'compute',
+    settings: { provider: 'vast' },
+    appSettings: {
+      vast: {
+        preference: 'balanced',
+        sessionMode: 'standard',
+        maxHourlyBudget: 0.55,
+        minReliability: 0.97,
+        hasApiKey: true,
+      },
+    },
+    vastPreview: {
+      ok: true,
+      tier: 0,
+      tierLabel: '理想池',
+      totalScanned: 214,
+      gatePassedCount: 37,
+      matchedCount: 5,
+      relaxedReason: null,
+      workload: { id: '2d-light', label: '2D 轻量（SDXL / Flux2 4B）' },
+      candidates: [
+        {
+          offerId: 62981598,
+          hostId: 22041,
+          gpuName: 'RTX 4090',
+          vramGb: 24,
+          score: 92.7,
+          breakdown: { cost: 86, coldStart: 95, compute: 97, reliability: 90, storage: 84 },
+          tags: ['免流量费', '超高速下载'],
+          estimate: {
+            effectiveSessionCost: 0.42,
+            dphTotal: 0.42,
+            coldStartSec: 46,
+            inetDownCostPerGb: 0,
+            computeCost: 0.42,
+            downloadCost: 0,
+          },
+        },
+        {
+          offerId: 63927015,
+          hostId: 18872,
+          gpuName: 'RTX 3090',
+          vramGb: 24,
+          score: 88.3,
+          breakdown: { cost: 93, coldStart: 74, compute: 72, reliability: 90, storage: 79 },
+          tags: ['免流量费'],
+          estimate: {
+            effectiveSessionCost: 0.31,
+            dphTotal: 0.29,
+            coldStartSec: 63,
+            inetDownCostPerGb: 0,
+            computeCost: 0.29,
+            downloadCost: 0,
+          },
+        },
+        {
+          offerId: 64129533,
+          hostId: 11305,
+          gpuName: 'RTX A6000',
+          vramGb: 48,
+          score: 81.6,
+          breakdown: { cost: 41, coldStart: 88, compute: 100, reliability: 90, storage: 70 },
+          tags: ['48G可关Offload', '停机盘费偏高'],
+          estimate: {
+            effectiveSessionCost: 0.53,
+            dphTotal: 0.49,
+            coldStartSec: 52,
+            inetDownCostPerGb: 0.001,
+            computeCost: 0.49,
+            downloadCost: 0.04,
+          },
+        },
+      ],
+    },
+  }
+
   const assistantSettings = {
     kind: 'settings', tab: 'assistant',
     appSettings: { version: '0.16.0', llm: { provider: 'openai', model: 'gpt-4o-mini', hasApiKey: true, configured: true, baseUrl: '' } },
@@ -830,6 +908,35 @@ export function buildScenarios() {
     'settings-update-en': { ...updateSettings, lang: 'en' },
     'settings-update-available': { ...updateSettings, state: { update: { ...updateSettings.state.update, latest: '0.17.0', hasUpdate: true, releaseUrl: 'https://github.com/nanxfu/aigc-studio/releases' } } },
     'settings-compute-salad': { kind: 'settings', tab: 'compute', settings: { provider: 'salad' }, appSettings: { salad: { org: 'my-studio', project: 'default', tier: 'medium', hasApiKey: true } } },
+    'settings-compute-vast': vastScenario,
+    'settings-compute-vast-empty': {
+      kind: 'settings',
+      tab: 'compute',
+      settings: { provider: 'vast' },
+      appSettings: {
+        vast: {
+          preference: 'fast',
+          sessionMode: 'quick',
+          maxHourlyBudget: 0.3,
+          minReliability: 0.97,
+          hasApiKey: true,
+        },
+      },
+      vastPreview: {
+        ok: false,
+        candidates: [],
+        hint: { reason: 'budget_too_low', suggestedMaxHourlyBudget: 0.65, wouldMatchCount: 3 },
+        error: null,
+      },
+    },
+    'settings-compute-vast-dark': {
+      ...vastScenario,
+      dark: true,
+    },
+    'settings-compute-vast-en': {
+      ...vastScenario,
+      lang: 'en',
+    },
     'settings-local-gpu': localGpuSettings,
     'settings-local-gpu-dark': { ...localGpuSettings, dark: true },
     'settings-local-gpu-en': { ...localGpuSettings, lang: 'en', localGpuHardware: { evaluation: { profile: { shortName: 'Radeon 880M', vramGb: 10 }, tier: { badge: 'C · Entry level' } } } },

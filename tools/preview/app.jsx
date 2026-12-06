@@ -487,6 +487,7 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
             defaultTab={scenario.tab || 'compute'}
             defaultAdvancedOpen={Boolean(scenario.advanced)}
             defaultDraft={scenario.draft}
+            defaultVastPreview={scenario.vastPreview || null}
             compute={scenario.compute || {}}
             colabAuth={scenario.colabAuth || null}
             colabLogin={scenario.colabLogin || null}

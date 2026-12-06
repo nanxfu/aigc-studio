@@ -103,6 +103,13 @@ await check('交互：实时试算返回 Top-K，修改偏好后保存提交 vas
     assert.equal(previewCall.body.preference, 'balanced')
     assert.equal(previewCall.body.maxHourlyBudget, 0.55)
     assert.ok(textOf(tree).includes('RTX 4090'), '试算应展示候选主机')
+    assert.ok(textOf(tree).includes('扫描'), '试算应展示库存漏斗')
+    assert.equal(nodesByClass(tree, 'ofs-vast-funnel').length, 1, '应有漏斗可视化')
+    assert.ok(
+      nodesByClass(tree, 'ofs-vast-segbar').length >= 3,
+      '权重构成 + 每台分数来源',
+    )
+    assert.equal(nodesByClass(tree, 'ofs-vast-costbar').length, 2, '每台候选应有算力/下载成本条')
 
     const fastRadio = findNodes(
       tree,
@@ -124,7 +131,7 @@ await check('交互：实时试算返回 Top-K，修改偏好后保存提交 vas
   }
 })
 
-await check('交互：空池试算显示反推预算提示', async () => {
+await check('交互：空池试算显示反推预算，并可直接一键抬价', async () => {
   const mounted = await mountSettingsDrawer(
     { defaultTab: 'compute' },
     {
@@ -146,6 +153,17 @@ await check('交互：空池试算显示反推预算提示', async () => {
     const text = textOf(tree)
     assert.ok(text.includes('放宽到约 $0.65/h'), `应给出反推预算，实际：${text}`)
     assert.ok(text.includes('可命中 3 台'), '应给出可命中台数')
+    const applyBudget = buttonWithText(tree, '把上限调到 $0.65/h')
+    assert.ok(applyBudget, '应把反推预算变成可点的操作')
+    applyBudget.props.onClick()
+    await mounted.client.settle()
+    tree = await mounted.client.rerenderRaw()
+    const budgetValue = findNodes(
+      tree,
+      (node) => node.props && node.props.type === 'range' && node.props['aria-label'] === '小时预算上限',
+    )[0]
+    assert.ok(budgetValue, '应有预算滑块')
+    assert.equal(Number(budgetValue.props.value), 0.65, '点击后应把上限写成反推预算')
   } finally {
     mounted.client.unmount()
   }

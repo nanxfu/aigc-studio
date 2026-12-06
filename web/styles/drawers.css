@@ -864,18 +864,367 @@
   letter-spacing: 0.04em;
 }
 
+.ofs-vast .ofs-settings-options {
+  gap: 6px;
+}
+
+.ofs-vast .ofs-settings-option {
+  /* 英文档位标签更长：允许折行，胶囊随文字长高，不把 "Speed first" 挤出边界。 */
+  height: auto;
+  min-height: 32px;
+  padding: 5px 11px;
+  line-height: 1.3;
+  white-space: normal;
+}
+
 .ofs-vast .ofs-settings-range {
   width: 100%;
   accent-color: var(--ofs-accent);
 }
 
-.ofs-vast-preview {
-  display: grid;
+/* ── Vast 算力配置：每个维度都带一条读数 ──────────────────────────
+ * 三段（偏好 / 使用方式 / 预算）共用同一套节奏：标题 + 右侧读数，控件在下，
+ * 一条数据可视化把「这个选择改变了什么」画出来。 */
+.ofs-vast {
+  gap: 14px;
+}
+
+.ofs-vast-block {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+}
+
+.ofs-vast-readout {
+  flex: 0 0 auto;
+  color: var(--ofs-ink);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 五维权重构成：一口气读出「这台机器为什么被排在前面」。 */
+.ofs-vast-weights {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ofs-vast-segbar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  height: 8px;
+}
+
+.ofs-vast-segbar-part {
+  flex-basis: 0;
+  min-width: 3px;
+  border-radius: 3px;
+  background: var(--seg, var(--ofs-ink-3));
+  transition: flex-grow 260ms var(--ofs-ease-out);
+}
+
+.ofs-vast-segbar.is-score {
+  height: 5px;
+}
+
+.ofs-vast-segbar.is-score .ofs-vast-segbar-part {
+  opacity: 0.72;
+}
+
+.ofs-vast [data-k="cost"] {
+  --seg: var(--ofs-ink);
+}
+.ofs-vast [data-k="coldStart"] {
+  --seg: var(--ofs-ink-2);
+}
+.ofs-vast [data-k="compute"] {
+  --seg: var(--ofs-ink-3);
+}
+.ofs-vast [data-k="reliability"] {
+  --seg: color-mix(in oklab, var(--ofs-ink-4) 82%, var(--ofs-ink));
+}
+.ofs-vast [data-k="storage"] {
+  --seg: color-mix(in oklab, var(--ofs-ink) 14%, transparent);
+}
+
+.ofs-vast-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-vast-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ofs-vast-legend b {
+  color: var(--ofs-ink-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-vast-swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--seg, var(--ofs-ink-3));
+}
+
+/* 使用方式：时长标尺，三档就落在各自的期望小时数上。 */
+.ofs-vast-rail {
+  position: relative;
+  height: 14px;
+  margin: 2px 6px 0;
+}
+
+.ofs-vast-rail-track,
+.ofs-vast-rail-fill {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  height: 2px;
+  border-radius: 2px;
+}
+
+.ofs-vast-rail-track {
+  right: 0;
+  background: var(--ofs-hairline);
+}
+
+.ofs-vast-rail-fill {
+  background: var(--ofs-ink-3);
+  transition: width 260ms var(--ofs-ease-out);
+}
+
+.ofs-vast-rail-tick {
+  position: absolute;
+  top: 2px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ofs-ink-4);
+  transition:
+    background-color 180ms ease,
+    height 180ms ease,
+    top 180ms ease;
+}
+
+.ofs-vast-rail-tick.is-on {
+  top: 0;
+  height: 14px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--ofs-ink);
+}
+
+/* 预算：滑块下面是实时候选机价格的点阵与上限线。 */
+.ofs-vast-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ofs-vast-market {
+  position: relative;
+  height: 20px;
+  margin: 0 20px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-vast-market-edge {
+  position: absolute;
+  top: 0;
+  line-height: 1.5;
+  color: var(--ofs-ink-4);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ofs-vast-market-edge.is-min {
+  right: calc(100% + 8px);
+}
+
+.ofs-vast-market-edge.is-max {
+  left: calc(100% + 8px);
+}
+
+.ofs-vast-market-dot {
+  position: absolute;
+  top: -1px;
+  width: 2px;
+  height: 6px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ofs-ink-3);
+}
+
+.ofs-vast-market-cap {
+  position: absolute;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateX(-50%);
+  color: var(--ofs-ink);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: left 220ms var(--ofs-ease-out);
+}
+
+.ofs-vast-market-cap::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 3.5px solid transparent;
+  border-right: 3.5px solid transparent;
+  border-top: 5px solid var(--ofs-ink);
+}
+
+.ofs-vast-market-cap b {
+  font-weight: 600;
+}
+
+/* 试算进行中：一条推进的扫描线，让等待有边界。 */
+.ofs-vast-scan {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
   border: 1px solid var(--ofs-hairline);
   border-radius: 10px;
   background: var(--ofs-sunken);
+  color: var(--ofs-ink-2);
+  font-size: 11.5px;
+}
+
+.ofs-vast-scan-bar {
+  position: relative;
+  flex: 0 0 34px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ofs-hairline);
+  overflow: hidden;
+}
+
+.ofs-vast-scan-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--ofs-ink-2);
+  animation: ofs-vast-scan 1.1s var(--ofs-ease-out) infinite;
+}
+
+@keyframes ofs-vast-scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.ofs-vast-preview {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 12px;
+  background: var(--ofs-sunken);
+}
+
+.ofs-vast-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ofs-vast-preview-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ofs-vast-preview-title {
+  margin: 0;
+  color: var(--ofs-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+/* 库存漏斗：扫描 → 过闸 → 命中 → 展示。 */
+.ofs-vast-funnel {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ofs-vast-funnel li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 9px;
+}
+
+.ofs-vast-funnel li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ofs-ink-3);
+  transition: width 220ms var(--ofs-ease-out);
+}
+
+.ofs-vast-funnel li:not(.is-last)::before {
+  height: 1px;
+  background: var(--ofs-ink-4);
+}
+
+.ofs-vast-funnel li.is-last::before {
+  background: var(--ofs-ink);
+}
+
+.ofs-vast-funnel b {
+  color: var(--ofs-ink);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.ofs-vast-funnel span {
+  color: var(--ofs-ink-3);
+  font-size: 10.5px;
+  line-height: 1.35;
 }
 
 .ofs-vast-candidates {
@@ -888,31 +1237,67 @@
 
 .ofs-vast-candidate {
   display: grid;
-  gap: 4px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--ofs-hairline);
+  gap: 6px;
+  padding: 10px 10px 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--ofs-card);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
 }
 
-.ofs-vast-candidate:last-child {
-  padding-bottom: 0;
-  border-bottom: none;
+.ofs-vast-candidate.is-top {
+  border-color: var(--ofs-accent-soft-border);
+  background: var(--ofs-accent-soft);
 }
 
 .ofs-vast-candidate-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: 8px;
 }
 
-.ofs-vast-candidate-gpu {
-  font-size: 12px;
+.ofs-vast-rank {
+  flex: 0 0 auto;
+  width: 12px;
+  color: var(--ofs-ink-4);
+  font-size: 10.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-vast-candidate-gpu {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 620;
   color: var(--ofs-ink);
 }
 
+.ofs-vast-candidate-gpu small {
+  color: var(--ofs-ink-3);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.ofs-vast-pick {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--ofs-accent-soft-border);
+  border-radius: var(--ofs-r-pill);
+  color: var(--ofs-ink-2);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
 .ofs-vast-candidate-score {
+  margin-left: auto;
   font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ofs-ink);
 }
@@ -926,15 +1311,94 @@
   color: var(--ofs-ink-3);
 }
 
+.ofs-vast-mix {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ofs-vast-mix .ofs-vast-segbar {
+  flex: 1 1 auto;
+  max-width: 148px;
+}
+
+.ofs-vast-mix-note {
+  color: var(--ofs-ink-4);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ofs-vast-cost {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ofs-vast-costbar {
+  display: flex;
+  flex: 0 0 88px;
+  gap: 1px;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.ofs-vast-costbar i {
+  display: block;
+  height: 100%;
+}
+
+.ofs-vast-costbar .is-compute {
+  background: var(--ofs-ink-2);
+}
+
+.ofs-vast-costbar .is-download {
+  background: var(--ofs-ink-4);
+}
+
+.ofs-vast-cost-legend {
+  color: var(--ofs-ink-3);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
 .ofs-vast-candidate-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
+.ofs-vast-candidate .ofs-settings-block-badge {
+  height: 18px;
+  margin-left: 0;
+  padding: 0 7px;
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+/* 空池：把反推预算变成可执行的一步。 */
+.ofs-vast-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.ofs-vast-suggest .ofs-chip {
+  align-self: flex-start;
+}
+
 @media (max-width: 720px) {
   .ofs-salad-ids {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ofs-vast-funnel {
+    gap: 6px;
+  }
+
+  .ofs-vast-mix-note {
+    white-space: normal;
   }
 }
 
