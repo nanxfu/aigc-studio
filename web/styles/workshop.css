@@ -126,7 +126,6 @@
   top: 0;
   left: 0;
   z-index: 2;
-  box-sizing: border-box;
   width: var(--ofs-thumb-w, 0px);
   height: var(--ofs-thumb-h, 0px);
   border-radius: var(--ofs-r-pill);
@@ -383,13 +382,6 @@
   overscroll-behavior: contain;
   padding: 2px 4px 2px 2px;
   margin: -2px -4px -2px -2px;
-}
-
-@supports not selector(::-webkit-scrollbar) {
-  .ofs-workshop-work-scroll,
-  .ofs-workshop-param-content {
-    scrollbar-width: thin;
-  }
 }
 
 .ofs-workshop-work-scroll::-webkit-scrollbar {
@@ -1701,7 +1693,7 @@
 .ofs-material-controls button:focus-visible { outline: none; box-shadow: var(--ofs-focus-ring); }
 .ofs-sprite-hint { align-self: center; }
 .ofs-sprite-timeline input { width: 100%; accent-color: var(--ofs-accent); margin: 10px 0; }
-.ofs-sprite-frames { position: relative; display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 4px; }
+.ofs-sprite-frames { position: relative; display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-inline: contain; padding: 4px; }
 .ofs-sprite-frame {
   display: flex;
   flex-direction: column;
@@ -2285,7 +2277,6 @@
   flex: 0 0 auto;
   overflow-x: auto;
   padding: 2px;
-  scrollbar-width: thin;
 }
 
 .ofs-workshop-channel {

@@ -159,7 +159,7 @@
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 40;
+  z-index: var(--ofs-z-dropdown);
   display: flex;
   flex-direction: column;
   width: min(416px, calc(100vw - 24px));
@@ -407,7 +407,7 @@
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 40;
+  z-index: var(--ofs-z-dropdown);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -419,7 +419,6 @@
   top: auto;
   right: auto;
   width: 100%;
-  box-sizing: border-box;
 }
 
 .ofs-model-download-status {
@@ -427,7 +426,6 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  box-sizing: border-box;
   padding: 10px 12px;
   border: 1px solid var(--ofs-card-border);
   border-radius: 10px;
@@ -470,7 +468,6 @@
   padding: 6px 0;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
   scrollbar-color: var(--ofs-ink-4) transparent;
 }
 

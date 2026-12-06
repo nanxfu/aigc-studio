@@ -102,6 +102,16 @@
   /* 留白节奏：卡片之间统一 14px（外壳已铺满窗口，不再有地面留白） */
   --ofs-gap: 14px;
 
+  /* 层级：统一高 z-index 阶梯（局部堆叠 0..6 与相对 +1 偏移保持就地声明） */
+  --ofs-z-sticky: 20;
+  --ofs-z-dropdown: 40;
+  --ofs-z-topbar: 60;
+  --ofs-z-overlay: 80;
+  --ofs-z-modal: 100;
+  --ofs-z-popover: 120;
+  --ofs-z-toast: 220;
+  --ofs-z-fly: 950;
+
   display: flex;
   flex-direction: column;
   height: 100%;

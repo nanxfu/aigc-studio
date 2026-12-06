@@ -1271,7 +1271,7 @@
 .ofs-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--ofs-z-overlay);
   width: 100%;
   height: 100%;
   max-width: none;
@@ -2892,7 +2892,6 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: 22px 24px 24px;
-  scrollbar-width: thin;
 }
 
 .ofs-inspire-masonry {
@@ -3171,7 +3170,7 @@
   max-height: none;
   border: 0;
   color: var(--ofs-ink);
-  z-index: 950;
+  z-index: var(--ofs-z-fly);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3281,7 +3280,6 @@
   border-left: 1px solid var(--ofs-card-border);
   background: var(--ofs-card-solid);
   color: var(--ofs-ink);
-  scrollbar-width: thin;
 }
 
 .ofs-inspire-modal-content {

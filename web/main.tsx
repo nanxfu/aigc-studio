@@ -15,6 +15,8 @@ import './styles/model-picker.css'
 import './styles/guidance.css'
 import './styles/drawers.css'
 import './styles/panel.css'
+import './styles/pose-picker.css'
+import './styles/lora-picker.css'
 import './styles/stage.css'
 import './styles/filmstrip.css'
 import './styles/gallery.css'
@@ -102,7 +104,8 @@ async function loadAppSettings(): Promise<InitialAppSettings | null> {
     const result = await request<{ settings?: InitialAppSettings }>(routePath('appSettings'), {
       method: 'GET',
     })
-    if (!result || result.ok !== true || !result.data || typeof result.data !== 'object') return null
+    if (!result || result.ok !== true || !result.data || typeof result.data !== 'object')
+      return null
     const view = result.data.settings
     return view && typeof view === 'object' && !Array.isArray(view) ? view : null
   } catch {

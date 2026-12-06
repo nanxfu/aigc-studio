@@ -2,7 +2,7 @@
 .ofs-logs {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--ofs-z-modal);
   display: flex;
   justify-content: flex-end;
   background: rgb(16 16 18 / 38%);
@@ -14,7 +14,7 @@
 .ofs-settings {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--ofs-z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -206,7 +206,6 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   scrollbar-color: var(--ofs-ink-4) transparent;
 }
 
@@ -1680,7 +1679,7 @@
 .ofs-assistant-settings .ofs-settings-menu { position: relative; top: auto; margin-top: 4px; }
 .ofs-assistant-settings .ofs-settings-status-text { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
 .ofs-settings-purpose { margin-top: -8px; }
-.ofs-settings-menu { scrollbar-width: thin; scrollbar-color: var(--ofs-ink-4) transparent; }
+.ofs-settings-menu { scrollbar-color: var(--ofs-ink-4) transparent; }
 .ofs-settings-menu-item { min-height: 34px; }
 .ofs-settings-menu-hint { font-variant-numeric: tabular-nums; }
 
