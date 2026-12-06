@@ -7,6 +7,7 @@
 
 import { ROUTES } from '../../shared/contract.js'
 import { sendJson } from '../http.js'
+import { readAffinity as readPresetAffinity } from '../prompt-engine/affinity.js'
 import { clipBudgetFor, lexiconStatus, lintTagPrompt, searchTags } from '../prompt-engine/lexicon.js'
 import { parseQuery, readBodyOr, toInt } from '../route-kit.js'
 
@@ -54,7 +55,9 @@ function readAffinity(value) {
   return { strong, weak }
 }
 
-export function createTagRoutes({ log }) {
+export function createTagRoutes({ log, modelsDir } = {}) {
+  // 测试可注入临时 models 目录；生产用默认 models/。
+  const deps = typeof modelsDir === 'string' && modelsDir ? { modelsDir } : {}
   return [
     {
       name: 'tags-search',
@@ -62,11 +65,15 @@ export function createTagRoutes({ log }) {
       method: ROUTES.tagsSearch.method,
       async handler(req, res) {
         const query = parseQuery(req, log)
-        const items = await searchTags({
-          q: query.get('q') ?? '',
-          limit: toInt(query.get('limit'), 12, 1, 50),
-          style: query.get('style') ?? '',
-        })
+        const items = await searchTags(
+          {
+            q: query.get('q') ?? '',
+            limit: toInt(query.get('limit'), 12, 1, 50),
+            style: query.get('style') ?? '',
+            presetId: query.get('presetId') ?? '',
+          },
+          deps,
+        )
         sendJson(res, 200, { ok: true, items })
       },
     },
@@ -76,15 +83,34 @@ export function createTagRoutes({ log }) {
       method: ROUTES.tagsLint.method,
       async handler(req, res) {
         const body = await readBodyOr(req, {}, log)
-        const issues = await lintTagPrompt({
-          text: typeof body?.text === 'string' ? body.text.slice(0, 4000) : '',
-          style: typeof body?.style === 'string' ? body.style : '',
-          mediaMode: typeof body?.mediaMode === 'string' ? body.mediaMode : '',
-          family: typeof body?.family === 'string' ? body.family : '',
-          activeLoras: readLoras(body?.activeLoras),
-          affinity: readAffinity(body?.affinity),
-        })
+        const issues = await lintTagPrompt(
+          {
+            text: typeof body?.text === 'string' ? body.text.slice(0, 4000) : '',
+            style: typeof body?.style === 'string' ? body.style : '',
+            mediaMode: typeof body?.mediaMode === 'string' ? body.mediaMode : '',
+            family: typeof body?.family === 'string' ? body.family : '',
+            presetId: typeof body?.presetId === 'string' ? body.presetId : '',
+            activeLoras: readLoras(body?.activeLoras),
+            affinity: readAffinity(body?.affinity),
+          },
+          deps,
+        )
         sendJson(res, 200, { ok: true, issues })
+      },
+    },
+    {
+      name: 'tags-affinity',
+      path: ROUTES.tagsAffinity.path,
+      method: ROUTES.tagsAffinity.method,
+      async handler(req, res) {
+        const query = parseQuery(req, log)
+        const presetId = query.get('presetId') ?? ''
+        const affinity = readPresetAffinity(presetId, deps)
+        sendJson(res, 200, {
+          ok: true,
+          enabled: Boolean(affinity),
+          affinity,
+        })
       },
     },
     {

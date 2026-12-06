@@ -174,6 +174,55 @@ function buildSdCppAssets(where, local, catalogFiles, modelId) {
   return { modelAssets, variantAssets }
 }
 
+/**
+ * 读取并校验可选的 `models/<id>/tag-affinity.json`（L3 词表雷达产物）。
+ *
+ * 规则与 `server/prompt-engine/affinity.js` 一致：presetId 必须等于目录名，
+ * strong 为 tag → 0..1，weak 为字符串数组；缺失返回 null。
+ */
+async function readOptionalTagAffinity(dir, where, presetId) {
+  const path = join(dir, 'tag-affinity.json')
+  let text
+  try {
+    text = await readFile(path, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    fail(`无法读取 ${relative(ROOT, path)}：${error?.message ?? error}`)
+  }
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch (error) {
+    fail(`${relative(ROOT, path)} 不是合法 JSON：${error?.message ?? error}`)
+  }
+  const label = relative(ROOT, path)
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(`${label} 必须是 JSON 对象`)
+  if (data.presetId !== presetId) fail(`${label} 的 presetId（${data.presetId}）必须与目录名（${presetId}）一致`)
+  if (data.probeMethod !== undefined && typeof data.probeMethod !== 'string') {
+    fail(`${label} 的 probeMethod 必须是字符串`)
+  }
+  const strong = data.strong
+  if (strong !== undefined) {
+    if (!strong || typeof strong !== 'object' || Array.isArray(strong)) fail(`${label} 的 strong 必须是对象`)
+    const entries = Object.entries(strong)
+    if (entries.length > 4000) fail(`${label} 的 strong 超过 4000 条`)
+    for (const [tag, score] of entries) {
+      if (!tag.trim()) fail(`${label} 的 strong 含空标签`)
+      if (!Number.isFinite(score) || score < 0 || score > 1) {
+        fail(`${label} 的 strong.${tag} 必须是 0..1 的数字`)
+      }
+    }
+  }
+  if (data.weak !== undefined) {
+    if (!Array.isArray(data.weak)) fail(`${label} 的 weak 必须是数组`)
+    if (data.weak.length > 2000) fail(`${label} 的 weak 超过 2000 条`)
+    for (const tag of data.weak) {
+      if (typeof tag !== 'string' || !tag.trim()) fail(`${label} 的 weak 只能包含非空字符串`)
+    }
+  }
+  return data
+}
+
 /** 读取并校验 models/<id>/ 下的全部资产，按 order 排序返回。 */
 export async function loadModels(modelsDir = MODELS_DIR) {
   let entries
@@ -256,6 +305,12 @@ export async function loadModels(modelsDir = MODELS_DIR) {
         fail(`${where} 的 description.${lang} 必须是非空字符串`)
       }
     }
+
+    // L3 词表雷达（可选）：存在时必须与目录 id 对齐，且分数/标签合法。
+    // 不把亲和度合并进 generated JS（每模型 50~150 KB 会撑爆前端包），
+    // 只在预设上标记 `hasTagAffinity`，客户端按需走 /api/tags/affinity 读取。
+    const affinity = await readOptionalTagAffinity(dir, where, model.id)
+    model.hasTagAffinity = Boolean(affinity)
 
     if (model.runtime !== 'default') {
       fail(`${where} 的 runtime 目前只支持 "default"；特殊运行时模型等后续阶段再开放`)

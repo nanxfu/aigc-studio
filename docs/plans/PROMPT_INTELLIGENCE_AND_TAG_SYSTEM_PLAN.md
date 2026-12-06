@@ -7,7 +7,7 @@
 | 阶段 | 状态 | 落地位置 |
 | :--- | :--- | :--- |
 | **Phase 1 / L1 闭环** | ✅ 已完成 | 见 §0.1 |
-| **Phase 2 / L3 雷达 + 句子感知** | 🟡 §6.1 句内扫描、§6.2 CLIP 预算已落地；L3 探针产物待实现 | 句内诊断带 `phrase` / `span` 并可一键换成规范短语；SDXL 输入框显示 `token/75` 与块数、超 2 块给 `clip.chunk_overflow`；待补 `tools/probe-model-tags.py` 生成各模型 `tag-affinity.json`（见 §5.1） |
+| **Phase 2 / L3 雷达 + 句子感知** | ✅ 代码链路完成；待用 GPU 跑探针生成各模型 `tag-affinity.json` | §6.1 句内扫描、§6.2 CLIP 预算已落地；`tools/probe-model-tags.py` + `models:check` 校验 + `/api/tags/affinity` 已就绪（当前无随包数据） |
 | **Phase 3 / L2-A 语义检索** | ⬜ 未开始 | — |
 | **Phase 4 / L2-B 离线扩写** | ⬜ 未开始（按 custom_lora_and_video_plan §5 降级为可选插件） | — |
 
@@ -155,6 +155,9 @@ L1 解决“知道关键词怎么拼、怎么排雷”，但当用户脑海里�
 不同模型底座对同一批标签的响应差异巨大（例如 `biglust-v16` 是 SDXL 写实自然语言底座，强吃 `candid photography`、`natural skin pores`、`50mm lens`，而对很多生僻二次元 Danbooru 标签几乎无感；`lustify-endgame-dmd2` / `anima-turbo-v1.1` 则有各自偏好的高频视觉锚点）。
 
 ### 5.1 离线三阶段探针流水线（`tools/probe-model-tags.py`）
+
+> **已落地（2026-12-06）**：阶段 1（safetensors metadata）可离线运行，阶段 2/3 在缺依赖/权重时 SKIP；产物由 `models:check` 校验，客户端经 `/api/tags/affinity` 或 `presetId` 检索参数消费。
+
 不在用户机器上消耗 GPU，而是在发版/新增模型时，由离线脚本在云端 GPU 对每个内置主力模型跑一次，生成极小的静态亲和度文件，**客户端零算力开箱即用**：
 
 1. **阶段 1：文件头 Metadata 提取（0 算力）**

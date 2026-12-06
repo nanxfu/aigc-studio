@@ -324,6 +324,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/tags/lint` | L1 提示词质检与一键修复 |
 | GET | `/api/tags/status` | L1 内置词库状态 |
 | POST | `/api/tags/budget` | SDXL CLIP 75-token 预算与分块位置 |
+| GET | `/api/tags/affinity` | L3 模型词表雷达（强 / 弱响应词，随包分发） |
 | GET | `/api/inspirations` | 代理拉取公开生图灵感作品流与提示词元数据（SFW 过滤 + 短时缓存；上游不可达回 `502 inspirations_upstream_failed`） |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
@@ -1390,6 +1391,21 @@ L1 提示词质检：把当前文本与模型口径交给共享纯函数 `shared
 `{ kind: 'weight', from, value }`（权重钳制）、
 `{ kind: 'remove', from }`（去重 / 去冲突）、
 `{ kind: 'append', tag }`（补 LoRA 触发词）。
+
+#### `GET /api/tags/affinity`
+
+L3 模型词表雷达：读取随包分发的 `models/<presetId>/tag-affinity.json`（由离线探针
+`tools/probe-model-tags.py` 生成），返回该模型的强响应 / 弱响应标签。客户端零算力、零下载。
+
+- **查询参数**：`presetId`：预设 id；只接受目录名安全字符（`^[a-z0-9][a-z0-9-]{0,63}$`），其余返回空。
+- **响应**：`{ "ok": true, "enabled": boolean, "affinity": TagAffinity | null }`
+
+`TagAffinity`：`presetId`、`probeMethod`（如 `metadata` / `metadata+te_diff` / `... +unet_1step`）、
+`strong`（tag → 0..1，最多 4,000 条）、`weak`（tag 数组，最多 2,000 条）。文件缺失或损坏时
+`enabled: false`，检索与质检按无亲和度继续工作。
+
+`GET /api/tags/search` 与 `POST /api/tags/lint` 接受可选的 `presetId`：命中亲和度时按
+「热度 × 模型亲和度」重排，并把 weak 词降权；客户端无需下载整份亲和度文件。
 
 #### `POST /api/tags/budget`
 

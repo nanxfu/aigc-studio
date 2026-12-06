@@ -200,12 +200,13 @@ export function parseIntentRequest({ text, previousPrompt, locale, presetId, cfg
  * `style` 只影响排序（`natural` 抬摄影词、`danbooru` 抬标签热度），不改变词表。
  * 旧宿主没有该路由时返回 `route_missing`，调用方静默关闭联想。
  */
-export function searchTagsRequest({ q, limit, style } = {}) {
+export function searchTagsRequest({ q, limit, style, presetId } = {}) {
   const path = optionalRoutePath('tagsSearch')
   if (!path) return missingRoute('tagsSearch')
   const params = new URLSearchParams({ q: typeof q === 'string' ? q : '' })
   if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.floor(Number(limit))))
   if (typeof style === 'string' && style) params.set('style', style)
+  if (typeof presetId === 'string' && presetId) params.set('presetId', presetId)
   return request(`${path}?${params.toString()}`, { method: 'GET' })
 }
 

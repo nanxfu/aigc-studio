@@ -20,7 +20,17 @@ const LINT_DEBOUNCE_MS = 220
 const SUGGEST_MIN_CHARS = 1
 const SUGGEST_LIMIT = 8
 
-export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaMode, affinity, family }) {
+export function usePromptTags({
+  alive,
+  prompt,
+  caret,
+  style,
+  activeLoras,
+  mediaMode,
+  affinity,
+  family,
+  presetId,
+}) {
   const [suggestions, setSuggestions] = React.useState([])
   const [suggestOpen, setSuggestOpen] = React.useState(false)
   const [suggestIndex, setSuggestIndex] = React.useState(-1)
@@ -63,7 +73,9 @@ export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaM
       suggestTimer.current = null
       sequence.current += 1
       const id = sequence.current
-      const result = await alive(searchTagsRequest({ q: query, limit: SUGGEST_LIMIT, style }))
+      const result = await alive(
+        searchTagsRequest({ q: query, limit: SUGGEST_LIMIT, style, presetId }),
+      )
       if (!result || sequence.current !== id) return
       if (!result.ok) {
         setSuggestions([])
@@ -80,7 +92,7 @@ export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaM
         suggestTimer.current = null
       }
     }
-  }, [alive, query, style, token])
+  }, [alive, presetId, query, style, token])
 
   // 质检：整段文本变化后防抖；空文本直接清空。
   React.useEffect(() => {
@@ -104,6 +116,7 @@ export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaM
           activeLoras: lorasRef.current,
           affinity: affinityRef.current || undefined,
           family,
+          presetId,
         }),
       )
       if (!result || lintSequence.current !== id) return
@@ -117,7 +130,7 @@ export function usePromptTags({ alive, prompt, caret, style, activeLoras, mediaM
         lintTimer.current = null
       }
     }
-  }, [alive, family, lorasKey, mediaMode, prompt, style])
+  }, [alive, family, lorasKey, mediaMode, presetId, prompt, style])
 
   // 词库状态只问一次：拿到条数后 UI 才显示「内置 N 个标签」这类确定信息。
   React.useEffect(() => {

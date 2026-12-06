@@ -25,6 +25,13 @@
 不配置外部 LLM、不占显存，开箱即可完成「中文想法 → 规范英文标签」的闭环，也是自定义 LoRA 卡与
 视频工作台（`docs/plans/custom_lora_and_video_plan.md` Phase 0）的前置能力。
 
+**Phase 2 L3 词表雷达（本批）**：新增 `tools/probe-model-tags.py`（`npm run tags:probe`）：
+阶段 1 读 `.safetensors` 头部 `ss_tag_frequency` 直接得到原生高频词，阶段 2/3（文本编码器漂移、
+1-step UNet 探针）在缺 torch/CUDA/权重时明确 SKIP，绝不伪造数据；`--self-test` 可离线验证解析。
+产物 `models/<id>/tag-affinity.json` 由 `models:check` 校验（presetId 对齐、分数 0..1、条数上限），
+客户端通过 `GET /api/tags/affinity` 或直接带 `presetId` 检索获得「热度 × 亲和度」重排与弱词降权。
+当前仓库尚未随包分发任何亲和度文件，功能保持静默就绪。
+
 **Phase 2 §6.2（CLIP 预算，本批）**：新增 `shared/clip-tokens.js` 与随包词表
 `shared/data/clip-bpe.json`（官方 CLIP BPE，1.05 MB / gzip 398 KB），纯 JS 分词与 Python
 `CLIPTokenizer` 逐 id 对齐（11 条基准）。SDXL 家族输入框底栏显示 `内容 token / 75` 与块数，

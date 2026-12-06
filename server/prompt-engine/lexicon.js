@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { lintPrompt } from '../../shared/prompt-linter.js'
 import { clipBudgetOf, encodeClip, loadClipBpe } from '../../shared/clip-tokens.js'
 import { createTagIndex } from '../../shared/tag-lexicon.js'
+import { affinityPresets, readAffinity } from './affinity.js'
 import { createLogger } from '../log.js'
 
 const log = createLogger({ scope: 'prompt-engine' })
@@ -75,6 +76,8 @@ export async function lexiconStatus() {
     withChinese: Number.isFinite(stats.withChinese) ? stats.withChinese : 0,
     photoTerms: Number.isFinite(stats.photo) ? stats.photo : 0,
     categories: stats.categories ?? {},
+    // L3：哪些模型已随包分发词表雷达（没有则为空数组，检索照常工作）。
+    affinityPresets: affinityPresets(),
   }
 }
 
@@ -111,12 +114,15 @@ export function clipBudgetFor(input = {}) {
  *
  * @param {{ q?: string, limit?: number, style?: string, affinity?: object }} query
  */
-export async function searchTags(query = {}) {
+export async function searchTags(query = {}, deps = {}) {
   const { index } = await loadLexicon()
   const text = typeof query.q === 'string' ? query.q : ''
   const limit = Number.isFinite(query.limit) ? query.limit : 12
   const style = query.style === 'danbooru' || query.style === 'natural' ? query.style : ''
-  return index.search(text, { limit, style })
+  // L3 亲和度按当前预设注入：切模型即换排序，不需要重建索引。
+  const affinity =
+    typeof query.presetId === 'string' ? readAffinity(query.presetId, { modelsDir: deps.modelsDir }) : null
+  return index.search(text, { limit, style, affinity })
 }
 
 /**
@@ -127,16 +133,23 @@ export async function searchTags(query = {}) {
  *   activeLoras?: Array<object>, affinity?: object,
  * }} input
  */
-export async function lintTagPrompt(input = {}) {
+export async function lintTagPrompt(input = {}, deps = {}) {
   const { index } = await loadLexicon()
   // SDXL 家族才计算 CLIP 75-token 预算；其它编码器（FLUX / Qwen）不提示。
   const clip = clipBudgetFor({ text: input.text, family: input.family })
+  // 预设 id 优先：客户端不必下载亲和度文件；显式传入的 affinity 仍可用于测试/覆盖。
+  const affinity =
+    input.affinity && typeof input.affinity === 'object'
+      ? input.affinity
+      : typeof input.presetId === 'string'
+        ? readAffinity(input.presetId, { modelsDir: deps.modelsDir })
+        : null
   return lintPrompt({
     text: input.text,
     style: input.style,
     mediaMode: input.mediaMode,
     activeLoras: input.activeLoras,
-    affinity: input.affinity,
+    affinity,
     lexicon: { lookup: index.lookup, search: index.search, describe: index.describe },
     clipTokens: clip.enabled && clip.budget ? clip.budget.count : null,
   })

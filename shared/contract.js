@@ -127,6 +127,8 @@ export const ROUTES = {
   // CLIP 75-token 预算（SDXL 家族专用）：输入文本 + 模型家族，返回分块位置与溢出提醒。
   // 词表随包分发，纯 CPU 计算，不占显存。
   tagsBudget: { method: 'POST', path: '/api/tags/budget' },
+  // L3 模型词表雷达：按 presetId 读取 models/<id>/tag-affinity.json（强/弱响应词）。
+  tagsAffinity: { method: 'GET', path: '/api/tags/affinity' },
   inspirations: { method: 'GET', path: '/api/inspirations' },
   // 姿势库代理（ai-pose-gallery-zh 按需缓存）：目录聚合（SFW 默认过滤）与缩略图/深度图读取。
   posesCatalog: { method: 'GET', path: '/api/poses/catalog' },

@@ -267,7 +267,12 @@ export function createTagIndex(input = {}) {
    * 联想检索。
    *
    * @param {string} query 用户正在输入的片段（中文 / 英文 / 拼音）
-   * @param {{ limit?: number, style?: 'danbooru'|'natural'|'', minScore?: number }} [options]
+   * @param {{
+   *   limit?: number,
+   *   style?: 'danbooru'|'natural'|'',
+   *   minScore?: number,
+   *   affinity?: { strong?: Record<string, number>, weak?: string[] },
+   * }} [options]
    * @returns {Array<{tag: string, zh: string[], cat: number, count: number, match: string,
    *   score: number, affinity: number, weak: boolean}>}
    */
@@ -366,9 +371,28 @@ export function createTagIndex(input = {}) {
     }
 
     const style = options.style === 'danbooru' || options.style === 'natural' ? options.style : ''
+    // 单次查询可覆盖模型亲和度（L3 随模型切换，不重建索引）；
+    // 未传时沿用建索引时的默认亲和度。
+    const override = options.affinity && typeof options.affinity === 'object' ? options.affinity : null
+    const strongOverride = override && override.strong && typeof override.strong === 'object'
+      ? override.strong
+      : null
+    const weakOverride = override && Array.isArray(override.weak)
+      ? new Set(override.weak.map((value) => normalizeTagKey(value)).filter(Boolean))
+      : null
+
     const results = []
     for (const hit of hits.values()) {
       let score = hit.score
+      const entryAffinity = strongOverride
+        ? Number(strongOverride[hit.entry.tag] ?? strongOverride[hit.entry.tag.replace(/_/g, ' ')]) || 0
+        : hit.entry.affinity
+      const entryWeak = weakOverride ? weakOverride.has(hit.entry.tag) : hit.entry.weak
+      // 建索引时的亲和度已经加进 `hit.score`，覆盖时先把旧值扣掉再加新值。
+      if (strongOverride) {
+        score -= hit.entry.affinity * 0.55
+        score += entryAffinity * 0.55
+      }
       if (style === 'natural') {
         // 写实模型：摄影词加权，二次元元标签降权（不隐藏，用户仍可能想用）。
         if (hit.entry.anchor === 'photo') score += 0.3
@@ -379,7 +403,7 @@ export function createTagIndex(input = {}) {
       } else if (style === 'danbooru') {
         if (hit.entry.anchor) score -= 0.05
       }
-      if (hit.entry.weak) score -= 0.25
+      if (entryWeak) score -= 0.25
       if (score < minScore) continue
       results.push({
         tag: hit.entry.tag,
@@ -388,8 +412,8 @@ export function createTagIndex(input = {}) {
         count: hit.entry.count,
         match: hit.match,
         score: Math.round(score * 1000) / 1000,
-        affinity: hit.entry.affinity,
-        weak: hit.entry.weak,
+        affinity: entryAffinity,
+        weak: entryWeak,
       })
     }
     results.sort((a, b) => b.score - a.score || b.count - a.count || a.tag.localeCompare(b.tag))

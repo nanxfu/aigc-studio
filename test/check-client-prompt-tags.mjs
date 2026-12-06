@@ -68,6 +68,18 @@ await check('词库索引：natural 模型把摄影词排在元标签前', async
   assert.ok(rank(natural, 'rim_light') <= rank(danbooru, 'rim_light'), 'natural 应把摄影词提前')
 })
 
+await check('词库索引：单次查询可覆盖 L3 亲和度（切模型不重建索引）', async () => {
+  const base = index.search('sailor', { limit: 5 }).map((item) => item.tag)
+  const tuned = index.search('sailor', {
+    limit: 5,
+    affinity: { strong: { sailor_dress: 0.97 }, weak: ['sailor'] },
+  })
+  assert.equal(tuned[0].tag, 'sailor_dress')
+  assert.equal(tuned[0].affinity, 0.97)
+  assert.equal(tuned.some((item) => item.tag === 'sailor'), false)
+  assert.ok(base.includes('sailor'))
+})
+
 await check('词库索引：拼音键生成与标签归一化', async () => {
   assert.deepEqual(pinyinKeysOf('黑丝', pinyin), { full: 'heisi', initials: 'hs' })
   assert.equal(normalizeTagKey('  Long Hair  '), 'long_hair')

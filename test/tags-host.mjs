@@ -5,17 +5,34 @@
 //
 // 运行：node test/tags-host.mjs
 
-import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
 
 import { ROUTES } from '../shared/contract.js'
 import { lexiconStatus } from '../server/prompt-engine/lexicon.js'
 import { createTagRoutes } from '../server/routes/tags.js'
+import { normalizeAffinity, readAffinity } from '../server/prompt-engine/affinity.js'
 import { closeServer, json, startHost } from './helpers/fake-context.mjs'
 
 const noopLog = { info() {}, warn() {}, debug() {}, error() {} }
 
-const routes = createTagRoutes({ log: noopLog })
+// 临时 models 目录：用真实文件验证「随包 tag-affinity.json → 检索重排 / 路由」。
+const modelsDir = await mkdtemp(join(tmpdir(), 'aigc-tags-models-'))
+await mkdir(join(modelsDir, 'demo-model'), { recursive: true })
+await writeFile(
+  join(modelsDir, 'demo-model', 'tag-affinity.json'),
+  JSON.stringify({
+    presetId: 'demo-model',
+    probeMethod: 'metadata+unet_1step',
+    strong: { sailor_dress: 0.97, 'rim light': 0.96, serafuku: 0.91 },
+    weak: ['sailor'],
+  }),
+)
+
+const routes = createTagRoutes({ log: noopLog, modelsDir })
 const { server, origin } = await startHost(routes)
 
 test.after(() => closeServer(server))
@@ -25,6 +42,50 @@ test('tags routes are registered in the contract', () => {
   assert.ok(paths.has(ROUTES.tagsSearch.path))
   assert.ok(paths.has(ROUTES.tagsLint.path))
   assert.ok(paths.has(ROUTES.tagsStatus.path))
+  assert.ok(paths.has(ROUTES.tagsAffinity.path))
+  assert.ok(paths.has(ROUTES.tagsBudget.path))
+})
+
+test('L3 affinity file: normalize drops out-of-range scores and mismatched presets', () => {
+  const normalized = normalizeAffinity(
+    {
+      presetId: 'demo-model',
+      probeMethod: 'te_diff',
+      strong: { 'rim light': 1.4, broken: 'x', serafuku: -0.2 },
+      weak: ['sailor', 42, ''],
+    },
+    'demo-model',
+  )
+  assert.deepEqual(normalized.strong, { 'rim light': 1, serafuku: 0 })
+  assert.deepEqual(normalized.weak, ['sailor'])
+  assert.equal(normalizeAffinity({ presetId: 'other', strong: {} }, 'demo-model'), null)
+  // 目录名白名单：路径穿越直接拒绝。
+  assert.equal(readAffinity('../models', { modelsDir }), null)
+})
+
+test('GET /api/tags/affinity returns the packaged radar for a preset', async () => {
+  const hit = await json(origin, `${ROUTES.tagsAffinity.path}?presetId=demo-model`)
+  assert.equal(hit.status, 200)
+  assert.equal(hit.body.enabled, true)
+  assert.equal(hit.body.affinity.presetId, 'demo-model')
+  assert.equal(hit.body.affinity.strong.serafuku, 0.91)
+
+  const miss = await json(origin, `${ROUTES.tagsAffinity.path}?presetId=unknown-model`)
+  assert.equal(miss.body.enabled, false)
+  assert.equal(miss.body.affinity, null)
+})
+
+test('GET /api/tags/search re-ranks by the active preset affinity', async () => {
+  const base = await json(origin, `${ROUTES.tagsSearch.path}?q=sailor&limit=5`)
+  const tuned = await json(
+    origin,
+    `${ROUTES.tagsSearch.path}?q=sailor&limit=5&presetId=demo-model`,
+  )
+  assert.equal(tuned.status, 200)
+  assert.equal(tuned.body.items[0].tag, 'sailor_dress', `实际排序：${tuned.body.items.map((i) => i.tag)}`)
+  // 弱响应词被降权，不再出现在前 5。
+  assert.equal(tuned.body.items.some((item) => item.tag === 'sailor'), false)
+  assert.ok(base.body.items.some((item) => item.tag === 'sailor'))
 })
 
 test('GET /api/tags/status reports the built-in lexicon', async () => {

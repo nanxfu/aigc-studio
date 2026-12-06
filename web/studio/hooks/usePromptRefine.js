@@ -54,6 +54,8 @@ export function usePromptRefine({
     activePreset && typeof activePreset.promptStyle === 'string' ? activePreset.promptStyle : ''
   const promptFamily =
     activePreset && typeof activePreset.family === 'string' ? activePreset.family : ''
+  const promptPresetId =
+    activePreset && typeof activePreset.id === 'string' ? activePreset.id : ''
   const tags = usePromptTags({
     alive,
     prompt: formPrompt,
@@ -63,6 +65,7 @@ export function usePromptRefine({
     mediaMode,
     affinity: null,
     family: promptFamily,
+    presetId: promptPresetId,
   })
 
   const refineOriginPromptRef = React.useRef(refineOriginPrompt)
