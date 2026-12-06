@@ -152,9 +152,9 @@
   - 安全兜底：事务提交成功后，将旧 JSON 移入 `.aigc-studio/legacy-backup/pre-sqlite/`，**不删源文件、不移动 `outputs/` 下的图片/视频/3D 文件**。
 - 编写覆盖边界场景的迁移单测（空工作区、大作品库、含损坏 JSON、重复打开幂等性）。
 
-#### Wave 2 验收门禁（Exit Gate — 主体收口，待发版前 Windows `npm run dist` 实测）
+#### Wave 2 验收门禁（Exit Gate — 已收口）
 - [x] `server/host-context.js` 与 `server/app-session-bridge.js` 已彻底删除，重构为 `server/runtime/{disposable,subprocess}.ts`、`server/core/create-studio-core.ts` 与 `server/compute/{lane,lanes}.ts` 4 类标准 `ComputeLane` 路由器。
-- [x] SQLite 使用内置 `node:sqlite`（零原生编译依赖），完成 `server/db/{schema,workspace-db,migrate-legacy,manager}.ts` WAL 封装、同步盘外置索引回退、`SAVEPOINT` 可重入事务，并接入 `chat` / `library` 路由与工作区热切换生命周期；`node tools/bench-wave2-sqlite.mjs` 实测 5,000 作品首页 P50 458.27 ms → 0.71 ms / **649.1×**、版本树 BFS 0.046 ms。（Windows `npm run dist` 打包与覆盖安装验收留待发版窗口统一执行）
+- [x] SQLite 使用内置 `node:sqlite`（零原生编译依赖），完成 `server/db/{schema,workspace-db,migrate-legacy,manager}.ts` WAL 封装、同步盘外置索引回退、`SAVEPOINT` 可重入事务，并接入 `chat` / `library` 路由与工作区热切换生命周期；`node tools/bench-wave2-sqlite.mjs` 实测 5,000 作品首页 P50 458.27 ms → 0.71 ms / **649.1×**、版本树 BFS 0.046 ms；Windows `npm run dist`（NSIS + Portable）零原生编译打包实测通过。
 - [x] 使用模拟 `v0.20.0` / `v0.19.1` 工作区目录验证自动迁移：作品、收藏、版本树、对话完整保留，含损坏 JSON 容错，旧 JSON 已归档至 `legacy-backup/pre-sqlite/`，二次打开幂等跳过（`test/workspace-db.mjs` 4/4 通过，5,000 作品单事务迁移 1.58 s）。
 - [x] `mcp/server.mjs` 连接新版本 Core 验证工具调用正常（`node test/mcp-server.mjs` 11/11 通过）。
 - [x] `npm run check`（Biome + Strict TS + Contract + Vitest + Host 72/72 + Worker 856/856 + `build:web`）与 Playwright E2E（3/3）全绿，进入 Wave 3。
@@ -202,7 +202,7 @@
 - 顺手归档 `docs/` 中过时的旧时代文档（更新 `PRODUCT.md`、`ARCHITECTURE.md`、`SPEC.md`、`ROADMAP.md`）。
 
 #### Wave 3 验收门禁（Exit Gate — 进行中）
-- [ ] `worker/daemon.py`（3,512 行）彻底拆解与 `tools/gen-contract-json.mjs` 淘汰。（已完成单源 `protocol/schema.json` + 双端生成器 `tools/gen-protocol.ts` → `shared/protocol.generated.ts` + `worker/protocol_models.py` 懒加载 Pydantic v2 模型并纳入 `contract:check`；已抽离 `worker/bootstrap_env.py` 标准库冷启 `uv`/`hf_xet`/`hf_transfer` 加速与 `worker/runtime_context.py` 显式 `WorkerContext`；已加固 `worker-connection.js` 协议 v2→v3 结构化升级命令引导；`test/protocol-v3.mjs` 3/3 + Ruff + 856 Worker 单测全绿）
+- [ ] `worker/daemon.py`（原 3,516 行 → 现 ~2,885 行）彻底拆解与 `tools/gen-contract-json.mjs` 淘汰。（已完成单源 `protocol/schema.json` + 双端生成器 `tools/gen-protocol.ts` → `shared/protocol.generated.ts` + `worker/protocol_models.py` 懒加载 Pydantic v2 模型并纳入 `contract:check` 与 `worker/transport/http_server.py` 前置校验；已抽离 `worker/bootstrap_env.py`、`worker/runtime_context.py`、`worker/memory.py`、`worker/pipeline_cache.py`、`worker/workshop_runner.py`；已打通 `worker-connection.js` + `GuidanceCard.jsx` 协议 v2→v3 升级引导卡；`test/protocol-v3.mjs` 3/3 + Ruff + 856 Worker 单测 + `npm run dist` 全绿）
 - [ ] `npm run check`、`npm run lint:py`、`npm run typecheck:py`、`npm run worker:check` 全绿。
 - [ ] Kaggle / Colab / 私有 Worker / 本地 GPU 四端真机冒烟全绿。
 - [ ] Windows `v0.20.0` → `v0.23.0` 覆盖升级实测通过，切 `v0.23.0` 正式发版。

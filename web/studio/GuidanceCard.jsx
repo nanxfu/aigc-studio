@@ -77,6 +77,11 @@ export function GuidanceCard(props) {
   const colabProvider = provider === 'colab'
   const colabLogin = compute && compute.colabLogin ? compute.colabLogin : null
   const isQueueTimeout = kind === 'session' && errorCode === 'queue_timeout'
+  const isProtocolMismatch = kind === 'session' && errorCode === 'protocol_mismatch'
+  const sessionError = compute && compute.session && compute.session.error ? compute.session.error : null
+  const workerUpgradeCommand =
+    (sessionError && typeof sessionError.upgradeCommand === 'string' && sessionError.upgradeCommand) ||
+    'git pull && pip install -r worker/requirements-gpu.txt'
   // 受限模型指引：只有当焦点任务本身因 model_gated 失败时才取它的 presetId；
   // 否则优先取本地预检拦下的目标预设 / 当前表单预设，避免错指到上一张已成功的无关任务。
   const focusedGatedPresetId = (
@@ -239,6 +244,27 @@ export function GuidanceCard(props) {
             },
           ],
         }
+      : isProtocolMismatch
+        ? {
+            title: t('studio.guidance.protocolMismatch.title'),
+            command: workerUpgradeCommand,
+            note: t('studio.guidance.protocolMismatch.hint'),
+            actions: [
+              {
+                key: 'copyUpgrade',
+                label: t('studio.guidance.protocolMismatch.copy'),
+                run:
+                  typeof copyText === 'function'
+                    ? () => copyText(workerUpgradeCommand, 'studio.guidance.protocolMismatch.copied')
+                    : undefined,
+              },
+              {
+                key: 'connect',
+                label: providerText(t, 'studio.guidance.sleep.action', provider),
+                run: startSession,
+              },
+            ],
+          }
       : {
           title: providerText(t, 'studio.guidance.session.title', provider),
           // Worker 没有「唤醒云端」：修复地址 / Token / 协议后点「连接」即可。

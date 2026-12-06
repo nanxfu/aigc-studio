@@ -413,6 +413,11 @@ class DaemonHandler(BaseHTTPRequestHandler):
         spec = None
         try:
             spec = self._read_json()
+            from worker.protocol_models import validate_generate_envelope
+
+            envelope_ok, envelope_err = validate_generate_envelope(spec)
+            if not envelope_ok:
+                raise RequestError(envelope_err)
             pipeline_spec, model_id, tasks, tool = api.validate_generate_spec(spec)
             if tool == "upscale":
                 # 高清放大（INTERFACES §2.1）：源图只做头部校验，任务按源图宽高由 daemon

@@ -786,108 +786,30 @@ def install_dependencies() -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+from worker.memory import (  # noqa: E402
+    check_host_ram_for_load as _check_host_ram_for_load_impl,
+    free_cuda_cache as _free_cuda_cache_impl,
+    required_host_ram_mb,
+    reset_peak_memory_stats as _reset_peak_memory_stats_impl,
+    trim_process_heap,
+)
+
+
 def _is_oom(exc: BaseException) -> bool:
     return is_oom_error(exc)
 
 
 def free_cuda_cache() -> None:
     """OOM 之后先清缓存再回错，让 Host 的重试有救。"""
-    gc.collect()
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            log("[cuda] 已执行 empty_cache()")
-    except Exception as exc:  # torch 没装好也不该盖掉原始错误
-        log(f"[cuda] empty_cache 失败：{short(exc)}")
-
-
-def trim_process_heap() -> None:
-    """Best-effort return freed glibc arenas to the OS after a model unload."""
-    if not sys.platform.startswith("linux"):
-        return
-    try:
-        import ctypes
-
-        trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
-        if callable(trim):
-            trim(0)
-    except Exception:
-        # Non-glibc Linux runtimes and hardened allocators may not expose it.
-        pass
-
-
-def required_host_ram_mb(spec: dict) -> int | None:
-    """Conservative load-time RAM budget from immutable artifact size."""
-    if not isinstance(spec, dict):
-        return None
-    explicit = spec.get("ramMb")
-    if isinstance(explicit, int) and not isinstance(explicit, bool) and explicit > 0:
-        return explicit
-    manifest_ram = spec.get("maintainedPlan", {}).get("ramMb") if isinstance(
-        spec.get("maintainedPlan"), dict
-    ) else None
-    if isinstance(manifest_ram, int) and not isinstance(manifest_ram, bool) and manifest_ram > 0:
-        return manifest_ram
-    for key in ("downloadGb", "download_gb"):
-        value = spec.get(key)
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-            # from_pretrained constructs the complete pipeline before offload hooks
-            # are installed. Add 10% construction overhead and a 4 GiB process reserve.
-            return int(math.ceil(float(value) * 1024 * 1.10)) + 4096
-    return None
+    _free_cuda_cache_impl(log_fn=log)
 
 
 def check_host_ram_for_load(spec: dict, *, available_mb: int | None = None) -> bool:
-    """Warn before a large CPU pipeline load when free host RAM looks tight.
-
-    Kept as a soft warning instead of a hard LoadError: container ``/proc/meminfo``
-    often differs from cgroup limits, ``downloadGb`` can overstate actual loaded
-    weights (e.g. quantized / GPU-resident loads), and hard-blocking would lock
-    out healthy 16–32 GiB hosts or Kaggle/Colab runtimes. Returns ``True`` when
-    a low-RAM warning was emitted.
-    """
-    required = required_host_ram_mb(spec)
-    if required is None:
-        return False
-    available = available_mb
-    if available is None:
-        from worker.observability.capabilities import resources_payload
-
-        available = resources_payload().get("ram_free_mb")
-    if not isinstance(available, int) or isinstance(available, bool):
-        return False
-    if available < required:
-        label = spec.get("base") or spec.get("loader") or "pipeline"
-        log(
-            f"[load] WARN 宿主可用内存偏紧，继续尝试加载 {label}："
-            f"可用 {available} MiB，保守估算 {required} MiB（若触发内核 OOM，请优先使用量化档或更大内存主机）"
-        )
-        return True
-    return False
+    return _check_host_ram_for_load_impl(spec, available_mb=available_mb, log_fn=log)
 
 
 def reset_peak_memory_stats() -> None:
-    """把 CUDA 显存峰值统计重置到当前时刻（best-effort，失败只记日志）。
-
-    ``/health.gpu_memory.max_allocated_mb`` 读的是 ``torch.cuda.max_memory_allocated()``，
-    它统计**进程内累计峰值**：切过一次模型后，新管线读到的仍是旧管线 / 加载阶段的最大值，
-    真机 A/B 各档之间不可比（见 docs/INFERENCE_ACCELERATION_RESEARCH.md §4.3.5 复测建议②）。
-    加载 / 切换成功后重置，让 max_allocated 反映当前管线峰值；空闲回收与 release 行为不变。
-
-    只读 ``sys.modules`` 里已加载的 torch：加载路径一定先 import torch；ensure_pipeline 被
-    mock 的测试替身环境也不为这次重置额外拉起一个重库。CUDA 不可用时静默跳过。
-    """
-    try:
-        torch = sys.modules.get("torch")
-        cuda = getattr(torch, "cuda", None) if torch is not None else None
-        if cuda is None or not cuda.is_available():
-            return
-        cuda.reset_peak_memory_stats()
-        log("[cuda] 显存峰值统计已重置（/health 反映当前管线峰值）")
-    except Exception as exc:  # noqa: BLE001 - 观测口径修正不能影响加载结果
-        log(f"[cuda] 重置显存峰值失败（已忽略）：{short(exc)}")
+    _reset_peak_memory_stats_impl(log_fn=log)
 
 
 from cache_ops import CACHE_PROBE_WORK_DIR, DISK_HEADROOM, HF_CACHE_ENV_NAMES, HF_CACHE_REPO_PREFIX, HF_REPO_RE, HF_TOKEN_ENV_NAMES, _SECRET_MIN_CHARS, _cache_free_gib, _cache_path_protected, _decode_mount_path, _dir_size_gib, _existing_ancestor, _redact_secrets, _repo_key, _with_headroom, anima_local_assets_from, build_cache_probe_lines, cache_keep_repos_from, cache_model_dirs, cache_repo_candidates, disk_usage_root, disk_usage_target, disk_usage_text, ensure_cache_capacity_with, ensure_disk_capacity_with, evict_cache_dirs, hf_hub_cache_dir, local_model_dir_from, longest_mount_prefix, mount_point_of_path, pipeline_repos, prefetch_weights, probe_free_gib, read_mount_points, repo_from_cache_dir_name, required_download_gb, resolve_local_model_from, resolve_local_weight_from, run_disk_precheck  # noqa: E402
@@ -972,50 +894,24 @@ def build_pipeline(pipeline_spec: dict):
     return LOADERS.build(pipeline_spec, _load_context())
 
 
+from worker.pipeline_cache import (  # noqa: E402
+    activate_pipeline_state as _activate_pipeline_state_impl,
+    cache_active_pipeline_in_ram as _cache_active_pipeline_in_ram_impl,
+    clear_active_pipeline_locked as _clear_active_pipeline_locked_impl,
+    clear_ram_cache_locked as _clear_ram_cache_locked_impl,
+    dispose_pipeline as _dispose_pipeline_impl,
+    restore_ram_cached_pipeline as _restore_ram_cached_pipeline_impl,
+    take_ram_cached_pipeline as _take_ram_cached_pipeline_impl,
+    try_switch_adapters as _try_switch_adapters_impl,
+)
+
+
 def _clear_active_pipeline_locked():  # noqa: ANN202
-    """Detach the active pipeline fields while holding ``STATE_LOCK``."""
-    pipe = STATE.pipe
-    spec = STATE.pipeline_spec
-    base_key = STATE.base_key
-    adapter_key = STATE.adapter_key
-    STATE.pipe = None
-    STATE.pipeline_key = None
-    STATE.base_key = None
-    STATE.adapter_key = None
-    # 惰性派生 img2img / inpaint 时要按同一份 spec 重新应用 accel，释放时必须一起清。
-    STATE.pipeline_spec = None
-    STATE.model_id = None
-    STATE.loaded = []
-    STATE.sig_params = set()
-    # 图生图 / 局部重绘管线与 txt2img 共用组件，这里只清引用；下面释放 pipe 后由 GC
-    # 一次性回收，不会重复卸载权重，也不会留下指向旧模型的悬空句柄。
-    STATE.img2img_pipe = None
-    STATE.img2img_sig_params = set()
-    STATE.inpaint_pipe = None
-    STATE.inpaint_sig_params = set()
-    STATE.control_pipe = None
-    STATE.control_sig_params = set()
-    STATE.control_pipe_base_key = None
-    STATE.controlnet = None
-    STATE.controlnet_key = None
-    STATE.native_inpaint = False
-    STATE.execution_plan = None
-    # 管线已释放：/health 的 effective 回到 null（"当前没有已加载管线"），
-    # 而不是继续报上一个模型的 offload 值。
-    STATE.cpu_offload_effective = None
-    return pipe, spec, base_key, adapter_key
+    return _clear_active_pipeline_locked_impl(STATE)
 
 
 def _clear_ram_cache_locked():  # noqa: ANN202
-    pipe = STATE.ram_cached_pipe
-    spec = STATE.ram_cached_pipeline_spec
-    base_key = STATE.ram_cached_base_key
-    adapter_key = STATE.ram_cached_adapter_key
-    STATE.ram_cached_pipe = None
-    STATE.ram_cached_pipeline_spec = None
-    STATE.ram_cached_base_key = None
-    STATE.ram_cached_adapter_key = None
-    return pipe, spec, base_key, adapter_key
+    return _clear_ram_cache_locked_impl(STATE)
 
 
 def _detach_active_pipeline():  # noqa: ANN202
@@ -1024,96 +920,27 @@ def _detach_active_pipeline():  # noqa: ANN202
 
 
 def _dispose_pipeline(pipe) -> None:  # noqa: ANN001
-    if pipe is None:
-        return
-    # anima 运行时持有文本 embedding 缓存，卸载前先显式清掉。
-    release = getattr(pipe, "release", None)
-    if callable(release):
-        try:
-            release()
-        except Exception as exc:
-            log(f"[load] 清理 pipeline 缓存失败：{short(exc)}")
-    candidates = [pipe]
-    components = getattr(pipe, "components", None)
-    if isinstance(components, dict):
-        candidates.extend(components.values())
-    seen = set()
-    for candidate in candidates:
-        if candidate is None or id(candidate) in seen:
-            continue
-        seen.add(id(candidate))
-        remove_all_hooks = getattr(candidate, "remove_all_hooks", None)
-        if not callable(remove_all_hooks):
-            continue
-        try:
-            remove_all_hooks()
-        except Exception as exc:
-            log(f"[load] 清理 offload hooks 失败：{short(exc)}")
+    _dispose_pipeline_impl(pipe, log_fn=log)
 
 
 def _cache_active_pipeline_in_ram() -> bool:
-    """Move the active full-CUDA base to the one-entry CPU-RAM cache."""
-    with STATE_LOCK:
-        pipe, spec, base_key = STATE.pipe, STATE.pipeline_spec, STATE.base_key
-    if pipe is None or not isinstance(spec, dict) or not base_key:
-        return False
-    try:
-        loader = LOADERS.get(spec.get("loader"))
-    except RequestError:
-        return False
-    if not getattr(loader, "supports_base_ram_cache", False):
-        return False
-    # Do not move an offloaded/device-mapped pipeline: its hooks own component
-    # placement, and a whole-pipeline .to("cpu") would corrupt that contract.
-    actual_strategy = getattr(pipe, "_imagen_offload_strategy", None)
-    if (
-        spec.get("cpuOffload") is True
-        or spec.get("deviceMap")
-        or actual_strategy not in (None, "cuda")
-    ):
-        return False
-    limit = cache_ram_limit_gb()
-    if not should_cache_inactive_base(limit, host_ram_gb(), estimate_spec_gb(spec)):
-        return False
-    with STATE_LOCK:
-        old_cached, _old_spec, _old_base, _old_adapter = _clear_ram_cache_locked()
-        detached, detached_spec, detached_base, detached_adapter = _clear_active_pipeline_locked()
-    _dispose_pipeline(old_cached)
-    old_cached = None
-    gc.collect()
-    trim_process_heap()
-    free_cuda_cache()
-    if detached is None:
-        return False
-    try:
-        moved = detached.to("cpu")
-        if moved is not None:
-            detached = moved
-    except Exception as exc:  # noqa: BLE001 - failed move must release, not keep a half-cache
-        log(f"[cache] WARN 底座移入 CPU RAM 失败，改为释放：{short(exc)}")
-        _dispose_pipeline(detached)
-        detached = None
-        gc.collect()
-        trim_process_heap()
-        free_cuda_cache()
-        return False
-    with STATE_LOCK:
-        STATE.ram_cached_pipe = detached
-        STATE.ram_cached_pipeline_spec = detached_spec
-        STATE.ram_cached_base_key = detached_base
-        STATE.ram_cached_adapter_key = detached_adapter
-    gc.collect()
-    free_cuda_cache()
-    log(f"[cache] 底座已移入 CPU RAM（仅 1 个非活跃底座，上限 {limit:g} GB）：{detached_base}")
-    return True
+    return _cache_active_pipeline_in_ram_impl(
+        state=STATE,
+        state_lock=STATE_LOCK,
+        loaders=LOADERS,
+        cache_ram_limit_gb_fn=cache_ram_limit_gb,
+        host_ram_gb_fn=host_ram_gb,
+        estimate_spec_gb_fn=estimate_spec_gb,
+        should_cache_fn=should_cache_inactive_base,
+        dispose_fn=_dispose_pipeline,
+        trim_heap_fn=trim_process_heap,
+        free_cuda_fn=free_cuda_cache,
+        log_fn=log,
+    )
 
 
 def _take_ram_cached_pipeline(base_key: str):  # noqa: ANN202
-    """Pop the cached base matching ``base_key`` (caller owns disposal)."""
-    with STATE_LOCK:
-        if STATE.ram_cached_pipe is None or STATE.ram_cached_base_key != base_key:
-            return None
-        return _clear_ram_cache_locked()
+    return _take_ram_cached_pipeline_impl(STATE, STATE_LOCK, base_key)
 
 
 def release_pipeline() -> None:
@@ -1137,30 +964,16 @@ def _activate_pipeline_state(
     *,
     identity: str | None = None,
 ) -> None:  # noqa: ANN001
-    """Publish a loaded/restored pipeline under both cache identities."""
-    sig_params = pipe_signature_params(pipe)
-    with STATE_LOCK:
-        STATE.pipe = pipe
-        STATE.pipeline_key = combined_pipeline_key(base_key, adapter_key)
-        STATE.base_key = base_key
-        STATE.adapter_key = adapter_key
-        STATE.pipeline_spec = json.loads(json.dumps(pipeline_spec, default=str))
-        STATE.img2img_pipe = None
-        STATE.img2img_sig_params = set()
-        STATE.inpaint_pipe = None
-        STATE.inpaint_sig_params = set()
-        STATE.control_pipe = None
-        STATE.control_sig_params = set()
-        STATE.control_pipe_base_key = None
-        STATE.controlnet = None
-        STATE.controlnet_key = None
-        STATE.model_id = str(pipeline_spec.get("base"))
-        if identity is not None:
-            STATE.loaded = [identity]
-        STATE.sig_params = sig_params
-        STATE.native_inpaint = pipeline_spec.get("nativeInpaint") is True
-        STATE.cpu_offload_effective = pipeline_spec.get("cpuOffload") is True
-        STATE.execution_plan = _execution_plan_of(pipeline_spec)
+    _activate_pipeline_state_impl(
+        STATE,
+        STATE_LOCK,
+        pipe,
+        pipeline_spec,
+        base_key,
+        adapter_key,
+        execution_plan_of=_execution_plan_of,
+        identity=identity,
+    )
 
 
 def _try_switch_adapters(
@@ -1169,46 +982,19 @@ def _try_switch_adapters(
     adapter_key: str,
     previous_phase: str,
 ) -> float | None:
-    """Try an adapter-only switch on the active base; ``None`` means reload."""
-    with STATE_LOCK:
-        pipe = STATE.pipe
-        active_base = STATE.base_key
-        active_adapter = STATE.adapter_key
-    if pipe is None or active_base != base_key or active_adapter == adapter_key:
-        return None
-    loader = LOADERS.get(pipeline_spec.get("loader"), error_cls=RequestError)
-    started = time.time()
-    try:
-        handled = loader.switch_adapters(pipe, pipeline_spec, _load_context())
-    except RequestError:
-        set_phase(previous_phase)
-        raise
-    except Exception as exc:  # noqa: BLE001 - fall back to a full reload below
-        log(f"[load] WARN Adapter 热切换失败，回退底座重载：{short(exc)}")
-        return None
-    if not handled:
-        return None
-    elapsed = round(time.time() - started, 1)
-    with STATE_LOCK:
-        STATE.pipeline_spec = json.loads(json.dumps(pipeline_spec, default=str))
-        STATE.adapter_key = adapter_key
-        STATE.pipeline_key = combined_pipeline_key(base_key, adapter_key)
-        STATE.execution_plan = _execution_plan_of(pipeline_spec)
-        # Derived pipelines share components but may have cached adapter wiring;
-        # drop them so the next img2img/inpaint call rebuilds from the switched base.
-        STATE.img2img_pipe = None
-        STATE.img2img_sig_params = set()
-        STATE.inpaint_pipe = None
-        STATE.inpaint_sig_params = set()
-        STATE.control_pipe = None
-        STATE.control_sig_params = set()
-        STATE.control_pipe_base_key = None
-        STATE.controlnet = None
-        STATE.controlnet_key = None
-        STATE.cpu_offload_effective = pipeline_spec.get("cpuOffload") is True
-    set_phase("ready")
-    log(f"[load] 底座命中，仅切换 Adapter，用时 {elapsed}s")
-    return elapsed
+    return _try_switch_adapters_impl(
+        pipeline_spec,
+        base_key,
+        adapter_key,
+        previous_phase,
+        state=STATE,
+        state_lock=STATE_LOCK,
+        loaders=LOADERS,
+        load_context_fn=_load_context,
+        execution_plan_of=_execution_plan_of,
+        set_phase_fn=set_phase,
+        log_fn=log,
+    )
 
 
 def _restore_ram_cached_pipeline(
@@ -1217,49 +1003,22 @@ def _restore_ram_cached_pipeline(
     adapter_key: str,
     previous_phase: str,
 ) -> tuple[object, float] | None:
-    """Restore the one inactive full-CUDA base from CPU RAM, if it matches."""
-    cached = _take_ram_cached_pipeline(base_key)
-    if cached is None:
-        return None
-    pipe, _cached_spec, cached_base, cached_adapter = cached
-    started = time.time()
-    try:
-        moved = pipe.to("cuda")
-        if moved is not None:
-            pipe = moved
-        if cached_adapter != adapter_key:
-            loader = LOADERS.get(pipeline_spec.get("loader"), error_cls=RequestError)
-            if not loader.switch_adapters(pipe, pipeline_spec, _load_context()):
-                raise RuntimeError("该 loader 不支持 Adapter 切换")
-    except RequestError:
-        set_phase(previous_phase)
-        _dispose_pipeline(pipe)
-        pipe = None
-        gc.collect()
-        trim_process_heap()
-        free_cuda_cache()
-        raise
-    except Exception as exc:  # noqa: BLE001
-        log(f"[cache] WARN CPU RAM 底座恢复失败，改为重新加载：{short(exc)}")
-        _dispose_pipeline(pipe)
-        pipe = None
-        gc.collect()
-        trim_process_heap()
-        free_cuda_cache()
-        return None
-    elapsed = round(time.time() - started, 1)
-    identity = f"{pipeline_spec.get('loader')}:{pipeline_spec.get('base')}"
-    _activate_pipeline_state(
-        pipe,
+    return _restore_ram_cached_pipeline_impl(
         pipeline_spec,
         base_key,
         adapter_key,
-        identity=identity,
+        previous_phase,
+        take_cached_fn=_take_ram_cached_pipeline,
+        loaders=LOADERS,
+        load_context_fn=_load_context,
+        activate_fn=_activate_pipeline_state,
+        dispose_fn=_dispose_pipeline,
+        trim_heap_fn=trim_process_heap,
+        free_cuda_fn=free_cuda_cache,
+        reset_peak_fn=reset_peak_memory_stats,
+        set_phase_fn=set_phase,
+        log_fn=log,
     )
-    reset_peak_memory_stats()
-    set_phase("ready")
-    log(f"[load] 已从 CPU RAM 恢复底座 {cached_base}，用时 {elapsed}s")
-    return pipe, elapsed
 
 
 def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
@@ -2701,29 +2460,21 @@ def run_upscale_job(job: Job) -> tuple[list[dict], float]:
 # ── 资产工坊 GPU 后处理（tool=remove-bg / pbr）：模型调用与结果组装 ──────────
 
 
-class WorkshopUnavailableError(RuntimeError):
-    """工坊算子已登记但远端未接入实现（当前：Ubisoft CHORD）。
-
-    单独成类是为了在执行收尾处给出明确失败（``load_failed`` + ``pbr_model_unavailable``
-    前缀文案），而不是把「模型没接」混进普通推理异常或静默返回空结果。
-    """
-
-
-# pbr 四通道的兜底顺序：正常情况下取契约 limits.workshop.pbr.channels（Host 与 daemon 同源）。
-WORKSHOP_PBR_CHANNELS_DEFAULT = ("albedo", "normal", "roughness", "metallic")
+from worker.workshop_runner import (  # noqa: E402
+    WORKSHOP_PBR_CHANNELS_DEFAULT,
+    WorkshopUnavailableError,
+    classify_workshop_failure,
+    encode_workshop_channel as _encode_workshop_channel_impl,
+    run_mesh3d_job as _run_mesh3d_job_impl,
+    run_workshop_job as _run_workshop_job_impl,
+    workshop_pbr_channels as _workshop_pbr_channels_impl,
+    workshop_pil as _workshop_pil,
+)
 
 
 def _workshop_pbr_channels() -> tuple[str, ...]:
     """pbr 结果通道顺序：契约 ``limits.workshop.pbr.channels`` 优先，缺失时用同值兜底。"""
-    try:
-        channels = (_limit_spec("workshop").get("pbr") or {}).get("channels")
-    except Exception:  # pragma: no cover - 契约缺失时不应影响执行
-        channels = None
-    if isinstance(channels, list):
-        names = tuple(str(item).strip() for item in channels if isinstance(item, str) and item.strip())
-        if names:
-            return names
-    return WORKSHOP_PBR_CHANNELS_DEFAULT
+    return _workshop_pbr_channels_impl(_limit_spec)
 
 
 def run_cutout_model(image, repo_id: str):  # noqa: ANN001, ANN201
@@ -2775,232 +2526,49 @@ def run_relight_model(
 
 
 def release_workshop_memory() -> None:
-    """释放工坊算子的显存与句柄（含异常路径）。
-
-    game_ops 的两个函数在返回前已让局部模型句柄离开作用域，这里补一次 ``gc.collect()``
-    与 ``torch.cuda.empty_cache()``：T4 上 Marigold 双管线 + 高分辨率前向的缓存块必须还给
-    后续任务，避免「拆完 PBR 再出图就 OOM」。
-    """
+    """释放工坊算子的显存与句柄（含异常路径）。"""
     gc.collect()
     free_cuda_cache()
 
 
-def _workshop_pil(value, channel: str):  # noqa: ANN001, ANN202
-    """把模型输出归一成可编码的 PIL Image：兼容 diffusers 某些版本返回的 numpy 数组。"""
-    if hasattr(value, "save"):
-        return value
-    from PIL import Image
-
-    return Image.fromarray(value, mode="RGBA" if channel == "cutout" else "RGB")
-
-
 def _encode_workshop_channel(image, channel: str, task: dict) -> dict:  # noqa: ANN001
-    """把一个通道的 PIL 图编码成与扩散出图同形的 results 项（追加 channel 字段）。"""
-    with STATE_LOCK:
-        STATE.last_active = time.time()
-    started = time.time()
-    png = _encode_png(image)
-    width, height = image.size
-    _sync_cuda()
-    seconds = round(time.time() - started, 2)
-    return {
-        "name": channel,
-        "seed": task["seed"],
-        "seconds": seconds,
-        "width": int(width),
-        "height": int(height),
-        "steps": task["steps"],
-        "cfg": task["cfg"],
-        "png_bytes": len(png),
-        "image_b64": base64.b64encode(png).decode("ascii"),
-        # 落盘侧（server/output.js）按 channel 命名 `<role>.png` 并登记 meta.channels[]；
-        # remove-bg 只有 'cutout'，pbr 按承诺顺序 albedo/normal/roughness/metallic。
-        "channel": channel,
-    }
+    return _encode_workshop_channel_impl(
+        image,
+        channel,
+        task,
+        state=STATE,
+        state_lock=STATE_LOCK,
+        encode_png_fn=_encode_png,
+        sync_cuda_fn=_sync_cuda,
+    )
 
 
 def run_workshop_job(job: Job) -> list[dict]:
-    """``tool=remove-bg / pbr`` 的执行体：解码源图 → 调工坊模型 → 逐通道编码 results。
-
-    模型在 ``worker/inference/game_ops.py`` 里加载与使用，句柄随函数返回离开作用域；本函数
-    负责：解码源图一次、按契约通道顺序组装结果、异常路径关闭所有 PIL 句柄，并在 finally 里
-    补 ``gc`` + 清 CUDA 缓存（把显存还给后续扩散任务）。没有 GPU 时这里会以「依赖缺失 /
-    模型加载失败」的可读原因失败，不会静默。
-    """
-    spec = job.pipeline.get("workshop") if isinstance(job.pipeline, dict) else None
-    spec = spec if isinstance(spec, dict) else {}
-    model_id = str(spec.get("model") or "")
-    repo_id = str(spec.get("repo") or "")
-    steps = int(spec.get("steps") or 0)
-    tool = job.tool
-    if not repo_id:
-        raise LoadError(f"工坊任务缺少模型仓库标识（model={model_id or '未指定'}）")
-    task = job.tasks[0] if job.tasks else {"name": "01", "seed": 0, "steps": steps, "cfg": 0.0}
-    source_image = decode_reference_image(job.reference)
-    produced: dict[str, object] = {}
-    try:
-        # 已登记但未接入实现的模型：明确失败，不静默返回空结果（源图已解码，finally 统一收尾）。
-        if spec.get("implemented") is False:
-            raise WorkshopUnavailableError(
-                f"pbr_model_unavailable：模型 {model_id}（{repo_id}）已登记但远端尚未接入实现；"
-                "当前只支持 Marigold 基线，请改用默认模型后重试"
-            )
-        # 解码完成后立刻释放队列里保留的 base64 原始字节（job 公开视图不含源图）。
-        JOB_STORE.clear_reference(job)
-        with STATE_LOCK:
-            STATE.last_active = time.time()
-        if tool == "remove-bg":
-            started = time.time()
-            image = _workshop_pil(run_cutout_model(source_image, repo_id=repo_id), "cutout")
-            produced["cutout"] = image
-            log(
-                f"[workshop] remove-bg 完成：model={model_id} repo={repo_id} "
-                f"size={image.size[0]}x{image.size[1]} 耗时 {round(time.time() - started, 2)}s"
-            )
-            channels = ("cutout",)
-        elif tool == "pbr":
-            started = time.time()
-            decomposed = run_pbr_model(source_image, steps=steps, model_id=model_id, repo_id=repo_id)
-            log(
-                f"[workshop] pbr 推理完成：model={model_id} steps={steps} "
-                f"耗时 {round(time.time() - started, 2)}s"
-            )
-            for channel in _workshop_pbr_channels():
-                value = decomposed.get(channel) if isinstance(decomposed, dict) else None
-                if value is None:
-                    raise LoadError(f"pbr 模型没有返回 {channel} 通道（{repo_id}）")
-                produced[channel] = _workshop_pil(value, channel)
-            channels = tuple(channel for channel in _workshop_pbr_channels() if channel in produced)
-        elif tool == "depth":
-            started = time.time()
-            estimated = run_depth_model(source_image, model_id=model_id, repo_id=repo_id)
-            log(
-                f"[workshop] depth 推理完成：model={model_id} "
-                f"耗时 {round(time.time() - started, 2)}s"
-            )
-            depth_channels = ("depth", "normal")
-            for channel in depth_channels:
-                value = estimated.get(channel) if isinstance(estimated, dict) else None
-                if value is None:
-                    raise LoadError(f"深度模型没有返回 {channel} 通道（{repo_id}）")
-                produced[channel] = _workshop_pil(value, channel)
-            channels = depth_channels
-        elif tool == "relight":
-            started = time.time()
-            options = spec.get("options") if isinstance(spec.get("options"), dict) else {}
-            relit = run_relight_model(
-                source_image,
-                prompt=str(options.get("prompt") or ""),
-                steps=steps or 16,
-                guidance=float(options.get("cfg") or task.get("cfg") or 2.0),
-                seed=int(task.get("seed") or 12345),
-                light_x=float(options.get("lightX", 0.42)),
-                light_y=float(options.get("lightY", 0.3)),
-                light_z=float(options.get("lightZ", 0.42)),
-                light_color=str(options.get("lightColor", "#FFF4E0")),
-            )
-            log(
-                f"[workshop] relight 推理完成：model={model_id} steps={steps} "
-                f"耗时 {round(time.time() - started, 2)}s"
-            )
-            produced["relit"] = _workshop_pil(relit, "relight")
-            channels = ("relit",)
-        else:  # pragma: no cover - 提交期白名单已拦截
-            raise RequestError(f"未知的工坊算子 tool={tool!r}")
-
-        results = []
-        for channel in channels:
-            image = produced.pop(channel)
-            try:
-                results.append(_encode_workshop_channel(image, channel, task))
-            finally:
-                close_fn = getattr(image, "close", None)
-                if callable(close_fn):
-                    try:
-                        close_fn()
-                    except Exception:  # pragma: no cover
-                        pass
-        log(f"[workshop] {job.job_id} 结果：{len(results)} 个通道（{','.join(channels)}）")
-        return results
-    finally:
-        for image in produced.values():
-            close_fn = getattr(image, "close", None)
-            if callable(close_fn):
-                try:
-                    close_fn()
-                except Exception:  # pragma: no cover
-                    pass
-        close_fn = getattr(source_image, "close", None)
-        if callable(close_fn):
-            try:
-                close_fn()
-            except Exception:  # pragma: no cover
-                pass
-        # 模型句柄随 game_ops 函数返回已离开作用域；这里清缓存把显存还给后续任务。
-        release_workshop_memory()
+    return _run_workshop_job_impl(
+        job,
+        state=STATE,
+        state_lock=STATE_LOCK,
+        job_store=JOB_STORE,
+        decode_reference_image_fn=decode_reference_image,
+        run_cutout_fn=run_cutout_model,
+        run_pbr_fn=run_pbr_model,
+        run_depth_fn=run_depth_model,
+        run_relight_fn=run_relight_model,
+        pbr_channels_fn=_workshop_pbr_channels,
+        encode_channel_fn=_encode_workshop_channel,
+        release_memory_fn=release_workshop_memory,
+        log_fn=log,
+    )
 
 
 def run_mesh3d_job(job: Job) -> list[dict]:
-    """``tool=mesh3d`` 的执行体：源图 → 几何网格 → 二进制 ``.glb`` 结果。
-
-    先卸载扩散管线，保留 RGBA 解码，调用固定资产的 DiT mini turbo + marching cubes。
-    原始 GLB 字节直接交给 artifacts；只有旧 Host 的 inline 模式才编码 base64。
-    成功与失败均关闭图片、释放模型和 CUDA 缓存。
-    """
-    spec = job.pipeline.get("mesh3d") if isinstance(job.pipeline, dict) else None
-    spec = spec if isinstance(spec, dict) else {}
-    model_id = str(spec.get("model") or "")
-    from worker.inference.mesh3d import run_mesh3d
-
-    release_pipeline()
-    from PIL import Image
-    with Image.open(io.BytesIO(job.reference["image_bytes"])) as decoded:
-        source = decoded.convert("RGBA")
-    try:
-        JOB_STORE.clear_reference(job)
-        result = run_mesh3d(source, model_id=model_id,
-                            target_faces=int(spec.get("targetFaces") or 40000),
-                            texture=bool(spec.get("texture")),
-                            report_step=lambda step, steps: _update_job_step(job, step, steps))
-        data = result.pop("data")
-        JOB_STORE.record_loaded(job, result.pop("load_seconds", 0.0))
-        return [{**result, "name": "01", "seed": 0, "mediaType": "mesh3d",
-                 "glb_bytes": data}]
-    finally:
-        source.close()
-        release_workshop_memory()
-
-
-def classify_workshop_failure(exc: BaseException) -> tuple[str, str]:
-    """工坊算子的失败归因：依赖缺失 / 模型加载失败 → load_failed，其余沿用统一分类。
-
-    与 ``classify_failure`` 分开的原因：game_ops 的差异全在「可选依赖 + HF 权重」这两个
-    环境问题上，文案必须写清缺什么、怎么装，而不是笼统的 generation_failed。
-    """
-    code, message = classify_failure(exc)
-    if code != "generation_failed":
-        return code, message
-    if isinstance(exc, WorkshopUnavailableError):
-        return "load_failed", short(exc, 800)
-    if isinstance(exc, MissingDependencyError):
-        return "load_failed", short(exc, 800)
-    if isinstance(exc, ImportError):
-        missing = str(getattr(exc, "name", "") or "").strip() or "可选依赖"
-        return (
-            "load_failed",
-            f"缺少依赖 {missing}（{type(exc).__name__}: {short(exc, 300)}）："
-            "请先在 Worker 环境执行 `pip install -r worker/requirements-gpu.txt`"
-            "（或 `pip install torch torchvision transformers diffusers`）后重试",
-        )
-    if is_gated_repo_error(exc):
-        return (
-            "model_gated",
-            "该模型是 Hugging Face 受限模型：请先在模型页同意协议，"
-            "并在「设置 → 云端算力」填写有访问权限的 HF Token，或改用免登录开源模型后重试。",
-        )
-    if isinstance(exc, OSError):
-        return "load_failed", f"模型 / 权重加载失败：{short(exc, 800)}"
-    return code, message
+    return _run_mesh3d_job_impl(
+        job,
+        job_store=JOB_STORE,
+        release_pipeline_fn=release_pipeline,
+        update_job_step_fn=_update_job_step,
+        release_memory_fn=release_workshop_memory,
+    )
 
 
 def execute_job(job: Job) -> None:
