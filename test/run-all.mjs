@@ -6,6 +6,7 @@
  *   node test/run-all.mjs                  # 等价 --group all（contract + client + host）
  *   node test/run-all.mjs --group client   # 只跑客户端组
  *   node test/run-all.mjs --group worker   # 只跑 Python 端（python test/worker/run.py）
+ *   node test/run-all.mjs --jobs 1         # 强制串行（实时透传 stdout/stderr，便于调试）
  *   node test/run-all.mjs --list           # 只打印将要执行的命令
  *
  * 分组（docs/MIGRATION_SPEC.md §9.3）：
@@ -15,14 +16,17 @@
  *   worker    Python 执行端（python test/worker/run.py，与原 test/remote/run.py 等价）
  *
  * 约定：
- *  - 顺序执行（child_process.spawn + stdio inherit），不并行，避免临时目录 / 端口互相干扰；
+ *  - 默认按 CPU 并发度（上限 8，可用 --jobs / AIGC_TEST_JOBS 覆盖）并行执行独立测试文件；
+ *    各用例均使用随机端口（listen(0)）与独立临时目录（mkdtemp），并发模式下缓冲输出，
+ *    失败时完整回放 stdout/stderr；--jobs 1 时保持 stdio inherit 实时输出；
  *  - 任一步失败不中断，跑完整组后以非零退出码收尾，并列出失败的步骤；
- *  - client 组的 check-client-*.mjs 自动发现，新增拆分文件无需改本文件；
  *  - live 用例（kaggle-live.mjs / gpu-live.mjs）需要真实 Kaggle/Colab 凭据，不在默认分组内。
  */
 
 import { spawn } from 'node:child_process'
+import { availableParallelism, cpus } from 'node:os'
 import { dirname, join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url))
@@ -162,12 +166,82 @@ const GROUP_NAMES = ['contract', 'client', 'host', 'worker']
 /** 默认 npm test 只跑离线三组（worker 需要 Python，单独 --group worker / npm run test:worker）。 */
 const DEFAULT_GROUPS = ['contract', 'client', 'host']
 
+/** 重型用例优先调度（LPT），避免落在并发队列末尾拖长尾。 */
+const PRIORITY_STEPS = new Set([
+  'test/cloud-api.mjs',
+  'test/browser-stats-check.mjs',
+  'test/standalone-server.mjs',
+  'test/host-e2e.mjs',
+  'test/smoke-image.mjs',
+  'test/cloud-video.mjs',
+  'test/kernel-package.mjs',
+  'test/session-reliability.mjs',
+  'vitest run',
+])
+
+function defaultJobs() {
+  const fromEnv = Number.parseInt(process.env.AIGC_TEST_JOBS || '', 10)
+  if (Number.isFinite(fromEnv) && fromEnv >= 1) return fromEnv
+  const detected = typeof availableParallelism === 'function' ? availableParallelism() : cpus().length
+  return Math.max(1, Math.min(8, detected || 4))
+}
+
+function parsePositiveInt(raw, flag) {
+  const value = Number.parseInt(String(raw ?? ''), 10)
+  if (!Number.isFinite(value) || value < 1) {
+    throw new Error(`${flag} 需要正整数，收到：${raw}`)
+  }
+  return value
+}
+
 function parseArgs(argv) {
-  const options = { group: 'all', list: false }
+  const options = {
+    group: 'all',
+    list: false,
+    jobs: defaultJobs(),
+    verbose: process.env.AIGC_TEST_VERBOSE === '1',
+    exclude: new Set(),
+    only: new Set(),
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '--list') {
       options.list = true
+      continue
+    }
+    if (arg === '--verbose' || arg === '-v') {
+      options.verbose = true
+      continue
+    }
+    if (arg === '--jobs' || arg === '-j') {
+      options.jobs = parsePositiveInt(argv[index + 1], arg)
+      index += 1
+      continue
+    }
+    if (arg.startsWith('--jobs=')) {
+      options.jobs = parsePositiveInt(arg.slice('--jobs='.length), '--jobs')
+      continue
+    }
+    if (arg === '--exclude') {
+      const value = argv[index + 1]
+      if (!value) throw new Error('--exclude 需要一个值')
+      options.exclude.add(value)
+      index += 1
+      continue
+    }
+    if (arg.startsWith('--exclude=')) {
+      options.exclude.add(arg.slice('--exclude='.length))
+      continue
+    }
+    if (arg === '--only') {
+      const value = argv[index + 1]
+      if (!value) throw new Error('--only 需要一个值')
+      options.only.add(value)
+      index += 1
+      continue
+    }
+    if (arg.startsWith('--only=')) {
+      options.only.add(arg.slice('--only='.length))
       continue
     }
     if (arg === '--group') {
@@ -189,18 +263,62 @@ function parseArgs(argv) {
   return options
 }
 
-function runStep(step) {
+function matchesFilter(step, set) {
+  if (set.has(step.name)) return true
+  const bare = step.name.replace(/^test\//, '')
+  return set.has(bare)
+}
+
+function runStep(step, { buffered = false } = {}) {
+  const startedAt = performance.now()
   return new Promise((resolve) => {
-    const child = spawn(step.command, step.args, { cwd: ROOT, stdio: 'inherit', shell: false })
-    child.once('error', (error) => resolve({ ok: false, error }))
+    const child = spawn(step.command, step.args, {
+      cwd: ROOT,
+      stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+      shell: false,
+    })
+    let output = ''
+    if (buffered) {
+      child.stdout?.setEncoding('utf8')
+      child.stderr?.setEncoding('utf8')
+      child.stdout?.on('data', (chunk) => {
+        output += chunk
+      })
+      child.stderr?.on('data', (chunk) => {
+        output += chunk
+      })
+    }
+    child.once('error', (error) => {
+      resolve({ ok: false, error, durationMs: performance.now() - startedAt, output })
+    })
     child.once('close', (code, signal) => {
-      resolve({ ok: code === 0, code, signal })
+      resolve({ ok: code === 0, code, signal, durationMs: performance.now() - startedAt, output })
     })
   })
 }
 
+function formatSec(ms) {
+  return `${(ms / 1000).toFixed(2)}s`
+}
+
 function describe(step) {
   return `${step.command} ${step.args.join(' ')}`
+}
+
+async function runPool(steps, concurrency, onComplete) {
+  let cursor = 0
+  const workerCount = Math.max(1, Math.min(concurrency, steps.length))
+  async function worker() {
+    while (true) {
+      const index = cursor
+      cursor += 1
+      if (index >= steps.length) return
+      const step = steps[index]
+      const result = await runStep(step, { buffered: true })
+      onComplete(step, result)
+    }
+  }
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
 }
 
 async function main() {
@@ -217,6 +335,8 @@ async function main() {
       const key = describe(step)
       if (selected.length > 1 && seen.has(key)) continue
       seen.add(key)
+      if (options.only.size > 0 && !matchesFilter(step, options.only)) continue
+      if (options.exclude.size > 0 && matchesFilter(step, options.exclude)) continue
       steps.push({ group: name, ...step })
     }
   }
@@ -227,30 +347,69 @@ async function main() {
     return
   }
 
+  const startedAt = performance.now()
+  const concurrency = Math.max(1, Math.min(options.jobs, steps.length || 1))
   const failures = []
-  let currentGroup = null
-  for (const [index, step] of steps.entries()) {
-    if (step.group !== currentGroup) {
-      currentGroup = step.group
-      console.log(`\n════════ ${currentGroup} (${steps.filter((item) => item.group === currentGroup).length} 步) ════════\n`)
+  const timings = []
+
+  if (concurrency === 1) {
+    let currentGroup = null
+    for (const [index, step] of steps.entries()) {
+      if (step.group !== currentGroup) {
+        currentGroup = step.group
+        console.log(`\n════════ ${currentGroup} (${steps.filter((item) => item.group === currentGroup).length} 步) ════════\n`)
+      }
+      console.log(`\n──── [${index + 1}/${steps.length}] ${describe(step)}\n`)
+      const result = await runStep(step, { buffered: false })
+      timings.push({ step, durationMs: result.durationMs })
+      if (!result.ok) {
+        const reason = result.error ? result.error.message : result.signal ? `signal ${result.signal}` : `exit ${result.code}`
+        failures.push({ step, reason })
+        console.log(`\n✗ 失败（${reason}，${formatSec(result.durationMs)}）：${describe(step)}`)
+      }
     }
-    console.log(`\n──── [${index + 1}/${steps.length}] ${describe(step)}\n`)
-    const result = await runStep(step)
-    if (!result.ok) {
+  } else {
+    // 重型用例优先入队（LPT），避免落在队尾拉长总耗时。
+    const ordered = [
+      ...steps.filter((step) => PRIORITY_STEPS.has(step.name)),
+      ...steps.filter((step) => !PRIORITY_STEPS.has(step.name)),
+    ]
+    console.log(`运行 ${ordered.length} 步（分组：${selected.join(', ')}，并发：${concurrency}）`)
+    let completed = 0
+    await runPool(ordered, concurrency, (step, result) => {
+      completed += 1
+      timings.push({ step, durationMs: result.durationMs })
+      const prefix = `[${String(completed).padStart(String(ordered.length).length, ' ')}/${ordered.length}]`
+      if (result.ok) {
+        console.log(`✓ ${prefix} ${step.name} (${formatSec(result.durationMs)})`)
+        if (options.verbose && result.output.trim()) {
+          process.stdout.write(`${result.output.trimEnd()}\n`)
+        }
+        return
+      }
       const reason = result.error ? result.error.message : result.signal ? `signal ${result.signal}` : `exit ${result.code}`
       failures.push({ step, reason })
-      console.log(`\n✗ 失败（${reason}）：${describe(step)}`)
-    }
+      console.log(`✗ ${prefix} ${step.name} (${formatSec(result.durationMs)}) — ${reason}`)
+      if (result.output.trim()) {
+        process.stdout.write(`${result.output.trimEnd()}\n`)
+      }
+    })
+  }
+
+  const totalMs = performance.now() - startedAt
+  if (timings.length >= 5) {
+    const slowest = [...timings].sort((a, b) => b.durationMs - a.durationMs).slice(0, 5)
+    console.log(`\n最慢 5 项：${slowest.map((item) => `${item.step.name} ${formatSec(item.durationMs)}`).join(' · ')}`)
   }
 
   console.log('')
   if (failures.length > 0) {
-    console.log(`失败 ${failures.length}/${steps.length} 步：`)
+    console.log(`失败 ${failures.length}/${steps.length} 步（${formatSec(totalMs)}，jobs=${concurrency}）：`)
     for (const { step, reason } of failures) console.log(`  - [${step.group}] ${describe(step)}（${reason}）`)
     process.exitCode = 1
     return
   }
-  console.log(`全部通过：${steps.length}/${steps.length} 步`)
+  console.log(`全部通过：${steps.length}/${steps.length} 步（${formatSec(totalMs)}，jobs=${concurrency}）`)
 }
 
 main().catch((error) => {
