@@ -98,7 +98,8 @@ export function useStudio(props?: Record<string, any>) {
     initialQueueOpen: Boolean(props && props.defaultQueueOpen),
   })
   const control = useSessionControl({ t, host, ui, alive })
-  const { switchProvider, waitForProvider, saving: providerSaving } = useProviderSelection({ host, ui, alive })
+  const { switchProvider, waitForProvider, setVastSessionMode, saving: providerSaving } =
+    useProviderSelection({ host, ui, alive })
   const fly = useStudioFlyEffects()
 
   const kaggleLogin = useKaggleLogin({ t, ui, onDone: () => control.runProbe() })
@@ -532,6 +533,7 @@ export function useStudio(props?: Record<string, any>) {
       workshopCloudProvider,
       workshopConfiguredProviders: sessionPrep.workshopConfiguredProviders,
       switchProvider,
+      setVastSessionMode,
       imageApi: (state && state.imageApi) || null,
       salad: (state && state.salad) || null,
       vast: (state && state.vast) || null,
@@ -559,6 +561,7 @@ export function useStudio(props?: Record<string, any>) {
       provider,
       workshopCloudProvider,
       switchProvider,
+      setVastSessionMode,
       colabLogin,
       hfTokenConfigured,
       host.refresh,

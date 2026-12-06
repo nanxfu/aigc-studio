@@ -674,6 +674,7 @@ export function TopBar(props) {
               probing={compute.probing}
               busy={compute.busy}
               onSwitchProvider={borrowedWorkshopSession ? null : (compute.switchProvider || null)}
+              onChangeVastSessionMode={compute.setVastSessionMode || null}
               onStart={borrowedWorkshopSession ? null : compute.startSession}
               onStop={compute.stopSession}
               onCheck={compute.runProbe}

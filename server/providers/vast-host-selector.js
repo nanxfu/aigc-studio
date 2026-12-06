@@ -74,22 +74,22 @@ export const VAST_SESSION_MODES = Object.freeze({
     id: 'quick',
     label: '短测几张（~20 分钟）',
     expectedHours: VAST.sessionModeHours.quick,
-    coldStartMultiplier: 1.35,
-    storageMultiplier: 0.5,
+    coldStartMultiplier: VAST.sessionModeMultipliers.quick.coldStart,
+    reliabilityMultiplier: VAST.sessionModeMultipliers.quick.reliability,
   }),
   standard: Object.freeze({
     id: 'standard',
     label: '常规创作（~1 小时）',
     expectedHours: VAST.sessionModeHours.standard,
-    coldStartMultiplier: 1.0,
-    storageMultiplier: 1.0,
+    coldStartMultiplier: VAST.sessionModeMultipliers.standard.coldStart,
+    reliabilityMultiplier: VAST.sessionModeMultipliers.standard.reliability,
   }),
   heavy: Object.freeze({
     id: 'heavy',
     label: '重度连跑（2 小时+）',
     expectedHours: VAST.sessionModeHours.heavy,
-    coldStartMultiplier: 0.65,
-    storageMultiplier: 1.4,
+    coldStartMultiplier: VAST.sessionModeMultipliers.heavy.coldStart,
+    reliabilityMultiplier: VAST.sessionModeMultipliers.heavy.reliability,
   }),
 })
 
@@ -487,8 +487,7 @@ function rankPool(entries, workload, opts) {
     cost: pref.weights.cost,
     coldStart: pref.weights.coldStart * sessionPreset.coldStartMultiplier,
     compute: pref.weights.compute,
-    reliability: pref.weights.reliability,
-    storage: pref.weights.storage * sessionPreset.storageMultiplier,
+    reliability: pref.weights.reliability * sessionPreset.reliabilityMultiplier,
   }
   const weightSum = Object.values(rawWeights).reduce((acc, v) => acc + v, 0)
   const w = Object.fromEntries(Object.entries(rawWeights).map(([k, v]) => [k, v / weightSum]))
@@ -530,24 +529,33 @@ function rankPool(entries, workload, opts) {
         opts.preferredCountries.length > 0 && opts.preferredCountries.includes(country) ? 0.1 : 0
       const reliabilityScore = clamp(relNorm * 0.85 + portBonus + geoBonus, 0, 1)
 
-      const storageScore =
-        estimate.storageCostPerGbMonth <= VAST_HARD_GATES.storageTrapThresholdPerGbMonth
-          ? clamp(1 - estimate.storageCostPerGbMonth / 0.5, 0.3, 1)
-          : clamp(0.25 - (estimate.storageCostPerGbMonth - 0.35) * 0.5, 0, 0.25)
+      // 正常盘费已含在 dph_total，且退出一律销毁不留盘；仅对异常高盘费陷阱机施加风险扣分与标签。
+      const isStorageTrap =
+        estimate.storageCostPerGbMonth > VAST_HARD_GATES.storageTrapThresholdPerGbMonth
+      const storagePenalty = isStorageTrap
+        ? clamp(
+            (estimate.storageCostPerGbMonth - VAST_HARD_GATES.storageTrapThresholdPerGbMonth) * 15,
+            2,
+            8,
+          )
+        : 0
 
-      const totalScore =
+      const totalScore = clamp(
         (w.cost * costScore +
           w.coldStart * coldStartScore +
           w.compute * computeScore +
-          w.reliability * reliabilityScore +
-          w.storage * storageScore) *
-        100
+          w.reliability * reliabilityScore) *
+          100 -
+          storagePenalty,
+        0,
+        100,
+      )
 
       const tags = []
       if (estimate.inetDownCostPerGb === 0) tags.push('免流量费')
       if (estimate.inetDownMbps >= 2000) tags.push('超高速下载')
       if (estimate.avoidsCpuOffload) tags.push('48G可关Offload')
-      if (estimate.storageCostPerGbMonth > VAST_HARD_GATES.storageTrapThresholdPerGbMonth) {
+      if (isStorageTrap) {
         tags.push('停机盘费偏高')
       }
       if (!hasDirectPort) tags.push('仅隧道连通')
@@ -571,7 +579,6 @@ function rankPool(entries, workload, opts) {
           coldStart: Number((coldStartScore * 100).toFixed(1)),
           compute: Number((computeScore * 100).toFixed(1)),
           reliability: Number((reliabilityScore * 100).toFixed(1)),
-          storage: Number((storageScore * 100).toFixed(1)),
         },
         tags,
         estimate,

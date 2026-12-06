@@ -1310,33 +1310,31 @@ export const VAST = Object.freeze({
   apiKeyMaxChars: 512,
   requestTimeoutMs: 25000,
   defaultExcludeCountries: Object.freeze(['CN']),
-  // 评分维度顺序：设置页的「权重构成条」与选机内核的 breakdown 共用同一份口径。
-  scoreKeys: Object.freeze(['cost', 'coldStart', 'compute', 'reliability', 'storage']),
+  // 评分维度顺序：四维（成本 / 冷启 / 算力 / 稳定）；运行期盘费已计入 dph_total，
+  // 且应用退出一律销毁不留盘，异常高盘费只作为风险标签与惩罚项，不再占常驻权重。
+  scoreKeys: Object.freeze(['cost', 'coldStart', 'compute', 'reliability']),
   // 选机偏好的底层权重。面板直接读这份数据画权重构成，不在组件里复制数字。
   preferenceWeights: Object.freeze({
     budget: Object.freeze({
-      cost: 0.52,
-      coldStart: 0.16,
-      compute: 0.14,
+      cost: 0.56,
+      coldStart: 0.18,
+      compute: 0.16,
       reliability: 0.1,
-      storage: 0.08,
     }),
     balanced: Object.freeze({
-      cost: 0.38,
-      coldStart: 0.24,
-      compute: 0.22,
+      cost: 0.4,
+      coldStart: 0.26,
+      compute: 0.24,
       reliability: 0.1,
-      storage: 0.06,
     }),
     fast: Object.freeze({
       cost: 0.18,
-      coldStart: 0.32,
-      compute: 0.36,
+      coldStart: 0.34,
+      compute: 0.38,
       reliability: 0.1,
-      storage: 0.04,
     }),
   }),
-  // 预计使用方式 → 摊薄一次性冷启/流量费的期望小时数。
+  // 预计使用方式 → 摊薄一次性冷启/流量费的期望小时数与权重倍率（前后端同源）。
   sessionModeHours: Object.freeze({ quick: 0.35, standard: 1, heavy: 2.5 }),
   defaultGpuCandidates: Object.freeze([
     'RTX 3090',
@@ -1352,6 +1350,11 @@ export const VAST = Object.freeze({
     'ghcr.io/nanxfu/aigc-worker@sha256:679870fa8e5c922f20f6661af9fae97029a0cde21deefa0dc2806dcd1be29f5a',
   workerPort: 8765,
   instanceIdPattern: /^[0-9]+$/,
+  sessionModeMultipliers: Object.freeze({
+    quick: Object.freeze({ coldStart: 1.4, reliability: 0.9 }),
+    standard: Object.freeze({ coldStart: 1, reliability: 1 }),
+    heavy: Object.freeze({ coldStart: 0.6, reliability: 1.35 }),
+  }),
   // 抢单回退：首选主机创建失败（被抢 / 校验失败）时依次尝试 Top-K，最多尝试台数。
   createAttempts: 4,
   // 单次库存查询拉取上限（按 dph_total 升序后交给选机内核）。

@@ -868,6 +868,16 @@
   gap: 6px;
 }
 
+.ofs-vast .ofs-settings-options.is-trio {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 440px) {
+  .ofs-vast .ofs-settings-options.is-trio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .ofs-vast .ofs-settings-option {
   /* 英文档位标签更长：允许折行，胶囊随文字长高，不把 "Speed first" 挤出边界。 */
   height: auto;
@@ -875,6 +885,16 @@
   padding: 5px 11px;
   line-height: 1.3;
   white-space: normal;
+}
+
+.ofs-vast .ofs-settings-option.is-stacked {
+  min-height: 48px;
+  padding: 7px 10px;
+  gap: 2px;
+}
+
+.ofs-vast .ofs-settings-option-hint {
+  font-variant-numeric: tabular-nums;
 }
 
 .ofs-vast a.ofs-settings-text-btn {
@@ -908,11 +928,31 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 五维权重构成：一口气读出「这台机器为什么被排在前面」。 */
+/* 生效四维权重：由「选机偏好」与「预计使用方式」共同决定，实时反映真实打分口径。 */
 .ofs-vast-weights {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  margin-top: 2px;
+  padding: 9px 10px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 10px;
+  background: var(--ofs-sunken);
+}
+
+.ofs-vast-weights-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-vast-weights-head .ofs-vast-readout {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ofs-ink-2);
 }
 
 .ofs-vast-segbar {
@@ -939,20 +979,17 @@
   --seg: var(--ofs-ink);
 }
 .ofs-vast [data-k="coldStart"] {
-  --seg: color-mix(in oklab, var(--ofs-ink) 68%, transparent);
+  --seg: color-mix(in oklab, var(--ofs-ink) 66%, transparent);
 }
 .ofs-vast [data-k="compute"] {
-  --seg: color-mix(in oklab, var(--ofs-ink) 46%, transparent);
+  --seg: color-mix(in oklab, var(--ofs-ink) 40%, transparent);
 }
 .ofs-vast [data-k="reliability"] {
-  --seg: color-mix(in oklab, var(--ofs-ink) 31%, transparent);
-}
-.ofs-vast [data-k="storage"] {
   --seg: color-mix(in oklab, var(--ofs-ink) 20%, transparent);
 }
 
-.ofs-vast [data-k="storage"].ofs-vast-segbar-part,
-.ofs-vast [data-k="storage"].ofs-vast-swatch {
+.ofs-vast [data-k="reliability"].ofs-vast-segbar-part,
+.ofs-vast [data-k="reliability"].ofs-vast-swatch {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ofs-ink) 14%, transparent);
 }
 
@@ -987,53 +1024,6 @@
   background: var(--seg, var(--ofs-ink-3));
 }
 
-/* 使用方式：时长标尺，三档就落在各自的期望小时数上。 */
-.ofs-vast-rail {
-  position: relative;
-  height: 12px;
-  margin: 1px 4px 0;
-}
-
-.ofs-vast-rail-track,
-.ofs-vast-rail-fill {
-  position: absolute;
-  top: 5px;
-  left: 0;
-  height: 2px;
-  border-radius: 2px;
-}
-
-.ofs-vast-rail-track {
-  right: 0;
-  background: var(--ofs-hairline);
-}
-
-.ofs-vast-rail-fill {
-  background: var(--ofs-ink-3);
-  transition: width 260ms var(--ofs-ease-out);
-}
-
-.ofs-vast-rail-tick {
-  position: absolute;
-  top: 2px;
-  width: 2px;
-  height: 8px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--ofs-ink-4);
-  transition:
-    background-color 180ms ease,
-    height 180ms ease,
-    top 180ms ease;
-}
-
-.ofs-vast-rail-tick.is-on {
-  top: 0;
-  height: 12px;
-  width: 3px;
-  margin-left: -1.5px;
-  background: var(--ofs-ink);
-}
 
 /* 预算：与主工作台同款的自定义滑块，下方严格同轴叠出候选价点阵与标尺端点。 */
 .ofs-vast-budget {

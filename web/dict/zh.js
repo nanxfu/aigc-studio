@@ -692,6 +692,7 @@ export const zh = {
     '请在设置 → 算力来源 → SaladCloud 中填写 API Key 与组织，并测试连接。',
   'studio.compute.vast.apiKey': 'Vast 凭据',
   'studio.compute.vast.budget': '小时预算',
+  'studio.compute.vast.sessionMode': '本次预计时长',
   'studio.compute.vast.openSettings': '配置 Vast.ai',
   'studio.compute.vast.configureHint':
     '请在设置 → 算力来源 → Vast.ai 中填写 API Key，调整偏好与预算后实时试算。',
@@ -1598,19 +1599,27 @@ export const zh = {
   'studio.settings.vast.keyHint': 'Key 仅保存在本机加密凭据文件，不会进入设置快照或日志。',
   'studio.settings.vast.preference': '选机偏好',
   'studio.settings.vast.preferenceTip':
-    '决定综合评分里成本、冷启、算力与存储的权重；底层安全护栏（CUDA / 显存 / 流量费熔断）不可调。',
+    '设定成本、冷启、算力与稳定性的基础权重及理想带宽门槛，并与下方预计时长合并生效；底层安全护栏不可调。',
   'studio.settings.vast.preference.budget': '省钱优先',
+  'studio.settings.vast.preference.budget.hint': '单次总账最低',
   'studio.settings.vast.preference.balanced': '均衡',
+  'studio.settings.vast.preference.balanced.hint': '总账与速度平衡',
   'studio.settings.vast.preference.fast': '速度优先',
+  'studio.settings.vast.preference.fast.hint': '快冷启高算力',
   'studio.settings.vast.recommended': '推荐',
   'studio.settings.vast.sessionMode': '预计使用方式',
   'studio.settings.vast.sessionModeTip':
-    '决定一次性冷启与流量费如何摊入等效小时成本：短测会把下载费放大，重度连跑则更看重稳定性与磁盘费。',
+    '决定一次性下载费的摊销时长并动态调整冷启与稳定性权重：短测更怕慢冷启，重度连跑更看重长时稳定与小时单价。',
   'studio.settings.vast.sessionMode.quick': '短测几张',
+  'studio.settings.vast.sessionMode.quick.hint': '~20 分钟',
   'studio.settings.vast.sessionMode.standard': '常规创作',
+  'studio.settings.vast.sessionMode.standard.hint': '约 1 小时',
   'studio.settings.vast.sessionMode.heavy': '重度连跑',
+  'studio.settings.vast.sessionMode.heavy.hint': '2.5 小时+',
+  'studio.settings.vast.effectiveWeights': '当前生效权重',
+  'studio.settings.vast.amortize': '按 {duration} 摊销',
   'studio.settings.vast.sessionModeHint':
-    '短测（~20 分钟）会把一次性下载费放大近 3 倍；常规约 1 小时；重度连跑按 2.5 小时摊销。',
+    '短测会放大冷启与下载费占比；长跑会摊薄下载费并提高稳定性权重（启动前也可在顶栏算力弹层直接切换）。',
   'studio.settings.vast.budget': '小时预算上限',
   'studio.settings.vast.budgetTip': '严格守住这个小时价上限；空池时会反推最小可命中预算。',
   'studio.settings.vast.budgetHint':

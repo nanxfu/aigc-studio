@@ -57,35 +57,48 @@ function clampPercent(value) {
 }
 
 /**
- * 五维权重 → 构成条片段。
- * 权重之和为 1，这里直接放大成百分比；数据来自 contract，不在组件里复制数字。
+ * 生效四维权重：由「选机偏好」基础权重与「预计使用方式」倍率共同决定，
+ * 与 server/providers/vast-host-selector.js 的 rankPool 保持完全同源。
  */
-function weightSegments(preference) {
-  const weights =
+function effectiveWeights(preference, sessionMode) {
+  const base =
     VAST.preferenceWeights[preference] ?? VAST.preferenceWeights[VAST.defaultPreference]
-  const total = WEIGHT_KEYS.reduce((sum, key) => sum + (Number(weights[key]) || 0), 0) || 1
+  const mult =
+    VAST.sessionModeMultipliers[sessionMode] ??
+    VAST.sessionModeMultipliers[VAST.defaultSessionMode]
+  const raw = {
+    cost: Number(base.cost) || 0,
+    coldStart: (Number(base.coldStart) || 0) * (Number(mult.coldStart) || 1),
+    compute: Number(base.compute) || 0,
+    reliability: (Number(base.reliability) || 0) * (Number(mult.reliability) || 1),
+  }
+  const total = WEIGHT_KEYS.reduce((sum, key) => sum + raw[key], 0) || 1
+  return Object.fromEntries(WEIGHT_KEYS.map((key) => [key, raw[key] / total]))
+}
+
+/** 五维生效权重 → 构成条片段（百分比）。 */
+function weightSegments(preference, sessionMode) {
+  const weights = effectiveWeights(preference, sessionMode)
   return WEIGHT_KEYS.map((key) => ({
     key,
-    share: ((Number(weights[key]) || 0) / total) * 100,
+    share: weights[key] * 100,
   }))
 }
 
 /**
  * 候选分数 → 各维度对总分的贡献占比。
  *
- * 选机内核把每个维度归一化成 0~100 分再乘权重求和；这里用同一份权重把
- * `breakdown` 还原成「谁把分数抬上去的」。缺 breakdown 时返回空数组，
- * 卡片会退化成纯读数，不画假数据。
+ * 选机内核把每个维度归一化成 0~100 分再乘生效权重求和；这里用同一份生效权重
+ * 还原「谁把分数抬上去的」。缺 breakdown 时返回空数组，避免画假数据。
  */
-function scoreSegments(item, preference) {
+function scoreSegments(item, preference, sessionMode) {
   const breakdown = item && item.breakdown
   if (!breakdown || typeof breakdown !== 'object') return []
-  const weights =
-    VAST.preferenceWeights[preference] ?? VAST.preferenceWeights[VAST.defaultPreference]
+  const weights = effectiveWeights(preference, sessionMode)
   const parts = WEIGHT_KEYS.map((key) => {
     const dimension = Number(breakdown[key])
     if (!Number.isFinite(dimension)) return null
-    return { key, points: (dimension / 100) * (Number(weights[key]) || 0) }
+    return { key, points: (dimension / 100) * (weights[key] || 0) }
   }).filter(Boolean)
   const total = parts.reduce((sum, part) => sum + part.points, 0)
   if (!parts.length || total <= 0) return []
@@ -139,13 +152,11 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
   const hint = preview && preview.hint ? preview.hint : null
   const candidates = previewOk && Array.isArray(preview.candidates) ? preview.candidates : []
   const weightOf = (key) => t(`studio.settings.vast.weight.${key}`)
-  const segments = weightSegments(form.preference)
+  const segments = weightSegments(form.preference, form.sessionMode)
+  const previewPreference = preview?.options?.preference ?? form.preference
+  const previewSessionMode = preview?.options?.sessionMode ?? form.sessionMode
   const sessionHours =
     VAST.sessionModeHours[form.sessionMode] ?? VAST.sessionModeHours[VAST.defaultSessionMode]
-  const sessionCeiling = Math.max(
-    ...SESSION_MODE_IDS.map((id) => Number(VAST.sessionModeHours[id]) || 0),
-    1,
-  )
 
   // 滑块与候选价点阵共用同一条 [minHourlyBudget, scaleMax] 线性标尺，确保旋钮与价位刻度严丝合缝。
   const priceDots = candidates
@@ -219,14 +230,14 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
           </div>
         </div>
         <div
-          className="ofs-settings-options"
+          className="ofs-settings-options is-grid is-trio"
           role="radiogroup"
           aria-label={t('studio.settings.vast.preference')}
         >
           {PREFERENCE_IDS.map((id) => (
             <label
               key={id}
-              className={`ofs-settings-option${form.preference === id ? ' is-on' : ''}`}
+              className={`ofs-settings-option is-stacked${form.preference === id ? ' is-on' : ''}`}
             >
               <input
                 type="radio"
@@ -235,16 +246,64 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
                 checked={form.preference === id}
                 onChange={() => onPatch({ preference: id })}
               />
-              <span>{t(`studio.settings.vast.preference.${id}`)}</span>
-              {id === VAST.defaultPreference ? (
-                <span className="ofs-settings-block-badge">
-                  {t('studio.settings.vast.recommended')}
-                </span>
-              ) : null}
+              <span className="ofs-settings-option-title">
+                <span>{t(`studio.settings.vast.preference.${id}`)}</span>
+                {id === VAST.defaultPreference ? (
+                  <span className="ofs-settings-block-badge">
+                    {t('studio.settings.vast.recommended')}
+                  </span>
+                ) : null}
+              </span>
+              <span className="ofs-settings-option-hint">
+                {t(`studio.settings.vast.preference.${id}.hint`)}
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
+
+      <section className="ofs-vast-block">
+        <div className="ofs-settings-label-row">
+          <div className="ofs-settings-inline">
+            <span className="ofs-settings-label">{t('studio.settings.vast.sessionMode')}</span>
+            <Tooltip text={t('studio.settings.vast.sessionModeTip')} side="bottom" />
+          </div>
+        </div>
+        <div
+          className="ofs-settings-options is-grid is-trio"
+          role="radiogroup"
+          aria-label={t('studio.settings.vast.sessionMode')}
+        >
+          {SESSION_MODE_IDS.map((id) => (
+            <label
+              key={id}
+              className={`ofs-settings-option is-stacked${form.sessionMode === id ? ' is-on' : ''}`}
+            >
+              <input
+                type="radio"
+                name="ofs-vast-session"
+                value={id}
+                checked={form.sessionMode === id}
+                onChange={() => onPatch({ sessionMode: id })}
+              />
+              <span className="ofs-settings-option-title">
+                <span>{t(`studio.settings.vast.sessionMode.${id}`)}</span>
+              </span>
+              <span className="ofs-settings-option-hint">
+                {t(`studio.settings.vast.sessionMode.${id}.hint`)}
+              </span>
             </label>
           ))}
         </div>
         <div className="ofs-vast-weights">
+          <div className="ofs-vast-weights-head">
+            <span>{t('studio.settings.vast.effectiveWeights')}</span>
+            <span className="ofs-vast-readout">
+              {formatText(t('studio.settings.vast.amortize'), {
+                duration: hoursText(t, sessionHours),
+              })}
+            </span>
+          </div>
           <SegmentBar segments={segments} labelOf={weightOf} className="is-weights" />
           <ul className="ofs-vast-legend">
             {segments.map((segment) => (
@@ -255,54 +314,6 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
               </li>
             ))}
           </ul>
-        </div>
-      </section>
-
-      <section className="ofs-vast-block">
-        <div className="ofs-settings-label-row">
-          <div className="ofs-settings-inline">
-            <span className="ofs-settings-label">{t('studio.settings.vast.sessionMode')}</span>
-            <Tooltip text={t('studio.settings.vast.sessionModeTip')} side="bottom" />
-          </div>
-          <span className="ofs-vast-readout">{hoursText(t, sessionHours)}</span>
-        </div>
-        <div
-          className="ofs-settings-options"
-          role="radiogroup"
-          aria-label={t('studio.settings.vast.sessionMode')}
-        >
-          {SESSION_MODE_IDS.map((id) => (
-            <label
-              key={id}
-              className={`ofs-settings-option${form.sessionMode === id ? ' is-on' : ''}`}
-            >
-              <input
-                type="radio"
-                name="ofs-vast-session"
-                value={id}
-                checked={form.sessionMode === id}
-                onChange={() => onPatch({ sessionMode: id })}
-              />
-              <span>{t(`studio.settings.vast.sessionMode.${id}`)}</span>
-            </label>
-          ))}
-        </div>
-        <div className="ofs-vast-rail" aria-hidden="true">
-          <div className="ofs-vast-rail-track" />
-          <div
-            className="ofs-vast-rail-fill"
-            style={{ width: `${clampPercent((sessionHours / sessionCeiling) * 100)}%` }}
-          />
-          {SESSION_MODE_IDS.map((id) => {
-            const hours = Number(VAST.sessionModeHours[id]) || 0
-            return (
-              <span
-                key={id}
-                className={`ofs-vast-rail-tick${form.sessionMode === id ? ' is-on' : ''}`}
-                style={{ left: `${clampPercent((hours / sessionCeiling) * 100)}%` }}
-              />
-            )
-          })}
         </div>
         <p className="ofs-settings-muted">{t('studio.settings.vast.sessionModeHint')}</p>
       </section>
@@ -418,7 +429,7 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
 
           <ul className="ofs-vast-candidates">
             {candidates.map((item, index) => {
-              const composition = scoreSegments(item, form.preference)
+              const composition = scoreSegments(item, previewPreference, previewSessionMode)
               const split = costSplit(item.estimate)
               return (
                 <li

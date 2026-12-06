@@ -786,6 +786,7 @@ export const en = {
     'Add the API key and organization under Settings → Compute source → SaladCloud, then test the connection.',
   'studio.compute.vast.apiKey': 'Vast credentials',
   'studio.compute.vast.budget': 'Hourly budget',
+  'studio.compute.vast.sessionMode': 'Session length',
   'studio.compute.vast.openSettings': 'Configure Vast.ai',
   'studio.compute.vast.configureHint':
     'Add the API key under Settings → Compute source → Vast.ai, then tune the preference and budget and run a live estimate.',
@@ -1742,19 +1743,27 @@ export const en = {
     'The key stays in the local encrypted credential file; it never enters settings snapshots or logs.',
   'studio.settings.vast.preference': 'Host preference',
   'studio.settings.vast.preferenceTip':
-    'Sets how cost, cold start, compute, and storage weigh in the score; the underlying safety gates (CUDA / VRAM / ingress-cost breaker) stay fixed.',
+    'Sets base weights for cost, cold start, compute, and reliability plus target bandwidth, combined with session length below; safety gates stay fixed.',
   'studio.settings.vast.preference.budget': 'Budget first',
+  'studio.settings.vast.preference.budget.hint': 'Lowest session total',
   'studio.settings.vast.preference.balanced': 'Balanced',
+  'studio.settings.vast.preference.balanced.hint': 'Cost & speed balance',
   'studio.settings.vast.preference.fast': 'Speed first',
+  'studio.settings.vast.preference.fast.hint': 'Fast boot & compute',
   'studio.settings.vast.recommended': 'Recommended',
   'studio.settings.vast.sessionMode': 'Planned session length',
   'studio.settings.vast.sessionModeTip':
-    'Decides how the one-time cold start and ingress fee amortize into the effective hourly cost: short tests magnify downloads, long runs favor stability and disk cost.',
+    'Sets the amortization window for one-time ingress fees and shifts cold-start vs. reliability weights: short tests favor fast cold starts, long runs favor stability and lower hourly rates.',
   'studio.settings.vast.sessionMode.quick': 'Quick test',
+  'studio.settings.vast.sessionMode.quick.hint': '~20 min',
   'studio.settings.vast.sessionMode.standard': 'Regular',
+  'studio.settings.vast.sessionMode.standard.hint': '~1 hr',
   'studio.settings.vast.sessionMode.heavy': 'Heavy run',
+  'studio.settings.vast.sessionMode.heavy.hint': '2.5 hr+',
+  'studio.settings.vast.effectiveWeights': 'Effective weights',
+  'studio.settings.vast.amortize': '{duration} amortization',
   'studio.settings.vast.sessionModeHint':
-    'A quick test (~20 min) multiplies the one-time download fee by nearly 3x; regular is about 1 hour; heavy amortizes over 2.5 hours.',
+    'Short sessions amplify cold-start and ingress fees; longer runs amortize them and raise reliability weight (also switchable from the top-bar compute popover before launch).',
   'studio.settings.vast.budget': 'Hourly budget cap',
   'studio.settings.vast.budgetTip':
     'Strictly caps the hourly price; when the pool is empty the app suggests the minimum budget that would match.',

@@ -50,11 +50,11 @@ $$
 
 根据用户选择的预计使用方式 `sessionMode` 确定摊销时长 $H_{\text{expected}}$：
 
-| `sessionMode` | 语义 | $H_{\text{expected}}$ | 冷启权重倍率 | 存储权重倍率 |
+| `sessionMode` | 语义 | $H_{\text{expected}}$ | 冷启权重倍率 | 稳定性权重倍率 |
 | :--- | :--- | ---: | ---: | ---: |
-| `quick` | 短测几张（~20 分钟） | `0.35 h` | `1.35` | `0.50` |
+| `quick` | 短测几张（~20 分钟） | `0.35 h` | `1.40` | `0.90` |
 | `standard` | 常规创作（~1 小时，默认） | `1.00 h` | `1.00` | `1.00` |
-| `heavy` | 重度连跑（2 小时+） | `2.50 h` | `0.65` | `1.40` |
+| `heavy` | 重度连跑（2 小时+） | `2.50 h` | `0.60` | `1.35` |
 
 **单次会话有效成本（核心防膨胀指标）**与**等效小时成本**定义为：
 
@@ -84,8 +84,8 @@ $$
 H_{\text{breakeven}} = \frac{C_{\text{rebuild}}}{C_{\text{stop/h}}} \quad (\text{小时})
 $$
 
-- 当 `storage_cost > $0.35/GB/月`（`storageTrapThresholdPerGbMonth`）时，候选卡片自动打上 `停机盘费偏高` 标签，并在评分中压低存储分。
-- 预计离开时长超过 $H_{\text{breakeven}}$ 时，直接销毁实例比停机保盘更划算。
+- 当 `storage_cost > $0.35/GB/月`（`storageTrapThresholdPerGbMonth`）时，候选卡片自动打上 `停机盘费偏高` 标签，并在总分中施加 `2–8` 分的风险扣分。
+- AIGC Studio 的 Vast 生命周期退出一律 `DELETE` 销毁、不停留 `stop` 留盘；运行期磁盘费已通过 `allocated_storage` 计入 `dph_total`，因此正常盘费不单独占常驻权重。$H_{\text{breakeven}}$ 保留在 `estimate` 中供探针与成本复盘参考。
 
 ---
 
@@ -118,21 +118,21 @@ $$
 
 ---
 
-## 4. 多因子综合打分公式（0–100 分）
+## 4. 四维综合打分公式（0–100 分）
 
 通过硬门禁与预算筛选的候选池，按 `host_id` 去重输出 Top-K（默认 5）抢单队列。总分计算为：
 
 $$
-S = 100 \times \left(w_{\text{cost}} S_{\text{cost}} + w_{\text{cold}} S_{\text{cold}} + w_{\text{compute}} S_{\text{compute}} + w_{\text{rel}} S_{\text{rel}} + w_{\text{storage}} S_{\text{storage}}\right)
+S = \text{clamp}\left(100 \times \left(w_{\text{cost}} S_{\text{cost}} + w_{\text{cold}} S_{\text{cold}} + w_{\text{compute}} S_{\text{compute}} + w_{\text{rel}} S_{\text{rel}}\right) - P_{\text{storage}},\ 0,\ 100\right)
 $$
 
-其中基础权重由 `preference` 决定，`coldStart` 与 `storage` 再乘以 `sessionMode` 倍率后归一化：
+其中基础权重由 `preference` 决定，`coldStart` 与 `reliability` 再乘以 `sessionMode` 倍率（前后端共享 `VAST.sessionModeMultipliers`）后归一化：
 
-| 偏好档位 | 成本 `cost` | 冷启 `coldStart` | 算力 `compute` | 可靠性 `reliability` | 存储 `storage` |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| `budget`（省钱优先） | `0.52` | `0.16` | `0.14` | `0.10` | `0.08` |
-| `balanced`（均衡，默认） | `0.38` | `0.24` | `0.22` | `0.10` | `0.06` |
-| `fast`（速度优先） | `0.18` | `0.32` | `0.36` | `0.10` | `0.04` |
+| 偏好档位 | 成本 `cost` | 冷启 `coldStart` | 算力 `compute` | 可靠性 `reliability` |
+| :--- | ---: | ---: | ---: | ---: |
+| `budget`（省钱优先） | `0.56` | `0.18` | `0.16` | `0.10` |
+| `balanced`（均衡，默认） | `0.40` | `0.26` | `0.24` | `0.10` |
+| `fast`（速度优先） | `0.18` | `0.34` | `0.38` | `0.10` |
 
 各归一化子分（均在 $[0, 1]$）：
 
@@ -142,7 +142,7 @@ $$
   $$S_{\text{cold}} = \text{clamp}\left(1 - \frac{\max(0,\ T_{\text{cold}} - 60)}{840},\ 0,\ 1\right)$$
 - **算力分 $S_{\text{compute}}$**：按池内最高 `dlperf` 归一化；当模型需要 `cpuOffload` 且该卡显存 `>= 40 GB`（如 48G 卡可关闭 Offload）时额外 `+0.25`。
 - **可靠性分 $S_{\text{rel}}$**：`reliability` 在 `[0.95, 1.00]` 线性映射到 `[0, 0.85]`，若存在直连端口（`direct_port_count >= 1`）加 `0.12`，命中偏好国家加 `0.10`。
-- **存储分 $S_{\text{storage}}$**：`storage_cost <= $0.35/GB/月` 时为 $\text{clamp}(1 - \text{storage\_cost}/0.5,\ 0.3,\ 1)$；超过 `$0.35/GB/月` 则惩罚至 $[0,\ 0.25]$。
+- **异常高盘费惩罚 $P_{\text{storage}}$**：`storage_cost <= $0.35/GB/月` 时为 `0`；超过 `$0.35/GB/月` 时施加 $\text{clamp}((\text{storage\_cost} - 0.35) \times 15,\ 2,\ 8)$ 分惩罚并标注 `停机盘费偏高`。
 
 ---
 
@@ -151,7 +151,7 @@ $$
 - [x] **选机内核与纯函数测试**：`server/providers/vast-host-selector.js`、`test/vast-host-selector.mjs`（8 项离线回归通过）
 - [x] **只读预览接口与实时探针**：`POST /api/vast/preview`（`server/routes/vast.js`）、`tools/probes/vast_selector_probe.mjs`
 - [x] **正式 Provider 接入**：`PROVIDERS.vast`（worker / owned / pendingCleanup）+ `server/providers/index.js` 注册；`server/providers/vast.js` 实现 Top-K 抢单回退、`PUT /asks/{id}/` 创建、`GET /instances/{id}/` 轮询、本机临时 Ed25519 密钥 + `ssh -L` 隧道会合、`DELETE /instances/{id}/` 销毁、运行时黑名单冷却与待清理补销毁（`test/vast-provider.mjs` 8 项离线回归）
-- [x] **设置页 UI 集成**：`web/studio/settings/SettingsVastSection.jsx` 接入 `POST /api/vast/preview`，暴露 `preference` / `maxHourlyBudget` / `sessionMode` 三维调节与空池预算提示；`test/check-client-vast.mjs` 覆盖渲染 / 试算 / 保存（5 项回归）
+- [x] **设置页与顶栏弹层 UI 集成**：`web/studio/settings/SettingsVastSection.jsx` 接入 `POST /api/vast/preview`，展示 `preference` / `sessionMode` 实时联动生效的四维权重条与预算滑块；`web/studio/ComputePopover.jsx` 提供启动前「本次预计时长」快捷切换
 
 ### 5.1 待补跑：真机（付费）验收
 

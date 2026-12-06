@@ -1,6 +1,6 @@
 /** 来源保存串行化，所有执行入口等待同一份保存结果。 */
 import React from 'react'
-import { SETTINGS } from '../../../shared/contract.js'
+import { SETTINGS, VAST } from '../../../shared/contract.js'
 import { saveSettings } from '../../api/resources.js'
 
 export function useProviderSelection({ host, ui, alive }) {
@@ -55,5 +55,31 @@ export function useProviderSelection({ host, ui, alive }) {
     return provider
   }
 
-  return { switchProvider, waitForProvider, saving }
+  async function setVastSessionMode(target) {
+    if (!VAST.sessionModeIds.includes(target)) return false
+    const latest = latestRef.current
+    const prevMode = latest.host.state?.vast?.sessionMode || VAST.defaultSessionMode
+    if (target === prevMode) return true
+    latest.host.mutate((prev) =>
+      prev && prev.vast ? { ...prev, vast: { ...prev.vast, sessionMode: target } } : prev,
+    )
+    setSaving(true)
+    try {
+      const result = await latest.alive(saveSettings({ vast: { sessionMode: target } }))
+      if (!result) return false
+      if (!result.ok) {
+        latestRef.current.host.mutate((prev) =>
+          prev && prev.vast ? { ...prev, vast: { ...prev.vast, sessionMode: prevMode } } : prev,
+        )
+        latestRef.current.ui.fail(result.code, result.message)
+        return false
+      }
+      await latestRef.current.host.refresh()
+      return true
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return { switchProvider, waitForProvider, setVastSessionMode, saving }
 }

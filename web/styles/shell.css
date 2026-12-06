@@ -973,6 +973,77 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* Vast 启动前会话时长快捷切换：与算力切换同源的轻量化三等分段选。 */
+.ofs-compute-vast-session {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 4px;
+}
+
+.ofs-compute-vast-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ofs-compute-vast-mode {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  padding: 5px 4px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-action);
+  background: transparent;
+  color: var(--ofs-ink-2);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.ofs-compute-vast-mode small {
+  color: var(--ofs-ink-3);
+  font-size: 10px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-compute-vast-mode:hover:not(:disabled) {
+  border-color: var(--ofs-accent-soft-border);
+  color: var(--ofs-ink);
+}
+
+.ofs-compute-vast-mode.is-on {
+  border-color: var(--ofs-accent);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+  font-weight: 600;
+}
+
+.ofs-compute-vast-mode.is-on small {
+  color: var(--ofs-ink-2);
+}
+
+.ofs-compute-vast-mode:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-compute-vast-mode:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .ofs-compute-switch-item {
   appearance: none;
   flex: 1 1 88px;

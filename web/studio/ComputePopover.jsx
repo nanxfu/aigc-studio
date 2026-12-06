@@ -8,7 +8,7 @@
 
 import React from 'react'
 
-import { SETTINGS } from '../../shared/contract.js'
+import { SETTINGS, VAST } from '../../shared/contract.js'
 import { Tooltip } from '../components/Tooltip.jsx'
 import { useNow } from '../hooks/useNow.js'
 import { formatDuration, formatSeconds, formatText } from '../logic/format.js'
@@ -614,6 +614,41 @@ export function ComputePopover(props) {
           </div>
         ) : null}
       </div> : null}
+
+      {/* 2.8 Vast 启动前快捷切换本次预计时长：会话级预期放在启动必经路径，无需绕去设置 */}
+      {isVast && vast?.hasApiKey ? (
+        <div
+          className="ofs-compute-vast-session"
+          role="radiogroup"
+          aria-label={t('studio.compute.vast.sessionMode')}
+        >
+          <span className="ofs-compute-switch-title">{t('studio.compute.vast.sessionMode')}</span>
+          <div className="ofs-compute-vast-modes">
+            {VAST.sessionModeIds.map((id) => {
+              const currentMode = vast?.sessionMode || VAST.defaultSessionMode
+              const selected = id === currentMode
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected ? 'true' : 'false'}
+                  className={`ofs-compute-vast-mode${selected ? ' is-on' : ''}`}
+                  disabled={
+                    Boolean(busy) ||
+                    !status.canStart ||
+                    typeof props.onChangeVastSessionMode !== 'function'
+                  }
+                  onClick={() => props.onChangeVastSessionMode?.(id)}
+                >
+                  <span>{t(`studio.settings.vast.sessionMode.${id}`)}</span>
+                  <small>{t(`studio.settings.vast.sessionMode.${id}.hint`)}</small>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {/* 3. 环境检查：通过就一行结论，没过只列没过的项 */}
       <div className="ofs-compute-check">
