@@ -56,7 +56,8 @@ export const RECOMMENDED_MODELS = Object.freeze({
     { id: 'deepseek-ai/DeepSeek-R1', name: 'DeepSeek R1（硅基流动）', reasoning: true },
     { id: 'Qwen/Qwen2.5-72B-Instruct', name: 'Qwen2.5 72B Instruct' },
     { id: 'Qwen/Qwen3-235B-A22B-Instruct-2507', name: 'Qwen3 235B A22B', reasoning: true },
-    { id: 'THUDM/GLM-4.1V-9B-Thinking', name: 'GLM-4.1V 9B Thinking', reasoning: true, vision: true },
+    { id: 'Qwen/Qwen3-VL-8B-Instruct', name: 'Qwen3-VL 8B Instruct', vision: true },
+    { id: 'Qwen/Qwen3-VL-32B-Instruct', name: 'Qwen3-VL 32B Instruct', vision: true },
   ],
   modelscope: [
     { id: 'Qwen/Qwen3.5-35B-A3B', name: 'Qwen3.5 35B A3B（魔搭）' },

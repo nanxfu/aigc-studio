@@ -15,6 +15,7 @@ import {
   createIdleAutoStopWatchdog,
   planOfflineBatch,
 } from '../shared/offline-batch.js'
+import { JobQueue } from '../server/jobs/queue.js'
 
 const tests = []
 function test(name, fn) {
@@ -130,6 +131,52 @@ test('createIdleAutoStopWatchdog cancels countdown when busy and triggers stop a
   assert.equal(watchdog.checkNow(), true)
   assert.ok(stopped && stopped.idleMs === 180_000)
   assert.equal(watchdog.status().state, 'stopped')
+})
+
+test('JobQueue control(auto-stop-idle) arms watchdog and invokes session.stop() after idle expiry', () => {
+  let fakeNow = 5000
+  let stopCalled = 0
+  let scheduledCb = null
+  const queue = new JobQueue({
+    ctx: { get: () => null },
+    session: {
+      stop: async () => {
+        stopCalled += 1
+      },
+    },
+    defaultPreset: () => ({ id: 'sdxl-base' }),
+    options: {
+      persistence: false,
+      now: () => fakeNow,
+      setTimer: (fn) => {
+        scheduledCb = fn
+        return 42
+      },
+      clearTimer: () => {
+        scheduledCb = null
+      },
+    },
+  })
+
+  try {
+    const offStats = queue.queueStats()
+    assert.equal(offStats.idleAutoStop.enabled, false)
+    assert.equal(offStats.batchPlan, null)
+
+    const res = queue.control({ action: 'auto-stop-idle', enabled: true, idleTimeoutSec: 180 })
+    assert.equal(res.ok, true)
+    assert.equal(res.queue.idleAutoStop.enabled, true)
+    assert.equal(res.queue.idleAutoStop.timeoutMs, 180_000)
+    assert.equal(res.queue.idleAutoStop.state, 'idle_countdown')
+    assert.equal(typeof scheduledCb, 'function')
+
+    fakeNow += 180_000
+    scheduledCb()
+    assert.equal(stopCalled, 1)
+    assert.equal(queue.queueStats().idleAutoStop.state, 'stopped')
+  } finally {
+    queue.dispose()
+  }
 })
 
 let passed = 0

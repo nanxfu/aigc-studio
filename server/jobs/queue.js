@@ -12,6 +12,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 import { TIMEOUTS } from '../../shared/contract.js'
+import { clampIdleAutoStopMs, createIdleAutoStopWatchdog, planOfflineBatch } from '../../shared/offline-batch.js'
 import { createLogger } from '../log.js'
 import { runtimePlanIdentity } from '../runtime-plans.js'
 import { QueueControls } from './controls.js'
@@ -51,6 +52,9 @@ export class JobQueue extends QueueControls {
     this.previousByLane = new Map()
     this.paused = false
     this.affinityBatching = true
+    this.autoStopOnIdle = options.autoStopOnIdle === true
+    this.idleAutoStopMs = clampIdleAutoStopMs(options.idleAutoStopMs)
+    this.idleWatchdog = null
     this.recoverableCount = 0
     this.retryTimers = new Set()
     this.disposed = false
@@ -97,10 +101,73 @@ export class JobQueue extends QueueControls {
     return null
   }
 
+  setAutoStopOnIdle(enabled, idleTimeoutSec) {
+    this.autoStopOnIdle = Boolean(enabled)
+    if (Number.isFinite(Number(idleTimeoutSec)) && Number(idleTimeoutSec) > 0) {
+      this.idleAutoStopMs = clampIdleAutoStopMs(Number(idleTimeoutSec) * 1000)
+    }
+    this.idleWatchdog?.cancel()
+    this.idleWatchdog = null
+    this.syncIdleAutoStop()
+  }
+
+  syncIdleAutoStop() {
+    if (!this.autoStopOnIdle || this.disposed) {
+      this.idleWatchdog?.cancel()
+      this.idleWatchdog = null
+      return
+    }
+    if (!this.idleWatchdog) {
+      this.idleWatchdog = createIdleAutoStopWatchdog({
+        idleTimeoutMs: this.idleAutoStopMs,
+        now: this.options.now,
+        setTimer: this.options.setTimer,
+        clearTimer: this.options.clearTimer,
+        onIdleStop: ({ idleMs }) => {
+          log.info(`idle_auto_stop triggered idleMs=${idleMs}`)
+          if (typeof this.options.onIdleAutoStop === 'function') {
+            void Promise.resolve(this.options.onIdleAutoStop({ idleMs })).catch(() => {})
+          } else if (typeof this.primarySession?.stop === 'function') {
+            void Promise.resolve(this.primarySession.stop()).catch(() => {})
+          }
+        },
+      })
+    }
+    const hasActive = Boolean(this.running) || this.pending.length > 0
+    if (hasActive || this.paused) {
+      this.idleWatchdog.markBusy()
+    } else {
+      this.idleWatchdog.markIdle()
+    }
+  }
+
   queueStats() {
+    const activeJobs = [
+      ...Object.keys(LANE_CONCURRENCY).flatMap(lane => [...this.runningByLane.get(lane)]),
+      ...this.pending,
+    ]
+    const batchPlan = activeJobs.length > 0
+      ? planOfflineBatch(activeJobs.map(job => ({
+        id: job.id,
+        presetId: job.presetId,
+        prompt: job.params?.prompt,
+        negativePrompt: job.params?.negativePrompt,
+        loras: job.params?.loras,
+        nsfw: job.params?.nsfw,
+        privacyMode: job.params?.privacyMode,
+      })))
+      : null
+    const watchdogStatus = this.idleWatchdog?.status() ?? { state: 'disarmed', remainingMs: null }
     return {
       running: this.running?.id ?? null, pending: this.pending.length,
       paused: this.paused, affinityBatching: this.affinityBatching, recoverableCount: this.recoverableCount,
+      batchPlan,
+      idleAutoStop: {
+        enabled: this.autoStopOnIdle,
+        timeoutMs: this.idleAutoStopMs,
+        state: watchdogStatus.state,
+        remainingMs: watchdogStatus.remainingMs,
+      },
       lanes: Object.fromEntries(Object.entries(LANE_CONCURRENCY).map(([lane, concurrency]) => [lane, {
         running: [...this.runningByLane.get(lane)].map(job => job.id),
         pending: this.pending.filter(job => laneOf(job) === lane).length, concurrency,
@@ -530,6 +597,8 @@ export class JobQueue extends QueueControls {
     log.info(`dispose pending=${this.pending.length} running=${this.running?.id ?? 'none'}`)
     this.changed({ immediate: true })
     this.disposed = true
+    this.idleWatchdog?.cancel()
+    this.idleWatchdog = null
     for (const timer of this.retryTimers) clearTimeout(timer)
     this.retryTimers.clear()
     this.pending = []

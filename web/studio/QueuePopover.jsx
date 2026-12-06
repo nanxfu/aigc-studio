@@ -210,10 +210,24 @@ export function QueuePopover(props) {
 
       {moreOpen && queueAction ? <div className="ofs-queue-options" id="ofs-queue-options">
         <label><input type="checkbox" checked={queueState.affinityBatching !== false} disabled={busyAction} onChange={event => void perform('control', { action: 'set-policy', affinityBatching: event.target.checked })} />{t('studio.queue.affinity')}</label>
+        <label><input type="checkbox" checked={queueState.idleAutoStop?.enabled === true} disabled={busyAction} onChange={event => void perform('control', { action: 'auto-stop-idle', enabled: event.target.checked })} />{t('studio.queue.autoStopIdle')}</label>
         <button type="button" disabled={busyAction || !orderedJobs.some(job => job.status === 'failed')} onClick={() => void perform('control', { action: 'retry-failed' })}>{t('studio.queue.retryAll')}</button>
         <button type="button" disabled={busyAction || !pendingJobs.some(job => job.status === 'queued')} onClick={() => void perform('control', { action: 'cancel-pending' })}>{t('studio.queue.cancelPending')}</button>
         <button type="button" disabled={!finishedCount} onClick={() => { clearFinishedQueue?.(); setMoreOpen(false) }}>{t('studio.queue.clearFinished')}</button>
       </div> : null}
+
+      {queueState.batchPlan && queueState.batchPlan.totalJobs >= 2 ? (
+        <div className="ofs-queue-recovery" role="status">
+          <span>
+            {formatText(t('studio.queue.batchPlanSummary'), {
+              total: queueState.batchPlan.totalJobs,
+              unique: queueState.batchPlan.uniquePrompts,
+              saved: queueState.batchPlan.savedEncodings,
+            })}
+            {queueState.idleAutoStop?.enabled ? ` · ${t('studio.queue.autoStopOn')}` : ''}
+          </span>
+        </div>
+      ) : null}
 
       <div className="ofs-queue-list">
         {queueState.recoverableCount > 0 ? <div className="ofs-queue-recovery" role="status">

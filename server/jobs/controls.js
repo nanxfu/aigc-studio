@@ -13,6 +13,7 @@ export class QueueControls {
     const snapshot = { jobs: this.jobs, pending: this.pending.map(job => job.id), paused: this.paused, affinityBatching: this.affinityBatching }
     if (immediate) this.store?.flush(snapshot)
     else this.store?.schedule(snapshot)
+    this.syncIdleAutoStop?.()
   }
 
   loadWorkspace() {
@@ -90,7 +91,7 @@ export class QueueControls {
     return null
   }
 
-  control({ action, affinityBatching } = {}) {
+  control({ action, affinityBatching, enabled, idleTimeoutSec } = {}) {
     if (action === 'pause') this.paused = true
     else if (action === 'resume') {
       if (this.recoverableCount) return invalid('请先确认恢复或丢弃上次任务')
@@ -98,6 +99,9 @@ export class QueueControls {
     } else if (action === 'set-policy') {
       if (typeof affinityBatching !== 'boolean') return invalid('affinityBatching 必须是布尔值')
       this.affinityBatching = affinityBatching
+    } else if (action === 'auto-stop-idle') {
+      if (typeof enabled !== 'boolean') return invalid('enabled 必须是布尔值')
+      this.setAutoStopOnIdle?.(enabled, idleTimeoutSec)
     } else if (action === 'cancel-pending') {
       const paused = this.paused
       this.paused = true
