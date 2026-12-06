@@ -132,9 +132,22 @@ export const VAST_WORKLOAD_PROFILES = Object.freeze({
     modelDownloadGb: 16.81,
     minVramGb: 24,
     minRamGb: 30,
+    minDownMbps: 500,
     diskGb: 70,
     cpuOffload: false,
     prefer48GbNoOffload: false,
+  }),
+  'video-wan22': Object.freeze({
+    id: 'video-wan22',
+    label: '视频（Wan 2.2 A14B MoE GGUF/FP8 双专家）',
+    imageGb: 3.81,
+    modelDownloadGb: 22.0,
+    minVramGb: 24,
+    minRamGb: 64,
+    minDownMbps: 500,
+    diskGb: 85,
+    cpuOffload: true,
+    prefer48GbNoOffload: true,
   }),
 })
 
@@ -372,6 +385,11 @@ export function checkHardGates(offer, workload, opts) {
   const downCost = finiteOf(offer.inet_down_cost, 0)
   if (downCost > VAST_HARD_GATES.maxCircuitBreakerDownCostPerGb) return 'ingress_cost_trap'
 
+  const minDownMbps = finiteOf(workload?.minDownMbps, 0)
+  if (minDownMbps > 0 && finiteOf(offer.inet_down, 0) < minDownMbps) {
+    return 'bandwidth_insufficient'
+  }
+
   const country = upperCountryOf(offer.geolocation)
   if (country && opts.excludeCountries.includes(country)) return 'excluded_country'
 
@@ -586,6 +604,36 @@ function buildEmptyPoolHint(gatePassed, opts, tiers) {
   }
 }
 
+/** 识别 RTX 5090 (32GB) / L40S / A6000 Ada (48GB) 高阶视频卡，单价 <= 4090 基线 1.5x 时标为「高性价比推荐」。 */
+export function isHighValueVideoGpu(offer, baseline4090Dph) {
+  const gpuName = String(offer?.gpu_name ?? offer?.gpuName ?? '').toLowerCase()
+  const isPremium =
+    gpuName.includes('5090') ||
+    gpuName.includes('l40s') ||
+    (gpuName.includes('a6000') && gpuName.includes('ada')) ||
+    gpuName.includes('rtx 6000 ada')
+  if (!isPremium) return false
+  const dph = finiteOf(offer?.dph_total ?? offer?.dphTotal ?? offer?.estimate?.dphTotal)
+  const base = finiteOf(baseline4090Dph)
+  if (dph === null || base === null || base <= 0) return false
+  return dph <= base * 1.5
+}
+
+/** 计算当前池中 RTX 4090 的中位小时单价，用于高阶卡 1.5x 性价比判定。 */
+function baseline4090PriceOf(entries) {
+  const prices = []
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const offer = entry?.offer || entry
+    const name = String(offer?.gpu_name ?? offer?.gpuName ?? '').toLowerCase()
+    if (!name.includes('4090')) continue
+    const dph = finiteOf(offer?.dph_total ?? offer?.dphTotal ?? offer?.estimate?.dphTotal)
+    if (dph !== null && dph > 0) prices.push(dph)
+  }
+  if (prices.length === 0) return null
+  prices.sort((a, b) => a - b)
+  return prices[Math.floor(prices.length / 2)]
+}
+
 /**
  * 核心入口：从 Vast offers 列表中筛选、分阶放宽、评分并输出 Top-K 候选队列。
  *
@@ -679,7 +727,13 @@ export function selectVastHosts(
   }
 
   const ranked = rankPool(matchedEntries, workload, opts)
-  const candidates = deduplicateByHost(ranked, opts.topK)
+  const baseline4090Dph = baseline4090PriceOf(gatePassed)
+  const candidates = deduplicateByHost(ranked, opts.topK).map((candidate) => {
+    const valueRecommended = isHighValueVideoGpu(candidate, baseline4090Dph)
+    return valueRecommended
+      ? { ...candidate, valueRecommended: true, valueBadge: '高性价比推荐' }
+      : candidate
+  })
 
   return {
     ok: true,

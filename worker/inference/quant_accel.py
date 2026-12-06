@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass
 
 QUANT_MODES = ("auto", "none", "torchao_fp8", "torchao_int8", "gguf")
 ATTN_MODES = ("auto", "sage", "flash2", "sdpa")
-STEP_CACHE_MODES = ("auto", "none", "teacache", "first_block")
+STEP_CACHE_MODES = ("auto", "none", "magcache", "teacache", "first_block")
 
 # 超过此步数阈值才考虑步间缓存（4~8 步蒸馏模型强制禁用，避免糊图/崩帧）。
 MIN_STEPS_FOR_CACHE = 12
@@ -111,6 +111,7 @@ def probe_accel_capabilities(
     supports_fp8 = cc is not None and cc >= (8, 9)
     supports_fa2 = cc is not None and cc >= (8, 0)
     supports_sage = cc is not None and cc >= (8, 0)
+    supports_nvfp4 = cc is not None and cc >= (10, 0)
 
     return {
         "gpu_cc": list(cc) if cc is not None else None,
@@ -120,6 +121,7 @@ def probe_accel_capabilities(
             "fp8_tensor_core": supports_fp8,
             "flash_attn_2": supports_fa2,
             "sage_attn": supports_sage,
+            "nvfp4": supports_nvfp4,
         },
         "packages": {
             "torchao": bool(has_pkg("torchao")),
@@ -147,6 +149,11 @@ class VideoAccelPlan:
     t5_cpu_offload: bool
     model_cpu_offload: bool
     reasons: tuple[str, ...]
+    magcache_retention_ratio: float = 0.0
+    magcache_threshold: float = 0.0
+    nag_enabled: bool = False
+    ffn_chunks: int = 0
+    nvfp4_ready: bool = False
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -271,6 +278,47 @@ def resolve_video_plan(
     t5_cpu_offload = bool(cfg.get("t5CpuOffload")) if cfg.get("t5CpuOffload") is not None else low_vram
     model_cpu_offload = bool(cfg.get("cpuOffload")) if cfg.get("cpuOffload") is not None else low_vram
 
+    # 5. Phase 3 视频专项保护：MagCache 动作幅度保护 / NAG / LTX FFN Chunking / 5090 NVFP4 位
+    has_action_lora = bool(cfg.get("hasActionLora") or cfg.get("hasNsfwLora"))
+    if step_cache == "magcache":
+        magcache_retention_ratio = 0.2 if has_action_lora else 0.1
+        magcache_threshold = 0.12 if has_action_lora else 0.24
+        if has_action_lora:
+            reasons.append("magcache:action_lora_lock_first_20pct")
+    else:
+        magcache_retention_ratio = 0.0
+        magcache_threshold = 0.0
+
+    raw_cfg_scale = cfg.get("cfg")
+    cfg_scale = (
+        float(raw_cfg_scale)
+        if isinstance(raw_cfg_scale, (int, float)) and not isinstance(raw_cfg_scale, bool)
+        else None
+    )
+    has_negative = bool(str(cfg.get("negativePrompt") or "").strip())
+    req_nag = cfg.get("nag")
+    nag_enabled = (
+        bool(req_nag)
+        if req_nag is not None
+        else bool(distilled and has_negative and (cfg_scale is None or cfg_scale <= 1.05))
+    )
+    if nag_enabled:
+        reasons.append("nag:enabled_for_cfg1_distilled")
+
+    family = str(cfg.get("family") or "").strip().lower()
+    raw_ffn_chunks = cfg.get("ffnChunks")
+    if isinstance(raw_ffn_chunks, int) and not isinstance(raw_ffn_chunks, bool) and raw_ffn_chunks >= 0:
+        ffn_chunks = raw_ffn_chunks
+    elif family.startswith("ltx") and low_vram:
+        ffn_chunks = 8
+        reasons.append("ltx:ffn_chunks=8(low_vram)")
+    else:
+        ffn_chunks = 0
+
+    nvfp4_ready = bool(hw.get("nvfp4"))
+    if nvfp4_ready:
+        reasons.append("hw:blackwell_nvfp4_ready")
+
     return VideoAccelPlan(
         quantization=quant,
         attention=attn,
@@ -280,6 +328,11 @@ def resolve_video_plan(
         t5_cpu_offload=t5_cpu_offload,
         model_cpu_offload=model_cpu_offload,
         reasons=tuple(reasons),
+        magcache_retention_ratio=magcache_retention_ratio,
+        magcache_threshold=magcache_threshold,
+        nag_enabled=nag_enabled,
+        ffn_chunks=ffn_chunks,
+        nvfp4_ready=nvfp4_ready,
     )
 
 

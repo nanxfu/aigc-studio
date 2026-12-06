@@ -22,6 +22,10 @@
 > - 第 3 层（AI 语义读卡）：复用 `server/host-llm.js` 从作者原文/README 提取一句话定位、必选/可选触发词（双重原词锁定防幻觉）、推荐权重与冲突词，未配置 LLM 时静默跳过；
 > - 配方（Recipe）与双专家槽：`shared/lora-recipes.js` 与 `server/local-gpu/lora-recipes.js` 原生支持多 LoRA 列表与 Wan 2.2 `{ highNoise, lowNoise }` 双专家槽，提供 `/api/lora-recipes` CRUD 与风格面板一键保存/切换；
 > - L1 深度联动：`useStudioForm.js` 透传 `activeLoras` 与 `mediaMode` 激活全部 5 条动态质检规则；`usePromptTags.js` + `TagSuggest.jsx` 将当前挂载 LoRA 的触发词与高频词自动置顶至联想下拉最前方并展示 `LoRA` 徽标。
+>
+> **Phase 2 进度（2026-12-06 收官 ✅）**：Shot Studio 视频工作台交互骨架 + 商业 API 闭环已全部落地——Stage「转视频」一键锁首帧、多模态 VLM「图转影（`mode: 'i2v'`）」翻译层、视频 L1 运镜/动作/节奏词典与 `video.static_heavy` 一键精简、底部 Shot Strip 接力条（从尾帧续写 Extend + 连续预览 + 调序 + `POST /api/video/concat` FFmpeg 无损拼接导出）。
+>
+> **Phase 3 进度（2026-12-06 核心底座落地 ✅）**：零 ComfyUI 轻量原生视频核心底座已落地——`worker/inference/quant_accel.py`（MagCache 前 20% 步动作锁定、CFG=1 蒸馏 NAG、LTX FFN Chunking、RTX 5090 NVFP4 能力位）、`worker/inference/video_native.py`（GGUF Runtime LoRA Hook、Wan 2.2 双专家三档分阶段路由、LTX 隐私/NSFW 离线文本路由、2 MB Conditioning 磁盘缓存）、`server/providers/vast-host-selector.js`（`video-wan22` 24G/64G/500Mbps 硬筛选与 5090/48G 性价比推荐）及 `shared/offline-batch.js`（离线批量排单预编码规划与 4 分钟空闲自动停机看门狗）。
 
 ### 1.1 问题复盘
 
@@ -203,7 +207,7 @@
 
 | 阶段 | 核心交付 | 目标验收 |
 | :--- | :--- | :--- |
-| **进展（2026-12-06）** | Phase 0 ✅ 全部落地；Phase 1 ✅ 全部落地；Phase 2 ✅ 全部落地（Stage 转视频入口 + 多模态 VLM 图转影 + 视频 L1 运镜词典/静态词一键精简 + Shot Strip 接力条与 FFmpeg 无损拼接）；Phase 3 原生视频 Worker 待开工 | L1：30,199 词 + 21 视频运镜/动作/节奏词，9 类规则 + I2V 静态词一键精简；LoRA：三层读卡 + 配方/双专家槽；Shot Studio：转视频一键锁首帧、VLM 多模态图转影、尾帧续写 Extend、连续预览与 FFmpeg 无损拼接导出 |
+| **进展（2026-12-06）** | Phase 0 ✅ 全部落地；Phase 1 ✅ 全部落地；Phase 2 ✅ 全部落地；Phase 3 ✅ 核心架构落地（GGUF Runtime LoRA Hook + Wan 2.2 双专家分阶段路由 + MagCache/NAG/FFN Chunking/5090 NVFP4 能力位 + LTX 隐私文本路由 + 2 MB Conditioning 缓存 + Vast.ai 24G/64G/500Mbps 硬筛选与 5090/48G 性价比推荐 + 离线批量排单与空闲自动停机看门狗） | 全阶段核心底座、契约、UI 与离线单测闭环完成；后续按实际真机云卡压测继续微调参数与 UI 体验 |
 | **Phase 0（强前置）：`PROMPT_INTELLIGENCE` L1 闭环** | 精校 Top 2,000 中文译名的 `tag-lexicon.v1.json.gz`、`shared/prompt-linter.js`（含 `promptStyle` 规则隔离）、前端联想与质检条，并预留 `activeLoras` 与 `mediaMode` 两个动态插槽 | 离线输入中文 5ms 内出标准 Tag；`natural` 模型写长句零误报；为后续 LoRA 与视频插件做好接口承接 |
 | **Phase 1：自定义模型/LoRA 卡 + 三层读卡器（图片先跑通）** | `.safetensors` 文件头解析 + 架构指纹校验；SHA-256 哈希反查 Civitai/HF/ModelScope + Sidecar JSON 持久化；AI 语义读卡（触发词原词锁定）；配方（Recipe）保存；接入 L1 触发词置顶、响应胶囊与 3 条动态质检规则 | 拖入改名裸 LoRA 或贴链接 10 秒内生成能力卡；跨底座误挂 100% 拦截；挂 LoRA 忘写触发词可一键修复 |
 | **Phase 2：视频工作台交互骨架 + 商业 API 闭环** | Stage「转视频」入口、首尾帧槽、多模态 VLM「图转影」提示词翻译层、视频 L1 运镜/动作词典与静态词结构预检、底部镜头接力条（Extend + 连续预览 + 无损拼接导出） | 选任意图片 2 步内发出 I2V；支持从尾帧一键续写 2~3 段并拼出完整 MP4 |
@@ -233,13 +237,23 @@
 | 左栏图转影 & 运镜胶囊 | `web/studio/hooks/usePromptRefine.js`、`usePromptTags.js`、`PromptSection.jsx`、`Rail.jsx` | 首帧锁定时显示「图转影」按钮；视频模式快捷运镜/动效胶囊 + L1 视频词典联想 + 页脚单次预估费用摘要 |
 | 测试 | `test/check-shot-studio.mjs`（8） | 覆盖视频 L1 词典、静态词一键精简、VLM 多模态 `image` 块透传与兜底、Shot Strip 逻辑、FFmpeg 拼接与降级 |
 
-## 6. 待拍板的关键决策（供下一步细化）
+### 5.3 Phase 3 交付明细（2026-12-06 核心底座落地 ✅）
 
-1. **Phase 1 与 Phase 2 节奏**：完成 Phase 0（L1 底座）后，是先集中跑通 **Phase 1（自定义 LoRA 卡 + 三层读卡）**，还是与 **Phase 2（视频交互骨架）** 同步推进？
+| 交付 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| 硬件门控与算子规划 | `worker/inference/quant_accel.py` | 新增 `magcache`（挂载动作/NSFW LoRA 锁定前 20% 步、收紧阈值至 0.12，4 步蒸馏强禁用）、`CFG=1` 蒸馏自动启用 `nag_enabled`、LTX 低显存 `ffn_chunks=8`、RTX 5090 `sm_100` `nvfp4_ready` 能力位 |
+| 轻量原生视频核心（零 ComfyUI） | `worker/inference/video_native.py` | `RuntimeLoraHook`（GGUF 量化底座运行时低秩旁路累加与动态滑块调权）；`resolve_wan22_split_phase`（极速 / 动效与 NSFW 主力 Split-Phase / 纯原版三档，High-Noise 绝不挂蒸馏）；`resolve_ltx_text_encoder_route`（隐私/NSFW 强制离线 GGUF）；`ConditioningCache`（~2 MB 磁盘预编码缓存） |
+| Vast.ai 视频选机深化 | `server/providers/vast-host-selector.js` | 新增 `video-wan22` 画像（24GB VRAM + ≥64GB RAM + ≥500Mbps 硬门槛）；`checkHardGates` 增加 `bandwidth_insufficient` 拦截；`isHighValueVideoGpu` 自动为 ≤4090 单价 1.5× 的 RTX 5090 / L40S / A6000 Ada 标出「高性价比推荐」 |
+| 离线批量排单与自动停机 | `shared/offline-batch.js` | `planOfflineBatch`（按模型/Prompt 去重一次性预编码清单 + NSFW 离线文本端判定 + Wan 2.2 画像提升）；`createIdleAutoStopWatchdog`（默认 4 分钟空闲自动触发停机释放云卡） |
+| 测试 | `test/worker/test_video_native.py`（7）、`test/check-phase3-cloud-video.mjs`（4） | 全量覆盖零重库离线 Python 单测、Ruff/ty 静态校验、Vast.ai 硬门槛与性价比推荐、批量排单与看门狗状态机 |
 
-2. **自定义 LoRA 卡片首期来源**：优先做「本地 `.safetensors` 拖入 + 读头 + SHA-256 哈希反查」，还是优先做「Civitai / HF URL 一键抓卡 + 远端直拉」？
+## 6. 关键决策落地结论
 
-3. **首期租卡 Provider 聚焦**：优先把哪一家做深（如 Vast.ai 竞价自动筛机 + 8 路分片下载，还是 RunPod / AutoDL 持久化网盘，还是延续 SaladCloud）？
+1. **Phase 1 与 Phase 2 节奏**：✅ 已按顺序逐阶段落地并收官（Phase 0 → Phase 1 → Phase 2 → Phase 3 核心底座）。
+
+2. **自定义 LoRA 卡片首期来源**：✅ 已同时落地本地 `.safetensors` 拖入读头 + SHA-256 哈希反查与 Civitai / HF / ModelScope URL 一键抓卡（HF 支持 Range 零全量读头）。
+
+3. **首期租卡 Provider 聚焦**：✅ 首期已深化 **Vast.ai** 视频选机硬门槛（`video-wan22` 24GB VRAM / ≥64GB RAM / ≥500Mbps 硬过滤 + RTX 5090 / L40S / A6000 Ada 1.5× 性价比推荐）；RunPod / AutoDL 持久盘可在后续按实际使用频次平滑扩展。
 
 ## 7. 调研参考资料
 
