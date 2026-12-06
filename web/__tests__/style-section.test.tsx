@@ -31,17 +31,27 @@ const activePreset = {
   pipeline: { loader: 'flux2' },
 }
 
-function CustomLoraHarness({ onPatch }: { onPatch: (patch: Record<string, unknown>) => void }) {
-  const [styleLora, setStyleLora] = useState({
-    id: 'custom',
-    source: 'hf',
-    family: 'flux2',
-    compatibleModes: ['fast', 'quality'],
-  })
+function CustomLoraHarness({
+  initialLora,
+  onPatch,
+}: {
+  initialLora?: Record<string, unknown> | null
+  onPatch: (patch: Record<string, unknown>) => void
+}) {
+  const [styleLora, setStyleLora] = useState<Record<string, unknown> | null>(
+    initialLora === undefined
+      ? {
+          id: 'custom',
+          source: 'hf',
+          family: 'flux2',
+          compatibleModes: ['fast', 'quality'],
+        }
+      : initialLora,
+  )
   const patchForm = (patch: Record<string, unknown>) => {
     onPatch(patch)
-    if (patch.styleLora && typeof patch.styleLora === 'object') {
-      setStyleLora(patch.styleLora as typeof styleLora)
+    if ('styleLora' in patch) {
+      setStyleLora((patch.styleLora as Record<string, unknown> | null) ?? null)
     }
   }
   return (
@@ -55,9 +65,9 @@ function CustomLoraHarness({ onPatch }: { onPatch: (patch: Record<string, unknow
   )
 }
 
-function renderCustomLora() {
+function renderCustomLora(initialLora?: Record<string, unknown> | null) {
   const patchForm = vi.fn()
-  render(<CustomLoraHarness onPatch={patchForm} />)
+  render(<CustomLoraHarness initialLora={initialLora} onPatch={patchForm} />)
   return patchForm
 }
 
@@ -78,7 +88,7 @@ describe('custom LoRA editor', () => {
     await openPicker(user)
 
     expect(screen.getByRole('textbox', { name: 'HF LoRA repo (owner/repo)' })).toBeInTheDocument()
-    await user.selectOptions(screen.getByRole('combobox', { name: 'LoRA source' }), 'url')
+    await user.click(screen.getByRole('radio', { name: /Remote URL/i }))
 
     expect(
       screen.getByRole('textbox', { name: 'Paste Civitai / HuggingFace / ModelScope URL' }),
@@ -93,7 +103,7 @@ describe('custom LoRA editor', () => {
     const user = userEvent.setup()
     const patchForm = renderCustomLora()
     await openPicker(user)
-    await user.selectOptions(screen.getByRole('combobox', { name: 'LoRA source' }), 'url')
+    await user.click(screen.getByRole('radio', { name: /Remote URL/i }))
     patchForm.mockClear()
 
     const urlInput = screen.getByRole('textbox', {
@@ -124,5 +134,53 @@ describe('custom LoRA editor', () => {
     expect(patchForm).not.toHaveBeenCalledWith(
       expect.objectContaining({ styleLora: expect.anything() }),
     )
+  })
+
+  it('toggles multiple training triggers interactively without clobbering existing ones', async () => {
+    const user = userEvent.setup()
+    renderCustomLora({
+      id: 'custom',
+      source: 'url',
+      name: 'Cyber Ink',
+      family: 'flux2',
+      scale: 0.75,
+      trigger: 'cyber_ink',
+      weightRange: { min: 0.6, max: 0.9 },
+      card: {
+        ok: true,
+        family: 'flux2',
+        dim: 32,
+        alpha: 16,
+        triggers: ['cyber_ink', 'neon_rim', 'halftone'],
+        requiredTriggers: ['cyber_ink'],
+        weightRange: { min: 0.6, max: 0.9 },
+        summary: 'Graphic ink linework with crisp halftone shading.',
+      },
+    })
+    await openPicker(user)
+
+    const triggerInput = screen.getByRole('textbox', { name: 'Optional trigger word' })
+    expect(triggerInput).toHaveValue('cyber_ink')
+
+    await user.click(screen.getByRole('button', { name: 'neon_rim' }))
+    expect(triggerInput).toHaveValue('cyber_ink, neon_rim')
+
+    await user.click(screen.getByRole('button', { name: 'cyber_ink' }))
+    expect(triggerInput).toHaveValue('neon_rim')
+  })
+
+  it('renders visual style gallery cards with sample imagery and category filtering', async () => {
+    const user = userEvent.setup()
+    renderCustomLora(null)
+    await user.click(screen.getByRole('button', { name: 'Style' }))
+    await openPicker(user)
+
+    expect(screen.getByRole('radio', { name: /Pixel Art/i })).toBeInTheDocument()
+    const pixelImg = screen.getByAltText('Pixel Art') as HTMLImageElement
+    expect(pixelImg.getAttribute('src')).toBe('/lora-samples/pixel-art.webp')
+
+    await user.click(screen.getByRole('button', { name: 'Photorealism' }))
+    expect(screen.getByRole('radio', { name: /Realism Detail/i })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /Pixel Art/i })).not.toBeInTheDocument()
   })
 })
