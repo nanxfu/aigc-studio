@@ -15,6 +15,7 @@ import {
   normalizeUpdateState,
   progressPercentOf,
   progressTextOf,
+  releaseNotesItemsOf,
   updateActionsOf,
   updateAvailableText,
   updateErrorText,
@@ -86,6 +87,7 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
   const percent = progressPercentOf(state)
   const formKey = state ? FORM_KEYS[state.form] : null
   const readonly = !state || !state.canAutoUpdate
+  const notes = React.useMemo(() => releaseNotesItemsOf(state, { maxItems: 5 }), [state])
 
   function statusLine() {
     if (!state) return t('studio.update.status.idle')
@@ -202,6 +204,25 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
 
             {state?.releaseName && state.hasUpdate ? (
               <p className="ofs-update-release-name">{state.releaseName}</p>
+            ) : null}
+
+            {state?.hasUpdate && notes.items.length > 0 ? (
+              <div className="ofs-update-notes" aria-label={t('studio.update.releaseNotesTitle')}>
+                <p className="ofs-update-notes-title">{t('studio.update.releaseNotesTitle')}</p>
+                <ul className="ofs-update-notes-list">
+                  {notes.items.map((entry, index) => (
+                    <li
+                      key={`${entry.kind}-${index}`}
+                      className={entry.kind === 'heading' ? 'ofs-update-notes-heading' : entry.kind === 'text' ? 'ofs-update-notes-text' : 'ofs-update-notes-item'}
+                    >
+                      {entry.text}
+                    </li>
+                  ))}
+                </ul>
+                {notes.truncated ? (
+                  <p className="ofs-update-notes-more">{t('studio.update.releaseNotesMore')}</p>
+                ) : null}
+              </div>
             ) : null}
           </div>
 

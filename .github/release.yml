@@ -1,0 +1,22 @@
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+      - ignore-for-release
+  categories:
+    - title: 新功能
+      labels:
+        - feat
+        - enhancement
+    - title: 体验与性能优化
+      labels:
+        - perf
+        - ui
+        - ux
+    - title: 问题修复
+      labels:
+        - bug
+        - fix
+    - title: 其他更新
+      labels:
+        - '*'

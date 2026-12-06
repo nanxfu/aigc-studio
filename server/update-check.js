@@ -26,7 +26,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { isNewerVersion, normalizeVersion } from '../shared/version.js'
-import { classifyUpdateError, normalizeMirrorUrl } from '../shared/update-state.js'
+import { classifyUpdateError, normalizeMirrorUrl, normalizeReleaseNotes } from '../shared/update-state.js'
 import { writeFileAtomic } from './fs-atomic.js'
 import { createLogger } from './log.js'
 import { httpText } from './net.js'
@@ -95,6 +95,7 @@ function normalizeRecord(value, { source, feed }) {
     latest,
     releaseUrl,
     releaseName: typeof value.releaseName === 'string' ? value.releaseName.slice(0, 120) : null,
+    releaseNotes: normalizeReleaseNotes(value.releaseNotes),
   }
 }
 
@@ -116,6 +117,7 @@ async function writeRecord(path, state, identity) {
     latest: state.latest,
     releaseUrl: state.releaseUrl,
     releaseName: state.releaseName,
+    releaseNotes: state.releaseNotes,
     source: identity.source,
     feed: identity.feed,
   }
@@ -193,7 +195,7 @@ export function createUpdateChecker({
   }
 
   /** 最近一次检查结果；检查失败时保留旧值，只更新 error。 */
-  let state = { checkedAt: 0, latest: null, releaseUrl: null, releaseName: null }
+  let state = { checkedAt: 0, latest: null, releaseUrl: null, releaseName: null, releaseNotes: null }
   let activeIdentity = identityOf(currentOptions())
   let lastError = null
   let inFlight = null
@@ -221,6 +223,7 @@ export function createUpdateChecker({
       source: opts.source,
       releaseUrl: hasUpdate ? (state.releaseUrl || (opts.source === 'github' ? releaseUrlOf(state.latest) : null)) : null,
       releaseName: state.releaseName,
+      releaseNotes: hasUpdate ? state.releaseNotes : null,
       checkedAt,
       stale: state.checkedAt === 0 || now() - state.checkedAt >= UPDATE_CHECK_TTL_MS,
       error: lastError,
@@ -238,6 +241,7 @@ export function createUpdateChecker({
         latest: record.latest,
         releaseUrl: record.releaseUrl,
         releaseName: record.releaseName,
+        releaseNotes: record.releaseNotes ?? null,
       }
     }
     return snapshot()
@@ -268,6 +272,7 @@ export function createUpdateChecker({
         latest,
         releaseUrl: safeReleaseUrl(manifest?.html_url, latest),
         releaseName: typeof manifest?.name === 'string' ? manifest.name.trim().slice(0, 120) : null,
+        releaseNotes: normalizeReleaseNotes(manifest?.body),
       },
     }
   }
@@ -291,6 +296,7 @@ export function createUpdateChecker({
         latest: parsed.value.version,
         releaseUrl: downloadUrl || (opts.allowInsecure ? null : `${opts.mirrorUrl}/`),
         releaseName: parsed.value.releaseName,
+        releaseNotes: parsed.value.releaseNotes ?? null,
       },
     }
   }
@@ -313,7 +319,7 @@ export function createUpdateChecker({
       // 源变更时先作废旧结果，避免把上一源的版本当成这一源的结果。
       const identity = identityOf(opts)
       if (identity.source !== activeIdentity.source || identity.feed !== activeIdentity.feed) {
-        state = { checkedAt: 0, latest: null, releaseUrl: null, releaseName: null }
+        state = { checkedAt: 0, latest: null, releaseUrl: null, releaseName: null, releaseNotes: null }
         lastError = null
         activeIdentity = identity
         generation += 1
@@ -333,6 +339,7 @@ export function createUpdateChecker({
           latest: fetched.value.latest,
           releaseUrl: fetched.value.releaseUrl,
           releaseName: fetched.value.releaseName ?? null,
+          releaseNotes: fetched.value.releaseNotes ?? null,
         }
         lastError = null
         log.info(`update_check_ok source=${opts.source} latest=${state.latest} current=${current}`)
@@ -410,7 +417,7 @@ export function createUpdateChecker({
     const identity = identityOf(opts)
     const sourceChanged = identity.source !== activeIdentity.source || identity.feed !== activeIdentity.feed
     if (sourceChanged) {
-      state = { checkedAt: 0, latest: null, releaseUrl: null, releaseName: null }
+      state = { checkedAt: 0, latest: null, releaseUrl: null, releaseName: null, releaseNotes: null }
       lastError = null
       activeIdentity = identity
       generation += 1

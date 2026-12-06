@@ -39,6 +39,14 @@ npm run check
 - Treat an assertion failure as a product defect to investigate or fix. Treat syntax, path, and missing-selector failures as harness defects and fix the check before drawing conclusions.
 - Reuse the installed `playwright-core` from `tools/promo/package.json`; do not install a duplicate browser stack.
 
+## Release checklist (tagging `v*`)
+
+Before tagging and pushing a release (`vX.Y.Z`):
+
+- Align `package.json` (`version`) and `shared/contract.js` (`APP_VERSION`), then run `npm run contract:gen` and verify with `node tools/check-release-version.mjs --tag vX.Y.Z`.
+- Write user-facing release notes in `docs/releases/vX.Y.Z.md` (copy from `docs/releases/TEMPLATE.md` or rename `docs/releases/UNRELEASED.md`) and commit it inside the tagged commit. Verify with `node tools/resolve-release-notes.mjs --tag vX.Y.Z --require`.
+- Both local `pre-push` (`tools/prepush-release-tag.mjs` via `lefthook.yml`) and `.github/workflows/release.yml` enforce version parity and non-empty `docs/releases/vX.Y.Z.md` on `v*` tag pushes; the release body is also surfaced inside the app's updater UI.
+
 ## Change safety
 
 - Preserve unrelated dirty work and concurrent edits. Inspect the relevant source before applying a patch.

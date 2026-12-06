@@ -302,4 +302,26 @@ await check('quitAndInstall：只在主进程调用时触发一次', async () =>
   updater.dispose()
 })
 
+await check('releaseNotes 透传：支持 HTML 清洗并在无更新或换源时清空', async () => {
+  const { updater, autoUpdater } = await makeUpdater()
+  autoUpdater.emit('update-available', {
+    version: '0.15.0',
+    releaseName: 'AIGC Studio 0.15.0',
+    releaseNotes: '<h3>更新亮点</h3><ul><li>新增姿势库</li></ul>',
+  })
+  assert.equal(updater.getState().releaseNotes, '### 更新亮点\n\n- 新增姿势库')
+
+  autoUpdater.emit('update-downloaded', { version: '0.15.0' })
+  assert.equal(updater.getState().releaseNotes, '### 更新亮点\n\n- 新增姿势库', '下载完成时未重复传 releaseNotes 应保留')
+
+  autoUpdater.emit('update-not-available', { version: '0.14.0' })
+  assert.equal(updater.getState().releaseNotes, null)
+
+  autoUpdater.emit('update-available', { version: '0.15.1', releaseNotes: '- 修复打包问题' })
+  assert.equal(updater.getState().releaseNotes, '- 修复打包问题')
+  updater.setSource('custom', 'https://mirror.example.com/aigc')
+  assert.equal(updater.getState().releaseNotes, null)
+  updater.dispose()
+})
+
 summary()

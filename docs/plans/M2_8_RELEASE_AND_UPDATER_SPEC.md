@@ -63,6 +63,7 @@
 | `electron-builder.yml` | 增加 `publish: { provider: github, owner: nanxfu, repo: aigc-studio, releaseType: draft }`；`generateUpdatesFilesForAllChannels: false`（只做 stable）；`nsis.differentialPackage: true` 显式声明；`files` 补 `mcp/**`（M3 的 MCP 需要，提前纳入避免打包回归） | `npx electron-builder --win nsis portable --publish never` 后 `release/latest.yml`、`*.blockmap`、两个 `.exe` 均存在；`resources/app-update.yml` 存在 |
 | `.github/workflows/release.yml` | 新增；Tag `v*` 触发；`workflow_dispatch` 仅做 dry-run；`permissions: contents: write`；Windows runner；Node 22 + Python 3.11；显式执行 `node node_modules/electron/install.js` 下载 Electron 二进制 | 手动 dry-run 成功产出 artifact；Tag 触发能创建 Draft Release |
 | `tools/check-release-version.mjs` | 新增：Tag 去 `v` 后必须等于 `package.json.version`；`package.json.version` 必须等于 `shared/contract.js` 的 `APP_VERSION ?? VERSION`，否则退出 1。**版本读取必须写成 `APP_VERSION ?? VERSION`**，为 M3.0 的产品/协议版本分离预留兼容，不能写死 `VERSION` | 故意改错 Tag 或契约版本时 job 失败且错误可读 |
+| `tools/resolve-release-notes.mjs` / `tools/prepush-release-tag.mjs` | 新增：强制正式 Tag 推送必须附带已提交的非空用户更新说明 `docs/releases/vX.Y.Z.md`（本地 `lefthook` pre-push 与 CI 双重拦截），并在创建 Draft Release 时自动以 `--notes-file` 注入，同时供应用内更新器展示 | 缺更新说明或未提交进 Tag 时本地 pre-push 与 CI 均提前阻断 |
 | `tools/verify-release.mjs` | 新增：解析 `latest.yml`，校验版本、文件名、大小、`sha512`、`.blockmap` 存在且非空；生成 `SHA256SUMS.txt`。YAML 解析优先复用 `electron-updater` 已带的 `js-yaml`（若不想依赖传递包，则显式加入 devDependencies），不要手写正则解析整个文件 | 本地/CI 均通过；篡改 exe 后校验失败 |
 
 **关于 `publish` 与实际上传方式**：`publish` 配置的核心作用是让 electron-builder 生成 `app-update.yml` 与 `latest.yml`。workflow 统一先用 `--publish never` 出包，接着跑 `verify-release.mjs` 校验全部资产并生成 hex 格式的 `SHA256SUMS.txt`，**确认全绿后再由 `gh release create "$GITHUB_REF_NAME" --draft` 一次性上传 5 个资产**。这样可以确保 `SHA256SUMS.txt` 一起进 Release，且校验失败时绝不会向 GitHub 留下半残 Draft。
@@ -94,7 +95,8 @@ checkout
 setup-node 20（cache: npm）
 setup-python 3.11
 npm ci
-node tools/check-release-version.mjs        # workflow_dispatch 时跳过
+node tools/check-release-version.mjs        # workflow_dispatch 时跳过 --require-tag
+node tools/resolve-release-notes.mjs --require  # 仅 Tag 触发强制校验 docs/releases/vX.Y.Z.md
 npm run test:contract
 npm run test:client
 npm run test:host
@@ -102,7 +104,7 @@ python test/worker/run.py
 npm run build:web
 npx electron-builder --win nsis portable --publish never
 node tools/verify-release.mjs
-gh release create "$GITHUB_REF_NAME" ... --draft --generate-notes  # 仅 Tag 触发
+gh release create "$GITHUB_REF_NAME" ... --draft --notes-file docs/releases/"$GITHUB_REF_NAME".md  # 仅 Tag 触发
 upload-artifact（无论是否发布，保留 release/ 供排障）
 ```
 

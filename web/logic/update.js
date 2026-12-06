@@ -21,10 +21,18 @@ import {
   canInstallNow,
   errorMessageKey,
   installGateMessageKey,
+  normalizeReleaseNotes,
   normalizeUpdateState,
 } from '../../shared/update-state.js'
 
-export { UPDATE_ERROR_CODES, canInstallNow, errorMessageKey, installGateMessageKey, normalizeUpdateState }
+export {
+  UPDATE_ERROR_CODES,
+  canInstallNow,
+  errorMessageKey,
+  installGateMessageKey,
+  normalizeReleaseNotes,
+  normalizeUpdateState,
+}
 
 /** Release 链接只接受 https，避免快照被篡改后跳转到非预期地址。 */
 function safeUrl(value) {
@@ -183,4 +191,56 @@ export function installGateText(t, reason) {
   const key = installGateMessageKey(reason)
   const text = t(key)
   return text && text !== key ? text : t('studio.update.gate.unknown')
+}
+
+function stripInlineMarkdown(text) {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .trim()
+}
+
+/**
+ * 将更新说明解析成可供 UI 直接渲染的精简条目（不依赖 Markdown 渲染器，无 HTML 注入风险）。
+ *
+ * @param {object | null} state
+ * @param {{ maxItems?: number }} [options]
+ * @returns {{ items: Array<{ kind: 'heading' | 'item' | 'text', text: string }>, truncated: boolean }}
+ */
+export function releaseNotesItemsOf(state, options = {}) {
+  const normalized = normalizeReleaseNotes(state?.releaseNotes)
+  if (!normalized) return { items: [], truncated: false }
+  const maxItems = Number.isFinite(options.maxItems) && options.maxItems > 0 ? Math.floor(options.maxItems) : 6
+  const parsed = []
+  for (const rawLine of normalized.split('\n')) {
+    const line = rawLine.trim()
+    if (!line || /^[-*_]{3,}$/.test(line)) continue
+    const headingMatch = /^#{1,6}\s+(.+)$/.exec(line)
+    if (headingMatch) {
+      const text = stripInlineMarkdown(headingMatch[1])
+      if (text) parsed.push({ kind: 'heading', text })
+      continue
+    }
+    const bulletMatch = /^(?:[-*+•]|\d+[.)])\s+(.+)$/.exec(line)
+    if (bulletMatch) {
+      const text = stripInlineMarkdown(bulletMatch[1])
+      if (text) parsed.push({ kind: 'item', text })
+      continue
+    }
+    const text = stripInlineMarkdown(line)
+    if (text) parsed.push({ kind: 'text', text })
+  }
+  const items = parsed.slice(0, maxItems)
+  // 去掉末尾悬空的小标题（被截断后下面没有对应条目）。
+  while (items.length > 0 && items[items.length - 1].kind === 'heading') {
+    items.pop()
+  }
+  return {
+    items,
+    truncated: parsed.length > items.length,
+  }
 }

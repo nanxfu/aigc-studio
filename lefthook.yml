@@ -24,3 +24,5 @@ pre-push:
       run: npm run check:fast
     deps:
       run: npm run lint:deps
+    release-tag:
+      run: node tools/prepush-release-tag.mjs

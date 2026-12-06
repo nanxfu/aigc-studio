@@ -94,6 +94,8 @@ const ERROR_ALIASES = Object.freeze({
 
 /** 镜像 URL 长度上限（规格 §3.5）。 */
 export const UPDATE_MIRROR_MAX_CHARS = 512
+/** 更新说明文本长度上限：控制 IPC / `/api/state` / 缓存体积。 */
+export const UPDATE_RELEASE_NOTES_MAX_CHARS = 4000
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -111,6 +113,83 @@ function textOf(value, maxChars = 64) {
 /** 版本号归一：非法值返回 null（不抛错）。 */
 export function versionOf(value) {
   return normalizeVersion(typeof value === 'string' ? value : '')
+}
+
+function decodeHtmlEntities(text) {
+  return text
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+}
+
+/**
+ * 将 HTML 或 Markdown 形式的更新说明归一为安全纯文本（保留换行与列表结构）。
+ *
+ * `electron-updater`（GitHubProvider）可能传入 HTML 字符串或 `{ version, note }[]` 数组，
+ * Standalone Host 的 GitHub Releases API 传入 Markdown 字符串；统一在这里清洗，
+ * 渲染进程绝不直接 `dangerouslySetInnerHTML`。
+ *
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function normalizeReleaseNotes(raw) {
+  let combined = ''
+  if (typeof raw === 'string') {
+    combined = raw
+  } else if (Array.isArray(raw)) {
+    const parts = []
+    for (const item of raw) {
+      if (typeof item === 'string' && item.trim()) {
+        parts.push(item.trim())
+      } else if (isPlainObject(item) && typeof item.note === 'string' && item.note.trim()) {
+        parts.push(item.note.trim())
+      }
+    }
+    combined = parts.join('\n\n')
+  } else {
+    return null
+  }
+
+  let text = combined.replace(/\r\n?/g, '\n')
+  // 去掉注释（例如模板说明）与 script/style 块。
+  text = text
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+
+  // 如果包含 HTML 标签，先将块级与列表标签转成换行/列表项，再剥离全部标签。
+  if (/<[a-z/!][^>]*>/i.test(text)) {
+    text = text
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<li\b[^>]*>/gi, '\n- ')
+      .replace(/<\/(p|div|li|ul|ol|h[1-6]|blockquote|tr)>/gi, '\n')
+      .replace(/<h([1-6])\b[^>]*>/gi, (_, level) => `\n${'#'.repeat(Math.min(3, Number(level) || 3))} `)
+      .replace(/<[^>]+>/g, '')
+    text = decodeHtmlEntities(text)
+  }
+
+  const lines = text
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+  const compact = []
+  let prevBlank = true
+  for (const line of lines) {
+    if (!line) {
+      if (!prevBlank) compact.push('')
+      prevBlank = true
+      continue
+    }
+    compact.push(line)
+    prevBlank = false
+  }
+  while (compact.length > 0 && compact[compact.length - 1] === '') compact.pop()
+  const result = compact.join('\n').trim()
+  if (!result) return null
+  return result.length > UPDATE_RELEASE_NOTES_MAX_CHARS
+    ? result.slice(0, UPDATE_RELEASE_NOTES_MAX_CHARS).trimEnd()
+    : result
 }
 
 /**
@@ -301,6 +380,7 @@ export function normalizeUpdateState(raw) {
       : null,
     releaseUrl,
     releaseName: textOf(raw.releaseName, 120) || null,
+    releaseNotes: normalizeReleaseNotes(raw.releaseNotes),
     checkedAt: Number.isFinite(Date.parse(checkedAtRaw)) && checkedAtRaw ? new Date(checkedAtRaw).toISOString() : null,
     // 只有下载完成才允许「退出时安装」，避免 UI 记住一个永远不会执行的开关。
     installOnQuit: status === 'downloaded' && raw.installOnQuit === true,
@@ -356,6 +436,7 @@ export function createInitialUpdateState(input = {}) {
     progress: null,
     releaseUrl: null,
     releaseName: null,
+    releaseNotes: null,
     checkedAt: null,
     installOnQuit: false,
     error: null,

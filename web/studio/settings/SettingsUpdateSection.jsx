@@ -17,6 +17,7 @@ import {
   installGateText,
   progressPercentOf,
   progressTextOf,
+  releaseNotesItemsOf,
   updateAvailableText,
   updateErrorText,
   updateStatusKey,
@@ -76,6 +77,7 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
   const state = update.state
   const percent = progressPercentOf(state)
   const formKey = state ? FORM_KEYS[state.form] : null
+  const notes = React.useMemo(() => releaseNotesItemsOf(state, { maxItems: 10 }), [state])
 
   async function saveUpdatePatch(patch) {
     if (lockRef.current) return false
@@ -176,6 +178,24 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
           {state?.checkedAt ? formatText(t('settings.update.lastChecked'), { time: lastCheckedText(state.checkedAt, t.lang) }) : t('settings.update.neverChecked')}
         </span>
       </div>
+      {state?.hasUpdate && notes.items.length > 0 ? (
+        <div className="ofs-update-notes is-settings" aria-label={t('studio.update.releaseNotesTitle')}>
+          <p className="ofs-update-notes-title">{t('studio.update.releaseNotesTitle')}</p>
+          <ul className="ofs-update-notes-list">
+            {notes.items.map((entry, index) => (
+              <li
+                key={`${entry.kind}-${index}`}
+                className={entry.kind === 'heading' ? 'ofs-update-notes-heading' : entry.kind === 'text' ? 'ofs-update-notes-text' : 'ofs-update-notes-item'}
+              >
+                {entry.text}
+              </li>
+            ))}
+          </ul>
+          {notes.truncated ? (
+            <p className="ofs-update-notes-more">{t('studio.update.releaseNotesMore')}</p>
+          ) : null}
+        </div>
+      ) : null}
       {state?.releaseUrl && state.hasUpdate ? <button type="button" className="ofs-chip" onClick={() => update.openRelease(state.releaseUrl)}>{t('studio.update.action.openRelease')}</button> : null}
       {update.actions.canDownload ? <button type="button" className="ofs-btn is-primary" disabled={update.busy} onClick={() => update.download()}>{t('studio.update.action.download')}</button> : null}
       </div>

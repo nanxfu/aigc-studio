@@ -19,8 +19,10 @@ import {
   canInstallNow,
   classifyUpdateError,
   normalizeMirrorUrl,
+  normalizeReleaseNotes,
   normalizeUpdateState,
 } from '../shared/update-state.js'
+import { releaseNotesItemsOf } from '../web/logic/update.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()
@@ -305,6 +307,42 @@ await check('安装护栏：活跃会话 / 队列 / 任务都阻止，空闲才�
     canInstallNow({ state: downloadedState, serverState: { ...base, session: { state: 'absent' } }, now: 2_000 }),
     { ok: true, reason: null },
   )
+})
+
+await check('更新说明归一与条目解析：支持 Markdown、HTML 与数组，并安全剥离标签', () => {
+  assert.equal(normalizeReleaseNotes('<!-- 注释 -->\n\n'), null)
+  assert.equal(
+    normalizeReleaseNotes('<h3>核心亮点</h3><ul><li>支持 <b>姿势库</b> &amp; 深度控图</li></ul><script>alert(1)</script>'),
+    '### 核心亮点\n\n- 支持 姿势库 & 深度控图',
+  )
+  assert.equal(
+    normalizeReleaseNotes([
+      { version: '0.20.1', note: '- 新增 Vast.ai 算力接入' },
+      { version: '0.20.0', note: '- 冷启动提速' },
+    ]),
+    '- 新增 Vast.ai 算力接入\n\n- 冷启动提速',
+  )
+
+  const parsed = releaseNotesItemsOf(
+    {
+      releaseNotes: [
+        '### 核心亮点',
+        '- **姿势库**：内置常用姿势模板',
+        '- 接入 [Vast.ai](https://vast.ai) 算力',
+        '### 修复',
+        '- 修复 `local-gpu` 耗时统计',
+        '- 修复取消排队偶发残留',
+      ].join('\n'),
+    },
+    { maxItems: 4 },
+  )
+  assert.equal(parsed.truncated, true)
+  // 第 4 条原本是「修复」小标题，截断后应去掉悬空标题，只保留前 3 条。
+  assert.deepEqual(parsed.items, [
+    { kind: 'heading', text: '核心亮点' },
+    { kind: 'item', text: '姿势库：内置常用姿势模板' },
+    { kind: 'item', text: '接入 Vast.ai 算力' },
+  ])
 })
 
 summary()

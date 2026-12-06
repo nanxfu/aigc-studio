@@ -62,6 +62,15 @@ jobs:
             node tools/check-release-version.mjs
           fi
 
+      - name: Check release notes
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            node tools/resolve-release-notes.mjs --tag "$GITHUB_REF_NAME" --require
+          else
+            node tools/resolve-release-notes.mjs
+          fi
+
       - name: Check icon assets
         # 发布前再校验一次图标：安装包 / 窗口 / 托盘三层同源，缺资产就不出品。
         run: npm run icons:check
@@ -105,10 +114,20 @@ jobs:
             release/latest.yml
             release/SHA256SUMS.txt
           )
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
-            --draft \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes
+          notes_file=$(node tools/resolve-release-notes.mjs --tag "$GITHUB_REF_NAME" --path-only)
+          if [ -n "$notes_file" ]; then
+            echo "Using release notes from $notes_file"
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --draft \
+              --title "$GITHUB_REF_NAME" \
+              --notes-file "$notes_file"
+          else
+            echo "No docs/releases/${GITHUB_REF_NAME}.md found, falling back to --generate-notes"
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --draft \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes
+          fi
 
       - name: Upload release artifacts
         if: always()

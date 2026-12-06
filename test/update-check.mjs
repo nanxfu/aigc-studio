@@ -354,6 +354,26 @@ try {
     assert.equal(cacheExists, false)
     await rm(disabledDir, { recursive: true, force: true })
   })
+  await check('GitHub Release body → releaseNotes：提取、缓存并仅在有更新时暴露', async () => {
+    const notesDir = await mkdtemp(join(tmpdir(), 'aigc-update-notes-'))
+    const ok = fakeFetch(() => okRelease({
+      tag_name: 'v0.16.0',
+      name: 'v0.16.0',
+      body: '### 新增功能\n- 接入 Vast.ai 算力\n- 支持姿势库与深度控图',
+      html_url: 'https://github.com/nanxfu/aigc-studio/releases/tag/v0.16.0',
+    }))
+    const checker = createUpdateChecker({ dir: notesDir, currentVersion: '0.15.0', fetchText: ok.fetchText })
+    const snapshot = await checker.check()
+    assert.equal(snapshot.hasUpdate, true)
+    assert.equal(snapshot.releaseNotes, '### 新增功能\n- 接入 Vast.ai 算力\n- 支持姿势库与深度控图')
+
+    // 重载缓存仍能读到 releaseNotes；同版本（无更新）时不暴露 releaseNotes。
+    const reloaded = createUpdateChecker({ dir: notesDir, currentVersion: '0.15.0', fetchText: ok.fetchText })
+    assert.equal((await reloaded.load()).releaseNotes, snapshot.releaseNotes)
+    const upToDate = createUpdateChecker({ dir: notesDir, currentVersion: '0.16.0', fetchText: ok.fetchText })
+    assert.equal((await upToDate.load()).releaseNotes, null)
+    await rm(notesDir, { recursive: true, force: true })
+  })
 } finally {
   await rm(dir, { recursive: true, force: true })
 }

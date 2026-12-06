@@ -14,7 +14,7 @@
 import yaml from 'js-yaml'
 
 import { normalizeVersion } from '../shared/version.js'
-import { normalizeMirrorUrl } from '../shared/update-state.js'
+import { normalizeMirrorUrl, normalizeReleaseNotes } from '../shared/update-state.js'
 
 /** latest.yml 体积上限：正常只有几百字节，超过这个值视为异常内容。 */
 export const LATEST_YML_MAX_BYTES = 64 * 1024
@@ -126,6 +126,7 @@ export function parseLatestYml(text) {
       files,
       releaseDate: typeof doc.releaseDate === 'string' ? doc.releaseDate.trim().slice(0, 64) : null,
       releaseName: typeof doc.releaseName === 'string' ? doc.releaseName.trim().slice(0, 120) : null,
+      releaseNotes: normalizeReleaseNotes(doc.releaseNotes),
     },
   }
 }

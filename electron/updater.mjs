@@ -202,7 +202,7 @@ export async function createUpdater(options = {}) {
       log.warn(`设置更新源失败：${error?.message ?? error}`)
     }
     // 源变更后旧结果作废；下次检查重新判定。
-    patch({ source, latest: null, hasUpdate: false, status: 'idle', releaseUrl: null, releaseName: null, checkedAt: null, error: null })
+    patch({ source, latest: null, hasUpdate: false, status: 'idle', releaseUrl: null, releaseName: null, releaseNotes: null, checkedAt: null, error: null })
   }
 
   /** 读取本地服务的 update 段；返回是否允许自动检查。 */
@@ -233,6 +233,7 @@ export async function createUpdater(options = {}) {
       status: 'available',
       checkedAt: new Date(now()).toISOString(),
       releaseName: typeof info?.releaseName === 'string' ? info.releaseName : state.releaseName,
+      releaseNotes: info?.releaseNotes ?? state.releaseNotes,
       releaseUrl: source === 'custom' ? (mirrorUrl || null) : releasePageOf(latest),
       progress: null,
       error: null,
@@ -247,6 +248,7 @@ export async function createUpdater(options = {}) {
       status: 'up-to-date',
       checkedAt: new Date(now()).toISOString(),
       releaseUrl: null,
+      releaseNotes: null,
       progress: null,
       error: null,
     })
@@ -285,6 +287,7 @@ export async function createUpdater(options = {}) {
       status: 'downloaded',
       checkedAt: state.checkedAt ?? new Date(now()).toISOString(),
       releaseName: typeof info?.releaseName === 'string' ? info.releaseName : state.releaseName,
+      releaseNotes: info?.releaseNotes ?? state.releaseNotes,
       progress: null,
       error: null,
     })
