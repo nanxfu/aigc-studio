@@ -116,6 +116,13 @@ export function PromptSection({
   }, [prompt])
   const animateOpen = useAnimateOpen()
   const promptLength = prompt.length
+  const nearCharLimit = promptLength >= Math.floor(promptMaxChars * 0.85)
+  const clipTitle = clipBudget
+    ? `${promptLength} / ${promptMaxChars} · ${formatText(t('studio.clip.budgetHint'), {
+        chunks: clipBudget.chunks,
+        chunkSize: clipBudget.chunkSize,
+      })}`
+    : undefined
   const selectedIds = Array.isArray(refineSelectedIds) ? refineSelectedIds : []
   const selectedCount = selectedIds.length
   const busy = Boolean(enhancing || mergingRefine || translating)
@@ -267,30 +274,22 @@ export function PromptSection({
         </div>
         <div className="ofs-composer-foot">
           <span className="ofs-counter">
-            {promptLength} / {promptMaxChars}
-            {clipBudget ? (
+            {clipBudget && !nearCharLimit ? (
               <span
                 className={`ofs-clip-budget is-${clipBudget.tone}`}
-                title={formatText(t('studio.clip.budgetHint'), {
-                  chunks: clipBudget.chunks,
-                  chunkSize: clipBudget.chunkSize,
-                })}
+                title={clipTitle}
               >
-                · {clipBudget.content} / {clipBudget.chunkSize}
+                {clipBudget.content}/{clipBudget.chunkSize}
                 {clipBudget.chunks > 1 ? ` · ${formatText(t('studio.clip.chunkN'), { n: clipBudget.chunks })}` : ''}
               </span>
-            ) : null}
-            {lexiconCount > 0 ? (
+            ) : (
               <span
-                className="ofs-lexicon-chip"
-                title={formatText(t('studio.lint.lexicon'), { count: lexiconCount })}
+                className={nearCharLimit ? 'ofs-char-count is-warn' : 'ofs-char-count'}
+                title={clipTitle}
               >
-                ·
-                {lexiconCount >= 1000 ? `${(lexiconCount / 1000).toFixed(1)}k` : lexiconCount}
-                {' '}
-                {t('studio.lint.lexiconUnit')}
+                {promptLength}/{promptMaxChars}
               </span>
-            ) : null}
+            )}
           </span>
           <span className="ofs-composer-actions-wrap" ref={actionsWrapRef}>
             {showUnconfigured ? (
@@ -338,7 +337,7 @@ export function PromptSection({
                 className={englishPromptHint
                   ? 'ofs-text-action ofs-translate-action is-suggested'
                   : 'ofs-text-action ofs-translate-action'}
-                title={englishPromptHint ? t('studio.prompt.englishHint') : undefined}
+                title={englishPromptHint ? t('studio.prompt.englishHint') : t('studio.translate.hint')}
                 onClick={translate}
                 disabled={busy || translatingI2v}
               >

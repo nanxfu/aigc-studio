@@ -438,29 +438,35 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .ofs-counter {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
   font-size: 11px;
   color: var(--ofs-ink-3);
   font-variant-numeric: tabular-nums;
-}
-
-.ofs-lexicon-chip {
-  color: var(--ofs-ink-4);
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-/* CLIP 75-token 预算：ok 灰、info 常规、超 2 块时转暖色提醒。 */
+.ofs-char-count.is-warn {
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--ofs-warn-ink);
+  background: var(--ofs-warn-soft);
+}
+
+/* CLIP 75-token 预算：正常态融入底栏静色排版，超 2 块时才用暖色底提醒。 */
 .ofs-clip-budget {
-  margin-left: 6px;
-  padding: 0 4px;
-  border-radius: 3px;
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
   white-space: nowrap;
   color: var(--ofs-ink-3);
-  background: var(--ofs-sunken);
 }
 
 .ofs-clip-budget.is-info {
@@ -468,6 +474,8 @@
 }
 
 .ofs-clip-budget.is-warn {
+  padding: 1px 5px;
+  border-radius: 4px;
   color: var(--ofs-warn-ink);
   background: var(--ofs-warn-soft);
 }
@@ -476,7 +484,8 @@
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex-shrink: 0;
+  gap: 4px;
   padding: 3px 7px;
   border: 0;
   border-radius: 8px;
@@ -484,6 +493,7 @@
   color: var(--ofs-accent);
   font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 150ms ease;
 }
@@ -1761,11 +1771,13 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .ofs-composer-actions {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
 }
 
