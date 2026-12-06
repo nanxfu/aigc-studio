@@ -186,6 +186,7 @@ export const en = {
   'onboarding.setup.unsupported':
     'Automatic setup is unavailable on this platform. Choose cloud compute or configure the local runtime in Settings later.',
   'onboarding.path.kaggle.title': 'Kaggle',
+  'onboarding.path.kaggle.tag': 'Free cloud quota',
   'onboarding.path.kaggle.description': 'Use your platform GPU quota to try cloud creation.',
   'onboarding.path.kaggle.setupTitle': 'One login connects Kaggle.',
   'onboarding.path.kaggle.setupDescription':
@@ -194,6 +195,7 @@ export const en = {
   'onboarding.path.kaggle.defaults':
     'Starts with 2×T4 and SDXL Lightning. Releases the instance after 30 idle minutes. Your first generation prepares the cloud environment.',
   'onboarding.path.colab.title': 'Google Colab',
+  'onboarding.path.colab.tag': 'Google account',
   'onboarding.path.colab.description': 'Use your Google account and available Colab compute.',
   'onboarding.path.colab.setupTitle': 'Connect Colab with Google.',
   'onboarding.path.colab.setupDescription':
@@ -202,6 +204,7 @@ export const en = {
   'onboarding.path.colab.defaults':
     'Start with T4 and SDXL Lightning. Select a larger GPU when needed. No instance starts during setup.',
   'onboarding.path.local-gpu.title': 'Local GPU',
+  'onboarding.path.local-gpu.tag': 'Offline local',
   'onboarding.path.local-gpu.description':
     'Use your own computer with automatic hardware checks and setup.',
   'onboarding.path.local-gpu.setupTitle': 'Make your computer a studio.',
@@ -232,9 +235,13 @@ export const en = {
   'onboarding.connect.title': 'Connect the assistant\nwhen you need it.',
   'onboarding.connect.description':
     'You can skip this step. A text model adds translation, organization, and the creative assistant; the parameter panel works without one.',
-  'onboarding.connect.asideTitle': 'Available after connecting',
+  'onboarding.connect.asideTitle': 'Unlocked after connecting',
+  'onboarding.connect.directTitle': 'Ready without an assistant',
+  'onboarding.connect.directPanel': 'Parameter panel',
+  'onboarding.connect.directCatalog': 'Model catalog',
+  'onboarding.connect.directWorkspace': 'Local workspace',
   'onboarding.connect.asideNote':
-    'The parameter panel, model catalog, and local workspace work without a text model.',
+    'Generate with the parameter panel and save locally even without a text model.',
   'onboarding.connect.action': 'Save and continue',
   'onboarding.connect.later': 'Set up later',
   'onboarding.connect.keyHelp':
@@ -320,6 +327,7 @@ export const en = {
   'onboarding.demo.agent.imageAlt': 'Built-in example: a plush red panda in warm light',
   'onboarding.demo.agent.imageCaption':
     'Built-in image example · Created by an image generation service',
+  'onboarding.demo.agent.frameWaiting': 'Awaiting confirmation',
   'onboarding.demo.agent.action': 'Plan the scene and workflow',
   'onboarding.demo.task.prompt': 'Compose the image prompt',
   'onboarding.demo.task.params': 'Prepare generation settings',

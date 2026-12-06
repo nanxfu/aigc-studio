@@ -168,6 +168,7 @@ export const zh = {
   'onboarding.setup.saving': '保存本机配置…',
   'onboarding.setup.unsupported': '当前平台不支持自动准备，可以选择云端算力，或稍后在设置中配置。',
   'onboarding.path.kaggle.title': 'Kaggle',
+  'onboarding.path.kaggle.tag': '云端免费额度',
   'onboarding.path.kaggle.description': '使用平台 GPU 额度，适合先尝试云端创作。',
   'onboarding.path.kaggle.setupTitle': '登录一次，接通 Kaggle。',
   'onboarding.path.kaggle.setupDescription':
@@ -176,6 +177,7 @@ export const zh = {
   'onboarding.path.kaggle.defaults':
     '默认 2×T4、SDXL Lightning；空闲 30 分钟释放实例。首次生成会准备云端环境。',
   'onboarding.path.colab.title': 'Google Colab',
+  'onboarding.path.colab.tag': 'Google 账号',
   'onboarding.path.colab.description': '使用 Google 账号与 Colab 算力，适合已有额度的用户。',
   'onboarding.path.colab.setupTitle': '用 Google 账号连接 Colab。',
   'onboarding.path.colab.setupDescription':
@@ -184,6 +186,7 @@ export const zh = {
   'onboarding.path.colab.defaults':
     '先用 T4 与 SDXL Lightning。需要更大的模型时，再调整 GPU；现在不启动实例。',
   'onboarding.path.local-gpu.title': '本机 GPU',
+  'onboarding.path.local-gpu.tag': '本地离线',
   'onboarding.path.local-gpu.description': '使用自己的电脑，自动检测并准备运行环境。',
   'onboarding.path.local-gpu.setupTitle': '让你的电脑成为工作室。',
   'onboarding.path.local-gpu.setupDescription':
@@ -209,8 +212,12 @@ export const zh = {
   'onboarding.connect.title': '需要时，\n再接入助手。',
   'onboarding.connect.description':
     '这一步可以跳过。接入文字模型后，可以使用翻译、整理和创作助手；不接入也能直接用参数面板。',
-  'onboarding.connect.asideTitle': '接入后可以使用',
-  'onboarding.connect.asideNote': '不接入文字模型，也能使用参数面板、模型目录和本地工作区。',
+  'onboarding.connect.asideTitle': '接入后解锁',
+  'onboarding.connect.directTitle': '无需配置即可使用',
+  'onboarding.connect.directPanel': '参数面板',
+  'onboarding.connect.directCatalog': '模型目录',
+  'onboarding.connect.directWorkspace': '本地工作区',
+  'onboarding.connect.asideNote': '不接入文字模型，也能直接使用参数面板出图并保存在本机。',
   'onboarding.connect.action': '保存并继续',
   'onboarding.connect.later': '稍后配置',
   'onboarding.connect.keyHelp':
@@ -288,6 +295,7 @@ export const zh = {
   'onboarding.demo.agent.done': '已保存到本机画廊',
   'onboarding.demo.agent.imageAlt': '内置示例：暖光下的毛绒小熊猫',
   'onboarding.demo.agent.imageCaption': '内置作品示例 · 图片由出图通道生成',
+  'onboarding.demo.agent.frameWaiting': '等待确认方案',
   'onboarding.demo.agent.action': '整理需求与创作步骤',
   'onboarding.demo.task.prompt': '整理画面提示词',
   'onboarding.demo.task.params': '准备生成参数',
