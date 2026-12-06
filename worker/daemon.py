@@ -3473,8 +3473,9 @@ TUNNEL = TunnelSupervisor(
 # ─────────────────────────────────────────────────────────────────────────────
 
 from worker.app import GPU_UNAVAILABLE_MESSAGE, DaemonApp  # noqa: E402, F401
+from worker.runtime_context import WorkerContext  # noqa: E402
 
-APP = DaemonApp(
+WORKER_CONTEXT = WorkerContext(
     config=CONFIG,
     state=STATE,
     boot=BOOT,
@@ -3501,6 +3502,8 @@ APP = DaemonApp(
     cleanup_before_exit=lambda: _cleanup_before_exit(),
     announce_interval_sec=TUNNEL_ANNOUNCE_SEC,
 )
+
+APP = DaemonApp.from_context(WORKER_CONTEXT)
 
 # 入口符号：启动器与 `python worker/daemon.py` 都按模块属性取（main 必须可调用）。
 runtime_boot = APP.runtime_boot

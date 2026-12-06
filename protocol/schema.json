@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AIGC Studio Host-Worker Protocol Single Source of Truth",
+  "protocolVersion": "3.0.0",
+  "compatProtocolVersion": "2.0.0",
+  "workerPhases": [
+    "booting",
+    "installing",
+    "loading",
+    "ready",
+    "error"
+  ],
+  "jobStatuses": [
+    "queued",
+    "running",
+    "done",
+    "failed",
+    "cancelled"
+  ],
+  "requestTools": [
+    "generate",
+    "inpaint",
+    "img2img",
+    "outpaint",
+    "upscale",
+    "hires-fix",
+    "remove-bg",
+    "pbr",
+    "depth",
+    "relight",
+    "mesh3d"
+  ],
+  "errorCodes": [
+    "invalid_request",
+    "invalid_body",
+    "unauthorized",
+    "unknown_job",
+    "queue_full",
+    "worker_busy",
+    "worker_unreachable",
+    "protocol_mismatch",
+    "model_gated",
+    "oom",
+    "cancelled",
+    "internal_error"
+  ],
+  "limits": {
+    "maxBatchCount": 4,
+    "minDimension": 256,
+    "maxDimension": 2048,
+    "maxSteps": 100,
+    "maxPromptChars": 4000,
+    "maxQueueDepth": 8
+  }
+}

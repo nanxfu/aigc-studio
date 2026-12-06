@@ -187,10 +187,14 @@ try {
       assert.equal(existsSync(join(metaDir, 'legacy-backup', 'pre-sqlite', 'settings.json')), true)
       assert.equal(existsSync(join(out1, '01.png')), true)
 
-      // 验证版本树与对话
+      // 验证版本树、收藏、软删除记录与对话（模拟 GET /api/library 读库口径）
       const tree = db.getLineageTree('outputs/20261201-job2/01.png')
       assert.equal(tree.root, 'outputs/20261201-job1/01.png')
       assert.equal(tree.edges[0].relationType, 'inpaint')
+      assert.deepEqual(db.listFavoritePaths(), ['outputs/20261201-job2/01.png'])
+      assert.equal(db.listCollections().length, 1)
+      assert.equal(db.listCollections()[0].name, '古寺系列')
+      assert.deepEqual(db.listDeletedRecords(), [])
       assert.equal(db.getChatMessages().length, 2)
       assert.deepEqual(db.getKv('workspace_settings'), { provider: 'local-gpu' })
 

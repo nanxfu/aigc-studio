@@ -265,6 +265,13 @@ export class WorkspaceDb {
     return rows.map((r) => r.path)
   }
 
+  listDeletedRecords(): Array<{ path: string; at: string }> {
+    const rows = this.db
+      .prepare('SELECT path, deleted_at AS at FROM works WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 500')
+      .all() as Array<{ path: string; at: string }>
+    return rows.map((r) => ({ path: r.path, at: r.at }))
+  }
+
   softDeleteWorks(paths: string[]): number {
     const normalized = [...new Set(paths.map(normalizeWorkPath).filter(Boolean))]
     if (normalized.length === 0) return 0

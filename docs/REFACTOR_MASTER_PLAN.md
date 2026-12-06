@@ -201,8 +201,8 @@
 - **线上迁移终验**：在干净 Windows 环境先装 `v0.20.0`（及 `v0.19.1`）→ 创建工作区并生图/收藏/对话/配置凭据 → 用 `v0.23.0` 安装包直接覆盖安装 → 验证凭据免重登、本地模型识别、工作区自动迁移、`legacy-backup/pre-sqlite/` 存在、MCP 正常工作。
 - 顺手归档 `docs/` 中过时的旧时代文档（更新 `PRODUCT.md`、`ARCHITECTURE.md`、`SPEC.md`、`ROADMAP.md`）。
 
-#### Wave 3 验收门禁（Exit Gate）
-- [ ] `worker/daemon.py`（3,512 行）与 `tools/gen-contract-json.mjs` 已删除。
+#### Wave 3 验收门禁（Exit Gate — 进行中）
+- [ ] `worker/daemon.py`（3,512 行）彻底拆解与 `tools/gen-contract-json.mjs` 淘汰。（已完成单源 `protocol/schema.json` + 双端生成器 `tools/gen-protocol.ts` → `shared/protocol.generated.ts` + `worker/protocol_models.py` 懒加载 Pydantic v2 模型并纳入 `contract:check`；已抽离 `worker/bootstrap_env.py` 标准库冷启 `uv`/`hf_xet`/`hf_transfer` 加速与 `worker/runtime_context.py` 显式 `WorkerContext`；已加固 `worker-connection.js` 协议 v2→v3 结构化升级命令引导；`test/protocol-v3.mjs` 3/3 + Ruff + 856 Worker 单测全绿）
 - [ ] `npm run check`、`npm run lint:py`、`npm run typecheck:py`、`npm run worker:check` 全绿。
 - [ ] Kaggle / Colab / 私有 Worker / 本地 GPU 四端真机冒烟全绿。
 - [ ] Windows `v0.20.0` → `v0.23.0` 覆盖升级实测通过，切 `v0.23.0` 正式发版。

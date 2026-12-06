@@ -15,6 +15,7 @@
  */
 
 import { PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
+import { evaluateProtocolHandshake } from '../../shared/protocol.generated.ts'
 import { fetchHealth } from '../remote.js'
 import { ProviderError } from './provider.js'
 import { normalizeWorkerEndpoint } from './worker-url.js'
@@ -90,9 +91,14 @@ export function workerCompatibilityErrorOf(payload, expectedMajor = EXPECTED_PRO
     }
   }
   if (remoteMajor !== expectedMajor) {
+    const guidance = evaluateProtocolHandshake(remote, expectedMajor)
     return {
       code: 'protocol_mismatch',
       message: `私有 Worker 协议版本 ${String(remote)} 与客户端不兼容（需要 ${expectedMajor}.x）：请升级 Worker 或客户端`,
+      upgradeRequired: guidance.upgradeRequired,
+      upgradeCommand: guidance.upgradeCommand,
+      expectedMajor: guidance.expectedMajor,
+      actualVersion: guidance.actualVersion,
     }
   }
   const tools = payload?.capabilities?.tools

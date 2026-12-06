@@ -49,6 +49,7 @@ const hostGroup = [
   'standalone-server.mjs',
   'events-sse.mjs',
   'workspace-db.mjs',
+  'protocol-v3.mjs',
   'llm-client.mjs',
   'llm-models.mjs',
   'inspirations.mjs',

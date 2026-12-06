@@ -4,6 +4,7 @@
  * 路径与方法取自 `shared/contract.js` 的 ROUTES（唯一来源）。
  */
 
+import { randomUUID } from 'node:crypto'
 import { unlink } from 'node:fs/promises'
 
 import { LIMITS, ROUTES } from '../../shared/contract.js'
@@ -23,6 +24,14 @@ export function createLibraryRoutes({ ctx, log, eventBus = null, workspaceDbMana
       path: ROUTES.library.path,
       method: ROUTES.library.method,
       async handler(req, res) {
+        const db = workspaceDbManager?.current?.()
+        if (db) {
+          return sendJson(res, 200, {
+            favorites: db.listFavoritePaths(),
+            deleted: db.listDeletedRecords(),
+            collections: db.listCollections(),
+          })
+        }
         sendJson(res, 200, await readLibrary(ctx))
       },
     },
@@ -33,20 +42,28 @@ export function createLibraryRoutes({ ctx, log, eventBus = null, workspaceDbMana
       async handler(req, res) {
         const body = await readBodyOr(req, null, log)
         if (!body || typeof body.path !== 'string') return sendError(res, 400, 'invalid_body', '缺少 path')
-        const result = await setFavorite(ctx, body.path, body.favorite !== false)
+        const normalizedPath = body.path.trim().replace(/\\/g, '/')
+        if (!normalizedPath) return sendError(res, 400, 'invalid_path', '路径无效')
+        const favorite = body.favorite !== false
+        const db = workspaceDbManager?.current?.()
+        if (db) {
+          if (!db.setFavorite(normalizedPath, favorite)) {
+            db.upsertWork({ id: normalizedPath, path: normalizedPath, favorite })
+          }
+          eventBus?.emit('library.changed', { action: 'favorited', paths: [normalizedPath] })
+          return sendJson(res, 200, {
+            ok: true,
+            path: normalizedPath,
+            favorite,
+            favorites: db.listFavoritePaths(),
+          })
+        }
+        const result = await setFavorite(ctx, body.path, favorite)
         if (!result.ok) {
           if (result.code === 'library_unreadable') {
             return sendError(res, 500, result.code, result.message || '作品库读取失败，已拒绝写入以保护现有收藏')
           }
           return sendError(res, 400, result.code, '路径无效')
-        }
-        const db = workspaceDbManager?.current?.()
-        if (db) {
-          try {
-            if (!db.setFavorite(body.path, body.favorite !== false)) {
-              db.upsertWork({ id: body.path, path: body.path, favorite: body.favorite !== false })
-            }
-          } catch {}
         }
         eventBus?.emit('library.changed', { action: 'favorited', paths: [body.path] })
         sendJson(res, 200, result)
@@ -67,6 +84,47 @@ export function createLibraryRoutes({ ctx, log, eventBus = null, workspaceDbMana
         if (paths.length > LIMITS.libraryCollections.maxPaths) {
           return sendError(res, 400, 'too_many', `一次最多操作 ${LIMITS.libraryCollections.maxPaths} 张`)
         }
+        const db = workspaceDbManager?.current?.()
+        if (db) {
+          const existing = db.listCollections()
+          const now = new Date().toISOString()
+          const maxCollections = Number(LIMITS.libraryCollections?.maxCollections) || 50
+          const maxName = Number(LIMITS.libraryCollections?.maxName) || 60
+          if (action === 'create') {
+            const name = typeof body.name === 'string' ? body.name.trim().slice(0, maxName) : ''
+            if (!name) return sendError(res, 400, 'invalid_name', '集合名不能为空')
+            if (existing.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+              return sendError(res, 400, 'duplicate_name', '已有同名集合')
+            }
+            if (existing.length >= maxCollections) {
+              return sendError(res, 400, 'too_many', `集合数量已达上限（${maxCollections}）`)
+            }
+            db.upsertCollection({ id: randomUUID(), name, paths, createdAt: now, updatedAt: now })
+          } else if (action === 'delete') {
+            if (typeof body.id !== 'string' || !db.deleteCollection(body.id)) {
+              return sendError(res, 400, 'not_found', '集合不存在')
+            }
+          } else {
+            const target = existing.find((c) => c.id === body.id)
+            if (!target) return sendError(res, 400, 'not_found', '集合不存在')
+            if (action === 'rename') {
+              const name = typeof body.name === 'string' ? body.name.trim().slice(0, maxName) : ''
+              if (!name) return sendError(res, 400, 'invalid_name', '集合名不能为空')
+              if (existing.some((c) => c.id !== target.id && c.name.toLowerCase() === name.toLowerCase())) {
+                return sendError(res, 400, 'duplicate_name', '已有同名集合')
+              }
+              db.upsertCollection({ ...target, name, updatedAt: now })
+            } else if (action === 'add') {
+              const merged = [...new Set([...target.paths, ...paths.map((p) => p.trim().replace(/\\/g, '/')).filter(Boolean)])]
+              db.upsertCollection({ ...target, paths: merged.slice(0, LIMITS.libraryCollections.maxPaths), updatedAt: now })
+            } else if (action === 'remove') {
+              const removeSet = new Set(paths.map((p) => p.trim().replace(/\\/g, '/')))
+              db.upsertCollection({ ...target, paths: target.paths.filter((p) => !removeSet.has(p)), updatedAt: now })
+            }
+          }
+          eventBus?.emit('library.changed', { action: 'collections', paths })
+          return sendJson(res, 200, { ok: true, collections: db.listCollections() })
+        }
         const result = await updateCollections(ctx, {
           action,
           id: body.id,
@@ -83,15 +141,6 @@ export function createLibraryRoutes({ ctx, log, eventBus = null, workspaceDbMana
             library_unreadable: '作品库读取失败，已拒绝写入以保护现有收藏',
           }
           return sendError(res, 400, result.code, messages[result.code] || '集合操作未完成')
-        }
-        const db = workspaceDbManager?.current?.()
-        if (db && Array.isArray(result.collections)) {
-          try {
-            if (action === 'delete' && typeof body.id === 'string') db.deleteCollection(body.id)
-            else {
-              for (const col of result.collections) db.upsertCollection(col)
-            }
-          } catch {}
         }
         eventBus?.emit('library.changed', { action: 'collections', paths })
         sendJson(res, 200, { ok: true, collections: result.collections })
@@ -160,15 +209,17 @@ export function createLibraryRoutes({ ctx, log, eventBus = null, workspaceDbMana
             failed.push({ path, code: String(error?.code ?? 'unlink_failed') })
           }
         }
+        const db = workspaceDbManager?.current?.()
+        if (db) {
+          if (removed.length > 0) {
+            db.softDeleteWorks(removed)
+            eventBus?.emit('library.changed', { action: 'deleted', paths: removed })
+          }
+          return sendJson(res, 200, { ok: failed.length === 0, removed, failed, favorites: db.listFavoritePaths() })
+        }
         const library = await recordDeleted(ctx, removed)
         if (library.ok === false) {
           return sendError(res, 500, library.code, library.message || '作品库读取失败，已拒绝写入以保护现有收藏')
-        }
-        const db = workspaceDbManager?.current?.()
-        if (db && removed.length > 0) {
-          try {
-            db.softDeleteWorks(removed)
-          } catch {}
         }
         if (removed.length > 0) eventBus?.emit('library.changed', { action: 'deleted', paths: removed })
         sendJson(res, 200, { ok: failed.length === 0, removed, failed, favorites: library.favorites })

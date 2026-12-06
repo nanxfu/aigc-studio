@@ -34,6 +34,8 @@ import threading
 import time
 
 from log_ring import log
+from worker.bootstrap_env import configure_hf_download_acceleration
+from worker.runtime_context import WorkerContext
 from worker.text import short
 
 # 运行时启动（GPU 探测 / 依赖 / 预加载）与失败文案抽到 worker/runtime.py，
@@ -129,6 +131,43 @@ class DaemonApp:
         # 这里必须保证重复调用只落一次，否则「一次退出」的断言会被竞态带偏。
         self._exit_lock = threading.Lock()
         self._exited = False
+
+    @classmethod
+    def from_context(cls, ctx: WorkerContext) -> DaemonApp:
+        """从显式 `WorkerContext` dataclass 构造 DaemonApp（Wave 3.2）。"""
+        configure_hf_download_acceleration()
+        return cls(
+            config=ctx.config,
+            state=ctx.state,
+            boot=ctx.boot,
+            state_lock=ctx.state_lock,
+            boot_lock=ctx.boot_lock,
+            gen_lock=ctx.gen_lock,
+            load_config=ctx.load_config,
+            apply_hf_token=ctx.apply_hf_token,
+            auth_missing=ctx.auth_missing,
+            protocol_version=ctx.protocol_version,
+            install_stream_tee=ctx.install_stream_tee,
+            install_dependencies=ctx.install_dependencies,
+            ensure_pipeline=ctx.ensure_pipeline,
+            classify_failure=ctx.classify_failure,
+            free_cuda_cache=ctx.free_cuda_cache,
+            set_phase=ctx.set_phase,
+            fail_boot=ctx.fail_boot,
+            publish_ready=ctx.publish_ready,
+            active_job_count=ctx.active_job_count,
+            queue_depth=ctx.queue_depth,
+            start_http_server=ctx.start_http_server,
+            start_job_worker=ctx.start_job_worker,
+            tunnel_monitor=ctx.tunnel_monitor,
+            cleanup_before_exit=ctx.cleanup_before_exit,
+            announce_interval_sec=ctx.announce_interval_sec,
+            poll_interval_sec=ctx.poll_interval_sec,
+            report_interval_sec=ctx.report_interval_sec,
+            exit_fn=ctx.exit_fn,
+            clock=ctx.clock,
+            thread_factory=ctx.thread_factory,
+        )
 
     # ---- 线程 ----
 
