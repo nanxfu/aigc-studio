@@ -30,12 +30,12 @@ import { fallbackTranslate, setLanguage } from '../../web/i18n.js'
 import { ChatPanel } from '../../web/studio/ChatPanel.jsx'
 import { Filmstrip } from '../../web/studio/Filmstrip.jsx'
 import { Gallery } from '../../web/studio/Gallery.jsx'
+import { useChatThread } from '../../web/studio/hooks/useChatThread.js'
 import { Rail } from '../../web/studio/Rail.jsx'
 import { SettingsDrawer } from '../../web/studio/SettingsDrawer.jsx'
 import { Stage } from '../../web/studio/Stage.jsx'
 import { Studio } from '../../web/studio/Studio.jsx'
 import { TopBar } from '../../web/studio/TopBar.jsx'
-import { useChatThread } from '../../web/studio/hooks/useChatThread.js'
 
 const noop = () => {}
 
@@ -52,10 +52,19 @@ function installApiMock(scenario, library) {
     llm: { provider: 'openai', configured: false },
     ...(scenario.appSettings || {}),
   }
-  let computeSettings = { provider: 'kaggle', accelerator: 'NvidiaTeslaT4', kaggleTransport: 'direct', idleTimeoutSec: 1800, ...(scenario.settings || {}) }
+  let computeSettings = {
+    provider: 'kaggle',
+    accelerator: 'NvidiaTeslaT4',
+    kaggleTransport: 'direct',
+    idleTimeoutSec: 1800,
+    ...(scenario.settings || {}),
+  }
   let localGpuSetup = scenario.localGpuSetup
   let localModels = scenario.localModels
-  const logins = { kaggle: { state: 'idle', mode: 'browser' }, colab: { state: 'idle', mode: 'browser' } }
+  const logins = {
+    kaggle: { state: 'idle', mode: 'browser' },
+    colab: { state: 'idle', mode: 'browser' },
+  }
   const realFetch = window.fetch.bind(window)
   let decisionAsked = false
   window.fetch = async (input, init) => {
@@ -65,14 +74,29 @@ function installApiMock(scenario, library) {
       window.__CHAT_DECISION_REQUESTS__ = (window.__CHAT_DECISION_REQUESTS__ || 0) + 1
       if (!decisionAsked && scenario.decisionDoneOnly) {
         decisionAsked = true
-        return jsonResponse({ pending: { type: 'decision', ...scenario.decision }, images: scenario.decisionImages || [] })
+        return jsonResponse({
+          pending: { type: 'decision', ...scenario.decision },
+          images: scenario.decisionImages || [],
+        })
       }
       const events = decisionAsked
-        ? [{ type: 'text', text: '好的，我会沿着这个方向细化方案，再交给你确认。' }, { type: 'done', text: '好的，我会沿着这个方向细化方案，再交给你确认。' }]
-        : [{ type: 'decision', ...scenario.decision }, { type: 'done', pending: { type: 'decision', ...scenario.decision } }]
-      if (!decisionAsked && scenario.decisionImages?.length) events.unshift({ type: 'tool-result', name: 'imagen_generate', ok: true, images: scenario.decisionImages })
+        ? [
+            { type: 'text', text: '好的，我会沿着这个方向细化方案，再交给你确认。' },
+            { type: 'done', text: '好的，我会沿着这个方向细化方案，再交给你确认。' },
+          ]
+        : [
+            { type: 'decision', ...scenario.decision },
+            { type: 'done', pending: { type: 'decision', ...scenario.decision } },
+          ]
+      if (!decisionAsked && scenario.decisionImages?.length)
+        events.unshift({
+          type: 'tool-result',
+          name: 'imagen_generate',
+          ok: true,
+          images: scenario.decisionImages,
+        })
       decisionAsked = true
-      return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+      return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
         headers: { 'content-type': 'text/event-stream' },
       })
     }
@@ -84,7 +108,11 @@ function installApiMock(scenario, library) {
       return jsonResponse({ ok: true })
     }
     if (url.pathname === '/api/history') {
-      return jsonResponse({ items: scenario.history, hasMore: false, total: scenario.history.length })
+      return jsonResponse({
+        items: scenario.history,
+        hasMore: false,
+        total: scenario.history.length,
+      })
     }
     if (url.pathname === '/api/library') {
       return jsonResponse(library)
@@ -98,20 +126,54 @@ function installApiMock(scenario, library) {
           ...(patch.ui ? { ui: { ...appSettings.ui, ...patch.ui } } : {}),
           ...(patch.onboarding ? { onboarding: patch.onboarding } : {}),
           ...(patch.update ? { update: { ...appSettings.update, ...patch.update } } : {}),
-          ...(patch.llm ? { llm: { ...appSettings.llm, ...llmPatch, hasApiKey: Boolean(apiKey || appSettings.llm.hasApiKey), configured: true } } : {}),
+          ...(patch.llm
+            ? {
+                llm: {
+                  ...appSettings.llm,
+                  ...llmPatch,
+                  hasApiKey: Boolean(apiKey || appSettings.llm.hasApiKey),
+                  configured: true,
+                },
+              }
+            : {}),
         }
       }
       return jsonResponse({ ok: true, settings: appSettings })
     }
     if (url.pathname === '/api/llm/models') {
-      return jsonResponse({ ok: true, source: 'catalog', models: [{ id: 'gpt-4o-mini', name: 'GPT-4o mini' }], warning: null })
+      return jsonResponse({
+        ok: true,
+        source: 'catalog',
+        models: [{ id: 'gpt-4o-mini', name: 'GPT-4o mini' }],
+        warning: null,
+      })
     }
-    if (url.pathname === '/api/update/check') return jsonResponse({ ok: true, update: scenario.state?.update })
-    if (/^\/api\/local-models\/(download|delete|toggle)$/.test(url.pathname) && localModels && init?.method === 'POST') {
+    if (url.pathname === '/api/update/check')
+      return jsonResponse({ ok: true, update: scenario.state?.update })
+    if (
+      /^\/api\/local-models\/(download|delete|toggle)$/.test(url.pathname) &&
+      localModels &&
+      init?.method === 'POST'
+    ) {
       const { id, enabled } = JSON.parse(init.body || '{}')
       const action = url.pathname.split('/').at(-1)
-      localModels = { ...localModels, models: localModels.models.map(item => item.id !== id ? item : { ...item, ...(action === 'toggle' ? { disabled: !enabled } : { status: action === 'delete' ? 'missing' : 'downloading', downloadedBytes: 0 }) }) }
-      return jsonResponse({ ok: true, model: localModels.models.find(item => item.id === id) })
+      localModels = {
+        ...localModels,
+        models: localModels.models.map((item) =>
+          item.id !== id
+            ? item
+            : {
+                ...item,
+                ...(action === 'toggle'
+                  ? { disabled: !enabled }
+                  : {
+                      status: action === 'delete' ? 'missing' : 'downloading',
+                      downloadedBytes: 0,
+                    }),
+              },
+        ),
+      }
+      return jsonResponse({ ok: true, model: localModels.models.find((item) => item.id === id) })
     }
     if (url.pathname === '/api/ui-state') {
       return jsonResponse({})
@@ -121,14 +183,20 @@ function installApiMock(scenario, library) {
       return jsonResponse({ ok: true, summary: scenario.tracesSummary })
     }
     if (url.pathname === '/api/traces/runs' && scenario.tracesRuns) {
-      return jsonResponse({ ok: true, items: scenario.tracesRuns, total: scenario.tracesRuns.length, hasMore: false })
+      return jsonResponse({
+        ok: true,
+        items: scenario.tracesRuns,
+        total: scenario.tracesRuns.length,
+        hasMore: false,
+      })
     }
     if (url.pathname === '/api/traces' && init?.method === 'DELETE') {
       return jsonResponse({ ok: true, removed: 2 })
     }
     // 运行设置（云端算力页）：场景自带脱敏视图，未提供时回空对象让页面停在加载态。
     if (url.pathname === '/api/settings') {
-      if (init?.method === 'POST') computeSettings = { ...computeSettings, ...JSON.parse(init.body || '{}') }
+      if (init?.method === 'POST')
+        computeSettings = { ...computeSettings, ...JSON.parse(init.body || '{}') }
       return jsonResponse({ ok: true, settings: computeSettings })
     }
     if (url.pathname === '/api/local-gpu/config' && scenario.localGpuView) {
@@ -137,12 +205,23 @@ function installApiMock(scenario, library) {
     if (url.pathname === '/api/local-gpu/setup' && localGpuSetup) {
       if (init?.method === 'POST') {
         const { action } = JSON.parse(init.body || '{}')
-        localGpuSetup = { ...localGpuSetup, phase: action === 'cancel' ? 'cancelled' : 'downloading', downloadedBytes: 15 * 1024 ** 2 }
+        localGpuSetup = {
+          ...localGpuSetup,
+          phase: action === 'cancel' ? 'cancelled' : 'downloading',
+          downloadedBytes: 15 * 1024 ** 2,
+        }
       }
       return jsonResponse({ ok: true, setup: localGpuSetup })
     }
     if (url.pathname === '/api/local-gpu/probe' && scenario.localGpuHardware) {
-      return jsonResponse({ ok: true, probe: { ok: true, gpu: { name: scenario.localGpuHardware.evaluation.profile.shortName }, errors: [] } })
+      return jsonResponse({
+        ok: true,
+        probe: {
+          ok: true,
+          gpu: { name: scenario.localGpuHardware.evaluation.profile.shortName },
+          errors: [],
+        },
+      })
     }
     if (url.pathname === '/api/local-models/hardware' && scenario.localGpuHardware) {
       return jsonResponse({ ok: true, hardware: scenario.localGpuHardware })
@@ -159,9 +238,21 @@ function installApiMock(scenario, library) {
       const provider = url.pathname.includes('colab') ? 'colab' : 'kaggle'
       if (init?.method === 'POST') {
         const { action } = JSON.parse(init.body || '{}')
-        logins[provider] = { state: action === 'cancel' ? 'cancelled' : 'done', mode: 'browser', username: 'preview-user', startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() }
+        logins[provider] = {
+          state: action === 'cancel' ? 'cancelled' : 'done',
+          mode: 'browser',
+          username: 'preview-user',
+          startedAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+        }
       }
-      return jsonResponse({ ok: true, login: logins[provider], ...(provider === 'colab' ? { auth: { authorized: logins[provider].state === 'done' } } : {}) })
+      return jsonResponse({
+        ok: true,
+        login: logins[provider],
+        ...(provider === 'colab'
+          ? { auth: { authorized: logins[provider].state === 'done' } }
+          : {}),
+      })
     }
     if (url.pathname.startsWith('/api/')) {
       return jsonResponse({ ok: true })
@@ -172,7 +263,17 @@ function installApiMock(scenario, library) {
 
 function chatFormStub() {
   return {
-    form: { prompt: '', negative: '', presetId: 'sdxl-lightning', width: 1024, height: 1024, steps: 4, cfg: 0, seed: '', count: 1 },
+    form: {
+      prompt: '',
+      negative: '',
+      presetId: 'sdxl-lightning',
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      cfg: 0,
+      seed: '',
+      count: 1,
+    },
     patchForm: noop,
     negativeActive: false,
     applyIntent: () => true,
@@ -181,7 +282,14 @@ function chatFormStub() {
 
 function ChatDecisionPreview({ t, scenario }) {
   const form = React.useMemo(chatFormStub, [])
-  const chat = useChatThread({ t, isEn: false, alive: async promise => promise, state: scenario.state, form, generate: async () => false })
+  const chat = useChatThread({
+    t,
+    isEn: false,
+    alive: async (promise) => promise,
+    state: scenario.state,
+    form,
+    generate: async () => false,
+  })
   const started = React.useRef(false)
   React.useEffect(() => {
     if (started.current) return
@@ -189,12 +297,22 @@ function ChatDecisionPreview({ t, scenario }) {
     void chat.interpret('想做一张森林里的小屋，帮我想几个画面方向。')
   }, [])
   return (
-    <div className="ofs-root"><div className="ofs-app"><div className="ofs-body">
-      <ChatPanel t={t} ui={{ panelMode: 'chat', setPanelMode: noop, showToast: noop }}
-        form={form} chat={chat} compute={{ presets: scenario.state.presets }}
-        library={{ openMessage: noop }} actions={{ sending: false }} />
-      <div className="ofs-main" />
-    </div></div></div>
+    <div className="ofs-root">
+      <div className="ofs-app">
+        <div className="ofs-body">
+          <ChatPanel
+            t={t}
+            ui={{ panelMode: 'chat', setPanelMode: noop, showToast: noop }}
+            form={form}
+            chat={chat}
+            compute={{ presets: scenario.state.presets }}
+            library={{ openMessage: noop }}
+            actions={{ sending: false }}
+          />
+          <div className="ofs-main" />
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -209,7 +327,9 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
   }
 
   if (scenario.kind === 'gallery') {
-    const gallery = scenario.history.flatMap((item) => item.images.map((image) => ({ image, item })))
+    const gallery = scenario.history.flatMap((item) =>
+      item.images.map((image) => ({ image, item })),
+    )
     return (
       <div className="ofs-root">
         <div className="ofs-app">
@@ -295,7 +415,13 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
               openFolder: noop,
             }}
             form={{
-              form: { presetId: scenario.selectedItem.presetId, width: scenario.selectedImage.width, height: scenario.selectedImage.height, steps: 4, cfg: 0 },
+              form: {
+                presetId: scenario.selectedItem.presetId,
+                width: scenario.selectedImage.width,
+                height: scenario.selectedImage.height,
+                steps: 4,
+                cfg: 0,
+              },
               patchForm: noop,
             }}
             library={{ loadHistory: noop }}
@@ -320,7 +446,12 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
               <Stage
                 t={t}
                 ui={{ zoom: false, setZoom: noop, copyPath: noop }}
-                compute={{ activeJob: null, sessionState: 'ready', presets: scenario.state.presets, status: { stopped: false } }}
+                compute={{
+                  activeJob: null,
+                  sessionState: 'ready',
+                  presets: scenario.state.presets,
+                  status: { stopped: false },
+                }}
                 form={{
                   form: {
                     presetId: scenario.selectedItem.presetId,
@@ -341,7 +472,12 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
           <Filmstrip
             t={t}
             ui={{ setView: noop }}
-            compute={{ pendingJobs: [], sessionState: 'ready', startSession: noop, status: { stopped: false } }}
+            compute={{
+              pendingJobs: [],
+              sessionState: 'ready',
+              startSession: noop,
+              status: { stopped: false },
+            }}
             library={{ batches, selected, selectImage: noop }}
             now={now}
           />
@@ -352,10 +488,34 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
 
   if (scenario.kind === 'refine') {
     const groups = [
-      { dimension: 'lighting', options: [{ id: 'a', text: '柔和漫射光', applied: true }, { id: 'b', text: '侧逆光轮廓' }] },
-      { dimension: 'material', options: [{ id: 'c', text: '湿润粗糙质感' }, { id: 'd', text: '金属拉丝高光' }] },
-      { dimension: 'composition', options: [{ id: 'e', text: '对称中心构图' }, { id: 'f', text: '浅景深电影画幅' }] },
-      { dimension: 'atmosphere', options: [{ id: 'g', text: '静谧雾气' }, { id: 'h', text: '漂浮尘埃粒子' }] },
+      {
+        dimension: 'lighting',
+        options: [
+          { id: 'a', text: '柔和漫射光', applied: true },
+          { id: 'b', text: '侧逆光轮廓' },
+        ],
+      },
+      {
+        dimension: 'material',
+        options: [
+          { id: 'c', text: '湿润粗糙质感' },
+          { id: 'd', text: '金属拉丝高光' },
+        ],
+      },
+      {
+        dimension: 'composition',
+        options: [
+          { id: 'e', text: '对称中心构图' },
+          { id: 'f', text: '浅景深电影画幅' },
+        ],
+      },
+      {
+        dimension: 'atmosphere',
+        options: [
+          { id: 'g', text: '静谧雾气' },
+          { id: 'h', text: '漂浮尘埃粒子' },
+        ],
+      },
     ]
     return (
       <div className="ofs-root">
@@ -413,8 +573,20 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
   if (scenario.kind === 'rail') {
     const refs = scenario.refs
       ? [
-          { path: 'outputs/a.png', url: scenario.history[0]?.images[0]?.url, name: 'a.png', width: 1024, height: 1024 },
-          { path: 'outputs/b.png', url: scenario.history[1]?.images[0]?.url, name: 'b.png', width: 1024, height: 1024 },
+          {
+            path: 'outputs/a.png',
+            url: scenario.history[0]?.images[0]?.url,
+            name: 'a.png',
+            width: 1024,
+            height: 1024,
+          },
+          {
+            path: 'outputs/b.png',
+            url: scenario.history[1]?.images[0]?.url,
+            name: 'b.png',
+            width: 1024,
+            height: 1024,
+          },
         ]
       : []
     return (
@@ -464,8 +636,17 @@ function PreviewScene({ name, scenario, library, now, heroPrompt, isShot = false
                 referenceSwitchLabel: '',
                 referenceMax: 2,
               }}
-              library={{ gallery: scenario.history.flatMap((item) => item.images.map((image) => ({ image, item }))) }}
-              actions={{ sending: false, generate: noop, removeReference: noop, uploadReferenceFiles: noop }}
+              library={{
+                gallery: scenario.history.flatMap((item) =>
+                  item.images.map((image) => ({ image, item })),
+                ),
+              }}
+              actions={{
+                sending: false,
+                generate: noop,
+                removeReference: noop,
+                uploadReferenceFiles: noop,
+              }}
             />
             <div className="ofs-main" />
           </div>
@@ -656,7 +837,8 @@ async function boot() {
   if (isShot) {
     // 截图态禁用过渡动画与收拢抽屉延迟，确保落帧稳定。
     const settle = document.createElement('style')
-    settle.textContent = '*,*::before,*::after{animation:none !important;transition:none !important;}.ofs-drawer{grid-template-rows:1fr !important;}'
+    settle.textContent =
+      '*,*::before,*::after{animation:none !important;transition:none !important;}.ofs-drawer{grid-template-rows:1fr !important;}'
     document.head.appendChild(settle)
   }
 

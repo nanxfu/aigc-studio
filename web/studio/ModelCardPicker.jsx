@@ -47,6 +47,7 @@ import {
   isBlockedByActiveEdit,
   isExperimentalPreset,
   isPresetAllowedOnProvider,
+  mesh3dModalityPresets,
   matchesTab,
   nameOf,
   neededProviderOf,
@@ -82,6 +83,8 @@ export function ModelCardPicker(props) {
     requestedPresetId = '',
     requestedVariantId,
     variantId = '',
+    showMesh3d = false,
+    mesh3dModel = '',
     showExperimental: showExperimentalProp,
     onShowExperimentalChange = null,
     open,
@@ -89,10 +92,11 @@ export function ModelCardPicker(props) {
   } = props
 
   const list = Array.isArray(presets) ? presets : []
+  const mesh3dList = React.useMemo(() => (showMesh3d ? mesh3dModalityPresets() : []), [showMesh3d])
   const [selectedLocalVariants, setSelectedLocalVariants] = React.useState({})
 
   const localVariantOf = (item) => {
-    if (!item?.id) return ''
+    if (!item?.id || item.mediaType === 'mesh3d') return ''
     const candidate = selectedLocalVariants[item.id]
       ?? (item.id === requestedPresetId ? requestedVariantId : undefined)
       ?? (item.id === value ? variantId : '')
@@ -120,13 +124,17 @@ export function ModelCardPicker(props) {
     operation: 'start',
   })
 
-  const active = list.find((preset) => preset.id === value) || list[0] || null
   const configuredCloudSet = React.useMemo(() => {
     if (!imageApi || !Array.isArray(imageApi.apiKeysConfigured)) return null
     return new Set(imageApi.apiKeysConfigured)
   }, [imageApi])
-  const tabs = React.useMemo(() => buildFilterTabs(t, list, configuredCloudSet), [t, list, configuredCloudSet])
-  const modalityFilters = React.useMemo(() => buildModalityFilters(t, list), [t, list])
+  const filterList = React.useMemo(() => [...list, ...mesh3dList], [list, mesh3dList])
+  // 3D 模式下顶栏卡片要显示当前 3D 模型：`value` 是扩散预设 id，不能拿它去 mesh3d 目录里找。
+  const active = showMesh3d
+    ? (mesh3dList.find((preset) => preset.id === mesh3dModel) || mesh3dList[0] || null)
+    : (list.find((preset) => preset.id === value) || list[0] || null)
+  const tabs = React.useMemo(() => buildFilterTabs(t, filterList, configuredCloudSet), [t, filterList, configuredCloudSet])
+  const modalityFilters = React.useMemo(() => buildModalityFilters(t, filterList), [t, filterList])
 
   const [activeTabId, setActiveTabId] = React.useState('all')
   const [activeModality, setActiveModality] = React.useState('all')
@@ -214,12 +222,12 @@ export function ModelCardPicker(props) {
   }, [])
   const activeTab = tabs.find((tab) => tab.id === activeTabId) || tabs[0] || null
   const visibleList = React.useMemo(
-    () => list.filter((preset) => {
+    () => filterList.filter((preset) => {
       if (activeTab && !matchesTab(preset, activeTab)) return false
       if (activeModality !== 'all' && presetCategoryOf(preset) !== activeModality) return false
       return true
     }),
-    [list, activeTab, activeModality],
+    [filterList, activeTab, activeModality],
   )
   const configuredProviderSet = React.useMemo(() => {
     const set = new Set(Array.isArray(configuredProviders) ? configuredProviders : [])
@@ -452,6 +460,12 @@ export function ModelCardPicker(props) {
 
   function choose(preset, explicitVariantId = null) {
     if (!preset || preset.inpaintOnly === true) return
+    if (preset.mediaType === 'mesh3d') {
+      if (onChange) onChange(preset, { mesh3d: true })
+      onOpenChange(false)
+      if (triggerRef.current) triggerRef.current.focus({ preventScroll: true })
+      return
+    }
     if (preset.cloud?.availability?.status === 'unavailable') {
       setNoticePreset(preset)
       return
@@ -583,13 +597,13 @@ export function ModelCardPicker(props) {
     )
   }
 
-  const summaryVariantId = variantId || localVariantOf(active)
+  const summaryVariantId = active?.mediaType === 'mesh3d' ? '' : (variantId || localVariantOf(active))
   const variantSummary = variantSummaryOf(t, active, summaryVariantId, provider, isEn)
   const eta = etaOf(t, active, summaryVariantId, provider)
   const poster = posterOf(active)
   const activeName = nameOf(active)
-  const nameCandidates = [...new Set(list.map(nameOf).filter(Boolean))]
-  const etaCandidates = [...new Set(list.map((preset) => etaOf(t, preset)).filter(Boolean))]
+  const nameCandidates = [...new Set(filterList.map(nameOf).filter(Boolean))]
+  const etaCandidates = [...new Set(filterList.map((preset) => etaOf(t, preset)).filter(Boolean))]
   const previewPreset = hoveredPresetId
     ? visibleList.find((preset) => preset.id === hoveredPresetId) || null
     : null

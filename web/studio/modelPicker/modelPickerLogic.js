@@ -47,6 +47,7 @@ import posterQwen from '../posters/qwen-image-2.1.webp'
 import posterSana from '../posters/sana-sprint-1.6b.webp'
 import posterWai from '../posters/wai-nsfw-illustrious.webp'
 import posterZImage from '../posters/z-image-turbo.webp'
+import { mesh3dPickerPresets } from '../../logic/mesh3dForm.js'
 
 export const MENU_ID = 'ofs-model-menu'
 
@@ -324,6 +325,7 @@ export function neededProvidersTextOf(t, preset) {
 
 export function isPresetAllowedOnProvider(preset, provider, localGpu) {
   if (!preset) return false
+  if (preset.mediaType === 'mesh3d') return true
   if (provider === 'local-gpu') {
     return runConditionsOf({ provider, preset, localGpu, operation: 'start' }).supported
       || presetAvailableForProvider(preset, provider)
@@ -340,6 +342,11 @@ export function presetSupportsCanvasEdit(preset) {
       || preset.supportsOutpaint === true
     ),
   )
+}
+
+/** 3D 模态的模型卡：来自契约 `MESH3D.models`，不参与扩散模型可用性判定。 */
+export function mesh3dModalityPresets() {
+  return mesh3dPickerPresets()
 }
 
 export function isBlockedByActiveEdit(preset, requiresImageEdit) {
@@ -373,8 +380,10 @@ export function buildFilterTabs(t, list, configuredCloudSet = null) {
     }
     return tabs
   }
-  const fastCount = list.filter((item) => isFastPreset(item)).length
-  const qualityCount = list.length - fastCount
+  // 3D 卡片不是扩散模型：不给它们挂「极速 / 质量」分档；只有纯扩散列表才展示档位 Tab。
+  const diffusionList = list.filter((item) => item?.mediaType !== 'mesh3d')
+  const fastCount = diffusionList.filter((item) => isFastPreset(item)).length
+  const qualityCount = diffusionList.length - fastCount
   if (fastCount > 0 && qualityCount > 0) {
     return [
       { id: 'all', label: t('studio.preset.tab.all'), kind: 'all', count: list.length },
@@ -412,6 +421,13 @@ export function matchesTab(preset, tab) {
 
 export function specOf(t, preset) {
   const parts = []
+  if (preset.mediaType === 'mesh3d') {
+    if (preset.mesh?.grade) parts.push(preset.mesh.grade)
+    parts.push(t(preset.mesh?.texture ? 'studio.mesh3d.badgePbr' : 'studio.mesh3d.badgeGeometry'))
+    if (preset.mesh?.requiresProfile === '3d-devel') parts.push(t('studio.mesh3d.requires3dDevel'))
+    if (preset.license) parts.push(preset.license)
+    return parts.join(' · ')
+  }
   if (preset.mediaType === 'video') {
     if (preset.params) parts.push(preset.params)
     const cost = Number(preset.cloud?.estCostPerVideo)
@@ -454,6 +470,7 @@ export function specOf(t, preset) {
 }
 
 export function autoSwitchTargetOf(preset, currentProvider, configuredSet, session, isCloudKeyMissingFn, localGpu = null) {
+  if (preset?.mediaType === 'mesh3d') return ''
   const keys = preset?.cloud?.vendor && isCloudKeyMissingFn(preset) ? [] : undefined
   return autoSwitchProviderOf(preset, {
     provider: currentProvider,
@@ -480,16 +497,27 @@ export function partitionPickerItems({
   isCloudKeyMissing,
   showExperimental = false,
 }) {
+  const mesh3dItems = visibleList.filter((item) => item?.mediaType === 'mesh3d')
+  const diffusionItems = visibleList.filter((item) => item?.mediaType !== 'mesh3d')
+  if (mesh3dItems.length > 0 && diffusionItems.length === 0) {
+    return {
+      mode: 'standard',
+      localGroups: [],
+      currentItems: mesh3dItems,
+      experimentalItems: [],
+      otherProviderItems: [],
+    }
+  }
   const localContext = provider === 'local-gpu'
   const groupedLocal = localContext
     && (!activeTab || activeTab.kind === 'local' || activeTab.kind === 'all')
-    && visibleList.every((item) => !item?.cloud)
+    && diffusionItems.every((item) => !item?.cloud)
 
   if (groupedLocal) {
     const groups = { ready: [], download: [] }
     const experimentalItems = []
     const otherProviderItems = []
-    for (const item of visibleList) {
+    for (const item of diffusionItems) {
       const modelState = modelStateOf(item)
       if (!modelState.supported) {
         otherProviderItems.push(item)

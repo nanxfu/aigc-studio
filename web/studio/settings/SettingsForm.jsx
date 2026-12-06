@@ -204,7 +204,6 @@ export function SettingsForm({
   vastPreviewing,
   patchVast,
   onPreviewVast,
-  workshopConfiguredProviders = [],
   localGpuView,
   localGpuProbe,
   localGpuProbing,
@@ -226,12 +225,6 @@ export function SettingsForm({
   const usesRemoteDaemon = !workerLike && form.provider !== 'cloud-api'
   const [providerChoicesOpen, setProviderChoicesOpen] = React.useState(false)
   const providerChoicesId = React.useId()
-  const workshopId = React.useId()
-  const [workshopOpen, setWorkshopOpen] = React.useState(false)
-  const workshopProviders = ['kaggle', 'colab', 'salad', 'private-worker'].filter((id) => (
-    workshopConfiguredProviders.includes(id) || form.workshopCloudProvider === id
-  ))
-  const showWorkshop = workshopProviders.length > 1 || Boolean(form.workshopCloudProvider)
   const providerName = (id) => providerLabelOf(t, id)
   const providerGroups = React.useMemo(() => {
     const enabled = new Set(SETTINGS.providers)
@@ -445,26 +438,6 @@ export function SettingsForm({
       />
       </> : null}
 
-      {showWorkshop ? (
-        <section className="ofs-settings-section">
-          <button type="button" className="ofs-settings-advanced-toggle" aria-expanded={workshopOpen} aria-controls={workshopId} onClick={() => setWorkshopOpen(open => !open)}>
-            <span>{t('studio.settings.workshopCloudProvider.label')}</span>
-            <span className="ofs-settings-advanced-readout">{form.workshopCloudProvider ? providerName(form.workshopCloudProvider) : t('studio.workshop.compute.cloudChannelAuto')}</span>
-            <Icon name={workshopOpen ? 'chevronDown' : 'chevronRight'} size={13} />
-          </button>
-          {workshopOpen ? <div id={workshopId}>
-            <OptionGroup
-              name="ofs-workshop-cloud-provider"
-              label={t('studio.settings.workshopCloudProvider.label')}
-              value={form.workshopCloudProvider || ''}
-              options={['', ...workshopProviders]}
-              labelOf={(id) => id ? providerName(id) : t('studio.workshop.compute.cloudChannelAuto')}
-              onChange={(id) => patchForm({ workshopCloudProvider: id })}
-              columns={2}
-            />
-          </div> : null}
-        </section>
-      ) : null}
       </> : null}
     </div>
   )

@@ -52,6 +52,8 @@ function startServer({ dataDir, workspace }) {
       AIGC_STUDIO_WEB_DIST: join(ROOT, 'dist', 'web'),
       AIGC_STUDIO_DEV: '0',
       AIGC_STUDIO_HOSTED: '',
+      // 真机验收同样不是真实用户：禁止写入生产遥测库。
+      AIGC_STUDIO_TELEMETRY_DISABLED: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

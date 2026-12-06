@@ -131,6 +131,8 @@ function runPackagedSmoke({ exePath, dataDir, workspace, capturePath, timeoutMs 
     env.AIGC_STUDIO_SMOKE_TIMEOUT_MS = String(timeoutMs)
     env.AIGC_STUDIO_DATA_DIR = dataDir
     env.AIGC_STUDIO_WORKSPACE = workspace
+    // 打包冒烟每次运行都会生成全新 installId：不上报，避免污染真实用户分布。
+    env.AIGC_STUDIO_TELEMETRY_DISABLED = '1'
 
     const child = spawn(exePath, [], { cwd: dirname(exePath), env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let stdout = ''

@@ -22,9 +22,11 @@
 
 ## 二、进行中 / 待执行的专项规划（`docs/plans/`）
 
-仅存放尚未完全闭环的规划与运行手册（共 17 篇）：
+仅存放尚未完全闭环的规划与运行手册（共 19 篇）：
 
 - [`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](plans/CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)
+- [`custom_lora_and_video_plan.md`](plans/custom_lora_and_video_plan.md)
+- [`VAST_HOST_SELECTOR_PLAN.md`](plans/VAST_HOST_SELECTOR_PLAN.md)
 - [`FLUX3_KLEIN_PLAN.md`](plans/FLUX3_KLEIN_PLAN.md)
 - [`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md)
 - [`HIGHRES_ACCEPTANCE_TOOL.md`](plans/HIGHRES_ACCEPTANCE_TOOL.md)
@@ -46,7 +48,7 @@
 
 已交付或已冻结的过程文档统一沉淀在归档目录，仅供追溯与复盘，不再作为现行实现依据：
 
-- **`docs/archive/completed-plans/`**（39 篇）：已完成的阶段规划与历史重构/迁移设计稿（含代码审计 Phase 0–2 整改计划、性能看板规划等）
+- **`docs/archive/completed-plans/`**（40 篇）：已完成的阶段规划与历史重构/迁移设计稿（含代码审计 Phase 0–2 整改计划、性能看板规划、3D 创作语义重构等）
 - **`docs/archive/reports/`**（25 篇）：按日期留存的 GPU 真机实测、验收报告、事故复盘与外部审计核验
 - **`docs/archive/research/`**（12 篇）：模型量化、视频加速、空间感知与重打光等前置技术调研
 - **`docs/archive/2026-11-refactor/`** 与 **`docs/archive/legacy-specs/`**：早期架构审计与旧版插件时代规格

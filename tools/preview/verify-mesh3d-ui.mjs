@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * M4.4a-4 工坊真实 UI 点击全链路浏览器验收（不消耗云端 GPU 配额）。
+ * 图生 3D 真实 UI 点击全链路浏览器验收（不消耗云端 GPU 配额）。
  *
  * 启动真实的 standalone Host（挂载 dist/web）与协议级 mock GPU Worker，
  * 用真实 Chromium 验证：
- *  1. 舞台动作坞「转 3D 模型」快捷入口直达工坊 mesh3d 面板；
+ *  1. 舞台动作坞「转 3D 模型」在创作台原地切到 3D 表单；
  *  2. 真实 UI 修改目标面数并点击提交按钮 → Host /api/generate 携带 reference.sourcePath → Worker /generate & /artifact；
  *  3. 任务完成后自动切回舞台展示 Mesh3DViewer（线框/法线/材质/复位）、自动写回 320×320 preview.png；
  *  4. 历史版本树保留 rootImage 血缘，2D ↔ 3D 切换恢复正常，3D 作品隐藏/拒绝 2D 图片编辑，全程零 pageerror。
@@ -283,34 +283,35 @@ async function main() {
     await page.locator('.ofs-filmstrip button.ofs-thumb').first().click()
     await page.waitForSelector('.ofs-dock[data-target-available="true"]', { timeout: 10000 })
 
-    // 2. 通过舞台动作坞快捷入口进入工坊 3D 面板（窄舞台时先展开「更多」菜单）
+    // 2. 通过舞台动作坞快捷入口在原地切到创作台 3D 表单（窄舞台时先展开「更多」菜单）
     const dockConvert = page.locator('.ofs-dock button', { hasText: /转 3D 模型|To 3D Model/i })
     if (!(await dockConvert.isVisible().catch(() => false))) {
       await page.locator('.ofs-dock-more summary').click()
       await dockConvert.waitFor({ state: 'visible', timeout: 5000 })
     }
     await dockConvert.click()
-    await page.waitForSelector('.ofs-mesh3d-action', { timeout: 10000 })
-    const licenseVisible = await page.locator('.ofs-mesh3d-action .ofs-workshop-model-warn').isVisible()
+    await page.waitForSelector('.ofs-mesh3d-form', { timeout: 10000 })
+    assert.equal(await page.locator('.ofs-workshop').count(), 0, '3D entry should stay in the creation stage, not open workshop')
+    assert.equal(await page.locator('.ofs-panel [role="radiogroup"][aria-label="3D 模型"]').count(), 1, '3D form should expose its model selector')
+    const licenseVisible = await page.locator('.ofs-mesh3d-form').getByText(/仅限非商用|non-commercial/i).first().isVisible()
     assert.equal(licenseVisible, true, 'mesh3d non-commercial license notice should be visible')
 
-    // 3. 在工坊表单里选择 Hunyuan3D 2.1 (PBR) + 修改目标面数为 10000 并点击「转 3D 模型」提交
-    const selects = page.locator('.ofs-mesh3d-action label select')
-    const modelSelect = selects.nth(1)
-    const facesSelect = selects.last()
+    // 3. 在创作台 3D 表单里选择 Hunyuan3D 2.1 (PBR) + 修改目标面数为 10000 并提交
+    const modelCards = page.locator('.ofs-mesh3d-model')
+    const faces = page.locator('.ofs-mesh3d-face')
     if (VERIFY_MODEL !== 'trellis2-4b') {
-      await modelSelect.selectOption('trellis2-4b')
-      await page.waitForFunction(() => document.querySelector('.ofs-mesh3d-action .ofs-workshop-apply')?.disabled === true)
-      assert.match(await page.locator('.ofs-mesh3d-action .ofs-workshop-model-warn').innerText(), /MIT.*DINOv3/)
-      assert.ok((await page.locator('.ofs-mesh3d-action [role="status"]').allTextContents()).some((text) => /未提供|does not provide/.test(text)))
+      await modelCards.filter({ hasText: 'TRELLIS.2' }).click()
+      await page.waitForFunction(() => document.querySelector('.ofs-mesh3d-form .ofs-generate')?.disabled === true)
+      assert.match(await page.locator('.ofs-mesh3d-form').innerText(), /MIT.*DINOv3/)
+      assert.ok((await page.locator('.ofs-mesh3d-form [role="status"]').allTextContents()).some((text) => /未提供|does not provide/i.test(text)))
       assert.equal(generatePayloads.length, 0, 'unsupported model must not be submitted')
     }
-    await modelSelect.selectOption(VERIFY_MODEL)
+    await modelCards.filter({ hasText: VERIFY_MODEL === 'trellis2-4b' ? 'TRELLIS.2' : 'Hunyuan3D 2.1' }).click()
     const shots = process.argv.includes('--shots') ? join(process.cwd(), 'bench-results', 'trellis2-ui') : null
-    await facesSelect.selectOption('10000')
-    const submitBtn = page.locator('.ofs-mesh3d-action .ofs-workshop-apply')
+    await faces.filter({ hasText: '10,000' }).click()
+    const submitBtn = page.locator('.ofs-mesh3d-form .ofs-generate')
     await page.waitForFunction(() => {
-      const btn = document.querySelector('.ofs-mesh3d-action .ofs-workshop-apply')
+      const btn = document.querySelector('.ofs-mesh3d-form .ofs-generate')
       return Boolean(btn && !btn.disabled)
     }, { timeout: 10000 })
     if (shots) {
@@ -323,7 +324,7 @@ async function main() {
     try {
       await page.waitForSelector('.ofs-mesh3d-canvas canvas', { timeout: 15000 })
     } catch (err) {
-      const statusTexts = await page.locator('.ofs-mesh3d-action [role="status"]').allTextContents().catch(() => [])
+      const statusTexts = await page.locator('.ofs-mesh3d-form [role="status"]').allTextContents().catch(() => [])
       const stateRes = await fetch(`${standalone.origin}/api/state`, { headers: auth }).then((r) => r.json()).catch(() => null)
       console.error('DIAG:', JSON.stringify({
         generateResponses,
@@ -411,7 +412,7 @@ async function main() {
     assert.equal(await page.locator('.ofs-stage button', { hasText: /局部重绘|Inpaint/i }).count(), 0)
     assert.deepEqual(pageErrors, [], `unexpected pageerrors: ${pageErrors.join('; ')}`)
 
-    console.log(`PASS ${VERIFY_MODEL} real UI click verification: dock -> workshop mesh3d -> submit(10000) -> /artifact GLB -> Mesh3DViewer -> 320x320 preview -> 2D/3D switch`)
+    console.log(`PASS ${VERIFY_MODEL} real UI click verification: dock -> creation 3D form -> submit(10000) -> /artifact GLB -> Mesh3DViewer -> 320x320 preview -> 2D/3D switch`)
   } finally {
     if (browser) await browser.close().catch(() => {})
     if (standalone) await standalone.shutdown('verify-done').catch(() => {})
@@ -422,6 +423,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error('FAIL M4.4a-4 real UI click verification:', error)
+  console.error('FAIL image-to-3D real UI click verification:', error)
   process.exit(1)
 })

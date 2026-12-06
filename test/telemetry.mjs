@@ -7,11 +7,13 @@
 
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createAppConfig } from '../server/app-config.js'
 import { createAppSettingsRoutes } from '../server/routes/app-settings.js'
+import { startStandalone } from '../server/standalone.js'
 import { createTelemetry } from '../server/telemetry.js'
 import { handleTelemetryPost } from '../site/functions/api/telemetry.js'
 import { createCheckRunner } from './helpers/check.mjs'
@@ -20,11 +22,55 @@ import { closeServer, json, startHost } from './helpers/fake-context.mjs'
 const { check, summary } = createCheckRunner()
 const silentLog = { debug() {}, info() {}, warn() {}, error() {} }
 const tempDirs = []
+const TELEMETRY_ENV_KEYS = ['AIGC_STUDIO_DEV', 'AIGC_STUDIO_TELEMETRY_DISABLED', 'AIGC_STUDIO_TELEMETRY_ENDPOINT']
 
 async function makeDir(prefix) {
   const dir = await mkdtemp(join(tmpdir(), prefix))
   tempDirs.push(dir)
   return dir
+}
+
+/** 临时改写进程环境，退出时恢复（createTelemetry 会实时读取 process.env）。 */
+async function withEnv(vars, run) {
+  const saved = new Map()
+  for (const key of TELEMETRY_ENV_KEYS) saved.set(key, process.env[key])
+  try {
+    for (const key of TELEMETRY_ENV_KEYS) delete process.env[key]
+    Object.assign(process.env, vars)
+    return await run()
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+}
+
+/** 本地接收端：记录 dev 模式下不应出现的对外上报。 */
+async function startCaptureServer() {
+  const hits = []
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.setEncoding('utf8')
+    req.on('data', (chunk) => {
+      raw += chunk
+    })
+    req.on('end', () => {
+      try {
+        hits.push(JSON.parse(raw))
+      } catch {
+        hits.push({ unparsable: raw })
+      }
+      res.writeHead(202, { 'content-type': 'application/json' })
+      res.end('{"ok":true}')
+    })
+  })
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen)
+    server.listen(0, '127.0.0.1', resolveListen)
+  })
+  const { port } = server.address()
+  return { hits, endpoint: `http://127.0.0.1:${port}/api/telemetry`, close: () => closeServer(server) }
 }
 
 try {
@@ -38,8 +84,8 @@ try {
     assert.match(internal.installId, /^[a-zA-Z0-9_-]{8,64}$/)
 
     const pub = appConfig.publicSettingsView()
-    assert.deepEqual(pub.telemetry, { enabled: true })
-    assert.equal(Object.prototype.hasOwnProperty.call(pub.telemetry, 'installId'), false)
+    assert.deepEqual(pub.telemetry, { enabled: true, active: true })
+    assert.equal(Object.hasOwn(pub.telemetry, 'installId'), false)
 
     // 重启后保持同一个 installId
     const appConfig2 = createAppConfig({ dataDir, log: silentLog })
@@ -67,7 +113,7 @@ try {
         body: JSON.stringify({ telemetry: { enabled: false } }),
       })
       assert.equal(off.status, 200)
-      assert.deepEqual(off.body.settings.telemetry, { enabled: false })
+      assert.deepEqual(off.body.settings.telemetry, { enabled: false, active: false })
 
       const saved = JSON.parse(await readFile(join(dataDir, 'app-config.json'), 'utf8'))
       assert.equal(saved.telemetry.enabled, false)
@@ -125,6 +171,77 @@ try {
     assert.equal(telemetry.track('workshop_op', { action: 'vectorize' }), false)
     assert.equal(telemetry.track('unknown_event', {}), false)
     telemetry.dispose()
+  })
+
+  await check('createTelemetry 在开发态（AIGC_STUDIO_DEV=1）不发起任何对外请求', async () => {
+    const dataDir = await makeDir('aigc-telemetry-dev-')
+    const appConfig = createAppConfig({ dataDir, log: silentLog })
+    await appConfig.whenReady()
+    const capture = await startCaptureServer()
+    try {
+      await withEnv({ AIGC_STUDIO_DEV: '1', AIGC_STUDIO_TELEMETRY_ENDPOINT: capture.endpoint }, async () => {
+        // 即使给了显式 endpoint（相当于「开发端点收到了上报地址」），dev 模式也必须静默。
+        const telemetry = createTelemetry({ appConfig, version: '0.19.1', log: silentLog })
+        assert.equal(telemetry.enabled, false)
+        assert.equal(telemetry.track('app_launch', { provider: 'kaggle' }), false)
+        assert.equal(telemetry.track('generate_done', { seconds: 1 }), false)
+        telemetry.dispose()
+      })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      assert.equal(capture.hits.length, 0, '开发态不应有任何出站遥测请求')
+    } finally {
+      await capture.close()
+    }
+  })
+
+  await check('startStandalone 在 AIGC_STUDIO_DEV=1 时关闭对外遥测，生产态仍上报', async () => {
+    const capture = await startCaptureServer()
+    try {
+      const bootHost = async (prefix, dev) => {
+        const dataDir = await makeDir(prefix)
+        const workspace = await makeDir(`${prefix}ws-`)
+        return startStandalone({
+          AIGC_STUDIO_PORT: '0',
+          AIGC_STUDIO_TOKEN: `telemetry-${dev ? 'dev' : 'prod'}-token`,
+          AIGC_STUDIO_DATA_DIR: dataDir,
+          AIGC_STUDIO_WORKSPACE: workspace,
+          AIGC_STUDIO_WEB_DIST: join(dataDir, 'missing-web-dist'),
+          AIGC_STUDIO_DEV: dev ? '1' : '0',
+          AIGC_STUDIO_TELEMETRY_DISABLED: '',
+        })
+      }
+      // 显式 endpoint 打开「非测试进程」通道，确保观测的是 dev 门闩而不是测试态兜底。
+      await withEnv({ AIGC_STUDIO_TELEMETRY_ENDPOINT: capture.endpoint }, async () => {
+        const devHost = await bootHost('aigc-telemetry-standalone-dev-', true)
+        try {
+          assert.equal(devHost.app.telemetry.enabled, false, '开发态必须关闭匿名遥测')
+        // 设置页保留用户偏好，但生效状态必须如实标为不上报。
+          assert.equal(devHost.appConfig.publicSettingsView().telemetry.enabled, true)
+        assert.equal(devHost.appConfig.publicSettingsView().telemetry.active, false)
+        } finally {
+          await devHost.shutdown('test-dev')
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        assert.equal(capture.hits.length, 0, '开发态不应有出站遥测写入生产库')
+
+        const prodHost = await bootHost('aigc-telemetry-standalone-prod-', false)
+        try {
+          assert.equal(prodHost.app.telemetry.enabled, true, '生产态应保持匿名遥测开启')
+        assert.equal(prodHost.appConfig.publicSettingsView().telemetry.active, true)
+        } finally {
+          await prodHost.shutdown('test-prod')
+        }
+        // app_launch 在 settings 就绪后异步发出：轮询等待，不依赖固定窗口。
+        const deadline = Date.now() + 3000
+        while (capture.hits.length === 0 && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25))
+        }
+        assert.equal(capture.hits.length, 1, '生产态应上报一次 app_launch')
+        assert.equal(capture.hits[0].event, 'app_launch')
+      })
+    } finally {
+      await capture.close()
+    }
   })
 
   await check('Cloudflare Pages Function 校验事件、脱敏并在绑定 D1 时写入', async () => {

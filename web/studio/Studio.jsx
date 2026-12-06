@@ -55,7 +55,8 @@ function StudioView(props) {
   }, [workspaceKey])
   // 阶段十五 Phase C0：1Hz 读秒下沉到真正读时间的叶子节点（PipelineBar / Filmstrip），
   // 这里不再持有 useNow —— 等待出图期间不驱动整页每秒重渲染。
-  const chatMode = ui.panelMode === 'chat'
+  const mesh3dMode = ui.panelMode === 'mesh3d'
+  const chatMode = !mesh3dMode && ui.panelMode === 'chat'
   // 日志抽屉只在打开时轮询；完成提醒在页面隐藏期间用标签页标题提示。
   const logs = useStudioLogs(ui.logsOpen)
   const logsPresence = usePresence(ui.logsOpen, 175)
@@ -97,15 +98,17 @@ function StudioView(props) {
 
   const panel = (
     <aside
-      className={`ofs-panel ${chatMode ? 'ofs-panel--chat' : 'ofs-panel--form'}`}
+      className={`ofs-panel ${mesh3dMode ? 'ofs-panel--mesh3d' : chatMode ? 'ofs-panel--chat' : 'ofs-panel--form'}`}
       data-view-enter={enteringStudio ? 'true' : undefined}
     >
-      <PanelModeTabs
-        t={t}
-        mode={ui.panelMode}
-        setMode={ui.setPanelMode}
-        onNewCreation={startNewCreation}
-      />
+      {mesh3dMode ? null : (
+        <PanelModeTabs
+          t={t}
+          mode={ui.panelMode}
+          setMode={ui.setPanelMode}
+          onNewCreation={startNewCreation}
+        />
+      )}
       <div key={ui.panelMode} className={`ofs-panel-body${panelEnterClass}`}>
         {chatMode
           ? <ChatPanel embedded t={t} ui={ui} compute={compute} form={form} chat={chat} library={library} actions={actions} />

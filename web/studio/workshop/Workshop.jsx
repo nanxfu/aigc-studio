@@ -53,7 +53,6 @@ import { WorkshopParams, readGuideOpen, writeGuideOpen } from './WorkshopParams.
 import { WorkshopStage } from './WorkshopStage.jsx'
 import { WorkshopSpatialPreview } from './WorkshopSpatialPreview.jsx'
 import { WorkshopWorksCard } from './WorkshopWorksCard.jsx'
-import { Mesh3DAction } from './Mesh3DAction.jsx'
 import {
   buildChannelList,
   buildRecentWorkGroups,
@@ -104,7 +103,6 @@ const TOOL_ICONS = {
   pbr: 'cube',
   'depth-fx': 'mountains',
   relight: 'sun',
-  mesh3d: 'cube',
 }
 
 /** 工具领域分栏（不改变 `WORKSHOP.tools` 契约与保存链路，只决定顶栏里的分组）。 */
@@ -113,7 +111,7 @@ const TOOL_GROUPS = workshopToolGroups()
 /** 顶栏的两个工具胶囊：领域 id 与组名的对应关系。 */
 const TOOL_CLUSTERS = [
   { id: 'plane', labelKey: 'studio.workshop.group.plane', tools: TOOL_GROUPS.plane },
-  { id: 'game3d', labelKey: 'studio.workshop.group.game3d', tools: [...TOOL_GROUPS.game3d, 'mesh3d'] },
+  { id: 'game3d', labelKey: 'studio.workshop.group.game3d', tools: TOOL_GROUPS.game3d },
   { id: 'atmosphere', labelKey: 'studio.workshop.group.atmosphere', tools: TOOL_GROUPS.atmosphere },
 ]
 
@@ -252,12 +250,6 @@ export { clearWorkshopPerceptionCache } from './useWorkshopPerception.js'
 
 export function Workshop(props) {
   const { t, ui, compute, library, actions } = props
-  const [savedWorkshopCloudProvider, setSavedWorkshopCloudProvider] = React.useState(
-    compute?.workshopCloudProviderPreference || '',
-  )
-  React.useEffect(() => {
-    setSavedWorkshopCloudProvider(compute?.workshopCloudProviderPreference || '')
-  }, [compute?.workshopCloudProviderPreference])
   const initialEntry = props.initialEntry && props.initialEntry.image ? props.initialEntry : null
   const initialPath = initialEntry && initialEntry.image
     ? (initialEntry.image.path || initialEntry.image.url || '')
@@ -320,7 +312,7 @@ export function Workshop(props) {
     [works, rootKeyOf, lineageRoots],
   )
 
-  const pinnedInitialTool = isWorkshopTool(props.initialTool) || props.initialTool === 'mesh3d' ? props.initialTool : ''
+  const pinnedInitialTool = isWorkshopTool(props.initialTool) ? props.initialTool : ''
   const [state, dispatch] = React.useReducer(
     workshopReducer,
     null,
@@ -414,11 +406,6 @@ export function Workshop(props) {
     model: cutoutModelState,
   })
   const workshopChannel = compute?.workshopCloudProvider || 'kaggle'
-  const workshopCloudOptions = Array.isArray(compute?.workshopConfiguredProviders)
-    ? [...compute.workshopConfiguredProviders]
-    : ['kaggle']
-  if (!workshopCloudOptions.includes(workshopChannel)) workshopCloudOptions.unshift(workshopChannel)
-  const workshopCloudProviderRequest = compute?.workshopCloudProviderPreference || savedWorkshopCloudProvider
   const cutoutExecution = executionOf(cutoutCapability, cutoutPreference, workshopChannel)
   const cutoutSuggestion = cutoutTierState === 'quality'
     && suggestionOf(cutoutCapability, cutoutExecution, cutoutPreference, workshopChannel)
@@ -465,13 +452,6 @@ export function Workshop(props) {
     if (['edge', 'local', 'cloud'].includes(props.initialDepthExecution)) setDepthPreference(props.initialDepthExecution)
   }, [props.launchRequest, pinnedInitialTool, props.initialCutoutTier, props.initialDepthExecution])
 
-  const updateWorkshopCloudProvider = React.useCallback(async (provider) => {
-    const value = provider || ''
-    const saved = await compute?.setWorkshopCloudProvider?.(value)
-    if (saved) setSavedWorkshopCloudProvider(value)
-    return Boolean(saved)
-  }, [compute?.setWorkshopCloudProvider])
-
   const [guideOpen, setGuideOpen] = React.useState(readGuideOpen)
 
   const selectedRootKey = rootKeyOf(selected)
@@ -487,7 +467,7 @@ export function Workshop(props) {
     () => channelList.find((item) => item.role === channel) || null,
     [channelList, channel],
   )
-  const activeWork = tool === 'mesh3d' ? selected : (activeChannelItem && activeChannelItem.workEntry) || selected
+  const activeWork = (activeChannelItem && activeChannelItem.workEntry) || selected
 
   const selectedUrl = selected && selected.image ? (selected.image.url || '') : ''
   const sourceUrl = activeWork && activeWork.image ? (activeWork.image.url || '') : ''
@@ -715,7 +695,6 @@ export function Workshop(props) {
     : 1
 
   const preview = React.useMemo(() => {
-    if (tool === 'mesh3d') return sourceUrl ? { type: 'image', url: sourceUrl } : null
     if (showDepthPreview && depthPreviewUrl && ['depth-fx', 'relight'].includes(tool)) {
       return { type: 'image', url: depthPreviewUrl }
     }
@@ -856,7 +835,7 @@ export function Workshop(props) {
   }
 
   function switchTool(nextTool) {
-    if (!WORKSHOP.tools.includes(nextTool) && nextTool !== 'mesh3d') return
+    if (!WORKSHOP.tools.includes(nextTool)) return
     setSpatialBypass(false)
     setCompareSpatial(false)
     setShowDepthPreview(false)
@@ -964,9 +943,6 @@ export function Workshop(props) {
           op: WORKSHOP.depth.op,
           path: sourcePath,
           provider: compute?.provider,
-          ...(execution === 'local' || !workshopCloudProviderRequest
-            ? {}
-            : { workshopCloudProvider: workshopCloudProviderRequest }),
           model: execution === 'local' ? depthLocalModel : depthCloudModel,
           execution,
         })
@@ -1072,7 +1048,6 @@ export function Workshop(props) {
         op: WORKSHOP.relight.op,
         path: sourcePath,
         provider: compute?.provider,
-        ...(workshopCloudProviderRequest ? { workshopCloudProvider: workshopCloudProviderRequest } : {}),
         model: params.relight.model,
         execution: relightExecution,
         options: {
@@ -1600,7 +1575,6 @@ export function Workshop(props) {
       op: WORKSHOP.cutout.op,
       path: sourcePath,
       provider: compute?.provider,
-      ...(workshopCloudProviderRequest ? { workshopCloudProvider: workshopCloudProviderRequest } : {}),
       model: cutoutModelState,
       execution: cutoutExecution,
     })
@@ -1611,7 +1585,6 @@ export function Workshop(props) {
       op: WORKSHOP.pbr.op,
       path: sourcePath,
       provider: compute?.provider,
-      ...(workshopCloudProviderRequest ? { workshopCloudProvider: workshopCloudProviderRequest } : {}),
       model: pbrModel,
       execution: pbrExecution,
       options: { steps: pbrSteps },
@@ -1842,7 +1815,7 @@ export function Workshop(props) {
                 <Icon name={TOOL_ICONS[tool] || 'image'} size={16} />
                 {t(`studio.workshop.tool.${tool}`)}
               </h3>
-              {tool !== 'mesh3d' ? <div className="ofs-workshop-section-tools">
+              <div className="ofs-workshop-section-tools">
                 <button
                   type="button"
                   className={guideOpen ? 'ofs-workshop-guide-trigger is-on' : 'ofs-workshop-guide-trigger'}
@@ -1854,13 +1827,10 @@ export function Workshop(props) {
                 >
                   ?
                 </button>
-              </div> : null}
+              </div>
             </div>
             <div className="ofs-workshop-params" key={tool}>
-              {tool === 'mesh3d' ? <Mesh3DAction t={t} pixels={sourcePixels} compute={compute} actions={actions}
-                sourcePath={sourcePath} workshopCloudProviderPreference={savedWorkshopCloudProvider}
-                configuredProviders={workshopCloudOptions}
-                onWorkshopCloudProviderChange={updateWorkshopCloudProvider} /> : <WorkshopParams
+              <WorkshopParams
                 t={t}
                 tool={tool}
                 guideOpen={guideOpen}
@@ -1883,10 +1853,6 @@ export function Workshop(props) {
                 cutoutCapability={cutoutCapability}
                 cutoutSuggestion={cutoutSuggestion}
                 onRunCutout={handleRunCutout}
-                workshopCloudProvider={workshopChannel}
-                workshopCloudProviderPreference={savedWorkshopCloudProvider}
-                configuredProviders={workshopCloudOptions}
-                onWorkshopCloudProviderChange={updateWorkshopCloudProvider}
                 pbrExecution={pbrExecution}
                 setPbrExecution={setPbrExecution}
                 pbrCapability={pbrCapability}
@@ -1937,7 +1903,7 @@ export function Workshop(props) {
                 onVectorize={handleVectorize}
                 onRunLocalCutout={handleRunLocalCutout}
                 onRunGpu={handleRunGpu}
-              />}
+              />
             </div>
             {opDone ? (
               <button type="button" className="ofs-workshop-open-latest" onClick={handleOpenLatest}>

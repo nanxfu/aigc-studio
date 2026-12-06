@@ -15,7 +15,10 @@ export const preset = {
   label: 'SDXL Lightning',
   family: 'SDXL',
   short: 'Lightning',
-  description: { zh: '4 步极速出图，平衡画质与耗时', en: '4-step fast generation, balanced quality' },
+  description: {
+    zh: '4 步极速出图，平衡画质与耗时',
+    en: '4-step fast generation, balanced quality',
+  },
   params: '3.5B + LoRA',
   license: 'OpenRAIL++',
   licenseKind: 'open',
@@ -33,7 +36,19 @@ export const preset = {
   // 模型管线是否真的消费 negative_prompt：客户端据此决定排除项是否展示与提交。
   supportsNegative: true,
 }
-export const turbo = { ...preset, id: 'sdxl-turbo', label: 'SDXL Turbo', short: 'Turbo', description: { zh: '实时低延迟，适合构图灵感与草稿速探', en: 'Real-time low latency, ideal for drafting' }, license: '非商用研究许可', licenseKind: 'restricted', tier: 'usable' }
+export const turbo = {
+  ...preset,
+  id: 'sdxl-turbo',
+  label: 'SDXL Turbo',
+  short: 'Turbo',
+  description: {
+    zh: '实时低延迟，适合构图灵感与草稿速探',
+    en: 'Real-time low latency, ideal for drafting',
+  },
+  license: '非商用研究许可',
+  licenseKind: 'restricted',
+  tier: 'usable',
+}
 // 写实模型：推荐 CFG 5 > 0 且带 negativeHint，默认配置下负向词就可用的样本。
 export const realvis = {
   ...preset,
@@ -67,7 +82,12 @@ export const historyItem = {
   images: [image(7), image(8)],
 }
 
-export const probeOk = { cli: { present: true }, auth: { ok: true }, quota: { available: true, usedHours: 3, totalHours: 30 }, notes: [] }
+export const probeOk = {
+  cli: { present: true },
+  auth: { ok: true },
+  quota: { available: true, usedHours: 3, totalHours: 30 },
+  notes: [],
+}
 
 /**
  * 工作台的三个基础应答：/state、/history、/library（默认无收藏、无删除）。
@@ -83,7 +103,13 @@ export const studioResponses = (state, history = { items: [] }, extra = {}) => (
 export const readyState = {
   defaultPreset: 'sdxl-lightning',
   presets: [preset, turbo],
-  session: { state: 'ready', modelId: 'sdxl-lightning', device: 'Tesla T4', idleTimeoutSec: 1800, error: null },
+  session: {
+    state: 'ready',
+    modelId: 'sdxl-lightning',
+    device: 'Tesla T4',
+    idleTimeoutSec: 1800,
+    error: null,
+  },
   jobs: [],
   lastJob: null,
   probe: probeOk,
@@ -100,7 +126,17 @@ export const scenarios = {
     state: readyState,
     history: { items: [historyItem] },
     props: { workspaceMode: 'work' },
-    expect: ['创作设置', '提示词', '1024 × 1024', '画面设置', '高级设置', '立即生成', '再抽一张', 'Kaggle', '测试用的荷花池塘'],
+    expect: [
+      '创作设置',
+      '提示词',
+      '1024 × 1024',
+      '画面设置',
+      '高级设置',
+      '立即生成',
+      '再抽一张',
+      'Kaggle',
+      '测试用的荷花池塘',
+    ],
     reject: ['风格预设', '分辨率档位'],
     structure: {
       required: {
@@ -147,7 +183,13 @@ export const scenarios = {
     state: {
       defaultPreset: 'realvis-v5',
       presets: [realvis],
-      session: { state: 'ready', modelId: 'realvis-v5', device: 'Tesla T4', idleTimeoutSec: 1800, error: null },
+      session: {
+        state: 'ready',
+        modelId: 'realvis-v5',
+        device: 'Tesla T4',
+        idleTimeoutSec: 1800,
+        error: null,
+      },
       jobs: [],
       lastJob: null,
       probe: probeOk,
@@ -190,11 +232,23 @@ export const scenarios = {
         'ofs-image': 1,
         'ofs-batch': '1+',
       },
-      forbidden: ['ofs-panel--form', 'ofs-fieldset', 'ofs-gallery', 'ofs-guidance', 'ofs-figure--empty', 'ofs-toast'],
+      forbidden: [
+        'ofs-panel--form',
+        'ofs-fieldset',
+        'ofs-gallery',
+        'ofs-guidance',
+        'ofs-figure--empty',
+        'ofs-toast',
+      ],
     },
   },
   empty: {
-    state: { defaultPreset: 'sdxl-lightning', presets: [preset], session: { state: 'absent', error: null }, jobs: [] },
+    state: {
+      defaultPreset: 'sdxl-lightning',
+      presets: [preset],
+      session: { state: 'absent', error: null },
+      jobs: [],
+    },
     history: { items: [] },
     props: {},
     expect: ['发现灵感', '云端尚未启动'],
@@ -226,7 +280,15 @@ export const scenarios = {
         'ofs-slot': 3,
         'ofs-link': 1,
       },
-      forbidden: ['ofs-image', 'ofs-batch', 'ofs-panel--chat', 'ofs-guidance', 'ofs-gallery', 'ofs-stage-progress', 'ofs-negative-input'],
+      forbidden: [
+        'ofs-image',
+        'ofs-batch',
+        'ofs-panel--chat',
+        'ofs-guidance',
+        'ofs-gallery',
+        'ofs-stage-progress',
+        'ofs-negative-input',
+      ],
     },
   },
   gallery: {
@@ -234,7 +296,15 @@ export const scenarios = {
     history: { items: [historyItem] },
     props: {},
     view: 'gallery',
-    expect: ['作品画廊', '全部模型', '测试用的荷花池塘', '今天', '已加载全部作品', '在工作台打开', '重绘编辑'],
+    expect: [
+      '作品画廊',
+      '全部模型',
+      '测试用的荷花池塘',
+      '今天',
+      '已加载全部作品',
+      '在工作台打开',
+      '重绘编辑',
+    ],
     reject: [],
     structure: {
       required: {
@@ -251,7 +321,16 @@ export const scenarios = {
         'ofs-gallery-all-loaded': 1,
       },
       // 画廊是独立视图：不应带整页外壳、舞台、单轨面板或胶片条。
-      forbidden: ['ofs-root', 'ofs-topbar', 'ofs-stage', 'ofs-panel', 'ofs-filmstrip', 'ofs-guidance', 'ofs-toast', 'ofs-gallery-more'],
+      forbidden: [
+        'ofs-root',
+        'ofs-topbar',
+        'ofs-stage',
+        'ofs-panel',
+        'ofs-filmstrip',
+        'ofs-guidance',
+        'ofs-toast',
+        'ofs-gallery-more',
+      ],
     },
   },
   guidance: {
@@ -290,7 +369,13 @@ export const scenarios = {
         'ofs-figure--empty': 1,
         'ofs-panel--form': 1,
       },
-      forbidden: ['ofs-guidance', 'ofs-guidance-command', 'ofs-panel--chat', 'ofs-gallery', 'ofs-image'],
+      forbidden: [
+        'ofs-guidance',
+        'ofs-guidance-command',
+        'ofs-panel--chat',
+        'ofs-gallery',
+        'ofs-image',
+      ],
     },
   },
   queued: {
@@ -298,21 +383,20 @@ export const scenarios = {
       defaultPreset: 'sdxl-lightning',
       presets: [preset],
       session: { state: 'provisioning', phase: 'queue', startedAt: at(-120), error: null },
-      jobs: [{ id: 'job-x', status: 'waiting-session', startedAt: at(-60), params: { prompt: '排队中的画面' } }],
+      jobs: [
+        {
+          id: 'job-x',
+          status: 'waiting-session',
+          startedAt: at(-60),
+          params: { prompt: '排队中的画面' },
+        },
+      ],
       lastJob: null,
     },
     history: { items: [historyItem] },
     props: { workspaceMode: 'work', defaultQueueOpen: true },
     // 顶部队列弹层展示五节点流水线，排队节点是当前节点；已等待从这次会话开始时刻算。
-    expect: [
-      '推送内核',
-      'Kaggle 排队',
-      '建立隧道',
-      '准备模型',
-      '生成',
-      '已等待',
-      '2:00',
-    ],
+    expect: ['推送内核', 'Kaggle 排队', '建立隧道', '准备模型', '生成', '已等待', '2:00'],
     reject: ['正在装载模型', '云端正在排队'],
     structure: {
       required: {
@@ -350,7 +434,14 @@ export const scenarios = {
         presetId: 'sdxl-lightning',
         error: null,
       },
-      jobs: [{ id: 'job-slow', status: 'waiting-session', startedAt: at(-190), params: { prompt: '排队变慢的画面' } }],
+      jobs: [
+        {
+          id: 'job-slow',
+          status: 'waiting-session',
+          startedAt: at(-190),
+          params: { prompt: '排队变慢的画面' },
+        },
+      ],
       lastJob: null,
     },
     history: { items: [] },
@@ -394,7 +485,13 @@ export const scenarios = {
     ],
     reject: ['该 Kernel 可能仍在 Kaggle 队列中', '继续等待当前队列', '强制新建实例'],
     structure: {
-      required: { 'ofs-queue-popover': 1, 'ofs-queue-notice': 1, 'ofs-guidance-title': 1, 'ofs-guidance-note': 1, 'ofs-guidance-actions': 1, },
+      required: {
+        'ofs-queue-popover': 1,
+        'ofs-queue-notice': 1,
+        'ofs-guidance-title': 1,
+        'ofs-guidance-note': 1,
+        'ofs-guidance-actions': 1,
+      },
       forbidden: ['ofs-toast--notice', 'ofs-stage-progress'],
     },
   },
@@ -406,8 +503,20 @@ export const scenarios = {
       // 同一时刻两个待执行任务：宿主的 jobs 最新在前，排队中的第二个排在列表首位。
       // 胶片条必须给每个任务一张卡，进度也必须是正在生成的那一张，而不是排队的那张。
       jobs: [
-        { id: 'job-second', status: 'queued', createdAt: at(-5), startedAt: null, params: { prompt: '排队中的第二张' } },
-        { id: 'job-first', status: 'running', createdAt: at(-30), startedAt: at(-8), params: { prompt: '正在出的第一张' } },
+        {
+          id: 'job-second',
+          status: 'queued',
+          createdAt: at(-5),
+          startedAt: null,
+          params: { prompt: '排队中的第二张' },
+        },
+        {
+          id: 'job-first',
+          status: 'running',
+          createdAt: at(-30),
+          startedAt: at(-8),
+          params: { prompt: '正在出的第一张' },
+        },
       ],
       lastJob: null,
     },
@@ -460,7 +569,15 @@ export const scenarios = {
     expect: ['正在生成第 2/4 张', '第 2/4 张', '云端已就绪', '已等待'],
     reject: ['生成中 2/4'],
     structure: {
-      required: { 'ofs-stage-progress': 1, 'ofs-progress-label': 1, 'ofs-queue-item': 1, 'ofs-pipeline': 1, 'ofs-pl-node': 2, 'ofs-pl-sub': 1, 'ofs-image': 1, },
+      required: {
+        'ofs-stage-progress': 1,
+        'ofs-progress-label': 1,
+        'ofs-queue-item': 1,
+        'ofs-pipeline': 1,
+        'ofs-pl-node': 2,
+        'ofs-pl-sub': 1,
+        'ofs-image': 1,
+      },
       forbidden: ['ofs-guidance', 'ofs-figure--empty', 'ofs-toast'],
     },
   },
@@ -469,8 +586,21 @@ export const scenarios = {
       defaultPreset: 'sdxl-lightning',
       presets: [preset],
       // 用户反馈的场景：连接阶段不再冒充「正在装载模型」；重连沿用旧 startedAt，不显示已等待。
-      session: { state: 'warming', phase: 'warm', startedAt: at(-3600), device: 'Tesla T4', error: null },
-      jobs: [{ id: 'job-w', status: 'waiting-session', startedAt: at(-200), params: { prompt: '等着出图' } }],
+      session: {
+        state: 'warming',
+        phase: 'warm',
+        startedAt: at(-3600),
+        device: 'Tesla T4',
+        error: null,
+      },
+      jobs: [
+        {
+          id: 'job-w',
+          status: 'waiting-session',
+          startedAt: at(-200),
+          params: { prompt: '等着出图' },
+        },
+      ],
       lastJob: null,
     },
     history: { items: [historyItem] },
@@ -478,7 +608,14 @@ export const scenarios = {
     expect: ['准备模型'],
     reject: ['正在装载模型', '正在申请 GPU', '已等待'],
     structure: {
-      required: { 'ofs-pipeline': 1, 'ofs-pl-node': 5, 'ofs-pl-label': 5, 'ofs-frame--generation': 1, 'ofs-generation-label': 1, 'ofs-queue-item': 1, },
+      required: {
+        'ofs-pipeline': 1,
+        'ofs-pl-node': 5,
+        'ofs-pl-label': 5,
+        'ofs-frame--generation': 1,
+        'ofs-generation-label': 1,
+        'ofs-queue-item': 1,
+      },
       // 重连沿用旧的会话开始时间：流水线不显示计时，也不该退回旧状态条。
       forbidden: ['ofs-sessionbar', 'ofs-guidance', 'ofs-figure--empty', 'ofs-pl-time'],
     },
@@ -508,17 +645,36 @@ export const scenarios = {
       session: {
         state: 'error',
         phase: null,
-        error: { code: 'cli_missing', message: '未找到 kaggle CLI，请先安装：pip install -U kaggle' },
+        error: {
+          code: 'cli_missing',
+          message: '未找到 kaggle CLI，请先安装：pip install -U kaggle',
+        },
       },
       jobs: [],
       lastJob: null,
     },
     history: { items: [] },
     props: {},
-    expect: ['本地没有检测到 Kaggle 命令行', 'pip install -U kaggle', '复制安装命令', '重新检查环境', '关闭', 'Windows 用户安装后若仍提示找不到命令'],
+    expect: [
+      '本地没有检测到 Kaggle 命令行',
+      'pip install -U kaggle',
+      '复制安装命令',
+      '重新检查环境',
+      '关闭',
+      'Windows 用户安装后若仍提示找不到命令',
+    ],
     reject: ['生成没有成功'],
     structure: {
-      required: { 'ofs-root': 1, 'ofs-app': 1, 'ofs-guidance': 1, 'ofs-guidance-title': 1, 'ofs-guidance-command': 1, 'ofs-guidance-detail': 1, 'ofs-guidance-actions': 1, 'ofs-figure--empty': 1, },
+      required: {
+        'ofs-root': 1,
+        'ofs-app': 1,
+        'ofs-guidance': 1,
+        'ofs-guidance-title': 1,
+        'ofs-guidance-command': 1,
+        'ofs-guidance-detail': 1,
+        'ofs-guidance-actions': 1,
+        'ofs-figure--empty': 1,
+      },
       forbidden: ['ofs-panel--chat', 'ofs-image', 'ofs-toast', 'ofs-gallery'],
     },
   },
@@ -526,7 +682,10 @@ export const scenarios = {
     state: {
       defaultPreset: 'sdxl-lightning',
       presets: [preset],
-      session: { state: 'error', error: { code: 'push_failed', message: 'Kernel 推送失败：权限不足' } },
+      session: {
+        state: 'error',
+        error: { code: 'push_failed', message: 'Kernel 推送失败：权限不足' },
+      },
       jobs: [],
       lastJob: null,
     },
@@ -535,7 +694,15 @@ export const scenarios = {
     expect: ['云端会话没有就绪', '唤醒云端', 'Kernel 推送失败：权限不足'],
     reject: [],
     structure: {
-      required: { 'ofs-root': 1, 'ofs-app': 1, 'ofs-guidance': 1, 'ofs-guidance-title': 1, 'ofs-guidance-detail': 1, 'ofs-guidance-actions': 1, 'ofs-figure--empty': 1, },
+      required: {
+        'ofs-root': 1,
+        'ofs-app': 1,
+        'ofs-guidance': 1,
+        'ofs-guidance-title': 1,
+        'ofs-guidance-detail': 1,
+        'ofs-guidance-actions': 1,
+        'ofs-figure--empty': 1,
+      },
       forbidden: ['ofs-guidance-command', 'ofs-panel--chat', 'ofs-image', 'ofs-toast'],
     },
   },
@@ -561,7 +728,16 @@ export const scenarios = {
     expect: ['操作没有完成', '有图片没能删除', '关闭'],
     reject: ['重试一次', '生成没有成功'],
     structure: {
-      required: { 'ofs-root': 1, 'ofs-app': 1, 'ofs-toast-stack': 1, 'ofs-toast--notice': 1, 'ofs-toast-title': 1, 'ofs-toast-detail': 1, 'ofs-toast-actions': 1, 'ofs-figure--empty': 1, },
+      required: {
+        'ofs-root': 1,
+        'ofs-app': 1,
+        'ofs-toast-stack': 1,
+        'ofs-toast--notice': 1,
+        'ofs-toast-title': 1,
+        'ofs-toast-detail': 1,
+        'ofs-toast-actions': 1,
+        'ofs-figure--empty': 1,
+      },
       forbidden: ['ofs-guidance', 'ofs-guidance-command', 'ofs-panel--chat', 'ofs-image'],
     },
   },
@@ -582,7 +758,14 @@ export const scenarios = {
     expect: ['连不上本地服务', '本地服务暂无响应，请稍后重试。', '重试', '关闭'],
     reject: ['操作没有完成', 'Failed to fetch'],
     structure: {
-      required: { 'ofs-root': 1, 'ofs-app': 1, 'ofs-guidance': 1, 'ofs-guidance-title': 1, 'ofs-guidance-detail': 1, 'ofs-guidance-actions': 1, },
+      required: {
+        'ofs-root': 1,
+        'ofs-app': 1,
+        'ofs-guidance': 1,
+        'ofs-guidance-title': 1,
+        'ofs-guidance-detail': 1,
+        'ofs-guidance-actions': 1,
+      },
       forbidden: ['ofs-guidance-command', 'ofs-image', 'ofs-toast'],
     },
   },
@@ -608,7 +791,16 @@ export const scenarios = {
     expect: ['生成没有成功', '重试一次', '远端返回了非 JSON 响应'],
     reject: [],
     structure: {
-      required: { 'ofs-root': 1, 'ofs-app': 1, 'ofs-toast-stack': 1, 'ofs-toast--notice': 1, 'ofs-toast-title': 1, 'ofs-toast-detail': 1, 'ofs-toast-actions': 1, 'ofs-figure--empty': 1, },
+      required: {
+        'ofs-root': 1,
+        'ofs-app': 1,
+        'ofs-toast-stack': 1,
+        'ofs-toast--notice': 1,
+        'ofs-toast-title': 1,
+        'ofs-toast-detail': 1,
+        'ofs-toast-actions': 1,
+        'ofs-figure--empty': 1,
+      },
       forbidden: ['ofs-guidance', 'ofs-guidance-command', 'ofs-panel--chat', 'ofs-image'],
     },
   },
@@ -638,7 +830,14 @@ export const scenarios = {
     ],
     reject: ['生成没有成功', '重试一次'],
     structure: {
-      required: { 'ofs-root': 1, 'ofs-guidance': 1, 'ofs-guidance-title': 1, 'ofs-guidance-detail': 1, 'ofs-guidance-note': 1, 'ofs-guidance-actions': 1, },
+      required: {
+        'ofs-root': 1,
+        'ofs-guidance': 1,
+        'ofs-guidance-title': 1,
+        'ofs-guidance-detail': 1,
+        'ofs-guidance-note': 1,
+        'ofs-guidance-actions': 1,
+      },
       forbidden: ['ofs-guidance-command', 'ofs-panel--chat', 'ofs-image'],
     },
   },
@@ -669,7 +868,12 @@ export const scenarios = {
     ],
     reject: ['生成没有成功'],
     structure: {
-      required: { 'ofs-guidance': 1, 'ofs-guidance-command': 1, 'ofs-guidance-note': 1, 'ofs-guidance-actions': 1, },
+      required: {
+        'ofs-guidance': 1,
+        'ofs-guidance-command': 1,
+        'ofs-guidance-note': 1,
+        'ofs-guidance-actions': 1,
+      },
       forbidden: ['ofs-image'],
     },
   },
@@ -693,28 +897,132 @@ export const tracesSummaryView = {
   provider: null,
   presetId: null,
   kpis: {
-    runs: 42, ok: 40, failed: 2, canceled: 0, successRate: 95.2,
-    sessions: 9, sessionFailed: 1, sessionSuccessRate: 88.9,
-    avgProvisionMs: 96000, medianProvisionMs: 88000, p95ProvisionMs: 184000,
-    p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200,
-    coldRate: 21.4, peakVramMb: 14100,
-    topProvider: 'salad', topPresetId: 'z-image-turbo', topPresetRuns: 18,
+    runs: 42,
+    ok: 40,
+    failed: 2,
+    canceled: 0,
+    successRate: 95.2,
+    sessions: 9,
+    sessionFailed: 1,
+    sessionSuccessRate: 88.9,
+    avgProvisionMs: 96000,
+    medianProvisionMs: 88000,
+    p95ProvisionMs: 184000,
+    p50TotalMs: 57400,
+    p95TotalMs: 121000,
+    p50ColdMs: 98000,
+    p50WarmMs: 41200,
+    coldRate: 21.4,
+    peakVramMb: 14100,
+    topProvider: 'salad',
+    topPresetId: 'z-image-turbo',
+    topPresetRuns: 18,
   },
   phaseBreakdown: [
-    { provider: 'salad', count: 18, queueWaitMs: 320, downloadMs: null, loadMs: 42100, inferMs: 12800, execMs: 55200, totalMs: 57400 },
-    { provider: 'kaggle', count: 24, queueWaitMs: 210000, downloadMs: null, loadMs: 0, inferMs: 9000, execMs: 9600, totalMs: 220000 },
+    {
+      provider: 'salad',
+      count: 18,
+      queueWaitMs: 320,
+      downloadMs: null,
+      loadMs: 42100,
+      inferMs: 12800,
+      execMs: 55200,
+      totalMs: 57400,
+    },
+    {
+      provider: 'kaggle',
+      count: 24,
+      queueWaitMs: 210000,
+      downloadMs: null,
+      loadMs: 0,
+      inferMs: 9000,
+      execMs: 9600,
+      totalMs: 220000,
+    },
   ],
   dailyTrend: [
     { day: '2026-11-30', ok: 4, fail: 0, canceled: 0, sessions: 1, medianTotalMs: 52000 },
     { day: '2026-12-01', ok: 6, fail: 1, canceled: 0, sessions: 2, medianTotalMs: 57400 },
   ],
   byProvider: [
-    { provider: 'salad', runs: 18, ok: 18, failed: 0, canceled: 0, successRate: 100, coldRate: 30, p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200, avgLoadMs: 42100, avgInferMs: 12800, peakVramMb: 14100, sessions: 5, sessionSuccessRate: 80, avgProvisionMs: 184200, p50ProvisionMs: 180000, p95ProvisionMs: 240000 },
-    { provider: 'kaggle', runs: 24, ok: 22, failed: 2, canceled: 0, successRate: 91.7, coldRate: 12.5, p50TotalMs: 220000, p95TotalMs: 260000, p50ColdMs: null, p50WarmMs: 210000, avgLoadMs: 0, avgInferMs: 9000, peakVramMb: null, sessions: 4, sessionSuccessRate: 100, avgProvisionMs: 30000, p50ProvisionMs: 28000, p95ProvisionMs: 40000 },
+    {
+      provider: 'salad',
+      runs: 18,
+      ok: 18,
+      failed: 0,
+      canceled: 0,
+      successRate: 100,
+      coldRate: 30,
+      p50TotalMs: 57400,
+      p95TotalMs: 121000,
+      p50ColdMs: 98000,
+      p50WarmMs: 41200,
+      avgLoadMs: 42100,
+      avgInferMs: 12800,
+      peakVramMb: 14100,
+      sessions: 5,
+      sessionSuccessRate: 80,
+      avgProvisionMs: 184200,
+      p50ProvisionMs: 180000,
+      p95ProvisionMs: 240000,
+    },
+    {
+      provider: 'kaggle',
+      runs: 24,
+      ok: 22,
+      failed: 2,
+      canceled: 0,
+      successRate: 91.7,
+      coldRate: 12.5,
+      p50TotalMs: 220000,
+      p95TotalMs: 260000,
+      p50ColdMs: null,
+      p50WarmMs: 210000,
+      avgLoadMs: 0,
+      avgInferMs: 9000,
+      peakVramMb: null,
+      sessions: 4,
+      sessionSuccessRate: 100,
+      avgProvisionMs: 30000,
+      p50ProvisionMs: 28000,
+      p95ProvisionMs: 40000,
+    },
   ],
   byModel: [
-    { provider: 'salad', presetId: 'z-image-turbo', runs: 18, ok: 18, failed: 0, canceled: 0, successRate: 100, coldRate: 30, p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200, avgLoadMs: 42100, avgInferMs: 12800, peakVramMb: 14100 },
-    { provider: 'kaggle', presetId: 'sdxl-lightning', runs: 24, ok: 22, failed: 2, canceled: 0, successRate: 91.7, coldRate: 12.5, p50TotalMs: 220000, p95TotalMs: 260000, p50ColdMs: null, p50WarmMs: 210000, avgLoadMs: 0, avgInferMs: 9000, peakVramMb: null },
+    {
+      provider: 'salad',
+      presetId: 'z-image-turbo',
+      runs: 18,
+      ok: 18,
+      failed: 0,
+      canceled: 0,
+      successRate: 100,
+      coldRate: 30,
+      p50TotalMs: 57400,
+      p95TotalMs: 121000,
+      p50ColdMs: 98000,
+      p50WarmMs: 41200,
+      avgLoadMs: 42100,
+      avgInferMs: 12800,
+      peakVramMb: 14100,
+    },
+    {
+      provider: 'kaggle',
+      presetId: 'sdxl-lightning',
+      runs: 24,
+      ok: 22,
+      failed: 2,
+      canceled: 0,
+      successRate: 91.7,
+      coldRate: 12.5,
+      p50TotalMs: 220000,
+      p95TotalMs: 260000,
+      p50ColdMs: null,
+      p50WarmMs: 210000,
+      avgLoadMs: 0,
+      avgInferMs: 9000,
+      peakVramMb: null,
+    },
   ],
   errorDistribution: [
     { errorCode: 'oom', type: 'run', count: 2, providers: [{ provider: 'kaggle', count: 2 }] },
@@ -726,12 +1034,29 @@ export const tracesSummaryView = {
 /** 性能账本明细（GET /api/traces/runs）的默认替身。 */
 export const tracesRunsView = [
   {
-    v: 1, type: 'run', ts: 1796400000000, provider: 'salad', tool: 'generate', presetId: 'z-image-turbo',
-    status: 'done', coldStart: true, queueWaitMs: 320, loadMs: 42100, inferMs: 12800, totalMs: 57400, peakVramMb: 14100,
+    v: 1,
+    type: 'run',
+    ts: 1796400000000,
+    provider: 'salad',
+    tool: 'generate',
+    presetId: 'z-image-turbo',
+    status: 'done',
+    coldStart: true,
+    queueWaitMs: 320,
+    loadMs: 42100,
+    inferMs: 12800,
+    totalMs: 57400,
+    peakVramMb: 14100,
   },
   {
-    v: 1, type: 'session', ts: 1796390000000, provider: 'kaggle', device: 'Tesla T4', status: 'failed',
-    provisionMs: 184200, errorCode: 'queue_timeout',
+    v: 1,
+    type: 'session',
+    ts: 1796390000000,
+    provider: 'kaggle',
+    device: 'Tesla T4',
+    status: 'failed',
+    provisionMs: 184200,
+    errorCode: 'queue_timeout',
   },
 ]
 
@@ -761,7 +1086,11 @@ export const appSettingsView = {
 export async function mountSettingsDrawer(props = {}, options = {}) {
   const view = options.view ?? settingsView
   const appView = options.appView ?? appSettingsView
-  const client = await createTestClient({ now: NOW, responses: options.responses ?? {}, testBuild: true })
+  const client = await createTestClient({
+    now: NOW,
+    responses: options.responses ?? {},
+    testBuild: true,
+  })
   const passthrough = globalThis.fetch
   const calls = []
   globalThis.fetch = async (url, init) => {
@@ -779,9 +1108,17 @@ export async function mountSettingsDrawer(props = {}, options = {}) {
     // 性能账本看板（设置 → 性能与统计）：默认给一份可渲染的汇总，测试可覆盖。
     if (path === '/api/traces/summary' && method === 'GET') {
       if (options.failTracesSummary) {
-        return { ok: false, status: 500, json: async () => ({ error: { code: 'internal_error', message: 'boom' } }) }
+        return {
+          ok: false,
+          status: 500,
+          json: async () => ({ error: { code: 'internal_error', message: 'boom' } }),
+        }
       }
-      return { ok: true, status: 200, json: async () => ({ ok: true, summary: options.tracesSummary ?? tracesSummaryView }) }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, summary: options.tracesSummary ?? tracesSummaryView }),
+      }
     }
     if (path === '/api/traces/runs' && method === 'GET') {
       return {
@@ -797,10 +1134,17 @@ export async function mountSettingsDrawer(props = {}, options = {}) {
     }
     // 独立客户端设置（创作助手模型 / 界面）：与运行设置并行读取，默认返回可用的脱敏视图。
     if (path === '/api/app-settings' && method === 'GET' && !options.failAppGet) {
-      return { ok: true, status: 200, json: async () => ({ ok: true, settings: options.appViewSave ?? appView }) }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, settings: options.appViewSave ?? appView }),
+      }
     }
     if (path === '/api/app-settings' && method === 'POST' && !options.failAppPost) {
-      const merged = options.appSavedView ?? { ...appView, ...(body && body.ui ? { ui: { ...appView.ui, ...body.ui } } : {}) }
+      const merged = options.appSavedView ?? {
+        ...appView,
+        ...(body && body.ui ? { ui: { ...appView.ui, ...body.ui } } : {}),
+      }
       return { ok: true, status: 200, json: async () => ({ ok: true, settings: merged }) }
     }
     // 私有 Worker 测试连接（M3.1）：默认回一个协议 2.0.0 的可用 Worker。
@@ -923,15 +1267,31 @@ export async function mountSettingsDrawer(props = {}, options = {}) {
       return { ok: true, status: 200, json: async () => ({ ok: true, probe }) }
     }
     if (path === '/api/local-gpu/setup' && method === 'GET') {
-      const setup = options.localGpuSetup ?? { supported: true, phase: 'idle', downloadedBytes: 0, totalBytes: 3_132_396_170, freeBytes: 20 * 1024 ** 3 }
+      const setup = options.localGpuSetup ?? {
+        supported: true,
+        phase: 'idle',
+        downloadedBytes: 0,
+        totalBytes: 3_132_396_170,
+        freeBytes: 20 * 1024 ** 3,
+      }
       return { ok: true, status: 200, json: async () => ({ ok: true, setup }) }
     }
     if (path === '/api/local-gpu/setup' && method === 'POST' && !options.failLocalGpuSetup) {
-      const setup = options.localGpuSetupResult ?? { supported: true, phase: 'checking', downloadedBytes: 0, totalBytes: 3_132_396_170, freeBytes: null }
+      const setup = options.localGpuSetupResult ?? {
+        supported: true,
+        phase: 'checking',
+        downloadedBytes: 0,
+        totalBytes: 3_132_396_170,
+        freeBytes: null,
+      }
       return { ok: true, status: 200, json: async () => ({ ok: true, setup }) }
     }
     if (path === '/api/session/start' && method === 'POST') {
-      return { ok: true, status: 200, json: async () => ({ ok: true, session: { state: 'provisioning', provider: 'local-gpu' } }) }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, session: { state: 'provisioning', provider: 'local-gpu' } }),
+      }
     }
     if (path === '/api/state' && method === 'GET') {
       const snapshot = options.readyAfterSetup

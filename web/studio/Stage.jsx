@@ -490,7 +490,7 @@ export function Stage(props) {
       onOpenWorkshop={() => {
         if (actions && typeof actions.openWorkshop === 'function') actions.openWorkshop(selected)
       }}
-      onMesh3d={() => actions?.openWorkshop?.(selected, 'mesh3d')}
+      onMesh3d={() => actions?.openMesh3dCreation?.(selected)}
       />
     </>
   )

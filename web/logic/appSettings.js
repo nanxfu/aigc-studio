@@ -119,6 +119,8 @@ export function normalizeAppSettingsView(view) {
     },
     telemetry: {
       enabled: objectOf(source.telemetry).enabled !== false,
+      // 生效状态缺省跟随偏好（旧宿主没有该字段）。
+      active: objectOf(source.telemetry).active !== false,
     },
     worker: {
       endpointUrl: textOf(worker.endpointUrl),
@@ -218,6 +220,7 @@ export function uiFormOf(view) {
     lang: APP_LANGUAGES.includes(ui.lang) ? ui.lang : 'zh',
     theme: APP_THEMES.includes(ui.theme) ? ui.theme : 'system',
     telemetryEnabled: telemetry.enabled !== false,
+    telemetryActive: telemetry.active !== false,
   }
 }
 

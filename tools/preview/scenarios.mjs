@@ -114,7 +114,9 @@ async function readShowcase() {
 }
 
 const SHOWCASE = await readShowcase()
-const VECTOR_SAMPLE_SVG = await readFile(join(EXAMPLES_DIR, 'vector-after.svg'), 'utf8').catch(() => '')
+const VECTOR_SAMPLE_SVG = await readFile(join(EXAMPLES_DIR, 'vector-after.svg'), 'utf8').catch(
+  () => '',
+)
 
 // 真机 GPU 实测与工坊工具真实样本，供预览展示完整业务流程。
 const SHIELD_SOURCE_IMG = {
@@ -184,7 +186,8 @@ const WORKSHOP_SHIELD_ITEM = {
   jobId: 'live-workshop-shield',
   dir: 'outputs/live/2026-11-23T15-36-01',
   prompt: '中世纪骑士盾牌，拉丝钢与橡木材质，干净浅灰棚拍底，游戏道具',
-  rootPrompt: 'stylized medieval knight shield made of brushed steel and oak wood, isolated game prop',
+  rootPrompt:
+    'stylized medieval knight shield made of brushed steel and oak wood, isolated game prop',
   presetId: 'sdxl-lightning',
   workshop: true,
   workshopTool: 'pbr',
@@ -226,7 +229,14 @@ const WORKSHOP_VECTOR_ITEM = {
   source: 'import',
   finishedAt: at(-480),
   channels: VECTOR_SAMPLE_SVG
-    ? [{ role: 'svg', file: 'vector-after.svg', format: 'svg', url: `${EXAMPLES_URL}/vector-after.svg` }]
+    ? [
+        {
+          role: 'svg',
+          file: 'vector-after.svg',
+          format: 'svg',
+          url: `${EXAMPLES_URL}/vector-after.svg`,
+        },
+      ]
     : [],
   images: [VECTOR_IMG],
 }
@@ -249,15 +259,17 @@ const LIVE_INPAINT_ITEM = {
   prompt: '晨雾荷塘里的红冠鹤，水墨质感',
   presetId: 'sdxl-lightning',
   finishedAt: at(-150),
-  images: [{
-    path: 'outputs/live/2026-11-21T11-49-20/01.png',
-    file: '01.png',
-    url: `${LIVE_URL}/2026-11-21T11-49-20/01.png`,
-    seed: 42,
-    seconds: 12.8,
-    width: 1024,
-    height: 1024,
-  }],
+  images: [
+    {
+      path: 'outputs/live/2026-11-21T11-49-20/01.png',
+      file: '01.png',
+      url: `${LIVE_URL}/2026-11-21T11-49-20/01.png`,
+      seed: 42,
+      seconds: 12.8,
+      width: 1024,
+      height: 1024,
+    },
+  ],
 }
 
 const LIVE_OUTPAINT_SOURCE_ITEM = {
@@ -266,15 +278,17 @@ const LIVE_OUTPAINT_SOURCE_ITEM = {
   prompt: '晨雾荷塘里的红冠鹤，中国水墨画',
   presetId: 'sdxl-lightning',
   finishedAt: at(-180),
-  images: [{
-    path: 'outputs/live/2026-11-21T12-24-34/01-source-content.png',
-    file: '01-source-content.png',
-    url: `${LIVE_URL}/2026-11-21T12-24-34/01-source-content.png`,
-    seed: 42,
-    seconds: 10.3,
-    width: 864,
-    height: 864,
-  }],
+  images: [
+    {
+      path: 'outputs/live/2026-11-21T12-24-34/01-source-content.png',
+      file: '01-source-content.png',
+      url: `${LIVE_URL}/2026-11-21T12-24-34/01-source-content.png`,
+      seed: 42,
+      seconds: 10.3,
+      width: 864,
+      height: 864,
+    },
+  ],
 }
 
 const LIVE_OUTPAINT_RESULT_ITEM = {
@@ -286,15 +300,17 @@ const LIVE_OUTPAINT_RESULT_ITEM = {
   rootImage: 'outputs/live/2026-11-21T12-24-34/01-source-content.png',
   outpaintContent: { x: 336 / 1536, y: 0, width: 864 / 1536, height: 1 },
   finishedAt: at(-80),
-  images: [{
-    path: 'outputs/live/2026-11-21T12-24-34/03-outpaint-lora.png',
-    file: '03-outpaint-lora.png',
-    url: `${LIVE_URL}/2026-11-21T12-24-34/03-outpaint-lora.png`,
-    seed: 42,
-    seconds: 20.7,
-    width: 1536,
-    height: 864,
-  }],
+  images: [
+    {
+      path: 'outputs/live/2026-11-21T12-24-34/03-outpaint-lora.png',
+      file: '03-outpaint-lora.png',
+      url: `${LIVE_URL}/2026-11-21T12-24-34/03-outpaint-lora.png`,
+      seed: 42,
+      seconds: 20.7,
+      width: 1536,
+      height: 864,
+    },
+  ],
 }
 
 const LIVE_REF_RESULT_ITEM = {
@@ -303,19 +319,22 @@ const LIVE_REF_RESULT_ITEM = {
   prompt: '融合水墨红冠鹤与山水构图，1024×1024 双图参考生成',
   presetId: 'flux2-klein-4b',
   finishedAt: at(-70),
-  images: [{
-    path: 'outputs/live/2026-11-21T12-40-47/02-reference-2ref-1024x1024.png',
-    file: '02-reference-2ref-1024x1024.png',
-    url: `${LIVE_URL}/2026-11-21T12-40-47/02-reference-2ref-1024x1024.png`,
-    seed: 42,
-    seconds: 24.5,
-    width: 1024,
-    height: 1024,
-  }],
+  images: [
+    {
+      path: 'outputs/live/2026-11-21T12-40-47/02-reference-2ref-1024x1024.png',
+      file: '02-reference-2ref-1024x1024.png',
+      url: `${LIVE_URL}/2026-11-21T12-40-47/02-reference-2ref-1024x1024.png`,
+      seed: 42,
+      seconds: 24.5,
+      width: 1024,
+      height: 1024,
+    },
+  ],
 }
 
 const SILICONFLOW_PRESETS = cloudPresetsFor('siliconflow')
-const VIDEO_PRESET = SILICONFLOW_PRESETS.find((item) => item.mediaType === 'video') || SILICONFLOW_PRESETS[0]
+const VIDEO_PRESET =
+  SILICONFLOW_PRESETS.find((item) => item.mediaType === 'video') || SILICONFLOW_PRESETS[0]
 
 // 宽高比接近的样张放同一个池：请求 16:9 就从 16:9 的图里轮换，不把竖图塞进横框。
 const RATIO_VALUE = Object.fromEntries(
@@ -386,34 +405,34 @@ const turbo = publicPreset('sana-sprint-1.6b')
 
 // 历史条目的展示文案要与图片内容对应，避免「图是动漫、文案写赛博朋克」的错位。
 const SHOWCASE_COPY = {
-  '雨夜霓虹街道': '雨夜霓虹街道，湿地面反射灯光，青绿与品红配色，远处有人撑伞',
-  '海边老渔民肖像': '海边老渔民的写实肖像，羊毛衫与围巾，侧窗自然光',
-  '云端瀑布梦境': '云端浮岛与瀑布，粉与薄荷色天空，绘本感的梦幻插画',
-  '高山湖泊的金色黄昏': '高山湖泊的金色黄昏，雪山倒影与前景松林',
-  '巴洛克静物': '巴洛克静物，瓷瓶玫瑰、葡萄与黄铜烛台，深色木桌侧光',
-  '赤月下的武士': '赤月下的武士剪影，深色天空与高对比极简构图',
-  '极简京都旅行海报': '极简京都旅行海报，红色鸟居与竹林，顶部 KYOTO 字样',
-  '樱花巷口的少女': '樱花巷口的动漫少女，校服与飘落花瓣，柔和春日光线',
-  '薰衣草花田的黄昏': '薰衣草花田里的白裙少女，日落暖金光，手绘插画感',
-  '水墨山水小舟': '水墨山水与江上一叶小舟，大面积留白，角上一枚红印',
-  '兔耳双马尾少女': '兔耳双马尾少女坐在圆舱里挥手，白裙与蓝色蝴蝶结，梦幻感的动漫插画',
-  '舱中的少女': '灰发绿眼的少女坐在圆舱里挥手，浅蓝色上衣，明快的动漫配色',
-  '哥特教堂': '黄昏的哥特教堂，银发少女穿白裙站在彩窗前，石板地面反光',
-  '兔耳蓝裙少女': '兔耳发饰的金发双马尾少女，蓝白蝴蝶结裙，明亮柔光',
-  '浪与舟': '浮世绘风格的巨浪与一叶小舟，红橙色调，浪尖上的红衣船夫',
-  '红日与浪': '红日下的巨浪与一叶小舟，远山与红橙色调的国风海报',
-  '初音未来': '初音未来坐在窗边，蓝绿色长双马尾，自然光',
+  雨夜霓虹街道: '雨夜霓虹街道，湿地面反射灯光，青绿与品红配色，远处有人撑伞',
+  海边老渔民肖像: '海边老渔民的写实肖像，羊毛衫与围巾，侧窗自然光',
+  云端瀑布梦境: '云端浮岛与瀑布，粉与薄荷色天空，绘本感的梦幻插画',
+  高山湖泊的金色黄昏: '高山湖泊的金色黄昏，雪山倒影与前景松林',
+  巴洛克静物: '巴洛克静物，瓷瓶玫瑰、葡萄与黄铜烛台，深色木桌侧光',
+  赤月下的武士: '赤月下的武士剪影，深色天空与高对比极简构图',
+  极简京都旅行海报: '极简京都旅行海报，红色鸟居与竹林，顶部 KYOTO 字样',
+  樱花巷口的少女: '樱花巷口的动漫少女，校服与飘落花瓣，柔和春日光线',
+  薰衣草花田的黄昏: '薰衣草花田里的白裙少女，日落暖金光，手绘插画感',
+  水墨山水小舟: '水墨山水与江上一叶小舟，大面积留白，角上一枚红印',
+  兔耳双马尾少女: '兔耳双马尾少女坐在圆舱里挥手，白裙与蓝色蝴蝶结，梦幻感的动漫插画',
+  舱中的少女: '灰发绿眼的少女坐在圆舱里挥手，浅蓝色上衣，明快的动漫配色',
+  哥特教堂: '黄昏的哥特教堂，银发少女穿白裙站在彩窗前，石板地面反光',
+  兔耳蓝裙少女: '兔耳发饰的金发双马尾少女，蓝白蝴蝶结裙，明亮柔光',
+  浪与舟: '浮世绘风格的巨浪与一叶小舟，红橙色调，浪尖上的红衣船夫',
+  红日与浪: '红日下的巨浪与一叶小舟，远山与红橙色调的国风海报',
+  初音未来: '初音未来坐在窗边，蓝绿色长双马尾，自然光',
   'Q 版角色四格': '四格 Q 版角色贴纸，赛车帽、独角兽角、海军帽与王冠',
-  '荧光森林': '荧光蘑菇撑起树冠的奇幻森林，青绿色微光，漂浮的孢子',
-  '和室里的少女': '和室里的黑发少女，白色和服与红色腰带，纸门透光',
-  '白发少女': '白发绿眼的动漫少女半身，浅绿色上衣，柔和室内光',
-  '和服少女肖像': '和服少女肖像，红色腰带与樱花发饰，浅色背景与竖排题字',
+  荧光森林: '荧光蘑菇撑起树冠的奇幻森林，青绿色微光，漂浮的孢子',
+  和室里的少女: '和室里的黑发少女，白色和服与红色腰带，纸门透光',
+  白发少女: '白发绿眼的动漫少女半身，浅绿色上衣，柔和室内光',
+  和服少女肖像: '和服少女肖像，红色腰带与樱花发饰，浅色背景与竖排题字',
 }
 
 const SHOWCASE_ASK = {
-  '雨夜霓虹街道': '画一张横版的雨夜霓虹街道，要电影感',
-  '极简京都旅行海报': '画一张横版的京都旅行海报，红鸟居和竹林',
-  '兔耳双马尾少女': '画一张横版的兔耳双马尾少女',
+  雨夜霓虹街道: '画一张横版的雨夜霓虹街道，要电影感',
+  极简京都旅行海报: '画一张横版的京都旅行海报，红鸟居和竹林',
+  兔耳双马尾少女: '画一张横版的兔耳双马尾少女',
 }
 
 const copyOf = (entry) => SHOWCASE_COPY[entry.title] || entry.prompt
@@ -462,7 +481,12 @@ const fallbackHistory = [
     prompt: '黄昏的赛博朋克街道，湿润地面反射霓虹灯，电影感构图',
     presetId: 'sdxl-lightning',
     finishedAt: at(-180),
-    images: [image(902, 1152, 648), image(901, 1152, 648), image(903, 648, 1152), image(904, 1024, 1024)],
+    images: [
+      image(902, 1152, 648),
+      image(901, 1152, 648),
+      image(903, 648, 1152),
+      image(904, 1024, 1024),
+    ],
   },
   {
     jobId: 'job-9000',
@@ -515,11 +539,13 @@ async function loadUserOutputs(limit = 20) {
           prompt,
           presetId: meta.presetId || 'sdxl-lightning',
           finishedAt: meta.finishedAt || NOW - items.length * 3600_000,
-          images: [{
-            ...first,
-            path: `${dir}/${file}`,
-            url: `${OUTPUTS_URL}/${encodeURIComponent(dir)}/${encodeURIComponent(file)}`,
-          }],
+          images: [
+            {
+              ...first,
+              path: `${dir}/${file}`,
+              url: `${OUTPUTS_URL}/${encodeURIComponent(dir)}/${encodeURIComponent(file)}`,
+            },
+          ],
         })
       } catch {
         // skip incomplete entries
@@ -574,10 +600,17 @@ export const IMPORT_ITEM = {
   images: [{ ...image(950), seed: null, seconds: null }],
 }
 
-export const states = {  ready: {
+export const states = {
+  ready: {
     defaultPreset: 'sdxl-lightning',
     presets: allPresets,
-    session: { state: 'ready', modelId: 'sdxl-lightning', device: 'Tesla T4', idleTimeoutSec: 1800, error: null },
+    session: {
+      state: 'ready',
+      modelId: 'sdxl-lightning',
+      device: 'Tesla T4',
+      idleTimeoutSec: 1800,
+      error: null,
+    },
     jobs: [],
     lastJob: null,
     probe: {
@@ -599,16 +632,41 @@ export const states = {  ready: {
     defaultPreset: 'sdxl-lightning',
     presets: [preset],
     session: { state: 'provisioning', phase: 'queue', startedAt: at(-120), error: null },
-    jobs: [{ id: 'job-x', status: 'waiting-session', startedAt: at(-60), params: { prompt: '荧光森林（排队中）' } }],
+    jobs: [
+      {
+        id: 'job-x',
+        status: 'waiting-session',
+        startedAt: at(-60),
+        params: { prompt: '荧光森林（排队中）' },
+      },
+    ],
     lastJob: null,
   },
   queueTwo: {
     defaultPreset: 'sdxl-lightning',
     presets: [preset],
-    session: { state: 'ready', modelId: 'sdxl-lightning', device: 'Tesla T4', idleTimeoutSec: 1800, error: null },
+    session: {
+      state: 'ready',
+      modelId: 'sdxl-lightning',
+      device: 'Tesla T4',
+      idleTimeoutSec: 1800,
+      error: null,
+    },
     jobs: [
-      { id: 'job-two', status: 'queued', createdAt: at(-5), startedAt: null, params: { prompt: '哥特街道（等待中）' } },
-      { id: 'job-one', status: 'running', createdAt: at(-30), startedAt: at(-8), params: { prompt: '兔耳双马尾少女（生成中）' } },
+      {
+        id: 'job-two',
+        status: 'queued',
+        createdAt: at(-5),
+        startedAt: null,
+        params: { prompt: '哥特街道（等待中）' },
+      },
+      {
+        id: 'job-one',
+        status: 'running',
+        createdAt: at(-30),
+        startedAt: at(-8),
+        params: { prompt: '兔耳双马尾少女（生成中）' },
+      },
     ],
     lastJob: null,
   },
@@ -616,27 +674,60 @@ export const states = {  ready: {
     defaultPreset: 'sdxl-lightning',
     presets: [preset],
     session: { state: 'provisioning', phase: 'push', startedAt: at(-20), error: null },
-    jobs: [{ id: 'job-p', status: 'waiting-session', startedAt: at(-10), params: { prompt: '正在推送任务：荧光森林' } }],
+    jobs: [
+      {
+        id: 'job-p',
+        status: 'waiting-session',
+        startedAt: at(-10),
+        params: { prompt: '正在推送任务：荧光森林' },
+      },
+    ],
     lastJob: null,
   },
   connecting: {
     defaultPreset: 'sdxl-lightning',
     presets: [preset],
     session: { state: 'connecting', phase: 'tunnel', startedAt: at(-150), error: null },
-    jobs: [{ id: 'job-c', status: 'waiting-session', startedAt: at(-60), params: { prompt: '正在建立隧道：和室里的少女' } }],
+    jobs: [
+      {
+        id: 'job-c',
+        status: 'waiting-session',
+        startedAt: at(-60),
+        params: { prompt: '正在建立隧道：和室里的少女' },
+      },
+    ],
     lastJob: null,
   },
   warming: {
     defaultPreset: 'sdxl-lightning',
     presets: [preset],
-    session: { state: 'warming', phase: 'warm', startedAt: at(-330), device: 'Tesla T4', error: null },
-    jobs: [{ id: 'job-w', status: 'waiting-session', startedAt: at(-200), params: { prompt: '正在装载模型：兔耳蓝裙少女' } }],
+    session: {
+      state: 'warming',
+      phase: 'warm',
+      startedAt: at(-330),
+      device: 'Tesla T4',
+      error: null,
+    },
+    jobs: [
+      {
+        id: 'job-w',
+        status: 'waiting-session',
+        startedAt: at(-200),
+        params: { prompt: '正在装载模型：兔耳蓝裙少女' },
+      },
+    ],
     lastJob: null,
   },
   asleep: {
     defaultPreset: 'sdxl-lightning',
     presets: [preset],
-    session: { state: 'error', error: { code: 'session_ended', message: 'Kernel 已结束（COMPLETE），点「唤醒」可重新启动会话' } },
+    session: {
+      state: 'error',
+      error: {
+        code: 'session_ended',
+        message: 'Kernel 已结束（COMPLETE），点「唤醒」可重新启动会话',
+      },
+    },
     jobs: [],
     lastJob: null,
   },
@@ -699,10 +790,7 @@ export const portraitHistory = (() => {
   return [portrait, ...historyItems.filter((item) => item !== portrait)]
 })()
 
-export const freshHistory = [
-  { ...historyItems[0], finishedAt: at(-5) },
-  ...historyItems.slice(1),
-]
+export const freshHistory = [{ ...historyItems[0], finishedAt: at(-5) }, ...historyItems.slice(1)]
 
 export const CHAT_MESSAGES = [
   { id: 1, role: 'user', text: CHAT_ASK },
@@ -813,44 +901,129 @@ export function buildScenarios() {
   }
 
   const assistantSettings = {
-    kind: 'settings', tab: 'assistant',
-    appSettings: { version: '0.16.0', llm: { provider: 'openai', model: 'gpt-4o-mini', hasApiKey: true, configured: true, baseUrl: '' } },
+    kind: 'settings',
+    tab: 'assistant',
+    appSettings: {
+      version: '0.16.0',
+      llm: {
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        hasApiKey: true,
+        configured: true,
+        baseUrl: '',
+      },
+    },
   }
   const localModelSettings = {
-    kind: 'settings', tab: 'local-models',
+    kind: 'settings',
+    tab: 'local-models',
     localModels: {
-      dir: 'D:/AI/models', defaultDir: 'C:/Users/creator/AppData/Roaming/aigc-studio/models', customDir: 'D:/AI/models',
-      models: LOCAL_MODELS.map((item, index) => ({ ...item, status: index === 0 ? 'ready' : 'missing', disabled: false, downloadedBytes: index === 0 ? item.bytes : 0, totalBytes: item.bytes })),
+      dir: 'D:/AI/models',
+      defaultDir: 'C:/Users/creator/AppData/Roaming/aigc-studio/models',
+      customDir: 'D:/AI/models',
+      models: LOCAL_MODELS.map((item, index) => ({
+        ...item,
+        status: index === 0 ? 'ready' : 'missing',
+        disabled: false,
+        downloadedBytes: index === 0 ? item.bytes : 0,
+        totalBytes: item.bytes,
+      })),
     },
   }
   const updateSettings = {
-    kind: 'settings', tab: 'update',
-    appSettings: { version: '0.16.0', update: { updateCheck: true, updateSource: 'github', updateMirrorUrl: '' } },
-    state: { update: { current: '0.16.0', latest: '0.16.0', hasUpdate: false, checkedAt: at(-3600), status: 'not-available', form: 'dev' } },
+    kind: 'settings',
+    tab: 'update',
+    appSettings: {
+      version: '0.16.0',
+      update: { updateCheck: true, updateSource: 'github', updateMirrorUrl: '' },
+    },
+    state: {
+      update: {
+        current: '0.16.0',
+        latest: '0.16.0',
+        hasUpdate: false,
+        checkedAt: at(-3600),
+        status: 'not-available',
+        form: 'dev',
+      },
+    },
   }
   // Offline fixtures for the real Local GPU settings surface.
   const localGpuSettings = {
-    kind: 'settings', tab: 'compute', settings: { provider: 'local-gpu' },
+    kind: 'settings',
+    tab: 'compute',
+    settings: { provider: 'local-gpu' },
     localGpuView: { ok: true, engineReady: true },
-    localGpuSetup: { supported: true, phase: 'idle', downloadedBytes: 0, totalBytes: 30 * 1024 ** 2 },
-    localGpuHardware: { evaluation: { profile: { shortName: 'Radeon 880M', vramGb: 10 }, tier: { badge: 'C · 轻量化入门' } } },
-    localModels: { dir: 'C:/Users/creator/AppData/Roaming/aigc-studio/models', defaultDir: 'C:/Users/creator/AppData/Roaming/aigc-studio/models', customDir: '', models: [{ status: 'ready', bytes: 3.2 * 1024 ** 3 }] },
+    localGpuSetup: {
+      supported: true,
+      phase: 'idle',
+      downloadedBytes: 0,
+      totalBytes: 30 * 1024 ** 2,
+    },
+    localGpuHardware: {
+      evaluation: {
+        profile: { shortName: 'Radeon 880M', vramGb: 10 },
+        tier: { badge: 'C · 轻量化入门' },
+      },
+    },
+    localModels: {
+      dir: 'C:/Users/creator/AppData/Roaming/aigc-studio/models',
+      defaultDir: 'C:/Users/creator/AppData/Roaming/aigc-studio/models',
+      customDir: '',
+      models: [{ status: 'ready', bytes: 3.2 * 1024 ** 3 }],
+    },
   }
   // 性能与统计看板：真实形状的汇总 / 明细替身（与 server/traces.js 的返回口径一致）。
   const statsSettings = {
-    kind: 'settings', tab: 'stats',
+    kind: 'settings',
+    tab: 'stats',
     tracesSummary: {
-      range: '30d', provider: null, presetId: null,
+      range: '30d',
+      provider: null,
+      presetId: null,
       kpis: {
-        runs: 42, ok: 40, failed: 2, canceled: 0, successRate: 95.2,
-        sessions: 9, sessionFailed: 1, sessionSuccessRate: 88.9,
-        avgProvisionMs: 96000, medianProvisionMs: 88000, p95ProvisionMs: 184000,
-        p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200,
-        coldRate: 21.4, peakVramMb: 14100, topProvider: 'salad', topPresetId: 'z-image-turbo', topPresetRuns: 18,
+        runs: 42,
+        ok: 40,
+        failed: 2,
+        canceled: 0,
+        successRate: 95.2,
+        sessions: 9,
+        sessionFailed: 1,
+        sessionSuccessRate: 88.9,
+        avgProvisionMs: 96000,
+        medianProvisionMs: 88000,
+        p95ProvisionMs: 184000,
+        p50TotalMs: 57400,
+        p95TotalMs: 121000,
+        p50ColdMs: 98000,
+        p50WarmMs: 41200,
+        coldRate: 21.4,
+        peakVramMb: 14100,
+        topProvider: 'salad',
+        topPresetId: 'z-image-turbo',
+        topPresetRuns: 18,
       },
       phaseBreakdown: [
-        { provider: 'salad', count: 18, queueWaitMs: 320, downloadMs: 15400, loadMs: 42100, inferMs: 12800, execMs: 55200, totalMs: 57400 },
-        { provider: 'kaggle', count: 24, queueWaitMs: 210000, downloadMs: null, loadMs: 0, inferMs: 9000, execMs: 9600, totalMs: 220000 },
+        {
+          provider: 'salad',
+          count: 18,
+          queueWaitMs: 320,
+          downloadMs: 15400,
+          loadMs: 42100,
+          inferMs: 12800,
+          execMs: 55200,
+          totalMs: 57400,
+        },
+        {
+          provider: 'kaggle',
+          count: 24,
+          queueWaitMs: 210000,
+          downloadMs: null,
+          loadMs: 0,
+          inferMs: 9000,
+          execMs: 9600,
+          totalMs: 220000,
+        },
       ],
       dailyTrend: [
         { day: '2026-11-26', ok: 4, fail: 0, canceled: 0, sessions: 1, medianTotalMs: 52000 },
@@ -862,12 +1035,84 @@ export function buildScenarios() {
         { day: '2026-12-04', ok: 10, fail: 0, canceled: 0, sessions: 1, medianTotalMs: 46000 },
       ],
       byProvider: [
-        { provider: 'salad', runs: 18, ok: 18, failed: 0, canceled: 0, successRate: 100, coldRate: 30, p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200, avgLoadMs: 42100, avgInferMs: 12800, peakVramMb: 14100, sessions: 5, sessionSuccessRate: 80, avgProvisionMs: 184200, p50ProvisionMs: 180000, p95ProvisionMs: 240000 },
-        { provider: 'kaggle', runs: 24, ok: 22, failed: 2, canceled: 0, successRate: 91.7, coldRate: 12.5, p50TotalMs: 220000, p95TotalMs: 260000, p50ColdMs: null, p50WarmMs: 210000, avgLoadMs: 0, avgInferMs: 9000, peakVramMb: null, sessions: 4, sessionSuccessRate: 100, avgProvisionMs: 30000, p50ProvisionMs: 28000, p95ProvisionMs: 40000 },
+        {
+          provider: 'salad',
+          runs: 18,
+          ok: 18,
+          failed: 0,
+          canceled: 0,
+          successRate: 100,
+          coldRate: 30,
+          p50TotalMs: 57400,
+          p95TotalMs: 121000,
+          p50ColdMs: 98000,
+          p50WarmMs: 41200,
+          avgLoadMs: 42100,
+          avgInferMs: 12800,
+          peakVramMb: 14100,
+          sessions: 5,
+          sessionSuccessRate: 80,
+          avgProvisionMs: 184200,
+          p50ProvisionMs: 180000,
+          p95ProvisionMs: 240000,
+        },
+        {
+          provider: 'kaggle',
+          runs: 24,
+          ok: 22,
+          failed: 2,
+          canceled: 0,
+          successRate: 91.7,
+          coldRate: 12.5,
+          p50TotalMs: 220000,
+          p95TotalMs: 260000,
+          p50ColdMs: null,
+          p50WarmMs: 210000,
+          avgLoadMs: 0,
+          avgInferMs: 9000,
+          peakVramMb: null,
+          sessions: 4,
+          sessionSuccessRate: 100,
+          avgProvisionMs: 30000,
+          p50ProvisionMs: 28000,
+          p95ProvisionMs: 40000,
+        },
       ],
       byModel: [
-        { provider: 'salad', presetId: 'z-image-turbo', runs: 18, ok: 18, failed: 0, canceled: 0, successRate: 100, coldRate: 30, p50TotalMs: 57400, p95TotalMs: 121000, p50ColdMs: 98000, p50WarmMs: 41200, avgLoadMs: 42100, avgInferMs: 12800, peakVramMb: 14100 },
-        { provider: 'kaggle', presetId: 'sdxl-lightning', runs: 24, ok: 22, failed: 2, canceled: 0, successRate: 91.7, coldRate: 12.5, p50TotalMs: 220000, p95TotalMs: 260000, p50ColdMs: null, p50WarmMs: 210000, avgLoadMs: 0, avgInferMs: 9000, peakVramMb: null },
+        {
+          provider: 'salad',
+          presetId: 'z-image-turbo',
+          runs: 18,
+          ok: 18,
+          failed: 0,
+          canceled: 0,
+          successRate: 100,
+          coldRate: 30,
+          p50TotalMs: 57400,
+          p95TotalMs: 121000,
+          p50ColdMs: 98000,
+          p50WarmMs: 41200,
+          avgLoadMs: 42100,
+          avgInferMs: 12800,
+          peakVramMb: 14100,
+        },
+        {
+          provider: 'kaggle',
+          presetId: 'sdxl-lightning',
+          runs: 24,
+          ok: 22,
+          failed: 2,
+          canceled: 0,
+          successRate: 91.7,
+          coldRate: 12.5,
+          p50TotalMs: 220000,
+          p95TotalMs: 260000,
+          p50ColdMs: null,
+          p50WarmMs: 210000,
+          avgLoadMs: 0,
+          avgInferMs: 9000,
+          peakVramMb: null,
+        },
       ],
       errorDistribution: [
         { errorCode: 'oom', type: 'run', count: 2, providers: [{ provider: 'kaggle', count: 2 }] },
@@ -876,9 +1121,46 @@ export function buildScenarios() {
       fileSizeBytes: 20480,
     },
     tracesRuns: [
-      { v: 1, type: 'run', ts: 1796400000000, provider: 'salad', tool: 'generate', presetId: 'z-image-turbo', status: 'done', coldStart: true, queueWaitMs: 320, downloadMs: 15400, loadMs: 42100, inferMs: 12800, totalMs: 57400, peakVramMb: 14100 },
-      { v: 1, type: 'session', ts: 1796390000000, provider: 'kaggle', device: 'Tesla T4', status: 'failed', provisionMs: 184200, errorCode: 'queue_timeout' },
-      { v: 1, type: 'run', ts: 1796380000000, provider: 'kaggle', tool: 'generate', presetId: 'sdxl-lightning', status: 'failed', coldStart: false, loadMs: 0, inferMs: 0, totalMs: 4000, errorCode: 'oom' },
+      {
+        v: 1,
+        type: 'run',
+        ts: 1796400000000,
+        provider: 'salad',
+        tool: 'generate',
+        presetId: 'z-image-turbo',
+        status: 'done',
+        coldStart: true,
+        queueWaitMs: 320,
+        downloadMs: 15400,
+        loadMs: 42100,
+        inferMs: 12800,
+        totalMs: 57400,
+        peakVramMb: 14100,
+      },
+      {
+        v: 1,
+        type: 'session',
+        ts: 1796390000000,
+        provider: 'kaggle',
+        device: 'Tesla T4',
+        status: 'failed',
+        provisionMs: 184200,
+        errorCode: 'queue_timeout',
+      },
+      {
+        v: 1,
+        type: 'run',
+        ts: 1796380000000,
+        provider: 'kaggle',
+        tool: 'generate',
+        presetId: 'sdxl-lightning',
+        status: 'failed',
+        coldStart: false,
+        loadMs: 0,
+        inferMs: 0,
+        totalMs: 4000,
+        errorCode: 'oom',
+      },
     ],
   }
   return {
@@ -888,26 +1170,75 @@ export function buildScenarios() {
     'settings-stats-en': { ...statsSettings, lang: 'en' },
     'settings-assistant-dark': { ...assistantSettings, dark: true },
     'settings-assistant-en': { ...assistantSettings, lang: 'en' },
-    'settings-assistant-empty': { ...assistantSettings, appSettings: { llm: { provider: 'openai', configured: false } } },
+    'settings-assistant-empty': {
+      ...assistantSettings,
+      appSettings: { llm: { provider: 'openai', configured: false } },
+    },
     'settings-models': localModelSettings,
     'settings-models-dark': { ...localModelSettings, dark: true },
     'settings-models-en': { ...localModelSettings, lang: 'en' },
     'settings-models-managed': {
       ...localModelSettings,
-      localGpuView: { engineReady: true, modelStates: { 'flux2-klein-4b': { ready: true }, 'flux2-klein-4b::local-q8': { ready: true } } },
+      localGpuView: {
+        engineReady: true,
+        modelStates: {
+          'flux2-klein-4b': { ready: true },
+          'flux2-klein-4b::local-q8': { ready: true },
+        },
+      },
     },
     'settings-models-gpu-downloading': {
       ...localModelSettings,
       localGpuView: { engineReady: true, modelStates: {} },
-      localGpuSetup: { phase: 'downloading', presetId: 'flux2-klein-4b::local-q8', downloadedBytes: 2 * 1024 ** 3, totalBytes: 4 * 1024 ** 3 },
+      localGpuSetup: {
+        phase: 'downloading',
+        presetId: 'flux2-klein-4b::local-q8',
+        downloadedBytes: 2 * 1024 ** 3,
+        totalBytes: 4 * 1024 ** 3,
+      },
     },
-    'settings-models-downloading': { ...localModelSettings, localModels: { ...localModelSettings.localModels, models: localModelSettings.localModels.models.map((item, index) => index === 1 ? { ...item, status: 'downloading', downloadedBytes: item.bytes * 0.42 } : item) } },
-    'settings-models-error': { ...localModelSettings, localModels: { ...localModelSettings.localModels, models: localModelSettings.localModels.models.map((item, index) => index === 1 ? { ...item, status: 'error', error: 'Connection interrupted' } : item) } },
+    'settings-models-downloading': {
+      ...localModelSettings,
+      localModels: {
+        ...localModelSettings.localModels,
+        models: localModelSettings.localModels.models.map((item, index) =>
+          index === 1
+            ? { ...item, status: 'downloading', downloadedBytes: item.bytes * 0.42 }
+            : item,
+        ),
+      },
+    },
+    'settings-models-error': {
+      ...localModelSettings,
+      localModels: {
+        ...localModelSettings.localModels,
+        models: localModelSettings.localModels.models.map((item, index) =>
+          index === 1 ? { ...item, status: 'error', error: 'Connection interrupted' } : item,
+        ),
+      },
+    },
     'settings-update': updateSettings,
     'settings-update-dark': { ...updateSettings, dark: true },
     'settings-update-en': { ...updateSettings, lang: 'en' },
-    'settings-update-available': { ...updateSettings, state: { update: { ...updateSettings.state.update, latest: '0.17.0', hasUpdate: true, releaseUrl: 'https://github.com/nanxfu/aigc-studio/releases' } } },
-    'settings-compute-salad': { kind: 'settings', tab: 'compute', settings: { provider: 'salad' }, appSettings: { salad: { org: 'my-studio', project: 'default', tier: 'medium', hasApiKey: true } } },
+    'settings-update-available': {
+      ...updateSettings,
+      state: {
+        update: {
+          ...updateSettings.state.update,
+          latest: '0.17.0',
+          hasUpdate: true,
+          releaseUrl: 'https://github.com/nanxfu/aigc-studio/releases',
+        },
+      },
+    },
+    'settings-compute-salad': {
+      kind: 'settings',
+      tab: 'compute',
+      settings: { provider: 'salad' },
+      appSettings: {
+        salad: { org: 'my-studio', project: 'default', tier: 'medium', hasApiKey: true },
+      },
+    },
     'settings-compute-vast': vastScenario,
     'settings-compute-vast-empty': {
       kind: 'settings',
@@ -939,49 +1270,103 @@ export function buildScenarios() {
     },
     'settings-local-gpu': localGpuSettings,
     'settings-local-gpu-dark': { ...localGpuSettings, dark: true },
-    'settings-local-gpu-en': { ...localGpuSettings, lang: 'en', localGpuHardware: { evaluation: { profile: { shortName: 'Radeon 880M', vramGb: 10 }, tier: { badge: 'C · Entry level' } } } },
-    'settings-local-gpu-unconfigured': { ...localGpuSettings, localGpuView: { engineReady: false } },
-    'settings-local-gpu-downloading': { ...localGpuSettings, localGpuView: { engineReady: false }, localGpuSetup: { ...localGpuSettings.localGpuSetup, phase: 'downloading', downloadedBytes: 15 * 1024 ** 2 } },
-    'settings-local-gpu-error': { ...localGpuSettings, localGpuView: { engineReady: false }, localGpuSetup: { ...localGpuSettings.localGpuSetup, phase: 'error', message: '网络连接中断，请重试。' } },
+    'settings-local-gpu-en': {
+      ...localGpuSettings,
+      lang: 'en',
+      localGpuHardware: {
+        evaluation: {
+          profile: { shortName: 'Radeon 880M', vramGb: 10 },
+          tier: { badge: 'C · Entry level' },
+        },
+      },
+    },
+    'settings-local-gpu-unconfigured': {
+      ...localGpuSettings,
+      localGpuView: { engineReady: false },
+    },
+    'settings-local-gpu-downloading': {
+      ...localGpuSettings,
+      localGpuView: { engineReady: false },
+      localGpuSetup: {
+        ...localGpuSettings.localGpuSetup,
+        phase: 'downloading',
+        downloadedBytes: 15 * 1024 ** 2,
+      },
+    },
+    'settings-local-gpu-error': {
+      ...localGpuSettings,
+      localGpuView: { engineReady: false },
+      localGpuSetup: {
+        ...localGpuSettings.localGpuSetup,
+        phase: 'error',
+        message: '网络连接中断，请重试。',
+      },
+    },
     'onboarding-welcome': {
-      kind: 'studio', state: states.ready, history: [],
+      kind: 'studio',
+      state: states.ready,
+      history: [],
       props: { defaultOnboardingOpen: true },
     },
     'onboarding-connect': {
-      kind: 'studio', state: states.ready, history: [],
+      kind: 'studio',
+      state: states.ready,
+      history: [],
       props: { defaultOnboardingOpen: true, defaultOnboardingStep: 2 },
     },
     'onboarding-compute': {
-      kind: 'studio', state: states.ready, history: [],
+      kind: 'studio',
+      state: states.ready,
+      history: [],
       props: { defaultOnboardingOpen: true, defaultOnboardingStep: 1 },
     },
     'onboarding-polish': {
-      kind: 'studio', state: states.ready, history: [],
+      kind: 'studio',
+      state: states.ready,
+      history: [],
       props: { defaultOnboardingOpen: true, defaultOnboardingFeature: 'polish' },
     },
     'onboarding-agent': {
-      kind: 'studio', state: states.ready, history: [],
+      kind: 'studio',
+      state: states.ready,
+      history: [],
       props: { defaultOnboardingOpen: true, defaultOnboardingFeature: 'agent' },
     },
     'onboarding-agent-confirmed': {
-      kind: 'studio', state: states.ready, history: [], demoConfirm: true,
+      kind: 'studio',
+      state: states.ready,
+      history: [],
+      demoConfirm: true,
       props: { defaultOnboardingOpen: true, defaultOnboardingFeature: 'agent' },
     },
     'onboarding-complete': {
-      kind: 'studio', state: states.ready, history: [],
+      kind: 'studio',
+      state: states.ready,
+      history: [],
       props: { defaultOnboardingOpen: true, defaultOnboardingStep: 3 },
-      appSettings: { llm: { provider: 'openai', model: 'gpt-4o-mini', hasApiKey: true, configured: true } },
+      appSettings: {
+        llm: { provider: 'openai', model: 'gpt-4o-mini', hasApiKey: true, configured: true },
+      },
     },
     'onboarding-welcome-en': {
-      kind: 'studio', state: states.ready, history: [], lang: 'en',
+      kind: 'studio',
+      state: states.ready,
+      history: [],
+      lang: 'en',
       props: { defaultOnboardingOpen: true },
     },
     'onboarding-connect-en': {
-      kind: 'studio', state: states.ready, history: [], lang: 'en',
+      kind: 'studio',
+      state: states.ready,
+      history: [],
+      lang: 'en',
       props: { defaultOnboardingOpen: true, defaultOnboardingStep: 2 },
     },
     'onboarding-welcome-dark': {
-      kind: 'studio', state: states.ready, history: [], dark: true,
+      kind: 'studio',
+      state: states.ready,
+      history: [],
+      dark: true,
       props: { defaultOnboardingOpen: true },
     },
     'studio-ready': {
@@ -990,19 +1375,37 @@ export function buildScenarios() {
       history: historyItems,
       props: { initialPrompt: HERO_PROMPT },
     },
-    'workshop-mesh3d': {
-      kind: 'studio', state: states.ready, history: WORKSHOP_HISTORY,
-      props: { view: 'workshop', workshopInitialTool: 'mesh3d',
-        workshopEntry: { image: { ...SHIELD_SOURCE_IMG, url: SHIELD_CUTOUT_CHANNEL.url }, item: WORKSHOP_SHIELD_ITEM } },
+    'creation-mesh3d': {
+      kind: 'studio',
+      state: states.ready,
+      history: WORKSHOP_HISTORY,
+      props: {
+        panelMode: 'mesh3d',
+        workspaceMode: 'work',
+      },
     },
     'studio-mesh3d': {
-      kind: 'studio', state: states.ready,
+      kind: 'studio',
+      state: states.ready,
       props: { workspaceMode: 'work' },
-      history: [{ jobId: 'preview-mesh', mediaType: 'mesh3d', prompt: '合成几何 · 预览交互测试',
-        presetId: 'hunyuan3d-2mini', finishedAt: at(-90), images: [{
-          path: 'outputs/synthetic/01.glb', file: '01.glb', url: '/__preview/mesh3d.glb', mediaType: 'mesh3d',
-          mesh: { vertices: 1261, triangles: 2304, materials: 1 },
-        }] }],
+      history: [
+        {
+          jobId: 'preview-mesh',
+          mediaType: 'mesh3d',
+          prompt: '合成几何 · 预览交互测试',
+          presetId: 'hunyuan3d-2mini',
+          finishedAt: at(-90),
+          images: [
+            {
+              path: 'outputs/synthetic/01.glb',
+              file: '01.glb',
+              url: '/__preview/mesh3d.glb',
+              mediaType: 'mesh3d',
+              mesh: { vertices: 1261, triangles: 2304, materials: 1 },
+            },
+          ],
+        },
+      ],
     },
     'studio-portrait': {
       kind: 'studio',
@@ -1020,7 +1423,14 @@ export function buildScenarios() {
       kind: 'studio',
       state: {
         ...states.ready,
-        jobs: [{ id: 'job-first', status: 'running', startedAt: at(-8), params: { prompt: '第一张画面：兔耳双马尾少女', width: 720, height: 1280 } }],
+        jobs: [
+          {
+            id: 'job-first',
+            status: 'running',
+            startedAt: at(-8),
+            params: { prompt: '第一张画面：兔耳双马尾少女', width: 720, height: 1280 },
+          },
+        ],
       },
       history: [],
     },
@@ -1084,27 +1494,54 @@ export function buildScenarios() {
     },
     'workshop-pbr-local': {
       kind: 'studio',
-      state: { ...states.ready, hardware: {
-        platform: 'win32', arch: 'x64',
-        memory: { totalMb: 32768, freeMb: 20000 }, disk: { freeGb: 100 },
-        gpus: [{ vendor: 'nvidia', source: 'nvidia-smi', name: 'RTX 4060 Ti', vramMb: 16384, vramFreeMb: 12000 }],
-        localWorkshop: { envCached: false, cachedModels: {} },
-      } },
+      state: {
+        ...states.ready,
+        hardware: {
+          platform: 'win32',
+          arch: 'x64',
+          memory: { totalMb: 32768, freeMb: 20000 },
+          disk: { freeGb: 100 },
+          gpus: [
+            {
+              vendor: 'nvidia',
+              source: 'nvidia-smi',
+              name: 'RTX 4060 Ti',
+              vramMb: 16384,
+              vramFreeMb: 12000,
+            },
+          ],
+          localWorkshop: { envCached: false, cachedModels: {} },
+        },
+      },
       history: WORKSHOP_HISTORY,
       props: {
-        view: 'workshop', workshopInitialTool: 'pbr',
+        view: 'workshop',
+        workshopInitialTool: 'pbr',
         workshopEntry: { image: SHIELD_SOURCE_IMG, item: WORKSHOP_SHIELD_ITEM },
         workshopProps: { initialChannel: 'normal' },
       },
     },
     'workshop-depth-local': {
       kind: 'studio',
-      state: { ...states.ready, hardware: {
-        platform: 'win32', arch: 'x64',
-        memory: { totalMb: 32768, freeMb: 20000 }, disk: { freeGb: 100 },
-        gpus: [{ vendor: 'nvidia', source: 'nvidia-smi', name: 'RTX 4070', vramMb: 12288, vramFreeMb: 10000 }],
-        localWorkshop: { envCached: true, cachedModels: { 'depth:da3mono-large': true } },
-      } },
+      state: {
+        ...states.ready,
+        hardware: {
+          platform: 'win32',
+          arch: 'x64',
+          memory: { totalMb: 32768, freeMb: 20000 },
+          disk: { freeGb: 100 },
+          gpus: [
+            {
+              vendor: 'nvidia',
+              source: 'nvidia-smi',
+              name: 'RTX 4070',
+              vramMb: 12288,
+              vramFreeMb: 10000,
+            },
+          ],
+          localWorkshop: { envCached: true, cachedModels: { 'depth:da3mono-large': true } },
+        },
+      },
       history: WORKSHOP_HISTORY,
       props: {
         view: 'workshop',
@@ -1114,12 +1551,25 @@ export function buildScenarios() {
     },
     'workshop-relight-ai': {
       kind: 'studio',
-      state: { ...states.ready, hardware: {
-        platform: 'win32', arch: 'x64',
-        memory: { totalMb: 32768, freeMb: 20000 }, disk: { freeGb: 100 },
-        gpus: [{ vendor: 'nvidia', source: 'nvidia-smi', name: 'RTX 4070', vramMb: 12288, vramFreeMb: 10000 }],
-        localWorkshop: { envCached: false, cachedModels: {} },
-      } },
+      state: {
+        ...states.ready,
+        hardware: {
+          platform: 'win32',
+          arch: 'x64',
+          memory: { totalMb: 32768, freeMb: 20000 },
+          disk: { freeGb: 100 },
+          gpus: [
+            {
+              vendor: 'nvidia',
+              source: 'nvidia-smi',
+              name: 'RTX 4070',
+              vramMb: 12288,
+              vramFreeMb: 10000,
+            },
+          ],
+          localWorkshop: { envCached: false, cachedModels: {} },
+        },
+      },
       history: WORKSHOP_HISTORY,
       props: {
         view: 'workshop',
@@ -1130,14 +1580,28 @@ export function buildScenarios() {
     },
     'workshop-pbr-cloud-only': {
       kind: 'studio',
-      state: { ...states.ready, hardware: {
-        platform: 'win32', arch: 'x64',
-        memory: { totalMb: 16384, freeMb: 8000 }, disk: { freeGb: 100 },
-        gpus: [{ vendor: 'amd', source: 'vulkaninfo', name: 'AMD Radeon 880M', vramMb: null, vramFreeMb: null }],
-      } },
+      state: {
+        ...states.ready,
+        hardware: {
+          platform: 'win32',
+          arch: 'x64',
+          memory: { totalMb: 16384, freeMb: 8000 },
+          disk: { freeGb: 100 },
+          gpus: [
+            {
+              vendor: 'amd',
+              source: 'vulkaninfo',
+              name: 'AMD Radeon 880M',
+              vramMb: null,
+              vramFreeMb: null,
+            },
+          ],
+        },
+      },
       history: WORKSHOP_HISTORY,
       props: {
-        view: 'workshop', workshopInitialTool: 'pbr',
+        view: 'workshop',
+        workshopInitialTool: 'pbr',
         workshopEntry: { image: SHIELD_SOURCE_IMG, item: WORKSHOP_SHIELD_ITEM },
         workshopProps: { initialChannel: 'normal' },
       },
@@ -1373,13 +1837,28 @@ export function buildScenarios() {
       hoverSelector: '.ofs-gallery-card',
     },
     'chat-decisions': {
-      kind: 'chat-decisions', state: states.ready, history: [],
+      kind: 'chat-decisions',
+      state: states.ready,
+      history: [],
       decision: {
         question: '这间森林小屋，你想先往哪个方向走？',
         options: [
-          { label: '清晨薄雾', description: '柔和散射光与朦胧树影，画面安静、自然。', value: '选择清晨薄雾方向，先细化提示词方案', recommended: true },
-          { label: '雨夜灯火', description: '湿润的木屋与暖色窗光，突出冷暖对比。', value: '选择雨夜灯火方向，先细化提示词方案' },
-          { label: '童话插画', description: '夸张的屋顶与植物形态，适合故事绘本。', value: '选择童话插画方向，先细化提示词方案' },
+          {
+            label: '清晨薄雾',
+            description: '柔和散射光与朦胧树影，画面安静、自然。',
+            value: '选择清晨薄雾方向，先细化提示词方案',
+            recommended: true,
+          },
+          {
+            label: '雨夜灯火',
+            description: '湿润的木屋与暖色窗光，突出冷暖对比。',
+            value: '选择雨夜灯火方向，先细化提示词方案',
+          },
+          {
+            label: '童话插画',
+            description: '夸张的屋顶与植物形态，适合故事绘本。',
+            value: '选择童话插画方向，先细化提示词方案',
+          },
         ],
       },
     },
@@ -1461,7 +1940,13 @@ export function buildScenarios() {
       kind: 'compute-popover',
       state: {
         ...states.ready,
-        session: { state: 'ready', provider: 'private-worker', device: 'NVIDIA RTX 4090', idleTimeoutSec: 1800, error: null },
+        session: {
+          state: 'ready',
+          provider: 'private-worker',
+          device: 'NVIDIA RTX 4090',
+          idleTimeoutSec: 1800,
+          error: null,
+        },
         probe: null,
       },
       history: [],
@@ -1523,14 +2008,25 @@ export function buildScenarios() {
     },
     'model-picker-cloud-availability': {
       kind: 'studio',
-      state: { ...states.ready, provider: 'cloud-api', defaultPreset: SILICONFLOW_PRESETS[0].id,
+      state: {
+        ...states.ready,
+        provider: 'cloud-api',
+        defaultPreset: SILICONFLOW_PRESETS[0].id,
         imageApi: { vendor: 'siliconflow', hasApiKey: true, apiKeysConfigured: ['siliconflow'] },
         configuredProviders: ['cloud-api'],
-        presets: SILICONFLOW_PRESETS.map((item, index) => ({ ...item, cloud: { ...item.cloud,
-          availability: { status: index === 0 ? 'available' : index === 1 ? 'unknown' : 'unavailable',
-            reason: index === 1 ? 'refresh_failed' : index > 1 ? 'not_listed' : '' } } })),
+        presets: SILICONFLOW_PRESETS.map((item, index) => ({
+          ...item,
+          cloud: {
+            ...item.cloud,
+            availability: {
+              status: index === 0 ? 'available' : index === 1 ? 'unknown' : 'unavailable',
+              reason: index === 1 ? 'refresh_failed' : index > 1 ? 'not_listed' : '',
+            },
+          },
+        })),
       },
-      settings: { provider: 'cloud-api' }, history: historyItems,
+      settings: { provider: 'cloud-api' },
+      history: historyItems,
       props: { defaultModelOpen: true, initialPrompt: HERO_PROMPT },
     },
     // 运行设置 → 云端算力：SettingsForm 的可见真相（居中弹窗 740×560，内容宽约 512px）。
@@ -1566,7 +2062,11 @@ export function buildScenarios() {
         effectiveOnNextSession: false,
       },
       colabAuth: { authorized: true, email: 'creator@gmail.com' },
-      colabLogin: { login: { state: 'done', mode: 'browser', username: 'creator@gmail.com' }, pending: false, busy: false },
+      colabLogin: {
+        login: { state: 'done', mode: 'browser', username: 'creator@gmail.com' },
+        pending: false,
+        busy: false,
+      },
     },
     'settings-compute-colab-idle': {
       kind: 'settings',

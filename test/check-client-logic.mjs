@@ -965,7 +965,6 @@ await check('运行设置：脱敏视图 → 表单', () => {
 
     provider: 'kaggle',
     colabGpu: 'L4',
-    workshopCloudProvider: '',
     colabHighRam: false,
     // 视图缺 kaggleTransport（旧宿主）：按兼容口径 cli 处理，不指向不存在的登录路由。
     kaggleTransport: 'cli',
@@ -978,7 +977,6 @@ await check('运行设置：脱敏视图 → 表单', () => {
     pipConstraintsText: 'diffusers==0.31.0',
   })
   assert.equal(logic.formFromSettings({ ...view, modelSource: 'modelscope' }).modelSource, 'modelscope')
-  assert.equal(logic.formFromSettings({ ...view, workshopCloudProvider: 'colab' }).workshopCloudProvider, 'colab')
   // 未知/缺失字段回落到默认值与空表单。
   const fallback = logic.formFromSettings({})
   assert.equal(fallback.idleMinutes, '30')
@@ -999,7 +997,6 @@ await check('运行设置：表单 → 请求体只含改动字段', () => {
     accelerator: 'NvidiaTeslaT4',
 
     provider: 'kaggle',
-    workshopCloudProvider: 'colab',
     colabGpu: 'L4',
     colabHighRam: false,
     datasetSources: ['owner/dataset'],
@@ -1016,8 +1013,6 @@ await check('运行设置：表单 → 请求体只含改动字段', () => {
 
   // 只改空闲分钟：换算成秒提交。
   assert.deepEqual(logic.buildSettingsPayload({ ...form, idleMinutes: '45' }, view), { idleTimeoutSec: 2700 })
-  assert.deepEqual(logic.buildSettingsPayload({ ...form, workshopCloudProvider: 'salad' }, view), { workshopCloudProvider: 'salad' })
-  assert.deepEqual(logic.buildSettingsPayload({ ...form, workshopCloudProvider: '' }, view), { workshopCloudProvider: '' })
   // 只改加速器。
   assert.deepEqual(
     logic.buildSettingsPayload({ ...form, accelerator: 'NvidiaTeslaP100' }, view),
@@ -4319,6 +4314,54 @@ await check('本机超分：多瓦片执行期间不向后续瓦片重发 loadin
     globalThis.document = savedDocument
     globalThis.ImageData = savedImageData
   }
+})
+
+await check('图生 3D：模型目录投影 / 面数档位 / Alpha 与远端能力门禁', () => {
+  const models = logic.mesh3dPickerPresets()
+  assert.deepEqual(
+    models.map((item) => item.id),
+    ['hunyuan3d-2mini', 'hunyuan3d-2.1', 'trellis2-4b'],
+    '3D 模型卡来自契约 MESH3D.models',
+  )
+  assert.ok(models.every((item) => item.mediaType === 'mesh3d' && item.category === 'mesh3d'), '3D 卡片必须归入 mesh3d 模态')
+  assert.equal(models[1].mesh.texture, true)
+  assert.equal(models[2].experimental, true)
+  assert.equal(logic.creationModeOf(null, { mediaType: 'mesh3d' }), 'mesh3d')
+  assert.equal(logic.creationModeOf({ mediaType: 'mesh3d' }, {}), 'mesh3d')
+  assert.equal(logic.creationModeOf({ mediaType: 'video' }, {}), 'video')
+  assert.equal(logic.modePresetCandidateOf([
+    { id: 'sdxl-lightning', mediaType: 'image' },
+    { id: 'any-video', mediaType: 'video' },
+    { id: 'hunyuan3d-2mini', mediaType: 'mesh3d' },
+  ], 'mesh3d')?.id, 'hunyuan3d-2mini')
+
+  assert.equal(logic.normalizeMesh3dFaces(10000), 10000)
+  assert.equal(logic.normalizeMesh3dFaces(12345), 40000, '非三档值回落到契约默认 40k')
+  assert.equal(logic.normalizeMesh3dModel('nope'), 'hunyuan3d-2mini')
+  assert.equal(logic.normalizeMesh3dModel('trellis2-4b'), 'trellis2-4b')
+
+  const transparent = { width: 256, height: 256, data: new Uint8ClampedArray(256 * 256 * 4).fill(255) }
+  transparent.data[3] = 0
+  assert.equal(logic.mesh3dAlphaStateOf(transparent).ok, true)
+  const opaque = { width: 256, height: 256, data: new Uint8ClampedArray(256 * 256 * 4).fill(255) }
+  assert.equal(logic.mesh3dAlphaStateOf(opaque).ok, false)
+
+  const pixels = { width: 300, height: 300, data: transparent.data }
+  const model = models[0]
+  const ok = logic.mesh3dSubmitGate({ pixels, model, capabilities: null, autoCutout: true })
+  assert.equal(ok.ok, true, '未连云端时不做前置判决，Host 自动借用节点')
+  assert.equal(
+    logic.mesh3dSubmitGate({ pixels: { width: 128, height: 128, data: transparent.data }, model }).reason,
+    'tooSmall',
+  )
+  assert.equal(
+    logic.mesh3dSubmitGate({ pixels, model: models[1], capabilities: { pbr: false, models: [{ id: 'hunyuan3d-2.1', texture: true }] } }).reason,
+    'pbrUnsupported',
+  )
+  assert.equal(
+    logic.mesh3dSubmitGate({ pixels, model: models[2], capabilities: { pbr: true, models: [{ id: 'hunyuan3d-2mini', texture: false }] } }).reason,
+    'modelUnsupported',
+  )
 })
 
 summary()

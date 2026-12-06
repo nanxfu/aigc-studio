@@ -1,6 +1,7 @@
 # M4.4 专项规划：云端 GPU 3D 资产自部署闭环
 
 > **状态（2026-12-03）**：M4.4a-1～a-4、Hunyuan PBR b-0/b-1 与 TRELLIS.2 b-2 的运行闭环均已通过。2mini 完成 RTX 3090/T4 三次几何；工坊真实 UI 点击、GLB 落盘/预览/缩略图与版本关系通过。Hunyuan 2.1 在 RTX 4090 完成 PBR，并在 RTX 3090 通过 2D→PBR→2D（§6.2c/d）；TRELLIS.2 在 RTX 3090 完成三次盾牌、雕塑、机器人共五次 512/2K PBR与同节点返回 2D，见 [`实机验收`](../archive/reports/TRELLIS2_GPU_VALIDATION_20261203.md)。TRELLIS.2 保留实验版：UV 接缝、非水密与碎片需要后处理。TRELLIS.2 瘦身镜像已验收（压缩 3.787 GB，减少 52.25%）。下一步优先 Hunyuan 瘦身迁移和重复装配提速；正式 Release Tag、默认分支推送、更多题材/分辨率对照与可选 SPAR3D 仍待完成。工坊路由与来源语义以 [`SPEC.md §5.30`](../SPEC.md#530-第二十六批交互补充算力与模型作用域分层顶栏收敛创作域工坊3d-云端自治已实施) 为准。
+> **后续语义重构（2026-12-06）**：图生 3D 迁入「创作」域、补齐默认自动去背，并砍掉面板内独立 `workshopCloudProvider` 下拉框改为顶栏算力胶囊按模型能力统一路由，详见 [`3D_CREATION_SEMANTICS_REDESIGN.md`](../archive/completed-plans/3D_CREATION_SEMANTICS_REDESIGN.md)（本文件 §4.2 历史入口选型由该规划取代）。
 > **上位文档**：[`ROADMAP.md`](../ROADMAP.md)、[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`GPU_RUNTIME_BASELINE_PLAN.md`](GPU_RUNTIME_BASELINE_PLAN.md)
 
 > **镜像瘦身补充（2026-12-03）**：TRELLIS.2 多阶段 runtime 镜像已发布并通过同配置五次 PBR/返回 2D/实际预览与清理；压缩 **3.787 GB（减少 52.25%）**、rootfs 导出 **7.553 GB**，冷缓存 Triton JIT 通过。缓存请求 **135.12–144.88s**，返回 2D **10.41s**，见 [`瘦身验收`](../archive/reports/WORKER_IMAGE_SLIMMING_VALIDATION_20261203.md)。下一步镜像任务为 Hunyuan 迁移，装配提速与拓扑后处理继续独立推进。
@@ -42,7 +43,7 @@
 
 1. **模型切入点**：
    - 已接入 **`Hunyuan3D-2mini`（`turbo` 3.82 GB 合并权重、几何白模）**，无需 CUDA 扩展编译；`SPAR3D`（`7.33 GB`，带纹理 `.glb`）为可选后续探路，不在当前运行时内；
-   - 输入必须为干净 RGBA。可先用本机端侧 `rmbg-1.4` 或工坊 `BiRefNet` 去背，再选择保存的去背作品；当前不自动执行前置去背。
+   - 输入必须为干净 RGBA。创作台 3D 面板（2026-12-06 起）默认提交前在本机跑 `rmbg-1.4` 自动去背；源图已是合格透明 RGBA 时直接复用。工坊 `BiRefNet` 去背作品仍可直接选择。
 2. **已落地的协议与工程改动（复用现有协议 v2）**：
    - **Worker（[`worker/`](../../worker)）**：
      - [`worker/transport/validator.py`](../../worker/transport/validator.py) 新增远端工坊/生成工具 `tool = "mesh3d"`（与 `pbr` 同构，接收单张预处理参考图）；
@@ -52,7 +53,7 @@
    - **Host（[`server/`](../../server)）**：
      - [`shared/contract.js`](../../shared/contract.js) 使用专门的 `MESH3D` 参数边界与 `limits.mesh3d`：3D 是任务不是通道，不登记进 `WORKSHOP.tools`，也不写 `meta.channels[]`；
      - [`server/output.js`](../../server/output.js) 的 `saveJobOutput` 支持 `mediaType === 'mesh3d'`：落盘前校验 GLB，将二进制写入 **`01.glb`**，在 `meta.json` 写 `mediaType: 'mesh3d'`。首次预览写回 `preview.png`，供作品库/胶片条静态展示；
-     - `GET /api/file` 对 `.glb` 返回 `model/gltf-binary` 并支持 Range；工坊执行来源和创作来源分离见 SPEC §5.30。
+     - `GET /api/file` 对 `.glb` 返回 `model/gltf-binary` 并支持 Range；创作来源只作路由上下文，实际执行节点由 Host 按 `tool` 能力自动解析，见 SPEC §5.30。
    - **前端（[`web/`](../../web)）**：
      - **`three@0.180.0`** 按需懒加载（`GLTFLoader` + `OrbitControls` + 轻量环境光/方向光，仅打开 3D 产物时动态 `import()`）；
      - 新增 **`web/studio/stage/Mesh3DViewer.jsx`**：支持鼠标旋转缩放、线框切换（Wireframe）、法线着色切换、自动居中归一化尺寸、底部保留一键导出 `.glb`（后续可扩展导出 `.zip` 拆解贴图包）；
@@ -73,14 +74,14 @@
 
 ## 4. 已收敛的关键取舍（历史调研）
 
-以下分叉已按路线图建议收敛：2mini 几何白模、工坊末端 + 动作坞入口、单张透明物体图。保留原始选型依据：
+以下分叉已按路线图建议收敛：2mini 几何白模、创作台 3D 模式 + 动作坞入口、单张透明物体图。保留原始选型依据：
 
 1. **M4.4a 探路第一模型的选择**：
    - 选 **`Hunyuan3D-2mini`（Shape-only 白模）** 优先，还是直接上 **`SPAR3D`（含基础贴图，但需先解决 HF gated 与 `texture_baker` 在 Kaggle T4 的现场编译测试）**？
    - *建议*：用 **`Hunyuan3D-2mini`**（免登录、免编译 CUDA 扩展）在 1–2 天内先把 `/artifact → 01.glb → Three.js Mesh3DViewer` 全闭环彻底跑稳；紧接着就能在已有基础设施上平滑插入 `SPAR3D` 和 `Dockerfile.3d`（`Hunyuan3D-2.1` / `TRELLIS.2`），风险最低。
-2. **3D 在 UI 中的入口位置**：
+2. **3D 在 UI 中的入口位置**（*已由 [`3D_CREATION_SEMANTICS_REDESIGN.md`](../archive/completed-plans/3D_CREATION_SEMANTICS_REDESIGN.md) 修订并实施：2026-12-06 起位于「创作 → 3D」，工坊不再保留 3D 工具，面板内独立云端通道下拉框已移除*）：
    - 作为独立工坊工具第 7 项（`工坊 → 生成 3D`，直接对当前去背图/道具图出 `.glb`，沿用工坊「一图一任务 + 版本树」心智），还是放在顶部 `[创作 | 工坊 | 作品库]` 的模型卡 `3D` Tab 里？
-   - *建议*：**Image-to-3D 天然贴合「先出 2D 概念图 → 进工坊去背 → 一键转 3D `.glb`」**，放在**工坊（「游戏与 3D」分栏末端新增 `转 3D 模型` 工具）+ Stage 动作坞快捷入口**最顺滑；模型卡的 `3D` Tab 则只作版本树筛选/状态展示。
+   - *定案*：**Image-to-3D 属于生成新模态资产**：入口放在**「创作 → 3D」+ Stage 动作坞原地切态**，左栏默认自动去背；「工坊」回归 2D 后处理与资产拆解。
 3. **2D → 3D 的多视角协作**：
    - 现有 `spritesheet-2x2` LoRA 后续优化后可作为辅助，但 `Hunyuan3D-2mini / 2.1` 与 `TRELLIS.2` 本身针对**单张透明背景正视/斜45°孤立道具图**效果最佳，默认流程应优先喂入**去背后的单物体 RGBA 图**。
 

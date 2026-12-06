@@ -193,6 +193,12 @@ export function ModelCardOption({
             </span>
           )}
           {preset.mediaType === 'video' && activeModality !== 'video' ? <span className="ofs-model-media">{t('studio.preset.mediaBadge.video')}</span> : null}
+          {preset.mediaType === 'mesh3d' ? <span className="ofs-model-media">{t('studio.preset.mediaBadge.mesh3d')}</span> : null}
+          {preset.mediaType === 'mesh3d' && preset.mesh ? (
+            <span className={preset.mesh.texture ? 'ofs-model-capability' : 'ofs-model-fit'}>
+              {preset.mesh.texture ? t('studio.mesh3d.badgePbr') : t('studio.mesh3d.badgeGeometry')}
+            </span>
+          ) : null}
           {localContext && !cloudVendorId && !localUnavailable ? (
             localDownloadFailed ? (
               <span className="ofs-model-fit is-error">{t('studio.preset.localDownloadFailed')}</span>

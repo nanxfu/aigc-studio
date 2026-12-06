@@ -36,6 +36,7 @@ import { controlFeatureEnabled, controlFingerprintOf } from '../logic/control.js
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
 import { FrameSection } from './rail/FrameSection.jsx'
+import { Mesh3DForm } from './rail/Mesh3DForm.jsx'
 import { ParamsSection } from './rail/ParamsSection.jsx'
 import { PromptSection } from './rail/PromptSection.jsx'
 import { ReferenceSection } from './rail/ReferenceSection.jsx'
@@ -45,6 +46,22 @@ import { generateOriginRef } from './studioDomRefs.js'
 
 export function Rail(props) {
   const { t, isEn, ui, form, actions, library, embedded, compute } = props
+  const mesh3dMode = ui?.panelMode === 'mesh3d'
+  // Studio 的外壳已经包了 .ofs-panel；embedded 时这里只提供内容，避免嵌套卡片。
+  const mesh3dContent = (
+    <Mesh3DForm
+      t={t}
+      ui={ui}
+      form={form}
+      actions={actions}
+      library={library}
+      compute={compute}
+      locked={Boolean(library && library.importLocked)}
+    />
+  )
+  if (mesh3dMode) return embedded ? mesh3dContent : <aside className="ofs-panel ofs-panel--form">{mesh3dContent}</aside>
+  // 3D 表单不消费扩散字段（prompt / steps / cfg…），先于 2D 表单的派生计算返回，
+  // 避免在只有 3D 参数的最小 props 下读取未定义的提示词。
   const {
     advancedOpen,
     toggleAdvancedOpen,
@@ -110,9 +127,6 @@ export function Rail(props) {
     referenceSupported,
     referenceSwitchLabel,
     referenceMax,
-    controlSupported,
-    controlModes,
-    controlDefaults,
     setControl,
     clearControl,
   } = form
@@ -217,7 +231,6 @@ export function Rail(props) {
   // 导入图焦点隔离（M2.6）：舞台停在裸导入图（或其无参数放大产物）时，左栏整体锁定。
   // 判定口径只在组合层做一次（`isImportLockedOf`），这里只读布尔值，避免两处漂移。
   const locked = Boolean(library && library.importLocked)
-
   const content = (
     <>
       {embedded ? null : (

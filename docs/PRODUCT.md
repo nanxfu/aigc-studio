@@ -29,7 +29,7 @@ desktop（Electron 44 + React 19 + Vite + 本地 Node.js 20+ Standalone Host）
   - **本机 GPU（`local-gpu`）**：内嵌 `stable-diffusion.cpp`（Vulkan / CUDA）与 GGUF 量化模型，支持 AMD / Intel 核显与独立显卡，具备显存预算、OOM 自动降档与本地 LoRA 导入；
   - **商业生图与视频 API（`cloud-api`）**：接入硅基流动（SiliconFlow）、魔搭（ModelScope）、fal.ai、OpenAI Images 及自定义 OpenAI 兼容端点，零冷启动即点即出，支持账号级模型可用性核验。
 - **资产本地化与多工作区**：支持多工作区事务化切换；所有生成产物落盘于当前工作区的 `outputs/` 目录，集合与收藏存于 `library.json`，支持批量导出清单与 ZIP（图片 + `meta.json`），零外部图床上传。
-- **性能观测与隐私边界**：跨工作区维护本地脱敏运行账本（`%APPDATA%\aigc-studio\traces\runs.jsonl`，10 MB 滚动归档，入口丢弃提示词/路径/Token），并在「设置 → 性能与统计」提供纯 SVG 看板与 JSON/CSV 导出；匿名遥测可随时关闭，关闭后本地账本照常记录。
+- **性能观测与隐私边界**：跨工作区维护本地脱敏运行账本（`%APPDATA%\aigc-studio\traces\runs.jsonl`，10 MB 滚动归档，入口丢弃提示词/路径/Token），并在「设置 → 性能与统计」提供纯 SVG 看板与 JSON/CSV 导出；匿名遥测可随时关闭，关闭后本地账本照常记录。开发态（`AIGC_STUDIO_DEV=1`）与未打包的 Electron 运行不会对外上报，设置页会明确标注，「性能与统计」页脚同步显示「仅本机记录」。
 - **国际化**：中英双语严格同构，文案键集合由自动化测试强制校验一致（`web/dict/zh.js` 与 `web/dict/en.js`）。
 
 ## Capabilities and Constraints
@@ -48,9 +48,9 @@ desktop（Electron 44 + React 19 + Vite + 本地 Node.js 20+ Standalone Host）
   - 负向提示词、模型原生参考图（1~2 张）、局部涂抹重绘、整图重绘、扩图（绿边画布 + `flux2-klein-4b` Outpaint LoRA 或 ModelScope 在线扩图）与一键 2× 高清放大（云端 CUDA Real-ESRGAN 或本机端侧 ONNX WebGPU/WASM 超分）均按当前模型与算力能力动态呈现。
   - 裸导入图及其无参数放大产物实行焦点隔离与左栏锁定，避免编辑态与纯文生图态混杂。
   - SDXL ControlNet Union ProMax（`lineart` / `scribble` / `canny` / `depth`）已完成全栈接入，当前版本（`v0.19.0`）通过 `LIMITS.controlEnabled = false` 临时关闸，待后续集中修复重启持久化等已知问题后重新开放。
-- **资产工坊（Workshop）与实验 3D**：
+- **资产工坊（Workshop）与创作 3D**：
   - 资产工坊内置 **8 项后处理工具**，覆盖游戏与设计素材全链路：像素对齐（`pixel-snap`）、序列帧切分（`sprite-slice`）、无缝平铺（`tile`）、SVG 矢量化（`vectorize`）、背景抠图（`cutout`）、PBR 材质拆解（`pbr`，支持 Ubisoft CHORD 云端/本机 CUDA 混合调度）、深度空间特效（`depth-fx`）与动态打光（`relight`）；配套场景化引导与端侧 ONNX 视觉感知。
-  - **实验 3D（`mesh3d`）**：支持 `Hunyuan3D-2mini`（纯几何白模）、`Hunyuan3D-2.1`（PBR 贴图，24GB+ `3d-devel` 容器）与 `TRELLIS.2 4B`（原生 PBR，独立瘦身镜像 3.787 GB，实验版），内置 Three.js 交互预览、多视角缩略图写回与 `.glb` 导出。
+  - **图生 3D（`mesh3d`，创作域）**：从「创作 → 3D」或舞台动作坞原地进入，默认在本机自动去背（合格透明 RGBA 直接复用）；支持 `Hunyuan3D-2mini`（纯几何白模）、`Hunyuan3D-2.1`（PBR 贴图，24GB+ `3d-devel` 容器）与 `TRELLIS.2 4B`（原生 PBR，独立瘦身镜像 3.787 GB，实验版），内置 Three.js 交互预览、多视角缩略图写回与 `.glb` 导出。执行节点由 Host 按工具能力自动借用，顶栏算力胶囊展示借用状态。
 - **创作助手（AGUI）与 MCP Server**：
   - 创作助手基于 `pi-ai` + `pi-agent-core` 构建，内置 **12 家 LLM 服务商**（DeepSeek / Kimi / 通义千问 / 硅基流动 / 魔搭 / OpenCode Zen / OpenRouter / Gemini / OpenAI / Anthropic / Ollama / 自定义），默认思考档位 `low`，未配置 Key 时静默降级为本地规则提案卡。
   - 单轨 AGUI 交互涵盖提案卡（`ui_propose_generation`）、多维澄清卡（`ui_ask_clarify`）、方案选项卡（`ui_offer_choices`）与作业绑定卡，支持显式参考图、跨模型/跨算力一步调度、缺权重自动入队下载及多模态探索抽卡。

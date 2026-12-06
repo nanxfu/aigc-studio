@@ -4,7 +4,7 @@
 
 > **创作与工坊交互补充（2026-11-28）**：灵感可预读并原样带入，种子可即时抽取固定，对比可按住查看原图；序列帧支持保留播放头，PBR 查看使用同版本同尺寸的四张贴图。作品库与助手的复制反馈等待剪贴板写入成功，助手交接摘要读取实际表单；模型就绪入口保护设置草稿，后台完成提醒保持当前视图并显式回看。无新增 API 契约，行为和验证边界见 [`DELIGHT_ITERATION_20261128.md`](archive/reports/DELIGHT_ITERATION_20261128.md)。
 
-> **云端 3D（M4.4，2026-12-03）**：`POST /api/generate` 的 `tool: mesh3d` 接收透明背景 PNG，可用 `reference.sourcePath` 保留缩放输入的来源作品。`POST /api/mesh3d/preview` 接收 `{ path, data }`，为当前工作区已登记的 GLB 写入静态预览；`GET /api/history` 通过 `images[].previewUrl` 返回。舞台以懒加载 Three.js 预览、旋转缩放、线框/法线和 GLB 导出；列表不创建 WebGL 上下文。RTX 3090/T4 已通过三次几何闭环；预编译 3D 镜像与 RTX 4090 的 Hunyuan3D-2.1 PBR 实机生成已通过（2026-12-02）；RTX 3090 同节点 2D→PBR→2D 显存切换于 2026-12-03 通过（PBR 结束分配/保留 8/20 MiB，恢复 2D 8.56s），详见 [`专项验收 §6`](plans/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
+> **云端 3D（M4.4，2026-12-03；2026-12-06 迁入创作域）**：`POST /api/generate` 的 `tool: mesh3d` 接收透明背景 PNG，可用 `reference.sourcePath` 保留缩放输入的来源作品。图生 3D 已从工坊迁入「创作（图片 / 视频 / 3D）」：创作台左栏默认开启本机 `rmbg-1.4` 自动去背，面板内不再提供独立的 `workshopCloudProvider` 下拉框，实际执行节点由 Host 按工具能力自动解析，顶栏算力胶囊展示借用状态。`POST /api/mesh3d/preview` 接收 `{ path, data }`，为当前工作区已登记的 GLB 写入静态预览；`GET /api/history` 通过 `images[].previewUrl` 返回。舞台以懒加载 Three.js 预览、旋转缩放、线框/法线和 GLB 导出；列表不创建 WebGL 上下文。RTX 3090/T4 已通过三次几何闭环；预编译 3D 镜像与 RTX 4090 的 Hunyuan3D-2.1 PBR 实机生成已通过（2026-12-02）；RTX 3090 同节点 2D→PBR→2D 显存切换于 2026-12-03 通过（PBR 结束分配/保留 8/20 MiB，恢复 2D 8.56s），详见 [`专项验收 §6`](plans/M4_4_CLOUD_3D_PLAN.md#6-真实-gpu-验收与兼容修复2026-11-28)。
 
 > **数据单一来源**：路由、错误码、参数边界、超时、预设与远端协议字段统一由 [`shared/contract.js`](../shared/contract.js) 定义；
 > 本文档只描述语义、请求/响应形状与使用约束，不重复维护数值。`node test/check-contract.mjs` 会校验
@@ -324,7 +324,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/tags/lint` | L1 提示词质检与一键修复 |
 | GET | `/api/tags/status` | L1 内置词库状态 |
 | POST | `/api/tags/budget` | SDXL CLIP 75-token 预算与分块位置 |
-| GET | `/api/tags/affinity` | L3 模型词表雷达（强 / 弱响应词，随包分发） |
+| GET | `/api/tags/affinity?presetId=` | L3 模型词表雷达：读取随包分发的 `tag-affinity.json`（强响应分 + 弱响应词） |
 | GET | `/api/inspirations` | 代理拉取公开生图灵感作品流与提示词元数据（SFW 过滤 + 短时缓存；上游不可达回 `502 inspirations_upstream_failed`） |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
@@ -636,7 +636,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | :--- | :--- | :--- |
 | `tool` | string | 可选，缺省 `generate`；取值 `REQUEST_TOOLS`（`generate` / `upscale` / `outpaint` / `mesh3d`），其它值 400 `invalid_request`。各类请求的差异见下方「高清放大」「扩图」与「图生 3D」 |
 | `provider` | string | 可选，取契约 `PROVIDER_IDS`；非法值 400 `invalid_request`。省略时取请求接收时的运行设置；入队后固定为 `job.provider`，后续切换设置不迁移已有任务。工坊任务中表示提交时的创作来源上下文，实际执行来源可由工坊路由另行解析 |
-| `workshopCloudProvider` | string | 可选，仅 `tool=mesh3d`：显式工坊云端通道偏好，取 `kaggle` / `colab` / `salad` / `private-worker`；非法值 400 `invalid_request`。自动模式不传此字段（待迁入创作 3D 并统一算力胶囊后废弃前端下发，见 [`3D_CREATION_SEMANTICS_REDESIGN.md`](plans/3D_CREATION_SEMANTICS_REDESIGN.md)） |
+| `workshopCloudProvider` | string | 可选，仅 `tool=mesh3d` 的旧客户端兼容字段：显式工坊云端通道偏好，取 `kaggle` / `colab` / `salad` / `private-worker`；非法值 400 `invalid_request`。现行客户端不再持久化或下发该字段，统一由 Host 按工具能力自动解析执行节点；过渡期 Host 仍接受显式值（见 [`3D_CREATION_SEMANTICS_REDESIGN.md`](archive/completed-plans/3D_CREATION_SEMANTICS_REDESIGN.md)） |
 | `prompt` | string | `generate` / `outpaint` 必填，trim 后 1~2000 字符；空则 400 `invalid_prompt`。`upscale` 可空（只作为产物标题记录） |
 | `negativePrompt` | string | 可选，截断到 1000 字符；默认空 |
 | `presetId` | string | 可选，未知 id 回退默认预设；`upscale` 忽略该字段 |
@@ -661,13 +661,14 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 - 实际执行走自有云 GPU（Kaggle / Colab / Salad / 私有 Worker）。请求里的 `provider` 保留创作来源上下文；
   队列另行解析并固定实际执行来源 `job.provider`。创作来源为 `cloud-api` 或 `local-gpu` 时不阻断图生 3D，
   工坊执行也不改写创作来源。
-- 可选 `workshopCloudProvider` 显式指定工坊云端通道。未指定时依次复用活跃云 GPU 会话、创作云 GPU 来源、
-  已配置云 GPU 来源，最后回退 Kaggle；显式偏好优先于自动解析，自动解析结果不持久化。
+- 旧客户端的 `workshopCloudProvider` 仍被兼容解析；现行客户端不再下发。未显式指定时依次复用活跃云 GPU 会话、
+  创作云 GPU 来源、已配置云 GPU 来源，最后回退 Kaggle；自动解析结果不持久化，也不改写创作来源。
 - 源图复用 `reference`（`path` 或 `image_b64` / `image` 二选一），**必须是带透明通道的 PNG**（RGBA / LA /
   P+`tRNS`）：图生 3D 把输入当孤立物体，背景会被烧进网格。不传 alpha 或长边越界（256–1024）
-  的图在 Host 提交期（base64 `400 invalid_request`）或执行前读盘（`path`）即拦截，不传过隧道，
-  提示先过工坊「抹除背景」；边界取契约 `limits.mesh3d`（长边 256–1024、原始字节 ≤ 8 MiB）。
-  不接受蒙版与 `references`。工坊输入超长边时缩放并保留 Alpha，通过 `reference.sourcePath` 记录原作品；Worker 在解码后还校验实际 Alpha 内容，全透明 / 全不透明均拒绝。
+  的图在 Host 提交期（base64 `400 invalid_request`）或执行前读盘（`path`）即拦截，不传过隧道。
+  创作台 3D 面板默认先跑本机端侧 `rmbg-1.4` 自动去背；源图已是合格透明 RGBA 时直接复用，不重复处理。
+  边界取契约 `limits.mesh3d`（长边 256–1024、原始字节 ≤ 8 MiB）。不接受蒙版与 `references`。
+  输入超长边时缩放并保留 Alpha，通过 `reference.sourcePath` 记录原作品；Worker 在解码后还校验实际 Alpha 内容，全透明 / 全不透明均拒绝。
 - 模型目录见契约 `MESH3D.models`：`hunyuan3d-2mini`（`tencent/Hunyuan3D-2mini`，
   `texture: false`，纯几何白模）与 `hunyuan3d-2.1`（`tencent/Hunyuan3D-2.1`，
   `texture: true`，需 `3d-devel` 容器与 24 GB+ 显存）。远端载荷为
@@ -1392,21 +1393,6 @@ L1 提示词质检：把当前文本与模型口径交给共享纯函数 `shared
 `{ kind: 'remove', from }`（去重 / 去冲突）、
 `{ kind: 'append', tag }`（补 LoRA 触发词）。
 
-#### `GET /api/tags/affinity`
-
-L3 模型词表雷达：读取随包分发的 `models/<presetId>/tag-affinity.json`（由离线探针
-`tools/probe-model-tags.py` 生成），返回该模型的强响应 / 弱响应标签。客户端零算力、零下载。
-
-- **查询参数**：`presetId`：预设 id；只接受目录名安全字符（`^[a-z0-9][a-z0-9-]{0,63}$`），其余返回空。
-- **响应**：`{ "ok": true, "enabled": boolean, "affinity": TagAffinity | null }`
-
-`TagAffinity`：`presetId`、`probeMethod`（如 `metadata` / `metadata+te_diff` / `... +unet_1step`）、
-`strong`（tag → 0..1，最多 4,000 条）、`weak`（tag 数组，最多 2,000 条）。文件缺失或损坏时
-`enabled: false`，检索与质检按无亲和度继续工作。
-
-`GET /api/tags/search` 与 `POST /api/tags/lint` 接受可选的 `presetId`：命中亲和度时按
-「热度 × 模型亲和度」重排，并把 weak 词降权；客户端无需下载整份亲和度文件。
-
 #### `POST /api/tags/budget`
 
 SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高、第 2 块之后主体绑定变弱。
@@ -1434,6 +1420,15 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
 内置词库状态：用于确认安装包里的词库可用、并给前端「内置 N 个标签」提示。
 
 - **响应**：`{ "ok": true, "status": { ready, version, tags, withChinese, photoTerms, categories } }`
+
+#### `GET /api/tags/affinity`
+
+读取某个预设的 L3 词表亲和度（离线探针 `tools/probe-model-tags.py` 生成，随安装包分发）。
+
+- **查询**：`presetId` 为目录名安全字符（`^[a-z0-9][a-z0-9-]{0,63}$`），否则按无数据返回。
+- **响应**：`{ "ok": true, "enabled": boolean, "affinity": { "presetId", "probeMethod",
+  "strong": { "<tag>": 0..1 }, "weak": string[] } | null }`。
+- 没有文件 / 文件损坏时 `enabled: false`、`affinity: null`；检索与质检按无亲和度继续工作。
 
 #### `GET /api/inspirations`
 
@@ -2753,17 +2748,18 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 
 ### 5.30 第二十六批交互补充（算力与模型作用域分层：顶栏收敛创作域、工坊/3D 云端自治，已实施）
 
-> 状态：已实施（2026-11-29；对应 `算力与模型作用域分层` ROADMAP 项，方案与验证记录见 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](archive/completed-plans/WORKSHOP_HYBRID_COMPUTE_PLAN.md) §9）。自动模式的工坊云 GPU 优先级为活跃云 GPU 会话 → 创作云 GPU 来源 → 已配置云 GPU → Kaggle；显式工坊通道优先于自动解析，自动结果不持久化。
+> 状态：已实施（2026-11-29；对应 `算力与模型作用域分层` ROADMAP 项，方案与验证记录见 [`WORKSHOP_HYBRID_COMPUTE_PLAN.md`](archive/completed-plans/WORKSHOP_HYBRID_COMPUTE_PLAN.md) §9）。自动模式的云端 GPU 优先级为活跃云 GPU 会话 → 创作云 GPU 来源 → 已配置云 GPU → Kaggle；自动结果不持久化。
 >
-> **后续演进规划（2026-12-06）**：图生 3D 将从「工坊」迁入「创作（图片 / 视频 / 3D）」域，左栏默认开启本机自动去背，并移除 3D 面板内独立的 `workshopCloudProvider` 下拉框，改由顶栏算力胶囊按模型能力自动借用并实时展示云端节点，详见 [`3D_CREATION_SEMANTICS_REDESIGN.md`](plans/3D_CREATION_SEMANTICS_REDESIGN.md)。
+> **3D 语义重构（2026-12-06）**：图生 3D 已迁入「创作（图片 / 视频 / 3D）」域，左栏默认开启本机自动去背，面板内独立的 `workshopCloudProvider` 下拉框已移除；执行节点由 Host 按工具能力自动借用，顶栏算力胶囊实时展示借用状态，详见 [`3D_CREATION_SEMANTICS_REDESIGN.md`](archive/completed-plans/3D_CREATION_SEMANTICS_REDESIGN.md)。
 
 1. **顶栏模型选择卡（`ModelCardPicker`）限定创作域**：模型选择卡只服务「创作」页左栏的生图 / 视频预设，切到「工坊」或「作品库」时从顶栏收起，避免非创作视图产生“模型预设会影响工坊 / 3D”的心智干扰。
-2. **创作算力与工坊/3D 执行路由解耦**：顶栏选择的 `compute.provider` 语义收敛为**创作页主算力路由**（生图 / 视频）；工坊端侧算子、本机 CUDA 算子与需云端 GPU 的工坊任务（含 `mesh3d` 图生 3D）均不受创作页所选 `cloud-api` / `local-gpu` 阻断，且执行工坊任务绝不回写或篡改创作页的 `compute.provider`。
-3. **工坊独立云端通道（含 3D，对齐复用与显式选择）**：
-   - `mesh3d` 与云端工坊算子的执行来源由工坊路由决定；创作来源为 `cloud-api` / `local-gpu` 时不拦截任务，也不改写创作来源；
-   - 显式 `workshopCloudProvider` 优先于自动路由。自动模式依次复用活跃云 GPU 会话、创作云 GPU 来源、已配置云 GPU 来源，最后回退 Kaggle；自动结果不写入偏好；
-   - 工坊参数区与 3D 面板可选择并持久化已配置的工坊云端通道。
-4. **全局算力监管与借用会话防隐身**：切入「工坊」与「作品库」后，顶栏仍保留算力胶囊、队列与设置入口以统一监管全局串行队列和远端会话生命周期；当后台活跃云端会话（例如工坊借用了 `kaggle` 或按秒计费的 `salad`）与创作配置 `compute.provider`（如 `cloud-api`）不一致时，顶栏算力胶囊需显式露出借用中的活跃会话状态并直达日志与关机/断开按钮，防止出现隐形计费或配额占用。
+2. **创作算力与工坊/3D 执行路由解耦**：顶栏选择的 `compute.provider` 语义收敛为**创作页主算力路由**（生图 / 视频）；工坊端侧算子、本机 CUDA 算子与需云端 GPU 的工坊任务均不受创作页所选 `cloud-api` / `local-gpu` 阻断，且执行工坊任务绝不回写或篡改创作页的 `compute.provider`。
+3. **统一云端算力路由（含 3D）**：
+   - `mesh3d` 与云端工坊算子的执行来源由 Host 按工具能力解析；创作来源为 `cloud-api` / `local-gpu` 时不拦截任务，也不改写创作来源；
+   - 旧客户端显式 `workshopCloudProvider` 仍被 Host 兼容解析，现行客户端不再下发或持久化；
+   - 自动模式依次复用活跃云 GPU 会话、创作云 GPU 来源、已配置云 GPU 来源，最后回退 Kaggle；自动结果不写入偏好；
+   - 3D 任务的实际节点在顶栏算力胶囊展示「借用中」，点击胶囊可切换节点、查看日志或关闭计费实例。
+4. **全局算力监管与借用会话防隐身**：切入「工坊」与「作品库」后，顶栏仍保留算力胶囊、队列与设置入口以统一监管全局串行队列和远端会话生命周期；当后台活跃云端会话（例如 3D 任务借用了 `kaggle` 或按秒计费的 `salad`）与创作配置 `compute.provider`（如 `cloud-api`）不一致时，顶栏算力胶囊需显式露出借用中的活跃会话状态并直达日志与关机/断开按钮，防止出现隐形计费或配额占用。
    - 会话快照提供 `startedByJob` / `startedByWorkshopJob` / `workshopUsed`；`session.json` 可选保存 `startInitiator` 与 `workshopUsed`，旧记录缺字段时分别按 `null` / `false` 恢复。仅云端工坊任务标记云会话，本机 CUDA 工坊任务不会。
 
 ### 5.31 创作上下文与可恢复操作（2026-11-29）

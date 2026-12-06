@@ -413,6 +413,17 @@ export function TopBar(props) {
                   {creationMode === 'video' ? <Icon name="check" size={15} /> : null}
                 </button>
               ) : null}
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={creationMode === 'mesh3d'}
+                className="ofs-popover-row"
+                onClick={() => selectCreationMode('mesh3d')}
+              >
+                <Icon name="cube" size={15} />
+                <span className="ofs-creation-menu-label">{t('studio.creationType.mesh3d')}</span>
+                {creationMode === 'mesh3d' ? <Icon name="check" size={15} /> : null}
+              </button>
             </div>
           ) : null}
         </div>
@@ -764,6 +775,8 @@ export function TopBar(props) {
             requestedPresetId={ui?.modelPickerRequest?.presetId || ''}
             requestedVariantId={ui?.modelPickerRequest?.variantId}
             variantId={fields.variantId || ''}
+            showMesh3d={creationMode === 'mesh3d'}
+            mesh3dModel={fields.mesh3dModel || ''}
             onSwitchProvider={compute.switchProvider || null}
             open={modelOpen}
             onOpenChange={(next) => {
@@ -784,6 +797,15 @@ export function TopBar(props) {
             }}
             onChange={(next, meta) => {
               ui?.clearModelPickerRequest?.()
+              if (meta?.mesh3d || next?.mediaType === 'mesh3d') {
+                // 已在 3D 模式时只换模型，不重新注入舞台当前作品（会覆盖用户已选的源图）。
+                if (creationMode !== 'mesh3d' && actions && typeof actions.openMesh3dCreation === 'function') {
+                  actions.openMesh3dCreation(null)
+                }
+                if (patchForm) patchForm({ mesh3dModel: next.id })
+                if (!meta?.keepOpen) setModelOpen(false)
+                return
+              }
               const targetProvider = meta && meta.switchToProvider ? meta.switchToProvider : ''
               const nextVariantId = meta && typeof meta.variantId === 'string' ? meta.variantId.trim() : ''
               const effectiveProvider = targetProvider || compute.provider || ''

@@ -248,7 +248,8 @@ await check('渲染：动作坞按图片处理 / 创作复用 / 资产工坊分�
     assert.equal(typeof assetButtons[0].props.onClick, 'function', '进工坊应可点击')
     assetButtons[1].props.onClick()
     const meshTree = await client.rerenderRaw()
-    assert.equal(nodesByClass(meshTree, 'ofs-mesh3d-action').length, 1, '转 3D 模型必须直接打开独立任务面板')
+    assert.equal(nodesByClass(meshTree, 'ofs-mesh3d-form').length, 1, '转 3D 模型应在创作台原地打开 3D 表单')
+    assert.equal(nodesByClass(meshTree, 'ofs-workshop').length, 0, '不应跳转离开创作台进入工坊')
     // 旧动作已删除：dock 不再有复制路径与「以此结果继续重绘」。
     const dockText = collectText(dock).join(' | ')
     assert.ok(!dockText.includes('复制文件路径'), 'dock 里的复制路径已移除（右上角悬浮按钮保留）')
@@ -1417,20 +1418,26 @@ await check('3D 组合层：成功切舞台、保留来源，换图后后台完�
     }))
     try {
       const source = latest.studio.library.gallery[0]
-      latest.studio.actions.openWorkshop(source, 'mesh3d')
+      latest.studio.actions.openMesh3dCreation(source)
       await client.rerenderRaw()
-      latest.studio.actions.setWorkshopFocus(source.image.path)
+      assert.equal(latest.studio.ui.view, 'studio', '3D 入口留在创作台')
+      assert.equal(latest.studio.ui.panelMode, 'mesh3d', '左栏切到 3D 模式')
+      assert.equal(latest.studio.form.form.references[0].path, source.image.path, '源图自动带入 3D 槽位')
       const response = await latest.studio.actions.runMesh3d({ sourcePath: source.image.path, imageB64: 'rgba', targetFaces: 40000 })
       assert.equal(response.ok, true)
       assert.equal(generateCalls(client)[0].body.reference.sourcePath, source.image.path)
-      if (background) latest.studio.actions.setWorkshopFocus('outputs/another/01.png')
+      if (background) latest.studio.actions.switchCreationMode('image')
       currentHistory = { items: [{ jobId: 'job-mesh3d', mediaType: 'mesh3d', images: [meshImage], sourceImage: source.image.path }, historyItem] }
       currentState = { ...currentState, jobs: [{ id: 'job-mesh3d', tool: 'mesh3d', status: 'done', output: { images: [meshImage] }, params: {} }] }
       await latest.studio.compute.refreshState()
       await client.settle()
       await client.rerenderRaw()
-      assert.equal(latest.studio.ui.view, background ? 'workshop' : 'studio')
-      if (!background) assert.equal(latest.studio.library.selected.image.mediaType, 'mesh3d')
+      assert.equal(latest.studio.ui.view, 'studio')
+      if (background) {
+        assert.equal(latest.studio.library.selected?.image?.path, historyItem.images[0].path, '后台完成不抢焦点')
+      } else {
+        assert.equal(latest.studio.library.selected.image.mediaType, 'mesh3d')
+      }
     } finally { client.unmount() }
   }
 })

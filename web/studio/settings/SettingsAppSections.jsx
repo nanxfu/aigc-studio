@@ -56,7 +56,10 @@ function ProviderCombobox({ t, view, value, onSelect }) {
 
   const matched = searchProviders(view, query)
   const groups = groupedProviders(view)
-    .map((group) => ({ ...group, providers: group.providers.filter((item) => matched.some((hit) => hit.id === item.id)) }))
+    .map((group) => ({
+      ...group,
+      providers: group.providers.filter((item) => matched.some((hit) => hit.id === item.id)),
+    }))
     .filter((group) => group.providers.length > 0)
   const flat = groups.flatMap((group) => group.providers)
 
@@ -141,7 +144,13 @@ function ProviderCombobox({ t, view, value, onSelect }) {
         </span>
       </div>
       {open ? (
-        <div ref={listRef} id={listId} className="ofs-settings-menu" role="listbox" aria-label={t('settings.llm.provider.label')}>
+        <div
+          ref={listRef}
+          id={listId}
+          className="ofs-settings-menu"
+          role="listbox"
+          aria-label={t('settings.llm.provider.label')}
+        >
           {flat.length === 0 ? (
             <p className="ofs-settings-menu-empty">{t('settings.llm.provider.noMatch')}</p>
           ) : null}
@@ -161,7 +170,9 @@ function ProviderCombobox({ t, view, value, onSelect }) {
                     'ofs-settings-menu-item',
                     item.id === value ? 'is-on' : '',
                     flat[active] && flat[active].id === item.id ? 'is-active' : '',
-                  ].filter(Boolean).join(' ')}
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                   onMouseDown={(event) => {
                     event.preventDefault()
                     choose(item.id)
@@ -184,7 +195,17 @@ function ProviderCombobox({ t, view, value, onSelect }) {
 /**
  * 模型选择器：可自由输入 + 下拉过滤 + 一键获取模型。
  */
-function ModelCombobox({ t, form, models, loading, error, source, warning, onPatch, onFetchModels }) {
+function ModelCombobox({
+  t,
+  form,
+  models,
+  loading,
+  error,
+  source,
+  warning,
+  onPatch,
+  onFetchModels,
+}) {
   const [open, setOpen] = React.useState(false)
   const [active, setActive] = React.useState(0)
   const [query, setQuery] = React.useState('')
@@ -194,9 +215,13 @@ function ModelCombobox({ t, form, models, loading, error, source, warning, onPat
   const matched = React.useMemo(() => {
     const list = Array.isArray(models) ? models : []
     if (!needle) return list
-    return list.filter((item) => (
-      item.id.toLowerCase().includes(needle) || String(item.name || '').toLowerCase().includes(needle)
-    ))
+    return list.filter(
+      (item) =>
+        item.id.toLowerCase().includes(needle) ||
+        String(item.name || '')
+          .toLowerCase()
+          .includes(needle),
+    )
   }, [models, needle])
   const visible = matched.slice(0, 60)
 
@@ -225,7 +250,10 @@ function ModelCombobox({ t, form, models, loading, error, source, warning, onPat
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (visible.length === 0) return
       event.preventDefault()
-      if (!open) { setOpen(true); return }
+      if (!open) {
+        setOpen(true)
+        return
+      }
       const delta = event.key === 'ArrowDown' ? 1 : -1
       setActive((index) => (index + delta + visible.length) % visible.length)
       return
@@ -286,7 +314,13 @@ function ModelCombobox({ t, form, models, loading, error, source, warning, onPat
       </div>
 
       {open && visible.length > 0 ? (
-        <div ref={listRef} id={listId} className="ofs-settings-menu" role="listbox" aria-label={t('settings.llm.model.label')}>
+        <div
+          ref={listRef}
+          id={listId}
+          className="ofs-settings-menu"
+          role="listbox"
+          aria-label={t('settings.llm.model.label')}
+        >
           {visible.map((model, index) => (
             <button
               type="button"
@@ -300,7 +334,9 @@ function ModelCombobox({ t, form, models, loading, error, source, warning, onPat
                 'ofs-settings-menu-item',
                 model.id === form.model ? 'is-on' : '',
                 index === active ? 'is-active' : '',
-              ].filter(Boolean).join(' ')}
+              ]
+                .filter(Boolean)
+                .join(' ')}
               onMouseDown={(event) => {
                 event.preventDefault()
                 choose(model)
@@ -308,8 +344,12 @@ function ModelCombobox({ t, form, models, loading, error, source, warning, onPat
               onClick={() => choose(model)}
             >
               <span className="ofs-settings-menu-label">{model.name || model.id}</span>
-              {model.reasoning ? <span className="ofs-settings-menu-flag">{t('settings.llm.model.reasoning')}</span> : null}
-              {model.vision ? <span className="ofs-settings-menu-flag">{t('settings.llm.model.vision')}</span> : null}
+              {model.reasoning ? (
+                <span className="ofs-settings-menu-flag">{t('settings.llm.model.reasoning')}</span>
+              ) : null}
+              {model.vision ? (
+                <span className="ofs-settings-menu-flag">{t('settings.llm.model.vision')}</span>
+              ) : null}
               <span className="ofs-settings-menu-hint">{model.id}</span>
             </button>
           ))}
@@ -317,7 +357,9 @@ function ModelCombobox({ t, form, models, loading, error, source, warning, onPat
       ) : null}
 
       {open && !loading && visible.length === 0 ? (
-        <p className="ofs-settings-menu-empty" role="status">{t(models.length > 0 ? 'settings.llm.model.noMatch' : 'settings.llm.model.manualHint')}</p>
+        <p className="ofs-settings-menu-empty" role="status">
+          {t(models.length > 0 ? 'settings.llm.model.noMatch' : 'settings.llm.model.manualHint')}
+        </p>
       ) : null}
 
       {warning ? <p className="ofs-settings-muted ofs-settings-warning">{warning}</p> : null}
@@ -375,9 +417,10 @@ export function SettingsLlmSection({
   const llm = view && view.llm && typeof view.llm === 'object' ? view.llm : {}
   const hasApiKey = llm.hasApiKey === true
   const savedMeta = providerMetaFromView(view, llm.provider || form.provider)
-  const configured = typeof llm.configured === 'boolean'
-    ? llm.configured
-    : Boolean(llm.model && (hasApiKey || savedMeta.requiresKey === false))
+  const configured =
+    typeof llm.configured === 'boolean'
+      ? llm.configured
+      : Boolean(llm.model && (hasApiKey || savedMeta.requiresKey === false))
   const meta = providerMetaFromView(view, form.provider)
   const baseUrlCustom = isCustomBaseUrl(meta, form.baseUrl)
   const showBaseUrl = baseUrlOpen || baseUrlCustom || form.provider === 'custom'
@@ -389,9 +432,15 @@ export function SettingsLlmSection({
       <div className={`ofs-settings-status${configured ? ' is-ready' : ''}`} role="status">
         <span className={`ofs-dot ${configured ? 'is-ok' : 'is-idle'}`} aria-hidden="true" />
         {configured ? <ProviderIcon id={savedMeta.id} size={14} /> : null}
-        <span className="ofs-settings-status-text" title={configured ? `${savedMeta.label} / ${llm.model}` : undefined}>
+        <span
+          className="ofs-settings-status-text"
+          title={configured ? `${savedMeta.label} / ${llm.model}` : undefined}
+        >
           {configured
-            ? formatText(t('settings.llm.status.ready'), { provider: savedMeta.label, model: llm.model })
+            ? formatText(t('settings.llm.status.ready'), {
+                provider: savedMeta.label,
+                model: llm.model,
+              })
             : t('settings.llm.status.unconfigured')}
         </span>
       </div>
@@ -413,14 +462,14 @@ export function SettingsLlmSection({
             <span className="ofs-settings-muted">{t('settings.llm.apiKey.clearPending')}</span>
           ) : hasApiKey && form.provider === llm.provider ? (
             <div className="ofs-settings-inline">
-            <span className="ofs-settings-muted">{t('settings.llm.apiKey.configured')}</span>
-            <button
-              type="button"
-              className="ofs-settings-text-btn"
-              onClick={() => onPatch({ apiKey: '', clearApiKey: true })}
-            >
-              {t('settings.llm.apiKey.clear')}
-            </button>
+              <span className="ofs-settings-muted">{t('settings.llm.apiKey.configured')}</span>
+              <button
+                type="button"
+                className="ofs-settings-text-btn"
+                onClick={() => onPatch({ apiKey: '', clearApiKey: true })}
+              >
+                {t('settings.llm.apiKey.clear')}
+              </button>
             </div>
           ) : null}
         </div>
@@ -430,7 +479,11 @@ export function SettingsLlmSection({
           autoComplete="off"
           aria-label={t('settings.llm.apiKey.label')}
           value={form.apiKey}
-          placeholder={hasApiKey && form.provider === llm.provider ? t('settings.llm.apiKey.placeholderSet') : t('settings.llm.apiKey.placeholder')}
+          placeholder={
+            hasApiKey && form.provider === llm.provider
+              ? t('settings.llm.apiKey.placeholderSet')
+              : t('settings.llm.apiKey.placeholder')
+          }
           onChange={(event) => onPatch({ apiKey: event.target.value, clearApiKey: false })}
           onBlur={() => {
             const typed = typeof form.apiKey === 'string' ? form.apiKey.trim() : ''
@@ -464,7 +517,9 @@ export function SettingsLlmSection({
             {showBaseUrl ? t('settings.llm.baseUrl.hide') : t('settings.llm.baseUrl.edit')}
           </button>
           {!showBaseUrl && effectiveBaseUrl ? (
-            <span className="ofs-settings-muted ofs-settings-endpoint" title={effectiveBaseUrl}>{effectiveBaseUrl}</span>
+            <span className="ofs-settings-muted ofs-settings-endpoint" title={effectiveBaseUrl}>
+              {effectiveBaseUrl}
+            </span>
           ) : null}
         </div>
         {showBaseUrl ? (
@@ -488,7 +543,17 @@ export function SettingsLlmSection({
 /**
  * 「外观与通用」页内容：语言与主题，点选即生效保存。
  */
-export function SettingsUiSection({ t, status, loadError = null, onRetry = null, form, saving, saved = false, error, onChange }) {
+export function SettingsUiSection({
+  t,
+  status,
+  loadError = null,
+  onRetry = null,
+  form,
+  saving,
+  saved = false,
+  error,
+  onChange,
+}) {
   if (status === 'error') {
     return (
       <div className="ofs-settings-error-state">
@@ -513,7 +578,11 @@ export function SettingsUiSection({ t, status, loadError = null, onRetry = null,
     <div className="ofs-settings-pane">
       <div className="ofs-settings-row">
         <span className="ofs-settings-label">{t('settings.ui.language.label')}</span>
-        <div className="ofs-settings-options" role="radiogroup" aria-label={t('settings.ui.language.label')}>
+        <div
+          className="ofs-settings-options"
+          role="radiogroup"
+          aria-label={t('settings.ui.language.label')}
+        >
           {APP_LANGUAGES.map((id) => (
             <label key={id} className={`ofs-settings-option${form.lang === id ? ' is-on' : ''}`}>
               <input
@@ -532,7 +601,11 @@ export function SettingsUiSection({ t, status, loadError = null, onRetry = null,
 
       <div className="ofs-settings-row">
         <span className="ofs-settings-label">{t('settings.ui.theme.label')}</span>
-        <div className="ofs-settings-options ofs-theme-options" role="radiogroup" aria-label={t('settings.ui.theme.label')}>
+        <div
+          className="ofs-settings-options ofs-theme-options"
+          role="radiogroup"
+          aria-label={t('settings.ui.theme.label')}
+        >
           {APP_THEMES.map((id) => (
             <label key={id} className={`ofs-settings-option${form.theme === id ? ' is-on' : ''}`}>
               <input
@@ -557,14 +630,29 @@ export function SettingsUiSection({ t, status, loadError = null, onRetry = null,
       <div className="ofs-settings-row ofs-telemetry-row">
         <div className="ofs-settings-label-row">
           <span className="ofs-settings-label">{t('settings.ui.telemetry.label')}</span>
-          <SettingsSwitch label={t('settings.ui.telemetry.label')} checked={form.telemetryEnabled} disabled={saving}
-            onChange={() => onChange({ telemetryEnabled: !form.telemetryEnabled })} onText={t('settings.ui.telemetry.on')} offText={t('settings.ui.telemetry.off')} />
+          <SettingsSwitch
+            label={t('settings.ui.telemetry.label')}
+            checked={form.telemetryEnabled}
+            disabled={saving}
+            onChange={() => onChange({ telemetryEnabled: !form.telemetryEnabled })}
+            onText={t('settings.ui.telemetry.on')}
+            offText={t('settings.ui.telemetry.off')}
+          />
         </div>
         <p className="ofs-settings-hint">{t('settings.ui.telemetry.hint')}</p>
+        {form.telemetryActive === false && form.telemetryEnabled ? (
+          <p className="ofs-settings-hint">{t('settings.ui.telemetry.inactive')}</p>
+        ) : null}
       </div>
       <p className="ofs-settings-auto-save" role="status" aria-live="polite">
         {saved && !saving && !error ? <Icon name="check" size={13} /> : null}
-        {t(saving ? 'studio.settings.saving' : saved && !error ? 'studio.settings.savedStatus' : 'studio.settings.autoSave')}
+        {t(
+          saving
+            ? 'studio.settings.saving'
+            : saved && !error
+              ? 'studio.settings.savedStatus'
+              : 'studio.settings.autoSave',
+        )}
       </p>
 
       {error ? (

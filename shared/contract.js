@@ -12,11 +12,16 @@
  *    随注入配置下发（见 `remote/daemon.py` 的 config 解析）。
  */
 
-import { LOCAL_MODELS, localModelById } from './local-models.js'
-import { MODELSCOPE_OUTPAINT } from './image-providers.js'
 import { SDXL_CONTROLNET_UNION_PROMAX } from './controlnet-asset.js'
+import { MODELSCOPE_OUTPAINT } from './image-providers.js'
+import { LOCAL_MODELS, localModelById } from './local-models.js'
 
-export { BUILTIN_LOCAL_ENGINES, LOCAL_MODELS, localModelById, localModelsForTask } from './local-models.js'
+export {
+  BUILTIN_LOCAL_ENGINES,
+  LOCAL_MODELS,
+  localModelById,
+  localModelsForTask,
+} from './local-models.js'
 
 /**
  * 产品版本：与 `package.json.version` 对齐，只用于 UI / Release / 日志展示。
@@ -516,16 +521,16 @@ export const WORKSHOP = {
       commercial: 'unverified',
     },
   },
-    /**
-     * 感知打标持久化（Phase 2.5）。
-     *
-     * `tagVersion` 是 L1 判定口径 + L2 模型 / 静态锚点的联合版本：任何会影响最终
-     * 场景、Noul 或推荐排序的变更都必须递增它。旧作品上的标签会因版本不匹配被读取端
-     * 当作 null，客户端按冷启动重新计算并覆写。
-     */
-    perception: {
-      tagVersion: 1,
-    },
+  /**
+   * 感知打标持久化（Phase 2.5）。
+   *
+   * `tagVersion` 是 L1 判定口径 + L2 模型 / 静态锚点的联合版本：任何会影响最终
+   * 场景、Noul 或推荐排序的变更都必须递增它。旧作品上的标签会因版本不匹配被读取端
+   * 当作 null，客户端按冷启动重新计算并覆写。
+   */
+  perception: {
+    tagVersion: 1,
+  },
   /** 复合资产包的通道清单：主图之外允许出现的加工产物类型。 */
   channels: {
     // 单次保存最多带几个附属通道（PBR 四通道 + SVG + atlas 已够用）。
@@ -729,7 +734,7 @@ export const WORKSHOP = {
    * 工作副本上做，应用时再按原图全分辨率重算，保证拖动滑块时仍能保持交互帧率。
    */
   depthFx: {
-      modes: Object.freeze(['fog', 'atmosphere', 'dof', 'parallax']),
+    modes: Object.freeze(['fog', 'atmosphere', 'dof', 'parallax']),
     previewMaxEdge: 512,
     fogPresets: Object.freeze([
       {
@@ -840,20 +845,20 @@ export const WORKSHOP = {
   },
 }
 
-
 /**
- * 云端 GPU 图生 3D（M4.4a）的共享口径。
+ * 云端 GPU 图生 3D（M4.4a）的共享口径：**创作域 · 图生 3D**。
  *
  * 与工坊 GPU 后处理算子（`WORKSHOP.cutout` / `pbr` / `depth` / `relight`）的分层：
  *  - 3D 是**任务**不是通道：一次任务只产出一个 `.glb`，不写 `meta.channels[]`，因此
  *    **不登记进 `WORKSHOP.tools`**（避免污染通道语义与工坊工具条）；
  *  - 提交走 `POST /api/generate` 的 `tool: 'mesh3d'`，与高清放大同构：只收一张源图、
  *    不读扩散 `pipeline`、固定 1 个产物；
- *  - 只走自有云 GPU Worker：本机与商业生图 API 都不生成 3D（见 M4.4 专项规划 §1），
- *    Host 在入队阶段就拒绝这两类来源。
+ *  - 只走自有云 GPU Worker：本机与商业生图 API 都不生成 3D（见 M4.4 专项规划 §1）；
+ *    创作来源只作路由上下文，实际执行节点由 Host 按工具能力自动解析并固定到 `job.provider`。
  *
- * 输入强制 RGBA：图生 3D 对背景极敏感，validator 在提交期就拒绝没有透明通道的图，
- * 由界面前置去背（本机 `rmbg-1.4` / 工坊 `BiRefNet`），而不是让模型硬跑脏背景。
+ * 输入强制 RGBA：图生 3D 对背景极敏感，validator 在提交期就拒绝没有透明通道的图。
+ * 创作 3D 面板默认先跑本机端侧 `rmbg-1.4` 自动去背（`localCutout.js`），
+ * 已是合格透明 RGBA 时直接复用；不再要求用户先跳到工坊手动抠图。
  *
  * 模型目录：2mini 出几何白模，2.1 与实验版 TRELLIS.2 提供 PBR；
  * Worker 必须明确提供所选模型能力，不能把一种 PBR 运行时等同于另一种。
@@ -927,7 +932,12 @@ export const MESH3D = {
  *  - channelsLast：SDXL UNet 切 NHWC 内存排布（T4 Tensor Core 访存友好，无损）；
  *  - fuseQkv：SDXL UNet 合批 Q/K/V 投影（无损，只能 fuse 一次，from_pipe 派生管线复用同一 UNet）。
  */
-export const PIPELINE_ACCEL_KEYS = Object.freeze(['vaeTiling', 'vaeSlicing', 'channelsLast', 'fuseQkv'])
+export const PIPELINE_ACCEL_KEYS = Object.freeze([
+  'vaeTiling',
+  'vaeSlicing',
+  'channelsLast',
+  'fuseQkv',
+])
 
 /**
  * 任务请求的 `tool` 取值：前三类经 `POST /api/generate` 提交，工坊的四类 GPU 后处理算子
@@ -1158,7 +1168,10 @@ export const PROVIDERS = Object.freeze({
  *  - private：私有部署（本机 GPU 直连 + 远程私有 Worker）
  */
 export const PROVIDER_GROUPS = Object.freeze([
-  Object.freeze({ id: 'cloud-gpu', providers: Object.freeze(['kaggle', 'colab', 'salad', 'vast']) }),
+  Object.freeze({
+    id: 'cloud-gpu',
+    providers: Object.freeze(['kaggle', 'colab', 'salad', 'vast']),
+  }),
   Object.freeze({ id: 'cloud-api', providers: Object.freeze(['cloud-api']) }),
   Object.freeze({ id: 'private', providers: Object.freeze(['local-gpu', 'private-worker']) }),
 ])
@@ -1167,7 +1180,9 @@ export const PROVIDER_GROUPS = Object.freeze([
 export const PROVIDER_IDS = Object.freeze(Object.keys(PROVIDERS))
 
 /** 当前产品允许选择的算力来源（`SETTINGS.providers` 的取值）。 */
-export const ENABLED_PROVIDER_IDS = Object.freeze(PROVIDER_IDS.filter((id) => PROVIDERS[id].enabled))
+export const ENABLED_PROVIDER_IDS = Object.freeze(
+  PROVIDER_IDS.filter((id) => PROVIDERS[id].enabled),
+)
 
 /**
  * 运行设置（工作台设置抽屉 ↔ Host 设置存储 `lib/settings.js` 共用的唯一来源）。
@@ -1247,7 +1262,8 @@ export const SALAD = Object.freeze({
   // 真机压测锁定的欧美高带宽区；不限地区时镜像拉取曾出现 900s 卡死。
   countryCodes: Object.freeze(['us', 'ca', 'de', 'nl', 'gb']),
   workerPort: 8765,
-  workerImage: 'ghcr.io/nanxfu/aigc-worker@sha256:679870fa8e5c922f20f6661af9fae97029a0cde21deefa0dc2806dcd1be29f5a',
+  workerImage:
+    'ghcr.io/nanxfu/aigc-worker@sha256:679870fa8e5c922f20f6661af9fae97029a0cde21deefa0dc2806dcd1be29f5a',
   storageGb: 80,
   lightStorageGb: 50,
   memoryMb: 16384,
@@ -1671,7 +1687,15 @@ export const LOGS = {
  *  - readyUptimeMs：readyAt → now。
  */
 export const DIAGNOSTICS = {
-  envFields: ['platform', 'nodeVersion', 'hasProxyEnv', 'hasFallbackTunnel', 'hasCustomDatasets', 'hasPipConstraints', 'hasHfToken'],
+  envFields: [
+    'platform',
+    'nodeVersion',
+    'hasProxyEnv',
+    'hasFallbackTunnel',
+    'hasCustomDatasets',
+    'hasPipConstraints',
+    'hasHfToken',
+  ],
   timingFields: ['sessionStartMs', 'sessionUptimeMs', 'readyUptimeMs'],
 }
 
@@ -1725,6 +1749,7 @@ export const PROTOCOL = {
   },
 }
 
+import { DEFAULT_PRESET, presetById, publicPresets } from './model-catalog.js'
 /**
  * 模型目录的分端投影（ADR-1）：
  *  - 本文件只保留 Worker 契约需要的 `MODEL_CONTRACTS` 微投影；
@@ -1732,7 +1757,6 @@ export const PROTOCOL = {
  *  - Host 读 `shared/models.js`（`models.generated.js`，含完整 pipeline 与执行方案）。
  */
 import { MODEL_CONTRACTS } from './models.contract.generated.js'
-import { DEFAULT_PRESET, presetById, publicPresets } from './model-catalog.js'
 
 export { DEFAULT_PRESET, presetById, publicPresets }
 
@@ -1809,7 +1833,7 @@ export function daemonContract() {
           minInputEdge: WORKSHOP.depth.minInputEdge,
           maxBytes: WORKSHOP.depth.maxBytes,
           channels: WORKSHOP.depth.channels,
-      models: WORKSHOP.depth.models.map((model) => ({
+          models: WORKSHOP.depth.models.map((model) => ({
             id: model.id,
             repo: model.repo,
             runtime: model.runtime,

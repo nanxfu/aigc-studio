@@ -164,15 +164,11 @@ export function formFromSettings(view) {
     ? source.accelerator
     : SETTINGS.defaultAccelerator
   const provider = SETTINGS.providers.includes(source.provider) ? source.provider : SETTINGS.defaultProvider
-  const workshopCloudProvider = ['kaggle', 'colab', 'salad', 'private-worker'].includes(source.workshopCloudProvider)
-    ? source.workshopCloudProvider
-    : ''
   const colabGpu = SETTINGS.colabGpus.includes(source.colabGpu) ? source.colabGpu : SETTINGS.defaultColabGpu
   return {
     idleMinutes: String(idleMinutesOf(source.idleTimeoutSec)),
     accelerator,
     provider,
-    workshopCloudProvider,
     colabGpu,
     colabHighRam: source.colabHighRam === true,
     // 旧宿主缺 kaggleTransport 时按 cli 处理（不是契约默认的 direct）。
@@ -230,16 +226,6 @@ export function buildSettingsPayload(form, view) {
   const provider = SETTINGS.providers.includes(source.provider) ? source.provider : SETTINGS.defaultProvider
   const baseProvider = SETTINGS.providers.includes(base.provider) ? base.provider : SETTINGS.defaultProvider
   if (provider !== baseProvider) payload.provider = provider
-
-  const workshopCloudProvider = ['kaggle', 'colab', 'salad', 'private-worker'].includes(source.workshopCloudProvider)
-    ? source.workshopCloudProvider
-    : ''
-  const baseWorkshopCloudProvider = ['kaggle', 'colab', 'salad', 'private-worker'].includes(base.workshopCloudProvider)
-    ? base.workshopCloudProvider
-    : ''
-  if (workshopCloudProvider !== baseWorkshopCloudProvider) {
-    payload.workshopCloudProvider = workshopCloudProvider
-  }
 
   const colabGpu = SETTINGS.colabGpus.includes(source.colabGpu) ? source.colabGpu : SETTINGS.defaultColabGpu
   const baseColabGpu = SETTINGS.colabGpus.includes(base.colabGpu) ? base.colabGpu : SETTINGS.defaultColabGpu

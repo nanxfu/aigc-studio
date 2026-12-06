@@ -72,6 +72,7 @@ import {
   variantRequestOf,
   videoRatioDimensions,
 } from '../../logic/preset.js'
+import { normalizeMesh3dFaces, normalizeMesh3dModel } from '../../logic/mesh3dForm.js'
 import {
   applyNegativePatch,
   negativeLayersPatch,
@@ -137,6 +138,10 @@ const EMPTY_FORM = {
   ratio: '',
   duration: null,
   resolution: '',
+  // 创作域「图生 3D」参数：与扩散参数同表存放，避免再开一套草稿状态机。
+  mesh3dModel: '',
+  mesh3dFaces: null,
+  mesh3dAutoCutout: true,
   // 原生参考图槽（Phase C2）：槽位项 `{ path, url, width, height, name }`，上限见契约。
   references: [],
   // SDXL ControlNet Union 结构控制：单图 + mode/strength/end/invert；空值表示纯文生图。
@@ -180,6 +185,28 @@ export function readSavedModePreset(mode) {
   } catch {
     return ''
   }
+}
+
+/** 持久化 3D 表单（模型 / 面数 / 自动去背）：只落 localStorage，不参与宿主设置。 */
+const SAVED_MESH3D_KEY = 'aigc_studio_mesh3d_form'
+
+export function readSavedMesh3dForm() {
+  if (typeof window === 'undefined' || !window.localStorage) return null
+  try {
+    const raw = window.localStorage.getItem(SAVED_MESH3D_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeSavedMesh3dForm(value) {
+  if (typeof window === 'undefined' || !window.localStorage || !value || typeof value !== 'object') return
+  try {
+    window.localStorage.setItem(SAVED_MESH3D_KEY, JSON.stringify(value))
+  } catch {}
 }
 
 function writeSavedModePreset(mode, presetId) {
@@ -236,7 +263,17 @@ export function useStudioForm({
   const localGpuPresetKey = Array.isArray(localGpuPresets) ? localGpuPresets.join(',') : ''
   const saved = initialSession && typeof initialSession === 'object' ? initialSession : null
   const restoredSession = React.useMemo(
-    () => restoreStudioFormSession({ saved, initialPrompt, emptyForm: EMPTY_FORM }),
+    () => {
+      const restored = restoreStudioFormSession({ saved, initialPrompt, emptyForm: EMPTY_FORM })
+      const mesh3d = readSavedMesh3dForm()
+      const form = {
+        ...restored.form,
+        mesh3dModel: normalizeMesh3dModel(mesh3d?.model || restored.form.mesh3dModel),
+        mesh3dFaces: normalizeMesh3dFaces(mesh3d?.faces ?? restored.form.mesh3dFaces),
+        mesh3dAutoCutout: mesh3d?.autoCutout !== false,
+      }
+      return { ...restored, form }
+    },
     // 仅在首次挂载时按初始快照初始化状态，与原有 useState lazy initializer 语义一致。
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -376,7 +413,7 @@ export function useStudioForm({
     return item?.id && item.id === activePreset?.id && framePreset ? framePreset : item
   }
 
-  const creationMode = creationModeOf(activePreset, form)
+  const creationMode = ui?.panelMode === 'mesh3d' ? 'mesh3d' : creationModeOf(activePreset, form)
   const negativeHint = hintOf(activePreset)
   const negativeActive = negativePromptActive(activePreset, form.cfg)
   // 当前预设决定提示词的书写口径；含中文提示时给一条软提示，不拦截生成。
@@ -471,6 +508,15 @@ export function useStudioForm({
   function patchForm(partial) {
     ui?.dismissHandoffReceipt?.()
     const updated = applyNegativePatch(formRef.current, partial)
+    if (partial && (Object.prototype.hasOwnProperty.call(partial, 'mesh3dModel')
+      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dFaces')
+      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dAutoCutout'))) {
+      writeSavedMesh3dForm({
+        model: normalizeMesh3dModel(updated.mesh3dModel),
+        faces: normalizeMesh3dFaces(updated.mesh3dFaces),
+        autoCutout: updated.mesh3dAutoCutout !== false,
+      })
+    }
     const currentPreset = presets.find(item => item.id === updated.presetId)
     const next = partial && Object.prototype.hasOwnProperty.call(partial, 'variantId') && currentPreset
       ? { ...updated, ...providerVariantPatch(currentPreset, updated, provider, localGpu) }

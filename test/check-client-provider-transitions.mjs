@@ -52,7 +52,6 @@ await check('生成在来源保存期间立即持锁，同 tick 与跨渲染点�
 await check('工坊 GPU 任务只读取创作 provider，不因商业 API 改写或阻断', async () => {
   const host = await mount({ '/api/workshop/op': ({ body }) => ({ ok: true, jobId: `job-${body.op}` }) }, {
     provider: 'cloud-api',
-    settings: { workshopCloudProvider: 'colab' },
     session: { state: 'absent', provider: 'cloud-api' },
   })
   try {
@@ -60,7 +59,6 @@ await check('工坊 GPU 任务只读取创作 provider，不因商业 API 改写
     assert.equal(result.ok, true)
     const request = host.client.requests.find((entry) => entry.path === '/api/workshop/op')
     assert.equal(request.body.provider, 'cloud-api')
-    assert.equal(request.body.workshopCloudProvider, 'colab')
     assert.equal(host.studio.compute.provider, 'cloud-api')
     assert.ok(!host.client.requests.some((entry) => entry.path === '/api/settings' && entry.body.provider))
   } finally { host.client.unmount() }

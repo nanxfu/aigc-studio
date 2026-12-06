@@ -10,29 +10,31 @@
  */
 
 import React from 'react'
-
-import { Icon } from './icons.jsx'
-import { fetchLocalGpuConfig, fetchLocalHardware, probeLocalGpuConfig, saveLocalGpuConfig } from '../api/localModels.js'
-import { fetchAppSettings, fetchLlmModels, fetchSettings, previewVastHosts, probeSalad, probeWorker, saveAppSettings, saveSettings } from '../api/resources.js'
+import {
+  fetchLocalGpuConfig,
+  fetchLocalHardware,
+  probeLocalGpuConfig,
+  saveLocalGpuConfig,
+} from '../api/localModels.js'
+import {
+  fetchAppSettings,
+  fetchLlmModels,
+  fetchSettings,
+  previewVastHosts,
+  probeSalad,
+  probeWorker,
+  saveAppSettings,
+  saveSettings,
+} from '../api/resources.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { setLanguage } from '../i18n.js'
-import { useFocusTrap } from './hooks/useFocusTrap.js'
-import { useSlidingThumb } from './hooks/useSlidingThumb.js'
-import { SettingsLlmSection, SettingsUiSection } from './settings/SettingsAppSections.jsx'
-import { SettingsForm } from './settings/SettingsForm.jsx'
-import { SettingsLocalModelsSection } from './settings/SettingsLocalModelsSection.jsx'
-import { SettingsUpdateSection } from './settings/SettingsUpdateSection.jsx'
-import { SettingsStatsSection } from './settings/stats/SettingsStatsSection.jsx'
-import { StatsWideModal } from './settings/stats/StatsWideModal.jsx'
-import { formatText } from '../logic/format.js'
-import { normalizeLocalGpuView } from '../logic/localGpu.js'
 import {
   appSettingsViewOf,
   buildImageApiPatch,
   buildLlmPatch,
   buildSaladPatch,
-  buildVastPatch,
   buildUiPatch,
+  buildVastPatch,
   buildWorkerPatch,
   hasAppSettingsChanges,
   imageApiFormOf,
@@ -44,6 +46,8 @@ import {
   vastFormOf,
   workerFormOf,
 } from '../logic/appSettings.js'
+import { formatText } from '../logic/format.js'
+import { normalizeLocalGpuView } from '../logic/localGpu.js'
 import {
   buildSettingsPayload,
   formFromSettings,
@@ -53,6 +57,15 @@ import {
   settingsViewOf,
   validateSettingsForm,
 } from '../logic/settings.js'
+import { useFocusTrap } from './hooks/useFocusTrap.js'
+import { useSlidingThumb } from './hooks/useSlidingThumb.js'
+import { Icon } from './icons.jsx'
+import { SettingsLlmSection, SettingsUiSection } from './settings/SettingsAppSections.jsx'
+import { SettingsForm } from './settings/SettingsForm.jsx'
+import { SettingsLocalModelsSection } from './settings/SettingsLocalModelsSection.jsx'
+import { SettingsUpdateSection } from './settings/SettingsUpdateSection.jsx'
+import { SettingsStatsSection } from './settings/stats/SettingsStatsSection.jsx'
+import { StatsWideModal } from './settings/stats/StatsWideModal.jsx'
 
 const SETTINGS_TABS = [
   { id: 'assistant', icon: 'sparkles', labelKey: 'settings.nav.assistant' },
@@ -64,7 +77,17 @@ const SETTINGS_TABS = [
 ]
 
 export function SettingsDrawer(props) {
-  const { t, ui, colabAuth = null, colabLogin = null, copyText = null, onClose, onSaved = null, onAppearanceChange = null, exiting } = props
+  const {
+    t,
+    ui,
+    colabAuth = null,
+    colabLogin = null,
+    copyText = null,
+    onClose,
+    onSaved = null,
+    onAppearanceChange = null,
+    exiting,
+  } = props
   const compute = props.compute || {}
   const { defaultAdvancedOpen, defaultDraft, defaultTab, defaultVastPreview = null } = props
   const panelRef = React.useRef(null)
@@ -94,11 +117,11 @@ export function SettingsDrawer(props) {
   const auxiliaryRef = React.useRef({})
   const reportLocalModels = React.useCallback((state) => {
     auxiliaryRef.current['local-models'] = state
-    setAuxiliary(previous => ({ ...previous, 'local-models': state }))
+    setAuxiliary((previous) => ({ ...previous, 'local-models': state }))
   }, [])
   const reportUpdate = React.useCallback((state) => {
     auxiliaryRef.current.update = state
-    setAuxiliary(previous => ({ ...previous, update: state }))
+    setAuxiliary((previous) => ({ ...previous, update: state }))
   }, [])
   const hasSwitchedTabRef = React.useRef(false)
   useSlidingThumb(navRef, activeTab)
@@ -151,7 +174,9 @@ export function SettingsDrawer(props) {
       const next = await fetchLocalGpuConfig()
       if (next?.ok && next.config) setLocalGpuView(normalizeLocalGpuView(next.config))
     } catch {}
-    try { compute?.refreshState?.() } catch {}
+    try {
+      compute?.refreshState?.()
+    } catch {}
   }, [compute?.refreshState])
   const gpuSetup = useLocalGpuSetup({ onReady: refreshLocalGpuState })
   const localGpuSetup = gpuSetup.setup
@@ -175,13 +200,17 @@ export function SettingsDrawer(props) {
         setView(next)
         const base = formFromSettings(next)
         const targetProvider = ui?.settingsTarget?.provider
-        const merged = defaultDraft && typeof defaultDraft === 'object' ? { ...base, ...defaultDraft } : base
+        const merged =
+          defaultDraft && typeof defaultDraft === 'object' ? { ...base, ...defaultDraft } : base
         setForm(targetProvider ? { ...merged, provider: targetProvider } : merged)
         setStatus('ready')
         return
       }
       setStatus('error')
-      setLoadError({ code: (result && result.code) || 'internal_error', message: (result && result.message) || '' })
+      setLoadError({
+        code: (result && result.code) || 'internal_error',
+        message: (result && result.message) || '',
+      })
     })
     return () => {
       alive = false
@@ -197,7 +226,10 @@ export function SettingsDrawer(props) {
       const next = appSettingsViewOf(result)
       if (!next) {
         setAppStatus('error')
-        setAppLoadError({ code: (result && result.code) || 'internal_error', message: (result && result.message) || '' })
+        setAppLoadError({
+          code: (result && result.code) || 'internal_error',
+          message: (result && result.message) || '',
+        })
         return
       }
       setAppView(next)
@@ -215,21 +247,30 @@ export function SettingsDrawer(props) {
       )
       setAppStatus('ready')
     })
-    fetchLocalGpuConfig().then((result) => {
-      if (!alive || !result || !result.ok || !result.config) return
-      const normalized = normalizeLocalGpuView(result.config)
-      setLocalGpuView(normalized)
-    }).catch(() => {})
+    fetchLocalGpuConfig()
+      .then((result) => {
+        if (!alive || !result || !result.ok || !result.config) return
+        const normalized = normalizeLocalGpuView(result.config)
+        setLocalGpuView(normalized)
+      })
+      .catch(() => {})
     void gpuSetup.refresh()
-    fetchLocalHardware().then((result) => {
-      if (alive && result?.ok && result.hardware) setLocalGpuHardware(result.hardware)
-    }).catch(() => {})
+    fetchLocalHardware()
+      .then((result) => {
+        if (alive && result?.ok && result.hardware) setLocalGpuHardware(result.hardware)
+      })
+      .catch(() => {})
     return () => {
       alive = false
     }
   }, [appReloadKey])
 
-  useFocusTrap({ panelRef, initialFocusRef: closeRef, returnFocusRef: openerRef, onClose: exiting ? undefined : requestClose })
+  useFocusTrap({
+    panelRef,
+    initialFocusRef: closeRef,
+    returnFocusRef: openerRef,
+    onClose: exiting ? undefined : requestClose,
+  })
 
   React.useEffect(() => {
     if (closeRequested) keepEditingRef.current?.focus()
@@ -244,7 +285,9 @@ export function SettingsDrawer(props) {
     setLlmError(null)
     if (patch && patch.selectProvider === true) {
       const { selectProvider: _ignored, ...rest } = patch
-      setLlmForm((previous) => (previous ? { ...previous, ...providerSwitchPatch(appView, rest.provider) } : previous))
+      setLlmForm((previous) =>
+        previous ? { ...previous, ...providerSwitchPatch(appView, rest.provider) } : previous,
+      )
       modelFetchKeyRef.current = ''
       modelFetchSeqRef.current += 1
       setLlmModels([])
@@ -315,10 +358,15 @@ export function SettingsDrawer(props) {
     setLocalGpuTuningResetting(false)
     if (result?.ok && result.config) {
       setLocalGpuView(normalizeLocalGpuView(result.config))
-      try { compute?.refreshState?.() } catch {}
+      try {
+        compute?.refreshState?.()
+      } catch {}
       return
     }
-    setSaveError({ code: result?.code || 'internal_error', message: result?.message || t('studio.settings.localGpu.resetTuningFailed') })
+    setSaveError({
+      code: result?.code || 'internal_error',
+      message: result?.message || t('studio.settings.localGpu.resetTuningFailed'),
+    })
   }
 
   /**
@@ -346,9 +394,14 @@ export function SettingsDrawer(props) {
       token: workerForm.token,
     })
     setWorkerProbing(false)
-    const probe = result && result.ok && result.data && result.data.probe && typeof result.data.probe === 'object'
-      ? result.data.probe
-      : null
+    const probe =
+      result &&
+      result.ok &&
+      result.data &&
+      result.data.probe &&
+      typeof result.data.probe === 'object'
+        ? result.data.probe
+        : null
     if (probe) {
       setWorkerProbe(probe)
       return
@@ -378,9 +431,14 @@ export function SettingsDrawer(props) {
       project: saladForm.project,
     })
     setSaladProbing(false)
-    const probe = result && result.ok && result.data && result.data.probe && typeof result.data.probe === 'object'
-      ? result.data.probe
-      : null
+    const probe =
+      result &&
+      result.ok &&
+      result.data &&
+      result.data.probe &&
+      typeof result.data.probe === 'object'
+        ? result.data.probe
+        : null
     if (probe) {
       setSaladProbe(probe)
       return
@@ -409,9 +467,14 @@ export function SettingsDrawer(props) {
       minReliability: vastForm.minReliability,
     })
     setVastPreviewing(false)
-    const preview = result && result.ok && result.data && result.data.preview && typeof result.data.preview === 'object'
-      ? result.data.preview
-      : null
+    const preview =
+      result &&
+      result.ok &&
+      result.data &&
+      result.data.preview &&
+      typeof result.data.preview === 'object'
+        ? result.data.preview
+        : null
     // Host 恒以 HTTP 200 + { ok, preview } 返回：`preview.ok` 为 false 时带空池反推预算。
     if (preview && (preview.ok === true || preview.ok === false)) {
       setVastPreview(preview)
@@ -467,29 +530,37 @@ export function SettingsDrawer(props) {
   // 私有 Worker 的地址 / Token 与商业生图 API 的服务商 / Key 都走 /api/app-settings
   // （全局加密凭据），本机 GPU 配置走 /api/local-gpu/config，其余算力项走 /api/settings。
   const workerNeedsAppView = Boolean(
-    form && (form.provider === 'private-worker' || form.provider === 'cloud-api' || form.provider === 'salad' || form.provider === 'vast'),
+    form &&
+      (form.provider === 'private-worker' ||
+        form.provider === 'cloud-api' ||
+        form.provider === 'salad' ||
+        form.provider === 'vast'),
   )
-  const canSaveCompute = status === 'ready'
-    && Boolean(form)
-    && !saving
-    && (computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty)
-    && validation.ok
-    && (!workerNeedsAppView || appStatus === 'ready')
+  const canSaveCompute =
+    status === 'ready' &&
+    Boolean(form) &&
+    !saving &&
+    (computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty) &&
+    validation.ok &&
+    (!workerNeedsAppView || appStatus === 'ready')
   const tokenSource = view ? t(hfTokenSourceKey(view.hfTokenSource)) : ''
 
   const llmPatch = llmForm && appView ? buildLlmPatch(llmForm, appView) : {}
   const assistantDirty = hasAppSettingsChanges(llmPatch)
   const canSaveAssistant = appStatus === 'ready' && Boolean(llmForm) && !llmSaving && assistantDirty
   const computeHasChanges = computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty
-  const auxiliaryHasChanges = Object.values(auxiliary).some(state => state.dirty)
-  const auxiliaryBusy = Object.values(auxiliary).some(state => state.busy)
-  const auxiliaryCanSave = Object.values(auxiliary).every(state => !state.dirty || state.canSave)
+  const auxiliaryHasChanges = Object.values(auxiliary).some((state) => state.dirty)
+  const auxiliaryBusy = Object.values(auxiliary).some((state) => state.busy)
+  const auxiliaryCanSave = Object.values(auxiliary).every((state) => !state.dirty || state.canSave)
   const hasUnsavedChanges = computeHasChanges || assistantDirty || auxiliaryHasChanges
   const anySaving = saving || llmSaving || uiSaving || closeWorking || auxiliaryBusy
 
   React.useEffect(() => {
     if (!hasUnsavedChanges) return undefined
-    const protect = (event) => { event.preventDefault(); event.returnValue = '' }
+    const protect = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
     window.addEventListener('beforeunload', protect)
     return () => window.removeEventListener('beforeunload', protect)
   }, [hasUnsavedChanges])
@@ -504,8 +575,17 @@ export function SettingsDrawer(props) {
     // 宽屏性能弹层叠在设置之上时，Esc / 遮罩点击只关弹层（由它自己的焦点陷阱处理），
     // 不能顺带把整个设置抽屉也关掉。
     if (statsWideOpen) return
-    if (saveLockRef.current || anySaving || Object.values(auxiliaryRef.current).some(state => state.busy) || exiting) return
-    if (closeRequested) { keepEditing(); return }
+    if (
+      saveLockRef.current ||
+      anySaving ||
+      Object.values(auxiliaryRef.current).some((state) => state.busy) ||
+      exiting
+    )
+      return
+    if (closeRequested) {
+      keepEditing()
+      return
+    }
     if (hasUnsavedChanges) setCloseRequested(true)
     else finishClose()
   }
@@ -516,18 +596,18 @@ export function SettingsDrawer(props) {
     if (!auxiliaryCanSave) return
     setCloseWorking(true)
     try {
-      if (computeHasChanges && !await submit()) {
+      if (computeHasChanges && !(await submit())) {
         setActiveTab('compute')
         setCloseRequested(false)
         return
       }
-      if (assistantDirty && !await submitLlm()) {
+      if (assistantDirty && !(await submitLlm())) {
         setActiveTab('assistant')
         setCloseRequested(false)
         return
       }
       for (const [tab, state] of Object.entries(auxiliaryRef.current)) {
-        if (state.dirty && !await state.save()) {
+        if (state.dirty && !(await state.save())) {
           setActiveTab(tab)
           setCloseRequested(false)
           return
@@ -618,14 +698,21 @@ export function SettingsDrawer(props) {
       if (!next) {
         saveLockRef.current = false
         setSaving(false)
-        setSaveError({ code: (result && result.code) || 'internal_error', message: (result && result.message) || '' })
+        setSaveError({
+          code: (result && result.code) || 'internal_error',
+          message: (result && result.message) || '',
+        })
         return false
       }
       setView(next)
       setForm(formFromSettings(next))
     }
     // 只改了生图 API 的服务商 / 模型或本机 GPU 路径时也要刷新宿主快照：/state 会同步最新 configuredProviders 与 localGpu。
-    if (typeof onSaved === 'function' && (computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty)) void onSaved()
+    if (
+      typeof onSaved === 'function' &&
+      (computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty)
+    )
+      void onSaved()
 
     saveLockRef.current = false
     setSaving(false)
@@ -644,7 +731,10 @@ export function SettingsDrawer(props) {
     saveLockRef.current = false
     setLlmSaving(false)
     if (!next) {
-      setLlmError({ code: (result && result.code) || 'internal_error', message: (result && result.message) || '' })
+      setLlmError({
+        code: (result && result.code) || 'internal_error',
+        message: (result && result.message) || '',
+      })
       return false
     }
     setAppView(next)
@@ -670,7 +760,10 @@ export function SettingsDrawer(props) {
     setUiSaving(false)
     const nextView = appSettingsViewOf(result)
     if (!nextView) {
-      setUiError({ code: (result && result.code) || 'internal_error', message: (result && result.message) || '' })
+      setUiError({
+        code: (result && result.code) || 'internal_error',
+        message: (result && result.message) || '',
+      })
       setUiForm(uiFormOf(appView || {}))
       return
     }
@@ -691,9 +784,15 @@ export function SettingsDrawer(props) {
       <div className="ofs-settings-error-state">
         <p className="ofs-settings-error" role="alert">
           {t('studio.settings.loadFailed')}
-          {loadError && (loadError.code || loadError.message) ? ` · ${settingsErrorText(t, loadError)}` : ''}
+          {loadError && (loadError.code || loadError.message)
+            ? ` · ${settingsErrorText(t, loadError)}`
+            : ''}
         </p>
-        <button type="button" className="ofs-chip" onClick={() => setReloadKey((value) => value + 1)}>
+        <button
+          type="button"
+          className="ofs-chip"
+          onClick={() => setReloadKey((value) => value + 1)}
+        >
           {t('studio.settings.retry')}
         </button>
       </div>
@@ -723,10 +822,15 @@ export function SettingsDrawer(props) {
       : t('studio.settings.save')
   const footerSaveHandler = activeTab === 'assistant' ? submitLlm : submit
   const footerError = activeTab === 'assistant' ? llmError : saveError
-  const saveStatusKey = footerSaving ? 'studio.settings.saving'
-    : footerError ? 'studio.settings.saveFailedStatus'
-      : tabDirty[activeTab] ? 'studio.settings.unsaved'
-        : savedTabs[activeTab] ? 'studio.settings.savedStatus' : 'studio.settings.unchanged'
+  const saveStatusKey = footerSaving
+    ? 'studio.settings.saving'
+    : footerError
+      ? 'studio.settings.saveFailedStatus'
+      : tabDirty[activeTab]
+        ? 'studio.settings.unsaved'
+        : savedTabs[activeTab]
+          ? 'studio.settings.savedStatus'
+          : 'studio.settings.unchanged'
 
   return (
     <div
@@ -763,13 +867,20 @@ export function SettingsDrawer(props) {
                     pendingWorkshopRef.current = null
                     if (tab.id !== activeTab) hasSwitchedTabRef.current = true
                     setCloseRequested(false)
-                    setVisitedTabs(previous => new Set([...previous, tab.id]))
+                    setVisitedTabs((previous) => new Set([...previous, tab.id]))
                     setActiveTab(tab.id)
                   }}
                 >
                   <Icon name={tab.icon} size={15} />
                   <span className="ofs-grow">{t(tab.labelKey)}</span>
-                  {tabDirty[tab.id] ? <span className="ofs-dot is-warn" role="img" aria-label={t('studio.settings.unsaved')} title={t('studio.settings.unsaved')} /> : null}
+                  {tabDirty[tab.id] ? (
+                    <span
+                      className="ofs-dot is-warn"
+                      role="img"
+                      aria-label={t('studio.settings.unsaved')}
+                      title={t('studio.settings.unsaved')}
+                    />
+                  ) : null}
                 </button>
               )
             })}
@@ -794,131 +905,144 @@ export function SettingsDrawer(props) {
           </header>
 
           <div className="ofs-settings-body">
-            <fieldset key={activeTab} disabled={anySaving} className="ofs-settings-pane-wrap" data-pane-enter={hasSwitchedTabRef.current ? 'true' : undefined}>
-            {activeTab === 'assistant' ? (
-              <SettingsLlmSection
-                t={t}
-                status={appStatus}
-                loadError={appLoadError}
-                onRetry={() => setAppReloadKey((value) => value + 1)}
-                view={appView}
-                form={llmForm}
-                onPatch={patchLlmForm}
-                models={llmModels}
-                modelsLoading={llmModelsLoading}
-                modelsError={llmModelsError}
-                modelsSource={llmModelsSource}
-                modelsWarning={llmModelsWarning}
-                onFetchModels={fetchModels}
-              />
-            ) : null}
+            <fieldset
+              key={activeTab}
+              disabled={anySaving}
+              className="ofs-settings-pane-wrap"
+              data-pane-enter={hasSwitchedTabRef.current ? 'true' : undefined}
+            >
+              {activeTab === 'assistant' ? (
+                <SettingsLlmSection
+                  t={t}
+                  status={appStatus}
+                  loadError={appLoadError}
+                  onRetry={() => setAppReloadKey((value) => value + 1)}
+                  view={appView}
+                  form={llmForm}
+                  onPatch={patchLlmForm}
+                  models={llmModels}
+                  modelsLoading={llmModelsLoading}
+                  modelsError={llmModelsError}
+                  modelsSource={llmModelsSource}
+                  modelsWarning={llmModelsWarning}
+                  onFetchModels={fetchModels}
+                />
+              ) : null}
 
-            {activeTab === 'compute' ? (
-              <>
-                {status === 'loading' ? <p className="ofs-settings-note">{t('studio.settings.loading')}</p> : null}
-                {status === 'error' ? renderComputeLoadError() : null}
-                {status === 'ready' && form ? (
-                  <SettingsForm
-                    t={t}
-                    view={view}
-                    form={form}
-                    patchForm={patchForm}
-                    validation={validation}
-                    tokenSource={tokenSource}
-                    advancedOpen={advancedOpen}
-                    focusToken={ui?.settingsTarget?.field === 'hfToken'}
-                    onToggleAdvanced={() => setAdvancedOpen((value) => !value)}
-                    colabAuth={colabAuth}
-                    colabLogin={colabLogin}
-                    copyText={copyText || (ui && ui.copyText) || null}
-                    worker={workerForm}
-                    workerView={appView && appView.worker ? appView.worker : null}
-                    workerProbe={workerProbe}
-                    workerProbing={workerProbing}
-                    patchWorkerForm={patchWorkerForm}
-                    onProbeWorker={testWorker}
-                    imageApi={imageApiForm}
-                    imageApiView={appView && appView.imageApi ? appView.imageApi : null}
-                    patchImageApi={patchImageApiForm}
-                    salad={saladForm}
-                    saladView={appView && appView.salad ? appView.salad : null}
-                    saladProbe={saladProbe}
-                    saladProbing={saladProbing}
-                    patchSalad={patchSaladForm}
-                    onProbeSalad={testSalad}
-                    vast={vastForm}
-                    vastView={appView && appView.vast ? appView.vast : null}
-                    vastPreview={vastPreview}
-                    vastPreviewing={vastPreviewing}
-                    patchVast={patchVastForm}
-                    onPreviewVast={testVastPreview}
-                    workshopConfiguredProviders={compute?.workshopConfiguredProviders || []}
-                    localGpuView={localGpuView}
-                    localGpuProbe={localGpuProbe}
-                    localGpuProbing={localGpuProbing}
-                    localGpuHardware={localGpuHardware}
-                    localGpuSetup={localGpuSetup}
-                    localGpuSetupWorking={localGpuSetupWorking}
-                    saving={saving}
-                    onProbeLocalGpu={testLocalGpu}
-                    onPrepareLocalGpu={prepareLocalGpu}
-                    onCancelLocalGpuSetup={cancelLocalGpuSetup}
-                    onResetLocalGpuRuntimeTuning={resetLocalGpuRuntimeTuning}
-                    resettingLocalGpuRuntimeTuning={localGpuTuningResetting}
-                    onOpenLocalModels={() => {
-                      pendingWorkshopRef.current = null
-                      if (activeTab !== 'local-models') hasSwitchedTabRef.current = true
-                      setCloseRequested(false)
-                      setVisitedTabs(previous => new Set([...previous, 'local-models']))
-                      setActiveTab('local-models')
-                    }}
-                  />
-                ) : null}
-              </>
-            ) : null}
+              {activeTab === 'compute' ? (
+                <>
+                  {status === 'loading' ? (
+                    <p className="ofs-settings-note">{t('studio.settings.loading')}</p>
+                  ) : null}
+                  {status === 'error' ? renderComputeLoadError() : null}
+                  {status === 'ready' && form ? (
+                    <SettingsForm
+                      t={t}
+                      view={view}
+                      form={form}
+                      patchForm={patchForm}
+                      validation={validation}
+                      tokenSource={tokenSource}
+                      advancedOpen={advancedOpen}
+                      focusToken={ui?.settingsTarget?.field === 'hfToken'}
+                      onToggleAdvanced={() => setAdvancedOpen((value) => !value)}
+                      colabAuth={colabAuth}
+                      colabLogin={colabLogin}
+                      copyText={copyText || (ui && ui.copyText) || null}
+                      worker={workerForm}
+                      workerView={appView && appView.worker ? appView.worker : null}
+                      workerProbe={workerProbe}
+                      workerProbing={workerProbing}
+                      patchWorkerForm={patchWorkerForm}
+                      onProbeWorker={testWorker}
+                      imageApi={imageApiForm}
+                      imageApiView={appView && appView.imageApi ? appView.imageApi : null}
+                      patchImageApi={patchImageApiForm}
+                      salad={saladForm}
+                      saladView={appView && appView.salad ? appView.salad : null}
+                      saladProbe={saladProbe}
+                      saladProbing={saladProbing}
+                      patchSalad={patchSaladForm}
+                      onProbeSalad={testSalad}
+                      vast={vastForm}
+                      vastView={appView && appView.vast ? appView.vast : null}
+                      vastPreview={vastPreview}
+                      vastPreviewing={vastPreviewing}
+                      patchVast={patchVastForm}
+                      onPreviewVast={testVastPreview}
+                      localGpuView={localGpuView}
+                      localGpuProbe={localGpuProbe}
+                      localGpuProbing={localGpuProbing}
+                      localGpuHardware={localGpuHardware}
+                      localGpuSetup={localGpuSetup}
+                      localGpuSetupWorking={localGpuSetupWorking}
+                      saving={saving}
+                      onProbeLocalGpu={testLocalGpu}
+                      onPrepareLocalGpu={prepareLocalGpu}
+                      onCancelLocalGpuSetup={cancelLocalGpuSetup}
+                      onResetLocalGpuRuntimeTuning={resetLocalGpuRuntimeTuning}
+                      resettingLocalGpuRuntimeTuning={localGpuTuningResetting}
+                      onOpenLocalModels={() => {
+                        pendingWorkshopRef.current = null
+                        if (activeTab !== 'local-models') hasSwitchedTabRef.current = true
+                        setCloseRequested(false)
+                        setVisitedTabs((previous) => new Set([...previous, 'local-models']))
+                        setActiveTab('local-models')
+                      }}
+                    />
+                  ) : null}
+                </>
+              ) : null}
 
-            {activeTab === 'stats' ? (
-              <SettingsStatsSection
-                t={t}
-                refreshKey={statsRefreshKey}
-                telemetryEnabled={uiForm ? uiForm.telemetryEnabled !== false : true}
-                onView={reportStats}
-                onOpenWide={(event) => {
-                  statsWideOpenerRef.current = event?.currentTarget ?? null
-                  setStatsWideOpen(true)
-                }}
-              />
-            ) : null}
+              {activeTab === 'stats' ? (
+                <SettingsStatsSection
+                  t={t}
+                  refreshKey={statsRefreshKey}
+                  telemetryEnabled={
+                    uiForm
+                      ? uiForm.telemetryEnabled !== false && uiForm.telemetryActive !== false
+                      : true
+                  }
+                  onView={reportStats}
+                  onOpenWide={(event) => {
+                    statsWideOpenerRef.current = event?.currentTarget ?? null
+                    setStatsWideOpen(true)
+                  }}
+                />
+              ) : null}
 
-            {activeTab === 'appearance' ? (
-              <SettingsUiSection
-                t={t}
-                status={appStatus}
-                loadError={appLoadError}
-                onRetry={() => setAppReloadKey((value) => value + 1)}
-                form={uiForm}
-                saving={uiSaving}
-                error={uiError}
-                saved={savedTabs.appearance === true}
-                onChange={changeUi}
-              />
-            ) : null}
+              {activeTab === 'appearance' ? (
+                <SettingsUiSection
+                  t={t}
+                  status={appStatus}
+                  loadError={appLoadError}
+                  onRetry={() => setAppReloadKey((value) => value + 1)}
+                  form={uiForm}
+                  saving={uiSaving}
+                  error={uiError}
+                  saved={savedTabs.appearance === true}
+                  onChange={changeUi}
+                />
+              ) : null}
 
-            {activeTab === 'appearance' && props.onOpenOnboarding ? (
-              <div className="ofs-settings-row ofs-onboarding-reopen">
-                <div>
-                  <span className="ofs-settings-label">{t('onboarding.reopen.title')}</span>
-                  <p className="ofs-settings-muted">{t('onboarding.reopen.description')}</p>
+              {activeTab === 'appearance' && props.onOpenOnboarding ? (
+                <div className="ofs-settings-row ofs-onboarding-reopen">
+                  <div>
+                    <span className="ofs-settings-label">{t('onboarding.reopen.title')}</span>
+                    <p className="ofs-settings-muted">{t('onboarding.reopen.description')}</p>
+                  </div>
+                  <button type="button" className="ofs-chip" onClick={props.onOpenOnboarding}>
+                    {t('onboarding.reopen.action')}
+                  </button>
                 </div>
-                <button type="button" className="ofs-chip" onClick={props.onOpenOnboarding}>
-                  {t('onboarding.reopen.action')}
-                </button>
-              </div>
-            ) : null}
-
+              ) : null}
             </fieldset>
             {visitedTabs.has('local-models') ? (
-              <fieldset hidden={activeTab !== 'local-models'} disabled={saving || llmSaving || uiSaving} className="ofs-settings-pane-wrap">
+              <fieldset
+                hidden={activeTab !== 'local-models'}
+                disabled={saving || llmSaving || uiSaving}
+                className="ofs-settings-pane-wrap"
+              >
                 <SettingsLocalModelsSection
                   t={t}
                   localGpu={localGpuView || compute?.localGpu || null}
@@ -926,69 +1050,126 @@ export function SettingsDrawer(props) {
                   onLocalGpuChanged={refreshLocalGpuState}
                   onStateChange={reportLocalModels}
                   navigationBusy={anySaving}
-                  onOpenWorkshop={props.onOpenWorkshop ? (tool, task) => { pendingWorkshopRef.current = { tool, task }; requestClose() } : null}
+                  onOpenWorkshop={
+                    props.onOpenWorkshop
+                      ? (tool, task) => {
+                          pendingWorkshopRef.current = { tool, task }
+                          requestClose()
+                        }
+                      : null
+                  }
                 />
               </fieldset>
             ) : null}
             {visitedTabs.has('update') ? (
-              <fieldset hidden={activeTab !== 'update'} disabled={saving || llmSaving || uiSaving} className="ofs-settings-pane-wrap">
-                <SettingsUpdateSection t={t} status={appStatus} view={appView} onView={setAppView}
-                  onRetry={() => setAppReloadKey(value => value + 1)} onStateChange={reportUpdate} />
+              <fieldset
+                hidden={activeTab !== 'update'}
+                disabled={saving || llmSaving || uiSaving}
+                className="ofs-settings-pane-wrap"
+              >
+                <SettingsUpdateSection
+                  t={t}
+                  status={appStatus}
+                  view={appView}
+                  onView={setAppView}
+                  onRetry={() => setAppReloadKey((value) => value + 1)}
+                  onStateChange={reportUpdate}
+                />
               </fieldset>
             ) : null}
           </div>
 
           {showFooter ? (
             <footer className="ofs-settings-foot">
-              {closeRequested ? <>
-                <p className="ofs-settings-close-prompt" role="alert">{t('studio.settings.closePrompt')}</p>
-                <div className="ofs-settings-foot-actions">
-                  <button ref={keepEditingRef} type="button" className="ofs-chip" disabled={anySaving} onClick={keepEditing}>{t('studio.settings.keepEditing')}</button>
-                  <button type="button" className="ofs-chip" disabled={anySaving} onClick={finishClose}>{t('studio.settings.discard')}</button>
-                  <button type="button" className="ofs-btn is-primary ofs-settings-save" aria-busy={anySaving}
-                    disabled={anySaving || !auxiliaryCanSave || (computeHasChanges && !canSaveCompute) || (assistantDirty && !canSaveAssistant)} onClick={saveAndClose}>
-                    {anySaving ? t('studio.settings.saving') : t('studio.settings.saveAndClose')}
-                  </button>
-                </div>
-              </> : <>
-              {activeTab === 'compute' && !validation.ok ? (
-                <p className="ofs-settings-error" role="alert">
-                  {formatText(t('studio.settings.invalid'), { count: validation.errors.length })}
-                </p>
-              ) : null}
-              {activeTab === 'compute' && saveError ? (
-                <p className="ofs-settings-error" role="alert">{settingsErrorText(t, saveError)}</p>
-              ) : null}
-              {activeTab === 'assistant' && llmError ? (
-                <p className="ofs-settings-error" role="alert">
-                  {t('settings.llm.saveFailed')}
-                  {settingsErrorText(t, llmError) ? ` · ${settingsErrorText(t, llmError)}` : ''}
-                </p>
-              ) : null}
-              <span className="ofs-settings-save-state" role="status" aria-live="polite">
-                {savedTabs[activeTab] && !tabDirty[activeTab] && !footerSaving && !footerError ? <Icon name="check" size={13} /> : null}
-                {t(saveStatusKey)}
-              </span>
-              <div className="ofs-settings-foot-actions">
-              <button
-                type="button"
-                className="ofs-chip"
-                onClick={requestClose}
-                disabled={anySaving}
-              >
-                {t('studio.settings.cancel')}
-              </button>
-              <button
-                type="button"
-                className="ofs-btn is-primary ofs-settings-save"
-                disabled={!footerCanSave || anySaving}
-                aria-busy={footerSaving}
-                onClick={footerSaveHandler}
-              >
-                {footerSaveLabel}
-              </button>
-              </div>
-              </>}
+              {closeRequested ? (
+                <>
+                  <p className="ofs-settings-close-prompt" role="alert">
+                    {t('studio.settings.closePrompt')}
+                  </p>
+                  <div className="ofs-settings-foot-actions">
+                    <button
+                      ref={keepEditingRef}
+                      type="button"
+                      className="ofs-chip"
+                      disabled={anySaving}
+                      onClick={keepEditing}
+                    >
+                      {t('studio.settings.keepEditing')}
+                    </button>
+                    <button
+                      type="button"
+                      className="ofs-chip"
+                      disabled={anySaving}
+                      onClick={finishClose}
+                    >
+                      {t('studio.settings.discard')}
+                    </button>
+                    <button
+                      type="button"
+                      className="ofs-btn is-primary ofs-settings-save"
+                      aria-busy={anySaving}
+                      disabled={
+                        anySaving ||
+                        !auxiliaryCanSave ||
+                        (computeHasChanges && !canSaveCompute) ||
+                        (assistantDirty && !canSaveAssistant)
+                      }
+                      onClick={saveAndClose}
+                    >
+                      {anySaving ? t('studio.settings.saving') : t('studio.settings.saveAndClose')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {activeTab === 'compute' && !validation.ok ? (
+                    <p className="ofs-settings-error" role="alert">
+                      {formatText(t('studio.settings.invalid'), {
+                        count: validation.errors.length,
+                      })}
+                    </p>
+                  ) : null}
+                  {activeTab === 'compute' && saveError ? (
+                    <p className="ofs-settings-error" role="alert">
+                      {settingsErrorText(t, saveError)}
+                    </p>
+                  ) : null}
+                  {activeTab === 'assistant' && llmError ? (
+                    <p className="ofs-settings-error" role="alert">
+                      {t('settings.llm.saveFailed')}
+                      {settingsErrorText(t, llmError) ? ` · ${settingsErrorText(t, llmError)}` : ''}
+                    </p>
+                  ) : null}
+                  <span className="ofs-settings-save-state" role="status" aria-live="polite">
+                    {savedTabs[activeTab] &&
+                    !tabDirty[activeTab] &&
+                    !footerSaving &&
+                    !footerError ? (
+                      <Icon name="check" size={13} />
+                    ) : null}
+                    {t(saveStatusKey)}
+                  </span>
+                  <div className="ofs-settings-foot-actions">
+                    <button
+                      type="button"
+                      className="ofs-chip"
+                      onClick={requestClose}
+                      disabled={anySaving}
+                    >
+                      {t('studio.settings.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      className="ofs-btn is-primary ofs-settings-save"
+                      disabled={!footerCanSave || anySaving}
+                      aria-busy={footerSaving}
+                      onClick={footerSaveHandler}
+                    >
+                      {footerSaveLabel}
+                    </button>
+                  </div>
+                </>
+              )}
             </footer>
           ) : null}
         </div>
@@ -999,7 +1180,9 @@ export function SettingsDrawer(props) {
           summary={statsView?.summary ?? null}
           range={statsView?.range ?? '30d'}
           provider={statsView?.provider ?? ''}
-          telemetryEnabled={uiForm ? uiForm.telemetryEnabled !== false : true}
+          telemetryEnabled={
+            uiForm ? uiForm.telemetryEnabled !== false && uiForm.telemetryActive !== false : true
+          }
           onClose={() => setStatsWideOpen(false)}
           onCleared={() => {
             setStatsRefreshKey((key) => key + 1)

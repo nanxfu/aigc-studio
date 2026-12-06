@@ -126,7 +126,15 @@ export async function startStandalone(env = process.env) {
   // 首次运行（无持久化的 ui.lang）根据 Electron 传入的区域或系统环境变量自动推断中/英文。
   const credentialKey = typeof env.AIGC_STUDIO_CREDENTIAL_KEY === 'string' ? env.AIGC_STUDIO_CREDENTIAL_KEY : ''
   const defaultLang = detectPreferredLang({ locale: env.AIGC_STUDIO_LOCALE, env })
-  const appConfig = createAppConfig({ dataDir, credentialKey, defaultLang, log })
+  // 开发态 / 显式禁用时，设置页把「匿名统计」标为非生效（偏好本身保留）。
+  const appConfig = createAppConfig({
+    dataDir,
+    credentialKey,
+    defaultLang,
+    log,
+    telemetryUploadSuppressed:
+      devMode || env.AIGC_STUDIO_TELEMETRY_DISABLED === '1' || env.NODE_ENV === 'test',
+  })
   await appConfig.whenReady()
 
   // 1.1) Colab OAuth 凭据位置对齐规范 §4.2：优先放 appData 的 credentials/。
@@ -160,6 +168,9 @@ export async function startStandalone(env = process.env) {
     updateMirrorUrl: updateSettings.updateMirrorUrl,
     updateOwner: env.AIGC_STUDIO_UPDATE_OWNER === 'electron' ? 'electron' : 'local',
     updateAllowInsecure: env.AIGC_STUDIO_UPDATE_DEV === '1',
+    // 开发态（AIGC_STUDIO_DEV=1）只写本地账本，不向生产 D1 上报匿名遥测：
+    // 本机会产生大量重复的 app_launch / 失败样本，污染真实用户分布。
+    telemetryEnabled: !devMode,
   }
   // 工作区切换后刷新 runtime.json：MCP 等外部进程按该文件里的 workspace 读图。
   // HTTP 服务尚未监听时（启动早期）跳过；切换路由只会在监听成功后可用。

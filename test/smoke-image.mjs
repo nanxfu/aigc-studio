@@ -63,6 +63,8 @@ function runElectronSmoke({ dataDir, workspace, capturePath }) {
     env.AIGC_STUDIO_DATA_DIR = dataDir
     env.AIGC_STUDIO_WORKSPACE = workspace
     env.AIGC_STUDIO_WEB_DIST = WEB_DIST
+    // 冒烟会以打包态启动真实客户端：不写生产遥测库。
+    env.AIGC_STUDIO_TELEMETRY_DISABLED = '1'
     // Electron 生产形态：不让窗口走 Vite dev-server。
     delete env.VITE_DEV_SERVER_URL
     delete env.AIGC_STUDIO_PORT

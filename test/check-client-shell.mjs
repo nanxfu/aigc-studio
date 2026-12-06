@@ -2883,8 +2883,8 @@ await check('渲染：仅创作视图显示模型卡；工坊借用会话在顶�
     })
     assert.equal(countByClass(workshop, 'ofs-model-wrap'), 0)
     const pill = findNodes(workshop, (node) => node.type === 'button' && node.props?.className?.includes('ofs-compute'))[0]
-    assert.ok(collectText(pill).join('').includes('工坊借用 · Kaggle'))
-    assert.ok(collectText(workshop).join('').includes('工坊任务正在使用此 GPU 会话'))
+    assert.ok(collectText(pill).join('').includes('任务借用 · Kaggle'))
+    assert.ok(collectText(workshop).join('').includes('工坊或 3D 任务正在使用此 GPU 会话'))
     const computePopover = nodesByClass(workshop, 'ofs-compute-popover')[0]
     const switches = nodesByClass(computePopover, 'ofs-compute-switch-grid')[0]
     assert.ok(switches)

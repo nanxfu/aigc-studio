@@ -274,12 +274,15 @@ await check('视频工作台：左栏显示 21:9 画幅与首尾帧标记、直�
   const creationMenu = nodesByClassToken(openedTree, 'ofs-creation-menu')[0]
   assert.ok(creationMenu, '创作菜单应展开')
   const modeItems = findNodes(creationMenu, (node) => node.props?.role === 'menuitemradio')
-  assert.equal(modeItems.length, 2, '当前可用图片和视频类型都应出现')
+  assert.equal(modeItems.length, 3, '创作入口应包含图片、视频与 3D 三种类型')
   assert.equal(modeItems[0].props['aria-checked'], true, '当前图片类型应有选中状态')
   modeItems[1].props.onClick()
   await client.rerenderRaw()
   assert.deepEqual(switched, ['video'])
   assert.deepEqual(views, ['studio'])
+  modeItems[2].props.onClick()
+  await client.rerenderRaw()
+  assert.deepEqual(switched, ['video', 'mesh3d'])
   client.unmount()
 
   // 4.2 左栏视频表单：显示 21:9、无自定义像素宽高、视频规格默认直接展开、首尾帧带角标与对调且过滤视频作品

@@ -2973,13 +2973,7 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
   .ofs-local-models-dir-row { flex-wrap: wrap; }
   .ofs-local-models-dir-row .ofs-settings-input { flex-basis: 100%; }
   .ofs-update-overview { gap: 10px; }
-  .ofs-shelf-overview { flex-wrap: wrap; }
-  .ofs-shelf-overview-stats { flex: 1 1 100%; justify-content: space-between; padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--ofs-hairline); }
-  .ofs-shelf-stat { align-items: flex-start; }
-  .ofs-shelf-body { padding-left: 0; }
-  .ofs-aux-progress,
-  .ofs-aux-ready,
-  .ofs-local-model-foot { padding-left: 0; }
+  .ofs-local-model-download { grid-template-columns: minmax(0, 1fr); gap: 5px; }
 }
 
 /* 本机算力画像与显卡天梯面板 */

@@ -5,7 +5,8 @@
  *  - 只发白名单事件与扁平脱敏属性（绝不传 prompt、图片、本地路径、API Key 或 IP）；
  *  - 默认开启，用户在设置中关闭后立即停止上报（每次 track 实时读取 appConfig）；
  *  - 异步 fire-and-forget，超时 3 秒即放弃，任何网络/解析异常静默吞掉；
- *  - 单元测试与 devEndpoint 替身环境默认禁用网络发送，避免产生测试脏数据。
+ *  - 开发态（AIGC_STUDIO_DEV=1）、单元测试与 devEndpoint 替身环境默认禁用网络发送，
+ *    避免把本机调试流量写进生产 D1（本地 runs.jsonl 账本不受影响）。
  */
 
 import { join, sep } from 'node:path'
@@ -47,6 +48,11 @@ function isTestProcess() {
   if (process.env.NODE_ENV === 'test') return true
   const entry = String(process.argv[1] || '')
   return entry.includes(TEST_PATH_SEGMENT) || entry.includes('/test/')
+}
+
+/** 开发态判定：与 server/standalone.js 的 AIGC_STUDIO_DEV 语义保持一致。 */
+function isDevProcess() {
+  return /^(1|true|yes|on)$/i.test(String(process.env.AIGC_STUDIO_DEV ?? '').trim())
 }
 
 function cleanText(value, maxLen) {
@@ -103,12 +109,14 @@ export function createTelemetry({
   sender = null,
 } = {}) {
   const envDisabled = process.env.AIGC_STUDIO_TELEMETRY_DISABLED === '1'
+  const devDisabled = isDevProcess()
   const envEndpoint = cleanText(String(process.env.AIGC_STUDIO_TELEMETRY_ENDPOINT || ''), 240)
   const targetEndpoint = cleanText(String(endpoint || ''), 240) || envEndpoint || DEFAULT_TELEMETRY_ENDPOINT
   const explicitTransport = Boolean(sender || endpoint || envEndpoint)
   const globallyEnabled =
     enabled !== false
     && !envDisabled
+    && !devDisabled
     && (explicitTransport || (Boolean(appConfig) && !isTestProcess()))
 
   const inflight = new Set()

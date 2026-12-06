@@ -191,9 +191,7 @@ export function deriveWorkloadProfile(presetOrId, variantOrId = null, { imageGb 
         : null
 
   const pipeline =
-    variant?.pipeline && typeof variant.pipeline === 'object'
-      ? variant.pipeline
-      : preset?.pipeline
+    variant?.pipeline && typeof variant.pipeline === 'object' ? variant.pipeline : preset?.pipeline
   const peakMb = finiteOf(
     variant?.peakVramMb ?? preset?.peakVramMb ?? preset?.measured?.peakVramMb,
     0,
@@ -232,7 +230,7 @@ export function resolveWorkloadProfile({
   workloadId = '',
   imageGb = 3.16,
 } = {}) {
-  if (typeof workloadId === 'string' && Object.prototype.hasOwnProperty.call(VAST_WORKLOAD_PROFILES, workloadId)) {
+  if (typeof workloadId === 'string' && Object.hasOwn(VAST_WORKLOAD_PROFILES, workloadId)) {
     return VAST_WORKLOAD_PROFILES[workloadId]
   }
   if (typeof presetId === 'string' && presetId.trim()) {
@@ -244,10 +242,10 @@ export function resolveWorkloadProfile({
 
 /** 规范化用户设置参数，防止非法值破坏选机逻辑。 */
 export function normalizeSelectorOptions(raw = {}) {
-  const preference = Object.prototype.hasOwnProperty.call(VAST_PREFERENCE_PRESETS, raw.preference)
+  const preference = Object.hasOwn(VAST_PREFERENCE_PRESETS, raw.preference)
     ? raw.preference
     : VAST_SELECTOR_DEFAULTS.preference
-  const sessionMode = Object.prototype.hasOwnProperty.call(VAST_SESSION_MODES, raw.sessionMode)
+  const sessionMode = Object.hasOwn(VAST_SESSION_MODES, raw.sessionMode)
     ? raw.sessionMode
     : VAST_SELECTOR_DEFAULTS.sessionMode
   const budgetRaw = raw.maxHourlyBudget
@@ -406,7 +404,9 @@ export function estimateOfferSession(offer, workload, opts) {
   const stoppedStoragePerHour = (storageCostPerGbMonth * workload.diskGb) / 730
   const rebuildOverheadCost = downloadCost + (coldStartSec / 3600) * dphTotal
   const stopBreakevenHours =
-    stoppedStoragePerHour > 0 ? rebuildOverheadCost / stoppedStoragePerHour : Number.POSITIVE_INFINITY
+    stoppedStoragePerHour > 0
+      ? rebuildOverheadCost / stoppedStoragePerHour
+      : Number.POSITIVE_INFINITY
 
   const avoidsCpuOffload = workload.prefer48GbNoOffload === true && vramGb >= 40
 

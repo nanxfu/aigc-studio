@@ -31,10 +31,11 @@
 
 import React from 'react'
 
-import { MESH3D, SETTINGS, WORKSHOP } from '../../shared/contract.js'
+import { MESH3D, WORKSHOP } from '../../shared/contract.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-ui.js'
 import { fetchLocalHardware } from '../api/localModels.js'
-import { importImageFile, saveSettings, stopSession as stopSessionRequest, submitGenerate } from '../api/resources.js'
+import { importImageFile, submitGenerate } from '../api/resources.js'
+import { shrinkDataUrlToEdge } from '../logic/mesh3dForm.js'
 import { submitWorkshopOp } from '../api/workshop.js'
 import { useStudioHostState } from './HostStateContext.js'
 import { getLanguage, translator } from '../i18n.js'
@@ -63,7 +64,7 @@ import { accountStatusOf } from '../logic/probe.js'
 import { pendingJobsOf, stateJobs } from '../logic/jobs.js'
 import { modePresetCandidateOf, providerNameKeyOf, variantRequestOf } from '../logic/preset.js'
 import { referenceItemOf, referenceListOf, referencePathsOf, referenceUrlOf, supportsReferenceOf } from '../logic/reference.js'
-import { pixelsFromDepth } from '../logic/depthFx.js'
+import { pixelsFromDepth, resizePixels } from '../logic/depthFx.js'
 import { pixelsToDataUrl } from './workshop/pixels.js'
 import { controlFeatureEnabled, supportsControlNetOf } from '../logic/control.js'
 import { readStudioDrafts, readStudioSession, writeStudioDrafts, writeStudioSession } from './sessionSnapshot.js'
@@ -78,6 +79,9 @@ import { autoSwitchProviderOf } from '../logic/providerSelection.js'
 import { runConditionsOf } from '../logic/runConditions.js'
 import { resolveWorkshopCloudProvider } from '../../shared/workshop-compute.js'
 import { readSavedModePreset, useStudioForm } from './hooks/useStudioForm.js'
+import { runLocalCutout } from '../logic/localCutout.js'
+import { imageUrlToDataUrl } from './workshop/pixels.js'
+import { mesh3dRemoteCapabilities, mesh3dModelGate, mesh3dModelOf } from '../logic/mesh3dForm.js'
 import { useStudioUi } from './hooks/useStudioUi.js'
 import { useWorkLibrary } from './hooks/useWorkLibrary.js'
 
@@ -152,7 +156,7 @@ export function useStudio(props) {
   // 应用重启后 sessionStorage 为空，再退回 localStorage 里只存草稿的长期快照。
   const savedSession = React.useMemo(() => readStudioSession() || readStudioDrafts(), [])
   const hasExplicitView = Boolean(props && (props.view === 'gallery' || props.view === 'studio' || props.view === 'workshop'))
-  const hasExplicitPanel = Boolean(props && (props.panelMode === 'chat' || props.panelMode === 'form'))
+  const hasExplicitPanel = Boolean(props && (props.panelMode === 'chat' || props.panelMode === 'form' || props.panelMode === 'mesh3d'))
   const hasExplicitWorkspace = Boolean(props && (props.workspaceMode === 'work' || props.workspaceMode === 'new_draft'))
 
   // 预览与测试用的初始值在组合层解析，域 hook 只接收结果。
@@ -164,7 +168,7 @@ export function useStudio(props) {
     : (savedView === 'gallery' || savedView === 'workshop' ? savedView : 'studio')
   const initialPanelMode = hasExplicitPanel
     ? props.panelMode
-    : (savedSession && savedSession.panelMode === 'chat' ? 'chat' : 'form')
+    : (savedSession && ['chat', 'mesh3d'].includes(savedSession.panelMode) ? savedSession.panelMode : 'form')
   const initialWorkspaceMode = hasExplicitWorkspace
     ? props.workspaceMode
     : (savedSession && savedSession.workspaceMode === 'work' ? 'work' : 'new_draft')
@@ -247,9 +251,6 @@ export function useStudio(props) {
   if (state?.privateWorker?.endpointUrl) configuredProviderSet.add('private-worker')
   if (state?.localGpu?.ok) configuredProviderSet.add('local-gpu')
   const workshopCloudProvider = resolveWorkshopCloudProvider({
-    preference: state?.settings?.workshopCloudProvider,
-    preferenceSelected: Boolean(state?.settings?.workshopCloudProvider),
-    preferSession: true,
     session: control.session,
     provider,
     configuredProviders: [...configuredProviderSet],
@@ -469,9 +470,22 @@ export function useStudio(props) {
     // 表单先托管旧内容；新画布不改变用户正在使用的输入方式。
     imageTool.closeTool()
     form.newCreation()
+    // 3D 查看态没有可复用的 3D 画布参数：新建回到表单；普通表单 / 助手保持原面板。
+    if (ui.panelMode === 'mesh3d') ui.setPanelMode('form')
     library.newDraft()
     ui.setCompareOpen(false)
     ui.setView('studio')
+  }
+
+  /** 3D 查看态的「新建创作」：保留 3D 模式，清空源图与输入，落在新的 3D 画布。 */
+  function newMesh3dCreation() {
+    imageTool.closeTool()
+    form.newCreation()
+    library.newDraft()
+    ui.setCompareOpen(false)
+    ui.setView('studio')
+    ui.setPanelMode('mesh3d')
+    return true
   }
   const formView = { ...form, newCreation: newDraft }
 
@@ -573,8 +587,16 @@ export function useStudio(props) {
   }
 
   function switchCreationMode(targetMode) {
-    const mode = targetMode === 'video' ? 'video' : 'image'
+    const mode = targetMode === 'video' ? 'video' : targetMode === 'mesh3d' ? 'mesh3d' : 'image'
     ui.setView('studio')
+    if (mode === 'mesh3d') {
+      ui.setPanelMode('mesh3d')
+      ui.setZoom(false)
+      ui.setCompareOpen(false)
+      return true
+    }
+    // 从 3D 回到图片 / 视频时才退出 3D 面板；普通表单 ↔ 助手切换保持原面板。
+    if (ui.panelMode === 'mesh3d') ui.setPanelMode('form')
     if (form.creationMode === mode) return false
     const targetPreset = modePresetCandidateOf(presets, mode, {
       rememberedId: readSavedModePreset(mode),
@@ -917,18 +939,6 @@ export function useStudio(props) {
     session: control.session,
     workshopCloudProvider,
     workshopConfiguredProviders,
-    workshopCloudProviderPreference: state?.settings?.workshopCloudProvider || '',
-    setWorkshopCloudProvider: async (target) => {
-      const value = target || null
-      if (value !== null && !['kaggle', 'colab', 'salad', 'private-worker'].includes(value)) return false
-      const result = await alive(saveSettings({ workshopCloudProvider: value || '' }))
-      if (!result?.ok) {
-        if (result) ui.fail(result.code, result.message)
-        return false
-      }
-      await host.refresh()
-      return true
-    },
     switchProvider,
     imageApi: (state && state.imageApi) || null,
     salad: (state && state.salad) || null,
@@ -1341,6 +1351,9 @@ export function useStudio(props) {
     imageTool.closeTool()
     ui.setCompareOpen(false)
     library.selectImage(target)
+    // 查看 3D 产物时留在 3D 提示态；看回 2D 作品则退出 3D 表单，避免「图片预览 + 3D 表单」错配。
+    if (target.image.mediaType === 'mesh3d') ui.setPanelMode('mesh3d')
+    else if (ui.panelMode === 'mesh3d') ui.setPanelMode('form')
     // 点击作品即视为查看了对应队列项：优先用 item.jobId，缺失时按产物路径兜底。
     dismissFinishedJobsForEntry(target)
     recallTarget(target)
@@ -1570,6 +1583,7 @@ export function useStudio(props) {
    *   （没有选中时进入空工坊，侧栏可从最近作品里挑）。
    */
   function openWorkshop(entry, initialTool = '', launchOptions = {}) {
+    if (initialTool === 'mesh3d') return openMesh3dCreation(entry)
     const candidate = entry && entry.image && !['video', 'mesh3d'].includes(entry.image.mediaType)
       ? entry
       : (library.workspaceMode === 'work' && library.selected && library.selected.image && !['video', 'mesh3d'].includes(library.selected.image.mediaType)
@@ -1580,7 +1594,7 @@ export function useStudio(props) {
     if (ui.view !== 'workshop' || entry?.image) setWorkshopEntry(candidate)
     setWorkshopLaunchOptions(launchOptions)
     // 只有显式指定目标工具时才锁定初始工具；普通切进工坊留空，交给工坊 Jev 感知层决定默认工具。
-    setWorkshopInitialTool(typeof initialTool === 'string' && (WORKSHOP.tools.includes(initialTool) || initialTool === 'mesh3d') ? initialTool : '')
+    setWorkshopInitialTool(typeof initialTool === 'string' && WORKSHOP.tools.includes(initialTool) ? initialTool : '')
     ui.setView('workshop')
     ui.setZoom(false)
     ui.setCompareOpen(false)
@@ -1590,6 +1604,78 @@ export function useStudio(props) {
   /** 从工坊返回创作页（作品与参数焦点保持不变，由用户自己点胶片条切换）。 */
   function closeWorkshop() {
     ui.setView('studio')
+  }
+
+  /**
+   * 原地进入创作台 3D 模式（图生 3D）。
+   *
+   * 舞台动作坞与作品库都走这里：先把当前未提交草稿托管，再把源图写入 3D 表单的
+   * 单图槽；不切换视图、不打开工坊。源图沿用 `references` 槽位，提交时只取第一张。
+   */
+  function openMesh3dCreation(entry = null) {
+    const candidate = entry && entry.image && !['video', 'mesh3d'].includes(entry.image.mediaType)
+      ? entry
+      : (library.workspaceMode === 'work' && library.selected && library.selected.image
+        && !['video', 'mesh3d'].includes(library.selected.image.mediaType)
+        ? library.selected
+        : null)
+    imageTool.closeTool()
+    ui.setCompareOpen(false)
+    ui.setZoom(false)
+    ui.setView('studio')
+    ui.setPanelMode('mesh3d')
+    if (candidate) {
+      if (form.dirty || form.draftEditing) form.parkDraft()
+      form.patchForm({ references: candidate.image ? [candidate.image] : [] })
+    }
+    return true
+  }
+
+  /** 3D 源图槽：单图替换（先清空再写入，避免 2D 参考图槽的历史项混入）。 */
+  function setMesh3dSource(value) {
+    const item = referenceItemOf(value)
+    form.patchForm({ references: item ? [item] : [] })
+    return Boolean(item)
+  }
+
+  /** 3D 源图槽只保留第一张：上传动作可能把多张追加进 2D 参考槽，这里统一裁到 1 张。 */
+  function clearMesh3dExtraReferences() {
+    const list = referenceListOf(form.currentForm().references)
+    if (list.length <= 1) return false
+    // 上传动作把新图追加在末尾：3D 槽位要保留刚选中的那张，而不是旧源图。
+    form.patchForm({ references: [list[list.length - 1]] })
+    return true
+  }
+
+  /**
+   * 3D 源图预处理：已有透明 Alpha 时直接编码为 PNG 复用；关闭自动去背时按原图缩放编码；
+   * 其余情况交给 `runMesh3d` 走本机 rmbg。
+   *
+   * @returns {Promise<{ok: boolean, imageB64: string, sourcePath: string}>}
+   */
+  async function prepareMesh3dSource({ source, pixels, autoCutout = true } = {}) {
+    const path = source?.path || ''
+    if (!path) return { ok: false, imageB64: '', sourcePath: '' }
+    if (pixels?.data && autoCutout !== true) {
+      const resized = resizePixels(pixels, MESH3D.maxInputEdge)
+      const imageB64 = resized ? pixelsToDataUrl(resized) : ''
+      return { ok: Boolean(imageB64), imageB64, sourcePath: path }
+    }
+    if (pixels?.data) {
+      let transparent = false
+      let visible = false
+      for (let index = 3; index < pixels.data.length; index += 4) {
+        if (pixels.data[index] < 255) transparent = true
+        if (pixels.data[index] > 0) visible = true
+        if (transparent && visible) break
+      }
+      if (transparent && visible) {
+        const resized = resizePixels(pixels, MESH3D.maxInputEdge)
+        const imageB64 = resized ? pixelsToDataUrl(resized) : ''
+        return { ok: Boolean(imageB64), imageB64, sourcePath: path }
+      }
+    }
+    return { ok: false, imageB64: '', sourcePath: path }
   }
 
   /**
@@ -1642,7 +1728,7 @@ export function useStudio(props) {
     return true
   }
 
-  async function runMesh3d({ sourcePath, imageB64, targetFaces, model, texture }) {
+  async function runMesh3d({ sourcePath, imageB64, targetFaces, model, texture, autoCutout }) {
     if (workshopLockRef.current) return { ok: false, message: t('studio.mesh3d.submitting') }
     workshopLockRef.current = true
     setMesh3dError('')
@@ -1651,10 +1737,41 @@ export function useStudio(props) {
       const creationProvider = await waitForProvider()
       if (!creationProvider) return { ok: false, code: 'provider_save_failed' }
       const selectedModel = typeof model === 'string' && model.trim() ? model.trim() : MESH3D.defaultModel
+      const modelSpec = mesh3dModelOf(selectedModel)
+      const gate = mesh3dModelGate({
+        model: modelSpec,
+        capabilities: mesh3dRemoteCapabilities({ ...compute, session: control.session }),
+      })
+      if (!gate.ok && ['modelUnsupported', 'pbrUnsupported'].includes(gate.reason)) {
+        return { ok: false, code: 'preflight', preflight: gate, message: t(`studio.mesh3d.${gate.reason}`) }
+      }
+      let preparedB64 = typeof imageB64 === 'string' ? imageB64.trim() : ''
+      let preparedPath = typeof sourcePath === 'string' ? sourcePath.trim() : ''
+      if (!preparedB64 && preparedPath) {
+        // 显式参数优先：源图已带透明前景时调用方会传 false，避免对已抠图的图再跑一次 rmbg。
+        const useCutout = typeof autoCutout === 'boolean' ? autoCutout : form.form.mesh3dAutoCutout !== false
+        const url = referenceUrlOf(preparedPath)
+        if (useCutout) {
+          const cutout = await alive(runLocalCutout({ sourceUrl: url }))
+          if (cutout?.data) {
+            // rmbg 按原图分辨率返回：先等比缩到契约长边 1024 再提交，避免 Host 体积 / 边长拦截。
+            preparedB64 = await alive(shrinkDataUrlToEdge(cutout.data, MESH3D.maxInputEdge)) || ''
+          } else {
+            preparedB64 = await alive(imageUrlToDataUrl(url, { maxEdge: MESH3D.maxInputEdge })) || ''
+          }
+        } else {
+          preparedB64 = await alive(imageUrlToDataUrl(url, { maxEdge: MESH3D.maxInputEdge })) || ''
+        }
+        if (!preparedB64) {
+          setMesh3dError(t('studio.mesh3d.autoCutoutFailed'))
+          return { ok: false, code: 'auto_cutout_failed', message: t('studio.mesh3d.autoCutoutFailed') }
+        }
+      }
       const result = await alive(submitGenerate({ tool: MESH3D.op,
         provider: creationProvider,
-        ...(state?.settings?.workshopCloudProvider ? { workshopCloudProvider: state.settings.workshopCloudProvider } : {}),
-        reference: { image_b64: imageB64, sourcePath },
+        reference: preparedB64
+          ? { image_b64: preparedB64, sourcePath: preparedPath || undefined }
+          : { path: preparedPath },
         mesh3d: { model: selectedModel, targetFaces, texture: texture === true } }))
       if (!result?.ok) return result
       trackQueueJob(result.data.id)
@@ -1673,7 +1790,7 @@ export function useStudio(props) {
     setMesh3dJobId('')
     if (job.status === 'done') {
       library.loadHistory?.()
-      if (ui.view === 'workshop' && workshopFocusRef.current === mesh3dSourceRef.current) reviewJob(job)
+      if (ui.panelMode === 'mesh3d' || (ui.view === 'workshop' && workshopFocusRef.current === mesh3dSourceRef.current)) reviewJob(job)
     } else if (job.status === 'failed') {
       setMesh3dError(job.error?.message || t('studio.mesh3d.submitFailed'))
       ui.fail(job.error?.code, job.error?.message)
@@ -1712,9 +1829,6 @@ export function useStudio(props) {
         op,
         path,
         provider: targetProvider,
-        ...(!localExecution && state?.settings?.workshopCloudProvider
-          ? { workshopCloudProvider: state.settings.workshopCloudProvider }
-          : {}),
       }
       if (['local', 'cloud'].includes(payload.execution)) request.execution = payload.execution
       if (typeof payload.model === 'string' && payload.model.trim()) request.model = payload.model.trim()
@@ -2176,6 +2290,11 @@ export function useStudio(props) {
     workshopSaved,
     runWorkshopOp,
     runMesh3d,
+    openMesh3dCreation,
+    newMesh3dCreation,
+    setMesh3dSource,
+    prepareMesh3dSource,
+    clearMesh3dExtraReferences,
     setWorkshopFocus: (path) => { workshopFocusRef.current = path },
   }
   const callAction = React.useCallback((name, args) => {
@@ -2224,6 +2343,11 @@ export function useStudio(props) {
       workshopSaved: fn('workshopSaved'),
       runWorkshopOp: fn('runWorkshopOp'),
       runMesh3d: fn('runMesh3d'),
+      openMesh3dCreation: fn('openMesh3dCreation'),
+      newMesh3dCreation: fn('newMesh3dCreation'),
+      setMesh3dSource: fn('setMesh3dSource'),
+      prepareMesh3dSource: fn('prepareMesh3dSource'),
+      clearMesh3dExtraReferences: fn('clearMesh3dExtraReferences'),
       workshopEntry,
       workshopInitialTool,
       workshopLaunchOptions,

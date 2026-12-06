@@ -39,7 +39,11 @@ function rangeKeyOf(range) {
  * }} props
  */
 export function SettingsStatsSection({
-  t, telemetryEnabled = true, onOpenWide = null, onView = null, refreshKey = 0,
+  t,
+  telemetryEnabled = true,
+  onOpenWide = null,
+  onView = null,
+  refreshKey = 0,
 }) {
   const [range, setRange] = React.useState('30d')
   const [provider, setProvider] = React.useState('')
@@ -64,7 +68,9 @@ export function SettingsStatsSection({
       }
       setSummary(null)
       // 路由缺失（旧 Host）与真实读取失败分开提示。
-      setStatus(result?.code === 'route_missing' || result?.status === 404 ? 'unsupported' : 'error')
+      setStatus(
+        result?.code === 'route_missing' || result?.status === 404 ? 'unsupported' : 'error',
+      )
       setError({ code: result?.code || 'internal_error', message: result?.message || '' })
     })
     return () => {
@@ -97,7 +103,11 @@ export function SettingsStatsSection({
   const trendPoints = React.useMemo(() => trendPointsOf(summary?.dailyTrend, 45), [summary])
   const rankRows = React.useMemo(() => rankRowsOf(summary, 5), [summary])
   const errorRows = React.useMemo(
-    () => errorRowsOf(summary?.errorDistribution).map((row) => ({ ...row, label: t(errorKeyOf(row.errorCode)) })),
+    () =>
+      errorRowsOf(summary?.errorDistribution).map((row) => ({
+        ...row,
+        label: t(errorKeyOf(row.errorCode)),
+      })),
     [summary, t],
   )
 
@@ -134,7 +144,9 @@ export function SettingsStatsSection({
             >
               <option value="">{t('settings.stats.filterAll')}</option>
               {providerOptions.map((option) => (
-                <option key={option.id} value={option.id}>{providerLabelOf(option.id)}</option>
+                <option key={option.id} value={option.id}>
+                  {providerLabelOf(option.id)}
+                </option>
               ))}
             </select>
           ) : null}
@@ -146,8 +158,12 @@ export function SettingsStatsSection({
         </div>
       </div>
 
-      {status === 'loading' ? <p className="ofs-settings-note">{t('settings.stats.loading')}</p> : null}
-      {status === 'unsupported' ? <p className="ofs-settings-note">{t('settings.stats.disabled')}</p> : null}
+      {status === 'loading' ? (
+        <p className="ofs-settings-note">{t('settings.stats.loading')}</p>
+      ) : null}
+      {status === 'unsupported' ? (
+        <p className="ofs-settings-note">{t('settings.stats.disabled')}</p>
+      ) : null}
       {status === 'error' ? (
         <div className="ofs-settings-error-state">
           <p className="ofs-settings-error" role="alert">
@@ -174,7 +190,9 @@ export function SettingsStatsSection({
               <span className="ofs-stats-kpi-label">{t('settings.stats.kpi.runs')}</span>
               <span className="ofs-stats-kpi-value">
                 {kpis.runs ?? 0}
-                <small>{t('settings.stats.kpi.successRate')} {formatPercent(kpis.successRate)}</small>
+                <small>
+                  {t('settings.stats.kpi.successRate')} {formatPercent(kpis.successRate)}
+                </small>
               </span>
               <span className={`ofs-stats-kpi-sub ${failureTone(kpis)}`}>
                 {t('settings.stats.kpi.failed')
@@ -208,14 +226,16 @@ export function SettingsStatsSection({
             <div className="ofs-stats-kpi">
               <span className="ofs-stats-kpi-label">{t('settings.stats.kpi.top')}</span>
               <span className="ofs-stats-kpi-value is-text">
-                {kpis.topProvider ? providerLabelOf(kpis.topProvider) : t('settings.stats.kpi.topEmpty')}
+                {kpis.topProvider
+                  ? providerLabelOf(kpis.topProvider)
+                  : t('settings.stats.kpi.topEmpty')}
               </span>
               <span className="ofs-stats-kpi-sub">
                 {kpis.topPresetId
                   ? t('settings.stats.kpi.topSub')
-                    .replace('{provider}', providerLabelOf(kpis.topProvider))
-                    .replace('{preset}', presetLabelOf(kpis.topPresetId))
-                    .replace('{runs}', String(kpis.topPresetRuns ?? 0))
+                      .replace('{provider}', providerLabelOf(kpis.topProvider))
+                      .replace('{preset}', presetLabelOf(kpis.topPresetId))
+                      .replace('{runs}', String(kpis.topPresetRuns ?? 0))
                   : formatBytes(summary?.fileSizeBytes)}
               </span>
             </div>
@@ -233,7 +253,8 @@ export function SettingsStatsSection({
             <div className="ofs-stats-card-head">
               <h4 className="ofs-stats-card-title">{t('settings.stats.trend.title')}</h4>
               <span className="ofs-stats-card-hint">
-                {t('settings.stats.trend.ok')} / {t('settings.stats.trend.fail')} / {t('settings.stats.trend.median')}
+                {t('settings.stats.trend.ok')} / {t('settings.stats.trend.fail')} /{' '}
+                {t('settings.stats.trend.median')}
               </span>
             </div>
             <StatsTrendChart points={trendPoints} t={t} />
@@ -272,11 +293,15 @@ export function SettingsStatsSection({
                     {rankRows.map((row) => (
                       <tr key={`${row.provider}|${row.presetId}`}>
                         <td className="is-strong">{providerLabelOf(row.provider)}</td>
-                        <td className="is-model" title={row.presetId}>{presetLabelOf(row.presetId)}</td>
+                        <td className="is-model" title={row.presetId}>
+                          {presetLabelOf(row.presetId)}
+                        </td>
                         <td>{row.runs}</td>
                         <td className="is-strong">{formatDurationMs(row.p50TotalMs)}</td>
                         <td>{formatPercent(row.coldRate)}</td>
-                        <td className={rateTone(row.successRate)}>{formatPercent(row.successRate)}</td>
+                        <td className={rateTone(row.successRate)}>
+                          {formatPercent(row.successRate)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

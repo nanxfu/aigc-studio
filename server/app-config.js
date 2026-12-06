@@ -116,6 +116,9 @@ export function createAppConfig(options = {}) {
   const defaultLang = normalizeUiLang(options.defaultLang) ?? 'zh'
   const root = resolve(options.dataDir ?? defaultDataDir())
   const secretKey = parseCredentialKey(options.credentialKey ?? process.env.AIGC_STUDIO_CREDENTIAL_KEY)
+  // 运行形态决定匿名遥测是否真的会出站（开发态 / 测试 / 显式禁用）。
+  // 只影响「生效状态」的展示，不写回用户偏好：用户开关保持不变。
+  const telemetryUploadSuppressed = options.telemetryUploadSuppressed === true
   const configPath = join(root, CONFIG_FILE)
   const credentialsDir = join(root, CREDENTIALS_DIR)
   const llmCredentialsPath = join(credentialsDir, LLM_CREDENTIALS_FILE)
@@ -671,7 +674,11 @@ export function createAppConfig(options = {}) {
           configured: normalized.configured,
         },
         update: { ...state.update },
-        telemetry: { enabled: state.telemetry.enabled !== false },
+        telemetry: {
+          enabled: state.telemetry.enabled !== false,
+          // 生效状态：偏好开启但运行形态不上报时（开发态 / 测试）为 false。
+          active: state.telemetry.enabled !== false && !telemetryUploadSuppressed,
+        },
         worker: workerView(),
         // 商业生图 API：只回服务商 / 模型 / 端点与「是否已配置 Key」，不回 Key 原文。
         imageApi: api.publicImageView(),

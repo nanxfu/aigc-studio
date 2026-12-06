@@ -333,8 +333,10 @@ export function videoRatioDimensions(ratio, resolution = '768p') {
   return { width: even(shortEdge), height: even(shortEdge / ratioValue) }
 }
 
-/** 归一化当前创作模式（'image' | 'video'）。 */
+/** 归一化当前创作模式（'image' | 'video' | 'mesh3d'）。 */
 export function creationModeOf(preset, form) {
+  if (form && form.mediaType === 'mesh3d') return 'mesh3d'
+  if (preset && (preset.mediaType === 'mesh3d' || preset.category === 'mesh3d')) return 'mesh3d'
   if (preset && preset.mediaType === 'video') return 'video'
   if (form && form.mediaType === 'video') return 'video'
   return 'image'
@@ -343,7 +345,11 @@ export function creationModeOf(preset, form) {
 /** 切换创作模式时挑选目标预设：优先记住的 id → 当前算力来源可用的非专有模型 → 同模态兜底。 */
 export function modePresetCandidateOf(presets, targetMode, { rememberedId = '', defaultPreset = '', provider = '' } = {}) {
   const list = Array.isArray(presets) ? presets.filter((item) => item && item.id && !inpaintOnlyOf(item)) : []
-  const isTarget = (item) => (targetMode === 'video' ? item.mediaType === 'video' : item.mediaType !== 'video')
+  const isTarget = (item) => {
+    if (targetMode === 'mesh3d') return item.mediaType === 'mesh3d' || item.category === 'mesh3d'
+    if (targetMode === 'video') return item.mediaType === 'video'
+    return item.mediaType !== 'video' && item.mediaType !== 'mesh3d'
+  }
   const pool = list.filter(isTarget)
   if (pool.length === 0) return null
   if (rememberedId) {

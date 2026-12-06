@@ -84,6 +84,8 @@ function startServer({ port, dataDir, workspace, webDist }) {
       AIGC_STUDIO_DEV: '0',
       // 不让子进程继承宿主的调试/测试开关。
       AIGC_STUDIO_HOSTED: '',
+      // 测试进程是「生产形态」但没有真实用户，禁止写入生产遥测库。
+      AIGC_STUDIO_TELEMETRY_DISABLED: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

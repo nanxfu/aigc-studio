@@ -173,7 +173,7 @@ await check('工坊页：单行顶栏分栏平铺 / 侧栏 / 画布 / 参数 / �
         'ofs-workshop': 1,
         // 顶栏只有工具胶囊这一行：三个领域各一枚独立胶囊，八个工具一次平铺。
         'ofs-workshop-head': 1,
-        'ofs-workshop-tool': WORKSHOP.tools.length + 1,
+        'ofs-workshop-tool': WORKSHOP.tools.length,
         'ofs-workshop-cluster': 3,
         'ofs-workshop-cluster-label': 3,
         'ofs-workshop-cluster-thumb': 3,
@@ -220,11 +220,11 @@ await check('工坊页：单行顶栏分栏平铺 / 侧栏 / 画布 / 参数 / �
     const tools = nodesByClass(tree, 'ofs-workshop-tool')
     assert.deepEqual(
       tools.map((node) => node.props['data-tool']),
-      ['cutout', 'vectorize', 'tile', 'pixel-snap', 'sprite-slice', 'pbr', 'mesh3d', 'depth-fx', 'relight'],
+      ['cutout', 'vectorize', 'tile', 'pixel-snap', 'sprite-slice', 'pbr', 'depth-fx', 'relight'],
       '工具按「平面与提取 → 游戏与 3D → 光影与空间」顺序平铺',
     )
     assert.equal(countByClass(clusters[0], 'ofs-workshop-tool'), 3, '平面与提取胶囊装三个工具')
-    assert.equal(countByClass(clusters[1], 'ofs-workshop-tool'), 4, '游戏与 3D 胶囊装四个入口（3D 任务不增加 WORKSHOP.tools）')
+    assert.equal(countByClass(clusters[1], 'ofs-workshop-tool'), 3, '游戏与 3D 胶囊只保留 2D 资产工具')
     assert.equal(countByClass(clusters[2], 'ofs-workshop-tool'), 2, '光影与空间胶囊装两个工具')
     assert.ok(
       tools.every((node) => node.props['data-thumb-key'] === node.props['data-tool']),
@@ -352,7 +352,7 @@ await check('顶栏：创作 / 工坊 / 作品库三段，工坊进入 workshop 
     const menu = nodesByClass(opened, 'ofs-creation-menu')[0]
     assert.ok(menu, '创作类型菜单应展开')
     const items = findNodes(menu, (node) => node.props && node.props.role === 'menuitemradio')
-    assert.equal(items.length, 2, '图片与视频两种创作类型')
+    assert.equal(items.length, 3, '图片、视频与 3D 三种创作类型')
     items[1].props.onClick()
     assert.deepEqual(switched, ['video'], '切换到视频类型')
     assert.deepEqual(views, ['workshop', 'studio'], '选创作类型会回到创作页')
@@ -1068,7 +1068,7 @@ await check('静默感知：完整画作首屏落在抹除背景，画布顶边�
     assert.equal(countByClass(tree, 'ofs-workshop-scene'), 0, '不再渲染通栏场景卡片')
     assert.equal(countByClass(tree, 'ofs-workshop-scene-chip'), 0, '不再渲染 6 枚场景芯片')
     // 八个工具一次平铺，没有任何折叠开关。
-    assert.equal(countByClass(tree, 'ofs-workshop-tool'), WORKSHOP.tools.length + 1)
+    assert.equal(countByClass(tree, 'ofs-workshop-tool'), WORKSHOP.tools.length)
     assert.equal(countByClass(tree, 'ofs-workshop-tools-toggle'), 0, '工具全部平铺，不做折叠')
 
     const cutout = nodesByClass(tree, 'ofs-workshop-tool').find((node) => node.props['data-tool'] === 'cutout')
@@ -3079,38 +3079,55 @@ await check('M4.2f 深度队列取消：点取消按钮同步调用 cancelJob �
   }
 })
 
-await check('3D 入口：独立任务面板、真实 Alpha 校验且不受创作来源阻断', async () => {
+await check('工坊不再提供 3D 任务入口（图生 3D 已迁入创作台）', async () => {
   const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
   try {
-    const data = new Uint8ClampedArray(256 * 256 * 4).fill(255)
-    const pixels = { width: 256, height: 256, data }
     const { props } = workshopProps(client, { initialEntry: sourceEntry,
-      props: { initialTool: 'mesh3d', testSourcePixels: pixels } })
-    props.actions.runMesh3d = async () => ({ ok: true, jobId: 'mesh' })
-    let tree = await client.mountRaw(client.components.Workshop, props)
+      props: { initialTool: 'mesh3d' } })
+    const tree = await client.mountRaw(client.components.Workshop, props)
     await client.settle()
-    tree = await client.rerenderRaw()
-    assert.equal(countByClass(tree, 'ofs-mesh3d-action'), 1)
-    let submit = nodesByClass(tree, 'ofs-mesh3d-action')[0]
-    assert.ok(collectText(submit).join('').includes('透明背景'))
-    assert.equal(findNodes(submit, (node) => node.type === 'button')[0].props.disabled, true)
-    const alphaData = new Uint8ClampedArray(data)
-    alphaData[3] = 0
-    props.testSourcePixels = { ...pixels, data: alphaData }
-    tree = await client.rerenderRaw()
-    await client.settle()
-    tree = await client.rerenderRaw()
-    submit = nodesByClass(tree, 'ofs-mesh3d-action')[0]
-    assert.equal(findNodes(submit, (node) => node.type === 'button')[0].props.disabled, false)
-    const providerChoices = []
-    props.compute = { ...props.compute, provider: 'cloud-api', workshopCloudProviderPreference: '', configuredProviders: ['cloud-api', 'colab', 'salad'],
-      setWorkshopCloudProvider: (provider) => providerChoices.push(provider) }
-    tree = await client.rerenderRaw()
-    assert.equal(findNodes(nodesByClass(tree, 'ofs-mesh3d-action')[0], (node) => node.type === 'button')[0].props.disabled, false)
-    const channel = findNodes(nodesByClass(tree, 'ofs-mesh3d-action')[0], (node) => node.type === 'select')[0]
-    assert.ok(channel)
-    channel.props.onChange({ target: { value: 'salad' } })
-    assert.deepEqual(providerChoices, ['salad'])
+    assert.equal(countByClass(tree, 'ofs-mesh3d-action'), 0, '工坊参数区不再渲染 3D 独立面板')
+    assert.ok(
+      !nodesByClass(tree, 'ofs-workshop-tool').some((node) => node.props['data-tool'] === 'mesh3d'),
+      '工坊工具条不再出现「转 3D 模型」',
+    )
+  } finally { client.unmount() }
+})
+
+await check('3D 创作表单：源图槽 / 自动去背 / 模型与面数 / 无独立云端通道', async () => {
+  const client = await createTestClient({ now: NOW, responses: {}, testBuild: true })
+  try {
+    const patched = []
+    const tree = await client.mountRaw(client.components.Rail, {
+      t: client.internals.i18n.fallbackTranslate('zh'),
+      embedded: true,
+      ui: { panelMode: 'mesh3d', setPanelMode: () => {} },
+      compute: { provider: 'cloud-api', session: { provider: 'salad', state: 'ready' } },
+      library: {
+        selected: null,
+        gallery: [{ image: sourceImage, item: { prompt: 'concept art' } }],
+      },
+      actions: { removeReference: () => {}, setMesh3dSource: () => {}, uploadReferenceFiles: () => {}, runMesh3d: async () => ({ ok: true }) },
+      form: {
+        form: { references: [], mesh3dModel: 'hunyuan3d-2mini', mesh3dFaces: 40000, mesh3dAutoCutout: true },
+        patchForm: (patch) => patched.push(patch),
+      },
+    })
+    assert.equal(countByClass(tree, 'ofs-mesh3d-form'), 1, '3D 模式渲染创作台专用表单')
+    assert.equal(countByClass(tree, 'ofs-workshop'), 0, '不再借用工坊页面')
+    const text = collectText(tree).join(' ')
+    assert.ok(text.includes('自动去除背景'), '默认提供自动去背开关')
+    assert.ok(text.includes('Hunyuan3D 2mini') && text.includes('TRELLIS.2 4B'), '展示三款契约模型')
+    assert.ok(text.includes('40,000'), '展示默认 40k 面档位')
+    assert.ok(text.includes('3D 任务将使用'), '算力借用状态在表单内透明提示')
+    assert.equal(findNodes(tree, (node) => node.type === 'select').length, 0, '面板内不再有独立云端通道下拉框')
+    const face = findNodes(tree, (node) => node.type === 'button' && collectText(node).join('') === '100,000')[0]
+    assert.ok(face, '100k 面档位可点')
+    face.props.onClick()
+    assert.ok(patched.some((patch) => patch.mesh3dFaces === 100000), '面数选择写回表单')
+    const autoToggle = findNodes(tree, (node) => node.type === 'input' && node.props.type === 'checkbox')[0]
+    autoToggle.props.onChange({ target: { checked: false } })
+    assert.ok(patched.some((patch) => patch.mesh3dAutoCutout === false), '自动去背开关写回表单')
   } finally { client.unmount() }
 })
 

@@ -392,7 +392,7 @@ export function workshopReducer(state, action) {
     }
     case 'SELECT_TOOL': {
       const nextTool = action.tool
-      if (!WORKSHOP.tools.includes(nextTool) && nextTool !== 'mesh3d') return state
+      if (!WORKSHOP.tools.includes(nextTool)) return state
       return {
         ...state,
         tool: nextTool,
