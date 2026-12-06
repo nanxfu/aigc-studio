@@ -191,3 +191,420 @@ export function familiesCompatible(left, right) {
   }
   return norm(left) === norm(right)
 }
+
+/** 将社区平台（Civitai / HF / ModelScope）的底座名称映射到内部 family。 */
+export function mapBaseModelFamily(rawBaseModel) {
+  const value = text(rawBaseModel, 80).toLowerCase()
+  if (!value) return ''
+  if (/sdxl|pony|illustrious|noobai|anima/.test(value)) return 'sdxl'
+  if (/flux/.test(value)) return 'flux2'
+  if (/wan\s*2|wan\s*video|\bwan\b/.test(value)) return 'wan'
+  if (/ltx/.test(value)) return 'ltx'
+  if (/chroma/.test(value)) return 'chroma'
+  if (/z[\s-]?image/.test(value)) return 'zimage'
+  return ''
+}
+
+/** 去除社区说明中的 HTML 标签并折叠空白，保留纯文本供第 3 层 AI 语义读卡。 */
+export function stripHtmlToText(raw, limit = 4000) {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  return raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, limit)
+}
+
+/** 去重并规范化触发词列表（只做去空白，严守原词锁定原则，绝不做近义词改写）。 */
+function dedupeExactTerms(lists, limit = MAX_TRIGGERS) {
+  const seen = new Set()
+  const out = []
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue
+    for (const raw of list) {
+      const term = text(raw, 120)
+      if (!term) continue
+      const key = term.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(term)
+      if (out.length >= limit) return out
+    }
+  }
+  return out
+}
+
+/**
+ * 解析 Civitai / HuggingFace / ModelScope LoRA 链接。
+ *
+ * @param {string} rawUrl
+ */
+export function parseLoraUrl(rawUrl) {
+  const input = text(rawUrl, 1024)
+  if (!input) return { ok: false, reason: 'empty_url' }
+  let parsed
+  try {
+    parsed = new URL(input)
+  } catch {
+    return { ok: false, reason: 'invalid_url' }
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { ok: false, reason: 'invalid_protocol' }
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '')
+  const pathname = parsed.pathname.replace(/\/+$/, '')
+
+  if (host === 'civitai.com') {
+    const dlMatch = pathname.match(/^\/api\/download\/models\/(\d+)$/)
+    if (dlMatch) {
+      return {
+        ok: true,
+        provider: 'civitai',
+        modelId: '',
+        versionId: dlMatch[1],
+        url: input,
+      }
+    }
+    const modelMatch = pathname.match(/^\/models\/(\d+)(?:\/[^/]+)?$/)
+    if (modelMatch) {
+      const versionId = parsed.searchParams.get('modelVersionId') || ''
+      return {
+        ok: true,
+        provider: 'civitai',
+        modelId: modelMatch[1],
+        versionId: /^\d+$/.test(versionId) ? versionId : '',
+        url: input,
+      }
+    }
+    return { ok: false, reason: 'unsupported_civitai_url' }
+  }
+
+  if (host === 'huggingface.co' || host === 'hf-mirror.com') {
+    const fileMatch = pathname.match(/^\/([^/]+\/[^/]+)\/(blob|resolve)\/([^/]+)\/(.+\.safetensors)$/i)
+    if (fileMatch) {
+      const [, repo, , revision, weight] = fileMatch
+      return {
+        ok: true,
+        provider: 'huggingface',
+        repo,
+        revision,
+        weight: decodeURIComponent(weight),
+        downloadUrl: `https://${host}/${repo}/resolve/${revision}/${weight}`,
+        url: input,
+      }
+    }
+    const repoMatch = pathname.match(/^\/([^/]+\/[^/]+)(?:\/tree\/([^/]+))?$/)
+    if (repoMatch) {
+      return {
+        ok: true,
+        provider: 'huggingface',
+        repo: repoMatch[1],
+        revision: repoMatch[2] || 'main',
+        weight: '',
+        downloadUrl: '',
+        url: input,
+      }
+    }
+    return { ok: false, reason: 'unsupported_hf_url' }
+  }
+
+  if (host === 'modelscope.cn') {
+    const msFile = pathname.match(/^\/models\/([^/]+\/[^/]+)\/(?:file\/view|resolve)\/([^/]+)\/(.+\.safetensors)$/i)
+    if (msFile) {
+      const [, repo, revision, weight] = msFile
+      return {
+        ok: true,
+        provider: 'modelscope',
+        repo,
+        revision,
+        weight: decodeURIComponent(weight),
+        downloadUrl: `https://modelscope.cn/models/${repo}/resolve/${revision}/${weight}`,
+        url: input,
+      }
+    }
+    const msRepo = pathname.match(/^\/models\/([^/]+\/[^/]+)(?:\/files)?$/)
+    if (msRepo) {
+      return {
+        ok: true,
+        provider: 'modelscope',
+        repo: msRepo[1],
+        revision: 'master',
+        weight: '',
+        downloadUrl: '',
+        url: input,
+      }
+    }
+    return { ok: false, reason: 'unsupported_modelscope_url' }
+  }
+
+  return { ok: false, reason: 'unsupported_host' }
+}
+
+/**
+ * 将 Civitai `/api/v1/model-versions/*` 响应规范化为第 2 层能力卡。
+ *
+ * @param {object} versionPayload Civitai ModelVersion 对象
+ * @param {object | null} [modelPayload] 可选的父级 Model 对象
+ */
+export function civitaiVersionToCard(versionPayload, modelPayload = null) {
+  if (!versionPayload || typeof versionPayload !== 'object') {
+    return { ok: false, reason: 'empty_payload' }
+  }
+  const files = Array.isArray(versionPayload.files) ? versionPayload.files : []
+  const primaryFile =
+    files.find((item) => item && item.primary && /\.safetensors$/i.test(String(item.name || ''))) ||
+    files.find((item) => item && /\.safetensors$/i.test(String(item.name || ''))) ||
+    files[0] ||
+    null
+
+  const rawTrainedWords = Array.isArray(versionPayload.trainedWords) ? versionPayload.trainedWords : []
+  const splitWords = []
+  for (const entry of rawTrainedWords) {
+    if (typeof entry !== 'string') continue
+    for (const part of entry.split(',')) {
+      const cleaned = part.trim()
+      if (cleaned) splitWords.push(cleaned)
+    }
+  }
+  const triggers = dedupeExactTerms([splitWords], MAX_TRIGGERS)
+
+  const modelInfo = modelPayload && typeof modelPayload === 'object' ? modelPayload : versionPayload.model || {}
+  const modelId = String(versionPayload.modelId ?? modelInfo.id ?? '').trim()
+  const versionId = String(versionPayload.id ?? '').trim()
+  const modelName = text(modelInfo.name, 120)
+  const versionName = text(versionPayload.name, 80)
+  const displayName =
+    modelName && versionName && !modelName.toLowerCase().includes(versionName.toLowerCase())
+      ? `${modelName} (${versionName})`
+      : modelName || versionName || text(primaryFile?.name, 160)
+
+  const baseModel = text(versionPayload.baseModel, 60)
+  const family = mapBaseModelFamily(baseModel)
+  const description = stripHtmlToText(
+    [modelInfo.description || '', versionPayload.description || ''].filter(Boolean).join('\n\n'),
+    4000,
+  )
+  const images = Array.isArray(versionPayload.images) ? versionPayload.images : []
+  const preview = images.find((img) => img && typeof img.url === 'string' && img.url.trim())
+  const sha256 = text(primaryFile?.hashes?.SHA256, 64).toLowerCase()
+
+  return {
+    ok: true,
+    layer: 'hash_lookup',
+    provider: 'civitai',
+    modelId,
+    versionId,
+    name: displayName,
+    fileName: text(primaryFile?.name, 160),
+    family,
+    baseModel,
+    triggers,
+    description,
+    nsfw: Boolean(modelInfo.nsfw || versionPayload.nsfw),
+    previewUrl: preview ? text(preview.url, 512) : '',
+    sourceUrl: modelId
+      ? `https://civitai.com/models/${modelId}${versionId ? `?modelVersionId=${versionId}` : ''}`
+      : '',
+    downloadUrl: text(primaryFile?.downloadUrl || versionPayload.downloadUrl, 512),
+    sha256: /^[a-f0-9]{64}$/.test(sha256) ? sha256 : '',
+  }
+}
+
+/** 校验权重区间合法性。 */
+function validWeightRange(range) {
+  if (!range || typeof range !== 'object') return null
+  const min = Number(range.min)
+  const max = Number(range.max)
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return null
+  if (min < 0 || max > 2 || min > max) return null
+  return {
+    min: Math.round(min * 100) / 100,
+    max: Math.round(max * 100) / 100,
+  }
+}
+
+/**
+ * 三层递进合并 LoRA 能力卡：
+ *   - Layer 1（文件头）：架构指纹、网络维度、训练高频词、经验权重区间；
+ *   - Layer 2（SHA-256 反查 / URL 抓卡）：官方触发词、底座版本、原文说明、NSFW 标记、预览图；
+ *   - Layer 3（AI 语义读卡）：一句话定位、必选/可选触发词、推荐权重、强响应词、冲突词。
+ *
+ * 原词锁定红线：Layer 3 产出的 requiredTriggers 必须在 Layer 1/2 触发词或原文中真实出现，
+ * 防止 LLM 改写近义词或凭空编造触发词。
+ */
+export function mergeLoraCard(layer1 = null, layer2 = null, layer3 = null) {
+  const hasL1 = Boolean(layer1 && layer1.ok)
+  const hasL2 = Boolean(layer2 && layer2.ok)
+  const hasL3 = Boolean(layer3 && layer3.ok)
+  if (!hasL1 && !hasL2 && !hasL3) {
+    return { ok: false, reason: layer1?.reason || layer2?.reason || layer3?.reason || 'empty_card', layers: [] }
+  }
+
+  const layers = []
+  if (hasL1) layers.push('header')
+  if (hasL2) layers.push('hash_lookup')
+  if (hasL3) layers.push('ai_semantic')
+
+  // 架构优先取确定性文件头，其次取 Layer 2 平台元数据。
+  const family = (hasL1 && layer1.family) || (hasL2 && layer2.family) || ''
+  // 官方触发词（Layer 2）置顶，训练词频（Layer 1）补充，全部原词锁定。
+  const baseTriggers = dedupeExactTerms(
+    [hasL2 ? layer2.triggers : [], hasL1 ? layer1.triggers : []],
+    MAX_TRIGGERS,
+  )
+
+  const evidenceCorpus = [
+    ...baseTriggers,
+    hasL2 ? layer2.description || '' : '',
+    hasL1 ? layer1.name || '' : '',
+  ]
+    .join('\n')
+    .toLowerCase()
+
+  const verifiedRequired = hasL3
+    ? dedupeExactTerms([layer3.requiredTriggers], 6).filter((term) =>
+        evidenceCorpus.includes(term.toLowerCase()),
+      )
+    : []
+  const verifiedOptional = hasL3
+    ? dedupeExactTerms([layer3.optionalTriggers], 8).filter(
+        (term) =>
+          evidenceCorpus.includes(term.toLowerCase()) &&
+          !verifiedRequired.some((req) => req.toLowerCase() === term.toLowerCase()),
+      )
+    : []
+
+  const triggers = dedupeExactTerms([verifiedRequired, baseTriggers, verifiedOptional], MAX_TRIGGERS)
+  const weightRange =
+    (hasL3 && validWeightRange(layer3.weightRange)) ||
+    (hasL1 && validWeightRange(layer1.weightRange)) ||
+    { ...DEFAULT_WEIGHT_RANGE }
+
+  return {
+    ok: true,
+    layers,
+    family,
+    name: (hasL2 && layer2.name) || (hasL1 && layer1.name) || '',
+    baseModel: (hasL2 && layer2.baseModel) || '',
+    networkModule: (hasL1 && layer1.networkModule) || '',
+    dim: hasL1 ? (layer1.dim ?? null) : null,
+    alpha: hasL1 ? (layer1.alpha ?? null) : null,
+    triggers,
+    requiredTriggers: verifiedRequired,
+    optionalTriggers: verifiedOptional,
+    weightRange,
+    summary: hasL3 ? text(layer3.summary, 160) : '',
+    conflicts: hasL3 ? dedupeExactTerms([layer3.conflicts], 8) : [],
+    strongTags: hasL3 ? dedupeExactTerms([layer3.strongTags], 10) : [],
+    nsfw: hasL2 ? Boolean(layer2.nsfw) : false,
+    previewUrl: hasL2 ? text(layer2.previewUrl, 512) : '',
+    sourceUrl: hasL2 ? text(layer2.sourceUrl, 512) : '',
+    provider: hasL2 ? text(layer2.provider, 32) : '',
+    trainedTags: hasL1 ? (layer1.trainedTags ?? 0) : 0,
+    tensorCount: hasL1 ? (layer1.tensorCount ?? 0) : 0,
+  }
+}
+
+/**
+ * 将表单中的当前 `styleLora` 转为 L1 Linter 所需的 `activeLoras` 列表。
+ * 若用户已在 `styleLora.trigger` 填好自动前置触发词，则不重复触发 `lora.missing_trigger`。
+ */
+export function styleLoraToActiveLoras(styleLora) {
+  if (!styleLora || typeof styleLora !== 'object' || styleLora.id === 'none') return []
+  const card = styleLora.card && typeof styleLora.card === 'object' ? styleLora.card : null
+  const autoTrigger = text(styleLora.trigger, 120).toLowerCase()
+
+  let candidateTriggers = []
+  if (card && Array.isArray(card.requiredTriggers) && card.requiredTriggers.length > 0) {
+    candidateTriggers = card.requiredTriggers
+  } else if (!autoTrigger && card && Array.isArray(card.triggers) && card.triggers.length > 0) {
+    candidateTriggers = [card.triggers[0]]
+  }
+  const triggers = candidateTriggers.filter((term) => {
+    const normalized = text(term, 120).toLowerCase()
+    return normalized && normalized !== autoTrigger
+  })
+
+  const weightRange = validWeightRange(styleLora.weightRange) || validWeightRange(card?.weightRange)
+  const conflicts = card && Array.isArray(card.conflicts) ? card.conflicts : []
+  const strongTags = card && Array.isArray(card.strongTags) ? card.strongTags : []
+  const allTriggers = dedupeExactTerms([
+    styleLora.trigger ? [styleLora.trigger] : [],
+    card?.requiredTriggers,
+    card?.triggers,
+    strongTags,
+  ], MAX_TRIGGERS)
+  const weight = Number(styleLora.scale)
+  const name = text(styleLora.name || card?.name || styleLora.id, 120) || 'LoRA'
+
+  return [
+    {
+      name,
+      triggers,
+      allTriggers,
+      ...(Number.isFinite(weight) ? { weight } : {}),
+      ...(weightRange ? { weightRange } : {}),
+      ...(conflicts.length > 0 ? { conflicts } : {}),
+      ...(strongTags.length > 0 ? { strongTags } : {}),
+    },
+  ]
+}
+
+/**
+ * L1 联想置顶：将当前已挂载 LoRA 的触发词与高频/强响应词置顶到联想列表最前方。
+ *
+ * @param {Array<{ name?: string, triggers?: string[], allTriggers?: string[], strongTags?: string[] }>} activeLoras
+ * @param {string} query 当前光标处的输入片段
+ * @param {Array<object>} baseItems 词库检索返回的基础候选
+ * @param {number} [limit=8]
+ */
+export function pinLoraSuggestions(activeLoras, query, baseItems = [], limit = 8) {
+  const list = Array.isArray(baseItems) ? baseItems : []
+  if (!Array.isArray(activeLoras) || activeLoras.length === 0) return list.slice(0, limit)
+  const needle = text(query, 80).toLowerCase()
+  const pinned = []
+  const seen = new Set()
+
+  for (const lora of activeLoras) {
+    if (!lora || typeof lora !== 'object') continue
+    const loraName = text(lora.name, 80) || 'LoRA'
+    const pool = dedupeExactTerms([lora.allTriggers, lora.triggers, lora.strongTags], MAX_TRIGGERS)
+    for (const term of pool) {
+      const lower = term.toLowerCase()
+      if (seen.has(lower)) continue
+      if (needle && !lower.includes(needle) && !lower.replace(/_/g, ' ').includes(needle)) continue
+      seen.add(lower)
+      pinned.push({
+        tag: term,
+        zh: [loraName],
+        cat: 'lora',
+        count: 0,
+        affinity: 1,
+        source: 'lora',
+        loraName,
+      })
+      if (pinned.length >= limit) break
+    }
+    if (pinned.length >= limit) break
+  }
+
+  if (pinned.length === 0) return list.slice(0, limit)
+  const merged = [...pinned]
+  for (const item of list) {
+    if (!item || typeof item.tag !== 'string') continue
+    if (seen.has(item.tag.toLowerCase())) continue
+    seen.add(item.tag.toLowerCase())
+    merged.push(item)
+    if (merged.length >= limit) break
+  }
+  return merged.slice(0, limit)
+}

@@ -349,7 +349,11 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/vast/preview` | 只读预览 Vast.ai 主机选择器（`preference / maxHourlyBudget / sessionMode / presetId`，返回 Top-K 候选与空池预算提示，不创建实例） |
 | GET | `/api/local-gpu/config` | 读取本机 GPU 配置（`local-gpu.json` + 环境变量合并后的脱敏视图与校验结果） |
 | POST | `/api/local-gpu/config` | 保存本机 GPU 配置到应用数据目录 `local-gpu.json`（`serverPath` / `modelPath` / `vaePath` / `paramsBackend` / `models` 等） |
-| POST | `/api/local-gpu/loras/import` | `{ path, family, basePresetId?, compatibleModes? }` 导入本机 `.safetensors`（16 B–2 GiB），校验文件头与张量偏移，返回 `{ ok, lora: { source: 'local', assetId, name, family, basePresetId, compatibleModes, bytes } }`；SHA-256 托管，原文件可移动，仅限本机挂载 |
+| POST | `/api/local-gpu/loras/import` | `{ path, family, basePresetId?, compatibleModes?, allowRemoteLookup?, allowLlm? }` 导入本机 `.safetensors`（16 B–2 GiB），校验文件头与张量偏移并执行三层读卡（文件头 / 可选 SHA-256 反查 / 可选 AI 语义读卡），返回 `{ ok, lora }`；SHA-256 托管，原文件可移动，仅限本机挂载 |
+| POST | `/api/local-gpu/loras/inspect` | `{ url, family?, locale?, allowLlm? }` 解析 Civitai / HuggingFace / ModelScope LoRA 链接（HF 通过 Range 零全量下载读头），合并官方元数据与可选 AI 语义读卡，返回 `{ ok, inspected: { provider, repo, weight, card, trigger, weightRange } }` |
+| GET | `/api/lora-recipes` | 读取本机已保存的自定义 LoRA 配方列表（`<appData>/lora-recipes.json`，兼容 `single` 与 Wan 2.2 `dual` 双专家槽） |
+| POST | `/api/lora-recipes` | `{ id?, name, basePresetId, family?, loras, params?, promptPrefix?, negativePrefix?, nsfw? }` 保存或更新自定义 LoRA 配方 |
+| DELETE | `/api/lora-recipes` | `{ id }` 删除指定自定义 LoRA 配方 |
 | POST | `/api/local-gpu/probe` | 探测本机 GPU 设备与权重文件状态（`sd-server --list-devices` / `vulkaninfo` 降级，不启动长驻进程） |
 | GET | `/api/local-gpu/setup` | 查询 Windows x64 本机 GPU 自动准备状态；可传 `presetId` / `variantId`，按所选挡位读取就绪与进度。未指定目标时报告当前准备模型/变体及真实阶段，失败后保留目标和原因，供全局下载队列恢复 |
 | POST | `/api/local-gpu/setup` | `{ action: 'start'|'cancel', presetId?, variantId? }` 校验下载或取消保留断点；缺省只准备引擎。共享 VAE/编码器校验后跳过，磁盘预算和进度只计缺失文件 |

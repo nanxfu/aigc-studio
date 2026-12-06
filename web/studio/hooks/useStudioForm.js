@@ -113,6 +113,7 @@ import {
 } from '../../logic/control.js'
 import { DEFAULT_RATIOS, ratioToSize } from '../presets.js'
 import { matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
+import { styleLoraToActiveLoras } from '../../../shared/lora-card.js'
 import { usePromptRefine } from './usePromptRefine.js'
 
 const EMPTY_FORM = {
@@ -294,6 +295,10 @@ export function useStudioForm({
   // 当前预设是负向词能力与提示词书写口径的唯一来源（L1 联想 / 质检也用它）；
   // 必须早于 usePromptRefine，不能挪到下面的派生段。
   const activePreset = presets.find((item) => item.id === form.presetId) || null
+  const activeLoras = React.useMemo(() => styleLoraToActiveLoras(form.styleLora), [form.styleLora])
+  const mediaMode = activePreset?.mediaType === 'video'
+    ? (Array.isArray(form.references) && form.references.length > 0 ? 'i2v' : 't2v')
+    : 'image'
   const { clearRefineState, ...refineApi } = usePromptRefine({
     t,
     isEn,
@@ -304,6 +309,8 @@ export function useStudioForm({
     patchForm,
     // L1 联想 / 质检需要当前模型的提示词口径（danbooru / natural / concise）。
     activePreset,
+    activeLoras,
+    mediaMode,
   })
   const cleanBaselineRef = React.useRef(cleanBaseline)
   cleanBaselineRef.current = cleanBaseline

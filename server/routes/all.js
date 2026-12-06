@@ -113,7 +113,15 @@ export function registerAllRoutes({
     // 本机端侧模型统一管理（视觉感知 / 本机抠图）：清单、预下载、清理、目录设置与流式读取。
     ...createLocalModelsRoutes({ ctx, appConfig, localModels, hardwareProbe, localWorkshop, log }),
     // 本机 GPU 可视化配置与探测（M3.4 架构收敛）：读写 local-gpu.json + 设备探测。
-    ...createLocalGpuRoutes({ appConfig, log, setup: localGpuSetup, loras, environment: runtimeEnvironment }),
+    ...createLocalGpuRoutes({
+      ctx,
+      appConfig,
+      log,
+      setup: localGpuSetup,
+      loras,
+      environment: runtimeEnvironment,
+      getHfToken: () => settings.current().hfToken,
+    }),
     // 提示词路由（润色 / 意图解析）：意图的模型推荐按当前算力来源过滤，
     // 与 JobQueue 的 getProvider 同一份设置读数，切换来源后下一次解析即生效。
     ...createPromptRoutes({ ctx, log, getProvider: () => settings.current().provider, getPresets: () => statePayload().presets }),

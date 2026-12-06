@@ -48,10 +48,14 @@ export function TagSuggest({ id, items, activeIndex, style, onPick, onHover }) {
             </span>
             {zh ? <span className="ofs-tag-suggest-zh">{zh}</span> : null}
             <span className="ofs-tag-suggest-meta">
-              {item.affinity >= 0.85 ? (
+              {item.source === 'lora' ? (
+                <span className="ofs-tag-suggest-badge is-strong">LoRA</span>
+              ) : item.affinity >= 0.85 ? (
                 <span className="ofs-tag-suggest-badge is-strong">推荐</span>
               ) : null}
-              <span className="ofs-tag-suggest-cat">{tagCategoryLabel(item.cat)}</span>
+              {item.source !== 'lora' ? (
+                <span className="ofs-tag-suggest-cat">{tagCategoryLabel(item.cat)}</span>
+              ) : null}
               {heat ? <span className="ofs-tag-suggest-heat">{heat}</span> : null}
             </span>
           </button>

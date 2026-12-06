@@ -3,14 +3,36 @@
 // 运行：node test/check-lora-card.mjs
 
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   applyLoraCard,
+  civitaiVersionToCard,
   familiesCompatible,
   loraWarnings,
+  mapBaseModelFamily,
+  mergeLoraCard,
+  parseLoraUrl,
+  pinLoraSuggestions,
   readLoraHeader,
+  styleLoraToActiveLoras,
   tagFrequencyOf,
 } from '../shared/lora-card.js'
+import {
+  buildRecipeFromForm,
+  normalizeLoraRecipe,
+  normalizeLoraSlot,
+  recipeToFormPatch,
+} from '../shared/lora-recipes.js'
+import { lintPrompt } from '../shared/prompt-linter.js'
+import {
+  enrichLoraCardWithLlm,
+  inspectLoraUrl,
+  lookupLoraByHash,
+} from '../server/local-gpu/lora-reader.js'
+import { createLoraRecipeStore } from '../server/local-gpu/lora-recipes.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()
@@ -115,6 +137,245 @@ await check('读卡：底座兼容与权重区间告警', () => {
   )
   assert.deepEqual(warnings.map((item) => item.id), ['lora.family_mismatch', 'lora.weight_out_of_range'])
   assert.deepEqual(loraWarnings({ family: 'sdxl' }, { family: 'SDXL' }, 0.6), [])
+})
+
+await check('URL 解析：Civitai / HuggingFace / ModelScope 与非法链接', () => {
+  const civ = parseLoraUrl('https://civitai.com/models/12345/my-lora?modelVersionId=67890')
+  assert.equal(civ.ok, true)
+  assert.equal(civ.provider, 'civitai')
+  assert.equal(civ.modelId, '12345')
+  assert.equal(civ.versionId, '67890')
+
+  const hf = parseLoraUrl('https://huggingface.co/alice/pixel-lora/blob/main/weights/px.safetensors')
+  assert.equal(hf.ok, true)
+  assert.equal(hf.provider, 'huggingface')
+  assert.equal(hf.repo, 'alice/pixel-lora')
+  assert.equal(hf.weight, 'weights/px.safetensors')
+  assert.equal(hf.downloadUrl, 'https://huggingface.co/alice/pixel-lora/resolve/main/weights/px.safetensors')
+
+  const ms = parseLoraUrl('https://modelscope.cn/models/bob/wan-lora/file/view/master/act.safetensors')
+  assert.equal(ms.ok, true)
+  assert.equal(ms.provider, 'modelscope')
+  assert.equal(ms.repo, 'bob/wan-lora')
+  assert.equal(ms.weight, 'act.safetensors')
+
+  assert.equal(parseLoraUrl('https://example.com/foo.safetensors').ok, false)
+  assert.equal(parseLoraUrl('ftp://huggingface.co/a/b').ok, false)
+})
+
+await check('第 2/3 层合并：Civitai 映射与原词锁定防 LLM 幻觉改写', () => {
+  assert.equal(mapBaseModelFamily('Illustrious'), 'sdxl')
+  assert.equal(mapBaseModelFamily('Wan Video 14B'), 'wan')
+  assert.equal(mapBaseModelFamily('LTXV 2.5'), 'ltx')
+
+  const l1 = readLoraHeader(sdxlHeader, { fileName: 'myStyle.safetensors' })
+  const l2 = civitaiVersionToCard({
+    id: 999,
+    modelId: 888,
+    name: 'v2.0',
+    baseModel: 'Pony',
+    trainedWords: ['PX_STYLE, soft glow'],
+    description: '<p>Use <b>PX_STYLE</b> at weight 0.6-0.85. Avoid 3d render.</p>',
+    model: { name: 'Pixel Glow', nsfw: true },
+    files: [{ name: 'pixel_glow.safetensors', primary: true, hashes: { SHA256: 'a'.repeat(64) } }],
+  })
+  assert.equal(l2.ok, true)
+  assert.equal(l2.family, 'sdxl')
+  assert.equal(l2.nsfw, true)
+  assert.deepEqual(l2.triggers, ['PX_STYLE', 'soft glow'])
+
+  const l3 = {
+    ok: true,
+    summary: '复古像素柔光画风',
+    // 'pixel_synonym_hallucination' 不在原文或训练词中，必须被原词锁定红线过滤掉！
+    requiredTriggers: ['PX_STYLE', 'pixel_synonym_hallucination'],
+    optionalTriggers: ['soft glow'],
+    weightRange: { min: 0.6, max: 0.85 },
+    conflicts: ['3d'],
+    strongTags: ['pixel art'],
+  }
+  const merged = mergeLoraCard(l1, l2, l3)
+  assert.equal(merged.ok, true)
+  assert.deepEqual(merged.layers, ['header', 'hash_lookup', 'ai_semantic'])
+  assert.deepEqual(merged.requiredTriggers, ['PX_STYLE'])
+  assert.deepEqual(merged.weightRange, { min: 0.6, max: 0.85 })
+  assert.deepEqual(merged.conflicts, ['3d'])
+  assert.equal(merged.summary, '复古像素柔光画风')
+})
+
+await check('L1 Linter 联动：styleLoraToActiveLoras 触发缺触发词/越界/冲突且不误报自动前置', () => {
+  const lora = {
+    id: 'local',
+    name: 'Pixel Glow',
+    scale: 1.2,
+    trigger: '',
+    weightRange: { min: 0.6, max: 0.85 },
+    card: {
+      ok: true,
+      requiredTriggers: ['PX_STYLE'],
+      triggers: ['PX_STYLE'],
+      conflicts: ['3d'],
+    },
+  }
+  const activeLoras = styleLoraToActiveLoras(lora)
+  const issues = lintPrompt({ text: '1girl, 3d, standing', style: 'danbooru', activeLoras })
+  const ids = issues.map((item) => item.id)
+  assert.ok(ids.includes('lora.missing_trigger'))
+  assert.ok(ids.includes('lora.weight_out_of_range'))
+  assert.ok(ids.includes('lora.style_conflict'))
+
+  // 已填在 styleLora.trigger（Host 自动前置）时，不再重复报 missing_trigger
+  const withAutoTrigger = styleLoraToActiveLoras({ ...lora, trigger: 'PX_STYLE', scale: 0.75 })
+  const issues2 = lintPrompt({ text: '1girl, standing', style: 'danbooru', activeLoras: withAutoTrigger })
+  assert.equal(issues2.some((item) => item.id === 'lora.missing_trigger'), false)
+  assert.equal(issues2.some((item) => item.id === 'lora.weight_out_of_range'), false)
+})
+
+await check('服务端读卡器：隐私模式零外发 + 未配置 LLM 静默跳过 + HF Range 读头', async () => {
+  let fetchCalls = 0
+  const mockFetch = async () => {
+    fetchCalls += 1
+    throw new Error('should not be called')
+  }
+  const skipped = await lookupLoraByHash('a'.repeat(64), { allowRemoteLookup: false, fetchImpl: mockFetch })
+  assert.equal(skipped.ok, false)
+  assert.equal(skipped.reason, 'privacy_disabled')
+  assert.equal(fetchCalls, 0)
+
+  const llmSkipped = await enrichLoraCardWithLlm({
+    name: 'Test',
+    description: 'Use foo_trigger at 0.7',
+    ctx: {},
+    hasConfiguredLlmImpl: () => false,
+  })
+  assert.equal(llmSkipped.ok, false)
+  assert.equal(llmSkipped.reason, 'llm_unconfigured')
+
+  // 构造一个迷你 safetensors 头，测试 HF URL 通过 HTTP Range 0 全量下载读头
+  const headerJson = Buffer.from(JSON.stringify(sdxlHeader), 'utf8')
+  const lenBuf = Buffer.alloc(8)
+  lenBuf.writeBigUInt64LE(BigInt(headerJson.length), 0)
+  const fakeBlob = Buffer.concat([lenBuf, headerJson, Buffer.alloc(16)])
+
+  const hfFetch = async (url, init = {}) => {
+    if (String(url).endsWith('README.md')) {
+      return { ok: true, status: 200, text: async () => 'Recommended weight 0.6-0.8 with my_style_v1.' }
+    }
+    const range = String(init.headers?.Range || '')
+    const match = range.match(/bytes=(\d+)-(\d+)/)
+    if (!match) return { ok: false, status: 400, arrayBuffer: async () => new ArrayBuffer(0) }
+    const slice = fakeBlob.subarray(Number(match[1]), Number(match[2]) + 1)
+    return {
+      ok: true,
+      status: 206,
+      arrayBuffer: async () => slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength),
+    }
+  }
+
+  const inspected = await inspectLoraUrl('https://huggingface.co/alice/style/blob/main/myStyle.safetensors', {
+    fetchImpl: hfFetch,
+    ctx: { dummy: true },
+    hasConfiguredLlmImpl: () => true,
+    invokeLlmImpl: async () =>
+      JSON.stringify({
+        summary: 'SDXL 柔光风格',
+        requiredTriggers: ['my_style_v1'],
+        optionalTriggers: ['soft_light'],
+        weightRange: { min: 0.6, max: 0.8 },
+        conflicts: ['photorealistic'],
+        strongTags: ['soft_light'],
+      }),
+  })
+  assert.equal(inspected.ok, true)
+  assert.equal(inspected.repo, 'alice/style')
+  assert.equal(inspected.weight, 'myStyle.safetensors')
+  assert.equal(inspected.card.family, 'sdxl')
+  assert.deepEqual(inspected.card.layers, ['header', 'hash_lookup', 'ai_semantic'])
+  assert.equal(inspected.trigger, 'my_style_v1')
+  assert.deepEqual(inspected.weightRange, { min: 0.6, max: 0.8 })
+})
+
+await check('L1 联想置顶：当前挂载 LoRA 的触发词置顶并带 LoRA 徽标，与词库去重', () => {
+  const activeLoras = styleLoraToActiveLoras({
+    id: 'local',
+    name: 'Pixel Glow',
+    scale: 0.8,
+    trigger: 'px_style',
+    card: {
+      ok: true,
+      requiredTriggers: ['px_style'],
+      triggers: ['px_style', 'pixel_art'],
+      strongTags: ['soft_glow'],
+    },
+  })
+  const base = [
+    { tag: 'pixel_art', zh: ['像素画'], cat: 'style', count: 50000 },
+    { tag: 'pixel_city', zh: ['像素城市'], cat: 'scene', count: 12000 },
+  ]
+  const pinned = pinLoraSuggestions(activeLoras, 'px', base, 8)
+  assert.equal(pinned[0].tag, 'px_style')
+  assert.equal(pinned[0].source, 'lora')
+  assert.equal(pinned[0].loraName, 'Pixel Glow')
+
+  const pinnedPix = pinLoraSuggestions(activeLoras, 'pixel', base, 8)
+  assert.equal(pinnedPix[0].tag, 'pixel_art')
+  assert.equal(pinnedPix[0].source, 'lora')
+  assert.equal(pinnedPix.filter((item) => item.tag === 'pixel_art').length, 1)
+  assert.equal(pinnedPix[1].tag, 'pixel_city')
+})
+
+await check('自定义配方：single 与 Wan 2.2 dual 双专家槽、表单互转与本机持久化 CRUD', () => {
+  const dualSlot = normalizeLoraSlot({
+    mode: 'dual',
+    name: 'Wan Action Pair',
+    highNoise: { source: 'hf', repo: 'org/wan-act', weight: 'high.safetensors', scale: 0.9, trigger: 'fast_spin' },
+    lowNoise: { source: 'hf', repo: 'org/wan-act', weight: 'low.safetensors', scale: 0.6, trigger: 'skin_detail' },
+  })
+  assert.equal(dualSlot.mode, 'dual')
+  assert.equal(dualSlot.highNoise.stage, 'high_noise')
+  assert.equal(dualSlot.lowNoise.stage, 'low_noise')
+
+  const built = buildRecipeFromForm({
+    name: '复古像素主力',
+    activePreset: { id: 'flux2-klein-4b', family: 'flux2' },
+    fields: {
+      steps: 8,
+      cfg: 3.5,
+      negativePrompt: 'blurry',
+      styleLora: { id: 'custom', source: 'hf', repo: 'alice/px', weight: 'px.safetensors', scale: 0.75, trigger: 'PXART' },
+    },
+    promptPrefix: 'masterpiece',
+  })
+  assert.equal(built.ok, true)
+  const patch = recipeToFormPatch(built.value, { prompt: '1girl', negativePrompt: '' })
+  assert.equal(patch.presetId, 'flux2-klein-4b')
+  assert.equal(patch.styleLora.trigger, 'PXART')
+  assert.equal(patch.steps, 8)
+  assert.equal(patch.prompt, 'masterpiece, 1girl')
+  assert.equal(patch.negativePrompt, 'blurry')
+
+  const dir = mkdtempSync(join(tmpdir(), 'aigc-lora-recipes-'))
+  try {
+    const store = createLoraRecipeStore({ root: dir })
+    assert.deepEqual(store.list(), [])
+    const s1 = store.save(built.value)
+    assert.equal(s1.ok, true)
+    assert.equal(store.list().length, 1)
+    const dualRecipe = normalizeLoraRecipe({
+      name: 'Wan 双专家动作',
+      basePresetId: 'wan-2.2-i2v',
+      family: 'wan',
+      loras: [dualSlot],
+      nsfw: true,
+    })
+    assert.equal(dualRecipe.ok, true)
+    assert.equal(store.save(dualRecipe.value).ok, true)
+    assert.equal(store.list().length, 2)
+    assert.equal(store.remove(s1.recipe.id).ok, true)
+    assert.equal(store.list().length, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 summary()

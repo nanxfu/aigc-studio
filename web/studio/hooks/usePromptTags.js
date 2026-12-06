@@ -12,6 +12,7 @@
 
 import React from 'react'
 
+import { pinLoraSuggestions } from '../../../shared/lora-card.js'
 import { fetchClipBudget, fetchTagStatus, lintTagsRequest, searchTagsRequest } from '../../api/resources.js'
 import { caretToken } from '../../logic/promptTags.js'
 
@@ -54,7 +55,14 @@ export function usePromptTags({
   const affinityRef = React.useRef(affinity)
   affinityRef.current = affinity
   const lorasKey = Array.isArray(activeLoras)
-    ? activeLoras.map((lora) => `${lora?.name ?? ''}:${lora?.weight ?? ''}`).join('|')
+    ? activeLoras
+        .map((lora) => {
+          const triggers = Array.isArray(lora?.triggers) ? lora.triggers.join(',') : ''
+          const range = lora?.weightRange ? `${lora.weightRange.min}-${lora.weightRange.max}` : ''
+          const conflicts = Array.isArray(lora?.conflicts) ? lora.conflicts.join(',') : ''
+          return `${lora?.name ?? ''}:${lora?.weight ?? ''}:${triggers}:${range}:${conflicts}`
+        })
+        .join('|')
     : ''
   // 传参用 ref：数组每次渲染都是新引用，但只有内容真的变了才需要重新质检。
   const lorasRef = React.useRef(activeLoras)
@@ -77,11 +85,8 @@ export function usePromptTags({
         searchTagsRequest({ q: query, limit: SUGGEST_LIMIT, style, presetId }),
       )
       if (!result || sequence.current !== id) return
-      if (!result.ok) {
-        setSuggestions([])
-        return
-      }
-      const items = Array.isArray(result.data?.items) ? result.data.items : []
+      const baseItems = result.ok && Array.isArray(result.data?.items) ? result.data.items : []
+      const items = pinLoraSuggestions(lorasRef.current, query, baseItems, SUGGEST_LIMIT)
       setSuggestions(items)
       setSuggestOpen(items.length > 0)
       setSuggestIndex(items.length > 0 ? 0 : -1)

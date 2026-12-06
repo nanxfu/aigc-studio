@@ -16,10 +16,12 @@
 > `lora.missing_trigger` / `lora.weight_out_of_range` / `lora.style_conflict` 与
 > `video.no_motion` / `video.static_heavy`，Phase 1/2 只需把真实数据接进 Hook）。
 >
-> **Phase 1 进度（2026-12-06）**：读卡器第 1 层（safetensors 文件头）已落地——
-> `shared/lora-card.js` 从头部识别 SDXL/FLUX/Wan/LTX 架构指纹、网络维度与 `ss_tag_frequency`
-> 训练触发词（原词锁定），并给出经验权重区间；导入时若与所选底座不符直接拒绝。
-> 第 2 层（SHA-256 反查）与第 3 层（AI 语义读卡）仍待实现。
+> **Phase 1 进度（2026-12-06 收官 ✅）**：自定义模型/LoRA 卡 + 三层递进读卡器 + URL 抓卡 + 配方（Recipe）+ L1 深度联动已全部落地——
+> - 第 1 层（safetensors 文件头）：`shared/lora-card.js` 识别 SDXL/FLUX/Wan/LTX 架构指纹、网络维度与 `ss_tag_frequency` 训练触发词（原词锁定），导入时底座不符直接拒绝；
+> - 第 2 层（SHA-256 哈希反查 & URL 抓卡）：`server/local-gpu/lora-reader.js` 支持 Civitai 哈希反查（带隐私关闭零外发开关）、Civitai/HF/ModelScope 链接解析，HF `.safetensors` 通过 HTTP Range 零全量下载直接读头；
+> - 第 3 层（AI 语义读卡）：复用 `server/host-llm.js` 从作者原文/README 提取一句话定位、必选/可选触发词（双重原词锁定防幻觉）、推荐权重与冲突词，未配置 LLM 时静默跳过；
+> - 配方（Recipe）与双专家槽：`shared/lora-recipes.js` 与 `server/local-gpu/lora-recipes.js` 原生支持多 LoRA 列表与 Wan 2.2 `{ highNoise, lowNoise }` 双专家槽，提供 `/api/lora-recipes` CRUD 与风格面板一键保存/切换；
+> - L1 深度联动：`useStudioForm.js` 透传 `activeLoras` 与 `mediaMode` 激活全部 5 条动态质检规则；`usePromptTags.js` + `TagSuggest.jsx` 将当前挂载 LoRA 的触发词与高频词自动置顶至联想下拉最前方并展示 `LoRA` 徽标。
 
 ### 1.1 问题复盘
 
@@ -201,26 +203,24 @@
 
 | 阶段 | 核心交付 | 目标验收 |
 | :--- | :--- | :--- |
-| **进展（2026-12-06）** | Phase 0 ✅ 全部落地；Phase 1 第 1 层（文件头读卡）✅；Phase 1 第 2/3 层与配方、视频工作台未开始 | L1：30,199 词 / 1.63 MB，联想 0.02–3ms，9 类规则 + 一键修复；LoRA：架构指纹（SDXL/FLUX/Wan/LTX）、维度 / alpha、`ss_tag_frequency` 触发词原词锁定、经验权重区间、底座不符直接拒绝、风格面板展示读卡摘要与触发词胶囊 |
+| **进展（2026-12-06）** | Phase 0 ✅ 全部落地；Phase 1 ✅ 全部落地（三层读卡 + URL 抓卡 + 配方/双专家槽 + L1 深度联动）；Phase 2/3 视频工作台与原生视频 Worker 待开工 | L1：30,199 词 / 1.63 MB，联想 0.02–3ms，9 类规则 + 一键修复；LoRA：三层递进读卡、原词锁定防幻觉、隐私零外发开关、Civitai/HF/ModelScope 链接抓卡、自定义配方 CRUD（兼容 Wan 2.2 双专家槽）、L1 联想置顶 + 5 条动态质检规则全接通 |
 | **Phase 0（强前置）：`PROMPT_INTELLIGENCE` L1 闭环** | 精校 Top 2,000 中文译名的 `tag-lexicon.v1.json.gz`、`shared/prompt-linter.js`（含 `promptStyle` 规则隔离）、前端联想与质检条，并预留 `activeLoras` 与 `mediaMode` 两个动态插槽 | 离线输入中文 5ms 内出标准 Tag；`natural` 模型写长句零误报；为后续 LoRA 与视频插件做好接口承接 |
 | **Phase 1：自定义模型/LoRA 卡 + 三层读卡器（图片先跑通）** | `.safetensors` 文件头解析 + 架构指纹校验；SHA-256 哈希反查 Civitai/HF/ModelScope + Sidecar JSON 持久化；AI 语义读卡（触发词原词锁定）；配方（Recipe）保存；接入 L1 触发词置顶、响应胶囊与 3 条动态质检规则 | 拖入改名裸 LoRA 或贴链接 10 秒内生成能力卡；跨底座误挂 100% 拦截；挂 LoRA 忘写触发词可一键修复 |
 | **Phase 2：视频工作台交互骨架 + 商业 API 闭环** | Stage「转视频」入口、首尾帧槽、多模态 VLM「图转影」提示词翻译层、视频 L1 运镜/动作词典与静态词结构预检、底部镜头接力条（Extend + 连续预览 + 无损拼接导出） | 选任意图片 2 步内发出 I2V；支持从尾帧一键续写 2~3 段并拼出完整 MP4 |
 | **Phase 3：轻量原生视频 Worker（Wan 2.2 / LTX-2.5）+ NSFW LoRA 与离线排单** | 零 ComfyUI 轻量 Worker；GGUF Runtime LoRA Hook + Wan 2.2 双专家 LoRA 槽；SageAttention + MagCache + NAG + 批量 2 MB Conditioning 缓存；24GB/64GB/500Mbps+ 选机过滤与自动停机 | 4090 跑通 Wan 2.2 动效/NSFW 主力档（~2 分钟/条）且双槽 NSFW LoRA 正常生效不僵硬；支持 5+ 任务离线排单无人值守跑完自动释放 |
 | **独立支线（不阻塞主线）：`PROMPT_INTELLIGENCE` L3 / L2** | **L3 探针**：修正为「全图均值 + 空间 Top-5% 局部峰值位移」双指标，支持冻结编码器模型跳过阶段 2；**L2-A**：语料补充二次元/NSFW 俗称黑话与 `query:/passage:` 前缀；**L2-B（`TIPO-200M`）**：因需引入 `llama.cpp` 运行时且仅覆盖静态 Danbooru，降级为可选插件择机推进 | 不拖慢 Phase 0–3 主线；弱机（≤8GB 内存）支持按需卸载与已配 API Key 自动跳过 L2-B 下载 |
 
-### 5.1 Phase 1 第 1 层交付明细（2026-12-06）
+### 5.1 Phase 1 交付明细（2026-12-06 收官 ✅）
 
 | 交付 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| 头部读卡 | `shared/lora-card.js` | 张量前缀 + `ss_network_module` 推断底座；读 `ss_network_dim` / `alpha`；脏数据返回明确 `reason` |
-| 触发词 | 同上 | `ss_tag_frequency` 按训练次数降序取前 12 个，**原词锁定**；无 metadata 时为空，不编造 |
-| 权重区间 | 同上 | LyCORIS 0.4~0.8、低秩（dim ≤ 8）0.7~1.0、大秩（≥128）0.4~0.7、其余 0.5~0.9 |
-| 导入接入 | `server/local-gpu/loras.js` | 底座与文件头证据冲突直接拒绝；返回 `card` / `trigger` / `weightRange`；sidecar 记录读卡结果 |
-| 前端 | `web/studio/rail/StyleSection.jsx` | 显示「读卡：family · 维度 · 建议权重」，触发词胶囊点击填入；用户已设的 scale / trigger 优先 |
-| 测试 | `test/check-lora-card.mjs`（7）、`test/lora-loop.mjs`、`test/check-client-lora-loop.mjs` | 架构识别、脏数据、权区间、导入 → 卡片渲染 → 触发词复用 |
-
-**第 2 层（SHA-256 反查）与第 3 层（AI 语义读卡）待实现**：反查需要 Civitai / HF / ModelScope
-元数据接口；语义读卡复用 `server/enhance.js` 的外部 LLM 通道，未配置时跳过而不是降级编造。
+| 第 1 层读卡 & 合并 | `shared/lora-card.js` | 张量前缀 + `ss_network_module` 推断底座；读 `ss_network_dim` / `alpha`、`ss_tag_frequency`；URL 解析、Civitai 映射、`mergeLoraCard` 三层合并（双重**原词锁定**防 LLM 幻觉）、`styleLoraToActiveLoras` 与 `pinLoraSuggestions` |
+| 第 2/3 层读卡器 | `server/local-gpu/lora-reader.js` | `lookupLoraByHash`（Civitai SHA-256 反查，隐私模式 `allowRemoteLookup=false` 零外发）；`readRemoteSafetensorsHeader`（HF HTTP Range 零全量下载读头）；`enrichLoraCardWithLlm`（复用 `host-llm.js`，未配置静默跳过）；`inspectLoraUrl` |
+| 导入与 Sidecar | `server/local-gpu/loras.js` | 底座与文件头冲突硬拦截；串联三层读卡并写入 `${id}.json` sidecar；白名单支持 `sdxl/flux2/zimage/chroma/wan/ltx` |
+| 配方 & 双专家槽 | `shared/lora-recipes.js`、`server/local-gpu/lora-recipes.js` | 兼容 `single` 与 Wan 2.2 `{ highNoise, lowNoise }` 双专家槽，`<appData>/lora-recipes.json` 原子持久化 |
+| 契约与路由 | `shared/contract.js`、`server/routes/local-gpu.js`、`docs/SPEC.md` | 新增 `POST /api/local-gpu/loras/inspect` 与 `GET/POST/DELETE /api/lora-recipes` |
+| 前端与 L1 联动 | `web/studio/rail/StyleSection.jsx`、`TagSuggest.jsx`、`useStudioForm.js`、`usePromptTags.js` | 链接一键读卡、隐私哈希开关、我的配方保存/切换/删除；`activeLoras`/`mediaMode` 透传激活 L1 动态质检；触发词自动置顶联想下拉并带 `LoRA` 徽标 |
+| 测试 | `test/check-lora-card.mjs`（13）、`test/lora-loop.mjs` | 三层读卡、原词锁定、隐私零外发、HF Range 读头、L1 联动与置顶、配方/双专家槽 CRUD |
 
 ## 6. 待拍板的关键决策（供下一步细化）
 

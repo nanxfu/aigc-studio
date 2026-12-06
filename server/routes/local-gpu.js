@@ -18,6 +18,8 @@ import {
   readLocalGpuConfig,
   saveLocalGpuConfig,
 } from '../local-gpu/config.js'
+import { inspectLoraUrl } from '../local-gpu/lora-reader.js'
+import { createLoraRecipeStore } from '../local-gpu/lora-recipes.js'
 import { probeLocalGpu } from '../local-gpu/probe.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity } from '../runtime-plans.js'
@@ -25,8 +27,19 @@ import { resolveHostRuntimePlan, runtimePlanIdentity } from '../runtime-plans.js
 /**
  * @param {{ appConfig?: object, log?: object, probeImpl?: Function }} [deps]
  */
-export function createLocalGpuRoutes({ appConfig = null, log = null, setup = null, loras = null, environment = null, probeImpl = probeLocalGpu } = {}) {
+export function createLocalGpuRoutes({
+  ctx = null,
+  appConfig = null,
+  log = null,
+  setup = null,
+  loras = null,
+  environment = null,
+  getHfToken = null,
+  probeImpl = probeLocalGpu,
+  inspectLoraUrlImpl = inspectLoraUrl,
+} = {}) {
   const rootOf = () => appConfig?.root ?? ''
+  const recipeStore = createLoraRecipeStore({ root: rootOf })
 
   async function readConfig(_req, res) {
     if (appConfig) await appConfig.whenReady()
@@ -130,8 +143,53 @@ export function createLocalGpuRoutes({ appConfig = null, log = null, setup = nul
         try {
           const body = await readJsonBody(req, { maxBytes: 16 * 1024, strictObject: true })
           if (!loras) return sendError(res, 400, 'invalid_request', '当前模式不支持导入本地 LoRA')
-          const lora = await loras.importFile(body)
+          const lora = await loras.importFile({ ...body, ctx })
           sendJson(res, 200, { ok: true, lora })
+        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+      },
+    },
+    {
+      name: 'local-gpu-lora-inspect', path: ROUTES.localGpuLoraInspect.path, method: ROUTES.localGpuLoraInspect.method,
+      async handler(req, res) {
+        try {
+          const body = await readJsonBody(req, { maxBytes: 16 * 1024, strictObject: true })
+          const url = typeof body?.url === 'string' ? body.url.trim() : ''
+          if (!url) return sendError(res, 400, 'invalid_request', '请提供 Civitai、HuggingFace 或 ModelScope 链接')
+          const hfToken = typeof getHfToken === 'function' ? String(getHfToken() || '').trim() : ''
+          const result = await inspectLoraUrlImpl(url, {
+            declaredFamily: typeof body?.family === 'string' ? body.family : '',
+            locale: body?.locale === 'en' ? 'en' : 'zh',
+            allowLlm: body?.allowLlm !== false,
+            ctx,
+            hfToken,
+            log,
+          })
+          if (!result.ok) {
+            return sendError(res, 400, 'invalid_request', result.message || '无法解析该 LoRA 链接')
+          }
+          sendJson(res, 200, { ok: true, inspected: result })
+        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+      },
+    },
+    {
+      name: 'lora-recipes',
+      path: ROUTES.loraRecipes.path,
+      method: [ROUTES.loraRecipes.method, ROUTES.loraRecipeSave.method, ROUTES.loraRecipeDelete.method],
+      async handler(req, res) {
+        try {
+          if (appConfig) await appConfig.whenReady()
+          if (req.method === ROUTES.loraRecipes.method) {
+            return sendJson(res, 200, { ok: true, recipes: recipeStore.list() })
+          }
+          const body = await readJsonBody(req, { maxBytes: 64 * 1024, strictObject: true })
+          if (req.method === ROUTES.loraRecipeSave.method) {
+            const saved = recipeStore.save(body)
+            if (!saved.ok) return sendError(res, 400, 'invalid_request', saved.message)
+            return sendJson(res, 200, { ok: true, recipe: saved.recipe, recipes: saved.recipes })
+          }
+          const removed = recipeStore.remove(body?.id)
+          if (!removed.ok) return sendError(res, 400, 'invalid_request', removed.message)
+          return sendJson(res, 200, { ok: true, removed: removed.removed, recipes: removed.recipes })
         } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
       },
     },

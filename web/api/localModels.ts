@@ -28,6 +28,52 @@ export async function importLocalLora(spec: Record<string, unknown>) {
   return result.ok ? { ok: true as const, lora: result.data?.lora } : failureOf(result)
 }
 
+export async function inspectLoraUrl(spec: {
+  url: string
+  family?: string
+  locale?: string
+  allowLlm?: boolean
+}) {
+  const result = await request(routePath('localGpuLoraInspect'), {
+    method: 'POST',
+    body: JSON.stringify(spec),
+  })
+  return result.ok ? { ok: true as const, inspected: result.data?.inspected } : failureOf(result)
+}
+
+export async function fetchLoraRecipes() {
+  const result = await request(routePath('loraRecipes'), { method: 'GET' })
+  if (!result.ok) return failureOf(result)
+  const recipes = Array.isArray(result.data?.recipes) ? result.data.recipes : []
+  return { ok: true as const, recipes }
+}
+
+export async function saveLoraRecipe(recipe: Record<string, unknown>) {
+  const result = await request(routePath('loraRecipeSave'), {
+    method: 'POST',
+    body: JSON.stringify(recipe),
+  })
+  if (!result.ok) return failureOf(result)
+  return {
+    ok: true as const,
+    recipe: result.data?.recipe ?? null,
+    recipes: Array.isArray(result.data?.recipes) ? result.data.recipes : [],
+  }
+}
+
+export async function deleteLoraRecipe(id: string) {
+  const result = await request(routePath('loraRecipeDelete'), {
+    method: 'DELETE',
+    body: JSON.stringify({ id }),
+  })
+  if (!result.ok) return failureOf(result)
+  return {
+    ok: true as const,
+    removed: result.data?.removed ?? id,
+    recipes: Array.isArray(result.data?.recipes) ? result.data.recipes : [],
+  }
+}
+
 /** 查询全部已登记本机模型、缓存目录与下载状态。 */
 export async function fetchLocalModels(options: { signal?: AbortSignal } = {}) {
   const result = await request(routePath('localModels'), {

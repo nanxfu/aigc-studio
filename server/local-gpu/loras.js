@@ -4,8 +4,9 @@ import { copyFile, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/prom
 import { basename, join } from 'node:path'
 
 import { STYLE_LORAS, normalizeLoraSpec } from '../../shared/game-styles.js'
-import { applyLoraCard, familiesCompatible, readLoraHeader } from '../../shared/lora-card.js'
+import { applyLoraCard, familiesCompatible, mergeLoraCard, readLoraHeader } from '../../shared/lora-card.js'
 import { httpStream } from '../net-stream.js'
+import { enrichLoraCardWithLlm, lookupLoraByHash } from './lora-reader.js'
 
 /**
  * 为本机 `sd-server --lora-model-dir` 生成扁平、安全的相对文件名，避免不同仓同名权重互相覆盖。
@@ -144,7 +145,12 @@ async function prepareLocalLora(lora, {
 }
 
 /** Imported files belong to the app, so moving the user's original file does not break history. */
-export function createLocalLoraStore({ root, modelsDir }) {
+export function createLocalLoraStore({
+  root,
+  modelsDir,
+  lookupByHash = lookupLoraByHash,
+  enrichWithLlm = enrichLoraCardWithLlm,
+}) {
   const dir = () => join(root || modelsDir(), 'local-loras')
   function resolve(id) {
     if (!/^[a-f0-9]{64}$/.test(id || '')) return null
@@ -155,8 +161,17 @@ export function createLocalLoraStore({ root, modelsDir }) {
       return { ...saved, path }
     } catch { return null }
   }
-  async function importFile({ path, family, basePresetId = '', compatibleModes = ['fast', 'quality'] }) {
-    if (!/\.safetensors$/i.test(path || '') || !['sdxl', 'flux2', 'zimage', 'chroma'].includes(family)) throw new Error('请选择 .safetensors LoRA 并指定适用底座')
+  async function importFile({
+    path,
+    family,
+    basePresetId = '',
+    compatibleModes = ['fast', 'quality'],
+    allowRemoteLookup = false,
+    allowLlm = true,
+    ctx = null,
+    locale = 'zh',
+  }) {
+    if (!/\.safetensors$/i.test(path || '') || !['sdxl', 'flux2', 'zimage', 'chroma', 'wan', 'ltx'].includes(family)) throw new Error('请选择 .safetensors LoRA 并指定适用底座')
     const info = await stat(path)
     if (!info.isFile() || info.size < 16 || info.size > 2 * 1024 ** 3) throw new Error('LoRA 文件必须在 16 字节至 2 GB 之间')
     const file = await open(path, 'r')
@@ -179,10 +194,36 @@ export function createLocalLoraStore({ root, modelsDir }) {
     } finally { await file.close() }
     // 读卡器第 1 层：头部信息直接生成能力卡（架构 / 维度 / 训练触发词 / 建议权重）。
     // 触发词原词写入，不做近义词改写；用户之后仍可手改。
-    const card = readLoraHeader(headerText, { fileName: basename(path), declaredFamily: family })
-    if (card.ok && card.family && !familiesCompatible(card.family, family)) {
-      throw new Error(`文件头显示这是 ${card.family} LoRA，与所选底座 ${family} 不匹配`)
+    const layer1 = readLoraHeader(headerText, { fileName: basename(path), declaredFamily: family })
+    if (layer1.ok && layer1.family && !familiesCompatible(layer1.family, family)) {
+      throw new Error(`文件头显示这是 ${layer1.family} LoRA，与所选底座 ${family} 不匹配`)
     }
+    await mkdir(dir(), { recursive: true })
+    const id = await fileSha256(path)
+    const dest = join(dir(), `${id}.safetensors`)
+    const part = `${dest}.part`
+    await copyFile(path, part)
+    if (await fileSha256(part) !== id) { await rm(part, { force: true }); throw new Error('导入期间文件发生变化，请重试') }
+    await rename(part, dest)
+
+    // 读卡器第 2 层：SHA-256 哈希反查（仅在用户显式允许时外发，严守隐私红线）。
+    const layer2 = allowRemoteLookup
+      ? await lookupByHash(id, { allowRemoteLookup: true }).catch(() => ({ ok: false, reason: 'network_error' }))
+      : null
+
+    // 读卡器第 3 层：AI 语义读卡（有说明原文且已配置 LLM 时启用，未配置静默跳过绝不编造）。
+    const layer3 = allowLlm && layer2?.ok && layer2.description
+      ? await enrichWithLlm({
+          name: layer2.name || basename(path),
+          family: layer1.ok ? layer1.family : layer2.family || family,
+          triggers: layer2.triggers?.length ? layer2.triggers : layer1.triggers || [],
+          description: layer2.description,
+          ctx,
+          locale,
+        }).catch(() => ({ ok: false, reason: 'llm_error' }))
+      : null
+
+    const card = mergeLoraCard(layer1.ok ? layer1 : null, layer2?.ok ? layer2 : null, layer3?.ok ? layer3 : null)
     const inspected = applyLoraCard(
       {
         family,
@@ -193,18 +234,11 @@ export function createLocalLoraStore({ root, modelsDir }) {
       },
       card,
     )
-    await mkdir(dir(), { recursive: true })
-    const id = await fileSha256(path)
-    const dest = join(dir(), `${id}.safetensors`)
-    const part = `${dest}.part`
-    await copyFile(path, part)
-    if (await fileSha256(part) !== id) { await rm(part, { force: true }); throw new Error('导入期间文件发生变化，请重试') }
-    await rename(part, dest)
     const descriptor = {
       id: 'local',
       source: 'local',
       assetId: id,
-      name: basename(path),
+      name: (card.ok && card.name) || basename(path),
       family: inspected.family || family,
       basePresetId,
       compatibleModes,
@@ -212,15 +246,26 @@ export function createLocalLoraStore({ root, modelsDir }) {
       card: card.ok
         ? {
             ok: true,
+            layers: card.layers,
+            baseModel: card.baseModel,
             networkModule: card.networkModule,
             dim: card.dim,
             alpha: card.alpha,
             triggers: card.triggers,
+            requiredTriggers: card.requiredTriggers,
+            optionalTriggers: card.optionalTriggers,
             weightRange: card.weightRange,
+            summary: card.summary,
+            conflicts: card.conflicts,
+            strongTags: card.strongTags,
+            nsfw: card.nsfw,
+            previewUrl: card.previewUrl,
+            sourceUrl: card.sourceUrl,
+            provider: card.provider,
             trainedTags: card.trainedTags,
             tensorCount: card.tensorCount,
           }
-        : { ok: false, reason: card.reason },
+        : { ok: false, reason: card.reason || layer1.reason },
       trigger: inspected.trigger || '',
       ...(inspected.weightRange ? { weightRange: inspected.weightRange } : {}),
     }
