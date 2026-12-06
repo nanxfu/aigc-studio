@@ -1,30 +1,32 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "allowJs": true,
-    "checkJs": true,
+    "checkJs": false,
+    "allowImportingTsExtensions": true,
     "noEmit": true,
-    "strict": false,
-    "noImplicitAny": false,
-    "strictNullChecks": false,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "isolatedModules": false,
+    "isolatedModules": true,
     "jsx": "react-jsx",
     "types": ["node"]
   },
   "include": [
-    "shared/contract.js",
-    "shared/validation.js",
-    "shared/runtime-plan-schema.js",
-    "web/api.js",
-    "web/api/**/*.js",
-    "web/logic/**/*.js",
-    "server/jobs.js",
-    "server/jobs/**/*.js"
+    "shared/**/*.ts",
+    "shared/**/*.d.ts",
+    "web/**/*.ts",
+    "web/**/*.tsx",
+    "web/**/*.d.ts",
+    "server/**/*.ts",
+    "electron/**/*.ts",
+    "mcp/**/*.ts",
+    "vitest.config.ts",
+    "test/vitest.setup.ts"
   ],
   "exclude": [
     "node_modules",
@@ -32,6 +34,7 @@
     "release",
     "site",
     "test/.build",
-    "**/*.generated.js"
+    "**/*.generated.js",
+    "**/*.generated.ts"
   ]
 }

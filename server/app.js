@@ -40,7 +40,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   const log = createLogger({ scope: 'app' })
   const deps = createRuntimeDeps({ ctx, config, extra, log })
   const {
-    appConfig, appVersion, backendSummaries, colabLogin, defaultPreset,
+    appConfig, appVersion, backendSummaries, colabLogin, defaultPreset, eventBus, eventsWatcher,
     hardwareProbe, imageModelCatalog, kaggleLogin, localGpuSetup, localModels,
     localSession, localWorkshop, loras, probes, queue, remoteSession,
     runtimeEnvironment, session, settings, statePayload, telemetry, toolRegistry,
@@ -48,7 +48,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   } = deps
 
   const routes = registerAllRoutes({
-    ctx, config, appConfig, appVersion, workspaceManager, workspaceSwitcher, llm,
+    ctx, config, appConfig, appVersion, eventBus, workspaceManager, workspaceSwitcher, llm,
     toolRegistry, settings, session, queue, probes, statePayload, backendSummaries,
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,
@@ -88,6 +88,8 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   })()
 
   const dispose = () => {
+    eventsWatcher?.dispose?.()
+    eventBus.closeAll()
     telemetry.dispose()
     queue.dispose()
     remoteSession.dispose()
@@ -116,6 +118,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
 
   return {
     routes,
+    eventBus,
     tools: typeof ctx.tools?.list === 'function' ? ctx.tools.list() : [],
     statePayload,
     probes,

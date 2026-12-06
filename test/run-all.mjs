@@ -22,7 +22,6 @@
  */
 
 import { spawn } from 'node:child_process'
-import { readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -48,6 +47,7 @@ const hostGroup = [
   'native-bridge-path-safety.mjs',
   'local-gpu-stability.mjs',
   'standalone-server.mjs',
+  'events-sse.mjs',
   'llm-client.mjs',
   'llm-models.mjs',
   'inspirations.mjs',
@@ -124,21 +124,18 @@ const hostGroup = [
 
 const contractGroup = ['check-contract.mjs', 'check-variants.mjs', 'check-runtime-plans.mjs', 'generation-size.mjs', 'tool-specs.mjs', 'agent-batch.mjs']
 
-/** client 组里非 check-client-* 的固定条目（顺序与旧 test:client 一致）。 */
-const clientTail = ['image-tool.mjs', 'reference.mjs', 'image-tool-render.mjs', 'outpaint.mjs', 'chat-timeline.mjs', 'import-client.mjs', 'render-harness.mjs', 'lineage.mjs', 'logs-diagnostics.mjs', 'stats-logic.mjs']
+/** client 组：Vitest 真实 DOM / 逻辑测试 + 纯逻辑 Node 回归。 */
+const clientGroup = [
+  { command: NODE, args: [join('node_modules', 'vitest', 'vitest.mjs'), 'run'], name: 'vitest run' },
+  'image-tool.mjs',
+  'outpaint.mjs',
+  'lineage.mjs',
+  'logs-diagnostics.mjs',
+  'stats-logic.mjs',
+]
 
 /** worker 组：Python 执行端测试（原 test/remote/run.py，改名后为 test/worker/run.py）。 */
 const workerGroup = [{ command: PYTHON, args: [join('test', 'worker', 'run.py')], name: 'test/worker/run.py' }]
-
-/**
- * 自动发现 client 组的 check-client-*.mjs（含已拆分的 shell / chat / tools / kaggle）。
- */
-function discoverClientChecks() {
-  return readdirSync(TEST_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && /^check-client-.*\.mjs$/.test(entry.name))
-    .map((entry) => entry.name)
-    .sort()
-}
 
 function toStep(entry) {
   if (typeof entry === 'string') {
@@ -150,7 +147,7 @@ function toStep(entry) {
 function buildGroups() {
   return {
     contract: contractGroup.map(toStep),
-    client: [...discoverClientChecks(), ...clientTail].map(toStep),
+    client: clientGroup.map(toStep),
     host: hostGroup.map(toStep),
     worker: workerGroup,
   }

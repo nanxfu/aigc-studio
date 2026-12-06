@@ -31,6 +31,8 @@ import { createImageModelCatalog } from './image-model-catalog.js'
 import { createLocalLoraStore } from './local-gpu/loras.js'
 import { createRuntimeEnvironment } from './runtime-environment.js'
 import { createLocalWorkshop } from './local-cuda-runner.js'
+import { createEventBus } from './events-bus.js'
+import { createEventsWatcher } from './events-watcher.js'
 import { createWorkspaceSwitcher } from './workspace-switch.js'
 import { SessionManager } from './session.js'
 import { createSettingsStore } from './settings.js'
@@ -324,6 +326,9 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     }
   }
 
+  const eventBus = createEventBus()
+  const eventsWatcher = createEventsWatcher({ eventBus, session, queue })
+
   // 两条切换入口（/api/workspace 与 /api/app-settings 的 workspace 字段）共用同一条事务链：
   // 忙碌判定、队列重绑、设置重读、日志重绑与 runtime.json 更新必须原子完成。
   const workspaceSwitcher = workspaceManager
@@ -336,7 +341,12 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
         rebindFileLog: () => {
           fileLog = installFileLog(ctx)
         },
-        publishWorkspace: typeof extra.onWorkspaceChanged === 'function' ? extra.onWorkspaceChanged : null,
+        publishWorkspace: async (nextWorkspace) => {
+          if (typeof extra.onWorkspaceChanged === 'function') {
+            await extra.onWorkspaceChanged(nextWorkspace)
+          }
+          eventBus.emit('workspace.switched', { workspace: nextWorkspace })
+        },
       })
     : null
 
@@ -731,7 +741,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
 
   return {
     appConfig, appVersion, backendSummaries, cache, colabLogin, defaultPreset,
-    devEndpoint, devToken, fileLog, getUiLocale, hardwareProbe, imageModelCatalog,
+    devEndpoint, devToken, eventBus, eventsWatcher, fileLog, getUiLocale, hardwareProbe, imageModelCatalog,
     kaggleLogin, kaggleTransport, localGpuSetup, localModels, localSession,
     localWorkshop, log, loras, probes, queue, remoteSession, runtimeEnvironment,
     selectedSession, session, settings, statePayload, telemetry, toolRegistry,

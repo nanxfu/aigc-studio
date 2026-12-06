@@ -12,7 +12,7 @@ import { readBodyOr } from '../route-kit.js'
 /**
  * @param {{ session: object, probes: object, statePayload: () => object, defaultPreset: string, log: object }} deps
  */
-export function createSessionRoutes({ session, probes, statePayload, defaultPreset, log }) {
+export function createSessionRoutes({ session, probes, statePayload, defaultPreset, log, eventBus = null }) {
   return [
     {
       name: 'state',
@@ -64,6 +64,12 @@ export function createSessionRoutes({ session, probes, statePayload, defaultPres
           if (error?.code === 'capability_missing') return sendError(res, 400, error.code, error.message)
           throw error
         }
+        eventBus?.emit('compute.state', {
+          provider: snapshot?.provider ?? '',
+          phase: snapshot?.phase ?? snapshot?.state ?? '',
+          ready: snapshot?.state === 'ready',
+          message: snapshot?.message ?? '',
+        })
         sendJson(res, 200, { ok: snapshot.state !== 'error', session: snapshot })
       },
     },
@@ -73,6 +79,12 @@ export function createSessionRoutes({ session, probes, statePayload, defaultPres
       method: ROUTES.sessionStop.method,
       async handler(req, res) {
         const snapshot = await session.stop()
+        eventBus?.emit('compute.state', {
+          provider: snapshot?.provider ?? '',
+          phase: snapshot?.phase ?? snapshot?.state ?? 'idle',
+          ready: false,
+          message: snapshot?.message ?? '',
+        })
         sendJson(res, 200, { ok: true, session: snapshot })
       },
     },

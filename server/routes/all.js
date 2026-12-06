@@ -16,6 +16,7 @@ import { createAgentRoutes } from './agent.js'
 import { createAppSettingsRoutes } from './app-settings.js'
 import { createChatRoutes } from './chat.js'
 import { createColabRoutes } from './colab.js'
+import { createEventsRoutes } from './events.js'
 import { createFileRoutes } from './files.js'
 import { createImportRoutes } from './import.js'
 import { createImageModelRoutes } from './image-models.js'
@@ -48,6 +49,7 @@ export function registerAllRoutes({
   config,
   appConfig,
   appVersion,
+  eventBus,
   workspaceManager,
   workspaceSwitcher,
   llm,
@@ -87,7 +89,8 @@ export function registerAllRoutes({
         return sendError(res, 400, 'invalid_request', '启动票据只能在页面启动时兑换一次')
       },
     },
-    ...createSessionRoutes({ session, probes, statePayload, defaultPreset, log }),
+    ...(eventBus ? createEventsRoutes({ eventBus, workspaceManager }) : []),
+    ...createSessionRoutes({ session, probes, statePayload, defaultPreset, log, eventBus }),
     ...createRuntimePlanRoutes({ environment: runtimeEnvironment, getProvider: () => settings.current().provider, defaultPreset }),
     // 诊断环境指纹只在 /logs 响应里下发：只含布尔开关、版本号与毫秒耗时，不含配置原文。
     ...createLogRoutes({
@@ -96,13 +99,13 @@ export function registerAllRoutes({
       ctx,
       env: () => buildDiagnosticEnv({ config, session, settings: settings.current() }),
     }),
-    ...createJobRoutes({ ctx, queue, log }),
+    ...createJobRoutes({ ctx, queue, log, eventBus }),
     ...createFileRoutes({ ctx, log }),
     // 本地图片导入：拖入 / 选择 / 粘贴的 PNG、JPEG 落盘成与生成产物同构的「导入作品」。
     ...createImportRoutes({ ctx, log }),
     // 本机端侧超分：渲染进程完成像素放大后回传，按 tool=upscale 归档并继承版本树。
     ...createLocalUpscaleRoutes({ ctx, log }),
-    ...createLibraryRoutes({ ctx, log }),
+    ...createLibraryRoutes({ ctx, log, eventBus }),
     // 资产工坊（M4.2a/b）：复合资产包保存 / ZIP 导出 / SVG 矢量 / 抹除背景与 PBR 的算子提交。
     // 三条本地能力直接落盘，op 路由走同一个串行任务队列（queue 由装配层注入）。
     ...createWorkshopRoutes({ ctx, log, queue, localModels, onTelemetry: trackTelemetry }),

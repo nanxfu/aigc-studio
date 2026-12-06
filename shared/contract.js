@@ -59,6 +59,7 @@ export const VERSION = APP_VERSION
 export const ROUTES = {
   // 浏览器直连态的一次性启动票据兑换（index.html 注入 ticket，页面启动时换 Bearer）。
   launch: { method: 'POST', path: '/api/launch' },
+  events: { method: 'GET', path: '/api/events' },
   state: { method: 'GET', path: '/api/state' },
   probe: { method: 'POST', path: '/api/probe' },
   // 远端运行日志（把 daemon 的日志环透传给工作台日志抽屉）。

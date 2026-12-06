@@ -7,6 +7,7 @@
  *  - 首帧着色由 index.html 的内联脚本按同一份本地缓存完成，避免深色主题闪白。
  */
 
+import { QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 
@@ -30,9 +31,10 @@ import './styles/stats.css'
 import './styles/responsive.css'
 
 import { detectPreferredLang } from '../shared/locale.js'
-import { request, routePath } from './api.js'
+import { request, routePath } from './api.ts'
 import { fallbackTranslate, getLanguage, normalizeLanguage, setLanguage } from './i18n.js'
-import { bootstrap, desktop } from './runtime.js'
+import { studioQueryClient } from './query/client.ts'
+import { bootstrap, desktop } from './runtime.ts'
 import { Studio } from './studio/Studio.jsx'
 
 /** 主题偏好的本地缓存键：index.html 的内联脚本按它做首帧着色。 */
@@ -120,7 +122,15 @@ function App({ initialSettings }) {
     if (next.theme) applyTheme(next.theme)
   }, [])
 
-  return <Studio t={t} onAppearanceChange={onAppearanceChange} defaultOnboardingOpen={initialSettings?.onboarding?.status === 'pending'} />
+  return (
+    <QueryClientProvider client={studioQueryClient}>
+      <Studio
+        t={t}
+        onAppearanceChange={onAppearanceChange}
+        defaultOnboardingOpen={initialSettings?.onboarding?.status === 'pending'}
+      />
+    </QueryClientProvider>
+  )
 }
 
 async function boot() {

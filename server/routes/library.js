@@ -16,7 +16,7 @@ import { readBodyOr } from '../route-kit.js'
 /**
  * @param {{ ctx: object, log: object }} deps
  */
-export function createLibraryRoutes({ ctx, log }) {
+export function createLibraryRoutes({ ctx, log, eventBus = null }) {
   return [
     {
       name: 'library',
@@ -40,6 +40,7 @@ export function createLibraryRoutes({ ctx, log }) {
           }
           return sendError(res, 400, result.code, '路径无效')
         }
+        eventBus?.emit('library.changed', { action: 'favorited', paths: [body.path] })
         sendJson(res, 200, result)
       },
     },
@@ -75,6 +76,7 @@ export function createLibraryRoutes({ ctx, log }) {
           }
           return sendError(res, 400, result.code, messages[result.code] || '集合操作未完成')
         }
+        eventBus?.emit('library.changed', { action: 'collections', paths })
         sendJson(res, 200, { ok: true, collections: result.collections })
       },
     },
@@ -145,6 +147,7 @@ export function createLibraryRoutes({ ctx, log }) {
         if (library.ok === false) {
           return sendError(res, 500, library.code, library.message || '作品库读取失败，已拒绝写入以保护现有收藏')
         }
+        if (removed.length > 0) eventBus?.emit('library.changed', { action: 'deleted', paths: removed })
         sendJson(res, 200, { ok: failed.length === 0, removed, failed, favorites: library.favorites })
       },
     },

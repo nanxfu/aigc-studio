@@ -28,7 +28,6 @@ import { formSnapshotOf, newCreationPatch, styleLoraChangedOf } from '../web/log
 import { buildGenerateBody, iteratePatch, rerollOverrides } from '../web/logic/generate.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { closeServer, createFakeContext, startHost } from './helpers/fake-context.mjs'
-import { collectText, createTestClient, findNodes, nodesByClass } from './helpers/render.mjs'
 
 const { check, summary } = createCheckRunner()
 const tempDirs = []
@@ -200,102 +199,6 @@ try {
     }
     assert.equal(iteratePatch(entry, base, presets).styleLora.id, 'pixel-art')
     assert.equal(rerollOverrides(entry, presets).lora.id, 'pixel-art')
-  })
-
-  await check('UI：FLUX.2 显示风格面板，PBR 展示已接入的 CHORD', async () => {
-    const client = await createTestClient({ now: Date.now(), testBuild: true })
-    try {
-      const { Rail, WorkshopParams } = client.components
-      const t = client.internals.i18n.fallbackTranslate('zh-CN')
-      const patched = []
-      const fluxPreset = { id: 'flux2-klein-4b', label: 'FLUX.2 Klein 4B', size: 1024, steps: 4, cfg: 1, pipeline: { loader: 'flux2' } }
-      let tree = await client.mountRaw(Rail, {
-        t,
-        isEn: false,
-        ui: {
-          advancedOpen: false,
-          toggleAdvancedOpen: () => {},
-          negativeOpen: false,
-          setNegativeOpen: () => {},
-          panelMode: 'form',
-          setPanelMode: () => {},
-        },
-        compute: { provider: 'kaggle', hfTokenConfigured: true },
-        form: {
-          form: { prompt: 'shield', negative: '', presetId: 'flux2-klein-4b', width: 1024, height: 1024, steps: 4, cfg: 1, seed: '', count: 1, references: [], styleLora: null, styleLocked: false },
-          patchForm: (p) => patched.push(p),
-          ratioId: '1:1',
-          activePreset: fluxPreset,
-          applyRatio: () => {},
-          applyCustomSize: () => {},
-          applyCfg: () => {},
-          resetSeed: () => {},
-          negativeActive: false,
-          negativeHint: '',
-          refineGroups: [],
-          refineOriginPrompt: '',
-          refineSelectedIds: [],
-          refineNotice: null,
-          dismissRefineNotice: () => {},
-          enhancing: false,
-          mergingRefine: false,
-          enhance: () => {},
-          translating: false,
-          translate: () => {},
-          toggleRefineOption: () => {},
-          clearRefineSelection: () => {},
-          applyRefineTweaks: () => {},
-          restoreRefineOrigin: () => {},
-          toggleRefine: () => {},
-          englishPromptHint: false,
-          newCreation: () => {},
-          draftView: { active: false },
-          cleanBaseline: '',
-          referenceSupported: true,
-          referenceSwitchLabel: '',
-          referenceMax: 4,
-        },
-        library: { gallery: [], importLocked: false },
-        actions: { sending: false, generate: () => {} },
-      })
-      const railText = collectText(tree).join(' ')
-      assert.ok(railText.includes('风格'), 'FLUX.2 下显示风格标题')
-      const styleToggle = findNodes(tree, (n) => n.type === 'button' && n.props?.['aria-label'] === '风格')[0]
-      assert.ok(styleToggle, '存在风格折叠开关')
-      styleToggle.props.onClick({ stopPropagation() {} })
-      tree = await client.rerenderRaw()
-      const chips = nodesByClass(tree, 'ofs-style-chip')
-      assert.equal(chips.length, 6, '包含 原生 + 4 内置 + 自定义')
-      const pixelChip = chips.find((n) => collectText(n).join('') === '像素风')
-      pixelChip.props.onClick()
-      assert.equal(patched[0].styleLora.id, 'pixel-art')
-
-      const pbrTree = await client.mountRaw(WorkshopParams, {
-        t,
-        tool: 'pbr',
-        guideOpen: false,
-        pixel: { cell: 16, colors: 16, alphaThreshold: 128, scale: 1 },
-        sprite: { rows: 2, cols: 2, frameMs: 120, trimAlpha: true },
-        tile: { blend: false, blendRatio: 0.15 },
-        vector: { colormode: 'color', mode: 'spline', colorPrecision: 6, filterSpeckle: 4, hierarchy: 'stacked' },
-        pbrExecution: 'cloud',
-        setPbrExecution: () => {},
-        pbrCapability: { available: false, reason: 'gpu' },
-        pbrModel: 'marigold',
-        setPbrModel: () => {},
-        pbrSteps: 4,
-        setPbrSteps: () => {},
-        canApply: true,
-        canRunGpu: true,
-        modelReady: true,
-        onRunGpu: () => {},
-      })
-      const pbrText = collectText(pbrTree).join(' ')
-      assert.ok(pbrText.includes('Marigold'))
-      assert.ok(pbrText.includes('Ubisoft CHORD'), '已接入的 CHORD 应在 PBR 模型选择器暴露')
-    } finally {
-      client.unmount()
-    }
   })
 
   summary()

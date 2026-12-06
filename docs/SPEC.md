@@ -284,6 +284,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 
 | 方法 | 路径 | 用途 |
 | :--- | :--- | :--- |
+| GET | `/api/events` | 服务端增量事件推流（SSE，驱动前端缓存失效） |
 | GET | `/api/state` | 插件运行状态全貌（前端轮询数据源） |
 | POST | `/api/launch` | 独立浏览器态用 index.html 注入的一次性票据换取 Bearer Token（兑换后票据立即作废） |
 | POST | `/api/probe` | 主动触发本地 Kaggle 环境检测 |

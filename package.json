@@ -23,8 +23,7 @@
     "dev:web": "vite",
     "dev:server": "node --env-file-if-exists=.env server/standalone.js",
     "build:web": "vite build",
-    "build:test": "node tools/build-web-test-bundle.mjs --test",
-    "build": "vite build && node tools/build-web-test-bundle.mjs --test",
+    "build": "vite build",
     "start": "node server/standalone.js",
     "pack": "npm run build:web && electron-builder --dir",
     "dist": "npm run build:web && electron-builder",
@@ -32,7 +31,8 @@
     "preview:shot": "node tools/preview.mjs --shot",
     "test": "node test/run-all.mjs",
     "test:contract": "node test/run-all.mjs --group contract",
-    "test:client": "node test/run-all.mjs --group client",
+    "test:client": "vitest run",
+    "test:e2e:web": "node test/e2e-web-smoke.mjs",
     "test:host": "node test/run-all.mjs --group host",
     "test:local-gpu": "node test/local-gpu-runtime.mjs",
     "test:local-gpu:live": "node test/local-gpu-live.mjs",
@@ -70,28 +70,37 @@
     "check:fast": "npm run lint && npm run lint:deps && npm run lint:electron && npm run models:check && npm run lexicon:check && npm run contract:check && npm run test:contract",
     "lint:deps": "python tools/check-test-deps.py",
     "lint:electron": "node tools/check-electron-require.mjs",
-    "check": "npm run lint && npm run lint:deps && npm run lint:electron && npm run models:check && npm run lexicon:check && npm run contract:check && npm run test:contract && npm run test:client && npm run test:host && npm run test:worker && npm run build:web"
+    "check": "npm run lint && npm run typecheck && npm run lint:deps && npm run lint:electron && npm run models:check && npm run lexicon:check && npm run contract:check && npm run test:contract && npm run test:client && npm run test:host && npm run test:worker && npm run build:web"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "^1.6.0",
     "@earendil-works/pi-ai": "^1.6.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@tanstack/react-query": "^5.108.5",
     "@visioncortex/vtracer": "1.0.0-alpha.4",
     "electron-updater": "^6.8.11",
     "js-yaml": "^4.3.2",
     "onnxruntime-web": "1.22.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "three": "0.180.0"
+    "three": "0.180.0",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "electron": "^44.4.2",
     "electron-builder": "^26.0.12",
     "esbuild": "^0.25.12",
-    "vite": "^7.3.6",
-    "@biomejs/biome": "^2.6.10",
+    "jsdom": "^31.0.1",
     "lefthook": "^2.3.1",
-    "@types/node": "^22.0.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vite": "^7.3.6",
+    "vitest": "^5.1.2"
   }
 }

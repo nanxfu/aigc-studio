@@ -9,8 +9,8 @@
  */
 
 import { localModelById } from '../../shared/local-models.js'
-import { apiUrl, authHeaders, routePath } from '../api.js'
-import { downloadLocalModel, fetchLocalModelBytes, fetchLocalModels } from '../api/localModels.js'
+import { apiUrl, authHeaders, routePath } from '../api.ts'
+import { downloadLocalModel, fetchLocalModelBytes, fetchLocalModels } from '../api/localModels.ts'
 
 let runtimeProbePromise = null
 let workerInstance = null

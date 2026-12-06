@@ -24,7 +24,7 @@ const GENERATE_BODY_MAX_BYTES = Math.max(
 /**
  * @param {{ ctx: object, queue: object, log: object }} deps
  */
-export function createJobRoutes({ ctx, queue, log }) {
+export function createJobRoutes({ ctx, queue, log, eventBus = null }) {
   function operation(run, { batch = false, retry = false } = {}) {
     return async (req, res) => {
       let body
@@ -32,6 +32,7 @@ export function createJobRoutes({ ctx, queue, log }) {
       catch (error) { return sendError(res, 400, 'invalid_body', String(error.message)) }
       const result = await run(body, { source: req.headers?.['x-aigc-client'] === 'mcp' ? 'mcp' : 'studio' })
       if (!result.ok) return sendError(res, result.code === 'not_found' ? 404 : 400, result.code, result.message)
+      eventBus?.emit('job.updated', { jobId: String(result.job?.id ?? body?.id ?? ''), status: result.job?.status ?? 'updated' })
       sendJson(res, 200, retry ? result.job : result)
     }
   }
@@ -70,6 +71,7 @@ export function createJobRoutes({ ctx, queue, log }) {
         if (!result.ok) return sendError(res, 400, result.code, result.message)
         const waitSeconds = Number(body.waitSeconds) || 0
         const job = waitSeconds > 0 ? await queue.waitFor(result.job.id, waitSeconds) : result.job
+        eventBus?.emit('job.updated', { jobId: String(job?.id ?? ''), status: job?.status ?? 'queued' })
         sendJson(res, 200, job)
       },
     },
@@ -105,6 +107,7 @@ export function createJobRoutes({ ctx, queue, log }) {
         if (!JOB_CANCEL.dispositions.includes(result.disposition)) {
           return sendError(res, 500, 'internal_error', '取消结果缺少 disposition')
         }
+        eventBus?.emit('job.updated', { jobId: String(result.job?.id ?? id), status: result.job?.status ?? 'cancelled' })
         sendJson(res, 200, { ok: true, job: result.job, disposition: result.disposition })
       },
     },

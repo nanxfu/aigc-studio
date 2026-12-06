@@ -1,17 +1,17 @@
-# AIGC Studio 架构重构落地总纲（v0.20 ~ v0.22）
+# AIGC Studio 架构重构落地总纲（v0.21 ~ v0.23）
 
 > **适用对象**：项目负责人 & Coding 专员（含 AI Coding Agent）
-> **基线版本**：`v0.19.1`（`PROTOCOL_VERSION = 2.0.0`，Node 22，Electron 44，React 19，Vite 7）
-> **核心原则**：**忘掉历史包袱，以“今天从零重写”的终局架构为靶子猛烈推进**；果断淘汰低价值存量测试实现仓库瘦身，同时严格守住用真机故障换来的底层生存约束与 `v0.19.x` 线上用户的无损升级红线。
+> **基线版本**：`v0.20.0` 已打 tag / `master @ ab77142`（含 3D 并入创作域、LoRA 一级卡片读取、Prompt L3 词表雷达等增量；`PROTOCOL_VERSION = 2.0.0`，Node 22，Electron 44，React 19，Vite 7）
+> **核心原则**：**忘掉历史包袱，以“今天从零重写”的终局架构为靶子猛烈推进**；果断淘汰低价值存量测试实现仓库瘦身，同时严格守住用真机故障换来的底层生存约束与 `v0.19.x / v0.20.0` 线上用户的无损升级红线。
 
 ## 1. 终局架构与不可违背的红线
 
 ### 1.1 我们要彻底抛弃的历史包袱
 1. **假 React 测试替身与膨胀用例**：淘汰 `test/load-client.mjs`、`tools/build-web-test-bundle.mjs` 及近 10 万行中低含金量的渲染快照与细碎 mock 用例，按精简高价值金字塔重建测试。
 2. **DSH 插件时期的幽灵宿主层**：删除 `server/host-context.js`（`ctx.get` / `ctx.effect` 服务定位器）和 `server/app-session-bridge.js`（本地/远端硬塞进单会话门面）。
-3. **前端上帝 Hook 与全量定时轮询**：拆散 `web/studio/useStudio.js`（2,333 行）、`web/hooks/useHostState.js` 与巨石组件，彻底消除全量轮询和近百个 Props 透传。
+3. **前端上帝 Hook 与全量定时轮询**：拆散 `web/studio/useStudio.js`（2,396 行）、`web/hooks/useHostState.js` 与巨石组件，彻底消除全量轮询和近百个 Props 透传。
 4. **无索引的散落 JSON 状态文件**：淘汰分散的 `library.json`、`settings.json`、`chat.json`、`session.json`、`ui-state`、全盘扫描 `outputs/*/meta.json`。
-5. **契约业务混杂与单文件 Worker 巨石**：拆分 `shared/contract.js`（1,819 行），拆解 `worker/daemon.py`（3,512 行）与 `worker/app.py` 的 30+ lambda 依赖注入。
+5. **契约业务混杂与单文件 Worker 巨石**：拆分 `shared/contract.js`（1,874 行），拆解 `worker/daemon.py`（3,512 行）与 `worker/app.py` 的 30+ lambda 依赖注入。
 
 ### 1.2 物理与平台铁律（不可违背）
 以下约束来自免费云端 GPU 容器与公网隧道的客观物理限制；只要仍支持 Kaggle / Colab 等临时算力，就必须保留（但仅约束外层极薄的引导与隧道壳，不影响 Worker 内部彻底重写）：
@@ -30,11 +30,11 @@
    - 若未来明确放弃 Web / Docker 形态、追求纯桌面一体化，可改为主进程直宿 Core + IPC + 自定义 `aigc://` 媒体协议，同时为 `mcp/server.mjs` 保留独立 Named Pipe / 轻量本地端点。
 3. **复用现有工具链**：沿用已配好的 `biome`、`ruff`、`ty`，Playwright E2E 优先复用 `tools/promo/package.json` 的 `playwright-core`。
 
-### 1.4 线上 `v0.19.x` 用户升级的 4 条迁移红线
-1. **工作区 SQLite 自动迁移 + 只读备份**：首次打开旧工作区时，单事务导入旧 JSON 与 `outputs/*/meta.json` 至 `studio.db`，随后将旧 JSON 移入 `.aigc-studio/legacy-backup/`（**绝不直接删除**），确保异常时可无损回退 `v0.19.1`。
+### 1.4 线上 `v0.19.x / v0.20.0` 用户升级的 4 条迁移红线
+1. **工作区 SQLite 自动迁移 + 只读备份**：首次打开旧工作区时，单事务导入旧 JSON 与 `outputs/*/meta.json` 至 `studio.db`，随后将旧 JSON 移入 `.aigc-studio/legacy-backup/pre-sqlite/`（**绝不直接删除**），确保异常时可无损回退旧版。
 2. **全局 `<appData>` 与加密凭据绝对兼容**：不得修改 `package.json` 的 `name`、`electron-builder.yml` 的 `appId`、`defaultDataDir()` 路径规则及 `safeStorage` / AES-256-GCM 主密钥派生逻辑，保证老用户凭据与已下载本地模型零丢失。
 3. **私有 Worker v2 → v3 明确指引**：升级 `PROTOCOL_VERSION` 到 `3.0.0` 后，Host 握手遇到 `2.x` Worker 时必须在 UI 弹出清晰升级卡片（附更新命令），禁止静默超时或抛出晦涩 400。
-4. **覆盖安装实测**：发版前必须使用真实 `v0.19.1` 安装包 + 旧工作区数据，验证 Windows `nsis` 覆盖安装与 MCP 零配置续用。
+4. **覆盖安装实测**：发版前必须使用真实 `v0.20.0`（及 `v0.19.1`）安装包 + 旧工作区数据，验证 Windows `nsis` 覆盖安装与 MCP 零配置续用。
 
 ---
 
@@ -45,7 +45,7 @@
 | 测试层级 | 目标框架 | 覆盖范围（只写高价值测试） | 处置旧测试 |
 |---|---|---|---|
 | **契约与纯逻辑** | Vitest | Schema 校验、模型资产投影、版本比较、队列/定价/Lineage 纯函数 | 保留并迁移 `test:contract` 核心断言，删冗余重复项 |
-| **后端与数据层** | Vitest / Node `test` | `node:sqlite` CRUD、单事务工作区切换、`v0.19.x` 自动迁移器、`ComputeLane` 状态机、SSE 推送 | 保留高价值 `host-*` 行为测试，清理依赖 `fake-context` 的胶水用例 |
+| **后端与数据层** | Vitest / Node `test` | `node:sqlite` CRUD、单事务工作区切换、`v0.19.x / v0.20.0` 自动迁移器、`ComputeLane` 状态机、SSE 推送 | 保留高价值 `host-*` 行为测试，清理依赖 `fake-context` 的胶水用例 |
 | **前端组件与状态** | Vitest + React Testing Library (`jsdom`) | Zustand Store 动作、TanStack Query + SSE 缓存失效、关键表单/画布/队列交互 | **整批删除 `test/load-client.mjs`、`tools/build-web-test-bundle.mjs` 及 `test/check-client-*.mjs`** |
 | **端到端冒烟** | Playwright（复用 `playwright-core`） | 启动 → 工作区切换 → 提交生成（Mock Worker）→ 进库/收藏/版本树 → 导出；Electron 打包与覆盖升级冒烟 | 保留并加固 `electron/smoke-runner.mjs`、`test/smoke-packaged.mjs` |
 | **Python Worker** | `pytest` / `unittest` | 引导层冷启动状态机、`keep_set` 缓存淘汰、路由鉴权、推理参数校验（缺 GPU 依赖时严格 `skip`） | 精简重构 `test/worker/`，遵循 `AGENTS.md` CI 依赖隔离规则 |
@@ -60,13 +60,13 @@
 
 | 波次 | 目标版本 | 主题 | 核心交付物 | 清理/删除的旧债 |
 |---|---|---|---|---|
-| **Wave 1** | `v0.20.0` | 类型底座、测试瘦身与前端换血 | 全仓 Strict TS、Vitest+RTL+Playwright、SSE 事件流、TanStack Query + Zustand、纯 TS 渲染引擎 | `test/load-client.mjs`、`build-web-test-bundle.mjs`、`useStudio.js`、`useHostState.js`、旧 `check-client-*.mjs` |
-| **Wave 2** | `v0.21.0` | 后端去 DSH 壳与 `node:sqlite` 收口 | 显式 `ComputeLane`、干净的 Core 装配、`node:sqlite` 工作区库、`v0.19.x` 自动迁移器 | `host-context.js`、`app-session-bridge.js`、散落 JSON 读写与 `outputs/` 全盘扫描 |
-| **Wave 3** | `v0.22.0` | 单源契约与 Python Worker 模块化 | Schema 单源生成（TS + Pydantic v2）、模块化 `worker/` 包、`PROTOCOL_VERSION 3.0.0`、覆盖升级验收 | `shared/contract.js` 混杂巨石、`gen-contract-json.mjs`、`worker/daemon.py`（3,512 行）、`worker/app.py` 30+ lambda |
+| **Wave 1** | `v0.21.0` | 类型底座、测试瘦身与前端换血 | 全仓 Strict TS、Vitest+RTL+Playwright、SSE 事件流、TanStack Query + Zustand、纯 TS 渲染引擎 | `test/load-client.mjs`、`build-web-test-bundle.mjs`、`useStudio.js`、`useHostState.js`、旧 `check-client-*.mjs` |
+| **Wave 2** | `v0.22.0` | 后端去 DSH 壳与 `node:sqlite` 收口 | 显式 `ComputeLane`、干净的 Core 装配、`node:sqlite` 工作区库、旧工作区自动迁移器 | `host-context.js`、`app-session-bridge.js`、散落 JSON 读写与 `outputs/` 全盘扫描 |
+| **Wave 3** | `v0.23.0` | 单源契约与 Python Worker 模块化 | Schema 单源生成（TS + Pydantic v2）、模块化 `worker/` 包、`PROTOCOL_VERSION 3.0.0`、覆盖升级验收 | `shared/contract.js` 混杂巨石、`gen-contract-json.mjs`、`worker/daemon.py`（3,512 行）、`worker/app.py` 30+ lambda |
 
 ---
 
-### Wave 1（`v0.20.0`）：类型底座、测试瘦身与前端换血
+### Wave 1（`v0.21.0`）：类型底座、测试瘦身与前端换血
 
 **目标**：彻底打掉日常迭代最大阻力，建立 Strict TS + 真实 DOM 测试 + 事件驱动前端。
 
@@ -99,19 +99,19 @@
     - `useStageStore`（当前选中作品、画布缩放、局部重绘蒙版/笔刷状态）
     - `useWorkshopStore`（工坊面板模式、后处理参数）
     - `useUiStore`（抽屉开关、Toast、引导卡、主题/语言）
-  - **拆解 `web/studio/useStudio.js`（2,333 行）与 `Studio.jsx`**：子组件（`Rail`、`Stage`、`Filmstrip`、`Gallery`、`ChatPanel`、`TopBar`）直接按切片订阅 Store 与 Query，消除 90+ Props 逐层透传。
+  - **拆解 `web/studio/useStudio.js`（2,396 行）与 `Studio.jsx`**：子组件（`Rail`、`Stage`、`Filmstrip`、`Gallery`、`ChatPanel`、`TopBar`）直接按切片订阅 Store 与 Query，消除 90+ Props 逐层透传。
 - **纯 TS 引擎剥离**：将 `web/logic/depthFx*.js`、`relight*.js`、`workshopPerception.js`、`localInference.js` 重构为零 React 依赖的独立 TS Engine Class（显式 `init / render / resize / dispose` 生命周期），React 组件只做 Canvas 挂载与控件绑定。
 
 #### Wave 1 验收门禁（Exit Gate）
 - [ ] `web/` 与 `shared/` 全量 `.ts/.tsx` 化且 `tsc --noEmit` 零报错。
-- [ ] `test/load-client.mjs` 与 `tools/build-web-test-bundle.mjs` 已从仓库彻底删除。
-- [ ] 网络面板验证：空闲与生图期间无周期性 `/api/state` 全量轮询，全部由 `/api/events` 驱动更新。
+- [x] `test/load-client.mjs` 与 `tools/build-web-test-bundle.mjs` 已从仓库彻底删除。
+- [x] 网络面板验证：空闲与生图期间无周期性 `/api/state` 全量轮询，全部由 `/api/events` 驱动更新。
 - [ ] Vitest 核心组件/Store 测试 + Playwright 核心链路（生图/草稿/画廊/工坊/切工作区）全绿。
-- [ ] `npm run check` 与 `npm run build:web` 全绿，切 `v0.20.0` 发版。
+- [ ] `npm run check` 与 `npm run build:web` 全绿，切 `v0.21.0` 发版。
 
 ---
 
-### Wave 2（`v0.21.0`）：后端去 DSH 壳与 `node:sqlite` 收口
+### Wave 2（`v0.22.0`）：后端去 DSH 壳与 `node:sqlite` 收口
 
 **目标**：后端彻底摆脱插件历史架构，算力调度统一建模，数据层收口事务型 SQLite 并实现老版本无损自动迁移。
 
@@ -145,23 +145,23 @@
 - **导出兼容**：日常不再维护 `outputs/*/meta.json`，仅在用户触发“导出 ZIP / 单图分享”时按需生成伴随 `meta.json`。
 - **工作区热切换**：收敛为原子流程 `关闭旧 DB → 打开新 DB（必要时自动迁移）→ 广播 workspace.switched SSE 事件`。
 
-#### 2.4 `v0.19.x` 工作区无损自动迁移器
+#### 2.4 `v0.19.x / v0.20.0` 工作区无损自动迁移器
 - 实现 `server/db/migrate-legacy.ts`：
   - 触发条件：目标工作区不存在 `.aigc-studio/studio.db`，但存在旧版 JSON（`library.json`、`chat.json`、`settings.json` 或 `outputs/*/meta.json`）。
   - 执行过程：单事务解析导入所有作品、收藏、版本树、对话和配置；容错处理缺字段或损坏的单条 JSON（记入迁移日志不中断整体）。
-  - 安全兜底：事务提交成功后，将旧 JSON 移入 `.aigc-studio/legacy-backup/v0.19/`，**不删源文件、不移动 `outputs/` 下的图片/视频/3D 文件**。
+  - 安全兜底：事务提交成功后，将旧 JSON 移入 `.aigc-studio/legacy-backup/pre-sqlite/`，**不删源文件、不移动 `outputs/` 下的图片/视频/3D 文件**。
 - 编写覆盖边界场景的迁移单测（空工作区、大作品库、含损坏 JSON、重复打开幂等性）。
 
 #### Wave 2 验收门禁（Exit Gate）
 - [ ] `server/host-context.js` 与 `server/app-session-bridge.js` 已彻底删除，全仓无 `ctx.get` / `ctx.effect` 残留。
 - [ ] SQLite 使用内置 `node:sqlite`（若按 1.3 准入条件引入了带 prebuild 的原生扩展，已同步配置 `asarUnpack`），`npm run dist`（Windows `nsis` + `portable`）打包一次通过。
-- [ ] 使用真实 `v0.19.1` 工作区目录验证自动迁移：作品、收藏、版本树、对话完整保留，旧 JSON 已归档至 `legacy-backup/`。
+- [ ] 使用真实 `v0.20.0` / `v0.19.1` 工作区目录验证自动迁移：作品、收藏、版本树、对话完整保留，旧 JSON 已归档至 `legacy-backup/pre-sqlite/`。
 - [ ] `mcp/server.mjs` 连接新版本 Core 验证工具调用正常。
-- [ ] `npm run check` 全绿，切 `v0.21.0` 发版。
+- [ ] `npm run check` 全绿，切 `v0.22.0` 发版。
 
 ---
 
-### Wave 3（`v0.22.0`）：单源契约、Worker 模块化与全真机升级验收
+### Wave 3（`v0.23.0`）：单源契约、Worker 模块化与全真机升级验收
 
 **目标**：打通 TS 与 Python 的单源契约，彻底拆解 3,512 行 `daemon.py`，完成协议 `3.0.0` 升级与真机全链路验收。
 
@@ -176,7 +176,8 @@
 
 #### 3.2 Python Worker 模块化重写（保留冷启动铁律）
 - 将 `worker/daemon.py`（3,512 行）与 `worker/app.py` 拆解为职责单一的 Python 包结构：
-  - `worker/bootstrap.py`：**仅依赖 Python 标准库**。负责启动 HTTP 服务、后台线程执行 `pip install` 与 `import` 自检、维护日志环、上报 `phase`（`booting → installing → loading → ready / error`）。
+  - `worker/bootstrap.py`：**仅依赖 Python 标准库**。负责启动 HTTP 服务、后台线程执行依赖安装与 `import` 自检、维护日志环、上报 `phase`（`booting → installing → loading → ready / error`）。
+  - **冷启动加速（Rust 工具链替换瓶颈）**：依赖安装优先探测/引导使用 Rust 实现的 `uv pip install`（不可用时自动回退标准 `pip`），HuggingFace 权重下载启用 `hf_xet` / `hf_transfer` 加速，直接压缩 Kaggle/Colab 冷启动耗时（保持“本机 `sd.cpp` C++ 跑主力 + 远端 Python 胶水追前沿模型”的分工，不盲目用 C++/Rust 重写推理层）。
   - `worker/tunnel.py`：`cloudflared` 固定版本 SHA256 校验、独立 stderr 排空线程、断线自愈与 ntfy 播报（保留 `Content-Type: text/plain` 约束）。
   - `worker/http_server.py`：标准库 `ThreadingHTTPServer` 路由分发、Bearer 鉴权（无 `auth_token` 直接 `fail_boot`）、`/health`、`/logs`、`/generate`、`/job` 端点。
   - `worker/runtime.py`：显式 `WorkerContext` dataclass 替代 30+ lambda DI，管理单锁串行推理、GPU 可用性检测与 OOM 清理。
@@ -191,20 +192,20 @@
   - 前端 `GuidanceCard` 渲染升级指引（说明协议已升级至 v3，并提供一键复制的 Docker / 脚本更新命令）。
 - 更新 `worker/deploy/Dockerfile*`、`docker-compose.yml` 与部署文档。
 
-#### 3.4 全真机冒烟与 `v0.19.1` 覆盖升级终验
+#### 3.4 全真机冒烟与 `v0.20.0` 覆盖升级终验
 - **真机全链路验收**：
   - Kaggle（冷启动装包日志可见性 + 文生图 + 切模型缓存清理）
   - Colab（OAuth + 实例释放）
   - 私有 Worker / Docker（协议 v3 握手 + 连续出图 + 放大/重绘/3D）
   - 本地 GPU（Vulkan / CUDA + 硬件探测）
-- **线上迁移终验**：在干净 Windows 环境先装 `v0.19.1` → 创建工作区并生图/收藏/对话/配置凭据 → 用 `v0.22.0` 安装包直接覆盖安装 → 验证凭据免重登、本地模型识别、工作区自动迁移、`legacy-backup/` 存在、MCP 正常工作。
+- **线上迁移终验**：在干净 Windows 环境先装 `v0.20.0`（及 `v0.19.1`）→ 创建工作区并生图/收藏/对话/配置凭据 → 用 `v0.23.0` 安装包直接覆盖安装 → 验证凭据免重登、本地模型识别、工作区自动迁移、`legacy-backup/pre-sqlite/` 存在、MCP 正常工作。
 - 顺手归档 `docs/` 中过时的旧时代文档（更新 `PRODUCT.md`、`ARCHITECTURE.md`、`SPEC.md`、`ROADMAP.md`）。
 
 #### Wave 3 验收门禁（Exit Gate）
 - [ ] `worker/daemon.py`（3,512 行）与 `tools/gen-contract-json.mjs` 已删除。
 - [ ] `npm run check`、`npm run lint:py`、`npm run typecheck:py`、`npm run worker:check` 全绿。
 - [ ] Kaggle / Colab / 私有 Worker / 本地 GPU 四端真机冒烟全绿。
-- [ ] Windows `v0.19.1` → `v0.22.0` 覆盖升级实测通过，切 `v0.22.0` 正式发版。
+- [ ] Windows `v0.20.0` → `v0.23.0` 覆盖升级实测通过，切 `v0.23.0` 正式发版。
 
 ---
 

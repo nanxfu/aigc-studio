@@ -401,7 +401,9 @@ export async function startHttpServer(options = {}) {
       // 2) 同源 Session Cookie：证明请求来自本服务下发的页面。
       //    Cookie 只放行浏览器接管的只读图片请求；工作台 API 使用启动票据换来的 Bearer。
       const cookieMatches = safeEqual(cookieOf(req, SESSION_COOKIE_NAME), sessionToken)
-      const cookiePathAllowed = (req.method === 'GET' || req.method === 'HEAD') && pathname === ROUTES.file.path
+      const cookiePathAllowed =
+        (req.method === 'GET' || req.method === 'HEAD') &&
+        (pathname === ROUTES.file.path || (req.method === 'GET' && pathname === ROUTES.events.path))
       const cookieOk =
         cookieMatches &&
         cookiePathAllowed &&
