@@ -581,7 +581,7 @@
 /* 固定在视口坐标上，不被侧栏的滚动容器裁剪；位置由组件按触发点计算。 */
 .ofs-tip-pop {
   position: fixed;
-  z-index: 90;
+  z-index: 220;
   width: max-content;
   max-width: 248px;
   padding: 8px 10px;

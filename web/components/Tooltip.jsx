@@ -10,6 +10,7 @@
  */
 
 import React from 'react'
+import { createPortal } from 'react-dom'
 
 import { tooltipPlacement } from '../logic/tooltip.js'
 
@@ -32,13 +33,10 @@ export function Tooltip(props) {
     const node = triggerRef.current
     if (!node) return
     const anchor = node.getBoundingClientRect()
-    const app = node.closest('.ofs-app')
-    let frame = null
-    if (app) {
-      frame = app.getBoundingClientRect()
-    } else if (Number(window.innerWidth) > 0) {
-      frame = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
-    }
+    const frame =
+      Number(window.innerWidth) > 0
+        ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
+        : null
     setPos(tooltipPlacement({ anchor, frame, width: POPUP_MAX, preferBelow: side === 'bottom' }))
   }, [side])
 
@@ -76,6 +74,21 @@ export function Tooltip(props) {
     ? { left: `${pos.left}px`, top: `${pos.top}px`, maxWidth: `${pos.maxWidth}px` }
     : undefined
 
+  const popup =
+    open && pos ? (
+      <span role="tooltip" className={pos.below ? 'ofs-tip-pop is-below' : 'ofs-tip-pop'} style={popupStyle}>
+        {text}
+      </span>
+    ) : null
+
+  const portalHost =
+    popup && typeof document !== 'undefined'
+      ? (triggerRef.current?.closest('dialog[open]')
+        || triggerRef.current?.closest('.ofs-root')
+        || document.querySelector('.ofs-root')
+        || document.body)
+      : null
+
   return (
     <span className={`ofs-tip ofs-tip--${tone}${open ? ' is-open' : ''}`}>
       <button
@@ -103,11 +116,7 @@ export function Tooltip(props) {
       >
         <span aria-hidden="true">{tone === 'warn' ? '!' : 'i'}</span>
       </button>
-      {open && pos ? (
-        <span role="tooltip" className={pos.below ? 'ofs-tip-pop is-below' : 'ofs-tip-pop'} style={popupStyle}>
-          {text}
-        </span>
-      ) : null}
+      {popup ? (portalHost ? createPortal(popup, portalHost) : popup) : null}
     </span>
   )
 }

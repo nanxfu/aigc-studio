@@ -22,9 +22,7 @@ const PREFERENCE_IDS = VAST.preferenceIds
 const SESSION_MODE_IDS = VAST.sessionModeIds
 const WEIGHT_KEYS = VAST.scoreKeys
 const BUDGET_STEP = 0.05
-/** 预算标尺的右端：候选价与上限取大一点，留出视觉余量。 */
-const MARKET_CEILING = 1.5
-/** 滑块停在常用区间；更高的上限仍然可保存，只是不在这条尺子上继续拉长。 */
+/** 滑块停在常用区间；更高的上限或候选价出现时按需拓宽标尺右端。 */
 const BUDGET_SLIDER_MAX = 3
 
 function money(value) {
@@ -132,6 +130,7 @@ function SegmentBar({ segments, labelOf, className = '' }) {
 }
 
 export function SettingsVastSection({ t, form, view, preview, previewing, onPatch, onPreview }) {
+  const [draggingBudget, setDraggingBudget] = React.useState(false)
   if (!form) return null
   const configured = Boolean(view && view.hasApiKey)
   const previewOk = Boolean(preview && preview.ok === true)
@@ -148,19 +147,24 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
     1,
   )
 
-  // 价格分布：只有真有候选时才画；上限线固定参与，让人看到「钱够到哪一台」。
+  // 滑块与候选价点阵共用同一条 [minHourlyBudget, scaleMax] 线性标尺，确保旋钮与价位刻度严丝合缝。
   const priceDots = candidates
     .map((item, index) => ({
       key: item.offerId ?? `${item.hostId ?? index}-${index}`,
       price: Number(item.estimate?.dphTotal),
+      gpuName: item.gpuName || '',
     }))
     .filter((dot) => Number.isFinite(dot.price) && dot.price > 0)
-  const marketCeiling = Math.max(
-    Number(form.maxHourlyBudget) || 0,
+  const budgetValue = Number(form.maxHourlyBudget) || VAST.minHourlyBudget
+  const scaleMin = VAST.minHourlyBudget
+  const scaleMax = Math.max(
+    BUDGET_SLIDER_MAX,
+    budgetValue,
     ...priceDots.map((dot) => dot.price),
-    MARKET_CEILING,
   )
-  const positionOf = (value) => clampPercent(((Number(value) || 0) / marketCeiling) * 100)
+  const scaleSpan = Math.max(scaleMax - scaleMin, BUDGET_STEP)
+  const positionOf = (value) => clampPercent(((Number(value) - scaleMin) / scaleSpan) * 100)
+  const sliderPct = positionOf(budgetValue)
   const suggestion =
     hint && Number.isFinite(Number(hint.suggestedMaxHourlyBudget))
       ? Number(hint.suggestedMaxHourlyBudget)
@@ -312,38 +316,47 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
           <span className="ofs-vast-readout">{money(form.maxHourlyBudget)}/h</span>
         </div>
         <div className="ofs-vast-budget">
-          <input
-            className="ofs-settings-range"
-            type="range"
-            min={VAST.minHourlyBudget}
-            max={BUDGET_SLIDER_MAX}
-            step={BUDGET_STEP}
-            value={Math.min(Number(form.maxHourlyBudget), BUDGET_SLIDER_MAX)}
-            aria-label={t('studio.settings.vast.budget')}
-            onChange={(event) => onPatch({ maxHourlyBudget: Number(event.target.value) })}
-          />
+          <div
+            className={`ofs-step-slider-wrap ofs-vast-slider${draggingBudget ? ' is-dragging' : ''}`}
+            style={{ '--ofs-step-pct': `${sliderPct}%` }}
+          >
+            <div className="ofs-step-track" aria-hidden="true">
+              <div className="ofs-step-track-fill" />
+              <span className="ofs-step-knob" />
+            </div>
+            <input
+              className="ofs-step-slider"
+              type="range"
+              min={scaleMin}
+              max={scaleMax}
+              step={BUDGET_STEP}
+              value={Math.min(Math.max(budgetValue, scaleMin), scaleMax)}
+              aria-label={t('studio.settings.vast.budget')}
+              onPointerDown={() => setDraggingBudget(true)}
+              onPointerUp={() => setDraggingBudget(false)}
+              onPointerCancel={() => setDraggingBudget(false)}
+              onBlur={() => setDraggingBudget(false)}
+              onChange={(event) => onPatch({ maxHourlyBudget: Number(event.target.value) })}
+            />
+          </div>
           <div className="ofs-vast-market">
-            <span className="ofs-vast-market-edge is-min" aria-hidden="true">
-              {money(VAST.minHourlyBudget)}
-            </span>
-            {priceDots.map((dot) => (
-              <span
-                key={dot.key}
-                className="ofs-vast-market-dot"
-                style={{ left: `${positionOf(dot.price)}%` }}
-                title={money(dot.price)}
-              />
-            ))}
-            <span
-              className="ofs-vast-market-cap"
-              style={{ left: `${positionOf(form.maxHourlyBudget)}%` }}
-            >
-              <b>{money(form.maxHourlyBudget)}</b>
-            </span>
-            <span
-              className="ofs-vast-market-edge is-max"
-              aria-hidden="true"
-            >{`${money(BUDGET_SLIDER_MAX)}+`}</span>
+            <div className="ofs-vast-market-axis" aria-hidden="true">
+              {priceDots.map((dot) => (
+                <span
+                  key={dot.key}
+                  className={`ofs-vast-market-dot${dot.price <= budgetValue ? ' is-in' : ''}`}
+                  style={{ left: `${positionOf(dot.price)}%` }}
+                  title={dot.gpuName ? `${dot.gpuName} · ${money(dot.price)}/h` : `${money(dot.price)}/h`}
+                />
+              ))}
+              <span className="ofs-vast-market-cap" style={{ left: `${sliderPct}%` }} />
+            </div>
+            <div className="ofs-vast-market-edges" aria-hidden="true">
+              <span className="ofs-vast-market-edge">{money(scaleMin)}</span>
+              <span className="ofs-vast-market-edge">
+                {scaleMax <= BUDGET_SLIDER_MAX ? `${money(BUDGET_SLIDER_MAX)}+` : money(scaleMax)}
+              </span>
+            </div>
           </div>
         </div>
         <p className="ofs-settings-muted">{t('studio.settings.vast.budgetHint')}</p>
@@ -370,10 +383,10 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
       ) : null}
 
       {previewOk ? (
-        <div className="ofs-vast-preview" role="status">
+        <div className="ofs-vast-preview">
           <div className="ofs-vast-preview-head">
             <div className="ofs-vast-preview-copy">
-              <p className="ofs-vast-preview-title">
+              <p className="ofs-vast-preview-title" role="status">
                 {formatText(t('studio.settings.vast.previewOk'), {
                   count: preview.matchedCount ?? candidates.length,
                   tier: preview.tier ?? 0,
@@ -400,7 +413,7 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
           ) : null}
 
           {preview.relaxedReason ? (
-            <p className="ofs-settings-note">{preview.relaxedReason}</p>
+            <p className="ofs-vast-note">{preview.relaxedReason}</p>
           ) : null}
 
           <ul className="ofs-vast-candidates">
@@ -427,10 +440,22 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
                   </div>
 
                   <div className="ofs-vast-candidate-metrics">
-                    <span>{`${t('studio.settings.vast.sessionCost')} ${money(item.estimate?.effectiveSessionCost)}`}</span>
-                    <span>{`${t('studio.settings.vast.hourly')} ${money(item.estimate?.dphTotal)}`}</span>
-                    <span>{`${t('studio.settings.vast.coldStart')} ${durationText(item.estimate?.coldStartSec)}`}</span>
-                    <span>{`${t('studio.settings.vast.downCost')} ${moneyPerGb(item.estimate?.inetDownCostPerGb)}`}</span>
+                    <span className="ofs-vast-metric">
+                      <span>{t('studio.settings.vast.sessionCost')}</span>
+                      <b>{money(item.estimate?.effectiveSessionCost)}</b>
+                    </span>
+                    <span className="ofs-vast-metric">
+                      <span>{t('studio.settings.vast.hourly')}</span>
+                      <b>{money(item.estimate?.dphTotal)}</b>
+                    </span>
+                    <span className="ofs-vast-metric">
+                      <span>{t('studio.settings.vast.coldStart')}</span>
+                      <b>{durationText(item.estimate?.coldStartSec)}</b>
+                    </span>
+                    <span className="ofs-vast-metric">
+                      <span>{t('studio.settings.vast.downCost')}</span>
+                      <b>{moneyPerGb(item.estimate?.inetDownCostPerGb)}</b>
+                    </span>
                   </div>
 
                   {composition.length ? (
@@ -477,30 +502,33 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
       ) : null}
 
       {previewFailed ? (
-        <div className="ofs-settings-status" role="status">
-          {suggestion ? (
-            <div className="ofs-vast-suggest">
-              <p className="ofs-settings-note">
+        suggestion ? (
+          <div className="ofs-vast-suggest" role="status">
+            <div className="ofs-vast-suggest-body">
+              <i className="ofs-dot is-warn" aria-hidden="true" />
+              <p className="ofs-vast-note">
                 {formatText(t('studio.settings.vast.budgetSuggestion'), {
                   budget: money(suggestion),
                   count: hint.wouldMatchCount ?? 0,
                 })}
               </p>
-              <button
-                type="button"
-                className="ofs-chip is-on"
-                onClick={() => onPatch({ maxHourlyBudget: suggestion })}
-              >
-                {formatText(t('studio.settings.vast.applyBudget'), { budget: money(suggestion) })}
-              </button>
             </div>
-          ) : (
-            <p className="ofs-settings-error" role="alert">
+            <button
+              type="button"
+              className="ofs-chip is-on"
+              onClick={() => onPatch({ maxHourlyBudget: suggestion })}
+            >
+              {formatText(t('studio.settings.vast.applyBudget'), { budget: money(suggestion) })}
+            </button>
+          </div>
+        ) : (
+          <div className="ofs-settings-status" role="alert">
+            <p className="ofs-settings-error">
               {t('studio.settings.vast.previewFailed')}
               {previewError ? ` · ${previewError}` : ''}
             </p>
-          )}
-        </div>
+          </div>
+        )
       ) : null}
 
       <p className="ofs-settings-billing-summary">{t('studio.settings.vast.billingSummary')}</p>

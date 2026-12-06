@@ -161,11 +161,11 @@ export function registerAllRoutes({
     ...createWorkerRoutes({ appConfig, ctx, log }),
     // SaladCloud 连接探测（M3.6）：只读校验 API Key / org / project 与配额。
     ...createSaladRoutes({ appConfig, ctx, log }),
+    // Vast.ai 主机选择器实时预览（只读）：按心理预期档位返回 Top-K 候选与空池预算提示。
+    ...createVastRoutes({ appConfig, ctx, log }),
     // 创作 Agent 对话（SSE）：仅在装配层注入 llm + tools 时注册，测试替身环境自动跳过。
     ...(llm && toolRegistry
       ? createAgentRoutes({
-    // Vast.ai 主机选择器实时预览（只读）：按心理预期档位返回 Top-K 候选与空池预算提示。
-    ...createVastRoutes({ appConfig, ctx, log }),
           llm,
           tools: toolRegistry,
           runtime: createAgentRuntime({ llm, tools: toolRegistry, log }),
