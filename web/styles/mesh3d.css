@@ -6,55 +6,69 @@
 .ofs-mesh3d-state button { pointer-events: auto; }
 .ofs-mesh3d-toolbar, .ofs-mesh3d-toolbar > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ofs-mesh3d-toolbar { justify-content: space-between; margin-top: 12px; }
-.ofs-mesh3d button, .ofs-mesh3d-toolbar a { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 6px 10px; border: 1px solid var(--ofs-card-border); border-radius: 8px; font: inherit; font-size: 12px; color: inherit; background: var(--ofs-card-solid); text-decoration: none; cursor: pointer; }
-.ofs-mesh3d button[aria-pressed="true"] { background: var(--ofs-ink); color: var(--ofs-card-solid); }
-.ofs-mesh3d button:disabled { opacity: .5; cursor: default; }
-.ofs-mesh3d button:hover:not(:disabled), .ofs-mesh3d-toolbar a:hover { border-color: currentColor; }
+.ofs-mesh3d-toolbar button, .ofs-mesh3d-state button, .ofs-mesh3d-toolbar a { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 6px 10px; border: 1px solid var(--ofs-card-border); border-radius: 8px; font: inherit; font-size: 12px; color: inherit; background: var(--ofs-card-solid); text-decoration: none; cursor: pointer; }
+.ofs-mesh3d-toolbar button[aria-pressed="true"] { background: var(--ofs-ink); color: var(--ofs-card-solid); }
+.ofs-mesh3d-toolbar button:disabled, .ofs-mesh3d-state button:disabled { opacity: .5; cursor: default; }
+.ofs-mesh3d-toolbar button:hover:not(:disabled), .ofs-mesh3d-toolbar a:hover { border-color: currentColor; }
 .ofs-mesh3d :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .ofs-mesh3d-stats { margin: 10px 0 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .ofs-mesh3d-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-.ofs-mesh3d-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 15px 8px; }
-.ofs-mesh3d-head h2 { font-size: 16px; font-weight: 650; letter-spacing: .01em; white-space: nowrap; }
-.ofs-mesh3d-intro { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0 12px; color: var(--ofs-ink-2); }
-.ofs-mesh3d-intro-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--ofs-accent-soft); color: var(--ofs-ink); flex: 0 0 auto; }
-.ofs-mesh3d-intro h3 { margin: 0 0 2px; font-size: 13px; font-weight: 650; color: var(--ofs-ink); }
-.ofs-mesh3d-intro p { margin: 0; font-size: 12px; line-height: 1.55; }
-.ofs-mesh3d-source { display: flex; flex-direction: column; gap: 9px; }
+.ofs-mesh3d-form .ofs-fieldset { --ofs-sec-pad: 14px; }
+.ofs-mesh3d-intro { display: flex; gap: 9px; align-items: center; padding: 2px 0 8px; color: var(--ofs-ink-2); }
+.ofs-mesh3d-intro-icon { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--ofs-accent-soft); color: var(--ofs-ink); flex: 0 0 auto; }
+.ofs-mesh3d-intro h3 { margin: 0; font-size: 13px; font-weight: 650; color: var(--ofs-ink); }
+.ofs-mesh3d-intro-copy { min-width: 0; }
+.ofs-mesh3d-intro p { margin: 0; overflow: hidden; font-size: 11px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+.ofs-mesh3d-source { display: flex; flex-direction: column; gap: 8px; }
 .ofs-mesh3d-source.is-dragging { outline: 1.5px dashed var(--ofs-accent-soft-border); outline-offset: 5px; border-radius: var(--ofs-r-sm); }
-.ofs-mesh3d-source-card { position: relative; display: grid; gap: 6px; width: 118px; }
-.ofs-mesh3d-source-card img { width: 118px; height: 118px; object-fit: cover; border-radius: 10px; border: 1px solid var(--ofs-sunken-border); background: var(--ofs-sunken); }
+.ofs-mesh3d-source-row { display: flex; align-items: stretch; gap: 8px; }
+.ofs-mesh3d-source-card { display: flex; flex: 0 0 auto; flex-direction: column; gap: 5px; width: 96px; }
+.ofs-mesh3d-source-card img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; border: 1px solid var(--ofs-sunken-border); background: var(--ofs-sunken); }
+.ofs-mesh3d-source-thumb { position: relative; display: block; width: 96px; height: 96px; }
 .ofs-mesh3d-source-name { margin: 0; font-size: 11.5px; color: var(--ofs-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ofs-mesh3d-source-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 96px; padding: 16px; border: 1.5px dashed color-mix(in oklab, var(--ofs-ink) 24%, transparent); border-radius: var(--ofs-r-sm); color: var(--ofs-ink-3); text-align: center; }
+.ofs-mesh3d-source-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 96px; padding: 12px 14px; border: 1.5px dashed color-mix(in oklab, var(--ofs-ink) 24%, transparent); border-radius: var(--ofs-r-sm); color: var(--ofs-ink-3); text-align: center; }
 .ofs-mesh3d-source-empty p { margin: 0; font-size: 12px; line-height: 1.5; }
-.ofs-mesh3d-source-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ofs-mesh3d-source-actions { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.ofs-mesh3d-source-actions .ofs-btn { justify-content: flex-start; width: 100%; min-height: 40px; padding: 0 12px; font-size: 12px; }
 .ofs-mesh3d-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; margin-top: 2px; }
 .ofs-mesh3d-picker-item { padding: 0; border: 1px solid var(--ofs-card-border); border-radius: 8px; background: var(--ofs-sunken); aspect-ratio: 1; overflow: hidden; cursor: pointer; }
 .ofs-mesh3d-picker-item img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.ofs-mesh3d-warn { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--ofs-error); }
 .ofs-mesh3d-switch { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 4px 0 2px; }
 .ofs-mesh3d-switch > span { display: flex; flex-direction: column; gap: 3px; }
 .ofs-mesh3d-switch strong { font-size: 12.5px; font-weight: 600; color: var(--ofs-ink); }
 .ofs-mesh3d-switch small { font-size: 11.5px; line-height: 1.5; color: var(--ofs-ink-3); }
-.ofs-mesh3d-switch input { width: 34px; height: 20px; flex: 0 0 auto; accent-color: var(--ofs-ink); }
+.ofs-mesh3d-switch-btn { position: relative; flex: 0 0 auto; width: 36px; height: 22px; margin: 1px 0 0; padding: 2px; border: 1px solid var(--ofs-sunken-border); border-radius: 999px; background: var(--ofs-sunken); cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; }
+.ofs-mesh3d-switch-btn::after { content: ''; position: absolute; inset: -11px -8px; }
+.ofs-mesh3d-switch-btn .ofs-mesh3d-switch-thumb { display: block; width: 16px; height: 16px; border-radius: 999px; background: var(--ofs-ink-3); transition: transform 180ms var(--ofs-ease-out), background-color 150ms ease; }
+.ofs-mesh3d-switch-btn.is-on { border-color: var(--ofs-ink); background: var(--ofs-ink); }
+.ofs-mesh3d-switch-btn.is-on .ofs-mesh3d-switch-thumb { transform: translateX(14px); background: var(--ofs-card-solid); }
+.ofs-mesh3d-switch-btn:focus-visible { outline: none; box-shadow: var(--ofs-focus-ring); }
 .ofs-mesh3d-routing { display: flex; align-items: center; gap: 7px; margin: 8px 0 4px; padding: 7px 10px; border: 1px solid var(--ofs-hairline); border-radius: var(--ofs-r-sm); background: var(--ofs-accent-soft); color: var(--ofs-ink-2); font-size: 11.5px; }
-.ofs-mesh3d-models { display: flex; flex-direction: column; gap: 8px; }
-.ofs-mesh3d-model { display: flex; flex-direction: column; gap: 4px; padding: 10px 11px; border: 1px solid var(--ofs-card-border); border-radius: var(--ofs-r-sm); background: var(--ofs-card-solid); text-align: left; cursor: pointer; color: inherit; }
-.ofs-mesh3d-model.is-on { border-color: var(--ofs-accent-soft-border); background: var(--ofs-accent-soft); }
-.ofs-mesh3d-model-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ofs-mesh3d-model-head strong { font-size: 12.5px; font-weight: 650; color: var(--ofs-ink); }
-.ofs-mesh3d-badge { flex: 0 0 auto; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--ofs-card-border); font-size: 10.5px; color: var(--ofs-ink-3); }
-.ofs-mesh3d-badge.is-pbr { border-color: var(--ofs-accent-soft-border); color: var(--ofs-ink); }
-.ofs-mesh3d-model-note { font-size: 11.5px; line-height: 1.5; color: var(--ofs-ink-3); }
-.ofs-mesh3d-model-meta { font-size: 11px; color: var(--ofs-ink-4); }
-.ofs-mesh3d-faces { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.ofs-mesh3d-face { min-height: 36px; border: 1px solid var(--ofs-card-border); border-radius: 9px; background: var(--ofs-card-solid); color: var(--ofs-ink-2); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
-.ofs-mesh3d-face.is-on { border-color: var(--ofs-accent-soft-border); background: var(--ofs-ink); color: var(--ofs-card-solid); }
-.ofs-mesh3d-estimate { margin: 10px 0 0; }
-.ofs-mesh3d-gate { margin: 0 0 2px; color: var(--ofs-error); }
+.ofs-mesh3d-model-seg, .ofs-mesh3d-face-seg { display: grid; gap: 2px; padding: 3px; border-radius: var(--ofs-r-md); }
+.ofs-seg .ofs-mesh3d-model-tab, .ofs-seg .ofs-mesh3d-face-tab { appearance: none; position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--ofs-ink-2); font-family: var(--ofs-font); font-size: 11.5px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: color var(--ofs-time-control) var(--ofs-ease-out), transform var(--ofs-time-press) var(--ofs-ease-press); }
+.ofs-seg .ofs-mesh3d-model-tab:hover, .ofs-seg .ofs-mesh3d-face-tab:hover { color: var(--ofs-ink); }
+.ofs-mesh3d-form .ofs-seg .ofs-mesh3d-model-tab.is-on, .ofs-mesh3d-form .ofs-seg .ofs-mesh3d-face-tab.is-on { background: transparent; box-shadow: none; color: var(--ofs-ink); font-weight: 650; }
+.ofs-seg .ofs-mesh3d-model-tab:active, .ofs-seg .ofs-mesh3d-face-tab:active { transform: scale(0.97); }
+.ofs-mesh3d-form .ofs-seg .ofs-mesh3d-model-tab:focus-visible, .ofs-mesh3d-form .ofs-seg .ofs-mesh3d-face-tab:focus-visible { outline: none; box-shadow: var(--ofs-focus-ring); }
+.ofs-mesh3d-model-tab-label { overflow: hidden; text-overflow: ellipsis; }
+.ofs-mesh3d-model-tab-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 999px; background: var(--ofs-ink-3); }
+.ofs-mesh3d-model-detail { display: grid; gap: 2px; padding: 7px 9px; border: 1px solid var(--ofs-hairline); border-radius: var(--ofs-r-sm); background: var(--ofs-sunken); }
+.ofs-mesh3d-model-seg .ofs-seg-thumb, .ofs-mesh3d-face-seg .ofs-seg-thumb { border-radius: 8px; }
+.ofs-mesh3d-model-title { margin: 0; color: var(--ofs-ink); font-size: 12px; font-weight: 650; line-height: 1.4; }
+.ofs-mesh3d-model-note { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 11.5px; line-height: 1.5; color: var(--ofs-ink-2); }
+.ofs-mesh3d-model-meta { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 10.5px; line-height: 1.45; color: var(--ofs-ink-3); font-variant-numeric: tabular-nums; }
+.ofs-mesh3d-face-tab { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ofs-mesh3d-foot-row { display: flex; align-items: center; gap: 8px; }
+.ofs-mesh3d-foot-label { flex: 0 0 auto; color: var(--ofs-ink-3); font-size: 11px; }
+.ofs-mesh3d-foot-row .ofs-mesh3d-face-seg { flex: 1 1 auto; min-width: 0; }
+.ofs-mesh3d-foot-row .ofs-mesh3d-face-seg .ofs-mesh3d-face-tab { height: 24px; font-size: 11px; }
+.ofs-mesh3d-estimate { overflow: hidden; margin: 6px 0 0; text-overflow: ellipsis; white-space: nowrap; }
+.ofs-mesh3d-gate { display: flex; align-items: flex-start; gap: 4px; margin: 0 0 2px; color: var(--ofs-error); }
 .ofs-mesh3d-back { align-self: stretch; }
-.ofs-mesh3d-thumb { display: grid; place-content: center; width: 100%; height: 100%; min-height: 80px; background: var(--ofs-card-solid); }
+.ofs-mesh3d-thumb { position: relative; display: grid; place-content: center; width: 100%; height: 100%; min-height: 80px; background: var(--ofs-card-solid); }
 .ofs-mesh3d-thumb img { width: 100%; height: 100%; object-fit: contain; }
-.ofs-mesh3d-badge { position: absolute; bottom: 8px; left: 8px; background: var(--ofs-ink); color: var(--ofs-card-solid); padding: 3px 6px; border-radius: 6px; font-size: 11px; }
+.ofs-mesh3d-thumb-badge { position: absolute; bottom: 8px; left: 8px; padding: 2px 5px; border-radius: 6px; background: var(--ofs-ink); color: var(--ofs-card-solid); font-size: 10px; font-weight: 600; line-height: 1.2; letter-spacing: .02em; }
 @media (max-width: 700px) {
-  .ofs-mesh3d button, .ofs-mesh3d-toolbar a { min-height: 44px; }
+  .ofs-mesh3d-toolbar button, .ofs-mesh3d-state button, .ofs-mesh3d-toolbar a { min-height: 44px; }
+  .ofs-seg .ofs-mesh3d-model-tab, .ofs-seg .ofs-mesh3d-face-tab { height: 40px; }
 }

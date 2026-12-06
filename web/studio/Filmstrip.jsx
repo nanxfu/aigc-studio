@@ -648,7 +648,7 @@ export function Filmstrip(props) {
                       ].filter(Boolean).join(' · ')}
                     >
                       {thumbNode.mediaType === 'mesh3d' ? (
-                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl ? <img src={thumbNode.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-badge">3D</span></span>
+                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl ? <img src={thumbNode.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
                       ) : thumbNode.mediaType === 'video' ? (
                         <video
                           className="ofs-thumb-video"
