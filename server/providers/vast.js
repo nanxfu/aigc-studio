@@ -348,7 +348,7 @@ export function createVastProvider({
           blockedMachineIds: blockedIds('machine'),
           topK: VAST.createAttempts,
         },
-        gpuNames: null,
+        gpuNames: VAST.defaultGpuCandidates,
         limit: VAST.bundleLimit,
         ctx,
         signal: run?.signal,

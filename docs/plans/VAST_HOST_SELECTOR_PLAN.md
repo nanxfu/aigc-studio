@@ -96,7 +96,7 @@ $$
 | 门禁项 | 阈值 / 规则 | 目的 |
 | :--- | :--- | :--- |
 | `cuda_max_good` | `>= 12.4` | 对齐 Worker 基础镜像 CUDA 运行时 |
-| `compute_cap` | `>= 800`（Ampere+） | 过滤 2080Ti / P40 等无原生 `bf16` 老卡 |
+| `compute_cap` | `800–900`（Ampere / Ada / Hopper） | 过滤 2080Ti/P40 等无原生 `bf16` 老卡，并防止 `torch 2.6.0+cu124` 镜像误选 Blackwell（`1200`）报 `no kernel image` |
 | `disk_bw` | `>= 300 MB/s` | 防止慢盘拖垮模型解包与加载 |
 | `inet_down_cost` | `<= $0.01/GB` | 入站流量费熔断上限 |
 | `excludeCountries` | 默认排除 `CN` | 避免海外 Hugging Face CDN 直连超时 |
@@ -104,6 +104,16 @@ $$
 | `duration` | `>= 3600s`（1 小时） | 避免刚拉起模型即到期被回收 |
 | 显存 / 内存 / 磁盘 | 按 `workload` 推导（含 `cpuOffload` 内存余量） | 防止加载期 OOM 或磁盘写满 |
 | 本地冷却黑名单 | `blockedHostIds` / `blockedMachineIds` | 跳过近期失败或被抢占的机器 |
+
+### 3.1.1 分层卡池与 Blackwell（50 系）升级备忘
+
+试算（`previewVastHosts`）与真机启动（`server/providers/vast.js`）统一共用 `VAST.defaultGpuCandidates`（19 张 `cu124` 兼容卡，天然避开 ARM64 `GB10` 与矿卡 `CMP 170HX`）：
+
+- **16G 轻量档（`$0.11–$0.22/h`）**：`RTX A4000`、`RTX 4060 Ti`、`RTX 4070S Ti`、`RTX 4080S`、`RTX 4080`
+- **20–24G 主力档（`$0.21–$0.49/h`）**：`RTX 4000Ada`、`RTX 3090`、`RTX 3090 Ti`、`RTX A5000`、`RTX 4500Ada`、`L4`、`RTX 4090`
+- **32–48G 高阶档（`$0.44–$0.84/h`）**：`RTX 5000Ada`、`RTX A6000`、`RTX 5880Ada`、`L40`、`A40`、`L40S`、`RTX 6000Ada`
+
+> **后续规划（Blackwell 50 系 / `sm_120`）**：2026-12-07 实盘显示 Blackwell 单位算力性价比极高——`RTX 5060 Ti 16G`（`$0.121/h`, `dlperf 38.4`）、`RTX 5070 Ti 16G`（`$0.212/h`, `75.8`）、`RTX 5080 16G`（`$0.187/h`, `83.6`）、`RTX PRO 4000 24G`（`$0.236/h`, `65.7`）、`RTX 5090 32G`（`$0.503/h`, `198.8`）、`RTX PRO 5000 48G`（`$0.623/h`, `165.6`）。待视频线或主镜像升级至 `PyTorch 2.7+ / CUDA 12.8` 后，放宽 `maxComputeCap` 至 `1200` 并将上述 6 张卡并入卡池（尤其适合 Wan 2.2 / LTX-2.5 视频生成压低单条成本）。
 
 ### 3.2 三阶放宽与空池预算反推
 
@@ -152,6 +162,8 @@ $$
 - [x] **只读预览接口与实时探针**：`POST /api/vast/preview`（`server/routes/vast.js`）、`tools/probes/vast_selector_probe.mjs`
 - [x] **正式 Provider 接入**：`PROVIDERS.vast`（worker / owned / pendingCleanup）+ `server/providers/index.js` 注册；`server/providers/vast.js` 实现 Top-K 抢单回退、`PUT /asks/{id}/` 创建、`GET /instances/{id}/` 轮询、本机临时 Ed25519 密钥 + `ssh -L` 隧道会合、`DELETE /instances/{id}/` 销毁、运行时黑名单冷却与待清理补销毁（`test/vast-provider.mjs` 8 项离线回归）
 - [x] **设置页与顶栏弹层 UI 集成**：`web/studio/settings/SettingsVastSection.jsx` 接入 `POST /api/vast/preview`，展示 `preference` / `sessionMode` 实时联动生效的四维权重条与预算滑块；`web/studio/ComputePopover.jsx` 提供启动前「本次预计时长」快捷切换
+- [ ] **完整版 vs 量化版冷启/成本反向建议**：当模型同时提供完整版与 FP8/Q4 量化变体，且处于短测（`quick`）或估算冷启 > 3 分钟时，在 `POST /api/vast/preview` 附带一条量化变体对比建议（预计节省的冷启时长、单次总账及可下探的 16G 低价卡档位），支持一键切变体
+- [ ] **Blackwell（50 系 / `sm_120`）卡池解禁**：待视频或主 Worker 镜像升级到 `PyTorch 2.7+ / CUDA 12.8` 后，放宽 `maxComputeCap: 1200` 并纳入 §3.1.1 所列 6 张 50 系 / RTX PRO 卡片
 
 ### 5.1 待补跑：真机（付费）验收
 

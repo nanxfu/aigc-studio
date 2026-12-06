@@ -30,6 +30,7 @@ export const VAST_BUNDLES_ENDPOINT = `${VAST.apiBaseUrl}/bundles/`
 export const VAST_HARD_GATES = Object.freeze({
   minCudaVersion: VAST.minCudaVersion,
   minComputeCap: VAST.minComputeCap,
+  maxComputeCap: VAST.maxComputeCap,
   minDiskBwMbPerSec: VAST.minDiskBwMbPerSec,
   minOffloadPcieBwGbPerSec: 6,
   maxCircuitBreakerDownCostPerGb: VAST.maxCircuitBreakerDownCostPerGb,
@@ -323,7 +324,7 @@ export function buildVastBundleQuery({
     num_gpus: { eq: 1 },
     rentable: { eq: true },
     cuda_max_good: { gte: VAST_HARD_GATES.minCudaVersion },
-    compute_cap: { gte: VAST_HARD_GATES.minComputeCap },
+    compute_cap: { gte: VAST_HARD_GATES.minComputeCap, lte: VAST_HARD_GATES.maxComputeCap },
     gpu_ram: { gte: Math.max(12, workload.minVramGb) * 1024 - 1024 },
     disk_space: { gte: workload.diskGb },
     reliability: { gte: opts.minReliability },
@@ -362,7 +363,12 @@ export function checkHardGates(offer, workload, opts) {
   if (cuda < VAST_HARD_GATES.minCudaVersion) return 'cuda_too_old'
 
   const computeCap = finiteOf(offer.compute_cap, 0)
-  if (computeCap > 0 && computeCap < VAST_HARD_GATES.minComputeCap) return 'arch_unsupported'
+  if (
+    computeCap > 0 &&
+    (computeCap < VAST_HARD_GATES.minComputeCap || computeCap > VAST_HARD_GATES.maxComputeCap)
+  ) {
+    return 'arch_unsupported'
+  }
 
   const vramGb = finiteOf(offer.gpu_ram, 0) / 1024
   if (vramGb < workload.minVramGb - 0.5) return 'vram_insufficient'

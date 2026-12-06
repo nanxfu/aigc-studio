@@ -1304,6 +1304,8 @@ export const VAST = Object.freeze({
   defaultMinReliability: 0.97,
   minCudaVersion: 12.4,
   minComputeCap: 800,
+  // 当前 Worker 镜像锁在 torch 2.6.0 + cu124（支持 sm_80~sm_90）；待升级 cu128 后再放开 Blackwell（1200）。
+  maxComputeCap: 900,
   minDiskBwMbPerSec: 300,
   maxCircuitBreakerDownCostPerGb: 0.01,
   minDurationSec: 3600,
@@ -1336,13 +1338,35 @@ export const VAST = Object.freeze({
   }),
   // 预计使用方式 → 摊薄一次性冷启/流量费的期望小时数与权重倍率（前后端同源）。
   sessionModeHours: Object.freeze({ quick: 0.35, standard: 1, heavy: 2.5 }),
+  sessionModeMultipliers: Object.freeze({
+    quick: Object.freeze({ coldStart: 1.4, reliability: 0.9 }),
+    standard: Object.freeze({ coldStart: 1, reliability: 1 }),
+    heavy: Object.freeze({ coldStart: 0.6, reliability: 1.35 }),
+  }),
+  // cu124 兼容（sm_80~sm_90）三档实盘卡池，试算与真机抢单共用；自动排除 ARM64（GB10）、矿卡与 sm_120。
   defaultGpuCandidates: Object.freeze([
+    // 16G 轻量档（$0.11–$0.22/h，覆盖 2d-light / SDXL / Anima / SANA）
+    'RTX A4000',
+    'RTX 4060 Ti',
+    'RTX 4070S Ti',
+    'RTX 4080S',
+    'RTX 4080',
+    // 20–24G 主力档（$0.21–$0.49/h，覆盖 Flux2 / Qwen / 3D / 视频）
+    'RTX 4000Ada',
     'RTX 3090',
-    'RTX 4090',
+    'RTX 3090 Ti',
     'RTX A5000',
+    'RTX 4500Ada',
+    'L4',
+    'RTX 4090',
+    // 32–48G 免 Offload 高阶档（$0.44–$0.84/h）
+    'RTX 5000Ada',
     'RTX A6000',
+    'RTX 5880Ada',
+    'L40',
+    'A40',
     'L40S',
-    'RTX 5090',
+    'RTX 6000Ada',
   ]),
   // ---- Provider（M3.7）------------------------------------------------------
   // Worker 镜像与 Salad 共用同一份提交级 digest：镜像内含 Worker 与入口脚本。
@@ -1350,11 +1374,6 @@ export const VAST = Object.freeze({
     'ghcr.io/nanxfu/aigc-worker@sha256:679870fa8e5c922f20f6661af9fae97029a0cde21deefa0dc2806dcd1be29f5a',
   workerPort: 8765,
   instanceIdPattern: /^[0-9]+$/,
-  sessionModeMultipliers: Object.freeze({
-    quick: Object.freeze({ coldStart: 1.4, reliability: 0.9 }),
-    standard: Object.freeze({ coldStart: 1, reliability: 1 }),
-    heavy: Object.freeze({ coldStart: 0.6, reliability: 1.35 }),
-  }),
   // 抢单回退：首选主机创建失败（被抢 / 校验失败）时依次尝试 Top-K，最多尝试台数。
   createAttempts: 4,
   // 单次库存查询拉取上限（按 dph_total 升序后交给选机内核）。

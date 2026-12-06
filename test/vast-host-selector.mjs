@@ -60,9 +60,10 @@ async function test(name, fn) {
   console.log(`  ok - ${name}`)
 }
 
-await test('硬门禁拦截老架构、老CUDA、慢盘、大陆节点、高流量费和内存不足', () => {
+await test('硬门禁拦截老架构、未支持新架构(sm_120)、老CUDA、慢盘、大陆节点、高流量费和内存不足', () => {
   const offers = [
     makeOffer({ id: 1, host_id: 1, gpu_name: 'RTX 2080 Ti', compute_cap: 750 }),
+    makeOffer({ id: 8, host_id: 8, gpu_name: 'RTX 5090', compute_cap: 1200 }),
     makeOffer({ id: 2, host_id: 2, cuda_max_good: 12.1 }),
     makeOffer({ id: 3, host_id: 3, disk_bw: 142 }),
     makeOffer({ id: 4, host_id: 4, geolocation: 'Henan, CN' }),
@@ -76,7 +77,7 @@ await test('硬门禁拦截老架构、老CUDA、慢盘、大陆节点、高流�
   assert.equal(result.ok, true)
   assert.equal(result.candidates.length, 1)
   assert.equal(result.candidates[0].offerId, 7)
-  assert.equal(result.rejectionCounts.arch_unsupported, 1)
+  assert.equal(result.rejectionCounts.arch_unsupported, 2)
   assert.equal(result.rejectionCounts.cuda_too_old, 1)
   assert.equal(result.rejectionCounts.disk_too_slow, 1)
   assert.equal(result.rejectionCounts.excluded_country, 1)
