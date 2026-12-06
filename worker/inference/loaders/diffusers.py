@@ -27,9 +27,13 @@ from __future__ import annotations
 
 import functools
 import gc
+import hashlib
 import inspect
 import math
 import os
+import tempfile
+import urllib.parse
+import urllib.request
 
 from pipeline_loader import apply_scheduler, from_pretrained_with_variant_fallback
 from worker.inference.loaders.base import LoadContext, ModelLoader
@@ -50,6 +54,74 @@ FLUX2_LORA_ADAPTER = "imagen-flux2-lora"
 STYLE_LORA_ADAPTER = "imagen-style"
 ACCEL_LORA_ADAPTER = "imagen-acceleration"
 ADAPTER_STATE_ATTR = "_imagen_adapter_state"
+
+_REMOTE_LORA_PREFIX = "url:"
+_ALLOWED_LORA_HOSTS = (
+    "civitai.com",
+    "huggingface.co",
+    "hf-mirror.com",
+    "modelscope.cn",
+)
+
+
+def _is_allowed_lora_url(url: str) -> bool:
+    """只放行白名单托管站点的 HTTPS 直链，避免任意 URL SSRF。"""
+    try:
+        parsed = urllib.parse.urlparse(str(url or "").strip())
+        if parsed.scheme != "https" or not parsed.hostname:
+            return False
+        host = parsed.hostname.lower()
+        return any(host == allowed or host.endswith(f".{allowed}") for allowed in _ALLOWED_LORA_HOSTS)
+    except Exception:
+        return False
+
+
+def _download_remote_lora_url(url: str, weight_hint: str = "lora.safetensors", *, log=print) -> str:
+    """将白名单远端 LoRA（Civitai / ModelScope / HF 直链）流式下载到 Worker 缓存目录并复用。"""
+    clean_url = str(url or "").strip()
+    if not _is_allowed_lora_url(clean_url):
+        raise RuntimeError("远端 LoRA 仅支持 Civitai、HuggingFace 或 ModelScope 的 HTTPS 直链")
+    cache_root = os.environ.get("AIGC_LORA_CACHE_DIR") or os.path.join(
+        os.environ.get("HF_HOME") or tempfile.gettempdir(),
+        "aigc-remote-loras",
+    )
+    os.makedirs(cache_root, exist_ok=True)
+    digest = hashlib.sha256(clean_url.encode("utf-8")).hexdigest()[:24]
+    safe_base = os.path.basename(str(weight_hint or "lora.safetensors").strip()) or "lora.safetensors"
+    if not safe_base.lower().endswith(".safetensors"):
+        safe_base = f"{safe_base}.safetensors"
+    dest = os.path.join(cache_root, f"{digest}_{safe_base}")
+    if os.path.isfile(dest) and os.path.getsize(dest) > 16:
+        log(f"[load] 复用已缓存远端 LoRA：{dest}")
+        return dest
+    part = f"{dest}.part"
+    headers = {"User-Agent": "aigc-studio-worker/1.0"}
+    hf_token = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
+    if hf_token and ("huggingface.co" in clean_url or "hf-mirror.com" in clean_url):
+        headers["Authorization"] = f"Bearer {hf_token}"
+    civitai_key = (os.environ.get("CIVITAI_API_KEY") or "").strip()
+    if civitai_key and "civitai.com" in clean_url:
+        headers["Authorization"] = f"Bearer {civitai_key}"
+    log(f"[load] 下载远端 LoRA：{clean_url} -> {dest}")
+    req = urllib.request.Request(clean_url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp, open(part, "wb") as out:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+        if not os.path.isfile(part) or os.path.getsize(part) <= 16:
+            raise RuntimeError("远端 LoRA 下载为空文件，请检查链接或访问权限")
+        os.replace(part, dest)
+        return dest
+    except Exception:
+        if os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+        raise
 
 
 def _style_lora_entries(spec: dict, error_cls) -> list[tuple[str, str, float]]:  # noqa: ANN001
@@ -101,7 +173,12 @@ def mount_style_lora(pipe, spec, *, local_weight=None, local_weights=None, exist
         for idx, (repo, weight, scale) in enumerate(entries):
             adapter_name = STYLE_LORA_ADAPTER if len(entries) == 1 else f"{STYLE_LORA_ADAPTER}-{idx}"
             local_path = resolved_locals[idx] if idx < len(resolved_locals) else None
-            path = local_path or hub_file_download(repo, weight, log=log)
+            if local_path:
+                path = local_path
+            elif repo.startswith(_REMOTE_LORA_PREFIX):
+                path = _download_remote_lora_url(repo[len(_REMOTE_LORA_PREFIX) :], weight, log=log)
+            else:
+                path = hub_file_download(repo, weight, log=log)
             pipe.load_lora_weights(
                 os.path.dirname(path) or ".",
                 weight_name=os.path.basename(path),
@@ -158,6 +235,12 @@ def _lora_config(
         raise request_error_cls(f"{label} 的 lora 配置必须是对象")
     repo = str(raw.get("repo") or "").strip()
     weight = str(raw.get("weight") or "").strip()
+    download_url = str(raw.get("downloadUrl") or "").strip()
+    if (not repo or not weight) and (raw.get("source") == "url" or download_url):
+        if not _is_allowed_lora_url(download_url):
+            raise request_error_cls(f"{label} 的远端 LoRA 仅支持 Civitai / HuggingFace / ModelScope HTTPS 直链")
+        repo = f"{_REMOTE_LORA_PREFIX}{download_url}"
+        weight = weight or "lora.safetensors"
     if not repo or not weight:
         raise request_error_cls(f"{label} 的 lora 配置需要 lora.repo 与 lora.weight")
     scale = raw.get("scale")
@@ -254,6 +337,8 @@ def remember_loaded_adapters(pipe, spec: dict, loader_name: str, request_error_c
 
 def _resolve_adapter_path(entry: dict, ctx: LoadContext) -> str:
     repo, weight = _adapter_source(entry)
+    if repo.startswith(_REMOTE_LORA_PREFIX):
+        return _download_remote_lora_url(repo[len(_REMOTE_LORA_PREFIX) :], weight, log=ctx.log)
     local = ctx.cache.resolve_local_weight(repo, weight)
     if local:
         return str(local)
@@ -530,7 +615,10 @@ class DiffusersLoader(ModelLoader):
             local_styles = []
             if _has_style_lora(spec):
                 entries = _style_lora_entries(spec, ctx.request_error_cls)
-                local_styles = [ctx.cache.resolve_local_weight(repo, weight) for repo, weight, _ in entries]
+                local_styles = [
+                    None if repo.startswith(_REMOTE_LORA_PREFIX) else ctx.cache.resolve_local_weight(repo, weight)
+                    for repo, weight, _ in entries
+                ]
             construct_kwargs["local_style_weight"] = local_styles[0] if len(local_styles) == 1 else None
             construct_kwargs["local_style_weights"] = local_styles
             pipe = self.construct(spec, **construct_kwargs)

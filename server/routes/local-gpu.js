@@ -138,13 +138,57 @@ export function createLocalGpuRoutes({
 
   return [
     {
+      name: 'local-gpu-loras', path: ROUTES.localGpuLoras.path, method: ROUTES.localGpuLoras.method,
+      async handler(_req, res) {
+        try {
+          const cards = typeof loras?.listCards === 'function' ? loras.listCards() : []
+          sendJson(res, 200, { ok: true, cards })
+        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+      },
+    },
+    {
+      name: 'local-gpu-lora-cards',
+      path: ROUTES.localGpuLoraCardSave.path,
+      method: [ROUTES.localGpuLoraCardSave.method, ROUTES.localGpuLoraCardDelete.method],
+      async handler(req, res) {
+        try {
+          if (!loras || typeof loras.saveCard !== 'function') {
+            return sendError(res, 400, 'invalid_request', '当前模式不支持 LoRA 卡片库')
+          }
+          const body = await readJsonBody(req, { maxBytes: 64 * 1024, strictObject: true })
+          if (req.method === ROUTES.localGpuLoraCardDelete.method) {
+            const result = await loras.deleteCard(body?.cardId)
+            return sendJson(res, 200, { ok: true, ...result })
+          }
+          const result = await loras.saveCard(body)
+          sendJson(res, 200, { ok: true, ...result })
+        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+      },
+    },
+    {
       name: 'local-gpu-lora-import', path: ROUTES.localGpuLoraImport.path, method: 'POST',
       async handler(req, res) {
         try {
           const body = await readJsonBody(req, { maxBytes: 16 * 1024, strictObject: true })
           if (!loras) return sendError(res, 400, 'invalid_request', '当前模式不支持导入本地 LoRA')
           const lora = await loras.importFile({ ...body, ctx })
-          sendJson(res, 200, { ok: true, lora })
+          const cards = typeof loras.listCards === 'function' ? loras.listCards() : []
+          sendJson(res, 200, { ok: true, lora, cards })
+        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+      },
+    },
+    {
+      name: 'local-gpu-lora-import-url', path: ROUTES.localGpuLoraImportUrl.path, method: ROUTES.localGpuLoraImportUrl.method,
+      async handler(req, res) {
+        try {
+          const body = await readJsonBody(req, { maxBytes: 64 * 1024, strictObject: true })
+          if (!loras || typeof loras.importFromUrl !== 'function') {
+            return sendError(res, 400, 'invalid_request', '当前模式不支持下载远端 LoRA')
+          }
+          const hfToken = typeof getHfToken === 'function' ? String(getHfToken() || '').trim() : ''
+          const lora = await loras.importFromUrl({ ...body, ctx, hfToken })
+          const cards = typeof loras.listCards === 'function' ? loras.listCards() : []
+          sendJson(res, 200, { ok: true, lora, cards })
         } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
       },
     },
@@ -167,7 +211,25 @@ export function createLocalGpuRoutes({
           if (!result.ok) {
             return sendError(res, 400, 'invalid_request', result.message || '无法解析该 LoRA 链接')
           }
-          sendJson(res, 200, { ok: true, inspected: result })
+          let cards = null
+          if (loras && typeof loras.saveCard === 'function' && body?.saveCard !== false) {
+            try {
+              const saved = await loras.saveCard({
+                provider: result.provider,
+                url: result.url || url,
+                repo: result.repo || '',
+                weight: result.weight || '',
+                downloadUrl: result.downloadUrl || '',
+                name: result.card?.name || result.weight || result.repo || '',
+                family: result.card?.family || body?.family || '',
+                trigger: result.trigger || '',
+                weightRange: result.weightRange || null,
+                card: result.card || null,
+              })
+              cards = saved.cards
+            } catch {}
+          }
+          sendJson(res, 200, { ok: true, inspected: result, ...(cards ? { cards } : {}) })
         } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
       },
     },

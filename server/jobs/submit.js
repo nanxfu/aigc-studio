@@ -1008,10 +1008,17 @@ export function submitValidated(queue, request = {}, meta = {}) {
   }
   const loraCompatibility = styleLoraCompatibility(lora, preset, hostProvider, variant?.mode || 'fast')
   if (lora && !loraCompatibility.ok) {
+    const reasonMessage = {
+      local: '本地私有文件 LoRA 仅可用于本机 GPU；云端算力请粘贴 Civitai / HuggingFace / ModelScope 链接',
+      provider: '商业云 API 暂不支持动态挂载自定义 LoRA，请切换至本机 GPU 或云端 GPU',
+      needs_download: '该远端 LoRA 尚未下载到本机，请先在风格面板中点击「下载到本机」',
+      family: '该 LoRA 与当前模型底座架构不匹配，请切换到对应架构的模型或更换 LoRA',
+      mode: '该 LoRA 仅支持极速档位，请切回极速档或移除风格',
+    }[loraCompatibility.reason] || 'LoRA 与当前底座或挡位不兼容，请选择对应模型的 LoRA'
     return {
       ok: false,
       code: 'invalid_request',
-      message: loraCompatibility.reason === 'local' ? '本地文件 LoRA 仅可用于本机 GPU；云端请使用 HF LoRA' : 'LoRA 与当前底座或挡位不兼容，请选择对应模型的 LoRA',
+      message: reasonMessage,
     }
   }
 

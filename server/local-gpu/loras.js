@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, readFileSync, statSync } from 'node:fs'
+import { createReadStream, readdirSync, readFileSync, statSync } from 'node:fs'
 import { copyFile, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
@@ -8,18 +8,41 @@ import { applyLoraCard, familiesCompatible, mergeLoraCard, readLoraHeader } from
 import { httpStream } from '../net-stream.js'
 import { enrichLoraCardWithLlm, lookupLoraByHash } from './lora-reader.js'
 
+const ALLOWED_DOWNLOAD_HOSTS = Object.freeze([
+  'civitai.com',
+  'huggingface.co',
+  'hf-mirror.com',
+  'modelscope.cn',
+])
+
+function isAllowedDownloadUrl(raw) {
+  try {
+    const parsed = new URL(String(raw || '').trim())
+    if (parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.toLowerCase()
+    return ALLOWED_DOWNLOAD_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))
+  } catch {
+    return false
+  }
+}
+
 /**
  * 为本机 `sd-server --lora-model-dir` 生成扁平、安全的相对文件名，避免不同仓同名权重互相覆盖。
  */
 export function localLoraFilename(lora) {
   if (lora?.source === 'local') return `${lora.assetId}.safetensors`
+  if (lora?.source === 'url' && lora?.downloadUrl) {
+    const hash = createHash('sha256').update(String(lora.downloadUrl).trim()).digest('hex').slice(0, 16)
+    return `url_${hash}.safetensors`
+  }
   const repo = String(lora?.repo || '').trim().replace(/[^A-Za-z0-9._-]+/g, '_')
   const weight = basename(String(lora?.weight || '').trim())
   return `${repo}__${weight}`
 }
 
-/** 构造 Hugging Face 权重直链。 */
+/** 构造 Hugging Face 权重直链或透传白名单远端直链。 */
 export function localLoraUrl(lora) {
+  if (lora?.source === 'url' && lora?.downloadUrl) return String(lora.downloadUrl).trim()
   const repo = String(lora?.repo || '').trim()
   const weight = String(lora?.weight || '').trim().replace(/^\/+/, '')
   return `https://huggingface.co/${repo}/resolve/main/${weight}`
@@ -272,5 +295,188 @@ export function createLocalLoraStore({
     await writeFile(join(dir(), `${id}.json`), JSON.stringify(descriptor), 'utf8')
     return descriptor
   }
-  return { resolve, importFile }
+
+  const cardsFile = () => join(dir(), 'cards.json')
+
+  function readRemoteCards() {
+    try {
+      const parsed = JSON.parse(readFileSync(cardsFile(), 'utf8'))
+      return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item === 'object' && item.cardId) : []
+    } catch {
+      return []
+    }
+  }
+
+  async function writeRemoteCards(cards) {
+    await mkdir(dir(), { recursive: true })
+    const dest = cardsFile()
+    const part = `${dest}.part`
+    await writeFile(part, JSON.stringify(cards, null, 2), 'utf8')
+    await rename(part, dest)
+  }
+
+  function listCards() {
+    const localCards = []
+    const localAssetIds = new Set()
+    const localSourceUrls = new Set()
+    try {
+      const entries = readdirSync(dir())
+      for (const entry of entries) {
+        if (!/^[a-f0-9]{64}\.json$/.test(entry)) continue
+        const assetId = entry.slice(0, 64)
+        const resolved = resolve(assetId)
+        if (!resolved) continue
+        const { path: _ignoredPath, ...rest } = resolved
+        localAssetIds.add(assetId)
+        if (rest.card?.sourceUrl) localSourceUrls.add(String(rest.card.sourceUrl))
+        if (rest.sourceUrl) localSourceUrls.add(String(rest.sourceUrl))
+        localCards.push({
+          ...rest,
+          cardId: `local:${assetId}`,
+          ready: true,
+          updatedAt: rest.updatedAt || 0,
+        })
+      }
+    } catch {}
+
+    const remoteCards = readRemoteCards().filter((item) => {
+      if (item.assetId && localAssetIds.has(item.assetId)) return false
+      if (item.url && localSourceUrls.has(String(item.url))) return false
+      if (item.card?.sourceUrl && localSourceUrls.has(String(item.card.sourceUrl))) return false
+      return true
+    })
+
+    return [...localCards, ...remoteCards].sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
+  }
+
+  async function saveCard(raw) {
+    if (!raw || typeof raw !== 'object') throw new Error('无效的 LoRA 卡片数据')
+    const url = typeof raw.url === 'string' ? raw.url.trim() : ''
+    const repo = typeof raw.repo === 'string' ? raw.repo.trim() : ''
+    const weight = typeof raw.weight === 'string' ? raw.weight.trim() : ''
+    const downloadUrl = typeof raw.downloadUrl === 'string' ? raw.downloadUrl.trim() : ''
+    const provider = typeof raw.provider === 'string' ? raw.provider.trim() : (repo ? 'huggingface' : '')
+    const seedKey = url || (repo && weight ? `${repo}/${weight}` : downloadUrl)
+    if (!seedKey) throw new Error('LoRA 卡片缺少来源链接或仓库信息')
+    const cardId = typeof raw.cardId === 'string' && raw.cardId.trim()
+      ? raw.cardId.trim()
+      : `remote:${createHash('sha256').update(seedKey).digest('hex').slice(0, 16)}`
+    const entry = {
+      cardId,
+      id: 'custom',
+      source: repo && weight ? 'hf' : (downloadUrl ? 'url' : (provider || 'civitai')),
+      provider: provider || (repo ? 'huggingface' : 'civitai'),
+      name: String(raw.name || raw.card?.name || weight || repo || 'Custom LoRA').slice(0, 160),
+      url,
+      repo,
+      weight,
+      downloadUrl,
+      family: String(raw.family || raw.card?.family || '').trim().toLowerCase(),
+      trigger: String(raw.trigger || '').trim().slice(0, 120),
+      scale: Number.isFinite(Number(raw.scale)) ? Number(raw.scale) : undefined,
+      ...(raw.weightRange ? { weightRange: raw.weightRange } : {}),
+      ...(raw.card && typeof raw.card === 'object' ? { card: raw.card } : {}),
+      ready: Boolean((repo && weight) || isAllowedDownloadUrl(downloadUrl)),
+      updatedAt: Date.now(),
+    }
+    const existing = readRemoteCards().filter((item) => item.cardId !== cardId)
+    const next = [entry, ...existing].slice(0, 120)
+    await writeRemoteCards(next)
+    return { card: entry, cards: listCards() }
+  }
+
+  async function deleteCard(cardId) {
+    const id = String(cardId || '').trim()
+    if (!id) throw new Error('请指定要删除的 LoRA 卡片')
+    if (id.startsWith('local:')) {
+      const assetId = id.slice('local:'.length)
+      if (/^[a-f0-9]{64}$/.test(assetId)) {
+        await rm(join(dir(), `${assetId}.json`), { force: true })
+        await rm(join(dir(), `${assetId}.safetensors`), { force: true })
+      }
+      return { removed: id, cards: listCards() }
+    }
+    const existing = readRemoteCards()
+    const next = existing.filter((item) => item.cardId !== id)
+    if (next.length !== existing.length) await writeRemoteCards(next)
+    return { removed: id, cards: listCards() }
+  }
+
+  async function importFromUrl({
+    downloadUrl,
+    url = '',
+    family = '',
+    basePresetId = '',
+    name = '',
+    card: existingCard = null,
+    trigger = '',
+    weightRange = null,
+    allowRemoteLookup = false,
+    allowLlm = true,
+    ctx = null,
+    locale = 'zh',
+    download = httpStream,
+    hfToken = '',
+    signal,
+  }) {
+    const targetUrl = String(downloadUrl || '').trim()
+    if (!isAllowedDownloadUrl(targetUrl)) {
+      throw new Error('仅支持从 Civitai、HuggingFace 或 ModelScope 的 HTTPS 链接下载 LoRA')
+    }
+    await mkdir(dir(), { recursive: true })
+    const tempFile = join(dir(), `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.safetensors`)
+    try {
+      const receipt = await download(null, targetUrl, {
+        destPath: tempFile,
+        resume: false,
+        ...(hfToken && /huggingface\.co|hf-mirror\.com/i.test(targetUrl)
+          ? { headers: { Authorization: `Bearer ${hfToken}` } }
+          : {}),
+        timeoutMs: 30 * 60 * 1000,
+        signal,
+      })
+      if (!receipt || !(receipt.bytes > 0)) {
+        throw new Error('LoRA 下载为空文件，请确认链接有效或需要站点授权')
+      }
+      const detectedFamily = String(family || existingCard?.family || '').trim().toLowerCase()
+      const targetFamily = ['sdxl', 'flux2', 'zimage', 'chroma', 'wan', 'ltx'].includes(detectedFamily)
+        ? detectedFamily
+        : 'sdxl'
+      const descriptor = await importFile({
+        path: tempFile,
+        family: targetFamily,
+        basePresetId,
+        compatibleModes: ['fast', 'quality'],
+        allowRemoteLookup,
+        allowLlm,
+        ctx,
+        locale,
+      })
+      const mergedCard = existingCard && typeof existingCard === 'object'
+        ? mergeLoraCard(descriptor.card?.ok ? descriptor.card : null, existingCard, null)
+        : descriptor.card
+      const enriched = {
+        ...descriptor,
+        name: String(name || existingCard?.name || descriptor.name || '').slice(0, 160),
+        family: (mergedCard?.ok && mergedCard.family) || descriptor.family,
+        trigger: trigger || descriptor.trigger || mergedCard?.requiredTriggers?.[0] || mergedCard?.triggers?.[0] || '',
+        ...(weightRange || mergedCard?.weightRange ? { weightRange: weightRange || mergedCard?.weightRange } : {}),
+        ...(url ? { sourceUrl: url } : {}),
+        card: mergedCard?.ok ? { ...mergedCard, ...(url ? { sourceUrl: url } : {}) } : descriptor.card,
+        updatedAt: Date.now(),
+      }
+      await writeFile(join(dir(), `${descriptor.assetId}.json`), JSON.stringify(enriched), 'utf8')
+      // 若之前保存过对应远端卡片，下载完成后自动清理远端占位条目，避免重复展示。
+      if (url || targetUrl) {
+        const remote = readRemoteCards()
+        const filtered = remote.filter((item) => item.url !== url && item.downloadUrl !== targetUrl)
+        if (filtered.length !== remote.length) await writeRemoteCards(filtered)
+      }
+      return enriched
+    } finally {
+      await rm(tempFile, { force: true }).catch(() => {})
+    }
+  }
+
+  return { resolve, importFile, importFromUrl, listCards, saveCard, deleteCard }
 }

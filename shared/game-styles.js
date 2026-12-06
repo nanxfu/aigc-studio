@@ -22,6 +22,23 @@ export const STYLE_LORA_CATEGORIES = Object.freeze([
 
 const HF_REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
 const WEIGHT_FILE_RE = /^[A-Za-z0-9._/-]+\.safetensors$/i
+export const ALLOWED_LORA_DOWNLOAD_HOSTS = Object.freeze([
+  'civitai.com',
+  'huggingface.co',
+  'hf-mirror.com',
+  'modelscope.cn',
+])
+
+export function isAllowedLoraDownloadUrl(raw) {
+  try {
+    const parsed = new URL(String(raw || '').trim())
+    if (parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.toLowerCase()
+    return ALLOWED_LORA_DOWNLOAD_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))
+  } catch {
+    return false
+  }
+}
 
 /** 内置风格 LoRA 清单（均已核实 HF 仓库与文件名，免 gated）。 */
 export const GAME_STYLE_LORAS = Object.freeze([
@@ -168,19 +185,75 @@ export function loraFamilyOf(preset) {
   return loader
 }
 
+const LORA_FAMILY_LABELS = Object.freeze({
+  flux2: 'FLUX.2',
+  sdxl: 'SDXL',
+  chroma: 'Chroma',
+  zimage: 'Z-Image',
+  wan: 'Wan 2.2',
+  ltx: 'LTX',
+})
+
+export function loraFamilyLabel(family) {
+  const key = String(family || '').trim().toLowerCase()
+  return LORA_FAMILY_LABELS[key] || (key ? key.toUpperCase() : '')
+}
+
+/**
+ * 判断自定义 LoRA 是否仍处于「待填写 / 待导入 / 待下载」的草稿态。
+ */
+export function customLoraPendingReason(lora) {
+  if (!lora || typeof lora !== 'object') return ''
+  if (styleLoraById(lora.id)) return ''
+  if (lora.source === 'local') {
+    return /^[a-f0-9]{64}$/.test(lora.assetId || '') ? '' : 'incomplete'
+  }
+  const downloadUrl = typeof lora.downloadUrl === 'string' ? lora.downloadUrl.trim() : ''
+  if (lora.source === 'url' || lora.source === 'civitai' || downloadUrl) {
+    return isAllowedLoraDownloadUrl(downloadUrl) ? '' : 'incomplete'
+  }
+  const repo = typeof lora.repo === 'string' ? lora.repo.trim() : ''
+  const weight = typeof lora.weight === 'string' ? lora.weight.trim() : ''
+  if (!repo || !weight) return 'incomplete'
+  return ''
+}
+
 /** Compatibility is checked for the selected base and mode, independently of loader support. */
 export function styleLoraCompatibility(lora, preset, provider, mode = 'fast') {
   if (!lora) return { ok: true }
-  if (!normalizeLoraSpec(lora).ok) return { ok: false, reason: 'invalid' }
-  if (!supportsStyleLora(preset, provider)) return { ok: false, reason: 'model' }
-  if (lora.source === 'local' && provider !== 'local-gpu') return { ok: false, reason: 'local' }
+  const modelSupported = supportsStyleLora(preset, '')
+  if (!modelSupported) return { ok: false, reason: 'model' }
+  const p = typeof provider === 'string' ? provider.trim() : ''
+  if (p && STYLE_LORA_UNSUPPORTED_PROVIDERS.includes(p)) return { ok: false, reason: 'provider' }
+
   const builtin = styleLoraById(lora.id)
-  const family = builtin ? (builtin.family || 'flux2') : (lora.family || 'flux2')
-  if (family !== loraFamilyOf(preset)) return { ok: false, reason: 'model' }
-  const expectedBase = builtin ? (builtin.basePresetId !== undefined ? builtin.basePresetId : 'flux2-klein-4b') : lora.basePresetId
-  if (preset?.id && expectedBase && expectedBase !== preset.id) return { ok: false, reason: 'model' }
-  const modes = builtin?.compatibleModes || lora.compatibleModes
-  if (Array.isArray(modes) && !modes.includes(mode)) return { ok: false, reason: 'mode' }
+  const actualFamily = loraFamilyOf(preset)
+  const expectedFamily = builtin ? (builtin.family || 'flux2') : String(lora.family || '').trim().toLowerCase()
+  if (expectedFamily && actualFamily && expectedFamily !== actualFamily) {
+    return { ok: false, reason: 'family', expectedFamily, actualFamily }
+  }
+
+  const pending = customLoraPendingReason(lora)
+  if (pending === 'needs_download') {
+    if (p && p !== 'local-gpu') return { ok: false, reason: 'local' }
+    return { ok: false, reason: 'needs_download' }
+  }
+  if (pending === 'incomplete') {
+    return { ok: false, reason: 'incomplete' }
+  }
+
+  if (!normalizeLoraSpec(lora).ok) return { ok: false, reason: 'invalid' }
+  if (lora.source === 'local' && p !== 'local-gpu') return { ok: false, reason: 'local' }
+
+  if (builtin) {
+    const expectedBase = builtin.basePresetId !== undefined ? builtin.basePresetId : 'flux2-klein-4b'
+    if (preset?.id && expectedBase && expectedBase !== preset.id) return { ok: false, reason: 'model' }
+    if (Array.isArray(builtin.compatibleModes) && !builtin.compatibleModes.includes(mode)) {
+      return { ok: false, reason: 'mode' }
+    }
+  } else if (Array.isArray(lora.compatibleModes) && lora.compatibleModes.length > 0 && !lora.compatibleModes.includes(mode)) {
+    return { ok: false, reason: 'mode' }
+  }
   return { ok: true }
 }
 
@@ -247,8 +320,34 @@ export function normalizeLoraSpec(raw) {
     }
   }
 
-  const repo = typeof raw.repo === 'string' ? raw.repo.trim() : ''
-  const weight = typeof raw.weight === 'string' ? raw.weight.trim() : ''
+  const downloadUrl = typeof raw.downloadUrl === 'string' ? raw.downloadUrl.trim() : ''
+  const rawRepo = typeof raw.repo === 'string' ? raw.repo.trim() : ''
+  const rawWeight = typeof raw.weight === 'string' ? raw.weight.trim() : ''
+  if ((!rawRepo || !rawWeight) && (raw.source === 'url' || raw.source === 'civitai' || downloadUrl)) {
+    if (!isAllowedLoraDownloadUrl(downloadUrl)) {
+      return { ok: false, message: '远端 LoRA 仅支持 Civitai、HuggingFace 或 ModelScope 的 HTTPS 直链' }
+    }
+    const trigger = typeof raw.trigger === 'string' ? raw.trigger.trim().slice(0, 120) : ''
+    const safeWeight = rawWeight && !rawWeight.startsWith('/') && !rawWeight.includes('..') && WEIGHT_FILE_RE.test(rawWeight)
+      ? rawWeight
+      : 'lora.safetensors'
+    return {
+      ok: true,
+      value: {
+        id: rawId || 'custom',
+        source: 'url',
+        downloadUrl,
+        weight: safeWeight,
+        name: String(raw.name || '').slice(0, 160),
+        scale: clampScale(raw.scale, LORA_SCALE_BOUNDS.default),
+        trigger,
+        ...(raw.family ? { family: String(raw.family), basePresetId: String(raw.basePresetId || ''), compatibleModes: Array.isArray(raw.compatibleModes) ? raw.compatibleModes : ['fast', 'quality'] } : {}),
+      },
+    }
+  }
+
+  const repo = rawRepo
+  const weight = rawWeight
   if (!repo || !weight) {
     return { ok: false, message: '自定义 LoRA 需要 repo 与 weight（.safetensors 文件名）' }
   }

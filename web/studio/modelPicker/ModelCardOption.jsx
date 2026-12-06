@@ -8,6 +8,7 @@
 import React from 'react'
 
 import { evaluatePresetLocalFit } from '../../../shared/gpu-benchmark.js'
+import { supportsStyleLora } from '../../../shared/game-styles.js'
 import { activeQualityModeOf } from '../../../shared/variants.js'
 import {
   localGpuAssetOf,
@@ -197,6 +198,11 @@ export function ModelCardOption({
           {preset.mediaType === 'mesh3d' && preset.mesh ? (
             <span className={preset.mesh.texture ? 'ofs-model-capability' : 'ofs-model-fit'}>
               {preset.mesh.texture ? t('studio.mesh3d.badgePbr') : t('studio.mesh3d.badgeGeometry')}
+            </span>
+          ) : null}
+          {!cloudVendorId && supportsStyleLora(preset, '') ? (
+            <span className="ofs-model-capability" title={t('studio.preset.loraSupportedHint')}>
+              LoRA
             </span>
           ) : null}
           {localContext && !cloudVendorId && !localUnavailable ? (

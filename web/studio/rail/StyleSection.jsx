@@ -16,13 +16,17 @@ import {
   STYLE_LORA_UNSUPPORTED_PROVIDERS,
   styleLoraById,
   loraFamilyOf,
+  loraFamilyLabel,
   styleLoraCompatibility,
 } from '../../../shared/game-styles.js'
 import { buildRecipeFromForm, recipeToFormPatch } from '../../../shared/lora-recipes.js'
 import {
+  deleteLocalLoraCard,
   deleteLoraRecipe,
+  fetchLocalLoraCards,
   fetchLoraRecipes,
   importLocalLora,
+  importLocalLoraFromUrl,
   inspectLoraUrl,
   saveLoraRecipe,
 } from '../../api/localModels.js'
@@ -41,6 +45,8 @@ const STYLE_CHOICES = [
 export function StyleSection({
   t,
   activePreset,
+  presets = [],
+  selectPreset = null,
   provider = '',
   styleLora = null,
   styleLocked = false,
@@ -67,6 +73,8 @@ export function StyleSection({
   const [inspectUrl, setInspectUrl] = React.useState('')
   const [inspectState, setInspectState] = React.useState({ busy: false, message: '' })
   const [importState, setImportState] = React.useState({ busy: false, message: '' })
+  const [downloadState, setDownloadState] = React.useState({ busy: false, message: '' })
+  const [cards, setCards] = React.useState([])
   const [recipes, setRecipes] = React.useState([])
   const [recipeName, setRecipeName] = React.useState('')
   const [recipeState, setRecipeState] = React.useState({ busy: false, message: '' })
@@ -77,6 +85,11 @@ export function StyleSection({
     fetchLoraRecipes()
       .then((res) => {
         if (!cancelled && res.ok) setRecipes(res.recipes)
+      })
+      .catch(() => {})
+    fetchLocalLoraCards()
+      .then((res) => {
+        if (!cancelled && res.ok) setCards(res.cards)
       })
       .catch(() => {})
     return () => { cancelled = true }
@@ -122,6 +135,101 @@ export function StyleSection({
   }
   const mode = activeQualityModeOf(activePreset, variantId)
   const compatibility = styleLoraCompatibility(styleLora, activePreset, provider, mode)
+  const compatiblePresetForFamily = React.useMemo(() => {
+    const targetFamily = compatibility.reason === 'family' ? compatibility.expectedFamily : ''
+    if (!targetFamily || !Array.isArray(presets) || presets.length === 0) return null
+    return presets.find((item) => {
+      if (!item || item.mediaType === 'video' || item.inpaintOnly === true) return false
+      if (item.cloud?.vendor) return false
+      return loraFamilyOf(item) === targetFamily
+    }) || null
+  }, [compatibility.reason, compatibility.expectedFamily, presets])
+
+  function applyCard(cardEntry) {
+    if (!cardEntry || typeof cardEntry !== 'object') return
+    const range = cardEntry.weightRange && Number.isFinite(cardEntry.weightRange.min) && Number.isFinite(cardEntry.weightRange.max)
+      ? cardEntry.weightRange
+      : null
+    const suggestedScale = range
+      ? Math.round(((range.min + range.max) / 2) * 100) / 100
+      : LORA_SCALE_BOUNDS.default
+    const nextLora = cardEntry.source === 'local'
+      ? {
+          id: 'local',
+          source: 'local',
+          assetId: cardEntry.assetId,
+          name: cardEntry.name || '',
+          family: cardEntry.family || '',
+          compatibleModes: ['fast', 'quality'],
+          scale: Number.isFinite(Number(cardEntry.scale)) ? Number(cardEntry.scale) : suggestedScale,
+          trigger: cardEntry.trigger || '',
+          ...(range ? { weightRange: range } : {}),
+          ...(cardEntry.card ? { card: cardEntry.card } : {}),
+        }
+      : {
+          id: 'custom',
+          source: cardEntry.repo && cardEntry.weight ? 'hf' : (cardEntry.downloadUrl ? 'url' : (cardEntry.source || 'hf')),
+          provider: cardEntry.provider || '',
+          url: cardEntry.url || '',
+          downloadUrl: cardEntry.downloadUrl || '',
+          repo: cardEntry.repo || '',
+          weight: cardEntry.weight || '',
+          name: cardEntry.name || cardEntry.card?.name || '',
+          family: cardEntry.family || cardEntry.card?.family || '',
+          compatibleModes: ['fast', 'quality'],
+          scale: Number.isFinite(Number(cardEntry.scale)) ? Number(cardEntry.scale) : suggestedScale,
+          trigger: cardEntry.trigger || '',
+          ...(range ? { weightRange: range } : {}),
+          ...(cardEntry.card ? { card: cardEntry.card } : {}),
+        }
+    setDownloadState({ busy: false, message: '' })
+    patchForm({ styleLora: nextLora })
+  }
+
+  async function removeCard(cardId) {
+    if (!cardId) return
+    try {
+      const res = await deleteLocalLoraCard(cardId)
+      if (res.ok) setCards(res.cards)
+    } catch {}
+  }
+
+  async function downloadRemoteLoraToLocal() {
+    if (!styleLora?.downloadUrl || downloadState.busy) return
+    setDownloadState({ busy: true, message: '' })
+    let result
+    try {
+      result = await importLocalLoraFromUrl({
+        downloadUrl: styleLora.downloadUrl,
+        url: styleLora.url || '',
+        family: styleLora.family || styleLora.card?.family || family,
+        name: styleLora.name || styleLora.card?.name || '',
+        card: styleLora.card || null,
+        trigger: styleLora.trigger || '',
+        weightRange: styleLora.weightRange || null,
+        allowRemoteLookup,
+      })
+    } catch {
+      result = { ok: false, message: t('studio.style.downloadFailed') }
+    }
+    if (result.ok && result.lora) {
+      if (Array.isArray(result.cards)) setCards(result.cards)
+      const lora = result.lora
+      patchForm({
+        styleLora: {
+          ...lora,
+          compatibleModes: ['fast', 'quality'],
+          scale: Number.isFinite(Number(styleLora?.scale)) ? styleLora.scale : LORA_SCALE_BOUNDS.default,
+          trigger: styleLora?.trigger || lora.trigger || '',
+        },
+      })
+    }
+    setDownloadState({
+      busy: false,
+      message: result.ok ? t('studio.style.downloadedToLocal') : result.message || t('studio.style.downloadFailed'),
+    })
+  }
+
   async function importFile(path = localPath) {
     if (!path || importState.busy) return
     setImportState({ busy: true, message: '' })
@@ -130,14 +238,14 @@ export function StyleSection({
       result = await importLocalLora({
         path,
         family,
-        basePresetId: activePreset.id,
-        compatibleModes: [activeQualityModeOf(activePreset, variantId)],
+        compatibleModes: ['fast', 'quality'],
         allowRemoteLookup,
       })
     } catch {
       result = { ok: false, message: t('studio.style.importFailed') }
     }
     if (result.ok && result.lora) {
+      if (Array.isArray(result.cards)) setCards(result.cards)
       // 读卡器已经给出建议权重与训练触发词：优先用卡片值，用户此前的手填值仍然优先。
       const lora = result.lora
       const range = lora.weightRange && Number.isFinite(lora.weightRange.min) && Number.isFinite(lora.weightRange.max)
@@ -149,6 +257,7 @@ export function StyleSection({
       patchForm({
         styleLora: {
           ...lora,
+          compatibleModes: ['fast', 'quality'],
           scale: Number.isFinite(Number(styleLora?.scale)) ? styleLora.scale : suggestedScale,
           trigger: styleLora?.trigger || lora.trigger || '',
         },
@@ -161,13 +270,15 @@ export function StyleSection({
     const targetUrl = inspectUrl.trim()
     if (!targetUrl || inspectState.busy) return
     setInspectState({ busy: true, message: '' })
+    setDownloadState({ busy: false, message: '' })
     let result
     try {
-      result = await inspectLoraUrl({ url: targetUrl, family })
+      result = await inspectLoraUrl({ url: targetUrl, family, saveCard: true })
     } catch {
       result = { ok: false, message: t('studio.style.inspectFailed') }
     }
     if (result.ok && result.inspected) {
+      if (Array.isArray(result.cards)) setCards(result.cards)
       const info = result.inspected
       const range = info.weightRange && Number.isFinite(info.weightRange.min) && Number.isFinite(info.weightRange.max)
         ? info.weightRange
@@ -175,18 +286,21 @@ export function StyleSection({
       const suggestedScale = range
         ? Math.round(((range.min + range.max) / 2) * 100) / 100
         : LORA_SCALE_BOUNDS.default
+      const hasHfSpec = Boolean(info.repo && info.weight)
       patchForm({
         styleLora: {
           id: 'custom',
-          source: 'hf',
-          repo: info.repo || styleLora?.repo || '',
-          weight: info.weight || styleLora?.weight || '',
-          name: info.card?.name || styleLora?.name || '',
+          source: hasHfSpec ? 'hf' : (info.downloadUrl ? 'url' : (info.provider || 'hf')),
+          provider: info.provider || (hasHfSpec ? 'huggingface' : 'civitai'),
+          url: info.url || targetUrl,
+          downloadUrl: info.downloadUrl || '',
+          repo: info.repo || '',
+          weight: info.weight || '',
+          name: info.card?.name || info.weight || info.repo || '',
           family: info.card?.family || family,
-          basePresetId: activePreset.id,
-          compatibleModes: [activeQualityModeOf(activePreset, variantId)],
-          scale: Number.isFinite(Number(styleLora?.scale)) ? styleLora.scale : suggestedScale,
-          trigger: styleLora?.trigger || info.trigger || '',
+          compatibleModes: ['fast', 'quality'],
+          scale: suggestedScale,
+          trigger: info.trigger || '',
           weightRange: range || undefined,
           card: info.card || undefined,
         },
@@ -202,7 +316,23 @@ export function StyleSection({
     if (activeId !== 'none') setOpen(true)
   }, [activeId])
 
-  if (!supportedModel) return null
+  if (!activePreset || activePreset.mediaType === 'video' || activePreset.inpaintOnly === true) return null
+
+  if (!supportedModel) {
+    return (
+      <Fieldset
+        title={t('studio.style.title')}
+        changed={false}
+        open={open}
+        toggle={() => setOpen((prev) => !prev)}
+        action={!open ? <span className="ofs-fieldset-readout">{t('studio.style.unsupportedReadout')}</span> : null}
+      >
+        <Drawer open={open} animate={animateOpen}>
+          <p className="ofs-hint ofs-style-note">{t('studio.style.unsupportedModel')}</p>
+        </Drawer>
+      </Fieldset>
+    )
+  }
 
   const providerUnsupported = Boolean(provider && STYLE_LORA_UNSUPPORTED_PROVIDERS.includes(provider))
   const scaleValue = Number.isFinite(Number(styleLora?.scale))
@@ -227,12 +357,13 @@ export function StyleSection({
       patchForm({
         styleLora: {
           id: 'custom',
+          source: currentCustom?.source || 'hf',
           repo: currentCustom?.repo || '',
           weight: currentCustom?.weight || '',
           scale: currentCustom?.scale ?? LORA_SCALE_BOUNDS.default,
           trigger: currentCustom?.trigger || '',
-          family, basePresetId: activePreset.id,
-          compatibleModes: [activeQualityModeOf(activePreset, variantId)],
+          family,
+          compatibleModes: ['fast', 'quality'],
         },
       })
       return
@@ -316,15 +447,58 @@ export function StyleSection({
             })}
           </div>
 
-          {styleLora && !compatibility.ok ? (
+          {styleLora && !compatibility.ok && compatibility.reason !== 'incomplete' ? (
             <div className="ofs-style-conflict" role="status">
-              <p className="ofs-style-warn">{t('studio.style.incompatible')}</p>
+              <p className="ofs-style-warn">
+                {compatibility.reason === 'family'
+                  ? formatText(t('studio.style.conflict.family'), {
+                      expected: loraFamilyLabel(compatibility.expectedFamily) || compatibility.expectedFamily || '—',
+                      actual: loraFamilyLabel(compatibility.actualFamily) || compatibility.actualFamily || '—',
+                    })
+                  : compatibility.reason === 'provider'
+                    ? t('studio.style.conflict.provider')
+                    : compatibility.reason === 'local'
+                      ? t('studio.style.conflict.local')
+                      : compatibility.reason === 'needs_download'
+                        ? t('studio.style.conflict.needsDownload')
+                        : compatibility.reason === 'mode'
+                          ? t('studio.style.conflict.mode')
+                          : t('studio.style.incompatible')}
+              </p>
               <div className="ofs-style-chips">
-                <button type="button" className="ofs-chip" onClick={() => patchForm({ styleLora: null })}>{t('studio.style.removeConflict')}</button>
+                {compatibility.reason === 'needs_download' && styleLora.downloadUrl ? (
+                  <button
+                    type="button"
+                    className="ofs-chip"
+                    disabled={downloadState.busy}
+                    onClick={() => void downloadRemoteLoraToLocal()}
+                  >
+                    {t(downloadState.busy ? 'studio.style.downloadingToLocal' : 'studio.style.downloadToLocal')}
+                  </button>
+                ) : null}
+                {compatibility.reason === 'family' && compatiblePresetForFamily && typeof selectPreset === 'function' ? (
+                  <button
+                    type="button"
+                    className="ofs-chip"
+                    onClick={() => {
+                      const preserved = styleLora
+                      selectPreset(compatiblePresetForFamily)
+                      patchForm({ styleLora: preserved })
+                    }}
+                  >
+                    {formatText(t('studio.style.switchCompatibleModel'), {
+                      model: compatiblePresetForFamily.short || compatiblePresetForFamily.label || compatiblePresetForFamily.id,
+                    })}
+                  </button>
+                ) : null}
                 {compatibility.reason === 'mode' && mode === 'quality' ? (
                   <button type="button" className="ofs-chip" onClick={() => patchForm(modeSwitchPatch(activePreset, 'fast', { ...fields, variantId }, provider, localGpu))}>{t('studio.style.useFast')}</button>
                 ) : null}
+                <button type="button" className="ofs-chip" onClick={() => patchForm({ styleLora: null })}>{t('studio.style.removeConflict')}</button>
               </div>
+              {downloadState.message ? (
+                <p className="ofs-hint" role="status">{downloadState.message}</p>
+              ) : null}
             </div>
           ) : null}
 
@@ -357,7 +531,7 @@ export function StyleSection({
                 <div className="ofs-style-custom">
                   <label className="ofs-style-source">
                     <span className="ofs-field-label">{t('studio.style.source')}</span>
-                    <select className="ofs-style-input" value={styleLora?.source === 'local' ? 'local' : 'hf'} onChange={(event) => { setImportState({ busy: false, message: '' }); patchForm({ styleLora: { id: 'custom', source: event.target.value, family, basePresetId: activePreset.id, compatibleModes: [activeQualityModeOf(activePreset, variantId)], scale: scaleValue, trigger: '' } }) }}>
+                    <select className="ofs-style-input" value={styleLora?.source === 'local' ? 'local' : 'hf'} onChange={(event) => { setImportState({ busy: false, message: '' }); setDownloadState({ busy: false, message: '' }); patchForm({ styleLora: { id: 'custom', source: event.target.value, family, compatibleModes: ['fast', 'quality'], scale: scaleValue, trigger: '' } }) }}>
                       <option value="hf">Hugging Face</option>
                       <option value="local">{t('studio.style.localFile')}</option>
                     </select>
@@ -498,6 +672,48 @@ export function StyleSection({
           ) : (
             <p className="ofs-hint ofs-style-note">{t('studio.style.hint.none')}</p>
           )}
+
+          {/* 我的 LoRA 卡片库（本地已导入 + Civitai / HF / ModelScope 已解析卡片）。 */}
+          <div className="ofs-style-recipes">
+            <span className="ofs-field-label">{t('studio.style.cardsTitle')}</span>
+            {cards.length > 0 ? (
+              <div className="ofs-style-chips">
+                {cards.map((cardEntry) => {
+                  const cardFamily = loraFamilyLabel(cardEntry.family || cardEntry.card?.family)
+                  const isActiveCard = Boolean(
+                    (cardEntry.source === 'local' && styleLora?.assetId && styleLora.assetId === cardEntry.assetId)
+                    || (cardEntry.url && styleLora?.url && styleLora.url === cardEntry.url)
+                    || (cardEntry.repo && cardEntry.weight && styleLora?.repo === cardEntry.repo && styleLora?.weight === cardEntry.weight),
+                  )
+                  const statusLabel = cardEntry.ready ? t('studio.style.cardStatusReady') : t('studio.style.cardStatusDownload')
+                  return (
+                    <span key={cardEntry.cardId} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                      <button
+                        type="button"
+                        className={isActiveCard ? 'ofs-style-chip is-on' : 'ofs-chip'}
+                        title={`${cardEntry.name}${cardFamily ? ` · ${cardFamily}` : ''} · ${statusLabel}`}
+                        onClick={() => applyCard(cardEntry)}
+                      >
+                        {cardEntry.name}
+                        {cardFamily ? ` · ${cardFamily}` : ''}
+                      </button>
+                      <button
+                        type="button"
+                        className="ofs-chip"
+                        aria-label={t('studio.style.cardDelete')}
+                        title={t('studio.style.cardDelete')}
+                        onClick={() => void removeCard(cardEntry.cardId)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="ofs-hint">{t('studio.style.cardsEmpty')}</p>
+            )}
+          </div>
 
           {/* 自定义配方（Recipe）：保存/一键切换「底座 + LoRA + 步数/CFG + 质量前后缀」。 */}
           <div className="ofs-style-recipes">

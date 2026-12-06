@@ -131,20 +131,47 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       ...form.buildBody(overrides, { preset: requestPreset, provider: requestProvider }),
       provider: requestProvider,
     }
-    if (
-      body.lora &&
-      !styleLoraCompatibility(
-        body.lora,
-        requestPreset,
-        requestProvider,
-        activeQualityModeOf(requestPreset, body.variantId),
-      ).ok
-    ) {
-      ui.fail('invalid_request', t('studio.style.incompatible'))
+    const loraCompat = body.lora
+      ? styleLoraCompatibility(
+          body.lora,
+          requestPreset,
+          requestProvider,
+          activeQualityModeOf(requestPreset, body.variantId),
+        )
+      : null
+    if (loraCompat && !loraCompat.ok) {
+      const reasonKeys: Record<string, string> = {
+        provider: 'studio.style.conflict.provider',
+        local: 'studio.style.conflict.local',
+        needs_download: 'studio.style.conflict.needsDownload',
+        mode: 'studio.style.conflict.mode',
+        incomplete: 'studio.style.conflict.incomplete',
+      }
+      const reasonKey = loraCompat.reason ? reasonKeys[loraCompat.reason] : undefined
+      const message = loraCompat.reason === 'family'
+        ? formatText(t('studio.style.conflict.family'), {
+            expected: loraCompat.expectedFamily || '—',
+            actual: loraCompat.actualFamily || '—',
+          })
+        : t(reasonKey || 'studio.style.incompatible')
+      ui.fail('invalid_request', message)
       return false
     }
     if (!(overrides && Object.prototype.hasOwnProperty.call(overrides, 'lora')) && form.form.styleLora && !body.lora) {
-      ui.fail('invalid_request', t('studio.style.invalidSelection'))
+      const draftCompat = styleLoraCompatibility(
+        form.form.styleLora,
+        requestPreset,
+        requestProvider,
+        activeQualityModeOf(requestPreset, body.variantId),
+      )
+      const draftKeys: Record<string, string> = {
+        needs_download: 'studio.style.conflict.needsDownload',
+        incomplete: 'studio.style.conflict.incomplete',
+        local: 'studio.style.conflict.local',
+        provider: 'studio.style.conflict.provider',
+      }
+      const draftKey = draftCompat.reason ? draftKeys[draftCompat.reason] : undefined
+      ui.fail('invalid_request', t(draftKey || 'studio.style.invalidSelection'))
       return false
     }
     if (!body.prompt) {

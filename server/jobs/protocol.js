@@ -11,9 +11,18 @@ import { WORKSHOP_TOOLS } from './validator.js'
 export { WORKSHOP_TOOLS }
 
 export function loraWireSpec(lora) {
-  return lora.source === 'local'
-    ? { source: 'local', assetId: lora.assetId, scale: lora.scale }
-    : { repo: lora.repo, weight: lora.weight, scale: lora.scale }
+  if (lora.source === 'local') {
+    return { source: 'local', assetId: lora.assetId, scale: lora.scale }
+  }
+  if (lora.source === 'url' && lora.downloadUrl) {
+    return {
+      source: 'url',
+      downloadUrl: lora.downloadUrl,
+      weight: lora.weight || 'lora.safetensors',
+      scale: lora.scale,
+    }
+  }
+  return { repo: lora.repo, weight: lora.weight, scale: lora.scale }
 }
 
 export function photoRetouchOf(value) {

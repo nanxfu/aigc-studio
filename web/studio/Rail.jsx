@@ -426,6 +426,8 @@ export function Rail(props) {
           variantId={fields.variantId}
           fields={fields}
           localGpu={compute?.localGpu}
+          presets={Array.isArray(compute?.presets) ? compute.presets : []}
+          selectPreset={form?.selectPreset}
           t={t}
           activePreset={activePreset}
           provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}

@@ -115,8 +115,12 @@ export const ROUTES = {
   workshopTag: { method: 'POST', path: '/api/workshop/tags' },
   // 本机端侧模型统一管理（视觉感知 / 本机抠图）：清单与状态查询、预下载、清理、自定义目录、二进制读取。
   localModels: { method: 'GET', path: '/api/local-models' },
+  localGpuLoras: { method: 'GET', path: '/api/local-gpu/loras' },
   localGpuLoraImport: { method: 'POST', path: '/api/local-gpu/loras/import' },
+  localGpuLoraImportUrl: { method: 'POST', path: '/api/local-gpu/loras/import-url' },
   localGpuLoraInspect: { method: 'POST', path: '/api/local-gpu/loras/inspect' },
+  localGpuLoraCardSave: { method: 'POST', path: '/api/local-gpu/loras/cards' },
+  localGpuLoraCardDelete: { method: 'DELETE', path: '/api/local-gpu/loras/cards' },
   loraRecipes: { method: 'GET', path: '/api/lora-recipes' },
   loraRecipeSave: { method: 'POST', path: '/api/lora-recipes' },
   loraRecipeDelete: { method: 'DELETE', path: '/api/lora-recipes' },

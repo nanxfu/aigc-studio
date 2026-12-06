@@ -33,7 +33,7 @@ import {
   tierGenerationSize,
   tierGenerationSizeForAspect,
 } from '../../../shared/generation-size.js'
-import { supportsStyleLora } from '../../../shared/game-styles.js'
+import { styleLoraCompatibility, supportsStyleLora } from '../../../shared/game-styles.js'
 import { negativePromptActive, promptMaxCharsOf, stepModeOf } from '../../../shared/models-guide.js'
 import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
 import { normalizeHiresFix } from '../../../shared/hires-fix.js'
@@ -549,7 +549,15 @@ export function useStudioForm({
     const sizedNext = sizePresetFor(next)
     const selectedBase = applyNegativePatch(formRef.current, presetSelectPatch(sizedNext, formRef.current, presets))
     const selected = supportsControlNetOf(next) ? selectedBase : { ...selectedBase, control: null }
-    const updated = alignFixedSampling(next, { ...selected, ...providerVariantPatch(next, selected, targetProvider, localGpu) }, targetProvider)
+    const aligned = alignFixedSampling(next, { ...selected, ...providerVariantPatch(next, selected, targetProvider, localGpu) }, targetProvider)
+    const nextMode = activeQualityModeOf(next, aligned.variantId)
+    const loraCompat = aligned.styleLora ? styleLoraCompatibility(aligned.styleLora, next, targetProvider, nextMode) : { ok: true }
+    const clearStaleLora = Boolean(
+      aligned.styleLora
+      && !loraCompat.ok
+      && (loraCompat.reason === 'model' || loraCompat.reason === 'family' || loraCompat.reason === 'incomplete'),
+    )
+    const updated = clearStaleLora ? { ...aligned, styleLora: null, styleLocked: false } : aligned
     if (ui && typeof ui.showToast === 'function'
       && (Number(updated.width) !== Number(previousSize[0]) || Number(updated.height) !== Number(previousSize[1]))) {
       ui.showToast(formatText(t('studio.toast.sizeAdjusted'), {

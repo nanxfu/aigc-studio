@@ -220,10 +220,10 @@
 | :--- | :--- | :--- |
 | 第 1 层读卡 & 合并 | `shared/lora-card.js` | 张量前缀 + `ss_network_module` 推断底座；读 `ss_network_dim` / `alpha`、`ss_tag_frequency`；URL 解析、Civitai 映射、`mergeLoraCard` 三层合并（双重**原词锁定**防 LLM 幻觉）、`styleLoraToActiveLoras` 与 `pinLoraSuggestions` |
 | 第 2/3 层读卡器 | `server/local-gpu/lora-reader.js` | `lookupLoraByHash`（Civitai SHA-256 反查，隐私模式 `allowRemoteLookup=false` 零外发）；`readRemoteSafetensorsHeader`（HF HTTP Range 零全量下载读头）；`enrichLoraCardWithLlm`（复用 `host-llm.js`，未配置静默跳过）；`inspectLoraUrl` |
-| 导入与 Sidecar | `server/local-gpu/loras.js` | 底座与文件头冲突硬拦截；串联三层读卡并写入 `${id}.json` sidecar；白名单支持 `sdxl/flux2/zimage/chroma/wan/ltx` |
+| 导入与卡片库 | `server/local-gpu/loras.js`、`worker/inference/loaders/diffusers.py` | 底座与文件头冲突硬拦截；三层读卡落盘 `${id}.json` sidecar + `cards.json` 卡片库持久化（`listCards/saveCard/deleteCard/importFromUrl`）；白名单 HTTPS 直链（Civitai / HF / ModelScope）支持本机 GPU 与云端 Worker（Vast/Colab/Salad/Private）全链路直拉缓存与热切换 |
 | 配方 & 双专家槽 | `shared/lora-recipes.js`、`server/local-gpu/lora-recipes.js` | 兼容 `single` 与 Wan 2.2 `{ highNoise, lowNoise }` 双专家槽，`<appData>/lora-recipes.json` 原子持久化 |
-| 契约与路由 | `shared/contract.js`、`server/routes/local-gpu.js`、`docs/SPEC.md` | 新增 `POST /api/local-gpu/loras/inspect` 与 `GET/POST/DELETE /api/lora-recipes` |
-| 前端与 L1 联动 | `web/studio/rail/StyleSection.jsx`、`TagSuggest.jsx`、`useStudioForm.js`、`usePromptTags.js` | 链接一键读卡、隐私哈希开关、我的配方保存/切换/删除；`activeLoras`/`mediaMode` 透传激活 L1 动态质检；触发词自动置顶联想下拉并带 `LoRA` 徽标 |
+| 契约与路由 | `shared/contract.js`、`server/routes/local-gpu.js`、`docs/SPEC.md` | 新增 `GET /api/local-gpu/loras`、`POST/DELETE /api/local-gpu/loras/cards`、`POST /api/local-gpu/loras/import-url`、`POST /api/local-gpu/loras/inspect` 与 `GET/POST/DELETE /api/lora-recipes` |
+| 前端与 L1 联动 | `web/studio/rail/StyleSection.jsx`、`ModelCardOption.jsx`、`TagSuggest.jsx`、`useStudioForm.js`、`usePromptTags.js` | 我的 LoRA 卡片库、链接一键读卡、模型选择器 `LoRA` 能力标签、按家族兼容与跨家族一键切换适配底座、切模型自动清理不兼容 LoRA、精确冲突原因拆分；`activeLoras`/`mediaMode` 透传激活 L1 动态质检与触发词置顶 |
 | 测试 | `test/check-lora-card.mjs`（13）、`test/lora-loop.mjs` | 三层读卡、原词锁定、隐私零外发、HF Range 读头、L1 联动与置顶、配方/双专家槽 CRUD |
 
 ### 5.2 Phase 2 交付明细（2026-12-06 收官 ✅）

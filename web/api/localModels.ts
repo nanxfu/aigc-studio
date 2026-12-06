@@ -20,12 +20,65 @@ function failureOf(result: Partial<ApiFailure> | null | undefined): ApiFailure {
   }
 }
 
+export async function fetchLocalLoraCards() {
+  const result = await request(routePath('localGpuLoras'), { method: 'GET' })
+  if (!result.ok) return failureOf(result)
+  const cards = Array.isArray(result.data?.cards) ? result.data.cards : []
+  return { ok: true as const, cards }
+}
+
+export async function saveLocalLoraCard(card: Record<string, unknown>) {
+  const result = await request(routePath('localGpuLoraCardSave'), {
+    method: 'POST',
+    body: JSON.stringify(card),
+  })
+  if (!result.ok) return failureOf(result)
+  return {
+    ok: true as const,
+    card: result.data?.card ?? null,
+    cards: Array.isArray(result.data?.cards) ? result.data.cards : [],
+  }
+}
+
+export async function deleteLocalLoraCard(cardId: string) {
+  const result = await request(routePath('localGpuLoraCardDelete'), {
+    method: 'DELETE',
+    body: JSON.stringify({ cardId }),
+  })
+  if (!result.ok) return failureOf(result)
+  return {
+    ok: true as const,
+    removed: result.data?.removed ?? cardId,
+    cards: Array.isArray(result.data?.cards) ? result.data.cards : [],
+  }
+}
+
 export async function importLocalLora(spec: Record<string, unknown>) {
   const result = await request(routePath('localGpuLoraImport'), {
     method: 'POST',
     body: JSON.stringify(spec),
   })
-  return result.ok ? { ok: true as const, lora: result.data?.lora } : failureOf(result)
+  return result.ok
+    ? {
+        ok: true as const,
+        lora: result.data?.lora,
+        cards: Array.isArray(result.data?.cards) ? result.data.cards : null,
+      }
+    : failureOf(result)
+}
+
+export async function importLocalLoraFromUrl(spec: Record<string, unknown>) {
+  const result = await request(routePath('localGpuLoraImportUrl'), {
+    method: 'POST',
+    body: JSON.stringify(spec),
+  })
+  return result.ok
+    ? {
+        ok: true as const,
+        lora: result.data?.lora,
+        cards: Array.isArray(result.data?.cards) ? result.data.cards : null,
+      }
+    : failureOf(result)
 }
 
 export async function inspectLoraUrl(spec: {
@@ -33,12 +86,19 @@ export async function inspectLoraUrl(spec: {
   family?: string
   locale?: string
   allowLlm?: boolean
+  saveCard?: boolean
 }) {
   const result = await request(routePath('localGpuLoraInspect'), {
     method: 'POST',
     body: JSON.stringify(spec),
   })
-  return result.ok ? { ok: true as const, inspected: result.data?.inspected } : failureOf(result)
+  return result.ok
+    ? {
+        ok: true as const,
+        inspected: result.data?.inspected,
+        cards: Array.isArray(result.data?.cards) ? result.data.cards : null,
+      }
+    : failureOf(result)
 }
 
 export async function fetchLoraRecipes() {

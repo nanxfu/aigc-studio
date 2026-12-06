@@ -350,8 +350,12 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/vast/preview` | 只读预览 Vast.ai 主机选择器（`preference / maxHourlyBudget / sessionMode / presetId`，返回 Top-K 候选与空池预算提示，不创建实例） |
 | GET | `/api/local-gpu/config` | 读取本机 GPU 配置（`local-gpu.json` + 环境变量合并后的脱敏视图与校验结果） |
 | POST | `/api/local-gpu/config` | 保存本机 GPU 配置到应用数据目录 `local-gpu.json`（`serverPath` / `modelPath` / `vaePath` / `paramsBackend` / `models` 等） |
-| POST | `/api/local-gpu/loras/import` | `{ path, family, basePresetId?, compatibleModes?, allowRemoteLookup?, allowLlm? }` 导入本机 `.safetensors`（16 B–2 GiB），校验文件头与张量偏移并执行三层读卡（文件头 / 可选 SHA-256 反查 / 可选 AI 语义读卡），返回 `{ ok, lora }`；SHA-256 托管，原文件可移动，仅限本机挂载 |
-| POST | `/api/local-gpu/loras/inspect` | `{ url, family?, locale?, allowLlm? }` 解析 Civitai / HuggingFace / ModelScope LoRA 链接（HF 通过 Range 零全量下载读头），合并官方元数据与可选 AI 语义读卡，返回 `{ ok, inspected: { provider, repo, weight, card, trigger, weightRange } }` |
+| GET | `/api/local-gpu/loras` | 读取本机「我的 LoRA 卡片库」（合并已导入本机的 `<sha256>.json` Sidecar 卡片与 `cards.json` 中已解析保存的远端 LoRA 卡片） |
+| POST | `/api/local-gpu/loras/cards` | `{ provider?, url?, repo?, weight?, downloadUrl?, name?, family?, trigger?, weightRange?, card? }` 保存或更新远端 LoRA 卡片到本机卡片库 |
+| DELETE | `/api/local-gpu/loras/cards` | `{ cardId }` 删除指定 LoRA 卡片（本机卡片同步清理托管的 `.safetensors` 与 `.json`） |
+| POST | `/api/local-gpu/loras/import` | `{ path, family, basePresetId?, compatibleModes?, allowRemoteLookup?, allowLlm? }` 导入本机 `.safetensors`（16 B–2 GiB），校验文件头与张量偏移并执行三层读卡（文件头 / 可选 SHA-256 反查 / 可选 AI 语义读卡），返回 `{ ok, lora, cards }`；SHA-256 托管，原文件可移动，仅限本机挂载 |
+| POST | `/api/local-gpu/loras/import-url` | `{ downloadUrl, url?, family?, name?, card?, trigger?, weightRange?, allowRemoteLookup?, allowLlm? }` 从白名单域名（Civitai / HuggingFace / ModelScope）流式下载 `.safetensors` 到本机 LoRA 库并校验文件头，返回 `{ ok, lora, cards }` |
+| POST | `/api/local-gpu/loras/inspect` | `{ url, family?, locale?, allowLlm?, saveCard? }` 解析 Civitai / HuggingFace / ModelScope LoRA 链接（HF 通过 Range 零全量下载读头），合并官方元数据与可选 AI 语义读卡并默认写入卡片库，返回 `{ ok, inspected, cards? }` |
 | GET | `/api/lora-recipes` | 读取本机已保存的自定义 LoRA 配方列表（`<appData>/lora-recipes.json`，兼容 `single` 与 Wan 2.2 `dual` 双专家槽） |
 | POST | `/api/lora-recipes` | `{ id?, name, basePresetId, family?, loras, params?, promptPrefix?, negativePrefix?, nsfw? }` 保存或更新自定义 LoRA 配方 |
 | DELETE | `/api/lora-recipes` | `{ id }` 删除指定自定义 LoRA 配方 |

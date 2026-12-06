@@ -31,9 +31,57 @@ try {
   assert.ok((await readFile(result.absolutePath)).length > 4)
   assert.equal((await ensureLocalLora(imported, { loraDir: join(root, 'engine-loras'), store })).downloaded, false)
   const realvis = PRESETS.find((p) => p.id === 'realvisxl-lightning')
+  const wai = PRESETS.find((p) => p.id === 'wai-nsfw-illustrious')
+  const flux2 = PRESETS.find((p) => p.id === 'flux2-klein-4b')
   assert.equal(styleLoraCompatibility(imported, realvis, 'local-gpu').ok, true)
+  assert.equal(styleLoraCompatibility(imported, wai, 'local-gpu', 'quality').ok, true, '同家族自定义 LoRA 允许跨 SDXL 底座与档位复用')
+  const familyMismatch = styleLoraCompatibility(imported, flux2, 'local-gpu')
+  assert.equal(familyMismatch.ok, false)
+  assert.equal(familyMismatch.reason, 'family')
+  assert.equal(familyMismatch.expectedFamily, 'sdxl')
+  assert.equal(familyMismatch.actualFamily, 'flux2')
   assert.equal(styleLoraCompatibility(imported, realvis, 'salad').reason, 'local')
+  assert.equal(styleLoraCompatibility(imported, realvis, 'cloud-api').reason, 'provider')
+  assert.equal(styleLoraCompatibility({ id: 'custom', source: 'hf', repo: '', weight: '', family: 'sdxl' }, realvis, 'local-gpu').reason, 'incomplete')
+  const civitaiSpec = { id: 'custom', source: 'url', downloadUrl: 'https://civitai.com/api/download/models/99', weight: 'civ.safetensors', family: 'sdxl', scale: 0.8 }
+  assert.equal(styleLoraCompatibility(civitaiSpec, realvis, 'local-gpu').ok, true, 'Civitai 直链 LoRA 在本机 GPU 直接就绪')
+  assert.equal(styleLoraCompatibility(civitaiSpec, realvis, 'salad').ok, true, 'Civitai 直链 LoRA 在云端 GPU（Salad/Vast/Colab）直接就绪，无需下载到本机')
+  assert.equal(styleLoraCompatibility(civitaiSpec, realvis, 'cloud-api').reason, 'provider')
+  const normalizedUrl = normalizeLoraSpec(civitaiSpec)
+  assert.equal(normalizedUrl.ok, true)
+  assert.equal(normalizedUrl.value.source, 'url')
+  assert.equal(normalizedUrl.value.downloadUrl, 'https://civitai.com/api/download/models/99')
   assert.equal(styleLoraCompatibility(normalizeLoraSpec('pixel-art').value, realvis, 'local-gpu').ok, false)
+
+  // 卡片库持久化 + Civitai URL 下载升级闭环
+  const saved = await store.saveCard({
+    provider: 'civitai',
+    url: 'https://civitai.com/models/99',
+    downloadUrl: 'https://civitai.com/api/download/models/99',
+    name: 'Civitai Test',
+    family: 'sdxl',
+    trigger: 'civ_style',
+  })
+  assert.ok(saved.cards.some((c) => c.url === 'https://civitai.com/models/99' && c.ready === true))
+  await assert.rejects(store.importFromUrl({ downloadUrl: 'https://evil.example.com/a.safetensors', family: 'sdxl' }))
+  const fromUrl = await store.importFromUrl({
+    url: 'https://civitai.com/models/99',
+    downloadUrl: 'https://civitai.com/api/download/models/99',
+    family: 'sdxl',
+    name: 'Civitai Test',
+    trigger: 'civ_style',
+    download: async (_ctx, _url, opts) => {
+      const buf = Buffer.concat([size, header, Buffer.alloc(4)])
+      await writeFile(opts.destPath, buf)
+      return { bytes: buf.length }
+    },
+  })
+  assert.equal(fromUrl.source, 'local')
+  assert.equal(fromUrl.trigger, 'civ_style')
+  const afterCards = store.listCards()
+  assert.equal(afterCards.filter((c) => c.sourceUrl === 'https://civitai.com/models/99' || c.url === 'https://civitai.com/models/99').length, 1)
+  const afterDel = await store.deleteCard(saved.card.cardId)
+  assert.ok(Array.isArray(afterDel.cards))
   await writeFile(file, Buffer.from('invalid-file-with-safetensors-extension'))
   await assert.rejects(store.importFile({ path: file, family: 'sdxl' }))
   let headers
