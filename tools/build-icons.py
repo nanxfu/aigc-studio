@@ -110,6 +110,7 @@ def diagonal_gradient_layer(
     x0 = margin * SS
     layer = Image.new("RGB", (small, small))
     px = layer.load()
+    assert px is not None
     for y in range(small):
         yf = (y + 0.5) * step
         for x in range(small):
@@ -117,7 +118,7 @@ def diagonal_gradient_layer(
             t = ((xf - x0) + (yf - x0)) / span
             t = 0.0 if t < 0 else (1.0 if t > 1 else t)
             px[x, y] = tuple(round(a + (b - a) * t) for a, b in zip(c_from, c_to))
-    return layer.resize((size, size), Image.BILINEAR)
+    return layer.resize((size, size), Image.Resampling.BILINEAR)
 
 
 def vertical_gradient_layer(size: int, c_from: tuple[int, int, int], c_to: tuple[int, int, int], y0: int, y1: int) -> Image.Image:
@@ -128,12 +129,13 @@ def vertical_gradient_layer(size: int, c_from: tuple[int, int, int], c_to: tuple
     y_start = y0 * SS
     strip = Image.new("RGB", (1, small_h))
     px = strip.load()
+    assert px is not None
     for y in range(small_h):
         yf = (y + 0.5) * step
         t = (yf - y_start) / span
         t = 0.0 if t < 0 else (1.0 if t > 1 else t)
         px[0, y] = tuple(round(a + (b - a) * t) for a, b in zip(c_from, c_to))
-    return strip.resize((size, size), Image.BILINEAR)
+    return strip.resize((size, size), Image.Resampling.BILINEAR)
 
 
 def rounded_mask(box, radius: int, size: int = CANVAS * SS) -> Image.Image:
@@ -213,7 +215,7 @@ def render_tile(
     ImageDraw.Draw(dot_layer).ellipse((dx - dr, dy - dr, dx + dr - 1, dy + dr - 1), fill=SAFELIGHT_COLOR)
     canvas = Image.alpha_composite(canvas, dot_layer)
 
-    return canvas.resize((CANVAS, CANVAS), Image.LANCZOS)
+    return canvas.resize((CANVAS, CANVAS), Image.Resampling.LANCZOS)
 
 
 def render_master() -> Image.Image:
@@ -243,7 +245,7 @@ def render_tray_master() -> Image.Image:
 
 
 def render_size(master: Image.Image, size: int) -> Image.Image:
-    return master.resize((size, size), Image.LANCZOS)
+    return master.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def write_ico(master: Image.Image, path: Path) -> None:
@@ -295,7 +297,7 @@ def render_tray_glyph_master() -> Image.Image:
 
     black = Image.new("RGBA", (size, size), (0, 0, 0, 255))
     canvas.paste(black, (0, 0), mask)
-    return canvas.resize((CANVAS, CANVAS), Image.LANCZOS)
+    return canvas.resize((CANVAS, CANVAS), Image.Resampling.LANCZOS)
 
 
 def ico_entries(path: Path) -> list[int]:

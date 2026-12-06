@@ -48,7 +48,7 @@ class CircularPaddingPatch:
 
     def __exit__(self, exc_type, exc, tb) -> None:  # noqa: ANN001
         for mod, original_mode in self._saved:
-            mod.padding_mode = original_mode
+            setattr(mod, "padding_mode", original_mode)
         self._saved.clear()
 
 
@@ -250,8 +250,11 @@ def blend_seamless_edges(img, *, border_ratio: float = 0.1):
     rolled.paste(rgba.crop((half_x, 0, w, half_y)), (0, h - half_y))
     rolled.paste(rgba.crop((0, 0, half_x, half_y)), (w - half_x, h - half_y))
 
-    src = rgba.load()
-    dst = rolled.load()
+    from typing import Any, cast
+
+    src = cast(Any, rgba.load())
+    dst = cast(Any, rolled.load())
+    assert src is not None and dst is not None
 
     # 沿中心十字带按余弦权重融合原图中心平滑纹理，消除生硬接缝
     for y in range(h):
@@ -739,9 +742,12 @@ def run_chord_pbr(
                         f"CHORD 权重键不匹配（missing={len(missing)}, unexpected={len(unexpected)}）"
                     )
                 with torch.no_grad():
+                    from typing import Any, cast
+
                     for ckpt_key, target_tensor in resolved:
+                        t_ref = cast(Any, target_tensor)
                         src_tensor = f.get_tensor(ckpt_key)
-                        target_tensor.copy_(src_tensor.to(device=target_tensor.device, dtype=target_tensor.dtype))
+                        t_ref.copy_(src_tensor.to(device=t_ref.device, dtype=t_ref.dtype))
                         del src_tensor
         else:
             state_dict = load_file(ckpt_path, device="cpu")
@@ -1189,14 +1195,16 @@ def run_ic_light(
     unet = UNet2DConditionModel.from_pretrained(base_repo, subfolder="unet")
     weight_path = hub_file_download(weight_repo, IC_LIGHT_WEIGHT_FILE)
     try:
+        from typing import Any, cast
+
         with torch.no_grad():
             old_conv = unet.conv_in
             new_conv = torch.nn.Conv2d(
                 8,
                 old_conv.out_channels,
-                old_conv.kernel_size,
-                old_conv.stride,
-                old_conv.padding,
+                cast(Any, old_conv.kernel_size),
+                cast(Any, old_conv.stride),
+                cast(Any, old_conv.padding),
             )
             new_conv.weight.zero_()
             new_conv.weight[:, :4, :, :].copy_(old_conv.weight)
@@ -1230,7 +1238,8 @@ def run_ic_light(
             use_karras_sigmas=True,
             steps_offset=1,
         )
-        pipe = StableDiffusionPipeline(
+        pipe_cls = cast(Any, StableDiffusionPipeline)
+        pipe = pipe_cls(
             vae=vae,
             text_encoder=text_encoder,
             tokenizer=tokenizer,

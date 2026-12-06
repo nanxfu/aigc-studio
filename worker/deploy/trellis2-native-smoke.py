@@ -1,6 +1,7 @@
 """Check native extension ABI without running GPU-only Python package initializers."""
 from importlib.machinery import PathFinder
 import importlib
+import importlib.machinery
 import sys
 import types
 
@@ -20,7 +21,8 @@ def main():
     for name in ("cumesh._C", "cumesh._cubvh", "cumesh._cumesh_xatlas",
                  "flex_gemm.kernels.cuda", "o_voxel._C", "flash_attn_2_cuda", "_nvdiffrast_c"):
         module = importlib.import_module(name)
-        if not any(module.__file__.endswith(suffix) for suffix in importlib.machinery.EXTENSION_SUFFIXES):
+        mod_file = getattr(module, "__file__", None) or ""
+        if not any(mod_file.endswith(suffix) for suffix in importlib.machinery.EXTENSION_SUFFIXES):
             raise ImportError(f"Not a native extension: {name}")
         print(f"Native ABI import verified: {name}")
 

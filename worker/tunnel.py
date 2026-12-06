@@ -392,9 +392,10 @@ def run_tunnel_attempt(
     wait_sec = float(item.get("wait_sec") or TUNNEL_WAIT_SEC)
     signaled = url_event.wait(wait_sec)
     with boot_lock:
-        if signaled and boot.tunnel_url:
+        current_url = getattr(boot, "tunnel_url", None)
+        if signaled and current_url:
             return provider, proc
-        if boot.tunnel_url and attempt.active and boot.current_attempt is attempt:
+        if current_url and attempt.active and boot.current_attempt is attempt:
             return provider, proc
         attempt.active = False
         if boot.current_attempt is attempt:

@@ -436,7 +436,7 @@ def decode_control_image(control: dict, *, limits_for) -> object:  # noqa: ANN00
         inverted = ImageOps.invert(image.convert("RGB"))
         _close_quietly(image)
         try:
-            inverted._imagen_source_size = source_size
+            setattr(inverted, "_imagen_source_size", source_size)
         except Exception:  # pragma: no cover - PIL Image 允许挂属性，仅作防御
             pass
         image = inverted

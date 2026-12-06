@@ -32,9 +32,13 @@ with tempfile.TemporaryDirectory() as directory:
                         continue
                     replacement = GGUFLinear(layer.in_features, layer.out_features, bias=False, compute_dtype=torch.float32)
                     data = quantize(layer.weight.detach().numpy(), GGMLQuantizationType.Q8_0)
-                    replacement.weight = GGUFParameter(torch.from_numpy(data), quant_type=GGMLQuantizationType.Q8_0)
+                    from typing import Any, cast
+
+                    replacement.weight = cast(Any, GGUFParameter)(torch.from_numpy(data), quant_type=GGMLQuantizationType.Q8_0)
                     parent._modules[name] = replacement
-        pipe = ZImagePipeline(scheduler=FlowMatchEulerDiscreteScheduler(), vae=None, text_encoder=None, tokenizer=None, transformer=target)
+        from typing import Any, cast
+
+        pipe = cast(Any, ZImagePipeline)(scheduler=FlowMatchEulerDiscreteScheduler(), vae=None, text_encoder=None, tokenizer=None, transformer=target)
         mount_style_lora(pipe, {'styleLora': {'repo': 'fixture/style', 'weight': 'style.safetensors', 'scale': 0.6}}, local_weight=os.path.join(directory, 'style.safetensors'))
         assert STYLE_LORA_ADAPTER in pipe.get_active_adapters()
         layers = [layer for layer in pipe.transformer.modules() if hasattr(layer, 'lora_A')]

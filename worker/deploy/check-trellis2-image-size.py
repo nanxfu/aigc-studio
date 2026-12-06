@@ -29,6 +29,7 @@ def measure_uncompressed(image):
     try:
         with tempfile.TemporaryFile() as errors:
             process = subprocess.Popen(["docker", "export", container], stdout=subprocess.PIPE, stderr=errors)
+            assert process.stdout is not None
             count = 0
             while chunk := process.stdout.read(16 * 1024 * 1024):
                 count += len(chunk)

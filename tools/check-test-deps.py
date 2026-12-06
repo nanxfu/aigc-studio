@@ -77,8 +77,9 @@ def main(argv: list[str] | None = None) -> int:
     # Windows 的默认 stdout 编码是 cp1252（GitHub Actions 的 PowerShell 也一样），
     # 直接 print 中文会抛 UnicodeEncodeError 让检查本身失败——把「校验通过」变成「CI 红」。
     for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         description="校验 Python 测试依赖在 requirements 与 workflows 间一致"
     )

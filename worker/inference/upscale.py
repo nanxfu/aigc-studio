@@ -97,7 +97,7 @@ def _remove_quietly(path: str) -> None:
         pass
 
 
-def _describe_token(environment: dict) -> str:
+def _describe_token(environment) -> str:  # noqa: ANN001
     """从环境变量取 HF_TOKEN；只返回令牌值，调用方负责不写日志。"""
     return str(environment.get("HF_TOKEN") or "").strip()
 
@@ -214,6 +214,7 @@ def ensure_weight_file(
                     f"[upscale] WARN 权重下载失败（第 {attempt}/{attempts} 次）："
                     f"{short(exc, 200)}；重试"
                 )
+    assert last_error is not None
     raise LoadError(
         f"权重下载失败（已尝试 {attempts} 次）：{short(last_error, 400)}；"
         f"期望 SHA256 {expected_sha256} / 期望大小 {expected_bytes} 字节"

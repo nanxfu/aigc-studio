@@ -39,8 +39,9 @@ def ruff_command() -> list[str] | None:
 def main(argv: list[str]) -> int:
     # Windows 的默认 stdout 编码可能是 cp1252，直接 print 中文会抛 UnicodeEncodeError。
     for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
     files = [path for path in argv if path.endswith(".py")]
     if not files:
         return 0

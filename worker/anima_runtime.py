@@ -498,12 +498,14 @@ class _AnimaAdapterRotaryEmbedding:
         inv_freq = 1.0 / (
             rope_theta ** (torch.arange(0, head_dim, 2, dtype=torch.int64).float() / head_dim)
         )
-        self.register_buffer("inv_freq", inv_freq, persistent=False)
+        register_buffer = getattr(self, "register_buffer")
+        register_buffer("inv_freq", inv_freq, persistent=False)
 
     def forward(self, x, position_ids):
         torch, _, _ = _anima_torch()
         with torch.no_grad():
-            inv = self.inv_freq[None, :, None].float().expand(position_ids.shape[0], -1, 1)
+            inv_freq = getattr(self, "inv_freq")
+            inv = inv_freq[None, :, None].float().expand(position_ids.shape[0], -1, 1)
             inv = inv.to(x.device)
             pos = position_ids[:, None, :].float()
             freqs = (inv @ pos).transpose(1, 2)
@@ -538,7 +540,8 @@ class _AnimaAdapterAttention:
         v = v.transpose(1, 2)
         if pe is not None:
             q = _anima_apply_rotary_pos_emb(q, pe[0], pe[1])
-            k = _anima_apply_rotary_pos_emb(k, pe_ctx[0], pe_ctx[1])
+            if pe_ctx is not None:
+                k = _anima_apply_rotary_pos_emb(k, pe_ctx[0], pe_ctx[1])
         out = F.scaled_dot_product_attention(q, k, v)
         return self.o_proj(out.transpose(1, 2).reshape(batch, length_q, -1))
 

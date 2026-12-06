@@ -52,7 +52,8 @@ def runtime_boot(
         if torch.cuda.is_available():
             device_name = torch.cuda.get_device_name(0)
             device_count = torch.cuda.device_count()
-            log_fn(f"[cuda] {device_name} × {device_count}，torch={torch.__version__}，cuda={torch.version.cuda}")
+            cuda_ver = getattr(getattr(torch, "version", None), "cuda", None)
+            log_fn(f"[cuda] {device_name} × {device_count}，torch={torch.__version__}，cuda={cuda_ver}")
     except Exception as exc:  # noqa: BLE001 - torch 缺失/驱动异常都只影响启动归因
         torch_error = short_fn(exc)
         log_fn(f"[cuda] 导入 torch 失败：{torch_error}")

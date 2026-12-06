@@ -23,7 +23,8 @@ def audit_runtime() -> dict:
 
     assert sys.version_info[:2] == (3, 11), sys.version
     assert torch.__version__ == "2.6.0+cu124", torch.__version__
-    assert torch.version.cuda == "12.4", torch.version.cuda
+    cuda_ver = getattr(getattr(torch, "version", None), "cuda", None)
+    assert cuda_ver == "12.4", cuda_ver
     assert torchvision.__version__ == "0.21.0+cu124", torchvision.__version__
     assert Path(torch.__file__).is_relative_to("/opt/conda"), "torch must reuse the runtime base"
     assert sys.prefix == "/opt/hunyuan3d-env", sys.prefix

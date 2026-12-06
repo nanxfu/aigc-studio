@@ -125,16 +125,18 @@ def should_cache_inactive_base(
 def host_ram_gb() -> float | None:
     """Best-effort physical RAM probe without adding a hard psutil dependency."""
     try:
-        import psutil  # type: ignore
+        import psutil
 
         return float(psutil.virtual_memory().total) / (1024**3)
     except Exception:
         pass
     try:
-        pages = os.sysconf("SC_PHYS_PAGES")
-        page_size = os.sysconf("SC_PAGE_SIZE")
-        if pages > 0 and page_size > 0:
-            return float(pages * page_size) / (1024**3)
+        sysconf = getattr(os, "sysconf", None)
+        if callable(sysconf):
+            pages = sysconf("SC_PHYS_PAGES")
+            page_size = sysconf("SC_PAGE_SIZE")
+            if isinstance(pages, int) and isinstance(page_size, int) and pages > 0 and page_size > 0:
+                return float(pages * page_size) / (1024**3)
     except Exception:
         pass
     return None

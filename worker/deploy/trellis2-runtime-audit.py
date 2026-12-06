@@ -22,7 +22,8 @@ def audit_runtime():
 
     assert sys.version_info[:2] == (3, 11), sys.version
     assert torch.__version__ == "2.6.0+cu124", torch.__version__
-    assert torch.version.cuda == "12.4", torch.version.cuda
+    cuda_ver = getattr(getattr(torch, "version", None), "cuda", None)
+    assert cuda_ver == "12.4", cuda_ver
     assert torchvision.__version__ == "0.21.0+cu124", torchvision.__version__
     assert Path(torch.__file__).is_relative_to("/opt/conda"), "torch must reuse runtime base"
     assert sys.prefix == "/opt/trellis2-env", sys.prefix
@@ -69,9 +70,13 @@ def audit_runtime():
             failures.append({"path": str(path), "missing": unexpected, "stderr": result.stderr})
     assert extensions, "no native extensions audited"
     assert not failures, json.dumps(failures, indent=2)
-    return {"torch": torch.__version__, "cuda": torch.version.cuda, "python": sys.version,
+    return {"torch": torch.__version__, "cuda": getattr(getattr(torch, "version", None), "cuda", None), "python": sys.version,
             "source": str(source), "gcc": shutil.which("gcc"), "nativeLibraries": extensions,
             "overlayBytes": sum(path.stat().st_size for path in purelib.rglob("*") if path.is_file())}
+
+
+triton = None
+tl = None
 
 
 def gpu_jit():
@@ -118,6 +123,7 @@ def main():
         # Load the sibling script with its existing hyphenated filename.
         import importlib.util
         spec = importlib.util.spec_from_file_location("trellis2_native_smoke", Path(__file__).with_name("trellis2-native-smoke.py"))
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)

@@ -294,7 +294,9 @@ def build_diffusers_quant_config(plan: VideoAccelPlan, *, compute_dtype=None):  
             if plan.quantization == "torchao_fp8"
             else Int8WeightOnlyConfig()
         )
-        return PipelineQuantizationConfig(quant_mapping={"transformer": TorchAoConfig(ao_cfg)})
+        from typing import Any, cast
+
+        return PipelineQuantizationConfig(quant_mapping=cast(Any, {"transformer": TorchAoConfig(ao_cfg)}))
 
     if plan.quantization == "gguf":
         import torch

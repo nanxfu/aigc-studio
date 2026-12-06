@@ -101,6 +101,7 @@ def prepare_runtime() -> None:
                        ('hy3dgen.shapegen', root / 'hy3dgen' / 'shapegen')]:
         if name not in sys.modules:
             package_spec = importlib.util.spec_from_loader(name, loader=None, is_package=True)
+            assert package_spec is not None
             module = importlib.util.module_from_spec(package_spec)
             module.__path__ = [str(path)]
             sys.modules[name] = module
@@ -255,6 +256,7 @@ def prepare_pbr_runtime(model_id: str = "hunyuan3d-2.1") -> Path:
     ):
         if pkg_name not in sys.modules:
             pkg_spec = importlib.util.spec_from_loader(pkg_name, loader=None, is_package=True)
+            assert pkg_spec is not None
             pkg_mod = importlib.util.module_from_spec(pkg_spec)
             pkg_mod.__path__ = [str(pkg_path)]
             sys.modules[pkg_name] = pkg_mod
@@ -400,15 +402,15 @@ def load_pbr_paint_pipeline(
                 pass
         return orig_from_pretrained.__func__(cls, pretrained_model_name_or_path, *args, **kwargs)
 
-    huggingface_hub.snapshot_download = _offline_snapshot
-    diffusers.DiffusionPipeline.from_pretrained = _trusted_local_from_pretrained
+    setattr(huggingface_hub, "snapshot_download", _offline_snapshot)
+    setattr(diffusers.DiffusionPipeline, "from_pretrained", _trusted_local_from_pretrained)
     if use_fallback_super and orig_super is not None:
         tgp.imageSuperNet = _LanczosSuperFallback
     try:
         return Hunyuan3DPaintPipeline(conf)
     finally:
-        huggingface_hub.snapshot_download = orig_snapshot
-        diffusers.DiffusionPipeline.from_pretrained = orig_from_pretrained
+        setattr(huggingface_hub, "snapshot_download", orig_snapshot)
+        setattr(diffusers.DiffusionPipeline, "from_pretrained", orig_from_pretrained)
         if use_fallback_super and orig_super is not None:
             tgp.imageSuperNet = orig_super
 
@@ -468,6 +470,9 @@ def pack_pbr_obj_to_glb(obj_path: Path, *, target_faces: int, max_bytes: int) ->
             with Image.open(normal_path) as n_in:
                 normal_img = n_in.convert("RGB")
 
+        import trimesh.visual
+        import trimesh.visual.material
+
         pbr_material = trimesh.visual.material.PBRMaterial(
             name="Hunyuan3D_PBR",
             baseColorTexture=albedo_img,
@@ -477,7 +482,7 @@ def pack_pbr_obj_to_glb(obj_path: Path, *, target_faces: int, max_bytes: int) ->
             roughnessFactor=1.0,
         )
         uv = getattr(getattr(mesh, "visual", None), "uv", None)
-        mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=pbr_material)
+        setattr(mesh, "visual", trimesh.visual.TextureVisuals(uv=uv, material=pbr_material))
         return export_geometry(mesh, target_faces=target_faces, max_bytes=max_bytes, has_texture=True)
     finally:
         for img in (albedo_img, mr_img, normal_img):

@@ -62,11 +62,13 @@ def _style_lora_entries(spec: dict, error_cls) -> list[tuple[str, str, float]]: 
         if not isinstance(extra, list):
             raise error_cls("pipeline.styleLoras 必须是对象数组")
         raw_list.extend(extra)
-    entries = []
+    entries: list[tuple[str, str, float]] = []
     for raw in raw_list:
         if not isinstance(raw, dict) or raw.get("source") == "local":
             raise error_cls("本地文件 LoRA 仅支持 local-gpu；远端请使用 HF LoRA")
-        entries.append(_lora_config({"lora": raw}, error_cls))
+        cfg = _lora_config({"lora": raw}, error_cls)
+        if cfg is not None:
+            entries.append(cfg)
     return entries
 
 
@@ -498,7 +500,9 @@ def _apply_experimental_cache(pipe, config, *, log=print) -> None:  # noqa: ANN0
         warn("当前 diffusers 未导出 apply_first_block_cache / FirstBlockCacheConfig")
         return
     try:
-        apply_first_block_cache(transformer, FirstBlockCacheConfig(threshold=threshold))
+        from typing import Any, cast
+
+        apply_first_block_cache(transformer, cast(Any, FirstBlockCacheConfig(threshold=threshold)))
     except Exception as exc:  # noqa: BLE001 - 探针开关：应用失败只告警，不阻断出图
         warn(f"应用失败（{short(exc)}）")
         return
@@ -826,7 +830,7 @@ class DiffusersLoader(ModelLoader):
 def _torch_device(name: str):  # noqa: ANN202
     """Return ``torch.device(name)`` when torch is available, else the device string."""
     try:
-        import torch  # type: ignore
+        import torch
 
         device_ctor = getattr(torch, "device", None)
         if callable(device_ctor):
@@ -864,7 +868,7 @@ def _resolve_gguf_compute_dtype(
     if label == "bfloat16":
         try:
             cuda = getattr(torch, "cuda", None)
-            if callable(getattr(cuda, "is_available", None)) and cuda.is_available():
+            if cuda is not None and callable(getattr(cuda, "is_available", None)) and cuda.is_available():
                 major, _minor = cuda.get_device_capability(0)
                 if int(major) < 8:
                     dtype = getattr(torch, "float16", None)

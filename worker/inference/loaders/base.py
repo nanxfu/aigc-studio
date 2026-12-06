@@ -22,7 +22,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from cache_ops import pipeline_repos
 
@@ -214,7 +214,7 @@ class LoadContext:
     模块全局，单测 ``mock.patch.object(d, "free_cuda_cache")`` 之后必须立刻生效。
     """
 
-    cache: object
+    cache: Any
     log: Callable[..., object]
     error_cls: type[Exception]
     request_error_cls: type[Exception]
