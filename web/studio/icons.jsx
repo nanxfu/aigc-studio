@@ -247,6 +247,14 @@ const SHAPES = {
       <path d="M5.4 18.4h13.2" />
     </>
   ),
+  // 本机模型库：分层货架（已装 / 待装两层）。
+  archive: (
+    <>
+      <rect x="3.6" y="5.2" width="16.8" height="4.4" rx="1.3" />
+      <rect x="3.6" y="11.4" width="16.8" height="4.4" rx="1.3" />
+      <path d="M6.3 18.7h11.4" />
+    </>
+  ),
   // 创作助手交互图标：与整站 1.6px 线稿同源。
   stop: <rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor" stroke="none" />,
   arrowDown: (
