@@ -42,10 +42,12 @@ import { PromptSection } from './rail/PromptSection.jsx'
 import { ReferenceSection } from './rail/ReferenceSection.jsx'
 import { PoseSection } from './rail/PoseSection.jsx'
 import { StyleSection } from './rail/StyleSection.jsx'
+import { useOptionalStudioContext } from './StudioContext.tsx'
 import { generateOriginRef } from './studioDomRefs.js'
 
 export function Rail(props) {
-  const { t, isEn, ui, form, actions, library, embedded, compute } = props
+  const ctx = useOptionalStudioContext()
+  const { t, isEn, ui, form, actions, library, embedded, compute } = { ...(ctx || {}), ...props }
   const mesh3dMode = ui?.panelMode === 'mesh3d'
   // Studio 的外壳已经包了 .ofs-panel；embedded 时这里只提供内容，避免嵌套卡片。
   const mesh3dContent = (

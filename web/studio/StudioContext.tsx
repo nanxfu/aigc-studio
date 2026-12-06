@@ -25,6 +25,10 @@ export function StudioProvider({
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>
 }
 
+export function useOptionalStudioContext(): StudioContextValue | null {
+  return React.useContext(StudioContext)
+}
+
 export function useStudioContext(): StudioContextValue {
   const ctx = React.useContext(StudioContext)
   if (!ctx) {

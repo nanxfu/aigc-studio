@@ -32,6 +32,7 @@ import { jobProgressText, providerLabelOf, providerText } from '../logic/status.
 import { DraftCard } from './filmstrip/DraftCard.jsx'
 import { VersionPanel } from './filmstrip/VersionPanel.jsx'
 import { motionAllowed } from './workMotion.js'
+import { useOptionalStudioContext } from './StudioContext.tsx'
 
 /** 草稿圆点聚合时的固定顺序：涂抹 → 提示词 → 参数。 */
 const DRAFT_ITEMS = ['mask', 'prompt', 'params']
@@ -91,7 +92,8 @@ function entryOfNode(node) {
 }
 
 export function Filmstrip(props) {
-  const { t, ui, compute, library, actions, viewEnter, showPendingJobs = true } = props
+  const ctx = useOptionalStudioContext()
+  const { t, ui, compute, library, actions, viewEnter, showPendingJobs = true } = { ...(ctx || {}), ...props }
   const { setView } = ui
   const { pendingJobs, sessionState, startSession, status, cancelJob, cancellingIds } = compute
   const presetMetaById = React.useMemo(() => {

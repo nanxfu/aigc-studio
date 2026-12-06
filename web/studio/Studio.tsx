@@ -30,7 +30,7 @@ import { TopBar } from './TopBar.jsx'
 import { canAnimatePresence, usePresence } from './hooks/usePresence.js'
 import { useStudioLogs } from './hooks/useStudioLogs.js'
 import { useCompletionNotice } from './hooks/useStudioUi.js'
-import { useStudio } from './useStudio.js'
+import { useStudio } from './useStudio.ts'
 import { Workshop } from './workshop/Workshop.jsx'
 
 export interface StudioProps {
@@ -143,29 +143,7 @@ function StudioView(props: StudioProps) {
         />
       )}
       <div key={ui.panelMode} className={`ofs-panel-body${panelEnterClass}`}>
-        {chatMode ? (
-          <ChatPanel
-            embedded
-            t={t}
-            ui={ui}
-            compute={compute}
-            form={form}
-            chat={chat}
-            library={library}
-            actions={actions}
-          />
-        ) : (
-          <Rail
-            embedded
-            t={t}
-            isEn={isEn}
-            ui={ui}
-            compute={compute}
-            form={form}
-            actions={actions}
-            library={library}
-          />
-        )}
+        {chatMode ? <ChatPanel embedded /> : <Rail embedded />}
       </div>
     </aside>
   )
@@ -205,14 +183,6 @@ function StudioView(props: StudioProps) {
       <div className="ofs-root">
         <div className="ofs-app">
           <TopBar
-            t={t}
-            isEn={isEn}
-            ui={ui}
-            compute={compute}
-            form={form}
-            library={library}
-            actions={actions}
-            guidance={guidance}
             defaultModelOpen={props.defaultModelOpen}
             defaultQueueOpen={props.defaultQueueOpen}
           />
@@ -290,30 +260,12 @@ function StudioView(props: StudioProps) {
                   {...(props.workshopProps || {})}
                 />
               ) : (
-                <Stage
-                  t={t}
-                  ui={ui}
-                  compute={compute}
-                  form={form}
-                  library={library}
-                  imageTool={imageTool}
-                  actions={actions}
-                  viewEnter={enteringStudio}
-                />
+                <Stage viewEnter={enteringStudio} />
               )}
             </div>
           </div>
 
-          {ui.view === 'studio' ? (
-            <Filmstrip
-              t={t}
-              ui={ui}
-              compute={compute}
-              library={library}
-              actions={actions}
-              viewEnter={enteringStudio}
-            />
-          ) : null}
+          {ui.view === 'studio' ? <Filmstrip viewEnter={enteringStudio} /> : null}
         </div>
 
         {logsPresence.mounted ? (

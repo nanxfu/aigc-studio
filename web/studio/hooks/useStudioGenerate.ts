@@ -1,0 +1,285 @@
+/**
+ * 文生图生成提交、重抽（reroll）、失败重试与 OOM 安全档重置。
+ */
+
+import React from 'react'
+
+import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
+import { styleLoraCompatibility } from '../../../shared/game-styles.js'
+import { safeResetPatch } from '../../../shared/models-guide.js'
+import { activeQualityModeOf } from '../../../shared/variants.js'
+import { submitGenerate } from '../../api/resources.ts'
+import { formatText } from '../../logic/format.js'
+import {
+  effectivePresetOf,
+  formSummaryOf,
+  generateCapabilityOf,
+  isImportLockedOf,
+  presetLabelOf,
+  rerollOverrides,
+  retryOverrides,
+} from '../../logic/generate.js'
+import { providerNameKeyOf } from '../../logic/preset.js'
+import { referencePathsOf } from '../../logic/reference.js'
+import type { DomRectLike } from './useStudioFlyEffects.ts'
+
+export interface UseStudioGenerateDeps {
+  t: (key: string, vars?: Record<string, unknown>) => string
+  alive: <T>(p: Promise<T>) => Promise<T | null>
+  ui: any
+  host: any
+  state: any
+  control: any
+  form: any
+  chat: any
+  library: any
+  presets: any[]
+  provider: string
+  hfTokenConfigured: boolean | null
+  waitForProvider: (override?: string) => Promise<string>
+  trackQueueJob: (id: unknown) => void
+  captureGenerateOriginRect: () => DomRectLike | null
+  triggerQueueFly: (fromRect: DomRectLike | null, meta?: { url?: string }) => void
+}
+
+export function useStudioGenerate(deps: UseStudioGenerateDeps) {
+  const {
+    t,
+    alive,
+    ui,
+    host,
+    state,
+    control,
+    form,
+    chat,
+    library,
+    presets,
+    provider,
+    hfTokenConfigured,
+    waitForProvider,
+    trackQueueJob,
+    captureGenerateOriginRect,
+    triggerQueueFly,
+  } = deps
+
+  const [sending, setSending] = React.useState(false)
+  const [gatedPresetId, setGatedPresetId] = React.useState('')
+  const generateLockRef = React.useRef(false)
+  const pendingRef = React.useRef<any>(null)
+
+  React.useEffect(() => {
+    if (hfTokenConfigured !== true) return
+    if (ui.error && ui.error.code === 'model_gated') ui.setError(null)
+    if (gatedPresetId) setGatedPresetId('')
+  }, [hfTokenConfigured])
+
+  function showRunBlock(conditions: any, targetPreset: any) {
+    const blocked = conditions.blockedParams
+    const params = blocked
+      ? {
+          ...blocked,
+          ...(blocked.provider ? { provider: t(providerNameKeyOf(blocked.provider)) } : {}),
+          ...(blocked.needed ? { needed: t(providerNameKeyOf(blocked.needed)) } : {}),
+        }
+      : undefined
+    ui.showToast(formatText(t(conditions.blockedKey), params))
+    if (conditions.recovery === 'settings') ui.openSettings(null, 'compute', { provider: 'local-gpu' })
+    else if (conditions.reason === 'local-model-missing' || conditions.reason === 'local-model-unavailable') {
+      ui.openModelPicker(targetPreset?.id, conditions.variantId)
+    }
+  }
+
+  async function performGenerate(overrides?: any, options: any = {}) {
+    const requestProvider = await waitForProvider(options.provider)
+    if (!requestProvider) return false
+    if (
+      options.source !== 'assistant' &&
+      isImportLockedOf(library.workspaceMode === 'work' ? library.selected : null, library.items)
+    ) {
+      ui.showToast(t('studio.lock.blocked'))
+      return false
+    }
+    const effectivePreset = effectivePresetOf(overrides, form.activePreset, presets)
+    const requestedReferences = referencePathsOf(
+      overrides && Object.prototype.hasOwnProperty.call(overrides, 'references')
+        ? overrides.references
+        : form.form.references,
+    )
+    const requestedControl =
+      overrides && Object.prototype.hasOwnProperty.call(overrides, 'control') ? overrides.control : form.form.control
+    const capability = generateCapabilityOf({
+      allowPreparation: true,
+      preset: effectivePreset,
+      presets,
+      references: requestedReferences,
+      control: requestedControl,
+      hiresFix:
+        overrides && Object.prototype.hasOwnProperty.call(overrides, 'hiresFix')
+          ? overrides.hiresFix
+          : form.form.hiresFix,
+      provider: requestProvider,
+      localGpuPresets: state?.localGpu?.configuredPresets,
+      localGpu: state?.localGpu,
+      variantId: overrides?.variantId ?? form.form.variantId,
+    } as any)
+    if (!capability.ok) {
+      showRunBlock(capability, effectivePreset)
+      return false
+    }
+    const requestPreset = capability.preset || effectivePreset
+    const body = {
+      ...form.buildBody(overrides, { preset: requestPreset, provider: requestProvider }),
+      provider: requestProvider,
+    }
+    if (
+      body.lora &&
+      !styleLoraCompatibility(
+        body.lora,
+        requestPreset,
+        requestProvider,
+        activeQualityModeOf(requestPreset, body.variantId),
+      ).ok
+    ) {
+      ui.fail('invalid_request', t('studio.style.incompatible'))
+      return false
+    }
+    if (!(overrides && Object.prototype.hasOwnProperty.call(overrides, 'lora')) && form.form.styleLora && !body.lora) {
+      ui.fail('invalid_request', t('studio.style.invalidSelection'))
+      return false
+    }
+    if (!body.prompt) {
+      ui.fail('need_prompt', '')
+      return false
+    }
+    if (
+      requestPreset &&
+      requestPreset.gated === true &&
+      hfTokenConfigured === false &&
+      !(provider === 'local-gpu' && (localGpuAssetOf(requestPreset.id, body.variantId) as any)?.gated === false)
+    ) {
+      pendingRef.current = body
+      setGatedPresetId(requestPreset.id || '')
+      ui.fail('model_gated', formatText(t('studio.gate.hfTokenMissing'), { preset: presetLabelOf(requestPreset) }))
+      return false
+    }
+    if (gatedPresetId) setGatedPresetId('')
+    const showPolicyNotice = () => {
+      if (capability.notice) ui.showToast(formatText(t(capability.notice.key), capability.notice.params))
+    }
+    const submittedForm = form.form
+    const flyOriginRect = captureGenerateOriginRect()
+    pendingRef.current = body
+    ui.setError(null)
+    try {
+      const result: any = await alive(submitGenerate(body))
+      if (!result) return false
+      if (result.ok && result.data && result.data.id) {
+        const jobId = result.data.id
+        trackQueueJob(jobId)
+        const entries: any[] = []
+        if (options.pushUser !== false) {
+          entries.push({
+            role: 'user',
+            kind: 'form',
+            source: options.source || 'form',
+            text: body.prompt,
+            summary: formSummaryOf(body),
+          })
+        }
+        entries.push({ role: 'assistant', kind: 'job', jobId, stage: 'pending', text: t('studio.chat.pending') })
+        chat.pushMessages(entries)
+        if (options.pushUser !== false && form.markClean(submittedForm)) {
+          form.clearDraft()
+        }
+        if (library.workspaceMode === 'new_draft' || options.newDraft === true) library.markNewDraftSubmitted(jobId)
+        triggerQueueFly(flyOriginRect)
+        host.refresh()
+        ui.showToast(t('studio.toast.submitted'))
+        showPolicyNotice()
+        return true
+      }
+      showPolicyNotice()
+      ui.fail(result.code, result.message)
+    } finally {
+      setSending(false)
+    }
+    return false
+  }
+
+  async function generate(overrides?: any, options: any = {}) {
+    if (generateLockRef.current) return false
+    generateLockRef.current = true
+    setSending(true)
+    try {
+      return await performGenerate(overrides, options)
+    } finally {
+      generateLockRef.current = false
+      setSending(false)
+    }
+  }
+
+  function reroll(entry?: any) {
+    const target = entry || library.selected
+    const overrides = rerollOverrides(target, presets, library.items, form.activePreset)
+    if (!overrides) {
+      ui.showToast(t('workbench.needPrompt'))
+      return
+    }
+    void generate(overrides, { source: 'variant' })
+  }
+
+  function retryFocusedJob() {
+    const pending = pendingRef.current
+    if (ui.error && ui.error.code === 'model_gated' && pending) {
+      const gatedOverrides = retryOverrides(pending)
+      if (gatedOverrides) return generate(gatedOverrides, { source: 'retry' })
+    }
+    const focused = control.focusedJob
+    const focusedParams = focused && focused.params && typeof focused.params === 'object' ? focused.params : null
+    if (focusedParams && focusedParams.reference) {
+      ui.showToast(t('studio.imageTool.retryMoved'))
+      return false
+    }
+    const canHostRetry = Boolean(
+      focused &&
+        typeof focused.id === 'string' &&
+        focused.id &&
+        !focused.id.startsWith('local-upscale-') &&
+        (focused.status === 'failed' || focused.status === 'cancelled') &&
+        typeof control.queueAction === 'function',
+    )
+    if (canHostRetry) {
+      ui.setError(null)
+      return control.queueAction('retry', { id: focused.id })
+    }
+    const overrides = retryOverrides(focused) || (pending ? retryOverrides(pending) : null)
+    if (!overrides) {
+      ui.showToast(t('workbench.needPrompt'))
+      return false
+    }
+    return generate(overrides, { source: 'retry' })
+  }
+
+  function resetToSafe(guidanceKey: string) {
+    const safe = safeResetPatch(form.activePreset)
+    form.patchForm(safe)
+    if (guidanceKey) ui.dismissGuidance(guidanceKey)
+    else ui.setError(null)
+    ui.showToast(formatText(t('studio.guidance.oom.reset'), { size: safe.width, steps: safe.steps }))
+  }
+
+  function clearPending() {
+    pendingRef.current = null
+  }
+
+  return {
+    sending,
+    gatedPresetId,
+    showRunBlock,
+    generate,
+    reroll,
+    retryFocusedJob,
+    resetToSafe,
+    clearPending,
+  }
+}

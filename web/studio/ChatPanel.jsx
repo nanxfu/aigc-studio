@@ -21,6 +21,7 @@ import { ChatMarkdown } from './chat/ChatMarkdown.jsx'
 import { ChatResultGrid, FocusActionBar, ThreadImage } from './chat/ChatResultGrid.jsx'
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
+import { useOptionalStudioContext } from './StudioContext.tsx'
 
 const MIRROR_TOOL_IDS = Object.freeze(['inpaint', 'img2img', 'upscale', 'hires-fix', 'outpaint'])
 
@@ -60,7 +61,8 @@ function formSyncChips(t, message, presets) {
 }
 
 export function ChatPanel(props) {
-  const { t, ui, compute, form, chat, library, actions, embedded } = props
+  const ctx = useOptionalStudioContext()
+  const { t, ui, compute, form, chat, library, actions, embedded } = { ...(ctx || {}), ...props }
   const { panelMode: mode, setPanelMode: setMode } = ui
   const {
     messages,

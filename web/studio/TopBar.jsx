@@ -22,17 +22,19 @@ import { ProviderIcon } from './settings/providerIcons.jsx'
 import { StudioIcon } from './StudioIcon.jsx'
 import { UpdateEntry } from './UpdateEntry.jsx'
 import { WindowControls } from './WindowControls.jsx'
+import { useOptionalStudioContext } from './StudioContext.tsx'
 import { queueTargetRef } from './studioDomRefs.js'
 
-/** 接收 { t, ui, compute, form, library }；ui/compute/form/library 是领域对象。 */
+/** 优先从 StudioContext 订阅领域切片，同时兼容显式 props 覆盖（预览 / 单测）。 */
 export function TopBar(props) {
-  const { t, isEn, ui, compute, library, actions } = props
-  const { form: fields, patchForm, selectPreset } = props.form
+  const ctx = useOptionalStudioContext()
+  const { t, isEn, ui, compute, form: formDomain, library, actions, guidance } = { ...(ctx || {}), ...props }
+  const { form: fields, patchForm, selectPreset } = formDomain
   const { view, setView, openLogs, openSettings } = ui
   const { session, sessionState, presets } = compute
   const list = Array.isArray(presets) ? presets : []
   const hasVideoPresets = list.some((item) => item && item.mediaType === 'video')
-  const creationMode = props.form?.creationMode || (fields.mediaType === 'video' ? 'video' : 'image')
+  const creationMode = formDomain?.creationMode || (fields.mediaType === 'video' ? 'video' : 'image')
   // 顶栏跨创作/作品库常驻，保持下载轮询与队列入口不随模型卡卸载而消失。
   const gpuSetup = useLocalGpuSetup({ onReady: compute.refreshState })
   React.useEffect(() => { void gpuSetup.refresh() }, [])
@@ -742,7 +744,7 @@ export function TopBar(props) {
                 localDownload={hasDownload ? gpuSetup : null}
                 library={library}
                 actions={actions}
-                guidance={props.guidance}
+                guidance={guidance}
                 dismissedKey={ui.dismissed}
                 onClose={() => {
                   setQueueOpen(false)

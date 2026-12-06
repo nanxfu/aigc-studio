@@ -33,6 +33,7 @@ import { MaskEditor } from './stage/MaskEditor.jsx'
 import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
 import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
 import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
+import { useOptionalStudioContext } from './StudioContext.tsx'
 
 /** 出图后一分钟内才算「刚落定」，超过就当历史作品直接陈列。 */
 const FRESH_MS = 60_000
@@ -166,7 +167,8 @@ function videoFrameRatioOf(fields, preset, activeJob) {
  * 接收 { t, ui, compute, form, library, imageTool, actions } 领域对象。
  */
 export function Stage(props) {
-  const { t, ui, compute, form, library, imageTool, actions, viewEnter } = props
+  const ctx = useOptionalStudioContext()
+  const { t, ui, compute, form, library, imageTool, actions, viewEnter } = { ...(ctx || {}), ...props }
   // 显影判定只读一次当前时间、不做 1Hz 计时：舞台不负责读秒，重新渲染跟随宿主轮询即可。
   const now = Date.now()
   const { zoom, setZoom, copyPath } = ui

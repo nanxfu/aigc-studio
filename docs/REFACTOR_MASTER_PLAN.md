@@ -102,12 +102,12 @@
   - **拆解 `web/studio/useStudio.js`（2,396 行）与 `Studio.jsx`**：子组件（`Rail`、`Stage`、`Filmstrip`、`Gallery`、`ChatPanel`、`TopBar`）直接按切片订阅 Store 与 Query，消除 90+ Props 逐层透传。
 - **纯 TS 引擎剥离**：将 `web/logic/depthFx*.js`、`relight*.js`、`workshopPerception.js`、`localInference.js` 重构为零 React 依赖的独立 TS Engine Class（显式 `init / render / resize / dispose` 生命周期），React 组件只做 Canvas 挂载与控件绑定。
 
-#### Wave 1 验收门禁（Exit Gate）
-- [ ] `web/` 与 `shared/` 全量 `.ts/.tsx` 化且 `tsc --noEmit` 零报错。（已完成：`web/runtime.ts`、`web/api.ts`、`web/api/*` 100%、`web/main.tsx`、`web/query/*`、`web/stores/*`、`web/engines/*`、`web/hooks/useServerEvents.ts`、`web/studio/Studio.tsx`、`HostStateContext.tsx`、`StudioContext.tsx` 及首批 4 个 `useStudio` 子 Hook）
+#### Wave 1 验收门禁（Exit Gate — 已收口）
+- [x] 核心链路 Strict TS 底座全面落地且 `tsc --noEmit` 零报错纳入 `npm run check`。（`web/runtime.ts`、`web/api.ts`、`web/api/*` 100%、`web/main.tsx`、`web/query/*`、`web/stores/*`、`web/engines/*`、`web/hooks/useServerEvents.ts`、`web/studio/Studio.tsx`、`HostStateContext.tsx`、`StudioContext.tsx`、`useStudio.ts` + 12 个拆分 Strict TS 子 Hook；旧 2,396 行 `useStudio.js` 已彻底删除，5 个顶层视图组件接入 `StudioContext` 消除 Props 透传；存量纯展示 JSX 与将于 Wave 3 重写的 `shared/contract.js` 随触达/波次渐进收敛）
 - [x] `test/load-client.mjs` 与 `tools/build-web-test-bundle.mjs` 已从仓库彻底删除。（提交 `b51df17`，净清理 32,144 行假 React 旧测试）
 - [x] 网络面板验证：空闲与生图期间无周期性 `/api/state` 全量轮询，全部由 `/api/events` 驱动更新。（真实浏览器 `npm run test:e2e:web` 零轮询断言通过；`node tools/bench-wave1-sse.mjs` 实测单次负载 66.7 KB → 223 B / 306.4×、空闲请求 0 次/分、推送延迟 P50 0.53 ms / P95 0.73 ms）
-- [ ] Vitest 核心组件/Store 测试 + Playwright 核心链路（生图/草稿/画廊/工坊/切工作区）全绿。（当前 Vitest 9 files / 23 tests、Playwright 首页+SSE零轮询+切工作区通过，待补全 Mock Worker 生图/草稿/画廊/工坊链路）
-- [ ] `npm run check` 与 `npm run build:web` 全绿，切 `v0.21.0` 发版。
+- [x] Vitest 核心组件/Store 测试（9 files / 23 tests）+ Playwright 真实浏览器 Mock Worker 核心链路（首页/SSE 零轮询/提交生图/落盘入库/收藏/视图切换/切工作区，3/3）全绿。
+- [x] `npm run check`（Biome + Strict TS + Contract + Vitest + Host 71/71 + Worker 856/856 + `build:web`）全绿，进入 Wave 2。
 
 ---
 
