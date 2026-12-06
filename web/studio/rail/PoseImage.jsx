@@ -10,8 +10,17 @@ import React from 'react'
 import { getCachedPoseAssetUrl, loadPoseAssetObjectUrl } from './poseCatalog.js'
 
 export function PoseImage({ id, kind = 'thumb', fallbackKind = '', alt = '', className = '' }) {
-  const [src, setSrc] = React.useState(() => getCachedPoseAssetUrl(id, kind))
-  const [loaded, setLoaded] = React.useState(() => Boolean(getCachedPoseAssetUrl(id, kind)))
+  const [src, setSrc] = React.useState(
+    () =>
+      getCachedPoseAssetUrl(id, kind) ||
+      (fallbackKind ? getCachedPoseAssetUrl(id, fallbackKind) : ''),
+  )
+  const [loaded, setLoaded] = React.useState(() =>
+    Boolean(
+      getCachedPoseAssetUrl(id, kind) ||
+        (fallbackKind ? getCachedPoseAssetUrl(id, fallbackKind) : ''),
+    ),
+  )
 
   React.useEffect(() => {
     if (!id) {
@@ -25,15 +34,24 @@ export function PoseImage({ id, kind = 'thumb', fallbackKind = '', alt = '', cla
       setLoaded(true)
       return undefined
     }
+    const cachedFallback = fallbackKind ? getCachedPoseAssetUrl(id, fallbackKind) : ''
     let alive = true
-    setSrc('')
-    setLoaded(false)
+    if (cachedFallback) {
+      setSrc(cachedFallback)
+      setLoaded(true)
+    } else {
+      setSrc('')
+      setLoaded(false)
+    }
     loadPoseAssetObjectUrl(id, kind)
       .then((url) => {
-        if (alive) setSrc(url)
+        if (alive) {
+          setSrc(url)
+          setLoaded(true)
+        }
       })
       .catch(async () => {
-        if (!alive || !fallbackKind || fallbackKind === kind) return
+        if (!alive || !fallbackKind || fallbackKind === kind || cachedFallback) return
         try {
           const fallbackUrl = await loadPoseAssetObjectUrl(id, fallbackKind)
           if (alive) setSrc(fallbackUrl)

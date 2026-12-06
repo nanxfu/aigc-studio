@@ -2,7 +2,7 @@
  * 姿势库选择弹窗（上游：anhao/ai-pose-gallery-zh，按需代理与本地缓存）。
  *
  * 两步交互：
- *  1. 列表页按组浏览素体白模缩略图（kind=thumb）；
+ *  1. 列表页左侧按「体系 → 分类」双层索引筛选，右侧以素体白模缩略图（kind=thumb）网格浏览；
  *  2. 点击姿势后放大预览高清素体图（kind=preview）并展示同组全部派生视角，
  *     由用户确认最终要应用的视角后，再由 PoseSection 后台拉取对应深度图（kind=depth）。
  */
@@ -15,6 +15,21 @@ import { PoseImage } from './PoseImage.jsx'
 import { getCachedPoseCatalog, loadPoseCatalog, poseAssetUrl } from './poseCatalog.js'
 
 export { poseAssetUrl }
+
+const SYSTEM_ORDER = ['全身单人・标准系', '上半身单人', '全身单人・性感系', '双人缠绵']
+const SKELETON_COUNT = 12
+
+function systemRank(name) {
+  const index = SYSTEM_ORDER.indexOf(name)
+  return index >= 0 ? index : SYSTEM_ORDER.length
+}
+
+function matchesPoseQuery(group, needle) {
+  if (!needle) return true
+  const haystack =
+    `${group.name} ${group.category} ${group.system} ${group.number} ${group.defaultId}`.toLowerCase()
+  return haystack.includes(needle)
+}
 
 export function PosePickerModal({
   t,
@@ -30,10 +45,22 @@ export function PosePickerModal({
   const [catalog, setCatalog] = React.useState(() => getCachedPoseCatalog(true))
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState('')
+  const [reloadTick, setReloadTick] = React.useState(0)
   const [query, setQuery] = React.useState('')
-  const [category, setCategory] = React.useState('')
+  const [selectedSystem, setSelectedSystem] = React.useState('')
+  const [selectedCategory, setSelectedCategory] = React.useState('')
   const [inspectGroup, setInspectGroup] = React.useState(null)
   const [inspectAngle, setInspectAngle] = React.useState(null)
+
+  const gridWrapRef = React.useRef(null)
+  const sidebarRef = React.useRef(null)
+  const searchInputRef = React.useRef(null)
+
+  React.useEffect(() => {
+    if (!open || inspectGroup) return
+    const activeEl = sidebarRef.current?.querySelector('[aria-current="true"]')
+    activeEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [open, inspectGroup, selectedSystem, selectedCategory])
 
   React.useEffect(() => {
     if (!open) {
@@ -68,7 +95,8 @@ export function PosePickerModal({
   React.useEffect(() => {
     if (!open) return undefined
     let alive = true
-    const cached = getCachedPoseCatalog(sfw)
+    const force = reloadTick > 0
+    const cached = !force ? getCachedPoseCatalog(sfw) : null
     if (cached) {
       setCatalog(cached)
       setLoading(false)
@@ -79,7 +107,7 @@ export function PosePickerModal({
     }
     setLoading(true)
     setError('')
-    loadPoseCatalog({ sfw })
+    loadPoseCatalog({ sfw, force })
       .then((data) => {
         if (alive) setCatalog(data)
       })
@@ -92,29 +120,109 @@ export function PosePickerModal({
     return () => {
       alive = false
     }
-  }, [open, sfw, t])
+  }, [open, sfw, reloadTick, t])
+
+  const needle = query.trim().toLowerCase()
+
+  const taxonomy = React.useMemo(() => {
+    const list = Array.isArray(catalog?.groups) ? catalog.groups : []
+    const sysMap = new Map()
+    let totalMatched = 0
+
+    for (const group of list) {
+      const hit = matchesPoseQuery(group, needle)
+      if (hit) totalMatched += 1
+
+      let sysEntry = sysMap.get(group.system)
+      if (!sysEntry) {
+        sysEntry = {
+          name: group.system,
+          total: 0,
+          matchCount: 0,
+          catMap: new Map(),
+        }
+        sysMap.set(group.system, sysEntry)
+      }
+      sysEntry.total += 1
+      if (hit) sysEntry.matchCount += 1
+
+      let catEntry = sysEntry.catMap.get(group.category)
+      if (!catEntry) {
+        catEntry = { name: group.category, total: 0, matchCount: 0 }
+        sysEntry.catMap.set(group.category, catEntry)
+      }
+      catEntry.total += 1
+      if (hit) catEntry.matchCount += 1
+    }
+
+    const systems = [...sysMap.values()]
+      .sort((a, b) => systemRank(a.name) - systemRank(b.name))
+      .map((entry) => ({
+        name: entry.name,
+        total: entry.total,
+        matchCount: entry.matchCount,
+        categories: [...entry.catMap.values()],
+      }))
+
+    return {
+      total: list.length,
+      totalMatched,
+      systems,
+    }
+  }, [catalog, needle])
 
   const groups = React.useMemo(() => {
     const list = Array.isArray(catalog?.groups) ? catalog.groups : []
-    const needle = query.trim().toLowerCase()
     return list.filter((group) => {
-      if (category && group.category !== category) return false
-      if (!needle) return true
-      const haystack =
-        `${group.name} ${group.category} ${group.system} ${group.number} ${group.defaultId}`.toLowerCase()
-      return haystack.includes(needle)
+      if (selectedSystem && group.system !== selectedSystem) return false
+      if (selectedCategory && group.category !== selectedCategory) return false
+      return matchesPoseQuery(group, needle)
     })
-  }, [catalog, query, category])
-
-  const categories = Array.isArray(catalog?.categories) ? catalog.categories : []
+  }, [catalog, selectedSystem, selectedCategory, needle])
 
   if (!open) return null
 
+  function scrollGridTop() {
+    if (gridWrapRef.current) {
+      gridWrapRef.current.scrollTop = 0
+    }
+  }
+
+  function selectAll() {
+    setSelectedSystem('')
+    setSelectedCategory('')
+    scrollGridTop()
+  }
+
+  function selectSystem(systemName) {
+    setSelectedSystem(systemName)
+    setSelectedCategory('')
+    scrollGridTop()
+  }
+
+  function selectCategory(systemName, categoryName) {
+    setSelectedSystem(systemName)
+    setSelectedCategory(categoryName)
+    scrollGridTop()
+  }
+
+  function resetFilters() {
+    setQuery('')
+    setSelectedSystem('')
+    setSelectedCategory('')
+    scrollGridTop()
+  }
+
   function toggleSfw() {
-    setCategory('')
+    setSelectedSystem('')
+    setSelectedCategory('')
     setInspectGroup(null)
     setInspectAngle(null)
     setSfw((prev) => !prev)
+  }
+
+  function retryLoad() {
+    setReloadTick((prev) => prev + 1)
   }
 
   function openGroupDetail(group) {
@@ -129,6 +237,8 @@ export function PosePickerModal({
   }
 
   const activeAngle = inspectAngle || inspectGroup?.angles?.[0] || null
+  const hasFilter = Boolean(needle || selectedSystem || selectedCategory)
+  const isAllActive = !selectedSystem && !selectedCategory
 
   return (
     <div className="ofs-settings ofs-pose-modal" role="presentation" onClick={onClose}>
@@ -144,9 +254,13 @@ export function PosePickerModal({
             {inspectGroup ? (
               <>
                 <button type="button" className="ofs-pose-back-btn" onClick={backToList}>
-                  {t('studio.pose.backToList')}
+                  <Icon name="chevronLeft" size={14} />
+                  <span>{t('studio.pose.backToList')}</span>
                 </button>
                 <span className="ofs-pose-modal-title">{inspectGroup.name}</span>
+                <span className="ofs-pose-modal-sub">
+                  {inspectGroup.system} · {inspectGroup.category}
+                </span>
               </>
             ) : (
               <>
@@ -164,10 +278,18 @@ export function PosePickerModal({
           </div>
           <div className="ofs-pose-modal-head-actions">
             {!inspectGroup ? (
-              <label className="ofs-pose-sfw-toggle">
-                <input type="checkbox" checked={!sfw} onChange={toggleSfw} />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!sfw}
+                className={`ofs-pose-sfw-switch${!sfw ? ' is-on' : ''}`}
+                onClick={toggleSfw}
+              >
+                <span className="ofs-pose-sfw-track" aria-hidden="true">
+                  <span className="ofs-pose-sfw-thumb" />
+                </span>
                 <span>{t('studio.pose.showMature')}</span>
-              </label>
+              </button>
             ) : null}
             <button
               type="button"
@@ -184,7 +306,6 @@ export function PosePickerModal({
           <div className="ofs-pose-detail">
             <div className="ofs-pose-detail-stage">
               <PoseImage
-                key={activeAngle.id}
                 id={activeAngle.id}
                 kind="preview"
                 fallbackKind="thumb"
@@ -232,80 +353,192 @@ export function PosePickerModal({
             </div>
           </div>
         ) : (
-          <>
-            <div className="ofs-pose-modal-toolbar">
-              <input
-                type="search"
-                className="ofs-pose-search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t('studio.pose.searchPlaceholder')}
-              />
-              {categories.length > 0 ? (
-                <div
-                  className="ofs-pose-cats"
-                  role="tablist"
-                  aria-label={t('studio.pose.categoryLabel')}
+          <div className="ofs-pose-workbench">
+            {taxonomy.systems.length > 0 ? (
+              <nav
+                ref={sidebarRef}
+                className="ofs-pose-sidebar"
+                aria-label={t('studio.pose.categoryLabel')}
+              >
+                <button
+                  type="button"
+                  aria-current={isAllActive ? 'true' : undefined}
+                  className={`ofs-pose-cat-item is-all${isAllActive ? ' is-active' : ''}`}
+                  onClick={selectAll}
                 >
-                  <button
-                    type="button"
-                    className={category === '' ? 'is-active' : ''}
-                    onClick={() => setCategory('')}
-                  >
-                    {t('studio.pose.allCategories')}
-                  </button>
-                  {categories.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      className={category === item ? 'is-active' : ''}
-                      onClick={() => setCategory(item)}
-                    >
-                      {item}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+                  <span className="ofs-pose-cat-label">{t('studio.pose.moreLabel')}</span>
+                  <span className="ofs-pose-cat-count">
+                    {needle ? taxonomy.totalMatched : taxonomy.total}
+                  </span>
+                </button>
 
-            <div className="ofs-pose-grid-wrap">
-              {loading && !catalog ? (
-                <div className="ofs-pose-empty">{t('studio.pose.loading')}</div>
-              ) : error && !catalog ? (
-                <div className="ofs-pose-empty is-error">{error}</div>
-              ) : groups.length === 0 ? (
-                <div className="ofs-pose-empty">{t('studio.pose.noMatch')}</div>
-              ) : (
-                <div className="ofs-pose-grid">
-                  {groups.map((group) => {
-                    const active = Boolean(
-                      selectedPoseId && group.angles.some((item) => item.id === selectedPoseId),
-                    )
+                <div className="ofs-pose-cat-groups">
+                  {taxonomy.systems.map((sys) => {
+                    const sysActive = selectedSystem === sys.name && !selectedCategory
+                    const sysCount = needle ? sys.matchCount : sys.total
+                    const sysMuted = Boolean(needle && sys.matchCount === 0)
                     return (
-                      <button
-                        key={group.key}
-                        type="button"
-                        className={`ofs-pose-card${active ? ' is-active' : ''}`}
-                        disabled={busy}
-                        onClick={() => openGroupDetail(group)}
-                      >
-                        <div className="ofs-pose-card-thumb">
-                          <PoseImage id={group.defaultId} kind="thumb" alt={group.name} />
-                          <span className="ofs-pose-card-badge">{group.angles.length}</span>
-                        </div>
-                        <div className="ofs-pose-card-meta">
-                          <span className="ofs-pose-card-name" title={group.name}>
-                            {group.name}
+                      <section key={sys.name} className="ofs-pose-sys-group">
+                        <button
+                          type="button"
+                          aria-current={sysActive ? 'true' : undefined}
+                          className={`ofs-pose-sys-head${sysActive ? ' is-active' : ''}${sysMuted ? ' is-muted' : ''}`}
+                          onClick={() => selectSystem(sys.name)}
+                        >
+                          <span className="ofs-pose-cat-label" title={sys.name}>
+                            {sys.name}
                           </span>
-                          <span className="ofs-pose-card-cat">{group.category}</span>
+                          <span className="ofs-pose-cat-count">{sysCount}</span>
+                        </button>
+
+                        <div className="ofs-pose-sys-items">
+                          {sys.categories.map((cat) => {
+                            const catActive =
+                              selectedSystem === sys.name && selectedCategory === cat.name
+                            const catCount = needle ? cat.matchCount : cat.total
+                            const catMuted = Boolean(needle && cat.matchCount === 0)
+                            return (
+                              <button
+                                key={`${sys.name}::${cat.name}`}
+                                type="button"
+                                aria-current={catActive ? 'true' : undefined}
+                                className={`ofs-pose-cat-item${catActive ? ' is-active' : ''}${catMuted ? ' is-muted' : ''}`}
+                                onClick={() => selectCategory(sys.name, cat.name)}
+                              >
+                                <span className="ofs-pose-cat-label" title={cat.name}>
+                                  {cat.name}
+                                </span>
+                                <span className="ofs-pose-cat-count">{catCount}</span>
+                              </button>
+                            )
+                          })}
                         </div>
-                      </button>
+                      </section>
                     )
                   })}
                 </div>
-              )}
+              </nav>
+            ) : null}
+
+            <div className="ofs-pose-content">
+              <div className="ofs-pose-modal-toolbar">
+                <div className="ofs-pose-search-wrap">
+                  <Icon name="search" size={14} className="ofs-pose-search-icon" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    className="ofs-pose-search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={t('studio.pose.searchPlaceholder')}
+                    aria-label={t('studio.pose.searchPlaceholder')}
+                  />
+                  {query ? (
+                    <button
+                      type="button"
+                      className="ofs-pose-search-clear"
+                      aria-label={t('studio.pose.clearSearch')}
+                      onClick={() => {
+                        setQuery('')
+                        searchInputRef.current?.focus()
+                      }}
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
+                  ) : null}
+                </div>
+
+                {selectedSystem ? (
+                  <div className="ofs-pose-active-scope">
+                    <span className="ofs-pose-scope-text">
+                      {selectedCategory
+                        ? `${selectedSystem} / ${selectedCategory}`
+                        : selectedSystem}
+                    </span>
+                    <button
+                      type="button"
+                      className="ofs-pose-scope-clear"
+                      aria-label={t('studio.pose.resetFilters')}
+                      onClick={selectAll}
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="ofs-pose-grid-wrap" ref={gridWrapRef}>
+                {loading && !catalog ? (
+                  <div
+                    className="ofs-pose-grid"
+                    aria-busy="true"
+                    aria-label={t('studio.pose.loading')}
+                  >
+                    {Array.from({ length: SKELETON_COUNT }).map((_, index) => (
+                      <div key={index} className="ofs-pose-card is-skeleton" aria-hidden="true">
+                        <div className="ofs-pose-card-thumb" />
+                        <div className="ofs-pose-card-meta">
+                          <span className="ofs-pose-card-name" />
+                          <span className="ofs-pose-card-cat" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : error && !catalog ? (
+                  <div className="ofs-pose-empty is-error">
+                    <p>{error}</p>
+                    <button type="button" className="ofs-pose-empty-btn" onClick={retryLoad}>
+                      {t('studio.pose.retry')}
+                    </button>
+                  </div>
+                ) : groups.length === 0 ? (
+                  <div className="ofs-pose-empty">
+                    <p>{t('studio.pose.noMatch')}</p>
+                    {hasFilter ? (
+                      <button type="button" className="ofs-pose-empty-btn" onClick={resetFilters}>
+                        {t('studio.pose.resetFilters')}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="ofs-pose-grid">
+                    {groups.map((group) => {
+                      const active = Boolean(
+                        selectedPoseId && group.angles.some((item) => item.id === selectedPoseId),
+                      )
+                      return (
+                        <button
+                          key={group.key}
+                          type="button"
+                          className={`ofs-pose-card${active ? ' is-active' : ''}`}
+                          disabled={busy}
+                          onClick={() => openGroupDetail(group)}
+                        >
+                          <div className="ofs-pose-card-thumb">
+                            <PoseImage id={group.defaultId} kind="thumb" alt={group.name} />
+                            {active ? (
+                              <span className="ofs-pose-card-check" aria-hidden="true">
+                                <Icon name="check" size={11} />
+                              </span>
+                            ) : null}
+                            <span className="ofs-pose-card-badge">{group.angles.length}</span>
+                          </div>
+                          <div className="ofs-pose-card-meta">
+                            <span className="ofs-pose-card-name" title={group.name}>
+                              {group.name}
+                            </span>
+                            <span className="ofs-pose-card-cat">
+                              {selectedCategory ? group.number : group.category}
+                            </span>
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
-          </>
+          </div>
         )}
 
         <footer className="ofs-pose-modal-foot">
