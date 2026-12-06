@@ -40,7 +40,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   const log = createLogger({ scope: 'app' })
   const deps = createRuntimeDeps({ ctx, config, extra, log })
   const {
-    appConfig, appVersion, backendSummaries, colabLogin, defaultPreset, eventBus, eventsWatcher,
+    appConfig, appVersion, backendSummaries, colabLogin, defaultPreset, eventBus, eventsWatcher, workspaceDbManager,
     hardwareProbe, imageModelCatalog, kaggleLogin, localGpuSetup, localModels,
     localSession, localWorkshop, loras, probes, queue, remoteSession,
     runtimeEnvironment, session, settings, statePayload, telemetry, toolRegistry,
@@ -89,6 +89,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
 
   const dispose = () => {
     eventsWatcher?.dispose?.()
+    workspaceDbManager?.close?.()
     eventBus.closeAll()
     telemetry.dispose()
     queue.dispose()

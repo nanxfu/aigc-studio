@@ -48,6 +48,7 @@ const hostGroup = [
   'local-gpu-stability.mjs',
   'standalone-server.mjs',
   'events-sse.mjs',
+  'workspace-db.mjs',
   'llm-client.mjs',
   'llm-models.mjs',
   'inspirations.mjs',

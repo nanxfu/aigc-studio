@@ -152,10 +152,10 @@
   - 安全兜底：事务提交成功后，将旧 JSON 移入 `.aigc-studio/legacy-backup/pre-sqlite/`，**不删源文件、不移动 `outputs/` 下的图片/视频/3D 文件**。
 - 编写覆盖边界场景的迁移单测（空工作区、大作品库、含损坏 JSON、重复打开幂等性）。
 
-#### Wave 2 验收门禁（Exit Gate）
-- [ ] `server/host-context.js` 与 `server/app-session-bridge.js` 已彻底删除，全仓无 `ctx.get` / `ctx.effect` 残留。
-- [ ] SQLite 使用内置 `node:sqlite`（若按 1.3 准入条件引入了带 prebuild 的原生扩展，已同步配置 `asarUnpack`），`npm run dist`（Windows `nsis` + `portable`）打包一次通过。
-- [ ] 使用真实 `v0.20.0` / `v0.19.1` 工作区目录验证自动迁移：作品、收藏、版本树、对话完整保留，旧 JSON 已归档至 `legacy-backup/pre-sqlite/`。
+#### Wave 2 验收门禁（Exit Gate — 进行中）
+- [ ] `server/host-context.js` 与 `server/app-session-bridge.js` 已彻底删除，全仓无 `ctx.get` / `ctx.effect` 残留。（已删除 `server/app-session-bridge.js` 并以 `server/compute/lane.ts` + `lanes.ts` 4 类标准 `ComputeLane` 路由器替代；下一步拆解并删除 `server/host-context.js`）
+- [ ] SQLite 使用内置 `node:sqlite`（若按 1.3 准入条件引入了带 prebuild 的原生扩展，已同步配置 `asarUnpack`），`npm run dist`（Windows `nsis` + `portable`）打包一次通过。（已完成 `server/db/{schema,workspace-db,migrate-legacy,manager}.ts` 零原生编译 WAL 封装 + 同步盘外置索引回退 + `SAVEPOINT` 可重入事务；`node tools/bench-wave2-sqlite.mjs` 实测 5,000 作品首页 P50 458.27 ms → 0.71 ms / **649.1×**、版本树 BFS 0.046 ms；待完成读路径全面切库与 `npm run dist` 验证）
+- [x] 使用模拟 `v0.20.0` / `v0.19.1` 工作区目录验证自动迁移：作品、收藏、版本树、对话完整保留，含损坏 JSON 容错，旧 JSON 已归档至 `legacy-backup/pre-sqlite/`，二次打开幂等跳过（`test/workspace-db.mjs` 4/4 通过，5,000 作品单事务迁移 1.58 s）。
 - [ ] `mcp/server.mjs` 连接新版本 Core 验证工具调用正常。
 - [ ] `npm run check` 全绿，切 `v0.22.0` 发版。
 

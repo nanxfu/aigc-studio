@@ -39,7 +39,8 @@ import { createSettingsStore } from './settings.js'
 import { createTelemetry } from './telemetry.js'
 import { createTraceLedger } from './traces.js'
 import { createUpdateChecker } from './update-check.js'
-import { createSessionBridge } from './app-session-bridge.js'
+import { createComputeLaneRouter } from './compute/lanes.ts'
+import { WorkspaceDbManager } from './db/manager.ts'
 
 export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLogger({ scope: 'app' }) } = {}) {
   const workspaceManager = extra.workspaceManager ?? null
@@ -272,7 +273,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
   })
   // User controls follow the selected source. Execution uses a fixed manager per GPU lane.
   const selectedSession = () => settings.current().provider === 'local-gpu' ? localSession : remoteSession
-  const session = createSessionBridge({
+  const session = createComputeLaneRouter({
     getRemote: () => remoteSession,
     getLocal: () => localSession,
     selectedSession,
@@ -328,6 +329,15 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
 
   const eventBus = createEventBus()
   const eventsWatcher = createEventsWatcher({ eventBus, session, queue })
+  const workspaceDbManager = new WorkspaceDbManager({ dataDir: appConfig?.root, logger: log })
+  const initialWorkspaceDir = workspaceManager?.current?.() || workspaceManager?.snapshot?.()?.current || ''
+  if (initialWorkspaceDir) {
+    try {
+      workspaceDbManager.open(initialWorkspaceDir)
+    } catch (error) {
+      log.warn(`workspace_db_open_failed dir=${initialWorkspaceDir} detail=${String(error?.message ?? error)}`)
+    }
+  }
 
   // 两条切换入口（/api/workspace 与 /api/app-settings 的 workspace 字段）共用同一条事务链：
   // 忙碌判定、队列重绑、设置重读、日志重绑与 runtime.json 更新必须原子完成。
@@ -342,6 +352,13 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
           fileLog = installFileLog(ctx)
         },
         publishWorkspace: async (nextWorkspace) => {
+          if (nextWorkspace) {
+            try {
+              workspaceDbManager.switchWorkspace(nextWorkspace)
+            } catch (error) {
+              log.warn(`workspace_db_switch_failed dir=${nextWorkspace} detail=${String(error?.message ?? error)}`)
+            }
+          }
           if (typeof extra.onWorkspaceChanged === 'function') {
             await extra.onWorkspaceChanged(nextWorkspace)
           }
@@ -745,7 +762,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     kaggleLogin, kaggleTransport, localGpuSetup, localModels, localSession,
     localWorkshop, log, loras, probes, queue, remoteSession, runtimeEnvironment,
     selectedSession, session, settings, statePayload, telemetry, toolRegistry,
-    trackTelemetry, traces, onTrace, updateChecker, updateOwner, workspaceManager, workspaceSwitcher,
+    trackTelemetry, traces, onTrace, updateChecker, updateOwner, workspaceDbManager, workspaceManager, workspaceSwitcher,
     workspaceView, llm,
   }
 }
