@@ -227,19 +227,20 @@ export function styleLoraCompatibility(lora, preset, provider, mode = 'fast') {
   if (p && STYLE_LORA_UNSUPPORTED_PROVIDERS.includes(p)) return { ok: false, reason: 'provider' }
 
   const builtin = styleLoraById(lora.id)
+  const pending = customLoraPendingReason(lora)
+  if (pending === 'incomplete') {
+    return { ok: false, reason: 'incomplete' }
+  }
+
   const actualFamily = loraFamilyOf(preset)
   const expectedFamily = builtin ? (builtin.family || 'flux2') : String(lora.family || '').trim().toLowerCase()
   if (expectedFamily && actualFamily && expectedFamily !== actualFamily) {
     return { ok: false, reason: 'family', expectedFamily, actualFamily }
   }
 
-  const pending = customLoraPendingReason(lora)
   if (pending === 'needs_download') {
     if (p && p !== 'local-gpu') return { ok: false, reason: 'local' }
     return { ok: false, reason: 'needs_download' }
-  }
-  if (pending === 'incomplete') {
-    return { ok: false, reason: 'incomplete' }
   }
 
   if (!normalizeLoraSpec(lora).ok) return { ok: false, reason: 'invalid' }

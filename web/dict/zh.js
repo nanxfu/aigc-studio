@@ -21,7 +21,8 @@ export const zh = {
   'studio.mesh3d.autoCutoutWillRun': '提交前将在本机运行 rmbg-1.4 去背，首次使用需下载模型。',
   'studio.mesh3d.autoCutoutOffHint': '已关闭：源图必须是带透明背景的 RGBA PNG。',
   'studio.mesh3d.autoCutoutRunning': '正在本机去除背景…',
-  'studio.mesh3d.autoCutoutFailed': '自动去背失败。请检查本机模型，或改用工坊「抹除背景」后的作品。',
+  'studio.mesh3d.autoCutoutFailed':
+    '自动去背失败。请检查本机模型，或改用工坊「抹除背景」后的作品。',
   'studio.mesh3d.alphaReady': '源图已是透明背景，可直接提交。',
   'studio.mesh3d.badgePbr': 'PBR 贴图',
   'studio.mesh3d.badgeGeometry': '几何白模',
@@ -30,21 +31,27 @@ export const zh = {
   'studio.mesh3d.triangles': '三角面',
   'studio.mesh3d.cloudBorrow': '3D 任务将使用 {provider} · {profile}',
   'studio.mesh3d.cloudConfigure': '配置云端 GPU',
-  'studio.mesh3d.gateHint': '当前云端节点不满足该模型的 PBR 能力；可切换节点或改选 Hunyuan3D 2mini。',
+  'studio.mesh3d.gateHint':
+    '当前云端节点不满足该模型的 PBR 能力；可切换节点或改选 Hunyuan3D 2mini。',
   'studio.mesh3d.description': '从透明背景单物体图生成 3D 资产（白模或 24GB+ PBR 贴图模型）。',
   'studio.mesh3d.model': '3D 模型',
   'studio.mesh3d.faces': '目标三角面',
   'studio.mesh3d.estimate': '预计约 1–2 分钟；首次需下载约 3.82 GB 权重，另计等待时间。',
-  'studio.mesh3d.estimatePbr': '需 24 GB+ GPU 与 aigc-worker-3d:devel 容器；首次需下载约 14.9 GB 权重。',
-  'studio.mesh3d.pbrUnsupported': '当前云端节点仅支持几何白模，请切换到 24GB+ 3d-devel 容器或改用 Hunyuan3D 2mini。',
+  'studio.mesh3d.estimatePbr':
+    '需 24 GB+ GPU 与 aigc-worker-3d:devel 容器；首次需下载约 14.9 GB 权重。',
+  'studio.mesh3d.pbrUnsupported':
+    '当前云端节点仅支持几何白模，请切换到 24GB+ 3d-devel 容器或改用 Hunyuan3D 2mini。',
   'studio.mesh3d.license': '模型许可：仅限非商用。',
   'studio.mesh3d.licenseMitAuxiliary': 'TRELLIS.2 主模型为 MIT；DINOv3 辅助权重受其独立许可约束。',
   'studio.mesh3d.experimental': '实验版',
-  'studio.mesh3d.estimateTrellis2': '512 分辨率 · 2K 贴图。需支持 TRELLIS.2 的 24GB+ GPU Worker；首次下载约 11 GB 权重。',
-  'studio.mesh3d.modelUnsupported': '当前云端节点未提供所选模型。请连接支持该模型的 Worker，或选择节点已有模型。',
+  'studio.mesh3d.estimateTrellis2':
+    '512 分辨率 · 2K 贴图。需支持 TRELLIS.2 的 24GB+ GPU Worker；首次下载约 11 GB 权重。',
+  'studio.mesh3d.modelUnsupported':
+    '当前云端节点未提供所选模型。请连接支持该模型的 Worker，或选择节点已有模型。',
   'studio.mesh3d.cloudRequired': '请配置可用的云端 GPU；3D 任务会自动借用最近可用的节点。',
   'studio.mesh3d.selectImage': '先选择一张单物体图片。',
-  'studio.mesh3d.alphaRequired': '图片需要透明背景。开启「自动去除背景」，或先使用工坊「抹除背景」再选择去背作品。',
+  'studio.mesh3d.alphaRequired':
+    '图片需要透明背景。开启「自动去除背景」，或先使用工坊「抹除背景」再选择去背作品。',
   'studio.mesh3d.alphaEmpty': '图片几乎全透明，没有可生成的主体；请换一张不透明或带前景的图。',
   'studio.mesh3d.tooSmall': '图片长边至少需要 256 像素。',
   'studio.mesh3d.submitting': '正在提交…',
@@ -66,15 +73,19 @@ export const zh = {
   'studio.mesh3d.reset': '复位',
   'studio.mesh3d.export': '导出 GLB',
   'studio.mesh3d.stats': '{triangles} 三角面 · {materials} 材质',
-  'studio.precision.prepareFirst': '所选本机挡位尚未下载，请在顶栏模型卡或「设置 → 本机模型」下载。',
-  'studio.style.crossModelInline': '当前 LoRA 与「{model}」或所选挡位不兼容。请选择匹配模型，或仅为这次重绘移除 LoRA。',
+  'studio.precision.prepareFirst':
+    '所选本机挡位尚未下载，请在顶栏模型卡或「设置 → 本机模型」下载。',
+  'studio.style.crossModelInline':
+    '当前 LoRA 与「{model}」或所选挡位不兼容。请选择匹配模型，或仅为这次重绘移除 LoRA。',
   'studio.style.removeForEdit': '本次不使用 LoRA',
   'studio.style.invalidSelection': '当前 LoRA 尚未导入或与所选模型不兼容，请检查风格设置。',
   'studio.precision.prepareLocal': '准备所选本机挡位',
   'studio.precision.localReady': '所选挡位已就绪，可开始生成。',
   'studio.precision.localShared': '按需下载；已校验的 VAE 和文本编码器自动复用。',
-  'studio.precision.localQualityNote': '质量挡使用 20–50 步。核显或内存紧张时可能等待较久，可释放内存后挂机精修。',
+  'studio.precision.localQualityNote':
+    '质量挡使用 20–50 步。核显或内存紧张时可能等待较久，可释放内存后挂机精修。',
   'studio.style.source': 'LoRA 来源',
+  'studio.style.remoteUrl': '远端链接',
   'studio.style.localFile': '本地文件',
   'studio.style.localPath': '.safetensors 文件路径',
   'studio.style.chooseFile': '选择文件',
@@ -83,7 +94,8 @@ export const zh = {
   'studio.style.imported': '已导入，可移动原文件；适用于导入时的底座和挡位。',
   'studio.style.importFailed': '导入失败，请检查文件后重试。',
   'studio.style.localOnly': '本地文件仅用于本机 GPU；适用底座和挡位取当前选择。',
-  'studio.style.crossModel': '当前 LoRA 与「{model}」或所选挡位不兼容。继续此次重绘并移除工具中的 LoRA？左栏选择会保留。',
+  'studio.style.crossModel':
+    '当前 LoRA 与「{model}」或所选挡位不兼容。继续此次重绘并移除工具中的 LoRA？左栏选择会保留。',
   'onboarding.reopen.title': '初次设置',
   'onboarding.reopen.description': '重新查看助手和出图设置。',
   'onboarding.reopen.action': '打开设置向导',
@@ -93,11 +105,13 @@ export const zh = {
   'onboarding.step.connect': '助手设置',
   'onboarding.step.create': '开始使用',
   'onboarding.discover.title': '先看一遍，\n再开始出图。',
-  'onboarding.discover.description': '先看看工作台如何处理描述、调整画面，再选择一条适合你的出图方式。',
+  'onboarding.discover.description':
+    '先看看工作台如何处理描述、调整画面，再选择一条适合你的出图方式。',
   'onboarding.discover.action': '继续',
   'onboarding.step.compute': '接通算力',
   'onboarding.compute.title': '选择一条出图方式，\n之后随时可以更换。',
-  'onboarding.compute.description': '可以用本机、云端，或已有的生图服务。作品会保存在本机，不需要一次配置所有选项。',
+  'onboarding.compute.description':
+    '可以用本机、云端，或已有的生图服务。作品会保存在本机，不需要一次配置所有选项。',
   'onboarding.compute.choose': '选择一条出图路径',
   'onboarding.compute.other': '我已有生图 API',
   'onboarding.compute.onlyOne': '显卡、模型和高级参数先用默认值，需要时再改。',
@@ -117,28 +131,36 @@ export const zh = {
   'onboarding.path.kaggle.title': 'Kaggle',
   'onboarding.path.kaggle.description': '使用平台 GPU 额度，适合先尝试云端创作。',
   'onboarding.path.kaggle.setupTitle': '登录一次，接通 Kaggle。',
-  'onboarding.path.kaggle.setupDescription': '在浏览器中授权账号即可。请先在 Kaggle 完成手机号验证，GPU 额度以账号实际情况为准。',
+  'onboarding.path.kaggle.setupDescription':
+    '在浏览器中授权账号即可。请先在 Kaggle 完成手机号验证，GPU 额度以账号实际情况为准。',
   'onboarding.path.kaggle.login': '在浏览器中登录 Kaggle',
-  'onboarding.path.kaggle.defaults': '默认 2×T4、SDXL Lightning；空闲 30 分钟释放实例。首次生成会准备云端环境。',
+  'onboarding.path.kaggle.defaults':
+    '默认 2×T4、SDXL Lightning；空闲 30 分钟释放实例。首次生成会准备云端环境。',
   'onboarding.path.colab.title': 'Google Colab',
   'onboarding.path.colab.description': '使用 Google 账号与 Colab 算力，适合已有额度的用户。',
   'onboarding.path.colab.setupTitle': '用 Google 账号连接 Colab。',
-  'onboarding.path.colab.setupDescription': '只需完成浏览器授权。可用 GPU 和额度由你的 Colab 账号与平台分配决定。',
+  'onboarding.path.colab.setupDescription':
+    '只需完成浏览器授权。可用 GPU 和额度由你的 Colab 账号与平台分配决定。',
   'onboarding.path.colab.login': '在浏览器中授权 Google',
-  'onboarding.path.colab.defaults': '先用 T4 与 SDXL Lightning。需要更大的模型时，再调整 GPU；现在不启动实例。',
+  'onboarding.path.colab.defaults':
+    '先用 T4 与 SDXL Lightning。需要更大的模型时，再调整 GPU；现在不启动实例。',
   'onboarding.path.local-gpu.title': '本机 GPU',
   'onboarding.path.local-gpu.description': '使用自己的电脑，自动检测并准备运行环境。',
   'onboarding.path.local-gpu.setupTitle': '让你的电脑成为工作室。',
-  'onboarding.path.local-gpu.setupDescription': '先检查设备是否支持，再下载所需运行环境和模型。下载可能需要一些时间，可以留到稍后。',
+  'onboarding.path.local-gpu.setupDescription':
+    '先检查设备是否支持，再下载所需运行环境和模型。下载可能需要一些时间，可以留到稍后。',
   'onboarding.path.local-gpu.prepare': '检测并准备本机环境',
-  'onboarding.path.local-gpu.defaults': '无需先填写程序或模型路径。准备完成后再接入，硬件不适合时也可以选择云端。',
+  'onboarding.path.local-gpu.defaults':
+    '无需先填写程序或模型路径。准备完成后再接入，硬件不适合时也可以选择云端。',
   'onboarding.path.cloud-api.title': '生图 API',
   'onboarding.path.cloud-api.setupTitle': '接入你已有的生图服务。',
-  'onboarding.path.cloud-api.setupDescription': '只填写一家的 API Key。模型列表会在工作台汇总，额度与费用以服务商为准。',
+  'onboarding.path.cloud-api.setupDescription':
+    '只填写一家的 API Key。模型列表会在工作台汇总，额度与费用以服务商为准。',
   'onboarding.features': '选择要演示的助手能力',
   'onboarding.feature.translate.title': '翻译画面描述',
   'onboarding.feature.translate.description': '用中文写下画面，再转换成英文。',
-  'onboarding.feature.translate.caption': '保留原意，少花一点时间处理中英文。也可以直接使用原来的描述。',
+  'onboarding.feature.translate.caption':
+    '保留原意，少花一点时间处理中英文。也可以直接使用原来的描述。',
   'onboarding.feature.polish.title': '整理画面描述',
   'onboarding.feature.polish.description': '整理英文描述，选择调整方向，再对比前后版本。',
   'onboarding.feature.polish.caption': '先看前后差异，再决定哪些细节要留下。',
@@ -146,12 +168,14 @@ export const zh = {
   'onboarding.feature.agent.description': '根据需求和参考图整理方案，确认后再执行。',
   'onboarding.feature.agent.caption': '把想法整理成可执行的步骤；真正出图还需要可用的出图方式。',
   'onboarding.connect.title': '需要时，\n再接入助手。',
-  'onboarding.connect.description': '这一步可以跳过。接入文字模型后，可以使用翻译、整理和创作助手；不接入也能直接用参数面板。',
+  'onboarding.connect.description':
+    '这一步可以跳过。接入文字模型后，可以使用翻译、整理和创作助手；不接入也能直接用参数面板。',
   'onboarding.connect.asideTitle': '接入后可以使用',
   'onboarding.connect.asideNote': '不接入文字模型，也能使用参数面板、模型目录和本地工作区。',
   'onboarding.connect.action': '保存并继续',
   'onboarding.connect.later': '稍后配置',
-  'onboarding.connect.keyHelp': 'API Key 是调用模型的凭据，在所选服务商的开发者平台创建。调用额度和费用由服务商决定。',
+  'onboarding.connect.keyHelp':
+    'API Key 是调用模型的凭据，在所选服务商的开发者平台创建。调用额度和费用由服务商决定。',
   'onboarding.connect.privacy': '密钥保存在本机应用凭据中；调用模型时会发送到你配置的服务商。',
   'onboarding.connect.keyRequired': '请填写所选服务商的 API Key，再保存配置。',
   'onboarding.connect.modelRequired': '请填写模型名称，或从模型列表选择一个模型。',
@@ -164,9 +188,11 @@ export const zh = {
   'onboarding.create.later': '助手可以稍后配置',
   'onboarding.create.laterHint': '进入「设置 → 创作助手」补充配置后即可使用。',
   'onboarding.create.computeTitle': '还需要一条出图方式。',
-  'onboarding.create.computeDescription': '文字模型负责整理需求，图片由下面的出图方式生成。选择一项继续设置。',
+  'onboarding.create.computeDescription':
+    '文字模型负责整理需求，图片由下面的出图方式生成。选择一项继续设置。',
   'onboarding.create.firstTitle': '从第一张图开始。',
-  'onboarding.create.firstDescription': '在参数面板写下画面，或让创作助手整理方案。确认参数后即可生成，作品会自动保存在本机工作区。',
+  'onboarding.create.firstDescription':
+    '在参数面板写下画面，或让创作助手整理方案。确认参数后即可生成，作品会自动保存在本机工作区。',
   'onboarding.create.readyNote': 'HF Token、参考图、更多模型和高级参数，等你需要时再配置。',
   'onboarding.create.workflowTitle': '在工作台里这样开始',
   'onboarding.create.workflowStep1': '写下画面，或让助手整理方案',
@@ -198,21 +224,25 @@ export const zh = {
   'onboarding.demo.play': '播放演示',
   'onboarding.demo.replay': '重新播放演示',
   'onboarding.demo.translate.input': '雨后的东京街头，霓虹灯倒映在路面上。',
-  'onboarding.demo.translate.output': 'A Tokyo street after the rain, neon lights reflected on the wet pavement.',
+  'onboarding.demo.translate.output':
+    'A Tokyo street after the rain, neon lights reflected on the wet pavement.',
   'onboarding.demo.translate.action': '翻译成英文',
   'onboarding.demo.translate.note': '原意保留，英文提示词准备就绪',
   'onboarding.demo.polish.input': '一只毛绒小熊猫，温暖的光线。',
-  'onboarding.demo.polish.output': 'A plush red panda on a cream ceramic pedestal, soft afternoon window light, detailed fuzzy fabric, close-up composition and a gently blurred background.',
+  'onboarding.demo.polish.output':
+    'A plush red panda on a cream ceramic pedestal, soft afternoon window light, detailed fuzzy fabric, close-up composition and a gently blurred background.',
   'onboarding.demo.polish.action': '润色描述',
   'onboarding.demo.polish.note': '补充光线、材质与构图，可继续修改',
   'onboarding.demo.agent.input': '帮我做一张毛绒小熊猫，暖光，方形构图。',
-  'onboarding.demo.agent.output': '建议使用 SDXL Lightning，保留暖光和毛绒细节。我已整理好提示词与方形画幅，请确认这份方案。',
+  'onboarding.demo.agent.output':
+    '建议使用 SDXL Lightning，保留暖光和毛绒细节。我已整理好提示词与方形画幅，请确认这份方案。',
   'onboarding.demo.dimension.light': '光影 · 柔和侧光',
   'onboarding.demo.dimension.material': '材质 · 毛绒纹理',
   'onboarding.demo.dimension.composition': '构图 · 主体近景',
   'onboarding.demo.dimension.mood': '氛围 · 温暖日常',
   'onboarding.demo.polish.merge': '合并选中方向，再对比原稿',
-  'onboarding.demo.polish.merged': 'Close-up of a plush red panda on a cream ceramic pedestal, warm afternoon light from the side, soft shadows revealing detailed fuzzy fabric, shallow depth of field with a gently blurred background.',
+  'onboarding.demo.polish.merged':
+    'Close-up of a plush red panda on a cream ceramic pedestal, warm afternoon light from the side, soft shadows revealing detailed fuzzy fabric, shallow depth of field with a gently blurred background.',
   'onboarding.demo.agent.confirm': '按这个方案继续',
   'onboarding.demo.agent.try': '点击「按这个方案继续」，继续这个示例。',
   'onboarding.demo.agent.queue': '确认后提交到出图服务',
@@ -323,20 +353,25 @@ export const zh = {
   'session.hint.ready.private-worker': '已连接私有 Worker，可以直接生成。',
   'session.hint.warming': '正在安装运行环境并加载模型权重，通常需要几分钟；完成后即可连续出图。',
   'session.hint.warming.private-worker': '私有 Worker 正在加载模型，完成后即可连续出图。',
-  'session.hint.stopping': '正在结束会话；若任务仍在排队，可能需要在 Kaggle 网页上停止对应 Kernel。',
+  'session.hint.stopping':
+    '正在结束会话；若任务仍在排队，可能需要在 Kaggle 网页上停止对应 Kernel。',
   'session.hint.stopping.colab': '正在结束会话；Colab 实例释放后不再计费。',
   'session.hint.stopping.private-worker': '正在断开与私有 Worker 的连接；Worker 进程仍在远端运行。',
   'session.hint.asleep': '会话已结束；点「唤醒」可以重新开始。',
   'session.hint.asleep.private-worker': '已断开私有 Worker；点「连接」可以按设置里的地址重新连接。',
   'session.hint.absent.private-worker': '尚未连接私有 Worker；点「连接」按设置里的地址建立连接。',
-  'session.hint.error.private-worker': '与私有 Worker 的连接失败；请检查地址、Token、协议版本与网络后重试。',
+  'session.hint.error.private-worker':
+    '与私有 Worker 的连接失败；请检查地址、Token、协议版本与网络后重试。',
   'session.hint.provisioning.salad': '正在查询 Salad 实时显卡与账户配额。',
   'session.hint.push.salad': '正在创建按秒计费的 Salad 容器；镜像拉取通常需要一到两分钟。',
   'session.hint.queue.salad': '容器已提交，正在等待节点分配与镜像下载；慢节点会自动换机。',
-  'session.hint.queueSlow.salad': '节点或镜像拉取比平时久；超过 3 分钟会自动尝试换一台机器，模型权重会在新节点重新下载。',
+  'session.hint.queueSlow.salad':
+    '节点或镜像拉取比平时久；超过 3 分钟会自动尝试换一台机器，模型权重会在新节点重新下载。',
   'session.hint.connecting.salad': 'Salad 节点已就绪，正在等待 Worker 接收请求。',
-  'session.hint.ready.salad': 'Salad Worker 已就绪；首个任务会现场下载模型权重，之后同一容器内连续出图更快。',
-  'session.hint.warming.salad': '正在加载模型；首次命中模型时会通过 hf-xet 现场下载权重，通常需要几分钟。',
+  'session.hint.ready.salad':
+    'Salad Worker 已就绪；首个任务会现场下载模型权重，之后同一容器内连续出图更快。',
+  'session.hint.warming.salad':
+    '正在加载模型；首次命中模型时会通过 hf-xet 现场下载权重，通常需要几分钟。',
   'session.hint.stopping.salad': '正在删除 Salad 容器组并结束按秒计费。',
   'session.hint.asleep.salad': 'Salad 容器已停止；重新连接会创建新容器，模型权重需要重新下载。',
   'session.hint.absent.salad': '尚未启动 Salad 容器；点「唤醒」按当前档位创建实例。',
@@ -344,10 +379,13 @@ export const zh = {
   'session.hint.provisioning.vast': '正在按预算与安全护栏查询 Vast 实时库存并挑选主机。',
   'session.hint.push.vast': '正在查询 Vast 实时库存并挑选性价比最高的主机。',
   'session.hint.queue.vast': '实例已创建，正在等待平台启动容器与分配 SSH 端口。',
-  'session.hint.queueSlow.vast': '实例启动比平时久；超过 15 分钟会自动销毁实例并提示重试，避免空烧计费。',
+  'session.hint.queueSlow.vast':
+    '实例启动比平时久；超过 15 分钟会自动销毁实例并提示重试，避免空烧计费。',
   'session.hint.connecting.vast': '实例已运行，正在通过 SSH 隧道连接 Worker。',
-  'session.hint.ready.vast': 'Vast Worker 已就绪；首个任务会现场下载模型权重，之后同一实例内连续出图更快。',
-  'session.hint.warming.vast': '正在加载模型；首次命中模型时会通过 hf-xet 现场下载权重，通常需要几分钟。',
+  'session.hint.ready.vast':
+    'Vast Worker 已就绪；首个任务会现场下载模型权重，之后同一实例内连续出图更快。',
+  'session.hint.warming.vast':
+    '正在加载模型；首次命中模型时会通过 hf-xet 现场下载权重，通常需要几分钟。',
   'session.hint.stopping.vast': '正在销毁 Vast 实例并停止计费。',
   'session.hint.asleep.vast': 'Vast 实例已销毁；重新连接会抢新机器，模型权重需要重新下载。',
   'session.hint.absent.vast': '尚未启动 Vast 实例；点「唤醒」按当前偏好与预算抢单创建。',
@@ -392,7 +430,8 @@ export const zh = {
   'session.hint.stopping.local-gpu': '正在停止本机引擎并释放显存。',
   'session.hint.asleep.local-gpu': '已停止本机 GPU 服务；点「启动」可再次拉起。',
   'session.hint.absent.local-gpu': '本机 GPU 尚未启动；点「启动」或直接生成会自动拉起。',
-  'session.hint.error.local-gpu': '本机 GPU 启动或运行异常；请检查路径配置与显存 / 内存余量后重试。',
+  'session.hint.error.local-gpu':
+    '本机 GPU 启动或运行异常；请检查路径配置与显存 / 内存余量后重试。',
   'job.status.queued': '排队中',
   'job.status.waiting-session': '等待云端就绪',
   'job.status.running': '生成中',
@@ -470,7 +509,8 @@ export const zh = {
   'error.code.worker_unreachable': '连不上私有 Worker，请检查地址、容器、防火墙或 SSH 隧道',
   'error.code.worker_unauthorized': '私有 Worker 鉴权失败，请重新填写 Token',
   'error.code.protocol_mismatch': '私有 Worker 协议版本与客户端不一致，请升级 Worker 或客户端',
-  'error.code.capability_missing': '私有 Worker 缺少所需能力（模型加载器或工具），请换模型或升级 Worker',
+  'error.code.capability_missing':
+    '私有 Worker 缺少所需能力（模型加载器或工具），请换模型或升级 Worker',
   'error.code.local_model_missing': '本机模型或所选精度档尚未下载',
   'error.code.local_model_prepare_failed': '本机模型准备未完成，请检查网络或磁盘后重试任务',
   'error.code.session_in_use': '当前会话仍在使用中，请等待任务结束后再连接其他算力',
@@ -478,10 +518,12 @@ export const zh = {
   'error.code.cancel_unsupported': '当前本机 GPU 引擎不支持取消任务',
   'error.code.cancel_failed': '本机 GPU 引擎无法取消该任务',
   'session.state.localModelMissing': '模型待下载',
-  'studio.compute.sessionInUse': '当前会话仍在使用中。已有任务会继续执行；新来源的任务可加入队列。请等待任务结束，并关闭当前会话后再连接其他算力。',
+  'studio.compute.sessionInUse':
+    '当前会话仍在使用中。已有任务会继续执行；新来源的任务可加入队列。请等待任务结束，并关闭当前会话后再连接其他算力。',
   'studio.guidance.localModel.title': '本机模型尚未准备好',
   'studio.guidance.localModel.hint': '下载当前模型及所选精度档后，再启动或生成。',
-  'studio.compute.localGpu.toolUnsupported': '本机 GPU 暂不支持此操作，请选择支持该操作的云端算力。',
+  'studio.compute.localGpu.toolUnsupported':
+    '本机 GPU 暂不支持此操作，请选择支持该操作的云端算力。',
   'error.code.artifact_failed': '产物下载或校验失败，可重试；仍失败请查看 Worker 日志',
   // 商业生图 API（M3.5 Phase A）
   'error.code.image_api_not_configured': '尚未配置商业生图 API，请到设置填写服务商与 API Key',
@@ -493,9 +535,11 @@ export const zh = {
   'studio.preset.catalog.available': '账号可用',
   'studio.preset.catalog.unavailable': '账号不可用',
   'studio.preset.catalog.unknown': '可用性未验证',
-  'studio.preset.catalog.unavailableHint': '当前账号无法调用此模型，或模型已停用；请刷新可用状态或选择其他模型。',
+  'studio.preset.catalog.unavailableHint':
+    '当前账号无法调用此模型，或模型已停用；请刷新可用状态或选择其他模型。',
   'studio.preset.catalog.refreshFailed': '核验失败，可用性未验证；请稍后刷新。',
-  'studio.preset.catalog.accessDenied': '模型列表访问被拒绝，请检查 API Key、账号实名认证与访问权限。',
+  'studio.preset.catalog.accessDenied':
+    '模型列表访问被拒绝，请检查 API Key、账号实名认证与访问权限。',
   'error.code.image_api_rate_limited': '生图 API 触发限流，请稍后重试或降低并发',
   'error.code.image_api_insufficient_balance': '生图 API 账户余额不足，请充值或切换回免费算力',
   'error.code.image_api_unsupported': '当前生图 API 不支持该操作，请切换算力来源或模型',
@@ -565,9 +609,11 @@ export const zh = {
   'studio.compute.moreProviders': '更多：',
   'studio.compute.switchTitle': '算力来源',
   'studio.compute.unconfiguredProviderHint': '尚未配置，可切换后前往设置完成接入',
-  'studio.compute.pendingSwitchHint': '{current} 会话和已有任务继续运行；新提交的任务会使用 {next}，按队列顺序执行。',
+  'studio.compute.pendingSwitchHint':
+    '{current} 会话和已有任务继续运行；新提交的任务会使用 {next}，按队列顺序执行。',
   'studio.compute.workshopBorrowed': '任务借用 · {provider}',
-  'studio.compute.workshopBorrowedActive': '工坊或 3D 任务正在使用此 GPU 会话。可在下方查看日志或停止会话。',
+  'studio.compute.workshopBorrowedActive':
+    '工坊或 3D 任务正在使用此 GPU 会话。可在下方查看日志或停止会话。',
   'studio.compute.cloudApi.title': '商业生图 API',
   'studio.compute.cloudApi.openSettings': '配置 API Key',
   'studio.compute.cloudApi.billingTitle': '预估费用',
@@ -588,15 +634,18 @@ export const zh = {
   'studio.compute.worker.notConnected': '未连接',
   'studio.compute.worker.unconfigured': '未配置',
   'studio.compute.worker.openSettings': '配置私有 Worker',
-  'studio.compute.worker.configureHint': '请在设置 → 算力来源 → 私有 Worker 中配置地址与访问令牌，并测试连接。',
+  'studio.compute.worker.configureHint':
+    '请在设置 → 算力来源 → 私有 Worker 中配置地址与访问令牌，并测试连接。',
   'studio.compute.salad.apiKey': 'Salad 凭据',
   'studio.compute.salad.tier': '稳定性档位',
   'studio.compute.salad.openSettings': '配置 SaladCloud',
-  'studio.compute.salad.configureHint': '请在设置 → 算力来源 → SaladCloud 中填写 API Key 与组织，并测试连接。',
+  'studio.compute.salad.configureHint':
+    '请在设置 → 算力来源 → SaladCloud 中填写 API Key 与组织，并测试连接。',
   'studio.compute.vast.apiKey': 'Vast 凭据',
   'studio.compute.vast.budget': '小时预算',
   'studio.compute.vast.openSettings': '配置 Vast.ai',
-  'studio.compute.vast.configureHint': '请在设置 → 算力来源 → Vast.ai 中填写 API Key，调整偏好与预算后实时试算。',
+  'studio.compute.vast.configureHint':
+    '请在设置 → 算力来源 → Vast.ai 中填写 API Key，调整偏好与预算后实时试算。',
   'studio.compute.quota': 'Kaggle 算力（已用/总量）',
   'studio.compute.quotaTitle.kaggle': '每周额度',
   'studio.compute.quotaTitle.colab': '计算单元',
@@ -615,28 +664,47 @@ export const zh = {
   'studio.compute.colabAuthMissing': '未授权',
   'studio.compute.idleMeta': '空闲 {minutes} 分钟后自动关闭',
   'studio.compute.idleCountdown': '已空闲 {idle} 分钟 · 满 {total} 分钟自动关闭',
-  'studio.compute.idleTooltip': '云端实例默认闲置 30 分钟自动关机，以节省你每周 30 小时的 Kaggle 免费 GPU 额度。',
+  'studio.compute.idleTooltip':
+    '云端实例默认闲置 30 分钟自动关机，以节省你每周 30 小时的 Kaggle 免费 GPU 额度。',
   'studio.compute.idleTooltip.colab': '云端实例默认闲置 30 分钟自动关机，避免空耗 Colab 计算单元。',
-  'studio.compute.offlineTooltip': '云端当前未运行，不占用 Kaggle 额度；点「唤醒」或直接生成都会自动启动（排队通常几十秒，首次装载模型需要几分钟）。',
-  'studio.compute.offlineTooltip.colab': '云端当前未运行，不消耗 Colab 计算单元；点「唤醒」或直接生成都会自动启动（实例通常几十秒就绪，首次装载模型需要几分钟）。',
-  'studio.compute.asleepTooltip': '会话已结束，额度会在实例释放后归还；若启动过程被中断，对应 Kernel 可能仍在 Kaggle 运行，可到 Kaggle 网页停止。',
-  'studio.compute.asleepTooltip.colab': '会话已结束，实例释放后不再计费；若启动过程被中断，Colab 后台可能仍挂着运行时，可到 Colab 网页确认。',
-  'studio.compute.idleTooltip.private-worker': '私有 Worker 是长驻服务，断开连接不会关闭远端进程；空闲退出由 Worker 启动参数 --idle-timeout 决定。',
-  'studio.compute.offlineTooltip.private-worker': '尚未连接私有 Worker；点「连接」会按设置里的地址与 Token 建立连接，通常几秒内就绪。',
-  'studio.compute.asleepTooltip.private-worker': '已断开私有 Worker；Worker 进程仍在远端运行，点「连接」可以重新接入。',
-  'studio.compute.idleTooltip.local-gpu': '本机 GPU 仅在当前电脑运行；点击「停止」会立即关闭引擎并释放全部显存与内存。',
-  'studio.compute.offlineTooltip.local-gpu': '本机 GPU 尚未启动；点「启动」或直接提交生图都会自动拉起本地推理引擎。',
-  'studio.compute.asleepTooltip.local-gpu': '已停止本机 GPU 服务，显存已释放；点「启动」可再次拉起。',
+  'studio.compute.offlineTooltip':
+    '云端当前未运行，不占用 Kaggle 额度；点「唤醒」或直接生成都会自动启动（排队通常几十秒，首次装载模型需要几分钟）。',
+  'studio.compute.offlineTooltip.colab':
+    '云端当前未运行，不消耗 Colab 计算单元；点「唤醒」或直接生成都会自动启动（实例通常几十秒就绪，首次装载模型需要几分钟）。',
+  'studio.compute.asleepTooltip':
+    '会话已结束，额度会在实例释放后归还；若启动过程被中断，对应 Kernel 可能仍在 Kaggle 运行，可到 Kaggle 网页停止。',
+  'studio.compute.asleepTooltip.colab':
+    '会话已结束，实例释放后不再计费；若启动过程被中断，Colab 后台可能仍挂着运行时，可到 Colab 网页确认。',
+  'studio.compute.idleTooltip.private-worker':
+    '私有 Worker 是长驻服务，断开连接不会关闭远端进程；空闲退出由 Worker 启动参数 --idle-timeout 决定。',
+  'studio.compute.offlineTooltip.private-worker':
+    '尚未连接私有 Worker；点「连接」会按设置里的地址与 Token 建立连接，通常几秒内就绪。',
+  'studio.compute.asleepTooltip.private-worker':
+    '已断开私有 Worker；Worker 进程仍在远端运行，点「连接」可以重新接入。',
+  'studio.compute.idleTooltip.local-gpu':
+    '本机 GPU 仅在当前电脑运行；点击「停止」会立即关闭引擎并释放全部显存与内存。',
+  'studio.compute.offlineTooltip.local-gpu':
+    '本机 GPU 尚未启动；点「启动」或直接提交生图都会自动拉起本地推理引擎。',
+  'studio.compute.asleepTooltip.local-gpu':
+    '已停止本机 GPU 服务，显存已释放；点「启动」可再次拉起。',
   'studio.compute.idleTooltip.cloud-api': '商业生图 API 按张计费，没有空闲实例，不需要自动关机。',
-  'studio.compute.offlineTooltip.cloud-api': '请先在运行设置里填写对应服务商的 API Key，填入后即可直接生图。',
-  'studio.compute.asleepTooltip.cloud-api': '商业生图 API 无需保持远端会话，填好 API Key 即可随时调用。',
-  'studio.compute.idleTooltip.salad': 'Salad 容器按秒计费；没有请求时请点「停止容器」，应用退出时也会尽力删除容器组。',
-  'studio.compute.offlineTooltip.salad': 'Salad 容器未运行，不产生费用；点「唤醒」或直接生成会按当前档位创建容器。',
-  'studio.compute.asleepTooltip.salad': 'Salad 容器已停止；被抢占或重新连接后，模型权重会重新下载。',
-  'studio.compute.idleTooltip.vast': 'Vast 实例按小时/秒计费；没有请求时请点「停止实例」，应用退出时也会尽力销毁实例。',
-  'studio.compute.offlineTooltip.vast': 'Vast 实例未运行，不产生费用；点「唤醒」或直接生成会按当前偏好与预算抢单创建。',
+  'studio.compute.offlineTooltip.cloud-api':
+    '请先在运行设置里填写对应服务商的 API Key，填入后即可直接生图。',
+  'studio.compute.asleepTooltip.cloud-api':
+    '商业生图 API 无需保持远端会话，填好 API Key 即可随时调用。',
+  'studio.compute.idleTooltip.salad':
+    'Salad 容器按秒计费；没有请求时请点「停止容器」，应用退出时也会尽力删除容器组。',
+  'studio.compute.offlineTooltip.salad':
+    'Salad 容器未运行，不产生费用；点「唤醒」或直接生成会按当前档位创建容器。',
+  'studio.compute.asleepTooltip.salad':
+    'Salad 容器已停止；被抢占或重新连接后，模型权重会重新下载。',
+  'studio.compute.idleTooltip.vast':
+    'Vast 实例按小时/秒计费；没有请求时请点「停止实例」，应用退出时也会尽力销毁实例。',
+  'studio.compute.offlineTooltip.vast':
+    'Vast 实例未运行，不产生费用；点「唤醒」或直接生成会按当前偏好与预算抢单创建。',
   'studio.compute.asleepTooltip.vast': 'Vast 实例已销毁；被抢占或重新连接后，模型权重会重新下载。',
-  'studio.compute.vast.billingHint': '实例按小时/秒计费，模型下载与空闲也计费；停止或退出时会尽力销毁实例，但请到 Vast 控制台确认没有残留。',
+  'studio.compute.vast.billingHint':
+    '实例按小时/秒计费，模型下载与空闲也计费；停止或退出时会尽力销毁实例，但请到 Vast 控制台确认没有残留。',
   'studio.compute.errorTooltip': '云端会话没有就绪；具体原因见下方提示，可查看运行日志后重试。',
   'studio.compute.speedLine': '云端模型实测：单张约',
   'studio.compute.authTooltip': 'Kaggle 账号必须完成手机号绑定，未绑定的账号无法使用 GPU。',
@@ -742,7 +810,8 @@ export const zh = {
   'studio.preset.providerOnly': '仅 {provider}',
   'studio.preset.providerBlocked': '当前算力来源 {provider} 不支持此模型。请切换至 {needed}。',
   'studio.preset.gated': '需 HF 授权',
-  'studio.preset.gatedHint': '该模型是 Hugging Face 受限仓库：请先在模型页同意许可，再到设置中填写有访问权限的 HF Token。',
+  'studio.preset.gatedHint':
+    '该模型是 Hugging Face 受限仓库：请先在模型页同意许可，再到设置中填写有访问权限的 HF Token。',
   'studio.preset.providerName.kaggle': 'Kaggle',
   'studio.preset.providerName.colab': 'Colab',
   'studio.preset.providerName.private-worker': '私有 Worker',
@@ -761,7 +830,8 @@ export const zh = {
   'studio.preset.semanticEditShort': '语义编辑 · 非蒙版',
   'studio.preset.outpaintCapableShort': '支持扩图',
   'studio.preset.editRequiredBadge': '仅文生图（当前有参考图/重绘）',
-  'studio.preset.needEditModel': '当前画布包含参考图或局部重绘蒙版，「{model}」仅支持纯文生图；请改选支持参考图/编辑的模型。',
+  'studio.preset.needEditModel':
+    '当前画布包含参考图或局部重绘蒙版，「{model}」仅支持纯文生图；请改选支持参考图/编辑的模型。',
   'studio.preset.switchToSelfHosted': '改用开源自部署模型',
   'studio.preset.videoSpec': '{duration} 秒 · {resolution}',
   'studio.preset.videoFixed': '固定 5 秒',
@@ -800,7 +870,8 @@ export const zh = {
   'studio.preset.localVramShort': '当前显存不足，建议切换云端',
   'studio.preset.localNeedDownload': '「{model}」需先下载 {size} 本机权重。',
   'studio.preset.localDownloadBusy': '正在下载「{model}」，请等待完成或取消后再下载其他模型。',
-  'studio.preset.localNeedSetup': '{model} 未配置本机模型文件。请在本机 GPU 设置中配置；当前显存预算为 {vram} GB。',
+  'studio.preset.localNeedSetup':
+    '{model} 未配置本机模型文件。请在本机 GPU 设置中配置；当前显存预算为 {vram} GB。',
   'studio.preset.modalityLabel': '创作类型',
   'studio.preset.mediaBadge.video': '视频',
   'studio.preset.mediaBadge.mesh3d': '3D',
@@ -812,14 +883,18 @@ export const zh = {
   'studio.preset.needProviderBadge': '需 {provider}',
   'studio.preset.unavailableGroup': '其他算力可用',
   'studio.preset.experimentalBadge': '实验',
-  'studio.preset.experimentalHint': '实验接入模型：尚未完成全量实机基线验收，参数与显存占用可能随版本调整。',
+  'studio.preset.experimentalHint':
+    '实验接入模型：尚未完成全量实机基线验收，参数与显存占用可能随版本调整。',
   'studio.preset.experimentalGroup': '实验模型',
   'studio.preset.showExperimental': '显示实验模型',
   'studio.preset.switchAndConfigure': '切换至 {provider} 并配置',
   'studio.preset.needVendorKey': '使用 {model} 需要先配置 {vendor} 的 API Key。',
-  'studio.preset.needLocalGpuSwitch': '「{model}」仅用于本机运行。如需使用，请先在设置中配置本地引擎与模型文件并切换到本机 GPU。',
-  'studio.preset.needColabSwitch': '「{model}」需要大显存云端运行。请在设置中完成 Google 授权并切换到 Colab。',
-  'studio.preset.needWorkerSwitch': '「{model}」需要切换到私有 Worker，请先在设置中配置连接地址与访问令牌。',
+  'studio.preset.needLocalGpuSwitch':
+    '「{model}」仅用于本机运行。如需使用，请先在设置中配置本地引擎与模型文件并切换到本机 GPU。',
+  'studio.preset.needColabSwitch':
+    '「{model}」需要大显存云端运行。请在设置中完成 Google 授权并切换到 Colab。',
+  'studio.preset.needWorkerSwitch':
+    '「{model}」需要切换到私有 Worker，请先在设置中配置连接地址与访问令牌。',
   'studio.preset.needProviderSwitch': '使用 {model} 需要将算力来源切换到 {provider}。',
   'studio.preset.needCloudSwitch': '使用 {model}（{vendor}）需要切换到商业生图 API。',
   'studio.preset.autoSwitchedProvider': '已自动切换算力来源至 {provider}，并选用 {model}',
@@ -837,8 +912,10 @@ export const zh = {
   'studio.preset.previewFoot': '统一提示词与固定种子的实测样例',
   'studio.prompt': '提示词',
   'studio.promptPlaceholder': '描述画面内容，Ctrl+Enter 生成',
-  'studio.promptTooltip': '大多数模型仅按英文语料训练（标有「中英双语」的模型支持直接写中文）。输入中文给仅英文模型时会出现提示，可点「英译」一键翻译。',
-  'studio.prompt.englishHint': '当前模型按英文提示词训练，中文描述可能出图偏差；可点上方「英译」直接转换。',
+  'studio.promptTooltip':
+    '大多数模型仅按英文语料训练（标有「中英双语」的模型支持直接写中文）。输入中文给仅英文模型时会出现提示，可点「英译」一键翻译。',
+  'studio.prompt.englishHint':
+    '当前模型按英文提示词训练，中文描述可能出图偏差；可点上方「英译」直接转换。',
   'studio.prompt.tagHint': '输入中文、拼音或英文前缀即可联想标准标签（如「水手服」→ serafuku）。',
   'studio.promptPlaceholderTags': '描述画面内容，输入中文即可联想标准标签 · Ctrl+Enter 生成',
   'studio.lint.fix': '修复',
@@ -848,16 +925,19 @@ export const zh = {
   'studio.lint.lexicon': '内置 {count} 个标签',
   'studio.lint.lexiconUnit': '标签词库',
   'studio.lint.atChar': '第 {pos} 个字符起',
-  'studio.clip.budgetHint': 'SDXL 文本编码器按每 {chunkSize} 个 token 分块：第 2 块之后主体绑定会变弱，核心描述建议前移。',
+  'studio.clip.budgetHint':
+    'SDXL 文本编码器按每 {chunkSize} 个 token 分块：第 2 块之后主体绑定会变弱，核心描述建议前移。',
   'studio.clip.chunkN': '{n}块',
   'studio.negative': '排除项',
   'studio.negativePlaceholder': '画面中不希望出现的元素（如模糊、文字）',
-  'studio.negativeTooltip': '画面中不希望出现的元素。仅在所选模型支持负向词且引导强度 (CFG) > 0 时可用；默认 4 步极速模型的 CFG 为 0，不适用排除项。',
+  'studio.negativeTooltip':
+    '画面中不希望出现的元素。仅在所选模型支持负向词且引导强度 (CFG) > 0 时可用；默认 4 步极速模型的 CFG 为 0，不适用排除项。',
 
   // ── 参数 ─────────────────────────────────────────────────────
   'studio.steps': '采样步数',
   'studio.stepsTooltip': '模型迭代去噪的步数；不同档位对应不同精细度与耗时。',
-  'studio.stepsFixedTooltip': '该模型为蒸馏/极速架构，步数已按最优甜点锁定；大幅增减会破坏出图或拖慢耗时。',
+  'studio.stepsFixedTooltip':
+    '该模型为蒸馏/极速架构，步数已按最优甜点锁定；大幅增减会破坏出图或拖慢耗时。',
   'studio.stepsReadout': '{steps} 步 · {tier}',
   'studio.stepsTier.fixed': '极速锁定',
   'studio.stepsTier.fast': '较快',
@@ -866,8 +946,10 @@ export const zh = {
   'studio.cfg': '引导强度',
   'studio.cfgTooltip': '数值越高越贴合提示词，过高可能产生色彩失真；请参考当前模型的默认推荐值。',
   'studio.cfgTooltipZero': '当前极速蒸馏模型推荐设为 0（不走常规 CFG，调高会拖慢并破坏出图）。',
-  'studio.cfgTooltipSweetspot': '数值越高越贴合提示词，过高易过曝失真。当前模型推荐保持在 {cfg} 附近。',
-  'studio.cfgTooltipRange': '数值越高越贴合提示词，过高易色彩失真。当前模型推荐 {min}~{max}（默认 {cfg}）。',
+  'studio.cfgTooltipSweetspot':
+    '数值越高越贴合提示词，过高易过曝失真。当前模型推荐保持在 {cfg} 附近。',
+  'studio.cfgTooltipRange':
+    '数值越高越贴合提示词，过高易色彩失真。当前模型推荐 {min}~{max}（默认 {cfg}）。',
   'studio.cfgRecRange': '推荐 {min}~{max}',
   'studio.cfgRecSingle': '推荐 {cfg}',
   'studio.seed': '随机种子',
@@ -884,7 +966,8 @@ export const zh = {
   'studio.workshop.sprite.view.frames': '逐帧预览',
   'studio.workshop.sprite.previous': '上一帧',
   'studio.workshop.sprite.next': '下一帧',
-  'studio.workshop.sprite.keyboard': '左右方向键逐帧查看，空格播放或暂停，Home / End 跳至首帧或末帧。',
+  'studio.workshop.sprite.keyboard':
+    '左右方向键逐帧查看，空格播放或暂停，Home / End 跳至首帧或末帧。',
   'studio.workshop.material.toggle': '材质预览',
   'studio.workshop.material.preview': '使用四张 PBR 贴图的材质预览',
   'studio.workshop.material.light': '拖动材质预览光源',
@@ -931,7 +1014,7 @@ export const zh = {
   'studio.form.autoText2Image': '当前预设只支持局部重绘，本次已改用 {preset} 文生图',
   'studio.form.blockedInpaintOnly': '当前预设只支持局部重绘，且没有可用的文生图预设；请切换模型。',
   // 算力来源不匹配（模型资产 providers 能力位）：明确当前 / 所需来源与模型名，不静默换模型。
-  'studio.form.blockedProvider': '「{preset}」只能运行在 {needed} 上，当前算力来源是 {provider}；请到运行设置里切换算力来源，或改用其他模型。',
+  'studio.form.blockedProvider': '「{preset}」不支持 {provider}，请切至 {needed} 或换模型',
 
   // ── 画面预览 ─────────────────────────────────────────────────
   'studio.stage.empty': '画面预览',
@@ -1065,8 +1148,10 @@ export const zh = {
   // 等待卡住（10 分钟档）顶部横幅：非错误提示，主操作换新实例重排 / 重新申请实例。
   'studio.queue.notice.title': '排队超过 {minutes} 分钟还没拿到 GPU',
   'studio.queue.notice.title.colab': '实例启动超过 {minutes} 分钟仍未就绪',
-  'studio.queue.notice.note': '多数会话推送后几十秒内就能启动；这次已经等了好几分钟，可能是这条排队卡住了。可以继续等待，也可以换新实例重排。',
-  'studio.queue.notice.note.colab': 'Colab 实例通常几十秒就能申请到；这次启动已经好几分钟，可能卡在开机或环境安装。可以继续等待，也可以重新申请一个实例。',
+  'studio.queue.notice.note':
+    '多数会话推送后几十秒内就能启动；这次已经等了好几分钟，可能是这条排队卡住了。可以继续等待，也可以换新实例重排。',
+  'studio.queue.notice.note.colab':
+    'Colab 实例通常几十秒就能申请到；这次启动已经好几分钟，可能卡在开机或环境安装。可以继续等待，也可以重新申请一个实例。',
   'studio.queue.notice.requeue': '换新实例重排',
   'studio.queue.notice.requeue.colab': '重新申请实例',
   'studio.queue.notice.wait': '继续等待',
@@ -1081,7 +1166,8 @@ export const zh = {
   'studio.logs.copied': '诊断信息已复制',
   'studio.logs.close': '关闭日志',
   'studio.logs.diag.title': '生图工作台诊断信息',
-  'studio.logs.hostNote': '云端暂无远端日志，以下为 Host 本地运行日志（已脱敏），可据此排查启动与连接问题。',
+  'studio.logs.hostNote':
+    '云端暂无远端日志，以下为 Host 本地运行日志（已脱敏），可据此排查启动与连接问题。',
 
   // ── 运行设置抽屉 ─────────────────────────────────────────────
   'studio.settings.open': '设置',
@@ -1181,7 +1267,8 @@ export const zh = {
   'settings.stats.wide.exported': '已导出 {name}',
   'settings.stats.wide.exportFailed': '导出失败',
   'settings.stats.wide.clear': '清空本地统计',
-  'settings.stats.wide.clearConfirm': '确认清空本机全部性能记录？此操作不可撤销，不影响生成的作品。',
+  'settings.stats.wide.clearConfirm':
+    '确认清空本机全部性能记录？此操作不可撤销，不影响生成的作品。',
   'settings.stats.wide.clearYes': '确认清空',
   'settings.stats.wide.clearNo': '取消',
   'settings.stats.wide.cleared': '本机性能记录已清空',
@@ -1212,7 +1299,8 @@ export const zh = {
   'settings.stats.error.unknown': '未知错误',
 
   'settings.localModels.runtimeTitle': '推理引擎与硬件加速',
-  'settings.localModels.runtimeHint': '轻量 ONNX 模型统一在独立 Web Worker 内执行，优先 WebGPU 硬件加速并自动回退 CPU WASM，不阻塞界面操作。',
+  'settings.localModels.runtimeHint':
+    '轻量 ONNX 模型统一在独立 Web Worker 内执行，优先 WebGPU 硬件加速并自动回退 CPU WASM，不阻塞界面操作。',
   'settings.localModels.runtime.probing': '探测中…',
   'settings.localModels.runtime.webgpuReady': 'WebGPU 已就绪 ({adapter})',
   'settings.localModels.runtime.wasmFallback': 'CPU WASM 兜底',
@@ -1223,7 +1311,8 @@ export const zh = {
   'settings.localModels.catalog': '模型目录',
   'settings.localModels.add': '添加模型',
   'settings.localModels.closeCatalog': '收起目录',
-  'settings.localModels.noManaged': '还没有已下载的模型。点击「添加模型」选择，或在使用对应工具时按需下载。',
+  'settings.localModels.noManaged':
+    '还没有已下载的模型。点击「添加模型」选择，或在使用对应工具时按需下载。',
   'settings.localModels.downloadFrom': '下载 {size} 起',
   'settings.localModels.versionsReady': '{ready}/{count} 个版本已下载',
   'settings.localModels.versionsAvailable': '{count} 个版本',
@@ -1238,18 +1327,23 @@ export const zh = {
   'settings.localModels.dirPlaceholder': '默认应用数据目录',
   'settings.localModels.browse': '选择目录',
   'settings.localModels.resetDir': '恢复默认',
-  'settings.localModels.dirHint': '所有端侧 ONNX 模型（视觉感知 / 本机抠图）统一存放在此处，切换工作区不会重复下载；建议放到非系统盘。',
-  'settings.localModels.overrideHint': '当前由环境变量 AIGC_STUDIO_LOCAL_MODELS_DIR 接管，界面修改已锁定。',
+  'settings.localModels.dirHint':
+    '所有端侧 ONNX 模型（视觉感知 / 本机抠图）统一存放在此处，切换工作区不会重复下载；建议放到非系统盘。',
+  'settings.localModels.overrideHint':
+    '当前由环境变量 AIGC_STUDIO_LOCAL_MODELS_DIR 接管，界面修改已锁定。',
   'settings.localModels.dirSaveFailed': '保存本机模型目录失败',
   'settings.localModels.dirLoadFailed': '读取本机模型目录失败',
   'settings.localModels.genTitle': '本机生图模型与精度',
-  'settings.localModels.genHint': '管理离线生图所需的权重与量化挡位；同系列编码器和组件自动共享复用，删除时会自动保留其余挡位共用的文件。',
+  'settings.localModels.genHint':
+    '管理离线生图所需的权重与量化挡位；同系列编码器和组件自动共享复用，删除时会自动保留其余挡位共用的文件。',
   'settings.localModels.genIncremental': '增量需 {size}（共享组件已复用）',
   'settings.localModels.genVramNeed': '建议显存 {vram} GB+',
   'settings.localModels.genVramTight': '建议显存 {vram} GB+（当前显存偏紧）',
-  'settings.localModels.genConfirmDelete': '确认清理「{model}」？仅删除不再被其他挡位复用的权重文件。',
+  'settings.localModels.genConfirmDelete':
+    '确认清理「{model}」？仅删除不再被其他挡位复用的权重文件。',
   'settings.localModels.listTitle': '按需下载模型（ONNX）',
-  'settings.localModels.listHint': '随包不带权重，首次使用时按需下载并校验 SHA-256，也可在此提前预下载、停用或清理。',
+  'settings.localModels.listHint':
+    '随包不带权重，首次使用时按需下载并校验 SHA-256，也可在此提前预下载、停用或清理。',
   'settings.localModels.status.ready': '已就绪',
   'settings.localModels.status.missing': '未下载',
   'settings.localModels.status.downloading': '下载中 {pct}%',
@@ -1285,7 +1379,8 @@ export const zh = {
   'settings.localModels.keep': '保留',
   'settings.localModels.confirmClear': '确认清理',
   'settings.localModels.builtinTitle': '随包内置算子与本机生图引擎',
-  'settings.localModels.builtinHint': '内置算子随客户端直接可用；本机生图模型在顶栏模型卡按需下载。',
+  'settings.localModels.builtinHint':
+    '内置算子随客户端直接可用；本机生图模型在顶栏模型卡按需下载。',
   'settings.localModels.engine.vtracer-wasm': 'SVG 矢量转换（VTracer）',
   'settings.localModels.engine.canvas-deterministic': '像素对齐 / 序列帧切片 / 无缝平铺',
   'settings.localModels.engine.sd-cpp-vulkan': '本地扩散生图',
@@ -1296,7 +1391,8 @@ export const zh = {
   'settings.localModels.engineStatus.planned': '规划预留',
   'settings.localModels.openLocalGpu': '前往配置本机 GPU',
   'settings.localModels.hw.title': '本机算力画像与天梯段位',
-  'settings.localModels.hw.hint': '仅本地离线探测硬件并匹配基准天梯，绝不向外部服务器上传配置；可用于预估本地生图显卡门槛。',
+  'settings.localModels.hw.hint':
+    '仅本地离线探测硬件并匹配基准天梯，绝不向外部服务器上传配置；可用于预估本地生图显卡门槛。',
   'settings.localModels.hw.simulateLabel': '模拟对比其他显卡',
   'settings.localModels.hw.useDetected': '当前本机实测设备',
   'settings.localModels.hw.probing': '探测中…',
@@ -1314,12 +1410,14 @@ export const zh = {
   'settings.localModels.hw.source.manual': '手动模拟对比',
   'settings.localModels.hw.source.unknown': '默认保守估值',
   'settings.localModels.hw.modelsTitle': '开源生图模型本地适配预估',
-  'settings.localModels.hw.modelsHint': '按这台电脑的实际算力分成「可流畅 / 勉强 / 跑不动」三档；带不动的可一键切免费云端。',
+  'settings.localModels.hw.modelsHint':
+    '按这台电脑的实际算力分成「可流畅 / 勉强 / 跑不动」三档；带不动的可一键切免费云端。',
   'settings.localModels.hw.verdict.ready': '可流畅运行',
   'settings.localModels.hw.verdict.tight': '勉强可跑',
   'settings.localModels.hw.verdict.unsupported': '跑不动',
   'settings.localModels.hw.ladderTitle': 'AI 生图算力天梯榜（含云端基准）',
-  'settings.localModels.hw.ladderHint': '以免费 Kaggle T4 为 1.0x 参照，综合显存容量与吞吐倍率排序。',
+  'settings.localModels.hw.ladderHint':
+    '以免费 Kaggle T4 为 1.0x 参照，综合显存容量与吞吐倍率排序。',
   'settings.localModels.hw.expandLadder': '展开全部 {count} 档',
   'settings.localModels.hw.collapseLadder': '收起榜单',
   'settings.localModels.hw.foldedRanks': '已折叠 #{from}–#{to}（共 {count} 档）· 点击展开',
@@ -1329,13 +1427,15 @@ export const zh = {
   'settings.update.autoCheck.label': '自动检查',
   'settings.update.autoCheck.on': '已开启',
   'settings.update.autoCheck.off': '已关闭',
-  'settings.update.autoCheck.hint': '开启后启动 10 秒检查一次，之后每 6 小时复查；只检查，不会自动下载或安装。',
+  'settings.update.autoCheck.hint':
+    '开启后启动 10 秒检查一次，之后每 6 小时复查；只检查，不会自动下载或安装。',
   'settings.update.source.label': '更新源',
   'settings.update.source.github': 'GitHub Releases',
   'settings.update.source.custom': '自定义镜像',
   'settings.update.mirror.label': '镜像地址',
   'settings.update.mirror.placeholder': 'https://mirror.example.com/aigc-studio',
-  'settings.update.mirror.hint': '镜像根目录下需要能取到 latest.yml 与安装包；只接受 https，保存后立即生效。',
+  'settings.update.mirror.hint':
+    '镜像根目录下需要能取到 latest.yml 与安装包；只接受 https，保存后立即生效。',
   'settings.update.checkNow': '立即检查',
   'settings.update.mirror.invalid': '请输入有效的 HTTPS 镜像地址。',
   'settings.update.checking': '检查中…',
@@ -1375,7 +1475,8 @@ export const zh = {
   'studio.settings.provider.change': '更换算力',
   'studio.settings.provider.current': '当前算力来源（已保存）',
   'studio.settings.providerGroup.cloud-gpu': '云端 GPU',
-  'studio.settings.providerGroup.cloud-gpu.hint': 'Kaggle / Colab 免费与订阅算力，以及 SaladCloud / Vast.ai 按需租卡',
+  'studio.settings.providerGroup.cloud-gpu.hint':
+    'Kaggle / Colab 免费与订阅算力，以及 SaladCloud / Vast.ai 按需租卡',
   'studio.settings.providerGroup.cloud-api': '云 API',
   'studio.settings.providerGroup.cloud-api.hint': '按张计费，无需排队与管理显卡',
   'studio.settings.providerGroup.private': '私有部署',
@@ -1390,7 +1491,8 @@ export const zh = {
   'studio.settings.salad.org': '组织（Org）',
   'studio.settings.salad.orgPlaceholder': '例如 aigc-studio',
   'studio.settings.salad.project': '项目（Project）',
-  'studio.settings.salad.idsHint': '组织与项目 id 只能包含小写字母、数字和连字符；项目留空时使用 default。',
+  'studio.settings.salad.idsHint':
+    '组织与项目 id 只能包含小写字母、数字和连字符；项目留空时使用 default。',
   'studio.settings.salad.apiKey': 'Salad API Key',
   'studio.settings.salad.portal': '打开 Salad 控制台',
   'studio.settings.salad.keyConfigured': 'API Key 已保存',
@@ -1402,23 +1504,31 @@ export const zh = {
   'studio.settings.salad.keyHint': 'Key 仅保存在本机加密凭据文件，不会进入设置快照或日志。',
   'studio.settings.salad.tier': '稳定性档位',
   'studio.settings.salad.tierHint': '默认推荐 medium',
-  'studio.settings.salad.tierTip': 'high 优先调度、单价最高；medium 性价比与等待平衡；low 更便宜但可能等更久；batch 最低价、抢占风险最高。被抢占后重新连接会重下模型权重。',
+  'studio.settings.salad.tierTip':
+    'high 优先调度、单价最高；medium 性价比与等待平衡；low 更便宜但可能等更久；batch 最低价、抢占风险最高。被抢占后重新连接会重下模型权重。',
   'studio.settings.salad.tier.high': '高稳定',
   'studio.settings.salad.tier.medium': '均衡',
   'studio.settings.salad.tier.low': '低价',
   'studio.settings.salad.tier.batch': '批量',
   'studio.settings.salad.recommended': '推荐',
-  'studio.settings.salad.selectedTier': '当前选择：{tier}。显卡由应用按模型显存自动选择，无需手动挑卡。',
+  'studio.settings.salad.selectedTier':
+    '当前选择：{tier}。显卡由应用按模型显存自动选择，无需手动挑卡。',
   'studio.settings.salad.billingTitle': '计费与停机提醒',
-  'studio.settings.salad.billingSummary': '运行、模型下载与空闲均按秒计费，模型无持久缓存。不用时请停止容器并确认删除成功；关闭窗口不等于停止计费。',
+  'studio.settings.salad.billingSummary':
+    '运行、模型下载与空闲均按秒计费，模型无持久缓存。不用时请停止容器并确认删除成功；关闭窗口不等于停止计费。',
   'studio.settings.salad.autoGpu': '显卡按模型显存自动选择，无需手动挑卡。',
-  'studio.settings.salad.billingMeter': '付费算力：容器实例运行期间按秒计费，生成、模型加载和空闲等待都会计入；平台分配节点、拉取容器镜像期间不计费。',
-  'studio.settings.salad.billingRate': '单价随实际显卡与稳定性档位变化，以 Salad 控制台为准。估算费用 = 小时单价 × 运行秒数 ÷ 3600；应用暂不显示实时账单或余额。',
-  'studio.settings.salad.billingDownload': '无持久模型缓存。容器启动后首次下载模型也占用计费运行时间；新建容器或节点被抢占后需重新下载，少量生成时这部分可能占主要成本。',
-  'studio.settings.salad.billingStop': '任务完成或取消后，容器仍会运行计费，本应用不对 Salad 自动空闲停机。不用时请点「停止容器」，并确认删除成功；关闭窗口不等于停止计费。',
+  'studio.settings.salad.billingMeter':
+    '付费算力：容器实例运行期间按秒计费，生成、模型加载和空闲等待都会计入；平台分配节点、拉取容器镜像期间不计费。',
+  'studio.settings.salad.billingRate':
+    '单价随实际显卡与稳定性档位变化，以 Salad 控制台为准。估算费用 = 小时单价 × 运行秒数 ÷ 3600；应用暂不显示实时账单或余额。',
+  'studio.settings.salad.billingDownload':
+    '无持久模型缓存。容器启动后首次下载模型也占用计费运行时间；新建容器或节点被抢占后需重新下载，少量生成时这部分可能占主要成本。',
+  'studio.settings.salad.billingStop':
+    '任务完成或取消后，容器仍会运行计费，本应用不对 Salad 自动空闲停机。不用时请点「停止容器」，并确认删除成功；关闭窗口不等于停止计费。',
   'studio.settings.salad.pricingLink': '查看当前价格',
   'studio.settings.salad.billingLink': '官方计费规则',
-  'studio.compute.salad.billingHint': '运行期间按秒计费，模型下载与空闲也计费。完成或取消任务后仍需手动「停止容器」；当前不显示实时账单。',
+  'studio.compute.salad.billingHint':
+    '运行期间按秒计费，模型下载与空闲也计费。完成或取消任务后仍需手动「停止容器」；当前不显示实时账单。',
   'studio.control.title': '结构控制',
   'studio.control.optional': '可选 · ControlNet Union',
   'studio.control.active': '已启用',
@@ -1427,7 +1537,8 @@ export const zh = {
   'studio.control.mode.lineart': '线稿',
   'studio.control.mode.scribble': '轻涂',
   'studio.control.mode.canny': '轮廓',
-  'studio.settings.vast.sub': '按需抢单租用市场 GPU；无持久卷，模型在首个任务命中时现场拉取，实例销毁即释放。',
+  'studio.settings.vast.sub':
+    '按需抢单租用市场 GPU；无持久卷，模型在首个任务命中时现场拉取，实例销毁即释放。',
   'studio.settings.vast.apiKey': 'Vast API Key',
   'studio.settings.vast.console': '打开 Vast 控制台',
   'studio.settings.vast.keyConfigured': 'API Key 已保存',
@@ -1437,27 +1548,32 @@ export const zh = {
   'studio.settings.vast.keyPlaceholder': '粘贴 Vast API Key',
   'studio.settings.vast.keyHint': 'Key 仅保存在本机加密凭据文件，不会进入设置快照或日志。',
   'studio.settings.vast.preference': '选机偏好',
-  'studio.settings.vast.preferenceTip': '决定综合评分里成本、冷启、算力与存储的权重；底层安全护栏（CUDA / 显存 / 流量费熔断）不可调。',
+  'studio.settings.vast.preferenceTip':
+    '决定综合评分里成本、冷启、算力与存储的权重；底层安全护栏（CUDA / 显存 / 流量费熔断）不可调。',
   'studio.settings.vast.preference.budget': '省钱优先',
   'studio.settings.vast.preference.balanced': '均衡',
   'studio.settings.vast.preference.fast': '速度优先',
   'studio.settings.vast.recommended': '推荐',
   'studio.settings.vast.sessionMode': '预计使用方式',
-  'studio.settings.vast.sessionModeTip': '决定一次性冷启与流量费如何摊入等效小时成本：短测会把下载费放大，重度连跑则更看重稳定性与磁盘费。',
+  'studio.settings.vast.sessionModeTip':
+    '决定一次性冷启与流量费如何摊入等效小时成本：短测会把下载费放大，重度连跑则更看重稳定性与磁盘费。',
   'studio.settings.vast.sessionMode.quick': '短测几张',
   'studio.settings.vast.sessionMode.standard': '常规创作',
   'studio.settings.vast.sessionMode.heavy': '重度连跑',
-  'studio.settings.vast.sessionModeHint': '短测（~20 分钟）会把一次性下载费放大近 3 倍；常规约 1 小时；重度连跑按 2.5 小时摊销。',
+  'studio.settings.vast.sessionModeHint':
+    '短测（~20 分钟）会把一次性下载费放大近 3 倍；常规约 1 小时；重度连跑按 2.5 小时摊销。',
   'studio.settings.vast.budget': '小时预算上限',
   'studio.settings.vast.budgetTip': '严格守住这个小时价上限；空池时会反推最小可命中预算。',
-  'studio.settings.vast.budgetHint': '按真实磁盘与流量费计算单次会话总账后再排序，而不是只看裸小时价。',
+  'studio.settings.vast.budgetHint':
+    '按真实磁盘与流量费计算单次会话总账后再排序，而不是只看裸小时价。',
   'studio.settings.vast.preview': '实时试算',
   'studio.settings.vast.previewing': '试算中…',
   'studio.settings.vast.scanning': '正在扫描实时库存，按预算与护栏逐台过筛…',
   'studio.settings.vast.previewHint': '只读查询 Vast 实时库存，不创建实例、不产生费用。',
   'studio.settings.vast.previewOk': '命中 {count} 台（Tier {tier}），以下按综合评分排序',
   'studio.settings.vast.previewFailed': '试算失败',
-  'studio.settings.vast.budgetSuggestion': '当前预算无命中；放宽到约 {budget}/h 可命中 {count} 台。',
+  'studio.settings.vast.budgetSuggestion':
+    '当前预算无命中；放宽到约 {budget}/h 可命中 {count} 台。',
   'studio.settings.vast.applyBudget': '把上限调到 {budget}/h',
   'studio.settings.vast.sessionCost': '单次总账',
   'studio.settings.vast.hourly': '时价',
@@ -1476,17 +1592,23 @@ export const zh = {
   'studio.settings.vast.weight.reliability': '稳定',
   'studio.settings.vast.weight.storage': '存储',
   'studio.settings.vast.billingTitle': '计费与销毁提醒',
-  'studio.settings.vast.billingSummary': '实例按小时/秒计费，模型下载与空闲均计费，无持久缓存。不用时请停止实例并确认销毁成功；关闭窗口不等于停止计费。',
-  'studio.settings.vast.billingMeter': '付费算力：实例运行期间按小时/秒计费，生成、模型加载和空闲等待都会计入。',
-  'studio.settings.vast.billingDownload': '无持久模型缓存。实例启动后首次下载模型也占用计费运行时间；新建实例或节点被回收后需重新下载，少量生成时这部分可能占主要成本。',
-  'studio.settings.vast.billingStop': '任务完成或取消后实例仍会运行计费。不用时请点「停止实例」，并到 Vast 控制台确认实例已销毁。',
-  'studio.settings.vast.billingGuard': '下载流量费、CUDA 版本、显存与慢盘等由内置安全护栏过滤；停机盘费过高的机器会在候选中标注并降分。',
+  'studio.settings.vast.billingSummary':
+    '实例按小时/秒计费，模型下载与空闲均计费，无持久缓存。不用时请停止实例并确认销毁成功；关闭窗口不等于停止计费。',
+  'studio.settings.vast.billingMeter':
+    '付费算力：实例运行期间按小时/秒计费，生成、模型加载和空闲等待都会计入。',
+  'studio.settings.vast.billingDownload':
+    '无持久模型缓存。实例启动后首次下载模型也占用计费运行时间；新建实例或节点被回收后需重新下载，少量生成时这部分可能占主要成本。',
+  'studio.settings.vast.billingStop':
+    '任务完成或取消后实例仍会运行计费。不用时请点「停止实例」，并到 Vast 控制台确认实例已销毁。',
+  'studio.settings.vast.billingGuard':
+    '下载流量费、CUDA 版本、显存与慢盘等由内置安全护栏过滤；停机盘费过高的机器会在候选中标注并降分。',
   'studio.settings.vast.billingLink': '官方计费规则',
   'studio.control.mode.depth': '深度图',
   'studio.control.hint.lineart': '适合干净线稿：自动识别纸边并反色为黑底白线。',
   'studio.control.hint.scribble': '适合草图与色块：保留笔触走向，自动处理明暗。',
   'studio.control.hint.canny': '适合照片与实拍：提取边缘轮廓，不能反色。',
-  'studio.control.hint.depth': '直接使用 3D 摆姿软件导出的深度图（白近黑远，连续灰阶）。默认不反相；黑近白远的 Z-buffer 可手动勾选反相。',
+  'studio.control.hint.depth':
+    '直接使用 3D 摆姿软件导出的深度图（白近黑远，连续灰阶）。默认不反相；黑近白远的 Z-buffer 可手动勾选反相。',
   'studio.control.upload': '上传控制图',
   'studio.control.processing': '处理中…',
   'studio.control.previewAlt': '结构控制预览',
@@ -1498,7 +1620,8 @@ export const zh = {
   'studio.control.invertDepth': '反相（近黑远白）',
   'studio.control.strength': '控制强度',
   'studio.control.end': '结束步数',
-  'studio.control.weightHint': '首次使用会下载约 2.5 GB 的 ControlNet Union 权重，只在启用结构控制时加载。',
+  'studio.control.weightHint':
+    '首次使用会下载约 2.5 GB 的 ControlNet Union 权重，只在启用结构控制时加载。',
   'studio.pose.title': '人物姿势',
   'studio.pose.optional': '可选 · 姿势库',
   'studio.pose.pick': '选择姿势',
@@ -1531,12 +1654,22 @@ export const zh = {
   'studio.pose.usePose': '使用此姿势（{angle}）',
   'studio.pose.enginePreparing': '正在准备姿势引擎…',
   'studio.pose.engineFailed': '姿势引擎准备失败，请稍后重试。',
+  'studio.pose.browseAllCount': '全部 {total} 组',
+  'studio.pose.carouselLabel': '精选人物姿势卡片轮播',
+  'studio.pose.prevPoses': '上一组姿势',
+  'studio.pose.nextPoses': '下一组姿势',
+  'studio.pose.moreLabel': '全部姿势',
+  'studio.pose.totalGroups': '{total} 组',
+  'studio.pose.inspectAngles': '视角大图',
+  'studio.pose.retry': '重新加载',
+  'studio.pose.activeTileTitle': '已选：{name}（{angle}），再次点击可取消',
   'studio.settings.salad.probe': '测试连接',
   'studio.settings.salad.probing': '测试中…',
   'studio.settings.salad.probeHint': '只读校验 API Key / 组织 / 项目，不会创建容器。',
   'studio.settings.salad.probeOk': '已连接 {org} / {project} · 容器副本 {used}/{total}',
   'studio.settings.salad.probeFailed': '连接失败',
-  'studio.settings.salad.scopeNote': '应用会在停止容器或退出时尝试删除容器组，下次启动会补清理。若断网、异常退出或删除失败，请到 Salad 控制台确认并停止或删除残留容器，避免继续计费。',
+  'studio.settings.salad.scopeNote':
+    '应用会在停止容器或退出时尝试删除容器组，下次启动会补清理。若断网、异常退出或删除失败，请到 Salad 控制台确认并停止或删除残留容器，避免继续计费。',
   'studio.settings.localGpu.title': '本机 GPU',
   'studio.settings.localGpu.gpuUnknown': '尚未检测显卡',
   'studio.settings.localGpu.vramBudget': '建议分配显存 {vram} GB',
@@ -1547,7 +1680,8 @@ export const zh = {
   'studio.settings.localGpu.engineMissing': '需准备轻量推理引擎（约 30 MB）',
   'studio.settings.localGpu.manageModels': '管理本机模型与精度',
   'studio.settings.localGpu.engineSetupTitle': '准备本机推理引擎',
-  'studio.settings.localGpu.engineSetupHint': '安装包已内置基础引擎；检测到适配显卡时会自动准备加速版本。',
+  'studio.settings.localGpu.engineSetupHint':
+    '安装包已内置基础引擎；检测到适配显卡时会自动准备加速版本。',
   'studio.settings.localGpu.engineSetupStart': '准备引擎',
   'studio.settings.localGpu.detectResult': '检测到 {gpu}（建议分配显存 {vram} GB · {support}）',
   'studio.settings.localGpu.detectSupportFallback': '可按显存选择轻量模型',
@@ -1574,8 +1708,10 @@ export const zh = {
   'studio.settings.localGpu.setupTitle': '首次使用本机 GPU',
   'studio.settings.localGpu.setupRetryTitle': '准备未完成',
   'studio.settings.localGpu.setupSwitchTitle': '模型已就绪',
-  'studio.settings.localGpu.setupHint': '将准备约 3.2 GB 的模型文件。校验完成后连接；文件保存在本机，可随时取消。',
-  'studio.settings.localGpu.setupDisk': '本机 GPU 下载约 {required} GB；模型磁盘目前可用 {free} GB。文件只保存在本机。',
+  'studio.settings.localGpu.setupHint':
+    '将准备约 3.2 GB 的模型文件。校验完成后连接；文件保存在本机，可随时取消。',
+  'studio.settings.localGpu.setupDisk':
+    '本机 GPU 下载约 {required} GB；模型磁盘目前可用 {free} GB。文件只保存在本机。',
   'studio.settings.localGpu.setupStart': '下载并启用',
   'studio.settings.localGpu.setupRetry': '重试准备',
   'studio.settings.localGpu.setupConnect': '切换并连接本机 GPU',
@@ -1583,8 +1719,10 @@ export const zh = {
   'studio.settings.localGpu.setupProgress': '推理引擎下载进度',
   'studio.settings.localGpu.setupConnecting': '正在连接本机 GPU…',
   'studio.settings.localGpu.setupReady': '模型已就绪，正在连接本机 GPU…',
-  'studio.settings.localGpu.setupSwitchHint': '模型已就绪。切换会结束当前算力会话；确认后再连接本机 GPU。',
-  'studio.settings.localGpu.setupUnavailable': '当前系统暂不支持自动准备推理引擎，请使用 Windows x64 安装包。',
+  'studio.settings.localGpu.setupSwitchHint':
+    '模型已就绪。切换会结束当前算力会话；确认后再连接本机 GPU。',
+  'studio.settings.localGpu.setupUnavailable':
+    '当前系统暂不支持自动准备推理引擎，请使用 Windows x64 安装包。',
   'studio.settings.localGpu.setupFailed': '本机 GPU 配置保存失败。',
   'studio.settings.localGpu.connectFailed': '模型已准备好，但启动失败；请检查详情并重试。',
   'studio.settings.localGpu.connectTimeout': '本机 GPU 启动超时，请检查 GPU 驱动和设备占用后重试。',
@@ -1595,10 +1733,13 @@ export const zh = {
   'studio.settings.localGpu.setupPhase.saving': '正在保存配置…',
   'studio.settings.localGpu.openHardware': '查看硬件适配',
   'studio.settings.localGpu.saveFailed': '保存本机 GPU 配置失败',
-  'studio.cloudApi.toolBlocked': '商业 API 不支持像素蒙版重绘：请切换到开源自部署模型；高清放大可直接用本机端侧。',
-  'studio.cloudApi.outpaintLocked': '当前商业 API 模型不支持在线扩图：请改用 ModelScope · FLUX.2 Klein 4B。',
+  'studio.cloudApi.toolBlocked':
+    '商业 API 不支持像素蒙版重绘：请切换到开源自部署模型；高清放大可直接用本机端侧。',
+  'studio.cloudApi.outpaintLocked':
+    '当前商业 API 模型不支持在线扩图：请改用 ModelScope · FLUX.2 Klein 4B。',
   'studio.settings.cloudApi.sub': '按张计费，不占用会话与队列。',
-  'studio.settings.cloudApi.sub.modelscope': '魔搭 API-Inference：按魔粒体系扣减（每日登录赠短期魔粒），免部署、不占用算力会话。',
+  'studio.settings.cloudApi.sub.modelscope':
+    '魔搭 API-Inference：按魔粒体系扣减（每日登录赠短期魔粒），免部署、不占用算力会话。',
   'studio.settings.cloudApi.vendor': '服务商',
   'studio.settings.cloudApi.capabilities': '支持的功能与计费方式',
   'studio.settings.cloudApi.vendorName.siliconflow': '硅基流动',
@@ -1618,7 +1759,8 @@ export const zh = {
   'studio.settings.cloudApi.baseUrlHide': '收起',
   'studio.settings.cloudApi.defaultEndpoint': '默认端点',
   'studio.settings.cloudApi.baseUrlPlaceholder': 'https://api.example.com/v1',
-  'studio.settings.cloudApi.baseUrlRequired': '自定义端点必须填写 OpenAI 兼容的 Base URL（https）。',
+  'studio.settings.cloudApi.baseUrlRequired':
+    '自定义端点必须填写 OpenAI 兼容的 Base URL（https）。',
   'studio.settings.cloudApi.baseUrlHint': '留空使用服务商默认端点；自建网关可填写 https 地址。',
   'studio.settings.cloudApi.apiKey': 'API Key',
   'studio.settings.cloudApi.getKeyLink': '获取 Key ↗',
@@ -1629,15 +1771,22 @@ export const zh = {
   'studio.settings.cloudApi.clearPending': '保存后清除该服务商的 Key',
   'studio.settings.cloudApi.keyHint': 'Key 加密保存在本机。',
   'studio.settings.cloudApi.cost': '约 ¥{cost}/张',
-  'studio.settings.cloudApi.scopeNote': '支持文生图与参考图语义编辑；高清放大可直接走本机端侧，像素蒙版重绘需切回开源自部署模型。',
-  'studio.settings.cloudApi.scopeNote.modelscope': '魔搭支持文生图、参考图语义编辑与 FLUX.2 Klein 绿边画布扩图（受单并发与魔粒额度约束）；高清放大走本机端侧，像素蒙版重绘需切回开源自部署模型。',
-  'studio.settings.provider.switchHint': '保存后，下一次生成会自动结束当前的 {current} 会话，改用 {next} 启动；正在运行的任务不会被打断。',
-  'studio.settings.worker.sub': '连接远程自有机器、局域网服务，或 Vast.ai / RunPod 等运行的统一 Worker 容器；连接前可先测试。',
+  'studio.settings.cloudApi.scopeNote':
+    '支持文生图与参考图语义编辑；高清放大可直接走本机端侧，像素蒙版重绘需切回开源自部署模型。',
+  'studio.settings.cloudApi.scopeNote.modelscope':
+    '魔搭支持文生图、参考图语义编辑与 FLUX.2 Klein 绿边画布扩图（受单并发与魔粒额度约束）；高清放大走本机端侧，像素蒙版重绘需切回开源自部署模型。',
+  'studio.settings.provider.switchHint':
+    '保存后，下一次生成会自动结束当前的 {current} 会话，改用 {next} 启动；正在运行的任务不会被打断。',
+  'studio.settings.worker.sub':
+    '连接远程自有机器、局域网服务，或 Vast.ai / RunPod 等运行的统一 Worker 容器；连接前可先测试。',
   'studio.settings.worker.deployment': '部署与模型下载说明',
-  'studio.settings.worker.modelSourceHint': '国内自部署（含魔搭 DSW / EAS / AutoDL）启动 Worker 时，可加 --model-source modelscope 或设置环境变量 AIGC_MODEL_SOURCE=modelscope 走魔搭拉取权重。',
+  'studio.settings.worker.modelSourceHint':
+    '国内自部署（含魔搭 DSW / EAS / AutoDL）启动 Worker 时，可加 --model-source modelscope 或设置环境变量 AIGC_MODEL_SOURCE=modelscope 走魔搭拉取权重。',
   'studio.settings.worker.endpoint.label': 'Worker 地址',
-  'studio.settings.worker.endpoint.placeholder': 'https://gpu.example.com:8765 或 http://127.0.0.1:8765',
-  'studio.settings.worker.endpoint.hint': '非本机地址必须使用 https://；内网机器建议走 SSH 隧道后填 127.0.0.1。',
+  'studio.settings.worker.endpoint.placeholder':
+    'https://gpu.example.com:8765 或 http://127.0.0.1:8765',
+  'studio.settings.worker.endpoint.hint':
+    '非本机地址必须使用 https://；内网机器建议走 SSH 隧道后填 127.0.0.1。',
   'studio.settings.worker.token.label': '访问令牌',
   'studio.settings.worker.token.saved': '已保存',
   'studio.settings.worker.token.clear': '清除 Token',
@@ -1660,7 +1809,8 @@ export const zh = {
   'studio.settings.colabGpu.G4': 'G4 24GB',
   'studio.settings.colabHighRam.label': '高内存机型',
   'studio.settings.colabHighRam.included': 'L4 自带高内存机型。',
-  'studio.settings.colabHighRam.hint': '仅对 T4 / A100 / G4 生效；L4 只有高内存机型，勾选会被忽略。',
+  'studio.settings.colabHighRam.hint':
+    '仅对 T4 / A100 / G4 生效；L4 只有高内存机型，勾选会被忽略。',
   'studio.settings.colabAuth.label': 'Google / Colab 授权',
   'studio.settings.colabAuth.account': 'Google 账号',
   'studio.settings.colabAuth.ready': '已授权（{email}）',
@@ -1692,7 +1842,8 @@ export const zh = {
   'studio.settings.kaggleTransport.label': 'Kaggle 访问方式',
   'studio.settings.kaggleTransport.option.direct': '直连 Kaggle（默认，免安装 CLI）',
   'studio.settings.kaggleTransport.option.cli': '本机 kaggle CLI（兼容）',
-  'studio.settings.kaggleTransport.directHint': '直连模式不需要安装 kaggle CLI；登录凭据写入 {path}。切换在下次唤醒或下次环境检查时生效。',
+  'studio.settings.kaggleTransport.directHint':
+    '直连模式不需要安装 kaggle CLI；登录凭据写入 {path}。切换在下次唤醒或下次环境检查时生效。',
   'studio.settings.section.download': '模型下载与限流防护',
   'studio.settings.hfToken.label': 'HuggingFace Token',
   'studio.settings.hfToken.placeholder': '粘贴 Token 可避免匿名限流',
@@ -1707,18 +1858,24 @@ export const zh = {
   'studio.settings.modelSource.option.huggingface': 'HuggingFace（官方）',
   'studio.settings.modelSource.option.hf-mirror': 'HF 镜像（hf-mirror）',
   'studio.settings.modelSource.option.modelscope': '魔搭（ModelScope）',
-  'studio.settings.modelSource.hint': '海外节点（Kaggle / Colab）推荐保持 HuggingFace；国内自部署容器可选 HF 镜像或魔搭 ModelScope（缺失自动回退）。',
+  'studio.settings.modelSource.hint':
+    '海外节点（Kaggle / Colab）推荐保持 HuggingFace；国内自部署容器可选 HF 镜像或魔搭 ModelScope（缺失自动回退）。',
   'studio.settings.advanced.toggle': '高级配置',
-  'studio.settings.advanced.colabHint': 'Kaggle 专属项（访问方式、预挂载 Dataset、GPU 加速器）只在算力来源为 Kaggle 时显示；切换回 Kaggle 后原有设置仍然保留。',
+  'studio.settings.advanced.colabHint':
+    'Kaggle 专属项（访问方式、预挂载 Dataset、GPU 加速器）只在算力来源为 Kaggle 时显示；切换回 Kaggle 后原有设置仍然保留。',
   'studio.settings.dataset.label': '预挂载 Kaggle Dataset',
   'studio.settings.dataset.placeholder': '每行一个，如 username/my-dataset',
   'studio.settings.dataset.hint': '每行一个 owner/dataset，最多 {max} 行。',
   'studio.settings.localModels.label': '本地模型目录映射',
-  'studio.settings.localModels.placeholder': '每行一个，如 stabilityai/stable-diffusion-xl-base-1.0=/kaggle/input/sdxl',
-  'studio.settings.localModels.placeholder.colab': '每行一个，如 stabilityai/stable-diffusion-xl-base-1.0=/content/models/sdxl',
-  'studio.settings.localModels.hint': '每行一条 repo=容器路径；repo 是 HuggingFace 模型 ID，路径以 / 开头。',
+  'studio.settings.localModels.placeholder':
+    '每行一个，如 stabilityai/stable-diffusion-xl-base-1.0=/kaggle/input/sdxl',
+  'studio.settings.localModels.placeholder.colab':
+    '每行一个，如 stabilityai/stable-diffusion-xl-base-1.0=/content/models/sdxl',
+  'studio.settings.localModels.hint':
+    '每行一条 repo=容器路径；repo 是 HuggingFace 模型 ID，路径以 / 开头。',
   'studio.settings.localModels.errorFormat': '第 {line} 行：缺少 =，格式应为 repo=容器路径',
-  'studio.settings.localModels.errorRepo': '第 {line} 行：repo 应为 owner/name 形式的 HuggingFace 模型 ID',
+  'studio.settings.localModels.errorRepo':
+    '第 {line} 行：repo 应为 owner/name 形式的 HuggingFace 模型 ID',
   'studio.settings.localModels.errorPath': '第 {line} 行：容器路径不能为空且应以 / 开头',
   'studio.settings.localModels.errorTooLong': '第 {line} 行：这一行过长',
   'studio.settings.localModels.errorTooMany': '第 {line} 行：最多只接受 {max} 项',
@@ -1787,10 +1944,12 @@ export const zh = {
   'settings.ui.theme.dark': '深色',
   'settings.ui.theme.system': '跟随系统',
   'settings.ui.telemetry.label': '匿名使用统计',
-  'settings.ui.telemetry.inactive': '统计已在当前构建设置中停用，开关更改需在支持统计的构建中生效。',
+  'settings.ui.telemetry.inactive':
+    '统计已在当前构建设置中停用，开关更改需在支持统计的构建中生效。',
   'settings.ui.telemetry.on': '已开启',
   'settings.ui.telemetry.off': '已关闭',
-  'settings.ui.telemetry.hint': '仅上报版本、算力类型、功能使用次数与脱敏错误码；绝不收集提示词、图片、本地路径或密钥。',
+  'settings.ui.telemetry.hint':
+    '仅上报版本、算力类型、功能使用次数与脱敏错误码；绝不收集提示词、图片、本地路径或密钥。',
   'topbar.workspace.current': '当前工作区',
   'topbar.workspace.recent': '最近打开',
   'topbar.workspace.none': '未选择工作区',
@@ -1874,23 +2033,27 @@ export const zh = {
   'studio.guidance.closed.title': '云端已关闭，任务没有执行',
   'studio.guidance.auth.title': 'Kaggle 账号缺少手机号绑定或凭据不可用',
   'studio.guidance.auth.action': '打开 Kaggle 设置',
-  'studio.guidance.auth.credentialHint': 'kaggle auth login 会把 OAuth 凭据写入 {path}（含 refresh_token，过期可自动续期）；也可使用 Kaggle 网页生成的 API Token 保存为 {token}；旧版 CLI 仍兼容 {legacy}。',
+  'studio.guidance.auth.credentialHint':
+    'kaggle auth login 会把 OAuth 凭据写入 {path}（含 refresh_token，过期可自动续期）；也可使用 Kaggle 网页生成的 API Token 保存为 {token}；旧版 CLI 仍兼容 {legacy}。',
   'studio.guidance.auth.copyLogin': '复制登录命令',
   'studio.guidance.auth.copied': '已复制登录命令',
   'studio.guidance.auth.directTitle': 'Kaggle 账号未登录或凭据不可用',
-  'studio.guidance.auth.directHint': '直接访问 Kaggle 不需要安装 kaggle CLI；登录成功后凭据写入 {path}，可随时重新发起。',
+  'studio.guidance.auth.directHint':
+    '直接访问 Kaggle 不需要安装 kaggle CLI；登录成功后凭据写入 {path}，可随时重新发起。',
   'studio.guidance.auth.loginAction': '在浏览器中登录 Kaggle',
   'studio.guidance.auth.colabTitle': 'Google / Colab 账号未授权或凭据已失效',
   'studio.guidance.auth.colabHint': '点击下方按钮完成 Google OAuth 授权，凭据保存在本地 {path}。',
   'studio.guidance.auth.colabAction': '在浏览器中登录 Google / Colab',
-  'studio.guidance.auth.colabWaitingManual': '浏览器没有自动打开？复制下面的授权链接在浏览器完成授权，然后把跳转后的 http://localhost:... 完整地址或授权码粘贴到下方。',
+  'studio.guidance.auth.colabWaitingManual':
+    '浏览器没有自动打开？复制下面的授权链接在浏览器完成授权，然后把跳转后的 http://localhost:... 完整地址或授权码粘贴到下方。',
   'studio.guidance.auth.colabCodePlaceholder': '粘贴回调地址（http://localhost:...）或授权码',
   'studio.guidance.auth.colabRetryWake': '重新唤醒云端',
   'studio.guidance.auth.colabDone': 'Google / Colab 授权成功',
   'studio.guidance.auth.colabDoneWithUser': 'Google / Colab 授权成功：{username}',
   'studio.guidance.auth.retry': '重新发起登录',
   'studio.guidance.auth.waiting': '正在等待浏览器完成授权…',
-  'studio.guidance.auth.waitingManual': '浏览器没有自动打开？复制下面的授权链接，在浏览器中完成授权后把授权码粘贴到下面。',
+  'studio.guidance.auth.waitingManual':
+    '浏览器没有自动打开？复制下面的授权链接，在浏览器中完成授权后把授权码粘贴到下面。',
   'studio.guidance.auth.cancel': '取消登录',
   'studio.guidance.auth.cancelled': '已取消登录，可重新发起。',
   'studio.guidance.auth.loginDone': 'Kaggle 登录成功',
@@ -1916,16 +2079,20 @@ export const zh = {
   'studio.guidance.gpu.title': '云端没有拿到 GPU',
   'studio.guidance.gpu.action': '打开 Kaggle 账户设置',
   'studio.guidance.gpu.action.colab': '换一档 Colab GPU',
-  'studio.guidance.gpu.hint': '请确认 Kaggle 账号已完成手机号验证，并在账户设置中启用 GPU 加速器，然后重新唤醒云端。',
-  'studio.guidance.gpu.hint.colab': '当前 Google 账号没有这张显卡的配额（免费档一般只有 T4）。到「设置 → 云端算力」换一档显卡，或确认 Colab 订阅后再唤醒云端。',
+  'studio.guidance.gpu.hint':
+    '请确认 Kaggle 账号已完成手机号验证，并在账户设置中启用 GPU 加速器，然后重新唤醒云端。',
+  'studio.guidance.gpu.hint.colab':
+    '当前 Google 账号没有这张显卡的配额（免费档一般只有 T4）。到「设置 → 云端算力」换一档显卡，或确认 Colab 订阅后再唤醒云端。',
   'studio.guidance.gated.title': '这个模型需要 Hugging Face 授权',
   'studio.guidance.gated.titleModel': '「{preset}」需要 Hugging Face 授权',
   'studio.guidance.gated.action': '打开模型页同意许可',
   'studio.guidance.gated.token': '填写 HF Token',
-  'studio.guidance.gated.hint': '受限模型（gated）需要先登录 Hugging Face、在模型页同意许可，再到「设置 → 云端算力」填写有该仓库访问权限的 Token。两步都完成后才能真正加载权重。',
+  'studio.guidance.gated.hint':
+    '受限模型（gated）需要先登录 Hugging Face、在模型页同意许可，再到「设置 → 云端算力」填写有该仓库访问权限的 Token。两步都完成后才能真正加载权重。',
   'studio.guidance.cli.title': '本地没有检测到 Kaggle 命令行',
   'studio.guidance.cli.action': '重新检查环境',
-  'studio.guidance.cli.pathHint': 'Windows 用户安装后若仍提示找不到命令，请确认 Python Scripts 目录已加入系统 PATH，并重启 AIGC Studio。',
+  'studio.guidance.cli.pathHint':
+    'Windows 用户安装后若仍提示找不到命令，请确认 Python Scripts 目录已加入系统 PATH，并重启 AIGC Studio。',
   'studio.guidance.generic.title': '生成没有成功',
   'studio.guidance.timeout.title': '远端结果尚未确认',
   'studio.queue.status.partial': '已保留 {done}/{total} 张 · 本批未完成',
@@ -1934,20 +2101,27 @@ export const zh = {
   'studio.guidance.session.title.private-worker': '私有 Worker 连接失败',
   'studio.guidance.session.title.local-gpu': '本机 GPU 启动失败',
   'studio.guidance.session.title.cloud-api': '商业生图 API 调用失败',
-  'studio.guidance.session.cloudApiHint': '请检查设置里的服务商、模型与 API Key；余额不足时先充值，或切换回 Kaggle / 私有 Worker。',
+  'studio.guidance.session.cloudApiHint':
+    '请检查设置里的服务商、模型与 API Key；余额不足时先充值，或切换回 Kaggle / 私有 Worker。',
   'studio.guidance.sleep.action.cloud-api': '重新连接',
-  'studio.guidance.session.workerHint': '请检查 Worker 进程、地址、Token、协议版本与 SSH 隧道；修复后点「重新连接」。',
+  'studio.guidance.session.workerHint':
+    '请检查 Worker 进程、地址、Token、协议版本与 SSH 隧道；修复后点「重新连接」。',
   'studio.guidance.protocolMismatch.title': '远端 Worker 协议版本过旧，需要升级',
-  'studio.guidance.protocolMismatch.hint': '当前客户端与私有 Worker 的协议主版本不兼容。请在远端 GPU 主机执行下方命令升级并重启 Worker，随后点「重新连接」。',
+  'studio.guidance.protocolMismatch.hint':
+    '当前客户端与私有 Worker 的协议主版本不兼容。请在远端 GPU 主机执行下方命令升级并重启 Worker，随后点「重新连接」。',
   'studio.guidance.protocolMismatch.copy': '复制升级命令',
   'studio.guidance.protocolMismatch.copied': '已复制 Worker 升级命令',
-  'studio.guidance.session.localGpuHint': '请检查本机引擎、已下载模型与显存 / 内存占用，可在「设置 → 生图算力 → 本机 GPU」重新检测后重试。',
-  'studio.guidance.session.colabHint': 'Colab 申请可能受该档 GPU 容量或旧实例状态影响。可直接重试、换一档 Colab GPU，或打开 Colab 网页查看活跃会话。',
+  'studio.guidance.session.localGpuHint':
+    '请检查本机引擎、已下载模型与显存 / 内存占用，可在「设置 → 生图算力 → 本机 GPU」重新检测后重试。',
+  'studio.guidance.session.colabHint':
+    'Colab 申请可能受该档 GPU 容量或旧实例状态影响。可直接重试、换一档 Colab GPU，或打开 Colab 网页查看活跃会话。',
   'studio.guidance.session.openColab': '打开 Colab',
   'studio.guidance.queueTimeout.requeue': '换新实例重排',
   'studio.guidance.queueTimeout.requeue.colab': '重新申请实例',
-  'studio.guidance.queueTimeout.hint': '排队 45 分钟仍未拿到 GPU，这次排队已经卡住。换新实例重排会删除这条排不上的 Kernel 并重新推送一个新实例，等待中的任务会继续等新会话。',
-  'studio.guidance.queueTimeout.hint.colab': '等待远端实例 45 分钟仍未就绪。重新申请会释放当前实例并新建一个，等待中的任务会继续等新会话。',
+  'studio.guidance.queueTimeout.hint':
+    '排队 45 分钟仍未拿到 GPU，这次排队已经卡住。换新实例重排会删除这条排不上的 Kernel 并重新推送一个新实例，等待中的任务会继续等新会话。',
+  'studio.guidance.queueTimeout.hint.colab':
+    '等待远端实例 45 分钟仍未就绪。重新申请会释放当前实例并新建一个，等待中的任务会继续等新会话。',
   'studio.guidance.network.title': '连不上本地服务',
   'studio.guidance.network.action': '重试',
   'studio.guidance.other.title': '操作没有完成',
@@ -2015,7 +2189,8 @@ export const zh = {
   'studio.inspire.4.label': '3D 萌系',
   'studio.inspire.5': '晨光下的晶莹露珠与叶片叶脉，极细腻微距摄影，梦幻光斑光晕',
   'studio.inspire.5.label': '微距自然',
-  'studio.inspire.video1': '一只折纸小船在微光荷塘水面随涟漪缓缓漂流，镜头低角度缓推，水面倒影柔和晃动',
+  'studio.inspire.video1':
+    '一只折纸小船在微光荷塘水面随涟漪缓缓漂流，镜头低角度缓推，水面倒影柔和晃动',
   'studio.inspire.video1.label': '纸船涟漪',
   'studio.inspire.video2': '雨夜霓虹街道，行人撑伞走过反光柏油路，镜头匀速横向跟拍，电影级浅景深',
   'studio.inspire.video2.label': '雨夜跟拍',
@@ -2025,7 +2200,8 @@ export const zh = {
   'studio.enhance.thinking': '正在润色…',
   'studio.enhance.local': '模型不可用，以下为通用建议',
   'studio.enhance.unavailable': '润色请求失败，请检查模型设置或稍后再试',
-  'studio.enhance.contentFilter': '当前文本模型触发了内容审查，可改用 Ollama / OpenRouter 无审查模型，或直接手写英文提示词生成',
+  'studio.enhance.contentFilter':
+    '当前文本模型触发了内容审查，可改用 Ollama / OpenRouter 无审查模型，或直接手写英文提示词生成',
   'studio.enhance.unconfiguredTitle': '尚未配置创作助手模型',
   'studio.enhance.unconfiguredBody': '配置大模型后，即可按当前绘图模型风格自动润色提示词或英译。',
   'studio.enhance.goSettings': '前往设置',
@@ -2060,8 +2236,10 @@ export const zh = {
   'studio.precision': '精度',
   'studio.precisionAuto': '自动',
   'studio.precisionTooltip': '云端使用全精度模型；本机可选择量化精度，减少下载体积与显存占用。',
-  'studio.precisionTooltip.local': 'Q4 下载更小、占用更少显存；Q8 保留更多细节。极速或质量由左侧出图档位控制。',
-  'studio.precisionHint.compactSalad': '下载约 {size} GB · Salad 冷启约 5–30 分钟（节点带宽不可控）',
+  'studio.precisionTooltip.local':
+    'Q4 下载更小、占用更少显存；Q8 保留更多细节。极速或质量由左侧出图档位控制。',
+  'studio.precisionHint.compactSalad':
+    '下载约 {size} GB · Salad 冷启约 5–30 分钟（节点带宽不可控）',
   'studio.precisionHint.compact': '下载约 {size} GB · 冷启取决于节点带宽',
   'studio.precisionHint.local': '本机模型下载约 {size} GB · 使用本机 GPU 推理',
   'studio.precisionHint.full': '完整精度 · 下载约 {size} GB，首次加载更久',
@@ -2070,32 +2248,43 @@ export const zh = {
   'studio.qualityMode': '出图档位',
   'studio.qualityMode.fast': '极速',
   'studio.qualityMode.quality': '质量',
-  'studio.qualityMode.tooltip': '极速挡使用蒸馏模型锁定 4 步出图；质量挡切换非蒸馏底座（20~50 步可调），皮肤纹理与结构上限更高，但出图更慢。',
-  'studio.qualityMode.reloadHint': '生成时将加载质量底座（20–50 步）；首次加载可能更久，单张耗时待测。',
-  'studio.qualityMode.providerUnsupported': '当前算力来源暂不支持质量挡，请切换至云端算力或私有 Worker。',
+  'studio.qualityMode.tooltip':
+    '极速挡使用蒸馏模型锁定 4 步出图；质量挡切换非蒸馏底座（20~50 步可调），皮肤纹理与结构上限更高，但出图更慢。',
+  'studio.qualityMode.reloadHint':
+    '生成时将加载质量底座（20–50 步）；首次加载可能更久，单张耗时待测。',
+  'studio.qualityMode.providerUnsupported':
+    '当前算力来源暂不支持质量挡，请切换至云端算力或私有 Worker。',
+  'studio.qualityMode.modelProviderUnsupported':
+    '当前模型不支持此算力来源，请切换算力来源或更换模型。',
   'studio.qualityMode.localNeedDownload': '质量底座尚未下载（增量约 {size}，共享组件自动复用）。',
   'studio.qualityMode.localNeedDownloadBare': '质量底座尚未下载，请前往模型卡选择精度并下载。',
-  'studio.qualityMode.localFastNeedDownload': '极速权重尚未下载（增量约 {size}，共享组件自动复用）。',
+  'studio.qualityMode.localFastNeedDownload':
+    '极速权重尚未下载（增量约 {size}，共享组件自动复用）。',
   'studio.qualityMode.localFastNeedDownloadBare': '极速权重尚未下载，请前往模型卡选择精度并下载。',
   'studio.qualityMode.timeUnknown': '质量耗时待测',
   'studio.preset.loraSupportedHint': '支持挂载自定义 LoRA 与内置风格',
   'studio.style.fastOnly': '仅极速',
   'studio.style.incompatible': '当前风格与模型、档位或算力来源不兼容，请移除风格或切回适配的档位。',
   'studio.style.unsupportedReadout': '暂不支持',
-  'studio.style.unsupportedModel': '当前模型暂不支持动态 LoRA。请切换到带 LoRA 标签的底座（FLUX.2 / SDXL / Chroma / Z-Image）。',
-  'studio.style.conflict.provider': '商业云 API 暂不支持动态挂载 LoRA，请切换至本机 GPU 或云端 GPU。',
-  'studio.style.conflict.local': '本地私有文件 LoRA 仅支持本机 GPU；云端算力请粘贴 Civitai / HuggingFace / ModelScope 链接。',
+  'studio.style.unsupportedModel':
+    '当前模型暂不支持动态 LoRA。请切换到带 LoRA 标签的底座（FLUX.2 / SDXL / Chroma / Z-Image）。',
+  'studio.style.conflict.provider':
+    '商业云 API 暂不支持动态挂载 LoRA，请切换至本机 GPU 或云端 GPU。',
+  'studio.style.conflict.local':
+    '本地私有文件 LoRA 仅支持本机 GPU；云端算力请粘贴 Civitai / HuggingFace / ModelScope 链接。',
   'studio.style.conflict.needsDownload': '已识别远端 LoRA 卡片，需先点击「下载到本机」后才能生成。',
   'studio.style.conflict.family': '该 LoRA 适用于 {expected}，与当前模型底座（{actual}）不匹配。',
   'studio.style.conflict.mode': '当前风格仅支持极速档位，请切回极速档或移除风格。',
-  'studio.style.conflict.incomplete': '自定义 LoRA 尚未填写完整（需填 HF 仓库与 .safetensors 文件名，或先导入本地文件）。',
+  'studio.style.conflict.incomplete':
+    '自定义 LoRA 尚未填写完整（需填 HF 仓库与 .safetensors 文件名，或先导入本地文件）。',
   'studio.style.switchCompatibleModel': '切换到 {model}',
   'studio.style.downloadToLocal': '下载到本机',
   'studio.style.downloadingToLocal': '下载中…',
   'studio.style.downloadedToLocal': '已下载到本机 LoRA 库并挂载，可直接生成。',
   'studio.style.downloadFailed': '下载失败，请确认链接有效或网络连接正常。',
   'studio.style.cardsTitle': '我的 LoRA 卡片',
-  'studio.style.cardsEmpty': '粘贴 Civitai / HF / ModelScope 链接解析，或导入本地 .safetensors 文件后，卡片会保存在这里。',
+  'studio.style.cardsEmpty':
+    '粘贴 Civitai / HF / ModelScope 链接解析，或导入本地 .safetensors 文件后，卡片会保存在这里。',
   'studio.style.cardDelete': '删除卡片',
   'studio.style.cardStatusReady': '就绪',
   'studio.style.cardStatusDownload': '待下载',
@@ -2106,7 +2295,8 @@ export const zh = {
   'studio.video.frame': '视频画幅',
   'studio.video.followFirstFrame': '跟随首帧',
   'studio.video.followFirstFrameWithSize': '跟随首帧 ({width}×{height})',
-  'studio.video.followFirstFrameHint': '已挂载首帧图：输出画幅将自动跟随首帧图片比例，无需再选比例。',
+  'studio.video.followFirstFrameHint':
+    '已挂载首帧图：输出画幅将自动跟随首帧图片比例，无需再选比例。',
   'studio.video.duration': '视频时长',
   'studio.video.resolution': '分辨率',
   'studio.video.seconds': '{seconds} 秒',
@@ -2166,6 +2356,12 @@ export const zh = {
   'studio.style.unlockedLabel': '开启：跨新建创作保留当前风格',
   'studio.style.retain': '跨新建保留',
   'studio.style.choose': '选择风格',
+  'studio.style.openPicker': '选择 LoRA',
+  'studio.style.modalTitle': '选择风格 LoRA',
+  'studio.style.modalHint': '选择预设，或导入自己的 LoRA。强度与触发词会保留在当前创作中。',
+  'studio.style.ready': '当前 LoRA 可用',
+  'studio.style.needsAttention': '当前 LoRA 需要检查',
+  'studio.style.done': '完成',
   'studio.style.preset.none': '原生',
   'studio.style.preset.pixel-art': '像素风',
   'studio.style.preset.pixel-retro': '复古像素',
@@ -2195,9 +2391,12 @@ export const zh = {
   'studio.style.recipeDelete': '删除配方',
   'studio.style.triggerNote': '自动前置：{trigger}',
   'studio.style.hint.none': '不挂载额外风格 LoRA，使用底座原生画风。',
-  'studio.style.hint.spritesheet-2x2': '请先挂载 1 张参考图：将该物体转为 2×2 等距/侧视/俯视四宫格视图。',
-  'studio.style.hint.realism-detail': '推荐搭配参考图与 0.5–0.7 强度使用，用于恢复皮肤与物体高频写实纹理。',
-  'studio.style.providerUnsupported': '当前商业 API 不支持动态挂载 LoRA，请切换到本机 GPU 或 Kaggle / Colab / Salad / 私有 Worker。',
+  'studio.style.hint.spritesheet-2x2':
+    '请先挂载 1 张参考图：将该物体转为 2×2 等距/侧视/俯视四宫格视图。',
+  'studio.style.hint.realism-detail':
+    '推荐搭配参考图与 0.5–0.7 强度使用，用于恢复皮肤与物体高频写实纹理。',
+  'studio.style.providerUnsupported':
+    '当前商业 API 不支持动态挂载 LoRA，请切换到本机 GPU 或 Kaggle / Colab / Salad / 私有 Worker。',
   // 左栏不再承载图片处理：告诉用户入口在舞台底部动作坞。
   'studio.rail.imageToolsHint': '图片处理（局部重绘 / 整图重绘）在舞台底部的动作坞里。',
 
@@ -2211,7 +2410,8 @@ export const zh = {
   // ── SDXL ControlNet Union 结构控制 ───────────────────────────
   'studio.control.blockedUnsupported': '当前模型不支持 ControlNet 结构控制，请切换到 SDXL 模型',
   'studio.control.blockedMixed': '结构控制与参考图 / 垫图暂不能同时使用，请只保留一种图像条件',
-  'studio.control.blockedDisabled': '结构控制（ControlNet）当前版本已暂时关闭，请先移除控制图再生成',
+  'studio.control.blockedDisabled':
+    '结构控制（ControlNet）当前版本已暂时关闭，请先移除控制图再生成',
   'studio.control.weightPrepare': '准备共享权重',
   'studio.control.weightPreparing': '准备中…',
   'studio.control.weightReady': 'ControlNet 共享权重已就绪。',
@@ -2223,7 +2423,8 @@ export const zh = {
   // ── 原生参考图槽（阶段十五 Phase C2） ────────────────────────
   // 文案口径：Klein 4B 的参考条件是弱条件（真机实测），不宣称「强一致参考」。
   'studio.reference.title': '参考图',
-  'studio.reference.tooltip': '参考图作为弱条件参与左侧生成新图（可改画幅、批量抽卡）；若要对原图局部涂抹、整图重绘、扩图或高清放大，请把图放到右侧舞台使用底部工具。',
+  'studio.reference.tooltip':
+    '参考图作为弱条件参与左侧生成新图（可改画幅、批量抽卡）；若要对原图局部涂抹、整图重绘、扩图或高清放大，请把图放到右侧舞台使用底部工具。',
   'studio.reference.optional': '（可选）',
   'studio.reference.empty': '添加参考图（最多 {count} 张）',
   'studio.reference.addMore': '添加参考图（{count}/{max}）',
@@ -2234,7 +2435,8 @@ export const zh = {
   'studio.reference.pickClose': '收起作品列表',
   'studio.reference.pickEmpty': '还没有可加入的作品',
   'studio.reference.unsupported': '当前模型不支持原生参考生图',
-  'studio.reference.unsupportedHint': '换到支持参考的模型可以直接使用这些参考图；也可以改用整图重绘。',
+  'studio.reference.unsupportedHint':
+    '换到支持参考的模型可以直接使用这些参考图；也可以改用整图重绘。',
   'studio.reference.switchPreset': '切换到 {preset}',
   'studio.reference.switched': '已切换到 {preset}，参考图保留',
   'studio.reference.useImg2img': '改用整图重绘',
@@ -2250,7 +2452,8 @@ export const zh = {
   'studio.reference.noTarget': '没有可设为参考图的作品，请先在舞台选中一张',
   'studio.reference.noPreset': '当前没有支持原生参考生图的模型',
   'studio.reference.emptySlot': '参考图槽还是空的',
-  'studio.reference.blockedUnsupported': '当前模型不支持原生参考生图：请换成支持参考的模型，或先移除参考图。',
+  'studio.reference.blockedUnsupported':
+    '当前模型不支持原生参考生图：请换成支持参考的模型，或先移除参考图。',
   'studio.reference.setAsReference': '设为参考图',
 
   // ── 舞台图片工具（动作坞 / 轻量提交栏） ───────────────────────
@@ -2279,8 +2482,10 @@ export const zh = {
   'studio.imageTool.submitted': '已提交图片处理任务',
   // 高清放大是零参数即时工具：点击即提交，源图超限在提交前拦下。
   'studio.imageTool.upscaleSubmitted': '已提交高清放大任务',
-  'studio.imageTool.upscaleTooLarge': '源图过大，超出高清放大的输入上限；请选择更小的作品后再放大。',
-  'studio.imageTool.upscaleTooLargeDetail': '当前图 {width}×{height}px，已超过高清放大 {max}px 上限。',
+  'studio.imageTool.upscaleTooLarge':
+    '源图过大，超出高清放大的输入上限；请选择更小的作品后再放大。',
+  'studio.imageTool.upscaleTooLargeDetail':
+    '当前图 {width}×{height}px，已超过高清放大 {max}px 上限。',
   'studio.imageTool.localUpscaleQueued': '已将本机 2× 放大加入任务队列',
   'studio.imageTool.localUpscalePreparing': '本机放大：准备源图…',
   'studio.imageTool.localUpscaleDownloading': '本机放大：下载模型 {pct}%',
@@ -2288,7 +2493,8 @@ export const zh = {
   'studio.imageTool.localUpscaleTiles': '本机放大：{done}/{total} 瓦片',
   'studio.imageTool.localUpscaleTilesDetail': '本机放大（{ep}）：{done}/{total} 瓦片',
   'studio.imageTool.localUpscaleEta': '约剩 {time}',
-  'studio.imageTool.localUpscaleSlowWasm': '当前未启用 WebGPU，正在用 CPU 慢速放大，可随时在队列中取消或改用远端 GPU。',
+  'studio.imageTool.localUpscaleSlowWasm':
+    '当前未启用 WebGPU，正在用 CPU 慢速放大，可随时在队列中取消或改用远端 GPU。',
   'studio.imageTool.localUpscaleSaving': '本机放大：写入作品库…',
   'studio.imageTool.localUpscaleCancel': '取消',
   'studio.imageTool.localUpscaleDone': '本机 2× 放大完成，已生成子版本',
@@ -2399,13 +2605,16 @@ export const zh = {
   'studio.workshop.compute.reason.cloudOnly': '该模型只提供云端 GPU 路径。',
   'studio.workshop.compute.reason.model': '该模型尚未登记本机执行能力，当前使用云端。',
   'studio.workshop.compute.localReady': '本机环境与模型已就绪，可免排队运行。',
-  'studio.workshop.compute.localDownload': '首次启用需准备运行环境与模型：{size}，仅在你提交任务后开始下载。',
-  'studio.workshop.compute.suggest.title': '检测到本机 {gpu}（空闲显存 {vram} GB）算力充裕，当前工具可免排队本机运行。',
+  'studio.workshop.compute.localDownload':
+    '首次启用需准备运行环境与模型：{size}，仅在你提交任务后开始下载。',
+  'studio.workshop.compute.suggest.title':
+    '检测到本机 {gpu}（空闲显存 {vram} GB）算力充裕，当前工具可免排队本机运行。',
   'studio.workshop.compute.suggest.download': '首次启用预计下载 {size}，仅在你确认后开始。',
   'studio.workshop.compute.suggest.cached': '运行环境与模型已缓存，切换后无需下载。',
   'studio.workshop.compute.suggest.local': '切换为本机运行',
   'studio.workshop.compute.suggest.cloud': '继续用云端',
-  'studio.workshop.cutout.localNote': '自动在本机处理，首次下载约 44–88 MB 模型。RMBG-1.4 仅限个人 / 非商用。',
+  'studio.workshop.cutout.localNote':
+    '自动在本机处理，首次下载约 44–88 MB 模型。RMBG-1.4 仅限个人 / 非商用。',
   'studio.workshop.cutout.busy': '正在抠图…',
   'studio.workshop.cutout.preparing': '正在准备本机抠图模型…',
   'studio.workshop.cutout.downloading': '正在下载本机抠图模型… {pct}%',
@@ -2416,7 +2625,8 @@ export const zh = {
   'studio.workshop.cutout.speed': '极速',
   'studio.workshop.cutout.quality': '质量',
   'studio.workshop.cutout.cloudNote': '使用云端 GPU；本机也满足条件，可随时切回本地。',
-  'studio.workshop.cutout.extremeNote': '透明玻璃 / 婚纱薄纱等极致软 Alpha（RMBG-3.0）需 24 GB+ 显存与新版扩散管线，已规划为后续高配云端档位。',
+  'studio.workshop.cutout.extremeNote':
+    '透明玻璃 / 婚纱薄纱等极致软 Alpha（RMBG-3.0）需 24 GB+ 显存与新版扩散管线，已规划为后续高配云端档位。',
   'studio.workshop.steps': '采样步数',
   'studio.workshop.pbr.stepsReadout': '{steps} 步 · {tier}',
   'studio.workshop.pbr.tier.fast': '极速',
@@ -2444,7 +2654,8 @@ export const zh = {
   'studio.workshop.opDone': '处理完成，已加入作品库',
   'studio.workshop.openLatest': '打开最新作品',
   'studio.workshop.opNoTarget': '先选中一张图片作品',
-  'studio.workshop.opBlockedCloud': '抹除背景与 PBR 拆解需要 GPU Worker 或本地 GPU 会话，当前是商业 API 来源',
+  'studio.workshop.opBlockedCloud':
+    '抹除背景与 PBR 拆解需要 GPU Worker 或本地 GPU 会话，当前是商业 API 来源',
   // Phase 1c：应用即落盘，常规成功只走全局 Toast（底栏的保存 / 导出按钮与状态行已删除）。
   'studio.workshop.saved': '已保存到作品库',
   'studio.workshop.appliedSaved': '已应用并保存到作品库',
@@ -2527,9 +2738,11 @@ export const zh = {
   'studio.workshop.spatial.model.da3-small-int8.grade': '端侧默认',
   'studio.workshop.spatial.model.da3-small-int8.note': 'DA3-Small · 37 MB · CPU / WASM',
   'studio.workshop.spatial.model.zipdepth-base-fp32.grade': '实验性轻量档',
-  'studio.workshop.spatial.model.zipdepth-base-fp32.note': 'ZipDepth Base FP32 · 约 24.6 MB · WebGPU 优先',
+  'studio.workshop.spatial.model.zipdepth-base-fp32.note':
+    'ZipDepth Base FP32 · 约 24.6 MB · WebGPU 优先',
   'studio.workshop.depth.edgeModel': '端侧深度模型',
-  'studio.workshop.depth.zipdepthNote': '约 24.6 MB · 首次使用需下载；实验档运行快，但复杂边缘画质仍在验证。',
+  'studio.workshop.depth.zipdepthNote':
+    '约 24.6 MB · 首次使用需下载；实验档运行快，但复杂边缘画质仍在验证。',
   'studio.workshop.spatial.licenseNonCommercial': '非商用',
   'studio.workshop.depthFx.modeLabel': '空间玩法',
   'studio.workshop.depthFx.mode.fog': '雾效',
@@ -2562,7 +2775,8 @@ export const zh = {
   'studio.workshop.depthFx.brushRadius': '笔刷半径',
   'studio.workshop.depthFx.brushFeather': '笔刷羽化',
   'studio.workshop.depthFx.clearPoints': '清空局部控雾',
-  'studio.workshop.depthFx.fogHint': '在画布上点击放置锚点；打开柔性画笔后可拖动涂抹。前景会自动避开起雾距离。',
+  'studio.workshop.depthFx.fogHint':
+    '在画布上点击放置锚点；打开柔性画笔后可拖动涂抹。前景会自动避开起雾距离。',
   'studio.workshop.depthFx.hazeColor': '空气色',
   'studio.workshop.depthFx.haze': '远景减淡',
   'studio.workshop.depthFx.desaturate': '远景去饱和',
@@ -2578,7 +2792,8 @@ export const zh = {
   'studio.workshop.depthFx.cameraState.orbit': '循环预览',
   'studio.workshop.depthFx.cameraState.fixed': '固定当前帧',
   'studio.workshop.depthFx.fixedHint': '应用后保存当前相机位置；重新打开时恢复相同姿态。',
-  'studio.workshop.depthFx.parallaxHint': '画布会轻微呼吸；也可直接在画面上拖动镜头，应用时落成当前机位静帧。',
+  'studio.workshop.depthFx.parallaxHint':
+    '画布会轻微呼吸；也可直接在画面上拖动镜头，应用时落成当前机位静帧。',
   'studio.workshop.relight.track': '打光轨道',
   'studio.workshop.relight.track.physical': '实时物理光',
   'studio.workshop.relight.track.cloud': 'AI 环境光重绘',
@@ -2677,15 +2892,16 @@ export const zh = {
   'studio.workshop.guide.vectorize': '将图标、Logo 或线稿转为可无损缩放的 SVG 矢量图。',
   'studio.workshop.guide.cutout': '抠出画面主体，导出透明底 PNG。',
   'studio.workshop.guide.pbr': '由单张贴图生成法线、粗糙度与金属度贴图，用于 3D 渲染。',
-  'studio.workshop.guide.depth-fx': '先读取一张深度图，再实时调节雾效、空气透视、景深与 2.5D 视差；所有玩法共享同一份深度。',
-  'studio.workshop.guide.relight': '用深度和 PBR 通道在画布上实时拖动光源；也可交给 IC-Light 重绘环境光。',
+  'studio.workshop.guide.depth-fx':
+    '先读取一张深度图，再实时调节雾效、空气透视、景深与 2.5D 视差；所有玩法共享同一份深度。',
+  'studio.workshop.guide.relight':
+    '用深度和 PBR 通道在画布上实时拖动光源；也可交给 IC-Light 重绘环境光。',
   'studio.workshop.guide.readoutPixel': '已识别约 {cell}px 像素格（置信度{level}）',
   'studio.workshop.guide.readoutPixelNone': '未识别到周期像素格，按 {cell}px 处理',
   'studio.workshop.guide.level.high': '较高',
   'studio.workshop.guide.level.medium': '中等',
   'studio.workshop.guide.level.low': '较低',
   'studio.workshop.modelLicenseInline': '{grade} · {license}',
-
 
   // ── 局部涂抹画布（MaskEditor 工具栏） ────────────────────────
   'studio.mask.title': '局部重绘',
@@ -2699,7 +2915,8 @@ export const zh = {
   'studio.mask.resetView': '复位视图',
   'studio.mask.coverage': '已涂抹 {percent}%',
   'studio.mask.tooLarge': '蒙版体积超过上限，未保存；请减少涂抹面积后重试。',
-  'studio.mask.canvasLabel': '局部重绘画布：方向键移动画笔，回车键落笔，按住空格或中键拖动平移，滚轮缩放，Esc 暂存涂抹。',
+  'studio.mask.canvasLabel':
+    '局部重绘画布：方向键移动画笔，回车键落笔，按住空格或中键拖动平移，滚轮缩放，Esc 暂存涂抹。',
   'studio.mask.shortcutsTitle': '快捷键',
   'studio.mask.shortcuts.zoom': '滚轮 · 缩放画面',
   'studio.mask.shortcuts.pan': '空格 / 中键拖动 · 移动画面',
@@ -2719,15 +2936,21 @@ export const zh = {
   'studio.chat.intent.editHint': '可直接修改后再生成，不必重新对话。',
   'studio.chat.intent.generate': '按此生成',
   'studio.chat.intent.switchGenerate': '切换到 {provider} 并按此生成',
-  'studio.chat.intent.crossHint': '该模型只在 {provider} 上运行：切换会关闭当前云端实例（如有）并重新冷启动，通常需要数分钟。',
-  'studio.chat.intent.crossHot': '当前 {from} 实例仍在运行：切换会先关闭它，再冷启动 {to}，通常需要数分钟。',
+  'studio.chat.intent.crossHint':
+    '该模型只在 {provider} 上运行：切换会关闭当前云端实例（如有）并重新冷启动，通常需要数分钟。',
+  'studio.chat.intent.crossHot':
+    '当前 {from} 实例仍在运行：切换会先关闭它，再冷启动 {to}，通常需要数分钟。',
   // 商业生图 API：按张计费、无冷启动、不占用 GPU 会话——与 GPU 后端切换的代价完全不同。
-  'studio.chat.intent.crossCloudHint': '该模型只在 {provider} 上运行：切换后按张计费、即时出图，不需要冷启动，也不会关闭或打断当前 GPU 实例。',
-  'studio.chat.intent.crossCloudHot': '当前 {from} 实例仍在运行：本次会改走商业生图 API 出图（按量计费、无需冷启动），该实例不受影响。',
-  'studio.chat.intent.crossGated': '「{model}」需要 HF Token，当前未配置；先到设置里补齐再切换，避免白关一次会话。',
+  'studio.chat.intent.crossCloudHint':
+    '该模型只在 {provider} 上运行：切换后按张计费、即时出图，不需要冷启动，也不会关闭或打断当前 GPU 实例。',
+  'studio.chat.intent.crossCloudHot':
+    '当前 {from} 实例仍在运行：本次会改走商业生图 API 出图（按量计费、无需冷启动），该实例不受影响。',
+  'studio.chat.intent.crossGated':
+    '「{model}」需要 HF Token，当前未配置；先到设置里补齐再切换，避免白关一次会话。',
   'studio.chat.intent.crossBusy': '当前还有任务在运行或排队，等它完成或取消后再跨后端切换。',
   'studio.chat.intent.crossFailed': '切换到 {provider} 失败，已中止本次生成。',
-  'studio.chat.intent.handoffCross': '已带入提示词；「{preset}」只在 {provider} 上运行，未写入当前模型，需要时请直接点卡片上的切换按钮。',
+  'studio.chat.intent.handoffCross':
+    '已带入提示词；「{preset}」只在 {provider} 上运行，未写入当前模型，需要时请直接点卡片上的切换按钮。',
   'studio.chat.intent.handoff': '带入参数面板',
   'studio.chat.intent.handoffDone': '已带入参数面板，可继续调参与批量抽卡。',
   'studio.chat.intent.modelHint': '更合适的模型：{model}（{reason}）',
@@ -2760,7 +2983,8 @@ export const zh = {
   'studio.chat.explore.hint': '授权后在预算内自动抽卡，可随时点「停止生成」中止',
   'studio.chat.explore.variant': '选这张继续做变体',
   'studio.chat.explore.variantHint': '把这张图作为精修对象，让助手继续迭代提示词或做参考图变体',
-  'studio.chat.explore.variantPrompt': '选定了这张图（{path}）继续做变体：请基于它做 4 张差异化变体，先回看画面挑出最优方向，再有针对性地微调提示词或参考构图。',
+  'studio.chat.explore.variantPrompt':
+    '选定了这张图（{path}）继续做变体：请基于它做 4 张差异化变体，先回看画面挑出最优方向，再有针对性地微调提示词或参考构图。',
   'studio.chat.explore.compare': '并排对比',
   'studio.chat.explore.grid': '回到网格',
   'studio.chat.steps.summary': '已完成 {count} 个步骤（成功 {done}）',
@@ -2777,10 +3001,12 @@ export const zh = {
   'studio.chat.empty.title': '创作助手',
   'studio.chat.empty.sceneDraftTitle': '起草提示词',
   'studio.chat.empty.sceneDraftDesc': '口述画面想法，整理模型与英文提示词',
-  'studio.chat.empty.sceneDraftPrompt': '想画一张雨夜霓虹街角的胶片人像，先确认画风和光线，再整理英文提示词。',
+  'studio.chat.empty.sceneDraftPrompt':
+    '想画一张雨夜霓虹街角的胶片人像，先确认画风和光线，再整理英文提示词。',
   'studio.chat.empty.sceneRefineTitle': '调整当前画面',
   'studio.chat.empty.sceneRefineDesc': '改光线、换材质，或基于当前作品继续微调',
-  'studio.chat.empty.sceneRefinePrompt': '基于右侧当前画面，把光线改成柔和的黄昏逆光，提升材质细节。',
+  'studio.chat.empty.sceneRefinePrompt':
+    '基于右侧当前画面，把光线改成柔和的黄昏逆光，提升材质细节。',
   'studio.chat.empty.sceneExploreTitle': '多方案试稿',
   'studio.chat.empty.sceneExploreDesc': '先定张数预算，一次试出几种不同构图',
   'studio.chat.empty.sceneExplorePrompt': '想试一组极简黑白建筑摄影，先给一个 4~8 张的试稿方案。',
@@ -2821,7 +3047,8 @@ export const zh = {
   'studio.chat.ref.pickHint': '点选作品加入参考',
   'studio.chat.ref.closePicker': '收起',
   'studio.chat.ref.unsupported': '当前模型不支持原生参考图，切换模型后可带图生成。',
-  'studio.chat.ref.tooltip': '这里挂的参考图会随本次对话一起提交给生成模型，和右侧舞台当前图是两回事。',
+  'studio.chat.ref.tooltip':
+    '这里挂的参考图会随本次对话一起提交给生成模型，和右侧舞台当前图是两回事。',
   'studio.chat.imageMissing': '这张图已不在当前工作区（可能已被删除或移动），无法打开。',
   // 表单提交同步到助手：记录标题 + 参数胶囊标签（记录本身不进意图上下文）。
   'studio.chat.formSync.form': '来自参数表单',
@@ -2849,13 +3076,17 @@ export const zh = {
   'studio.rail.sizeTier.2k': '2K',
   'studio.rail.sizeTierUnavailable': '当前模型或运行后端不支持该档位，尺寸会保持在其可执行范围内',
   'studio.rail.sizeTier.hiresFixShort': '精修',
-  'studio.rail.sizeTier.hiresFixHint': '高分辨率先在模型稳定尺寸构图，再以低强度扩散精修；超过约 2MP 自动分块。',
+  'studio.rail.sizeTier.hiresFixHint':
+    '高分辨率先在模型稳定尺寸构图，再以低强度扩散精修；超过约 2MP 自动分块。',
   'studio.rail.sizeTier.hiresFixActive': '当前档位已启用两阶段高清精修；如后端不支持会自动停用。',
-  'studio.form.blockedHiresFixUnsupported': '当前模型不支持 Hires Fix：请切换支持低强度图生图精修的模型。',
-  'studio.form.blockedHiresFixProvider': '高清精修需要自部署 Diffusers Worker；请切换 Kaggle / Colab / 私有 Worker / Salad，商业 API 与本机 sd.cpp 暂不支持。',
+  'studio.form.blockedHiresFixUnsupported':
+    '当前模型不支持 Hires Fix：请切换支持低强度图生图精修的模型。',
+  'studio.form.blockedHiresFixProvider':
+    '高清精修需要自部署 Diffusers Worker；请切换 Kaggle / Colab / 私有 Worker / Salad，商业 API 与本机 sd.cpp 暂不支持。',
   'studio.rail.sizeFixed': '当前 API 只接受服务商固定尺寸；画幅按钮会对应到最接近的合法输出。',
   'studio.rail.sizeFixedChoice': '服务商固定输出尺寸',
-  'studio.rail.sizeOverRecommended': '当前尺寸超过该模型的推荐面积；可能增加显存占用与构图退化风险。',
+  'studio.rail.sizeOverRecommended':
+    '当前尺寸超过该模型的推荐面积；可能增加显存占用与构图退化风险。',
   'studio.rail.customSize': '自定义宽高',
   'studio.rail.custom': '自定义',
   'studio.rail.width': '宽',
@@ -2924,8 +3155,10 @@ export const zh = {
   'studio.update.gate.not_downloaded': '更新尚未下载完成。',
   'studio.update.gate.unsupported_form': '当前安装形态不支持应用内更新。',
   'studio.update.gate.unknown': '暂时无法安装：请稍后重试。',
-  'studio.mask.guide': '小技巧：蒙版要包住要替换的整个物体（含边缘），一次只改一个物体；大面积整块涂抹容易出现接缝。',
-  'studio.mask.fastModelHint': '当前是少步快速模型，局部重绘的改动幅度有限；需要明显改写时建议换 SDXL Base / RealVis 等多步模型。',
+  'studio.mask.guide':
+    '小技巧：蒙版要包住要替换的整个物体（含边缘），一次只改一个物体；大面积整块涂抹容易出现接缝。',
+  'studio.mask.fastModelHint':
+    '当前是少步快速模型，局部重绘的改动幅度有限；需要明显改写时建议换 SDXL Base / RealVis 等多步模型。',
   'studio.mask.onlyHint': '当前是局部重绘专用模型：请先在画布上涂抹蒙版再提交。',
 
   // ── 阶段十五 Phase A：动作语义、草稿托管、助手时间线与本地导入 ──
@@ -2937,7 +3170,8 @@ export const zh = {
   'studio.rail.restoreOriginal': '重置参数',
   'studio.rail.gatedHint': '「{preset}」是 Hugging Face 受限模型，配置 HF Token 后才能加载。',
   'studio.rail.gatedAction': '去设置',
-  'studio.gate.hfTokenMissing': '「{preset}」需要先在 Hugging Face 同意许可，并在设置中填写有访问权限的 HF Token。',
+  'studio.gate.hfTokenMissing':
+    '「{preset}」需要先在 Hugging Face 同意许可，并在设置中填写有访问权限的 HF Token。',
   'studio.toast.restoredOriginal': '已重置参数',
   // 来源作品已被删除（或不在已加载列表）：参数照常还原，但舞台不再停在别的图上冒充来源。
   'studio.toast.restoredOriginalMissing': '来源作品已不在列表中，参数已重置',
@@ -2989,7 +3223,8 @@ export const zh = {
 
   // ── 阶段十五 Phase B：扩图画布 ───────────────────────────────
   'studio.outpaint.title': '扩图',
-  'studio.outpaint.hint': '拖动内容框调整原图在画布里的位置；方向键微调，双击或点「回中」复位。新增区域会重新生成。',
+  'studio.outpaint.hint':
+    '拖动内容框调整原图在画布里的位置；方向键微调，双击或点「回中」复位。新增区域会重新生成。',
   'studio.outpaint.ratioLabel': '扩图比例',
   'studio.outpaint.ratio.expand': '四边扩 20%',
   'studio.outpaint.ratio.16x9': '16:9',
@@ -3014,5 +3249,3 @@ export const zh = {
   'studio.chat.agent.toolFailed': '失败',
   'studio.chat.agent.stop': '停止',
 }
-
-

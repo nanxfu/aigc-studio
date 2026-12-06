@@ -4,13 +4,16 @@ export const en = {
   'studio.progress.downloadingModel': 'Downloading local model · {percent}%',
   'studio.progress.waitingModel': 'Waiting for another model download…',
   'studio.chat.intent.prepareGenerate': 'Download and generate',
-  'studio.chat.intent.prepareHint': 'Downloads about {size} GB first, then generates automatically.',
+  'studio.chat.intent.prepareHint':
+    'Downloads about {size} GB first, then generates automatically.',
   'studio.chat.agent.toolInterrupted': 'Interrupted',
   'studio.mesh3d.convert': 'Convert to 3D',
   'studio.mesh3d.title': '3D model',
-  'studio.mesh3d.formHint': 'Inspect, change display mode, or export GLB on the stage. Start a new creation to generate images.',
+  'studio.mesh3d.formHint':
+    'Inspect, change display mode, or export GLB on the stage. Start a new creation to generate images.',
   'studio.mesh3d.creationTitle': 'Image to 3D',
-  'studio.mesh3d.creationHint': 'Generate an exportable GLB from one concept image; background removal runs locally when needed.',
+  'studio.mesh3d.creationHint':
+    'Generate an exportable GLB from one concept image; background removal runs locally when needed.',
   'studio.mesh3d.source': 'Source image',
   'studio.mesh3d.sourceOptional': 'Single',
   'studio.mesh3d.sourceEmpty': 'Drop an image, or pick a single-object work',
@@ -18,10 +21,13 @@ export const en = {
   'studio.mesh3d.prepare': 'Preparation',
   'studio.mesh3d.autoCutout': 'Remove background automatically',
   'studio.mesh3d.autoCutoutHint': 'Images that already have transparency are reused as-is.',
-  'studio.mesh3d.autoCutoutWillRun': 'rmbg-1.4 will run locally before submission; the first use downloads the model.',
-  'studio.mesh3d.autoCutoutOffHint': 'Disabled: the source must be an RGBA PNG with a transparent background.',
+  'studio.mesh3d.autoCutoutWillRun':
+    'rmbg-1.4 will run locally before submission; the first use downloads the model.',
+  'studio.mesh3d.autoCutoutOffHint':
+    'Disabled: the source must be an RGBA PNG with a transparent background.',
   'studio.mesh3d.autoCutoutRunning': 'Removing background locally…',
-  'studio.mesh3d.autoCutoutFailed': 'Automatic background removal failed. Check local models, or use a cutout saved from the workshop.',
+  'studio.mesh3d.autoCutoutFailed':
+    'Automatic background removal failed. Check local models, or use a cutout saved from the workshop.',
   'studio.mesh3d.alphaReady': 'The source already has a transparent background.',
   'studio.mesh3d.badgePbr': 'PBR textures',
   'studio.mesh3d.badgeGeometry': 'Geometry only',
@@ -30,31 +36,44 @@ export const en = {
   'studio.mesh3d.triangles': 'triangles',
   'studio.mesh3d.cloudBorrow': 'The 3D task will use {provider} · {profile}',
   'studio.mesh3d.cloudConfigure': 'Configure cloud GPU',
-  'studio.mesh3d.gateHint': 'This cloud node does not expose the selected PBR model. Switch nodes or use Hunyuan3D 2mini.',
-  'studio.mesh3d.description': 'Generate a 3D asset (geometry or 24GB+ PBR textured mesh) from a transparent cutout.',
+  'studio.mesh3d.gateHint':
+    'This cloud node does not expose the selected PBR model. Switch nodes or use Hunyuan3D 2mini.',
+  'studio.mesh3d.description':
+    'Generate a 3D asset (geometry or 24GB+ PBR textured mesh) from a transparent cutout.',
   'studio.mesh3d.model': '3D model',
   'studio.mesh3d.faces': 'Target triangles',
-  'studio.mesh3d.estimate': 'Estimated 1–2 minutes. The first run downloads about 3.82 GB of weights.',
-  'studio.mesh3d.estimatePbr': 'Requires 24 GB+ GPU and aigc-worker-3d:devel image; first run downloads ~14.9 GB of weights.',
-  'studio.mesh3d.pbrUnsupported': 'Current cloud worker only supports geometry; switch to a 24GB+ 3d-devel container or use Hunyuan3D 2mini.',
+  'studio.mesh3d.estimate':
+    'Estimated 1–2 minutes. The first run downloads about 3.82 GB of weights.',
+  'studio.mesh3d.estimatePbr':
+    'Requires 24 GB+ GPU and aigc-worker-3d:devel image; first run downloads ~14.9 GB of weights.',
+  'studio.mesh3d.pbrUnsupported':
+    'Current cloud worker only supports geometry; switch to a 24GB+ 3d-devel container or use Hunyuan3D 2mini.',
   'studio.mesh3d.license': 'Model license: non-commercial use only.',
-  'studio.mesh3d.licenseMitAuxiliary': 'TRELLIS.2 uses MIT; its DINOv3 auxiliary weights have a separate license.',
+  'studio.mesh3d.licenseMitAuxiliary':
+    'TRELLIS.2 uses MIT; its DINOv3 auxiliary weights have a separate license.',
   'studio.mesh3d.experimental': 'Experimental',
-  'studio.mesh3d.estimateTrellis2': '512 resolution · 2K textures. Requires a TRELLIS.2 worker with 24GB+ VRAM; the first run downloads about 11 GB of weights.',
-  'studio.mesh3d.modelUnsupported': 'This cloud worker does not provide the selected model. Connect a compatible worker or select an available model.',
-  'studio.mesh3d.cloudRequired': 'Configure an available cloud GPU; 3D tasks borrow the nearest available node automatically.',
+  'studio.mesh3d.estimateTrellis2':
+    '512 resolution · 2K textures. Requires a TRELLIS.2 worker with 24GB+ VRAM; the first run downloads about 11 GB of weights.',
+  'studio.mesh3d.modelUnsupported':
+    'This cloud worker does not provide the selected model. Connect a compatible worker or select an available model.',
+  'studio.mesh3d.cloudRequired':
+    'Configure an available cloud GPU; 3D tasks borrow the nearest available node automatically.',
   'studio.mesh3d.selectImage': 'Select an image of a single object first.',
-  'studio.mesh3d.alphaRequired': 'A transparent background is required. Enable automatic background removal, or select a saved cutout.',
-  'studio.mesh3d.alphaEmpty': 'The image is almost fully transparent and has no subject to generate. Use an opaque image with a foreground.',
+  'studio.mesh3d.alphaRequired':
+    'A transparent background is required. Enable automatic background removal, or select a saved cutout.',
+  'studio.mesh3d.alphaEmpty':
+    'The image is almost fully transparent and has no subject to generate. Use an opaque image with a foreground.',
   'studio.mesh3d.tooSmall': 'The longest image edge must be at least 256 pixels.',
   'studio.mesh3d.submitting': 'Submitting…',
   'studio.mesh3d.generating': '3D task in progress…',
   'studio.mesh3d.submitFailed': 'Submission failed. Check the cloud connection and retry.',
   'studio.mesh3d.queued': 'Queued. The model will open on the stage when ready.',
-  'studio.mesh3d.navigation': '3D preview: drag to rotate, scroll to zoom; arrow keys rotate, plus and minus zoom.',
+  'studio.mesh3d.navigation':
+    '3D preview: drag to rotate, scroll to zoom; arrow keys rotate, plus and minus zoom.',
   'studio.mesh3d.loading': 'Loading 3D preview…',
   'studio.mesh3d.previewFailed': 'Unable to display the model. Retry or export the GLB.',
-  'studio.mesh3d.previewSaveFailed': 'Thumbnail could not be saved. It will retry when you reopen the model.',
+  'studio.mesh3d.previewSaveFailed':
+    'Thumbnail could not be saved. It will retry when you reopen the model.',
   'studio.mesh3d.retry': 'Reload',
   'studio.mesh3d.display': 'Model display',
   'studio.mesh3d.material': 'Material',
@@ -66,24 +85,33 @@ export const en = {
   'studio.mesh3d.reset': 'Reset view',
   'studio.mesh3d.export': 'Export GLB',
   'studio.mesh3d.stats': '{triangles} triangles · {materials} materials',
-  'studio.precision.prepareFirst': 'This local variant is not downloaded yet. Open the top model picker or Settings -> Local Models to download it.',
-  'studio.style.crossModelInline': 'This LoRA is incompatible with {model} or this mode. Choose a matching model or remove the LoRA for this edit.',
+  'studio.precision.prepareFirst':
+    'This local variant is not downloaded yet. Open the top model picker or Settings -> Local Models to download it.',
+  'studio.style.crossModelInline':
+    'This LoRA is incompatible with {model} or this mode. Choose a matching model or remove the LoRA for this edit.',
   'studio.style.removeForEdit': 'Use no LoRA for this edit',
-  'studio.style.invalidSelection': 'Import the LoRA or select one compatible with this model before generating.',
+  'studio.style.invalidSelection':
+    'Import the LoRA or select one compatible with this model before generating.',
   'studio.precision.prepareLocal': 'Prepare selected local variant',
   'studio.precision.localReady': 'Selected variant is ready to generate.',
-  'studio.precision.localShared': 'Downloads on demand. Verified VAE and text encoder files are reused.',
-  'studio.precision.localQualityNote': 'Quality uses 20–50 steps. Integrated GPUs or limited memory may take longer; free memory before an unattended refinement.',
+  'studio.precision.localShared':
+    'Downloads on demand. Verified VAE and text encoder files are reused.',
+  'studio.precision.localQualityNote':
+    'Quality uses 20–50 steps. Integrated GPUs or limited memory may take longer; free memory before an unattended refinement.',
   'studio.style.source': 'LoRA source',
+  'studio.style.remoteUrl': 'Remote URL',
   'studio.style.localFile': 'Local file',
   'studio.style.localPath': '.safetensors file path',
   'studio.style.chooseFile': 'Choose file',
   'studio.style.importFile': 'Import file',
   'studio.style.importing': 'Importing…',
-  'studio.style.imported': 'Imported. The original can be moved. Uses the base and mode selected at import.',
+  'studio.style.imported':
+    'Imported. The original can be moved. Uses the base and mode selected at import.',
   'studio.style.importFailed': 'Import failed. Check the file and retry.',
-  'studio.style.localOnly': 'Local files require local GPU. Compatibility follows the selected base and mode.',
-  'studio.style.crossModel': 'This LoRA is incompatible with {model} or the selected mode. Continue this edit without it? The left rail selection will be kept.',
+  'studio.style.localOnly':
+    'Local files require local GPU. Compatibility follows the selected base and mode.',
+  'studio.style.crossModel':
+    'This LoRA is incompatible with {model} or the selected mode. Continue this edit without it? The left rail selection will be kept.',
   'onboarding.reopen.title': 'Initial setup',
   'onboarding.reopen.description': 'Review the assistant and image generation settings.',
   'onboarding.reopen.action': 'Open setup guide',
@@ -93,14 +121,17 @@ export const en = {
   'onboarding.step.connect': 'Assistant',
   'onboarding.step.create': 'Get started',
   'onboarding.discover.title': 'Take a look,\nthen make your first image.',
-  'onboarding.discover.description': 'See how the studio handles descriptions and image adjustments, then choose how you want to generate images.',
+  'onboarding.discover.description':
+    'See how the studio handles descriptions and image adjustments, then choose how you want to generate images.',
   'onboarding.discover.action': 'Continue',
   'onboarding.step.compute': 'Compute',
   'onboarding.compute.title': 'Choose how to generate images.\nYou can change it later.',
-  'onboarding.compute.description': 'Use your computer, a cloud service, or an image API you already have. Your work stays on this computer, and you only need to set up one option.',
+  'onboarding.compute.description':
+    'Use your computer, a cloud service, or an image API you already have. Your work stays on this computer, and you only need to set up one option.',
   'onboarding.compute.choose': 'Choose an image generation path',
   'onboarding.compute.other': 'I already have an image API',
-  'onboarding.compute.onlyOne': 'Start with default hardware, models, and settings. Change them when you need to.',
+  'onboarding.compute.onlyOne':
+    'Start with default hardware, models, and settings. Change them when you need to.',
   'onboarding.compute.yourWork': 'Your images',
   'onboarding.compute.authorized': 'Account authorized. You can continue.',
   'onboarding.compute.waiting': 'Waiting for authorization in your browser…',
@@ -113,61 +144,84 @@ export const en = {
   'onboarding.setup.checking': 'Checking the local runtime…',
   'onboarding.setup.downloading': 'Downloading the runtime and model…',
   'onboarding.setup.saving': 'Saving the local configuration…',
-  'onboarding.setup.unsupported': 'Automatic setup is unavailable on this platform. Choose cloud compute or configure the local runtime in Settings later.',
+  'onboarding.setup.unsupported':
+    'Automatic setup is unavailable on this platform. Choose cloud compute or configure the local runtime in Settings later.',
   'onboarding.path.kaggle.title': 'Kaggle',
   'onboarding.path.kaggle.description': 'Use your platform GPU quota to try cloud creation.',
   'onboarding.path.kaggle.setupTitle': 'One login connects Kaggle.',
-  'onboarding.path.kaggle.setupDescription': 'Authorize your account in the browser. Complete phone verification on Kaggle first. GPU quota depends on your account.',
+  'onboarding.path.kaggle.setupDescription':
+    'Authorize your account in the browser. Complete phone verification on Kaggle first. GPU quota depends on your account.',
   'onboarding.path.kaggle.login': 'Log in to Kaggle in browser',
-  'onboarding.path.kaggle.defaults': 'Starts with 2×T4 and SDXL Lightning. Releases the instance after 30 idle minutes. Your first generation prepares the cloud environment.',
+  'onboarding.path.kaggle.defaults':
+    'Starts with 2×T4 and SDXL Lightning. Releases the instance after 30 idle minutes. Your first generation prepares the cloud environment.',
   'onboarding.path.colab.title': 'Google Colab',
   'onboarding.path.colab.description': 'Use your Google account and available Colab compute.',
   'onboarding.path.colab.setupTitle': 'Connect Colab with Google.',
-  'onboarding.path.colab.setupDescription': 'Complete authorization in your browser. Available GPUs and quota depend on your Colab account and platform allocation.',
+  'onboarding.path.colab.setupDescription':
+    'Complete authorization in your browser. Available GPUs and quota depend on your Colab account and platform allocation.',
   'onboarding.path.colab.login': 'Authorize Google in browser',
-  'onboarding.path.colab.defaults': 'Start with T4 and SDXL Lightning. Select a larger GPU when needed. No instance starts during setup.',
+  'onboarding.path.colab.defaults':
+    'Start with T4 and SDXL Lightning. Select a larger GPU when needed. No instance starts during setup.',
   'onboarding.path.local-gpu.title': 'Local GPU',
-  'onboarding.path.local-gpu.description': 'Use your own computer with automatic hardware checks and setup.',
+  'onboarding.path.local-gpu.description':
+    'Use your own computer with automatic hardware checks and setup.',
   'onboarding.path.local-gpu.setupTitle': 'Make your computer a studio.',
-  'onboarding.path.local-gpu.setupDescription': 'Check hardware support, then download the runtime and model. Downloads can take time, so you can leave this for later.',
+  'onboarding.path.local-gpu.setupDescription':
+    'Check hardware support, then download the runtime and model. Downloads can take time, so you can leave this for later.',
   'onboarding.path.local-gpu.prepare': 'Check and prepare local setup',
-  'onboarding.path.local-gpu.defaults': 'No executable or model paths to enter first. Connect when setup finishes, or choose cloud compute if your hardware is unsuitable.',
+  'onboarding.path.local-gpu.defaults':
+    'No executable or model paths to enter first. Connect when setup finishes, or choose cloud compute if your hardware is unsuitable.',
   'onboarding.path.cloud-api.title': 'Image API',
   'onboarding.path.cloud-api.setupTitle': 'Use your existing image service.',
-  'onboarding.path.cloud-api.setupDescription': 'Enter one provider’s API key. Models are collected in the studio. Usage limits and fees depend on the provider.',
+  'onboarding.path.cloud-api.setupDescription':
+    'Enter one provider’s API key. Models are collected in the studio. Usage limits and fees depend on the provider.',
   'onboarding.features': 'Choose an assistant demo',
   'onboarding.feature.translate.title': 'Translate descriptions',
-  'onboarding.feature.translate.description': 'Write a scene in Chinese, then turn it into English.',
-  'onboarding.feature.translate.caption': 'Keep the meaning while spending less time switching languages. You can also use the original description.',
+  'onboarding.feature.translate.description':
+    'Write a scene in Chinese, then turn it into English.',
+  'onboarding.feature.translate.caption':
+    'Keep the meaning while spending less time switching languages. You can also use the original description.',
   'onboarding.feature.polish.title': 'Organize descriptions',
-  'onboarding.feature.polish.description': 'Organize an English description, choose adjustments, and compare versions.',
+  'onboarding.feature.polish.description':
+    'Organize an English description, choose adjustments, and compare versions.',
   'onboarding.feature.polish.caption': 'Compare the changes, then decide which details to keep.',
   'onboarding.feature.agent.title': 'Creative assistant',
-  'onboarding.feature.agent.description': 'Turn a request and references into a plan, then confirm before continuing.',
-  'onboarding.feature.agent.caption': 'Turn an idea into workable steps. Image generation still needs a configured generation path.',
+  'onboarding.feature.agent.description':
+    'Turn a request and references into a plan, then confirm before continuing.',
+  'onboarding.feature.agent.caption':
+    'Turn an idea into workable steps. Image generation still needs a configured generation path.',
   'onboarding.connect.title': 'Connect the assistant\nwhen you need it.',
-  'onboarding.connect.description': 'You can skip this step. A text model adds translation, organization, and the creative assistant; the parameter panel works without one.',
+  'onboarding.connect.description':
+    'You can skip this step. A text model adds translation, organization, and the creative assistant; the parameter panel works without one.',
   'onboarding.connect.asideTitle': 'Available after connecting',
-  'onboarding.connect.asideNote': 'The parameter panel, model catalog, and local workspace work without a text model.',
+  'onboarding.connect.asideNote':
+    'The parameter panel, model catalog, and local workspace work without a text model.',
   'onboarding.connect.action': 'Save and continue',
   'onboarding.connect.later': 'Set up later',
-  'onboarding.connect.keyHelp': 'An API key authorizes model requests. Create one on your provider’s developer platform. Usage limits and fees depend on the provider.',
-  'onboarding.connect.privacy': 'Your key is stored in this app’s local credentials and sent to your configured provider when you call a model.',
+  'onboarding.connect.keyHelp':
+    'An API key authorizes model requests. Create one on your provider’s developer platform. Usage limits and fees depend on the provider.',
+  'onboarding.connect.privacy':
+    'Your key is stored in this app’s local credentials and sent to your configured provider when you call a model.',
   'onboarding.connect.keyRequired': 'Enter an API key for the selected provider before saving.',
   'onboarding.connect.modelRequired': 'Enter a model name or select one from the model list.',
   'onboarding.connect.urlRequired': 'Enter the Base URL for your custom provider.',
   'onboarding.create.title': 'You’re ready to start.',
-  'onboarding.create.description': 'Your work is saved in the local workspace. You can change these settings later.',
+  'onboarding.create.description':
+    'Your work is saved in the local workspace. You can change these settings later.',
   'onboarding.create.action': 'Enter studio',
   'onboarding.create.connected': 'Assistant settings saved',
-  'onboarding.create.connectedHint': 'You can try translation, organization, and the creative assistant. Actual requests confirm model availability.',
+  'onboarding.create.connectedHint':
+    'You can try translation, organization, and the creative assistant. Actual requests confirm model availability.',
   'onboarding.create.later': 'Set up the assistant later',
   'onboarding.create.laterHint': 'Open Settings → Creative assistant to add it later.',
   'onboarding.create.computeTitle': 'You still need a way to generate images.',
-  'onboarding.create.computeDescription': 'The text model organizes your request. One of the options below generates the image. Choose one to continue setup.',
+  'onboarding.create.computeDescription':
+    'The text model organizes your request. One of the options below generates the image. Choose one to continue setup.',
   'onboarding.create.firstTitle': 'Start with your first image.',
-  'onboarding.create.firstDescription': 'Describe a scene in the parameter panel or let the creative assistant organize a plan. Confirm the settings and generate. Your work stays in the local workspace.',
-  'onboarding.create.readyNote': 'Configure HF tokens, references, additional models, and advanced settings when you need them.',
+  'onboarding.create.firstDescription':
+    'Describe a scene in the parameter panel or let the creative assistant organize a plan. Confirm the settings and generate. Your work stays in the local workspace.',
+  'onboarding.create.readyNote':
+    'Configure HF tokens, references, additional models, and advanced settings when you need them.',
   'onboarding.create.workflowTitle': 'A simple way to start',
   'onboarding.create.workflowStep1': 'Describe a scene or organize it with the assistant',
   'onboarding.create.workflowStep2': 'Generate through your chosen path',
@@ -176,11 +230,14 @@ export const en = {
   'onboarding.create.statusOptional': 'Optional',
   'onboarding.create.statusLocal': 'Local workspace',
   'onboarding.compute.local.title': 'Local GPU',
-  'onboarding.compute.local.description': 'Run models on your computer. Check your hardware and prepare the local environment first.',
+  'onboarding.compute.local.description':
+    'Run models on your computer. Check your hardware and prepare the local environment first.',
   'onboarding.compute.cloud.title': 'Cloud compute',
-  'onboarding.compute.cloud.description': 'Use Kaggle, Colab, or a private worker without relying on your computer’s GPU.',
+  'onboarding.compute.cloud.description':
+    'Use Kaggle, Colab, or a private worker without relying on your computer’s GPU.',
   'onboarding.compute.api.title': 'Image API',
-  'onboarding.compute.api.description': 'Connect an image generation provider with its own API key.',
+  'onboarding.compute.api.description':
+    'Connect an image generation provider with its own API key.',
   'onboarding.back': 'Back',
   'onboarding.saving': 'Saving…',
   'onboarding.footerHint': 'Reopen this guide in Settings → Appearance & general.',
@@ -198,27 +255,32 @@ export const en = {
   'onboarding.demo.play': 'Play demo',
   'onboarding.demo.replay': 'Replay demo',
   'onboarding.demo.translate.input': '雨后的东京街头，霓虹灯倒映在路面上。',
-  'onboarding.demo.translate.output': 'A Tokyo street after the rain, neon lights reflected on the wet pavement.',
+  'onboarding.demo.translate.output':
+    'A Tokyo street after the rain, neon lights reflected on the wet pavement.',
   'onboarding.demo.translate.action': 'Translate to English',
   'onboarding.demo.translate.note': 'Meaning preserved. Your English prompt is ready.',
   'onboarding.demo.polish.input': 'A plush red panda in warm light.',
-  'onboarding.demo.polish.output': 'A plush red panda on a cream ceramic pedestal, soft afternoon window light, detailed fuzzy fabric, close-up composition and a gently blurred background.',
+  'onboarding.demo.polish.output':
+    'A plush red panda on a cream ceramic pedestal, soft afternoon window light, detailed fuzzy fabric, close-up composition and a gently blurred background.',
   'onboarding.demo.polish.action': 'Refine description',
   'onboarding.demo.polish.note': 'Lighting, materials, and composition added. Keep editing.',
   'onboarding.demo.agent.input': 'Make a plush red panda in warm light, in a square composition.',
-  'onboarding.demo.agent.output': 'I suggest SDXL Lightning for the warm lighting and fuzzy details. The prompt and square-format settings are ready. Please confirm the plan.',
+  'onboarding.demo.agent.output':
+    'I suggest SDXL Lightning for the warm lighting and fuzzy details. The prompt and square-format settings are ready. Please confirm the plan.',
   'onboarding.demo.dimension.light': 'Light · Soft side light',
   'onboarding.demo.dimension.material': 'Material · Fuzzy fabric',
   'onboarding.demo.dimension.composition': 'Composition · Close-up',
   'onboarding.demo.dimension.mood': 'Mood · Warm and relaxed',
   'onboarding.demo.polish.merge': 'Merge selected directions, then compare with the original',
-  'onboarding.demo.polish.merged': 'Close-up of a plush red panda on a cream ceramic pedestal, warm afternoon light from the side, soft shadows revealing detailed fuzzy fabric, shallow depth of field with a gently blurred background.',
+  'onboarding.demo.polish.merged':
+    'Close-up of a plush red panda on a cream ceramic pedestal, warm afternoon light from the side, soft shadows revealing detailed fuzzy fabric, shallow depth of field with a gently blurred background.',
   'onboarding.demo.agent.confirm': 'Continue with this plan',
   'onboarding.demo.agent.try': 'Click “Continue with this plan” to continue the example.',
   'onboarding.demo.agent.queue': 'Sent to the image service after confirmation',
   'onboarding.demo.agent.done': 'Saved to the local gallery',
   'onboarding.demo.agent.imageAlt': 'Built-in example: a plush red panda in warm light',
-  'onboarding.demo.agent.imageCaption': 'Built-in image example · Created by an image generation service',
+  'onboarding.demo.agent.imageCaption':
+    'Built-in image example · Created by an image generation service',
   'onboarding.demo.agent.action': 'Plan the scene and workflow',
   'onboarding.demo.task.prompt': 'Compose the image prompt',
   'onboarding.demo.task.params': 'Prepare generation settings',
@@ -309,49 +371,84 @@ export const en = {
   'session.phase.tunnel.vast': 'Connect instance',
   'session.phase.warm.vast': 'Loading model',
   'session.hint.provisioning': 'Asking Kaggle for a GPU machine.',
-  'session.hint.provisioning.private-worker': 'Connecting to the private worker at the configured address.',
+  'session.hint.provisioning.private-worker':
+    'Connecting to the private worker at the configured address.',
   'session.hint.provisioning.colab': 'Requesting a Colab GPU instance.',
-  'session.hint.push': 'Pushing the environment to Kaggle; the queue opens as soon as the push finishes.',
-  'session.hint.push.colab': 'Requesting the Colab instance and uploading the runtime; the remote runtime boots once the upload finishes.',
+  'session.hint.push':
+    'Pushing the environment to Kaggle; the queue opens as soon as the push finishes.',
+  'session.hint.push.colab':
+    'Requesting the Colab instance and uploading the runtime; the remote runtime boots once the upload finishes.',
   'session.hint.queue': 'Waiting for Kaggle to assign a GPU; most sessions start within a minute.',
-  'session.hint.queue.colab': 'The instance is ready; the remote runtime is booting and the tunnel address is pending. This usually takes a minute or two.',
-  'session.hint.queue.private-worker': 'Connecting to the private worker; a long-running service is usually ready within seconds.',
-  'session.hint.queueSlow': 'This queue is slower than usual (most sessions start within a minute).',
-  'session.hint.queueSlow.colab': 'This start is slower than usual (most instances are ready within a minute or two).',
+  'session.hint.queue.colab':
+    'The instance is ready; the remote runtime is booting and the tunnel address is pending. This usually takes a minute or two.',
+  'session.hint.queue.private-worker':
+    'Connecting to the private worker; a long-running service is usually ready within seconds.',
+  'session.hint.queueSlow':
+    'This queue is slower than usual (most sessions start within a minute).',
+  'session.hint.queueSlow.colab':
+    'This start is slower than usual (most instances are ready within a minute or two).',
   'session.hint.connecting': 'Setting up the tunnel and waiting for the remote side to answer.',
-  'session.hint.connecting.private-worker': 'Connecting to the private worker and checking the protocol version.',
+  'session.hint.connecting.private-worker':
+    'Connecting to the private worker and checking the protocol version.',
   'session.hint.ready.private-worker': 'Connected to the private worker; generation is ready.',
-  'session.hint.warming': 'Installing the runtime and loading model weights; this usually takes a few minutes.',
-  'session.hint.warming.private-worker': 'The private worker is loading a model; generation starts once it is ready.',
-  'session.hint.stopping': 'Ending the session; a queued Kernel may still need to be stopped on the Kaggle website.',
-  'session.hint.stopping.colab': 'Ending the session; the Colab instance stops billing once it is released.',
-  'session.hint.stopping.private-worker': 'Disconnecting from the private worker; the worker process keeps running remotely.',
+  'session.hint.warming':
+    'Installing the runtime and loading model weights; this usually takes a few minutes.',
+  'session.hint.warming.private-worker':
+    'The private worker is loading a model; generation starts once it is ready.',
+  'session.hint.stopping':
+    'Ending the session; a queued Kernel may still need to be stopped on the Kaggle website.',
+  'session.hint.stopping.colab':
+    'Ending the session; the Colab instance stops billing once it is released.',
+  'session.hint.stopping.private-worker':
+    'Disconnecting from the private worker; the worker process keeps running remotely.',
   'session.hint.asleep': 'The session ended. Press Wake to start again.',
-  'session.hint.asleep.private-worker': 'Disconnected from the private worker. Press Connect to reconnect with the saved address.',
-  'session.hint.absent.private-worker': 'Not connected to a private worker yet. Press Connect to use the configured address.',
-  'session.hint.error.private-worker': 'Could not connect to the private worker. Check the address, token, protocol version, and network, then retry.',
+  'session.hint.asleep.private-worker':
+    'Disconnected from the private worker. Press Connect to reconnect with the saved address.',
+  'session.hint.absent.private-worker':
+    'Not connected to a private worker yet. Press Connect to use the configured address.',
+  'session.hint.error.private-worker':
+    'Could not connect to the private worker. Check the address, token, protocol version, and network, then retry.',
   'session.hint.provisioning.salad': 'Checking live Salad GPU availability and account quota.',
-  'session.hint.push.salad': 'Creating a per-second Salad container; pulling the image usually takes one to two minutes.',
-  'session.hint.queue.salad': 'Container submitted; waiting for a node and image download. A slow node is reallocated automatically.',
-  'session.hint.queueSlow.salad': 'The node or image pull is slower than usual. After three minutes it tries another machine, and model weights download again on the new node.',
-  'session.hint.connecting.salad': 'The Salad node is up; waiting for the Worker to accept requests.',
-  'session.hint.ready.salad': 'Salad Worker is ready. The first job downloads model weights on demand; later images reuse the same container.',
-  'session.hint.warming.salad': 'Loading the model. The first use of a model downloads weights through hf-xet, which usually takes a few minutes.',
-  'session.hint.stopping.salad': 'Deleting the Salad container group and stopping per-second billing.',
-  'session.hint.asleep.salad': 'The Salad container stopped. Reconnecting creates a new container and downloads the model weights again.',
-  'session.hint.absent.salad': 'No Salad container is running. Press Wake to create one at the selected tier.',
-  'session.hint.error.salad': 'The Salad container failed to start or run. Check the API key, organization quota, and network, then retry.',
-  'session.hint.provisioning.vast': 'Querying live Vast inventory and picking a host within your budget and safety gates.',
+  'session.hint.push.salad':
+    'Creating a per-second Salad container; pulling the image usually takes one to two minutes.',
+  'session.hint.queue.salad':
+    'Container submitted; waiting for a node and image download. A slow node is reallocated automatically.',
+  'session.hint.queueSlow.salad':
+    'The node or image pull is slower than usual. After three minutes it tries another machine, and model weights download again on the new node.',
+  'session.hint.connecting.salad':
+    'The Salad node is up; waiting for the Worker to accept requests.',
+  'session.hint.ready.salad':
+    'Salad Worker is ready. The first job downloads model weights on demand; later images reuse the same container.',
+  'session.hint.warming.salad':
+    'Loading the model. The first use of a model downloads weights through hf-xet, which usually takes a few minutes.',
+  'session.hint.stopping.salad':
+    'Deleting the Salad container group and stopping per-second billing.',
+  'session.hint.asleep.salad':
+    'The Salad container stopped. Reconnecting creates a new container and downloads the model weights again.',
+  'session.hint.absent.salad':
+    'No Salad container is running. Press Wake to create one at the selected tier.',
+  'session.hint.error.salad':
+    'The Salad container failed to start or run. Check the API key, organization quota, and network, then retry.',
+  'session.hint.provisioning.vast':
+    'Querying live Vast inventory and picking a host within your budget and safety gates.',
   'session.hint.push.vast': 'Querying live Vast inventory and choosing the best-value host.',
-  'session.hint.queue.vast': 'Instance created; waiting for the platform to boot the container and assign an SSH port.',
-  'session.hint.queueSlow.vast': 'The instance is taking longer than usual; after 15 minutes it is destroyed automatically to avoid burning billing time.',
-  'session.hint.connecting.vast': 'The instance is running; connecting to the Worker over an SSH tunnel.',
-  'session.hint.ready.vast': 'Vast Worker is ready. The first job downloads model weights on demand; later images reuse the same instance.',
-  'session.hint.warming.vast': 'Loading the model. The first use of a model downloads weights through hf-xet, which usually takes a few minutes.',
+  'session.hint.queue.vast':
+    'Instance created; waiting for the platform to boot the container and assign an SSH port.',
+  'session.hint.queueSlow.vast':
+    'The instance is taking longer than usual; after 15 minutes it is destroyed automatically to avoid burning billing time.',
+  'session.hint.connecting.vast':
+    'The instance is running; connecting to the Worker over an SSH tunnel.',
+  'session.hint.ready.vast':
+    'Vast Worker is ready. The first job downloads model weights on demand; later images reuse the same instance.',
+  'session.hint.warming.vast':
+    'Loading the model. The first use of a model downloads weights through hf-xet, which usually takes a few minutes.',
   'session.hint.stopping.vast': 'Destroying the Vast instance and stopping billing.',
-  'session.hint.asleep.vast': 'The Vast instance was destroyed. Reconnecting bids for a new host and downloads the model weights again.',
-  'session.hint.absent.vast': 'No Vast instance is running. Press Wake to bid for a host with your current preference and budget.',
-  'session.hint.error.vast': 'The Vast instance failed to start or run. Check the API key, budget, and network, then retry.',
+  'session.hint.asleep.vast':
+    'The Vast instance was destroyed. Reconnecting bids for a new host and downloads the model weights again.',
+  'session.hint.absent.vast':
+    'No Vast instance is running. Press Wake to bid for a host with your current preference and budget.',
+  'session.hint.error.vast':
+    'The Vast instance failed to start or run. Check the API key, budget, and network, then retry.',
   // Commercial image API (M3.5 Phase A): ready instantly, pay per image, no queue or model loading.
   'session.state.absent.cloud-api': 'Disconnected',
   'session.state.provisioning.cloud-api': 'Validating',
@@ -365,13 +462,18 @@ export const en = {
   'session.phase.tunnel.cloud-api': 'Checking credentials',
   'session.hint.provisioning.cloud-api': 'Validating the image API vendor, model, and API key.',
   'session.hint.push.cloud-api': 'Validating the image API vendor, model, and API key.',
-  'session.hint.queue.cloud-api': 'No queue for the image API; generation starts once credentials are validated.',
+  'session.hint.queue.cloud-api':
+    'No queue for the image API; generation starts once credentials are validated.',
   'session.hint.connecting.cloud-api': 'Validating image API credentials.',
   'session.hint.ready.cloud-api': 'Image API is ready: pay per image, no queue.',
-  'session.hint.stopping.cloud-api': 'Disconnecting from the image API; there is no remote instance to shut down.',
-  'session.hint.asleep.cloud-api': 'Disconnected from the image API. Press Connect to validate credentials again.',
-  'session.hint.absent.cloud-api': 'Not connected to an image API yet. Press Connect to validate the configured vendor and key.',
-  'session.hint.error.cloud-api': 'Image API call failed. Check the vendor, API key, and account balance, then retry.',
+  'session.hint.stopping.cloud-api':
+    'Disconnecting from the image API; there is no remote instance to shut down.',
+  'session.hint.asleep.cloud-api':
+    'Disconnected from the image API. Press Connect to validate credentials again.',
+  'session.hint.absent.cloud-api':
+    'Not connected to an image API yet. Press Connect to validate the configured vendor and key.',
+  'session.hint.error.cloud-api':
+    'Image API call failed. Check the vendor, API key, and account balance, then retry.',
   // Local GPU (M3.4: Vulkan / stable-diffusion.cpp managed locally by Host).
   'session.state.absent.local-gpu': 'Local idle',
   'session.state.provisioning.local-gpu': 'Starting engine',
@@ -383,16 +485,21 @@ export const en = {
   'session.phase.queue.local-gpu': 'Start engine',
   'session.phase.tunnel.local-gpu': 'Local bridge',
   'session.phase.warm.local-gpu': 'Loading model',
-  'session.hint.provisioning.local-gpu': 'Starting the local inference engine and probing GPU devices.',
-  'session.hint.push.local-gpu': 'Starting the local inference engine and loading the selected model.',
-  'session.hint.queue.local-gpu': 'Initializing the local inference bridge; usually ready in seconds.',
+  'session.hint.provisioning.local-gpu':
+    'Starting the local inference engine and probing GPU devices.',
+  'session.hint.push.local-gpu':
+    'Starting the local inference engine and loading the selected model.',
+  'session.hint.queue.local-gpu':
+    'Initializing the local inference bridge; usually ready in seconds.',
   'session.hint.connecting.local-gpu': 'Checking local GPU engine health.',
   'session.hint.ready.local-gpu': 'Local GPU is ready for offline generation.',
   'session.hint.warming.local-gpu': 'Loading the selected model into GPU or unified memory.',
   'session.hint.stopping.local-gpu': 'Stopping the local engine and releasing VRAM.',
   'session.hint.asleep.local-gpu': 'Local GPU engine stopped. Press Start to launch again.',
-  'session.hint.absent.local-gpu': 'Local GPU is not running yet. Press Start or generate directly to launch.',
-  'session.hint.error.local-gpu': 'Local GPU failed to start or run. Check paths and free memory/VRAM, then retry.',
+  'session.hint.absent.local-gpu':
+    'Local GPU is not running yet. Press Start or generate directly to launch.',
+  'session.hint.error.local-gpu':
+    'Local GPU failed to start or run. Check paths and free memory/VRAM, then retry.',
   'job.status.queued': 'Queued',
   'job.status.waiting-session': 'Waiting for the cloud',
   'job.status.running': 'Generating',
@@ -436,12 +543,15 @@ export const en = {
   'error.code.too_many': 'Too many items in one request',
   'error.code.too_large': 'Selected items exceed the export size limit',
   'error.code.output_missing': 'The generated output was not found',
-  'error.code.inspirations_upstream_failed': 'Inspiration feed is temporarily unavailable; please try again',
-  'error.code.poses_upstream_failed': 'Pose library is temporarily unavailable; please check your connection',
+  'error.code.inspirations_upstream_failed':
+    'Inspiration feed is temporarily unavailable; please try again',
+  'error.code.poses_upstream_failed':
+    'Pose library is temporarily unavailable; please check your connection',
   'error.code.reveal_failed': 'Could not open the containing folder',
   'error.code.logs_unavailable': 'Remote runtime logs are temporarily unavailable',
   'error.code.internal_error': 'The local service hit an internal error',
-  'error.code.library_unreadable': 'The library could not be read; the write was refused to protect existing favorites',
+  'error.code.library_unreadable':
+    'The library could not be read; the write was refused to protect existing favorites',
   'error.code.session_error': 'The cloud session failed',
   'error.code.generate_failed': 'Image generation did not succeed',
   'error.code.generate_timeout': 'Timed out waiting; the remote result is unconfirmed',
@@ -455,7 +565,8 @@ export const en = {
   'error.code.gpu_unavailable': 'The cloud instance did not get a GPU',
   'error.code.forbidden_origin': 'Only requests from this client are accepted',
   'error.code.workspace_busy': 'Active jobs are still running; cannot switch workspace yet',
-  'error.code.workspace_unavailable': 'The workspace folder is unavailable (missing or not writable)',
+  'error.code.workspace_unavailable':
+    'The workspace folder is unavailable (missing or not writable)',
   'error.code.llm_not_configured': 'The assistant model is not configured',
   'error.code.llm_http_error': 'The model service returned an error',
   'error.code.llm_provider_error': 'The model returned an error',
@@ -467,25 +578,37 @@ export const en = {
   'error.code.teardown': 'Shutdown for this compute source is not implemented yet',
   'error.code.capability': 'This compute source does not support that capability',
   // Private worker (used from M3.1; codes and copy registered in M3.0 so contract checks stay closed)
-  'error.code.worker_unreachable': 'Cannot reach the private worker. Check the address, container, firewall, or SSH tunnel',
+  'error.code.worker_unreachable':
+    'Cannot reach the private worker. Check the address, container, firewall, or SSH tunnel',
   'error.code.worker_unauthorized': 'Private worker authentication failed. Re-enter the token',
-  'error.code.protocol_mismatch': 'The private worker protocol version is incompatible. Upgrade the worker or the app',
-  'error.code.capability_missing': 'The private worker lacks a required capability (loader or tool). Switch models or upgrade the worker',
+  'error.code.protocol_mismatch':
+    'The private worker protocol version is incompatible. Upgrade the worker or the app',
+  'error.code.capability_missing':
+    'The private worker lacks a required capability (loader or tool). Switch models or upgrade the worker',
   'error.code.local_model_missing': 'The local model or selected precision is not downloaded',
-  'error.code.local_model_prepare_failed': 'Local model preparation did not finish. Check network or disk space, then retry the task',
-  'error.code.session_in_use': 'The session is in use. Wait for its tasks to finish before connecting to another provider',
-  'error.code.job_not_cancellable': 'The local GPU task has already finished or has not reached the engine yet',
+  'error.code.local_model_prepare_failed':
+    'Local model preparation did not finish. Check network or disk space, then retry the task',
+  'error.code.session_in_use':
+    'The session is in use. Wait for its tasks to finish before connecting to another provider',
+  'error.code.job_not_cancellable':
+    'The local GPU task has already finished or has not reached the engine yet',
   'error.code.cancel_unsupported': 'The current local GPU engine does not support cancellation',
   'error.code.cancel_failed': 'The local GPU engine could not cancel this task',
   'session.state.localModelMissing': 'Download needed',
-  'studio.compute.sessionInUse': 'The session is still in use. Existing tasks will continue, and you can queue tasks for the new provider. Wait for tasks to finish and close the current session before connecting elsewhere.',
+  'studio.compute.sessionInUse':
+    'The session is still in use. Existing tasks will continue, and you can queue tasks for the new provider. Wait for tasks to finish and close the current session before connecting elsewhere.',
   'studio.guidance.localModel.title': 'Local model needs preparation',
-  'studio.guidance.localModel.hint': 'Download the model and selected precision before starting or generating.',
-  'studio.compute.localGpu.toolUnsupported': 'Local GPU does not support this operation yet. Choose a cloud provider that supports it.',
-  'error.code.artifact_failed': 'Artifact download or checksum failed. Retry, then check the worker logs',
+  'studio.guidance.localModel.hint':
+    'Download the model and selected precision before starting or generating.',
+  'studio.compute.localGpu.toolUnsupported':
+    'Local GPU does not support this operation yet. Choose a cloud provider that supports it.',
+  'error.code.artifact_failed':
+    'Artifact download or checksum failed. Retry, then check the worker logs',
   // Commercial image API (M3.5 Phase A)
-  'error.code.image_api_not_configured': 'The image API is not configured. Pick a vendor and enter an API key in Settings',
-  'error.code.image_api_unauthorized': 'Image API authentication failed. Check the key and model access',
+  'error.code.image_api_not_configured':
+    'The image API is not configured. Pick a vendor and enter an API key in Settings',
+  'error.code.image_api_unauthorized':
+    'Image API authentication failed. Check the key and model access',
   'studio.preset.catalog.curated': 'Curated models · Availability checked for your account',
   'studio.preset.catalog.refresh': 'Refresh availability',
   'studio.preset.catalog.refreshing': 'Refreshing…',
@@ -493,26 +616,39 @@ export const en = {
   'studio.preset.catalog.available': 'Available to account',
   'studio.preset.catalog.unavailable': 'Unavailable to account',
   'studio.preset.catalog.unknown': 'Availability unverified',
-  'studio.preset.catalog.unavailableHint': 'Your account cannot access this model, or it has been disabled. Refresh availability or choose another model.',
-  'studio.preset.catalog.refreshFailed': 'Could not verify availability. Try refreshing again later.',
-  'studio.preset.catalog.accessDenied': 'Model list access was denied. Check your API key, account verification and permissions.',
+  'studio.preset.catalog.unavailableHint':
+    'Your account cannot access this model, or it has been disabled. Refresh availability or choose another model.',
+  'studio.preset.catalog.refreshFailed':
+    'Could not verify availability. Try refreshing again later.',
+  'studio.preset.catalog.accessDenied':
+    'Model list access was denied. Check your API key, account verification and permissions.',
   'error.code.image_api_rate_limited': 'Image API rate limited. Retry later or lower concurrency',
-  'error.code.image_api_insufficient_balance': 'Image API balance is insufficient. Top up or switch back to free compute',
-  'error.code.image_api_unsupported': 'The current image API does not support this action. Switch compute source or model',
+  'error.code.image_api_insufficient_balance':
+    'Image API balance is insufficient. Top up or switch back to free compute',
+  'error.code.image_api_unsupported':
+    'The current image API does not support this action. Switch compute source or model',
   'error.code.image_api_failed': 'Image API call failed. Check the reason and retry',
   // Commercial video API (M4.1)
-  'error.code.video_api_not_configured': 'Video API is not configured. Add a provider and API key in settings',
-  'error.code.video_api_unauthorized': 'Video API authentication failed. Check the key and model permission',
-  'error.code.video_api_rate_limited': 'Video API is rate limited. Retry later or lower concurrency',
-  'error.code.video_api_insufficient_balance': 'Video API balance is insufficient. Top up or use a shorter duration',
-  'error.code.video_api_unsupported': 'This video model does not support the request. Check duration, ratio, and frame settings',
+  'error.code.video_api_not_configured':
+    'Video API is not configured. Add a provider and API key in settings',
+  'error.code.video_api_unauthorized':
+    'Video API authentication failed. Check the key and model permission',
+  'error.code.video_api_rate_limited':
+    'Video API is rate limited. Retry later or lower concurrency',
+  'error.code.video_api_insufficient_balance':
+    'Video API balance is insufficient. Top up or use a shorter duration',
+  'error.code.video_api_unsupported':
+    'This video model does not support the request. Check duration, ratio, and frame settings',
   'error.code.video_api_failed': 'Video generation failed. Check the reason and retry',
   // Image-to-3D (M4.4a): the artifact is not a valid GLB (truncated / malformed); the host rejects it before saving.
-  'error.code.mesh3d_invalid': 'The 3D model failed validation (the transfer may have been interrupted). Retry',
-  'error.code.vectorizer_unavailable': 'The local SVG vectorizer is unavailable. Reinstall the app and retry',
+  'error.code.mesh3d_invalid':
+    'The 3D model failed validation (the transfer may have been interrupted). Retry',
+  'error.code.vectorizer_unavailable':
+    'The local SVG vectorizer is unavailable. Reinstall the app and retry',
   'error.code.vision_unavailable': 'Workshop vision is unavailable. Other tools are unaffected',
   'error.code.local_model_not_found': 'The requested local model is not registered',
-  'error.code.local_model_unavailable': 'The local model is unavailable. Check network or model directory and retry',
+  'error.code.local_model_unavailable':
+    'The local model is unavailable. Check network or model directory and retry',
 
   // ── Workbench shell ───────────────────────────────────────────
   'studio.nav.label': 'AIGC Studio',
@@ -555,19 +691,23 @@ export const en = {
   'studio.compute.localGpu.modelLabel': 'Model file',
   'studio.compute.localGpu.ready': 'Configured',
   'studio.compute.localGpu.missing': 'Not configured',
-  'studio.compute.localGpu.configureHint': 'This GPU can generate offline; finish environment setup in Settings.',
+  'studio.compute.localGpu.configureHint':
+    'This GPU can generate offline; finish environment setup in Settings.',
   'studio.compute.localGpu.vramBudget': 'VRAM budget',
   'studio.compute.localGpu.openSettings': 'Configure Local GPU',
   'studio.compute.localGpu.engineReady': 'Engine ready',
-  'studio.compute.localGpu.modelNotDownloaded': 'The model or selected precision is not downloaded yet.',
+  'studio.compute.localGpu.modelNotDownloaded':
+    'The model or selected precision is not downloaded yet.',
   'studio.compute.localGpu.openModels': 'Download model',
   'studio.compute.manageProviders': 'Compute settings',
   'studio.compute.moreProviders': 'More:',
   'studio.compute.switchTitle': 'Compute source',
   'studio.compute.unconfiguredProviderHint': 'Not configured yet — switch to view or open setup',
-  'studio.compute.pendingSwitchHint': 'The {current} session and existing tasks keep running. New tasks use {next} in queue order.',
+  'studio.compute.pendingSwitchHint':
+    'The {current} session and existing tasks keep running. New tasks use {next} in queue order.',
   'studio.compute.workshopBorrowed': 'Task borrows · {provider}',
-  'studio.compute.workshopBorrowedActive': 'A workshop or 3D task is using this GPU session. Review its logs or stop the session below.',
+  'studio.compute.workshopBorrowedActive':
+    'A workshop or 3D task is using this GPU session. Review its logs or stop the session below.',
   'studio.compute.cloudApi.title': 'Commercial image API',
   'studio.compute.cloudApi.openSettings': 'Configure API Key',
   'studio.compute.cloudApi.billingTitle': 'Estimated cost',
@@ -588,15 +728,18 @@ export const en = {
   'studio.compute.worker.notConnected': 'Not connected',
   'studio.compute.worker.unconfigured': 'Not configured',
   'studio.compute.worker.openSettings': 'Configure Private worker',
-  'studio.compute.worker.configureHint': 'Configure the endpoint and token under Settings → Compute source → Private worker, then test the connection.',
+  'studio.compute.worker.configureHint':
+    'Configure the endpoint and token under Settings → Compute source → Private worker, then test the connection.',
   'studio.compute.salad.apiKey': 'Salad credentials',
   'studio.compute.salad.tier': 'Stability tier',
   'studio.compute.salad.openSettings': 'Configure SaladCloud',
-  'studio.compute.salad.configureHint': 'Add the API key and organization under Settings → Compute source → SaladCloud, then test the connection.',
+  'studio.compute.salad.configureHint':
+    'Add the API key and organization under Settings → Compute source → SaladCloud, then test the connection.',
   'studio.compute.vast.apiKey': 'Vast credentials',
   'studio.compute.vast.budget': 'Hourly budget',
   'studio.compute.vast.openSettings': 'Configure Vast.ai',
-  'studio.compute.vast.configureHint': 'Add the API key under Settings → Compute source → Vast.ai, then tune the preference and budget and run a live estimate.',
+  'studio.compute.vast.configureHint':
+    'Add the API key under Settings → Compute source → Vast.ai, then tune the preference and budget and run a live estimate.',
   'studio.compute.quota': 'Kaggle quota (used/total)',
   'studio.compute.quotaTitle.kaggle': 'Weekly quota',
   'studio.compute.quotaTitle.colab': 'Compute units',
@@ -615,31 +758,55 @@ export const en = {
   'studio.compute.colabAuthMissing': 'Not signed in',
   'studio.compute.idleMeta': 'Stops after {minutes} min idle',
   'studio.compute.idleCountdown': 'Idle for {idle} min · stops at {total} min',
-  'studio.compute.idleTooltip': 'The cloud instance shuts down after 30 idle minutes by default, to save your 30 free GPU hours per week on Kaggle.',
-  'studio.compute.idleTooltip.colab': 'The cloud instance shuts down after 30 idle minutes by default, so it does not burn Colab compute units.',
-  'studio.compute.offlineTooltip': 'The cloud is not running and uses no quota. Press Wake, or just generate — either starts it automatically (the queue usually takes under a minute; the first model load takes a few minutes).',
-  'studio.compute.offlineTooltip.colab': 'The cloud is not running and uses no Colab compute units. Press Wake, or just generate — either starts it automatically (the instance is usually ready in under a minute; the first model load takes a few minutes).',
-  'studio.compute.asleepTooltip': 'The session ended; quota is returned once the instance is released. If startup was interrupted, its Kernel may still be running on Kaggle — stop it on the Kaggle website.',
-  'studio.compute.asleepTooltip.colab': 'The session ended; billing stops once the instance is released. If startup was interrupted, a runtime may still be alive in Colab — check the Colab website.',
-  'studio.compute.idleTooltip.private-worker': 'A private worker is a long-running service; disconnecting never stops the remote process. Idle exit is controlled by the worker --idle-timeout flag.',
-  'studio.compute.offlineTooltip.private-worker': 'Not connected to a private worker. Connect uses the saved address and token; it is usually ready within seconds.',
-  'studio.compute.asleepTooltip.private-worker': 'Disconnected from the private worker; the worker process keeps running remotely. Press Connect to reconnect.',
-  'studio.compute.idleTooltip.local-gpu': 'Local GPU runs only on this PC; pressing Stop immediately closes the engine and frees VRAM.',
-  'studio.compute.offlineTooltip.local-gpu': 'Local GPU is not running yet. Press Start or generate directly to launch the local engine.',
-  'studio.compute.asleepTooltip.local-gpu': 'Local GPU stopped and released VRAM. Press Start to launch again.',
-  'studio.compute.idleTooltip.cloud-api': 'The image API bills per image and has no idle instance, so auto-shutdown does not apply.',
-  'studio.compute.offlineTooltip.cloud-api': 'Add an API key for your provider in Runtime settings to start generating directly.',
-  'studio.compute.asleepTooltip.cloud-api': 'The image API keeps no remote instance; once an API key is set you can generate anytime.',
-  'studio.compute.idleTooltip.salad': 'Salad bills per second. Press Stop container when idle; the app also tries to delete the group when it exits.',
-  'studio.compute.offlineTooltip.salad': 'No Salad container is running, so there is no charge. Press Wake or generate to create one at the selected tier.',
-  'studio.compute.asleepTooltip.salad': 'The Salad container stopped. After preemption or reconnecting, model weights download again.',
-  'studio.compute.idleTooltip.vast': 'Vast bills per hour/second. Press Stop instance when idle; the app also tries to destroy the instance when it exits.',
-  'studio.compute.offlineTooltip.vast': 'No Vast instance is running, so there is no charge. Press Wake or generate to bid for a host with your current preference and budget.',
-  'studio.compute.asleepTooltip.vast': 'The Vast instance was destroyed. After preemption or reconnecting, model weights download again.',
-  'studio.compute.vast.billingHint': 'The instance bills per hour/second, including model downloads and idle time. Stop or exit destroys it when possible, but confirm in the Vast console that nothing remains.',
-  'studio.compute.errorTooltip': 'The cloud session is not ready; see the notice below or the runtime logs, then retry.',
+  'studio.compute.idleTooltip':
+    'The cloud instance shuts down after 30 idle minutes by default, to save your 30 free GPU hours per week on Kaggle.',
+  'studio.compute.idleTooltip.colab':
+    'The cloud instance shuts down after 30 idle minutes by default, so it does not burn Colab compute units.',
+  'studio.compute.offlineTooltip':
+    'The cloud is not running and uses no quota. Press Wake, or just generate — either starts it automatically (the queue usually takes under a minute; the first model load takes a few minutes).',
+  'studio.compute.offlineTooltip.colab':
+    'The cloud is not running and uses no Colab compute units. Press Wake, or just generate — either starts it automatically (the instance is usually ready in under a minute; the first model load takes a few minutes).',
+  'studio.compute.asleepTooltip':
+    'The session ended; quota is returned once the instance is released. If startup was interrupted, its Kernel may still be running on Kaggle — stop it on the Kaggle website.',
+  'studio.compute.asleepTooltip.colab':
+    'The session ended; billing stops once the instance is released. If startup was interrupted, a runtime may still be alive in Colab — check the Colab website.',
+  'studio.compute.idleTooltip.private-worker':
+    'A private worker is a long-running service; disconnecting never stops the remote process. Idle exit is controlled by the worker --idle-timeout flag.',
+  'studio.compute.offlineTooltip.private-worker':
+    'Not connected to a private worker. Connect uses the saved address and token; it is usually ready within seconds.',
+  'studio.compute.asleepTooltip.private-worker':
+    'Disconnected from the private worker; the worker process keeps running remotely. Press Connect to reconnect.',
+  'studio.compute.idleTooltip.local-gpu':
+    'Local GPU runs only on this PC; pressing Stop immediately closes the engine and frees VRAM.',
+  'studio.compute.offlineTooltip.local-gpu':
+    'Local GPU is not running yet. Press Start or generate directly to launch the local engine.',
+  'studio.compute.asleepTooltip.local-gpu':
+    'Local GPU stopped and released VRAM. Press Start to launch again.',
+  'studio.compute.idleTooltip.cloud-api':
+    'The image API bills per image and has no idle instance, so auto-shutdown does not apply.',
+  'studio.compute.offlineTooltip.cloud-api':
+    'Add an API key for your provider in Runtime settings to start generating directly.',
+  'studio.compute.asleepTooltip.cloud-api':
+    'The image API keeps no remote instance; once an API key is set you can generate anytime.',
+  'studio.compute.idleTooltip.salad':
+    'Salad bills per second. Press Stop container when idle; the app also tries to delete the group when it exits.',
+  'studio.compute.offlineTooltip.salad':
+    'No Salad container is running, so there is no charge. Press Wake or generate to create one at the selected tier.',
+  'studio.compute.asleepTooltip.salad':
+    'The Salad container stopped. After preemption or reconnecting, model weights download again.',
+  'studio.compute.idleTooltip.vast':
+    'Vast bills per hour/second. Press Stop instance when idle; the app also tries to destroy the instance when it exits.',
+  'studio.compute.offlineTooltip.vast':
+    'No Vast instance is running, so there is no charge. Press Wake or generate to bid for a host with your current preference and budget.',
+  'studio.compute.asleepTooltip.vast':
+    'The Vast instance was destroyed. After preemption or reconnecting, model weights download again.',
+  'studio.compute.vast.billingHint':
+    'The instance bills per hour/second, including model downloads and idle time. Stop or exit destroys it when possible, but confirm in the Vast console that nothing remains.',
+  'studio.compute.errorTooltip':
+    'The cloud session is not ready; see the notice below or the runtime logs, then retry.',
   'studio.compute.speedLine': 'Measured on the loaded model: about',
-  'studio.compute.authTooltip': 'The Kaggle account needs a linked phone number; unverified accounts cannot use the GPU.',
+  'studio.compute.authTooltip':
+    'The Kaggle account needs a linked phone number; unverified accounts cannot use the GPU.',
   'studio.probe.cli': 'CLI',
   'studio.probe.direct': 'Direct',
   'studio.probe.directOk': 'Direct OK',
@@ -648,7 +815,8 @@ export const en = {
   'studio.probe.quota': 'Quota',
   'studio.probe.ok': 'Environment check passed',
   'studio.probe.failed': 'Environment check did not pass',
-  'studio.probe.timeout': 'The environment check timed out; try again. The first check takes 20–30 seconds.',
+  'studio.probe.timeout':
+    'The environment check timed out; try again. The first check takes 20–30 seconds.',
   'studio.compute.tunnel': 'Tunnel',
   'studio.compute.tunnel.cloudflare': 'Cloudflare',
   'studio.compute.tunnel.custom': 'Custom tunnel',
@@ -709,7 +877,8 @@ export const en = {
   'studio.pipeline.node.closing.private-worker': 'Disconnecting…',
   'studio.pipeline.node.closing.local-gpu': 'Stopping engine…',
   'studio.pipeline.node.closing.cloud-api': 'Disconnecting API…',
-  'studio.pipeline.hint.generate': 'Generating images one by one; single-image jobs hide the counter.',
+  'studio.pipeline.hint.generate':
+    'Generating images one by one; single-image jobs hide the counter.',
   'studio.pipeline.hint.ready': 'This run reuses the cloud session that is already ready.',
   'studio.pipeline.count': 'Image {done}/{total}',
   'studio.pipeline.busy': '{count} more queued',
@@ -740,9 +909,11 @@ export const en = {
   'studio.preset.imageToolOnly': 'Image tools only',
   // Compute-source capability: models the current provider cannot run are greyed out with a badge.
   'studio.preset.providerOnly': 'Only {provider}',
-  'studio.preset.providerBlocked': 'The current compute source ({provider}) does not support this model. Switch to {needed}.',
+  'studio.preset.providerBlocked':
+    'The current compute source ({provider}) does not support this model. Switch to {needed}.',
   'studio.preset.gated': 'HF auth required',
-  'studio.preset.gatedHint': 'This model is a gated Hugging Face repository: accept its license on the model page, then add an HF token with access in Settings.',
+  'studio.preset.gatedHint':
+    'This model is a gated Hugging Face repository: accept its license on the model page, then add an HF token with access in Settings.',
   'studio.preset.providerName.kaggle': 'Kaggle',
   'studio.preset.providerName.colab': 'Colab',
   'studio.preset.providerName.private-worker': 'Private worker',
@@ -761,7 +932,8 @@ export const en = {
   'studio.preset.semanticEditShort': 'Semantic edit · no mask',
   'studio.preset.outpaintCapableShort': 'Outpaint',
   'studio.preset.editRequiredBadge': 'Txt2Img only (unavailable with ref/mask)',
-  'studio.preset.needEditModel': 'The canvas currently has a reference image or inpaint mask. "{model}" only supports text-to-image; pick a reference-capable or open self-hosted editing model.',
+  'studio.preset.needEditModel':
+    'The canvas currently has a reference image or inpaint mask. "{model}" only supports text-to-image; pick a reference-capable or open self-hosted editing model.',
   'studio.preset.switchToSelfHosted': 'Use self-hosted model',
   'studio.preset.videoSpec': '{duration}s · {resolution}',
   'studio.preset.videoFixed': 'Fixed 5s',
@@ -795,12 +967,16 @@ export const en = {
   'studio.preset.downloadAndSelect': 'Download & select',
   'studio.preset.localCancelling': 'Cancelling download…',
   'studio.preset.localCancelFailed': 'Could not cancel the download. Try cancelling again.',
-  'studio.preset.localDownloadFirst': '“{model}” needs to be downloaded. Download it in the model picker, then generate again.',
-  'studio.preset.localUnavailable': 'No verified local weights are available for this model; use cloud compute.',
+  'studio.preset.localDownloadFirst':
+    '“{model}” needs to be downloaded. Download it in the model picker, then generate again.',
+  'studio.preset.localUnavailable':
+    'No verified local weights are available for this model; use cloud compute.',
   'studio.preset.localVramShort': 'Not enough VRAM; switch to cloud',
   'studio.preset.localNeedDownload': 'Download {size} of local weights before using {model}.',
-  'studio.preset.localDownloadBusy': 'Downloading {model}. Wait for it to finish or cancel it first.',
-  'studio.preset.localNeedSetup': '{model} has no local model file. Configure it in Local GPU settings; the VRAM budget is {vram} GB.',
+  'studio.preset.localDownloadBusy':
+    'Downloading {model}. Wait for it to finish or cancel it first.',
+  'studio.preset.localNeedSetup':
+    '{model} has no local model file. Configure it in Local GPU settings; the VRAM budget is {vram} GB.',
   'studio.preset.modalityLabel': 'Creation type',
   'studio.preset.mediaBadge.video': 'Video',
   'studio.preset.mediaBadge.mesh3d': '3D',
@@ -812,16 +988,22 @@ export const en = {
   'studio.preset.needProviderBadge': 'Needs {provider}',
   'studio.preset.unavailableGroup': 'Available on other compute',
   'studio.preset.experimentalBadge': 'Experimental',
-  'studio.preset.experimentalHint': 'Experimental integration: not yet fully benchmarked across hardware; parameters and VRAM usage may change.',
+  'studio.preset.experimentalHint':
+    'Experimental integration: not yet fully benchmarked across hardware; parameters and VRAM usage may change.',
   'studio.preset.experimentalGroup': 'Experimental models',
   'studio.preset.showExperimental': 'Show experimental',
   'studio.preset.switchAndConfigure': 'Switch to {provider} & setup',
   'studio.preset.needVendorKey': 'Using {model} requires a {vendor} API key.',
-  'studio.preset.needLocalGpuSwitch': '{model} runs on Local GPU only. Configure the local engine and model file in Settings, then switch to Local GPU.',
-  'studio.preset.needColabSwitch': '{model} requires a high-VRAM cloud GPU. Sign in to Google in Settings and switch to Colab.',
-  'studio.preset.needWorkerSwitch': '{model} requires a Private worker. Configure its endpoint and token in Settings first.',
-  'studio.preset.needProviderSwitch': 'Using {model} requires switching compute source to {provider}.',
-  'studio.preset.needCloudSwitch': 'Using {model} ({vendor}) requires switching to the Commercial Image API.',
+  'studio.preset.needLocalGpuSwitch':
+    '{model} runs on Local GPU only. Configure the local engine and model file in Settings, then switch to Local GPU.',
+  'studio.preset.needColabSwitch':
+    '{model} requires a high-VRAM cloud GPU. Sign in to Google in Settings and switch to Colab.',
+  'studio.preset.needWorkerSwitch':
+    '{model} requires a Private worker. Configure its endpoint and token in Settings first.',
+  'studio.preset.needProviderSwitch':
+    'Using {model} requires switching compute source to {provider}.',
+  'studio.preset.needCloudSwitch':
+    'Using {model} ({vendor}) requires switching to the Commercial Image API.',
   'studio.preset.autoSwitchedProvider': 'Switched compute source to {provider} for {model}',
   'studio.preset.autoSwitchHint': 'Selecting will switch compute source to {provider}',
   'studio.preset.goSettings': 'Open Settings',
@@ -837,10 +1019,14 @@ export const en = {
   'studio.preset.previewFoot': 'Measured outputs with the same prompt and seed',
   'studio.prompt': 'Prompt',
   'studio.promptPlaceholder': 'Describe the image; press Ctrl+Enter to generate.',
-  'studio.promptTooltip': 'Most models only understand English prompts (models badged “CN/EN” understand Chinese directly). When writing Chinese for an English-only model, a hint appears so you can translate in one click.',
-  'studio.prompt.englishHint': 'This model is trained on English prompts, so a Chinese description may drift. Press “English” above to convert it.',
-  'studio.prompt.tagHint': 'Type Chinese, pinyin or an English prefix to autocomplete canonical tags (e.g. “water outfit” → serafuku).',
-  'studio.promptPlaceholderTags': 'Describe the scene — type Chinese to autocomplete canonical tags · Ctrl+Enter to generate',
+  'studio.promptTooltip':
+    'Most models only understand English prompts (models badged “CN/EN” understand Chinese directly). When writing Chinese for an English-only model, a hint appears so you can translate in one click.',
+  'studio.prompt.englishHint':
+    'This model is trained on English prompts, so a Chinese description may drift. Press “English” above to convert it.',
+  'studio.prompt.tagHint':
+    'Type Chinese, pinyin or an English prefix to autocomplete canonical tags (e.g. “water outfit” → serafuku).',
+  'studio.promptPlaceholderTags':
+    'Describe the scene — type Chinese to autocomplete canonical tags · Ctrl+Enter to generate',
   'studio.lint.fix': 'Fix',
   'studio.lint.dismiss': 'Ignore this',
   'studio.lint.more': '{count} more',
@@ -848,26 +1034,33 @@ export const en = {
   'studio.lint.lexicon': '{count} tags built in',
   'studio.lint.lexiconUnit': 'tag lexicon',
   'studio.lint.atChar': 'starts at character {pos}',
-  'studio.clip.budgetHint': 'The SDXL text encoder chunks every {chunkSize} tokens; binding weakens after chunk 2, so keep core description early.',
+  'studio.clip.budgetHint':
+    'The SDXL text encoder chunks every {chunkSize} tokens; binding weakens after chunk 2, so keep core description early.',
   'studio.clip.chunkN': '×{n}',
   'studio.negative': 'Exclusions',
   'studio.negativePlaceholder': 'What should stay out of the picture (blur, text)',
-  'studio.negativeTooltip': 'Elements you do not want in the image. Available only when the selected model consumes negative prompts and guidance (CFG) is above 0; the default 4-step models run at CFG 0 and ignore exclusions.',
+  'studio.negativeTooltip':
+    'Elements you do not want in the image. Available only when the selected model consumes negative prompts and guidance (CFG) is above 0; the default 4-step models run at CFG 0 and ignore exclusions.',
 
   // ── Parameters ────────────────────────────────────────────────
   'studio.steps': 'Steps',
   'studio.stepsTooltip': 'Denoising steps; higher quality tiers trade speed for finer detail.',
-  'studio.stepsFixedTooltip': 'This distilled fast model locks steps to its optimal sweet spot; changing it significantly degrades output or wastes time.',
+  'studio.stepsFixedTooltip':
+    'This distilled fast model locks steps to its optimal sweet spot; changing it significantly degrades output or wastes time.',
   'studio.stepsReadout': '{steps} steps · {tier}',
   'studio.stepsTier.fixed': 'Locked',
   'studio.stepsTier.fast': 'Fast',
   'studio.stepsTier.balanced': 'Balanced',
   'studio.stepsTier.fine': 'Fine',
   'studio.cfg': 'Guidance',
-  'studio.cfgTooltip': 'Higher values follow the prompt more closely; too high can distort color. Refer to the active model default.',
-  'studio.cfgTooltipZero': 'This distilled model expects 0 (standard CFG is skipped; raising it slows generation and degrades output).',
-  'studio.cfgTooltipSweetspot': 'Higher values follow the prompt more closely; too high oversaturates. Keep this model near {cfg}.',
-  'studio.cfgTooltipRange': 'Higher values follow the prompt more closely; too high distorts color. Recommended for this model: {min}–{max} (default {cfg}).',
+  'studio.cfgTooltip':
+    'Higher values follow the prompt more closely; too high can distort color. Refer to the active model default.',
+  'studio.cfgTooltipZero':
+    'This distilled model expects 0 (standard CFG is skipped; raising it slows generation and degrades output).',
+  'studio.cfgTooltipSweetspot':
+    'Higher values follow the prompt more closely; too high oversaturates. Keep this model near {cfg}.',
+  'studio.cfgTooltipRange':
+    'Higher values follow the prompt more closely; too high distorts color. Recommended for this model: {min}–{max} (default {cfg}).',
   'studio.cfgRecRange': 'Rec {min}–{max}',
   'studio.cfgRecSingle': 'Rec {cfg}',
   'studio.seed': 'Seed',
@@ -884,18 +1077,23 @@ export const en = {
   'studio.workshop.sprite.view.frames': 'Frame preview',
   'studio.workshop.sprite.previous': 'Previous frame',
   'studio.workshop.sprite.next': 'Next frame',
-  'studio.workshop.sprite.keyboard': 'Left and right arrows step through frames. Space plays or pauses. Home / End jumps to the first or last frame.',
+  'studio.workshop.sprite.keyboard':
+    'Left and right arrows step through frames. Space plays or pauses. Home / End jumps to the first or last frame.',
   'studio.workshop.material.toggle': 'Material preview',
   'studio.workshop.material.preview': 'Material preview using all four PBR maps',
   'studio.workshop.material.light': 'Move the material preview light',
-  'studio.workshop.material.keyboard': 'Arrow keys move the light. Shift increases the step. Home resets its position.',
-  'studio.workshop.material.hint': 'Drag the light to inspect relief and reflections · Uses the four current material maps',
+  'studio.workshop.material.keyboard':
+    'Arrow keys move the light. Shift increases the step. Home resets its position.',
+  'studio.workshop.material.hint':
+    'Drag the light to inspect relief and reflections · Uses the four current material maps',
   'studio.workshop.material.position': 'Light {x}% · {y}%',
   'studio.workshop.material.loading': 'Combining material maps…',
-  'studio.workshop.material.failed': 'Could not combine the maps. Switch back to inspect each channel.',
+  'studio.workshop.material.failed':
+    'Could not combine the maps. Switch back to inspect each channel.',
   'studio.workshop.material.albedo': 'Material base color without preview lighting',
   'studio.workshop.material.compare': 'Compare base color',
-  'studio.workshop.material.compareHint': 'Showing albedo base color · Click “Compare base color” again to return to lighting',
+  'studio.workshop.material.compareHint':
+    'Showing albedo base color · Click “Compare base color” again to return to lighting',
   'studio.workshop.material.reset': 'Reset light',
   'studio.gallery.pickedTray': 'Selected works',
   'studio.gallery.unpick': 'Deselect: {name}',
@@ -909,7 +1107,8 @@ export const en = {
   'studio.queue.readyTitle': 'New works ready to review',
   'studio.queue.readyCount': '{count} more works are ready',
   'studio.queue.reviewWork': 'Review new work {index}',
-  'settings.localModels.readyUse.vision': 'Visual recognition is ready to help identify workshop assets.',
+  'settings.localModels.readyUse.vision':
+    'Visual recognition is ready to help identify workshop assets.',
   'settings.localModels.readyUse.cutout': 'Ready for local background removal.',
   'settings.localModels.readyUse.depth': 'Ready for local depth estimation and spatial effects.',
   'settings.localModels.readyUse.upscale': 'Ready for local image upscaling.',
@@ -928,10 +1127,13 @@ export const en = {
   'studio.generating': 'Submitting…',
   'studio.generateHint': 'Ctrl+Enter also generates',
   // An inpaint-only preset cannot do text-to-image: the form falls back for this request, or blocks if none exists.
-  'studio.form.autoText2Image': 'The current preset only supports partial redraw; this request uses {preset} for text-to-image',
-  'studio.form.blockedInpaintOnly': 'The current preset only supports partial redraw and no text-to-image preset is available. Switch models.',
+  'studio.form.autoText2Image':
+    'The current preset only supports partial redraw; this request uses {preset} for text-to-image',
+  'studio.form.blockedInpaintOnly':
+    'The current preset only supports partial redraw and no text-to-image preset is available. Switch models.',
   // Compute-source mismatch (asset `providers` capability): name the model and both sources; never switch silently.
-  'studio.form.blockedProvider': '“{preset}” requires {needed}, but the current compute source is {provider}. Switch the compute source in Run settings or pick another model.',
+  'studio.form.blockedProvider':
+    '“{preset}” doesn’t run on {provider}. Switch to {needed} or pick another model.',
 
   // ── Preview ───────────────────────────────────────────────────
   'studio.stage.empty': 'Preview',
@@ -939,14 +1141,20 @@ export const en = {
   'studio.stage.stoppedHint': 'The cloud is closed; press Wake before generating.',
   // Stage 13: explicit new-drawing mode (blurred animated backdrop + viewfinder frame).
   'studio.stage.newDraftTitle': 'A canvas not generated yet',
-  'studio.stage.newDraftHint': 'Describe on the left to generate, or drop/choose an image to edit or upscale.',
+  'studio.stage.newDraftHint':
+    'Describe on the left to generate, or drop/choose an image to edit or upscale.',
   'studio.stage.newDraftPending': 'Submitted; the first image will open automatically when ready.',
   'studio.stage.videoDraftTitle': 'Video viewfinder',
-  'studio.stage.videoDraftHint': 'Describe camera motion and scene action for text-to-video, or attach first/last frames.',
-  'studio.stage.videoDraftFirstHint': 'First frame ready · describe motion and scene progression to animate it.',
-  'studio.stage.videoDraftTransitionHint': 'First & last frames ready · will generate a smooth transition between them.',
-  'studio.stage.videoDraftPending': 'Video submitted; playback opens here automatically when ready.',
-  'studio.stage.videoQueueExpect': 'Cloud video usually takes 1–6 min; you can keep browsing works while waiting.',
+  'studio.stage.videoDraftHint':
+    'Describe camera motion and scene action for text-to-video, or attach first/last frames.',
+  'studio.stage.videoDraftFirstHint':
+    'First frame ready · describe motion and scene progression to animate it.',
+  'studio.stage.videoDraftTransitionHint':
+    'First & last frames ready · will generate a smooth transition between them.',
+  'studio.stage.videoDraftPending':
+    'Video submitted; playback opens here automatically when ready.',
+  'studio.stage.videoQueueExpect':
+    'Cloud video usually takes 1–6 min; you can keep browsing works while waiting.',
   'studio.stage.videoModeText': 'Text to video',
   'studio.stage.videoModeFirst': 'First-frame I2V',
   'studio.stage.videoModeTransition': 'First-to-last frame',
@@ -964,7 +1172,8 @@ export const en = {
   'studio.image.alt': 'Generated image',
   'studio.meta.seed': 'Seed',
   'studio.action.reroll': 'Roll one more',
-  'studio.action.rerollHint': 'Generate one image with this work’s original settings and a random seed; ignore changes in the form',
+  'studio.action.rerollHint':
+    'Generate one image with this work’s original settings and a random seed; ignore changes in the form',
   'studio.action.copyPath': 'Copy file path',
   'studio.action.openFolder': 'Show in folder',
   'studio.action.favorite': 'Favorite',
@@ -989,7 +1198,8 @@ export const en = {
   'studio.filmstrip.versionPanelEmpty': 'No derived versions yet',
   'studio.filmstrip.versionInFlight': 'Generating',
   'studio.filmstrip.versionLoading': 'Loading versions…',
-  'studio.filmstrip.treeUnavailable': 'This host has no version tree API; showing loaded pages only',
+  'studio.filmstrip.treeUnavailable':
+    'This host has no version tree API; showing loaded pages only',
   'studio.filmstrip.versionKind.text': 'Text to image',
   'studio.filmstrip.versionKind.img2img': 'Whole-image redraw',
   'studio.filmstrip.versionKind.inpaint': 'Partial redraw',
@@ -1017,7 +1227,8 @@ export const en = {
   'studio.queue.affinity': 'Prefer the same model',
   'studio.queue.autoStopIdle': 'Auto-stop GPU after 4m idle',
   'studio.queue.autoStopOn': 'Auto-stop armed',
-  'studio.queue.batchPlanSummary': 'Batch {total} jobs · pre-encode {unique} prompts (saves {saved})',
+  'studio.queue.batchPlanSummary':
+    'Batch {total} jobs · pre-encode {unique} prompts (saves {saved})',
   'studio.queue.retryAll': 'Retry all failed',
   'studio.queue.cancelPending': 'Cancel all pending',
   'studio.queue.retry': 'Retry',
@@ -1054,7 +1265,8 @@ export const en = {
   'studio.queue.removeFinished': 'Remove from queue',
   'studio.queue.removeFinishedHint': 'Remove this finished task from the queue',
   'studio.queue.emptyTitle': 'No generation tasks yet',
-  'studio.queue.emptyHint': 'Submitted image, video, and workshop tasks appear here with live status.',
+  'studio.queue.emptyHint':
+    'Submitted image, video, and workshop tasks appear here with live status.',
   'studio.queue.untitled': 'Generation task',
   'studio.queue.status.done': 'Done',
   'studio.queue.status.failed': 'Failed',
@@ -1065,8 +1277,10 @@ export const en = {
   // Stalled wait (10 min) banner: not an error; the primary action requeues / re-allocates an instance.
   'studio.queue.notice.title': 'In queue for over {minutes} minutes without a GPU',
   'studio.queue.notice.title.colab': 'The instance has been starting for over {minutes} minutes',
-  'studio.queue.notice.note': 'Most sessions start within a minute of the push; this queue has been waiting for several minutes, so it is likely stuck. You can keep waiting or requeue a fresh instance.',
-  'studio.queue.notice.note.colab': 'A Colab instance is usually assigned within seconds; this start has taken several minutes, so it may be stuck booting or installing the runtime. You can keep waiting or request a fresh instance.',
+  'studio.queue.notice.note':
+    'Most sessions start within a minute of the push; this queue has been waiting for several minutes, so it is likely stuck. You can keep waiting or requeue a fresh instance.',
+  'studio.queue.notice.note.colab':
+    'A Colab instance is usually assigned within seconds; this start has taken several minutes, so it may be stuck booting or installing the runtime. You can keep waiting or request a fresh instance.',
   'studio.queue.notice.requeue': 'Requeue a fresh instance',
   'studio.queue.notice.requeue.colab': 'Request a fresh instance',
   'studio.queue.notice.wait': 'Keep waiting',
@@ -1076,7 +1290,8 @@ export const en = {
   'studio.logs.open': 'View runtime logs',
   'studio.logs.title': 'Runtime logs',
   'studio.logs.loading': 'Fetching remote logs…',
-  'studio.logs.empty': 'No logs yet. Install and runtime records appear after the cloud session starts.',
+  'studio.logs.empty':
+    'No logs yet. Install and runtime records appear after the cloud session starts.',
   'studio.logs.copy': 'Copy diagnostics',
   'studio.logs.copied': 'Diagnostics copied',
   'studio.logs.close': 'Close logs',
@@ -1096,7 +1311,8 @@ export const en = {
 
   // ── Settings → Performance & stats ──────────────────────────
   'settings.stats.title': 'Performance & stats',
-  'settings.stats.subtitle': 'On-device records of backend wake-up and generation phase timings, for debugging and provider selection.',
+  'settings.stats.subtitle':
+    'On-device records of backend wake-up and generation phase timings, for debugging and provider selection.',
   'settings.stats.range.7d': '7 days',
   'settings.stats.range.30d': '30 days',
   'settings.stats.range.90d': '90 days',
@@ -1109,7 +1325,8 @@ export const en = {
   'settings.stats.retry': 'Retry',
   'settings.stats.disabled': 'This host version does not support local performance stats.',
   'settings.stats.empty.title': 'No performance records yet',
-  'settings.stats.empty.body': 'After one backend wake-up or generation, wake-up and inference timings will be recorded here automatically.',
+  'settings.stats.empty.body':
+    'After one backend wake-up or generation, wake-up and inference timings will be recorded here automatically.',
   'settings.stats.kpi.runs': 'Generations',
   'settings.stats.kpi.successRate': 'Success rate',
   'settings.stats.kpi.failed': '{count} failed · {canceled} canceled',
@@ -1122,7 +1339,8 @@ export const en = {
   'settings.stats.kpi.topSub': '{provider} · {preset} · {runs} runs',
   'settings.stats.kpi.topEmpty': 'Not enough samples yet',
   'settings.stats.phase.title': 'Phase breakdown',
-  'settings.stats.phase.hint': 'Average phase duration per backend (hover for exact seconds and share)',
+  'settings.stats.phase.hint':
+    'Average phase duration per backend (hover for exact seconds and share)',
   'settings.stats.phase.queue': 'Queue',
   'settings.stats.phase.download': 'Download',
   'settings.stats.phase.load': 'Load',
@@ -1181,12 +1399,14 @@ export const en = {
   'settings.stats.wide.exported': 'Exported {name}',
   'settings.stats.wide.exportFailed': 'Export failed',
   'settings.stats.wide.clear': 'Clear local stats',
-  'settings.stats.wide.clearConfirm': 'Clear all on-device performance records? This cannot be undone and does not affect generated works.',
+  'settings.stats.wide.clearConfirm':
+    'Clear all on-device performance records? This cannot be undone and does not affect generated works.',
   'settings.stats.wide.clearYes': 'Clear',
   'settings.stats.wide.clearNo': 'Cancel',
   'settings.stats.wide.cleared': 'On-device performance records cleared',
   'settings.stats.wide.clearFailed': 'Failed to clear',
-  'settings.stats.wide.privacy': 'Data stays on this device and never includes prompts, images, or file paths.',
+  'settings.stats.wide.privacy':
+    'Data stays on this device and never includes prompts, images, or file paths.',
   'settings.stats.wide.telemetryOn': 'Anonymous telemetry: on (redacted timings only)',
   'settings.stats.wide.telemetryOff': 'Anonymous telemetry: off (local only)',
   'settings.stats.size': 'Ledger size {size}',
@@ -1212,7 +1432,8 @@ export const en = {
   'settings.stats.error.unknown': 'Unknown error',
 
   'settings.localModels.runtimeTitle': 'Inference engine & hardware acceleration',
-  'settings.localModels.runtimeHint': 'Lightweight ONNX models run in a dedicated Web Worker, preferring WebGPU acceleration with automatic CPU WASM fallback.',
+  'settings.localModels.runtimeHint':
+    'Lightweight ONNX models run in a dedicated Web Worker, preferring WebGPU acceleration with automatic CPU WASM fallback.',
   'settings.localModels.runtime.probing': 'Probing…',
   'settings.localModels.runtime.webgpuReady': 'WebGPU ready ({adapter})',
   'settings.localModels.runtime.wasmFallback': 'CPU WASM fallback',
@@ -1223,7 +1444,8 @@ export const en = {
   'settings.localModels.catalog': 'Model catalog',
   'settings.localModels.add': 'Add models',
   'settings.localModels.closeCatalog': 'Close catalog',
-  'settings.localModels.noManaged': 'No models downloaded yet. Choose Add models, or download them when using a tool.',
+  'settings.localModels.noManaged':
+    'No models downloaded yet. Choose Add models, or download them when using a tool.',
   'settings.localModels.downloadFrom': 'Download from {size}',
   'settings.localModels.versionsReady': '{ready}/{count} versions downloaded',
   'settings.localModels.versionsAvailable': '{count} versions',
@@ -1238,18 +1460,23 @@ export const en = {
   'settings.localModels.dirPlaceholder': 'Default app data directory',
   'settings.localModels.browse': 'Browse',
   'settings.localModels.resetDir': 'Reset',
-  'settings.localModels.dirHint': 'All on-device ONNX models (vision perception / local cutout) are stored here globally across workspaces.',
-  'settings.localModels.overrideHint': 'Controlled by AIGC_STUDIO_LOCAL_MODELS_DIR environment variable.',
+  'settings.localModels.dirHint':
+    'All on-device ONNX models (vision perception / local cutout) are stored here globally across workspaces.',
+  'settings.localModels.overrideHint':
+    'Controlled by AIGC_STUDIO_LOCAL_MODELS_DIR environment variable.',
   'settings.localModels.dirSaveFailed': 'Failed to save local models directory',
   'settings.localModels.dirLoadFailed': 'Failed to read local models directory',
   'settings.localModels.genTitle': 'Local generation models & variants',
-  'settings.localModels.genHint': 'Manage weights and quantization tiers for offline generation. Shared encoders and VAE files are reused and kept when other variants still need them.',
+  'settings.localModels.genHint':
+    'Manage weights and quantization tiers for offline generation. Shared encoders and VAE files are reused and kept when other variants still need them.',
   'settings.localModels.genIncremental': '{size} incremental (shared files reused)',
   'settings.localModels.genVramNeed': '{vram} GB+ VRAM recommended',
   'settings.localModels.genVramTight': '{vram} GB+ VRAM recommended (tight on current GPU)',
-  'settings.localModels.genConfirmDelete': 'Remove “{model}”? Only weight files no longer used by other local variants will be deleted.',
+  'settings.localModels.genConfirmDelete':
+    'Remove “{model}”? Only weight files no longer used by other local variants will be deleted.',
   'settings.localModels.listTitle': 'On-demand models (ONNX)',
-  'settings.localModels.listHint': 'Weights are not bundled; downloaded on demand with SHA-256 verification, or pre-downloaded / toggled / removed here.',
+  'settings.localModels.listHint':
+    'Weights are not bundled; downloaded on demand with SHA-256 verification, or pre-downloaded / toggled / removed here.',
   'settings.localModels.status.ready': 'Ready',
   'settings.localModels.status.missing': 'Not downloaded',
   'settings.localModels.status.downloading': 'Downloading {pct}%',
@@ -1270,9 +1497,12 @@ export const en = {
   'settings.localModels.shelf.title': 'Model shelf',
   'settings.localModels.shelf.versions': 'installed versions',
   'settings.localModels.shelf.disk': 'on disk',
-  'settings.localModels.shelf.installedHint': '{size} ready on disk; open any model to inspect each precision tier.',
-  'settings.localModels.shelf.availableHint': 'About {size} to install everything; grab only the tiers you use.',
-  'settings.localModels.shelf.emptyHint': 'Nothing on disk yet — pick a model from the catalog below.',
+  'settings.localModels.shelf.installedHint':
+    '{size} ready on disk; open any model to inspect each precision tier.',
+  'settings.localModels.shelf.availableHint':
+    'About {size} to install everything; grab only the tiers you use.',
+  'settings.localModels.shelf.emptyHint':
+    'Nothing on disk yet — pick a model from the catalog below.',
   'settings.localModels.shelf.active': 'Downloading now; progress updates live.',
   'settings.localModels.shelf.activeCount': '{count} downloading',
   'settings.localModels.shelf.downloadingPct': 'Downloading {pct}%',
@@ -1281,11 +1511,13 @@ export const en = {
   'settings.localModels.shelf.sizeOnDisk': 'This group',
   'settings.localModels.shelf.remaining': 'to download',
   'settings.localModels.shelf.emptyTitle': 'No models on the shelf yet',
-  'settings.localModels.confirmDelete': 'Clear {model} to free {size}? It will need to download again next time.',
+  'settings.localModels.confirmDelete':
+    'Clear {model} to free {size}? It will need to download again next time.',
   'settings.localModels.keep': 'Keep',
   'settings.localModels.confirmClear': 'Confirm clear',
   'settings.localModels.builtinTitle': 'Built-in engines & local diffusion engine',
-  'settings.localModels.builtinHint': 'Built-in deterministic engines require no downloads; local generation models are downloaded from the top bar picker.',
+  'settings.localModels.builtinHint':
+    'Built-in deterministic engines require no downloads; local generation models are downloaded from the top bar picker.',
   'settings.localModels.engine.vtracer-wasm': 'SVG vectorization (VTracer)',
   'settings.localModels.engine.canvas-deterministic': 'Pixel-snap / Sprite slice / Seamless tile',
   'settings.localModels.engine.sd-cpp-vulkan': 'Local diffusion',
@@ -1296,7 +1528,8 @@ export const en = {
   'settings.localModels.engineStatus.planned': 'Planned',
   'settings.localModels.openLocalGpu': 'Configure Local GPU',
   'settings.localModels.hw.title': 'Hardware profile & compute ladder',
-  'settings.localModels.hw.hint': 'Read-only offline detection matched against local benchmarks — nothing is uploaded.',
+  'settings.localModels.hw.hint':
+    'Read-only offline detection matched against local benchmarks — nothing is uploaded.',
   'settings.localModels.hw.simulateLabel': 'Compare another GPU',
   'settings.localModels.hw.useDetected': 'This machine (detected)',
   'settings.localModels.hw.probing': 'Probing…',
@@ -1314,12 +1547,14 @@ export const en = {
   'settings.localModels.hw.source.manual': 'Simulated preset',
   'settings.localModels.hw.source.unknown': 'Conservative fallback',
   'settings.localModels.hw.modelsTitle': 'Open diffusion models local compatibility',
-  'settings.localModels.hw.modelsHint': 'Sorted into Smooth, Tight, and Too heavy for this PC; heavy models run best on Cloud.',
+  'settings.localModels.hw.modelsHint':
+    'Sorted into Smooth, Tight, and Too heavy for this PC; heavy models run best on Cloud.',
   'settings.localModels.hw.verdict.ready': 'Smooth',
   'settings.localModels.hw.verdict.tight': 'Tight',
   'settings.localModels.hw.verdict.unsupported': 'Too heavy',
   'settings.localModels.hw.ladderTitle': 'AI Image GPU Ladder (with Cloud baseline)',
-  'settings.localModels.hw.ladderHint': 'Ranked by usable VRAM and throughput relative to free Kaggle T4 (1.0x).',
+  'settings.localModels.hw.ladderHint':
+    'Ranked by usable VRAM and throughput relative to free Kaggle T4 (1.0x).',
   'settings.localModels.hw.expandLadder': 'Show all {count} tiers',
   'settings.localModels.hw.collapseLadder': 'Collapse',
   'settings.localModels.hw.foldedRanks': 'Collapsed #{from}–#{to} ({count} tiers) · Expand',
@@ -1329,13 +1564,15 @@ export const en = {
   'settings.update.autoCheck.label': 'Automatic check',
   'settings.update.autoCheck.on': 'On',
   'settings.update.autoCheck.off': 'Off',
-  'settings.update.autoCheck.hint': 'Checks once 10 seconds after launch, then every 6 hours. Checking only — downloads and installs always need your confirmation.',
+  'settings.update.autoCheck.hint':
+    'Checks once 10 seconds after launch, then every 6 hours. Checking only — downloads and installs always need your confirmation.',
   'settings.update.source.label': 'Update source',
   'settings.update.source.github': 'GitHub Releases',
   'settings.update.source.custom': 'Custom mirror',
   'settings.update.mirror.label': 'Mirror URL',
   'settings.update.mirror.placeholder': 'https://mirror.example.com/aigc-studio',
-  'settings.update.mirror.hint': 'latest.yml and installers must be reachable under this root; HTTPS only, saved immediately.',
+  'settings.update.mirror.hint':
+    'latest.yml and installers must be reachable under this root; HTTPS only, saved immediately.',
   'settings.update.checkNow': 'Check now',
   'settings.update.mirror.invalid': 'Enter a valid HTTPS mirror URL.',
   'settings.update.checking': 'Checking…',
@@ -1345,7 +1582,8 @@ export const en = {
   'studio.settings.loading': 'Loading runtime settings…',
   'studio.settings.loadFailed': 'Could not load runtime settings',
   'studio.settings.retry': 'Retry',
-  'studio.settings.effectiveNext': 'The cloud instance is running now; changes take effect the next time it wakes up.',
+  'studio.settings.effectiveNext':
+    'The cloud instance is running now; changes take effect the next time it wakes up.',
   'studio.settings.saved': 'Runtime settings saved',
   'studio.settings.save': 'Save settings',
   'studio.settings.saving': 'Saving…',
@@ -1353,7 +1591,8 @@ export const en = {
   'studio.settings.advanced.readout': 'Shut down after {minutes} min idle',
   'studio.settings.unsaved': 'Unsaved changes',
   'studio.settings.savedStatus': 'Saved',
-  'studio.settings.closePrompt': 'You have unsaved settings. Save before closing, or discard these changes.',
+  'studio.settings.closePrompt':
+    'You have unsaved settings. Save before closing, or discard these changes.',
   'studio.settings.keepEditing': 'Keep editing',
   'studio.settings.discard': 'Discard changes',
   'studio.settings.saveAndClose': 'Save and close',
@@ -1375,22 +1614,26 @@ export const en = {
   'studio.settings.provider.change': 'Change compute',
   'studio.settings.provider.current': 'Current compute source (saved)',
   'studio.settings.providerGroup.cloud-gpu': 'Cloud GPU',
-  'studio.settings.providerGroup.cloud-gpu.hint': 'Free & subscription Kaggle / Colab, plus on-demand SaladCloud / Vast.ai GPUs',
+  'studio.settings.providerGroup.cloud-gpu.hint':
+    'Free & subscription Kaggle / Colab, plus on-demand SaladCloud / Vast.ai GPUs',
   'studio.settings.providerGroup.cloud-api': 'Cloud API',
   'studio.settings.providerGroup.cloud-api.hint': 'Pay per image, no queue or GPU management',
   'studio.settings.providerGroup.private': 'Private deployment',
-  'studio.settings.providerGroup.private.hint': 'This PC GPU directly, or remote self-hosted / rented container nodes',
+  'studio.settings.providerGroup.private.hint':
+    'This PC GPU directly, or remote self-hosted / rented container nodes',
   'studio.settings.provider.kaggle.hint': 'Free 2×T4',
   'studio.settings.provider.colab.hint': 'Google sign-in',
   'studio.settings.provider.private-worker.hint': 'Your own GPU',
   'studio.settings.provider.local-gpu.hint': 'This PC',
   'studio.settings.provider.cloud-api.hint': 'Pay per image',
   'studio.settings.provider.salad.hint': 'Per-second GPU',
-  'studio.settings.salad.sub': 'Rent distributed GPU containers by the second. No persistent volume; models download on first use.',
+  'studio.settings.salad.sub':
+    'Rent distributed GPU containers by the second. No persistent volume; models download on first use.',
   'studio.settings.salad.org': 'Organization (Org)',
   'studio.settings.salad.orgPlaceholder': 'e.g. aigc-studio',
   'studio.settings.salad.project': 'Project',
-  'studio.settings.salad.idsHint': 'Org and project ids accept lowercase letters, digits, and hyphens; an empty project uses default.',
+  'studio.settings.salad.idsHint':
+    'Org and project ids accept lowercase letters, digits, and hyphens; an empty project uses default.',
   'studio.settings.salad.apiKey': 'Salad API key',
   'studio.settings.salad.portal': 'Open Salad console',
   'studio.settings.salad.keyConfigured': 'API key saved',
@@ -1399,26 +1642,36 @@ export const en = {
   'studio.settings.salad.clearPending': 'API key will be cleared on save',
   'studio.settings.salad.keyPlaceholderSet': 'Leave empty to keep the saved key',
   'studio.settings.salad.keyPlaceholder': 'Paste a Salad API key',
-  'studio.settings.salad.keyHint': 'The key stays in the local encrypted credential file; it never enters settings snapshots or logs.',
+  'studio.settings.salad.keyHint':
+    'The key stays in the local encrypted credential file; it never enters settings snapshots or logs.',
   'studio.settings.salad.tier': 'Stability tier',
   'studio.settings.salad.tierHint': 'medium is recommended',
-  'studio.settings.salad.tierTip': 'high gets priority scheduling at the highest price; medium balances cost and waiting; low is cheaper but can wait longer; batch is cheapest with the highest preemption risk. Reconnecting after preemption downloads weights again.',
+  'studio.settings.salad.tierTip':
+    'high gets priority scheduling at the highest price; medium balances cost and waiting; low is cheaper but can wait longer; batch is cheapest with the highest preemption risk. Reconnecting after preemption downloads weights again.',
   'studio.settings.salad.tier.high': 'High',
   'studio.settings.salad.tier.medium': 'Balanced',
   'studio.settings.salad.tier.low': 'Low cost',
   'studio.settings.salad.tier.batch': 'Batch',
   'studio.settings.salad.recommended': 'Recommended',
-  'studio.settings.salad.selectedTier': 'Selected: {tier}. The app picks a GPU that fits the model VRAM; no card selection needed.',
+  'studio.settings.salad.selectedTier':
+    'Selected: {tier}. The app picks a GPU that fits the model VRAM; no card selection needed.',
   'studio.settings.salad.billingTitle': 'Billing and stopping the container',
-  'studio.settings.salad.billingSummary': 'Running time, model downloads and idle time are billed per second, with no persistent model cache. Stop the container and confirm deletion when finished; closing the window does not stop billing.',
-  'studio.settings.salad.autoGpu': 'The GPU is chosen to fit the model VRAM; no card selection needed.',
-  'studio.settings.salad.billingMeter': 'Paid compute: running instances are billed per second, including generation, model loading and idle time. Node allocation and container image downloads are not billed.',
-  'studio.settings.salad.billingRate': 'Rates depend on the assigned GPU and priority tier; check the Salad portal. Estimated cost = hourly rate × running seconds ÷ 3600. The app does not currently show live charges or balance.',
-  'studio.settings.salad.billingDownload': 'No persistent model cache. Model downloads after the container starts use billable running time. A new container or preemption requires another download, which can dominate the cost of a short session.',
-  'studio.settings.salad.billingStop': 'Completing or canceling a task leaves the container running and billing. The app does not automatically stop idle Salad containers. Press Stop container when finished and confirm deletion succeeds; closing the window does not stop billing.',
+  'studio.settings.salad.billingSummary':
+    'Running time, model downloads and idle time are billed per second, with no persistent model cache. Stop the container and confirm deletion when finished; closing the window does not stop billing.',
+  'studio.settings.salad.autoGpu':
+    'The GPU is chosen to fit the model VRAM; no card selection needed.',
+  'studio.settings.salad.billingMeter':
+    'Paid compute: running instances are billed per second, including generation, model loading and idle time. Node allocation and container image downloads are not billed.',
+  'studio.settings.salad.billingRate':
+    'Rates depend on the assigned GPU and priority tier; check the Salad portal. Estimated cost = hourly rate × running seconds ÷ 3600. The app does not currently show live charges or balance.',
+  'studio.settings.salad.billingDownload':
+    'No persistent model cache. Model downloads after the container starts use billable running time. A new container or preemption requires another download, which can dominate the cost of a short session.',
+  'studio.settings.salad.billingStop':
+    'Completing or canceling a task leaves the container running and billing. The app does not automatically stop idle Salad containers. Press Stop container when finished and confirm deletion succeeds; closing the window does not stop billing.',
   'studio.settings.salad.pricingLink': 'View current prices',
   'studio.settings.salad.billingLink': 'Official billing rules',
-  'studio.compute.salad.billingHint': 'Running time is billed per second, including model downloads and idle time. Press Stop container after completing or canceling tasks. Live charges are not shown.',
+  'studio.compute.salad.billingHint':
+    'Running time is billed per second, including model downloads and idle time. Press Stop container after completing or canceling tasks. Live charges are not shown.',
   'studio.control.title': 'Structure control',
   'studio.control.optional': 'Optional · ControlNet Union',
   'studio.control.active': 'Active',
@@ -1427,7 +1680,8 @@ export const en = {
   'studio.control.mode.lineart': 'Lineart',
   'studio.control.mode.scribble': 'Scribble',
   'studio.control.mode.canny': 'Canny',
-  'studio.settings.vast.sub': 'Bid for on-demand market GPUs. No persistent volume; models download on first use and are released when the instance is destroyed.',
+  'studio.settings.vast.sub':
+    'Bid for on-demand market GPUs. No persistent volume; models download on first use and are released when the instance is destroyed.',
   'studio.settings.vast.apiKey': 'Vast API key',
   'studio.settings.vast.console': 'Open Vast console',
   'studio.settings.vast.keyConfigured': 'API key saved',
@@ -1435,29 +1689,37 @@ export const en = {
   'studio.settings.vast.clearPending': 'API key will be cleared on save',
   'studio.settings.vast.keyPlaceholderSet': 'Leave empty to keep the saved key',
   'studio.settings.vast.keyPlaceholder': 'Paste a Vast API key',
-  'studio.settings.vast.keyHint': 'The key stays in the local encrypted credential file; it never enters settings snapshots or logs.',
+  'studio.settings.vast.keyHint':
+    'The key stays in the local encrypted credential file; it never enters settings snapshots or logs.',
   'studio.settings.vast.preference': 'Host preference',
-  'studio.settings.vast.preferenceTip': 'Sets how cost, cold start, compute, and storage weigh in the score; the underlying safety gates (CUDA / VRAM / ingress-cost breaker) stay fixed.',
+  'studio.settings.vast.preferenceTip':
+    'Sets how cost, cold start, compute, and storage weigh in the score; the underlying safety gates (CUDA / VRAM / ingress-cost breaker) stay fixed.',
   'studio.settings.vast.preference.budget': 'Budget first',
   'studio.settings.vast.preference.balanced': 'Balanced',
   'studio.settings.vast.preference.fast': 'Speed first',
   'studio.settings.vast.recommended': 'Recommended',
   'studio.settings.vast.sessionMode': 'Planned session length',
-  'studio.settings.vast.sessionModeTip': 'Decides how the one-time cold start and ingress fee amortize into the effective hourly cost: short tests magnify downloads, long runs favor stability and disk cost.',
+  'studio.settings.vast.sessionModeTip':
+    'Decides how the one-time cold start and ingress fee amortize into the effective hourly cost: short tests magnify downloads, long runs favor stability and disk cost.',
   'studio.settings.vast.sessionMode.quick': 'Quick test',
   'studio.settings.vast.sessionMode.standard': 'Regular',
   'studio.settings.vast.sessionMode.heavy': 'Heavy run',
-  'studio.settings.vast.sessionModeHint': 'A quick test (~20 min) multiplies the one-time download fee by nearly 3x; regular is about 1 hour; heavy amortizes over 2.5 hours.',
+  'studio.settings.vast.sessionModeHint':
+    'A quick test (~20 min) multiplies the one-time download fee by nearly 3x; regular is about 1 hour; heavy amortizes over 2.5 hours.',
   'studio.settings.vast.budget': 'Hourly budget cap',
-  'studio.settings.vast.budgetTip': 'Strictly caps the hourly price; when the pool is empty the app suggests the minimum budget that would match.',
-  'studio.settings.vast.budgetHint': 'Ranks by the real per-session total (disk and ingress fees included), not the bare hourly price.',
+  'studio.settings.vast.budgetTip':
+    'Strictly caps the hourly price; when the pool is empty the app suggests the minimum budget that would match.',
+  'studio.settings.vast.budgetHint':
+    'Ranks by the real per-session total (disk and ingress fees included), not the bare hourly price.',
   'studio.settings.vast.preview': 'Live estimate',
   'studio.settings.vast.previewing': 'Estimating…',
   'studio.settings.vast.scanning': 'Scanning live inventory against your budget and safety gates…',
-  'studio.settings.vast.previewHint': 'Read-only query of live Vast inventory; creates nothing and costs nothing.',
+  'studio.settings.vast.previewHint':
+    'Read-only query of live Vast inventory; creates nothing and costs nothing.',
   'studio.settings.vast.previewOk': 'Matched {count} hosts (Tier {tier}), sorted by overall score',
   'studio.settings.vast.previewFailed': 'Estimate failed',
-  'studio.settings.vast.budgetSuggestion': 'No match at this budget; raising to about {budget}/h would match {count} hosts.',
+  'studio.settings.vast.budgetSuggestion':
+    'No match at this budget; raising to about {budget}/h would match {count} hosts.',
   'studio.settings.vast.applyBudget': 'Raise cap to {budget}/h',
   'studio.settings.vast.sessionCost': 'Session total',
   'studio.settings.vast.hourly': 'Hourly',
@@ -1476,17 +1738,25 @@ export const en = {
   'studio.settings.vast.weight.reliability': 'Reliability',
   'studio.settings.vast.weight.storage': 'Storage',
   'studio.settings.vast.billingTitle': 'Billing and destruction',
-  'studio.settings.vast.billingSummary': 'Instances bill per hour/second, including model downloads and idle time, with no persistent cache. Stop the instance and confirm destruction when done; closing the window does not stop billing.',
-  'studio.settings.vast.billingMeter': 'Paid compute: billed per hour/second while the instance runs, including generation, model loading, and idle time.',
-  'studio.settings.vast.billingDownload': 'No persistent model cache. The first model download after boot also uses billed runtime; a new instance or recycled host downloads again, which can dominate the cost of a short session.',
-  'studio.settings.vast.billingStop': 'The instance keeps billing after a task finishes or is canceled. Press Stop instance when idle and confirm in the Vast console that it was destroyed.',
-  'studio.settings.vast.billingGuard': 'Ingress cost, CUDA version, VRAM, and slow-disk gates are enforced internally; hosts with high stopped-storage cost are flagged and down-ranked.',
+  'studio.settings.vast.billingSummary':
+    'Instances bill per hour/second, including model downloads and idle time, with no persistent cache. Stop the instance and confirm destruction when done; closing the window does not stop billing.',
+  'studio.settings.vast.billingMeter':
+    'Paid compute: billed per hour/second while the instance runs, including generation, model loading, and idle time.',
+  'studio.settings.vast.billingDownload':
+    'No persistent model cache. The first model download after boot also uses billed runtime; a new instance or recycled host downloads again, which can dominate the cost of a short session.',
+  'studio.settings.vast.billingStop':
+    'The instance keeps billing after a task finishes or is canceled. Press Stop instance when idle and confirm in the Vast console that it was destroyed.',
+  'studio.settings.vast.billingGuard':
+    'Ingress cost, CUDA version, VRAM, and slow-disk gates are enforced internally; hosts with high stopped-storage cost are flagged and down-ranked.',
   'studio.settings.vast.billingLink': 'Official billing rules',
   'studio.control.mode.depth': 'Depth',
-  'studio.control.hint.lineart': 'Best for clean line art: paper edges are detected and inverted to white lines on black.',
-  'studio.control.hint.scribble': 'Best for sketches and color blocks: stroke direction is kept and tones are normalized.',
+  'studio.control.hint.lineart':
+    'Best for clean line art: paper edges are detected and inverted to white lines on black.',
+  'studio.control.hint.scribble':
+    'Best for sketches and color blocks: stroke direction is kept and tones are normalized.',
   'studio.control.hint.canny': 'Best for photos: extracts edge contours and cannot be inverted.',
-  'studio.control.hint.depth': 'Uses a depth map exported by 3D posing tools (white near, black far, continuous grayscale). Inversion is off by default; enable it for black-near Z-buffers.',
+  'studio.control.hint.depth':
+    'Uses a depth map exported by 3D posing tools (white near, black far, continuous grayscale). Inversion is off by default; enable it for black-near Z-buffers.',
   'studio.control.upload': 'Upload control image',
   'studio.control.processing': 'Processing…',
   'studio.control.previewAlt': 'Structure control preview',
@@ -1498,12 +1768,14 @@ export const en = {
   'studio.control.invertDepth': 'Invert polarity (near = black)',
   'studio.control.strength': 'Control strength',
   'studio.control.end': 'End step',
-  'studio.control.weightHint': 'The first use downloads about 2.5 GB of ControlNet Union weights, loaded only when structure control is active.',
+  'studio.control.weightHint':
+    'The first use downloads about 2.5 GB of ControlNet Union weights, loaded only when structure control is active.',
   'studio.pose.title': 'Character pose',
   'studio.pose.optional': 'Optional · Pose library',
   'studio.pose.pick': 'Pick pose',
   'studio.pose.openLibrary': 'Browse poses',
-  'studio.pose.emptyHint': 'Pick a pose and camera angle from the library; depth guidance is applied automatically.',
+  'studio.pose.emptyHint':
+    'Pick a pose and camera angle from the library; depth guidance is applied automatically.',
   'studio.pose.activeHint': 'Custom depth map pose guidance is active.',
   'studio.pose.customLabel': 'Custom depth map',
   'studio.pose.previewAlt': 'Selected pose preview',
@@ -1524,32 +1796,47 @@ export const en = {
   'studio.pose.noMatch': 'No matching poses found.',
   'studio.pose.attribution': 'Poses by ギア / ai-pose-gallery-zh (non-commercial)',
   'studio.pose.uploadCustom': 'Upload custom depth map',
-  'studio.pose.engineHint': 'First use downloads the pose engine (~2.5 GB), loaded only when pose guidance is active.',
+  'studio.pose.engineHint':
+    'First use downloads the pose engine (~2.5 GB), loaded only when pose guidance is active.',
   'studio.pose.engineReady': 'Pose engine ready',
   'studio.pose.enginePrepare': 'Download pose engine (~2.5 GB)',
   'studio.pose.backToList': '← Back',
   'studio.pose.usePose': 'Use this pose ({angle})',
   'studio.pose.enginePreparing': 'Preparing pose engine…',
   'studio.pose.engineFailed': 'Failed to prepare pose engine. Please try again.',
+  'studio.pose.browseAllCount': 'All {total}',
+  'studio.pose.carouselLabel': 'Featured character pose carousel',
+  'studio.pose.prevPoses': 'Previous poses',
+  'studio.pose.nextPoses': 'Next poses',
+  'studio.pose.moreLabel': 'All poses',
+  'studio.pose.totalGroups': '{total} sets',
+  'studio.pose.inspectAngles': 'Angles',
+  'studio.pose.retry': 'Retry',
+  'studio.pose.activeTileTitle': 'Active: {name} ({angle}). Click again to clear.',
   'studio.settings.salad.probe': 'Test connection',
   'studio.settings.salad.probing': 'Testing…',
-  'studio.settings.salad.probeHint': 'Read-only check of the API key, org, and project; creates nothing.',
+  'studio.settings.salad.probeHint':
+    'Read-only check of the API key, org, and project; creates nothing.',
   'studio.settings.salad.probeOk': 'Connected to {org} / {project} · replicas {used}/{total}',
   'studio.settings.salad.probeFailed': 'Connection failed',
-  'studio.settings.salad.scopeNote': 'The app attempts to delete the container group on Stop or exit and retries cleanup at the next launch. After a network failure, crash or failed deletion, check the Salad portal and stop or delete any remaining containers to avoid further charges.',
+  'studio.settings.salad.scopeNote':
+    'The app attempts to delete the container group on Stop or exit and retries cleanup at the next launch. After a network failure, crash or failed deletion, check the Salad portal and stop or delete any remaining containers to avoid further charges.',
   'studio.settings.localGpu.title': 'Local GPU',
   'studio.settings.localGpu.gpuUnknown': 'GPU not detected yet',
   'studio.settings.localGpu.vramBudget': 'Recommended VRAM {vram} GB',
-  'studio.settings.localGpu.sub': 'Generate offline with this PC’s graphics card; your data never leaves this machine.',
+  'studio.settings.localGpu.sub':
+    'Generate offline with this PC’s graphics card; your data never leaves this machine.',
   'studio.settings.localGpu.statusReady': 'Ready',
   'studio.settings.localGpu.statusUnconfigured': 'Not configured',
   'studio.settings.localGpu.engineReady': 'Inference engine ready',
   'studio.settings.localGpu.engineMissing': 'Lightweight inference engine needed (~30 MB)',
   'studio.settings.localGpu.manageModels': 'Manage local models & precision',
   'studio.settings.localGpu.engineSetupTitle': 'Prepare local inference engine',
-  'studio.settings.localGpu.engineSetupHint': 'A baseline engine is bundled; an accelerated build is prepared automatically when a supported GPU is detected.',
+  'studio.settings.localGpu.engineSetupHint':
+    'A baseline engine is bundled; an accelerated build is prepared automatically when a supported GPU is detected.',
   'studio.settings.localGpu.engineSetupStart': 'Prepare engine',
-  'studio.settings.localGpu.detectResult': 'Detected {gpu} (recommended VRAM {vram} GB · {support})',
+  'studio.settings.localGpu.detectResult':
+    'Detected {gpu} (recommended VRAM {vram} GB · {support})',
   'studio.settings.localGpu.detectSupportFallback': 'Choose a lightweight model for this GPU',
   'studio.settings.localGpu.serverPath': 'Inference engine file',
   'studio.settings.localGpu.serverPlaceholder': 'Select an inference engine file',
@@ -1560,22 +1847,28 @@ export const en = {
   'studio.settings.localGpu.browse': 'Browse',
   'studio.settings.localGpu.customPaths': 'Custom paths',
   'studio.settings.localGpu.customEngineHint': 'Leave empty to use the built-in engine.',
-  'studio.settings.localGpu.customPathsResetHint': 'Clear the custom paths and save to restore automatic download and management.',
-  'studio.settings.localGpu.readySummary': 'Current model: {model} · Switch models from the top bar.',
-  'studio.settings.localGpu.readySummaryNoModel': 'Local model ready · Switch models from the top bar.',
+  'studio.settings.localGpu.customPathsResetHint':
+    'Clear the custom paths and save to restore automatic download and management.',
+  'studio.settings.localGpu.readySummary':
+    'Current model: {model} · Switch models from the top bar.',
+  'studio.settings.localGpu.readySummaryNoModel':
+    'Local model ready · Switch models from the top bar.',
   'studio.settings.localGpu.probe': 'Detect local GPU',
   'studio.settings.localGpu.probing': 'Detecting…',
   'studio.settings.localGpu.probeOk': 'Detected {gpu}',
   'studio.settings.localGpu.probeOkNoGpu': 'GPU check passed',
   'studio.settings.localGpu.probeFailed': 'GPU detection failed',
-  'studio.settings.localGpu.envLocked': 'System environment variables are managing the Local GPU configuration.',
+  'studio.settings.localGpu.envLocked':
+    'System environment variables are managing the Local GPU configuration.',
   'studio.settings.localGpu.resetTuning': 'Reset auto tuning',
   'studio.settings.localGpu.resetTuningFailed': 'Could not reset auto tuning. Try again later.',
   'studio.settings.localGpu.setupTitle': 'Set up Local GPU',
   'studio.settings.localGpu.setupRetryTitle': 'Setup incomplete',
   'studio.settings.localGpu.setupSwitchTitle': 'Model ready',
-  'studio.settings.localGpu.setupHint': 'About 3.2 GB of model files will be prepared, then verified and connected. Files stay on this PC and the download can be cancelled.',
-  'studio.settings.localGpu.setupDisk': 'Local GPU setup needs about {required} GB; {free} GB is free on the model disk. Files stay on this PC.',
+  'studio.settings.localGpu.setupHint':
+    'About 3.2 GB of model files will be prepared, then verified and connected. Files stay on this PC and the download can be cancelled.',
+  'studio.settings.localGpu.setupDisk':
+    'Local GPU setup needs about {required} GB; {free} GB is free on the model disk. Files stay on this PC.',
   'studio.settings.localGpu.setupStart': 'Download & enable',
   'studio.settings.localGpu.setupRetry': 'Retry setup',
   'studio.settings.localGpu.setupConnect': 'Switch and connect Local GPU',
@@ -1583,11 +1876,15 @@ export const en = {
   'studio.settings.localGpu.setupProgress': 'Inference engine download progress',
   'studio.settings.localGpu.setupConnecting': 'Connecting to Local GPU…',
   'studio.settings.localGpu.setupReady': 'Models ready; connecting to Local GPU…',
-  'studio.settings.localGpu.setupSwitchHint': 'Models are ready. Switching will end the current compute session; confirm to connect Local GPU.',
-  'studio.settings.localGpu.setupUnavailable': 'This system cannot prepare the inference engine automatically. Use the Windows x64 installer.',
+  'studio.settings.localGpu.setupSwitchHint':
+    'Models are ready. Switching will end the current compute session; confirm to connect Local GPU.',
+  'studio.settings.localGpu.setupUnavailable':
+    'This system cannot prepare the inference engine automatically. Use the Windows x64 installer.',
   'studio.settings.localGpu.setupFailed': 'Could not save the Local GPU configuration.',
-  'studio.settings.localGpu.connectFailed': 'Models are ready, but the engine did not start. Check the details and retry.',
-  'studio.settings.localGpu.connectTimeout': 'Local GPU startup timed out. Check the graphics driver and GPU availability, then retry.',
+  'studio.settings.localGpu.connectFailed':
+    'Models are ready, but the engine did not start. Check the details and retry.',
+  'studio.settings.localGpu.connectTimeout':
+    'Local GPU startup timed out. Check the graphics driver and GPU availability, then retry.',
   'studio.settings.localGpu.connected': 'Local GPU connected. You can start creating.',
   'studio.settings.localGpu.setupPhase.probing': 'Detecting graphics card…',
   'studio.settings.localGpu.setupPhase.checking': 'Checking engine files and free disk space…',
@@ -1595,10 +1892,13 @@ export const en = {
   'studio.settings.localGpu.setupPhase.saving': 'Saving configuration…',
   'studio.settings.localGpu.openHardware': 'View hardware compatibility',
   'studio.settings.localGpu.saveFailed': 'Failed to save Local GPU settings',
-  'studio.cloudApi.toolBlocked': 'The cloud API cannot do pixel-mask inpainting. Use an open self-hosted model; local upscale remains available.',
-  'studio.cloudApi.outpaintLocked': 'This cloud model cannot outpaint. Switch to ModelScope · FLUX.2 Klein 4B.',
+  'studio.cloudApi.toolBlocked':
+    'The cloud API cannot do pixel-mask inpainting. Use an open self-hosted model; local upscale remains available.',
+  'studio.cloudApi.outpaintLocked':
+    'This cloud model cannot outpaint. Switch to ModelScope · FLUX.2 Klein 4B.',
   'studio.settings.cloudApi.sub': 'Pay per image; no session or queue.',
-  'studio.settings.cloudApi.sub.modelscope': 'ModelScope API-Inference: uses Magicube free quota (daily login grants), zero deployment, no GPU session.',
+  'studio.settings.cloudApi.sub.modelscope':
+    'ModelScope API-Inference: uses Magicube free quota (daily login grants), zero deployment, no GPU session.',
   'studio.settings.cloudApi.vendor': 'Vendor',
   'studio.settings.cloudApi.capabilities': 'Supported features and billing',
   'studio.settings.cloudApi.vendorName.siliconflow': 'SiliconFlow',
@@ -1608,9 +1908,11 @@ export const en = {
   'studio.settings.cloudApi.vendorName.custom': 'Custom endpoint',
   'studio.settings.cloudApi.vendorKeyReady': 'Key set',
   'studio.settings.cloudApi.model': 'Custom model IDs',
-  'studio.settings.cloudApi.modelPlaceholder': 'Enter model ids, comma-separated, e.g. model-a, model-b',
+  'studio.settings.cloudApi.modelPlaceholder':
+    'Enter model ids, comma-separated, e.g. model-a, model-b',
   'studio.settings.cloudApi.modelHint': 'Switch models from the top bar picker.',
-  'studio.settings.cloudApi.customModelHint': 'All of them appear in the top bar picker after saving.',
+  'studio.settings.cloudApi.customModelHint':
+    'All of them appear in the top bar picker after saving.',
   'studio.settings.cloudApi.noNegative': 'no negative prompt',
   'studio.settings.cloudApi.fixedSteps': 'steps fixed by vendor',
   'studio.settings.cloudApi.baseUrl': 'Endpoint',
@@ -1618,8 +1920,10 @@ export const en = {
   'studio.settings.cloudApi.baseUrlHide': 'Hide',
   'studio.settings.cloudApi.defaultEndpoint': 'Default endpoint',
   'studio.settings.cloudApi.baseUrlPlaceholder': 'https://api.example.com/v1',
-  'studio.settings.cloudApi.baseUrlRequired': 'A custom endpoint requires an OpenAI-compatible https base URL.',
-  'studio.settings.cloudApi.baseUrlHint': 'Leave empty to use the vendor default; a self-hosted gateway can use an https URL.',
+  'studio.settings.cloudApi.baseUrlRequired':
+    'A custom endpoint requires an OpenAI-compatible https base URL.',
+  'studio.settings.cloudApi.baseUrlHint':
+    'Leave empty to use the vendor default; a self-hosted gateway can use an https URL.',
   'studio.settings.cloudApi.apiKey': 'API key',
   'studio.settings.cloudApi.getKeyLink': 'Get a key ↗',
   'studio.settings.cloudApi.keyConfigured': 'Key saved',
@@ -1629,27 +1933,37 @@ export const en = {
   'studio.settings.cloudApi.clearPending': 'The key will be cleared on save',
   'studio.settings.cloudApi.keyHint': 'The key is stored encrypted on this device.',
   'studio.settings.cloudApi.cost': '~¥{cost}/image',
-  'studio.settings.cloudApi.scopeNote': 'Supports text-to-image and semantic reference editing; upscale runs locally, while pixel-mask inpainting needs an open self-hosted model.',
-  'studio.settings.cloudApi.scopeNote.modelscope': 'ModelScope supports text-to-image, semantic reference editing, and FLUX.2 Klein green-canvas outpaint (single-concurrency / Magicube quota). Upscale runs locally; pixel-mask inpainting needs self-hosting.',
-  'studio.settings.provider.switchHint': 'After saving, the next generation will end the current {current} session and start on {next}; a running job is not interrupted.',
-  'studio.settings.worker.sub': 'Connect your own remote server, LAN GPU, or Vast.ai / RunPod pod running the Worker v2 container; test before saving.',
+  'studio.settings.cloudApi.scopeNote':
+    'Supports text-to-image and semantic reference editing; upscale runs locally, while pixel-mask inpainting needs an open self-hosted model.',
+  'studio.settings.cloudApi.scopeNote.modelscope':
+    'ModelScope supports text-to-image, semantic reference editing, and FLUX.2 Klein green-canvas outpaint (single-concurrency / Magicube quota). Upscale runs locally; pixel-mask inpainting needs self-hosting.',
+  'studio.settings.provider.switchHint':
+    'After saving, the next generation will end the current {current} session and start on {next}; a running job is not interrupted.',
+  'studio.settings.worker.sub':
+    'Connect your own remote server, LAN GPU, or Vast.ai / RunPod pod running the Worker v2 container; test before saving.',
   'studio.settings.worker.deployment': 'Deployment and model downloads',
-  'studio.settings.worker.modelSourceHint': 'For China-hosted workers (ModelScope DSW / EAS / AutoDL), pass --model-source modelscope or set AIGC_MODEL_SOURCE=modelscope to pull weights from ModelScope.',
+  'studio.settings.worker.modelSourceHint':
+    'For China-hosted workers (ModelScope DSW / EAS / AutoDL), pass --model-source modelscope or set AIGC_MODEL_SOURCE=modelscope to pull weights from ModelScope.',
   'studio.settings.worker.endpoint.label': 'Worker address',
-  'studio.settings.worker.endpoint.placeholder': 'https://gpu.example.com:8765 or http://127.0.0.1:8765',
-  'studio.settings.worker.endpoint.hint': 'Non-loopback addresses must use https://. For LAN machines, prefer an SSH tunnel and http://127.0.0.1.',
+  'studio.settings.worker.endpoint.placeholder':
+    'https://gpu.example.com:8765 or http://127.0.0.1:8765',
+  'studio.settings.worker.endpoint.hint':
+    'Non-loopback addresses must use https://. For LAN machines, prefer an SSH tunnel and http://127.0.0.1.',
   'studio.settings.worker.token.label': 'Access token',
   'studio.settings.worker.token.saved': 'Saved',
   'studio.settings.worker.token.clear': 'Clear token',
   'studio.settings.worker.token.clearPending': 'The saved token will be removed when you save',
   'studio.settings.worker.token.placeholderSet': 'Token saved (leave blank to keep it)',
   'studio.settings.worker.token.placeholder': 'Paste the token generated when starting the worker',
-  'studio.settings.worker.token.hint': 'The token is stored only in the local encrypted credential file; it never enters settings files or logs.',
+  'studio.settings.worker.token.hint':
+    'The token is stored only in the local encrypted credential file; it never enters settings files or logs.',
   'studio.settings.worker.probe': 'Test connection',
   'studio.settings.worker.probing': 'Testing…',
-  'studio.settings.worker.probeHint': 'Tests the address and token currently entered; saving first is not required.',
+  'studio.settings.worker.probeHint':
+    'Tests the address and token currently entered; saving first is not required.',
   'studio.settings.worker.probeOk': 'Connected · protocol {protocol} · {gpu}',
-  'studio.settings.worker.probeOkNoGpu': 'Connected · protocol {protocol} (the worker did not report GPU details)',
+  'studio.settings.worker.probeOkNoGpu':
+    'Connected · protocol {protocol} (the worker did not report GPU details)',
   'studio.settings.worker.probePhase': 'Worker phase: {phase}',
   'studio.settings.worker.probeFailed': 'Connection failed',
   'studio.settings.colabGpu.label': 'Colab GPU',
@@ -1660,7 +1974,8 @@ export const en = {
   'studio.settings.colabGpu.G4': 'G4 24GB',
   'studio.settings.colabHighRam.label': 'High-RAM machine',
   'studio.settings.colabHighRam.included': 'L4 includes a high-RAM machine.',
-  'studio.settings.colabHighRam.hint': 'Applies to T4 / A100 / G4 only; L4 is high-RAM by default, so this flag is ignored.',
+  'studio.settings.colabHighRam.hint':
+    'Applies to T4 / A100 / G4 only; L4 is high-RAM by default, so this flag is ignored.',
   'studio.settings.colabAuth.label': 'Google / Colab auth',
   'studio.settings.colabAuth.account': 'Google account',
   'studio.settings.colabAuth.ready': 'Authorized ({email})',
@@ -1676,23 +1991,29 @@ export const en = {
   'studio.settings.colabAuth.status.idle': 'Not authorized',
   'studio.settings.colabAuth.sub.idle': 'Sign in with Google to request a Colab GPU',
   'studio.settings.colabAuth.sub.pending': 'Finish authorization in the browser window',
-  'studio.settings.colabAuth.sub.manual': 'The browser did not open; copy the link below to authorize',
+  'studio.settings.colabAuth.sub.manual':
+    'The browser did not open; copy the link below to authorize',
   'studio.settings.colabAuth.sub.failed': 'Authorization did not complete; you can retry',
   'studio.settings.colabAuth.sub.cancelled': 'Authorization was cancelled; start again anytime',
-  'studio.settings.colabAuth.waiting.browser': 'Browser opened; waiting for the authorization callback…',
-  'studio.settings.colabAuth.waiting.manual': 'Open the link below to authorize, or paste the callback URL here.',
+  'studio.settings.colabAuth.waiting.browser':
+    'Browser opened; waiting for the authorization callback…',
+  'studio.settings.colabAuth.waiting.manual':
+    'Open the link below to authorize, or paste the callback URL here.',
   'studio.settings.colabAuth.step.browser': 'Sign in to Google',
   'studio.settings.colabAuth.step.grant': 'Allow Colab access',
   'studio.settings.colabAuth.step.ready': 'Credentials ready',
-  'studio.settings.colabAuth.hint': 'Authorize once and reuse it; tokens refresh automatically when they expire.',
-  'studio.settings.colabAuth.readyHint': 'Credentials stay on this machine and are used automatically when requesting a Colab GPU.',
+  'studio.settings.colabAuth.hint':
+    'Authorize once and reuse it; tokens refresh automatically when they expire.',
+  'studio.settings.colabAuth.readyHint':
+    'Credentials stay on this machine and are used automatically when requesting a Colab GPU.',
   'studio.settings.accelerator.label': 'GPU accelerator',
   'studio.settings.accelerator.NvidiaTeslaT4': '2× Tesla T4 (recommended)',
   'studio.settings.accelerator.NvidiaTeslaP100': 'Tesla P100',
   'studio.settings.kaggleTransport.label': 'Kaggle access method',
   'studio.settings.kaggleTransport.option.direct': 'Direct Kaggle (default, no CLI)',
   'studio.settings.kaggleTransport.option.cli': 'Local kaggle CLI (compatibility)',
-  'studio.settings.kaggleTransport.directHint': 'Direct mode does not require the kaggle CLI; sign-in credentials are written to {path}. The change takes effect at the next wake-up or environment check.',
+  'studio.settings.kaggleTransport.directHint':
+    'Direct mode does not require the kaggle CLI; sign-in credentials are written to {path}. The change takes effect at the next wake-up or environment check.',
   'studio.settings.section.download': 'Model downloads and rate limits',
   'studio.settings.hfToken.label': 'HuggingFace token',
   'studio.settings.hfToken.placeholder': 'Paste a token to avoid anonymous rate limits',
@@ -1707,18 +2028,24 @@ export const en = {
   'studio.settings.modelSource.option.huggingface': 'HuggingFace (Official)',
   'studio.settings.modelSource.option.hf-mirror': 'HF Mirror (hf-mirror)',
   'studio.settings.modelSource.option.modelscope': 'ModelScope Hub',
-  'studio.settings.modelSource.hint': 'Keep HuggingFace for overseas GPUs (Kaggle / Colab); choose HF Mirror or ModelScope for China-based self-hosted workers (auto-falls back on miss).',
+  'studio.settings.modelSource.hint':
+    'Keep HuggingFace for overseas GPUs (Kaggle / Colab); choose HF Mirror or ModelScope for China-based self-hosted workers (auto-falls back on miss).',
   'studio.settings.advanced.toggle': 'Advanced configuration',
-  'studio.settings.advanced.colabHint': 'Kaggle-only options (access method, pre-mounted datasets, GPU accelerator) appear only when the compute source is Kaggle; your saved values are kept when you switch back.',
+  'studio.settings.advanced.colabHint':
+    'Kaggle-only options (access method, pre-mounted datasets, GPU accelerator) appear only when the compute source is Kaggle; your saved values are kept when you switch back.',
   'studio.settings.dataset.label': 'Pre-mounted Kaggle datasets',
   'studio.settings.dataset.placeholder': 'One per line, e.g. username/my-dataset',
   'studio.settings.dataset.hint': 'One owner/dataset per line, up to {max} lines.',
   'studio.settings.localModels.label': 'Local model directories',
-  'studio.settings.localModels.placeholder': 'One per line, e.g. stabilityai/stable-diffusion-xl-base-1.0=/kaggle/input/sdxl',
-  'studio.settings.localModels.placeholder.colab': 'One per line, e.g. stabilityai/stable-diffusion-xl-base-1.0=/content/models/sdxl',
-  'studio.settings.localModels.hint': 'One repo=container-path per line; repo is a HuggingFace model ID and the path starts with /.',
+  'studio.settings.localModels.placeholder':
+    'One per line, e.g. stabilityai/stable-diffusion-xl-base-1.0=/kaggle/input/sdxl',
+  'studio.settings.localModels.placeholder.colab':
+    'One per line, e.g. stabilityai/stable-diffusion-xl-base-1.0=/content/models/sdxl',
+  'studio.settings.localModels.hint':
+    'One repo=container-path per line; repo is a HuggingFace model ID and the path starts with /.',
   'studio.settings.localModels.errorFormat': 'Line {line}: missing =; use repo=container-path',
-  'studio.settings.localModels.errorRepo': 'Line {line}: repo should be a HuggingFace model ID in owner/name form',
+  'studio.settings.localModels.errorRepo':
+    'Line {line}: repo should be a HuggingFace model ID in owner/name form',
   'studio.settings.localModels.errorPath': 'Line {line}: the container path must start with /',
   'studio.settings.localModels.errorTooLong': 'Line {line}: this line is too long',
   'studio.settings.localModels.errorTooMany': 'Line {line}: at most {max} entries',
@@ -1751,7 +2078,8 @@ export const en = {
   'settings.llm.baseUrl.label': 'Base URL',
   'settings.llm.baseUrl.edit': 'Change endpoint',
   'settings.llm.baseUrl.hide': 'Hide endpoint',
-  'settings.llm.baseUrl.placeholder': 'Leave empty for the provider default, e.g. https://api.openai.com/v1',
+  'settings.llm.baseUrl.placeholder':
+    'Leave empty for the provider default, e.g. https://api.openai.com/v1',
   'settings.llm.model.label': 'Model',
   'settings.llm.model.placeholder': 'e.g. gpt-4o-mini / claude-3-5-sonnet / llama3',
   'settings.llm.model.fetch': 'Fetch models',
@@ -1765,10 +2093,12 @@ export const en = {
   'settings.llm.model.reasoning': 'Reasoning',
   'settings.llm.model.vision': 'Vision',
   'settings.llm.apiKey.label': 'API key',
-  'settings.llm.apiKey.optional': 'This provider works without an API key (local / unauthenticated endpoints).',
+  'settings.llm.apiKey.optional':
+    'This provider works without an API key (local / unauthenticated endpoints).',
   'settings.llm.apiKey.placeholder': 'Paste an API key',
   'settings.llm.apiKey.placeholderSet': 'Already configured; leave empty to keep it',
-  'settings.llm.apiKey.hint': 'No API key configured; prompt refinement falls back to the local rules.',
+  'settings.llm.apiKey.hint':
+    'No API key configured; prompt refinement falls back to the local rules.',
   'settings.llm.apiKey.configured': 'API key configured',
   'settings.llm.apiKey.clear': 'Clear key',
   'settings.llm.apiKey.clearPending': 'The saved key will be cleared when you save',
@@ -1787,10 +2117,12 @@ export const en = {
   'settings.ui.theme.dark': 'Dark',
   'settings.ui.theme.system': 'Follow system',
   'settings.ui.telemetry.label': 'Anonymous usage stats',
-  'settings.ui.telemetry.inactive': 'Telemetry is disabled in this build; the switch applies only in builds where telemetry is enabled.',
+  'settings.ui.telemetry.inactive':
+    'Telemetry is disabled in this build; the switch applies only in builds where telemetry is enabled.',
   'settings.ui.telemetry.on': 'Enabled',
   'settings.ui.telemetry.off': 'Disabled',
-  'settings.ui.telemetry.hint': 'Reports only version, compute provider, feature counts, and error codes; never prompts, images, paths, or keys.',
+  'settings.ui.telemetry.hint':
+    'Reports only version, compute provider, feature counts, and error codes; never prompts, images, paths, or keys.',
   'topbar.workspace.current': 'Current workspace',
   'topbar.workspace.recent': 'Recent',
   'topbar.workspace.none': 'No workspace selected',
@@ -1856,7 +2188,8 @@ export const en = {
   'studio.toast.resultKeptDraft': 'Image ready; your current draft was kept',
   'studio.toast.draftRestored': 'Restored unsaved draft',
   'studio.toast.newCreation': 'Started a new creation',
-  'studio.toast.sizeAdjusted': '{model} adjusted the frame from {from} to {to} within its executable range',
+  'studio.toast.sizeAdjusted':
+    '{model} adjusted the frame from {from} to {to} within its executable range',
   'studio.toast.favorited': 'Added to favorites',
   'studio.toast.unfavorited': 'Removed from favorites',
   'studio.toast.deleted': 'Deleted',
@@ -1874,23 +2207,30 @@ export const en = {
   'studio.guidance.closed.title': 'The cloud is closed, so the task did not run',
   'studio.guidance.auth.title': 'The Kaggle account needs phone verification or usable credentials',
   'studio.guidance.auth.action': 'Open Kaggle settings',
-  'studio.guidance.auth.credentialHint': 'kaggle auth login writes OAuth credentials to {path} (with a refresh_token, so it renews automatically). You can also save an API token generated on the Kaggle website as {token}; older CLIs still accept {legacy}.',
+  'studio.guidance.auth.credentialHint':
+    'kaggle auth login writes OAuth credentials to {path} (with a refresh_token, so it renews automatically). You can also save an API token generated on the Kaggle website as {token}; older CLIs still accept {legacy}.',
   'studio.guidance.auth.copyLogin': 'Copy login command',
   'studio.guidance.auth.copied': 'Login command copied',
-  'studio.guidance.auth.directTitle': 'The Kaggle account is not signed in or its credentials are unusable',
-  'studio.guidance.auth.directHint': 'Direct Kaggle access does not require the kaggle CLI. After sign-in the credentials are written to {path}; you can start again at any time.',
+  'studio.guidance.auth.directTitle':
+    'The Kaggle account is not signed in or its credentials are unusable',
+  'studio.guidance.auth.directHint':
+    'Direct Kaggle access does not require the kaggle CLI. After sign-in the credentials are written to {path}; you can start again at any time.',
   'studio.guidance.auth.loginAction': 'Sign in to Kaggle in the browser',
   'studio.guidance.auth.colabTitle': 'Google / Colab is not authorized or its credentials expired',
-  'studio.guidance.auth.colabHint': 'Sign in with Google to authorize Colab; credentials are saved locally to {path}.',
+  'studio.guidance.auth.colabHint':
+    'Sign in with Google to authorize Colab; credentials are saved locally to {path}.',
   'studio.guidance.auth.colabAction': 'Sign in to Google / Colab in browser',
-  'studio.guidance.auth.colabWaitingManual': 'Browser did not open automatically? Copy the link below, finish Google sign-in, then paste the redirected http://localhost:... URL or code below.',
-  'studio.guidance.auth.colabCodePlaceholder': 'Paste redirected URL (http://localhost:...) or code',
+  'studio.guidance.auth.colabWaitingManual':
+    'Browser did not open automatically? Copy the link below, finish Google sign-in, then paste the redirected http://localhost:... URL or code below.',
+  'studio.guidance.auth.colabCodePlaceholder':
+    'Paste redirected URL (http://localhost:...) or code',
   'studio.guidance.auth.colabRetryWake': 'Wake cloud again',
   'studio.guidance.auth.colabDone': 'Google / Colab authorized',
   'studio.guidance.auth.colabDoneWithUser': 'Google / Colab authorized: {username}',
   'studio.guidance.auth.retry': 'Start sign-in again',
   'studio.guidance.auth.waiting': 'Waiting for the browser to finish authorization…',
-  'studio.guidance.auth.waitingManual': 'Browser did not open automatically? Copy the authorization link below, finish authorization in the browser, then paste the code here.',
+  'studio.guidance.auth.waitingManual':
+    'Browser did not open automatically? Copy the authorization link below, finish authorization in the browser, then paste the code here.',
   'studio.guidance.auth.cancel': 'Cancel sign-in',
   'studio.guidance.auth.cancelled': 'Sign-in cancelled. You can start again.',
   'studio.guidance.auth.loginDone': 'Kaggle sign-in succeeded',
@@ -1902,30 +2242,41 @@ export const en = {
   'studio.guidance.auth.codePlaceholder': 'Paste the code shown in the browser',
   'studio.guidance.auth.codeSubmit': 'Submit code',
   'studio.guidance.auth.codeEmpty': 'The authorization code is required',
-  'studio.guidance.auth.codeTooShort': 'The authorization code is too short; make sure it is complete',
-  'studio.guidance.auth.codeTooLong': 'The authorization code is too long; paste only the code itself',
+  'studio.guidance.auth.codeTooShort':
+    'The authorization code is too short; make sure it is complete',
+  'studio.guidance.auth.codeTooLong':
+    'The authorization code is too long; paste only the code itself',
   'studio.guidance.auth.codeFormat': 'The authorization code contains unsupported characters',
-  'studio.guidance.auth.reason.timeout': 'Timed out waiting for browser authorization. You can start again.',
-  'studio.guidance.auth.reason.state': 'The authorization callback failed validation. Start the sign-in again.',
-  'studio.guidance.auth.reason.browser': 'Could not open the browser automatically; paste the authorization code instead.',
-  'studio.guidance.auth.reason.exchange': 'Could not exchange the authorization code for credentials. Start again.',
+  'studio.guidance.auth.reason.timeout':
+    'Timed out waiting for browser authorization. You can start again.',
+  'studio.guidance.auth.reason.state':
+    'The authorization callback failed validation. Start the sign-in again.',
+  'studio.guidance.auth.reason.browser':
+    'Could not open the browser automatically; paste the authorization code instead.',
+  'studio.guidance.auth.reason.exchange':
+    'Could not exchange the authorization code for credentials. Start again.',
   'studio.guidance.auth.reason.network': 'The network request failed; sign-in did not complete.',
-  'studio.guidance.auth.reason.unavailable': 'This host does not support direct sign-in (endpoint unavailable).',
+  'studio.guidance.auth.reason.unavailable':
+    'This host does not support direct sign-in (endpoint unavailable).',
   'studio.guidance.auth.reason.request': 'The sign-in request failed. Try again later.',
   'studio.guidance.auth.reason.unknown': 'Sign-in did not complete.',
   'studio.guidance.gpu.title': 'The cloud instance did not get a GPU',
   'studio.guidance.gpu.action': 'Open Kaggle account settings',
   'studio.guidance.gpu.action.colab': 'Switch Colab GPU',
-  'studio.guidance.gpu.hint': 'Make sure your Kaggle account has a verified phone number and that the GPU accelerator is enabled in account settings, then wake the cloud again.',
-  'studio.guidance.gpu.hint.colab': 'This Google account has no quota for that GPU (the free tier usually offers T4 only). Pick another GPU under Settings → Cloud compute, or check your Colab plan, then wake the cloud again.',
+  'studio.guidance.gpu.hint':
+    'Make sure your Kaggle account has a verified phone number and that the GPU accelerator is enabled in account settings, then wake the cloud again.',
+  'studio.guidance.gpu.hint.colab':
+    'This Google account has no quota for that GPU (the free tier usually offers T4 only). Pick another GPU under Settings → Cloud compute, or check your Colab plan, then wake the cloud again.',
   'studio.guidance.gated.title': 'This model needs Hugging Face authorization',
   'studio.guidance.gated.titleModel': '“{preset}” needs Hugging Face authorization',
   'studio.guidance.gated.action': 'Accept license on model page',
   'studio.guidance.gated.token': 'Add HF token',
-  'studio.guidance.gated.hint': 'A gated model needs two steps: sign in to Hugging Face and accept the license on the model page, then add a token with access to that repository under Settings → Compute. Only then can the weights load.',
+  'studio.guidance.gated.hint':
+    'A gated model needs two steps: sign in to Hugging Face and accept the license on the model page, then add a token with access to that repository under Settings → Compute. Only then can the weights load.',
   'studio.guidance.cli.title': 'The Kaggle CLI was not found locally',
   'studio.guidance.cli.action': 'Check again',
-  'studio.guidance.cli.pathHint': 'On Windows, if the command is still not found after installing, make sure the Python Scripts folder is on the system PATH and restart AIGC Studio.',
+  'studio.guidance.cli.pathHint':
+    'On Windows, if the command is still not found after installing, make sure the Python Scripts folder is on the system PATH and restart AIGC Studio.',
   'studio.guidance.generic.title': 'The generation did not finish',
   'studio.guidance.timeout.title': 'Remote result unconfirmed',
   'studio.queue.status.partial': '{done}/{total} images kept · batch incomplete',
@@ -1934,20 +2285,27 @@ export const en = {
   'studio.guidance.session.title.private-worker': 'Could not connect to the private worker',
   'studio.guidance.session.title.local-gpu': 'Local GPU failed to start',
   'studio.guidance.session.title.cloud-api': 'The image API call failed',
-  'studio.guidance.session.cloudApiHint': 'Check the vendor, model, and API key in Settings; top up if the balance is insufficient, or switch back to Kaggle or a private worker.',
+  'studio.guidance.session.cloudApiHint':
+    'Check the vendor, model, and API key in Settings; top up if the balance is insufficient, or switch back to Kaggle or a private worker.',
   'studio.guidance.sleep.action.cloud-api': 'Reconnect',
-  'studio.guidance.session.workerHint': 'Check the worker process, address, token, protocol version, and SSH tunnel, then press Reconnect.',
+  'studio.guidance.session.workerHint':
+    'Check the worker process, address, token, protocol version, and SSH tunnel, then press Reconnect.',
   'studio.guidance.protocolMismatch.title': 'Remote worker protocol version is outdated',
-  'studio.guidance.protocolMismatch.hint': 'This client requires a newer worker protocol major version. Run the upgrade command below on your remote GPU host, restart the worker, then press Reconnect.',
+  'studio.guidance.protocolMismatch.hint':
+    'This client requires a newer worker protocol major version. Run the upgrade command below on your remote GPU host, restart the worker, then press Reconnect.',
   'studio.guidance.protocolMismatch.copy': 'Copy upgrade command',
   'studio.guidance.protocolMismatch.copied': 'Worker upgrade command copied',
-  'studio.guidance.session.localGpuHint': 'Check the local engine, downloaded model, and free VRAM/RAM, then re-detect under Settings → Compute → Local GPU.',
-  'studio.guidance.session.colabHint': 'Colab allocation can fail when that GPU tier is busy or a previous instance is still active. Retry, switch to another Colab GPU, or check active sessions on the Colab website.',
+  'studio.guidance.session.localGpuHint':
+    'Check the local engine, downloaded model, and free VRAM/RAM, then re-detect under Settings → Compute → Local GPU.',
+  'studio.guidance.session.colabHint':
+    'Colab allocation can fail when that GPU tier is busy or a previous instance is still active. Retry, switch to another Colab GPU, or check active sessions on the Colab website.',
   'studio.guidance.session.openColab': 'Open Colab',
   'studio.guidance.queueTimeout.requeue': 'Requeue a fresh instance',
   'studio.guidance.queueTimeout.requeue.colab': 'Request a fresh instance',
-  'studio.guidance.queueTimeout.hint': 'The queue has been stuck for 45 minutes without a GPU. Requeueing deletes the stuck Kernel and pushes a fresh instance; pending jobs keep waiting for the new session.',
-  'studio.guidance.queueTimeout.hint.colab': 'The remote instance was not ready after 45 minutes. Requesting a fresh one releases the current instance and starts a new one; pending jobs keep waiting for the new session.',
+  'studio.guidance.queueTimeout.hint':
+    'The queue has been stuck for 45 minutes without a GPU. Requeueing deletes the stuck Kernel and pushes a fresh instance; pending jobs keep waiting for the new session.',
+  'studio.guidance.queueTimeout.hint.colab':
+    'The remote instance was not ready after 45 minutes. Requesting a fresh one releases the current instance and starts a new one; pending jobs keep waiting for the new session.',
   'studio.guidance.network.title': 'Cannot reach the local service',
   'studio.guidance.network.action': 'Retry',
   'studio.guidance.other.title': 'That action did not complete',
@@ -1996,7 +2354,8 @@ export const en = {
   'studio.inspire.noMore': 'End of feed',
   'studio.inspire.loadFailedTitle': 'Could not load inspiration feed',
   'studio.inspire.loadFailed': 'Check your connection and try again',
-  'studio.inspire.cachedFallback': 'Could not update. Showing your previous inspiration; you can keep browsing or retry.',
+  'studio.inspire.cachedFallback':
+    'Could not update. Showing your previous inspiration; you can keep browsing or retry.',
   'studio.inspire.retry': 'Retry',
   'studio.inspire.emptyTitle': 'No ideas in this range yet',
   'studio.inspire.emptyHint': 'Try another time range, or start with an idea below.',
@@ -2005,29 +2364,39 @@ export const en = {
   'studio.inspire.copyFailed': 'Copy failed. Try again',
   'studio.inspire.previewHint': 'Pause on an idea to read it. Click to add it to your prompt.',
   'studio.inspire.added': '“{label}” added. Make it your own.',
-  'studio.inspire.1': 'A future city street on a rainy night: wet ground mirrors neon signs, fog and depth',
+  'studio.inspire.1':
+    'A future city street on a rainy night: wet ground mirrors neon signs, fog and depth',
   'studio.inspire.1.label': 'Sci-fi street',
-  'studio.inspire.2': 'A portrait in soft indoor daylight, 35mm film look, fine hair detail and shallow depth of field',
+  'studio.inspire.2':
+    'A portrait in soft indoor daylight, 35mm film look, fine hair detail and shallow depth of field',
   'studio.inspire.2.label': 'Portrait',
-  'studio.inspire.3': 'Ink-wash mountains, a lone boat and old pine in mist, generous negative space',
+  'studio.inspire.3':
+    'Ink-wash mountains, a lone boat and old pine in mist, generous negative space',
   'studio.inspire.3.label': 'Ink landscape',
-  'studio.inspire.4': 'A cute plush-textured animal under soft warm studio light, detailed C4D-style clay render',
+  'studio.inspire.4':
+    'A cute plush-textured animal under soft warm studio light, detailed C4D-style clay render',
   'studio.inspire.4.label': 'Stylized 3D',
-  'studio.inspire.5': 'Morning dew on a leaf with visible veins, fine macro photography, dreamy bokeh',
+  'studio.inspire.5':
+    'Morning dew on a leaf with visible veins, fine macro photography, dreamy bokeh',
   'studio.inspire.5.label': 'Macro nature',
-  'studio.inspire.video1': 'A paper boat drifting slowly across a glowing lotus pond as gentle ripples widen, slow low-angle push-in camera',
+  'studio.inspire.video1':
+    'A paper boat drifting slowly across a glowing lotus pond as gentle ripples widen, slow low-angle push-in camera',
   'studio.inspire.video1.label': 'Paper boat',
-  'studio.inspire.video2': 'Rainy neon city street at night, a pedestrian walks past reflective wet asphalt, smooth lateral tracking shot, cinematic depth',
+  'studio.inspire.video2':
+    'Rainy neon city street at night, a pedestrian walks past reflective wet asphalt, smooth lateral tracking shot, cinematic depth',
   'studio.inspire.video2.label': 'Rainy tracking',
-  'studio.inspire.video3': 'Mountain sea of clouds sunrise timelapse, golden light piercing rolling mist over sharp ridges, sweeping atmosphere',
+  'studio.inspire.video3':
+    'Mountain sea of clouds sunrise timelapse, golden light piercing rolling mist over sharp ridges, sweeping atmosphere',
   'studio.inspire.video3.label': 'Cloud timelapse',
   'studio.enhance.button': 'Refine',
   'studio.enhance.thinking': 'Refining…',
   'studio.enhance.local': 'Model unavailable; showing general suggestions',
   'studio.enhance.unavailable': 'Refine failed. Check your LLM settings or try again.',
-  'studio.enhance.contentFilter': 'Your LLM triggered content filtering. Switch to an uncensored Ollama / OpenRouter model, or write English prompts directly.',
+  'studio.enhance.contentFilter':
+    'Your LLM triggered content filtering. Switch to an uncensored Ollama / OpenRouter model, or write English prompts directly.',
   'studio.enhance.unconfiguredTitle': 'Assistant model not configured',
-  'studio.enhance.unconfiguredBody': 'Configure an LLM in Settings to rewrite and translate prompts for your selected model.',
+  'studio.enhance.unconfiguredBody':
+    'Configure an LLM in Settings to rewrite and translate prompts for your selected model.',
   'studio.enhance.goSettings': 'Open Settings',
   'studio.refine.title': 'Refine suggestions',
   'studio.refine.collapse': 'Collapse',
@@ -2059,9 +2428,12 @@ export const en = {
   'studio.rail.advanced': 'Advanced',
   'studio.precision': 'Precision',
   'studio.precisionAuto': 'Auto',
-  'studio.precisionTooltip': 'Cloud GPUs use full precision. Local GPUs offer quantization options to reduce download size and VRAM usage.',
-  'studio.precisionTooltip.local': 'Q4 downloads are smaller and use less VRAM; Q8 preserves more detail. Choose Fast or Quality in the left panel.',
-  'studio.precisionHint.compactSalad': 'About {size} GB download · Salad cold start ~5–30 min (node bandwidth varies)',
+  'studio.precisionTooltip':
+    'Cloud GPUs use full precision. Local GPUs offer quantization options to reduce download size and VRAM usage.',
+  'studio.precisionTooltip.local':
+    'Q4 downloads are smaller and use less VRAM; Q8 preserves more detail. Choose Fast or Quality in the left panel.',
+  'studio.precisionHint.compactSalad':
+    'About {size} GB download · Salad cold start ~5–30 min (node bandwidth varies)',
   'studio.precisionHint.compact': 'About {size} GB download · cold start depends on node bandwidth',
   'studio.precisionHint.local': 'About {size} GB of model files · runs on your local GPU',
   'studio.precisionHint.full': 'Full precision · about {size} GB download, longer first load',
@@ -2070,32 +2442,50 @@ export const en = {
   'studio.qualityMode': 'Generation tier',
   'studio.qualityMode.fast': 'Fast',
   'studio.qualityMode.quality': 'Quality',
-  'studio.qualityMode.tooltip': 'Fast uses the distilled model locked at 4 steps; Quality switches to the undistilled base (20–50 steps) for higher skin & anatomy fidelity at slower speed.',
-  'studio.qualityMode.reloadHint': 'Generation will use the Quality base (20–50 steps). First load may take longer; image timing is unmeasured.',
-  'studio.qualityMode.providerUnsupported': 'Current compute provider does not support the Quality tier yet; switch to cloud GPU or Private Worker.',
-  'studio.qualityMode.localNeedDownload': 'Quality weights are not downloaded yet (~{size} incremental; shared files reused).',
-  'studio.qualityMode.localNeedDownloadBare': 'Quality weights are not downloaded yet. Choose precision in the model picker to download.',
-  'studio.qualityMode.localFastNeedDownload': 'Fast weights are not downloaded yet (~{size} incremental; shared files reused).',
-  'studio.qualityMode.localFastNeedDownloadBare': 'Fast weights are not downloaded yet. Choose precision in the model picker to download.',
+  'studio.qualityMode.tooltip':
+    'Fast uses the distilled model locked at 4 steps; Quality switches to the undistilled base (20–50 steps) for higher skin & anatomy fidelity at slower speed.',
+  'studio.qualityMode.reloadHint':
+    'Generation will use the Quality base (20–50 steps). First load may take longer; image timing is unmeasured.',
+  'studio.qualityMode.providerUnsupported':
+    'Current compute provider does not support the Quality tier yet; switch to cloud GPU or Private Worker.',
+  'studio.qualityMode.modelProviderUnsupported':
+    'This model is not supported on the current compute provider. Switch the compute provider or pick another model.',
+  'studio.qualityMode.localNeedDownload':
+    'Quality weights are not downloaded yet (~{size} incremental; shared files reused).',
+  'studio.qualityMode.localNeedDownloadBare':
+    'Quality weights are not downloaded yet. Choose precision in the model picker to download.',
+  'studio.qualityMode.localFastNeedDownload':
+    'Fast weights are not downloaded yet (~{size} incremental; shared files reused).',
+  'studio.qualityMode.localFastNeedDownloadBare':
+    'Fast weights are not downloaded yet. Choose precision in the model picker to download.',
   'studio.qualityMode.timeUnknown': 'Quality timing unmeasured',
   'studio.preset.loraSupportedHint': 'Supports custom LoRA and style adapters',
   'studio.style.fastOnly': 'Fast only',
-  'studio.style.incompatible': 'This style is incompatible with the model, tier or compute source. Remove it or return to a supported tier.',
+  'studio.style.incompatible':
+    'This style is incompatible with the model, tier or compute source. Remove it or return to a supported tier.',
   'studio.style.unsupportedReadout': 'Unsupported',
-  'studio.style.unsupportedModel': 'This model does not support dynamic LoRAs yet. Switch to a model tagged LoRA (FLUX.2 / SDXL / Chroma / Z-Image).',
-  'studio.style.conflict.provider': 'Commercial cloud APIs do not support dynamic LoRAs yet. Switch to Local GPU or a cloud GPU.',
-  'studio.style.conflict.local': 'Local private LoRA files only run on Local GPU. For cloud GPUs, paste a Civitai / HuggingFace / ModelScope URL.',
-  'studio.style.conflict.needsDownload': 'Remote LoRA card recognized. Click "Download to local" before generating.',
-  'studio.style.conflict.family': 'This LoRA is built for {expected}, which does not match the current model ({actual}).',
-  'studio.style.conflict.mode': 'This style only supports the Fast tier. Switch to Fast or remove the style.',
-  'studio.style.conflict.incomplete': 'Custom LoRA is incomplete (enter an HF repo and .safetensors weight, or import a local file).',
+  'studio.style.unsupportedModel':
+    'This model does not support dynamic LoRAs yet. Switch to a model tagged LoRA (FLUX.2 / SDXL / Chroma / Z-Image).',
+  'studio.style.conflict.provider':
+    'Commercial cloud APIs do not support dynamic LoRAs yet. Switch to Local GPU or a cloud GPU.',
+  'studio.style.conflict.local':
+    'Local private LoRA files only run on Local GPU. For cloud GPUs, paste a Civitai / HuggingFace / ModelScope URL.',
+  'studio.style.conflict.needsDownload':
+    'Remote LoRA card recognized. Click "Download to local" before generating.',
+  'studio.style.conflict.family':
+    'This LoRA is built for {expected}, which does not match the current model ({actual}).',
+  'studio.style.conflict.mode':
+    'This style only supports the Fast tier. Switch to Fast or remove the style.',
+  'studio.style.conflict.incomplete':
+    'Custom LoRA is incomplete (enter an HF repo and .safetensors weight, or import a local file).',
   'studio.style.switchCompatibleModel': 'Switch to {model}',
   'studio.style.downloadToLocal': 'Download to local',
   'studio.style.downloadingToLocal': 'Downloading…',
   'studio.style.downloadedToLocal': 'Downloaded to your local LoRA library and attached.',
   'studio.style.downloadFailed': 'Download failed. Check the link and network connection.',
   'studio.style.cardsTitle': 'My LoRA cards',
-  'studio.style.cardsEmpty': 'Paste a Civitai / HF / ModelScope URL to inspect, or import a local .safetensors file to save cards here.',
+  'studio.style.cardsEmpty':
+    'Paste a Civitai / HF / ModelScope URL to inspect, or import a local .safetensors file to save cards here.',
   'studio.style.cardDelete': 'Delete card',
   'studio.style.cardStatusReady': 'Ready',
   'studio.style.cardStatusDownload': 'Download',
@@ -2105,7 +2495,8 @@ export const en = {
   'studio.video.frame': 'Aspect ratio',
   'studio.video.followFirstFrame': 'Follows 1st frame',
   'studio.video.followFirstFrameWithSize': 'Follows 1st frame ({width}×{height})',
-  'studio.video.followFirstFrameHint': 'First frame attached: output aspect ratio follows the first frame automatically.',
+  'studio.video.followFirstFrameHint':
+    'First frame attached: output aspect ratio follows the first frame automatically.',
   'studio.video.duration': 'Duration',
   'studio.video.resolution': 'Resolution',
   'studio.video.seconds': '{seconds}s',
@@ -2114,33 +2505,43 @@ export const en = {
   'studio.video.firstFrameBadge': '1st',
   'studio.video.lastFrameBadge': '2nd',
   'studio.video.swapFrames': 'Swap',
-  'studio.video.framesEmptyHint': 'Leave empty for text-to-video; add 1 image for first frame, or 2 for first-to-last transition.',
-  'studio.video.framesOneHint': 'First frame set (output ratio follows it); add 1 more image for the last frame.',
-  'studio.video.firstFrameHint': 'First image anchors the opening frame (and output aspect ratio); second anchors the closing frame.',
+  'studio.video.framesEmptyHint':
+    'Leave empty for text-to-video; add 1 image for first frame, or 2 for first-to-last transition.',
+  'studio.video.framesOneHint':
+    'First frame set (output ratio follows it); add 1 more image for the last frame.',
+  'studio.video.firstFrameHint':
+    'First image anchors the opening frame (and output aspect ratio); second anchors the closing frame.',
   'studio.video.captureGroup': 'Video frames',
   'studio.video.captureFirst': 'First frame',
   'studio.video.captureLast': 'Last frame',
   'studio.video.capturing': 'Capturing…',
-  'studio.video.captureDoneFirst': 'First frame saved as a new work: reuse it as a reference or base image',
-  'studio.video.captureDoneLast': 'Last frame saved as a new work: reuse it as a reference or base image',
+  'studio.video.captureDoneFirst':
+    'First frame saved as a new work: reuse it as a reference or base image',
+  'studio.video.captureDoneLast':
+    'Last frame saved as a new work: reuse it as a reference or base image',
   'studio.video.animate': 'Animate',
   'studio.video.animateHint': 'Lock this image as the opening keyframe and switch to video mode',
-  'studio.video.animateReady': 'Locked as first frame in video mode — describe motion or click Image-to-Video',
-  'studio.video.noVideoPreset': 'No video model available on the active compute lane. Enable a video API or GPU first.',
+  'studio.video.animateReady':
+    'Locked as first frame in video mode — describe motion or click Image-to-Video',
+  'studio.video.noVideoPreset':
+    'No video model available on the active compute lane. Enable a video API or GPU first.',
   'studio.video.i2vButton': 'Img→Motion',
   'studio.video.i2vThinking': 'Translating…',
-  'studio.video.i2vHint': 'Translate the opening frame + brief intent into a pure motion/camera video prompt',
+  'studio.video.i2vHint':
+    'Translate the opening frame + brief intent into a pure motion/camera video prompt',
   'studio.video.i2vNeedFirstFrame': 'Lock a first frame image before translating to motion prompt',
   'studio.video.i2vDoneVision': 'Generated I2V motion prompt from the opening frame',
   'studio.video.i2vDone': 'Generated I2V motion prompt',
-  'studio.video.i2vDoneLocal': 'Built motion prompt locally (configure a vision LLM for frame-aware translation)',
+  'studio.video.i2vDoneLocal':
+    'Built motion prompt locally (configure a vision LLM for frame-aware translation)',
   'studio.video.motionChips': 'Quick camera & motion cues',
   'studio.video.shotStripTitle': 'Shot Strip',
   'studio.video.shotStripCount': '{count} shots',
   'studio.video.extend': 'Extend from last frame',
   'studio.video.extending': 'Capturing…',
   'studio.video.extendHint': 'Capture the last frame silently as the next shot opening keyframe',
-  'studio.video.extendReady': 'Last frame locked as next opening keyframe — write the next motion cue',
+  'studio.video.extendReady':
+    'Last frame locked as next opening keyframe — write the next motion cue',
   'studio.video.addToStrip': 'Add to strip',
   'studio.video.previewAll': 'Play all',
   'studio.video.stopPreview': 'Stop',
@@ -2165,6 +2566,13 @@ export const en = {
   'studio.style.unlockedLabel': 'Turn on: keep this style across New creation',
   'studio.style.retain': 'Keep on new creation',
   'studio.style.choose': 'Choose a style',
+  'studio.style.openPicker': 'Choose LoRA',
+  'studio.style.modalTitle': 'Choose a style LoRA',
+  'studio.style.modalHint':
+    'Pick a preset or import your own LoRA. Strength and trigger words stay with this creation.',
+  'studio.style.ready': 'Current LoRA is ready',
+  'studio.style.needsAttention': 'Current LoRA needs attention',
+  'studio.style.done': 'Done',
   'studio.style.preset.none': 'Base',
   'studio.style.preset.pixel-art': 'Pixel Art',
   'studio.style.preset.pixel-retro': 'Retro Pixel',
@@ -2194,34 +2602,45 @@ export const en = {
   'studio.style.recipeDelete': 'Delete recipe',
   'studio.style.triggerNote': 'Auto-prepends: {trigger}',
   'studio.style.hint.none': 'Uses the base model without extra style LoRA.',
-  'studio.style.hint.spritesheet-2x2': 'Attach 1 reference image to convert it into a 2×2 multi-view sprite sheet.',
-  'studio.style.hint.realism-detail': 'Best paired with a reference image at 0.5–0.7 strength to restore fine photographic skin and material detail.',
-  'studio.style.providerUnsupported': 'Commercial cloud APIs cannot mount dynamic LoRAs; switch to Local GPU / Kaggle / Colab / Salad / Private Worker.',
+  'studio.style.hint.spritesheet-2x2':
+    'Attach 1 reference image to convert it into a 2×2 multi-view sprite sheet.',
+  'studio.style.hint.realism-detail':
+    'Best paired with a reference image at 0.5–0.7 strength to restore fine photographic skin and material detail.',
+  'studio.style.providerUnsupported':
+    'Commercial cloud APIs cannot mount dynamic LoRAs; switch to Local GPU / Kaggle / Colab / Salad / Private Worker.',
   // The left panel no longer hosts image processing: point at the stage action dock.
-  'studio.rail.imageToolsHint': 'Image processing (partial redraw / whole-image redraw) lives in the action dock at the bottom of the stage.',
+  'studio.rail.imageToolsHint':
+    'Image processing (partial redraw / whole-image redraw) lives in the action dock at the bottom of the stage.',
 
   // ── Import focus isolation (M2.6) ────────────────────────────
   'studio.lock.title': 'Local import',
   'studio.lock.formHint': 'Redraw, outpaint or upscale from the stage dock.',
-  'studio.lock.chatHint': 'Describe how you want to change this image. Original generation settings are unavailable.',
+  'studio.lock.chatHint':
+    'Describe how you want to change this image. Original generation settings are unavailable.',
   'studio.lock.blocked': 'Local import in focus: use the stage tools, or choose “New creation”.',
 
   // ── SDXL ControlNet Union ────────────────────────────────────
-  'studio.control.blockedUnsupported': 'This model does not support ControlNet. Switch to an SDXL preset.',
-  'studio.control.blockedMixed': 'Structure control and reference/img2img cannot be combined in Phase 1; keep one image condition.',
-  'studio.control.blockedDisabled': 'Structure control (ControlNet) is temporarily disabled in this release. Remove the control image before generating.',
+  'studio.control.blockedUnsupported':
+    'This model does not support ControlNet. Switch to an SDXL preset.',
+  'studio.control.blockedMixed':
+    'Structure control and reference/img2img cannot be combined in Phase 1; keep one image condition.',
+  'studio.control.blockedDisabled':
+    'Structure control (ControlNet) is temporarily disabled in this release. Remove the control image before generating.',
   'studio.control.weightPrepare': 'Prepare shared weight',
   'studio.control.weightPreparing': 'Preparing…',
   'studio.control.weightReady': 'Shared ControlNet weight is ready.',
   'studio.control.weightFailed': 'Could not prepare the ControlNet weight.',
   'studio.control.depthMissing': 'No depth map yet — compute depth in the workshop first.',
-  'studio.control.depthUnavailable': 'This model does not support depth control. Switch to an SDXL preset with depth.',
-  'studio.control.depthImported': 'Depth map applied to structure control (white-near, continuous grayscale).',
+  'studio.control.depthUnavailable':
+    'This model does not support depth control. Switch to an SDXL preset with depth.',
+  'studio.control.depthImported':
+    'Depth map applied to structure control (white-near, continuous grayscale).',
 
   // ── Native reference slot (Phase C2) ─────────────────────────
   // Wording: Klein 4B references are weak conditions (measured), never claim strong consistency.
   'studio.reference.title': 'References',
-  'studio.reference.tooltip': 'Reference images act as a soft condition when generating new works on the left (free aspect ratio and batching). To inpaint, redraw, outpaint, or upscale directly, use the tools below the stage.',
+  'studio.reference.tooltip':
+    'Reference images act as a soft condition when generating new works on the left (free aspect ratio and batching). To inpaint, redraw, outpaint, or upscale directly, use the tools below the stage.',
   'studio.reference.optional': '(optional)',
   'studio.reference.empty': 'Add reference images (up to {count})',
   'studio.reference.addMore': 'Add reference ({count}/{max})',
@@ -2232,7 +2651,8 @@ export const en = {
   'studio.reference.pickClose': 'Hide works',
   'studio.reference.pickEmpty': 'No more works available',
   'studio.reference.unsupported': 'Current model does not support native reference images',
-  'studio.reference.unsupportedHint': 'Switch to a model that supports references, or use full-image redraw instead.',
+  'studio.reference.unsupportedHint':
+    'Switch to a model that supports references, or use full-image redraw instead.',
   'studio.reference.switchPreset': 'Switch to {preset}',
   'studio.reference.switched': 'Switched to {preset}, references kept',
   'studio.reference.useImg2img': 'Use full redraw',
@@ -2240,7 +2660,8 @@ export const en = {
   'studio.reference.tooLarge': 'Reference exceeds {size} MiB',
   'studio.reference.added': 'Added {count} reference image(s)',
   'studio.reference.addedToSlot': 'Set as reference',
-  'studio.reference.addedUnsupported': 'Added to the reference slot, but the current model does not support references',
+  'studio.reference.addedUnsupported':
+    'Added to the reference slot, but the current model does not support references',
   'studio.reference.duplicate': 'This image is already in the reference slot',
   'studio.reference.limit': 'Up to {max} reference images; extra images were skipped',
   'studio.reference.importFailed': 'Failed to import the reference image, please retry',
@@ -2248,7 +2669,8 @@ export const en = {
   'studio.reference.noTarget': 'Select a work on the stage first',
   'studio.reference.noPreset': 'No model supports native reference images right now',
   'studio.reference.emptySlot': 'The reference slot is empty',
-  'studio.reference.blockedUnsupported': 'This model does not support native reference images: switch models or remove the references.',
+  'studio.reference.blockedUnsupported':
+    'This model does not support native reference images: switch models or remove the references.',
   'studio.reference.setAsReference': 'Set as reference',
 
   // ── Stage image tools (action dock / inline submit bar) ───────
@@ -2264,7 +2686,8 @@ export const en = {
   'studio.imageTool.presetLabel': 'Model',
   'studio.imageTool.promptLabel': 'Change description',
   'studio.imageTool.promptPlaceholder': 'Leave empty to reuse the original prompt',
-  'studio.imageTool.promptPlaceholderNoTarget': 'Write a change description (this image has no original prompt)',
+  'studio.imageTool.promptPlaceholderNoTarget':
+    'Write a change description (this image has no original prompt)',
   'studio.imageTool.strengthLabel': 'Redraw strength',
   'studio.imageTool.submit': 'Redraw',
   'studio.imageTool.exit': 'Cancel',
@@ -2272,13 +2695,16 @@ export const en = {
   'studio.imageTool.draftStatus': '{percent}% painted',
   'studio.imageTool.maskEmpty': 'Not painted yet',
   'studio.imageTool.blockedNoPreset': 'No usable model, so the image tool cannot run.',
-  'studio.imageTool.blockedNoPrompt': 'Write a change description, or use a work that has a prompt.',
+  'studio.imageTool.blockedNoPrompt':
+    'Write a change description, or use a work that has a prompt.',
   'studio.imageTool.blockedTarget': 'No base image to process. Select a work on the stage first.',
   'studio.imageTool.submitted': 'Image processing task submitted',
   // 高清放大是零参数即时工具：点击即提交，源图超限在提交前拦下。
   'studio.imageTool.upscaleSubmitted': 'Upscale task submitted',
-  'studio.imageTool.upscaleTooLarge': 'The source image is too large for upscale; pick a smaller work and try again.',
-  'studio.imageTool.upscaleTooLargeDetail': 'This image is {width}×{height}px, exceeding the {max}px upscale limit.',
+  'studio.imageTool.upscaleTooLarge':
+    'The source image is too large for upscale; pick a smaller work and try again.',
+  'studio.imageTool.upscaleTooLargeDetail':
+    'This image is {width}×{height}px, exceeding the {max}px upscale limit.',
   'studio.imageTool.localUpscaleQueued': 'Added local 2× upscale to the task queue',
   'studio.imageTool.localUpscalePreparing': 'Local upscale: preparing source…',
   'studio.imageTool.localUpscaleDownloading': 'Local upscale: downloading model {pct}%',
@@ -2286,15 +2712,18 @@ export const en = {
   'studio.imageTool.localUpscaleTiles': 'Local upscale: tile {done}/{total}',
   'studio.imageTool.localUpscaleTilesDetail': 'Local upscale ({ep}): tile {done}/{total}',
   'studio.imageTool.localUpscaleEta': '~{time} left',
-  'studio.imageTool.localUpscaleSlowWasm': 'WebGPU is unavailable; running slowly on CPU (WASM). You can cancel anytime or use a remote GPU.',
+  'studio.imageTool.localUpscaleSlowWasm':
+    'WebGPU is unavailable; running slowly on CPU (WASM). You can cancel anytime or use a remote GPU.',
   'studio.imageTool.localUpscaleSaving': 'Local upscale: saving to library…',
   'studio.imageTool.localUpscaleCancel': 'Cancel',
   'studio.imageTool.localUpscaleDone': 'Local 2× upscale complete; a child version was created',
   'studio.imageTool.localUpscaleCancelled': 'Local upscale cancelled',
   'studio.imageTool.localUpscaleFailed': 'Local upscale failed: {reason}',
-  'studio.imageTool.localUpscaleFailedGeneric': 'Local upscale did not finish. Try again or switch to a remote GPU.',
+  'studio.imageTool.localUpscaleFailedGeneric':
+    'Local upscale did not finish. Try again or switch to a remote GPU.',
   // Failed tasks fall back to the stage tool: the left panel no longer replays reference jobs.
-  'studio.imageTool.retryMoved': 'This task came from an image tool. Use “Keep editing” in the stage dock to restore it and submit again.',
+  'studio.imageTool.retryMoved':
+    'This task came from an image tool. Use “Keep editing” in the stage dock to restore it and submit again.',
   'studio.imageTool.groupAsset': 'Asset workshop',
   'studio.imageTool.cutout': 'Remove background',
   'studio.imageTool.enterWorkshop': 'Open workshop ↗',
@@ -2315,7 +2744,8 @@ export const en = {
   'studio.workshop.sideEmpty': 'No image works yet',
   'studio.workshop.upload': 'Upload local',
   'studio.workshop.uploading': 'Importing…',
-  'studio.workshop.uploadHint': 'Pick a local image, import it into the works library, and open the workshop',
+  'studio.workshop.uploadHint':
+    'Pick a local image, import it into the works library, and open the workshop',
   'studio.workshop.uploadFailed': 'Failed to import the local image. Try again',
   'studio.workshop.params': 'Tool parameters',
   'studio.workshop.apply': 'Apply',
@@ -2386,24 +2816,34 @@ export const en = {
   'studio.workshop.compute.badge.localReady': 'Local GPU ready',
   'studio.workshop.compute.badge.cloudRecommended': 'Cloud recommended',
   'studio.workshop.compute.badge.cloudOnly': 'Cloud only',
-  'studio.workshop.compute.reason.edge': 'This lightweight edge model runs directly on this computer.',
-  'studio.workshop.compute.reason.local': 'This computer has enough resources to run without queueing.',
+  'studio.workshop.compute.reason.edge':
+    'This lightweight edge model runs directly on this computer.',
+  'studio.workshop.compute.reason.local':
+    'This computer has enough resources to run without queueing.',
   'studio.workshop.compute.reason.checking': 'Checking this computer. Using the cloud for now.',
-  'studio.workshop.compute.reason.platform': 'Local CUDA requires Windows or Linux x64. Using the cloud.',
+  'studio.workshop.compute.reason.platform':
+    'Local CUDA requires Windows or Linux x64. Using the cloud.',
   'studio.workshop.compute.reason.gpu': 'No NVIDIA GPU meets the VRAM threshold. Using the cloud.',
   'studio.workshop.compute.reason.busy': 'Not enough VRAM is free locally. Using the cloud.',
   'studio.workshop.compute.reason.memory': 'Not enough system memory is free. Using the cloud.',
   'studio.workshop.compute.reason.disk': 'Not enough model storage is free. Using the cloud.',
   'studio.workshop.compute.reason.cloudOnly': 'This model is available only on a cloud GPU.',
-  'studio.workshop.compute.reason.model': 'This model has no local execution profile yet. Using the cloud.',
-  'studio.workshop.compute.localReady': 'The local runtime and model are ready for queue-free execution.',
-  'studio.workshop.compute.localDownload': 'First use prepares the runtime and model: {size}. Download starts only after you submit a task.',
-  'studio.workshop.compute.suggest.title': 'This computer has ample capacity ({gpu}, {vram} GB VRAM free); this tool can run locally without queueing.',
-  'studio.workshop.compute.suggest.download': 'First use downloads {size}; nothing starts until you confirm.',
-  'studio.workshop.compute.suggest.cached': 'The runtime and model are cached; switching requires no download.',
+  'studio.workshop.compute.reason.model':
+    'This model has no local execution profile yet. Using the cloud.',
+  'studio.workshop.compute.localReady':
+    'The local runtime and model are ready for queue-free execution.',
+  'studio.workshop.compute.localDownload':
+    'First use prepares the runtime and model: {size}. Download starts only after you submit a task.',
+  'studio.workshop.compute.suggest.title':
+    'This computer has ample capacity ({gpu}, {vram} GB VRAM free); this tool can run locally without queueing.',
+  'studio.workshop.compute.suggest.download':
+    'First use downloads {size}; nothing starts until you confirm.',
+  'studio.workshop.compute.suggest.cached':
+    'The runtime and model are cached; switching requires no download.',
   'studio.workshop.compute.suggest.local': 'Run locally',
   'studio.workshop.compute.suggest.cloud': 'Keep using cloud',
-  'studio.workshop.cutout.localNote': 'Processed automatically on this computer. First use downloads a 44–88 MB model. RMBG-1.4 is for personal / non-commercial use.',
+  'studio.workshop.cutout.localNote':
+    'Processed automatically on this computer. First use downloads a 44–88 MB model. RMBG-1.4 is for personal / non-commercial use.',
   'studio.workshop.cutout.busy': 'Cutting out…',
   'studio.workshop.cutout.preparing': 'Preparing local cutout model…',
   'studio.workshop.cutout.downloading': 'Downloading local cutout model… {pct}%',
@@ -2413,8 +2853,10 @@ export const en = {
   'studio.workshop.cutout.mode': 'Cutout tier',
   'studio.workshop.cutout.speed': 'Fast',
   'studio.workshop.cutout.quality': 'Quality',
-  'studio.workshop.cutout.cloudNote': 'Uses a cloud GPU. This computer also meets the local requirements.',
-  'studio.workshop.cutout.extremeNote': 'Soft-alpha matting for glass/veil/fur (RMBG-3.0) requires 24 GB+ VRAM and is planned for high-memory cloud workers.',
+  'studio.workshop.cutout.cloudNote':
+    'Uses a cloud GPU. This computer also meets the local requirements.',
+  'studio.workshop.cutout.extremeNote':
+    'Soft-alpha matting for glass/veil/fur (RMBG-3.0) requires 24 GB+ VRAM and is planned for high-memory cloud workers.',
   'studio.workshop.steps': 'Steps',
   'studio.workshop.pbr.stepsReadout': '{steps} steps · {tier}',
   'studio.workshop.pbr.tier.fast': 'Fast',
@@ -2425,13 +2867,17 @@ export const en = {
   'studio.workshop.pbr.execution.local': 'Local',
   'studio.workshop.pbr.execution.cloud': 'Cloud',
   'studio.workshop.pbr.localNote': 'This computer supports local processing.',
-  'studio.workshop.pbr.cloudNote': 'Uses a cloud GPU. This computer also meets the local requirements.',
+  'studio.workshop.pbr.cloudNote':
+    'Uses a cloud GPU. This computer also meets the local requirements.',
   'studio.workshop.pbr.reason.checking': 'Checking this computer. Using the cloud for now.',
-  'studio.workshop.pbr.reason.platform': 'Local PBR is unavailable on this system. Using the cloud.',
-  'studio.workshop.pbr.reason.gpu': 'Local processing needs an NVIDIA GPU with at least 8 GB VRAM. Using the cloud.',
+  'studio.workshop.pbr.reason.platform':
+    'Local PBR is unavailable on this system. Using the cloud.',
+  'studio.workshop.pbr.reason.gpu':
+    'Local processing needs an NVIDIA GPU with at least 8 GB VRAM. Using the cloud.',
   'studio.workshop.pbr.reason.busy': 'Less than 5 GB VRAM is free. Using the cloud.',
   'studio.workshop.pbr.reason.memory': 'Not enough system memory is available. Using the cloud.',
-  'studio.workshop.pbr.reason.disk': 'At least 12 GB of free model storage is required. Using the cloud.',
+  'studio.workshop.pbr.reason.disk':
+    'At least 12 GB of free model storage is required. Using the cloud.',
   'studio.workshop.pbr.reason.model': 'This model cannot run locally yet. Using the cloud.',
   'studio.workshop.runCutout': 'Cut out',
   'studio.workshop.runPbr': 'Run PBR decomposition',
@@ -2442,7 +2888,8 @@ export const en = {
   'studio.workshop.opDone': 'Finished; added to the works library',
   'studio.workshop.openLatest': 'Open latest work',
   'studio.workshop.opNoTarget': 'Select an image work first',
-  'studio.workshop.opBlockedCloud': 'Background removal and PBR need a GPU worker or local GPU session; the current source is a commercial API',
+  'studio.workshop.opBlockedCloud':
+    'Background removal and PBR need a GPU worker or local GPU session; the current source is a commercial API',
   'studio.workshop.saved': 'Saved to the works library',
   'studio.workshop.appliedSaved': 'Applied and saved to the works library',
   'studio.workshop.vectorizedSaved': 'SVG generated and saved to the works library',
@@ -2468,10 +2915,12 @@ export const en = {
   'studio.workshop.checker': 'Transparency checker',
   'studio.workshop.gridOverlay': 'Grid lines',
   'studio.workshop.previewAlt': 'Workshop preview',
-  'studio.workshop.capabilityMissing': 'Canvas preview is unavailable here; the controls still work',
+  'studio.workshop.capabilityMissing':
+    'Canvas preview is unavailable here; the controls still work',
   'studio.workshop.statusNoSource': 'Pick an image work first',
   'studio.workshop.applyFailed': 'The operator failed; adjust the parameters and retry',
-  'studio.workshop.canvasUnavailable': 'Canvas preview is unavailable here, so no result can be generated',
+  'studio.workshop.canvasUnavailable':
+    'Canvas preview is unavailable here, so no result can be generated',
 
   // ── Depth geometry, spatial FX and relighting (M4.2e) ────────
   'studio.workshop.depth.execution': 'Depth tier',
@@ -2482,8 +2931,10 @@ export const en = {
   'studio.workshop.depth.execution.cloud': 'Cloud quality',
   'studio.workshop.depth.cloudModel': 'Cloud depth model',
   'studio.workshop.depth.localModel': 'Local depth model',
-  'studio.workshop.depth.cloudNote': 'Uses cloud GPU; this device also meets local GPU requirements.',
-  'studio.workshop.depth.localNote': 'Downloads about 37 MB on first use; local CPU inference usually takes 0.2–1.2 s and never uploads the image.',
+  'studio.workshop.depth.cloudNote':
+    'Uses cloud GPU; this device also meets local GPU requirements.',
+  'studio.workshop.depth.localNote':
+    'Downloads about 37 MB on first use; local CPU inference usually takes 0.2–1.2 s and never uploads the image.',
   'studio.workshop.depth.empty': 'Depth has not been computed yet',
   'studio.workshop.depth.ready': 'Depth ready · {source} · {ms}ms',
   'studio.workshop.depth.readyChannel': 'Depth ready · saved channel',
@@ -2505,11 +2956,13 @@ export const en = {
   'studio.workshop.depth.useAsControl': 'Use depth as pose control',
   'studio.workshop.depth.required': 'Compute depth before applying spatial light',
   'studio.workshop.depth.cloudUnavailable': 'Cloud depth needs a GPU session or private worker',
-  'studio.workshop.depth.localCudaUnavailable': 'The local CUDA runner is unavailable. Switch to edge or cloud.',
+  'studio.workshop.depth.localCudaUnavailable':
+    'The local CUDA runner is unavailable. Switch to edge or cloud.',
   'studio.workshop.cancel': 'Cancel',
   'studio.workshop.spatial.compare': 'Compare original',
   'studio.workshop.spatial.viewDepth': 'View depth',
-  'studio.workshop.spatial.keyboardHint': 'Use arrow keys to move, Shift for larger steps, and Home to center.',
+  'studio.workshop.spatial.keyboardHint':
+    'Use arrow keys to move, Shift for larger steps, and Home to center.',
   'studio.workshop.spatial.dragLight': 'Drag on the image to move the light',
   'studio.workshop.spatial.pickFocus': 'Click on the image to set focus',
   'studio.workshop.spatial.model.da3mono-large.grade': 'High quality',
@@ -2519,14 +2972,17 @@ export const en = {
   'studio.workshop.spatial.model.moge-2-vitl.grade': 'Normal detail',
   'studio.workshop.spatial.model.moge-2-vitl.note': 'Commercial use · depth and surface normals',
   'studio.workshop.spatial.model.ic-light.grade': 'SD1.5 · generative',
-  'studio.workshop.spatial.model.ic-light.note': 'Non-commercial only · first run downloads about 5 GB of weights',
+  'studio.workshop.spatial.model.ic-light.note':
+    'Non-commercial only · first run downloads about 5 GB of weights',
   'studio.workshop.spatial.model.zipdepth.experimental': 'Experimental lightweight tier',
   'studio.workshop.spatial.model.da3-small-int8.grade': 'Default edge model',
   'studio.workshop.spatial.model.da3-small-int8.note': 'DA3-Small · 37 MB · CPU / WASM',
   'studio.workshop.spatial.model.zipdepth-base-fp32.grade': 'Experimental lightweight tier',
-  'studio.workshop.spatial.model.zipdepth-base-fp32.note': 'ZipDepth Base FP32 · about 24.6 MB · WebGPU first',
+  'studio.workshop.spatial.model.zipdepth-base-fp32.note':
+    'ZipDepth Base FP32 · about 24.6 MB · WebGPU first',
   'studio.workshop.depth.edgeModel': 'Edge depth model',
-  'studio.workshop.depth.zipdepthNote': 'About 24.6 MB · first use downloads the model. Fast experimental tier; complex edge quality is still under evaluation.',
+  'studio.workshop.depth.zipdepthNote':
+    'About 24.6 MB · first use downloads the model. Fast experimental tier; complex edge quality is still under evaluation.',
   'studio.workshop.spatial.licenseNonCommercial': 'Non-commercial',
   'studio.workshop.depthFx.modeLabel': 'Spatial mode',
   'studio.workshop.depthFx.mode.fog': 'Fog',
@@ -2559,7 +3015,8 @@ export const en = {
   'studio.workshop.depthFx.brushRadius': 'Brush radius',
   'studio.workshop.depthFx.brushFeather': 'Brush feather',
   'studio.workshop.depthFx.clearPoints': 'Clear local mist',
-  'studio.workshop.depthFx.fogHint': 'Click the canvas to place anchors; enable the soft brush to paint. Foreground closer than the fog start stays clear.',
+  'studio.workshop.depthFx.fogHint':
+    'Click the canvas to place anchors; enable the soft brush to paint. Foreground closer than the fog start stays clear.',
   'studio.workshop.depthFx.hazeColor': 'Air color',
   'studio.workshop.depthFx.haze': 'Distance haze',
   'studio.workshop.depthFx.desaturate': 'Distance desaturation',
@@ -2567,21 +3024,25 @@ export const en = {
   'studio.workshop.depthFx.aperture': 'Focus tolerance',
   'studio.workshop.depthFx.blur': 'Max bokeh',
   'studio.workshop.depthFx.tiltShift': 'Tilt-shift miniature',
-  'studio.workshop.depthFx.dofHint': 'Click the subject to focus; bokeh grows with depth difference.',
+  'studio.workshop.depthFx.dofHint':
+    'Click the subject to focus; bokeh grows with depth difference.',
   'studio.workshop.depthFx.amplitude': 'Parallax amount',
   'studio.workshop.depthFx.shiftX': 'Horizontal camera',
   'studio.workshop.depthFx.shiftY': 'Vertical camera',
   'studio.workshop.depthFx.cameraState': 'Camera pose',
   'studio.workshop.depthFx.cameraState.orbit': 'Orbit preview',
   'studio.workshop.depthFx.cameraState.fixed': 'Freeze current frame',
-  'studio.workshop.depthFx.fixedHint': 'Apply saves the current camera pose and restores it when reopened.',
-  'studio.workshop.depthFx.parallaxHint': 'The canvas breathes gently; drag the image to move the camera, and Apply saves the current frame.',
+  'studio.workshop.depthFx.fixedHint':
+    'Apply saves the current camera pose and restores it when reopened.',
+  'studio.workshop.depthFx.parallaxHint':
+    'The canvas breathes gently; drag the image to move the camera, and Apply saves the current frame.',
   'studio.workshop.relight.track': 'Relight track',
   'studio.workshop.relight.track.physical': 'Realtime physical light',
   'studio.workshop.relight.track.cloud': 'AI ambient relight',
   'studio.workshop.relight.depthReady': 'Depth ready; drag the light',
   'studio.workshop.relight.pbrReady': 'PBR maps ready; using albedo and micro-surface',
-  'studio.workshop.relight.pbrFallback': 'No PBR maps; approximating with the image and depth normals',
+  'studio.workshop.relight.pbrFallback':
+    'No PBR maps; approximating with the image and depth normals',
   'studio.workshop.relight.color': 'Light color',
   'studio.workshop.relight.intensity': 'Key intensity',
   'studio.workshop.relight.shadow': 'Cast shadow',
@@ -2592,8 +3053,10 @@ export const en = {
   'studio.workshop.relight.lightZ': 'Light depth (Z)',
   'studio.workshop.relight.rim': 'Rim light',
   'studio.workshop.relight.spot': 'Beam focus',
-  'studio.workshop.relight.dragHint': 'Drag the light orb on the canvas to change direction; redraws via WebGPU without a model call.',
-  'studio.workshop.relight.aiLightHint': 'Drag the light orb to set its direction. Choose the color and depth below before generating.',
+  'studio.workshop.relight.dragHint':
+    'Drag the light orb on the canvas to change direction; redraws via WebGPU without a model call.',
+  'studio.workshop.relight.aiLightHint':
+    'Drag the light orb to set its direction. Choose the color and depth below before generating.',
   'studio.workshop.relight.preset': 'Light preset',
   'studio.workshop.relight.preset.window': 'Window daylight',
   'studio.workshop.relight.preset.neon': 'Cyber neon',
@@ -2608,8 +3071,10 @@ export const en = {
   'studio.workshop.relight.run': 'Generate AI relight',
   'studio.workshop.relight.running': 'Relighting…',
   'studio.workshop.relight.cloudUnavailable': 'AI relighting needs a GPU session or private worker',
-  'studio.workshop.relight.localUnavailable': 'The local CUDA runner is unavailable. Switch to cloud.',
-  'studio.workshop.relight.cloudNote': 'Uses a cloud GPU. A qualifying local GPU can relight without queueing.',
+  'studio.workshop.relight.localUnavailable':
+    'The local CUDA runner is unavailable. Switch to cloud.',
+  'studio.workshop.relight.cloudNote':
+    'Uses a cloud GPU. A qualifying local GPU can relight without queueing.',
 
   // ── Workshop guided UX and perception (M4.2c) ────────────────
   'studio.workshop.group.plane': 'Flat and extraction',
@@ -2621,17 +3086,20 @@ export const en = {
   'studio.workshop.scene.label.sprite_sheet': 'Sprite sheet',
   'studio.workshop.scene.label.seamless_texture': 'Seamless texture',
   'studio.workshop.scene.label.flat_icon_logo': 'Flat icon',
-  'studio.workshop.scene.reason.illustration_or_photo': 'Rich tonal detail, suited for standard editing',
+  'studio.workshop.scene.reason.illustration_or_photo':
+    'Rich tonal detail, suited for standard editing',
   'studio.workshop.scene.reason.isolated_prop': 'Plain background with a centered subject',
   'studio.workshop.scene.reason.pixel_art': 'Repeating pixel grid with a small palette',
   'studio.workshop.scene.reason.sprite_sheet': 'Regular grid of separated frames',
   'studio.workshop.scene.reason.seamless_texture': 'Edges line up seamlessly across the frame',
   'studio.workshop.scene.reason.flat_icon_logo': 'Flat color regions with very few colors',
-  'studio.workshop.canvasHint.text': 'For partial redraw, outpainting or upscaling, go back to the studio',
+  'studio.workshop.canvasHint.text':
+    'For partial redraw, outpainting or upscaling, go back to the studio',
   'studio.workshop.canvasHint.action': 'Back to studio',
   'studio.workshop.canvasHint.dismiss': 'Dismiss',
   'studio.workshop.handoff.action': 'Continue: {label}',
-  'studio.workshop.handoff.saveFirst': 'The current result is saved to the library before handing off',
+  'studio.workshop.handoff.saveFirst':
+    'The current result is saved to the library before handing off',
   'studio.workshop.handoff.to.pbr': 'PBR maps',
   'studio.workshop.handoff.to.sprite-slice': 'slice sprite frames',
   'studio.workshop.handoff.to.vectorize': 'convert to SVG',
@@ -2668,21 +3136,27 @@ export const en = {
   'studio.workshop.guide.result.depth-fx': 'Spatial light',
   'studio.workshop.guide.result.relight': 'Relit result',
   'studio.workshop.guide.scene': '{label} · {reason}',
-  'studio.workshop.guide.pixel-snap': 'Detects the pixel grid, aligns edges, and tightens the palette.',
-  'studio.workshop.guide.sprite-slice': 'Slices a sheet by rows and columns with playback and atlas export.',
-  'studio.workshop.guide.tile': 'Checks whether all four edges tile seamlessly, with optional edge blending.',
-  'studio.workshop.guide.vectorize': 'Converts logos, flat icons, or line art into crisp scalable SVG.',
+  'studio.workshop.guide.pixel-snap':
+    'Detects the pixel grid, aligns edges, and tightens the palette.',
+  'studio.workshop.guide.sprite-slice':
+    'Slices a sheet by rows and columns with playback and atlas export.',
+  'studio.workshop.guide.tile':
+    'Checks whether all four edges tile seamlessly, with optional edge blending.',
+  'studio.workshop.guide.vectorize':
+    'Converts logos, flat icons, or line art into crisp scalable SVG.',
   'studio.workshop.guide.cutout': 'Extracts the subject onto a transparent PNG.',
-  'studio.workshop.guide.pbr': 'Generates normal, roughness, and metallic maps from a single texture for 3D engines.',
-  'studio.workshop.guide.depth-fx': 'Estimates one depth map, then tunes fog, aerial perspective, depth of field and 2.5D parallax in realtime. Every mode reuses the same depth.',
-  'studio.workshop.guide.relight': 'Drags a light directly on the canvas using depth and PBR maps, or lets IC-Light repaint the ambient lighting.',
+  'studio.workshop.guide.pbr':
+    'Generates normal, roughness, and metallic maps from a single texture for 3D engines.',
+  'studio.workshop.guide.depth-fx':
+    'Estimates one depth map, then tunes fog, aerial perspective, depth of field and 2.5D parallax in realtime. Every mode reuses the same depth.',
+  'studio.workshop.guide.relight':
+    'Drags a light directly on the canvas using depth and PBR maps, or lets IC-Light repaint the ambient lighting.',
   'studio.workshop.guide.readoutPixel': 'Detected ~{cell}px pixel grid ({level} confidence)',
   'studio.workshop.guide.readoutPixelNone': 'No repeating pixel grid found; using {cell}px',
   'studio.workshop.guide.level.high': 'high',
   'studio.workshop.guide.level.medium': 'medium',
   'studio.workshop.guide.level.low': 'low',
   'studio.workshop.modelLicenseInline': '{grade} · {license}',
-
 
   // ── Partial redraw canvas (MaskEditor toolbar) ────────────────
   'studio.mask.title': 'Partial redraw',
@@ -2695,8 +3169,10 @@ export const en = {
   'studio.mask.close': 'Stash mask',
   'studio.mask.resetView': 'Reset view',
   'studio.mask.coverage': 'Painted {percent}%',
-  'studio.mask.tooLarge': 'The mask exceeds the size limit and was not saved. Paint a smaller area and try again.',
-  'studio.mask.canvasLabel': 'Mask painting canvas: arrow keys move, Enter paints, hold Space or middle-drag to pan, wheel zooms, Esc stashes mask.',
+  'studio.mask.tooLarge':
+    'The mask exceeds the size limit and was not saved. Paint a smaller area and try again.',
+  'studio.mask.canvasLabel':
+    'Mask painting canvas: arrow keys move, Enter paints, hold Space or middle-drag to pan, wheel zooms, Esc stashes mask.',
   'studio.mask.shortcutsTitle': 'Shortcuts',
   'studio.mask.shortcuts.zoom': 'Wheel · Zoom view',
   'studio.mask.shortcuts.pan': 'Space / Middle drag · Pan',
@@ -2716,15 +3192,22 @@ export const en = {
   'studio.chat.intent.editHint': 'Edit these fields, then generate — no need to rephrase.',
   'studio.chat.intent.generate': 'Generate this',
   'studio.chat.intent.switchGenerate': 'Switch to {provider} and generate',
-  'studio.chat.intent.crossHint': 'This model only runs on {provider}. Switching closes the current cloud instance (if any) and cold-starts a new one, usually a few minutes.',
-  'studio.chat.intent.crossHot': 'A {from} instance is still running. Switching will shut it down first, then cold-start {to} (usually a few minutes).',
+  'studio.chat.intent.crossHint':
+    'This model only runs on {provider}. Switching closes the current cloud instance (if any) and cold-starts a new one, usually a few minutes.',
+  'studio.chat.intent.crossHot':
+    'A {from} instance is still running. Switching will shut it down first, then cold-start {to} (usually a few minutes).',
   // Commercial image API: billed per image, no cold start, no GPU session — a different cost profile.
-  'studio.chat.intent.crossCloudHint': 'This model only runs on {provider}. Switching bills per image and returns immediately — no cold start, and the current GPU instance is neither shut down nor interrupted.',
-  'studio.chat.intent.crossCloudHot': 'A {from} instance is still running. This request will go through the commercial image API instead (billed per image, no cold start); that instance is left untouched.',
-  'studio.chat.intent.crossGated': '"{model}" needs an HF Token, which is not configured. Add it in settings first instead of tearing down the current session.',
-  'studio.chat.intent.crossBusy': 'A job is still running or queued. Wait for it to finish or cancel it before switching backends.',
+  'studio.chat.intent.crossCloudHint':
+    'This model only runs on {provider}. Switching bills per image and returns immediately — no cold start, and the current GPU instance is neither shut down nor interrupted.',
+  'studio.chat.intent.crossCloudHot':
+    'A {from} instance is still running. This request will go through the commercial image API instead (billed per image, no cold start); that instance is left untouched.',
+  'studio.chat.intent.crossGated':
+    '"{model}" needs an HF Token, which is not configured. Add it in settings first instead of tearing down the current session.',
+  'studio.chat.intent.crossBusy':
+    'A job is still running or queued. Wait for it to finish or cancel it before switching backends.',
   'studio.chat.intent.crossFailed': 'Failed to switch to {provider}; generation was stopped.',
-  'studio.chat.intent.handoffCross': 'Prompt moved to the form. "{preset}" only runs on {provider}, so the current model was kept — use the switch button on the card when ready.',
+  'studio.chat.intent.handoffCross':
+    'Prompt moved to the form. "{preset}" only runs on {provider}, so the current model was kept — use the switch button on the card when ready.',
   'studio.chat.intent.handoff': 'Move to the form',
   'studio.chat.intent.handoffDone': 'Moved to the form; keep tuning and generate several images.',
   'studio.chat.intent.modelHint': 'Better model: {model} ({reason})',
@@ -2757,7 +3240,8 @@ export const en = {
   'studio.chat.explore.hint': 'Runs within the budget after approval; stop anytime with "Stop"',
   'studio.chat.explore.variant': 'Refine this one',
   'studio.chat.explore.variantHint': 'Use this image as the refinement target and iterate further',
-  'studio.chat.explore.variantPrompt': 'Refining this image ({path}): generate 4 distinct variants based on it, inspect the results to pick the strongest direction, then refine the prompt or composition accordingly.',
+  'studio.chat.explore.variantPrompt':
+    'Refining this image ({path}): generate 4 distinct variants based on it, inspect the results to pick the strongest direction, then refine the prompt or composition accordingly.',
   'studio.chat.explore.compare': 'Compare side by side',
   'studio.chat.explore.grid': 'Back to grid',
   'studio.chat.steps.summary': '{count} steps finished ({done} ok)',
@@ -2770,17 +3254,21 @@ export const en = {
   'studio.chat.queued': 'Waiting for the previous image…',
   'studio.chat.running': 'Generating…',
   'studio.chat.done': 'Done. Click the thumbnail to enlarge.',
-  'studio.chat.empty': 'Describe what you want in plain words. Enter to send, or drop/paste a reference image.',
+  'studio.chat.empty':
+    'Describe what you want in plain words. Enter to send, or drop/paste a reference image.',
   'studio.chat.empty.title': 'Creation Assistant',
   'studio.chat.empty.sceneDraftTitle': 'Draft a prompt',
   'studio.chat.empty.sceneDraftDesc': 'Describe your idea; get a model pick and English prompt',
-  'studio.chat.empty.sceneDraftPrompt': 'Plan a rainy neon street portrait on 35mm film — confirm style and lighting first.',
+  'studio.chat.empty.sceneDraftPrompt':
+    'Plan a rainy neon street portrait on 35mm film — confirm style and lighting first.',
   'studio.chat.empty.sceneRefineTitle': 'Adjust current image',
   'studio.chat.empty.sceneRefineDesc': 'Change lighting, materials, or refine the image on stage',
-  'studio.chat.empty.sceneRefinePrompt': 'Using the current image on the right, shift the light to soft golden-hour backlight with richer texture.',
+  'studio.chat.empty.sceneRefinePrompt':
+    'Using the current image on the right, shift the light to soft golden-hour backlight with richer texture.',
   'studio.chat.empty.sceneExploreTitle': 'Explore variations',
   'studio.chat.empty.sceneExploreDesc': 'Set an image budget and test several compositions at once',
-  'studio.chat.empty.sceneExplorePrompt': 'I want to try a minimalist monochrome architecture series — propose a 4–8 image plan first.',
+  'studio.chat.empty.sceneExplorePrompt':
+    'I want to try a minimalist monochrome architecture series — propose a 4–8 image plan first.',
   'studio.chat.empty.examplesLabel': 'Style inspiration',
   'studio.chat.placeholder': 'Describe the image you want, or paste a reference image…',
   'studio.chat.newChat': 'Clear chat',
@@ -2817,9 +3305,12 @@ export const en = {
   'studio.chat.ref.clear': 'Clear',
   'studio.chat.ref.pickHint': 'Pick works to add',
   'studio.chat.ref.closePicker': 'Close',
-  'studio.chat.ref.unsupported': 'The current model has no native reference support; switch models to generate with these images.',
-  'studio.chat.ref.tooltip': 'Images here are submitted with this chat turn as references — separate from the stage image on the right.',
-  'studio.chat.imageMissing': 'This image is no longer in the workspace (deleted or moved), so it cannot be opened.',
+  'studio.chat.ref.unsupported':
+    'The current model has no native reference support; switch models to generate with these images.',
+  'studio.chat.ref.tooltip':
+    'Images here are submitted with this chat turn as references — separate from the stage image on the right.',
+  'studio.chat.imageMissing':
+    'This image is no longer in the workspace (deleted or moved), so it cannot be opened.',
   // Form submissions synced into the assistant: record title + parameter chip labels.
   'studio.chat.formSync.form': 'From the form',
   'studio.chat.formSync.variant': 'Variant',
@@ -2838,21 +3329,29 @@ export const en = {
   'studio.translate.hint': 'Translate prompt to English',
   'studio.translate.thinking': 'Translating…',
   'studio.translate.done': 'Prompt translated to English',
-  'studio.translate.local': 'Model unavailable, not translated. Please rewrite it in English manually.',
+  'studio.translate.local':
+    'Model unavailable, not translated. Please rewrite it in English manually.',
   'studio.rail.ratio': 'Aspect ratio',
   'studio.rail.sizeTier': 'Resolution tier',
   'studio.rail.sizeTier.1k': '1K',
   'studio.rail.sizeTier.1.5k': '1.5K',
   'studio.rail.sizeTier.2k': '2K',
-  'studio.rail.sizeTierUnavailable': 'The current model or runtime does not support this tier, so its size stays within the executable range.',
+  'studio.rail.sizeTierUnavailable':
+    'The current model or runtime does not support this tier, so its size stays within the executable range.',
   'studio.rail.sizeTier.hiresFixShort': 'Refine',
-  'studio.rail.sizeTier.hiresFixHint': 'Compose at a stable model size, then refine with a low-strength diffusion pass; targets above about 2MP use tiles automatically.',
-  'studio.rail.sizeTier.hiresFixActive': 'This tier uses two-stage Hires Fix; it is disabled automatically when the runtime cannot refine.',
-  'studio.form.blockedHiresFixUnsupported': 'The current model does not support Hires Fix. Choose a model with low-strength img2img refinement.',
-  'studio.form.blockedHiresFixProvider': 'Hires Fix requires a self-hosted Diffusers Worker. Use Kaggle, Colab, a private Worker, or Salad; commercial APIs and local sd.cpp are not supported.',
-  'studio.rail.sizeFixed': 'This API accepts provider-defined sizes only. Ratio buttons map to the nearest supported output.',
+  'studio.rail.sizeTier.hiresFixHint':
+    'Compose at a stable model size, then refine with a low-strength diffusion pass; targets above about 2MP use tiles automatically.',
+  'studio.rail.sizeTier.hiresFixActive':
+    'This tier uses two-stage Hires Fix; it is disabled automatically when the runtime cannot refine.',
+  'studio.form.blockedHiresFixUnsupported':
+    'The current model does not support Hires Fix. Choose a model with low-strength img2img refinement.',
+  'studio.form.blockedHiresFixProvider':
+    'Hires Fix requires a self-hosted Diffusers Worker. Use Kaggle, Colab, a private Worker, or Salad; commercial APIs and local sd.cpp are not supported.',
+  'studio.rail.sizeFixed':
+    'This API accepts provider-defined sizes only. Ratio buttons map to the nearest supported output.',
   'studio.rail.sizeFixedChoice': 'Provider-defined output sizes',
-  'studio.rail.sizeOverRecommended': 'This size exceeds the model recommendation and may increase memory use or composition artifacts.',
+  'studio.rail.sizeOverRecommended':
+    'This size exceeds the model recommendation and may increase memory use or composition artifacts.',
   'studio.rail.customSize': 'Custom size',
   'studio.rail.custom': 'Custom',
   'studio.rail.width': 'Width',
@@ -2863,7 +3362,8 @@ export const en = {
   'studio.logs.tab.remote': 'Remote logs',
   'studio.logs.tab.host': 'Host logs',
   'studio.logs.hostFallbackTitle': 'No remote logs — switched to Host logs',
-  'studio.logs.hostEmpty': 'No Host logs yet. Install and runtime records appear after the cloud session starts.',
+  'studio.logs.hostEmpty':
+    'No Host logs yet. Install and runtime records appear after the cloud session starts.',
   'studio.guidance.viewLogs': 'View logs',
   'studio.guidance.copyDiag': 'Copy diagnostics',
   'studio.update.badge': 'Update available',
@@ -2888,42 +3388,62 @@ export const en = {
   'studio.update.action.openRelease': 'Open release page',
   'studio.update.action.disconnect': 'Disconnect compute first',
   'studio.update.action.settings': 'Version & update settings',
-  'studio.update.form.portable': 'Portable builds cannot update in place: download the new portable package.',
-  'studio.update.form.unpacked': 'Unpacked builds cannot update in place: download the installer again.',
+  'studio.update.form.portable':
+    'Portable builds cannot update in place: download the new portable package.',
+  'studio.update.form.unpacked':
+    'Unpacked builds cannot update in place: download the installer again.',
   'studio.update.form.dev': 'In-app updates are disabled in development.',
-  'studio.update.form.macUnsigned': 'Unsigned macOS builds do not enable auto-update yet: download manually.',
-  'studio.update.form.linuxAppimage': 'Linux AppImage does not enable auto-update yet: download the new version.',
-  'studio.update.form.unsupported': 'This install form cannot update in place: download from the release page.',
+  'studio.update.form.macUnsigned':
+    'Unsigned macOS builds do not enable auto-update yet: download manually.',
+  'studio.update.form.linuxAppimage':
+    'Linux AppImage does not enable auto-update yet: download the new version.',
+  'studio.update.form.unsupported':
+    'This install form cannot update in place: download from the release page.',
   'studio.update.error.offline': 'No network: check your connection or proxy and retry.',
-  'studio.update.error.dns': 'DNS lookup failed: check your network or proxy, or switch the update source.',
+  'studio.update.error.dns':
+    'DNS lookup failed: check your network or proxy, or switch the update source.',
   'studio.update.error.timeout': 'Connection timed out: retry later or switch the update source.',
-  'studio.update.error.http_401': 'The update source requires sign-in: check that the release is public.',
+  'studio.update.error.http_401':
+    'The update source requires sign-in: check that the release is public.',
   'studio.update.error.http_403': 'The update source denied access: check release visibility.',
-  'studio.update.error.http_404': 'Update manifest not found: the mirror URL may be wrong or the version is not published yet.',
+  'studio.update.error.http_404':
+    'Update manifest not found: the mirror URL may be wrong or the version is not published yet.',
   'studio.update.error.http_429': 'Too many requests: retry later.',
   'studio.update.error.http_5xx': 'Update source error: retry later or switch the mirror.',
-  'studio.update.error.checksum': 'Installer checksum mismatch: clear the update cache and retry, or switch sources.',
-  'studio.update.error.signature': 'Installer signature check failed, install blocked: download again from the official channel.',
-  'studio.update.error.feed_invalid': 'Update manifest is incomplete or malformed: check the mirror content.',
+  'studio.update.error.checksum':
+    'Installer checksum mismatch: clear the update cache and retry, or switch sources.',
+  'studio.update.error.signature':
+    'Installer signature check failed, install blocked: download again from the official channel.',
+  'studio.update.error.feed_invalid':
+    'Update manifest is incomplete or malformed: check the mirror content.',
   'studio.update.error.disk_full': 'Not enough disk space: free some space and retry.',
-  'studio.update.error.permission': 'Write permission denied: check the install or cache directory permissions.',
-  'studio.update.error.unsupported_form': 'This install form cannot update in place; download manually.',
-  'studio.update.error.state_unknown': 'Cannot confirm cloud state: install blocked to avoid burning quota.',
+  'studio.update.error.permission':
+    'Write permission denied: check the install or cache directory permissions.',
+  'studio.update.error.unsupported_form':
+    'This install form cannot update in place; download manually.',
+  'studio.update.error.state_unknown':
+    'Cannot confirm cloud state: install blocked to avoid burning quota.',
   'studio.update.error.state_stale': 'Cloud state is stale: please retry.',
   'studio.update.error.session_active': 'A cloud session is still running; install blocked.',
   'studio.update.error.queue_active': 'Queued or running jobs remain; install blocked.',
   'studio.update.error.not_downloaded': 'The update has not finished downloading.',
   'studio.update.error.unknown': 'Update failed: retry later or switch the update source.',
-  'studio.update.gate.session_active': 'A cloud session is still running: disconnect compute or choose "Install on quit".',
-  'studio.update.gate.queue_active': 'Queued / running jobs remain: wait for them or choose "Install on quit".',
-  'studio.update.gate.state_unknown': 'Cannot confirm cloud state: retry later or disconnect compute first.',
+  'studio.update.gate.session_active':
+    'A cloud session is still running: disconnect compute or choose "Install on quit".',
+  'studio.update.gate.queue_active':
+    'Queued / running jobs remain: wait for them or choose "Install on quit".',
+  'studio.update.gate.state_unknown':
+    'Cannot confirm cloud state: retry later or disconnect compute first.',
   'studio.update.gate.state_stale': 'Cloud state is stale: please retry.',
   'studio.update.gate.not_downloaded': 'The update has not finished downloading.',
   'studio.update.gate.unsupported_form': 'This install form cannot update in place.',
   'studio.update.gate.unknown': 'Cannot install right now: retry later.',
-  'studio.mask.guide': 'Tip: cover the whole object you want to repaint (including its edges) and change one object at a time; large block masks tend to show seams.',
-  'studio.mask.fastModelHint': 'This is a few-step fast model, so local repaints change less; switch to a multi-step model (SDXL Base / RealVis) when you need a bigger rewrite.',
-  'studio.mask.onlyHint': 'This is a dedicated inpainting model: paint a mask on the canvas before submitting.',
+  'studio.mask.guide':
+    'Tip: cover the whole object you want to repaint (including its edges) and change one object at a time; large block masks tend to show seams.',
+  'studio.mask.fastModelHint':
+    'This is a few-step fast model, so local repaints change less; switch to a multi-step model (SDXL Base / RealVis) when you need a bigger rewrite.',
+  'studio.mask.onlyHint':
+    'This is a dedicated inpainting model: paint a mask on the canvas before submitting.',
 
   // ── Stage 15 Phase A: action semantics, draft hosting, assistant timeline, local import ──
   'studio.action.redraw': 'Redraw',
@@ -2932,9 +3452,11 @@ export const en = {
   'studio.filmstrip.draftFrom': 'From this image',
   'studio.filmstrip.draftFromPrompt': 'From: {prompt}',
   'studio.rail.restoreOriginal': 'Reset',
-  'studio.rail.gatedHint': '“{preset}” is a gated Hugging Face model; add an HF token before it can load.',
+  'studio.rail.gatedHint':
+    '“{preset}” is a gated Hugging Face model; add an HF token before it can load.',
   'studio.rail.gatedAction': 'Open settings',
-  'studio.gate.hfTokenMissing': '“{preset}” requires accepting its Hugging Face license and adding an HF token with access in Settings.',
+  'studio.gate.hfTokenMissing':
+    '“{preset}” requires accepting its Hugging Face license and adding an HF token with access in Settings.',
   'studio.toast.restoredOriginal': 'Parameters reset',
   // Source work deleted (or not in the loaded list): settings are restored, the stage does not
   // keep showing another image as if it were the source.
@@ -2964,22 +3486,26 @@ export const en = {
   'studio.drag.dropReferenceWork': 'Drop to add as reference',
   'studio.drag.dropReferenceFile': 'Drop to import as reference',
   'studio.import.choose': 'Choose image',
-  'studio.import.blockedEditing': 'Exit or stash the current paint job before importing a new image',
+  'studio.import.blockedEditing':
+    'Exit or stash the current paint job before importing a new image',
   'studio.import.importing': 'Importing…',
   'studio.import.done': 'Image imported',
-  'studio.import.metaFound': 'Generation settings found; click this work in the filmstrip to restore them',
+  'studio.import.metaFound':
+    'Generation settings found; click this work in the filmstrip to restore them',
   'studio.import.invalidType': 'Only PNG / JPEG / WebP images are supported',
   'studio.import.tooLarge': 'Image exceeds {size} MiB',
   'studio.import.tooSmall': 'Image edge must be at least {edge} px',
   'studio.import.failed': 'Import failed, please retry',
-  'studio.import.rerollDisabled': 'Imported images have no original prompt; use a redraw tool or set as reference',
+  'studio.import.rerollDisabled':
+    'Imported images have no original prompt; use a redraw tool or set as reference',
   'studio.compare.toggle': 'Compare original',
   'studio.compare.before': 'Original',
   'studio.compare.after': 'Current',
   'studio.compare.hint': 'Drag the divider to compare',
   'studio.compare.hold': 'Hold for original',
   'studio.compare.release': 'Release to compare',
-  'studio.compare.keyboardHint': 'Arrow keys move the divider; double-click to center. Hold Space for the original; release to return.',
+  'studio.compare.keyboardHint':
+    'Arrow keys move the divider; double-click to center. Hold Space for the original; release to return.',
   'studio.compare.value': '{before}% original, {after}% current',
   'studio.compare.originalShown': 'Showing the full original',
   'studio.compare.space': 'Space',
@@ -2987,20 +3513,26 @@ export const en = {
 
   // ── 阶段十五 Phase B：扩图画布 ───────────────────────────────
   'studio.outpaint.title': 'Outpaint',
-  'studio.outpaint.hint': 'Drag the content frame to place the original in the canvas; arrow keys nudge it, double-click or “Center” resets. The new area is regenerated.',
+  'studio.outpaint.hint':
+    'Drag the content frame to place the original in the canvas; arrow keys nudge it, double-click or “Center” resets. The new area is regenerated.',
   'studio.outpaint.ratioLabel': 'Outpaint ratio',
   'studio.outpaint.ratio.expand': 'Expand 20% all sides',
   'studio.outpaint.ratio.16x9': '16:9',
   'studio.outpaint.ratio.9x16': '9:16',
   'studio.outpaint.ratio.4x3': '4:3',
   'studio.outpaint.coverage': 'New area {percent}%',
-  'studio.outpaint.promptPlaceholderNoTarget': 'Optional: describe what to extend (leave empty to continue the scene naturally)',
+  'studio.outpaint.promptPlaceholderNoTarget':
+    'Optional: describe what to extend (leave empty to continue the scene naturally)',
   'studio.outpaint.center': 'Center',
   'studio.outpaint.dragHint': 'Drag the content frame to adjust the padding',
-  'studio.outpaint.canvasLabel': 'Outpaint canvas preview: the area outside the content frame is newly generated.',
-  'studio.outpaint.blockedCanvas': 'The outpaint canvas is not ready yet. Change the ratio or reopen the tool and try again.',
-  'studio.outpaint.invalidCanvas': 'The outpaint canvas data is invalid and was ignored. Drag the content frame again and retry.',
-  'studio.outpaint.tooLarge': 'The outpaint canvas or mask exceeds the size limit, so it was not submitted. Try a smaller ratio.',
+  'studio.outpaint.canvasLabel':
+    'Outpaint canvas preview: the area outside the content frame is newly generated.',
+  'studio.outpaint.blockedCanvas':
+    'The outpaint canvas is not ready yet. Change the ratio or reopen the tool and try again.',
+  'studio.outpaint.invalidCanvas':
+    'The outpaint canvas data is invalid and was ignored. Drag the content frame again and retry.',
+  'studio.outpaint.tooLarge':
+    'The outpaint canvas or mask exceeds the size limit, so it was not submitted. Try a smaller ratio.',
 
   // ── M1.5: Desktop native actions & Agent chat ─────────────────
   'studio.action.revealFile': 'Reveal file in folder',
@@ -3012,5 +3544,3 @@ export const en = {
   'studio.chat.agent.toolFailed': 'Failed',
   'studio.chat.agent.stop': 'Stop',
 }
-
-

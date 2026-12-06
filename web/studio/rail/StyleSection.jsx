@@ -33,6 +33,7 @@ import {
 import { desktop } from '../../runtime.js'
 import { activeQualityModeOf, modeSwitchPatch } from '../../../shared/variants.js'
 import { formatText } from '../../logic/format.js'
+import { useFocusTrap } from '../hooks/useFocusTrap.js'
 import { Icon } from '../icons.jsx'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
@@ -58,14 +59,17 @@ export function StyleSection({
 }) {
   const loader = String(activePreset?.pipeline?.loader || activePreset?.loraLoader || '').trim()
   const supportedModel = Boolean(
-    activePreset
-    && activePreset.mediaType !== 'video'
-    && activePreset.inpaintOnly !== true
-    && STYLE_LORA_LOADERS.includes(loader),
+    activePreset &&
+      activePreset.mediaType !== 'video' &&
+      activePreset.inpaintOnly !== true &&
+      STYLE_LORA_LOADERS.includes(loader),
   )
   const animateOpen = useAnimateOpen()
-  const activeId = styleLora && typeof styleLora === 'object'
-    ? (styleLoraById(styleLora.id) ? styleLora.id : 'custom')
+  const activeId =
+    styleLora && typeof styleLora === 'object'
+      ? styleLoraById(styleLora.id)
+        ? styleLora.id
+        : 'custom'
     : 'none'
   const [open, setOpen] = React.useState(() => activeId !== 'none')
   const [localPath, setLocalPath] = React.useState('')
@@ -78,7 +82,29 @@ export function StyleSection({
   const [recipes, setRecipes] = React.useState([])
   const [recipeName, setRecipeName] = React.useState('')
   const [recipeState, setRecipeState] = React.useState({ busy: false, message: '' })
+  const loraRequestRef = React.useRef(0)
+  const [modalOpen, setModalOpen] = React.useState(false)
+  const openButtonRef = React.useRef(null)
+  const closeButtonRef = React.useRef(null)
+  const modalPanelRef = React.useRef(null)
   const family = loraFamilyOf(activePreset)
+
+  const invalidateLoraRequests = React.useCallback((resetBusy = true) => {
+    loraRequestRef.current += 1
+    if (resetBusy) {
+      setInspectState((state) => ({ busy: false, message: state.message }))
+      setImportState((state) => ({ busy: false, message: state.message }))
+      setDownloadState((state) => ({ busy: false, message: state.message }))
+    }
+  }, [])
+
+  useFocusTrap({
+    active: modalOpen,
+    panelRef: modalPanelRef,
+    initialFocusRef: closeButtonRef,
+    returnFocusRef: openButtonRef,
+    onClose: () => setModalOpen(false),
+  })
 
   React.useEffect(() => {
     let cancelled = false
@@ -92,13 +118,19 @@ export function StyleSection({
         if (!cancelled && res.ok) setCards(res.cards)
       })
       .catch(() => {})
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   async function saveCurrentRecipe() {
     const trimmed = recipeName.trim()
     if (!trimmed || recipeState.busy) return
-    const draft = buildRecipeFromForm({ name: trimmed, activePreset, fields: { ...fields, styleLora } })
+    const draft = buildRecipeFromForm({
+      name: trimmed,
+      activePreset,
+      fields: { ...fields, styleLora },
+    })
     if (!draft.ok) {
       setRecipeState({ busy: false, message: draft.message })
       return
@@ -138,22 +170,28 @@ export function StyleSection({
   const compatiblePresetForFamily = React.useMemo(() => {
     const targetFamily = compatibility.reason === 'family' ? compatibility.expectedFamily : ''
     if (!targetFamily || !Array.isArray(presets) || presets.length === 0) return null
-    return presets.find((item) => {
+    return (
+      presets.find((item) => {
       if (!item || item.mediaType === 'video' || item.inpaintOnly === true) return false
       if (item.cloud?.vendor) return false
       return loraFamilyOf(item) === targetFamily
     }) || null
+    )
   }, [compatibility.reason, compatibility.expectedFamily, presets])
 
   function applyCard(cardEntry) {
     if (!cardEntry || typeof cardEntry !== 'object') return
-    const range = cardEntry.weightRange && Number.isFinite(cardEntry.weightRange.min) && Number.isFinite(cardEntry.weightRange.max)
+    const range =
+      cardEntry.weightRange &&
+      Number.isFinite(cardEntry.weightRange.min) &&
+      Number.isFinite(cardEntry.weightRange.max)
       ? cardEntry.weightRange
       : null
     const suggestedScale = range
       ? Math.round(((range.min + range.max) / 2) * 100) / 100
       : LORA_SCALE_BOUNDS.default
-    const nextLora = cardEntry.source === 'local'
+    const nextLora =
+      cardEntry.source === 'local'
       ? {
           id: 'local',
           source: 'local',
@@ -161,14 +199,21 @@ export function StyleSection({
           name: cardEntry.name || '',
           family: cardEntry.family || '',
           compatibleModes: ['fast', 'quality'],
-          scale: Number.isFinite(Number(cardEntry.scale)) ? Number(cardEntry.scale) : suggestedScale,
+            scale: Number.isFinite(Number(cardEntry.scale))
+              ? Number(cardEntry.scale)
+              : suggestedScale,
           trigger: cardEntry.trigger || '',
           ...(range ? { weightRange: range } : {}),
           ...(cardEntry.card ? { card: cardEntry.card } : {}),
         }
       : {
           id: 'custom',
-          source: cardEntry.repo && cardEntry.weight ? 'hf' : (cardEntry.downloadUrl ? 'url' : (cardEntry.source || 'hf')),
+            source:
+              cardEntry.repo && cardEntry.weight
+                ? 'hf'
+                : cardEntry.downloadUrl
+                  ? 'url'
+                  : cardEntry.source || 'hf',
           provider: cardEntry.provider || '',
           url: cardEntry.url || '',
           downloadUrl: cardEntry.downloadUrl || '',
@@ -177,7 +222,9 @@ export function StyleSection({
           name: cardEntry.name || cardEntry.card?.name || '',
           family: cardEntry.family || cardEntry.card?.family || '',
           compatibleModes: ['fast', 'quality'],
-          scale: Number.isFinite(Number(cardEntry.scale)) ? Number(cardEntry.scale) : suggestedScale,
+            scale: Number.isFinite(Number(cardEntry.scale))
+              ? Number(cardEntry.scale)
+              : suggestedScale,
           trigger: cardEntry.trigger || '',
           ...(range ? { weightRange: range } : {}),
           ...(cardEntry.card ? { card: cardEntry.card } : {}),
@@ -196,6 +243,7 @@ export function StyleSection({
 
   async function downloadRemoteLoraToLocal() {
     if (!styleLora?.downloadUrl || downloadState.busy) return
+    const requestId = ++loraRequestRef.current
     setDownloadState({ busy: true, message: '' })
     let result
     try {
@@ -212,6 +260,7 @@ export function StyleSection({
     } catch {
       result = { ok: false, message: t('studio.style.downloadFailed') }
     }
+    if (requestId !== loraRequestRef.current) return
     if (result.ok && result.lora) {
       if (Array.isArray(result.cards)) setCards(result.cards)
       const lora = result.lora
@@ -219,19 +268,24 @@ export function StyleSection({
         styleLora: {
           ...lora,
           compatibleModes: ['fast', 'quality'],
-          scale: Number.isFinite(Number(styleLora?.scale)) ? styleLora.scale : LORA_SCALE_BOUNDS.default,
+          scale: Number.isFinite(Number(styleLora?.scale))
+            ? styleLora.scale
+            : LORA_SCALE_BOUNDS.default,
           trigger: styleLora?.trigger || lora.trigger || '',
         },
       })
     }
     setDownloadState({
       busy: false,
-      message: result.ok ? t('studio.style.downloadedToLocal') : result.message || t('studio.style.downloadFailed'),
+      message: result.ok
+        ? t('studio.style.downloadedToLocal')
+        : result.message || t('studio.style.downloadFailed'),
     })
   }
 
   async function importFile(path = localPath) {
     if (!path || importState.busy) return
+    const requestId = ++loraRequestRef.current
     setImportState({ busy: true, message: '' })
     let result
     try {
@@ -244,11 +298,15 @@ export function StyleSection({
     } catch {
       result = { ok: false, message: t('studio.style.importFailed') }
     }
+    if (requestId !== loraRequestRef.current) return
     if (result.ok && result.lora) {
       if (Array.isArray(result.cards)) setCards(result.cards)
       // 读卡器已经给出建议权重与训练触发词：优先用卡片值，用户此前的手填值仍然优先。
       const lora = result.lora
-      const range = lora.weightRange && Number.isFinite(lora.weightRange.min) && Number.isFinite(lora.weightRange.max)
+      const range =
+        lora.weightRange &&
+        Number.isFinite(lora.weightRange.min) &&
+        Number.isFinite(lora.weightRange.max)
         ? lora.weightRange
         : null
       const suggestedScale = range
@@ -263,12 +321,18 @@ export function StyleSection({
         },
       })
     }
-    setImportState({ busy: false, message: result.ok ? t('studio.style.imported') : result.message || t('studio.style.importFailed') })
+    setImportState({
+      busy: false,
+      message: result.ok
+        ? t('studio.style.imported')
+        : result.message || t('studio.style.importFailed'),
+    })
   }
 
   async function inspectRemoteUrl() {
     const targetUrl = inspectUrl.trim()
     if (!targetUrl || inspectState.busy) return
+    const requestId = ++loraRequestRef.current
     setInspectState({ busy: true, message: '' })
     setDownloadState({ busy: false, message: '' })
     let result
@@ -277,10 +341,14 @@ export function StyleSection({
     } catch {
       result = { ok: false, message: t('studio.style.inspectFailed') }
     }
+    if (requestId !== loraRequestRef.current) return
     if (result.ok && result.inspected) {
       if (Array.isArray(result.cards)) setCards(result.cards)
       const info = result.inspected
-      const range = info.weightRange && Number.isFinite(info.weightRange.min) && Number.isFinite(info.weightRange.max)
+      const range =
+        info.weightRange &&
+        Number.isFinite(info.weightRange.min) &&
+        Number.isFinite(info.weightRange.max)
         ? info.weightRange
         : null
       const suggestedScale = range
@@ -290,7 +358,7 @@ export function StyleSection({
       patchForm({
         styleLora: {
           id: 'custom',
-          source: hasHfSpec ? 'hf' : (info.downloadUrl ? 'url' : (info.provider || 'hf')),
+          source: hasHfSpec ? 'hf' : info.downloadUrl ? 'url' : info.provider || 'hf',
           provider: info.provider || (hasHfSpec ? 'huggingface' : 'civitai'),
           url: info.url || targetUrl,
           downloadUrl: info.downloadUrl || '',
@@ -308,7 +376,9 @@ export function StyleSection({
     }
     setInspectState({
       busy: false,
-      message: result.ok ? t('studio.style.inspected') : result.message || t('studio.style.inspectFailed'),
+      message: result.ok
+        ? t('studio.style.inspected')
+        : result.message || t('studio.style.inspectFailed'),
     })
   }
 
@@ -316,7 +386,8 @@ export function StyleSection({
     if (activeId !== 'none') setOpen(true)
   }, [activeId])
 
-  if (!activePreset || activePreset.mediaType === 'video' || activePreset.inpaintOnly === true) return null
+  if (!activePreset || activePreset.mediaType === 'video' || activePreset.inpaintOnly === true)
+    return null
 
   if (!supportedModel) {
     return (
@@ -325,7 +396,11 @@ export function StyleSection({
         changed={false}
         open={open}
         toggle={() => setOpen((prev) => !prev)}
-        action={!open ? <span className="ofs-fieldset-readout">{t('studio.style.unsupportedReadout')}</span> : null}
+        action={
+          !open ? (
+            <span className="ofs-fieldset-readout">{t('studio.style.unsupportedReadout')}</span>
+          ) : null
+        }
       >
         <Drawer open={open} animate={animateOpen}>
           <p className="ofs-hint ofs-style-note">{t('studio.style.unsupportedModel')}</p>
@@ -334,35 +409,41 @@ export function StyleSection({
     )
   }
 
-  const providerUnsupported = Boolean(provider && STYLE_LORA_UNSUPPORTED_PROVIDERS.includes(provider))
+  const providerUnsupported = Boolean(
+    provider && STYLE_LORA_UNSUPPORTED_PROVIDERS.includes(provider),
+  )
   const scaleValue = Number.isFinite(Number(styleLora?.scale))
     ? Number(styleLora.scale)
     : LORA_SCALE_BOUNDS.default
   const pct = Math.max(
     0,
-    Math.min(100, ((scaleValue - LORA_SCALE_BOUNDS.min) / (LORA_SCALE_BOUNDS.max - LORA_SCALE_BOUNDS.min)) * 100),
+    Math.min(
+      100,
+      ((scaleValue - LORA_SCALE_BOUNDS.min) / (LORA_SCALE_BOUNDS.max - LORA_SCALE_BOUNDS.min)) *
+        100,
+    ),
   )
   const activeLabel = t(`studio.style.preset.${activeId}`)
-  const readout = activeId === 'none'
-    ? activeLabel
-    : `${activeLabel} · ${scaleValue.toFixed(2)}`
+  const readout = activeId === 'none' ? activeLabel : `${activeLabel} · ${scaleValue.toFixed(2)}`
 
   function selectStyle(id) {
     if (id === 'none') {
+      invalidateLoraRequests()
       patchForm({ styleLora: null, styleLocked: false })
       return
     }
     if (id === 'custom') {
-      const currentCustom = activeId === 'custom' && styleLora ? styleLora : null
+      if (activeId === 'custom' && styleLora) return
+      invalidateLoraRequests()
       patchForm({
         styleLora: {
           id: 'custom',
-          source: currentCustom?.source || 'hf',
-          repo: currentCustom?.repo || '',
-          weight: currentCustom?.weight || '',
-          scale: currentCustom?.scale ?? LORA_SCALE_BOUNDS.default,
-          trigger: currentCustom?.trigger || '',
-          family,
+          source: 'hf',
+          repo: '',
+          weight: '',
+          scale: LORA_SCALE_BOUNDS.default,
+          trigger: '',
+          family: '',
           compatibleModes: ['fast', 'quality'],
         },
       })
@@ -370,6 +451,7 @@ export function StyleSection({
     }
     const preset = styleLoraById(id)
     if (!preset) return
+    invalidateLoraRequests()
     patchForm({
       styleLora: {
         id: preset.id,
@@ -382,51 +464,35 @@ export function StyleSection({
   }
 
   function updateLoraField(patch) {
-    const base = styleLora && typeof styleLora === 'object'
+    invalidateLoraRequests(false)
+    const base =
+      styleLora && typeof styleLora === 'object'
       ? styleLora
-      : { id: activeId === 'none' ? 'custom' : activeId, repo: '', weight: '', scale: LORA_SCALE_BOUNDS.default, trigger: '' }
+        : {
+            id: activeId === 'none' ? 'custom' : activeId,
+            repo: '',
+            weight: '',
+            scale: LORA_SCALE_BOUNDS.default,
+            trigger: '',
+          }
     patchForm({ styleLora: { ...base, ...patch } })
   }
 
-  return (
-    <Fieldset
-      title={t('studio.style.title')}
-      changed={changed}
-      open={open}
-      toggle={() => setOpen((prev) => !prev)}
-      action={(
-        <>
-          {!open ? <span className="ofs-fieldset-readout">{readout}</span> : null}
-          {activeId !== 'none' ? (
-            <button
-              type="button"
-              className={styleLocked ? 'ofs-style-lock is-locked' : 'ofs-style-lock'}
-              aria-pressed={styleLocked}
-              aria-label={t(styleLocked ? 'studio.style.lockedLabel' : 'studio.style.unlockedLabel')}
-              title={t(styleLocked ? 'studio.style.lockedHint' : 'studio.style.unlockedHint')}
-              onClick={(event) => {
-                event.stopPropagation()
-                patchForm({ styleLocked: !styleLocked })
-              }}
-            >
-              <Icon name="lock" size={11} />
-            </button>
-          ) : null}
-        </>
-      )}
-    >
-      <Drawer open={open} animate={animateOpen}>
-        <div className="ofs-style-stack">
+  const editor = (
+    <div className="ofs-style-stack ofs-style-editor">
           <div className="ofs-style-chips" role="radiogroup" aria-label={t('studio.style.choose')}>
             {STYLE_CHOICES.filter((item) => {
               if (item.id === 'none' || item.id === 'custom') return true
               const itemFamily = item.family || 'flux2'
-              const expectedBase = item.basePresetId !== undefined ? item.basePresetId : 'flux2-klein-4b'
+          const expectedBase =
+            item.basePresetId !== undefined ? item.basePresetId : 'flux2-klein-4b'
               return itemFamily === family && (!expectedBase || activePreset.id === expectedBase)
             }).map((item) => {
               const selected = activeId === item.id
-              const incompatible = item.id !== 'none' && item.id !== 'custom'
-                && !styleLoraCompatibility(item, activePreset, provider, mode).ok
+          const incompatible =
+            item.id !== 'none' &&
+            item.id !== 'custom' &&
+            !styleLoraCompatibility(item, activePreset, provider, mode).ok
               const description = typeof item.description === 'string' ? item.description : ''
               return (
                 <button
@@ -436,12 +502,16 @@ export function StyleSection({
                   aria-checked={selected}
                   disabled={incompatible}
                   title={incompatible ? t('studio.style.fastOnly') : description || undefined}
-                  aria-label={description ? `${t(`studio.style.preset.${item.id}`)}: ${description}` : undefined}
+              aria-label={
+                description ? `${t(`studio.style.preset.${item.id}`)}: ${description}` : undefined
+              }
                   className={selected ? 'ofs-style-chip is-on' : 'ofs-style-chip'}
                   onClick={() => selectStyle(item.id)}
                 >
                   {t(`studio.style.preset.${item.id}`)}
-                  {incompatible ? <span className="ofs-style-availability">{t('studio.style.fastOnly')}</span> : null}
+              {incompatible ? (
+                <span className="ofs-style-availability">{t('studio.style.fastOnly')}</span>
+              ) : null}
                 </button>
               )
             })}
@@ -452,8 +522,14 @@ export function StyleSection({
               <p className="ofs-style-warn">
                 {compatibility.reason === 'family'
                   ? formatText(t('studio.style.conflict.family'), {
-                      expected: loraFamilyLabel(compatibility.expectedFamily) || compatibility.expectedFamily || '—',
-                      actual: loraFamilyLabel(compatibility.actualFamily) || compatibility.actualFamily || '—',
+                  expected:
+                    loraFamilyLabel(compatibility.expectedFamily) ||
+                    compatibility.expectedFamily ||
+                    '—',
+                  actual:
+                    loraFamilyLabel(compatibility.actualFamily) ||
+                    compatibility.actualFamily ||
+                    '—',
                     })
                   : compatibility.reason === 'provider'
                     ? t('studio.style.conflict.provider')
@@ -473,10 +549,16 @@ export function StyleSection({
                     disabled={downloadState.busy}
                     onClick={() => void downloadRemoteLoraToLocal()}
                   >
-                    {t(downloadState.busy ? 'studio.style.downloadingToLocal' : 'studio.style.downloadToLocal')}
+                {t(
+                  downloadState.busy
+                    ? 'studio.style.downloadingToLocal'
+                    : 'studio.style.downloadToLocal',
+                )}
                   </button>
                 ) : null}
-                {compatibility.reason === 'family' && compatiblePresetForFamily && typeof selectPreset === 'function' ? (
+            {compatibility.reason === 'family' &&
+            compatiblePresetForFamily &&
+            typeof selectPreset === 'function' ? (
                   <button
                     type="button"
                     className="ofs-chip"
@@ -487,17 +569,44 @@ export function StyleSection({
                     }}
                   >
                     {formatText(t('studio.style.switchCompatibleModel'), {
-                      model: compatiblePresetForFamily.short || compatiblePresetForFamily.label || compatiblePresetForFamily.id,
+                  model:
+                    compatiblePresetForFamily.short ||
+                    compatiblePresetForFamily.label ||
+                    compatiblePresetForFamily.id,
                     })}
                   </button>
                 ) : null}
                 {compatibility.reason === 'mode' && mode === 'quality' ? (
-                  <button type="button" className="ofs-chip" onClick={() => patchForm(modeSwitchPatch(activePreset, 'fast', { ...fields, variantId }, provider, localGpu))}>{t('studio.style.useFast')}</button>
+              <button
+                type="button"
+                className="ofs-chip"
+                onClick={() =>
+                  patchForm(
+                    modeSwitchPatch(
+                      activePreset,
+                      'fast',
+                      { ...fields, variantId },
+                      provider,
+                      localGpu,
+                    ),
+                  )
+                }
+              >
+                {t('studio.style.useFast')}
+              </button>
                 ) : null}
-                <button type="button" className="ofs-chip" onClick={() => patchForm({ styleLora: null })}>{t('studio.style.removeConflict')}</button>
+            <button
+              type="button"
+              className="ofs-chip"
+              onClick={() => patchForm({ styleLora: null })}
+            >
+              {t('studio.style.removeConflict')}
+            </button>
               </div>
               {downloadState.message ? (
-                <p className="ofs-hint" role="status">{downloadState.message}</p>
+            <p className="ofs-hint" role="status">
+              {downloadState.message}
+            </p>
               ) : null}
             </div>
           ) : null}
@@ -531,14 +640,53 @@ export function StyleSection({
                 <div className="ofs-style-custom">
                   <label className="ofs-style-source">
                     <span className="ofs-field-label">{t('studio.style.source')}</span>
-                    <select className="ofs-style-input" value={styleLora?.source === 'local' ? 'local' : 'hf'} onChange={(event) => { setImportState({ busy: false, message: '' }); setDownloadState({ busy: false, message: '' }); patchForm({ styleLora: { id: 'custom', source: event.target.value, family, compatibleModes: ['fast', 'quality'], scale: scaleValue, trigger: '' } }) }}>
+                <select
+                  className="ofs-style-input"
+                  value={
+                    styleLora?.source === 'local'
+                      ? 'local'
+                      : styleLora?.source === 'url' || styleLora?.source === 'civitai'
+                        ? 'url'
+                        : 'hf'
+                  }
+                  onChange={(event) => {
+                    invalidateLoraRequests()
+                    setImportState({ busy: false, message: '' })
+                    setDownloadState({ busy: false, message: '' })
+                    setInspectState({ busy: false, message: '' })
+                    patchForm({
+                      styleLora: {
+                        id: 'custom',
+                        source: event.target.value,
+                        family: '',
+                        compatibleModes: ['fast', 'quality'],
+                        scale: scaleValue,
+                        trigger: '',
+                      },
+                    })
+                  }}
+                >
                       <option value="hf">Hugging Face</option>
+                  <option value="url">{t('studio.style.remoteUrl')}</option>
                       <option value="local">{t('studio.style.localFile')}</option>
                     </select>
                   </label>
-                  {styleLora?.source === 'local' ? <>
-                    <input className="ofs-style-input" value={localPath} onChange={(event) => setLocalPath(event.target.value)} placeholder={t('studio.style.localPath')} aria-label={t('studio.style.localPath')} />
-                    <label className="ofs-hint" style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              {styleLora?.source === 'local' ? (
+                <>
+                  <input
+                    className="ofs-style-input"
+                    value={localPath}
+                    onChange={(event) => {
+                      invalidateLoraRequests()
+                      setLocalPath(event.target.value)
+                    }}
+                    placeholder={t('studio.style.localPath')}
+                    aria-label={t('studio.style.localPath')}
+                  />
+                  <label
+                    className="ofs-hint"
+                    style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
+                  >
                       <input
                         type="checkbox"
                         checked={allowRemoteLookup}
@@ -547,11 +695,39 @@ export function StyleSection({
                       <span>{t('studio.style.remoteHashLookup')}</span>
                     </label>
                     <div className="ofs-style-chips">
-                      {typeof desktop().pickFile === 'function' ? <button type="button" className="ofs-chip" disabled={importState.busy} onClick={async () => { const path = await desktop().pickFile({ filters: [{ name: 'LoRA', extensions: ['safetensors'] }] }); if (path) { setLocalPath(path); await importFile(path) } }}>{t('studio.style.chooseFile')}</button> : null}
-                      <button type="button" className="ofs-chip" disabled={importState.busy || !localPath} onClick={() => void importFile()}>{t(importState.busy ? 'studio.style.importing' : 'studio.style.importFile')}</button>
+                    {typeof desktop().pickFile === 'function' ? (
+                      <button
+                        type="button"
+                        className="ofs-chip"
+                        disabled={importState.busy}
+                        onClick={async () => {
+                          const path = await desktop().pickFile({
+                            filters: [{ name: 'LoRA', extensions: ['safetensors'] }],
+                          })
+                          if (path) {
+                            setLocalPath(path)
+                            await importFile(path)
+                          }
+                        }}
+                      >
+                        {t('studio.style.chooseFile')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="ofs-chip"
+                      disabled={importState.busy || !localPath}
+                      onClick={() => void importFile()}
+                    >
+                      {t(importState.busy ? 'studio.style.importing' : 'studio.style.importFile')}
+                    </button>
                     </div>
-                    <p className="ofs-hint" role="status">{importState.message || styleLora?.name || t('studio.style.localOnly')}</p>
-                  </> : <>
+                  <p className="ofs-hint" role="status">
+                    {importState.message || styleLora?.name || t('studio.style.localOnly')}
+                  </p>
+                </>
+              ) : (
+                <>
                     <div className="ofs-style-chips" style={{ alignItems: 'center' }}>
                       <input
                         type="url"
@@ -561,7 +737,10 @@ export function StyleSection({
                         placeholder={t('studio.style.inspectUrlPlaceholder')}
                         aria-label={t('studio.style.inspectUrlPlaceholder')}
                         spellCheck={false}
-                        onChange={(event) => setInspectUrl(event.target.value)}
+                      onChange={(event) => {
+                        invalidateLoraRequests()
+                        setInspectUrl(event.target.value)
+                      }}
                       />
                       <button
                         type="button"
@@ -573,8 +752,12 @@ export function StyleSection({
                       </button>
                     </div>
                     {inspectState.message ? (
-                      <p className="ofs-hint" role="status">{inspectState.message}</p>
+                    <p className="ofs-hint" role="status">
+                      {inspectState.message}
+                    </p>
                     ) : null}
+                  {styleLora?.source !== 'url' && styleLora?.source !== 'civitai' ? (
+                    <>
                     <input
                       type="text"
                       className="ofs-style-input"
@@ -593,7 +776,10 @@ export function StyleSection({
                       spellCheck={false}
                       onChange={(event) => updateLoraField({ weight: event.target.value })}
                     />
-                  </>}
+                    </>
+                  ) : null}
+                </>
+              )}
                   {/* 读卡器结果（文件头 / 哈希反查 / AI 语义读卡）：导入本地或粘贴链接后统一展示。 */}
                   {styleLora?.card && styleLora.card.ok ? (
                     <div className="ofs-lora-card" role="note">
@@ -601,8 +787,14 @@ export function StyleSection({
                         {formatText(t('studio.style.cardSummary'), {
                           family: styleLora.family || styleLora.card.family || '—',
                           dim: styleLora.card.dim ?? '—',
-                          min: styleLora.weightRange?.min ?? styleLora.card.weightRange?.min ?? LORA_SCALE_BOUNDS.min,
-                          max: styleLora.weightRange?.max ?? styleLora.card.weightRange?.max ?? LORA_SCALE_BOUNDS.max,
+                      min:
+                        styleLora.weightRange?.min ??
+                        styleLora.card.weightRange?.min ??
+                        LORA_SCALE_BOUNDS.min,
+                      max:
+                        styleLora.weightRange?.max ??
+                        styleLora.card.weightRange?.max ??
+                        LORA_SCALE_BOUNDS.max,
                         })}
                         {styleLora.card.triggers?.length > 0 ? (
                           <>
@@ -681,13 +873,23 @@ export function StyleSection({
                 {cards.map((cardEntry) => {
                   const cardFamily = loraFamilyLabel(cardEntry.family || cardEntry.card?.family)
                   const isActiveCard = Boolean(
-                    (cardEntry.source === 'local' && styleLora?.assetId && styleLora.assetId === cardEntry.assetId)
-                    || (cardEntry.url && styleLora?.url && styleLora.url === cardEntry.url)
-                    || (cardEntry.repo && cardEntry.weight && styleLora?.repo === cardEntry.repo && styleLora?.weight === cardEntry.weight),
+                (cardEntry.source === 'local' &&
+                  styleLora?.assetId &&
+                  styleLora.assetId === cardEntry.assetId) ||
+                  (cardEntry.url && styleLora?.url && styleLora.url === cardEntry.url) ||
+                  (cardEntry.repo &&
+                    cardEntry.weight &&
+                    styleLora?.repo === cardEntry.repo &&
+                    styleLora?.weight === cardEntry.weight),
                   )
-                  const statusLabel = cardEntry.ready ? t('studio.style.cardStatusReady') : t('studio.style.cardStatusDownload')
+              const statusLabel = cardEntry.ready
+                ? t('studio.style.cardStatusReady')
+                : t('studio.style.cardStatusDownload')
                   return (
-                    <span key={cardEntry.cardId} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                <span
+                  key={cardEntry.cardId}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
+                >
                       <button
                         type="button"
                         className={isActiveCard ? 'ofs-style-chip is-on' : 'ofs-chip'}
@@ -721,7 +923,10 @@ export function StyleSection({
             {recipes.length > 0 ? (
               <div className="ofs-style-chips">
                 {recipes.map((recipe) => (
-                  <span key={recipe.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+              <span
+                key={recipe.id}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
+              >
                     <button
                       type="button"
                       className="ofs-chip"
@@ -763,11 +968,110 @@ export function StyleSection({
               </button>
             </div>
             {recipeState.message ? (
-              <p className="ofs-hint" role="status">{recipeState.message}</p>
+          <p className="ofs-hint" role="status">
+            {recipeState.message}
+          </p>
             ) : null}
           </div>
         </div>
+  )
+
+  return (
+    <>
+      <Fieldset
+        title={t('studio.style.title')}
+        changed={changed}
+        open={open}
+        toggle={() => setOpen((prev) => !prev)}
+        action={
+          <>
+            {!open ? <span className="ofs-fieldset-readout">{readout}</span> : null}
+            {activeId !== 'none' ? (
+              <button
+                type="button"
+                className={styleLocked ? 'ofs-style-lock is-locked' : 'ofs-style-lock'}
+                aria-pressed={styleLocked}
+                aria-label={t(
+                  styleLocked ? 'studio.style.lockedLabel' : 'studio.style.unlockedLabel',
+                )}
+                title={t(styleLocked ? 'studio.style.lockedHint' : 'studio.style.unlockedHint')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  patchForm({ styleLocked: !styleLocked })
+                }}
+              >
+                <Icon name="lock" size={11} />
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        <Drawer open={open} animate={animateOpen}>
+          <div className="ofs-style-summary">
+            <div className="ofs-style-summary-copy">
+              <strong>{activeLabel}</strong>
+              <span>
+                {activeId === 'none'
+                  ? t('studio.style.hint.none')
+                  : `${t('studio.style.scale')} · ${scaleValue.toFixed(2)}`}
+              </span>
+            </div>
+            <button
+              ref={openButtonRef}
+              type="button"
+              className="ofs-style-open"
+              onClick={() => setModalOpen(true)}
+            >
+              {t('studio.style.openPicker')}
+            </button>
+          </div>
       </Drawer>
     </Fieldset>
+      {modalOpen ? (
+        <div
+          className="ofs-settings ofs-lora-modal"
+          role="presentation"
+          onClick={() => setModalOpen(false)}
+        >
+          <div
+            ref={modalPanelRef}
+            className="ofs-lora-modal-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('studio.style.modalTitle')}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="ofs-lora-modal-head">
+              <div>
+                <h2>{t('studio.style.modalTitle')}</h2>
+                <p>{t('studio.style.modalHint')}</p>
+              </div>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                className="ofs-icon-btn"
+                aria-label={t('studio.guidance.close')}
+                onClick={() => setModalOpen(false)}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </header>
+            <div className="ofs-lora-modal-body">{editor}</div>
+            <footer className="ofs-lora-modal-foot">
+              <span>
+                {compatibility.ok ? t('studio.style.ready') : t('studio.style.needsAttention')}
+              </span>
+              <button
+                type="button"
+                className="ofs-chip is-primary"
+                onClick={() => setModalOpen(false)}
+              >
+                {t('studio.style.done')}
+              </button>
+            </footer>
+          </div>
+        </div>
+      ) : null}
+    </>
   )
 }

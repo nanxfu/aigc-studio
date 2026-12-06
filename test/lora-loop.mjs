@@ -43,6 +43,8 @@ try {
   assert.equal(styleLoraCompatibility(imported, realvis, 'salad').reason, 'local')
   assert.equal(styleLoraCompatibility(imported, realvis, 'cloud-api').reason, 'provider')
   assert.equal(styleLoraCompatibility({ id: 'custom', source: 'hf', repo: '', weight: '', family: 'sdxl' }, realvis, 'local-gpu').reason, 'incomplete')
+  assert.equal(styleLoraCompatibility({ id: 'custom', source: 'hf', repo: '', weight: '', family: 'sdxl' }, flux2, 'local-gpu').reason, 'incomplete', '未填写来源的自定义 LoRA 草稿不应误报底座家族不匹配')
+  assert.equal(styleLoraCompatibility({ id: 'custom', source: 'local', family: 'sdxl' }, flux2, 'local-gpu').reason, 'incomplete', '未导入文件的本地 LoRA 草稿不应误报底座家族不匹配')
   const civitaiSpec = { id: 'custom', source: 'url', downloadUrl: 'https://civitai.com/api/download/models/99', weight: 'civ.safetensors', family: 'sdxl', scale: 0.8 }
   assert.equal(styleLoraCompatibility(civitaiSpec, realvis, 'local-gpu').ok, true, 'Civitai 直链 LoRA 在本机 GPU 直接就绪')
   assert.equal(styleLoraCompatibility(civitaiSpec, realvis, 'salad').ok, true, 'Civitai 直链 LoRA 在云端 GPU（Salad/Vast/Colab）直接就绪，无需下载到本机')
