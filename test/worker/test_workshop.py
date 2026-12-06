@@ -788,6 +788,30 @@ class LocalWorkshopRunnerTests(unittest.TestCase):
         )
         self.assertGreaterEqual(min(white_condition.getpixel((0, 0))), 248, "暖色调控光不应把白场压成灰")
 
+    @unittest.skipUnless(HAS_NUMPY and HAS_PILLOW, "需要 NumPy 与 Pillow")
+    def test_seamless_blend_and_analyze_numpy_vs_fallback_equivalence(self) -> None:
+        from unittest import mock
+
+        import numpy as np
+        from PIL import Image
+        from inference.game_ops import analyze_seamless_tile, blend_seamless_edges
+
+        w, h = 97, 83  # 奇数尺寸覆盖 half_x / half_y 边界
+        rng = np.random.default_rng(42)
+        arr = rng.integers(0, 256, size=(h, w, 4), dtype=np.uint8)
+        img = Image.fromarray(arr, mode="RGBA")
+
+        vec_out = np.asarray(blend_seamless_edges(img, border_ratio=0.15), dtype=np.int16)
+        vec_stats = analyze_seamless_tile(img)
+
+        with mock.patch.dict(sys.modules, {"numpy": None}):
+            fb_out = np.asarray(blend_seamless_edges(img, border_ratio=0.15), dtype=np.int16)
+            fb_stats = analyze_seamless_tile(img)
+
+        max_abs_diff = int(np.abs(vec_out - fb_out).max())
+        self.assertLessEqual(max_abs_diff, 1, f"向量化与 PIL 兜底像素最大绝对误差超标：{max_abs_diff}")
+        self.assertEqual(vec_stats, fb_stats)
+
 
 if __name__ == "__main__":
     import unittest as _unittest

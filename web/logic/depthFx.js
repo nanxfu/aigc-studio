@@ -10,16 +10,43 @@
  * 参数方程，只有工作分辨率不同，避免「预览好看、落盘变样」。
  */
 
-const clamp01 = (value) => Math.max(0, Math.min(1, Number(value) || 0))
+const SRGB_TO_LIN_LUT = new Float32Array(256)
+for (let i = 0; i < 256; i += 1) {
+  SRGB_TO_LIN_LUT[i] = Math.pow(i / 255, 2.2)
+}
+const LIN_LUT_MAX = 4095
+const LIN_TO_SRGB_LUT = new Uint8Array(4096)
+for (let i = 0; i <= LIN_LUT_MAX; i += 1) {
+  LIN_TO_SRGB_LUT[i] = Math.round(Math.pow(i / LIN_LUT_MAX, 1 / 2.2) * 255)
+}
+const TRIG_LUT_SIZE = 256
+const COS_LUT = new Float32Array(TRIG_LUT_SIZE)
+const SIN_LUT = new Float32Array(TRIG_LUT_SIZE)
+for (let i = 0; i < TRIG_LUT_SIZE; i += 1) {
+  const angle = (i / TRIG_LUT_SIZE) * Math.PI * 2
+  COS_LUT[i] = Math.cos(angle)
+  SIN_LUT[i] = Math.sin(angle)
+}
+
+const clamp01 = (value) => {
+  const n = Number(value)
+  return n > 0 ? (n < 1 ? n : 1) : 0
+}
 const smoothstep = (edge0, edge1, value) => {
   const t = clamp01((value - edge0) / Math.max(1e-6, edge1 - edge0))
   return t * t * (3 - 2 * t)
 }
-const srgbToLin = (value) => Math.pow(Math.max(0, value / 255), 2.2)
-const linToSrgb = (value) => Math.max(0, Math.min(255, Math.round(Math.pow(Math.max(0, value), 1 / 2.2) * 255)))
-const ign = (x, y) => {
-  const f = (x * 0.06711056 + y * 0.00583715) % 1
-  return (52.9829189 * f) % 1
+const smoothstepFast = (edge0, invSpan, value) => {
+  const t = (value - edge0) * invSpan
+  if (t <= 0) return 0
+  if (t >= 1) return 1
+  return t * t * (3 - 2 * t)
+}
+const srgbToLin = (value) => SRGB_TO_LIN_LUT[value < 0 ? 0 : value > 255 ? 255 : value | 0]
+const linToSrgb = (value) => {
+  if (value <= 0) return 0
+  if (value >= 1) return 255
+  return LIN_TO_SRGB_LUT[(value * LIN_LUT_MAX + 0.5) | 0]
 }
 
 export function estimatePixels(pixels) {
@@ -129,66 +156,78 @@ export function normalPixelsFromDepth(depth, options = {}) {
   const strength = Math.max(0.1, Number(options.strength) || 2.4)
   const { width, height, data } = depth
   const out = new Uint8ClampedArray(width * height * 4)
-  const rawAt = (x, y) => data[
-    Math.max(0, Math.min(height - 1, y)) * width
-    + Math.max(0, Math.min(width - 1, x))
-  ]
   const smooth = new Float32Array(width * height)
-  // 3×3 保边平滑：同一表面内的微小台阶会被抹平，跨过前景/背景深度断崖时权重大幅衰减。
+  const wM1 = width - 1
+  const hM1 = height - 1
   const rangeScale = 1 / (0.045 * 0.045)
+
+  // 3×3 保边平滑：行基址索引，零闭包调用
   for (let y = 0; y < height; y += 1) {
+    const row0 = (y > 0 ? y - 1 : 0) * width
+    const row1 = y * width
+    const row2 = (y < hM1 ? y + 1 : hM1) * width
     for (let x = 0; x < width; x += 1) {
-      const center = rawAt(x, y)
+      const xL = x > 0 ? x - 1 : 0
+      const xR = x < wM1 ? x + 1 : wM1
+      const center = data[row1 + x]
       let sum = center * 4
       let weightSum = 4
-      for (let oy = -1; oy <= 1; oy += 1) {
-        for (let ox = -1; ox <= 1; ox += 1) {
-          if (ox === 0 && oy === 0) continue
-          const sample = rawAt(x + ox, y + oy)
-          const diff = sample - center
-          const spatial = (ox === 0 || oy === 0) ? 2 : 1
-          const w = spatial / (1 + diff * diff * rangeScale)
-          sum += sample * w
-          weightSum += w
-        }
-      }
-      smooth[y * width + x] = sum / weightSum
+
+      let s = data[row0 + xL]; let d = s - center; let w = 1 / (1 + d * d * rangeScale); sum += s * w; weightSum += w
+      s = data[row0 + x]; d = s - center; w = 2 / (1 + d * d * rangeScale); sum += s * w; weightSum += w
+      s = data[row0 + xR]; d = s - center; w = 1 / (1 + d * d * rangeScale); sum += s * w; weightSum += w
+      s = data[row1 + xL]; d = s - center; w = 2 / (1 + d * d * rangeScale); sum += s * w; weightSum += w
+      s = data[row1 + xR]; d = s - center; w = 2 / (1 + d * d * rangeScale); sum += s * w; weightSum += w
+      s = data[row2 + xL]; d = s - center; w = 1 / (1 + d * d * rangeScale); sum += s * w; weightSum += w
+      s = data[row2 + x]; d = s - center; w = 2 / (1 + d * d * rangeScale); sum += s * w; weightSum += w
+      s = data[row2 + xR]; d = s - center; w = 1 / (1 + d * d * rangeScale); sum += s * w; weightSum += w
+
+      smooth[row1 + x] = sum / weightSum
     }
   }
-  const at = (x, y) => smooth[
-    Math.max(0, Math.min(height - 1, y)) * width
-    + Math.max(0, Math.min(width - 1, x))
-  ]
+
   const spanPx = Math.max(1, Math.round(Math.min(width, height) / 256))
   const maxSlope = 0.65
+  const invMaxSlope = 1 / maxSlope
+  const invJumpBand = 1 / 0.12
   for (let y = 0; y < height; y += 1) {
+    const row = y * width
+    const rowUp1 = (y > 0 ? y - 1 : 0) * width
+    const rowDn1 = (y < hM1 ? y + 1 : hM1) * width
+    const rowUpS = (y - spanPx > 0 ? y - spanPx : 0) * width
+    const rowDnS = (y + spanPx < hM1 ? y + spanPx : hM1) * width
     for (let x = 0; x < width; x += 1) {
-      const left = at(x - 1, y)
-      const right = at(x + 1, y)
-      const top = at(x, y - 1)
-      const bottom = at(x, y + 1)
-      const jump = Math.max(
-        Math.abs(at(x + spanPx, y) - at(x - spanPx, y)),
-        Math.abs(at(x, y + spanPx) - at(x, y - spanPx)),
-      )
-      const cliffDamp = 1 / (1 + (Math.max(0, jump - 0.12) / 0.12) ** 2)
+      const xL1 = x > 0 ? x - 1 : 0
+      const xR1 = x < wM1 ? x + 1 : wM1
+      const xLS = x - spanPx > 0 ? x - spanPx : 0
+      const xRS = x + spanPx < wM1 ? x + spanPx : wM1
+      const left = smooth[row + xL1]
+      const right = smooth[row + xR1]
+      const top = smooth[rowUp1 + x]
+      const bottom = smooth[rowDn1 + x]
+      const gxJump = smooth[row + xRS] - smooth[row + xLS]
+      const gyJump = smooth[rowDnS + x] - smooth[rowUpS + x]
+      const absGx = gxJump < 0 ? -gxJump : gxJump
+      const absGy = gyJump < 0 ? -gyJump : gyJump
+      const jump = absGx > absGy ? absGx : absGy
+      const excess = jump > 0.12 ? (jump - 0.12) * invJumpBand : 0
+      const cliffDamp = 1 / (1 + excess * excess)
       let dx = (right - left) * strength * cliffDamp
       let dy = (bottom - top) * strength * cliffDamp
-      const mag = Math.hypot(dx, dy)
+      const mag = Math.sqrt(dx * dx + dy * dy)
       if (mag > 0) {
-        const clamped = maxSlope * Math.tanh(mag / maxSlope)
+        const clamped = maxSlope * Math.tanh(mag * invMaxSlope)
         const scale = clamped / mag
         dx *= scale
         dy *= scale
       }
       const nx = dx
       const ny = -dy
-      const nz = 1
-      const length = Math.hypot(nx, ny, nz) || 1
-      const index = (y * width + x) * 4
-      out[index] = Math.round((nx / length * 0.5 + 0.5) * 255)
-      out[index + 1] = Math.round((ny / length * 0.5 + 0.5) * 255)
-      out[index + 2] = Math.round((nz / length * 0.5 + 0.5) * 255)
+      const invLen = 1 / (Math.sqrt(nx * nx + ny * ny + 1) || 1)
+      const index = (row + x) * 4
+      out[index] = Math.round((nx * invLen * 0.5 + 0.5) * 255)
+      out[index + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255)
+      out[index + 2] = Math.round((invLen * 0.5 + 0.5) * 255)
       out[index + 3] = 255
     }
   }
@@ -227,125 +266,17 @@ function depthAt(depth, x, y) {
   return depth?.data ? clamp01(depth.data[y * depth.width + x]) : 0.5
 }
 
-function normalAt(normal, x, y) {
-  if (!normal || !normal.data || !normal.width || !normal.height) return null
-  const index = (Math.min(normal.height - 1, y) * normal.width + Math.min(normal.width - 1, x)) * 4
-  const nx = normal.data[index] / 127.5 - 1
-  const ny = normal.data[index + 1] / 127.5 - 1
-  const nz = normal.data[index + 2] / 127.5 - 1
-  const length = Math.hypot(nx, ny, nz) || 1
-  return { x: nx / length, y: ny / length, z: nz / length }
-}
-
-function spatialWeightOf(x, y, width, height, settings) {
-  let weight = 1
-  const points = []
-  if (Array.isArray(settings.anchors)) points.push(...settings.anchors)
-  if (Array.isArray(settings.strokes)) points.push(...settings.strokes)
-  for (const point of points) {
-    if (!point || !Number.isFinite(Number(point.x)) || !Number.isFinite(Number(point.y))) continue
-    const aspect = width / Math.max(1, height)
-    const dx = (x / Math.max(1, width - 1) - Number(point.x)) * aspect
-    const dy = y / Math.max(1, height - 1) - Number(point.y)
-    const radius = Math.max(0.01, Number(point.radius) || 0.18)
-    const feather = Math.max(0.03, Number(point.feather) || 0.65)
-    const distance = Math.hypot(dx, dy)
-    const influence = 1 - smoothstep(radius * (1 - feather * 0.35), radius, distance)
-    if (influence <= 0) continue
-    const strength = Math.max(0, Number(point.strength) || 0.8)
-    if (point.mode === 'subtract') weight *= 1 - strength * influence
-    else weight += strength * influence
-  }
-  return Math.max(0, weight)
-}
-
-function fogPixel(r, g, b, depthValue, x, y, width, height, settings, fog) {
-  const start = clamp01(settings.startDepth)
-  const falloff = Math.max(0.05, Number(settings.falloff) || 1.4)
-  const baseDepthWeight = depthValue <= start
-    ? 0
-    : 1 - Math.exp(-(depthValue - start) * falloff * 4.2)
-  let heightWeight = 1
-  if ((settings.groundBias || 0) > 0) {
-    const horizon = Math.max(0.05, Math.min(0.98, Number(settings.horizon) || 0.6))
-    const normalized = clamp01(y / Math.max(1, height - 1))
-    const ground = smoothstep(horizon - 0.42, horizon + 0.18, normalized)
-    heightWeight = (1 - settings.groundBias) + settings.groundBias * (0.35 + 0.65 * ground)
-    const normal = normalAt(settings.normal, x, y)
-    if (normal) {
-      // 切空间法线的 Y 分量朝上时略微加强贴地雾；朝下/侧墙则减弱，避免整面墙糊成一片。
-      heightWeight *= 0.82 + 0.28 * clamp01(normal.y * 0.5 + 0.5)
-    }
-  }
-  const spatial = spatialWeightOf(x, y, width, height, settings)
-  // 显式放了「聚雾 (+)」锚点/画笔时允许在局部轻微透雾，避免点在近中景完全没反应。
-  const localBoost = spatial > 1 ? Math.min(0.55, (spatial - 1) * 0.45) : 0
-  const effectiveDepth = Math.max(baseDepthWeight, localBoost * (0.35 + 0.65 * depthValue))
-  const alpha = clamp01(settings.density * effectiveDepth * heightWeight * spatial)
-  if (alpha <= 0.0001) return [r, g, b]
-  const color = fog.color
-  const srLin = srgbToLin(r)
-  const sgLin = srgbToLin(g)
-  const sbLin = srgbToLin(b)
-  const frLin = srgbToLin(color.r)
-  const fgLin = srgbToLin(color.g)
-  const fbLin = srgbToLin(color.b)
-  if (settings.blend === 'screen') {
-    const mix = alpha * 0.88
-    const scrR = 1 - (1 - srLin) * (1 - frLin)
-    const scrG = 1 - (1 - sgLin) * (1 - fgLin)
-    const scrB = 1 - (1 - sbLin) * (1 - fbLin)
-    return [
-      linToSrgb(srLin + (scrR - srLin) * mix),
-      linToSrgb(sgLin + (scrG - sgLin) * mix),
-      linToSrgb(sbLin + (scrB - sbLin) * mix),
-    ]
-  }
-  const mix = alpha * 0.94
-  return [
-    linToSrgb(srLin + (frLin - srLin) * mix),
-    linToSrgb(sgLin + (fgLin - sgLin) * mix),
-    linToSrgb(sbLin + (fbLin - sbLin) * mix),
-  ]
-}
-
-function atmospherePixel(r, g, b, depthValue, settings, color) {
-  const depthWeight = smoothstep(settings.startDepth, 1, depthValue)
-  if (depthWeight <= 0.0001) return [r, g, b]
-  const amount = clamp01(settings.haze * depthWeight)
-  const srLin = srgbToLin(r)
-  const sgLin = srgbToLin(g)
-  const sbLin = srgbToLin(b)
-  const lumLin = srLin * 0.2126 + sgLin * 0.7152 + sbLin * 0.0722
-  const desat = clamp01(settings.desaturate * depthWeight)
-  let rr = srLin + (lumLin - srLin) * desat
-  let gg = sgLin + (lumLin - sgLin) * desat
-  let bb = sbLin + (lumLin - sbLin) * desat
-  const arLin = srgbToLin(color.r)
-  const agLin = srgbToLin(color.g)
-  const abLin = srgbToLin(color.b)
-  rr += (arLin - rr) * amount
-  gg += (agLin - gg) * amount
-  bb += (abLin - bb) * amount
-  // 对比度只调制受大气影响的远景像素，前景 100% 保持原图锐度与反差。
-  const effContrast = 1 + (settings.contrast - 1) * depthWeight
-  const outR = linToSrgb(rr)
-  const outG = linToSrgb(gg)
-  const outB = linToSrgb(bb)
-  return [
-    (outR - 128) * effContrast + 128,
-    (outG - 128) * effContrast + 128,
-    (outB - 128) * effContrast + 128,
-  ]
-}
-
 const VOGEL_TAPS = 24
 const GOLDEN_ANGLE = 2.39996323
-const VOGEL_OFFSETS = Array.from({ length: VOGEL_TAPS }, (_, i) => {
-  const r = Math.sqrt((i + 0.5) / VOGEL_TAPS)
+const VOGEL_R = new Float32Array(VOGEL_TAPS)
+const VOGEL_COS = new Float32Array(VOGEL_TAPS)
+const VOGEL_SIN = new Float32Array(VOGEL_TAPS)
+for (let i = 0; i < VOGEL_TAPS; i += 1) {
+  VOGEL_R[i] = Math.sqrt((i + 0.5) / VOGEL_TAPS)
   const theta = i * GOLDEN_ANGLE
-  return { r, cos: Math.cos(theta), sin: Math.sin(theta) }
-})
+  VOGEL_COS[i] = Math.cos(theta)
+  VOGEL_SIN[i] = Math.sin(theta)
+}
 
 function robustFocusDepth(depth, focusX, focusY) {
   const cx = Math.round(focusX * (depth.width - 1))
@@ -389,114 +320,188 @@ function computeDofCocField(depth, width, height, settings) {
   return { coc, nearCoc }
 }
 
-function blurPixelDof(source, depth, cocField, nearField, x, y, width, height, settings, scale) {
-  const centerIdx = y * width + x
-  const centerSigned = cocField[centerIdx]
-  const centerAbs = Math.abs(centerSigned)
-  const centerNear = nearField[centerIdx]
-  // 焦内像素且周围无虚化前景溢入时直接直通原图，保证 100% 锐利。
+function downsampleHalfDof(rgba, depthData, cocField, width, height) {
+  const hw = width >> 1
+  const hh = height >> 1
+  const mRgba = new Uint8ClampedArray(hw * hh * 4)
+  const mDepth = new Float32Array(hw * hh)
+  const mCoc = new Float32Array(hw * hh)
+  for (let y = 0; y < hh; y += 1) {
+    const sy0 = y << 1
+    const r0 = sy0 * width
+    const r1 = (sy0 + 1) * width
+    const dstRow = y * hw
+    for (let x = 0; x < hw; x += 1) {
+      const sx0 = x << 1
+      const i00 = r0 + sx0
+      const i10 = i00 + 1
+      const i01 = r1 + sx0
+      const i11 = i01 + 1
+      const p00 = i00 * 4
+      const p10 = i10 * 4
+      const p01 = i01 * 4
+      const p11 = i11 * 4
+      const dst = (dstRow + x) * 4
+      mRgba[dst] = (rgba[p00] + rgba[p10] + rgba[p01] + rgba[p11] + 2) >> 2
+      mRgba[dst + 1] = (rgba[p00 + 1] + rgba[p10 + 1] + rgba[p01 + 1] + rgba[p11 + 1] + 2) >> 2
+      mRgba[dst + 2] = (rgba[p00 + 2] + rgba[p10 + 2] + rgba[p01 + 2] + rgba[p11 + 2] + 2) >> 2
+      mRgba[dst + 3] = (rgba[p00 + 3] + rgba[p10 + 3] + rgba[p01 + 3] + rgba[p11 + 3] + 2) >> 2
+      mDepth[dstRow + x] = (depthData[i00] + depthData[i10] + depthData[i01] + depthData[i11]) * 0.25
+      mCoc[dstRow + x] = (cocField[i00] + cocField[i10] + cocField[i01] + cocField[i11]) * 0.25
+    }
+  }
+  return { width: hw, height: hh, rgba: mRgba, depth: mDepth, coc: mCoc }
+}
+
+function applyDofPass(source, depthField, cocField, nearField, width, height, settings, scale, out) {
+  const depthData = depthField.data
   const maxRadius = settings.blur * scale
   const probeStep = Math.max(2, Math.round(maxRadius * 0.45))
-  let localNear = centerNear
-  if (centerAbs < 0.03 && maxRadius >= 1) {
-    for (let oy = -1; oy <= 1; oy += 1) {
-      const sy = Math.max(0, Math.min(height - 1, y + oy * probeStep))
-      for (let ox = -1; ox <= 1; ox += 1) {
-        const sx = Math.max(0, Math.min(width - 1, x + ox * probeStep))
-        localNear = Math.max(localNear, nearField[sy * width + sx])
+  const wM1 = width - 1
+  const hM1 = height - 1
+  const inv030 = 1 / 0.30
+
+  // 大半径虚化构建 2 级降采样金字塔（Mip1 = 1/2, Mip2 = 1/4），将大半径散景压入 L2 缓存并把采样数从 24 降到 8~12
+  const useMip = maxRadius >= 4 && width >= 128 && height >= 128
+  const mip1 = useMip ? downsampleHalfDof(source, depthData, cocField, width, height) : null
+  const mip2 = useMip && maxRadius >= 8 && mip1.width >= 64 && mip1.height >= 64
+    ? downsampleHalfDof(mip1.rgba, mip1.depth, mip1.coc, mip1.width, mip1.height)
+    : null
+  const m1W = mip1 ? mip1.width : 0
+  const m1WM1 = m1W - 1
+  const m1HM1 = mip1 ? mip1.height - 1 : 0
+  const m2W = mip2 ? mip2.width : 0
+  const m2WM1 = m2W - 1
+  const m2HM1 = mip2 ? mip2.height - 1 : 0
+
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width
+    const yIgn = y * 0.00583715
+    for (let x = 0; x < width; x += 1) {
+      const centerIdx = row + x
+      const centerSigned = cocField[centerIdx]
+      const centerAbs = centerSigned < 0 ? -centerSigned : centerSigned
+      let localNear = nearField[centerIdx]
+      if (centerAbs < 0.03 && maxRadius >= 1) {
+        for (let oy = -1; oy <= 1; oy += 1) {
+          let sy = y + oy * probeStep
+          if (sy < 0) sy = 0
+          else if (sy > hM1) sy = hM1
+          const sRow = sy * width
+          for (let ox = -1; ox <= 1; ox += 1) {
+            let sx = x + ox * probeStep
+            if (sx < 0) sx = 0
+            else if (sx > wM1) sx = wM1
+            const nv = nearField[sRow + sx]
+            if (nv > localNear) localNear = nv
+          }
+        }
       }
+      const nearScaled = localNear * 0.75
+      const effectiveCoc = centerAbs > nearScaled ? centerAbs : nearScaled
+      const radius = effectiveCoc * maxRadius
+      const center = centerIdx * 4
+      if (radius < 0.55) {
+        out[center] = source[center]
+        out[center + 1] = source[center + 1]
+        out[center + 2] = source[center + 2]
+        out[center + 3] = source[center + 3]
+        continue
+      }
+
+      let centerDepth = depthData[centerIdx]
+      if (centerDepth < 0) centerDepth = 0
+      else if (centerDepth > 1) centerDepth = 1
+      const f = (x * 0.06711056 + yIgn) % 1
+      const lutIdx = (((52.9829189 * f) % 1) * TRIG_LUT_SIZE) & (TRIG_LUT_SIZE - 1)
+      const cosJ = COS_LUT[lutIdx]
+      const sinJ = SIN_LUT[lutIdx]
+      const cwRaw = 1 - effectiveCoc * 0.85
+      const centerWeight = cwRaw > 0.08 ? cwRaw : 0.08
+      let sumR = source[center] * centerWeight
+      let sumG = source[center + 1] * centerWeight
+      let sumB = source[center + 2] * centerWeight
+      let totalWeight = centerWeight
+
+      const bgMode = centerSigned >= 0
+      const depthThresh = centerDepth - 0.04
+      const activeCenter = centerAbs > 0.05
+
+      // 按半径自适应选择金字塔层级与采样数
+      let sRgba = source
+      let sDepthArr = depthData
+      let sCocArr = cocField
+      let sW = width
+      let sWM1 = wM1
+      let sHM1 = hM1
+      let coordScale = 1
+      let tapStep = 1
+      if (mip2 && radius >= 8) {
+        sRgba = mip2.rgba
+        sDepthArr = mip2.depth
+        sCocArr = mip2.coc
+        sW = m2W
+        sWM1 = m2WM1
+        sHM1 = m2HM1
+        coordScale = 0.25
+        tapStep = 3
+      } else if (mip1 && radius >= 4) {
+        sRgba = mip1.rgba
+        sDepthArr = mip1.depth
+        sCocArr = mip1.coc
+        sW = m1W
+        sWM1 = m1WM1
+        sHM1 = m1HM1
+        coordScale = 0.5
+        tapStep = 2
+      }
+      const cxScaled = x * coordScale
+      const cyScaled = y * coordScale
+      const rScaled = radius * coordScale
+
+      for (let i = 0; i < VOGEL_TAPS; i += tapStep) {
+        const tc = VOGEL_COS[i]
+        const ts = VOGEL_SIN[i]
+        const tr = VOGEL_R[i]
+        const dist = tr * rScaled
+        let sx = (cxScaled + (tc * cosJ - ts * sinJ) * dist + 0.5) | 0
+        let sy = (cyScaled + (tc * sinJ + ts * cosJ) * dist + 0.5) | 0
+        if (sx < 0) sx = 0
+        else if (sx > sWM1) sx = sWM1
+        if (sy < 0) sy = 0
+        else if (sy > sHM1) sy = sHM1
+        const sIdx = sy * sW + sx
+        let sDepth = sDepthArr[sIdx]
+        if (sDepth < 0) sDepth = 0
+        else if (sDepth > 1) sDepth = 1
+        const sSigned = sCocArr[sIdx]
+        const sAbs = sSigned < 0 ? -sSigned : sSigned
+        let w = 1
+        if (bgMode && sDepth < depthThresh) {
+          if (sSigned < -0.05) {
+            const v = -sSigned * 1.6
+            w = v < 1 ? v : 1
+          } else {
+            w = smoothstepFast(0.08, inv030, sAbs) * 0.15
+          }
+        } else if (activeCenter) {
+          const edge = tr * 0.7
+          w = 0.25 + 0.75 * smoothstepFast(0, 1 / (edge > 0.1 ? edge : 0.1), sAbs)
+        }
+        if (w <= 0.005) continue
+        const p = sIdx * 4
+        sumR += sRgba[p] * w
+        sumG += sRgba[p + 1] * w
+        sumB += sRgba[p + 2] * w
+        totalWeight += w
+      }
+      const invW = 1 / totalWeight
+      out[center] = (sumR * invW + 0.5) | 0
+      out[center + 1] = (sumG * invW + 0.5) | 0
+      out[center + 2] = (sumB * invW + 0.5) | 0
+      out[center + 3] = source[center + 3]
     }
   }
-  const effectiveCoc = Math.max(centerAbs, localNear * 0.75)
-  const radius = effectiveCoc * maxRadius
-  const center = centerIdx * 4
-  if (radius < 0.55) {
-    return [source[center], source[center + 1], source[center + 2], source[center + 3]]
-  }
-  const centerDepth = depthAt(depth, x, y)
-  const jitter = ign(x, y) * Math.PI * 2
-  const cosJ = Math.cos(jitter)
-  const sinJ = Math.sin(jitter)
-  const centerWeight = Math.max(0.08, 1 - effectiveCoc * 0.85)
-  let sumR = source[center] * centerWeight
-  let sumG = source[center + 1] * centerWeight
-  let sumB = source[center + 2] * centerWeight
-  let sumA = source[center + 3] * centerWeight
-  let totalWeight = centerWeight
-
-  for (let i = 0; i < VOGEL_TAPS; i += 1) {
-    const tap = VOGEL_OFFSETS[i]
-    const rx = tap.cos * cosJ - tap.sin * sinJ
-    const ry = tap.cos * sinJ + tap.sin * cosJ
-    const dist = tap.r * radius
-    const sx = Math.max(0, Math.min(width - 1, Math.round(x + rx * dist)))
-    const sy = Math.max(0, Math.min(height - 1, Math.round(y + ry * dist)))
-    const sIdx = sy * width + sx
-    const sDepth = depthAt(depth, sx, sy)
-    const sSigned = cocField[sIdx]
-    const sAbs = Math.abs(sSigned)
-    // 防渗色核心：背景像素采集时屏蔽比自己更近且处于焦内的前景像素，彻底消除人物轮廓光晕。
-    let w = 1
-    if (centerSigned >= 0 && sDepth < centerDepth - 0.04) {
-      w = sSigned < -0.05 ? clamp01(-sSigned * 1.6) : smoothstep(0.08, 0.38, sAbs) * 0.15
-    } else if (centerAbs > 0.05) {
-      w = 0.25 + 0.75 * smoothstep(0.0, Math.max(0.1, tap.r * 0.7), sAbs)
-    }
-    if (w <= 0.005) continue
-    const p = sIdx * 4
-    sumR += source[p] * w
-    sumG += source[p + 1] * w
-    sumB += source[p + 2] * w
-    sumA += source[p + 3] * w
-    totalWeight += w
-  }
-  return [
-    sumR / totalWeight,
-    sumG / totalWeight,
-    sumB / totalWeight,
-    sumA / totalWeight,
-  ]
-}
-
-function sampleBilinearRgba(source, width, height, fx, fy) {
-  const cx = Math.max(0, Math.min(width - 1, fx))
-  const cy = Math.max(0, Math.min(height - 1, fy))
-  const x0 = Math.floor(cx)
-  const y0 = Math.floor(cy)
-  const x1 = Math.min(width - 1, x0 + 1)
-  const y1 = Math.min(height - 1, y0 + 1)
-  const wx = cx - x0
-  const wy = cy - y0
-  const i00 = (y0 * width + x0) * 4
-  const i10 = (y0 * width + x1) * 4
-  const i01 = (y1 * width + x0) * 4
-  const i11 = (y1 * width + x1) * 4
-  const invX = 1 - wx
-  const invY = 1 - wy
-  const w00 = invX * invY
-  const w10 = wx * invY
-  const w01 = invX * wy
-  const w11 = wx * wy
-  return [
-    source[i00] * w00 + source[i10] * w10 + source[i01] * w01 + source[i11] * w11,
-    source[i00 + 1] * w00 + source[i10 + 1] * w10 + source[i01 + 1] * w01 + source[i11 + 1] * w11,
-    source[i00 + 2] * w00 + source[i10 + 2] * w10 + source[i01 + 2] * w01 + source[i11 + 2] * w11,
-    source[i00 + 3] * w00 + source[i10 + 3] * w10 + source[i01 + 3] * w01 + source[i11 + 3] * w11,
-  ]
-}
-
-function sampleBilinearDepth(data, width, height, fx, fy) {
-  const cx = Math.max(0, Math.min(width - 1, fx))
-  const cy = Math.max(0, Math.min(height - 1, fy))
-  const x0 = Math.floor(cx)
-  const y0 = Math.floor(cy)
-  const x1 = Math.min(width - 1, x0 + 1)
-  const y1 = Math.min(height - 1, y0 + 1)
-  const wx = cx - x0
-  const wy = cy - y0
-  const top = data[y0 * width + x0] * (1 - wx) + data[y0 * width + x1] * wx
-  const bot = data[y1 * width + x0] * (1 - wx) + data[y1 * width + x1] * wx
-  return top * (1 - wy) + bot * wy
 }
 
 /**
@@ -509,122 +514,145 @@ function buildDisoccludedBackground(source, depthData, width, height, expandPx) 
   const bgColor = new Uint8ClampedArray(source)
   const bgDepth = new Float32Array(depthData)
   const passes = Math.min(18, Math.max(2, Math.ceil(expandPx)))
-  // 先标出紧贴深度断崖的前景边缘作为扩展起点。
-  let frontier = []
+
+  // 双 Int32Array 乒乓队列 + 平铺更新缓冲，消灭 BFS 中海量临时对象与动态扩容
+  let frontier = new Int32Array(total)
+  let nextFrontier = new Int32Array(total)
+  let frontierLen = 0
+  const updIdx = new Int32Array(total)
+  const updZ = new Float32Array(total)
+  const updRgba = new Uint8Array(total * 4)
   const visited = new Uint8Array(total)
+  const wM1 = width - 1
+  const hM1 = height - 1
+
   for (let y = 0; y < height; y += 1) {
+    const row = y * width
+    const y0 = y > 0 ? y - 1 : 0
+    const y1 = y < hM1 ? y + 1 : hM1
     for (let x = 0; x < width; x += 1) {
-      const idx = y * width + x
+      const idx = row + x
       const d = bgDepth[idx]
+      const x0 = x > 0 ? x - 1 : 0
+      const x1 = x < wM1 ? x + 1 : wM1
       let maxNeighborD = d
-      for (let oy = -1; oy <= 1; oy += 1) {
-        const ny = y + oy
-        if (ny < 0 || ny >= height) continue
-        for (let ox = -1; ox <= 1; ox += 1) {
-          if (ox === 0 && oy === 0) continue
-          const nx = x + ox
-          if (nx < 0 || nx >= width) continue
-          const nd = bgDepth[ny * width + nx]
+      for (let ny = y0; ny <= y1; ny += 1) {
+        const nRow = ny * width
+        for (let nx = x0; nx <= x1; nx += 1) {
+          const nd = bgDepth[nRow + nx]
           if (nd > maxNeighborD) maxNeighborD = nd
         }
       }
       if (maxNeighborD - d > 0.1) {
-        frontier.push(idx)
+        frontier[frontierLen++] = idx
         visited[idx] = 1
       }
     }
   }
-  for (let pass = 0; pass < passes && frontier.length > 0; pass += 1) {
-    const next = []
-    const updates = []
-    for (let i = 0; i < frontier.length; i += 1) {
+
+  for (let pass = 0; pass < passes && frontierLen > 0; pass += 1) {
+    let nextLen = 0
+    let updLen = 0
+    for (let i = 0; i < frontierLen; i += 1) {
       const idx = frontier[i]
       const x = idx % width
       const y = (idx - x) / width
       const curD = bgDepth[idx]
+      const x0 = x > 0 ? x - 1 : 0
+      const x1 = x < wM1 ? x + 1 : wM1
+      const y0 = y > 0 ? y - 1 : 0
+      const y1 = y < hM1 ? y + 1 : hM1
+      let maxD = curD
+      for (let ny = y0; ny <= y1; ny += 1) {
+        const nRow = ny * width
+        for (let nx = x0; nx <= x1; nx += 1) {
+          const nd = bgDepth[nRow + nx]
+          if (nd > maxD) maxD = nd
+        }
+      }
+      if (maxD <= curD + 0.04) continue
+      const accept = maxD - 0.06
       let r = 0
       let g = 0
       let b = 0
       let a = 0
       let dSum = 0
       let count = 0
-      let maxD = curD
-      for (let oy = -1; oy <= 1; oy += 1) {
-        const ny = y + oy
-        if (ny < 0 || ny >= height) continue
-        for (let ox = -1; ox <= 1; ox += 1) {
-          if (ox === 0 && oy === 0) continue
-          const nx = x + ox
-          if (nx < 0 || nx >= width) continue
-          const nIdx = ny * width + nx
+      for (let ny = y0; ny <= y1; ny += 1) {
+        const nRow = ny * width
+        for (let nx = x0; nx <= x1; nx += 1) {
+          const nIdx = nRow + nx
+          if (nIdx === idx) continue
           const nd = bgDepth[nIdx]
-          if (nd > maxD) maxD = nd
-        }
-      }
-      if (maxD <= curD + 0.04) continue
-      const accept = maxD - 0.06
-      for (let oy = -1; oy <= 1; oy += 1) {
-        const ny = y + oy
-        if (ny < 0 || ny >= height) continue
-        for (let ox = -1; ox <= 1; ox += 1) {
-          if (ox === 0 && oy === 0) continue
-          const nx = x + ox
-          if (nx < 0 || nx >= width) continue
-          const nIdx = ny * width + nx
-          if (bgDepth[nIdx] < accept) continue
+          if (nd < accept) continue
           const p = nIdx * 4
           r += bgColor[p]
           g += bgColor[p + 1]
           b += bgColor[p + 2]
           a += bgColor[p + 3]
-          dSum += bgDepth[nIdx]
+          dSum += nd
           count += 1
         }
       }
       if (count > 0) {
-        updates.push({
-          idx,
-          z: dSum / count,
-          r: Math.round(r / count),
-          g: Math.round(g / count),
-          b: Math.round(b / count),
-          a: Math.round(a / count),
-        })
-        for (let oy = -1; oy <= 1; oy += 1) {
-          const ny = y + oy
-          if (ny < 0 || ny >= height) continue
-          for (let ox = -1; ox <= 1; ox += 1) {
-            const nx = x + ox
-            if (nx < 0 || nx >= width) continue
-            const nIdx = ny * width + nx
+        const invC = 1 / count
+        updIdx[updLen] = idx
+        updZ[updLen] = dSum * invC
+        const uo = updLen * 4
+        updRgba[uo] = (r * invC + 0.5) | 0
+        updRgba[uo + 1] = (g * invC + 0.5) | 0
+        updRgba[uo + 2] = (b * invC + 0.5) | 0
+        updRgba[uo + 3] = (a * invC + 0.5) | 0
+        updLen += 1
+        for (let ny = y0; ny <= y1; ny += 1) {
+          const nRow = ny * width
+          for (let nx = x0; nx <= x1; nx += 1) {
+            const nIdx = nRow + nx
             if (!visited[nIdx]) {
               visited[nIdx] = 1
-              next.push(nIdx)
+              nextFrontier[nextLen++] = nIdx
             }
           }
         }
       }
     }
-    if (updates.length === 0) break
-    for (let u = 0; u < updates.length; u += 1) {
-      const item = updates[u]
-      bgDepth[item.idx] = item.z
-      const dst = item.idx * 4
-      bgColor[dst] = item.r
-      bgColor[dst + 1] = item.g
-      bgColor[dst + 2] = item.b
-      bgColor[dst + 3] = item.a
+    if (updLen === 0) break
+    for (let u = 0; u < updLen; u += 1) {
+      const idx = updIdx[u]
+      bgDepth[idx] = updZ[u]
+      const dst = idx * 4
+      const uo = u * 4
+      bgColor[dst] = updRgba[uo]
+      bgColor[dst + 1] = updRgba[uo + 1]
+      bgColor[dst + 2] = updRgba[uo + 2]
+      bgColor[dst + 3] = updRgba[uo + 3]
     }
-    frontier = next
+    const tmp = frontier
+    frontier = nextFrontier
+    nextFrontier = tmp
+    frontierLen = nextLen
   }
   return { bgColor, bgDepth }
 }
 
+function sampleBilinearDepthFast(arr, width, wM1, hM1, fx, fy) {
+  const cx = fx < 0 ? 0 : fx > wM1 ? wM1 : fx
+  const cy = fy < 0 ? 0 : fy > hM1 ? hM1 : fy
+  const x0 = cx | 0
+  const y0 = cy | 0
+  const x1 = x0 < wM1 ? x0 + 1 : wM1
+  const y1 = y0 < hM1 ? y0 + 1 : hM1
+  const wx = cx - x0
+  const wy = cy - y0
+  const r0 = y0 * width
+  const r1 = y1 * width
+  const top = arr[r0 + x0] * (1 - wx) + arr[r0 + x1] * wx
+  const bot = arr[r1 + x0] * (1 - wx) + arr[r1 + x1] * wx
+  return top * (1 - wy) + bot * wy
+}
+
 /**
- * 连续反向视差光线步进（Relief Mapping + 双线性重采样 + 背景补洞层兜底）。
- *
- * 彻底告别整数像素 `Math.round` 前向点泼溅带来的针孔与“梳子齿”撕裂，
- * 在亚像素层面平滑还原前景遮挡与背景重露。
+ * 连续反向视差光线步进（零分配标量热循环 + 双 Int32Array 乒乓背景补洞）。
  */
 function applyParallax(source, depth, width, height, settings) {
   const total = width * height
@@ -635,7 +663,7 @@ function applyParallax(source, depth, width, height, settings) {
   const syFactor = Number(settings.shiftY) || 0
   const vx = amp * sxFactor
   const vy = amp * syFactor
-  const shiftMag = Math.hypot(vx, vy)
+  const shiftMag = Math.sqrt(vx * vx + vy * vy)
   if (shiftMag < 0.05) {
     out.set(source)
     return out
@@ -643,13 +671,17 @@ function applyParallax(source, depth, width, height, settings) {
   const { bgColor, bgDepth } = buildDisoccludedBackground(source, depth.data, width, height, shiftMag * 1.25)
   const steps = Math.min(36, Math.max(16, Math.ceil(shiftMag * 1.4)))
   const stepD = 1 / steps
+  const halfStepD = stepD * 0.5
   const shellThickness = Math.max(0.065, stepD * 2.4)
   const rawDepth = depth.data
+  const wM1 = width - 1
+  const hM1 = height - 1
+  const invEdgeSpan = 1 / (0.22 - 0.08)
 
   for (let y = 0; y < height; y += 1) {
+    const row = y * width
     for (let x = 0; x < width; x += 1) {
       let hit = false
-      let hitD = 1
       let hitSrcX = x
       let hitSrcY = y
       let hitEdgeSoft = 1
@@ -658,46 +690,89 @@ function applyParallax(source, depth, width, height, settings) {
         const disp = (rayD - 0.5) * 2
         const sx = x + vx * disp
         const sy = y + vy * disp
-        const sceneD = sampleBilinearDepth(rawDepth, width, height, sx, sy)
-        if (rayD >= sceneD - stepD * 0.5 && rayD <= sceneD + shellThickness) {
-          const dL = sampleBilinearDepth(rawDepth, width, height, sx - 1, sy)
-          const dR = sampleBilinearDepth(rawDepth, width, height, sx + 1, sy)
-          const dT = sampleBilinearDepth(rawDepth, width, height, sx, sy - 1)
-          const dB = sampleBilinearDepth(rawDepth, width, height, sx, sy + 1)
-          const cliffGrad = Math.max(Math.abs(dR - dL), Math.abs(dB - dT))
+        const sceneD = sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx, sy)
+        if (rayD >= sceneD - halfStepD && rayD <= sceneD + shellThickness) {
+          const gx = sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx + 1, sy)
+            - sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx - 1, sy)
+          const gy = sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx, sy + 1)
+            - sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx, sy - 1)
+          const absGx = gx < 0 ? -gx : gx
+          const absGy = gy < 0 ? -gy : gy
+          const cliffGrad = absGx > absGy ? absGx : absGy
           if (cliffGrad < 0.22) {
-            hitD = sceneD
-            const hDisp = (hitD - 0.5) * 2
+            const hDisp = (sceneD - 0.5) * 2
             hitSrcX = x + vx * hDisp
             hitSrcY = y + vy * hDisp
-            hitEdgeSoft = 1 - smoothstep(0.08, 0.22, cliffGrad)
+            hitEdgeSoft = 1 - smoothstepFast(0.08, invEdgeSpan, cliffGrad)
             hit = true
             break
           }
         }
       }
 
-      const fg = sampleBilinearRgba(source, width, height, hitSrcX, hitSrcY)
-      let pixel = fg
+      // 前景双线性采样（标量展开，零数组分配）
+      const fcx = hitSrcX < 0 ? 0 : hitSrcX > wM1 ? wM1 : hitSrcX
+      const fcy = hitSrcY < 0 ? 0 : hitSrcY > hM1 ? hM1 : hitSrcY
+      const fx0 = fcx | 0
+      const fy0 = fcy | 0
+      const fx1 = fx0 < wM1 ? fx0 + 1 : wM1
+      const fy1 = fy0 < hM1 ? fy0 + 1 : hM1
+      const fwx = fcx - fx0
+      const fwy = fcy - fy0
+      const fi00 = (fy0 * width + fx0) * 4
+      const fi10 = (fy0 * width + fx1) * 4
+      const fi01 = (fy1 * width + fx0) * 4
+      const fi11 = (fy1 * width + fx1) * 4
+      const finvX = 1 - fwx
+      const finvY = 1 - fwy
+      const fw00 = finvX * finvY
+      const fw10 = fwx * finvY
+      const fw01 = finvX * fwy
+      const fw11 = fwx * fwy
+      let pr = source[fi00] * fw00 + source[fi10] * fw10 + source[fi01] * fw01 + source[fi11] * fw11
+      let pg = source[fi00 + 1] * fw00 + source[fi10 + 1] * fw10 + source[fi01 + 1] * fw01 + source[fi11 + 1] * fw11
+      let pb = source[fi00 + 2] * fw00 + source[fi10 + 2] * fw10 + source[fi01 + 2] * fw01 + source[fi11 + 2] * fw11
+      let pa = source[fi00 + 3] * fw00 + source[fi10 + 3] * fw10 + source[fi01 + 3] * fw01 + source[fi11 + 3] * fw11
+
       if (!hit || hitEdgeSoft < 0.995) {
-        const farX = x + vx
-        const farY = y + vy
-        const bgD = sampleBilinearDepth(bgDepth, width, height, farX, farY)
+        const bgD = sampleBilinearDepthFast(bgDepth, width, wM1, hM1, x + vx, y + vy)
         const bgDisp = (bgD - 0.5) * 2
-        const bg = sampleBilinearRgba(bgColor, width, height, x + vx * bgDisp, y + vy * bgDisp)
+        const bx = x + vx * bgDisp
+        const by = y + vy * bgDisp
+        const bcx = bx < 0 ? 0 : bx > wM1 ? wM1 : bx
+        const bcy = by < 0 ? 0 : by > hM1 ? hM1 : by
+        const bx0 = bcx | 0
+        const by0 = bcy | 0
+        const bx1 = bx0 < wM1 ? bx0 + 1 : wM1
+        const by1 = by0 < hM1 ? by0 + 1 : hM1
+        const bwx = bcx - bx0
+        const bwy = bcy - by0
+        const bi00 = (by0 * width + bx0) * 4
+        const bi10 = (by0 * width + bx1) * 4
+        const bi01 = (by1 * width + bx0) * 4
+        const bi11 = (by1 * width + bx1) * 4
+        const binvX = 1 - bwx
+        const binvY = 1 - bwy
+        const bw00 = binvX * binvY
+        const bw10 = bwx * binvY
+        const bw01 = binvX * bwy
+        const bw11 = bwx * bwy
+        const br = bgColor[bi00] * bw00 + bgColor[bi10] * bw10 + bgColor[bi01] * bw01 + bgColor[bi11] * bw11
+        const bg = bgColor[bi00 + 1] * bw00 + bgColor[bi10 + 1] * bw10 + bgColor[bi01 + 1] * bw01 + bgColor[bi11 + 1] * bw11
+        const bb = bgColor[bi00 + 2] * bw00 + bgColor[bi10 + 2] * bw10 + bgColor[bi01 + 2] * bw01 + bgColor[bi11 + 2] * bw11
+        const ba = bgColor[bi00 + 3] * bw00 + bgColor[bi10 + 3] * bw10 + bgColor[bi01 + 3] * bw01 + bgColor[bi11 + 3] * bw11
         const mixW = hit ? (1 - hitEdgeSoft) : 1
-        pixel = [
-          fg[0] + (bg[0] - fg[0]) * mixW,
-          fg[1] + (bg[1] - fg[1]) * mixW,
-          fg[2] + (bg[2] - fg[2]) * mixW,
-          fg[3] + (bg[3] - fg[3]) * mixW,
-        ]
+        pr += (br - pr) * mixW
+        pg += (bg - pg) * mixW
+        pb += (bb - pb) * mixW
+        pa += (ba - pa) * mixW
       }
-      const dst = (y * width + x) * 4
-      out[dst] = Math.round(pixel[0])
-      out[dst + 1] = Math.round(pixel[1])
-      out[dst + 2] = Math.round(pixel[2])
-      out[dst + 3] = Math.round(pixel[3])
+
+      const dst = (row + x) * 4
+      out[dst] = (pr + 0.5) | 0
+      out[dst + 1] = (pg + 0.5) | 0
+      out[dst + 2] = (pb + 0.5) | 0
+      out[dst + 3] = (pa + 0.5) | 0
     }
   }
   return out
@@ -732,73 +807,194 @@ export function applyDepthFx(image, depth, options = {}) {
     return { width, height, data: out, depth: depthField }
   }
   const out = new Uint8ClampedArray(width * height * 4)
+  const depthData = depthField.data
+
+  if (mode === 'dof') {
+    const dofSettings = {
+      focusX: clamp01(options.focusX ?? 0.5),
+      focusY: clamp01(options.focusY ?? 0.5),
+      aperture: Number(options.aperture ?? 0.18),
+      blur: Math.max(0, Number(options.blur ?? 7)),
+      tiltShift: options.tiltShift === true,
+    }
+    const dofBuffers = computeDofCocField(depthField, width, height, dofSettings)
+    const dofScale = Math.max(1, Math.max(width, height) / 384)
+    applyDofPass(source, depthField, dofBuffers.coc, dofBuffers.nearCoc, width, height, dofSettings, dofScale, out)
+    return { width, height, data: out, depth: depthField }
+  }
+
+  if (mode === 'atmosphere') {
+    const atmosphereColor = hexToRgb(options.color || '#BFD5DC')
+    const startDepth = Number(options.startDepth ?? 0.12)
+    const invSpan = 1 / Math.max(1e-6, 1 - startDepth)
+    const haze = Number(options.haze ?? 0.28)
+    const desaturate = Number(options.desaturate ?? 0.35)
+    const contrast = Number(options.contrast ?? 0.88)
+    const arLin = srgbToLin(atmosphereColor.r)
+    const agLin = srgbToLin(atmosphereColor.g)
+    const abLin = srgbToLin(atmosphereColor.b)
+    const total = width * height
+    for (let i = 0; i < total; i += 1) {
+      const idx = i * 4
+      let d = depthData[i]
+      if (d < 0) d = 0
+      else if (d > 1) d = 1
+      const depthWeight = smoothstepFast(startDepth, invSpan, d)
+      if (depthWeight <= 0.0001) {
+        out[idx] = source[idx]
+        out[idx + 1] = source[idx + 1]
+        out[idx + 2] = source[idx + 2]
+        out[idx + 3] = source[idx + 3]
+        continue
+      }
+      let amount = haze * depthWeight
+      if (amount < 0) amount = 0
+      else if (amount > 1) amount = 1
+      let desat = desaturate * depthWeight
+      if (desat < 0) desat = 0
+      else if (desat > 1) desat = 1
+      const srLin = SRGB_TO_LIN_LUT[source[idx]]
+      const sgLin = SRGB_TO_LIN_LUT[source[idx + 1]]
+      const sbLin = SRGB_TO_LIN_LUT[source[idx + 2]]
+      const lumLin = srLin * 0.2126 + sgLin * 0.7152 + sbLin * 0.0722
+      let rr = srLin + (lumLin - srLin) * desat
+      let gg = sgLin + (lumLin - sgLin) * desat
+      let bb = sbLin + (lumLin - sbLin) * desat
+      rr += (arLin - rr) * amount
+      gg += (agLin - gg) * amount
+      bb += (abLin - bb) * amount
+      const effContrast = 1 + (contrast - 1) * depthWeight
+      out[idx] = (linToSrgb(rr) - 128) * effContrast + 128
+      out[idx + 1] = (linToSrgb(gg) - 128) * effContrast + 128
+      out[idx + 2] = (linToSrgb(bb) - 128) * effContrast + 128
+      out[idx + 3] = source[idx + 3]
+    }
+    return { width, height, data: out, depth: depthField }
+  }
+
+  // fog 模式：参数与空间锚点/画笔全部提前展平到循环外，零每像素对象分配
   const fogColor = hexToRgb(options.color || options.fog?.color || '#EDE9DF')
-  const atmosphereColor = hexToRgb(options.color || '#BFD5DC')
   let normalPixels = options.normal || null
   if (normalPixels?.data && (normalPixels.width !== width || normalPixels.height !== height)) {
     normalPixels = resizePixels(normalPixels, Math.max(width, height))
   }
-  const settings = {
-    ...options,
-    ...(options.fog || {}),
-    ...(options.atmosphere || {}),
-    ...(options.dof || {}),
-    ...(options.parallax || {}),
-    fog: options.fog || null,
-    normal: normalPixels,
-  }
-  const fog = { color: fogColor }
+  const merged = { ...options, ...(options.fog || {}) }
+  const start = clamp01(merged.startDepth)
+  const falloffScale = -Math.max(0.05, Number(merged.falloff) || 1.4) * 4.2
+  const density = Number(merged.density) || 0
+  const groundBias = Number(merged.groundBias) || 0
+  const horizon = Math.max(0.05, Math.min(0.98, Number(merged.horizon) || 0.6))
+  const isScreen = merged.blend === 'screen'
+  const frLin = srgbToLin(fogColor.r)
+  const fgLin = srgbToLin(fogColor.g)
+  const fbLin = srgbToLin(fogColor.b)
+  const normData = normalPixels?.data || null
+  const normW = normalPixels?.width || 0
+  const normH = normalPixels?.height || 0
 
-  const dofSettings = mode === 'dof'
-    ? {
-        focusX: clamp01(options.focusX ?? 0.5),
-        focusY: clamp01(options.focusY ?? 0.5),
-        aperture: Number(options.aperture ?? 0.18),
-        blur: Math.max(0, Number(options.blur ?? 7)),
-        tiltShift: options.tiltShift === true,
-      }
-    : null
-  const dofBuffers = dofSettings ? computeDofCocField(depthField, width, height, dofSettings) : null
-  const dofScale = Math.max(1, Math.max(width, height) / 384)
+  const rawPoints = []
+  if (Array.isArray(merged.anchors)) rawPoints.push(...merged.anchors)
+  if (Array.isArray(merged.strokes)) rawPoints.push(...merged.strokes)
+  const pts = []
+  for (let i = 0; i < rawPoints.length; i += 1) {
+    const p = rawPoints[i]
+    if (!p || !Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) continue
+    const radius = Math.max(0.01, Number(p.radius) || 0.18)
+    const feather = Math.max(0.03, Number(p.feather) || 0.65)
+    const inner = radius * (1 - feather * 0.35)
+    pts.push({
+      x: Number(p.x),
+      y: Number(p.y),
+      inner,
+      invSpan: 1 / Math.max(1e-6, radius - inner),
+      strength: Math.max(0, Number(p.strength) || 0.8),
+      sub: p.mode === 'subtract',
+    })
+  }
+  const ptCount = pts.length
+  const aspect = width / Math.max(1, height)
+  const invWm1 = 1 / Math.max(1, width - 1)
+  const invHm1 = 1 / Math.max(1, height - 1)
+  const invGroundSpan = 1 / 0.6
 
   for (let y = 0; y < height; y += 1) {
+    const row = y * width
+    const ny = y * invHm1
+    let rowHeightWeight = 1
+    if (groundBias > 0) {
+      const ground = smoothstepFast(horizon - 0.42, invGroundSpan, ny)
+      rowHeightWeight = (1 - groundBias) + groundBias * (0.35 + 0.65 * ground)
+    }
+    const normRow = normData && groundBias > 0 ? (y < normH ? y : normH - 1) * normW : 0
+
     for (let x = 0; x < width; x += 1) {
-      const index = (y * width + x) * 4
-      const r = source[index]
-      const g = source[index + 1]
-      const b = source[index + 2]
-      const a = source[index + 3]
-      let pixel
-      if (mode === 'atmosphere') {
-        pixel = atmospherePixel(r, g, b, depthAt(depthField, x, y), {
-          startDepth: Number(options.startDepth ?? 0.12),
-          haze: Number(options.haze ?? 0.28),
-          desaturate: Number(options.desaturate ?? 0.35),
-          contrast: Number(options.contrast ?? 0.88),
-        }, atmosphereColor)
-      } else if (mode === 'dof') {
-        pixel = blurPixelDof(
-          source,
-          depthField,
-          dofBuffers.coc,
-          dofBuffers.nearCoc,
-          x,
-          y,
-          width,
-          height,
-          dofSettings,
-          dofScale,
-        )
-      } else {
-        pixel = fogPixel(r, g, b, depthAt(depthField, x, y), x, y, width, height, {
-          ...settings,
-          fog: undefined,
-        }, fog)
+      const idx = (row + x) * 4
+      let depthValue = depthData[row + x]
+      if (depthValue < 0) depthValue = 0
+      else if (depthValue > 1) depthValue = 1
+
+      const baseDepthWeight = depthValue <= start ? 0 : 1 - Math.exp((depthValue - start) * falloffScale)
+      let heightWeight = rowHeightWeight
+      if (groundBias > 0 && normData) {
+        const ni = (normRow + (x < normW ? x : normW - 1)) * 4
+        const nxx = normData[ni] / 127.5 - 1
+        const nyy = normData[ni + 1] / 127.5 - 1
+        const nzz = normData[ni + 2] / 127.5 - 1
+        const nLen = Math.sqrt(nxx * nxx + nyy * nyy + nzz * nzz) || 1
+        const nyNorm = (nyy / nLen) * 0.5 + 0.5
+        const clampedNy = nyNorm < 0 ? 0 : nyNorm > 1 ? 1 : nyNorm
+        heightWeight *= 0.82 + 0.28 * clampedNy
       }
-      out[index] = pixel[0]
-      out[index + 1] = pixel[1]
-      out[index + 2] = pixel[2]
-      out[index + 3] = mode === 'atmosphere' || mode === 'dof' ? a : (pixel[3] ?? a)
+
+      let spatial = 1
+      if (ptCount > 0) {
+        const nx = x * invWm1
+        for (let k = 0; k < ptCount; k += 1) {
+          const pt = pts[k]
+          const dx = (nx - pt.x) * aspect
+          const dy = ny - pt.y
+          const dist = Math.sqrt(dx * dx + dy * dy)
+          const influence = 1 - smoothstepFast(pt.inner, pt.invSpan, dist)
+          if (influence <= 0) continue
+          if (pt.sub) spatial *= 1 - pt.strength * influence
+          else spatial += pt.strength * influence
+        }
+        if (spatial < 0) spatial = 0
+      }
+
+      const localBoost = spatial > 1 ? Math.min(0.55, (spatial - 1) * 0.45) : 0
+      const boostDepth = localBoost * (0.35 + 0.65 * depthValue)
+      const effectiveDepth = baseDepthWeight > boostDepth ? baseDepthWeight : boostDepth
+      let alpha = density * effectiveDepth * heightWeight * spatial
+      if (alpha < 0) alpha = 0
+      else if (alpha > 1) alpha = 1
+
+      if (alpha <= 0.0001) {
+        out[idx] = source[idx]
+        out[idx + 1] = source[idx + 1]
+        out[idx + 2] = source[idx + 2]
+        out[idx + 3] = source[idx + 3]
+        continue
+      }
+
+      const srLin = SRGB_TO_LIN_LUT[source[idx]]
+      const sgLin = SRGB_TO_LIN_LUT[source[idx + 1]]
+      const sbLin = SRGB_TO_LIN_LUT[source[idx + 2]]
+      if (isScreen) {
+        const mix = alpha * 0.88
+        const scrR = 1 - (1 - srLin) * (1 - frLin)
+        const scrG = 1 - (1 - sgLin) * (1 - fgLin)
+        const scrB = 1 - (1 - sbLin) * (1 - fbLin)
+        out[idx] = linToSrgb(srLin + (scrR - srLin) * mix)
+        out[idx + 1] = linToSrgb(sgLin + (scrG - sgLin) * mix)
+        out[idx + 2] = linToSrgb(sbLin + (scrB - sbLin) * mix)
+      } else {
+        const mix = alpha * 0.94
+        out[idx] = linToSrgb(srLin + (frLin - srLin) * mix)
+        out[idx + 1] = linToSrgb(sgLin + (fgLin - sgLin) * mix)
+        out[idx + 2] = linToSrgb(sbLin + (fbLin - sbLin) * mix)
+      }
+      out[idx + 3] = source[idx + 3]
     }
   }
   return { width, height, data: out, depth: depthField }

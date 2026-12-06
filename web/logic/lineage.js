@@ -340,10 +340,12 @@ function compareSibling(left, right) {
   const leftIndex = Number.isFinite(Number(left.siblingIndex)) ? Number(left.siblingIndex) : Number.MAX_SAFE_INTEGER
   const rightIndex = Number.isFinite(Number(right.siblingIndex)) ? Number(right.siblingIndex) : Number.MAX_SAFE_INTEGER
   if (leftIndex !== rightIndex) return leftIndex - rightIndex
-  const leftTime = createdAtOf(left) ?? 0
-  const rightTime = createdAtOf(right) ?? 0
+  const leftTime = left.createdAt ?? 0
+  const rightTime = right.createdAt ?? 0
   if (leftTime !== rightTime) return leftTime - rightTime
-  return textOf(left.path).localeCompare(textOf(right.path))
+  const lp = left.path || ''
+  const rp = right.path || ''
+  return lp < rp ? -1 : lp > rp ? 1 : 0
 }
 
 /**
@@ -436,38 +438,89 @@ export function buildLineage(input) {
     }
   })
 
-  // 2) 深度与树根：沿父链找到已加载的最高祖先；父图缺失的节点提升为局部根。
-  for (const node of nodes) {
-    if (!node.parentPath) {
-      node.rootPath = node.path
-      node.depth = 0
-      // 根节点不参与兄弟排序，版本号固定 v1（同一批多张图各自是独立的根）。
-      node.siblingIndex = 0
-      node.siblingCount = 1
-      node.versionLabel = versionLabelOf(node)
+  // 2) 深度与树根：三色标记 + 路径压缩记忆化遍历 O(N)，零 Set 分配。
+  const nodeCount = nodes.length
+  const idxByPath = new Map()
+  for (let i = 0; i < nodeCount; i += 1) {
+    idxByPath.set(nodes[i].path, i)
+  }
+  const color = new Uint8Array(nodeCount) // 0=未访问, 1=访问中(防环), 2=已确定
+  const chain = []
+  for (let i = 0; i < nodeCount; i += 1) {
+    if (color[i] === 2) continue
+    const startNode = nodes[i]
+    if (!startNode.parentPath) {
+      startNode.rootPath = startNode.path
+      startNode.depth = 0
+      startNode.siblingIndex = 0
+      startNode.siblingCount = 1
+      startNode.versionLabel = versionLabelOf(startNode)
+      color[i] = 2
       continue
     }
-    if (!byPath[node.parentPath]) {
-      node.rootPath = node.path
-      node.depth = 0
-      node.sourceDeleted = true
+    const firstParentIdx = idxByPath.get(startNode.parentPath)
+    if (firstParentIdx === undefined) {
+      startNode.rootPath = startNode.path
+      startNode.depth = 0
+      startNode.sourceDeleted = true
+      color[i] = 2
       continue
     }
-    const ancestry = []
-    const seen = new Set()
-    let current = node
-    while (current && typeof current === 'object') {
-      if (seen.has(current.path)) break
-      seen.add(current.path)
-      ancestry.push(current.path)
-      if (!current.parentPath) break
-      const parent = byPath[current.parentPath]
-      if (!parent) break
-      current = parent
+
+    chain.length = 0
+    let curIdx = i
+    let resolvedRoot = ''
+    let baseDepth = 0
+    while (curIdx !== undefined) {
+      const st = color[curIdx]
+      if (st === 2) {
+        resolvedRoot = nodes[curIdx].rootPath
+        baseDepth = nodes[curIdx].depth
+        break
+      }
+      if (st === 1) {
+        // 遇环：沿用原语义，环前最后一个未重复节点作为局部根
+        const lastIdx = chain[chain.length - 1]
+        resolvedRoot = nodes[lastIdx].path
+        baseDepth = -1
+        break
+      }
+      color[curIdx] = 1
+      chain.push(curIdx)
+      const curNode = nodes[curIdx]
+      if (!curNode.parentPath) {
+        resolvedRoot = curNode.path
+        baseDepth = -1
+        break
+      }
+      const nextIdx = idxByPath.get(curNode.parentPath)
+      if (nextIdx === undefined) {
+        resolvedRoot = curNode.path
+        baseDepth = -1
+        break
+      }
+      curIdx = nextIdx
     }
-    const top = ancestry[ancestry.length - 1]
-    node.rootPath = top || node.path
-    node.depth = Math.min(Math.max(ancestry.length - 1, 0), MAX_DEPTH)
+
+    // 反向回填整条路径上所有节点的 rootPath 与 depth
+    let d = baseDepth
+    for (let k = chain.length - 1; k >= 0; k -= 1) {
+      d += 1
+      const cIdx = chain[k]
+      const cNode = nodes[cIdx]
+      cNode.rootPath = resolvedRoot || cNode.path
+      cNode.depth = d > MAX_DEPTH ? MAX_DEPTH : d
+      if (cNode.depth === 0) {
+        if (!cNode.parentPath) {
+          cNode.siblingIndex = 0
+          cNode.siblingCount = 1
+          cNode.versionLabel = versionLabelOf(cNode)
+        } else if (idxByPath.get(cNode.parentPath) === undefined) {
+          cNode.sourceDeleted = true
+        }
+      }
+      color[cIdx] = 2
+    }
   }
 
   // 3) 在途幽灵节点：只挂到已加载的父节点（或已知根）下，无锚点的新建任务不进版本树。
@@ -523,76 +576,128 @@ export function buildLineage(input) {
     byPath[path] = ghost
   }
 
-  // 4) 同父兄弟排序与版本号：真实节点按生成时间，在途节点排在最后并预测后续序号。
-  const childrenByParent = new Map()
-  for (const node of nodes) {
-    if (!node.parentPath) continue
-    if (!childrenByParent.has(node.parentPath)) childrenByParent.set(node.parentPath, [])
-    childrenByParent.get(node.parentPath).push(node)
+  // 4) 单遍分桶（real / pending）+ 数值时间排序（原始字符串比较替代 localeCompare）
+  const realByParent = new Map()
+  const pendingByParent = new Map()
+  const parentKeys = []
+  const seenParent = new Set()
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]
+    const p = node.parentPath
+    if (!p) continue
+    if (!seenParent.has(p)) {
+      seenParent.add(p)
+      parentKeys.push(p)
+    }
+    if (node.ghost) {
+      let arr = pendingByParent.get(p)
+      if (!arr) {
+        arr = []
+        pendingByParent.set(p, arr)
+      }
+      arr.push(node)
+    } else {
+      let arr = realByParent.get(p)
+      if (!arr) {
+        arr = []
+        realByParent.set(p, arr)
+      }
+      arr.push(node)
+    }
   }
-  for (const children of childrenByParent.values()) {
-    const real = children
-      .filter((node) => !node.ghost)
-      .sort((left, right) => (createdAtOf(left) ?? 0) - (createdAtOf(right) ?? 0) || textOf(left.path).localeCompare(textOf(right.path)))
-    const pending = children
-      .filter((node) => node.ghost)
-      .sort((left, right) => (createdAtOf(left) ?? Number.MAX_SAFE_INTEGER) - (createdAtOf(right) ?? Number.MAX_SAFE_INTEGER) || textOf(left.path).localeCompare(textOf(right.path)))
-    // 真实节点编号按「本批已出现的分支数」算（把在途节点也计入总数），
-    // 这样幽灵节点出图后既有版本号不变，只多出新序号。
-    const ordered = [...real, ...pending]
-    ordered.forEach((node, index) => {
-      node.siblingIndex = index
-      node.siblingCount = ordered.length
-      node.versionLabel = versionLabelOf(node)
-    })
+  const cmpReal = (left, right) => {
+    const dt = (left.createdAt ?? 0) - (right.createdAt ?? 0)
+    if (dt !== 0) return dt
+    return left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+  }
+  const cmpPending = (left, right) => {
+    const dt = (left.createdAt ?? Number.MAX_SAFE_INTEGER) - (right.createdAt ?? Number.MAX_SAFE_INTEGER)
+    if (dt !== 0) return dt
+    return left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+  }
+  for (let k = 0; k < parentKeys.length; k += 1) {
+    const p = parentKeys[k]
+    const real = realByParent.get(p)
+    const pending = pendingByParent.get(p)
+    if (real && real.length > 1) real.sort(cmpReal)
+    if (pending && pending.length > 1) pending.sort(cmpPending)
+    const realLen = real ? real.length : 0
+    const pendingLen = pending ? pending.length : 0
+    const totalSiblings = realLen + pendingLen
+    if (real) {
+      for (let i = 0; i < realLen; i += 1) {
+        const node = real[i]
+        node.siblingIndex = i
+        node.siblingCount = totalSiblings
+        node.versionLabel = versionLabelOf(node)
+      }
+    }
+    if (pending) {
+      for (let i = 0; i < pendingLen; i += 1) {
+        const node = pending[i]
+        node.siblingIndex = realLen + i
+        node.siblingCount = totalSiblings
+        node.versionLabel = versionLabelOf(node)
+      }
+    }
   }
 
-  // 5) 按根聚合作品卡：一个根一张卡，缩略图取该树最新活跃节点。
-  const orderIndex = new Map()
-  nodes.forEach((node, index) => orderIndex.set(node.path, index))
+  // 5) 按根单遍聚合作品卡：消除每组 .filter() / .map() / 展开分配
   const groups = new Map()
-  for (const node of nodes) {
-    if (!node.rootPath) continue
-    if (!groups.has(node.rootPath)) groups.set(node.rootPath, [])
-    groups.get(node.rootPath).push(node)
-  }
-  const roots = []
-  for (const [rootPath, group] of groups) {
-    const rootNode = byPath[rootPath] && !byPath[rootPath].ghost ? byPath[rootPath] : null
-    const real = group.filter((node) => !node.ghost)
-    const ghostNodes = group.filter((node) => node.ghost)
-    const timeScore = (node) => createdAtOf(node) ?? 0
-    let latest = null
-    for (const node of real) {
-      if (!latest) {
-        latest = node
-        continue
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]
+    const rp = node.rootPath
+    if (!rp) continue
+    let g = groups.get(rp)
+    if (!g) {
+      const rootNode = byPath[rp] && !byPath[rp].ghost ? byPath[rp] : null
+      const rootOrder = idxByPath.get(rp)
+      g = {
+        path: rp,
+        node: rootNode,
+        latest: null,
+        latestScore: -1,
+        latestOrder: Number.MAX_SAFE_INTEGER,
+        nodes: [],
+        realCount: 0,
+        pendingCount: 0,
+        activity: 0,
+        order: rootOrder !== undefined ? rootOrder : Number.MAX_SAFE_INTEGER,
       }
-      const nextScore = timeScore(node)
-      const bestScore = timeScore(latest)
-      if (nextScore > bestScore) latest = node
-      else if (nextScore === bestScore && (orderIndex.get(node.path) ?? Number.MAX_SAFE_INTEGER) < (orderIndex.get(latest.path) ?? Number.MAX_SAFE_INTEGER)) latest = node
+      groups.set(rp, g)
     }
-    const derivedCount = Math.max(real.length - 1, 0)
-    const activity = Math.max(
-      latest ? timeScore(latest) : 0,
-      ...ghostNodes.map((node) => timeScore(node)),
-      0,
-    )
+    g.nodes.push(node)
+    const ts = node.createdAt ?? 0
+    if (ts > g.activity) g.activity = ts
+    if (node.ghost) {
+      g.pendingCount += 1
+    } else {
+      g.realCount += 1
+      if (!g.latest || ts > g.latestScore || (ts === g.latestScore && i < g.latestOrder)) {
+        g.latest = node
+        g.latestScore = ts
+        g.latestOrder = i
+      }
+    }
+  }
+
+  const roots = []
+  for (const g of groups.values()) {
+    const derivedCount = g.realCount > 1 ? g.realCount - 1 : 0
     roots.push({
-      path: rootPath,
-      node: rootNode,
-      latest,
-      latestPath: latest ? latest.path : rootPath,
-      nodes: group,
-      count: group.length,
+      path: g.path,
+      node: g.node,
+      latest: g.latest,
+      latestPath: g.latest ? g.latest.path : g.path,
+      nodes: g.nodes,
+      count: g.nodes.length,
       derivedCount,
-      pendingCount: ghostNodes.length,
-      badgeCount: derivedCount + ghostNodes.length,
-      hasPending: ghostNodes.length > 0,
-      sourceDeleted: Boolean(rootNode && rootNode.sourceDeleted),
-      activity,
-      order: orderIndex.get(rootPath) ?? Number.MAX_SAFE_INTEGER,
+      pendingCount: g.pendingCount,
+      badgeCount: derivedCount + g.pendingCount,
+      hasPending: g.pendingCount > 0,
+      sourceDeleted: Boolean(g.node && g.node.sourceDeleted),
+      activity: g.activity,
+      order: g.order,
     })
   }
   roots.sort((left, right) => right.activity - left.activity || left.order - right.order)

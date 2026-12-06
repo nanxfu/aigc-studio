@@ -94,6 +94,9 @@ export class WorkspaceDb {
   private readonly db: DatabaseSync
   private closed = false
   private txDepth = 0
+  private readonly stmtLineageTree: ReturnType<DatabaseSync['prepare']>
+  private readonly stmtListCollections: ReturnType<DatabaseSync['prepare']>
+  private readonly stmtListCollectionWorks: ReturnType<DatabaseSync['prepare']>
 
   constructor(options: { workspaceDir: string; dataDir?: string }) {
     this.workspaceDir = options.workspaceDir
@@ -130,10 +133,55 @@ export class WorkspaceDb {
     this.db = opened.db
     this.journalMode = opened.journalMode
 
+    let prevVersion = 0
+    try {
+      const row = this.db
+        .prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'")
+        .get() as { value?: string } | undefined
+      prevVersion = Number(row?.value || 0)
+    } catch {
+      prevVersion = 0
+    }
+
     this.db.exec(WORKSPACE_SCHEMA_DDL)
+    if (prevVersion > 0 && prevVersion < 2) {
+      // Schema v1 → v2 无损升级：为已有 works 重建 FTS5 trigram 倒排索引
+      this.db.exec("INSERT INTO works_fts(works_fts) VALUES('rebuild')")
+    }
     this.db
       .prepare('INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)')
       .run('schema_version', String(WORKSPACE_DB_SCHEMA_VERSION))
+
+    this.stmtLineageTree = this.db.prepare(
+      `WITH RECURSIVE
+        anc(node, depth, visited) AS (
+          SELECT ?, 0, '|' || ? || '|'
+          UNION ALL
+          SELECT e.parent_work_id, a.depth + 1, a.visited || e.parent_work_id || '|'
+          FROM anc a
+          JOIN lineage_edges e ON e.child_work_id = a.node
+          WHERE instr(a.visited, '|' || e.parent_work_id || '|') = 0
+        ),
+        root_pick(root) AS (
+          SELECT node FROM anc ORDER BY depth DESC LIMIT 1
+        ),
+        down(parent, child, relation_type, depth, created_at, visited) AS (
+          SELECT CAST(NULL AS TEXT), r.root, CAST(NULL AS TEXT), 0, '', '|' || r.root || '|'
+          FROM root_pick r
+          UNION ALL
+          SELECT e.parent_work_id, e.child_work_id, e.relation_type, d.depth + 1, e.created_at, d.visited || e.child_work_id || '|'
+          FROM down d
+          JOIN lineage_edges e ON e.parent_work_id = d.child
+          WHERE instr(d.visited, '|' || e.child_work_id || '|') = 0
+        )
+      SELECT parent, child, relation_type FROM down ORDER BY depth ASC, created_at ASC`,
+    )
+    this.stmtListCollections = this.db.prepare(
+      'SELECT id, name, created_at, updated_at FROM collections ORDER BY updated_at DESC',
+    )
+    this.stmtListCollectionWorks = this.db.prepare(
+      'SELECT collection_id, work_path FROM collection_works ORDER BY collection_id ASC, added_at ASC',
+    )
   }
 
   get isOpen(): boolean {
@@ -227,26 +275,45 @@ export class WorkspaceDb {
     const clauses: string[] = []
     const params: any[] = []
 
-    if (!query.includeDeleted) clauses.push('deleted_at IS NULL')
-    if (query.favoriteOnly) clauses.push('favorite = 1')
+    if (!query.includeDeleted) clauses.push('w.deleted_at IS NULL')
+    if (query.favoriteOnly) clauses.push('w.favorite = 1')
     if (query.presetId) {
-      clauses.push('preset_id = ?')
+      clauses.push('w.preset_id = ?')
       params.push(query.presetId)
     }
-    if (query.search && query.search.trim()) {
-      clauses.push('prompt LIKE ?')
-      params.push(`%${query.search.trim()}%`)
+
+    const searchTerm = query.search && query.search.trim() ? query.search.trim() : ''
+    let fromClause = 'FROM works w'
+    if (searchTerm) {
+      if (searchTerm.length >= 3) {
+        // 以 works_fts 为驱动表 JOIN works，迫使 SQLite 优先走 FTS5 trigram 倒排索引
+        const escaped = `"${searchTerm.replace(/"/g, '""')}"`
+        fromClause = 'FROM works_fts f JOIN works w ON w.rowid = f.rowid'
+        clauses.unshift('works_fts MATCH ?')
+        params.unshift(escaped)
+      } else {
+        clauses.push('w.prompt LIKE ?')
+        params.push(`%${searchTerm}%`)
+      }
     }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
-    const totalRow = this.db.prepare(`SELECT COUNT(*) AS cnt FROM works ${where}`).get(...params) as { cnt: number }
     const rows = this.db
-      .prepare(`SELECT * FROM works ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+      .prepare(`SELECT w.*, COUNT(*) OVER() AS __total_cnt ${fromClause} ${where} ORDER BY w.created_at DESC, w.id DESC LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as Record<string, any>[]
+
+    let total = 0
+    const firstRow = rows[0]
+    if (firstRow) {
+      total = Number(firstRow.__total_cnt || 0)
+    } else if (offset > 0) {
+      const totalRow = this.db.prepare(`SELECT COUNT(*) AS cnt ${fromClause} ${where}`).get(...params) as { cnt: number }
+      total = Number(totalRow?.cnt || 0)
+    }
 
     return {
       items: rows.map((row) => this.hydrateWork(row)),
-      total: Number(totalRow?.cnt || 0),
+      total,
     }
   }
 
@@ -304,34 +371,21 @@ export class WorkspaceDb {
     const start = normalizeWorkPath(workPath)
     if (!start) return { root: '', edges: [] }
 
-    // 向上追溯根节点（防环）
-    let current = start
-    const seenUp = new Set<string>([current])
-    const parentStmt = this.db.prepare('SELECT parent_work_id FROM lineage_edges WHERE child_work_id = ? LIMIT 1')
-    while (true) {
-      const row = parentStmt.get(current) as { parent_work_id?: string } | undefined
-      if (!row?.parent_work_id || seenUp.has(row.parent_work_id)) break
-      seenUp.add(row.parent_work_id)
-      current = row.parent_work_id
-    }
-    const root = current
+    // 预编译单条 WITH RECURSIVE CTE：C 层一次完成寻根与整棵版本树展开
+    const rows = this.stmtLineageTree.all(start, start) as Array<{
+      parent: string | null
+      child: string
+      relation_type: string | null
+    }>
 
-    // 从根节点 BFS 收集整棵版本树边
+    const first = rows[0]
+    if (!first) return { root: start, edges: [] }
+    const root = first.child || start
     const edges: Array<{ parent: string; child: string; relationType: string }> = []
-    const queue = [root]
-    const visited = new Set<string>([root])
-    const childStmt = this.db.prepare(
-      'SELECT child_work_id, relation_type FROM lineage_edges WHERE parent_work_id = ? ORDER BY created_at ASC',
-    )
-    while (queue.length > 0) {
-      const node = queue.shift()!
-      const children = childStmt.all(node) as Array<{ child_work_id: string; relation_type: string }>
-      for (const item of children) {
-        edges.push({ parent: node, child: item.child_work_id, relationType: item.relation_type })
-        if (!visited.has(item.child_work_id)) {
-          visited.add(item.child_work_id)
-          queue.push(item.child_work_id)
-        }
+    for (let i = 1; i < rows.length; i += 1) {
+      const r = rows[i]
+      if (r?.parent) {
+        edges.push({ parent: r.parent, child: r.child, relationType: r.relation_type || 'iterate' })
       }
     }
     return { root, edges }
@@ -359,14 +413,35 @@ export class WorkspaceDb {
   }
 
   listCollections(): CollectionRecord[] {
-    const cols = this.db
-      .prepare('SELECT id, name, created_at, updated_at FROM collections ORDER BY updated_at DESC')
-      .all() as Array<{ id: string; name: string; created_at: string; updated_at: string }>
-    const pathStmt = this.db.prepare('SELECT work_path FROM collection_works WHERE collection_id = ? ORDER BY added_at ASC')
+    const cols = this.stmtListCollections.all() as Array<{
+      id: string
+      name: string
+      created_at: string
+      updated_at: string
+    }>
+    if (cols.length === 0) return []
+    // 走覆盖索引 idx_collection_works_col_added 一次拉取全部关联，消灭 N+1 且避免跨表临时 B-Tree 排序
+    const links = this.stmtListCollectionWorks.all() as Array<{
+      collection_id: string
+      work_path: string
+    }>
+    const byCol = new Map<string, string[]>()
+    let lastId = ''
+    let lastArr: string[] | null = null
+    for (let i = 0; i < links.length; i += 1) {
+      const row = links[i]
+      if (!row) continue
+      if (row.collection_id !== lastId) {
+        lastId = row.collection_id
+        lastArr = []
+        byCol.set(lastId, lastArr)
+      }
+      lastArr?.push(row.work_path)
+    }
     return cols.map((c) => ({
       id: c.id,
       name: c.name,
-      paths: (pathStmt.all(c.id) as Array<{ work_path: string }>).map((r) => r.work_path),
+      paths: byCol.get(c.id) ?? [],
       createdAt: c.created_at,
       updatedAt: c.updated_at,
     }))

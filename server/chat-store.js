@@ -41,16 +41,32 @@ export function normalizeStoredChatMessages(raw) {
   return out.slice(-CHAT_HISTORY.maxMessages)
 }
 
-function serializeWithinBudget(messages) {
-  let list = messages
-  while (list.length > 0) {
-    const text = `${JSON.stringify({ version: CHAT_HISTORY.version, messages: list })}\n`
-    if (Buffer.byteLength(text, 'utf8') <= CHAT_HISTORY.maxBytes) {
-      return { messages: list, text }
-    }
-    list = list.slice(1)
+const CHAT_ENVELOPE_PREFIX = `{"version":${CHAT_HISTORY.version},"messages":[`
+const CHAT_ENVELOPE_SUFFIX = ']}\n'
+const CHAT_ENVELOPE_BYTES = Buffer.byteLength(CHAT_ENVELOPE_PREFIX, 'utf8') + Buffer.byteLength(CHAT_ENVELOPE_SUFFIX, 'utf8')
+
+/** O(M) 后缀和预算裁剪：每条消息至多 JSON.stringify 一次，按 UTF-8 字节预算从尾部贪心保留。 */
+export function serializeWithinBudget(messages) {
+  const n = messages.length
+  if (n === 0) return { messages: [], text: '' }
+  const maxBytes = CHAT_HISTORY.maxBytes
+  let usedBytes = CHAT_ENVELOPE_BYTES
+  const keptJson = []
+  let startIndex = n
+  for (let i = n - 1; i >= 0; i -= 1) {
+    const serialized = JSON.stringify(messages[i])
+    const itemBytes = Buffer.byteLength(serialized, 'utf8') + (keptJson.length > 0 ? 1 : 0)
+    if (usedBytes + itemBytes > maxBytes) break
+    usedBytes += itemBytes
+    keptJson.push(serialized)
+    startIndex = i
   }
-  return { messages: [], text: '' }
+  if (keptJson.length === 0) return { messages: [], text: '' }
+  keptJson.reverse()
+  return {
+    messages: startIndex === 0 ? messages : messages.slice(startIndex),
+    text: `${CHAT_ENVELOPE_PREFIX}${keptJson.join(',')}${CHAT_ENVELOPE_SUFFIX}`,
+  }
 }
 
 async function readChatUnlocked(ctx) {

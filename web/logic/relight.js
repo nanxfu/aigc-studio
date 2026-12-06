@@ -13,19 +13,41 @@
 import { normalPixelsFromDepth, resizeDepth } from './depthFx.js'
 
 const Z_SCALE = 0.55
-const clamp01 = (value) => Math.max(0, Math.min(1, Number(value) || 0))
-const mix = (a, b, t) => a + (b - a) * clamp01(t)
-const smoothstep = (edge0, edge1, value) => {
-  const t = clamp01((value - edge0) / Math.max(1e-6, edge1 - edge0))
+const INV_255 = 1 / 255
+const INV_127_5 = 1 / 127.5
+
+// 编译期静态 sRGB ↔ Linear 查表，消灭热循环内百万次 Math.pow
+const SRGB_TO_LIN_LUT = new Float32Array(256)
+for (let i = 0; i < 256; i += 1) {
+  SRGB_TO_LIN_LUT[i] = Math.pow(i / 255, 2.2)
+}
+const LIN_LUT_MAX = 4095
+const LIN_TO_SRGB_LUT = new Uint8Array(4096)
+for (let i = 0; i <= LIN_LUT_MAX; i += 1) {
+  LIN_TO_SRGB_LUT[i] = Math.round(Math.pow(i / LIN_LUT_MAX, 1 / 2.2) * 255)
+}
+
+const clamp01 = (value) => {
+  const n = Number(value)
+  return n > 0 ? (n < 1 ? n : 1) : 0
+}
+const mix = (a, b, t) => {
+  const ct = t > 0 ? (t < 1 ? t : 1) : 0
+  return a + (b - a) * ct
+}
+const smoothstepFast = (edge0, invSpan, value) => {
+  let t = (value - edge0) * invSpan
+  if (t <= 0) return 0
+  if (t >= 1) return 1
   return t * t * (3 - 2 * t)
 }
-const srgbToLin = (v) => Math.pow(Math.max(0, v), 2.2)
-const linToSrgb = (v) => Math.pow(Math.max(0, v), 1 / 2.2)
-const filmic = (x) => (x <= 0.82 ? x : 0.82 + (x - 0.82) / (1 + (x - 0.82) * 1.45))
+const srgbToLin = (v) => Math.pow(v > 0 ? v : 0, 2.2)
 
-function normalize3(x, y, z) {
-  const length = Math.hypot(x, y, z) || 1
-  return { x: x / length, y: y / length, z: z / length }
+function linToSrgbByte(lin) {
+  if (lin <= 0) return 0
+  const mapped = lin <= 0.82 ? lin : 0.82 + (lin - 0.82) / (1 + (lin - 0.82) * 1.45)
+  if (mapped >= 1) return 255
+  return LIN_TO_SRGB_LUT[(mapped * LIN_LUT_MAX + 0.5) | 0]
 }
 
 function hexColor(value) {
@@ -39,42 +61,8 @@ function hexColor(value) {
   }
 }
 
-function normalAt(pixels, x, y) {
-  if (!pixels?.data) return null
-  const i = ((Math.min(pixels.height - 1, y) * pixels.width)
-    + Math.min(pixels.width - 1, x)) * 4
-  return normalize3(
-    pixels.data[i] / 127.5 - 1,
-    pixels.data[i + 1] / 127.5 - 1,
-    Math.max(0.05, pixels.data[i + 2] / 127.5 - 1),
-  )
-}
-
-function scalarAt(pixels, x, y, fallback) {
-  if (!pixels?.data) return fallback
-  const i = ((Math.min(pixels.height - 1, y) * pixels.width)
-    + Math.min(pixels.width - 1, x)) * 4
-  const value = (pixels.data[i] * 0.2126 + pixels.data[i + 1] * 0.7152 + pixels.data[i + 2] * 0.0722) / 255
-  return Number.isFinite(value) ? value : fallback
-}
-
-function ggxDistribution(ndh, roughness) {
-  const a = roughness * roughness
-  const a2 = a * a
-  const denom = ndh * ndh * (a2 - 1) + 1
-  return a2 / Math.max(Math.PI * denom * denom, 1e-5)
-}
-
-function smithGeometry(ndv, ndl, roughness) {
-  const r = roughness + 1
-  const k = (r * r) / 8
-  const gv = ndv / (ndv * (1 - k) + k)
-  const gl = ndl / (ndl * (1 - k) + k)
-  return gv * gl
-}
-
 /**
- * 计算单张图的物理重打光（CPU 路径）。
+ * 计算单张图的物理重打光（CPU 路径，零分配标量热循环 + 静态 Gamma LUT）。
  *
  * @param {{width:number,height:number,data:ArrayLike<number>}} image
  * @param {{width:number,height:number,data:Float32Array}} depth
@@ -98,6 +86,8 @@ export function applyPhysicalRelight(image, depth, options = {}) {
   const shadowStrength = clamp01(options.shadow ?? 0.85)
   const spotFocus = clamp01(options.spot ?? 0)
   const spotRadius = spotFocus > 0.01 ? mix(1.25, 0.24, spotFocus) : 0
+  const spotInner = spotRadius * 0.45
+  const invSpotSpan = spotRadius > 0.01 ? 1 / Math.max(1e-6, spotRadius - spotInner) : 0
   const detailBump = clamp01(options.detailBump ?? 0.28)
   const color = hexColor(options.color || '#FFF4E0')
   const keyLinR = srgbToLin(color.r)
@@ -105,179 +95,293 @@ export function applyPhysicalRelight(image, depth, options = {}) {
   const keyLinB = srgbToLin(color.b)
   const source = image.data
   const albedo = options.albedo?.data ? options.albedo : null
+  const albedoData = albedo?.data || null
+  const albedoW = albedo?.width || 0
+  const albedoH = albedo?.height || 0
+  const roughMap = options.roughness?.data ? options.roughness : null
+  const roughData = roughMap?.data || null
+  const roughW = roughMap?.width || 0
+  const roughH = roughMap?.height || 0
+  const metalMap = options.metallic?.data ? options.metallic : null
+  const metalData = metalMap?.data || null
+  const metalW = metalMap?.width || 0
+  const metalH = metalMap?.height || 0
+  const normData = normalMap?.data || null
+  const normW = normalMap?.width || 0
+  const normH = normalMap?.height || 0
+  const fieldData = field.data
+
   const out = new Uint8ClampedArray(width * height * 4)
   const hasPbrNormal = options.hasPbrNormal === true
+  const specScale = hasPbrNormal || metalData || roughData ? 1 : 0.5
+  const rimScale = hasPbrNormal ? 0.9 : 0.45
+  const bumpBase = detailBump * (hasPbrNormal ? 0.25 : 1)
   const spanPx = Math.max(1, Math.round(Math.min(width, height) / 256))
   const aspect = width / Math.max(1, height)
   const perceptualAmbient = Math.pow(ambient, 1.6)
+  const invWm1 = 1 / Math.max(1, width - 1)
+  const invHm1 = 1 / Math.max(1, height - 1)
+  const wM1 = width - 1
+  const hM1 = height - 1
+  const targetZ = lightZ * Z_SCALE
 
-  const depthAt = (x, y) => clamp01(field.data[
-    Math.max(0, Math.min(height - 1, y)) * width
-    + Math.max(0, Math.min(width - 1, x))
-  ])
-  const depthSample = (u, v) => {
-    const sx = Math.max(0, Math.min(width - 1, u * (width - 1)))
-    const sy = Math.max(0, Math.min(height - 1, v * (height - 1)))
-    const x0 = Math.floor(sx)
-    const y0 = Math.floor(sy)
-    const x1 = Math.min(width - 1, x0 + 1)
-    const y1 = Math.min(height - 1, y0 + 1)
-    const wx = sx - x0
-    const wy = sy - y0
-    const d0 = field.data[y0 * width + x0] * (1 - wx) + field.data[y0 * width + x1] * wx
-    const d1 = field.data[y1 * width + x0] * (1 - wx) + field.data[y1 * width + x1] * wx
-    return clamp01(d0 * (1 - wy) + d1 * wy)
-  }
-  const lumAt = (x, y) => {
-    const cx = Math.max(0, Math.min(width - 1, x))
-    const cy = Math.max(0, Math.min(height - 1, y))
-    const buf = albedo || image
-    const idx = (Math.min(buf.height - 1, cy) * buf.width + Math.min(buf.width - 1, cx)) * 4
-    return (buf.data[idx] * 0.2126 + buf.data[idx + 1] * 0.7152 + buf.data[idx + 2] * 0.0722) / 255
-  }
+  const lumBuf = albedoData || source
+  const lumW = albedoData ? albedoW : width
+  const lumH = albedoData ? albedoH : height
+  const lumWm1 = lumW - 1
+  const lumHm1 = lumH - 1
+  const useShadow = shadowStrength > 0.001
+  const useBump = bumpBase > 0.001
 
   for (let y = 0; y < height; y += 1) {
-    const py = y / Math.max(1, height - 1)
+    const py = y * invHm1
+    const rowOff = y * width
+    const yUp = y - spanPx > 0 ? y - spanPx : 0
+    const yDn = y + spanPx < hM1 ? y + spanPx : hM1
+    const rowUp = yUp * width
+    const rowDn = yDn * width
+    const lyUp = (y > 0 ? y - 1 : 0) < lumHm1 ? (y > 0 ? y - 1 : 0) : lumHm1
+    const lyDn = (y < hM1 ? y + 1 : hM1) < lumHm1 ? (y < hM1 ? y + 1 : hM1) : lumHm1
+    const lyCur = y < lumHm1 ? y : lumHm1
+    const nyRow = normData ? (y < normH ? y : normH - 1) * normW : 0
+    const ayRow = albedoData ? (y < albedoH ? y : albedoH - 1) * albedoW : 0
+    const ryRow = roughData ? (y < roughH ? y : roughH - 1) * roughW : 0
+    const myRow = metalData ? (y < metalH ? y : metalH - 1) * metalW : 0
+
     for (let x = 0; x < width; x += 1) {
-      const px = x / Math.max(1, width - 1)
-      const index = (y * width + x) * 4
-      const sr = source[index] / 255
-      const sg = source[index + 1] / 255
-      const sb = source[index + 2] / 255
-      let arSrgb = sr
-      let agSrgb = sg
-      let abSrgb = sb
-      if (albedo) {
-        const ai = (Math.min(albedo.height - 1, y) * albedo.width + Math.min(albedo.width - 1, x)) * 4
-        arSrgb = albedo.data[ai] / 255
-        agSrgb = albedo.data[ai + 1] / 255
-        abSrgb = albedo.data[ai + 2] / 255
-      }
-      const ar = srgbToLin(arSrgb)
-      const ag = srgbToLin(agSrgb)
-      const ab = srgbToLin(abSrgb)
+      const px = x * invWm1
+      const index = (rowOff + x) * 4
+      const srByte = source[index]
+      const sgByte = source[index + 1]
+      const sbByte = source[index + 2]
+      const sr = srByte * INV_255
+      const sg = sgByte * INV_255
+      const sb = sbByte * INV_255
 
-      const depthValue = depthAt(x, y)
-      const depthGrad = Math.max(
-        Math.abs(depthAt(x + spanPx, y) - depthAt(x - spanPx, y)),
-        Math.abs(depthAt(x, y + spanPx) - depthAt(x, y - spanPx)),
-      )
-      const cliff = smoothstep(0.08, 0.24, depthGrad)
-      let normal = normalAt(normalMap, x, y) || normalize3(0, 0, 1)
+      let ar
+      let ag
+      let ab
+      if (albedoData) {
+        const ai = (ayRow + (x < albedoW ? x : albedoW - 1)) * 4
+        ar = SRGB_TO_LIN_LUT[albedoData[ai]]
+        ag = SRGB_TO_LIN_LUT[albedoData[ai + 1]]
+        ab = SRGB_TO_LIN_LUT[albedoData[ai + 2]]
+      } else {
+        ar = SRGB_TO_LIN_LUT[srByte]
+        ag = SRGB_TO_LIN_LUT[sgByte]
+        ab = SRGB_TO_LIN_LUT[sbByte]
+      }
+
+      let depthValue = fieldData[rowOff + x]
+      if (depthValue < 0) depthValue = 0
+      else if (depthValue > 1) depthValue = 1
+
+      const xL = x - spanPx > 0 ? x - spanPx : 0
+      const xR = x + spanPx < wM1 ? x + spanPx : wM1
+      let dL = fieldData[rowOff + xL]; if (dL < 0) dL = 0; else if (dL > 1) dL = 1
+      let dR = fieldData[rowOff + xR]; if (dR < 0) dR = 0; else if (dR > 1) dR = 1
+      let dU = fieldData[rowUp + x]; if (dU < 0) dU = 0; else if (dU > 1) dU = 1
+      let dD = fieldData[rowDn + x]; if (dD < 0) dD = 0; else if (dD > 1) dD = 1
+      const gX = dR > dL ? dR - dL : dL - dR
+      const gY = dD > dU ? dD - dU : dU - dD
+      const depthGrad = gX > gY ? gX : gY
+      const cliff = smoothstepFast(0.08, 6.25, depthGrad)
+
+      let nx = 0
+      let ny = 0
+      let nz = 1
+      if (normData) {
+        const ni = (nyRow + (x < normW ? x : normW - 1)) * 4
+        const rx = normData[ni] * INV_127_5 - 1
+        const ry = normData[ni + 1] * INV_127_5 - 1
+        const rzRaw = normData[ni + 2] * INV_127_5 - 1
+        const rz = rzRaw > 0.05 ? rzRaw : 0.05
+        const nLen = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1
+        nx = rx / nLen
+        ny = ry / nLen
+        nz = rz / nLen
+      }
       if (!hasPbrNormal && cliff > 0) {
-        normal = normalize3(
-          mix(normal.x, 0, cliff * 0.55),
-          mix(normal.y, 0, cliff * 0.55),
-          mix(normal.z, 1, cliff * 0.55),
-        )
+        const cMix = cliff * 0.55
+        const invMix = 1 - cMix
+        const rx = nx * invMix
+        const ry = ny * invMix
+        const rz = nz * invMix + cMix
+        const nLen = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1
+        nx = rx / nLen
+        ny = ry / nLen
+        nz = rz / nLen
       }
-      const bumpAmp = detailBump * (1 - cliff * 0.9) * (hasPbrNormal ? 0.25 : 1)
+      const bumpAmp = useBump ? bumpBase * (1 - cliff * 0.9) : 0
       if (bumpAmp > 0.001) {
-        const gx = (lumAt(x + 1, y) - lumAt(x - 1, y)) * bumpAmp * 1.8
-        const gy = (lumAt(x, y + 1) - lumAt(x, y - 1)) * bumpAmp * 1.8
-        normal = normalize3(normal.x - gx, normal.y + gy, Math.max(0.12, normal.z))
+        const lxL = (x > 0 ? x - 1 : 0) < lumWm1 ? (x > 0 ? x - 1 : 0) : lumWm1
+        const lxR = (x < wM1 ? x + 1 : wM1) < lumWm1 ? (x < wM1 ? x + 1 : wM1) : lumWm1
+        const lxC = x < lumWm1 ? x : lumWm1
+        const iL = (lyCur * lumW + lxL) * 4
+        const iR = (lyCur * lumW + lxR) * 4
+        const iU = (lyUp * lumW + lxC) * 4
+        const iD = (lyDn * lumW + lxC) * 4
+        const lumL = (lumBuf[iL] * 0.2126 + lumBuf[iL + 1] * 0.7152 + lumBuf[iL + 2] * 0.0722) * INV_255
+        const lumR = (lumBuf[iR] * 0.2126 + lumBuf[iR + 1] * 0.7152 + lumBuf[iR + 2] * 0.0722) * INV_255
+        const lumU = (lumBuf[iU] * 0.2126 + lumBuf[iU + 1] * 0.7152 + lumBuf[iU + 2] * 0.0722) * INV_255
+        const lumD = (lumBuf[iD] * 0.2126 + lumBuf[iD + 1] * 0.7152 + lumBuf[iD + 2] * 0.0722) * INV_255
+        const scale = bumpAmp * 1.8
+        const rx = nx - (lumR - lumL) * scale
+        const ry = ny + (lumD - lumU) * scale
+        const rz = nz > 0.12 ? nz : 0.12
+        const nLen = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1
+        nx = rx / nLen
+        ny = ry / nLen
+        nz = rz / nLen
       }
 
-      const roughness = Math.max(0.08, Math.min(0.96, scalarAt(options.roughness, x, y, 0.55)))
-      const metallic = clamp01(scalarAt(options.metallic, x, y, 0))
+      let roughness = 0.55
+      if (roughData) {
+        const ri = (ryRow + (x < roughW ? x : roughW - 1)) * 4
+        const rv = (roughData[ri] * 0.2126 + roughData[ri + 1] * 0.7152 + roughData[ri + 2] * 0.0722) * INV_255
+        roughness = rv < 0.08 ? 0.08 : rv > 0.96 ? 0.96 : rv
+      }
+      let metallic = 0
+      if (metalData) {
+        const mi = (myRow + (x < metalW ? x : metalW - 1)) * 4
+        const mv = (metalData[mi] * 0.2126 + metalData[mi + 1] * 0.7152 + metalData[mi + 2] * 0.0722) * INV_255
+        metallic = mv < 0 ? 0 : mv > 1 ? 1 : mv
+      }
 
       const dx = (lightX - px) * aspect
       const dy = -(lightY - py)
       const dz = (lightZ + depthValue) * Z_SCALE
-      const dist = Math.max(1e-4, Math.hypot(dx, dy, dz))
-      const lx = dx / dist
-      const ly = dy / dist
-      const lz = dz / dist
-      const halfView = normalize3(lx, ly, lz + 1)
+      let dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
+      if (dist < 1e-4) dist = 1e-4
+      const invDist = 1 / dist
+      const lx = dx * invDist
+      const ly = dy * invDist
+      const lz = dz * invDist
+      const hLen = Math.sqrt(lx * lx + ly * ly + (lz + 1) * (lz + 1)) || 1
+      const hx = lx / hLen
+      const hy = ly / hLen
+      const hz = (lz + 1) / hLen
 
       const distAtten = 1 / (1 + dist * dist * 0.65)
       let spotFactor = 1
       if (spotRadius > 0.01) {
-        const radial = Math.hypot((px - lightX) * aspect, py - lightY)
-        spotFactor = 1 - smoothstep(spotRadius * 0.45, spotRadius, radial)
+        const sdx = (px - lightX) * aspect
+        const sdy = py - lightY
+        const radial = Math.sqrt(sdx * sdx + sdy * sdy)
+        spotFactor = 1 - smoothstepFast(spotInner, invSpotSpan, radial)
       }
 
-      // 轻量屏幕空间光线步进阴影（CPU 路径用 14 步 + 天空衰减，兼顾精度与速度）
       let shadow = 1
-      if (shadowStrength > 0.001) {
-        const skyFade = 1 - smoothstep(0.58, 0.82, depthValue)
+      if (useShadow) {
+        const skyFade = 1 - smoothstepFast(0.58, 1 / 0.24, depthValue)
         const dxyX = lightX - px
         const dxyY = lightY - py
-        const dist2D = Math.hypot(dxyX, dxyY)
+        const dist2D = Math.sqrt(dxyX * dxyX + dxyY * dxyY)
         if (skyFade > 0.01 && dist2D > 0.004) {
-          const steps = 14
-          const stepScale = Math.min(dist2D, 0.14) / dist2D
+          const stepScale = (dist2D < 0.14 ? dist2D : 0.14) / dist2D
           const startZ = -depthValue * Z_SCALE
-          const targetZ = lightZ * Z_SCALE
-          const slopeBias = 0.015 + (1 - Math.max(normal.z, 0)) * 0.018
-          const thickness = 0.095
+          const deltaZ = targetZ - startZ
+          const slopeBias = 0.015 + (1 - (nz > 0 ? nz : 0)) * 0.018
           let vis = 1
-          for (let i = 1; i <= steps; i += 1) {
-            const frac = (i - 0.5) / steps
+          for (let i = 1; i <= 14; i += 1) {
+            const frac = (i - 0.5) * (1 / 14)
             const t = frac * stepScale
             const su = px + dxyX * t
             const sv = py + dxyY * t
             if (su < 0 || su > 1 || sv < 0 || sv > 1) break
-            const rayZ = startZ + (targetZ - startZ) * t
-            const sceneZ = -depthSample(su, sv) * Z_SCALE
-            const pen = sceneZ - rayZ
-            if (pen > slopeBias && pen < thickness) {
-              const edgeFade = 1 - smoothstep(thickness * 0.5, thickness, pen)
-              const occ = smoothstep(slopeBias, slopeBias + 0.025, pen) * edgeFade
-              vis = Math.min(vis, 1 - occ * mix(0.82, 0.3, frac))
+            const rayZ = startZ + deltaZ * t
+            const sx = su * wM1
+            const sy = sv * hM1
+            const x0 = sx | 0
+            const y0 = sy | 0
+            const x1 = x0 < wM1 ? x0 + 1 : wM1
+            const y1 = y0 < hM1 ? y0 + 1 : hM1
+            const wx = sx - x0
+            const wy = sy - y0
+            const r0 = y0 * width
+            const r1 = y1 * width
+            const d0 = fieldData[r0 + x0] * (1 - wx) + fieldData[r0 + x1] * wx
+            const d1 = fieldData[r1 + x0] * (1 - wx) + fieldData[r1 + x1] * wx
+            let sampled = d0 * (1 - wy) + d1 * wy
+            if (sampled < 0) sampled = 0
+            else if (sampled > 1) sampled = 1
+            const pen = -sampled * Z_SCALE - rayZ
+            if (pen > slopeBias && pen < 0.095) {
+              const edgeFade = 1 - smoothstepFast(0.0475, 1 / 0.0475, pen)
+              const occ = smoothstepFast(slopeBias, 40, pen) * edgeFade
+              const cand = 1 - occ * (0.82 - 0.52 * frac)
+              if (cand < vis) vis = cand
             }
           }
-          shadow = mix(1, Math.max(0.22, Math.min(1, vis)), shadowStrength * skyFade)
+          const clampedVis = vis < 0.22 ? 0.22 : vis > 1 ? 1 : vis
+          shadow = 1 + (clampedVis - 1) * (shadowStrength * skyFade)
         }
       }
 
-      const rawNdl = normal.x * lx + normal.y * ly + normal.z * lz
-      const ndl = clamp01((rawNdl + 0.2) / 1.2)
-      const ndv = Math.max(0.05, normal.z)
-      const ndh = Math.max(0, normal.x * halfView.x + normal.y * halfView.y + normal.z * halfView.z)
-      const hdv = Math.max(0, halfView.z)
-      const fresnelWeight = Math.pow(clamp01(1 - hdv), 5)
-      const f0r = mix(0.04, ar, metallic)
-      const f0g = mix(0.04, ag, metallic)
-      const f0b = mix(0.04, ab, metallic)
+      const rawNdl = nx * lx + ny * ly + nz * lz
+      let ndl = (rawNdl + 0.2) * (1 / 1.2)
+      if (ndl < 0) ndl = 0
+      else if (ndl > 1) ndl = 1
+      const ndv = nz > 0.05 ? nz : 0.05
+      const rawNdh = nx * hx + ny * hy + nz * hz
+      const ndh = rawNdh > 0 ? rawNdh : 0
+      const hdv = hz > 0 ? hz : 0
+      const oneMinusHdv = hdv < 1 ? 1 - hdv : 0
+      const omh2 = oneMinusHdv * oneMinusHdv
+      const fresnelWeight = omh2 * omh2 * oneMinusHdv
+      const f0r = 0.04 + (ar - 0.04) * metallic
+      const f0g = 0.04 + (ag - 0.04) * metallic
+      const f0b = 0.04 + (ab - 0.04) * metallic
       const fr = f0r + (1 - f0r) * fresnelWeight
       const fg = f0g + (1 - f0g) * fresnelWeight
       const fb = f0b + (1 - f0b) * fresnelWeight
-      const specTerm = (ggxDistribution(ndh, roughness) * smithGeometry(ndv, Math.max(0.05, rawNdl), roughness))
-        / Math.max(4 * ndv * Math.max(rawNdl, 0.08), 0.08)
-        * Math.max(0, rawNdl)
-        * (hasPbrNormal || options.metallic?.data || options.roughness?.data ? 1 : 0.5)
+
+      const a = roughness * roughness
+      const a2 = a * a
+      const ggxDenom = ndh * ndh * (a2 - 1) + 1
+      const ggx = a2 / Math.max(Math.PI * ggxDenom * ggxDenom, 1e-5)
+      const rPlus1 = roughness + 1
+      const k = (rPlus1 * rPlus1) * 0.125
+      const ndlGeo = rawNdl > 0.05 ? rawNdl : 0.05
+      const smith = (ndv / (ndv * (1 - k) + k)) * (ndlGeo / (ndlGeo * (1 - k) + k))
+      const ndlPos = rawNdl > 0 ? rawNdl : 0
+      const denomSpec = 4 * ndv * (rawNdl > 0.08 ? rawNdl : 0.08)
+      const specTerm = (ggx * smith) / (denomSpec > 0.08 ? denomSpec : 0.08) * ndlPos * specScale
 
       const keyGain = intensity * distAtten * spotFactor * shadow
-      const kDr = (1 - fr) * (1 - metallic)
-      const kDg = (1 - fg) * (1 - metallic)
-      const kDb = (1 - fb) * (1 - metallic)
+      const invMetal = 1 - metallic
+      const kDr = (1 - fr) * invMetal
+      const kDg = (1 - fg) * invMetal
+      const kDb = (1 - fb) * invMetal
 
-      const lightLen2D = Math.hypot(lx, ly) || 1
-      const normLen2D = Math.hypot(normal.x, normal.y)
-      const rimAlign = normLen2D > 1e-4
-        ? clamp01(((normal.x / normLen2D) * (lx / lightLen2D) + (normal.y / normLen2D) * (ly / lightLen2D)) * 0.5 + 0.5)
-        : 0.5
-      const fresnelRim = Math.pow(1 - Math.max(0, normal.z), 2.5) * (1 - cliff * 0.9)
-      const rimScale = hasPbrNormal ? 0.9 : 0.45
+      const lightLen2D = Math.sqrt(lx * lx + ly * ly) || 1
+      const normLen2D = Math.sqrt(nx * nx + ny * ny)
+      let rimAlign = 0.5
+      if (normLen2D > 1e-4) {
+        const ra = ((nx / normLen2D) * (lx / lightLen2D) + (ny / normLen2D) * (ly / lightLen2D)) * 0.5 + 0.5
+        rimAlign = ra < 0 ? 0 : ra > 1 ? 1 : ra
+      }
+      const rimBase = 1 - (nz > 0 ? nz : 0)
+      const fresnelRim = rimBase * rimBase * Math.sqrt(rimBase) * (1 - cliff * 0.9)
       const rimAmount = rim * rimScale * fresnelRim * (0.25 + 0.75 * rimAlign) * (0.45 + 0.55 * shadow)
 
       const ambientTerm = perceptualAmbient * (0.9 + depthValue * 0.15)
       const srcLum = sr * 0.2126 + sg * 0.7152 + sb * 0.0722
-      const srcMax = Math.max(sr, sg, sb)
-      const srcSat = (srcMax - Math.min(sr, sg, sb)) / Math.max(srcMax, 1e-4)
-      const emissiveMask = smoothstep(0.68, 0.96, srcLum) * smoothstep(0.22, 0.6, srcSat) * 0.75
+      const srcMax = sr > sg ? (sr > sb ? sr : sb) : (sg > sb ? sg : sb)
+      const srcMin = sr < sg ? (sr < sb ? sr : sb) : (sg < sb ? sg : sb)
+      const srcSat = (srcMax - srcMin) / (srcMax > 1e-4 ? srcMax : 1e-4)
+      const emissiveMask = smoothstepFast(0.68, 1 / 0.28, srcLum) * smoothstepFast(0.22, 1 / 0.38, srcSat) * 0.75
 
       const linR = (kDr * ar * ndl + fr * specTerm) * keyLinR * keyGain
-        + ar * (ambientTerm + rimAmount * keyLinR) + srgbToLin(sr) * emissiveMask
+        + ar * (ambientTerm + rimAmount * keyLinR) + SRGB_TO_LIN_LUT[srByte] * emissiveMask
       const linG = (kDg * ag * ndl + fg * specTerm) * keyLinG * keyGain
-        + ag * (ambientTerm + rimAmount * keyLinG) + srgbToLin(sg) * emissiveMask
+        + ag * (ambientTerm + rimAmount * keyLinG) + SRGB_TO_LIN_LUT[sgByte] * emissiveMask
       const linB = (kDb * ab * ndl + fb * specTerm) * keyLinB * keyGain
-        + ab * (ambientTerm + rimAmount * keyLinB) + srgbToLin(sb) * emissiveMask
+        + ab * (ambientTerm + rimAmount * keyLinB) + SRGB_TO_LIN_LUT[sbByte] * emissiveMask
 
-      out[index] = Math.round(clamp01(linToSrgb(filmic(linR))) * 255)
-      out[index + 1] = Math.round(clamp01(linToSrgb(filmic(linG))) * 255)
-      out[index + 2] = Math.round(clamp01(linToSrgb(filmic(linB))) * 255)
+      out[index] = linToSrgbByte(linR)
+      out[index + 1] = linToSrgbByte(linG)
+      out[index + 2] = linToSrgbByte(linB)
       out[index + 3] = source[index + 3] ?? 255
     }
   }

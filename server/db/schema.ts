@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 
-export const WORKSPACE_DB_SCHEMA_VERSION = 1
+export const WORKSPACE_DB_SCHEMA_VERSION = 2
 
 const CLOUD_SYNC_PATTERNS = [
   /(?:^|[\\/])onedrive(?:\s*-\s*[^\\/]+)?(?:[\\/]|$)/i,
@@ -96,6 +96,26 @@ CREATE INDEX IF NOT EXISTS idx_works_preset_created
 CREATE INDEX IF NOT EXISTS idx_works_job
   ON works (job_id);
 
+CREATE VIRTUAL TABLE IF NOT EXISTS works_fts USING fts5(
+  prompt,
+  content='works',
+  content_rowid='rowid',
+  tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS works_ai AFTER INSERT ON works BEGIN
+  INSERT INTO works_fts(rowid, prompt) VALUES (new.rowid, new.prompt);
+END;
+
+CREATE TRIGGER IF NOT EXISTS works_ad AFTER DELETE ON works BEGIN
+  INSERT INTO works_fts(works_fts, rowid, prompt) VALUES('delete', old.rowid, old.prompt);
+END;
+
+CREATE TRIGGER IF NOT EXISTS works_au AFTER UPDATE OF prompt ON works BEGIN
+  INSERT INTO works_fts(works_fts, rowid, prompt) VALUES('delete', old.rowid, old.prompt);
+  INSERT INTO works_fts(rowid, prompt) VALUES (new.rowid, new.prompt);
+END;
+
 CREATE TABLE IF NOT EXISTS lineage_edges (
   parent_work_id TEXT NOT NULL,
   child_work_id TEXT NOT NULL,
@@ -106,6 +126,9 @@ CREATE TABLE IF NOT EXISTS lineage_edges (
 
 CREATE INDEX IF NOT EXISTS idx_lineage_child
   ON lineage_edges (child_work_id);
+
+CREATE INDEX IF NOT EXISTS idx_lineage_parent_created
+  ON lineage_edges (parent_work_id, created_at ASC);
 
 CREATE TABLE IF NOT EXISTS collections (
   id TEXT PRIMARY KEY,
@@ -124,6 +147,9 @@ CREATE TABLE IF NOT EXISTS collection_works (
 
 CREATE INDEX IF NOT EXISTS idx_collection_works_path
   ON collection_works (work_path);
+
+CREATE INDEX IF NOT EXISTS idx_collection_works_col_added
+  ON collection_works (collection_id, added_at ASC, work_path);
 
 CREATE TABLE IF NOT EXISTS chat_threads (
   id TEXT PRIMARY KEY,

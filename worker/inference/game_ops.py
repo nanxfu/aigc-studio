@@ -184,25 +184,40 @@ def slice_sprite_sheet(
 
 def analyze_seamless_tile(img, *, threshold: float = 12.0) -> dict:
     """量化评估图像四边平铺接缝误差（左右边 / 上下边 RGB 平均绝对差 MAE）。"""
-    rgb = img.convert("RGB")
-    w, h = rgb.size
+    w, h = img.size
     if w < 2 or h < 2:
         raise ValueError("图像尺寸至少为 2x2")
 
-    px = rgb.load()
-    h_diff = 0.0
-    for y in range(h):
-        l_r, l_g, l_b = px[0, y]
-        r_r, r_g, r_b = px[w - 1, y]
-        h_diff += abs(l_r - r_r) + abs(l_g - r_g) + abs(l_b - r_b)
-    h_mae = h_diff / (h * 3)
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
 
-    v_diff = 0.0
-    for x in range(w):
-        t_r, t_g, t_b = px[x, 0]
-        b_r, b_g, b_b = px[x, h - 1]
-        v_diff += abs(t_r - b_r) + abs(t_g - b_g) + abs(t_b - b_b)
-    v_mae = v_diff / (w * 3)
+    if np is not None:
+        # 先裁取四条 1px 边界再转 RGB，避免对整张 2K/4K RGBA 图做全量通道转换
+        left_col = np.asarray(img.crop((0, 0, 1, h)).convert("RGB"), dtype=np.int16)
+        right_col = np.asarray(img.crop((w - 1, 0, w, h)).convert("RGB"), dtype=np.int16)
+        top_row = np.asarray(img.crop((0, 0, w, 1)).convert("RGB"), dtype=np.int16)
+        bot_row = np.asarray(img.crop((0, h - 1, w, h)).convert("RGB"), dtype=np.int16)
+        h_mae = float(np.abs(left_col - right_col).mean())
+        v_mae = float(np.abs(top_row - bot_row).mean())
+    else:
+        rgb = img.convert("RGB")
+        px = rgb.load()
+        assert px is not None
+        h_diff = 0.0
+        for y in range(h):
+            l_r, l_g, l_b = px[0, y]
+            r_r, r_g, r_b = px[w - 1, y]
+            h_diff += abs(l_r - r_r) + abs(l_g - r_g) + abs(l_b - r_b)
+        h_mae = h_diff / (h * 3)
+
+        v_diff = 0.0
+        for x in range(w):
+            t_r, t_g, t_b = px[x, 0]
+            b_r, b_g, b_b = px[x, h - 1]
+            v_diff += abs(t_r - b_r) + abs(t_g - b_g) + abs(t_b - b_b)
+        v_mae = v_diff / (w * 3)
 
     max_mae = max(h_mae, v_mae)
     return {
@@ -231,7 +246,7 @@ def make_tile_preview_2x2(img, *, max_side: int = 1024):
 
 
 def blend_seamless_edges(img, *, border_ratio: float = 0.1):
-    """纯 CPU 兜底：通过半格平移 + 余弦交叉渐隐消除显式接缝。"""
+    """纯 CPU 兜底：通过半格平移 + 余弦交叉渐隐消除显式接缝（优先 NumPy 向量化）。"""
     from PIL import Image
 
     if not (0.02 <= border_ratio <= 0.45):
@@ -243,7 +258,58 @@ def blend_seamless_edges(img, *, border_ratio: float = 0.1):
     band_x = max(2, int(w * border_ratio))
     band_y = max(2, int(h * border_ratio))
 
-    # 水平和垂直各滚动半张图，使原本的四边接缝落到图像中心十字区域
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+
+    if np is not None:
+        # 零拷贝 uint8 视图 + 仅对中心十字带（weight > 0）做局部 float32 融合，省去整图 64MB×N 内存分配
+        arr_u8 = np.asarray(rgba)
+        cy = h - half_y
+        cx = w - half_x
+        out = np.roll(arr_u8, shift=(cy, cx), axis=(0, 1))
+
+        dy = np.abs(np.arange(h, dtype=np.float32) - cy)
+        wy_1d = np.where(
+            dy < band_y,
+            0.5 * (1.0 + np.cos(np.pi * np.minimum(1.0, dy / band_y))),
+            0.0,
+        ).astype(np.float32)
+        dx = np.abs(np.arange(w, dtype=np.float32) - cx)
+        wx_1d = np.where(
+            dx < band_x,
+            0.5 * (1.0 + np.cos(np.pi * np.minimum(1.0, dx / band_x))),
+            0.0,
+        ).astype(np.float32)
+
+        y0 = max(0, cy - band_y + 1)
+        y1 = min(h, cy + band_y)
+        x0 = max(0, cx - band_x + 1)
+        x1 = min(w, cx + band_x)
+
+        # 1) 水平十字带 [y0:y1, :]（覆盖中心交叉区，取 max(wy, wx)）
+        if y1 > y0:
+            w_h = np.maximum(wy_1d[y0:y1, None], wx_1d[None, :])[..., None]
+            src_h = arr_u8[y0:y1].astype(np.float32)
+            dst_h = out[y0:y1].astype(np.float32)
+            out[y0:y1] = np.rint(dst_h + (src_h - dst_h) * w_h).clip(0, 255).astype(np.uint8)
+
+        # 2) 垂直十字带上下两段（排除已处理的 [y0:y1]，此时 wy == 0，权重仅为 wx）
+        if x1 > x0:
+            w_v = wx_1d[None, x0:x1, None]
+            if y0 > 0:
+                src_top = arr_u8[:y0, x0:x1].astype(np.float32)
+                dst_top = out[:y0, x0:x1].astype(np.float32)
+                out[:y0, x0:x1] = np.rint(dst_top + (src_top - dst_top) * w_v).clip(0, 255).astype(np.uint8)
+            if y1 < h:
+                src_bot = arr_u8[y1:, x0:x1].astype(np.float32)
+                dst_bot = out[y1:, x0:x1].astype(np.float32)
+                out[y1:, x0:x1] = np.rint(dst_bot + (src_bot - dst_bot) * w_v).clip(0, 255).astype(np.uint8)
+
+        return Image.fromarray(out, mode="RGBA")
+
+    # 无 NumPy 环境兜底：纯 PIL 实现
     rolled = Image.new("RGBA", (w, h))
     rolled.paste(rgba.crop((half_x, half_y, w, h)), (0, 0))
     rolled.paste(rgba.crop((0, half_y, half_x, h)), (w - half_x, 0))
@@ -256,7 +322,6 @@ def blend_seamless_edges(img, *, border_ratio: float = 0.1):
     dst = cast(Any, rolled.load())
     assert src is not None and dst is not None
 
-    # 沿中心十字带按余弦权重融合原图中心平滑纹理，消除生硬接缝
     for y in range(h):
         dy = abs(y - (h - half_y))
         wy = 0.5 * (1.0 + math.cos(math.pi * min(1.0, dy / band_y))) if dy < band_y else 0.0

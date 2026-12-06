@@ -145,31 +145,97 @@ function weightOf(segment) {
   return Number.isFinite(value) ? value : null
 }
 
-/** 编辑距离（限制在 2 以内提前退出），用于拼写建议。 */
-function editDistance(a, b, limit = 2) {
+// 复用的单行 DP 缓冲（Ukkonen 带状剪枝用），避免热循环堆分配。
+const DP_PREV = new Uint8Array(128)
+const DP_CURR = new Uint8Array(128)
+const MYERS_PEQ = new Uint32Array(128)
+
+/** 编辑距离（限制在 limit 以内提前退出）：短 ASCII 走 Myers 位并行，其余走零分配带状滚动数组。 */
+export function editDistance(a, b, limit = 2) {
   const left = String(a)
   const right = String(b)
-  if (Math.abs(left.length - right.length) > limit) return limit + 1
-  let previous = Array.from({ length: right.length + 1 }, (_, i) => i)
-  for (let i = 1; i <= left.length; i += 1) {
-    const current = [i]
-    let best = i
-    for (let j = 1; j <= right.length; j += 1) {
-      const cost = left[i - 1] === right[j - 1] ? 0 : 1
-      const value = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost)
-      current.push(value)
-      if (value < best) best = value
+  const m = left.length
+  const n = right.length
+  if (m === 0) return n <= limit ? n : limit + 1
+  if (n === 0) return m <= limit ? m : limit + 1
+  if (m - n > limit || n - m > limit) return limit + 1
+  if (left === right) return 0
+
+  // Myers 位并行算法（模式长 <= 31 且纯 ASCII，零堆分配，O(n) 位运算）
+  if (m <= 31) {
+    let ascii = true
+    for (let i = 0; i < m; i += 1) {
+      if (left.charCodeAt(i) >= 128) {
+        ascii = false
+        break
+      }
     }
-    if (best > limit) return limit + 1
-    previous = current
+    if (ascii) {
+      for (let i = 0; i < m; i += 1) {
+        MYERS_PEQ[left.charCodeAt(i)] |= 1 << i
+      }
+      let pv = (1 << m) - 1
+      let mv = 0
+      let score = m
+      const highBit = 1 << (m - 1)
+      for (let j = 0; j < n; j += 1) {
+        const ch = right.charCodeAt(j)
+        const eq = ch < 128 ? MYERS_PEQ[ch] : 0
+        const xv = eq | mv
+        const xh = (((eq & pv) + pv) ^ pv) | eq
+        let ph = mv | ~(xh | pv)
+        let mh = pv & xh
+        if (ph & highBit) score += 1
+        else if (mh & highBit) score -= 1
+        ph = (ph << 1) | 1
+        mh <<= 1
+        pv = mh | ~(xv | ph)
+        mv = ph & xv
+      }
+      for (let i = 0; i < m; i += 1) {
+        MYERS_PEQ[left.charCodeAt(i)] = 0
+      }
+      return score <= limit ? score : limit + 1
+    }
   }
-  return previous[right.length]
+
+  // Ukkonen 对角线带状剪枝 + 复用 Uint8Array 滚动行
+  const prev = n + 1 <= DP_PREV.length ? DP_PREV : new Uint8Array(n + 1)
+  const curr = n + 1 <= DP_CURR.length ? DP_CURR : new Uint8Array(n + 1)
+  const inf = limit + 1
+  for (let j = 0; j <= n; j += 1) prev[j] = j
+  for (let i = 1; i <= m; i += 1) {
+    const jStart = Math.max(1, i - limit)
+    const jEnd = Math.min(n, i + limit)
+    curr[0] = i
+    if (jStart > 1) curr[jStart - 1] = inf
+    let best = i <= limit ? i : inf
+    const lc = left.charCodeAt(i - 1)
+    for (let j = jStart; j <= jEnd; j += 1) {
+      const cost = lc === right.charCodeAt(j - 1) ? 0 : 1
+      const del = prev[j] + 1
+      const ins = curr[j - 1] + 1
+      const sub = prev[j - 1] + cost
+      const val = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub)
+      curr[j] = val
+      if (val < best) best = val
+    }
+    if (jEnd < n) curr[jEnd + 1] = inf
+    if (best > limit) return inf
+    for (let j = jStart - 1; j <= jEnd; j += 1) prev[j] = curr[j]
+    prev[0] = curr[0]
+  }
+  return prev[n] <= limit ? prev[n] : inf
 }
 
-/** 近似拼写候选：只在同前缀桶里找，避免 30k 全表扫描。 */
+/** 近似拼写候选：优先走词库内置 SymSpell 索引，无内置方法时回落前缀桶扫描。 */
 export function typoSuggestion(index, key) {
-  if (!index || typeof index.search !== 'function' || key.length < 4) return null
-  // 取 3 字符前缀：2 字符前缀会捞回太多同桶标签，真正的近邻容易被挤出候选窗。
+  if (!index || key.length < 4) return null
+  if (typeof index.suggestTypo === 'function') {
+    return index.suggestTypo(key, 2)
+  }
+  if (typeof index.search !== 'function') return null
+  // 兼容自定义 mock index
   const candidates = index.search(key.slice(0, 3), { limit: 80, minScore: 0 })
   let best = null
   for (const item of candidates) {

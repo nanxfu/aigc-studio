@@ -28,18 +28,52 @@ export function parseClipBpe(raw) {
     throw new Error(`CLIP BPE 词表长度不匹配：${tokens.length} vs ${raw.n}`)
   }
   const encoder = new Map()
-  for (let i = 0; i < tokens.length; i += 1) encoder.set(tokens[i], i)
+  const asciiBase = new Int32Array(128).fill(-1)
+  const asciiEnd = new Int32Array(128).fill(-1)
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]
+    encoder.set(tok, i)
+    if (tok.length === 1) {
+      const code = tok.charCodeAt(0)
+      if (code < 128) asciiBase[code] = i
+    } else if (tok.length === 5 && tok.endsWith('</w>')) {
+      const code = tok.charCodeAt(0)
+      if (code < 128) asciiEnd[code] = i
+    }
+  }
   // merges 每项形如 `"a b"`（子词间一个空格），项之间用 \u001f 分隔；
   // 不能用空白重新切分，否则 `Ġ` 这类含空格的项会被拆坏。
   const ranks = new Map()
+  // 开放寻址定长 TypedArray 哈希表（131072 槽，负载因子 ~37%），避免 V8 Map 对 >2^30 整数分配 HeapNumber。
+  // pairKeys 存 ((idA << 16) | idB) + 1（0 表示空槽）；pairVals 存 ((rank << 16) | mergedId) >>> 0。
+  const tableSize = 131072
+  const tableMask = tableSize - 1
+  const pairKeys = new Uint32Array(tableSize)
+  const pairVals = new Uint32Array(tableSize)
   const merges = String(raw.merges ?? '').split('\u001f')
   for (let i = 0; i < merges.length; i += 1) {
     const pair = merges[i]
-    if (pair) ranks.set(pair, i)
+    if (!pair) continue
+    ranks.set(pair, i)
+    const sp = pair.indexOf(' ')
+    if (sp > 0) {
+      const left = pair.slice(0, sp)
+      const right = pair.slice(sp + 1)
+      const idA = encoder.get(left)
+      const idB = encoder.get(right)
+      const mergedId = encoder.get(left + right)
+      if (idA !== undefined && idB !== undefined && mergedId !== undefined) {
+        const key = (((idA << 16) | idB) + 1) >>> 0
+        let slot = (Math.imul(key, 2654435761) >>> 15) & tableMask
+        while (pairKeys[slot] !== 0) slot = (slot + 1) & tableMask
+        pairKeys[slot] = key
+        pairVals[slot] = ((i << 16) | mergedId) >>> 0
+      }
+    }
   }
   const startId = encoder.get('<|startoftext|>') ?? 49406
   const endId = encoder.get('<|endoftext|>') ?? 49407
-  return { encoder, ranks, startId, endId }
+  return { encoder, ranks, pairKeys, pairVals, tableMask, asciiBase, asciiEnd, startId, endId }
 }
 
 /** 懒加载并缓存（浏览器 / 测试环境都只解析一次）。 */
@@ -62,19 +96,34 @@ export function loadClipBpe(raw) {
  * 注意：这里保留**真实的空格字符**，不是 `Ġ`。词表里只有 `Ġ` 这一个
  * 转义 token，其余词条都是普通字符；把空格换成 `Ġ` 会让 `Ġwoman` 永不合并不出来。
  */
+const PRESPLIT_RE = /'s|'t|'re|'ve|'m|'ll|'d|[\p{L}]+|[\p{N}]|[^\s\p{L}\p{N}]+/gu
+
+// 复用的静态双链表缓冲区，单线程同步执行内零堆分配。
+let bpeCap = 64
+let bpeSym = new Int32Array(bpeCap)
+let bpePrev = new Int32Array(bpeCap)
+let bpeNext = new Int32Array(bpeCap)
+let bpeAlive = new Uint8Array(bpeCap)
+
+function ensureBpeScratch(n) {
+  if (n <= bpeCap) return
+  let cap = bpeCap
+  while (cap < n) cap *= 2
+  bpeCap = cap
+  bpeSym = new Int32Array(cap)
+  bpePrev = new Int32Array(cap)
+  bpeNext = new Int32Array(cap)
+  bpeAlive = new Uint8Array(cap)
+}
+
 export function presplit(text) {
   const words = []
   const normalized = String(text ?? '').toLowerCase()
-  // 与 CLIP 正则 `'s|'t|'re|'ve|'m|'ll|'d|[\p{L}]+|[\p{N}]|[^\s\p{L}\p{N}]+` 对齐
-  const pattern = /'s|'t|'re|'ve|'m|'ll|'d|[\p{L}]+|[\p{N}]|[^\s\p{L}\p{N}]+/gu
-  let lastEnd = 0
-  for (const match of normalized.matchAll(pattern)) {
-    const gap = normalized.slice(lastEnd, match.index)
-    // CLIP 的词表不含空格开头项：空白只是分隔符，词形本身不带前缀，
-    // 词尾统一由 `bpe()` 追加 `</w>`（官方 `_tokenize` 的结果即 `word</w>`）。
-    void gap
+  PRESPLIT_RE.lastIndex = 0
+  let match = PRESPLIT_RE.exec(normalized)
+  while (match !== null) {
     words.push(match[0])
-    lastEnd = match.index + match[0].length
+    match = PRESPLIT_RE.exec(normalized)
   }
   return words
 }
@@ -118,13 +167,126 @@ export function bpe(token, ranks) {
  * @param {{ encoder: Map<string, number>, ranks: Map<string, number>, startId: number, endId: number }} bpeData
  * @param {string} text
  */
+function encodeWordFast(word, bpeData, ids) {
+  const { encoder, pairKeys, pairVals, tableMask, asciiBase, asciiEnd, endId } = bpeData
+  // 快路径：纯 BMP/ASCII 字符直接按 codeUnit 映射，含代理对时退回码点遍历。
+  let n = 0
+  const len = word.length
+  let hasSurrogate = false
+  for (let i = 0; i < len; i += 1) {
+    const c = word.charCodeAt(i)
+    if (c >= 0xd800 && c <= 0xdfff) {
+      hasSurrogate = true
+      break
+    }
+  }
+  if (!hasSurrogate) {
+    if (len === 0) return
+    if (len === 1) {
+      const c = word.charCodeAt(0)
+      const id = c < 128 ? asciiEnd[c] : (encoder.get(`${word}</w>`) ?? -1)
+      ids.push(id >= 0 ? id : endId)
+      return
+    }
+    ensureBpeScratch(len)
+    n = len
+    const last = len - 1
+    for (let i = 0; i < len; i += 1) {
+      const c = word.charCodeAt(i)
+      let id
+      if (i === last) {
+        id = c < 128 ? asciiEnd[c] : (encoder.get(`${word[i]}</w>`) ?? -1)
+      } else {
+        id = c < 128 ? asciiBase[c] : (encoder.get(word[i]) ?? -1)
+      }
+      bpeSym[i] = id
+      bpePrev[i] = i - 1
+      bpeNext[i] = i + 1 < len ? i + 1 : -1
+      bpeAlive[i] = 1
+    }
+  } else {
+    const chars = [...word]
+    n = chars.length
+    if (n === 0) return
+    if (n === 1) {
+      const id = encoder.get(`${chars[0]}</w>`)
+      ids.push(id ?? endId)
+      return
+    }
+    ensureBpeScratch(n)
+    const last = n - 1
+    for (let i = 0; i < n; i += 1) {
+      const id = encoder.get(i === last ? `${chars[i]}</w>` : chars[i])
+      bpeSym[i] = id ?? -1
+      bpePrev[i] = i - 1
+      bpeNext[i] = i + 1 < n ? i + 1 : -1
+      bpeAlive[i] = 1
+    }
+  }
+
+  // 静态双链表合并：开放寻址 Uint32Array 查表（零 HeapNumber / 零字符串拼接）
+  let active = n
+  while (active > 1) {
+    let bestPos = -1
+    let bestRank = 0x7fffffff
+    let bestMerged = -1
+    for (let i = 0; i !== -1; i = bpeNext[i]) {
+      const j = bpeNext[i]
+      if (j === -1) break
+      const idA = bpeSym[i]
+      const idB = bpeSym[j]
+      if (idA < 0 || idB < 0) continue
+      const key = (((idA << 16) | idB) + 1) >>> 0
+      let slot = (Math.imul(key, 2654435761) >>> 15) & tableMask
+      let k = pairKeys[slot]
+      while (k !== 0 && k !== key) {
+        slot = (slot + 1) & tableMask
+        k = pairKeys[slot]
+      }
+      if (k === key) {
+        const packed = pairVals[slot]
+        const rank = packed >>> 16
+        if (rank < bestRank) {
+          bestRank = rank
+          bestPos = i
+          bestMerged = packed & 0xffff
+        }
+      }
+    }
+    if (bestPos === -1) break
+    const right = bpeNext[bestPos]
+    const after = bpeNext[right]
+    bpeSym[bestPos] = bestMerged
+    bpeNext[bestPos] = after
+    if (after !== -1) bpePrev[after] = bestPos
+    bpeAlive[right] = 0
+    active -= 1
+  }
+
+  for (let i = 0; i !== -1; i = bpeNext[i]) {
+    const id = bpeSym[i]
+    ids.push(id >= 0 ? id : endId)
+  }
+}
+
 export function encodeClip(bpeData, text) {
   const ids = [bpeData.startId]
-  for (const word of presplit(text)) {
-    for (const piece of bpe(word, bpeData.ranks)) {
-      const id = bpeData.encoder.get(piece)
-      // 未知片段（极罕见）退回字节级未知 token，不让整句失配。
-      ids.push(id ?? bpeData.encoder.get('<|endoftext|>') ?? 49407)
+  const normalized = String(text ?? '').toLowerCase()
+  PRESPLIT_RE.lastIndex = 0
+  if (bpeData.pairKeys) {
+    let match = PRESPLIT_RE.exec(normalized)
+    while (match !== null) {
+      encodeWordFast(match[0], bpeData, ids)
+      match = PRESPLIT_RE.exec(normalized)
+    }
+  } else {
+    let match = PRESPLIT_RE.exec(normalized)
+    while (match !== null) {
+      for (const piece of bpe(match[0], bpeData.ranks)) {
+        const id = bpeData.encoder.get(piece)
+        ids.push(id ?? bpeData.encoder.get('<|endoftext|>') ?? 49407)
+      }
+      match = PRESPLIT_RE.exec(normalized)
     }
   }
   ids.push(bpeData.endId)

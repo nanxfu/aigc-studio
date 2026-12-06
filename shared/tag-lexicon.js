@@ -46,6 +46,111 @@ const MATCH_WEIGHT = Object.freeze({
   wordPrefix: 0.58,
 })
 
+const MATCH_NAMES = [
+  'exact',
+  'zhExact',
+  'alias',
+  'prefix',
+  'zhPrefix',
+  'pinyin',
+  'contains',
+  'zhContains',
+  'aliasPrefix',
+  'word',
+  'wordPrefix',
+]
+const MATCH_CODE = Object.freeze(Object.fromEntries(MATCH_NAMES.map((name, i) => [name, i])))
+const MATCH_WEIGHT_ARR = Float32Array.from(MATCH_NAMES, (name) => MATCH_WEIGHT[name])
+
+const MYERS_PEQ = new Uint32Array(128)
+const DP_PREV = new Uint8Array(128)
+const DP_CURR = new Uint8Array(128)
+
+/** Myers 位并行 / Ukkonen 带状编辑距离（零堆分配），供 SymSpell 校验使用。 */
+function editDistanceFast(left, right, limit = 2) {
+  const m = left.length
+  const n = right.length
+  if (m === 0) return n <= limit ? n : limit + 1
+  if (n === 0) return m <= limit ? m : limit + 1
+  if (m - n > limit || n - m > limit) return limit + 1
+  if (left === right) return 0
+  if (m <= 31) {
+    let ascii = true
+    for (let i = 0; i < m; i += 1) {
+      if (left.charCodeAt(i) >= 128) {
+        ascii = false
+        break
+      }
+    }
+    if (ascii) {
+      for (let i = 0; i < m; i += 1) MYERS_PEQ[left.charCodeAt(i)] |= 1 << i
+      let pv = (1 << m) - 1
+      let mv = 0
+      let score = m
+      const highBit = 1 << (m - 1)
+      for (let j = 0; j < n; j += 1) {
+        const ch = right.charCodeAt(j)
+        const eq = ch < 128 ? MYERS_PEQ[ch] : 0
+        const xv = eq | mv
+        const xh = (((eq & pv) + pv) ^ pv) | eq
+        let ph = mv | ~(xh | pv)
+        let mh = pv & xh
+        if (ph & highBit) score += 1
+        else if (mh & highBit) score -= 1
+        ph = (ph << 1) | 1
+        mh <<= 1
+        pv = mh | ~(xv | ph)
+        mv = ph & xv
+      }
+      for (let i = 0; i < m; i += 1) MYERS_PEQ[left.charCodeAt(i)] = 0
+      return score <= limit ? score : limit + 1
+    }
+  }
+  const prev = n + 1 <= DP_PREV.length ? DP_PREV : new Uint8Array(n + 1)
+  const curr = n + 1 <= DP_CURR.length ? DP_CURR : new Uint8Array(n + 1)
+  const inf = limit + 1
+  for (let j = 0; j <= n; j += 1) prev[j] = j
+  for (let i = 1; i <= m; i += 1) {
+    const jStart = Math.max(1, i - limit)
+    const jEnd = Math.min(n, i + limit)
+    curr[0] = i
+    if (jStart > 1) curr[jStart - 1] = inf
+    let best = i <= limit ? i : inf
+    const lc = left.charCodeAt(i - 1)
+    for (let j = jStart; j <= jEnd; j += 1) {
+      const cost = lc === right.charCodeAt(j - 1) ? 0 : 1
+      const del = prev[j] + 1
+      const ins = curr[j - 1] + 1
+      const sub = prev[j - 1] + cost
+      const val = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub
+      curr[j] = val
+      if (val < best) best = val
+    }
+    if (jEnd < n) curr[jEnd + 1] = inf
+    if (best > limit) return inf
+    for (let j = jStart - 1; j <= jEnd; j += 1) prev[j] = curr[j]
+    prev[0] = curr[0]
+  }
+  return prev[n] <= limit ? prev[n] : inf
+}
+
+/** 将数组/Map 桶按 counts[id] 降序固化为紧凑 Uint32Array（去重）。 */
+function packSortedIdBuckets(rawMap, counts) {
+  const packed = new Map()
+  for (const [k, list] of rawMap) {
+    if (list.length > 1) {
+      list.sort((a, b) => counts[b] - counts[a])
+      let write = 1
+      for (let i = 1; i < list.length; i += 1) {
+        if (list[i] !== list[write - 1]) list[write++] = list[i]
+      }
+      list.length = write
+    }
+    packed.set(k, Uint32Array.from(list))
+  }
+  return packed
+}
+
 /** 标签归一：小写、空白与下划线/连字符统一成下划线。 */
 export function normalizeTagKey(raw) {
   return String(raw ?? '')
@@ -144,10 +249,12 @@ export function createTagIndex(input = {}) {
 
   const entries = []
   const byTag = new Map()
-  const byZh = new Map()
-  const byPinyin = new Map()
-  const byAlias = new Map()
-  const byWord = new Map()
+  const byTagId = new Map()
+  const byZhRaw = new Map()
+  const byPinyinRaw = new Map()
+  const byAliasRaw = new Map()
+  const byWordRaw = new Map()
+  const zhBigramRaw = new Map()
   const sortedKeys = []
   const sortedZhKeys = []
   const sortedPinyinKeys = []
@@ -165,50 +272,118 @@ export function createTagIndex(input = {}) {
         : 0
     entry.affinity = affinity
     entry.weak = weak.has(entry.tag)
+    const id = entries.length
     entries.push(entry)
     byTag.set(entry.tag, entry)
+    byTagId.set(entry.tag, id)
     sortedKeys.push(entry.tag)
+
     for (const value of entry.zh) {
       const key = String(value).trim()
       if (!key) continue
-      const list = byZh.get(key)
-      if (list) list.push(entry)
+      const list = byZhRaw.get(key)
+      if (list) list.push(id)
       else {
-        byZh.set(key, [entry])
+        byZhRaw.set(key, [id])
         sortedZhKeys.push(key)
+      }
+      // 中文 2-gram 倒排桶：用于 O(1) 中缀查词，消灭全表 sortedZhKeys.includes()
+      if (key.length >= 2) {
+        for (let i = 0; i < key.length - 1; i += 1) {
+          const bg = key.slice(i, i + 2)
+          const bucket = zhBigramRaw.get(bg)
+          if (bucket) bucket.push(id)
+          else zhBigramRaw.set(bg, [id])
+        }
       }
       const keys = pinyinKeysOf(key, pinyinMap)
       if (keys) {
         for (const candidate of [keys.initials, keys.full]) {
-          const bucket = byPinyin.get(candidate)
-          if (bucket) bucket.push(entry)
+          const bucket = byPinyinRaw.get(candidate)
+          if (bucket) bucket.push(id)
           else {
-            byPinyin.set(candidate, [entry])
+            byPinyinRaw.set(candidate, [id])
             sortedPinyinKeys.push(candidate)
           }
         }
       }
     }
-    // 英文短语（摄影词 / 自然语言标签）里的词也建索引：`light` 应能命中 `rim light`。
-    // 记录词位置：首位词（`light_smile`）只是前缀命中，非首位（`rim_light`）才是完整词命中。
+
     const words = entry.tag.split('_')
-    for (const [position, word] of words.entries()) {
+    for (let position = 0; position < words.length; position += 1) {
+      const word = words[position]
       if (word.length < 3) continue
-      const list = byWord.get(word)
-      if (list) list.push({ entry, position })
+      // 低 1 位存是否首位词（position === 0 ? 1 : 0），高 31 位存 id
+      const packed = (id << 1) | (position === 0 ? 1 : 0)
+      const list = byWordRaw.get(word)
+      if (list) list.push(packed)
       else {
-        byWord.set(word, [{ entry, position }])
+        byWordRaw.set(word, [packed])
         sortedWords.push(word)
       }
     }
+
     for (const alias of entry.aliases) {
-      const list = byAlias.get(alias)
-      if (list) list.push(entry)
+      const list = byAliasRaw.get(alias)
+      if (list) list.push(id)
       else {
-        byAlias.set(alias, [entry])
+        byAliasRaw.set(alias, [id])
         sortedAliasKeys.push(alias)
       }
     }
+  }
+
+  // SoA 扁平数组存储
+  const total = entries.length
+  const tags = new Array(total)
+  const counts = new Uint32Array(total)
+  const cats = new Uint8Array(total)
+  const anchors = new Uint8Array(total)
+  const weakFlags = new Uint8Array(total)
+  const popScores = new Float32Array(total)
+  const affinities = new Float32Array(total)
+  for (let i = 0; i < total; i += 1) {
+    const e = entries[i]
+    tags[i] = e.tag
+    counts[i] = e.count > 0 ? e.count : 0
+    cats[i] = e.cat
+    anchors[i] = e.anchor === 'photo' ? 1 : e.anchor === 'video' ? 2 : 0
+    weakFlags[i] = e.weak ? 1 : 0
+    popScores[i] = popularityScore(e.count) * 0.35
+    affinities[i] = e.affinity
+  }
+
+  // 全部倒排桶按 counts 降序预排并固化为紧凑 Uint32Array
+  const byZh = packSortedIdBuckets(byZhRaw, counts)
+  const byPinyin = packSortedIdBuckets(byPinyinRaw, counts)
+  const byAlias = packSortedIdBuckets(byAliasRaw, counts)
+  const zhBigrams = packSortedIdBuckets(zhBigramRaw, counts)
+  let enTrigrams = null
+  function ensureEnTrigrams() {
+    if (enTrigrams) return enTrigrams
+    const rawMap = new Map()
+    const order = new Uint32Array(total)
+    for (let i = 0; i < total; i += 1) order[i] = i
+    order.sort((a, b) => counts[b] - counts[a])
+    for (let idx = 0; idx < total; idx += 1) {
+      const id = order[idx]
+      const tagStr = tags[id]
+      if (tagStr.length < 3) continue
+      for (let i = 0; i <= tagStr.length - 3; i += 1) {
+        const tg = tagStr.slice(i, i + 3)
+        let arr = rawMap.get(tg)
+        if (!arr) rawMap.set(tg, [id])
+        else if (arr.length < 256 && arr[arr.length - 1] !== id) arr.push(id)
+      }
+    }
+    enTrigrams = new Map()
+    for (const [k, arr] of rawMap) enTrigrams.set(k, Uint32Array.from(arr))
+    return enTrigrams
+  }
+  const byWord = new Map()
+  for (const [word, list] of byWordRaw) {
+    if (list.length > 1) list.sort((a, b) => counts[b >>> 1] - counts[a >>> 1])
+    byWord.set(word, Uint32Array.from(list))
   }
 
   sortedKeys.sort()
@@ -216,6 +391,18 @@ export function createTagIndex(input = {}) {
   sortedPinyinKeys.sort()
   sortedAliasKeys.sort()
   sortedWords.sort()
+  // 排序后的英文键直接映射到 tagId，避免热循环内重复 byTag.get()
+  const sortedKeyIds = new Uint32Array(sortedKeys.length)
+  for (let i = 0; i < sortedKeys.length; i += 1) {
+    sortedKeyIds[i] = byTagId.get(sortedKeys[i])
+  }
+
+  // 预分配查询去重与命中缓冲（彻底消除每次 search 的 new Map()）
+  const visitedStamp = new Uint32Array(total)
+  const hitScore = new Float32Array(total)
+  const hitMatch = new Uint8Array(total)
+  const hitIds = new Int32Array(Math.max(64, Math.min(total, 4096)))
+  let queryStamp = 0
 
   /** 严格前缀区间：返回 [start, end)。 */
   function rangeOf(keys, prefix) {
@@ -232,12 +419,6 @@ export function createTagIndex(input = {}) {
     return [start, end]
   }
 
-  const prefixRange = (prefix) => rangeOf(sortedKeys, prefix)
-
-  function scoreOf(entry, match) {
-    return MATCH_WEIGHT[match] + popularityScore(entry.count) * 0.35 + entry.affinity * 0.55
-  }
-
   /**
    * 词库内查找（用于质检 / 悬浮释义）。
    * @param {string} raw
@@ -246,21 +427,132 @@ export function createTagIndex(input = {}) {
   function lookup(raw) {
     const key = normalizeTagKey(raw)
     if (!key) return null
-    // 别名优先：`sailor_uniform` 同时也被上游登记成一个真实标签（语义是「水手」），
-    // 但社区几乎只用它指水手服。规范主词必须先于同名原词命中。
     const aliased = byAlias.get(key)
-    if (aliased && aliased.length > 0) return { entry: bestOf(aliased), match: 'alias' }
-    const exact = byTag.get(key)
-    if (exact) return { entry: exact, match: 'exact' }
+    if (aliased && aliased.length > 0) return { entry: entries[aliased[0]], match: 'alias' }
+    const exactId = byTagId.get(key)
+    if (exactId !== undefined) return { entry: entries[exactId], match: 'exact' }
     const zh = byZh.get(String(raw ?? '').trim())
-    if (zh && zh.length > 0) return { entry: bestOf(zh), match: 'zhExact' }
+    if (zh && zh.length > 0) return { entry: entries[zh[0]], match: 'zhExact' }
     return null
   }
 
-  function bestOf(list) {
-    let best = list[0]
-    for (const item of list) if (item.count > best.count) best = item
-    return best
+  // SymSpell 对称删除索引（静态数据结构，首次 suggestTypo 时按需构建一次）
+  let symDeletes = null
+  const symSeenStamp = new Uint32Array(total)
+  let symStamp = 0
+
+  function ensureSymSpell() {
+    if (symDeletes) return symDeletes
+    const rawDel = new Map()
+    const pushDel = (delKey, id) => {
+      let arr = rawDel.get(delKey)
+      if (!arr) {
+        rawDel.set(delKey, [id])
+      } else if (arr.length < 6 && arr[arr.length - 1] !== id) {
+        arr.push(id)
+      }
+    }
+    // 按热度降序插入，保证每个 delete 桶天然保留 Top-6 高频词
+    const order = new Uint32Array(total)
+    for (let i = 0; i < total; i += 1) order[i] = i
+    order.sort((a, b) => counts[b] - counts[a])
+    const max2Del = total <= 2000 ? total : Math.min(total, 4000)
+    for (let idx = 0; idx < total; idx += 1) {
+      const id = order[idx]
+      const tag = tags[id]
+      const len = tag.length
+      if (len < 4 || len > 24) continue
+      const do2 = idx < max2Del && len <= 18
+      for (let i = 0; i < len; i += 1) {
+        const d1 = tag.slice(0, i) + tag.slice(i + 1)
+        pushDel(d1, id)
+        if (do2) {
+          for (let j = i; j < d1.length; j += 1) {
+            pushDel(d1.slice(0, j) + d1.slice(j + 1), id)
+          }
+        }
+      }
+    }
+    symDeletes = new Map()
+    for (const [k, arr] of rawDel) {
+      symDeletes.set(k, Uint32Array.from(arr))
+    }
+    return symDeletes
+  }
+
+  /** SymSpell + Myers 位并行拼写纠错：O(1) 哈希命中，零 search 排序开销。 */
+  function suggestTypo(rawKey, maxDist = 2) {
+    const key = String(rawKey ?? '')
+    const len = key.length
+    if (len < 4 || total === 0) return null
+    const dict = ensureSymSpell()
+    symStamp += 1
+    if (symStamp === 0xffffffff) {
+      symSeenStamp.fill(0)
+      symStamp = 1
+    }
+    const stamp = symStamp
+    let bestId = -1
+    let bestScore = -1
+
+    const testBucket = (bucket) => {
+      if (!bucket) return
+      for (let k = 0; k < bucket.length; k += 1) {
+        const id = bucket[k]
+        if (symSeenStamp[id] === stamp) continue
+        symSeenStamp[id] = stamp
+        const cand = tags[id]
+        if (cand === key) continue
+        const dist = editDistanceFast(key, cand, maxDist)
+        if (dist > maxDist) continue
+        const cnt = counts[id]
+        const score = (3 - dist) * 1000 + (cnt > 0 ? Math.log10(cnt) : 0)
+        if (score > bestScore) {
+          bestScore = score
+          bestId = id
+        }
+      }
+    }
+
+    // 1) 先跑 1-delete 通道：若已找到编辑距离为 1 的近邻（bestScore >= 2000），直接返回，跳过 O(L^2) 2-delete
+    testBucket(dict.get(key))
+    const d1List = maxDist >= 2 && len <= 22 ? new Array(len) : null
+    for (let i = 0; i < len; i += 1) {
+      const d1 = key.slice(0, i) + key.slice(i + 1)
+      if (d1List) d1List[i] = d1
+      const exact1 = byTagId.get(d1)
+      if (exact1 !== undefined && symSeenStamp[exact1] !== stamp) {
+        symSeenStamp[exact1] = stamp
+        const cnt = counts[exact1]
+        const score = 2000 + (cnt > 0 ? Math.log10(cnt) : 0)
+        if (score > bestScore) {
+          bestScore = score
+          bestId = exact1
+        }
+      }
+      testBucket(dict.get(d1))
+    }
+    if (bestScore < 2000 && d1List) {
+      for (let i = 0; i < len; i += 1) {
+        const d1 = d1List[i]
+        for (let j = i; j < d1.length; j += 1) {
+          const d2 = d1.slice(0, j) + d1.slice(j + 1)
+          const exact2 = byTagId.get(d2)
+          if (exact2 !== undefined && symSeenStamp[exact2] !== stamp) {
+            symSeenStamp[exact2] = stamp
+            const cnt = counts[exact2]
+            const score = 1000 + (cnt > 0 ? Math.log10(cnt) : 0)
+            if (score > bestScore) {
+              bestScore = score
+              bestId = exact2
+            }
+          }
+          testBucket(dict.get(d2))
+        }
+      }
+    }
+    if (bestId < 0) return null
+    return { tag: tags[bestId], zh: entries[bestId].zh, score: bestScore }
   }
 
   /**
@@ -278,21 +570,35 @@ export function createTagIndex(input = {}) {
    */
   function search(query, options = {}) {
     const raw = String(query ?? '').trim()
-    if (!raw) return []
+    if (!raw || total === 0) return []
     const limit =
       Number.isFinite(options.limit) && options.limit > 0
         ? Math.min(50, Math.floor(options.limit))
         : 12
     const minScore = Number.isFinite(options.minScore) ? options.minScore : 0
-    const hits = new Map()
 
-    function add(entry, match) {
-      const score = scoreOf(entry, match)
-      const existing = hits.get(entry.tag)
-      if (!existing || score > existing.score) {
-        hits.set(entry.tag, { entry, match, score })
-      } else if (existing.match !== match) {
-        existing.match = match
+    queryStamp += 1
+    if (queryStamp === 0xffffffff) {
+      visitedStamp.fill(0)
+      queryStamp = 1
+    }
+    const stamp = queryStamp
+    let hitCount = 0
+    const maxHits = hitIds.length
+
+    function addId(id, matchCode) {
+      const score = MATCH_WEIGHT_ARR[matchCode] + popScores[id] + affinities[id] * 0.55
+      if (visitedStamp[id] !== stamp) {
+        if (hitCount >= maxHits) return
+        visitedStamp[id] = stamp
+        hitScore[id] = score
+        hitMatch[id] = matchCode
+        hitIds[hitCount++] = id
+      } else if (score > hitScore[id]) {
+        hitScore[id] = score
+        hitMatch[id] = matchCode
+      } else if (hitMatch[id] !== matchCode) {
+        hitMatch[id] = matchCode
       }
     }
 
@@ -300,36 +606,57 @@ export function createTagIndex(input = {}) {
     const cjk = isCjkText(raw)
 
     if (key) {
-      const exact = byTag.get(key)
-      if (exact) add(exact, 'exact')
+      const exactId = byTagId.get(key)
+      if (exactId !== undefined) addId(exactId, MATCH_CODE.exact)
       const aliased = byAlias.get(key)
-      if (aliased) for (const entry of aliased) add(entry, 'alias')
+      if (aliased) {
+        for (let i = 0; i < aliased.length; i += 1) addId(aliased[i], MATCH_CODE.alias)
+      }
       if (!cjk && key.length >= 2) {
-        const [start, end] = prefixRange(key)
-        for (let i = start; i < end && i < start + 400; i += 1) {
-          add(byTag.get(sortedKeys[i]), 'prefix')
+        const [start, end] = rangeOf(sortedKeys, key)
+        const stop = end < start + 400 ? end : start + 400
+        for (let i = start; i < stop; i += 1) {
+          addId(sortedKeyIds[i], MATCH_CODE.prefix)
         }
       }
       if (!cjk && key.length >= 3) {
-        // 词级命中：`light` 命中 `rim_light` / `soft_light`，而不只是以 light 开头的标签。
         const wordHits = byWord.get(key)
         if (wordHits) {
-          for (const hit of wordHits.slice(0, 40))
-            add(hit.entry, hit.position === 0 ? 'wordPrefix' : 'word')
-        }
-        if (hits.size < 4) {
-          const [start, end] = rangeOf(sortedWords, key)
-          for (let i = start; i < end && i < start + 200; i += 1) {
-            for (const hit of byWord.get(sortedWords[i]).slice(0, 8)) add(hit.entry, 'wordPrefix')
+          const stop = wordHits.length < 40 ? wordHits.length : 40
+          for (let i = 0; i < stop; i += 1) {
+            const p = wordHits[i]
+            addId(p >>> 1, (p & 1) === 1 ? MATCH_CODE.wordPrefix : MATCH_CODE.word)
           }
         }
-        // 子串匹配只在仍然没有结果时兜底（`lightbulb` → `light_bulb`），避免噪音。
-        if (hits.size === 0) {
-          let scanned = 0
-          for (const tag of sortedKeys) {
-            if (scanned >= 3000) break
-            scanned += 1
-            if (tag.includes(key)) add(byTag.get(tag), 'contains')
+        if (hitCount < 4) {
+          const [start, end] = rangeOf(sortedWords, key)
+          const stop = end < start + 200 ? end : start + 200
+          for (let i = start; i < stop; i += 1) {
+            const list = byWord.get(sortedWords[i])
+            const lStop = list.length < 8 ? list.length : 8
+            for (let j = 0; j < lStop; j += 1) addId(list[j] >>> 1, MATCH_CODE.wordPrefix)
+          }
+        }
+        // 子串兜底：走 3-gram 最短倒排桶（桶内已按热度降序），消灭全表 3000 次 .includes()
+        if (hitCount === 0) {
+          const triMap = ensureEnTrigrams()
+          let shortest = null
+          for (let i = 0; i <= key.length - 3; i += 1) {
+            const bucket = triMap.get(key.slice(i, i + 3))
+            if (!bucket) {
+              shortest = null
+              break
+            }
+            if (!shortest || bucket.length < shortest.length) shortest = bucket
+          }
+          if (shortest) {
+            for (let i = 0; i < shortest.length; i += 1) {
+              const id = shortest[i]
+              if (tags[id].includes(key)) {
+                addId(id, MATCH_CODE.contains)
+                if (hitCount >= 64) break
+              }
+            }
           }
         }
       }
@@ -337,42 +664,69 @@ export function createTagIndex(input = {}) {
 
     if (cjk) {
       const zhExact = byZh.get(raw)
-      if (zhExact) for (const entry of zhExact) add(entry, 'zhExact')
+      if (zhExact) {
+        for (let i = 0; i < zhExact.length; i += 1) addId(zhExact[i], MATCH_CODE.zhExact)
+      }
       const [zhStart, zhEnd] = rangeOf(sortedZhKeys, raw)
       for (let i = zhStart; i < zhEnd; i += 1) {
         const word = sortedZhKeys[i]
         if (word === raw) continue
-        for (const entry of byZh.get(word).slice(0, 6)) add(entry, 'zhPrefix')
+        const list = byZh.get(word)
+        const lStop = list.length < 6 ? list.length : 6
+        for (let j = 0; j < lStop; j += 1) addId(list[j], MATCH_CODE.zhPrefix)
       }
-      // 词中匹配只在前缀命中很少时兜底（如「水手」→「日式水手服」），避免每次全表扫描。
-      if (hits.size < 6 && raw.length >= 2) {
-        for (const word of sortedZhKeys) {
-          if (word.includes(raw) && !word.startsWith(raw)) {
-            for (const entry of byZh.get(word).slice(0, 3)) add(entry, 'zhContains')
+      // 中文词中匹配：走 2-gram 最短倒排桶（桶内已按热度降序），消灭全表 sortedZhKeys 扫描
+      if (hitCount < 6 && raw.length >= 2) {
+        let shortest = null
+        for (let i = 0; i < raw.length - 1; i += 1) {
+          const bucket = zhBigrams.get(raw.slice(i, i + 2))
+          if (!bucket) {
+            shortest = null
+            break
+          }
+          if (!shortest || bucket.length < shortest.length) shortest = bucket
+        }
+        if (shortest) {
+          let added = 0
+          for (let i = 0; i < shortest.length; i += 1) {
+            const id = shortest[i]
+            if (visitedStamp[id] === stamp) continue
+            const zhList = entries[id].zh
+            let matched = false
+            for (let z = 0; z < zhList.length; z += 1) {
+              if (zhList[z].includes(raw)) {
+                matched = true
+                break
+              }
+            }
+            if (matched) {
+              addId(id, MATCH_CODE.zhContains)
+              added += 1
+              if (added >= 64) break
+            }
           }
         }
       }
     } else if (/^[a-z]+$/.test(key)) {
-      // 拼音：`hs` → 黑丝，`heisi` → 黑丝。只走前缀，避免全表扫描。
       const [pyStart, pyEnd] = rangeOf(sortedPinyinKeys, key)
       for (let i = pyStart; i < pyEnd; i += 1) {
         const word = sortedPinyinKeys[i]
-        // 首字母命中只给无向热度分；全拼命中才视为强匹配，避免 `hs` 把
-        // 「黑色过膝袜 / 汗水 / 画师名」这类词一起顶上来。
-        const weight = word === key ? 0.86 : key.length <= 2 ? 0 : 0.66
-        if (weight === 0) continue
-        for (const entry of byPinyin.get(word).slice(0, 6))
-          add(entry, weight === 0.86 ? 'zhExact' : 'pinyin')
+        const isExact = word === key
+        if (!isExact && key.length <= 2) continue
+        const list = byPinyin.get(word)
+        const lStop = list.length < 6 ? list.length : 6
+        const mCode = isExact ? MATCH_CODE.zhExact : MATCH_CODE.pinyin
+        for (let j = 0; j < lStop; j += 1) addId(list[j], mCode)
       }
       const [alStart, alEnd] = rangeOf(sortedAliasKeys, key)
       for (let i = alStart; i < alEnd; i += 1) {
-        for (const entry of byAlias.get(sortedAliasKeys[i]).slice(0, 4)) add(entry, 'aliasPrefix')
+        const list = byAlias.get(sortedAliasKeys[i])
+        const lStop = list.length < 4 ? list.length : 4
+        for (let j = 0; j < lStop; j += 1) addId(list[j], MATCH_CODE.aliasPrefix)
       }
     }
 
     const style = options.style === 'danbooru' || options.style === 'natural' ? options.style : ''
-    // 单次查询可覆盖模型亲和度（L3 随模型切换，不重建索引）；
-    // 未传时沿用建索引时的默认亲和度。
     const override = options.affinity && typeof options.affinity === 'object' ? options.affinity : null
     const strongOverride = override && override.strong && typeof override.strong === 'object'
       ? override.strong
@@ -381,43 +735,99 @@ export function createTagIndex(input = {}) {
       ? new Set(override.weak.map((value) => normalizeTagKey(value)).filter(Boolean))
       : null
 
-    const results = []
-    for (const hit of hits.values()) {
-      let score = hit.score
-      const entryAffinity = strongOverride
-        ? Number(strongOverride[hit.entry.tag] ?? strongOverride[hit.entry.tag.replace(/_/g, ' ')]) || 0
-        : hit.entry.affinity
-      const entryWeak = weakOverride ? weakOverride.has(hit.entry.tag) : hit.entry.weak
-      // 建索引时的亲和度已经加进 `hit.score`，覆盖时先把旧值扣掉再加新值。
+    // 定长 K 二叉小顶堆维护 Top-K（O(M log K)），比较器用纯 ASCII/UTF-16 字典序替代 localeCompare
+    const heapIds = new Int32Array(limit)
+    const heapScores = new Float64Array(limit)
+    const heapAffs = new Float32Array(limit)
+    const heapWeaks = new Uint8Array(limit)
+    let heapSize = 0
+
+    // a 比 b 更差（应排在小顶堆顶）返回 true
+    const isWorse = (idA, scoreA, idB, scoreB) => {
+      if (scoreA !== scoreB) return scoreA < scoreB
+      const cA = counts[idA]
+      const cB = counts[idB]
+      if (cA !== cB) return cA < cB
+      return tags[idA] > tags[idB]
+    }
+
+    for (let i = 0; i < hitCount; i += 1) {
+      const id = hitIds[i]
+      let score = hitScore[id]
+      let entryAffinity = affinities[id]
       if (strongOverride) {
-        score -= hit.entry.affinity * 0.55
-        score += entryAffinity * 0.55
+        const tag = tags[id]
+        entryAffinity = Number(strongOverride[tag] ?? strongOverride[tag.replace(/_/g, ' ')]) || 0
+        score = score - affinities[id] * 0.55 + entryAffinity * 0.55
       }
+      const entryWeak = weakOverride ? (weakOverride.has(tags[id]) ? 1 : 0) : weakFlags[id]
       if (style === 'natural') {
-        // 写实模型：摄影词加权，二次元元标签降权（不隐藏，用户仍可能想用）。
-        if (hit.entry.anchor === 'photo') score += 0.3
-        else if (hit.entry.anchor === 'video') score += 0.22
-        else if (hit.entry.cat === TAG_CATEGORY.photo || hit.entry.cat === TAG_CATEGORY.video)
-          score += 0.12
-        if (hit.entry.cat === TAG_CATEGORY.meta) score -= 0.18
+        const anc = anchors[id]
+        if (anc === 1) score += 0.3
+        else if (anc === 2) score += 0.22
+        else if (cats[id] === TAG_CATEGORY.photo || cats[id] === TAG_CATEGORY.video) score += 0.12
+        if (cats[id] === TAG_CATEGORY.meta) score -= 0.18
       } else if (style === 'danbooru') {
-        if (hit.entry.anchor) score -= 0.05
+        if (anchors[id] !== 0) score -= 0.05
       }
       if (entryWeak) score -= 0.25
       if (score < minScore) continue
-      results.push({
-        tag: hit.entry.tag,
-        zh: hit.entry.zh,
-        cat: hit.entry.cat,
-        count: hit.entry.count,
-        match: hit.match,
-        score: Math.round(score * 1000) / 1000,
-        affinity: entryAffinity,
-        weak: entryWeak,
-      })
+      const rounded = Math.round(score * 1000) / 1000
+
+      if (heapSize < limit) {
+        let pos = heapSize++
+        heapIds[pos] = id
+        heapScores[pos] = rounded
+        heapAffs[pos] = entryAffinity
+        heapWeaks[pos] = entryWeak
+        while (pos > 0) {
+          const parent = (pos - 1) >> 1
+          if (!isWorse(heapIds[pos], heapScores[pos], heapIds[parent], heapScores[parent])) break
+          const tid = heapIds[parent]; const ts = heapScores[parent]; const ta = heapAffs[parent]; const tw = heapWeaks[parent]
+          heapIds[parent] = heapIds[pos]; heapScores[parent] = heapScores[pos]; heapAffs[parent] = heapAffs[pos]; heapWeaks[parent] = heapWeaks[pos]
+          heapIds[pos] = tid; heapScores[pos] = ts; heapAffs[pos] = ta; heapWeaks[pos] = tw
+          pos = parent
+        }
+      } else if (isWorse(heapIds[0], heapScores[0], id, rounded)) {
+        heapIds[0] = id
+        heapScores[0] = rounded
+        heapAffs[0] = entryAffinity
+        heapWeaks[0] = entryWeak
+        let pos = 0
+        while (true) {
+          const left = (pos << 1) + 1
+          if (left >= heapSize) break
+          const right = left + 1
+          let smallest = left
+          if (right < heapSize && isWorse(heapIds[right], heapScores[right], heapIds[left], heapScores[left])) {
+            smallest = right
+          }
+          if (!isWorse(heapIds[smallest], heapScores[smallest], heapIds[pos], heapScores[pos])) break
+          const tid = heapIds[pos]; const ts = heapScores[pos]; const ta = heapAffs[pos]; const tw = heapWeaks[pos]
+          heapIds[pos] = heapIds[smallest]; heapScores[pos] = heapScores[smallest]; heapAffs[pos] = heapAffs[smallest]; heapWeaks[pos] = heapWeaks[smallest]
+          heapIds[smallest] = tid; heapScores[smallest] = ts; heapAffs[smallest] = ta; heapWeaks[smallest] = tw
+          pos = smallest
+        }
+      }
     }
-    results.sort((a, b) => b.score - a.score || b.count - a.count || a.tag.localeCompare(b.tag))
-    return results.slice(0, limit)
+
+    const results = new Array(heapSize)
+    for (let i = 0; i < heapSize; i += 1) {
+      const id = heapIds[i]
+      const entry = entries[id]
+      results[i] = {
+        tag: entry.tag,
+        zh: entry.zh,
+        cat: entry.cat,
+        count: entry.count,
+        match: MATCH_NAMES[hitMatch[id]],
+        score: heapScores[i],
+        affinity: heapAffs[i],
+        weak: heapWeaks[i] === 1,
+      }
+    }
+    results.sort((a, b) => b.score - a.score || b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0))
+    return results
   }
 
   /** 供悬浮释义：返回主译名与分类。 */
@@ -435,7 +845,7 @@ export function createTagIndex(input = {}) {
     }
   }
 
-  return { size: entries.length, search, lookup, describe, byTag, pinyinMap }
+  return { size: entries.length, search, lookup, describe, suggestTypo, byTag, pinyinMap }
 }
 
 export { foldLatin, popularityScore }
