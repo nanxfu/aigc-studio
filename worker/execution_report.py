@@ -81,7 +81,8 @@ def execution_report_of_spec(spec: dict | None, *, plan: dict | None = None, eng
     backend = "cuda" if isinstance(device, str) and device.startswith("cuda") else "cpu"
     runtime = plan.get("runtime")
     runtime = runtime if isinstance(runtime, dict) else {}
-    option = runtime.get("options") if isinstance(runtime.get("options"), dict) else {}
+    raw_option = runtime.get("options")
+    option: dict = raw_option if isinstance(raw_option, dict) else {}
     offload = option.get("cpuOffload")
     if offload is None:
         offload = spec.get("cpuOffload")

@@ -202,7 +202,7 @@
 - 顺手归档 `docs/` 中过时的旧时代文档（更新 `PRODUCT.md`、`ARCHITECTURE.md`、`SPEC.md`、`ROADMAP.md`）。
 
 #### Wave 3 验收门禁（Exit Gate — 进行中）
-- [ ] `worker/daemon.py`（原 3,516 行 → 现 ~2,885 行）彻底拆解与 `tools/gen-contract-json.mjs` 淘汰。（已完成单源 `protocol/schema.json` + 双端生成器 `tools/gen-protocol.ts` → `shared/protocol.generated.ts` + `worker/protocol_models.py` 懒加载 Pydantic v2 模型并纳入 `contract:check` 与 `worker/transport/http_server.py` 前置校验；已抽离 `worker/bootstrap_env.py`、`worker/runtime_context.py`、`worker/memory.py`、`worker/pipeline_cache.py`、`worker/workshop_runner.py`；已打通 `worker-connection.js` + `GuidanceCard.jsx` 协议 v2→v3 升级引导卡；`test/protocol-v3.mjs` 3/3 + Ruff + 856 Worker 单测 + `npm run dist` 全绿）
+- [ ] `worker/daemon.py`（原 3,516 行 → 现 ~2,980 行）彻底拆解与 `tools/gen-contract-json.mjs` 淘汰。（已完成单源 `protocol/schema.json` + 双端生成器 `tools/gen-protocol.ts` → `shared/protocol.generated.ts` + `worker/protocol_models.py` 懒加载 Pydantic v2 模型并纳入 `contract:check` 与 `worker/transport/http_server.py` 前置校验；已抽离 `worker/bootstrap_env.py`、`worker/runtime_context.py`、`worker/memory.py`、`worker/pipeline_cache.py`、`worker/workshop_runner.py`、`worker/rendezvous.py`、`worker/upscale_runner.py`；16 个核心 `worker/` 模块（含 `daemon.py`）`ty` 静态检查已归零；已打通 `worker-connection.js` + `GuidanceCard.jsx` 协议 v2→v3 升级引导卡；`test/protocol-v3.mjs` 3/3 + Ruff + 856 Worker 单测 + `npm run dist` 全绿）
 - [ ] `npm run check`、`npm run lint:py`、`npm run typecheck:py`、`npm run worker:check` 全绿。
 - [ ] Kaggle / Colab / 私有 Worker / 本地 GPU 四端真机冒烟全绿。
 - [ ] Windows `v0.20.0` → `v0.23.0` 覆盖升级实测通过，切 `v0.23.0` 正式发版。

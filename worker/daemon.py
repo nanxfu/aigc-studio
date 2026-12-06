@@ -434,62 +434,28 @@ def apply_hf_token() -> bool:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def ntfy_publish(payload: dict, label: str) -> bool:
-    """发布一条 JSON 字符串到 ntfy topic。
+from worker.rendezvous import (  # noqa: E402
+    ntfy_publish as _ntfy_publish_impl,
+    write_endpoint_file as _write_endpoint_file_impl,
+)
 
-    关键：Content-Type 必须是 text/plain。ntfy 对 application/json 会走"发布指令"
-    （publish directives）解析路径，普通 JSON 会被判成非法指令而失败（已实测）。
-    """
-    topic = CONFIG.ntfy_topic
-    if not topic:
-        log(f"[ntfy] 未配置 topic，跳过 {label} 发布")
-        return False
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    url = f"{CONFIG.ntfy_server}/{urllib.parse.quote(topic)}"
-    for attempt in range(1, 4):
-        try:
-            request = urllib.request.Request(
-                url,
-                data=body,
-                method="POST",
-                headers={
-                    "Content-Type": "text/plain",
-                    "User-Agent": f"imagen-daemon/{protocol_version()}",
-                },
-            )
-            with urllib.request.urlopen(request, timeout=15) as response:
-                response.read()
-            log(f"[ntfy] {label} 已发布（{len(body)} 字节）")
-            return True
-        except Exception as exc:
-            log(f"[ntfy] {label} 第 {attempt} 次发布失败：{type(exc).__name__}: {exc}")
-            time.sleep(2 * attempt)
-    log(f"[ntfy] {label} 发布最终失败，Host 侧需要靠超时兜底")
-    return False
+
+def ntfy_publish(payload: dict, label: str) -> bool:
+    """发布一条 JSON 字符串到 ntfy topic（Content-Type 必须为 text/plain）。"""
+    return _ntfy_publish_impl(
+        payload,
+        label,
+        topic=CONFIG.ntfy_topic,
+        server=CONFIG.ntfy_server,
+        protocol_version_fn=protocol_version,
+        log_fn=log,
+        sleep_fn=time.sleep,
+    )
 
 
 def write_endpoint_file(payload: dict) -> bool:
-    """Colab 会合：把 ready/error 事件原子写入 Host 指定文件，不依赖 ntfy。
-
-    ntfy 在 Colab 场景不适用（topic 为空），Host 通过 Jupyter Contents 读这个文件
-    拿到 cloudflared 地址；写入失败只记日志，不影响 daemon 正常服务。
-    """
-    path = CONFIG.endpoint_file
-    if not path:
-        return False
-    try:
-        directory = os.path.dirname(path)
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        temp = f"{path}.tmp"
-        with open(temp, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False)
-        os.replace(temp, path)
-        log(f"[endpoint] 已写入 {path}")
-        return True
-    except Exception as exc:  # noqa: BLE001 - 落盘失败不能拖垮启动
-        log(f"[endpoint] 写入失败：{type(exc).__name__}: {exc}")
-        return False
+    """Colab 会合：把 ready/error 事件原子写入 Host 指定文件，不依赖 ntfy。"""
+    return _write_endpoint_file_impl(payload, path=CONFIG.endpoint_file, log_fn=log)
 
 
 def publish_ready() -> None:
@@ -1307,7 +1273,9 @@ def ensure_control_pipeline():
         target_device = getattr(base_unet, "device", None) or getattr(base_pipe, "device", None)
         if target_device is not None and getattr(target_device, "type", None) != "meta":
             try:
-                controlnet = controlnet.to(device=target_device, dtype=dtype)
+                to_fn = getattr(controlnet, "to", None)
+                if callable(to_fn):
+                    controlnet = to_fn(device=target_device, dtype=dtype)
             except Exception as exc:
                 if _is_oom(exc):
                     raise
@@ -1637,10 +1605,10 @@ def run_task(  # noqa: ANN001
         call_kwargs = {
             "prompt": task["prompt"],
             "control_image": [control_image],
-            "control_mode": [int(control_mode)],
-            "controlnet_conditioning_scale": float(control_strength),
+            "control_mode": [int(control_mode or 0)],
+            "controlnet_conditioning_scale": float(control_strength if control_strength is not None else 0.75),
             "control_guidance_start": 0.0,
-            "control_guidance_end": float(control_end),
+            "control_guidance_end": float(control_end if control_end is not None else 0.8),
             "num_inference_steps": task["steps"],
             "guidance_scale": task["cfg"],
             "width": task["width"],
@@ -1655,6 +1623,7 @@ def run_task(  # noqa: ANN001
         # 参考图实际送入模型的尺寸（执行期可能已缩到 maxEdge）：对齐到 8 的倍数再显式
         # 下传，让专用 inpaint 模型按参考图比例推理；composite 兜底保持不变（尺寸不一致
         # 时仍会把生成图缩放回参考图尺寸）。
+        assert reference_image is not None
         ref_width, ref_height = reference_image.size
         call_kwargs = {
             "prompt": task["prompt"],
@@ -1790,6 +1759,7 @@ def run_task(  # noqa: ANN001
             f"control={source[0]}x{source[1]}"
         )
     elif use_inpaint:
+        assert reference_image is not None
         source = getattr(reference_image, "_imagen_source_size", reference_image.size)
         mask_source = getattr(mask_image, "_imagen_source_size", mask_image.size)
         log(
@@ -1886,12 +1856,12 @@ def run_task(  # noqa: ANN001
         "image_b64": base64.b64encode(png).decode("ascii"),
     }
     if use_control:
-        source = getattr(control_image, "_imagen_source_size", control_image.size)
+        source = getattr(control_image, "_imagen_source_size", getattr(control_image, "size", (0, 0)))
         result.update({
             "control": True,
-            "controlMode": int(control_mode),
-            "controlStrength": float(control_strength),
-            "controlEnd": float(control_end),
+            "controlMode": int(control_mode or 0),
+            "controlStrength": float(control_strength if control_strength is not None else 0.75),
+            "controlEnd": float(control_end if control_end is not None else 0.8),
             "controlInvert": bool(control_invert),
             "controlWidth": int(source[0]),
             "controlHeight": int(source[1]),
@@ -2331,130 +2301,59 @@ def _record_job_resources(job: Job) -> None:
 # ── 高清放大（tool=upscale）：模型句柄与结果组装 ────────────────────────────
 
 
-def ensure_upscale_model() -> tuple[object, float]:
-    """惰性加载 Real-ESRGAN 权重：同一份权重只加载一次，句柄原地写进 ``STATE``。
+from worker.upscale_runner import (  # noqa: E402
+    ensure_upscale_model as _ensure_upscale_model_impl,
+    release_upscale_model as _release_upscale_model_impl,
+    run_upscale_job as _run_upscale_job_impl,
+    run_upscale_task as _run_upscale_task_impl,
+)
 
-    权重文件的下载 / SHA256 校验在 ``worker.inference.upscale`` 里（进程内只下载一次）；
-    本函数负责「句柄缓存」这一层。**执行结束必须调** :func:`release_upscale_model`：
-    超分权重只有 67MB，但 fp16 前向的中间激活在 2560² 输出上仍有数 GB，不能长期占卡。
-    """
-    weight_path = upscale_weight_path()
-    with STATE_LOCK:
-        model = STATE.upscale_model
-        if model is not None and STATE.upscale_key == weight_path:
-            return model, 0.0
-        has_stale = model is not None
-    if has_stale:
-        # 工作目录换了（极少见）：先卸旧句柄，避免两份 RRDB 同时占显存。
-        release_upscale_model()
-    started = time.time()
-    log("[upscale] 加载权重…")
-    try:
-        model = load_upscale_model(weight_path)
-    except Exception:
-        # 加载途中失败可能已经占过显存（部分模块已上卡），清一次缓存再上抛。
-        free_cuda_cache()
-        raise
-    elapsed = round(time.time() - started, 2)
-    with STATE_LOCK:
-        STATE.upscale_model = model
-        STATE.upscale_key = weight_path
-    log(f"[upscale] 权重就绪，用时 {elapsed}s")
-    return model, elapsed
+
+def ensure_upscale_model() -> tuple[object, float]:
+    return _ensure_upscale_model_impl(
+        state=STATE,
+        state_lock=STATE_LOCK,
+        weight_path_fn=upscale_weight_path,
+        load_model_fn=load_upscale_model,
+        release_model_fn=release_upscale_model,
+        free_cuda_fn=free_cuda_cache,
+        log_fn=log,
+    )
 
 
 def release_upscale_model() -> None:
-    """卸载超分模型并清 CUDA 缓存（含异常路径）：不能占着显存影响后续扩散任务。
-
-    ``STATE.upscale_model`` 先清空再 gc：调用方函数栈里可能还持有局部引用，
-    必须等那个引用也松开后 ``gc.collect()`` 才能回收权重；``empty_cache()`` 清掉
-    前向留下的缓存块，把显存还给后续 pipeline 加载（T4 上 2560² 放大的峰值不能留）。
-    """
-    with STATE_LOCK:
-        model = STATE.upscale_model
-        STATE.upscale_model = None
-        STATE.upscale_key = None
-    if model is not None:
-        try:
-            del model
-        except Exception:  # pragma: no cover - 仅作防御
-            pass
-    gc.collect()
-    free_cuda_cache()
+    _release_upscale_model_impl(
+        state=STATE,
+        state_lock=STATE_LOCK,
+        free_cuda_fn=free_cuda_cache,
+    )
 
 
 def run_upscale_task(model, task: dict, source_image) -> dict:  # noqa: ANN001
-    """执行单张高清放大，返回与扩散出图同形的 results 项（追加 upscale 扩展字段）。
-
-    ``width`` / ``height`` 是**实际输出尺寸**（源图 × factor），``sourceWidth`` /
-    ``sourceHeight`` 是源图尺寸（Host 写 meta 用）。超分没有采样语义，``steps`` / ``cfg``
-    固定回 0；异常原样上抛，由 ``execute_job`` 统一分类（OOM → oom）。
-    """
-    with STATE_LOCK:
-        STATE.last_active = time.time()
-    source_width, source_height = source_image.size
-    started = time.time()
-    image = upscale_image(model, source_image)
-    try:
-        _sync_cuda()
-        seconds = round(time.time() - started, 2)
-        png = _encode_png(image)
-        width, height = image.size
-    finally:
-        close_fn = getattr(image, "close", None)
-        if callable(close_fn):
-            try:
-                close_fn()
-            except Exception:
-                pass
-    log(f"[upscale] {task['name']} 完成，{seconds}s，{len(png)} 字节")
-    return {
-        "name": task["name"],
-        "seed": task["seed"],
-        "seconds": seconds,
-        "width": int(width),
-        "height": int(height),
-        "steps": task["steps"],
-        "cfg": task["cfg"],
-        "png_bytes": len(png),
-        "image_b64": base64.b64encode(png).decode("ascii"),
-        "upscale": True,
-        "scale": UPSCALE_SCALE,
-        "sourceWidth": int(source_width),
-        "sourceHeight": int(source_height),
-    }
+    return _run_upscale_task_impl(
+        model,
+        task,
+        source_image,
+        state=STATE,
+        state_lock=STATE_LOCK,
+        upscale_image_fn=upscale_image,
+        sync_cuda_fn=_sync_cuda,
+        encode_png_fn=_encode_png,
+        upscale_scale=UPSCALE_SCALE,
+        log_fn=log,
+    )
 
 
 def run_upscale_job(job: Job) -> tuple[list[dict], float]:
-    """``tool=upscale`` 的执行体：解码源图 → 超分 → 返回 1 条 results 项与加载秒数。
-
-    为什么单独一个函数：超分不加载扩散 pipeline（``ensure_pipeline`` 全程不参与），
-    与 ``execute_job`` 的参考图 / 蒙版 / run_tasks 路径没有交集；放在外面还能保证
-    「模型释放」与「源图关闭」一定发生在同一个 finally 结构里（含异常）。
-    """
-    upscale_max_edge = int(_limit_spec("upscale").get("maxInputEdge") or 0)
-    source_image = decode_reference_image(job.reference, max_edge=upscale_max_edge)
-    load_seconds = 0.0
-    try:
-        # 解码完成后立刻释放队列里保留的 base64 原始字节（job 公开视图不含参考图）。
-        JOB_STORE.clear_reference(job)
-        model = None
-        try:
-            model, load_seconds = ensure_upscale_model()
-            result = run_upscale_task(model, job.tasks[0], source_image)
-        finally:
-            # 先松开本函数的局部引用，release 里的 gc.collect 才能真回收权重；
-            # 加载途中失败（ensure 抛异常）也走这里：release 对空句柄是幂等的。
-            model = None  # noqa: F841 - 显式断引用
-            release_upscale_model()
-    finally:
-        close_fn = getattr(source_image, "close", None)
-        if callable(close_fn):
-            try:
-                close_fn()
-            except Exception:
-                pass
-    return [result], load_seconds
+    return _run_upscale_job_impl(
+        job,
+        limit_spec_fn=_limit_spec,
+        decode_reference_image_fn=decode_reference_image,
+        job_store=JOB_STORE,
+        ensure_model_fn=ensure_upscale_model,
+        run_task_fn=run_upscale_task,
+        release_model_fn=release_upscale_model,
+    )
 
 
 # ── 资产工坊 GPU 后处理（tool=remove-bg / pbr）：模型调用与结果组装 ──────────
@@ -2669,7 +2568,7 @@ def execute_job(job: Job) -> None:
             )
             if has_mask:
                 # 蒙版对齐到参考图实际送入模型的宽高（解码后可能已缩小到 maxEdge）。
-                mask_image = decode_mask_image(job.reference, reference_image.size)
+                mask_image = decode_mask_image(job.reference, getattr(reference_image, "size"))
                 # 解码时已统计白色覆盖率：低于契约 minCoverage 的空蒙版在这里（加载模型前）
                 # 抛 invalid_request；合法蒙版直接用该覆盖率挑羽化档位，不重复扫像素。
                 coverage = getattr(mask_image, "_imagen_coverage", None)
@@ -2959,7 +2858,7 @@ HTTP_API = HttpApi(
     version=lambda: VERSION,
     # 协议 v2：二进制产物与 SSE 事件流（旧 Host 不调用，不影响既有行为）。
     artifact=lambda job_id, index: artifact_file(JOB_STORE.get(job_id), index),
-    publish_event=lambda event, data: EVENTS.publish(event, data),
+    publish_event=lambda event, data: (EVENTS.publish(event, data), None)[1],
     events=EVENTS,
 )
 # 装配一次即可：handler 用类属性持有 api，之后每个连接读同一份（config / state 是活对象）。

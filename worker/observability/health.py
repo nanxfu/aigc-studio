@@ -127,14 +127,17 @@ def execution_environment_payload(*, plan=None, engine_version=None, device=None
     Read-only and token-free.  The Worker's current loaded plan is
     authoritative; otherwise fall back to the health-visible versions.
     """
-    plan = plan if isinstance(plan, dict) else {}
-    runtime = plan.get("runtime") if isinstance(plan.get("runtime"), dict) else {}
-    components = plan.get("components") if isinstance(plan.get("components"), list) else []
+    plan_dict: dict = plan if isinstance(plan, dict) else {}
+    raw_runtime = plan_dict.get("runtime")
+    runtime: dict = raw_runtime if isinstance(raw_runtime, dict) else {}
+    raw_components = plan_dict.get("components")
+    components: list = raw_components if isinstance(raw_components, list) else []
     diffusion = next(
         (item for item in components if isinstance(item, dict) and item.get("role") == "diffusion"),
         None,
     )
-    options = runtime.get("options") if isinstance(runtime.get("options"), dict) else {}
+    raw_options = runtime.get("options")
+    options: dict = raw_options if isinstance(raw_options, dict) else {}
     offload = options.get("cpuOffload")
     if offload is None:
         offload = cpu_offload_effective
@@ -150,8 +153,8 @@ def execution_environment_payload(*, plan=None, engine_version=None, device=None
         "downgraded": False,
         "loaders": [str(item) for item in loaders if isinstance(item, str) and item],
         "gpu_memory": gpu_memory if isinstance(gpu_memory, dict) else None,
-        **({"planId": plan.get("id")} if plan.get("id") else {}),
-        **({"planDigest": plan.get("digest")} if plan.get("digest") else {}),
+        **({"planId": plan_dict.get("id")} if plan_dict.get("id") else {}),
+        **({"planDigest": plan_dict.get("digest")} if plan_dict.get("digest") else {}),
     }
 
 

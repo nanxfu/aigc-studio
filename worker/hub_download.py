@@ -67,7 +67,10 @@ def hub_file_download(
             kwargs: dict = {"model_id": repo_id, "file_path": filename}
             if revision:
                 kwargs["revision"] = revision
-            return model_file_download(**kwargs)
+            downloaded = model_file_download(**kwargs)
+            if isinstance(downloaded, str) and downloaded:
+                return downloaded
+            raise RuntimeError(f"ModelScope 未返回有效路径：{repo_id}/{filename}")
         except Exception as exc:  # noqa: BLE001 - 缺包/仓不存在时回退 HF
             log(f"[load] WARN ModelScope 下载 {repo_id}/{filename} 失败（回退 HuggingFace）：{_short_err(exc)}")
 

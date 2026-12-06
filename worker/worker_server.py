@@ -429,8 +429,9 @@ def run(options) -> int:  # noqa: ANN001
         "worker_profile": d.CONFIG.worker_profile,
     }
     try:
-        ready_stream.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
-        ready_stream.flush()
+        if ready_stream is not None:
+            ready_stream.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+            ready_stream.flush()
     except Exception:
         pass
 

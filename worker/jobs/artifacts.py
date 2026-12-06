@@ -113,11 +113,15 @@ def materialize_results(job, results: list[dict]) -> list[dict]:  # noqa: ANN001
         extension, media_type = ("glb", MEDIA_TYPE_GLTF) if field == "glb_bytes" else PAYLOAD_KINDS[field]
         name = f"{index}.{extension}"
         try:
-            data = raw if field == "glb_bytes" else base64.b64decode(encoded, validate=True)
+            data: bytes = (
+                bytes(raw)
+                if field == "glb_bytes" and isinstance(raw, (bytes, bytearray))
+                else base64.b64decode(encoded or "", validate=True)
+            )
             _write_bytes(os.path.join(directory, name), data)
         except Exception as exc:  # noqa: BLE001 - 单张失败不影响同批其它张
             fallback = dict(item)
-            if field == "glb_bytes":
+            if field == "glb_bytes" and isinstance(raw, (bytes, bytearray)):
                 fallback.pop(field)
                 fallback["glb_b64"] = base64.b64encode(raw).decode("ascii")
             fallback["artifactError"] = f"{type(exc).__name__}: {exc}"

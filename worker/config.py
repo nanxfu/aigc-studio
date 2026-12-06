@@ -426,7 +426,8 @@ def limit_spec(name: str) -> dict:
 def max_tasks() -> int:
     """单次请求任务上限：跟契约的 count 上限对齐（Host 的 count 就是每批张数）。"""
     try:
-        value = int(limit_spec("count").get("max"))
+        raw_max = limit_spec("count").get("max")
+        value = int(raw_max) if raw_max is not None else 0
     except (TypeError, ValueError):
         return int(BUILTIN_LIMITS["count"]["max"])
     return value if value > 0 else int(BUILTIN_LIMITS["count"]["max"])

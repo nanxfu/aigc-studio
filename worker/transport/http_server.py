@@ -116,9 +116,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
         return api
 
     # 默认实现会把每行请求写 stderr；这里只写控制台，避免 /health 轮询把日志环刷满。
-    def log_message(self, fmt, *args):  # noqa: ANN001
+    def log_message(self, format, *args):  # noqa: A002, ANN001
         try:
-            _ORIG_STDERR.write(f"[http] {self.address_string()} - {fmt % args}\n")
+            _ORIG_STDERR.write(f"[http] {self.address_string()} - {format % args}\n")
             _ORIG_STDERR.flush()
         except Exception:
             pass
