@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 
 import {
   checkHardGates,
+  estimateOfferSession,
   isHighValueVideoGpu,
   normalizeSelectorOptions,
   selectVastHosts,
@@ -62,6 +63,20 @@ test('video-wan22 workload enforces 24GB VRAM, >=64GB RAM, and >=500Mbps downloa
     checkHardGates(makeOffer({ inet_down: 350 }), workload, opts),
     'bandwidth_insufficient',
   )
+  assert.equal(
+    checkHardGates(makeOffer({ inet_up_cost: 0.05 }), workload, opts),
+    'egress_cost_trap',
+  )
+  assert.equal(
+    checkHardGates(makeOffer({ pcie_bw: 2.5 }), workload, opts),
+    'pcie_too_slow',
+  )
+
+  // 下载有效速率封顶 8500 Mbps（万兆网卡物理上限）：虚标超高带宽不会无限拉低冷启估算
+  const fastEst = estimateOfferSession(makeOffer({ inet_down: 25000, dlperf: 100, compute_cap: 890 }), workload, opts)
+  const slowEst = estimateOfferSession(makeOffer({ inet_down: 16000, dlperf: 100, compute_cap: 890 }), workload, opts)
+  assert.equal(fastEst.coldStartSec, slowEst.coldStartSec)
+  assert.ok(fastEst.effectiveWorkUnitCost > 0)
 })
 
 test('selectVastHosts marks RTX 5090 / L40S / A6000 Ada within 1.5x 4090 price as valueRecommended', () => {

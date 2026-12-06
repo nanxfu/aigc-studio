@@ -31,10 +31,13 @@ export const VAST_HARD_GATES = Object.freeze({
   minCudaVersion: VAST.minCudaVersion,
   minComputeCap: VAST.minComputeCap,
   minDiskBwMbPerSec: VAST.minDiskBwMbPerSec,
+  minOffloadPcieBwGbPerSec: 6,
   maxCircuitBreakerDownCostPerGb: VAST.maxCircuitBreakerDownCostPerGb,
+  maxCircuitBreakerUpCostPerGb: 0.02,
   minDurationSec: VAST.minDurationSec,
   bootOverheadSec: 25,
   downloadEffectiveRatio: 0.6,
+  maxEffectiveDownloadMbps: 8500,
   storageTrapThresholdPerGbMonth: 0.35,
   defaultExcludeCountries: VAST.defaultExcludeCountries,
   defaultGpuCandidates: VAST.defaultGpuCandidates,
@@ -385,6 +388,18 @@ export function checkHardGates(offer, workload, opts) {
   const downCost = finiteOf(offer.inet_down_cost, 0)
   if (downCost > VAST_HARD_GATES.maxCircuitBreakerDownCostPerGb) return 'ingress_cost_trap'
 
+  const upCost = finiteOf(offer.inet_up_cost, 0)
+  if (upCost > VAST_HARD_GATES.maxCircuitBreakerUpCostPerGb) return 'egress_cost_trap'
+
+  const pcieBw = finiteOf(offer.pcie_bw, 0)
+  if (
+    workload?.cpuOffload === true &&
+    pcieBw > 0 &&
+    pcieBw < VAST_HARD_GATES.minOffloadPcieBwGbPerSec
+  ) {
+    return 'pcie_too_slow'
+  }
+
   const minDownMbps = finiteOf(workload?.minDownMbps, 0)
   if (minDownMbps > 0 && finiteOf(offer.inet_down, 0) < minDownMbps) {
     return 'bandwidth_insufficient'
@@ -409,7 +424,10 @@ export function estimateOfferSession(offer, workload, opts) {
   const storageCostPerGbMonth = Math.max(0, finiteOf(offer.storage_cost, 0.2))
   const vramGb = finiteOf(offer.gpu_ram, 0) / 1024
 
-  const effectiveMbps = inetDownMbps * VAST_HARD_GATES.downloadEffectiveRatio
+  const effectiveMbps = Math.min(
+    inetDownMbps * VAST_HARD_GATES.downloadEffectiveRatio,
+    VAST_HARD_GATES.maxEffectiveDownloadMbps,
+  )
   const coldDownloadSec = (totalDownloadGb * 8 * 1000) / effectiveMbps
   const unpackLoadSec = (totalDownloadGb * 1024) / diskBw
   const coldStartSec = Math.round(coldDownloadSec + unpackLoadSec + VAST_HARD_GATES.bootOverheadSec)
@@ -418,6 +436,15 @@ export function estimateOfferSession(offer, workload, opts) {
   const downloadCost = inetDownCost * totalDownloadGb
   const effectiveSessionCost = computeCost + downloadCost
   const effectiveHourlyCost = effectiveSessionCost / expectedHours
+
+  // 单位有效算力成本（反映「跑完固定批次自动停机」的真实成片单价）：
+  // sm_89+（4090/5090/L40S）在 FP8/SageAttention 下相对同 dlperf 的老架构有额外实测加速。
+  const dlperf = Math.max(15, finiteOf(offer.dlperf, 30))
+  const computeCap = finiteOf(offer.compute_cap, 0)
+  const fp8Bonus = computeCap >= 890 ? 1.25 : 1.0
+  const effectiveComputeFactor = Math.max(0.25, (dlperf / 60) * fp8Bonus)
+  const effectiveWorkUnitCost = effectiveSessionCost / effectiveComputeFactor
+  const pcieBwGbPerSec = finiteOf(offer.pcie_bw, null)
 
   const stoppedStoragePerHour = (storageCostPerGbMonth * workload.diskGb) / 730
   const rebuildOverheadCost = downloadCost + (coldStartSec / 3600) * dphTotal
@@ -434,6 +461,8 @@ export function estimateOfferSession(offer, workload, opts) {
     dphTotal: Number(dphTotal.toFixed(4)),
     inetDownMbps: Math.round(inetDownMbps),
     inetDownCostPerGb: Number(inetDownCost.toFixed(5)),
+    inetUpCostPerGb: Number(Math.max(0, finiteOf(offer.inet_up_cost, 0)).toFixed(5)),
+    pcieBwGbPerSec: pcieBwGbPerSec !== null ? Number(pcieBwGbPerSec.toFixed(1)) : null,
     storageCostPerGbMonth: Number(storageCostPerGbMonth.toFixed(3)),
     stoppedStoragePerHour: Number(stoppedStoragePerHour.toFixed(4)),
     coldStartSec,
@@ -441,6 +470,7 @@ export function estimateOfferSession(offer, workload, opts) {
     downloadCost: Number(downloadCost.toFixed(4)),
     effectiveSessionCost: Number(effectiveSessionCost.toFixed(4)),
     effectiveHourlyCost: Number(effectiveHourlyCost.toFixed(4)),
+    effectiveWorkUnitCost: Number(effectiveWorkUnitCost.toFixed(4)),
     stopBreakevenHours: Number.isFinite(stopBreakevenHours)
       ? Number(stopBreakevenHours.toFixed(1))
       : null,
@@ -467,6 +497,9 @@ function rankPool(entries, workload, opts) {
   const minCost = Math.min(...costs)
   const maxCost = Math.max(...costs)
 
+  const unitCosts = entries.map((e) => e.estimate.effectiveWorkUnitCost)
+  const minUnitCost = Math.min(...unitCosts)
+
   const dlperfs = entries.map((e) => Math.max(1, finiteOf(e.offer.dlperf, 30)))
   const maxDlperf = Math.max(...dlperfs)
 
@@ -476,7 +509,9 @@ function rankPool(entries, workload, opts) {
       const costRatioScore = clamp(minCost / Math.max(0.001, estimate.effectiveSessionCost), 0, 1)
       const costRangeScore =
         maxCost > minCost ? 1 - (estimate.effectiveSessionCost - minCost) / (maxCost - minCost) : 1
-      const costScore = 0.65 * costRatioScore + 0.35 * costRangeScore
+      const sessionCostScore = 0.65 * costRatioScore + 0.35 * costRangeScore
+      const workUnitScore = clamp(minUnitCost / Math.max(0.001, estimate.effectiveWorkUnitCost), 0, 1)
+      const costScore = 0.6 * sessionCostScore + 0.4 * workUnitScore
 
       const coldStartScore = clamp(1 - Math.max(0, estimate.coldStartSec - 60) / 840, 0, 1)
 

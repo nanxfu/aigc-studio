@@ -243,7 +243,7 @@
 | :--- | :--- | :--- |
 | 硬件门控与算子规划 | `worker/inference/quant_accel.py` | 新增 `magcache`（挂载动作/NSFW LoRA 锁定前 20% 步、收紧阈值至 0.12，4 步蒸馏强禁用）、`CFG=1` 蒸馏自动启用 `nag_enabled`、LTX 低显存 `ffn_chunks=8`、RTX 5090 `sm_100` `nvfp4_ready` 能力位 |
 | 轻量原生视频核心（零 ComfyUI） | `worker/inference/video_native.py` | `RuntimeLoraHook`（GGUF 量化底座运行时低秩旁路累加与动态滑块调权）；`resolve_wan22_split_phase`（极速 / 动效与 NSFW 主力 Split-Phase / 纯原版三档，High-Noise 绝不挂蒸馏）；`resolve_ltx_text_encoder_route`（隐私/NSFW 强制离线 GGUF）；`ConditioningCache`（~2 MB 磁盘预编码缓存） |
-| Vast.ai 视频选机深化 | `server/providers/vast-host-selector.js` | 新增 `video-wan22` 画像（24GB VRAM + ≥64GB RAM + ≥500Mbps 硬门槛）；`checkHardGates` 增加 `bandwidth_insufficient` 拦截；`isHighValueVideoGpu` 自动为 ≤4090 单价 1.5× 的 RTX 5090 / L40S / A6000 Ada 标出「高性价比推荐」 |
+| Vast.ai 视频选机深化 | `server/providers/vast-host-selector.js` | 新增 `video-wan22` 画像（24GB VRAM + ≥64GB RAM + ≥500Mbps 硬门槛）；`checkHardGates` 增加 `bandwidth_insufficient`、`egress_cost_trap`（上行流量费熔断 `>$0.02/GB`）与 `pcie_too_slow`（Offload 画像拦截 `<6 GB/s` 矿机延长线）；`estimateOfferSession` 增加 8500 Mbps 有效下载物理封顶与 `effectiveWorkUnitCost`（跑完即停单位算力成本，`sm_89+` FP8 加权）；`isHighValueVideoGpu` 自动标出高性价比 RTX 5090 / L40S / A6000 Ada |
 | 离线批量排单与自动停机 | `shared/offline-batch.js` | `planOfflineBatch`（按模型/Prompt 去重一次性预编码清单 + NSFW 离线文本端判定 + Wan 2.2 画像提升）；`createIdleAutoStopWatchdog`（默认 4 分钟空闲自动触发停机释放云卡） |
 | 测试 | `test/worker/test_video_native.py`（7）、`test/check-phase3-cloud-video.mjs`（4） | 全量覆盖零重库离线 Python 单测、Ruff/ty 静态校验、Vast.ai 硬门槛与性价比推荐、批量排单与看门狗状态机 |
 
