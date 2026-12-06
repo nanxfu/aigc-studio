@@ -2098,6 +2098,8 @@ export const en = {
   'studio.style.customRepo': 'HF LoRA repo (owner/repo)',
   'studio.style.customWeight': 'Weight file (*.safetensors)',
   'studio.style.customTrigger': 'Optional trigger word',
+  'studio.style.cardSummary': 'Card: {family} · dim {dim} · suggested weight {min}~{max}',
+  'studio.style.cardTriggers': '{count} training triggers detected',
   'studio.style.triggerNote': 'Auto-prepends: {trigger}',
   'studio.style.hint.none': 'Uses the base model without extra style LoRA.',
   'studio.style.hint.spritesheet-2x2': 'Attach 1 reference image to convert it into a 2×2 multi-view sprite sheet.',

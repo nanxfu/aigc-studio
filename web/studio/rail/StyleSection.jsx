@@ -69,7 +69,23 @@ export function StyleSection({
     } catch {
       result = { ok: false, message: t('studio.style.importFailed') }
     }
-    if (result.ok && result.lora) patchForm({ styleLora: { ...result.lora, scale: styleLora?.scale ?? LORA_SCALE_BOUNDS.default, trigger: styleLora?.trigger || '' } })
+    if (result.ok && result.lora) {
+      // 读卡器已经给出建议权重与训练触发词：优先用卡片值，用户此前的手填值仍然优先。
+      const lora = result.lora
+      const range = lora.weightRange && Number.isFinite(lora.weightRange.min) && Number.isFinite(lora.weightRange.max)
+        ? lora.weightRange
+        : null
+      const suggestedScale = range
+        ? Math.round(((range.min + range.max) / 2) * 100) / 100
+        : LORA_SCALE_BOUNDS.default
+      patchForm({
+        styleLora: {
+          ...lora,
+          scale: Number.isFinite(Number(styleLora?.scale)) ? styleLora.scale : suggestedScale,
+          trigger: styleLora?.trigger || lora.trigger || '',
+        },
+      })
+    }
     setImportState({ busy: false, message: result.ok ? t('studio.style.imported') : result.message || t('studio.style.importFailed') })
   }
 
@@ -244,6 +260,40 @@ export function StyleSection({
                       <button type="button" className="ofs-chip" disabled={importState.busy || !localPath} onClick={() => void importFile()}>{t(importState.busy ? 'studio.style.importing' : 'studio.style.importFile')}</button>
                     </div>
                     <p className="ofs-hint" role="status">{importState.message || styleLora?.name || t('studio.style.localOnly')}</p>
+                    {/* 读卡器结果：用户能在导入后立刻核对底座 / 维度 / 触发词 / 建议权重。 */}
+                    {styleLora?.card && styleLora.card.ok ? (
+                      <p className="ofs-hint ofs-lora-card" role="note">
+                        {formatText(t('studio.style.cardSummary'), {
+                          family: styleLora.family || '—',
+                          dim: styleLora.card.dim ?? '—',
+                          min: styleLora.weightRange?.min ?? LORA_SCALE_BOUNDS.min,
+                          max: styleLora.weightRange?.max ?? LORA_SCALE_BOUNDS.max,
+                        })}
+                        {styleLora.card.triggers?.length > 0 ? (
+                          <>
+                            {' · '}
+                            {formatText(t('studio.style.cardTriggers'), {
+                              count: styleLora.card.triggers.length,
+                            })}
+                          </>
+                        ) : null}
+                      </p>
+                    ) : null}
+                    {styleLora?.card?.triggers?.length > 0 ? (
+                      <div className="ofs-style-chips ofs-lora-triggers">
+                        {styleLora.card.triggers.slice(0, 6).map((trigger) => (
+                          <button
+                            type="button"
+                            key={trigger}
+                            className="ofs-chip"
+                            title={trigger}
+                            onClick={() => updateLoraField({ trigger })}
+                          >
+                            {trigger}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                   </> : <>
                   <input
                     type="text"

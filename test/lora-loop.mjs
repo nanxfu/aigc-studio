@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, rm, readFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLocalLoraStore, ensureLocalLora } from '../server/local-gpu/loras.js'
@@ -21,6 +21,11 @@ try {
   const imported = await store.importFile({ path: file, family: 'sdxl', basePresetId: 'realvisxl-lightning' })
   await rm(file)
   assert.match(imported.assetId, /^[a-f0-9]{64}$/)
+  // 读卡器第 1 层：导入时从文件头生成能力卡（这里只含 LoRA 张量、无 metadata）。
+  assert.equal(imported.card.ok, true)
+  assert.equal(imported.family, 'sdxl')
+  assert.equal(imported.card.triggers.length, 0, '无 ss_tag_frequency 时不编造触发词')
+  assert.deepEqual(imported.weightRange, { min: 0.5, max: 0.9 })
   const result = await ensureLocalLora(imported, { loraDir: join(root, 'engine-loras'), store })
   assert.ok(result.downloaded)
   assert.ok((await readFile(result.absolutePath)).length > 4)

@@ -15,6 +15,11 @@
 > 并预留 `activeLoras` / `mediaMode` 两个动态插槽（`shared/prompt-linter.js` 已实现
 > `lora.missing_trigger` / `lora.weight_out_of_range` / `lora.style_conflict` 与
 > `video.no_motion` / `video.static_heavy`，Phase 1/2 只需把真实数据接进 Hook）。
+>
+> **Phase 1 进度（2026-12-06）**：读卡器第 1 层（safetensors 文件头）已落地——
+> `shared/lora-card.js` 从头部识别 SDXL/FLUX/Wan/LTX 架构指纹、网络维度与 `ss_tag_frequency`
+> 训练触发词（原词锁定），并给出经验权重区间；导入时若与所选底座不符直接拒绝。
+> 第 2 层（SHA-256 反查）与第 3 层（AI 语义读卡）仍待实现。
 
 ### 1.1 问题复盘
 

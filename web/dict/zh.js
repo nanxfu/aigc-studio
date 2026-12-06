@@ -2099,6 +2099,8 @@ export const zh = {
   'studio.style.customRepo': 'HF LoRA 仓库（如 owner/repo）',
   'studio.style.customWeight': '权重文件名（*.safetensors）',
   'studio.style.customTrigger': '可选触发词（自动前置）',
+  'studio.style.cardSummary': '读卡：{family} · 维度 {dim} · 建议权重 {min}~{max}',
+  'studio.style.cardTriggers': '识别到 {count} 个训练触发词',
   'studio.style.triggerNote': '自动前置：{trigger}',
   'studio.style.hint.none': '不挂载额外风格 LoRA，使用底座原生画风。',
   'studio.style.hint.spritesheet-2x2': '请先挂载 1 张参考图：将该物体转为 2×2 等距/侧视/俯视四宫格视图。',

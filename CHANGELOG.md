@@ -20,6 +20,17 @@
 - 验证：`npm run check`（contract 15/15、client 47/47、host 70/70、worker 856 项、web 构建）通过；
   `check-client-workshop` 57/57、`check-client-tools` 28/28、`check-client-logic` 108/108。
 
+### 自定义 LoRA 卡：文件头读卡（2026-12-06）
+
+- 新增 `shared/lora-card.js`：纯函数解析 `.safetensors` 头部，识别 SDXL / FLUX / Wan / LTX 架构指纹
+  （张量前缀 + `ss_network_module`）、网络维度 / alpha、`ss_tag_frequency` 训练触发词（**原词锁定**）
+  与经验权重区间（LyCORIS 0.4~0.8、低秩 0.7~1.0、其余 0.5~0.9）。
+- 本地 LoRA 导入（`POST /api/local-gpu/loras/import`）现在会跑读卡：底座与文件头证据不符直接拒绝；
+  导入结果携带 `card` / `trigger` / `weightRange`，前端风格面板显示「读卡：sdxl · 维度 32 · 建议权重」
+  并把训练触发词以胶囊列出，点击即填入。
+- 验证：`check-lora-card` 7/7（架构、脏数据、权重区间、合并语义），`lora-loop` 与
+  `check-client-lora-loop` 覆盖导入 → 卡片渲染 → 触发词复用。
+
 ### 提示词智能 L1：内置中英词库、实时联想与一键质检（2026-12-06）
 
 不配置外部 LLM、不占显存，开箱即可完成「中文想法 → 规范英文标签」的闭环，也是自定义 LoRA 卡与

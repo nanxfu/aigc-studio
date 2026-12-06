@@ -8,7 +8,20 @@ const flux = presets.find((p) => p.id === 'flux2-klein-4b')
 const style = { id: 'custom', repo: 'test/sdxl', weight: 'skin.safetensors', family: 'sdxl', basePresetId: realvis.id, scale: 0.6, trigger: '' }
 const client = await createTestClient({ testBuild: true, responses: {
   '/api/generate': { ok: true, id: 'edit-lora-job', status: 'queued' },
-  '/api/local-gpu/loras/import': { ok: true, lora: { id: 'local', source: 'local', assetId: 'a'.repeat(64), family: 'sdxl', basePresetId: realvis.id, name: 'skin.safetensors' } },
+  '/api/local-gpu/loras/import': {
+    ok: true,
+    lora: {
+      id: 'local',
+      source: 'local',
+      assetId: 'a'.repeat(64),
+      family: 'sdxl',
+      basePresetId: realvis.id,
+      name: 'skin.safetensors',
+      trigger: 'my_style_v1',
+      weightRange: { min: 0.4, max: 0.8 },
+      card: { ok: true, dim: 32, alpha: 16, triggers: ['my_style_v1', 'soft_light'], trainedTags: 2, tensorCount: 40 },
+    },
+  },
 } })
 const t = client.internals.i18n.fallbackTranslate('zh')
 const target = { image: { path: 'outputs/source/01.png', width: 512, height: 512 }, item: { prompt: 'coat' } }
@@ -68,6 +81,21 @@ try {
   const updated = await client.rerenderRaw()
   findNodes(updated, (node) => node.type === 'button' && collectText(node).join('') === '导入文件')[0].props.onClick()
   await client.settle()
-  assert.equal(patched.at(-1).styleLora.assetId, 'a'.repeat(64))
+  const imported = patched.at(-1).styleLora
+  assert.equal(imported.assetId, 'a'.repeat(64))
+  // 读卡结果：建议权重取区间中点、触发词原词带入。
+  assert.equal(imported.scale, 0.6)
+  assert.equal(imported.trigger, 'my_style_v1')
+  // 该挂载用的是收集补丁的 patchForm（不写回 railForm），手动合并后重新挂载。
+  railForm = { ...railForm, styleLora: imported }
+  const afterImport = await client.mountRaw(client.components.Rail, {
+    ...props,
+    form: { ...props.form, activePreset: realvis, form: railForm },
+  })
+  const cardText = collectText(afterImport).join('')
+  assert.ok(cardText.includes('读卡：sdxl · 维度 32'), cardText.slice(0, 240))
+  assert.ok(cardText.includes('2 个训练触发词'))
+  const triggerChips = findNodes(afterImport, (node) => node.type === 'button' && ['my_style_v1', 'soft_light'].includes(collectText(node).join('')))
+  assert.equal(triggerChips.length, 2, '训练触发词应以胶囊展示，可一键复用')
   console.log('PASS stage LoRA/variant snapshot, cross-model opt-out, local Q4/Q8 quality choices and file import UI')
 } finally { client.unmount() }

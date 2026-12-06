@@ -4,6 +4,7 @@ import { copyFile, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/prom
 import { basename, join } from 'node:path'
 
 import { STYLE_LORAS, normalizeLoraSpec } from '../../shared/game-styles.js'
+import { applyLoraCard, familiesCompatible, readLoraHeader } from '../../shared/lora-card.js'
 import { httpStream } from '../net-stream.js'
 
 /**
@@ -159,6 +160,7 @@ export function createLocalLoraStore({ root, modelsDir }) {
     const info = await stat(path)
     if (!info.isFile() || info.size < 16 || info.size > 2 * 1024 ** 3) throw new Error('LoRA 文件必须在 16 字节至 2 GB 之间')
     const file = await open(path, 'r')
+    let headerText = ''
     try {
       const prefix = Buffer.alloc(8)
       await file.read(prefix, 0, 8, 0)
@@ -166,7 +168,8 @@ export function createLocalLoraStore({ root, modelsDir }) {
       if (!Number.isSafeInteger(headerBytes) || headerBytes < 2 || headerBytes > 16 * 1024 ** 2 || headerBytes + 8 >= info.size) throw new Error('无效的 safetensors 文件头')
       const header = Buffer.alloc(headerBytes)
       await file.read(header, 0, headerBytes, 8)
-      const parsed = JSON.parse(header.toString('utf8'))
+      headerText = header.toString('utf8')
+      const parsed = JSON.parse(headerText)
       const tensors = Object.entries(parsed).filter(([key]) => key !== '__metadata__')
       if (!tensors.length || !tensors.some(([key]) => /lora|hada|lokr/i.test(key))) throw new Error('文件未包含可识别的 LoRA 张量')
       for (const [, tensor] of tensors) {
@@ -174,6 +177,22 @@ export function createLocalLoraStore({ root, modelsDir }) {
         if (!Array.isArray(offsets) || offsets.length !== 2 || !offsets.every(Number.isSafeInteger) || offsets[0] < 0 || offsets[1] < offsets[0] || offsets[1] > info.size - headerBytes - 8) throw new Error('LoRA 张量偏移无效')
       }
     } finally { await file.close() }
+    // 读卡器第 1 层：头部信息直接生成能力卡（架构 / 维度 / 训练触发词 / 建议权重）。
+    // 触发词原词写入，不做近义词改写；用户之后仍可手改。
+    const card = readLoraHeader(headerText, { fileName: basename(path), declaredFamily: family })
+    if (card.ok && card.family && !familiesCompatible(card.family, family)) {
+      throw new Error(`文件头显示这是 ${card.family} LoRA，与所选底座 ${family} 不匹配`)
+    }
+    const inspected = applyLoraCard(
+      {
+        family,
+        basePresetId,
+        compatibleModes,
+        scale: undefined,
+        trigger: '',
+      },
+      card,
+    )
     await mkdir(dir(), { recursive: true })
     const id = await fileSha256(path)
     const dest = join(dir(), `${id}.safetensors`)
@@ -181,7 +200,30 @@ export function createLocalLoraStore({ root, modelsDir }) {
     await copyFile(path, part)
     if (await fileSha256(part) !== id) { await rm(part, { force: true }); throw new Error('导入期间文件发生变化，请重试') }
     await rename(part, dest)
-    const descriptor = { id: 'local', source: 'local', assetId: id, name: basename(path), family, basePresetId, compatibleModes, bytes: info.size }
+    const descriptor = {
+      id: 'local',
+      source: 'local',
+      assetId: id,
+      name: basename(path),
+      family: inspected.family || family,
+      basePresetId,
+      compatibleModes,
+      bytes: info.size,
+      card: card.ok
+        ? {
+            ok: true,
+            networkModule: card.networkModule,
+            dim: card.dim,
+            alpha: card.alpha,
+            triggers: card.triggers,
+            weightRange: card.weightRange,
+            trainedTags: card.trainedTags,
+            tensorCount: card.tensorCount,
+          }
+        : { ok: false, reason: card.reason },
+      trigger: inspected.trigger || '',
+      ...(inspected.weightRange ? { weightRange: inspected.weightRange } : {}),
+    }
     await writeFile(join(dir(), `${id}.json`), JSON.stringify(descriptor), 'utf8')
     return descriptor
   }
