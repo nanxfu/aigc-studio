@@ -124,6 +124,8 @@ export function enhancePromptRequest({
   cfg,
   action,
   tweaks,
+  firstFramePath,
+  lastFramePath,
 }: {
   prompt?: string
   presetId?: string
@@ -132,6 +134,8 @@ export function enhancePromptRequest({
   cfg?: number | string | null
   action?: string
   tweaks?: unknown[]
+  firstFramePath?: string
+  lastFramePath?: string
 } = {}) {
   const body: Record<string, unknown> = { prompt, presetId, locale }
   if (typeof mode === 'string' && mode) body.mode = mode
@@ -139,7 +143,26 @@ export function enhancePromptRequest({
   if (cfg !== '' && cfg !== null && cfg !== undefined && Number.isFinite(cfgValue)) body.cfg = cfgValue
   if (typeof action === 'string' && action) body.action = action
   if (Array.isArray(tweaks) && tweaks.length > 0) body.tweaks = tweaks
+  if (typeof firstFramePath === 'string' && firstFramePath.trim()) body.firstFramePath = firstFramePath.trim()
+  if (typeof lastFramePath === 'string' && lastFramePath.trim()) body.lastFramePath = lastFramePath.trim()
   return request(routePath('enhance'), { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function concatVideosRequest({
+  paths,
+  title,
+  totalDuration,
+}: {
+  paths: string[]
+  title?: string
+  totalDuration?: number | null
+}) {
+  const path = optionalRoutePath('videoConcat')
+  if (!path) return missingRoute('videoConcat')
+  const body: Record<string, unknown> = { paths }
+  if (typeof title === 'string' && title.trim()) body.title = title.trim()
+  if (Number.isFinite(Number(totalDuration)) && Number(totalDuration) > 0) body.totalDuration = Number(totalDuration)
+  return request(path, { method: 'POST', body: JSON.stringify(body) })
 }
 
 export function parseIntentRequest({

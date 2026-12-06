@@ -203,7 +203,7 @@
 
 | 阶段 | 核心交付 | 目标验收 |
 | :--- | :--- | :--- |
-| **进展（2026-12-06）** | Phase 0 ✅ 全部落地；Phase 1 ✅ 全部落地（三层读卡 + URL 抓卡 + 配方/双专家槽 + L1 深度联动）；Phase 2/3 视频工作台与原生视频 Worker 待开工 | L1：30,199 词 / 1.63 MB，联想 0.02–3ms，9 类规则 + 一键修复；LoRA：三层递进读卡、原词锁定防幻觉、隐私零外发开关、Civitai/HF/ModelScope 链接抓卡、自定义配方 CRUD（兼容 Wan 2.2 双专家槽）、L1 联想置顶 + 5 条动态质检规则全接通 |
+| **进展（2026-12-06）** | Phase 0 ✅ 全部落地；Phase 1 ✅ 全部落地；Phase 2 ✅ 全部落地（Stage 转视频入口 + 多模态 VLM 图转影 + 视频 L1 运镜词典/静态词一键精简 + Shot Strip 接力条与 FFmpeg 无损拼接）；Phase 3 原生视频 Worker 待开工 | L1：30,199 词 + 21 视频运镜/动作/节奏词，9 类规则 + I2V 静态词一键精简；LoRA：三层读卡 + 配方/双专家槽；Shot Studio：转视频一键锁首帧、VLM 多模态图转影、尾帧续写 Extend、连续预览与 FFmpeg 无损拼接导出 |
 | **Phase 0（强前置）：`PROMPT_INTELLIGENCE` L1 闭环** | 精校 Top 2,000 中文译名的 `tag-lexicon.v1.json.gz`、`shared/prompt-linter.js`（含 `promptStyle` 规则隔离）、前端联想与质检条，并预留 `activeLoras` 与 `mediaMode` 两个动态插槽 | 离线输入中文 5ms 内出标准 Tag；`natural` 模型写长句零误报；为后续 LoRA 与视频插件做好接口承接 |
 | **Phase 1：自定义模型/LoRA 卡 + 三层读卡器（图片先跑通）** | `.safetensors` 文件头解析 + 架构指纹校验；SHA-256 哈希反查 Civitai/HF/ModelScope + Sidecar JSON 持久化；AI 语义读卡（触发词原词锁定）；配方（Recipe）保存；接入 L1 触发词置顶、响应胶囊与 3 条动态质检规则 | 拖入改名裸 LoRA 或贴链接 10 秒内生成能力卡；跨底座误挂 100% 拦截；挂 LoRA 忘写触发词可一键修复 |
 | **Phase 2：视频工作台交互骨架 + 商业 API 闭环** | Stage「转视频」入口、首尾帧槽、多模态 VLM「图转影」提示词翻译层、视频 L1 运镜/动作词典与静态词结构预检、底部镜头接力条（Extend + 连续预览 + 无损拼接导出） | 选任意图片 2 步内发出 I2V；支持从尾帧一键续写 2~3 段并拼出完整 MP4 |
@@ -221,6 +221,17 @@
 | 契约与路由 | `shared/contract.js`、`server/routes/local-gpu.js`、`docs/SPEC.md` | 新增 `POST /api/local-gpu/loras/inspect` 与 `GET/POST/DELETE /api/lora-recipes` |
 | 前端与 L1 联动 | `web/studio/rail/StyleSection.jsx`、`TagSuggest.jsx`、`useStudioForm.js`、`usePromptTags.js` | 链接一键读卡、隐私哈希开关、我的配方保存/切换/删除；`activeLoras`/`mediaMode` 透传激活 L1 动态质检；触发词自动置顶联想下拉并带 `LoRA` 徽标 |
 | 测试 | `test/check-lora-card.mjs`（13）、`test/lora-loop.mjs` | 三层读卡、原词锁定、隐私零外发、HF Range 读头、L1 联动与置顶、配方/双专家槽 CRUD |
+
+### 5.2 Phase 2 交付明细（2026-12-06 收官 ✅）
+
+| 交付 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| 视频 L1 词典与静态词精简 | `shared/video-prompt.js`、`shared/prompt-linter.js` | `camera / motion / pacing` 视频专属中英词典；`stripStaticTermsForI2v`；修复 `natural` 模型下 `video.no_motion` 漏报；为 `video.static_heavy` 提供一键精简 `fix` |
+| 多模态 VLM 图转影 | `server/host-llm.js`、`server/llm/service.js`、`server/enhance.js`、`server/routes/prompts.js` | 放行 `pi-ai` 多模态 `image` 块（非视觉模型静默降级）；`POST /api/enhance` 新增 `mode: 'i2v'`，结合首尾帧 + 动作意图仅输出动作/运镜/节奏，未配 LLM 走本地兜底 |
+| FFmpeg 无损拼接导出 | `server/video-concat.js`、`server/routes/video.js`、`shared/contract.js`、`docs/SPEC.md` | 新增 `POST /api/video/concat`：优先 `-c copy` 无损拼接，流参数不一致自动降级 `libx264+aac` 重编码并归档为工作区视频作品 |
+| Stage 转视频 & Shot Strip | `web/studio/stage/ImageDock.jsx`、`ShotStrip.jsx`、`Stage.jsx`、`web/logic/shotStrip.js`、`useStudioReferenceActions.ts`、`useStudioNavigation.ts` | 图片舞台「转视频」一键锁首帧并清空静态词；视频下方「从尾帧续写（Extend）」+ 横向接力条（连续预览、调序、单段重抽、FFmpeg 无损拼接导出） |
+| 左栏图转影 & 运镜胶囊 | `web/studio/hooks/usePromptRefine.js`、`usePromptTags.js`、`PromptSection.jsx`、`Rail.jsx` | 首帧锁定时显示「图转影」按钮；视频模式快捷运镜/动效胶囊 + L1 视频词典联想 + 页脚单次预估费用摘要 |
+| 测试 | `test/check-shot-studio.mjs`（8） | 覆盖视频 L1 词典、静态词一键精简、VLM 多模态 `image` 块透传与兜底、Shot Strip 逻辑、FFmpeg 拼接与降级 |
 
 ## 6. 待拍板的关键决策（供下一步细化）
 

@@ -3,6 +3,7 @@
  * restoreOriginal / openImageTool / activateImport / importFrame / 草稿焦点切换）。
  */
 
+import { concatVideosRequest } from '../../api/core.ts'
 import { importImageFile } from '../../api/resources.ts'
 import { formatText } from '../../logic/format.js'
 import { isBareImportOf, iteratePatch, previewRecallOf } from '../../logic/generate.js'
@@ -321,12 +322,12 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
 
   async function importFrame(payload: any) {
     const dataUrl = payload && typeof payload.dataUrl === 'string' ? payload.dataUrl : ''
-    if (!dataUrl.startsWith('data:image/')) return false
+    if (!dataUrl.startsWith('data:image/')) return null
     const precheck = importPrecheckOf({ dataUrl })
     if (!precheck.ok) {
       if (ui && typeof ui.showToast === 'function')
         ui.showToast(formatText(t(precheck.errorKey), precheck.params || null))
-      return false
+      return null
     }
     const response: any = await alive(
       importImageFile({
@@ -334,15 +335,47 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
         name: (payload && typeof payload.name === 'string' && payload.name) || precheck.name || undefined,
       }),
     )
-    if (!response) return false
+    if (!response) return null
     const entry = response.ok && response.data ? response.data.entry : null
     if (!entry) {
       if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.import.failed'))
-      return false
+      return null
     }
-    return activateImport(entry, {
+    if (payload && payload.silent === true) {
+      if (typeof library.loadHistory === 'function') library.loadHistory()
+      return entry
+    }
+    activateImport(entry, {
       toastKey: payload && payload.phase === 'last' ? 'studio.video.captureDoneLast' : 'studio.video.captureDoneFirst',
     })
+    return entry
+  }
+
+  async function concatShots(payload: { paths: string[]; title?: string; totalDuration?: number | null }) {
+    const paths = Array.isArray(payload?.paths) ? payload.paths.filter(Boolean) : []
+    if (paths.length < 2) {
+      ui.showToast(t('studio.video.shotStripNeedTwo'))
+      return null
+    }
+    const response: any = await alive(
+      concatVideosRequest({
+        paths,
+        title: payload?.title,
+        totalDuration: payload?.totalDuration,
+      }),
+    )
+    if (!response) return null
+    if (!response.ok || !response.data?.entry) {
+      const msg = response.error || t('studio.video.concatFailed')
+      ui.showToast(msg)
+      return null
+    }
+    const entry = response.data.entry
+    const modeKey = response.data.mode === 'reencode' ? 'studio.video.concatDoneReencode' : 'studio.video.concatDone'
+    ui.showToast(formatText(t(modeKey), { count: paths.length }))
+    if (typeof library.loadHistory === 'function') await library.loadHistory()
+    if (entry?.image?.path) openPath(entry.image.path)
+    return entry
   }
 
   return {
@@ -362,5 +395,6 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
     zoomWork,
     activateImport,
     importFrame,
+    concatShots,
   }
 }

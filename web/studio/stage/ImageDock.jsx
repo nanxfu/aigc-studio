@@ -41,6 +41,7 @@ export function ImageDock(props) {
     rerollDisabled,
     rerollTitle,
     onUseReference,
+    onAnimate,
     plannedTitle,
     noTargetTitle,
     // M4.2a 资产工坊组：「进工坊」页内入口。
@@ -138,6 +139,11 @@ export function ImageDock(props) {
         onClick={targetAvailable ? () => { if (moreRef.current) moreRef.current.open = false; onUseReference() } : undefined}>
         <Icon name="image" size={15} />{t('studio.reference.setAsReference')}
       </button>
+      {onAnimate ? <button type="button" className="ofs-dock-button ofs-dock-animate" disabled={!targetAvailable}
+        title={!targetAvailable ? (noTargetTitle || undefined) : t('studio.video.animateHint')}
+        onClick={targetAvailable ? () => { if (moreRef.current) moreRef.current.open = false; onAnimate() } : undefined}>
+        <Icon name="film" size={15} />{t('studio.video.animate')}
+      </button> : null}
     </div>
     <div className="ofs-dock-group" data-group="asset" role="group" aria-label={t('studio.imageTool.groupAsset')}>
       <button type="button" className="ofs-dock-button ofs-dock-workshop" disabled={!targetAvailable}

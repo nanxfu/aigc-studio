@@ -13,6 +13,7 @@
 import React from 'react'
 
 import { pinLoraSuggestions } from '../../../shared/lora-card.js'
+import { searchVideoLexicon } from '../../../shared/video-prompt.js'
 import { fetchClipBudget, fetchTagStatus, lintTagsRequest, searchTagsRequest } from '../../api/resources.js'
 import { caretToken } from '../../logic/promptTags.js'
 
@@ -86,7 +87,25 @@ export function usePromptTags({
       )
       if (!result || sequence.current !== id) return
       const baseItems = result.ok && Array.isArray(result.data?.items) ? result.data.items : []
-      const items = pinLoraSuggestions(lorasRef.current, query, baseItems, SUGGEST_LIMIT)
+      let mergedBase = baseItems
+      if (mediaMode && mediaMode !== 'image') {
+        const videoHits = searchVideoLexicon(query, { limit: SUGGEST_LIMIT }).map((entry) => ({
+          tag: entry.tag,
+          zh: entry.zh,
+          cat: 6,
+          count: 0,
+          source: 'video',
+          badge: entry.category === 'camera' ? 'Camera' : entry.category === 'motion' ? 'Motion' : 'Pacing',
+        }))
+        if (videoHits.length > 0) {
+          const seen = new Set(videoHits.map((item) => item.tag.toLowerCase()))
+          mergedBase = [
+            ...videoHits,
+            ...baseItems.filter((item) => !seen.has(String(item?.tag ?? '').toLowerCase())),
+          ].slice(0, SUGGEST_LIMIT)
+        }
+      }
+      const items = pinLoraSuggestions(lorasRef.current, query, mergedBase, SUGGEST_LIMIT)
       setSuggestions(items)
       setSuggestOpen(items.length > 0)
       setSuggestIndex(items.length > 0 ? 0 : -1)
@@ -97,7 +116,7 @@ export function usePromptTags({
         suggestTimer.current = null
       }
     }
-  }, [alive, presetId, query, style, token])
+  }, [alive, mediaMode, presetId, query, style, token])
 
   // 质检：整段文本变化后防抖；空文本直接清空。
   React.useEffect(() => {

@@ -14,6 +14,12 @@ import { activeQualityModeOf, generationSecondsOf } from '../../shared/variants.
 import { normalizeOutpaintContent } from '../logic/outpaint.js'
 import { deviceShortOf, jobCountText, jobProgressText, providerLabelOf } from '../logic/status.js'
 import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '../logic/video.js'
+import {
+  addShotToStrip,
+  removeShotFromStrip,
+  reorderShots,
+  totalShotDuration,
+} from '../logic/shotStrip.js'
 import { Icon } from './icons.jsx'
 import { desktop } from '../runtime.js'
 import { usePresence } from './hooks/usePresence.js'
@@ -33,6 +39,7 @@ import { MaskEditor } from './stage/MaskEditor.jsx'
 import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
 import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
 import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
+import { ShotStrip } from './stage/ShotStrip.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
 
 /** 出图后一分钟内才算「刚落定」，超过就当历史作品直接陈列。 */
@@ -184,6 +191,10 @@ export function Stage(props) {
   // 视频抽帧（M4.2）：需要拿到当前舞台上的 <video> 元素与正在抽哪一帧。
   const videoRef = React.useRef(null)
   const [captureBusy, setCaptureBusy] = React.useState('')
+  const [extendBusy, setExtendBusy] = React.useState(false)
+  const [concatBusy, setConcatBusy] = React.useState(false)
+  const [shotStrip, setShotStrip] = React.useState([])
+  const [sequentialPlaying, setSequentialPlaying] = React.useState(false)
   const aliveRef = React.useRef(true)
   React.useEffect(() => () => {
     aliveRef.current = false
@@ -266,6 +277,90 @@ export function Stage(props) {
       if (aliveRef.current) setCaptureBusy('')
     }
   }
+
+  /**
+   * 从当前视频尾帧一键续写下一段（Phase 2 Shot Strip Extend）：
+   * 先将当前视频加入接力条，再静默抽取尾帧落盘并锁入新视频草稿首帧槽。
+   */
+  async function extendFromLastFrame() {
+    const node = videoRef.current
+    if (!node || extendBusy || captureBusy) return
+    if (!image || !canCaptureFrameOf(image)) return
+    if (!actions || typeof actions.extendVideoFrame !== 'function') return
+    setExtendBusy(true)
+    try {
+      setShotStrip((prev) => addShotToStrip(prev, selected))
+      const duration = Number.isFinite(Number(node.duration))
+        ? Number(node.duration)
+        : (Number(image.duration) || 0)
+      await seekVideoFrame(node, frameSeekOf('last', duration))
+      const sourceWidth = Number(node.videoWidth) || Number(image.width) || 0
+      const sourceHeight = Number(node.videoHeight) || Number(image.height) || 0
+      const size = frameCanvasSize(sourceWidth, sourceHeight)
+      if (!size.width || !size.height) return
+      const canvas = document.createElement('canvas')
+      canvas.width = size.width
+      canvas.height = size.height
+      const context = canvas.getContext('2d')
+      if (!context) return
+      context.drawImage(node, 0, 0, size.width, size.height)
+      const dataUrl = canvas.toDataURL('image/png')
+      if (!aliveRef.current) return
+      await actions.extendVideoFrame({
+        dataUrl,
+        phase: 'last',
+        name: frameNameOf(image.file || image.path || '', 'last', { zh: getLanguage() === 'zh' }),
+      })
+    } finally {
+      if (aliveRef.current) setExtendBusy(false)
+    }
+  }
+
+  /** 将 Shot Strip 内的多段视频交给 Host FFmpeg 无损拼接导出完整 MP4。 */
+  async function handleConcatShots() {
+    if (concatBusy || shotStrip.length < 2) return
+    if (!actions || typeof actions.concatShots !== 'function') return
+    setSequentialPlaying(false)
+    setConcatBusy(true)
+    try {
+      await actions.concatShots({
+        paths: shotStrip.map((shot) => shot.path),
+        title: `Shot Strip (${shotStrip.length})`,
+        totalDuration: totalShotDuration(shotStrip),
+      })
+    } finally {
+      if (aliveRef.current) setConcatBusy(false)
+    }
+  }
+
+  /** 连续预览：当视频播放结束且处于连播态时，自动切到接力条的下一段。 */
+  function handleVideoEnded() {
+    if (!sequentialPlaying || shotStrip.length < 2) return
+    const currentIndex = shotStrip.findIndex((shot) => shot.path === image?.path)
+    const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % shotStrip.length : 0
+    const nextShot = shotStrip[nextIndex]
+    if (nextShot && actions && typeof actions.previewWork === 'function') {
+      actions.previewWork(nextShot.entry)
+    }
+  }
+
+  // 当切到非视频作品或接力条不足 2 段时自动停止连续预览。
+  React.useEffect(() => {
+    if ((!isVideo || shotStrip.length < 2) && sequentialPlaying) {
+      setSequentialPlaying(false)
+    }
+  }, [isVideo, shotStrip.length, sequentialPlaying])
+
+  // 当新视频产物刚落定且接力条已有前置分镜时，自动把新生成的单段视频追加进接力条。
+  React.useEffect(() => {
+    if (!isVideo || !selected?.image?.path) return
+    if (selected?.item?.tool === 'concat') return
+    setShotStrip((prev) => {
+      if (prev.length === 0) return prev
+      if (prev.some((shot) => shot.path === selected.image.path)) return prev
+      return addShotToStrip(prev, selected)
+    })
+  }, [isVideo, selected])
 
   // ── 图片工具编排 ───────────────────────────────────────────────
   //
@@ -485,6 +580,11 @@ export function Stage(props) {
       rerollDisabled={bareImportFamily}
       rerollTitle={bareImportFamily ? t('studio.import.rerollDisabled') : t('studio.action.rerollHint')}
       onUseReference={() => actions.useAsReference(selected)}
+      onAnimate={
+        image && !isVideo && !isMesh3d && actions && typeof actions.animateImage === 'function'
+          ? () => actions.animateImage(selected)
+          : undefined
+      }
       plannedTitle={t('studio.imageTool.planned')}
       noTargetTitle={t('studio.imageTool.noTarget')}
       // M4.2a 资产工坊：「进工坊」把当前作品带去独立工坊页。
@@ -846,7 +946,8 @@ export function Stage(props) {
                   src={image.url}
                   controls
                   autoPlay
-                  loop
+                  loop={!sequentialPlaying}
+                  onEnded={handleVideoEnded}
                   playsInline
                   preload="metadata"
                 />
@@ -1036,7 +1137,48 @@ export function Stage(props) {
           </div>
         </div>
 
-        {isVideo || isMesh3d ? null : dock}
+        {isVideo ? (
+          <ShotStrip
+            t={t}
+            shots={shotStrip}
+            activePath={image?.path || ''}
+            currentInStrip={Boolean(image?.path && shotStrip.some((shot) => shot.path === image.path))}
+            sequentialPlaying={sequentialPlaying}
+            extendBusy={extendBusy}
+            concatBusy={concatBusy}
+            onExtend={extendFromLastFrame}
+            onAddCurrent={() => setShotStrip((prev) => addShotToStrip(prev, selected))}
+            onSelectShot={(shot) => {
+              if (shot?.entry && actions && typeof actions.previewWork === 'function') {
+                actions.previewWork(shot.entry)
+              }
+            }}
+            onMoveShot={(from, to) => setShotStrip((prev) => reorderShots(prev, from, to))}
+            onRemoveShot={(path) => setShotStrip((prev) => removeShotFromStrip(prev, path))}
+            onRerollShot={(shot) => {
+              if (shot?.entry && actions && typeof actions.reroll === 'function') {
+                actions.reroll(shot.entry)
+              }
+            }}
+            onToggleSequential={() => {
+              if (sequentialPlaying) {
+                setSequentialPlaying(false)
+                return
+              }
+              if (shotStrip.length >= 2) {
+                setSequentialPlaying(true)
+                const first = shotStrip[0]
+                if (first && first.path !== image?.path && actions && typeof actions.previewWork === 'function') {
+                  actions.previewWork(first.entry)
+                } else if (videoRef.current) {
+                  videoRef.current.currentTime = 0
+                  videoRef.current.play?.().catch(() => {})
+                }
+              }
+            }}
+            onConcat={handleConcatShots}
+          />
+        ) : isMesh3d ? null : dock}
 
         {zoomPresence.mounted && !isMesh3d ? (
           <Lightbox

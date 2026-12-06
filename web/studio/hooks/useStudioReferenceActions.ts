@@ -13,6 +13,7 @@ export interface StudioReferenceActionsDeps {
   form: any
   library: any
   imageTool: any
+  presets?: any[]
   importLocked: boolean
   entryByPath: (path: unknown) => any
   openImageTool: (kind: string, entry?: any, options?: Record<string, unknown>) => boolean
@@ -27,6 +28,7 @@ export function createStudioReferenceActions(deps: StudioReferenceActionsDeps) {
     form,
     library,
     imageTool,
+    presets,
     importLocked,
     entryByPath,
     openImageTool,
@@ -139,12 +141,63 @@ export function createStudioReferenceActions(deps: StudioReferenceActionsDeps) {
     return openImageTool('img2img', entry)
   }
 
+  function resolveVideoPreset() {
+    if (form.activePreset && form.activePreset.mediaType === 'video' && supportsReferenceOf(form.activePreset)) {
+      return form.activePreset
+    }
+    const list = Array.isArray(presets) ? presets : []
+    const videoList = list.filter((item) => item && item.mediaType === 'video')
+    return videoList.find((item) => supportsReferenceOf(item)) || videoList[0] || null
+  }
+
+  /**
+   * Stage「转视频（Animate）」与「从尾帧续写（Extend）」统一入口：
+   * 锁入首帧槽、自动切入视频预设上下文、清空原图静态提示词（遵循 I2V 不照搬静态标签红线）。
+   */
+  function animateImage(entry?: any, options?: { toastKey?: string }) {
+    const target = entry || library.selected
+    if (!target || !target.image) {
+      ui.showToast(t('studio.reference.noTarget'))
+      return false
+    }
+    if (target.image.mediaType === 'video' || !referenceItemOf(target)) {
+      ui.showToast(t('studio.reference.invalidPath'))
+      return false
+    }
+    const videoPreset = resolveVideoPreset()
+    if (!videoPreset) {
+      ui.showToast(t('studio.video.noVideoPreset'))
+      return false
+    }
+    const isFromStage = Boolean(
+      ui.view !== 'gallery' &&
+        library.selected &&
+        library.selected.image &&
+        library.selected.image.path === target.image.path,
+    )
+    const flyFromRect = isFromStage ? captureStagePrintRect() : null
+    imageTool.closeTool()
+    form.startNewDraftFromWork({
+      preset: videoPreset,
+      clearPrompt: true,
+      referenceEntry: target,
+    })
+    library.focusDraft()
+    if (flyFromRect) triggerReferenceFly(target, flyFromRect)
+    ui.showToast(t(options?.toastKey || 'studio.video.animateReady'))
+    ui.setView('studio')
+    ui.setPanelMode('form')
+    ui.setZoom(false)
+    return true
+  }
+
   return {
     addReference,
     removeReference,
     swapReferences,
     switchToReferencePreset,
     useAsReference,
+    animateImage,
     referenceToImg2img,
   }
 }

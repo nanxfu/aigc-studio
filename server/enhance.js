@@ -13,12 +13,16 @@
  * 绝不破坏用户原有提示词或用硬编码词表假装润色成功。
  */
 
+import { readFile } from 'node:fs/promises'
+
 import { LIMITS } from '../shared/contract.js'
 import { presetById } from '../shared/models.js'
 import { modelUsageLine, negativeGuidance, promptMaxCharsOf, promptStyleRule } from '../shared/models-guide.js'
+import { buildLocalI2vPrompt } from '../shared/video-prompt.js'
 import { extractJsonObject } from './json.js'
 import { hasConfiguredLlm, invokeLlm } from './host-llm.js'
 import { createLogger } from './log.js'
+import { contentTypeOf, resolveOutputPath } from './paths.js'
 
 const log = createLogger({ scope: 'enhance' })
 
@@ -322,6 +326,99 @@ async function mergeRefinePrompt(ctx, text, { preset, cfg, tweaks }) {
   return { source: 'model', prompt: merged }
 }
 
+/** 图转影（I2V）多模态 VLM 翻译：首帧最大读盘体积（8 MB）。 */
+const I2V_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+
+/** 图转影（I2V）系统提示词：只输出动作、运镜、节奏与环境反馈，绝不复述静态外观词。 */
+function i2vSystemPrompt({ hasLastFrame }) {
+  return [
+    'You are a Shot Studio Image-to-Video (I2V) motion director.',
+    'The user provides the opening keyframe image' +
+      (hasLastFrame ? ', an ending keyframe image,' : '') +
+      ' and an optional short motion intent.',
+    'Write a concise, natural English video prompt (1 to 2 sentences) describing ONLY what happens next:',
+    '1. Subject motion and micro-expressions (e.g. turning head, blinking, gentle breathing, walking).',
+    '2. Camera movement (e.g. slow zoom in, smooth orbit, subtle handheld shake, tracking shot).',
+    '3. Pacing and ambient physics (e.g. hair or fabric swaying in the breeze, shifting sunlight, rain ripples).',
+    hasLastFrame
+      ? '4. Smoothly bridge the motion from the first keyframe to the ending keyframe.'
+      : '',
+    'STRICT RULES:',
+    '- DO NOT repeat static appearance, clothing, hair color, background layout, or quality tags (no masterpiece, best quality, 1girl, blue eyes, etc.) already visible in the first frame — repeating static descriptions freezes I2V motion.',
+    '- Output ONLY the final English video motion prompt, with no quotes, markdown, or prefix.',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** 从工作区安全读取参考帧为 pi-ai image block；路径非法或非图片返回 null。 */
+async function readFrameImageBlock(ctx, relativePath) {
+  const raw = typeof relativePath === 'string' ? relativePath.trim() : ''
+  if (!raw || !ctx) return null
+  try {
+    const resolved = await resolveOutputPath(ctx, raw)
+    if (!resolved || !resolved.absolute) return null
+    const mimeType = contentTypeOf(resolved.absolute)
+    if (!mimeType || !mimeType.startsWith('image/')) return null
+    const buffer = await readFile(resolved.absolute)
+    if (!buffer || buffer.length === 0 || buffer.length > I2V_IMAGE_MAX_BYTES) return null
+    return {
+      type: 'image',
+      data: buffer.toString('base64'),
+      mimeType,
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 多模态「图转影（I2V）」提示词翻译层：
+ * 复用宿主已配置的外部 LLM/VLM，把首帧（+ 可选尾帧）与用户一句话动作意图翻译成
+ * 纯动作/运镜/节奏的英文视频提示词；未配置或失败时走本地启发式兜底。
+ */
+async function translateImageToVideoPrompt(ctx, text, { maxChars, firstFramePath, lastFramePath }) {
+  const hasLastFrame = Boolean(typeof lastFramePath === 'string' && lastFramePath.trim())
+  const localFallback = buildLocalI2vPrompt(text, { hasLastFrame }).slice(0, maxChars)
+
+  if (!hasConfiguredLlm(ctx)) {
+    log.info(`i2v_unconfigured intentLen=${text.length}`)
+    return { source: 'local', prompt: localFallback, visionUsed: false, note: 'llm_unconfigured' }
+  }
+
+  const firstBlock = await readFrameImageBlock(ctx, firstFramePath)
+  const lastBlock = hasLastFrame ? await readFrameImageBlock(ctx, lastFramePath) : null
+  const contentBlocks = []
+  if (firstBlock) contentBlocks.push(firstBlock)
+  if (lastBlock) contentBlocks.push(lastBlock)
+
+  const intentText = text
+    ? `User motion intent: ${text}`
+    : hasLastFrame
+      ? 'User motion intent: smoothly animate from the first frame to the last frame with natural cinematic camera motion.'
+      : 'User motion intent: bring this still frame to life with natural subtle subject motion, ambient physics, and gentle cinematic camera movement.'
+  contentBlocks.push({ type: 'text', text: intentText })
+
+  let filtered = false
+  const raw = await invokeLlm(ctx, {
+    messages: [{ role: 'user', content: contentBlocks }],
+    systemPrompt: i2vSystemPrompt({ hasLastFrame: Boolean(lastBlock || hasLastFrame) }),
+    log,
+    maxTokens: 260,
+    purpose: 'imagen-prompt-i2v',
+    fallbackMessage: '图转影 VLM 调用失败，退回本地动作词兜底',
+    onFinish: (finish) => { if (finish?.kind === 'content-filter') filtered = true },
+  })
+  const translated = normalizeSinglePrompt(raw, maxChars)
+  if (!translated) {
+    const note = filtered ? 'llm_content_filter' : 'llm_unavailable'
+    log.info(`i2v_fallback reason=${note} intentLen=${text.length}`)
+    return { source: 'local', prompt: localFallback, visionUsed: Boolean(firstBlock), note }
+  }
+  log.info(`i2v_done vision=${Boolean(firstBlock)} intentLen=${text.length} outLen=${translated.length}`)
+  return { source: 'model', prompt: translated, visionUsed: Boolean(firstBlock) }
+}
+
 /**
  * @param {object} ctx 宿主上下文
  * @param {string} prompt 画面描述
@@ -329,14 +426,17 @@ async function mergeRefinePrompt(ctx, text, { preset, cfg, tweaks }) {
  *   locale?: 'zh'|'en',
  *   presetId?: string,
  *   cfg?: number,
- *   mode?: 'refine'|'translate',
+ *   mode?: 'refine'|'translate'|'i2v',
  *   action?: 'initial'|'refresh'|'merge',
  *   tweaks?: string[],
+ *   firstFramePath?: string,
+ *   lastFramePath?: string,
  * }} [options]
  * @returns {Promise<{
  *   source: 'model'|'local',
  *   prompt: string,
  *   groups?: Array<{dimension: string, label?: string, options: Array<{id: string, text: string, label: string}>}>,
+ *   visionUsed?: boolean,
  *   note?: string,
  * }>}
  */
@@ -344,8 +444,15 @@ export async function enhancePrompt(ctx, prompt, options = {}) {
   const preset = presetOf(options.presetId)
   const maxChars = promptMaxCharsOf(preset)
   const text = String(prompt ?? '').trim().slice(0, maxChars)
-  const mode = options.mode === 'translate' ? 'translate' : 'refine'
+  const mode = options.mode === 'translate' ? 'translate' : options.mode === 'i2v' ? 'i2v' : 'refine'
   if (mode === 'translate') return translatePrompt(ctx, text, maxChars)
+  if (mode === 'i2v') {
+    return translateImageToVideoPrompt(ctx, text, {
+      maxChars,
+      firstFramePath: options.firstFramePath,
+      lastFramePath: options.lastFramePath,
+    })
+  }
 
   const locale = options.locale === 'en' ? 'en' : 'zh'
   if (!text) return { source: 'local', prompt: '', groups: [], note: 'empty' }

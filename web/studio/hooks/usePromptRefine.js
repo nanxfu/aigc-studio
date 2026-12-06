@@ -45,6 +45,7 @@ export function usePromptRefine({
   const [enhancing, setEnhancing] = React.useState(false)
   const [mergingRefine, setMergingRefine] = React.useState(false)
   const [translating, setTranslating] = React.useState(false)
+  const [translatingI2v, setTranslatingI2v] = React.useState(false)
   // 光标位置由输入框回报：联想需要知道「用户正在写哪个词」，中段编辑才不会失效。
   const [promptCaret, setPromptCaret] = React.useState(0)
 
@@ -180,6 +181,53 @@ export function usePromptRefine({
     }
   }
 
+  /**
+   * 多模态「图转影（I2V）」提示词翻译：
+   * 将当前首帧（及可选尾帧）+ 用户一句话动作意图交给已配置的外部 VLM/LLM，
+   * 只输出动作、运镜与节奏描述；未配置模型时自动退回本地动作词兜底。
+   */
+  async function translateI2v() {
+    if (translatingI2v || translating || enhancing || mergingRefine) return
+    const refs = Array.isArray(formRef.current.references) ? formRef.current.references : []
+    const firstFramePath = refs[0]?.path || ''
+    const lastFramePath = refs[1]?.path || ''
+    if (!firstFramePath) {
+      ui.showToast(t('studio.video.i2vNeedFirstFrame'))
+      return
+    }
+    setRefineNotice(null)
+    setTranslatingI2v(true)
+    try {
+      const result = await alive(
+        enhancePromptRequest({
+          prompt: formRef.current.prompt,
+          presetId: formRef.current.presetId,
+          locale: isEn ? 'en' : 'zh',
+          mode: 'i2v',
+          firstFramePath,
+          lastFramePath,
+        }),
+      )
+      if (!result) return
+      if (!result.ok) {
+        ui.fail(result.code, result.message)
+        return
+      }
+      const data = result.data || {}
+      const nextPrompt = typeof data.prompt === 'string' ? data.prompt.trim() : ''
+      if (nextPrompt) {
+        patchForm({ prompt: nextPrompt })
+      }
+      if (data.source === 'model') {
+        ui.showToast(t(data.visionUsed ? 'studio.video.i2vDoneVision' : 'studio.video.i2vDone'))
+      } else {
+        ui.showToast(t('studio.video.i2vDoneLocal'))
+      }
+    } finally {
+      setTranslatingI2v(false)
+    }
+  }
+
   /** 多选微调：点选/取消某个建议胶囊，只改勾选集合，不立刻改写提示词。 */
   function toggleRefineOption(id) {
     setRefineSelectedIds((prev) => {
@@ -301,6 +349,8 @@ export function usePromptRefine({
     enhance,
     translating,
     translate,
+    translatingI2v,
+    translateI2v,
     toggleRefineOption,
     clearRefineSelection,
     applyRefineTweaks,

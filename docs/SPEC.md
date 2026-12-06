@@ -319,7 +319,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/local-models/dir` | 设置或重置全局本机模型存储目录（持久化到 `app-config.json`） |
 | GET | `/api/local-models/file?id=` | 按需下载并流式输出已校验的本机 ONNX 模型二进制 |
 | GET | `/api/local-models/hardware` | 本机只读硬件探测与算力天梯评估（显卡、显存/统一内存、磁盘余量与 7 款模型适配清单） |
-| POST | `/api/enhance` | 提示词润色 / 英译 |
+| POST | `/api/enhance` | 提示词润色 / 英译 / 图转影（`mode: 'refine' \| 'translate' \| 'i2v'`） |
+| POST | `/api/video/concat` | Shot Studio 多段视频无损拼接导出（基于本机 FFmpeg，流拷贝优先、失败自动重编码） |
 | POST | `/api/intent` | 对话意图解析 |
 | GET | `/api/tags/search` | L1 标签联想（中文 / 拼音 / 英文前缀） |
 | POST | `/api/tags/lint` | L1 提示词质检与一键修复 |

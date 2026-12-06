@@ -16,6 +16,18 @@ import { Fieldset } from './Fieldset.jsx'
 import { PromptLintBar } from './PromptLintBar.jsx'
 import { PromptCompareModal } from './PromptCompareModal.jsx'
 import { TagSuggest } from './TagSuggest.jsx'
+import { VIDEO_LEXICON } from '../../../shared/video-prompt.js'
+
+const VIDEO_QUICK_CHIPS = VIDEO_LEXICON.filter((item) =>
+  [
+    'cam-slow-zoom-in',
+    'cam-orbit',
+    'cam-handheld',
+    'mot-turn-head',
+    'mot-hair-wind',
+    'pac-slow-motion',
+  ].includes(item.id),
+)
 
 const PROMPT_MAX = LIMITS.prompt.maxChars
 
@@ -27,6 +39,10 @@ export function PromptSection({
   generate,
   translating,
   translate,
+  translatingI2v = false,
+  translateI2v,
+  isVideo = false,
+  hasFirstFrame = false,
   enhancing,
   mergingRefine,
   enhance,
@@ -304,6 +320,18 @@ export function PromptSection({
             ) : null}
 
             <span className="ofs-composer-actions">
+              {isVideo && hasFirstFrame && typeof translateI2v === 'function' ? (
+                <button
+                  type="button"
+                  className="ofs-text-action ofs-i2v-action"
+                  title={t('studio.video.i2vHint')}
+                  onClick={translateI2v}
+                  disabled={busy || translatingI2v}
+                >
+                  <Icon name="film" size={13} />
+                  {translatingI2v ? t('studio.video.i2vThinking') : t('studio.video.i2vButton')}
+                </button>
+              ) : null}
               {/* 英译只是把当前提示词换成英文，不改写内容；含中文时在按钮本身做轻量高亮提示，不另起一行占高度。 */}
               <button
                 type="button"
@@ -312,7 +340,7 @@ export function PromptSection({
                   : 'ofs-text-action ofs-translate-action'}
                 title={englishPromptHint ? t('studio.prompt.englishHint') : undefined}
                 onClick={translate}
-                disabled={busy}
+                disabled={busy || translatingI2v}
               >
                 {translating ? t('studio.translate.thinking') : t('studio.translate.button')}
               </button>
@@ -320,7 +348,7 @@ export function PromptSection({
                 type="button"
                 className="ofs-text-action"
                 onClick={() => enhance({ action: 'initial' })}
-                disabled={busy}
+                disabled={busy || translatingI2v}
               >
                 <Icon name="expandText" size={13} />
                 {enhancing ? t('studio.enhance.thinking') : t('studio.enhance.button')}
@@ -332,6 +360,28 @@ export function PromptSection({
 
       {englishPromptHint ? (
         <p className="ofs-hint is-left ofs-prompt-lang-hint">{t('studio.prompt.englishHint')}</p>
+      ) : null}
+
+      {isVideo ? (
+        <div className="ofs-video-chips" role="group" aria-label={t('studio.video.motionChips')}>
+          {VIDEO_QUICK_CHIPS.map((chip) => {
+            const active = String(prompt || '').toLowerCase().includes(chip.tag.toLowerCase())
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                className={active ? 'ofs-video-chip is-on' : 'ofs-video-chip'}
+                title={chip.tag}
+                aria-pressed={active}
+                onClick={() => {
+                  if (typeof toggleRefine === 'function') toggleRefine(chip.tag)
+                }}
+              >
+                {t.lang === 'en' ? chip.tag : chip.zh}
+              </button>
+            )
+          })}
+        </div>
       ) : null}
 
       <PromptLintBar

@@ -101,6 +101,8 @@ export function Rail(props) {
     enhance,
     translating,
     translate,
+    translatingI2v,
+    translateI2v,
     toggleRefineOption,
     clearRefineSelection,
     applyRefineTweaks,
@@ -222,8 +224,18 @@ export function Rail(props) {
   const videoFrameSummary = hasFirstFrame
     ? t('studio.video.followFirstFrame')
     : activeVideoRatio
+  const videoCostValue = Number(activePreset?.cloud?.estCostPerVideo)
+  const videoCostText = Number.isFinite(videoCostValue) && videoCostValue > 0
+    ? `~$${videoCostValue.toFixed(2)}/${t('unit.video')}`
+    : ''
   const specParts = isVideo
-    ? [videoFrameSummary, videoDuration, fields.resolution ? String(fields.resolution) : '', t('unit.video')].filter(Boolean)
+    ? [
+        videoFrameSummary,
+        videoDuration,
+        fields.resolution ? String(fields.resolution) : '',
+        t('unit.video'),
+        videoCostText,
+      ].filter(Boolean)
     : [
         frameSizeText,
         ratioId || t('studio.rail.custom'),
@@ -309,6 +321,10 @@ export function Rail(props) {
           generate={generate}
           translating={translating}
           translate={translate}
+          translatingI2v={translatingI2v}
+          translateI2v={translateI2v}
+          isVideo={isVideo}
+          hasFirstFrame={hasFirstFrame}
           enhancing={enhancing}
           mergingRefine={mergingRefine}
           enhance={enhance}

@@ -60,15 +60,24 @@ export function hasConfiguredLlm(ctx) {
   }
 }
 
-/** 内容块数组里的合法文本块；其它类型（含图片等未来扩展）当前阶段丢弃。 */
+/** 内容块数组里的合法文本块与图片块（图片块供 VLM 多模态调用使用）。 */
 function normalizeContent(content) {
   if (typeof content === 'string') return [{ type: 'text', text: content }]
   if (!Array.isArray(content)) return []
   const blocks = []
   for (const block of content) {
     if (!block || typeof block !== 'object') continue
-    if (block.type !== 'text' || typeof block.text !== 'string') continue
-    blocks.push({ type: 'text', text: block.text })
+    if (block.type === 'text' && typeof block.text === 'string') {
+      blocks.push({ type: 'text', text: block.text })
+      continue
+    }
+    if (block.type === 'image' && typeof block.data === 'string' && block.data.trim() !== '') {
+      const mimeType =
+        typeof block.mimeType === 'string' && /^image\/[a-z0-9.+-]+$/i.test(block.mimeType.trim())
+          ? block.mimeType.trim().toLowerCase()
+          : 'image/png'
+      blocks.push({ type: 'image', data: block.data.trim(), mimeType })
+    }
   }
   return blocks
 }
@@ -83,8 +92,10 @@ function buildMessages(options) {
     for (const entry of options.messages) {
       if (!entry || typeof entry !== 'object') continue
       const role = entry.role === 'assistant' || entry.role === 'system' ? entry.role : 'user'
-      // 空文本消息没有信息量，直接丢弃（避免把空 system / 占位消息发给模型）。
-      const content = normalizeContent(entry.content).filter((block) => block.text.trim() !== '')
+      // 空文本块没有信息量，直接丢弃；图片块原样保留。
+      const content = normalizeContent(entry.content).filter(
+        (block) => block.type === 'image' || block.text.trim() !== '',
+      )
       if (content.length === 0) continue
       messages.push({ role, content })
     }

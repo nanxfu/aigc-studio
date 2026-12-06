@@ -348,6 +348,7 @@ export function useStudio(props?: Record<string, any>) {
     form,
     library,
     imageTool,
+    presets,
     importLocked,
     entryByPath: nav.entryByPath,
     openImageTool: nav.openImageTool,
@@ -594,6 +595,12 @@ export function useStudio(props?: Record<string, any>) {
     openImageTool: nav.openImageTool,
     activateImport: nav.activateImport,
     importFrame: nav.importFrame,
+    extendVideoFrame: async (payload: any) => {
+      const entry = await nav.importFrame({ ...payload, phase: 'last', silent: true })
+      if (!entry) return false
+      return refs.animateImage(entry, { toastKey: 'studio.video.extendReady' })
+    },
+    concatShots: nav.concatShots,
     restoreOriginal: nav.restoreOriginal,
     retryFocusedJob: gen.retryFocusedJob,
     resetToSafe: () => gen.resetToSafe(guidanceKey),
@@ -603,6 +610,7 @@ export function useStudio(props?: Record<string, any>) {
     switchCreationMode,
     applyModePreset,
     useAsReference: refs.useAsReference,
+    animateImage: refs.animateImage,
     switchToReferencePreset: refs.switchToReferencePreset,
     referenceToImg2img: refs.referenceToImg2img,
     uploadReferenceFiles: referenceSlot.uploadFiles,
@@ -643,6 +651,8 @@ export function useStudio(props?: Record<string, any>) {
       openImageTool: fn('openImageTool'),
       activateImport: fn('activateImport'),
       importFrame: fn('importFrame'),
+      extendVideoFrame: fn('extendVideoFrame'),
+      concatShots: fn('concatShots'),
       restoreOriginal: fn('restoreOriginal'),
       retryFocusedJob: fn('retryFocusedJob'),
       resetToSafe: fn('resetToSafe'),
@@ -652,6 +662,7 @@ export function useStudio(props?: Record<string, any>) {
       switchCreationMode: fn('switchCreationMode'),
       applyModePreset: fn('applyModePreset'),
       useAsReference: fn('useAsReference'),
+      animateImage: fn('animateImage'),
       switchToReferencePreset: fn('switchToReferencePreset'),
       referenceToImg2img: fn('referenceToImg2img'),
       uploadReferenceFiles: fn('uploadReferenceFiles'),

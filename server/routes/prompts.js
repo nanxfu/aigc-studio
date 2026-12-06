@@ -46,9 +46,11 @@ export function createPromptRoutes({ ctx, log, getProvider, getPresets }) {
           mode,
           action,
           tweaks,
+          firstFramePath: typeof body?.firstFramePath === 'string' ? body.firstFramePath : '',
+          lastFramePath: typeof body?.lastFramePath === 'string' ? body.lastFramePath : '',
         })
-        // refine 保持旧的 { ok, source, groups } 形状；translate 额外回显 mode 供前端分支。
-        sendJson(res, 200, mode === 'translate' ? { ok: true, mode, ...result } : { ok: true, ...result })
+        // refine 保持旧的 { ok, source, groups } 形状；translate / i2v 额外回显 mode 供前端分支。
+        sendJson(res, 200, mode === 'translate' || mode === 'i2v' ? { ok: true, mode, ...result } : { ok: true, ...result })
       },
     },
     {

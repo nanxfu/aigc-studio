@@ -105,6 +105,34 @@ function textOfContent(content) {
     .join('')
 }
 
+/** 把用户消息归一成 `pi-ai` content blocks；支持多模态图片块（非视觉模型自动过滤图片块）。 */
+function userBlocksOfContent(content, allowImages) {
+  if (typeof content === 'string') {
+    const text = content.trim()
+    return text ? [{ type: 'text', text: content }] : []
+  }
+  if (!Array.isArray(content)) return []
+  const blocks = []
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    if (block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') {
+      blocks.push({ type: 'text', text: block.text })
+    } else if (
+      allowImages &&
+      block.type === 'image' &&
+      typeof block.data === 'string' &&
+      block.data.trim() !== ''
+    ) {
+      blocks.push({
+        type: 'image',
+        data: block.data.trim(),
+        mimeType: typeof block.mimeType === 'string' && block.mimeType ? block.mimeType : 'image/png',
+      })
+    }
+  }
+  return blocks
+}
+
 /**
  * 把调用方的 `{ role, content }` 消息数组转成 `pi-ai` `Message[]`。
  *（已在 `pi-ai` 标准格式的消息原样保留，仅补充缺失字段。）
@@ -112,6 +140,7 @@ function textOfContent(content) {
 function toPiMessages(messages, model) {
   const out = []
   const now = Date.now()
+  const allowImages = Array.isArray(model?.input) && model.input.includes('image')
   for (const item of Array.isArray(messages) ? messages : []) {
     if (!item || typeof item !== 'object') continue
     if (item.role === 'toolResult') {
@@ -142,11 +171,11 @@ function toPiMessages(messages, model) {
       if (text) out.push({ role: 'system', content: text, timestamp: typeof item.timestamp === 'number' ? item.timestamp : now })
       continue
     }
-    const text = textOfContent(item.content)
-    if (!text) continue
+    const content = userBlocksOfContent(item.content, allowImages)
+    if (content.length === 0) continue
     out.push({
       role: 'user',
-      content: [{ type: 'text', text }],
+      content,
       timestamp: typeof item.timestamp === 'number' ? item.timestamp : now,
     })
   }

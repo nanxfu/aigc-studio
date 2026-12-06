@@ -129,6 +129,8 @@ export const ROUTES = {
   localModelsHardware: { method: 'GET', path: '/api/local-models/hardware' },
   enhance: { method: 'POST', path: '/api/enhance' },
   intent: { method: 'POST', path: '/api/intent' },
+  // Shot Studio 多段视频无损拼接（Phase 2）：基于本机 FFmpeg 将 2~20 段分镜拼为完整 MP4 归档。
+  videoConcat: { method: 'POST', path: '/api/video/concat' },
   // L1 提示词智能：词库联想（GET ?q=&limit=&style=）、实时质检（POST 文本 + 模型口径）、
   // 词库状态（GET：条数 / 中文覆盖 / 版本）。词库随安装包内置，0 网络、0 显存。
   tagsSearch: { method: 'GET', path: '/api/tags/search' },
@@ -1667,7 +1669,7 @@ export const JOB_CANCEL = {
  *    前端不得把原文本当作成功结果展示。
  * 两种模式都只复用宿主已配置的模型，不接第三方重模型。
  */
-export const ENHANCE_MODES = ['refine', 'translate']
+export const ENHANCE_MODES = ['refine', 'translate', 'i2v']
 
 /**
  * 日志与诊断的共享口径（Host `lib/routes/logs.js` 与 Client `src/logic/logs.js` 共用）。

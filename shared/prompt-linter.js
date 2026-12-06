@@ -15,6 +15,7 @@
 
 import { isCjkText, normalizeTagKey, TAG_CATEGORY } from './tag-lexicon.js'
 import { clipBudgetIssue, clipBudgetOf } from './clip-tokens.js'
+import { stripStaticTermsForI2v, VIDEO_MOTION_HINTS } from './video-prompt.js'
 
 export const LINT_LEVELS = Object.freeze(['error', 'warning', 'info'])
 
@@ -34,37 +35,8 @@ const CONFLICT_PAIRS = [
   [['standing'], ['sitting']],
 ]
 
-/** 视频运镜 / 动作词（I2V 结构预检用）。 */
-const MOTION_HINTS = [
-  'dolly',
-  'tracking',
-  'pan',
-  'tilt',
-  'orbit',
-  'crane',
-  'handheld',
-  'steadicam',
-  'zoom',
-  'whip',
-  'slow motion',
-  'time lapse',
-  'timelapse',
-  'walks',
-  'walking',
-  'runs',
-  'running',
-  'turns',
-  'turning',
-  'looks at',
-  'reaches',
-  'waves',
-  'nods',
-  'camera moves',
-  'camera pans',
-  'camera pushes',
-  'motion',
-  'movement',
-]
+/** 视频运镜 / 动作词（I2V 结构预检用，复用 shared/video-prompt.js）。 */
+const MOTION_HINTS = VIDEO_MOTION_HINTS
 
 /** 静态外貌 / 画质词（I2V 里占比过高会抑制运动）。 */
 const STATIC_HINTS = [
@@ -583,20 +555,32 @@ export function lintPrompt(input = {}) {
   if (mediaMode !== 'image') {
     const lower = text.toLowerCase()
     const motion = MOTION_HINTS.some((hint) => lower.includes(hint))
-    if (style !== 'natural' && !motion) {
+    if (!motion) {
       issues.push({
         id: 'video.no_motion',
         level: 'warning',
         message:
-          '图生视频缺少动作或运镜描述，画面容易「定格」；建议补充镜头推进、人物转身、头发飘动等。',
+          '视频提示词缺少动作或运镜描述，画面容易「定格」；建议补充镜头推进、人物转身、头发飘动等。',
+        fix: { kind: 'append', tag: 'slow zoom in, subtle natural movement' },
       })
     }
-    const staticCount = STATIC_HINTS.reduce((sum, hint) => sum + (lower.includes(hint) ? 1 : 0), 0)
-    if (termList.length >= 12 && staticCount >= 3) {
+    const stripped = stripStaticTermsForI2v(text)
+    const fallbackStaticCount = STATIC_HINTS.reduce((sum, hint) => sum + (lower.includes(hint) ? 1 : 0), 0)
+    const staticCount = Math.max(stripped.staticCount, fallbackStaticCount)
+    const staticRatio = stripped.totalSegments > 0 ? stripped.staticCount / stripped.totalSegments : 0
+    if (
+      mediaMode === 'i2v' &&
+      ((staticCount >= 3 && (termList.length >= 6 || staticRatio >= 0.4)) ||
+        (termList.length >= 12 && staticCount >= 3))
+    ) {
       issues.push({
         id: 'video.static_heavy',
-        level: 'info',
-        message: `静态外貌 / 画质词较多（约 ${staticCount} 个），I2V 里可能抑制运动；建议精简为动作与环境反馈。`,
+        level: 'warning',
+        message: `静态外貌 / 画质词较多（约 ${staticCount} 个），I2V 里容易抑制运动；建议一键精简为动作与运镜描述。`,
+        fix:
+          stripped.removed.length > 0 && stripped.cleaned && stripped.cleaned !== text
+            ? { kind: 'target', action: 'strip', text: stripped.cleaned }
+            : undefined,
       })
     }
   }
