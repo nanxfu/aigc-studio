@@ -9,6 +9,7 @@ import { ROUTES } from '../../shared/contract.js'
 import { sendJson } from '../http.js'
 import { readAffinity as readPresetAffinity } from '../prompt-engine/affinity.js'
 import { clipBudgetFor, lexiconStatus, lintTagPrompt, searchTags } from '../prompt-engine/lexicon.js'
+import { getSemanticEngine } from '../prompt-engine/semantic.js'
 import { parseQuery, readBodyOr, toInt } from '../route-kit.js'
 
 /** 读取 `activeLoras`：只保留渲染层需要的字段，非法项直接丢弃。 */
@@ -55,9 +56,11 @@ function readAffinity(value) {
   return { strong, weak }
 }
 
-export function createTagRoutes({ log, modelsDir } = {}) {
-  // 测试可注入临时 models 目录；生产用默认 models/。
-  const deps = typeof modelsDir === 'string' && modelsDir ? { modelsDir } : {}
+export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
+  // 测试可注入临时 models 目录与语义引擎；生产用默认 models/ 与单例引擎。
+  const deps = {}
+  if (typeof modelsDir === 'string' && modelsDir) deps.modelsDir = modelsDir
+  if (semanticEngine) deps.semanticEngine = semanticEngine
   return [
     {
       name: 'tags-search',
@@ -132,7 +135,30 @@ export function createTagRoutes({ log, modelsDir } = {}) {
       path: ROUTES.tagsStatus.path,
       method: ROUTES.tagsStatus.method,
       async handler(_req, res) {
-        sendJson(res, 200, { ok: true, status: await lexiconStatus() })
+        sendJson(res, 200, { ok: true, status: await lexiconStatus(deps) })
+      },
+    },
+    {
+      name: 'tags-semantic',
+      path: ROUTES.tagsSemantic.path,
+      method: ROUTES.tagsSemantic.method,
+      async handler(req, res) {
+        const body = await readBodyOr(req, {}, log)
+        const action = typeof body?.action === 'string' ? body.action.trim() : 'status'
+        const engine = deps.semanticEngine || getSemanticEngine()
+        if (action === 'download') {
+          void engine.startBackgroundDownload().catch(() => {})
+        } else if (action === 'pause') {
+          engine.pause('manual_pause')
+        } else if (action === 'resume') {
+          void engine.resume().catch(() => {})
+        } else if (action === 'clear') {
+          await engine.clear()
+        } else if (action !== 'status') {
+          sendJson(res, 400, { ok: false, error: 'unknown_action' })
+          return
+        }
+        sendJson(res, 200, { ok: true, semantic: engine.status() })
       },
     },
   ]

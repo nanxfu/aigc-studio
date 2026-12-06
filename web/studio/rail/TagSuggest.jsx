@@ -50,6 +50,8 @@ export function TagSuggest({ id, items, activeIndex, style, onPick, onHover }) {
             <span className="ofs-tag-suggest-meta">
               {item.source === 'lora' ? (
                 <span className="ofs-tag-suggest-badge is-strong">LoRA</span>
+              ) : item.source === 'semantic' ? (
+                <span className="ofs-tag-suggest-badge is-semantic">语义</span>
               ) : item.affinity >= 0.85 ? (
                 <span className="ofs-tag-suggest-badge is-strong">推荐</span>
               ) : null}

@@ -44,6 +44,7 @@
     "models:check": "node tools/build-assets.mjs --check",
     "lexicon:build": "node tools/build-tag-lexicon.mjs",
     "lexicon:check": "node tools/build-tag-lexicon.mjs --check",
+    "lexicon:vectors": "node tools/build-tag-vectors.mjs",
     "tags:probe": "python tools/probe-model-tags.py",
     "icons:build": "python tools/build-icons.py",
     "icons:check": "python tools/build-icons.py --check",

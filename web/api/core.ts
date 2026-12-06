@@ -214,6 +214,7 @@ export function lintTagsRequest({
   activeLoras,
   affinity,
   family,
+  presetId,
 }: {
   text?: string
   style?: string
@@ -221,6 +222,7 @@ export function lintTagsRequest({
   activeLoras?: unknown[]
   affinity?: Record<string, unknown> | null
   family?: string
+  presetId?: string
 } = {}) {
   const path = optionalRoutePath('tagsLint')
   if (!path) return missingRoute('tagsLint')
@@ -228,6 +230,7 @@ export function lintTagsRequest({
   if (typeof style === 'string' && style) body.style = style
   if (typeof mediaMode === 'string' && mediaMode) body.mediaMode = mediaMode
   if (typeof family === 'string' && family) body.family = family
+  if (typeof presetId === 'string' && presetId) body.presetId = presetId
   if (Array.isArray(activeLoras) && activeLoras.length > 0) body.activeLoras = activeLoras
   if (affinity && typeof affinity === 'object') body.affinity = affinity
   return request(path, { method: 'POST', body: JSON.stringify(body) })
@@ -237,6 +240,14 @@ export function fetchTagStatus() {
   const path = optionalRoutePath('tagsStatus')
   if (!path) return missingRoute('tagsStatus')
   return request(path, { method: 'GET' })
+}
+
+export function controlSemanticTags(
+  action: 'download' | 'pause' | 'resume' | 'status' | 'clear' = 'status',
+) {
+  const path = optionalRoutePath('tagsSemantic')
+  if (!path) return missingRoute('tagsSemantic')
+  return request(path, { method: 'POST', body: JSON.stringify({ action }) })
 }
 
 export function fetchClipBudget({ text, family }: { text?: string; family?: string } = {}) {

@@ -145,6 +145,8 @@ export const ROUTES = {
   tagsBudget: { method: 'POST', path: '/api/tags/budget' },
   // L3 模型词表雷达：按 presetId 读取 models/<id>/tag-affinity.json（强/弱响应词）。
   tagsAffinity: { method: 'GET', path: '/api/tags/affinity' },
+  // L2-A 语义检索模型后台下载控制（download / pause / resume / status）。
+  tagsSemantic: { method: 'POST', path: '/api/tags/semantic' },
   inspirations: { method: 'GET', path: '/api/inspirations' },
   // 姿势库代理（ai-pose-gallery-zh 按需缓存）：目录聚合（SFW 默认过滤）与缩略图/深度图读取。
   posesCatalog: { method: 'GET', path: '/api/poses/catalog' },

@@ -7,8 +7,8 @@
 | 阶段 | 状态 | 落地位置 |
 | :--- | :--- | :--- |
 | **Phase 1 / L1 闭环** | ✅ 已完成 | 见 §0.1 |
-| **Phase 2 / L3 雷达 + 句子感知** | ✅ 代码链路完成；待用 GPU 跑探针生成各模型 `tag-affinity.json` | §6.1 句内扫描、§6.2 CLIP 预算已落地；`tools/probe-model-tags.py` + `models:check` 校验 + `/api/tags/affinity` 已就绪（当前无随包数据） |
-| **Phase 3 / L2-A 语义检索** | ⬜ 未开始 | — |
+| **Phase 2 / L3 雷达 + 句子感知** | ✅ 代码与三阶段探针完成；待用 GPU 跑探针生成各模型 `tag-affinity.json` | §6.1 句内扫描、§6.2 CLIP 预算已落地；`tools/probe-model-tags.py`（阶段 1/2/3 + weak 提取）+ `models:check` 校验 + `/api/tags/affinity` 已就绪（当前无随包数据） |
+| **Phase 3 / L2-A 语义检索** | ✅ 代码链路完成；待下载 ONNX 权重并构建 `tag-vectors.v1.bin` | 见 §0.3：`shared/tag-semantic.js` + `server/prompt-engine/semantic.js` + `tools/build-tag-vectors.mjs` 已接入 `/api/tags/search` 与 `/api/tags/status`（未就绪时自动静默降级至 L1+L3） |
 | **Phase 4 / L2-B 离线扩写** | ⬜ 未开始（按 custom_lora_and_video_plan §5 降级为可选插件） | — |
 
 ### 0.1 L1 交付明细
@@ -23,7 +23,7 @@
 | 质检器 | `shared/prompt-linter.js` | 9 类静态规则 + LoRA 3 条 + I2V 2 条 + L3 2 条，全部带确定性修复补丁 |
 | 宿主路由 | `server/routes/tags.js` + `server/prompt-engine/lexicon.js` | 懒加载词库，`GET /api/tags/search`、`POST /api/tags/lint`、`GET /api/tags/status` |
 | 前端 | `web/studio/rail/{TagSuggest,PromptLintBar}.jsx`、`web/logic/promptTags.js`、`web/studio/hooks/usePromptTags.js` | 光标处联想下拉（↑/↓/Tab/Enter/Esc）、双语胶囊、质检条与一键修复 |
-| 测试 | `test/check-client-prompt-tags.mjs`（18 项）、`test/check-client-prompt-ui.mjs`（9 项）、`test/tags-host.mjs`（8 项） | 纯逻辑 + 湿渲染 + 真 HTTP 路由 |
+| 测试 | `web/__tests__/prompt-tags.test.ts`（15 项）、`web/__tests__/prompt-ui.test.tsx`（4 项）、`test/tags-host.mjs`（15 项） | Vitest + RTL 前端纯逻辑/组件测试 + 真 HTTP 宿主路由测试 |
 
 **验收对照**：离线输入中文 5ms 内出标准 Tag（实测 0.02–3ms）✅；9 类质检规则覆盖并单测 ✅；
 `natural` 模型写长句零误报 ✅；安装包增量 1.63 MB（预算 2.5 MB）✅。
@@ -37,14 +37,22 @@
 | CLIP 预算 | `shared/clip-tokens.js` + `shared/data/clip-bpe.json` | 官方 CLIP BPE（49,408 token / gzip 398 KB），与 Python `CLIPTokenizer` **11 条基准逐 id 对齐**，单次 < 1ms |
 | 预算接口 | `POST /api/tags/budget` | 仅 `family === 'sdxl'` 返回 `{ chunkSize: 75, chunks, overflow, tone }`；FLUX / Qwen 静默 |
 | 预算 UI | `web/studio/rail/PromptSection.jsx` | 底栏 `内容 token / 75 · 第 N 块`，超 2 块转暖色；质检器给 `clip.chunk_overflow`（info，不阻塞） |
-| 词表雷达 | `tools/probe-model-tags.py`（`npm run tags:probe`） | 阶段 1 读 safetensors 头部词频；阶段 2/3 缺 torch/CUDA/权重时明确 SKIP，绝不伪造 |
+| 词表雷达 | `tools/probe-model-tags.py`（`npm run tags:probe`） | 阶段 1 读 safetensors 头部词频；阶段 2（双 CLIP 嵌入漂移）与阶段 3（1-step UNet 敏感度 + weak 词提取）均已实现，缺 torch/diffusers/CUDA/权重时明确 SKIP，绝不伪造 |
 | 亲和度加载 | `server/prompt-engine/affinity.js` | presetId 白名单、分数 0..1、4000/2000 条上限；缺文件降级为 null |
 | 亲和度路由 | `GET /api/tags/affinity` | 按预设返回强 / 弱响应词；`search` / `lint` 接受 `presetId` 做「热度 × 亲和度」重排与弱词降权 |
 | 资产校验 | `tools/build-assets.mjs` | `models:check` 校验可选 `tag-affinity.json` 并在预设上标记 `hasTagAffinity` |
-| 测试 | `test/check-clip-tokens.mjs`（7）、`test/tags-host.mjs`（13）、`test/check-client-prompt-tags.mjs`（27）、`test/check-client-prompt-ui.mjs`（11） | 真实 CLIP 基准 id、临时 models 目录驱动真实重排、湿渲染 |
+| 测试 | `test/check-clip-tokens.mjs`（7）、`test/tags-host.mjs`（15）、`web/__tests__/prompt-tags.test.ts`（15）、`web/__tests__/prompt-ui.test.tsx`（4） | 真实 CLIP 基准 id、临时 models/向量库驱动真实重排与混合召回、RTL 组件测试 |
 
-**剩余工作**：真实亲和度数据需在 GPU 上跑 `npm run tags:probe -- --preset <id> <weights>` 生成
-`models/<presetId>/tag-affinity.json`；当前仓库不随包任何亲和度文件，功能保持静默就绪。
+**剩余工作**：真实亲和度数据需在 GPU 上跑 `npm run tags:probe -- --preset <id> <weights> --base-weights <sdxl-base>` 生成 `models/<presetId>/tag-affinity.json`；当前仓库不随包任何亲和度文件，功能保持静默就绪。
+
+### 0.3 Phase 3（L2-A 语义检索）交付明细（2026-12-06）
+
+| 交付 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| 向量库与融合 | `shared/tag-semantic.js` | `AGTV` v1 Int8 量化二进制格式编解码、TypedArray 点积 Top-K 召回、`0.45*semantic + 0.25*lexical + 0.15*popularity + 0.15*affinity` 混合融合与触发门控 |
+| 宿主语义引擎 | `server/prompt-engine/semantic.js` | `onnxruntime-web` 纯 CPU 推理（`intraOpNumThreads <= 2`）、内置 Unigram/WordPiece `tokenizer.json` 编码器、HTTP Range 断点续传与生图/下模型让路暂停（`shouldYield`） |
+| 路由与降级 | `server/prompt-engine/lexicon.js` + `server/routes/tags.js` | `/api/tags/search` 在 L2-A 就绪且为中文/自然语言或字面稀少查询时自动混合召回；`/api/tags/status` 暴露 `semantic` 状态；未就绪时零开销退回 L1+L3 |
+| 向量构建脚本 | `tools/build-tag-vectors.mjs`（`npm run lexicon:vectors`） | 读取 `tag-lexicon.v1.json` 预编码生成 `tag-vectors.v1.bin` + `tag-vectors.meta.json`，支持 `--self-test` 离线自检 |
 
 ---
 
@@ -96,7 +104,7 @@ flowchart TD
 ## 3. L1 必做：离线中英双语词典与实时质检器
 
 ### 3.1 词库数据规格
-合并社区开源的 Danbooru 高频标签（Top 30,000，按 `post_count` 截断）与精选写实摄影/光影/镜头/材质词（~2,000 条，服务 `biglust-v16`、`flux2` 等 `natural` 模型），打包为压缩二进制/JSONL 索引 `shared/data/tag-lexicon.v1.json.gz`：
+合并社区开源的 Danbooru 高频标签（Top 30,000，按 `post_count` 截断）与精选写实摄影/光影/镜头/材质词（~2,000 条，服务 `biglust-v16`、`flux2` 等 `natural` 模型），打包为静态 JSON 索引 `shared/data/tag-lexicon.v1.json`：
 
 ```json
 {
@@ -210,7 +218,7 @@ L1/L3 现有链路以**逗号切分后的整段精确查表**为核心，对纯 
 
 ### 6.1 Layer A（必做 · 随 Phase 2 落地）：句内短语扫描与词边界联想
 
-> **已落地（2026-12-06）**：`scanSentencePhrases()` 对 3 词以上片段做 1~4 词最长匹配、跳过已占用区间，产出带 `phrase` / `span` 的亲和度诊断；`caretToken(…, { style: "natural" })` 按词边界取片段，句中插入不再强制补逗号。待补：CLIP 75-Token 预算条（§6.2）与 L3 探针产物。
+> **已落地（2026-12-06）**：`scanSentencePhrases()` 对 3 词以上片段做 2~4 词最长匹配、跳过已占用区间，产出带 `phrase` / `span` 的亲和度诊断；`caretToken(…, { style: "natural" })` 按词边界取片段，句中插入不再强制补逗号。§6.2 CLIP 75-Token 预算条亦已落地；待补：GPU 实跑生成各模型 L3 探针产物。
 1. **句内 n-gram 短语扫描（`shared/prompt-linter.js`）**：
    - 当 `style === 'natural'` 且某个逗号片段词数 `>= 3` 时，不再只用整段 `term.key` 查表，而是对片段运行 **1~4 词滑动窗口（最长匹配优先，跳过已占用区间）**，匹配 L3 `affinity.strong` / `affinity.weak` 与词库摄影/光影锚点。
    - 诊断项附带短语原文与区间信息（`span: { start, end }`、`phrase`），前端可在长句下方直接展示「句内命中的强响应锚点（如 `35mm film`、`shallow depth of field`）」与「弱响应词提醒」，让 L3 在自然语言句子里同样可用。
@@ -227,7 +235,7 @@ L1/L3 现有链路以**逗号切分后的整段精确查表**为核心，对纯 
 > 超 150 tokens 时质检器追加 `clip.chunk_overflow`（info，不阻塞）。
 
 - **痛点**：SDXL 家族（`lustify-endgame-dmd2`、`biglust-v16`、`wai-nsfw-illustrious` 等）使用双 CLIP 75-token 分块机制，首块（1–75 tokens）权重最高，跨块后语义绑定减弱、超过 2 块尾部细节容易被稀释。相比泛泛建议“写成短句”，直接展示 token 预算对判断英文句子是否生效实用得多。
-- **实现方案（`shared/prompt-tokens.js`）**：
+- **实现方案（`shared/clip-tokens.js`）**：
   - 仅对 `family === 'SDXL'` 等 CLIP 分块模型启用（FLUX / Qwen 等长上下文编码器不误报）；
   - 使用纯 JS 轻量 CLIP BPE 分词器（离线静态表，压缩后 ≤ 300 KB，0 显存，单次 `< 2ms`）实时计算总 token 数与分块位置（`Chunk 1: 1–75`、`Chunk 2: 76–150`、`Chunk 3: 151+`）；
   - 前端在输入框底栏显示紧凑预算胶囊（如 `58 / 75 · 首块满权重` / `112 / 150 · 第 2 块，核心主体建议前移`）；
@@ -246,11 +254,12 @@ L1/L3 现有链路以**逗号切分后的整段精确查表**为核心，对纯 
 ## 7. 工程目录规划与接口契约
 
 ### 7.1 模块落位
-- `shared/data/tag-lexicon.v1.json.gz`：L1 压缩中英双语词库（Danbooru Top 30k + 摄影词 2k）。
+- `shared/data/tag-lexicon.v1.json`：L1 中英双语词库（Danbooru Top 30k + 摄影词 203 条）。
 - `shared/prompt-linter.js`：L1 纯函数质检引擎（前后端同源，零外部依赖；Phase 2 扩展句内 n-gram 短语扫描与 `clip.chunk_overflow`）。
-- `shared/prompt-tokens.js`：CLIP 75-Token 轻量分词与分块位置计算（纯前端/共享纯函数，0 显存）。
-- `server/prompt-engine/lexicon.js`：L1 词库加载、Trie/拼音/中文检索与 L3 亲和重排。
-- `server/prompt-engine/semantic.js`：L2-A ONNX 多语 Embedding 检索与后台下载管理。
+- `shared/clip-tokens.js`：CLIP 75-Token 轻量分词与分块位置计算（纯前端/共享纯函数，0 显存）。
+- `shared/tag-semantic.js`：L2-A Int8 量化向量库编解码、点积 Top-K 召回与 L1+L2+L3 混合融合。
+- `server/prompt-engine/lexicon.js`：L1 词库加载、Trie/拼音/中文检索、L3 亲和重排与 L2-A 混合召回协调。
+- `server/prompt-engine/semantic.js`：L2-A ONNX 多语 Embedding 检索、断点续传下载与生图让路暂停。
 - `server/prompt-engine/expander.js`：L2-B `TIPO-200M` GGUF CPU 扩写托管（含 60s 空闲卸载）。
 - `server/routes/tags.js`：宿主路由 `/api/tags/search`、`/api/tags/lint`、`/api/tags/status`（后续扩展 `/api/tags/expand`）。
 - `tools/build-tag-lexicon.mjs`：L1 词库清洗、去重、压缩与 L2-A 向量库构建脚本。

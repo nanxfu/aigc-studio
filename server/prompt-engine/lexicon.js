@@ -7,6 +7,7 @@
  * 检索逻辑本身在 `shared/tag-lexicon.js`，与浏览器侧同源，避免两套排序口径。
  */
 
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -15,7 +16,9 @@ import { fileURLToPath } from 'node:url'
 import { lintPrompt } from '../../shared/prompt-linter.js'
 import { clipBudgetOf, encodeClip, loadClipBpe } from '../../shared/clip-tokens.js'
 import { createTagIndex } from '../../shared/tag-lexicon.js'
+import { fuseHybridResults, shouldTriggerSemantic } from '../../shared/tag-semantic.js'
 import { affinityPresets, readAffinity } from './affinity.js'
+import { getSemanticEngine } from './semantic.js'
 import { createLogger } from '../log.js'
 
 const log = createLogger({ scope: 'prompt-engine' })
@@ -49,13 +52,21 @@ export function loadLexicon() {
   if (!loading) {
     loading = (async () => {
       const startedAt = Date.now()
-      const [rows, pinyin, meta] = await Promise.all([
-        readJson(LEXICON_JSON, []),
+      const [rawLexicon, pinyin, meta] = await Promise.all([
+        readFile(LEXICON_JSON, 'utf8').catch(() => '[]'),
         readJson(PINYIN_JSON, {}),
         readJson(LEXICON_META, {}),
       ])
-      const index = createTagIndex({ rows: Array.isArray(rows) ? rows : [], pinyin })
-      loaded = { index, meta }
+      const lexiconHash = createHash('sha256').update(rawLexicon).digest('hex').slice(0, 16)
+      let parsedRows = []
+      try {
+        const parsed = JSON.parse(rawLexicon)
+        if (Array.isArray(parsed)) parsedRows = parsed
+      } catch (error) {
+        log.warn(`lexicon_parse_failed path=${LEXICON_JSON} error=${error?.message ?? error}`)
+      }
+      const index = createTagIndex({ rows: parsedRows, pinyin })
+      loaded = { index, meta, rows: parsedRows, lexiconHash }
       log.info(`lexicon_loaded rows=${index.size} ms=${Date.now() - startedAt}`)
       return loaded
     })().finally(() => {
@@ -65,10 +76,11 @@ export function loadLexicon() {
   return loading
 }
 
-/** 只读状态：供 `/api/tags/status` 与联调确认内置词库是否可用。 */
-export async function lexiconStatus() {
+/** 只读状态：供 `/api/tags/status` 与联调确认内置词库与 L2-A 语义引擎是否可用。 */
+export async function lexiconStatus(deps = {}) {
   const { index, meta } = await loadLexicon()
   const stats = meta && typeof meta.stats === 'object' && meta.stats ? meta.stats : {}
+  const semanticEngine = deps.semanticEngine || getSemanticEngine()
   return {
     ready: index.size > 0,
     version: Number.isFinite(meta.version) ? meta.version : 1,
@@ -78,6 +90,8 @@ export async function lexiconStatus() {
     categories: stats.categories ?? {},
     // L3：哪些模型已随包分发词表雷达（没有则为空数组，检索照常工作）。
     affinityPresets: affinityPresets(),
+    // L2-A：多语语义检索状态（未下载时 ready=false，检索自动走 L1+L3）。
+    semantic: semanticEngine.status(),
   }
 }
 
@@ -115,14 +129,45 @@ export function clipBudgetFor(input = {}) {
  * @param {{ q?: string, limit?: number, style?: string, affinity?: object }} query
  */
 export async function searchTags(query = {}, deps = {}) {
-  const { index } = await loadLexicon()
+  const { index, rows, lexiconHash } = await loadLexicon()
   const text = typeof query.q === 'string' ? query.q : ''
   const limit = Number.isFinite(query.limit) ? query.limit : 12
   const style = query.style === 'danbooru' || query.style === 'natural' ? query.style : ''
   // L3 亲和度按当前预设注入：切模型即换排序，不需要重建索引。
   const affinity =
-    typeof query.presetId === 'string' ? readAffinity(query.presetId, { modelsDir: deps.modelsDir }) : null
-  return index.search(text, { limit, style, affinity })
+    typeof query.presetId === 'string'
+      ? readAffinity(query.presetId, { modelsDir: deps.modelsDir })
+      : null
+  const lexicalItems = index.search(text, { limit, style, affinity })
+  // L2-A 混合召回：仅在语义引擎就绪且查询偏自然语言/中文或字面命中稀少时触发；
+  // 任一环节异常（坏文件 / WASM 异常）静默降级至 L1+L3，绝不返回 500。
+  const semanticEngine = deps.semanticEngine || getSemanticEngine()
+  if (
+    semanticEngine &&
+    (semanticEngine.status().ready || semanticEngine.status().hasLocalAssets) &&
+    shouldTriggerSemantic(text, lexicalItems)
+  ) {
+    try {
+      const semanticHits = await semanticEngine.search(text, {
+        limit: Math.max(limit * 2, 24),
+        expectedHash: lexiconHash,
+        expectedCount: rows.length,
+      })
+      if (semanticHits.length > 0) {
+        return fuseHybridResults({
+          lexicalItems,
+          semanticHits,
+          rows,
+          affinity,
+          limit,
+          style,
+        })
+      }
+    } catch (error) {
+      log.warn(`semantic_search_fallback error=${error?.message ?? error}`)
+    }
+  }
+  return lexicalItems
 }
 
 /**

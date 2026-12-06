@@ -79,6 +79,7 @@ export function registerAllRoutes({
   trackTelemetry,
   traces,
   log,
+  semanticEngine,
 }) {
   return [
     // 独立浏览器态的一次性票据兑换由 HTTP 层的未鉴权分支执行（见 http-server.js）；
@@ -128,8 +129,8 @@ export function registerAllRoutes({
     ...createPromptRoutes({ ctx, log, getProvider: () => settings.current().provider, getPresets: () => statePayload().presets }),
     // Shot Studio 多段视频拼接（Phase 2）：将工作区内多段视频无损拼成完整 MP4 并归档。
     ...createVideoRoutes({ ctx, log }),
-    // L1 提示词智能（词库联想 / 实时质检 / 词库状态）：随包内置词库，只读内存，0 网络 0 显存。
-    ...createTagRoutes({ log }),
+    // L1/L2-A/L3 提示词智能：L1 随包词库 0 网络 0 显存；L2-A 由 app 装配层统一托管与卸载。
+    ...createTagRoutes({ log, semanticEngine }),
     // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览。
     ...createInspirationRoutes({ log, cacheFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspirations.json') : undefined }),
     // 姿势库：代理并按需缓存 ai-pose-gallery-zh 索引、白模缩略图与高清深度图。

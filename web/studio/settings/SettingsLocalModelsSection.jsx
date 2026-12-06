@@ -26,6 +26,7 @@ import { downloadProgressOf } from '../../logic/download.js'
 import { Icon } from '../icons.jsx'
 import { LocalModelStorageField } from './LocalModelStorageField.jsx'
 import { LocalGpuModelGroup } from './LocalGpuModelGroup.jsx'
+import { SemanticTagsCard } from './SemanticTagsCard.jsx'
 import { settingsErrorText } from '../../logic/settings.js'
 import {
   byteUnitOf,
@@ -666,6 +667,8 @@ export function SettingsLocalModelsSection({
           </div>
         </section>
       ) : null}
+
+      <SemanticTagsCard t={t} />
 
       <section className="ofs-settings-section ofs-local-builtin-section">
         <button

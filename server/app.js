@@ -15,9 +15,12 @@
  */
 
 
+import { join } from 'node:path'
+
 import { registerAguiTools } from './agent/agui.js'
 import { createLogger } from './log.js'
 import { createRuntimeDeps } from './app-runtime.js'
+import { createSemanticEngine } from './prompt-engine/semantic.js'
 import { registerAllRoutes } from './routes/all.js'
 import { registerRoutes } from './route-kit.js'
 import { registerTools } from './tools.js'
@@ -47,12 +50,29 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     trackTelemetry, traces, updateChecker, updateOwner, workspaceManager, workspaceSwitcher, llm,
   } = deps
 
+  const semanticEngine = createSemanticEngine({
+    dataDir: appConfig?.root ? join(appConfig.root, 'cache') : undefined,
+    mirrorBase: () => {
+      const envMirror = process.env.HF_ENDPOINT
+      if (envMirror) return envMirror
+      return settings.current()?.modelSource === 'hf-mirror'
+        ? 'https://hf-mirror.com'
+        : 'https://huggingface.co'
+    },
+    shouldYield: () => {
+      if (localGpuSetup?.busy?.()) return 'model_downloading'
+      const stats = queue?.queueStats?.()
+      if (stats && (stats.running || stats.pending > 0)) return 'job_running'
+      return false
+    },
+  })
+
   const routes = registerAllRoutes({
     ctx, config, appConfig, appVersion, eventBus, workspaceDbManager, workspaceManager, workspaceSwitcher, llm,
     toolRegistry, settings, session, queue, probes, statePayload, backendSummaries,
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,
-    colabLogin, updateChecker, updateOwner, trackTelemetry, traces, log,
+    colabLogin, updateChecker, updateOwner, trackTelemetry, traces, log, semanticEngine,
   })
   registerRoutes(ctx, routes)
 
@@ -99,7 +119,14 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     // 登录管理器可能正在等待浏览器回调：卸载时取消并释放回环端口（不阻塞卸载）。
     const loginShutdown = [kaggleLogin.dispose(), colabLogin.dispose()]
     // 等会话把「待清理会话 / 关机通知」尽力处理完，再关文件日志；整体由调用方限时。
-    const settle = [remoteSession.disposeCleanup, localSession.disposeCleanup, deps.fileLog.dispose(), localGpuSetup.dispose(), ...loginShutdown].filter((item) => item && typeof item.then === 'function')
+    const settle = [
+      remoteSession.disposeCleanup,
+      localSession.disposeCleanup,
+      deps.fileLog.dispose(),
+      localGpuSetup.dispose(),
+      semanticEngine.dispose(),
+      ...loginShutdown,
+    ].filter((item) => item && typeof item.then === 'function')
     return Promise.allSettled(settle)
   }
 

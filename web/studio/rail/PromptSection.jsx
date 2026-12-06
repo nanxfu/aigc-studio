@@ -237,7 +237,8 @@ export function PromptSection({
               if (typeof onTagSuggestClose === 'function') onTagSuggestClose()
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+              const composing = Boolean(event.nativeEvent?.isComposing || event.keyCode === 229)
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !composing) {
                 event.preventDefault()
                 generate()
                 return
@@ -248,7 +249,7 @@ export function PromptSection({
                 if (typeof onTagSuggestMove === 'function') onTagSuggestMove(event.key === 'ArrowDown' ? 1 : -1)
                 return
               }
-              if (event.key === 'Tab' || (event.key === 'Enter' && !event.isComposing)) {
+              if (event.key === 'Tab' || (event.key === 'Enter' && !composing)) {
                 const item = tagSuggestions[tagSuggestIndex] ?? tagSuggestions[0]
                 if (!item) return
                 event.preventDefault()
