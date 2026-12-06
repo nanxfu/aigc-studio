@@ -39,6 +39,19 @@ npm run check
 - Treat an assertion failure as a product defect to investigate or fix. Treat syntax, path, and missing-selector failures as harness defects and fix the check before drawing conclusions.
 - Reuse the installed `playwright-core` from `tools/promo/package.json`; do not install a duplicate browser stack.
 
+## Remote GPU experiments (Vast.ai & cloud hosts)
+
+- **Use `tools/vast-exp.mjs` as the single entry point** for Vast.ai GPU experiments (`balance`, `provision`, `submit`, `status`, `pull`, `kill`, `destroy`, `run`, `report`). Do not hand-roll ad-hoc SSH polling/retry/upload scripts under `.tmp/`.
+- **Choose reuse vs. ephemeral by cold-start break-even**:
+  - **Iterative debugging** (next run within ~8 min): `provision` once → repeatedly `submit` on the same instance to reuse `/workspace/hf-cache` (avoid paying 6–10 min image + weight cold-start repeatedly), then `pull` & `destroy` when done.
+  - **Batch / long runs** (already verified offline): bundle parameters into one batch script and use `run` (auto-pull + destroy on finish/abort).
+  - **Shift checks offline first**: pass local syntax/lint/unit checks (and `--verify-pypi` for image deps) before renting a GPU; never use a paid GPU as a syntax or dependency debugger.
+- **Prevent GPU idle burn and multi-instance leaks**: `tools/vast-exp.mjs` enforces single-instance concurrency by default (`--max-active-instances 1`), GPU idle watchdog (`--max-idle-gpu-min`), OOM loop circuit-breaking (`--max-oom-hits`), and local cost ledger logging (`report`). Always run with explicit `--max-budget` / `--max-minutes` and pull artifacts *before* destroying the instance (`destroy` / `run` enforce this).
+- **Never concatenate shell quotes over SSH**; upload the script and JSON args file via `submit`, and always launch background jobs with `setsid ... </dev/null >/dev/null 2>&1 &` plus `flock` GPU locking (handled automatically by `tools/vast-exp.mjs`).
+- **Keep remote asset/metadata probes remote**: operations like Hugging Face safetensors Range-header reads must run on the remote host rather than locally.
+- **Unify remote model cache paths** to `/workspace/hf-cache` (`HF_HOME`, `HF_HUB_CACHE`, `AIGC_VIDEO_CACHE_DIR`) so weights are never downloaded twice on the same instance.
+- **Never build Docker images inside Vast containers** (no `unshare`/DinD). Build and smoke-test worker images via GitHub Actions (`.github/workflows/worker-*-image.yml`) and pre-check pinned wheel availability with `python tools/check-worker-image.py --verify-pypi`.
+
 ## Release checklist (tagging `v*`)
 
 Before tagging and pushing a release (`vX.Y.Z`):

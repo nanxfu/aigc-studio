@@ -184,6 +184,22 @@ export function createVastApi({
       })
     },
 
+    /** 显式向实例注入 SSH 公钥（PUT /asks/ 里的 ssh_key 在部分主机上不生效，需补 POST）。 */
+    attachSshKey({ id, publicKey, apiKey, signal }) {
+      return request({
+        method: 'POST',
+        pathname: `/instances/${encodeURIComponent(String(id))}/ssh/`,
+        apiKey,
+        body: { ssh_key: String(publicKey ?? '').trim() },
+        signal,
+      })
+    },
+
+    /** 查询当前账户余额与扣费状态（建机前预检用）。 */
+    getCurrentUser({ apiKey, signal }) {
+      return request({ pathname: '/users/current/', apiKey, signal })
+    },
+
     /** 销毁实例并停止计费；404 视为已释放。 */
     destroyInstance({ id, apiKey, signal }) {
       return request({

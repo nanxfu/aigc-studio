@@ -88,7 +88,7 @@ async function selectorFromOffers(offers) {
 
 function createFakeApi() {
   let nextId = 5000
-  const calls = { create: [], destroy: [], get: [] }
+  const calls = { create: [], attachSshKey: [], destroy: [], get: [] }
   const states = new Map()
   const behavior = { createFailIds: new Set(), getStatus: 'running' }
   return {
@@ -103,6 +103,10 @@ function createFakeApi() {
       const id = nextId++
       states.set(id, { actual_status: behavior.getStatus, ssh_host: '203.0.113.7', ssh_port: 41022 })
       return { new_contract: id }
+    },
+    async attachSshKey(input) {
+      calls.attachSshKey.push(input)
+      return { success: true }
     },
     async getInstance({ id }) {
       calls.get.push(id)
@@ -420,6 +424,24 @@ await check('app-config：Vast Key 加密落盘、公开视图只回布尔、偏
   const bad = await config.saveVastSettings({ preference: 'turbo' })
   assert.equal(bad.ok, false)
   assert.equal(bad.code, 'invalid_request')
+})
+
+await check('createVastApi：attachSshKey 走 POST /instances/{id}/ssh/，getCurrentUser 走 GET /users/current/', async () => {
+  const seen = []
+  const api = createVastApi({
+    baseUrl: 'https://vast.example/api/v0',
+    fetchText: async (_ctx, url, init) => {
+      seen.push({ url, method: init.method, body: init.body })
+      return { ok: true, status: 200, text: '{"success":true,"balance":10.5}' }
+    },
+  })
+  await api.attachSshKey({ id: 9001, publicKey: 'ssh-ed25519 AAAA test', apiKey: 'k' })
+  await api.getCurrentUser({ apiKey: 'k' })
+  assert.equal(seen[0].method, 'POST')
+  assert.equal(seen[0].url, 'https://vast.example/api/v0/instances/9001/ssh/')
+  assert.deepEqual(JSON.parse(seen[0].body), { ssh_key: 'ssh-ed25519 AAAA test' })
+  assert.equal(seen[1].method, 'GET')
+  assert.equal(seen[1].url, 'https://vast.example/api/v0/users/current/')
 })
 
 for (const dir of tempDirs) {

@@ -23,8 +23,11 @@ docs/GPU_RUNTIME_BASELINE_PLAN.md 决定，改版本请同时改三处（base ta
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -76,6 +79,9 @@ REQUIRED_3D_IMPORTS = ("trimesh", "skimage", "cv2", "omegaconf", "fast_simplific
 REQUIRED_WORKSHOP_PINS = ("omegaconf", "opencv-python-headless", "scipy", "vtracer")
 REQUIRED_VIDEO_PINS = ("imageio-ffmpeg", "av")
 REQUIRED_VIDEO_IMPORTS = ("imageio_ffmpeg", "av")
+# 真机核查过的 PyPI 可用版本（2026-12-07）：av 的 14.3.0 从未发布；14.4.0 只发
+# sdist（无 cp311 manylinux wheel），在 cu124 runtime 镜像里会走源码编译并失败。
+VIDEO_PYPI_VERIFIED = {"imageio-ffmpeg": "0.6.0", "av": "14.2.0"}
 WORKSHOP_DOCKERFILES = {
     "deploy/Dockerfile": DOCKERFILE,
     "deploy/Dockerfile.3d": DOCKERFILE_3D,
@@ -188,6 +194,39 @@ def check_assertions(dockerfile: str, pins: dict[str, str], base_torch: str | No
         fail("Dockerfile 缺少 `torch.version.cuda` 断言：无法确认装的是 cu124 而不是 CPU/cu126 轮子")
     elif cuda.group("cuda") != "12.4":
         fail(f"Dockerfile 断言的 CUDA 版本是 {cuda.group('cuda')}，基线要求 12.4")
+
+
+def check_video_assertions(dockerfile_video: str, pins_video: dict[str, str]) -> None:
+    """视频镜像的断言必须覆盖它自己那份 requirements 锁定的版本。
+
+    这里只校验"两边一致"，不发网络请求；但两次真机都验证过：锁一个 PyPI 上不存在的
+    版本（如 av==14.3.0）时，Dockerfile 断言写得再一致也救不了 pip 解析。所以下面
+    额外把已核查过的可用版本记成基线，漂移时给出明确提示。
+    """
+    asserted = {
+        match.group("name"): match.group("version")
+        for match in re.finditer(
+            r"assert\s+md\.version\('(?P<name>[^']+)'\)\s*==\s*'(?P<version>[^']+)'",
+            dockerfile_video,
+        )
+    }
+    for name in REQUIRED_VIDEO_PINS:
+        pinned = pins_video.get(name)
+        if not pinned:
+            continue
+        actual = asserted.get(name)
+        if actual is None:
+            fail(f"Dockerfile.video 缺少 {name} 的 importlib.metadata 版本断言")
+            continue
+        if actual != pinned:
+            fail(f"{name} 版本不一致：requirements-video={pinned}，Dockerfile.video 断言={actual}")
+    for name, known_ok in VIDEO_PYPI_VERIFIED.items():
+        pinned = pins_video.get(name)
+        if pinned and pinned != known_ok:
+            fail(
+                f"{name}=={pinned} 不在已核查的 PyPI 可用版本基线（{name}=={known_ok}）；"
+                "改版本前先确认该版本真实存在并能安装"
+            )
 
 
 def check_entrypoint(entrypoint: str) -> None:
@@ -327,9 +366,56 @@ def check_deps_fingerprint_script(text: str) -> None:
             fail(f"deps_fingerprint.py 缺失 {needle!r}：指纹不足以识别镜像/清单变化")
 
 
+def verify_pypi_wheels(pins: dict[str, str], *, label: str) -> None:
+    """可选联网校验：确认锁定版本在 PyPI 真实存在，且提供 Linux x86_64 cp311/通用 wheel。
+
+    避免 `av==14.3.0`（不存在）或 `av==14.4.0`（仅 sdist 无 cp311 manylinux wheel）
+    在镜像构建期才暴露。
+    """
+    for name, version in sorted(pins.items()):
+        # torch/torchvision 带 +cu124 来自 PyTorch 专有源，跳过 PyPI 官方源检查
+        if "+cu" in version:
+            continue
+        url = f"https://pypi.org/pypi/{name}/{version}/json"
+        try:
+            with urllib.request.urlopen(url, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            fail(f"[{label}] PyPI 上不存在 {name}=={version}（HTTP {exc.code}）")
+            continue
+        except OSError as exc:
+            fail(f"[{label}] 查询 PyPI {name}=={version} 失败：{exc}")
+            continue
+
+        urls = data.get("urls") or []
+        wheels = [u.get("filename", "") for u in urls if u.get("packagetype") == "bdist_wheel"]
+        if not wheels:
+            fail(f"[{label}] {name}=={version} 在 PyPI 上没有任何 wheel（仅 sdist，runtime 镜像无编译链）")
+            continue
+
+        def compatible(fname: str) -> bool:
+            low = fname.lower()
+            if "none-any.whl" in low:
+                return True
+            linux_ok = ("manylinux" in low or "linux_x86_64" in low) and "x86_64" in low
+            py_ok = ("cp311" in low) or ("abi3" in low) or ("py3" in low)
+            return linux_ok and py_ok
+
+        if not any(compatible(f) for f in wheels):
+            fail(
+                f"[{label}] {name}=={version} 缺少 Linux x86_64 cp311/abi3/py3 wheel"
+                f"（现有 {len(wheels)} 个 wheel 均不匹配，runtime 镜像会退回源码编译）"
+            )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="校验 Worker 镜像基线与依赖锁定是否自洽")
     parser.add_argument("--quiet", action="store_true", help="只输出失败项与结论")
+    parser.add_argument(
+        "--verify-pypi",
+        action="store_true",
+        help="联网查询 PyPI 确认视频/工坊锁定版本存在且具备 Linux x86_64 cp311 wheel",
+    )
     options = parser.parse_args(argv)
 
     dockerfile = read(DOCKERFILE)
@@ -358,7 +444,11 @@ def main(argv: list[str] | None = None) -> int:
     check_entrypoint(entrypoint)
     check_3d_image(dockerfile_3d, requirements_3d, pins)
     check_video_image(dockerfile_video, requirements_video, pins)
+    check_video_assertions(dockerfile_video, parse_pins(requirements_video))
     check_workshop_baked(workshop_dockerfiles, requirements_workshop)
+    if options.verify_pypi:
+        verify_pypi_wheels(parse_pins(requirements_video), label="requirements-gpu-video.txt")
+        verify_pypi_wheels(parse_pins(requirements_workshop), label="requirements-gpu-workshop.txt")
     check_compile_cache_wiring(compile_cache, entrypoint, start_container)
     check_start_container_fingerprint(start_container)
     check_deps_fingerprint_script(deps_fingerprint)

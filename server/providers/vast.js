@@ -274,6 +274,20 @@ export function createVastProvider({
         `Vast 创建实例未返回实例 id（ask=${candidate.askId}）：可能已被他人抢先租走`,
       )
     }
+    if (typeof api.attachSshKey === 'function') {
+      try {
+        await api.attachSshKey({
+          id: instanceId,
+          publicKey,
+          apiKey: config.apiKey,
+          signal,
+        })
+      } catch (error) {
+        // 实例已在计费但公钥绑定失败：先尝试销毁再抛错，避免孤儿实例继续计费。
+        await api.destroyInstance({ id: instanceId, apiKey: config.apiKey }).catch(() => {})
+        throw error
+      }
+    }
     return instanceId
   }
 

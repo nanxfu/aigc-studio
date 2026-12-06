@@ -1,0 +1,263 @@
+name: worker-video-image
+
+# 开源视频 Worker 镜像（Dockerfile.video：Python 3.11 + torch 2.6.0 + CUDA 12.4 + Wan 2.2）
+# 在 GitHub Actions 真 Linux + Docker 环境下构建、过体积闸门、跑无卡冒烟并推送 GHCR。
+#
+# 为什么必须在 CI 构建：
+#  - 本机（Windows / 无 Docker）和 Vast 标准容器（禁 unshare/DinD）均无法构建镜像；
+#  - CI 中直接运行 `--verify-pypi` + 真实 docker build + 无卡冒烟，杜绝不可安装依赖漏到真机。
+on:
+  push:
+    branches:
+      - master
+      - main
+    tags:
+      - 'worker-video-v*'
+    paths:
+      - 'worker/deploy/Dockerfile.video'
+      - 'worker/deploy/docker-entrypoint.sh'
+      - 'worker/requirements-gpu.txt'
+      - 'worker/requirements-gpu-workshop.txt'
+      - 'worker/requirements-gpu-video.txt'
+      - 'worker/config.py'
+      - 'worker/video/**'
+      - '.github/workflows/worker-video-image.yml'
+      - 'tools/check-worker-image.py'
+  pull_request:
+    paths:
+      - 'worker/deploy/Dockerfile.video'
+      - 'worker/deploy/docker-entrypoint.sh'
+      - 'worker/requirements-gpu.txt'
+      - 'worker/requirements-gpu-workshop.txt'
+      - 'worker/requirements-gpu-video.txt'
+      - 'worker/config.py'
+      - 'worker/video/**'
+      - '.github/workflows/worker-video-image.yml'
+      - 'tools/check-worker-image.py'
+  workflow_dispatch:
+    inputs:
+      push:
+        description: '构建后推送到 GHCR'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: worker-video-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      MAX_COMPRESSED_GB: '9'
+      MAX_UNCOMPRESSED_GB: '11'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af
+          df -h /
+
+      - name: Check image baseline and PyPI wheels
+        run: python3 tools/check-worker-image.py --verify-pypi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute image tags
+        run: |
+          set -eu
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/aigc-worker-video"
+          short="${GITHUB_SHA:0:7}"
+          ref_slug="${GITHUB_REF_NAME//\//-}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#worker-video-v}"
+            tags="${image}:${version},${image}:latest"
+            push=true
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tags="${image}:edge,${image}:sha-${short}"
+            push=true
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${{ inputs.push }}" = "true" ]; then
+            tags="${image}:manual-${short}"
+            push=true
+          else
+            tags="${image}:pr-${ref_slug}-${short}"
+            push=false
+          fi
+          primary="${tags%%,*}"
+          {
+            echo "IMAGE=${primary}"
+            echo "TAGS=${tags}"
+            echo "PUSH=${push}"
+          } >> "$GITHUB_ENV"
+          echo "构建 ${tags}（push=${push}）"
+
+      - name: Log in to GHCR
+        if: env.PUSH == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: worker/deploy/Dockerfile.video
+          tags: ${{ env.TAGS }}
+          push: ${{ env.PUSH == 'true' }}
+          load: ${{ env.PUSH != 'true' }}
+          build-args: |
+            AIGC_WORKER_BUILD_ID=${{ github.sha }}
+          cache-from: type=gha,scope=worker-video
+          cache-to: type=gha,mode=max,scope=worker-video
+          provenance: false
+
+      - name: Pull image for smoke test
+        if: env.PUSH == 'true'
+        run: docker pull "$IMAGE"
+
+      - name: Check image size
+        run: |
+          set -eu
+          python3 - "$IMAGE" "$MAX_UNCOMPRESSED_GB" "$MAX_COMPRESSED_GB" "$PUSH" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          image, max_uncompressed, max_compressed, push = sys.argv[1:5]
+          gib = 1024 ** 3
+
+          def gb(size: int) -> float:
+              return round(size / gib, 2)
+
+          du = subprocess.run(
+              ["docker", "run", "--rm", "--entrypoint", "sh", image, "-c", "du -skx / | cut -f1"],
+              check=True, capture_output=True, text=True,
+          ).stdout.strip().splitlines()[-1]
+          uncompressed = int(du) * 1024
+          print(f"[size] 未压缩 {gb(uncompressed)}GB（容器内 du -skx /，上限 {max_uncompressed}GB）")
+          errors = []
+          if uncompressed > float(max_uncompressed) * gib:
+              errors.append(f"未压缩 {gb(uncompressed)}GB 超过上限 {max_uncompressed}GB")
+
+          if push == "true":
+              manifest = subprocess.run(
+                  ["docker", "buildx", "imagetools", "inspect", "--raw", image],
+                  check=True, capture_output=True, text=True,
+              ).stdout
+              doc = json.loads(manifest)
+              layers = doc.get("layers") or []
+              if not layers and doc.get("manifests"):
+                  child = doc["manifests"][0]["digest"]
+                  manifest = subprocess.run(
+                      ["docker", "buildx", "imagetools", "inspect", "--raw", f"{image}@{child}"],
+                      check=True, capture_output=True, text=True,
+                  ).stdout
+                  layers = json.loads(manifest).get("layers") or []
+              compressed = sum(int(layer.get("size") or 0) for layer in layers)
+              print(f"[size] 压缩 {gb(compressed)}GB（registry manifest，上限 {max_compressed}GB，{len(layers)} 层）")
+              if compressed > float(max_compressed) * gib:
+                  errors.append(f"压缩 {gb(compressed)}GB 超过上限 {max_compressed}GB")
+
+          if errors:
+              print("[size] 体积闸门失败：", file=sys.stderr)
+              for line in errors:
+                  print(f"  - {line}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Smoke test without GPU
+        run: |
+          set -eu
+          TOKEN=$(python3 -c "import secrets;print(secrets.token_hex(32))")
+          docker run -d --name worker-video-smoke \
+            -e AIGC_WORKER_TOKEN="$TOKEN" \
+            -e AIGC_WORKER_CPU_OFFLOAD=off \
+            -p 18766:8765 \
+            "$IMAGE"
+
+          ready=false
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18766/healthz >/dev/null 2>&1; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            echo "[smoke] /healthz 未就绪" >&2
+            docker logs worker-video-smoke >&2 || true
+            exit 1
+          fi
+
+          for _ in $(seq 1 60); do
+            curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18766/health -o health.json
+            if python3 -c "import json,sys;d=json.load(open('health.json'));sys.exit(0 if d.get('last_error_code') else 1)"; then
+              break
+            fi
+            sleep 2
+          done
+
+          if ! python3 - "$TOKEN" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          token = sys.argv[1]
+          raw = pathlib.Path("health.json").read_text(encoding="utf-8")
+          health = json.loads(raw)
+          contract = json.loads(pathlib.Path("worker/contract.json").read_text(encoding="utf-8"))
+          versions = health.get("versions") or {}
+          errors = []
+
+          def expect(label, actual, wanted):
+              if actual != wanted:
+                  errors.append(f"{label}: 期望 {wanted!r}，实际 {actual!r}")
+
+          expect("protocol_version", health.get("protocol_version"), contract.get("version"))
+          expect("worker_profile", health.get("worker_profile"), "video-runtime")
+          expect("python", str(versions.get("python", ""))[:4], "3.11")
+          expect("torch", versions.get("torch"), "2.6.0+cu124")
+          expect("diffusers", versions.get("diffusers"), "0.43.0")
+          expect("transformers", versions.get("transformers"), "5.23.0")
+          expect("last_error_code", health.get("last_error_code"), "gpu_unavailable")
+          if token in raw:
+              errors.append("Token 出现在 /health 响应里")
+          if health.get("phase") != "error":
+              errors.append(f"phase: 期望 error（无卡），实际 {health.get('phase')!r}")
+
+          if errors:
+              print("[smoke] 失败：", file=sys.stderr)
+              for line in errors:
+                  print(f"  - {line}", file=sys.stderr)
+              sys.exit(1)
+          print("[smoke] OK video-runtime 协议/依赖/Token/profile 均符合基线")
+          PY
+          then
+            docker logs worker-video-smoke >&2 || true
+            exit 1
+          fi
+
+      - name: Show container logs
+        if: always()
+        run: |
+          docker logs worker-video-smoke 2>&1 | tail -40 || true
+          docker rm -f worker-video-smoke >/dev/null 2>&1 || true
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Video Worker 镜像"
+            echo ""
+            echo "- 镜像：\`${TAGS}\`"
+            echo "- 推送：\`${PUSH}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

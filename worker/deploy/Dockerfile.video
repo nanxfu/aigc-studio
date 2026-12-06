@@ -63,7 +63,7 @@ assert md.version('vtracer') == '1.0.0', md.version('vtracer'); \
 assert md.version('opencv-python-headless') == '4.11.0.86'; \
 assert md.version('scipy') == '1.15.2'; \
 assert md.version('imageio-ffmpeg') == '0.6.0', md.version('imageio-ffmpeg'); \
-assert md.version('av') == '14.3.0', md.version('av'); \
+assert md.version('av') == '14.2.0', md.version('av'); \
 print('video worker deps ok:', torch.__version__, diffusers.__version__, 'ffmpeg', imageio_ffmpeg.get_ffmpeg_exe())"
 
 COPY worker /app/worker

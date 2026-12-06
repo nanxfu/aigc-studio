@@ -7,4 +7,4 @@
 #   - 可选 sageattention 需按宿主机 CUDA / SM 架构安装预编译 wheel，不在 runtime 层源码编译。
 
 imageio-ffmpeg==0.6.0
-av==14.3.0
+av==14.2.0
