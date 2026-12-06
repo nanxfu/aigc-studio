@@ -9,19 +9,17 @@
 
 import React from 'react'
 
-import { apiUrl, request, routePath } from '../../api.js'
 import { formatText } from '../../logic/format.js'
 import { Icon } from '../icons.jsx'
+import { PoseImage } from './PoseImage.jsx'
+import { getCachedPoseCatalog, loadPoseCatalog, poseAssetUrl } from './poseCatalog.js'
 
-export function poseAssetUrl(id, kind = 'thumb') {
-  return apiUrl(
-    `${routePath('posesAsset')}?id=${encodeURIComponent(id)}&kind=${encodeURIComponent(kind)}`,
-  )
-}
+export { poseAssetUrl }
 
 export function PosePickerModal({
   t,
   open,
+  initialGroup = null,
   selectedPoseId = '',
   onClose,
   onSelectPose,
@@ -29,7 +27,7 @@ export function PosePickerModal({
   busy = false,
 }) {
   const [sfw, setSfw] = React.useState(true)
-  const [catalog, setCatalog] = React.useState(null)
+  const [catalog, setCatalog] = React.useState(() => getCachedPoseCatalog(true))
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState('')
   const [query, setQuery] = React.useState('')
@@ -41,8 +39,16 @@ export function PosePickerModal({
     if (!open) {
       setInspectGroup(null)
       setInspectAngle(null)
+      return
     }
-  }, [open])
+    if (initialGroup) {
+      const matched = selectedPoseId
+        ? initialGroup.angles?.find((item) => item.id === selectedPoseId)
+        : null
+      setInspectGroup(initialGroup)
+      setInspectAngle(matched || initialGroup.angles?.[0] || null)
+    }
+  }, [open, initialGroup, selectedPoseId])
 
   React.useEffect(() => {
     if (!open || typeof window === 'undefined') return undefined
@@ -62,19 +68,23 @@ export function PosePickerModal({
   React.useEffect(() => {
     if (!open) return undefined
     let alive = true
+    const cached = getCachedPoseCatalog(sfw)
+    if (cached) {
+      setCatalog(cached)
+      setLoading(false)
+      setError('')
+      return () => {
+        alive = false
+      }
+    }
     setLoading(true)
     setError('')
-    request(`${routePath('posesCatalog')}?sfw=${sfw ? '1' : '0'}`, { method: 'GET' })
-      .then((result) => {
-        if (!alive) return
-        if (!result?.ok || !result.data?.groups) {
-          setError(result?.message || t('studio.pose.loadFailed'))
-          return
-        }
-        setCatalog(result.data)
+    loadPoseCatalog({ sfw })
+      .then((data) => {
+        if (alive) setCatalog(data)
       })
       .catch((err) => {
-        if (alive) setError(String(err?.message || err))
+        if (alive) setError(String(err?.message || t('studio.pose.loadFailed')))
       })
       .finally(() => {
         if (alive) setLoading(false)
@@ -173,17 +183,12 @@ export function PosePickerModal({
         {inspectGroup && activeAngle ? (
           <div className="ofs-pose-detail">
             <div className="ofs-pose-detail-stage">
-              <img
+              <PoseImage
                 key={activeAngle.id}
-                src={poseAssetUrl(activeAngle.id, 'preview')}
+                id={activeAngle.id}
+                kind="preview"
+                fallbackKind="thumb"
                 alt={`${inspectGroup.name} · ${activeAngle.angle}`}
-                draggable={false}
-                onError={(event) => {
-                  const fallback = poseAssetUrl(activeAngle.id, 'thumb')
-                  if (event.currentTarget.src !== fallback) {
-                    event.currentTarget.src = fallback
-                  }
-                }}
               />
               <span className="ofs-pose-detail-angle-badge">{activeAngle.angle}</span>
             </div>
@@ -206,12 +211,7 @@ export function PosePickerModal({
                       onClick={() => setInspectAngle(item)}
                     >
                       <div className="ofs-pose-variant-thumb">
-                        <img
-                          src={poseAssetUrl(item.id, 'thumb')}
-                          alt={item.angle}
-                          loading="lazy"
-                          draggable={false}
-                        />
+                        <PoseImage id={item.id} kind="thumb" alt={item.angle} />
                       </div>
                       <span className="ofs-pose-variant-label">{item.angle}</span>
                     </button>
@@ -290,12 +290,7 @@ export function PosePickerModal({
                         onClick={() => openGroupDetail(group)}
                       >
                         <div className="ofs-pose-card-thumb">
-                          <img
-                            src={poseAssetUrl(group.defaultId, 'thumb')}
-                            alt={group.name}
-                            loading="lazy"
-                            draggable={false}
-                          />
+                          <PoseImage id={group.defaultId} kind="thumb" alt={group.name} />
                           <span className="ofs-pose-card-badge">{group.angles.length}</span>
                         </div>
                         <div className="ofs-pose-card-meta">

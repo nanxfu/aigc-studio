@@ -295,6 +295,14 @@ const SHAPES = {
   paperclip: (
     <path d="M18.6 10.8l-7.2 7.2a4.2 4.2 0 0 1-6-6l7.8-7.8a2.8 2.8 0 0 1 4 4l-7.6 7.6a1.4 1.4 0 0 1-2-2l6.8-6.8" />
   ),
+  grid: (
+    <>
+      <rect x="4.4" y="4.4" width="6.2" height="6.2" rx="1.4" />
+      <rect x="13.4" y="4.4" width="6.2" height="6.2" rx="1.4" />
+      <rect x="4.4" y="13.4" width="6.2" height="6.2" rx="1.4" />
+      <rect x="13.4" y="13.4" width="6.2" height="6.2" rx="1.4" />
+    </>
+  ),
 }
 
 export function Icon(props) {
