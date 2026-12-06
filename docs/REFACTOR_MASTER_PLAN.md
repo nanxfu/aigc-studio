@@ -103,10 +103,10 @@
 - **纯 TS 引擎剥离**：将 `web/logic/depthFx*.js`、`relight*.js`、`workshopPerception.js`、`localInference.js` 重构为零 React 依赖的独立 TS Engine Class（显式 `init / render / resize / dispose` 生命周期），React 组件只做 Canvas 挂载与控件绑定。
 
 #### Wave 1 验收门禁（Exit Gate）
-- [ ] `web/` 与 `shared/` 全量 `.ts/.tsx` 化且 `tsc --noEmit` 零报错。
-- [x] `test/load-client.mjs` 与 `tools/build-web-test-bundle.mjs` 已从仓库彻底删除。
-- [x] 网络面板验证：空闲与生图期间无周期性 `/api/state` 全量轮询，全部由 `/api/events` 驱动更新。
-- [ ] Vitest 核心组件/Store 测试 + Playwright 核心链路（生图/草稿/画廊/工坊/切工作区）全绿。
+- [ ] `web/` 与 `shared/` 全量 `.ts/.tsx` 化且 `tsc --noEmit` 零报错。（已完成：`web/runtime.ts`、`web/api.ts`、`web/api/*` 100%、`web/main.tsx`、`web/query/*`、`web/stores/*`、`web/engines/*`、`web/hooks/useServerEvents.ts`、`web/studio/Studio.tsx`、`HostStateContext.tsx`、`StudioContext.tsx` 及首批 4 个 `useStudio` 子 Hook）
+- [x] `test/load-client.mjs` 与 `tools/build-web-test-bundle.mjs` 已从仓库彻底删除。（提交 `b51df17`，净清理 32,144 行假 React 旧测试）
+- [x] 网络面板验证：空闲与生图期间无周期性 `/api/state` 全量轮询，全部由 `/api/events` 驱动更新。（真实浏览器 `npm run test:e2e:web` 零轮询断言通过；`node tools/bench-wave1-sse.mjs` 实测单次负载 66.7 KB → 223 B / 306.4×、空闲请求 0 次/分、推送延迟 P50 0.53 ms / P95 0.73 ms）
+- [ ] Vitest 核心组件/Store 测试 + Playwright 核心链路（生图/草稿/画廊/工坊/切工作区）全绿。（当前 Vitest 9 files / 23 tests、Playwright 首页+SSE零轮询+切工作区通过，待补全 Mock Worker 生图/草稿/画廊/工坊链路）
 - [ ] `npm run check` 与 `npm run build:web` 全绿，切 `v0.21.0` 发版。
 
 ---
