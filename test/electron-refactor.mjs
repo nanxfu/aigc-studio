@@ -84,6 +84,22 @@ await check('死通道：aigc:server-event 已从 main 与 preload 移除', () =
   assert.ok(!preloadSource.includes('onServerEvent'))
 })
 
+const builderConfig = await readFile(join(process.cwd(), 'electron-builder.yml'), 'utf8')
+
+await check('任务栏身份：开发态 AUMID 与打包 appId 分离，避免抢占安装版图标', () => {
+  // Windows 按 AUMID 找 Start Menu 快捷方式决定任务栏按钮外观。开发态若复用生产
+  // AUMID，从 electron.exe 启动后会留下指向 electron.exe 的 Electron.lnk，
+  // 之后连安装版都被画成 Electron 原子图标（已在真机复现）。
+  const devId = mainSource.match(/const DEV_APP_USER_MODEL_ID = '([^']+)'/)?.[1]
+  const prodId = mainSource.match(/const APP_USER_MODEL_ID = '([^']+)'/)?.[1]
+  assert.ok(prodId, '缺少生产 AUMID 常量')
+  assert.ok(devId, '缺少开发 AUMID 常量')
+  assert.notEqual(devId, prodId, '开发态 AUMID 必须与生产 appId 不同')
+  assert.match(builderConfig, new RegExp(`appId: ${prodId.replaceAll('.', '\\.')}`))
+  assert.match(mainSource, /app\.setAppUserModelId\(IS_DEV \? DEV_APP_USER_MODEL_ID : APP_USER_MODEL_ID\)/)
+  assert.ok(!mainSource.includes("setAppUserModelId('com.nanxfu.aigcstudio')"), '不应再硬编码生产 AUMID')
+})
+
 await check('logger：初始超大文件轮转，保留 electron.log.1，新文件按需创建', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'aigc-electron-log-'))
   try {

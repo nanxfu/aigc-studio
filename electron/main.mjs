@@ -49,6 +49,15 @@ const APP_ROOT = dirname(__dirname)
 
 const IS_DEV = !app.isPackaged
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173'
+/**
+ * Windows 任务栏按 AUMID 决定按钮外观（名称 + 图标），而不是窗口的 icon。
+ * 打包安装态用 electron-builder 的 appId；未打包运行（npm run dev / npx electron .）
+ * 必须换一个独立 AUMID——否则第一次从 electron.exe 启动时会留下一条指向
+ * electron.exe 的 Start Menu 快捷方式，Explorer 之后就把所有带生产 AUMID 的窗口
+ * 都画成 Electron 的原子图标，连安装版也跟着错。
+ */
+const APP_USER_MODEL_ID = 'com.nanxfu.aigcstudio'
+const DEV_APP_USER_MODEL_ID = 'com.nanxfu.aigcstudio.dev'
 const MAX_SERVER_RESTARTS = 3
 /** 第 1/2/3 次重启的延迟（MIGRATION_SPEC §6.1：间隔递增）。 */
 const RESTART_DELAYS_MS = [1_000, 3_000, 6_000]
@@ -161,7 +170,7 @@ if (!gotSingleInstanceLock) {
 // ── 启动 ──────────────────────────────────────────────────────────────────
 
 async function startApp() {
-  app.setAppUserModelId('com.nanxfu.aigcstudio')
+  app.setAppUserModelId(IS_DEV ? DEV_APP_USER_MODEL_ID : APP_USER_MODEL_ID)
   shellLang = detectPreferredLang({ locale: safeAppLocale(), env: process.env })
   const dataDir = resolveDataDir()
   initShellLogger({ dataDir })
