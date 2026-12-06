@@ -124,9 +124,7 @@ export function OnboardingDemo({ t, feature, reducedMotion, settled = false }) {
           </div>
         </div>
 
-        <div
-          className={`ofs-onboarding-demo-step${phase !== 'input' ? ' is-active' : ''}${phase === 'working' ? ' is-working' : ''}`}
-        >
+        <div className={`ofs-onboarding-demo-step${phase !== 'input' ? ' is-active' : ''}`}>
           <span className="ofs-onboarding-demo-node" aria-hidden="true" />
           <div className={`ofs-onboarding-demo-action${phase !== 'input' ? ' is-active' : ''}`}>
             <Icon name={agent ? 'chat' : translate ? 'globe' : 'sparkles'} size={15} />
@@ -254,7 +252,7 @@ export function OnboardingDemo({ t, feature, reducedMotion, settled = false }) {
 
             {agent ? (
               <div
-                className={`ofs-onboarding-demo-frame${imageReady ? ' is-ready' : ''}${awaitingConfirmation ? ' is-waiting' : ''}${confirmed && !imageReady ? ' is-developing' : ''}`}
+                className={`ofs-onboarding-demo-frame${imageReady ? ' is-ready' : ''}${awaitingConfirmation ? ' is-waiting' : ''}`}
               >
                 {imageReady ? (
                   <figure className="ofs-onboarding-demo-print">
