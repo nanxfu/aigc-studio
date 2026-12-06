@@ -34,7 +34,7 @@ import { useChatThread } from '../../web/studio/hooks/useChatThread.js'
 import { Rail } from '../../web/studio/Rail.jsx'
 import { SettingsDrawer } from '../../web/studio/SettingsDrawer.jsx'
 import { Stage } from '../../web/studio/Stage.jsx'
-import { Studio } from '../../web/studio/Studio.jsx'
+import { Studio } from '../../web/studio/Studio.tsx'
 import { TopBar } from '../../web/studio/TopBar.jsx'
 
 const noop = () => {}

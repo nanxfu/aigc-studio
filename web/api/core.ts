@@ -1,0 +1,255 @@
+/**
+ * 核心 Host 资源访问：状态、日志、历史/版本树、会话、任务队列、探测、提示词与标签。
+ */
+
+import { LIMITS } from '../../shared/contract.js'
+import { type ApiResult, request, routePath } from '../api.ts'
+
+export function optionalRoutePath(name: string): string {
+  try {
+    return routePath(name)
+  } catch {
+    return ''
+  }
+}
+
+export function missingRoute(name: string): Promise<ApiResult<never>> {
+  return Promise.resolve({ ok: false, status: 0, code: 'route_missing', message: `缺少路由：${name}` })
+}
+
+export function fetchState() {
+  return request(routePath('state'), { method: 'GET' })
+}
+
+export function refreshImageModels() {
+  return request(routePath('imageModelsRefresh'), { method: 'POST' })
+}
+
+export function fetchLogs(since = 0) {
+  const cursor = Number.isFinite(Number(since)) && Number(since) > 0 ? Math.floor(Number(since)) : 0
+  return request(`${routePath('logs')}?since=${cursor}`, { method: 'GET' })
+}
+
+export function fetchHistory(limit: number = LIMITS.history.pageSize, offset = 0) {
+  const size =
+    Number.isFinite(Number(limit)) && Number(limit) > 0
+      ? Math.min(LIMITS.history.maxLimit, Math.floor(Number(limit)))
+      : LIMITS.history.pageSize
+  const start = Number.isFinite(Number(offset)) && Number(offset) > 0 ? Math.floor(Number(offset)) : 0
+  return request(`${routePath('history')}?limit=${size}&offset=${start}`, { method: 'GET' })
+}
+
+export function fetchHistoryTree(root: string, limit: number = LIMITS.history.pageSize) {
+  const value = typeof root === 'string' ? root.trim() : ''
+  if (!value) {
+    return Promise.resolve({ ok: false as const, status: 0, code: 'invalid_request', message: 'root 不能为空' })
+  }
+  const size =
+    Number.isFinite(Number(limit)) && Number(limit) > 0
+      ? Math.min(LIMITS.history.maxLimit, Math.floor(Number(limit)))
+      : LIMITS.history.pageSize
+  return request(`${routePath('historyTree')}?root=${encodeURIComponent(value)}&limit=${size}`, {
+    method: 'GET',
+  })
+}
+
+export function startSession(
+  presetId: string,
+  options: { provider?: string; forceNew?: boolean; replace?: boolean; variantId?: string } = {},
+) {
+  const body: Record<string, unknown> = { presetId }
+  if (options.provider) body.provider = options.provider
+  if (options.forceNew === true) body.forceNew = true
+  if (options.replace === true) body.replace = true
+  const variantId = typeof options.variantId === 'string' ? options.variantId.trim() : ''
+  if (variantId) body.variantId = variantId
+  return request(routePath('sessionStart'), { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function stopSession() {
+  return request(routePath('sessionStop'), { method: 'POST' })
+}
+
+export function submitGenerate(body: Record<string, unknown>) {
+  return request(routePath('generate'), { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function cancelJob(id: string) {
+  return request(routePath('jobCancel'), { method: 'POST', body: JSON.stringify({ id }) })
+}
+
+export function controlQueue(body: Record<string, unknown>) {
+  return request(routePath('queueControl'), { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function reorderJob(body: Record<string, unknown>) {
+  return request(routePath('jobReorder'), { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function retryJob(id: string, remainingOnly = true) {
+  return request(routePath('jobRetry'), {
+    method: 'POST',
+    body: JSON.stringify({ id, remainingOnly }),
+  })
+}
+
+export function recoverQueue(action: string) {
+  return request(routePath('queueRecovery'), { method: 'POST', body: JSON.stringify({ action }) })
+}
+
+export function jobGroupAction(groupId: string, action: string) {
+  return request(routePath('jobGroupAction'), {
+    method: 'POST',
+    body: JSON.stringify({ groupId, action }),
+  })
+}
+
+export function runProbe(signal?: AbortSignal) {
+  return request(routePath('probe'), { method: 'POST', ...(signal ? { signal } : {}) })
+}
+
+export function previewRuntimePlan(body?: Record<string, unknown>, signal?: AbortSignal) {
+  return request(routePath('runtimePlanPreview'), {
+    method: 'POST',
+    ...(signal ? { signal } : {}),
+    body: JSON.stringify(body && typeof body === 'object' ? body : {}),
+  })
+}
+
+export function enhancePromptRequest({
+  prompt,
+  presetId,
+  locale,
+  mode,
+  cfg,
+  action,
+  tweaks,
+}: {
+  prompt?: string
+  presetId?: string
+  locale?: string
+  mode?: string
+  cfg?: number | string | null
+  action?: string
+  tweaks?: unknown[]
+} = {}) {
+  const body: Record<string, unknown> = { prompt, presetId, locale }
+  if (typeof mode === 'string' && mode) body.mode = mode
+  const cfgValue = Number(cfg)
+  if (cfg !== '' && cfg !== null && cfg !== undefined && Number.isFinite(cfgValue)) body.cfg = cfgValue
+  if (typeof action === 'string' && action) body.action = action
+  if (Array.isArray(tweaks) && tweaks.length > 0) body.tweaks = tweaks
+  return request(routePath('enhance'), { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function parseIntentRequest({
+  text,
+  previousPrompt,
+  locale,
+  presetId,
+  cfg,
+  history,
+}: {
+  text?: string
+  previousPrompt?: string
+  locale?: string
+  presetId?: string
+  cfg?: number | string | null
+  history?: unknown[]
+} = {}) {
+  const body: Record<string, unknown> = { text, previousPrompt, locale, presetId }
+  const cfgValue = Number(cfg)
+  if (cfg !== '' && cfg !== null && cfg !== undefined && Number.isFinite(cfgValue)) body.cfg = cfgValue
+  if (Array.isArray(history) && history.length > 0) body.history = history
+  return request(routePath('intent'), { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function searchTagsRequest({
+  q,
+  limit,
+  style,
+  presetId,
+}: {
+  q?: string
+  limit?: number
+  style?: string
+  presetId?: string
+} = {}) {
+  const path = optionalRoutePath('tagsSearch')
+  if (!path) return missingRoute('tagsSearch')
+  const params = new URLSearchParams({ q: typeof q === 'string' ? q : '' })
+  if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.floor(Number(limit))))
+  if (typeof style === 'string' && style) params.set('style', style)
+  if (typeof presetId === 'string' && presetId) params.set('presetId', presetId)
+  return request(`${path}?${params.toString()}`, { method: 'GET' })
+}
+
+export function lintTagsRequest({
+  text,
+  style,
+  mediaMode,
+  activeLoras,
+  affinity,
+  family,
+}: {
+  text?: string
+  style?: string
+  mediaMode?: string
+  activeLoras?: unknown[]
+  affinity?: Record<string, unknown> | null
+  family?: string
+} = {}) {
+  const path = optionalRoutePath('tagsLint')
+  if (!path) return missingRoute('tagsLint')
+  const body: Record<string, unknown> = { text: typeof text === 'string' ? text : '' }
+  if (typeof style === 'string' && style) body.style = style
+  if (typeof mediaMode === 'string' && mediaMode) body.mediaMode = mediaMode
+  if (typeof family === 'string' && family) body.family = family
+  if (Array.isArray(activeLoras) && activeLoras.length > 0) body.activeLoras = activeLoras
+  if (affinity && typeof affinity === 'object') body.affinity = affinity
+  return request(path, { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function fetchTagStatus() {
+  const path = optionalRoutePath('tagsStatus')
+  if (!path) return missingRoute('tagsStatus')
+  return request(path, { method: 'GET' })
+}
+
+export function fetchClipBudget({ text, family }: { text?: string; family?: string } = {}) {
+  const path = optionalRoutePath('tagsBudget')
+  if (!path) return missingRoute('tagsBudget')
+  return request(path, {
+    method: 'POST',
+    body: JSON.stringify({
+      text: typeof text === 'string' ? text : '',
+      family: typeof family === 'string' ? family : '',
+    }),
+  })
+}
+
+export function fetchInspirations({
+  sort,
+  period,
+  cursor,
+  limit,
+  refresh,
+  signal,
+}: {
+  sort?: string
+  period?: string
+  cursor?: string
+  limit?: number
+  refresh?: boolean
+  signal?: AbortSignal
+} = {}) {
+  const params = new URLSearchParams()
+  if (typeof sort === 'string' && sort) params.set('sort', sort)
+  if (typeof period === 'string' && period) params.set('period', period)
+  if (typeof cursor === 'string' && cursor) params.set('cursor', cursor)
+  if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.round(Number(limit))))
+  if (refresh) params.set('refresh', '1')
+  const query = params.toString()
+  const path = query ? `${routePath('inspirations')}?${query}` : routePath('inspirations')
+  return request(path, { method: 'GET', signal })
+}

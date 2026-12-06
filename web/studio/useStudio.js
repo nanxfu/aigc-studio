@@ -37,11 +37,19 @@ import { fetchLocalHardware } from '../api/localModels.js'
 import { importImageFile, submitGenerate } from '../api/resources.js'
 import { shrinkDataUrlToEdge } from '../logic/mesh3dForm.js'
 import { submitWorkshopOp } from '../api/workshop.js'
-import { useStudioHostState } from './HostStateContext.js'
+import { useStudioHostState } from './HostStateContext.tsx'
+import { useDesktopNotifications } from './hooks/useDesktopNotifications.ts'
+import { applyImagesRemovedCascade, applyWorkspaceChangedCascade } from './hooks/useStudioCascade.ts'
+import { deriveStudioGuidance } from './hooks/useStudioGuidance.ts'
+import {
+  queueJobMatchesEntry,
+  queueJobTimestamp,
+  retainedQueueKey,
+  useAlive,
+  useLatestCallback,
+} from './hooks/useStudioUtils.ts'
 import { getLanguage, translator } from '../i18n.js'
-import { desktop } from '../runtime.js'
 import { formDraftSummaryOf, mergeWorkDrafts } from '../logic/form.js'
-import { guidanceDetailOf, guidanceKeyOf, guidanceKindOf, guidanceSurfaceOf, isConnectionCode } from '../logic/guidance.js'
 import { formatText } from '../logic/format.js'
 import { importPrecheckOf } from '../logic/import.js'
 import { workDraftSummary as lineageWorkDraftSummary } from '../logic/lineage.js'
@@ -84,61 +92,6 @@ import { imageUrlToDataUrl } from './workshop/pixels.js'
 import { mesh3dRemoteCapabilities, mesh3dModelGate, mesh3dModelOf } from '../logic/mesh3dForm.js'
 import { useStudioUi } from './hooks/useStudioUi.js'
 import { useWorkLibrary } from './hooks/useWorkLibrary.js'
-
-function queueJobTimestamp(job) {
-  const value = Date.parse(String((job && (job.finishedAt || job.startedAt || job.createdAt)) || ''))
-  return Number.isFinite(value) ? value : 0
-}
-
-function retainedQueueKey(job) {
-  if (!job) return ''
-  const images = Array.isArray(job.output?.images)
-    ? job.output.images.map((image) => `${image?.path || ''}:${image?.url || ''}`).join(',')
-    : ''
-  return [
-    job.status || '',
-    job.finishedAt || '',
-    job.seconds ?? '',
-    images,
-    job.error?.code || '',
-    job.error?.message || '',
-  ].join('|')
-}
-
-function queueJobMatchesEntry(job, entry) {
-  if (!job || !entry) return false
-  const jobId = entry.item && typeof entry.item.jobId === 'string' ? entry.item.jobId.trim() : ''
-  if (jobId && job.id === jobId) return true
-  const path = entry.image && typeof entry.image.path === 'string' ? entry.image.path.trim() : ''
-  if (!path) return false
-  const images = Array.isArray(job.output?.images) ? job.output.images : []
-  return images.some((image) => image && image.path === path)
-}
-
-/**
- * 组件卸载边界：域 hook 里的异步流程统一 `const result = await alive(request)`；
- * 卸载后 alive 返回 null，调用方直接 return。
- */
-function useAlive() {
-  const ref = React.useRef(true)
-  React.useEffect(() => {
-    ref.current = true
-    return () => {
-      ref.current = false
-    }
-  }, [])
-  return React.useCallback(async (promise) => {
-    const value = await promise
-    return ref.current ? value : null
-  }, [])
-}
-
-/** Stable facade for event handlers whose implementation closes over latest state. */
-function useLatestCallback(callback) {
-  const ref = React.useRef(callback)
-  ref.current = callback
-  return React.useCallback((...args) => ref.current(...args), [])
-}
 
 export function useStudio(props) {
   const t = translator(props)
@@ -2057,91 +2010,33 @@ export function useStudio(props) {
    *  - 删掉的正是当前预览作品、或左栏正绑着它时，回退到下一张图并同步刷新左栏回填，
    *    避免「舞台换了图、左栏还是被删作品的参数」。
    */
-  function handleImagesRemoved({ removed, fallback, selectedRemoved }) {
-    const list = Array.isArray(removed) ? removed.filter(Boolean) : []
-    if (list.length === 0) return
-    for (const path of list) imageTool.clearWorkDraft(path)
-    const originRemoved = Boolean(form.origin && form.origin.path && list.includes(form.origin.path))
-    form.forgetRemovedPaths(list)
-    // 删的不是当前预览、也没绑着左栏：只需清理引用，不抢用户焦点。
-    if (!(selectedRemoved === true || originRemoved)) return
-    // 删掉的是当前预览作品 → 回退到下一张（作品库已把 selectedPath 指向它）。
-    const next = selectedRemoved === true ? fallback : library.selected
-    if (next) {
-      recallTarget(next, { notice: false })
-      return
-    }
-    // 没有可回退的图：解除绑定，不残留已删作品的提示词 / 固定种子。
-    form.detachOrigin()
+  function handleImagesRemoved(event) {
+    applyImagesRemovedCascade({ imageTool, form, library, recallTarget }, event)
   }
 
-  /**
-   * 工作区热切换的级联清理（由 `useWorkLibrary` 重置完作品库后回调，独立客户端 Phase 1）。
-   *
-   * 以下状态都按「旧工作区的作品路径」索引，切换后不清理会继续渲染旧工作区的图片
-   * （`/api/file` 在新工作区解析不到，显示为裂图），或让生成请求带上已不存在的参考图路径：
-   *  - 左栏表单的来源作品 / 多作品草稿 / 空白画布草稿 / 参考图槽（`form.resetWorkspace`）；
-   *  - 舞台图片工具的未提交编辑草稿 / 活动草稿 / 失败重试信息（`imageTool.resetWorkspace`）；
-   *  - 对话线程的结果图与缩略图（消息气泡保存了旧工作区的图片地址）；
-   *  - 上一次提交体：重试时可能回放旧工作区的参考图路径。
-   *
-   * 作品库自身的历史 / 收藏 / 选中 / 版本树由 useWorkLibrary 重置并重新拉取。
-   */
   function handleWorkspaceChanged(event) {
-    ui.dismissHandoffReceipt?.()
-    setWorkshopLaunchOptions({})
-    setMesh3dJobId('')
-    mesh3dSourceRef.current = ''
-    workshopFocusRef.current = ''
-    setMesh3dError('')
-    imageTool.resetWorkspace()
-    form.rebaseWorkspace()
-    // 对话历史按工作区隔离：切过去载入目标工作区自己的线程，不把旧工作区的消息带过去。
-    chat.rebaseWorkspace({ previous: event && event.previous, current: event && event.current })
-    pendingRef.current = null
-    clearFinishedQueue()
-    ui.setQueueOpen(false)
+    applyWorkspaceChangedCascade(
+      {
+        ui,
+        imageTool,
+        form,
+        chat,
+        onResetWorkspaceExtras: () => {
+          setWorkshopLaunchOptions({})
+          setMesh3dJobId('')
+          mesh3dSourceRef.current = ''
+          workshopFocusRef.current = ''
+          setMesh3dError('')
+          pendingRef.current = null
+          clearFinishedQueue()
+        },
+      },
+      event,
+    )
   }
 
-  // ── 桌面原生能力闭环（M1.5）：任务栏角标 + 后台出图系统通知 ──────────────────
-  const queueRunning = Boolean(state && state.queue && state.queue.running)
-  const queuePending = Number(state && state.queue && state.queue.pending) || 0
-  const activeBadgeCount = (queueRunning ? 1 : 0) + (queuePending > 0 ? queuePending : 0)
-  React.useEffect(() => {
-    const bridge = desktop()
-    if (!bridge || typeof bridge.setBadge !== 'function') return undefined
-    bridge.setBadge(activeBadgeCount > 0 ? String(activeBadgeCount) : '')
-    return () => {
-      bridge.setBadge('')
-    }
-  }, [activeBadgeCount])
-
-  const notifyBaselineRef = React.useRef(false)
-  const notifyJobKeyRef = React.useRef('')
-  const latestJob = state && state.lastJob ? state.lastJob : null
-  const latestJobKey = latestJob ? `${latestJob.id}:${latestJob.status}:${latestJob.finishedAt ?? ''}` : ''
-  React.useEffect(() => {
-    if (!state) return
-    if (!notifyBaselineRef.current) {
-      notifyBaselineRef.current = true
-      notifyJobKeyRef.current = latestJobKey
-      return
-    }
-    if (!latestJob || !latestJobKey || notifyJobKeyRef.current === latestJobKey) return
-    notifyJobKeyRef.current = latestJobKey
-    if (latestJob.status !== 'done' && latestJob.status !== 'failed') return
-    if (typeof document === 'undefined' || !document.hidden) return
-    const bridge = desktop()
-    if (!bridge || typeof bridge.notify !== 'function') return
-    const title = latestJob.status === 'done'
-      ? t('studio.notify.jobDoneTitle')
-      : t('studio.notify.jobFailedTitle')
-    const promptText = String((latestJob.params && latestJob.params.prompt) || '').trim()
-    const body = latestJob.status === 'done'
-      ? promptText.slice(0, 120)
-      : String((latestJob.error && latestJob.error.message) || promptText).slice(0, 120)
-    bridge.notify(title, body)
-  }, [Boolean(state), latestJobKey])
+  // ── 桌面原生能力闭环（M1.5）：已抽离至 hooks/useDesktopNotifications.ts ──
+  useDesktopNotifications({ state, t })
 
   // 用户在设置里补齐 HF Token 后，本地预检拦下的 model_gated 指引应自动消退，不必手动关横幅。
   React.useEffect(() => {
@@ -2211,50 +2106,9 @@ export function useStudio(props) {
     ui.dismissGuidance(guidanceKey)
   }
 
-  // 工坊 GPU 算子（remove-bg / pbr）的失败由 Workshop 内部 statusNote 承接，
-  // 不驱动工作台全局「生成失败 + 重试一次」提示与流水线红条（避免切页 / 热更新后反复弹窗）。
-  const isWorkshopFocusedJob = Boolean(
-    control.focusedJob
-    && [WORKSHOP.cutout.op, WORKSHOP.pbr.op, WORKSHOP.depth.op, WORKSHOP.relight.op].includes(control.focusedJob.tool),
-  )
-  const failedStudioJob = control.focusedJob && control.focusedJob.status === 'failed' && !isWorkshopFocusedJob
-    ? control.focusedJob
-    : null
-
-  // 异常指引：操作失败优先，其次是会话错误，最后是当前工作台任务的错误。
-  const rawGuidanceCode =
-    (ui.error && ui.error.code) ||
-    (control.session && control.session.error && control.session.error.code) ||
-    (failedStudioJob && failedStudioJob.error && failedStudioJob.error.code) ||
-    ''
-  // 账号已被证明确实可用（探测通过或会话能跑）时，不再因旧快照里的 auth_required / cli_missing
-  // 弹登录卡——直连模式下刚登录成功、旧会话错误还没被覆盖时最容易出现这种自相矛盾的提示。
-  // Colab 只能由 colabAuth / 会话就绪自证，不能被 Kaggle 的 probe 误压制。
-  const isColabActive = (state && state.provider === 'colab') || (control.session && control.session.provider === 'colab')
-  const authProven = isColabActive
-    ? Boolean((state && state.colabAuth && state.colabAuth.authorized === true) || control.sessionState === 'ready')
-    : accountStatusOf(control.probe, control.sessionState) === 'ok'
-  const suppressAuth = authProven && (rawGuidanceCode === 'auth_required' || rawGuidanceCode === 'cli_missing')
-  const guidanceCode = suppressAuth ? '' : rawGuidanceCode
-  // 网络层错误不展示浏览器原文（"Failed to fetch" 对用户没有信息量），
-  // 换成客户端自己的可读文案；其它错误仍以 Host/远端的原文为准。
-  const guidanceDetail = isConnectionCode(guidanceCode)
-    ? t('error.network')
-    : guidanceDetailOf({ error: ui.error, session: control.session, job: failedStudioJob })
-  const guidanceKey = guidanceKeyOf({
-    code: guidanceCode,
-    detail: guidanceDetail,
-    error: ui.error,
-    session: control.session,
-    job: failedStudioJob,
-  })
-  const guidanceDismissed = Boolean(guidanceKey) && (
-    typeof ui.isGuidanceDismissed === 'function'
-      ? ui.isGuidanceDismissed(guidanceKey)
-      : ui.dismissed === guidanceKey
-  )
-  const guidanceKind = guidanceCode && !guidanceDismissed ? guidanceKindOf(guidanceCode) : ''
-  const guidanceSurface = guidanceSurfaceOf(guidanceKind)
+  // 异常指引推导已抽离至 hooks/useStudioGuidance.ts
+  const guidance = deriveStudioGuidance({ state, control, ui, t })
+  const guidanceKey = guidance.key
 
   const actionImplRef = React.useRef(null)
   actionImplRef.current = {
@@ -2382,15 +2236,7 @@ export function useStudio(props) {
     chat,
     library: libraryView,
     imageTool,
-    guidance: {
-      kind: guidanceKind,
-      code: guidanceCode,
-      surface: guidanceSurface,
-      detail: guidanceDetail,
-      key: guidanceKey,
-      dismissed: guidanceDismissed,
-      dismiss: dismissGuidance,
-    },
+    guidance,
     actions,
   }
 }
