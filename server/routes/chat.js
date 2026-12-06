@@ -6,12 +6,17 @@
  */
 
 import { ROUTES, TIMEOUTS } from '../../shared/contract.js'
-import { readChatHistory, writeChatHistory } from '../chat-store.js'
+import { normalizeStoredChatMessages, readChatHistory, writeChatHistory } from '../chat-store.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 import { workspaceRoot } from '../paths.js'
 
-export function createChatRoutes({ ctx, log }) {
+export function createChatRoutes({ ctx, log, workspaceDbManager = null }) {
   async function readHistory(req, res) {
+    const db = workspaceDbManager?.current?.()
+    if (db) {
+      const messages = db.getChatMessages('default')
+      return sendJson(res, 200, { ok: true, workspace: workspaceRoot(ctx), messages })
+    }
     const messages = await readChatHistory(ctx)
     sendJson(res, 200, { ok: true, workspace: workspaceRoot(ctx), messages })
   }
@@ -30,6 +35,12 @@ export function createChatRoutes({ ctx, log }) {
     }
 
     try {
+      const db = workspaceDbManager?.current?.()
+      if (db) {
+        const messages = normalizeStoredChatMessages(body.messages)
+        db.replaceChatMessages(messages, 'default')
+        return sendJson(res, 200, { ok: true, workspace: workspaceRoot(ctx), messages })
+      }
       const messages = await writeChatHistory(ctx, body.messages)
       sendJson(res, 200, { ok: true, workspace: workspaceRoot(ctx), messages })
     } catch (error) {

@@ -50,6 +50,7 @@ export function registerAllRoutes({
   appConfig,
   appVersion,
   eventBus,
+  workspaceDbManager,
   workspaceManager,
   workspaceSwitcher,
   llm,
@@ -105,7 +106,7 @@ export function registerAllRoutes({
     ...createImportRoutes({ ctx, log }),
     // 本机端侧超分：渲染进程完成像素放大后回传，按 tool=upscale 归档并继承版本树。
     ...createLocalUpscaleRoutes({ ctx, log }),
-    ...createLibraryRoutes({ ctx, log, eventBus }),
+    ...createLibraryRoutes({ ctx, log, eventBus, workspaceDbManager }),
     // 资产工坊（M4.2a/b）：复合资产包保存 / ZIP 导出 / SVG 矢量 / 抹除背景与 PBR 的算子提交。
     // 三条本地能力直接落盘，op 路由走同一个串行任务队列（queue 由装配层注入）。
     ...createWorkshopRoutes({ ctx, log, queue, localModels, onTelemetry: trackTelemetry }),
@@ -129,7 +130,7 @@ export function registerAllRoutes({
     // 工作台界面状态：GET 读归一化视图 / POST 合并白名单字段（同一 path、method 分发）。
     ...createUiStateRoutes({ ctx, log }),
     // 创作助手对话历史：GET 读 / POST 写 `<workspace>/.aigc-studio/chat.json`（跨重启保留）。
-    ...createChatRoutes({ ctx, log }),
+    ...createChatRoutes({ ctx, log, workspaceDbManager }),
     // Kaggle 直连登录（试验特性）：GET 读登录态 / POST 发起、取消或提交授权码（同一 path、method 分发）。
     ...createKaggleRoutes({ login: kaggleLogin, log }),
     // Colab Google OAuth 登录：GET 读登录态与授权摘要 / POST 发起、取消或提交回调（同一 path、method 分发）。

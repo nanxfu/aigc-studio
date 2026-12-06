@@ -26,7 +26,7 @@ import { registerTools } from './tools.js'
  * 创建并装配一个 App 实例。
  *
  * @param {object} input
- * @param {object} input.ctx 宿主上下文（server/host-context.js 或测试替身）
+ * @param {object} input.ctx 宿主运行时上下文（server/core/create-studio-core.ts 或测试替身）
  * @param {object} [input.config] 静态配置（默认见 server/defaults.js；由 app-config 的 compute 覆盖）
  * @param {object} [input.extra] 桌面端装配依赖：
  *   - `workspaceManager`：多工作区管理器（缺省则不注册工作区路由、state 里 workspace 为 null）
@@ -48,7 +48,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   } = deps
 
   const routes = registerAllRoutes({
-    ctx, config, appConfig, appVersion, eventBus, workspaceManager, workspaceSwitcher, llm,
+    ctx, config, appConfig, appVersion, eventBus, workspaceDbManager, workspaceManager, workspaceSwitcher, llm,
     toolRegistry, settings, session, queue, probes, statePayload, backendSummaries,
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,

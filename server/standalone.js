@@ -30,7 +30,7 @@ import { createApp } from './app.js'
 import { detectPreferredLang } from '../shared/locale.js'
 import { createAppConfig, defaultDataDir } from './app-config.js'
 import { DEFAULT_CONFIG } from './defaults.js'
-import { createHostContext } from './host-context.js'
+import { createStudioCoreRuntime } from './core/create-studio-core.ts'
 import { startHttpServer } from './http-server.js'
 import { createLlmService } from './llm/service.js'
 import { createLogger, flushHostLog } from './log.js'
@@ -154,7 +154,7 @@ export async function startStandalone(env = process.env) {
   const tools = createToolRegistry()
 
   // 4) 宿主上下文（ctx.get / effect / webServer / subprocess / tools）
-  const host = createHostContext({ workspaceManager, llm, tools, log })
+  const host = createStudioCoreRuntime({ workspaceManager, llm, tools, log })
 
   // 5) 业务装配（会话 / 队列 / 全部路由 / Agent）
   // 更新配置单独成段（不跟随工作区）：检查开关 / 更新源 / 镜像地址，

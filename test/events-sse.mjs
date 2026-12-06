@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createApp } from '../server/app.js'
-import { createHostContext } from '../server/host-context.js'
+import { createStudioCoreRuntime } from '../server/core/create-studio-core.ts'
 import { startHttpServer } from '../server/http-server.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
@@ -39,7 +39,7 @@ function parseFrames(chunkText) {
 }
 
 try {
-  const { ctx } = createHostContext({ workspaceManager: { current: () => tempDir } })
+  const { ctx } = createStudioCoreRuntime({ workspaceManager: { current: () => tempDir } })
   const app = createApp({ ctx, config: {} })
   const server = await startHttpServer({ ctx, token: TOKEN, port: 0 })
 

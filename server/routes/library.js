@@ -16,7 +16,7 @@ import { readBodyOr } from '../route-kit.js'
 /**
  * @param {{ ctx: object, log: object }} deps
  */
-export function createLibraryRoutes({ ctx, log, eventBus = null }) {
+export function createLibraryRoutes({ ctx, log, eventBus = null, workspaceDbManager = null }) {
   return [
     {
       name: 'library',
@@ -39,6 +39,14 @@ export function createLibraryRoutes({ ctx, log, eventBus = null }) {
             return sendError(res, 500, result.code, result.message || '作品库读取失败，已拒绝写入以保护现有收藏')
           }
           return sendError(res, 400, result.code, '路径无效')
+        }
+        const db = workspaceDbManager?.current?.()
+        if (db) {
+          try {
+            if (!db.setFavorite(body.path, body.favorite !== false)) {
+              db.upsertWork({ id: body.path, path: body.path, favorite: body.favorite !== false })
+            }
+          } catch {}
         }
         eventBus?.emit('library.changed', { action: 'favorited', paths: [body.path] })
         sendJson(res, 200, result)
@@ -75,6 +83,15 @@ export function createLibraryRoutes({ ctx, log, eventBus = null }) {
             library_unreadable: '作品库读取失败，已拒绝写入以保护现有收藏',
           }
           return sendError(res, 400, result.code, messages[result.code] || '集合操作未完成')
+        }
+        const db = workspaceDbManager?.current?.()
+        if (db && Array.isArray(result.collections)) {
+          try {
+            if (action === 'delete' && typeof body.id === 'string') db.deleteCollection(body.id)
+            else {
+              for (const col of result.collections) db.upsertCollection(col)
+            }
+          } catch {}
         }
         eventBus?.emit('library.changed', { action: 'collections', paths })
         sendJson(res, 200, { ok: true, collections: result.collections })
@@ -146,6 +163,12 @@ export function createLibraryRoutes({ ctx, log, eventBus = null }) {
         const library = await recordDeleted(ctx, removed)
         if (library.ok === false) {
           return sendError(res, 500, library.code, library.message || '作品库读取失败，已拒绝写入以保护现有收藏')
+        }
+        const db = workspaceDbManager?.current?.()
+        if (db && removed.length > 0) {
+          try {
+            db.softDeleteWorks(removed)
+          } catch {}
         }
         if (removed.length > 0) eventBus?.emit('library.changed', { action: 'deleted', paths: removed })
         sendJson(res, 200, { ok: failed.length === 0, removed, failed, favorites: library.favorites })
