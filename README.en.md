@@ -18,7 +18,7 @@ After an image is generated, you can align pixel art, remove backgrounds, conver
 [![GitHub Stars](https://img.shields.io/github/stars/nanxfu/aigc-studio?style=flat-square)](https://github.com/nanxfu/aigc-studio)
 <a href="https://linux.do/"><img src="https://img.shields.io/badge/LINUX%20DO-community-555?style=flat-square" alt="LINUX DO" /></a>
 
-[Showcase](#showcase) · [Overview](#overview) · [Compute providers](#compute-providers) · [Built-in models](#built-in-models) · [Installation](#installation) · [FAQ](#faq)
+[Showcase](#showcase) · [Overview](#overview) · [Compute providers](#compute-providers) · [Built-in models](#built-in-models) · [Installation](#installation) · [Help Center](https://aigc-studio-8rj.pages.dev/en/docs) · [FAQ](#faq)
 
 </div>
 

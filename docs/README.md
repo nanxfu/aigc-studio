@@ -53,8 +53,13 @@
 - **`docs/archive/research/`**（12 篇）：模型量化、视频加速、空间感知与重打光等前置技术调研
 - **`docs/archive/2026-11-refactor/`** 与 **`docs/archive/legacy-specs/`**：早期架构审计与旧版插件时代规格
 
-## 四、文档闭环约定（发版前必检）
+## 四、面向用户的在线帮助文档（`site/src/content/docs/`）
+
+面向终端用户的特性手册与分步实战统一维护在官网 Astro Content Collections（`site/src/content/docs/*.md`），按 `track: 'feature' | 'scenario'` 分为「特性讲解」与「实例落地」两条线；配图与循环 WebP 演示由 `node tools/capture-docs-media.mjs` 基于离线预览自动生成至 `site/public/assets/docs/`。
+
+## 五、文档闭环约定（发版前必检）
 
 1. **新增路由或错误码**：同步更新 `docs/SPEC.md`，并确保 `npm run test:contract` 通过。
 2. **完成专项规划**：在 `docs/ROADMAP.md` 中勾选完成状态，并将对应 `*_PLAN.md` 从 `docs/plans/` 迁入 `docs/archive/completed-plans/`。
 3. **新增实机验收报告**：直接放入 `docs/archive/reports/`，不要平铺到 `docs/` 根目录。
+4. **涉及用户可见特性或交互改动**：同步更新 `site/src/content/docs/` 对应文档，UI 变化较大时执行 `node tools/capture-docs-media.mjs` 刷新配图与动图，并在 `site/` 运行 `npm run build` 校验。

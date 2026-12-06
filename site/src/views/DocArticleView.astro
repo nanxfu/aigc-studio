@@ -1,0 +1,257 @@
+---
+import { type CollectionEntry, getCollection, render } from 'astro:content';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { getSiteContent } from '../data/site';
+import { type SiteLang, localePath, normalizeSiteLang } from '../i18n';
+import '../styles/docs.css';
+
+interface Props {
+  entry: CollectionEntry<'docs'>;
+  lang?: SiteLang;
+}
+
+const { entry } = Astro.props;
+const lang = normalizeSiteLang(Astro.props.lang);
+const isEn = lang === 'en';
+const { site } = getSiteContent(lang);
+
+const { Content, headings } = await render(entry);
+const tocHeadings = headings.filter((h) => h.depth === 2);
+
+const allDocs = (await getCollection('docs')).sort((a, b) => a.data.order - b.data.order);
+const featureDocs = allDocs.filter((d) => d.data.track === 'feature');
+const scenarioDocs = allDocs.filter((d) => d.data.track === 'scenario');
+
+const orderedDocs = [...featureDocs, ...scenarioDocs];
+const currentIndex = orderedDocs.findIndex((d) => d.id === entry.id);
+const prevDoc = currentIndex > 0 ? orderedDocs[currentIndex - 1] : null;
+const nextDoc = currentIndex >= 0 && currentIndex < orderedDocs.length - 1 ? orderedDocs[currentIndex + 1] : null;
+
+const logicalPath = `/docs/${entry.id}`;
+const title = `${entry.data.title} — AIGC Studio`;
+const description = entry.data.description;
+const trackLabel = entry.data.track === 'feature'
+  ? (isEn ? 'FEATURE MANUAL' : '特性讲解')
+  : (isEn ? 'WORKFLOW' : '实例落地');
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'TechArticle',
+  headline: entry.data.title,
+  description,
+  inLanguage: 'zh-CN',
+  dateModified: entry.data.updatedAt,
+  author: { '@type': 'Organization', name: site.name },
+  publisher: { '@type': 'Organization', name: site.name },
+  mainEntityOfPage: new URL(localePath(logicalPath, lang), site.domain).toString(),
+};
+---
+
+<BaseLayout title={title} description={description} path={logicalPath} lang={lang} jsonLd={jsonLd}>
+  <div class="docs-progress" id="docs-progress" aria-hidden="true"></div>
+
+  <section class="section section-first">
+    <div class="container">
+      <div class="docs-shell">
+        <aside class="docs-sidebar" aria-label={isEn ? 'Documentation navigation' : '文档目录'}>
+          <div>
+            <h2 class="docs-nav-group-title">{isEn ? 'Feature Manuals' : '特性讲解'}</h2>
+            <ul class="docs-nav-list">
+              {featureDocs.map((doc) => (
+                <li>
+                  <a
+                    href={localePath(`/docs/${doc.id}`, lang)}
+                    class={doc.id === entry.id ? 'is-active' : ''}
+                  >
+                    {doc.data.shortTitle}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div>
+            <h2 class="docs-nav-group-title">{isEn ? 'Workflows' : '实例落地'}</h2>
+            <ul class="docs-nav-list">
+              {scenarioDocs.map((doc) => (
+                <li>
+                  <a
+                    href={localePath(`/docs/${doc.id}`, lang)}
+                    class={doc.id === entry.id ? 'is-active' : ''}
+                  >
+                    {doc.data.shortTitle}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {tocHeadings.length > 1 && (
+            <div class="docs-toc">
+              <h2 class="docs-nav-group-title">{isEn ? 'On This Page' : '本页小节'}</h2>
+              <ul class="docs-toc-list" id="docs-toc-list">
+                {tocHeadings.map((h) => (
+                  <li>
+                    <a href={`#${h.slug}`} data-toc-slug={h.slug}>{h.text}</a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </aside>
+
+        <article class="article-wrap">
+          <nav class="docs-breadcrumb" aria-label="Breadcrumb">
+            <a href={localePath('/docs', lang)}>{isEn ? 'Help Center' : '帮助文档'}</a>
+            <span>/</span>
+            <span>{trackLabel}</span>
+            <span>/</span>
+            <span>{entry.data.category}</span>
+          </nav>
+
+          {isEn && (
+            <div class="docs-lang-note">
+              This document is currently authored in Simplified Chinese. English translations will follow as features stabilize.
+            </div>
+          )}
+
+          <h1>{entry.data.title}</h1>
+
+          <div class="article-meta">
+            <span>{entry.data.audience}</span>
+            <span>·</span>
+            <span>{entry.data.readTime}</span>
+            {entry.data.costHint && (
+              <>
+                <span>·</span>
+                <span>{entry.data.costHint}</span>
+              </>
+            )}
+            <span>·</span>
+            <span>更新于 {entry.data.updatedAt}</span>
+          </div>
+
+          {entry.data.features.length > 0 && (
+            <div class="docs-chip-row" style="margin-bottom: 24px;">
+              {entry.data.features.map((feat) => (
+                <span class="docs-chip">{feat}</span>
+              ))}
+            </div>
+          )}
+
+          <div class="docs-markdown" id="docs-markdown">
+            <Content />
+          </div>
+
+          {(prevDoc || nextDoc) && (
+            <nav class="docs-pager" aria-label={isEn ? 'Adjacent documentation' : '上下篇切换'}>
+              {prevDoc ? (
+                <a href={localePath(`/docs/${prevDoc.id}`, lang)} class="docs-pager-card">
+                  <span class="docs-pager-label">← {isEn ? 'Previous' : '上一篇'}</span>
+                  <span class="docs-pager-title">{prevDoc.data.shortTitle}</span>
+                </a>
+              ) : <div />}
+
+              {nextDoc ? (
+                <a href={localePath(`/docs/${nextDoc.id}`, lang)} class="docs-pager-card is-next">
+                  <span class="docs-pager-label">{isEn ? 'Next' : '下一篇'} →</span>
+                  <span class="docs-pager-title">{nextDoc.data.shortTitle}</span>
+                </a>
+              ) : <div />}
+            </nav>
+          )}
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <script is:inline define:vars={{ zoomHint: isEn ? 'Click to zoom' : '点击查看大图', demoLabel: isEn ? 'INTERACTIVE DEMO' : '操作演示' }}>
+    (() => {
+      // 1. Wrap markdown images in darkroom figure frames with Lightbox & demo badge
+      const container = document.getElementById('docs-markdown');
+      if (container) {
+        container.querySelectorAll('img').forEach((img) => {
+          const parent = img.parentElement;
+          const alt = img.getAttribute('alt') || '';
+          const src = img.getAttribute('src') || '';
+          const isAnim = /\/anim-/.test(src);
+
+          const figure = document.createElement('figure');
+          figure.className = 'docs-figure';
+
+          const stage = document.createElement('div');
+          stage.className = 'docs-figure-stage';
+          stage.setAttribute('data-lightbox', '');
+          stage.setAttribute('data-caption', alt);
+
+          if (parent && parent.tagName === 'P' && parent.childNodes.length === 1) {
+            parent.replaceWith(figure);
+          } else {
+            img.replaceWith(figure);
+          }
+
+          stage.appendChild(img);
+          if (isAnim) {
+            const badge = document.createElement('span');
+            badge.className = 'docs-figure-badge';
+            badge.innerHTML = `<span class="docs-figure-dot"></span>${demoLabel}`;
+            stage.appendChild(badge);
+          }
+          figure.appendChild(stage);
+
+          if (alt) {
+            const cap = document.createElement('figcaption');
+            const text = document.createElement('span');
+            text.textContent = alt;
+            const hint = document.createElement('span');
+            hint.className = 'docs-figure-zoom';
+            hint.textContent = zoomHint;
+            cap.appendChild(text);
+            cap.appendChild(hint);
+            figure.appendChild(cap);
+          }
+        });
+      }
+
+      // 2. Reading progress hairline (GPU transform only)
+      const bar = document.getElementById('docs-progress');
+      if (bar) {
+        let ticking = false;
+        const update = () => {
+          const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+          const ratio = Math.min(1, Math.max(0, window.scrollY / max));
+          bar.style.transform = `scaleX(${ratio})`;
+          ticking = false;
+        };
+        window.addEventListener('scroll', () => {
+          if (!ticking) {
+            ticking = true;
+            requestAnimationFrame(update);
+          }
+        }, { passive: true });
+        update();
+      }
+
+      // 3. Active section highlight in sidebar TOC
+      const tocLinks = Array.from(document.querySelectorAll('#docs-toc-list a[data-toc-slug]'));
+      if (tocLinks.length > 0 && 'IntersectionObserver' in window) {
+        const headingEls = tocLinks
+          .map((a) => document.getElementById(a.getAttribute('data-toc-slug') || ''))
+          .filter(Boolean);
+        const setCurrent = (id) => {
+          tocLinks.forEach((a) => {
+            a.classList.toggle('is-current', a.getAttribute('data-toc-slug') === id);
+          });
+        };
+        const io = new IntersectionObserver(
+          (entries) => {
+            const visible = entries.find((e) => e.isIntersecting);
+            if (visible?.target?.id) setCurrent(visible.target.id);
+          },
+          { rootMargin: '-18% 0px -68% 0px', threshold: 0 },
+        );
+        headingEls.forEach((el) => io.observe(el));
+      }
+    })();
+  </script>
+</BaseLayout>

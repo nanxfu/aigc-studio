@@ -18,7 +18,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-black?style=flat-square)](package.json)
 [![GitHub Stars](https://img.shields.io/github/stars/nanxfu/aigc-studio?style=flat-square)](https://github.com/nanxfu/aigc-studio)
 
-[实测样张](#实测样张) · [项目介绍](#项目介绍) · [算力支持](#算力支持) · [内置模型](#内置模型) · [安装与运行](#安装与运行) · [常见问答](#常见问答)
+[实测样张](#实测样张) · [项目介绍](#项目介绍) · [算力支持](#算力支持) · [内置模型](#内置模型) · [安装与运行](#安装与运行) · [帮助文档](https://aigc-studio-8rj.pages.dev/docs) · [常见问答](#常见问答)
 
 </div>
 
@@ -238,10 +238,13 @@
 | :--- | :--- | :--- | :--- |
 | **Kaggle**（默认） | 2× Tesla T4 | 免费额度 | 日常跑开源模型，能白嫖就先白嫖 |
 | **Google Colab** | T4 / L4 / A100 | 免费 / Pro | 跑一些显存要求更高的模型 |
+| **Vast.ai** | RTX 4090 / 5090 / 48GB 卡 | 按秒计费 | 挂自定义 LoRA、原生视频（Wan 2.2 / LTX-2.5）与集中批量出图（内置流量费防膨胀选机） |
 | **SaladCloud** | RTX 3060–A6000 | 按秒计费 | 临时租卡，不用长期养着一张 GPU |
 | **商业 API** | 硅基流动 / 魔搭 ModelScope / fal.ai / OpenAI | 按量计费 | 不想等 Worker 启动时直接调用 |
 | **私有 Worker** | Linux / RunPod / Vast.ai | 自定 | 已经有服务器或 GPU 的用户 |
 | **本机 Vulkan** | AMD / Intel / Nvidia | 无额外算力费用 | 不联网也能跑部分 GGUF 模型 |
+
+> 完整功能说明（Vast.ai 选机、LoRA 卡片库与配方、姿势库、Shot Studio 视频与 3D、排障手册）与分步实例见 [在线帮助文档](https://aigc-studio-8rj.pages.dev/docs)（源码位于 `site/src/content/docs/`）。
 
 Kaggle 默认使用双 T4 环境，每周有 30 小时免费额度。程序会管理云端会话，空闲 30 分钟后自动关机。
 

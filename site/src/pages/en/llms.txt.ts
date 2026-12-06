@@ -1,8 +1,11 @@
+import { getCollection } from 'astro:content';
 import type { APIRoute } from 'astro';
 import { GUIDES_EN, SITE_EN } from '../../data/site';
 
-export const GET: APIRoute = () => {
+export const GET: APIRoute = async () => {
   const guideLines = GUIDES_EN.map((g) => `- [${g.title}](${SITE_EN.domain}${g.path}): ${g.description}`).join('\n');
+  const docs = (await getCollection('docs')).sort((a, b) => a.data.order - b.data.order);
+  const docLines = docs.map((d) => `- [${d.data.title}](${SITE_EN.domain}/en/docs/${d.id}): ${d.data.description}`).join('\n');
 
   const body = `# AIGC Studio
 
@@ -48,6 +51,10 @@ export const GET: APIRoute = () => {
 - [AI Image GPU Ladder & Compatibility Check](${SITE_EN.domain}/en/hardware)
 - [Asset Workshop: Cutout, SVG, Pixel Snap & PBR](${SITE_EN.domain}/en/workshop)
 - [All Guides & Comparisons](${SITE_EN.domain}/en/guides)
+- [Help Center & Workflows](${SITE_EN.domain}/en/docs)
+
+## Help Center (Chinese-first)
+${docLines}
 
 ## Guides
 ${guideLines}

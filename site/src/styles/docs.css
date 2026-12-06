@@ -1,0 +1,447 @@
+/* Help Center & Documentation Layout */
+.docs-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  z-index: 60;
+  background: var(--safelight);
+  transform-origin: left center;
+  transform: scaleX(0);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.docs-track-block {
+  margin-top: 48px;
+}
+
+.docs-track-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  padding-bottom: 14px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.docs-track-head h2 {
+  margin: 4px 0 0;
+  font-family: var(--p-serif, Georgia, serif);
+  font-size: clamp(22px, 2.6vw, 30px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.docs-track-head p {
+  margin: 0;
+  max-width: 460px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+  line-height: 1.65;
+}
+
+.docs-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.docs-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  background: var(--mat);
+  border: 1px solid var(--line);
+}
+
+/* Staggered card entrance & micro-interactions */
+.docs-grid .guide-card {
+  position: relative;
+  opacity: 0;
+  transform: translateY(12px);
+  transition:
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    box-shadow 220ms ease;
+  transition-delay: var(--stagger, 0ms);
+}
+
+.docs-grid .guide-card.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.docs-grid .guide-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-2px);
+  transition-delay: 0ms;
+}
+
+.docs-grid .guide-card .docs-arrow {
+  display: inline-block;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.docs-grid .guide-card:hover .docs-arrow {
+  transform: translateX(4px);
+}
+
+.docs-shell {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: 44px;
+  align-items: start;
+}
+
+.docs-sidebar {
+  position: sticky;
+  top: 86px;
+  padding: 20px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.docs-nav-group-title {
+  margin: 0 0 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.docs-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.docs-nav-list a {
+  display: block;
+  padding: 7px 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  border-left: 2px solid transparent;
+  transition:
+    color 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease,
+    padding-left 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.docs-nav-list a:hover {
+  color: var(--ink);
+  background: var(--mat);
+  padding-left: 13px;
+}
+
+.docs-nav-list a.is-active {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--mat);
+  border-left-color: var(--safelight);
+}
+
+.docs-toc {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.docs-toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.docs-toc-list a {
+  display: block;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  border-left: 1px solid var(--line);
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.docs-toc-list a:hover,
+.docs-toc-list a.is-current {
+  color: var(--ink);
+  border-left-color: var(--safelight);
+}
+
+.docs-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.docs-breadcrumb a {
+  color: var(--ink-2);
+}
+
+.docs-breadcrumb a:hover {
+  color: var(--ink);
+}
+
+.docs-lang-note {
+  margin: 0 0 24px;
+  padding: 12px 16px;
+  background: var(--mat);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.docs-markdown h2 {
+  scroll-margin-top: 90px;
+}
+
+.docs-markdown h3 {
+  margin: 28px 0 10px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+  scroll-margin-top: 90px;
+}
+
+.docs-markdown blockquote {
+  margin: 24px 0;
+  padding: 16px 20px;
+  background: var(--mat);
+  border-left: 2px solid var(--safelight);
+}
+
+.docs-markdown blockquote p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.docs-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 22px 0 28px;
+  font-size: 13.5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.docs-markdown th,
+.docs-markdown td {
+  padding: 11px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+
+.docs-markdown th {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--mat);
+  font-weight: 600;
+}
+
+.docs-markdown img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 22px 0 10px;
+  border: 1px solid var(--line);
+}
+
+/* Enhanced media figure frame (injected by DocArticleView) */
+.docs-figure {
+  margin: 26px 0 30px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  transition: border-color 200ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.docs-figure:hover {
+  border-color: var(--line-strong);
+}
+
+.docs-figure-stage {
+  position: relative;
+  cursor: zoom-in;
+  overflow: hidden;
+  background: var(--mat);
+}
+
+.docs-figure-stage img {
+  margin: 0;
+  border: 0;
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.docs-figure-stage:hover img {
+  transform: scale(1.012);
+}
+
+.docs-figure-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: #f3f3f0;
+  background: rgba(16, 16, 19, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.docs-figure-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--safelight);
+  animation: docs-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes docs-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.docs-figure figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.docs-figure-zoom {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  transition: color 160ms ease;
+}
+
+.docs-figure:hover .docs-figure-zoom {
+  color: var(--ink);
+}
+
+.docs-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 34px 0;
+}
+
+.docs-pager {
+  margin-top: 48px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.docs-pager-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  transition: border-color 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.docs-pager-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-2px);
+}
+
+.docs-pager-card.is-next {
+  text-align: right;
+}
+
+.docs-pager-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.docs-pager-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+@media (max-width: 960px) {
+  .docs-shell {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .docs-sidebar {
+    position: static;
+  }
+
+  .docs-track-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 600px) {
+  .docs-pager {
+    grid-template-columns: 1fr;
+  }
+
+  .docs-pager-card.is-next {
+    text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .docs-grid .guide-card,
+  .docs-figure,
+  .docs-figure-stage img,
+  .docs-nav-list a,
+  .docs-pager-card {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .docs-figure-dot {
+    animation: none !important;
+  }
+}

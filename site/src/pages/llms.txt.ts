@@ -1,8 +1,11 @@
+import { getCollection } from 'astro:content';
 import type { APIRoute } from 'astro';
 import { GUIDES, SITE } from '../data/site';
 
-export const GET: APIRoute = () => {
+export const GET: APIRoute = async () => {
   const guideLines = GUIDES.map((g) => `- [${g.title}](${SITE.domain}${g.path})：${g.description}`).join('\n');
+  const docs = (await getCollection('docs')).sort((a, b) => a.data.order - b.data.order);
+  const docLines = docs.map((d) => `- [${d.data.title}](${SITE.domain}/docs/${d.id})：${d.data.description}`).join('\n');
 
   const body = `# AIGC Studio
 
@@ -48,6 +51,10 @@ export const GET: APIRoute = () => {
 - [AI 生图显卡天梯与本机适配测试](${SITE.domain}/hardware)
 - [内置资产工坊：去背、SVG、像素对齐、序列帧与 PBR](${SITE.domain}/workshop)
 - [全部使用指南与选型索引](${SITE.domain}/guides)
+- [帮助文档与实战案例中心](${SITE.domain}/docs)
+
+## 帮助文档与实战案例
+${docLines}
 
 ## 场景指南与对照
 ${guideLines}

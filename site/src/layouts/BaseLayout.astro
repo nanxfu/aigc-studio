@@ -121,6 +121,7 @@ const umamiScriptUrl = (import.meta.env.PUBLIC_UMAMI_SCRIPT_URL || 'https://clou
           <a href={localePath('/models', lang)} class={logicalPath === '/models' ? 'is-current' : ''}>{ui.nav.models}</a>
           <a href={localePath('/hardware', lang)} class={logicalPath === '/hardware' ? 'is-current' : ''}>{ui.nav.hardware}</a>
           <a href={localePath('/workshop', lang)} class={logicalPath === '/workshop' ? 'is-current' : ''}>{ui.nav.workshop}</a>
+          <a href={localePath('/docs', lang)} class={logicalPath.startsWith('/docs') ? 'is-current' : ''}>{ui.nav.docs}</a>
           <a href={localePath('/guides', lang)} class={logicalPath.startsWith('/guides') ? 'is-current' : ''}>{ui.nav.guides}</a>
         </nav>
 
@@ -165,6 +166,7 @@ const umamiScriptUrl = (import.meta.env.PUBLIC_UMAMI_SCRIPT_URL || 'https://clou
             <a href={localePath('/models', lang)} class={logicalPath === '/models' ? 'is-current' : ''}>{ui.nav.models}</a>
             <a href={localePath('/hardware', lang)} class={logicalPath === '/hardware' ? 'is-current' : ''}>{ui.nav.hardware}</a>
             <a href={localePath('/workshop', lang)} class={logicalPath === '/workshop' ? 'is-current' : ''}>{ui.nav.workshop}</a>
+            <a href={localePath('/docs', lang)} class={logicalPath.startsWith('/docs') ? 'is-current' : ''}>{ui.nav.docs}</a>
             <a href={localePath('/guides', lang)} class={logicalPath.startsWith('/guides') ? 'is-current' : ''}>{ui.nav.guides}</a>
             <a href={switchHref} data-lang-switch={ui.langSwitch.targetLang}>{ui.langSwitch.aria}</a>
             <a href={SITE.github} target="_blank" rel="noopener noreferrer">{ui.nav.githubSource}</a>
@@ -211,6 +213,7 @@ const umamiScriptUrl = (import.meta.env.PUBLIC_UMAMI_SCRIPT_URL || 'https://clou
 
         <div class="footer-col">
           <h3>{ui.footer.colGuides}</h3>
+          <a href={localePath('/docs', lang)}>{ui.nav.docs}</a>
           <a href={localePath('/guides', lang)}>{ui.footer.allGuides}</a>
           <a href={localePath('/guides/free-gpu-no-comfyui', lang)}>{ui.footer.guideFreeGpu}</a>
           <a href={localePath('/guides/aigc-studio-vs-comfyui', lang)}>{ui.footer.guideVsComfy}</a>

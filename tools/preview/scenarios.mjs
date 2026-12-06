@@ -557,7 +557,8 @@ async function loadUserOutputs(limit = 20) {
   }
 }
 
-const USER_OUTPUTS = await loadUserOutputs(12)
+const USER_OUTPUTS =
+  process.env.AIGC_PREVIEW_SKIP_USER_OUTPUTS === '1' ? [] : await loadUserOutputs(12)
 
 export const historyItems = [
   ...(SHOWCASE.length > 0 ? buildShowcaseHistory(SHOWCASE) : fallbackHistory),
