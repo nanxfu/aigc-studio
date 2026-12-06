@@ -7,7 +7,7 @@
  * 约定：只放纯数据与纯函数，不 import `node:*`。
  */
 
-export const STYLE_LORA_LOADERS = Object.freeze(['flux2', 'sdxl', 'sdxl-lora', 'sdxl-gguf', 'zimage', 'z-image', 'chroma'])
+export const STYLE_LORA_LOADERS = Object.freeze(['flux2', 'sdxl', 'sdxl-lora', 'sdxl-gguf', 'zimage', 'z-image', 'chroma', 'video-wan22'])
 const FLUX_STYLE_LOADERS = Object.freeze(['flux2'])
 const SDXL_STYLE_LOADERS = Object.freeze(['sdxl', 'sdxl-lora', 'sdxl-gguf'])
 export const STYLE_LORA_UNSUPPORTED_PROVIDERS = Object.freeze(['cloud-api'])
@@ -170,8 +170,10 @@ export function styleLoraCatalogText() {
  */
 export function supportsStyleLora(preset, provider = '') {
   if (!preset || typeof preset !== 'object') return false
-  if (preset.mediaType === 'video' || preset.inpaintOnly === true) return false
+  if (preset.inpaintOnly === true) return false
   const loader = String(preset.pipeline?.loader || preset.loraLoader || '').trim()
+  const isNativeVideoLora = preset.mediaType === 'video' && (preset.video?.supportsDualExpertLora === true || loader === 'video-wan22')
+  if (preset.mediaType === 'video' && !isNativeVideoLora) return false
   if (!STYLE_LORA_LOADERS.includes(loader)) return false
   const p = typeof provider === 'string' ? provider.trim() : ''
   if (p && STYLE_LORA_UNSUPPORTED_PROVIDERS.includes(p)) return false
@@ -182,6 +184,8 @@ export function loraFamilyOf(preset) {
   const loader = preset?.pipeline?.loader || preset?.loraLoader || ''
   if (['sdxl', 'sdxl-lora', 'sdxl-gguf'].includes(loader)) return 'sdxl'
   if (['zimage', 'z-image'].includes(loader)) return 'zimage'
+  if (loader === 'video-wan22' || String(preset?.family || '').trim().toLowerCase() === 'wan') return 'wan'
+  if (loader === 'video-ltx25' || String(preset?.family || '').trim().toLowerCase() === 'ltx') return 'ltx'
   return loader
 }
 

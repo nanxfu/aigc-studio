@@ -1,0 +1,298 @@
+# 开源视频模型统一 Worker 骨架与 Wan 2.2 I2V A14B 交付方案
+
+> **文档定位**：面向开发专员的端到端交付设计文档（Implementation Spec），可直接按章节拆单实现与验收。
+>
+> **上游 PRD**：`docs/plans/custom_lora_and_video_plan.md`（Phase 3 策略底座已落地，本文档补齐从模型卡、Worker 推理管线、Host 调度到前端 UI 的完整闭环）
+>
+> **架构基线**：`aigc-studio` v0.19.1 · 协议 `PROTOCOL_VERSION = 2.0.0` · **零 ComfyUI 依赖**
+>
+> **制定日期**：2026-12-06
+
+---
+
+## 1. 交付目标与范围边界
+
+### 1.1 已确定的产品与架构决策
+1. **分批节奏**：先搭建**统一视频 Worker 骨架**（`tool: "video"` 协议 + MP4 二进制产物链路 + `VideoBackend` 插件化接口），**首批一步到位接入 `Wan 2.2 I2V A14B`**（含双专家分阶段混挂、自定义 LoRA 动态注入、MagCache/NAG、Conditioning 2 MB 缓存与离线批量排单）；**第二批再按同一骨架接入 `LTX-2.5 Q4 UD`**（本文档同步预留扩展位，不在首期实现）。
+2. **目标算力**：**云卡优先**（Vast.ai 24GB+ / Private Worker / Salad），同时兼容本机 24GB+ GPU（RTX 3090/4090/5090）。首期不做 12GB 以下消费级显卡极限裁剪。
+3. **双轨共存**：保留现有商业视频 API（硅基流动 `MiniMax-H3`）路径不破坏；自托管开源视频模型通过 `models/<id>/spec.json` 注册，与商业 API 共用前端 Shot Studio（转视频、VLM 图转影、Shot Strip 尾帧续写与 FFmpeg 拼接导出）。
+
+### 1.2 现状与缺口清单
+以下 Phase 3 策略模块已存在于仓库中，**禁止重复造轮子，必须直接复用**：
+- `worker/inference/video_native.py`：`RuntimeLoraHook`、`attach_runtime_lora_hooks`、`detach_runtime_lora_hooks`、`resolve_wan22_split_phase`、`resolve_ltx_text_encoder_route`、`ConditioningCache`（当前零推理引用，待接线）。
+- `worker/inference/quant_accel.py`：MagCache 动作保护、CFG=1 NAG、LTX FFN Chunking、RTX 5090 `nvfp4_ready` 能力位（待接线）。
+- `server/providers/vast-host-selector.js`：`video-wan22` 画像（24GB VRAM / ≥64GB RAM / ≥500Mbps 硬过滤 + 5090/48G 1.5× 性价比推荐）。
+- `shared/offline-batch.js` & `server/jobs/queue.js`：`planOfflineBatch` 批量去重预编码清单 + `createIdleAutoStopWatchdog` 空闲 4 分钟自动停机。
+- `shared/lora-recipes.js`：原生支持 `{ highNoise, lowNoise }` 双专家 LoRA 槽。
+
+**本次交付需要补齐的 6 个工作包（WP1–WP6）**：
+1. **WP1 契约与模型卡注册**：协议新增 `tool: "video"`，注册 `models/wan22-i2v-a14b/`。
+2. **WP2 Worker 统一视频骨架与 MP4 产物链路**：`validator.py` + `artifacts.py` + `daemon.py` + `video_runner.py` 抽象层。
+3. **WP3 Wan 2.2 A14B 原生推理后端**：GGUF/FP8 加载、UMT5 批量预编码卸载、双专家 Split-Phase 路由、Runtime LoRA Hook、MagCache/NAG、VAE Tiling + MP4 编码。
+4. **WP4 Host 双轨调度与云卡闭环**：`submit.js` + `dispatcher.js` + `/health` 能力协商 + `vast-host-selector` 自动切画像。
+5. **WP5 前端最小增量交互**：自托管视频模型展示、Wan 2.2 三档模式（极速/主力/纯原版）、双专家 LoRA 槽绑定与费用/耗时提示。
+6. **WP6 镜像、CI Parity 离线测试与真机验收**：`Dockerfile.video`、全量离线单测与 Vast.ai RTX 4090 真机端到端验证。
+
+---
+
+## 2. 系统端到端数据流
+
+```mermaid
+flowchart LR
+  UI["Web Shot Studio<br/>选 Wan 2.2 / 首帧 / 档位 / 双专家 LoRA"] --> Submit["Host submit.js<br/>校验参数与双专家 LoRA 兼容性"]
+  Submit --> Queue["JobQueue + offline-batch.js<br/>生成预编码清单 / 自动停机看门狗"]
+  Queue -->|preset.cloud 存在| CloudAPI["server/video-api.js<br/>硅基流动 MiniMax-H3"]
+  Queue -->|自托管 mediaType=video| Dispatch["Host dispatcher.js<br/>POST /generate (tool=video)"]
+  Dispatch --> Validator["Worker validator.py<br/>校验 video 载荷与首帧头"]
+  Validator --> Daemon["Worker daemon.py<br/>job.tool == 'video'"]
+  Daemon --> Runner["worker/inference/video_runner.py<br/>VideoBackendRegistry"]
+  Runner --> Wan22["Wan22VideoBackend<br/>UMT5预编码卸载 → High/Low双专家<br/>RuntimeLoraHook + MagCache/NAG"]
+  Wan22 --> Artifacts["worker/jobs/artifacts.py<br/>video_bytes 落盘 0.mp4"]
+  Artifacts -->|GET /artifact Range| Dispatch
+  Dispatch -->|probeMp4Size + 归档| Workspace["工作区 01.mp4 + meta.json<br/>回流 Shot Strip 接力条"]
+```
+
+---
+
+## 3. 分模块详细实施规范
+
+### WP1：契约扩展与模型卡注册
+
+#### 1.1 共享契约（`shared/contract.js`）
+- `PROTOCOL.daemon.requestTools`：追加 `'video'`，变为 `['generate', 'upscale', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d', 'video']`。
+- `VIDEO` 常量扩展自托管参数边界（保留现有商业 API 字段不破坏）：
+  ```js
+  native: Object.freeze({
+    modes: Object.freeze(['fast', 'balanced', 'quality']),
+    defaultMode: 'balanced',
+    fps: Object.freeze({ min: 8, max: 30, default: 16 }),
+    numFrames: Object.freeze({ min: 17, max: 161, step: 4, default: 81 }), // Wan 2.2: 4k+1，81帧@16fps ≈ 5s
+    maxWidth: 1280,
+    maxHeight: 1280,
+    sizeStep: 16,
+    maxLorasPerStage: 4,
+    firstFrameMaxBytes: 16 * 1024 * 1024,
+  }),
+  ```
+- 运行 `npm run contract:gen` 同步更新 `worker/contract.json` 与 `protocol/schema.json`（**严禁手改生成文件**）。
+
+#### 1.2 模型卡注册（`models/wan22-i2v-a14b/`）
+新建目录 `models/wan22-i2v-a14b/`：
+- `spec.json` 关键字段：
+  - `id`: `"wan22-i2v-a14b"`
+  - `label`: `"Wan 2.2 I2V A14B"`
+  - `family`: `"Wan"`（与 `shared/lora-card.js` 架构指纹识别口径一致）
+  - `mediaType`: `"video"`
+  - `category`: `"video"`
+  - `promptStyle`: `"natural"`
+  - `supportsReference`: `true`（首帧槽）、`supportsNegative`: `true`、`supportsChinese`: `true`
+  - `providers`: `["vast", "private-worker", "salad", "local-gpu"]`
+  - `vastProfile`: `"video-wan22"`（驱动 Vast.ai 选机强制启用 24G VRAM / ≥64G RAM / ≥500Mbps 硬过滤）
+  - `video` 能力块：
+    ```json
+    {
+      "kind": "native",
+      "backend": "wan22",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": false,
+      "maxReferences": 1,
+      "supportsDualExpertLora": true,
+      "modes": ["fast", "balanced", "quality"],
+      "defaultMode": "balanced",
+      "fps": 16,
+      "duration": { "min": 3, "max": 8, "step": 1, "default": 5 },
+      "resolutions": ["480p", "720p"],
+      "defaultResolution": "480p",
+      "ratios": ["16:9", "9:16", "1:1"],
+      "defaultRatio": "16:9"
+    }
+    ```
+- `backends/diffusers.json`：登记 Wan 2.2 资产清单（主干 High/Low GGUF `Q4_K_M` 与 FP8 备选、UMT5-XXL GGUF `Q4_K_M` 3.5 GB、Wan2.1/2.2 VAE、LightX2V Low-Noise / High-Noise 蒸馏 LoRA 仓库与文件 SHA-256 校验位）。
+- 更新 `tools/build-assets.mjs`（如当前校验脚本只允许 image 字段，需放行 `mediaType: 'video'` 与 `video` 块），运行 `npm run models:build` 生成 `shared/models.generated.js`，并用 `npm run models:check` 校验通过。
+
+---
+
+### WP2：Worker 统一视频骨架与 MP4 产物链路
+
+参照现有 `mesh3d`（`tool == "mesh3d"`）架构范式，保证视频推理不污染现有生图 `LoaderRegistry`：
+
+#### 2.1 二进制产物落盘（`worker/jobs/artifacts.py`）
+- 新增 `MEDIA_TYPE_MP4 = "video/mp4"`。
+- `PAYLOAD_KINDS` 追加 `"video_b64": ("mp4", MEDIA_TYPE_MP4)`。
+- 在 `materialize_results()` 中对称支持 `video_bytes`（直接写 `<root>/<job_id>/<index>.mp4`，避免 20–50 MB 视频走 base64 编码放大内存；`result_mode != "binary"` 时回退转 `video_b64`）。
+- 产物元数据自动补充 `media_type: "video/mp4"`、`artifact_file: "0.mp4"`、`bytes`、`sha256`。
+
+#### 2.2 协议校验（`worker/transport/validator.py` & `worker/transport/http_server.py`）
+- `REMOTE_TOOLS` 追加 `"video"`，新增常量 `VIDEO_TOOL = "video"`。
+- 新增 `validate_video_spec(spec, *, limits_for)`：
+  - 校验 `video.backend`（当前白名单 `("wan22",)`，后续扩 `"ltx25"`）、`video.mode`（`fast`/`balanced`/`quality`）、`video.width`/`height`（16 的倍数且不超过上限）、`video.num_frames`（`4k+1`）、`video.fps`。
+  - 校验首帧图片（复用现有参考图头解析，限制 ≤16 MB）。
+  - 校验 `video.loras`：支持扁平列表或 `{ high_noise: [...], low_noise: [...] }`，校验每个槽位数量 ≤ `maxLorasPerStage`、权重范围与合法来源（本地白名单路径或 Civitai/HF/ModelScope HTTPS 白名单直链，复用 `worker/inference/loaders/diffusers.py` 的 URL 安全校验）。
+  - 校验 `video.privacy_mode`（布尔值）与 `video.preencode_prompts`（可选离线批量预编码列表）。
+- `/health` 接口的 `capabilities` 新增 `video` 能力声明：
+  ```json
+  "video": {
+    "models": ["wan22-i2v-a14b"],
+    "backends": ["wan22"],
+    "nvfp4Ready": false,
+    "sageAttention": true
+  }
+  ```
+
+#### 2.3 统一视频调度器（新增 `worker/inference/video_runner.py` & 接入 `worker/daemon.py`）
+- 设计 `VideoBackend` 协议基类（顶层零重库导入，遵循 Worker 懒加载原则）：
+  - `name: str`（如 `"wan22"`、预留 `"ltx25"`）
+  - `preencode_batch(prompts, *, negative_prompt, privacy_mode, has_nsfw_lora) -> list[Path]`
+  - `generate(job, *, progress_cb, cancel_check) -> list[dict]`（返回含 `video_bytes`、`width`、`height`、`fps`、`num_frames`、`duration`、`seed`、`seconds`、`execution_report` 的结果列表）
+  - `unload() -> None`（释放显存与系统内存）
+- 在 `worker/daemon.py` 任务主循环中，紧接 `if job.tool == MESH3D_TOOL:` 之后新增 `if job.tool == VIDEO_TOOL:` 独立分支：
+  - 先卸载常驻的生图扩散 pipeline（防止与 24GB 视频主干抢显存）；
+  - 调用 `run_video_job(job)` → `_attach_execution_report` → `materialize_results` → `JOB_STORE.set_results` → `_finish_job`。
+
+---
+
+### WP3：Wan 2.2 I2V A14B 轻量原生推理后端（零 ComfyUI）
+
+新增 `worker/inference/video_wan22.py` 实现 `Wan22VideoBackend`，将 Phase 3 已有策略模块全量接线：
+
+#### 3.1 资产下载与缓存（8 路分片断点续传）
+- 复用 `worker` 缓存目录，对 14B 双专家权重（GGUF `Q4_K_M` 合计 ~16–20 GB）与 UMT5-XXL `Q4_K_M`（3.5 GB）启用**8 路 HTTP Range 分片并发下载 + SHA-256 校验**（参考 `docs/archive/reports/LTX25_CLOUD_COST_EXPERIMENT_20261204.md` 验证过的 64 MiB 分块策略，将 20 GB 下载压进 5 分钟内）。
+- 自定义 LoRA 支持按 SHA-256 缓存至 `<cache>/loras/`，支持本机路径与白名单远端直链按需拉取。
+
+#### 3.2 阶段 1：文本编码与 2 MB Conditioning 磁盘缓存
+- 接入 `worker/inference/video_native.py` 的 `ConditioningCache`：
+  1. 对当前任务（及可选 `preencode_prompts` 整批队列）按 `(model_id, prompt, negative_prompt)` 查缓存；
+  2. 命中则跳过文本编码器加载（**0 显存、0 耗时**）；
+  3. 未命中则按需加载 UMT5-XXL GGUF `Q4_K_M`（或 FP8），一次性编码全部未命中 Prompt 落盘为 `~2 MB` `.pt` 缓存文件，随后**立即彻底卸载 UMT5 并 `gc.collect() + torch.cuda.empty_cache()`**。
+
+#### 3.3 阶段 2：Wan 2.2 双专家 Split-Phase 路由与动态 LoRA
+- 调用 `resolve_wan22_split_phase(mode, high_noise_loras=..., low_noise_loras=..., has_action_or_nsfw_lora=..., negative_prompt=...)` 生成执行计划 `Wan22SplitPhasePlan`：
+  - **`fast`（极速试错）**：High 4 步 + Low 2 步，全挂 LightX2V 蒸馏，CFG=1.0，**强禁 MagCache**，有负向词时自动开 NAG。
+  - **`balanced`（动效 / NSFW 主力）**：
+    - **High-Noise 阶段**：绝不挂加速蒸馏 LoRA，仅挂载用户 `high_noise` LoRA，跑原版多步（8–12 步，CFG 4.0）+ 保守 MagCache（挂载动作/NSFW LoRA 时通过 `quant_accel.py` 锁定前 20% 步、阈值收紧至 0.12）；
+    - **Low-Noise 阶段**：卸载 High-Noise 专家并换入 Low-Noise 专家（配合 Block Swap / 逐层 Offload 保 24GB 不 OOM），挂载用户 `low_noise` LoRA + Low-Noise 蒸馏 LoRA（3–4 步，CFG=1.0 + NAG）。
+  - **`quality`（纯原版精出）**：High 16 步 + Low 12 步，全关蒸馏，启用 MagCache（动作保护锁定前 20% 步）。
+- **GGUF 动态 LoRA 注入**：通过 `video_native.py` 的 `attach_runtime_lora_hooks()` 将用户的 `.safetensors` LoRA 解析为 `LoraAdapterSpec` 旁路挂载到量化线性层，**严禁静态融合**；单次推理结束后调用 `detach_runtime_lora_hooks()` 恢复纯净底座，保证下一任务零串味、零重载。
+- **算子加速**：检测到 `sm_80+` 且 `sageattention` 可用时自动切换 8-bit SageAttention，不可用时静默回退 PyTorch SDPA 并写入 `execution_report`。
+
+#### 3.4 阶段 3：VAE Tiling 解码与 MP4 封装
+- 启用 Wan VAE 时空分块解码（Tiling），将 Latent 解码为 RGB 帧序列。
+- 使用 `imageio-ffmpeg`（或系统 `ffmpeg`）将帧序列无损/高质量封装为兼容浏览器 `<video>` 播放器的标准 MP4：`libx264`、`-pix_fmt yuv420p`、`-crf 18`、`-movflags +faststart`，输出 `video_bytes`。
+- 每完成 1 步去噪通过 `progress_cb` 回报进度（含当前阶段 `preencode` / `high_noise` / `low_noise` / `vae_decode` / `encode_mp4`），并响应取消信号及时中断释放显存。
+
+---
+
+### WP4：Host 双轨调度与云卡闭环
+
+#### 4.1 入队校验（`server/jobs/submit.js`）
+- 将当前仅在 `cloudPreset.mediaType === 'video'` 中执行的视频校验提取为公共函数 `validateVideoSubmission({ preset, request, ... })`，同时服务商业 API 与自托管视频预设。
+- 自托管视频预设额外校验并落盘入队字段：`videoMode`（`fast`/`balanced`/`quality`）、`videoFps`、`videoNumFrames`、`loras`（拆分为 `highNoise` / `lowNoise` 并按 `shared/lora-card.js` 检查底座家族必须是 `Wan`，不兼容直接硬拦截）。
+
+#### 4.2 远端派发（`server/jobs/dispatcher.js`）
+- 在非 `cloud` 预设派发入口新增分支：当 `preset.mediaType === 'video'` 时走 `dispatchRemoteVideo(queue, job, preset)`（对齐 `dispatchRemoteMesh3d`）：
+  1. 校验远端 Worker `/health` 的 `capabilities.video.models` 包含 `preset.id`（未支持则明确报 `video_worker_unsupported`，引导用户切云卡或切视频镜像）；
+  2. 读取首帧参考图编码为 base64，附带同批待跑的 `preencode_prompts`（从 `planOfflineBatch` 获取）；
+  3. 提交 `POST /generate`（`tool: 'video'`），轮询状态并映射阶段进度；
+  4. 任务完成后通过 `GET /artifact?id=&index=0` 流式下载 `.mp4` 至临时文件，调用 `server/video-api.js` 已有的 `probeMp4Size()` 校验真实像素尺寸，写入工作区 `01.mp4` 与 `meta.json`（`mediaType: 'video'`）。
+- **私有本地 LoRA 同步**：若用户挂载了 `source: 'local'` 的私有 LoRA 且目标是远端云卡，通过已有的 SHA-256 增量上传接口同步到 Worker 缓存后再派发任务（云端已命中 SHA-256 则跳过上传）。
+
+#### 4.3 Vast.ai 选机与离线排单联动（`server/providers/vast-host-selector.js` & `server/jobs/queue.js`）
+- 当用户点击「启动云卡并执行队列」且队列中存在 `vastProfile === 'video-wan22'` 任务时，自动以 `video-wan22` 画像调用 `vast-host-selector.js`（硬筛 24GB VRAM / ≥64GB RAM / ≥500Mbps / 拦截高昂上行流量费与 `<6 GB/s` PCIe 矿机），并优先标出高性价比 RTX 5090 / L40S / A6000 Ada。
+- 队列跑完后由 `queue.js` 中已挂载的 `idleWatchdog`（默认 4 分钟空闲）自动触发云卡停机释放。
+
+---
+
+### WP5：前端最小增量交互
+
+最大程度复用 Phase 1/2 已完成的 UI 组件，只做精准增量：
+1. **模型选择器（`web/studio/modelPicker/`）**：
+   - 将 `models.generated.js` 中 `mediaType === 'video'` 的自托管模型纳入视频分类展示（与 `MiniMax H3` 同栏，以「云卡/本机 24G+」「支持 LoRA」徽标区分商业 API）。
+2. **参数面板（`web/studio/rail/ParamsSection.jsx`）**：
+   - 选中自托管 Wan 2.2 时，展示三档模式开关：
+     - `⚡ 极速试错`（提示「4+2 步全蒸馏，可能压低动作幅度」）
+     - `⚖️ 动效/NSFW 主力`（默认，High 原版 + Low 蒸馏）
+     - `✨ 纯原版精出`（零蒸馏 + MagCache）
+   - 展示分辨率（480p / 720p）、画幅（16:9 / 9:16 / 1:1）、时长（3–8s）与估算耗时/云卡费用参考。
+3. **风格与 LoRA 面板（`web/studio/rail/StyleSection.jsx`）**：
+   - 选中 `supportsDualExpertLora: true` 模型时，展示 **High-Noise（管动作/构图）** 与 **Low-Noise（管质感/细节）** 双槽，直接读写 `shared/lora-recipes.js` 的 `{ highNoise, lowNoise }` 结构。
+4. **Shot Studio 零改造复用**：
+   - 产物落盘格式与商业 API 完全同构（`mediaType: 'video'` + `.mp4`），因此 Stage「转视频」、VLM「图转影」、底部 Shot Strip 尾帧续写（Extend）与 FFmpeg 无损拼接导出自动全量兼容。
+
+---
+
+### WP6：容器镜像、依赖规范与第二批 LTX-2.5 扩展预留
+
+1. **轻量容器镜像（零 ComfyUI）**：
+   - 新增 `worker/requirements-gpu-video.txt`（固定版本声明：`diffusers`、`gguf`、`accelerate`、`imageio-ffmpeg`、可选预编译 `sageattention` wheel）。
+   - 新增 `worker/deploy/Dockerfile.video`：沿用现有 `cu124` + 无 `nvcc` 瘦身基线，严禁引入 ComfyUI 或 `custom_nodes`。
+   - 遵循 `AGENTS.md` CI Parity 规则：测试依赖统一登记在 `test/requirements-test.txt`，确保 `python tools/check-test-deps.py` 与 `npm run worker:check` 通过。
+2. **第二批 LTX-2.5 扩展预留（首期不实现，仅保接口兼容）**：
+   - `video_runner.py` 的 `VideoBackendRegistry` 按 `backend` 字段路由，二期只需新增 `models/ltx-2.5/` 与 `worker/inference/video_ltx25.py`，复用同一套 `tool: 'video'`、`artifacts.py`、Host `dispatcher.js` 及 `video_native.py` 里的 `resolve_ltx_text_encoder_route()` + `quant_accel.py` 的 `ffn_chunks=8`，无需再改协议或前端主链路。
+
+---
+
+## 4. 专员交付拆分与验收标准
+
+### 4.1 推荐并行/串行实施顺序
+1. **Milestone 1（契约与模型卡）**：完成 WP1 → 通过 `npm run contract:check` & `npm run models:check`。
+2. **Milestone 2（Worker 骨架 + Wan 2.2 后端）**：完成 WP2 + WP3 → 补齐离线单测（所有 `torch`/`diffusers`/`gguf` 导入必须严格按 `AGENTS.md` 加全量 `skipUnless` 门控）。
+3. **Milestone 3（Host 调度 + 前端 UI）**：完成 WP4 + WP5 → 补齐 Host 派发单测与前端组件测试。
+4. **Milestone 4（容器与真机验收）**：完成 WP6，在 Vast.ai RTX 4090（24GB VRAM / ≥64GB RAM / ≥500Mbps）真机验证闭环。
+
+### 4.2 强制验证门禁（CI & 本地离线）
+每次提交前必须全部通过：
+- `npm run check`（Biome lint + TypeScript `typecheck` + `lint:deps` + `models:check` + `contract:check` + `test:contract` + `test:client` + `test:host` + `test:worker` + `build:web`）
+- `npm run lint:py`（Ruff）
+- `npm run typecheck:py`（Astral `ty`）
+- `npm run worker:check`
+
+### 4.3 真机端到端验收清单（Definition of Done）
+- [ ] **选机与启动**：队列添加 2 个 Wan 2.2 I2V 任务后，Vast.ai 选机自动命中 `video-wan22` 画像（24G/64G/500Mbps+），8 路分片下载总耗时 ≤ 5 分钟。
+- [ ] **批量预编码**：同批 2 个任务只加载一次 UMT5-XXL，生成 2 MB Conditioning 缓存后显存完全释放；同 Prompt 换 Seed 第二次生成文本编码耗时为 0。
+- [ ] **主力档出片**：480p / 81 帧（5s）/ `balanced` 档在 RTX 4090 上稳定出片不 OOM，单条热推理耗时 ≤ 2.5 分钟；产出 `.mp4` 经 `/artifact` 校验 SHA-256 与 `probeMp4Size` 后在 Stage 正常播放。
+- [ ] **双专家 LoRA 生效**：分别在 High-Noise 与 Low-Noise 槽挂载自定义 LoRA，`RuntimeLoraHook` 动态注入成功且 High-Noise 阶段确认未挂蒸馏 LoRA、前 20% 步未跳步；下一任务卸载 LoRA 后无残留串味。
+- [ ] **Shot Studio 接力闭环**：图片 Stage 点「转视频」→ 选 Wan 2.2 出第一段 → 底部 Shot Strip 点「从尾帧续写」出第二段 → FFmpeg 无损拼接导出完整 MP4。
+- [ ] **自动停机**：队列清空空闲 4 分钟后 `idleWatchdog` 自动触发云卡停机，无持续空转扣费。
+
+---
+
+## 5. 实施进度与阶段 Review 记录（2026-12-06 / 2026-12-07）
+
+### 5.1 当前完成状态
+- **WP1（契约与模型卡注册）— 已完成 ✅**
+  - `shared/contract.js` & `protocol/schema.json`：已追加 `tool: "video"`、`REQUEST_TOOLS` 含 `'video'`、`VIDEO.native` 边界、`daemonContract().limits.video` 与 `video_worker_unsupported` 错误码，并重新生成 `worker/contract.json`、`shared/protocol.generated.ts`、`worker/protocol_models.py`。
+  - `tools/build-assets.mjs` & `models/wan22-i2v-a14b/{spec.json,backends/diffusers.json}`：已将 `mediaType`、`category`、`vastProfile`、`video` 纳入一等公民校验与投影，并重新生成 `shared/models*.generated.js`。
+- **WP2（Worker 统一视频骨架）— 已完成 ✅**
+  - `worker/jobs/artifacts.py`（`video_bytes`/`video_b64` → `0.mp4`）、`worker/observability/capabilities.py`（`video_capabilities()`）、`worker/transport/validator.py`（`VIDEO_TOOL`、`validate_video_spec`、`parse_video_reference`）、`worker/inference/video_runner.py`（`VideoBackend` 与 `VideoBackendRegistry`）、`worker/daemon.py`（`VIDEO_TOOL` 执行分支、首帧校验分流、`/health.capabilities.video`）全部闭环。
+- **WP3（Wan 2.2 A14B 原生推理后端）— 已完成 ✅**
+  - `worker/inference/video_wan22.py`：8 路 HTTP Range 断点续传下载 + 写锁保护、UMT5 批量预编码 + `ConditioningCache`、双专家 Split-Phase + FP8 回退 + `RuntimeLoraHook` + MagCache/NAG 参数透传 + MP4 封装；新增 `test/worker/test_video_worker.py`。
+  - 门禁：`npm run lint:py`、`npm run typecheck:py`、`npm run test:worker`（872/872）全绿。
+- **WP4（Host 双轨调度与云卡闭环）— 已完成 ✅**
+  - `server/jobs/submit.js`（公共 `validateVideoSubmission` + 双专家 LoRA `Wan` 家族硬拦截）、`server/jobs/dispatcher.js`（`tool === 'video'` 远端派发 + `/health.capabilities.video` fail-closed 协商 + `preencode_prompts` 附带 + `probeMp4Size`）、`server/jobs/protocol.js`（`normalizeVideoResults`）、`server/jobs/progress.js`、`server/providers/vast-host-selector.js`（`vastProfile` 优先命中 `video-wan22`）。
+  - 新增 `test/host-video-native.mjs`（已注册进 `test/run-all.mjs`），`host-video-native`（5/5，覆盖 WP4 + WP5）、`cloud-video`（6/6）、`npm run typecheck` 全绿。
+- **WP5（前端最小增量交互）— 已完成 ✅**
+  - `shared/game-styles.js`：`STYLE_LORA_LOADERS` 纳入 `'video-wan22'`，`supportsStyleLora()` 放行自托管双专家视频模型，`loraFamilyOf()` 映射 `wan`/`ltx`。
+  - `web/logic/{preset,generate,form}.js` & `web/studio/hooks/{useStudioForm.js,useStudioGenerate.ts}`：表单态与脏检查同步支持 `videoMode` 与 `videoLoras`（`{ highNoise, lowNoise }`），提交体透传 `videoMode` 与 `loras`。
+  - `web/studio/rail/{ParamsSection,StyleSection}.jsx`、`web/studio/modelPicker/ModelCardOption.jsx`、`web/styles/lora-picker.css`、`web/dict/{zh,en}.js`：新增 Wan 2.2 三档推理开关（⚡ 极速试错 / ⚖️ 动效/NSFW 主力 / ✨ 纯原版精出）及费用/耗时提示、High/Low 双专家 LoRA 槽位及样式、「云卡/本机 24G+」与「LoRA」徽标。
+- **WP6（容器镜像、CI Parity 离线测试与真机验收）— 镜像与离线门禁已完成 ✅（待 Vast.ai 真机验收）**
+  - `worker/requirements-gpu-video.txt` & `worker/deploy/Dockerfile.video`：沿用 `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`（无 `nvcc` 瘦身基线、零 ComfyUI），精确锁定 `imageio-ffmpeg==0.6.0` 与 `av==14.3.0`。
+  - `tools/check-worker-image.py`：新增 `check_video_image()` 校验 `Dockerfile.video`、`requirements-gpu-video.txt` 与零 ComfyUI 红线。
+
+### 5.2 阶段 Review 记录（均已闭环修复）
+- **Milestone 2 Review（已全部修复 ✅）**：修复 `validator.py` `_decode_base64_field`/`_open_image_header` 关键字参数签名、`VideoBackend` Protocol 只读属性、`video_wan22.py` 断点续传 `.chunks.json` + 写锁 + FP8 回退 + MagCache 参数配置、`quant_accel.py` 测试 mock 安全探测、`test_workshop.py` 断言同步。
+- **WP4 Review（已全部修复 ✅）**：
+  1. `server/video-api.js` `nominalVideoSize()` 补齐 `720p` 精确分支（同步修复 `web/logic/preset.js` `videoRatioDimensions()`）；
+  2. `server/jobs/dispatcher.js` `tool === 'video'` 的 `/health.capabilities.video` 校验收紧为 fail-closed。
+- **WP5 Review（已全部修复 ✅）**：
+  1. `web/logic/form.js` `formSnapshotOf` / `formSectionChangesOf` / `styleLoraChangedOf` 补齐 `videoMode` 与 `videoLoras` 脏状态追踪；
+  2. `web/studio/hooks/useStudioGenerate.ts` 放行已绑定 `body.loras` 的双专家视频提交，避免被旧单槽 `!body.lora` 误拦；
+  3. `web/styles/lora-picker.css` 补齐 `.ofs-dual-lora-*` 样式规则。
+
+### 5.3 离线门禁实测摘要（2026-12-07）
+- `npm run worker:check`：✅ PASS（7 核心 + 5 3D + 4 工坊 + 2 视频依赖，零 ComfyUI 校验通过）
+- `npm run lint:py` & `npm run typecheck:py`：✅ PASS（Ruff / Astral `ty` 0 报错）
+- `npm run test:worker`：✅ PASS（872 / 872）
+- `npm run test:client`：✅ PASS（13 文件 / 50 用例）
+- `node test/host-video-native.mjs`（5/5）& `node test/cloud-video.mjs`（6/6）：✅ PASS
+- `npm run lint` / `typecheck` / `lint:deps` / `models:check` / `contract:check` / `build:web`：✅ PASS
+- **当前剩余唯一环节**：按 §4.3 清单在 Vast.ai RTX 4090（24GB VRAM / ≥64GB RAM / ≥500Mbps）执行真机端到端验收，并回填 `models/wan22-i2v-a14b/{spec.json,backends/diffusers.json}` 的实测指标（`measured`）与权重 SHA-256。

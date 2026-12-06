@@ -97,7 +97,7 @@ export function pickVideoRatio(candidates, width, height, fallback) {
 export function nominalVideoSize(ratio, resolution) {
   const [w, h] = String(ratio || '16:9').split(':').map(Number)
   const ratioValue = w > 0 && h > 0 ? w / h : 16 / 9
-  const shortEdge = resolution === '480p' ? 480 : 768
+  const shortEdge = resolution === '480p' ? 480 : resolution === '720p' ? 720 : 768
   const even = (value) => Math.max(2, Math.round(value / 2) * 2)
   if (ratioValue >= 1) return { width: even(shortEdge * ratioValue), height: even(shortEdge) }
   return { width: even(shortEdge), height: even(shortEdge / ratioValue) }

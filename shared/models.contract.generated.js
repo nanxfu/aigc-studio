@@ -389,5 +389,32 @@ export const MODEL_CONTRACTS = {
       "reference": false,
       "control": true
     }
+  },
+  "wan22-i2v-a14b": {
+    "loader": "video-wan22",
+    "base": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+    "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 16
+    },
+    "recommendedMaxPixels": 399360,
+    "promptMaxChars": 2000,
+    "stepsRange": null,
+    "mediaType": "video",
+    "video": {
+      "kind": "native",
+      "backend": "wan22"
+    },
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    }
   }
 }

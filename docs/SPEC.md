@@ -209,6 +209,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `video_api_insufficient_balance` | 402 | 商业视频 API 余额不足：充值或改用更短时长 / 切回免费算力 |
 | `video_api_unsupported` | 400 | 当前视频模型不支持该能力（T2V 带首帧、参考图超过上限等） |
 | `video_api_failed` | 502 | 视频上游失败、任务 Failed、轮询超时或视频下载失败 |
+| `video_worker_unsupported` | 400 | 远端 Worker 未声明支持当前开源视频模型或 `tool=video` |
 | `mesh3d_invalid` | — | 图生 3D 的 `.glb` 不是完整 glTF 2.0 容器（截断 / 长度不符 / JSON 块损坏 / 空网格）：落盘前拒绝，不留下打不开的产物 |
 
 **Remote 层（6 个，远端产生、宿主透传）**

@@ -15,7 +15,7 @@ PROTOCOL_V3_MAJOR: int = 3
 
 WORKER_PHASES: tuple[str, ...] = ("booting", "installing", "loading", "ready", "error",)
 JOB_STATUSES: tuple[str, ...] = ("queued", "running", "done", "failed", "cancelled",)
-PROTOCOL_REQUEST_TOOLS: tuple[str, ...] = ("generate", "inpaint", "img2img", "outpaint", "upscale", "hires-fix", "remove-bg", "pbr", "depth", "relight", "mesh3d",)
+PROTOCOL_REQUEST_TOOLS: tuple[str, ...] = ("generate", "inpaint", "img2img", "outpaint", "upscale", "hires-fix", "remove-bg", "pbr", "depth", "relight", "mesh3d", "video",)
 PROTOCOL_ERROR_CODES: tuple[str, ...] = ("invalid_request", "invalid_body", "unauthorized", "unknown_job", "queue_full", "worker_busy", "worker_unreachable", "protocol_mismatch", "model_gated", "oom", "cancelled", "internal_error",)
 
 PROTOCOL_LIMITS: dict[str, int] = {

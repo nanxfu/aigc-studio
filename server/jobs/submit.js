@@ -10,7 +10,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
+import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, VIDEO, WORKSHOP } from '../../shared/contract.js'
 import { hiresFixBaseSize, normalizeHiresFix } from '../../shared/hires-fix.js'
 import {
   applyRuntimeSizePolicy,
@@ -20,6 +20,7 @@ import {
 } from '../../shared/generation-size.js'
 import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
 import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
+import { familiesCompatible } from '../../shared/lora-card.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { generationPreviewOf } from '../../shared/generation-preview.js'
 import {
@@ -58,6 +59,266 @@ import {
 } from './validator.js'
 import { photoRetouchOf, providerGateOf, sessionStateOf, usesPresetTool } from './protocol.js'
 
+
+/**
+ * 归一化并校验自托管开源视频的 LoRA 槽位（支持扁平数组、`{ highNoise, lowNoise }` 双槽或 `styleLora.dual`）。
+ * 底座家族不兼容时直接硬拦截，防止把 SDXL / FLUX LoRA 混挂到 Wan 2.2。
+ */
+function normalizeNativeVideoLoras(request, preset) {
+  const maxPerStage = VIDEO.native.maxLorasPerStage
+  const raw = request.loras
+  const highNoise = []
+  const lowNoise = []
+
+  const pushEntry = (target, entry, stageLabel) => {
+    if (!entry || typeof entry !== 'object') return null
+    const family = String(entry.family || entry.card?.family || '').trim()
+    if (family && preset?.family && !familiesCompatible(family, preset.family)) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `${stageLabel} LoRA「${entry.name || entry.id || '未命名'}」属于 ${family} 架构，与 ${preset.label}（${preset.family}）不兼容`,
+      }
+    }
+    const rawScale = Number(entry.scale ?? entry.weight ?? 1)
+    const scale = Number.isFinite(rawScale) ? Math.max(-4, Math.min(4, rawScale)) : 1
+    const cleaned = {
+      name: String(entry.name || entry.id || entry.weightFile || 'lora').trim(),
+      scale,
+      ...(entry.path ? { path: String(entry.path).trim() } : {}),
+      ...(entry.url ? { url: String(entry.url).trim() } : {}),
+      ...(entry.repo ? { repo: String(entry.repo).trim() } : {}),
+      ...(entry.file || entry.weightFile ? { file: String(entry.file || entry.weightFile).trim() } : {}),
+      ...(entry.sha256 ? { sha256: String(entry.sha256).trim() } : {}),
+      nsfw: Boolean(entry.nsfw || entry.card?.nsfw),
+    }
+    if (!cleaned.path && !cleaned.url && !cleaned.repo) return null
+    target.push(cleaned)
+    return null
+  }
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const stage = String(item?.stage || '').trim().toLowerCase()
+      const err = stage === 'low' || stage === 'low_noise' || stage === 'lownoise'
+        ? pushEntry(lowNoise, item, 'Low-Noise')
+        : pushEntry(highNoise, item, 'High-Noise')
+      if (err) return err
+    }
+  } else if (raw && typeof raw === 'object') {
+    const hi = Array.isArray(raw.highNoise) ? raw.highNoise : Array.isArray(raw.high_noise) ? raw.high_noise : []
+    const lo = Array.isArray(raw.lowNoise) ? raw.lowNoise : Array.isArray(raw.low_noise) ? raw.low_noise : []
+    for (const item of hi) {
+      const err = pushEntry(highNoise, item, 'High-Noise')
+      if (err) return err
+    }
+    for (const item of lo) {
+      const err = pushEntry(lowNoise, item, 'Low-Noise')
+      if (err) return err
+    }
+  } else if (request.styleLora && typeof request.styleLora === 'object' && request.styleLora.id !== 'none') {
+    const dual = request.styleLora.dual
+    if (dual && typeof dual === 'object') {
+      if (dual.highNoise) {
+        const err = pushEntry(highNoise, dual.highNoise, 'High-Noise')
+        if (err) return err
+      }
+      if (dual.lowNoise) {
+        const err = pushEntry(lowNoise, dual.lowNoise, 'Low-Noise')
+        if (err) return err
+      }
+    } else {
+      const err = pushEntry(highNoise, request.styleLora, 'High-Noise')
+      if (err) return err
+    }
+  }
+
+  if (highNoise.length > maxPerStage || lowNoise.length > maxPerStage) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `每个专家槽位最多挂载 ${maxPerStage} 个 LoRA（当前 High=${highNoise.length} / Low=${lowNoise.length}）`,
+    }
+  }
+  return { ok: true, loras: { highNoise, lowNoise } }
+}
+
+/**
+ * 公共视频提交校验（WP4）：同时服务商业 API 视频与自托管开源视频预设。
+ */
+export function validateVideoSubmission({
+  queue,
+  preset,
+  request,
+  tool,
+  prompt,
+  saveTo,
+  seed,
+  isCloud,
+}) {
+  const unsupportedCode = isCloud ? 'video_api_unsupported' : 'invalid_request'
+  if (tool === 'outpaint') {
+    return {
+      ok: false,
+      code: isCloud ? 'image_api_unsupported' : 'invalid_request',
+      message: '视频模型不支持扩图：请切换到支持扩图的图像模型',
+    }
+  }
+  if (request.reference !== undefined && request.reference !== null && request.reference !== '') {
+    return {
+      ok: false,
+      code: unsupportedCode,
+      message: '视频生成请用参考图槽位（首帧 / 尾帧），不支持单图垫图与重绘蒙版',
+    }
+  }
+  const referencesResult = normalizeReferences(request.references)
+  if (!referencesResult.ok) {
+    queue.log.info(
+      `enqueue_rejected code=${referencesResult.code} tool=video presetId=${preset.id} pending=${queue.pending.length}`,
+    )
+    return referencesResult
+  }
+  const references = referencesResult.value || []
+  const video = preset.video || {}
+  const maxReferences = Math.max(0, Number(video.maxReferences) || 0)
+  if (references.length > maxReferences) {
+    return {
+      ok: false,
+      code: unsupportedCode,
+      message:
+        maxReferences === 0
+          ? '该视频模型不支持参考图：请改用支持首帧的模型，或移除参考图后做文生视频'
+          : `该视频模型最多 ${maxReferences} 张参考图（首帧 / 尾帧），当前提交了 ${references.length} 张`,
+    }
+  }
+  if (video.supportsFirstFrame !== true && references.length > 0) {
+    return {
+      ok: false,
+      code: unsupportedCode,
+      message: '该视频模型只支持文生视频：请移除参考图，或改用支持首帧的模型',
+    }
+  }
+
+  const resolution = Array.isArray(video.resolutions) && video.resolutions.length > 0
+    ? video.resolutions.includes(request.resolution)
+      ? request.resolution
+      : video.defaultResolution || video.resolutions[0]
+    : null
+  const requestedRatio =
+    typeof request.ratio === 'string' && Array.isArray(video.ratios) && video.ratios.includes(request.ratio)
+      ? request.ratio
+      : ''
+  const ratio = requestedRatio || pickVideoRatio(video.ratios, request.width, request.height, video.defaultRatio)
+  const rawSize = nominalVideoSize(ratio, resolution || (isCloud ? '768p' : '480p'))
+  const step = isCloud ? 1 : VIDEO.native.sizeStep
+  const width = Math.min(
+    isCloud ? rawSize.width : VIDEO.native.maxWidth,
+    Math.max(256, Math.round(rawSize.width / step) * step),
+  )
+  const height = Math.min(
+    isCloud ? rawSize.height : VIDEO.native.maxHeight,
+    Math.max(256, Math.round(rawSize.height / step) * step),
+  )
+  const duration = video.supportsDuration && video.duration
+    ? clampInt(request.duration, video.duration.min, video.duration.max, video.duration.default)
+    : null
+
+  let videoSaveTo = saveTo
+  if (request.saveTo !== undefined && request.saveTo !== null && request.saveTo !== '') {
+    const normalizedVideoSaveTo = normalizeSaveTo(request.saveTo, { defaultExtension: 'mp4' })
+    if (!normalizedVideoSaveTo.ok) return normalizedVideoSaveTo
+    videoSaveTo = normalizedVideoSaveTo.relative
+  }
+
+  const baseParams = {
+    prompt,
+    negativePrompt: preset.supportsNegative
+      ? typeof request.negativePrompt === 'string'
+        ? request.negativePrompt.trim().slice(0, LIMITS.negativePrompt.maxChars)
+        : ''
+      : '',
+    width,
+    height,
+    steps: 0,
+    cfg: 0,
+    seed,
+    count: 1,
+    duration,
+    resolution,
+    ratio,
+  }
+
+  if (isCloud) {
+    return { ok: true, params: baseParams, references, saveTo: videoSaveTo }
+  }
+
+  // 自托管开源视频扩展校验：videoMode / videoFps / videoNumFrames / 双专家 LoRA。
+  const allowedModes = Array.isArray(video.modes) && video.modes.length > 0 ? video.modes : VIDEO.native.modes
+  const defaultMode = video.defaultMode || VIDEO.native.defaultMode
+  const requestedMode = typeof request.videoMode === 'string' && request.videoMode.trim()
+    ? request.videoMode.trim().toLowerCase()
+    : defaultMode
+  if (!allowedModes.includes(requestedMode)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `不支持的视频推理档位：${requestedMode}（支持 ${allowedModes.join(' / ')}）`,
+    }
+  }
+
+  const fps = clampInt(
+    request.videoFps ?? video.fps,
+    VIDEO.native.fps.min,
+    VIDEO.native.fps.max,
+    video.fps || VIDEO.native.fps.default,
+  )
+  const framesRule = VIDEO.native.numFrames
+  let numFrames
+  if (request.videoNumFrames !== undefined && request.videoNumFrames !== null && request.videoNumFrames !== '') {
+    const rawFrames = Number(request.videoNumFrames)
+    if (
+      !Number.isInteger(rawFrames) ||
+      rawFrames < framesRule.min ||
+      rawFrames > framesRule.max ||
+      (rawFrames - 1) % framesRule.step !== 0
+    ) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `videoNumFrames=${request.videoNumFrames} 非法（须在 ${framesRule.min}..${framesRule.max} 且满足 ${framesRule.step}k+1）`,
+      }
+    }
+    numFrames = rawFrames
+  } else if (Number.isFinite(duration)) {
+    const approx = Math.round(duration * fps)
+    const steps = Math.max(0, Math.round((approx - 1) / framesRule.step))
+    numFrames = Math.min(framesRule.max, Math.max(framesRule.min, steps * framesRule.step + 1))
+  } else {
+    numFrames = framesRule.default
+  }
+
+  const loraResult = normalizeNativeVideoLoras(request, preset)
+  if (!loraResult.ok) return loraResult
+
+  return {
+    ok: true,
+    params: {
+      ...baseParams,
+      videoMode: requestedMode,
+      videoFps: fps,
+      videoNumFrames: numFrames,
+      loras: loraResult.loras,
+      privacyMode: request.privacyMode === true,
+      nsfw: Boolean(
+        request.nsfw ||
+        loraResult.loras.highNoise.some((item) => item.nsfw) ||
+        loraResult.loras.lowNoise.some((item) => item.nsfw),
+      ),
+    },
+    references,
+    saveTo: videoSaveTo,
+  }
+}
 
 export async function submitPrepared(queue, request = {}, meta = {}) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) return { ok: false, code: 'invalid_request', message: '请求必须是对象' }
@@ -254,87 +515,19 @@ export function submitValidated(queue, request = {}, meta = {}) {
         ? Math.round(seedInput) % LIMITS.seed.max
         : Math.floor(Math.random() * LIMITS.seed.max)
 
-    // ---- 视频（M4.1）----
+    // ---- 商业 API 视频（M4.1，共用公共校验 validateVideoSubmission）----
     if (cloudPreset.mediaType === 'video') {
-      if (tool === 'outpaint') {
-        return {
-          ok: false,
-          code: 'image_api_unsupported',
-          message: '视频模型不支持扩图：请切换到支持扩图的图像模型',
-        }
-      }
-      if (request.reference !== undefined && request.reference !== null && request.reference !== '') {
-        return {
-          ok: false,
-          code: 'video_api_unsupported',
-          message: '视频生成请用参考图槽位（首帧 / 尾帧），不支持单图垫图与重绘蒙版',
-        }
-      }
-      const referencesResult = normalizeReferences(request.references)
-      if (!referencesResult.ok) {
-        queue.log.info(
-          `enqueue_rejected code=${referencesResult.code} tool=video presetId=${cloudPreset.id} pending=${queue.pending.length}`,
-        )
-        return referencesResult
-      }
-      const references = referencesResult.value || []
-      const video = cloudPreset.video || {}
-      const maxReferences = Math.max(0, Number(video.maxReferences) || 0)
-      if (references.length > maxReferences) {
-        return {
-          ok: false,
-          code: 'video_api_unsupported',
-          message:
-            maxReferences === 0
-              ? '该视频模型不支持参考图：请改用支持首帧的模型，或移除参考图后做文生视频'
-              : `该视频模型最多 ${maxReferences} 张参考图（首帧 / 尾帧），当前提交了 ${references.length} 张`,
-        }
-      }
-      if (video.supportsFirstFrame !== true && references.length > 0) {
-        return {
-          ok: false,
-          code: 'video_api_unsupported',
-          message: '该视频模型只支持文生视频：请移除参考图，或改用支持首帧的模型',
-        }
-      }
-      const resolution = Array.isArray(video.resolutions) && video.resolutions.length > 0
-        ? video.resolutions.includes(request.resolution)
-          ? request.resolution
-          : video.defaultResolution || video.resolutions[0]
-        : null
-      const requestedRatio =
-        typeof request.ratio === 'string' && Array.isArray(video.ratios) && video.ratios.includes(request.ratio)
-          ? request.ratio
-          : ''
-      const ratio = requestedRatio || pickVideoRatio(video.ratios, request.width, request.height, video.defaultRatio)
-      const size = nominalVideoSize(ratio, resolution || '768p')
-      const duration = video.supportsDuration && video.duration
-        ? clampInt(request.duration, video.duration.min, video.duration.max, video.duration.default)
-        : null
-      // 交付路径按视频补 .mp4：入队前的通用归一默认补 .png，这里按媒体类型重算一次。
-      let videoSaveTo = saveTo
-      if (request.saveTo !== undefined && request.saveTo !== null && request.saveTo !== '') {
-        const normalizedVideoSaveTo = normalizeSaveTo(request.saveTo, { defaultExtension: 'mp4' })
-        if (!normalizedVideoSaveTo.ok) return normalizedVideoSaveTo
-        videoSaveTo = normalizedVideoSaveTo.relative
-      }
-      const videoParams = {
+      const checked = validateVideoSubmission({
+        queue,
+        preset: cloudPreset,
+        request,
+        tool,
         prompt,
-        negativePrompt: cloudPreset.supportsNegative
-          ? typeof request.negativePrompt === 'string'
-            ? request.negativePrompt.trim().slice(0, LIMITS.negativePrompt.maxChars)
-            : ''
-          : '',
-        width: size.width,
-        height: size.height,
-        steps: 0,
-        cfg: 0,
+        saveTo,
         seed: cloudSeed,
-        count: 1,
-        duration,
-        resolution,
-        ratio,
-      }
+        isCloud: true,
+      })
+      if (!checked.ok) return checked
       const videoJob = {
         provider: hostProvider,
         id: `j_${randomBytes(4).toString('hex')}`,
@@ -343,10 +536,10 @@ export function submitValidated(queue, request = {}, meta = {}) {
         status: 'queued',
         stage: '排队中',
         presetId: cloudPreset.id,
-        params: videoParams,
+        params: checked.params,
         reference: null,
-        references: references.length > 0 ? [...references] : null,
-        saveTo: videoSaveTo,
+        references: checked.references.length > 0 ? [...checked.references] : null,
+        saveTo: checked.saveTo,
         createdAt: isoNow(),
         startedAt: null,
         finishedAt: null,
@@ -361,8 +554,8 @@ export function submitValidated(queue, request = {}, meta = {}) {
       queue.trim()
       queue.log.info(
         `enqueue jobId=${videoJob.id} tool=video provider=cloud-api presetId=${cloudPreset.id} ` +
-          `size=${videoParams.width}x${videoParams.height} duration=${videoParams.duration ?? 'fixed'} ` +
-          `resolution=${videoParams.resolution} refs=${references.length} promptLen=${prompt.length} ` +
+          `size=${checked.params.width}x${checked.params.height} duration=${checked.params.duration ?? 'fixed'} ` +
+          `resolution=${checked.params.resolution} refs=${checked.references.length} promptLen=${prompt.length} ` +
           `pending=${queue.pending.length}`,
       )
       void queue.runNext()
@@ -783,14 +976,14 @@ export function submitValidated(queue, request = {}, meta = {}) {
         'references（模型原生参考图列表）与 reference（单图垫图 / 局部重绘）不能同时使用：二者是两条互斥路径',
     }
   }
-  if (references && tool !== 'generate') {
+  if (references && tool !== 'generate' && tool !== 'video') {
     queue.log.info(
       `enqueue_rejected code=invalid_request tool=${tool} references=unsupported_tool pending=${queue.pending.length}`,
     )
     return {
       ok: false,
       code: 'invalid_request',
-      message: `references（模型原生参考图）只支持普通出图（tool=generate），当前 tool=${tool}`,
+      message: `references（模型原生参考图）只支持普通出图或视频首帧（tool=generate/video），当前 tool=${tool}`,
     }
   }
 
@@ -818,6 +1011,60 @@ export function submitValidated(queue, request = {}, meta = {}) {
 
   // 高清放大不走扩散预设：presetId / modelId 固定记超分模型标识（不进模型选择器）。
   const preset = tool === 'upscale' ? null : presetById(request.presetId ?? queue.defaultPreset)
+
+  // ---- 自托管开源视频模型（WP4：mediaType === 'video'，走统一 tool='video' 协议）----
+  if (preset && preset.mediaType === 'video') {
+    const gate = providerGateOf(preset, hostProvider)
+    if (gate) return gate
+    const seedInput = Number(request.seed)
+    const videoSeed =
+      Number.isFinite(seedInput) && seedInput >= 0
+        ? Math.round(seedInput) % LIMITS.seed.max
+        : Math.floor(Math.random() * LIMITS.seed.max)
+    const checked = validateVideoSubmission({
+      queue,
+      preset,
+      request,
+      tool,
+      prompt,
+      saveTo,
+      seed: videoSeed,
+      isCloud: false,
+    })
+    if (!checked.ok) return checked
+    const videoJob = {
+      provider: hostProvider,
+      id: `j_${randomBytes(4).toString('hex')}`,
+      tool: 'video',
+      mediaType: 'video',
+      status: 'queued',
+      stage: '排队中',
+      presetId: preset.id,
+      params: checked.params,
+      reference: null,
+      references: checked.references.length > 0 ? [...checked.references] : null,
+      saveTo: checked.saveTo,
+      createdAt: isoNow(),
+      startedAt: null,
+      finishedAt: null,
+      seconds: null,
+      sessionState: queue.session.snapshot().state,
+      modelId: preset.id,
+      output: null,
+      error: null,
+      autoStart: request.autoStart !== false,
+    }
+    queue.acceptJob(videoJob, meta.originalRequest ?? request)
+    queue.trim()
+    queue.log.info(
+      `enqueue jobId=${videoJob.id} tool=video provider=${hostProvider} presetId=${preset.id} ` +
+        `mode=${checked.params.videoMode} size=${checked.params.width}x${checked.params.height} ` +
+        `frames=${checked.params.videoNumFrames}@${checked.params.videoFps}fps refs=${checked.references.length} ` +
+        `pending=${queue.pending.length}`,
+    )
+    void queue.runNext()
+    return { ok: true, job: queue.publicView(videoJob) }
+  }
   if (hiresFix && preset?.supportsHiresFix !== true) {
     return {
       ok: false,

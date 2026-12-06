@@ -6,11 +6,11 @@
 
 import { randomBytes } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { mkdir, rm } from 'node:fs/promises'
+import { readFile, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
+import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, VIDEO, WORKSHOP } from '../../shared/contract.js'
 import { hiresFixBaseSize } from '../../shared/hires-fix.js'
 import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
 import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
@@ -33,7 +33,7 @@ import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } fro
 import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
 import { logText } from '../redact.js'
 import { cancelRemoteJob, downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
-import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio } from '../video-api.js'
+import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio, probeMp4Size } from '../video-api.js'
 import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
 import { resolveReferenceImagesPayload as loadReferenceImagesPayload, resolveReferencePayload as loadReferencePayload } from './reference-loader.js'
 import {
@@ -48,7 +48,7 @@ import {
   normalizeUpscaleRequest,
   normalizeWorkshopOp,
 } from './validator.js'
-import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeWorkshopResults, providerGateOf, SESSION_STAGE, sessionStateOf, usesPresetTool } from './protocol.js'
+import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeVideoResults, normalizeWorkshopResults, providerGateOf, SESSION_STAGE, sessionStateOf, usesPresetTool } from './protocol.js'
 import { emitRunTrace, traceMetricsOf } from './progress.js'
 
 
@@ -826,8 +826,8 @@ export async function generate(queue, job) {
 
   const params = job.params
   const tool = job.tool ?? 'generate'
-  // 高清放大、图生 3D 与工坊 GPU 算子都固定只出一份（远端是独立分支，不按 count 拆批）。
-  const total = tool === 'upscale' || tool === MESH3D.op || WORKSHOP_TOOLS.includes(tool) ? 1 : params.count
+  // 高清放大、图生 3D、开源视频与工坊 GPU 算子都固定只出一份（远端是独立分支，不按 count 拆批）。
+  const total = tool === 'upscale' || tool === MESH3D.op || tool === 'video' || WORKSHOP_TOOLS.includes(tool) ? 1 : params.count
   const results = await queue.retainedResults(job)
   let modelId = null
   // 参考图只在进入生成时解析一次：多张出图共用同一张垫图（不重复读盘 / 编码）。
@@ -927,6 +927,101 @@ export async function generate(queue, job) {
     // 结果归一：数量必须为 1 并补齐 mediaType，落盘侧据此写 01.glb。
     results.push(...normalizeMesh3dResults(prepared))
     modelId = response.model_id ?? job.modelId
+    job.progress = { done: results.length, total }
+    return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
+  }
+
+  if (tool === 'video') {
+    // 开源视频生成（WP4）：对齐 mesh3d 独立远端分支，fail-closed 校验 /health.capabilities.video.models。
+    const caps = queue.remoteCapabilities()
+    const remoteTools = caps?.tools
+    if (!caps || !Array.isArray(remoteTools) || !remoteTools.includes('video')) {
+      throw Object.assign(
+        new Error('当前算力 Worker 不支持 tool=video 开源视频推理，请切换至 24GB+ 云卡或视频专用镜像'),
+        { code: 'video_worker_unsupported' },
+      )
+    }
+    const offeredVideoModels = caps?.video?.models
+    if (
+      !Array.isArray(offeredVideoModels) ||
+      !offeredVideoModels.includes(job.presetId)
+    ) {
+      throw Object.assign(
+        new Error(`当前 Worker 未提供视频模型 ${job.presetId}，请切换至支持该模型的云卡或视频镜像`),
+        { code: 'video_worker_unsupported' },
+      )
+    }
+    if (job.cancelRequested || queue.disposed) {
+      return { results, modelId: null, cancelled: true }
+    }
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) throw queue.generateTimeoutError(job)
+
+    const videoPreset = presetById(job.presetId)
+    const firstFrameB64 = referenceImagesPayload?.[0]?.image_b64 || referencePayload?.image_b64 || null
+    const batchPlan = queue.queueStats?.()?.batchPlan
+    const preencodePrompts = Array.isArray(batchPlan?.preencodePrompts)
+      ? batchPlan.preencodePrompts
+          .filter((entry) => entry && entry.presetId === job.presetId && entry.prompt && entry.prompt !== params.prompt)
+          .slice(0, 32)
+          .map((entry) => ({
+            prompt: entry.prompt,
+            negative_prompt: entry.negativePrompt || params.negativePrompt || '',
+          }))
+      : []
+
+    const payload = {
+      tool: 'video',
+      modelId: job.presetId,
+      presetId: job.presetId,
+      jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
+      prompt: params.prompt,
+      negativePrompt: params.negativePrompt || '',
+      ...(firstFrameB64 ? { reference: { image_b64: firstFrameB64 } } : {}),
+      ...(videoPreset?.pipeline?.videoAssets ? { pipeline: { videoAssets: videoPreset.pipeline.videoAssets } } : {}),
+      video: {
+        model: job.presetId,
+        backend: videoPreset?.video?.backend || 'wan22',
+        mode: params.videoMode || VIDEO.native.defaultMode,
+        width: params.width,
+        height: params.height,
+        fps: params.videoFps || VIDEO.native.fps.default,
+        num_frames: params.videoNumFrames || VIDEO.native.numFrames.default,
+        seed: params.seed,
+        loras: {
+          high_noise: Array.isArray(params.loras?.highNoise) ? params.loras.highNoise : [],
+          low_noise: Array.isArray(params.loras?.lowNoise) ? params.loras.lowNoise : [],
+        },
+        privacy_mode: params.privacyMode === true,
+        ...(preencodePrompts.length > 0 ? { preencode_prompts: preencodePrompts } : {}),
+      },
+    }
+    if (binary) payload.result_mode = 'binary'
+
+    const response = await queue.runRemoteImage(job, payload, { endpoint, token, total, done: 0, remainingMs })
+    const prepared = binary
+      ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+      : response.results
+    const normalized = normalizeVideoResults(prepared)
+    for (const item of normalized) {
+      if (item.tempPath) {
+        try {
+          const buf = await readFile(item.tempPath)
+          const probed = probeMp4Size(buf)
+          if (probed) {
+            item.width = probed.width
+            item.height = probed.height
+          }
+        } catch {
+          // 探测失败保留 Worker 申报宽高，不阻断归档
+        }
+      }
+      if (!Number.isFinite(item.duration) && Number.isFinite(params.duration)) {
+        item.duration = params.duration
+      }
+    }
+    results.push(...normalized)
+    modelId = response.model_id ?? job.presetId
     job.progress = { done: results.length, total }
     return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
   }

@@ -107,6 +107,17 @@ export function buildGenerateBody(form, options = {}) {
     if (typeof input.resolution === 'string' && input.resolution.trim()) {
       body.resolution = input.resolution.trim()
     }
+    if (typeof input.videoMode === 'string' && input.videoMode.trim()) {
+      body.videoMode = input.videoMode.trim()
+    }
+    const videoLoras = input.videoLoras && typeof input.videoLoras === 'object' ? input.videoLoras : null
+    if (videoLoras) {
+      const highNoise = Array.isArray(videoLoras.highNoise) ? videoLoras.highNoise.filter(Boolean) : []
+      const lowNoise = Array.isArray(videoLoras.lowNoise) ? videoLoras.lowNoise.filter(Boolean) : []
+      if (highNoise.length > 0 || lowNoise.length > 0) {
+        body.loras = { highNoise, lowNoise }
+      }
+    }
   }
 
   // 模型原生参考图（Phase C2）：槽位非空时只提交路径数组，与单图 `reference` 互斥。

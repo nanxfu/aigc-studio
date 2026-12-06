@@ -488,6 +488,33 @@
           "reference": false
         }
       },
+      "wan22-i2v-a14b": {
+        "base": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "loader": "video-wan22",
+        "mediaType": "video",
+        "promptMaxChars": 2000,
+        "recommendedMaxPixels": 399360,
+        "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "sizeRange": {
+          "max": 1280,
+          "maxPixels": 921600,
+          "min": 480,
+          "step": 16
+        },
+        "sizeStep": 16,
+        "stepsRange": null,
+        "supportedOperations": {
+          "control": false,
+          "hiresFix": false,
+          "img2img": false,
+          "inpaint": false,
+          "reference": true
+        },
+        "video": {
+          "backend": "wan22",
+          "kind": "native"
+        }
+      },
       "z-image-turbo": {
         "base": "Tongyi-MAI/Z-Image-Turbo",
         "loader": "zimage",
@@ -550,6 +577,33 @@
       "id": "realesrgan-x2plus",
       "maxInputEdge": 2048,
       "maxOutputEdge": 4096
+    },
+    "video": {
+      "backends": [
+        "wan22"
+      ],
+      "defaultMode": "balanced",
+      "firstFrameMaxBytes": 16777216,
+      "fps": {
+        "default": 16,
+        "max": 30,
+        "min": 8
+      },
+      "maxHeight": 1280,
+      "maxLorasPerStage": 4,
+      "maxWidth": 1280,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "numFrames": {
+        "default": 81,
+        "max": 161,
+        "min": 17,
+        "step": 4
+      },
+      "sizeStep": 16
     },
     "width": {
       "max": 3072,

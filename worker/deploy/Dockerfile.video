@@ -1,0 +1,82 @@
+# 开源视频 Worker 轻量镜像（WP6：Wan 2.2 I2V A14B + 预留 LTX-2.5，零 ComfyUI 依赖）
+#
+# 沿用 cu124 + 无 nvcc runtime 瘦身基线（pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime），
+# 联合解析 requirements-gpu.txt + requirements-gpu-workshop.txt + requirements-gpu-video.txt。
+#
+# 构建（仓库根目录）：
+#   docker build -f worker/deploy/Dockerfile.video -t ghcr.io/<owner>/aigc-worker-video:0.19.1 .
+
+ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+FROM ${BASE_IMAGE}
+
+ARG AIGC_WORKER_BUILD_ID=local
+
+LABEL org.opencontainers.image.title="aigc-worker-video" \
+      org.opencontainers.image.description="AIGC Studio open-source video GPU worker (Wan 2.2 A14B, native diffusers)" \
+      org.opencontainers.image.source="https://github.com/nanxfu/aigc-studio" \
+      org.opencontainers.image.licenses="MIT"
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    AIGC_WORKER_BUILD_ID=${AIGC_WORKER_BUILD_ID} \
+    AIGC_WORKER_PROFILE=video-runtime \
+    HF_HOME=/models/hf \
+    HF_HUB_CACHE=/models/hf/hub \
+    HF_XET_HIGH_PERFORMANCE=1 \
+    AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts
+
+RUN python3 -c "import sys; assert sys.version_info[:2] == (3, 11), 'need Python 3.11, got %s' % sys.version" \
+    && python3 -m pip --version
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
+COPY worker/requirements-gpu-workshop.txt /app/worker/requirements-gpu-workshop.txt
+COPY worker/requirements-gpu-video.txt /app/worker/requirements-gpu-video.txt
+RUN python3 -m pip install \
+        -r /app/worker/requirements-gpu.txt \
+        -r /app/worker/requirements-gpu-workshop.txt \
+        -r /app/worker/requirements-gpu-video.txt
+
+RUN python3 -c "\
+import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, gguf, jinja2, omegaconf, vtracer, cv2, scipy, imageio_ffmpeg, av; \
+assert torch.__version__.startswith('2.6.0'), torch.__version__; \
+assert torch.version.cuda == '12.4', torch.version.cuda; \
+assert torchvision.__version__.startswith('0.21.0'), torchvision.__version__; \
+assert diffusers.__version__ == '0.43.0', diffusers.__version__; \
+assert transformers.__version__ == '5.23.0', transformers.__version__; \
+assert accelerate.__version__ == '1.15.0', accelerate.__version__; \
+assert peft.__version__ == '0.21.3', peft.__version__; \
+assert huggingface_hub.__version__ == '1.33.0', huggingface_hub.__version__; \
+assert tuple(int(p) for p in jinja2.__version__.split('.')[:3]) >= (3, 1, 6), jinja2.__version__; \
+import importlib.metadata as md; \
+assert md.version('omegaconf') == '2.3.0', md.version('omegaconf'); \
+assert md.version('vtracer') == '1.0.0', md.version('vtracer'); \
+assert md.version('opencv-python-headless') == '4.11.0.86'; \
+assert md.version('scipy') == '1.15.2'; \
+assert md.version('imageio-ffmpeg') == '0.6.0', md.version('imageio-ffmpeg'); \
+assert md.version('av') == '14.3.0', md.version('av'); \
+print('video worker deps ok:', torch.__version__, diffusers.__version__, 'ffmpeg', imageio_ffmpeg.get_ffmpeg_exe())"
+
+COPY worker /app/worker
+
+RUN mkdir -p /models/hf/hub /tmp/aigc-artifacts
+
+COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
+RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint
+
+EXPOSE 8765
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8765/healthz || exit 1
+
+ENTRYPOINT ["/usr/local/bin/aigc-worker-entrypoint"]
+CMD []

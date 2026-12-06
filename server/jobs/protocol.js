@@ -182,6 +182,36 @@ export function normalizeMesh3dResults(results) {
 }
 
 /**
+ * 归一开源视频（tool=video）的远端 results（WP4）。
+ *
+ * 与图生 3D 同构：一次只出 1 段 `.mp4`，补齐 `mediaType: 'video'` 与 `ext: 'mp4'`，
+ * 落盘侧（`saveJobOutput`）据此写 `01.mp4` 并归档回 Shot Strip。
+ *
+ * @param {unknown} results 远端 results 数组
+ * @returns {Array<object>} 长度为 1、带 `mediaType: 'video'` 的结果
+ */
+export function normalizeVideoResults(results) {
+  const list = Array.isArray(results) ? results.filter((item) => item && typeof item === 'object') : []
+  if (list.length === 0) {
+    throw Object.assign(new Error('远端没有返回视频产物'), { code: 'empty_result' })
+  }
+  if (list.length !== 1) {
+    throw Object.assign(
+      new Error(`开源视频生成应返回 1 段视频，远端返回了 ${list.length} 段`),
+      { code: 'generation_failed' },
+    )
+  }
+  const [item] = list
+  const hasPayload =
+    (typeof item.tempPath === 'string' && item.tempPath !== '')
+    || (typeof item.video_b64 === 'string' && item.video_b64 !== '')
+  if (!hasPayload) {
+    throw Object.assign(new Error('远端返回的视频结果没有视频字节'), { code: 'empty_result' })
+  }
+  return [{ ...item, name: '01', mediaType: 'video', ext: 'mp4' }]
+}
+
+/**
  * 算力来源门控（Host 兜底）。
  *
  * 模型资产可选 `providers`（如 `flux2-klein-9b` 仅 `colab`）：当前来源不在列表里时返回拒绝载荷，

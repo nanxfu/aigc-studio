@@ -61,11 +61,15 @@ export function StyleSection({
   localGpu = null,
 }) {
   const loader = String(activePreset?.pipeline?.loader || activePreset?.loraLoader || '').trim()
+  const isDualExpertVideo = Boolean(
+    activePreset &&
+      activePreset.mediaType === 'video' &&
+      activePreset.video?.supportsDualExpertLora === true,
+  )
   const supportedModel = Boolean(
     activePreset &&
-      activePreset.mediaType !== 'video' &&
       activePreset.inpaintOnly !== true &&
-      STYLE_LORA_LOADERS.includes(loader),
+      (isDualExpertVideo || (activePreset.mediaType !== 'video' && STYLE_LORA_LOADERS.includes(loader))),
   )
   const animateOpen = useAnimateOpen()
   const activeId =
@@ -589,6 +593,81 @@ export function StyleSection({
                     onChange={(event) => updateLoraField({ scale: Number(event.target.value) })}
                   />
                 </div>
+              </div>
+            ) : null}
+
+            {/* Wan 2.2 双专家 LoRA 槽（WP5：High-Noise 管动作/构图，Low-Noise 管质感/细节） */}
+            {isDualExpertVideo ? (
+              <div className="ofs-dual-lora-slots" data-testid="dual-expert-lora-slots">
+                {(['highNoise', 'lowNoise']).map((slotKey) => {
+                  const slotItems = Array.isArray(fields?.videoLoras?.[slotKey]) ? fields.videoLoras[slotKey] : []
+                  const slotTitle = slotKey === 'highNoise'
+                    ? t('studio.video.dualLoraHigh')
+                    : t('studio.video.dualLoraLow')
+                  return (
+                    <div key={slotKey} className="ofs-dual-lora-slot">
+                      <div className="ofs-step-head">
+                        <span className="ofs-field-label">{slotTitle}</span>
+                        <span className="ofs-step-readout">{slotItems.length}/4</span>
+                      </div>
+                      {slotItems.length > 0 ? (
+                        <ul className="ofs-dual-lora-list">
+                          {slotItems.map((entry, idx) => (
+                            <li key={`${slotKey}-${idx}`} className="ofs-dual-lora-item">
+                              <span className="ofs-dual-lora-name">{entry.name || entry.id || 'LoRA'}</span>
+                              <span className="ofs-dual-lora-scale">{Number(entry.scale ?? 1).toFixed(2)}</span>
+                              <button
+                                type="button"
+                                className="ofs-icon-btn"
+                                aria-label={t('studio.style.removeConflict')}
+                                onClick={() => {
+                                  const nextSlot = slotItems.filter((_, i) => i !== idx)
+                                  patchForm({
+                                    videoLoras: {
+                                      highNoise: Array.isArray(fields?.videoLoras?.highNoise) ? fields.videoLoras.highNoise : [],
+                                      lowNoise: Array.isArray(fields?.videoLoras?.lowNoise) ? fields.videoLoras.lowNoise : [],
+                                      [slotKey]: nextSlot,
+                                    },
+                                  })
+                                }}
+                              >
+                                <Icon name="close" size={11} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      {styleLora && styleLora.id !== 'none' ? (
+                        <button
+                          type="button"
+                          className="ofs-btn-ghost ofs-dual-lora-bind"
+                          disabled={slotItems.length >= 4}
+                          onClick={() => {
+                            const nextEntry = {
+                              name: styleLora.name || styleLora.id || 'LoRA',
+                              family: styleLora.family || 'Wan',
+                              scale: Number(styleLora.scale ?? 1),
+                              ...(styleLora.path ? { path: styleLora.path } : {}),
+                              ...(styleLora.url ? { url: styleLora.url } : {}),
+                              ...(styleLora.repo ? { repo: styleLora.repo } : {}),
+                              ...(styleLora.weight ? { file: styleLora.weight } : {}),
+                              nsfw: Boolean(styleLora.nsfw || styleLora.card?.nsfw),
+                            }
+                            patchForm({
+                              videoLoras: {
+                                highNoise: Array.isArray(fields?.videoLoras?.highNoise) ? fields.videoLoras.highNoise : [],
+                                lowNoise: Array.isArray(fields?.videoLoras?.lowNoise) ? fields.videoLoras.lowNoise : [],
+                                [slotKey]: [...slotItems, nextEntry],
+                              },
+                            })
+                          }}
+                        >
+                          {t('studio.video.dualLoraBind')}
+                        </button>
+                      ) : null}
+                    </div>
+                  )
+                })}
               </div>
             ) : null}
 

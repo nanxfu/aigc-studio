@@ -28,7 +28,8 @@
     "pbr",
     "depth",
     "relight",
-    "mesh3d"
+    "mesh3d",
+    "video"
   ],
   "errorCodes": [
     "invalid_request",

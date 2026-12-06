@@ -37,7 +37,7 @@ import { styleLoraCompatibility, supportsStyleLora } from '../../../shared/game-
 import { negativePromptActive, promptMaxCharsOf, stepModeOf } from '../../../shared/models-guide.js'
 import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
 import { normalizeHiresFix } from '../../../shared/hires-fix.js'
-import { providerVariantPatch } from '../../../shared/variants.js'
+import { activeQualityModeOf, providerVariantPatch } from '../../../shared/variants.js'
 
 import { previewRuntimePlan } from '../../api/resources.js'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
@@ -134,11 +134,13 @@ const EMPTY_FORM = {
   cfg: 0,
   seed: '',
   count: 1,
-  // 媒体类型（M4.1）：视频模型套用 ratio / duration / resolution；图片模型三者为空。
+  // 媒体类型（M4.1 / WP5）：视频模型套用 ratio / duration / resolution；自托管开源视频另含 videoMode 与双专家 LoRA 槽。
   mediaType: 'image',
   ratio: '',
   duration: null,
   resolution: '',
+  videoMode: '',
+  videoLoras: { highNoise: [], lowNoise: [] },
   // 创作域「图生 3D」参数：与扩散参数同表存放，避免再开一套草稿状态机。
   mesh3dModel: '',
   mesh3dFaces: null,
@@ -490,7 +492,15 @@ export function useStudioForm({
       if (!item) return prev
       const sizedItem = sizePresetFor(item)
       const selected = applyNegativePatch(prev, presetSelectPatch(sizedItem, prev, presets))
-      return alignFixedSampling(item, { ...selected, ...providerVariantPatch(item, selected, provider, localGpu) }, provider)
+      const aligned = alignFixedSampling(item, { ...selected, ...providerVariantPatch(item, selected, provider, localGpu) }, provider)
+      const nextMode = activeQualityModeOf(item, aligned.variantId)
+      const loraCompat = aligned.styleLora ? styleLoraCompatibility(aligned.styleLora, item, provider, nextMode) : { ok: true }
+      const clearStaleLora = Boolean(
+        aligned.styleLora
+        && !loraCompat.ok
+        && (loraCompat.reason === 'model' || loraCompat.reason === 'family' || loraCompat.reason === 'incomplete'),
+      )
+      return clearStaleLora ? { ...aligned, styleLora: null, styleLocked: false } : aligned
     })
   }, [presets.length, defaultPreset, provider, localGpuPresetKey, samplingContractKey])
 

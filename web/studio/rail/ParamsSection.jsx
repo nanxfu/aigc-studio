@@ -201,11 +201,49 @@ function VideoParamsGrid({ t, fields, activePreset, patchForm, resetSeed }) {
     : []
   const durationTicksRef = React.useRef(null)
   const resolutionTicksRef = React.useRef(null)
+  const isNativeVideo = video.kind === 'native'
+  const modes = isNativeVideo && Array.isArray(video.modes) ? video.modes : []
+  const activeMode = modes.includes(fields.videoMode)
+    ? fields.videoMode
+    : (video.defaultMode || modes[0] || 'balanced')
+  const modeTicksRef = React.useRef(null)
   useSlidingThumb(durationTicksRef, supportsDuration && ticks.includes(durationValue) ? durationValue : '')
   useSlidingThumb(resolutionTicksRef, activeResolution)
+  useSlidingThumb(modeTicksRef, modes.length > 0 ? activeMode : '')
+
+  const nativeModeHint = activeMode === 'fast'
+    ? t('studio.video.modeHintFast')
+    : activeMode === 'quality'
+      ? t('studio.video.modeHintQuality')
+      : t('studio.video.modeHintBalanced')
 
   return (
     <div className="ofs-param-stack">
+      {modes.length > 0 ? (
+        <div className="ofs-field">
+          <span className="ofs-field-label">{t('studio.video.modeLabel')}</span>
+          <div
+            className="ofs-step-ticks"
+            ref={modeTicksRef}
+            style={{ gridTemplateColumns: `repeat(${modes.length}, minmax(0, 1fr))` }}
+          >
+            <span className="ofs-seg-thumb ofs-step-thumb" aria-hidden="true" />
+            {modes.map((id) => (
+              <button
+                key={id}
+                type="button"
+                data-thumb-key={id}
+                data-thumb-active={activeMode === id ? 'true' : undefined}
+                className={activeMode === id ? 'ofs-step-tick is-on' : 'ofs-step-tick'}
+                onClick={() => patchForm({ videoMode: id })}
+              >
+                {t(`studio.video.mode.${id}`)}
+              </button>
+            ))}
+          </div>
+          <p className="ofs-field-hint">{nativeModeHint}</p>
+        </div>
+      ) : null}
       {supportsDuration ? (
         <StepSlider
           label={t('studio.video.duration')}
@@ -306,7 +344,9 @@ export function ParamsSection({
   const effectivePreset = modesInfo.hasModes
     ? effectivePresetForVariant(activePreset, fields.variantId, provider)
     : activePreset
+  const fastAllowed = !modesInfo.hasModes || variantModeAllowedForProvider(activePreset, 'fast', provider)
   const qualityAllowed = !modesInfo.hasModes || variantModeAllowedForProvider(activePreset, 'quality', provider)
+  const modelProviderUnsupported = modesInfo.hasModes && !fastAllowed && !qualityAllowed
   const modeTicksRef = React.useRef(null)
   useSlidingThumb(modeTicksRef, modesInfo.hasModes ? activeMode : '')
   const stepsValue = Number.isFinite(Number(fields.steps)) ? Math.round(Number(fields.steps)) : LIMITS.steps.min
@@ -379,7 +419,7 @@ export function ParamsSection({
               <span className="ofs-seg-thumb ofs-step-thumb" aria-hidden="true" />
               {modesInfo.modes.map((modeKey) => {
                 const selected = activeMode === modeKey
-                const disabled = modeKey === 'quality' && !qualityAllowed
+                const disabled = modeKey === 'quality' ? !qualityAllowed : !fastAllowed
                 return (
                   <button
                     key={modeKey}
@@ -396,7 +436,11 @@ export function ParamsSection({
                 )
               })}
             </div>
-            {!qualityAllowed ? <p className="ofs-hint">{t('studio.qualityMode.providerUnsupported')}</p> : null}
+            {modelProviderUnsupported
+              ? <p className="ofs-hint">{t('studio.qualityMode.modelProviderUnsupported')}</p>
+              : !qualityAllowed
+                ? <p className="ofs-hint">{t('studio.qualityMode.providerUnsupported')}</p>
+                : null}
           </div>
         </Fieldset>
       ) : null}

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 from dataclasses import asdict, dataclass
 
 QUANT_MODES = ("auto", "none", "torchao_fp8", "torchao_int8", "gguf")
@@ -48,7 +49,12 @@ def is_high_resolution_generation(width, height) -> bool:  # noqa: ANN001
 
 
 def _has_module(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
+    if name in sys.modules:
+        return sys.modules[name] is not None
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def parse_compute_capability(raw) -> tuple[int, int] | None:  # noqa: ANN001
@@ -93,19 +99,19 @@ def probe_accel_capabilities(
     has_pkg = module_probe or _has_module
     cc = parse_compute_capability(gpu_cc)
 
-    # 若未显式传入且本机装了 torch + cuda，尝试读取首卡算力与显存。
-    if (cc is None or vram_mb is None) and module_probe is None and has_pkg("torch"):
-        try:
-            import torch
-
-            if torch.cuda.is_available():
-                if cc is None:
-                    cc = torch.cuda.get_device_capability(0)
-                if vram_mb is None:
-                    props = torch.cuda.get_device_properties(0)
-                    vram_mb = int(props.total_memory // (1024 * 1024))
-        except Exception:  # noqa: BLE001 - 探测失败按未知卡处理
-            pass
+    # 若未显式传入且本进程已加载 torch + cuda，读取首卡算力与显存（不主动 import torch，保持 /health 零重库开销）。
+    if (cc is None or vram_mb is None) and module_probe is None:
+        torch = sys.modules.get("torch")
+        if torch is not None:
+            try:
+                if torch.cuda.is_available():
+                    if cc is None:
+                        cc = torch.cuda.get_device_capability(0)
+                    if vram_mb is None:
+                        props = torch.cuda.get_device_properties(0)
+                        vram_mb = int(props.total_memory // (1024 * 1024))
+            except Exception:  # noqa: BLE001 - 探测失败按未知卡处理
+                pass
 
     supports_bf16 = cc is not None and cc >= (8, 0)
     supports_fp8 = cc is not None and cc >= (8, 9)

@@ -71,11 +71,18 @@ export function formSnapshotOf(form) {
   snapshot.steps = numberish(input.steps)
   snapshot.cfg = numberish(input.cfg)
   snapshot.count = numberish(input.count)
-  // 视频参数（M4.1）：时长 / 分辨率 / 画幅改动同样算未提交修改。
+  // 视频参数（M4.1 / WP5）：时长 / 分辨率 / 画幅 / 开源视频档位与双专家 LoRA 改动均算未提交修改。
   snapshot.mediaType = textOf(input.mediaType)
   snapshot.ratio = textOf(input.ratio)
   snapshot.duration = numberish(input.duration)
   snapshot.resolution = textOf(input.resolution)
+  snapshot.videoMode = textOf(input.videoMode)
+  snapshot.videoLoras = input.videoLoras && typeof input.videoLoras === 'object'
+    ? JSON.stringify({
+        highNoise: Array.isArray(input.videoLoras.highNoise) ? input.videoLoras.highNoise : [],
+        lowNoise: Array.isArray(input.videoLoras.lowNoise) ? input.videoLoras.lowNoise : [],
+      })
+    : ''
   // 原生参考图槽（Phase C2）：挂载 / 移除都算未提交修改，只比较有序路径指纹。
   snapshot.references = referenceFingerprintOf(input.references)
   snapshot.control = controlFingerprintOf(input.control)
@@ -86,13 +93,16 @@ export function formSnapshotOf(form) {
   return JSON.stringify(snapshot)
 }
 
-/** 独立判断游戏风格 LoRA 是否相对干净基准发生变化（不改变 formSectionChangesOf 既有返回键）。 */
+/** 独立判断游戏风格 LoRA（含 Wan 2.2 双专家槽）是否相对干净基准发生变化。 */
 export function styleLoraChangedOf(form, baseline) {
   if (typeof baseline !== 'string' || baseline === '') return false
   try {
     const base = JSON.parse(baseline)
     const current = JSON.parse(formSnapshotOf(form))
-    return textOf(current.styleLora) !== textOf(base.styleLora)
+    return (
+      textOf(current.styleLora) !== textOf(base.styleLora)
+      || textOf(current.videoLoras) !== textOf(base.videoLoras)
+    )
   } catch {
     return false
   }
@@ -300,7 +310,8 @@ export function formSectionChangesOf(form, baseline) {
     // 视频时长 / 分辨率这类会改变产物的创作项。
     advanced:
       current.duration !== base.duration
-      || textOf(current.resolution) !== textOf(base.resolution),
+      || textOf(current.resolution) !== textOf(base.resolution)
+      || textOf(current.videoMode) !== textOf(base.videoMode),
     count: current.count !== base.count,
     preset: textOf(current.presetId) !== textOf(base.presetId),
   }

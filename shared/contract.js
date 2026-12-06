@@ -442,6 +442,19 @@ export const VIDEO = {
   pollTimeoutMs: 15 * 60 * 1000,
   // 下载护栏：15 秒 768p 的 MP4 通常 10–40 MB，留足余量同时防止异常响应写爆磁盘。
   downloadMaxBytes: 128 * 1024 * 1024,
+  // 自托管开源视频 Worker（tool: 'video'）的统一参数边界。
+  native: Object.freeze({
+    backends: Object.freeze(['wan22']),
+    modes: Object.freeze(['fast', 'balanced', 'quality']),
+    defaultMode: 'balanced',
+    fps: Object.freeze({ min: 8, max: 30, default: 16 }),
+    numFrames: Object.freeze({ min: 17, max: 161, step: 4, default: 81 }), // Wan 2.2: 4k+1，81帧@16fps ≈ 5s
+    maxWidth: 1280,
+    maxHeight: 1280,
+    sizeStep: 16,
+    maxLorasPerStage: 4,
+    firstFrameMaxBytes: 16 * 1024 * 1024,
+  }),
 }
 
 /** 产物媒体类型（meta.json / HistoryItem / Stage 共用）。旧数据缺省按 image。 */
@@ -967,6 +980,7 @@ export const REQUEST_TOOLS = Object.freeze([
   'depth',
   'relight',
   'mesh3d',
+  'video',
 ])
 
 /** 宿主与远端之间共享的超时（毫秒）。远端层不再各自保留默认值。 */
@@ -1612,6 +1626,8 @@ export const ERROR_CODES = {
   video_api_insufficient_balance: { layer: 'host', status: 402 },
   video_api_unsupported: { layer: 'host', status: 400 },
   video_api_failed: { layer: 'host', status: 502 },
+  // 自托管视频 Worker 未声明对应模型或不支持 tool=video：引导切云卡或切视频镜像。
+  video_worker_unsupported: { layer: 'host', status: 400 },
   // ---- Host：图生 3D（M4.4a）----
   // mesh3d_invalid：远端返回的 `.glb` 不是完整的 glTF 2.0 二进制容器（截断 / 魔数或
   // 长度不符 / JSON 块损坏 / 空网格）。落盘前就拒绝，不留下打不开的产物目录。
@@ -1775,7 +1791,7 @@ export const PROTOCOL = {
     // 不单列；Host 请求里的 tool 见 REQUEST_TOOLS（outpaint 由 Host 展开成 generate；
     // remove-bg / pbr / depth / relight 是工坊的 GPU 后处理算子，mesh3d 是图生 3D，
     // 都走同一个远端 job 协议与结果形状）。
-    requestTools: ['generate', 'upscale', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d'],
+    requestTools: ['generate', 'upscale', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d', 'video'],
     // 原生参考生图（supportsReference）的 job 级载荷形状：Host 以 `referenceImages: [{ image_b64 }]`
     // 下发（数组长度 ≤ limits.referenceImages.maxCount），逐项只认 image_b64——没有 strength /
     // mask 语义，与 `reference`（单图垫图）是两条互斥的请求形状。daemon 侧实现在
@@ -1904,6 +1920,8 @@ export function daemonContract() {
           texture: model.texture,
         })),
       },
+      // 自托管开源视频（tool=video）：Worker 统一视频骨架校验边界。
+      video: VIDEO.native,
     },
   }
 }

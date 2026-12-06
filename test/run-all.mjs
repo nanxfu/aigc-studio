@@ -101,6 +101,8 @@ const hostGroup = [
   // 图生 3D（M4.4a-1）：契约 / 提交期校验 / GLB 校验与落盘 / 截断产物的拒绝分支。
   'host-mesh3d.mjs',
   'mesh3d-live-checks.mjs',
+  // 开源视频（WP4）：Wan 2.2 入队校验 / 双专家 LoRA 家族门控 / Vast 画像 / Worker 能力协商。
+  'host-video-native.mjs',
   'game-styles.mjs',
   'lora-loop.mjs',
   'local-gpu-variants.mjs',

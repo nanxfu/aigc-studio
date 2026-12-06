@@ -24,8 +24,10 @@ inpaint"，Host 不会把它下发成 tool），未知值 400。
 from __future__ import annotations
 
 import math
+import os
 import random
 import re
+import urllib.parse
 
 from worker.errors import RequestError
 from worker.inference.hires_fix import normalize_hires_fix
@@ -38,7 +40,7 @@ from worker.inference.reference_codec import (
 
 # 远端实现的 tool 集合（与 shared/contract.js 的 PROTOCOL.daemon.requestTools 同口径）。
 # 不要照抄 REQUEST_TOOLS：outpaint 只在 Host 侧存在，远端收到它说明调用方越过了契约。
-REMOTE_TOOLS = ("generate", "upscale", "remove-bg", "pbr", "depth", "relight", "mesh3d")
+REMOTE_TOOLS = ("generate", "upscale", "remove-bg", "pbr", "depth", "relight", "mesh3d", "video")
 
 # 资产工坊 GPU 后处理算子：与 upscale 同构（1 张源图、不读扩散 pipeline、固定 1 个任务）。
 WORKSHOP_TOOLS = ("remove-bg", "pbr", "depth", "relight")
@@ -46,6 +48,18 @@ WORKSHOP_TOOLS = ("remove-bg", "pbr", "depth", "relight")
 # 图生 3D（M4.4a）：独立 tool，不进 WORKSHOP_TOOLS——3D 是任务不是通道，
 # 没有 ``channel`` 语义，也不写 ``meta.channels[]``。
 MESH3D_TOOL = "mesh3d"
+
+# 开源自托管视频生成（WP2）：独立 tool，走 VideoBackendRegistry，不污染生图 LoaderRegistry。
+VIDEO_TOOL = "video"
+VIDEO_PIPELINE_LOADER = "video"
+VIDEO_BACKENDS = ("wan22",)
+VIDEO_MODES = ("fast", "balanced", "quality")
+VIDEO_ALLOWED_LORA_HOSTS = (
+    "civitai.com",
+    "huggingface.co",
+    "hf-mirror.com",
+    "modelscope.cn",
+)
 
 # 工坊算子在 daemon 内部的伪 loader 名：它不加载任何模型（推理实现在 worker/inference/
 # game_ops.py），只是让 job.pipeline 里能安全存放模型 / 步数，且不会与真实 loader 冲突。
@@ -656,6 +670,270 @@ def validate_mesh3d_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dic
     return pipeline, repo, [task]
 
 
+def _is_allowed_video_lora_url(url: str) -> bool:
+    """只放行白名单托管站点的 HTTPS 直链，避免任意 URL SSRF。"""
+    try:
+        parsed = urllib.parse.urlparse(str(url or "").strip())
+        if parsed.scheme != "https" or not parsed.hostname:
+            return False
+        host = parsed.hostname.lower()
+        return any(host == allowed or host.endswith(f".{allowed}") for allowed in VIDEO_ALLOWED_LORA_HOSTS)
+    except Exception:
+        return False
+
+
+def _validate_video_lora_entry(entry: object, *, index: int, stage: str) -> dict:
+    """校验单条视频 LoRA 规格（本地路径 / HF repo+weight / 白名单 HTTPS 直链）。"""
+    if not isinstance(entry, dict):
+        raise RequestError(f"video.loras.{stage}[{index}] 必须是对象")
+    raw_scale = entry.get("scale", entry.get("weight", 1.0))
+    if isinstance(raw_scale, bool) or not isinstance(raw_scale, (int, float)) or not math.isfinite(float(raw_scale)):
+        raise RequestError(f"video.loras.{stage}[{index}].scale 必须是有限数字")
+    scale = float(raw_scale)
+    if scale < -4.0 or scale > 4.0:
+        raise RequestError(f"video.loras.{stage}[{index}].scale 必须在 -4.0..4.0 之间")
+
+    url = str(entry.get("url") or "").strip()
+    path = str(entry.get("path") or "").strip()
+    repo = str(entry.get("repo") or "").strip()
+    weight_file = str(entry.get("weightFile") or entry.get("weight_file") or entry.get("file") or "").strip()
+    if repo.startswith("url:"):
+        url = repo[4:].strip()
+        repo = ""
+
+    if url:
+        if not _is_allowed_video_lora_url(url):
+            raise RequestError(
+                f"video.loras.{stage}[{index}] 的远端 URL 仅支持 Civitai / HuggingFace / ModelScope HTTPS 直链"
+            )
+    elif path:
+        if ".." in path.replace("\\", "/").split("/") or not path.lower().endswith(".safetensors"):
+            raise RequestError(
+                f"video.loras.{stage}[{index}].path 必须是合法的 .safetensors 路径且不能含 '..'"
+            )
+        if not os.path.isabs(path) and not path.startswith("loras/"):
+            raise RequestError(
+                f"video.loras.{stage}[{index}].path 必须是绝对路径或 loras/ 相对路径"
+            )
+    elif repo:
+        if not _valid_pipeline_base(repo):
+            raise RequestError(f"video.loras.{stage}[{index}].repo 格式非法")
+    else:
+        raise RequestError(f"video.loras.{stage}[{index}] 缺少 url / path / repo 来源")
+
+    name = str(entry.get("name") or entry.get("id") or weight_file or os.path.basename(path) or f"{stage}_{index}").strip()
+    return {
+        "name": name,
+        "scale": scale,
+        **({"url": url} if url else {}),
+        **({"path": path} if path else {}),
+        **({"repo": repo} if repo else {}),
+        **({"file": weight_file} if weight_file else {}),
+        "nsfw": bool(entry.get("nsfw", False)),
+    }
+
+
+def _normalize_video_loras(raw: object, *, max_per_stage: int) -> dict[str, list[dict]]:
+    """支持扁平列表（同时挂到 high/low 或按 stage 字段分流）与 {high_noise, low_noise} 双槽对象。"""
+    if raw is None:
+        return {"high_noise": [], "low_noise": []}
+    high_raw: list[object] = []
+    low_raw: list[object] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and str(item.get("stage") or "").strip().lower() in ("low", "low_noise", "lowNoise"):
+                low_raw.append(item)
+            else:
+                high_raw.append(item)
+    elif isinstance(raw, dict):
+        hi = raw.get("high_noise") if "high_noise" in raw else raw.get("highNoise")
+        lo = raw.get("low_noise") if "low_noise" in raw else raw.get("lowNoise")
+        if hi is not None and not isinstance(hi, list):
+            raise RequestError("video.loras.high_noise 必须是数组")
+        if lo is not None and not isinstance(lo, list):
+            raise RequestError("video.loras.low_noise 必须是数组")
+        high_raw = list(hi or [])
+        low_raw = list(lo or [])
+    else:
+        raise RequestError("video.loras 必须是数组或 {high_noise, low_noise} 对象")
+
+    if len(high_raw) > max_per_stage:
+        raise RequestError(f"video.loras.high_noise 最多允许 {max_per_stage} 个 LoRA")
+    if len(low_raw) > max_per_stage:
+        raise RequestError(f"video.loras.low_noise 最多允许 {max_per_stage} 个 LoRA")
+    return {
+        "high_noise": [_validate_video_lora_entry(item, index=i, stage="high_noise") for i, item in enumerate(high_raw)],
+        "low_noise": [_validate_video_lora_entry(item, index=i, stage="low_noise") for i, item in enumerate(low_raw)],
+    }
+
+
+def parse_video_reference(raw: object, *, limits_for) -> dict | None:  # noqa: ANN001
+    """校验 ``tool=video`` 的可选首帧图片：只读图片头，限制 <= firstFrameMaxBytes（默认 16 MiB）。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise RequestError("reference 必须是对象（包含 image_b64）")
+    video_limits = limits_for("video") or {}
+    max_bytes = int(video_limits.get("firstFrameMaxBytes") or 16 * 1024 * 1024)
+    image_bytes = _decode_base64_field(
+        raw.get("image_b64"),
+        "reference.image_b64",
+        max_bytes,
+        label="首帧参考图",
+    )
+    image = _open_image_header(
+        image_bytes,
+        formats=(*REFERENCE_IMAGE_FORMATS, "WEBP"),
+        label="首帧参考图",
+    )
+    try:
+        width, height = int(image.width), int(image.height)
+    finally:
+        _close_quietly(image)
+    if width < 64 or height < 64:
+        raise RequestError(f"首帧参考图分辨率过小（{width}×{height}），至少 64×64")
+    return {
+        "image_bytes": image_bytes,
+        "width": width,
+        "height": height,
+    }
+
+
+def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict]]:  # noqa: ANN001
+    """``tool=video`` 的请求校验：支持 Wan 2.2（预留 LTX-2.5），合成 1 个视频任务。"""
+    block = spec.get("video")
+    if block is not None and not isinstance(block, dict):
+        raise RequestError("video 必须是对象")
+    block = block or {}
+    video_limits = limits_for("video") or {}
+
+    allowed_backends = tuple(video_limits.get("backends") or VIDEO_BACKENDS)
+    backend = str(block.get("backend") or "wan22").strip().lower()
+    if backend not in allowed_backends:
+        raise RequestError(f"不支持的视频后端：{backend!r}（支持 {', '.join(allowed_backends)}）")
+
+    allowed_modes = tuple(video_limits.get("modes") or VIDEO_MODES)
+    default_mode = str(video_limits.get("defaultMode") or "balanced")
+    mode = str(block.get("mode") or default_mode).strip().lower()
+    if mode not in allowed_modes:
+        raise RequestError(f"不支持的视频档位：{mode!r}（支持 {', '.join(allowed_modes)}）")
+
+    size_step = int(video_limits.get("sizeStep") or 16)
+    max_w = int(video_limits.get("maxWidth") or 1280)
+    max_h = int(video_limits.get("maxHeight") or 1280)
+    raw_w = block.get("width", spec.get("width", 832))
+    raw_h = block.get("height", spec.get("height", 480))
+    if isinstance(raw_w, bool) or not isinstance(raw_w, int) or isinstance(raw_h, bool) or not isinstance(raw_h, int):
+        raise RequestError("video.width 与 video.height 必须是整数")
+    if raw_w < 256 or raw_h < 256 or raw_w > max_w or raw_h > max_h:
+        raise RequestError(f"视频分辨率 {raw_w}×{raw_h} 超出范围（256..{max_w}×{max_h}）")
+    if raw_w % size_step != 0 or raw_h % size_step != 0:
+        raise RequestError(f"视频分辨率 {raw_w}×{raw_h} 必须是 {size_step} 的整数倍")
+
+    fps_limits = video_limits.get("fps") or {}
+    fps_min = int(fps_limits.get("min") or 8)
+    fps_max = int(fps_limits.get("max") or 30)
+    fps_default = int(fps_limits.get("default") or 16)
+    raw_fps = block.get("fps", fps_default)
+    if isinstance(raw_fps, bool) or not isinstance(raw_fps, int) or raw_fps < fps_min or raw_fps > fps_max:
+        raise RequestError(f"video.fps 必须是 {fps_min}..{fps_max} 的整数")
+
+    frames_limits = video_limits.get("numFrames") or {}
+    frames_min = int(frames_limits.get("min") or 17)
+    frames_max = int(frames_limits.get("max") or 161)
+    frames_step = int(frames_limits.get("step") or 4)
+    frames_default = int(frames_limits.get("default") or 81)
+    raw_frames = block.get("num_frames", block.get("numFrames", frames_default))
+    if isinstance(raw_frames, bool) or not isinstance(raw_frames, int):
+        raise RequestError("video.num_frames 必须是整数")
+    if raw_frames < frames_min or raw_frames > frames_max or (raw_frames - 1) % frames_step != 0:
+        raise RequestError(
+            f"video.num_frames={raw_frames} 非法（须在 {frames_min}..{frames_max} 且满足 {frames_step}k+1）"
+        )
+
+    prompt = str(block.get("prompt") or spec.get("prompt") or "").strip()
+    if not prompt:
+        raise RequestError("video 推理需要非空 prompt")
+    negative_prompt = str(
+        block.get("negative_prompt")
+        or block.get("negativePrompt")
+        or spec.get("negative_prompt")
+        or spec.get("negativePrompt")
+        or ""
+    ).strip()
+
+    max_loras = int(video_limits.get("maxLorasPerStage") or 4)
+    loras = _normalize_video_loras(block.get("loras"), max_per_stage=max_loras)
+
+    raw_privacy = block.get("privacy_mode", block.get("privacyMode", False))
+    if not isinstance(raw_privacy, bool):
+        raise RequestError("video.privacy_mode 必须是布尔值")
+
+    raw_preencode = block.get("preencode_prompts", block.get("preencodePrompts"))
+    preencode_prompts: list[dict[str, str]] = []
+    if raw_preencode is not None:
+        if not isinstance(raw_preencode, list) or len(raw_preencode) > 32:
+            raise RequestError("video.preencode_prompts 必须是长度不超过 32 的数组")
+        for idx, item in enumerate(raw_preencode):
+            if isinstance(item, str) and item.strip():
+                preencode_prompts.append({"prompt": item.strip(), "negative_prompt": negative_prompt})
+            elif isinstance(item, dict) and str(item.get("prompt") or "").strip():
+                preencode_prompts.append(
+                    {
+                        "prompt": str(item["prompt"]).strip(),
+                        "negative_prompt": str(
+                            item.get("negative_prompt") or item.get("negativePrompt") or negative_prompt
+                        ).strip(),
+                    }
+                )
+            else:
+                raise RequestError(f"video.preencode_prompts[{idx}] 必须是非空字符串或含 prompt 的对象")
+
+    seed_max = int((limits_for("seed") or {}).get("max") or 2147483647)
+    raw_seed = block.get("seed", spec.get("seed"))
+    if raw_seed is None:
+        seed = random.randint(0, seed_max)
+    elif isinstance(raw_seed, bool) or not isinstance(raw_seed, int) or raw_seed < 0 or raw_seed > seed_max:
+        raise RequestError(f"video.seed 必须是 0..{seed_max} 的整数")
+    else:
+        seed = raw_seed
+
+    model_id = str(spec.get("modelId") or spec.get("presetId") or block.get("model") or "wan22-i2v-a14b").strip()
+    video_assets = None
+    if isinstance(spec.get("pipeline"), dict) and isinstance(spec["pipeline"].get("videoAssets"), dict):
+        video_assets = dict(spec["pipeline"]["videoAssets"])
+    elif isinstance(block.get("assets"), dict):
+        video_assets = dict(block["assets"])
+
+    pipeline = {
+        "loader": VIDEO_PIPELINE_LOADER,
+        "base": VIDEO_TOOL,
+        "video": {
+            "model": model_id,
+            "backend": backend,
+            "mode": mode,
+            "width": raw_w,
+            "height": raw_h,
+            "fps": raw_fps,
+            "num_frames": raw_frames,
+            "loras": loras,
+            "privacy_mode": raw_privacy,
+            "preencode_prompts": preencode_prompts,
+            **({"assets": video_assets} if video_assets else {}),
+        },
+    }
+    task = {
+        "prompt": prompt,
+        "negative_prompt": negative_prompt,
+        "seed": seed,
+        "width": raw_w,
+        "height": raw_h,
+        "steps": 0,
+        "cfg": 0.0,
+    }
+    return pipeline, model_id, [task]
+
+
 def _validate_reference_shapes(spec: dict, tool: str) -> None:
     """拦截参考图相关字段的互斥关系（阶段十五 Phase C1）。
 
@@ -802,6 +1080,10 @@ def validate_generate_spec(  # noqa: ANN001
     if tool == MESH3D_TOOL:
         # 图生 3D（M4.4a）：同样不读扩散 pipeline，源图必须是带 Alpha 的 PNG。
         pipeline, model_id, tasks = validate_mesh3d_spec(spec, limits_for=limits_for)
+        return pipeline, model_id, tasks, tool
+    if tool == VIDEO_TOOL:
+        # 开源自托管视频（WP2）：走统一 VideoBackendRegistry，不读生图扩散 pipeline。
+        pipeline, model_id, tasks = validate_video_spec(spec, limits_for=limits_for)
         return pipeline, model_id, tasks, tool
     if tool == "upscale":
         _validate_upscale_factor(spec, limits_for=limits_for)

@@ -17,7 +17,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { LIMITS, PIPELINE_ACCEL_KEYS, PROVIDER_IDS, WORKSHOP } from '../shared/contract.js'
+import { LIMITS, PIPELINE_ACCEL_KEYS, PROVIDER_IDS, VIDEO, WORKSHOP } from '../shared/contract.js'
 import { validateRuntimePlanModel, variantProfilesOf } from '../shared/runtime-plan-schema.js'
 import { extendRuntimePlanLock, stampRuntimePlans } from './runtime-plan-digest.mjs'
 
@@ -554,6 +554,45 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if ('promptGuide' in model && (typeof model.promptGuide !== 'string' || !model.promptGuide.trim())) {
       fail(`${where} 的 promptGuide 必须是非空字符串（不声明就整块省略）`)
     }
+    if (model.mediaType !== undefined && !['image', 'video'].includes(model.mediaType)) {
+      fail(`${where} 的 mediaType 只能是 "image" 或 "video"`)
+    }
+    if (model.category !== undefined && (typeof model.category !== 'string' || !model.category.trim())) {
+      fail(`${where} 的 category 必须是非空字符串`)
+    }
+    if (model.vastProfile !== undefined && (typeof model.vastProfile !== 'string' || !model.vastProfile.trim())) {
+      fail(`${where} 的 vastProfile 必须是非空字符串`)
+    }
+    if (model.mediaType === 'video') {
+      const video = model.video
+      if (!video || typeof video !== 'object' || Array.isArray(video)) {
+        fail(`${where} 声明了 mediaType="video" 但缺少 video 能力块`)
+      }
+      if (video.kind !== 'native') fail(`${where} 的 video.kind 必须是 "native"`)
+      if (typeof video.backend !== 'string' || !VIDEO.native.backends.includes(video.backend)) {
+        fail(`${where} 的 video.backend 必须是 ${VIDEO.native.backends.join(' / ')} 之一`)
+      }
+      if (!Array.isArray(video.modes) || video.modes.length === 0
+        || video.modes.some((m) => !VIDEO.native.modes.includes(m))) {
+        fail(`${where} 的 video.modes 必须是 ${VIDEO.native.modes.join(' / ')} 的非空子集`)
+      }
+      if (!video.modes.includes(video.defaultMode)) {
+        fail(`${where} 的 video.defaultMode 必须包含在 video.modes 中`)
+      }
+      if (!Number.isSafeInteger(video.fps) || video.fps < VIDEO.native.fps.min || video.fps > VIDEO.native.fps.max) {
+        fail(`${where} 的 video.fps 必须是 ${VIDEO.native.fps.min}..${VIDEO.native.fps.max} 的整数`)
+      }
+      if (!Array.isArray(video.resolutions) || video.resolutions.length === 0
+        || !video.resolutions.includes(video.defaultResolution)) {
+        fail(`${where} 的 video.resolutions 必须是非空数组且包含 defaultResolution`)
+      }
+      if (!Array.isArray(video.ratios) || video.ratios.length === 0
+        || !video.ratios.includes(video.defaultRatio)) {
+        fail(`${where} 的 video.ratios 必须是非空数组且包含 defaultRatio`)
+      }
+    } else if (model.video !== undefined) {
+      fail(`${where} 未声明 mediaType="video" 时不能包含 video 能力块`)
+    }
     const maintained = stampRuntimePlans(model)
     for (const plan of maintained.runtimePlans || []) {
       for (const evidence of maintained.runtimePolicy[plan.id].validation.evidence) {
@@ -733,6 +772,11 @@ function projectPresets(models) {
       // 算力来源能力位（可选）：显式声明时才输出该字段，缺省 = Kaggle / Colab 都可用。
       // 未声明的模型不写空数组 / null，保证既有 10 个模型的对外快照逐字不变。
       ...(Array.isArray(model.providers) ? { providers: [...model.providers] } : {}),
+      // 开源自托管视频模型一等公民字段（显式声明时输出）。
+      ...(model.mediaType ? { mediaType: model.mediaType } : {}),
+      ...(model.category ? { category: model.category } : {}),
+      ...(model.vastProfile ? { vastProfile: model.vastProfile } : {}),
+      ...(model.video ? { video: structuredClone(model.video) } : {}),
       // 精度档（可选）：Client 用 precisionOptions 画选择器，Host 从
       // runtimePlans[].presentation 取得完整加载描述；不再生成顶层 variants。
       ...(precisionOptions ? { precisionOptions } : {}),
@@ -851,6 +895,8 @@ export function renderContractGenerated(models) {
       promptMaxChars: preset.promptMaxChars,
       stepsRange: preset.stepsRange,
       ...(preset.cfgRange ? { cfgRange: preset.cfgRange } : {}),
+      ...(preset.mediaType ? { mediaType: preset.mediaType } : {}),
+      ...(preset.video ? { video: { kind: preset.video.kind, backend: preset.video.backend } } : {}),
       supportedOperations: preset.supportedOperations,
     },
   ]))

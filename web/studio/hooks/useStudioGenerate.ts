@@ -75,11 +75,18 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
 
   function showRunBlock(conditions: any, targetPreset: any) {
     const blocked = conditions.blockedParams
+    const neededProviders = Array.isArray(blocked?.neededProviders) && blocked.neededProviders.length > 0
+      ? blocked.neededProviders
+      : (blocked?.needed ? [blocked.needed] : [])
+    const neededText = neededProviders
+      .map((id: string) => t(providerNameKeyOf(id)))
+      .filter(Boolean)
+      .join(' / ')
     const params = blocked
       ? {
           ...blocked,
           ...(blocked.provider ? { provider: t(providerNameKeyOf(blocked.provider)) } : {}),
-          ...(blocked.needed ? { needed: t(providerNameKeyOf(blocked.needed)) } : {}),
+          ...(neededText ? { needed: neededText } : {}),
         }
       : undefined
     ui.showToast(formatText(t(conditions.blockedKey), params))
@@ -157,7 +164,12 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       ui.fail('invalid_request', message)
       return false
     }
-    if (!(overrides && Object.prototype.hasOwnProperty.call(overrides, 'lora')) && form.form.styleLora && !body.lora) {
+    if (
+      !(overrides && Object.prototype.hasOwnProperty.call(overrides, 'lora')) &&
+      form.form.styleLora &&
+      !body.lora &&
+      !(requestPreset?.video?.supportsDualExpertLora === true && body.loras)
+    ) {
       const draftCompat = styleLoraCompatibility(
         form.form.styleLora,
         requestPreset,

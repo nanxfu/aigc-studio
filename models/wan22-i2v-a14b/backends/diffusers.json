@@ -1,0 +1,56 @@
+{
+  "pipeline": {
+    "loader": "video-wan22",
+    "dtype": "bf16",
+    "base": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+    "lora": null,
+    "scheduler": null,
+    "variant": null,
+    "downloadGb": 21.5,
+    "deviceMap": null,
+    "videoAssets": {
+      "backend": "wan22",
+      "diffusersRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+      "quantFormat": "gguf",
+      "highNoiseTransformer": {
+        "repo": "QuantStack/Wan2.2-I2V-A14B-GGUF",
+        "file": "HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf",
+        "fp8FallbackRepo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+        "fp8FallbackFile": "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+        "sha256": null
+      },
+      "lowNoiseTransformer": {
+        "repo": "QuantStack/Wan2.2-I2V-A14B-GGUF",
+        "file": "LowNoise/Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf",
+        "fp8FallbackRepo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+        "fp8FallbackFile": "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+        "sha256": null
+      },
+      "textEncoder": {
+        "repo": "city96/umt5-xxl-encoder-gguf",
+        "file": "umt5-xxl-encoder-Q4_K_M.gguf",
+        "tokenizerRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "sha256": null
+      },
+      "vae": {
+        "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "subfolder": "vae",
+        "sha256": null
+      },
+      "distillLoras": {
+        "highNoise": {
+          "repo": "lightx2v/Wan2.2-Lightning",
+          "file": "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1/high_noise_model.safetensors",
+          "scale": 1.0,
+          "sha256": null
+        },
+        "lowNoise": {
+          "repo": "lightx2v/Wan2.2-Lightning",
+          "file": "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1/low_noise_model.safetensors",
+          "scale": 1.0,
+          "sha256": null
+        }
+      }
+    }
+  }
+}

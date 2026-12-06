@@ -269,11 +269,19 @@ export function presetSelectPatch(next, current, presets) {
       ? clampInt(form.duration, video.duration.min, video.duration.max, video.duration.default)
       : null
     patch.resolution = resolution
+    if (video.kind === 'native' && Array.isArray(video.modes) && video.modes.length > 0) {
+      patch.videoMode = video.modes.includes(form.videoMode)
+        ? form.videoMode
+        : (video.defaultMode || video.modes[0])
+    } else {
+      patch.videoMode = ''
+    }
   } else {
     patch.mediaType = 'image'
     patch.ratio = ''
     patch.duration = null
     patch.resolution = ''
+    patch.videoMode = ''
   }
 
   const list = Array.isArray(presets) ? presets : []
@@ -327,7 +335,7 @@ export function defaultModelTabIdOf(tabs, { provider = '', active = null, imageA
 export function videoRatioDimensions(ratio, resolution = '768p') {
   const [w, h] = String(ratio || '16:9').split(':').map(Number)
   const ratioValue = w > 0 && h > 0 ? w / h : 16 / 9
-  const shortEdge = resolution === '480p' ? 480 : 768
+  const shortEdge = resolution === '480p' ? 480 : resolution === '720p' ? 720 : 768
   const even = (value) => Math.max(2, Math.round(value / 2) * 2)
   if (ratioValue >= 1) return { width: even(shortEdge * ratioValue), height: even(shortEdge) }
   return { width: even(shortEdge), height: even(shortEdge / ratioValue) }

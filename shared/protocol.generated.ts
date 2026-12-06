@@ -11,7 +11,7 @@ export type WorkerPhase = (typeof WORKER_PHASES)[number]
 export const JOB_STATUSES = ['queued', 'running', 'done', 'failed', 'cancelled'] as const
 export type JobStatus = (typeof JOB_STATUSES)[number]
 
-export const PROTOCOL_REQUEST_TOOLS = ['generate', 'inpaint', 'img2img', 'outpaint', 'upscale', 'hires-fix', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d'] as const
+export const PROTOCOL_REQUEST_TOOLS = ['generate', 'inpaint', 'img2img', 'outpaint', 'upscale', 'hires-fix', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d', 'video'] as const
 export type ProtocolRequestTool = (typeof PROTOCOL_REQUEST_TOOLS)[number]
 
 export const PROTOCOL_ERROR_CODES = ['invalid_request', 'invalid_body', 'unauthorized', 'unknown_job', 'queue_full', 'worker_busy', 'worker_unreachable', 'protocol_mismatch', 'model_gated', 'oom', 'cancelled', 'internal_error'] as const

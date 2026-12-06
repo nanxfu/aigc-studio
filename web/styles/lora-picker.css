@@ -1513,3 +1513,59 @@
     transform: none;
   }
 }
+
+/* Wan 2.2 双专家 LoRA 槽（WP5：High-Noise / Low-Noise） */
+.ofs-dual-lora-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ofs-dual-lora-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 10px;
+  background: var(--ofs-sunken);
+}
+
+.ofs-dual-lora-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ofs-dual-lora-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ofs-ink);
+}
+
+.ofs-dual-lora-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-dual-lora-scale {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-dual-lora-bind {
+  align-self: flex-start;
+  font-size: 11px;
+  padding: 3px 8px;
+}
+

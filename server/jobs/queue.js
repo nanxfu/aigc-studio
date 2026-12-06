@@ -24,7 +24,7 @@ import { trim, dropFromPending, releaseAutoStartedSession, cleanupArtifacts } fr
 import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf } from './scheduler.js'
 import { submitPrepared, submit, submitValidated } from './submit.js'
 
-export { normalizeMesh3dResults, normalizeWorkshopResults, providerGateOf, workshopChannelOrderOf } from './protocol.js'
+export { normalizeMesh3dResults, normalizeVideoResults, normalizeWorkshopResults, providerGateOf, workshopChannelOrderOf } from './protocol.js'
 
 const log = createLogger({ scope: 'jobs' })
 

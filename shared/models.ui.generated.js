@@ -2196,6 +2196,114 @@ export const PUBLIC_PRESETS = [
       1024,
       1152
     ]
+  },
+  {
+    "id": "wan22-i2v-a14b",
+    "label": "Wan 2.2 I2V A14B",
+    "family": "Wan",
+    "short": "Wan 2.2",
+    "description": {
+      "zh": "开源 MoE 双专家图生视频主力，支持 High/Low 双槽自定义 LoRA、MagCache 动作保护与离线批量预编码",
+      "en": "Open-source MoE dual-expert I2V powerhouse with High/Low LoRA slots, MagCache motion guard, and batch pre-encoding"
+    },
+    "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+    "params": "14B×2 MoE",
+    "license": "Apache-2.0",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 21.5,
+    "size": 832,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 16
+    },
+    "recommendedMaxPixels": 399360,
+    "steps": 14,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 4,
+    "peakVramMb": null,
+    "loadSeconds": null,
+    "steadySeconds": null,
+    "tier": "usable",
+    "negativeHint": "blurry, static, jitter, distorted limbs, low quality, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Wan 2.2 I2V A14B（原生支持中英文自然语言与负向词）：重点描述镜头运动、主体动作轨迹、材质光影变化与节奏，避免堆砌静态画质标签；High-Noise LoRA 负责大动作与构图，Low-Noise LoRA 负责质感与细节。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-wan22",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-wan22",
+    "video": {
+      "kind": "native",
+      "backend": "wan22",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": false,
+      "maxReferences": 1,
+      "supportsDualExpertLora": true,
+      "supportsDuration": true,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "balanced",
+      "fps": 16,
+      "duration": {
+        "min": 3,
+        "max": 8,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      480,
+      720,
+      832
+    ]
   }
 ]
 export const LOCAL_GPU_UI_MODEL_ASSETS = {

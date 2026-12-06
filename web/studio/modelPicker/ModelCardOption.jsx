@@ -200,6 +200,11 @@ export function ModelCardOption({
               {preset.mesh.texture ? t('studio.mesh3d.badgePbr') : t('studio.mesh3d.badgeGeometry')}
             </span>
           ) : null}
+          {preset.mediaType === 'video' && !cloudVendorId ? (
+            <span className="ofs-model-capability" title={t('studio.video.nativeGpuHint')}>
+              {t('studio.video.nativeGpuBadge')}
+            </span>
+          ) : null}
           {!cloudVendorId && supportsStyleLora(preset, '') ? (
             <span className="ofs-model-capability" title={t('studio.preset.loraSupportedHint')}>
               LoRA

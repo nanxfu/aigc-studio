@@ -1367,18 +1367,21 @@ from worker.inference.upscale import (  # noqa: E402
 from worker.transport.validator import (  # noqa: E402
     MESH3D_PIPELINE_LOADER,
     MESH3D_TOOL,
+    VIDEO_PIPELINE_LOADER,
+    VIDEO_TOOL,
     WORKSHOP_PIPELINE_LOADER,
     WORKSHOP_TOOLS,
     build_upscale_task as build_upscale_task_impl,
     build_workshop_task as build_workshop_task_impl,
     parse_mesh3d_reference as parse_mesh3d_reference_impl,
+    parse_video_reference as parse_video_reference_impl,
     parse_workshop_reference as parse_workshop_reference_impl,
     validate_generate_spec as validate_generate_spec_impl,
 )
 
-# 不加载扩散管线、自带模型句柄与显存收尾的「GPU 算子」：工坊后处理 + 图生 3D。
-# 失败归因（可选依赖 / HF 权重）与显存清理对这两类走同一套口径。
-GPU_OP_TOOLS = (*WORKSHOP_TOOLS, MESH3D_TOOL)
+# 不加载扩散管线、自带模型句柄与显存收尾的「GPU 算子」：工坊后处理 + 图生 3D + 开源视频。
+# 失败归因（可选依赖 / HF 权重）与显存清理对这三类走同一套口径。
+GPU_OP_TOOLS = (*WORKSHOP_TOOLS, MESH3D_TOOL, VIDEO_TOOL)
 
 
 def _coerce_strength(value, has_mask: bool = False) -> float:  # noqa: ANN001
@@ -1406,6 +1409,8 @@ def parse_reference_spec(raw, pipeline_spec: dict) -> dict | None:  # noqa: ANN0
         return parse_workshop_reference(raw, pipeline_spec)
     if loader == MESH3D_PIPELINE_LOADER:
         return parse_mesh3d_reference(raw, pipeline_spec)
+    if loader == VIDEO_PIPELINE_LOADER:
+        return parse_video_reference(raw, pipeline_spec)
     return parse_reference_spec_impl(
         raw,
         pipeline_spec,
@@ -1431,6 +1436,12 @@ def parse_mesh3d_reference(raw, pipeline_spec: dict) -> dict:  # noqa: ANN001
     边界走 ``limits.mesh3d``（见 ``worker/transport/validator.py`` 的 ``parse_mesh3d_reference``）。
     """
     return parse_mesh3d_reference_impl(raw, limits_for=_limit_spec)
+
+
+def parse_video_reference(raw, pipeline_spec: dict) -> dict | None:  # noqa: ANN001
+    """``tool=video`` 的可选首帧提交期校验：只读图片头，边界走 ``limits.video``。"""
+    _ = pipeline_spec
+    return parse_video_reference_impl(raw, limits_for=_limit_spec)
 
 
 def decode_reference_image(reference: dict, *, max_edge: int | None = None) -> object:
@@ -2470,6 +2481,19 @@ def run_mesh3d_job(job: Job) -> list[dict]:
     )
 
 
+def run_video_job(job: Job) -> list[dict]:
+    from worker.inference.video_runner import run_video_job as _run_video_job_impl
+
+    return _run_video_job_impl(
+        job,
+        job_store=JOB_STORE,
+        release_pipeline_fn=release_pipeline,
+        update_job_step_fn=_update_job_step,
+        release_memory_fn=release_workshop_memory,
+        log_fn=log,
+    )
+
+
 def execute_job(job: Job) -> None:
     """worker 里执行单个 job：加载 pipeline → 逐张出图 → 更新进度/终态。
 
@@ -2547,6 +2571,18 @@ def execute_job(job: Job) -> None:
                 STATE.jobs_done += len(results)
             total = round(time.time() - started, 2)
             log(f"[job] {job.job_id} 完成：{len(results)} 个网格，总耗时 {total}s（mesh3d）")
+            _finish_job(job, JOB_STATUS_DONE)
+            return
+        if job.tool == VIDEO_TOOL:
+            # 开源视频生成（WP2/WP3）：独立执行分支，先卸生图底座再调度 VideoBackendRegistry。
+            results = run_video_job(job)
+            results = _attach_execution_report(job, results, spec=job.pipeline)
+            results = materialize_results(job, results)
+            JOB_STORE.set_results(job, results)
+            with STATE_LOCK:
+                STATE.jobs_done += len(results)
+            total = round(time.time() - started, 2)
+            log(f"[job] {job.job_id} 完成：{len(results)} 段视频，总耗时 {total}s（video）")
             _finish_job(job, JOB_STATUS_DONE)
             return
         reference_strength = None
@@ -2770,6 +2806,7 @@ from worker.observability.capabilities import (  # noqa: E402
     has_mesh3d_pbr_ops,
     mesh3d_capabilities,
     quantization_payload,
+    video_capabilities,
 )
 from worker.execution_report import execution_report_of_spec  # noqa: E402
 
@@ -2781,7 +2818,13 @@ def health_payload() -> dict:
         plan = dict(STATE.execution_plan) if isinstance(STATE.execution_plan, dict) else None
         device = STATE.device
         cpu_offload_effective = STATE.cpu_offload_effective
+    from worker.inference.quant_accel import probe_accel_capabilities
     from worker.inference.trellis2 import runtime_available as trellis2_runtime_available
+    from worker.inference.video_runner import VIDEO_BACKENDS
+
+    accel_caps = probe_accel_capabilities()
+    accel_hw = accel_caps.get("hardware", {})
+    accel_pkgs = accel_caps.get("packages", {})
     return health_build_payload(
         snapshot,
         version=protocol_version(),
@@ -2794,13 +2837,19 @@ def health_payload() -> dict:
             control_loaders=LOADERS.control_names(),
             inpaint_loaders=SUPPORTED_INPAINT_LOADERS,
             quantization=quantization_payload(),
-            tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL),
+            tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL, VIDEO_TOOL),
             worker_profile=CONFIG.worker_profile,
             # 只有 3d-devel 容器且预编译 custom_rasterizer 真实可探测时才声明 PBR，绝不虚标。
             mesh3d=mesh3d_capabilities(
                 geometry=True,
                 pbr=(CONFIG.worker_profile == "3d-devel" and has_mesh3d_pbr_ops()),
                 trellis2=(CONFIG.worker_profile == "3d-devel" and trellis2_runtime_available()),
+            ),
+            video=video_capabilities(
+                models=VIDEO_BACKENDS.list_models(),
+                backends=VIDEO_BACKENDS.list_backends(),
+                nvfp4_ready=bool(accel_hw.get("nvfp4")),
+                sage_attention=bool(accel_pkgs.get("sageattention") and accel_hw.get("sage_attn")),
             ),
         ),
         hardware=hardware_payload(),

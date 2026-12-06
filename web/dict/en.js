@@ -1697,19 +1697,22 @@ export const en = {
   'studio.settings.salad.tier': 'Stability tier',
   'studio.settings.salad.tierHint': 'medium is recommended',
   'studio.settings.salad.tierTip':
-    'high gets priority scheduling at the highest price; medium balances cost and waiting; low is cheaper but can wait longer; batch is cheapest with the highest preemption risk. Reconnecting after preemption downloads weights again.',
+    'Reconnecting after preemption downloads model weights again.',
   'studio.settings.salad.tier.high': 'High',
+  'studio.settings.salad.tier.high.hint': 'Priority · highest cost',
   'studio.settings.salad.tier.medium': 'Balanced',
+  'studio.settings.salad.tier.medium.hint': 'Balanced wait & cost',
   'studio.settings.salad.tier.low': 'Low cost',
+  'studio.settings.salad.tier.low.hint': 'Cheaper · longer wait',
   'studio.settings.salad.tier.batch': 'Batch',
+  'studio.settings.salad.tier.batch.hint': 'Lowest · preemptible',
   'studio.settings.salad.recommended': 'Recommended',
   'studio.settings.salad.selectedTier':
     'Selected: {tier}. The app picks a GPU that fits the model VRAM; no card selection needed.',
   'studio.settings.salad.billingTitle': 'Billing and stopping the container',
   'studio.settings.salad.billingSummary':
     'Running time, model downloads and idle time are billed per second, with no persistent model cache. Stop the container and confirm deletion when finished; closing the window does not stop billing.',
-  'studio.settings.salad.autoGpu':
-    'The GPU is chosen to fit the model VRAM; no card selection needed.',
+  'studio.settings.salad.autoGpu': 'Auto-picks GPU by VRAM',
   'studio.settings.salad.billingMeter':
     'Paid compute: running instances are billed per second, including generation, model loading and idle time. Node allocation and container image downloads are not billed.',
   'studio.settings.salad.billingRate':
@@ -1875,9 +1878,11 @@ export const en = {
   'studio.pose.activeTileTitle': 'Active: {name} ({angle}). Click again to clear.',
   'studio.settings.salad.probe': 'Test connection',
   'studio.settings.salad.probing': 'Testing…',
-  'studio.settings.salad.probeHint':
-    'Read-only check of the API key, org, and project; creates nothing.',
+  'studio.settings.salad.probeHint': 'Read-only check; creates nothing',
   'studio.settings.salad.probeOk': 'Connected to {org} / {project} · replicas {used}/{total}',
+  'studio.settings.salad.probeConnected': 'Connected · {org} / {project}',
+  'studio.settings.salad.probeQuota': 'Replicas {used}/{total}',
+  'studio.settings.salad.probeContainers': '{count} existing',
   'studio.settings.salad.probeFailed': 'Connection failed',
   'studio.settings.salad.scopeNote':
     'The app attempts to delete the container group on Stop or exit and retries cleanup at the next launch. After a network failure, crash or failed deletion, check the Salad portal and stop or delete any remaining containers to avoid further charges.',
@@ -2561,6 +2566,18 @@ export const en = {
   'studio.video.resolution': 'Resolution',
   'studio.video.seconds': '{seconds}s',
   'studio.video.durationFixed': 'Fixed 5s for this model',
+  'studio.video.modeLabel': 'Inference mode',
+  'studio.video.mode.fast': '⚡ Fast Draft',
+  'studio.video.mode.balanced': '⚖️ Motion / NSFW',
+  'studio.video.mode.quality': '✨ Pure Quality',
+  'studio.video.modeHintFast': '4+2 full-distill (~40s, ~$0.008/clip); may dampen large motion',
+  'studio.video.modeHintBalanced': 'Native High-Noise + distilled Low-Noise (~1.5–2.5 min, RTX 4090 ~$0.02/clip)',
+  'studio.video.modeHintQuality': 'Zero-distill native + MagCache (~4–6 min, RTX 4090 ~$0.05/clip) for peak fidelity',
+  'studio.video.dualLoraHigh': 'High-Noise (Motion / Composition)',
+  'studio.video.dualLoraLow': 'Low-Noise (Texture / Detail)',
+  'studio.video.dualLoraBind': '+ Bind current LoRA to slot',
+  'studio.video.nativeGpuBadge': 'Cloud/Local 24G+',
+  'studio.video.nativeGpuHint': 'Open-source self-hosted video model: requires 24GB+ cloud or local GPU',
   'studio.video.framesTitle': 'Keyframes',
   'studio.video.firstFrameBadge': '1st',
   'studio.video.lastFrameBadge': '2nd',

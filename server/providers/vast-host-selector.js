@@ -198,6 +198,12 @@ export function deriveWorkloadProfile(presetOrId, variantOrId = null, { imageGb 
       : presetOrId && typeof presetOrId === 'object'
         ? presetOrId
         : null
+  if (
+    typeof preset?.vastProfile === 'string' &&
+    Object.hasOwn(VAST_WORKLOAD_PROFILES, preset.vastProfile)
+  ) {
+    return VAST_WORKLOAD_PROFILES[preset.vastProfile]
+  }
   const variant =
     typeof variantOrId === 'string'
       ? variantOrId

@@ -32,9 +32,11 @@ DOCKERFILE = ROOT / "worker" / "deploy" / "Dockerfile"
 DOCKERFILE_3D = ROOT / "worker" / "deploy" / "Dockerfile.3d"
 DOCKERFILE_3D_SLIM = ROOT / "worker" / "deploy" / "Dockerfile.3d-slim"
 DOCKERFILE_TRELLIS2 = ROOT / "worker" / "deploy" / "Dockerfile.trellis2"
+DOCKERFILE_VIDEO = ROOT / "worker" / "deploy" / "Dockerfile.video"
 REQUIREMENTS = ROOT / "worker" / "requirements-gpu.txt"
 REQUIREMENTS_3D = ROOT / "worker" / "requirements-gpu-3d.txt"
 REQUIREMENTS_WORKSHOP = ROOT / "worker" / "requirements-gpu-workshop.txt"
+REQUIREMENTS_VIDEO = ROOT / "worker" / "requirements-gpu-video.txt"
 ENTRYPOINT = ROOT / "worker" / "deploy" / "docker-entrypoint.sh"
 START_CONTAINER = ROOT / "worker" / "deploy" / "start-container.sh"
 COMPILE_CACHE = ROOT / "worker" / "infra" / "compile_cache.py"
@@ -72,11 +74,14 @@ REQUIRED_3D_IMPORTS = ("trimesh", "skimage", "cv2", "omegaconf", "fast_simplific
 
 # Phase 2：工坊运行期依赖必须烘进镜像，且每个 Dockerfile 都要真的安装它。
 REQUIRED_WORKSHOP_PINS = ("omegaconf", "opencv-python-headless", "scipy", "vtracer")
+REQUIRED_VIDEO_PINS = ("imageio-ffmpeg", "av")
+REQUIRED_VIDEO_IMPORTS = ("imageio_ffmpeg", "av")
 WORKSHOP_DOCKERFILES = {
     "deploy/Dockerfile": DOCKERFILE,
     "deploy/Dockerfile.3d": DOCKERFILE_3D,
     "deploy/Dockerfile.3d-slim": DOCKERFILE_3D_SLIM,
     "deploy/Dockerfile.trellis2": DOCKERFILE_TRELLIS2,
+    "deploy/Dockerfile.video": DOCKERFILE_VIDEO,
 }
 
 failures: list[str] = []
@@ -245,6 +250,32 @@ def check_3d_image(dockerfile_3d: str, requirements_3d: str, base_pins: dict[str
             fail(f"Dockerfile.3d 构建期导入断言缺少 3D 依赖 {mod}")
 
 
+def check_video_image(dockerfile_video: str, requirements_video: str, base_pins: dict[str, str]) -> None:
+    """校验开源视频轻量镜像基线（零 ComfyUI / runtime 无 nvcc / 精确锁版本）。"""
+    pins_video = parse_pins(requirements_video)
+    for name in REQUIRED_VIDEO_PINS:
+        if name not in pins_video:
+            fail(f"requirements-gpu-video.txt 未精确锁定 {name}（缺少 `{name}==<version>`）")
+    if "comfyui" in _strip_comments(dockerfile_video).lower() or "comfyui" in _strip_comments(requirements_video).lower():
+        fail("视频 Worker 镜像违背零 ComfyUI 红线：禁止引入 ComfyUI 或 custom_nodes")
+
+    base_torch_video = check_base_image(
+        dockerfile_video, pattern=BASE_TAG_RE, label="Dockerfile.video", kind="runtime"
+    )
+    if re.search(r"^USER\s+(?!root\b)\S+", dockerfile_video, re.MULTILINE):
+        fail("Dockerfile.video 出现非 root 的 USER：挂载卷属主是 root:root，非 root 用户会写不进缓存")
+    if not ASSERT_PYTHON_RE.search(dockerfile_video):
+        fail("Dockerfile.video 缺少 Python 3.11 构建期断言")
+    if "AIGC_WORKER_PROFILE=video-runtime" not in dockerfile_video:
+        fail("Dockerfile.video 缺少 AIGC_WORKER_PROFILE=video-runtime 环境变量声明")
+    if "requirements-gpu-video.txt" not in dockerfile_video:
+        fail("Dockerfile.video 未安装 requirements-gpu-video.txt")
+    check_assertions(dockerfile_video, base_pins, base_torch_video)
+    for mod in REQUIRED_VIDEO_IMPORTS:
+        if mod not in dockerfile_video:
+            fail(f"Dockerfile.video 构建期导入断言缺少视频依赖 {mod}")
+
+
 def check_workshop_baked(dockerfiles: dict[str, str], requirements_workshop: str) -> None:
     """Phase 2：工坊按需依赖必须锁定并烘进每个云镜像。
 
@@ -306,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
     requirements = read(REQUIREMENTS)
     requirements_3d = read(REQUIREMENTS_3D)
     requirements_workshop = read(REQUIREMENTS_WORKSHOP)
+    dockerfile_video = read(DOCKERFILE_VIDEO)
+    requirements_video = read(REQUIREMENTS_VIDEO)
     entrypoint = read(ENTRYPOINT)
     start_container = read(START_CONTAINER)
     compile_cache = read(COMPILE_CACHE)
@@ -324,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     check_assertions(dockerfile, pins, base_torch)
     check_entrypoint(entrypoint)
     check_3d_image(dockerfile_3d, requirements_3d, pins)
+    check_video_image(dockerfile_video, requirements_video, pins)
     check_workshop_baked(workshop_dockerfiles, requirements_workshop)
     check_compile_cache_wiring(compile_cache, entrypoint, start_container)
     check_start_container_fingerprint(start_container)
@@ -334,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
             "deploy/Dockerfile.3d": dockerfile_3d,
             "deploy/Dockerfile.3d-slim": workshop_dockerfiles["deploy/Dockerfile.3d-slim"],
             "deploy/Dockerfile.trellis2": workshop_dockerfiles["deploy/Dockerfile.trellis2"],
+            "deploy/Dockerfile.video": dockerfile_video,
             "deploy/docker-entrypoint.sh": entrypoint,
             "deploy/start-container.sh": start_container,
             "deploy/docker-compose.yml": compose,
@@ -356,7 +391,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(
         f"[worker-image] OK 检查项通过（锁定 {len(REQUIRED_PINS)} 个核心依赖 + "
-        f"{len(REQUIRED_3D_PINS)} 个 3D 依赖 + {len(REQUIRED_WORKSHOP_PINS)} 个工坊依赖）"
+        f"{len(REQUIRED_3D_PINS)} 个 3D 依赖 + {len(REQUIRED_WORKSHOP_PINS)} 个工坊依赖 + "
+        f"{len(REQUIRED_VIDEO_PINS)} 个视频依赖）"
     )
     return 0
 

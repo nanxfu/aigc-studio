@@ -44,6 +44,22 @@ def mesh3d_capabilities(*, geometry: bool = True, pbr: bool = False, trellis2: b
     }
 
 
+def video_capabilities(
+    *,
+    models=None,
+    backends=None,
+    nvfp4_ready: bool = False,
+    sage_attention: bool = False,
+) -> dict:
+    """生成开源视频能力子块，供 Host 协商 /health.capabilities.video。"""
+    return {
+        "models": list(models) if models is not None else ["wan22-i2v-a14b"],
+        "backends": list(backends) if backends is not None else ["wan22"],
+        "nvfp4Ready": bool(nvfp4_ready),
+        "sageAttention": bool(sage_attention),
+    }
+
+
 def capabilities_payload(
     *,
     loaders=(),
@@ -56,6 +72,7 @@ def capabilities_payload(
     tools=("generate", "upscale"),
     worker_profile="runtime",
     mesh3d=None,
+    video=None,
 ) -> dict:
     """按实际注册的 loader 生成能力位；未注册的能力不虚标。"""
     payload = {
@@ -79,6 +96,10 @@ def capabilities_payload(
         if isinstance(mesh3d, dict)
         else mesh3d_capabilities(geometry="mesh3d" in payload["tools"])
     )
+    if isinstance(video, dict):
+        payload["video"] = video
+    elif "video" in payload["tools"]:
+        payload["video"] = video_capabilities()
     return payload
 
 

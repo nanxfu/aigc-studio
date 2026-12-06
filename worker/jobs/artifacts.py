@@ -29,10 +29,19 @@ ARTIFACT_ROOT_NAME = "aigc-worker-artifacts"
 MEDIA_TYPE_PNG = "image/png"
 # 图生 3D（M4.4a）的产物类型：二进制 glTF 容器，扩展名 .glb。
 MEDIA_TYPE_GLTF = "model/gltf-binary"
+# 自托管开源视频（tool=video）的产物类型：标准 H.264/yuv420p MP4 容器。
+MEDIA_TYPE_MP4 = "video/mp4"
 # 结果字段 → (扩展名, 媒体类型)：新增二进制产物类型只需在这里登记一行。
 PAYLOAD_KINDS = {
     "image_b64": ("png", MEDIA_TYPE_PNG),
     "glb_b64": ("glb", MEDIA_TYPE_GLTF),
+    "video_b64": ("mp4", MEDIA_TYPE_MP4),
+}
+# 原始字节直写字段 → (扩展名, 媒体类型, inline 回退 base64 字段名)：
+# 3D (.glb) 与视频 (.mp4) 在 binary 模式下直接写盘，零 base64 内存放大。
+RAW_BYTES_KINDS = {
+    "glb_bytes": ("glb", MEDIA_TYPE_GLTF, "glb_b64"),
+    "video_bytes": ("mp4", MEDIA_TYPE_MP4, "video_b64"),
 }
 # 与 JobStore 的 TTL 一致：产物只在任务记录存活期间可下载。
 ARTIFACT_INDEX_MAX = 32
@@ -80,15 +89,26 @@ def materialize_results(job, results: list[dict]) -> list[dict]:  # noqa: ANN001
     ``artifactError``，其它张仍按二进制交付；Host 会按「无 sha256」回退成 inline 解码。
     """
     mode = str(getattr(job, "result_mode", "inline") or "inline")
-    # New 3D runners hand over raw bytes: binary never incurs a base64 round trip.
+    # 3D 与视频执行器直接交出原始字节：binary 模式零 base64 往返，inline 模式按需编码回退。
     if mode != "binary":
-        results = [
-            {**{key: value for key, value in item.items() if key != "glb_bytes"},
-             "glb_b64": base64.b64encode(item["glb_bytes"]).decode("ascii")}
-            if isinstance(item, dict) and isinstance(item.get("glb_bytes"), bytes) else item
-            for item in results
-        ]
-    if mode != "binary" or not results:
+        converted: list[dict] = []
+        for item in results:
+            if not isinstance(item, dict):
+                converted.append(item)
+                continue
+            raw_field = next(
+                (name for name in RAW_BYTES_KINDS if isinstance(item.get(name), (bytes, bytearray))),
+                None,
+            )
+            if raw_field is None:
+                converted.append(item)
+                continue
+            _, _, b64_field = RAW_BYTES_KINDS[raw_field]
+            entry = {key: value for key, value in item.items() if key != raw_field}
+            entry[b64_field] = base64.b64encode(bytes(item[raw_field])).decode("ascii")
+            converted.append(entry)
+        return converted
+    if not results:
         return results
     directory = artifact_dir_of(job)
     output: list[dict] = []
@@ -98,9 +118,13 @@ def materialize_results(job, results: list[dict]) -> list[dict]:  # noqa: ANN001
             continue
         field = ""
         encoded = ""
-        raw = item.get("glb_bytes")
-        if isinstance(raw, bytes) and raw:
-            field = "glb_bytes"
+        raw: bytes | bytearray | None = None
+        for raw_name in RAW_BYTES_KINDS:
+            candidate = item.get(raw_name)
+            if isinstance(candidate, (bytes, bytearray)) and candidate:
+                field = raw_name
+                raw = candidate
+                break
         for name in PAYLOAD_KINDS:
             value = item.get(name)
             if not field and isinstance(value, str) and value:
@@ -110,20 +134,24 @@ def materialize_results(job, results: list[dict]) -> list[dict]:  # noqa: ANN001
             # 已经是元数据（例如重复调用）或异常条目：原样保留，幂等。
             output.append(item)
             continue
-        extension, media_type = ("glb", MEDIA_TYPE_GLTF) if field == "glb_bytes" else PAYLOAD_KINDS[field]
+        if field in RAW_BYTES_KINDS:
+            extension, media_type, fallback_b64_field = RAW_BYTES_KINDS[field]
+        else:
+            extension, media_type = PAYLOAD_KINDS[field]
+            fallback_b64_field = ""
         name = f"{index}.{extension}"
         try:
             data: bytes = (
                 bytes(raw)
-                if field == "glb_bytes" and isinstance(raw, (bytes, bytearray))
+                if raw is not None
                 else base64.b64decode(encoded or "", validate=True)
             )
             _write_bytes(os.path.join(directory, name), data)
         except Exception as exc:  # noqa: BLE001 - 单张失败不影响同批其它张
             fallback = dict(item)
-            if field == "glb_bytes" and isinstance(raw, (bytes, bytearray)):
-                fallback.pop(field)
-                fallback["glb_b64"] = base64.b64encode(raw).decode("ascii")
+            if raw is not None and fallback_b64_field:
+                fallback.pop(field, None)
+                fallback[fallback_b64_field] = base64.b64encode(bytes(raw)).decode("ascii")
             fallback["artifactError"] = f"{type(exc).__name__}: {exc}"
             output.append(fallback)
             continue
