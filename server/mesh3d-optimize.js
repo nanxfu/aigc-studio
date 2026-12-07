@@ -8,11 +8,11 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { basename, dirname, extname, join, relative } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { resolveOutputPath } from './paths.js'
+import { resolveOutputPath, toRelative } from './paths.js'
 
 const execFileAsync = promisify(execFile)
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -88,7 +88,7 @@ export async function optimizeMesh3dWork(ctx, body, options = {}) {
   const stem = basename(resolvedAbsolute, ext)
   const suffix = targetFaces ? `${preset}-${targetFaces}` : preset
   const outAbsolute = join(dirname(resolvedAbsolute), `${stem}-${suffix}${ext}`)
-  const outRelative = relative(ctx.workspace, outAbsolute).replace(/\\/g, '/')
+  const outRelative = toRelative(ctx, outAbsolute)
 
   const args = [
     SCRIPT_PATH,
