@@ -131,14 +131,27 @@ class TestVideoNativePhase3(unittest.TestCase):
             negative_prompt="bad anatomy",
         )
         self.assertFalse(balanced.high_noise.use_distill_lora)
-        self.assertFalse(balanced.low_noise.use_distill_lora)
+        self.assertTrue(balanced.low_noise.use_distill_lora)
         self.assertFalse(balanced.high_noise.magcache_enabled)
         self.assertFalse(balanced.low_noise.magcache_enabled)
-        self.assertEqual(balanced.high_noise.steps + balanced.low_noise.steps, 24)
+        self.assertEqual((balanced.high_noise.steps, balanced.low_noise.steps), (8, 4))
         self.assertAlmostEqual(balanced.high_noise.cfg, 3.5)
-        self.assertAlmostEqual(balanced.low_noise.cfg, 3.5)
+        self.assertAlmostEqual(balanced.low_noise.cfg, 1.0)
+        self.assertTrue(balanced.low_noise.nag_enabled)
         self.assertAlmostEqual(balanced.high_noise.magcache_retention_ratio, 0.2)
         self.assertFalse(balanced.may_dampen_motion)
+
+        balanced_native = resolve_wan22_split_phase(
+            "balanced",
+            high_noise_loras=[{"name": "hi-nsfw", "nsfw": True}],
+            low_noise_loras=[{"name": "lo-nsfw", "nsfw": True}],
+            negative_prompt="bad anatomy",
+            piecewise_sigmas=False,
+        )
+        self.assertFalse(balanced_native.high_noise.use_distill_lora)
+        self.assertFalse(balanced_native.low_noise.use_distill_lora)
+        self.assertEqual(balanced_native.high_noise.steps + balanced_native.low_noise.steps, 24)
+        self.assertAlmostEqual(balanced_native.low_noise.cfg, 3.5)
 
         fast = resolve_wan22_split_phase("fast", negative_prompt="blurry")
         self.assertTrue(fast.high_noise.use_distill_lora)

@@ -185,6 +185,42 @@ def _resolve_wan22_runtime_flags(
         default_normal=True,
         default_clean=False,
     )
+    piecewise_sigmas = _flag(
+        "piecewise_sigmas",
+        "piecewiseSigmas",
+        "AIGC_WAN22_PIECEWISE_SIGMAS",
+        default_normal=True,
+        default_clean=False,
+    )
+
+    def _int_flag(cfg_key: str, asset_key: str, env_key: str, default_val: int) -> int:
+        raw = (
+            cfg.get(cfg_key)
+            if cfg.get(cfg_key) is not None
+            else ast.get(asset_key)
+            if ast.get(asset_key) is not None
+            else os.environ.get(env_key)
+        )
+        if raw is None or isinstance(raw, bool):
+            return default_val
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            return default_val
+        return max(1, val)
+
+    piecewise_high_steps = _int_flag("piecewise_high_steps", "piecewiseHighSteps", "AIGC_WAN22_PIECEWISE_HIGH_STEPS", 8)
+    piecewise_low_steps = _int_flag("piecewise_low_steps", "piecewiseLowSteps", "AIGC_WAN22_PIECEWISE_LOW_STEPS", 4)
+    raw_pw_sched = (
+        cfg.get("piecewise_scheduler")
+        or ast.get("piecewiseScheduler")
+        or os.environ.get("AIGC_WAN22_PIECEWISE_SCHEDULER")
+        or "euler"
+    )
+    piecewise_scheduler = str(raw_pw_sched).strip().lower()
+    if piecewise_scheduler not in ("euler", "unipc_reset"):
+        piecewise_scheduler = "euler"
+
     return {
         "clean_baseline": clean_baseline,
         "attention": attention,
@@ -192,6 +228,10 @@ def _resolve_wan22_runtime_flags(
         "use_fp8_layerwise": use_fp8_layerwise,
         "use_magcache": use_magcache,
         "low_cfg_skip_uncond": low_cfg_skip_uncond,
+        "piecewise_sigmas": piecewise_sigmas,
+        "piecewise_high_steps": piecewise_high_steps,
+        "piecewise_low_steps": piecewise_low_steps,
+        "piecewise_scheduler": piecewise_scheduler,
     }
 
 
@@ -1099,6 +1139,160 @@ def _disable_magcache(model: Any) -> None:
             pass
 
 
+def _build_piecewise_wan22_sigmas(
+    high_steps: int,
+    low_steps: int,
+    *,
+    boundary: float = DEFAULT_BOUNDARY_RATIO,
+    flow_shift: float = DEFAULT_FLOW_SHIFT_480P,
+    boundary_eps: float = 5e-4,
+) -> list[float]:
+    """构造严格遵守 ``boundary``（默认 0.9）的分段非均匀 flow-matching ``sigmas``。
+
+    - 在反移位后的均匀时间轴 ``u ∈ (0, 1]`` 上按 ``flow_shift`` 分段采样：
+      - 高噪段（``high_steps`` 点）：从 ``u = 1.0`` 均匀走到 ``u(boundary)``，全部严格满足
+        ``sigma >= boundary``（起点 ``1.0``，末点贴近 ``boundary`` 上方），最后一步平滑落到低噪起点；
+      - 低噪段（``low_steps`` 点）：从 ``u(boundary - boundary_eps)`` 均匀走到 ``0``（不含终端 ``0.0``，
+        由 Diffusers 调度器自动追加终端 ``0.0``），全部严格满足 ``0.0 < sigma < boundary``。
+    - 配合 ``shift=1.0 / flow_shift=1.0`` 注入调度器，避免调度器再次套用移位导致双重畸变。
+    """
+    hi = int(high_steps)
+    lo = int(low_steps)
+    if hi < 1 or lo < 1:
+        raise RequestError(f"分段 sigmas 步数必须 >= 1（收到 high={hi}, low={lo}）")
+    b = float(boundary)
+    if not (0.0 < b < 1.0):
+        raise RequestError(f"boundary 必须在 (0, 1) 内（收到 {b}）")
+    shift = max(1.0, float(flow_shift))
+    eps = max(1e-5, min(float(boundary_eps), b * 0.5))
+
+    def _sigma_from_u(u: float) -> float:
+        return (shift * u) / (1.0 + (shift - 1.0) * u)
+
+    def _u_from_sigma(sig: float) -> float:
+        return sig / (shift - (shift - 1.0) * sig)
+
+    u_boundary = _u_from_sigma(b)
+    low_start = max(1e-4, b - eps)
+    u_low_start = _u_from_sigma(low_start)
+
+    high_sigmas: list[float] = []
+    for k in range(hi):
+        u_k = 1.0 - (float(k) / float(hi)) * (1.0 - u_boundary)
+        s_k = 1.0 if k == 0 else _sigma_from_u(u_k)
+        # 保证 float32 舍入后依然严格 >= boundary
+        if s_k < b:
+            s_k = b
+        high_sigmas.append(round(s_k, 6))
+
+    low_sigmas: list[float] = []
+    for j in range(lo):
+        u_j = u_low_start * float(lo - j) / float(lo)
+        s_j = low_start if j == 0 else _sigma_from_u(u_j)
+        if s_j >= b:
+            s_j = low_start
+        low_sigmas.append(round(s_j, 6))
+
+    combined = [*high_sigmas, *low_sigmas]
+    # 确保严格单调递减
+    for idx in range(1, len(combined)):
+        if combined[idx] >= combined[idx - 1]:
+            combined[idx] = round(max(1e-5, combined[idx - 1] - 1e-4), 6)
+    return combined
+
+
+def _reset_multistep_scheduler_state(scheduler: Any) -> bool:
+    """跨越 High→Low 边界时清空 UniPC 等多步调度器历史，防止 CFG/步长跳变引发振铃重影。"""
+    touched = False
+    if hasattr(scheduler, "lower_order_nums"):
+        scheduler.lower_order_nums = 0
+        touched = True
+    if hasattr(scheduler, "model_outputs") and isinstance(scheduler.model_outputs, list):
+        scheduler.model_outputs = [None] * len(scheduler.model_outputs)
+        touched = True
+    if hasattr(scheduler, "timestep_list") and isinstance(scheduler.timestep_list, list):
+        scheduler.timestep_list = [None] * len(scheduler.timestep_list)
+        touched = True
+    if hasattr(scheduler, "last_sample"):
+        scheduler.last_sample = None
+        touched = True
+    return touched
+
+
+def _configure_piecewise_wan22_scheduler(
+    pipe: Any,
+    *,
+    sigmas: list[float],
+    scheduler_mode: str,
+    diffusers_mod: Any,
+    log: Callable[[str], None],
+) -> tuple[Any, str]:
+    """为 WanImageToVideoPipeline 挂载分段非均匀 sigmas 调度器，并返回 (原调度器, 实际模式)。"""
+    orig_scheduler = getattr(pipe, "scheduler", None)
+    orig_cfg = getattr(orig_scheduler, "config", None)
+    num_train_timesteps = int(
+        (orig_cfg.get("num_train_timesteps") if isinstance(orig_cfg, dict) else getattr(orig_cfg, "num_train_timesteps", 1000))
+        or 1000
+    )
+
+    mode = str(scheduler_mode or "euler").strip().lower()
+    target_scheduler: Any = None
+    actual_mode = mode
+
+    if mode == "euler":
+        euler_cls = getattr(diffusers_mod, "FlowMatchEulerDiscreteScheduler", None)
+        if euler_cls is not None:
+            target_scheduler = euler_cls(
+                num_train_timesteps=num_train_timesteps,
+                shift=1.0,
+                use_dynamic_shifting=False,
+            )
+            actual_mode = "euler"
+        elif orig_scheduler is not None:
+            target_scheduler = orig_scheduler
+            actual_mode = "unipc_reset"
+    else:
+        if orig_scheduler is not None and orig_cfg is not None and hasattr(type(orig_scheduler), "from_config"):
+            target_scheduler = type(orig_scheduler).from_config(orig_cfg, flow_shift=1.0)
+        else:
+            target_scheduler = orig_scheduler
+        actual_mode = "unipc_reset"
+
+    if target_scheduler is None:
+        return orig_scheduler, actual_mode
+
+    raw_set_timesteps = getattr(target_scheduler, "set_timesteps", None)
+    if callable(raw_set_timesteps):
+        try:
+            import numpy as np
+
+            sigma_payload: Any = np.asarray(sigmas, dtype=np.float32)
+        except ImportError:
+            sigma_payload = list(sigmas)
+
+        def _piecewise_set_timesteps(
+            num_inference_steps: int | None = None,
+            device: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            _ = num_inference_steps
+            kwargs.pop("sigmas", None)
+            kwargs.pop("timesteps", None)
+            try:
+                return raw_set_timesteps(sigmas=sigma_payload, device=device, **kwargs)
+            except TypeError:
+                return raw_set_timesteps(len(sigmas), device=device, **kwargs)
+
+        setattr(target_scheduler, "set_timesteps", _piecewise_set_timesteps)
+
+    pipe.scheduler = target_scheduler
+    log(
+        f"[wan22:piecewise] 已启用分段 sigmas 调度器（mode={actual_mode}, steps={len(sigmas)}, "
+        f"sigmas={sigmas[0]:.4f}..{sigmas[-1]:.4f}）"
+    )
+    return orig_scheduler, actual_mode
+
+
 def _boundary_ratio_for_steps(scheduler: Any, total_steps: int, high_steps: int) -> float | None:
     """按调度器真实 timesteps 反解 ``boundary_ratio``，让 high 专家恰好跑 high_steps 步。
 
@@ -1661,6 +1855,8 @@ class Wan22VideoBackend:
             )
             high_handles = _attach_phase_loras(high_transformer, split_plan.high_noise, "highNoise")
             self._active_handles = high_handles
+            orig_scheduler: Any = None
+            piecewise_report: dict[str, Any] = {"enabled": False}
             try:
                 low_magcache, low_magcache_config = _enable_magcache(
                     low_transformer,
@@ -1686,8 +1882,35 @@ class Wan22VideoBackend:
                     pipe.to("cuda")
 
                 high_step_count = max(1, int(split_plan.high_noise.steps))
+                low_step_count = max(1, int(split_plan.low_noise.steps))
                 # 严格保持 Wan 2.2 I2V 官方 boundary_ratio = 0.9（不按步数反解覆盖）
                 setattr(pipe.config, "boundary_ratio", boundary_ratio)
+                reset_multistep_on_boundary = False
+                if flags["piecewise_sigmas"] and split_plan.mode == "balanced":
+                    eff_shift = float(flow_shift if flow_shift is not None else DEFAULT_FLOW_SHIFT_480P)
+                    piecewise_sigmas = _build_piecewise_wan22_sigmas(
+                        high_step_count,
+                        low_step_count,
+                        boundary=boundary_ratio,
+                        flow_shift=eff_shift,
+                    )
+                    orig_scheduler, actual_pw_sched = _configure_piecewise_wan22_scheduler(
+                        pipe,
+                        sigmas=piecewise_sigmas,
+                        scheduler_mode=str(flags["piecewise_scheduler"]),
+                        diffusers_mod=diffusers_mod,
+                        log=log,
+                    )
+                    reset_multistep_on_boundary = actual_pw_sched == "unipc_reset"
+                    piecewise_report = {
+                        "enabled": True,
+                        "scheduler": actual_pw_sched,
+                        "highSteps": high_step_count,
+                        "lowSteps": low_step_count,
+                        "boundary": boundary_ratio,
+                        "flowShift": eff_shift,
+                        "sigmas": piecewise_sigmas,
+                    }
                 generator = torch.Generator(device="cpu").manual_seed(seed)
 
                 # CpuOffload 仅在组件首次搬上卡时自动 send_to_device(args/kwargs)；同专家第 2 步起
@@ -1727,12 +1950,16 @@ class Wan22VideoBackend:
                 def _dispatch_step(_pipe: Any, step_idx: int, _ts: Any, cb_kwargs: dict[str, Any]) -> dict[str, Any]:
                     # pipeline 自己按 boundary 切模型；进入 low_noise 后若 cfg<=1.05 且允许跳 uncond，
                     # 同步关闭 do_classifier_free_guidance，避免 Diffusers 仍空跑一次将被 1.0 抵消的 uncond 前向。
-                    ts_seq = getattr(getattr(_pipe, "scheduler", None), "timesteps", None)
-                    if low_cfg_only and ts_seq is not None and step_idx + 1 < len(ts_seq):
+                    is_high = float(_ts) >= boundary_ts if _ts is not None else (step_idx < high_step_count)
+                    sched_obj = getattr(_pipe, "scheduler", None)
+                    ts_seq = getattr(sched_obj, "timesteps", None)
+                    if ts_seq is not None and step_idx + 1 < len(ts_seq):
                         next_ts = float(ts_seq[step_idx + 1])
                         if next_ts < boundary_ts:
-                            setattr(_pipe, "_guidance_scale", float(split_plan.low_noise.cfg))
-                    is_high = float(_ts) >= boundary_ts if _ts is not None else (step_idx < high_step_count)
+                            if low_cfg_only:
+                                setattr(_pipe, "_guidance_scale", float(split_plan.low_noise.cfg))
+                            if reset_multistep_on_boundary and is_high and sched_obj is not None:
+                                _reset_multistep_scheduler_state(sched_obj)
                     if is_high:
                         return _on_high_step(_pipe, step_idx, _ts, cb_kwargs)
                     return _on_low_step(_pipe, max(0, step_idx - high_step_count), _ts, cb_kwargs)
@@ -1763,6 +1990,8 @@ class Wan22VideoBackend:
                 }
                 run_ok = True
             finally:
+                if orig_scheduler is not None and pipe is not None:
+                    pipe.scheduler = orig_scheduler
                 detach_runtime_lora_hooks(self._active_handles)
                 self._active_handles = []
                 _disable_magcache(high_transformer)
@@ -1781,6 +2010,7 @@ class Wan22VideoBackend:
                 "flowShift": flow_shift,
                 "vaeDtype": vae_dtype_str,
                 "runtimeFlags": flags,
+                "piecewiseSigmas": piecewise_report,
                 "phaseSteps": {
                     "high_noise": high_step_count,
                     "low_noise": max(0, total_steps - high_step_count),
@@ -1905,6 +2135,9 @@ class Wan22VideoBackend:
             low_noise_loras=low_loras,
             has_action_or_nsfw_lora=has_action_or_nsfw,
             negative_prompt=negative_prompt,
+            piecewise_sigmas=bool(runtime_flags["piecewise_sigmas"]),
+            piecewise_high_steps=int(runtime_flags["piecewise_high_steps"]),
+            piecewise_low_steps=int(runtime_flags["piecewise_low_steps"]),
         )
         raw_offload = str(video_cfg.get("offload") or assets.get("offload") or "auto").strip().lower()
         effective_offload = (
@@ -1997,6 +2230,7 @@ class Wan22VideoBackend:
                 "flowShift",
                 "vaeDtype",
                 "runtimeFlags",
+                "piecewiseSigmas",
                 "phaseSteps",
                 "loraHooks",
                 "offload",

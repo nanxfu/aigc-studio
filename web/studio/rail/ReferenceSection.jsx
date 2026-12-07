@@ -270,15 +270,19 @@ export function ReferenceSection(props) {
           ) : null}
         </div>
 
-        {/* 视频模式下显式说明首帧 / 尾帧语义，让「0/1/2 张分别代表什么」不用猜。 */}
+        {/* 视频模式下按模型上限区分「单首帧」与「首尾帧」语义，避免单帧模型误导用户再加尾帧。 */}
         {isVideoMode && items.length === 0 ? (
-          <p className="ofs-hint is-left">{t('studio.video.framesEmptyHint')}</p>
+          <p className="ofs-hint is-left">
+            {t(max >= 2 ? 'studio.video.framesEmptyHint' : 'studio.video.framesFirstOnlyEmptyHint')}
+          </p>
         ) : isVideoMode && items.length === 1 ? (
-          <p className="ofs-hint is-left">{t('studio.video.framesOneHint')}</p>
+          <p className="ofs-hint is-left">
+            {t(max >= 2 ? 'studio.video.framesOneHint' : 'studio.video.framesFirstOnlyReadyHint')}
+          </p>
         ) : null}
 
-        {/* 满额：入口收起，用一句话说明为什么加不了（SPEC §5.21 §3）。 */}
-        {canAdd ? null : (
+        {/* 满额：入口收起，用一句话说明为什么加不了（SPEC §5.21 §3）。单首帧视频已在上方说明，不重复提示。 */}
+        {canAdd || (isVideoMode && max < 2) ? null : (
           <p className="ofs-hint is-left ofs-ref-full">{formatText(t('studio.reference.full'), { max })}</p>
         )}
 

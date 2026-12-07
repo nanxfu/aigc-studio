@@ -202,6 +202,9 @@ def resolve_wan22_split_phase(
     low_noise_loras: list[dict[str, Any]] | None = None,
     has_action_or_nsfw_lora: bool = False,
     negative_prompt: str = "",
+    piecewise_sigmas: bool = True,
+    piecewise_high_steps: int | None = None,
+    piecewise_low_steps: int | None = None,
 ) -> Wan22SplitPhasePlan:
     """规划 Wan 2.2 High/Low 双专家分阶段策略（遵循 §4.3 防僵硬铁律）。"""
     norm_mode = str(mode or "balanced").strip().lower()
@@ -265,6 +268,36 @@ def resolve_wan22_split_phase(
                 magcache_enabled=False,
                 magcache_retention_ratio=retention,
                 nag_enabled=False,
+            ),
+            may_dampen_motion=False,
+            reasons=tuple(reasons),
+        )
+
+    if piecewise_sigmas:
+        hi_steps = max(1, int(piecewise_high_steps if piecewise_high_steps is not None else 8))
+        lo_steps = max(1, int(piecewise_low_steps if piecewise_low_steps is not None else 4))
+        reasons.append(f"wan22:balanced_piecewise_sigmas_{hi_steps}h_{lo_steps}l_high_native_low_distill")
+        return Wan22SplitPhasePlan(
+            mode="balanced",
+            high_noise=Wan22ExpertPhase(
+                stage="high_noise",
+                steps=hi_steps,
+                cfg=3.5,
+                use_distill_lora=False,
+                user_loras=hi_loras,
+                magcache_enabled=False,
+                magcache_retention_ratio=retention,
+                nag_enabled=False,
+            ),
+            low_noise=Wan22ExpertPhase(
+                stage="low_noise",
+                steps=lo_steps,
+                cfg=1.0,
+                use_distill_lora=True,
+                user_loras=lo_loras,
+                magcache_enabled=False,
+                magcache_retention_ratio=0.0,
+                nag_enabled=has_neg,
             ),
             may_dampen_motion=False,
             reasons=tuple(reasons),

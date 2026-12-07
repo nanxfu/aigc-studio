@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### Wan 2.2 I2V A14B 分段非均匀 Sigmas Split-Phase 混挂（2026-12-08）
+
+- **分段非均匀 `sigmas` 调度器**：`worker/inference/video_wan22.py` 新增 `_build_piecewise_wan22_sigmas`、`_configure_piecewise_wan22_scheduler` 与 `_reset_multistep_scheduler_state`，在严格保持官方 `boundary_ratio = 0.9` 与 480p `flow_shift = 5.0` 的前提下，将 `balanced` 高噪段精确锁定为 8 步原版（`CFG = 3.5`，保动作幅度与连贯性）、低噪段精确锁定为 4 步 LightX2V 蒸馏（`CFG = 1.0` 跳过冗余 `uncond`，无超步数重影）。
+- **主力档 `balanced` 默认切换与一键回退**：经 Vast.ai RTX 4090 24GB（Round 6 实例 `64596887`）17 帧与 81 帧真机验收，`FlowMatchEuler` 分段 `8+4` 将 81 帧（832×480 / 5.06s）热推理耗时从 `617.22 s` 砍半至 **`308.63 s`**（提速 **2.00×**），峰值显存 `21,436 MiB`，首帧 `corr = 0.9998`、中尾帧无重影无条纹；`resolve_wan22_split_phase` 与 `_resolve_wan22_runtime_flags` 已默认启用该方案（仅对 `balanced` 生效，`cleanBaseline: true` 或 `piecewiseSigmas: false` 可一键回退 24 步双原生，`fast` / `quality` 保持不变）。
+- **视频产品语义与实测预期校准**：`models/wan22-i2v-a14b/spec.json`（及生成的 `shared/models*.generated.js`）同步 Round 6 实测数据并移除已下线 MagCache 描述；`web/dict/{zh,en}.js` 将三档模式收口为创作者语言（极速预览 / 动作均衡 / 原版精出）并标注 4090 实测耗时与预估成本、双专家 LoRA 槽位改为用途优先；`web/studio/rail/ReferenceSection.jsx` 按模型帧上限区分单首帧与首尾帧提示。
+- 验证：`npm run lint:py`、`npm run typecheck:py`、`npm run worker:check`、`npm run test:worker`（892/892）、`npm run check:fast`（10/10）、`npm run test:client`（15 文件 / 71 用例）、`npm run build:web` 全部通过。
+
 ### 工作台响应性、撤销容错与键盘优先打磨（2026-12-08）
 
 围绕响应速度、动效节奏、容错信任与底层事件同步对工作台做了一轮端到端交互打磨：

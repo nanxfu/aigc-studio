@@ -287,7 +287,8 @@ class TestVideoRunnerAndWan22Backend(unittest.TestCase):
         def fake_expert_runner(**kwargs) -> dict:
             split_plan = kwargs["split_plan"]
             self.assertFalse(split_plan.high_noise.use_distill_lora)
-            self.assertFalse(split_plan.low_noise.use_distill_lora)
+            self.assertTrue(split_plan.low_noise.use_distill_lora)
+            self.assertEqual((split_plan.high_noise.steps, split_plan.low_noise.steps), (8, 4))
             self.assertFalse(split_plan.high_noise.magcache_enabled)
             self.assertEqual(split_plan.high_noise.magcache_retention_ratio, 0.2)
             return {"video_bytes": b"\x00\x00\x00\x18ftypmp42fake"}
@@ -911,6 +912,8 @@ class TestWan22PathAOptimization(unittest.TestCase):
         self.assertTrue(normal["use_scaled_mm"])
         self.assertTrue(normal["use_magcache"])
         self.assertTrue(normal["low_cfg_skip_uncond"])
+        self.assertTrue(normal["piecewise_sigmas"])
+        self.assertEqual(normal["piecewise_scheduler"], "euler")
 
         clean = _resolve_wan22_runtime_flags({"clean_baseline": True}, {})
         self.assertTrue(clean["clean_baseline"])
@@ -918,6 +921,7 @@ class TestWan22PathAOptimization(unittest.TestCase):
         self.assertFalse(clean["use_scaled_mm"])
         self.assertFalse(clean["use_magcache"])
         self.assertFalse(clean["low_cfg_skip_uncond"])
+        self.assertFalse(clean["piecewise_sigmas"])
 
         # 允许在 clean_baseline 基础上单独打开某一项做二分对照
         ab = _resolve_wan22_runtime_flags({"clean_baseline": True, "use_scaled_mm": True}, {})
@@ -974,6 +978,134 @@ class TestWan22PathAOptimization(unittest.TestCase):
         )
         v1_key = hashlib.sha256(v1_payload.encode("utf-8")).hexdigest()[:24]
         self.assertNotEqual(v2_key, v1_key)
+
+    def test_piecewise_wan22_sigmas_monotonic_and_exact_boundary_split(self) -> None:
+        from worker.inference.video_wan22 import _build_piecewise_wan22_sigmas
+
+        for hi, lo in ((8, 4), (10, 4), (6, 4), (1, 1)):
+            sigmas = _build_piecewise_wan22_sigmas(hi, lo, boundary=0.9, flow_shift=5.0)
+            self.assertEqual(len(sigmas), hi + lo)
+            self.assertAlmostEqual(sigmas[0], 1.0, places=6)
+            # 严格单调递减且全部 > 0
+            for idx in range(1, len(sigmas)):
+                self.assertLess(sigmas[idx], sigmas[idx - 1])
+            self.assertGreater(sigmas[-1], 0.0)
+            # 前 hi 点严格 >= 0.9，后 lo 点严格 < 0.9
+            high_part = sigmas[:hi]
+            low_part = sigmas[hi:]
+            self.assertTrue(all(s >= 0.9 for s in high_part))
+            self.assertTrue(all(0.0 < s < 0.9 for s in low_part))
+            # 高噪末点贴近 0.9 上方，低噪起点贴近 0.9 下方
+            if hi >= 8:
+                self.assertLess(high_part[-1], 0.93)
+            self.assertGreater(low_part[0], 0.895)
+
+    def test_piecewise_split_phase_plan_and_scheduler_injection(self) -> None:
+        from worker.inference.video_native import resolve_wan22_split_phase
+        from worker.inference.video_wan22 import (
+            _build_piecewise_wan22_sigmas,
+            _configure_piecewise_wan22_scheduler,
+            _reset_multistep_scheduler_state,
+            _resolve_wan22_runtime_flags,
+        )
+
+        # 默认 balanced 已切换为分段 sigmas（High 8 步原版 CFG=3.5 + Low 4 步蒸馏 CFG=1.0）
+        pw_plan = resolve_wan22_split_phase("balanced")
+        self.assertEqual((pw_plan.high_noise.steps, pw_plan.low_noise.steps), (8, 4))
+        self.assertFalse(pw_plan.high_noise.use_distill_lora)
+        self.assertEqual(pw_plan.high_noise.cfg, 3.5)
+        self.assertTrue(pw_plan.low_noise.use_distill_lora)
+        self.assertEqual(pw_plan.low_noise.cfg, 1.0)
+        self.assertFalse(pw_plan.high_noise.magcache_enabled)
+        self.assertFalse(pw_plan.low_noise.magcache_enabled)
+
+        # 关闭 piecewise_sigmas 可一键回退 24 步双原生基线
+        base_plan = resolve_wan22_split_phase("balanced", piecewise_sigmas=False)
+        self.assertEqual((base_plan.high_noise.steps, base_plan.low_noise.steps), (12, 12))
+        self.assertFalse(base_plan.high_noise.use_distill_lora)
+        self.assertFalse(base_plan.low_noise.use_distill_lora)
+        self.assertEqual(base_plan.low_noise.cfg, 3.5)
+
+        flags = _resolve_wan22_runtime_flags(
+            {},
+            {"piecewiseSigmas": True, "piecewiseHighSteps": 10, "piecewiseLowSteps": 4, "piecewiseScheduler": "unipc_reset"},
+        )
+        self.assertTrue(flags["piecewise_sigmas"])
+        self.assertEqual(flags["piecewise_high_steps"], 10)
+        self.assertEqual(flags["piecewise_low_steps"], 4)
+        self.assertEqual(flags["piecewise_scheduler"], "unipc_reset")
+
+        # 调度器注入：euler 模式使用 shift=1.0 并透传完整 sigmas
+        captured: dict[str, object] = {}
+
+        class _FakeEuler:
+            def __init__(self, *, num_train_timesteps: int, shift: float, use_dynamic_shifting: bool) -> None:
+                self.config = SimpleNamespace(
+                    num_train_timesteps=num_train_timesteps,
+                    shift=shift,
+                    use_dynamic_shifting=use_dynamic_shifting,
+                )
+
+            def set_timesteps(self, num_inference_steps=None, device=None, sigmas=None, **_kwargs):
+                captured["euler_sigmas"] = [float(x) for x in sigmas]
+                captured["euler_device"] = device
+                self.timesteps = [float(x) * 1000.0 for x in sigmas]
+
+        class _FakeUniPC:
+            def __init__(self, flow_shift: float = 5.0) -> None:
+                self.config = SimpleNamespace(num_train_timesteps=1000, flow_shift=flow_shift)
+                self.lower_order_nums = 2
+                self.model_outputs: list[object] = ["a", "b"]
+                self.timestep_list: list[object] = [950.0, 920.0]
+                self.last_sample: object = "prev"
+
+            @classmethod
+            def from_config(cls, _cfg, *, flow_shift: float = 1.0):
+                return cls(flow_shift=flow_shift)
+
+            def set_timesteps(self, num_inference_steps=None, device=None, sigmas=None, **_kwargs):
+                captured["unipc_sigmas"] = [float(x) for x in sigmas]
+                self.timesteps = [float(x) * 1000.0 for x in sigmas]
+
+        sigmas = _build_piecewise_wan22_sigmas(8, 4, boundary=0.9, flow_shift=5.0)
+        orig_sched = _FakeUniPC(flow_shift=5.0)
+        fake_pipe = SimpleNamespace(scheduler=orig_sched)
+        fake_diffusers = SimpleNamespace(FlowMatchEulerDiscreteScheduler=_FakeEuler)
+
+        returned_orig, mode = _configure_piecewise_wan22_scheduler(
+            fake_pipe,
+            sigmas=sigmas,
+            scheduler_mode="euler",
+            diffusers_mod=fake_diffusers,
+            log=lambda _m: None,
+        )
+        self.assertIs(returned_orig, orig_sched)
+        self.assertEqual(mode, "euler")
+        self.assertEqual(fake_pipe.scheduler.config.shift, 1.0)
+        fake_pipe.scheduler.set_timesteps(12, device="cpu")
+        self.assertEqual(len(captured["euler_sigmas"]), 12)
+        self.assertAlmostEqual(captured["euler_sigmas"][0], 1.0, places=5)
+        self.assertEqual(sum(1 for t in fake_pipe.scheduler.timesteps if t >= 900.0), 8)
+        self.assertEqual(sum(1 for t in fake_pipe.scheduler.timesteps if t < 900.0), 4)
+
+        # unipc_reset 模式：flow_shift=1.0 且边界状态重置
+        fake_pipe.scheduler = orig_sched
+        _, mode2 = _configure_piecewise_wan22_scheduler(
+            fake_pipe,
+            sigmas=sigmas,
+            scheduler_mode="unipc_reset",
+            diffusers_mod=fake_diffusers,
+            log=lambda _m: None,
+        )
+        self.assertEqual(mode2, "unipc_reset")
+        self.assertEqual(fake_pipe.scheduler.config.flow_shift, 1.0)
+        fake_pipe.scheduler.set_timesteps(12, device="cpu")
+        self.assertEqual(len(captured["unipc_sigmas"]), 12)
+        self.assertTrue(_reset_multistep_scheduler_state(fake_pipe.scheduler))
+        self.assertEqual(fake_pipe.scheduler.lower_order_nums, 0)
+        self.assertEqual(fake_pipe.scheduler.model_outputs, [None, None])
+        self.assertEqual(fake_pipe.scheduler.timestep_list, [None, None])
+        self.assertIsNone(fake_pipe.scheduler.last_sample)
 
 
 if __name__ == "__main__":

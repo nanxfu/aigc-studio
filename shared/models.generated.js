@@ -2210,8 +2210,8 @@ export const PUBLIC_PRESETS = [
     "family": "Wan",
     "short": "Wan 2.2",
     "description": {
-      "zh": "开源 MoE 双专家图生视频主力，支持 High/Low 双槽自定义 LoRA、MagCache 动作保护与离线批量预编码",
-      "en": "Open-source MoE dual-expert I2V powerhouse with High/Low LoRA slots, MagCache motion guard, and batch pre-encoding"
+      "zh": "开源 MoE 双专家图生视频主力，默认分段 8+4 混挂兼顾动作与速度，支持动作/质感双槽自定义 LoRA 与离线批量预编码",
+      "en": "Open-source MoE dual-expert I2V powerhouse with piecewise 8+4 split-phase defaults, dual-expert custom LoRA slots, and batch pre-encoding"
     },
     "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
     "params": "14B×2 MoE",
@@ -2235,13 +2235,13 @@ export const PUBLIC_PRESETS = [
       "step": 16
     },
     "recommendedMaxPixels": 399360,
-    "steps": 14,
+    "steps": 12,
     "stepRange": null,
     "stepsRange": null,
-    "cfg": 4,
-    "peakVramMb": 22289,
-    "loadSeconds": 20.1,
-    "steadySeconds": 140.1,
+    "cfg": 3.5,
+    "peakVramMb": 21436,
+    "loadSeconds": 25.4,
+    "steadySeconds": 308.6,
     "tier": "usable",
     "negativeHint": "blurry, static, jitter, distorted limbs, low quality, watermark",
     "promptStyle": "natural",
@@ -13845,8 +13845,8 @@ export const PRESETS = [
     "family": "Wan",
     "short": "Wan 2.2",
     "description": {
-      "zh": "开源 MoE 双专家图生视频主力，支持 High/Low 双槽自定义 LoRA、MagCache 动作保护与离线批量预编码",
-      "en": "Open-source MoE dual-expert I2V powerhouse with High/Low LoRA slots, MagCache motion guard, and batch pre-encoding"
+      "zh": "开源 MoE 双专家图生视频主力，默认分段 8+4 混挂兼顾动作与速度，支持动作/质感双槽自定义 LoRA 与离线批量预编码",
+      "en": "Open-source MoE dual-expert I2V powerhouse with piecewise 8+4 split-phase defaults, dual-expert custom LoRA slots, and batch pre-encoding"
     },
     "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
     "params": "14B×2 MoE",
@@ -13870,13 +13870,13 @@ export const PRESETS = [
       "step": 16
     },
     "recommendedMaxPixels": 399360,
-    "steps": 14,
+    "steps": 12,
     "stepRange": null,
     "stepsRange": null,
-    "cfg": 4,
-    "peakVramMb": 22289,
-    "loadSeconds": 20.1,
-    "steadySeconds": 140.1,
+    "cfg": 3.5,
+    "peakVramMb": 21436,
+    "loadSeconds": 25.4,
+    "steadySeconds": 308.6,
     "tier": "usable",
     "negativeHint": "blurry, static, jitter, distorted limbs, low quality, watermark",
     "promptStyle": "natural",

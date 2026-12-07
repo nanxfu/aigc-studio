@@ -2585,18 +2585,21 @@ export const en = {
   'studio.video.resolution': 'Resolution',
   'studio.video.seconds': '{seconds}s',
   'studio.video.durationFixed': 'Fixed 5s for this model',
-  'studio.video.modeLabel': 'Inference mode',
-  'studio.video.mode.fast': '⚡ Fast Draft',
-  'studio.video.mode.balanced': '⚖️ Motion / NSFW',
-  'studio.video.mode.quality': '✨ Pure Quality',
-  'studio.video.modeHintFast': '4+2 full-distill (~40s, ~$0.008/clip); may dampen large motion',
-  'studio.video.modeHintBalanced': 'Native High-Noise + distilled Low-Noise (~1.5–2.5 min, RTX 4090 ~$0.02/clip)',
-  'studio.video.modeHintQuality': 'Zero-distill native + MagCache (~4–6 min, RTX 4090 ~$0.05/clip) for peak fidelity',
-  'studio.video.dualLoraHigh': 'High-Noise (Motion / Composition)',
-  'studio.video.dualLoraLow': 'Low-Noise (Texture / Detail)',
+  'studio.video.modeLabel': 'Quality preset',
+  'studio.video.mode.fast': 'Fast Preview',
+  'studio.video.mode.balanced': 'Balanced Motion',
+  'studio.video.mode.quality': 'Pure Quality',
+  'studio.video.modeHintFast':
+    'Quickly check framing and pacing; large motion is slightly restrained (RTX 4090 warm ~2 min · ~$0.017/clip)',
+  'studio.video.modeHintBalanced':
+    'Recommended: preserves natural motion while balancing detail and speed (RTX 4090 warm ~5 min · ~$0.04/clip)',
+  'studio.video.modeHintQuality':
+    'Full unaccelerated steps for peak fidelity and stability on final renders (RTX 4090 warm ~16 min · ~$0.13/clip)',
+  'studio.video.dualLoraHigh': 'Motion & Framing · High-Noise',
+  'studio.video.dualLoraLow': 'Texture & Detail · Low-Noise',
   'studio.video.dualLoraBind': '+ Bind current LoRA to slot',
-  'studio.video.nativeGpuBadge': 'Cloud/Local 24G+',
-  'studio.video.nativeGpuHint': 'Open-source self-hosted video model: requires 24GB+ cloud or local GPU',
+  'studio.video.nativeGpuBadge': 'Cloud / Local 24GB+',
+  'studio.video.nativeGpuHint': 'Open-source video model: requires a 24GB+ cloud or local GPU',
   'studio.video.framesTitle': 'Keyframes',
   'studio.video.firstFrameBadge': '1st',
   'studio.video.lastFrameBadge': '2nd',
@@ -2605,6 +2608,10 @@ export const en = {
     'Leave empty for text-to-video; add 1 image for first frame, or 2 for first-to-last transition.',
   'studio.video.framesOneHint':
     'First frame set (output ratio follows it); add 1 more image for the last frame.',
+  'studio.video.framesFirstOnlyEmptyHint':
+    'Add 1 opening frame to animate (output aspect ratio follows this image).',
+  'studio.video.framesFirstOnlyReadyHint':
+    'First frame locked (output ratio follows it); this model supports single opening frame only.',
   'studio.video.firstFrameHint':
     'First image anchors the opening frame (and output aspect ratio); second anchors the closing frame.',
   'studio.video.captureGroup': 'Video frames',
