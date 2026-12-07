@@ -2,6 +2,17 @@
 
 ## 未发布
 
+### 工作台响应性、撤销容错与键盘优先打磨（2026-12-08）
+
+围绕响应速度、动效节奏、容错信任与底层事件同步对工作台做了一轮端到端交互打磨：
+
+- **SSE 背压合并与增量状态同步**：`server/events-bus.js` 为高频 `job.progress` 增加 100ms trailing coalesce 与写入背压保护（背压期间跳过非关键进度帧，终态事件必达）；`server/events-watcher.js` 在进度负载中补齐 `stageCode`、`done`/`total` 与运行中 `preview`；`web/query/useStudioEventSync.ts` 同阶段步数更新原地合并 `job.progress` 对象，阶段/状态跃迁再触发权威 `/api/state` 失效对齐。
+- **提交幂等与并发竞态防护**：`web/studio/hooks/useStudioGenerate.ts` 与 `server/jobs/submit.js` 接入 60 秒滑动窗口 `clientRequestId` 去重，避免超时重试重复扣算力；`useWorkLibrary.js` 为 `loadHistory` / `loadLibrary` 补齐同工作区单调请求序号，丢弃晚到的旧响应。
+- **Undo over Confirm 与乐观反馈**：`Toast.jsx` / `useStudioUi.js` 支持内联操作按钮与 5.2 秒停留；画廊删图改为乐观隐藏 + 5.2 秒延迟落盘撤销（连续删图合并为同一撤销批次，切工作区自动取消旧计时器）；集合 `add`/`remove`/`rename`/`delete` 接入本地乐观更新与失败回滚。
+- **Keyboard-First 命令面板与草稿自动保存**：新增 `CommandPalette.jsx` 与 `useStudioShortcuts.ts`，任意焦点 `Cmd/Ctrl + K` 检索并切换视图、模式、模型、算力与近期作品，非输入且无模态弹层时支持 `G` / `N` / `R` 单键直达；`useStudioForm.js` 对空白画布上已手动编辑的未提交提示词做 300ms 防抖 `localStorage` 自动保存，重启自动恢复且不污染查看历史作品。
+- **意图预取、首屏骨架、高频动效降级与历史耗时参考**：新增 `web/studio/prefetch.js` 在缩略图/画廊卡悬停或聚焦时提前异步预解码原图；`Filmstrip.jsx` 与 `Gallery.jsx` 补齐首屏几何对齐骨架屏与 `--ofs-r-inner-*` 同心圆角变量；`workMotion.js` 新增 800ms 高频交互动效降级；`PipelineBar.jsx` 接入本机历史 `p50` 冷/热耗时参考（样本 `< 2` 不显示）并在异常预警节点提供一键查看日志入口。
+- 验证：`npm run check:fast`（10/10）、`npm run typecheck`、`npm run test:client`（14 文件 / 63 用例）、`npm run test:host`（75/75）、`npm run build:web` 全部通过。
+
 ### 图生 3D 迁入创作域与统一算力路由（2026-12-06）
 
 `mesh3d` 从「工坊 → 游戏与 3D」迁入「创作（图片 / 视频 / 3D）」，工坊回归纯 2D 加工；3D 面板内
