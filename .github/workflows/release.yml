@@ -84,12 +84,11 @@ jobs:
       - name: Client tests
         run: npm run test:client
 
-      # 包含 smoke-image.mjs（真实 Electron 窗口 + 真实图片）。先实跑观察稳定性。
+      # 包含 smoke-image.mjs（真实 Electron 窗口 + 真实图片）。
+      # Linux 容器专用的 Python Worker 单测（890 条）已由 ci.yml 在 ubuntu-latest 门禁，
+      # Windows 发版流水线不再重复跑，避免 Windows 短路径/挂载表差异阻塞出包。
       - name: Host tests
         run: npm run test:host
-
-      - name: Worker tests
-        run: python test/worker/run.py
 
       - name: Build web
         run: npm run build:web

@@ -159,13 +159,17 @@ def is_persistent_mount(
         if parent == current:
             return False
         current = parent
-    real = os.path.realpath(str(current))
+    real = os.path.normcase(os.path.realpath(str(current)))
     best = ""
     best_type = ""
     for point, fs_type in candidates:
-        if real == point or real.startswith(point.rstrip("/") + "/"):
-            if len(point) > len(best):
-                best = point
+        # 兼容符号链接与 Windows 8.3 短路径（如 RUNNER~1 → runneradmin）
+        real_point = os.path.normcase(os.path.realpath(point))
+        sep = "\\" if ("\\" in real_point and "/" not in real_point) else "/"
+        prefix = real_point.rstrip("/\\") + sep
+        if real == real_point or real.startswith(prefix):
+            if len(real_point) > len(best):
+                best = real_point
                 best_type = fs_type
     if not best:
         return False
