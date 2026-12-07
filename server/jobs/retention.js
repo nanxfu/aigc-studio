@@ -53,7 +53,11 @@ import { STARTING_SESSION_STATES, sessionStateOf } from './protocol.js'
 
 export function trim(queue) {
   while (queue.jobs.length > LIMITS.queue.maxKept) {
-    const depended = new Set(queue.jobs.filter(job => !TERMINAL_STATUS.has(job.status)).flatMap(job => job.dependsOn ?? []))
+    const depended = new Set(
+      queue.jobs
+        .filter((job) => !TERMINAL_STATUS.has(job.status) || job.status === 'failed')
+        .flatMap((job) => job.dependsOn ?? []),
+    )
     const index = queue.jobs.findIndex(job => TERMINAL_STATUS.has(job.status) && !depended.has(job.id)
       && ![...queue.runningByLane.values()].some(active => active.has(job)))
     if (index === -1) return

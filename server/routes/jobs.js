@@ -39,7 +39,7 @@ export function createJobRoutes({ ctx, queue, log, eventBus = null }) {
   return [
     { name: 'queue-control', path: ROUTES.queueControl.path, method: ROUTES.queueControl.method, handler: operation(body => queue.control(body)) },
     { name: 'job-reorder', path: ROUTES.jobReorder.path, method: ROUTES.jobReorder.method, handler: operation(body => queue.reorder(body)) },
-    { name: 'job-retry', path: ROUTES.jobRetry.path, method: ROUTES.jobRetry.method, handler: operation(body => queue.retry(body.id, body), { retry: true }) },
+    { name: 'job-retry', path: ROUTES.jobRetry.path, method: ROUTES.jobRetry.method, handler: operation((body, meta) => queue.retryPrepared(body.id, body, meta), { retry: true }) },
     { name: 'queue-recovery', path: ROUTES.queueRecovery.path, method: ROUTES.queueRecovery.method, handler: operation(body => queue.recovery(body)) },
     { name: 'jobs-batch', path: ROUTES.jobsBatch.path, method: ROUTES.jobsBatch.method, handler: operation((body, meta) => queue.submitBatch(body, meta), { batch: true }) },
     { name: 'job-group-action', path: ROUTES.jobGroupAction.path, method: ROUTES.jobGroupAction.method, handler: operation(body => queue.groupAction(body)) },

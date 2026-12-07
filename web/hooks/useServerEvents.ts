@@ -63,6 +63,10 @@ export function useServerEvents({
 
     const scheduleReconnect = () => {
       if (disposed) return
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
       const delay = backoffMs
       backoffMs = Math.min(MAX_BACKOFF_MS, backoffMs * 2)
       reconnectTimer = setTimeout(() => {
@@ -88,8 +92,6 @@ export function useServerEvents({
           signal: controller.signal,
         })
         if (!response.ok || !response.body || typeof response.body.getReader !== 'function') {
-          onConnectionChangeRef.current?.(false)
-          scheduleReconnect()
           return
         }
 

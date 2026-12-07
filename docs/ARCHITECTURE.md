@@ -1,6 +1,6 @@
 # 架构设计与工程约束（ARCHITECTURE）
 
-> 更新日期：2026-12-04。本文描述**当前代码**，不再保留 DSH 插件时代的过时描述。
+> 更新日期：2026-12-08。本文描述**当前代码**，不再保留 DSH 插件时代的过时描述。
 > 契约字段的权威说明仍是 [`docs/SPEC.md`](SPEC.md)；本文件说明模块边界、数据流与避坑点。
 
 ## 1. 系统拓扑
@@ -106,9 +106,9 @@ node test/check-runtime-plans.mjs
 - `dispatcher.js`：本地 / 远端 / 云端 / 工坊 / 3D 分派；
 - `progress.js`：SSE、轮询、产物拉取；
 - `retention.js`：保留策略与清理；
-- `protocol.js`、`scheduler.js`、`validator.js`、`store.js` 仍为独立协作模块。
+- `protocol.js`、`scheduler.js`、`controls.js`、`validator.js`、`store.js` 仍为独立协作模块。
 
-队列是单并发串行执行；重试分支清空旧错误、不重复上报 `generate_fail`，超时错误携带 job 上下文。
+单个 GPU 通道串行执行，`remote-gpu` / `local-gpu` / `local-workshop` / `cloud-api` 分槽并行：`startingSession` 串行化远端会话启动防取消竞态；`lastFinished` 按 `finishedAt` 取最新终态；`syncIdleAutoStop()` 仅跟踪 `remote-gpu` 通道；HTTP 重试走 `retryPrepared()` 保留运行时方案校验；`QueueStore` 落盘 blob 保留 `dataPrefix` 与 `retryKept` 且不误伤路径字符串；`trim()` 同时保护未终态与失败待重试任务的上游依赖。
 
 ### 3.3 数据与工作区
 
@@ -198,8 +198,8 @@ Host 将其写入作品 `meta.json.executionReport` 并在 `/history` 透传，�
 
 ## 7. Web Client（web/）
 
-- `web/studio/useStudio.js` 是状态编排层；`HostStateContext.js` 包装 `useHostState.js`
-  作为 `/api/state` 唯一轮询源，`useUpdate` / `useStudioUi` 只投影其状态；
+- `web/studio/useStudio.ts` 是薄编排层；`HostStateContext.tsx` 基于 TanStack Query + `useStudioEventSync`（`useServerEvents.ts` 单链退避 SSE 重连）维护宿主状态快照，`useUpdate` / `useStudioUi` 只投影其状态；
+- `web/stores/useFormStore.ts` 作为表单与多作品草稿状态机的单一 Zustand 事实来源，`useStudioForm.js` 通过 `commitSession` 原子提交；所有模型/任务/草稿切换统一经过 `web/logic/formReconcile.js` 的 `reconcileFormForContext()` 与 `jobParamsToFormPatch()` 收口不兼容参数，本地持久化统一收口于 `web/studio/sessionSnapshot.js`（`schemaVersion: 2`）；
 - 模型目录只读 UI 投影；本机资产查询走 `shared/local-gpu-ui.js`；
 - 工坊（`web/studio/workshop/`）按 `useWorkshop{Pixels,Perception,DepthFx,Export}` 拆分，
   视差逐帧更新收敛在 `WorkshopSpatialPreview` 叶子；深度/重打光共用

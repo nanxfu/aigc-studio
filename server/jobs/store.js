@@ -9,11 +9,29 @@ const JOB_FIELDS = ['id', 'status', 'stage', 'tool', 'mediaType', 'presetId', 'p
   'references', 'control', 'saveTo', 'modelId', 'source', 'autoStart', 'execution', 'workshopModel',
   'workshopSteps', 'workshopOptions', 'mesh3d', 'createdAt', 'startedAt', 'finishedAt', 'seconds',
   'output', 'error', 'priority', 'retryOf', 'attempt', 'maxAttempts', 'groupId', 'groupLabel',
-  'dependsOn', 'inputBinding', 'upstreamError', 'requestSnapshot',
+  'dependsOn', 'inputBinding', 'upstreamError', 'requestSnapshot', 'retryKept',
   'mesh3dModel', 'mesh3dTargetFaces', 'mesh3dTexture']
 
 const BLOB_KEYS = new Set(['imageB64', 'maskB64', 'image', 'mask', 'image_b64'])
+const RAW_B64_KEYS = new Set(['imageB64', 'maskB64', 'image_b64'])
+const DATA_URL_PREFIX_RE = /^data:[^,;]+;base64,/i
 const BLOB_NAME_RE = /^j_[a-f0-9]+\.[a-f0-9]+\.bin$/
+
+function parseBlobString(key, value) {
+  if (!BLOB_KEYS.has(key) || typeof value !== 'string' || value.length === 0) return null
+  const prefixMatch = DATA_URL_PREFIX_RE.exec(value)
+  if (prefixMatch) {
+    return { dataPrefix: prefixMatch[0], base64: value.slice(prefixMatch[0].length) }
+  }
+  if (RAW_B64_KEYS.has(key)) {
+    return { dataPrefix: '', base64: value }
+  }
+  // `image` / `mask` 可能是相对文件路径（如 outputs/a.png），仅在明显为 base64 载荷时才剥离落盘。
+  if (value.length >= 64 && !/[\\/\s]/.test(value) && /^[A-Za-z0-9+/=]+$/.test(value)) {
+    return { dataPrefix: '', base64: value }
+  }
+  return null
+}
 
 /** 单遍浅拷贝并剥离二进制字段：消灭 JSON.parse(JSON.stringify(...)) 往返深拷贝。 */
 function stripValueForPersist(value, ctx) {
@@ -35,7 +53,8 @@ function stripValueForPersist(value, ctx) {
     const key = keys[i]
     const orig = value[key]
     let next = orig
-    if (BLOB_KEYS.has(key) && typeof orig === 'string' && orig.length > 0) {
+    const blobSpec = parseBlobString(key, orig)
+    if (blobSpec) {
       if (ctx.terminal) {
         next = null
       } else {
@@ -44,11 +63,11 @@ function stripValueForPersist(value, ctx) {
         if (!ctx.knownBlobs.has(name)) {
           const full = join(ctx.blobsDir, name)
           if (!existsSync(full)) {
-            writeFileSync(full, Buffer.from(orig.replace(/^data:[^,]+,/, ''), 'base64'), { mode: 0o600 })
+            writeFileSync(full, Buffer.from(blobSpec.base64, 'base64'), { mode: 0o600 })
           }
           ctx.knownBlobs.add(name)
         }
-        next = { queueBlob: name }
+        next = blobSpec.dataPrefix ? { queueBlob: name, dataPrefix: blobSpec.dataPrefix } : { queueBlob: name }
       }
     } else if (orig !== null && typeof orig === 'object') {
       next = stripValueForPersist(orig, ctx)
@@ -86,7 +105,11 @@ export class QueueStore {
       return JSON.parse(JSON.stringify(state), (_key, value) => {
         if (!value || typeof value !== 'object' || !value.queueBlob) return value
         if (!BLOB_NAME_RE.test(value.queueBlob)) throw new Error('Invalid queue blob')
-        return readFileSync(join(this.blobs, value.queueBlob)).toString('base64')
+        const rawBase64 = readFileSync(join(this.blobs, value.queueBlob)).toString('base64')
+        const prefix = typeof value.dataPrefix === 'string' && DATA_URL_PREFIX_RE.test(value.dataPrefix)
+          ? value.dataPrefix
+          : ''
+        return `${prefix}${rawBase64}`
       })
     } catch (error) { this.onError(error); return null }
   }

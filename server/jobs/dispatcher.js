@@ -27,7 +27,7 @@ import { createLogger } from '../log.js'
 import { saveJobOutput } from '../output.js'
 import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
 import { QueueControls } from './controls.js'
-import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf, pickNext, isTransientError, runtimeAffinityOf } from './scheduler.js'
+import { LANE_CONCURRENCY, TERMINAL_STATUS, dependenciesReady, laneOf, pickNext, isTransientError, runtimeAffinityOf } from './scheduler.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
 import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
@@ -35,7 +35,11 @@ import { logText } from '../redact.js'
 import { cancelRemoteJob, downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
 import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio, probeMp4Size } from '../video-api.js'
 import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
-import { resolveReferenceImagesPayload as loadReferenceImagesPayload, resolveReferencePayload as loadReferencePayload } from './reference-loader.js'
+import {
+  resolveControlPayload as loadControlPayload,
+  resolveReferenceImagesPayload as loadReferenceImagesPayload,
+  resolveReferencePayload as loadReferencePayload,
+} from './reference-loader.js'
 import {
   clampInt,
   clampNumber,
@@ -52,15 +56,133 @@ import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeVideoRes
 import { emitRunTrace, traceMetricsOf } from './progress.js'
 
 
+function localGpuModelKey(job) {
+  return `${job?.presetId ?? ''}::${job?.variantId ?? ''}`
+}
+
+function needsLocalGpuPreparation(queue, job) {
+  return laneOf(job) === 'local-gpu'
+    && usesPresetTool(job?.tool ?? 'generate')
+    && typeof queue.options.prepareLocalGpuModel === 'function'
+}
+
+function isLocalGpuJobReady(queue, job) {
+  if (!needsLocalGpuPreparation(queue, job)) return true
+  if (job._localModelPrepared === true) return true
+  if (typeof queue.options.isLocalGpuModelReady === 'function') {
+    return Boolean(queue.options.isLocalGpuModelReady(job.presetId, job.variantId))
+  }
+  return false
+}
+
+function scheduleLocalGpuPreparations(queue) {
+  const now = Date.now()
+  const preparingKeys = new Set(
+    queue.pending
+      .filter(job => needsLocalGpuPreparation(queue, job) && job.preparationController)
+      .map(localGpuModelKey),
+  )
+  for (const job of queue.pending) {
+    if (!needsLocalGpuPreparation(queue, job) || job.status !== 'queued') continue
+    if ((job.retryAt && job.retryAt > now) || !dependenciesReady(job, queue.jobs)) continue
+    if (isLocalGpuJobReady(queue, job)) continue
+    const key = localGpuModelKey(job)
+    if (preparingKeys.has(key)) continue
+    preparingKeys.add(key)
+    void prepareLocalGpuJob(queue, job)
+  }
+}
+
+async function prepareLocalGpuJob(queue, job) {
+  const controller = new AbortController()
+  job.preparationController = controller
+  job.status = 'waiting-session'
+  job.stage = '准备本机模型'
+  job.modelPreparation = { phase: 'checking', downloadedBytes: 0, totalBytes: 0 }
+  queue.changed()
+  try {
+    await queue.options.prepareLocalGpuModel(job.presetId, job.variantId, {
+      signal: AbortSignal.any([controller.signal, queue.abortController.signal]),
+      onProgress: progress => {
+        if (job.cancelRequested || queue.disposed) return
+        job.modelPreparation = progress
+        queue.changed()
+      },
+    })
+    if (queue.disposed || job.cancelRequested || job.status === 'cancelled') return
+    delete job.preparationController
+    delete job.modelPreparation
+    const modelKey = localGpuModelKey(job)
+    job._localModelPrepared = true
+    job.status = 'queued'
+    job.stage = '排队中'
+    for (const peer of queue.pending) {
+      if (peer !== job && needsLocalGpuPreparation(queue, peer) && localGpuModelKey(peer) === modelKey) {
+        peer._localModelPrepared = true
+      }
+    }
+    queue.changed()
+    void queue.runNext('local-gpu')
+  } catch (error) {
+    delete job.preparationController
+    delete job.modelPreparation
+    if (queue.disposed || job.cancelRequested || job.status === 'cancelled') return
+    const modelKey = localGpuModelKey(job)
+    const preparedError = describeJobError(error, queue.session.snapshot(), {
+      started: false,
+      stoppedByUser: queue.session.stoppedByUser === true,
+    })
+    const failedPeers = [
+      job,
+      ...queue.pending.filter(
+        (peer) =>
+          peer !== job &&
+          peer.status === 'queued' &&
+          needsLocalGpuPreparation(queue, peer) &&
+          localGpuModelKey(peer) === modelKey,
+      ),
+    ]
+    const finishedAt = isoNow()
+    for (const target of failedPeers) {
+      target.status = 'failed'
+      target.stage = '失败'
+      target.finishedAt = finishedAt
+      target.error = { ...preparedError }
+      queue.dropFromPending(target)
+      try {
+        const metrics = traceMetricsOf(target, [], { startedAt: null })
+        if (metrics) emitRunTrace(queue, target, metrics, 'failed')
+      } catch {}
+      queue.log.warn(
+        `job_failed jobId=${target.id} code=${target.error.code} promptLen=${target.params.prompt.length} message=${logText(target.error.message)}`,
+      )
+      queue.wakeWaiters(target.id)
+    }
+    queue.cascadeDependencies()
+    queue.trim()
+    queue.changed({ immediate: true })
+    void queue.runNext('local-gpu')
+  } finally {
+    delete job.preparationController
+    delete job.modelPreparation
+  }
+}
+
 export async function runNext(queue, targetLane) {
-  if (queue.disposed || queue.staging || queue.paused || queue.pending.length === 0) return
+  if (queue.disposed || queue.staging || queue.paused || queue.suppressDispatch || queue.pending.length === 0) return
   queue.cascadeDependencies()
   for (const lane of targetLane ? [targetLane] : Object.keys(LANE_CONCURRENCY)) {
+    if (lane === 'local-gpu' && queue.options.prepareLocalGpuModel) {
+      scheduleLocalGpuPreparations(queue)
+    }
     const active = queue.runningByLane.get(lane)
     while (active.size < LANE_CONCURRENCY[lane] && !queue.paused && !queue.disposed) {
       const session = queue.options.getSessionForLane?.(lane) ?? queue.primarySession
       const job = pickNext(queue.pending, lane, { jobs: queue.jobs, affinityBatching: queue.affinityBatching,
-        session: session.snapshot?.(), previous: queue.previousByLane.get(lane) })
+        session: session.snapshot?.(), previous: queue.previousByLane.get(lane),
+        isLocalModelReady: lane === 'local-gpu' && queue.options.prepareLocalGpuModel
+          ? candidate => isLocalGpuJobReady(queue, candidate)
+          : null })
       if (!job) break
       queue.dropFromPending(job)
       active.add(job)
@@ -172,7 +294,10 @@ export async function executeJob(queue, job) {
 export async function runJob(queue, job) {
   let startedAt = null
   try {
-    if (laneOf(job) === 'remote-gpu' && queue.releasingAutoSession) await queue.releasingAutoSession
+    if (laneOf(job) === 'remote-gpu') {
+      if (queue.releasingAutoSession) await queue.releasingAutoSession
+      if (queue.startingSession) await queue.startingSession
+    }
     if (job.cancelRequested) throw new JobCancelled()
 
     if (WORKSHOP_TOOLS.includes(job.tool) && job.execution === 'local') {
@@ -248,6 +373,16 @@ export async function runJob(queue, job) {
       // 商业生图 API 走无状态 HTTPS 请求：无需唤醒或打断后台正在运行的 Colab / Kaggle GPU 会话。
       job.sessionState = 'ready'
     } else {
+      const startTrackedSession = async (presetId, opts) => {
+        if (queue.startingSession) await queue.startingSession
+        if (job.cancelRequested) throw new JobCancelled()
+        const startPromise = Promise.resolve(queue.session.start(presetId, opts))
+        const tracked = startPromise.catch(() => {}).finally(() => {
+          if (queue.startingSession === tracked) queue.startingSession = null
+        })
+        queue.startingSession = tracked
+        await startPromise
+      }
       if (queue.session.isReady) {
         // 队列串行执行；只有当前任务已结束、轮到新任务时才按它入队时的来源换源。
         const activeProvider = queue.session.snapshot()?.provider
@@ -255,7 +390,7 @@ export async function runJob(queue, job) {
           queue.log.info(`session_provider_switch jobId=${job.id} from=${activeProvider} to=${desiredProvider}`)
           job.status = 'waiting-session'
           job.stage = '准备远端会话'
-          await queue.session.start(job.presetId, {
+          await startTrackedSession(job.presetId, {
             initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
             provider: job.provider,
             variantId: job.variantId,
@@ -284,7 +419,7 @@ export async function runJob(queue, job) {
             )
           }
           if (job.autoStart) {
-            await queue.session.start(job.presetId, {
+            await startTrackedSession(job.presetId, {
               initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
               provider: job.provider,
               variantId: job.variantId,
@@ -590,6 +725,8 @@ export function taskPayload(queue, job, preset, index, reference = null, referen
   if (params.hiresFix && typeof params.hiresFix === 'object') {
     payload.hiresFix = { ...params.hiresFix }
   }
+  // M3 轨道 A：云端 Diffusers 默认开启白盒像素级词归因（显存保护由 Worker 按分辨率自动降级关闭）。
+  payload.returnAttribution = true
   // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
   if (resultMode === 'binary') payload.result_mode = 'binary'
   return payload
@@ -838,6 +975,11 @@ export async function generate(queue, job) {
   const referencePayload = await queue.resolveReferencePayload(job)
   // 原生参考图同理：整批 count 共用一个 referenceImages 数组（读盘 + base64 只做一次）。
   const referenceImagesPayload = await queue.resolveReferenceImagesPayload(job)
+  // ControlNet 控制图：支持从历史作品的 control.png 路径回读 base64，整批复用一次。
+  if (job.control && !job.control.imageB64) {
+    const resolvedControl = await loadControlPayload(queue.ctx, job.control, { jobId: job.id, log: queue.log })
+    if (resolvedControl?.image_b64) job.control.imageB64 = resolvedControl.image_b64
+  }
   // 进入远端调用即给出 0/N 的结构化进度，客户端不用等第一次轮询才有进度数据。
   job.progress = { done: 0, total }
   // 协议 v2：能力协商通过才请求二进制产物；旧 daemon 自动回退 inline（行为不变）。
@@ -963,6 +1105,7 @@ export async function generate(queue, job) {
 
     const videoPreset = presetById(job.presetId)
     const firstFrameB64 = referenceImagesPayload?.[0]?.image_b64 || referencePayload?.image_b64 || null
+    const lastFrameB64 = referenceImagesPayload?.[1]?.image_b64 || null
     const batchPlan = queue.queueStats?.()?.batchPlan
     const preencodePrompts = Array.isArray(batchPlan?.preencodePrompts)
       ? batchPlan.preencodePrompts
@@ -974,6 +1117,14 @@ export async function generate(queue, job) {
           }))
       : []
 
+    const checkpointsPayload =
+      params.checkpoints && (params.checkpoints.highNoise || params.checkpoints.lowNoise)
+        ? {
+            ...(params.checkpoints.highNoise ? { high_noise: params.checkpoints.highNoise } : {}),
+            ...(params.checkpoints.lowNoise ? { low_noise: params.checkpoints.lowNoise } : {}),
+          }
+        : null
+
     const payload = {
       tool: 'video',
       modelId: job.presetId,
@@ -981,7 +1132,9 @@ export async function generate(queue, job) {
       jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
       prompt: params.prompt,
       negativePrompt: params.negativePrompt || '',
-      ...(firstFrameB64 ? { reference: { image_b64: firstFrameB64 } } : {}),
+      ...(firstFrameB64
+        ? { reference: { image_b64: firstFrameB64, ...(lastFrameB64 ? { last_image_b64: lastFrameB64 } : {}) } }
+        : {}),
       ...(videoPreset?.pipeline?.videoAssets ? { pipeline: { videoAssets: videoPreset.pipeline.videoAssets } } : {}),
       video: {
         model: job.presetId,
@@ -996,6 +1149,7 @@ export async function generate(queue, job) {
           high_noise: Array.isArray(params.loras?.highNoise) ? params.loras.highNoise : [],
           low_noise: Array.isArray(params.loras?.lowNoise) ? params.loras.lowNoise : [],
         },
+        ...(checkpointsPayload ? { checkpoints: checkpointsPayload } : {}),
         privacy_mode: params.privacyMode === true,
         ...(preencodePrompts.length > 0 ? { preencode_prompts: preencodePrompts } : {}),
       },

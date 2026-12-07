@@ -51,6 +51,7 @@ export class JobQueue extends QueueControls {
     this.runningByLane = new Map(Object.keys(LANE_CONCURRENCY).map(lane => [lane, new Set()]))
     this.previousByLane = new Map()
     this.paused = false
+    this.suppressDispatch = false
     this.affinityBatching = true
     this.autoStopOnIdle = options.autoStopOnIdle === true
     this.idleAutoStopMs = clampIdleAutoStopMs(options.idleAutoStopMs)
@@ -62,6 +63,8 @@ export class JobQueue extends QueueControls {
     // 取消最后一个等待启动的任务后，后台回收自动拉起的会话；后续任务必须等它
     // 收尾后再启动，避免新旧两轮实例的 teardown / start 交叉。
     this.releasingAutoSession = null
+    // 跟踪在途的远端 session.start()，避免取消 waiting-session 立即释放槽位后与下一任务并发启动冲突。
+    this.startingSession = null
     // waitFor 的等待者：jobId → Set<唤醒函数>。注册在任务进入终态前完成，
     // 唤醒由 runNext 的收尾路径与 dispose() 统一触发（不再按固定间隔轮询）。
     this.waiters = new Map()
@@ -94,11 +97,19 @@ export class JobQueue extends QueueControls {
   }
 
   get lastFinished() {
-    for (let index = this.jobs.length - 1; index >= 0; index -= 1) {
+    let latest = null
+    let latestTime = -1
+    for (let index = 0; index < this.jobs.length; index += 1) {
       const job = this.jobs[index]
-      if (TERMINAL_STATUS.has(job.status)) return this.publicView(job)
+      if (!TERMINAL_STATUS.has(job.status)) continue
+      const ts = job.finishedAt ? Date.parse(job.finishedAt) : NaN
+      const score = Number.isFinite(ts) ? ts : 0
+      if (!latest || score >= latestTime) {
+        latest = job
+        latestTime = score
+      }
     }
-    return null
+    return latest ? this.publicView(latest) : null
   }
 
   setAutoStopOnIdle(enabled, idleTimeoutSec) {
@@ -133,8 +144,10 @@ export class JobQueue extends QueueControls {
         },
       })
     }
-    const hasActive = Boolean(this.running) || this.pending.length > 0
-    if (hasActive || this.paused) {
+    const hasRemoteActive =
+      this.runningByLane.get('remote-gpu').size > 0 ||
+      this.pending.some((job) => laneOf(job) === 'remote-gpu')
+    if (hasRemoteActive || this.paused) {
       this.idleWatchdog.markBusy()
     } else {
       this.idleWatchdog.markIdle()

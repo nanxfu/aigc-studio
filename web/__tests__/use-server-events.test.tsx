@@ -62,4 +62,32 @@ describe('useServerEvents', () => {
 
     unmount()
   })
+
+  it('schedules only a single reconnect on non-OK HTTP responses (no try/finally double timer)', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi.fn().mockResolvedValue(new Response('unavailable', { status: 503 }))
+      globalThis.fetch = fetchMock
+
+      const states: boolean[] = []
+      const { unmount } = render(
+        <SseProbe onEvent={() => {}} onConnectionChange={(c) => states.push(c)} />,
+      )
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      // 首次退避 1000ms 后应只触发 1 次重连，而不是 2 次
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+
+      // 第二次退避 2000ms 后应为第 3 次调用（严格线性单链，无指数级分叉）
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

@@ -103,17 +103,20 @@ export class QueueControls {
       if (typeof enabled !== 'boolean') return invalid('enabled 必须是布尔值')
       this.setAutoStopOnIdle?.(enabled, idleTimeoutSec)
     } else if (action === 'cancel-pending') {
-      const paused = this.paused
-      this.paused = true
-      for (const job of [...this.pending]) this.cancel(job.id)
-      this.paused = paused
+      const prevSuppress = this.suppressDispatch
+      this.suppressDispatch = true
+      try {
+        for (const job of [...this.pending]) this.cancel(job.id)
+      } finally {
+        this.suppressDispatch = prevSuppress
+      }
     } else if (action === 'retry-failed') {
       const jobs = this.jobs.filter(job => job.status === 'failed' && !this.jobs.some(next => next.retryOf === job.id))
-      const paused = this.paused
-      this.paused = true
+      const prevSuppress = this.suppressDispatch
+      this.suppressDispatch = true
       let results
       try { results = jobs.map(job => this.retry(job.id)) }
-      finally { this.paused = paused }
+      finally { this.suppressDispatch = prevSuppress }
       this.changed()
       void this.runNext()
       return { ok: true, jobs: results.filter(result => result.ok).map(result => result.job), rejected: results.filter(result => !result.ok), queue: this.queueStats() }
@@ -142,7 +145,7 @@ export class QueueControls {
     return { ok: true, job: this.publicView(job), queue: this.queueStats() }
   }
 
-  retry(id, { remainingOnly = true } = {}) {
+  buildRetryRequest(id, { remainingOnly = true } = {}) {
     const original = this.jobs.find(job => job.id === id)
     if (!original) return { ok: false, code: 'not_found', message: '任务不存在' }
     if (!['failed', 'cancelled'].includes(original.status)) return invalid('只能重试失败或取消的任务')
@@ -157,7 +160,19 @@ export class QueueControls {
       if (Number.isFinite(request.seed) && request.seed >= 0) request.seed = (request.seed + kept) % LIMITS.seed.max
     }
     request.retryOf = id
-    return this.submit(request)
+    return { ok: true, request }
+  }
+
+  retry(id, options = {}) {
+    const prepared = this.buildRetryRequest(id, options)
+    if (!prepared.ok) return prepared
+    return this.submit(prepared.request)
+  }
+
+  async retryPrepared(id, options = {}, meta = {}) {
+    const prepared = this.buildRetryRequest(id, options)
+    if (!prepared.ok) return prepared
+    return this.submitPrepared(prepared.request, meta)
   }
 
   recovery({ action } = {}) {
@@ -225,14 +240,16 @@ export class QueueControls {
     const jobs = this.jobs.filter(job => job.groupId === groupId && groupId)
     if (!jobs.length) return { ok: false, code: 'not_found', message: '任务组不存在' }
     if (!['cancel', 'retry-failed'].includes(action)) return invalid('未知任务组操作')
-    const paused = this.paused
-    this.paused = true
+    const prevSuppress = this.suppressDispatch
+    this.suppressDispatch = true
     let results
     try {
       results = action === 'cancel'
         ? jobs.filter(job => !TERMINAL_STATUS.has(job.status)).map(job => this.cancel(job.id))
-        : jobs.filter(job => job.status === 'failed').map(job => this.retry(job.id))
-    } finally { this.paused = paused }
+        : jobs
+            .filter(job => job.status === 'failed' && !this.jobs.some(next => next.retryOf === job.id))
+            .map(job => this.retry(job.id))
+    } finally { this.suppressDispatch = prevSuppress }
     this.changed()
     void this.runNext()
     return { ok: true, jobs: results.filter(result => result.ok).map(result => result.job), rejected: results.filter(result => !result.ok), queue: this.queueStats() }

@@ -2,6 +2,23 @@
 
 ## 未发布
 
+### 工作台状态管理重构与任务调度/持久化/SSE 加固（2026-12-08）
+
+- **表单上下文唯一收口层与跨任务串参根治**：新增 `web/logic/formReconcile.js`，将模型/算力切换、作品回填、草稿恢复与在途任务回看的参数不变量（`styleLora` 硬冲突清理、`control` / `hiresFix` 裁剪、视频双专家 `videoLoras` / `videoCheckpoints` 家族过滤、固定步数采样对齐）统一收口到 `reconcileFormForContext()`；新增 `jobParamsToFormPatch()` 取代 `reviewJob` 的手写局部字段拼接（修复 `negativePrompt`、`seed: -1` 与跨模型 LoRA 残留）。同步加固 `rerollOverrides` / `retryOverrides` / `degradedRerollOverrides`（显式写入 `lora` / `hiresFix` / `control` / `references` 阻断左栏表单穿透）及 `useImageTool` 跨模型继承校验。
+- **单一 Zustand 表单 Store 与版本化持久化**：`web/stores/useFormStore.ts` 接入工作台作为 `form / cleanBaseline / origin / workFormDrafts / blankDraft / previousBlankDrafts` 的唯一事实来源（新增 `hydrateSession` / `commitSession` / `updateForm` / `snapshotSession`），从 `web/studio/hooks/useStudioForm.js` 移除 6 组并行 `useState + useRef` 镜像与 `pendingCleanBaselineRef`（净减 216 行）；5 处分散的本地存储读写统一收口到 `web/studio/sessionSnapshot.js`（引入 `schemaVersion: 2` 并向后兼容 v1 快照）。
+- **队列调度、持久化与 SSE 同步加固**：
+  - `web/hooks/useServerEvents.ts` 修复非 200 响应在 `try`/`finally` 重复触发 `scheduleReconnect()` 导致的重连风暴；
+  - `server/jobs/store.js` 修复 `BLOB_KEYS` 落盘剥离 `data:` 前缀及误伤文件路径字符串的问题，并持久化 `retryKept`；
+  - `server/jobs/queue.js` 与 `server/jobs/dispatcher.js` 新增 `startingSession` 串行守卫消除取消 `waiting-session` 与在途 `session.start()` 的并发竞态、`lastFinished` 改为按 `finishedAt` 取最新终态任务、`syncIdleAutoStop()` 仅按 `remote-gpu` 通道判定忙碌、本机模型准备成功/失败按 `modelKey` 同步收敛同模型排队任务防雪崩重试；
+  - `server/jobs/controls.js`、`server/routes/jobs.js` 与 `server/jobs/retention.js` 新增 `retryPrepared()` 走运行时方案校验、补齐 `groupAction('retry-failed')` 去重、批量操作改用 `suppressDispatch` 防 `paused` 闪烁、`trim()` 保护失败待重试任务的上游依赖。
+- 验证：`npm run test:client`（15 文件 / 81 用例）、`node test/queue-hardening.mjs`（4/4）、`node test/jobs-upgrade.mjs`（18/18）、`node test/model-preparation.mjs`（8/8）、`node test/check-phase3-cloud-video.mjs`（5/5）、`node test/game-styles.mjs`（3/3）、`node test/studio-transition.mjs`（12/12）、`node test/lora-loop.mjs`、`npm run lint`、`npm run build:web` 全部通过。
+
+### Wan 2.2 纯原版档位收口（24 步）与视频线 Blackwell (cu128) 支持（2026-12-08）
+
+- **Round 7 肌肉 LoRA 同源对照与 `quality` 档定版**：在 Vast.ai RTX 4090（实例 `64628909`）挂载 `[Wan2.2] Muscle slider` High-Noise LoRA（`scale=0.85`，400 层 `RuntimeLoraHook` 生效）实测 81 帧三档对比：`fast`（8 步双蒸馏，热推 ~171s）动作偏克制（`stepMotion=11.08`）、`balanced`（8+4 混合，`301.74 s`）动作活跃、`native_24`（24 步纯原版，`649.74 s`）综合观感最佳。据此将 `worker/inference/video_native.py` 的 `quality` 档由 40 步（~16 分钟）收口为实用 **24 步纯原版（High 12 + Low 12，`CFG=3.5`，零蒸馏）**，并同步更新 `web/dict/{zh,en}.js` 的 4090 实测耗时与成本预期（~11 分钟 · `~$0.08`/条）。
+- **视频线升级 `cu128` 并按画像放开 Blackwell（`sm_120`）**：`worker/deploy/Dockerfile.video` 基础镜像升级至 `pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime`（过滤 `requirements-gpu.txt` 中 `cu124` torch/torchvision 行以保留 `2.7.1+cu128`），`tools/check-worker-image.py` 扩展支持视频镜像独立 `cu128` 断言；`server/providers/vast-host-selector.js` 仅为 `video-wan22` / `video-ltx25` 画像放开 `maxComputeCap: 1200`（支持 RTX 5090 / RTX PRO 6000），2D/3D 画像继续保持 `900` 守住 `cu124` 兼容边界。
+- 验证：`npm run worker:check`、`npm run lint:py`、`npm run typecheck:py`、`npm run test:worker`（902/902）、`node test/vast-host-selector.mjs`（9/9）、`npm run check:fast`（10/10）全部通过。
+
 ### 本机模型磁盘对账与档位选择稳定性修复（2026-12-08）
 
 - **磁盘就绪模型无阻塞对账**：`server/local-gpu/setup.js` 在 `ensure()` 进入等待队列前新增 `reconcileReady()`，磁盘已有完整校验通过的权重但尚未登记进 `local-gpu.json` 时直接写入登记并放行，不再排队等待或抢占队列中其他模型的下载任务，也不覆写 `defaultPreset`/`defaultVariantId`。
