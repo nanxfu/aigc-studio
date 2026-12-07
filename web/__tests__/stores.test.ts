@@ -32,6 +32,25 @@ describe('web/stores (5 domain Zustand stores)', () => {
     expect(after.styleLora?.id).toBe('pixel-art')
   })
 
+  it('useFormStore atomically hydrates and commits session slices without stale mirrors', () => {
+    useFormStore.getState().hydrateSession({
+      form: { ...useFormStore.getState().form, prompt: 'initial', presetId: 'sdxl-lightning' },
+      cleanBaseline: '{"prompt":"initial"}',
+      origin: { path: 'outputs/1.png', prompt: 'initial', patch: {} },
+    })
+    expect(useFormStore.getState().form.prompt).toBe('initial')
+    expect(useFormStore.getState().origin?.path).toBe('outputs/1.png')
+
+    useFormStore.getState().commitSession({
+      form: { ...useFormStore.getState().form, prompt: 'updated' },
+      origin: null,
+    })
+    const snap = useFormStore.getState().snapshotSession()
+    expect(snap.form.prompt).toBe('updated')
+    expect(snap.origin).toBeNull()
+    expect(snap.cleanBaseline).toBe('{"prompt":"initial"}')
+  })
+
   it('useDraftStore tracks active drafts and recallTarget', () => {
     const store = useDraftStore.getState()
     store.openDraft(

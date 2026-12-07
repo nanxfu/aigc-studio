@@ -6,6 +6,7 @@
 import { concatVideosRequest } from '../../api/core.ts'
 import { importImageFile } from '../../api/resources.ts'
 import { formatText } from '../../logic/format.js'
+import { jobParamsToFormPatch } from '../../logic/formReconcile.js'
 import { isBareImportOf, iteratePatch, previewRecallOf } from '../../logic/generate.js'
 import { importPrecheckOf } from '../../logic/import.js'
 
@@ -219,14 +220,8 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
       const isSameActiveJob = !isTerminal && library.workspaceMode === 'new_draft' && library.newDraftJobId === job.id
       if (isSameActiveJob && !form.dirty && !form.draftEditing) return true
       if (form.dirty || form.draftEditing) form.parkDraft()
-      const targetPreset = presets.find((item) => item && item.id === (job.presetId || params.presetId)) || null
-      const patch: Record<string, unknown> = { prompt: params.prompt }
-      if (typeof params.negative === 'string') patch.negative = params.negative
-      if (Number.isFinite(Number(params.width))) patch.width = Number(params.width)
-      if (Number.isFinite(Number(params.height))) patch.height = Number(params.height)
-      if (Number.isFinite(Number(params.steps))) patch.steps = Number(params.steps)
-      if (Number.isFinite(Number(params.cfg))) patch.cfg = Number(params.cfg)
-      if (params.seed !== undefined && params.seed !== null) patch.seed = String(params.seed)
+      const { patch, targetPreset } = jobParamsToFormPatch(job, presets)
+      if (!patch) return false
       form.applyJobRecall(patch, targetPreset)
       if (isTerminal) {
         library.focusDraft()

@@ -28,6 +28,13 @@ import { negativePromptActive } from '../../shared/models-guide.js'
 
 import { hintOf } from './preset.js'
 import { controlFingerprintOf } from './control.js'
+import {
+  emptyVideoCheckpoints,
+  emptyVideoLoras,
+  hasVideoCheckpoints,
+  hasVideoLoras,
+  isHardIncompatibleStyleLora,
+} from './formReconcile.js'
 import { negativeLayersPatch, normalizeNegativeLayers } from './prompt.js'
 import { referenceFingerprintOf } from './reference.js'
 import { normalizeHiresFix } from '../../shared/hires-fix.js'
@@ -83,6 +90,12 @@ export function formSnapshotOf(form) {
         lowNoise: Array.isArray(input.videoLoras.lowNoise) ? input.videoLoras.lowNoise : [],
       })
     : ''
+  snapshot.videoCheckpoints = input.videoCheckpoints && typeof input.videoCheckpoints === 'object'
+    ? JSON.stringify({
+        highNoise: textOf(input.videoCheckpoints.highNoise),
+        lowNoise: textOf(input.videoCheckpoints.lowNoise),
+      })
+    : ''
   // 原生参考图槽（Phase C2）：挂载 / 移除都算未提交修改，只比较有序路径指纹。
   snapshot.references = referenceFingerprintOf(input.references)
   snapshot.control = controlFingerprintOf(input.control)
@@ -93,7 +106,7 @@ export function formSnapshotOf(form) {
   return JSON.stringify(snapshot)
 }
 
-/** 独立判断游戏风格 LoRA（含 Wan 2.2 双专家槽）是否相对干净基准发生变化。 */
+/** 独立判断游戏风格 LoRA（含 Wan 2.2 双专家槽与自定义视频底模覆盖）是否相对干净基准发生变化。 */
 export function styleLoraChangedOf(form, baseline) {
   if (typeof baseline !== 'string' || baseline === '') return false
   try {
@@ -102,6 +115,7 @@ export function styleLoraChangedOf(form, baseline) {
     return (
       textOf(current.styleLora) !== textOf(base.styleLora)
       || textOf(current.videoLoras) !== textOf(base.videoLoras)
+      || textOf(current.videoCheckpoints) !== textOf(base.videoCheckpoints)
     )
   } catch {
     return false
@@ -206,14 +220,26 @@ export function newCreationPatch(form, preset) {
     model: negativeActive ? hintOf(active) : '',
     user: '',
   })
+  const dropLockedStyle = Boolean(
+    input.styleLocked === true &&
+      input.styleLora &&
+      active &&
+      isHardIncompatibleStyleLora(input.styleLora, active, '', input.variantId),
+  )
   return {
     prompt: '',
     seed: '',
     references: [],
     control: null,
     hiresFix: null,
-    // 未锁定风格时随「新建创作」清空；显式锁定时跨新建创作保留，方便同一游戏项目连续产图。
-    ...(input.styleLocked !== true && input.styleLora ? { styleLora: null } : {}),
+    ...(hasVideoLoras(input.videoLoras) ? { videoLoras: emptyVideoLoras() } : {}),
+    ...(hasVideoCheckpoints(input.videoCheckpoints) ? { videoCheckpoints: emptyVideoCheckpoints() } : {}),
+    // 未锁定风格时随「新建创作」清空；显式锁定时仅在与当前预设兼容的情况下跨新建保留。
+    ...(dropLockedStyle
+      ? { styleLora: null, styleLocked: false }
+      : input.styleLocked !== true && input.styleLora
+        ? { styleLora: null }
+        : {}),
     ...negativeLayersPatch(layers),
   }
 }

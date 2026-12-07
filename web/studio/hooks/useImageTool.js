@@ -27,6 +27,7 @@ import React from 'react'
 import { LIMITS, OUTPAINT, OUTPAINT_ENGINE, UPSCALE } from '../../../shared/contract.js'
 import { negativePromptActive } from '../../../shared/models-guide.js'
 import { styleLoraCompatibility } from '../../../shared/game-styles.js'
+import { isHardIncompatibleStyleLora } from '../../logic/formReconcile.js'
 import { activeQualityModeOf, modeSwitchPatch, variantRequestOf } from '../../../shared/variants.js'
 
 import { saveLocalUpscale as saveLocalUpscaleRequest, submitGenerate } from '../../api/resources.js'
@@ -465,6 +466,13 @@ export function useImageTool({
     const outpaintPatch = tool.id === 'outpaint' && nextPreset.id === OUTPAINT_ENGINE.presetId
       ? modeSwitchPatch(nextPreset, 'fast', inherited, provider)
       : {}
+    const nextVariantId = sameBase ? inherited.variantId || '' : variantRequestOf(nextPreset, '')
+    const inheritedLora =
+      tool.id === 'outpaint' || !inherited.styleLora
+        ? null
+        : isHardIncompatibleStyleLora(inherited.styleLora, nextPreset, provider, nextVariantId)
+          ? null
+          : inherited.styleLora
     setDraft({
       toolId: tool.id,
       target,
@@ -473,8 +481,8 @@ export function useImageTool({
       strength,
       strengthAuto,
       presetId: nextPreset.id,
-      variantId: sameBase ? inherited.variantId || '' : variantRequestOf(nextPreset, ''),
-      styleLora: tool.id === 'outpaint' ? null : inherited.styleLora || null,
+      variantId: nextVariantId,
+      styleLora: inheritedLora,
       steps: sameBase ? inherited.steps ?? null : null,
       cfg: sameBase ? inherited.cfg ?? null : null,
       ...outpaintPatch,

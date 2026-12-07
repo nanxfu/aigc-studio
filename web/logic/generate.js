@@ -37,7 +37,19 @@ import {
 } from './preset.js'
 import { negativeForSubmit } from './prompt.js'
 import { referenceCapabilityOf, referencePathsOf } from './reference.js'
-import { controlBodyOf, controlFeatureEnabled, supportsControlNetOf } from './control.js'
+import {
+  controlBodyOf,
+  controlFeatureEnabled,
+  controlStateFromMeta,
+  supportsControlNetOf,
+} from './control.js'
+import {
+  emptyVideoCheckpoints,
+  emptyVideoLoras,
+  hasVideoCheckpoints,
+  hasVideoLoras,
+  isHardIncompatibleStyleLora,
+} from './formReconcile.js'
 
 /**
  * 表单里的参考图 → 可提交的工作区相对路径。
@@ -59,6 +71,7 @@ export function referencePathOf(form) {
  *   显式 false 时提交体 `negativePrompt` 恒为空串（含覆盖项里的负向词）
  * @param {boolean} [options.maskActive] `supportsInpaint()` 的结果；显式 false 时
  *   不提交 `reference.mask`（当前模型不支持局部重绘，蒙版保留在表单里）
+ * @param {boolean} [options.loraActive] `supportsStyleLora()` 的结果；显式 false 时不提交 `lora`
  * @param {object} [options.overrides] 显式覆盖项（对话输入 / 生成变体 / 重试）
  * @returns {object} POST /generate（路径由 shared/contract.js 提供）的请求体
  */
@@ -116,6 +129,27 @@ export function buildGenerateBody(form, options = {}) {
       const lowNoise = Array.isArray(videoLoras.lowNoise) ? videoLoras.lowNoise.filter(Boolean) : []
       if (highNoise.length > 0 || lowNoise.length > 0) {
         body.loras = { highNoise, lowNoise }
+      }
+    }
+    const videoCheckpoints =
+      input.videoCheckpoints && typeof input.videoCheckpoints === 'object' ? input.videoCheckpoints : null
+    if (videoCheckpoints) {
+      const parseCkpt = (raw) => {
+        if (typeof raw === 'string') {
+          const trimmed = raw.trim()
+          if (!trimmed) return null
+          return /^https?:\/\//i.test(trimmed) ? { url: trimmed } : { path: trimmed }
+        }
+        if (raw && typeof raw === 'object' && (raw.path || raw.url || raw.repo)) return raw
+        return null
+      }
+      const hiCkpt = parseCkpt(videoCheckpoints.highNoise)
+      const loCkpt = parseCkpt(videoCheckpoints.lowNoise)
+      if (hiCkpt || loCkpt) {
+        body.checkpoints = {
+          ...(hiCkpt ? { highNoise: hiCkpt } : {}),
+          ...(loCkpt ? { lowNoise: loCkpt } : {}),
+        }
       }
     }
   }
@@ -389,6 +423,27 @@ function recallOf(entry, presets) {
   const duration = finiteNumber(params && params.duration)
   const resolution = params && typeof params.resolution === 'string' ? params.resolution : ''
   const ratio = params && typeof params.ratio === 'string' ? params.ratio : ''
+  const videoMode = params && typeof params.videoMode === 'string' ? params.videoMode.trim() : ''
+  const videoLoras =
+    params && params.loras && typeof params.loras === 'object'
+      ? {
+          highNoise: Array.isArray(params.loras.highNoise) ? params.loras.highNoise.filter(Boolean) : [],
+          lowNoise: Array.isArray(params.loras.lowNoise) ? params.loras.lowNoise.filter(Boolean) : [],
+        }
+      : null
+  const videoCheckpoints =
+    params && params.checkpoints && typeof params.checkpoints === 'object'
+      ? {
+          highNoise:
+            typeof params.checkpoints.highNoise === 'string'
+              ? params.checkpoints.highNoise.trim()
+              : String(params.checkpoints.highNoise?.url || params.checkpoints.highNoise?.path || '').trim(),
+          lowNoise:
+            typeof params.checkpoints.lowNoise === 'string'
+              ? params.checkpoints.lowNoise.trim()
+              : String(params.checkpoints.lowNoise?.url || params.checkpoints.lowNoise?.path || '').trim(),
+        }
+      : null
   const mediaType = item?.mediaType === 'video' || params?.mediaType === 'video' ? 'video' : ''
   // 无档位记录的旧作品来自基础权重，不能借用当前表单的质量底座。
   const variantId = item && typeof item.variantId === 'string' && item.variantId.trim()
@@ -397,6 +452,10 @@ function recallOf(entry, presets) {
   const loraNorm = normalizeLoraSpec(params && params.lora)
   const lora = loraNorm.ok ? loraNorm.value : null
   const hiresFix = normalizeHiresFix(params?.hiresFix || item?.hiresFix)
+  const rawControl = item?.control || params?.control || null
+  const control = controlFeatureEnabled() && (!preset || supportsControlNetOf(preset))
+    ? controlStateFromMeta(rawControl, preset)
+    : null
   return {
     image,
     item,
@@ -416,8 +475,12 @@ function recallOf(entry, presets) {
     duration,
     resolution,
     ratio,
+    videoMode,
+    videoLoras,
+    videoCheckpoints,
     mediaType,
     hiresFix,
+    control,
   }
 }
 
@@ -711,7 +774,17 @@ function degradedIteratePatch(entry, form, presets) {
     patch.height = normalized.height
   }
   Object.assign(patch, fallbackTuningOf(preset))
-  if (Object.keys(patch).length > 0) patch.seed = ''
+  if (Object.keys(patch).length > 0) {
+    patch.seed = ''
+    patch.control = null
+    patch.hiresFix = null
+    if (form?.styleLora && (form.styleLocked !== true || (preset && isHardIncompatibleStyleLora(form.styleLora, preset, '', form.variantId)))) {
+      patch.styleLora = null
+      if (form.styleLocked === true) patch.styleLocked = false
+    }
+    if (hasVideoLoras(form?.videoLoras)) patch.videoLoras = emptyVideoLoras()
+    if (hasVideoCheckpoints(form?.videoCheckpoints)) patch.videoCheckpoints = emptyVideoCheckpoints()
+  }
   return patch
 }
 
@@ -721,8 +794,16 @@ function degradedRerollOverrides(entry, presets, fallbackPreset) {
   if (!item) return null
   const prompt = recallPromptOfFallbackItem(item)
   if (!prompt) return null
-  // 降级重绘不继承左栏当前的参考图槽，显式置空 references 避免意外混入无关参考图。
-  const overrides = { prompt, seed: -1, count: 1, references: [] }
+  // 降级重绘不继承左栏当前的参考图槽 / LoRA / ControlNet / HiresFix，显式置空防串参。
+  const overrides = {
+    prompt,
+    seed: -1,
+    count: 1,
+    references: [],
+    control: null,
+    lora: null,
+    hiresFix: null,
+  }
   const params = item.params && typeof item.params === 'object' ? item.params : null
   if (params && typeof params.negativePrompt === 'string') overrides.negativePrompt = params.negativePrompt
   const size = fallbackSizeOf(entry)
@@ -788,22 +869,22 @@ export function iteratePatch(entry, form, presets, items) {
   if (recall.duration !== null) patch.duration = recall.duration
   if (recall.resolution) patch.resolution = recall.resolution
   if (recall.ratio) patch.ratio = recall.ratio
+  if (recall.videoMode) patch.videoMode = recall.videoMode
   if (recall.hiresFix || form?.hiresFix) patch.hiresFix = recall.hiresFix
-  if (recall.presetId) {
-    const target = presetOf(presets, recall.presetId)
-    if (target) patch.mediaType = target.mediaType === 'video' ? 'video' : 'image'
+  const targetPreset = recall.presetId ? presetOf(presets, recall.presetId) : null
+  if (targetPreset) {
+    patch.mediaType = targetPreset.mediaType === 'video' ? 'video' : 'image'
   }
   if (recall.mediaType === 'video' || recall.duration !== null || recall.resolution) patch.mediaType = 'video'
   if ((recall.width !== null || recall.height !== null) && patch.mediaType !== 'video') {
-    const target = recall.presetId ? presetOf(presets, recall.presetId) : null
-    if (target?.sizeVariants && recall.requestedWidth !== null && recall.requestedHeight !== null) {
+    if (targetPreset?.sizeVariants && recall.requestedWidth !== null && recall.requestedHeight !== null) {
       patch.width = recall.requestedWidth
       patch.height = recall.requestedHeight
     } else {
       const normalized = normalizeGenerationSize(
-        recall.requestedWidth ?? recall.width ?? form?.width ?? target?.size,
-        recall.requestedHeight ?? recall.height ?? form?.height ?? target?.size,
-        target || {},
+        recall.requestedWidth ?? recall.width ?? form?.width ?? targetPreset?.size,
+        recall.requestedHeight ?? recall.height ?? form?.height ?? targetPreset?.size,
+        targetPreset || {},
         { hiresFix: Boolean(recall.hiresFix) },
       )
       patch.width = normalized.width
@@ -812,8 +893,30 @@ export function iteratePatch(entry, form, presets, items) {
   }
   if (recall.lora) {
     patch.styleLora = recall.lora
-  } else if (form && form.styleLora && form.styleLocked !== true) {
-    patch.styleLora = null
+  } else if (form && form.styleLora) {
+    const lockedIncompatible =
+      form.styleLocked === true &&
+      Boolean(targetPreset) &&
+      isHardIncompatibleStyleLora(form.styleLora, targetPreset, '', patch.variantId || form.variantId)
+    if (form.styleLocked !== true || lockedIncompatible) {
+      patch.styleLora = null
+      if (lockedIncompatible) patch.styleLocked = false
+    }
+  }
+  if (recall.videoLoras && hasVideoLoras(recall.videoLoras)) {
+    patch.videoLoras = recall.videoLoras
+  } else if (hasVideoLoras(form?.videoLoras)) {
+    patch.videoLoras = emptyVideoLoras()
+  }
+  if (recall.videoCheckpoints && hasVideoCheckpoints(recall.videoCheckpoints)) {
+    patch.videoCheckpoints = recall.videoCheckpoints
+  } else if (hasVideoCheckpoints(form?.videoCheckpoints)) {
+    patch.videoCheckpoints = emptyVideoCheckpoints()
+  }
+  if (recall.control) {
+    patch.control = recall.control
+  } else if (Object.keys(patch).length > 0) {
+    patch.control = null
   }
   if (Object.keys(patch).length > 0) {
     if (!Object.prototype.hasOwnProperty.call(patch, 'seed')) patch.seed = ''
@@ -851,7 +954,7 @@ export function rerollOverrides(entry, presets, items, fallbackPreset) {
   // 明确按作品自身是否带 referenceSources 写入 references（纯文生图作品写 []），
   // 防止左栏当前挂着的参考图槽在点击任意旧作品「重新生成」时串入请求或误触发模型拦截。
   const references = referencePathsOf((item && item.referenceSources) || (itemParams && itemParams.referenceSources))
-  const overrides = { prompt, seed: -1, count: 1, references }
+  const overrides = { prompt, seed: -1, count: 1, references, control: recall.control || null }
   if (recall.negative !== null) overrides.negativePrompt = recall.negative
   if (recall.requestedWidth !== null || recall.width !== null) overrides.width = recall.requestedWidth ?? recall.width
   if (recall.requestedHeight !== null || recall.height !== null) overrides.height = recall.requestedHeight ?? recall.height
@@ -882,8 +985,9 @@ export function rerollOverrides(entry, presets, items, fallbackPreset) {
     const requested = variantRequestOf(target, recall.variantId)
     if (requested === recall.variantId) overrides.variantId = requested
   }
-  if (recall.lora) overrides.lora = recall.lora
-  if (recall.hiresFix) overrides.hiresFix = recall.hiresFix
+  // 显式写入 lora / hiresFix（无则 null），防止 buildGenerateBody 回落串入左栏当前表单的挂载项。
+  overrides.lora = recall.lora || null
+  overrides.hiresFix = recall.hiresFix || null
   return overrides
 }
 
@@ -921,16 +1025,16 @@ export function retryOverrides(source) {
   if (typeof params.resolution === 'string' && params.resolution) overrides.resolution = params.resolution
   if (typeof params.ratio === 'string' && params.ratio) overrides.ratio = params.ratio
   if (typeof params.negativePrompt === 'string') overrides.negativePrompt = params.negativePrompt
-  // 参考图来源按「任务参数 referenceSources → 提交体 references」的顺序取，空数组不写字段。
+  // 参考图来源按「任务参数 referenceSources → 提交体 references」的顺序取；显式写入 [] 防左栏串参。
   const references = referencePathsOf(params.referenceSources || params.references)
-  if (references.length > 0) overrides.references = references
+  overrides.references = references
   const presetId = holder.presetId || params.presetId || ''
   if (presetId) overrides.presetId = presetId
   const variantId = holder.variantId || params.variantId || (presetId ? 'full' : '')
   if (typeof variantId === 'string' && variantId.trim()) overrides.variantId = variantId.trim()
   const loraNorm = normalizeLoraSpec(params.lora)
-  if (loraNorm.ok && loraNorm.value) overrides.lora = loraNorm.value
-  const hiresFix = normalizeHiresFix(params.hiresFix)
-  if (hiresFix) overrides.hiresFix = hiresFix
+  overrides.lora = loraNorm.ok && loraNorm.value ? loraNorm.value : null
+  overrides.hiresFix = normalizeHiresFix(params.hiresFix)
+  overrides.control = controlStateFromMeta(holder.control || params.control) || null
   return overrides
 }
