@@ -78,6 +78,25 @@ class TestQuantAccel(unittest.TestCase):
         self.assertFalse(plan.vae_tiling)
         self.assertIn("cache:disabled_for_distilled_or_low_steps", plan.reasons)
 
+    def test_balanced_high_noise_10_steps_allows_magcache(self) -> None:
+        caps = quant_accel.probe_accel_capabilities(
+            gpu_cc=(8, 9),
+            vram_mb=24082,
+            module_probe=lambda _name: False,
+        )
+        plan = quant_accel.resolve_video_plan(
+            {
+                "stepCache": "magcache",
+                "distilled": False,
+                "steps": 10,
+                "hasActionLora": True,
+            },
+            capabilities=caps,
+        )
+        self.assertEqual(plan.step_cache, "magcache")
+        self.assertEqual(plan.magcache_retention_ratio, 0.2)
+        self.assertIn("magcache:action_lora_lock_first_20pct", plan.reasons)
+
     def test_gguf_preferred_when_gguf_file_declared(self) -> None:
         caps = quant_accel.probe_accel_capabilities(
             gpu_cc=(8, 6),
@@ -94,11 +113,15 @@ class TestQuantAccel(unittest.TestCase):
         calls: list[str] = []
 
         class FakeTransformer:
+            def __init__(self, tag: str) -> None:
+                self.tag = tag
+
             def set_attention_backend(self, name: str) -> None:
-                calls.append(f"attn:{name}")
+                calls.append(f"{self.tag}:{name}")
 
         class FakePipe:
-            transformer = FakeTransformer()
+            transformer = FakeTransformer("attn")
+            transformer_2 = FakeTransformer("attn2")
 
             def enable_vae_tiling(self) -> None:
                 calls.append("vae_tiling")
@@ -120,7 +143,10 @@ class TestQuantAccel(unittest.TestCase):
             reasons=(),
         )
         quant_accel.apply_video_runtime_opts(FakePipe(), plan, log=lambda _msg: None)
-        self.assertEqual(calls, ["attn:sage", "vae_tiling", "vae_slicing", "cpu_offload"])
+        self.assertEqual(
+            calls,
+            ["attn:sage", "attn2:sage", "vae_tiling", "vae_slicing", "cpu_offload"],
+        )
 
     def test_high_resolution_vae_tiling_is_area_gated_and_idempotent(self) -> None:
         calls: list[str] = []

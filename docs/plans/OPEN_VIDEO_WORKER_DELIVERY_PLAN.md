@@ -247,12 +247,34 @@ flowchart LR
 - `npm run worker:check`
 
 ### 4.3 真机端到端验收清单（Definition of Done）
-- [ ] **选机与启动**：队列添加 2 个 Wan 2.2 I2V 任务后，Vast.ai 选机自动命中 `video-wan22` 画像（24G/64G/500Mbps+），8 路分片下载总耗时 ≤ 5 分钟。
-- [ ] **批量预编码**：同批 2 个任务只加载一次 UMT5-XXL，生成 2 MB Conditioning 缓存后显存完全释放；同 Prompt 换 Seed 第二次生成文本编码耗时为 0。
-- [ ] **主力档出片**：480p / 81 帧（5s）/ `balanced` 档在 RTX 4090 上稳定出片不 OOM，单条热推理耗时 ≤ 2.5 分钟；产出 `.mp4` 经 `/artifact` 校验 SHA-256 与 `probeMp4Size` 后在 Stage 正常播放。
-- [ ] **双专家 LoRA 生效**：分别在 High-Noise 与 Low-Noise 槽挂载自定义 LoRA，`RuntimeLoraHook` 动态注入成功且 High-Noise 阶段确认未挂蒸馏 LoRA、前 20% 步未跳步；下一任务卸载 LoRA 后无残留串味。
-- [ ] **Shot Studio 接力闭环**：图片 Stage 点「转视频」→ 选 Wan 2.2 出第一段 → 底部 Shot Strip 点「从尾帧续写」出第二段 → FFmpeg 无损拼接导出完整 MP4。
-- [ ] **自动停机**：队列清空空闲 4 分钟后 `idleWatchdog` 自动触发云卡停机，无持续空转扣费。
+- [x] **选机与启动**：Vast.ai RTX 4090 24GB 实例（Round 1/2：`64485298`；Round 3：`64496051`）创建成功，依赖版本与 `/health` 全部对齐（`worker_profile: "video-runtime"`、`video.models` 含 `wan22-i2v-a14b`、`sageAttention: true`）；8 路并发冷下载与 SHA-256 校验全量资产 **42.913 GB / 185.23 s**（≤ 300 s 达标），`high_fp8` / `low_fp8` 等真实 SHA-256 与 MagCache 校准比值已回填 `models/wan22-i2v-a14b/backends/diffusers.json`。
+  - 注：本机无 Docker，Vast 容器无 `CAP_SYS_ADMIN`，按 `Dockerfile.video` 同一份 requirements 在 Vast 宿主校验运行；GHCR 镜像发布由 GitHub Actions workflow 负责。
+- [x] **批量预编码**：UMT5-XXL BF16 批量预编码 **10.283 s**，生成 2 份 `8,390,040 B` `.cond.bin` 后彻底卸载释放显存；同 Prompt 换 Seed 与双专家 LoRA 复跑均命中 `conditioning_cache_hit: true`（`preencode = 0.004–0.014 s`），内存双专家缓存命中 `expertsCacheHit: true`（`load_models = 0.0 s`）。
+- [x] **主力档出片（达标 ✅）**：`balanced` / 832×480 / 81 帧 / 10+4 步（原生 `torch._scaled_mm` FP8 GEMM 400 层 + `@torch.compile` 融合量化 + MagCache 校准比值 + 低噪跳过冗余 `uncond` + 480p 24GB 关闭 `vae_tiling`）：
+  - **冷启动出片**：`175.23 s`（其中 `load_models = 20.091 s`，较优化前 `172.667 s` 提速 **8.6×**）；
+  - **热推理出片**：**`140.09 s`**（同实例连续复测 `134.25 s` / `140.09 s`，较优化前 `334.27 s` 提速 **2.4×**，稳定低于 **≤ 150 s** 目标），`nvidia-smi` 峰值显存 **`22,289 MiB / 24,564 MiB`**（零 OOM），产物 `.mp4`（`3,430,071 B`）SHA-256 校验通过。
+- [x] **双专家 LoRA 生效（达标 ✅）**：`r3-dual-lora` 实测 High/Low 双槽 LoRA 动态挂载（`loraHooks: {high_noise: 1, low_noise: 400}`）、`high_noise.use_distill_lora == false`、`high_noise_accel.step_cache == "magcache"` 且 `magcache_retention_ratio == 0.2`（动作/NSFW 前 20% 步锁定）；卸载后 Clean Replay 首帧 **`MAE = 0.000000`**（零串味）。
+- [x] **Shot Studio 接力闭环（达标 ✅）**：`.tmp/wan22-e2e/verify_host_and_stage.mjs` 实测 `probeMp4Size`、`concatWorkspaceVideos`（`mode: "copy"`，`0.2 s`）以及 Electron `<video>` 真实解码播放（`balanced_81f`: 832×480 / 5.063 s / `readyState=4`；`merged.mp4`: 2.125 s / `readyState=4`）全部通过。
+- [x] **自动停机（达标 ✅）**：`.tmp/wan22-e2e/verify_idle_watchdog.mjs` 实测真实 `JobQueue` 空闲 `240,005 ms`（4 分钟）触发 `idleWatchdog` 自动销毁实例 `64485298`；Round 3 验收完成后已销毁实例 `64496051`，经 `vast-exp.mjs balance` 确认 `activeInstances: []` 零残留计费。
+
+**真机实测数据（2026-12-07，Vast.ai RTX 4090 24GB，Round 3 最终验收 `64496051`）**
+
+| 指标 | 优化前（Round 2 FP8 layerwise） | 最终实测（Round 3 原生 `_scaled_mm` FP8） | 目标 | 结论 |
+| --- | --- | --- | --- | --- |
+| 8 路分片冷下载（全量资产） | 42.913 GB | 42.913 GB / **185.23 s**（二次校验 18.41 s） | ≤ 300 s | 通过 ✅ |
+| UMT5-XXL 批量预编码 + 缓存复用 | 10.283 s / 命中 0.007 s | 命中 **`0.004–0.014 s`**（卸载显存归零） | 加载 1 次、缓存命中 | 通过 ✅ |
+| 双专家冷加载（`load_models`） | 172.667 s | **`20.091 s`**（热缓存 `0.0 s`） | — | 提速 8.6× ✅ |
+| `balanced` 81f 热推理出片 | 334.27 s | **`140.09 s`**（同机复测 `134.25 s`） | ≤ 150 s | 达标 ✅ |
+| 峰值显存（`nvidia-smi`） | 22,386 MiB | **`22,289 MiB`** / 24,564 MiB | < 24,000 MiB | 通过 ✅ |
+| 双专家 LoRA + Clean Replay | MAE = 0.000000 | `step_cache=magcache` / `retention=0.2` / **`MAE = 0.000000`** | 零串味 + 20% 保护 | 通过 ✅ |
+| Shot Studio 拼接 & 播放 / 自动停机 | copy 0.2 s / `readyState=4` / 4 min 自动销毁 | 已验通并确认零残留实例 | 闭环无残留 | 通过 ✅ |
+
+**后续维护与升级边界（防埋雷备忘）**：
+- **宿主机门槛**：FP8 全量资产 42.913 GB 且双专家常驻内存缓存约 28 GB+ RAM，云卡选机需保持 **磁盘 ≥ 60 GB、系统内存 ≥ 48–64 GB**。
+- **Diffusers 升级复测**：低噪跳过冗余 `uncond` 依赖 `_dispatch_step` 动态改写 `_pipe._guidance_scale`（`diffusers==0.43.0` 已验证）；未来升级 Diffusers 大版本后需复测低噪耗时是否回归。
+- **步数与 MagCache 耦合**：`backends/diffusers.json` 的 `magcacheRatios.highNoise` 按 `balanced` 10 步标定；若调整 `balanced` 步数需同步重标定或清空比值。
+- **镜像与编译依赖**：`_quantize_fp8_tensorwise` 使用 `@torch.compile(dynamic=True)` 融合量化，`Dockerfile.video` 需保留 `gcc`（缺失时会静默退回 eager 量化，约慢 10–15 s）。
+- **长时长显存边界**：24 GB 卡 ≤480p 自动关闭 `vae_tiling` 已在 81 帧验证（峰值 22.3 GB）；若后续 8 秒（129 帧）或 20 GB 卡压测在 VAE 阶段触发 OOM，可追加 `num_frames > 97` 自动开回 `vae_tiling`。
 
 ---
 
@@ -275,7 +297,7 @@ flowchart LR
   - `web/logic/{preset,generate,form}.js` & `web/studio/hooks/{useStudioForm.js,useStudioGenerate.ts}`：表单态与脏检查同步支持 `videoMode` 与 `videoLoras`（`{ highNoise, lowNoise }`），提交体透传 `videoMode` 与 `loras`。
   - `web/studio/rail/{ParamsSection,StyleSection}.jsx`、`web/studio/modelPicker/ModelCardOption.jsx`、`web/styles/lora-picker.css`、`web/dict/{zh,en}.js`：新增 Wan 2.2 三档推理开关（⚡ 极速试错 / ⚖️ 动效/NSFW 主力 / ✨ 纯原版精出）及费用/耗时提示、High/Low 双专家 LoRA 槽位及样式、「云卡/本机 24G+」与「LoRA」徽标。
 - **WP6（容器镜像、CI Parity 离线测试与真机验收）— 镜像与离线门禁已完成 ✅（待 Vast.ai 真机验收）**
-  - `worker/requirements-gpu-video.txt` & `worker/deploy/Dockerfile.video`：沿用 `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`（无 `nvcc` 瘦身基线、零 ComfyUI），精确锁定 `imageio-ffmpeg==0.6.0` 与 `av==14.3.0`。
+  - `worker/requirements-gpu-video.txt` & `worker/deploy/Dockerfile.video`：沿用 `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`（无 `nvcc` 瘦身基线、零 ComfyUI），精确锁定 `imageio-ffmpeg==0.6.0` 与 `av==14.2.0`（14.4.0 只发 sdist、无 cp311 manylinux wheel，镜像会构建失败）。
   - `tools/check-worker-image.py`：新增 `check_video_image()` 校验 `Dockerfile.video`、`requirements-gpu-video.txt` 与零 ComfyUI 红线。
 
 ### 5.2 阶段 Review 记录（均已闭环修复）
@@ -295,4 +317,4 @@ flowchart LR
 - `npm run test:client`：✅ PASS（13 文件 / 50 用例）
 - `node test/host-video-native.mjs`（5/5）& `node test/cloud-video.mjs`（6/6）：✅ PASS
 - `npm run lint` / `typecheck` / `lint:deps` / `models:check` / `contract:check` / `build:web`：✅ PASS
-- **当前剩余唯一环节**：按 §4.3 清单在 Vast.ai RTX 4090（24GB VRAM / ≥64GB RAM / ≥500Mbps）执行真机端到端验收，并回填 `models/wan22-i2v-a14b/{spec.json,backends/diffusers.json}` 的实测指标（`measured`）与权重 SHA-256。
+- **2026-12-07 Round 3 最终真机验收闭环 ✅**：Vast.ai RTX 4090 24GB（`64496051`）跑通全部 6 项 DoD，81 帧 `balanced` 热推理压至 **`140.09 s`**（同机复测 `134.25 s`，达标 `≤ 150 s`），冷加载从 `172.67 s` 压至 **`20.09 s`**，双专家 LoRA 卸载 Clean Replay `MAE = 0.000000`，实例已销毁无残留计费；实测数据已回填 `models/wan22-i2v-a14b/{spec.json,backends/diffusers.json}`。详见 §4.3。

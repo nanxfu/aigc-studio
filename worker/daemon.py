@@ -909,6 +909,14 @@ def _take_ram_cached_pipeline(base_key: str):  # noqa: ANN202
     return _take_ram_cached_pipeline_impl(STATE, STATE_LOCK, base_key)
 
 
+def _release_video_backends_if_loaded() -> None:
+    if "worker.inference.video_runner" in sys.modules:
+        try:
+            sys.modules["worker.inference.video_runner"].VIDEO_BACKENDS.unload_all()
+        except Exception:
+            pass
+
+
 def release_pipeline() -> None:
     with STATE_LOCK:
         active, _spec, _base, _adapter = _clear_active_pipeline_locked()
@@ -2543,6 +2551,7 @@ def execute_job(job: Job) -> None:
             _finish_job(job, JOB_STATUS_DONE)
             return
         if job.tool in WORKSHOP_TOOLS:
+            _release_video_backends_if_loaded()
             # 资产工坊 GPU 后处理（remove-bg / pbr）：独立执行分支，不加载扩散 pipeline。
             # 模型加载 / 推理 / 显存释放在 run_workshop_job 内部完成（含异常），这里只收结果。
             results = run_workshop_job(job)
@@ -2562,6 +2571,7 @@ def execute_job(job: Job) -> None:
             _finish_job(job, JOB_STATUS_DONE)
             return
         if job.tool == MESH3D_TOOL:
+            _release_video_backends_if_loaded()
             # 图生 3D：不加载扩散 pipeline，失败归因沿用 GPU_OP_TOOLS。
             results = run_mesh3d_job(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
@@ -2647,6 +2657,7 @@ def execute_job(job: Job) -> None:
                 f"[gen] control {control_mode_label} 解码完成："
                 f"{source[0]}x{source[1]} → {control_image.size[0]}x{control_image.size[1]}"
             )
+        _release_video_backends_if_loaded()
         pipe, load_seconds = ensure_pipeline(job.pipeline)
         JOB_STORE.record_loaded(job, load_seconds)
         _record_job_resources(job)

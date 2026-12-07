@@ -81,9 +81,11 @@ class DaemonConfig:
     work_dir: str = ""
     # 会合落盘（Colab）：daemon 就绪后把地址写到这里，Host 经 Jupyter Contents 读取。
     endpoint_file: str = ""
-    # 运行时档位：普通 2D runtime 或独立的 3D devel 容器。
+    # 运行时档位：普通 2D runtime / 3D devel 容器 / 开源视频镜像（Dockerfile.video）。
     worker_profile: str = "runtime"
 
+
+WORKER_PROFILES = frozenset({"runtime", "3d-devel", "video-runtime"})
 
 # 单例：启动期由 load_config() 原地填充，之后只读（见模块头第 1 条）。
 CONFIG = DaemonConfig()
@@ -236,7 +238,10 @@ def build_config(cfg: dict) -> DaemonConfig:
     config.work_dir = str(cfg.get("work_dir") or "")
     config.endpoint_file = str(cfg.get("endpoint_file") or "")
     profile = str(cfg.get("worker_profile") or os.environ.get("AIGC_WORKER_PROFILE") or "runtime").strip().lower()
-    config.worker_profile = profile if profile in {"runtime", "3d-devel"} else "runtime"
+    # video-runtime 必须留在白名单里：Dockerfile.video 用它声明开源视频镜像，
+    # 一旦被静默降级成 runtime，/health.capabilities 仍会报 video，但 profile 与实际
+    # 镜像不一致，Host 的容量/镜像提示会误导排障。
+    config.worker_profile = profile if profile in WORKER_PROFILES else "runtime"
     # Colab 的工作盘是 /content，而 Kernel 的 cwd 是 /：显式切换，避免相对路径写到根目录。
     if config.work_dir:
         if os.path.isdir(config.work_dir):

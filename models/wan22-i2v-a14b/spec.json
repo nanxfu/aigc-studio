@@ -84,9 +84,9 @@
     "defaultRatio": "16:9"
   },
   "measured": {
-    "peakVramMb": null,
-    "loadSeconds": null,
-    "steadySeconds": null,
-    "downloadGb": 21.5
+    "peakVramMb": 22289,
+    "loadSeconds": 20.1,
+    "steadySeconds": 140.1,
+    "downloadGb": 42.913
   }
 }

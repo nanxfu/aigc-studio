@@ -50,6 +50,8 @@ class RuntimeLoraHook:
 
     def __init__(self, adapters: list[LoraAdapterSpec] | None = None) -> None:
         self.adapters: list[LoraAdapterSpec] = list(adapters or [])
+        # 按 (adapter_idx, device_obj, dtype_obj, eff) 缓存已搬上目标设备的低秩矩阵与缩放后权重。
+        self._device_cache: dict[tuple[int, Any, Any, float], tuple[Any, Any]] = {}
 
     def set_scale(self, name: str, scale: float) -> bool:
         updated = False
@@ -76,15 +78,37 @@ class RuntimeLoraHook:
             return output
         x = inputs[0]
         delta_total = None
-        for adapter in self.adapters:
+        x_dev = getattr(x, "device", None)
+        x_dtype = getattr(x, "dtype", None)
+        for idx, adapter in enumerate(self.adapters):
             eff = adapter.effective_scale
             if eff == 0.0:
                 continue
-            delta = _compute_low_rank_delta(x, adapter.lora_down, adapter.lora_up, eff)
+            down = adapter.lora_down
+            up = adapter.lora_up
+            if x_dev is not None and x_dtype is not None and hasattr(down, "to") and hasattr(up, "to"):
+                cache_key = (idx, x_dev, x_dtype, eff)
+                cached = self._device_cache.get(cache_key)
+                if cached is None:
+                    down = down.to(device=x_dev, dtype=x_dtype).contiguous()
+                    up_scaled = (up.to(device=x_dev, dtype=x_dtype) * eff).contiguous()
+                    self._device_cache[cache_key] = (down, up_scaled)
+                else:
+                    down, up_scaled = cached
+                delta = _compute_low_rank_delta_fast(x, down, up_scaled)
+            else:
+                delta = _compute_low_rank_delta(x, down, up, eff)
             delta_total = delta if delta_total is None else delta_total + delta
         if delta_total is None:
             return output
         return output + delta_total
+
+
+def _compute_low_rank_delta_fast(x: Any, down: Any, up_scaled: Any) -> Any:
+    """使用 F.linear 直接计算 `x @ down^T @ up_scaled^T`（零 transpose/逐元素乘法开销）。"""
+    import torch.nn.functional as F
+
+    return F.linear(F.linear(x, down), up_scaled)
 
 
 def _compute_low_rank_delta(x: Any, lora_down: Any, lora_up: Any, scale: float) -> Any:

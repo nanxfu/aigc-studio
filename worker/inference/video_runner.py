@@ -157,6 +157,12 @@ def run_video_job(
         )
     finally:
         try:
-            backend.unload()
+            # 连续视频任务保留常驻 CPU RAM 的专家缓存，只释放显存与活动 LoRA hook；
+            # 切回生图 / 3D / 工坊任务时再由 daemon 调用 unload_all() 腾出系统内存。
+            release_vram = getattr(backend, "release_vram", None)
+            if callable(release_vram):
+                release_vram()
+            else:
+                backend.unload()
         finally:
             release_memory_fn()

@@ -31,6 +31,7 @@ class BuildConfigTest(DaemonUnitTest):
 
     def test_worker_profile_is_allowlisted(self) -> None:
         self.assertEqual(d._build_config({"worker_profile": "3d-devel"}).worker_profile, "3d-devel")
+        self.assertEqual(d._build_config({"worker_profile": "video-runtime"}).worker_profile, "video-runtime")
         self.assertEqual(d._build_config({"worker_profile": "unknown"}).worker_profile, "runtime")
 
     def test_set_embedded_config_is_the_injection_hook(self) -> None:

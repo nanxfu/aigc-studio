@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import shutil
 import hashlib
 import http.server
 import importlib.util
 import io
+import sys
 import socketserver
 import tempfile
 import threading
@@ -16,20 +18,44 @@ from types import SimpleNamespace
 from unittest import mock
 
 from worker.errors import LoadError, RequestError
+from worker.inference import video_wan22 as video_wan22_module
 from worker.inference.video_runner import VideoBackendRegistry, run_video_job
 from worker.inference.video_wan22 import (
+    DEFAULT_WAN22_ASSETS,
+    OFFLOAD_MODES,
     Wan22VideoBackend,
+    _enable_magcache,
+    _load_fp8_scaled_state_dict,
+    _select_wan22_weight_format,
     download_file_chunked,
+    encode_frames_to_mp4_bytes,
     parse_lora_state_dict,
 )
+from worker.inference.video_native import (
+    LoraAdapterSpec,
+    attach_runtime_lora_hooks,
+    detach_runtime_lora_hooks,
+)
+from worker.inference.quant_accel import VideoAccelPlan
 from worker.jobs.artifacts import MEDIA_TYPE_MP4, artifact_file, cleanup_job_artifacts, materialize_results
 from worker.transport.validator import (
     VIDEO_TOOL,
+    VIDEO_OFFLOAD_MODES,
     parse_video_reference,
     validate_video_spec,
 )
 
 HAS_PIL = importlib.util.find_spec("PIL") is not None
+HAS_DIFFUSERS = importlib.util.find_spec("diffusers") is not None
+HAS_TORCH = importlib.util.find_spec("torch") is not None
+HAS_SAFETENSORS = importlib.util.find_spec("safetensors") is not None
+
+
+class TestVideoContractAlignment(unittest.TestCase):
+    """校验器与后端必须对 offload 枚举用同一套值，否则请求会被静默降级。"""
+
+    def test_offload_modes_match_backend(self) -> None:
+        self.assertEqual(tuple(VIDEO_OFFLOAD_MODES), tuple(OFFLOAD_MODES))
 
 
 def _video_limits(name: str) -> dict:
@@ -52,6 +78,24 @@ def _video_limits(name: str) -> dict:
 
 
 class TestVideoArtifacts(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "需要系统 ffmpeg 才能验证真实封装")
+    def test_encode_frames_reports_ffmpeg_error_instead_of_flush_crash(self) -> None:
+        """回归：ffmpeg 中途退出时必须报出 ffmpeg 的 stderr，而不是 'flush of closed file'。"""
+        from PIL import Image
+
+        good = [Image.new("RGB", (64, 48), color=(10, 20, 30)) for _ in range(3)]
+        out = encode_frames_to_mp4_bytes(good, fps=8, ffmpeg_exe=shutil.which("ffmpeg"))
+        self.assertGreater(len(out), 100)
+        self.assertEqual(out[4:8], b"ftyp")
+
+        # 奇数宽高会让 libx264/yuv420p 拒绝，ffmpeg 会在读完首帧前退出。
+        bad = [Image.new("RGB", (65, 49), color=(0, 0, 0)) for _ in range(3)]
+        with self.assertRaises(LoadError) as caught:
+            encode_frames_to_mp4_bytes(bad, fps=8, ffmpeg_exe=shutil.which("ffmpeg"))
+        message = str(caught.exception)
+        self.assertIn("ffmpeg", message)
+        self.assertNotIn("flush of closed file", message)
+
     def test_video_bytes_materializes_mp4_in_binary_mode(self) -> None:
         raw_mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x01\x02\x03\x04" * 64
         job = SimpleNamespace(job_id="job-video-bin-1", result_mode="binary", artifact_dir=None, results=[])
@@ -99,6 +143,7 @@ class TestVideoValidator(unittest.TestCase):
                     "fps": 16,
                     "num_frames": 81,
                     "privacy_mode": True,
+                    "offload": "none",
                     "loras": {
                         "highNoise": [{"name": "motion_a", "path": "loras/motion_a.safetensors", "scale": 0.9, "nsfw": True}],
                         "lowNoise": [{"name": "detail_b", "url": "https://huggingface.co/foo/bar/resolve/main/detail.safetensors", "scale": 0.6}],
@@ -114,10 +159,13 @@ class TestVideoValidator(unittest.TestCase):
         self.assertEqual(len(pipeline["video"]["loras"]["high_noise"]), 1)
         self.assertEqual(len(pipeline["video"]["loras"]["low_noise"]), 1)
         self.assertEqual(len(pipeline["video"]["preencode_prompts"]), 1)
+        self.assertEqual(pipeline["video"]["offload"], "none")
         self.assertEqual(len(tasks), 1)
         self.assertEqual(tasks[0]["width"], 832)
 
     def test_validate_video_spec_rejects_bad_frames_dims_and_urls(self) -> None:
+        with self.assertRaises(RequestError):
+            validate_video_spec({"prompt": "hi", "video": {"offload": "turbo"}}, limits_for=_video_limits)
         with self.assertRaises(RequestError):
             validate_video_spec({"prompt": "hi", "video": {"num_frames": 80}}, limits_for=_video_limits)
         with self.assertRaises(RequestError):
@@ -314,6 +362,544 @@ class TestVideoRunnerAndWan22Backend(unittest.TestCase):
             )
             self.assertEqual(encode_calls, [2])
             self.assertTrue(out2[0]["execution_report"]["conditioning_cache_hit"])
+
+
+class TestWan22DualExpertSampling(unittest.TestCase):
+    """回归：High/Low 必须由 pipeline 的 boundary 单次采样切换，不能二次调用重加噪。"""
+
+    @unittest.skipUnless(HAS_DIFFUSERS, "需要 diffusers 才能走到真实管线路径")
+    def test_native_path_builds_one_two_expert_pipeline_call(self) -> None:
+        captured: dict = {}
+
+        class _FakePipeline:
+            def __init__(self) -> None:
+                self.config = SimpleNamespace(boundary_ratio=None)
+                self.scheduler = _FakeScheduler()
+                self.moves: list[str] = []
+
+            def to(self, device: str):
+                self.moves.append(device)
+                return self
+
+            def __call__(self, **kwargs):
+                captured["kwargs"] = kwargs
+                return SimpleNamespace(frames=[[object(), object()]])
+
+        class _FakeExpert:
+            def __init__(self) -> None:
+                self.offload_kwargs: dict | None = None
+
+            def enable_group_offload(self, **kwargs) -> None:
+                self.offload_kwargs = kwargs
+
+        experts: list[_FakeExpert] = []
+
+        class _FakeScheduler:
+            class config:  # noqa: N801 - 复刻 diffusers 的 config 对象形态
+                num_train_timesteps = 1000
+
+            def set_timesteps(self, steps: int, device=None) -> None:  # noqa: ANN001
+                # 与 FlowMatchEuler 默认 schedule 同形：从 1000 线性降到接近 0。
+                self.timesteps = [
+                    SimpleNamespace(item=lambda value=1000 * (1 - i / steps): value) for i in range(steps)
+                ]
+
+        class _FakePipelineFactory:
+            @staticmethod
+            def from_pretrained(_repo, **kwargs):
+                captured["from_pretrained"] = kwargs
+                pipe = _FakePipeline()
+                captured["pipe"] = pipe
+                return pipe
+
+        class _FakeTransformerModel:
+            @classmethod
+            def from_single_file(cls, *_args, **_kwargs):
+                expert = _FakeExpert()
+                experts.append(expert)
+                return expert
+
+        torch = SimpleNamespace(bfloat16="bf16", Generator=lambda device: SimpleNamespace(manual_seed=lambda seed: seed), device=lambda name: name)
+        fake_diffusers = SimpleNamespace(
+            GGUFQuantizationConfig=lambda **kwargs: kwargs,
+            WanImageToVideoPipeline=_FakePipelineFactory,
+            WanTransformer3DModel=_FakeTransformerModel,
+        )
+
+        backend = Wan22VideoBackend(cache_root=Path(tempfile.mkdtemp()))
+        job = SimpleNamespace(
+            pipeline={
+                "video": {
+                    "model": "wan22-i2v-a14b",
+                    "width": 832,
+                    "height": 480,
+                    "num_frames": 81,
+                }
+            },
+            reference=None,
+        )
+        with mock.patch.dict(
+            sys.modules,
+            {
+                "torch": torch,
+                "diffusers": fake_diffusers,
+                "PIL": SimpleNamespace(Image=SimpleNamespace(open=lambda *_a, **_k: None)),
+            },
+        ), mock.patch.object(video_wan22_module, "_read_cond_bytes", return_value={"prompt_embeds": "embeds"}), \
+           mock.patch.object(video_wan22_module, "download_file_chunked", side_effect=lambda _url, dest, **_kw: Path(dest)), \
+           mock.patch.object(video_wan22_module, "_free_torch_cuda", lambda: None), \
+           mock.patch.object(video_wan22_module, "apply_video_runtime_opts", lambda *_a, **_kw: None):
+            plan = video_wan22_module.resolve_wan22_split_phase("balanced")
+            accel = VideoAccelPlan(
+                quantization="gguf",
+                attention="sdpa",
+                step_cache="none",
+                vae_tiling=True,
+                vae_slicing=True,
+                t5_cpu_offload=True,
+                model_cpu_offload=False,
+                reasons=(),
+            )
+            out = backend._run_native_diffusers_wan22(
+                job=job,
+                task={"seed": 11},
+                video_cfg={"width": 832, "height": 480, "num_frames": 81},
+                assets={"diffusersRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers"},
+                split_plan=plan,
+                high_accel=accel,
+                low_accel=accel,
+                cond_bytes=b"{}",
+                progress_cb=None,
+                cancel_check=None,
+                log=lambda _m: None,
+            )
+        # 双专家都进了同一个 pipeline，并且只调用一次 __call__。
+        self.assertIn("transformer_2", captured["from_pretrained"])
+        self.assertIs(captured["from_pretrained"]["transformer"], experts[0])
+        self.assertIs(captured["from_pretrained"]["transformer_2"], experts[1])
+        expected_boundary = (1000 - plan.high_noise.steps * 1000 / (plan.high_noise.steps + plan.low_noise.steps)) / 1000
+        self.assertAlmostEqual(captured["pipe"].config.boundary_ratio, expected_boundary, places=4)
+        self.assertIn("cuda", captured["pipe"].moves)
+        kwargs = captured["kwargs"]
+        self.assertEqual(kwargs["num_inference_steps"], plan.high_noise.steps + plan.low_noise.steps)
+        self.assertNotIn("latents", kwargs)
+        self.assertEqual(len(out["frames"]), 2)
+        self.assertEqual(out["phaseSteps"], {"high_noise": plan.high_noise.steps, "low_noise": plan.low_noise.steps})
+
+    @unittest.skipUnless(HAS_DIFFUSERS, "需要 diffusers 才能构造 MagCacheConfig")
+    def test_magcache_is_enabled_with_retention_not_just_attributes(self) -> None:
+        calls: list = []
+
+        class _Expert:
+            def enable_cache(self, config) -> None:  # noqa: ANN001
+                calls.append(config)
+
+        plan = VideoAccelPlan(
+            quantization="gguf",
+            attention="sdpa",
+            step_cache="magcache",
+            vae_tiling=True,
+            vae_slicing=True,
+            t5_cpu_offload=True,
+            model_cpu_offload=True,
+            reasons=(),
+            magcache_retention_ratio=0.2,
+            magcache_threshold=0.12,
+            magcache_ratios=(1.0, 1.1, 0.9),
+        )
+        report, config = _enable_magcache(_Expert(), plan, steps=10, mag_ratios=[1.0], log=lambda _m: None)
+        self.assertTrue(report["enabled"])
+        self.assertEqual(report["mode"], "ratios")
+        self.assertEqual(report["retentionRatio"], 0.2)
+        self.assertEqual(len(calls), 1)
+        self.assertAlmostEqual(config.retention_ratio, 0.2)
+        self.assertAlmostEqual(config.threshold, 0.12)
+
+    @unittest.skipUnless(HAS_DIFFUSERS, "需要 diffusers 才能构造 MagCacheConfig")
+    def test_magcache_missing_ratios_switches_to_calibration(self) -> None:
+        captured: list = []
+
+        class _Expert:
+            def enable_cache(self, config) -> None:  # noqa: ANN001
+                captured.append(config)
+
+        plan = VideoAccelPlan(
+            quantization="gguf",
+            attention="sdpa",
+            step_cache="magcache",
+            vae_tiling=True,
+            vae_slicing=True,
+            t5_cpu_offload=True,
+            model_cpu_offload=True,
+            reasons=(),
+            magcache_retention_ratio=0.2,
+            magcache_threshold=0.12,
+        )
+        report, config = _enable_magcache(_Expert(), plan, steps=10, mag_ratios=[], log=lambda _m: None)
+        self.assertEqual(report["mode"], "calibrate")
+        self.assertTrue(config.calibrate)
+        self.assertIsNone(config.mag_ratios)
+
+
+class TestWan22PathAOptimization(unittest.TestCase):
+    """路径 A：sm_89+ 选 FP8、fp8_scaled 反缩放、layerwise + LoRA 合成与专家内存缓存。"""
+
+    def test_weight_format_selection_prefers_fp8_on_sm89_24gb(self) -> None:
+        caps_4090 = {
+            "vram_mb": 24564,
+            "hardware": {"fp8_tensor_core": True},
+        }
+        self.assertEqual(_select_wan22_weight_format(DEFAULT_WAN22_ASSETS, caps_4090), "fp8")
+
+        caps_3090 = {
+            "vram_mb": 24576,
+            "hardware": {"fp8_tensor_core": False},
+        }
+        self.assertEqual(_select_wan22_weight_format(DEFAULT_WAN22_ASSETS, caps_3090), "gguf")
+
+        caps_16gb = {
+            "vram_mb": 16384,
+            "hardware": {"fp8_tensor_core": True},
+        }
+        self.assertEqual(_select_wan22_weight_format(DEFAULT_WAN22_ASSETS, caps_16gb), "gguf")
+        self.assertEqual(
+            _select_wan22_weight_format(DEFAULT_WAN22_ASSETS, caps_4090, {"quantization": "gguf"}),
+            "gguf",
+        )
+
+    @unittest.skipUnless(HAS_TORCH and HAS_SAFETENSORS, "需要 torch 与 safetensors")
+    def test_load_fp8_scaled_state_dict_dequantizes_and_strips_scales(self) -> None:
+        import torch
+        from safetensors.torch import save_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fp8_path = Path(tmp) / "tiny_fp8_scaled.safetensors"
+            raw_w = torch.tensor([[2.0, -4.0], [1.0, 0.5]], dtype=torch.float8_e4m3fn)
+            save_file(
+                {
+                    "scaled_fp8": torch.tensor([], dtype=torch.float8_e4m3fn),
+                    "blocks.0.self_attn.q.weight": raw_w,
+                    "blocks.0.self_attn.q.scale_weight": torch.tensor(0.25, dtype=torch.float32),
+                    "blocks.0.self_attn.q.scale_input": torch.tensor(0.5, dtype=torch.float32),
+                    "blocks.0.norm1.weight": torch.tensor([1.0, 2.0], dtype=torch.float32),
+                },
+                str(fp8_path),
+            )
+            sd = _load_fp8_scaled_state_dict(fp8_path, compute_dtype=torch.bfloat16)
+            self.assertNotIn("scaled_fp8", sd)
+            self.assertNotIn("blocks.0.self_attn.q.scale_weight", sd)
+            self.assertNotIn("blocks.0.self_attn.q.scale_input", sd)
+            self.assertEqual(sd["blocks.0.self_attn.q.weight"].dtype, torch.bfloat16)
+            self.assertEqual(sd["blocks.0.norm1.weight"].dtype, torch.bfloat16)
+            expected = (raw_w.to(torch.float32) * 0.25).to(torch.bfloat16)
+            self.assertTrue(torch.allclose(sd["blocks.0.self_attn.q.weight"], expected))
+
+    @unittest.skipUnless(HAS_TORCH and HAS_DIFFUSERS, "需要 torch 与 diffusers")
+    def test_layerwise_fp8_composes_cleanly_with_runtime_lora_hook(self) -> None:
+        import torch
+        import torch.nn as nn
+        from diffusers.hooks.layerwise_casting import apply_layerwise_casting
+
+        class _TinyBlock(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.proj = nn.Linear(8, 8, bias=False)
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.proj(x)
+
+        block = _TinyBlock().to(dtype=torch.bfloat16)
+        apply_layerwise_casting(
+            block,
+            storage_dtype=torch.float8_e4m3fn,
+            compute_dtype=torch.bfloat16,
+        )
+        self.assertEqual(block.proj.weight.dtype, torch.float8_e4m3fn)
+
+        x = torch.arange(8, dtype=torch.bfloat16).unsqueeze(0) + 1.0
+        baseline = block(x)
+        spec = LoraAdapterSpec(
+            name="motion",
+            scale=0.5,
+            lora_down=torch.ones((2, 8), dtype=torch.bfloat16),
+            lora_up=torch.ones((8, 2), dtype=torch.bfloat16),
+        )
+        handles = attach_runtime_lora_hooks(block, {"proj": [spec]})
+        with_lora = block(x)
+        self.assertGreater((with_lora - baseline).abs().max().item(), 1.0)
+        self.assertEqual(block.proj.weight.dtype, torch.float8_e4m3fn)
+
+        detach_runtime_lora_hooks(handles)
+        after_detach = block(x)
+        self.assertTrue(torch.equal(after_detach, baseline))
+
+    @unittest.skipUnless(HAS_DIFFUSERS, "需要 diffusers")
+    def test_fp8_model_offload_and_expert_ram_cache_reuse(self) -> None:
+        load_calls: list[str] = []
+        offload_calls: list[str] = []
+        remove_hook_calls: list[str] = []
+
+        class _FakeExpert:
+            def __init__(self, tag: str) -> None:
+                self.tag = tag
+                self.layerwise_args: dict | None = None
+
+            def enable_layerwise_casting(self, **kwargs) -> None:
+                self.layerwise_args = kwargs
+
+        class _FakeScheduler:
+            class config:  # noqa: N801
+                num_train_timesteps = 1000
+
+            def set_timesteps(self, steps: int, device=None) -> None:  # noqa: ANN001
+                self.timesteps = [
+                    SimpleNamespace(item=lambda value=1000 * (1 - i / steps): value) for i in range(steps)
+                ]
+
+        class _FakePipeline:
+            def __init__(self) -> None:
+                self.config = SimpleNamespace(boundary_ratio=None)
+                self.scheduler = _FakeScheduler()
+                self.moves: list[str] = []
+
+            def to(self, device: str):
+                self.moves.append(device)
+                return self
+
+            def remove_all_hooks(self) -> None:
+                remove_hook_calls.append("removed")
+
+            def __call__(self, **_kwargs):
+                return SimpleNamespace(frames=[[object()]])
+
+        class _FakePipelineFactory:
+            @staticmethod
+            def from_pretrained(_repo, **kwargs):
+                return _FakePipeline()
+
+        class _FakeTransformerModel:
+            @classmethod
+            def from_single_file(cls, *_args, **_kwargs):
+                load_calls.append("loaded")
+                return _FakeExpert(f"e{len(load_calls)}")
+
+        torch_stub = SimpleNamespace(
+            bfloat16="bf16",
+            float8_e4m3fn="fp8",
+            Generator=lambda device: SimpleNamespace(manual_seed=lambda seed: seed),
+            device=lambda name: name,
+        )
+        fake_diffusers = SimpleNamespace(
+            GGUFQuantizationConfig=lambda **kwargs: kwargs,
+            WanImageToVideoPipeline=_FakePipelineFactory,
+            WanTransformer3DModel=_FakeTransformerModel,
+        )
+
+        def _fake_apply_opts(_pipe, _plan, *, offload=True, log=None):  # noqa: ANN001
+            offload_calls.append(f"offload={offload}")
+
+        backend = Wan22VideoBackend(cache_root=Path(tempfile.mkdtemp()))
+        job = SimpleNamespace(
+            pipeline={"video": {"model": "wan22-i2v-a14b", "width": 832, "height": 480, "num_frames": 17}},
+            reference=None,
+        )
+        plan = video_wan22_module.resolve_wan22_split_phase("fast")
+        fp8_accel = VideoAccelPlan(
+            quantization="none",
+            attention="sage",
+            step_cache="none",
+            vae_tiling=True,
+            vae_slicing=True,
+            t5_cpu_offload=True,
+            model_cpu_offload=True,
+            reasons=(),
+        )
+        with mock.patch.dict(
+            sys.modules,
+            {
+                "torch": torch_stub,
+                "diffusers": fake_diffusers,
+                "PIL": SimpleNamespace(Image=SimpleNamespace(open=lambda *_a, **_k: None)),
+            },
+        ), mock.patch.object(video_wan22_module, "_read_cond_bytes", return_value={"prompt_embeds": "embeds"}), \
+           mock.patch.object(video_wan22_module, "download_file_chunked", side_effect=lambda _url, dest, **_kw: Path(dest)), \
+           mock.patch.object(video_wan22_module, "load_lora_adapters_from_safetensors", return_value={}), \
+           mock.patch.object(video_wan22_module, "_load_fp8_scaled_state_dict", return_value={"k": "v"}), \
+           mock.patch.object(video_wan22_module, "_free_torch_cuda", lambda: None), \
+           mock.patch.object(video_wan22_module, "apply_video_runtime_opts", _fake_apply_opts):
+            out1 = backend._run_native_diffusers_wan22(
+                job=job,
+                task={"seed": 1},
+                video_cfg={"width": 832, "height": 480, "num_frames": 17},
+                assets=dict(DEFAULT_WAN22_ASSETS),
+                split_plan=plan,
+                high_accel=fp8_accel,
+                low_accel=fp8_accel,
+                cond_bytes=b"{}",
+                progress_cb=None,
+                cancel_check=None,
+                log=lambda _m: None,
+            )
+            out2 = backend._run_native_diffusers_wan22(
+                job=job,
+                task={"seed": 2},
+                video_cfg={"width": 832, "height": 480, "num_frames": 17},
+                assets=dict(DEFAULT_WAN22_ASSETS),
+                split_plan=plan,
+                high_accel=fp8_accel,
+                low_accel=fp8_accel,
+                cond_bytes=b"{}",
+                progress_cb=None,
+                cancel_check=None,
+                log=lambda _m: None,
+            )
+        self.assertEqual(len(load_calls), 2)
+        self.assertEqual(offload_calls, ["offload=True", "offload=True"])
+        self.assertEqual(len(remove_hook_calls), 2)
+        self.assertFalse(out1["expertsCacheHit"])
+        self.assertTrue(out2["expertsCacheHit"])
+        self.assertEqual(out1["weightFormat"], "fp8")
+        self.assertEqual(out1["offload"]["mode"], "model")
+        backend.release_vram()
+        self.assertEqual(len(backend._expert_cache), 1)
+        backend.unload()
+        self.assertEqual(len(backend._expert_cache), 0)
+
+    def test_parse_lora_state_dict_translates_lightx2v_and_kohya_wan_keys(self) -> None:
+        sd = {
+            "diffusion_model.blocks.0.self_attn.q.lora_down.weight": [[1.0, 0.0]],
+            "diffusion_model.blocks.0.self_attn.q.lora_up.weight": [[0.5], [0.5]],
+            "diffusion_model.blocks.0.self_attn.q.alpha": 1.0,
+            "diffusion_model.blocks.0.cross_attn.o.lora_down.weight": [[1.0, 0.0]],
+            "diffusion_model.blocks.0.cross_attn.o.lora_up.weight": [[0.5], [0.5]],
+            "diffusion_model.blocks.0.cross_attn.k_img.lora_down.weight": [[1.0, 0.0]],
+            "diffusion_model.blocks.0.cross_attn.k_img.lora_up.weight": [[0.5], [0.5]],
+            "diffusion_model.blocks.0.ffn.0.lora_down.weight": [[1.0, 0.0]],
+            "diffusion_model.blocks.0.ffn.0.lora_up.weight": [[0.5], [0.5]],
+            "diffusion_model.blocks.0.ffn.2.lora_down.weight": [[1.0, 0.0]],
+            "diffusion_model.blocks.0.ffn.2.lora_up.weight": [[0.5], [0.5]],
+            "lora_unet_blocks_1_cross_attn_v.lora_down.weight": [[1.0, 0.0]],
+            "lora_unet_blocks_1_cross_attn_v.lora_up.weight": [[0.5], [0.5]],
+        }
+        parsed = parse_lora_state_dict(sd, name="lightx2v", scale=1.0)
+        self.assertIn("blocks.0.attn1.to_q", parsed)
+        self.assertIn("blocks.0.attn2.to_out.0", parsed)
+        self.assertIn("blocks.0.attn2.add_k_proj", parsed)
+        self.assertIn("blocks.0.ffn.net.0.proj", parsed)
+        self.assertIn("blocks.0.ffn.net.2", parsed)
+        self.assertIn("blocks.1.attn2.to_v", parsed)
+
+    @unittest.skipUnless(HAS_TORCH, "需要 torch")
+    def test_fp8_scaled_linear_cpu_fallback_and_non_divisible_padding(self) -> None:
+        import torch
+        from worker.inference.video_wan22 import _build_fp8_scaled_linear
+
+        w = torch.tensor([[2.0, -4.0, 1.0, 0.5], [0.5, 1.0, -2.0, 4.0]], dtype=torch.float8_e4m3fn)
+        scale = torch.tensor([0.25], dtype=torch.float32)
+        bias = torch.tensor([0.1, -0.2], dtype=torch.bfloat16)
+        layer = _build_fp8_scaled_linear(w, scale, bias, compute_dtype=torch.bfloat16)
+        x = torch.ones((1, 5, 4), dtype=torch.bfloat16)
+        out = layer(x)
+        expected = torch.nn.functional.linear(x, w.to(torch.bfloat16) * 0.25, bias)
+        self.assertEqual(out.shape, (1, 5, 2))
+        self.assertTrue(torch.allclose(out, expected, atol=1e-2))
+
+    @unittest.skipUnless(HAS_TORCH and HAS_DIFFUSERS, "需要 torch 与 diffusers")
+    def test_collect_magcache_calibration_scans_submodules(self) -> None:
+        import torch.nn as nn
+        from diffusers.hooks import HookRegistry
+        from diffusers.hooks.hooks import ModelHook, StateManager
+        from worker.inference.video_wan22 import _collect_magcache_calibration
+
+        class _CalState:
+            def __init__(self) -> None:
+                self.calibration_ratios = [1.0, 0.95410123]
+
+        class _FakeHook(ModelHook):
+            def __init__(self, manager) -> None:  # noqa: ANN001
+                super().__init__()
+                self.state_manager = manager
+
+        class _ToyModel(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.blocks = nn.ModuleList([nn.Linear(4, 4), nn.Linear(4, 4)])
+
+        model = _ToyModel()
+        manager = StateManager(_CalState)
+        manager.set_context("cond")
+        manager.get_state()
+        reg = HookRegistry.check_if_exists_or_initialize(model.blocks[-1])
+        reg.register_hook(_FakeHook(manager), "mag_cache_block_hook")
+
+        class _Cfg:
+            calibrate = True
+
+        ratios = _collect_magcache_calibration(model, _Cfg())
+        self.assertEqual(ratios, [1.0, 0.954101])
+
+    @unittest.skipUnless(HAS_TORCH, "需要 torch")
+    def test_runtime_lora_hook_fast_f_linear_matches_exact_delta(self) -> None:
+        import torch
+        from worker.inference.video_native import LoraAdapterSpec, RuntimeLoraHook
+
+        x = torch.tensor([[[1.0, 2.0, -1.0]]], dtype=torch.bfloat16)
+        down = torch.tensor([[1.0, 0.5, 0.0], [0.0, 1.0, -1.0]], dtype=torch.float32)
+        up = torch.tensor([[2.0, -1.0], [0.5, 1.5]], dtype=torch.float32)
+        spec = LoraAdapterSpec(name="test", scale=0.5, lora_down=down, lora_up=up, alpha=2.0)
+        hook = RuntimeLoraHook([spec])
+        base = torch.tensor([[[10.0, -4.0]]], dtype=torch.bfloat16)
+        out1 = hook(None, (x,), base)
+        out2 = hook(None, (x,), base)
+        expected = base + torch.nn.functional.linear(
+            torch.nn.functional.linear(x, down.to(torch.bfloat16)),
+            (up.to(torch.bfloat16) * spec.effective_scale),
+        )
+        self.assertTrue(torch.allclose(out1, expected, atol=1e-2))
+        self.assertTrue(torch.allclose(out2, expected, atol=1e-2))
+
+    def test_vae_tiling_skipped_for_480p_on_24gb_and_enabled_for_720p_or_16gb(self) -> None:
+        from worker.inference.video_native import resolve_wan22_split_phase
+        from worker.inference.video_wan22 import Wan22VideoBackend
+
+        backend = Wan22VideoBackend()
+        split = resolve_wan22_split_phase("balanced")
+        caps_24g = {"vram_mb": 24564, "hardware": {"fp8_tensor_core": True, "bf16": True, "sm": 89}}
+        caps_16g = {"vram_mb": 16384, "hardware": {"fp8_tensor_core": True, "bf16": True, "sm": 89}}
+
+        plan_480_24g = backend._build_stage_accel_plan(
+            split.high_noise,
+            negative_prompt="",
+            has_action_or_nsfw_lora=False,
+            capabilities=caps_24g,
+            weight_format="fp8",
+            offload_mode="model",
+            width=832,
+            height=480,
+        )
+        plan_720_24g = backend._build_stage_accel_plan(
+            split.high_noise,
+            negative_prompt="",
+            has_action_or_nsfw_lora=False,
+            capabilities=caps_24g,
+            weight_format="fp8",
+            offload_mode="model",
+            width=1280,
+            height=720,
+        )
+        plan_480_16g = backend._build_stage_accel_plan(
+            split.high_noise,
+            negative_prompt="",
+            has_action_or_nsfw_lora=False,
+            capabilities=caps_16g,
+            weight_format="fp8",
+            offload_mode="model",
+            width=832,
+            height=480,
+        )
+        self.assertFalse(plan_480_24g.vae_tiling)
+        self.assertTrue(plan_720_24g.vae_tiling)
+        self.assertTrue(plan_480_16g.vae_tiling)
 
 
 if __name__ == "__main__":

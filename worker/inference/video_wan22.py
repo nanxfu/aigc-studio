@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,7 +29,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from worker.errors import LoadError, RequestError
 from worker.inference.quant_accel import (
@@ -51,13 +52,14 @@ from worker.inference.video_runner import CancelCheck, ProgressCallback
 DEFAULT_WAN22_ASSETS: dict[str, Any] = {
     "backend": "wan22",
     "diffusersRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
-    "quantFormat": "gguf",
+    "quantFormat": "auto",
     "highNoiseTransformer": {
         "repo": "QuantStack/Wan2.2-I2V-A14B-GGUF",
         "file": "HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf",
         "fp8FallbackRepo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
         "fp8FallbackFile": "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
         "sha256": None,
+        "fp8Sha256": None,
     },
     "lowNoiseTransformer": {
         "repo": "QuantStack/Wan2.2-I2V-A14B-GGUF",
@@ -65,11 +67,18 @@ DEFAULT_WAN22_ASSETS: dict[str, Any] = {
         "fp8FallbackRepo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
         "fp8FallbackFile": "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
         "sha256": None,
+        "fp8Sha256": None,
+    },
+    "magcacheRatios": {
+        "highNoise": None,
+        "lowNoise": None,
     },
     "textEncoder": {
         "repo": "city96/umt5-xxl-encoder-gguf",
         "file": "umt5-xxl-encoder-Q4_K_M.gguf",
         "tokenizerRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "safetensorsRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "safetensorsSubfolder": "text_encoder",
         "sha256": None,
     },
     "vae": {
@@ -95,6 +104,287 @@ DEFAULT_WAN22_ASSETS: dict[str, Any] = {
 
 DEFAULT_CHUNK_BYTES = 64 * 1024 * 1024  # 64 MiB
 DEFAULT_DOWNLOAD_WORKERS = 8
+
+# 调度器时间轴是"训练步数"口径，边界必须按实际 timesteps 反解；这里只放一个
+# 兜底值（scheduler 不可用时才会用到），正常路径用 _boundary_ratio_for_steps()。
+DEFAULT_BOUNDARY_RATIO = 0.9
+# Wan 2.2 的两个专家各 14B；24GB 卡上同时常驻 Q4_K_M 已经需要逐块 offload。
+# 每次向后加载的块数越少峰值越低，但 PCIe 往返越多；2 是 4090 上实测可接受的折中。
+DEFAULT_GROUP_BLOCKS = 2
+# offload 策略：
+#   auto（默认）  — sm_89+ 24GB+ FP8 路径选 model（单专家常驻轮换）；GGUF 路径选 group；
+#   model        — 整专家 CPU/GPU 轮换（enable_model_cpu_offload）：High 跑完换出，Low 换入，
+#                  配合 FP8 layerwise casting 在 4090 上峰值 ~19-20GB，彻底消灭逐块 PCIe 搬运；
+#   group        — GGUF 专家 block-level group offload，逐块反量化；4090 实测峰值 ~11.5GB；
+#   none         — 仅作诊断：GGUF 懒反量化层不逐块搬会报 device 不一致；
+#   sequential   — diffusers 管线级 sequential CPU offload，用于低显存卡排障。
+OFFLOAD_MODES = ("auto", "model", "group", "none", "sequential")
+
+
+def _select_wan22_weight_format(
+    assets: dict[str, Any],
+    capabilities: dict[str, Any],
+    video_cfg: dict[str, Any] | None = None,
+) -> str:
+    """按硬件能力（sm_89+ FP8 Tensor Core 与 20GB+ 显存）选择 Wan 2.2 权重格式（fp8 或 gguf）。"""
+    cfg = video_cfg if isinstance(video_cfg, dict) else {}
+    req = str(cfg.get("quantization") or assets.get("quantFormat") or "auto").strip().lower()
+    if req in ("fp8", "fp8_layerwise", "fp8_scaled"):
+        return "fp8"
+    if req == "gguf":
+        return "gguf"
+
+    hi = assets.get("highNoiseTransformer") or {}
+    lo = assets.get("lowNoiseTransformer") or {}
+    has_fp8_assets = bool(
+        hi.get("fp8FallbackRepo") and hi.get("fp8FallbackFile") and lo.get("fp8FallbackRepo") and lo.get("fp8FallbackFile")
+    )
+    hw = capabilities.get("hardware") if isinstance(capabilities, dict) else {}
+    vram_mb = capabilities.get("vram_mb") if isinstance(capabilities, dict) else None
+    vram_ok = vram_mb is None or int(vram_mb) >= 20_000
+    if has_fp8_assets and bool((hw or {}).get("fp8_tensor_core")) and vram_ok:
+        return "fp8"
+    return "gguf"
+
+
+_COMPILED_FP8_QUANT_FN: Any = None
+_COMPILED_FP8_QUANT_INIT = False
+
+
+def _quantize_fp8_tensorwise_eager(x_2d: Any) -> tuple[Any, Any]:
+    import torch
+
+    amax = x_2d.abs().amax().clamp(min=1e-12)
+    scale_a = (amax.float() / 448.0).reshape(1)
+    inv_scale = (448.0 / amax).to(x_2d.dtype)
+    x_fp8 = (x_2d * inv_scale).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
+    return x_fp8, scale_a
+
+
+def _quantize_fp8_tensorwise(x_2d: Any) -> tuple[Any, Any]:
+    """对 2D 激活张量做逐张量 FP8 量化；CUDA 下优先用 torch.compile 融合减少 HBM 读写。"""
+    global _COMPILED_FP8_QUANT_FN, _COMPILED_FP8_QUANT_INIT
+    if not _COMPILED_FP8_QUANT_INIT:
+        _COMPILED_FP8_QUANT_INIT = True
+        try:
+            import torch
+
+            if x_2d.is_cuda and hasattr(torch, "compile"):
+                _COMPILED_FP8_QUANT_FN = torch.compile(_quantize_fp8_tensorwise_eager, dynamic=True)
+        except Exception:
+            _COMPILED_FP8_QUANT_FN = None
+    if _COMPILED_FP8_QUANT_FN is not None:
+        try:
+            return _COMPILED_FP8_QUANT_FN(x_2d)
+        except Exception:
+            _COMPILED_FP8_QUANT_FN = None
+    return _quantize_fp8_tensorwise_eager(x_2d)
+
+
+def _build_fp8_scaled_linear(weight_fp8: Any, scale_weight: Any, bias: Any, *, compute_dtype: Any) -> Any:
+    """构造基于 Ada/Hopper `torch._scaled_mm` 的原生 FP8 线性层（CPU/无算子时平滑回落 F.linear）。"""
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+
+    class _Fp8ScaledLinear(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.in_features = int(weight_fp8.shape[1])
+            self.out_features = int(weight_fp8.shape[0])
+            self._compute_dtype = compute_dtype
+            self.weight = nn.Parameter(weight_fp8.contiguous(), requires_grad=False)
+            self.register_buffer("scale_weight", scale_weight.to(torch.float32).reshape(1), persistent=True)
+            if bias is not None:
+                self.bias = nn.Parameter(bias.to(compute_dtype), requires_grad=False)
+            else:
+                self.register_parameter("bias", None)
+
+        def forward(self, x: Any) -> Any:
+            if x.dtype == torch.float8_e4m3fn:
+                x = x.to(self._compute_dtype)
+            if (
+                not x.is_cuda
+                or not hasattr(torch, "_scaled_mm")
+                or (self.in_features & 15)
+                or (self.out_features & 15)
+            ):
+                w_deq = self.weight.to(x.dtype) * self.scale_weight.to(x.dtype)
+                b = self.bias.to(x.dtype) if self.bias is not None and self.bias.dtype != x.dtype else self.bias
+                return F.linear(x, w_deq, b)
+
+            orig_shape = x.shape
+            x_2d = x.reshape(-1, self.in_features).contiguous()
+            m = int(x_2d.shape[0])
+            pad_m = (-m) & 15
+            if pad_m:
+                x_2d = F.pad(x_2d, (0, 0, 0, pad_m))
+            x_fp8, scale_a = _quantize_fp8_tensorwise(x_2d)
+            if not x_fp8.is_contiguous():
+                x_fp8 = x_fp8.contiguous()
+            b = self.bias.to(x.dtype) if self.bias is not None and self.bias.dtype != x.dtype else self.bias
+            out = torch._scaled_mm(
+                x_fp8,
+                self.weight.t(),
+                scale_a=scale_a,
+                scale_b=self.scale_weight,
+                out_dtype=x.dtype,
+                bias=b,
+                use_fast_accum=True,
+            )
+            if pad_m:
+                out = out[:m]
+            return out.reshape(*orig_shape[:-1], self.out_features)
+
+    return _Fp8ScaledLinear()
+
+
+def _try_load_fp8_scaled_mm_model(
+    path: str | Path,
+    *,
+    diffusers_repo: str,
+    compute_dtype: Any,
+    log: Callable[[str], None],
+) -> Any | None:
+    """直接以 `float8_e4m3fn` 加载 `fp8_scaled.safetensors` 并挂载 `_scaled_mm` FP8 GEMM。
+
+    避免先在 CPU 反量化成 28.6 GB BF16 再用 LayerwiseCastingHook 转回 FP8 的双倍加载与计算开销。
+    """
+    try:
+        import torch
+        import torch.nn as nn
+        from accelerate import init_empty_weights
+        from accelerate.utils import set_module_tensor_to_device
+        from diffusers import WanTransformer3DModel
+        from diffusers.loaders.single_file_utils import convert_wan_transformer_to_diffusers
+        from diffusers.models.transformers.transformer_wan import WanRotaryPosEmbed
+        from safetensors import safe_open
+    except ImportError:
+        return None
+
+    fp8_dtype = getattr(torch, "float8_e4m3fn", None)
+    if fp8_dtype is None or not hasattr(torch, "_scaled_mm"):
+        return None
+
+    raw_weights: dict[str, Any] = {}
+    scale_dummies: dict[str, Any] = {}
+    with safe_open(str(path), framework="pt", device="cpu") as handle:
+        keys = set(handle.keys())
+        for key in keys:
+            if key == "scaled_fp8" or key.endswith(".scaled_fp8") or key.endswith(".scale_weight") or key.endswith(".scale_input"):
+                continue
+            tensor = handle.get_tensor(key)
+            if key.endswith(".weight"):
+                scale_key = f"{key[:-7]}.scale_weight"
+                if scale_key in keys:
+                    scale = handle.get_tensor(scale_key)
+                    if tensor.dtype == fp8_dtype and scale.numel() == 1:
+                        raw_weights[key] = tensor
+                        scale_dummies[key] = scale.to(torch.float32).reshape(1)
+                        continue
+                    tensor = (tensor.to(torch.float32) * scale.to(torch.float32)).to(compute_dtype)
+                elif tensor.dtype != compute_dtype and tensor.is_floating_point():
+                    tensor = tensor.to(compute_dtype)
+            elif tensor.dtype != compute_dtype and tensor.is_floating_point():
+                tensor = tensor.to(compute_dtype)
+            raw_weights[key] = tensor
+
+    if not scale_dummies:
+        return None
+
+    converted_weights = convert_wan_transformer_to_diffusers(raw_weights)
+    converted_scales = convert_wan_transformer_to_diffusers(scale_dummies)
+    scale_by_module = {
+        k[:-7]: v for k, v in converted_scales.items() if k.endswith(".weight")
+    }
+
+    config = WanTransformer3DModel.load_config(diffusers_repo, subfolder="transformer")
+    with init_empty_weights():
+        model = WanTransformer3DModel.from_config(config)
+
+    valid_keys = {k for k, _ in model.named_parameters()} | {k for k, _ in model.named_buffers()}
+    for param_name, tensor in converted_weights.items():
+        if param_name in valid_keys:
+            set_module_tensor_to_device(model, param_name, "cpu", value=tensor, dtype=tensor.dtype)
+
+    rope = getattr(model, "rope", None)
+    if rope is not None and any(buf.device.type == "meta" for buf in rope.buffers()):
+        model.rope = WanRotaryPosEmbed(rope.attention_head_dim, rope.patch_size, rope.max_seq_len)
+
+    if any(p.device.type == "meta" for p in model.parameters()) or any(b.device.type == "meta" for b in model.buffers()):
+        log("[wan22:fp8] _scaled_mm 装配后仍有 meta 张量，回退标准 single_file 加载")
+        return None
+
+    replaced = 0
+    for mod_name, module in list(model.named_modules()):
+        if not isinstance(module, nn.Linear):
+            continue
+        scale_w = scale_by_module.get(mod_name)
+        can_scaled_mm = (
+            mod_name.startswith("blocks.")
+            and scale_w is not None
+            and module.weight.dtype == fp8_dtype
+            and (module.in_features % 16 == 0)
+            and (module.out_features % 16 == 0)
+        )
+        if can_scaled_mm:
+            parent_path, _, child_attr = mod_name.rpartition(".")
+            parent = model.get_submodule(parent_path) if parent_path else model
+            setattr(
+                parent,
+                child_attr,
+                _build_fp8_scaled_linear(
+                    module.weight.data,
+                    scale_w,
+                    module.bias.data if module.bias is not None else None,
+                    compute_dtype=compute_dtype,
+                ),
+            )
+            replaced += 1
+        elif module.weight.dtype == fp8_dtype:
+            # 非 blocks.*（如 condition_embedder / time_embedder / proj_out）或未对齐层反量化回 BF16，
+            # 既保精度，又避免 TimestepEmbedding 按 linear_1.weight.dtype 把激活强转 Float8_e4m3fn。
+            if scale_w is not None:
+                deq = (module.weight.data.to(torch.float32) * scale_w.to(torch.float32)).to(compute_dtype)
+                module.weight = nn.Parameter(deq, requires_grad=False)
+                if module.bias is not None and module.bias.dtype != compute_dtype:
+                    module.bias = nn.Parameter(module.bias.data.to(compute_dtype), requires_grad=False)
+            else:
+                module.to(compute_dtype)
+
+    if replaced == 0:
+        return None
+    model.eval()
+    log(f"[wan22:fp8] 原生 torch._scaled_mm FP8 GEMM 已挂载 {replaced} 个线性层")
+    return model
+
+
+def _load_fp8_scaled_state_dict(path: str | Path, *, compute_dtype: Any) -> dict[str, Any]:
+    """读取 ComfyUI ``fp8_scaled.safetensors`` 并按 ``scale_weight`` 反缩放为 ``compute_dtype``。"""
+    try:
+        import torch
+        from safetensors import safe_open
+    except ImportError as exc:
+        raise LoadError(f"加载 FP8 权重缺少 torch/safetensors 依赖：{exc}") from exc
+
+    state_dict: dict[str, Any] = {}
+    with safe_open(str(path), framework="pt", device="cpu") as handle:
+        keys = set(handle.keys())
+        for key in keys:
+            if key == "scaled_fp8" or key.endswith(".scaled_fp8") or key.endswith(".scale_weight") or key.endswith(".scale_input"):
+                continue
+            tensor = handle.get_tensor(key)
+            if key.endswith(".weight"):
+                scale_key = f"{key[:-7]}.scale_weight"
+                if scale_key in keys:
+                    scale = handle.get_tensor(scale_key)
+                    tensor = (tensor.to(torch.float32) * scale.to(torch.float32)).to(compute_dtype)
+                elif tensor.dtype != compute_dtype and tensor.is_floating_point():
+                    tensor = tensor.to(compute_dtype)
+            elif tensor.dtype != compute_dtype and tensor.is_floating_point():
+                tensor = tensor.to(compute_dtype)
+            state_dict[key] = tensor
+    return state_dict
 
 
 def _video_cache_root() -> Path:
@@ -324,21 +614,71 @@ def resolve_lora_path(
     raise RequestError("视频 LoRA 缺少有效的 path / url / repo+file")
 
 
+_KOHYA_WAN_BLOCK_RE = re.compile(r"^lora_unet_blocks_(\d+)_(.+)$")
+
+
+def _to_diffusers_wan_module_path(module_path: str) -> str:
+    """将 ComfyUI / LightX2V / Kohya 的 Wan 模块名归一为 Diffusers ``WanTransformer3DModel`` 路径。"""
+    path = module_path
+    kohya = _KOHYA_WAN_BLOCK_RE.match(path)
+    if kohya:
+        idx, rest = kohya.group(1), kohya.group(2)
+        for src, dst in (
+            ("self_attn_", "attn1."),
+            ("cross_attn_", "attn2."),
+            ("ffn_0", "ffn.net.0.proj"),
+            ("ffn_2", "ffn.net.2"),
+            ("k_img", "add_k_proj"),
+            ("v_img", "add_v_proj"),
+        ):
+            rest = rest.replace(src, dst)
+        for src, dst in (
+            (".q", ".to_q"),
+            (".k", ".to_k"),
+            (".v", ".to_v"),
+            (".o", ".to_out.0"),
+        ):
+            if rest.endswith(src):
+                rest = f"{rest[:-len(src)]}{dst}"
+                break
+        path = f"blocks.{idx}.{rest}"
+
+    path = path.replace(".self_attn.", ".attn1.").replace(".cross_attn.", ".attn2.")
+    for suffix, target in (
+        (".k_img", ".add_k_proj"),
+        (".v_img", ".add_v_proj"),
+        (".q", ".to_q"),
+        (".k", ".to_k"),
+        (".v", ".to_v"),
+        (".o", ".to_out.0"),
+        (".ffn.0", ".ffn.net.0.proj"),
+        (".ffn.2", ".ffn.net.2"),
+    ):
+        if path.endswith(suffix):
+            path = f"{path[:-len(suffix)]}{target}"
+            break
+    return path
+
+
 def _normalize_lora_module_key(raw_key: str) -> tuple[str, str] | None:
     """将常见 Kohya / Diffusers / Wan LoRA 键名解析为 ``(module_path, kind)``。"""
     key = str(raw_key or "").strip()
-    for prefix in ("diffusion_model.", "transformer.", "base_model.model."):
+    for prefix in ("model.diffusion_model.", "diffusion_model.", "transformer.", "base_model.model."):
         if key.startswith(prefix):
             key = key[len(prefix) :]
             break
-    if key.endswith(".lora_down.weight") or key.endswith(".lora_A.weight"):
-        suffix = ".lora_down.weight" if key.endswith(".lora_down.weight") else ".lora_A.weight"
-        return key[: -len(suffix)], "down"
-    if key.endswith(".lora_up.weight") or key.endswith(".lora_B.weight"):
-        suffix = ".lora_up.weight" if key.endswith(".lora_up.weight") else ".lora_B.weight"
-        return key[: -len(suffix)], "up"
-    if key.endswith(".alpha"):
-        return key[: -len(".alpha")], "alpha"
+    for suffix, kind in (
+        (".lora_down.weight", "down"),
+        (".lora_A.weight", "down"),
+        (".lora_A.default.weight", "down"),
+        (".lora_up.weight", "up"),
+        (".lora_B.weight", "up"),
+        (".lora_B.default.weight", "up"),
+        (".alpha", "alpha"),
+    ):
+        if key.endswith(suffix):
+            module_path = _to_diffusers_wan_module_path(key[: -len(suffix)])
+            return module_path, kind
     return None
 
 
@@ -449,9 +789,10 @@ def encode_frames_to_mp4_bytes(
         cmd = [
             exe,
             "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
             "-f",
-            "rawvideo",
-            "-vcodec",
             "rawvideo",
             "-pix_fmt",
             "rgb24",
@@ -471,20 +812,44 @@ def encode_frames_to_mp4_bytes(
             "+faststart",
             str(out_path),
         ]
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        assert proc.stdin is not None
-        for chunk in raw_iter:
-            proc.stdin.write(chunk)
-        proc.stdin.close()
-        _, stderr = proc.communicate(timeout=300)
+        write_error: BrokenPipeError | None = None
+        # 不能用 communicate() 喂 stdin：ffmpeg 若在中途退出（尺寸不是偶数、编码器报错），
+        # 它自己会关闭 stdin，communicate() 随后的 flush 直接抛 "flush of closed file"，
+        # 把 ffmpeg 真正的报错吞掉（真机 465s 后失败就是这么来的）。
+        with tempfile.TemporaryFile() as stderr_file:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr_file,
+            )
+            assert proc.stdin is not None
+            try:
+                for chunk in raw_iter:
+                    proc.stdin.write(chunk)
+            except BrokenPipeError as exc:
+                write_error = exc
+            finally:
+                try:
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    pass
+            try:
+                proc.wait(timeout=300)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise LoadError("MP4 封装超时（ffmpeg 300s 未结束）") from None
+            stderr_file.seek(0)
+            stderr_text = stderr_file.read().decode("utf-8", errors="replace")
         if proc.returncode != 0:
-            err_text = stderr.decode("utf-8", errors="replace")[-600:]
-            raise LoadError(f"MP4 封装失败（ffmpeg exit {proc.returncode}）：{err_text}")
+            raise LoadError(
+                f"MP4 封装失败（ffmpeg exit {proc.returncode}）：{stderr_text[-800:] or '(stderr 为空)'}"
+            )
+        if write_error is not None:
+            raise LoadError(f"MP4 封装写入中断：{write_error}") from write_error
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            raise LoadError(f"MP4 封装未产出文件：{out_path}")
         return out_path.read_bytes()
     finally:
         out_path.unlink(missing_ok=True)
@@ -499,6 +864,140 @@ def _free_torch_cuda() -> None:
             torch.cuda.empty_cache()
     except Exception:
         pass
+
+
+def _read_cond_bytes(cond_bytes: bytes) -> dict[str, Any]:
+    """读取 ``.cond.bin``：历史上可能是 torch.save 的字节流，也可能是裸 safetensors。"""
+    try:
+        import torch
+
+        payload = torch.load(io.BytesIO(cond_bytes), map_location="cpu", weights_only=True)
+    except Exception as exc:
+        raise LoadError(f"Conditioning 缓存无法解析：{exc}") from exc
+    if not isinstance(payload, dict) or "prompt_embeds" not in payload:
+        raise LoadError("Conditioning 缓存缺少 prompt_embeds")
+    return payload
+
+
+def _enable_magcache(
+    model: Any,
+    stage_accel: VideoAccelPlan,
+    *,
+    steps: int,
+    mag_ratios: tuple[float, ...] | list[float] | None,
+    log: Callable[[str], None],
+) -> tuple[dict[str, Any], Any]:
+    """在单个专家上真正启用 diffusers MagCache。
+
+    关键点：``retention_ratio`` 是"前 N% 步不允许跳"的保护期，动作/NSFW LoRA
+    必须锁在 0.2；``mag_ratios`` 是 checkpoint 相关量，未校准时先用 calibrate
+    跑一轮并把结果写回资产，避免拿 Flux 的系数硬套 Wan。
+    """
+    if stage_accel.step_cache != "magcache":
+        return {"enabled": False, "mode": stage_accel.step_cache}, None
+    enable = getattr(model, "enable_cache", None)
+    if not callable(enable):
+        log("[wan22:magcache] WARN 当前 diffusers 不支持 Transformer.enable_cache，跳过步缓存")
+        return {"enabled": False, "mode": "unsupported"}, None
+    try:
+        from diffusers.hooks import MagCacheConfig
+    except ImportError as exc:
+        log(f"[wan22:magcache] WARN diffusers.hooks 缺少 MagCacheConfig：{exc}")
+        return {"enabled": False, "mode": "missing_hooks"}, None
+
+    ratios = list(mag_ratios) if mag_ratios is not None else []
+    calibrate = not ratios
+    config = MagCacheConfig(
+        threshold=float(stage_accel.magcache_threshold or 0.06),
+        retention_ratio=float(stage_accel.magcache_retention_ratio or 0.2),
+        num_inference_steps=int(steps),
+        mag_ratios=None if calibrate else ratios,
+        calibrate=calibrate,
+    )
+    enable(config)
+    log(
+        f"[wan22:magcache] 已启用（{'校准' if calibrate else '复用比例'} / "
+        f"retention={config.retention_ratio:.2f} threshold={config.threshold:.3f} steps={steps}）"
+    )
+    return (
+        {
+            "enabled": True,
+            "mode": "calibrate" if calibrate else "ratios",
+            "retentionRatio": config.retention_ratio,
+            "threshold": config.threshold,
+            "numInferenceSteps": steps,
+        },
+        config,
+    )
+
+
+def _collect_magcache_calibration(model: Any, config: Any) -> list[float] | None:
+    """把校准模式跑出来的 ``calibration_ratios`` 取回，供资产回填。
+
+    diffusers 只把结果 ``print``/``logger.info`` 出来，不会写进 config；这里读
+    ``HookRegistry`` 里的 ``MagCacheState``，避免用正则去抓日志。
+    """
+    if config is None or not getattr(config, "calibrate", False):
+        return None
+    try:
+        from diffusers.hooks import HookRegistry
+
+        # Diffusers MagCache 挂载在 blocks[0] / blocks[-1] 而非根 transformer，必须遍历 submodules。
+        seen_managers: set[int] = set()
+        for submod in model.modules():
+            registry = getattr(submod, "_diffusers_hook", None)
+            if registry is None:
+                registry = HookRegistry.check_if_exists_or_initialize(submod)
+            for hook in registry.hooks.values():
+                manager = getattr(hook, "state_manager", None)
+                if manager is None or id(manager) in seen_managers:
+                    continue
+                seen_managers.add(id(manager))
+                cache = getattr(manager, "_state_cache", None)
+                if not isinstance(cache, dict):
+                    continue
+                for state in cache.values():
+                    ratios = getattr(state, "calibration_ratios", None)
+                    if ratios:
+                        return [round(float(item), 6) for item in ratios]
+    except Exception:
+        return None
+    return None
+
+
+def _disable_magcache(model: Any) -> None:
+    disable = getattr(model, "disable_cache", None)
+    if callable(disable):
+        try:
+            disable()
+        except Exception:
+            pass
+
+
+def _boundary_ratio_for_steps(scheduler: Any, total_steps: int, high_steps: int) -> float | None:
+    """按调度器真实 timesteps 反解 ``boundary_ratio``，让 high 专家恰好跑 high_steps 步。
+
+    pipeline 的判定是 ``t >= boundary_ratio * num_train_timesteps``：第 high_steps 个
+    timestep 之后切到低噪。若直接用 0.9 这类配方常数，不同 ``shift`` / 步数下 high
+    阶段会多跑或少跑步骤，MagCache 的前 20% 保护也就对不上真实步序。
+    """
+    try:
+        set_timesteps = getattr(scheduler, "set_timesteps", None)
+        if not callable(set_timesteps):
+            return None
+        set_timesteps(int(total_steps), device="cpu")
+        timesteps = getattr(scheduler, "timesteps", None)
+        num_train = float(getattr(scheduler.config, "num_train_timesteps", 1000) or 1000)
+        if timesteps is None or len(timesteps) < 2:
+            return None
+        boundary_index = max(0, min(int(high_steps), len(timesteps) - 1))
+        boundary_t = float(timesteps[boundary_index].item()) if hasattr(timesteps[boundary_index], "item") else float(timesteps[boundary_index])
+        if num_train <= 0 or boundary_t <= 0:
+            return None
+        # 取边界略上方，确保该 timestep 本身仍由 high 专家处理。
+        return min(0.999999, boundary_t / num_train)
+    except Exception:
+        return None
 
 
 class Wan22VideoBackend:
@@ -521,6 +1020,7 @@ class Wan22VideoBackend:
         self._expert_runner_fn = expert_runner_fn
         self._mp4_encoder_fn = mp4_encoder_fn or encode_frames_to_mp4_bytes
         self._active_handles: list[Any] = []
+        self._expert_cache: dict[tuple[str, ...], dict[str, Any]] = {}
 
     def _merge_assets(self, override: dict[str, Any] | None) -> dict[str, Any]:
         if not isinstance(override, dict):
@@ -534,6 +1034,7 @@ class Wan22VideoBackend:
         missing: list[dict[str, str]],
         assets: dict[str, Any],
         *,
+        prefer_safetensors: bool = False,
         log: Callable[[str], None] = print,
     ) -> list[bytes]:
         """按需加载 UMT5-XXL 一次性编码全部未命中 Prompt，随后立即彻底卸载释放显存。"""
@@ -542,36 +1043,59 @@ class Wan22VideoBackend:
 
         try:
             import torch
-            from transformers import AutoTokenizer, UMT5EncoderModel
+            from transformers import AutoTokenizer, UMT5Config, UMT5EncoderModel
         except ImportError as exc:
             raise LoadError(f"UMT5 预编码缺少 torch/transformers 依赖：{exc}") from exc
 
         te_cfg = assets.get("textEncoder") or {}
         tok_repo = str(te_cfg.get("tokenizerRepo") or assets.get("diffusersRepo") or "Wan-AI/Wan2.2-I2V-A14B-Diffusers")
+        st_repo = str(te_cfg.get("safetensorsRepo") or "")
+        st_subfolder = str(te_cfg.get("safetensorsSubfolder") or te_cfg.get("configSubfolder") or "text_encoder")
         gguf_repo = str(te_cfg.get("repo") or "")
         gguf_file = str(te_cfg.get("file") or "")
-        log(f"[wan22:preencode] 加载 UMT5-XXL 批量预编码 {len(missing)} 条 Prompt…")
+        config_subfolder = str(te_cfg.get("configSubfolder") or "text_encoder")
+        use_safetensors = bool(prefer_safetensors and st_repo)
+        log(
+            f"[wan22:preencode] 加载 UMT5-XXL（{'BF16 safetensors' if use_safetensors else 'GGUF'}）"
+            f"批量预编码 {len(missing)} 条 Prompt…"
+        )
 
         tokenizer = AutoTokenizer.from_pretrained(tok_repo, subfolder="tokenizer")
         encoder = None
         try:
-            if gguf_repo and gguf_file:
+            if use_safetensors:
+                encoder = UMT5EncoderModel.from_pretrained(
+                    st_repo,
+                    subfolder=st_subfolder,
+                    torch_dtype=torch.bfloat16,
+                    low_cpu_mem_usage=True,
+                )
+            elif gguf_repo and gguf_file:
                 gguf_path = download_file_chunked(
                     _hf_resolve_url(gguf_repo, gguf_file),
                     self.cache_root / "models" / Path(gguf_file).name,
                     sha256=te_cfg.get("sha256"),
                     log=log,
                 )
-                encoder = UMT5EncoderModel.from_pretrained(
-                    tok_repo,
-                    subfolder="text_encoder",
-                    gguf_file=str(gguf_path),
-                    torch_dtype=torch.bfloat16,
-                )
+                try:
+                    # transformers 5.x 的 ``gguf_file=`` 会同时套用 ``subfolder`` 去找该文件，
+                    # 所以本地 GGUF 必须配"已解析好的 config 对象"，不能再用 subfolder 指向它。
+                    config = UMT5Config.from_pretrained(tok_repo, subfolder=config_subfolder)
+                    encoder = UMT5EncoderModel.from_pretrained(
+                        tok_repo,
+                        gguf_file=str(gguf_path),
+                        config=config,
+                        torch_dtype=torch.bfloat16,
+                        low_cpu_mem_usage=True,
+                    )
+                except (OSError, TypeError, ValueError) as exc:
+                    raise LoadError(
+                        f"UMT5 GGUF 加载失败（{gguf_repo}/{gguf_file}）：{exc}"
+                    ) from exc
             else:
                 encoder = UMT5EncoderModel.from_pretrained(
                     tok_repo,
-                    subfolder="text_encoder",
+                    subfolder=config_subfolder,
                     torch_dtype=torch.bfloat16,
                 )
             device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -620,6 +1144,7 @@ class Wan22VideoBackend:
         has_nsfw_lora: bool = False,
         model_id: str = "wan22-i2v-a14b",
         assets: dict[str, Any] | None = None,
+        prefer_safetensors: bool = False,
         log: Callable[[str], None] = print,
     ) -> list[Path]:
         """查 ``ConditioningCache``；全命中则 0 显存 0 耗时，未命中则单次加载 UMT5 批量落盘。"""
@@ -647,7 +1172,12 @@ class Wan22VideoBackend:
                 missing_items.append(item)
 
         if missing_items:
-            blobs = self._encode_prompts_umt5(missing_items, merged_assets, log=log)
+            blobs = self._encode_prompts_umt5(
+                missing_items,
+                merged_assets,
+                prefer_safetensors=prefer_safetensors,
+                log=log,
+            )
             if len(blobs) != len(missing_keys):
                 raise LoadError("UMT5 批量预编码返回数量与待编码 Prompt 不一致")
             for key, raw in zip(missing_keys, blobs, strict=True):
@@ -662,26 +1192,41 @@ class Wan22VideoBackend:
         negative_prompt: str,
         has_action_or_nsfw_lora: bool,
         capabilities: dict[str, Any],
+        weight_format: str = "gguf",
+        offload_mode: str = "group",
+        assets: dict[str, Any] | None = None,
+        width: int = 832,
+        height: int = 480,
     ) -> VideoAccelPlan:
-        return resolve_video_plan(
-            {
-                "quantization": "auto",
-                "ggufFile": "wan22.gguf",
-                "attention": "auto",
-                "stepCache": "magcache" if phase.magcache_enabled else "none",
-                "distilled": phase.use_distill_lora,
-                "steps": phase.steps,
-                "cfg": phase.cfg,
-                "negativePrompt": negative_prompt,
-                "hasActionLora": has_action_or_nsfw_lora,
-                "family": "wan",
-                "vaeTiling": True,
-                "vaeSlicing": True,
-                "t5CpuOffload": True,
-                "cpuOffload": True,
-            },
-            capabilities=capabilities,
+        ratios_map = (assets or {}).get("magcacheRatios")
+        stage_ratio_key = "highNoise" if phase.stage == "high_noise" else "lowNoise"
+        mag_ratios = ratios_map.get(stage_ratio_key) if isinstance(ratios_map, dict) else None
+        vram_mb = capabilities.get("vram_mb") if isinstance(capabilities, dict) else None
+        # AutoencoderKLWan 自带时间维 4 帧缓存；24GB 卡在 ≤480p 且单专家已 offload 时无需空间 tiling，
+        # 避免重叠块把 3D 卷积耗时放大 4-5 倍（~25s -> ~4-5s）。
+        need_vae_tiling = (int(width) * int(height) > 480 * 864) or (
+            vram_mb is not None and int(vram_mb) < 20_000
         )
+        spec: dict[str, Any] = {
+            "quantization": "none" if weight_format == "fp8" else "auto",
+            "attention": "auto",
+            "stepCache": "magcache" if phase.magcache_enabled else "none",
+            "distilled": phase.use_distill_lora,
+            "steps": phase.steps,
+            "cfg": phase.cfg,
+            "negativePrompt": negative_prompt,
+            "hasActionLora": has_action_or_nsfw_lora,
+            "family": "wan",
+            "vaeTiling": need_vae_tiling,
+            "vaeSlicing": True,
+            "t5CpuOffload": True,
+            "cpuOffload": offload_mode in ("model", "auto"),
+        }
+        if weight_format != "fp8":
+            spec["ggufFile"] = "wan22.gguf"
+        if isinstance(mag_ratios, (list, tuple)) and mag_ratios:
+            spec["magRatios"] = list(mag_ratios)
+        return resolve_video_plan(spec, capabilities=capabilities)
 
     def _run_native_diffusers_wan22(
         self,
@@ -706,7 +1251,7 @@ class Wan22VideoBackend:
         except ImportError as exc:
             raise LoadError(f"Wan 2.2 原生推理缺少 diffusers/torch/PIL 依赖：{exc}") from exc
 
-        cond_payload = torch.load(io.BytesIO(cond_bytes), map_location="cpu", weights_only=True)
+        cond_payload = _read_cond_bytes(cond_bytes)
         prompt_embeds = cond_payload["prompt_embeds"]
         negative_embeds = cond_payload.get("negative_prompt_embeds")
 
@@ -721,14 +1266,14 @@ class Wan22VideoBackend:
             with Image.open(io.BytesIO(job.reference["image_bytes"])) as img:
                 first_frame = img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
 
-        def _load_expert_transformer(expert_key: str, stage_accel: VideoAccelPlan) -> Any:
+        def _load_expert_transformer(expert_key: str, *, weight_format: str) -> Any:
             cfg = assets.get(expert_key) or {}
-            use_fp8_fallback = (
-                stage_accel.quantization != "gguf"
+            use_fp8 = (
+                weight_format == "fp8"
                 and bool(cfg.get("fp8FallbackRepo"))
                 and bool(cfg.get("fp8FallbackFile"))
             )
-            if use_fp8_fallback:
+            if use_fp8:
                 repo = str(cfg["fp8FallbackRepo"])
                 filename = str(cfg["fp8FallbackFile"])
                 local_path = download_file_chunked(
@@ -737,11 +1282,50 @@ class Wan22VideoBackend:
                     sha256=cfg.get("fp8Sha256"),
                     log=log,
                 )
-                log(f"[wan22:{expert_key}] GGUF 不可用，自动回退 FP8 权重：{Path(filename).name}")
-                return WanTransformer3DModel.from_single_file(
-                    str(local_path),
+                log(f"[wan22:{expert_key}] 加载原生 FP8 权重：{Path(filename).name}")
+                if Path(local_path).is_file():
+                    try:
+                        fast_model = _try_load_fp8_scaled_mm_model(
+                            local_path,
+                            diffusers_repo=diffusers_repo,
+                            compute_dtype=torch.bfloat16,
+                            log=log,
+                        )
+                    except Exception as exc:
+                        log(f"[wan22:{expert_key}] WARN 原生 _scaled_mm FP8 加载回退至 layerwise：{exc}")
+                        fast_model = None
+                    if fast_model is not None:
+                        return fast_model
+                state_dict = _load_fp8_scaled_state_dict(local_path, compute_dtype=torch.bfloat16)
+                model = WanTransformer3DModel.from_single_file(
+                    cast(Any, state_dict),
                     torch_dtype=torch.bfloat16,
+                    config=diffusers_repo,
+                    subfolder="transformer",
+                    low_cpu_mem_usage=True,
                 )
+                del state_dict
+                gc.collect()
+                enable_lw = getattr(model, "enable_layerwise_casting", None)
+                fp8_dtype = getattr(torch, "float8_e4m3fn", None)
+                if callable(enable_lw) and fp8_dtype is not None:
+                    enable_lw(
+                        storage_dtype=fp8_dtype,
+                        compute_dtype=torch.bfloat16,
+                        skip_modules_pattern=(
+                            "pos_embed",
+                            "patch_embed",
+                            "norm",
+                            "^proj_in$",
+                            "^proj_out$",
+                            "time_embedder",
+                            "scale_shift_table",
+                        ),
+                        non_blocking=True,
+                    )
+                    log(f"[wan22:{expert_key}] FP8 layerwise casting 已启用（float8_e4m3fn -> bfloat16）")
+                return model
+
             repo = str(cfg.get("repo") or "")
             filename = str(cfg.get("file") or "")
             local_path = download_file_chunked(
@@ -754,19 +1338,8 @@ class Wan22VideoBackend:
                 str(local_path),
                 quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
                 torch_dtype=torch.bfloat16,
-            )
-
-        def _configure_stage_magcache(model: Any, stage_accel: VideoAccelPlan, stage_name: str) -> None:
-            if stage_accel.step_cache != "magcache":
-                return
-            try:
-                setattr(model, "_aigc_magcache_retention_ratio", stage_accel.magcache_retention_ratio)
-                setattr(model, "_aigc_magcache_threshold", stage_accel.magcache_threshold)
-            except Exception:
-                pass
-            log(
-                f"[wan22:{stage_name}] MagCache 已配置（retention={stage_accel.magcache_retention_ratio:.2f}, "
-                f"threshold={stage_accel.magcache_threshold:.2f}）"
+                config=diffusers_repo,
+                subfolder="transformer",
             )
 
         def _attach_phase_loras(model: Any, phase: Wan22ExpertPhase, distill_key: str) -> list[Any]:
@@ -793,31 +1366,160 @@ class Wan22VideoBackend:
                 )
             if not maps:
                 return []
-            return attach_runtime_lora_hooks(model, _merge_layer_adapters(*maps))
+            merged = _merge_layer_adapters(*maps)
+            handles = attach_runtime_lora_hooks(model, merged)
+            if merged and not handles:
+                log(f"[wan22:{distill_key}] WARN LoRA 解析出 {len(merged)} 层但未匹配到模型模块（0 hooks）")
+            else:
+                log(f"[wan22:{distill_key}] 已动态挂载 {len(handles)} 个 RuntimeLoraHook（覆盖 {len(merged)} 层）")
+            return handles
 
         total_steps = split_plan.high_noise.steps + split_plan.low_noise.steps
-        step_offset = 0
+        weight_format = "gguf" if high_accel.quantization == "gguf" else "fp8"
+        raw_offload = str(video_cfg.get("offload") or assets.get("offload") or "auto").strip().lower()
+        if raw_offload not in OFFLOAD_MODES:
+            raise RequestError(f"不支持的 video.offload：{raw_offload!r}（支持 {', '.join(OFFLOAD_MODES)}）")
+        offload_mode = ("model" if weight_format == "fp8" else "group") if raw_offload == "auto" else raw_offload
+        group_blocks = int(
+            video_cfg.get("group_blocks")
+            or assets.get("groupBlocks")
+            or DEFAULT_GROUP_BLOCKS
+        )
+
+        hi_cfg = assets.get("highNoiseTransformer") or {}
+        lo_cfg = assets.get("lowNoiseTransformer") or {}
+        hi_id = (
+            f"{hi_cfg.get('fp8FallbackRepo')}/{hi_cfg.get('fp8FallbackFile')}"
+            if weight_format == "fp8"
+            else f"{hi_cfg.get('repo')}/{hi_cfg.get('file')}"
+        )
+        lo_id = (
+            f"{lo_cfg.get('fp8FallbackRepo')}/{lo_cfg.get('fp8FallbackFile')}"
+            if weight_format == "fp8"
+            else f"{lo_cfg.get('repo')}/{lo_cfg.get('file')}"
+        )
+        cache_key = (diffusers_repo, weight_format, offload_mode, hi_id, lo_id)
+        cacheable = offload_mode in ("model", "group")
+        experts_cache_hit = cacheable and cache_key in self._expert_cache
+
         pipe = None
-        latents = None
+        high_transformer = None
+        low_transformer = None
+        boundary_ratio = float(
+            video_cfg.get("boundary_ratio") or assets.get("boundaryRatio") or DEFAULT_BOUNDARY_RATIO
+        )
+        t_load = time.time()
+        load_seconds = 0.0
+        run_ok = False
         try:
-            # High-Noise 阶段：先跑大动作/构图，绝不在 balanced/quality 挂载蒸馏 LoRA。
             if cancel_check and cancel_check():
                 raise RequestError("视频生成已取消")
             if progress_cb:
                 progress_cb(0, total_steps, "high_noise")
-            high_transformer = _load_expert_transformer("highNoiseTransformer", high_accel)
-            _configure_stage_magcache(high_transformer, high_accel, "high_noise")
-            high_handles = _attach_phase_loras(high_transformer, split_plan.high_noise, "highNoise")
-            self._active_handles = high_handles
-            try:
+
+            # 两个专家必须同时在管线里：WanImageToVideoPipeline 用 boundary_ratio 在同一条
+            # 时间轴上切换 transformer / transformer_2，采样状态（latents 与 sigma）只推进一次。
+            if experts_cache_hit:
+                cached_entry = self._expert_cache[cache_key]
+                pipe = cached_entry["pipe"]
+                high_transformer = cached_entry["high_transformer"]
+                low_transformer = cached_entry["low_transformer"]
+                log(f"[wan22] 命中常驻内存专家缓存（{weight_format} / {offload_mode}），跳过磁盘重载")
+            else:
+                if self._expert_cache:
+                    self._evict_expert_cache()
+                high_transformer = _load_expert_transformer("highNoiseTransformer", weight_format=weight_format)
+                low_transformer = _load_expert_transformer("lowNoiseTransformer", weight_format=weight_format)
+                if offload_mode == "group":
+                    for name, expert in (("high_noise", high_transformer), ("low_noise", low_transformer)):
+                        enable_group_offload = getattr(expert, "enable_group_offload", None)
+                        if callable(enable_group_offload):
+                            enable_group_offload(
+                                onload_device=torch.device("cuda"),
+                                offload_device=torch.device("cpu"),
+                                offload_type="block_level",
+                                num_blocks_per_group=max(1, group_blocks),
+                                non_blocking=True,
+                                use_stream=True,
+                            )
+                            log(f"[wan22:{name}] 分组 offload 已启用（{group_blocks} blocks/group）")
+
                 pipe = WanImageToVideoPipeline.from_pretrained(
                     diffusers_repo,
                     transformer=high_transformer,
+                    transformer_2=low_transformer,
                     text_encoder=None,
                     torch_dtype=torch.bfloat16,
                 )
-                apply_video_runtime_opts(pipe, high_accel, log=log)
+                if cacheable:
+                    self._expert_cache[cache_key] = {
+                        "pipe": pipe,
+                        "high_transformer": high_transformer,
+                        "low_transformer": low_transformer,
+                    }
+            load_seconds = round(time.time() - t_load, 3)
+
+            high_magcache, high_magcache_config = _enable_magcache(
+                high_transformer,
+                high_accel,
+                steps=split_plan.high_noise.steps,
+                mag_ratios=high_accel.magcache_ratios,
+                log=log,
+            )
+            high_handles = _attach_phase_loras(high_transformer, split_plan.high_noise, "highNoise")
+            self._active_handles = high_handles
+            try:
+                low_magcache, low_magcache_config = _enable_magcache(
+                    low_transformer,
+                    low_accel,
+                    steps=split_plan.low_noise.steps,
+                    mag_ratios=low_accel.magcache_ratios,
+                    log=log,
+                )
+                low_handles = _attach_phase_loras(low_transformer, split_plan.low_noise, "lowNoise")
+                self._active_handles = [*high_handles, *low_handles]
+
+                if offload_mode == "model":
+                    apply_video_runtime_opts(pipe, high_accel, offload=True, log=log)
+                    log("[wan22] 单专家整模型 CPU/GPU 轮换已启用（enable_model_cpu_offload）")
+                elif offload_mode == "sequential":
+                    apply_video_runtime_opts(pipe, high_accel, offload=False, log=log)
+                    pipe.to("cuda")
+                    pipe.enable_sequential_cpu_offload()
+                    log("[wan22] 已切换到 sequential CPU offload（低显存排障模式）")
+                else:
+                    # group / none 模式由专家各自接管或诊断直通，整管需显式上卡。
+                    apply_video_runtime_opts(pipe, high_accel, offload=False, log=log)
+                    pipe.to("cuda")
+
+                high_step_count = max(1, int(split_plan.high_noise.steps))
+                resolved_boundary = (
+                    _boundary_ratio_for_steps(
+                        getattr(pipe, "scheduler", None),
+                        total_steps,
+                        high_step_count,
+                    )
+                    if video_cfg.get("boundary_ratio") is None and assets.get("boundaryRatio") is None
+                    else None
+                )
+                if resolved_boundary is not None:
+                    boundary_ratio = resolved_boundary
+                setattr(pipe.config, "boundary_ratio", boundary_ratio)
                 generator = torch.Generator(device="cpu").manual_seed(seed)
+
+                # CpuOffload 仅在组件首次搬上卡时自动 send_to_device(args/kwargs)；同专家第 2 步起
+                # 参数已在 GPU 上会跳过搬运，而 WanTimeTextImageEmbedding 内部会执行
+                # `temb = self.time_embedder(timestep).type_as(encoder_hidden_states)`，
+                # 若 prompt_embeds 仍留在 CPU 就会在第 2 步把 temb 拉回 CPU 导致 device 不一致。
+                exec_device = getattr(pipe, "_execution_device", None)
+                if exec_device is None:
+                    cuda_mod = getattr(torch, "cuda", None)
+                    has_cuda = bool(cuda_mod is not None and callable(getattr(cuda_mod, "is_available", None)) and cuda_mod.is_available())
+                    exec_device = torch.device("cuda" if has_cuda else "cpu")
+                if hasattr(prompt_embeds, "to"):
+                    prompt_embeds = prompt_embeds.to(exec_device)
+                if negative_embeds is not None and hasattr(negative_embeds, "to"):
+                    negative_embeds = negative_embeds.to(exec_device)
 
                 def _on_high_step(_pipe: Any, step_idx: int, _ts: Any, cb_kwargs: dict[str, Any]) -> dict[str, Any]:
                     if cancel_check and cancel_check():
@@ -826,80 +1528,112 @@ class Wan22VideoBackend:
                         progress_cb(step_idx + 1, total_steps, "high_noise")
                     return cb_kwargs
 
-                high_out = pipe(
-                    image=first_frame,
-                    prompt_embeds=prompt_embeds,
-                    negative_prompt_embeds=negative_embeds if split_plan.high_noise.cfg > 1.05 else None,
-                    width=width,
-                    height=height,
-                    num_frames=num_frames,
-                    num_inference_steps=split_plan.high_noise.steps,
-                    guidance_scale=split_plan.high_noise.cfg,
-                    generator=generator,
-                    output_type="latent",
-                    callback_on_step_end=_on_high_step,
-                )
-                latents = high_out.frames
-            finally:
-                detach_runtime_lora_hooks(high_handles)
-                self._active_handles = []
-                del high_transformer
-                if pipe is not None:
-                    pipe.transformer = None
-                _free_torch_cuda()
-
-            step_offset = split_plan.high_noise.steps
-
-            # Low-Noise 阶段：换入 Low-Noise 专家，按需挂载 Low-Noise 蒸馏 LoRA + 用户 Low-Noise LoRA。
-            if cancel_check and cancel_check():
-                raise RequestError("视频生成已取消")
-            if progress_cb:
-                progress_cb(step_offset, total_steps, "low_noise")
-            low_transformer = _load_expert_transformer("lowNoiseTransformer", low_accel)
-            _configure_stage_magcache(low_transformer, low_accel, "low_noise")
-            low_handles = _attach_phase_loras(low_transformer, split_plan.low_noise, "lowNoise")
-            self._active_handles = low_handles
-            try:
-                assert pipe is not None
-                pipe.transformer = low_transformer
-                apply_video_runtime_opts(pipe, low_accel, log=log)
-                generator = torch.Generator(device="cpu").manual_seed(seed)
-
                 def _on_low_step(_pipe: Any, step_idx: int, _ts: Any, cb_kwargs: dict[str, Any]) -> dict[str, Any]:
                     if cancel_check and cancel_check():
                         raise RequestError("视频生成已取消")
                     if progress_cb:
-                        progress_cb(step_offset + step_idx + 1, total_steps, "low_noise")
+                        progress_cb(high_step_count + step_idx + 1, total_steps, "low_noise")
                     return cb_kwargs
 
-                low_out = pipe(
+                low_cfg_only = split_plan.low_noise.cfg <= 1.05
+                sched_cfg = getattr(getattr(pipe, "scheduler", None), "config", None)
+                boundary_ts = float(boundary_ratio) * float(
+                    getattr(sched_cfg, "num_train_timesteps", 1000) if sched_cfg is not None else 1000
+                )
+
+                def _dispatch_step(_pipe: Any, step_idx: int, _ts: Any, cb_kwargs: dict[str, Any]) -> dict[str, Any]:
+                    # pipeline 自己按 boundary 切模型；进入 low_noise 后若 cfg<=1.05，同步关闭
+                    # do_classifier_free_guidance，避免 Diffusers 仍空跑一次将被 1.0 抵消的 uncond 前向。
+                    ts_seq = getattr(getattr(_pipe, "scheduler", None), "timesteps", None)
+                    if low_cfg_only and ts_seq is not None and step_idx + 1 < len(ts_seq):
+                        next_ts = float(ts_seq[step_idx + 1])
+                        if next_ts < boundary_ts:
+                            setattr(_pipe, "_guidance_scale", float(split_plan.low_noise.cfg))
+                    is_high = float(_ts) >= boundary_ts if _ts is not None else (step_idx < high_step_count)
+                    if is_high:
+                        return _on_high_step(_pipe, step_idx, _ts, cb_kwargs)
+                    return _on_low_step(_pipe, max(0, step_idx - high_step_count), _ts, cb_kwargs)
+
+                out = pipe(
                     image=first_frame,
-                    latents=latents,
                     prompt_embeds=prompt_embeds,
-                    negative_prompt_embeds=negative_embeds if (split_plan.low_noise.cfg > 1.05 or split_plan.low_noise.nag_enabled) else None,
+                    negative_prompt_embeds=(
+                        negative_embeds
+                        if split_plan.high_noise.cfg > 1.05 or split_plan.low_noise.nag_enabled
+                        else None
+                    ),
                     width=width,
                     height=height,
                     num_frames=num_frames,
-                    num_inference_steps=split_plan.low_noise.steps,
-                    guidance_scale=split_plan.low_noise.cfg,
+                    num_inference_steps=total_steps,
+                    guidance_scale=split_plan.high_noise.cfg,
+                    guidance_scale_2=split_plan.low_noise.cfg,
                     generator=generator,
                     output_type="pil",
-                    callback_on_step_end=_on_low_step,
+                    callback_on_step_end=_dispatch_step,
                 )
-                frames = list(low_out.frames[0]) if low_out.frames else []
+                frames = list(out.frames[0]) if getattr(out, "frames", None) else []
+                magcache_report = {"high_noise": high_magcache, "low_noise": low_magcache}
+                calibrated = {
+                    "high_noise": _collect_magcache_calibration(high_transformer, high_magcache_config),
+                    "low_noise": _collect_magcache_calibration(low_transformer, low_magcache_config),
+                }
+                run_ok = True
             finally:
-                detach_runtime_lora_hooks(low_handles)
+                detach_runtime_lora_hooks(self._active_handles)
                 self._active_handles = []
-                del low_transformer
-                _free_torch_cuda()
+                _disable_magcache(high_transformer)
+                _disable_magcache(low_transformer)
 
             if progress_cb:
                 progress_cb(total_steps, total_steps, "vae_decode")
-            return {"frames": frames}
+            return {
+                "frames": frames,
+                "weightFormat": weight_format,
+                "expertsCacheHit": experts_cache_hit,
+                "loadSeconds": load_seconds,
+                "magcache": magcache_report,
+                "magcacheCalibration": calibrated,
+                "boundaryRatio": boundary_ratio,
+                "phaseSteps": {
+                    "high_noise": high_step_count,
+                    "low_noise": max(0, total_steps - high_step_count),
+                },
+                "loraHooks": {
+                    "high_noise": len(high_handles),
+                    "low_noise": len(low_handles),
+                },
+                "offload": {
+                    "mode": offload_mode,
+                    **({"blocksPerGroup": group_blocks} if offload_mode == "group" else {}),
+                },
+            }
         finally:
-            if pipe is not None:
-                del pipe
-            _free_torch_cuda()
+            if cacheable and run_ok and cache_key in self._expert_cache:
+                if offload_mode == "model" and pipe is not None:
+                    remove_hooks = getattr(pipe, "remove_all_hooks", None)
+                    if callable(remove_hooks):
+                        try:
+                            remove_hooks()
+                        except Exception:
+                            pass
+                    move_to = getattr(pipe, "to", None)
+                    if callable(move_to):
+                        try:
+                            move_to("cpu")
+                        except Exception:
+                            pass
+                _free_torch_cuda()
+            else:
+                if cache_key in self._expert_cache:
+                    self._expert_cache.pop(cache_key, None)
+                if pipe is not None:
+                    del pipe
+                if high_transformer is not None:
+                    del high_transformer
+                if low_transformer is not None:
+                    del low_transformer
+                _free_torch_cuda()
 
     def generate(
         self,
@@ -934,6 +1668,17 @@ class Wan22VideoBackend:
         stage_timings: dict[str, float] = {}
 
         # 阶段 1：文本编码与 2 MB Conditioning 磁盘缓存
+        # 若宿主机是 sm_89+ 24GB+（即将走 FP8 路径），优先用原生 BF16 safetensors UMT5（~3-5s 加载），
+        # 避开 transformers 5.x 在 CPU 上逐张反量化 GGUF 的数分钟瓶颈。
+        if self._expert_runner_fn is None:
+            try:
+                import torch  # noqa: F401
+            except ImportError:
+                pass
+        caps = probe_accel_capabilities()
+        weight_format = _select_wan22_weight_format(assets, caps, video_cfg)
+        prefer_te_safetensors = weight_format == "fp8"
+
         t_pre = time.time()
         if progress_cb:
             progress_cb(0, 1, "preencode")
@@ -960,6 +1705,7 @@ class Wan22VideoBackend:
             has_nsfw_lora=has_action_or_nsfw,
             model_id=model_id,
             assets=assets,
+            prefer_safetensors=prefer_te_safetensors,
             log=log,
         )
         cond_bytes = cond_paths[0].read_bytes()
@@ -973,18 +1719,33 @@ class Wan22VideoBackend:
             has_action_or_nsfw_lora=has_action_or_nsfw,
             negative_prompt=negative_prompt,
         )
-        caps = probe_accel_capabilities()
+        raw_offload = str(video_cfg.get("offload") or assets.get("offload") or "auto").strip().lower()
+        effective_offload = (
+            ("model" if weight_format == "fp8" else "group")
+            if raw_offload == "auto"
+            else raw_offload
+        )
         high_accel = self._build_stage_accel_plan(
             split_plan.high_noise,
             negative_prompt=negative_prompt,
             has_action_or_nsfw_lora=has_action_or_nsfw,
             capabilities=caps,
+            weight_format=weight_format,
+            offload_mode=effective_offload,
+            assets=assets,
+            width=width,
+            height=height,
         )
         low_accel = self._build_stage_accel_plan(
             split_plan.low_noise,
             negative_prompt=negative_prompt,
             has_action_or_nsfw_lora=has_action_or_nsfw,
             capabilities=caps,
+            weight_format=weight_format,
+            offload_mode=effective_offload,
+            assets=assets,
+            width=width,
+            height=height,
         )
 
         t_denoise = time.time()
@@ -1016,6 +1777,8 @@ class Wan22VideoBackend:
                 log=log,
             )
         stage_timings["denoise"] = round(time.time() - t_denoise, 3)
+        if isinstance(run_out, dict) and isinstance(run_out.get("loadSeconds"), (int, float)):
+            stage_timings["load_models"] = round(float(run_out["loadSeconds"]), 3)
 
         # 阶段 3：MP4 封装
         t_enc = time.time()
@@ -1030,6 +1793,22 @@ class Wan22VideoBackend:
 
         total_seconds = round(time.time() - started, 2)
         duration = round(num_frames / float(fps), 2)
+        report_extra = {
+            key: run_out[key]
+            for key in (
+                "execution_report",
+                "weightFormat",
+                "expertsCacheHit",
+                "loadSeconds",
+                "magcache",
+                "magcacheCalibration",
+                "boundaryRatio",
+                "phaseSteps",
+                "loraHooks",
+                "offload",
+            )
+            if isinstance(run_out, dict) and key in run_out
+        }
         return [
             {
                 "video_bytes": video_bytes,
@@ -1041,6 +1820,7 @@ class Wan22VideoBackend:
                 "seed": seed,
                 "seconds": total_seconds,
                 "execution_report": {
+                    **report_extra,
                     "backend": self.name,
                     "model": model_id,
                     "mode": split_plan.mode,
@@ -1053,8 +1833,28 @@ class Wan22VideoBackend:
             }
         ]
 
+    def _evict_expert_cache(self) -> None:
+        for entry in list(self._expert_cache.values()):
+            pipe = entry.get("pipe")
+            if pipe is not None:
+                remove_hooks = getattr(pipe, "remove_all_hooks", None)
+                if callable(remove_hooks):
+                    try:
+                        remove_hooks()
+                    except Exception:
+                        pass
+        self._expert_cache.clear()
+
+    def release_vram(self) -> None:
+        """只卸载活动 LoRA hook 并释放 CUDA 显存，保留 64 GB CPU 内存中的专家缓存供下条任务秒级复用。"""
+        if self._active_handles:
+            detach_runtime_lora_hooks(self._active_handles)
+            self._active_handles = []
+        _free_torch_cuda()
+
     def unload(self) -> None:
         if self._active_handles:
             detach_runtime_lora_hooks(self._active_handles)
             self._active_handles = []
+        self._evict_expert_cache()
         _free_torch_cuda()

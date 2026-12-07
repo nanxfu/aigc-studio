@@ -54,6 +54,8 @@ VIDEO_TOOL = "video"
 VIDEO_PIPELINE_LOADER = "video"
 VIDEO_BACKENDS = ("wan22",)
 VIDEO_MODES = ("fast", "balanced", "quality")
+# 与 worker/inference/video_wan22.py 的 OFFLOAD_MODES 保持一致（由 test/worker 交叉校验）。
+VIDEO_OFFLOAD_MODES = ("auto", "model", "group", "none", "sequential")
 VIDEO_ALLOWED_LORA_HOSTS = (
     "civitai.com",
     "huggingface.co",
@@ -869,6 +871,17 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
     if not isinstance(raw_privacy, bool):
         raise RequestError("video.privacy_mode 必须是布尔值")
 
+    # offload 策略必须原样传给后端：漏传会让 24GB 卡永远走最慢的逐块 offload，
+    # 而且请求里写了什么在 execution_report 里也查不到。
+    raw_offload = block.get("offload")
+    offload = None
+    if raw_offload is not None:
+        if not isinstance(raw_offload, str) or raw_offload.strip().lower() not in VIDEO_OFFLOAD_MODES:
+            raise RequestError(
+                f"video.offload 必须是 {', '.join(VIDEO_OFFLOAD_MODES)} 之一"
+            )
+        offload = raw_offload.strip().lower()
+
     raw_preencode = block.get("preencode_prompts", block.get("preencodePrompts"))
     preencode_prompts: list[dict[str, str]] = []
     if raw_preencode is not None:
@@ -919,6 +932,7 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
             "loras": loras,
             "privacy_mode": raw_privacy,
             "preencode_prompts": preencode_prompts,
+            **({"offload": offload} if offload else {}),
             **({"assets": video_assets} if video_assets else {}),
         },
     }

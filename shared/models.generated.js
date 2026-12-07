@@ -2219,7 +2219,7 @@ export const PUBLIC_PRESETS = [
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 21.5,
+    "downloadGb": 42.913,
     "size": 832,
     "sizeStep": 16,
     "sizeRange": {
@@ -2239,9 +2239,9 @@ export const PUBLIC_PRESETS = [
     "stepRange": null,
     "stepsRange": null,
     "cfg": 4,
-    "peakVramMb": null,
-    "loadSeconds": null,
-    "steadySeconds": null,
+    "peakVramMb": 22289,
+    "loadSeconds": 20.1,
+    "steadySeconds": 140.1,
     "tier": "usable",
     "negativeHint": "blurry, static, jitter, distorted limbs, low quality, watermark",
     "promptStyle": "natural",
@@ -13854,7 +13854,7 @@ export const PRESETS = [
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 21.5,
+    "downloadGb": 42.913,
     "size": 832,
     "sizeStep": 16,
     "sizeRange": {
@@ -13874,9 +13874,9 @@ export const PRESETS = [
     "stepRange": null,
     "stepsRange": null,
     "cfg": 4,
-    "peakVramMb": null,
-    "loadSeconds": null,
-    "steadySeconds": null,
+    "peakVramMb": 22289,
+    "loadSeconds": 20.1,
+    "steadySeconds": 140.1,
     "tier": "usable",
     "negativeHint": "blurry, static, jitter, distorted limbs, low quality, watermark",
     "promptStyle": "natural",
@@ -13953,31 +13953,50 @@ export const PRESETS = [
       "lora": null,
       "scheduler": null,
       "variant": null,
-      "downloadGb": 21.5,
+      "downloadGb": 42.913,
       "deviceMap": null,
       "videoAssets": {
         "backend": "wan22",
         "diffusersRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
-        "quantFormat": "gguf",
+        "quantFormat": "auto",
         "highNoiseTransformer": {
           "repo": "QuantStack/Wan2.2-I2V-A14B-GGUF",
           "file": "HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf",
           "fp8FallbackRepo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
           "fp8FallbackFile": "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
-          "sha256": null
+          "sha256": "836250abfaa3411694e2c9cf3a0cc18265329d5156d81aa116d5366b0f8f02e7",
+          "fp8Sha256": "6122e79d55e0f235698d11d657f3b196c5273c830da00b2b013c5a048d5e6a42"
         },
         "lowNoiseTransformer": {
           "repo": "QuantStack/Wan2.2-I2V-A14B-GGUF",
           "file": "LowNoise/Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf",
           "fp8FallbackRepo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
           "fp8FallbackFile": "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
-          "sha256": null
+          "sha256": "e2f98d834af009d035c6b0918268f2eba0aa8a63025ce942277e2384d40b0866",
+          "fp8Sha256": "5471a457b6ac404202a5fbe6c11595a3d5641fc766b00f38763f72303fffc21e"
+        },
+        "magcacheRatios": {
+          "highNoise": [
+            1,
+            0.954101,
+            0.983326,
+            0.993039,
+            0.997678,
+            1.017405,
+            1.039201,
+            1.088585,
+            1.146582,
+            1.11798
+          ],
+          "lowNoise": null
         },
         "textEncoder": {
           "repo": "city96/umt5-xxl-encoder-gguf",
           "file": "umt5-xxl-encoder-Q4_K_M.gguf",
           "tokenizerRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
-          "sha256": null
+          "safetensorsRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+          "safetensorsSubfolder": "text_encoder",
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40"
         },
         "vae": {
           "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
@@ -13989,13 +14008,13 @@ export const PRESETS = [
             "repo": "lightx2v/Wan2.2-Lightning",
             "file": "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1/high_noise_model.safetensors",
             "scale": 1,
-            "sha256": null
+            "sha256": "d176c808d6fc461999b68e321efcb7501b20b8c3797523ed0df14f7d1deff11e"
           },
           "lowNoise": {
             "repo": "lightx2v/Wan2.2-Lightning",
             "file": "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1/low_noise_model.safetensors",
             "scale": 1,
-            "sha256": null
+            "sha256": "024f21de095bc8fad9809ded3e9e49a2e170dcf27075da8145ba7d60d8aab7f9"
           }
         }
       }
