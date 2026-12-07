@@ -66,6 +66,7 @@ export function createLocalGpuSetup({
   diskInfo = statfs,
   prepareEngine = prepareLocalGpuEngine,
   getHfToken = () => '',
+  getModelSource = () => 'huggingface',
 } = {}) {
   const root = appConfig?.root ?? ''
   const statePath = root ? join(root, 'local-gpu-setup.json') : ''
@@ -308,9 +309,13 @@ export function createLocalGpuSetup({
         const offset = progress
         await prepareAsset(file, assetTargets[file.key], {
           hfToken: getHfToken() || '',
+          modelSource: getModelSource() || 'huggingface',
           signal,
           download,
           onProgress: (bytes) => { state.downloadedBytes = offset + bytes },
+          onSourceSwitch: ({ from, to, reason }) => {
+            log?.info?.(`local_gpu_download_source_switch file=${file.key} reason=${reason} from=${from} to=${to}`)
+          },
         })
         progress = offset + file.bytes
         state.downloadedBytes = progress
@@ -361,6 +366,7 @@ export function createLocalGpuSetup({
       variantId,
       download,
       hfToken: getHfToken() || '',
+      modelSource: getModelSource() || 'huggingface',
       signal: controller.signal,
       log,
     }).then(() => localControlNetState(targetId, { modelsDir: dir, variantId }))
@@ -447,6 +453,42 @@ export function createLocalGpuSetup({
     return snapshot(presetId)
   }
 
+  async function reconcileReady(key, signal) {
+    if (!key || !root) return false
+    if (active && state.presetId === key) return false
+    const asset = targetOf(key)
+    if (!asset || asset.available === false || !asset.files?.length) return false
+    const backend = await engineBackend()
+    const dir = modelsDir() || join(root, 'models')
+    if (!dir || !(await engineReady(backend)) || !(await modelReady(dir, asset))) return false
+    const assetTargets = targetPaths(dir, asset)
+    for (const file of asset.files) {
+      if (!(await validAsset(assetTargets[file.key], file, signal))) return false
+    }
+    signal?.throwIfAborted()
+    const existingConfig = readLocalGpuConfig({ root, env }).config
+    const existingEntry = existingConfig?.models?.[key]
+    const alreadyRegistered = Boolean(
+      existingEntry && asset.files.every((file) => existingEntry[file.key] === assetTargets[file.key]),
+    )
+    if (!alreadyRegistered) {
+      const useBundled = Boolean(bundledDir && backend === 'vulkan')
+      const serverPath = serverPathOf(backend)
+      const saved = await saveLocalGpuConfig({
+        root,
+        env,
+        managed: useBundled,
+        patch: {
+          ...(useBundled ? { serverPath: '' } : { serverPath }),
+          engineBackend: backend,
+          models: { [key]: assetTargets },
+        },
+      })
+      if (!saved.ok || !saved.result.ok) return false
+    }
+    return true
+  }
+
   /** Wait for the exact asset. Aborting a task detaches it from the shared download. */
   async function ensure(presetId, variantId = '', { signal, onProgress } = {}) {
     const key = localGpuModelKeyOf(presetId, variantId)
@@ -463,6 +505,8 @@ export function createLocalGpuSetup({
       totalBytes: state.presetId === key ? state.totalBytes : targetOf(key)?.bytes ?? 0,
     })
     check()
+    // 磁盘上已有完整校验通过的权重时，直接登记配置并放行，不排队等待其他模型的下载。
+    if (await reconcileReady(key, signal)) return
     // A different model may already be downloading from the settings page.
     let initial
     while (true) {

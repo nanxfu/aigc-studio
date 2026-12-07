@@ -2119,7 +2119,7 @@ export const en = {
   'studio.settings.modelSource.option.hf-mirror': 'HF Mirror (hf-mirror)',
   'studio.settings.modelSource.option.modelscope': 'ModelScope Hub',
   'studio.settings.modelSource.hint':
-    'Keep HuggingFace for overseas GPUs (Kaggle / Colab); choose HF Mirror or ModelScope for China-based self-hosted workers (auto-falls back on miss).',
+    'Keep HuggingFace for overseas GPUs (Kaggle / Colab); choose HF Mirror or ModelScope for China-based workers or slow local downloads (auto-switches to HF Mirror if the default source stalls).',
   'studio.settings.advanced.toggle': 'Advanced configuration',
   'studio.settings.advanced.colabHint':
     'Kaggle-only options (access method, pre-mounted datasets, GPU accelerator) appear only when the compute source is Kaggle; your saved values are kept when you switch back.',

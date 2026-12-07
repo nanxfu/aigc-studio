@@ -51,7 +51,13 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
   const localModels = extra.localModels ?? createLocalModelManager({ ctx, appConfig, log })
   let settings = null
   const loras = createLocalLoraStore({ root: appConfig?.root, modelsDir: () => localModels.effectiveDir() })
-  const localGpuSetup = createLocalGpuSetup({ appConfig, localModels, log, getHfToken: () => settings?.current?.()?.hfToken ?? config.hfToken })
+  const localGpuSetup = createLocalGpuSetup({
+    appConfig,
+    localModels,
+    log,
+    getHfToken: () => settings?.current?.()?.hfToken ?? config.hfToken,
+    getModelSource: () => settings?.current?.()?.modelSource ?? config.modelSource,
+  })
   const hardwareProbe = extra.hardwareProbe ?? createHardwareProbe()
   const localWorkshop = extra.localWorkshop
     ?? extra.localPbr

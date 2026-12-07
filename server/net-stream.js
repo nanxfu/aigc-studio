@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -24,16 +24,66 @@ import { createLogger } from './log.js'
 const log = createLogger({ scope: 'net-stream' })
 
 const DEFAULT_TIMEOUT_MS = 60000
+const DEFAULT_STALL_TIMEOUT_MS = 20000
 const DEFAULT_MAX_BYTES = 256 * 1024 * 1024
+const DEFAULT_PART_SIZE = 16 * 1024 * 1024
+const DEFAULT_MIN_PARALLEL_BYTES = 16 * 1024 * 1024
+const DEFAULT_PART_RETRIES = 8
+const DEFAULT_SLOW_THRESHOLD_BPS = 256 * 1024
+const DEFAULT_SLOW_WINDOW_MS = 15000
 
 function errorType(error) {
   return String(error?.name ?? error?.code ?? (error instanceof Error ? 'Error' : typeof error))
 }
 
-function combineSignals(timeoutMs, signal) {
-  const timeoutSignal = AbortSignal.timeout(timeoutMs)
-  if (!signal) return timeoutSignal
-  return AbortSignal.any([signal, timeoutSignal])
+function combineSignals(timeoutMs, ...signals) {
+  const active = [AbortSignal.timeout(timeoutMs), ...signals.filter(Boolean)]
+  return active.length === 1 ? active[0] : AbortSignal.any(active)
+}
+
+function createStallController(stallTimeoutMs, parentSignal) {
+  const controller = new AbortController()
+  let timer = null
+  const clear = () => {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+  const bump = () => {
+    clear()
+    if (!(stallTimeoutMs > 0)) return
+    timer = setTimeout(() => {
+      const err = new Error('下载停滞超时')
+      err.streamReason = 'download_stalled'
+      controller.abort(err)
+    }, stallTimeoutMs)
+    timer.unref?.()
+  }
+  const onParentAbort = () => {
+    clear()
+    controller.abort(parentSignal.reason)
+  }
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason)
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true })
+    }
+  }
+  const dispose = () => {
+    clear()
+    if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort)
+  }
+  return { signal: controller.signal, abort: (reason) => controller.abort(reason), bump, dispose }
+}
+
+function resolveHeaders(baseHeaders, url, headerResolver) {
+  const merged = { ...(baseHeaders ?? {}) }
+  if (typeof headerResolver === 'function') {
+    Object.assign(merged, headerResolver(String(url)) ?? {})
+  }
+  return merged
 }
 
 /** 转义 curl `-K` 配置值：去换行防注入，转义反斜杠与双引号。 */
@@ -70,7 +120,7 @@ async function hashExisting(path, hash) {
 }
 
 /** 追加/覆盖写入响应体，同时更新 hash 与进度回调。 */
-async function writeBody(body, { destPath, append, hash, maxBytes, baseBytes = 0, onProgress }) {
+async function writeBody(body, { destPath, append, hash, maxBytes, baseBytes = 0, onProgress, onChunk }) {
   await mkdir(dirname(destPath), { recursive: true })
   let written = 0
   await pipeline(body, async function* (chunks) {
@@ -82,6 +132,7 @@ async function writeBody(body, { destPath, append, hash, maxBytes, baseBytes = 0
           retryable: false,
         })
       }
+      onChunk?.(chunk.length, baseBytes + written)
       hash.update(chunk)
       yield chunk
       onProgress?.(baseBytes + written)
@@ -90,41 +141,61 @@ async function writeBody(body, { destPath, append, hash, maxBytes, baseBytes = 0
   return written
 }
 
-async function viaFetch(url, { headers, destPath, timeoutMs, signal, maxBytes, onProgress }) {
-  const res = await fetch(url, {
-    method: 'GET',
-    headers,
-    signal: combineSignals(timeoutMs, signal),
-  })
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    const error = new Error(`artifact ${res.status}${text ? `：${text.slice(0, 200)}` : ''}`)
-    error.status = res.status
-    throw error
-  }
-  const hash = createHash('sha256')
-  let prefix = 0
-  if (res.status === 206) {
-    // 只有调用方明确要求续传、且服务端真的回 206 时才保留已有前缀；
-    // 服务端忽略 Range 回 200 时从头写，避免把整文件追加成两倍大。
-    prefix = await fileSizeOf(destPath)
-    if (prefix > 0) await hashExisting(destPath, hash)
-  }
-  const body = res.body ? Readable.fromWeb(res.body) : Readable.from([])
-  const written = await writeBody(body, {
-    destPath,
-    append: prefix > 0,
-    hash,
-    maxBytes,
-    baseBytes: prefix,
-    onProgress,
-  })
-  return {
-    status: res.status,
-    bytes: prefix + written,
-    sha256: hash.digest('hex'),
-    etag: res.headers.get('etag') ?? null,
-    via: 'fetch',
+async function viaFetch(url, {
+  headers,
+  destPath,
+  timeoutMs,
+  stallTimeoutMs = DEFAULT_STALL_TIMEOUT_MS,
+  signal,
+  maxBytes,
+  onProgress,
+  onChunk,
+}) {
+  const stall = createStallController(stallTimeoutMs, signal)
+  stall.bump()
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers,
+      signal: combineSignals(timeoutMs, stall.signal),
+    })
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      const error = new Error(`artifact ${res.status}${text ? `：${text.slice(0, 200)}` : ''}`)
+      error.status = res.status
+      throw error
+    }
+    stall.bump()
+    const hash = createHash('sha256')
+    let prefix = 0
+    if (res.status === 206) {
+      // 只有调用方明确要求续传、且服务端真的回 206 时才保留已有前缀；
+      // 服务端忽略 Range 回 200 时从头写，避免把整文件追加成两倍大。
+      prefix = await fileSizeOf(destPath)
+      if (prefix > 0) await hashExisting(destPath, hash)
+    }
+    const body = res.body ? Readable.fromWeb(res.body) : Readable.from([])
+    const written = await writeBody(body, {
+      destPath,
+      append: prefix > 0,
+      hash,
+      maxBytes,
+      baseBytes: prefix,
+      onProgress,
+      onChunk: (chunkLen, total) => {
+        stall.bump()
+        onChunk?.(chunkLen, total, stall)
+      },
+    })
+    return {
+      status: res.status,
+      bytes: prefix + written,
+      sha256: hash.digest('hex'),
+      etag: res.headers.get('etag') ?? null,
+      via: 'fetch',
+    }
+  } finally {
+    stall.dispose()
   }
 }
 
@@ -139,6 +210,14 @@ export function buildCurlInvocation({
     '-sS',
     '-L',
     '--fail',
+    '--retry',
+    '3',
+    '--retry-delay',
+    '2',
+    '--speed-time',
+    '20',
+    '--speed-limit',
+    '1024',
     '--max-time',
     String(Math.ceil(timeoutMs / 1000)),
     '-o',
@@ -147,6 +226,7 @@ export function buildCurlInvocation({
     '-C',
     '-',
   ]
+  if (platform === 'win32') argv.push('--ssl-no-revoke')
   if (headerConfigPath) argv.push('-K', headerConfigPath)
   argv.push(String(url))
   return {
@@ -215,6 +295,297 @@ async function viaCurl(ctx, url, { headers, destPath, timeoutMs, signal, maxByte
   }
 }
 
+function parseContentRangeTotal(header) {
+  const match = String(header ?? '').match(/bytes\s+\d+-\d+\/(\d+)/i)
+  if (!match) return 0
+  const total = Number(match[1])
+  return Number.isFinite(total) && total > 0 ? total : 0
+}
+
+function isRetryableSwitchError(error) {
+  if (!error) return false
+  if (error.streamReason === 'download_stalled' || error.streamReason === 'download_slow') return true
+  const status = error.status
+  if (typeof status === 'number') {
+    return status === 408 || status === 429 || status >= 500
+  }
+  return error.code !== 'artifact_failed' && error.streamReason !== 'range_unsupported'
+}
+
+async function probeRangeSupport(urls, { headers, headerResolver, signal, timeoutMs }) {
+  for (let i = 0; i < urls.length; i += 1) {
+    const targetUrl = urls[i]
+    const reqHeaders = resolveHeaders(headers, targetUrl, headerResolver)
+    delete reqHeaders.range
+    reqHeaders.range = 'bytes=0-0'
+    try {
+      const res = await fetch(targetUrl, {
+        method: 'GET',
+        headers: reqHeaders,
+        signal: combineSignals(Math.min(timeoutMs, 15000), signal),
+      })
+      await res.body?.cancel?.().catch(() => {})
+      if (res.status === 206) {
+        const totalBytes = parseContentRangeTotal(res.headers.get('content-range'))
+        if (totalBytes > 0) return { supported: true, totalBytes, urlIndex: i }
+      }
+      if (res.ok) return { supported: false, urlIndex: i }
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+        if (i === urls.length - 1) return { supported: false, urlIndex: i }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error
+    }
+  }
+  return { supported: false, urlIndex: 0 }
+}
+
+async function readPartsMeta(metaPath, totalBytes, partSize) {
+  try {
+    const raw = JSON.parse(await readFile(metaPath, 'utf8'))
+    if (raw?.totalBytes === totalBytes && raw?.partSize === partSize && Array.isArray(raw.done)) {
+      return new Set(raw.done.filter((idx) => Number.isInteger(idx) && idx >= 0))
+    }
+  } catch {}
+  return null
+}
+
+function createSpeedMonitor({
+  thresholdBps,
+  windowMs,
+  canSwitch,
+  onSlow,
+  getBytes,
+}) {
+  if (!(thresholdBps > 0 && windowMs > 0)) return { stop() {}, reset() {} }
+  let samples = [{ at: Date.now(), bytes: getBytes() }]
+  const timer = setInterval(() => {
+    if (!canSwitch()) return
+    const now = Date.now()
+    const current = getBytes()
+    samples.push({ at: now, bytes: current })
+    const cutoff = now - windowMs
+    while (samples.length > 2 && samples[1].at <= cutoff) {
+      samples.shift()
+    }
+    const oldest = samples[0]
+    const elapsed = now - oldest.at
+    if (elapsed < windowMs * 0.9) return
+    const bps = ((current - oldest.bytes) * 1000) / elapsed
+    if (bps < thresholdBps) {
+      samples = [{ at: now, bytes: current }]
+      onSlow(bps)
+    }
+  }, 1000)
+  timer.unref?.()
+  return {
+    reset() {
+      samples = [{ at: Date.now(), bytes: getBytes() }]
+    },
+    stop() {
+      clearInterval(timer)
+    },
+  }
+}
+
+async function parallelFetch(urls, startUrlIndex, totalBytes, {
+  headers,
+  headerResolver,
+  destPath,
+  concurrency,
+  partSize,
+  timeoutMs,
+  stallTimeoutMs,
+  slowThresholdBps,
+  slowWindowMs,
+  partRetries,
+  signal,
+  maxBytes,
+  onProgress,
+  onSourceSwitch,
+}) {
+  if (totalBytes > maxBytes) {
+    throw Object.assign(new Error(`产物超过体积上限（${Math.round(maxBytes / 1024 / 1024)}MB）`), {
+      code: 'artifact_failed',
+      retryable: false,
+    })
+  }
+  await mkdir(dirname(destPath), { recursive: true })
+  const metaPath = `${destPath}.parts.json`
+  const parts = []
+  for (let start = 0, index = 0; start < totalBytes; start += partSize, index += 1) {
+    const end = Math.min(totalBytes - 1, start + partSize - 1)
+    parts.push({ index, start, end, size: end - start + 1 })
+  }
+
+  const existingBytes = await fileSizeOf(destPath)
+  let doneSet = existingBytes > 0 ? await readPartsMeta(metaPath, totalBytes, partSize) : null
+  if (!doneSet && existingBytes > 0 && existingBytes <= totalBytes) {
+    // 兼容旧版单流续传留下的 .part 前缀：已写满的完整分片直接复用
+    const fullParts = Math.floor(existingBytes / partSize)
+    doneSet = new Set()
+    for (let i = 0; i < fullParts && i < parts.length; i += 1) doneSet.add(i)
+  }
+  if (!doneSet) doneSet = new Set()
+
+  let completedBytes = 0
+  const pending = []
+  for (const part of parts) {
+    if (doneSet.has(part.index)) completedBytes += part.size
+    else pending.push(part)
+  }
+
+  const inFlightBytes = new Map()
+  let lastReported = completedBytes
+  const report = () => {
+    let activeBytes = 0
+    for (const v of inFlightBytes.values()) activeBytes += v
+    const total = Math.min(totalBytes, completedBytes + activeBytes)
+    if (total > lastReported) {
+      lastReported = total
+      onProgress?.(total)
+    }
+  }
+  onProgress?.(completedBytes)
+
+  const fh = await open(destPath, existingBytes > 0 ? 'r+' : 'w+')
+  let metaChain = Promise.resolve()
+  const persistMeta = () => {
+    const payload = JSON.stringify({ totalBytes, partSize, done: [...doneSet] })
+    metaChain = metaChain.then(() => writeFile(metaPath, payload, 'utf8')).catch(() => {})
+    return metaChain
+  }
+
+  let urlIndex = startUrlIndex
+  const activeControllers = new Set()
+  const switchSource = (reason) => {
+    if (urlIndex + 1 >= urls.length) return false
+    const from = urls[urlIndex]
+    urlIndex += 1
+    const to = urls[urlIndex]
+    log.info(`切换下载源 (${reason})：${from} -> ${to}`)
+    onSourceSwitch?.({ from, to, reason })
+    for (const ctrl of activeControllers) {
+      const err = new Error('切换镜像源重试')
+      err.streamReason = 'download_slow'
+      ctrl.abort(err)
+    }
+    return true
+  }
+
+  const monitor = createSpeedMonitor({
+    thresholdBps: slowThresholdBps,
+    windowMs: slowWindowMs,
+    canSwitch: () => urlIndex + 1 < urls.length,
+    getBytes: () => lastReported,
+    onSlow: (bps) => {
+      log.warn(`下载速度过低（${Math.round(bps / 1024)} KB/s），自动切换加速源`)
+      switchSource('slow_speed')
+    },
+  })
+
+  const queue = pending.map((part) => ({ part, attempts: 0 }))
+  let fatalError = null
+
+  const runPart = async (part, assignedUrlIndex) => {
+    const targetUrl = urls[assignedUrlIndex]
+    const reqHeaders = resolveHeaders(headers, targetUrl, headerResolver)
+    reqHeaders.range = `bytes=${part.start}-${part.end}`
+    const partAbort = new AbortController()
+    activeControllers.add(partAbort)
+    const stall = createStallController(stallTimeoutMs, combineSignals(timeoutMs, signal, partAbort.signal))
+    stall.bump()
+    inFlightBytes.set(part.index, 0)
+    try {
+      const res = await fetch(targetUrl, {
+        method: 'GET',
+        headers: reqHeaders,
+        signal: stall.signal,
+      })
+      if (res.status !== 206) {
+        await res.body?.cancel?.().catch(() => {})
+        if (res.ok) {
+          throw Object.assign(new Error('服务端不支持分片 Range'), { streamReason: 'range_unsupported' })
+        }
+        const err = new Error(`artifact ${res.status}`)
+        err.status = res.status
+        throw err
+      }
+      stall.bump()
+      const body = res.body ? Readable.fromWeb(res.body) : Readable.from([])
+      let partWritten = 0
+      for await (const chunk of body) {
+        const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        if (partWritten + piece.length > part.size) {
+          throw Object.assign(new Error('分片响应超出预期大小'), { code: 'artifact_failed' })
+        }
+        await fh.write(piece, 0, piece.length, part.start + partWritten)
+        partWritten += piece.length
+        stall.bump()
+        inFlightBytes.set(part.index, partWritten)
+        report()
+      }
+      if (partWritten !== part.size) {
+        throw Object.assign(new Error(`分片不完整：${partWritten}/${part.size}`), { streamReason: 'download_stalled' })
+      }
+      inFlightBytes.delete(part.index)
+      completedBytes += part.size
+      doneSet.add(part.index)
+      report()
+      await persistMeta()
+    } finally {
+      inFlightBytes.delete(part.index)
+      activeControllers.delete(partAbort)
+      stall.dispose()
+    }
+  }
+
+  try {
+    const workerCount = Math.max(1, Math.min(concurrency, queue.length || 1))
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (!fatalError) {
+        if (signal?.aborted) throw signal.reason
+        const item = queue.shift()
+        if (!item) return
+        const usedIndex = urlIndex
+        try {
+          await runPart(item.part, usedIndex)
+        } catch (error) {
+          if (signal?.aborted) throw error
+          if (error?.streamReason === 'range_unsupported' || error?.code === 'artifact_failed') {
+            fatalError = error
+            throw error
+          }
+          const switched = error?.streamReason === 'download_slow' || (usedIndex === urlIndex && isRetryableSwitchError(error) && switchSource(error?.streamReason || error?.code || 'error'))
+          if (!switched && item.attempts >= partRetries) {
+            fatalError = error
+            throw error
+          }
+          item.attempts += switched ? 0 : 1
+          queue.unshift(item)
+          if (!switched) await new Promise((r) => setTimeout(r, Math.min(2000, 300 * item.attempts)))
+        }
+      }
+    }))
+    await metaChain
+    await fh.sync().catch(() => {})
+  } finally {
+    monitor.stop()
+    await fh.close().catch(() => {})
+  }
+
+  await rm(metaPath, { force: true }).catch(() => {})
+  const hash = createHash('sha256')
+  await hashExisting(destPath, hash)
+  return {
+    status: 206,
+    bytes: totalBytes,
+    sha256: hash.digest('hex'),
+    etag: null,
+    via: 'fetch-parallel',
+  }
+}
+
 /**
  * 下载 URL 到 `destPath`。
  *
@@ -226,63 +597,176 @@ async function viaCurl(ctx, url, { headers, destPath, timeoutMs, signal, maxByte
  * @param {object} options
  * @param {string} options.destPath 目标文件（目录自动创建）
  * @param {object} [options.headers]
+ * @param {(url:string)=>object} [options.headerResolver]
+ * @param {string[]} [options.fallbackUrls]
  * @param {number} [options.timeoutMs]
+ * @param {number} [options.stallTimeoutMs]
+ * @param {number} [options.slowThresholdBps]
+ * @param {number} [options.slowWindowMs]
+ * @param {number} [options.concurrency]
+ * @param {number} [options.partSize]
+ * @param {number} [options.minParallelBytes]
+ * @param {number} [options.partRetries]
  * @param {AbortSignal} [options.signal]
  * @param {boolean} [options.resume]
  * @param {number} [options.maxBytes]
  * @param {(bytes:number)=>void} [options.onProgress]
+ * @param {(info:{from:string,to:string,reason:string})=>void} [options.onSourceSwitch]
  * @returns {Promise<{status:number,bytes:number,sha256:string,etag:string|null,via:string}>}
  */
 export async function httpStream(ctx, url, options = {}) {
   const destPath = String(options.destPath ?? '')
   if (!destPath) throw new Error('httpStream 缺少 destPath')
   const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS
+  const stallTimeoutMs = options.stallTimeoutMs !== undefined
+    ? Number(options.stallTimeoutMs)
+    : DEFAULT_STALL_TIMEOUT_MS
   const maxBytes = Number(options.maxBytes) || DEFAULT_MAX_BYTES
-  const headers = { ...(options.headers ?? {}) }
-  const existing = options.resume ? await fileSizeOf(destPath) : 0
-  if (existing > 0) headers.range = `bytes=${existing}-`
+  const concurrency = Math.max(1, Number(options.concurrency) || 1)
+  const partSize = Number(options.partSize) || DEFAULT_PART_SIZE
+  const minParallelBytes = Number(options.minParallelBytes) || DEFAULT_MIN_PARALLEL_BYTES
+  const partRetries = options.partRetries !== undefined ? Number(options.partRetries) : DEFAULT_PART_RETRIES
+  const slowThresholdBps = options.slowThresholdBps !== undefined
+    ? Number(options.slowThresholdBps)
+    : DEFAULT_SLOW_THRESHOLD_BPS
+  const slowWindowMs = options.slowWindowMs !== undefined
+    ? Number(options.slowWindowMs)
+    : DEFAULT_SLOW_WINDOW_MS
 
-  try {
-    return await viaFetch(url, {
-      headers,
-      destPath,
-      timeoutMs,
-      signal: options.signal,
-      maxBytes,
-      onProgress: options.onProgress,
-    })
-  } catch (initialError) {
-    let fetchError = initialError
-    if (options.signal?.aborted) throw fetchError
-    // 416：本地文件已不小于远端资源（上次其实已下完），删掉重下一次，避免永久卡在坏前缀。
-    if (fetchError?.status === 416 && existing > 0) {
-      await rm(destPath, { force: true }).catch(() => {})
-      const retryHeaders = { ...headers }
-      delete retryHeaders.range
+  const urls = [...new Set([String(url), ...(options.fallbackUrls ?? []).map(String)].filter(Boolean))]
+  const baseHeaders = { ...(options.headers ?? {}) }
+
+  if (concurrency > 1 && maxBytes >= minParallelBytes) {
+    let probe = { supported: false, totalBytes: 0, urlIndex: 0 }
+    try {
+      probe = await probeRangeSupport(urls, {
+        headers: baseHeaders,
+        headerResolver: options.headerResolver,
+        signal: options.signal,
+        timeoutMs,
+      })
+    } catch (probeError) {
+      if (options.signal?.aborted) throw probeError
+      log.warn('分片探测失败，回退单流', `${errorType(probeError)}：${String(probeError?.message ?? probeError).slice(0, 200)}`)
+    }
+    if (probe.supported && probe.totalBytes >= minParallelBytes) {
       try {
-        return await viaFetch(url, {
-          headers: retryHeaders,
+        return await parallelFetch(urls, probe.urlIndex, probe.totalBytes, {
+          headers: baseHeaders,
+          headerResolver: options.headerResolver,
           destPath,
+          concurrency,
+          partSize,
           timeoutMs,
+          stallTimeoutMs,
+          slowThresholdBps,
+          slowWindowMs,
+          partRetries,
           signal: options.signal,
           maxBytes,
           onProgress: options.onProgress,
+          onSourceSwitch: options.onSourceSwitch,
         })
-      } catch (retryError) {
-        if (options.signal?.aborted) throw retryError
-        fetchError = retryError
+      } catch (parallelError) {
+        // 一旦已进入分片写盘，绝不回退到单流覆写/追加，保留 .part 与 .parts.json 供重试续传
+        if (parallelError?.streamReason !== 'range_unsupported') throw parallelError
+        log.warn('服务端拒绝分片 Range，回退单流', String(parallelError?.message ?? parallelError))
       }
     }
-    // 401/404 等 HTTP 语义错误不降级：换通道只会得到同一个结果。
-    if (fetchError?.status && fetchError.status !== 408 && fetchError.status !== 429 && fetchError.status < 500) throw fetchError
-    log.warn('fetch 下载失败，降级 curl', `${errorType(fetchError)}：${String(fetchError?.message ?? fetchError).slice(0, 200)}`)
-    return viaCurl(ctx, url, {
-      headers: options.headers ?? {},
-      destPath,
-      timeoutMs,
-      signal: options.signal,
-      maxBytes,
-      onProgress: options.onProgress,
-    })
   }
+
+  let fetchError = null
+  for (let i = 0; i < urls.length; i += 1) {
+    const activeUrl = urls[i]
+    const reqHeaders = resolveHeaders(baseHeaders, activeUrl, options.headerResolver)
+    const existing = options.resume ? await fileSizeOf(destPath) : 0
+    if (existing > 0) reqHeaders.range = `bytes=${existing}-`
+
+    let currentBytes = existing
+    let slowCtrl = null
+    const monitor = urls.length > i + 1
+      ? createSpeedMonitor({
+          thresholdBps: slowThresholdBps,
+          windowMs: slowWindowMs,
+          canSwitch: () => Boolean(slowCtrl),
+          getBytes: () => currentBytes,
+          onSlow: () => {
+            const err = new Error('下载速度过低，切换加速源')
+            err.streamReason = 'download_slow'
+            slowCtrl?.abort(err)
+          },
+        })
+      : null
+
+    try {
+      return await viaFetch(activeUrl, {
+        headers: reqHeaders,
+        destPath,
+        timeoutMs,
+        stallTimeoutMs,
+        signal: options.signal,
+        maxBytes,
+        onProgress: options.onProgress,
+        onChunk: (_len, total, stall) => {
+          currentBytes = total
+          slowCtrl = stall
+        },
+      })
+    } catch (initialError) {
+      fetchError = initialError
+      if (options.signal?.aborted) throw fetchError
+      // 416：本地文件已不小于远端资源（上次其实已下完），删掉重下一次，避免永久卡在坏前缀。
+      if (fetchError?.status === 416 && existing > 0) {
+        await rm(destPath, { force: true }).catch(() => {})
+        const retryHeaders = { ...reqHeaders }
+        delete retryHeaders.range
+        try {
+          return await viaFetch(activeUrl, {
+            headers: retryHeaders,
+            destPath,
+            timeoutMs,
+            stallTimeoutMs,
+            signal: options.signal,
+            maxBytes,
+            onProgress: options.onProgress,
+          })
+        } catch (retryError) {
+          if (options.signal?.aborted) throw retryError
+          fetchError = retryError
+        }
+      }
+      if (i + 1 < urls.length && isRetryableSwitchError(fetchError)) {
+        log.info(`切换下载源 (${fetchError?.streamReason || fetchError?.code || fetchError?.status || 'error'})：${activeUrl} -> ${urls[i + 1]}`)
+        options.onSourceSwitch?.({ from: activeUrl, to: urls[i + 1], reason: fetchError?.streamReason || fetchError?.code || 'error' })
+        continue
+      }
+      break
+    } finally {
+      monitor?.stop()
+    }
+  }
+
+  // 401/404 等 HTTP 语义错误不降级：换通道只会得到同一个结果。
+  if (fetchError?.status && fetchError.status !== 408 && fetchError.status !== 429 && fetchError.status < 500) throw fetchError
+  let lastCurlError = fetchError
+  for (let i = 0; i < urls.length; i += 1) {
+    const fallbackTarget = urls[i]
+    log.warn('fetch 下载失败，降级 curl', `${errorType(lastCurlError)}：${String(lastCurlError?.message ?? lastCurlError).slice(0, 200)}`)
+    try {
+      return await viaCurl(ctx, fallbackTarget, {
+        headers: resolveHeaders(baseHeaders, fallbackTarget, options.headerResolver),
+        destPath,
+        timeoutMs,
+        signal: options.signal,
+        maxBytes,
+        onProgress: options.onProgress,
+      })
+    } catch (curlError) {
+      if (options.signal?.aborted || curlError?.code === 'artifact_failed' && !/curl 下载失败/.test(curlError?.message ?? '')) {
+        throw curlError
+      }
+      lastCurlError = curlError
+    }
+  }
+  throw lastCurlError
 }

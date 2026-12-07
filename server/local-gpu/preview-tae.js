@@ -37,6 +37,7 @@ export async function ensureLocalPreviewTae(loaderOrPresetId, {
   variantId = '',
   download = httpStream,
   hfToken = '',
+  modelSource = 'huggingface',
   signal = undefined,
   log = null,
 } = {}) {
@@ -59,6 +60,7 @@ export async function ensureLocalPreviewTae(loaderOrPresetId, {
           return download(client, url, opts)
         },
         hfToken,
+        modelSource,
         signal,
       })
       return { path: destPath, asset, downloaded }

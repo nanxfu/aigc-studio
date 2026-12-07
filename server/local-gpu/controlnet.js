@@ -49,6 +49,7 @@ export async function ensureLocalControlNet(presetId, {
   variantId = '',
   download = httpStream,
   hfToken = '',
+  modelSource = 'huggingface',
   signal = undefined,
   log = null,
 } = {}) {
@@ -72,6 +73,7 @@ export async function ensureLocalControlNet(presetId, {
         return download(client, url, options)
       },
       hfToken,
+      modelSource,
       signal,
     })
     const info = await stat(destPath)

@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { JobQueue } from '../server/jobs.js'
+import { resolveAssetDownloadUrls } from '../server/local-gpu/assets.js'
 import { downloadArtifact, openEvents } from '../server/remote.js'
 import { buildCurlInvocation, httpStream } from '../server/net-stream.js'
 import { createCheckRunner } from './helpers/check.mjs'
@@ -396,6 +397,103 @@ async function main() {
         assert.equal(worker.state.generateCalls[0].result_mode, undefined)
       } finally {
         queue.dispose()
+      }
+    })
+
+    await check('resolveAssetDownloadUrls：支持 hf-mirror 主选与官方源卡顿回退镜像', async () => {
+      const hfUrl = 'https://huggingface.co/silveroxides/Chroma1-Flash-GGUF/resolve/main/Chroma1-HD-Flash-Q4_K_M.gguf'
+      const defaultOrder = resolveAssetDownloadUrls(hfUrl, 'huggingface')
+      assert.equal(defaultOrder.primaryUrl, hfUrl)
+      assert.deepEqual(defaultOrder.fallbackUrls, [
+        'https://hf-mirror.com/silveroxides/Chroma1-Flash-GGUF/resolve/main/Chroma1-HD-Flash-Q4_K_M.gguf',
+      ])
+
+      const mirrorOrder = resolveAssetDownloadUrls(hfUrl, 'hf-mirror')
+      assert.equal(
+        mirrorOrder.primaryUrl,
+        'https://hf-mirror.com/silveroxides/Chroma1-Flash-GGUF/resolve/main/Chroma1-HD-Flash-Q4_K_M.gguf',
+      )
+      assert.deepEqual(mirrorOrder.fallbackUrls, [hfUrl])
+
+      const nonHf = resolveAssetDownloadUrls('https://github.com/leejet/stable-diffusion.cpp/releases/download/x.zip', 'hf-mirror')
+      assert.equal(nonHf.primaryUrl, 'https://github.com/leejet/stable-diffusion.cpp/releases/download/x.zip')
+      assert.deepEqual(nonHf.fallbackUrls, [])
+    })
+
+    await check('httpStream：并发分片下载与停滞自动切换镜像', async () => {
+      const payload = Buffer.alloc(100 * 1024, 0x41)
+      for (let i = 0; i < payload.length; i += 1) payload[i] = i % 251
+      const payloadSha = createHash('sha256').update(payload).digest('hex')
+      let primaryCalls = 0
+      let mirrorCalls = 0
+      const openSockets = new Set()
+      const rangeServer = createServer((req, res) => {
+        openSockets.add(res.socket)
+        res.socket.once('close', () => openSockets.delete(res.socket))
+        const url = new URL(req.url, 'http://127.0.0.1')
+        const rangeMatch = String(req.headers.range ?? '').match(/bytes=(\d+)-(\d*)/)
+        const start = rangeMatch ? Number(rangeMatch[1]) : 0
+        const end = rangeMatch && rangeMatch[2] ? Math.min(payload.length - 1, Number(rangeMatch[2])) : payload.length - 1
+        if (url.pathname === '/stall' && start > 0) {
+          primaryCalls += 1
+          res.writeHead(206, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+            'Content-Length': String(end - start + 1),
+          })
+          // 故意只发 1 字节后停滞，触发 stallTimeoutMs 切换镜像
+          res.write(payload.subarray(start, start + 1))
+          return
+        }
+        if (url.pathname === '/mirror') mirrorCalls += 1
+        else primaryCalls += 1
+        const slice = payload.subarray(start, end + 1)
+        res.writeHead(rangeMatch ? 206 : 200, {
+          'Content-Type': 'application/octet-stream',
+          ...(rangeMatch ? { 'Content-Range': `bytes ${start}-${end}/${payload.length}` } : {}),
+          'Content-Length': String(slice.length),
+        })
+        res.end(slice)
+      })
+      await new Promise((resolve) => rangeServer.listen(0, '127.0.0.1', resolve))
+      const addr = rangeServer.address()
+      const base = `http://127.0.0.1:${addr.port}`
+      try {
+        const destParallel = join(root, 'parallel.bin')
+        const parallelResult = await httpStream(null, `${base}/fast`, {
+          destPath: destParallel,
+          maxBytes: payload.length,
+          concurrency: 4,
+          partSize: 32 * 1024,
+          minParallelBytes: 64 * 1024,
+        })
+        assert.equal(parallelResult.via, 'fetch-parallel')
+        assert.equal(parallelResult.bytes, payload.length)
+        assert.equal(parallelResult.sha256, payloadSha)
+        assert.deepEqual(await readFile(destParallel), payload)
+        await assert.rejects(() => stat(`${destParallel}.parts.json`))
+
+        const switched = []
+        const destSwitch = join(root, 'switch.bin')
+        const switchResult = await httpStream(null, `${base}/stall`, {
+          destPath: destSwitch,
+          fallbackUrls: [`${base}/mirror`],
+          maxBytes: payload.length,
+          concurrency: 3,
+          partSize: 32 * 1024,
+          minParallelBytes: 64 * 1024,
+          stallTimeoutMs: 250,
+          onSourceSwitch: (info) => switched.push(info),
+        })
+        assert.equal(switchResult.bytes, payload.length)
+        assert.equal(switchResult.sha256, payloadSha)
+        assert.deepEqual(await readFile(destSwitch), payload)
+        assert.ok(switched.length >= 1, '停滞后应自动切换镜像源')
+        assert.ok(mirrorCalls >= 1, '切换后应从镜像源拉取分片')
+        assert.ok(primaryCalls >= 1)
+      } finally {
+        for (const sock of openSockets) sock.destroy()
+        await new Promise((resolve) => rangeServer.close(resolve))
       }
     })
   } finally {

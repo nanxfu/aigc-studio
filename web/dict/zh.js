@@ -1951,7 +1951,7 @@ export const zh = {
   'studio.settings.modelSource.option.hf-mirror': 'HF 镜像（hf-mirror）',
   'studio.settings.modelSource.option.modelscope': '魔搭（ModelScope）',
   'studio.settings.modelSource.hint':
-    '海外节点（Kaggle / Colab）推荐保持 HuggingFace；国内自部署容器可选 HF 镜像或魔搭 ModelScope（缺失自动回退）。',
+    '海外节点（Kaggle / Colab）推荐保持 HuggingFace；国内自部署容器或本机下载慢时可选 HF 镜像或魔搭 ModelScope（本机默认源卡顿或过慢时也会自动切换 HF 镜像加速）。',
   'studio.settings.advanced.toggle': '高级配置',
   'studio.settings.advanced.colabHint':
     'Kaggle 专属项（访问方式、预挂载 Dataset、GPU 加速器）只在算力来源为 Kaggle 时显示；切换回 Kaggle 后原有设置仍然保留。',
