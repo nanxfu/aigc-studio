@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from support import ROOT
 
@@ -82,14 +83,16 @@ class CompileCacheTest(unittest.TestCase):
         )
 
     def test_work_dir_requires_persistent_mount_unless_explicit(self) -> None:
-        # 本机临时目录不是持久卷：默认必须跳过，避免 Colab/Kaggle 临时盘被缓存写满。
-        self.assertEqual(
-            compile_cache.configure_for_work_dir(str(self.root), {}),
-            {"root": str(self.root / "compile-cache"), "skipped": "not-a-persistent-mount"},
-        )
-        explicit = {compile_cache.ROOT_ENV: str(self.root / "explicit")}
-        report = compile_cache.configure_for_work_dir(str(self.root), explicit)
-        self.assertTrue(report["set"], "显式 AIGC_COMPILE_CACHE_DIR 应生效")
+        # 非持久卷（如 Colab/Kaggle 临时盘）默认必须跳过，避免临时盘被缓存写满；
+        # 显式 mock 挂载判定，不依赖宿主机（如 Linux CI /tmp 在 ext4 上）的实际挂载表。
+        with mock.patch.object(compile_cache, "is_persistent_mount", return_value=False):
+            self.assertEqual(
+                compile_cache.configure_for_work_dir(str(self.root), {}),
+                {"root": str(self.root / "compile-cache"), "skipped": "not-a-persistent-mount"},
+            )
+            explicit = {compile_cache.ROOT_ENV: str(self.root / "explicit")}
+            report = compile_cache.configure_for_work_dir(str(self.root), explicit)
+            self.assertTrue(report["set"], "显式 AIGC_COMPILE_CACHE_DIR 应生效")
 
     def test_mount_persistence_excludes_overlay_and_root(self) -> None:
         volume = self.root / "models"
@@ -237,19 +240,22 @@ class DepsFingerprintTest(unittest.TestCase):
         self.assertEqual(written, deps_fingerprint.fingerprint([self.requirements], env={}))
 
     def test_torch_floor_gate_rejects_older_preinstalled_release(self) -> None:
-        # 本机 torch 2.8.0 >= 锁定 2.6.0：应放行。
-        self.assertIsNone(deps_fingerprint.torch_floor_problem([self.requirements]))
+        # 显式 mock 已装 torch 版本，避免在无 GPU 栈的 CI runner 上因缺 torch 误放行。
         newer = self.root / "newer.txt"
         newer.write_text("torch==99.0.0\n", encoding="utf-8")
-        self.assertIn("低于锁定版本", deps_fingerprint.torch_floor_problem([newer]) or "")
-        # CLI 同样必须拒绝，而不是落进 verify 分支。
-        self.assertEqual(
-            deps_fingerprint._main(["check-torch", "--requirements", str(newer)]), 1
-        )
-        self.assertEqual(
-            deps_fingerprint._main(["check-torch", "--requirements", str(self.requirements)]),
-            0,
-        )
+        with mock.patch.object(
+            deps_fingerprint, "_distribution_version", return_value="2.8.0+cu124"
+        ):
+            self.assertIsNone(deps_fingerprint.torch_floor_problem([self.requirements]))
+            self.assertIn("低于锁定版本", deps_fingerprint.torch_floor_problem([newer]) or "")
+            # CLI 同样必须拒绝，而不是落进 verify 分支。
+            self.assertEqual(
+                deps_fingerprint._main(["check-torch", "--requirements", str(newer)]), 1
+            )
+            self.assertEqual(
+                deps_fingerprint._main(["check-torch", "--requirements", str(self.requirements)]),
+                0,
+            )
 
 
 class WorkshopDependencyBakedTest(unittest.TestCase):
