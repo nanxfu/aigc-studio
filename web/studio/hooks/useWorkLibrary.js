@@ -724,29 +724,40 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     if (options && options.immediate === true) {
       return commitDeleteImages(list)
     }
-    // Undo over Confirm：先乐观隐藏并提供 5 秒撤销窗口，窗口结束后再真正落盘删除。
+    // 若删掉了当前预览作品，立刻解除选中，避免 5 秒落盘时把用户已切走的新预览拉回。
+    if (selectedPathRef.current && list.includes(selectedPathRef.current)) {
+      setSelectedPath('')
+    }
+    // 连续删除时合并进同一个撤销批次并续期 5.2s，防止后一条 Toast 顶掉前一条导致无法撤销。
+    const mergedPaths = new Set(list)
+    for (const [prevId, prevBatch] of pendingDeleteBatchesRef.current.entries()) {
+      clearTimeout(prevBatch.timer)
+      for (const p of prevBatch.paths) mergedPaths.add(p)
+      pendingDeleteBatchesRef.current.delete(prevId)
+    }
+    const batchPaths = [...mergedPaths]
     nextDeleteBatchIdRef.current += 1
     const batchId = nextDeleteBatchIdRef.current
     setPendingDeletedPaths((prev) => {
       const next = new Set(prev)
-      for (const p of list) next.add(p)
+      for (const p of batchPaths) next.add(p)
       return next
     })
     const timer = setTimeout(() => {
       pendingDeleteBatchesRef.current.delete(batchId)
-      void commitDeleteImages(list, { silentSuccess: true })
+      void commitDeleteImages(batchPaths, { silentSuccess: true })
     }, 5200)
-    pendingDeleteBatchesRef.current.set(batchId, { paths: list, timer })
+    pendingDeleteBatchesRef.current.set(batchId, { paths: batchPaths, timer })
 
     const undoText = tRef.current('studio.toast.undo')
     const undoLabel = undoText === 'studio.toast.undo' ? '撤销' : undoText
     const deletedText =
-      list.length > 1
+      batchPaths.length > 1
         ? (() => {
             const raw = tRef.current('studio.toast.deletedWithCount')
             return raw === 'studio.toast.deletedWithCount'
-              ? `已删除 ${list.length} 项`
-              : formatText(raw, { count: list.length })
+              ? `已删除 ${batchPaths.length} 项`
+              : formatText(raw, { count: batchPaths.length })
           })()
         : tRef.current('studio.toast.deleted')
     uiRef.current.showToast(deletedText, {
@@ -847,7 +858,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     loadingMore: historyLoadingMore,
     loadMore: loadMoreHistory,
     // 阶段十三：原始历史条目与版本树索引（Filmstrip 按根折叠、版本面板取数据）。
-    items: historyItems,
+    items: visibleHistoryItems,
     lineage,
     // 工作区焦点：new_draft 时 selected 为 null，作品条显示新建草稿卡。
     selectedPath,

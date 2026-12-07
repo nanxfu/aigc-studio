@@ -350,13 +350,20 @@ export function useStudioForm({
   const formRef = React.useRef(form)
   formRef.current = form
 
-  // 300ms 防抖本地自动保存未提交提示词，防止刷新或异常退出丢稿。
+  // 300ms 防抖本地自动保存：仅保存「空白画布上已手动编辑的未提交草稿」，
+  // 查看/回填历史作品时绝不覆盖自动保存草稿，防止重启后污染空白画布。
   React.useEffect(() => {
+    if (origin?.path) return undefined
+    const isEdited = formSnapshotOf(form) !== cleanBaseline
+    if (!isEdited) {
+      if (!form.prompt?.trim() && !form.negative?.trim()) clearAutosavedDraft()
+      return undefined
+    }
     const timer = setTimeout(() => {
       writeAutosavedDraft(formRef.current)
     }, 300)
     return () => clearTimeout(timer)
-  }, [form.prompt, form.negative, form.seed])
+  }, [form, cleanBaseline, origin?.path])
   // 当前预设是负向词能力与提示词书写口径的唯一来源（L1 联想 / 质检也用它）；
   // 必须早于 usePromptRefine，不能挪到下面的派生段。
   const activePreset = presets.find((item) => item.id === form.presetId) || null

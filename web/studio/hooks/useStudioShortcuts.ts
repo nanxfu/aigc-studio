@@ -45,7 +45,15 @@ export function useStudioShortcuts({
         return
       }
 
-      if (mod || event.altKey || modalOpen || isEditableTarget(event.target)) return
+      if (
+        mod ||
+        event.altKey ||
+        modalOpen ||
+        isEditableTarget(event.target) ||
+        Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
+      ) {
+        return
+      }
 
       if (key === 'g' && typeof onToggleGallery === 'function') {
         event.preventDefault()

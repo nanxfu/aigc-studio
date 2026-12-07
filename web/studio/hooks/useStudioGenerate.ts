@@ -214,8 +214,6 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
     const requestBody = { ...body, clientRequestId }
     pendingRef.current = body
     ui.setError(null)
-    // 乐观视觉反馈：点击提交立即启动飞入队列动效，不等待网络往返。
-    triggerQueueFly(flyOriginRect)
     try {
       const result: any = await alive(submitGenerate(requestBody))
       if (!result) return false
@@ -238,6 +236,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
           form.clearDraft()
         }
         if (library.workspaceMode === 'new_draft' || options.newDraft === true) library.markNewDraftSubmitted(jobId)
+        triggerQueueFly(flyOriginRect)
         host.refresh()
         ui.showToast(t('studio.toast.submitted'))
         showPolicyNotice()
