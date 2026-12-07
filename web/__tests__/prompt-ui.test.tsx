@@ -2,9 +2,12 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { fallbackTranslate } from '../i18n.js'
+import { PromptEditor } from '../studio/editor/PromptEditor.jsx'
+import { adjustWeightAt } from '../studio/editor/promptSyntax.ts'
 import { PromptLintBar } from '../studio/rail/PromptLintBar.jsx'
 import { PromptSection } from '../studio/rail/PromptSection.jsx'
 import { TagSuggest } from '../studio/rail/TagSuggest.jsx'
+import { AttributionOverlay, topTokensAtPoint } from '../studio/stage/AttributionOverlay.jsx'
 
 describe('TagSuggest component', () => {
   it('renders bilingual items, recommendation badges, and dispatches pick/hover', () => {
@@ -123,51 +126,163 @@ describe('PromptLintBar component', () => {
     )
     expect(container.firstChild).toBeNull()
   })
+
+  it('shows Fix all button when >=2 fixable issues exist and invokes onLocate on span click', () => {
+    const onFixAll = vi.fn()
+    const onLocate = vi.fn()
+    const issues = [
+      {
+        id: 'syntax.zh_punctuation',
+        level: 'warning',
+        message: '检测到中文标点',
+        span: { start: 5, end: 6 },
+        fix: { kind: 'punctuation' },
+      },
+      {
+        id: 'tag.duplicate',
+        level: 'warning',
+        message: '重复标签 1girl',
+        span: { start: 8, end: 13 },
+        fix: { kind: 'remove', from: '1girl' },
+      },
+    ]
+
+    render(
+      <PromptLintBar
+        t={t}
+        issues={issues}
+        fixAllCount={2}
+        onFix={vi.fn()}
+        onFixAll={onFixAll}
+        onLocate={onLocate}
+        onDismiss={vi.fn()}
+      />,
+    )
+
+    const fixAllBtn = screen.getByRole('button', { name: /修复全部\s*\(2\)/ })
+    fireEvent.click(fixAllBtn)
+    expect(onFixAll).toHaveBeenCalledTimes(1)
+
+    const locateBtn = screen.getByRole('button', { name: /检测到中文标点/ })
+    fireEvent.click(locateBtn)
+    expect(onLocate).toHaveBeenCalledWith({ start: 5, end: 6 })
+  })
 })
 
-describe('PromptSection CLIP budget and TagSuggest keyboard wiring', () => {
+describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry popover', () => {
   const t = fallbackTranslate('en')
 
-  it('renders SDXL CLIP budget pill and handles ArrowDown/Escape on TagSuggest', () => {
-    const onTagSuggestMove = vi.fn()
-    const onTagSuggestClose = vi.fn()
+  it('renders CodeMirror 6 editor, 3-segment CLIP meter, style pill, and telemetry popover without redundant lang hint', () => {
     const patchForm = vi.fn()
 
     const props: Record<string, unknown> = {
       t,
       mediaMode: 'image',
-      prompt: '1girl, seraf',
+      prompt: '1girl, (serafuku:1.2), rim light',
       patchForm,
-      promptLength: 12,
       promptMaxChars: 2000,
-      tagStyle: 'danbooru',
-      tagSuggestions: [{ tag: 'serafuku', zh: ['水手服'], cat: 0, count: 342_100 }],
-      tagSuggestOpen: true,
-      tagSuggestIndex: 0,
-      onTagSuggestMove,
-      onTagSuggestClose,
+      promptStyle: 'danbooru',
+      englishPromptHint: true,
+      lexiconCount: 30000,
       refineGroups: [],
-      clipBudget: { content: 162, chunkSize: 75, chunks: 3, overflow: true, tone: 'warn' },
+      promptAnnotations: [
+        {
+          id: 'ann-1',
+          from: 7,
+          to: 21,
+          kind: 'weak',
+          source: 'affinity',
+          title: 'serafuku',
+          zh: '水手服',
+        },
+      ],
+      clipBudget: {
+        content: 162,
+        chunkSize: 75,
+        chunks: 3,
+        boundaries: [12, 24],
+        overflow: true,
+        tone: 'warn',
+      },
     }
-    render(<PromptSection {...(props as any)} />)
+    const { container } = render(<PromptSection {...(props as any)} />)
 
-    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    // CodeMirror 6 编辑器已挂载，且冗余的 `.ofs-prompt-lang-hint` 段落已被移除。
+    expect(container.querySelector('.cm-editor')).not.toBeNull()
+    expect(container.querySelector('.ofs-prompt-lang-hint')).toBeNull()
+    // 3 段式 CLIP 微型刻度条 + 读数 + 模型口径微标。
+    expect(container.querySelectorAll('.ofs-clip-meter-seg')).toHaveLength(3)
     expect(screen.getByText(/162\s*\/\s*75/)).toBeInTheDocument()
+    expect(screen.getByText('Tags')).toBeInTheDocument()
 
-    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement
-    textarea.setSelectionRange(12, 12)
-    fireEvent.keyDown(textarea, { key: 'ArrowDown' })
-    expect(onTagSuggestMove).toHaveBeenCalledWith(1)
+    // 点击底栏遥测触发器弹出引擎状态 Popover。
+    const trigger = container.querySelector('.ofs-telemetry-trigger') as HTMLButtonElement
+    expect(trigger).not.toBeNull()
+    fireEvent.click(trigger)
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+    expect(screen.getByText('Offline Prompt Engine')).toBeInTheDocument()
+  })
 
-    // IME 组词期间 Enter 不得误触插入。
-    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true })
-    expect(patchForm).not.toHaveBeenCalled()
+  it('adjustWeightAt steps weights by 0.1, clamps to [0.3, 1.6], and unwraps at 1.0', () => {
+    const up = adjustWeightAt('1girl, serafuku, smile', 9, 9, 0.1)
+    expect(up?.insert).toBe('(serafuku:1.1)')
 
-    // 非组词态 Tab 应插入当前激活的 serafuku。
-    fireEvent.keyDown(textarea, { key: 'Tab' })
-    expect(patchForm).toHaveBeenCalledWith({ prompt: '1girl, serafuku, ' })
+    const unwrap = adjustWeightAt('1girl, (serafuku:1.1), smile', 10, 10, -0.1)
+    expect(unwrap?.insert).toBe('serafuku')
 
-    fireEvent.keyDown(textarea, { key: 'Escape' })
-    expect(onTagSuggestClose).toHaveBeenCalled()
+    const clampHigh = adjustWeightAt('(serafuku:1.6)', 3, 3, 0.1)
+    expect(clampHigh).toBeNull()
+
+    const clampLow = adjustWeightAt('(serafuku:0.4)', 3, 3, -0.2)
+    expect(clampLow?.insert).toBe('(serafuku:0.3)')
+  })
+
+  it('AttributionOverlay ranks top responsive tokens at a canvas point', () => {
+    const mapA = new Uint8Array(64 * 64)
+    const mapB = new Uint8Array(64 * 64)
+    mapA[0] = 240
+    mapB[0] = 120
+    const toB64 = (arr: Uint8Array) => Buffer.from(arr).toString('base64')
+    const tokens = [
+      { text: 'serafuku', from: 0, to: 8, peak: 0.94, map: toB64(mapA) },
+      { text: 'rim light', from: 10, to: 19, peak: 0.47, map: toB64(mapB) },
+    ]
+    const top = topTokensAtPoint(tokens, 0.001, 0.001, 64, 3)
+    expect(top).toHaveLength(2)
+    expect(top[0]?.token.text).toBe('serafuku')
+    expect(top[1]?.token.text).toBe('rim light')
+
+    const { container } = render(
+      <AttributionOverlay
+        attribution={{ grid: 64, tokens }}
+        activeTokenIndex={0}
+        inspectMode={true}
+        onPickTokens={vi.fn()}
+      />,
+    )
+    expect(container.querySelector('canvas.ofs-attribution-overlay.is-inspect')).not.toBeNull()
+  })
+
+  it('PromptEditor mounts CodeMirror tooltip container onto document.body and cleans it up on unmount', () => {
+    const existing = new Set(Array.from(document.body.children))
+    const { container, unmount } = render(
+      <div className="ofs-panel" style={{ overflow: 'hidden' }}>
+        <PromptEditor value="soft" onChange={vi.fn()} />
+      </div>,
+    )
+
+    const panel = container.querySelector('.ofs-panel')!
+    expect(panel.querySelector('.cm-editor')).not.toBeNull()
+
+    const extraBodyChildren = Array.from(document.body.children).filter(
+      (el) => !existing.has(el) && el !== container,
+    )
+    expect(extraBodyChildren).toHaveLength(1)
+    const tooltipContainer = extraBodyChildren[0] as HTMLElement
+    expect(tooltipContainer.parentElement).toBe(document.body)
+    expect(panel.contains(tooltipContainer)).toBe(false)
+
+    unmount()
+    expect(document.body.contains(tooltipContainer)).toBe(false)
   })
 })
