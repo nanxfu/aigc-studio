@@ -78,7 +78,7 @@ const POLLUTED_PREFIXES = [
 const RETRYABLE_SSH_PATTERNS = [
   /kex_exchange_identification/i,
   /Permission denied \(publickey\)/i,
-  /Connection closed by remote host/i,
+  /Connection closed/i,
   /Connection reset by peer/i,
   /Connection timed out/i,
   /banner exchange/i,
@@ -108,6 +108,8 @@ export function isPollutedIp(ip) {
 export function isRetryableSshFailure(stderr = '', code = 0) {
   if (code === 0) return false
   const text = String(stderr ?? '')
+  // LogLevel=ERROR 下 ssh 建连初期可能只返回退出码 255 而无 stderr 输出，属于瞬态建连失败。
+  if (code === 255 && !text.trim()) return true
   return RETRYABLE_SSH_PATTERNS.some((re) => re.test(text))
 }
 
@@ -1013,6 +1015,7 @@ async function cmdSubmit(flags, stateDir) {
   await sshExec(
     session,
     `mkdir -p ${shellQuote(session.remoteDir)} ${shellQuote(`${session.remoteDir}/artifacts`)}`,
+    { maxAttempts: 16 },
   )
   await scpUpload(session, localScript, `${session.remoteDir}/${entryName}`)
   if (argsFilePath) {

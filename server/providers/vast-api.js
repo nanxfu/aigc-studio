@@ -136,15 +136,25 @@ export function createVastApi({
   log = null,
 } = {}) {
   const root = String(baseUrl).replace(/\/+$/, '')
+  const v1Root = root.endsWith('/api/v0') ? `${root.slice(0, -1)}1` : root
 
-  async function request({ method = 'GET', pathname, apiKey, body = null, signal = null, allow404 = false }) {
+  async function request({
+    method = 'GET',
+    pathname,
+    apiKey,
+    body = null,
+    signal = null,
+    allow404 = false,
+    useV1 = false,
+  }) {
     const cleanKey = typeof apiKey === 'string' ? apiKey.trim() : ''
     if (!cleanKey) {
       throw new ProviderError('auth_required', '尚未填写 Vast API Key：请在设置里填写后重试')
     }
+    const targetUrl = `${useV1 ? v1Root : root}${pathname}`
     let result
     try {
-      result = await fetchText(ctx, `${root}${pathname}`, {
+      result = await fetchText(ctx, targetUrl, {
         method,
         headers: {
           Authorization: `Bearer ${cleanKey}`,
@@ -211,9 +221,9 @@ export function createVastApi({
       })
     },
 
-    /** 当前账户活跃实例（排障 / 只读探测）。 */
+    /** 当前账户活跃实例（排障 / 只读探测；Vast 已将列表接口迁移至 /api/v1/instances/）。 */
     listInstances({ apiKey, signal }) {
-      return request({ pathname: '/instances/', apiKey, signal })
+      return request({ pathname: '/instances/', apiKey, signal, useV1: true })
     },
   }
 }
@@ -230,10 +240,21 @@ export function instanceIdOf(payload) {
   return Number.isFinite(number) && number > 0 ? Math.trunc(number) : null
 }
 
+function unwrapInstance(payload) {
+  if (payload?.instances && typeof payload.instances === 'object' && !Array.isArray(payload.instances)) {
+    return payload.instances
+  }
+  if (payload?.instance && typeof payload.instance === 'object') {
+    return payload.instance
+  }
+  return payload
+}
+
 /** 从 GET /instances/{id}/ 响应里取 SSH 连接信息。 */
 export function sshInfoOf(payload) {
-  const host = typeof payload?.ssh_host === 'string' ? payload.ssh_host.trim() : ''
-  const rawPort = Number(payload?.ssh_port ?? payload?.ports?.['22/tcp']?.[0]?.HostPort)
+  const data = unwrapInstance(payload)
+  const host = typeof data?.ssh_host === 'string' ? data.ssh_host.trim() : ''
+  const rawPort = Number(data?.ssh_port ?? data?.ports?.['22/tcp']?.[0]?.HostPort)
   const port = Number.isFinite(rawPort) && rawPort > 0 ? Math.trunc(rawPort) : null
   if (!host || !port) return null
   return { host, port }
@@ -241,8 +262,9 @@ export function sshInfoOf(payload) {
 
 /** 实例状态归一：Vast 用 `actual_status` / `cur_state` 描述生命周期。 */
 export function instanceStateOf(payload) {
-  const actual = typeof payload?.actual_status === 'string' ? payload.actual_status : ''
-  const current = typeof payload?.cur_state === 'string' ? payload.cur_state : ''
+  const data = unwrapInstance(payload)
+  const actual = typeof data?.actual_status === 'string' ? data.actual_status : ''
+  const current = typeof data?.cur_state === 'string' ? data.cur_state : ''
   const status = actual || current || 'unknown'
   return status.toLowerCase()
 }

@@ -328,6 +328,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/tags/status` | L1 内置词库状态 |
 | POST | `/api/tags/budget` | SDXL CLIP 75-token 预算与分块位置 |
 | GET | `/api/tags/affinity?presetId=` | L3 模型词表雷达：读取随包分发的 `tag-affinity.json`（强响应分 + 弱响应词） |
+| POST | `/api/tags/semantic` | L2-A 语义检索：按自然语言描述召回标签（纯本地向量，不依赖外部服务） |
 | GET | `/api/inspirations` | 代理拉取公开生图灵感作品流与提示词元数据（SFW 过滤 + 短时缓存；上游不可达回 `502 inspirations_upstream_failed`） |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
@@ -1370,12 +1371,25 @@ L1 标签联想：在随包内置的双语词库（30,199 条 Danbooru Top-30k +
   - `q`：正在输入的片段；空串直接返回空数组
   - `limit`：候选条数，默认 `12`，钳制到 `1..50`
   - `style`：当前模型口径，`danbooru`（抬高词频）/ `natural`（抬高摄影词、压低元标签）；其它值按不限口径处理
+  - `presetId`：当前预设 id。传入时把该模型的「专属词」并入候选（见下）
 - **响应**：`{ "ok": true, "items": TagSuggestion[] }`
 
 每条 `TagSuggestion`：`tag`（规范下划线词）、`zh`（中文译名数组，最多 3 个）、`cat`（0 通用 / 1 画师 /
 3 作品 / 4 角色 / 5 元标签 / 6 摄影 / 7 运镜）、`count`（Danbooru 图片数，摄影词为 0）、
 `match`（`exact` / `zhExact` / `alias` / `prefix` / `zhPrefix` / `pinyin` / `word` / `contains` 等）、
-`score`、`affinity`（模型亲和度，未接入 L3 时为 0）、`weak`（是否在当前模型上响应很弱）。
+`score`、`affinity`（模型亲和度，未接入 L3 时为 0）、`weak`（是否在当前模型上响应很弱）、
+`source`（`lora` / `semantic` / `model`，普通词库命中时为 `undefined`）。
+
+**模型专属词直出**：词库只覆盖 Danbooru Top-30k，社区微调的私有触发词与实测专属短语不在其中。
+`presetId` 存在时，除正常的亲和度重排外，还会把两处来源按前缀 / 子串匹配并入候选（`source: "model"`）：
+
+| 来源 | 文件 | 说明 |
+| :--- | :--- | :--- |
+| 官方触发词 | `models/<presetId>/spec.json` 的 `triggerWords[]` | 作者要求写在提示词开头的激活 token（如 LUSTIFY 的 `score_9`）。顺序按声明保序，`affinity` 固定为 `1` |
+| 实测专属词 | `models/<presetId>/tag-affinity.json` 的 `strong` 中**不在主词库**的词 | 由 `probe-model-tags.py --extra-tags --merge` 增量补测产出 |
+
+`modelKind` 区分两条来源：`trigger`（官方触发词）/ `probed`（实测专属词）。触发词永远排在实测专属词之前。
+空 `q` 只返回官方触发词 —— 实测专属词动辄数百条，全量铺开会淹没浮层。下划线与空格互认（`score 9` 命中 `score_9`）。
 
 #### `POST /api/tags/lint`
 
@@ -1440,6 +1454,21 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
 - **响应**：`{ "ok": true, "enabled": boolean, "affinity": { "presetId", "probeMethod",
   "strong": { "<tag>": 0..1 }, "weak": string[] } | null }`。
 - 没有文件 / 文件损坏时 `enabled: false`、`affinity: null`；检索与质检按无亲和度继续工作。
+
+**文件字段**（`models/<presetId>/tag-affinity.json`，随安装包分发）：
+
+| 字段 | 必填 | 说明 |
+| :--- | :--- | :--- |
+| `presetId` | 是 | 必须与目录名一致，不一致整份作废 |
+| `probeMethod` | 是 | 证据链，如 `te_diff+unet_1step`；增量补测后追加 `+extra` |
+| `strong` | 是 | `{ tag: 0..1 }`，最多取前 4000 条，越界分数夹到 `[0,1]` |
+| `weak` | 是 | 低响应词，最多 2000 条 |
+| `scaleLo` / `scaleP98` | 否 | 主跑的归一化刻度（最小值 / 98 分位）。增量补测据此把新词映射回同一把尺子 |
+| `extraTags` | 否 | 增量补测写入并留存的高响应专属词（不在主词库） |
+| `extraScaleSource` / `extraScaleResidual` | 否 | `stored`（沿用持久化刻度）/ `regressed`（由锚点回归反解）；残差用于判断刻度是否漂移 |
+
+`normalizeAffinity()` 只返回 `presetId` / `probeMethod` / `strong` / `weak` 四个字段；`scaleLo` 等
+元数据留在文件里供离线探针续跑使用，不经 `/api/tags/affinity` 暴露给客户端。
 
 #### `GET /api/inspirations`
 
@@ -1931,6 +1960,8 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
 
 `presets` 的公开视图随模型资产下发提示词与能力字段：`negativeHint`（该预设推荐的负向提示词，切换预设或把 CFG 抬到可用时自动回填模型负向层）、
 `promptStyle`（`danbooru` / `natural` / `concise`，决定意图解析与润色时给模型的书写口径）、`qualityPrefix`（质量词前缀，无则为空串）、
+`triggerWords`（作者声明的官方触发词数组，可选：必须在提示词开头书写，如 LUSTIFY 的 `score_9`；
+缺省或空数组表示该模型没有激活 token。会进入 `/api/tags/search` 的「模型专属」直出，顺序按声明保序）、
 `supportsImg2Img`（是否支持垫图重绘）、`supportsReference`（是否支持模型原生参考生图，与 `supportsImg2Img` 互斥、两种请求形状不同）
 与 `supportsNegative`（管线是否真的消费 `negative_prompt`）。字段来源是 `models/*.json`。
 负向词最终是否可用还要看 CFG 与推荐词，判定规则见 [`docs/MODEL_ASSET_SPEC.md`](MODEL_ASSET_SPEC.md) §2.3。

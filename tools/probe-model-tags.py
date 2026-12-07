@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 import struct
@@ -116,15 +117,39 @@ def normalize_scores(raw: dict[str, float], top: int | None = None) -> dict[str,
     if not valid:
         return {}
     values = sorted(val for _, val in valid)
-    lo = values[0]
-    p98_idx = min(len(values) - 1, int(len(values) * 0.98))
-    hi = max(values[p98_idx], lo + 1e-8)
+    lo, hi = scale_bounds(values)
     ranked = sorted(valid, key=lambda item: item[1], reverse=True)
     if top is not None and top > 0:
         ranked = ranked[:top]
     return {
         tag: round(max(0.0, min(1.0, (val - lo) / (hi - lo))), 4)
         for tag, val in ranked
+    }
+
+
+def scale_bounds(values: list[float]) -> tuple[float, float]:
+    """主跑的归一化尺子：最小值做 lo，98 分位做 hi（至少留 1e-8 防除零）。"""
+    lo = values[0]
+    p98 = values[min(len(values) - 1, int(len(values) * 0.98))]
+    return lo, max(p98, lo + 1e-8)
+
+
+def scale_of(raw: dict[str, float]) -> tuple[float, float] | None:
+    """从原始分集合推导 (scaleLo, scaleP98)，与 `normalize_scores` 完全同一口径。"""
+    values = sorted(float(v) for v in raw.values() if math.isfinite(v) and v >= 0.0)
+    if not values:
+        return None
+    return scale_bounds(values)
+
+
+def normalize_with_scale(raw: dict[str, float], scale: tuple[float, float]) -> dict[str, float]:
+    """用主跑尺子归一化增量词；越界夹到 [0,1]，不打乱主跑已写入的分数分布。"""
+    lo, hi = scale
+    span = max(hi - lo, 1e-8)
+    return {
+        tag: round(max(0.0, min(1.0, (float(val) - lo) / span)), 4)
+        for tag, val in raw.items()
+        if math.isfinite(float(val)) and float(val) >= 0.0
     }
 
 
@@ -155,6 +180,69 @@ def load_lexicon_tags(limit: int | None = None) -> list[str]:
             if limit is not None and len(tags) >= limit:
                 break
     return tags
+
+
+def read_extra_tags(path: Path) -> list[str]:
+    """读增量候选词：`.txt` 每行一词（`#` 开头为注释），`.json` 为字符串数组。"""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        warn(f"--extra-tags 读取失败：{error}")
+        return []
+    items: list[str] = []
+    if path.suffix.lower() == ".json":
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as error:
+            warn(f"--extra-tags JSON 解析失败：{error}")
+            return []
+        if isinstance(parsed, list):
+            items = [value for value in parsed if isinstance(value, str)]
+        elif isinstance(parsed, dict):
+            # 允许 {"tags": [...]} 或 {"presetId": {...}} 两种包装
+            for value in parsed.values():
+                if isinstance(value, list):
+                    items.extend(v for v in value if isinstance(v, str))
+    else:
+        items = [
+            line.strip()
+            for line in text.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+    seen: set[str] = set()
+    unique: list[str] = []
+    for item in items:
+        key = item.strip().lower().replace(" ", "_")
+        if not key or len(key) > 120 or key in seen:
+            continue
+        seen.add(key)
+        unique.append(item.strip())
+    return unique
+
+
+def lexicon_excluded_tags(extra: list[str]) -> list[str]:
+    """剔除已随主词库分发的词：增量只补「词表外」盲区，避免重复实测。"""
+    known = {tag.strip().lower().replace(" ", "_") for tag in load_lexicon_tags()}
+    return [tag for tag in extra if tag.strip().lower().replace(" ", "_") not in known]
+
+
+def header_extra_tags(weights: list[Path], limit: int = 200) -> list[str]:
+    """从 `.safetensors` 头部抓 `ss_tag_frequency` 里不在主词库的 Top-N 高频词。
+
+    头信息可能是合并模型残留，因此只作为「候选」送 Stage 3 实测，不直接信任。
+    """
+    counts: dict[str, int] = {}
+    for path in weights:
+        parsed = read_safetensors_header(path)
+        meta = parsed.get("__metadata__") if parsed else None
+        if not isinstance(meta, dict):
+            continue
+        for tag, count in parse_tag_frequency(meta.get("ss_tag_frequency")).items():
+            counts[tag] = counts.get(tag, 0) + count
+    if not counts:
+        return []
+    ranked = [tag for tag, _ in sorted(counts.items(), key=lambda item: item[1], reverse=True)]
+    return lexicon_excluded_tags(ranked)[:limit]
 
 
 def _load_sdxl_pipeline(weight_path: Path, torch_mod: Any, pipeline_cls: Any, device: str) -> Any:
@@ -229,45 +317,28 @@ def stage2_text_encoder_drift(
     return normalize_scores(raw, top=top_k), target_pipe
 
 
-def stage3_unet_probe(
+def unet_raw_scores(
     *,
-    preset: str = "",
-    weights: list[Path] | None = None,
-    candidate_tags: list[str] | None = None,
+    pipe: Any,
+    tags: list[str],
     seeds: tuple[int, ...] = DEFAULT_SEEDS,
     timestep: int = 500,
-    weak_threshold: float = 0.12,
     device: str = "cuda",
-    target_pipe: Any = None,
-) -> tuple[dict[str, float], list[str]]:
-    """阶段 3：1-step UNet 画面拉动力探针，返回 `(strong_scores, weak_tags)`。"""
-    try:
-        import torch  # type: ignore[import-not-found]
-        from diffusers import StableDiffusionXLPipeline  # type: ignore[import-not-found]
-    except Exception as error:  # noqa: BLE001
-        skip(f"stage3 需要 torch+diffusers（{type(error).__name__}），跳过 1-step 探针")
-        return {}, []
-    if device.startswith("cuda") and not torch.cuda.is_available():
-        skip("stage3 需要 CUDA，当前环境没有可用 GPU")
-        return {}, []
-    weight_list = [path for path in (weights or []) if path.exists()]
-    if not weight_list and target_pipe is None:
-        skip(f"stage3 ({preset}): 未提供目标模型权重，跳过 1-step 探针")
-        return {}, []
-    tags = candidate_tags if candidate_tags is not None else load_lexicon_tags(limit=3000)
-    if not tags:
-        skip(f"stage3 ({preset}): 候选词为空，跳过 1-step 探针")
-        return {}, []
+    batch_size: int = 12,
+) -> dict[str, float]:
+    """在已加载的 SDXL 管道上跑 1-step UNet 噪声位移，返回未归一化的原始 L2 距离。
 
-    owned_pipe = target_pipe is None
-    active_pipe = target_pipe if target_pipe is not None else _load_sdxl_pipeline(
-        weight_list[0], torch, StableDiffusionXLPipeline, device
-    )
-    unet = active_pipe.unet
+    原始分是跨批次可比的：latents 由固定种子生成，t 与 time_ids 固定，
+    空提示词基线每轮重算，因此增量和主跑落在同一把尺子上。
+    批大小只影响显存占用（每样本结果独立），这里按批切分以便大词表也不 OOM。
+    """
+    import torch  # 只在真正跑 GPU 时导入
+
+    unet = pipe.unet
     dtype = unet.dtype
     in_channels = int(getattr(unet.config, "in_channels", 4))
     sample_size = int(getattr(unet.config, "sample_size", 128))
-    vae_scale = int(getattr(active_pipe, "vae_scale_factor", 8))
+    vae_scale = int(getattr(pipe, "vae_scale_factor", 8))
     pixel_size = float(sample_size * vae_scale)
     t_tensor = torch.tensor([timestep], device=device, dtype=torch.long)
 
@@ -280,39 +351,111 @@ def stage3_unet_probe(
     add_time_ids = torch.tensor(
         [[pixel_size, pixel_size, 0.0, 0.0, pixel_size, pixel_size]], device=device, dtype=dtype
     )
-    encode_prompt = active_pipe.encode_prompt
-
-    def predict_eps(prompt_text: str) -> list[Any]:
-        embeds, _, pooled, _ = encode_prompt(
-            prompt=prompt_text,
-            device=device,
-            num_images_per_prompt=1,
-            do_classifier_free_guidance=False,
-        )
-        added = {"text_embeds": pooled.to(dtype), "time_ids": add_time_ids}
-        preds = []
-        for z in latents:
-            out = unet(z, t_tensor, encoder_hidden_states=embeds.to(dtype), added_cond_kwargs=added).sample
-            preds.append(out.float())
-        return preds
+    encode_prompt = pipe.encode_prompt
 
     raw: dict[str, float] = {}
     with torch.no_grad():
-        baseline = predict_eps("")
-        for tag in tags:
-            preds = predict_eps(tag.replace("_", " "))
-            diffs = [float(torch.norm(p - b, p=2).item()) for p, b in zip(preds, baseline, strict=True)]
-            raw[tag] = sum(diffs) / max(1, len(diffs))
+        embeds, _, pooled, _ = encode_prompt(
+            prompt="", device=device, num_images_per_prompt=1, do_classifier_free_guidance=False
+        )
+        added = {"text_embeds": pooled.to(dtype), "time_ids": add_time_ids}
+        baseline = [
+            unet(z, t_tensor, encoder_hidden_states=embeds.to(dtype), added_cond_kwargs=added).sample.float()
+            for z in latents
+        ]
 
-    if owned_pipe:
-        del active_pipe
-        if device.startswith("cuda"):
-            torch.cuda.empty_cache()
+        bs = batch_size
+        start = 0
+        while start < len(tags):
+            batch = tags[start : start + bs]
+            n = len(batch)
+            while True:
+                try:
+                    b_embeds, _, b_pooled, _ = encode_prompt(
+                        prompt=[t.replace("_", " ") for t in batch],
+                        device=device,
+                        num_images_per_prompt=1,
+                        do_classifier_free_guidance=False,
+                    )
+                    b_added = {"text_embeds": b_pooled.to(dtype), "time_ids": add_time_ids.expand(n, -1)}
+                    acc = torch.zeros(n, device=device, dtype=torch.float32)
+                    for idx, z in enumerate(latents):
+                        out = unet(
+                            z.expand(n, -1, -1, -1),
+                            t_tensor.expand(n),
+                            encoder_hidden_states=b_embeds.to(dtype),
+                            added_cond_kwargs=b_added,
+                        ).sample.float()
+                        acc += torch.norm((out - baseline[idx]).flatten(1), p=2, dim=1)
+                    scores = (acc / len(latents)).tolist()
+                    break
+                except Exception as error:  # noqa: BLE001 - 只对 OOM 收缩批大小
+                    if "out of memory" not in str(error).lower() or n == 1:
+                        raise
+                    batch = batch[: max(1, n // 2)]
+                    n = len(batch)
+                    print(f"OOM: 批大小降到 {n} 重试", file=sys.stderr)
+                    # 收缩后必须回收上一次尝试留下的激活与临时张量，否则小批仍然 OOM。
+                    del acc
+                    gc.collect()
+                    torch.cuda.empty_cache()
+            for tag, score in zip(batch, scores, strict=True):
+                raw[tag] = float(score)
+            # 降过的批大小对后续批次沿用，避免每批都重新触发一轮 OOM。
+            start += len(batch)
+    return raw
+
+
+def stage3_unet_probe(
+    *,
+    preset: str = "",
+    weights: list[Path] | None = None,
+    candidate_tags: list[str] | None = None,
+    seeds: tuple[int, ...] = DEFAULT_SEEDS,
+    timestep: int = 500,
+    weak_threshold: float = 0.12,
+    device: str = "cuda",
+    target_pipe: Any = None,
+) -> tuple[dict[str, float], list[str], dict[str, float], tuple[float, float] | None]:
+    """阶段 3：1-step UNet 画面拉动力探针。
+
+    返回 `(strong, weak, raw, (scale_lo, scale_p98))`；后两项用于把增量词
+    对齐到本次主跑的同一把归一化尺子上。
+    """
+    try:
+        import torch  # type: ignore[import-not-found]
+        from diffusers import StableDiffusionXLPipeline  # type: ignore[import-not-found]
+    except Exception as error:  # noqa: BLE001
+        skip(f"stage3 需要 torch+diffusers（{type(error).__name__}），跳过 1-step 探针")
+        return {}, [], {}, None
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        skip("stage3 需要 CUDA，当前环境没有可用 GPU")
+        return {}, [], {}, None
+    weight_list = [path for path in (weights or []) if path.exists()]
+    if not weight_list and target_pipe is None:
+        skip(f"stage3 ({preset}): 未提供目标模型权重，跳过 1-step 探针")
+        return {}, [], {}, None
+    tags = candidate_tags if candidate_tags is not None else load_lexicon_tags(limit=3000)
+    if not tags:
+        skip(f"stage3 ({preset}): 候选词为空，跳过 1-step 探针")
+        return {}, [], {}, None
+
+    owned_pipe = target_pipe is None
+    active_pipe = target_pipe if target_pipe is not None else _load_sdxl_pipeline(
+        weight_list[0], torch, StableDiffusionXLPipeline, device
+    )
+    try:
+        raw = unet_raw_scores(pipe=active_pipe, tags=tags, seeds=seeds, timestep=timestep, device=device)
+    finally:
+        if owned_pipe:
+            del active_pipe
+            if device.startswith("cuda"):
+                torch.cuda.empty_cache()
 
     all_norm = normalize_scores(raw)
     strong = {tag: score for tag, score in all_norm.items() if score > weak_threshold}
     weak = derive_weak_tags(all_norm, threshold=weak_threshold)
-    return strong, weak
+    return strong, weak, raw, scale_of(raw)
 
 
 def merge_affinity(
@@ -342,18 +485,28 @@ def write_affinity(
     strong: dict[str, float],
     weak: list[str],
     models_dir: Path,
+    scale: tuple[float, float] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> Path | None:
     if not strong and not weak:
         skip(f"{preset}: 没有可用的探针证据，不写 tag-affinity.json")
         return None
     out_dir = models_dir / preset
     out_dir.mkdir(parents=True, exist_ok=True)
-    payload = {
+    payload: dict[str, Any] = {
         "presetId": preset,
         "probeMethod": method,
-        "strong": dict(sorted(strong.items(), key=lambda item: item[1], reverse=True)[:2000]),
+        "strong": dict(sorted(strong.items(), key=lambda item: item[1], reverse=True)[:4000]),
         "weak": weak[:2000],
     }
+    # 持久化主跑刻度：增量补测据此把新词映射回同一把尺子，不再局部 min-max。
+    if scale is not None:
+        payload["scaleLo"] = round(float(scale[0]), 6)
+        payload["scaleP98"] = round(float(scale[1]), 6)
+    if extra:
+        for key, value in extra.items():
+            if key not in payload and value is not None:
+                payload[key] = value
     path = out_dir / "tag-affinity.json"
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=False) + "\n",
@@ -398,12 +551,74 @@ def self_test() -> int:
             authoritative_weak=True,
         )
         assert "score_9" not in s3_strong and s3_weak == ["score_9"], (s3_strong, s3_weak)
+
+        # 增量刻度对齐：增量词必须落在主跑同一把尺子上，不能在新词内部重新 min-max。
+        anchors = {"candid_photography": 5.0, "score_9": 0.1}
+        scale = scale_of(anchors)
+        assert scale is not None and scale[0] == 0.1, scale
+        aligned = normalize_with_scale({"score_9": 0.1, "new_tag": 2.55}, scale)
+        # 主跑尺子 lo=0.1 / p98=5.0 → 2.55 正好是 0.5；若新词内部 min-max，它会变成 1.0。
+        assert aligned["new_tag"] == 0.5, aligned
+        assert aligned["score_9"] == 0.0, aligned
+        assert normalize_with_scale({"huge": 99.0}, scale)["huge"] == 1.0
+
+        # 老产物缺刻度时回退重算，且锚点仍覆盖量程。
+        assert scale_of({}) is None
+        assert normalize_scores({"a": 1.0, "b": 1.0})["a"] == 0.0
+
+        # 老产物缺刻度：用锚点回归反解。假设主跑真实尺子 lo=0.2 / hi=4.2，
+        # 文件里记着 3 个未截断锚点，回归必须还原出同一把尺子。
+        true_lo, true_hi = 0.2, 4.2
+        fixtures = [(0.3, true_lo + 0.3 * (true_hi - true_lo)), (0.55, true_lo + 0.55 * (true_hi - true_lo)), (0.8, true_lo + 0.8 * (true_hi - true_lo))]
+        fitted = fit_scale_from_anchors(fixtures)
+        assert fitted is not None, fitted
+        assert abs(fitted[0] - true_lo) < 1e-6 and abs(fitted[1] - true_hi) < 1e-6, fitted
+        assert scale_residual(fixtures, fitted) < 1e-6
+        # 断点不足或全被夹断时拒绝反解，避免拿假刻度污染词库。
+        assert fit_scale_from_anchors(fixtures[:2]) is None
+        assert fit_scale_from_anchors([(0.0, 0.2), (1.0, 4.2), (1.0, 9.9)]) is None
+        # 锚点点位选择：跳过被 [0,1] 夹断的极值，保留中段可解点。
+        picked = anchor_pairs({"strong": {"a": 1.0, "b": 0.5, "c": 0.2, "d": 0.9}, "weak": ["w1"]})
+        picked_tags = [tag for tag, _ in picked]
+        assert "a" not in picked_tags, picked
+        assert "w1" in picked_tags, picked
+
+        # 增量词表读取：txt 去注释去重、json 数组、词表内词被剔除。
+        extra_txt = Path(tmp) / "extra.txt"
+        extra_txt.write_text("# comment\nscore_9\nnew  tag\nSCORE_9\n", encoding="utf-8")
+        assert read_extra_tags(extra_txt) == ["score_9", "new  tag"], read_extra_tags(extra_txt)
+        extra_json = Path(tmp) / "extra.json"
+        extra_json.write_text(json.dumps(["alpha", "beta", 7]), encoding="utf-8")
+        assert read_extra_tags(extra_json) == ["alpha", "beta"]
+        assert "1girl" not in lexicon_excluded_tags(["1girl", "zzz_not_in_lexicon"])
+        assert "zzz_not_in_lexicon" in lexicon_excluded_tags(["1girl", "zzz_not_in_lexicon"])
+
+        # 合并语义：增量 strong 覆盖旧值，实测 weak 的增量词从 strong 剔除。
+        existing = {"strong": {"old": 0.9}, "weak": ["old_weak"]}
+        strong_new = {"new_hit": 0.8}
+        weak_new = ["new_miss"]
+        merged = dict(existing["strong"])
+        merged.update(strong_new)
+        for tag in weak_new:
+            merged.pop(tag, None)
+        assert merged == {"old": 0.9, "new_hit": 0.8}
+        merged_weak = list(dict.fromkeys([*existing["weak"], *weak_new]))
+        assert merged_weak == ["old_weak", "new_miss"]
+
+        # 合并落盘容量：strong 上限 4000（与 affinity.js / build-assets.mjs 一致），增量词不挤掉既有 2000 主跑词。
+        bulk_strong = {f"tag_{idx}": round(0.5 + idx * 1e-4, 4) for idx in range(2050)}
+        out_path = write_affinity("test-preset", "unet_1step+extra", bulk_strong, ["w1"], Path(tmp))
+        assert out_path is not None
+        written = json.loads(out_path.read_text(encoding="utf-8"))
+        assert len(written["strong"]) == 2050, len(written["strong"])
+
         assert load_lexicon_tags(), "词库为空"
     print("self-test OK")
     return 0
 
 
 def probe_one(args: argparse.Namespace, preset: str, weights: list[Path]) -> int:
+    scale: tuple[float, float] | None = None
     merged_counts: dict[str, int] = {}
     for path in weights:
         parsed = read_safetensors_header(path)
@@ -425,7 +640,7 @@ def probe_one(args: argparse.Namespace, preset: str, weights: list[Path]) -> int
             device=args.device,
         )
         candidates = list(drift.keys()) if drift else load_lexicon_tags(limit=args.top_k)
-        probe_strong, probe_weak = stage3_unet_probe(
+        probe_strong, probe_weak, probe_raw, scale = stage3_unet_probe(
             preset=preset,
             weights=weights,
             candidate_tags=candidates,
@@ -447,7 +662,220 @@ def probe_one(args: argparse.Namespace, preset: str, weights: list[Path]) -> int
             strong, weak = merge_affinity(strong, drift, weak)
             method = f"{method}+te_diff".strip("+")
 
-    write_affinity(preset, method or "unknown", strong, weak, args.models_dir)
+    write_affinity(
+        preset,
+        method or "unknown",
+        strong,
+        weak,
+        args.models_dir,
+        scale=scale if strong else None,
+    )
+    return 0
+
+
+ANCHOR_TARGETS = (0.2, 0.35, 0.5, 0.65, 0.8, 0.95)
+ANCHOR_WEAK = 2
+
+
+def load_existing_affinity(preset: str, models_dir: Path) -> dict[str, Any]:
+    path = models_dir / preset / "tag-affinity.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def anchor_pairs(existing: dict[str, Any]) -> list[tuple[str, float]]:
+    """挑锚点并带上它在主跑里的归一化分，供回归反解刻度。
+
+    优先取 strong 里分数落在各目标档位附近的词：这些点没被 `[0,1]` 夹断，
+    线性关系 r = lo + n * (hi - lo) 才成立。再补 2 个 weak 词校验下界。
+    """
+    strong = {
+        str(k): float(v)
+        for k, v in (existing.get("strong") or {}).items()
+        if isinstance(v, (int, float)) and math.isfinite(float(v))
+    }
+    if not strong:
+        return []
+    chosen: list[tuple[str, float]] = []
+    used: set[str] = set()
+    for target in ANCHOR_TARGETS:
+        tag, score = min(strong.items(), key=lambda item: abs(item[1] - target))
+        if tag in used or score >= 0.995 or score <= 0.02:
+            continue
+        used.add(tag)
+        chosen.append((tag, score))
+    weak = [tag for tag in (existing.get("weak") or []) if isinstance(tag, str)][:ANCHOR_WEAK]
+    for tag in weak:
+        if tag not in used:
+            chosen.append((tag, 0.0))
+    return chosen
+
+
+def fit_scale_from_anchors(pairs: list[tuple[float, float]], min_points: int = 3) -> tuple[float, float] | None:
+    """用 (主跑归一化分, 本次原始分) 最小二乘反解主跑尺子 `(lo, hi)`。
+
+    主跑用的是 `r = lo + n * (hi - lo)` 的仿射映射，未截断的点严格落在一条直线上，
+    所以两点即可解出；用多点回归可以压掉 GPU 非确定性带来的抖动。
+    """
+    usable = [(n, r) for n, r in pairs if 0.02 < n < 0.98]
+    if len(usable) < min_points:
+        return None
+    count = len(usable)
+    mean_n = sum(n for n, _ in usable) / count
+    mean_r = sum(r for _, r in usable) / count
+    var_n = sum((n - mean_n) ** 2 for n, _ in usable)
+    if var_n <= 1e-9:
+        return None
+    slope = sum((n - mean_n) * (r - mean_r) for n, r in usable) / var_n
+    if not math.isfinite(slope) or slope <= 1e-9:
+        return None
+    intercept = mean_r - slope * mean_n
+    lo, hi = intercept, intercept + slope
+    if not (math.isfinite(lo) and math.isfinite(hi)) or hi <= lo:
+        return None
+    return float(lo), float(hi)
+
+
+def scale_residual(pairs: list[tuple[float, float]], scale: tuple[float, float]) -> float:
+    """用给定刻度重算锚点归一化分，返回与文件记录值的最大绝对偏差。"""
+    if not pairs:
+        return 0.0
+    lo, hi = scale
+    span = max(hi - lo, 1e-8)
+    worst = 0.0
+    for known_norm, raw in pairs:
+        recomputed = max(0.0, min(1.0, (float(raw) - lo) / span))
+        worst = max(worst, abs(recomputed - known_norm))
+    return worst
+
+
+def probe_extra(args: argparse.Namespace, preset: str, weights: list[Path]) -> int:
+    """增量补测：只测词表外候选词 + 锚点，用主跑刻度归一化后合并回写。"""
+    repo = str(getattr(args, "repo", "") or "").strip()
+    existing = load_existing_affinity(preset, args.models_dir)
+    if not existing:
+        warn(f"{preset}: 没有既有 tag-affinity.json，先跑主探针再增量")
+        return 1
+    scale_raw = existing.get("scaleLo"), existing.get("scaleP98")
+    lo, p98 = scale_raw
+    stored_scale = (
+        (float(lo), float(p98))
+        if isinstance(lo, (int, float)) and not isinstance(lo, bool)
+        and isinstance(p98, (int, float)) and not isinstance(p98, bool)
+        else None
+    )
+
+    extra: list[str] = []
+    if args.extra_tags:
+        extra.extend(read_extra_tags(Path(args.extra_tags)))
+    if not args.no_header_tags:
+        extra.extend(header_extra_tags(weights))
+    extra = lexicon_excluded_tags(extra)
+    anchors = anchor_pairs(existing)
+    candidate_tags = list(dict.fromkeys([*(tag for tag, _ in anchors), *extra]))
+    if not extra:
+        skip(f"{preset}: 没有词表外候选词，跳过增量补测")
+        return 0
+    print(
+        f"[{preset}] extra tags={len(extra)} anchors={len(anchors)} "
+        f"(scale={'stored' if stored_scale else 'regress'})"
+    )
+
+    try:
+        import torch  # type: ignore[import-not-found]
+        from diffusers import StableDiffusionXLPipeline  # type: ignore[import-not-found]
+    except Exception as error:  # noqa: BLE001
+        skip(f"增量补测需要 torch+diffusers（{type(error).__name__}）")
+        return 1
+    if args.device.startswith("cuda") and not torch.cuda.is_available():
+        skip("增量补测需要 CUDA，当前环境没有可用 GPU")
+        return 1
+
+    if repo:
+        # 远端主机只有 HF 缓存：按 repo 直接加载，省得先下载单文件。
+        dtype = torch.float16 if args.device.startswith("cuda") else torch.float32
+        if dtype == torch.float16:
+            try:
+                pipe = StableDiffusionXLPipeline.from_pretrained(
+                    repo, torch_dtype=dtype, variant="fp16"
+                ).to(args.device)
+            except (ValueError, OSError):
+                pipe = StableDiffusionXLPipeline.from_pretrained(repo, torch_dtype=dtype).to(args.device)
+        else:
+            pipe = StableDiffusionXLPipeline.from_pretrained(repo, torch_dtype=dtype).to(args.device)
+    else:
+        pipe = _load_sdxl_pipeline(weights[0], torch, StableDiffusionXLPipeline, args.device)
+    try:
+        raw = unet_raw_scores(
+            pipe=pipe,
+            tags=candidate_tags,
+            device=args.device,
+            batch_size=args.batch_size if args.batch_size <= 32 else 12,
+        )
+    finally:
+        del pipe
+        if args.device.startswith("cuda"):
+            torch.cuda.empty_cache()
+
+    pairs = [(norm, raw[tag]) for tag, norm in anchors if tag in raw]
+    anchor_raw = {tag: raw[tag] for tag, _ in anchors if tag in raw}
+    scale = stored_scale
+    source = "stored"
+    if scale is None:
+        # 老产物没存刻度：用锚点回归反解主跑尺子（两点定线，多点压抖动）。
+        scale = fit_scale_from_anchors(pairs)
+        source = "regressed"
+        if scale is None:
+            warn(f"{preset}: 锚点不足（{len(pairs)} 个可解点），无法还原主跑刻度，跳过合并")
+            return 1
+    residual = scale_residual(pairs, scale)
+    if residual > 0.12:
+        warn(f"{preset}: 锚点回归残差 {residual:.3f}，刻度不稳（权重或环境已漂移），仍按该刻度写回")
+    print(
+        f"[{preset}] scale({source}) lo={scale[0]:.4f} hi={scale[1]:.4f} "
+        f"residual={residual:.3f} anchors={len(pairs)}"
+    )
+
+    normalized = normalize_with_scale({tag: raw[tag] for tag in extra if tag in raw}, scale)
+    strong_new = {tag: score for tag, score in normalized.items() if score > args.weak_threshold}
+    weak_new = sorted(
+        (tag for tag, score in normalized.items() if score <= args.weak_threshold),
+        key=lambda tag: (normalized[tag], tag),
+    )
+
+    merged_strong = dict(existing.get("strong") or {})
+    merged_strong.update(strong_new)
+    existing_weak = [tag for tag in (existing.get("weak") or []) if isinstance(tag, str)]
+    merged_weak = list(dict.fromkeys([*existing_weak, *weak_new]))
+    # 实测弱响应的增量词必须从 strong 里剔除，避免旧证据残留。
+    for tag in weak_new:
+        merged_strong.pop(tag, None)
+
+    extra_tags_saved = list(dict.fromkeys([*(existing.get("extraTags") or []), *strong_new.keys()]))
+    method = str(existing.get("probeMethod") or "unet_1step")
+    if "+extra" not in method:
+        method = f"{method}+extra"
+    write_affinity(
+        preset,
+        method,
+        merged_strong,
+        merged_weak,
+        args.models_dir,
+        scale=scale,
+        extra={
+            "extraTags": extra_tags_saved[:2000],
+            "extraScaleAnchors": list(anchor_raw)[:20],
+            "extraScaleSource": source,
+            "extraScaleResidual": round(residual, 4),
+        },
+    )
+    print(
+        f"[{preset}] extra strong={len(strong_new)} weak={len(weak_new)} "
+        f"scaleLo={scale[0]:.4f} scaleP98={scale[1]:.4f}"
+    )
     return 0
 
 
@@ -467,11 +895,39 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", default="cuda", help="阶段 2/3 推理设备（cuda / cpu）")
     parser.add_argument("--all", action="store_true", help="扫描 models/ 下所有目录")
     parser.add_argument("--metadata-only", action="store_true", help="只跑阶段 1，不做任何模型加载")
+    parser.add_argument(
+        "--extra-tags",
+        default="",
+        help="增量补测的候选词文件（.txt 每行一词，或 .json 字符串数组）",
+    )
+    parser.add_argument(
+        "--repo",
+        default="",
+        help="增量模式：直接从 HF repo id 加载权重（远端只有缓存时用），取代本地 .safetensors 路径",
+    )
+    parser.add_argument(
+        "--merge",
+        action="store_true",
+        help="增量模式：保留既有 strong/weak，只把新实测词合并写回",
+    )
+    parser.add_argument(
+        "--no-header-tags",
+        action="store_true",
+        help="增量模式：不从 safetensors 头部 ss_tag_frequency 自动补词",
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
 
     if args.self_test:
         return self_test()
+    if args.extra_tags or args.merge:
+        if not args.preset:
+            parser.error("--extra-tags / --merge 需要同时指定 --preset")
+        weights = [Path(item) for item in args.weights]
+        existing_weights = [path for path in weights if path.exists()]
+        if not existing_weights and not args.repo:
+            parser.error("增量补测需要 .safetensors 权重路径，或用 --repo 指定 HF repo")
+        return probe_extra(args, args.preset, existing_weights)
     if not args.preset and not args.all:
         parser.error("需要 --preset 或 --all（或 --self-test）")
     if args.all:

@@ -50,12 +50,23 @@ export function TagSuggest({ id, items, activeIndex, style, onPick, onHover }) {
             <span className="ofs-tag-suggest-meta">
               {item.source === 'lora' ? (
                 <span className="ofs-tag-suggest-badge is-strong">LoRA</span>
+              ) : item.source === 'model' ? (
+                <span
+                  className="ofs-tag-suggest-badge is-model"
+                  title={
+                    item.modelKind === 'trigger'
+                      ? '该模型作者要求写在提示词开头的触发词'
+                      : '该模型实测高响应但不在通用词库中的专属词'
+                  }
+                >
+                  专属
+                </span>
               ) : item.source === 'semantic' ? (
                 <span className="ofs-tag-suggest-badge is-semantic">语义</span>
               ) : item.affinity >= 0.85 ? (
                 <span className="ofs-tag-suggest-badge is-strong">推荐</span>
               ) : null}
-              {item.source !== 'lora' ? (
+              {item.source !== 'lora' && item.source !== 'model' ? (
                 <span className="ofs-tag-suggest-cat">{tagCategoryLabel(item.cat)}</span>
               ) : null}
               {heat ? <span className="ofs-tag-suggest-heat">{heat}</span> : null}

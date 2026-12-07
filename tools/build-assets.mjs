@@ -13,7 +13,7 @@
  *   node tools/build-assets.mjs --update-plan-lock  登记新方案/新修订（不允许覆盖旧摘要）
  */
 
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -76,12 +76,21 @@ function fail(message) {
 
 function validateStepRange(where, range, defaultSteps) {
   if (range === undefined || range === null) return
-  if (typeof range !== 'object' || Array.isArray(range)) fail(`${where} 的 stepRange 必须是对象或 null`)
+  if (typeof range !== 'object' || Array.isArray(range))
+    fail(`${where} 的 stepRange 必须是对象或 null`)
   const keys = ['min', 'max', 'step', 'fast', 'balanced', 'fine']
   for (const k of keys) {
     if (!Number.isFinite(range[k])) fail(`${where} 的 stepRange.${k} 必须是数字`)
   }
-  if (!(range.step > 0 && range.min <= range.fast && range.fast <= range.balanced && range.balanced <= range.fine && range.fine <= range.max)) {
+  if (
+    !(
+      range.step > 0 &&
+      range.min <= range.fast &&
+      range.fast <= range.balanced &&
+      range.balanced <= range.fine &&
+      range.fine <= range.max
+    )
+  ) {
     fail(`${where} 的 stepRange 数值序关系非法（需满足 step>0 且 min<=fast<=balanced<=fine<=max）`)
   }
   if (Number.isFinite(defaultSteps) && (defaultSteps < range.min || defaultSteps > range.max)) {
@@ -91,7 +100,8 @@ function validateStepRange(where, range, defaultSteps) {
 
 function validateCfgRange(where, range, defaultCfg) {
   if (range === undefined || range === null) return
-  if (typeof range !== 'object' || Array.isArray(range)) fail(`${where} 的 cfgRange 必须是对象或 null`)
+  if (typeof range !== 'object' || Array.isArray(range))
+    fail(`${where} 的 cfgRange 必须是对象或 null`)
   if (!Number.isFinite(range.min) || !Number.isFinite(range.max)) {
     fail(`${where} 的 cfgRange.min 与 cfgRange.max 必须是数字`)
   }
@@ -112,7 +122,8 @@ async function loadSharedSdCpp(modelsDir = MODELS_DIR) {
   } catch (error) {
     fail(`无法读取 ${relative(ROOT, path)}：${error?.message ?? error}`)
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail(`${relative(ROOT, path)} 必须是 JSON 对象`)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    fail(`${relative(ROOT, path)} 必须是 JSON 对象`)
   if (raw.schemaVersion !== 1) fail(`${relative(ROOT, path)} 的 schemaVersion 必须为 1`)
   const engine = raw.engine
   if (!engine || typeof engine !== 'object') fail(`${relative(ROOT, path)} 缺少 engine`)
@@ -122,16 +133,23 @@ async function loadSharedSdCpp(modelsDir = MODELS_DIR) {
     if (!/^[a-f0-9]{64}$/.test(String(entry.sha256))) {
       fail(`${relative(ROOT, path)} 的 engine.${name}.sha256 必须是 64 位小写十六进制`)
     }
-    if (!Number.isSafeInteger(entry.bytes) || entry.bytes <= 0) fail(`${relative(ROOT, path)} 的 engine.${name}.bytes 必须是正整数`)
+    if (!Number.isSafeInteger(entry.bytes) || entry.bytes <= 0)
+      fail(`${relative(ROOT, path)} 的 engine.${name}.bytes 必须是正整数`)
   }
   const files = raw.files
-  if (!files || typeof files !== 'object' || Array.isArray(files)) fail(`${relative(ROOT, path)} 缺少 files`)
+  if (!files || typeof files !== 'object' || Array.isArray(files))
+    fail(`${relative(ROOT, path)} 缺少 files`)
   for (const [id, file] of Object.entries(files)) {
-    if (!id || !file || typeof file !== 'object') fail(`${relative(ROOT, path)} 的 files.${id} 必须是对象`)
-    if (typeof file.file !== 'string' || !file.file.trim()) fail(`${relative(ROOT, path)} 的 files.${id}.file 缺失`)
-    if (!/^[a-f0-9]{64}$/.test(String(file.sha256))) fail(`${relative(ROOT, path)} 的 files.${id}.sha256 必须是 64 位小写十六进制`)
-    if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0) fail(`${relative(ROOT, path)} 的 files.${id}.bytes 必须是正整数`)
-    if (!/\/resolve\/[a-f0-9]{40}\//.test(String(file.url))) fail(`${relative(ROOT, path)} 的 files.${id}.url 必须是固定 revision 的 resolve URL`)
+    if (!id || !file || typeof file !== 'object')
+      fail(`${relative(ROOT, path)} 的 files.${id} 必须是对象`)
+    if (typeof file.file !== 'string' || !file.file.trim())
+      fail(`${relative(ROOT, path)} 的 files.${id}.file 缺失`)
+    if (!/^[a-f0-9]{64}$/.test(String(file.sha256)))
+      fail(`${relative(ROOT, path)} 的 files.${id}.sha256 必须是 64 位小写十六进制`)
+    if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0)
+      fail(`${relative(ROOT, path)} 的 files.${id}.bytes 必须是正整数`)
+    if (!/\/resolve\/[a-f0-9]{40}\//.test(String(file.url)))
+      fail(`${relative(ROOT, path)} 的 files.${id}.url 必须是固定 revision 的 resolve URL`)
   }
   return { ...raw, files }
 }
@@ -144,13 +162,21 @@ function expandSdCppAsset(where, asset, catalogFiles) {
     const label = `${where}.files[${index}]`
     if (!ref || typeof ref !== 'object') fail(`${label} 必须是对象`)
     if (typeof ref.key !== 'string' || !ref.key.trim()) fail(`${label} 缺少 key`)
-    if (typeof ref.ref !== 'string' || !ref.ref) fail(`${label} 缺少 ref（必须引用 models/_shared/sd-cpp.json）`)
+    if (typeof ref.ref !== 'string' || !ref.ref)
+      fail(`${label} 缺少 ref（必须引用 models/_shared/sd-cpp.json）`)
     const file = catalogFiles[ref.ref]
     if (!file) fail(`${label} 引用了不存在或未登记的共享文件 ${ref.ref}`)
-    files.push({ key: ref.key, file: file.file, url: file.url, bytes: file.bytes, sha256: file.sha256 })
+    files.push({
+      key: ref.key,
+      file: file.file,
+      url: file.url,
+      bytes: file.bytes,
+      sha256: file.sha256,
+    })
   }
   // 显式不可用（available: false，如暂无可靠 GGUF 转换）允许空文件表；其余必须至少一个权重。
-  if (files.length === 0 && asset.available !== false) fail(`${where}.files 不能为空（不可用资产请显式写 available: false）`)
+  if (files.length === 0 && asset.available !== false)
+    fail(`${where}.files 不能为空（不可用资产请显式写 available: false）`)
   return { ...asset, files, bytes: files.reduce((sum, file) => sum + file.bytes, 0) }
 }
 
@@ -167,7 +193,8 @@ function buildSdCppAssets(where, local, catalogFiles, modelId) {
   }
   for (const [index, variant] of (local.variants ?? []).entries()) {
     const asset = expandSdCppAsset(`${where}.variants[${index}]`, variant, catalogFiles)
-    if (typeof asset.variantId !== 'string' || !asset.variantId) fail(`${where}.variants[${index}].variantId 缺失`)
+    if (typeof asset.variantId !== 'string' || !asset.variantId)
+      fail(`${where}.variants[${index}].variantId 缺失`)
     asset.id = asset.variantId
     variantAssets[`${modelId}::${asset.variantId}`] = asset
   }
@@ -197,13 +224,15 @@ async function readOptionalTagAffinity(dir, where, presetId) {
   }
   const label = relative(ROOT, path)
   if (!data || typeof data !== 'object' || Array.isArray(data)) fail(`${label} 必须是 JSON 对象`)
-  if (data.presetId !== presetId) fail(`${label} 的 presetId（${data.presetId}）必须与目录名（${presetId}）一致`)
+  if (data.presetId !== presetId)
+    fail(`${label} 的 presetId（${data.presetId}）必须与目录名（${presetId}）一致`)
   if (data.probeMethod !== undefined && typeof data.probeMethod !== 'string') {
     fail(`${label} 的 probeMethod 必须是字符串`)
   }
   const strong = data.strong
   if (strong !== undefined) {
-    if (!strong || typeof strong !== 'object' || Array.isArray(strong)) fail(`${label} 的 strong 必须是对象`)
+    if (!strong || typeof strong !== 'object' || Array.isArray(strong))
+      fail(`${label} 的 strong 必须是对象`)
     const entries = Object.entries(strong)
     if (entries.length > 4000) fail(`${label} 的 strong 超过 4000 条`)
     for (const [tag, score] of entries) {
@@ -236,7 +265,9 @@ export async function loadModels(modelsDir = MODELS_DIR) {
   const catalogFiles = shared.files
 
   const dirs = entries
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('_') && !entry.name.startsWith('.'))
+    .filter(
+      (entry) => entry.isDirectory() && !entry.name.startsWith('_') && !entry.name.startsWith('.'),
+    )
     .map((entry) => entry.name)
     .sort()
   if (dirs.length === 0) fail('models/ 下没有任何模型目录')
@@ -260,21 +291,29 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     try {
       diffusers = JSON.parse(await readFile(diffusersPath, 'utf8'))
     } catch (error) {
-      if (error?.code !== 'ENOENT') fail(`${relative(ROOT, diffusersPath)} 不是合法 JSON：${error?.message ?? error}`)
+      if (error?.code !== 'ENOENT')
+        fail(`${relative(ROOT, diffusersPath)} 不是合法 JSON：${error?.message ?? error}`)
     }
     let local = null
     const localPath = join(dir, 'backends', 'sd-cpp.json')
     try {
       local = JSON.parse(await readFile(localPath, 'utf8'))
     } catch (error) {
-      if (error?.code !== 'ENOENT') fail(`${relative(ROOT, localPath)} 不是合法 JSON：${error?.message ?? error}`)
+      if (error?.code !== 'ENOENT')
+        fail(`${relative(ROOT, localPath)} 不是合法 JSON：${error?.message ?? error}`)
     }
 
-    if (!model || typeof model !== 'object' || Array.isArray(model)) fail(`${where} 必须是 JSON 对象`)
-    if (!diffusers || typeof diffusers !== 'object' || Array.isArray(diffusers)) fail(`${relative(ROOT, diffusersPath)} 必须是 JSON 对象`)
-    if (local !== null && (!local || typeof local !== 'object' || Array.isArray(local))) fail(`${relative(ROOT, localPath)} 必须是 JSON 对象`)
+    if (!model || typeof model !== 'object' || Array.isArray(model))
+      fail(`${where} 必须是 JSON 对象`)
+    if (!diffusers || typeof diffusers !== 'object' || Array.isArray(diffusers))
+      fail(`${relative(ROOT, diffusersPath)} 必须是 JSON 对象`)
+    if (local !== null && (!local || typeof local !== 'object' || Array.isArray(local)))
+      fail(`${relative(ROOT, localPath)} 必须是 JSON 对象`)
     const sd = buildSdCppAssets(relative(ROOT, localPath), local, catalogFiles, model.id ?? dirName)
-    model.sdCpp = { default: sd.modelAssets[model.id ?? dirName] ?? null, variants: sd.variantAssets }
+    model.sdCpp = {
+      default: sd.modelAssets[model.id ?? dirName] ?? null,
+      variants: sd.variantAssets,
+    }
     model.sharedSdCpp = shared
 
     for (const field of REQUIRED_FIELDS) {
@@ -283,12 +322,14 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     }
 
     const expectedId = dirName
-    if (model.id !== expectedId) fail(`${where} 的 id（${model.id}）必须与目录名（${expectedId}）一致`)
+    if (model.id !== expectedId)
+      fail(`${where} 的 id（${model.id}）必须与目录名（${expectedId}）一致`)
     if (seenIds.has(model.id)) fail(`模型 id 重复：${model.id}`)
     seenIds.add(model.id)
 
     if (!Number.isFinite(model.order)) fail(`${where} 的 order 必须是数字`)
-    if (seenOrders.has(model.order)) fail(`模型 order 重复：${model.order}（用于决定预设顺序，必须唯一）`)
+    if (seenOrders.has(model.order))
+      fail(`模型 order 重复：${model.order}（用于决定预设顺序，必须唯一）`)
     seenOrders.add(model.order)
 
     if (typeof model.family !== 'string' || !model.family.trim()) {
@@ -297,7 +338,11 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (typeof model.short !== 'string' || !model.short.trim()) {
       fail(`${where} 的 short 必须是非空字符串（触发器用的短名）`)
     }
-    if (!model.description || typeof model.description !== 'object' || Array.isArray(model.description)) {
+    if (
+      !model.description ||
+      typeof model.description !== 'object' ||
+      Array.isArray(model.description)
+    ) {
       fail(`${where} 的 description 必须是 { zh, en } 对象`)
     }
     for (const lang of ['zh', 'en']) {
@@ -315,7 +360,11 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (model.runtime !== 'default') {
       fail(`${where} 的 runtime 目前只支持 "default"；特殊运行时模型等后续阶段再开放`)
     }
-    if (!diffusers.pipeline || typeof diffusers.pipeline !== 'object' || Array.isArray(diffusers.pipeline)) {
+    if (
+      !diffusers.pipeline ||
+      typeof diffusers.pipeline !== 'object' ||
+      Array.isArray(diffusers.pipeline)
+    ) {
       fail(`${where} 缺少 backends/diffusers.json 的 pipeline`)
     }
     if (typeof diffusers.pipeline.loader !== 'string' || !diffusers.pipeline.loader) {
@@ -327,7 +376,9 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (diffusers.pipeline.accel !== undefined) {
       const accel = diffusers.pipeline.accel
       if (!accel || typeof accel !== 'object' || Array.isArray(accel)) {
-        fail(`${where} 的 pipeline.accel 必须是对象（允许的键：${PIPELINE_ACCEL_KEYS.join(' / ')}）`)
+        fail(
+          `${where} 的 pipeline.accel 必须是对象（允许的键：${PIPELINE_ACCEL_KEYS.join(' / ')}）`,
+        )
       }
       const unknown = Object.keys(accel).filter((key) => !PIPELINE_ACCEL_KEYS.includes(key))
       if (unknown.length) {
@@ -341,9 +392,18 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       }
     }
     if (diffusers.variants !== undefined) {
-      fail(`${where} 的顶层 variants 已废弃；请将展示、采样与兼容管线写入 backends/diffusers.json 的 runtimePlans[].presentation`)
+      fail(
+        `${where} 的顶层 variants 已废弃；请将展示、采样与兼容管线写入 backends/diffusers.json 的 runtimePlans[].presentation`,
+      )
     }
-    for (const field of ['pipeline', 'runtimePlanSchemaVersion', 'editions', 'generationTiers', 'runtimePlans', 'runtimePolicy']) {
+    for (const field of [
+      'pipeline',
+      'runtimePlanSchemaVersion',
+      'editions',
+      'generationTiers',
+      'runtimePlans',
+      'runtimePolicy',
+    ]) {
       if (diffusers[field] !== undefined) model[field] = diffusers[field]
     }
     if (!model.measured || typeof model.measured !== 'object' || Array.isArray(model.measured)) {
@@ -370,7 +430,8 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       resolveLocalAsset: (presetId, variantId) => {
         if (presetId !== model.id) return null
         // 与 shared/local-gpu-assets.js 的键归一保持一致：auto / full / local-q4 都是默认底座别名。
-        if (!variantId || ['auto', 'full', 'local-q4'].includes(variantId)) return model.sdCpp.default
+        if (!variantId || ['auto', 'full', 'local-q4'].includes(variantId))
+          return model.sdCpp.default
         return model.sdCpp.variants[`${model.id}::${variantId}`] ?? null
       },
     })
@@ -398,16 +459,20 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     if (sizeRange.min * sizeRange.min > sizeRange.maxPixels) {
       fail(`${where} 的 sizeRange.maxPixels 不能小于 min²`)
     }
-    if (model.recommendedMaxPixels !== undefined
-      && (!Number.isSafeInteger(model.recommendedMaxPixels)
-        || model.recommendedMaxPixels <= 0
-        || model.recommendedMaxPixels > sizeRange.maxPixels)) {
+    if (
+      model.recommendedMaxPixels !== undefined &&
+      (!Number.isSafeInteger(model.recommendedMaxPixels) ||
+        model.recommendedMaxPixels <= 0 ||
+        model.recommendedMaxPixels > sizeRange.maxPixels)
+    ) {
       fail(`${where} 的 recommendedMaxPixels 必须是 1..sizeRange.maxPixels 的整数`)
     }
-    if (model.hiresFixMaxPixels !== undefined
-      && (!Number.isSafeInteger(model.hiresFixMaxPixels)
-        || model.hiresFixMaxPixels <= 0
-        || model.hiresFixMaxPixels > LIMITS.size.maxPixels)) {
+    if (
+      model.hiresFixMaxPixels !== undefined &&
+      (!Number.isSafeInteger(model.hiresFixMaxPixels) ||
+        model.hiresFixMaxPixels <= 0 ||
+        model.hiresFixMaxPixels > LIMITS.size.maxPixels)
+    ) {
       fail(`${where} 的 hiresFixMaxPixels 必须是 1..${LIMITS.size.maxPixels} 的整数`)
     }
     if (model.hiresFixMaxPixels !== undefined && model.supportsImg2Img !== true) {
@@ -419,6 +484,17 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     }
     if (typeof model.qualityPrefix !== 'string') {
       fail(`${where} 的 qualityPrefix 必须是字符串（没有质量词前缀时写空串）`)
+    }
+    // 官方触发词可选：只校验形状，缺省表示该模型没有作者声明的激活 token。
+    if (model.triggerWords !== undefined) {
+      if (!Array.isArray(model.triggerWords)) {
+        fail(`${where} 的 triggerWords 必须是字符串数组`)
+      }
+      for (const token of model.triggerWords) {
+        if (typeof token !== 'string' || !token.trim()) {
+          fail(`${where} 的 triggerWords 含空值或非字符串`)
+        }
+      }
     }
     // 负向提示词能力：管线是否真的消费 negative_prompt（不是「cfg 是否 > 0」）。
     // diffusers 的 Flux2Pipeline 没有 negative_prompt 参数，所以 flux2 必须显式标 false；
@@ -440,7 +516,9 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       }
       const unknown = providers.filter((id) => !allowed.includes(id))
       if (unknown.length > 0) {
-        fail(`${where} 的 providers 含未知来源 ${unknown.join(', ')}（允许值：${allowed.join(' / ')}）`)
+        fail(
+          `${where} 的 providers 含未知来源 ${unknown.join(', ')}（允许值：${allowed.join(' / ')}）`,
+        )
       }
       if (new Set(providers).size !== providers.length) {
         fail(`${where} 的 providers 有重复项：${providers.join(', ')}`)
@@ -457,9 +535,7 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     // 同一预设同时标 true 会让 Host / 客户端无法判断该走哪条路径，因此本轮要求互斥；
     // 未来某个模型两者都支持时，再放开这条联合约束并给客户端补「优先走哪条」的口径。
     if (typeof model.supportsReference !== 'boolean') {
-      fail(
-        `${where} 的 supportsReference 必须是布尔值（原生参考生图能力；不支持时写 false）`,
-      )
+      fail(`${where} 的 supportsReference 必须是布尔值（原生参考生图能力；不支持时写 false）`)
     }
     if (model.supportsReference === true && model.supportsImg2Img === true) {
       fail(
@@ -487,7 +563,11 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       fail(`${where} 的 supportsControlNet 必须是布尔值（缺省按 false 处理）`)
     }
     if (model.supportsControlNet === true) {
-      if (String(model.family || '').trim().toUpperCase() !== 'SDXL') {
+      if (
+        String(model.family || '')
+          .trim()
+          .toUpperCase() !== 'SDXL'
+      ) {
         fail(`${where} 标了 supportsControlNet，但当前只允许 SDXL 家族接入 Union ProMax`)
       }
       const modes = model.controlNetModes
@@ -496,7 +576,9 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       }
       const unknownModes = modes.filter((mode) => !LIMITS.control.modes.includes(mode))
       if (unknownModes.length > 0) {
-        fail(`${where} 的 controlNetModes 含未知模式 ${unknownModes.join(', ')}（允许值：${LIMITS.control.modes.join(' / ')}）`)
+        fail(
+          `${where} 的 controlNetModes 含未知模式 ${unknownModes.join(', ')}（允许值：${LIMITS.control.modes.join(' / ')}）`,
+        )
       }
       if (new Set(modes).size !== modes.length) fail(`${where} 的 controlNetModes 含重复项`)
     } else if (model.controlNetModes !== undefined) {
@@ -507,7 +589,10 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       if (!defaults || typeof defaults !== 'object' || Array.isArray(defaults)) {
         fail(`${where} 的 controlDefaults 必须是 { strength, end } 对象`)
       }
-      for (const [key, spec] of [['strength', LIMITS.control.strength], ['end', LIMITS.control.end]]) {
+      for (const [key, spec] of [
+        ['strength', LIMITS.control.strength],
+        ['end', LIMITS.control.end],
+      ]) {
         const value = defaults[key]
         if (!Number.isFinite(value) || value < spec.min || value > spec.max) {
           fail(`${where} 的 controlDefaults.${key} 必须是 ${spec.min}..${spec.max} 之间的数字`)
@@ -530,8 +615,12 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     // 可调步数档位范围：fast 模型通常固定步数可省略或为 null；usable 模型提供 { min, max, step, fast, balanced, fine }。
     validateStepRange(where, model.stepRange, model.steps)
     validateCfgRange(where, model.cfgRange, model.cfg)
-    if (model.promptMaxChars !== undefined && (!Number.isSafeInteger(model.promptMaxChars)
-      || model.promptMaxChars < 2000 || model.promptMaxChars > 16000)) {
+    if (
+      model.promptMaxChars !== undefined &&
+      (!Number.isSafeInteger(model.promptMaxChars) ||
+        model.promptMaxChars < 2000 ||
+        model.promptMaxChars > 16000)
+    ) {
       fail(`${where} 的 promptMaxChars 必须是 2000..16000 的整数`)
     }
     if (model.requiresRuntimePlan && !model.runtimePlans) fail(`${where} 需要固定执行方案`)
@@ -545,22 +634,33 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       }
       for (const tag of tags) {
         if (!WORKSHOP.scenes.includes(tag)) {
-          fail(`${where} 的 sceneTags 含未知场景 ${JSON.stringify(tag)}（允许值：${WORKSHOP.scenes.join(' / ')}）`)
+          fail(
+            `${where} 的 sceneTags 含未知场景 ${JSON.stringify(tag)}（允许值：${WORKSHOP.scenes.join(' / ')}）`,
+          )
         }
       }
       if (new Set(tags).size !== tags.length) fail(`${where} 的 sceneTags 含重复项`)
     }
 
-    if ('promptGuide' in model && (typeof model.promptGuide !== 'string' || !model.promptGuide.trim())) {
+    if (
+      'promptGuide' in model &&
+      (typeof model.promptGuide !== 'string' || !model.promptGuide.trim())
+    ) {
       fail(`${where} 的 promptGuide 必须是非空字符串（不声明就整块省略）`)
     }
     if (model.mediaType !== undefined && !['image', 'video'].includes(model.mediaType)) {
       fail(`${where} 的 mediaType 只能是 "image" 或 "video"`)
     }
-    if (model.category !== undefined && (typeof model.category !== 'string' || !model.category.trim())) {
+    if (
+      model.category !== undefined &&
+      (typeof model.category !== 'string' || !model.category.trim())
+    ) {
       fail(`${where} 的 category 必须是非空字符串`)
     }
-    if (model.vastProfile !== undefined && (typeof model.vastProfile !== 'string' || !model.vastProfile.trim())) {
+    if (
+      model.vastProfile !== undefined &&
+      (typeof model.vastProfile !== 'string' || !model.vastProfile.trim())
+    ) {
       fail(`${where} 的 vastProfile 必须是非空字符串`)
     }
     if (model.mediaType === 'video') {
@@ -572,22 +672,35 @@ export async function loadModels(modelsDir = MODELS_DIR) {
       if (typeof video.backend !== 'string' || !VIDEO.native.backends.includes(video.backend)) {
         fail(`${where} 的 video.backend 必须是 ${VIDEO.native.backends.join(' / ')} 之一`)
       }
-      if (!Array.isArray(video.modes) || video.modes.length === 0
-        || video.modes.some((m) => !VIDEO.native.modes.includes(m))) {
+      if (
+        !Array.isArray(video.modes) ||
+        video.modes.length === 0 ||
+        video.modes.some((m) => !VIDEO.native.modes.includes(m))
+      ) {
         fail(`${where} 的 video.modes 必须是 ${VIDEO.native.modes.join(' / ')} 的非空子集`)
       }
       if (!video.modes.includes(video.defaultMode)) {
         fail(`${where} 的 video.defaultMode 必须包含在 video.modes 中`)
       }
-      if (!Number.isSafeInteger(video.fps) || video.fps < VIDEO.native.fps.min || video.fps > VIDEO.native.fps.max) {
+      if (
+        !Number.isSafeInteger(video.fps) ||
+        video.fps < VIDEO.native.fps.min ||
+        video.fps > VIDEO.native.fps.max
+      ) {
         fail(`${where} 的 video.fps 必须是 ${VIDEO.native.fps.min}..${VIDEO.native.fps.max} 的整数`)
       }
-      if (!Array.isArray(video.resolutions) || video.resolutions.length === 0
-        || !video.resolutions.includes(video.defaultResolution)) {
+      if (
+        !Array.isArray(video.resolutions) ||
+        video.resolutions.length === 0 ||
+        !video.resolutions.includes(video.defaultResolution)
+      ) {
         fail(`${where} 的 video.resolutions 必须是非空数组且包含 defaultResolution`)
       }
-      if (!Array.isArray(video.ratios) || video.ratios.length === 0
-        || !video.ratios.includes(video.defaultRatio)) {
+      if (
+        !Array.isArray(video.ratios) ||
+        video.ratios.length === 0 ||
+        !video.ratios.includes(video.defaultRatio)
+      ) {
         fail(`${where} 的 video.ratios 必须是非空数组且包含 defaultRatio`)
       }
     } else if (model.video !== undefined) {
@@ -596,7 +709,8 @@ export async function loadModels(modelsDir = MODELS_DIR) {
     const maintained = stampRuntimePlans(model)
     for (const plan of maintained.runtimePlans || []) {
       for (const evidence of maintained.runtimePolicy[plan.id].validation.evidence) {
-        if (evidence.planDigest !== plan.digest) fail(`${where}: evidence digest does not match ${plan.id}`)
+        if (evidence.planDigest !== plan.digest)
+          fail(`${where}: evidence digest does not match ${plan.id}`)
       }
     }
     models.push(maintained)
@@ -607,7 +721,19 @@ export async function loadModels(modelsDir = MODELS_DIR) {
 
 /** 公开预设视图：在预设基础上剔除仅远端消费的 pipeline，供 Client 安全打包。 */
 function projectPublicPresets(presets) {
-  return presets.map(({ pipeline, editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion, sdCpp, sharedSdCpp, ...rest }) => rest)
+  return presets.map(
+    ({
+      pipeline,
+      editions,
+      generationTiers,
+      runtimePlans,
+      runtimePolicy,
+      runtimePlanSchemaVersion,
+      sdCpp,
+      sharedSdCpp,
+      ...rest
+    }) => rest,
+  )
 }
 
 function greatestCommonDivisor(left, right) {
@@ -624,18 +750,26 @@ function executionSizeRangeOf(model) {
     .map((plan) => plan?.requirements?.sizeRange)
     .filter((range) => range && typeof range === 'object' && !Array.isArray(range))
   if (ranges.length === 0) return { ...native }
-  const steps = [native.step, ...ranges.map((range) => Number(range.step)).filter(Number.isSafeInteger)]
-  const step = steps.reduce((result, value) => (result / greatestCommonDivisor(result, value)) * value, 1)
+  const steps = [
+    native.step,
+    ...ranges.map((range) => Number(range.step)).filter(Number.isSafeInteger),
+  ]
+  const step = steps.reduce(
+    (result, value) => (result / greatestCommonDivisor(result, value)) * value,
+    1,
+  )
   const min = Math.max(native.min, ...ranges.map((range) => Number(range.min) || native.min))
   const max = Math.min(native.max, ...ranges.map((range) => Number(range.max) || native.max))
   const alignedMin = Math.ceil(min / step) * step
   const alignedMax = Math.floor(max / step) * step
-  const planMaxPixels = Math.min(...ranges.map((range) => {
-    const explicit = Number(range.maxPixels)
-    if (Number.isSafeInteger(explicit) && explicit > 0) return explicit
-    const edge = Number(range.max)
-    return Number.isSafeInteger(edge) && edge > 0 ? edge * edge : native.maxPixels
-  }))
+  const planMaxPixels = Math.min(
+    ...ranges.map((range) => {
+      const explicit = Number(range.maxPixels)
+      if (Number.isSafeInteger(explicit) && explicit > 0) return explicit
+      const edge = Number(range.max)
+      return Number.isSafeInteger(edge) && edge > 0 ? edge * edge : native.maxPixels
+    }),
+  )
   const maxPixels = Math.min(native.maxPixels, planMaxPixels)
   if (alignedMin > alignedMax || alignedMin * alignedMin > maxPixels) {
     fail(`模型 ${model.id} 的原生范围与运行方案范围没有可用交集`)
@@ -648,13 +782,22 @@ function projectPresets(models) {
   return models.map((model) => {
     const variants = [...(variantProfilesOf(model) || [])]
     for (const local of Object.values(model.sdCpp.variants)) {
-      if (!local.available || !local.variantId || variants.some((item) => item.id === local.variantId)) continue
-      const downloadGb = Math.round(local.bytes / 1024 ** 3 * 100) / 100
+      if (
+        !local.available ||
+        !local.variantId ||
+        variants.some((item) => item.id === local.variantId)
+      )
+        continue
+      const downloadGb = Math.round((local.bytes / 1024 ** 3) * 100) / 100
       variants.push({
         id: local.variantId,
         label: { zh: local.precision, en: local.precision },
-        precision: `GGUF ${local.precision}`, precisionTier: local.precisionTier,
-        runtime: 'sd-cpp', downloadGb, peakVramMb: null, providers: ['local-gpu'],
+        precision: `GGUF ${local.precision}`,
+        precisionTier: local.precisionTier,
+        runtime: 'sd-cpp',
+        downloadGb,
+        peakVramMb: null,
+        providers: ['local-gpu'],
         pipeline: { ...model.pipeline, downloadGb },
       })
     }
@@ -673,36 +816,37 @@ function projectPresets(models) {
       reference: model.supportsReference === true,
       control: model.supportsControlNet === true,
     }
-    const precisionOptions = variants.length > 0
-      ? [
-          {
-            id: 'full',
-            label: { zh: `满血 ${fullPrecision}`, en: `Full ${fullPrecision}` },
-            precision: fullPrecision,
-            downloadGb: model.measured.downloadGb ?? model.pipeline.downloadGb ?? null,
-            peakVramMb: model.measured.peakVramMb ?? null,
-            ...(hasModes ? { mode: baseMode, precisionTier: 'full' } : {}),
-            ...(Array.isArray(model.providers) ? { providers: [...model.providers] } : {}),
-          },
-          ...variants.map((variant) => ({
-            id: variant.id,
-            label: { ...variant.label },
-            precision: variant.precision,
-            downloadGb: variant.downloadGb,
-            peakVramMb: variant.peakVramMb ?? null,
-            ...(variant.mode ? { mode: variant.mode } : (hasModes ? { mode: baseMode } : {})),
-            ...(variant.precisionTier ? { precisionTier: variant.precisionTier } : {}),
-            ...(variant.tier ? { tier: variant.tier } : {}),
-            ...(variant.steps !== undefined ? { steps: variant.steps } : {}),
-            ...(variant.cfg !== undefined ? { cfg: variant.cfg } : {}),
-            ...(variant.cfgRange !== undefined ? { cfgRange: variant.cfgRange } : {}),
-            ...(variant.stepRange !== undefined ? { stepRange: variant.stepRange } : {}),
-            ...(Array.isArray(variant.providers ?? model.providers)
-              ? { providers: [...(variant.providers ?? model.providers)] }
-              : {}),
-          })),
-        ]
-      : undefined
+    const precisionOptions =
+      variants.length > 0
+        ? [
+            {
+              id: 'full',
+              label: { zh: `满血 ${fullPrecision}`, en: `Full ${fullPrecision}` },
+              precision: fullPrecision,
+              downloadGb: model.measured.downloadGb ?? model.pipeline.downloadGb ?? null,
+              peakVramMb: model.measured.peakVramMb ?? null,
+              ...(hasModes ? { mode: baseMode, precisionTier: 'full' } : {}),
+              ...(Array.isArray(model.providers) ? { providers: [...model.providers] } : {}),
+            },
+            ...variants.map((variant) => ({
+              id: variant.id,
+              label: { ...variant.label },
+              precision: variant.precision,
+              downloadGb: variant.downloadGb,
+              peakVramMb: variant.peakVramMb ?? null,
+              ...(variant.mode ? { mode: variant.mode } : hasModes ? { mode: baseMode } : {}),
+              ...(variant.precisionTier ? { precisionTier: variant.precisionTier } : {}),
+              ...(variant.tier ? { tier: variant.tier } : {}),
+              ...(variant.steps !== undefined ? { steps: variant.steps } : {}),
+              ...(variant.cfg !== undefined ? { cfg: variant.cfg } : {}),
+              ...(variant.cfgRange !== undefined ? { cfgRange: variant.cfgRange } : {}),
+              ...(variant.stepRange !== undefined ? { stepRange: variant.stepRange } : {}),
+              ...(Array.isArray(variant.providers ?? model.providers)
+                ? { providers: [...(variant.providers ?? model.providers)] }
+                : {}),
+            })),
+          ]
+        : undefined
     return {
       id: model.id,
       label: model.label,
@@ -739,7 +883,12 @@ function projectPresets(models) {
       negativeHint: model.negativeHint,
       promptStyle: model.promptStyle,
       qualityPrefix: model.qualityPrefix,
-      ...(typeof model.promptGuide === 'string' && model.promptGuide.trim() ? { promptGuide: model.promptGuide.trim() } : {}),
+      ...(Array.isArray(model.triggerWords) && model.triggerWords.length > 0
+        ? { triggerWords: model.triggerWords }
+        : {}),
+      ...(typeof model.promptGuide === 'string' && model.promptGuide.trim()
+        ? { promptGuide: model.promptGuide.trim() }
+        : {}),
       promptMaxChars,
       ...(model.requiresRuntimePlan ? { requiresRuntimePlan: true } : {}),
       loraLoader: model.pipeline.loader,
@@ -749,8 +898,8 @@ function projectPresets(models) {
       supportsImg2Img: model.supportsImg2Img === true,
       // Two-stage, low-strength img2img is available only when the same loader
       // can derive an img2img pipeline from the loaded base.
-      supportsHiresFix: model.supportsImg2Img === true
-        && Number.isSafeInteger(model.hiresFixMaxPixels),
+      supportsHiresFix:
+        model.supportsImg2Img === true && Number.isSafeInteger(model.hiresFixMaxPixels),
       // 模型原生参考生图能力：客户端据此开放「1~N 张参考图」槽位；daemon 侧按 loader 白名单兜底。
       supportsReference: model.supportsReference === true,
       // 局部重绘（Inpaint）能力：客户端据此决定是否开放涂抹蒙版；daemon 侧同样按 loader 兜底。
@@ -758,7 +907,9 @@ function projectPresets(models) {
       // SDXL ControlNet Union 结构控制：客户端据此显示线稿 / 轻涂 / 轮廓入口，
       // Host / Worker 按同一能力位与模式白名单兜底。
       supportsControlNet: model.supportsControlNet === true,
-      ...(Array.isArray(model.controlNetModes) ? { controlNetModes: [...model.controlNetModes] } : {}),
+      ...(Array.isArray(model.controlNetModes)
+        ? { controlNetModes: [...model.controlNetModes] }
+        : {}),
       ...(model.controlDefaults ? { controlDefaults: { ...model.controlDefaults } } : {}),
       // 跨端统一的操作能力对象：bridge / Worker 不再按 loader 字符串自行推断。
       supportedOperations,
@@ -782,13 +933,15 @@ function projectPresets(models) {
       ...(precisionOptions ? { precisionOptions } : {}),
       sizeOptions: model.sizeOptions,
       pipeline: model.pipeline,
-      ...(model.runtimePlans ? {
-        runtimePlanSchemaVersion: model.runtimePlanSchemaVersion,
-        editions: model.editions,
-        generationTiers: model.generationTiers,
-        runtimePlans: model.runtimePlans,
-        runtimePolicy: model.runtimePolicy,
-      } : {}),
+      ...(model.runtimePlans
+        ? {
+            runtimePlanSchemaVersion: model.runtimePlanSchemaVersion,
+            editions: model.editions,
+            generationTiers: model.generationTiers,
+            runtimePlans: model.runtimePlans,
+            runtimePolicy: model.runtimePolicy,
+          }
+        : {}),
     }
   })
 }
@@ -826,7 +979,9 @@ export function renderUiGenerated(models) {
     ...(asset.minVramMb !== undefined ? { minVramMb: asset.minVramMb } : {}),
     ...(asset.loader !== undefined ? { loader: asset.loader } : {}),
     ...(asset.splitDiffusion !== undefined ? { splitDiffusion: asset.splitDiffusion } : {}),
-    ...(asset.supportsReference !== undefined ? { supportsReference: asset.supportsReference } : {}),
+    ...(asset.supportsReference !== undefined
+      ? { supportsReference: asset.supportsReference }
+      : {}),
     ...(asset.maxReferences !== undefined ? { maxReferences: asset.maxReferences } : {}),
     ...(asset.gated !== undefined ? { gated: asset.gated } : {}),
     ...(asset.reason !== undefined ? { reason: asset.reason } : {}),
@@ -836,13 +991,18 @@ export function renderUiGenerated(models) {
     ...(asset.stepRange !== undefined ? { stepRange: asset.stepRange } : {}),
     ...(asset.cfgRange !== undefined ? { cfgRange: asset.cfgRange } : {}),
     bytes: asset.bytes ?? 0,
-    files: (asset.files ?? []).map((file) => ({ key: file.key, file: file.file, bytes: file.bytes })),
+    files: (asset.files ?? []).map((file) => ({
+      key: file.key,
+      file: file.file,
+      bytes: file.bytes,
+    })),
   })
   const modelAssets = {}
   const variantAssets = {}
   for (const model of models) {
     if (model.sdCpp.default) modelAssets[model.id] = projectAsset(model.sdCpp.default)
-    for (const [key, asset] of Object.entries(model.sdCpp.variants)) variantAssets[key] = projectAsset(asset)
+    for (const [key, asset] of Object.entries(model.sdCpp.variants))
+      variantAssets[key] = projectAsset(asset)
   }
   const previewTae = Object.fromEntries(
     Object.entries(models[0].sharedSdCpp.previewTae ?? {}).map(([key, asset]) => [
@@ -881,25 +1041,29 @@ export function renderLocalGpuGenerated(models) {
 /** 渲染 Worker 契约所需的模型子集（体积极小，供 shared/contract.js 直接 import）。 */
 export function renderContractGenerated(models) {
   const presets = projectPresets(models)
-  const modelContracts = Object.fromEntries(presets.map((preset) => [
-    preset.id,
-    {
-      loader: preset.pipeline.loader,
-      base: preset.pipeline.base,
-      repo: preset.repo,
-      sizeStep: preset.sizeStep,
-      sizeRange: preset.executionSizeRange || preset.sizeRange,
-      ...(preset.recommendedMaxPixels !== undefined
-        ? { recommendedMaxPixels: preset.recommendedMaxPixels }
-        : {}),
-      promptMaxChars: preset.promptMaxChars,
-      stepsRange: preset.stepsRange,
-      ...(preset.cfgRange ? { cfgRange: preset.cfgRange } : {}),
-      ...(preset.mediaType ? { mediaType: preset.mediaType } : {}),
-      ...(preset.video ? { video: { kind: preset.video.kind, backend: preset.video.backend } } : {}),
-      supportedOperations: preset.supportedOperations,
-    },
-  ]))
+  const modelContracts = Object.fromEntries(
+    presets.map((preset) => [
+      preset.id,
+      {
+        loader: preset.pipeline.loader,
+        base: preset.pipeline.base,
+        repo: preset.repo,
+        sizeStep: preset.sizeStep,
+        sizeRange: preset.executionSizeRange || preset.sizeRange,
+        ...(preset.recommendedMaxPixels !== undefined
+          ? { recommendedMaxPixels: preset.recommendedMaxPixels }
+          : {}),
+        promptMaxChars: preset.promptMaxChars,
+        stepsRange: preset.stepsRange,
+        ...(preset.cfgRange ? { cfgRange: preset.cfgRange } : {}),
+        ...(preset.mediaType ? { mediaType: preset.mediaType } : {}),
+        ...(preset.video
+          ? { video: { kind: preset.video.kind, backend: preset.video.backend } }
+          : {}),
+        supportedOperations: preset.supportedOperations,
+      },
+    ]),
+  )
   return `${bannerOf('models/<id>/{spec,backends/diffusers}.json（Worker 契约子集）')}export const MODEL_CONTRACTS = ${JSON.stringify(modelContracts, null, 2)}\n`
 }
 
@@ -937,14 +1101,16 @@ async function buildAssets({ check = false } = {}) {
   const previous = JSON.parse(await readFile(join(ROOT, PLAN_LOCK_REL), 'utf8'))
   const expectedLock = extendRuntimePlanLock(models, previous)
   if (JSON.stringify(previous) !== JSON.stringify(expectedLock)) {
-    if (check || !process.argv.includes('--update-plan-lock')) fail('执行方案修订未登记：请运行 npm run models:build -- --update-plan-lock')
+    if (check || !process.argv.includes('--update-plan-lock'))
+      fail('执行方案修订未登记：请运行 npm run models:build -- --update-plan-lock')
     await writeFile(join(ROOT, PLAN_LOCK_REL), `${JSON.stringify(expectedLock, null, 2)}\n`, 'utf8')
   }
   if (check) {
     const stale = []
     for (const [rel, expected] of generatedArtifacts(models)) {
       const actual = await readGeneratedAt(rel)
-      if (actual !== expected) stale.push(actual === null ? `${rel} 不存在` : `${rel} 与 models/ 不同步`)
+      if (actual !== expected)
+        stale.push(actual === null ? `${rel} 不存在` : `${rel} 与 models/ 不同步`)
     }
     if (stale.length === 0) return { ok: true, models, wrote: false }
     fail(`${stale.join('；')}：请运行 npm run models:build`)

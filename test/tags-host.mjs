@@ -10,9 +10,11 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-
-import { ROUTES } from '../shared/contract.js'
-import { l2Normalize, serializeVectorIndex } from '../shared/tag-semantic.js'
+import {
+  normalizeAffinity,
+  readAffinity,
+  readSpecTriggers,
+} from '../server/prompt-engine/affinity.js'
 import { lexiconStatus, loadLexicon } from '../server/prompt-engine/lexicon.js'
 import {
   createSemanticEngine,
@@ -20,7 +22,8 @@ import {
   poolHiddenState,
 } from '../server/prompt-engine/semantic.js'
 import { createTagRoutes } from '../server/routes/tags.js'
-import { normalizeAffinity, readAffinity } from '../server/prompt-engine/affinity.js'
+import { ROUTES } from '../shared/contract.js'
+import { l2Normalize, serializeVectorIndex } from '../shared/tag-semantic.js'
 import { closeServer, json, startHost } from './helpers/fake-context.mjs'
 
 const noopLog = { info() {}, warn() {}, debug() {}, error() {} }
@@ -33,8 +36,19 @@ await writeFile(
   JSON.stringify({
     presetId: 'demo-model',
     probeMethod: 'metadata+unet_1step',
-    strong: { sailor_dress: 0.97, 'rim light': 0.96, serafuku: 0.91 },
+    // `score_9` 不在主词库：用于验证词库外专属词能被检索直出。
+    strong: { sailor_dress: 0.97, 'rim light': 0.96, serafuku: 0.91, score_9: 0.88 },
     weak: ['sailor'],
+  }),
+)
+
+// 官方触发词 + 一条同样不在词库的高分专属词，模拟 spec.json 声明的激活 token。
+await writeFile(
+  join(modelsDir, 'demo-model', 'spec.json'),
+  JSON.stringify({
+    id: 'demo-model',
+    triggerWords: ['score_9', 'score_7_up'],
+    triggerPrefix: 'score_9',
   }),
 )
 
@@ -84,14 +98,18 @@ test('GET /api/tags/affinity returns the packaged radar for a preset', async () 
 
 test('GET /api/tags/search re-ranks by the active preset affinity', async () => {
   const base = await json(origin, `${ROUTES.tagsSearch.path}?q=sailor&limit=5`)
-  const tuned = await json(
-    origin,
-    `${ROUTES.tagsSearch.path}?q=sailor&limit=5&presetId=demo-model`,
-  )
+  const tuned = await json(origin, `${ROUTES.tagsSearch.path}?q=sailor&limit=5&presetId=demo-model`)
   assert.equal(tuned.status, 200)
-  assert.equal(tuned.body.items[0].tag, 'sailor_dress', `实际排序：${tuned.body.items.map((i) => i.tag)}`)
+  assert.equal(
+    tuned.body.items[0].tag,
+    'sailor_dress',
+    `实际排序：${tuned.body.items.map((i) => i.tag)}`,
+  )
   // 弱响应词被降权，不再出现在前 5。
-  assert.equal(tuned.body.items.some((item) => item.tag === 'sailor'), false)
+  assert.equal(
+    tuned.body.items.some((item) => item.tag === 'sailor'),
+    false,
+  )
   assert.ok(base.body.items.some((item) => item.tag === 'sailor'))
 })
 
@@ -131,6 +149,69 @@ test('GET /api/tags/search clamps limit and ignores unknown style', async () => 
   assert.ok(weirdStyle.body.items.length > 0)
   const wrongMethod = await json(origin, ROUTES.tagsSearch.path, { method: 'POST' })
   assert.equal(wrongMethod.status, 405)
+})
+
+test('spec.json official triggers are read and capped', async () => {
+  const spec = readSpecTriggers('demo-model', { modelsDir })
+  assert.deepEqual(spec.triggers, ['score_9', 'score_7_up'])
+  assert.equal(spec.prefix, 'score_9')
+  // 目录名白名单：路径穿越不得读到任意文件。
+  assert.equal(readSpecTriggers('../models', { modelsDir }), null)
+  assert.equal(readSpecTriggers('unknown-model', { modelsDir }), null)
+})
+
+test('GET /api/tags/search surfaces out-of-lexicon model tags with source=model', async () => {
+  // 1) 官方触发词直出：`score_9` 不在主词库，但必须能被召回并标记为 model。
+  const trigger = await json(
+    origin,
+    `${ROUTES.tagsSearch.path}?q=score_9&presetId=demo-model&limit=8`,
+  )
+  assert.equal(trigger.status, 200)
+  const hit = trigger.body.items.find((item) => item.tag === 'score_9')
+  assert.ok(hit, `score_9 未召回：${trigger.body.items.map((i) => i.tag).join(',')}`)
+  assert.equal(hit.source, 'model')
+  assert.equal(hit.modelKind, 'trigger')
+  assert.equal(hit.affinity, 1)
+
+  // 2) 空格写法也要命中（下划线与空格互认）。
+  const spaced = await json(
+    origin,
+    `${ROUTES.tagsSearch.path}?q=${encodeURIComponent('score 9')}&presetId=demo-model&limit=8`,
+  )
+  assert.ok(spaced.body.items.some((item) => item.tag === 'score_9'))
+
+  // 3) 仅靠 tag-affinity 的词表外强词也能出来，标记为 probed。
+  const probed = await json(
+    origin,
+    `${ROUTES.tagsSearch.path}?q=${encodeURIComponent('score')}&presetId=demo-model&limit=8`,
+  )
+  const probedHit = probed.body.items.find((item) => item.tag === 'score_9')
+  assert.equal(probedHit.modelKind, 'trigger', '官方触发词应优先于 probed')
+
+  // 4) 不带 presetId 时不注入任何模型专属词，行为与原来一致。
+  const bare = await json(origin, `${ROUTES.tagsSearch.path}?q=score_9&limit=8`)
+  assert.ok(!bare.body.items.some((item) => item.source === 'model'))
+
+  // 5) 词库内已有词不得被打上 model 标记（避免重复与假专属）。
+  const inside = await json(origin, `${ROUTES.tagsSearch.path}?q=seraf&presetId=demo-model&limit=8`)
+  assert.ok(inside.body.items.some((item) => item.tag === 'serafuku'))
+  assert.ok(!inside.body.items.some((item) => item.tag === 'serafuku' && item.source === 'model'))
+})
+
+test('empty query exposes only official triggers, never the probed extras', async () => {
+  // 空输入若把数百条实测专属词全铺出来，浮层会被淹没；只留「必须写在开头」的激活词。
+  const empty = await json(origin, `${ROUTES.tagsSearch.path}?q=&presetId=demo-model&limit=12`)
+  const modelItems = empty.body.items.filter((item) => item.source === 'model')
+  // 顺序必须跟 spec.json 的声明一致：作者说 score_9 要写在最前。
+  assert.deepEqual(
+    modelItems.map((item) => item.tag),
+    ['score_9', 'score_7_up'],
+  )
+  assert.ok(modelItems.every((item) => item.modelKind === 'trigger'))
+  assert.ok(
+    modelItems.every((item) => !('order' in item)),
+    '内部排序字段不应出现在响应里',
+  )
 })
 
 test('POST /api/tags/lint returns rule violations with one-click fixes', async () => {
@@ -237,7 +318,10 @@ test('POST /api/tags/lint only reports clip overflow for SDXL', async () => {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ text: long, style: 'danbooru', family: 'FLUX' }),
   })
-  assert.equal(flux.body.issues.some((issue) => issue.id === 'clip.chunk_overflow'), false)
+  assert.equal(
+    flux.body.issues.some((issue) => issue.id === 'clip.chunk_overflow'),
+    false,
+  )
 })
 
 test('lexiconStatus is cheap to call repeatedly (module-level cache)', async () => {
@@ -276,7 +360,10 @@ test('L2-A semantic engine fuses fuzzy Chinese queries over HTTP and respects L3
     },
   })
   await mkdir(semEngine.paths.dir, { recursive: true })
-  await writeFile(semEngine.paths.vectors, serializeVectorIndex({ dims, vectors: flat, count: rows.length }))
+  await writeFile(
+    semEngine.paths.vectors,
+    serializeVectorIndex({ dims, vectors: flat, count: rows.length }),
+  )
 
   const semRoutes = createTagRoutes({ log: noopLog, modelsDir, semanticEngine: semEngine })
   const semHost = await startHost(semRoutes)
@@ -303,7 +390,10 @@ test('L2-A background download yields, retries 416, activates ready with vectors
   let hit416Once = true
   const dataDir = await mkdtemp(join(tmpdir(), 'aigc-semantic-yield-'))
   const dims = 384
-  const vecBin = serializeVectorIndex({ dims, vectors: [l2Normalize(new Float32Array(dims).fill(1))] })
+  const vecBin = serializeVectorIndex({
+    dims,
+    vectors: [l2Normalize(new Float32Array(dims).fill(1))],
+  })
   const engine = createSemanticEngine({
     dataDir,
     vectorsUrl: 'https://example.test/tag-vectors.v1.bin',
@@ -377,7 +467,10 @@ test('L2-A background download yields, retries 416, activates ready with vectors
 test('POST /api/tags/semantic controls download, auto-resume, clear, and rejects unknown action', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'aigc-semantic-route-'))
   const dims = 384
-  const vecBin = serializeVectorIndex({ dims, vectors: [l2Normalize(new Float32Array(dims).fill(1))] })
+  const vecBin = serializeVectorIndex({
+    dims,
+    vectors: [l2Normalize(new Float32Array(dims).fill(1))],
+  })
   let yielding = 'job_running'
   const engine = createSemanticEngine({
     dataDir,
@@ -409,13 +502,21 @@ test('POST /api/tags/semantic controls download, auto-resume, clear, and rejects
     assert.equal(dl.body.semantic.pausedReason, 'job_running')
 
     // 让路解除后，autoResumeMs 自动拉起下载并激活 ready。
+    // 不能只 sleep 一次：并发跑满时下载线程可能还没走完，固定 120ms 会把
+    // "downloading" 误判成失败（AGENTS.md 要求计时等待必须有界并重试）。
     yielding = ''
-    await new Promise((resolve) => setTimeout(resolve, 120))
-    const st = await json(host.origin, ROUTES.tagsSemantic.path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'status' }),
-    })
+    const readStatus = () =>
+      json(host.origin, ROUTES.tagsSemantic.path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'status' }),
+      })
+    const deadline = Date.now() + 15_000
+    let st = await readStatus()
+    while (st.body.semantic.state !== 'ready' && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      st = await readStatus()
+    }
     assert.equal(st.body.semantic.state, 'ready')
     assert.equal(st.body.semantic.ready, true)
 

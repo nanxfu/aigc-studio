@@ -339,7 +339,12 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：用 45~65 词精炼英文自然语言，优先描述主体、姿势、真实肤质、光线与摄影镜头（如 candid photography, natural skin pores, 50mm lens），排除项放 negativePrompt。",
+    "triggerWords": [
+      "score_9",
+      "score_8_up",
+      "score_7_up"
+    ],
+    "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：提示词开头必须先写一个评分标签（score_7_up / score_9，来自合并父模型 bigASP 与 LUSTIFY 的约定，作者强调必须在最前），再写主体、姿势、真实肤质、光线与镜头（如 candid photography, natural skin pores, 50mm lens）；排除项放 negativePrompt。",
     "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
@@ -434,7 +439,10 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
+    "triggerWords": [
+      "score_9"
+    ],
+    "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：作者要求把 score_9 放在提示词开头（score_8 / score_7 会明显更业余），之后用精炼英文写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
     "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
@@ -3646,7 +3654,12 @@ export const PRESETS = [
     "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：用 45~65 词精炼英文自然语言，优先描述主体、姿势、真实肤质、光线与摄影镜头（如 candid photography, natural skin pores, 50mm lens），排除项放 negativePrompt。",
+    "triggerWords": [
+      "score_9",
+      "score_8_up",
+      "score_7_up"
+    ],
+    "promptGuide": "BigLust v1.6（SDXL 写实无审查底座，CLIP 77-token 窗口，CFG 4.5~6.5）：提示词开头必须先写一个评分标签（score_7_up / score_9，来自合并父模型 bigASP 与 LUSTIFY 的约定，作者强调必须在最前），再写主体、姿势、真实肤质、光线与镜头（如 candid photography, natural skin pores, 50mm lens）；排除项放 negativePrompt。",
     "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,
@@ -3763,7 +3776,10 @@ export const PRESETS = [
     "negativeHint": "plastic skin, airbrushed, CGI, 3d render, bad anatomy, bad hands, deformed, extra limbs, blurry, watermark",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：用 45~65 词精炼英文自然语言描写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
+    "triggerWords": [
+      "score_9"
+    ],
+    "promptGuide": "Lustify Endgame（SDXL 写实无审查底座，云端 25 步 CFG 5.0 + DPM++ 2M SDE Karras；本机默认 3.05 GB DMD2 Q8 6 步极速出图）：作者要求把 score_9 放在提示词开头（score_8 / score_7 会明显更业余），之后用精炼英文写主体、真实肤质、光线与镜头（如 candid photo, natural skin texture, 50mm lens）。",
     "promptMaxChars": 2000,
     "loraLoader": "sdxl",
     "supportsChinese": false,

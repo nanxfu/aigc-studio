@@ -12,14 +12,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-
-import { lintPrompt } from '../../shared/prompt-linter.js'
 import { clipBudgetOf, encodeClip, loadClipBpe } from '../../shared/clip-tokens.js'
-import { createTagIndex } from '../../shared/tag-lexicon.js'
+import { lintPrompt } from '../../shared/prompt-linter.js'
+import { createTagIndex, normalizeTagKey } from '../../shared/tag-lexicon.js'
 import { fuseHybridResults, shouldTriggerSemantic } from '../../shared/tag-semantic.js'
-import { affinityPresets, readAffinity } from './affinity.js'
-import { getSemanticEngine } from './semantic.js'
 import { createLogger } from '../log.js'
+import { affinityPresets, readAffinity, readSpecTriggers } from './affinity.js'
+import { getSemanticEngine } from './semantic.js'
 
 const log = createLogger({ scope: 'prompt-engine' })
 
@@ -128,6 +127,76 @@ export function clipBudgetFor(input = {}) {
  *
  * @param {{ q?: string, limit?: number, style?: string, affinity?: object }} query
  */
+/** 模型专属候选的上限：与 LoRA 触发词同一量级，避免鲜活词淹没词库命中。 */
+const MAX_MODEL_TAGS = 8
+
+/**
+ * 词库外「模型专属词」直出。
+ *
+ * 来源两处：`tag-affinity.json` 里实测高分、但不在主词库的 strong 词（增量补测产出），
+ * 以及 `spec.json` 声明的官方触发词（作者要求写在提示词开头的激活 token）。
+ * 与 `pinLoraSuggestions` 同构：先按查询做前缀/子串匹配，命中则排在词库结果之前。
+ *
+ * @param {{
+ *   q: string, affinity: object|null, spec: { triggers: string[], prefix: string }|null,
+ *   lexiconIndex: object, limit: number,
+ * }} input
+ */
+export function modelTagSuggestions({ q, affinity, spec, lexiconIndex, limit = MAX_MODEL_TAGS }) {
+  const needle = normalizeTagKey(q || '').toLowerCase()
+  const known = (tag) => {
+    const key = typeof tag === 'string' ? tag.trim() : ''
+    if (!key) return false
+    // 词库已收录的词走正常检索与亲和度重排，这里只补盲区。
+    if (typeof lexiconIndex?.lookup === 'function' && lexiconIndex.lookup(key)) return true
+    return false
+  }
+  const scored = []
+  const seen = new Set()
+  const push = (tag, score, kind, order = 0) => {
+    const text = typeof tag === 'string' ? tag.trim() : ''
+    if (!text || seen.has(text.toLowerCase()) || known(text)) return
+    // 下划线与空格互认：用户打 `score 9` 也应命中 `score_9`。
+    const key = normalizeTagKey(text).toLowerCase()
+    if (
+      needle &&
+      !key.includes(needle) &&
+      !key.replace(/_/g, ' ').includes(needle.replace(/_/g, ' '))
+    )
+      return
+    seen.add(text.toLowerCase())
+    scored.push({
+      tag: text,
+      zh: [],
+      cat: 'general',
+      count: 0,
+      affinity: Math.min(1, Math.max(0, score)),
+      source: 'model',
+      modelKind: kind,
+      order,
+    })
+  }
+  if (spec) {
+    // 保留作者声明顺序：spec 里第一个就是最该写在开头的那个（如 score_9 先于 score_7_up）。
+    spec.triggers.forEach((tag, index) => push(tag, 1, 'trigger', index))
+  }
+  // 空查询只给官方触发词：它们是「必须写在开头」的激活 token，值得在空输入时提示；
+  // 数百条实测专属词只有在用户真正输入时才参与匹配，否则空输入会被它们铺满。
+  if (needle && affinity && affinity.strong && typeof affinity.strong === 'object') {
+    for (const [tag, score] of Object.entries(affinity.strong)) push(tag, score, 'probed')
+  }
+  scored.sort((a, b) => {
+    if (a.modelKind !== b.modelKind) return a.modelKind === 'trigger' ? -1 : 1
+    if (a.modelKind === 'trigger' && b.modelKind === 'trigger' && a.order !== b.order) {
+      return a.order - b.order
+    }
+    if (b.affinity !== a.affinity) return b.affinity - a.affinity
+    return a.tag.localeCompare(b.tag)
+  })
+  // `order` 只是排序辅助，不出现在响应里。
+  return scored.slice(0, limit).map(({ order, ...item }) => item)
+}
+
 export async function searchTags(query = {}, deps = {}) {
   const { index, rows, lexiconHash } = await loadLexicon()
   const text = typeof query.q === 'string' ? query.q : ''
@@ -139,6 +208,29 @@ export async function searchTags(query = {}, deps = {}) {
       ? readAffinity(query.presetId, { modelsDir: deps.modelsDir })
       : null
   const lexicalItems = index.search(text, { limit, style, affinity })
+  // 模型专属词直出：查询为空时也给官方触发词留位置，方便用户先看到激活 token。
+  const spec =
+    typeof query.presetId === 'string'
+      ? readSpecTriggers(query.presetId, { modelsDir: deps.modelsDir })
+      : null
+  const modelItems = modelTagSuggestions({
+    q: text,
+    affinity,
+    spec,
+    lexiconIndex: index,
+    limit: MAX_MODEL_TAGS,
+  })
+  const withModelTags = (items) => {
+    if (modelItems.length === 0) return items
+    const seen = new Set(modelItems.map((item) => item.tag.toLowerCase()))
+    const merged = [...modelItems]
+    for (const item of items) {
+      if (!item || typeof item.tag !== 'string') continue
+      if (seen.has(item.tag.toLowerCase())) continue
+      merged.push(item)
+    }
+    return merged.slice(0, Math.max(limit, MAX_MODEL_TAGS))
+  }
   // L2-A 混合召回：仅在语义引擎就绪且查询偏自然语言/中文或字面命中稀少时触发；
   // 任一环节异常（坏文件 / WASM 异常）静默降级至 L1+L3，绝不返回 500。
   const semanticEngine = deps.semanticEngine || getSemanticEngine()
@@ -154,20 +246,22 @@ export async function searchTags(query = {}, deps = {}) {
         expectedCount: rows.length,
       })
       if (semanticHits.length > 0) {
-        return fuseHybridResults({
-          lexicalItems,
-          semanticHits,
-          rows,
-          affinity,
-          limit,
-          style,
-        })
+        return withModelTags(
+          fuseHybridResults({
+            lexicalItems,
+            semanticHits,
+            rows,
+            affinity,
+            limit,
+            style,
+          }),
+        )
       }
     } catch (error) {
       log.warn(`semantic_search_fallback error=${error?.message ?? error}`)
     }
   }
-  return lexicalItems
+  return withModelTags(lexicalItems)
 }
 
 /**

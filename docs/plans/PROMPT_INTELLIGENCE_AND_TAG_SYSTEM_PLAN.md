@@ -1,13 +1,15 @@
 # 提示词智能与 Danbooru 标签系统设计方案（L1 + L2 + L3 必做）
 
 > 目标：将 **离线中英双语词典 + 实时标签质检（L1）**、**多语语义检索 + 专用离线扩写小模型（L2）** 与 **模型专属词表雷达（L3）** 全部纳入 **开箱即用（OOBE）必做能力**，在不配置外部 LLM API、不抢占生图显存的前提下，显著降低中文用户使用 Danbooru 系与写实系模型的提示词门槛。
+>
+> **配套升级文档（2026-12-07）**：本文档作为 L1/L2/L3 引擎基础设施设计基线；配套的 **CodeMirror 6 编辑器 UI/UX 升级、L2-A 语义底座换代（`Qwen3-Embedding-0.6B` / `EmbeddingGemma 2`）、开源数据集生图前漏画预判，以及成图后双轨归因（DAAM + ConceptAttention 白盒 / FG-CLIP + UnifiedReward 黑盒）** 详见 [`PROMPT_EDITOR_UX_AND_ATTRIBUTION_PLAN.md`](./PROMPT_EDITOR_UX_AND_ATTRIBUTION_PLAN.md)。
 
 ## 0. 实施状态（2026-12-06）
 
 | 阶段 | 状态 | 落地位置 |
 | :--- | :--- | :--- |
 | **Phase 1 / L1 闭环** | ✅ 已完成 | 见 §0.1 |
-| **Phase 2 / L3 雷达 + 句子感知** | ✅ 代码与三阶段探针完成；待用 GPU 跑探针生成各模型 `tag-affinity.json` | §6.1 句内扫描、§6.2 CLIP 预算已落地；`tools/probe-model-tags.py`（阶段 1/2/3 + weak 提取）+ `models:check` 校验 + `/api/tags/affinity` 已就绪（当前无随包数据） |
+| **Phase 2 / L3 雷达 + 句子感知** | ✅ 已完成（含 4 预设主跑 + 增量补测合并随包） | §6.1 句内扫描、§6.2 CLIP 预算已落地；`tools/probe-model-tags.py`（阶段 1/2/3 + `--extra-tags --merge` 增量与刻度对齐）+ `models:check` 校验 + `/api/tags/affinity`；`searchTags()` 已直出词库外官方触发词与实测专属词（`source: "model"`），4 个 SDXL 预设均已写入合并后的 `tag-affinity.json` |
 | **Phase 3 / L2-A 语义检索** | ✅ 代码链路完成；待下载 ONNX 权重并构建 `tag-vectors.v1.bin` | 见 §0.3：`shared/tag-semantic.js` + `server/prompt-engine/semantic.js` + `tools/build-tag-vectors.mjs` 已接入 `/api/tags/search` 与 `/api/tags/status`（未就绪时自动静默降级至 L1+L3） |
 | **Phase 4 / L2-B 离线扩写** | ⬜ 未开始（按 custom_lora_and_video_plan §5 降级为可选插件） | — |
 
@@ -40,10 +42,11 @@
 | 词表雷达 | `tools/probe-model-tags.py`（`npm run tags:probe`） | 阶段 1 读 safetensors 头部词频；阶段 2（双 CLIP 嵌入漂移）与阶段 3（1-step UNet 敏感度 + weak 词提取）均已实现，缺 torch/diffusers/CUDA/权重时明确 SKIP，绝不伪造 |
 | 亲和度加载 | `server/prompt-engine/affinity.js` | presetId 白名单、分数 0..1、4000/2000 条上限；缺文件降级为 null |
 | 亲和度路由 | `GET /api/tags/affinity` | 按预设返回强 / 弱响应词；`search` / `lint` 接受 `presetId` 做「热度 × 亲和度」重排与弱词降权 |
+| 专属词直出 | `server/prompt-engine/lexicon.js` + `affinity.js` | `presetId` 存在时把 `spec.json` 的 `triggerWords` 与 `tag-affinity.json` 中不在主词库的 strong 词按前缀/子串并入候选，标记 `source: "model"`；`modelKind` 区分 `trigger` / `probed` |
 | 资产校验 | `tools/build-assets.mjs` | `models:check` 校验可选 `tag-affinity.json` 并在预设上标记 `hasTagAffinity` |
 | 测试 | `test/check-clip-tokens.mjs`（7）、`test/tags-host.mjs`（15）、`web/__tests__/prompt-tags.test.ts`（15）、`web/__tests__/prompt-ui.test.tsx`（4） | 真实 CLIP 基准 id、临时 models/向量库驱动真实重排与混合召回、RTL 组件测试 |
 
-**剩余工作**：真实亲和度数据需在 GPU 上跑 `npm run tags:probe -- --preset <id> <weights> --base-weights <sdxl-base>` 生成 `models/<presetId>/tag-affinity.json`；当前仓库不随包任何亲和度文件，功能保持静默就绪。
+**落盘状态（2026-12-07）**：已在 Vast RTX 3090 上完成 `wai-nsfw-illustrious`、`biglust-v16`、`lustify-endgame-dmd2`、`realvisxl-lightning` 四个 SDXL 预设的主跑 + `--extra-tags --merge` 增量补测与锚点刻度回归，生成 `models/<presetId>/tag-affinity.json` 随包分发；后续 DiT 家族（`flux2-klein` / `z-image-turbo` / `qwen-image-2.1`）探针扩展见 [`PROMPT_EDITOR_UX_AND_ATTRIBUTION_PLAN.md` §2.3](./PROMPT_EDITOR_UX_AND_ATTRIBUTION_PLAN.md#23-单模型专属吃词偏好l3-探针扩展--词表外专属词增量补测)。
 
 ### 0.3 Phase 3（L2-A 语义检索）交付明细（2026-12-06）
 
@@ -147,8 +150,8 @@ L1 解决“知道关键词怎么拼、怎么排雷”，但当用户脑海里�
 
 ### 4.1 L2-A：轻量多语语义检索（中文意图 → 标准 Tag）
 - **模型选型**：
-  - 首选 **`Xenova/multilingual-e5-small`（ONNX INT8 量化版，~118 MB，384 维）**：原生支持 100+ 语言跨语种对齐，中文查询与英文/双语标签落在同一向量空间；
-  - 备选极简档（弱机/低带宽）：`Xenova/bge-small-zh-v1.5`（INT8 ~35 MB，专注中文检索）。
+  - 初期基线为 `Xenova/multilingual-e5-small`（INT8 ONNX，~118 MB，384 维，现保留为 ≤ 8 GB 弱机自动回退档）与 `Xenova/bge-small-zh-v1.5`；
+  - **2026 升级路线**（见 [`PROMPT_EDITOR_UX_AND_ATTRIBUTION_PLAN.md` §2.1](./PROMPT_EDITOR_UX_AND_ATTRIBUTION_PLAN.md#21-l2-a-语义底座升级20252026-现代多语编码器)）：主力档升级为 **`Qwen3-Embedding-0.6B`**（INT8 ONNX，1024d 支持 MRL 裁剪），轻量端侧档引入 **`EmbeddingGemma 2 (270M)`**（768d），并以 `multilingual-e5-base`（768d）作为 Unigram 零改动过渡档。
 - **离线预计算向量库**：
   - 在构建期用同一 Embedding 模型把 L1 词库中 Top 30,000 条（拼接 `英文原词 + 中文译名 + 简短释义`）预先编码为 `Float16` / `Int8` 量化矩阵 `tag-vectors.v1.bin`（30,000 × 384 × 1B ≈ **11.5 MB**，gzip 后 ~9 MB）。
   - 客户端**无需重算词库向量**，仅在用户输入自然语言查询时，对查询短语跑一次前向编码（CPU 约 15~30ms），再做 SIMD/TypedArray 点积 Top-K 召回（<10ms）。
@@ -241,13 +244,11 @@ L1/L3 现有链路以**逗号切分后的整段精确查表**为核心，对纯 
   - 前端在输入框底栏显示紧凑预算胶囊（如 `58 / 75 · 首块满权重` / `112 / 150 · 第 2 块，核心主体建议前移`）；
   - 接入 `lintPrompt`：超过 150 tokens 时给出温和 `info` 级提示（`clip.chunk_overflow`），不阻塞生图。
 
-### 6.3 Layer C（可选 · 仅成图后按需触发）：成图分句生效度复盘
-生成前只能预测“模型吃不吃这些词”，若需在成图后验证**某半句英文到底有没有在画面里生效**，预留两条不占日常显存的后置路线：
-1. **分句语义对齐打分（VQAScore 思路，推荐主路线）**：
-   - 兼容所有后端（包括 `sd.cpp` GGUF 与云端 Worker），无需侵入采样器内部。
-   - 用户在图库/成图详情点击「检查提示词生效度」时，将英文 prompt 按逗号/从句拆为 3~8 条原子描述，逐条向 VLM/VQA（优先复用已配置外部 VLM API，后续可接本地小 VLM 用完即卸）提问 `"Does this image clearly depict '<clause>'?"`，返回每条从句的命中状态（高命中 / 弱体现 / 未生效），直观定位被模型吞掉的句子。
-2. **Cross-Attention 词级归因热力图（DAAM 思路，探索项）**：
-   - 仅适用于 PyTorch / Diffusers 后端，在去噪步中聚合 UNet Cross-Attention 权重输出每个词的激活强度与空间热力图。由于本机主力后端以 `sd.cpp`（GGUF）为主，暂不作为主线阻塞，仅在 Diffusers 诊断模式下按需探索。
+### 6.3 Layer C（已演进为白盒 + 黑盒双轨成图复盘）
+
+> **2026-12-07 演进说明**：本节已升级扩展为完整双轨方案，详见 [`PROMPT_EDITOR_UX_AND_ATTRIBUTION_PLAN.md` §3](./PROMPT_EDITOR_UX_AND_ATTRIBUTION_PLAN.md#3-模块三成图后响应白盒热力图--黑盒细粒度复盘双轨融合)：
+> - **轨道 A（Diffusers GPU 白盒热力图）**：SDXL 接入 **DAAM**，FLUX / SD3 接入 **ConceptAttention**，仅采样 `30%–70%` 关键去噪步并落盘 `64×64` 量化 sidecar，实现画布 ↔ 编辑器双向悬停联动；
+> - **轨道 B（全后端通用黑盒复盘）**：引入毫秒级长句对齐 **FG-CLIP**（快检）+ 中英双语图文视频统一评判 **UnifiedReward-Think-qwen3vl (2B/4B)**（深度复盘，空闲 60s 卸载），保留外部 VLM **VQAScore** 作为零本地显存兜底。
 
 ---
 

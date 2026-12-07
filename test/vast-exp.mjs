@@ -131,6 +131,8 @@ await check('withSshRetry 只对可重试 SSH 瞬态错误做指数退避重试'
     true,
   )
   assert.equal(isRetryableSshFailure('Permission denied (publickey).', 255), true)
+  assert.equal(isRetryableSshFailure('', 255), true)
+  assert.equal(isRetryableSshFailure('scp: Connection closed', 255), true)
   assert.equal(isRetryableSshFailure('No such file or directory', 1), false)
 
   const delays = []

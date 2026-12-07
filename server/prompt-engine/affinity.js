@@ -20,6 +20,55 @@ export const MODELS_DIR = join(ROOT, 'models')
 const PRESET_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 
 const cache = new Map()
+const specCache = new Map()
+
+/** 词条上限：与 tag-affinity 的 strong 上限一致，防止异常 spec 撑爆联想列表。 */
+const MAX_SPEC_TRIGGERS = 64
+
+/**
+ * 读取预设 `spec.json` 中作者声明的官方触发词（`triggerWords`）。
+ *
+ * 这些词来自模型卡 / Civitai 原始说明，是「必须先写」的激活 token（如 LUSTIFY 的 `score_9`），
+ * 不属于 Danbooru 词库，因此单独存放并由检索直接并入候选。
+ *
+ * @param {string} presetId
+ * @param {{ modelsDir?: string, readFile?: typeof readFileSync, exists?: typeof existsSync }} [deps]
+ * @returns {{ triggers: string[], prefix: string } | null}
+ */
+export function readSpecTriggers(presetId, deps = {}) {
+  const id = typeof presetId === 'string' ? presetId.trim() : ''
+  if (!PRESET_RE.test(id)) return null
+  const modelsDir =
+    typeof deps.modelsDir === 'string' && deps.modelsDir ? deps.modelsDir : MODELS_DIR
+  const key = `${modelsDir}:${id}`
+  if (specCache.has(key)) return specCache.get(key)
+  const path = join(modelsDir, id, 'spec.json')
+  const exists = typeof deps.exists === 'function' ? deps.exists : existsSync
+  const read = typeof deps.readFile === 'function' ? deps.readFile : readFileSync
+  let value = null
+  if (exists(path)) {
+    try {
+      const spec = JSON.parse(read(path, 'utf8'))
+      const raw = Array.isArray(spec?.triggerWords) ? spec.triggerWords : []
+      const triggers = []
+      const seen = new Set()
+      for (const item of raw.slice(0, MAX_SPEC_TRIGGERS * 2)) {
+        const text = typeof item === 'string' ? item.trim() : ''
+        const norm = text.toLowerCase()
+        if (!text || seen.has(norm)) continue
+        seen.add(norm)
+        triggers.push(text)
+        if (triggers.length >= MAX_SPEC_TRIGGERS) break
+      }
+      const prefix = typeof spec?.triggerPrefix === 'string' ? spec.triggerPrefix.trim() : ''
+      if (triggers.length > 0) value = { triggers, prefix }
+    } catch {
+      value = null
+    }
+  }
+  specCache.set(key, value)
+  return value
+}
 
 /**
  * 归一化亲和度文件：丢弃越界分数、非字符串标签与重复项。
@@ -72,7 +121,8 @@ export function normalizeAffinity(raw, presetId) {
 export function readAffinity(presetId, deps = {}) {
   const id = typeof presetId === 'string' ? presetId.trim() : ''
   if (!PRESET_RE.test(id)) return null
-  const modelsDir = typeof deps.modelsDir === 'string' && deps.modelsDir ? deps.modelsDir : MODELS_DIR
+  const modelsDir =
+    typeof deps.modelsDir === 'string' && deps.modelsDir ? deps.modelsDir : MODELS_DIR
   const key = `${modelsDir}:${id}`
   if (cache.has(key)) return cache.get(key)
   const path = join(modelsDir, id, 'tag-affinity.json')

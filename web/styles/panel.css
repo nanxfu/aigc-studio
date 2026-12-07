@@ -2617,6 +2617,14 @@
   color: var(--ofs-ok);
 }
 
+/* 模型专属词：非词库来源，用中性灰阶压住，避免与“推荐”抢注意力。 */
+.ofs-tag-suggest-badge.is-model {
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-3);
+  border: 1px solid var(--ofs-sunken-border);
+  line-height: 12px;
+}
+
 /* ── L1 质检条 ───────────────────────────────────────────────── */
 .ofs-lint {
   display: flex;
