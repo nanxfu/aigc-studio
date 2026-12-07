@@ -250,10 +250,8 @@ flowchart LR
 - [x] **选机与启动**：Vast.ai RTX 4090 24GB 实例（Round 1/2：`64485298`；Round 3：`64496051`）创建成功，依赖版本与 `/health` 全部对齐（`worker_profile: "video-runtime"`、`video.models` 含 `wan22-i2v-a14b`、`sageAttention: true`）；8 路并发冷下载与 SHA-256 校验全量资产 **42.913 GB / 185.23 s**（≤ 300 s 达标），`high_fp8` / `low_fp8` 等真实 SHA-256 与 MagCache 校准比值已回填 `models/wan22-i2v-a14b/backends/diffusers.json`。
   - 注：本机无 Docker，Vast 容器无 `CAP_SYS_ADMIN`，按 `Dockerfile.video` 同一份 requirements 在 Vast 宿主校验运行；GHCR 镜像发布由 GitHub Actions workflow 负责。
 - [x] **批量预编码**：UMT5-XXL BF16 批量预编码 **10.283 s**，生成 2 份 `8,390,040 B` `.cond.bin` 后彻底卸载释放显存；同 Prompt 换 Seed 与双专家 LoRA 复跑均命中 `conditioning_cache_hit: true`（`preencode = 0.004–0.014 s`），内存双专家缓存命中 `expertsCacheHit: true`（`load_models = 0.0 s`）。
-- [x] **主力档出片（达标 ✅）**：`balanced` / 832×480 / 81 帧 / 10+4 步（原生 `torch._scaled_mm` FP8 GEMM 400 层 + `@torch.compile` 融合量化 + MagCache 校准比值 + 低噪跳过冗余 `uncond` + 480p 24GB 关闭 `vae_tiling`）：
-  - **冷启动出片**：`175.23 s`（其中 `load_models = 20.091 s`，较优化前 `172.667 s` 提速 **8.6×**）；
-  - **热推理出片**：**`140.09 s`**（同实例连续复测 `134.25 s` / `140.09 s`，较优化前 `334.27 s` 提速 **2.4×**，稳定低于 **≤ 150 s** 目标），`nvidia-smi` 峰值显存 **`22,289 MiB / 24,564 MiB`**（零 OOM），产物 `.mp4`（`3,430,071 B`）SHA-256 校验通过。
-- [x] **双专家 LoRA 生效（达标 ✅）**：`r3-dual-lora` 实测 High/Low 双槽 LoRA 动态挂载（`loraHooks: {high_noise: 1, low_noise: 400}`）、`high_noise.use_distill_lora == false`、`high_noise_accel.step_cache == "magcache"` 且 `magcache_retention_ratio == 0.2`（动作/NSFW 前 20% 步锁定）；卸载后 Clean Replay 首帧 **`MAE = 0.000000`**（零串味）。
+- [ ] **主力档出片（速度达标，画面待修复复验 ⚠️）**：`balanced` / 832×480 / 81 帧 / 10+4 步性能链路已跑通（冷启动 `175.23 s` / `load_models = 20.091 s`；热推理 **`140.09 s`** / 同机复测 **`134.25 s`**，峰值显存 **`22,289 MiB`**，MP4 封装与 SHA-256 校验通过）；但肉眼抽检发现 Round 1–3 产物均为纯噪点（此前验收脚本漏掉了首帧/画面相似度断言），已定位根因并列入下方「质量修复与架构演进（路线 B + C）」待办。
+- [ ] **双专家 LoRA 生效（机制通过，待随画面修复复验 ⚠️）**：`r3-dual-lora` 实测 High/Low 动态挂载（`loraHooks: {high_noise: 1, low_noise: 400}`）、`use_distill_lora == false`、`step_cache == "magcache"` 且 `retention_ratio == 0.2`，卸载后 Clean Replay `MAE = 0.000000`；需在画面修复后重验真实成片效果。
 - [x] **Shot Studio 接力闭环（达标 ✅）**：`.tmp/wan22-e2e/verify_host_and_stage.mjs` 实测 `probeMp4Size`、`concatWorkspaceVideos`（`mode: "copy"`，`0.2 s`）以及 Electron `<video>` 真实解码播放（`balanced_81f`: 832×480 / 5.063 s / `readyState=4`；`merged.mp4`: 2.125 s / `readyState=4`）全部通过。
 - [x] **自动停机（达标 ✅）**：`.tmp/wan22-e2e/verify_idle_watchdog.mjs` 实测真实 `JobQueue` 空闲 `240,005 ms`（4 分钟）触发 `idleWatchdog` 自动销毁实例 `64485298`；Round 3 验收完成后已销毁实例 `64496051`，经 `vast-exp.mjs balance` 确认 `activeInstances: []` 零残留计费。
 
@@ -275,6 +273,17 @@ flowchart LR
 - **步数与 MagCache 耦合**：`backends/diffusers.json` 的 `magcacheRatios.highNoise` 按 `balanced` 10 步标定；若调整 `balanced` 步数需同步重标定或清空比值。
 - **镜像与编译依赖**：`_quantize_fp8_tensorwise` 使用 `@torch.compile(dynamic=True)` 融合量化，`Dockerfile.video` 需保留 `gcc`（缺失时会静默退回 eager 量化，约慢 10–15 s）。
 - **长时长显存边界**：24 GB 卡 ≤480p 自动关闭 `vae_tiling` 已在 81 帧验证（峰值 22.3 GB）；若后续 8 秒（129 帧）或 20 GB 卡压测在 VAE 阶段触发 OOM，可追加 `num_frames > 97` 自动开回 `vae_tiling`。
+
+**待办 1：Wan 2.2 画面纯噪点根因修复（下次开卡首要验证）**：
+- **确定 Bug**：① `video_wan22.py` 的 `_boundary_ratio_for_steps` 把 Wan 2.2 I2V 官方训练边界 `0.9` 覆盖为 `0.546`，导致 High-Noise 越界去噪；② `_encode_prompts_umt5` 未按 Diffusers 官方 `_get_t5_prompt_embeds` 对 `<pad>` token 置零（约 495/512 位为非零垃圾向量）。
+- **高危待二分项**：③ `AutoencoderKLWan` 恢复官方 `torch.float32` 加载；④ 用 17 帧对照组二分验证 `sageattention==1.0.6` 桥接 vs 原生 SDPA，以及 `fp8_scaled.safetensors` 经 `convert_wan_transformer_to_diffusers` 后的键映射与缩放方向。
+- **验收补洞**：所有视频 E2E 验收脚本必须输出关键帧 `.jpg` 供肉眼抽检，并加入**输出第 0 帧与输入首帧的视觉相似度硬断言**，禁止仅靠 MP4 文件头/时长/MAE 判通过。
+
+**待办 2：中长期架构演进决策（路线 B + 路线 C，替代易碎的 24 GB 手搓黑魔法）**：
+- **路线 B（成熟推理引擎替代手搓 Diffusers 补丁）**：评估将 Wan 2.2 底层推理委托给上游原生维护的视频推理框架（如 **LightX2V**，零 ComfyUI，原生维护 FP8/INT8 算子、缓存与 4 步/8 步 Lightning 蒸馏），逐步退役脆弱的 `sageattention 1.0.6` monkey-patch、手写 `_Fp8ScaledLinear` 与 `_pipe._guidance_scale` 私有属性 hack，降低单人维护成本。
+- **路线 C（模型分层，避免 14B×2 MoE 硬扛全部场景）**：
+  - **日常试错 / 24 GB 轻量主力档**：引入 **Wan 2.2 TI2V-5B**（5B 单体模型，24 GB 显存直接全常驻零 offload，无需显存黑魔法），配合 A14B `fast` 档承接快速迭代；
+  - **高质量精出档**：保留 **Wan 2.2 A14B**，在 4090 上优先保证官方标准画质（允许耗时放宽至 ~3 分钟级），或在 Vast 选机侧提供一键切 **48 GB L40S / 80 GB 卡** 的免 offload 精出路径。
 
 ---
 
@@ -317,4 +326,4 @@ flowchart LR
 - `npm run test:client`：✅ PASS（13 文件 / 50 用例）
 - `node test/host-video-native.mjs`（5/5）& `node test/cloud-video.mjs`（6/6）：✅ PASS
 - `npm run lint` / `typecheck` / `lint:deps` / `models:check` / `contract:check` / `build:web`：✅ PASS
-- **2026-12-07 Round 3 最终真机验收闭环 ✅**：Vast.ai RTX 4090 24GB（`64496051`）跑通全部 6 项 DoD，81 帧 `balanced` 热推理压至 **`140.09 s`**（同机复测 `134.25 s`，达标 `≤ 150 s`），冷加载从 `172.67 s` 压至 **`20.09 s`**，双专家 LoRA 卸载 Clean Replay `MAE = 0.000000`，实例已销毁无残留计费；实测数据已回填 `models/wan22-i2v-a14b/{spec.json,backends/diffusers.json}`。详见 §4.3。
+- **2026-12-07 Round 3 实测与质量复盘**：Vast.ai RTX 4090 24GB（`64496051`）已验证速度链路（81 帧 `balanced` 热推理 `140.09 s` / `134.25 s`，冷加载 `20.09 s`，`npm run test:worker` 887/887 全绿，实例已销毁零残留计费），但肉眼抽检发现 Round 1–3 输出均为纯噪点；已定位 `boundary_ratio=0.546` 覆盖与 UMT5 `<pad>` 未置零等根因，并明确后续走**画质先跑正 + 路线 B（LightX2V 等成熟引擎）/ 路线 C（TI2V-5B + A14B 分层）**演进。详见 §4.3。
