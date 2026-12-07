@@ -16,39 +16,52 @@ const MODEL_MATCH_RULES = [
   { pattern: /\bsdxl\b/i, ids: ['realvisxl-lightning', 'sdxl-lightning'], families: ['sdxl'], preferRealvis: true },
 ]
 
+const VIDEO_MODEL_MATCH_RULES = [
+  { pattern: /\b(minimax|hailuo)\b/i, ids: ['MiniMaxAI/MiniMax-H3'], families: ['minimax'] },
+  { pattern: /\bwan\b/i, ids: ['wan22-t2v', 'wan22-i2v', 'Wan-AI/Wan2.2-T2V-A14B'], families: ['wan'] },
+  { pattern: /\bseedance\b/i, ids: [], families: ['seedance'] },
+  { pattern: /\bveo\b/i, ids: [], families: ['veo'] },
+  { pattern: /\bkling\b/i, ids: [], families: ['kling'] },
+  { pattern: /\b(sora|openai)\b/i, ids: [], families: ['sora', 'openai'] },
+  { pattern: /\bltx\b/i, ids: [], families: ['ltx'] },
+  { pattern: /\bhunyuan\b/i, ids: [], families: ['hunyuan'] },
+]
+
 /**
- * 按第三方作品的 baseModel / modelName 匹配当前算力下可用的内置图像预设。
+ * 按第三方作品的 baseModel / modelName 匹配当前算力下可用的内置预设（图文隔离）。
  * 找不到匹配或模型在当前算力下不可用时返回 null（调用方保留当前模型）。
  */
-export function matchPresetForInspiration({ baseModel = '', modelName = '' } = {}, presets = [], provider = '') {
+export function matchPresetForInspiration({ baseModel = '', modelName = '', mediaType = 'image' } = {}, presets = [], provider = '') {
   const list = Array.isArray(presets) ? presets : []
   if (list.length === 0) return null
 
-  const imagePresets = list.filter((preset) => (
+  const isVideo = mediaType === 'video'
+  const candidates = list.filter((preset) => (
     preset
     && preset.id
-    && preset.mediaType !== 'video'
+    && (isVideo ? preset.mediaType === 'video' : preset.mediaType !== 'video')
     && !inpaintOnlyOf(preset)
     && (!provider || presetAvailableForProvider(preset, provider))
   ))
-  if (imagePresets.length === 0) return null
+  if (candidates.length === 0) return null
 
   const combined = `${String(baseModel || '').trim()} ${String(modelName || '').trim()}`.trim()
   if (!combined) return null
 
-  for (const rule of MODEL_MATCH_RULES) {
+  const rules = isVideo ? VIDEO_MODEL_MATCH_RULES : MODEL_MATCH_RULES
+  for (const rule of rules) {
     if (!rule.pattern.test(combined)) continue
 
     let candidateIds = rule.ids
-    if (rule.preferRealvis && !/\b(real|photo|realistic|portrait|film)\b/i.test(combined)) {
+    if (!isVideo && rule.preferRealvis && !/\b(real|photo|realistic|portrait|film)\b/i.test(combined)) {
       candidateIds = ['sdxl-lightning', 'realvisxl-lightning']
     }
 
     for (const id of candidateIds) {
-      const exact = imagePresets.find((preset) => preset.id === id)
+      const exact = candidates.find((preset) => preset.id === id)
       if (exact) return exact
     }
-    const byFamily = imagePresets.find((preset) => (
+    const byFamily = candidates.find((preset) => (
       typeof preset.family === 'string'
       && rule.families.includes(preset.family.toLowerCase())
     ))
@@ -58,19 +71,35 @@ export function matchPresetForInspiration({ baseModel = '', modelName = '' } = {
   return null
 }
 
+function parseRatioId(id) {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/.exec(String(id || ''))
+  if (!match) return null
+  const w = Number(match[1])
+  const h = Number(match[2])
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null
+  return w / h
+}
+
 /**
- * 将原图宽高映射到软件内最接近的标准画幅比例 id（如 '3:4', '16:9'）。
+ * 将原图或视频宽高映射到软件内最接近的标准画幅比例 id（如 '3:4', '16:9'）。
+ * 传入 allowedRatios（如视频预设支持的 ratios 列表）时，只在允许范围内挑最接近的比例。
  */
-export function matchRatioIdForDimensions(width, height) {
+export function matchRatioIdForDimensions(width, height, allowedRatios = null) {
   const w = Number(width)
   const h = Number(height)
   if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return ''
   const targetRatio = w / h
+
+  const pool = Array.isArray(allowedRatios) && allowedRatios.length > 0
+    ? allowedRatios
+        .map((id) => ({ id: String(id), value: parseRatioId(id) }))
+        .filter((entry) => entry.value !== null)
+    : DEFAULT_RATIOS.map((ratio) => ({ id: ratio.id, value: ratio.width / ratio.height }))
+
   let bestId = ''
   let bestDiff = Number.POSITIVE_INFINITY
-  for (const ratio of DEFAULT_RATIOS) {
-    const candidate = ratio.width / ratio.height
-    const diff = Math.abs(Math.log(targetRatio / candidate))
+  for (const ratio of pool) {
+    const diff = Math.abs(Math.log(targetRatio / ratio.value))
     if (diff < bestDiff) {
       bestDiff = diff
       bestId = ratio.id

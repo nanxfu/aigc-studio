@@ -82,6 +82,8 @@ import {
 import {
   referenceAdd,
   referenceHas,
+  referenceItemOf,
+  referenceListOf,
   referenceMaxCount,
   nativeReferencePresetOf,
   referencePurgeOf,
@@ -1395,10 +1397,19 @@ export function useStudioForm({
     const shouldApplyFrame = options.applyFrame !== false
 
     let targetPreset = presets.find((entry) => entry && entry.id === formRef.current.presetId) || null
+    const isVideo = Boolean(
+      item.mediaType === 'video'
+      || targetPreset?.mediaType === 'video'
+      || formRef.current.mediaType === 'video',
+    )
     let matchedPreset = null
     if (shouldSwitchModel) {
       matchedPreset = matchPresetForInspiration(
-        { baseModel: item.baseModel, modelName: item.modelName },
+        {
+          baseModel: item.baseModel,
+          modelName: item.modelName,
+          mediaType: isVideo ? 'video' : 'image',
+        },
         presets,
         provider,
       )
@@ -1425,22 +1436,49 @@ export function useStudioForm({
 
     let appliedRatioId = ''
     if (shouldApplyFrame) {
-      const matchedRatio = matchRatioIdForDimensions(item.width, item.height)
-      const ratioObj = DEFAULT_RATIOS.find((entry) => entry.id === matchedRatio)
-      if (ratioObj) {
-        const sizedTargetPreset = sizePresetFor(targetPreset)
-        const size = sizedTargetPreset
-          ? generationSizeForRatio(
-              ratioObj.id,
-              sizedTargetPreset,
-              formRef.current.width,
-              formRef.current.height,
-            )
-          : ratioToSize(ratioObj)
-        patch.ratio = ''
-        patch.width = size.width
-        patch.height = size.height
-        appliedRatioId = ratioObj.id
+      if (isVideo) {
+        const allowedRatios = Array.isArray(targetPreset?.video?.ratios) && targetPreset.video.ratios.length > 0
+          ? targetPreset.video.ratios
+          : ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
+        const matchedRatio = matchRatioIdForDimensions(item.width, item.height, allowedRatios)
+        if (matchedRatio) {
+          const size = videoRatioDimensions(
+            matchedRatio,
+            formRef.current.resolution || targetPreset?.video?.defaultResolution || '768p',
+          )
+          patch.ratio = matchedRatio
+          patch.width = size.width
+          patch.height = size.height
+          appliedRatioId = matchedRatio
+        }
+      } else {
+        const matchedRatio = matchRatioIdForDimensions(item.width, item.height)
+        const ratioObj = DEFAULT_RATIOS.find((entry) => entry.id === matchedRatio)
+        if (ratioObj) {
+          const sizedTargetPreset = sizePresetFor(targetPreset)
+          const size = sizedTargetPreset
+            ? generationSizeForRatio(
+                ratioObj.id,
+                sizedTargetPreset,
+                formRef.current.width,
+                formRef.current.height,
+              )
+            : ratioToSize(ratioObj)
+          patch.ratio = ''
+          patch.width = size.width
+          patch.height = size.height
+          appliedRatioId = ratioObj.id
+        }
+      }
+    }
+
+    let attachedFirstFrame = false
+    if (options.firstFrameEntry) {
+      const slot = referenceItemOf(options.firstFrameEntry)
+      if (slot) {
+        const existing = referenceListOf(formRef.current.references).filter((entry) => entry.path !== slot.path)
+        patch.references = [slot, ...existing].slice(0, referenceMaxCount())
+        attachedFirstFrame = true
       }
     }
 
@@ -1449,6 +1487,7 @@ export function useStudioForm({
       matchedPreset,
       switchedModel: Boolean(matchedPreset),
       ratioId: appliedRatioId,
+      attachedFirstFrame,
     }
   }
 

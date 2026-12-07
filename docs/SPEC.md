@@ -329,7 +329,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/tags/budget` | SDXL CLIP 75-token 预算与分块位置 |
 | GET | `/api/tags/affinity?presetId=` | L3 模型词表雷达：读取随包分发的 `tag-affinity.json`（强响应分 + 弱响应词） |
 | POST | `/api/tags/semantic` | L2-A 语义检索：按自然语言描述召回标签（纯本地向量，不依赖外部服务） |
-| GET | `/api/inspirations` | 代理拉取公开生图灵感作品流与提示词元数据（SFW 过滤 + 短时缓存；上游不可达回 `502 inspirations_upstream_failed`） |
+| GET | `/api/inspirations` | 代理拉取公开生图 / 视频灵感作品流与提示词元数据（按 `type=image\|video` 隔离缓存 + SFW 过滤；上游不可达回 `502 inspirations_upstream_failed`） |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
 | POST | `/api/reveal` | 在文件管理器中打开产物目录 |
@@ -1472,17 +1472,18 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
 
 #### `GET /api/inspirations`
 
-草稿舞台视觉灵感提示词代理接口：由宿主转发并清洗公开生图社区作品流（当前上游为 Civitai Public REST API，免鉴权），避免浏览器 CORS 与前端直连限流。
+草稿舞台视觉灵感提示词代理接口：由宿主转发并清洗公开生图与视频社区作品流（当前上游为 Civitai Public REST API，免鉴权），避免浏览器 CORS 与前端直连限流。
 
 - **查询参数**（均可选）：
+  - `type`：`image`（默认）/ `video`，按媒体类型分别拉取并在内存、磁盘与前端本地缓存中独立分桶
   - `sort`：`Most Reactions`（默认）/ `Most Collected` / `Newest`
   - `period`：`Day` / `Week` / `Month`（默认）/ `AllTime`
   - `cursor`：上游分页游标（来自上一页 `nextCursor`）
   - `limit`：期望条目数（默认 `24`，范围 `8..48`）
-  - `refresh`：`1` 或 `true` 时跳过宿主 3 分钟内存缓存强制拉新
-- **清洗与安全策略**：固定向上游传 `withMeta=true&nsfw=None`；服务端过滤掉非静态图（如视频）与缺少 `meta.prompt` 的条目，并生成轻量缩略图 URL（`width=480`）与高清预览图 URL（`width=1280`）。
-- **响应**：`{ "ok": true, "source": "civitai", "sort": "...", "period": "...", "items": [...], "nextCursor": string | null, "cached": boolean }`
-  每条 `item` 包含 `id / source / thumbUrl / previewUrl / originalUrl / width / height / prompt / negativePrompt / baseModel / modelName / steps / cfgScale / sampler / seed / author / reactions / postUrl`。
+  - `refresh`：`1` 或 `true` 时跳过宿主 3 分钟新鲜缓存强制拉新
+- **清洗与安全策略**：固定向上游传 `withMeta=true&nsfw=None&type=<image|video>`；服务端严格过滤非 SFW、类型不符与缺少 `meta.prompt` 的条目。静态图生成轻量缩略图 URL（`width=480`）与高清预览图 URL（`width=1280`）；视频条目要求具备静态封面 `thumbnail.url`（输出为 `posterUrl` / `thumbUrl`，原视频为 `videoUrl`），并提高上游拉取倍数以保证过滤后单页饱满。
+- **响应**：`{ "ok": true, "source": "civitai", "mediaType": "image" | "video", "sort": "...", "period": "...", "items": [...], "nextCursor": string | null, "cached": boolean }`
+  每条 `item` 包含 `id / source / mediaType / thumbUrl / previewUrl / posterUrl / videoUrl / originalUrl / width / height / prompt / negativePrompt / baseModel / modelName / steps / cfgScale / sampler / seed / author / reactions / postUrl`。
 - **错误**：上游超时或非 2xx 时回 `502 inspirations_upstream_failed`。
 
 #### `GET /api/poses/catalog`

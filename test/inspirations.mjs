@@ -17,6 +17,7 @@ import {
 } from '../web/logic/inspiration.js'
 import { createInspirationRoutes } from '../server/routes/inspirations.js'
 import { INSPIRATION_CACHE } from '../shared/inspiration-cache.js'
+import { createInspirationCache } from '../web/logic/inspirationCache.js'
 
 const upstreamResponse = (id = 42) => ({
   ok: true, status: 200,
@@ -246,4 +247,146 @@ test('HTTP route exposes stale snapshot then forces an explicit refresh', async 
   assert.equal(updated.stale, false)
   assert.equal(updated.items[0].id, '43')
   assert.equal(calls, 1)
+})
+
+test('normalizeCivitaiItem supports video mode and requires poster thumbnail', () => {
+  const videoRaw = {
+    id: 2001,
+    type: 'video',
+    nsfw: false,
+    nsfwLevel: 'None',
+    url: 'https://image.civitai.com/x/v/original=true/v.mp4',
+    thumbnail: {
+      url: 'https://image.civitai.com/x/v/anim=false,transcode=true,optimized=true/v.jpeg',
+      width: 1280,
+      height: 720,
+    },
+    width: 1280,
+    height: 720,
+    baseModel: 'MiniMax H3',
+    username: 'director',
+    stats: { heartCount: 40, likeCount: 10, laughCount: 0 },
+    meta: { prompt: 'slow drone shot over foggy valley at sunrise' },
+  }
+
+  const normalized = normalizeCivitaiItem(videoRaw, { mediaType: 'video' })
+  assert.equal(normalized.id, '2001')
+  assert.equal(normalized.mediaType, 'video')
+  assert.equal(normalized.videoUrl, videoRaw.url)
+  assert.equal(normalized.posterUrl, videoRaw.thumbnail.url)
+  assert.equal(normalized.thumbUrl, videoRaw.thumbnail.url)
+  assert.equal(normalized.reactions, 50)
+
+  assert.equal(normalizeCivitaiItem({ ...videoRaw, type: 'image' }, { mediaType: 'video' }), null)
+  assert.equal(normalizeCivitaiItem({ ...videoRaw, thumbnail: null }, { mediaType: 'video' }), null)
+  assert.equal(normalizeCivitaiItem({ ...videoRaw, nsfwLevel: 'Mature' }, { mediaType: 'video' }), null)
+  assert.equal(normalizeCivitaiItem({ ...videoRaw, meta: null }, { mediaType: 'video' }), null)
+})
+
+test('video feed passes type=video and isolates cache from image feed', async () => {
+  const feed = createInspirationFeed()
+  const urls = []
+  const fetchImpl = async (url) => {
+    urls.push(url)
+    const isVideo = url.includes('type=video')
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          items: [
+            isVideo
+              ? {
+                  id: 901,
+                  type: 'video',
+                  nsfw: false,
+                  nsfwLevel: 'None',
+                  url: 'https://image.civitai.com/a/v/original=true/v.mp4',
+                  thumbnail: { url: 'https://image.civitai.com/a/v/anim=false/v.jpeg' },
+                  width: 1280,
+                  height: 720,
+                  meta: { prompt: 'camera orbits a glowing lantern' },
+                }
+              : {
+                  id: 900,
+                  type: 'image',
+                  nsfw: false,
+                  nsfwLevel: 'None',
+                  url: 'https://image.civitai.com/a/i/original=true/i.jpeg',
+                  width: 1024,
+                  height: 1024,
+                  meta: { prompt: 'quiet mountain lake' },
+                },
+          ],
+          metadata: { nextCursor: isVideo ? 'vid-next' : 'img-next' },
+        }
+      },
+    }
+  }
+
+  const img = await feed.fetch({ mediaType: 'image', fetchImpl })
+  const vid = await feed.fetch({ mediaType: 'video', fetchImpl })
+  assert.equal(img.mediaType, 'image')
+  assert.equal(img.items[0].id, '900')
+  assert.equal(vid.mediaType, 'video')
+  assert.equal(vid.items[0].id, '901')
+  assert.equal(urls.length, 2)
+  assert.match(urls[0], /type=image/)
+  assert.match(urls[1], /type=video/)
+
+  const [route] = createInspirationRoutes({ fetchImpl })
+  let status
+  let body
+  await route.handler(
+    { url: '/api/inspirations?type=video' },
+    { writeHead(code) { status = code }, end(value) { body = JSON.parse(value.toString()) } },
+  )
+  assert.equal(status, 200)
+  assert.equal(body.mediaType, 'video')
+  assert.equal(body.items[0].videoUrl, 'https://image.civitai.com/a/v/original=true/v.mp4')
+})
+
+test('video preset & ratio matching stays scoped to video presets and allowed ratios', () => {
+  const presets = [
+    { id: 'krea-2', family: 'Krea', providers: ['colab'] },
+    { id: 'MiniMaxAI/MiniMax-H3', family: 'MiniMax', mediaType: 'video', providers: ['siliconflow'] },
+    { id: 'wan22-t2v', family: 'Wan', mediaType: 'video', providers: ['vast'] },
+  ]
+  assert.equal(
+    matchPresetForInspiration({ baseModel: 'MiniMax H3', mediaType: 'video' }, presets, 'siliconflow')?.id,
+    'MiniMaxAI/MiniMax-H3',
+  )
+  assert.equal(
+    matchPresetForInspiration({ baseModel: 'Wan 2.2', mediaType: 'video' }, presets, 'vast')?.id,
+    'wan22-t2v',
+  )
+  assert.equal(
+    matchPresetForInspiration({ baseModel: 'Krea 2', mediaType: 'video' }, presets, 'colab'),
+    null,
+  )
+  assert.equal(matchRatioIdForDimensions(1280, 800, ['16:9', '9:16', '1:1']), '16:9')
+  assert.equal(matchRatioIdForDimensions(576, 736, ['16:9', '9:16', '1:1']), '1:1')
+  assert.equal(matchRatioIdForDimensions(576, 736, ['16:9', '9:16', '1:1', '3:4']), '3:4')
+})
+
+test('client inspiration cache isolates image and video buckets and selections', () => {
+  const store = new Map()
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)) },
+  }
+  const cache = createInspirationCache({ storage, now: () => 1_800_000_000_000 })
+  cache.select('Newest', 'Week', 'video')
+  cache.write('Most Reactions', 'Month', [{ id: 'i1', prompt: 'img', originalUrl: 'https://example.com/i.jpg' }], null, 1_800_000_000_000, 'image')
+  cache.write('Newest', 'Week', [{ id: 'v1', mediaType: 'video', prompt: 'vid', originalUrl: 'https://example.com/v.mp4', videoUrl: 'https://example.com/v.mp4', posterUrl: 'https://example.com/v.jpg' }], 'c2', 1_800_000_000_000, 'video')
+
+  assert.deepEqual(cache.selection('image'), { sort: 'Most Reactions', period: 'Month' })
+  assert.deepEqual(cache.selection('video'), { sort: 'Newest', period: 'Week' })
+  assert.equal(cache.read('Most Reactions', 'Month', 'image')?.items[0].id, 'i1')
+  assert.equal(cache.read('Most Reactions', 'Month', 'video'), null)
+  assert.equal(cache.read('Newest', 'Week', 'video')?.items[0].id, 'v1')
+
+  const reloaded = createInspirationCache({ storage, now: () => 1_800_000_000_000 })
+  assert.deepEqual(reloaded.selection('video'), { sort: 'Newest', period: 'Week' })
+  assert.equal(reloaded.read('Newest', 'Week', 'video')?.items[0].id, 'v1')
 })

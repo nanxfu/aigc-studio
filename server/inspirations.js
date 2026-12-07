@@ -11,16 +11,23 @@
 
 import { readFile, stat } from 'node:fs/promises'
 
-import { INSPIRATION_CACHE, inspirationCacheAge, validInspirationItems } from '../shared/inspiration-cache.js'
+import {
+  INSPIRATION_CACHE,
+  INSPIRATION_TYPES,
+  inspirationCacheAge,
+  normalizeInspirationType,
+  validInspirationItems,
+} from '../shared/inspiration-cache.js'
 import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
 
 const CIVITAI_IMAGES_ENDPOINT = 'https://civitai.com/api/v1/images'
-const CACHE_MAX_ENTRIES = 40
+const CACHE_MAX_ENTRIES = 60
 const CACHE_MAX_BYTES = 4 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 12_000
 
 export const INSPIRATION_SORTS = ['Most Reactions', 'Most Collected', 'Newest']
 export const INSPIRATION_PERIODS = ['Day', 'Week', 'Month', 'AllTime']
+export { INSPIRATION_TYPES, normalizeInspirationType }
 
 function readPositiveNumber(value) {
   const n = Number(value)
@@ -50,11 +57,16 @@ export function buildCivitaiSizedUrl(rawUrl, width) {
 }
 
 /**
- * 清洗单条 Civitai 图像记录；非静态图或无有效提示词时返回 null。
+ * 清洗单条 Civitai 作品记录（静态图或视频）；类型不符、非 SFW 或无有效提示词时返回 null。
  */
-export function normalizeCivitaiItem(raw) {
+export function normalizeCivitaiItem(raw, options = {}) {
   if (!raw || typeof raw !== 'object') return null
-  if (raw.type && raw.type !== 'image') return null
+  const mediaType = normalizeInspirationType(options?.mediaType ?? options?.type)
+  if (mediaType === 'video') {
+    if (raw.type !== 'video') return null
+  } else if (raw.type && raw.type !== 'image') {
+    return null
+  }
   if (raw.nsfw === true || (raw.nsfwLevel && raw.nsfwLevel !== 'None')) return null
 
   const meta = raw.meta && typeof raw.meta === 'object' ? raw.meta : null
@@ -75,11 +87,20 @@ export function normalizeCivitaiItem(raw) {
   const id = String(raw.id ?? '')
   if (!id) return null
 
+  const rawPoster = typeof raw.thumbnail?.url === 'string' ? raw.thumbnail.url.trim() : ''
+  if (mediaType === 'video' && !rawPoster) return null
+
+  const thumbUrl = mediaType === 'video' ? rawPoster : buildCivitaiSizedUrl(originalUrl, 480)
+  const previewUrl = mediaType === 'video' ? rawPoster : buildCivitaiSizedUrl(originalUrl, 1280)
+
   return {
     id,
     source: 'civitai',
-    thumbUrl: buildCivitaiSizedUrl(originalUrl, 480),
-    previewUrl: buildCivitaiSizedUrl(originalUrl, 1280),
+    mediaType,
+    thumbUrl,
+    previewUrl,
+    posterUrl: mediaType === 'video' ? rawPoster : '',
+    videoUrl: mediaType === 'video' ? originalUrl : '',
     originalUrl,
     width,
     height,
@@ -99,8 +120,8 @@ export function normalizeCivitaiItem(raw) {
   }
 }
 
-function cacheKeyOf({ sort, period, cursor, limit }) {
-  return `${sort}|${period}|${cursor}|${limit}`
+function cacheKeyOf({ mediaType, sort, period, cursor, limit }) {
+  return `${mediaType}|${sort}|${period}|${cursor}|${limit}`
 }
 
 /** 每个宿主独立缓存；相同分页的并发请求合并，失败与损坏缓存均不影响下一次重试。 */
@@ -119,9 +140,14 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
         const value = entry?.value
         if (typeof entry?.key !== 'string' || inspirationCacheAge(entry.at, now()) > INSPIRATION_CACHE.retainMs
           || !INSPIRATION_SORTS.includes(value?.sort) || !INSPIRATION_PERIODS.includes(value?.period)
+          || (value?.mediaType != null && !INSPIRATION_TYPES.includes(value.mediaType))
           || !validInspirationItems(value.items) || value.items.length > 100
           || (value.nextCursor !== null && typeof value.nextCursor !== 'string')) continue
-        cache.set(entry.key, { at: entry.at, value })
+        const mediaType = normalizeInspirationType(value.mediaType)
+        const key = entry.key.startsWith('image|') || entry.key.startsWith('video|')
+          ? entry.key
+          : `${mediaType}|${entry.key}`
+        cache.set(key, { at: entry.at, value: { ...value, mediaType } })
       }
     } catch { /* 缓存缺失、损坏或不可读均回落到网络。 */ }
   })()
@@ -145,11 +171,12 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
     clear: () => cache.clear(),
     async fetch(options = {}) {
       await ready
+      const mediaType = normalizeInspirationType(options.mediaType ?? options.type)
       const sort = INSPIRATION_SORTS.includes(options.sort) ? options.sort : 'Most Reactions'
       const period = INSPIRATION_PERIODS.includes(options.period) ? options.period : 'Month'
       const cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
       const limit = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
-      const key = cacheKeyOf({ sort, period, cursor, limit })
+      const key = cacheKeyOf({ mediaType, sort, period, cursor, limit })
       const hit = cache.get(key)
       const age = hit ? inspirationCacheAge(hit.at, now()) : Infinity
       if (!options.refresh && age <= INSPIRATION_CACHE.retainMs) {
@@ -160,7 +187,7 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
       if (age > INSPIRATION_CACHE.retainMs) cache.delete(key)
       if (pending.has(key)) return pending.get(key)
       const task = (async () => {
-        const value = await fetchUpstream({ ...options, sort, period, cursor, limit })
+        const value = await fetchUpstream({ ...options, mediaType, sort, period, cursor, limit })
         const at = now()
         cache.delete(key)
         cache.set(key, { at, value })
@@ -179,20 +206,24 @@ export const fetchInspirationFeed = options => defaultFeed.fetch(options)
 export const clearInspirationsCache = () => defaultFeed.clear()
 
 async function fetchUpstream(options = {}) {
+  const mediaType = normalizeInspirationType(options.mediaType ?? options.type)
   const sort = INSPIRATION_SORTS.includes(options.sort) ? options.sort : 'Most Reactions'
   const period = INSPIRATION_PERIODS.includes(options.period) ? options.period : 'Month'
   const cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
   const desired = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
   const fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : fetch
 
-  // 上游约 65%~85% 条目含 prompt，多拉一部分保证过滤后每页足够饱满。
-  const upstreamLimit = Math.min(100, Math.max(40, Math.ceil(desired * 1.6)))
+  // 视频条目带 prompt 的比例约 40%~50%（静态图约 65%~85%），多拉一部分保证过滤后每页足够饱满。
+  const upstreamLimit = mediaType === 'video'
+    ? Math.min(100, Math.max(64, Math.ceil(desired * 2.5)))
+    : Math.min(100, Math.max(40, Math.ceil(desired * 1.6)))
   const url = new URL(CIVITAI_IMAGES_ENDPOINT)
   url.searchParams.set('limit', String(upstreamLimit))
   url.searchParams.set('sort', sort)
   url.searchParams.set('period', period)
   url.searchParams.set('nsfw', 'None')
   url.searchParams.set('withMeta', 'true')
+  url.searchParams.set('type', mediaType)
   if (cursor) url.searchParams.set('cursor', cursor)
 
   const controller = new AbortController()
@@ -227,7 +258,7 @@ async function fetchUpstream(options = {}) {
   const seen = new Set()
   const items = []
   for (const raw of rawItems) {
-    const normalized = normalizeCivitaiItem(raw)
+    const normalized = normalizeCivitaiItem(raw, { mediaType })
     if (!normalized || seen.has(normalized.id)) continue
     seen.add(normalized.id)
     items.push(normalized)
@@ -239,6 +270,7 @@ async function fetchUpstream(options = {}) {
 
   const result = {
     source: 'civitai',
+    mediaType,
     sort,
     period,
     items,

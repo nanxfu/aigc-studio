@@ -65,33 +65,54 @@ function distributeColumns(items, columnCount) {
   return columns
 }
 
-function InspirationCard({ item, t, applied, onOpen, onQuickUse }) {
+function InspirationCard({
+  item,
+  t,
+  applied,
+  hoverPlaying = false,
+  onHoverChange,
+  onOpen,
+  onQuickUse,
+}) {
+  const isVideo = item.mediaType === 'video'
+  const posterSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl
   const [loaded, setLoaded] = React.useState(false)
   const [failed, setFailed] = React.useState(false)
-  const [src, setSrc] = React.useState(item.thumbUrl || item.previewUrl || item.originalUrl)
+  const [src, setSrc] = React.useState(posterSrc)
+  const [videoReady, setVideoReady] = React.useState(false)
   const imageRef = React.useRef(null)
 
   React.useLayoutEffect(() => {
-    const nextSrc = item.thumbUrl || item.previewUrl || item.originalUrl
+    const nextSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl
     setSrc(nextSrc)
     // 命中浏览器图片缓存时可能早于 effect 完成加载，直接读取解码状态避免重复显影。
     const image = imageRef.current
     setLoaded(Boolean(image?.getAttribute('src') === nextSrc && image.complete && image.naturalWidth > 0))
     setFailed(false)
-  }, [item.id, item.thumbUrl, item.previewUrl, item.originalUrl])
+  }, [item.id, item.posterUrl, item.thumbUrl, item.previewUrl, item.originalUrl])
+
+  React.useEffect(() => {
+    if (!hoverPlaying) setVideoReady(false)
+  }, [hoverPlaying, item.id])
 
   const ratio = `${Math.max(1, Math.round(item.width || 1024))} / ${Math.max(1, Math.round(item.height || 1024))}`
   const modelTag = item.baseModel || item.modelName || ''
 
   return (
     <article
-      className={`ofs-inspire-card${loaded ? ' is-loaded' : ''}${applied ? ' is-applied' : ''}`}
+      className={`ofs-inspire-card${loaded ? ' is-loaded' : ''}${applied ? ' is-applied' : ''}${isVideo ? ' is-video' : ''}${hoverPlaying && videoReady ? ' is-playing' : ''}`}
+      onMouseEnter={isVideo ? () => onHoverChange?.(item.id) : undefined}
+      onMouseLeave={isVideo ? () => onHoverChange?.('') : undefined}
+      onFocus={isVideo ? () => onHoverChange?.(item.id) : undefined}
+      onBlur={isVideo ? (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) onHoverChange?.('')
+      } : undefined}
     >
       <div className="ofs-inspire-card-media" style={{ aspectRatio: ratio }}>
         <button
           type="button"
           className="ofs-inspire-card-open"
-          aria-label={`${t('studio.inspire.previewModalTitle')}: ${item.prompt.slice(0, 80)}`}
+          aria-label={`${t(isVideo ? 'studio.inspire.videoPreviewModalTitle' : 'studio.inspire.previewModalTitle')}: ${item.prompt.slice(0, 80)}`}
           aria-haspopup="dialog"
           onClick={() => onOpen(item)}
         >
@@ -104,16 +125,36 @@ function InspirationCard({ item, t, applied, onOpen, onQuickUse }) {
             referrerPolicy="no-referrer"
             onLoad={() => setLoaded(true)}
             onError={() => {
-              if (src !== item.originalUrl && item.originalUrl) {
+              if (!isVideo && src !== item.originalUrl && item.originalUrl) {
                 setSrc(item.originalUrl)
               } else {
                 setFailed(true)
               }
             }}
           />
+          {isVideo && hoverPlaying && item.videoUrl ? (
+            <video
+              className={`ofs-inspire-card-video${videoReady ? ' is-ready' : ''}`}
+              src={item.videoUrl}
+              poster={src}
+              muted
+              loop
+              autoPlay
+              playsInline
+              preload="metadata"
+              onCanPlay={() => setVideoReady(true)}
+              onError={() => setVideoReady(false)}
+            />
+          ) : null}
+          {isVideo ? (
+            <span className="ofs-inspire-video-badge" aria-hidden="true">
+              <Icon name="film" size={11} />
+              <span>{t('studio.inspire.videoBadge')}</span>
+            </span>
+          ) : null}
           {failed ? (
             <span className="ofs-inspire-image-error">
-              <Icon name="image" size={20} />{t('studio.inspire.imageFailed')}
+              <Icon name={isVideo ? 'film' : 'image'} size={20} />{t('studio.inspire.imageFailed')}
             </span>
           ) : null}
         </button>
@@ -154,11 +195,14 @@ function InspirationPreviewModal({
   total,
   presets,
   provider,
+  frameBusy = false,
   onClose,
   onPrev,
   onNext,
   onApply,
+  onApplyWithFirstFrame,
 }) {
+  const isVideo = item.mediaType === 'video'
   const [imgSrc, setImgSrc] = React.useState(item.previewUrl || item.originalUrl)
   const [imgLoaded, setImgLoaded] = React.useState(false)
   const [copyState, setCopyState] = React.useState('')
@@ -243,12 +287,20 @@ function InspirationPreviewModal({
   }, [index, total, onClose, onPrev, onNext])
 
   const matchedPreset = React.useMemo(
-    () => matchPresetForInspiration({ baseModel: item.baseModel, modelName: item.modelName }, presets, provider),
-    [item.baseModel, item.modelName, presets, provider],
+    () => matchPresetForInspiration({
+      baseModel: item.baseModel,
+      modelName: item.modelName,
+      mediaType: isVideo ? 'video' : 'image',
+    }, presets, provider),
+    [item.baseModel, item.modelName, isVideo, presets, provider],
   )
   const matchedRatio = React.useMemo(
-    () => matchRatioIdForDimensions(item.width, item.height),
-    [item.width, item.height],
+    () => matchRatioIdForDimensions(
+      item.width,
+      item.height,
+      isVideo ? (matchedPreset?.video?.ratios || ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']) : null,
+    ),
+    [item.width, item.height, isVideo, matchedPreset],
   )
 
   async function copyPrompt() {
@@ -294,71 +346,104 @@ function InspirationPreviewModal({
           <Icon name="close" size={16} />
         </button>
 
-        <div className="ofs-inspire-modal-stage" data-zoomed={view.scale > 1 || undefined} data-dragging={dragging || undefined}>
+        <div className="ofs-inspire-modal-stage" data-zoomed={(!isVideo && view.scale > 1) || undefined} data-dragging={(!isVideo && dragging) || undefined}>
           <div className="ofs-inspire-modal-viewport" ref={viewportRef}>
-          <img
-            key={`${item.id}:${imgSrc}`}
-            ref={imageRef}
-            className={`ofs-inspire-modal-img${imgLoaded ? ' is-loaded' : ''}`}
-            src={imgSrc}
-            alt={item.prompt.slice(0, 120)}
-            referrerPolicy="no-referrer"
-            draggable={false}
-            style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
-            onDoubleClick={toggleZoom}
-            onPointerDown={(event) => {
-              if (view.scale <= 1 || event.button !== 0 || dragRef.current) return
-              event.preventDefault()
-              dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, view }
-              event.currentTarget.setPointerCapture(event.pointerId)
-              setDragging(true)
-            }}
-            onPointerMove={(event) => {
-              const drag = dragRef.current
-              const viewport = viewportRef.current
-              if (!drag || drag.id !== event.pointerId || !viewport) return
-              const maxX = Math.max(0, (event.currentTarget.offsetWidth * drag.view.scale - viewport.clientWidth) / 2)
-              const maxY = Math.max(0, (event.currentTarget.offsetHeight * drag.view.scale - viewport.clientHeight) / 2)
-              setView({ scale: drag.view.scale,
-                x: Math.max(-maxX, Math.min(maxX, drag.view.x + event.clientX - drag.x)),
-                y: Math.max(-maxY, Math.min(maxY, drag.view.y + event.clientY - drag.y)),
-              })
-            }}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
-            onLostPointerCapture={() => { dragRef.current = null; setDragging(false) }}
-            onLoad={(event) => {
-              setImgLoaded(true)
-              setImgFailed(false)
-              const image = event.currentTarget
-              if (motionAllowed() && typeof image.animate === 'function') {
-                imageMotionRef.current?.cancel()
-                imageMotionRef.current = image.animate([
-                  { opacity: 0.6, transform: `translateX(${directionRef.current * 12}px) scale(0.99)` },
-                  { opacity: 1, transform: 'translateX(0) scale(1)' },
-                ], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
-              }
-            }}
-            onError={() => {
-              if (imgSrc !== item.originalUrl && item.originalUrl) {
-                setImgSrc(item.originalUrl)
-              } else {
-                setImgFailed(true)
-              }
-            }}
-          />
-          {!imgLoaded ? <div className="ofs-inspire-modal-image-status" role="status">
-            <Icon name="image" size={24} />
-            <span>{t(imgFailed ? 'studio.inspire.imageFailed' : 'studio.inspire.imageLoading')}</span>
-            {imgFailed ? <button type="button" className="ofs-inspire-image-retry" onClick={() => {
-              setImgFailed(false)
-              if (imageRef.current) imageRef.current.src = imgSrc
-            }}><Icon name="refresh" size={14} />{t('studio.inspire.retry')}</button> : null}
-          </div> : null}
+          {isVideo ? (
+            <>
+              <video
+                key={`${item.id}:${item.videoUrl || item.originalUrl}`}
+                className={`ofs-inspire-modal-video${imgLoaded ? ' is-loaded' : ''}`}
+                src={item.videoUrl || item.originalUrl}
+                poster={item.posterUrl || item.thumbUrl || undefined}
+                controls
+                autoPlay
+                loop
+                muted
+                playsInline
+                onLoadedData={() => {
+                  setImgLoaded(true)
+                  setImgFailed(false)
+                }}
+                onError={() => {
+                  setImgFailed(true)
+                }}
+              />
+              {!imgLoaded ? <div className="ofs-inspire-modal-image-status" role="status">
+                <Icon name="film" size={24} />
+                <span>{t(imgFailed ? 'studio.inspire.videoFailed' : 'studio.inspire.videoLoading')}</span>
+              </div> : null}
+            </>
+          ) : (
+            <>
+              <img
+                key={`${item.id}:${imgSrc}`}
+                ref={imageRef}
+                className={`ofs-inspire-modal-img${imgLoaded ? ' is-loaded' : ''}`}
+                src={imgSrc}
+                alt={item.prompt.slice(0, 120)}
+                referrerPolicy="no-referrer"
+                draggable={false}
+                style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
+                onDoubleClick={toggleZoom}
+                onPointerDown={(event) => {
+                  if (view.scale <= 1 || event.button !== 0 || dragRef.current) return
+                  event.preventDefault()
+                  dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, view }
+                  event.currentTarget.setPointerCapture(event.pointerId)
+                  setDragging(true)
+                }}
+                onPointerMove={(event) => {
+                  const drag = dragRef.current
+                  const viewport = viewportRef.current
+                  if (!drag || drag.id !== event.pointerId || !viewport) return
+                  const maxX = Math.max(0, (event.currentTarget.offsetWidth * drag.view.scale - viewport.clientWidth) / 2)
+                  const maxY = Math.max(0, (event.currentTarget.offsetHeight * drag.view.scale - viewport.clientHeight) / 2)
+                  setView({ scale: drag.view.scale,
+                    x: Math.max(-maxX, Math.min(maxX, drag.view.x + event.clientX - drag.x)),
+                    y: Math.max(-maxY, Math.min(maxY, drag.view.y + event.clientY - drag.y)),
+                  })
+                }}
+                onPointerUp={endDrag}
+                onPointerCancel={endDrag}
+                onLostPointerCapture={() => { dragRef.current = null; setDragging(false) }}
+                onLoad={(event) => {
+                  setImgLoaded(true)
+                  setImgFailed(false)
+                  const image = event.currentTarget
+                  if (motionAllowed() && typeof image.animate === 'function') {
+                    imageMotionRef.current?.cancel()
+                    imageMotionRef.current = image.animate([
+                      { opacity: 0.6, transform: `translateX(${directionRef.current * 12}px) scale(0.99)` },
+                      { opacity: 1, transform: 'translateX(0) scale(1)' },
+                    ], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+                  }
+                }}
+                onError={() => {
+                  if (imgSrc !== item.originalUrl && item.originalUrl) {
+                    setImgSrc(item.originalUrl)
+                  } else {
+                    setImgFailed(true)
+                  }
+                }}
+              />
+              {!imgLoaded ? <div className="ofs-inspire-modal-image-status" role="status">
+                <Icon name="image" size={24} />
+                <span>{t(imgFailed ? 'studio.inspire.imageFailed' : 'studio.inspire.imageLoading')}</span>
+                {imgFailed ? <button type="button" className="ofs-inspire-image-retry" onClick={() => {
+                  setImgFailed(false)
+                  if (imageRef.current) imageRef.current.src = imgSrc
+                }}><Icon name="refresh" size={14} />{t('studio.inspire.retry')}</button> : null}
+              </div> : null}
+            </>
+          )}
           </div>
 
           <div className="ofs-inspire-view-tools">
-            <span className="ofs-inspire-view-hint">{t(view.scale > 1 ? 'studio.inspire.dragHint' : 'studio.inspire.inspectHint')}</span>
+            <span className="ofs-inspire-view-hint">
+              {t(isVideo
+                ? 'studio.inspire.videoInspectHint'
+                : (view.scale > 1 ? 'studio.inspire.dragHint' : 'studio.inspire.inspectHint'))}
+            </span>
             <div className="ofs-inspire-pagination" role="group" aria-label={t('studio.inspire.browse')}>
               <button type="button" className="ofs-inspire-modal-nav" aria-label={t('studio.inspire.prev')} title={t('studio.inspire.prev')} disabled={index === 0} onClick={onPrev}>
                 <Icon name="chevronLeft" size={18} />
@@ -368,25 +453,29 @@ function InspirationPreviewModal({
                 <Icon name="chevronRight" size={18} />
               </button>
             </div>
-            <button
-              type="button"
-              className="ofs-inspire-zoom-btn"
-              aria-label={t(view.scale > 1 ? 'studio.stage.fit' : 'studio.stage.zoomIn')}
-              title={t(view.scale > 1 ? 'studio.stage.fit' : 'studio.stage.zoomIn')}
-              aria-pressed={view.scale > 1}
-              disabled={!imgLoaded || imgFailed}
-              onClick={toggleZoom}
-            >
-              <Icon name="expand" size={15} />
-              <span>{view.scale > 1 ? '200%' : t('studio.inspire.detail')}</span>
-            </button>
+            {!isVideo ? (
+              <button
+                type="button"
+                className="ofs-inspire-zoom-btn"
+                aria-label={t(view.scale > 1 ? 'studio.stage.fit' : 'studio.stage.zoomIn')}
+                title={t(view.scale > 1 ? 'studio.stage.fit' : 'studio.stage.zoomIn')}
+                aria-pressed={view.scale > 1}
+                disabled={!imgLoaded || imgFailed}
+                onClick={toggleZoom}
+              >
+                <Icon name="expand" size={15} />
+                <span>{view.scale > 1 ? '200%' : t('studio.inspire.detail')}</span>
+              </button>
+            ) : <span aria-hidden="true" />}
           </div>
         </div>
 
         <aside className="ofs-inspire-modal-side">
           <div className="ofs-inspire-modal-content" ref={contentRef}>
             <div className="ofs-inspire-modal-head">
-              <h2 className="ofs-inspire-detail-heading">{t('studio.inspire.previewModalTitle')}</h2>
+              <h2 className="ofs-inspire-detail-heading">
+                {t(isVideo ? 'studio.inspire.videoPreviewModalTitle' : 'studio.inspire.previewModalTitle')}
+              </h2>
               <div className="ofs-inspire-modal-badges">
                 {item.baseModel ? <span className="ofs-inspire-badge is-primary">{item.baseModel}</span> : null}
                 {item.modelName && item.modelName !== item.baseModel ? (
@@ -440,14 +529,27 @@ function InspirationPreviewModal({
             <button
               type="button"
               className="ofs-inspire-cta-primary"
+              disabled={frameBusy}
               onClick={() => onApply(item, { switchModel: true, applyFrame: true })}
             >
               <Icon name="sparkles" size={14} />
               <span>{t('studio.inspire.applyAll')}</span>
             </button>
+            {isVideo && typeof onApplyWithFirstFrame === 'function' && (item.posterUrl || item.thumbUrl) ? (
+              <button
+                type="button"
+                className="ofs-inspire-cta-secondary ofs-inspire-cta-frame"
+                disabled={frameBusy}
+                onClick={() => onApplyWithFirstFrame(item)}
+              >
+                <Icon name="image" size={14} />
+                <span>{t(frameBusy ? 'studio.inspire.applyingCoverFrame' : 'studio.inspire.applyWithCoverFrame')}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="ofs-inspire-cta-secondary"
+              disabled={frameBusy}
               onClick={() => onApply(item, { switchModel: false, applyFrame: false })}
             >
               {t('studio.inspire.applyPromptOnly')}
@@ -466,17 +568,20 @@ function InspirationPreviewModal({
 
 export function InspirationWall({
   t,
+  mediaType = 'image',
   stopped = false,
   fallbackKeys = [],
   presets = [],
   provider = '',
   onUseText,
   onApplyItem,
+  onApplyWithFirstFrame,
   onToast,
 }) {
+  const feedType = mediaType === 'video' ? 'video' : 'image'
   const [initial] = React.useState(() => {
-    const selection = inspirationCache.selection()
-    return { ...selection, bucket: inspirationCache.read(selection.sort, selection.period) }
+    const selection = inspirationCache.selection(feedType)
+    return { ...selection, bucket: inspirationCache.read(selection.sort, selection.period, feedType) }
   })
   const [sort, setSort] = React.useState(initial.sort)
   const [period, setPeriod] = React.useState(initial.period)
@@ -488,10 +593,13 @@ export function InspirationWall({
   const [error, setError] = React.useState('')
   const [showingCached, setShowingCached] = React.useState(Boolean(initialBucket?.stale))
   const [previewIndex, setPreviewIndex] = React.useState(-1)
+  const [hoveredId, setHoveredId] = React.useState('')
+  const [frameBusy, setFrameBusy] = React.useState(false)
   const [appliedId, setAppliedId] = React.useState('')
   const [notice, setNotice] = React.useState('')
   const [columnCount, setColumnCount] = React.useState(3)
   const noticeTimerRef = React.useRef(null)
+  const prevFeedTypeRef = React.useRef(feedType)
 
   React.useEffect(() => () => {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
@@ -525,6 +633,7 @@ export function InspirationWall({
   }, [])
 
   const loadPage = React.useCallback(async ({
+    targetType = feedType,
     targetSort,
     targetPeriod,
     cursor = '',
@@ -552,6 +661,7 @@ export function InspirationWall({
     }
 
     let res = await fetchInspirations({
+      type: targetType,
       sort: targetSort,
       period: targetPeriod,
       cursor: cursor || undefined,
@@ -569,9 +679,16 @@ export function InspirationWall({
       setItems(cached.items)
       setNextCursor(cached.nextCursor || null)
       setShowingCached(true)
-      inspirationCache.write(targetSort, targetPeriod, cached.items, cached.nextCursor, cached.cachedAt)
+      inspirationCache.write(targetSort, targetPeriod, cached.items, cached.nextCursor, cached.cachedAt, targetType)
       background = true
-      res = await fetchInspirations({ sort: targetSort, period: targetPeriod, limit: 24, refresh: true, signal: controller.signal })
+      res = await fetchInspirations({
+        type: targetType,
+        sort: targetSort,
+        period: targetPeriod,
+        limit: 24,
+        refresh: true,
+        signal: controller.signal,
+      })
       if (seq !== requestSeqRef.current || controller.signal.aborted) return
     }
     pendingRef.current = false
@@ -597,7 +714,7 @@ export function InspirationWall({
     // 翻页不能让首屏的旧数据重新变为新鲜。
     const at = append ? bucketAtRef.current : (res.data.cachedAt || Date.now())
     bucketAtRef.current = at
-    inspirationCache.write(targetSort, targetPeriod, merged, next, at)
+    inspirationCache.write(targetSort, targetPeriod, merged, next, at, targetType)
     setItems(merged)
     setNextCursor(next)
     setShowingCached(false)
@@ -608,16 +725,29 @@ export function InspirationWall({
     setError('')
     setLoading(false)
     setLoadingMore(false)
-  }, [])
+  }, [feedType])
 
-  // 筛选变化时在绘制前切换桶，避免短暂显示上一筛选的卡片。
+  // 媒体类型或筛选变化时在绘制前切换桶，避免短暂显示上一模式/筛选的卡片。
   React.useLayoutEffect(() => {
-    inspirationCache.select(sort, period)
+    let activeSort = sort
+    let activePeriod = period
+    if (prevFeedTypeRef.current !== feedType) {
+      prevFeedTypeRef.current = feedType
+      const saved = inspirationCache.selection(feedType)
+      activeSort = saved.sort
+      activePeriod = saved.period
+      setSort(saved.sort)
+      setPeriod(saved.period)
+      setHoveredId('')
+      setAppliedId('')
+    } else {
+      inspirationCache.select(activeSort, activePeriod, feedType)
+    }
     requestSeqRef.current += 1
     abortRef.current?.abort()
     pendingRef.current = false
     setPreviewIndex(-1)
-    const hit = inspirationCache.read(sort, period)
+    const hit = inspirationCache.read(activeSort, activePeriod, feedType)
     itemsRef.current = hit?.items || []
     bucketAtRef.current = hit?.at
     setShowingCached(Boolean(hit?.stale))
@@ -628,13 +758,13 @@ export function InspirationWall({
       setItems(hit.items)
       setNextCursor(hit.nextCursor)
       setLoading(false)
-      if (hit.stale) void loadPage({ targetSort: sort, targetPeriod: period, refresh: true, background: true })
+      if (hit.stale) void loadPage({ targetType: feedType, targetSort: activeSort, targetPeriod: activePeriod, refresh: true, background: true })
       return
     }
     setItems([])
     setNextCursor(null)
-    void loadPage({ targetSort: sort, targetPeriod: period, append: false })
-  }, [sort, period, loadPage])
+    void loadPage({ targetType: feedType, targetSort: activeSort, targetPeriod: activePeriod, append: false })
+  }, [feedType, sort, period, loadPage])
 
   // 滚到底部自动翻页。
   React.useEffect(() => {
@@ -644,37 +774,58 @@ export function InspirationWall({
     }
     const observer = new IntersectionObserver((entries) => {
       if (!pendingRef.current && entries.some((entry) => entry.isIntersecting)) {
-        void loadPage({ targetSort: sort, targetPeriod: period, cursor: nextCursor, append: true })
+        void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, cursor: nextCursor, append: true })
       }
     }, { root: scrollRef.current, rootMargin: '320px 0px' })
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [nextCursor, loading, loadingMore, error, sort, period, loadPage])
+  }, [nextCursor, loading, loadingMore, error, feedType, sort, period, loadPage])
 
   const columns = React.useMemo(() => distributeColumns(items, columnCount), [items, columnCount])
   const activePreviewItem = previewIndex >= 0 && previewIndex < items.length ? items[previewIndex] : null
+
+  function showApplyNotice(outcome) {
+    if (!outcome) return
+    const modelLabel = outcome.matchedPreset
+      ? (outcome.matchedPreset.short || outcome.matchedPreset.label || outcome.matchedPreset.id)
+      : ''
+    let message = t('studio.inspire.appliedPromptOnly')
+    if (outcome.attachedFirstFrame) {
+      message = modelLabel
+        ? formatText(t('studio.inspire.appliedWithCoverFrameModel'), { model: modelLabel })
+        : t('studio.inspire.appliedWithCoverFrame')
+    } else if (modelLabel && outcome.ratioId) {
+      message = formatText(t('studio.inspire.appliedWithModelRatio'), { model: modelLabel, ratio: outcome.ratioId })
+    } else if (modelLabel) {
+      message = formatText(t('studio.inspire.appliedWithModel'), { model: modelLabel })
+    } else if (outcome.ratioId) {
+      message = formatText(t('studio.inspire.appliedWithRatio'), { ratio: outcome.ratioId })
+    }
+    setNotice(message)
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = setTimeout(() => setNotice(''), 3800)
+    if (typeof onToast === 'function') onToast(message)
+  }
 
   function handleApply(item, options) {
     if (typeof onApplyItem !== 'function') return
     const outcome = onApplyItem(item, options)
     setAppliedId(item.id)
     setPreviewIndex(-1)
-    if (outcome) {
-      const modelLabel = outcome.matchedPreset
-        ? (outcome.matchedPreset.short || outcome.matchedPreset.label || outcome.matchedPreset.id)
-        : ''
-      let message = t('studio.inspire.appliedPromptOnly')
-      if (modelLabel && outcome.ratioId) {
-        message = formatText(t('studio.inspire.appliedWithModelRatio'), { model: modelLabel, ratio: outcome.ratioId })
-      } else if (modelLabel) {
-        message = formatText(t('studio.inspire.appliedWithModel'), { model: modelLabel })
-      } else if (outcome.ratioId) {
-        message = formatText(t('studio.inspire.appliedWithRatio'), { ratio: outcome.ratioId })
-      }
-      setNotice(message)
-      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
-      noticeTimerRef.current = setTimeout(() => setNotice(''), 3800)
-      if (typeof onToast === 'function') onToast(message)
+    showApplyNotice(outcome)
+  }
+
+  async function handleApplyWithFirstFrame(item) {
+    if (typeof onApplyWithFirstFrame !== 'function' || frameBusy) return
+    setFrameBusy(true)
+    try {
+      const outcome = await onApplyWithFirstFrame(item)
+      if (!outcome) return
+      setAppliedId(item.id)
+      setPreviewIndex(-1)
+      showApplyNotice(outcome)
+    } finally {
+      setFrameBusy(false)
     }
   }
 
@@ -682,14 +833,16 @@ export function InspirationWall({
     <div className="ofs-inspire-wall" ref={gridRef}>
       <header className="ofs-inspire-bar">
         <div className="ofs-inspire-bar-title">
-          <h2 className="ofs-inspire-heading">{t('studio.inspire.wallTitle')}</h2>
+          <h2 className="ofs-inspire-heading">
+            {t(feedType === 'video' ? 'studio.inspire.videoWallTitle' : 'studio.inspire.wallTitle')}
+          </h2>
           <p className="ofs-inspire-sub">
             {notice ? (
               <span className="ofs-inspire-notice" role="status">
                 <Icon name="check" size={12} />
                 {notice}
               </span>
-            ) : (stopped ? t('studio.stage.stoppedHint') : t('studio.inspire.wallSubtitle'))}
+            ) : (stopped ? t('studio.stage.stoppedHint') : t(feedType === 'video' ? 'studio.inspire.videoWallSubtitle' : 'studio.inspire.wallSubtitle'))}
           </p>
         </div>
 
@@ -728,7 +881,7 @@ export function InspirationWall({
             title={t('studio.inspire.refresh')}
             aria-label={t('studio.inspire.refresh')}
             disabled={loading}
-            onClick={() => void loadPage({ targetSort: sort, targetPeriod: period, append: false, refresh: true })}
+            onClick={() => void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, append: false, refresh: true })}
           >
             <Icon name="refresh" size={14} />
           </button>
@@ -744,7 +897,7 @@ export function InspirationWall({
             <button
               type="button"
               className="ofs-inspire-inline-retry"
-              onClick={() => void loadPage({ targetSort: sort, targetPeriod: period, append: false, refresh: true })}
+              onClick={() => void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, append: false, refresh: true })}
             >
               <Icon name="refresh" size={12} />
               <span>{t('studio.inspire.retry')}</span>
@@ -766,7 +919,7 @@ export function InspirationWall({
               <button
                 type="button"
                 className="ofs-inspire-retry-btn"
-                onClick={() => void loadPage({ targetSort: sort, targetPeriod: period, append: false, refresh: true })}
+                onClick={() => void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, append: false, refresh: true })}
               >
                 <Icon name="refresh" size={13} />
                 <span>{t('studio.inspire.retry')}</span>
@@ -781,7 +934,7 @@ export function InspirationWall({
         ) : !loading && items.length === 0 ? (
           <div className="ofs-inspire-fallback" role="status">
             <div className="ofs-inspire-error-box">
-              <Icon name="image" size={24} />
+              <Icon name={feedType === 'video' ? 'film' : 'image'} size={24} />
               <p className="ofs-inspire-error-title">{t('studio.inspire.emptyTitle')}</p>
               <p className="ofs-inspire-error-msg">{t('studio.inspire.emptyHint')}</p>
             </div>
@@ -800,7 +953,12 @@ export function InspirationWall({
                       item={item}
                       t={t}
                       applied={appliedId === item.id}
-                      onOpen={() => setPreviewIndex(index)}
+                      hoverPlaying={previewIndex < 0 && hoveredId === item.id}
+                      onHoverChange={setHoveredId}
+                      onOpen={() => {
+                        setHoveredId('')
+                        setPreviewIndex(index)
+                      }}
                       onQuickUse={(picked) => handleApply(picked, { switchModel: true, applyFrame: true })}
                     />
                   ))}
@@ -816,7 +974,7 @@ export function InspirationWall({
                   type="button"
                   className="ofs-inspire-more-btn"
                   disabled={loading}
-                  onClick={() => void loadPage({ targetSort: sort, targetPeriod: period, cursor: nextCursor, append: true })}
+                  onClick={() => void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, cursor: nextCursor, append: true })}
                 >
                   {t('studio.inspire.loadMore')}
                 </button>
@@ -836,10 +994,12 @@ export function InspirationWall({
           total={items.length}
           presets={presets}
           provider={provider}
+          frameBusy={frameBusy}
           onClose={() => setPreviewIndex(-1)}
           onPrev={() => setPreviewIndex((i) => Math.max(0, i - 1))}
           onNext={() => setPreviewIndex((i) => Math.min(items.length - 1, i + 1))}
           onApply={handleApply}
+          onApplyWithFirstFrame={feedType === 'video' ? handleApplyWithFirstFrame : undefined}
         />
       ) : null}
     </div>

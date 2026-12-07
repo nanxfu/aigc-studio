@@ -7,7 +7,7 @@ import { clampSize } from '../logic/clamp.js'
 import { formatText, formatSeconds, percentOf } from '../logic/format.js'
 import { isBareImportOf } from '../logic/generate.js'
 import { getLanguage } from '../i18n.js'
-import { referenceListOf, referenceUrlOf } from '../logic/reference.js'
+import { referenceLimits, referenceListOf, referenceUrlOf } from '../logic/reference.js'
 import { IMAGE_TOOLS, toolPromptPlaceholderOf } from '../logic/imageTool.js'
 import { OUTPAINT_ENGINE, UPSCALE } from '../../shared/contract.js'
 import { activeQualityModeOf, generationSecondsOf } from '../../shared/variants.js'
@@ -27,6 +27,7 @@ import { useStageTransition } from './hooks/useStageTransition.js'
 import { stagePrintRef } from './studioDomRefs.js'
 import { formatLocalUpscaleStage } from './hooks/useImageTool.js'
 import { imageRect, takeWorkMotion } from './workMotion.js'
+import { dataUrlBytesOf, readFileAsDataUrl, transcodeWebpDataUrl } from './imageFile.js'
 import { CompareSlider } from './stage/CompareSlider.jsx'
 import { ImageDock } from './stage/ImageDock.jsx'
 import { GenerationPreview } from './stage/GenerationPreview.jsx'
@@ -237,6 +238,53 @@ export function Stage(props) {
     const element = stageRef.current?.querySelector('.ofs-image')
     zoomOriginRef.current = { element, rect: imageRect(element) }
     setZoom(true)
+  }
+
+  /**
+   * 视频灵感墙「封面作首帧 + 填词」：拉取视频封面图落盘为普通导入作品并填入首帧槽，
+   * 同时同步提示词、模型匹配与画幅比例，避免直接引用外链导致远端算力拉图失败。
+   */
+  async function applyVideoInspirationCover(picked) {
+    const coverUrl = (picked && (picked.posterUrl || picked.thumbUrl)) || ''
+    if (!coverUrl || !actions || typeof actions.importFrame !== 'function') {
+      return applyInspirationItem(picked, { switchModel: true, applyFrame: true })
+    }
+    try {
+      const response = await fetch(coverUrl, { mode: 'cors', referrerPolicy: 'no-referrer' })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      if (!aliveRef.current) return null
+      const rawDataUrl = await readFileAsDataUrl(blob)
+      if (!aliveRef.current || !rawDataUrl) return null
+      const refMaxBytes = referenceLimits().maxBytes
+      const isWebp = blob.type === 'image/webp' || rawDataUrl.startsWith('data:image/webp')
+      const dataUrl = isWebp
+        ? await transcodeWebpDataUrl(rawDataUrl, { maxBytes: refMaxBytes })
+        : rawDataUrl
+      if (!dataUrl || dataUrlBytesOf(dataUrl) > refMaxBytes) {
+        ui?.showToast?.(t('studio.inspire.coverFrameFailed'))
+        return null
+      }
+      const entry = await actions.importFrame({
+        dataUrl,
+        phase: 'first',
+        silent: true,
+        name: `inspire-${picked.id || 'cover'}-first.jpg`,
+      })
+      if (!aliveRef.current) return null
+      if (!entry) {
+        ui?.showToast?.(t('studio.inspire.coverFrameFailed'))
+        return null
+      }
+      return applyInspirationItem(picked, {
+        switchModel: true,
+        applyFrame: true,
+        firstFrameEntry: entry,
+      })
+    } catch {
+      if (aliveRef.current) ui?.showToast?.(t('studio.inspire.coverFrameFailed'))
+      return null
+    }
   }
 
   /**
@@ -701,8 +749,7 @@ export function Stage(props) {
         ? t('studio.stage.videoDraftFirstHint')
         : t('studio.stage.videoDraftHint')
     const inspireList = isVideoDraft ? VIDEO_INSPIRE_KEYS : INSPIRE_KEYS
-    const showVisualInspiration = !isVideoDraft
-      && ui.panelMode !== 'chat'
+    const showVisualInspiration = ui.panelMode !== 'chat'
       && !draftCard.pending
       && !activeJob
       && !draftCard.draftFrom
@@ -712,12 +759,14 @@ export function Stage(props) {
           <div className="ofs-figure ofs-figure--draft ofs-figure--inspire">
             <InspirationWall
               t={t}
+              mediaType={isVideoDraft ? 'video' : 'image'}
               stopped={stopped}
               fallbackKeys={inspireList}
               presets={compute.presets}
               provider={compute.provider}
               onUseText={useInspiration}
               onApplyItem={applyInspirationItem}
+              onApplyWithFirstFrame={isVideoDraft ? applyVideoInspirationCover : undefined}
               onToast={ui?.notify}
             />
           </div>
@@ -842,19 +891,21 @@ export function Stage(props) {
         ? t('studio.stage.videoDraftFirstHint')
         : t('studio.stage.videoDraftHint')
     const inspireList = isVideoDraft ? VIDEO_INSPIRE_KEYS : INSPIRE_KEYS
-    const showVisualInspiration = !isVideoDraft && !activeJob && ui.panelMode !== 'chat'
+    const showVisualInspiration = !activeJob && ui.panelMode !== 'chat'
     content = (
       <section ref={stageRef} className={`ofs-stage${isVideoDraft ? ' is-video-mode' : ''}`} data-view-enter={viewEnter ? 'true' : undefined}>
         {showVisualInspiration ? (
           <div className="ofs-figure ofs-figure--empty ofs-figure--inspire">
             <InspirationWall
               t={t}
+              mediaType={isVideoDraft ? 'video' : 'image'}
               stopped={stopped}
               fallbackKeys={inspireList}
               presets={compute.presets}
               provider={compute.provider}
               onUseText={useInspiration}
               onApplyItem={applyInspirationItem}
+              onApplyWithFirstFrame={isVideoDraft ? applyVideoInspirationCover : undefined}
               onToast={ui?.notify}
             />
           </div>

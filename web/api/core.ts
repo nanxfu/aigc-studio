@@ -263,6 +263,7 @@ export function fetchClipBudget({ text, family }: { text?: string; family?: stri
 }
 
 export function fetchInspirations({
+  type,
   sort,
   period,
   cursor,
@@ -270,6 +271,7 @@ export function fetchInspirations({
   refresh,
   signal,
 }: {
+  type?: 'image' | 'video'
   sort?: string
   period?: string
   cursor?: string
@@ -278,6 +280,7 @@ export function fetchInspirations({
   signal?: AbortSignal
 } = {}) {
   const params = new URLSearchParams()
+  if (type === 'image' || type === 'video') params.set('type', type)
   if (typeof sort === 'string' && sort) params.set('sort', sort)
   if (typeof period === 'string' && period) params.set('period', period)
   if (typeof cursor === 'string' && cursor) params.set('cursor', cursor)

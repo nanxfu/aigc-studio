@@ -17,13 +17,14 @@ export function createInspirationRoutes({ log, fetchImpl, cacheFile } = {}) {
       method: ROUTES.inspirations.method,
       async handler(req, res) {
         const url = new URL(req.url || '/', 'http://127.0.0.1')
+        const mediaType = url.searchParams.get('type') || url.searchParams.get('mediaType') || undefined
         const sort = url.searchParams.get('sort') || undefined
         const period = url.searchParams.get('period') || undefined
         const cursor = url.searchParams.get('cursor') || undefined
         const limit = url.searchParams.get('limit') || undefined
         const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true'
         try {
-          const data = await feed.fetch({ sort, period, cursor, limit, refresh, fetchImpl })
+          const data = await feed.fetch({ mediaType, sort, period, cursor, limit, refresh, fetchImpl })
           sendJson(res, 200, { ok: true, ...data })
         } catch (error) {
           log?.warn?.('inspirations.fetch_failed', {
