@@ -31,7 +31,50 @@ const STARTER_SCENES = Object.freeze([
   { id: 'explore', icon: 'images', titleKey: 'studio.chat.empty.sceneExploreTitle', descKey: 'studio.chat.empty.sceneExploreDesc', promptKey: 'studio.chat.empty.sceneExplorePrompt' },
 ])
 
+const PERSONA_WORKFLOW_CHIPS = Object.freeze([
+  {
+    id: 'game-assets',
+    icon: 'cube',
+    zhLabel: '像素游戏道具包',
+    enLabel: 'Pixel Game Props',
+    zhPrompt: '帮我按游戏资产工作流批量生成 4 张 16-bit 像素风游戏道具图标（纯白无阴影底），并规划自动抠图与转矢量/像素对齐流水线。',
+    enPrompt: 'Use the game-assets workflow to batch generate 4 crisp 16-bit pixel art game item icons on a solid white background, then propose a cutout + pixel-snap pipeline.',
+  },
+  {
+    id: 'character-sheet',
+    icon: 'sliders',
+    zhLabel: '固定画风角色多动作',
+    enLabel: 'Character Multi-Pose',
+    zhPrompt: '先帮我查一下当前可用的 LoRA 配方和 5 视角姿势库，规划一套固定画风、多动作的角色立绘批量出图方案。',
+    enPrompt: 'Check available LoRA recipes and 5-angle pose library first, then propose a consistent character batch generation plan across multiple poses.',
+  },
+  {
+    id: 'ecommerce-graphic',
+    icon: 'frame',
+    zhLabel: '海报排版 / 商品换景',
+    enLabel: 'Poster & E-commerce',
+    zhPrompt: '按平面与电商工作流，帮我规划一张 3:4 极简中英文标题海报，或基于当前商品图做抠图换场景与光影融合。',
+    enPrompt: 'Use the ecommerce-graphic workflow to design a 3:4 minimalist editorial poster with crisp typography, or plan a subject-preserving product background swap.',
+  },
+  {
+    id: 'short-video',
+    icon: 'play',
+    zhLabel: '一句话拆短视频分镜',
+    enLabel: 'Video Storyboard',
+    zhPrompt: '按短视频分镜工作流，把「雨夜赛博街头的黑猫跃过霓虹招牌」拆成 4 个连续镜头，先批量生成风格统一的首帧图。',
+    enPrompt: 'Use the short-video workflow to break "a black cat leaping across neon signs in a rainy cyberpunk alley" into 4 coherent storyboard keyframes first.',
+  },
+])
+
+function isEnglishUi() {
+  if (typeof document !== 'undefined' && typeof document.documentElement?.lang === 'string') {
+    return document.documentElement.lang.toLowerCase().startsWith('en')
+  }
+  return false
+}
+
 export function ChatEmptyState({ t, locked, onPickPrompt }) {
+  const en = isEnglishUi()
   return (
     <div className="ofs-chat-empty">
       <div className="ofs-chat-empty-hero">
@@ -61,6 +104,29 @@ export function ChatEmptyState({ t, locked, onPickPrompt }) {
                 <span className="ofs-chat-starter-title">{t(scene.titleKey)}</span>
                 <span className="ofs-chat-starter-desc">{t(scene.descKey)}</span>
               </span>
+            </button>
+          )
+        })}
+      </div>
+
+      <div
+        className="ofs-chat-persona-chips"
+        style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}
+        aria-label={en ? 'Workflow quick starters' : '人群场景快启'}
+      >
+        {PERSONA_WORKFLOW_CHIPS.map((chip) => {
+          const prompt = en ? chip.enPrompt : chip.zhPrompt
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              className="ofs-chip"
+              disabled={locked}
+              onClick={() => onPickPrompt(prompt)}
+              title={prompt}
+            >
+              <Icon name={chip.icon} size={12} />
+              {en ? chip.enLabel : chip.zhLabel}
             </button>
           )
         })}

@@ -55,7 +55,7 @@
   - **工具扩容**：已在 `shared/tool-specs.js`、`server/tools.js` 与 `mcp/server.mjs` 新增 `imagen_workshop`（支持单图/批量 `cutout` / `pbr` / `depth` / `relight` / `vectorize`）、`imagen_loras`、`imagen_poses` 并通过 `test/mcp-server.mjs`（12/12）端到端回归（2026-12-08）；剩余 `imagen_inpaint` / `imagen_video` / `imagen_mesh3d` / `imagen_pipeline` 待接续。
   - **异步协议升级**：在 `mcp/server.mjs` 实现 `io.modelcontextprotocol/tasks` 语义兼容层（长耗时任务返回稳定 `taskId` 与状态查询/取消接口），防止 Claude Desktop / Cursor 客户端因冷启动或批量出图超时断开。
 - [/] **1.3 3D 资产游戏引擎交付后处理（纯 CPU）**
-  - **处理管线**：已落地 `worker/mesh_postprocess.py` 纯 CPU 后处理模块与 CLI（`mobile 5K / standard 15K / high 30K` 减面、`pymeshlab → trimesh` 优雅降级、去碎片清理、Y-up 底面归零与尺度归一化、结构化 JSON 指标）、离线单测 `test/worker/test_mesh_postprocess.py` 与接口设计说明 `docs/plans/MESH3D_POSTPROCESS_DESIGN.md`（2026-12-08）。
+  - **处理管线与 Host 服务**：已落地 `worker/mesh_postprocess.py` 纯 CPU 后处理模块与 CLI、`server/mesh3d-optimize.js` 安全子进程调用封装、离线单测 `test/worker/test_mesh_postprocess.py` 与 `test/mesh3d-optimize.mjs`、以及接口设计说明 `docs/plans/MESH3D_POSTPROCESS_DESIGN.md`（2026-12-08）。
   - **UI 交付**：待接入 Host `POST /api/mesh3d/optimize` 路由与 3D 预览舞台「导出游戏资产」下拉面板。
 
 ### Phase 2：补齐高价值设计、电商与画师断点（P1）
