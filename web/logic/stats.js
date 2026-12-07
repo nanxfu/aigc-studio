@@ -284,3 +284,35 @@ export function isSummaryEmpty(summary) {
   if (!kpis) return true
   return (Number(kpis.runs) || 0) === 0 && (Number(kpis.sessions) || 0) === 0
 }
+
+/**
+ * 基于本机历史运行账本提取当前算力/模型的参考耗时（p50 / p95）。
+ * 样本不足（< 2 次）或字段缺失时返回 null，绝不捏造估时。
+ *
+ * @param {object|null} summary fetchTracesSummary 返回的汇总对象
+ * @param {{ provider?: string, presetId?: string, cold?: boolean }} [query]
+ * @returns {{ p50Ms: number, p95Ms: number|null, runs: number }|null}
+ */
+export function typicalDurationOf(summary, { provider = '', presetId = '', cold = false } = {}) {
+  if (!summary || typeof summary !== 'object') return null
+  const byModel = Array.isArray(summary.byModel) ? summary.byModel : []
+  const byProvider = Array.isArray(summary.byProvider) ? summary.byProvider : []
+  const modelRow = provider && presetId
+    ? byModel.find((row) => row && row.provider === provider && row.presetId === presetId && Number(row.runs) >= 2)
+    : null
+  const providerRow = provider
+    ? byProvider.find((row) => row && row.provider === provider && Number(row.runs) >= 2)
+    : null
+  const row = modelRow || providerRow
+  if (!row) return null
+  const primary = cold
+    ? numericOf(row.p50ColdMs) ?? numericOf(row.p50TotalMs)
+    : numericOf(row.p50WarmMs) ?? numericOf(row.p50TotalMs)
+  if (primary === null || primary < 1000) return null
+  const p95 = numericOf(row.p95TotalMs)
+  return {
+    p50Ms: primary,
+    p95Ms: p95 !== null && p95 >= primary ? p95 : null,
+    runs: Number(row.runs) || 0,
+  }
+}

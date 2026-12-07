@@ -17,7 +17,10 @@
 import React, { Fragment } from 'react'
 
 import { useNow } from '../hooks/useNow.js'
+import { formatText } from '../logic/format.js'
 import { pipelineHoldOf, pipelineViewOf } from '../logic/pipeline.js'
+import { formatDurationMs } from '../logic/stats.js'
+import { useLatencyHint } from './hooks/useLatencyHint.ts'
 
 /** 节点类名：状态 + 「比平时久」的橙色预警标记。 */
 function nodeClassOf(node) {
@@ -76,6 +79,27 @@ export function PipelineBar(props) {
     mode === 'closing' ? 'is-closing' : '',
   ].filter(Boolean).join(' ')
 
+  const activePresetId =
+    (activeJob && activeJob.params && activeJob.params.presetId) ||
+    (focusedJob && focusedJob.params && focusedJob.params.presetId) ||
+    ''
+  const isColdSession = Boolean(props.transient === true || (session && session.state && session.state !== 'ready'))
+  const showLatencyHint = !hidden && mode !== 'complete' && mode !== 'closing'
+  const latencyHint = useLatencyHint({
+    provider,
+    presetId: activePresetId,
+    cold: isColdSession,
+    enabled: showLatencyHint,
+  })
+  const typicalText = latencyHint
+    ? (() => {
+        const formatted = formatDurationMs(latencyHint.p50Ms)
+        const raw = t('studio.pipeline.typical')
+        return raw === 'studio.pipeline.typical'
+          ? `通常 ~${formatted}`
+          : formatText(raw, { duration: formatted })
+      })()
+    : ''
   const hasWarnNode = nodes.some((node) => node && node.warn === true)
   const onOpenLogs = typeof props.onOpenLogs === 'function' ? props.onOpenLogs : null
 
@@ -109,6 +133,7 @@ export function PipelineBar(props) {
               <span className="ofs-pl-time" aria-hidden="true">
                 {view.timeLabel ? `${view.timeLabel} ` : ''}
                 {view.timeText}
+                {typicalText ? ` · ${typicalText}` : ''}
               </span>
             ) : null}
             {hasWarnNode && onOpenLogs ? (

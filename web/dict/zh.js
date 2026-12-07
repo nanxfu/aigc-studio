@@ -2092,6 +2092,7 @@ export const zh = {
   'studio.command.title': '命令面板',
   'studio.command.placeholder': '搜索命令、模型、算力或视图…',
   'studio.command.empty': '没有匹配的命令',
+  'studio.pipeline.typical': '通常 ~{duration}',
   'studio.toast.revealFailed': '无法打开文件夹',
   'studio.toast.generationDone': '页面隐藏期间，生成已完成',
 

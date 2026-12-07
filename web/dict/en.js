@@ -2264,6 +2264,7 @@ export const en = {
   'studio.command.title': 'Command Palette',
   'studio.command.placeholder': 'Search commands, models, compute, or views…',
   'studio.command.empty': 'No matching commands',
+  'studio.pipeline.typical': 'Usually ~{duration}',
   'studio.toast.revealFailed': 'Could not open the folder',
   'studio.toast.generationDone': 'Generation finished while the page was hidden',
 

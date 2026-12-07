@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { typicalDurationOf } from '../logic/stats.js'
 import { CommandPalette } from '../studio/CommandPalette.jsx'
 import { Gallery } from '../studio/Gallery.jsx'
 import { Toast } from '../studio/Toast.jsx'
@@ -192,5 +193,36 @@ describe('UX polish primitives', () => {
 
     expect(container.querySelector('.ofs-gallery-skeleton')).not.toBeNull()
     expect(container.querySelector('.ofs-gallery-empty')).toBeNull()
+  })
+
+  it('derives historical cold/warm typical duration from local traces summary', () => {
+    const summary = {
+      byModel: [
+        { provider: 'kaggle', presetId: 'flux-dev', runs: 5, p50ColdMs: 48000, p50WarmMs: 12000, p95TotalMs: 62000 },
+        { provider: 'kaggle', presetId: 'rare-model', runs: 1, p50ColdMs: 90000, p50WarmMs: 20000 },
+      ],
+      byProvider: [
+        { provider: 'kaggle', runs: 6, p50ColdMs: 52000, p50WarmMs: 15000, p95TotalMs: 70000 },
+      ],
+    }
+
+    expect(typicalDurationOf(summary, { provider: 'kaggle', presetId: 'flux-dev', cold: true })).toEqual({
+      p50Ms: 48000,
+      p95Ms: 62000,
+      runs: 5,
+    })
+    expect(typicalDurationOf(summary, { provider: 'kaggle', presetId: 'flux-dev', cold: false })).toEqual({
+      p50Ms: 12000,
+      p95Ms: 62000,
+      runs: 5,
+    })
+    // 样本 < 2 的模型自动回退到同算力统计
+    expect(typicalDurationOf(summary, { provider: 'kaggle', presetId: 'rare-model', cold: true })).toEqual({
+      p50Ms: 52000,
+      p95Ms: 70000,
+      runs: 6,
+    })
+    // 无样本算力返回 null，不捏造估时
+    expect(typicalDurationOf(summary, { provider: 'salad', presetId: 'flux-dev', cold: true })).toBeNull()
   })
 })
