@@ -16,6 +16,7 @@
  */
 
 import React from 'react'
+import { createPortal } from 'react-dom'
 
 import {
   LORA_SCALE_BOUNDS,
@@ -325,7 +326,7 @@ export function LoraPickerModal({
   const customSourceIndex = customSource === 'url' ? 0 : customSource === 'hf' ? 1 : 2
   const heroKey = `${activeId}|${activePreviewUrl || activeTitle}|${styleLora?.source || ''}`
 
-  return (
+  const modal = (
     <div className="ofs-settings ofs-lora-modal" role="presentation" onClick={onClose}>
       <div
         ref={modalPanelRef}
@@ -1540,4 +1541,8 @@ export function LoraPickerModal({
       </div>
     </div>
   )
+
+  const portalHost =
+    typeof document !== 'undefined' ? document.querySelector('.ofs-root') || document.body : null
+  return portalHost ? createPortal(modal, portalHost) : modal
 }

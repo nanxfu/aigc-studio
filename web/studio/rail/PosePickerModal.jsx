@@ -8,6 +8,7 @@
  */
 
 import React from 'react'
+import { createPortal } from 'react-dom'
 
 import { formatText } from '../../logic/format.js'
 import { Icon } from '../icons.jsx'
@@ -240,7 +241,7 @@ export function PosePickerModal({
   const hasFilter = Boolean(needle || selectedSystem || selectedCategory)
   const isAllActive = !selectedSystem && !selectedCategory
 
-  return (
+  const modal = (
     <div className="ofs-settings ofs-pose-modal" role="presentation" onClick={onClose}>
       <div
         className="ofs-pose-modal-panel"
@@ -555,4 +556,8 @@ export function PosePickerModal({
       </div>
     </div>
   )
+
+  const portalHost =
+    typeof document !== 'undefined' ? document.querySelector('.ofs-root') || document.body : null
+  return portalHost ? createPortal(modal, portalHost) : modal
 }

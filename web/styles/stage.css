@@ -20,7 +20,7 @@
 }
 
 .ofs-stage[data-view-enter="true"] {
-  animation: ofs-view-enter-left var(--ofs-time-view) var(--ofs-ease-out) both;
+  animation: ofs-view-enter-left var(--ofs-time-view) var(--ofs-ease-out) backwards;
 }
 
 /* figure 是浏览器默认带 1em 40px 外边距的元素；舞台的尺寸完全由容器单位算，

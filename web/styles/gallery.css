@@ -29,7 +29,7 @@
 }
 
 .ofs-gallery[data-view-enter="true"] {
-  animation: ofs-view-enter-right var(--ofs-time-view) var(--ofs-ease-out) both;
+  animation: ofs-view-enter-right var(--ofs-time-view) var(--ofs-ease-out) backwards;
 }
 
 .ofs-gallery.is-empty {

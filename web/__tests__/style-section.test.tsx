@@ -183,4 +183,23 @@ describe('custom LoRA editor', () => {
     expect(screen.getByRole('radio', { name: /Realism Detail/i })).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: /Pixel Art/i })).not.toBeInTheDocument()
   })
+
+  it('portals the picker modal to .ofs-root outside .ofs-panel so panel transforms cannot clip it', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <div className="ofs-root">
+        <aside className="ofs-panel">
+          <CustomLoraHarness initialLora={null} onPatch={vi.fn()} />
+        </aside>
+      </div>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Style' }))
+    await openPicker(user)
+
+    const dialog = screen.getByRole('dialog')
+    const root = container.querySelector('.ofs-root')
+    const panel = container.querySelector('.ofs-panel')
+    expect(root?.contains(dialog)).toBe(true)
+    expect(panel?.contains(dialog)).toBe(false)
+  })
 })

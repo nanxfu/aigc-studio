@@ -16,7 +16,7 @@
 }
 
 .ofs-panel[data-view-enter="true"] {
-  animation: ofs-view-enter-left var(--ofs-time-view) var(--ofs-ease-out) both;
+  animation: ofs-view-enter-left var(--ofs-time-view) var(--ofs-ease-out) backwards;
 }
 
 .ofs-panel-head {
@@ -85,11 +85,11 @@
 }
 
 .ofs-panel-body.is-enter-right {
-  animation: ofs-panel-slide-right var(--ofs-time-slide) var(--ofs-ease-out) both;
+  animation: ofs-panel-slide-right var(--ofs-time-slide) var(--ofs-ease-out) backwards;
 }
 
 .ofs-panel-body.is-enter-left {
-  animation: ofs-panel-slide-left var(--ofs-time-slide) var(--ofs-ease-out) both;
+  animation: ofs-panel-slide-left var(--ofs-time-slide) var(--ofs-ease-out) backwards;
 }
 
 .ofs-panel-scroll {

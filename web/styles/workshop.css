@@ -37,7 +37,7 @@
 }
 
 .ofs-workshop[data-view-enter="true"] {
-  animation: ofs-workshop-enter var(--ofs-time-view) var(--ofs-ease-out) both;
+  animation: ofs-workshop-enter var(--ofs-time-view) var(--ofs-ease-out) backwards;
 }
 
 /* 工作面先落定，工具仍可立即操作，不给侧栏逐项编排入场。 */

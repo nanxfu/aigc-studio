@@ -21,7 +21,7 @@
 }
 
 .ofs-filmstrip[data-view-enter="true"] {
-  animation: ofs-filmstrip-rise var(--ofs-time-view) var(--ofs-ease-out) both;
+  animation: ofs-filmstrip-rise var(--ofs-time-view) var(--ofs-ease-out) backwards;
 }
 
 @keyframes ofs-filmstrip-rise {

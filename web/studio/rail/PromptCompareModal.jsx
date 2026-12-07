@@ -5,6 +5,7 @@
  */
 
 import React from 'react'
+import { createPortal } from 'react-dom'
 
 import { Icon } from '../icons.jsx'
 
@@ -51,7 +52,7 @@ export function PromptCompareModal({
     onClose()
   }
 
-  return (
+  const modal = (
     <div className="ofs-settings ofs-prompt-compare" role="presentation" onClick={onClose}>
       <div
         className="ofs-prompt-compare-panel"
@@ -117,4 +118,8 @@ export function PromptCompareModal({
       </div>
     </div>
   )
+
+  const portalHost =
+    typeof document !== 'undefined' ? document.querySelector('.ofs-root') || document.body : null
+  return portalHost ? createPortal(modal, portalHost) : modal
 }
