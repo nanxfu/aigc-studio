@@ -451,7 +451,7 @@ macOS 和 Linux 用户可以通过源码启动。
 
 ### 方式 B：从源码运行（Windows / macOS / Linux）
 
-需要 Node.js ≥ 20，推荐使用 22 或更新版本。只有在自行运行 GPU Worker 或执行 Python 单元测试时，才需要 Python 3.10+。
+需要 Node.js ≥ 24，推荐使用 26 或更新版本。只有在自行运行 GPU Worker 或执行 Python 单元测试时，才需要 Python 3.10+。
 
 ```powershell
 git clone https://github.com/nanxfu/aigc-studio.git

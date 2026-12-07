@@ -431,7 +431,7 @@ macOS and Linux users can start the application from source.
 
 ### Option B: run from source (Windows / macOS / Linux)
 
-Node.js 20 or newer is required; Node.js 22 or newer is recommended. Python 3.10+ is only needed when running your own GPU worker or Python unit tests.
+Node.js 24 or newer is required; Node.js 26 or newer is recommended. Python 3.10+ is only needed when running your own GPU worker or Python unit tests.
 
 ```powershell
 git clone https://github.com/nanxfu/aigc-studio.git

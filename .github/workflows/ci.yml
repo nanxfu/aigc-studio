@@ -33,7 +33,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          # 从 .nvmrc 读取，和本地开发同一个来源；避免「本地 Node 26、CI Node 22」的行为分叉。
+          # 从 .nvmrc 读取，和本地开发统一使用 Node 26，避免本地与 CI 的行为分叉。
           node-version-file: '.nvmrc'
           cache: npm
 
