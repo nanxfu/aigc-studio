@@ -1578,13 +1578,18 @@
 
 .ofs-toast-feedback {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
+  border-radius: 14px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow: visible;
 }
 
 .ofs-toast-feedback-icon {
   display: inline-flex;
   flex: 0 0 auto;
+  margin-top: 2px;
   color: var(--ofs-ok);
 }
 
@@ -1594,8 +1599,7 @@
 
 .ofs-toast-feedback-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .ofs-toast-body {

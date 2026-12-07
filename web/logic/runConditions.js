@@ -27,7 +27,13 @@ export function runConditionsOf({ provider, preset, variantId = '', operation = 
     }
   }
   if (usesModel && preset && !(source === 'local-gpu' && result.downloaded) && !presetAvailableForProvider(preset, source)) {
-    return block('provider', 'studio.form.blockedProvider', '', { preset: model, provider: source, needed: presetProvidersOf(preset)[0] || 'kaggle' })
+    const neededList = presetProvidersOf(preset)
+    return block('provider', 'studio.form.blockedProvider', '', {
+      preset: model,
+      provider: source,
+      needed: neededList[0] || 'kaggle',
+      neededProviders: neededList.length > 0 ? neededList : ['kaggle'],
+    })
   }
   if ((operation === 'img2img' && !supportsImg2Img(preset))
     || (operation === 'inpaint' && !supportsInpaint(preset))) {
