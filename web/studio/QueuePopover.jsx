@@ -89,6 +89,7 @@ export function QueuePopover(props) {
     actions,
     guidance,
     dismissedKey = '',
+    onOpenLogs,
     onClose,
   } = props
   const presence = usePresence(open, 150)
@@ -246,7 +247,7 @@ export function QueuePopover(props) {
             queuePolicy={compute?.queue?.policy}
             failureDismissed={failureDismissed}
             transient={Boolean(compute?.status?.transient)}
-            onOpenLogs={ui?.openLogs}
+            onOpenLogs={onOpenLogs}
           />
           <QueueNotice t={t} notice={compute?.queueNotice} />
         </div>

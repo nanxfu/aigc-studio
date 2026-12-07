@@ -747,6 +747,7 @@ export function TopBar(props) {
                 actions={actions}
                 guidance={guidance}
                 dismissedKey={ui.dismissed}
+                onOpenLogs={ui.openLogs}
                 onClose={() => {
                   setQueueOpen(false)
                   queueBtnRef.current?.focus({ preventScroll: true })

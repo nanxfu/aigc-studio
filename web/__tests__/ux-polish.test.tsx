@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { typicalDurationOf } from '../logic/stats.js'
 import { CommandPalette } from '../studio/CommandPalette.jsx'
 import { Gallery } from '../studio/Gallery.jsx'
+import { QueuePopover } from '../studio/QueuePopover.jsx'
 import { Toast } from '../studio/Toast.jsx'
 import {
   clearAutosavedDraft,
@@ -224,5 +225,22 @@ describe('UX polish primitives', () => {
     })
     // 无样本算力返回 null，不捏造估时
     expect(typicalDurationOf(summary, { provider: 'salad', presetId: 'flux-dev', cold: true })).toBeNull()
+  })
+
+  it('renders QueuePopover open without ReferenceError and wires onOpenLogs', () => {
+    const onOpenLogs = vi.fn()
+    const { container } = render(
+      <QueuePopover
+        t={(k: string) => k}
+        open
+        compute={{ pendingJobs: [], retainedJobs: [], jobs: [], presets: [], sessionState: 'absent' }}
+        library={{ gallery: [] }}
+        actions={{}}
+        guidance={null}
+        onOpenLogs={onOpenLogs}
+        onClose={vi.fn()}
+      />,
+    )
+    expect(container.querySelector('.ofs-queue-popover')).not.toBeNull()
   })
 })
