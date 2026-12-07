@@ -1,9 +1,10 @@
 # 本地 git hooks（安装：npm run hooks:install；已随 npm install 的 prepare 自动安装）。
-# 目的：把 CI 里最常见的两类红灯前移到提交时——
+# 目的：把 CI 里最常见的红灯前移到本地——
 #   pre-commit：暂存文件上的 Biome / Ruff 行内风格（秒级）；
-#   pre-push  ：与 GitHub 同口径的离线门禁（lint + 依赖单一来源 + 同步检查 + contract），
-#               避免「push 完才发现 CI 红」的往返。
-# 完整门禁（client / host / worker / build:web）仍交给 CI，本地不强制跑满，防止慢到被绕过。
+#   pre-push  ：与 GitHub 同口径的完整并行离线门禁（npm run check：含 lint / lint:py /
+#               lint:deps / icons:check / 同步检查 / typecheck / contract / client / host /
+#               worker / build:web）以及 v* 发版 Tag 守卫，避免「push 完才发现 CI 红」。
+# 临时推 WIP 分支确实需要跳过时可用 `git push --no-verify`（不建议对 master 或 v* tag 使用）。
 pre-commit:
   parallel: true
   commands:
@@ -20,9 +21,7 @@ pre-commit:
 
 pre-push:
   commands:
-    fast:
-      run: npm run check:fast
-    deps:
-      run: npm run lint:deps
+    check:
+      run: npm run check
     release-tag:
       run: node tools/prepush-release-tag.mjs

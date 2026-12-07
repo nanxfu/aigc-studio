@@ -61,10 +61,12 @@ function buildTasks({ fast, serial }) {
 
   const fastTasks = [
     { id: 'lint', command: NODE, args: [BIN.biome, 'lint', '.'] },
+    { id: 'lint:py', command: PYTHON, args: ['-m', 'ruff', 'check', '.'] },
     { id: 'lint:deps', command: PYTHON, args: [join('tools', 'check-test-deps.py')] },
     { id: 'lint:electron', command: NODE, args: [join('tools', 'check-electron-require.mjs')] },
     { id: 'models:check', command: NODE, args: [join('tools', 'build-assets.mjs'), '--check'] },
     { id: 'lexicon:check', command: NODE, args: [join('tools', 'build-tag-lexicon.mjs'), '--check'] },
+    { id: 'icons:check', command: PYTHON, args: [join('tools', 'build-icons.py'), '--check'] },
     { id: 'contract:check:json', command: NODE, args: [join('tools', 'gen-contract-json.mjs'), '--check'] },
     { id: 'contract:check:protocol', command: NODE, args: [join('tools', 'gen-protocol.ts'), '--check'] },
     {

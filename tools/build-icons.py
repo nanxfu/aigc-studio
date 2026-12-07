@@ -416,6 +416,12 @@ def check() -> int:
 
 
 def main(argv: list[str]) -> int:
+    # Windows 的默认 stdout 编码可能是 cp1252（GitHub Actions 的 PowerShell 也一样），
+    # 直接 print 中文会抛 UnicodeEncodeError 让校验本身失败。
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
     if "--check" in argv:
         return check()
     if "--tray-data-url" in argv:
