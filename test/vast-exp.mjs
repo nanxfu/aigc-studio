@@ -14,7 +14,11 @@
  */
 
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
+import { unwrapInstance } from '../server/providers/vast-api.js'
 import {
   advanceLogOffset,
   buildIdempotentLaunchCommand,
@@ -27,11 +31,15 @@ import {
   evaluateBudgetGuard,
   evaluateIdleGuard,
   evaluateOomGuard,
+  filterAndRankOffers,
+  getApiKey,
   isPollutedIp,
   isRetryableSshFailure,
   isValidIpv4,
+  parseCacheKb,
   parseCliArgs,
   parseGpuMetrics,
+  readDotEnvKey,
   resolveVastHost,
   sanitizeJobId,
   summarizeLedger,
@@ -328,6 +336,20 @@ await check('parseGpuMetrics 与 evaluateIdleGuard 在宽限期后拦截持续 G
   })
   assert.equal(active.stop, false)
   assert.equal(active.idleSinceMs, null)
+
+  // 缓存盘或日志在推进时（正在下权重），即使 GPU 0% 也重置空转计时
+  const downloading = evaluateIdleGuard({
+    startedAtMs: 0,
+    gpuMetrics: { memUsedMb: 4, memTotalMb: 24564, utilPct: 0 },
+    prevIdleSinceMs: t1.idleSinceMs,
+    prevSamples: t1.samples,
+    warmupMin: 8,
+    maxIdleGpuMin: 10,
+    activityDetected: true,
+    nowMs: 22 * 60_000,
+  })
+  assert.equal(downloading.stop, false)
+  assert.equal(downloading.idleSinceMs, null)
 })
 
 await check('countOomHits 与 evaluateOomGuard 熔断 OOM/CUDA assert 死循环', () => {
@@ -390,6 +412,96 @@ await check('summarizeLedger 按实例聚合成本、耗时与 GPU 活跃占比'
   assert.equal(report.instances[0].gpuActiveRatio, 0.8)
   assert.equal(report.instances[1].gpuActiveRatio, 0.1)
   assert.equal(report.instances[1].stopReason, 'gpu_idle_abort')
+})
+
+await check('readDotEnvKey 与 getApiKey 支持从 .env 自动回退读取 VAST_API_KEY', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vast-exp-env-'))
+  try {
+    const envPath = join(dir, '.env')
+    writeFileSync(envPath, '# comment\nHF_TOKEN=hf_x\nVAST_API_KEY="vast_secret_123"\n', 'utf8')
+    assert.equal(readDotEnvKey(envPath, 'VAST_API_KEY'), 'vast_secret_123')
+    assert.equal(getApiKey({}, { env: {}, envPath }), 'vast_secret_123')
+    assert.equal(getApiKey({}, { env: { VAST_API_KEY: 'from_env' }, envPath }), 'from_env')
+    assert.equal(
+      getApiKey({ 'api-key': 'from_flag' }, { env: { VAST_API_KEY: 'from_env' }, envPath }),
+      'from_flag',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await check('filterAndRankOffers 过滤限流区与高价盘并按 host_id 去重', () => {
+  const ranked = filterAndRankOffers(
+    [
+      {
+        id: 1,
+        host_id: 10,
+        gpu_name: 'RTX 3090',
+        dph_total: 0.15,
+        inet_down: 2000,
+        gpu_ram: 24576,
+        disk_space: 80,
+        reliability2: 0.99,
+        geolocation: 'Beijing, CN',
+      },
+      {
+        id: 2,
+        host_id: 20,
+        gpu_name: 'RTX 3090',
+        dph_total: 0.25,
+        inet_down: 4000,
+        gpu_ram: 24576,
+        disk_space: 80,
+        reliability2: 0.995,
+        geolocation: 'Paris, FR',
+      },
+      {
+        id: 3,
+        host_id: 20,
+        gpu_name: 'RTX 3090',
+        dph_total: 0.26,
+        inet_down: 4000,
+        gpu_ram: 24576,
+        disk_space: 80,
+        reliability2: 0.995,
+        geolocation: 'Paris, FR',
+      },
+      {
+        id: 4,
+        host_id: 30,
+        gpu_name: 'RTX 3090',
+        dph_total: 0.22,
+        inet_down: 2500,
+        gpu_ram: 24576,
+        disk_space: 80,
+        reliability2: 0.985,
+        geolocation: 'Texas, US',
+      },
+    ],
+    { gpuNames: ['RTX 3090'], maxDph: 0.35, minInet: 1200, minVramGb: 23, minDiskGb: 60 },
+  )
+  assert.deepEqual(
+    ranked.map((x) => x.id),
+    [2, 4],
+  )
+})
+
+await check('parseCacheKb、hf_transfer 自动探测与 unwrapInstance 正确工作', () => {
+  assert.equal(parseCacheKb('1048576\t/workspace/hf-cache'), 1048576)
+  assert.equal(parseCacheKb('0'), 0)
+  assert.equal(parseCacheKb('bad'), null)
+
+  const wrapper = buildRemoteWrapperScript({
+    jobId: 'demo',
+    remoteDir: '/workspace/exp/demo',
+    entryName: 'run.sh',
+  })
+  assert.ok(wrapper.includes('HF_HUB_ENABLE_HF_TRANSFER=1'))
+  assert.equal(
+    unwrapInstance({ instances: { gpu_name: 'RTX 3090', dph_total: 0.27 } }).dph_total,
+    0.27,
+  )
 })
 
 summary()

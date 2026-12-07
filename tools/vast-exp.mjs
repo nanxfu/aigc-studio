@@ -30,7 +30,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { appendFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,6 +40,7 @@ import {
   instanceIdOf,
   instanceStateOf,
   sshInfoOf,
+  unwrapInstance,
   VAST_DEAD_STATES,
   VAST_RUNNING_STATES,
 } from '../server/providers/vast-api.js'
@@ -370,8 +371,17 @@ export function parseGpuMetrics(gpuLine) {
   return { memUsedMb, memTotalMb, utilPct }
 }
 
+/** 解析 `du -sk` 输出（KB 整数），失败返回 null。 */
+export function parseCacheKb(line) {
+  const match = /^(\d+)/.exec(String(line ?? '').trim())
+  if (!match) return null
+  const value = Number.parseInt(match[1], 10)
+  return Number.isFinite(value) && value >= 0 ? value : null
+}
+
 /**
  * GPU 空转看门狗：在冷启动/下载宽限期后，若 GPU 持续低于活跃阈值超过 maxIdleGpuMin 分钟，触发硬止损。
+ * 若传入 `activityDetected: true`（例如 HF 缓存盘持续增长或日志持续推进），视为正在下载/加载，重置空转计时。
  */
 export function evaluateIdleGuard({
   startedAtMs,
@@ -381,6 +391,7 @@ export function evaluateIdleGuard({
   warmupMin = 8,
   maxIdleGpuMin = 10,
   activeUtilThreshold = 5,
+  activityDetected = false,
   nowMs = Date.now(),
 }) {
   const samples = {
@@ -418,8 +429,8 @@ export function evaluateIdleGuard({
   }
 
   samples.idle++
-  // 下载/加载宽限期内只记采样不计入空转熔断计时
-  if (elapsedMin < warmupMin) {
+  // 下载/加载宽限期内，或检测到缓存/日志正在推进时，只记采样不计入空转熔断计时
+  if (elapsedMin < warmupMin || activityDetected) {
     return {
       stop: false,
       reason: '',
@@ -595,6 +606,11 @@ export function buildRemoteWrapperScript({
 set -uo pipefail
 mkdir -p ${shellQuote(remoteDir)} ${shellQuote(`${remoteDir}/artifacts`)} ${shellQuote(`${cacheRoot}/hub`)}
 ${envLines.join('\n')}
+if [ -z "\${HF_HUB_ENABLE_HF_TRANSFER:-}" ] && command -v python3 >/dev/null 2>&1; then
+  if python3 -c "import hf_transfer" >/dev/null 2>&1; then
+    export HF_HUB_ENABLE_HF_TRANSFER=1
+  fi
+fi
 
 STATE_FILE=${shellQuote(`${remoteDir}/state.json`)}
 LOCK_FILE=${shellQuote(lockFile)}
@@ -798,10 +814,195 @@ async function appendLedgerEntry(stateDir, entry) {
   await appendFile(ledgerFilePath(stateDir), `${line}\n`, 'utf8')
 }
 
-function getApiKey(flags) {
-  const key = String(flags['api-key'] ?? process.env.VAST_API_KEY ?? '').trim()
-  if (!key) throw new Error('缺少 Vast API Key：请设置环境变量 VAST_API_KEY 或传 --api-key')
+/** 从仓库 `.env` 文件读取单个键值（环境变量缺失时兜底，避免 PowerShell 手工拆包）。 */
+export function readDotEnvKey(envPath, key) {
+  if (!envPath || !existsSync(envPath)) return ''
+  try {
+    const text = readFileSync(envPath, 'utf8')
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim()
+      if (!line || line.startsWith('#')) continue
+      const idx = line.indexOf('=')
+      if (idx <= 0) continue
+      const k = line.slice(0, idx).trim()
+      if (k !== key) continue
+      let val = line.slice(idx + 1).trim()
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1)
+      }
+      return val.trim()
+    }
+  } catch {
+    return ''
+  }
+  return ''
+}
+
+export function getApiKey(
+  flags = {},
+  { env = process.env, envPath = resolve(process.cwd(), '.env') } = {},
+) {
+  const fromFlag = typeof flags['api-key'] === 'string' ? flags['api-key'].trim() : ''
+  const fromEnv = typeof env?.VAST_API_KEY === 'string' ? env.VAST_API_KEY.trim() : ''
+  const fromDotEnv = readDotEnvKey(envPath, 'VAST_API_KEY')
+  const key = fromFlag || fromEnv || fromDotEnv
+  if (!key)
+    throw new Error('缺少 Vast API Key：请设置环境变量 VAST_API_KEY、写入 .env 或传 --api-key')
   return key
+}
+
+/** 过滤并按“高可靠性 + 高下载带宽 + 低小时价”排序 offers，按 host_id 去重避免回退到同一台物理机。 */
+export function filterAndRankOffers(
+  offers,
+  {
+    gpuNames = [],
+    maxDph = 0.5,
+    minInet = 800,
+    minVramGb = 12,
+    minDiskGb = 40,
+    minReliability = 0.96,
+    excludeRegions = ['CN'],
+    maxDownCostPerGb = 0.01,
+  } = {},
+) {
+  const gpuSet = new Set(
+    (Array.isArray(gpuNames) ? gpuNames : [])
+      .map((s) => String(s).trim().toLowerCase())
+      .filter(Boolean),
+  )
+  const regionExcludes = (Array.isArray(excludeRegions) ? excludeRegions : [])
+    .map((s) => String(s).trim().toUpperCase())
+    .filter(Boolean)
+
+  const filtered = (Array.isArray(offers) ? offers : []).filter((offer) => {
+    if (!offer || typeof offer !== 'object') return false
+    if (offer.rentable === false || offer.rented === true) return false
+    const dph = Number(offer.dph_total)
+    const inet = Number(offer.inet_down)
+    const vramMb = Number(offer.gpu_ram)
+    const disk = Number(offer.disk_space)
+    const rel = Number(offer.reliability2 ?? offer.reliability ?? 0)
+    const downCost = Number(offer.inet_down_cost ?? 0)
+    if (!Number.isFinite(dph) || dph <= 0 || dph > maxDph) return false
+    if (!Number.isFinite(inet) || inet < minInet) return false
+    if (!Number.isFinite(vramMb) || vramMb < minVramGb * 1024 - 1024) return false
+    if (!Number.isFinite(disk) || disk < minDiskGb) return false
+    if (!Number.isFinite(rel) || rel < minReliability) return false
+    if (Number.isFinite(downCost) && downCost > maxDownCostPerGb) return false
+    if (
+      gpuSet.size > 0 &&
+      !gpuSet.has(
+        String(offer.gpu_name ?? '')
+          .trim()
+          .toLowerCase(),
+      )
+    ) {
+      return false
+    }
+    const loc = String(offer.geolocation ?? '').toUpperCase()
+    if (regionExcludes.some((code) => loc.includes(`, ${code}`) || loc === code)) {
+      return false
+    }
+    return true
+  })
+
+  filtered.sort((a, b) => {
+    const relDiff = Math.round(
+      (Number(b.reliability2 ?? b.reliability ?? 0) -
+        Number(a.reliability2 ?? a.reliability ?? 0)) *
+        100,
+    )
+    if (relDiff !== 0) return relDiff
+    const dphDiff = Number(a.dph_total) - Number(b.dph_total)
+    if (Math.abs(dphDiff) > 0.03) return dphDiff
+    return Number(b.inet_down ?? 0) - Number(a.inet_down ?? 0)
+  })
+
+  const deduped = []
+  const seenHosts = new Set()
+  for (const offer of filtered) {
+    const hostKey = offer.host_id != null ? String(offer.host_id) : `offer-${offer.id}`
+    if (seenHosts.has(hostKey)) continue
+    seenHosts.add(hostKey)
+    deduped.push(offer)
+  }
+  return deduped
+}
+
+function parseOfferOptions(flags) {
+  const gpuRaw = typeof flags.gpu === 'string' ? flags.gpu : ''
+  const gpuNames = gpuRaw
+    ? gpuRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : ['RTX 3090', 'RTX 4090']
+  const excludeRaw = flags['exclude-region']
+  const excludeRegions =
+    excludeRaw === ''
+      ? []
+      : typeof excludeRaw === 'string'
+        ? excludeRaw
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : ['CN']
+  return {
+    gpuNames,
+    maxDph: Number(flags['max-dph'] ?? 0.4),
+    minInet: Number(flags['min-inet'] ?? 1200),
+    minVramGb: Number(flags['min-vram'] ?? 23),
+    minDiskGb: Math.max(20, Number(flags.disk ?? 60)),
+    minReliability: Number(flags['min-rel'] ?? 0.98),
+    excludeRegions,
+  }
+}
+
+async function fetchOfferCandidates(api, apiKey, flags) {
+  const opts = parseOfferOptions(flags)
+  const query = {
+    verified: { eq: true },
+    rentable: { eq: true },
+    rented: { eq: false },
+    num_gpus: { eq: 1 },
+    gpu_ram: { gte: Math.max(12, opts.minVramGb) * 1024 - 1024 },
+    disk_space: { gte: opts.minDiskGb },
+    allocated_storage: opts.minDiskGb,
+    inet_down: { gte: opts.minInet },
+    dph_total: { lte: opts.maxDph },
+    cuda_max_good: { gte: 12.1 },
+    type: 'on-demand',
+    order: [['dph_total', 'asc']],
+    limit: 60,
+  }
+  if (opts.gpuNames.length > 0) {
+    query.gpu_name = { in: opts.gpuNames }
+  }
+  const res = await api.searchBundles({ body: query, apiKey })
+  return filterAndRankOffers(res?.offers, opts)
+}
+
+async function cmdOffers(api, apiKey, flags) {
+  const candidates = await fetchOfferCandidates(api, apiKey, flags)
+  const limit = Math.max(1, Number(flags.limit ?? 10))
+  console.log(
+    JSON.stringify(
+      candidates.slice(0, limit).map((o) => ({
+        id: o.id,
+        gpu: o.gpu_name,
+        dph: Number(Number(o.dph_total).toFixed(4)),
+        rel: Number(Number(o.reliability2 ?? o.reliability ?? 0).toFixed(3)),
+        inetMbps: Math.round(Number(o.inet_down ?? 0)),
+        diskGb: Math.round(Number(o.disk_space ?? 0)),
+        loc: o.geolocation ?? '',
+      })),
+      null,
+      2,
+    ),
+  )
 }
 
 export function parseCliArgs(argv) {
@@ -857,12 +1058,186 @@ async function cmdBalance(api, apiKey) {
   )
 }
 
+async function waitForSshReady(session, { timeoutSec = 180 } = {}) {
+  const deadline = Date.now() + Math.max(30, Number(timeoutSec) || 180) * 1000
+  let attempt = 0
+  let lastError = null
+  while (Date.now() < deadline) {
+    attempt++
+    try {
+      const res = await sshExec(session, 'echo READY', { timeoutMs: 20000, maxAttempts: 1 })
+      if (res.stdout.toString('utf8').includes('READY')) return true
+    } catch (err) {
+      lastError = err
+      const retryable =
+        Boolean(err?.retryable) ||
+        isRetryableSshFailure(err?.stderr ?? err?.message, err?.code ?? 1)
+      if (!retryable) throw err
+    }
+    const delayMs = Math.min(10000, 1500 + attempt * 1000)
+    await new Promise((r) => setTimeout(r, delayMs))
+  }
+  throw new Error(`SSH 在 ${timeoutSec}s 内未就绪：${lastError?.message ?? '连接关闭'}`)
+}
+
+async function provisionCandidate({ api, apiKey, flags, stateDir, jobId, candidate, startCredit }) {
+  const askId = Number(candidate.id)
+  const keyDir = join(stateDir, 'keys', jobId)
+  const key = await generateSshKey({ dir: keyDir, label: `vast-exp-${jobId}` })
+  const diskGb = Math.max(20, Number(flags.disk ?? 60))
+  const image = String(flags.image ?? 'pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime')
+  const maxBudgetUsd = Number(flags['max-budget'] ?? 1.5)
+  const maxMinutes = Number(flags['max-minutes'] ?? 60)
+  const warmupMin = Number(flags['warmup-min'] ?? 8)
+  const maxIdleGpuMin = Number(flags['max-idle-gpu-min'] ?? 10)
+  const maxOomHits = Number(flags['max-oom-hits'] ?? 5)
+
+  let created
+  try {
+    created = await api.createInstance({
+      askId,
+      apiKey,
+      body: {
+        client_id: 'me',
+        image,
+        disk: diskGb,
+        runtype: 'ssh',
+        ssh_key: key.publicKey,
+        label: `exp-${jobId}`.slice(0, 64),
+        env: {
+          HF_HOME: REMOTE_CACHE_ROOT,
+          HF_HUB_CACHE: `${REMOTE_CACHE_ROOT}/hub`,
+          AIGC_VIDEO_CACHE_DIR: REMOTE_CACHE_ROOT,
+          HF_XET_HIGH_PERFORMANCE: '1',
+        },
+      },
+    })
+  } catch (err) {
+    await removeSshKey(key.keyPath)
+    throw err
+  }
+  const instanceId = instanceIdOf(created)
+  if (!instanceId) {
+    await removeSshKey(key.keyPath)
+    throw new Error(`创建实例失败，未返回 instanceId: ${JSON.stringify(created).slice(0, 200)}`)
+  }
+
+  const session = {
+    jobId,
+    instanceId,
+    askId,
+    image,
+    diskGb,
+    keyPath: key.keyPath,
+    sshHost: '',
+    sshPort: 0,
+    resolvedIp: null,
+    gpuName: String(candidate.gpu_name ?? ''),
+    dphTotal: Number(candidate.dph_total ?? flags.dph ?? 0) || 0,
+    startCredit: Number.isFinite(Number(startCredit)) ? Number(startCredit) : null,
+    maxBudgetUsd,
+    maxMinutes,
+    warmupMin,
+    maxIdleGpuMin,
+    maxOomHits,
+    idleSinceMs: null,
+    gpuSamples: { active: 0, idle: 0 },
+    oomHits: 0,
+    lastCacheKb: 0,
+    stopReason: '',
+    startedAtMs: Date.now(),
+    logOffset: 0,
+    remoteDir: `${REMOTE_EXP_ROOT}/${jobId}`,
+  }
+  await saveSession(stateDir, jobId, session)
+
+  // 一旦拿到 instanceId，任何就绪阶段异常都必须立即销毁实例防孤儿空烧
+  try {
+    // 修复 A-E4：PUT /asks/ 里的 ssh_key 在部分主机上不会生效，建机后强制补 POST /instances/{id}/ssh/。
+    await api.attachSshKey({ id: instanceId, publicKey: key.publicKey, apiKey })
+
+    const deadline = Date.now() + Number(flags['boot-timeout-sec'] ?? 300) * 1000
+    while (Date.now() < deadline) {
+      const info = await api.getInstance({ id: instanceId, apiKey })
+      const st = instanceStateOf(info)
+      if (VAST_DEAD_STATES.includes(st)) {
+        throw new Error(`实例 ${instanceId} 启动失败，状态=${st}`)
+      }
+      const ssh = sshInfoOf(info)
+      if (VAST_RUNNING_STATES.includes(st) && ssh) {
+        const meta = unwrapInstance(info) ?? {}
+        session.sshHost = ssh.host
+        session.sshPort = ssh.port
+        session.gpuName = String(meta.gpu_name ?? session.gpuName ?? '')
+        session.dphTotal = Number(meta.dph_total ?? session.dphTotal) || session.dphTotal
+        const dns = await resolveVastHost(ssh.host)
+        session.resolvedIp = dns.resolvedIp
+        await saveSession(stateDir, jobId, session)
+
+        // 把容器内 sshd 启动等待也收口到 provision，失败立刻销毁并支持自动切换下一台候选机
+        await waitForSshReady(session, { timeoutSec: Number(flags['ssh-timeout-sec'] ?? 180) })
+
+        await appendLedgerEntry(stateDir, {
+          event: 'provision',
+          jobId,
+          instanceId,
+          gpu: session.gpuName,
+          dphTotal: session.dphTotal,
+          elapsedMinutes: 0,
+          estimatedUsd: 0,
+          gpuActiveSamples: 0,
+          gpuIdleSamples: 0,
+        })
+        console.log(
+          JSON.stringify(
+            {
+              ok: true,
+              instanceId,
+              askId,
+              gpu: session.gpuName,
+              dphTotal: session.dphTotal,
+              sshHost: ssh.host,
+              resolvedIp: dns.resolvedIp,
+              sshPort: ssh.port,
+              dnsSource: dns.source,
+            },
+            null,
+            2,
+          ),
+        )
+        return session
+      }
+      await new Promise((r) => setTimeout(r, 5000))
+    }
+    throw new Error(`等待实例 ${instanceId} 就绪超时`)
+  } catch (err) {
+    console.error(`[vast-exp] 实例 ${instanceId} 就绪失败，立即销毁防空烧：${err.message}`)
+    await api.destroyInstance({ id: instanceId, apiKey }).catch(() => {})
+    await removeSshKey(key.keyPath).catch(() => {})
+    const failBudget = evaluateBudgetGuard({
+      startedAtMs: session.startedAtMs,
+      dphTotal: session.dphTotal,
+      maxBudgetUsd: 0,
+      maxMinutes: 0,
+    })
+    await appendLedgerEntry(stateDir, {
+      event: 'destroy',
+      jobId,
+      instanceId,
+      gpu: session.gpuName ?? '',
+      dphTotal: session.dphTotal,
+      elapsedMinutes: failBudget.elapsedMinutes,
+      estimatedUsd: failBudget.estimatedUsd,
+      gpuActiveSamples: 0,
+      gpuIdleSamples: 0,
+      stopReason: 'provision_failed',
+    }).catch(() => {})
+    throw err
+  }
+}
+
 async function cmdProvision(api, apiKey, flags, stateDir) {
   const jobId = sanitizeJobId(flags.job)
-  const askId = Number(flags['ask-id'])
-  if (!Number.isFinite(askId) || askId <= 0)
-    throw new Error('provision 需要有效的 --ask-id <offerId>')
-
   const minBalanceUsd = Number(flags['min-balance'] ?? 0.2)
   const user = await api.getCurrentUser({ apiKey })
   const balanceCheck = checkBalanceGuard(user, { minBalanceUsd })
@@ -875,117 +1250,42 @@ async function cmdProvision(api, apiKey, flags, stateDir) {
   })
   if (!concurrencyCheck.ok) throw new Error(concurrencyCheck.reason)
 
-  const keyDir = join(stateDir, 'keys', jobId)
-  const key = await generateSshKey({ dir: keyDir, label: `vast-exp-${jobId}` })
-  const diskGb = Math.max(20, Number(flags.disk ?? 60))
-  const image = String(flags.image ?? 'pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime')
-  const maxBudgetUsd = Number(flags['max-budget'] ?? 1.5)
-  const maxMinutes = Number(flags['max-minutes'] ?? 60)
-  const warmupMin = Number(flags['warmup-min'] ?? 8)
-  const maxIdleGpuMin = Number(flags['max-idle-gpu-min'] ?? 10)
-  const maxOomHits = Number(flags['max-oom-hits'] ?? 5)
-
-  const created = await api.createInstance({
-    askId,
-    apiKey,
-    body: {
-      client_id: 'me',
-      image,
-      disk: diskGb,
-      runtype: 'ssh',
-      ssh_key: key.publicKey,
-      label: `exp-${jobId}`.slice(0, 64),
-      env: {
-        HF_HOME: REMOTE_CACHE_ROOT,
-        HF_HUB_CACHE: `${REMOTE_CACHE_ROOT}/hub`,
-        AIGC_VIDEO_CACHE_DIR: REMOTE_CACHE_ROOT,
-        HF_XET_HIGH_PERFORMANCE: '1',
-      },
-    },
-  })
-  const instanceId = instanceIdOf(created)
-  if (!instanceId) {
-    await removeSshKey(key.keyPath)
-    throw new Error(`创建实例失败，未返回 instanceId: ${JSON.stringify(created).slice(0, 200)}`)
-  }
-
-  // 修复 A-E4：PUT /asks/ 里的 ssh_key 在部分主机上不会生效，建机后强制补 POST /instances/{id}/ssh/。
-  await api.attachSshKey({ id: instanceId, publicKey: key.publicKey, apiKey })
-
-  const session = {
-    jobId,
-    instanceId,
-    askId,
-    image,
-    diskGb,
-    keyPath: key.keyPath,
-    sshHost: '',
-    sshPort: 0,
-    resolvedIp: null,
-    gpuName: '',
-    dphTotal: Number(flags.dph ?? 0),
-    maxBudgetUsd,
-    maxMinutes,
-    warmupMin,
-    maxIdleGpuMin,
-    maxOomHits,
-    idleSinceMs: null,
-    gpuSamples: { active: 0, idle: 0 },
-    oomHits: 0,
-    stopReason: '',
-    startedAtMs: Date.now(),
-    logOffset: 0,
-    remoteDir: `${REMOTE_EXP_ROOT}/${jobId}`,
-  }
-  await saveSession(stateDir, jobId, session)
-
-  // 等待实例进入 running 并拿到 SSH 端口
-  const deadline = Date.now() + Number(flags['boot-timeout-sec'] ?? 300) * 1000
-  while (Date.now() < deadline) {
-    const info = await api.getInstance({ id: instanceId, apiKey })
-    const st = instanceStateOf(info)
-    if (VAST_DEAD_STATES.includes(st)) {
-      throw new Error(`实例 ${instanceId} 启动失败，状态=${st}`)
+  const explicitAskId = Number(flags['ask-id'])
+  let candidates
+  if (Number.isFinite(explicitAskId) && explicitAskId > 0) {
+    candidates = [{ id: explicitAskId, gpu_name: '', dph_total: Number(flags.dph ?? 0) }]
+  } else {
+    const maxCandidates = Math.max(1, Number(flags['max-candidates'] ?? 3))
+    const ranked = await fetchOfferCandidates(api, apiKey, flags)
+    if (ranked.length === 0) {
+      throw new Error('未找到符合条件（--gpu / --max-dph / --min-inet / --disk）的 Vast 库存')
     }
-    const ssh = sshInfoOf(info)
-    if (VAST_RUNNING_STATES.includes(st) && ssh) {
-      session.sshHost = ssh.host
-      session.sshPort = ssh.port
-      session.gpuName = String(info?.gpu_name ?? '')
-      session.dphTotal = Number(info?.dph_total ?? session.dphTotal) || session.dphTotal
-      const dns = await resolveVastHost(ssh.host)
-      session.resolvedIp = dns.resolvedIp
-      await saveSession(stateDir, jobId, session)
-      await appendLedgerEntry(stateDir, {
-        event: 'provision',
+    candidates = ranked.slice(0, maxCandidates)
+  }
+
+  let lastError = null
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i]
+    try {
+      return await provisionCandidate({
+        api,
+        apiKey,
+        flags,
+        stateDir,
         jobId,
-        instanceId,
-        gpu: session.gpuName,
-        dphTotal: session.dphTotal,
-        elapsedMinutes: 0,
-        estimatedUsd: 0,
-        gpuActiveSamples: 0,
-        gpuIdleSamples: 0,
+        candidate,
+        startCredit: user?.credit,
       })
-      console.log(
-        JSON.stringify(
-          {
-            ok: true,
-            instanceId,
-            sshHost: ssh.host,
-            resolvedIp: dns.resolvedIp,
-            sshPort: ssh.port,
-            dnsSource: dns.source,
-          },
-          null,
-          2,
-        ),
-      )
-      return session
+    } catch (err) {
+      lastError = err
+      if (i + 1 < candidates.length) {
+        console.error(
+          `[vast-exp] 候选 ${candidate.id}（${candidate.gpu_name || 'GPU'}）失败，尝试下一台（${i + 2}/${candidates.length}）：${err.message}`,
+        )
+      }
     }
-    await new Promise((r) => setTimeout(r, 5000))
   }
-  throw new Error(`等待实例 ${instanceId} 就绪超时`)
+  throw lastError ?? new Error('建机失败')
 }
 
 async function cmdSubmit(flags, stateDir) {
@@ -1057,6 +1357,8 @@ async function cmdStatus(flags, stateDir) {
     `cat ${shellQuote(`${session.remoteDir}/state.json`)} 2>/dev/null || echo "{}"`,
     `echo "__GPU__"`,
     `nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader 2>/dev/null || echo "no-gpu"`,
+    `echo "__CACHE__"`,
+    `du -sk ${shellQuote(REMOTE_CACHE_ROOT)} 2>/dev/null | cut -f1 || echo "0"`,
     `echo "__LOG__"`,
     `tail -c +${offset + 1} ${shellQuote(`${session.remoteDir}/stdout.log`)} 2>/dev/null || true`,
   ].join('; ')
@@ -1064,14 +1366,17 @@ async function cmdStatus(flags, stateDir) {
   const { stdout } = await sshExec(session, probeCmd)
   const markerState = Buffer.from('__STATE__\n')
   const markerGpu = Buffer.from('__GPU__\n')
+  const markerCache = Buffer.from('__CACHE__\n')
   const markerLog = Buffer.from('__LOG__\n')
 
   const idxState = stdout.indexOf(markerState)
   const idxGpu = stdout.indexOf(markerGpu)
+  const idxCache = stdout.indexOf(markerCache)
   const idxLog = stdout.indexOf(markerLog)
 
   let stateJson = {}
   let gpuLine = ''
+  let cacheLine = ''
   let logChunk = Buffer.alloc(0)
   if (idxState >= 0 && idxGpu > idxState) {
     const rawState = stdout
@@ -1084,9 +1389,20 @@ async function cmdStatus(flags, stateDir) {
       stateJson = { raw: rawState }
     }
   }
-  if (idxGpu >= 0 && idxLog > idxGpu) {
+  if (idxGpu >= 0 && idxCache > idxGpu) {
+    gpuLine = stdout
+      .subarray(idxGpu + markerGpu.length, idxCache)
+      .toString('utf8')
+      .trim()
+  } else if (idxGpu >= 0 && idxLog > idxGpu) {
     gpuLine = stdout
       .subarray(idxGpu + markerGpu.length, idxLog)
+      .toString('utf8')
+      .trim()
+  }
+  if (idxCache >= 0 && idxLog > idxCache) {
+    cacheLine = stdout
+      .subarray(idxCache + markerCache.length, idxLog)
       .toString('utf8')
       .trim()
   }
@@ -1097,6 +1413,11 @@ async function cmdStatus(flags, stateDir) {
   const delta = advanceLogOffset(offset, logChunk)
   session.logOffset = delta.nextOffset
 
+  const cacheKb = parseCacheKb(cacheLine)
+  const prevCacheKb = Math.max(0, Number(session.lastCacheKb) || 0)
+  const cacheGrowing = cacheKb !== null && cacheKb > prevCacheKb
+  if (cacheKb !== null) session.lastCacheKb = cacheKb
+
   const gpuMetrics = parseGpuMetrics(gpuLine)
   const idleGuard = evaluateIdleGuard({
     startedAtMs: session.startedAtMs,
@@ -1105,6 +1426,7 @@ async function cmdStatus(flags, stateDir) {
     prevSamples: session.gpuSamples ?? { active: 0, idle: 0 },
     warmupMin: session.warmupMin ?? 8,
     maxIdleGpuMin: session.maxIdleGpuMin ?? 10,
+    activityDetected: cacheGrowing || delta.bytesRead > 0,
   })
   session.idleSinceMs = idleGuard.idleSinceMs
   session.gpuSamples = idleGuard.samples
@@ -1197,6 +1519,14 @@ async function cmdDestroy(api, apiKey, flags, stateDir) {
   }
   await api.destroyInstance({ id: session.instanceId, apiKey })
   await removeSshKey(session.keyPath)
+  let actualChargedUsd = null
+  if (Number.isFinite(Number(session.startCredit))) {
+    const endUser = await api.getCurrentUser({ apiKey }).catch(() => null)
+    const endCredit = Number(endUser?.credit)
+    if (Number.isFinite(endCredit)) {
+      actualChargedUsd = Math.max(0, Number((Number(session.startCredit) - endCredit).toFixed(4)))
+    }
+  }
   const finalBudget = evaluateBudgetGuard({
     startedAtMs: session.startedAtMs,
     dphTotal: session.dphTotal,
@@ -1211,6 +1541,7 @@ async function cmdDestroy(api, apiKey, flags, stateDir) {
     dphTotal: session.dphTotal,
     elapsedMinutes: finalBudget.elapsedMinutes,
     estimatedUsd: finalBudget.estimatedUsd,
+    actualChargedUsd,
     gpuActiveSamples: session.gpuSamples?.active ?? 0,
     gpuIdleSamples: session.gpuSamples?.idle ?? 0,
     stopReason: session.stopReason || flags.reason || 'completed',
@@ -1223,6 +1554,7 @@ async function cmdDestroy(api, apiKey, flags, stateDir) {
         destroyedInstanceId: session.instanceId,
         elapsedMinutes: finalBudget.elapsedMinutes,
         estimatedUsd: finalBudget.estimatedUsd,
+        actualChargedUsd,
       },
       null,
       2,
@@ -1271,15 +1603,16 @@ async function main(argv = process.argv.slice(2)) {
   if (command === 'help' || command === '--help' || command === '-h') {
     console.log(
       [
-        '用法: node tools/vast-exp.mjs <balance|provision|submit|status|pull|kill|destroy|run|report> [options]',
-        '  balance   查询账户余额与当前活跃实例',
-        '  provision --job <id> --ask-id <offerId> [--image ...] [--disk 60] [--max-budget 1.5] [--max-minutes 60] [--max-idle-gpu-min 10] [--max-oom-hits 5] [--allow-concurrent]',
+        '用法: node tools/vast-exp.mjs <balance|offers|provision|submit|status|pull|kill|destroy|run|report> [options]',
+        '  balance   查询账户余额与当前活跃实例（支持自动读取 .env 中 VAST_API_KEY）',
+        '  offers    [--gpu "RTX 3090,RTX 4090"] [--max-dph 0.4] [--min-inet 1200] [--min-vram 23] [--disk 60] [--exclude-region CN]',
+        '  provision --job <id> [--ask-id <offerId> | --gpu ... --max-dph ...] [--image ...] [--disk 60] [--max-budget 1.5] [--max-minutes 60] [--max-idle-gpu-min 10] [--max-oom-hits 5] [--allow-concurrent]',
         '  submit    --job <id> --script <file> [--args-file <json>] [--upload <file> ...] [--env K=V ...]',
         '  status    --job <id>',
         '  pull      --job <id> --out <dir>',
         '  kill      --job <id>',
         '  destroy   --job <id> [--out <dir>] [--skip-pull]',
-        '  run       一站式实例即焚（provision → submit → status 轮询与空转/OOM/预算止损 → pull → destroy）',
+        '  run       一站式实例即焚（provision 含 SSH 就绪与失败兜底销毁 → submit → status 轮询与止损 → pull → destroy）',
         '  report    汇总本地成本与 GPU 利用率账本（.tmp/vast-exp/ledger.jsonl）',
         '',
         '模式选择（冷启动盈亏平衡）：',
@@ -1294,6 +1627,8 @@ async function main(argv = process.argv.slice(2)) {
   const api = createVastApi()
   if (command === 'balance') {
     await cmdBalance(api, getApiKey(flags))
+  } else if (command === 'offers') {
+    await cmdOffers(api, getApiKey(flags), flags)
   } else if (command === 'provision') {
     await cmdProvision(api, getApiKey(flags), flags, stateDir)
   } else if (command === 'submit') {

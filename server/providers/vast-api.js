@@ -61,7 +61,9 @@ export function buildVastCreateBody({
 } = {}) {
   const diskGb = Math.max(
     10,
-    Math.ceil(Number(workload?.diskGb) > 0 ? Number(workload.diskGb) : Number(offer?.disk_space) || 50),
+    Math.ceil(
+      Number(workload?.diskGb) > 0 ? Number(workload.diskGb) : Number(offer?.disk_space) || 50,
+    ),
   )
   return {
     client_id: 'me',
@@ -74,7 +76,9 @@ export function buildVastCreateBody({
     ssh_key: String(publicKey ?? '').trim(),
     label: String(label ?? 'aigc-studio').slice(0, 64),
     env: Object.fromEntries(
-      Object.entries(env ?? {}).filter(([, value]) => typeof value === 'string' && value.length > 0),
+      Object.entries(env ?? {}).filter(
+        ([, value]) => typeof value === 'string' && value.length > 0,
+      ),
     ),
   }
 }
@@ -84,11 +88,11 @@ function vastErrorOf(status, text, method, pathname) {
   let detail = ''
   try {
     const parsed = JSON.parse(text)
-    detail = String(
-      parsed?.msg ?? parsed?.error ?? parsed?.message ?? parsed?.detail ?? '',
-    ).trim()
+    detail = String(parsed?.msg ?? parsed?.error ?? parsed?.message ?? parsed?.detail ?? '').trim()
   } catch {
-    detail = String(text ?? '').trim().slice(0, 300)
+    detail = String(text ?? '')
+      .trim()
+      .slice(0, 300)
   }
   const suffix = detail ? `：${detail.slice(0, 400)}` : ''
   let code = 'push_failed'
@@ -168,9 +172,13 @@ export function createVastApi({
       })
     } catch (error) {
       if (signal?.aborted) throw error
-      throw new ProviderError('worker_unreachable', `无法连接 Vast API：${error?.message ?? error}`, {
-        cause: error,
-      })
+      throw new ProviderError(
+        'worker_unreachable',
+        `无法连接 Vast API：${error?.message ?? error}`,
+        {
+          cause: error,
+        },
+      )
     }
     if (allow404 && result.status === 404) return null
     if (!result.ok) throw vastErrorOf(result.status, result.text, method, pathname)
@@ -180,7 +188,12 @@ export function createVastApi({
   return {
     /** 实例详情；404 返回 null（已被销毁 / 不存在）。 */
     getInstance({ id, apiKey, signal }) {
-      return request({ pathname: `/instances/${encodeURIComponent(String(id))}/`, apiKey, signal, allow404: true })
+      return request({
+        pathname: `/instances/${encodeURIComponent(String(id))}/`,
+        apiKey,
+        signal,
+        allow404: true,
+      })
     },
 
     /** 以 offer 创建实例。 */
@@ -221,6 +234,17 @@ export function createVastApi({
       })
     },
 
+    /** 查询当前在租库存 offers（POST /bundles/）。 */
+    searchBundles({ body, apiKey, signal }) {
+      return request({
+        method: 'POST',
+        pathname: '/bundles/',
+        apiKey,
+        body,
+        signal,
+      })
+    },
+
     /** 当前账户活跃实例（排障 / 只读探测；Vast 已将列表接口迁移至 /api/v1/instances/）。 */
     listInstances({ apiKey, signal }) {
       return request({ pathname: '/instances/', apiKey, signal, useV1: true })
@@ -231,17 +255,18 @@ export function createVastApi({
 /** 从 PUT /asks 响应里取实例 id（不同版本返回字段形状略有差异）。 */
 export function instanceIdOf(payload) {
   const candidate =
-    payload?.new_contract ??
-    payload?.instance_id ??
-    payload?.id ??
-    payload?.instance?.id ??
-    null
+    payload?.new_contract ?? payload?.instance_id ?? payload?.id ?? payload?.instance?.id ?? null
   const number = Number(candidate)
   return Number.isFinite(number) && number > 0 ? Math.trunc(number) : null
 }
 
-function unwrapInstance(payload) {
-  if (payload?.instances && typeof payload.instances === 'object' && !Array.isArray(payload.instances)) {
+/** 从 GET /instances/{id}/ 响应中解包实例对象（兼容外层 `{ instances: {...} }` 包装）。 */
+export function unwrapInstance(payload) {
+  if (
+    payload?.instances &&
+    typeof payload.instances === 'object' &&
+    !Array.isArray(payload.instances)
+  ) {
     return payload.instances
   }
   if (payload?.instance && typeof payload.instance === 'object') {
