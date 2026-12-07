@@ -35,7 +35,8 @@ const LEXICON_PATH = join(ROOT, 'shared/data/tag-lexicon.v1.json')
 
 function parseArgs(argv) {
   const args = {
-    profile: 'multilingual-e5-small',
+    profile: 'qwen3-embedding-0.6b',
+    dims: 0,
     dataDir: process.env.AIGC_STUDIO_DATA_DIR || join(ROOT, '.cache'),
     limit: 0,
     selfTest: false,
@@ -44,6 +45,7 @@ function parseArgs(argv) {
     const a = argv[i]
     if (a === '--self-test') args.selfTest = true
     else if (a === '--profile' && argv[i + 1]) args.profile = argv[++i]
+    else if (a === '--dims' && argv[i + 1]) args.dims = Number(argv[++i]) || 0
     else if (a === '--data-dir' && argv[i + 1]) args.dataDir = argv[++i]
     else if (a === '--limit' && argv[i + 1]) args.limit = Number(argv[++i]) || 0
   }
@@ -71,6 +73,24 @@ function runSelfTest() {
   const hits = searchVectorIndex(parsed, v0, { limit: 2, minScore: 0.5 })
   if (hits.length !== 2 || hits[0].rowIndex !== 0 || hits[1].rowIndex !== 2) {
     throw new Error(`self-test failed: unexpected hits ${JSON.stringify(hits)}`)
+  }
+  // 验证 BPE tokenizer + last_token pooling + MRL 维度裁剪
+  const bpeTok = loadTokenizerFromJson({
+    model: {
+      type: 'BPE',
+      vocab: { a: 1, b: 2, ab: 3, '<|endoftext|>': 4, '<unk>': 0 },
+      merges: [['a', 'b']],
+    },
+    pre_tokenizer: { type: 'ByteLevel' },
+  })
+  const encoded = bpeTok.encode('ab')
+  if (encoded.inputIds[0] !== 3 || encoded.inputIds[encoded.inputIds.length - 1] !== 4) {
+    throw new Error(`self-test failed: unexpected BPE ids ${JSON.stringify(encoded.inputIds)}`)
+  }
+  const hidden = new Float32Array([0, 0, 0, 0, 3, 4, 99, 99])
+  const pooled = poolHiddenState(hidden, 2, 4, [1, 1], 'last_token', 2)
+  if (pooled.length !== 2 || Math.abs(pooled[0] - 0.6) > 1e-4 || Math.abs(pooled[1] - 0.8) > 1e-4) {
+    throw new Error(`self-test failed: unexpected MRL last_token pool ${JSON.stringify([...pooled])}`)
   }
   console.log('build-tag-vectors self-test OK')
 }
@@ -109,7 +129,8 @@ async function main() {
     executionProviders: ['wasm'],
   })
 
-  const flat = new Int8Array(rows.length * profile.dims)
+  const targetDims = args.dims > 0 ? Math.min(args.dims, profile.nativeDims || profile.dims) : profile.dims
+  const flat = new Int8Array(rows.length * targetDims)
   const startedAt = Date.now()
   try {
     for (let i = 0; i < rows.length; i += 1) {
@@ -129,14 +150,19 @@ async function main() {
       }
       const out = await session.run(feeds)
       const hidden = out.last_hidden_state || Object.values(out)[0]
+      const hiddenDims =
+        seqLen > 0 && hidden.data?.length
+          ? Math.floor(hidden.data.length / seqLen)
+          : profile.nativeDims || profile.dims
       const vec = poolHiddenState(
         hidden.data,
         seqLen,
-        profile.dims,
+        hiddenDims,
         attentionMask,
         profile.pooling,
+        targetDims,
       )
-      flat.set(quantizeInt8(vec), i * profile.dims)
+      flat.set(quantizeInt8(vec), i * targetDims)
       if ((i + 1) % 2000 === 0 || i + 1 === rows.length) {
         console.log(
           `encoded ${i + 1}/${rows.length} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`,
@@ -148,7 +174,7 @@ async function main() {
   }
 
   await mkdir(outDir, { recursive: true })
-  const bin = serializeVectorIndex({ dims: profile.dims, vectors: flat, count: rows.length })
+  const bin = serializeVectorIndex({ dims: targetDims, vectors: flat, count: rows.length })
   const binPath = join(outDir, 'tag-vectors.v1.bin')
   const metaPath = join(outDir, 'tag-vectors.meta.json')
   await writeFile(binPath, bin)
@@ -159,7 +185,7 @@ async function main() {
         version: 1,
         profile: profile.id,
         modelId: profile.repo,
-        dims: profile.dims,
+        dims: targetDims,
         pooling: profile.pooling,
         count: rows.length,
         partial: args.limit > 0 && args.limit < allRows.length,
@@ -171,7 +197,7 @@ async function main() {
     )}\n`,
     'utf8',
   )
-  console.log(`WROTE ${binPath} count=${rows.length} bytes=${bin.byteLength}`)
+  console.log(`WROTE ${binPath} count=${rows.length} dims=${targetDims} bytes=${bin.byteLength}`)
 }
 
 main().catch((error) => {

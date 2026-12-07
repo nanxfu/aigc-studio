@@ -444,6 +444,92 @@ await check('createVastApi：attachSshKey 走 POST /instances/{id}/ssh/，getCur
   assert.equal(seen[1].url, 'https://vast.example/api/v0/users/current/')
 })
 
+await check('加固 1：DoH 解析过滤污染 IP 并在 openSshTunnel 注入 HostKeyAlias', async () => {
+  const { isPollutedIp, openSshTunnel, resolveHostViaDoh } = await import('../server/providers/vast-ssh.js')
+  assert.equal(isPollutedIp('31.13.70.1'), true)
+  assert.equal(isPollutedIp('192.168.1.5'), true)
+  assert.equal(isPollutedIp('13.216.244.18'), false)
+
+  const resolved = await resolveHostViaDoh('ssh3.vast.ai', {
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        Answer: [
+          { type: 1, data: '31.13.70.1' },
+          { type: 1, data: '13.216.244.18' },
+        ],
+      }),
+    }),
+  })
+  assert.equal(resolved?.ip, '13.216.244.18')
+
+  let spawnedArgs = []
+  const handle = openSshTunnel({
+    keyPath: join(tmpdir(), 'fake-key', 'id_ed25519'),
+    host: 'ssh3.vast.ai',
+    resolvedHost: '13.216.244.18',
+    port: 11688,
+    localPort: 18765,
+    spawnImpl: (_cmd, args) => {
+      spawnedArgs = args
+      return { pid: 99, exitCode: null, once() {}, kill() {} }
+    },
+  })
+  assert.ok(spawnedArgs.includes('HostKeyAlias=ssh3.vast.ai'))
+  assert.equal(spawnedArgs[spawnedArgs.length - 1], 'root@13.216.244.18')
+  handle.close()
+})
+
+await check('加固 2 & 3：running 后补绑公钥 + 启动失败自动拉黑主机无缝切下一台候选机', async () => {
+  const dir = await makeDir('vast-hardening-')
+  const ctx = workspaceContext(dir)
+  const api = createFakeApi()
+  const tunnelCalls = []
+  const fakeSsh = {
+    async pickPort() {
+      return 19876
+    },
+    async generateKey() {
+      return { keyPath: join(dir, 'id_ed25519'), publicKey: 'ssh-ed25519 AAAA hardening-test', dir }
+    },
+    async removeKey() {},
+    async resolveHost(host) {
+      return { ip: '13.216.244.18', source: 'https://1.1.1.1/dns-query', host }
+    },
+    openTunnel(input) {
+      tunnelCalls.push(input)
+      return { alive: () => true, detail: () => '', close() {}, localPort: input.localPort }
+    },
+  }
+  const offers = [
+    makeOffer({ id: 8101, host_id: 601, dph_total: 0.35 }),
+    makeOffer({ id: 8102, host_id: 602, dph_total: 0.38 }),
+  ]
+  const provider = vastProvider({ ctx, api, ssh: fakeSsh, offers })
+
+  const { handle } = await provider.provision({ isCurrent: () => true, signal: new AbortController().signal })
+  const firstId = handle.instanceId
+  assert.equal(api.calls.attachSshKey.length, 1)
+
+  // 首台主机突然进入 failed：pollEndpoint 应自动销毁它、拉黑 host 601 并无缝切到第二台候选机
+  api.states.set(firstId, { actual_status: 'failed', ssh_host: 'ssh1.vast.ai', ssh_port: 10022 })
+  const failoverPoll = await provider.pollEndpoint({ signal: new AbortController().signal }, handle)
+  assert.equal(failoverPoll, null)
+  assert.notEqual(handle.instanceId, firstId)
+  assert.ok(api.calls.destroy.includes(firstId))
+
+  // 第二台主机进入 running：应自动再补绑一次公钥并通过 DoH IP 建立隧道
+  const secondId = handle.instanceId
+  api.states.set(secondId, { actual_status: 'running', ssh_host: 'ssh2.vast.ai', ssh_port: 20022 })
+  const readyPoll = await provider.pollEndpoint({ signal: new AbortController().signal }, handle)
+  assert.equal(readyPoll?.endpointUrl, 'http://127.0.0.1:19876')
+  // 共 3 次 attachSshKey：首台 create(1) + 换机 create(2) + running 后补绑(3)
+  assert.equal(api.calls.attachSshKey.length, 3)
+  assert.equal(tunnelCalls[0].resolvedHost, '13.216.244.18')
+
+  await provider.teardown({}, handle, { reason: 'test_done' })
+})
+
 for (const dir of tempDirs) {
   await rm(dir, { recursive: true, force: true }).catch(() => {})
 }

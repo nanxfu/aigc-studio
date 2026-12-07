@@ -41,6 +41,9 @@ import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
 import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
 import { Mesh3DStage } from './stage/Mesh3DStage.jsx'
 import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
+import { evaluateOutputPrompt, fetchOutputAttribution } from '../api/resources.js'
+import { useAttributionStore } from './editor/attributionStore.ts'
+import { AttributionOverlay } from './stage/AttributionOverlay.jsx'
 import { ShotStrip } from './stage/ShotStrip.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
 
@@ -202,12 +205,33 @@ export function Stage(props) {
     aliveRef.current = false
   }, [])
   const { activeJob } = compute
-  // 舞台胶囊只保留「还在动 + 第 N/M 张」：阶段名与已等待由顶部生图流水线负责，不重复说两遍。
-  const progressText = activeJob
-    ? (['loading', 'remote-queued', 'finalizing'].includes(activeJob.stageCode)
-        ? jobProgressText(t, activeJob, compute.sessionState)
-        : jobCountText(t, activeJob))
+  const pendingJobs = Array.isArray(compute.pendingJobs)
+    ? compute.pendingJobs
+    : (activeJob ? [activeJob] : [])
+  const draftCard = library.newDraftCard && typeof library.newDraftCard === 'object' ? library.newDraftCard : {}
+  const focusedJobId = library.workspaceMode === 'new_draft' && typeof library.newDraftJobId === 'string'
+    ? library.newDraftJobId.trim()
     : ''
+  const focusedPendingJob = focusedJobId
+    ? (pendingJobs.find((job) => job && job.id === focusedJobId) || null)
+    : null
+  // 舞台焦点任务隔离：
+  // 1. 已选定某个新建队列任务（focusedJobId）时，舞台只追踪该任务，绝不串台显示别的 running 任务（如重绘预览）；
+  // 2. 显式停留在「+ 新建创作」（draftCard.explicit 且无 focusedJobId）时，展示新画布本身而不被后台任务劫持；
+  // 3. 初始未显式切新建、也未绑定任务时，回退到全局 activeJob。
+  const stageJob = focusedJobId
+    ? focusedPendingJob
+    : (draftCard.explicit === true ? null : activeJob)
+  const jobProgressLabel = (targetJob) => (
+    targetJob
+      ? (['loading', 'remote-queued', 'finalizing'].includes(targetJob.stageCode)
+          ? jobProgressText(t, targetJob, compute.sessionState)
+          : jobCountText(t, targetJob))
+      : ''
+  )
+  // 舞台胶囊只保留「还在动 + 第 N/M 张」：阶段名与已等待由顶部生图流水线负责，不重复说两遍。
+  const progressText = jobProgressLabel(activeJob)
+  const stageProgressText = jobProgressLabel(stageJob)
   const { useInspiration, applyInspirationItem } = form
   const { selected, isFavorite, toggleFavorite } = library
   const image = selected && selected.image ? selected.image : null
@@ -232,6 +256,65 @@ export function Stage(props) {
   const developedRef = React.useRef(new Set())
   const generationPreviewsRef = React.useRef(new Map())
   const developingImageRef = React.useRef({ key: '', value: false })
+
+  const attributionImagePath = useAttributionStore((s) => s.imagePath)
+  const attributionData = useAttributionStore((s) => s.attribution)
+  const inspectAttribution = useAttributionStore((s) => s.inspectMode)
+  const evaluatingAttribution = useAttributionStore((s) => s.evaluating)
+  const activeAttrTokenIndex = useAttributionStore((s) => s.activeTokenIndex)
+  const setAttributionResult = useAttributionStore((s) => s.setInspectResult)
+  const setInspectAttribution = useAttributionStore((s) => s.setInspectMode)
+  const setEvaluatingAttribution = useAttributionStore((s) => s.setEvaluating)
+  const pickAttributionSpan = useAttributionStore((s) => s.pickSpan)
+  const resetAttribution = useAttributionStore((s) => s.reset)
+
+  const currentImageRelPath = image && typeof image.path === 'string' ? image.path : ''
+  React.useEffect(() => {
+    if (attributionImagePath && attributionImagePath !== currentImageRelPath) {
+      resetAttribution()
+    }
+  }, [attributionImagePath, currentImageRelPath, resetAttribution])
+
+  async function togglePromptAttribution() {
+    if (!currentImageRelPath || evaluatingAttribution) return
+    if (inspectAttribution && attributionImagePath === currentImageRelPath) {
+      setInspectAttribution(false)
+      return
+    }
+    setEvaluatingAttribution(true)
+    try {
+      const [attrRes, evalRes] = await Promise.all([
+        fetchOutputAttribution(currentImageRelPath),
+        evaluateOutputPrompt({
+          path: currentImageRelPath,
+          prompt,
+          family: typeof params?.family === 'string' ? params.family : '',
+          presetId: typeof params?.presetId === 'string' ? params.presetId : '',
+        }),
+      ])
+      const sidecar =
+        (attrRes?.ok && attrRes.data?.available ? attrRes.data.attribution : null) ||
+        (evalRes?.ok ? evalRes.data?.sidecar : null) ||
+        null
+      const postAnns =
+        evalRes?.ok && Array.isArray(evalRes.data?.annotations) ? evalRes.data.annotations : []
+      if (!sidecar && postAnns.length === 0 && evalRes?.data?.mode === 'unconfigured') {
+        ui?.showToast?.(t('studio.attribution.unavailable'))
+        return
+      }
+      setAttributionResult({
+        imagePath: currentImageRelPath,
+        attribution: sidecar,
+        postAnnotations: postAnns,
+        inspectMode: Boolean(sidecar),
+      })
+      ui?.showToast?.(
+        formatText(t('studio.attribution.evaluated'), { missed: postAnns.length }),
+      )
+    } finally {
+      setEvaluatingAttribution(false)
+    }
+  }
 
   function openZoom() {
     zoomOpenerRef.current = document.activeElement || null
@@ -442,10 +525,9 @@ export function Stage(props) {
     : null
   // 新画布与空舞台才给「选择图片」入口；有作品时舞台留给作品与动作坞。
   const hasGallery = Array.isArray(library.gallery) && library.gallery.length > 0
-  const draftCard = library.newDraftCard && typeof library.newDraftCard === 'object' ? library.newDraftCard : {}
   const showNewDraft = library.workspaceMode === 'new_draft'
-    && (hasGallery || draftCard.pending === true || Boolean(activeJob) || draftCard.explicit === true)
-  const showChoose = !editorOpen && !activeJob && (showNewDraft || !image)
+    && (hasGallery || draftCard.pending === true || Boolean(stageJob) || draftCard.explicit === true)
+  const showChoose = !editorOpen && !stageJob && !draftCard.pending && (showNewDraft || !image)
   const showPrint = Boolean(image && !editorOpen && !showNewDraft && !isMesh3d && !isVideo && !(compareOpen && compareUrl))
   React.useLayoutEffect(() => {
     const img = printImageRef.current
@@ -691,17 +773,17 @@ export function Stage(props) {
         </div>
       </section>
     )
-  } else if (activeJob && (showNewDraft || !image)
-    && activeJob.mediaType !== 'video' && activeJob.mediaType !== 'mesh3d'
-    && (!activeJob.tool || activeJob.tool === 'generate')) {
-    const fields = activeJob.params || formFields
-    const generationIndex = Math.min(activeJob.progress?.done || 0, Math.max(0, (activeJob.progress?.total || 1) - 1))
-    const generationKey = `${activeJob.id}:${generationIndex}`
+  } else if (stageJob && (showNewDraft || !image)
+    && stageJob.mediaType !== 'video' && stageJob.mediaType !== 'mesh3d'
+    && (!stageJob.tool || stageJob.tool === 'generate')) {
+    const fields = stageJob.params || formFields
+    const generationIndex = Math.min(stageJob.progress?.done || 0, Math.max(0, (stageJob.progress?.total || 1) - 1))
+    const generationKey = `${stageJob.id}:${generationIndex}`
     content = (
       <section ref={stageRef} className="ofs-stage ofs-stage--generating" data-view-enter={viewEnter ? 'true' : undefined}>
         <div className="ofs-figure">
-          <GenerationPreview key={generationKey} t={t} job={activeJob}
-            sessionState={compute.sessionState} ratio={ratioOf(fields.width, fields.height)}
+          <GenerationPreview key={generationKey} t={t} job={stageJob}
+            sessionState={compute.sessionState} ratio={ratioOf(fields.width ?? formFields.width, fields.height ?? formFields.height)}
             onPreviewReady={(preview) => {
               generationPreviewsRef.current.set(generationKey, preview)
               if (generationPreviewsRef.current.size > 8) generationPreviewsRef.current.delete(generationPreviewsRef.current.keys().next().value)
@@ -718,11 +800,11 @@ export function Stage(props) {
     const isVideoDraft = Boolean(
       (preset && preset.mediaType === 'video')
       || fields.mediaType === 'video'
-      || (activeJob && activeJob.mediaType === 'video'),
+      || (stageJob && stageJob.mediaType === 'video'),
     )
     const refs = referenceListOf(fields.references)
     const frameRatio = isVideoDraft
-      ? videoFrameRatioOf(fields, preset, activeJob)
+      ? videoFrameRatioOf(fields, preset, stageJob)
       : ratioOf(fields.width, fields.height)
     const steady = generationSecondsOf(preset, fields.variantId, compute.provider, fields)
     const qualityTiming = activeQualityModeOf(preset, fields.variantId) === 'quality'
@@ -751,7 +833,7 @@ export function Stage(props) {
     const inspireList = isVideoDraft ? VIDEO_INSPIRE_KEYS : INSPIRE_KEYS
     const showVisualInspiration = ui.panelMode !== 'chat'
       && !draftCard.pending
-      && !activeJob
+      && !stageJob
       && !draftCard.draftFrom
     content = (
       <section ref={stageRef} className={`ofs-stage ofs-stage--draft${isVideoDraft ? ' is-video-mode' : ''}`} data-view-enter={viewEnter ? 'true' : undefined}>
@@ -779,7 +861,7 @@ export function Stage(props) {
           </div>
           <div
             className={`ofs-frame ofs-frame--draft${isVideoDraft ? ' ofs-frame--video' : ''}`}
-            data-exposing={activeJob ? 'true' : undefined}
+            data-exposing={stageJob || draftCard.pending ? 'true' : undefined}
             style={{ '--ofs-frame-r': String(frameRatio) }}
           >
             {/* 换纸：裁切标记随外框比例过渡自然滑移，不再重挂载闪动。 */}
@@ -801,16 +883,16 @@ export function Stage(props) {
               ) : null}
               <div className="ofs-empty-card ofs-draft-blank">
                 <p className="ofs-empty-title">
-                  {t(isVideoDraft ? 'studio.stage.videoDraftTitle' : activeJob?.status === 'running'
-                    ? 'studio.stage.draftRunningTitle' : draftCard.pending || activeJob
+                  {t(isVideoDraft ? 'studio.stage.videoDraftTitle' : stageJob?.status === 'running'
+                    ? 'studio.stage.draftRunningTitle' : draftCard.pending || stageJob
                       ? 'studio.stage.draftQueuedTitle' : 'studio.stage.newDraftTitle')}
                 </p>
                 <p className="ofs-muted">
-                  {draftCard.pending || activeJob
+                  {draftCard.pending || stageJob
                     ? t(isVideoDraft ? 'studio.stage.videoDraftPending' : 'studio.stage.newDraftPending')
                     : (stopped ? t('studio.stage.stoppedHint') : (isVideoDraft ? videoDraftHintText : t('studio.stage.newDraftHint')))}
                 </p>
-                {isVideoDraft && (draftCard.pending || activeJob) ? (
+                {isVideoDraft && (draftCard.pending || stageJob) ? (
                   <p className="ofs-video-expect">{t('studio.stage.videoQueueExpect')}</p>
                 ) : null}
                 {/* 阶段十五 A1：点草稿卡恢复后，取景框注明草稿的来源作品（§6.1.4）。 */}
@@ -819,10 +901,10 @@ export function Stage(props) {
                     {formatText(t('studio.stage.draftFrom'), { prompt: draftCard.draftFrom })}
                   </p>
                 ) : null}
-                {ui.panelMode !== 'chat' && !draftCard.pending && !activeJob && !draftCard.prompt ? (
+                {ui.panelMode !== 'chat' && !draftCard.pending && !stageJob && !draftCard.prompt ? (
                   <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
                 ) : null}
-                {!draftCard.pending && !activeJob && (steady !== null || qualityTiming) ? (
+                {!draftCard.pending && !stageJob && (steady !== null || qualityTiming) ? (
                   <p className="ofs-exposure">
                     <span className="ofs-exposure-rule" aria-hidden="true" />
                     {steady !== null ? <>{t('studio.stage.steady')} {formatSeconds(t, steady)}</> : t('studio.qualityMode.timeUnknown')}
@@ -831,10 +913,10 @@ export function Stage(props) {
                 ) : null}
 
                 {/* 进行中：进度胶囊排进引导文案下方（而不是浮在正中压住句子）。 */}
-                {activeJob ? (
+                {stageJob ? (
                   <div className={`ofs-stage-progress is-flow${isVideoDraft ? ' is-video-timeline' : ''}`} aria-hidden="true">
                     <span className="ofs-shimmer" aria-hidden="true" />
-                    <span className="ofs-progress-label">{progressText}</span>
+                    <span className="ofs-progress-label">{stageProgressText}</span>
                   </div>
                 ) : null}
               </div>
@@ -853,17 +935,17 @@ export function Stage(props) {
     // 手动关闭云端后不能再说「点击生成即可出图」：生成会被宿主拒绝，先提示唤醒。
     const stopped = Boolean(compute.status && compute.status.stopped)
     // 等待出图时取景框按这次任务的尺寸画；空闲时按当前表单比例画。
-    const jobParams = (activeJob && activeJob.params) || {}
+    const jobParams = (stageJob && stageJob.params) || {}
     const fields = (form && form.form) || {}
     const preset = (compute.presets || []).find((option) => option && option.id === fields.presetId) || null
     const isVideoDraft = Boolean(
       (preset && preset.mediaType === 'video')
       || fields.mediaType === 'video'
-      || (activeJob && activeJob.mediaType === 'video'),
+      || (stageJob && stageJob.mediaType === 'video'),
     )
     const refs = referenceListOf(fields.references)
     const frameRatio = isVideoDraft
-      ? videoFrameRatioOf(fields, preset, activeJob)
+      ? videoFrameRatioOf(fields, preset, stageJob)
       : ratioOf(jobParams.width || fields.width, jobParams.height || fields.height)
     // 曝光单：这台机器在这个预设上大概多久出一张，先给个准话再让人点生成。
     const steady = generationSecondsOf(preset, fields.variantId, compute.provider, fields)
@@ -891,7 +973,7 @@ export function Stage(props) {
         ? t('studio.stage.videoDraftFirstHint')
         : t('studio.stage.videoDraftHint')
     const inspireList = isVideoDraft ? VIDEO_INSPIRE_KEYS : INSPIRE_KEYS
-    const showVisualInspiration = !activeJob && ui.panelMode !== 'chat'
+    const showVisualInspiration = !stageJob && ui.panelMode !== 'chat'
     content = (
       <section ref={stageRef} className={`ofs-stage${isVideoDraft ? ' is-video-mode' : ''}`} data-view-enter={viewEnter ? 'true' : undefined}>
         {showVisualInspiration ? (
@@ -913,7 +995,7 @@ export function Stage(props) {
         <div className="ofs-figure ofs-figure--empty">
           <div
             className={`ofs-frame${isVideoDraft ? ' ofs-frame--video' : ''}`}
-            data-exposing={activeJob ? 'true' : undefined}
+            data-exposing={stageJob ? 'true' : undefined}
             style={{ '--ofs-frame-r': String(frameRatio) }}
           >
             {/* 换纸：裁切标记随外框比例过渡自然滑移，不再重挂载闪动。 */}
@@ -934,7 +1016,7 @@ export function Stage(props) {
                   <span className="ofs-video-hud-spec">{videoSpecHud}</span>
                 </div>
               ) : null}
-              {activeJob ? (
+              {stageJob ? (
                 isVideoDraft ? (
                   <div className="ofs-empty-card ofs-video-waiting-card">
                     <p className="ofs-empty-title">{t('studio.stage.videoDraftPending')}</p>
@@ -958,10 +1040,10 @@ export function Stage(props) {
             </div>
           </div>
 
-          {activeJob ? (
+          {stageJob ? (
             <div className={`ofs-stage-progress is-inside${isVideoDraft ? ' is-video-timeline' : ''}`} aria-hidden="true">
               <span className="ofs-shimmer" aria-hidden="true" />
-              <span className="ofs-progress-label">{progressText}</span>
+              <span className="ofs-progress-label">{stageProgressText}</span>
             </div>
           ) : null}
         </div>
@@ -1046,10 +1128,34 @@ export function Stage(props) {
                   onError={(event) => {
                     event.currentTarget.parentElement?.setAttribute('data-image-ready', 'true')
                   }} />
+                {attributionImagePath === currentImageRelPath && attributionData ? (
+                  <AttributionOverlay
+                    attribution={attributionData}
+                    activeTokenIndex={activeAttrTokenIndex}
+                    inspectMode={inspectAttribution}
+                    onPickTokens={(hits) => {
+                      const top = hits[0]?.token
+                      if (top) pickAttributionSpan({ from: top.from, to: top.to })
+                    }}
+                  />
+                ) : null}
               </button>
             )}
 
             <div className="ofs-figure-tools">
+              {!isMesh3d && !isVideo && currentImageRelPath ? (
+                <button
+                  type="button"
+                  className={inspectAttribution ? 'ofs-glass-btn is-on' : 'ofs-glass-btn'}
+                  onClick={() => void togglePromptAttribution()}
+                  disabled={evaluatingAttribution}
+                  title={t('studio.attribution.inspect')}
+                  aria-label={t('studio.attribution.inspect')}
+                  aria-pressed={inspectAttribution}
+                >
+                  <Icon name="sparkles" size={16} />
+                </button>
+              ) : null}
               {!isMesh3d && compareUrl && setCompareOpen ? (
                 <button
                   type="button"

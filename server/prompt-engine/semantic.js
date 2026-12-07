@@ -12,6 +12,7 @@
 import { createWriteStream, existsSync, statSync } from 'node:fs'
 import { mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { totalmem } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -22,11 +23,64 @@ const log = createLogger({ scope: 'prompt-semantic' })
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 
 export const SEMANTIC_PROFILES = Object.freeze({
+  'qwen3-embedding-0.6b': {
+    id: 'qwen3-embedding-0.6b',
+    repo: 'onnx-community/Qwen3-Embedding-0.6B-INT8-ONNX',
+    dims: 768,
+    nativeDims: 1024,
+    pooling: 'last_token',
+    sizeMb: 752,
+    minRamGb: 16,
+    tier: 'high',
+    queryPrefix:
+      'Instruct: Given a prompt description, retrieve relevant image generation tags\nQuery: ',
+    passagePrefix: '',
+    files: {
+      model: 'onnx/model_quantized.onnx',
+      tokenizer: 'tokenizer.json',
+    },
+  },
+  'embeddinggemma-2': {
+    id: 'embeddinggemma-2',
+    repo: 'onnx-community/embeddinggemma-300m-ONNX',
+    dims: 768,
+    nativeDims: 768,
+    pooling: 'mean',
+    sizeMb: 310,
+    minRamGb: 8,
+    tier: 'balanced',
+    queryPrefix: 'task: search result | query: ',
+    passagePrefix: 'title: none | text: ',
+    files: {
+      model: 'onnx/model_quantized.onnx',
+      tokenizer: 'tokenizer.json',
+    },
+  },
+  'multilingual-e5-base': {
+    id: 'multilingual-e5-base',
+    repo: 'intfloat/multilingual-e5-base',
+    dims: 768,
+    nativeDims: 768,
+    pooling: 'mean',
+    sizeMb: 270,
+    minRamGb: 8,
+    tier: 'compat',
+    queryPrefix: 'query: ',
+    passagePrefix: 'passage: ',
+    files: {
+      model: 'onnx/model_quantized.onnx',
+      tokenizer: 'tokenizer.json',
+    },
+  },
   'multilingual-e5-small': {
     id: 'multilingual-e5-small',
     repo: 'Xenova/multilingual-e5-small',
     dims: 384,
+    nativeDims: 384,
     pooling: 'mean',
+    sizeMb: 118,
+    minRamGb: 0,
+    tier: 'lite',
     queryPrefix: 'query: ',
     passagePrefix: 'passage: ',
     files: {
@@ -38,7 +92,11 @@ export const SEMANTIC_PROFILES = Object.freeze({
     id: 'bge-small-zh-v1.5',
     repo: 'Xenova/bge-small-zh-v1.5',
     dims: 512,
+    nativeDims: 512,
     pooling: 'cls',
+    sizeMb: 95,
+    minRamGb: 0,
+    tier: 'zh',
     queryPrefix: '为这个句子生成表示以用于检索相关文章：',
     passagePrefix: '',
     files: {
@@ -52,6 +110,39 @@ const DEFAULT_PROFILE = 'multilingual-e5-small'
 const DEFAULT_MIRROR = 'https://huggingface.co'
 const QUERY_CACHE_LIMIT = 64
 const ERROR_COOLDOWN_MS = 15_000
+
+/** 按本机物理内存自动推荐 L2-A 语义底座档位（≤8 GB 回退 e5-small，8~16 GB 用 EmbeddingGemma 2，>16 GB 用 Qwen3-0.6B）。 */
+export function selectDefaultSemanticProfile(totalMemBytes = totalmem()) {
+  const gb = Number(totalMemBytes) / (1024 ** 3)
+  if (!Number.isFinite(gb) || gb <= 8) return 'multilingual-e5-small'
+  if (gb <= 16) return 'embeddinggemma-2'
+  return 'qwen3-embedding-0.6b'
+}
+
+/** 构造 GPT-2 / Qwen3 ByteLevel BPE 字节到 Unicode 字符映射表（零外部依赖）。 */
+function buildByteEncoder() {
+  const bs = []
+  for (let b = 33; b <= 126; b += 1) bs.push(b)
+  for (let b = 161; b <= 172; b += 1) bs.push(b)
+  for (let b = 174; b <= 255; b += 1) bs.push(b)
+  const cs = [...bs]
+  let n = 0
+  for (let b = 0; b < 256; b += 1) {
+    if (!bs.includes(b)) {
+      bs.push(b)
+      cs.push(256 + n)
+      n += 1
+    }
+  }
+  const map = new Array(256)
+  for (let i = 0; i < bs.length; i += 1) {
+    map[bs[i]] = String.fromCharCode(cs[i])
+  }
+  return map
+}
+
+const BYTE_ENCODER = buildByteEncoder()
+const UTF8_ENCODER = new TextEncoder()
 
 function resolveOrtEntry() {
   if (typeof import.meta.resolve === 'function') {
@@ -83,16 +174,21 @@ export async function loadOrtWasmRuntime() {
 }
 
 /**
- * 极简 HuggingFace `tokenizer.json` 编码器（支持 Unigram / WordPiece，零外部依赖）。
+ * 极简 HuggingFace `tokenizer.json` 编码器（支持 Unigram / WordPiece / BPE，零外部依赖）。
  * - 启用 NFKC 归一化与按 Unicode code point 切分（不劈断代理对）；
  * - 正确保留 `score === 0` 的 Unigram log-prob；
- * - WordPiece 遵循 BERT 规范：词内任一子串未命中则整词退化为 `[UNK]`。
+ * - WordPiece 遵循 BERT 规范：词内任一子串未命中则整词退化为 `[UNK]`；
+ * - BPE 支持 ByteLevel（Qwen3-Embedding-0.6B）与 SentencePiece-BPE（EmbeddingGemma 2），
+ *   兼容 string (`"a b"`) 与 array (`["a", "b"]`) 两种 merges 格式。
  */
 export function loadTokenizerFromJson(json) {
   const model = json?.model || {}
-  const type = model.type || (Array.isArray(model.vocab) ? 'Unigram' : 'WordPiece')
+  const type =
+    model.type ||
+    (Array.isArray(model.merges) ? 'BPE' : Array.isArray(model.vocab) ? 'Unigram' : 'WordPiece')
   const vocab = new Map()
   const scores = new Map()
+  const bpeRanks = new Map()
   let maxTokenLen = 16
 
   if (Array.isArray(model.vocab)) {
@@ -113,16 +209,38 @@ export function loadTokenizerFromJson(json) {
     }
   }
 
+  if (Array.isArray(model.merges)) {
+    for (let i = 0; i < model.merges.length; i += 1) {
+      const entry = model.merges[i]
+      if (typeof entry === 'string') {
+        bpeRanks.set(entry, i)
+      } else if (Array.isArray(entry) && entry.length >= 2) {
+        bpeRanks.set(`${entry[0]} ${entry[1]}`, i)
+      }
+    }
+  }
+
   for (const added of Array.isArray(json?.added_tokens) ? json.added_tokens : []) {
     if (added && typeof added.content === 'string' && Number.isInteger(added.id)) {
       vocab.set(added.content, added.id)
     }
   }
 
-  const clsId = vocab.get('<s>') ?? vocab.get('[CLS]') ?? 0
-  const sepId = vocab.get('</s>') ?? vocab.get('[SEP]') ?? 2
+  const clsId = vocab.get('<s>') ?? vocab.get('[CLS]') ?? vocab.get('<bos>') ?? 0
+  const sepId =
+    vocab.get('</s>') ??
+    vocab.get('[SEP]') ??
+    vocab.get('<|endoftext|>') ??
+    vocab.get('<eos>') ??
+    2
   const unkId = vocab.get('<unk>') ?? vocab.get('[UNK]') ?? Number(model.unk_id ?? 3)
   const spPrefix = '\u2581'
+  const usesByteLevel =
+    type === 'BPE' &&
+    (json?.pre_tokenizer?.type === 'ByteLevel' ||
+      (Array.isArray(json?.pre_tokenizer?.pretokenizers) &&
+        json.pre_tokenizer.pretokenizers.some((p) => p?.type === 'ByteLevel')) ||
+      vocab.has('\u0120'))
 
   function encodeUnigramWord(word) {
     const chars = Array.from(spPrefix + word)
@@ -188,11 +306,72 @@ export function loadTokenizerFromJson(json) {
     return ids
   }
 
+  function applyBpeMerges(symbols) {
+    let word = symbols
+    while (word.length > 1) {
+      let bestIdx = -1
+      let bestRank = Infinity
+      for (let i = 0; i < word.length - 1; i += 1) {
+        const rank = bpeRanks.get(`${word[i]} ${word[i + 1]}`)
+        if (rank !== undefined && rank < bestRank) {
+          bestRank = rank
+          bestIdx = i
+        }
+      }
+      if (bestIdx < 0) break
+      const merged = `${word[bestIdx]}${word[bestIdx + 1]}`
+      const next = []
+      for (let i = 0; i < word.length; i += 1) {
+        if (i === bestIdx) {
+          next.push(merged)
+          i += 1
+        } else {
+          next.push(word[i])
+        }
+      }
+      word = next
+    }
+    return word
+  }
+
+  function encodeBpePiece(piece) {
+    let symbols
+    if (usesByteLevel) {
+      const bytes = UTF8_ENCODER.encode(piece)
+      symbols = Array.from(bytes, (b) => BYTE_ENCODER[b])
+    } else {
+      symbols = Array.from(piece)
+    }
+    const merged = applyBpeMerges(symbols)
+    return merged.map((tok) => vocab.get(tok) ?? unkId)
+  }
+
   function encode(text, maxLength = 128) {
     const clean = String(text ?? '')
       .normalize('NFKC')
       .trim()
       .replace(/\s+/g, ' ')
+    if (type === 'BPE') {
+      const ids = []
+      const hasBos = vocab.has('<bos>') || vocab.has('<s>')
+      if (hasBos) ids.push(clsId)
+      if (clean) {
+        const chunks = usesByteLevel
+          ? clean.match(/ ?[^\s]+/g) || []
+          : clean.split(' ').map((w) => spPrefix + w)
+        for (const chunk of chunks) {
+          const pieceIds = encodeBpePiece(chunk)
+          for (const id of pieceIds) {
+            if (ids.length >= maxLength - 1) break
+            ids.push(id)
+          }
+          if (ids.length >= maxLength - 1) break
+        }
+      }
+      ids.push(sepId)
+      const attentionMask = new Array(ids.length).fill(1)
+      return { inputIds: ids, attentionMask }
+    }
     const ids = [clsId]
     if (clean) {
       const words =
@@ -216,24 +395,48 @@ export function loadTokenizerFromJson(json) {
   return { type, vocabSize: vocab.size, encode }
 }
 
-/** 按模型池化策略（mean / cls）把 `[1, seq, dims]` 隐藏态压成 L2 归一化句向量。 */
-export function poolHiddenState(hiddenData, seqLen, dims, attentionMask, pooling = 'mean') {
+/**
+ * 按模型池化策略（`mean` / `cls` / `last_token`）把 `[1, seq, hiddenDims]` 隐藏态压成 L2 归一化句向量。
+ * 支持 MRL（Matryoshka Representation Learning）维度裁剪（`targetDims < hiddenDims`）。
+ */
+export function poolHiddenState(
+  hiddenData,
+  seqLen,
+  hiddenDims,
+  attentionMask,
+  pooling = 'mean',
+  targetDims = hiddenDims,
+) {
+  const outDims = Math.max(1, Math.min(hiddenDims, Number(targetDims) || hiddenDims))
   if (pooling === 'cls') {
-    const cls = new Float32Array(dims)
-    for (let d = 0; d < dims; d += 1) cls[d] = hiddenData[d]
+    const cls = new Float32Array(outDims)
+    for (let d = 0; d < outDims; d += 1) cls[d] = hiddenData[d]
     return l2Normalize(cls)
   }
-  const pooled = new Float32Array(dims)
+  if (pooling === 'last_token') {
+    let lastIdx = seqLen - 1
+    for (let t = seqLen - 1; t >= 0; t -= 1) {
+      if (attentionMask[t]) {
+        lastIdx = t
+        break
+      }
+    }
+    const base = Math.max(0, lastIdx) * hiddenDims
+    const last = new Float32Array(outDims)
+    for (let d = 0; d < outDims; d += 1) last[d] = hiddenData[base + d]
+    return l2Normalize(last)
+  }
+  const pooled = new Float32Array(outDims)
   let validTokens = 0
   for (let t = 0; t < seqLen; t += 1) {
     if (!attentionMask[t]) continue
     validTokens += 1
-    const base = t * dims
-    for (let d = 0; d < dims; d += 1) pooled[d] += hiddenData[base + d]
+    const base = t * hiddenDims
+    for (let d = 0; d < outDims; d += 1) pooled[d] += hiddenData[base + d]
   }
   if (validTokens > 0) {
     const inv = 1 / validTokens
-    for (let d = 0; d < dims; d += 1) pooled[d] *= inv
+    for (let d = 0; d < outDims; d += 1) pooled[d] *= inv
   }
   return l2Normalize(pooled)
 }
@@ -430,13 +633,25 @@ export function createSemanticEngine(options = {}) {
           feeds.token_type_ids = new ort.Tensor('int64', new BigInt64Array(seqLen), [1, seqLen])
         }
         const out = await session.run(feeds)
+        if (out.sentence_embedding && out.sentence_embedding.data?.length) {
+          const raw = out.sentence_embedding.data
+          const outDims = Math.min(raw.length, profileSpec.dims)
+          const sliced = new Float32Array(outDims)
+          for (let d = 0; d < outDims; d += 1) sliced[d] = raw[d]
+          return l2Normalize(sliced)
+        }
         const hidden = out.last_hidden_state || Object.values(out)[0]
+        const hiddenDims =
+          seqLen > 0 && hidden.data?.length
+            ? Math.floor(hidden.data.length / seqLen)
+            : profileSpec.nativeDims || profileSpec.dims
         return poolHiddenState(
           hidden.data,
           seqLen,
-          profileSpec.dims,
+          hiddenDims,
           attentionMask,
           profileSpec.pooling,
+          profileSpec.dims,
         )
       })
     }
@@ -714,18 +929,29 @@ export function createSemanticEngine(options = {}) {
     const ready =
       state === 'ready' ||
       (vectorIndex !== null && (Boolean(options.embedder) || Boolean(session)))
+    const recommendedProfile = selectDefaultSemanticProfile()
     return {
       state: ready ? 'ready' : state,
       ready,
       profile: profileSpec.id,
+      recommendedProfile,
       modelId: profileSpec.repo,
       dims: profileSpec.dims,
+      sizeMb: profileSpec.sizeMb ?? 118,
       pooling: profileSpec.pooling,
       vectorsCount: vectorIndex ? vectorIndex.count : 0,
       hasLocalAssets: hasLocalAssets(),
       progress,
       pausedReason,
       error: lastError,
+      profiles: Object.values(SEMANTIC_PROFILES).map((p) => ({
+        id: p.id,
+        repo: p.repo,
+        dims: p.dims,
+        sizeMb: p.sizeMb,
+        minRamGb: p.minRamGb,
+        tier: p.tier,
+      })),
     }
   }
 
@@ -758,11 +984,25 @@ export function createSemanticEngine(options = {}) {
 }
 
 let defaultEngine = null
+let activeProfileId = null
 
 /** 获取宿主单例 L2-A 引擎（测试可通过 deps.semanticEngine 注入隔离实例）。 */
 export function getSemanticEngine() {
   if (!defaultEngine) {
-    defaultEngine = createSemanticEngine()
+    defaultEngine = createSemanticEngine({
+      profile: activeProfileId || selectDefaultSemanticProfile(),
+    })
   }
+  return defaultEngine
+}
+
+/** 切换宿主单例 L2-A 语义底座档位（释放旧会话并切换到新 profile）。 */
+export async function selectSemanticProfile(profileId) {
+  if (!SEMANTIC_PROFILES[profileId]) return null
+  activeProfileId = profileId
+  if (defaultEngine) {
+    await defaultEngine.dispose()
+  }
+  defaultEngine = createSemanticEngine({ profile: profileId })
   return defaultEngine
 }

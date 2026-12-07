@@ -207,23 +207,23 @@ export function createVastProvider({
     } catch {}
   }
 
-  /** 关隧道 / 删私钥（销毁前后都要做，幂等）。 */
-  async function releaseLocal(item) {
+  /** 关隧道 / 删私钥（销毁前后都要做，幂等；换机故障转移时传 keepKey=true 保留私钥复用）。 */
+  async function releaseLocal(item, { keepKey = false } = {}) {
     if (!item) return
     try {
       item.tunnel?.close?.()
     } catch {}
-    if (item.keyPath) await ssh.removeKey(item.keyPath).catch(() => {})
+    if (!keepKey && item.keyPath) await ssh.removeKey(item.keyPath).catch(() => {})
     item.tunnel = null
     item.endpointUrl = ''
   }
 
   /** 销毁实例并清理本地句柄 / 隧道 / 私钥；404 视为已释放。失败返回 false 但保留待清理记录。 */
-  async function destroyInstance(config, instanceId, { reason = 'teardown' } = {}) {
+  async function destroyInstance(config, instanceId, { reason = 'teardown', keepKey = false } = {}) {
     const id = Number(instanceId)
     if (!Number.isFinite(id) || id <= 0) return true
     const item = running.get(id)
-    await releaseLocal(item)
+    await releaseLocal(item, { keepKey })
     try {
       await api.destroyInstance({ id, apiKey: config?.apiKey })
     } catch (error) {
@@ -291,14 +291,26 @@ export function createVastProvider({
     return instanceId
   }
 
-  /** 实例 running 后建立 SSH 隧道，返回本机 endpoint。 */
+  /** 实例 running 后建立 SSH 隧道（含 DoH 防 DNS 污染），返回本机 endpoint。 */
   async function ensureTunnel(item) {
     if (item.tunnel?.alive?.() && item.endpointUrl) return item.endpointUrl
     if (!item.ssh) throw new ProviderError('tunnel_timeout', 'Vast 实例尚未分配 SSH 端口')
+    let resolvedHost = item.resolvedHost || ''
+    if (!resolvedHost && typeof ssh.resolveHost === 'function') {
+      const doh = await ssh.resolveHost(item.ssh.host).catch(() => null)
+      if (doh?.ip) {
+        resolvedHost = doh.ip
+        item.resolvedHost = resolvedHost
+        if (doh.source && doh.source !== 'literal') {
+          log?.info?.(`vast_ssh_doh id=${item.instanceId} source=${doh.source}`)
+        }
+      }
+    }
     const localPort = await ssh.pickPort()
     const tunnel = ssh.openTunnel({
       keyPath: item.keyPath,
       host: item.ssh.host,
+      ...(resolvedHost ? { resolvedHost } : {}),
       port: item.ssh.port,
       localPort,
       remotePort: VAST.workerPort,
@@ -307,6 +319,82 @@ export function createVastProvider({
     item.endpointUrl = `http://127.0.0.1:${localPort}`
     log?.info?.(`vast_tunnel_open id=${item.instanceId} localPort=${localPort}`)
     return item.endpointUrl
+  }
+
+  /** 实例启动失败/超时时销毁当前实例并尝试无缝切换到下一台未冷却的候选主机（最多 1 次）。 */
+  async function tryFailoverCandidate({ config, failedId, item, handle, run, reason }) {
+    if (item.hostId) cooldownHost(item.hostId)
+    await destroyInstance(config, failedId, { reason, keepKey: true }).catch(() => {})
+    const remaining = Array.isArray(item.fallbackCandidates) ? item.fallbackCandidates : []
+    if ((item.failoversUsed ?? 0) >= 1 || remaining.length === 0 || !item.publicKey || !item.workload || !item.token) {
+      await ssh.removeKey(item.keyPath).catch(() => {})
+      return false
+    }
+    while (remaining.length > 0) {
+      const nextCandidate = remaining.shift()
+      if (!nextCandidate || cooling('host', nextCandidate.hostId)) continue
+      try {
+        const nextId = await createOnCandidate({
+          config,
+          candidate: nextCandidate,
+          publicKey: item.publicKey,
+          workload: item.workload,
+          token: item.token,
+          signal: run?.signal,
+          run,
+        })
+        const nextRecord = {
+          version: 2,
+          provider: 'vast',
+          savedAt: new Date().toISOString(),
+          instanceId: nextId,
+          hostId: nextCandidate.hostId || null,
+          attempts: 0,
+        }
+        const markerOk = ctx
+          ? await writePendingCleanup(ctx, nextRecord).then((v) => Boolean(v)).catch(() => false)
+          : false
+        if (!markerOk) {
+          await destroyInstance(config, nextId, { reason: 'pending_marker_failed' }).catch(() => {})
+          continue
+        }
+        currentInstanceId = nextId
+        const nextItem = trackingFor(nextId)
+        Object.assign(nextItem, {
+          hostId: nextCandidate.hostId || '',
+          keyPath: item.keyPath,
+          publicKey: item.publicKey,
+          workload: item.workload,
+          token: item.token,
+          gpuName: nextCandidate.gpuName,
+          vramGb: nextCandidate.vramGb,
+          createdAt: Date.now(),
+          runningKeyAttached: false,
+          authReattachCount: 0,
+          failoversUsed: (item.failoversUsed ?? 0) + 1,
+          fallbackCandidates: remaining,
+        })
+        if (handle && typeof handle === 'object') {
+          handle.instanceId = nextId
+          handle.workerId = `vast-${nextId}`
+          handle.hostId = nextCandidate.hostId || null
+          handle.gpuName = nextCandidate.gpuName
+          handle.vramGb = nextCandidate.vramGb
+          handle.detail = `原主机 ${reason}，已自动切换到 ${nextCandidate.gpuName || 'GPU'} 实例`
+        }
+        log?.warn?.(
+          `vast_failover from=${failedId} to=${nextId} reason=${reason} host=${nextCandidate.hostId || 'none'}`,
+        )
+        return true
+      } catch (error) {
+        if (nextCandidate.hostId) cooldownHost(nextCandidate.hostId)
+        log?.warn?.(
+          `vast_failover_create_failed ask=${nextCandidate.askId} detail=${logText(error?.message, 200)}`,
+        )
+      }
+    }
+    await ssh.removeKey(item.keyPath).catch(() => {})
+    return false
   }
 
   return {
@@ -465,12 +553,20 @@ export function createVastProvider({
 
       currentInstanceId = instanceId
       const item = trackingFor(instanceId)
+      const chosenIdx = candidates.indexOf(chosen)
       Object.assign(item, {
         hostId: chosen.hostId || '',
         keyPath: key.keyPath,
+        publicKey: key.publicKey,
+        workload,
+        token,
         gpuName: chosen.gpuName,
         vramGb: chosen.vramGb,
         createdAt: Date.now(),
+        runningKeyAttached: false,
+        authReattachCount: 0,
+        failoversUsed: 0,
+        fallbackCandidates: chosenIdx >= 0 ? candidates.slice(chosenIdx + 1) : [],
       })
       log?.info?.(
         `vast_provision asked host=${chosen.hostId || 'none'} gpu=${chosen.gpuName} ` +
@@ -528,6 +624,15 @@ export function createVastProvider({
         log?.info?.(`vast_poll id=${id} status=${status}`)
       }
       if (VAST_DEAD_STATES.includes(status)) {
+        const failedOver = await tryFailoverCandidate({
+          config,
+          failedId: id,
+          item,
+          handle,
+          run,
+          reason: `dead_${status}`,
+        })
+        if (failedOver) return null
         throw new ProviderError(
           'gpu_unavailable',
           `Vast 实例已${status === 'failed' ? '失败' : '退出'}（${status}），请重新连接`,
@@ -537,8 +642,15 @@ export function createVastProvider({
       const elapsed = Date.now() - item.createdAt
       if (!VAST_RUNNING_STATES.includes(status) && elapsed >= VAST.provisionDeadlineMs) {
         const minutes = Math.round(VAST.provisionDeadlineMs / 60000)
-        // 超时实例仍在计费：销毁后抛 queue_timeout。
-        await destroyInstance(config, id, { reason: 'provision_timeout' }).catch(() => {})
+        const failedOver = await tryFailoverCandidate({
+          config,
+          failedId: id,
+          item,
+          handle,
+          run,
+          reason: 'provision_timeout',
+        })
+        if (failedOver) return null
         throw new ProviderError(
           'queue_timeout',
           `Vast 实例在 ${minutes} 分钟内未进入 running（最后状态 ${status}）；已销毁实例避免继续计费`,
@@ -553,10 +665,19 @@ export function createVastProvider({
       }
       item.ssh = sshInfo
       item.provisionedAt ||= Date.now()
+      // 部分宿主机在 loading 阶段未落盘公钥，进入 running 后补绑一次消除 Permission denied (publickey) 竞态。
+      if (!item.runningKeyAttached && item.publicKey && typeof api.attachSshKey === 'function') {
+        item.runningKeyAttached = true
+        await api
+          .attachSshKey({ id, publicKey: item.publicKey, apiKey: config.apiKey, signal: run?.signal })
+          .catch((error) => {
+            log?.warn?.(`vast_ssh_reattach_warn id=${id} detail=${logText(error?.message, 200)}`)
+          })
+      }
       return { endpointUrl: await ensureTunnel(item) }
     },
 
-    /** ready 后心跳丢失时查实例状态；SSH 隧道掉线则重建。 */
+    /** ready 后心跳丢失时查实例状态；SSH 隧道掉线则重建（遇公钥拒绝先补绑公钥）。 */
     async checkAlive(run, handle = {}) {
       let config
       try {
@@ -573,6 +694,19 @@ export function createVastProvider({
         if (VAST_DEAD_STATES.includes(status)) return { alive: false, status, missing: false }
         const item = trackingFor(id)
         if (VAST_RUNNING_STATES.includes(status) && item.ssh && !item.tunnel?.alive?.()) {
+          const detail = item.tunnel?.detail?.() || ''
+          if (
+            /Permission denied \(publickey\)/i.test(detail) &&
+            (item.authReattachCount ?? 0) < 2 &&
+            item.publicKey &&
+            typeof api.attachSshKey === 'function'
+          ) {
+            item.authReattachCount = (item.authReattachCount ?? 0) + 1
+            await api
+              .attachSshKey({ id, publicKey: item.publicKey, apiKey: config.apiKey, signal: run?.signal })
+              .catch(() => {})
+            log?.warn?.(`vast_ssh_auth_reattach id=${id} attempt=${item.authReattachCount}`)
+          }
           // 隧道进程意外退出：重建一条（同一实例、同一私钥）。
           await ensureTunnel(item).catch((error) => {
             log?.warn?.(`vast_tunnel_reopen_failed id=${id} detail=${logText(error?.message, 200)}`)

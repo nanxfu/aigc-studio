@@ -52,7 +52,7 @@ MESH3D_TOOL = "mesh3d"
 # 开源自托管视频生成（WP2）：独立 tool，走 VideoBackendRegistry，不污染生图 LoaderRegistry。
 VIDEO_TOOL = "video"
 VIDEO_PIPELINE_LOADER = "video"
-VIDEO_BACKENDS = ("wan22",)
+VIDEO_BACKENDS = ("wan22", "ltx25", "minimax_h3")
 VIDEO_MODES = ("fast", "balanced", "quality")
 # 与 worker/inference/video_wan22.py 的 OFFLOAD_MODES 保持一致（由 test/worker 交叉校验）。
 VIDEO_OFFLOAD_MODES = ("auto", "model", "group", "none", "sequential")
@@ -769,8 +769,76 @@ def _normalize_video_loras(raw: object, *, max_per_stage: int) -> dict[str, list
     }
 
 
+def _validate_video_checkpoint_entry(entry: object, *, stage: str) -> dict:
+    """校验单槽自定义同架构视频底模覆盖（支持 .gguf 与 .safetensors）。"""
+    if not isinstance(entry, dict):
+        raise RequestError(f"video.checkpoints.{stage} 必须是对象")
+
+    url = str(entry.get("url") or "").strip()
+    path = str(entry.get("path") or "").strip()
+    repo = str(entry.get("repo") or "").strip()
+    weight_file = str(entry.get("weightFile") or entry.get("weight_file") or entry.get("file") or "").strip()
+    if repo.startswith("url:"):
+        url = repo[4:].strip()
+        repo = ""
+
+    valid_exts = (".gguf", ".safetensors")
+    if url:
+        if not _is_allowed_video_lora_url(url):
+            raise RequestError(
+                f"video.checkpoints.{stage} 的远端 URL 仅支持 Civitai / HuggingFace / ModelScope HTTPS 直链"
+            )
+    elif path:
+        lower_path = path.lower()
+        if ".." in path.replace("\\", "/").split("/") or not lower_path.endswith(valid_exts):
+            raise RequestError(
+                f"video.checkpoints.{stage}.path 必须是合法的 .gguf 或 .safetensors 路径且不能含 '..'"
+            )
+        if not os.path.isabs(path) and not path.startswith(("models/", "checkpoints/")):
+            raise RequestError(
+                f"video.checkpoints.{stage}.path 必须是绝对路径或 models/ 相对路径"
+            )
+    elif repo:
+        if not _valid_pipeline_base(repo):
+            raise RequestError(f"video.checkpoints.{stage}.repo 格式非法")
+        if not weight_file or not weight_file.lower().endswith(valid_exts):
+            raise RequestError(f"video.checkpoints.{stage}.file 必须是 .gguf 或 .safetensors 文件")
+    else:
+        raise RequestError(f"video.checkpoints.{stage} 缺少 url / path / repo 来源")
+
+    sha256 = str(entry.get("sha256") or "").strip().lower()
+    if sha256 and (len(sha256) != 64 or any(ch not in "0123456789abcdef" for ch in sha256)):
+        raise RequestError(f"video.checkpoints.{stage}.sha256 必须是 64 位十六进制哈希")
+
+    name = str(entry.get("name") or entry.get("id") or weight_file or os.path.basename(path) or f"{stage}_ckpt").strip()
+    return {
+        "name": name,
+        **({"url": url} if url else {}),
+        **({"path": path} if path else {}),
+        **({"repo": repo} if repo else {}),
+        **({"file": weight_file} if weight_file else {}),
+        **({"sha256": sha256} if sha256 else {}),
+        "nsfw": bool(entry.get("nsfw", False)),
+    }
+
+
+def _normalize_video_checkpoints(raw: object) -> dict[str, dict] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise RequestError("video.checkpoints 必须是对象（支持 high_noise / low_noise）")
+    result: dict[str, dict] = {}
+    hi_raw = raw.get("high_noise", raw.get("highNoise"))
+    lo_raw = raw.get("low_noise", raw.get("lowNoise"))
+    if hi_raw is not None:
+        result["high_noise"] = _validate_video_checkpoint_entry(hi_raw, stage="high_noise")
+    if lo_raw is not None:
+        result["low_noise"] = _validate_video_checkpoint_entry(lo_raw, stage="low_noise")
+    return result or None
+
+
 def parse_video_reference(raw: object, *, limits_for) -> dict | None:  # noqa: ANN001
-    """校验 ``tool=video`` 的可选首帧图片：只读图片头，限制 <= firstFrameMaxBytes（默认 16 MiB）。"""
+    """校验 ``tool=video`` 的可选首帧与尾帧图片：只读图片头，限制 <= firstFrameMaxBytes（默认 16 MiB）。"""
     if raw is None:
         return None
     if not isinstance(raw, dict):
@@ -794,11 +862,36 @@ def parse_video_reference(raw: object, *, limits_for) -> dict | None:  # noqa: A
         _close_quietly(image)
     if width < 64 or height < 64:
         raise RequestError(f"首帧参考图分辨率过小（{width}×{height}），至少 64×64")
-    return {
+    parsed: dict = {
         "image_bytes": image_bytes,
         "width": width,
         "height": height,
     }
+
+    last_raw = raw.get("last_image_b64")
+    if last_raw is not None and last_raw != "":
+        last_bytes = _decode_base64_field(
+            last_raw,
+            "reference.last_image_b64",
+            max_bytes,
+            label="尾帧参考图",
+        )
+        last_image = _open_image_header(
+            last_bytes,
+            formats=(*REFERENCE_IMAGE_FORMATS, "WEBP"),
+            label="尾帧参考图",
+        )
+        try:
+            last_w, last_h = int(last_image.width), int(last_image.height)
+        finally:
+            _close_quietly(last_image)
+        if last_w < 64 or last_h < 64:
+            raise RequestError(f"尾帧参考图分辨率过小（{last_w}×{last_h}），至少 64×64")
+        parsed["last_image_bytes"] = last_bytes
+        parsed["last_width"] = last_w
+        parsed["last_height"] = last_h
+
+    return parsed
 
 
 def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict]]:  # noqa: ANN001
@@ -866,6 +959,7 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
 
     max_loras = int(video_limits.get("maxLorasPerStage") or 4)
     loras = _normalize_video_loras(block.get("loras"), max_per_stage=max_loras)
+    checkpoints = _normalize_video_checkpoints(block.get("checkpoints"))
 
     raw_privacy = block.get("privacy_mode", block.get("privacyMode", False))
     if not isinstance(raw_privacy, bool):
@@ -930,6 +1024,7 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
             "fps": raw_fps,
             "num_frames": raw_frames,
             "loras": loras,
+            **({"checkpoints": checkpoints} if checkpoints else {}),
             "privacy_mode": raw_privacy,
             "preencode_prompts": preencode_prompts,
             **({"offload": offload} if offload else {}),
@@ -1086,6 +1181,10 @@ def validate_generate_spec(  # noqa: ANN001
     )
     if hires_fix_requested and tool != "generate":
         raise RequestError("hiresFix 只对 tool=generate 生效")
+    raw_return_attribution = spec.get("returnAttribution")
+    if raw_return_attribution is not None and not isinstance(raw_return_attribution, bool):
+        raise RequestError("returnAttribution 必须是布尔值")
+    return_attribution = bool(raw_return_attribution) if raw_return_attribution is not None else False
     if tool in WORKSHOP_TOOLS:
         # 工坊 GPU 后处理（remove-bg / pbr）：与 upscale 同样不读 pipeline / tasks，
         # 源图头校验 + 任务合成都在本分支完成（步数与模型白名单见 validate_workshop_spec）。
@@ -1221,18 +1320,22 @@ def validate_generate_spec(  # noqa: ANN001
             seed = random.randint(0, seed_max)
         elif seed > seed_max:
             raise RequestError(f"tasks[{index}].seed 必须不超过 {seed_max}")
-        tasks.append(
-            {
-                "name": str(raw.get("name") or f"{index + 1:02d}"),
-                "prompt": prompt,
-                "negative_prompt": neg_prompt,
-                "seed": seed,
-                "width": width - width % size_step,
-                "height": height - height % size_step,
-                "steps": steps,
-                "cfg": cfg,
-            }
-        )
+        task_entry = {
+            "name": str(raw.get("name") or f"{index + 1:02d}"),
+            "prompt": prompt,
+            "negative_prompt": neg_prompt,
+            "seed": seed,
+            "width": width - width % size_step,
+            "height": height - height % size_step,
+            "steps": steps,
+            "cfg": cfg,
+        }
+        raw_task_attr = raw.get("returnAttribution")
+        if raw_task_attr is not None and not isinstance(raw_task_attr, bool):
+            raise RequestError(f"tasks[{index}].returnAttribution 必须是布尔值")
+        if return_attribution or raw_task_attr is True:
+            task_entry["return_attribution"] = True
+        tasks.append(task_entry)
     if hires_fix_requested:
         targets = {(task["width"], task["height"]) for task in tasks}
         if len(targets) != 1:

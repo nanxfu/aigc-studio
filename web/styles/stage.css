@@ -3610,3 +3610,26 @@
   .ofs-inspire-wall *, .ofs-inspire-modal-backdrop, .ofs-inspire-modal-backdrop * { animation: none; transition: none; scroll-behavior: auto; }
   .ofs-inspire-card:hover, .ofs-inspire-card:focus-within, .ofs-inspire-card:hover img { transform: none; }
 }
+
+/* ── M3 成图归因热力图叠层 ──────────────────────────────────────── */
+.ofs-attribution-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+  pointer-events: none;
+  image-rendering: auto;
+  transition: opacity 180ms ease;
+}
+
+.ofs-attribution-overlay.is-inspect {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ofs-attribution-overlay {
+    transition: none;
+  }
+}

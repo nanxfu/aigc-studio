@@ -81,12 +81,12 @@ export function SemanticTagsCard({ t }) {
     return () => clearInterval(timer)
   }, [semantic?.state, autoYieldPaused, refresh])
 
-  const trigger = async (action) => {
+  const trigger = async (action, profile) => {
     const seq = (seqRef.current += 1)
     setBusy(true)
     setRequestError('')
     try {
-      const res = await controlSemanticTags(action)
+      const res = await controlSemanticTags(action, profile)
       if (!aliveRef.current || seq !== seqRef.current) return
       if (res?.ok && res.data?.semantic) {
         setSemantic(res.data.semantic)
@@ -104,10 +104,13 @@ export function SemanticTagsCard({ t }) {
   const state = semantic?.state || 'idle'
   const ready = Boolean(semantic?.ready || state === 'ready')
   const badgeClass = ready ? 'is-ok' : state === 'error' ? 'is-warn' : ''
+  const activeProfile = semantic?.profile || 'multilingual-e5-small'
+  const sizeMb = Number(semantic?.sizeMb) || 118
+  const profiles = Array.isArray(semantic?.profiles) ? semantic.profiles : []
   const title = isEn ? 'Prompt Semantic Search (L2-A)' : '提示词语义找词（L2-A）'
   const subtitle = isEn
-    ? 'multilingual-e5-small · INT8 ONNX · CPU only (0 VRAM), yields while generating'
-    : 'multilingual-e5-small · INT8 ONNX · 纯 CPU 0 显存，生图或下主模型时自动让路'
+    ? `${activeProfile} · INT8 ONNX · CPU only (0 VRAM), yields while generating`
+    : `${activeProfile} · INT8 ONNX · 纯 CPU 0 显存，生图或下主模型时自动让路`
   const errorText = requestError || (state === 'error' ? String(semantic?.error || '') : '')
 
   return (
@@ -129,6 +132,30 @@ export function SemanticTagsCard({ t }) {
           <p className="ofs-shelf-error" role="alert">
             {errorText}
           </p>
+        ) : null}
+        {profiles.length > 0 ? (
+          <div className="ofs-local-model-actions" role="group" aria-label={isEn ? 'Semantic encoder tier' : '语义编码器档位'}>
+            {profiles
+              .filter((p) => p.id !== 'bge-small-zh-v1.5')
+              .map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={p.id === activeProfile ? 'ofs-chip is-on' : 'ofs-chip'}
+                  disabled={busy || state === 'downloading'}
+                  onClick={() => void trigger('select', p.id)}
+                  title={`${p.repo} · ${p.dims}d · ~${p.sizeMb} MB`}
+                >
+                  {p.id === 'qwen3-embedding-0.6b'
+                    ? 'Qwen3-0.6B'
+                    : p.id === 'embeddinggemma-2'
+                      ? 'EmbeddingGemma 2'
+                      : p.id === 'multilingual-e5-base'
+                        ? 'E5-Base'
+                        : 'E5-Small'}
+                </button>
+              ))}
+          </div>
         ) : null}
         <div className="ofs-local-model-actions">
           {!ready ? (
@@ -157,7 +184,7 @@ export function SemanticTagsCard({ t }) {
                 disabled={busy || state === 'loading'}
                 onClick={() => void trigger('download')}
               >
-                {isEn ? 'Download (~118 MB)' : '下载（约 118 MB）'}
+                {isEn ? `Download (~${sizeMb} MB)` : `下载（约 ${sizeMb} MB）`}
               </button>
             )
           ) : null}

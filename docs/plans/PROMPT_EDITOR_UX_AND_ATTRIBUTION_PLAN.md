@@ -2,7 +2,7 @@
 
 > 关联文档：[`PROMPT_INTELLIGENCE_AND_TAG_SYSTEM_PLAN.md`](./PROMPT_INTELLIGENCE_AND_TAG_SYSTEM_PLAN.md) · [`docs/DESIGN.md`](../DESIGN.md) · [`docs/PRODUCT.md`](../PRODUCT.md)
 > 适用范围：AIGC Studio 桌面工作台（创作左栏 `PromptSection`、助手 `ChatComposer`、宿主 `server/prompt-engine/`、Diffusers GPU Worker 与成图检视画布）
-> 状态：设计定稿，待分阶段排期实施（2026-12-07）
+> 状态：M1–M4 主线落地与云端实机预跑已基本闭环（2026-12-08：M1 全验收、M2 Qwen3-0.6B 30k 向量库 + SDXL/DiT 探针、M3 Diffusers 白盒接线与双向联动、M4 GenAI-Bench 校准 AUROC 0.9283）
 
 ---
 
@@ -12,7 +12,7 @@
 
 1. **交互承接升级**：用现代轻量编辑器引擎 **CodeMirror 6** 替代原生 `<textarea>`，将底层已经产出的字符区间（`span`）、双语释义、模型亲和度与 CLIP 分块边界直接映回正文，建立专业、克制、可信赖的创作体验。
 2. **生图前预测升级（不自建高成本造数飞轮）**：将 L2-A 本地语义底座升级至 2025–2026 新一代多语编码器（高精主力 **`Qwen3-Embedding-0.6B`** + 轻量端侧 **`EmbeddingGemma 2 (270M)`**，并保留 `multilingual-e5-base` 作为零改动快速过渡档），直接复用开源细粒度人工标注集（`EvalMuse-40K`、`RichHF-18K`、`UnifiedReward-Flex-SFT-90K`、`GenAI-Bench`）微调轻量风险预测头，叠加单模型 1-step 离线探针与 CLIP 物理分块，实现纯 CPU `< 40ms` 的实时翻车预警。
-3. **成图后响应闭环（白盒 + 黑盒双轨融合）**：在自控 Diffusers GPU Worker 上以零训练成本接入 **DAAM（SDXL）** 与 **ConceptAttention（FLUX / SD3）** 输出像素级词归因热力图；同时提供覆盖全部 7 种算力（含本机 `sd.cpp` 与商业 API）的 2025–2026 黑盒细粒度复盘（极速双塔 **FG-CLIP** + 中英双语图文视频统一评判 **UnifiedReward-Think-qwen3vl (2B/4B)** + 外部 VLM **VQAScore** 兜底），实现“画布 ↔ 编辑器”双向定位与根因诊断。
+3. **成图后响应闭环（白盒 + 黑盒双轨融合，去外部商业 VLM 依赖）**：在自控 Diffusers GPU Worker 上以零训练成本接入 **DAAM（SDXL）** 与 **ConceptAttention（FLUX / SD3）** 输出像素级词归因热力图；同时提供覆盖全部 7 种算力（含本机 `sd.cpp` 与商业 API）的本地无审查黑盒复盘（极速双塔 **FG-CLIP** 本地打分器 + 白盒 `whitebox_only` 路径，明确跳过外部商业 VLM VQAScore 接线），实现“画布 ↔ 编辑器”双向定位与根因诊断。
 
 ### 核心防累赘原则：编辑器与算法三通道彻底解耦
 
@@ -236,13 +236,10 @@ export interface PromptTelemetry {
 解决两个问题：① 本机 `sd.cpp`（GGUF）与商业云 API 拿不到内部 Attention 张量；② 白盒热力图能定位“词落在哪”，但无法判断“左右关系有没有画反、属性有没有串色”。
 
 - **触发方式**：在作品舞台详情或图库动作栏提供按需入口「检查提示词生效度」（不自动抢占生图后显存，用户点击才运行）。
-- **四级模型路由（按速度与深度分层，覆盖全场景）**：
-  1. **极速双塔细粒度打分 + 黑盒热力图兜底（无感快检，毫秒级）**：**[FG-CLIP](https://github.com/360CVGroup/FG-CLIP)**（2025.05，16 亿长描述 + 4000 万区域框 + 1000 万难负样本训练），彻底克服传统 CLIP 词袋缺陷，零 VLM 自回归开销，支持将提示词按从句批量编码后毫秒级打分；同时利用其区域对齐能力，将成图 ViT Patch 特征与词文本向量做点积，直接投射出**黑盒版词空间热力图**，让 `sd.cpp` 与商业 API 成图无需改底层引擎也能获得“悬停词 → 画面亮区域”交互。
-  2. **深度多维统一复盘（本地/Worker 按需加载，60s 自动卸载）**：
-     - **[UnifiedReward-Think-qwen3vl (2B/4B)](https://github.com/codegoat24/UnifiedReward)** / **UnifiedReward-2.0**（NeurIPS 2025 – 2026.03）：原生支持**中英双语长短提示词**，一套模型同时覆盖**图片 + 视频 + 编辑指令遵循**，按 Alignment / Coherence / Style 多维打分；
-     - 可选补充 **[RAHF](https://github.com/youweiliang/RichHF)**（如需在 `sd.cpp` / 商业 API 黑盒图上同时输出 Token 未对齐标记与伪影/不合理热力图）。
-  3. **已配置外部 VLM API（零本地显存兜底）**：将提示词拆为 3–8 条原子从句，按 **[VQAScore](https://arxiv.org/abs/2404.01291)** 思路提问 `"Does this figure show '{clause}'?"`，优先读取 `Yes` token log-prob（不支持 log-prob 的端点退回结构化置信度评分）。
-  4. **未配置外部 VLM 且未下载本地评估模型**：引导下载轻量本地评估包或配置创作助手 VLM，不阻塞正常生图。
+- **无外部商业 VLM 依赖的双路评估策略**（明确跳过外部商业 VLM VQAScore，避免审查拦截与额外 API 成本）：
+  1. **本地无审查快检（`local_scorer`，毫秒级）**：**[FG-CLIP](https://github.com/360CVGroup/FG-CLIP)**（2025.05，16 亿长描述 + 4000 万区域框 + 1000 万难负样本训练），彻底克服传统 CLIP 词袋缺陷，零 VLM 自回归开销，支持将提示词按从句批量编码后毫秒级打分；同时利用其区域对齐能力，将成图 ViT Patch 特征与词文本向量做点积，直接投射出**黑盒版词空间热力图**，让 `sd.cpp` 与商业 API 成图无需改底层引擎也能获得“悬停词 → 画面亮区域”交互。
+  2. **白盒直出复盘（`whitebox_only`）**：当存在 Diffusers Worker 落盘的 `<stem>.attr.json.gz` sidecar 且未加载本地打分器时，直接基于各词热力图峰值、CLIP 75-Token 分块与 L3 弱词表产出交叉根因诊断与一键修复补丁。
+  3. **未就绪引导（`unconfigured`）**：既无本地打分器也无白盒 sidecar 时，返回轻量状态引导，不阻塞正常生图。
 
 ### 3.3 白盒 + 黑盒交叉根因诊断与一键回流
 
@@ -282,7 +279,7 @@ server/
     lexicon.js                # 扩展：searchTags() 支持将 tag-affinity.json 词库外强词与 spec.json 官方触发词直出联想（「模型专属」）
     semantic.js               # 升级：新增 Qwen3-Embedding-0.6B (主力) / EmbeddingGemma 2 (端侧) / e5-base (过渡) + BPE 支持
     risk-predictor.js         # 新增：复用 L2-A 隐状态执行生图前漏画风险 ONNX 推理头（<40ms CPU）
-    post-eval.js              # 新增：成图后复盘调度（FG-CLIP 快检 / UnifiedReward-Think-qwen3vl 深度复盘 / RAHF / 外部 VLM VQAScore + 60s 空闲卸载）
+    post-eval.js              # 新增：成图后复盘调度（本地无审查 FG-CLIP `localScorer` + 白盒 `whitebox_only` 交叉根因诊断，去外部 VLM 依赖）
   routes/
     tags.js                   # 扩展：POST /api/tags/analyze（合并 lint + risk + clipBudget 一次返回，减少前端往返）
     attribution.js            # 新增：GET /api/outputs/:id/attribution（读取热力图 sidecar）、POST /api/outputs/:id/evaluate
@@ -326,13 +323,13 @@ tools/
 
 ## 5. 分阶段实施路线与验收标准
 
-| 阶段 | 核心交付 | 验收标准（含硬门槛） |
-| :--- | :--- | :--- |
-| **M1：编辑器底座与视觉升级** | 引入 CodeMirror 6，落地 `<PromptEditor />`、三通道协议、原位下划线、`hoverTooltip` 双语与修复卡、光标跟随联想、`Ctrl+↑/↓` 调权、CLIP 3 段刻度与 `75/150` 行内标尺、`PromptLintBar` 定位与「全部修复」 | 中文 IME 组合输入与粘贴/撤销零异常；浮层在左栏滚动底部自动翻转不裁切；`npm run check`（Biome + tsc + Vitest + RTL + `build:web`）全绿；`tools/preview.mjs` 浅/深色截图符合 `DESIGN.md` 黑白灰克制规范；中英双语键完全同构 |
-| **M2：L2-A 底座升级 + 全模型 L3 探针** | `semantic.js` 支持 BPE 并升级至 `Qwen3-Embedding-0.6B`（主力）与 `EmbeddingGemma 2`（端侧），保留 `e5-base` 过渡与 `e5-small` 弱机回退；重构 30k 向量库；`probe-model-tags.py` 新增 `--extra-tags --merge` 增量补测（含 `ss_tag_frequency`、模型卡与 AI 扩展词及刻度对齐）与 FLUX/Qwen DiT 探针；`lexicon.js` 支持模型专属词直出联想 | 复杂中文画面短语 Top-5 语义召回率显著优于 `e5-small`；CPU 单次查询 `< 60ms`；生图/下模型期间后台下载严格暂停；切模型时联想重排、弱词提醒与「模型专属」词表外触发词均即时生效 |
-| **M3：成图后双轨响应（白盒 + 黑盒）** | Diffusers Worker 落地 DAAM（SDXL）与 ConceptAttention（FLUX）热力图 sidecar；前端 `AttributionOverlay` 实现画布↔编辑器双向联动；落地 `post-eval.js`（FG-CLIP 快检与黑盒热力图兜底 + UnifiedReward-Think-qwen3vl 深度复盘 + 外部 VLM VQAScore 兜底）与交叉根因回流 | Diffusers 开启归因后单图耗时与显存增量 `< 5%`；热力图 sidecar 体积 `< 80 KB/图`；悬停提示词与点击画面双向响应流畅（≥ 60fps）；`sd.cpp` 与商业 API 成图可通过 FG-CLIP 黑盒热力图与复盘标出漏画从句并一键回流编辑器定位 |
-| **M3.5：本机 `sd.cpp` 原生白盒补丁（进阶）** | 基于 `ggml_set_name` + `cb_eval` 回调实现 `sd-server` `--export-attribution` 补丁与 CI 自动编译分发（Vulkan / CUDA） | 产出与 Diffusers 完全同构的 `<stem>.attr.json.gz`；SDXL Cross-Attention 与 FLUX 输出空间投影均通过真机验证，本机 GGUF 无感从黑盒热力图升级为原生白盒热力图 |
-| **M4：开源数据集生图前风险预判** | 运行 `tools/train-prompt-risk-head.py`（基于 `EvalMuse-40K` + `RichHF-18K` + `UnifiedReward-Flex-SFT-90K`，在 `GenAI-Bench` 校准验证），导出 ONNX 风险头并接入 `server/prompt-engine/risk-predictor.js` | 复用 L2-A 编码器后增量模型体积 `< 10 MB`；单次 CPU 推理 `< 40ms`；验证集校准后高置信度预警（`>= 0.72`）精确率达标，不在正常短提示词上乱报误警 |
+| 阶段 | 核心交付 | 验收标准（含硬门槛） | 落地状态（2026-12-08） |
+| :--- | :--- | :--- | :--- |
+| **M1：编辑器底座与视觉升级** | 引入 CodeMirror 6，落地 `<PromptEditor />`、三通道协议、原位下划线、`hoverTooltip` 双语与修复卡、光标跟随联想、`Ctrl+↑/↓` 调权、CLIP 3 段刻度与 `75/150` 行内标尺、`PromptLintBar` 定位与「全部修复」 | 中文 IME 组合输入与粘贴/撤销零异常；浮层在左栏滚动底部自动翻转不裁切；`npm run check`（Biome + tsc + Vitest + RTL + `build:web`）全绿；`tools/preview.mjs` 浅/深色截图符合 `DESIGN.md` 黑白灰克制规范；中英双语键完全同构 | **已验收通过**（含 `preview.mjs` 浅/深色视觉检查与 5,851 字符长文本中文 IME + `Ctrl+↑/↓` 压测） |
+| **M2：L2-A 底座升级 + 全模型 L3 探针** | `semantic.js` 支持 BPE 并升级至 `Qwen3-Embedding-0.6B`（主力）与 `EmbeddingGemma 2`（端侧），保留 `e5-base` 过渡与 `e5-small` 弱机回退；重构 30k 向量库；`probe-model-tags.py` 新增 `--extra-tags --merge` 增量补测（含 `ss_tag_frequency`、模型卡与 AI 扩展词及刻度对齐）与 FLUX/Qwen DiT 探针；`lexicon.js` 支持模型专属词直出联想 | 复杂中文画面短语 Top-5 语义召回率显著优于 `e5-small`；CPU 单次查询 `< 60ms`；生图/下模型期间后台下载严格暂停；切模型时联想重排、弱词提醒与「模型专属」词表外触发词均即时生效 | **主力链路已落地**（`Qwen3-Embedding-0.6B` 30k 向量库 23.19 MB + SDXL 4 预设 + DiT `flux2-klein-4b` 2890 strong/110 weak 与 `z-image-turbo` 2978 strong/22 weak 均已实机落库；`qwen-image-2.1` 已补 `img_mask` 适配待补跑，`flux2-klein-9b` 需 `HF_TOKEN`） |
+| **M3：成图后双轨响应（白盒 + 黑盒）** | Diffusers Worker 落地 DAAM（SDXL）与 ConceptAttention（FLUX）热力图 sidecar（含 `returnAttribution` 透传、显存保护、落盘与删除联动清理）；前端 `AttributionOverlay` 实现画布↔编辑器双向联动；落地 `post-eval.js`（本地无审查 FG-CLIP `localScorer` + 白盒 `whitebox_only`，去外部商业 VLM 依赖）与交叉根因回流 | Diffusers 开启归因后单图耗时与显存增量 `< 5%`；热力图 sidecar 体积 `< 80 KB/图`；悬停提示词与点击画面双向响应流畅（≥ 60fps）；无白盒数据时可通过本地打分器标出漏画从句并一键回流编辑器定位 | **白盒 Worker/Host 接线、删除联动清理与前端双向联动已落地**；待云端真机实测与 FG-CLIP 标定 |
+| **M3.5：本机 `sd.cpp` 原生白盒补丁（进阶）** | 基于 `ggml_set_name` + `cb_eval` 回调实现 `sd-server` `--export-attribution` 补丁与 CI 自动编译分发（Vulkan / CUDA） | 产出与 Diffusers 完全同构的 `<stem>.attr.json.gz`；SDXL Cross-Attention 与 FLUX 输出空间投影均通过真机验证，本机 GGUF 无感从黑盒热力图升级为原生白盒热力图 | **可选进阶，待排期** |
+| **M4：开源数据集生图前风险预判** | 运行 `tools/train-prompt-risk-head.py`（基于 `EvalMuse-40K` + `RichHF-18K` + `UnifiedReward-Flex-SFT-90K`，在 `GenAI-Bench` 校准验证），导出 ONNX 风险头并接入 `server/prompt-engine/risk-predictor.js`（`danbooru` 默认关闸，校准阈值 `>= 0.72`） | 复用 L2-A 编码器后增量模型体积 `< 10 MB`；单次 CPU 推理 `< 40ms`；验证集校准后高置信度预警（`>= 0.72`）精确率达标，不在正常短提示词上乱报误警 | **已实测训练校准并导出**（`BaiqiL/GenAI-Bench` 真实人工评分 `pos=1430 / neg=997`，验证集 **AUROC 0.9283**、**ECE 0.0408**、`T=0.9`、`prompt-risk-head.onnx` 仅 **0.77 MB**；实验 3 测得 Danbooru 误报率 `35.14%`，实证确认 `danbooru` 默认关闸策略） |
 
 ---
 

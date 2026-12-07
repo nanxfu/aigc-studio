@@ -5,14 +5,38 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { unlink } from 'node:fs/promises'
+import { readFile, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 
 import { LIMITS, ROUTES } from '../../shared/contract.js'
 import { sendError, sendJson } from '../http.js'
 import { readLibrary, recordDeleted, setFavorite, updateCollections } from '../library.js'
 import { exportLibraryZip } from '../libraryExport.js'
 import { resolveOutputPath } from '../paths.js'
+import { sidecarPathFor } from '../prompt-engine/post-eval.js'
 import { readBodyOr } from '../route-kit.js'
+
+/**
+ * 在作品所在目录的 meta.json 中给对应图片打上 deletedAt 墓碑。
+ * 保留提示词与参数配方，同时让后续巡检/恢复逻辑能区分「用户主动删除」与「异常丢图」。
+ */
+async function markDeletedInMeta(absoluteFilePath) {
+  const fileName = basename(absoluteFilePath)
+  const metaPath = join(dirname(absoluteFilePath), 'meta.json')
+  const raw = await readFile(metaPath, 'utf8')
+  const meta = JSON.parse(raw)
+  if (!meta || !Array.isArray(meta.images)) return
+  let changed = false
+  const stamp = new Date().toISOString()
+  for (const item of meta.images) {
+    if (item && item.file === fileName && !item.deletedAt) {
+      item.deletedAt = stamp
+      changed = true
+    }
+  }
+  if (!changed) return
+  await writeFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
+}
 
 /**
  * @param {{ ctx: object, log: object }} deps
@@ -204,6 +228,10 @@ export function createLibraryRoutes({ ctx, log, eventBus = null, workspaceDbMana
           }
           try {
             await unlink(found.absolute)
+            // M3 轨道 A：删除作品时同步清理同 stem 的 `<stem>.attr.json.gz` 归因 sidecar。
+            await unlink(sidecarPathFor(found.absolute)).catch(() => {})
+            // 在同目录 meta.json 标记 deletedAt 墓碑，保留提示词配方同时区分「主动删除」与「异常丢图」。
+            await markDeletedInMeta(found.absolute).catch(() => {})
             removed.push(String(path).replace(/\\/g, '/'))
           } catch (error) {
             failed.push({ path, code: String(error?.code ?? 'unlink_failed') })

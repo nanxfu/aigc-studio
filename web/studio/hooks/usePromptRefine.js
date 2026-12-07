@@ -10,7 +10,7 @@
 
 import React from 'react'
 
-import { applyLintFix } from '../../../shared/prompt-linter.js'
+import { applyAllLintFixes, applyLintFix } from '../../../shared/prompt-linter.js'
 
 import { enhancePromptRequest } from '../../api/resources.js'
 import { translateOutcomeOf } from '../../logic/prompt.js'
@@ -313,6 +313,33 @@ export function usePromptRefine({
     setPromptCaret(next.length)
   }
 
+  /** 一键应用全部确定性无冲突修复补丁（PromptLintBar「修复全部 (N)」）。 */
+  function applyAllLintRecommendations() {
+    const current = formRef.current.prompt
+    if (tags.fixAllPatch && typeof tags.fixAllPatch.text === 'string' && tags.fixAllPatch.text !== current) {
+      patchForm({ prompt: tags.fixAllPatch.text })
+      setPromptCaret(tags.fixAllPatch.text.length)
+      return
+    }
+    const separator = promptStyle === 'danbooru' ? ', ' : promptStyle === 'natural' ? '. ' : ', '
+    const { text: next } = applyAllLintFixes(current, tags.issues, { separator })
+    if (next === current) return
+    patchForm({ prompt: next })
+    setPromptCaret(next.length)
+  }
+
+  /** 应用编辑器 hoverTooltip 标注卡片上的局部补丁。 */
+  function applyAnnotationFix(ann) {
+    if (!ann || !ann.fix) return
+    const current = formRef.current.prompt
+    const from = Math.max(0, Math.min(current.length, ann.fix.replaceFrom))
+    const to = Math.max(from, Math.min(current.length, ann.fix.replaceTo))
+    const next = current.slice(0, from) + ann.fix.replacement + current.slice(to)
+    if (next === current) return
+    patchForm({ prompt: next })
+    setPromptCaret(from + ann.fix.replacement.length)
+  }
+
   /** 输入框回报光标：用于联想上下文。 */
   function trackCaret(caret) {
     if (Number.isFinite(caret)) setPromptCaret(caret)
@@ -328,6 +355,8 @@ export function usePromptRefine({
   function toggleRefine(term) {
     patchForm({ prompt: toggleRefineTerm(formPrompt, term, refineSeparator(formPrompt)) })
   }
+
+  const lintFixAllCount = tags.fixAllPatch?.count ?? tags.issues.filter((i) => i && i.fix && i.id !== 'model.strong_affinity').length
 
   return {
     clearRefineState,
@@ -367,11 +396,18 @@ export function usePromptRefine({
     tagSuggestMove: tags.moveSuggestion,
     tagSuggestClose: tags.closeSuggestions,
     tagSuggestHover: tags.setSuggestIndex,
+    fetchTagSuggestions: tags.fetchSuggestions,
     lintIssues: tags.issues,
+    promptAnnotations: tags.annotations,
+    promptTerms: tags.terms,
+    promptTelemetry: tags.telemetry,
+    lintFixAllCount,
     lintIntrospect: tags.introspect,
     lexiconStatus: tags.status,
     clipBudget: tags.clipBudget,
     dismissLintIssue,
     applyLintRecommendation,
+    applyAllLintRecommendations,
+    applyAnnotationFix,
   }
 }

@@ -131,11 +131,18 @@ export function Rail(props) {
     tagSuggestMove,
     tagSuggestClose,
     tagSuggestHover,
+    fetchTagSuggestions,
     lintIssues,
+    promptAnnotations,
+    promptTerms,
+    promptTelemetry,
+    lintFixAllCount,
     lexiconStatus,
     clipBudget,
     dismissLintIssue,
     applyLintRecommendation,
+    applyAllLintRecommendations,
+    applyAnnotationFix,
     englishPromptHint,
     newCreation,
     draftView,
@@ -365,10 +372,18 @@ export function Rail(props) {
           onTagSuggestMove={tagSuggestMove}
           onTagSuggestHover={tagSuggestHover}
           onTagSuggestClose={tagSuggestClose}
+          fetchTagSuggestions={fetchTagSuggestions}
           lintIssues={lintIssues}
+          promptAnnotations={promptAnnotations}
+          promptTerms={promptTerms}
+          promptTelemetry={promptTelemetry}
+          lintFixAllCount={lintFixAllCount}
           onLintFix={applyLintRecommendation}
+          onLintFixAll={applyAllLintRecommendations}
+          onAnnotationFix={applyAnnotationFix}
           onLintDismiss={dismissLintIssue}
           lexiconCount={lexiconStatus && Number.isFinite(lexiconStatus.tags) ? lexiconStatus.tags : 0}
+          lexiconStatus={lexiconStatus}
           clipBudget={clipBudget}
           onCaretChange={trackCaret}
           promptStyle={promptStyle}

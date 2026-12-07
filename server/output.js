@@ -18,8 +18,9 @@ import { writeFileAtomic } from './fs-atomic.js'
 import { parseImageHeader, writeGenerationMeta } from './image-meta.js'
 import { normalizeOutpaintContent } from './jobs/validator.js'
 import { inspectGlb } from './mesh3d.js'
-import { runtimePlanIdentity } from './runtime-plans.js'
 import { isOutputDirName, isWithin, outputDirName, outputRoot, resolveOutputPath, resolveWorkspaceWritePath, toRelative } from './paths.js'
+import { sidecarPathFor } from './prompt-engine/post-eval.js'
+import { runtimePlanIdentity } from './runtime-plans.js'
 
 function pad(value, size = 2) {
   return String(value).padStart(size, '0')
@@ -524,9 +525,23 @@ export async function saveJobOutput(ctx, job, results) {
       numbered += 1
       file = `${String(numbered).padStart(2, '0')}.${extension}`
     }
-    await writeFileAtomic(join(absoluteDir, file), storable)
+    const absoluteImagePath = join(absoluteDir, file)
+    await writeFileAtomic(absoluteImagePath, storable)
+    if (
+      mediaType === 'image' &&
+      !channelRole &&
+      typeof result?.attribution_gz_b64 === 'string' &&
+      result.attribution_gz_b64.length > 0
+    ) {
+      try {
+        const attrBytes = Buffer.from(result.attribution_gz_b64, 'base64')
+        if (attrBytes.length > 0) {
+          await writeFileAtomic(sidecarPathFor(absoluteImagePath), attrBytes)
+        }
+      } catch {}
+    }
 
-    const relative = toRelative(ctx, join(absoluteDir, file))
+    const relative = toRelative(ctx, absoluteImagePath)
     if (channelRole) {
       channels.push({
         file,
@@ -707,15 +722,36 @@ export async function saveJobOutput(ctx, job, results) {
     meta.strength = job.params.reference.strength
     if (job.params.reference.mask) meta.inpaint = true
   }
-  // SDXL ControlNet Union（Phase 1）：只落可复现参数，控制图 base64 永不进 meta。
+  // SDXL ControlNet Union（Phase 1）：控制图落盘为同目录 `control.png/jpg`，meta 只记路径与可复现参数，base64 永不进 meta。
   // `sourcePath` 仅用于作品血缘展示；上传画布来源时为 null。
   if (job.params?.control) {
     const control = job.params.control
+    let controlImagePath = outputImagePathOf(job.control?.imagePath ?? control.imagePath)
+    let controlBytes = null
+    if (typeof job.control?.imageB64 === 'string' && job.control.imageB64) {
+      controlBytes = Buffer.from(job.control.imageB64, 'base64')
+    } else if (controlImagePath) {
+      const found = await resolveOutputPath(ctx, controlImagePath).catch(() => null)
+      if (found) controlBytes = await readFile(found.absolute).catch(() => null)
+    }
+    if (controlBytes && controlBytes.length > 0) {
+      const isJpeg = controlBytes.length >= 3
+        && controlBytes[0] === 0xff && controlBytes[1] === 0xd8 && controlBytes[2] === 0xff
+      const controlFile = isJpeg ? 'control.jpg' : 'control.png'
+      await writeFileAtomic(join(absoluteDir, controlFile), controlBytes)
+      controlImagePath = toRelative(ctx, join(absoluteDir, controlFile))
+    }
     meta.control = {
       mode: typeof control.mode === 'string' ? control.mode : '',
       strength: Number.isFinite(Number(control.strength)) ? Number(control.strength) : null,
       end: Number.isFinite(Number(control.end)) ? Number(control.end) : null,
       invert: control.invert === true,
+      ...(controlImagePath ? { imagePath: controlImagePath } : {}),
+      ...(typeof control.poseId === 'string' && control.poseId.trim() ? { poseId: control.poseId.trim() } : {}),
+      ...(typeof control.poseName === 'string' && control.poseName.trim() ? { poseName: control.poseName.trim() } : {}),
+      ...(typeof control.poseAngle === 'string' && control.poseAngle.trim() ? { poseAngle: control.poseAngle.trim() } : {}),
+      ...(typeof control.poseGroupKey === 'string' && control.poseGroupKey.trim() ? { poseGroupKey: control.poseGroupKey.trim() } : {}),
+      ...(['loose', 'balanced', 'strict'].includes(control.adherence) ? { adherence: control.adherence } : {}),
     }
     if (typeof job.control?.sourcePath === 'string' && job.control.sourcePath) {
       meta.control.sourcePath = job.control.sourcePath
@@ -962,16 +998,25 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     outpaintContent: outpaintContent.ok ? outpaintContent.value : null,
     strength: typeof meta.strength === 'number' && Number.isFinite(meta.strength) ? meta.strength : null,
     // ControlNet 参数（Phase 1）：字段恒存在，合法对象或 null（旧产物 / 纯文生图）。
-    control: meta.control && typeof meta.control === 'object' && !Array.isArray(meta.control)
-      && LIMITS.control.modes.includes(meta.control.mode)
-      ? {
-          mode: meta.control.mode,
-          strength: Number.isFinite(Number(meta.control.strength)) ? Number(meta.control.strength) : null,
-          end: Number.isFinite(Number(meta.control.end)) ? Number(meta.control.end) : null,
-          invert: meta.control.invert === true,
-          sourcePath: outputImagePathOf(meta.control.sourcePath),
-        }
-      : null,
+    control: (() => {
+      if (!meta.control || typeof meta.control !== 'object' || Array.isArray(meta.control)) return null
+      if (!LIMITS.control.modes.includes(meta.control.mode)) return null
+      const imagePath = outputImagePathOf(meta.control.imagePath)
+      return {
+        mode: meta.control.mode,
+        strength: Number.isFinite(Number(meta.control.strength)) ? Number(meta.control.strength) : null,
+        end: Number.isFinite(Number(meta.control.end)) ? Number(meta.control.end) : null,
+        invert: meta.control.invert === true,
+        sourcePath: outputImagePathOf(meta.control.sourcePath),
+        imagePath,
+        imageUrl: imagePath ? fileUrl(ctx, imagePath) : null,
+        poseId: typeof meta.control.poseId === 'string' && meta.control.poseId.trim() ? meta.control.poseId.trim() : null,
+        poseName: typeof meta.control.poseName === 'string' && meta.control.poseName.trim() ? meta.control.poseName.trim() : null,
+        poseAngle: typeof meta.control.poseAngle === 'string' && meta.control.poseAngle.trim() ? meta.control.poseAngle.trim() : null,
+        poseGroupKey: typeof meta.control.poseGroupKey === 'string' && meta.control.poseGroupKey.trim() ? meta.control.poseGroupKey.trim() : null,
+        adherence: ['loose', 'balanced', 'strict'].includes(meta.control.adherence) ? meta.control.adherence : null,
+      }
+    })(),
     // 原生参考生图的参考图来源数组（Phase C1）：恒存在，路径数组或 null（旧产物 / 纯文生图）。
     referenceSources: referenceSources.length > 0 ? referenceSources : null,
     // 资产工坊（M4.2）：字段恒存在；旧产物分别是 false / null / null / []。

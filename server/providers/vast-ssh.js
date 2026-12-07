@@ -29,6 +29,89 @@ const execFileAsync = promisify(execFile)
 export const VAST_REMOTE_WORKER_HOST = '127.0.0.1'
 export const VAST_REMOTE_SSH_USER = 'root'
 
+export const DEFAULT_DOH_URLS = Object.freeze([
+  'https://1.1.1.1/dns-query',
+  'https://cloudflare-dns.com/dns-query',
+  'https://dns.google/resolve',
+])
+
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
+const POLLUTED_PREFIXES = [
+  '31.13.',
+  '69.63.',
+  '69.171.',
+  '157.240.',
+  '179.60.',
+  '104.244.',
+  '199.59.',
+  '199.16.',
+  '198.18.',
+  '127.',
+  '0.',
+  '10.',
+  '192.168.',
+  '169.254.',
+]
+
+export function isValidIpv4(ip) {
+  const m = IPV4_RE.exec(String(ip ?? '').trim())
+  if (!m) return false
+  return m.slice(1).every((part) => {
+    const n = Number(part)
+    return n >= 0 && n <= 255
+  })
+}
+
+export function isPollutedIp(ip) {
+  const clean = String(ip ?? '').trim()
+  if (!isValidIpv4(clean)) return true
+  if (POLLUTED_PREFIXES.some((prefix) => clean.startsWith(prefix))) return true
+  const [a, b] = clean.split('.').map(Number)
+  if (a === 172 && b >= 16 && b <= 31) return true
+  return false
+}
+
+/**
+ * 通过 DoH 解析 Vast SSH 主机真实 IP，绕过本地 DNS 污染。
+ * 已是合法 IPv4 直接返回；全部 DoH 不可用时返回 null（调用方退回系统 DNS）。
+ */
+export async function resolveHostViaDoh(
+  host,
+  { fetchImpl = globalThis.fetch, dohUrls = DEFAULT_DOH_URLS, timeoutMs = 3000 } = {},
+) {
+  const target = String(host ?? '').trim()
+  if (!target) return null
+  if (isValidIpv4(target)) return { ip: target, source: 'literal' }
+  if (typeof fetchImpl !== 'function') return null
+
+  for (const base of dohUrls) {
+    try {
+      const url = `${base}?name=${encodeURIComponent(target)}&type=A`
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetchImpl(url, {
+          headers: { accept: 'application/dns-json' },
+          signal: controller.signal,
+        })
+        if (!res?.ok) continue
+        const data = await res.json()
+        const answers = Array.isArray(data?.Answer) ? data.Answer : []
+        for (const ans of answers) {
+          if (Number(ans?.type) === 1 && !isPollutedIp(ans?.data)) {
+            return { ip: String(ans.data).trim(), source: base }
+          }
+        }
+      } finally {
+        clearTimeout(timer)
+      }
+    } catch {
+      // 单个 DoH 端点失败时自动尝试下一个。
+    }
+  }
+  return null
+}
+
 /** 从字符串里抹掉 ip:port 之类可能出现在日志里的主机细节（保留可排障的端口号）。 */
 function safeDetail(text) {
   return logText(String(text ?? ''), 200)
@@ -103,6 +186,7 @@ export async function removeSshKey(keyPath) {
 export function openSshTunnel({
   keyPath,
   host,
+  resolvedHost = '',
   port,
   localPort,
   remotePort = VAST.workerPort,
@@ -111,11 +195,15 @@ export function openSshTunnel({
 } = {}) {
   const knownHosts = join(dirname(String(keyPath)), 'known_hosts')
   void writeFile(knownHosts, '', { mode: 0o600 }).catch(() => {})
+  const connectHost = String(resolvedHost || '').trim() || String(host ?? '').trim()
+  const hostAliasArgs =
+    connectHost && host && connectHost !== host ? ['-o', `HostKeyAlias=${host}`] : []
   const args = [
     '-N',
     '-o', 'BatchMode=yes',
     '-o', 'StrictHostKeyChecking=no',
     '-o', `UserKnownHostsFile=${knownHosts}`,
+    ...hostAliasArgs,
     '-o', `ConnectTimeout=${VAST.sshConnectTimeoutSec}`,
     '-o', `ServerAliveInterval=${VAST.tunnelKeepAliveSec}`,
     '-o', 'ServerAliveCountMax=3',
@@ -123,7 +211,7 @@ export function openSshTunnel({
     '-L', `${VAST_REMOTE_WORKER_HOST}:${localPort}:${VAST_REMOTE_WORKER_HOST}:${remotePort}`,
     '-i', String(keyPath),
     '-p', String(port),
-    `${VAST_REMOTE_SSH_USER}@${host}`,
+    `${VAST_REMOTE_SSH_USER}@${connectHost}`,
   ]
   const child = spawnImpl('ssh', args, {
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -168,11 +256,17 @@ export function openSshTunnel({
 /**
  * 默认通道实现（Provider 未注入替身时使用）。
  */
-export function createVastSsh({ exec = execFileAsync, spawnImpl = spawnProcess, pickPort = pickLocalPort } = {}) {
+export function createVastSsh({
+  exec = execFileAsync,
+  spawnImpl = spawnProcess,
+  pickPort = pickLocalPort,
+  fetchImpl = globalThis.fetch,
+} = {}) {
   return {
     pickPort: () => pickPort(),
     generateKey: (input) => generateSshKey({ ...input, exec }),
     removeKey: (keyPath) => removeSshKey(keyPath),
+    resolveHost: (host) => resolveHostViaDoh(host, { fetchImpl }),
     openTunnel: (input) => openSshTunnel({ ...input, spawnImpl }),
   }
 }

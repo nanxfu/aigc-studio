@@ -314,10 +314,12 @@ export function lintPrompt(input = {}) {
   // ── syntax ────────────────────────────────────────────────────────────
   if (!balancedBrackets(text)) {
     const closing = missingClosers(text)
+    const badPos = firstUnbalancedBracketIndex(text)
     issues.push({
       id: 'syntax.unbalanced_parens',
       level: 'error',
       message: '括号不配对：生成前请补全或删除孤立括号。',
+      ...(badPos >= 0 ? { span: { start: badPos, end: badPos + 1 } } : {}),
       fix:
         closing.length > 0
           ? // 只补末尾，不重写整段：用户点修复时不会丢字或覆盖自己的编辑。
@@ -326,11 +328,13 @@ export function lintPrompt(input = {}) {
     })
   }
 
-  if (/[，、。：；！？“”‘’（）【】《》]/.test(text)) {
+  const zhPunctMatch = /[，、。：；！？“”‘’（）【】《》]/.exec(text)
+  if (zhPunctMatch) {
     issues.push({
       id: 'syntax.zh_punctuation',
       level: 'warning',
       message: '检测到中文标点：扩散模型只认英文逗号分隔。',
+      span: { start: zhPunctMatch.index, end: zhPunctMatch.index + zhPunctMatch[0].length },
       // 逐字替换：只动中文标点本身，正文与用户正在写的片段原样保留。
       fix: { kind: 'punctuation' },
     })
@@ -347,13 +351,15 @@ export function lintPrompt(input = {}) {
     if (!core) continue
     const key = normalizeTagKey(core)
     if (!key) continue
+    const span = trimmedSpanOf(segment)
     // `at` 是片段起点在原文中的绝对偏移，句内短语扫描据此给出精确 span。
-    termList.push({ key, core, raw: segment.text, at: segment.start })
+    termList.push({ key, core, raw: segment.text, at: segment.start, span })
     if (seen.has(key)) {
       issues.push({
         id: 'tag.duplicate',
         level: 'warning',
         tag: key,
+        span,
         message: `「${key}」重复出现，重复标签会叠加权重、放大该概念。`,
         fix: { kind: 'remove', from: segment.text },
       })
@@ -371,6 +377,7 @@ export function lintPrompt(input = {}) {
       issues.push({
         id: 'weight.out_of_range',
         level: 'warning',
+        span: trimmedSpanOf(segment),
         message:
           weight > WEIGHT_RANGE.max
             ? `权重 ${weight} 过高，容易烧图；建议不超过 ${WEIGHT_RANGE.safeMax}。`
@@ -401,6 +408,7 @@ export function lintPrompt(input = {}) {
           id: 'tag.alias',
           level: 'info',
           tag: found.entry.tag,
+          span: term.span,
           message: `「${term.key}」是别名，规范主词是「${found.entry.tag}」。`,
           fix: {
             kind: 'replace',
@@ -417,6 +425,7 @@ export function lintPrompt(input = {}) {
             id: 'tag.typo',
             level: 'warning',
             tag: suggestion.tag,
+            span: term.span,
             message: `「${term.key}」不在词表中，可能是「${suggestion.tag}」${suggestion.zh[0] ? `（${suggestion.zh[0]}）` : ''}。`,
             fix: {
               kind: 'replace',
@@ -432,6 +441,7 @@ export function lintPrompt(input = {}) {
         id: 'model.low_affinity',
         level: 'info',
         tag: term.key,
+        span: term.span,
         message: `「${term.key}」在当前模型上响应较弱，可考虑换成同类强响应词。`,
       })
     } else {
@@ -441,6 +451,8 @@ export function lintPrompt(input = {}) {
           id: 'model.strong_affinity',
           level: 'info',
           tag: term.key,
+          span: term.span,
+          score: hit,
           message: `「${term.key}」在当前模型上响应较强。`,
         })
       }
@@ -471,6 +483,7 @@ export function lintPrompt(input = {}) {
         tag: phrase.tag,
         phrase: phrase.text,
         span: phrase.span,
+        score: phrase.score,
         // 句内锚点给一个可点选的动作：把口语化写法换成词表里的规范短语，
         // 用户能在长句里直接采纳，不用自己回填。
         fix:
@@ -498,6 +511,7 @@ export function lintPrompt(input = {}) {
       id: 'tag.conflict',
       level: 'warning',
       tag: rightHit,
+      ...(rightSegment?.span ? { span: rightSegment.span } : {}),
       message: `「${leftHit}」与「${rightHit}」语义冲突，同写会互相拉扯画面。`,
       fix: rightSegment ? { kind: 'remove', from: rightSegment.raw } : undefined,
     })
@@ -545,6 +559,7 @@ export function lintPrompt(input = {}) {
         id: 'lora.style_conflict',
         level: 'warning',
         tag: hit,
+        ...(segment?.span ? { span: segment.span } : {}),
         message: `「${hit}」与该 LoRA 的风格冲突，建议移除或更换风格。`,
         fix: segment ? { kind: 'remove', from: segment.raw } : undefined,
       })
@@ -774,6 +789,71 @@ export function applyLintFix(text, fix, options = {}) {
     return trimmed ? `${trimmed}${separator}${tag}` : tag
   }
   return value
+}
+
+/** 计算片段去掉首尾空白后的绝对字符区间。 */
+function trimmedSpanOf(segment) {
+  const raw = String(segment?.text ?? '')
+  const lead = raw.length - raw.trimStart().length
+  const trail = raw.length - raw.trimEnd().length
+  const start = (segment?.start ?? 0) + lead
+  const end = Math.max(start, (segment?.end ?? start) - trail)
+  return { start, end }
+}
+
+/** 定位第一个不配对括号的位置（多余右括号优先，否则取栈顶未闭合左括号）。 */
+function firstUnbalancedBracketIndex(text) {
+  const value = String(text ?? '')
+  const stack = []
+  const pairs = { ')': '(', ']': '[', '}': '{' }
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]
+    if (ch === '(' || ch === '[' || ch === '{') {
+      stack.push({ ch, index: i })
+    } else if (pairs[ch]) {
+      const top = stack[stack.length - 1]
+      if (top && top.ch === pairs[ch]) stack.pop()
+      else return i
+    }
+  }
+  return stack.length > 0 ? stack[0].index : -1
+}
+
+const FIX_KIND_ORDER = {
+  punctuation: 0,
+  weight: 1,
+  replace: 2,
+  phrase: 3,
+  remove: 4,
+  target: 5,
+  append: 6,
+}
+
+/**
+ * 一次性合并应用所有确定性无冲突补丁，供「修复全部 (N)」与 `/api/tags/analyze` 复用。
+ * @param {string} text
+ * @param {Array<{ id?: string, fix?: object }>} issues
+ * @param {{ separator?: string }} [options]
+ * @returns {{ text: string, count: number }}
+ */
+export function applyAllLintFixes(text, issues, options = {}) {
+  const list = Array.isArray(issues)
+    ? issues.filter((item) => item && item.fix && item.id !== 'model.strong_affinity')
+    : []
+  if (list.length === 0) return { text: String(text ?? ''), count: 0 }
+  const ordered = [...list].sort(
+    (a, b) => (FIX_KIND_ORDER[a.fix.kind] ?? 9) - (FIX_KIND_ORDER[b.fix.kind] ?? 9),
+  )
+  let current = String(text ?? '')
+  let count = 0
+  for (const issue of ordered) {
+    const next = applyLintFix(current, issue.fix, options)
+    if (next !== current) {
+      current = next
+      count += 1
+    }
+  }
+  return { text: current, count }
 }
 
 /** 汇总最高级别：用于质检条配色（error > warning > info > ok）。 */

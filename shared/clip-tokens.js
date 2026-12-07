@@ -270,13 +270,42 @@ function encodeWordFast(word, bpeData, ids) {
 }
 
 export function encodeClip(bpeData, text) {
+  return encodeClipWithBoundaries(bpeData, text).ids
+}
+
+/**
+ * 完整编码并记录 CLIP 75 / 150 / ... token 物理分块边界在原文中的 UTF-16 字符偏移。
+ * 供 CodeMirror 6 行内淡灰标尺渲染（不占字符偏移、不影响复制）。
+ *
+ * @param {{ encoder: Map<string, number>, ranks: Map<string, number>, startId: number, endId: number }} bpeData
+ * @param {string} text
+ * @param {{ chunkSize?: number, maxBoundaries?: number }} [options]
+ * @returns {{ ids: number[], boundaries: number[] }}
+ */
+export function encodeClipWithBoundaries(bpeData, text, options = {}) {
+  const chunkSize =
+    Number.isFinite(options.chunkSize) && options.chunkSize > 0
+      ? Math.trunc(options.chunkSize)
+      : CLIP_CHUNK_SIZE
+  const maxBoundaries =
+    Number.isFinite(options.maxBoundaries) && options.maxBoundaries > 0
+      ? Math.trunc(options.maxBoundaries)
+      : 6
+  const raw = String(text ?? '')
   const ids = [bpeData.startId]
-  const normalized = String(text ?? '').toLowerCase()
+  const boundaries = []
+  const normalized = raw.toLowerCase()
+  let nextThreshold = chunkSize
   PRESPLIT_RE.lastIndex = 0
   if (bpeData.pairKeys) {
     let match = PRESPLIT_RE.exec(normalized)
     while (match !== null) {
       encodeWordFast(match[0], bpeData, ids)
+      const contentCount = ids.length - 1
+      while (contentCount > nextThreshold && boundaries.length < maxBoundaries) {
+        boundaries.push(Math.min(raw.length, match.index))
+        nextThreshold += chunkSize
+      }
       match = PRESPLIT_RE.exec(normalized)
     }
   } else {
@@ -286,11 +315,16 @@ export function encodeClip(bpeData, text) {
         const id = bpeData.encoder.get(piece)
         ids.push(id ?? bpeData.encoder.get('<|endoftext|>') ?? 49407)
       }
+      const contentCount = ids.length - 1
+      while (contentCount > nextThreshold && boundaries.length < maxBoundaries) {
+        boundaries.push(Math.min(raw.length, match.index))
+        nextThreshold += chunkSize
+      }
       match = PRESPLIT_RE.exec(normalized)
     }
   }
   ids.push(bpeData.endId)
-  return ids
+  return { ids, boundaries }
 }
 
 /**
@@ -301,7 +335,7 @@ export function encodeClip(bpeData, text) {
  * 需要的块数（含起止符）。
  *
  * @param {number} tokenCount 含起止符的 token 总数
- * @param {{ chunkSize?: number, softLimit?: number }} [options]
+ * @param {{ chunkSize?: number, softLimit?: number, boundaries?: number[] }} [options]
  */
 export function clipBudgetOf(tokenCount, options = {}) {
   const count = Number.isFinite(tokenCount) ? Math.max(0, Math.trunc(tokenCount)) : 0
@@ -311,6 +345,11 @@ export function clipBudgetOf(tokenCount, options = {}) {
   const softLimit = Number.isFinite(options.softLimit) && options.softLimit > 0
     ? Math.trunc(options.softLimit)
     : CLIP_SOFT_LIMIT
+  const boundaries = Array.isArray(options.boundaries)
+    ? options.boundaries
+        .filter((n) => Number.isFinite(Number(n)) && Number(n) >= 0)
+        .map((n) => Math.trunc(Number(n)))
+    : []
   const chunks = Math.max(1, Math.ceil(count / chunkSize))
   // 去掉起止符后的「用户内容」规模，更贴近用户直觉。
   const content = Math.max(0, count - 2)
@@ -319,6 +358,7 @@ export function clipBudgetOf(tokenCount, options = {}) {
     content,
     chunks,
     chunkSize,
+    boundaries,
     inChunk: content === 0 ? 0 : ((content - 1) % chunkSize) + 1,
     firstChunkFull: content > chunkSize,
     // 软上限按内容计：75 内容 + 2 个起止符仍在首块内，不需要提醒。

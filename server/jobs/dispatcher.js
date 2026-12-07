@@ -95,6 +95,7 @@ function scheduleLocalGpuPreparations(queue) {
 
 async function prepareLocalGpuJob(queue, job) {
   const controller = new AbortController()
+  const prepStartedAt = Date.now()
   job.preparationController = controller
   job.status = 'waiting-session'
   job.stage = '准备本机模型'
@@ -114,6 +115,8 @@ async function prepareLocalGpuJob(queue, job) {
     delete job.modelPreparation
     const modelKey = localGpuModelKey(job)
     job._localModelPrepared = true
+    job.prepareMs = (Number.isFinite(job.prepareMs) ? job.prepareMs : 0) + Math.max(0, Date.now() - prepStartedAt)
+    job.preparedAt = isoNow()
     job.status = 'queued'
     job.stage = '排队中'
     for (const peer of queue.pending) {

@@ -9,13 +9,13 @@ import { LIMITS } from '../../../shared/contract.js'
 
 import { Tooltip } from '../../components/Tooltip.jsx'
 import { formatText } from '../../logic/format.js'
-import { applyTagInsert, caretToken } from '../../logic/promptTags.js'
+import { useAttributionStore } from '../editor/attributionStore.ts'
+import { PromptEditor } from '../editor/PromptEditor.jsx'
 import { Icon } from '../icons.jsx'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
 import { PromptLintBar } from './PromptLintBar.jsx'
 import { PromptCompareModal } from './PromptCompareModal.jsx'
-import { TagSuggest } from './TagSuggest.jsx'
 import { VIDEO_LEXICON } from '../../../shared/video-prompt.js'
 
 const VIDEO_QUICK_CHIPS = VIDEO_LEXICON.filter((item) =>
@@ -62,19 +62,21 @@ export function PromptSection({
   canReset = false,
   resetDisabled = false,
   onResetParams,
-  // L1 提示词智能：联想候选 / 质检结果 / 模型口径（由 usePromptTags 注入）。
-  tagSuggestions = [],
-  tagSuggestOpen = false,
-  tagSuggestIndex = -1,
+  // L1 提示词智能：三通道协议（标注 / 光标联想 / 底栏遥测）与质检条。
   tagSuggestStyle = '',
   onTagSuggestPick,
-  onTagSuggestClose,
-  onTagSuggestMove,
-  onTagSuggestHover,
+  fetchTagSuggestions,
   lintIssues = [],
+  promptAnnotations = [],
+  promptTerms = [],
+  promptTelemetry = null,
+  lintFixAllCount = 0,
   onLintFix,
+  onLintFixAll,
+  onAnnotationFix,
   onLintDismiss,
   lexiconCount = 0,
+  lexiconStatus = null,
   clipBudget = null,
   onCaretChange,
   promptStyle = '',
@@ -82,38 +84,9 @@ export function PromptSection({
   // 润色建议默认展开，头部可收起。
   const [refineOpen, setRefineOpen] = React.useState(true)
   const [compareOpen, setCompareOpen] = React.useState(false)
+  const [telemetryOpen, setTelemetryOpen] = React.useState(false)
   const actionsWrapRef = React.useRef(null)
-  const inputRef = React.useRef(null)
-  React.useLayoutEffect(() => {
-    const input = inputRef.current
-    if (!input || typeof getComputedStyle !== 'function') return undefined
-    const fit = () => {
-      const style = getComputedStyle(input)
-      const minimum = parseFloat(style.getPropertyValue('--ofs-prompt-min')) || 108
-      const maximum = parseFloat(style.getPropertyValue('--ofs-prompt-max')) || 220
-      const scrollTop = input.scrollTop
-      input.style.height = '0px'
-      input.style.height = `${Math.min(maximum, Math.max(minimum, input.scrollHeight))}px`
-      input.scrollTop = scrollTop
-    }
-    fit()
-    let lastWidth = input.parentElement.clientWidth
-    let resizeFrame = null
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
-      const width = input.parentElement.clientWidth
-      if (width === lastWidth) return
-      lastWidth = width
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame)
-      resizeFrame = requestAnimationFrame(fit)
-    }) : null
-    if (observer) observer.observe(input.parentElement)
-    window.addEventListener('resize', fit)
-    return () => {
-      observer?.disconnect()
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame)
-      window.removeEventListener('resize', fit)
-    }
-  }, [prompt])
+  const editorRef = React.useRef(null)
   const animateOpen = useAnimateOpen()
   const promptLength = prompt.length
   const nearCharLimit = promptLength >= Math.floor(promptMaxChars * 0.85)
@@ -123,6 +96,31 @@ export function PromptSection({
         chunkSize: clipBudget.chunkSize,
       })}`
     : undefined
+  const activeStyle = promptStyle || tagSuggestStyle || ''
+  const styleLabel =
+    activeStyle === 'natural'
+      ? t('studio.editor.styleNatural')
+      : activeStyle === 'danbooru'
+        ? t('studio.editor.styleDanbooru')
+        : ''
+  const engineStatus = promptTelemetry?.engineStatus || {
+    lexiconCount,
+    semanticState: lexiconStatus?.semantic?.ready
+      ? 'ready'
+      : lexiconStatus?.semantic?.state || 'idle',
+    semanticProgress: lexiconStatus?.semantic?.progress,
+    hasAffinity: Array.isArray(lexiconStatus?.affinityPresets) && lexiconStatus.affinityPresets.length > 0,
+    prePredictorReady: false,
+  }
+  const clipSegments = React.useMemo(() => {
+    if (!clipBudget) return null
+    const size = clipBudget.chunkSize || 75
+    const content = Math.max(0, clipBudget.content || 0)
+    const seg1 = Math.min(1, content / size)
+    const seg2 = Math.min(1, Math.max(0, (content - size) / size))
+    const seg3 = Math.min(1, Math.max(0, (content - size * 2) / size))
+    return [seg1, seg2, seg3]
+  }, [clipBudget])
   const selectedIds = Array.isArray(refineSelectedIds) ? refineSelectedIds : []
   const selectedCount = selectedIds.length
   const busy = Boolean(enhancing || mergingRefine || translating)
@@ -165,21 +163,43 @@ export function PromptSection({
     if (typeof onOpenAssistantSettings === 'function') onOpenAssistantSettings()
   }
 
-  /** 插入联想候选：替换光标片段并补逗号，然后把光标放回新词之后。 */
-  function pickSuggestion(item) {
-    if (!item || typeof item.tag !== 'string' || !item.tag) return
-    const input = inputRef.current
-    const caret = input && Number.isFinite(input.selectionStart) ? input.selectionStart : prompt.length
-    const token = caretToken(prompt, caret)
-    const next = applyTagInsert(prompt, token, item.tag, { style: tagSuggestStyle })
-    patchForm({ prompt: next.text })
-    if (typeof onTagSuggestPick === 'function') onTagSuggestPick(item)
-    if (input) {
-      requestAnimationFrame(() => {
-        input.focus()
-        input.setSelectionRange(next.caret, next.caret)
-      })
+  const postAnnotations = useAttributionStore((s) => s.postAnnotations)
+  const attributionData = useAttributionStore((s) => s.attribution)
+  const pickedSpan = useAttributionStore((s) => s.pickedSpan)
+  const setActiveTokenIndex = useAttributionStore((s) => s.setActiveTokenIndex)
+
+  const mergedAnnotations = React.useMemo(() => {
+    if (!Array.isArray(postAnnotations) || postAnnotations.length === 0) return promptAnnotations
+    return [...promptAnnotations, ...postAnnotations]
+  }, [promptAnnotations, postAnnotations])
+
+  React.useEffect(() => {
+    if (!pickedSpan) return
+    editorRef.current?.selectRange(pickedSpan.from, pickedSpan.to)
+  }, [pickedSpan])
+
+  function handleCaretWithAttribution(pos) {
+    if (typeof onCaretChange === 'function') onCaretChange(pos)
+    const tokens = attributionData?.tokens
+    if (!Array.isArray(tokens) || tokens.length === 0) return
+    const idx = tokens.findIndex((tok) => pos >= tok.from && pos <= tok.to)
+    setActiveTokenIndex(idx)
+  }
+
+  function handleLocateSpan(span) {
+    if (!span || !Number.isFinite(span.start)) return
+    editorRef.current?.selectRange(span.start, span.end ?? span.start)
+  }
+
+  function semanticStateLabel(state, progress) {
+    if (state === 'ready') return t('studio.editor.engineReady')
+    if (state === 'downloading') {
+      const pct = Number.isFinite(progress) ? Math.round(progress * 100) : 0
+      return formatText(t('studio.editor.engineDownloading'), { pct })
     }
+    if (state === 'paused') return t('studio.editor.enginePaused')
+    if (state === 'error') return t('studio.editor.engineError')
+    return t('studio.editor.engineIdle')
   }
 
   const resetAction = canReset && typeof onResetParams === 'function' ? (
@@ -207,91 +227,106 @@ export function PromptSection({
     >
       <div className="ofs-composer">
         <div className="ofs-composer-anchor">
-          <textarea
-            ref={inputRef}
-            className="ofs-composer-input"
-            aria-label={t('studio.prompt')}
-            aria-autocomplete={tagSuggestOpen ? 'list' : undefined}
-            aria-controls={tagSuggestOpen ? 'ofs-tag-suggest' : undefined}
-            aria-activedescendant={
-              tagSuggestOpen && tagSuggestIndex >= 0 ? `ofs-tag-suggest-${tagSuggestIndex}` : undefined
-            }
+          <PromptEditor
+            ref={editorRef}
+            mode="studio"
+            className="ofs-composer-cm"
             value={prompt}
             maxLength={promptMaxChars}
+            ariaLabel={t('studio.prompt')}
             placeholder={lexiconCount > 0 ? t('studio.promptPlaceholderTags') : t('studio.promptPlaceholder')}
-            spellCheck={false}
-            onChange={(event) => {
-              patchForm({ prompt: event.target.value })
-              // 键盘输入不会稳定触发 onSelect，光标位置必须在这里一并回报，
-              // 否则联想永远停在「光标 0」而查不到当前正在写的词。
-              if (typeof onCaretChange === 'function') onCaretChange(event.target.selectionStart)
-            }}
-            onSelect={(event) => {
-              if (typeof onCaretChange === 'function') onCaretChange(event.target.selectionStart)
-            }}
-            onClick={(event) => {
-              if (typeof onCaretChange === 'function') onCaretChange(event.target.selectionStart)
-            }}
-            onBlur={() => {
-              // 点击候选时 mousedown 已 preventDefault，不会触发 blur；这里只处理真的失焦。
-              if (typeof onTagSuggestClose === 'function') onTagSuggestClose()
-            }}
-            onKeyDown={(event) => {
-              const composing = Boolean(event.nativeEvent?.isComposing || event.keyCode === 229)
-              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !composing) {
-                event.preventDefault()
-                generate()
-                return
-              }
-              if (!tagSuggestOpen) return
-              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault()
-                if (typeof onTagSuggestMove === 'function') onTagSuggestMove(event.key === 'ArrowDown' ? 1 : -1)
-                return
-              }
-              if (event.key === 'Tab' || (event.key === 'Enter' && !composing)) {
-                const item = tagSuggestions[tagSuggestIndex] ?? tagSuggestions[0]
-                if (!item) return
-                event.preventDefault()
-                pickSuggestion(item)
-                return
-              }
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                if (typeof onTagSuggestClose === 'function') onTagSuggestClose()
-              }
-            }}
+            promptStyle={activeStyle}
+            annotations={mergedAnnotations}
+            terms={promptTerms}
+            clipBoundaries={clipBudget && Array.isArray(clipBudget.boundaries) ? clipBudget.boundaries : []}
+            onChange={(next) => patchForm({ prompt: next })}
+            onCaretChange={handleCaretWithAttribution}
+            onSubmit={generate}
+            onApplyFix={onAnnotationFix}
+            fetchSuggestions={fetchTagSuggestions}
+            onSuggestionPick={onTagSuggestPick}
+            t={t}
           />
-          {tagSuggestOpen && tagSuggestions.length > 0 ? (
-            <TagSuggest
-              id="ofs-tag-suggest"
-              items={tagSuggestions}
-              activeIndex={tagSuggestIndex}
-              style={tagSuggestStyle}
-              onPick={pickSuggestion}
-              onHover={typeof onTagSuggestHover === 'function' ? onTagSuggestHover : undefined}
-            />
-          ) : null}
         </div>
         <div className="ofs-composer-foot">
-          <span className="ofs-counter">
-            {clipBudget && !nearCharLimit ? (
-              <span
-                className={`ofs-clip-budget is-${clipBudget.tone}`}
-                title={clipTitle}
-              >
-                {clipBudget.content}/{clipBudget.chunkSize}
-                {clipBudget.chunks > 1 ? ` · ${formatText(t('studio.clip.chunkN'), { n: clipBudget.chunks })}` : ''}
-              </span>
-            ) : (
-              <span
-                className={nearCharLimit ? 'ofs-char-count is-warn' : 'ofs-char-count'}
-                title={clipTitle}
-              >
-                {promptLength}/{promptMaxChars}
-              </span>
-            )}
-          </span>
+          <div
+            className="ofs-telemetry-wrap"
+            onMouseEnter={() => setTelemetryOpen(true)}
+            onMouseLeave={() => setTelemetryOpen(false)}
+          >
+            <button
+              type="button"
+              className="ofs-telemetry-trigger"
+              aria-expanded={telemetryOpen}
+              title={clipTitle}
+              onClick={() => setTelemetryOpen((open) => !open)}
+            >
+              {clipBudget && !nearCharLimit ? (
+                <span className={`ofs-clip-budget is-${clipBudget.tone}`}>
+                  {clipSegments ? (
+                    <span className="ofs-clip-meter" aria-hidden="true">
+                      {clipSegments.map((ratio, idx) => (
+                        <span className="ofs-clip-meter-seg" key={idx}>
+                          <span
+                            className={`ofs-clip-meter-fill${idx === 2 && ratio > 0 ? ' is-warn' : idx === 1 && ratio > 0 ? ' is-info' : ''}`}
+                            style={{ width: `${Math.round(ratio * 100)}%` }}
+                          />
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
+                  <span>
+                    {clipBudget.content}/{clipBudget.chunkSize}
+                    {clipBudget.chunks > 1 ? ` · ${formatText(t('studio.clip.chunkN'), { n: clipBudget.chunks })}` : ''}
+                  </span>
+                </span>
+              ) : (
+                <span className={nearCharLimit ? 'ofs-char-count is-warn' : 'ofs-char-count'}>
+                  {promptLength}/{promptMaxChars}
+                </span>
+              )}
+              {styleLabel ? <span className="ofs-style-pill">{styleLabel}</span> : null}
+            </button>
+
+            {telemetryOpen ? (
+              <div className="ofs-telemetry-popover" role="tooltip">
+                {clipBudget ? (
+                  <div className="ofs-telemetry-section">
+                    <div className="ofs-telemetry-title">{t('studio.editor.telemetryClipTitle')}</div>
+                    <p className="ofs-telemetry-desc">
+                      {formatText(t('studio.clip.budgetHint'), {
+                        chunks: clipBudget.chunks,
+                        chunkSize: clipBudget.chunkSize,
+                      })}
+                    </p>
+                  </div>
+                ) : null}
+                <div className="ofs-telemetry-section">
+                  <div className="ofs-telemetry-title">{t('studio.editor.telemetryEngineTitle')}</div>
+                  <div className="ofs-telemetry-row">
+                    <span>{t('studio.editor.engineLexicon')}</span>
+                    <span>
+                      {engineStatus.lexiconCount > 0
+                        ? formatText(t('studio.lint.lexicon'), { count: engineStatus.lexiconCount })
+                        : t('studio.editor.engineIdle')}
+                    </span>
+                  </div>
+                  <div className="ofs-telemetry-row">
+                    <span>{t('studio.editor.engineSemantic')}</span>
+                    <span>{semanticStateLabel(engineStatus.semanticState, engineStatus.semanticProgress)}</span>
+                  </div>
+                  <div className="ofs-telemetry-row">
+                    <span>{t('studio.editor.engineAffinity')}</span>
+                    <span>
+                      {engineStatus.hasAffinity
+                        ? t('studio.editor.engineReady')
+                        : t('studio.editor.engineIdle')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
           <span className="ofs-composer-actions-wrap" ref={actionsWrapRef}>
             {showUnconfigured ? (
               <div className="ofs-enhance-popover" role="dialog" aria-label={t('studio.enhance.unconfiguredTitle')}>
@@ -358,10 +393,6 @@ export function PromptSection({
         </div>
       </div>
 
-      {englishPromptHint ? (
-        <p className="ofs-hint is-left ofs-prompt-lang-hint">{t('studio.prompt.englishHint')}</p>
-      ) : null}
-
       {isVideo ? (
         <div className="ofs-video-chips" role="group" aria-label={t('studio.video.motionChips')}>
           {VIDEO_QUICK_CHIPS.map((chip) => {
@@ -387,9 +418,12 @@ export function PromptSection({
       <PromptLintBar
         t={t}
         issues={lintIssues}
+        fixAllCount={lintFixAllCount}
         onFix={(issue) => {
           if (typeof onLintFix === 'function') onLintFix(issue)
         }}
+        onFixAll={onLintFixAll}
+        onLocate={handleLocateSpan}
         onDismiss={(issue) => {
           if (typeof onLintDismiss === 'function') onLintDismiss(issue.id)
         }}

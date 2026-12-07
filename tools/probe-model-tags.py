@@ -458,6 +458,269 @@ def stage3_unet_probe(
     return strong, weak, raw, scale_of(raw)
 
 
+DIT_PRESET_HINTS = ("flux", "z-image", "qwen-image", "sana", "chroma", "krea", "moss")
+
+
+def detect_probe_arch(preset: str, explicit_arch: str = "auto") -> str:
+    """根据显式参数或预设名判断采用 SDXL UNet 探针还是 DiT velocity 探针。"""
+    arch = (explicit_arch or "auto").strip().lower()
+    if arch in ("sdxl", "dit"):
+        return arch
+    lower = (preset or "").strip().lower()
+    if any(hint in lower for hint in DIT_PRESET_HINTS):
+        return "dit"
+    return "sdxl"
+
+
+def compute_velocity_displacement(vel_cond: Any, vel_uncond: Any) -> float:
+    """计算单步流匹配速度场位移 ‖v(z_t, t, p) - v(z_t, t, "")‖_2（兼容纯 Python 列表与 torch.Tensor）。"""
+    if hasattr(vel_cond, "detach") and hasattr(vel_uncond, "detach"):
+        diff = (vel_cond.float() - vel_uncond.float()).flatten()
+        return float(diff.norm(p=2).item())
+    total = 0.0
+    for a, b in zip(vel_cond, vel_uncond, strict=True):
+        delta = float(a) - float(b)
+        total += delta * delta
+    return math.sqrt(total)
+
+
+def _build_dit_position_ids(
+    transformer: Any,
+    lat_h: int,
+    lat_w: int,
+    txt_len: int,
+    *,
+    device: str,
+    dtype: Any,
+) -> tuple[Any, Any]:
+    """按 transformer.pos_embed.axes_dim 维度构造 FLUX.1 (3 轴) 或 FLUX.2 (4 轴) 的 img_ids / txt_ids。"""
+    import torch  # type: ignore[import-not-found]
+
+    axes_dim = getattr(getattr(transformer, "config", None), "axes_dims_rope", None)
+    if axes_dim is None:
+        axes_dim = getattr(getattr(transformer, "pos_embed", None), "axes_dim", None)
+    num_axes = len(axes_dim) if isinstance(axes_dim, (list, tuple)) and len(axes_dim) >= 3 else 3
+    h_p, w_p = max(1, lat_h // 2), max(1, lat_w // 2)
+    img_ids = torch.zeros((h_p, w_p, num_axes), device=device, dtype=dtype)
+    img_ids[..., 1] = torch.arange(h_p, device=device, dtype=dtype)[:, None]
+    img_ids[..., 2] = torch.arange(w_p, device=device, dtype=dtype)[None, :]
+    img_ids = img_ids.reshape(h_p * w_p, num_axes)
+    txt_ids = torch.zeros((txt_len, num_axes), device=device, dtype=dtype)
+    if num_axes >= 4:
+        # FLUX.2 使用 [B, seq, 4] 且第 3 轴编码文本序号
+        txt_ids[:, 3] = torch.arange(txt_len, device=device, dtype=dtype)
+        img_ids = img_ids.unsqueeze(0)
+        txt_ids = txt_ids.unsqueeze(0)
+    return img_ids, txt_ids
+
+
+def dit_raw_scores(
+    *,
+    pipe: Any,
+    tags: list[str],
+    seeds: tuple[int, ...] = DEFAULT_SEEDS,
+    timestep: float = 0.5,
+    device: str = "cuda",
+) -> dict[str, float]:
+    """DiT（FLUX / Z-Image / Qwen-Image）两阶段显存友好 1-step velocity 位移原始分。
+
+    阶段 A：仅驻留 text_encoder 批量编码全部候选词并转存 CPU，随即卸载释放显存；
+    阶段 B：仅驻留 transformer，按 `forward` 签名自动适配 `img_ids` / `txt_ids` / `guidance` /
+    `img_shapes` / `pooled_projections`，计算 `‖v(z_t, t, p) - v(z_t, t, "")‖_2`。
+    """
+    import inspect
+
+    import torch  # type: ignore[import-not-found]
+
+    transformer = getattr(pipe, "transformer", None)
+    if transformer is None:
+        raise RuntimeError("DiT 探针需要 pipeline.transformer")
+    transformer.eval()
+    dtype = next(transformer.parameters()).dtype
+    in_channels = int(getattr(transformer.config, "in_channels", 16))
+    lat_h, lat_w = 32, 32
+    packed_seq = (lat_h // 2) * (lat_w // 2)
+    t_val = max(0.05, min(0.95, float(timestep)))
+
+    encode_params = inspect.signature(pipe.encode_prompt).parameters
+    forward_params = inspect.signature(transformer.forward).parameters
+
+    def _move_components(names: tuple[str, ...], target: str) -> None:
+        for attr in names:
+            mod = getattr(pipe, attr, None)
+            if mod is not None and hasattr(mod, "to"):
+                mod.to(target)
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
+
+    def encode_single(prompt_text: str) -> tuple[Any, Any, Any, Any]:
+        call_kwargs: dict[str, Any] = {"prompt": prompt_text}
+        if "prompt_2" in encode_params:
+            call_kwargs["prompt_2"] = prompt_text
+        if "device" in encode_params:
+            call_kwargs["device"] = device
+        if "num_images_per_prompt" in encode_params:
+            call_kwargs["num_images_per_prompt"] = 1
+        encoded = pipe.encode_prompt(**call_kwargs)
+        if isinstance(encoded, tuple):
+            prompt_embeds = encoded[0]
+            if isinstance(prompt_embeds, list):
+                prompt_embeds = prompt_embeds[0]
+            second = encoded[1] if len(encoded) > 1 else None
+            pooled = None
+            mask = None
+            txt_ids_out = None
+            if second is not None and hasattr(second, "ndim"):
+                if second.dtype in (torch.bool, torch.int64, torch.int32):
+                    if second.ndim == 3 and second.shape[-1] in (3, 4):
+                        txt_ids_out = second
+                    else:
+                        mask = second
+                elif second.ndim == 3 and second.shape[-1] in (3, 4):
+                    txt_ids_out = second
+                elif second.ndim == 2 and second.shape[-1] >= 128:
+                    pooled = second
+            return (
+                prompt_embeds.detach().cpu(),
+                pooled.detach().cpu() if pooled is not None else None,
+                mask.detach().cpu() if mask is not None else None,
+                txt_ids_out.detach().cpu() if txt_ids_out is not None else None,
+            )
+        if isinstance(encoded, list):
+            encoded = encoded[0]
+        return encoded.detach().cpu(), None, None, None
+
+    # 阶段 A：在 GPU 上编码所有词后立即卸载 text_encoder（避免 30+ GB 模型在 24 GB 卡上 OOM）
+    is_cuda = device.startswith("cuda")
+    if is_cuda:
+        _move_components(("transformer", "vae"), "cpu")
+        _move_components(("text_encoder", "text_encoder_2", "text_encoder_3"), device)
+
+    encoded_cache: dict[str, tuple[Any, Any, Any, Any]] = {}
+    with torch.no_grad():
+        empty_pack = encode_single("")
+        for tag in tags:
+            encoded_cache[tag] = encode_single(tag)
+
+    if is_cuda:
+        _move_components(("text_encoder", "text_encoder_2", "text_encoder_3"), "cpu")
+        _move_components(("transformer",), device)
+
+    is_zimage = "x" in forward_params and "cap_feats" in forward_params
+
+    def forward_vel(latent: Any, pack: tuple[Any, Any, Any, Any]) -> Any:
+        prompt_embeds, pooled, mask, txt_ids_out = pack
+        enc = prompt_embeds.to(device=device, dtype=dtype)
+        t_tensor = torch.tensor([t_val], device=device, dtype=dtype)
+        if is_zimage:
+            # Z-Image-Turbo: x=[Tensor(C, F, H, W)], t=Tensor(B), cap_feats=[Tensor(seq, D)]
+            cap = enc[0] if enc.ndim == 3 else enc
+            out = transformer(x=[latent], t=t_tensor, cap_feats=[cap], return_dict=False)
+            sample = out[0] if isinstance(out, tuple) else out.sample
+            return sample[0] if isinstance(sample, list) else sample
+        kwargs: dict[str, Any] = {
+            "hidden_states": latent,
+            "timestep": t_tensor,
+            "encoder_hidden_states": enc,
+        }
+        if "return_dict" in forward_params:
+            kwargs["return_dict"] = False
+        if "pooled_projections" in forward_params and pooled is not None:
+            kwargs["pooled_projections"] = pooled.to(device=device, dtype=dtype)
+        if "encoder_hidden_states_mask" in forward_params and mask is not None:
+            kwargs["encoder_hidden_states_mask"] = mask.to(device=device)
+        if "img_ids" in forward_params and "txt_ids" in forward_params:
+            img_ids, built_txt_ids = _build_dit_position_ids(
+                transformer, lat_h, lat_w, int(enc.shape[1]), device=device, dtype=dtype
+            )
+            kwargs["img_ids"] = img_ids
+            kwargs["txt_ids"] = txt_ids_out.to(device=device) if txt_ids_out is not None else built_txt_ids
+        if "img_shapes" in forward_params:
+            kwargs["img_shapes"] = [[(1, lat_h // 2, lat_w // 2)]]
+        if "img_mask" in forward_params:
+            kwargs["img_mask"] = torch.ones((1, packed_seq), device=device, dtype=torch.bool)
+        if "txt_seq_lens" in forward_params:
+            kwargs["txt_seq_lens"] = [int(enc.shape[1])]
+        if "guidance" in forward_params and getattr(transformer.config, "guidance_embeds", False):
+            kwargs["guidance"] = torch.tensor([1.0], device=device, dtype=dtype)
+        out = transformer(**kwargs)
+        return out[0] if isinstance(out, tuple) else out.sample
+
+    raw: dict[str, float] = {}
+    with torch.no_grad():
+        latent_shape = (in_channels, 1, lat_h, lat_w) if is_zimage else (1, packed_seq, in_channels)
+        latents = [
+            torch.randn(
+                latent_shape,
+                generator=torch.Generator(device="cpu").manual_seed(seed),
+                dtype=dtype,
+            ).to(device)
+            for seed in seeds
+        ]
+        baseline = [forward_vel(z, empty_pack).float() for z in latents]
+
+        for tag in tags:
+            pack = encoded_cache[tag]
+            acc = 0.0
+            for idx, z in enumerate(latents):
+                vel = forward_vel(z, pack).float()
+                acc += compute_velocity_displacement(vel, baseline[idx])
+            raw[tag] = acc / max(1, len(latents))
+    return raw
+
+
+def stage3_dit_probe(
+    *,
+    preset: str = "",
+    repo: str = "",
+    candidate_tags: list[str] | None = None,
+    seeds: tuple[int, ...] = DEFAULT_SEEDS,
+    timestep: float = 0.5,
+    weak_threshold: float = 0.12,
+    device: str = "cuda",
+    target_pipe: Any = None,
+) -> tuple[dict[str, float], list[str], dict[str, float], tuple[float, float] | None]:
+    """阶段 3（DiT）：1-step velocity 位移探针，覆盖 FLUX / Z-Image / Qwen-Image。"""
+    try:
+        import torch  # type: ignore[import-not-found]
+        from diffusers import DiffusionPipeline  # type: ignore[import-not-found]
+    except Exception as error:  # noqa: BLE001
+        skip(f"stage3_dit 需要 torch+diffusers（{type(error).__name__}），跳过 DiT 探针")
+        return {}, [], {}, None
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        skip("stage3_dit 需要 CUDA，当前环境没有可用 GPU")
+        return {}, [], {}, None
+    if not repo and target_pipe is None:
+        skip(f"stage3_dit ({preset}): 未提供 --repo，跳过 DiT 探针")
+        return {}, [], {}, None
+    tags = candidate_tags if candidate_tags is not None else load_lexicon_tags(limit=3000)
+    if not tags:
+        skip(f"stage3_dit ({preset}): 候选词为空，跳过 DiT 探针")
+        return {}, [], {}, None
+
+    owned_pipe = target_pipe is None
+    dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
+    # 不整体 .to(device)，由 dit_raw_scores 分两阶段按组件上卡，24 GB 显存可稳跑 30+ GB 模型
+    active_pipe = (
+        target_pipe
+        if target_pipe is not None
+        else DiffusionPipeline.from_pretrained(repo, torch_dtype=dtype, low_cpu_mem_usage=True)
+    )
+    try:
+        raw = dit_raw_scores(pipe=active_pipe, tags=tags, seeds=seeds, timestep=timestep, device=device)
+    finally:
+        if owned_pipe:
+            del active_pipe
+            gc.collect()
+            if device.startswith("cuda"):
+                torch.cuda.empty_cache()
+
+    all_norm = normalize_scores(raw)
+    strong = {tag: score for tag, score in all_norm.items() if score > weak_threshold}
+    weak = derive_weak_tags(all_norm, threshold=weak_threshold)
+    return strong, weak, raw, scale_of(raw)
+
+
 def merge_affinity(
     primary: dict[str, float],
     secondary: dict[str, float],
@@ -613,6 +876,12 @@ def self_test() -> int:
         assert len(written["strong"]) == 2050, len(written["strong"])
 
         assert load_lexicon_tags(), "词库为空"
+        assert detect_probe_arch("flux2-klein-4b") == "dit"
+        assert detect_probe_arch("qwen-image-2.1") == "dit"
+        assert detect_probe_arch("wai-nsfw-illustrious") == "sdxl"
+        assert detect_probe_arch("custom-model", "dit") == "dit"
+        disp = compute_velocity_displacement([3.0, 4.0], [0.0, 0.0])
+        assert abs(disp - 5.0) < 1e-6, disp
     print("self-test OK")
     return 0
 
@@ -631,36 +900,53 @@ def probe_one(args: argparse.Namespace, preset: str, weights: list[Path]) -> int
     method = "metadata" if strong else ""
 
     if not args.metadata_only:
-        drift, target_pipe = stage2_text_encoder_drift(
-            preset=preset,
-            weights=weights,
-            base_weights=args.base_weights,
-            batch_size=args.batch_size,
-            top_k=args.top_k,
-            device=args.device,
-        )
-        candidates = list(drift.keys()) if drift else load_lexicon_tags(limit=args.top_k)
-        probe_strong, probe_weak, probe_raw, scale = stage3_unet_probe(
-            preset=preset,
-            weights=weights,
-            candidate_tags=candidates,
-            weak_threshold=args.weak_threshold,
-            device=args.device,
-            target_pipe=target_pipe,
-        )
-        if target_pipe is not None:
-            del target_pipe
-        if probe_strong or probe_weak:
-            # 阶段 3 跑通时以 UNet 实测为准：阶段 2 仅作候选筛子，避免把实测 weak 词覆盖掉。
-            strong, weak = merge_affinity(
-                strong, probe_strong, [*weak, *probe_weak], authoritative_weak=True
+        arch = detect_probe_arch(preset, getattr(args, "arch", "auto"))
+        if arch == "dit":
+            candidates = load_lexicon_tags(limit=args.top_k)
+            probe_strong, probe_weak, probe_raw, scale = stage3_dit_probe(
+                preset=preset,
+                repo=getattr(args, "repo", ""),
+                candidate_tags=candidates,
+                timestep=getattr(args, "dit_timestep", 0.5),
+                weak_threshold=args.weak_threshold,
+                device=args.device,
             )
-            if drift:
+            if probe_strong or probe_weak:
+                strong, weak = merge_affinity(
+                    strong, probe_strong, [*weak, *probe_weak], authoritative_weak=True
+                )
+                method = f"{method}+dit_1step".strip("+")
+        else:
+            drift, target_pipe = stage2_text_encoder_drift(
+                preset=preset,
+                weights=weights,
+                base_weights=args.base_weights,
+                batch_size=args.batch_size,
+                top_k=args.top_k,
+                device=args.device,
+            )
+            candidates = list(drift.keys()) if drift else load_lexicon_tags(limit=args.top_k)
+            probe_strong, probe_weak, probe_raw, scale = stage3_unet_probe(
+                preset=preset,
+                weights=weights,
+                candidate_tags=candidates,
+                weak_threshold=args.weak_threshold,
+                device=args.device,
+                target_pipe=target_pipe,
+            )
+            if target_pipe is not None:
+                del target_pipe
+            if probe_strong or probe_weak:
+                # 阶段 3 跑通时以 UNet 实测为准：阶段 2 仅作候选筛子，避免把实测 weak 词覆盖掉。
+                strong, weak = merge_affinity(
+                    strong, probe_strong, [*weak, *probe_weak], authoritative_weak=True
+                )
+                if drift:
+                    method = f"{method}+te_diff".strip("+")
+                method = f"{method}+unet_1step".strip("+")
+            elif drift:
+                strong, weak = merge_affinity(strong, drift, weak)
                 method = f"{method}+te_diff".strip("+")
-            method = f"{method}+unet_1step".strip("+")
-        elif drift:
-            strong, weak = merge_affinity(strong, drift, weak)
-            method = f"{method}+te_diff".strip("+")
 
     write_affinity(
         preset,
@@ -914,6 +1200,18 @@ def main(argv: list[str] | None = None) -> int:
         "--no-header-tags",
         action="store_true",
         help="增量模式：不从 safetensors 头部 ss_tag_frequency 自动补词",
+    )
+    parser.add_argument(
+        "--arch",
+        choices=("auto", "sdxl", "dit"),
+        default="auto",
+        help="探测架构（auto 按预设名自动识别 sdxl / dit）",
+    )
+    parser.add_argument(
+        "--dit-timestep",
+        type=float,
+        default=0.5,
+        help="DiT 1-step velocity 探针的归一化时间步 t ∈ (0.05, 0.95)",
     )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)

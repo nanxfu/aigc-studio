@@ -2625,6 +2625,14 @@
   line-height: 12px;
 }
 
+/* 语义检索命中：中性冷灰描边，与绿色“推荐”/“LoRA”明确区分。 */
+.ofs-tag-suggest-badge.is-semantic {
+  background: transparent;
+  color: var(--ofs-ink-2);
+  border: 1px solid var(--ofs-ink-4);
+  line-height: 12px;
+}
+
 /* ── L1 质检条 ───────────────────────────────────────────────── */
 .ofs-lint {
   display: flex;
@@ -2713,4 +2721,480 @@
   margin: 4px 0 0;
   font-size: 10.5px;
   color: var(--ofs-ink-3);
+}
+
+/* ── CodeMirror 6 提示词编辑器（黑白灰印相室克制规范） ──────────── */
+.ofs-prompt-editor {
+  width: 100%;
+  min-width: 0;
+}
+
+.ofs-prompt-editor .cm-editor {
+  background: transparent;
+  color: var(--ofs-ink);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.62;
+  outline: none;
+}
+
+.ofs-prompt-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.ofs-prompt-editor.is-studio .cm-scroller {
+  min-height: var(--ofs-prompt-min, 108px);
+  max-height: var(--ofs-prompt-max, 220px);
+  overflow-y: auto;
+  scrollbar-color: var(--ofs-ink-4) transparent;
+}
+
+.ofs-prompt-editor.is-compact .cm-scroller {
+  min-height: 44px;
+  max-height: 140px;
+  overflow-y: auto;
+  scrollbar-color: var(--ofs-ink-4) transparent;
+}
+
+.ofs-prompt-editor .cm-content {
+  padding: 0;
+  caret-color: var(--ofs-ink);
+}
+
+.ofs-prompt-editor .cm-line {
+  padding: 0;
+}
+
+.ofs-prompt-editor .cm-placeholder {
+  color: var(--ofs-ink-3);
+}
+
+.ofs-prompt-editor.is-disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* 权重后缀微弱降对比度 + 括号配对灰阶反馈（零彩虹色） */
+.cm-ofs-weight {
+  font-family: var(--ofs-font-mono);
+  font-size: 11.5px;
+  color: var(--ofs-ink-3);
+}
+
+.cm-ofs-bracket-match {
+  background: var(--ofs-ink-wash, rgb(20 20 22 / 10%));
+  border-radius: 2px;
+}
+
+/* 正文区间下划线分级 */
+.cm-ofs-ann-error {
+  text-decoration: underline solid var(--ofs-error) 1.5px;
+  text-underline-offset: 3px;
+}
+
+.cm-ofs-ann-warning {
+  text-decoration: underline solid var(--ofs-warn) 1.5px;
+  text-underline-offset: 3px;
+}
+
+.cm-ofs-ann-risk {
+  text-decoration: underline dashed var(--ofs-warn) 1px;
+  text-underline-offset: 3px;
+}
+
+.cm-ofs-ann-weak {
+  text-decoration: underline dotted var(--ofs-ink-4) 1px;
+  text-underline-offset: 3px;
+}
+
+.cm-ofs-ann-strong-active {
+  background: var(--ofs-ok-soft);
+  border-radius: 2px;
+  transition: background-color 180ms ease;
+}
+
+/* SDXL CLIP 75/150 行内淡灰标尺 */
+.cm-ofs-clip-marker {
+  position: relative;
+  display: inline-block;
+  width: 1px;
+  height: 1.15em;
+  margin: 0 3px;
+  vertical-align: text-bottom;
+  background: var(--ofs-ink-4);
+  opacity: 0.55;
+  pointer-events: none;
+  user-select: none;
+}
+
+.cm-ofs-clip-marker-label {
+  position: absolute;
+  top: -7px;
+  left: 2px;
+  font-family: var(--ofs-font-mono);
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--ofs-ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 原位 hoverTooltip 双语与修复卡 */
+.cm-tooltip {
+  border: 1px solid var(--ofs-sunken-border) !important;
+  border-radius: var(--ofs-r-md) !important;
+  background: var(--ofs-card-solid) !important;
+  color: var(--ofs-ink) !important;
+  box-shadow: var(--ofs-shadow-lift) !important;
+  z-index: 40 !important;
+}
+
+.cm-ofs-hover-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 260px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.cm-ofs-hover-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cm-ofs-hover-tag {
+  font-family: var(--ofs-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ofs-ink);
+}
+
+.cm-ofs-hover-zh {
+  font-size: 11px;
+  color: var(--ofs-ink-2);
+}
+
+.cm-ofs-hover-cat {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--ofs-ink-3);
+}
+
+.cm-ofs-hover-score-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cm-ofs-hover-bar {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--ofs-sunken-border);
+  overflow: hidden;
+}
+
+.cm-ofs-hover-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ofs-ink-3);
+}
+
+.cm-ofs-hover-bar-fill.is-strong {
+  background: var(--ofs-ok);
+}
+
+.cm-ofs-hover-bar-fill.is-weak {
+  background: var(--ofs-ink-4);
+}
+
+.cm-ofs-hover-bar-fill.is-risk {
+  background: var(--ofs-warn);
+}
+
+.cm-ofs-hover-score-text {
+  font-size: 10px;
+  color: var(--ofs-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-ofs-hover-detail {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ofs-ink-2);
+}
+
+.cm-ofs-hover-fix {
+  appearance: none;
+  align-self: flex-start;
+  padding: 2px 6px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.cm-ofs-hover-fix:hover {
+  background: var(--ofs-accent-soft);
+  border-color: var(--ofs-accent-soft-border);
+}
+
+/* 光标跟随联想浮层（@codemirror/autocomplete） */
+.cm-tooltip-autocomplete {
+  min-width: 240px;
+  max-width: 340px;
+  padding: 4px;
+}
+
+.cm-tooltip-autocomplete > ul {
+  max-height: 244px !important;
+  font-family: inherit !important;
+}
+
+.cm-tooltip-autocomplete > ul > li {
+  display: flex !important;
+  align-items: baseline !important;
+  gap: 8px;
+  padding: 5px 7px !important;
+  border-radius: var(--ofs-r-sm);
+  color: var(--ofs-ink) !important;
+  cursor: pointer;
+}
+
+.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--ofs-accent-soft) !important;
+  color: var(--ofs-ink) !important;
+}
+
+.cm-tooltip-autocomplete > ul > li.is-weak {
+  opacity: 0.62;
+}
+
+.cm-tooltip-autocomplete .cm-completionLabel {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ofs-font-mono);
+  font-size: 11.5px;
+}
+
+.cm-ofs-ac-zh {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ofs-ink-2);
+}
+
+.cm-ofs-ac-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  flex: none;
+  font-size: 10px;
+  color: var(--ofs-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-tooltip-autocomplete::after {
+  content: '↑↓ · Tab · Esc';
+  display: flex;
+  align-items: center;
+  height: 18px;
+  margin-top: 3px;
+  padding: 0 7px;
+  border-top: 1px solid var(--ofs-sunken-border);
+  font-size: 10px;
+  color: var(--ofs-ink-4);
+  letter-spacing: 0.02em;
+}
+
+/* 底栏 3 段式 CLIP 刻度 + 模型口径微标 + 引擎状态 Popover */
+.ofs-telemetry-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ofs-telemetry-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 1px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ofs-ink-3);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.ofs-telemetry-trigger:hover {
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-2);
+}
+
+.ofs-telemetry-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-clip-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: 34px;
+  margin-right: 5px;
+}
+
+.ofs-clip-meter-seg {
+  flex: 1 1 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ofs-sunken-border);
+  overflow: hidden;
+}
+
+.ofs-clip-meter-fill {
+  display: block;
+  height: 100%;
+  background: var(--ofs-ink-2);
+  transition: width 180ms ease;
+}
+
+.ofs-clip-meter-fill.is-info {
+  background: var(--ofs-ink-3);
+}
+
+.ofs-clip-meter-fill.is-warn {
+  background: var(--ofs-warn);
+}
+
+.ofs-style-pill {
+  padding: 0 5px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--ofs-ink-3);
+  transition: opacity 180ms ease, color 180ms ease;
+}
+
+.ofs-telemetry-popover {
+  position: absolute;
+  z-index: 32;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: 238px;
+  padding: 9px 10px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-card-solid);
+  box-shadow: var(--ofs-shadow-lift);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ofs-telemetry-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ofs-telemetry-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ofs-ink);
+}
+
+.ofs-telemetry-desc {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-telemetry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--ofs-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* PromptLintBar 顶部「修复全部」与可点击定位区间 */
+.ofs-lint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 3px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--ofs-sunken-border);
+}
+
+.ofs-lint-summary {
+  font-size: 10.5px;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-lint-fix-all {
+  font-size: 10.5px;
+}
+
+.ofs-lint-locate {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ofs-lint-locate:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ofs-lint-locate:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+  border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-ofs-ann-strong-active,
+  .cm-ofs-hover-fix,
+  .ofs-telemetry-trigger,
+  .ofs-clip-meter-fill,
+  .ofs-style-pill {
+    transition: none;
+  }
 }

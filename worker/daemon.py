@@ -1565,6 +1565,54 @@ def _sync_cuda() -> None:
         pass
 
 
+def _available_vram_gb() -> float | None:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            props = torch.cuda.get_device_properties(0)
+            return float(props.total_memory) / (1024**3)
+    except Exception:
+        pass
+    return None
+
+
+def _build_attribution_collector(target_pipe, task: dict, width: int, height: int):  # noqa: ANN001
+    """按模型架构与显存安全阈值创建白盒归因收集器（SDXL → DAAM，FLUX/SD3 → ConceptAttention）。"""
+    if not (task.get("return_attribution") or task.get("returnAttribution")):
+        return None
+    from worker.attribution import should_disable_for_vram
+    from worker.attribution.concept_attn_hook import ConceptAttentionCollector
+    from worker.attribution.daam_hook import DaamAttributionCollector
+
+    vram_gb = _available_vram_gb()
+    if should_disable_for_vram(width, height, vram_gb):
+        log(
+            f"[gen] attribution {task.get('name', '01')} 已因高分显存保护跳过"
+            f"（{width}x{height}, vram={vram_gb if vram_gb is not None else 'n/a'}GB）"
+        )
+        return None
+    total_steps = int(task.get("steps") or 1)
+    prompt = str(task.get("prompt") or "")
+    if getattr(target_pipe, "unet", None) is not None:
+        return DaamAttributionCollector(
+            target_pipe,
+            prompt,
+            total_steps=total_steps,
+            width=width,
+            height=height,
+        )
+    if getattr(target_pipe, "transformer", None) is not None:
+        return ConceptAttentionCollector(
+            target_pipe,
+            prompt,
+            total_steps=total_steps,
+            width=width,
+            height=height,
+        )
+    return None
+
+
 def run_task(  # noqa: ANN001
     pipe,
     task: dict,
@@ -1730,11 +1778,17 @@ def run_task(  # noqa: ANN001
     generator = torch.Generator(device=generator_device).manual_seed(task["seed"])
     call_kwargs["generator"] = generator
 
+    attribution_collector = _build_attribution_collector(
+        target_pipe, task, guard_width, guard_height
+    )
+
     # 扩散步数进度（协议 v2）：按 __call__ 签名选择新/旧回调钩子，不支持的管线静默跳过。
     #  - callback_on_step_end(pipe, step_index, timestep, callback_kwargs) → 返回 callback_kwargs；
     #  - callback(step_index, timestep, latents) 是旧版签名，只在没有新钩子时使用。
     # step_index 从 0 开始，对外统一报「已完成步数」（+1）。
-    if (on_step is not None or on_preview is not None) and task.get("steps"):
+    if (
+        on_step is not None or on_preview is not None or attribution_collector is not None
+    ) and task.get("steps"):
         total_steps = int(task["steps"])
 
         def report(step_index, latents):
@@ -1746,6 +1800,10 @@ def run_task(  # noqa: ANN001
 
         def _step_end(_pipe, step_index, _timestep, callback_kwargs):  # noqa: ANN001
             try:
+                if attribution_collector is not None:
+                    attribution_collector.on_step_end(
+                        _pipe, step_index, _timestep, callback_kwargs
+                    )
                 report(step_index, callback_kwargs.get("latents"))
             except Exception:
                 pass
@@ -1753,6 +1811,10 @@ def run_task(  # noqa: ANN001
 
         def _step_legacy(step_index, _timestep, _latents):  # noqa: ANN001
             try:
+                if attribution_collector is not None:
+                    attribution_collector.on_step_end(
+                        target_pipe, step_index, _timestep, None
+                    )
                 report(step_index, _latents)
             except Exception:
                 pass
@@ -1826,7 +1888,11 @@ def run_task(  # noqa: ANN001
             f"steps={task['steps']} cfg={task['cfg']}"
         )
     started = time.time()
-    generated = target_pipe(**call_kwargs).images[0]
+    if attribution_collector is not None:
+        with attribution_collector:
+            generated = target_pipe(**call_kwargs).images[0]
+    else:
+        generated = target_pipe(**call_kwargs).images[0]
     image = generated
     if use_inpaint:
         # 4 通道 inpaint 路径会把整张图过一遍 VAE，未涂抹区也有 1~2/255 的往返噪声；
@@ -1898,6 +1964,13 @@ def run_task(  # noqa: ANN001
         result["inpaint"] = True
         result["maskWidth"] = int(mask_source[0])
         result["maskHeight"] = int(mask_source[1])
+    if attribution_collector is not None:
+        try:
+            sidecar_bytes = attribution_collector.export_sidecar()
+            if sidecar_bytes:
+                result["attribution_gz_b64"] = base64.b64encode(sidecar_bytes).decode("ascii")
+        except Exception as exc:  # noqa: BLE001 - 归因导出失败不影响出图
+            log(f"[gen] attribution {task['name']} 导出失败，已跳过：{short(exc)}")
     return result
 
 
