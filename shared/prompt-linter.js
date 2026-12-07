@@ -441,7 +441,7 @@ export function lintPrompt(input = {}) {
           id: 'model.strong_affinity',
           level: 'info',
           tag: term.key,
-          message: `「${term.key}」在当前模型上响应很强（${Math.round(hit * 100)}%）。`,
+          message: `「${term.key}」在当前模型上响应较强。`,
         })
       }
     }
@@ -482,7 +482,7 @@ export function lintPrompt(input = {}) {
                 span: phrase.span,
               }
             : undefined,
-        message: `句内「${phrase.text}」是当前模型的强响应锚点（${Math.round(phrase.score * 100)}%）。`,
+        message: `句内「${phrase.text}」在当前模型上响应较强。`,
       })
     }
   }

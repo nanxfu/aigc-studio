@@ -105,6 +105,24 @@ describe('PromptLintBar component', () => {
     fireEvent.click(dismissButtons[0]!)
     expect(onDismiss).toHaveBeenCalledWith(issues[0])
   })
+
+  it('hides model.strong_affinity noise in the lint bar while keeping low_affinity', () => {
+    const { container } = render(
+      <PromptLintBar
+        t={t}
+        issues={[
+          {
+            id: 'model.strong_affinity',
+            level: 'info',
+            message: '句内「rim lighting」在当前模型上响应较强。',
+          },
+        ]}
+        onFix={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    )
+    expect(container.firstChild).toBeNull()
+  })
 })
 
 describe('PromptSection CLIP budget and TagSuggest keyboard wiring', () => {

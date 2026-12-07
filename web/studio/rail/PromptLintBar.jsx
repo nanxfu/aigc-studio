@@ -20,7 +20,10 @@ function clip(text, max = 88) {
 
 export function PromptLintBar({ t, issues, onFix, onDismiss }) {
   const [expanded, setExpanded] = React.useState(false)
-  const list = Array.isArray(issues) ? issues : []
+  // 强响应词只用于联想加权与后续原位悬停卡，不在质检条里刷屏抢占报错/弱词位。
+  const list = Array.isArray(issues)
+    ? issues.filter((item) => item && item.id !== 'model.strong_affinity')
+    : []
   if (list.length === 0) return null
   const errors = list.filter((item) => item.level === 'error')
   const warnings = list.filter((item) => item.level === 'warning')
