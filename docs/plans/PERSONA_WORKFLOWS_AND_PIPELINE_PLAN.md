@@ -79,9 +79,9 @@
   - 优先接入端侧 **LaMa ONNX**（复用 `web/logic/localInference` 端侧 ONNX 托管体系，零显存离线秒出）；云端可选接入 **ObjectClear** 用于复杂阴影/倒影消除（界面显式标注研究/非商用许可）。
 - [ ] **3.2 Shot Studio 音效收口**
   - 在云端视频 Worker 接入轻量 **MMAudio**（157M），在 Shot Studio 分镜拼接条提供「为成片配环境音效」可选步骤（标明 CC-BY-NC 4.0 非商用权重提示），并按需调研后续接入 **LatentSync** 口型同步。
-- [/] **3.3 配方库与官网/帮助文档全景同步**
-  - 扩充 `shared/recipes.js`：已新增 `game`（游戏与图标）分类，从 8 条扩充至 **14 条**（补齐像素道具、扁平矢量 UI 图标、等距 3D 箱庭、角色三视图、无缝材质贴图、电商商品展示场景，2026-12-08）；后续可按需继续扩至 18–20 条。
-  - 同步 `site/src/data/site.ts`、`DomainStory.astro` 与 `site/src/content/docs/`：补全 15 款模型与 8+ 项工坊工具展示，新增《独立游戏批量资产到引擎实战》《MCP 让 Cursor 自动出图并转 SVG 实战》《电商商品换景与拆图层实战》三篇端到端实战文档。
+- [x] **3.3 配方库与官网/帮助文档全景同步**
+  - 扩充 `shared/recipes.js`：已新增 `game`（游戏与图标）分类，从 8 条扩充至 **14 条**（补齐像素道具、扁平矢量 UI 图标、等距 3D 箱庭、角色三视图、无缝材质贴图、电商商品展示场景，2026-12-08）。
+  - 同步官网与帮助文档：已补齐 `site/src/data/site.ts` 中英双语 8 项工坊工具（新增 `depth-fx`、`relight` 并更新 `pbr` 引擎），新增 `case-game-batch-assets.md`、`case-mcp-agent-pipeline.md`、`case-ecommerce-product-scene.md` 三篇端到端实战文档并通过 `site/` 构建验收（2026-12-08）。
 
 ---
 
