@@ -12,7 +12,7 @@
 生图、视频、局部重绘、高清放大都能在这里完成。生成的图片还可以继续做像素对齐、背景移除、SVG 转换和 PBR 贴图拆解，不用为了处理一张图在几个软件之间来回切换。<br/>
 简单说，就是想办法让手头这台普通电脑，也能玩得起开源 AIGC。
 
-[![Version](https://img.shields.io/badge/Version-0.19.1-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
+[![Version](https://img.shields.io/badge/Version-0.23.0-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
 [![Website](https://img.shields.io/badge/Website-aigc--studio--8rj.pages.dev-e6613e?style=flat-square)](https://aigc-studio-8rj.pages.dev)
 [![Electron](https://img.shields.io/badge/Electron-Desktop-47848F?style=flat-square)](https://www.electronjs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-black?style=flat-square)](package.json)

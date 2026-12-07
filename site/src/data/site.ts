@@ -6,11 +6,11 @@ export const SITE = {
   github: 'https://github.com/nanxfu/aigc-studio',
   releases: 'https://github.com/nanxfu/aigc-studio/releases',
   latestRelease: 'https://github.com/nanxfu/aigc-studio/releases/latest',
-  version: '0.19.1',
+  version: '0.23.0',
   license: 'MIT',
-  title: 'AIGC Studio — 本地桌面生图工作台',
+  title: 'AIGC Studio — 本地桌面 AIGC 工作台',
   description:
-    '在本地管理提示词、图片和版本；按需调用云端 GPU，运行 7 款开源生图模型。原图与导出文件保存在自己的硬盘。',
+    '在本地管理提示词、图片、视频与 3D 作品；按需调用云端或本机 GPU，运行开源生图、视频与 3D 模型。原图与导出文件保存在自己的硬盘。',
 };
 
 export const DOWNLOAD = {

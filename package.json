@@ -1,6 +1,6 @@
 {
   "name": "aigc-studio",
-  "version": "0.19.1",
+  "version": "0.23.0",
   "private": true,
   "type": "module",
   "description": "AIGC Studio — standalone desktop AIGC workbench (image / video / 3D) backed by Kaggle / Colab / private GPU workers",
