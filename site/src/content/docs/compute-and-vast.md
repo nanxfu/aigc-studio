@@ -22,7 +22,7 @@ AIGC Studio 本机只运行界面与文件存储，推理任务按需发往选�
 | :--- | :--- | :--- | :--- |
 | **Kaggle（默认）** | 2× Tesla T4（30GB） | 每周 30 小时免费 | 日常抽卡与主流轻量模型（FLUX.2 Klein 4B / SDXL Lightning / SANA / Anima） |
 | **Google Colab** | T4 / L4 / A100 | 免费 / Pro 订阅 | 24GB+ 显存模型（Qwen-Image 2.1、FLUX.2 Klein 9B 满血） |
-| **Vast.ai** | RTX 4090 / 5090 / 48GB 卡 | 按秒计费 | 自定义 LoRA、原生视频（Wan 2.2 / LTX-2.5）、集中批量出图 |
+| **Vast.ai** | RTX 4090 / 3090 / 48GB 卡（Ampere / Ada） | 按秒计费 | 自定义 LoRA、原生视频（Wan 2.2）、集中批量出图 |
 | **SaladCloud** | RTX 3060–A6000 | 按秒计费，无持久盘 | 临时连跑出图（社区节点冷启带宽波动较大） |
 | **商业 API** | 硅基流动 / 魔搭 / fal / OpenAI | 按次或按秒计费 | 只出少量图、不想等 GPU 冷启动，或快速试片图生视频 |
 | **私有 Worker** | 自有 Linux GPU / 持久盘主机 | 固定成本 | 权重一次缓存、常驻免冷启 |

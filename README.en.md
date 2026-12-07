@@ -33,10 +33,11 @@ AIGC Studio started as a practical way to run open-source image models when a lo
 The workbench supports several execution modes:
 
 - **Kaggle / Google Colab**: use available free quotas for open-source models and batch generation.
+- **Vast.ai**: rent 16GB–48GB cloud GPUs by the second with built-in bandwidth/egress cost-guard host selection, ideal for custom LoRAs, native Wan 2.2 video, and batch runs.
 - **SaladCloud**: rent a larger GPU by the second when a model needs more memory.
 - **Commercial APIs**: call an online service directly when you do not want to wait for a worker to start.
 - **Private workers**: connect a Linux, RunPod, Vast.ai, or other self-managed worker.
-- **Local Vulkan**: try selected GGUF models on AMD, Intel, or Nvidia GPUs without sending the prompt to a cloud worker.
+- **Local Vulkan / CUDA**: try selected GGUF models on AMD, Intel, or Nvidia GPUs without sending the prompt to a cloud worker.
 
 The workflow continues after generation. Game artists can clean up pixel grids, organize colors, cut sprite sheets, and preview animation frames. Illustrators can remove backgrounds, convert flat artwork to editable SVG paths, and extract PBR maps. These tools are included so a generated asset can be prepared for production without opening several additional applications.
 
@@ -55,7 +56,7 @@ The images below were generated with the open-source models included in AIGC Stu
 
 [Nine-dimension benchmark prompts](docs/plans/MODEL_BENCHMARK_PROMPTS.md) · [Online A/B comparison](https://aigc-studio-8rj.pages.dev/en/models) · [MOSS / Krea samples and posters](docs/archive/reports/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)
 
-On December 3, 2026, MOSS-Image and Krea 2 Turbo each completed nine fixed-prompt, fixed-seed samples. Model posters, workbench previews, and local website galleries are included. These RTX A6000 runs use each model's default sampling settings and are recorded separately from earlier T4 / L4 results. One sample per dimension is not a statistical blind evaluation or a performance ranking. The new website galleries have not been deployed.
+On December 3, 2026, MOSS-Image and Krea 2 Turbo each completed nine fixed-prompt, fixed-seed samples. Model posters, workbench previews, and website galleries are included. These RTX A6000 runs use each model's default sampling settings and are recorded separately from earlier T4 / L4 results. One sample per dimension is not a statistical blind evaluation or a performance ranking.
 
 <table>
 <tr>
@@ -230,10 +231,13 @@ Switching changes the provider you are viewing and will use for new submissions.
 | :--- | :--- | :--- | :--- |
 | **Kaggle** (default) | 2× Tesla T4 | Free quota | Everyday open-source generation and batch jobs |
 | **Google Colab** | T4 / L4 / A100 | Free / Pro | Models that need more VRAM |
+| **Vast.ai** | RTX 4090 / 3090 / 48GB GPUs | Per second | Custom LoRAs, native video (Wan 2.2), and batch generation with built-in cost-guard selection |
 | **SaladCloud** | RTX 3060–A6000 | Per second | Renting a GPU only when you need it |
 | **Commercial APIs** | SiliconFlow / ModelScope / fal.ai / OpenAI | Usage based | Immediate image or video generation |
 | **Private worker** | Linux / RunPod / Vast.ai | Your own cost | An existing server or GPU |
-| **Local Vulkan** | AMD / Intel / Nvidia | No extra compute fee | Offline generation with selected GGUF models |
+| **Local Vulkan / CUDA** | AMD / Intel / Nvidia | No extra compute fee | Offline generation with selected GGUF models |
+
+> Full guides (Vast.ai host selection, LoRA card library & recipes, Pose Library, Shot Studio video & 3D, troubleshooting) are available in the [Help Center](https://aigc-studio-8rj.pages.dev/en/docs).
 
 Kaggle is configured for a dual-T4 environment and provides 30 free GPU hours per week to eligible verified accounts. A cloud session is shut down automatically after 30 minutes of inactivity. When the window is closed while a task is running, the application stays in the system tray. Choosing **Quit completely** cleans up the related cloud instance or container so that a forgotten session does not continue consuming quota.
 
@@ -260,10 +264,11 @@ Kaggle is configured for a dual-T4 environment and provides 30 free GPU hours pe
 
 ### 1. Image and video generation
 
-- **Image editing**: inpainting, full-image regeneration, 2× upscaling, outpainting, and multiple reference images. Upscale runs locally on tiled Real-ESRGAN ONNX first, while ModelScope FLUX.2 Klein handles green-canvas outpaint. `FLUX.2 Klein` and `Qwen-Image 2.1` support references with an alpha channel.
-- **Video generation**: SiliconFlow MiniMax H3 supports text-to-video and first/last-frame-to-video workflows. The first or last frame can be extracted and sent back to the image editor.
-- **Batch jobs**: submit several jobs at once, follow inference steps in real time, reorder queued jobs, or cancel them.
-- **Version history**: repeated edits, outpaints, and upscales are organized as a version tree so that an earlier result can be revisited or reused.
+- **Image editing & control**: inpainting, full-image regeneration, 2× upscaling, outpainting, multi-reference generation, built-in Pose Library depth control (ControlNet), and a Style LoRA card library with `.safetensors` header reading and remote URL streaming. Upscale runs locally on tiled Real-ESRGAN ONNX first; `FLUX.2 Klein` and `Qwen-Image 2.1` support alpha-channel references.
+- **Prompt intelligence**: built-in 30,199-tag bilingual lexicon, semantic retrieval, model vocabulary affinity hints, and SDXL CLIP 75-token budget checks that work without an external LLM.
+- **Video & 3D creation**: Shot Studio supports commercial APIs (SiliconFlow MiniMax H3) and native Vast.ai video (Wan 2.2 I2V A14B with dual-expert LoRA slots, first/last frame control, and lossless FFmpeg shot-strip splicing); image-to-3D (auto background removal + Hunyuan3D / TRELLIS.2) lives directly in the main creation flow.
+- **Batch jobs & idle watchdog**: submit multiple jobs at once, follow inference steps in real time, reorder or cancel queued jobs, and auto-stop idle cloud GPUs after 4 minutes.
+- **Version history**: repeated edits, outpaints, and upscales are organized as a version tree (backed by `node:sqlite` WAL storage) so earlier results can be revisited or reused.
 
 <table>
 <tr>
