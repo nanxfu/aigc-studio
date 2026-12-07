@@ -19,6 +19,7 @@ import { ChatDecisionCard } from './chat/ChatDecisionCard.jsx'
 import { ChatEmptyState } from './chat/ChatEmptyState.jsx'
 import { ChatMarkdown } from './chat/ChatMarkdown.jsx'
 import { ChatResultGrid, FocusActionBar, ThreadImage } from './chat/ChatResultGrid.jsx'
+import { PipelineProposalCard } from './chat/PipelineProposalCard.jsx'
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
@@ -77,6 +78,7 @@ export function ChatPanel(props) {
     canLockSeed,
     resolveClarify,
     resolveDecision,
+    confirmPipeline,
     startExplore,
     newChat,
     canUndoClear,
@@ -424,6 +426,19 @@ export function ChatPanel(props) {
         disabled={interpreting || sending} onCustom={() => composerInputRef.current?.focus()}>
         {renderResults(message)}
       </ChatDecisionCard>
+    }
+    if (message.kind === 'pipeline' && message.pipeline) {
+      return (
+        <div key={message.id} className="ofs-chat-row is-assistant">
+          <PipelineProposalCard
+            pipeline={message.pipeline}
+            disabled={interpreting || sending || Boolean(message.pipeline.confirmed)}
+            locale={ui?.locale || 'zh'}
+            onConfirm={(confirmed) => confirmPipeline?.(message.id, confirmed)}
+          />
+          {renderResults(message)}
+        </div>
+      )
     }
     if (message.kind === 'intent') {
       if (message.clarify) {

@@ -534,6 +534,24 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
         } else if (event.type === 'explore') {
           settleUiTool(event)
           applyExplore(event)
+        } else if (event.type === 'pipeline') {
+          settleUiTool(event)
+          const steps = Array.isArray(event.steps) ? event.steps : []
+          if (steps.length > 0) {
+            updateAssistant((msg) => ({
+              ...msg,
+              kind: 'pipeline',
+              stage: 'done',
+              pipeline: {
+                summaryZh: typeof event.summaryZh === 'string' ? event.summaryZh : '',
+                steps,
+                ...(typeof event.estimatedCostNote === 'string' && event.estimatedCostNote
+                  ? { estimatedCostNote: event.estimatedCostNote }
+                  : {}),
+                confirmed: false,
+              },
+            }))
+          }
         } else if (event.type === 'explore-progress') {
           // 探索进度：更新当前运行中助手气泡（以及兼容静态 explore 卡）的实时预算进度。
           const produced = Math.max(0, Number(event.produced) || 0)
@@ -638,6 +656,24 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     const reply = [decision.question, `${t('studio.chat.decision.reply')}${option.label}`,
       ...(option.value !== option.label ? [option.value] : [])].join('\n')
     void interpret(reply, { decisionResponse: { messageId, value: option.value } })
+    return true
+  }
+
+  /** 用户在流水线确认卡勾选步骤并点击启动后，锁定卡片并发起明确执行指令。 */
+  function confirmPipeline(messageId, confirmedPipeline) {
+    if (interpreting || interpretingRef.current) return false
+    const message = messagesRef.current.find((item) => item.id === messageId && item.kind === 'pipeline')
+    if (!message?.pipeline || message.pipeline.confirmed) return false
+    const activeSteps = Array.isArray(confirmedPipeline?.steps) ? confirmedPipeline.steps : []
+    if (activeSteps.length === 0) return false
+    setMessages((prev) => prev.map((item) => (
+      item.id === messageId && item.pipeline
+        ? { ...item, pipeline: { ...item.pipeline, steps: activeSteps, confirmed: true } }
+        : item
+    )))
+    const stepLines = activeSteps.map((step, idx) => `${idx + 1}. [${step.kind}] ${step.label}`)
+    const reply = `直接执行已确认的流水线「${message.pipeline.summaryZh}」，按以下勾选步骤依次执行：\n${stepLines.join('\n')}`
+    void interpret(reply)
     return true
   }
 
@@ -1113,6 +1149,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     interpret,
     resolveClarify,
     resolveDecision,
+    confirmPipeline,
     startExplore,
     updateIntent,
     updateIntentField,

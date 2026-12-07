@@ -59,7 +59,7 @@ describe('BatchWorkshopMenu', () => {
       expect(onComplete).toHaveBeenCalledWith(
         expect.objectContaining({ op: 'cutout', succeeded: 1, failed: 1, total: 2 }),
       )
-      expect(screen.getByRole('status').textContent).toContain('成功 1')
+      expect(screen.getByRole('status').textContent).toContain('已入队 1 项')
       expect(screen.getByRole('status').textContent).toContain('失败 1')
     })
   })

@@ -17,10 +17,15 @@ const KIND_LABELS = {
 
 export function PipelineProposalCard({ pipeline, disabled = false, locale = 'zh', onConfirm = null }) {
   const steps = Array.isArray(pipeline?.steps) ? pipeline.steps : []
+  const stepsKey = steps.map((step) => `${step.id}:${step.enabled !== false ? '1' : '0'}`).join('|')
   const [checkedMap, setCheckedMap] = React.useState(() =>
     Object.fromEntries(steps.map((step) => [step.id, step.enabled !== false])),
   )
+  React.useEffect(() => {
+    setCheckedMap(Object.fromEntries(steps.map((step) => [step.id, step.enabled !== false])))
+  }, [stepsKey])
   const en = locale === 'en'
+  const confirmed = Boolean(pipeline?.confirmed)
 
   if (!pipeline || steps.length === 0) return null
 
@@ -80,11 +85,11 @@ export function PipelineProposalCard({ pipeline, disabled = false, locale = 'zh'
         <button
           type="button"
           className="ofs-btn ofs-btn-primary"
-          disabled={disabled || activeSteps.length === 0}
+          disabled={disabled || confirmed || activeSteps.length === 0}
           onClick={() => onConfirm?.({ ...pipeline, steps: activeSteps })}
         >
-          <Icon name="play" size={12} />
-          {en ? 'Run Pipeline' : '启动流水线'}
+          <Icon name={confirmed ? 'check' : 'play'} size={12} />
+          {confirmed ? (en ? 'Pipeline Started' : '已启动流水线') : (en ? 'Run Pipeline' : '启动流水线')}
         </button>
       </div>
     </div>

@@ -27,13 +27,31 @@ function isEnglishUi() {
 export function BatchWorkshopMenu({ paths = [], disabled = false, runner = runWorkshopBatchOps, onComplete = null }) {
   const [open, setOpen] = React.useState(false)
   const [runningOp, setRunningOp] = React.useState(null)
+  const [lastOp, setLastOp] = React.useState(null)
   const [progress, setProgress] = React.useState(null)
   const abortRef = React.useRef(null)
+  const rootRef = React.useRef(null)
   const en = isEnglishUi()
 
   React.useEffect(() => () => {
     abortRef.current?.abort()
   }, [])
+
+  React.useEffect(() => {
+    if (!open) return undefined
+    const onPointerDown = (event) => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
+    }
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
 
   const list = Array.isArray(paths) ? paths.filter(Boolean) : []
   if (list.length === 0) return null
@@ -43,6 +61,7 @@ export function BatchWorkshopMenu({ paths = [], disabled = false, runner = runWo
     const controller = new AbortController()
     abortRef.current = controller
     setRunningOp(op)
+    setLastOp(op)
     setOpen(false)
     setProgress({ completed: 0, succeeded: 0, failed: 0, total: list.length, cancelled: false, currentPath: list[0], results: [] })
     try {
@@ -68,7 +87,7 @@ export function BatchWorkshopMenu({ paths = [], disabled = false, runner = runWo
   const ratio = progress && progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0
 
   return (
-    <div className="ofs-batch-workshop" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', position: 'relative' }}>
+    <div ref={rootRef} className="ofs-batch-workshop" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', position: 'relative' }}>
       <button
         type="button"
         className="ofs-chip"
@@ -135,9 +154,13 @@ export function BatchWorkshopMenu({ paths = [], disabled = false, runner = runWo
 
       {!runningOp && progress ? (
         <span role="status" className="ofs-batch-workshop-summary" style={{ fontSize: '12px', color: 'var(--fg-muted, inherit)' }}>
-          {en
-            ? `Done: ${progress.succeeded} ok${progress.failed > 0 ? `, ${progress.failed} failed` : ''}${progress.cancelled ? ' (cancelled)' : ''}`
-            : `完成：成功 ${progress.succeeded}${progress.failed > 0 ? `，失败 ${progress.failed}` : ''}${progress.cancelled ? '（已取消剩余）' : ''}`}
+          {lastOp === 'vectorize'
+            ? (en
+              ? `Done: ${progress.succeeded} ok${progress.failed > 0 ? `, ${progress.failed} failed` : ''}${progress.cancelled ? ' (cancelled)' : ''}`
+              : `完成：成功 ${progress.succeeded}${progress.failed > 0 ? `，失败 ${progress.failed}` : ''}${progress.cancelled ? '（已取消剩余）' : ''}`)
+            : (en
+              ? `Queued ${progress.succeeded}${progress.failed > 0 ? `, ${progress.failed} failed` : ''}${progress.cancelled ? ' (cancelled)' : ''}`
+              : `已入队 ${progress.succeeded} 项${progress.failed > 0 ? `，失败 ${progress.failed}` : ''}${progress.cancelled ? '（已取消剩余）' : ''}`)}
         </span>
       ) : null}
     </div>
