@@ -508,4 +508,17 @@ await check('preset 为空时 variantProfilesOf / variantOf / activeQualityModeO
   assert.equal(activeQualityModeOf(undefined, 'quality'), 'fast')
 })
 
+await check('显式选择本机 FP16 变体（如 quality-fp16）清除旧 Q8 偏好且不被 providerVariantPatch 覆盖', () => {
+  const lustify = PUBLIC_PRESETS.find((p) => p.id === 'lustify-endgame-dmd2')
+  const prev = { presetId: lustify.id, variantId: 'quality-q8', precisionPreference: 'q8', steps: 25, cfg: 5 }
+  const selected = { ...prev, ...variantSelectPatch(lustify, 'quality-fp16', prev, 'local-gpu') }
+  assert.equal(selected.variantId, 'quality-fp16')
+  assert.equal(selected.precisionPreference, '')
+  const reconciled = providerVariantPatch(lustify, selected, 'local-gpu')
+  assert.deepEqual(reconciled, {})
+  // 即使残留旧 precisionPreference，显式 FP16 变体也不应被覆盖回 Q8
+  const stale = providerVariantPatch(lustify, { ...prev, variantId: 'quality-fp16' }, 'local-gpu')
+  assert.deepEqual(stale, {})
+})
+
 summary()

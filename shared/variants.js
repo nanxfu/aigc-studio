@@ -392,7 +392,7 @@ export function providerVariantPatch(preset, form = {}, provider = '', localGpu 
     if (assets.length === 0) return {}
     const preferred = precisionPreferenceOf(preset, form)
     const current = assets.find((item) => (item.variantId || FULL_VARIANT_ID) === form.variantId)
-    if (current && (!preferred || current.precisionTier === preferred)) return {}
+    if (current && (current.variantId || !preferred || current.precisionTier === preferred)) return {}
     const target = assets.find((item) => preferred && item.precisionTier === preferred)
       || assets.find((item) => localGpuModelStateOf(preset.id, localGpu, item.variantId).downloaded)
       || assets[0]
@@ -526,7 +526,11 @@ export function variantSelectPatch(preset, variantId, form = {}, provider = '', 
   const prevMode = activeQualityModeOf(preset, form?.variantId)
   const nextMode = activeQualityModeOf(preset, id)
   const tier = (provider === 'local-gpu' ? localGpuAssetOf(preset.id, id)?.precisionTier : '') || optionOf(preset, id)?.precisionTier
-  const preferencePatch = ['q4', 'q8'].includes(tier) ? { precisionPreference: tier } : {}
+  const preferencePatch = ['q4', 'q8'].includes(tier)
+    ? { precisionPreference: tier }
+    : tier === 'full' && id !== FULL_VARIANT_ID
+      ? { precisionPreference: '' }
+      : {}
   if (prevMode !== nextMode) {
     const patch = modeSwitchPatch(preset, nextMode, form, provider, localGpu)
     const effective = effectivePresetForVariant(preset, id, provider)

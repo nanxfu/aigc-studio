@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 本机模型磁盘对账与档位选择稳定性修复（2026-12-08）
+
+- **磁盘就绪模型无阻塞对账**：`server/local-gpu/setup.js` 在 `ensure()` 进入等待队列前新增 `reconcileReady()`，磁盘已有完整校验通过的权重但尚未登记进 `local-gpu.json` 时直接写入登记并放行，不再排队等待或抢占队列中其他模型的下载任务，也不覆写 `defaultPreset`/`defaultVariantId`。
+- **模型卡跨算力切换保留显式档位**：`web/studio/ModelCardPicker.jsx`、`web/studio/TopBar.jsx` 与 `web/studio/hooks/useStudioForm.js` 在触发 `autoSwitchTo` 且用户显式点选模式/精度芯片时保留 `variantId` 并将目标 `provider` 透传给 `patchForm`，避免被旧算力来源静默回退到 `full`（极速档）。
+- **本机显式 FP16 变体保留**：`shared/variants.js` 修复 `variantSelectPatch` 与 `providerVariantPatch` 对显式 FP16 变体（如 `quality-fp16`、`local-fp16`）被旧 `q4`/`q8` 偏好覆盖的问题，同时保持云端↔本机往返的量化偏好恢复语义。
+- 验证：`test/model-preparation.mjs`（7/7）、`test/check-variants.mjs`（22/22）、`test/local-gpu-variants.mjs`、`test/studio-transition.mjs`（12/12）、`npm run lint`、`npm run build:web` 全部通过。
+
 ### Wan 2.2 I2V A14B 分段非均匀 Sigmas Split-Phase 混挂（2026-12-08）
 
 - **分段非均匀 `sigmas` 调度器**：`worker/inference/video_wan22.py` 新增 `_build_piecewise_wan22_sigmas`、`_configure_piecewise_wan22_scheduler` 与 `_reset_multistep_scheduler_state`，在严格保持官方 `boundary_ratio = 0.9` 与 480p `flow_shift = 5.0` 的前提下，将 `balanced` 高噪段精确锁定为 8 步原版（`CFG = 3.5`，保动作幅度与连贯性）、低噪段精确锁定为 4 步 LightX2V 蒸馏（`CFG = 1.0` 跳过冗余 `uncond`，无超步数重影）。

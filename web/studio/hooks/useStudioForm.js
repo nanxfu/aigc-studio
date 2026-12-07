@@ -592,7 +592,7 @@ export function useStudioForm({
   }, [form])
 
   /** 表单补丁统一入口：负向层数据与展示文本在这里保持同步。 */
-  function patchForm(partial) {
+  function patchForm(partial, options = {}) {
     ui?.dismissHandoffReceipt?.()
     const updated = applyNegativePatch(formRef.current, partial)
     if (partial && (Object.prototype.hasOwnProperty.call(partial, 'mesh3dModel')
@@ -604,9 +604,12 @@ export function useStudioForm({
         autoCutout: updated.mesh3dAutoCutout !== false,
       })
     }
+    const effectiveProvider = options && typeof options.provider === 'string' && options.provider
+      ? options.provider
+      : provider
     const currentPreset = presets.find(item => item.id === updated.presetId)
     const next = partial && Object.prototype.hasOwnProperty.call(partial, 'variantId') && currentPreset
-      ? { ...updated, ...providerVariantPatch(currentPreset, updated, provider, localGpu) }
+      ? { ...updated, ...providerVariantPatch(currentPreset, updated, effectiveProvider, localGpu) }
       : updated
     formRef.current = next
     setForm(next)

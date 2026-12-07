@@ -527,7 +527,7 @@ export function ModelCardPicker(props) {
     pendingLocalSelectRef.current = null
     const changeMeta = {
       ...(autoSwitchTo ? { switchToProvider: autoSwitchTo } : {}),
-      ...(!autoSwitchTo && chosenVariantId ? { variantId: chosenVariantId } : {}),
+      ...(chosenVariantId && (!autoSwitchTo || explicitVariantId !== null) ? { variantId: chosenVariantId } : {}),
     }
     if (onChange) onChange(preset, Object.keys(changeMeta).length ? changeMeta : undefined)
     onOpenChange(false)

@@ -834,7 +834,10 @@ export function TopBar(props) {
                 const baseForm = switchedPreset
                   ? { ...fields, presetId: next.id, steps: next.steps, cfg: next.cfg, variantId: '' }
                   : fields
-                patchForm(variantSelectPatch(next, nextVariantId, baseForm, effectiveProvider, compute.localGpu))
+                patchForm(
+                  variantSelectPatch(next, nextVariantId, baseForm, effectiveProvider, compute.localGpu),
+                  targetProvider ? { provider: targetProvider } : undefined,
+                )
               }
               if (!meta?.keepOpen) setModelOpen(false)
             }}

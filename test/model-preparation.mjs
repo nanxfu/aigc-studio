@@ -206,4 +206,25 @@ await check('真实HTTP生成入口→下载校验→本机协议桥→PNG落盘
   }
 })
 
+await check('磁盘已有完整校验文件但未登记进 local-gpu.json 时，直接登记放行且不阻塞也不打断其他模型的下载', async () => {
+  const f = await fixture(), gate = deferred()
+  try {
+    // 模拟磁盘上早就存在完整校验通过的 lustify 极速文件，但 local-gpu.json 尚未登记它
+    const text = 'fixture:lustify-endgame-dmd2'
+    await writeFile(join(f.root, 'models', 'lustify-endgame-dmd2.gguf'), text)
+    f.setDownloadHook(file => file.file.startsWith('biglust') ? gate.promise : Promise.resolve())
+    await f.setup.start('biglust-v16')
+    await until(() => f.downloads.length === 1)
+    const queue = f.makeQueue()
+    const submitted = queue.submit({ prompt: 'disk ready fast', presetId: 'lustify-endgame-dmd2', variantId: 'full', steps: 6, cfg: 1.5 })
+    await until(() => queue.get(submitted.job.id).status === 'done')
+    assert.equal(f.downloads.length, 1, '不应触发重复下载')
+    assert.equal(f.generated.length, 1)
+    assert.equal(f.generated[0].variantId, 'full')
+    assert.equal(f.setup.busy(), true, '另一个模型的下载应继续保持进行中')
+    gate.resolve()
+    await until(() => !f.setup.busy())
+  } finally { gate.resolve(); await f.close() }
+})
+
 summary()
