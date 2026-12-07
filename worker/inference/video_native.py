@@ -215,7 +215,7 @@ def resolve_wan22_split_phase(
     reasons: list[str] = []
 
     if norm_mode == "fast":
-        reasons.append("wan22:fast_full_distill_disable_magcache")
+        reasons.append("wan22:fast_full_distill_8steps_disable_magcache")
         return Wan22SplitPhasePlan(
             mode="fast",
             high_noise=Wan22ExpertPhase(
@@ -230,7 +230,7 @@ def resolve_wan22_split_phase(
             ),
             low_noise=Wan22ExpertPhase(
                 stage="low_noise",
-                steps=2,
+                steps=4,
                 cfg=1.0,
                 use_distill_lora=True,
                 user_loras=lo_loras,
@@ -243,28 +243,26 @@ def resolve_wan22_split_phase(
         )
 
     if norm_mode == "quality":
-        reasons.append("wan22:quality_no_distill_with_magcache")
-        if action_guard:
-            reasons.append("wan22:magcache_lock_first_20pct_for_action_lora")
+        reasons.append("wan22:quality_native_40steps_no_distill")
         return Wan22SplitPhasePlan(
             mode="quality",
             high_noise=Wan22ExpertPhase(
                 stage="high_noise",
-                steps=16,
-                cfg=4.5,
+                steps=20,
+                cfg=3.5,
                 use_distill_lora=False,
                 user_loras=hi_loras,
-                magcache_enabled=True,
+                magcache_enabled=False,
                 magcache_retention_ratio=retention,
                 nag_enabled=False,
             ),
             low_noise=Wan22ExpertPhase(
                 stage="low_noise",
-                steps=12,
+                steps=20,
                 cfg=3.5,
                 use_distill_lora=False,
                 user_loras=lo_loras,
-                magcache_enabled=True,
+                magcache_enabled=False,
                 magcache_retention_ratio=retention,
                 nag_enabled=False,
             ),
@@ -272,31 +270,31 @@ def resolve_wan22_split_phase(
             reasons=tuple(reasons),
         )
 
-    # balanced（主力 Split-Phase）：High-Noise 绝不挂蒸馏 LoRA，Low-Noise 可选 4 步蒸馏 + NAG。
-    reasons.append("wan22:balanced_split_phase_high_native_low_distill")
-    if action_guard:
-        reasons.append("wan22:magcache_lock_first_20pct_for_action_lora")
+    # balanced（主力原版均衡档）：在官方 boundary_ratio=0.9 + flow_shift=5.0 下，
+    # 24 步切分为 High ~10 步 + Low ~14 步；双专家均不挂 4 步蒸馏 LoRA、关闭 MagCache，
+    # 彻底避免高噪欠去噪与低噪 4 步蒸馏 LoRA 超步数重影畸变。
+    reasons.append("wan22:balanced_native_24steps_no_distill_no_magcache")
     return Wan22SplitPhasePlan(
         mode="balanced",
         high_noise=Wan22ExpertPhase(
             stage="high_noise",
-            steps=10,
-            cfg=4.0,
+            steps=12,
+            cfg=3.5,
             use_distill_lora=False,
             user_loras=hi_loras,
-            magcache_enabled=True,
+            magcache_enabled=False,
             magcache_retention_ratio=retention,
             nag_enabled=False,
         ),
         low_noise=Wan22ExpertPhase(
             stage="low_noise",
-            steps=4,
-            cfg=1.0,
-            use_distill_lora=True,
+            steps=12,
+            cfg=3.5,
+            use_distill_lora=False,
             user_loras=lo_loras,
             magcache_enabled=False,
-            magcache_retention_ratio=0.0,
-            nag_enabled=has_neg,
+            magcache_retention_ratio=retention,
+            nag_enabled=False,
         ),
         may_dampen_motion=False,
         reasons=tuple(reasons),
@@ -337,12 +335,17 @@ def resolve_ltx_text_encoder_route(
 class ConditioningCache:
     """单机批量预编码 Conditioning 磁盘缓存（每条 ~2 MB 级，支持跨 Seed / LoRA 零耗时复用）。"""
 
+    # v2：对齐 Diffusers WanImageToVideoPipeline._get_t5_prompt_embeds（prompt_clean + <pad> 置零），
+    # 避免复用 v1 时期未置零 <pad> 的坏 .cond.bin 缓存。
+    KEY_VERSION = 2
+
     def __init__(self, cache_dir: str | Path) -> None:
         self.root = Path(cache_dir)
         self.root.mkdir(parents=True, exist_ok=True)
 
-    @staticmethod
+    @classmethod
     def key_for(
+        cls,
         *,
         model_id: str,
         prompt: str,
@@ -351,6 +354,7 @@ class ConditioningCache:
     ) -> str:
         payload = json.dumps(
             {
+                "version": cls.KEY_VERSION,
                 "model_id": str(model_id or "").strip(),
                 "prompt": str(prompt or "").strip(),
                 "negative_prompt": str(negative_prompt or "").strip(),

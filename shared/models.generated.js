@@ -13976,18 +13976,7 @@ export const PRESETS = [
           "fp8Sha256": "5471a457b6ac404202a5fbe6c11595a3d5641fc766b00f38763f72303fffc21e"
         },
         "magcacheRatios": {
-          "highNoise": [
-            1,
-            0.954101,
-            0.983326,
-            0.993039,
-            0.997678,
-            1.017405,
-            1.039201,
-            1.088585,
-            1.146582,
-            1.11798
-          ],
+          "highNoise": null,
           "lowNoise": null
         },
         "textEncoder": {

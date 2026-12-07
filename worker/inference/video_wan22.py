@@ -16,6 +16,7 @@ from __future__ import annotations
 import concurrent.futures
 import gc
 import hashlib
+import html
 import io
 import json
 import os
@@ -105,9 +106,10 @@ DEFAULT_WAN22_ASSETS: dict[str, Any] = {
 DEFAULT_CHUNK_BYTES = 64 * 1024 * 1024  # 64 MiB
 DEFAULT_DOWNLOAD_WORKERS = 8
 
-# 调度器时间轴是"训练步数"口径，边界必须按实际 timesteps 反解；这里只放一个
-# 兜底值（scheduler 不可用时才会用到），正常路径用 _boundary_ratio_for_steps()。
+# Wan 2.2 I2V 官方训练双专家边界固定为 0.9（t >= 900 走 High-Noise，t < 900 走 Low-Noise），
+# 480p 官方 flow_shift = 5.0。禁止按步数反解覆盖 boundary_ratio（否则 High 专家越界去噪出纯噪点）。
 DEFAULT_BOUNDARY_RATIO = 0.9
+DEFAULT_FLOW_SHIFT_480P = 5.0
 # Wan 2.2 的两个专家各 14B；24GB 卡上同时常驻 Q4_K_M 已经需要逐块 offload。
 # 每次向后加载的块数越少峰值越低，但 PCIe 往返越多；2 是 4090 上实测可接受的折中。
 DEFAULT_GROUP_BLOCKS = 2
@@ -121,14 +123,137 @@ DEFAULT_GROUP_BLOCKS = 2
 OFFLOAD_MODES = ("auto", "model", "group", "none", "sequential")
 
 
+def _parse_bool_flag(raw: Any, default: bool) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _resolve_wan22_runtime_flags(
+    video_cfg: dict[str, Any] | None = None,
+    assets: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """解析 Wan 2.2 运行时加速/对照开关（支持一键 clean_baseline 零黑魔法基线）。"""
+    cfg = video_cfg if isinstance(video_cfg, dict) else {}
+    ast = assets if isinstance(assets, dict) else {}
+
+    clean_baseline = _parse_bool_flag(
+        cfg.get("clean_baseline")
+        if cfg.get("clean_baseline") is not None
+        else ast.get("cleanBaseline")
+        if ast.get("cleanBaseline") is not None
+        else os.environ.get("AIGC_WAN22_CLEAN_BASELINE"),
+        False,
+    )
+
+    raw_attn = (
+        cfg.get("attention")
+        or ast.get("attention")
+        or os.environ.get("AIGC_WAN22_ATTENTION")
+        or ("sdpa" if clean_baseline else "auto")
+    )
+    attention = str(raw_attn).strip().lower()
+    if attention not in ("auto", "sage", "flash2", "sdpa"):
+        attention = "sdpa" if clean_baseline else "auto"
+
+    def _flag(cfg_key: str, asset_key: str, env_key: str, *, default_normal: bool, default_clean: bool) -> bool:
+        if cfg.get(cfg_key) is not None:
+            return _parse_bool_flag(cfg.get(cfg_key), default_normal)
+        if ast.get(asset_key) is not None:
+            return _parse_bool_flag(ast.get(asset_key), default_normal)
+        env_val = os.environ.get(env_key)
+        if env_val is not None and env_val.strip() != "":
+            return _parse_bool_flag(env_val, default_normal)
+        return default_clean if clean_baseline else default_normal
+
+    use_scaled_mm = _flag("use_scaled_mm", "useScaledMm", "AIGC_WAN22_SCALED_MM", default_normal=True, default_clean=False)
+    use_fp8_layerwise = _flag(
+        "fp8_layerwise", "fp8Layerwise", "AIGC_WAN22_FP8_LAYERWISE", default_normal=True, default_clean=True
+    )
+    use_magcache = _flag("use_magcache", "useMagcache", "AIGC_WAN22_MAGCACHE", default_normal=True, default_clean=False)
+    low_cfg_skip_uncond = _flag(
+        "low_cfg_skip_uncond",
+        "lowCfgSkipUncond",
+        "AIGC_WAN22_LOW_CFG_HACK",
+        default_normal=True,
+        default_clean=False,
+    )
+    return {
+        "clean_baseline": clean_baseline,
+        "attention": attention,
+        "use_scaled_mm": use_scaled_mm,
+        "use_fp8_layerwise": use_fp8_layerwise,
+        "use_magcache": use_magcache,
+        "low_cfg_skip_uncond": low_cfg_skip_uncond,
+    }
+
+
+def _clean_wan_prompt(text: str) -> str:
+    """严格对齐 Diffusers ``WanImageToVideoPipeline._get_t5_prompt_embeds`` 的 prompt_clean。"""
+    cleaned = str(text or "")
+    try:
+        import ftfy  # type: ignore[import-not-found]
+
+        cleaned = ftfy.fix_text(cleaned)
+    except Exception:
+        pass
+    cleaned = html.unescape(html.unescape(cleaned))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _encode_single_t5_embed(
+    tokenizer: Any,
+    encoder: Any,
+    text: str,
+    *,
+    device: str,
+    dtype: Any,
+    max_length: int = 512,
+) -> Any:
+    """按 Diffusers 官方 Wan 配方编码单条文本：按 attention_mask 截断有效长度，剩余补齐到 512 全部置零。"""
+    import torch
+
+    cleaned = _clean_wan_prompt(text)
+    text_inputs = tokenizer(
+        [cleaned],
+        padding="max_length",
+        max_length=max_length,
+        truncation=True,
+        add_special_tokens=True,
+        return_attention_mask=True,
+        return_tensors="pt",
+    )
+    input_ids = text_inputs.input_ids
+    mask = text_inputs.attention_mask
+    seq_lens = mask.gt(0).sum(dim=1).long()
+    hidden = encoder(input_ids.to(device), mask.to(device)).last_hidden_state
+    hidden = hidden.detach().to(device="cpu", dtype=dtype)
+    trimmed = [u[: int(v.item())] for u, v in zip(hidden, seq_lens, strict=True)]
+    padded = torch.stack(
+        [torch.cat([u, u.new_zeros(max_length - u.size(0), u.size(1))], dim=0) for u in trimmed],
+        dim=0,
+    )
+    return padded
+
+
 def _select_wan22_weight_format(
     assets: dict[str, Any],
     capabilities: dict[str, Any],
     video_cfg: dict[str, Any] | None = None,
 ) -> str:
-    """按硬件能力（sm_89+ FP8 Tensor Core 与 20GB+ 显存）选择 Wan 2.2 权重格式（fp8 或 gguf）。"""
+    """按硬件能力（sm_89+ FP8 Tensor Core 与 20GB+ 显存）选择 Wan 2.2 权重格式（fp8 / gguf / diffusers）。"""
     cfg = video_cfg if isinstance(video_cfg, dict) else {}
     req = str(cfg.get("quantization") or assets.get("quantFormat") or "auto").strip().lower()
+    if req in ("bf16", "diffusers", "official"):
+        return "diffusers"
     if req in ("fp8", "fp8_layerwise", "fp8_scaled"):
         return "fp8"
     if req == "gguf":
@@ -1105,25 +1230,21 @@ class Wan22VideoBackend:
             encoded_blobs: list[bytes] = []
             with torch.no_grad():
                 for item in missing:
-                    pos_tok = tokenizer(
+                    pos_emb = _encode_single_t5_embed(
+                        tokenizer,
+                        encoder,
                         item["prompt"],
-                        max_length=512,
-                        padding="max_length",
-                        truncation=True,
-                        return_tensors="pt",
-                    ).to(device)
-                    pos_emb = encoder(**pos_tok).last_hidden_state.detach().to("cpu", dtype=torch.bfloat16)
+                        device=device,
+                        dtype=torch.bfloat16,
+                    )
                     neg_text = item.get("negative_prompt") or ""
-                    neg_emb = None
-                    if neg_text:
-                        neg_tok = tokenizer(
-                            neg_text,
-                            max_length=512,
-                            padding="max_length",
-                            truncation=True,
-                            return_tensors="pt",
-                        ).to(device)
-                        neg_emb = encoder(**neg_tok).last_hidden_state.detach().to("cpu", dtype=torch.bfloat16)
+                    neg_emb = _encode_single_t5_embed(
+                        tokenizer,
+                        encoder,
+                        neg_text,
+                        device=device,
+                        dtype=torch.bfloat16,
+                    )
                     buf = io.BytesIO()
                     torch.save({"prompt_embeds": pos_emb, "negative_prompt_embeds": neg_emb}, buf)
                     encoded_blobs.append(buf.getvalue())
@@ -1197,6 +1318,8 @@ class Wan22VideoBackend:
         assets: dict[str, Any] | None = None,
         width: int = 832,
         height: int = 480,
+        attention: str = "auto",
+        use_magcache: bool = True,
     ) -> VideoAccelPlan:
         ratios_map = (assets or {}).get("magcacheRatios")
         stage_ratio_key = "highNoise" if phase.stage == "high_noise" else "lowNoise"
@@ -1207,10 +1330,11 @@ class Wan22VideoBackend:
         need_vae_tiling = (int(width) * int(height) > 480 * 864) or (
             vram_mb is not None and int(vram_mb) < 20_000
         )
+        enable_magcache = bool(phase.magcache_enabled and use_magcache)
         spec: dict[str, Any] = {
-            "quantization": "none" if weight_format == "fp8" else "auto",
-            "attention": "auto",
-            "stepCache": "magcache" if phase.magcache_enabled else "none",
+            "quantization": "none" if weight_format in ("fp8", "diffusers") else "auto",
+            "attention": attention,
+            "stepCache": "magcache" if enable_magcache else "none",
             "distilled": phase.use_distill_lora,
             "steps": phase.steps,
             "cfg": phase.cfg,
@@ -1222,7 +1346,7 @@ class Wan22VideoBackend:
             "t5CpuOffload": True,
             "cpuOffload": offload_mode in ("model", "auto"),
         }
-        if weight_format != "fp8":
+        if weight_format == "gguf":
             spec["ggufFile"] = "wan22.gguf"
         if isinstance(mag_ratios, (list, tuple)) and mag_ratios:
             spec["magRatios"] = list(mag_ratios)
@@ -1245,12 +1369,14 @@ class Wan22VideoBackend:
     ) -> dict[str, Any]:
         """真实 GPU 推理路径（零 ComfyUI）：diffusers WanImageToVideoPipeline + GGUF + RuntimeLoraHook。"""
         try:
+            import diffusers as diffusers_mod
             import torch
             from diffusers import GGUFQuantizationConfig, WanImageToVideoPipeline, WanTransformer3DModel
             from PIL import Image
         except ImportError as exc:
             raise LoadError(f"Wan 2.2 原生推理缺少 diffusers/torch/PIL 依赖：{exc}") from exc
 
+        flags = _resolve_wan22_runtime_flags(video_cfg, assets)
         cond_payload = _read_cond_bytes(cond_bytes)
         prompt_embeds = cond_payload["prompt_embeds"]
         negative_embeds = cond_payload.get("negative_prompt_embeds")
@@ -1268,6 +1394,15 @@ class Wan22VideoBackend:
 
         def _load_expert_transformer(expert_key: str, *, weight_format: str) -> Any:
             cfg = assets.get(expert_key) or {}
+            subfolder = "transformer_2" if expert_key == "lowNoiseTransformer" else "transformer"
+            if weight_format == "diffusers":
+                log(f"[wan22:{expert_key}] 加载官方 Diffusers BF16 权重：{diffusers_repo}/{subfolder}")
+                return WanTransformer3DModel.from_pretrained(
+                    diffusers_repo,
+                    subfolder=subfolder,
+                    torch_dtype=torch.bfloat16,
+                    low_cpu_mem_usage=True,
+                )
             use_fp8 = (
                 weight_format == "fp8"
                 and bool(cfg.get("fp8FallbackRepo"))
@@ -1282,8 +1417,11 @@ class Wan22VideoBackend:
                     sha256=cfg.get("fp8Sha256"),
                     log=log,
                 )
-                log(f"[wan22:{expert_key}] 加载原生 FP8 权重：{Path(filename).name}")
-                if Path(local_path).is_file():
+                log(
+                    f"[wan22:{expert_key}] 加载原生 FP8 权重：{Path(filename).name}"
+                    f"（scaled_mm={flags['use_scaled_mm']} layerwise={flags['use_fp8_layerwise']}）"
+                )
+                if flags["use_scaled_mm"] and Path(local_path).is_file():
                     try:
                         fast_model = _try_load_fp8_scaled_mm_model(
                             local_path,
@@ -1292,7 +1430,7 @@ class Wan22VideoBackend:
                             log=log,
                         )
                     except Exception as exc:
-                        log(f"[wan22:{expert_key}] WARN 原生 _scaled_mm FP8 加载回退至 layerwise：{exc}")
+                        log(f"[wan22:{expert_key}] WARN 原生 _scaled_mm FP8 加载回退至反量化 BF16：{exc}")
                         fast_model = None
                     if fast_model is not None:
                         return fast_model
@@ -1301,29 +1439,30 @@ class Wan22VideoBackend:
                     cast(Any, state_dict),
                     torch_dtype=torch.bfloat16,
                     config=diffusers_repo,
-                    subfolder="transformer",
+                    subfolder=subfolder,
                     low_cpu_mem_usage=True,
                 )
                 del state_dict
                 gc.collect()
-                enable_lw = getattr(model, "enable_layerwise_casting", None)
-                fp8_dtype = getattr(torch, "float8_e4m3fn", None)
-                if callable(enable_lw) and fp8_dtype is not None:
-                    enable_lw(
-                        storage_dtype=fp8_dtype,
-                        compute_dtype=torch.bfloat16,
-                        skip_modules_pattern=(
-                            "pos_embed",
-                            "patch_embed",
-                            "norm",
-                            "^proj_in$",
-                            "^proj_out$",
-                            "time_embedder",
-                            "scale_shift_table",
-                        ),
-                        non_blocking=True,
-                    )
-                    log(f"[wan22:{expert_key}] FP8 layerwise casting 已启用（float8_e4m3fn -> bfloat16）")
+                if flags["use_fp8_layerwise"]:
+                    enable_lw = getattr(model, "enable_layerwise_casting", None)
+                    fp8_dtype = getattr(torch, "float8_e4m3fn", None)
+                    if callable(enable_lw) and fp8_dtype is not None:
+                        enable_lw(
+                            storage_dtype=fp8_dtype,
+                            compute_dtype=torch.bfloat16,
+                            skip_modules_pattern=(
+                                "pos_embed",
+                                "patch_embed",
+                                "norm",
+                                "^proj_in$",
+                                "^proj_out$",
+                                "time_embedder",
+                                "scale_shift_table",
+                            ),
+                            non_blocking=True,
+                        )
+                        log(f"[wan22:{expert_key}] FP8 layerwise casting 已启用（float8_e4m3fn -> bfloat16）")
                 return model
 
             repo = str(cfg.get("repo") or "")
@@ -1339,7 +1478,7 @@ class Wan22VideoBackend:
                 quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
                 torch_dtype=torch.bfloat16,
                 config=diffusers_repo,
-                subfolder="transformer",
+                subfolder=subfolder,
             )
 
         def _attach_phase_loras(model: Any, phase: Wan22ExpertPhase, distill_key: str) -> list[Any]:
@@ -1375,11 +1514,15 @@ class Wan22VideoBackend:
             return handles
 
         total_steps = split_plan.high_noise.steps + split_plan.low_noise.steps
-        weight_format = "gguf" if high_accel.quantization == "gguf" else "fp8"
+        req_quant = str(video_cfg.get("quantization") or assets.get("quantFormat") or "auto").strip().lower()
+        if req_quant in ("bf16", "diffusers", "official"):
+            weight_format = "diffusers"
+        else:
+            weight_format = "gguf" if high_accel.quantization == "gguf" else "fp8"
         raw_offload = str(video_cfg.get("offload") or assets.get("offload") or "auto").strip().lower()
         if raw_offload not in OFFLOAD_MODES:
             raise RequestError(f"不支持的 video.offload：{raw_offload!r}（支持 {', '.join(OFFLOAD_MODES)}）")
-        offload_mode = ("model" if weight_format == "fp8" else "group") if raw_offload == "auto" else raw_offload
+        offload_mode = ("model" if weight_format in ("fp8", "diffusers") else "group") if raw_offload == "auto" else raw_offload
         group_blocks = int(
             video_cfg.get("group_blocks")
             or assets.get("groupBlocks")
@@ -1388,23 +1531,31 @@ class Wan22VideoBackend:
 
         hi_cfg = assets.get("highNoiseTransformer") or {}
         lo_cfg = assets.get("lowNoiseTransformer") or {}
-        hi_id = (
-            f"{hi_cfg.get('fp8FallbackRepo')}/{hi_cfg.get('fp8FallbackFile')}"
-            if weight_format == "fp8"
-            else f"{hi_cfg.get('repo')}/{hi_cfg.get('file')}"
+        if weight_format == "diffusers":
+            hi_id = f"{diffusers_repo}/transformer"
+            lo_id = f"{diffusers_repo}/transformer_2"
+        elif weight_format == "fp8":
+            hi_id = f"{hi_cfg.get('fp8FallbackRepo')}/{hi_cfg.get('fp8FallbackFile')}"
+            lo_id = f"{lo_cfg.get('fp8FallbackRepo')}/{lo_cfg.get('fp8FallbackFile')}"
+        else:
+            hi_id = f"{hi_cfg.get('repo')}/{hi_cfg.get('file')}"
+            lo_id = f"{lo_cfg.get('repo')}/{lo_cfg.get('file')}"
+        cache_key = (
+            diffusers_repo,
+            weight_format,
+            offload_mode,
+            hi_id,
+            lo_id,
+            f"scaled_mm={flags['use_scaled_mm']}",
+            f"layerwise={flags['use_fp8_layerwise']}",
         )
-        lo_id = (
-            f"{lo_cfg.get('fp8FallbackRepo')}/{lo_cfg.get('fp8FallbackFile')}"
-            if weight_format == "fp8"
-            else f"{lo_cfg.get('repo')}/{lo_cfg.get('file')}"
-        )
-        cache_key = (diffusers_repo, weight_format, offload_mode, hi_id, lo_id)
         cacheable = offload_mode in ("model", "group")
         experts_cache_hit = cacheable and cache_key in self._expert_cache
 
         pipe = None
         high_transformer = None
         low_transformer = None
+        vae_dtype_str = "float32"
         boundary_ratio = float(
             video_cfg.get("boundary_ratio") or assets.get("boundaryRatio") or DEFAULT_BOUNDARY_RATIO
         )
@@ -1424,6 +1575,7 @@ class Wan22VideoBackend:
                 pipe = cached_entry["pipe"]
                 high_transformer = cached_entry["high_transformer"]
                 low_transformer = cached_entry["low_transformer"]
+                vae_dtype_str = str(cached_entry.get("vae_dtype") or "float32")
                 log(f"[wan22] 命中常驻内存专家缓存（{weight_format} / {offload_mode}），跳过磁盘重载")
             else:
                 if self._expert_cache:
@@ -1444,20 +1596,61 @@ class Wan22VideoBackend:
                             )
                             log(f"[wan22:{name}] 分组 offload 已启用（{group_blocks} blocks/group）")
 
+                vae_cls = getattr(diffusers_mod, "AutoencoderKLWan", None)
+                vae_cfg = assets.get("vae") or {}
+                vae_repo = str(vae_cfg.get("repo") or diffusers_repo)
+                vae_subfolder = str(vae_cfg.get("subfolder") or "vae")
+                vae_kwargs: dict[str, Any] = {}
+                if vae_cls is not None and hasattr(vae_cls, "from_pretrained"):
+                    vae_kwargs["vae"] = vae_cls.from_pretrained(
+                        vae_repo,
+                        subfolder=vae_subfolder,
+                        torch_dtype=torch.float32,
+                    )
+                    vae_dtype_str = "float32"
+                    log(f"[wan22] 已按官方配方独立以 torch.float32 加载 AutoencoderKLWan（{vae_repo}/{vae_subfolder}）")
+                else:
+                    vae_dtype_str = "bfloat16"
+
                 pipe = WanImageToVideoPipeline.from_pretrained(
                     diffusers_repo,
                     transformer=high_transformer,
                     transformer_2=low_transformer,
                     text_encoder=None,
                     torch_dtype=torch.bfloat16,
+                    **vae_kwargs,
                 )
                 if cacheable:
                     self._expert_cache[cache_key] = {
                         "pipe": pipe,
                         "high_transformer": high_transformer,
                         "low_transformer": low_transformer,
+                        "vae_dtype": vae_dtype_str,
                     }
             load_seconds = round(time.time() - t_load, 3)
+
+            # 确认 480p 下 scheduler 的 flow_shift = 5.0（对齐 Wan 2.2 I2V 官方配置）
+            flow_shift: float | None = None
+            scheduler = getattr(pipe, "scheduler", None)
+            sched_cfg = getattr(scheduler, "config", None)
+            if scheduler is not None and sched_cfg is not None:
+                has_flow_shift = hasattr(sched_cfg, "flow_shift") or (
+                    isinstance(sched_cfg, dict) and "flow_shift" in sched_cfg
+                )
+                if has_flow_shift:
+                    cur_shift = (
+                        sched_cfg.get("flow_shift")
+                        if isinstance(sched_cfg, dict)
+                        else getattr(sched_cfg, "flow_shift", None)
+                    )
+                    target_shift = DEFAULT_FLOW_SHIFT_480P if (width * height <= 480 * 864) else cur_shift
+                    if target_shift is not None and cur_shift != target_shift and hasattr(type(scheduler), "from_config"):
+                        pipe.scheduler = type(scheduler).from_config(sched_cfg, flow_shift=float(target_shift))
+                        flow_shift = float(target_shift)
+                        log(f"[wan22] 480p 调度器 flow_shift 已从 {cur_shift} 校准为 {flow_shift}")
+                    elif cur_shift is not None:
+                        flow_shift = float(cur_shift)
+                        log(f"[wan22] 确认调度器 flow_shift={flow_shift}")
 
             high_magcache, high_magcache_config = _enable_magcache(
                 high_transformer,
@@ -1493,17 +1686,7 @@ class Wan22VideoBackend:
                     pipe.to("cuda")
 
                 high_step_count = max(1, int(split_plan.high_noise.steps))
-                resolved_boundary = (
-                    _boundary_ratio_for_steps(
-                        getattr(pipe, "scheduler", None),
-                        total_steps,
-                        high_step_count,
-                    )
-                    if video_cfg.get("boundary_ratio") is None and assets.get("boundaryRatio") is None
-                    else None
-                )
-                if resolved_boundary is not None:
-                    boundary_ratio = resolved_boundary
+                # 严格保持 Wan 2.2 I2V 官方 boundary_ratio = 0.9（不按步数反解覆盖）
                 setattr(pipe.config, "boundary_ratio", boundary_ratio)
                 generator = torch.Generator(device="cpu").manual_seed(seed)
 
@@ -1535,15 +1718,15 @@ class Wan22VideoBackend:
                         progress_cb(high_step_count + step_idx + 1, total_steps, "low_noise")
                     return cb_kwargs
 
-                low_cfg_only = split_plan.low_noise.cfg <= 1.05
+                low_cfg_only = bool(flags["low_cfg_skip_uncond"] and split_plan.low_noise.cfg <= 1.05)
                 sched_cfg = getattr(getattr(pipe, "scheduler", None), "config", None)
                 boundary_ts = float(boundary_ratio) * float(
                     getattr(sched_cfg, "num_train_timesteps", 1000) if sched_cfg is not None else 1000
                 )
 
                 def _dispatch_step(_pipe: Any, step_idx: int, _ts: Any, cb_kwargs: dict[str, Any]) -> dict[str, Any]:
-                    # pipeline 自己按 boundary 切模型；进入 low_noise 后若 cfg<=1.05，同步关闭
-                    # do_classifier_free_guidance，避免 Diffusers 仍空跑一次将被 1.0 抵消的 uncond 前向。
+                    # pipeline 自己按 boundary 切模型；进入 low_noise 后若 cfg<=1.05 且允许跳 uncond，
+                    # 同步关闭 do_classifier_free_guidance，避免 Diffusers 仍空跑一次将被 1.0 抵消的 uncond 前向。
                     ts_seq = getattr(getattr(_pipe, "scheduler", None), "timesteps", None)
                     if low_cfg_only and ts_seq is not None and step_idx + 1 < len(ts_seq):
                         next_ts = float(ts_seq[step_idx + 1])
@@ -1595,6 +1778,9 @@ class Wan22VideoBackend:
                 "magcache": magcache_report,
                 "magcacheCalibration": calibrated,
                 "boundaryRatio": boundary_ratio,
+                "flowShift": flow_shift,
+                "vaeDtype": vae_dtype_str,
+                "runtimeFlags": flags,
                 "phaseSteps": {
                     "high_noise": high_step_count,
                     "low_noise": max(0, total_steps - high_step_count),
@@ -1677,7 +1863,8 @@ class Wan22VideoBackend:
                 pass
         caps = probe_accel_capabilities()
         weight_format = _select_wan22_weight_format(assets, caps, video_cfg)
-        prefer_te_safetensors = weight_format == "fp8"
+        prefer_te_safetensors = weight_format in ("fp8", "diffusers")
+        runtime_flags = _resolve_wan22_runtime_flags(video_cfg, assets)
 
         t_pre = time.time()
         if progress_cb:
@@ -1721,7 +1908,7 @@ class Wan22VideoBackend:
         )
         raw_offload = str(video_cfg.get("offload") or assets.get("offload") or "auto").strip().lower()
         effective_offload = (
-            ("model" if weight_format == "fp8" else "group")
+            ("model" if weight_format in ("fp8", "diffusers") else "group")
             if raw_offload == "auto"
             else raw_offload
         )
@@ -1735,6 +1922,8 @@ class Wan22VideoBackend:
             assets=assets,
             width=width,
             height=height,
+            attention=runtime_flags["attention"],
+            use_magcache=runtime_flags["use_magcache"],
         )
         low_accel = self._build_stage_accel_plan(
             split_plan.low_noise,
@@ -1746,6 +1935,8 @@ class Wan22VideoBackend:
             assets=assets,
             width=width,
             height=height,
+            attention=runtime_flags["attention"],
+            use_magcache=runtime_flags["use_magcache"],
         )
 
         t_denoise = time.time()
@@ -1803,6 +1994,9 @@ class Wan22VideoBackend:
                 "magcache",
                 "magcacheCalibration",
                 "boundaryRatio",
+                "flowShift",
+                "vaeDtype",
+                "runtimeFlags",
                 "phaseSteps",
                 "loraHooks",
                 "offload",

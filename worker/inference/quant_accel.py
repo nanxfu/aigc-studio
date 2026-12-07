@@ -476,6 +476,22 @@ def _install_sage1_wan_dispatch(log=print) -> bool:  # noqa: ANN001
     return True
 
 
+def _uninstall_sage1_wan_dispatch(log=print) -> bool:  # noqa: ANN001
+    """撤销 sageattention 1.x 桥接，恢复 Diffusers 原生 PyTorch SDPA 分发。"""
+    try:
+        from diffusers.models.transformers import transformer_wan
+    except Exception:  # noqa: BLE001
+        return False
+    if not getattr(transformer_wan, "_aigc_sage1_wrapped", False):
+        return False
+    orig_dispatch = getattr(transformer_wan, "_aigc_orig_dispatch_fn", None)
+    if orig_dispatch is not None:
+        setattr(transformer_wan, "dispatch_attention_fn", orig_dispatch)
+    setattr(transformer_wan, "_aigc_sage1_wrapped", False)
+    log("[quant_accel] 已撤销 sageattention 1.x 桥接，恢复原生 PyTorch SDPA")
+    return True
+
+
 def apply_video_runtime_opts(  # noqa: ANN001, ANN201
     pipe,
     plan: VideoAccelPlan,
@@ -488,7 +504,16 @@ def apply_video_runtime_opts(  # noqa: ANN001, ANN201
     ``offload=False`` 用于调用方已接管 offload（如 GGUF block-level group offload）的场景；
     单专家常驻轮换（``model`` offload）则传入 ``offload=True`` 以启用 ``enable_model_cpu_offload()``。
     """
-    if plan.attention in ("sage", "flash2"):
+    if plan.attention == "sdpa":
+        _uninstall_sage1_wan_dispatch(log=log)
+        for attr in ("transformer", "transformer_2"):
+            transformer = getattr(pipe, attr, None)
+            if transformer is not None and hasattr(transformer, "set_attention_backend"):
+                try:
+                    transformer.set_attention_backend("native")
+                except Exception:  # noqa: BLE001
+                    pass
+    elif plan.attention in ("sage", "flash2"):
         backend_name = "sage" if plan.attention == "sage" else "flash"
         sage1_bridged = False
         for attr in ("transformer", "transformer_2"):

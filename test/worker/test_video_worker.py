@@ -287,7 +287,8 @@ class TestVideoRunnerAndWan22Backend(unittest.TestCase):
         def fake_expert_runner(**kwargs) -> dict:
             split_plan = kwargs["split_plan"]
             self.assertFalse(split_plan.high_noise.use_distill_lora)
-            self.assertTrue(split_plan.low_noise.use_distill_lora)
+            self.assertFalse(split_plan.low_noise.use_distill_lora)
+            self.assertFalse(split_plan.high_noise.magcache_enabled)
             self.assertEqual(split_plan.high_noise.magcache_retention_ratio, 0.2)
             return {"video_bytes": b"\x00\x00\x00\x18ftypmp42fake"}
 
@@ -477,8 +478,8 @@ class TestWan22DualExpertSampling(unittest.TestCase):
         self.assertIn("transformer_2", captured["from_pretrained"])
         self.assertIs(captured["from_pretrained"]["transformer"], experts[0])
         self.assertIs(captured["from_pretrained"]["transformer_2"], experts[1])
-        expected_boundary = (1000 - plan.high_noise.steps * 1000 / (plan.high_noise.steps + plan.low_noise.steps)) / 1000
-        self.assertAlmostEqual(captured["pipe"].config.boundary_ratio, expected_boundary, places=4)
+        # 严格保持 Wan 2.2 I2V 官方 boundary_ratio = 0.9（不按步数反解覆盖）
+        self.assertAlmostEqual(captured["pipe"].config.boundary_ratio, 0.9, places=4)
         self.assertIn("cuda", captured["pipe"].moves)
         kwargs = captured["kwargs"]
         self.assertEqual(kwargs["num_inference_steps"], plan.high_noise.steps + plan.low_noise.steps)
@@ -900,6 +901,79 @@ class TestWan22PathAOptimization(unittest.TestCase):
         self.assertFalse(plan_480_24g.vae_tiling)
         self.assertTrue(plan_720_24g.vae_tiling)
         self.assertTrue(plan_480_16g.vae_tiling)
+
+    def test_clean_baseline_flags_disable_all_risky_accelerations(self) -> None:
+        from worker.inference.video_wan22 import _resolve_wan22_runtime_flags
+
+        normal = _resolve_wan22_runtime_flags({}, {})
+        self.assertFalse(normal["clean_baseline"])
+        self.assertEqual(normal["attention"], "auto")
+        self.assertTrue(normal["use_scaled_mm"])
+        self.assertTrue(normal["use_magcache"])
+        self.assertTrue(normal["low_cfg_skip_uncond"])
+
+        clean = _resolve_wan22_runtime_flags({"clean_baseline": True}, {})
+        self.assertTrue(clean["clean_baseline"])
+        self.assertEqual(clean["attention"], "sdpa")
+        self.assertFalse(clean["use_scaled_mm"])
+        self.assertFalse(clean["use_magcache"])
+        self.assertFalse(clean["low_cfg_skip_uncond"])
+
+        # 允许在 clean_baseline 基础上单独打开某一项做二分对照
+        ab = _resolve_wan22_runtime_flags({"clean_baseline": True, "use_scaled_mm": True}, {})
+        self.assertTrue(ab["use_scaled_mm"])
+        self.assertEqual(ab["attention"], "sdpa")
+        self.assertFalse(ab["use_magcache"])
+
+    @unittest.skipUnless(HAS_TORCH, "需要 torch")
+    def test_t5_encode_zeros_padding_and_cleans_prompt(self) -> None:
+        import torch
+        from worker.inference.video_wan22 import _clean_wan_prompt, _encode_single_t5_embed
+
+        self.assertEqual(_clean_wan_prompt("  A &amp; B\n\t C  "), "A & B C")
+
+        class _FakeTok:
+            def __call__(self, texts, **_kwargs):
+                self.last_texts = texts
+                input_ids = torch.tensor([[10, 20, 30, 1, 0, 0, 0, 0]], dtype=torch.long)
+                mask = torch.tensor([[1, 1, 1, 1, 0, 0, 0, 0]], dtype=torch.long)
+                return SimpleNamespace(input_ids=input_ids, attention_mask=mask)
+
+        class _FakeEnc:
+            def __call__(self, input_ids, mask):
+                # 模拟 UMT5 对 <pad> 位仍输出非零垃圾向量
+                hidden = torch.ones((1, input_ids.shape[1], 6), dtype=torch.float32) * 3.5
+                return SimpleNamespace(last_hidden_state=hidden)
+
+        tok = _FakeTok()
+        out = _encode_single_t5_embed(
+            tok,
+            _FakeEnc(),
+            "hello   &amp; world",
+            device="cpu",
+            dtype=torch.bfloat16,
+            max_length=8,
+        )
+        self.assertEqual(tok.last_texts, ["hello & world"])
+        self.assertEqual(tuple(out.shape), (1, 8, 6))
+        self.assertEqual(out.dtype, torch.bfloat16)
+        self.assertTrue(torch.allclose(out[0, :4], torch.full((4, 6), 3.5, dtype=torch.bfloat16)))
+        self.assertTrue(torch.equal(out[0, 4:], torch.zeros((4, 6), dtype=torch.bfloat16)))
+
+    def test_conditioning_cache_key_version_invalidates_v1(self) -> None:
+        import hashlib
+        import json
+        from worker.inference.video_native import ConditioningCache
+
+        self.assertGreaterEqual(ConditioningCache.KEY_VERSION, 2)
+        v2_key = ConditioningCache.key_for(model_id="wan22-i2v-a14b", prompt="hello", negative_prompt="bad")
+        v1_payload = json.dumps(
+            {"model_id": "wan22-i2v-a14b", "prompt": "hello", "negative_prompt": "bad", "offline": True},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        v1_key = hashlib.sha256(v1_payload.encode("utf-8")).hexdigest()[:24]
+        self.assertNotEqual(v2_key, v1_key)
 
 
 if __name__ == "__main__":
