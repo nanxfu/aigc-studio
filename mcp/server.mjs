@@ -14,8 +14,8 @@
  *   node mcp/server.mjs --runtime <path>
  */
 
-import { readFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
@@ -23,6 +23,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 
 import { APP_VERSION, LIMITS } from '../shared/contract.js'
+import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
 import { presetById } from '../shared/models.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
 import { categoryLabelOf, searchRecipes, templateFor } from '../shared/recipes.js'
@@ -546,6 +547,164 @@ async function callTool(name, args, options) {
     return { content: [{ type: 'text', text: formatSession(state) }] }
   }
 
+  if (name === 'imagen_workshop') {
+    const { rest, includeImage } = stripMcpArgs(args)
+    const op = String(rest.op ?? '').trim()
+    const rawPaths = Array.isArray(rest.paths) && rest.paths.length > 0
+      ? rest.paths
+      : (typeof rest.path === 'string' && rest.path.trim() ? [rest.path] : [])
+    const targetPaths = rawPaths.map((p) => String(p ?? '').trim()).filter(Boolean)
+    if (targetPaths.length === 0) throw new ToolError('invalid_request', '请提供 path 或 paths')
+
+    if (op === 'vectorize') {
+      const lines = []
+      for (const imgPath of targetPaths) {
+        const result = await apiFetch(runtime, '/api/workshop/vectorize', {
+          method: 'POST',
+          body: { path: imgPath },
+          timeoutMs: 60000,
+        })
+        let savedTo = ''
+        if (targetPaths.length === 1 && typeof rest.saveTo === 'string' && rest.saveTo.trim()) {
+          const workspace = typeof runtime.workspace === 'string' ? runtime.workspace : ''
+          const normalized = rest.saveTo.trim().replace(/\\/g, '/')
+          const rawSave = normalized.endsWith('.svg') ? normalized : `${normalized}.svg`
+          const baseDir = workspace ? resolve(workspace) : ''
+          const abs = baseDir ? resolve(baseDir, rawSave) : ''
+          const rel = baseDir ? relative(baseDir, abs).replace(/\\/g, '/') : ''
+          if (
+            !baseDir
+            || isAbsolute(rawSave)
+            || !rel
+            || rel.startsWith('..')
+            || isAbsolute(rel)
+            || rel === 'outputs'
+            || rel.startsWith('outputs/')
+            || rel === '.aigc-studio'
+            || rel.startsWith('.aigc-studio/')
+          ) {
+            throw new ToolError('invalid_request', 'saveTo 必须是工作区内合法相对路径')
+          }
+          await mkdir(dirname(abs), { recursive: true })
+          await writeFile(abs, String(result?.svg ?? ''), 'utf8')
+          savedTo = rel
+        }
+        lines.push(
+          `- ${imgPath}：SVG 矢量化完成（${result?.width ?? '?'}×${result?.height ?? '?'}，${result?.bytes ?? 0} B` +
+          `${savedTo ? `，已保存至 ${savedTo}` : ''}）`,
+        )
+      }
+      return { content: [{ type: 'text', text: lines.join('\n') }] }
+    }
+
+    const waitBudgetMs = clampWaitSeconds(rest.waitSeconds) * 1000
+    const deadline = Date.now() + waitBudgetMs
+    const submitted = []
+    const lines = []
+    for (const imgPath of targetPaths) {
+      const body = { op, path: imgPath }
+      if (typeof rest.model === 'string' && rest.model.trim()) body.model = rest.model.trim()
+      if (rest.execution === 'local' || rest.execution === 'cloud') body.execution = rest.execution
+      try {
+        const res = await apiFetch(runtime, '/api/workshop/op', { method: 'POST', body, timeoutMs: 60000 })
+        submitted.push({ path: imgPath, jobId: res.jobId })
+      } catch (error) {
+        lines.push(`提交失败（${imgPath}）：${error?.message || String(error)}`)
+      }
+    }
+    const content = []
+    for (const item of submitted) {
+      const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
+      const job = remainSec > 0 ? await waitJob(runtime, item.jobId, remainSec) : { id: item.jobId, status: 'queued' }
+      lines.push(`${item.path} → ${formatJob(job)}`)
+      if (includeImage && job?.status === 'done') content.push(...(await inlineImages(runtime, job)))
+    }
+    content.unshift({ type: 'text', text: lines.join('\n') || '没有提交任何工坊任务。' })
+    return { content }
+  }
+
+  if (name === 'imagen_loras') {
+    const source = typeof args?.source === 'string' ? args.source : 'all'
+    const family = typeof args?.family === 'string' ? args.family.trim().toLowerCase() : ''
+    const tokens = String(args?.keyword ?? '').toLowerCase().split(/[\s,，、;；/]+/).filter(Boolean)
+    const limit = Number.isFinite(Number(args?.limit)) ? Math.max(1, Math.min(20, Math.round(Number(args.limit)))) : 10
+    const matchTokens = (text) => tokens.length === 0 || tokens.every((t) => String(text).toLowerCase().includes(t))
+    const sections = []
+
+    if (source === 'all' || source === 'builtin') {
+      const builtins = GAME_STYLE_LORAS.filter((item) => {
+        if (item.id === 'none') return false
+        if (family && family !== 'flux2') return false
+        return matchTokens(`${item.id} ${item.label ?? ''} ${(item.tags ?? []).join(' ')} ${item.trigger ?? ''} ${item.description ?? ''}`)
+      }).slice(0, limit)
+      if (builtins.length > 0) {
+        sections.push(
+          `内置风格 LoRA（${builtins.length} 条）：\n` +
+          builtins.map((item) => `- ${item.id}（推荐权重 ${item.scale}${item.trigger ? `，触发词：${item.trigger}` : ''}）：${item.description}`).join('\n'),
+        )
+      }
+    }
+
+    if (source === 'all' || source === 'local') {
+      const payload = await apiFetch(runtime, '/api/local-gpu/loras').catch(() => ({ loras: [] }))
+      const locals = (Array.isArray(payload?.loras) ? payload.loras : []).filter((item) => {
+        const itemFamily = String(item?.family ?? '').toLowerCase()
+        if (family && itemFamily && itemFamily !== family) return false
+        return matchTokens(`${item.name ?? ''} ${item.assetId ?? ''} ${item.family ?? ''} ${(item.triggers ?? []).join(' ')} ${item.trigger ?? ''}`)
+      }).slice(0, limit)
+      if (locals.length > 0) {
+        sections.push(
+          `本地 LoRA 卡片（${locals.length} 条）：\n` +
+          locals.map((item) => `- ${item.name || item.assetId}（assetId: ${item.assetId}，底座：${item.family || '未知'}）`).join('\n'),
+        )
+      }
+    }
+
+    if (source === 'all' || source === 'recipes') {
+      const payload = await apiFetch(runtime, '/api/lora-recipes').catch(() => ({ recipes: [] }))
+      const recipes = (Array.isArray(payload?.recipes) ? payload.recipes : []).filter((item) => {
+        if (family && String(item?.family ?? '').toLowerCase() !== family) return false
+        return matchTokens(`${item.name ?? ''} ${item.id ?? ''} ${item.basePresetId ?? ''} ${item.notes ?? ''}`)
+      }).slice(0, limit)
+      if (recipes.length > 0) {
+        sections.push(
+          `自定义 LoRA 配方（${recipes.length} 条）：\n` +
+          recipes.map((item) => `- ${item.name}（id: ${item.id}，底座：${item.basePresetId || '未定'}，含 ${Array.isArray(item.loras) ? item.loras.length : 0} 个 LoRA）`).join('\n'),
+        )
+      }
+    }
+
+    return { content: [{ type: 'text', text: sections.join('\n\n') || '未找到匹配的 LoRA 或配方。' }] }
+  }
+
+  if (name === 'imagen_poses') {
+    const sfw = args?.sfw !== false
+    const tokens = String(args?.keyword ?? '').toLowerCase().split(/[\s,，、;；/]+/).filter(Boolean)
+    const category = typeof args?.category === 'string' ? args.category.trim().toLowerCase() : ''
+    const angle = typeof args?.angle === 'string' ? args.angle.trim() : ''
+    const limit = Number.isFinite(Number(args?.limit)) ? Math.max(1, Math.min(20, Math.round(Number(args.limit)))) : 8
+    const catalog = await apiFetch(runtime, '/api/poses/catalog', { query: { sfw: sfw ? '1' : '0' } })
+    const groups = Array.isArray(catalog?.groups) ? catalog.groups : []
+    const matched = groups.filter((group) => {
+      if (category && !String(group.category ?? '').toLowerCase().includes(category)) return false
+      const views = Array.isArray(group.views) ? group.views : []
+      if (angle && !views.some((v) => v.angle === angle)) return false
+      const haystack = `${group.name ?? ''} ${group.category ?? ''} ${group.system ?? ''} ${group.number ?? ''}`.toLowerCase()
+      return tokens.length === 0 || tokens.every((t) => haystack.includes(t))
+    })
+    if (matched.length === 0) {
+      return { content: [{ type: 'text', text: '未找到匹配的姿势，建议换更宽泛的中文动作词。' }] }
+    }
+    const shown = matched.slice(0, limit)
+    const lines = [`匹配到 ${matched.length} 组姿势（展示前 ${shown.length} 组）：`]
+    for (const group of shown) {
+      const views = Array.isArray(group.views) ? group.views : []
+      const viewText = views.filter((v) => !angle || v.angle === angle).map((v) => `${v.angle}:${v.id}`).join(' / ')
+      lines.push(`- ${group.name}（${group.system} · ${group.category}） → ${viewText}`)
+    }
+    return { content: [{ type: 'text', text: lines.join('\n') }] }
+  }
+
   throw new ToolError('unknown_tool', `未知工具：${name}`)
 }
 
@@ -554,7 +713,7 @@ async function callTool(name, args, options) {
 /** 工具列表：在共享规格上追加 MCP 专属的 `includeImage`（不进入本地 API 参数）。 */
 function listTools() {
   return TOOL_SPECS.map((spec) => {
-    if (!['imagen_generate', 'imagen_batch', 'imagen_upscale'].includes(spec.name)) {
+    if (!['imagen_generate', 'imagen_batch', 'imagen_upscale', 'imagen_workshop'].includes(spec.name)) {
       return { name: spec.name, description: spec.description, inputSchema: spec.parameters }
     }
     const parameters = {

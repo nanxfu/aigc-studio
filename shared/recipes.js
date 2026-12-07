@@ -28,6 +28,7 @@ export const RECIPE_CATEGORIES = [
   { id: 'poster', label: '平面与海报' },
   { id: 'product', label: '产品与静物' },
   { id: 'concept', label: '概念场景' },
+  { id: 'game', label: '游戏与图标' },
 ]
 
 /**
@@ -246,6 +247,110 @@ export const RECIPES = [
     negativePrompt: 'blurry, low quality, flat composition, watermark, text',
     notes:
       '大景先定地貌与天气，再补光影与大气透视；不要一次塞进太多建筑细节，否则画面容易糊成一片。',
+  },
+  {
+    id: 'pixel-game-item',
+    title: '像素风游戏道具图标',
+    category: 'game',
+    tags: ['像素', '游戏', '道具', '图标', '复古', 'pixel art', 'sprite', 'game item', 'icon'],
+    recommendedPresets: ['flux2-klein-4b', 'sdxl-lightning', 'sana-sprint-1.6b'],
+    ratioId: '1:1',
+    promptTemplate: {
+      natural:
+        'A crisp 16-bit pixel art game item icon of {subject}, clean dark outline, limited retro color palette, centered on a solid pure white background, no drop shadow, no text, sharp pixel clusters.',
+      concise:
+        '{subject}, 16-bit pixel art game icon, crisp pixel edges, limited color palette, centered, solid pure white background, no shadow, no text',
+    },
+    negativePrompt: 'blurry, anti-aliased, gradient background, drop shadow, 3d render, photo, watermark, text',
+    notes:
+      '必须明确要求纯白无阴影底色（solid pure white background, no drop shadow），出图后可直接进工坊执行 cutout 抠图与 pixel-snap 像素对齐。',
+  },
+  {
+    id: 'flat-ui-icon',
+    title: '扁平矢量 UI 图标',
+    category: 'game',
+    tags: ['图标', '扁平', '矢量', 'svg', 'ui', '徽章', 'logo', 'flat icon', 'vector'],
+    recommendedPresets: ['flux2-klein-4b', 'qwen-image-2.1', 'sdxl-lightning'],
+    ratioId: '1:1',
+    promptTemplate: {
+      natural:
+        'A clean flat vector UI icon of {subject}, bold simple geometric shapes, 3 solid harmonious colors, crisp hard edges, centered on a pure white background, no gradients, no texture, no text.',
+      concise:
+        '{subject}, flat vector UI icon, simple geometric shapes, 3 solid colors, crisp edges, centered on pure white background, no gradients, no text',
+    },
+    negativePrompt: 'photorealistic, 3d, gradients, noise, grain, complex background, shadow, watermark, text',
+    notes:
+      '专为本机 VTracer 转 SVG 矢量优化：避免渐变、杂色和细碎纹理，纯色块与硬边缘能产出极简可编辑路径。',
+  },
+  {
+    id: 'isometric-3d-diorama',
+    title: '等距微缩 3D 箱庭',
+    category: 'concept',
+    tags: ['等距', '微缩', '箱庭', '3d', '模型', '建筑', 'isometric', 'diorama', 'miniature'],
+    recommendedPresets: ['flux2-klein-4b', 'flux2-klein-9b', 'z-image-turbo'],
+    ratioId: '1:1',
+    promptTemplate: {
+      natural:
+        'A stylized isometric 3D diorama of {subject} on a floating square cutaway base, clean clay and matte PBR materials, soft studio global illumination, centered on a neutral light gray background, crisp detail.',
+      concise:
+        '{subject}, isometric 3D diorama, cutaway floating base, matte PBR materials, soft studio lighting, centered on plain light gray background',
+    },
+    negativePrompt: 'blurry, low quality, cluttered background, flat 2d, watermark, text',
+    notes:
+      '独立底座 + 干净灰底有利于直接送入图生 3D（mesh3d）生成干净的 .glb 几何体，也适合作为游戏箱庭场景参考。',
+  },
+  {
+    id: 'character-turnaround',
+    title: '角色三视图设定稿',
+    category: 'illustration',
+    tags: ['角色', '三视图', '设定', '立绘', '多视角', 'character sheet', 'turnaround', 'reference'],
+    recommendedPresets: ['anima-turbo-v1.1', 'flux2-klein-4b', 'sdxl-lightning'],
+    ratioId: '16:9',
+    promptTemplate: {
+      danbooru:
+        'masterpiece, best quality, character reference sheet, multiple views, {subject}, front view, side view, back view, standing, consistent outfit and proportions, clean lineart, neutral white background',
+      natural:
+        'A clean character turnaround reference sheet of {subject} showing front view, side view, and back view standing side by side, consistent proportions and outfit details, clean lineart, flat cel shading, plain white background.',
+      concise:
+        '{subject}, character reference sheet, front view, side view, back view, consistent outfit, clean lineart, plain white background',
+    },
+    negativePrompt: 'cropped, cut off, inconsistent outfit, busy background, blurry, bad anatomy, watermark, text',
+    notes:
+      '三视图选 16:9 横画幅给三个人物留足间距；定稿后可裁剪正面单人放入 references 或配合姿势库批量延展动作。',
+  },
+  {
+    id: 'seamless-game-texture',
+    title: '无缝游戏材质贴图',
+    category: 'game',
+    tags: ['材质', '贴图', '无缝', '平铺', 'pbr', '纹理', 'texture', 'seamless', 'tileable'],
+    recommendedPresets: ['flux2-klein-4b', 'flux2-klein-9b', 'sdxl-lightning'],
+    ratioId: '1:1',
+    promptTemplate: {
+      natural:
+        'A seamless tileable PBR surface texture of {subject}, top-down orthographic view, completely flat even diffuse lighting with no directional shadows, sharp micro surface detail, uniform scale across the entire frame.',
+      concise:
+        '{subject}, seamless tileable texture, top-down orthographic view, even flat diffuse lighting, no directional shadows, sharp surface detail',
+    },
+    negativePrompt: 'perspective, angled view, strong shadow, vignette, border, frame, blurry, watermark, text',
+    notes:
+      '严控“正交顶视 + 无方向阴影”，避免贴图平铺时出现明暗接缝；生成后可直接进工坊依次做 tile 无缝平铺与 pbr 四通道拆解。',
+  },
+  {
+    id: 'ecommerce-scene-backdrop',
+    title: '电商商品展示场景',
+    category: 'product',
+    tags: ['电商', '场景', '台面', '展台', '换背景', '商品', 'ecommerce', 'podium', 'backdrop'],
+    recommendedPresets: ['flux2-klein-4b', 'flux2-klein-9b', 'z-image-turbo'],
+    ratioId: '1:1',
+    promptTemplate: {
+      natural:
+        'A clean commercial e-commerce display scene featuring {subject} placed on a natural stone podium, soft window sunlight casting gentle shadows, warm minimalist studio backdrop, shallow depth of field, sharp product focus, magazine editorial lighting.',
+      concise:
+        '{subject}, e-commerce product display on minimalist podium, soft natural window light, gentle shadows, clean studio background, sharp focus',
+    },
+    negativePrompt: 'cluttered, messy, harsh flash, distorted geometry, low quality, watermark, text',
+    notes:
+      '若已有实拍商品图，建议把原图放入参考图或先 cutout 抠出透明前景，再结合此场景光影描述换底并用工坊 relight 微调光感。',
   },
 ]
 

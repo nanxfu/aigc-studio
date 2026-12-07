@@ -13,10 +13,12 @@
  * 若要扩图，需要客户端先把画布导出成参考图，超出本轮范围（见 docs/SPEC.md 的评估结论）。
  */
 
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
+import { dirname } from 'node:path'
 
 import { LIMITS, PROVIDERS, UPSCALE } from '../shared/contract.js'
+import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
 import { PRESETS } from '../shared/models.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
 import { promptStyleName } from '../shared/models-guide.js'
@@ -35,6 +37,7 @@ import { OUTPUT_DIR, resolveOutputPath, resolveWorkspaceWritePath } from './path
 import { DEFAULT_PRESET, presetById } from './presets.js'
 import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { toInt } from './route-kit.js'
+import { submitWorkshopOp, vectorizeImage } from './workshop.js'
 
 /**
  * 云端预设自带执行来源：`presetId` 是 `cloud:<vendor>:<model>` 时补 `provider: 'cloud-api'`。
@@ -318,12 +321,12 @@ function generateDescriptionParts(description) {
 }
 
 /**
- * 注册 7 个 Agent 工具；宿主没有 tools 服务时静默跳过。
+ * 注册 10 个 Agent 工具；宿主没有 tools 服务时静默跳过。
  *
  * @param {object} ctx 宿主上下文
- * @param {{ queue: object, session: object, defaultPreset: string }} deps
+ * @param {{ queue: object, session: object, defaultPreset: string, loras?: object, loraRecipes?: object, poses?: object }} deps
  */
-export function registerTools(ctx, { queue, session, defaultPreset }) {
+export function registerTools(ctx, { queue, session, defaultPreset, loras = null, loraRecipes = null, poses = null }) {
   if (!ctx.tools) return
   const generateSpec = specOf('imagen_generate')
   const upscaleSpec = specOf('imagen_upscale')
@@ -332,6 +335,9 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
   const sessionSpec = specOf('imagen_session')
   const historySpec = specOf('imagen_history')
   const cancelSpec = specOf('imagen_cancel')
+  const workshopSpec = specOf('imagen_workshop')
+  const lorasSpec = specOf('imagen_loras')
+  const posesSpec = specOf('imagen_poses')
 
   ctx.tools.register({
     name: 'imagen_generate',
@@ -632,6 +638,200 @@ export function registerTools(ctx, { queue, session, defaultPreset }) {
         }
       }
       return { text: `任务 ${jobId} 已处于终态（${result.job?.status ?? 'unknown'}），无需取消` }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'imagen_workshop',
+    description: workshopSpec.description,
+    parameters: workshopSpec.parameters,
+    output: textOutput,
+    async execute(args = {}) {
+      const op = String(args.op ?? '').trim()
+      const rawPaths = Array.isArray(args.paths) && args.paths.length > 0
+        ? args.paths
+        : (typeof args.path === 'string' && args.path.trim() ? [args.path] : [])
+      const targetPaths = rawPaths.map((p) => String(p ?? '').trim()).filter(Boolean)
+      if (targetPaths.length === 0) return { text: '提交失败：请提供 path 或 paths（至少 1 张 outputs/ 作品路径）' }
+      if (targetPaths.length > LIMITS.batch.maxItems) {
+        return { text: `提交失败：单次批量处理最多支持 ${LIMITS.batch.maxItems} 张作品` }
+      }
+
+      if (op === 'vectorize') {
+        const lines = []
+        const savedFiles = []
+        for (const imgPath of targetPaths) {
+          const result = await vectorizeImage(ctx, { path: imgPath })
+          if (!result.ok) {
+            lines.push(`- ${imgPath}：矢量化失败（${result.message}）`)
+            continue
+          }
+          let savedTo = ''
+          if (targetPaths.length === 1 && typeof args.saveTo === 'string' && args.saveTo.trim()) {
+            const rawSave = args.saveTo.trim().endsWith('.svg') ? args.saveTo.trim() : `${args.saveTo.trim()}.svg`
+            const target = await resolveWorkspaceWritePath(ctx, rawSave)
+            if (!target.ok) return { text: `矢量化已生成，但 saveTo 校验失败：${target.message}` }
+            await mkdir(dirname(target.absolute), { recursive: true })
+            await writeFile(target.absolute, result.svg, 'utf8')
+            savedTo = target.relative
+            savedFiles.push(savedTo)
+          }
+          lines.push(
+            `- ${imgPath}：SVG 矢量化完成（${result.width}×${result.height}，${result.bytes} B` +
+            `${savedTo ? `，已保存至 ${savedTo}` : ''}）`,
+          )
+        }
+        return {
+          text: lines.join('\n'),
+          data: { op: 'vectorize', count: targetPaths.length, savedFiles },
+        }
+      }
+
+      const waitBudgetMs = toInt(args.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max) * 1000
+      const deadline = Date.now() + waitBudgetMs
+      const submitted = []
+      const failed = []
+      for (const imgPath of targetPaths) {
+        const body = { op, path: imgPath }
+        if (typeof args.model === 'string' && args.model.trim()) body.model = args.model.trim()
+        if (args.execution === 'local' || args.execution === 'cloud') body.execution = args.execution
+        const res = await submitWorkshopOp(ctx, body, queue)
+        if (!res.ok) failed.push({ path: imgPath, message: res.message })
+        else submitted.push({ path: imgPath, jobId: res.jobId })
+      }
+      if (submitted.length === 0) {
+        return { text: failed.map((item) => `提交失败（${item.path}）：${item.message}`).join('\n') }
+      }
+
+      const lines = []
+      const images = []
+      for (const item of submitted) {
+        const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
+        const job = remainSec > 0 ? await queue.waitFor(item.jobId, remainSec) : queue.get(item.jobId)
+        lines.push(`${item.path} → ${describeJob(job ?? { id: item.jobId, status: 'queued' })}`)
+        if (Array.isArray(job?.images)) images.push(...job.images)
+      }
+      for (const item of failed) lines.push(`提交失败（${item.path}）：${item.message}`)
+      return {
+        text: lines.join('\n'),
+        data: {
+          op,
+          jobIds: submitted.map((item) => item.jobId),
+          images,
+        },
+      }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'imagen_loras',
+    description: lorasSpec.description,
+    parameters: lorasSpec.parameters,
+    output: textOutput,
+    async execute(args = {}) {
+      const source = typeof args.source === 'string' ? args.source : 'all'
+      const family = typeof args.family === 'string' ? args.family.trim().toLowerCase() : ''
+      const tokens = String(args.keyword ?? '').toLowerCase().split(/[\s,，、;；/]+/).filter(Boolean)
+      const limit = toInt(args.limit, 10, 1, 20)
+      const matchTokens = (text) => tokens.length === 0 || tokens.every((t) => String(text).toLowerCase().includes(t))
+      const sections = []
+
+      if (source === 'all' || source === 'builtin') {
+        const builtins = GAME_STYLE_LORAS.filter((item) => {
+          if (item.id === 'none') return false
+          if (family && family !== 'flux2') return false
+          return matchTokens(`${item.id} ${item.label ?? ''} ${(item.tags ?? []).join(' ')} ${item.trigger ?? ''} ${item.description ?? ''}`)
+        }).slice(0, limit)
+        if (builtins.length > 0) {
+          sections.push(
+            `内置风格 LoRA（${builtins.length} 条）：\n` +
+            builtins.map((item) => `- ${item.id}（推荐权重 ${item.scale}${item.trigger ? `，触发词：${item.trigger}` : ''}）：${item.description}`).join('\n'),
+          )
+        }
+      }
+
+      if (source === 'all' || source === 'local') {
+        const rawLocal = typeof loras?.list === 'function' ? await loras.list() : []
+        const locals = (Array.isArray(rawLocal) ? rawLocal : []).filter((item) => {
+          const itemFamily = String(item?.family ?? '').toLowerCase()
+          if (family && itemFamily && itemFamily !== family) return false
+          return matchTokens(`${item.name ?? ''} ${item.assetId ?? ''} ${item.family ?? ''} ${(item.triggers ?? []).join(' ')} ${item.trigger ?? ''}`)
+        }).slice(0, limit)
+        if (locals.length > 0) {
+          sections.push(
+            `本地 LoRA 卡片（${locals.length} 条）：\n` +
+            locals.map((item) => {
+              const triggers = Array.isArray(item.triggers) && item.triggers.length > 0 ? item.triggers.slice(0, 4).join(', ') : (item.trigger || '无')
+              return `- ${item.name || item.assetId}（assetId: ${item.assetId}，底座：${item.family || '未知'}，触发词：${triggers}）`
+            }).join('\n'),
+          )
+        }
+      }
+
+      if (source === 'all' || source === 'recipes') {
+        const rawRecipes = typeof loraRecipes?.list === 'function' ? loraRecipes.list() : []
+        const recipes = (Array.isArray(rawRecipes) ? rawRecipes : []).filter((item) => {
+          if (family && String(item?.family ?? '').toLowerCase() !== family) return false
+          return matchTokens(`${item.name ?? ''} ${item.id ?? ''} ${item.basePresetId ?? ''} ${item.notes ?? ''}`)
+        }).slice(0, limit)
+        if (recipes.length > 0) {
+          sections.push(
+            `自定义 LoRA 配方（${recipes.length} 条）：\n` +
+            recipes.map((item) => `- ${item.name}（id: ${item.id}，底座：${item.basePresetId || '未定'}，含 ${Array.isArray(item.loras) ? item.loras.length : 0} 个 LoRA）`).join('\n'),
+          )
+        }
+      }
+
+      if (sections.length === 0) {
+        return { text: '未找到匹配的 LoRA 或配方。可尝试清空过滤条件或传入 source="all" 查看全部内置与本地资产。' }
+      }
+      return { text: sections.join('\n\n') }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'imagen_poses',
+    description: posesSpec.description,
+    parameters: posesSpec.parameters,
+    output: textOutput,
+    async execute(args = {}) {
+      if (!poses || typeof poses.getCatalog !== 'function') {
+        return { text: '姿势库服务未启用，无法检索姿势目录。' }
+      }
+      const sfw = args.sfw !== false
+      const tokens = String(args.keyword ?? '').toLowerCase().split(/[\s,，、;；/]+/).filter(Boolean)
+      const category = typeof args.category === 'string' ? args.category.trim().toLowerCase() : ''
+      const angle = typeof args.angle === 'string' ? args.angle.trim() : ''
+      const limit = toInt(args.limit, 8, 1, 20)
+      let catalog
+      try {
+        catalog = await poses.getCatalog({ sfw })
+      } catch (error) {
+        return { text: `姿势库目录加载失败：${error?.message || String(error)}` }
+      }
+      const groups = Array.isArray(catalog?.groups) ? catalog.groups : []
+      const matched = groups.filter((group) => {
+        if (category && !String(group.category ?? '').toLowerCase().includes(category)) return false
+        const views = Array.isArray(group.views) ? group.views : []
+        if (angle && !views.some((v) => v.angle === angle)) return false
+        const haystack = `${group.name ?? ''} ${group.category ?? ''} ${group.system ?? ''} ${group.number ?? ''}`.toLowerCase()
+        return tokens.length === 0 || tokens.every((t) => haystack.includes(t))
+      })
+      if (matched.length === 0) {
+        const categories = Array.isArray(catalog?.categories) ? catalog.categories.slice(0, 12).join('、') : ''
+        return { text: `未找到匹配的姿势。可选分类：${categories || '全部'}；建议换更宽泛的中文动作词。` }
+      }
+      const shown = matched.slice(0, limit)
+      const lines = [`匹配到 ${matched.length} 组姿势（展示前 ${shown.length} 组）：`]
+      for (const group of shown) {
+        const views = Array.isArray(group.views) ? group.views : []
+        const viewText = views
+          .filter((v) => !angle || v.angle === angle)
+          .map((v) => `${v.angle}:${v.id}`)
+          .join(' / ')
+        lines.push(`- ${group.name}（${group.system} · ${group.category}） → ${viewText}`)
+      }
+      return { text: lines.join('\n'), data: { total: matched.length, items: shown } }
     },
   })
 }

@@ -12,9 +12,10 @@
  * `shared/models-guide.js`，配方来自 `shared/recipes.js`。
  */
 
-import { LIMITS, UPSCALE } from './contract.js'
+import { LIMITS, UPSCALE, WORKSHOP } from './contract.js'
 import { DEFAULT_PRESET, PRESETS, presetById } from './models.js'
 import { LORA_SCALE_BOUNDS, styleLoraCatalogText } from './game-styles.js'
+import { LORA_FAMILIES } from './lora-card.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor } from './image-providers.js'
 import { modelCatalogText, modelUsageLine } from './models-guide.js'
 import { RECIPES, RECIPE_CATEGORIES, SUBJECT_PLACEHOLDER, searchRecipes } from './recipes.js'
@@ -335,7 +336,120 @@ const recipesParameters = {
   },
 }
 
-/** 7 个工具的规格（顺序与 server/tools.js 的注册顺序一致）。 */
+const WORKSHOP_OPS = Object.freeze([
+  WORKSHOP.cutout.op,
+  WORKSHOP.pbr.op,
+  WORKSHOP.depth.op,
+  WORKSHOP.relight.op,
+  'vectorize',
+])
+
+const WORKSHOP_MAX_BATCH = LIMITS.batch.maxItems
+
+const workshopParameters = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['op'],
+  properties: {
+    op: {
+      type: 'string',
+      enum: [...WORKSHOP_OPS],
+      description:
+        '工坊算子：cutout（GPU 抹除背景输出透明 PNG）、pbr（GPU 拆解 Albedo/Normal/Roughness/Metallic 四通道）、' +
+        'depth（GPU 深度估计）、relight（GPU 重打光）、vectorize（本机零显存 WASM VTracer 转为可编辑 SVG）',
+    },
+    path: {
+      type: 'string',
+      description: `单张源图路径，必须是 ${OUTPUT_DIR}/ 内的作品（与 paths 二选一）`,
+    },
+    paths: {
+      type: 'array',
+      minItems: 1,
+      maxItems: WORKSHOP_MAX_BATCH,
+      items: { type: 'string' },
+      description: `批量源图路径列表（1-${WORKSHOP_MAX_BATCH} 张，均为 ${OUTPUT_DIR}/ 内作品；与 path 二选一）。单张失败不阻断同批其余图片`,
+    },
+    model: {
+      type: 'string',
+      description: '可选：指定 GPU 工坊算子模型（如 cutout 可选 birefnet / rmbg2；pbr 可选 chord / marigold），省略使用默认模型',
+    },
+    execution: {
+      type: 'string',
+      enum: ['local', 'cloud'],
+      description: '可选：GPU 算子执行位置（仅支持本机 CUDA 混合调度的模型可传 local），省略由宿主自动选择',
+    },
+    saveTo: {
+      type: 'string',
+      description:
+        '可选：仅用于单张 vectorize，将生成的 SVG 同时交付到工作区相对路径（未写扩展名自动补 .svg，不允许绝对路径、..、outputs/ 或 .aigc-studio/）',
+    },
+    waitSeconds: {
+      type: 'integer',
+      description:
+        `可选：GPU 算子总等待秒数（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}，默认 ${LIMITS.waitSeconds.default}）；` +
+        'vectorize 本机直算会立即返回。超时不影响后台任务继续执行，可用返回的 jobId 配合 imagen_history 轮询',
+    },
+  },
+}
+
+const lorasParameters = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    keyword: {
+      type: 'string',
+      description: '可选：按名称、标签、触发词或说明模糊检索，多词用空格或逗号分隔',
+    },
+    family: {
+      type: 'string',
+      enum: [...LORA_FAMILIES],
+      description: `可选：按底座家族过滤（${LORA_FAMILIES.join(' / ')}）`,
+    },
+    source: {
+      type: 'string',
+      enum: ['all', 'builtin', 'local', 'recipes'],
+      description: '可选：检索范围——all（默认，全部）、builtin（内置风格 LoRA）、local（已导入本地 LoRA 卡片）、recipes（已保存自定义 LoRA 配方）',
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 20,
+      description: '可选：每类返回条数上限（1-20，默认 10）',
+    },
+  },
+}
+
+const posesParameters = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    keyword: {
+      type: 'string',
+      description: '可选：中文动作或场景关键词（如 挥剑、跳跃、坐姿、叉腰），多词用空格分隔',
+    },
+    category: {
+      type: 'string',
+      description: '可选：按姿势分类过滤（如 站姿、动作、可爱系等）',
+    },
+    angle: {
+      type: 'string',
+      enum: ['正面', '斜侧', '侧面', '俯视', '仰视'],
+      description: '可选：筛选包含指定机位视角的姿势（正面 / 斜侧 / 侧面 / 俯视 / 仰视）',
+    },
+    sfw: {
+      type: 'boolean',
+      description: '可选：是否仅检索默认 SFW 安全集（默认 true）',
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 20,
+      description: '可选：返回姿势组数量上限（1-20，默认 8）',
+    },
+  },
+}
+
+/** 10 个工具的规格（顺序与 server/tools.js 的注册顺序一致）。 */
 export const TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'imagen_generate',
@@ -396,6 +510,28 @@ export const TOOL_SPECS = Object.freeze([
     description:
       '取消一个已提交的生图任务：排队中的任务立即出队失效；正在生成的任务做合作式停止（当前这张出完后不再生成剩余张数，已出的图仍保留）。jobId 来自 imagen_generate 的返回结果。',
     parameters: cancelParameters,
+  }),
+  Object.freeze({
+    name: 'imagen_workshop',
+    description:
+      `对工作区 ${OUTPUT_DIR}/ 内的单张或批量作品执行资产工坊后处理：` +
+      '支持 GPU 算子（cutout 抠图去背、pbr 四通道材质拆解、depth 深度图、relight 重打光）与本机零显存 WASM 算子（vectorize 扁平图转可编辑 SVG）。' +
+      '传 paths 数组可一次批量处理多张作品（如先用 imagen_batch 出图再批量抠图/转 SVG），单张失败不影响同批其余图片。',
+    parameters: workshopParameters,
+  }),
+  Object.freeze({
+    name: 'imagen_loras',
+    description:
+      '只读检索当前可用的 LoRA 资产与配方：包含内置风格 LoRA、已导入的本地 LoRA 卡片（含触发词与推荐权重）以及已保存的自定义 LoRA 配方（底座 + 多 LoRA 组合 + 采样预设）。' +
+      '用户要求固定画风、挂载已有 LoRA 或复用配方时应先调用本工具确认可用 id / assetId 与底座兼容性。',
+    parameters: lorasParameters,
+  }),
+  Object.freeze({
+    name: 'imagen_poses',
+    description:
+      '只读检索 5 视角姿势库（正面 / 斜侧 / 侧面 / 俯视 / 仰视）：按中文动作关键词、分类或视角查找匹配的姿势组与 poseId。' +
+      '适合角色立绘、多动作批量出图与构图控姿场景。',
+    parameters: posesParameters,
   }),
 ])
 

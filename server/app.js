@@ -20,6 +20,8 @@ import { join } from 'node:path'
 import { registerAguiTools } from './agent/agui.js'
 import { createLogger } from './log.js'
 import { createRuntimeDeps } from './app-runtime.js'
+import { createLoraRecipeStore } from './local-gpu/lora-recipes.js'
+import { createPoseLibrary } from './poses.js'
 import { createSemanticEngine } from './prompt-engine/semantic.js'
 import { registerAllRoutes } from './routes/all.js'
 import { registerRoutes } from './route-kit.js'
@@ -76,7 +78,9 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   })
   registerRoutes(ctx, routes)
 
-  registerTools(ctx, { queue, session, defaultPreset })
+  const loraRecipes = createLoraRecipeStore({ root: () => appConfig?.root ?? '' })
+  const poses = createPoseLibrary({ cacheDir: appConfig?.root ? join(appConfig.root, 'cache', 'poses') : undefined })
+  registerTools(ctx, { queue, session, defaultPreset, loras, loraRecipes, poses })
   // AGUI 交互工具（提案 / 澄清）与舞台上下文工具：与业务工具同一注册表，
   // 由 Agent 运行时把 `data.ui` 翻译成 proposal / clarify SSE 事件。
   if (ctx.tools) registerAguiTools(ctx.tools, { ctx })

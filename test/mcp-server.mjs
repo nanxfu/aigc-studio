@@ -162,6 +162,35 @@ function createMockApi() {
       json(res, 200, { ok: true, session: { state: 'stopped' } })
       return
     }
+    if (req.method === 'POST' && url.pathname === '/api/workshop/vectorize') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+      json(res, 200, { ok: true, path: body.path, svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>', width: 64, height: 64, bytes: 46 })
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/api/local-gpu/loras') {
+      json(res, 200, { ok: true, loras: [{ assetId: 'a'.repeat(64), name: '像素道具 LoRA', family: 'flux2', triggers: ['pixel_item'] }] })
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/api/lora-recipes') {
+      json(res, 200, { ok: true, recipes: [{ id: 'rec_1', name: '游戏像素配方', basePresetId: 'flux2-klein-4b', family: 'flux2', loras: [] }] })
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/api/poses/catalog') {
+      json(res, 200, {
+        ok: true,
+        groups: [{
+          key: '全身单人・标准系::001',
+          system: '全身单人・标准系',
+          number: '001',
+          category: '动作',
+          name: '挥剑攻击',
+          sfw: true,
+          views: [{ id: 'pose_sword_front', angle: '正面' }, { id: 'pose_sword_side', angle: '侧面' }],
+        }],
+        categories: ['动作'],
+      })
+      return
+    }
     json(res, 404, { message: 'unknown' })
   })
   return {
@@ -262,9 +291,9 @@ async function main() {
       assert.equal(session.initialized.serverInfo?.name, 'aigc-studio')
     })
 
-    await check('tools/list 返回 7 个工具且含 JSON Schema', async () => {
+    await check('tools/list 返回 10 个工具且含 JSON Schema', async () => {
       const result = await session.client.request('tools/list', {})
-      assert.equal(result.tools.length, 7)
+      assert.equal(result.tools.length, 10)
       assert.deepEqual(
         result.tools.map((tool) => tool.name),
         [
@@ -275,6 +304,9 @@ async function main() {
           'imagen_session',
           'imagen_history',
           'imagen_cancel',
+          'imagen_workshop',
+          'imagen_loras',
+          'imagen_poses',
         ],
       )
       for (const tool of result.tools) {
@@ -282,6 +314,29 @@ async function main() {
       }
       const generate = result.tools.find((tool) => tool.name === 'imagen_generate')
       assert.equal(generate.inputSchema.properties.includeImage.type, 'boolean')
+      const workshop = result.tools.find((tool) => tool.name === 'imagen_workshop')
+      assert.equal(workshop.inputSchema.properties.includeImage.type, 'boolean')
+    })
+
+    await check('imagen_workshop / imagen_loras / imagen_poses 完整走通', async () => {
+      const vec = await session.client.request('tools/call', {
+        name: 'imagen_workshop',
+        arguments: { op: 'vectorize', path: 'outputs/20261122-000000-j_1/01.png' },
+      })
+      assert.match(vec.content[0].text, /SVG 矢量化完成/)
+
+      const loras = await session.client.request('tools/call', {
+        name: 'imagen_loras',
+        arguments: { keyword: '像素', source: 'all' },
+      })
+      assert.match(loras.content[0].text, /像素道具 LoRA/)
+      assert.match(loras.content[0].text, /游戏像素配方/)
+
+      const poses = await session.client.request('tools/call', {
+        name: 'imagen_poses',
+        arguments: { keyword: '挥剑', angle: '侧面' },
+      })
+      assert.match(poses.content[0].text, /pose_sword_side/)
     })
 
     await check('imagen_recipes 纯本地检索（不请求服务）', async () => {

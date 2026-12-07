@@ -23,6 +23,7 @@ import { LIMITS, PROVIDERS, RATIO_IDS } from '../../shared/contract.js'
 import { modelCatalogText, promptGuideOf, providerDisplayName, supportsReferenceOf } from '../../shared/models-guide.js'
 import { localGpuAssetsForPreset, localGpuModelStateOf } from '../../shared/local-gpu-assets.js'
 import { resolveVariant } from '../../shared/variants.js'
+import { agentSkillCatalogLines } from './skills/index.js'
 
 function localModelLines(input) {
   if (input.provider !== 'local-gpu') return []
@@ -156,7 +157,14 @@ function stageLines(stage) {
     `- 舞台当前选中（stage）：${path}${parts.length > 0 ? `（${parts.join(' · ')}）` : ''}`,
   ]
   if (prompt) lines.push(`- 该图的原始 Prompt：${prompt}`)
-  lines.push('- 用户说「这张 / 当前这张 / 把它改成…」时，默认指的就是这张图：可用 imagen_stage_context 取完整信息。')
+  const wp = stage.workshopPerception
+  if (wp && typeof wp === 'object' && typeof wp.scene === 'string' && wp.scene) {
+    const rec = Array.isArray(wp.recommendedTools) && wp.recommendedTools.length > 0
+      ? `，推荐工坊工具：${wp.recommendedTools.join(' / ')}`
+      : ''
+    lines.push(`- 工坊感知标签：场景 ${wp.scene}${rec}`)
+  }
+  lines.push('- 用户说「这张 / 当前这张 / 把它改成…」时，默认指的就是这张图：可用 imagen_stage_context 取完整信息，或用 imagen_workshop 执行抠图 / 矢量化 / PBR 等后处理。')
   return lines
 }
 
@@ -260,7 +268,8 @@ export function buildAgentSystemPrompt(input = {}) {
     '3. 否定表述：用户说「不要文字 / 不要路人 / 不要过曝」时，严禁把 no text / no people 写进正向 prompt；按模型能力改写为正面描述（clean background, empty street）或放进 negativePrompt。',
     '4. 信息缺口大时（只有「画个好看的女孩」「来一张海报」这类模糊需求），先调用 ui_ask_clarify 给 1~2 组可点选澄清项，不要瞎猜参数直接出图。',
     '5. 调用 ui_propose_generation / ui_ask_clarify / ui_offer_choices / ui_propose_explore 后本轮即结束：不要重复输出卡片内容、不要继续执行操作，等待用户点击卡片。',
-    '6. 查询状态 / 历史 / 配方这类只读操作不消耗 GPU，可以直接执行；回复用简洁中文（用户用英文时用英文）。',
+    '6. 查询状态 / 历史 / 配方 / LoRA / 姿势库这类只读操作不消耗 GPU，可以直接执行；涉及垂直场景时可先调用 agent_load_skill 按需加载领域规范；回复用简洁中文（用户用英文时用英文）。',
+    `   可用领域指南（agent_load_skill）：\n${agentSkillCatalogLines()}`,
     '7. 修图图鉴路线已暂停：实测效果未达到日常照片修复的质量要求。不要主动调用 imagen_recipes(domain=photo-retouch) 或推荐图鉴配方。用户明确提出普通图像编辑时，仍可使用现有 img2img / inpaint 工作流，但不能承诺一键拯救随手拍。',
     '',
     '决策目标（按当前事实自主权衡，不要机械套用固定话术）：',

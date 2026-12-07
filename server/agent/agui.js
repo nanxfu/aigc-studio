@@ -18,6 +18,7 @@ import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor, cloudPresetById } from '..
 import { promptMaxCharsOf, presetAvailableForProvider, presetProvidersOf } from '../../shared/models-guide.js'
 import { resolveVariant } from '../../shared/variants.js'
 import { buildInspectBlocks } from './inspect.js'
+import { agentSkillById, agentSkillIds } from './skills/index.js'
 import { currentTurnContext } from './turn-context.js'
 import { chatDecisionOf, DECISION_LIMITS } from '../../shared/chat-decision.js'
 
@@ -506,6 +507,36 @@ export function registerAguiTools(registry, options = {}) {
         // pi-ai 原生 image 块；纯文本模型会在 LLM 边界自动忽略，不额外烧 Token。
         content: blocks,
         data: { inspected: paths, attached: blocks.length, skipped },
+      }
+    },
+  })
+
+  registry.register({
+    name: 'agent_load_skill',
+    description:
+      '按需加载垂直人群工作流指南（只读，不消耗 GPU）：当任务涉及游戏资产、角色设定/控姿、平面电商海报或短视频分镜时，' +
+      '先调用本工具获取对应领域的专业选模、提示词与工坊编排规范，再制定提案或执行工具。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['skillId'],
+      properties: {
+        skillId: {
+          type: 'string',
+          enum: agentSkillIds(),
+          description: `领域指南 id：${agentSkillIds().join(' / ')}`,
+        },
+      },
+    },
+    output: textOutput,
+    async execute(args = {}) {
+      const skill = agentSkillById(args.skillId)
+      if (!skill) {
+        return { text: `未找到领域指南 ${String(args.skillId ?? '')}，可选：${agentSkillIds().join(' / ')}` }
+      }
+      return {
+        text: `${skill.title}\n\n${skill.guide}`,
+        data: { skillId: skill.id, title: skill.title },
       }
     },
   })
