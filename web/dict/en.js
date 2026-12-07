@@ -2258,6 +2258,12 @@ export const en = {
   'studio.toast.favorited': 'Added to favorites',
   'studio.toast.unfavorited': 'Removed from favorites',
   'studio.toast.deleted': 'Deleted',
+  'studio.toast.deletedWithCount': 'Deleted {count} items',
+  'studio.toast.undo': 'Undo',
+  'studio.toast.restored': 'Work restored',
+  'studio.command.title': 'Command Palette',
+  'studio.command.placeholder': 'Search commands, models, compute, or views…',
+  'studio.command.empty': 'No matching commands',
   'studio.toast.revealFailed': 'Could not open the folder',
   'studio.toast.generationDone': 'Generation finished while the page was hidden',
 

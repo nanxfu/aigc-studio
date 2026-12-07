@@ -111,6 +111,19 @@ export function Toast(props) {
             </span>
           ) : null}
           <span className="ofs-toast-feedback-text">{activeToast.text}</span>
+          {activeToast.action && typeof activeToast.action.onClick === 'function' ? (
+            <button
+              type="button"
+              className="ofs-toast-feedback-action"
+              onClick={() => {
+                const run = activeToast.action.onClick
+                ui?.dismissToast?.()
+                run()
+              }}
+            >
+              {activeToast.action.label}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

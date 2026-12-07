@@ -214,6 +214,57 @@ function writeSavedMesh3dForm(value) {
   } catch {}
 }
 
+/** 未提交创作草稿的本地防抖落盘（Autosave / No lost work）。 */
+export const AUTOSAVE_DRAFT_KEY = 'our-imagen.studio.autosave-draft.v1'
+
+export function readAutosavedDraft() {
+  if (typeof window === 'undefined' || !window.localStorage) return null
+  try {
+    const raw = window.localStorage.getItem(AUTOSAVE_DRAFT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    const prompt = typeof parsed.prompt === 'string' ? parsed.prompt : ''
+    const negative = typeof parsed.negative === 'string' ? parsed.negative : ''
+    if (!prompt.trim() && !negative.trim()) return null
+    return {
+      prompt,
+      negative,
+      ...(typeof parsed.seed === 'string' ? { seed: parsed.seed } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+export function writeAutosavedDraft(form) {
+  if (typeof window === 'undefined' || !window.localStorage || !form || typeof form !== 'object') return
+  const prompt = typeof form.prompt === 'string' ? form.prompt : ''
+  const negative = typeof form.negative === 'string' ? form.negative : ''
+  try {
+    if (!prompt.trim() && !negative.trim()) {
+      window.localStorage.removeItem(AUTOSAVE_DRAFT_KEY)
+      return
+    }
+    window.localStorage.setItem(
+      AUTOSAVE_DRAFT_KEY,
+      JSON.stringify({
+        prompt,
+        negative,
+        seed: typeof form.seed === 'string' ? form.seed : '',
+        savedAt: Date.now(),
+      }),
+    )
+  } catch {}
+}
+
+export function clearAutosavedDraft() {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    window.localStorage.removeItem(AUTOSAVE_DRAFT_KEY)
+  } catch {}
+}
+
 function writeSavedModePreset(mode, presetId) {
   if (!mode || !presetId || typeof window === 'undefined' || !window.localStorage) return
   try {
@@ -271,8 +322,10 @@ export function useStudioForm({
     () => {
       const restored = restoreStudioFormSession({ saved, initialPrompt, emptyForm: EMPTY_FORM })
       const mesh3d = readSavedMesh3dForm()
+      const autosaved = !saved && !initialPrompt && !restored.form.prompt ? readAutosavedDraft() : null
       const form = {
         ...restored.form,
+        ...(autosaved || {}),
         mesh3dModel: normalizeMesh3dModel(mesh3d?.model || restored.form.mesh3dModel),
         mesh3dFaces: normalizeMesh3dFaces(mesh3d?.faces ?? restored.form.mesh3dFaces),
         mesh3dAutoCutout: mesh3d?.autoCutout !== false,
@@ -296,6 +349,14 @@ export function useStudioForm({
   // 事件回调里要读最新表单（不依赖渲染闭包），异步动作与快照计算都用它。
   const formRef = React.useRef(form)
   formRef.current = form
+
+  // 300ms 防抖本地自动保存未提交提示词，防止刷新或异常退出丢稿。
+  React.useEffect(() => {
+    const timer = setTimeout(() => {
+      writeAutosavedDraft(formRef.current)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [form.prompt, form.negative, form.seed])
   // 当前预设是负向词能力与提示词书写口径的唯一来源（L1 联想 / 质检也用它）；
   // 必须早于 usePromptRefine，不能挪到下面的派生段。
   const activePreset = presets.find((item) => item.id === form.presetId) || null
@@ -803,6 +864,7 @@ export function useStudioForm({
     setCleanBaseline(nextBaseline)
     setOrigin(null)
     clearRefineState()
+    clearAutosavedDraft()
     ui.showToast(t('studio.toast.newCreation'))
   }
 
@@ -1128,6 +1190,7 @@ export function useStudioForm({
   }
 
   function clearDraft() {
+    clearAutosavedDraft()
     const res = clearDraftTransition(snapshotFormState())
     commitFormState(res.state)
   }

@@ -76,6 +76,9 @@ export function PipelineBar(props) {
     mode === 'closing' ? 'is-closing' : '',
   ].filter(Boolean).join(' ')
 
+  const hasWarnNode = nodes.some((node) => node && node.warn === true)
+  const onOpenLogs = typeof props.onOpenLogs === 'function' ? props.onOpenLogs : null
+
   return (
     <div
       className={className}
@@ -100,13 +103,22 @@ export function PipelineBar(props) {
               </Fragment>
             ))}
           </div>
-          <div className="ofs-pl-meta" aria-hidden="true">
-            {view.queueText ? <span className="ofs-pl-queue">{view.queueText}</span> : null}
+          <div className="ofs-pl-meta">
+            {view.queueText ? <span className="ofs-pl-queue" aria-hidden="true">{view.queueText}</span> : null}
             {view.timeText ? (
-              <span className="ofs-pl-time">
+              <span className="ofs-pl-time" aria-hidden="true">
                 {view.timeLabel ? `${view.timeLabel} ` : ''}
                 {view.timeText}
               </span>
+            ) : null}
+            {hasWarnNode && onOpenLogs ? (
+              <button
+                type="button"
+                className="ofs-pl-diag-btn"
+                onClick={(event) => onOpenLogs(event.currentTarget)}
+              >
+                {t('studio.guidance.viewLogs')}
+              </button>
             ) : null}
           </div>
         </Fragment>

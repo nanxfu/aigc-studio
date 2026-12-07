@@ -74,6 +74,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   const selectedPathRef = React.useRef(selectedPath)
   selectedPathRef.current = selectedPath
   const [historyItems, setHistoryItems] = React.useState([])
+  const [historyLoading, setHistoryLoading] = React.useState(true)
   const [historyHasMoreState, setHistoryHasMoreState] = React.useState(false)
   const [historyLoadingMore, setHistoryLoadingMore] = React.useState(false)
   const [favorites, setFavorites] = React.useState([])
@@ -115,9 +116,10 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   // 工作区切换时的级联清理回调放进 ref：effect 不依赖组合层每次渲染新建的函数身份。
   const onWorkspaceChangedRef = React.useRef(onWorkspaceChanged)
   onWorkspaceChangedRef.current = onWorkspaceChanged
-  // 数据代次：工作区切换时自增。旧工作区发出的历史 / 收藏 / 版本树请求回来时代次对不上，
-  // 整条丢弃——否则切换后旧图片会被晚到的响应重新写回列表，出现裂图与陈旧数据。
+  // 数据代次 + 单调请求序号：工作区切换及同工作区并发刷新都只认最新一次响应，防乱序覆盖。
   const dataEpochRef = React.useRef(0)
+  const historySeqRef = React.useRef(0)
+  const librarySeqRef = React.useRef(0)
 
   // 分页推进用 ref：loadMore 在异步回调里读最新位置，不依赖 state 的提交时序。
   const offsetRef = React.useRef(0)
@@ -130,10 +132,12 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
    * @returns {Promise<Array<object>|null>} 本次加载到的历史条目；失败或卸载时返回 null
    */
   const loadHistory = React.useCallback(async () => {
-    // 请求发出时记下数据代次：工作区切换后旧工作区的响应必须整条丢弃。
     const epoch = dataEpochRef.current
+    historySeqRef.current += 1
+    const seq = historySeqRef.current
     const result = await alive(fetchHistory(PAGE_SIZE, 0))
-    if (!result || epoch !== dataEpochRef.current) return null
+    if (!result || epoch !== dataEpochRef.current || seq !== historySeqRef.current) return null
+    setHistoryLoading(false)
     if (result.ok && result.data && Array.isArray(result.data.items)) {
       const items = result.data.items.filter(Boolean)
       setHistoryItems(items)
@@ -188,8 +192,10 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
 
   const loadLibrary = React.useCallback(async () => {
     const epoch = dataEpochRef.current
+    librarySeqRef.current += 1
+    const seq = librarySeqRef.current
     const result = await alive(fetchLibrary())
-    if (!result || epoch !== dataEpochRef.current) return
+    if (!result || epoch !== dataEpochRef.current || seq !== librarySeqRef.current) return
     if (result.ok && result.data && Array.isArray(result.data.favorites)) {
       const merged = mergePendingFavorites(result.data.favorites, favPendingRef.current)
       favoritesRef.current = merged
@@ -246,8 +252,15 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
    * @param {object|null} currentJob 新工作区 `/state.lastJob`（可能为 null）
    */
   function resetWorkspaceLibrary(currentJob) {
+    // 取消上一个工作区尚未落盘的延迟删除计时器，避免切工作区后误删新工作区文件。
+    for (const batch of pendingDeleteBatchesRef.current.values()) {
+      clearTimeout(batch.timer)
+    }
+    pendingDeleteBatchesRef.current.clear()
+    setPendingDeletedPaths(new Set())
     // 历史分页
     setHistoryItems([])
+    setHistoryLoading(true)
     offsetRef.current = 0
     hasMoreRef.current = false
     setHistoryHasMoreState(false)
@@ -382,9 +395,24 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     }
   }, [state, newDraftJobId, historyItems, loadHistory])
 
-  const gallery = flattenHistory(historyItems)
+  const [pendingDeletedPaths, setPendingDeletedPaths] = React.useState(() => new Set())
+  const pendingDeleteBatchesRef = React.useRef(new Map())
+  const nextDeleteBatchIdRef = React.useRef(0)
+
+  const visibleHistoryItems = React.useMemo(() => {
+    if (pendingDeletedPaths.size === 0) return historyItems
+    return historyItems
+      .map((item) => {
+        const imgs = Array.isArray(item.images) ? item.images : []
+        const kept = imgs.filter((img) => !img?.path || !pendingDeletedPaths.has(img.path))
+        return kept.length === imgs.length ? item : { ...item, images: kept }
+      })
+      .filter((item) => Array.isArray(item.images) && item.images.length > 0)
+  }, [historyItems, pendingDeletedPaths])
+
+  const gallery = flattenHistory(visibleHistoryItems)
   // 最近生成按批次分组：一次生成（1~4 张）就是一组。
-  const batches = historyItems
+  const batches = visibleHistoryItems
     .map((item) => ({
       key: item.jobId || item.dir || String(item.prompt),
       prompt: item.prompt || '',
@@ -403,8 +431,8 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   const pendingJobs = pendingJobsOf(state)
   const pendingSignature = pendingJobs.map((job) => `${job.id}:${job.status}`).join(',')
   const lineage = React.useMemo(
-    () => buildLineage({ items: historyItems, pendingJobs }),
-    [historyItems, pendingSignature],
+    () => buildLineage({ items: visibleHistoryItems, pendingJobs }),
+    [visibleHistoryItems, pendingSignature],
   )
 
   /** 把焦点切回新建绘图画布（退出在途任务聚焦，保留表单内容）。 */
@@ -593,39 +621,103 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     return mutateCollections({ action: 'remove', id, paths }, 'studio.gallery.collectionRemoved')
   }
 
-  async function deleteImages(paths) {
-    const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
-    if (list.length === 0) return
+  async function commitDeleteImages(list, { silentSuccess = false } = {}) {
     const result = await alive(deleteImagesRequest(list))
-    if (!result) return
+    setPendingDeletedPaths((prev) => {
+      if (prev.size === 0) return prev
+      const next = new Set(prev)
+      for (const p of list) next.delete(p)
+      return next
+    })
+    if (!result) return null
     if (!result.ok) {
       uiRef.current.fail(result.code, result.message)
       return null
     }
     const removed = Array.isArray(result.data.removed) ? result.data.removed : []
-    if (removed.length > 0) uiRef.current.showToast(tRef.current('studio.toast.deleted'))
+    if (!silentSuccess && removed.length > 0) uiRef.current.showToast(tRef.current('studio.toast.deleted'))
     if (Array.isArray(result.data.failed) && result.data.failed.length > 0) {
       uiRef.current.fail('delete_failed', tRef.current('studio.error.deleteFailed'))
     }
-    // 只有被删掉的那张才清空预览选择：删别的图不该把画面上正在看的作品一并收走
-    // （selected 会回落到最新一张，看起来像「删 A 却换成了 B」）。
     const removedSet = new Set(removed)
     const selectedRemoved = removedSet.has(selectedPathRef.current)
     if (selectedRemoved) setSelectedPath('')
-    // 删除会改变记录可达性：重新从第 0 页加载，避免 offset 错位。
     const [items] = await Promise.all([loadHistory(), loadLibrary()])
     const failed = Array.isArray(result.data.failed) ? result.data.failed : []
-    // 阶段十五 Phase C0：把「删了哪些图 / 回退到哪张」交给组合层级联清理——
-    // 舞台图片工具的 workDrafts 与左栏来源引用都不属于作品库域，这里只上报事实。
     if (removed.length > 0 && typeof onImagesRemoved === 'function') {
       const fallback = flattenHistory(Array.isArray(items) ? items : []).find(
         (entry) => entry.image && entry.image.path && !removedSet.has(entry.image.path),
       ) || null
-      // 删掉当前预览作品时明确回退到下一张（而不是让 selected 被宿主返回顺序带着漂）。
       if (selectedRemoved && fallback) setSelectedPath(fallback.image.path)
       onImagesRemoved({ removed, failed, fallback, selectedRemoved })
     }
     return { removed, failed }
+  }
+
+  function undoPendingDelete(batchId) {
+    const batch = pendingDeleteBatchesRef.current.get(batchId)
+    if (!batch) return
+    clearTimeout(batch.timer)
+    pendingDeleteBatchesRef.current.delete(batchId)
+    setPendingDeletedPaths((prev) => {
+      const next = new Set(prev)
+      for (const p of batch.paths) next.delete(p)
+      return next
+    })
+    const restoredLabel = tRef.current('studio.toast.restored')
+    uiRef.current.showToast(restoredLabel === 'studio.toast.restored' ? '已恢复作品' : restoredLabel, 'success')
+  }
+
+  React.useEffect(() => {
+    return () => {
+      for (const batch of pendingDeleteBatchesRef.current.values()) {
+        clearTimeout(batch.timer)
+        void deleteImagesRequest(batch.paths)
+      }
+      pendingDeleteBatchesRef.current.clear()
+    }
+  }, [])
+
+  async function deleteImages(paths, options = {}) {
+    const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
+    if (list.length === 0) return
+    if (options && options.immediate === true) {
+      return commitDeleteImages(list)
+    }
+    // Undo over Confirm：先乐观隐藏并提供 5 秒撤销窗口，窗口结束后再真正落盘删除。
+    nextDeleteBatchIdRef.current += 1
+    const batchId = nextDeleteBatchIdRef.current
+    setPendingDeletedPaths((prev) => {
+      const next = new Set(prev)
+      for (const p of list) next.add(p)
+      return next
+    })
+    const timer = setTimeout(() => {
+      pendingDeleteBatchesRef.current.delete(batchId)
+      void commitDeleteImages(list, { silentSuccess: true })
+    }, 5200)
+    pendingDeleteBatchesRef.current.set(batchId, { paths: list, timer })
+
+    const undoText = tRef.current('studio.toast.undo')
+    const undoLabel = undoText === 'studio.toast.undo' ? '撤销' : undoText
+    const deletedText =
+      list.length > 1
+        ? (() => {
+            const raw = tRef.current('studio.toast.deletedWithCount')
+            return raw === 'studio.toast.deletedWithCount'
+              ? `已删除 ${list.length} 项`
+              : formatText(raw, { count: list.length })
+          })()
+        : tRef.current('studio.toast.deleted')
+    uiRef.current.showToast(deletedText, {
+      tone: 'neutral',
+      durationMs: 5200,
+      action: {
+        label: undoLabel,
+        onClick: () => undoPendingDelete(batchId),
+      },
+    })
+    return { removed: list, failed: [], pending: true }
   }
 
   /** 从画廊打开大图：切回创作页并直接进放大层。 */
@@ -711,6 +803,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     // 画廊分页：hasMore 决定底部显示「加载更多」还是「已加载全部作品」。
     offset: offsetRef.current,
     hasMore: historyHasMoreState,
+    historyLoading,
     loadingMore: historyLoadingMore,
     loadMore: loadMoreHistory,
     // 阶段十三：原始历史条目与版本树索引（Filmstrip 按根折叠、版本面板取数据）。

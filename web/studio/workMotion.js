@@ -29,3 +29,29 @@ export function takeWorkMotion(path) {
   return current && current.path === path && performance.now() - current.createdAt < 1800
     ? current.rect : null
 }
+
+const MOTION_FREQ_WINDOW_MS = 800
+const motionTicksByChannel = new Map()
+
+/**
+ * 高频交互动效降级（Frequency-gated motion）：
+ * 连续快速翻图或切页时逐步压缩时长，避免动效滞后于操作意图。
+ */
+export function motionDurationFor(channel, baseMs) {
+  if (!motionAllowed() || !(baseMs > 0)) return 0
+  const key = typeof channel === 'string' && channel ? channel : 'default'
+  const now = typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+  const recent = (motionTicksByChannel.get(key) || []).filter((ts) => now - ts <= MOTION_FREQ_WINDOW_MS)
+  recent.push(now)
+  motionTicksByChannel.set(key, recent)
+  if (recent.length >= 4) return 0
+  if (recent.length === 3) return Math.max(50, Math.round(baseMs * 0.45))
+  return baseMs
+}
+
+export function resetMotionFrequency(channel) {
+  if (channel) motionTicksByChannel.delete(channel)
+  else motionTicksByChannel.clear()
+}

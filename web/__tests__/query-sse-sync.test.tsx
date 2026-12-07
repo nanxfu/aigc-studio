@@ -79,4 +79,71 @@ describe('TanStack Query + SSE event invalidation (zero polling)', () => {
 
     unmount()
   })
+
+  it('patches known job progress in-place on job.progress without refetching /api/state', async () => {
+    let stateCalls = 0
+    const sseRef: { push: ((text: string) => void) | null } = { push: null }
+    const encoder = new TextEncoder()
+
+    const sseStream = new ReadableStream({
+      start(controller) {
+        sseRef.push = (text: string) => controller.enqueue(encoder.encode(text))
+        sseRef.push(
+          'id: 1\nevent: connected\ndata: {"seq":1,"type":"connected","timestamp":1,"payload":{"protocolVersion":"2.0.0"}}\n\n',
+        )
+      },
+    })
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/events')) {
+        return new Response(sseStream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }
+      if (url.includes('/api/state')) {
+        stateCalls += 1
+        return new Response(
+          JSON.stringify({
+            session: { phase: 'ready' },
+            jobs: [{ id: 'job-1', status: 'running', progress: 0.1, step: 1, totalSteps: 10 }],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 200 })
+    })
+
+    function JobProgressViewer() {
+      const { state } = useStudioHostState()
+      const job = state?.jobs?.[0]
+      return <div data-testid="progress">{job ? `${job.step}/${job.totalSteps}:${job.progress}` : 'none'}</div>
+    }
+
+    const client = createStudioQueryClient()
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <HostStateProvider>
+          <JobProgressViewer />
+        </HostStateProvider>
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('progress')).toHaveTextContent('1/10:0.1')
+    })
+    expect(stateCalls).toBe(1)
+
+    sseRef.push?.(
+      'id: 2\nevent: job.progress\ndata: {"seq":2,"type":"job.progress","timestamp":2,"payload":{"jobId":"job-1","progress":0.6,"step":6,"totalSteps":10,"stage":"sampling"}}\n\n',
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('progress')).toHaveTextContent('6/10:0.6')
+    })
+    expect(stateCalls).toBe(1)
+
+    unmount()
+  })
 })

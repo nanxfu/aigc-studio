@@ -11,6 +11,7 @@ import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { guidanceSurfaceOf } from '../logic/guidance.js'
 import { useStageStore, useUiStore } from '../stores/index.ts'
 import { ChatPanel } from './ChatPanel.jsx'
+import { CommandPalette } from './CommandPalette.jsx'
 import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
 import { Filmstrip } from './Filmstrip.jsx'
 import { Gallery } from './Gallery.jsx'
@@ -29,6 +30,7 @@ import { Toast } from './Toast.jsx'
 import { TopBar } from './TopBar.jsx'
 import { canAnimatePresence, usePresence } from './hooks/usePresence.js'
 import { useStudioLogs } from './hooks/useStudioLogs.js'
+import { useStudioShortcuts } from './hooks/useStudioShortcuts.ts'
 import { useCompletionNotice } from './hooks/useStudioUi.js'
 import { useStudio } from './useStudio.ts'
 import { Workshop } from './workshop/Workshop.jsx'
@@ -58,6 +60,7 @@ function StudioView(props: StudioProps) {
   const studio = useStudio(props) as any
   const { t, isEn, ui, compute, form, chat, library, imageTool, guidance, actions } = studio
   const [onboardingOpen, setOnboardingOpen] = React.useState(Boolean(props.defaultOnboardingOpen))
+  const [commandOpen, setCommandOpen] = React.useState(false)
   const [galleryState, setGalleryState] = React.useState<{ workspace: string; value: Record<string, unknown> }>({
     workspace: '',
     value: {},
@@ -128,6 +131,15 @@ function StudioView(props: StudioProps) {
       : actions && typeof actions.newDraft === 'function'
         ? actions.newDraft
         : undefined
+
+  useStudioShortcuts({
+    enabled: !onboardingOpen,
+    modalOpen: Boolean(commandOpen || ui.settingsOpen || ui.logsOpen || ui.promptCompareOpen || ui.zoom),
+    onToggleCommandPalette: () => setCommandOpen((prev) => !prev),
+    onToggleGallery: () => ui.setView(ui.view === 'gallery' ? 'studio' : 'gallery'),
+    onNewDraft: startNewCreation,
+    onReroll: typeof actions?.reroll === 'function' ? actions.reroll : undefined,
+  })
 
   const panel = (
     <aside
@@ -348,6 +360,17 @@ function StudioView(props: StudioProps) {
               ? actions.clearQueueFly
               : undefined
           }
+        />
+
+        <CommandPalette
+          open={commandOpen}
+          onClose={() => setCommandOpen(false)}
+          t={t}
+          ui={ui}
+          form={form}
+          compute={compute}
+          actions={actions}
+          onNewDraft={startNewCreation}
         />
       </div>
     </StudioProvider>

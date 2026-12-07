@@ -20,6 +20,7 @@ import { WORKSHOP } from '../../../shared/contract.js'
 import { Icon } from '../icons.jsx'
 import { formatText } from '../../logic/format.js'
 import { providerLabelOf } from '../../logic/status.js'
+import { prefetchImageUrl } from '../prefetch.js'
 import { captureWorkMotion } from '../workMotion.js'
 
 export function GalleryCard({
@@ -86,6 +87,12 @@ export function GalleryCard({
           style={aspect ? { aspectRatio: aspect } : undefined}
           title={caption !== '—' ? caption : cardKey}
           aria-pressed={selecting ? checked : undefined}
+          onPointerEnter={() => {
+            if (entry.image.mediaType !== 'video') prefetchImageUrl(entry.image.previewUrl || entry.image.url)
+          }}
+          onFocus={() => {
+            if (entry.image.mediaType !== 'video') prefetchImageUrl(entry.image.previewUrl || entry.image.url)
+          }}
           onClick={openOrPick}
         >
           {isMesh3d ? (

@@ -332,9 +332,9 @@ export function Gallery(props) {
     onToggleFavorite(keyOf(entry))
   }
 
-  /** 进入 / 退出某张卡的删除确认态；同一时刻只有一张卡上膛。 */
+  /** 单张删除直接执行乐观移除 + 5 秒撤销 Toast（Undo over Confirm）。 */
   function askDelete(entry) {
-    setConfirmKey(keyOf(entry))
+    void deleteEntry(entry)
   }
 
   function cancelDelete() {

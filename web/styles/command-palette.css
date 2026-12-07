@@ -1,0 +1,116 @@
+/* 全局命令面板（Cmd/Ctrl + K）：沿用黑白灰工作室明度层级与同心圆角。 */
+
+.ofs-cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ofs-z-modal);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: min(16vh, 132px);
+  background: rgb(16 16 20 / 28%);
+  backdrop-filter: blur(4px);
+}
+
+.ofs-cmd-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(440px, 70vh);
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: var(--ofs-r-lg);
+  background: var(--ofs-card-solid);
+  box-shadow: var(--ofs-shadow-window);
+  color: var(--ofs-ink);
+}
+
+.ofs-cmd-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ofs-hairline);
+}
+
+.ofs-cmd-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ofs-ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.ofs-cmd-input::placeholder {
+  color: var(--ofs-ink-3);
+}
+
+.ofs-cmd-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 0 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ofs-cmd-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--ofs-r-inner-lg);
+  background: transparent;
+  color: var(--ofs-ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ofs-cmd-item.is-active,
+.ofs-cmd-item:hover {
+  background: var(--ofs-accent-soft);
+}
+
+.ofs-cmd-group {
+  flex: 0 0 auto;
+  min-width: 34px;
+  font-size: 11px;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-cmd-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-cmd-kbd {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-inner-sm);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-2);
+  font-family: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-cmd-empty {
+  margin: 0;
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--ofs-ink-3);
+  font-size: 12px;
+}

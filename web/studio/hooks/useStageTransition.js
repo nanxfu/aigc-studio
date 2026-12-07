@@ -1,6 +1,6 @@
 import React from 'react'
 
-import { imageRect, motionAllowed, takeWorkMotion } from '../workMotion.js'
+import { imageRect, motionAllowed, motionDurationFor, takeWorkMotion } from '../workMotion.js'
 
 const ARTWORK = '.ofs-mask-photo, .ofs-outpaint-photo, .ofs-inline-stage img, .ofs-compare-image, .ofs-image'
 
@@ -41,7 +41,9 @@ export function useStageTransition(stageRef, context, path, enabled = true) {
       const handoff = takeWorkMotion(path)
       const from = handoff || (old?.path === path ? old.rect : null)
       const canMove = motionAllowed() && to && typeof image.animate === 'function'
-      if (canMove && from) {
+      const moveDuration = canMove ? motionDurationFor('stage', 260) : 0
+      const fadeDuration = canMove ? motionDurationFor('stage-fade', from ? 120 : 210) : 0
+      if (canMove && from && moveDuration > 0) {
         const dx = from.left - to.left
         const dy = from.top - to.top
         const scaleX = from.width / to.width
@@ -52,12 +54,12 @@ export function useStageTransition(stageRef, context, path, enabled = true) {
           movement = plane.animate([
             { transform: `translate(${dx}px, ${dy}px) scale(${scaleX}, ${scaleY})`, transformOrigin: 'top left' },
             { transform: 'none', transformOrigin: 'top left' },
-          ], { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+          ], { duration: moveDuration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
         }
       }
-      if (overlay && canMove) {
+      if (overlay && canMove && fadeDuration > 0) {
         animation = overlay.animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: from ? 120 : 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          duration: fadeDuration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
         })
         animation.onfinish = () => { overlay?.remove(); overlay = null }
       } else { overlay?.remove(); overlay = null }

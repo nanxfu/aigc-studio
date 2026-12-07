@@ -63,11 +63,14 @@
   --ofs-print-shadow-hover: 0 26px 50px -24px rgb(16 16 20 / 46%), 0 6px 14px -6px rgb(16 16 20 / 20%);
   --ofs-mark: rgb(18 18 22 / 26%);
 
-  /* 几何 */
+  /* 几何（含同心圆角派生：inner = max(floor, outer - padding)） */
   --ofs-r-xl: 24px;
   --ofs-r-lg: 18px;
   --ofs-r-md: 14px;
   --ofs-r-sm: 10px;
+  --ofs-r-inner-lg: max(4px, calc(var(--ofs-r-lg) - 6px));
+  --ofs-r-inner-md: max(4px, calc(var(--ofs-r-md) - 4px));
+  --ofs-r-inner-sm: max(3px, calc(var(--ofs-r-sm) - 3px));
   --ofs-r-pill: 999px;
   --ofs-blur: 18px;
 

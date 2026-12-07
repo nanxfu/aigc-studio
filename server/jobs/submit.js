@@ -338,8 +338,50 @@ export async function submitPrepared(queue, request = {}, meta = {}) {
 }
 
 
+const CLIENT_REQUEST_TTL_MS = 60_000
+const MAX_CLIENT_REQUEST_IDS = 200
+
+function rememberClientRequest(queue, clientRequestId, jobId) {
+  if (!clientRequestId || !jobId) return
+  if (!(queue.recentClientRequests instanceof Map)) queue.recentClientRequests = new Map()
+  const now = Date.now()
+  for (const [key, entry] of queue.recentClientRequests) {
+    if (now - entry.at > CLIENT_REQUEST_TTL_MS) queue.recentClientRequests.delete(key)
+  }
+  queue.recentClientRequests.set(clientRequestId, { jobId, at: now })
+  while (queue.recentClientRequests.size > MAX_CLIENT_REQUEST_IDS) {
+    const oldest = queue.recentClientRequests.keys().next().value
+    if (oldest === undefined) break
+    queue.recentClientRequests.delete(oldest)
+  }
+}
+
+function findDeduplicatedJob(queue, clientRequestId) {
+  if (!clientRequestId || !(queue.recentClientRequests instanceof Map)) return null
+  const entry = queue.recentClientRequests.get(clientRequestId)
+  if (!entry) return null
+  if (Date.now() - entry.at > CLIENT_REQUEST_TTL_MS) {
+    queue.recentClientRequests.delete(clientRequestId)
+    return null
+  }
+  const existing = typeof queue.get === 'function' ? queue.get(entry.jobId) : null
+  if (!existing) {
+    queue.recentClientRequests.delete(clientRequestId)
+    return null
+  }
+  return existing
+}
+
 export function submit(queue, request = {}, meta = {}) {
   if (!queue.staging && workspaceRoot(queue.ctx) !== queue.storeRoot) queue.switchWorkspace()
+  const clientRequestId =
+    typeof request?.clientRequestId === 'string' && request.clientRequestId.trim()
+      ? request.clientRequestId.trim().slice(0, 128)
+      : ''
+  if (clientRequestId) {
+    const existing = findDeduplicatedJob(queue, clientRequestId)
+    if (existing) return { ok: true, job: existing, deduplicated: true }
+  }
   const invalid = queue.validateScheduling(request)
   if (invalid) return invalid
   // Validate the request shape now; the actual upstream image is resolved before execution.
@@ -349,7 +391,11 @@ export function submit(queue, request = {}, meta = {}) {
       ? { ...request, references: ['outputs/queue-binding/source.png'] }
       : { ...request, reference: { path: 'outputs/queue-binding/source.png', strength: 0.75 } }
     : request
-  return queue.submitValidated(prepared, { ...meta, originalRequest: request })
+  const result = queue.submitValidated(prepared, { ...meta, originalRequest: request })
+  if (clientRequestId && result?.ok && result.job?.id) {
+    rememberClientRequest(queue, clientRequestId, result.job.id)
+  }
+  return result
 }
 
 

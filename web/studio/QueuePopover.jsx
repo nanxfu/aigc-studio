@@ -246,6 +246,7 @@ export function QueuePopover(props) {
             queuePolicy={compute?.queue?.policy}
             failureDismissed={failureDismissed}
             transient={Boolean(compute?.status?.transient)}
+            onOpenLogs={ui?.openLogs}
           />
           <QueueNotice t={t} notice={compute?.queueNotice} />
         </div>

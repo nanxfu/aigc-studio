@@ -31,6 +31,7 @@ import { buildLineage, lineagePanelRows, workDraftSummary } from '../logic/linea
 import { jobProgressText, providerLabelOf, providerText } from '../logic/status.js'
 import { DraftCard } from './filmstrip/DraftCard.jsx'
 import { VersionPanel } from './filmstrip/VersionPanel.jsx'
+import { prefetchImageUrl } from './prefetch.js'
 import { motionAllowed } from './workMotion.js'
 import { useOptionalStudioContext } from './StudioContext.tsx'
 
@@ -561,7 +562,16 @@ export function Filmstrip(props) {
             )
           })}
 
-          {!hasContent ? (
+          {!hasContent && library.historyLoading ? (
+            <div className="ofs-filmstrip-skeleton" aria-busy="true" aria-hidden="true">
+              {[0, 1, 2, 3].map((slot) => (
+                <div className="ofs-batch is-skeleton" key={slot}>
+                  <span className="ofs-thumb is-skeleton" />
+                  <span className="ofs-batch-meta-skeleton" />
+                </div>
+              ))}
+            </div>
+          ) : !hasContent ? (
             <div className="ofs-filmstrip-empty">
               <div className="ofs-slots" aria-hidden="true">
                 <span className="ofs-slot" />
@@ -638,6 +648,12 @@ export function Filmstrip(props) {
                       type="button"
                       className={thumbNode.path === selectedPath ? 'ofs-thumb is-on' : 'ofs-thumb'}
                       draggable
+                      onPointerEnter={() => {
+                        if (thumbNode.mediaType !== 'video') prefetchImageUrl(thumbNode.previewUrl || thumbNode.url)
+                      }}
+                      onFocus={() => {
+                        if (thumbNode.mediaType !== 'video') prefetchImageUrl(thumbNode.previewUrl || thumbNode.url)
+                      }}
                       onDragStart={(event) => beginWorkDrag(event, entryOfNode(thumbNode), ui)}
                       onDragEnd={() => endWorkDrag(ui)}
                       onClick={() => openWork(entryOfNode(thumbNode))}

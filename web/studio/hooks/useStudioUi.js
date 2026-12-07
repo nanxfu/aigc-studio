@@ -107,9 +107,25 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
   const advancedOpenRef = React.useRef(advancedOpen)
   advancedOpenRef.current = advancedOpen
 
-  function showToast(text, tone = 'neutral') {
+  function showToast(text, toneOrOptions = 'neutral') {
     nextToastId += 1
-    setToast({ text, id: nextToastId, tone: ['success', 'error'].includes(tone) ? tone : 'neutral' })
+    const opts = toneOrOptions && typeof toneOrOptions === 'object' ? toneOrOptions : { tone: toneOrOptions }
+    const tone = ['success', 'error'].includes(opts.tone) ? opts.tone : 'neutral'
+    const action =
+      opts.action && typeof opts.action.label === 'string' && typeof opts.action.onClick === 'function'
+        ? { label: opts.action.label, onClick: opts.action.onClick }
+        : null
+    const durationMs =
+      typeof opts.durationMs === 'number' && opts.durationMs > 0
+        ? opts.durationMs
+        : action
+          ? 5200
+          : 2600
+    setToast({ text, id: nextToastId, tone, action, durationMs })
+  }
+
+  function dismissToast() {
+    setToast(null)
   }
 
   // 界面态只是体验优化：挂载时读一次，失败静默回落默认值（收起），不弹错误提示。
@@ -165,7 +181,8 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
   // Toast 定时消失；卸载时清理定时器，回调不会在卸载后执行。
   React.useEffect(() => {
     if (!toast) return undefined
-    const timer = setTimeout(() => setToast(null), 2600)
+    const delay = typeof toast.durationMs === 'number' && toast.durationMs > 0 ? toast.durationMs : 2600
+    const timer = setTimeout(() => setToast(null), delay)
     return () => clearTimeout(timer)
   }, [toast])
 
@@ -290,6 +307,7 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
     dismissed,
     isGuidanceDismissed,
     showToast,
+    dismissToast,
     fail,
     dismissGuidance,
     copyText,
