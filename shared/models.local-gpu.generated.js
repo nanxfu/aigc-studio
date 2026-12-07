@@ -6,36 +6,36 @@ export const LOCAL_GPU_ENGINES = {
   "vulkan": {
     "id": "vulkan",
     "label": "Vulkan",
-    "file": "sd-master-95bb623-bin-win-vulkan-x64.zip",
-    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/sd-master-95bb623-bin-win-vulkan-x64.zip",
-    "bytes": 31164286,
-    "sha256": "0cd1da6fd75e941f0b7475a626b6dbd194a43f8509fee5faed23fc6faba4c21d",
+    "file": "sd-master-da1c031-bin-win-vulkan-x64.zip",
+    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-vulkan-x64.zip",
+    "bytes": 32527297,
+    "sha256": "01146642e16092308ac55cb1a34bd214ac177c4ec44d40023c605eea8bb4b36f",
     "archives": [
       {
-        "file": "sd-master-95bb623-bin-win-vulkan-x64.zip",
-        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/sd-master-95bb623-bin-win-vulkan-x64.zip",
-        "bytes": 31164286,
-        "sha256": "0cd1da6fd75e941f0b7475a626b6dbd194a43f8509fee5faed23fc6faba4c21d"
+        "file": "sd-master-da1c031-bin-win-vulkan-x64.zip",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-vulkan-x64.zip",
+        "bytes": 32527297,
+        "sha256": "01146642e16092308ac55cb1a34bd214ac177c4ec44d40023c605eea8bb4b36f"
       }
     ]
   },
   "cuda": {
     "id": "cuda",
     "label": "CUDA",
-    "file": "sd-master-95bb623-bin-win-cuda12-x64.zip",
-    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/sd-master-95bb623-bin-win-cuda12-x64.zip",
-    "bytes": 991734702,
-    "sha256": "560ec2d8420345715785f6197e395b95effeee33274925a91c779c9bddb0b985",
+    "file": "sd-master-da1c031-bin-win-cuda12-x64.zip",
+    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-cuda12-x64.zip",
+    "bytes": 993106107,
+    "sha256": "56024e6e0d0021e545566fc35ddc7034c482dfbc2fda79e59aac3a53e7725507",
     "archives": [
       {
-        "file": "sd-master-95bb623-bin-win-cuda12-x64.zip",
-        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/sd-master-95bb623-bin-win-cuda12-x64.zip",
-        "bytes": 428282656,
-        "sha256": "560ec2d8420345715785f6197e395b95effeee33274925a91c779c9bddb0b985"
+        "file": "sd-master-da1c031-bin-win-cuda12-x64.zip",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-cuda12-x64.zip",
+        "bytes": 429654061,
+        "sha256": "56024e6e0d0021e545566fc35ddc7034c482dfbc2fda79e59aac3a53e7725507"
       },
       {
         "file": "cudart-sd-bin-win-cu12-x64.zip",
-        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/cudart-sd-bin-win-cu12-x64.zip",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/cudart-sd-bin-win-cu12-x64.zip",
         "bytes": 563452046,
         "sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d"
       }

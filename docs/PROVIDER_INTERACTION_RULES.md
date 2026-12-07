@@ -10,10 +10,12 @@
 
 2026-11-30 实施更新：新 `generationTier` 与精确历史方案请求已接入 Host 固定绑定，旧请求仍兼容；自动推荐未启用。旧 Worker 缺少 `maintained_plans` 能力时拒绝新请求，Salad 新方案入口在镜像验收前拒绝启动计费实例。范围与真机结果见 [Host 第二阶段记录](archive/reports/MODEL_RUNTIME_HOST2_REPORT.md)。
 
-## 云端与本机模型策略（2026-11-29，覆盖旧量化默认策略）
+## 云端与本机模型策略（2026-12-08 更新：放开云端全档位与量化选择）
 
-- 云端 GPU 使用原版 FP16/BF16，不显示量化精度选择；`auto` 始终解析为全精度，Salad 不再自动选择 `compact-q4`。显式请求旧云端量化档会被拒绝，旧作品的精度记录仍可读取。
-- 本机使用 GGUF 权重，模型卡提供 Q4/Q8；极速/质量继续在左侧面板选择，模型卡只展示当前档位的量化精度。切换来源保留画幅、采样参数和精度偏好，云端使用全精度，返回本机恢复对应偏好。
+- **2026-12-08 放开云端档位与量化选择**：云端 GPU 不再统一拦截或隐藏量化精度。`auto` 与未传 `variantId` 在云端仍默认解析为全精度 `full`；模型选择卡对当前云端算力白名单内已声明的所有极速/质量档位与量化精度（如 Z-Image / FLUX.2 Klein 9B / FLUX.3 Klein / Chroma / Krea-2 / Qwen-Image 2.1 的云端 `diffusers` GGUF 档，以及 Lustify 的云端 6 步 DMD2 极速档与 25 步 Endgame 原版质量档）全部开放，方便用户按冷启动时间、显存与画质自由选择。
+- **跨算力切换防死锁**：从本机专属档位（如 `quality-q8`）切换到云端时，`providerVariantPatch` 自动解析并回退到目标算力可用的同档位或默认变体，不再残留非法本机 `variantId`。
+- **Vast 选机与引导卡**：未填写实测 `peakVramMb` 的单卡轻量模型（无 `cpuOffload` 且体积 ≤ 10 GB，如 SDXL）在 Vast 选机时默认按 `16 GB` 显存门槛筛选，确保命中 `$0.11–$0.20/h` 档 16GB 卡；Vast / Salad 出现 `gpu_unavailable` 时展示对应算力的设置引导，不再回退显示 Kaggle 提示。
+- 本机使用 GGUF 权重，模型卡提供 Q4/Q8；极速/质量继续在左侧面板与模型卡选择。切换来源保留画幅、采样参数和精度偏好，返回本机恢复对应偏好。
 - 本机清单：RealVisXL V5 Lightning、Z-Image Turbo、FLUX.2 Klein 4B、FLUX.2 Klein 9B、Qwen-Image 2.1。五款提供 Q4/Q8 主干；Klein 4B 的极速和质量各有 Q4/Q8。共享编码器和 VAE 只下载一次，权重 URL 固定 revision、字节数与 SHA-256。
 - Qwen 本机包含独立视觉编码器和专用采样曲线；只开放单张参考图，拒绝第二张，避免沿用云端多参考能力。FLUX 4B/9B 允许双参考图。
 - 本机目录和协议接入不代表全部型号已做本机出图质量验收。RealVisXL Q4 有 880M 实测，Qwen/FLUX 9B Q4 有 CUDA CLI 探针；新增 Q8 与完整本机 HTTP 路径仍需设备实测，不展示云端耗时作为本机性能。

@@ -51,15 +51,24 @@ const zImage = PRESETS.find((item) => item.id === 'z-image-turbo')
 const zImagePublic = PUBLIC_PRESETS.find((item) => item.id === 'z-image-turbo')
 const sdxl = PRESETS.find((item) => item.id === 'sdxl-lightning')
 
-await check('Lustify 本机默认 DMD2 Q8 使用6步低CFG，云端与原版质量档保留25步', () => {
+await check('Lustify 本机默认 DMD2 Q8 使用6步低CFG，云端支持 DMD2 极速与原版质量双档且跨算力不死锁', () => {
   const model = PRESETS.find(item => item.id === 'lustify-endgame-dmd2')
   const local = resolveVariant(model, 'full', 'local-gpu')
   assert.equal(local.steps, 6)
   assert.equal(local.cfg, 1.5)
   assert.equal(effectivePresetForVariant(model, 'full', 'local-gpu').steps, 6)
   assert.equal(resolveVariant(model, 'full', 'salad').steps, 25)
+  assert.equal(resolveVariant(model, 'dmd2', 'vast').ok, true)
+  assert.equal(resolveVariant(model, 'dmd2', 'vast').steps, 6)
+  assert.equal(resolveVariant(model, 'dmd2', 'vast').cfg, 1.5)
+  assert.equal(resolveVariant(model, 'quality', 'vast').ok, true)
+  assert.equal(resolveVariant(model, 'quality', 'vast').steps, 25)
   assert.equal(resolveVariant(model, 'quality-q8', 'local-gpu').steps, 25)
   assert.equal(variantSelectPatch(model, 'full', { variantId: 'quality-q8', steps: 25, cfg: 5 }, 'local-gpu').cfg, 1.5)
+  // 本机量化版切到 Vast 时自动映射到云端可用变体，不再残留本机专属 quality-q8
+  const toVast = providerVariantPatch(model, { variantId: 'quality-q8' }, 'vast')
+  assert.equal(toVast.variantId, 'quality')
+  assert.equal(resolveVariant(model, toVast.variantId, 'vast').ok, true)
   const queue = new JobQueue({ ctx: {}, session: { snapshot: () => ({ state: 'absent' }) }, defaultPreset: model.id, options: { provider: 'local-gpu' } })
   queue.runNext = async () => {}
   assert.equal(queue.submit({ prompt: 'a mug', presetId: model.id, variantId: 'full', cfg: 5, steps: 6 }).ok, false, '云端 CFG 不能套在本机极速权重上')
@@ -92,15 +101,20 @@ await check('显式 auto 在非 Salad 来源保持满血，避免无实测时误
   }
 })
 
-await check('显式精度档必须命中且 provider 允许', () => {
+await check('显式精度档必须命中且 provider 允许（云端开放已声明的量化档）', () => {
   const compact = resolveVariant(zImage, 'compact-q4', 'colab')
-  assert.equal(compact.ok, false)
-  assert.match(compact.message, /云端使用全精度/)
+  assert.equal(compact.ok, true)
+  assert.equal(compact.id, 'compact-q4')
+  assert.equal(compact.quantizationScheme, 'gguf')
+
+  const compactVast = resolveVariant(zImage, 'compact-q4', 'vast')
+  assert.equal(compactVast.ok, true)
+  assert.equal(compactVast.id, 'compact-q4')
 
   const blocked = resolveVariant(zImage, 'compact-q4', 'kaggle')
   assert.equal(blocked.ok, false)
   assert.equal(blocked.code, 'invalid_request')
-  assert.match(blocked.message, /量化精度仅供本机/)
+  assert.match(blocked.message, /不支持当前算力来源/)
 
   const unknown = resolveVariant(zImage, 'nope', 'salad')
   assert.equal(unknown.ok, false)

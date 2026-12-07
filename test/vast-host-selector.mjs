@@ -214,6 +214,16 @@ await test('PRESETS 推导 Workload 与查询体对齐真实磁盘/显存', () =
   })
   const est = estimateOfferSession(makeOffer(), custom, { sessionMode: 'standard' })
   assert.ok(est.stopBreakevenHours > 0)
+
+  // 未实测轻量模型（如 SDXL 6.9GB 且无 cpuOffload）应落到 16GB 轻量档，命中 $0.20/h 内 16GB 卡
+  const lightSdxl = resolveWorkloadProfile({ presetId: 'lustify-endgame-dmd2' })
+  assert.equal(lightSdxl.minVramGb, 16)
+  const hit16g = selectVastHosts(
+    [makeOffer({ id: 777, host_id: 777, gpu_name: 'RTX A4000', gpu_ram: 16384, dph_total: 0.16 })],
+    { workload: lightSdxl, options: { maxHourlyBudget: 0.2 } },
+  )
+  assert.equal(hit16g.ok, true)
+  assert.equal(hit16g.recommended.offerId, 777)
 })
 
 await test('previewVastHosts 与 POST /api/vast/preview 路由通过本机假 API 端到端验证', async () => {

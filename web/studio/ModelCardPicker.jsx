@@ -104,9 +104,14 @@ export function ModelCardPicker(props) {
     if (options.some((option) => option.id === candidate)) return candidate
     if (provider !== 'local-gpu') {
       if (candidate === 'quality' || activeQualityModeOf(item, candidate) === 'quality') {
-        return precisionOptionsOf(item).find((option) => option.mode === 'quality' && option.precisionTier === 'full')?.id || 'full'
+        return options.find((option) => option.mode === 'quality' && option.precisionTier === 'full')?.id
+          || options[0]?.id
+          || precisionOptionsOf(item).find((option) => option.mode === 'quality' && (!Array.isArray(option.providers) || option.providers.includes(provider)))?.id
+          || 'full'
       }
-      return precisionOptionsOf(item).length > 0 ? 'full' : ''
+      return options.find((option) => option.id === 'full')?.id
+        || options[0]?.id
+        || (precisionOptionsOf(item).length > 0 ? 'full' : '')
     }
     if (item.id === value && ['', 'auto', 'full'].includes(candidate) && options.some((option) => option.id === 'local-q4')) return 'local-q4'
     // 未选中的卡片没有 Host 的 auto 语义，优先落到任意已下载挡位；
@@ -221,14 +226,21 @@ export function ModelCardPicker(props) {
     map.clear()
   }, [])
   const activeTab = tabs.find((tab) => tab.id === activeTabId) || tabs[0] || null
-  const visibleList = React.useMemo(
-    () => filterList.filter((preset) => {
+  const preferredModality = showMesh3d ? 'mesh3d' : active?.mediaType === 'video' ? 'video' : ''
+  const visibleList = React.useMemo(() => {
+    const filtered = filterList.filter((preset) => {
       if (activeTab && !matchesTab(preset, activeTab)) return false
       if (activeModality !== 'all' && presetCategoryOf(preset) !== activeModality) return false
       return true
-    }),
-    [filterList, activeTab, activeModality],
-  )
+    })
+    if (activeModality !== 'all' || !preferredModality) return filtered
+    // 在视频/3D 创作页手动切到「全部」模态时，仍把当前创作模态的模型置顶，避免被十几个文生图模型压到最底。
+    return [...filtered].sort((a, b) => {
+      const aMatch = presetCategoryOf(a) === preferredModality ? 0 : 1
+      const bMatch = presetCategoryOf(b) === preferredModality ? 0 : 1
+      return aMatch - bMatch
+    })
+  }, [filterList, activeTab, activeModality, preferredModality])
   const configuredProviderSet = React.useMemo(() => {
     const set = new Set(Array.isArray(configuredProviders) ? configuredProviders : [])
     if (provider) set.add(provider)
@@ -330,9 +342,15 @@ export function ModelCardPicker(props) {
   React.useEffect(() => {
     if (!open || !menuPresence.mounted || wasOpenRef.current) return undefined
     wasOpenRef.current = true
-    const defaultTab = defaultModelTabIdOf(tabs, { provider, active, imageApi })
+    const initialModality =
+      preferredModality && modalityFilters.some((item) => item.id === preferredModality)
+        ? preferredModality
+        : 'all'
+    const defaultTab = initialModality !== 'all'
+      ? 'all'
+      : defaultModelTabIdOf(tabs, { provider, active, imageApi })
     setActiveTabId(defaultTab)
-    setActiveModality('all')
+    setActiveModality(initialModality)
     if (active && isExperimentalPreset(active) && !showExperimental) {
       setExperimentalExpanded(true)
     }

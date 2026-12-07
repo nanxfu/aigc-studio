@@ -149,7 +149,8 @@ export const PUBLIC_PRESETS = [
       "local-gpu",
       "colab",
       "private-worker",
-      "salad"
+      "salad",
+      "vast"
     ],
     "precisionOptions": [
       {
@@ -167,7 +168,8 @@ export const PUBLIC_PRESETS = [
           "local-gpu",
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ]
       },
       {
@@ -199,7 +201,8 @@ export const PUBLIC_PRESETS = [
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ]
       },
       {
@@ -375,6 +378,7 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": true,
     "providers": [
       "salad",
+      "vast",
       "private-worker",
       "local-gpu"
     ],
@@ -473,6 +477,7 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": true,
     "providers": [
       "salad",
+      "vast",
       "private-worker",
       "local-gpu"
     ],
@@ -490,8 +495,73 @@ export const PUBLIC_PRESETS = [
         "precisionTier": "full",
         "providers": [
           "salad",
+          "vast",
           "private-worker",
           "local-gpu"
+        ]
+      },
+      {
+        "id": "dmd2",
+        "label": {
+          "zh": "Endgame DMD2 极速 (FP16 · 6.94 GB)",
+          "en": "Endgame DMD2 Fast (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "downloadGb": 6.94,
+        "peakVramMb": 8500,
+        "mode": "fast",
+        "precisionTier": "full",
+        "tier": "fast",
+        "steps": 6,
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 2.5
+        },
+        "stepRange": {
+          "min": 4,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 6,
+          "fine": 8
+        },
+        "providers": [
+          "salad",
+          "vast",
+          "private-worker"
+        ]
+      },
+      {
+        "id": "quality",
+        "label": {
+          "zh": "Lustify Endgame 原版 (BF16 · 6.9 GB)",
+          "en": "Lustify Endgame Full (BF16 · 6.9 GB)"
+        },
+        "precision": "BF16",
+        "downloadGb": 6.9,
+        "peakVramMb": 8500,
+        "mode": "quality",
+        "precisionTier": "full",
+        "tier": "usable",
+        "steps": 25,
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "providers": [
+          "salad",
+          "vast",
+          "private-worker"
         ]
       },
       {
@@ -754,6 +824,7 @@ export const PUBLIC_PRESETS = [
       "colab",
       "private-worker",
       "salad",
+      "vast",
       "local-gpu"
     ],
     "precisionOptions": [
@@ -770,6 +841,7 @@ export const PUBLIC_PRESETS = [
           "colab",
           "private-worker",
           "salad",
+          "vast",
           "local-gpu"
         ]
       },
@@ -785,7 +857,8 @@ export const PUBLIC_PRESETS = [
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ]
       },
       {
@@ -877,6 +950,7 @@ export const PUBLIC_PRESETS = [
       "colab",
       "private-worker",
       "salad",
+      "vast",
       "local-gpu"
     ],
     "precisionOptions": [
@@ -893,7 +967,40 @@ export const PUBLIC_PRESETS = [
           "colab",
           "private-worker",
           "salad",
+          "vast",
           "local-gpu"
+        ]
+      },
+      {
+        "id": "q4-k-m",
+        "label": {
+          "zh": "轻量 Q4_K_M",
+          "en": "Compact Q4_K_M"
+        },
+        "precision": "GGUF Q4_K_M",
+        "downloadGb": 22.4,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad",
+          "vast"
+        ]
+      },
+      {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 25.9,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad",
+          "vast"
         ]
       },
       {
@@ -993,6 +1100,7 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": true,
     "providers": [
       "colab",
+      "vast",
       "private-worker",
       "local-gpu"
     ],
@@ -1008,6 +1116,7 @@ export const PUBLIC_PRESETS = [
         "peakVramMb": null,
         "providers": [
           "colab",
+          "vast",
           "private-worker",
           "local-gpu"
         ]
@@ -1110,6 +1219,7 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": false,
     "providers": [
       "colab",
+      "vast",
       "private-worker",
       "local-gpu"
     ],
@@ -1125,8 +1235,39 @@ export const PUBLIC_PRESETS = [
         "peakVramMb": null,
         "providers": [
           "colab",
+          "vast",
           "private-worker",
           "local-gpu"
+        ]
+      },
+      {
+        "id": "q4-k-m",
+        "label": {
+          "zh": "轻量 Q4_K_M",
+          "en": "Compact Q4_K_M"
+        },
+        "precision": "GGUF Q4_K_M",
+        "downloadGb": 16.9,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
+        ]
+      },
+      {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 23.1,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
         ]
       },
       {
@@ -1226,6 +1367,7 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": false,
     "providers": [
       "colab",
+      "vast",
       "private-worker",
       "local-gpu"
     ],
@@ -1241,8 +1383,39 @@ export const PUBLIC_PRESETS = [
         "peakVramMb": null,
         "providers": [
           "colab",
+          "vast",
           "private-worker",
           "local-gpu"
+        ]
+      },
+      {
+        "id": "q4-k",
+        "label": {
+          "zh": "轻量 Q4_K",
+          "en": "Compact Q4_K"
+        },
+        "precision": "GGUF Q4_K",
+        "downloadGb": 12.7,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
+        ]
+      },
+      {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "downloadGb": 15.4,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
         ]
       },
       {
@@ -1330,6 +1503,7 @@ export const PUBLIC_PRESETS = [
       "colab",
       "private-worker",
       "salad",
+      "vast",
       "local-gpu"
     ],
     "precisionOptions": [
@@ -1349,6 +1523,7 @@ export const PUBLIC_PRESETS = [
           "colab",
           "private-worker",
           "salad",
+          "vast",
           "local-gpu"
         ]
       },
@@ -1382,7 +1557,8 @@ export const PUBLIC_PRESETS = [
           "kaggle",
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ]
       },
       {
@@ -1551,6 +1727,7 @@ export const PUBLIC_PRESETS = [
       "colab",
       "private-worker",
       "salad",
+      "vast",
       "local-gpu"
     ],
     "precisionOptions": [
@@ -1569,6 +1746,7 @@ export const PUBLIC_PRESETS = [
           "colab",
           "private-worker",
           "salad",
+          "vast",
           "local-gpu"
         ]
       },
@@ -1601,7 +1779,8 @@ export const PUBLIC_PRESETS = [
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ]
       },
       {
@@ -1677,7 +1856,8 @@ export const PUBLIC_PRESETS = [
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ]
       },
       {
@@ -1693,7 +1873,8 @@ export const PUBLIC_PRESETS = [
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ]
       },
       {
@@ -1709,7 +1890,8 @@ export const PUBLIC_PRESETS = [
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ]
       },
       {
@@ -1809,6 +1991,7 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": true,
     "providers": [
       "salad",
+      "vast",
       "private-worker",
       "local-gpu"
     ],
@@ -1826,6 +2009,7 @@ export const PUBLIC_PRESETS = [
         "precisionTier": "full",
         "providers": [
           "salad",
+          "vast",
           "private-worker",
           "local-gpu"
         ]
@@ -1858,6 +2042,7 @@ export const PUBLIC_PRESETS = [
         },
         "providers": [
           "salad",
+          "vast",
           "private-worker"
         ]
       },
@@ -2117,6 +2302,7 @@ export const PUBLIC_PRESETS = [
     "supportsNegative": true,
     "providers": [
       "salad",
+      "vast",
       "private-worker",
       "local-gpu"
     ],
@@ -2134,6 +2320,7 @@ export const PUBLIC_PRESETS = [
         "precisionTier": "full",
         "providers": [
           "salad",
+          "vast",
           "private-worker",
           "local-gpu"
         ]
@@ -2278,8 +2465,8 @@ export const PUBLIC_PRESETS = [
       "kind": "native",
       "backend": "wan22",
       "supportsFirstFrame": true,
-      "supportsLastFrame": false,
-      "maxReferences": 1,
+      "supportsLastFrame": true,
+      "maxReferences": 2,
       "supportsDualExpertLora": true,
       "supportsDuration": true,
       "modes": [
@@ -2311,6 +2498,114 @@ export const PUBLIC_PRESETS = [
       480,
       720,
       832
+    ]
+  },
+  {
+    "id": "ltx-2.5",
+    "label": "LTX-2.5 Q4 UD",
+    "family": "LTX",
+    "short": "LTX-2.5",
+    "description": {
+      "zh": "极速开源音画一体视频主力，16GB 显存可跑，向下兼容大量 LTX-2.3/2.5 社区 LoRA 与微调底模，支持隐私离线编码与首尾帧",
+      "en": "Fast open-weight audio-video generator runnable on 16GB VRAM with broad LTX-2.3/2.5 LoRA and custom checkpoint compatibility, privacy offline encoding, and first-last frame support"
+    },
+    "repo": "Lightricks/LTX-2.5-Diffusers",
+    "params": "19B DiT Q4",
+    "license": "LTX-2.x Community License",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 16.8,
+    "size": 768,
+    "sizeStep": 32,
+    "sizeRange": {
+      "min": 512,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 32
+    },
+    "executionSizeRange": {
+      "min": 512,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 32
+    },
+    "recommendedMaxPixels": 399360,
+    "steps": 8,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 3,
+    "peakVramMb": 14800,
+    "loadSeconds": 18,
+    "steadySeconds": 55,
+    "tier": "usable",
+    "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "LTX-2.5（自然语言长句、原生音画同步）：用连贯的镜头语言描述画面主体、运镜轨迹、光影与环境声音；支持首尾帧控制、社区 LTX-2.3/2.5 LoRA 与自定义合并微调底模，隐私或 NSFW 任务自动切离线编码。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-ltx25",
+    "supportsChinese": false,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-ltx25",
+    "video": {
+      "kind": "native",
+      "backend": "ltx25",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": true,
+      "maxReferences": 2,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "balanced",
+      "fps": 24,
+      "duration": {
+        "min": 3,
+        "max": 10,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      512,
+      768,
+      1280
     ]
   }
 ]

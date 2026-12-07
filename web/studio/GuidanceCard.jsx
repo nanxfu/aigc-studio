@@ -198,20 +198,19 @@ export function GuidanceCard(props) {
       ],
     },
     // 远端容器没拿到 GPU：重试或唤醒都救不了。
-    // Kaggle 要去账户设置开加速器 / 绑手机号；Colab 是账号对该档显卡没有配额，
-    // 正确动作是回运行设置换一档 GPU（所以这里给的是打开设置，而不是外链）。
+    // Kaggle 要去账户设置开加速器 / 绑手机号；Colab / Vast / Salad 均应回运行设置调整显卡/预算/筛选条件。
     gpu: {
-      title: t('studio.guidance.gpu.title'),
+      title: providerText(t, 'studio.guidance.gpu.title', provider),
       note: providerText(t, 'studio.guidance.gpu.hint', provider),
       actions: [
-        colabProvider
+        colabProvider || provider === 'vast' || provider === 'salad'
           ? {
               key: 'settings',
               label: providerText(t, 'studio.guidance.gpu.action', provider),
               run: typeof openSettings === 'function' ? () => openSettings(null, 'compute') : undefined,
             }
           : { key: 'settings', label: t('studio.guidance.gpu.action'), href: KAGGLE_ACCOUNT_URL },
-        { key: 'wake', label: t('studio.guidance.sleep.action'), run: startSession },
+        { key: 'wake', label: providerText(t, 'studio.guidance.sleep.action', provider), run: startSession },
       ],
     },
     // 受限模型（gated repo）：先在模型页同意许可，再填有访问权限的 Token；

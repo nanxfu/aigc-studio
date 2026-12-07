@@ -271,9 +271,6 @@ export function resolveVariant(preset, requestedVariantId, provider) {
       message: `未知精度档：${raw}（该模型可选：full / auto${variants.map((item) => ` / ${item.id}`).join('')}）`,
     }
   }
-  if (effectiveProvider !== 'local-gpu' && isQuantizedVariant(variant)) {
-    return { ok: false, code: 'invalid_request', message: '云端使用全精度模型；量化精度仅供本机 GPU，请选择 full 或切换到本机 GPU' }
-  }
   if (!providerAllowedOf(preset, variant, effectiveProvider)) {
     return {
       ok: false,
@@ -359,7 +356,6 @@ export function variantModeAllowedForProvider(preset, mode, provider) {
 function modeOptionsForProvider(preset, mode, provider) {
   return precisionOptionsForMode(preset, mode).filter((item) => (
     providerAllowedOf(preset, item, provider)
-    && (provider === 'local-gpu' || !isQuantizedVariant(item))
     && !(provider === 'local-gpu' && variantOf(preset, 'local-q4') && item.id === FULL_VARIANT_ID)
   ))
 }
@@ -410,8 +406,26 @@ export function providerVariantPatch(preset, form = {}, provider = '', localGpu 
   if (form.variantId === AUTO_VARIANT_ID && source !== 'local-gpu') return {}
   if (current && modeOptionsForProvider(preset, activeQualityModeOf(preset, form.variantId), source).some((item) => item.id === current.id)) return {}
   const target = pickModeVariant(preset, activeQualityModeOf(preset, form.variantId), form, source, localGpu)
-  if (!target) return {}
-  return { variantId: target.id, ...(preference ? { precisionPreference: preference } : {}) }
+  if (target) {
+    return { variantId: target.id, ...(preference ? { precisionPreference: preference } : {}) }
+  }
+  // 当前档位在目标算力下不可用时（例如本机专属 quality-q8 切换到无该档位的云端），
+  // 回退到目标算力下任意可用选项（优先匹配精度偏好或 full），避免残留非法本机 variantId 死锁。
+  const anyAllowed = options.filter((item) => (
+    providerAllowedOf(preset, item, source)
+    && !(source === 'local-gpu' && variantOf(preset, 'local-q4') && item.id === FULL_VARIANT_ID)
+  ))
+  const fallback = anyAllowed.find((item) => preference && item.precisionTier === preference)
+    || anyAllowed.find((item) => item.id === FULL_VARIANT_ID)
+    || anyAllowed[0]
+    || null
+  if (fallback) {
+    return { variantId: fallback.id, ...(preference ? { precisionPreference: preference } : {}) }
+  }
+  if (form.variantId && ![FULL_VARIANT_ID, AUTO_VARIANT_ID].includes(form.variantId)) {
+    return { variantId: FULL_VARIANT_ID, ...(preference ? { precisionPreference: preference } : {}) }
+  }
+  return {}
 }
 
 /** 耗时只引用当前权重的已知数据；本机和未实测变体不沿用云端基础值。 */

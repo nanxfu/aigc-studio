@@ -1010,23 +1010,45 @@ class SdxlLoader(DiffusersLoader):
         request_error_cls=ValueError,
     ):
         native_inpaint = spec.get("nativeInpaint") is True
-        if native_inpaint:
-            from diffusers import AutoPipelineForInpainting
+        single_file = str(spec.get("singleFile") or "").strip()
+        if single_file and not native_inpaint:
+            from diffusers import StableDiffusionXLPipeline
+            from hub_download import hub_file_download
 
-            factory = AutoPipelineForInpainting
-            log("[load] sdxl 专用局部重绘底座：AutoPipelineForInpainting.from_pretrained")
+            base_kwargs = self._base_kwargs(spec, request_error_cls=request_error_cls)
+            torch_dtype = base_kwargs["torch_dtype"]
+            revision = str(spec.get("revision") or "").strip() or None
+            if os.path.isfile(str(source)):
+                ckpt_path = str(source)
+            elif os.path.isdir(str(source)) and os.path.isfile(os.path.join(str(source), single_file)):
+                ckpt_path = os.path.join(str(source), single_file)
+            else:
+                repo = str(spec.get("base") or source)
+                log(f"[load] 读取 SDXL 单文件权重 {repo}/{single_file}")
+                ckpt_path = hub_file_download(repo, single_file, revision=revision, log=log)
+            pipe = StableDiffusionXLPipeline.from_single_file(
+                str(ckpt_path),
+                torch_dtype=torch_dtype,
+                use_safetensors=True,
+            )
         else:
-            from diffusers import AutoPipelineForText2Image
+            if native_inpaint:
+                from diffusers import AutoPipelineForInpainting
 
-            factory = AutoPipelineForText2Image
-        pipe = from_pretrained_with_variant_fallback(
-            factory,
-            source,
-            self._base_kwargs(spec, request_error_cls=request_error_cls),
-            self.name,
-            log=log,
-            error_cls=error_cls,
-        )
+                factory = AutoPipelineForInpainting
+                log("[load] sdxl 专用局部重绘底座：AutoPipelineForInpainting.from_pretrained")
+            else:
+                from diffusers import AutoPipelineForText2Image
+
+                factory = AutoPipelineForText2Image
+            pipe = from_pretrained_with_variant_fallback(
+                factory,
+                source,
+                self._base_kwargs(spec, request_error_cls=request_error_cls),
+                self.name,
+                log=log,
+                error_cls=error_cls,
+            )
         apply_scheduler(pipe, spec, log=log)
         mount_style_lora(
             pipe,
@@ -1552,6 +1574,7 @@ class QwenImage21Loader(DiffusersLoader):
         local_lora_weight=None,
         local_style_weight=None,
         local_style_weights=None,
+        local_quantized_weight=None,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -1561,6 +1584,18 @@ class QwenImage21Loader(DiffusersLoader):
 
         factory = getattr(diffusers, "QwenImage21Pipeline", None) or diffusers.AutoPipelineForText2Image
         kwargs = self._base_kwargs(spec, request_error_cls=request_error_cls)
+        quantization = spec.get("quantization")
+        if isinstance(quantization, dict) and quantization.get("scheme") == "gguf":
+            kwargs["transformer"] = ZImageLoader._load_gguf_transformer(
+                spec,
+                source=source,
+                quantization=quantization,
+                default_model_class="QwenImage21Transformer2DModel",
+                local_quantized_weight=local_quantized_weight,
+                log=log,
+                error_cls=error_cls,
+                request_error_cls=request_error_cls,
+            )
         used_device_map, _device_count = self._apply_device_map_kwarg(spec, kwargs, log=log)
         pipe = from_pretrained_with_variant_fallback(
             factory, source, kwargs, self.name, log=log, error_cls=error_cls
@@ -1583,16 +1618,28 @@ class Krea2Loader(DiffusersLoader):
     default_dtype = "bf16"
 
     def construct(self, spec, *, source, local_lora_weight=None, local_style_weight=None,
-                  local_style_weights=None, on_lora_download=None, log=print,
-                  error_cls=RuntimeError, request_error_cls=ValueError):
+                  local_style_weights=None, local_quantized_weight=None, on_lora_download=None,
+                  log=print, error_cls=RuntimeError, request_error_cls=ValueError):
         import diffusers
 
         factory = getattr(diffusers, "Krea2Pipeline", None)
         if factory is None:
             raise error_cls("Krea 2 需要包含 Krea2Pipeline 的 diffusers 0.43.0 运行环境")
+        kwargs = self._base_kwargs(spec, request_error_cls=request_error_cls)
+        quantization = spec.get("quantization")
+        if isinstance(quantization, dict) and quantization.get("scheme") == "gguf":
+            kwargs["transformer"] = ZImageLoader._load_gguf_transformer(
+                spec,
+                source=source,
+                quantization=quantization,
+                default_model_class="Krea2Transformer2DModel",
+                local_quantized_weight=local_quantized_weight,
+                log=log,
+                error_cls=error_cls,
+                request_error_cls=request_error_cls,
+            )
         pipe = from_pretrained_with_variant_fallback(
-            factory, source, self._base_kwargs(spec, request_error_cls=request_error_cls),
-            self.name, log=log, error_cls=error_cls,
+            factory, source, kwargs, self.name, log=log, error_cls=error_cls,
         )
         # Turbo's native scheduler reads is_distilled from model_index.json and
         # applies mu=1.15. Replacing it with an SD Euler scheduler is incorrect.
@@ -1697,6 +1744,7 @@ class Flux3Loader(DiffusersLoader):
         local_lora_weight=None,
         local_style_weight=None,
         local_style_weights=None,
+        local_quantized_weight=None,
         on_lora_download=None,
         log=print,
         error_cls=RuntimeError,
@@ -1708,6 +1756,8 @@ class Flux3Loader(DiffusersLoader):
         dtype = self._resolve_dtype(spec, request_error_cls=request_error_cls)
         vae_dtype = getattr(torch, "float32", dtype)
         local_only = spec.get("maintainedPlan") is not None
+        quantization = spec.get("quantization")
+        use_gguf = isinstance(quantization, dict) and quantization.get("scheme") == "gguf"
         components_manager = None
         from_kwargs = {"trust_remote_code": False}
         if local_only:
@@ -1724,16 +1774,36 @@ class Flux3Loader(DiffusersLoader):
             sub_blocks = getattr(blocks, "sub_blocks", None)
             if isinstance(sub_blocks, dict):
                 sub_blocks.pop("prompt_upsampler", None)
-            component_names = ["text_encoder", "tokenizer", "transformer", "vae"]
+            if use_gguf:
+                gguf_transformer = ZImageLoader._load_gguf_transformer(
+                    spec,
+                    source=source,
+                    quantization=quantization,
+                    default_model_class="Flux3Transformer2DModel",
+                    local_quantized_weight=local_quantized_weight,
+                    log=log,
+                    error_cls=error_cls,
+                    request_error_cls=request_error_cls,
+                )
+                component_names = ["text_encoder", "tokenizer", "vae"]
+                dtype_map = {"text_encoder": dtype, "vae": vae_dtype}
+                safetensors_map = {"text_encoder": True, "vae": True}
+            else:
+                gguf_transformer = None
+                component_names = ["text_encoder", "tokenizer", "transformer", "vae"]
+                dtype_map = {"text_encoder": dtype, "transformer": dtype, "vae": vae_dtype}
+                safetensors_map = {"text_encoder": True, "transformer": True, "vae": True}
             load_kwargs = {
                 "names": component_names,
                 "pretrained_model_name_or_path": source,
-                "dtype": {"text_encoder": dtype, "transformer": dtype, "vae": vae_dtype},
-                "use_safetensors": {"text_encoder": True, "transformer": True, "vae": True},
+                "dtype": dtype_map,
+                "use_safetensors": safetensors_map,
             }
             if local_only:
                 load_kwargs["local_files_only"] = True
             pipe.load_components(**load_kwargs)
+            if gguf_transformer is not None:
+                pipe.update_components(transformer=gguf_transformer)
         except Exception as exc:
             from pipeline_loader import is_gated_repo_error, is_oom_error
 

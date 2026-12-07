@@ -416,5 +416,32 @@ export const MODEL_CONTRACTS = {
       "reference": true,
       "control": false
     }
+  },
+  "ltx-2.5": {
+    "loader": "video-ltx25",
+    "base": "Lightricks/LTX-2.5-Diffusers",
+    "repo": "Lightricks/LTX-2.5-Diffusers",
+    "sizeStep": 32,
+    "sizeRange": {
+      "min": 512,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 32
+    },
+    "recommendedMaxPixels": 399360,
+    "promptMaxChars": 2000,
+    "stepsRange": null,
+    "mediaType": "video",
+    "video": {
+      "kind": "native",
+      "backend": "ltx25"
+    },
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    }
   }
 }

@@ -220,13 +220,16 @@ export function deriveWorkloadProfile(presetOrId, variantOrId = null, { imageGb 
     0,
   )
   const gpus = Math.max(1, finiteOf(preset?.gpus, 1))
-  const minVramGb =
-    peakMb > 0 ? Math.max(12, Math.min(48, Math.ceil((peakMb * gpus) / 1024) + 2)) : 24
   const modelDownloadGb = Math.max(
     1,
     finiteOf(variant?.downloadGb ?? pipeline?.downloadGb ?? preset?.downloadGb, 12),
   )
   const cpuOffload = pipeline?.cpuOffload === true
+  const defaultUnmeasuredVramGb = gpus === 1 && !cpuOffload && modelDownloadGb <= 10 ? 16 : 24
+  const minVramGb =
+    peakMb > 0
+      ? Math.max(12, Math.min(48, Math.ceil((peakMb * gpus) / 1024) + 2))
+      : defaultUnmeasuredVramGb
   const minRamGb = cpuOffload
     ? Math.max(32, Math.ceil((modelDownloadGb + 12) / 4) * 4)
     : modelDownloadGb >= 15

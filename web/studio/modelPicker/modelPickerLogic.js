@@ -41,11 +41,13 @@ import posterKolors from '../posters/kolors.webp'
 import posterKrea from '../posters/krea-2.webp'
 import posterLightning from '../posters/sdxl-lightning.webp'
 import posterLustify from '../posters/lustify-endgame-dmd2.webp'
+import posterMinimax from '../posters/minimax.webp'
 import posterMoss from '../posters/moss-image.webp'
 import posterOpenai from '../posters/openai.webp'
 import posterQwen from '../posters/qwen-image-2.1.webp'
 import posterSana from '../posters/sana-sprint-1.6b.webp'
 import posterWai from '../posters/wai-nsfw-illustrious.webp'
+import posterWan22 from '../posters/wan22-i2v-a14b.webp'
 import posterZImage from '../posters/z-image-turbo.webp'
 import { mesh3dPickerPresets } from '../../logic/mesh3dForm.js'
 
@@ -68,6 +70,7 @@ export const POSTERS = {
   'wai-nsfw-illustrious': posterWai,
   'krea-2': posterKrea,
   'moss-image': posterMoss,
+  'wan22-i2v-a14b': posterWan22,
 }
 
 export const LABELS = {
@@ -122,7 +125,7 @@ export function nameOf(preset) {
   return `${family} ${short}`
 }
 
-/** 当前算力下该模型可用的变体列表（本机取 GGUF 资产，云端取非量化精度选项）。 */
+/** 当前算力下该模型可用的变体列表（本机取 GGUF 资产，云端开放所有该算力支持的精度与档位选项）。 */
 export function pickerVariantsOf(preset, provider) {
   if (!preset || preset.cloud) return []
   if (provider === 'local-gpu') {
@@ -142,7 +145,7 @@ export function pickerVariantsOf(preset, provider) {
       })
   }
   return precisionOptionsOf(preset)
-    .filter((option) => option && option.id && (!Array.isArray(option.providers) || option.providers.includes(provider)) && option.precisionTier !== 'q4' && option.precisionTier !== 'q8')
+    .filter((option) => option && option.id && (!Array.isArray(option.providers) || option.providers.includes(provider)))
     .map((option) => ({
       ...option,
       variantId: option.id,
@@ -183,9 +186,8 @@ export function modeChoicesOf(preset, provider) {
   }))
 }
 
-/** 当前档位下的本机精度选项（如 Q4 / Q8）；云端全精度单选项不重复展示精度芯片。 */
+/** 当前档位下该算力可选的精度芯片（云端与本机均在有多个精度选项时开放选择）。 */
 export function precisionChoicesOf(preset, provider, variantId) {
-  if (provider !== 'local-gpu') return []
   const options = pickerVariantsOf(preset, provider)
   if (!hasVersionChoices(options)) return options
   const mode = options.find((item) => item.id === variantId)?.mode || activeQualityModeOf(preset, variantId)
@@ -198,11 +200,13 @@ export function pickVariantForMode(preset, mode, provider, currentVariantId = ''
     if (provider !== 'local-gpu') return mode === 'quality' ? 'quality' : 'full'
     return ''
   }
-  if (provider !== 'local-gpu') {
-    return options.find((item) => item.precisionTier === 'full')?.id || options[0].id
-  }
   const currentOption = pickerVariantsOf(preset, provider).find((item) => item.id === currentVariantId)
   const preferredTier = currentOption?.precisionTier || ''
+  if (provider !== 'local-gpu') {
+    return options.find((item) => preferredTier && item.precisionTier === preferredTier)?.id
+      || options.find((item) => item.precisionTier === 'full' || item.id === 'full')?.id
+      || options[0].id
+  }
   return options.find((item) => preferredTier && item.precisionTier === preferredTier)?.id
     || options.find((item) => localGpuModelStateOf(preset.id, localGpu, item.id).downloaded)?.id
     || options[0].id
@@ -252,6 +256,8 @@ export function posterOf(preset) {
   if (fam.includes('sana') || model.includes('sana')) return posterSana
   if (fam.includes('anima') || model.includes('anima')) return posterAnima
   if (fam.includes('z-image') || model.includes('z-image')) return posterZImage
+  if (fam.includes('wan') || model.includes('wan2.2') || model.includes('wan22')) return posterWan22
+  if (fam.includes('minimax') || model.includes('minimax') || model.includes('hailuo')) return posterMinimax
   return ''
 }
 

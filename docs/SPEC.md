@@ -325,10 +325,13 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/intent` | 对话意图解析 |
 | GET | `/api/tags/search` | L1 标签联想（中文 / 拼音 / 英文前缀） |
 | POST | `/api/tags/lint` | L1 提示词质检与一键修复 |
+| POST | `/api/tags/analyze` | 聚合提示词分析：单次返回质检、正文区间标注（`annotations`）、悬停双语释义（`terms`）、SDXL CLIP 物理分块偏移（`boundaries`）、全量修复补丁（`fixAllPatch`）与引擎遥测 |
 | GET | `/api/tags/status` | L1 内置词库状态 |
 | POST | `/api/tags/budget` | SDXL CLIP 75-token 预算与分块位置 |
 | GET | `/api/tags/affinity?presetId=` | L3 模型词表雷达：读取随包分发的 `tag-affinity.json`（强响应分 + 弱响应词） |
 | POST | `/api/tags/semantic` | L2-A 语义检索：按自然语言描述召回标签（纯本地向量，不依赖外部服务） |
+| GET | `/api/outputs/attribution` | 读取成图白盒/黑盒热力图 sidecar（`<stem>.attr.json.gz`，64×64 uint8） |
+| POST | `/api/outputs/evaluate` | 成图后提示词生效度复盘与交叉根因诊断（返回漏画从句 `annotations` 回流编辑器） |
 | GET | `/api/inspirations` | 代理拉取公开生图 / 视频灵感作品流与提示词元数据（按 `type=image\|video` 隔离缓存 + SFW 过滤；上游不可达回 `502 inspirations_upstream_failed`） |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
@@ -652,7 +655,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `prompt` | string | `generate` / `outpaint` 必填，trim 后 1~2000 字符；空则 400 `invalid_prompt`。`upscale` 可空（只作为产物标题记录） |
 | `negativePrompt` | string | 可选，截断到 1000 字符；默认空 |
 | `presetId` | string | 可选，未知 id 回退默认预设；`upscale` 忽略该字段 |
-| `variantId` | string | 云端未传或 `auto` 使用全精度 `full`，显式量化档返回 400；云端 `quality` 为 BF16。本机提供 Q4/Q8，Klein 4B 未传/`auto`/旧 `full` 解析为 `local-q4`，另支持 `local-q8` / `quality-q4` / `quality-q8`；RealVisXL、Z-Image、Klein 9B、Qwen 本机 `full` 表示默认 Q4、`local-q8` 表示 Q8。具体档须命中实际本机资产，不静默回退 |
+| `variantId` | string | 云端未传或 `auto` 默认使用全精度 `full`；显式传入 `providers` 白名单允许的任意云端档位/量化变体（如 `compact-q4`、`dmd2`、`quality`）均放行，仅不在该算力白名单内时返回 400。本机提供 Q4/Q8，Klein 4B 未传/`auto`/旧 `full` 解析为 `local-q4`，另支持 `local-q8` / `quality-q4` / `quality-q8`；RealVisXL、Z-Image、Klein 9B、Qwen 本机 `full` 表示默认 Q4、`local-q8` 表示 Q8。具体档须命中实际可用方案，不静默回退 |
 | `lora` | object | 可选风格：内置 `{ id, scale? }`、HF `{ repo, weight, family?, basePresetId?, compatibleModes?, scale?, trigger? }` 或本机 `{ source: 'local', assetId, scale?, trigger? }`；只用于 `tool=generate`（含图生图/蒙版重绘）。Host 校验底座/模式，本地资产从托管记录恢复兼容范围，只允许 `local-gpu` |
 | `width` / `height` | integer | 全局绝对边界 256~3072，并按所选模型的 `executionSizeRange.step` 对齐；该范围是原生 `sizeRange` 与全部已登记 runtime plan 的交集，字段缺失时回退 `sizeRange`。模型级 `min` / `max` / `maxPixels` 更严格时优先。固定枚举云服务商会在入队时落到其真实输出尺寸。`upscale` 传源图宽高（长边不得超过 `UPSCALE.maxInputEdge` = 2048）；`outpaint` 传扩张后画布宽高 |
 | `steps` | integer | 1~60；缺省取预设 `steps` |

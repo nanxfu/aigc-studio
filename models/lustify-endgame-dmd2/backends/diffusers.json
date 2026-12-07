@@ -151,8 +151,352 @@
   ],
   "runtimePlans": [
     {
-      "id": "local-fp16",
+      "id": "dmd2-cloud",
       "revision": 1,
+      "editionId": "dmd2",
+      "tierIds": [
+        "fast"
+      ],
+      "providerIds": [
+        "salad",
+        "vast",
+        "private-worker"
+      ],
+      "legacyVariantId": "dmd2",
+      "compatibility": {
+        "aliases": [
+          "dmd2",
+          "dmd2-cloud"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "backends": [
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "loader": "sdxl",
+          "base": "xxxpo13/LUSTIFY_SDXL",
+          "revision": "48c860f06d94174fb8e1469477630b53a8f16660",
+          "singleFile": "lustifySDXLNSFW_endgameDMD2.safetensors",
+          "dtype": "fp16",
+          "lora": null,
+          "scheduler": {
+            "type": "lcm"
+          },
+          "variant": null,
+          "deviceMap": null
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "FP16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "dmd2",
+            "paths": [
+              "lustifySDXLNSFW_endgameDMD2.safetensors"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "embedded",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "dmd2",
+            "paths": [
+              "lustifySDXLNSFW_endgameDMD2.safetensors"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "dmd2",
+            "paths": [
+              "lustifySDXLNSFW_endgameDMD2.safetensors"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 6,
+        "cfg": 1.5,
+        "stepRange": {
+          "min": 4,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 6,
+          "fine": 8
+        },
+        "cfgRange": {
+          "min": 1,
+          "max": 2.5
+        },
+        "scheduler": {
+          "type": "lcm"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 10000,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "dmd2",
+        "mode": "fast",
+        "precisionTier": "full",
+        "label": {
+          "zh": "Endgame DMD2 极速 (FP16 · 6.94 GB)",
+          "en": "Endgame DMD2 Fast (FP16 · 6.94 GB)"
+        },
+        "precision": "FP16",
+        "tier": "fast",
+        "steps": 6,
+        "stepRange": {
+          "min": 4,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 6,
+          "fine": 8
+        },
+        "cfg": 1.5,
+        "cfgRange": {
+          "min": 1,
+          "max": 2.5
+        },
+        "runtime": "diffusers",
+        "downloadGb": 6.94,
+        "peakVramMb": 8500,
+        "providers": [
+          "salad",
+          "vast",
+          "private-worker"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "xxxpo13/LUSTIFY_SDXL",
+          "revision": "48c860f06d94174fb8e1469477630b53a8f16660",
+          "singleFile": "lustifySDXLNSFW_endgameDMD2.safetensors",
+          "dtype": "fp16",
+          "lora": null,
+          "scheduler": {
+            "type": "lcm"
+          },
+          "variant": null,
+          "downloadGb": 6.94,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": 6.94
+        }
+      }
+    },
+    {
+      "id": "endgame-cloud",
+      "revision": 1,
+      "editionId": "endgame",
+      "tierIds": [
+        "quality"
+      ],
+      "providerIds": [
+        "salad",
+        "vast",
+        "private-worker"
+      ],
+      "legacyVariantId": "quality",
+      "compatibility": {
+        "aliases": [
+          "quality",
+          "endgame-cloud"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "backends": [
+          "cuda"
+        ],
+        "loader": "sdxl",
+        "options": {
+          "loader": "sdxl",
+          "base": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": {
+            "type": "dpmpp-2m-sde-karras"
+          },
+          "variant": null,
+          "deviceMap": null
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "endgame",
+            "paths": [
+              "lustifySDXLNSFW_endgame.safetensors"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "endgame",
+            "paths": [
+              "sdxl-vae-fp16-fix.safetensors"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "embedded",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "endgame",
+            "paths": [
+              "lustifySDXLNSFW_endgame.safetensors"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 25,
+        "cfg": 5,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "scheduler": {
+          "type": "dpmpp-2m-sde-karras"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "img2img",
+          "inpaint",
+          "outpaint"
+        ],
+        "maxReferences": 0,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 10000,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1152
+        ]
+      },
+      "presentation": {
+        "id": "quality",
+        "mode": "quality",
+        "precisionTier": "full",
+        "label": {
+          "zh": "Lustify Endgame 原版 (BF16 · 6.9 GB)",
+          "en": "Lustify Endgame Full (BF16 · 6.9 GB)"
+        },
+        "precision": "BF16",
+        "tier": "usable",
+        "steps": 25,
+        "stepRange": {
+          "min": 18,
+          "max": 40,
+          "step": 1,
+          "fast": 20,
+          "balanced": 25,
+          "fine": 35
+        },
+        "cfg": 5,
+        "cfgRange": {
+          "min": 3,
+          "max": 8
+        },
+        "runtime": "diffusers",
+        "downloadGb": 6.9,
+        "peakVramMb": 8500,
+        "providers": [
+          "salad",
+          "vast",
+          "private-worker"
+        ],
+        "pipeline": {
+          "loader": "sdxl",
+          "base": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
+          "dtype": "bf16",
+          "lora": null,
+          "scheduler": {
+            "type": "dpmpp-2m-sde-karras"
+          },
+          "variant": null,
+          "downloadGb": 6.9,
+          "deviceMap": null
+        },
+        "measured": {
+          "peakVramMb": null,
+          "loadSeconds": null,
+          "steadySeconds": null,
+          "downloadGb": 6.9
+        }
+      }
+    },
+    {
+      "id": "local-fp16",
+      "revision": 2,
       "editionId": "dmd2",
       "tierIds": [
         "fast"
@@ -168,7 +512,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -306,7 +650,7 @@
     },
     {
       "id": "quality-fp16",
-      "revision": 1,
+      "revision": 2,
       "editionId": "endgame",
       "tierIds": [
         "quality"
@@ -322,7 +666,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -460,7 +804,7 @@
     },
     {
       "id": "quality-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "endgame-gguf",
       "tierIds": [
         "quality"
@@ -476,7 +820,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -614,7 +958,7 @@
     },
     {
       "id": "quality-q4",
-      "revision": 1,
+      "revision": 2,
       "editionId": "endgame-gguf",
       "tierIds": [
         "quality"
@@ -630,7 +974,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -768,6 +1112,26 @@
     }
   ],
   "runtimePolicy": {
+    "dmd2-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 0,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Cloud 6-step DMD2 fast tier via SDXL single-file checkpoint and LCM scheduler."
+      }
+    },
+    "endgame-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Cloud 25-step Endgame full quality tier."
+      }
+    },
     "local-fp16": {
       "allowNewJobs": true,
       "autoRecommend": false,

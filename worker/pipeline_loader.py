@@ -235,25 +235,15 @@ _SCHEDULER_RECIPES = {
             algorithm_type="sde-dpmsolver++",
         ),
     ),
+    "lcm": ("LCMScheduler", _constant_recipe("LCMScheduler")),
 }
 
 
 def _scheduler_class(name: str):  # noqa: ANN202 - 返回 diffusers 的调度器类
     """按名字取 diffusers 类；diffusers 仍是函数内延迟导入（Kernel 启动时先装依赖）。"""
-    from diffusers import (
-        DPMSolverMultistepScheduler,
-        DPMSolverSinglestepScheduler,
-        EulerAncestralDiscreteScheduler,
-        EulerDiscreteScheduler,
-    )
+    import diffusers
 
-    mapping = {
-        "EulerDiscreteScheduler": EulerDiscreteScheduler,
-        "EulerAncestralDiscreteScheduler": EulerAncestralDiscreteScheduler,
-        "DPMSolverSinglestepScheduler": DPMSolverSinglestepScheduler,
-        "DPMSolverMultistepScheduler": DPMSolverMultistepScheduler,
-    }
-    return mapping[name]
+    return getattr(diffusers, name)
 
 
 def apply_scheduler(pipe, pipeline_spec: dict, default_type: str = "", *, log=print) -> None:  # noqa: ANN001

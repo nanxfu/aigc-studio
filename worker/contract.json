@@ -301,6 +301,33 @@
           "reference": false
         }
       },
+      "ltx-2.5": {
+        "base": "Lightricks/LTX-2.5-Diffusers",
+        "loader": "video-ltx25",
+        "mediaType": "video",
+        "promptMaxChars": 2000,
+        "recommendedMaxPixels": 399360,
+        "repo": "Lightricks/LTX-2.5-Diffusers",
+        "sizeRange": {
+          "max": 1280,
+          "maxPixels": 921600,
+          "min": 512,
+          "step": 32
+        },
+        "sizeStep": 32,
+        "stepsRange": null,
+        "supportedOperations": {
+          "control": false,
+          "hiresFix": false,
+          "img2img": false,
+          "inpaint": false,
+          "reference": true
+        },
+        "video": {
+          "backend": "ltx25",
+          "kind": "native"
+        }
+      },
       "lustify-endgame-dmd2": {
         "base": "John6666/lustify-sdxl-nsfwsfw-endgame-sdxl",
         "cfgRange": {
@@ -580,7 +607,8 @@
     },
     "video": {
       "backends": [
-        "wan22"
+        "wan22",
+        "ltx25"
       ],
       "defaultMode": "balanced",
       "firstFrameMaxBytes": 16777216,
