@@ -103,7 +103,11 @@ export async function executeJob(queue, job) {
         job.retryKept = kept
         retrying = true
         queue.pending.unshift(job)
-        const timer = setTimeout(() => { queue.retryTimers.delete(timer); void queue.runNext() }, Math.max(0, job.retryAt - Date.now()))
+        const timer = setTimeout(() => {
+          queue.retryTimers.delete(timer)
+          delete job.retryAt
+          void queue.runNext()
+        }, Math.max(0, job.retryAt - Date.now()))
         timer.unref?.()
         queue.retryTimers.add(timer)
       }
