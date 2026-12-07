@@ -77,11 +77,12 @@ REQUIRED_3D_IMPORTS = ("trimesh", "skimage", "cv2", "omegaconf", "fast_simplific
 
 # Phase 2：工坊运行期依赖必须烘进镜像，且每个 Dockerfile 都要真的安装它。
 REQUIRED_WORKSHOP_PINS = ("omegaconf", "opencv-python-headless", "scipy", "vtracer")
-REQUIRED_VIDEO_PINS = ("imageio-ffmpeg", "av")
-REQUIRED_VIDEO_IMPORTS = ("imageio_ffmpeg", "av")
+REQUIRED_VIDEO_PINS = ("imageio-ffmpeg", "av", "sageattention")
+REQUIRED_VIDEO_IMPORTS = ("imageio_ffmpeg", "av", "sageattention")
 # 真机核查过的 PyPI 可用版本（2026-12-07）：av 的 14.3.0 从未发布；14.4.0 只发
-# sdist（无 cp311 manylinux wheel），在 cu124 runtime 镜像里会走源码编译并失败。
-VIDEO_PYPI_VERIFIED = {"imageio-ffmpeg": "0.6.0", "av": "14.2.0"}
+# sdist（无 cp311 manylinux wheel），在 cu124 runtime 镜像里会走源码编译并失败；
+# sageattention==1.0.6 为纯 Triton py3-none-any wheel（零 nvcc 编译依赖）。
+VIDEO_PYPI_VERIFIED = {"imageio-ffmpeg": "0.6.0", "av": "14.2.0", "sageattention": "1.0.6"}
 WORKSHOP_DOCKERFILES = {
     "deploy/Dockerfile": DOCKERFILE,
     "deploy/Dockerfile.3d": DOCKERFILE_3D,

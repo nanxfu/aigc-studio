@@ -4,7 +4,8 @@
 #   - 核心推理栈（torch 2.6.0+cu124 / diffusers 0.43.0 / transformers 5.23.0 / gguf 0.19.0 /
 #     accelerate 1.15.0 / safetensors 0.8.0）由 requirements-gpu.txt 统一锁定；
 #   - 本文件只追加视频封装与流媒体编码依赖，严禁引入 ComfyUI 或任何 custom_nodes；
-#   - 可选 sageattention 需按宿主机 CUDA / SM 架构安装预编译 wheel，不在 runtime 层源码编译。
+#   - 加速注意力锁定纯 Triton 预编译 wheel sageattention==1.0.6（零 nvcc 编译依赖）。
 
 imageio-ffmpeg==0.6.0
 av==14.2.0
+sageattention==1.0.6

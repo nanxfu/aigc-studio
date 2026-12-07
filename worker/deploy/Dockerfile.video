@@ -33,7 +33,7 @@ RUN python3 -c "import sys; assert sys.version_info[:2] == (3, 11), 'need Python
     && python3 -m pip --version
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates ffmpeg \
+    && apt-get install -y --no-install-recommends curl ca-certificates ffmpeg gcc \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -47,7 +47,7 @@ RUN python3 -m pip install \
         -r /app/worker/requirements-gpu-video.txt
 
 RUN python3 -c "\
-import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, gguf, jinja2, omegaconf, vtracer, cv2, scipy, imageio_ffmpeg, av; \
+import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, gguf, jinja2, omegaconf, vtracer, cv2, scipy, imageio_ffmpeg, av, sageattention; \
 assert torch.__version__.startswith('2.6.0'), torch.__version__; \
 assert torch.version.cuda == '12.4', torch.version.cuda; \
 assert torchvision.__version__.startswith('0.21.0'), torchvision.__version__; \
@@ -64,7 +64,8 @@ assert md.version('opencv-python-headless') == '4.11.0.86'; \
 assert md.version('scipy') == '1.15.2'; \
 assert md.version('imageio-ffmpeg') == '0.6.0', md.version('imageio-ffmpeg'); \
 assert md.version('av') == '14.2.0', md.version('av'); \
-print('video worker deps ok:', torch.__version__, diffusers.__version__, 'ffmpeg', imageio_ffmpeg.get_ffmpeg_exe())"
+assert md.version('sageattention') == '1.0.6', md.version('sageattention'); \
+print('video worker deps ok:', torch.__version__, diffusers.__version__, 'ffmpeg', imageio_ffmpeg.get_ffmpeg_exe(), 'sage', md.version('sageattention'))"
 
 COPY worker /app/worker
 
