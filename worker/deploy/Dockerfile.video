@@ -1,12 +1,13 @@
 # 开源视频 Worker 轻量镜像（WP6：Wan 2.2 I2V A14B + 预留 LTX-2.5，零 ComfyUI 依赖）
 #
-# 沿用 cu124 + 无 nvcc runtime 瘦身基线（pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime），
-# 联合解析 requirements-gpu.txt + requirements-gpu-workshop.txt + requirements-gpu-video.txt。
+# 采用 cu128 + 无 nvcc runtime 瘦身基线（pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime），
+# 原生支持 Blackwell（sm_120：RTX 5090 / RTX PRO 6000）以及 Ada/Ampere/Hopper，
+# 保留基础镜像自带 torch 2.7.1+cu128 / torchvision 0.22.1+cu128，叠加其余锁定依赖与视频封装依赖。
 #
 # 构建（仓库根目录）：
 #   docker build -f worker/deploy/Dockerfile.video -t ghcr.io/<owner>/aigc-worker-video:0.19.1 .
 
-ARG BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+ARG BASE_IMAGE=pytorch/pytorch:2.7.1-cuda12.8-cudnn9-runtime
 FROM ${BASE_IMAGE}
 
 ARG AIGC_WORKER_BUILD_ID=local
@@ -41,16 +42,19 @@ WORKDIR /app
 COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
 COPY worker/requirements-gpu-workshop.txt /app/worker/requirements-gpu-workshop.txt
 COPY worker/requirements-gpu-video.txt /app/worker/requirements-gpu-video.txt
-RUN python3 -m pip install \
-        -r /app/worker/requirements-gpu.txt \
+# 过滤 requirements-gpu.txt 中的 cu124 torch/torchvision 行，避免把基础镜像的 2.7.1+cu128 降级回 cu124
+RUN grep -Ev '^\s*(--extra-index-url|torch==|torchvision==)' /app/worker/requirements-gpu.txt > /tmp/requirements-gpu-video-base.txt \
+    && python3 -m pip install \
+        -r /tmp/requirements-gpu-video-base.txt \
         -r /app/worker/requirements-gpu-workshop.txt \
-        -r /app/worker/requirements-gpu-video.txt
+        -r /app/worker/requirements-gpu-video.txt \
+    && rm -f /tmp/requirements-gpu-video-base.txt
 
 RUN python3 -c "\
 import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, gguf, jinja2, omegaconf, vtracer, cv2, scipy, imageio_ffmpeg, av, sageattention; \
-assert torch.__version__.startswith('2.6.0'), torch.__version__; \
-assert torch.version.cuda == '12.4', torch.version.cuda; \
-assert torchvision.__version__.startswith('0.21.0'), torchvision.__version__; \
+assert torch.__version__.startswith('2.7.1'), torch.__version__; \
+assert torch.version.cuda == '12.8', torch.version.cuda; \
+assert torchvision.__version__.startswith('0.22.1'), torchvision.__version__; \
 assert diffusers.__version__ == '0.43.0', diffusers.__version__; \
 assert transformers.__version__ == '5.23.0', transformers.__version__; \
 assert accelerate.__version__ == '1.15.0', accelerate.__version__; \

@@ -2627,7 +2627,7 @@ export const en = {
   'studio.video.modeHintBalanced':
     'Recommended: preserves natural motion while balancing detail and speed (RTX 4090 warm ~5 min · ~$0.04/clip)',
   'studio.video.modeHintQuality':
-    'Full unaccelerated steps for peak fidelity and stability on final renders (RTX 4090 warm ~16 min · ~$0.13/clip)',
+    'Zero-distill 24-step native output for natural motion, custom LoRAs, and final renders (RTX 4090 warm ~11 min · ~$0.08/clip)',
   'studio.video.dualLoraHigh': 'Motion & Framing · High-Noise',
   'studio.video.dualLoraLow': 'Texture & Detail · Low-Noise',
   'studio.video.dualLoraBind': '+ Bind current LoRA to slot',

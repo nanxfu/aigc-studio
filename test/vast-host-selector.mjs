@@ -304,4 +304,32 @@ await test('previewVastHosts 与 POST /api/vast/preview 路由通过本机假 AP
   }
 })
 
+await test('视频画像(video-wan22)放开 Blackwell sm_120 (RTX 5090 / PRO 6000)，2D 画像继续拦截', () => {
+  const rtx5090 = makeOffer({
+    id: 5090,
+    host_id: 5090,
+    gpu_name: 'RTX 5090',
+    compute_cap: 1200,
+    gpu_ram: 32768,
+    cpu_ram: 65536,
+    disk_space: 120,
+    inet_down: 1500,
+    pcie_bw: 24,
+    dph_total: 0.58,
+    dlperf: 200,
+  })
+  const queryVideo = buildVastBundleQuery({ workload: VAST_WORKLOAD_PROFILES['video-wan22'] })
+  assert.equal(queryVideo.compute_cap.lte, 1200)
+  const resVideo = selectVastHosts([rtx5090], {
+    workload: VAST_WORKLOAD_PROFILES['video-wan22'],
+    options: { maxHourlyBudget: 0.8 },
+  })
+  assert.equal(resVideo.ok, true)
+  assert.equal(resVideo.candidates.length, 1)
+  assert.equal(resVideo.candidates[0].offerId, 5090)
+
+  const query2d = buildVastBundleQuery({ workload: VAST_WORKLOAD_PROFILES['2d-heavy'] })
+  assert.equal(query2d.compute_cap.lte, 900)
+})
+
 console.log(`\nvast-host-selector: ${passed} passed`)

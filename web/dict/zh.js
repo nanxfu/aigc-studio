@@ -2426,7 +2426,7 @@ export const zh = {
   'studio.video.mode.quality': '原版精出',
   'studio.video.modeHintFast': '快速看构图与镜头节奏，大幅动作略克制（RTX 4090 热推约 2 分钟 · ~$0.017/条）',
   'studio.video.modeHintBalanced': '默认推荐：保留自然动作幅度，兼顾细节与速度（RTX 4090 热推约 5 分钟 · ~$0.04/条）',
-  'studio.video.modeHintQuality': '零加速全步数输出，最高质感与稳定性，适合终稿（RTX 4090 热推约 16 分钟 · ~$0.13/条）',
+  'studio.video.modeHintQuality': '零加速 24 步纯原版输出，动作自然度与皮肤细节最稳，适合重度动作/LoRA 与终稿（RTX 4090 热推约 11 分钟 · ~$0.08/条）',
   'studio.video.dualLoraHigh': '动作与构图 · High-Noise',
   'studio.video.dualLoraLow': '质感与细节 · Low-Noise',
   'studio.video.dualLoraBind': '+ 绑定当前 LoRA 到此槽',

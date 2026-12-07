@@ -246,12 +246,14 @@ def resolve_wan22_split_phase(
         )
 
     if norm_mode == "quality":
-        reasons.append("wan22:quality_native_40steps_no_distill")
+        # Round 7 实测定版：24 步（12+12）双原生零蒸馏为综合观感最优甜点（4090 热推 ~10.8 分钟），
+        # 替代旧 40 步（~16 分钟）作为实用主力纯原版档位。
+        reasons.append("wan22:quality_native_24steps_no_distill")
         return Wan22SplitPhasePlan(
             mode="quality",
             high_noise=Wan22ExpertPhase(
                 stage="high_noise",
-                steps=20,
+                steps=12,
                 cfg=3.5,
                 use_distill_lora=False,
                 user_loras=hi_loras,
@@ -261,7 +263,7 @@ def resolve_wan22_split_phase(
             ),
             low_noise=Wan22ExpertPhase(
                 stage="low_noise",
-                steps=20,
+                steps=12,
                 cfg=3.5,
                 use_distill_lora=False,
                 user_loras=lo_loras,

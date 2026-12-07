@@ -164,7 +164,7 @@ class TestVideoNativePhase3(unittest.TestCase):
         quality = resolve_wan22_split_phase("quality", has_action_or_nsfw_lora=True)
         self.assertFalse(quality.high_noise.use_distill_lora)
         self.assertFalse(quality.low_noise.use_distill_lora)
-        self.assertEqual(quality.high_noise.steps + quality.low_noise.steps, 40)
+        self.assertEqual(quality.high_noise.steps + quality.low_noise.steps, 24)
         self.assertFalse(quality.high_noise.magcache_enabled)
 
     def test_ltx_text_encoder_blocks_cloud_api_on_privacy_or_nsfw(self) -> None:

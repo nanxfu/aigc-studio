@@ -140,6 +140,7 @@ export const VAST_WORKLOAD_PROFILES = Object.freeze({
     diskGb: 70,
     cpuOffload: false,
     prefer48GbNoOffload: false,
+    maxComputeCap: 1200,
   }),
   'video-wan22': Object.freeze({
     id: 'video-wan22',
@@ -152,6 +153,33 @@ export const VAST_WORKLOAD_PROFILES = Object.freeze({
     diskGb: 85,
     cpuOffload: true,
     prefer48GbNoOffload: true,
+    maxComputeCap: 1200,
+  }),
+  'video-wan22-rapid': Object.freeze({
+    id: 'video-wan22-rapid',
+    label: '视频（Wan 2.2 Rapid AIO 单主干 4 步）',
+    imageGb: 3.81,
+    modelDownloadGb: 13.5,
+    minVramGb: 16,
+    minRamGb: 32,
+    minDownMbps: 400,
+    diskGb: 60,
+    cpuOffload: true,
+    prefer48GbNoOffload: false,
+    maxComputeCap: 1200,
+  }),
+  'video-minimax-h3': Object.freeze({
+    id: 'video-minimax-h3',
+    label: '视频（MiniMax H3 Pruned NVFP4/INT8 音画一体，优先 5090）',
+    imageGb: 3.81,
+    modelDownloadGb: 24.0,
+    minVramGb: 24,
+    minRamGb: 48,
+    minDownMbps: 500,
+    diskGb: 85,
+    cpuOffload: true,
+    prefer48GbNoOffload: true,
+    maxComputeCap: 1200,
   }),
 })
 
@@ -329,11 +357,12 @@ export function buildVastBundleQuery({
   limit = 120,
 } = {}) {
   const opts = normalizeSelectorOptions(options)
+  const maxComputeCap = finiteOf(workload?.maxComputeCap, VAST_HARD_GATES.maxComputeCap)
   const query = {
     num_gpus: { eq: 1 },
     rentable: { eq: true },
     cuda_max_good: { gte: VAST_HARD_GATES.minCudaVersion },
-    compute_cap: { gte: VAST_HARD_GATES.minComputeCap, lte: VAST_HARD_GATES.maxComputeCap },
+    compute_cap: { gte: VAST_HARD_GATES.minComputeCap, lte: maxComputeCap },
     gpu_ram: { gte: Math.max(12, workload.minVramGb) * 1024 - 1024 },
     disk_space: { gte: workload.diskGb },
     reliability: { gte: opts.minReliability },
@@ -371,10 +400,11 @@ export function checkHardGates(offer, workload, opts) {
   const cuda = finiteOf(offer.cuda_max_good, 0)
   if (cuda < VAST_HARD_GATES.minCudaVersion) return 'cuda_too_old'
 
+  const maxComputeCap = finiteOf(workload?.maxComputeCap, VAST_HARD_GATES.maxComputeCap)
   const computeCap = finiteOf(offer.compute_cap, 0)
   if (
     computeCap > 0 &&
-    (computeCap < VAST_HARD_GATES.minComputeCap || computeCap > VAST_HARD_GATES.maxComputeCap)
+    (computeCap < VAST_HARD_GATES.minComputeCap || computeCap > maxComputeCap)
   ) {
     return 'arch_unsupported'
   }

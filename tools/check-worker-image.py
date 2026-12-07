@@ -165,8 +165,18 @@ def check_pins(pins: dict[str, str]) -> None:
         notes.append("依赖清单里出现 nvidia-* 包：CUDA 运行库应由基础镜像提供，单独安装会重复占体积")
 
 
-def check_assertions(dockerfile: str, pins: dict[str, str], base_torch: str | None) -> None:
+def check_assertions(
+    dockerfile: str,
+    pins: dict[str, str],
+    base_torch: str | None,
+    *,
+    expected_cuda: str = "12.4",
+    pin_overrides: dict[str, str] | None = None,
+) -> None:
     """Dockerfile 的版本断言必须与 requirements 的锁定值一致（两边不许各说各话）。"""
+    effective_pins = dict(pins)
+    if pin_overrides:
+        effective_pins.update(pin_overrides)
     asserted: dict[str, str] = {}
     for match in ASSERT_VERSION_RE.finditer(dockerfile):
         module = match.group("module") or match.group("module2")
@@ -176,7 +186,7 @@ def check_assertions(dockerfile: str, pins: dict[str, str], base_torch: str | No
         fail("Dockerfile 缺少依赖版本断言（torch / diffusers / transformers 至少要断言）")
         return
     for name, module in MODULE_ALIASES.items():
-        pinned = pins.get(name)
+        pinned = effective_pins.get(name)
         if not pinned:
             continue
         if module not in asserted:
@@ -188,13 +198,13 @@ def check_assertions(dockerfile: str, pins: dict[str, str], base_torch: str | No
             fail(
                 f"{name} 版本不一致：requirements={pinned}，Dockerfile 断言={asserted[module]}"
             )
-    if base_torch and "torch" in pins and pins["torch"].split("+")[0] != base_torch:
-        fail(f"基础镜像 torch={base_torch} 与 requirements torch={pins['torch']} 不一致（会触发重装）")
+    if base_torch and "torch" in effective_pins and effective_pins["torch"].split("+")[0] != base_torch:
+        fail(f"基础镜像 torch={base_torch} 与 requirements torch={effective_pins['torch']} 不一致（会触发重装）")
     cuda = ASSERT_CUDA_RE.search(dockerfile)
     if not cuda:
-        fail("Dockerfile 缺少 `torch.version.cuda` 断言：无法确认装的是 cu124 而不是 CPU/cu126 轮子")
-    elif cuda.group("cuda") != "12.4":
-        fail(f"Dockerfile 断言的 CUDA 版本是 {cuda.group('cuda')}，基线要求 12.4")
+        fail(f"Dockerfile 缺少 `torch.version.cuda` 断言：无法确认装的是 cu{expected_cuda.replace('.', '')} 轮子")
+    elif cuda.group("cuda") != expected_cuda:
+        fail(f"Dockerfile 断言的 CUDA 版本是 {cuda.group('cuda')}，基线要求 {expected_cuda}")
 
 
 def check_video_assertions(dockerfile_video: str, pins_video: dict[str, str]) -> None:
@@ -310,7 +320,14 @@ def check_video_image(dockerfile_video: str, requirements_video: str, base_pins:
         fail("Dockerfile.video 缺少 AIGC_WORKER_PROFILE=video-runtime 环境变量声明")
     if "requirements-gpu-video.txt" not in dockerfile_video:
         fail("Dockerfile.video 未安装 requirements-gpu-video.txt")
-    check_assertions(dockerfile_video, base_pins, base_torch_video)
+    # 视频镜像已升至 PyTorch 2.7.1 + CUDA 12.8 以支持 Blackwell (sm_120: RTX 5090 / PRO 6000)
+    check_assertions(
+        dockerfile_video,
+        base_pins,
+        base_torch_video,
+        expected_cuda="12.8",
+        pin_overrides={"torch": "2.7.1+cu128", "torchvision": "0.22.1+cu128"},
+    )
     for mod in REQUIRED_VIDEO_IMPORTS:
         if mod not in dockerfile_video:
             fail(f"Dockerfile.video 构建期导入断言缺少视频依赖 {mod}")
