@@ -3,7 +3,22 @@
 // 分工：shared/prompt-linter.js 判断「这段提示词有什么问题」；
 // 这里判断「光标正在写哪个词」「插入候选后文本与光标停在哪」。两者都不碰 DOM。
 
-import { normalizeTagKey } from '../../shared/tag-lexicon.js'
+import { isCjkText, normalizeTagKey } from '../../shared/tag-lexicon.js'
+
+const NATURAL_LEADING_STOPWORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'and',
+  'or',
+  'but',
+  'is',
+  'are',
+  'was',
+  'were',
+  'that',
+  'this',
+])
 
 /**
  * 光标处片段的边界。
@@ -37,6 +52,72 @@ export function caretToken(text, caret, options = {}) {
   while (tagStart < position && /\s/.test(value[tagStart])) tagStart += 1
   const query = value.slice(tagStart, position).trim()
   return { start: tagStart, end, query, raw, tagStart, tagEnd: end, natural }
+}
+
+/**
+ * 光标处的候选窗口列表（从长到短）：
+ * - `danbooru` 模式：单元素 `[caretToken]`（逗号之间天然支持多词）；
+ * - `natural` 模式：从当前词向前回溯最多 `maxWords` 个同语种词（遇标点或中英切换即停，跳过常见英文虚词开头），
+ *   让写实/自然语言模型也能命中多词短语（如 `rim light`、`shallow depth of field`、`黑色 连裤袜`），
+ *   无多词命中时自动退回最后一个词。
+ */
+export function caretTokenCandidates(text, caret, options = {}) {
+  const base = caretToken(text, caret, options)
+  if (!base) return []
+  if (!base.natural || !base.query) return [{ ...base, wordCount: 1 }]
+
+  const value = String(text ?? '')
+  const position = Number.isFinite(caret)
+    ? Math.max(0, Math.min(value.length, caret))
+    : value.length
+  const maxWords =
+    Number.isFinite(options.maxWords) && options.maxWords >= 1
+      ? Math.min(6, Math.floor(options.maxWords))
+      : 4
+  const isClauseBoundary = (ch) => /[,，。.!?;；:：\n]/.test(ch)
+  const baseIsCjk = isCjkText(base.query)
+
+  const wordStarts = [base.start]
+  let cursor = base.start
+  while (wordStarts.length < maxWords && cursor > 0) {
+    let ws = cursor
+    while (ws > 0 && /[ \t]/.test(value[ws - 1])) ws -= 1
+    if (ws === cursor || ws === 0 || isClauseBoundary(value[ws - 1])) break
+    let wStart = ws
+    while (wStart > 0 && !/[\s,，。.!?;；:：\n]/.test(value[wStart - 1])) {
+      wStart -= 1
+    }
+    const word = value.slice(wStart, ws)
+    if (!word || /:\s*-?\d/.test(word) || isCjkText(word) !== baseIsCjk) break
+    wordStarts.push(wStart)
+    cursor = wStart
+  }
+
+  const candidates = []
+  for (let i = wordStarts.length - 1; i >= 1; i -= 1) {
+    const start = wordStarts[i]
+    if (typeof start !== 'number') continue
+    const raw = value.slice(start, base.end)
+    if (/:\s*-?\d/.test(raw)) continue
+    const query = value.slice(start, position).trim()
+    if (!query) continue
+    if (!baseIsCjk) {
+      const firstWord = query.split(/\s+/)[0]?.toLowerCase() ?? ''
+      if (NATURAL_LEADING_STOPWORDS.has(firstWord)) continue
+    }
+    candidates.push({
+      start,
+      end: base.end,
+      query,
+      raw,
+      tagStart: start,
+      tagEnd: base.end,
+      natural: true,
+      wordCount: i + 1,
+    })
+  }
+  candidates.push({ ...base, wordCount: 1 })
+  return candidates
 }
 
 /**

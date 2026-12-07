@@ -189,18 +189,28 @@ export function parseIntentRequest({
 
 export function searchTagsRequest({
   q,
+  candidates,
   limit,
   style,
   presetId,
 }: {
   q?: string
+  candidates?: string[]
   limit?: number
   style?: string
   presetId?: string
 } = {}) {
   const path = optionalRoutePath('tagsSearch')
   if (!path) return missingRoute('tagsSearch')
-  const params = new URLSearchParams({ q: typeof q === 'string' ? q : '' })
+  const params = new URLSearchParams()
+  const list = Array.isArray(candidates)
+    ? candidates.filter((item) => typeof item === 'string' && item.trim().length > 0).slice(0, 6)
+    : []
+  if (list.length > 0) {
+    for (const item of list) params.append('q', item)
+  } else {
+    params.set('q', typeof q === 'string' ? q : '')
+  }
   if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.floor(Number(limit))))
   if (typeof style === 'string' && style) params.set('style', style)
   if (typeof presetId === 'string' && presetId) params.set('presetId', presetId)
@@ -236,6 +246,35 @@ export function lintTagsRequest({
   return request(path, { method: 'POST', body: JSON.stringify(body) })
 }
 
+export function analyzeTagsRequest({
+  text,
+  style,
+  mediaMode,
+  activeLoras,
+  affinity,
+  family,
+  presetId,
+}: {
+  text?: string
+  style?: string
+  mediaMode?: string
+  activeLoras?: unknown[]
+  affinity?: Record<string, unknown> | null
+  family?: string
+  presetId?: string
+} = {}) {
+  const path = optionalRoutePath('tagsAnalyze')
+  if (!path) return missingRoute('tagsAnalyze')
+  const body: Record<string, unknown> = { text: typeof text === 'string' ? text : '' }
+  if (typeof style === 'string' && style) body.style = style
+  if (typeof mediaMode === 'string' && mediaMode) body.mediaMode = mediaMode
+  if (typeof family === 'string' && family) body.family = family
+  if (typeof presetId === 'string' && presetId) body.presetId = presetId
+  if (Array.isArray(activeLoras) && activeLoras.length > 0) body.activeLoras = activeLoras
+  if (affinity && typeof affinity === 'object') body.affinity = affinity
+  return request(path, { method: 'POST', body: JSON.stringify(body) })
+}
+
 export function fetchTagStatus() {
   const path = optionalRoutePath('tagsStatus')
   if (!path) return missingRoute('tagsStatus')
@@ -243,11 +282,45 @@ export function fetchTagStatus() {
 }
 
 export function controlSemanticTags(
-  action: 'download' | 'pause' | 'resume' | 'status' | 'clear' = 'status',
+  action: 'download' | 'pause' | 'resume' | 'status' | 'clear' | 'select' = 'status',
+  profile?: string,
 ) {
   const path = optionalRoutePath('tagsSemantic')
   if (!path) return missingRoute('tagsSemantic')
-  return request(path, { method: 'POST', body: JSON.stringify({ action }) })
+  const body: Record<string, unknown> = { action }
+  if (typeof profile === 'string' && profile) body.profile = profile
+  return request(path, { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function fetchOutputAttribution(relPath: string) {
+  const path = optionalRoutePath('outputAttribution')
+  if (!path) return missingRoute('outputAttribution')
+  const params = new URLSearchParams({ path: relPath })
+  return request(`${path}?${params.toString()}`, { method: 'GET' })
+}
+
+export function evaluateOutputPrompt({
+  path: relPath,
+  prompt,
+  family,
+  presetId,
+}: {
+  path: string
+  prompt?: string
+  family?: string
+  presetId?: string
+}) {
+  const endpoint = optionalRoutePath('outputEvaluate')
+  if (!endpoint) return missingRoute('outputEvaluate')
+  return request(endpoint, {
+    method: 'POST',
+    body: JSON.stringify({
+      path: relPath,
+      prompt: typeof prompt === 'string' ? prompt : '',
+      family: typeof family === 'string' ? family : '',
+      presetId: typeof presetId === 'string' ? presetId : '',
+    }),
+  })
 }
 
 export function fetchClipBudget({ text, family }: { text?: string; family?: string } = {}) {

@@ -14,11 +14,17 @@ import React from 'react'
 
 import { pinLoraSuggestions } from '../../../shared/lora-card.js'
 import { searchVideoLexicon } from '../../../shared/video-prompt.js'
-import { fetchClipBudget, fetchTagStatus, lintTagsRequest, searchTagsRequest } from '../../api/resources.js'
+import {
+  analyzeTagsRequest,
+  fetchClipBudget,
+  fetchTagStatus,
+  lintTagsRequest,
+  searchTagsRequest,
+} from '../../api/resources.js'
 import { caretToken } from '../../logic/promptTags.js'
 
 const SUGGEST_DEBOUNCE_MS = 120
-const LINT_DEBOUNCE_MS = 220
+const ANALYZE_DEBOUNCE_MS = 200
 const SUGGEST_MIN_CHARS = 1
 const SUGGEST_LIMIT = 8
 
@@ -37,6 +43,10 @@ export function usePromptTags({
   const [suggestOpen, setSuggestOpen] = React.useState(false)
   const [suggestIndex, setSuggestIndex] = React.useState(-1)
   const [issues, setIssues] = React.useState([])
+  const [annotations, setAnnotations] = React.useState([])
+  const [terms, setTerms] = React.useState([])
+  const [fixAllPatch, setFixAllPatch] = React.useState(null)
+  const [telemetry, setTelemetry] = React.useState(null)
   const [introspect, setIntrospect] = React.useState(null)
   const [status, setStatus] = React.useState(null)
   const [clipBudget, setClipBudget] = React.useState(null)
@@ -45,11 +55,9 @@ export function usePromptTags({
   const token = React.useMemo(() => caretToken(prompt, caret, { style }), [prompt, caret, style])
   const query = token ? token.query : ''
   const suggestTimer = React.useRef(null)
-  const lintTimer = React.useRef(null)
-  const budgetTimer = React.useRef(null)
+  const analyzeTimer = React.useRef(null)
   const sequence = React.useRef(0)
-  const lintSequence = React.useRef(0)
-  const budgetSequence = React.useRef(0)
+  const analyzeSequence = React.useRef(0)
   // 「忽略这条」按「规则 id + 当时的完整文本」记：文本没变就继续忽略，
   // 用户改了提示词就重新评估（那条诊断可能已经不成立，或位置已经变了）。
   const dismissedRef = React.useRef(new Map())
@@ -69,89 +77,76 @@ export function usePromptTags({
   const lorasRef = React.useRef(activeLoras)
   lorasRef.current = activeLoras
 
-  // 联想：光标片段变化后防抖查询；片段太短 / 光标不在词内时立即收起。
+  // 联想：CodeMirror 6 通过 `fetchSuggestions` 按光标按需拉取，此处不再重复发 `/api/tags/search` 避免双倍请求。
   React.useEffect(() => {
-    if (suggestTimer.current !== null) clearTimeout(suggestTimer.current)
     if (!token || query.length < SUGGEST_MIN_CHARS) {
       setSuggestions([])
       setSuggestOpen(false)
       setSuggestIndex(-1)
-      return undefined
     }
-    suggestTimer.current = setTimeout(async () => {
-      suggestTimer.current = null
-      sequence.current += 1
-      const id = sequence.current
-      const result = await alive(
-        searchTagsRequest({ q: query, limit: SUGGEST_LIMIT, style, presetId }),
-      )
-      if (!result || sequence.current !== id) return
-      const baseItems = result.ok && Array.isArray(result.data?.items) ? result.data.items : []
-      let mergedBase = baseItems
-      if (mediaMode && mediaMode !== 'image') {
-        const videoHits = searchVideoLexicon(query, { limit: SUGGEST_LIMIT }).map((entry) => ({
-          tag: entry.tag,
-          zh: entry.zh,
-          cat: 6,
-          count: 0,
-          source: 'video',
-          badge: entry.category === 'camera' ? 'Camera' : entry.category === 'motion' ? 'Motion' : 'Pacing',
-        }))
-        if (videoHits.length > 0) {
-          const seen = new Set(videoHits.map((item) => item.tag.toLowerCase()))
-          mergedBase = [
-            ...videoHits,
-            ...baseItems.filter((item) => !seen.has(String(item?.tag ?? '').toLowerCase())),
-          ].slice(0, SUGGEST_LIMIT)
-        }
-      }
-      const items = pinLoraSuggestions(lorasRef.current, query, mergedBase, SUGGEST_LIMIT)
-      setSuggestions(items)
-      setSuggestOpen(items.length > 0)
-      setSuggestIndex(items.length > 0 ? 0 : -1)
-    }, SUGGEST_DEBOUNCE_MS)
-    return () => {
-      if (suggestTimer.current !== null) {
-        clearTimeout(suggestTimer.current)
-        suggestTimer.current = null
-      }
-    }
-  }, [alive, mediaMode, presetId, query, style, token])
+  }, [query, token])
 
-  // 质检：整段文本变化后防抖；空文本直接清空。
+  // 聚合分析：单次防抖（200ms）调用 `/api/tags/analyze` 同步返回质检、正文标注、悬停词典、CLIP 分块与全量修复补丁；
+  // 旧宿主无该路由时静默回退到 `/api/tags/lint` + `/api/tags/budget`。
   React.useEffect(() => {
-    if (lintTimer.current !== null) clearTimeout(lintTimer.current)
+    if (analyzeTimer.current !== null) clearTimeout(analyzeTimer.current)
     const text = String(prompt ?? '')
     if (!text.trim()) {
       setIssues([])
+      setAnnotations([])
+      setTerms([])
+      setFixAllPatch(null)
+      setClipBudget(null)
       return undefined
     }
     // 读一次内容键，让 effect 的依赖与「何时该重新质检」保持一致（数组引用本身每次渲染都变）。
     void lorasKey
-    lintTimer.current = setTimeout(async () => {
-      lintTimer.current = null
-      lintSequence.current += 1
-      const id = lintSequence.current
-      const result = await alive(
-        lintTagsRequest({
-          text,
-          style,
-          mediaMode,
-          activeLoras: lorasRef.current,
-          affinity: affinityRef.current || undefined,
-          family,
-          presetId,
-        }),
-      )
-      if (!result || lintSequence.current !== id) return
-      setIntrospect(result.ok ? 'ready' : 'unavailable')
-      const next = result.ok && Array.isArray(result.data?.issues) ? result.data.issues : []
+    analyzeTimer.current = setTimeout(async () => {
+      analyzeTimer.current = null
+      analyzeSequence.current += 1
+      const id = analyzeSequence.current
+      const payload = {
+        text,
+        style,
+        mediaMode,
+        activeLoras: lorasRef.current,
+        affinity: affinityRef.current || undefined,
+        family,
+        presetId,
+      }
+      const result = await alive(analyzeTagsRequest(payload))
+      if (!result || analyzeSequence.current !== id) return
+      if (result.ok && result.data) {
+        setIntrospect('ready')
+        const rawIssues = Array.isArray(result.data.issues) ? result.data.issues : []
+        setIssues(rawIssues.filter((issue) => dismissedRef.current.get(issue.id) !== text))
+        setAnnotations(Array.isArray(result.data.annotations) ? result.data.annotations : [])
+        setTerms(Array.isArray(result.data.terms) ? result.data.terms : [])
+        setFixAllPatch(result.data.fixAllPatch ?? null)
+        setTelemetry(result.data.telemetry ?? null)
+        setClipBudget(result.data.clipEnabled ? result.data.clipBudget : null)
+        return
+      }
+      // 兼容回退：旧宿主没有 `/api/tags/analyze` 时退回原双接口。
+      const [lintRes, budgetRes] = await Promise.all([
+        alive(lintTagsRequest(payload)),
+        String(family ?? '').toLowerCase() === 'sdxl'
+          ? alive(fetchClipBudget({ text, family }))
+          : Promise.resolve(null),
+      ])
+      if (analyzeSequence.current !== id) return
+      setIntrospect(lintRes?.ok ? 'ready' : 'unavailable')
+      const next = lintRes?.ok && Array.isArray(lintRes.data?.issues) ? lintRes.data.issues : []
       setIssues(next.filter((issue) => dismissedRef.current.get(issue.id) !== text))
-    }, LINT_DEBOUNCE_MS)
+      setAnnotations([])
+      setTerms([])
+      setFixAllPatch(null)
+      setClipBudget(budgetRes?.ok && budgetRes.data?.enabled ? budgetRes.data.budget : null)
+    }, ANALYZE_DEBOUNCE_MS)
     return () => {
-      if (lintTimer.current !== null) {
-        clearTimeout(lintTimer.current)
-        lintTimer.current = null
+      if (analyzeTimer.current !== null) {
+        clearTimeout(analyzeTimer.current)
+        analyzeTimer.current = null
       }
     }
   }, [alive, family, lorasKey, mediaMode, presetId, prompt, style])
@@ -170,29 +165,77 @@ export function usePromptTags({
     }
   }, [alive])
 
-  // CLIP 75-token 预算：只有 SDXL 家族有意义；其它模型后端会返回 enabled:false。
-  React.useEffect(() => {
-    if (budgetTimer.current !== null) clearTimeout(budgetTimer.current)
-    const text = String(prompt ?? '')
-    if (!text.trim() || String(family ?? '').toLowerCase() !== 'sdxl') {
-      setClipBudget(null)
-      return undefined
-    }
-    budgetTimer.current = setTimeout(async () => {
-      budgetTimer.current = null
-      budgetSequence.current += 1
-      const id = budgetSequence.current
-      const result = await alive(fetchClipBudget({ text, family }))
-      if (!result || budgetSequence.current !== id) return
-      setClipBudget(result.ok && result.data?.enabled ? result.data.budget : null)
-    }, LINT_DEBOUNCE_MS)
-    return () => {
-      if (budgetTimer.current !== null) {
-        clearTimeout(budgetTimer.current)
-        budgetTimer.current = null
+  /** 供 CodeMirror 6 光标联想直接调用的单次异步查询源（后端选窗 + L1/L2-A/L3 + 视频词典 + LoRA 置顶）。 */
+  const fetchSuggestions = React.useCallback(
+    async (q, candidates) => {
+      const textQuery = String(q ?? '').trim()
+      const candidateList =
+        Array.isArray(candidates) && candidates.length > 0
+          ? candidates.map((item) => String(item ?? '').trim()).filter(Boolean)
+          : textQuery
+            ? [textQuery]
+            : []
+      if (candidateList.length === 0 || textQuery.length < SUGGEST_MIN_CHARS) {
+        return { items: [], matchedIndex: 0 }
       }
-    }
-  }, [alive, family, prompt])
+      const result = await alive(
+        searchTagsRequest({
+          q: textQuery,
+          candidates: candidateList.length > 1 ? candidateList : undefined,
+          limit: SUGGEST_LIMIT,
+          style,
+          presetId,
+        }),
+      )
+      if (!result) return { items: [], matchedIndex: 0 }
+      const baseItems = result.ok && Array.isArray(result.data?.items) ? result.data.items : []
+      let matchedIndex =
+        candidateList.length > 1 &&
+        Number.isInteger(result.data?.matchedIndex) &&
+        result.data.matchedIndex >= 0 &&
+        result.data.matchedIndex < candidateList.length
+          ? result.data.matchedIndex
+          : candidateList.length - 1
+      let activeQuery = candidateList[matchedIndex] ?? textQuery
+      let mergedBase = baseItems
+      if (mediaMode && mediaMode !== 'image') {
+        let videoHits = []
+        for (let i = 0; i <= matchedIndex; i += 1) {
+          const hits = searchVideoLexicon(candidateList[i], { limit: SUGGEST_LIMIT })
+          if (hits.length > 0) {
+            videoHits = hits.map((entry) => ({
+              tag: entry.tag,
+              zh: entry.zh,
+              cat: 6,
+              count: 0,
+              source: 'video',
+              badge:
+                entry.category === 'camera'
+                  ? 'Camera'
+                  : entry.category === 'motion'
+                    ? 'Motion'
+                    : 'Pacing',
+            }))
+            if (i < matchedIndex) {
+              matchedIndex = i
+              activeQuery = candidateList[i]
+            }
+            break
+          }
+        }
+        if (videoHits.length > 0) {
+          const seen = new Set(videoHits.map((item) => item.tag.toLowerCase()))
+          mergedBase = [
+            ...videoHits,
+            ...baseItems.filter((item) => !seen.has(String(item?.tag ?? '').toLowerCase())),
+          ].slice(0, SUGGEST_LIMIT)
+        }
+      }
+      const items = pinLoraSuggestions(lorasRef.current, activeQuery, mergedBase, SUGGEST_LIMIT)
+      return { items, matchedIndex }
+    },
+    [alive, mediaMode, presetId, style],
+  )
 
   function closeSuggestions() {
     setSuggestOpen(false)
@@ -218,6 +261,7 @@ export function usePromptTags({
   return {
     status,
     clipBudget,
+    telemetry,
     token,
     suggestions,
     suggestOpen,
@@ -225,7 +269,11 @@ export function usePromptTags({
     setSuggestIndex,
     closeSuggestions,
     moveSuggestion,
+    fetchSuggestions,
     issues,
+    annotations,
+    terms,
+    fixAllPatch,
     introspect,
     dismissIssues,
   }

@@ -534,3 +534,260 @@ test('POST /api/tags/semantic controls download, auto-resume, clear, and rejects
     await closeServer(host.server)
   }
 })
+
+test('POST /api/tags/analyze returns unified annotations, terms, CLIP boundaries, and fixAllPatch', async () => {
+  const longTags = Array.from({ length: 120 }, (_, i) => `tag${i}`).join(', ')
+  const prompt = `1girl，1girl, (smile:2.4), ${longTags}`
+  const res = await json(origin, ROUTES.tagsAnalyze.path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      text: prompt,
+      style: 'danbooru',
+      family: 'SDXL',
+    }),
+  })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.ok, true)
+  assert.ok(Array.isArray(res.body.issues) && res.body.issues.length >= 2)
+  assert.ok(Array.isArray(res.body.annotations) && res.body.annotations.length >= 2)
+  assert.ok(Array.isArray(res.body.terms))
+  assert.equal(res.body.clipEnabled, true)
+  assert.ok(res.body.clipBudget && Array.isArray(res.body.clipBudget.boundaries))
+  assert.ok(res.body.clipBudget.boundaries.length >= 1, '超 75 token 应返回第 75 token 字符偏移')
+  assert.ok(res.body.fixAllPatch && res.body.fixAllPatch.count >= 2)
+  assert.ok(res.body.telemetry && res.body.telemetry.engineStatus?.lexiconCount > 0)
+})
+
+test('L2-A tiered profiles, BPE tokenizer, last_token pooling + MRL truncation', async () => {
+  const {
+    SEMANTIC_PROFILES,
+    loadTokenizerFromJson,
+    poolHiddenState,
+    selectDefaultSemanticProfile,
+  } = await import('../server/prompt-engine/semantic.js')
+  assert.ok(SEMANTIC_PROFILES['qwen3-embedding-0.6b'])
+  assert.ok(SEMANTIC_PROFILES['embeddinggemma-2'])
+  assert.ok(SEMANTIC_PROFILES['multilingual-e5-base'])
+  assert.ok(SEMANTIC_PROFILES['multilingual-e5-small'])
+  assert.equal(selectDefaultSemanticProfile(8 * 1024 ** 3), 'multilingual-e5-small')
+  assert.equal(selectDefaultSemanticProfile(16 * 1024 ** 3), 'embeddinggemma-2')
+  assert.equal(selectDefaultSemanticProfile(32 * 1024 ** 3), 'qwen3-embedding-0.6b')
+
+  const bpeTok = loadTokenizerFromJson({
+    model: {
+      type: 'BPE',
+      vocab: { h: 1, i: 2, hi: 3, '<|endoftext|>': 4, '<unk>': 0 },
+      merges: [['h', 'i']],
+    },
+    pre_tokenizer: { type: 'ByteLevel' },
+  })
+  const enc = bpeTok.encode('hi')
+  assert.deepEqual(enc.inputIds, [3, 4])
+
+  // last_token pooling + MRL 裁剪（4d → 2d）
+  const hidden = new Float32Array([9, 9, 9, 9, 3, 4, 100, 100])
+  const pooled = poolHiddenState(hidden, 2, 4, [1, 1], 'last_token', 2)
+  assert.equal(pooled.length, 2)
+  assert.ok(Math.abs(pooled[0] - 0.6) < 1e-4)
+  assert.ok(Math.abs(pooled[1] - 0.8) < 1e-4)
+})
+
+test('M3 post-eval cross-attribution root causes and channel-1 clause_miss annotations', async () => {
+  const { gzipSync } = await import('node:zlib')
+  const { writeFile } = await import('node:fs/promises')
+  const { evaluatePostGeneration, readAttributionSidecar } = await import(
+    '../server/prompt-engine/post-eval.js'
+  )
+
+  const dir = await mkdtemp(join(tmpdir(), 'aigc-m3-attr-'))
+  const imgPath = join(dir, 'sample.png')
+  await writeFile(imgPath, Buffer.from('png'))
+
+  // 构造 64×64 白盒热力图：token 0 弱峰值（位置衰减），token 1 高峰值且与 token 2 高重叠（IoU > 0.5）
+  const hot = Buffer.alloc(64 * 64, 220).toString('base64')
+  const cold = Buffer.alloc(64 * 64, 10).toString('base64')
+  const sidecar = {
+    v: 1,
+    method: 'daam',
+    grid: 64,
+    width: 1024,
+    height: 1024,
+    stepsUsed: 12,
+    prompt: 'red dress, blue hat, golden necklace',
+    tokens: [
+      { text: 'red dress', from: 0, to: 9, peak: 0.9, map: hot },
+      { text: 'blue hat', from: 11, to: 19, peak: 0.85, map: hot },
+      { text: 'golden necklace', from: 21, to: 36, peak: 0.1, map: cold },
+    ],
+  }
+  await writeFile(join(dir, 'sample.attr.json.gz'), gzipSync(Buffer.from(JSON.stringify(sidecar))))
+
+  const loaded = await readAttributionSidecar(imgPath)
+  assert.equal(loaded?.method, 'daam')
+
+  const evaluated = await evaluatePostGeneration({
+    imagePath: imgPath,
+    prompt: 'red dress, blue hat, golden necklace',
+    localScorer: async () => [0.92, 0.25, 0.18],
+  })
+  assert.equal(evaluated.mode, 'local_scorer')
+  assert.equal(evaluated.clauses.length, 3)
+  assert.equal(evaluated.clauses[0].status, 'hit')
+  assert.equal(evaluated.clauses[1].cause, 'attention_competition')
+  assert.equal(evaluated.clauses[2].cause, 'clause_miss')
+  assert.equal(evaluated.annotations.length, 2)
+  assert.equal(evaluated.annotations[0].kind, 'clause_miss')
+  assert.equal(evaluated.annotations[1].fix?.label, '提权 +0.15')
+})
+
+test('M4 pre-generation risk predictor gates danbooru, enforces >=0.72 threshold, and merges into analyzeTagPrompt', async () => {
+  const { createRiskPredictor } = await import('../server/prompt-engine/risk-predictor.js')
+  const { analyzeTagPrompt } = await import('../server/prompt-engine/lexicon.js')
+  const predictor = createRiskPredictor({
+    runner: async ({ clauses }) =>
+      clauses.map((c) => (c.text.includes('seven glass spheres') ? { prob: 0.86 } : { prob: 0.35 })),
+  })
+  // danbooru 风格默认关闭自然语言风险头
+  const danbooruOut = await predictor.predict({
+    text: '1girl, seven glass spheres',
+    style: 'danbooru',
+    family: 'SDXL',
+  })
+  assert.deepEqual(danbooruOut, [])
+
+  // natural 风格高置信度风险（0.86 >= 0.72）通过 analyzeTagPrompt 合并进入通道 1
+  const analyzed = await analyzeTagPrompt(
+    {
+      text: 'a portrait of a woman, holding seven glass spheres in zero gravity',
+      style: 'natural',
+      family: 'FLUX',
+    },
+    { riskPredictor: predictor },
+  )
+  const riskAnns = analyzed.annotations.filter((a) => a.kind === 'risk' && a.source === 'pre_predict')
+  assert.equal(riskAnns.length, 1)
+  assert.ok(riskAnns[0].title.includes('seven glass spheres'))
+  assert.equal(analyzed.telemetry.engineStatus.prePredictorReady, true)
+})
+
+test('M3 output sidecar lifecycle: saveJobOutput writes .attr.json.gz and library-delete cleans it up', async () => {
+  const { existsSync } = await import('node:fs')
+  const { mkdtemp } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { gzipSync } = await import('node:zlib')
+  const { saveJobOutput } = await import('../server/output.js')
+  const { createLibraryRoutes } = await import('../server/routes/library.js')
+  const { evaluatePostGeneration, sidecarPathFor } = await import('../server/prompt-engine/post-eval.js')
+
+  const workspace = await mkdtemp(join(tmpdir(), 'aigc-m3-lifecycle-'))
+  const ctx = {
+    get(key) {
+      if (key === 'workingDirectory') return { defaultDirectory: workspace }
+      return null
+    },
+  }
+  const sidecarJson = JSON.stringify({
+    v: 1,
+    method: 'daam',
+    grid: 64,
+    width: 512,
+    height: 512,
+    stepsUsed: 4,
+    prompt: '1girl, blue sky',
+    tokens: [
+      { text: '1girl', from: 0, to: 5, peak: 0.88, map: Buffer.alloc(64 * 64, 180).toString('base64') },
+      { text: 'blue sky', from: 7, to: 15, peak: 0.2, map: Buffer.alloc(64 * 64, 20).toString('base64') },
+    ],
+  })
+  const attrGzB64 = gzipSync(Buffer.from(sidecarJson)).toString('base64')
+  const pngB64 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=',
+    'base64',
+  ).toString('base64')
+
+  const saved = await saveJobOutput(
+    ctx,
+    {
+      id: 'job-attr-1',
+      presetId: 'realvisxl-lightning',
+      createdAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      params: { prompt: '1girl, blue sky', negativePrompt: '', width: 512, height: 512, steps: 4, cfg: 1, seed: 42 },
+    },
+    [{ name: '01', seed: 42, width: 512, height: 512, image_b64: pngB64, attribution_gz_b64: attrGzB64 }],
+  )
+  const relPath = saved.images[0].path
+  const absImage = join(workspace, relPath)
+  const absSidecar = sidecarPathFor(absImage)
+  assert.equal(existsSync(absImage), true)
+  assert.equal(existsSync(absSidecar), true)
+
+  // 去外部 VLM 后：无 localScorer 时直接走 whitebox_only 路径
+  const wbEval = await evaluatePostGeneration({ imagePath: absImage, prompt: '1girl, blue sky' })
+  assert.equal(wbEval.mode, 'whitebox_only')
+
+  // 通过 library-delete 删除作品时，同 stem 的 .attr.json.gz 同步清理
+  const deleteRoute = createLibraryRoutes({ ctx, log: { debug() {}, warn() {}, info() {} } }).find(
+    (r) => r.name === 'library-delete',
+  )
+  const { Readable } = await import('node:stream')
+  const reqBody = JSON.stringify({ paths: [relPath] })
+  const fakeReq = Object.assign(Readable.from([Buffer.from(reqBody)]), {
+    headers: { 'content-type': 'application/json' },
+  })
+  let statusCode = 0
+  let resBody = ''
+  const fakeRes = {
+    writeHead(code) {
+      statusCode = code
+    },
+    end(chunk) {
+      resBody = String(chunk ?? '')
+    },
+  }
+  await deleteRoute.handler(fakeReq, fakeRes)
+  assert.equal(statusCode, 200)
+  assert.equal(JSON.parse(resBody).ok, true)
+  assert.equal(existsSync(absImage), false)
+  assert.equal(existsSync(absSidecar), false)
+})
+
+test('GET /api/tags/search resolves multi-window candidates in one request with at most one semantic call', async () => {
+  let semanticCalls = 0
+  const spyEngine = {
+    status: () => ({ ready: true, hasLocalAssets: true }),
+    search: async () => {
+      semanticCalls += 1
+      return []
+    },
+  }
+  const host = await startHost(createTagRoutes({ log: noopLog, modelsDir, semanticEngine: spyEngine }))
+  try {
+    // 窗口 0 无 L1 命中，窗口 1 (`rim light`) 精确命中，后端应直接选中窗口 1 且不浪费语义推理。
+    const params = new URLSearchParams({ limit: '6', style: 'natural' })
+    params.append('q', 'totallyunknown rim light')
+    params.append('q', 'rim light')
+    params.append('q', 'light')
+    const hit = await json(host.origin, `${ROUTES.tagsSearch.path}?${params.toString()}`)
+    assert.equal(hit.status, 200)
+    assert.equal(hit.body.ok, true)
+    assert.equal(hit.body.matchedIndex, 1)
+    assert.equal(hit.body.matchedQuery, 'rim light')
+    assert.ok(hit.body.items.some((item) => item.tag === 'rim_light'))
+    assert.ok(semanticCalls <= 1)
+
+    // 全部窗口均无 L1 命中时，至多对一个候选窗口执行 1 次语义推理。
+    semanticCalls = 0
+    const missParams = new URLSearchParams({ limit: '6', style: 'natural' })
+    missParams.append('q', '不存在的长短语测试甲')
+    missParams.append('q', '不存在的短语乙')
+    const miss = await json(host.origin, `${ROUTES.tagsSearch.path}?${missParams.toString()}`)
+    assert.equal(miss.status, 200)
+    assert.equal(miss.body.ok, true)
+    assert.equal(semanticCalls, 1)
+  } finally {
+    await closeServer(host.server)
+  }
+})

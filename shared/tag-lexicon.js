@@ -39,6 +39,7 @@ const MATCH_WEIGHT = Object.freeze({
   prefix: 0.78,
   zhPrefix: 0.74,
   pinyin: 0.7,
+  multiWord: 0.72,
   contains: 0.55,
   zhContains: 0.5,
   aliasPrefix: 0.62,
@@ -53,6 +54,7 @@ const MATCH_NAMES = [
   'prefix',
   'zhPrefix',
   'pinyin',
+  'multiWord',
   'contains',
   'zhContains',
   'aliasPrefix',
@@ -637,6 +639,97 @@ export function createTagIndex(input = {}) {
             for (let j = 0; j < lStop; j += 1) addId(list[j] >>> 1, MATCH_CODE.wordPrefix)
           }
         }
+        // 多词英文交集召回：支持乱序（如 `hair long`）、中间跳词（如 `shallow field`）及尾词前缀（如 `black panty`）
+        if (key.includes('_')) {
+          const parts = key.split('_').filter(Boolean)
+          if (parts.length >= 2 && parts.length <= 6) {
+            const matchesAllParts = (tagStr) => {
+              const tagWords = tagStr.split('_')
+              for (let p = 0; p < parts.length; p += 1) {
+                const part = parts[p]
+                const allowPrefix = p === parts.length - 1 || part.length >= 2
+                let matched = false
+                for (let w = 0; w < tagWords.length; w += 1) {
+                  const word = tagWords[w]
+                  if (word === part || (allowPrefix && word.startsWith(part))) {
+                    matched = true
+                    break
+                  }
+                }
+                if (!matched) return false
+              }
+              return true
+            }
+
+            let seedPacked = null
+            for (let p = 0; p < parts.length; p += 1) {
+              const part = parts[p]
+              if (part.length < 3) continue
+              const bucket = byWord.get(part)
+              if (bucket && (!seedPacked || bucket.length < seedPacked.length)) {
+                seedPacked = bucket
+              }
+            }
+
+            let seedIds = null
+            const collectPrefixSeed = (part, cap) => {
+              const [wStart, wEnd] = rangeOf(sortedWords, part)
+              if (wStart >= wEnd) return null
+              const collected = []
+              const wStop = Math.min(wEnd, wStart + 120)
+              for (let i = wStart; i < wStop && collected.length < cap; i += 1) {
+                const list = byWord.get(sortedWords[i])
+                if (!list) continue
+                const lStop = Math.min(list.length, 16)
+                for (let j = 0; j < lStop && collected.length < cap; j += 1) {
+                  collected.push(list[j] >>> 1)
+                }
+              }
+              return collected.length > 0 ? collected : null
+            }
+
+            const lastPart = parts[parts.length - 1]
+            if (lastPart.length >= 3 && !byWord.has(lastPart)) {
+              const lastSeed = collectPrefixSeed(lastPart, 256)
+              if (lastSeed && (!seedPacked || lastSeed.length < seedPacked.length)) {
+                seedIds = lastSeed
+              }
+            }
+            if (!seedIds && !seedPacked) {
+              let longest = ''
+              for (let p = 0; p < parts.length; p += 1) {
+                if (parts[p].length > longest.length) longest = parts[p]
+              }
+              if (longest.length >= 2) {
+                seedIds = collectPrefixSeed(longest, 512)
+              }
+            }
+
+            let addedMulti = 0
+            if (seedIds) {
+              for (let i = 0; i < seedIds.length; i += 1) {
+                const id = seedIds[i]
+                if (visitedStamp[id] === stamp) continue
+                if (matchesAllParts(tags[id])) {
+                  addId(id, MATCH_CODE.multiWord)
+                  addedMulti += 1
+                  if (addedMulti >= 64) break
+                }
+              }
+            } else if (seedPacked) {
+              const stop = Math.min(seedPacked.length, 1024)
+              for (let i = 0; i < stop; i += 1) {
+                const id = seedPacked[i] >>> 1
+                if (visitedStamp[id] === stamp) continue
+                if (matchesAllParts(tags[id])) {
+                  addId(id, MATCH_CODE.multiWord)
+                  addedMulti += 1
+                  if (addedMulti >= 64) break
+                }
+              }
+            }
+          }
+        }
         // 子串兜底：走 3-gram 最短倒排桶（桶内已按热度降序），消灭全表 3000 次 .includes()
         if (hitCount === 0) {
           const triMap = ensureEnTrigrams()
@@ -703,6 +796,73 @@ export function createTagIndex(input = {}) {
               addId(id, MATCH_CODE.zhContains)
               added += 1
               if (added >= 64) break
+            }
+          }
+        }
+      }
+      // 中文空格多词交集召回（如 `黑色 连裤袜`、`黑丝 袜`）
+      if (/\s/.test(raw)) {
+        const zhParts = raw.split(/\s+/).filter(Boolean)
+        if (zhParts.length >= 2 && zhParts.length <= 5) {
+          let shortest = null
+          for (let p = 0; p < zhParts.length; p += 1) {
+            const part = zhParts[p]
+            let candidate = null
+            if (part.length >= 2) {
+              for (let i = 0; i < part.length - 1; i += 1) {
+                const bucket = zhBigrams.get(part.slice(i, i + 2))
+                if (!bucket) {
+                  candidate = null
+                  break
+                }
+                if (!candidate || bucket.length < candidate.length) candidate = bucket
+              }
+            } else {
+              const [pStart, pEnd] = rangeOf(sortedZhKeys, part)
+              if (pStart < pEnd) {
+                const collected = []
+                const pStop = Math.min(pEnd, pStart + 80)
+                for (let i = pStart; i < pStop && collected.length < 256; i += 1) {
+                  const list = byZh.get(sortedZhKeys[i])
+                  if (!list) continue
+                  for (let j = 0; j < list.length && collected.length < 256; j += 1) {
+                    collected.push(list[j])
+                  }
+                }
+                if (collected.length > 0) candidate = collected
+              }
+            }
+            if (candidate && (!shortest || candidate.length < shortest.length)) {
+              shortest = candidate
+            }
+          }
+          if (shortest) {
+            let added = 0
+            const stop = Math.min(shortest.length, 1024)
+            for (let i = 0; i < stop; i += 1) {
+              const id = shortest[i]
+              if (visitedStamp[id] === stamp) continue
+              const zhList = entries[id].zh
+              let allMatched = true
+              for (let p = 0; p < zhParts.length; p += 1) {
+                const part = zhParts[p]
+                let found = false
+                for (let z = 0; z < zhList.length; z += 1) {
+                  if (zhList[z].includes(part)) {
+                    found = true
+                    break
+                  }
+                }
+                if (!found) {
+                  allMatched = false
+                  break
+                }
+              }
+              if (allMatched) {
+                addId(id, MATCH_CODE.zhContains)
+                added += 1
+                if (added >= 64) break
+              }
             }
           }
         }

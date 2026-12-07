@@ -1368,18 +1368,19 @@ SVG 矢量副本、`atlas.json` 等），并通过 `sourceImage` / `rootImage` �
 #### `GET /api/tags/search`
 
 L1 标签联想：在随包内置的双语词库（30,199 条 Danbooru Top-30k + 摄影 / 运镜锚点）里按
-「中文 / 拼音 / 英文前缀 / 词中命中」检索标准标签。纯内存、0 网络、0 显存，首次调用懒加载并常驻。
+「中文 / 拼音 / 英文前缀 / 词中命中 / 多词交集」检索标准标签。纯内存、0 网络、0 显存，首次调用懒加载并常驻。
 
 - **查询参数**（均可选）：
-  - `q`：正在输入的片段；空串直接返回空数组
+  - `q`：正在输入的片段；支持重复传多个 `q`（上限 6 个，按从长到短的滑动窗口排序，供 `natural` 模式单次请求完成多词选窗）；空串直接返回空数组
   - `limit`：候选条数，默认 `12`，钳制到 `1..50`
   - `style`：当前模型口径，`danbooru`（抬高词频）/ `natural`（抬高摄影词、压低元标签）；其它值按不限口径处理
   - `presetId`：当前预设 id。传入时把该模型的「专属词」并入候选（见下）
-- **响应**：`{ "ok": true, "items": TagSuggestion[] }`
+- **响应**：`{ "ok": true, "items": TagSuggestion[], "matchedIndex": number, "matchedQuery": string }`
+  - 多窗口查询时，宿主先在内存中用 L1 + 模型专属词从长到短选出首个命中的窗口（全未命中则取首个适合语义检索的窗口），再至多对该单一窗口执行 1 次 L2-A 语义推理，通过 `matchedIndex` / `matchedQuery` 告知前端应替换的窗口。
 
 每条 `TagSuggestion`：`tag`（规范下划线词）、`zh`（中文译名数组，最多 3 个）、`cat`（0 通用 / 1 画师 /
 3 作品 / 4 角色 / 5 元标签 / 6 摄影 / 7 运镜）、`count`（Danbooru 图片数，摄影词为 0）、
-`match`（`exact` / `zhExact` / `alias` / `prefix` / `zhPrefix` / `pinyin` / `word` / `contains` 等）、
+`match`（`exact` / `zhExact` / `alias` / `prefix` / `zhPrefix` / `pinyin` / `multiWord` / `word` / `contains` 等）、
 `score`、`affinity`（模型亲和度，未接入 L3 时为 0）、`weak`（是否在当前模型上响应很弱）、
 `source`（`lora` / `semantic` / `model`，普通词库命中时为 `undefined`）。
 

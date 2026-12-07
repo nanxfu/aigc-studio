@@ -12,12 +12,14 @@ import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { clipBudgetOf, encodeClip, loadClipBpe } from '../../shared/clip-tokens.js'
-import { lintPrompt } from '../../shared/prompt-linter.js'
-import { createTagIndex, normalizeTagKey } from '../../shared/tag-lexicon.js'
+import { clipBudgetOf, encodeClipWithBoundaries, loadClipBpe } from '../../shared/clip-tokens.js'
+import { applyAllLintFixes, lintPrompt, splitPromptSegments } from '../../shared/prompt-linter.js'
+import { issuesToAnnotations, normalizePromptTelemetry } from '../../shared/prompt-protocol.js'
+import { createTagIndex, isCjkText, normalizeTagKey } from '../../shared/tag-lexicon.js'
 import { fuseHybridResults, shouldTriggerSemantic } from '../../shared/tag-semantic.js'
 import { createLogger } from '../log.js'
 import { affinityPresets, readAffinity, readSpecTriggers } from './affinity.js'
+import { getRiskPredictor } from './risk-predictor.js'
 import { getSemanticEngine } from './semantic.js'
 
 const log = createLogger({ scope: 'prompt-engine' })
@@ -118,8 +120,8 @@ export function clipBudgetFor(input = {}) {
   const bpeData = loadClipTokens()
   if (!bpeData) return { enabled: false, budget: null }
   const text = typeof input.text === 'string' ? input.text : ''
-  const ids = encodeClip(bpeData, text)
-  return { enabled: true, budget: clipBudgetOf(ids.length) }
+  const { ids, boundaries } = encodeClipWithBoundaries(bpeData, text)
+  return { enabled: true, budget: clipBudgetOf(ids.length, { boundaries }) }
 }
 
 /**
@@ -198,8 +200,36 @@ export function modelTagSuggestions({ q, affinity, spec, lexiconIndex, limit = M
 }
 
 export async function searchTags(query = {}, deps = {}) {
+  const { items } = await searchTagCandidates(
+    {
+      ...query,
+      candidates: [typeof query.q === 'string' ? query.q : ''],
+    },
+    deps,
+  )
+  return items
+}
+
+/**
+ * 多窗口单次联想：前端 `natural` 模式可把 2~4 个滑动窗口在一次请求里发来，
+ * 宿主先用亚毫秒纯内存 L1 + 模型专属词从长到短选出最佳窗口，再至多执行 1 次 L2-A 语义推理，
+ * 避免多词打字时把 ONNX 串行推理队列撑爆。
+ *
+ * @param {{
+ *   q?: string,
+ *   candidates?: string[],
+ *   limit?: number,
+ *   style?: string,
+ *   presetId?: string,
+ * }} query
+ * @returns {Promise<{ items: Array<object>, matchedIndex: number, matchedQuery: string }>}
+ */
+export async function searchTagCandidates(query = {}, deps = {}) {
   const { index, rows, lexiconHash } = await loadLexicon()
-  const text = typeof query.q === 'string' ? query.q : ''
+  const rawList =
+    Array.isArray(query.candidates) && query.candidates.length > 0
+      ? query.candidates.slice(0, 6).map((item) => (typeof item === 'string' ? item.slice(0, 120) : ''))
+      : [typeof query.q === 'string' ? query.q.slice(0, 120) : '']
   const limit = Number.isFinite(query.limit) ? query.limit : 12
   const style = query.style === 'danbooru' || query.style === 'natural' ? query.style : ''
   // L3 亲和度按当前预设注入：切模型即换排序，不需要重建索引。
@@ -207,20 +237,35 @@ export async function searchTags(query = {}, deps = {}) {
     typeof query.presetId === 'string'
       ? readAffinity(query.presetId, { modelsDir: deps.modelsDir })
       : null
-  const lexicalItems = index.search(text, { limit, style, affinity })
-  // 模型专属词直出：查询为空时也给官方触发词留位置，方便用户先看到激活 token。
   const spec =
     typeof query.presetId === 'string'
       ? readSpecTriggers(query.presetId, { modelsDir: deps.modelsDir })
       : null
-  const modelItems = modelTagSuggestions({
-    q: text,
-    affinity,
-    spec,
-    lexiconIndex: index,
-    limit: MAX_MODEL_TAGS,
+
+  // 1) 内存级 L1 + 模型专属词遍历：从最长窗口到最短窗口，优先采用首个有字面/专属命中的窗口。
+  const evaluations = rawList.map((text, idx) => {
+    const lexicalItems = index.search(text, { limit, style, affinity })
+    const modelItems = modelTagSuggestions({
+      q: text,
+      affinity,
+      spec,
+      lexiconIndex: index,
+      limit: MAX_MODEL_TAGS,
+    })
+    return { idx, text, lexicalItems, modelItems }
   })
-  const withModelTags = (items) => {
+
+  let chosen =
+    evaluations.find((ev) => ev.lexicalItems.length > 0 || ev.modelItems.length > 0) ??
+    evaluations.find((ev) => shouldTriggerSemantic(ev.text, ev.lexicalItems)) ??
+    evaluations[evaluations.length - 1] ?? {
+      idx: 0,
+      text: '',
+      lexicalItems: [],
+      modelItems: [],
+    }
+
+  const withModelTags = (items, modelItems) => {
     if (modelItems.length === 0) return items
     const seen = new Set(modelItems.map((item) => item.tag.toLowerCase()))
     const merged = [...modelItems]
@@ -231,37 +276,48 @@ export async function searchTags(query = {}, deps = {}) {
     }
     return merged.slice(0, Math.max(limit, MAX_MODEL_TAGS))
   }
-  // L2-A 混合召回：仅在语义引擎就绪且查询偏自然语言/中文或字面命中稀少时触发；
+
+  // 2) L2-A 混合召回：只对最终选中的单一窗口最多执行 1 次 ONNX 推理；
   // 任一环节异常（坏文件 / WASM 异常）静默降级至 L1+L3，绝不返回 500。
   const semanticEngine = deps.semanticEngine || getSemanticEngine()
   if (
     semanticEngine &&
     (semanticEngine.status().ready || semanticEngine.status().hasLocalAssets) &&
-    shouldTriggerSemantic(text, lexicalItems)
+    shouldTriggerSemantic(chosen.text, chosen.lexicalItems)
   ) {
     try {
-      const semanticHits = await semanticEngine.search(text, {
+      const semanticHits = await semanticEngine.search(chosen.text, {
         limit: Math.max(limit * 2, 24),
         expectedHash: lexiconHash,
         expectedCount: rows.length,
       })
       if (semanticHits.length > 0) {
-        return withModelTags(
-          fuseHybridResults({
-            lexicalItems,
-            semanticHits,
-            rows,
-            affinity,
-            limit,
-            style,
-          }),
-        )
+        return {
+          items: withModelTags(
+            fuseHybridResults({
+              lexicalItems: chosen.lexicalItems,
+              semanticHits,
+              rows,
+              affinity,
+              limit,
+              style,
+            }),
+            chosen.modelItems,
+          ),
+          matchedIndex: chosen.idx,
+          matchedQuery: chosen.text,
+        }
       }
     } catch (error) {
       log.warn(`semantic_search_fallback error=${error?.message ?? error}`)
     }
   }
-  return withModelTags(lexicalItems)
+
+  return {
+    items: withModelTags(chosen.lexicalItems, chosen.modelItems),
+    matchedIndex: chosen.idx,
+    matchedQuery: chosen.text,
+  }
 }
 
 /**
@@ -292,6 +348,133 @@ export async function lintTagPrompt(input = {}, deps = {}) {
     lexicon: { lookup: index.lookup, search: index.search, describe: index.describe },
     clipTokens: clip.enabled && clip.budget ? clip.budget.count : null,
   })
+}
+
+/** 提取提示词中已识别的英文词及其双语释义/亲和度，供编辑器 hoverTooltip 原位展示。 */
+function collectPromptTerms(text, index, affinity) {
+  const value = String(text ?? '')
+  if (!value.trim() || !index || typeof index.lookup !== 'function') return []
+  const strong =
+    affinity && affinity.strong && typeof affinity.strong === 'object' ? affinity.strong : {}
+  const weakSet = new Set(
+    affinity && Array.isArray(affinity.weak)
+      ? affinity.weak.map((v) => normalizeTagKey(v)).filter(Boolean)
+      : [],
+  )
+  const segments = splitPromptSegments(value)
+  const terms = []
+  for (const segment of segments) {
+    const raw = segment.text
+    const lead = raw.length - raw.trimStart().length
+    const trail = raw.length - raw.trimEnd().length
+    const from = segment.start + lead
+    const to = Math.max(from, segment.end - trail)
+    if (to <= from) continue
+    const core = raw
+      .replace(/[()[\]{}]/g, ' ')
+      .replace(/:\s*-?\d+(?:\.\d+)?/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!core || isCjkText(core)) continue
+    const key = normalizeTagKey(core)
+    if (!key) continue
+    const found = index.lookup(key)
+    const entry = found?.entry ?? null
+    const weak = weakSet.has(key)
+    const hit = Number(strong[key])
+    const score = Number.isFinite(hit) ? Math.min(1, Math.max(0, hit)) : weak ? 0.2 : undefined
+    if (!entry && score === undefined) continue
+    terms.push({
+      from,
+      to,
+      tag: entry ? entry.tag : key,
+      zh: entry && Array.isArray(entry.zh) && entry.zh[0] ? entry.zh[0] : undefined,
+      cat: entry ? entry.cat : undefined,
+      ...(score !== undefined ? { score } : {}),
+      ...(weak ? { weak: true } : {}),
+    })
+  }
+  return terms
+}
+
+/**
+ * 聚合分析端点实现（`POST /api/tags/analyze`）：
+ * 一次返回 `issues` + `annotations`（通道 1）+ `terms`（悬停双语释义）+ `clipBudget`（含分块偏移）+
+ * `fixAllPatch` + `telemetry`（通道 3），减少前端打字期往返。
+ */
+export async function analyzeTagPrompt(input = {}, deps = {}) {
+  const { index } = await loadLexicon()
+  const text = typeof input.text === 'string' ? input.text : ''
+  const style = input.style === 'danbooru' || input.style === 'natural' ? input.style : ''
+  const clip = clipBudgetFor({ text, family: input.family })
+  const affinity =
+    input.affinity && typeof input.affinity === 'object'
+      ? input.affinity
+      : typeof input.presetId === 'string'
+        ? readAffinity(input.presetId, { modelsDir: deps.modelsDir })
+        : null
+  const issues = lintPrompt({
+    text,
+    style,
+    mediaMode: input.mediaMode,
+    activeLoras: input.activeLoras,
+    affinity,
+    lexicon: { lookup: index.lookup, search: index.search, describe: index.describe },
+    clipTokens: clip.enabled && clip.budget ? clip.budget.count : null,
+  })
+  const separator = style === 'natural' ? '. ' : ', '
+  const lintAnnotations = issuesToAnnotations(text, issues, {
+    describe: (tag) => index.describe(tag),
+    separator,
+  })
+  const riskPredictor = deps.riskPredictor || getRiskPredictor()
+  const riskAnnotations = riskPredictor
+    ? await riskPredictor
+        .predict({ text, style, family: input.family })
+        .catch(() => [])
+    : []
+  const annotations =
+    riskAnnotations.length > 0
+      ? [...lintAnnotations, ...riskAnnotations].sort((a, b) => a.from - b.from || a.to - b.to)
+      : lintAnnotations
+  const terms = collectPromptTerms(text, index, affinity)
+  const fixAllResult = applyAllLintFixes(text, issues, { separator })
+  const fixAllPatch =
+    fixAllResult.count >= 2 && fixAllResult.text !== text
+      ? { text: fixAllResult.text, count: fixAllResult.count }
+      : null
+  const semanticEngine = deps.semanticEngine || getSemanticEngine()
+  const semantic = semanticEngine ? semanticEngine.status() : null
+  const semanticState = semantic?.ready
+    ? 'ready'
+    : semantic?.state === 'downloading'
+      ? 'downloading'
+      : semantic?.state === 'paused'
+        ? 'paused'
+        : semantic?.state === 'error'
+          ? 'error'
+          : 'idle'
+  const telemetry = normalizePromptTelemetry({
+    promptStyle: style || 'danbooru',
+    clipBudget: clip.enabled ? clip.budget : null,
+    engineStatus: {
+      lexiconCount: index.size,
+      semanticState,
+      semanticProfile: semantic?.profile,
+      semanticProgress: semantic?.progress,
+      hasAffinity: Boolean(affinity),
+      prePredictorReady: Boolean(riskPredictor?.status?.().ready),
+    },
+  })
+  return {
+    issues,
+    annotations,
+    terms,
+    clipEnabled: clip.enabled,
+    clipBudget: clip.enabled ? clip.budget : null,
+    fixAllPatch,
+    telemetry,
+  }
 }
 
 /** 悬浮释义：`/api/tags/search` 之外的轻量入口（供胶囊 tooltip 批量问）。 */

@@ -8,8 +8,14 @@
 import { ROUTES } from '../../shared/contract.js'
 import { sendJson } from '../http.js'
 import { readAffinity as readPresetAffinity } from '../prompt-engine/affinity.js'
-import { clipBudgetFor, lexiconStatus, lintTagPrompt, searchTags } from '../prompt-engine/lexicon.js'
-import { getSemanticEngine } from '../prompt-engine/semantic.js'
+import {
+  analyzeTagPrompt,
+  clipBudgetFor,
+  lexiconStatus,
+  lintTagPrompt,
+  searchTagCandidates,
+} from '../prompt-engine/lexicon.js'
+import { getSemanticEngine, selectSemanticProfile } from '../prompt-engine/semantic.js'
 import { parseQuery, readBodyOr, toInt } from '../route-kit.js'
 
 /** 读取 `activeLoras`：只保留渲染层需要的字段，非法项直接丢弃。 */
@@ -68,16 +74,24 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
       method: ROUTES.tagsSearch.method,
       async handler(req, res) {
         const query = parseQuery(req, log)
-        const items = await searchTags(
+        const allQ = query.getAll('q')
+        const candidates = allQ.length > 0 ? allQ.slice(0, 6) : ['']
+        const result = await searchTagCandidates(
           {
-            q: query.get('q') ?? '',
+            q: candidates[0] ?? '',
+            candidates,
             limit: toInt(query.get('limit'), 12, 1, 50),
             style: query.get('style') ?? '',
             presetId: query.get('presetId') ?? '',
           },
           deps,
         )
-        sendJson(res, 200, { ok: true, items })
+        sendJson(res, 200, {
+          ok: true,
+          items: result.items,
+          matchedIndex: result.matchedIndex,
+          matchedQuery: result.matchedQuery,
+        })
       },
     },
     {
@@ -99,6 +113,27 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
           deps,
         )
         sendJson(res, 200, { ok: true, issues })
+      },
+    },
+    {
+      name: 'tags-analyze',
+      path: ROUTES.tagsAnalyze.path,
+      method: ROUTES.tagsAnalyze.method,
+      async handler(req, res) {
+        const body = await readBodyOr(req, {}, log)
+        const result = await analyzeTagPrompt(
+          {
+            text: typeof body?.text === 'string' ? body.text.slice(0, 16000) : '',
+            style: typeof body?.style === 'string' ? body.style : '',
+            mediaMode: typeof body?.mediaMode === 'string' ? body.mediaMode : '',
+            family: typeof body?.family === 'string' ? body.family : '',
+            presetId: typeof body?.presetId === 'string' ? body.presetId : '',
+            activeLoras: readLoras(body?.activeLoras),
+            affinity: readAffinity(body?.affinity),
+          },
+          deps,
+        )
+        sendJson(res, 200, { ok: true, ...result })
       },
     },
     {
@@ -145,8 +180,20 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
       async handler(req, res) {
         const body = await readBodyOr(req, {}, log)
         const action = typeof body?.action === 'string' ? body.action.trim() : 'status'
-        const engine = deps.semanticEngine || getSemanticEngine()
-        if (action === 'download') {
+        let engine = deps.semanticEngine || getSemanticEngine()
+        if (action === 'select') {
+          const profileId = typeof body?.profile === 'string' ? body.profile.trim() : ''
+          if (deps.semanticEngine) {
+            sendJson(res, 200, { ok: true, semantic: engine.status() })
+            return
+          }
+          const switched = await selectSemanticProfile(profileId)
+          if (!switched) {
+            sendJson(res, 400, { ok: false, error: 'unknown_profile' })
+            return
+          }
+          engine = switched
+        } else if (action === 'download') {
           void engine.startBackgroundDownload().catch(() => {})
         } else if (action === 'pause') {
           engine.pause('manual_pause')

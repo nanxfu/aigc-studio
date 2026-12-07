@@ -13,6 +13,7 @@ import {
 import {
   applyTagInsert,
   caretToken,
+  caretTokenCandidates,
   nextSuggestionIndex,
   promptTagTokens,
 } from '../logic/promptTags.js'
@@ -57,6 +58,24 @@ describe('promptTags pure logic', () => {
     const caret = 'a woman in a 逆光'.length
     const token = caretToken(text, caret, { style: 'natural' })
     expect(token).toMatchObject({ query: '逆光', natural: true })
+  })
+
+  it('builds sliding multi-word candidates in natural mode while respecting script and stopword boundaries', () => {
+    const enText = 'a woman in a shallow depth of f'
+    const enCands = caretTokenCandidates(enText, enText.length, { style: 'natural' })
+    expect(enCands.map((c) => c.query)).toEqual(['shallow depth of f', 'depth of f', 'of f', 'f'])
+
+    const mixedText = 'a woman in a 逆光'
+    const mixedCands = caretTokenCandidates(mixedText, mixedText.length, { style: 'natural' })
+    expect(mixedCands.map((c) => c.query)).toEqual(['逆光'])
+
+    const zhText = 'a woman, 黑色 连裤袜'
+    const zhCands = caretTokenCandidates(zhText, zhText.length, { style: 'natural' })
+    expect(zhCands.map((c) => c.query)).toEqual(['黑色 连裤袜', '连裤袜'])
+
+    const stopwordText = 'a woman with a rim light'
+    const stopCands = caretTokenCandidates(stopwordText, stopwordText.length, { style: 'natural' })
+    expect(stopCands.map((c) => c.query)).toEqual(['with a rim light', 'rim light', 'light'])
   })
 
   it('inserts danbooru tag with trailing comma and keeps spacing tidy', () => {
@@ -107,6 +126,14 @@ describe('tag-lexicon and prompt-linter integration', () => {
     expect(index.search('黑丝', { limit: 3 })[0]?.tag).toBe('black_pantyhose')
     expect(index.search('hs', { limit: 3 })[0]?.tag).toBe('black_pantyhose')
     expect(index.search('sailor_uniform', { limit: 3 })[0]?.tag).toBe('serafuku')
+  })
+
+  it('resolves multi-word English (reordered, gapped, prefix tail) and multi-word Chinese queries', () => {
+    expect(index.search('light rim', { limit: 3 })[0]?.tag).toBe('rim_light')
+    expect(index.search('shallow field', { limit: 3 })[0]?.tag).toBe('shallow_depth_of_field')
+    expect(index.search('black panty', { limit: 3 })[0]?.tag).toBe('black_pantyhose')
+    expect(index.search('黑色 连裤袜', { limit: 3 })[0]?.tag).toBe('black_pantyhose')
+    expect(index.search('黑丝 袜', { limit: 3 })[0]?.tag).toBe('black_pantyhose')
   })
 
   it('applies per-query L3 affinity overrides without rebuilding index', () => {

@@ -35,7 +35,7 @@
 | 交付 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | 句内扫描 | `shared/prompt-linter.js` | `scanSentencePhrases()` 对 3 词以上片段做 1~4 词最长匹配、跳过已占用区间；诊断带 `phrase` / `span`，可一键换成规范短语 |
-| 词边界联想 | `web/logic/promptTags.js` | `caretToken(…, { style: 'natural' })` 按空白 / 标点取词，句中插入不强制补逗号 |
+| 词边界与多词联想 | `web/logic/promptTags.js` + `shared/tag-lexicon.js` | `caretTokenCandidates(…, { style: 'natural' })` 回溯 1~4 词窗口单次请求后端选窗（至多 1 次 L2-A 语义推理）；L1 支持中英文多词乱序/跳词/尾词前缀交集召回，句中插入按命中窗口替换且不强制补逗号 |
 | CLIP 预算 | `shared/clip-tokens.js` + `shared/data/clip-bpe.json` | 官方 CLIP BPE（49,408 token / gzip 398 KB），与 Python `CLIPTokenizer` **11 条基准逐 id 对齐**，单次 < 1ms |
 | 预算接口 | `POST /api/tags/budget` | 仅 `family === 'sdxl'` 返回 `{ chunkSize: 75, chunks, overflow, tone }`；FLUX / Qwen 静默 |
 | 预算 UI | `web/studio/rail/PromptSection.jsx` | 底栏 `内容 token / 75 · 第 N 块`，超 2 块转暖色；质检器给 `clip.chunk_overflow`（info，不阻塞） |
@@ -226,9 +226,10 @@ L1/L3 现有链路以**逗号切分后的整段精确查表**为核心，对纯 
    - 当 `style === 'natural'` 且某个逗号片段词数 `>= 3` 时，不再只用整段 `term.key` 查表，而是对片段运行 **1~4 词滑动窗口（最长匹配优先，跳过已占用区间）**，匹配 L3 `affinity.strong` / `affinity.weak` 与词库摄影/光影锚点。
    - 诊断项附带短语原文与区间信息（`span: { start, end }`、`phrase`），前端可在长句下方直接展示「句内命中的强响应锚点（如 `35mm film`、`shallow depth of field`）」与「弱响应词提醒」，让 L3 在自然语言句子里同样可用。
    - `model.style_mismatch` 仅在短标签（`<= 2` 词）数量 `>= 8`、占比 `>= 70%` 且不存在 `>= 6` 词的自然语言从句时触发，避免误伤 SDXL 写实混合写法。
-2. **自然语言光标词边界联想（`web/logic/promptTags.js`）**：
-   - `caretToken` 在 `style === 'natural'` 下支持识别当前光标所在的**词/连续中文片段**（以空白、逗号、句号为边界），避免写英文句子中途无法触发中文/摄影词联想；
-   - `applyTagInsert` 在句中插入自然短语时，仅在处于标签列表末尾时自动补 `, `，句中插入保留空格衔接，不强行切断句子。
+2. **自然语言光标多词滑动窗口联想（`web/logic/promptTags.js` + `server/prompt-engine/lexicon.js`）**：
+   - `caretToken` 在 `style === 'natural'` 下识别当前光标所在的词/连续中文片段，`caretTokenCandidates` 进一步向前回溯最多 4 个同语种词（遇标点、中英切换即停，跳过常见英文虚词开头）生成从长到短的候选窗口；
+   - 前端将多窗口通过重复 `q` 参数在单次 `GET /api/tags/search` 中发给宿主，宿主先在内存中用 L1（含中英文多词交集）与模型专属词选出最长命中窗口，再至多执行 1 次 L2-A 语义推理并返回 `matchedIndex`；
+   - `applyTagInsert` 按实际命中的多词窗口整体替换，句中插入保留空格衔接、仅句末补 `, `。
 
 ### 6.2 Layer B（必做 · 纯前端零显存）：SDXL CLIP 75-Token 分块与位置衰减感知
 

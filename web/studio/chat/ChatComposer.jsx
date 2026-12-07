@@ -11,9 +11,11 @@
 import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
+import { searchTagsRequest } from '../../api/resources.js'
 import { referenceListOf, referenceMaxCount } from '../../logic/reference.js'
 import { filesOf, hasFilePayload, hasWorkDragPayload, workDragPathOf } from '../drag.js'
-import { CHAT_REF_ACCEPT, ChatReferenceBar } from '../ChatReferenceBar.jsx'
+import { ChatReferenceBar, CHAT_REF_ACCEPT } from '../ChatReferenceBar.jsx'
+import { PromptEditor } from '../editor/PromptEditor.jsx'
 import { Icon } from '../icons.jsx'
 import { chatSendRef } from '../studioDomRefs.js'
 
@@ -204,23 +206,25 @@ export function ChatComposer(props) {
           />
         </div>
 
-        <textarea
+        <PromptEditor
           ref={textareaRef}
-          rows={2}
+          mode="compact"
+          className="ofs-chat-cm"
           value={draft}
           maxLength={LIMITS.prompt.maxChars}
           placeholder={t('studio.chat.placeholder')}
-          aria-label={t('studio.chat.placeholder')}
-          spellCheck={false}
+          ariaLabel={t('studio.chat.placeholder')}
           disabled={locked}
-          onChange={(event) => setDraft(event.target.value)}
+          promptStyle="natural"
+          onChange={setDraft}
           onPaste={onPaste}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.shiftKey) return
-            if (event.nativeEvent && event.nativeEvent.isComposing) return
-            event.preventDefault()
-            onSend()
+          onSubmit={onSend}
+          fetchSuggestions={async (q, candidates) => {
+            const res = await searchTagsRequest({ q, candidates, limit: 8, style: 'natural' })
+            if (!res?.ok || !Array.isArray(res.data?.items)) return []
+            return { items: res.data.items, matchedIndex: res.data.matchedIndex }
           }}
+          t={t}
         />
 
         <div className="ofs-chat-composer-bar">
