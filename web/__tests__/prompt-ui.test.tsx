@@ -263,26 +263,26 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
     expect(container.querySelector('canvas.ofs-attribution-overlay.is-inspect')).not.toBeNull()
   })
 
-  it('PromptEditor mounts CodeMirror tooltip container onto document.body and cleans it up on unmount', () => {
-    const existing = new Set(Array.from(document.body.children))
+  it('PromptEditor mounts CodeMirror tooltip container onto .ofs-root outside .ofs-panel and cleans it up on unmount', () => {
     const { container, unmount } = render(
-      <div className="ofs-panel" style={{ overflow: 'hidden' }}>
-        <PromptEditor value="soft" onChange={vi.fn()} />
+      <div className="ofs-root">
+        <div className="ofs-panel" style={{ overflow: 'hidden' }}>
+          <PromptEditor value="soft" onChange={vi.fn()} />
+        </div>
       </div>,
     )
 
+    const root = container.querySelector('.ofs-root')!
     const panel = container.querySelector('.ofs-panel')!
     expect(panel.querySelector('.cm-editor')).not.toBeNull()
 
-    const extraBodyChildren = Array.from(document.body.children).filter(
-      (el) => !existing.has(el) && el !== container,
-    )
-    expect(extraBodyChildren).toHaveLength(1)
-    const tooltipContainer = extraBodyChildren[0] as HTMLElement
-    expect(tooltipContainer.parentElement).toBe(document.body)
+    const extraRootChildren = Array.from(root.children).filter((el) => el !== panel)
+    expect(extraRootChildren).toHaveLength(1)
+    const tooltipContainer = extraRootChildren[0] as HTMLElement
+    expect(tooltipContainer.parentElement).toBe(root)
     expect(panel.contains(tooltipContainer)).toBe(false)
 
     unmount()
-    expect(document.body.contains(tooltipContainer)).toBe(false)
+    expect(root.contains(tooltipContainer)).toBe(false)
   })
 })

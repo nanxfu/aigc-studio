@@ -118,6 +118,11 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
         ? tRef.current('studio.editor.acShortcuts')
         : '↑↓ 选择 · Tab 插入 · Esc 收起'
 
+    const tooltipParent =
+      host.closest('.ofs-root') ||
+      host.ownerDocument?.querySelector('.ofs-root') ||
+      host.ownerDocument?.body
+
     const state = EditorState.create({
       doc: String(value ?? ''),
       extensions: [
@@ -168,10 +173,10 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
             }
           }
         }),
-        // 挂载到 body，避免被左侧栏 .ofs-panel 的 container-type + overflow: hidden 截断
-        host.ownerDocument?.body
+        // 挂载到 .ofs-root（退回 body），既继承 --ofs-* 主题变量，又避免被 .ofs-panel 的 container-type + overflow: hidden 截断
+        tooltipParent
           ? tooltips({
-              parent: host.ownerDocument.body,
+              parent: tooltipParent,
               position: 'fixed',
             })
           : [],
