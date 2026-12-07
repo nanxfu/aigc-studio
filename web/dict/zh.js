@@ -113,16 +113,16 @@ export const zh = {
   'studio.mesh3d.newMesh3d': '新建 3D 创作',
   'studio.mesh3d.backToImage': '返回图片创作',
   'studio.precision.prepareFirst':
-    '所选本机挡位尚未下载，请在顶栏模型卡或「设置 → 本机模型」下载。',
+    '所选本机档位尚未下载，请在顶栏模型卡或「设置 → 本机模型」下载。',
   'studio.style.crossModelInline':
-    '当前 LoRA 与「{model}」或所选挡位不兼容。请选择匹配模型，或仅为这次重绘移除 LoRA。',
+    '当前 LoRA 与「{model}」或所选档位不兼容。请选择匹配模型，或仅为这次重绘移除 LoRA。',
   'studio.style.removeForEdit': '本次不使用 LoRA',
   'studio.style.invalidSelection': '当前 LoRA 尚未导入或与所选模型不兼容，请检查风格设置。',
-  'studio.precision.prepareLocal': '准备所选本机挡位',
-  'studio.precision.localReady': '所选挡位已就绪，可开始生成。',
+  'studio.precision.prepareLocal': '准备所选本机档位',
+  'studio.precision.localReady': '所选档位已就绪，可开始生成。',
   'studio.precision.localShared': '按需下载；已校验的 VAE 和文本编码器自动复用。',
   'studio.precision.localQualityNote':
-    '质量挡使用 20–50 步。核显或内存紧张时可能等待较久，可释放内存后挂机精修。',
+    '质量档使用 20–50 步。核显或内存紧张时可能等待较久，可释放内存后挂机精修。',
   'studio.style.source': 'LoRA 来源',
   'studio.style.remoteUrl': '远端链接',
   'studio.style.localFile': '本地文件',
@@ -130,11 +130,11 @@ export const zh = {
   'studio.style.chooseFile': '选择文件',
   'studio.style.importFile': '导入文件',
   'studio.style.importing': '正在导入…',
-  'studio.style.imported': '已导入，可移动原文件；适用于导入时的底座和挡位。',
+  'studio.style.imported': '已导入，可移动原文件；适用于导入时的底座和档位。',
   'studio.style.importFailed': '导入失败，请检查文件后重试。',
-  'studio.style.localOnly': '本地文件仅用于本机 GPU；适用底座和挡位取当前选择。',
+  'studio.style.localOnly': '本地文件仅用于本机 GPU；适用底座和档位取当前选择。',
   'studio.style.crossModel':
-    '当前 LoRA 与「{model}」或所选挡位不兼容。继续此次重绘并移除工具中的 LoRA？左栏选择会保留。',
+    '当前 LoRA 与「{model}」或所选档位不兼容。继续此次重绘并移除工具中的 LoRA？左栏选择会保留。',
   'onboarding.reopen.title': '初次设置',
   'onboarding.reopen.description': '重新查看助手和出图设置。',
   'onboarding.reopen.action': '打开设置向导',
@@ -1385,12 +1385,12 @@ export const zh = {
   'settings.localModels.dirLoadFailed': '读取本机模型目录失败',
   'settings.localModels.genTitle': '本机生图模型与精度',
   'settings.localModels.genHint':
-    '管理离线生图所需的权重与量化挡位；同系列编码器和组件自动共享复用，删除时会自动保留其余挡位共用的文件。',
+    '管理离线生图所需的权重与量化档位；同系列编码器和组件自动共享复用，删除时会自动保留其余档位共用的文件。',
   'settings.localModels.genIncremental': '增量需 {size}（共享组件已复用）',
   'settings.localModels.genVramNeed': '建议显存 {vram} GB+',
   'settings.localModels.genVramTight': '建议显存 {vram} GB+（当前显存偏紧）',
   'settings.localModels.genConfirmDelete':
-    '确认清理「{model}」？仅删除不再被其他挡位复用的权重文件。',
+    '确认清理「{model}」？仅删除不再被其他档位复用的权重文件。',
   'settings.localModels.listTitle': '按需下载模型（ONNX）',
   'settings.localModels.listHint':
     '随包不带权重，首次使用时按需下载并校验 SHA-256，也可在此提前预下载、停用或清理。',
@@ -1414,7 +1414,7 @@ export const zh = {
   'settings.localModels.shelf.title': '模型货架',
   'settings.localModels.shelf.versions': '已装版本',
   'settings.localModels.shelf.disk': '占用磁盘',
-  'settings.localModels.shelf.installedHint': '已就绪部分占 {size}；展开任意模型查看每个精度挡位。',
+  'settings.localModels.shelf.installedHint': '已就绪部分占 {size}；展开任意模型查看每个精度档位。',
   'settings.localModels.shelf.availableHint': '全部下载约需 {size}；按需安装常用精度即可。',
   'settings.localModels.shelf.emptyHint': '还没有模型占用磁盘，从下方目录挑一个开始。',
   'settings.localModels.shelf.active': '正在下载模型，进度会实时更新。',
@@ -2335,27 +2335,27 @@ export const zh = {
   'studio.qualityMode.fast': '极速',
   'studio.qualityMode.quality': '质量',
   'studio.qualityMode.tooltip':
-    '极速挡使用蒸馏模型锁定 4 步出图；质量挡切换非蒸馏底座（20~50 步可调），皮肤纹理与结构上限更高，但出图更慢。',
+    '极速档使用蒸馏模型锁定 4 步出图；质量档切换非蒸馏模型（20~50 步可调），皮肤纹理与结构上限更高，但出图更慢。',
   'studio.qualityMode.reloadHint':
-    '生成时将加载质量底座（20–50 步）；首次加载可能更久，单张耗时待测。',
+    '生成时将加载质量模型（20–50 步）；首次加载可能更久，单张耗时待测。',
   'studio.qualityMode.providerUnsupported':
-    '当前算力来源暂不支持质量挡，请切换至云端算力或私有 Worker。',
+    '当前算力来源暂不支持质量档，请切换至云端算力或私有算力节点。',
   'studio.qualityMode.modelProviderUnsupported':
     '当前模型不支持此算力来源，请切换算力来源或更换模型。',
-  'studio.qualityMode.localNeedDownload': '质量底座尚未下载（增量约 {size}，共享组件自动复用）。',
-  'studio.qualityMode.localNeedDownloadBare': '质量底座尚未下载，请前往模型卡选择精度并下载。',
+  'studio.qualityMode.localNeedDownload': '质量模型尚未下载（增量约 {size}，共享组件自动复用）。',
+  'studio.qualityMode.localNeedDownloadBare': '质量模型尚未下载，请前往模型卡选择精度并下载。',
   'studio.qualityMode.localFastNeedDownload':
     '极速权重尚未下载（增量约 {size}，共享组件自动复用）。',
   'studio.qualityMode.localFastNeedDownloadBare': '极速权重尚未下载，请前往模型卡选择精度并下载。',
   'studio.qualityMode.timeUnknown': '质量耗时待测',
-  'studio.preset.loraSupportedHint': '支持挂载自定义 LoRA 与内置风格',
+  'studio.preset.loraSupportedHint': '支持自定义 LoRA 与内置风格',
   'studio.style.fastOnly': '仅极速',
   'studio.style.incompatible': '当前风格与模型、档位或算力来源不兼容，请移除风格或切回适配的档位。',
   'studio.style.unsupportedReadout': '暂不支持',
   'studio.style.unsupportedModel':
-    '当前模型暂不支持动态 LoRA。请切换到带 LoRA 标签的底座（FLUX.2 / SDXL / Chroma / Z-Image）。',
+    '当前模型暂不支持自定义 LoRA。请切换到带 LoRA 标签的底座（FLUX.2 / SDXL / Chroma / Z-Image）。',
   'studio.style.conflict.provider':
-    '商业云 API 暂不支持动态挂载 LoRA，请切换至本机 GPU 或云端 GPU。',
+    '商业云 API 暂不支持使用自定义 LoRA，请切换至本机 GPU 或云端 GPU。',
   'studio.style.conflict.local':
     '本地私有文件 LoRA 仅支持本机 GPU；云端算力请粘贴 Civitai / HuggingFace / ModelScope 链接。',
   'studio.style.conflict.needsDownload': '已识别远端 LoRA 卡片，需先点击「下载到本机」后才能生成。',
@@ -2366,7 +2366,7 @@ export const zh = {
   'studio.style.switchCompatibleModel': '切换到 {model}',
   'studio.style.downloadToLocal': '下载到本机',
   'studio.style.downloadingToLocal': '下载中…',
-  'studio.style.downloadedToLocal': '已下载到本机 LoRA 库并挂载，可直接生成。',
+  'studio.style.downloadedToLocal': '已下载到本机 LoRA 库并启用，可直接生成。',
   'studio.style.downloadFailed': '下载失败，请确认链接有效或网络连接正常。',
   'studio.style.cardsTitle': '我的 LoRA 卡片',
   'studio.style.cardsEmpty':
@@ -2382,7 +2382,7 @@ export const zh = {
   'studio.video.followFirstFrame': '跟随首帧',
   'studio.video.followFirstFrameWithSize': '跟随首帧 ({width}×{height})',
   'studio.video.followFirstFrameHint':
-    '已挂载首帧图：输出画幅将自动跟随首帧图片比例，无需再选比例。',
+    '已设首帧图：输出画幅将自动跟随首帧图片比例，无需再选比例。',
   'studio.video.duration': '视频时长',
   'studio.video.resolution': '分辨率',
   'studio.video.seconds': '{seconds} 秒',
@@ -2540,13 +2540,13 @@ export const zh = {
   'studio.style.recipeSaveFailed': '配方保存失败',
   'studio.style.recipeDelete': '删除配方',
   'studio.style.triggerNote': '自动前置：{trigger}',
-  'studio.style.hint.none': '不挂载额外风格 LoRA，使用底座原生画风。',
+  'studio.style.hint.none': '不使用额外风格 LoRA，保持底座原生画风。',
   'studio.style.hint.spritesheet-2x2':
-    '请先挂载 1 张参考图：将该物体转为 2×2 等距/侧视/俯视四宫格视图。',
+    '请先放入 1 张参考图：将该物体转为 2×2 等距/侧视/俯视四宫格视图。',
   'studio.style.hint.realism-detail':
     '推荐搭配参考图与 0.5–0.7 强度使用，用于恢复皮肤与物体高频写实纹理。',
   'studio.style.providerUnsupported':
-    '当前商业 API 不支持动态挂载 LoRA，请切换到本机 GPU 或 Kaggle / Colab / Salad / 私有 Worker。',
+    '当前商业 API 不支持使用自定义 LoRA，请切换到本机 GPU 或 Kaggle / Colab / Salad / 私有算力节点。',
   // 左栏不再承载图片处理：告诉用户入口在舞台底部动作坞。
   'studio.rail.imageToolsHint': '图片处理（局部重绘 / 整图重绘）在舞台底部的动作坞里。',
 
@@ -2598,7 +2598,7 @@ export const zh = {
   'studio.reference.duplicate': '这张图已在参考图槽里',
   'studio.reference.limit': '最多 {max} 张参考图，多出的没有加入',
   'studio.reference.importFailed': '参考图导入失败，请重试',
-  'studio.reference.invalidPath': '只能使用工作区里已落盘的作品作为参考图',
+  'studio.reference.invalidPath': '只能使用当前工作区已保存的作品作为参考图',
   'studio.reference.noTarget': '没有可设为参考图的作品，请先在舞台选中一张',
   'studio.reference.noPreset': '当前没有支持原生参考生图的模型',
   'studio.reference.emptySlot': '参考图槽还是空的',
@@ -2768,10 +2768,10 @@ export const zh = {
   'studio.workshop.cutout.busy': '正在抠图…',
   'studio.workshop.cutout.preparing': '正在准备本机抠图模型…',
   'studio.workshop.cutout.downloading': '正在下载本机抠图模型… {pct}%',
-  'studio.workshop.cutout.loadingModel': '正在初始化本机推理会话…',
+  'studio.workshop.cutout.loadingModel': '正在准备本机抠图模型…',
   'studio.workshop.cutout.inferring': '正在本机抠图…',
   'studio.workshop.cutout.failed': '本机抠图失败',
-  'studio.workshop.cutout.mode': '处理挡位',
+  'studio.workshop.cutout.mode': '处理档位',
   'studio.workshop.cutout.speed': '极速',
   'studio.workshop.cutout.quality': '质量',
   'studio.workshop.cutout.cloudNote': '使用云端 GPU；本机也满足条件，可随时切回本地。',
