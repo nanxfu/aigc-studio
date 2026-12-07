@@ -540,4 +540,78 @@ export function registerAguiTools(registry, options = {}) {
       }
     },
   })
+
+  registry.register({
+    name: 'ui_propose_pipeline',
+    description:
+      '展示一张多步工作流确认卡（不直接提交 GPU 任务，调用后本轮结束，等待用户勾选步骤并点击启动）。' +
+      '当用户需要串联多个阶段（例如「批量生成 6 张游戏图标 → 批量抠图 → 本机转 SVG」或「先出图再拆 PBR / 高清放大」）时使用；' +
+      '单步生图仍使用 ui_propose_generation。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['summaryZh', 'steps'],
+      properties: {
+        summaryZh: { type: 'string', description: '整条流水线的简明中文摘要（例如「生成 4 张像素药水图标并自动抠图」）' },
+        estimatedCostNote: { type: 'string', description: '可选：预计耗时、算力来源或计费与许可提示' },
+        steps: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 6,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['id', 'kind', 'label'],
+            properties: {
+              id: { type: 'string', description: '步骤唯一标识，如 step_generate、step_cutout' },
+              kind: { type: 'string', enum: ['generate', 'batch', 'workshop', 'upscale'], description: '步骤类型' },
+              label: { type: 'string', description: '展示给用户的中文步骤名' },
+              optional: { type: 'boolean', description: '是否允许用户在卡片上取消勾选（默认 false）' },
+              enabled: { type: 'boolean', description: '默认是否勾选（默认 true）' },
+              params: { type: 'object', description: '该步骤的关键参数摘要（如 presetId、count、op、prompt 等）' },
+            },
+          },
+          description: '1-6 个按顺序执行的步骤定义',
+        },
+      },
+    },
+    output: textOutput,
+    async execute(args = {}) {
+      const summaryZh = textOf(args.summaryZh, 240)
+      if (!summaryZh) return { text: '未展示流水线确认卡：summaryZh 不能为空。' }
+      const rawSteps = Array.isArray(args.steps) ? args.steps : []
+      const allowedKinds = new Set(['generate', 'batch', 'workshop', 'upscale'])
+      const seenIds = new Set()
+      const steps = []
+      for (const raw of rawSteps.slice(0, 6)) {
+        if (!raw || typeof raw !== 'object') continue
+        const id = textOf(raw.id, 64)
+        const kind = typeof raw.kind === 'string' && allowedKinds.has(raw.kind) ? raw.kind : ''
+        const label = textOf(raw.label, 120)
+        if (!id || !kind || !label || seenIds.has(id)) continue
+        seenIds.add(id)
+        steps.push({
+          id,
+          kind,
+          label,
+          optional: raw.optional === true,
+          enabled: raw.enabled !== false,
+          params: raw.params && typeof raw.params === 'object' && !Array.isArray(raw.params) ? raw.params : {},
+        })
+      }
+      if (steps.length === 0) return { text: '未展示流水线确认卡：steps 至少需要 1 个合法步骤。' }
+      const estimatedCostNote = textOf(args.estimatedCostNote, 200)
+      return {
+        text: `已向用户展示多步流水线确认卡（共 ${steps.length} 步），等待用户勾选并确认启动。`,
+        data: {
+          ui: {
+            type: 'pipeline',
+            summaryZh,
+            steps,
+            ...(estimatedCostNote ? { estimatedCostNote } : {}),
+          },
+        },
+      }
+    },
+  })
 }

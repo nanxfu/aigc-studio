@@ -82,16 +82,17 @@ function assistantTextOf(message) {
 function uiPayloadOf(result) {
   const ui = result?.details?.data?.ui
   if (!ui || typeof ui !== 'object') return null
-  if (!['proposal', 'clarify', 'explore', 'decision'].includes(ui.type)) return null
+  if (!['proposal', 'clarify', 'explore', 'decision', 'pipeline'].includes(ui.type)) return null
   return ui
 }
 
-/** UI 卡片类型 → SSE 事件名。探索卡复用独立事件，便于前端渲染预算与进度。 */
+/** UI 卡片类型 → SSE 事件名。探索卡与流水线卡均走独立事件，便于前端按类型渲染。 */
 function uiEventTypeOf(type) {
   if (type === 'proposal') return 'proposal'
   if (type === 'clarify') return 'clarify'
   if (type === 'explore') return 'explore'
   if (type === 'decision') return 'decision'
+  if (type === 'pipeline') return 'pipeline'
   return 'tool-result'
 }
 

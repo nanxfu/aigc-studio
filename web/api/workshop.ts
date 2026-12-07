@@ -229,3 +229,109 @@ export async function downloadWorkZip(path: string) {
     }
   }
 }
+
+export type WorkshopBatchOp = 'cutout' | 'pbr' | 'depth' | 'relight' | 'vectorize'
+
+export interface WorkshopBatchItemResult {
+  path: string
+  ok: boolean
+  jobId?: string
+  svg?: string
+  width?: number
+  height?: number
+  bytes?: number
+  code?: string
+  message?: string
+}
+
+export interface WorkshopBatchProgress {
+  completed: number
+  succeeded: number
+  failed: number
+  total: number
+  cancelled: boolean
+  currentPath: string
+  results: WorkshopBatchItemResult[]
+}
+
+/**
+ * 批量提交工坊算子（顺序执行、单张失败隔离、支持 AbortSignal 取消剩余项）。
+ * 复用现有 `submitWorkshopOp` 与 `vectorizeWorkshopImage`，不新增后端路由。
+ */
+export async function runWorkshopBatchOps(options: {
+  op: WorkshopBatchOp
+  paths: string[]
+  model?: string
+  execution?: 'local' | 'cloud'
+  signal?: AbortSignal
+  onProgress?: (progress: WorkshopBatchProgress) => void
+}): Promise<WorkshopBatchProgress> {
+  const uniquePaths = Array.from(
+    new Set((Array.isArray(options.paths) ? options.paths : []).map((p) => String(p || '').trim()).filter(Boolean)),
+  )
+  const total = uniquePaths.length
+  const results: WorkshopBatchItemResult[] = []
+  let succeeded = 0
+  let failed = 0
+  let cancelled = false
+
+  const emit = (currentPath: string) => {
+    options.onProgress?.({
+      completed: results.length,
+      succeeded,
+      failed,
+      total,
+      cancelled,
+      currentPath,
+      results: [...results],
+    })
+  }
+
+  for (const path of uniquePaths) {
+    if (options.signal?.aborted) {
+      cancelled = true
+      emit('')
+      break
+    }
+    emit(path)
+    try {
+      if (options.op === 'vectorize') {
+        const res = await vectorizeWorkshopImage({ path })
+        if (res.ok) {
+          succeeded += 1
+          results.push({ path, ok: true, svg: res.svg, width: res.width, height: res.height, bytes: res.bytes })
+        } else {
+          failed += 1
+          results.push({ path, ok: false, code: res.code, message: res.message || '矢量化失败' })
+        }
+      } else {
+        const body: Record<string, unknown> = { op: options.op, path }
+        if (options.model) body.model = options.model
+        if (options.execution) body.execution = options.execution
+        const res = await submitWorkshopOp(body)
+        if (res.ok) {
+          succeeded += 1
+          results.push({ path, ok: true, jobId: res.jobId })
+        } else {
+          failed += 1
+          results.push({ path, ok: false, code: res.code, message: res.message || '提交失败' })
+        }
+      }
+    } catch (error: unknown) {
+      const err = error as { message?: string } | null
+      failed += 1
+      results.push({ path, ok: false, code: 'exception', message: String(err?.message || error || 'unknown error') })
+    }
+    emit(path)
+  }
+
+  return {
+    completed: results.length,
+    succeeded,
+    failed,
+    total,
+    cancelled,
+    currentPath: '',
+    results,
+  }
+}

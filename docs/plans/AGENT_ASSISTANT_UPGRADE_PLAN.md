@@ -75,7 +75,7 @@ AIGC Studio 的创作助手已完成 `pi-ai` + `pi-agent-core` 底座重构与�
 
 ### Phase 2：多步流水线 AGUI 与领域 Skill 路由
 
-- [ ] **2.1 实现 `ui_propose_pipeline` 后端与前端卡片**：在 `server/agent/agui.js` 定义流水线确认卡 Schema，在 `web/studio/chat/` 实现可勾选步骤、实时阶段进度绑定与失败单步重试的 `PipelineCard`。
+- [/] **2.1 实现 `ui_propose_pipeline` 后端与前端卡片**：已在 `server/agent/agui.js`、`server/agent/runtime.js`、`server/agent/prompt.js` 落地 `ui_propose_pipeline` Schema、SSE `pipeline` 事件与 `finishTurn` 阻断，并落地前端卡片组件 `web/studio/chat/PipelineProposalCard.jsx` 与回归测试 `test/agent-pipeline.mjs`（3/3 通过，2026-12-08）；剩余聊天主线程 `pipeline` 事件绑定与点击一键调度待接续。
 - [x] **2.2 落地 4 份领域工作流 Skill**：已建立 `server/agent/skills/index.js`（`game-assets` / `character-sheet` / `ecommerce-graphic` / `short-video`），在 `server/agent/agui.js` 注册 `agent_load_skill` 只读工具并在 `prompt.js` Layer 1 注入极简索引（2026-12-08）。
 - [ ] **2.3 接入视频与 3D 执行工具**：新增 `imagen_video` 与 `imagen_mesh3d`，支持助手从脚本拆镜到首帧生图再到转视频的半自动引导。
 

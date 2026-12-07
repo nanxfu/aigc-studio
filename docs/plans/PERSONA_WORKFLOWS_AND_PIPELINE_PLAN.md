@@ -48,15 +48,15 @@
 
 核心目标：不引入新大模型权重，充分释放现有多通道队列、工坊工具与 MCP 的复利价值。
 
-- [ ] **1.1 工坊批量流水线（Workshop Batch Pipeline）**
+- [/] **1.1 工坊批量流水线（Workshop Batch Pipeline）**
   - **契约与后端**：在 `shared/contract.js` 扩展任务组流水线定义，支持 `workshop-batch` 步骤链（如 `cutout → pixel-snap`、`cutout → vectorize`、`tile → pbr`）；复用 `server/jobs/` 现有 `groupId` / `dependsOn` 依赖调度，失败单张不阻断同批其余图片。
-  - **前端交互**：在作品库批选托盘（`Gallery`）与离线批量结果页增加「批量送入工坊」入口，内置 4 组高频一键预设（游戏像素道具包、UI 透明矢量图标包、无缝 PBR 材质包、统一抠图导出包），支持统一打包 ZIP 落盘。
+  - **前端交互**：已在 `web/api/workshop.ts`（`runWorkshopBatchOps`）与 `web/studio/gallery/BatchWorkshopMenu.jsx`、`web/studio/Gallery.jsx` 落地作品库批选托盘「批量送入工坊」菜单（支持批量抠图/转 SVG/拆 PBR/深度估计、逐张进度与取消、单张失败隔离，并通过 `web/__tests__/batch-workshop.test.tsx` 验证，2026-12-08）；后续可继续补充多步组合预设与批量 ZIP 打包。
 - [/] **1.2 MCP Server 能力对齐与异步 Tasks 扩展**
   - **工具扩容**：已在 `shared/tool-specs.js`、`server/tools.js` 与 `mcp/server.mjs` 新增 `imagen_workshop`（支持单图/批量 `cutout` / `pbr` / `depth` / `relight` / `vectorize`）、`imagen_loras`、`imagen_poses` 并通过 `test/mcp-server.mjs`（12/12）端到端回归（2026-12-08）；剩余 `imagen_inpaint` / `imagen_video` / `imagen_mesh3d` / `imagen_pipeline` 待接续。
   - **异步协议升级**：在 `mcp/server.mjs` 实现 `io.modelcontextprotocol/tasks` 语义兼容层（长耗时任务返回稳定 `taskId` 与状态查询/取消接口），防止 Claude Desktop / Cursor 客户端因冷启动或批量出图超时断开。
-- [ ] **1.3 3D 资产游戏引擎交付后处理（纯 CPU）**
-  - **处理管线**：在 `worker/` 或本机可选 Python 辅助进程中接入 `pymeshlab` / `trimesh` 后处理算子，支持：去除孤立碎片与非流形修复、按目标面数减面（预设：手游 `5K` / 常规 `15K` / 高模 `30K`）、Pivot 底面居中归零与标准朝向对齐。
-  - **UI 交付**：在 3D 预览舞台（`mesh3d`）增加「导出游戏资产」下拉面板，展示原始面数 vs 优化后面数对比与 `.glb` / `.obj` 导出。
+- [/] **1.3 3D 资产游戏引擎交付后处理（纯 CPU）**
+  - **处理管线**：已落地 `worker/mesh_postprocess.py` 纯 CPU 后处理模块与 CLI（`mobile 5K / standard 15K / high 30K` 减面、`pymeshlab → trimesh` 优雅降级、去碎片清理、Y-up 底面归零与尺度归一化、结构化 JSON 指标）、离线单测 `test/worker/test_mesh_postprocess.py` 与接口设计说明 `docs/plans/MESH3D_POSTPROCESS_DESIGN.md`（2026-12-08）。
+  - **UI 交付**：待接入 Host `POST /api/mesh3d/optimize` 路由与 3D 预览舞台「导出游戏资产」下拉面板。
 
 ### Phase 2：补齐高价值设计、电商与画师断点（P1）
 

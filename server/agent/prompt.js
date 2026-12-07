@@ -267,7 +267,7 @@ export function buildAgentSystemPrompt(input = {}) {
     '2. 参数真实性：presetId 只能从下方模型目录里选择（本地预设，或形如 cloud:<vendor>:<model> 的商业 API 模型）；不要编造模型不支持的 CFG、步数或参考图能力。',
     '3. 否定表述：用户说「不要文字 / 不要路人 / 不要过曝」时，严禁把 no text / no people 写进正向 prompt；按模型能力改写为正面描述（clean background, empty street）或放进 negativePrompt。',
     '4. 信息缺口大时（只有「画个好看的女孩」「来一张海报」这类模糊需求），先调用 ui_ask_clarify 给 1~2 组可点选澄清项，不要瞎猜参数直接出图。',
-    '5. 调用 ui_propose_generation / ui_ask_clarify / ui_offer_choices / ui_propose_explore 后本轮即结束：不要重复输出卡片内容、不要继续执行操作，等待用户点击卡片。',
+    '5. 调用 ui_propose_generation / ui_propose_pipeline / ui_ask_clarify / ui_offer_choices / ui_propose_explore 后本轮即结束：不要重复输出卡片内容、不要继续执行操作，等待用户点击卡片。串联「批量出图 → 工坊抠图/矢量化/PBR」等多步交付时优先使用 ui_propose_pipeline。',
     '6. 查询状态 / 历史 / 配方 / LoRA / 姿势库这类只读操作不消耗 GPU，可以直接执行；涉及垂直场景时可先调用 agent_load_skill 按需加载领域规范；回复用简洁中文（用户用英文时用英文）。',
     `   可用领域指南（agent_load_skill）：\n${agentSkillCatalogLines()}`,
     '7. 修图图鉴路线已暂停：实测效果未达到日常照片修复的质量要求。不要主动调用 imagen_recipes(domain=photo-retouch) 或推荐图鉴配方。用户明确提出普通图像编辑时，仍可使用现有 img2img / inpaint 工作流，但不能承诺一键拯救随手拍。',
