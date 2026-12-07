@@ -118,6 +118,8 @@ export const ROUTES = {
   localGpuLoras: { method: 'GET', path: '/api/local-gpu/loras' },
   localGpuLoraImport: { method: 'POST', path: '/api/local-gpu/loras/import' },
   localGpuLoraImportUrl: { method: 'POST', path: '/api/local-gpu/loras/import-url' },
+  localGpuLoraDownload: { method: 'GET', path: '/api/local-gpu/loras/download' },
+  localGpuLoraDownloadCancel: { method: 'POST', path: '/api/local-gpu/loras/download/cancel' },
   localGpuLoraInspect: { method: 'POST', path: '/api/local-gpu/loras/inspect' },
   localGpuLoraCardSave: { method: 'POST', path: '/api/local-gpu/loras/cards' },
   localGpuLoraCardDelete: { method: 'DELETE', path: '/api/local-gpu/loras/cards' },
@@ -139,14 +141,18 @@ export const ROUTES = {
   // 词库状态（GET：条数 / 中文覆盖 / 版本）。词库随安装包内置，0 网络、0 显存。
   tagsSearch: { method: 'GET', path: '/api/tags/search' },
   tagsLint: { method: 'POST', path: '/api/tags/lint' },
+  tagsAnalyze: { method: 'POST', path: '/api/tags/analyze' },
   tagsStatus: { method: 'GET', path: '/api/tags/status' },
   // CLIP 75-token 预算（SDXL 家族专用）：输入文本 + 模型家族，返回分块位置与溢出提醒。
   // 词表随包分发，纯 CPU 计算，不占显存。
   tagsBudget: { method: 'POST', path: '/api/tags/budget' },
   // L3 模型词表雷达：按 presetId 读取 models/<id>/tag-affinity.json（强/弱响应词）。
   tagsAffinity: { method: 'GET', path: '/api/tags/affinity' },
-  // L2-A 语义检索模型后台下载控制（download / pause / resume / status）。
+  // L2-A 语义检索模型后台下载控制（download / pause / resume / status / select）。
   tagsSemantic: { method: 'POST', path: '/api/tags/semantic' },
+  // M3 成图后归因热力图 sidecar 读取与黑盒细粒度生效度复盘。
+  outputAttribution: { method: 'GET', path: '/api/outputs/attribution' },
+  outputEvaluate: { method: 'POST', path: '/api/outputs/evaluate' },
   inspirations: { method: 'GET', path: '/api/inspirations' },
   // 姿势库代理（ai-pose-gallery-zh 按需缓存）：目录聚合（SFW 默认过滤）与缩略图/深度图读取。
   posesCatalog: { method: 'GET', path: '/api/poses/catalog' },
@@ -444,7 +450,7 @@ export const VIDEO = {
   downloadMaxBytes: 128 * 1024 * 1024,
   // 自托管开源视频 Worker（tool: 'video'）的统一参数边界。
   native: Object.freeze({
-    backends: Object.freeze(['wan22']),
+    backends: Object.freeze(['wan22', 'ltx25', 'minimax_h3']),
     modes: Object.freeze(['fast', 'balanced', 'quality']),
     defaultMode: 'balanced',
     fps: Object.freeze({ min: 8, max: 30, default: 16 }),

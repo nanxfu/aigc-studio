@@ -85,6 +85,7 @@ export function QueuePopover(props) {
     open,
     compute,
     localDownload = null,
+    loraDownload = null,
     library,
     actions,
     guidance,
@@ -101,7 +102,10 @@ export function QueuePopover(props) {
   const downloadSetup = localDownload?.setup
   const downloadFailed = downloadSetup?.phase === 'error'
   const downloadJob = pendingJobs.find(job => job.stageCode === 'preparing-model' && downloadSetup?.presetId === localGpuModelKeyOf(job.presetId, job.variantId || ''))
-  const activeCount = pendingJobs.length + Number(Boolean(downloadSetup && !downloadFailed && !downloadJob))
+  const loraItems = Array.isArray(loraDownload?.downloads) ? loraDownload.downloads : []
+  const loraActiveCount = loraItems.filter((item) => item.phase !== 'error').length
+  const hasAnyDownload = Boolean(downloadSetup) || loraItems.length > 0
+  const activeCount = pendingJobs.length + Number(Boolean(downloadSetup && !downloadFailed && !downloadJob)) + loraActiveCount
   const visibleJobs = Array.isArray(compute?.queueJobs)
     ? compute.queueJobs
     : [...pendingJobs, ...retainedJobs]
@@ -179,7 +183,7 @@ export function QueuePopover(props) {
 
   function dismissFinishedJob(job) {
     if (!job || !removeQueueJob) return
-    const lastVisible = !downloadSetup && orderedJobs.every((item) => item.id === job.id)
+    const lastVisible = !hasAnyDownload && orderedJobs.every((item) => item.id === job.id)
     removeQueueJob(job.id)
     if (lastVisible && typeof onClose === 'function') onClose()
   }
@@ -252,6 +256,7 @@ export function QueuePopover(props) {
           <QueueNotice t={t} notice={compute?.queueNotice} />
         </div>
         {downloadSetup ? <DownloadQueueItem t={t} download={localDownload} presets={presets} /> : null}
+        {loraItems.length > 0 ? <LoraDownloadQueueGroup t={t} loraDownload={loraDownload} /> : null}
         {batchJobs.map(([id, jobs]) => {
           const done = jobs.filter(job => job.status === 'done').length
           const expanded = expandedGroups.includes(id)
@@ -267,7 +272,7 @@ export function QueuePopover(props) {
             </div>
           </div>
         })}
-        {orderedJobs.length === 0 && !downloadSetup ? (
+        {orderedJobs.length === 0 && !hasAnyDownload ? (
           <div className="ofs-queue-empty">
             <Icon name="clock" size={22} />
             <p className="ofs-queue-empty-title">{t('studio.queue.emptyTitle')}</p>
@@ -286,7 +291,7 @@ export function QueuePopover(props) {
                   className="ofs-queue-clear"
                   onClick={() => {
                     clearFinishedQueue()
-                    if (pendingJobs.length === 0 && !downloadSetup && typeof onClose === 'function') onClose()
+                    if (pendingJobs.length === 0 && !hasAnyDownload && typeof onClose === 'function') onClose()
                   }}
                 >
                   {t('studio.queue.clearFinished')}
@@ -499,6 +504,92 @@ function DownloadQueueItem({ t, download, presets }) {
             <button type="button" className="ofs-ghost-cancel ofs-queue-cancel" disabled={cancelling || setup.phase === 'saving'} onClick={() => void download.cancel()}>{t(cancelling ? 'studio.job.cancelling' : failed ? 'studio.queue.removeFinished' : 'studio.job.cancel')}</button>
           </span>
         </div>
+      </div>
+    </section>
+  )
+}
+
+function loraSourceLabel(source) {
+  if (source === 'civitai') return 'Civitai'
+  if (source === 'huggingface') return 'HuggingFace'
+  if (source === 'modelscope') return 'ModelScope'
+  return ''
+}
+
+function LoraDownloadQueueGroup({ t, loraDownload }) {
+  const items = Array.isArray(loraDownload?.downloads) ? loraDownload.downloads : []
+  const rates = loraDownload?.rates || {}
+  const cancellingIds = loraDownload?.cancellingIds || {}
+  const cancel = typeof loraDownload?.cancel === 'function' ? loraDownload.cancel : null
+  if (items.length === 0) return null
+  return (
+    <section className="ofs-queue-group" aria-labelledby="ofs-queue-lora-download-title">
+      <div className="ofs-queue-group-head">
+        <h3 id="ofs-queue-lora-download-title">
+          {t('studio.queue.loraDownload.title')}
+          <span className="ofs-queue-group-count">{items.length}</span>
+        </h3>
+      </div>
+      <div role="list">
+        {items.map((item) => {
+          const failed = item.phase === 'error'
+          const cancelling = Boolean(cancellingIds[item.id] || item.phase === 'cancelling')
+          const phase = cancelling ? 'cancelling' : item.phase
+          const bytes = Math.max(0, Number(item.downloadedBytes) || 0)
+          const total = Math.max(0, Number(item.totalBytes) || 0)
+          const percent = total > 0 ? Math.min(100, Math.round((bytes / total) * 100)) : null
+          const rate = rates[item.id]
+          const speed = phase === 'downloading'
+            ? Number.isFinite(rate) && rate > 0
+              ? `${formatTransferBytes(rate)}/s`
+              : t('studio.queue.download.measuring')
+            : ''
+          const status = failed
+            ? item.message || t('studio.queue.loraDownload.failed')
+            : t(`studio.queue.loraDownload.${phase}`)
+          const sourceText = loraSourceLabel(item.source)
+          return (
+            <div key={item.id} role="listitem" className={`ofs-queue-item ofs-queue-download${failed ? ' is-failed' : ' is-active'}`}>
+              <div className="ofs-queue-item-main">
+                <span className="ofs-queue-thumb" aria-hidden="true"><Icon name="download" size={18} /></span>
+                <span className="ofs-queue-copy">
+                  <span className="ofs-queue-prompt">{item.name || 'LoRA'}</span>
+                  {sourceText ? <span className="ofs-queue-details">{sourceText}</span> : null}
+                  <span className="ofs-queue-meta">
+                    <i className={`ofs-dot ${failed ? 'is-error' : 'is-pending is-live'}`} aria-hidden="true" />
+                    <span className="ofs-queue-status">{status}</span>
+                    {phase === 'downloading' && percent !== null ? <span>{percent}%</span> : null}
+                  </span>
+                  <span className="ofs-queue-meta">
+                    {formatTransferBytes(bytes)}
+                    {total > 0 ? ` / ${formatTransferBytes(total)}` : ''}
+                    {speed ? <span>{speed}</span> : null}
+                  </span>
+                  {!failed ? (
+                    <progress
+                      className="ofs-queue-download-progress"
+                      max={100}
+                      value={phase === 'downloading' && percent !== null ? percent : undefined}
+                      aria-label={item.name || t('studio.queue.loraDownload.title')}
+                    />
+                  ) : null}
+                </span>
+              </div>
+              {cancel && (item.cancellable || failed) ? (
+                <span className="ofs-queue-item-actions">
+                  <button
+                    type="button"
+                    className="ofs-ghost-cancel ofs-queue-cancel"
+                    disabled={cancelling || phase === 'verifying'}
+                    onClick={() => void cancel(item.id)}
+                  >
+                    {t(cancelling ? 'studio.job.cancelling' : failed ? 'studio.queue.removeFinished' : 'studio.job.cancel')}
+                  </button>
+                </span>
+              ) : null}
+            </div>
+          )
+        })}
       </div>
     </section>
   )

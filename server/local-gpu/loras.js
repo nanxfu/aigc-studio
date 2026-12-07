@@ -15,6 +15,33 @@ const ALLOWED_DOWNLOAD_HOSTS = Object.freeze([
   'modelscope.cn',
 ])
 
+function inferDownloadSource(rawUrl) {
+  try {
+    const host = new URL(String(rawUrl || '').trim()).hostname.toLowerCase()
+    if (host === 'civitai.com' || host.endsWith('.civitai.com')) return 'civitai'
+    if (host === 'huggingface.co' || host.endsWith('.huggingface.co') || host === 'hf-mirror.com' || host.endsWith('.hf-mirror.com')) return 'huggingface'
+    if (host === 'modelscope.cn' || host.endsWith('.modelscope.cn')) return 'modelscope'
+  } catch {}
+  return 'url'
+}
+
+function inferDownloadName(name, url) {
+  const clean = String(name || '').trim()
+  if (clean) return clean.slice(0, 120)
+  try {
+    const parsed = new URL(String(url || '').trim())
+    const last = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || '')
+    if (last) return last.slice(0, 120)
+  } catch {}
+  return 'LoRA'
+}
+
+function isAbortError(error) {
+  if (!error) return false
+  if (error.name === 'AbortError' || error.code === 'ABORT_ERR') return true
+  return /aborted|cancelled|canceled/i.test(String(error.message || ''))
+}
+
 function isAllowedDownloadUrl(raw) {
   try {
     const parsed = new URL(String(raw || '').trim())
@@ -139,15 +166,34 @@ async function prepareLocalLora(lora, {
   // 无校验和的远端 LoRA 无法证明旧 `.part` 的来源；复用后即使长度正确也可能被投毒。
   if (!checksum) await rm(partPath, { force: true })
   const url = localLoraUrl(lora)
-  log?.info?.(`local_gpu_lora_download repo=${lora.repo} weight=${lora.weight} dest=${relativePath}`)
-  const receipt = await download(null, url, {
-    destPath: partPath,
-    resume: Boolean(checksum),
-    ...(hfToken ? { headers: { Authorization: `Bearer ${hfToken}` } } : {}),
-    ...(checksum ? { maxBytes: checksum.bytes } : {}),
-    timeoutMs: 30 * 60 * 1000,
-    signal,
-  })
+  const target = lora.repo || lora.downloadUrl || lora.name || 'unknown'
+  log?.info?.(`local_gpu_lora_download source=${lora.source || 'hf'} target=${target} weight=${lora.weight} dest=${relativePath}`)
+  // SDXL / Flux LoRA 常见体积 250MB–1.5GB，不能沿用 net-stream 通用 256MB 兜底上限。
+  const maxBytes = checksum ? checksum.bytes : 2 * 1024 * 1024 * 1024
+  const tracker = typeof store?._trackDownload === 'function'
+    ? store._trackDownload({
+        name: inferDownloadName(lora.name || lora.weight, url),
+        source: inferDownloadSource(url),
+        cancellable: false,
+      })
+    : null
+  let receipt
+  try {
+    receipt = await download(null, url, {
+      destPath: partPath,
+      resume: Boolean(checksum),
+      ...(hfToken ? { headers: { Authorization: `Bearer ${hfToken}` } } : {}),
+      maxBytes,
+      timeoutMs: 30 * 60 * 1000,
+      onProgress: (bytes, total) => tracker?.setProgress(bytes, total || checksum?.bytes || 0),
+      signal,
+    })
+  } catch (error) {
+    if (isAbortError(error) || signal?.aborted) tracker?.finish()
+    else tracker?.fail(error?.message || 'LoRA 下载失败')
+    throw error
+  }
+  tracker?.finish()
   if (checksum) {
     if (receipt.bytes !== checksum.bytes) throw new Error('LoRA 下载不完整，请重试')
     if (receipt.sha256 !== checksum.sha256) {
@@ -173,8 +219,119 @@ export function createLocalLoraStore({
   modelsDir,
   lookupByHash = lookupLoraByHash,
   enrichWithLlm = enrichLoraCardWithLlm,
+  onDownloadChange = null,
 }) {
   const dir = () => join(root || modelsDir(), 'local-loras')
+  const downloads = new Map()
+  let downloadSeq = 0
+
+  function downloadSnapshot() {
+    const items = []
+    for (const entry of downloads.values()) {
+      items.push({
+        id: entry.id,
+        name: entry.name,
+        source: entry.source,
+        phase: entry.phase,
+        downloadedBytes: entry.downloadedBytes,
+        totalBytes: entry.totalBytes,
+        cancellable: entry.cancellable,
+        message: entry.message,
+        updatedAt: entry.updatedAt,
+      })
+    }
+    return { downloads: items }
+  }
+
+  function emitDownloads() {
+    try {
+      onDownloadChange?.(downloadSnapshot())
+    } catch {}
+  }
+
+  function _trackDownload({ name = 'LoRA', source = 'url', cancellable = false, controller = null } = {}) {
+    // 若有历史同名失败条目，先清理再开始新下载，避免界面重复堆积。
+    for (const [oldId, existing] of downloads.entries()) {
+      if (existing.phase === 'error' && existing.name === name) downloads.delete(oldId)
+    }
+    const id = `lora-dl-${Date.now()}-${++downloadSeq}`
+    const entry = {
+      id,
+      name: String(name || 'LoRA').slice(0, 120),
+      source: String(source || 'url'),
+      phase: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: 0,
+      cancellable: Boolean(cancellable && controller),
+      controller,
+      message: '',
+      updatedAt: Date.now(),
+    }
+    downloads.set(id, entry)
+    let lastEmitAt = 0
+    emitDownloads()
+    return {
+      id,
+      setProgress(bytes, total = 0) {
+        if (!downloads.has(id) || entry.phase !== 'downloading') return
+        const nextBytes = Math.max(0, Number(bytes) || 0)
+        const nextTotal = Math.max(0, Number(total) || 0)
+        if (nextBytes === entry.downloadedBytes && nextTotal === entry.totalBytes) return
+        entry.downloadedBytes = nextBytes
+        if (nextTotal > 0) entry.totalBytes = nextTotal
+        entry.updatedAt = Date.now()
+        if (entry.updatedAt - lastEmitAt >= 200) {
+          lastEmitAt = entry.updatedAt
+          emitDownloads()
+        }
+      },
+      setPhase(phase, message = '') {
+        if (!downloads.has(id)) return
+        entry.phase = phase
+        entry.message = String(message || '')
+        entry.updatedAt = Date.now()
+        lastEmitAt = entry.updatedAt
+        emitDownloads()
+      },
+      finish() {
+        if (!downloads.delete(id)) return
+        emitDownloads()
+      },
+      fail(message = '') {
+        if (!downloads.has(id)) return
+        entry.phase = 'error'
+        entry.cancellable = true
+        entry.controller = null
+        entry.message = String(message || '下载失败')
+        entry.updatedAt = Date.now()
+        emitDownloads()
+      },
+    }
+  }
+
+  function cancelDownload(id = '') {
+    const targetId = String(id || '').trim()
+    const targets = targetId
+      ? (downloads.has(targetId) ? [downloads.get(targetId)] : [])
+      : [...downloads.values()]
+    let changed = false
+    for (const entry of targets) {
+      if (!entry) continue
+      if (entry.phase === 'error') {
+        downloads.delete(entry.id)
+        changed = true
+        continue
+      }
+      if (entry.cancellable && entry.controller) {
+        entry.phase = 'cancelling'
+        entry.updatedAt = Date.now()
+        entry.controller.abort(new Error('已取消下载'))
+        changed = true
+      }
+    }
+    if (changed) emitDownloads()
+    return downloadSnapshot()
+  }
   function resolve(id) {
     if (!/^[a-f0-9]{64}$/.test(id || '')) return null
     try {
@@ -425,6 +582,14 @@ export function createLocalLoraStore({
     }
     await mkdir(dir(), { recursive: true })
     const tempFile = join(dir(), `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.safetensors`)
+    const controller = new AbortController()
+    const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    const tracker = _trackDownload({
+      name: inferDownloadName(name || existingCard?.name, url || targetUrl),
+      source: inferDownloadSource(url || targetUrl),
+      cancellable: true,
+      controller,
+    })
     try {
       const receipt = await download(null, targetUrl, {
         destPath: tempFile,
@@ -433,11 +598,13 @@ export function createLocalLoraStore({
           ? { headers: { Authorization: `Bearer ${hfToken}` } }
           : {}),
         timeoutMs: 30 * 60 * 1000,
-        signal,
+        onProgress: (bytes, total) => tracker.setProgress(bytes, total),
+        signal: combinedSignal,
       })
       if (!receipt || !(receipt.bytes > 0)) {
         throw new Error('LoRA 下载为空文件，请确认链接有效或需要站点授权')
       }
+      tracker.setPhase('verifying')
       const detectedFamily = String(family || existingCard?.family || '').trim().toLowerCase()
       const targetFamily = ['sdxl', 'flux2', 'zimage', 'chroma', 'wan', 'ltx'].includes(detectedFamily)
         ? detectedFamily
@@ -472,11 +639,29 @@ export function createLocalLoraStore({
         const filtered = remote.filter((item) => item.url !== url && item.downloadUrl !== targetUrl)
         if (filtered.length !== remote.length) await writeRemoteCards(filtered)
       }
+      tracker.finish()
       return enriched
+    } catch (error) {
+      if (controller.signal.aborted || signal?.aborted || isAbortError(error)) {
+        tracker.finish()
+      } else {
+        tracker.fail(error?.message || 'LoRA 下载失败')
+      }
+      throw error
     } finally {
       await rm(tempFile, { force: true }).catch(() => {})
     }
   }
 
-  return { resolve, importFile, importFromUrl, listCards, saveCard, deleteCard }
+  return {
+    resolve,
+    importFile,
+    importFromUrl,
+    listCards,
+    saveCard,
+    deleteCard,
+    downloadSnapshot,
+    cancelDownload,
+    _trackDownload,
+  }
 }

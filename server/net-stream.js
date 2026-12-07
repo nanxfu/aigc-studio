@@ -120,7 +120,7 @@ async function hashExisting(path, hash) {
 }
 
 /** 追加/覆盖写入响应体，同时更新 hash 与进度回调。 */
-async function writeBody(body, { destPath, append, hash, maxBytes, baseBytes = 0, onProgress, onChunk }) {
+async function writeBody(body, { destPath, append, hash, maxBytes, baseBytes = 0, totalBytes = 0, onProgress, onChunk }) {
   await mkdir(dirname(destPath), { recursive: true })
   let written = 0
   await pipeline(body, async function* (chunks) {
@@ -135,7 +135,7 @@ async function writeBody(body, { destPath, append, hash, maxBytes, baseBytes = 0
       onChunk?.(chunk.length, baseBytes + written)
       hash.update(chunk)
       yield chunk
-      onProgress?.(baseBytes + written)
+      onProgress?.(baseBytes + written, totalBytes)
     }
   }, createWriteStream(destPath, { flags: append ? 'a' : 'w' }))
   return written
@@ -174,6 +174,8 @@ async function viaFetch(url, {
       prefix = await fileSizeOf(destPath)
       if (prefix > 0) await hashExisting(destPath, hash)
     }
+    const contentLength = Number(res.headers.get('content-length'))
+    const totalBytes = Number.isFinite(contentLength) && contentLength > 0 ? prefix + contentLength : 0
     const body = res.body ? Readable.fromWeb(res.body) : Readable.from([])
     const written = await writeBody(body, {
       destPath,
@@ -181,6 +183,7 @@ async function viaFetch(url, {
       hash,
       maxBytes,
       baseBytes: prefix,
+      totalBytes,
       onProgress,
       onChunk: (chunkLen, total) => {
         stall.bump()
@@ -443,10 +446,10 @@ async function parallelFetch(urls, startUrlIndex, totalBytes, {
     const total = Math.min(totalBytes, completedBytes + activeBytes)
     if (total > lastReported) {
       lastReported = total
-      onProgress?.(total)
+      onProgress?.(total, totalBytes)
     }
   }
-  onProgress?.(completedBytes)
+  onProgress?.(completedBytes, totalBytes)
 
   const fh = await open(destPath, existingBytes > 0 ? 'r+' : 'w+')
   let metaChain = Promise.resolve()
@@ -746,7 +749,8 @@ export async function httpStream(ctx, url, options = {}) {
     }
   }
 
-  // 401/404 等 HTTP 语义错误不降级：换通道只会得到同一个结果。
+  // 确定性不可重试错误（如体积超限、校验失败）与 4xx HTTP 语义错误不降级：换通道只会得到同一个结果。
+  if (fetchError?.retryable === false) throw fetchError
   if (fetchError?.status && fetchError.status !== 408 && fetchError.status !== 429 && fetchError.status < 500) throw fetchError
   let lastCurlError = fetchError
   for (let i = 0; i < urls.length; i += 1) {

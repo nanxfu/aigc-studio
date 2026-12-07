@@ -5,6 +5,7 @@ import React from 'react'
 import { PROVIDER_IDS } from '../../shared/contract.js'
 import { localGpuModelKeyOf } from '../../shared/local-gpu-ui.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
+import { useLocalLoraDownload } from '../hooks/useLocalLoraDownload.ts'
 
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
 import { usePresence } from './hooks/usePresence.js'
@@ -46,6 +47,10 @@ export function TopBar(props) {
   const hasDownload = Boolean(gpuSetup.setup && (gpuSetup.cancelling || ['probing', 'checking', 'downloading', 'saving', 'error'].includes(gpuSetup.setup.phase)))
   const taskOwnsDownload = preparingJob && gpuSetup.setup?.presetId === localGpuModelKeyOf(preparingJob.presetId, preparingJob.variantId || '')
   const downloadActiveCount = hasDownload && !taskOwnsDownload && gpuSetup.setup.phase !== 'error' ? 1 : 0
+  const loraDownload = useLocalLoraDownload()
+  const hasLoraDownload = loraDownload.downloads.length > 0
+  const loraActiveCount = loraDownload.downloads.filter((item) => item.phase !== 'error').length
+  const loraHasFailure = loraDownload.downloads.some((item) => item.phase === 'error')
 
   // 顶栏跟随当前选择的算力来源（compute.provider），确保在下拉里切换后端后立刻反映到胶囊与弹层；
   // 若旧会话仍在另一家后端运行，通过 pendingSwitchFrom 在弹层内提示「下次生成或启动时自动切换」。
@@ -143,16 +148,19 @@ export function TopBar(props) {
   const queueJobs = Array.isArray(compute.queueJobs) ? compute.queueJobs : pendingJobs
   const justQueued = Boolean(actions && actions.justQueuedAt)
   const queueFlying = Boolean(actions && actions.queueFly)
-  const showQueue = queueJobs.length > 0 || hasDownload || compute.queue?.paused || compute.queue?.recoverableCount > 0
+  const showQueue = queueJobs.length > 0 || hasDownload || hasLoraDownload || compute.queue?.paused || compute.queue?.recoverableCount > 0
     || Boolean(status.transient)
     || Boolean(compute.queueNotice)
     || justQueued
     || queueFlying
     || queueOpen
-  const queueBadgeCount = pendingJobs.length + downloadActiveCount > 0 ? pendingJobs.length + downloadActiveCount : retainedJobs.length + Number(hasDownload)
-  const retainedHasFailure = retainedJobs.some((job) => job && job.status === 'failed') || (hasDownload && gpuSetup.setup.phase === 'error')
+  const totalDownloadActive = downloadActiveCount + loraActiveCount
+  const queueBadgeCount = pendingJobs.length + totalDownloadActive > 0
+    ? pendingJobs.length + totalDownloadActive
+    : retainedJobs.length + Number(hasDownload) + loraDownload.downloads.length
+  const retainedHasFailure = retainedJobs.some((job) => job && job.status === 'failed') || (hasDownload && gpuSetup.setup.phase === 'error') || loraHasFailure
   const computeTone = status.tone === 'warn' && !status.queueLevel ? 'pending' : status.tone
-  const queueProcessing = downloadActiveCount > 0 || pendingJobs.some((job) => job && !['queued', 'waiting-session'].includes(job.status))
+  const queueProcessing = totalDownloadActive > 0 || pendingJobs.some((job) => job && !['queued', 'waiting-session'].includes(job.status))
   // 三段式导航（M4.2a）：创作（含下拉类型菜单）/ 工坊 / 作品库。菜单展开时高亮仍落在「创作」上。
   const creationActive = creationMenuOpen || view === 'studio'
   useSlidingThumb(
@@ -704,7 +712,7 @@ export function TopBar(props) {
               <button
                 ref={setQueueButtonRef}
                 type="button"
-                className={`ofs-queue-btn${pendingJobs.length + downloadActiveCount > 0 ? ' is-busy' : ''}${compute.queueNotice ? ' is-stalled' : ''}`}
+                className={`ofs-queue-btn${pendingJobs.length + totalDownloadActive > 0 ? ' is-busy' : ''}${compute.queueNotice ? ' is-stalled' : ''}`}
                 data-queue-target="true"
                 data-just-queued={justQueued ? 'true' : undefined}
                 title={t('studio.queue.title')}
@@ -722,9 +730,9 @@ export function TopBar(props) {
                   })
                 }}
               >
-                {pendingJobs.length + downloadActiveCount > 0 || status.transient || compute.queueNotice || justQueued || queueFlying ? (
+                {pendingJobs.length + totalDownloadActive > 0 || status.transient || compute.queueNotice || justQueued || queueFlying ? (
                   <i className={`ofs-dot ${compute.queueNotice ? 'is-warn' : queueProcessing ? 'is-pending is-live' : 'is-idle'}`} aria-hidden="true" />
-                ) : retainedJobs.length > 0 || hasDownload ? (
+                ) : retainedJobs.length > 0 || hasDownload || hasLoraDownload ? (
                   <i className={`ofs-dot ${retainedHasFailure ? 'is-error' : 'is-ok'}`} aria-hidden="true" />
                 ) : (
                   <Icon name="clock" size={14} />
@@ -743,6 +751,7 @@ export function TopBar(props) {
                 open={queueOpen}
                 compute={compute}
                 localDownload={hasDownload ? gpuSetup : null}
+                loraDownload={hasLoraDownload ? loraDownload : null}
                 library={library}
                 actions={actions}
                 guidance={guidance}

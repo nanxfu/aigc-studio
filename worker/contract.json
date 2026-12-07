@@ -357,6 +357,60 @@
           "reference": false
         }
       },
+      "minimax-h3-10eros-nsfw": {
+        "base": "TenStrip/10Eros-Max",
+        "loader": "video-minimax-h3",
+        "mediaType": "video",
+        "promptMaxChars": 2000,
+        "recommendedMaxPixels": 414720,
+        "repo": "TenStrip/10Eros-Max",
+        "sizeRange": {
+          "max": 1344,
+          "maxPixels": 1032192,
+          "min": 480,
+          "step": 16
+        },
+        "sizeStep": 16,
+        "stepsRange": null,
+        "supportedOperations": {
+          "control": false,
+          "hiresFix": false,
+          "img2img": false,
+          "inpaint": false,
+          "reference": true
+        },
+        "video": {
+          "backend": "minimax_h3",
+          "kind": "native"
+        }
+      },
+      "minimax-h3-turbo": {
+        "base": "MiniMaxAI/MiniMax-H3",
+        "loader": "video-minimax-h3",
+        "mediaType": "video",
+        "promptMaxChars": 2000,
+        "recommendedMaxPixels": 414720,
+        "repo": "MiniMaxAI/MiniMax-H3",
+        "sizeRange": {
+          "max": 1280,
+          "maxPixels": 1032192,
+          "min": 480,
+          "step": 16
+        },
+        "sizeStep": 16,
+        "stepsRange": null,
+        "supportedOperations": {
+          "control": false,
+          "hiresFix": false,
+          "img2img": false,
+          "inpaint": false,
+          "reference": true
+        },
+        "video": {
+          "backend": "minimax_h3",
+          "kind": "native"
+        }
+      },
       "moss-image": {
         "base": "OpenMOSS-Team/MOSS-Image-SFT",
         "cfgRange": {
@@ -542,6 +596,33 @@
           "kind": "native"
         }
       },
+      "wan22-rapid-aio-nsfw": {
+        "base": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+        "loader": "video-wan22",
+        "mediaType": "video",
+        "promptMaxChars": 2000,
+        "recommendedMaxPixels": 399360,
+        "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+        "sizeRange": {
+          "max": 1280,
+          "maxPixels": 921600,
+          "min": 480,
+          "step": 16
+        },
+        "sizeStep": 16,
+        "stepsRange": null,
+        "supportedOperations": {
+          "control": false,
+          "hiresFix": false,
+          "img2img": false,
+          "inpaint": false,
+          "reference": true
+        },
+        "video": {
+          "backend": "wan22",
+          "kind": "native"
+        }
+      },
       "z-image-turbo": {
         "base": "Tongyi-MAI/Z-Image-Turbo",
         "loader": "zimage",
@@ -608,7 +689,8 @@
     "video": {
       "backends": [
         "wan22",
-        "ltx25"
+        "ltx25",
+        "minimax_h3"
       ],
       "defaultMode": "balanced",
       "firstFrameMaxBytes": 16777216,

@@ -50,7 +50,11 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
   const appVersion = typeof extra.version === 'string' && extra.version ? extra.version : APP_VERSION
   const localModels = extra.localModels ?? createLocalModelManager({ ctx, appConfig, log })
   let settings = null
-  const loras = createLocalLoraStore({ root: appConfig?.root, modelsDir: () => localModels.effectiveDir() })
+  const loras = createLocalLoraStore({
+    root: appConfig?.root,
+    modelsDir: () => localModels.effectiveDir(),
+    onDownloadChange: (snap) => eventBus.emit('local-lora.download', snap),
+  })
   const localGpuSetup = createLocalGpuSetup({
     appConfig,
     localModels,
@@ -284,6 +288,10 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     getLocal: () => localSession,
     selectedSession,
   })
+  const isLocalGpuModelReady = (presetId, variantId) => {
+    const view = publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }))
+    return Boolean(view.engineReady && localGpuModelStateOf(presetId, view, variantId || 'full').downloaded)
+  }
   const queue = new JobQueue({
     ctx,
     session: remoteSession,
@@ -302,9 +310,9 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       localWorkshop,
       loraStore: loras,
       getLocalGpuPresets: () => publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })).configuredPresets,
+      isLocalGpuModelReady,
       prepareLocalGpuModel: async (presetId, variantId, options) => {
-        const view = publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }))
-        if (view.engineReady && localGpuModelStateOf(presetId, view, variantId || 'full').downloaded) return
+        if (isLocalGpuModelReady(presetId, variantId)) return
         await localGpuSetup.ensure(presetId, variantId, options)
       },
       // 商业生图 API 的连接配置（含 Key，仅进程内使用）。

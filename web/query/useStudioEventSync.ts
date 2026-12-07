@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
-import { type JobEventPayload, SSE_EVENT_TYPES, type SseEventEnvelope } from '../../shared/types/events.ts'
+import { type JobEventPayload, type LocalLoraDownloadEventPayload, SSE_EVENT_TYPES, type SseEventEnvelope } from '../../shared/types/events.ts'
+import { applyLocalLoraDownloadSnapshot } from '../hooks/useLocalLoraDownload.ts'
 import { useServerEvents } from '../hooks/useServerEvents.ts'
 import { studioQueryKeys } from './keys.ts'
 import type { HostStateSnapshot } from './useHostStateQuery.ts'
@@ -145,6 +146,9 @@ export function useStudioEventSync({ enabled = true }: { enabled?: boolean } = {
           break
         case SSE_EVENT_TYPES.WORKSPACE_SWITCHED:
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.all() })
+          break
+        case SSE_EVENT_TYPES.LOCAL_LORA_DOWNLOAD:
+          applyLocalLoraDownloadSnapshot(envelope.payload as LocalLoraDownloadEventPayload)
           break
         default:
           break

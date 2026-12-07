@@ -108,5 +108,24 @@ try {
   assert.deepEqual(payload.pipeline.lora, preset.pipeline.lora, 'acceleration LoRA must survive')
   assert.deepEqual(payload.pipeline.styleLora, style)
   queue.dispose()
+
+  const events = []
+  const trackedStore = createLocalLoraStore({
+    root,
+    onDownloadChange: (snap) => events.push(snap.downloads.map((d) => ({ ...d }))),
+  })
+  const cancelImport = trackedStore.importFromUrl({
+    downloadUrl: 'https://civitai.com/api/download/models/999',
+    name: 'Test Civitai LoRA',
+    family: 'sdxl',
+    download: (_ctx, _url, opts) => new Promise((_resolve, reject) => {
+      opts.onProgress?.(512, 1024)
+      opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true })
+      trackedStore.cancelDownload()
+    }),
+  })
+  await assert.rejects(cancelImport)
+  assert.equal(trackedStore.downloadSnapshot().downloads.length, 0, 'cancelled download must clear active queue item')
+  assert.ok(events.some((list) => list.some((d) => d.source === 'civitai' && d.downloadedBytes === 512 && d.totalBytes === 1024)))
   console.log('PASS local import, moved source, validation, token, inpaint inheritance and acceleration preservation')
 } finally { await rm(root, { recursive: true, force: true }) }

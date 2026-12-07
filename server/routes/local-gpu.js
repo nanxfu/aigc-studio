@@ -193,6 +193,25 @@ export function createLocalGpuRoutes({
       },
     },
     {
+      name: 'local-gpu-lora-download', path: ROUTES.localGpuLoraDownload.path, method: ROUTES.localGpuLoraDownload.method,
+      handler(_req, res) {
+        const snap = typeof loras?.downloadSnapshot === 'function' ? loras.downloadSnapshot() : { downloads: [] }
+        sendJson(res, 200, { ok: true, ...snap })
+      },
+    },
+    {
+      name: 'local-gpu-lora-download-cancel', path: ROUTES.localGpuLoraDownloadCancel.path, method: ROUTES.localGpuLoraDownloadCancel.method,
+      async handler(req, res) {
+        try {
+          const body = await readJsonBody(req, { maxBytes: 8 * 1024, strictObject: true }).catch(() => ({}))
+          const snap = typeof loras?.cancelDownload === 'function'
+            ? loras.cancelDownload(typeof body?.id === 'string' ? body.id : '')
+            : { downloads: [] }
+          sendJson(res, 200, { ok: true, ...snap })
+        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+      },
+    },
+    {
       name: 'local-gpu-lora-inspect', path: ROUTES.localGpuLoraInspect.path, method: ROUTES.localGpuLoraInspect.method,
       async handler(req, res) {
         try {
