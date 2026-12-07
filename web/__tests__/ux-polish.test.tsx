@@ -3,6 +3,7 @@ import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandPalette } from '../studio/CommandPalette.jsx'
+import { Gallery } from '../studio/Gallery.jsx'
 import { Toast } from '../studio/Toast.jsx'
 import {
   clearAutosavedDraft,
@@ -144,5 +145,52 @@ describe('UX polish primitives', () => {
     } finally {
       globalThis.Image = prevImage
     }
+  })
+
+  it('jumps to a recent work by prompt search inside CommandPalette', () => {
+    const onClose = vi.fn()
+    const previewWork = vi.fn()
+    const setView = vi.fn()
+    const entry = {
+      image: { path: 'outputs/cyber-alley.png', file: 'cyber-alley.png', url: '/outputs/cyber-alley.png' },
+      item: { prompt: 'neon cyber alley in rain' },
+    }
+
+    render(
+      <CommandPalette
+        open
+        onClose={onClose}
+        t={(k: string) => k}
+        ui={{ view: 'gallery', setView }}
+        form={{}}
+        compute={{}}
+        library={{ gallery: [entry] }}
+        actions={{ previewWork }}
+        onNewDraft={vi.fn()}
+      />,
+    )
+
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'cyber alley' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(setView).toHaveBeenCalledWith('studio')
+    expect(previewWork).toHaveBeenCalledWith(entry)
+  })
+
+  it('renders masonry skeleton instead of empty state while Gallery is initially loading', () => {
+    const { container } = render(
+      <Gallery
+        t={(k: string) => k}
+        gallery={[]}
+        loading
+        presets={[]}
+        favorites={[]}
+      />,
+    )
+
+    expect(container.querySelector('.ofs-gallery-skeleton')).not.toBeNull()
+    expect(container.querySelector('.ofs-gallery-empty')).toBeNull()
   })
 })

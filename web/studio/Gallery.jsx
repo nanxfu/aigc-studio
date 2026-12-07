@@ -90,6 +90,7 @@ export function Gallery(props) {
     onExportZip,
     onToggleFavorite,
     hasMore,
+    loading = false,
     loadingMore,
     onLoadMore,
     onRefresh,
@@ -472,7 +473,21 @@ export function Gallery(props) {
       ) : null}
       </div>
 
-      {visibleCount === 0 ? (
+      {loading && items.length === 0 ? (
+        <div
+          className="ofs-gallery-skeleton"
+          style={{ '--ofs-gallery-cols': String(columns) }}
+          aria-busy="true"
+          aria-hidden="true"
+        >
+          {[1, 0.8, 1.25, 1, 0.75, 1.15, 1, 0.9].map((ratio, idx) => (
+            <div className="ofs-gallery-skeleton-card" key={idx}>
+              <div className="ofs-gallery-skeleton-media" style={{ aspectRatio: String(ratio) }} />
+              <div className="ofs-gallery-skeleton-line" />
+            </div>
+          ))}
+        </div>
+      ) : visibleCount === 0 ? (
         <div className="ofs-gallery-empty">
           {items.length > 0 ? (
             <>

@@ -14,7 +14,8 @@ function textOr(t, key, fallback) {
   return !value || value === key ? fallback : value
 }
 
-export function CommandPalette({ open, onClose, t, ui, form, compute, actions, onNewDraft }) {
+export function CommandPalette(props) {
+  const { open, onClose, t, ui, form, compute, library, actions, onNewDraft } = props
   const dialogRef = React.useRef(null)
   const inputRef = React.useRef(null)
   const [query, setQuery] = React.useState('')
@@ -172,8 +173,34 @@ export function CommandPalette({ open, onClose, t, ui, form, compute, actions, o
         })
       }
     }
+
+    const recentGallery = Array.isArray(library?.gallery) ? library.gallery : []
+    const openWork =
+      typeof actions?.previewWork === 'function'
+        ? actions.previewWork
+        : typeof library?.selectImage === 'function'
+          ? library.selectImage
+          : null
+    if (openWork && recentGallery.length > 0) {
+      for (const entry of recentGallery.slice(0, 12)) {
+        const path = entry?.image?.path
+        if (!path) continue
+        const prompt = typeof entry?.item?.prompt === 'string' ? entry.item.prompt.trim() : ''
+        const title = prompt ? prompt.slice(0, 48) : entry.image.file || path
+        list.push({
+          id: `work-${path}`,
+          group: '作品',
+          label: title,
+          keywords: `work recent history ${prompt} ${path} 作品 历史`,
+          run: () => {
+            ui?.setView?.('studio')
+            openWork(entry)
+          },
+        })
+      }
+    }
     return list
-  }, [ui, form, compute, actions, onNewDraft])
+  }, [ui, form, compute, library, actions, onNewDraft, t])
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -183,10 +210,6 @@ export function CommandPalette({ open, onClose, t, ui, form, compute, actions, o
       return hay.includes(q)
     })
   }, [commands, query])
-
-  React.useEffect(() => {
-    setActiveIndex(0)
-  }, [query])
 
   if (!open) return null
 
@@ -242,7 +265,10 @@ export function CommandPalette({ open, onClose, t, ui, form, compute, actions, o
             type="text"
             className="ofs-cmd-input"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setActiveIndex(0)
+            }}
             placeholder={textOr(t, 'studio.command.placeholder', '搜索命令、模型、算力或视图…')}
             aria-label={textOr(t, 'studio.command.placeholder', '搜索命令、模型、算力或视图…')}
           />

@@ -574,14 +574,50 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     uiRef.current.fail(result.code, result.message)
   }
 
+  function applyOptimisticCollection(list, payload) {
+    if (!Array.isArray(list) || !payload || typeof payload !== 'object') return null
+    const { action, id, name, paths } = payload
+    const normalizedPaths = Array.isArray(paths)
+      ? paths.map((p) => String(p ?? '').trim().replace(/\\/g, '/')).filter(Boolean)
+      : []
+    if (action === 'add' && id) {
+      return list.map((item) =>
+        item && item.id === id
+          ? { ...item, paths: [...new Set([...(item.paths || []), ...normalizedPaths])] }
+          : item,
+      )
+    }
+    if (action === 'remove' && id) {
+      const removeSet = new Set(normalizedPaths)
+      return list.map((item) =>
+        item && item.id === id
+          ? { ...item, paths: (item.paths || []).filter((p) => !removeSet.has(p)) }
+          : item,
+      )
+    }
+    if (action === 'rename' && id && typeof name === 'string' && name.trim()) {
+      return list.map((item) => (item && item.id === id ? { ...item, name: name.trim() } : item))
+    }
+    if (action === 'delete' && id) {
+      return list.filter((item) => item && item.id !== id)
+    }
+    return null
+  }
+
   /**
-   * 集合写操作统一入口：Host 返回完整集合列表，客户端不做本地乐观合并。
-   * 连点时只让最后一次响应落地，避免慢响应覆盖新状态。
+   * 集合写操作统一入口：先乐观更新本地列表保证 <16ms 反馈，再以 Host 返回为准对齐；
+   * 失败时自动回滚，连点时只让最后一次响应落地。
    */
   async function mutateCollections(payload, successKey = '') {
     const seq = collectionSeqRef.current + 1
     collectionSeqRef.current = seq
     const epoch = dataEpochRef.current
+    const snapshot = collectionsRef.current
+    const optimistic = applyOptimisticCollection(snapshot, payload)
+    if (optimistic) {
+      collectionsRef.current = optimistic
+      setCollections(optimistic)
+    }
     setCollectionsBusy(true)
     const result = await alive(updateLibraryCollections(payload))
     if (!result || epoch !== dataEpochRef.current) {
@@ -591,6 +627,10 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     if (seq !== collectionSeqRef.current) return null
     setCollectionsBusy(false)
     if (!result.ok) {
+      if (optimistic) {
+        collectionsRef.current = snapshot
+        setCollections(snapshot)
+      }
       uiRef.current.fail(result.code, result.message)
       return null
     }

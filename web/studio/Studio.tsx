@@ -246,6 +246,7 @@ function StudioView(props: StudioProps) {
                   onAddToCollection={library.addToCollection}
                   onRemoveFromCollection={library.removeFromCollection}
                   hasMore={library.hasMore}
+                  loading={Boolean(library.historyLoading)}
                   loadingMore={library.loadingMore}
                   onLoadMore={library.loadMore}
                   onRefresh={library.loadHistory}
@@ -369,6 +370,7 @@ function StudioView(props: StudioProps) {
           ui={ui}
           form={form}
           compute={compute}
+          library={library}
           actions={actions}
           onNewDraft={startNewCreation}
         />

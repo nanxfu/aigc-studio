@@ -704,6 +704,56 @@
   margin-top: 14px;
 }
 
+/* ── 首屏骨架屏（Zero CLS） ─────────────────────────────────── */
+.ofs-gallery-skeleton {
+  display: grid;
+  grid-template-columns: repeat(var(--ofs-gallery-cols, 3), minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.ofs-gallery-skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 7px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: var(--ofs-r-lg);
+  background: var(--ofs-card);
+}
+
+.ofs-gallery-skeleton-media {
+  width: 100%;
+  border-radius: var(--ofs-r-inner-lg);
+  background: linear-gradient(
+    90deg,
+    var(--ofs-sunken) 0%,
+    var(--ofs-accent-soft) 50%,
+    var(--ofs-sunken) 100%
+  );
+  background-size: 200% 100%;
+  animation: ofs-gallery-shimmer 1.4s ease-in-out infinite;
+}
+
+.ofs-gallery-skeleton-line {
+  width: 68%;
+  height: 11px;
+  margin: 2px 4px 4px;
+  border-radius: 4px;
+  background: var(--ofs-sunken);
+}
+
+@keyframes ofs-gallery-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ofs-gallery-skeleton-media {
+    animation: none;
+  }
+}
+
 /* ── 历史分页脚 ─────────────────────────────────────────────── */
 .ofs-gallery-foot {
   flex: 0 0 auto;
