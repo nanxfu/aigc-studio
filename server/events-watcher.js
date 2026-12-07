@@ -37,17 +37,25 @@ function sessionDigestOf(session) {
 function jobDigestOf(job) {
   const step = Number(job?.progress?.step ?? 0)
   const totalSteps = Number(job?.progress?.steps ?? 0)
+  const done = Number(job?.progress?.done ?? 0)
+  const total = Number(job?.progress?.total ?? 0)
   const progress =
     totalSteps > 0 ? Math.min(1, Math.max(0, step / totalSteps)) : job?.status === 'done' ? 1 : 0
+  const previewUrl = typeof job?.preview?.url === 'string' ? job.preview.url : ''
+  const stageCode = typeof job?.stageCode === 'string' ? job.stageCode : ''
   return {
     id: String(job?.id ?? ''),
     status: String(job?.status ?? ''),
     stage: String(job?.stage ?? ''),
+    stageCode,
     step,
     totalSteps,
+    done,
+    total,
     progress,
+    preview: job?.status === 'running' ? (job?.preview ?? null) : null,
     error: job?.error ?? null,
-    key: `${job?.status ?? ''}|${job?.stage ?? ''}|${step}/${totalSteps}|${job?.error?.code ?? ''}`,
+    key: `${job?.status ?? ''}|${stageCode}|${job?.stage ?? ''}|${done}/${total}|${step}/${totalSteps}|${previewUrl}|${job?.error?.code ?? ''}`,
   }
 }
 
@@ -95,7 +103,11 @@ export function createEventsWatcher({ eventBus, session, queue, intervalMs = WAT
         progress: next.progress,
         step: next.step,
         totalSteps: next.totalSteps,
+        done: next.done,
+        total: next.total,
         stage: next.stage,
+        stageCode: next.stageCode,
+        preview: next.preview,
         error: next.error,
       }
 
@@ -104,7 +116,14 @@ export function createEventsWatcher({ eventBus, session, queue, intervalMs = WAT
         eventBus.emit('library.changed', { action: 'added' })
       } else if ((next.status === 'failed' || next.status === 'cancelled') && prev.status !== next.status) {
         eventBus.emit('job.failed', payload)
-      } else if (next.status === 'running' && (next.step !== prev.step || next.stage !== prev.stage)) {
+      } else if (
+        next.status === 'running' &&
+        (next.step !== prev.step ||
+          next.stage !== prev.stage ||
+          next.stageCode !== prev.stageCode ||
+          next.done !== prev.done ||
+          next.preview?.url !== prev.preview?.url)
+      ) {
         eventBus.emit('job.progress', payload)
       } else {
         eventBus.emit('job.updated', payload)

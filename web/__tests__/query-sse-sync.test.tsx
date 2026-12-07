@@ -107,7 +107,15 @@ describe('TanStack Query + SSE event invalidation (zero polling)', () => {
         return new Response(
           JSON.stringify({
             session: { phase: 'ready' },
-            jobs: [{ id: 'job-1', status: 'running', progress: 0.1, step: 1, totalSteps: 10 }],
+            jobs: [
+              {
+                id: 'job-1',
+                status: 'running',
+                stage: 'sampling',
+                stageCode: 'running',
+                progress: { done: 0, total: 1, step: 1, steps: 10 },
+              },
+            ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         )
@@ -118,7 +126,14 @@ describe('TanStack Query + SSE event invalidation (zero polling)', () => {
     function JobProgressViewer() {
       const { state } = useStudioHostState()
       const job = state?.jobs?.[0]
-      return <div data-testid="progress">{job ? `${job.step}/${job.totalSteps}:${job.progress}` : 'none'}</div>
+      const prog = job?.progress
+      return (
+        <div data-testid="progress">
+          {job && prog && typeof prog === 'object'
+            ? `${prog.done}/${prog.total}|${prog.step}/${prog.steps}`
+            : 'invalid'}
+        </div>
+      )
     }
 
     const client = createStudioQueryClient()
@@ -131,16 +146,16 @@ describe('TanStack Query + SSE event invalidation (zero polling)', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByTestId('progress')).toHaveTextContent('1/10:0.1')
+      expect(screen.getByTestId('progress')).toHaveTextContent('0/1|1/10')
     })
     expect(stateCalls).toBe(1)
 
     sseRef.push?.(
-      'id: 2\nevent: job.progress\ndata: {"seq":2,"type":"job.progress","timestamp":2,"payload":{"jobId":"job-1","progress":0.6,"step":6,"totalSteps":10,"stage":"sampling"}}\n\n',
+      'id: 2\nevent: job.progress\ndata: {"seq":2,"type":"job.progress","timestamp":2,"payload":{"jobId":"job-1","status":"running","progress":0.6,"step":6,"totalSteps":10,"done":0,"total":1,"stage":"sampling","stageCode":"running"}}\n\n',
     )
 
     await waitFor(() => {
-      expect(screen.getByTestId('progress')).toHaveTextContent('6/10:0.6')
+      expect(screen.getByTestId('progress')).toHaveTextContent('0/1|6/10')
     })
     expect(stateCalls).toBe(1)
 
