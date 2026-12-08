@@ -22,7 +22,9 @@ import { createLogger } from './log.js'
 import { createRuntimeDeps } from './app-runtime.js'
 import { createLoraRecipeStore } from './local-gpu/lora-recipes.js'
 import { createPoseLibrary } from './poses.js'
+import { createCausalScorer } from './prompt-engine/causal-scorer.js'
 import { createSemanticEngine, registerDefaultSemanticEngine } from './prompt-engine/semantic.js'
+import { createVlmScorer } from './prompt-engine/vlm-scorer.js'
 import { registerAllRoutes } from './routes/all.js'
 import { registerRoutes } from './route-kit.js'
 import { registerTools } from './tools.js'
@@ -74,12 +76,29 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   // 让 `getSemanticEngine()` / 设置页切换共用同一套数据目录与让路回调。
   registerDefaultSemanticEngine(semanticEngine, semanticEngineOptions)
 
+  // 复盘用的端侧 VLM 与生图互斥：与语义引擎共用同一条让路判定，
+  // 队列有活或本机权重未下载时自动尝试复用已配置的创作助手视觉模型，失败再降级为白盒。
+  const vlmScorer = createVlmScorer({
+    localModels,
+    ctx,
+    shouldYield: semanticEngineOptions.shouldYield,
+  })
+
+  // 白盒单步因果差分（Δε）：与 VLM 共享同一条让路判定，按图片来源路由至
+  // Diffusers Worker（/attribution_delta）或本机 sd-server（/sdcpp/v1/dgl/script）。
+  const causalScorer = createCausalScorer({
+    remoteSession,
+    shouldYield: semanticEngineOptions.shouldYield,
+    logger: log,
+  })
+
   const routes = registerAllRoutes({
     ctx, config, appConfig, appVersion, eventBus, workspaceDbManager, workspaceManager, workspaceSwitcher, llm,
     toolRegistry, settings, session, queue, probes, statePayload, backendSummaries,
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,
     colabLogin, updateChecker, updateOwner, trackTelemetry, traces, log, semanticEngine,
+    vlmScorer, causalScorer,
   })
   registerRoutes(ctx, routes)
 
@@ -134,6 +153,8 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       deps.fileLog.dispose(),
       localGpuSetup.dispose(),
       semanticEngine.dispose(),
+      // VLM 进程是外部 llama-server：必须显式停，否则应用退出后它继续占显存。
+      vlmScorer?.dispose?.(),
       ...loginShutdown,
     ].filter((item) => item && typeof item.then === 'function')
     return Promise.allSettled(settle)

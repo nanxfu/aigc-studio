@@ -649,6 +649,12 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
   }
 }
 
+export function getActiveLocalGpuEndpoint() {
+  const runtime = service?.runtime
+  if (!runtime || !runtime.alive || !runtime.baseUrl) return null
+  return runtime.baseUrl
+}
+
 export const __test = { cleanupOrphan, processExecutableName, stopService }
 
 export default createLocalGpuProvider

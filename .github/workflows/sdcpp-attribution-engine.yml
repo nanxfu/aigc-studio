@@ -1,0 +1,89 @@
+name: sdcpp attribution engine
+
+# 为什么单独一个工作流：
+# 归因补丁以 out-of-tree 方式维护在 patches/sd-cpp/，用它构建出的 sd-server 才是可信产物。
+# 本工作流在真实 Windows 工具链上做「应用补丁 → 构建 → 上传」，把「补丁能否编译」这件事
+# 从人工假设变成每次可验证的事实；同时也避免把 300 MB 级二进制提交进仓库。
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: '上游 stable-diffusion.cpp tag（需与 models/_shared/sd-cpp.json 一致）'
+        required: false
+        default: 'master-1203-da1c031'
+  push:
+    paths:
+      - 'patches/sd-cpp/**'
+      - '.github/workflows/sdcpp-attribution-engine.yml'
+
+# 同一分支只保留最新一次构建，避免重复占用 Windows runner。
+concurrency:
+  group: sdcpp-attribution-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build sd-server (windows / vulkan)
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      UPSTREAM_TAG: ${{ github.event.inputs.upstream_tag || 'master-1203-da1c031' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify patches apply to the pinned upstream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $verifyDir = Join-Path $env:RUNNER_TEMP 'sdcpp-patch-verify'
+          if (Test-Path $verifyDir) { Remove-Item -Recurse -Force $verifyDir }
+          git clone --depth 1 --branch $env:UPSTREAM_TAG https://github.com/leejet/stable-diffusion.cpp $verifyDir
+          if ($LASTEXITCODE -ne 0) { throw "clone failed for tag $env:UPSTREAM_TAG" }
+          $patchRoot = (Resolve-Path './patches/sd-cpp').Path
+          Push-Location $verifyDir
+          try {
+            foreach ($p in @('0001-save-probe-latents.patch','0002-attribution-delta-endpoint.patch')) {
+              $patchFile = Join-Path $patchRoot $p
+              git apply --check $patchFile
+              if ($LASTEXITCODE -ne 0) { throw "$p does not apply cleanly to $env:UPSTREAM_TAG" }
+              git apply $patchFile
+              if ($LASTEXITCODE -ne 0) { throw "failed to apply $p on $env:UPSTREAM_TAG" }
+            }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Build with the repo build script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./patches/sd-cpp/build.ps1 `
+            -Tag $env:UPSTREAM_TAG `
+            -WorkDir ./patches/sd-cpp/.build `
+            -OutDir ./patches/sd-cpp/out `
+            -SkipSubmodules:$false
+          if ($LASTEXITCODE -ne 0) { throw 'build.ps1 failed' }
+
+      - name: Report artifact hashes
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem ./patches/sd-cpp/out -File
+          $files | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$($_.Name)  $($_.Length)  $hash"
+          } | Tee-Object -FilePath ./patches/sd-cpp/out/SHA256SUMS.txt
+          $exe = './patches/sd-cpp/out/sd-server.exe'
+          $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "sd-server.exe sha256=$exeHash" | Out-File -Append -FilePath $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload engine artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sd-server-attribution-${{ github.event.inputs.upstream_tag || 'master-1203-da1c031' }}
+          path: patches/sd-cpp/out/**
+          if-no-files-found: error
+          retention-days: 30
