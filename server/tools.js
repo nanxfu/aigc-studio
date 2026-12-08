@@ -17,7 +17,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { dirname } from 'node:path'
 
-import { LIMITS, PROVIDERS, UPSCALE } from '../shared/contract.js'
+import { LIMITS, PROVIDERS, UPSCALE, WORKSHOP_PIPELINE } from '../shared/contract.js'
 import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
 import { PRESETS } from '../shared/models.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
@@ -38,6 +38,7 @@ import { DEFAULT_PRESET, presetById } from './presets.js'
 import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { toInt } from './route-kit.js'
 import { submitWorkshopOp, vectorizeImage } from './workshop.js'
+import { optimizeMesh3dWork } from './mesh3d-optimize.js'
 
 /**
  * 云端预设自带执行来源：`presetId` 是 `cloud:<vendor>:<model>` 时补 `provider: 'cloud-api'`。
@@ -338,6 +339,8 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
   const workshopSpec = specOf('imagen_workshop')
   const lorasSpec = specOf('imagen_loras')
   const posesSpec = specOf('imagen_poses')
+  const mesh3dSpec = specOf('imagen_mesh3d')
+  const pipelineSpec = specOf('imagen_pipeline')
 
   ctx.tools.register({
     name: 'imagen_generate',
@@ -832,6 +835,93 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
         lines.push(`- ${group.name}（${group.system} · ${group.category}） → ${viewText}`)
       }
       return { text: lines.join('\n'), data: { total: matched.length, items: shown } }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'imagen_mesh3d',
+    description: mesh3dSpec.description,
+    parameters: mesh3dSpec.parameters,
+    output: textOutput,
+    async execute(args = {}) {
+      if (args.saveTo !== undefined && args.saveTo !== null && args.saveTo !== '') {
+        const target = await resolveWorkspaceWritePath(ctx, args.saveTo, { defaultExtension: 'glb' })
+        if (!target.ok) return { text: `提交失败：${target.message}` }
+      }
+      // 与远端图生 3D 同形：tool=mesh3d + 单张源图。optimizePreset 不进请求体，
+      // 它是生成成功后的第二次本地调用（见下），远端 daemon 不认识这个字段。
+      const request = {
+        tool: 'mesh3d',
+        reference: { path: args.path },
+        mesh3d: {
+          model: args.presetId,
+          targetFaces: args.targetFaces,
+          ...(args.texture === undefined ? {} : { texture: args.texture }),
+        },
+        ...(args.saveTo ? { saveTo: args.saveTo } : {}),
+      }
+      if (request.mesh3d.model === undefined) delete request.mesh3d.model
+      if (request.mesh3d.targetFaces === undefined) delete request.mesh3d.targetFaces
+      const submitted = await (queue.submitPrepared ? queue.submitPrepared(request) : queue.submit(request))
+      if (!submitted.ok) return { text: `提交失败：${submitted.message}` }
+      const waitSeconds = toInt(args.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max)
+      const job = await queue.waitFor(submitted.job.id, waitSeconds)
+      const lines = [describeJob(job)]
+      const data = { jobId: submitted.job.id, jobIds: [submitted.job.id] }
+      const meshPath = job?.output?.images?.[0]?.path
+      if (meshPath) data.images = job.output.images
+
+      // 可选后处理：生成成功后才做，失败不影响已生成的原始模型。
+      if (meshPath && typeof args.optimizePreset === 'string' && args.optimizePreset.trim() && job?.status === 'done') {
+        const optimized = await optimizeMesh3dWork(ctx, {
+          path: meshPath,
+          preset: args.optimizePreset.trim(),
+          ...(args.optimizeTargetFaces === undefined ? {} : { targetFaces: args.optimizeTargetFaces }),
+          ...(args.normalizeScale === undefined ? {} : { normalizeScale: args.normalizeScale }),
+        })
+        if (!optimized.ok) {
+          lines.push(`游戏资产后处理失败：${optimized.message}（原始模型已保留）`)
+        } else {
+          const report = optimized.report
+          lines.push(
+            `游戏资产已生成：${optimized.entry.image.path}（${report.originalFaces} → ${report.finalFaces} 面，` +
+              `后端 ${report.backend}${report.decimated ? '' : '，面数已在目标范围内未减面'}）`,
+          )
+          data.optimizedPath = optimized.entry.image.path
+          data.optimizeReport = report
+        }
+      }
+      return { text: lines.join('\n'), data }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'imagen_pipeline',
+    description: pipelineSpec.description,
+    parameters: pipelineSpec.parameters,
+    output: textOutput,
+    async execute(args = {}) {
+      const preset = WORKSHOP_PIPELINE.presets.find((item) => item.id === String(args.presetId ?? '').trim())
+      if (!preset) {
+        return { text: `提交失败：未知流水线预设 ${args.presetId}（可用：${WORKSHOP_PIPELINE.presets.map((p) => p.id).join(' / ')}）` }
+      }
+      const targetPaths = (Array.isArray(args.paths) ? args.paths : [])
+        .map((item) => String(item ?? '').trim())
+        .filter(Boolean)
+      if (targetPaths.length === 0) return { text: '提交失败：paths 不能为空' }
+      if (targetPaths.length > WORKSHOP_PIPELINE.maxImages) {
+        return { text: `提交失败：单次流水线最多 ${WORKSHOP_PIPELINE.maxImages} 张作品` }
+      }
+
+      const { runPipeline } = await import('./workshop-pipeline.js')
+      const result = await runPipeline(ctx, {
+        preset,
+        paths: targetPaths,
+        execution: args.execution,
+        waitSeconds: args.waitSeconds,
+        queue,
+      })
+      return { text: result.text, data: result.data }
     },
   })
 }

@@ -46,7 +46,7 @@ function json(res, code, payload) {
 
 /** mock 本地 API：只实现 MCP 用到的 6 条路由。 */
 function createMockApi() {
-  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [] }
+  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [], workshopOps: [], meshOptimizeBodies: [] }
   let sequence = 0
   const server = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -72,16 +72,23 @@ function createMockApi() {
     if (req.method === 'POST' && url.pathname === '/api/generate') {
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
       state.generateBodies.push(body)
+      if (body.prompt === 'slow-cancel-test') {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
       sequence += 1
       const id = `j_mcp_${sequence}`
+      // 图生 3D 的产物是 .glb：后续 optimize 只能接真实 3D 路径，mock 必须同形。
+      const isMesh = body.tool === 'mesh3d'
+      const file = isMesh ? '01.glb' : '01.png'
       state.jobs.set(id, {
         id,
         status: 'done',
         seconds: 1.2,
-        presetId: body.presetId ?? 'sdxl-lightning',
+        tool: body.tool ?? 'generate',
+        presetId: body.presetId ?? (isMesh ? body.mesh3d?.model ?? 'hunyuan3d-2mini' : 'sdxl-lightning'),
         params: {
-          width: body.width ?? 1024,
-          height: body.height ?? 1024,
+          width: isMesh ? null : (body.width ?? 1024),
+          height: isMesh ? null : (body.height ?? 1024),
           steps: body.steps ?? 4,
           cfg: body.cfg ?? 0,
           seed: body.seed ?? 1,
@@ -90,9 +97,10 @@ function createMockApi() {
         output: {
           images: [
             {
-              path: `outputs/20261122-000000-${id}/01.png`,
-              width: 1,
-              height: 1,
+              path: `outputs/20261122-000000-${id}/${file}`,
+              mediaType: isMesh ? 'mesh3d' : 'image',
+              width: isMesh ? null : 1,
+              height: isMesh ? null : 1,
               seed: 1,
             },
           ],
@@ -164,7 +172,50 @@ function createMockApi() {
     }
     if (req.method === 'POST' && url.pathname === '/api/workshop/vectorize') {
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+      if (typeof body.path === 'string' && body.path.includes('fail-me')) {
+        json(res, 422, { code: 'vectorize_failed', message: '模拟矢量化失败' })
+        return
+      }
       json(res, 200, { ok: true, path: body.path, svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>', width: 64, height: 64, bytes: 46 })
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/workshop/op') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+      state.workshopOps.push(body)
+      sequence += 1
+      const id = `j_ws_${sequence}`
+      // 工坊算子的产物路径在任务完成后才可知：mock 直接给一个确定路径。
+      state.jobs.set(id, {
+        id,
+        status: 'done',
+        seconds: 1.2,
+        tool: body.op,
+        presetId: body.op,
+        params: { width: 64, height: 64, steps: 1, cfg: 0, seed: 1, prompt: '' },
+        output: { images: [{ path: `outputs/20261122-000000-${id}/01.png`, width: 64, height: 64, seed: 1 }] },
+        error: null,
+      })
+      json(res, 200, { ok: true, jobId: id })
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/mesh3d/optimize') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+      state.meshOptimizeBodies.push(body)
+      json(res, 200, {
+        ok: true,
+        entry: {
+          image: { path: `outputs/20261122-000000-${body.preset}/01.glb`, mediaType: 'mesh3d' },
+          item: { jobId: 'local-mesh3d-optimize', mesh3d: { model: 'hunyuan3d-2mini' } },
+        },
+        report: {
+          preset: body.preset,
+          targetFaces: 15000,
+          originalFaces: 124800,
+          finalFaces: 14998,
+          decimated: true,
+          backend: 'pymeshlab',
+        },
+      })
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/local-gpu/loras') {
@@ -291,9 +342,9 @@ async function main() {
       assert.equal(session.initialized.serverInfo?.name, 'aigc-studio')
     })
 
-    await check('tools/list 返回 10 个工具且含 JSON Schema', async () => {
+    await check('tools/list 返回 12 个工具且含 JSON Schema', async () => {
       const result = await session.client.request('tools/list', {})
-      assert.equal(result.tools.length, 10)
+      assert.equal(result.tools.length, 12)
       assert.deepEqual(
         result.tools.map((tool) => tool.name),
         [
@@ -307,6 +358,8 @@ async function main() {
           'imagen_workshop',
           'imagen_loras',
           'imagen_poses',
+          'imagen_mesh3d',
+          'imagen_pipeline',
         ],
       )
       for (const tool of result.tools) {
@@ -316,6 +369,15 @@ async function main() {
       assert.equal(generate.inputSchema.properties.includeImage.type, 'boolean')
       const workshop = result.tools.find((tool) => tool.name === 'imagen_workshop')
       assert.equal(workshop.inputSchema.properties.includeImage.type, 'boolean')
+      const mesh3d = result.tools.find((tool) => tool.name === 'imagen_mesh3d')
+      assert.equal(mesh3d.inputSchema.properties.includeImage.type, 'boolean')
+      // 流水线是纯编排工具：不应混入图片内联开关。
+      const pipeline = result.tools.find((tool) => tool.name === 'imagen_pipeline')
+      assert.equal(pipeline.inputSchema.properties.includeImage, undefined)
+    })
+
+    await check('initialize 声明 tasks 能力（异步任务层可用）', () => {
+      assert.ok(session.initialized.capabilities?.tasks, 'initialize 应声明 tasks 能力')
     })
 
     await check('imagen_workshop / imagen_loras / imagen_poses 完整走通', async () => {
@@ -408,6 +470,167 @@ async function main() {
       })
       assert.match(result.content[0].text, /已取消 j_mcp_1/)
       assert.ok(api.state.calls.includes('POST /api/job/cancel'))
+    })
+
+    await check('imagen_mesh3d 提交 3D 任务并按需接后处理', async () => {
+      const result = await session.client.request('tools/call', {
+        name: 'imagen_mesh3d',
+        arguments: {
+          path: 'outputs/20261122-000000-j_1/01.png',
+          presetId: 'hunyuan3d-2mini',
+          waitSeconds: 5,
+          optimizePreset: 'standard',
+        },
+      })
+      assert.equal(result.isError, undefined)
+      assert.ok(api.state.calls.includes('POST /api/mesh3d/optimize'))
+      assert.match(result.content[0].text, /游戏资产已生成/)
+      assert.match(result.content[0].text, /124800 → 14998 面/)
+      // 后处理请求带上的是 3D 产物路径，不是用户传的源图。
+      const optimizeBody = api.state.meshOptimizeBodies.at(-1)
+      assert.equal(optimizeBody.preset, 'standard')
+      assert.match(optimizeBody.path, /\.glb$/)
+    })
+
+    await check('imagen_mesh3d 拒绝空 path 并给出可读错误', async () => {
+      const result = await session.client.request('tools/call', {
+        name: 'imagen_mesh3d',
+        arguments: { path: '   ' },
+      })
+      assert.equal(result.isError, true)
+      assert.match(result.content[0].text, /path 不能为空/)
+    })
+
+    await check('imagen_pipeline 按预设步骤链执行并把产物接到下一步', async () => {
+      const result = await session.client.request('tools/call', {
+        name: 'imagen_pipeline',
+        arguments: {
+          presetId: 'sprite-ready',
+          paths: ['outputs/20261122-000000-j_1/01.png'],
+          waitSeconds: 5,
+        },
+      })
+      assert.equal(result.isError, undefined)
+      assert.match(result.content[0].text, /流水线「序列帧就绪」/)
+      // 先 cutout（GPU 任务），再把它的产物矢量化成 SVG。
+      // 提交给队列的 op 是 `remove-bg`，不是工具 id `cutout`。
+      assert.equal(api.state.workshopOps.at(-1).op, 'remove-bg')
+      assert.match(result.content[0].text, /SVG（/)
+      assert.match(result.content[0].text, /完成 1 张，失败 0 张/)
+    })
+
+    await check('imagen_pipeline 拒绝未知预设与超量批次', async () => {
+      const unknown = await session.client.request('tools/call', {
+        name: 'imagen_pipeline',
+        arguments: { presetId: 'nope', paths: ['outputs/a/01.png'] },
+      })
+      assert.equal(unknown.isError, true)
+      assert.match(unknown.content[0].text, /未知流水线预设/)
+
+      const tooMany = await session.client.request('tools/call', {
+        name: 'imagen_pipeline',
+        arguments: {
+          presetId: 'icon-vector',
+          paths: Array.from({ length: 99 }, (_, i) => `outputs/a/${i}.png`),
+        },
+      })
+      assert.equal(tooMany.isError, true)
+      assert.match(tooMany.content[0].text, /最多/)
+    })
+
+    await check('tasks：tools/call 带 task 参数返回句柄，tasks/get 轮询到 completed', async () => {
+      const created = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: { prompt: 'a cat', count: 1, waitSeconds: 1 },
+        task: { ttl: 60000 },
+      })
+      assert.ok(created.task, '应返回任务句柄而不是直接结果')
+      assert.ok(['working', 'completed'].includes(created.task.status))
+      const taskId = created.task.taskId
+      assert.match(taskId, /^task_[0-9a-f]{12}$/)
+
+      // 轮询到终态：mock 立即返回 done，一般第一次查询就是 completed。
+      let view = null
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        view = await session.client.request('tasks/get', { taskId })
+        if (['completed', 'failed', 'cancelled'].includes(view.status)) break
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      assert.equal(view.status, 'completed')
+      assert.ok(view.result?.content?.[0]?.text, '完成的任务应带回原工具结果')
+    })
+
+    await check('tasks/list 能看到任务，tasks/get 对未知 id 报错', async () => {
+      const listed = await session.client.request('tasks/list', {})
+      assert.ok(Array.isArray(listed.tasks) && listed.tasks.length > 0)
+      for (const task of listed.tasks) {
+        assert.ok(['working', 'input_required', 'completed', 'failed', 'cancelled'].includes(task.status))
+      }
+      await assert.rejects(
+        () => session.client.request('tasks/get', { taskId: 'task_does_not_exist' }),
+        /未知任务/,
+      )
+    })
+
+    await check('tasks：查询类工具带 task 参数时立即完成（不阻塞）', async () => {
+      const created = await session.client.request('tools/call', {
+        name: 'imagen_history',
+        arguments: { limit: 1 },
+        task: { ttl: 60000 },
+      })
+      // 协议要求带 task 的调用必须回 CreateTaskResult，所以查询类工具也包一层，
+      // 但它在返回前就已经完成，客户端无需轮询。
+      assert.ok(created.task, '带 task 参数应返回任务句柄')
+      assert.equal(created.task.status, 'completed')
+      const view = await session.client.request('tasks/get', { taskId: created.task.taskId })
+      assert.equal(view.status, 'completed')
+      assert.match(view.result?.content?.[0]?.text ?? '', /outputs\//)
+    })
+
+    await check('imagen_pipeline 单图 HTTP 失败不阻断同批其余图片', async () => {
+      const result = await session.client.request('tools/call', {
+        name: 'imagen_pipeline',
+        arguments: {
+          presetId: 'icon-vector',
+          paths: ['outputs/fail-me/01.png', 'outputs/ok/02.png'],
+          waitSeconds: 5,
+        },
+      })
+      assert.equal(result.isError, undefined)
+      assert.match(result.content[0].text, /outputs\/fail-me\/01\.png：失败于 vectorize/)
+      assert.match(result.content[0].text, /outputs\/ok\/02\.png：SVG（/)
+      assert.match(result.content[0].text, /完成 1 张，失败 1 张/)
+    })
+
+    await check('tasks/result 返回原工具 CallToolResult 负载', async () => {
+      const created = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: { prompt: 'a dog', count: 1, waitSeconds: 1 },
+        task: { ttl: 60000 },
+      })
+      const payload = await session.client.request('tasks/result', { taskId: created.task.taskId })
+      assert.ok(Array.isArray(payload.content) && payload.content.length > 0)
+      assert.match(payload.content[0].text, /outputs\//)
+    })
+
+    await check('tasks/cancel 后后台回调不会把 cancelled 覆写回 completed', async () => {
+      const created = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: { prompt: 'slow-cancel-test', count: 1, waitSeconds: 2 },
+        task: { ttl: 60000 },
+      })
+      const taskId = created.task.taskId
+      assert.equal(created.task.status, 'working')
+      const cancelled = await session.client.request('tasks/cancel', { taskId })
+      assert.equal(cancelled.status, 'cancelled')
+      // 等慢请求的后台回调执行完毕，确认状态仍停留在 cancelled。
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      const after = await session.client.request('tasks/get', { taskId })
+      assert.equal(after.status, 'cancelled')
+      await assert.rejects(
+        () => session.client.request('tasks/result', { taskId }),
+        /任务已取消/,
+      )
     })
 
     await check('stdout 只有 JSON-RPC，没有日志噪声', () => {

@@ -4,11 +4,12 @@
  * 路径与方法取自 `shared/contract.js` 的 ROUTES（唯一来源）。
  */
 
-import { JOB_CANCEL, LIMITS, TIMEOUTS, ROUTES } from '../../shared/contract.js'
+import { ERROR_CODES, JOB_CANCEL, LIMITS, TIMEOUTS, ROUTES } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 import { scanHistory, scanHistoryTree } from '../output.js'
 import { parseQuery, toInt } from '../route-kit.js'
 import { saveMesh3dPreview } from '../mesh3d-preview.js'
+import { optimizeMesh3dWork } from '../mesh3d-optimize.js'
 
 /**
  * 出图请求体上限：图生图参考图与局部重绘蒙版都以 base64 上传，体积约为原始字节的 4/3，
@@ -20,6 +21,14 @@ const GENERATE_BODY_MAX_BYTES = Math.max(
   TIMEOUTS.bodyMaxBytes,
   Math.ceil(((LIMITS.reference.maxBytes + LIMITS.mask.maxBytes) * 4) / 3) + 64 * 1024,
 )
+
+/**
+ * 后处理错误码 → HTTP 状态：与 `shared/contract.js` 的 `ERROR_CODES[code].status` 同源。
+ * 契约里没有登记 status 的码（`mesh3d_invalid` 归为无状态码的宿主错误）按 500 兜底。
+ */
+function mesh3dOptimizeStatus(code) {
+  return ERROR_CODES[code]?.status ?? 500
+}
 
 /**
  * @param {{ ctx: object, queue: object, log: object }} deps
@@ -52,6 +61,22 @@ export function createJobRoutes({ ctx, queue, log, eventBus = null }) {
         const result = await saveMesh3dPreview(ctx, body)
         if (!result.ok) return sendError(res, 400, 'invalid_request', result.message)
         sendJson(res, 200, result)
+      },
+    },
+    {
+      // 3D 游戏引擎交付后处理（Phase 1.3）：纯 CPU 清理 + 减面 + 底面归零，产出派生作品。
+      // 只收标量参数与源作品路径：不接二进制，GB 级模型始终在对内路径上读，不过 HTTP。
+      name: 'mesh3d-optimize', path: ROUTES.mesh3dOptimize.path, method: ROUTES.mesh3dOptimize.method,
+      async handler(req, res) {
+        let body
+        try { body = await readJsonBody(req, { maxBytes: TIMEOUTS.bodyMaxBytes, strictObject: true }) }
+        catch (error) { return sendError(res, 400, 'invalid_body', String(error.message)) }
+        const result = await optimizeMesh3dWork(ctx, body)
+        if (!result.ok) {
+          log?.warn?.(`mesh3d_optimize_failed code=${result.code} message=${String(result.message).slice(0, 300)}`)
+          return sendError(res, mesh3dOptimizeStatus(result.code), result.code, result.message)
+        }
+        sendJson(res, 200, { ok: true, entry: result.entry, report: result.report })
       },
     },
     {

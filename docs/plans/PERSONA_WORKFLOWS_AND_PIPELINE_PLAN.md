@@ -1,7 +1,8 @@
 # 面向多人群的端到端工作流补齐与现代技术落地规划
 
-> **状态**：Phase 1 主体与文档同步已收口（2026-12-08）· 对应基线 `v0.23.0`  
+> **状态**：Phase 1 全部收口（2026-12-08）· 对应基线 `v0.23.0`  
 > **已落地提交**：`7870210`（工具扩容/配方/Skill）、`5acc47b`（流水线 AGUI/批量工坊/3D 纯 CPU 减面）、`1aeb7cb`（流水线全链路接线/批量工坊加固）、`83879d0`（人群快启芯片/Host 3D 封装）、`917cdf7`（3D 路径修复/画幅平台提示）、`ea6e928`（官网 3 篇实战文档/8 项工坊双语同步）  
+> **本轮收口**：Phase 1.1 多步流水线执行器、单源算子映射与批量 ZIP、1.2 MCP 12 工具与异步 Tasks 层（含 `tasks/result`）、1.3 `POST /api/mesh3d/optimize` 路由与 3D 舞台「导出游戏资产」面板  
 > **配套规划**：[`AGENT_ASSISTANT_UPGRADE_PLAN.md`](AGENT_ASSISTANT_UPGRADE_PLAN.md)（创作助手全域工具、多步流水线编排与领域 Skill 建设）
 
 ---
@@ -49,15 +50,17 @@
 
 核心目标：不引入新大模型权重，充分释放现有多通道队列、工坊工具与 MCP 的复利价值。
 
-- [/] **1.1 工坊批量流水线（Workshop Batch Pipeline）**
-  - **契约与后端**：在 `shared/contract.js` 扩展任务组流水线定义，支持 `workshop-batch` 步骤链（如 `cutout → pixel-snap`、`cutout → vectorize`、`tile → pbr`）；复用 `server/jobs/` 现有 `groupId` / `dependsOn` 依赖调度，失败单张不阻断同批其余图片。
-  - **前端交互**：已在 `web/api/workshop.ts`（`runWorkshopBatchOps`）与 `web/studio/gallery/BatchWorkshopMenu.jsx`、`web/studio/Gallery.jsx` 落地作品库批选托盘「批量送入工坊」菜单（支持批量抠图/转 SVG/拆 PBR/深度估计、逐张进度与取消、单张失败隔离，并通过 `web/__tests__/batch-workshop.test.tsx` 验证，2026-12-08）；后续可继续补充多步组合预设与批量 ZIP 打包。
-- [/] **1.2 MCP Server 能力对齐与异步 Tasks 扩展**
-  - **工具扩容**：已在 `shared/tool-specs.js`、`server/tools.js` 与 `mcp/server.mjs` 新增 `imagen_workshop`（支持单图/批量 `cutout` / `pbr` / `depth` / `relight` / `vectorize`）、`imagen_loras`、`imagen_poses` 并通过 `test/mcp-server.mjs`（12/12）端到端回归（2026-12-08）；剩余 `imagen_inpaint` / `imagen_video` / `imagen_mesh3d` / `imagen_pipeline` 待接续。
-  - **异步协议升级**：在 `mcp/server.mjs` 实现 `io.modelcontextprotocol/tasks` 语义兼容层（长耗时任务返回稳定 `taskId` 与状态查询/取消接口），防止 Claude Desktop / Cursor 客户端因冷启动或批量出图超时断开。
-- [/] **1.3 3D 资产游戏引擎交付后处理（纯 CPU）**
-  - **处理管线与 Host 服务**：已落地 `worker/mesh_postprocess.py` 纯 CPU 后处理模块与 CLI、`server/mesh3d-optimize.js` 安全子进程调用封装、离线单测 `test/worker/test_mesh_postprocess.py` 与 `test/mesh3d-optimize.mjs`、以及接口设计说明 `docs/plans/MESH3D_POSTPROCESS_DESIGN.md`（2026-12-08）。
-  - **UI 交付**：待接入 Host `POST /api/mesh3d/optimize` 路由与 3D 预览舞台「导出游戏资产」下拉面板。
+- [x] **1.1 工坊批量流水线（Workshop Batch Pipeline）**
+  - **契约与后端**：`shared/contract.js` 新增 `WORKSHOP_PIPELINE`（`sprite-ready` / `pixel-ready` / `icon-vector` 三条预设、单源算子映射 `stepOpOfTool`、链长上限 `maxSteps=4`、批量上限沿用 `LIMITS.batch.maxItems`），Host 侧执行器为 `server/workshop-pipeline.js`（`validatePipelinePreset` / `runPipeline`），客户端封装在 `web/api/workshop.ts` 的 `runWorkshopPipeline`。链式语义：GPU 算子提交后必须等任务产出真实图片路径才能接下一步；`vectorize` 产出 SVG 文本而非新作品，因此必须是链尾。单图任一步失败只淘汰该图，不阻断同批其余图片。
+  - **前端交互**：已在 `web/studio/gallery/BatchWorkshopMenu.jsx` 与 `web/studio/Gallery.jsx` 落地作品库批选托盘「批量送入工坊」菜单（单步批量抠图/转 SVG/拆 PBR/深度估计，以及多步流水线预设与批量 ZIP 打包），逐张进度、取消、单张失败隔离齐备，并通过 `web/__tests__/batch-workshop.test.tsx` 验证（2026-12-08）。
+- [x] **1.2 MCP Server 能力对齐与异步 Tasks 扩展**
+  - **工具扩容**：`shared/tool-specs.js`、`server/tools.js` 与 `mcp/server.mjs` 现共暴露 **12 个工具**：在既有 10 个之上新增 `imagen_mesh3d`（图生 3D，可选接一次纯 CPU 后处理）与 `imagen_pipeline`（按 `WORKSHOP_PIPELINE` 预设跑多步链，单图 HTTP 失败隔离且预算用尽即断路）；`imagen_workshop` 支持单图/批量 `cutout` / `pbr` / `depth` / `relight` / `vectorize`。`test/mcp-server.mjs` 23/23、`test/tool-specs.mjs` 5/5、`test/agent-batch.mjs` 23/23 端到端回归（2026-12-08）。剩余 `imagen_inpaint` / `imagen_video` 未接。
+  - **异步协议升级**：`mcp/server.mjs` 已实现 `io.modelcontextprotocol/tasks` 语义层——`initialize` 声明 `tasks.requests.tools.call` + `list` + `cancel` 能力，长耗时工具在客户端带 `task` 参数时返回稳定 `taskId`，并提供 `tasks/get`、`tasks/result`（阻塞等待终态并返回原 `CallToolResult` 负载）、`tasks/cancel`（防后台回调覆写竞态）与 `tasks/list`；状态取值与 MCP `TaskStatusSchema` 一致，任务表有 TTL 与条数上限（契约 `MCP_TASKS`）。按协议要求，查询类工具带 `task` 参数时返回**立即完成**的任务句柄而非同步结果。
+- [x] **1.3 3D 资产游戏引擎交付后处理（纯 CPU）**
+  - **处理管线与 Host 服务**：`worker/mesh_postprocess.py` 纯 CPU 后处理模块与 CLI、`server/mesh3d-optimize.js` 安全子进程调用封装、`POST /api/mesh3d/optimize` 路由、离线单测 `test/worker/test_mesh_postprocess.py` 与 `test/mesh3d-optimize.mjs`（7/7，已接入 `npm run check` 的 host 组）、以及接口设计说明 `docs/plans/MESH3D_POSTPROCESS_DESIGN.md`（2026-12-08）。
+  - **UI 交付**：3D 预览舞台（`web/studio/stage/Mesh3DViewer.jsx`）新增「导出游戏资产」面板：三档面数（手游 5K / 常规 15K / 高模 30K）、统一到 1 米、保留碎片开关，展示优化前后面数与减面后端，并可直接下载派生模型。
+  - **落盘语义修正**：后处理产物不再写进源作品目录（那会产生「文件存在但不在 `meta.images[]`」的影子文件），改为经 `saveJobOutput` 归档为**独立派生作品**，`sourceImage` / `rootImage` 指向源模型，`meta.mesh3dOptimize` 记录完整前后对比。`/api/history` 条目的 `mesh3dOptimize` 字段透出同一份报告。
+  - **解释器选择修正**：按 `AIGC_PYTHON_BIN` → 仓库 `.venv` → 系统 `PATH` 探测 `import numpy, trimesh` 并选中第一个可用的解释器；仓库 `.venv` 常存在但未装 trimesh，原先按路径硬优先级会让本机明明能跑的后处理直接失败。
 
 ### Phase 2：补齐高价值设计、电商与画师断点（P1）
 

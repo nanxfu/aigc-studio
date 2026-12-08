@@ -78,6 +78,27 @@ export function cancelJob(id: string) {
   return request(routePath('jobCancel'), { method: 'POST', body: JSON.stringify({ id }) })
 }
 
+/**
+ * 单个任务快照：`GET /api/job?id=<jobId>`。
+ *
+ * 流水线里 GPU 算子只入队就返回 jobId，产物路径要等任务结束才存在；
+ * 需要把它接到下一步的调用方（多步 GPU 链）靠这个接口取 `output.images[0].path`。
+ */
+export function fetchJob(id: string) {
+  const target = optionalRoutePath('job')
+  if (!target) return missingRoute('job')
+  const value = typeof id === 'string' ? id.trim() : ''
+  if (!value) {
+    return Promise.resolve({
+      ok: false as const,
+      status: 0,
+      code: 'invalid_request',
+      message: 'id 不能为空',
+    })
+  }
+  return request(`${target}?id=${encodeURIComponent(value)}`, { method: 'GET' })
+}
+
 export function controlQueue(body: Record<string, unknown>) {
   return request(routePath('queueControl'), { method: 'POST', body: JSON.stringify(body) })
 }

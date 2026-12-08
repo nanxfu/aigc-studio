@@ -325,19 +325,26 @@ async function main() {
   await check('工具已注册', () => {
     const names = fake.tools.map((tool) => tool.name)
     assert.deepEqual(names.sort(), [
+      'agent_load_skill',
       'imagen_batch',
       'imagen_cancel',
       'imagen_generate',
       'imagen_history',
       'imagen_inspect',
+      'imagen_loras',
+      'imagen_mesh3d',
+      'imagen_pipeline',
+      'imagen_poses',
       'imagen_recipes',
       'imagen_session',
       'imagen_stage_context',
       'imagen_upscale',
+      'imagen_workshop',
       'ui_ask_clarify',
       'ui_offer_choices',
       'ui_propose_explore',
       'ui_propose_generation',
+      'ui_propose_pipeline',
     ])
     for (const tool of fake.tools) {
       assert.ok(tool.output?.render, `${tool.name} 缺少 output.render`)

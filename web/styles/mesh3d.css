@@ -300,6 +300,83 @@
   color: var(--ofs-warn-ink);
 }
 
+/* ── 游戏引擎交付面板（Mesh3DViewer 的 optimize 弹层） ────────────────────── */
+
+.ofs-mesh3d-optimize {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-card-solid);
+}
+
+.ofs-mesh3d-optimize-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ofs-mesh3d-optimize-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ofs-ink-1);
+}
+
+.ofs-mesh3d-optimize-hint,
+.ofs-mesh3d-optimize-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-mesh3d-optimize-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ofs-mesh3d-optimize-label {
+  font-size: 11.5px;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-mesh3d-optimize-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ofs-ink-2);
+  cursor: pointer;
+}
+
+.ofs-mesh3d-optimize-check input {
+  accent-color: var(--ofs-accent);
+}
+
+.ofs-mesh3d-optimize-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.ofs-mesh3d-optimize-report {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--ofs-card-border);
+}
+
+.ofs-mesh3d-optimize-report .ofs-btn {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
 /* ── 3D 创作专用舞台（Mesh3DStage） ───────────────────────────────────────── */
 
 .ofs-mesh3d-stage {

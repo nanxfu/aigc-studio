@@ -211,6 +211,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `video_api_failed` | 502 | 视频上游失败、任务 Failed、轮询超时或视频下载失败 |
 | `video_worker_unsupported` | 400 | 远端 Worker 未声明支持当前开源视频模型或 `tool=video` |
 | `mesh3d_invalid` | — | 图生 3D 的 `.glb` 不是完整 glTF 2.0 容器（截断 / 长度不符 / JSON 块损坏 / 空网格）：落盘前拒绝，不留下打不开的产物 |
+| `mesh3d_optimize_failed` | 500 | 3D 游戏级后处理失败：本机缺 `trimesh`/`numpy`、网格无法加载、减面后端报错、写出失败或超出 120 s 超时 |
 
 **Remote 层（6 个，远端产生、宿主透传）**
 
@@ -1059,6 +1060,24 @@ SVG / JSON 通道没有像素尺寸，`width` / `height` 为 `null`；文件不�
 - `data` 必须是 320×320、8-bit RGB / RGBA、非交错 PNG，原始字节不超过 1 MiB；校验分块 CRC、结束标记、解压像素长度与行滤波器，再原子写入同目录 `preview.png`。
 - **响应**：`{ "ok": true }`；`GET /api/history` 的 `images[].previewUrl` 在文件存在时返回静态地址，否则为 `null`。预览写回失败不影响 GLB 查看与导出，再次打开时可重试。
 - **错误**：请求体不可解析 / 超限为 `400 invalid_body`，路径 / 作品 / PNG 校验失败为 `400 invalid_request`。
+
+#### `POST /api/mesh3d/optimize`
+
+3D 游戏级交付后处理（Phase 1.3）：在纯 CPU 上对一个已保存的 3D 作品做清理、目标面数减面与 Y-up 底面归零，产出一个**新的派生作品**。
+
+- **请求体**：`{ "path": "outputs/…/01.glb", "preset": "mobile", "targetFaces"?: number, "normalizeScale"?: boolean, "normalizePivot"?: boolean, "upAxis"?: "y"|"z", "keepSmallComponents"?: boolean, "saveTo"?: string }`
+  - `preset` 取 `MESH3D.optimize.presets`（`mobile` 5,000 面 / `standard` 15,000 面 / `high` 30,000 面），缺省 `standard`；
+  - `targetFaces` 覆盖档位面数，边界见 `MESH3D.optimize.targetFaces`（100–500,000）；
+  - `normalizeScale` 把最大边长归一化到 1.0 米（默认关闭）；`normalizePivot` 缺省开启，显式 `false` 才跳过底面归零；
+  - `keepSmallComponents` 保留小于主体 1% 的孤立碎片（默认剔除）；
+  - `saveTo` 同时把 `.glb` 交付到工作区相对路径，语义与其他产物的 `saveTo` 一致。
+- **前置条件**：`path` 必须是当前工作区 `outputs/` 内**已登记**的 3D 作品（目录有 `meta.json` 且 `meta.mediaType = "mesh3d"`、文件在 `meta.images[]` 里）。散落的 `.glb` 与普通图片一律拒绝，因为它们没有可继承的版本链。
+- **执行**：子进程 `worker/mesh_postprocess.py --json`（纯 CPU，零额外显存）：合并重复顶点 → 移除重复/退化面与未引用顶点 → 剔除微小孤立碎片 → 减面（优先 `pymeshlab` 保拓扑/法线/边界，缺失时回落 `trimesh.simplify_quadric_decimation`）→ Y-up 底面中心对齐 `(0,0,0)` → 导出同格式文件。超时 `MESH3D.optimize.timeoutMs`（120 s）。
+- **解释器选择**：按 `AIGC_PYTHON_BIN` → 仓库 `.venv` → 系统 `PATH` 的顺序探测 `import numpy, trimesh`，选中第一个可用的；全部不可用时返回 `mesh3d_optimize_failed` 并给出安装指引，不会退化成一条 Python traceback。
+- **落盘**：复用 `saveJobOutput` 写一个新的标准产物目录（`tool: "mesh3d"`、`mediaType: "mesh3d"`），`sourceImage` / `rootImage` 指向源作品，因此版本树与「以源图重新生成」等既有交互无需改动即可用；`meta.mesh3d` 继承源作品的模型 id 与是否带贴图，另写 `meta.mesh3dOptimize`（原文见下）。`/api/history` 条目的 `mesh3dOptimize` 字段透出同一份报告（未做后处理的作品为 `null`）。
+- **响应**：`{ "ok": true, "entry": { "image": {…}, "item": <与 /history 条目同形> }, "report": { "preset", "targetFaces", "originalFaces", "finalFaces", "originalVertices", "finalVertices", "removedComponents", "decimated", "normalizedPivot", "normalizedScale", "upAxis", "backend", "boundsMin", "boundsMax" } }`
+- **错误**：`400 invalid_body`（坏 JSON / 非对象）、`400 invalid_request`（preset / targetFaces / 扩展名非法、源作品未登记或不是 3D 作品）、`400 invalid_path`（源文件不存在或越界）、`500 mesh3d_invalid`（后处理产物不是合法 GLB）、`500 mesh3d_optimize_failed`（Python 依赖缺失、网格加载失败、减面报错、写出失败或超时）。
+- **不再写入源目录**：早期实现把派生文件写在源模型同目录（`<stem>-<preset>.glb`），会产生「文件存在但不在 `meta.images[]`」的影子产物；现在派生模型一律独立归档，作品库与版本树因此保持一致。
 
 #### `POST /api/local-upscale`
 

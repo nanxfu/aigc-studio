@@ -14,15 +14,23 @@
  *   node mcp/server.mjs --runtime <path>
  */
 
+import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import {
+  CallToolRequestSchema,
+  CancelTaskRequestSchema,
+  GetTaskPayloadRequestSchema,
+  GetTaskRequestSchema,
+  ListTasksRequestSchema,
+  ListToolsRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js'
 
-import { APP_VERSION, LIMITS } from '../shared/contract.js'
+import { APP_VERSION, LIMITS, MCP_TASKS, WORKSHOP_PIPELINE } from '../shared/contract.js'
 import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
 import { presetById } from '../shared/models.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
@@ -396,7 +404,16 @@ async function callTool(name, args, options) {
   if (name === 'imagen_recipes') {
     return { content: [{ type: 'text', text: formatRecipes(args ?? {}) }] }
   }
+  // 流水线纯路由本地 HTTP：仍需要 runtime（不做脱离应用的本地计算）。
   const runtime = await loadRuntime(options)
+
+  if (name === 'imagen_mesh3d') {
+    return await callMesh3d(runtime, args ?? {}, args?.includeImage === true)
+  }
+
+  if (name === 'imagen_pipeline') {
+    return await callPipeline(runtime, args ?? {})
+  }
 
   if (name === 'imagen_generate') {
     const { rest, includeImage } = stripMcpArgs(withPresetProvider(args))
@@ -708,12 +725,301 @@ async function callTool(name, args, options) {
   throw new ToolError('unknown_tool', `未知工具：${name}`)
 }
 
+/** 流水线步骤工具 id → 队列算子名（来自 `shared/contract.js` 单源定义）。 */
+const STEP_OP_OF_TOOL = WORKSHOP_PIPELINE.stepOpOfTool
+
+// ---- 3D 与流水线 ---------------------------------------------------------
+
+/**
+ * 图生 3D（`imagen_mesh3d`）。
+ *
+ * 提交走 `POST /api/generate` 的 `tool: 'mesh3d'`；可选的 `optimizePreset` 在生成成功后
+ * 再调一次 `POST /api/mesh3d/optimize`，把那一步的分数与后端一并回报。
+ */
+async function callMesh3d(runtime, args, includeImage) {
+  const sourcePath = typeof args?.path === 'string' ? args.path.trim() : ''
+  if (!sourcePath) throw new ToolError('invalid_request', 'path 不能为空')
+
+  const body = { tool: 'mesh3d', reference: { path: sourcePath }, waitSeconds: 0, autoStart: true }
+  const mesh = {}
+  if (typeof args.presetId === 'string' && args.presetId.trim()) mesh.model = args.presetId.trim()
+  if (args.targetFaces !== undefined) mesh.targetFaces = args.targetFaces
+  if (args.texture !== undefined) mesh.texture = args.texture
+  if (Object.keys(mesh).length > 0) body.mesh3d = mesh
+  if (typeof args.saveTo === 'string' && args.saveTo.trim()) body.saveTo = args.saveTo.trim()
+
+  const job = await apiFetch(runtime, '/api/generate', { method: 'POST', body, timeoutMs: 60000 })
+  const final = await waitJob(runtime, job.id, clampWaitSeconds(args?.waitSeconds))
+  const lines = [formatJob(final ?? job)]
+  const content = []
+
+  const meshPath = final?.output?.images?.[0]?.path
+  if (meshPath && typeof args.optimizePreset === 'string' && args.optimizePreset.trim() && final?.status === 'done') {
+    const optimizeBody = { path: meshPath, preset: args.optimizePreset.trim() }
+    if (args.optimizeTargetFaces !== undefined) optimizeBody.targetFaces = args.optimizeTargetFaces
+    if (args.normalizeScale !== undefined) optimizeBody.normalizeScale = args.normalizeScale
+    try {
+      const optimized = await apiFetch(runtime, '/api/mesh3d/optimize', {
+        method: 'POST',
+        body: optimizeBody,
+        timeoutMs: 180000,
+      })
+      const report = optimized?.report ?? {}
+      lines.push(
+        `游戏资产已生成：${optimized?.entry?.image?.path ?? '—'}` +
+          `（${report.originalFaces ?? '?'} → ${report.finalFaces ?? '?'} 面，后端 ${report.backend ?? '?'}` +
+          `${report.decimated === false ? '，面数已在目标范围内未减面' : ''}）`,
+      )
+    } catch (error) {
+      // 后处理失败不改写已成功的 3D 结果：原始模型仍然可用。
+      lines.push(`游戏资产后处理失败：${error?.message || String(error)}（原始模型已保留）`)
+    }
+  }
+
+  content.push({ type: 'text', text: lines.join('\n') })
+  if (includeImage && final?.status === 'done') content.push(...(await inlineImages(runtime, final)))
+  return { content }
+}
+
+/**
+ * 批量流水线（`imagen_pipeline`）：逐张按预设步骤链执行。
+ *
+ * MCP 侧不重复实现编排：Host 的 `/api/workshop/op` 与 `/api/workshop/vectorize` 是仅有的
+ * 两个执行入口，这里只负责按 `WORKSHOP_PIPELINE` 的步骤顺序把它们串起来，
+ * 并在需要接下一步时等任务产出真实路径。
+ */
+async function callPipeline(runtime, args) {
+  const presetId = String(args?.presetId ?? '').trim()
+  const preset = WORKSHOP_PIPELINE.presets.find((item) => item.id === presetId)
+  if (!preset) {
+    throw new ToolError(
+      'invalid_request',
+      `未知流水线预设 ${presetId}（可用：${WORKSHOP_PIPELINE.presets.map((item) => item.id).join(' / ')}）`,
+    )
+  }
+  const paths = [...new Set((Array.isArray(args?.paths) ? args.paths : [])
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean))]
+  if (paths.length === 0) throw new ToolError('invalid_request', 'paths 不能为空')
+  if (paths.length > WORKSHOP_PIPELINE.maxImages) {
+    throw new ToolError('invalid_request', `单次流水线最多 ${WORKSHOP_PIPELINE.maxImages} 张作品`)
+  }
+
+  const budget = clampWaitSeconds(args?.waitSeconds)
+  const deadline = Date.now() + budget * 1000
+  const lines = [`流水线「${preset.label?.zh || preset.id}」：${paths.length} 张`]
+  let succeeded = 0
+  let failed = 0
+  let pending = 0
+  let deadlineHit = false
+
+  for (const imagePath of paths) {
+    if (deadlineHit) {
+      failed += 1
+      lines.push(`- ${imagePath}：等待预算用尽，未开始处理`)
+      continue
+    }
+    let currentPath = imagePath
+    let record = null
+    for (const step of preset.steps) {
+      try {
+        if (step.op === 'vectorize') {
+          const vectorized = await apiFetch(runtime, '/api/workshop/vectorize', {
+            method: 'POST',
+            body: { path: currentPath },
+            timeoutMs: 60000,
+          })
+          record = { ok: true, text: `SVG（${vectorized?.width ?? '?'}×${vectorized?.height ?? '?'}，${vectorized?.bytes ?? 0} B）` }
+          break
+        }
+        const body = { op: STEP_OP_OF_TOOL[step.op], path: currentPath }
+        if (args?.execution === 'local' || args?.execution === 'cloud') body.execution = args.execution
+        const submitted = await apiFetch(runtime, '/api/workshop/op', { method: 'POST', body, timeoutMs: 60000 })
+        const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
+        if (remainSec <= 0) {
+          deadlineHit = true
+          record = { ok: false, pending: true, text: `任务 ${submitted.jobId} 已提交（预算用尽，未等待完成）` }
+          break
+        }
+        const job = await waitJob(runtime, submitted.jobId, remainSec)
+        if (job?.status === 'failed' || job?.status === 'cancelled') {
+          record = { ok: false, text: `失败于 ${step.op}（${job?.error?.message || job.status}）` }
+          break
+        }
+        const produced = job?.output?.images?.[0]?.path
+        if (!produced) {
+          deadlineHit = true
+          record = { ok: false, pending: true, text: `任务 ${submitted.jobId} 未在预算内完成` }
+          break
+        }
+        currentPath = produced
+        record = { ok: true, text: `${step.op} → ${produced}` }
+      } catch (error) {
+        record = { ok: false, text: `失败于 ${step.op}（${error?.message || String(error)}）` }
+        break
+      }
+    }
+    if (record?.ok) succeeded += 1
+    else if (record?.pending) pending += 1
+    else failed += 1
+    lines.push(`- ${imagePath}：${record?.text ?? '没有可执行步骤'}`)
+  }
+
+  lines.push(pending > 0 ? `完成 ${succeeded} 张，失败 ${failed} 张，进行中 ${pending} 张` : `完成 ${succeeded} 张，失败 ${failed} 张`)
+  return { content: [{ type: 'text', text: lines.join('\n') }] }
+}
+
+// ---- MCP Tasks（async task handles） -------------------------------------
+
+/**
+ * 进程内任务表（`io.modelcontextprotocol/tasks` 语义）。
+ *
+ * 为什么放在 MCP 进程而不是 Host：任务句柄的生存期与客户端连接一致，而 Host 的
+ * `jobId` 是另一套（可持久化、跨重启）的标识。这一层只是「把一次长 tools/call 变成
+ * 可轮询的句柄」，不必也不该进 Host 的队列状态。
+ *
+ * 状态取值与 MCP `TaskStatusSchema` 一致，不另造词。
+ */
+const taskStore = new Map()
+
+function pruneTasks() {
+  const cutoff = Date.now() - MCP_TASKS.ttlMs
+  for (const [taskId, task] of taskStore) {
+    const terminal = MCP_TASKS.terminalStatuses.includes(task.status)
+    if (terminal && task.finishedAtMs < cutoff) taskStore.delete(taskId)
+  }
+  // 硬上限：即使全部未完成，也不能让任务表无限增长。
+  while (taskStore.size > MCP_TASKS.maxTasks) {
+    const oldest = taskStore.keys().next().value
+    if (oldest === undefined) break
+    taskStore.delete(oldest)
+  }
+}
+
+function taskView(task) {
+  return {
+    taskId: task.taskId,
+    status: task.status,
+    ttl: MCP_TASKS.ttlMs,
+    createdAt: task.createdAt,
+    lastUpdatedAt: task.lastUpdatedAt,
+    pollInterval: MCP_TASKS.pollIntervalMs,
+    ...(task.statusMessage ? { statusMessage: task.statusMessage } : {}),
+  }
+}
+
+/** 把一次工具调用放到后台执行，立即返回任务句柄。 */
+function startTask(name, args, options, { precompleted = null } = {}) {
+  pruneTasks()
+  const taskId = `task_${randomBytes(6).toString('hex')}`
+  const now = new Date().toISOString()
+  let resolveDone = () => {}
+  const donePromise = precompleted
+    ? Promise.resolve()
+    : new Promise((resolve) => {
+        resolveDone = resolve
+      })
+  const task = {
+    taskId,
+    name,
+    status: precompleted ? 'completed' : 'working',
+    createdAt: now,
+    lastUpdatedAt: now,
+    finishedAtMs: precompleted ? Date.now() : 0,
+    result: precompleted,
+    error: null,
+    statusMessage: '',
+    donePromise,
+    resolveDone,
+  }
+  taskStore.set(taskId, task)
+  if (precompleted) return taskView(task)
+  log(`task ${taskId} started for ${name}`)
+  void (async () => {
+    try {
+      const result = await callTool(name, args, options)
+      // 取消后不覆写终态：防止后台回调把已 cancelled 的任务改写回 completed。
+      if (task.status === 'cancelled') return
+      task.result = result
+      task.status = 'completed'
+    } catch (error) {
+      if (task.status === 'cancelled') return
+      task.status = 'failed'
+      task.error = { code: error?.code ?? 'tool_failed', message: error?.message ?? String(error) }
+      task.statusMessage = task.error.message
+      log(`task ${taskId} failed: ${task.error.code} ${task.error.message}`)
+    } finally {
+      if (task.status !== 'cancelled') {
+        task.lastUpdatedAt = new Date().toISOString()
+        task.finishedAtMs = Date.now()
+      }
+      task.resolveDone()
+    }
+  })()
+  return taskView(task)
+}
+
+/**
+ * `tasks/get`：返回任务状态；完成时附上原工具结果（兼容既有轮询方，标准结果负载另见 `tasks/result`）。
+ *
+ * 任务不存在（从未创建或已过 ttl）按 not_found 报，不返回一个伪造的 working。
+ */
+function getTask(taskId) {
+  pruneTasks()
+  const task = taskStore.get(String(taskId ?? ''))
+  if (!task) return null
+  const view = taskView(task)
+  if (task.status === 'completed') return { ...view, result: task.result }
+  if (task.status === 'failed') return { ...view, error: task.error }
+  return view
+}
+
+/**
+ * `tasks/result`：按 MCP Tasks 协议返回原工具调用的 CallToolResult 负载。
+ *
+ * 若任务仍在运行，等待其到达终态后再返回。
+ */
+async function getTaskResult(taskId) {
+  pruneTasks()
+  const task = taskStore.get(String(taskId ?? ''))
+  if (!task) throw new Error(`未知任务：${taskId}`)
+  if (!MCP_TASKS.terminalStatuses.includes(task.status)) {
+    await task.donePromise
+  }
+  if (task.status === 'cancelled') throw new Error(`任务已取消：${taskId}`)
+  if (task.status === 'failed') {
+    const code = task.error?.code ?? 'tool_failed'
+    const message = task.error?.message ?? '任务执行失败'
+    return { content: [{ type: 'text', text: `${code}: ${message}` }], isError: true }
+  }
+  return task.result
+}
+
+/** `tasks/cancel`：只标记取消；已完成的保留结果，未完成的置为 cancelled。 */
+function cancelTask(taskId) {
+  pruneTasks()
+  const task = taskStore.get(String(taskId ?? ''))
+  if (!task) return null
+  if (MCP_TASKS.terminalStatuses.includes(task.status)) return taskView(task)
+  task.status = 'cancelled'
+  task.statusMessage = '已由客户端取消（Host 侧任务不会因此中断，需要时请用 imagen_cancel）'
+  task.lastUpdatedAt = new Date().toISOString()
+  task.finishedAtMs = Date.now()
+  task.resolveDone?.()
+  return taskView(task)
+}
+
+function listTasks() {
+  pruneTasks()
+  return [...taskStore.values()].map(taskView)
+}
+
 // ---- MCP 装配 -----------------------------------------------------------
 
 /** 工具列表：在共享规格上追加 MCP 专属的 `includeImage`（不进入本地 API 参数）。 */
 function listTools() {
   return TOOL_SPECS.map((spec) => {
-    if (!['imagen_generate', 'imagen_batch', 'imagen_upscale', 'imagen_workshop'].includes(spec.name)) {
+    if (!['imagen_generate', 'imagen_batch', 'imagen_upscale', 'imagen_workshop', 'imagen_mesh3d'].includes(spec.name)) {
       return { name: spec.name, description: spec.description, inputSchema: spec.parameters }
     }
     const parameters = {
@@ -733,7 +1039,15 @@ function listTools() {
 async function runStdio(options) {
   const server = new Server(
     { name: SERVER_NAME, version: APP_VERSION },
-    { capabilities: { tools: {} } },
+    {
+      capabilities: {
+        tools: {},
+        // 异步任务层（Phase 1.2）：长耗时工具可以返回任务句柄，客户端改用 tasks/get 轮询。
+        // `requests.tools.call` 是 SDK 判定「服务器支持把 tools/call 任务化」的唯一依据
+        // （见 @modelcontextprotocol/sdk 的 assertToolsCallTaskCapability），缺了它客户端会拒绝发 task 参数。
+        tasks: { requests: { tools: { call: {} } }, list: {}, cancel: {} },
+      },
+    },
   )
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools() }))
@@ -741,6 +1055,28 @@ async function runStdio(options) {
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const name = String(request.params?.name ?? '')
     const args = request.params?.arguments ?? {}
+    // 客户端显式要求任务化执行（MCP 的 `task` 参数）时返回句柄，而不是阻塞到超时。
+    // 协议要求「带 task 请求 → 必须回 CreateTaskResult」，因此查询类工具也要包一层，
+    // 只是它们的任务在返回前就已经完成。
+    const wantsTask = Boolean(request.params?.task)
+    if (wantsTask) {
+      if (MCP_TASKS.asyncToolNames.includes(name)) {
+        return { task: startTask(name, args, options) }
+      }
+      try {
+        const result = await callTool(name, args, options)
+        return { task: startTask(name, args, options, { precompleted: result }) }
+      } catch (error) {
+        const code = error?.code ?? 'tool_failed'
+        const message = error?.message ?? String(error)
+        log(`${name} failed: ${code} ${message}`)
+        const failed = {
+          content: [{ type: 'text', text: `${code}: ${message}` }],
+          isError: true,
+        }
+        return { task: startTask(name, args, options, { precompleted: failed }) }
+      }
+    }
     try {
       return await callTool(name, args, options)
     } catch (error) {
@@ -753,6 +1089,24 @@ async function runStdio(options) {
       }
     }
   })
+
+  server.setRequestHandler(GetTaskRequestSchema, async (request) => {
+    const view = getTask(request.params?.taskId)
+    if (!view) throw new Error(`未知任务：${request.params?.taskId}`)
+    return view
+  })
+
+  server.setRequestHandler(GetTaskPayloadRequestSchema, async (request) => {
+    return await getTaskResult(request.params?.taskId)
+  })
+
+  server.setRequestHandler(CancelTaskRequestSchema, async (request) => {
+    const view = cancelTask(request.params?.taskId)
+    if (!view) throw new Error(`未知任务：${request.params?.taskId}`)
+    return view
+  })
+
+  server.setRequestHandler(ListTasksRequestSchema, async () => ({ tasks: listTasks() }))
 
   await server.connect(new StdioServerTransport())
   log(`ready（runtime=${runtimePathOf(options)}）`)

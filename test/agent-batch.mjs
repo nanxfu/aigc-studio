@@ -48,6 +48,8 @@ const TOOL_NAMES = [
   'imagen_generate',
   'imagen_history',
   'imagen_loras',
+  'imagen_mesh3d',
+  'imagen_pipeline',
   'imagen_poses',
   'imagen_recipes',
   'imagen_session',
@@ -182,7 +184,7 @@ async function main() {
   // 夹具用旧目录名 imagen-output/：预建目录固定为 legacy 探测结果（兼容路径）。
   await mkdir(join(workspace, 'imagen-output'), { recursive: true })
 
-  await check('工具注册：10 个工具均带参数 schema 与文本输出', () => {
+  await check('工具注册：12 个工具均带参数 schema 与文本输出', () => {
     const { registered } = createTools(workspace)
     assert.deepEqual(
       registered.map((tool) => tool.name).sort(),

@@ -1,4 +1,6 @@
 import React from 'react'
+import { MESH3D } from '../../../shared/contract.js'
+import { optimizeMesh3dWork } from '../../api/workshop.ts'
 import { request, resourceFetch, routePath } from '../../api.js'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
 import { Icon } from '../icons.jsx'
@@ -11,6 +13,9 @@ const CAMERA_VIEWS = [
   { id: 'back', labelKey: 'studio.mesh3d.viewBack' },
   { id: 'top', labelKey: 'studio.mesh3d.viewTop' },
 ]
+
+/** 后处理档位（顺序即界面按钮顺序，契约唯一来源是 `MESH3D.optimize`）。 */
+const MESH3D_OPTIMIZE_PRESETS = MESH3D.optimize.presets
 
 export function Mesh3DViewer({ image, t, onPreviewSaved }) {
   const host = React.useRef(null)
@@ -25,6 +30,14 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
   const [liveStats, setLiveStats] = React.useState(null)
   const [attempt, setAttempt] = React.useState(0)
   const [previewError, setPreviewError] = React.useState(false)
+  const [optimizeOpen, setOptimizeOpen] = React.useState(false)
+  const [optimizing, setOptimizing] = React.useState(false)
+  const [optimizePreset, setOptimizePreset] = React.useState(MESH3D_OPTIMIZE_PRESETS[0])
+  const [normalizeScale, setNormalizeScale] = React.useState(false)
+  const [keepSmallComponents, setKeepSmallComponents] = React.useState(false)
+  const [optimizeReport, setOptimizeReport] = React.useState(null)
+  const [optimizeError, setOptimizeError] = React.useState('')
+  const [optimizedEntry, setOptimizedEntry] = React.useState(null)
 
   useSlidingThumb(modeSegRef, mode)
 
@@ -38,6 +51,11 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
     setPreviewError(false)
     setLiveStats(null)
     setPbrChannels({ albedo: false, roughness: false, metallic: false })
+    // 换作品时清空后处理结果：上一件模型的报告与产物不能挂到新模型上。
+    setOptimizeReport(null)
+    setOptimizeError('')
+    setOptimizedEntry(null)
+    setOptimizeOpen(false)
 
     async function load() {
       try {
@@ -124,6 +142,39 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
     setAutoRotate(false)
     viewer.current?.setAutoRotate?.(false)
     viewer.current?.reset?.()
+  }
+
+  /**
+   * 提交纯 CPU 后处理，产出新的派生作品。
+   *
+   * 失败只在本面板内提示：后处理是可选增值能力，出错不该影响当前模型的查看与导出。
+   */
+  async function runOptimize() {
+    if (optimizing || !image?.path) return
+    setOptimizing(true)
+    setOptimizeError('')
+    setOptimizeReport(null)
+    setOptimizedEntry(null)
+    try {
+      const result = await optimizeMesh3dWork({
+        path: image.path,
+        preset: optimizePreset,
+        normalizeScale,
+        keepSmallComponents,
+      })
+      if (!result.ok) {
+        setOptimizeError(result.message || t('studio.mesh3d.optimizeFailed'))
+        return
+      }
+      setOptimizeReport(result.report)
+      setOptimizedEntry(result.entry)
+      // 新作品已落进作品库：通知外层刷新，用户能在作品条里直接看到派生模型。
+      onPreviewSaved?.()
+    } catch (error) {
+      setOptimizeError(String(error?.message || t('studio.mesh3d.optimizeFailed')))
+    } finally {
+      setOptimizing(false)
+    }
   }
 
   return (
@@ -240,6 +291,18 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
             <Icon name="undo" size={14} />
             <span>{t('studio.mesh3d.reset')}</span>
           </button>
+          <button
+            type="button"
+            className="ofs-btn is-quiet ofs-mesh3d-action-btn"
+            disabled={state !== 'ready' || optimizing}
+            aria-expanded={optimizeOpen}
+            aria-haspopup="dialog"
+            onClick={() => setOptimizeOpen((prev) => !prev)}
+            title={t('studio.mesh3d.optimizeHint')}
+          >
+            <Icon name="sliders" size={14} />
+            <span>{t('studio.mesh3d.optimize')}</span>
+          </button>
           <a
             className="ofs-btn is-quiet ofs-mesh3d-export-btn"
             href={image.url}
@@ -250,6 +313,104 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
           </a>
         </div>
       </div>
+
+      {optimizeOpen ? (
+        <div className="ofs-mesh3d-optimize" role="dialog" aria-label={t('studio.mesh3d.optimizeTitle')}>
+          <div className="ofs-mesh3d-optimize-head">
+            <strong>{t('studio.mesh3d.optimizeTitle')}</strong>
+            <span className="ofs-mesh3d-optimize-hint">{t('studio.mesh3d.optimizeExplain')}</span>
+          </div>
+
+          <div className="ofs-mesh3d-optimize-row">
+            <span className="ofs-mesh3d-optimize-label">{t('studio.mesh3d.optimizePreset')}</span>
+            <div className="ofs-seg" role="group" aria-label={t('studio.mesh3d.optimizePreset')}>
+              {MESH3D_OPTIMIZE_PRESETS.map((preset) => (
+                <button
+                  type="button"
+                  key={preset}
+                  className={preset === optimizePreset ? 'ofs-mesh3d-mode-btn is-on' : 'ofs-mesh3d-mode-btn'}
+                  aria-pressed={preset === optimizePreset}
+                  disabled={optimizing}
+                  onClick={() => setOptimizePreset(preset)}
+                >
+                  {t(`studio.mesh3d.optimizePreset.${preset}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="ofs-mesh3d-optimize-check">
+            <input
+              type="checkbox"
+              checked={normalizeScale}
+              disabled={optimizing}
+              onChange={(event) => setNormalizeScale(event.target.checked)}
+            />
+            <span>{t('studio.mesh3d.optimizeNormalizeScale')}</span>
+          </label>
+          <p className="ofs-mesh3d-optimize-note">{t('studio.mesh3d.optimizeNormalizeScaleHint')}</p>
+
+          <label className="ofs-mesh3d-optimize-check">
+            <input
+              type="checkbox"
+              checked={keepSmallComponents}
+              disabled={optimizing}
+              onChange={(event) => setKeepSmallComponents(event.target.checked)}
+            />
+            <span>{t('studio.mesh3d.optimizeKeepSmall')}</span>
+          </label>
+          <p className="ofs-mesh3d-optimize-note">{t('studio.mesh3d.optimizeKeepSmallHint')}</p>
+
+          <div className="ofs-mesh3d-optimize-actions">
+            <button
+              type="button"
+              className="ofs-btn"
+              disabled={optimizing || state !== 'ready'}
+              onClick={runOptimize}
+            >
+              <Icon name="cube" size={14} />
+              <span>{optimizing ? t('studio.mesh3d.optimizeRunning') : t('studio.mesh3d.optimizeRun')}</span>
+            </button>
+            <button type="button" className="ofs-btn is-quiet" disabled={optimizing} onClick={() => setOptimizeOpen(false)}>
+              {t('studio.mesh3d.reset')}
+            </button>
+          </div>
+
+          {optimizeError ? (
+            <p className="ofs-mesh3d-stats is-warn" role="status">
+              {optimizeError}
+            </p>
+          ) : null}
+
+          {optimizeReport ? (
+            <div className="ofs-mesh3d-optimize-report" role="status">
+              <p className="ofs-mesh3d-stats">
+                {t('studio.mesh3d.optimizeDone').replace('{faces}', String(optimizeReport.finalFaces ?? '—'))}
+              </p>
+              <p className="ofs-mesh3d-stats">
+                {t('studio.mesh3d.optimizeCompare')
+                  .replace('{before}', String(optimizeReport.originalFaces ?? '—'))
+                  .replace('{after}', String(optimizeReport.finalFaces ?? '—'))}
+              </p>
+              <p className="ofs-mesh3d-stats">
+                {optimizeReport.decimated === false
+                  ? t('studio.mesh3d.optimizeNoDecimate')
+                  : t('studio.mesh3d.optimizeBackend').replace('{backend}', String(optimizeReport.backend ?? '—'))}
+              </p>
+              {optimizedEntry?.image?.url ? (
+                <a
+                  className="ofs-btn is-quiet"
+                  href={optimizedEntry.image.url}
+                  download={optimizedEntry.image.file || 'model.glb'}
+                >
+                  <Icon name="download" size={14} />
+                  <span>{t('studio.mesh3d.optimizeOpen')}</span>
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="ofs-mesh3d-foot-meta">
         <p className="ofs-mesh3d-stats">

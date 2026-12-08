@@ -362,6 +362,36 @@ function normalizeMeshInfo(raw) {
 }
 
 /**
+ * 归一 3D 游戏级后处理报告（`meta.mesh3dOptimize`，Phase 1.3）。
+ *
+ * meta 可能被手改或来自更早版本：只透传形状合法的字段，缺失的计数按 null，
+ * 让界面显示「未知」而不是伪造一个 0 面。
+ *
+ * @param {unknown} raw
+ * @returns {{ preset: string, targetFaces: number|null, originalFaces: number|null,
+ *   finalFaces: number|null, decimated: boolean, normalizedPivot: boolean,
+ *   normalizedScale: boolean, upAxis: string, backend: string } | null}
+ */
+function normalizeMeshOptimizeInfo(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const count = (value) => {
+    const number = Number(value)
+    return Number.isFinite(number) && number >= 0 ? Math.round(number) : null
+  }
+  return {
+    preset: typeof raw.preset === 'string' && raw.preset.trim() ? raw.preset.trim() : 'standard',
+    targetFaces: count(raw.targetFaces),
+    originalFaces: count(raw.originalFaces),
+    finalFaces: count(raw.finalFaces),
+    decimated: raw.decimated === true,
+    normalizedPivot: raw.normalizedPivot === true,
+    normalizedScale: raw.normalizedScale === true,
+    upAxis: raw.upAxis === 'z' ? 'z' : 'y',
+    backend: typeof raw.backend === 'string' && raw.backend.trim() ? raw.backend.trim() : 'none',
+  }
+}
+
+/**
  * 把远端返回的产物写盘，并生成 meta.json。
  *
  * 顺序固定：先写全部产物、最后写 meta.json，meta 是「本目录已完成」的提交标记；
@@ -508,6 +538,7 @@ export async function saveJobOutput(ctx, job, results) {
           seed,
           jobId: job.id,
           createdAt: job.createdAt ?? null,
+          lora: job.params.lora ?? null,
         })
       } catch {}
     }
@@ -705,6 +736,11 @@ export async function saveJobOutput(ctx, job, results) {
         : (typeof job.presetId === 'string' ? job.presetId : null),
       targetFaces: Number.isFinite(job.mesh3dTargetFaces) ? job.mesh3dTargetFaces : null,
       texture: job.mesh3dTexture === true,
+    }
+    // 游戏级交付后处理（Phase 1.3）：记下前后面数与减面后端，读取端能直接显示
+    // 「原 X 面 → 新 Y 面」，不必比对两个作品的网格统计。
+    if (job.mesh3dOptimize && typeof job.mesh3dOptimize === 'object') {
+      meta.mesh3dOptimize = structuredClone(job.mesh3dOptimize)
     }
   }
   // 图生图（M3）：产物记录参考图出处与重绘强度，便于画廊回看「这张是从哪张图重绘的」。
@@ -978,6 +1014,8 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     mediaType: meta.mediaType === 'video' || meta.mediaType === 'mesh3d' ? meta.mediaType : 'image',
     // 3D 模型信息（M4.4a）：字段恒存在语义——非 3D 产物与旧数据都是 null，客户端不必猜。
     mesh3d: meta.mediaType === 'mesh3d' ? normalizeMeshInfo(meta.mesh3d) : null,
+    // 游戏级交付后处理报告（Phase 1.3）：只有做过后处理的 3D 作品才非 null。
+    mesh3dOptimize: meta.mediaType === 'mesh3d' ? normalizeMeshOptimizeInfo(meta.mesh3dOptimize) : null,
     // 客户端「带回参数」与舞台提示词需要完整参数；只回显 prompt 会让历史图无法复现。
     params: meta.params ?? null,
     prompt: meta.params?.prompt ?? '',

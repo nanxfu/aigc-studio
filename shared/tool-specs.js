@@ -12,7 +12,7 @@
  * `shared/models-guide.js`，配方来自 `shared/recipes.js`。
  */
 
-import { LIMITS, UPSCALE, WORKSHOP } from './contract.js'
+import { LIMITS, MESH3D, UPSCALE, WORKSHOP, WORKSHOP_PIPELINE } from './contract.js'
 import { DEFAULT_PRESET, PRESETS, presetById } from './models.js'
 import { LORA_SCALE_BOUNDS, styleLoraCatalogText } from './game-styles.js'
 import { LORA_FAMILIES } from './lora-card.js'
@@ -449,6 +449,108 @@ const posesParameters = {
   },
 }
 
+const MESH3D_PRESET_IDS = MESH3D.models.map((model) => model.id)
+
+const mesh3dParameters = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['path'],
+  properties: {
+    path: {
+      type: 'string',
+      description:
+        `源图路径，必须是 ${OUTPUT_DIR}/ 内的作品，且是带透明背景的单物体 RGBA PNG / WebP。` +
+        `长边需在 ${MESH3D.minInputEdge}-${MESH3D.maxInputEdge}px 之间；没有透明通道会被拒绝，` +
+        '请先用 imagen_workshop 的 cutout 算子去背',
+    },
+    presetId: {
+      type: 'string',
+      enum: MESH3D_PRESET_IDS,
+      description:
+        `3D 模型 id，默认 ${MESH3D.defaultModel}（纯几何白模，6GB 显存即可）。` +
+        '带 PBR 贴图的 hunyuan3d-2.1 / trellis2-4b 需要 24GB+ 显存与 3d-devel 容器；' +
+        'trellis2-4b 为实验版，拓扑需后处理',
+    },
+    targetFaces: {
+      type: 'integer',
+      description:
+        `生成期目标三角面数 ${MESH3D.targetFaces.min}-${MESH3D.targetFaces.max}，默认 ${MESH3D.targetFaces.default}。` +
+        '游戏引擎交付请在此基础上用 optimizePreset 再做一次后处理减面',
+    },
+    texture: {
+      type: 'boolean',
+      description: '可选：是否输出 PBR 贴图；仅 hunyuan3d-2.1 / trellis2-4b 支持，白模模型传 true 会被拒绝',
+    },
+    optimizePreset: {
+      type: 'string',
+      enum: [...MESH3D.optimize.presets],
+      description:
+        '可选：生成后立即做纯 CPU 游戏级后处理（清理 → 减面 → Y-up 底面归零），' +
+        `mobile ${MESH3D.optimize.presetFaces.mobile} 面 / standard ${MESH3D.optimize.presetFaces.standard} 面 / ` +
+        `high ${MESH3D.optimize.presetFaces.high} 面。省略则只产出原始模型`,
+    },
+    optimizeTargetFaces: {
+      type: 'integer',
+      description:
+        `可选：覆盖 optimizePreset 的面数（${MESH3D.optimize.targetFaces.min}-${MESH3D.optimize.targetFaces.max}）；` +
+        '只与 optimizePreset 同传时有意义',
+    },
+    normalizeScale: {
+      type: 'boolean',
+      description: '可选：后处理时把最大边长归一化到 1.0 米（默认保留原尺度）',
+    },
+    saveTo: {
+      type: 'string',
+      description:
+        '可选：把 .glb 同时交付到工作区内的相对路径，例如 docs/assets/hero。' +
+        '未写扩展名时自动补 .glb；只接受相对路径（不允许绝对路径、..、outputs/ 或 .aigc-studio/）',
+    },
+    waitSeconds: {
+      type: 'integer',
+      description:
+        `最多等待多少秒（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}，默认 ${LIMITS.waitSeconds.default}）。` +
+        '首次生成需下载权重，容易超时；超时后任务仍在后台继续，可用返回的 jobId 配合 imagen_history 轮询',
+    },
+  },
+}
+
+const pipelineParameters = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['presetId', 'paths'],
+  properties: {
+    presetId: {
+      type: 'string',
+      enum: WORKSHOP_PIPELINE.presets.map((preset) => preset.id),
+      description:
+        '流水线预设：' +
+        WORKSHOP_PIPELINE.presets
+          .map((preset) => `${preset.id}（${preset.label.zh}：${preset.steps.map((step) => step.op).join(' → ')}）`)
+          .join('；'),
+    },
+    paths: {
+      type: 'array',
+      minItems: 1,
+      maxItems: WORKSHOP_PIPELINE.maxImages,
+      items: { type: 'string' },
+      description:
+        `源图路径列表（1-${WORKSHOP_PIPELINE.maxImages} 张，均为 ${OUTPUT_DIR}/ 内作品）。` +
+        '逐图顺序执行整条算子链，单图任一步失败只淘汰该图，不阻断同批其余图片',
+    },
+    execution: {
+      type: 'string',
+      enum: ['local', 'cloud'],
+      description: '可选：GPU 阶段执行位置（仅支持本机 CUDA 混合调度的模型可传 local），省略由宿主自动选择',
+    },
+    waitSeconds: {
+      type: 'integer',
+      description:
+        `可选：整批总等待秒数（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}，默认 ${LIMITS.waitSeconds.default}）。` +
+        '预算用尽时返回已完成与未完成情况，未完成任务仍在后台继续',
+    },
+  },
+}
+
 /** 10 个工具的规格（顺序与 server/tools.js 的注册顺序一致）。 */
 export const TOOL_SPECS = Object.freeze([
   Object.freeze({
@@ -532,6 +634,28 @@ export const TOOL_SPECS = Object.freeze([
       '只读检索 5 视角姿势库（正面 / 斜侧 / 侧面 / 俯视 / 仰视）：按中文动作关键词、分类或视角查找匹配的姿势组与 poseId。' +
       '适合角色立绘、多动作批量出图与构图控姿场景。',
     parameters: posesParameters,
+  }),
+  Object.freeze({
+    name: 'imagen_mesh3d',
+    description:
+      `把工作区 ${OUTPUT_DIR}/ 内一张带透明背景的单物体图生成为可导出的 3D 模型（.glb），` +
+      '走自有云 GPU Worker（图生 3D 不支持本机与商业生图 API）。' +
+      `源图必须是 RGBA 透明底、长边 ${MESH3D.minInputEdge}-${MESH3D.maxInputEdge}px：` +
+      '没有透明通道会直接失败，请先用 imagen_workshop 的 cutout 算子去背。' +
+      '可选 optimizePreset 在生成后立即做纯 CPU 游戏级后处理（清理非流形 → 目标面数减面 → ' +
+      'Y-up 底面归零），直接得到 Unity / Godot / Blender 可导入的资产。' +
+      '长任务建议配合 MCP Tasks（异步任务句柄）使用，避免客户端请求超时。',
+    parameters: mesh3dParameters,
+  }),
+  Object.freeze({
+    name: 'imagen_pipeline',
+    description:
+      `对 ${OUTPUT_DIR}/ 内的多张作品顺序执行一条工坊算子链（批量流水线）：` +
+      '前一阶段的产物作为后一阶段的输入，逐图推进，单图任一步失败只淘汰该图，不阻断同批其余图片。' +
+      '预设：' +
+      WORKSHOP_PIPELINE.presets.map((preset) => `${preset.id}（${preset.label.zh}）`).join('、') +
+      '。适合「先批量抠图、再批量矢量化 / 拆 PBR」这类游戏资产收尾，比逐张反复调用 imagen_workshop 更省往返。',
+    parameters: pipelineParameters,
   }),
 ])
 

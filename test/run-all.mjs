@@ -102,9 +102,13 @@ const hostGroup = [
   'host-workshop.mjs',
   'host-workshop-gpu.mjs',
   'host-local-pbr.mjs',
+  // 工坊批量流水线（Phase 1.1）：多步算子链的链式推进、失败隔离与预算收尾。
+  'workshop-pipeline.mjs',
   // 图生 3D（M4.4a-1）：契约 / 提交期校验 / GLB 校验与落盘 / 截断产物的拒绝分支。
   'host-mesh3d.mjs',
   'mesh3d-live-checks.mjs',
+  // 3D 游戏级交付后处理（Phase 1.3）：参数校验 + 纯 CPU 减面派生作品落盘与版本树溯源。
+  'mesh3d-optimize.mjs',
   // 开源视频（WP4）：Wan 2.2 入队校验 / 双专家 LoRA 家族门控 / Vast 画像 / Worker 能力协商。
   'host-video-native.mjs',
   'game-styles.mjs',

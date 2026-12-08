@@ -103,6 +103,8 @@ export const ROUTES = {
   //  - op：提交 GPU 后处理算子（remove-bg / pbr）到现有串行任务队列。
   workshopSave: { method: 'POST', path: '/api/workshop/save' },
   mesh3dPreview: { method: 'POST', path: '/api/mesh3d/preview' },
+  // 3D 游戏引擎交付后处理（Phase 1.3）：纯 CPU 清理 + 减面 + 底面归零，派生新的 3D 作品。
+  mesh3dOptimize: { method: 'POST', path: '/api/mesh3d/optimize' },
   workshopExport: { method: 'GET', path: '/api/workshop/export' },
   workshopVectorize: { method: 'POST', path: '/api/workshop/vectorize' },
   workshopOp: { method: 'POST', path: '/api/workshop/op' },
@@ -951,6 +953,23 @@ export const MESH3D = {
   targetFaces: { min: 4000, max: 200000, default: 40000 },
   /** 默认模型能力（模型级覆盖见 models[].texture）。 */
   texture: false,
+  /**
+   * 游戏引擎交付后处理（Phase 1.3，`POST /api/mesh3d/optimize`）。
+   *
+   * 纯 CPU 子进程（`worker/mesh_postprocess.py`），零额外显存：清理非流形与退化面 →
+   * 按档位减面 → Y-up 底面归零 → 导出同格式派生文件。`presets` 的顺序即界面按钮顺序；
+   * `targetFaces` 与上面的 `MESH3D.targetFaces`（图生 3D 的生成期面数）是两套独立边界，
+   * 后处理允许更细的区间（下游要压到手游 5K 或抬到 30K 精模）。
+   */
+  optimize: {
+    presets: Object.freeze(['mobile', 'standard', 'high']),
+    presetFaces: Object.freeze({ mobile: 5_000, standard: 15_000, high: 30_000 }),
+    targetFaces: { min: 100, max: 500_000 },
+    upAxes: Object.freeze(['y', 'z']),
+    extensions: Object.freeze(['.glb', '.obj', '.gltf']),
+    // 纯 CPU 处理一份 30K 面模型通常 < 5 s；给 24 万面的高模留出 2 分钟余量。
+    timeoutMs: 120_000,
+  },
 }
 
 /**
@@ -970,6 +989,75 @@ export const PIPELINE_ACCEL_KEYS = Object.freeze([
   'channelsLast',
   'fuseQkv',
 ])
+
+/**
+ * 工坊批量流水线预设（Phase 1.1）：把「一次选图 → 多步算子链」固化成一等公民。
+ *
+ * 与单步批量（`web/api/workshop.ts` 的 `runWorkshopBatchOps`）的关系：
+ *  - 单步批量只跑一个算子，提交完成即结束；
+ *  - 本预设描述的是**一条链**：前一阶段的产物作为后一阶段的输入，逐图顺序推进，
+ *    单图任一步失败只淘汰该图，不阻断同批其余图片。
+ *
+ * 链式语义（执行器见 `server/workshop-pipeline.js`，客户端见 `web/api/workshop.ts`）：
+ *  - `steps[].op` 是 `WORKSHOP.tools` 的取值；GPU 算子（cutout / pbr / depth / relight）
+ *    提交后必须等任务产出真实图片路径，才能作为下一步的输入；
+ *  - `vectorize` 是本机 WASM，产出 SVG 文本而非新的 `outputs/` 作品，因此它必须是**最后一步**；
+ *  - `needsInput: 'cutout'` 声明该步期望输入是透明底 PNG，仅作语义标注（不强制校验）。
+ *
+ * 约束：`maxSteps` 限制链长（只影响单图耗时）；`maxImages` 沿用 `LIMITS.batch.maxItems`，
+ * 与 Agent 批量出图同一口径，避免两套上限漂移。
+ */
+export const WORKSHOP_PIPELINE = Object.freeze({
+  maxImages: LIMITS.batch.maxItems,
+  maxSteps: 4,
+  /**
+   * 流水线步骤的「工具 id」→ `POST /api/workshop/op` 的 `op` 取值（单源定义，Host / MCP / Web 共用）。
+   *
+   * `WORKSHOP.tools` 是界面工具 id（`cutout` / `depth-fx`），队列算子认的是各目录自己的 `op`
+   * （`remove-bg` / `depth`）。直接把工具 id 当 op 提交会被 Host 拒绝。
+   */
+  stepOpOfTool: Object.freeze({
+    cutout: WORKSHOP.cutout.op,
+    pbr: WORKSHOP.pbr.op,
+    'depth-fx': WORKSHOP.depth.op,
+    relight: WORKSHOP.relight.op,
+  }),
+  presets: Object.freeze([
+    {
+      id: 'sprite-ready',
+      label: { zh: '序列帧就绪', en: 'Sprite ready' },
+      hint: {
+        zh: '抠图去背 → 转 SVG，得到可直接放进游戏工程的矢量道具',
+        en: 'Cutout then vectorize into an engine-ready vector prop',
+      },
+      steps: Object.freeze([
+        { op: 'cutout', needsInput: null },
+        { op: 'vectorize', needsInput: 'cutout' },
+      ]),
+    },
+    {
+      id: 'pixel-ready',
+      label: { zh: '像素素材就绪', en: 'Pixel asset ready' },
+      hint: {
+        zh: '抠图去背 → PBR 四通道，像素道具也能直接进引擎',
+        en: 'Cutout then split PBR channels for engine import',
+      },
+      steps: Object.freeze([
+        { op: 'cutout', needsInput: null },
+        { op: 'pbr', needsInput: 'cutout' },
+      ]),
+    },
+    {
+      id: 'icon-vector',
+      label: { zh: '图标矢量化', en: 'Icon to vector' },
+      hint: {
+        zh: '直接转 SVG，适合扁平图标与 Logo（不依赖抠图）',
+        en: 'Straight to SVG for flat icons and logos',
+      },
+      steps: Object.freeze([{ op: 'vectorize', needsInput: null }]),
+    },
+  ]),
+})
 
 /**
  * 任务请求的 `tool` 取值：前三类经 `POST /api/generate` 提交，工坊的四类 GPU 后处理算子
@@ -1638,6 +1726,10 @@ export const ERROR_CODES = {
   // mesh3d_invalid：远端返回的 `.glb` 不是完整的 glTF 2.0 二进制容器（截断 / 魔数或
   // 长度不符 / JSON 块损坏 / 空网格）。落盘前就拒绝，不留下打不开的产物目录。
   mesh3d_invalid: { layer: 'host' },
+  // mesh3d_optimize_failed：纯 CPU 后处理子进程失败（trimesh 缺失、网格无法加载、
+  // 减面后端报错、写出失败、超时）。与 mesh3d_invalid 分开，客户端才能区分
+  // 「源模型坏了」与「后处理环境没装好」。
+  mesh3d_optimize_failed: { layer: 'host', status: 500 },
   // ---- Remote daemon ----
   unauthorized: { layer: 'remote' },
   load_failed: { layer: 'remote' },
@@ -1693,6 +1785,36 @@ export function hostErrorCodes() {
     .filter(([, value]) => value.layer === 'host' || value.layer === 'remote')
     .map(([code]) => code)
 }
+
+/**
+ * MCP 异步任务层（Phase 1.2，对齐 `io.modelcontextprotocol/tasks` 语义）。
+ *
+ * 为什么需要：`tools/call` 是单次请求 —— 生图冷启动、批量出图、3D 重建经常超过
+ * Claude Desktop / Cursor 的请求超时，客户端会把一次成功的长任务当成失败。
+ * 服务端主导返回 Task Handle 后，客户端改用 `tasks/get` 轮询，超时窗口只约束单次查询。
+ *
+ * 本常量只登记取值域与时间预算；任务状态机在 `mcp/server.mjs`（MCP 进程无 Host 状态）。
+ *  - 状态取值与 MCP `TaskStatusSchema` 完全一致，不另造词；
+ *  - `pollIntervalMs` 是回给客户端的建议轮询间隔（MCP `Task.pollInterval`）；
+ *  - `ttlMs` 是任务结果在进程内的保留时长（超时后 `tasks/get` 回 not_found）。
+ */
+export const MCP_TASKS = Object.freeze({
+  statuses: Object.freeze(['working', 'input_required', 'completed', 'failed', 'cancelled']),
+  terminalStatuses: Object.freeze(['completed', 'failed', 'cancelled']),
+  pollIntervalMs: 1500,
+  ttlMs: 60 * 60 * 1000,
+  maxTasks: 200,
+  // 允许把一次 `tools/call` 转成 Task 的工具：都是长耗时（GPU 出图 / 3D 重建 / 批量）。
+  // 查询类工具（recipes / loras / poses / history）保持同步返回，不要把读操作也变成任务。
+  asyncToolNames: Object.freeze([
+    'imagen_generate',
+    'imagen_batch',
+    'imagen_upscale',
+    'imagen_workshop',
+    'imagen_mesh3d',
+    'imagen_pipeline',
+  ]),
+})
 
 /**
  * 取消语义（`POST /api/job/cancel`，请求体 `{ id }`）。
