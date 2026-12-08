@@ -30,6 +30,7 @@ const VIDEO_QUICK_CHIPS = VIDEO_LEXICON.filter((item) =>
 )
 
 const PROMPT_MAX = LIMITS.prompt.maxChars
+const EMPTY_BOUNDARIES = Object.freeze([])
 
 export function PromptSection({
   t,
@@ -164,26 +165,29 @@ export function PromptSection({
   }
 
   const postAnnotations = useAttributionStore((s) => s.postAnnotations)
-  const attributionData = useAttributionStore((s) => s.attribution)
+  const attributionSourcePrompt = useAttributionStore((s) => s.sourcePrompt)
   const pickedSpan = useAttributionStore((s) => s.pickedSpan)
-  const setActiveTokenIndex = useAttributionStore((s) => s.setActiveTokenIndex)
+  const setActiveCaretPos = useAttributionStore((s) => s.setActiveCaretPos)
+
+  // 归因标注仅在与当前编辑文本完全同源时叠加，防止切图/改词后把旧图偏移套到新文本上。
+  const attributionMatchesPrompt =
+    Boolean(prompt) && Boolean(attributionSourcePrompt) && attributionSourcePrompt === prompt
 
   const mergedAnnotations = React.useMemo(() => {
-    if (!Array.isArray(postAnnotations) || postAnnotations.length === 0) return promptAnnotations
+    if (!attributionMatchesPrompt || !Array.isArray(postAnnotations) || postAnnotations.length === 0) {
+      return promptAnnotations
+    }
     return [...promptAnnotations, ...postAnnotations]
-  }, [promptAnnotations, postAnnotations])
+  }, [attributionMatchesPrompt, promptAnnotations, postAnnotations])
 
   React.useEffect(() => {
-    if (!pickedSpan) return
+    if (!pickedSpan || !attributionMatchesPrompt) return
     editorRef.current?.selectRange(pickedSpan.from, pickedSpan.to)
-  }, [pickedSpan])
+  }, [pickedSpan, attributionMatchesPrompt])
 
   function handleCaretWithAttribution(pos) {
     if (typeof onCaretChange === 'function') onCaretChange(pos)
-    const tokens = attributionData?.tokens
-    if (!Array.isArray(tokens) || tokens.length === 0) return
-    const idx = tokens.findIndex((tok) => pos >= tok.from && pos <= tok.to)
-    setActiveTokenIndex(idx)
+    setActiveCaretPos(attributionMatchesPrompt ? pos : -1)
   }
 
   function handleLocateSpan(span) {
@@ -238,7 +242,7 @@ export function PromptSection({
             promptStyle={activeStyle}
             annotations={mergedAnnotations}
             terms={promptTerms}
-            clipBoundaries={clipBudget && Array.isArray(clipBudget.boundaries) ? clipBudget.boundaries : []}
+            clipBoundaries={clipBudget && Array.isArray(clipBudget.boundaries) ? clipBudget.boundaries : EMPTY_BOUNDARIES}
             onChange={(next) => patchForm({ prompt: next })}
             onCaretChange={handleCaretWithAttribution}
             onSubmit={generate}

@@ -46,6 +46,7 @@ export function usePromptTags({
   const [annotations, setAnnotations] = React.useState([])
   const [terms, setTerms] = React.useState([])
   const [fixAllPatch, setFixAllPatch] = React.useState(null)
+  const [analyzedPrompt, setAnalyzedPrompt] = React.useState('')
   const [telemetry, setTelemetry] = React.useState(null)
   const [introspect, setIntrospect] = React.useState(null)
   const [status, setStatus] = React.useState(null)
@@ -92,10 +93,13 @@ export function usePromptTags({
     if (analyzeTimer.current !== null) clearTimeout(analyzeTimer.current)
     const text = String(prompt ?? '')
     if (!text.trim()) {
+      // 清空提示词时立即递增序号，使此前仍在途的异步 analyze 响应被丢弃，防止过期偏移写回空文档。
+      analyzeSequence.current += 1
       setIssues([])
       setAnnotations([])
       setTerms([])
       setFixAllPatch(null)
+      setAnalyzedPrompt('')
       setClipBudget(null)
       return undefined
     }
@@ -122,7 +126,12 @@ export function usePromptTags({
         setIssues(rawIssues.filter((issue) => dismissedRef.current.get(issue.id) !== text))
         setAnnotations(Array.isArray(result.data.annotations) ? result.data.annotations : [])
         setTerms(Array.isArray(result.data.terms) ? result.data.terms : [])
-        setFixAllPatch(result.data.fixAllPatch ?? null)
+        setFixAllPatch(
+          result.data.fixAllPatch && typeof result.data.fixAllPatch === 'object'
+            ? { ...result.data.fixAllPatch, sourceText: text }
+            : null,
+        )
+        setAnalyzedPrompt(text)
         setTelemetry(result.data.telemetry ?? null)
         setClipBudget(result.data.clipEnabled ? result.data.clipBudget : null)
         return
@@ -141,6 +150,7 @@ export function usePromptTags({
       setAnnotations([])
       setTerms([])
       setFixAllPatch(null)
+      setAnalyzedPrompt(text)
       setClipBudget(budgetRes?.ok && budgetRes.data?.enabled ? budgetRes.data.budget : null)
     }, ANALYZE_DEBOUNCE_MS)
     return () => {
@@ -274,6 +284,7 @@ export function usePromptTags({
     annotations,
     terms,
     fixAllPatch,
+    analyzedPrompt,
     introspect,
     dismissIssues,
   }

@@ -10,6 +10,7 @@ import React from 'react'
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { guidanceSurfaceOf } from '../logic/guidance.js'
 import { useStageStore, useUiStore } from '../stores/index.ts'
+import { useAttributionStore } from './editor/attributionStore.ts'
 import { ChatPanel } from './ChatPanel.jsx'
 import { CommandPalette } from './CommandPalette.jsx'
 import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
@@ -78,6 +79,10 @@ function StudioView(props: StudioProps) {
     const nextPath = library?.selected?.image?.path ?? null
     if (useStageStore.getState().selectedPath !== nextPath) {
       useStageStore.getState().selectWork(nextPath)
+    }
+    const attr = useAttributionStore.getState()
+    if (attr.imagePath && attr.imagePath !== (nextPath || '')) {
+      attr.reset()
     }
   }, [library?.selected?.image?.path])
 

@@ -23,6 +23,8 @@ import {
 } from './promptDecorations.ts'
 import { promptSyntaxExtension } from './promptSyntax.ts'
 
+const EMPTY_LIST = Object.freeze([])
+
 export const PromptEditor = React.forwardRef(function PromptEditor(
   {
     value = '',
@@ -37,9 +39,9 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
     className = '',
     mode = 'studio',
     promptStyle = '',
-    annotations = [],
-    terms = [],
-    clipBoundaries = [],
+    annotations = EMPTY_LIST,
+    terms = EMPTY_LIST,
+    clipBoundaries = EMPTY_LIST,
     onApplyFix,
     fetchSuggestions,
     onSuggestionPick,
@@ -198,33 +200,37 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
     const view = new EditorView({ state, parent: host })
     viewRef.current = view
 
-    // 挂载初始三通道状态
-    if (Array.isArray(annotations) && annotations.length > 0) {
-      view.dispatch({ effects: setAnnotationsEffect.of(annotations) })
-    }
-    if (Array.isArray(terms) && terms.length > 0) {
-      view.dispatch({ effects: setTermsEffect.of(terms) })
-    }
-    if (mode === 'studio' && Array.isArray(clipBoundaries) && clipBoundaries.length > 0) {
-      view.dispatch({ effects: setClipBoundariesEffect.of(clipBoundaries) })
-    }
-
     return () => {
       view.destroy()
       viewRef.current = null
     }
   }, [mode])
 
-  // 同步外部受控 value（如润色、翻译、修复、清空、切换作品），避免无变化时重绘打断光标。
+  // 同步外部受控 value（如润色、翻译、修复、清空、切换作品），避让 IME 组词并做最小差分替换。
   React.useEffect(() => {
     const view = viewRef.current
-    if (!view) return
+    if (!view || view.composing) return
     const next = String(value ?? '')
     const current = view.state.doc.toString()
     if (next === current) return
+    let prefix = 0
+    const minLen = Math.min(current.length, next.length)
+    while (prefix < minLen && current.charCodeAt(prefix) === next.charCodeAt(prefix)) {
+      prefix += 1
+    }
+    let suffix = 0
+    while (
+      suffix < minLen - prefix &&
+      current.charCodeAt(current.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+    ) {
+      suffix += 1
+    }
+    const changeFrom = prefix
+    const changeTo = current.length - suffix
+    const insert = next.slice(prefix, next.length - suffix)
     const head = Math.min(view.state.selection.main.head, next.length)
     view.dispatch({
-      changes: { from: 0, to: current.length, insert: next },
+      changes: { from: changeFrom, to: changeTo, insert },
       selection: { anchor: head },
     })
   }, [value])
@@ -239,7 +245,7 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
         EditorState.readOnly.of(Boolean(disabled)),
       ]),
     })
-  }, [disabled])
+  }, [disabled, mode])
 
   // 同步 placeholder
   React.useEffect(() => {
@@ -248,7 +254,7 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
     view.dispatch({
       effects: placeholderCompRef.current.reconfigure(placeholder ? cmPlaceholder(placeholder) : []),
     })
-  }, [placeholder])
+  }, [placeholder, mode])
 
   // 同步 aria-label
   React.useEffect(() => {
@@ -268,21 +274,21 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
         }),
       ),
     })
-  }, [ariaLabel, t])
+  }, [ariaLabel, t, mode])
 
   // 同步通道 1：annotations
   React.useEffect(() => {
     const view = viewRef.current
     if (!view) return
     view.dispatch({ effects: setAnnotationsEffect.of(Array.isArray(annotations) ? annotations : []) })
-  }, [annotations])
+  }, [annotations, mode])
 
   // 同步双语词典 spans（hoverTooltip）
   React.useEffect(() => {
     const view = viewRef.current
     if (!view) return
     view.dispatch({ effects: setTermsEffect.of(Array.isArray(terms) ? terms : []) })
-  }, [terms])
+  }, [terms, mode])
 
   // 同步通道 3：CLIP 75/150 边界偏移
   React.useEffect(() => {

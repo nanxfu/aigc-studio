@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import { createRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { fallbackTranslate } from '../i18n.js'
+import { useAttributionStore } from '../studio/editor/attributionStore.ts'
 import { PromptEditor } from '../studio/editor/PromptEditor.jsx'
 import { adjustWeightAt } from '../studio/editor/promptSyntax.ts'
 import { PromptLintBar } from '../studio/rail/PromptLintBar.jsx'
@@ -263,6 +265,44 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
     expect(container.querySelector('canvas.ofs-attribution-overlay.is-inspect')).not.toBeNull()
   })
 
+  it('AttributionOverlay reverse-picks smallest enclosing BBox with original clause index', () => {
+    const onPickTokens = vi.fn()
+    const boxes = [
+      { text: 'masterpiece', from: 0, to: 11, visualStatus: 'non_visual', bbox: null },
+      { text: 'shower room', from: 13, to: 24, visualStatus: 'hit', score: 0.9, bbox: [100, 100, 900, 900] },
+      { text: 'massive pecs', from: 26, to: 38, visualStatus: 'hit', score: 0.9, bbox: [300, 300, 500, 500] },
+    ]
+    const { container } = render(
+      <AttributionOverlay
+        attribution={null}
+        boxes={boxes}
+        activeBoxIndex={2}
+        inspectMode={true}
+        onPickTokens={onPickTokens}
+        width={400}
+        height={400}
+      />,
+    )
+    const canvas = container.querySelector('canvas.ofs-attribution-overlay.is-boxes') as HTMLCanvasElement
+    expect(canvas).not.toBeNull()
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 400,
+      right: 400,
+      bottom: 400,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    fireEvent.click(canvas, { clientX: 160, clientY: 160 })
+    expect(onPickTokens).toHaveBeenCalledTimes(1)
+    const hits = onPickTokens.mock.calls[0][0]
+    expect(hits[0]?.index).toBe(2)
+    expect(hits[0]?.token.text).toBe('massive pecs')
+  })
+
   it('PromptEditor mounts CodeMirror tooltip container onto .ofs-root outside .ofs-panel and cleans it up on unmount', () => {
     const { container, unmount } = render(
       <div className="ofs-root">
@@ -284,5 +324,193 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
 
     unmount()
     expect(root.contains(tooltipContainer)).toBe(false)
+  })
+
+  it('PromptEditor clamps out-of-range stale annotations/terms/boundaries on empty doc without throwing RangeError', () => {
+    const onChange = vi.fn()
+    const editorRef = createRef<{ getView: () => { state: { doc: { toString: () => string } }; dispatch: (spec: unknown) => void } | null }>()
+    const { rerender, unmount } = render(
+      <PromptEditor
+        ref={editorRef}
+        value=""
+        onChange={onChange}
+        annotations={[
+          {
+            id: 'stale-1',
+            from: 0,
+            to: 12,
+            kind: 'warning',
+            source: 'post_vqa',
+            title: 'stale',
+          },
+          {
+            id: 'stale-2',
+            from: 1,
+            to: 5,
+            kind: 'error',
+            source: 'lint',
+            title: 'stale2',
+          },
+        ]}
+        terms={[{ from: 1, to: 8, tag: '1girl', zh: '女孩' }]}
+        clipBoundaries={[1, 75]}
+      />,
+    )
+
+    const view = editorRef.current?.getView()
+    expect(view).not.toBeNull()
+
+    // 模拟在空文档中键入字符（此前会触发 RangeError: Position 1 is out of range for changeset of length 0）
+    expect(() => {
+      view!.dispatch({ changes: { from: 0, to: 0, insert: 'a' } })
+    }).not.toThrow()
+    expect(view!.state.doc.toString()).toBe('a')
+
+    // 模拟外部受控 value 同步更新（空 -> 非空，且伴随越界 annotations）
+    expect(() => {
+      rerender(
+        <PromptEditor
+          ref={editorRef}
+          value="masterpiece"
+          onChange={onChange}
+          annotations={[
+            {
+              id: 'stale-3',
+              from: 50,
+              to: 80,
+              kind: 'risk',
+              source: 'lint',
+              title: 'out-of-range',
+            },
+          ]}
+          terms={[{ from: 40, to: 60, tag: 'solo' }]}
+          clipBoundaries={[999]}
+        />,
+      )
+    }).not.toThrow()
+    expect(view!.state.doc.toString()).toBe('masterpiece')
+
+    unmount()
+  })
+
+  it('useAttributionStore.setActiveCaretPos resolves whitebox tokens and VLM clauses independently', () => {
+    useAttributionStore.getState().reset()
+    useAttributionStore.getState().setInspectResult({
+      imagePath: 'out/a.png',
+      sourcePrompt: '1girl, red dress in neon city',
+      attribution: null,
+      postAnnotations: [],
+      clauses: [
+        { text: '1girl', from: 0, to: 5, visualStatus: 'hit', score: 0.9, bbox: [10, 10, 200, 200] },
+        { text: 'red dress', from: 7, to: 16, visualStatus: 'miss', score: 0.2, bbox: [20, 40, 180, 300] },
+      ],
+      mode: 'vlm_only',
+      inspectMode: true,
+    })
+
+    // 纯 VLM 模式（attribution 为 null）下仍能命中对应从句下标
+    useAttributionStore.getState().setActiveCaretPos(10)
+    expect(useAttributionStore.getState().activeTokenIndex).toBe(-1)
+    expect(useAttributionStore.getState().activeClauseIndex).toBe(1)
+
+    // 混合模式下 token 下标与 clause 下标各自独立，不串位
+    useAttributionStore.getState().setInspectResult({
+      imagePath: 'out/b.png',
+      sourcePrompt: '1girl, red dress in neon city',
+      attribution: {
+        v: 1,
+        method: 'daam',
+        grid: 64,
+        width: 512,
+        height: 512,
+        stepsUsed: 20,
+        prompt: '1girl, red dress in neon city',
+        tokens: [
+          { text: '1girl', from: 0, to: 5, peak: 0.9, map: '' },
+          { text: 'red', from: 7, to: 10, peak: 0.5, map: '' },
+          { text: 'dress', from: 11, to: 16, peak: 0.7, map: '' },
+        ],
+      },
+      postAnnotations: [],
+      clauses: [
+        { text: '1girl', from: 0, to: 5, visualStatus: 'hit', score: 0.9, bbox: [10, 10, 200, 200] },
+        { text: 'red dress', from: 7, to: 16, visualStatus: 'hit', score: 0.8, bbox: [20, 40, 180, 300] },
+      ],
+      mode: 'hybrid_causal',
+      inspectMode: true,
+    })
+
+    useAttributionStore.getState().setActiveCaretPos(13)
+    expect(useAttributionStore.getState().activeTokenIndex).toBe(2)
+    expect(useAttributionStore.getState().activeClauseIndex).toBe(1)
+    useAttributionStore.getState().reset()
+  })
+
+  it('PromptSection ignores stale postAnnotations when attribution sourcePrompt does not match current prompt', () => {
+    useAttributionStore.getState().reset()
+    useAttributionStore.getState().setInspectResult({
+      imagePath: 'out/old.png',
+      sourcePrompt: 'old prompt text from previous work',
+      attribution: null,
+      postAnnotations: [
+        {
+          id: 'post-miss-1',
+          from: 0,
+          to: 10,
+          kind: 'clause_miss',
+          source: 'post_vqa',
+          title: 'old prompt',
+        },
+      ],
+      mode: 'vlm_only',
+      inspectMode: true,
+    })
+
+    const t = fallbackTranslate('zh')
+    const { container, rerender, unmount } = render(
+      <PromptSection
+        t={t}
+        prompt="brand new prompt"
+        patchForm={vi.fn()}
+        generate={vi.fn()}
+        translating={false}
+        translate={vi.fn()}
+        enhancing={false}
+        mergingRefine={false}
+        enhance={vi.fn()}
+        englishPromptHint={false}
+        refineGroups={[]}
+        refineOriginPrompt=""
+        refineSelectedIds={[]}
+        refineNotice={null}
+      />,
+    )
+
+    // sourcePrompt 与当前 prompt 不一致：不应把旧图的 clause_miss 下划线叠到新提示词上
+    expect(container.querySelector('.cm-ofs-ann-risk')).toBeNull()
+
+    // 当 prompt 与 sourcePrompt 一致时才叠加
+    rerender(
+      <PromptSection
+        t={t}
+        prompt="old prompt text from previous work"
+        patchForm={vi.fn()}
+        generate={vi.fn()}
+        translating={false}
+        translate={vi.fn()}
+        enhancing={false}
+        mergingRefine={false}
+        enhance={vi.fn()}
+        englishPromptHint={false}
+        refineGroups={[]}
+        refineOriginPrompt=""
+        refineSelectedIds={[]}
+        refineNotice={null}
+      />,
+    )
+    expect(container.querySelector('.cm-ofs-ann-risk')).not.toBeNull()
+
+    unmount()
+    useAttributionStore.getState().reset()
   })
 })

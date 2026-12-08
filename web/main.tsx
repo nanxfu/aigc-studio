@@ -34,6 +34,7 @@ import { fallbackTranslate, getLanguage, normalizeLanguage, setLanguage } from '
 import { studioQueryClient } from './query/client.ts'
 import { bootstrap, desktop } from './runtime.ts'
 import { type ThemePreference, useUiStore } from './stores/useUiStore.ts'
+import { ErrorBoundary } from './components/ErrorBoundary.tsx'
 import { Studio } from './studio/Studio.tsx'
 
 export const THEME_STORAGE_KEY = 'aigc-studio:theme'
@@ -125,13 +126,15 @@ function App({ initialSettings }: { initialSettings: InitialAppSettings | null }
   }, [])
 
   return (
-    <QueryClientProvider client={studioQueryClient}>
-      <Studio
-        t={t}
-        onAppearanceChange={onAppearanceChange}
-        defaultOnboardingOpen={initialSettings?.onboarding?.status === 'pending'}
-      />
-    </QueryClientProvider>
+    <ErrorBoundary>
+      <QueryClientProvider client={studioQueryClient}>
+        <Studio
+          t={t}
+          onAppearanceChange={onAppearanceChange}
+          defaultOnboardingOpen={initialSettings?.onboarding?.status === 'pending'}
+        />
+      </QueryClientProvider>
+    </ErrorBoundary>
   )
 }
 

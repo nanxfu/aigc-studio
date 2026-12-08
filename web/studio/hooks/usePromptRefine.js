@@ -23,6 +23,7 @@ import {
   toggleRefineSelection,
   toggleRefineTerm,
 } from '../../logic/refine.js'
+import { useAttributionStore } from '../editor/attributionStore.ts'
 import { usePromptTags } from './usePromptTags.js'
 
 export function usePromptRefine({
@@ -75,9 +76,12 @@ export function usePromptRefine({
   refineGroupsRef.current = refineGroups
   const refineSelectedIdsRef = React.useRef(refineSelectedIds)
   refineSelectedIdsRef.current = refineSelectedIds
+  // 业务上下文代次：切换作品 / 新建画布 / 清空润色态时递增，丢弃此前在途的慢异步回写。
+  const contextEpochRef = React.useRef(0)
 
   /** 清空润色关联态（切换作品 / 新建创作 / 切换工作区时一并清理）。 */
   function clearRefineState() {
+    contextEpochRef.current += 1
     refineOriginPromptRef.current = ''
     refineGroupsRef.current = []
     refineSelectedIdsRef.current = []
@@ -100,6 +104,7 @@ export function usePromptRefine({
       ui.showToast(t('studio.promptHint'))
       return
     }
+    const epoch = contextEpochRef.current
     setRefineNotice(null)
     setEnhancing(true)
     try {
@@ -110,7 +115,7 @@ export function usePromptRefine({
         locale: isEn ? 'en' : 'zh',
         action,
       }))
-      if (!result) return
+      if (!result || contextEpochRef.current !== epoch || formRef.current.prompt !== currentPrompt) return
       if (!result.ok) {
         ui.fail(result.code, result.message)
         return
@@ -151,6 +156,7 @@ export function usePromptRefine({
       ui.showToast(t('studio.promptHint'))
       return
     }
+    const epoch = contextEpochRef.current
     setRefineNotice(null)
     setTranslating(true)
     try {
@@ -160,7 +166,7 @@ export function usePromptRefine({
         locale: isEn ? 'en' : 'zh',
         mode: 'translate',
       }))
-      if (!result) return
+      if (!result || contextEpochRef.current !== epoch || formRef.current.prompt !== currentPrompt) return
       if (!result.ok) {
         ui.fail(result.code, result.message)
         return
@@ -195,12 +201,14 @@ export function usePromptRefine({
       ui.showToast(t('studio.video.i2vNeedFirstFrame'))
       return
     }
+    const epoch = contextEpochRef.current
+    const basePrompt = formRef.current.prompt
     setRefineNotice(null)
     setTranslatingI2v(true)
     try {
       const result = await alive(
         enhancePromptRequest({
-          prompt: formRef.current.prompt,
+          prompt: basePrompt,
           presetId: formRef.current.presetId,
           locale: isEn ? 'en' : 'zh',
           mode: 'i2v',
@@ -208,7 +216,7 @@ export function usePromptRefine({
           lastFramePath,
         }),
       )
-      if (!result) return
+      if (!result || contextEpochRef.current !== epoch || formRef.current.prompt !== basePrompt) return
       if (!result.ok) {
         ui.fail(result.code, result.message)
         return
@@ -254,6 +262,7 @@ export function usePromptRefine({
       ui.showToast(t('studio.promptHint'))
       return
     }
+    const epoch = contextEpochRef.current
     setRefineNotice(null)
     setMergingRefine(true)
     try {
@@ -265,7 +274,7 @@ export function usePromptRefine({
         action: 'merge',
         tweaks,
       }))
-      if (!result) return
+      if (!result || contextEpochRef.current !== epoch || formRef.current.prompt !== currentPrompt) return
       if (!result.ok) {
         ui.fail(result.code, result.message)
         return
@@ -316,7 +325,12 @@ export function usePromptRefine({
   /** 一键应用全部确定性无冲突修复补丁（PromptLintBar「修复全部 (N)」）。 */
   function applyAllLintRecommendations() {
     const current = formRef.current.prompt
-    if (tags.fixAllPatch && typeof tags.fixAllPatch.text === 'string' && tags.fixAllPatch.text !== current) {
+    if (
+      tags.fixAllPatch &&
+      typeof tags.fixAllPatch.text === 'string' &&
+      tags.fixAllPatch.sourceText === current &&
+      tags.fixAllPatch.text !== current
+    ) {
       patchForm({ prompt: tags.fixAllPatch.text })
       setPromptCaret(tags.fixAllPatch.text.length)
       return
@@ -332,6 +346,12 @@ export function usePromptRefine({
   function applyAnnotationFix(ann) {
     if (!ann || !ann.fix) return
     const current = formRef.current.prompt
+    // 校验偏移仍属于当前文本快照，避免把旧图/旧词的 replaceFrom..replaceTo 误切进新内容。
+    if (ann.source === 'post_vqa' || ann.source === 'post_attn') {
+      if (useAttributionStore.getState().sourcePrompt !== current) return
+    } else if (tags.analyzedPrompt && tags.analyzedPrompt !== current) {
+      return
+    }
     const from = Math.max(0, Math.min(current.length, ann.fix.replaceFrom))
     const to = Math.max(from, Math.min(current.length, ann.fix.replaceTo))
     const next = current.slice(0, from) + ann.fix.replacement + current.slice(to)

@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 提示词编辑器崩溃修复与归因/异步状态链路加固（2026-12-09）
+
+- **修复 CodeMirror `RangeError` 连续报错与白屏**：`web/studio/editor/promptDecorations.ts` 在写入 `annotations` / `terms` / `clipBoundaries` effect 时按 `tr.newDoc.length` 裁剪越界偏移，并在 `tr.docChanged` 调用 `tr.changes.mapPos` 前钳制到 `[0, tr.changes.length]`；`web/studio/hooks/usePromptTags.js` 清空提示词时递增 `analyzeSequence` 丢弃在途分析结果；新增顶层 `web/components/ErrorBoundary.tsx` 接入 `web/main.tsx`。
+- **派生偏移源文本绑定与双轨归因下标解耦**：`web/studio/editor/attributionStore.ts` 新增 `sourcePrompt`、`activeClauseIndex` 与统一 `setActiveCaretPos(pos)`，彻底解耦白盒 `tokens[]` 与 VLM `clauses[]` 下标；`web/studio/rail/PromptSection.jsx` 仅在 `sourcePrompt === prompt` 时叠加 `postAnnotations` 与反向选词；`web/studio/hooks/usePromptRefine.js` 为 `fixAllPatch` / `applyAnnotationFix` 补齐源文本校验，并为润色/翻译/微调引入 `contextEpochRef` 防止切图后过期回写；`web/studio/Stage.jsx` 新增 `evalSeqRef` 防切图竞态，`web/studio/Studio.tsx` 在顶层 `selectedPath` 同步时清理过期归因态。
+- **CodeMirror 受控更新优化**：`web/studio/editor/PromptEditor.jsx` 与 `web/studio/editor/promptAutocomplete.ts` 改为最小公共前后缀差分替换、避让中文 IME 组词、移除挂载重复派发与默认空数组引用抖动。
+- 验证：`npm run lint`、`npm run test:client`（21 文件 / 108 用例，含新增越界防崩溃、双轨下标解耦与源文本隔离回归测试）、`npm run build:web` 全部通过。
+
 ### LTX-2.5 RTX 5090 分档、原生 FP8 (`_scaled_mm`) 与 NSFW 双路线接入（2026-12-08）
 
 - **LTX-2.5 原生音画管线与 5090 多档位路由**：`worker/inference/video_ltx25.py` 修复 `LTX2Pipeline` / `LTX2ImageToVideoPipeline` 原生音画封装（`encode_frames_and_audio_to_mp4_bytes`，48kHz 立体声 AAC）、补齐 `diffusers#14145` 单文件 `prompt_adaln_single` 键名兼容补丁、为 BF16 Gemma4 编码启用 `enable_sequential_cpu_offload()`（编码峰值显存从 OOM 降至 `2.6 GiB`）、并显式过滤精简容器仓缺失的可选组件；新增 `resolve_ltx25_weight_plan()` 与 `server/providers/vast-host-selector.js` 的 `LTX25_QUANT_TIER_PROFILES`（`ud_q4_k_xl` / `fp8` / `q8_0` / `nvfp4`，5090 `nvfp4` 自动切 `VAST_BLACKWELL_GPU_CANDIDATES`）。

@@ -270,21 +270,38 @@ export function Stage(props) {
 
   const attributionImagePath = useAttributionStore((s) => s.imagePath)
   const attributionData = useAttributionStore((s) => s.attribution)
+  const attributionClauses = useAttributionStore((s) => s.clauses)
   const inspectAttribution = useAttributionStore((s) => s.inspectMode)
   const evaluatingAttribution = useAttributionStore((s) => s.evaluating)
   const activeAttrTokenIndex = useAttributionStore((s) => s.activeTokenIndex)
+  const activeAttrClauseIndex = useAttributionStore((s) => s.activeClauseIndex)
   const setAttributionResult = useAttributionStore((s) => s.setInspectResult)
   const setInspectAttribution = useAttributionStore((s) => s.setInspectMode)
   const setEvaluatingAttribution = useAttributionStore((s) => s.setEvaluating)
   const pickAttributionSpan = useAttributionStore((s) => s.pickSpan)
   const resetAttribution = useAttributionStore((s) => s.reset)
 
+  // 编辑器光标落入的从句下标 → 命中同一条从句的框（与白盒 token 下标解耦）。
+  const activeAttributionBoxIndex = React.useMemo(() => {
+    if (!Array.isArray(attributionClauses) || attributionClauses.length === 0) return -1
+    const active = attributionClauses[activeAttrClauseIndex]
+    if (!active || !Array.isArray(active.bbox)) return -1
+    return activeAttrClauseIndex
+  }, [attributionClauses, activeAttrClauseIndex])
+
   const currentImageRelPath = image && typeof image.path === 'string' ? image.path : ''
+  const currentImageRelPathRef = React.useRef(currentImageRelPath)
+  currentImageRelPathRef.current = currentImageRelPath
+  const evalSeqRef = React.useRef(0)
+
   React.useEffect(() => {
+    evalSeqRef.current += 1
     if (attributionImagePath && attributionImagePath !== currentImageRelPath) {
       resetAttribution()
+    } else if (evaluatingAttribution) {
+      setEvaluatingAttribution(false)
     }
-  }, [attributionImagePath, currentImageRelPath, resetAttribution])
+  }, [attributionImagePath, currentImageRelPath, resetAttribution, setEvaluatingAttribution])
 
   async function togglePromptAttribution() {
     if (!currentImageRelPath || evaluatingAttribution) return
@@ -292,38 +309,56 @@ export function Stage(props) {
       setInspectAttribution(false)
       return
     }
+    const reqPath = currentImageRelPath
+    const reqPrompt = prompt
+    const seq = evalSeqRef.current + 1
+    evalSeqRef.current = seq
     setEvaluatingAttribution(true)
     try {
       const [attrRes, evalRes] = await Promise.all([
-        fetchOutputAttribution(currentImageRelPath),
+        fetchOutputAttribution(reqPath),
         evaluateOutputPrompt({
-          path: currentImageRelPath,
-          prompt,
+          path: reqPath,
+          prompt: reqPrompt,
           family: typeof params?.family === 'string' ? params.family : '',
           presetId: typeof params?.presetId === 'string' ? params.presetId : '',
         }),
       ])
+      if (evalSeqRef.current !== seq || currentImageRelPathRef.current !== reqPath) return
       const sidecar =
         (attrRes?.ok && attrRes.data?.available ? attrRes.data.attribution : null) ||
         (evalRes?.ok ? evalRes.data?.sidecar : null) ||
         null
       const postAnns =
         evalRes?.ok && Array.isArray(evalRes.data?.annotations) ? evalRes.data.annotations : []
-      if (!sidecar && postAnns.length === 0 && evalRes?.data?.mode === 'unconfigured') {
-        ui?.showToast?.(t('studio.attribution.unavailable'))
+      const evaluatedClauses =
+        evalRes?.ok && Array.isArray(evalRes.data?.clauses) ? evalRes.data.clauses : []
+      const evaluatedMode = evalRes?.ok ? evalRes.data?.mode : 'unconfigured'
+      if (!sidecar && postAnns.length === 0 && evaluatedMode === 'unconfigured') {
+        ui?.showToast?.(
+          attrRes?.ok && attrRes.data?.vlmAvailable === false
+            ? t('studio.attribution.vlmMissing')
+            : t('studio.attribution.unavailable'),
+        )
         return
       }
       setAttributionResult({
-        imagePath: currentImageRelPath,
+        imagePath: reqPath,
+        sourcePrompt: reqPrompt,
         attribution: sidecar,
         postAnnotations: postAnns,
-        inspectMode: Boolean(sidecar),
+        clauses: evaluatedClauses,
+        mode: evaluatedMode,
+        // 没有白盒热力图时，只要拿到 VLM 框也进入检视态：定位信息来自 bbox 而不是热力蒙版。
+        inspectMode: Boolean(sidecar) || evaluatedClauses.some((item) => Array.isArray(item?.bbox)),
       })
       ui?.showToast?.(
         formatText(t('studio.attribution.evaluated'), { missed: postAnns.length }),
       )
     } finally {
-      setEvaluatingAttribution(false)
+      if (evalSeqRef.current === seq) {
+        setEvaluatingAttribution(false)
+      }
     }
   }
 
@@ -1210,9 +1245,12 @@ export function Stage(props) {
                   onError={(event) => {
                     event.currentTarget.parentElement?.setAttribute('data-image-ready', 'true')
                   }} />
-                {attributionImagePath === currentImageRelPath && attributionData ? (
+                {attributionImagePath === currentImageRelPath &&
+                (attributionData || attributionClauses.length > 0) ? (
                   <AttributionOverlay
                     attribution={attributionData}
+                    boxes={attributionClauses}
+                    activeBoxIndex={activeAttributionBoxIndex}
                     activeTokenIndex={activeAttrTokenIndex}
                     inspectMode={inspectAttribution}
                     onPickTokens={(hits) => {

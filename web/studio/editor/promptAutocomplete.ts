@@ -140,9 +140,27 @@ export function promptAutocompleteExtension({
           }
         }
         const next = applyTagInsert(currentDoc, currentToken, item.tag, { style })
+        // 仅替换最小变化区间，保留其他区域的标注/标尺偏移与撤销粒度。
+        let prefix = 0
+        const minLen = Math.min(currentDoc.length, next.text.length)
+        while (prefix < minLen && currentDoc.charCodeAt(prefix) === next.text.charCodeAt(prefix)) {
+          prefix += 1
+        }
+        let suffix = 0
+        while (
+          suffix < minLen - prefix &&
+          currentDoc.charCodeAt(currentDoc.length - 1 - suffix) ===
+            next.text.charCodeAt(next.text.length - 1 - suffix)
+        ) {
+          suffix += 1
+        }
+        const changeFrom = prefix
+        const changeTo = currentDoc.length - suffix
+        const insert = next.text.slice(prefix, next.text.length - suffix)
+        const caret = Math.max(0, Math.min(next.text.length, next.caret))
         view.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: next.text },
-          selection: { anchor: next.caret },
+          changes: { from: changeFrom, to: changeTo, insert },
+          selection: { anchor: caret },
           userEvent: 'input.complete',
         })
         if (typeof onPickRef.current === 'function') onPickRef.current(item)

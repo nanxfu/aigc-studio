@@ -10,7 +10,7 @@
  *  - CLIP 75 / 150 边界：`Decoration.widget` 插入 1px 淡灰竖标 + 9.5px 角标，不占字符偏移
  */
 
-import { type Extension, type Range, StateEffect, StateField } from '@codemirror/state'
+import { type ChangeDesc, type Extension, type Range, StateEffect, StateField } from '@codemirror/state'
 import {
   Decoration,
   type DecorationSet,
@@ -56,19 +56,69 @@ export const setAnnotationsEffect = StateEffect.define<PromptAnnotation[]>()
 export const setTermsEffect = StateEffect.define<PromptTermSpan[]>()
 export const setClipBoundariesEffect = StateEffect.define<number[]>()
 
+function clampOffset(pos: number, maxLen: number): number {
+  if (!Number.isFinite(pos)) return 0
+  return Math.max(0, Math.min(maxLen, Math.trunc(pos)))
+}
+
+function safeMapPos(changes: ChangeDesc, pos: number, assoc: number): number {
+  const clamped = clampOffset(pos, changes.length)
+  return Math.max(0, Math.min(changes.newLength, changes.mapPos(clamped, assoc)))
+}
+
+function sanitizeAnnotations(list: PromptAnnotation[], docLen: number): PromptAnnotation[] {
+  if (!Array.isArray(list) || list.length === 0 || docLen <= 0) return []
+  const out: PromptAnnotation[] = []
+  for (const ann of list) {
+    if (!ann || typeof ann !== 'object') continue
+    const from = clampOffset(ann.from, docLen)
+    const to = clampOffset(ann.to, docLen)
+    if (to > from) {
+      out.push(from === ann.from && to === ann.to ? ann : { ...ann, from, to })
+    }
+  }
+  return out
+}
+
+function sanitizeTerms(list: PromptTermSpan[], docLen: number): PromptTermSpan[] {
+  if (!Array.isArray(list) || list.length === 0 || docLen <= 0) return []
+  const out: PromptTermSpan[] = []
+  for (const term of list) {
+    if (!term || typeof term !== 'object') continue
+    const from = clampOffset(term.from, docLen)
+    const to = clampOffset(term.to, docLen)
+    if (to > from) {
+      out.push(from === term.from && to === term.to ? term : { ...term, from, to })
+    }
+  }
+  return out
+}
+
+function sanitizeClipBoundaries(list: number[], docLen: number): number[] {
+  if (!Array.isArray(list) || list.length === 0 || docLen <= 0) return []
+  const out: number[] = []
+  for (const raw of list) {
+    if (!Number.isFinite(raw)) continue
+    const pos = Math.trunc(raw)
+    if (pos > 0 && pos < docLen) out.push(pos)
+  }
+  return out
+}
+
 export const annotationsField = StateField.define<PromptAnnotation[]>({
   create: () => [],
   update(value, tr) {
     for (const effect of tr.effects) {
-      if (effect.is(setAnnotationsEffect)) return effect.value
+      if (effect.is(setAnnotationsEffect)) {
+        return sanitizeAnnotations(effect.value, tr.newDoc.length)
+      }
     }
     if (tr.docChanged && value.length > 0) {
       // 文档变化后把旧标注通过 changes 映射位置，避免在下一轮 analyze 返回前发生错位。
-      const docLen = tr.newDoc.length
       return value
         .map((ann) => {
-          const from = Math.max(0, Math.min(docLen, tr.changes.mapPos(ann.from, 1)))
-          const to = Math.max(from, Math.min(docLen, tr.changes.mapPos(ann.to, -1)))
+          const from = safeMapPos(tr.changes, ann.from, 1)
+          const to = Math.max(from, safeMapPos(tr.changes, ann.to, -1))
           return to > from ? { ...ann, from, to } : null
         })
         .filter((item): item is PromptAnnotation => item !== null)
@@ -81,14 +131,15 @@ export const termsField = StateField.define<PromptTermSpan[]>({
   create: () => [],
   update(value, tr) {
     for (const effect of tr.effects) {
-      if (effect.is(setTermsEffect)) return effect.value
+      if (effect.is(setTermsEffect)) {
+        return sanitizeTerms(effect.value, tr.newDoc.length)
+      }
     }
     if (tr.docChanged && value.length > 0) {
-      const docLen = tr.newDoc.length
       return value
         .map((term) => {
-          const from = Math.max(0, Math.min(docLen, tr.changes.mapPos(term.from, 1)))
-          const to = Math.max(from, Math.min(docLen, tr.changes.mapPos(term.to, -1)))
+          const from = safeMapPos(tr.changes, term.from, 1)
+          const to = Math.max(from, safeMapPos(tr.changes, term.to, -1))
           return to > from ? { ...term, from, to } : null
         })
         .filter((item): item is PromptTermSpan => item !== null)
@@ -101,12 +152,14 @@ export const clipBoundariesField = StateField.define<number[]>({
   create: () => [],
   update(value, tr) {
     for (const effect of tr.effects) {
-      if (effect.is(setClipBoundariesEffect)) return effect.value
+      if (effect.is(setClipBoundariesEffect)) {
+        return sanitizeClipBoundaries(effect.value, tr.newDoc.length)
+      }
     }
     if (tr.docChanged && value.length > 0) {
       const docLen = tr.newDoc.length
       return value
-        .map((pos) => Math.max(0, Math.min(docLen, tr.changes.mapPos(pos, 1))))
+        .map((pos) => safeMapPos(tr.changes, pos, 1))
         .filter((pos) => pos > 0 && pos < docLen)
     }
     return value
@@ -232,8 +285,9 @@ export function promptDecorationsExtension({
 
       if (!ann && !term) return null
 
-      const from = ann ? ann.from : (term?.from ?? pos)
-      const to = ann ? ann.to : (term?.to ?? pos)
+      const docLen = view.state.doc.length
+      const from = clampOffset(ann ? ann.from : (term?.from ?? pos), docLen)
+      const to = Math.max(from, clampOffset(ann ? ann.to : (term?.to ?? pos), docLen))
       const titleText = term?.tag || ann?.title || ''
       const zhText = ann?.zh || term?.zh || ''
       const catLabel =
