@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import gc
+import inspect
 import io
 import time
 from collections.abc import Callable
@@ -40,6 +41,7 @@ from worker.inference.video_runner import CancelCheck, ProgressCallback
 from worker.inference.video_wan22 import (
     _build_fp8_scaled_linear,
     _checkpoint_cache_id,
+    _format_fp8_mount_log,
     _free_torch_cuda,
     _hf_resolve_url,
     _merge_layer_adapters,
@@ -443,7 +445,7 @@ def _try_load_ltx25_fp8_scaled_mm_model(
     if replaced == 0:
         return None
     model.eval()
-    log(f"[ltx25:fp8] 原生 torch._scaled_mm FP8 GEMM 已挂载 {replaced} 个线性层（{path.name}）")
+    log(_format_fp8_mount_log("ltx25", replaced, suffix=path.name))
     return model
 
 
@@ -592,8 +594,6 @@ class Ltx25VideoBackend:
         # duration_head / processor / prompt_enhancer 是 optional_components，
         # unsloth/LTX-2.5-FP8 等精简容器仓不含它们的权重文件，必须显式置 None，否则
         # from_pretrained 会报错；缺它们不影响 encode_prompt 与 T2V/I2V。
-        import inspect
-
         pipe_params = set(inspect.signature(pipe_cls.__init__).parameters)
         optional_blanks: dict[str, Any] = {
             k: None
@@ -917,8 +917,6 @@ class Ltx25VideoBackend:
                 gguf_cfg_cls=GGUFQuantizationConfig,
                 log=log,
             )
-
-            import inspect
 
             pipe_cls = i2v_cls if first_frame is not None else t2v_cls
             pipe_params = set(inspect.signature(pipe_cls.__init__).parameters)

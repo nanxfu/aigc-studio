@@ -872,6 +872,34 @@ class TestWan22PathAOptimization(unittest.TestCase):
         self.assertEqual(out.shape, (1, 5, 2))
         self.assertTrue(torch.allclose(out, expected, atol=1e-2))
 
+    @unittest.skipUnless(HAS_TORCH, "需要 torch")
+    def test_fp8_scaled_linear_cuda_sm_capability_gating(self) -> None:
+        from unittest import mock
+        import torch
+        from worker.inference.video_wan22 import _build_fp8_scaled_linear, _supports_fp8_scaled_mm
+
+        w = torch.ones((16, 16), dtype=torch.float8_e4m3fn)
+        scale = torch.tensor([0.5], dtype=torch.float32)
+        layer = _build_fp8_scaled_linear(w, scale, None, compute_dtype=torch.bfloat16)
+
+        with mock.patch("torch.cuda.get_device_capability", return_value=(8, 6)):
+            self.assertFalse(_supports_fp8_scaled_mm(torch.device("cuda", 0)))
+        with mock.patch("torch.cuda.get_device_capability", return_value=(8, 9)):
+            self.assertTrue(_supports_fp8_scaled_mm(torch.device("cuda", 0)))
+
+        class _FakeCudaInput:
+            is_cuda = True
+            dtype = torch.bfloat16
+            device = torch.device("cuda", 0)
+
+        fake_x = _FakeCudaInput()
+        with mock.patch("torch.cuda.get_device_capability", return_value=(8, 0)):
+            self.assertFalse(layer._can_use_scaled_mm(fake_x))
+
+        layer2 = _build_fp8_scaled_linear(w, scale, None, compute_dtype=torch.bfloat16)
+        with mock.patch("torch.cuda.get_device_capability", return_value=(8, 9)):
+            self.assertTrue(layer2._can_use_scaled_mm(fake_x))
+
     @unittest.skipUnless(HAS_TORCH and HAS_DIFFUSERS, "需要 torch 与 diffusers")
     def test_collect_magcache_calibration_scans_submodules(self) -> None:
         import torch.nn as nn
@@ -1476,6 +1504,89 @@ class TestWan22PathAOptimization(unittest.TestCase):
                     log=lambda _m: None,
                 )
         self.assertIn("LTX-2.5 原生推理缺少", str(ctx.exception))
+
+    def test_ltx25_native_pipeline_cache_hit_inspects_pipe_signature(self) -> None:
+        """第二次生成命中常驻管线缓存时，不应因局部 import inspect 抛 UnboundLocalError。"""
+        import types
+
+        from worker.inference.video_ltx25 import DEFAULT_LTX25_ASSETS, Ltx25VideoBackend
+
+        captured_kwargs: dict[str, object] = {}
+
+        class _FakePipe:
+            transformer = object()
+            vocoder = SimpleNamespace(config=SimpleNamespace(output_sampling_rate=24000))
+
+            def __call__(self, *, audio_guidance_scale: float = 3.0, **kwargs: object) -> SimpleNamespace:
+                captured_kwargs["audio_guidance_scale"] = audio_guidance_scale
+                captured_kwargs.update(kwargs)
+                return SimpleNamespace(frames=[["frame-0", "frame-1"]], audio=None)
+
+        class _FakeGenerator:
+            def __init__(self, device: str = "cpu") -> None:
+                self.device = device
+
+            def manual_seed(self, seed: int) -> int:
+                return seed
+
+        fake_torch = types.ModuleType("torch")
+        fake_torch.bfloat16 = "bf16"  # type: ignore[attr-defined]
+        fake_torch.Generator = _FakeGenerator  # type: ignore[attr-defined]
+        fake_torch.load = lambda *_a, **_kw: {  # type: ignore[attr-defined]
+            "prompt_embeds": "pe",
+            "negative_prompt_embeds": "npe",
+        }
+
+        fake_diffusers = types.ModuleType("diffusers")
+        fake_diffusers.LTX2Pipeline = object  # type: ignore[attr-defined]
+        fake_diffusers.LTX2ImageToVideoPipeline = object  # type: ignore[attr-defined]
+        fake_diffusers.LTX2VideoTransformer3DModel = object  # type: ignore[attr-defined]
+        fake_diffusers.GGUFQuantizationConfig = object  # type: ignore[attr-defined]
+
+        fake_pil = types.ModuleType("PIL")
+        fake_pil.Image = object()  # type: ignore[attr-defined]
+
+        backend = Ltx25VideoBackend(cache_root=tempfile.mkdtemp())
+        weight_plan = {
+            "weightFormat": "fp8_scaled",
+            "steps": 8,
+            "cfg": 1.0,
+            "bakedTurbo": True,
+            "source": {"repo": "owner/repo", "file": "model.safetensors"},
+        }
+        cache_key = ("unsloth/LTX-2.5-FP8", "t2v", "fp8_scaled", "owner/repo/model.safetensors")
+        backend._pipe_cache[cache_key] = _FakePipe()
+
+        with (
+            mock.patch.dict(
+                "sys.modules",
+                {"torch": fake_torch, "diffusers": fake_diffusers, "PIL": fake_pil},
+            ),
+            mock.patch(
+                "worker.inference.video_ltx25.probe_accel_capabilities",
+                return_value={"nvfp4_ready": False, "vram_gb": 24.0},
+            ),
+            mock.patch("worker.inference.video_ltx25.apply_video_runtime_opts"),
+            mock.patch("worker.inference.video_ltx25.enable_high_resolution_vae_guard"),
+        ):
+            report = backend._run_native_pipeline(
+                job=SimpleNamespace(reference=None),
+                task={"seed": 42},
+                video_cfg={"width": 864, "height": 480, "num_frames": 25, "fps": 24},
+                assets=DEFAULT_LTX25_ASSETS,
+                cond_bytes=b"stub",
+                mode_cfg={"steps": 8, "cfg": 1.0},
+                weight_plan=weight_plan,
+                loras=[],
+                custom_ckpt=None,
+                progress_cb=None,
+                cancel_check=None,
+                log=lambda _m: None,
+            )
+
+        self.assertTrue(report["cacheHit"])
+        self.assertEqual(report["frames"], ["frame-0", "frame-1"])
+        self.assertEqual(captured_kwargs.get("audio_guidance_scale"), 1.0)
 
     @unittest.skipUnless(HAS_TORCH and HAS_DIFFUSERS, "需要 torch 与 diffusers")
     def test_ltx25_nvfp4_requires_blackwell(self) -> None:

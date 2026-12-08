@@ -347,8 +347,43 @@ def _quantize_fp8_tensorwise(x_2d: Any) -> tuple[Any, Any]:
     return _quantize_fp8_tensorwise_eager(x_2d)
 
 
+def _supports_fp8_scaled_mm(device: Any) -> bool:
+    """判断给定设备是否支持原生 `torch._scaled_mm` FP8 GEMM（CUDA 需 SM >= 8.9）。"""
+    import torch
+
+    if not hasattr(torch, "_scaled_mm"):
+        return False
+    if getattr(device, "type", None) != "cuda":
+        return False
+    if getattr(torch.version, "hip", None):
+        return True
+    try:
+        major, minor = torch.cuda.get_device_capability(device)
+    except Exception:
+        return False
+    return (int(major), int(minor)) >= (8, 9)
+
+
+def _format_fp8_mount_log(tag: str, replaced: int, *, suffix: str = "") -> str:
+    """生成 FP8 线性层挂载日志，若当前 CUDA 算力低于 8.9 则提示将回落反量化。"""
+    import torch
+
+    tail = f"（{suffix}）" if suffix else ""
+    if torch.cuda.is_available() and not _supports_fp8_scaled_mm(torch.device("cuda", torch.cuda.current_device())):
+        try:
+            major, minor = torch.cuda.get_device_capability()
+            cap_text = f"{major}.{minor}"
+        except Exception:
+            cap_text = "unknown"
+        return (
+            f"[{tag}:fp8] 已挂载 {replaced} 个 FP8 线性层{tail}；"
+            f"当前 CUDA 算力 {cap_text} < 8.9，推理将自动回落至反量化 F.linear"
+        )
+    return f"[{tag}:fp8] 原生 torch._scaled_mm FP8 GEMM 已挂载 {replaced} 个线性层{tail}"
+
+
 def _build_fp8_scaled_linear(weight_fp8: Any, scale_weight: Any, bias: Any, *, compute_dtype: Any) -> Any:
-    """构造基于 Ada/Hopper `torch._scaled_mm` 的原生 FP8 线性层（CPU/无算子时平滑回落 F.linear）。"""
+    """构造基于 Ada/Hopper `torch._scaled_mm` 的原生 FP8 线性层（CPU/旧架构 GPU/无算子时平滑回落 F.linear）。"""
     import torch
     import torch.nn as nn
     import torch.nn.functional as F
@@ -359,6 +394,8 @@ def _build_fp8_scaled_linear(weight_fp8: Any, scale_weight: Any, bias: Any, *, c
             self.in_features = int(weight_fp8.shape[1])
             self.out_features = int(weight_fp8.shape[0])
             self._compute_dtype = compute_dtype
+            self._scaled_mm_checked_device: Any = None
+            self._scaled_mm_device_ok = False
             self.weight = nn.Parameter(weight_fp8.contiguous(), requires_grad=False)
             self.register_buffer("scale_weight", scale_weight.to(torch.float32).reshape(1), persistent=True)
             if bias is not None:
@@ -366,15 +403,19 @@ def _build_fp8_scaled_linear(weight_fp8: Any, scale_weight: Any, bias: Any, *, c
             else:
                 self.register_parameter("bias", None)
 
+        def _can_use_scaled_mm(self, x: Any) -> bool:
+            if not x.is_cuda or (self.in_features & 15) or (self.out_features & 15):
+                return False
+            dev = x.device
+            if self._scaled_mm_checked_device != dev:
+                self._scaled_mm_checked_device = dev
+                self._scaled_mm_device_ok = _supports_fp8_scaled_mm(dev)
+            return self._scaled_mm_device_ok
+
         def forward(self, x: Any) -> Any:
             if x.dtype == torch.float8_e4m3fn:
                 x = x.to(self._compute_dtype)
-            if (
-                not x.is_cuda
-                or not hasattr(torch, "_scaled_mm")
-                or (self.in_features & 15)
-                or (self.out_features & 15)
-            ):
+            if not self._can_use_scaled_mm(x):
                 w_deq = self.weight.to(x.dtype) * self.scale_weight.to(x.dtype)
                 b = self.bias.to(x.dtype) if self.bias is not None and self.bias.dtype != x.dtype else self.bias
                 return F.linear(x, w_deq, b)
@@ -521,7 +562,7 @@ def _try_load_fp8_scaled_mm_model(
     if replaced == 0:
         return None
     model.eval()
-    log(f"[wan22:fp8] 原生 torch._scaled_mm FP8 GEMM 已挂载 {replaced} 个线性层")
+    log(_format_fp8_mount_log("wan22", replaced))
     return model
 
 
