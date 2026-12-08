@@ -1306,14 +1306,22 @@ class TestWan22PathAOptimization(unittest.TestCase):
         self.assertEqual(plan_32g["weightFormat"], "q8_0")
         self.assertIn("Q8_0.gguf", plan_32g["source"]["file"])
 
-        # RTX 5090 Blackwell (nvfp4_ready=True) 自动命中 NVFP4 极速档
+        # RTX 5090 Blackwell (nvfp4_ready=True + torchao_ready=True) 自动命中 NVFP4 极速档
         plan_5090 = resolve_ltx25_weight_plan(
             DEFAULT_LTX25_ASSETS,
-            caps={"nvfp4_ready": True, "vram_gb": 32.0},
+            caps={"nvfp4_ready": True, "torchao_ready": True, "vram_gb": 32.0},
             mode="fast",
         )
         self.assertEqual(plan_5090["weightFormat"], "nvfp4")
         self.assertIn("nvfp4", plan_5090["source"]["file"].lower())
+
+        # RTX 5090 镜像未装 torchao 时，auto 安全回落 Q8_0 而非误撞 NVFP4 报错
+        plan_5090_no_ao = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": True, "torchao_ready": False, "vram_gb": 32.0},
+            mode="fast",
+        )
+        self.assertEqual(plan_5090_no_ao["weightFormat"], "q8_0")
 
         # 显式 quant_tier 覆盖（如 5090 手动指定 Q8_0 保画质）
         plan_override = resolve_ltx25_weight_plan(

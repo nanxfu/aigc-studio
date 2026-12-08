@@ -1,15 +1,15 @@
 {
   "id": "ltx-2.5",
   "order": 205,
-  "label": "LTX-2.5 Q4 UD",
+  "label": "LTX-2.5 (音画一体)",
   "family": "LTX",
   "short": "LTX-2.5",
   "description": {
-    "zh": "极速开源音画一体视频主力，16GB 显存可跑，向下兼容大量 LTX-2.3/2.5 社区 LoRA 与微调底模，支持隐私离线编码与首尾帧",
-    "en": "Fast open-weight audio-video generator runnable on 16GB VRAM with broad LTX-2.3/2.5 LoRA and custom checkpoint compatibility, privacy offline encoding, and first-last frame support"
+    "zh": "极速开源音画一体视频主力，自动按显卡显存适配精度（24GB 走 Q4 / 32GB+ 走 Q8），兼容社区 LTX-2.3/2.5 LoRA 与自定义底模，支持文生与首帧图生视频、隐私离线编码",
+    "en": "Fast open-weight audio-video generator that adapts precision to your GPU (Q4 on 24GB, Q8 on 32GB+), supports community LTX-2.3/2.5 LoRAs, custom checkpoints, first-frame I2V, and privacy offline encoding"
   },
   "repo": "Lightricks/LTX-2.5-Diffusers",
-  "params": "19B DiT Q4",
+  "params": "22B DiT",
   "license": "LTX-2.x Community License",
   "licenseKind": "open",
   "gated": false,
@@ -32,7 +32,7 @@
   "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
   "promptStyle": "natural",
   "qualityPrefix": "",
-  "promptGuide": "LTX-2.5（自然语言长句、原生音画同步）：用连贯的镜头语言描述画面主体、运镜轨迹、光影与环境声音；支持首尾帧控制、社区 LTX-2.3/2.5 LoRA 与自定义合并微调底模，隐私或 NSFW 任务自动切离线编码。",
+  "promptGuide": "LTX-2.5（自然语言长句、原生音画同步）：用连贯的镜头语言描述画面主体、运镜轨迹、光影与环境声音；支持首帧图生视频（如需首尾帧过渡请切换 Wan 2.2 / MiniMax H3）、社区 LTX-2.3/2.5 LoRA 与自定义底模，隐私或 NSFW 任务自动切离线编码。",
   "sizeOptions": [
     512,
     768,
@@ -86,7 +86,7 @@
   "measured": {
     "peakVramMb": 13894,
     "loadSeconds": 18,
-    "steadySeconds": 48.5,
-    "downloadGb": 43.8
+    "steadySeconds": 21,
+    "downloadGb": 28.7
   }
 }

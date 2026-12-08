@@ -629,6 +629,9 @@ export const zh = {
   'error.code.vision_unavailable': '工坊视觉感知暂不可用，其它工具不受影响',
   'error.code.local_model_not_found': '未找到指定的本机端侧模型',
   'error.code.local_model_unavailable': '本机端侧模型暂不可用，请检查网络或模型目录后重试',
+  'error.code.vlm_not_installed': '尚未下载端侧复盘运行时，请在「设置 · 本机模型」安装提示词复盘包',
+  'error.code.vlm_broken_engine': '端侧复盘运行时文件不完整，请清理后重新下载提示词复盘包',
+  'error.code.vlm_not_running': '端侧复盘模型尚未启动，请稍后重试',
 
   // ── 工作台骨架 ───────────────────────────────────────────────
   'studio.nav.label': 'AIGC Studio',
@@ -1025,7 +1028,9 @@ export const zh = {
   'studio.editor.acShortcuts': '↑↓ 选择 · Tab 插入 · Esc 收起',
   'studio.attribution.inspect': '检查提示词生效度 / 检视热力归因',
   'studio.attribution.unavailable':
-    '当前作品暂无热力图或外部 VLM 复盘配置，可切换云端 Diffusers 或配置创作助手 VLM。',
+    '当前作品暂无白盒热力图，端侧 VLM 暂时不可用（生图进行中或图片无法解码）。',
+  'studio.attribution.vlmMissing':
+    '尚未下载端侧复盘模型。请在「设置 · 本机模型」下载提示词复盘包后重试。',
   'studio.attribution.evaluated': '复盘完成：检测到 {missed} 处可能漏画从句，已在左侧编辑器标出。',
   'studio.negative': '排除项',
   'studio.negativePlaceholder': '画面中不希望出现的元素（如模糊、文字）',
@@ -1095,7 +1100,7 @@ export const zh = {
   'settings.localModels.readyUse.cutout': '可用于本机抹除背景。',
   'settings.localModels.readyUse.depth': '可用于本机深度估计与空间滤镜。',
   'settings.localModels.readyUse.upscale': '可用于本机高清放大。',
-  'settings.localModels.readyUse.prompt-eval': '可用于成图后提示词生效度复盘（FG-CLIP2）。',
+  'settings.localModels.readyUse.prompt-eval': '可用于成图后提示词生效度复盘（端侧无审查 VLM）。',
   'settings.localModels.openTool': '前往使用',
   'settings.localModels.upscaleNext': '选择一张作品，再点击「高清放大」即可使用本机模型。',
   'studio.seed.roll': '抽取并固定一个种子',
@@ -2496,9 +2501,9 @@ export const zh = {
   'studio.video.framesEmptyHint': '不放帧图即文生视频；放 1 张作首帧，放 2 张做首尾帧过渡。',
   'studio.video.framesOneHint': '已设首帧（输出画幅将跟随此图）；可再加 1 张作为尾帧。',
   'studio.video.framesFirstOnlyEmptyHint':
-    '放入 1 张首帧图驱动视频（输出画幅将自动跟随此图比例）。',
+    '放入 1 张首帧图驱动视频（画幅自动跟随此图）；如需首尾帧过渡，可切换 Wan 2.2 或 MiniMax H3。',
   'studio.video.framesFirstOnlyReadyHint':
-    '已设首帧（输出画幅将跟随此图）；当前模型仅支持单首帧驱动。',
+    '已设首帧（输出画幅将跟随此图）；当前模型仅支持单首帧驱动，如需首尾帧过渡请切换 Wan 2.2 / MiniMax H3。',
   'studio.video.firstFrameHint': '第 1 张作为视频首帧（决定输出画幅）；第 2 张作为尾帧。',
   'studio.video.captureGroup': '视频抽帧',
   'studio.video.captureFirst': '取首帧',

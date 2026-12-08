@@ -237,22 +237,50 @@ npm run check:fast
 | `ltx-2.5` (`UD-Q4_K_XL`) | ✅ 通过 | 13s（8 步）/ 热推理 20.2s | **13,897 MiB** (13.6 GiB) | `bench-results/ltx25-wp4-5090-r3/artifacts/ltx25_ud_q4.mp4` |
 | `ltx-2.5-nsfw` B2 (`fp8_scaled`) | ✅ 通过 | **8s**（4 步，`1,344` 层 `_scaled_mm`）/ 热推理 **17.5s** | **19,329 MiB** (18.9 GiB) | `bench-results/ltx25-wp4-5090-r3/artifacts/ltx25_nsfw_b2_fp8_scaled.mp4` |
 
+### 5.5 WP4 第四轮 RTX 4090 真机与 6 路量化编码器实测记录（2026-12-09，实例 `64789305`）
+
+于 **RTX 4090 (24GB, `sm_89`, US)** 实测 768×512 / 81 帧 @ 24fps 与多路文本编码器量化方案，成品已拉回 `bench-results/ltx25-4090-te02/artifacts/`：
+
+| 用例 / 编码器 | 状态 | 实测结果 | 备注 |
+| :--- | :--- | :--- | :--- |
+| `ltx-2.5` (`UD-Q4_K_XL`, 8 步 `fast`) | ✅ 通过 | **21s** 去噪（`2.06 s/it`），`balanced` 16 步 112s / 15.0 GiB VRAM | `ltx25_ud_q4_4090.mp4` (`h264 768x512 24fps` + `aac 48kHz stereo`) |
+| `ltx-2.5-nsfw` B2 (`fp8_scaled`, 4 步) | ✅ 通过 | **10s** 去噪（`1.89 s/it`，1,344 层原生 `_scaled_mm`） | `ltx25_nsfw_b2_4090.mp4` (`h264 768x512 24fps` + `aac 48kHz stereo`) |
+| `elix3r/gemma4-12b-with-proj-ltx-2.5-GGUF` (7.84 GiB) | ❌ 不可直连 | `transformers 5.23` + `gguf 0.19` 报 `Unknown gguf model_type: gemma4_unified_text` | GGUF 内张量名为标准 HF 命名，绕开 `transformers` GGUF 白名单写自定义反量化加载器可解 |
+| `Intel/gemma-4-12B-it-int8-AutoRound` (12.39 GiB) | ❌ 不可直连 | 缺源码编译 `gptqmodel>=2.0`，48 层随机初始化（与 BF16 余弦相似度 `0.031`） | 依赖重编译内核，不适合通用镜像 |
+| `RedHatAI/gemma-4-12B-it-FP8-Dynamic` (14.04 GiB) | ❌ 不可直连 | GPU 直装就地反压 BF16 爆 24GB 显存；CPU offload 时 `embed_tokens` 残留 `meta` 设备 | 需键名重映射或专用内核 |
+| `unsloth/LTX-2.5-FP8/text_encoder` (BF16, 22.28 GiB) | ✅ 基线可用 | 缓存加载 `0.52s`，sequential offload 编码 `3.82s`，峰值显存 **2,080 MiB** | 已作为兜底回落路径保留 |
+
+### 5.6 路线 B：`bitsandbytes` NF4 4-bit 自量化编码器发布与 NSFW I2V 真机验收（2026-12-09，实例 `64798766`，实付 `$0.223`）
+
+基于 `unsloth/LTX-2.5-FP8/text_encoder` 原版 BF16 权重，使用 `BitsAndBytesConfig(load_in_4bit=True, nf4, double_quant, bf16 compute)` 完成一次性 4-bit 量化并公开托管至 **`nanxfu/ltx-2.5-gemma4-12b-bnb-4bit`**（免授权，Apache-2.0）：
+
+- **体积骤降**：`22.28 GiB` → **`7.151 GiB`**（直降 **15.13 GiB**，`ltx-2.5` 总下载压至 **28.7 GiB**，`ltx-2.5-nsfw` 压至 **35.6 GiB**）。
+- **精度与速度**：真实非 pad token（Gemma4 为 `padding_side=left`）末层余弦相似度 **`0.99995`**（`L0=1.0`, `L24=0.9936`, `L47=0.9996`, `L48=0.99995`）；重载仅 **`1.44s`**，编码仅 **`0.101s`**（较 BF16 offload 快 38×），峰值显存 **`7,547 MiB`**（24GB 4090 无需 CPU offload）。
+- **NSFW I2V 端到端真机出片**：使用首帧测试图 `01.png` + `nanxfu/ltx-2.5-gemma4-12b-bnb-4bit` + `ltx-2.5-nsfw` B2（`fp8_scaled_turbo` 4 步，1,344 层 `_scaled_mm`）于 RTX 4090 跑通 `768×512 / 81 帧 @ 24fps` 音画一体输出（去噪 **9s**，`1.72 s/it`，峰值 VRAM **21,361 MiB**，成品 `bench-results/ltx25-route-b5/artifacts/ltx25_nsfw_i2v_bnb4bit_4090.mp4`，`2.02 MB`）。
+- **镜像前置**：已在 `worker/requirements-gpu-video.txt` 锁版加入 `bitsandbytes==0.50.2`（`check-worker-image.py --verify-pypi` 通过）；触发 `.github/workflows/worker-video-image.yml` 重发 `ghcr.io/nanxfu/aigc-worker-video` 镜像后线上生效，未装 `bitsandbytes` 的旧环境会自动回落容器仓 BF16 分片。
+
+### 5.7 两阶段 1280×704 高清精修真机验收（2026-12-09，香港 RTX 4090，实例 `64805684`）
+
+为解决单阶段 768×512 画质偏糊与首帧拉伸问题，在 `worker/inference/video_ltx25.py` 中落地了三项画质升级并于香港低流量费 RTX 4090（`inet_down_cost = $0.00078/GB`）完成真机对照验收：
+
+1. **首帧比例保持**：I2V 首帧改用 `ImageOps.fit` 居中裁切对齐目标宽高，消除人物拉伸变形；传入 LTX-2.5 专用 `image_crf=18`（`LTX2_5_IMAGE_CRF`）替代 LTX-2.3 默认的 `33`。
+2. **官方蒸馏非均匀 `sigmas` + 两阶段 `latent_upsampler` 2× 精修**：Stage 1（`640×352`，8 步 `DISTILLED_SIGMA_VALUES`）→ 2× 潜空间上采样（上采样后显式卸载共享 VAE 防 24GB OOM）→ Stage 2（`1280×704`，3 步 `STAGE_2_DISTILLED_SIGMA_VALUES`，**必传 `noise_scale=STAGE_2_DISTILLED_SIGMA_VALUES[0]` 重新加噪**，否则会将干净潜码当 91% 噪声去噪导致过曝烧红与网格伪影）。
+3. **真机对照结果**（输入 `01.png` + `nanxfu/ltx-2.5-gemma4-12b-bnb-4bit`，81 帧 @ 24fps + 48kHz stereo）：
+   - `ltx-2.5-nsfw` B2（`fp8_scaled_turbo`）：Stage 1 8s + Stage 2 12s，峰值 VRAM **22,241 MiB**，成品 `bench-results/ltx25-q2stage-v2/artifacts/nsfw_b2_2stage_1280x704.mp4`（`3.00 MB`，人工验收观感优于标准 `UD-Q4`）；
+   - `ltx-2.5`（`UD-Q4_K_XL`）：Stage 1 11s + Stage 2 13s，峰值 VRAM **15,983 MiB**，成品 `bench-results/ltx25-q2stage-v2/artifacts/std_ud_q4_2stage_1280x704.mp4`（`5.75 MB`）。
+
 ---
 
 ## 6. 产品语义对齐、上线前收口与未推进边界
 
-虽然 `ltx-2.5` 与 `ltx-2.5-nsfw` 的后端推理、选卡与音画输出均已真机跑通，但向普通用户全面开放前，仍有以下 **产品语义与发布收口事项** 需明确与对齐：
-
 ### 6.1 上线前必做收口
-1. **重发视频 Worker 镜像**：本轮修复（`video_ltx25.py` / `video_wan22.py`）仅合入 `master`（`e579dc7`），需触发 `.github/workflows/worker-video-image.yml` 构建并推送最新 `ghcr.io/nanxfu/aigc-worker-video` 镜像后，Vast.ai 线上容器才会生效。
+1. **重发视频 Worker 镜像**：本轮修复（`video_ltx25.py` / `video_wan22.py`）需触发 `.github/workflows/worker-video-image.yml` 构建并推送最新 `ghcr.io/nanxfu/aigc-worker-video` 镜像后，Vast.ai 线上容器才会生效。
 
-### 6.2 产品语义与前端交互待对齐项
-1. **`quantTier` 的前端暴露策略**：后端与 `vast-host-selector.js` 已贯通 `quantTier`（`ud_q4_k_xl` / `fp8` / `q8_0` / `nvfp4`），但工作台前端尚未提供独立的 `quantTier` 档位芯片。需拍板产品策略：
-   - **默认方案（推荐）**：对普通用户隐藏量化术语，由后端按所选算力自动路由（4090/24G 自动 `UD-Q4_K_XL`、5090/32G+ 自动 `Q8_0`）；
-   - **进阶方案**：在高级参数区暴露 `均衡 (Q4)` / `高保真 (Q8 · 需 5090)` 显式开关。
-2. **`ltx-2.5-nsfw` B1 路线的语义提示**：`defaultNsfwRoute` 已改为开箱即用的 `fp8_scaled_turbo`（B2，4–8 步，18.9 GiB）；而 B1（`lora_on_base`）因社区尚无现成 LTX-2.5 NSFW LoRA，当前实际语义为 **“普通主干 + 用户自备动作/NSFW LoRA”**。前端若开放 B1/B2 切换，需在 B1 下明确提示用户“需自行挂载兼容的 LTX-2.3/2.5 LoRA，否则效果与标准版一致”。
-3. **首帧-only（无尾帧）的 UI 引导**：两张 LTX-2.5 卡片在契约层已设为 `supportsLastFrame: false`、`maxReferences: 1`，前端参考槽需确保选中 LTX-2.5 时禁用或隐藏尾帧槽，并引导“需首尾帧控制请切换 Wan 2.2 / MiniMax H3”。
-4. **冷启动下载预期（43.8 GiB）**：当前文案与选机口径已对齐 `43.8 GiB`（含 22.28 GiB BF16 Gemma4 编码器），首次冷启在 500–800 Mbps 节点约需 4–6 分钟；后续是否引入 `vonkaiser` / `DmitryDB` 量化编码器压回 ~25 GiB，需先做独立实验验证 `transformers` 对 `gemma4_unified` 量化权重的兼容性。
+### 6.2 产品语义与前端交互已对齐项 ✅（2026-12-09）
+1. **`quantTier` 隐藏 + 后端自动路由**：Vast.ai 为自动租卡模式，前端不暴露量化术语；`ltx-2.5` 卡片标题去掉 `Q4 UD` 改为 `LTX-2.5 (音画一体)`（`22B DiT`），`video_ltx25.py` 修复 `auto` 在无 `torchao` 的 5090 上安全回落 `q8_0`。
+2. **`ltx-2.5-nsfw` 收口为开箱即用 B2 单路线**：隐藏空的 B1（`lora_on_base`）选项，`modes` 从 3 档收敛为 `fast`（4 步）/ `balanced`（8 步）两档，消除重复空按钮。
+3. **首帧-only（无尾帧）文案与 UI 引导**：删除 `ltx-2.5` `spec.json` 残留的“首尾帧”承诺，并在 `web/dict/{zh,en}.js` 单首帧提示中明确引导“如需首尾帧过渡请切换 Wan 2.2 / MiniMax H3”。
+4. **选机画像与流量费对齐**：`vast-host-selector.js` 中 `video-ltx25` 更新为 `modelDownloadGb: 43.8`、`minRamGb: 48`、`diskGb: 95`、`cpuOffload: true`，使 44 GB 冷启动下载量正确计入 `inet_down_cost` 选机评分与门禁。
 
 ### 6.3 明确不混入本期的远期/边界事项
 1. **WP3（`WepeNerd/LTX-Ripple`）**：仅适用于 **“参考视频 + 编辑后首帧”的 V2V 首帧编辑传播**，**不适用于 T2V / I2V**，且与 `ltx-2.5-nsfw` B2（已预融合官方 `IC-LoRA`）存在上下文冲突，不可混用；后续应作为标准 `ltx-2.5` 的独立 V2V 预设接入。

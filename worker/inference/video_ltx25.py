@@ -139,6 +139,12 @@ def resolve_ltx25_weight_plan(
     tr_cfg: dict[str, Any] = raw_tr_cfg if isinstance(raw_tr_cfg, dict) else {}
     pref = str(quant_tier or assets.get("quantFormat") or "auto").strip().lower()
     nvfp4_ready = bool(caps.get("nvfp4_ready", False))
+    if "torchao_ready" in caps:
+        torchao_ready = bool(caps.get("torchao_ready"))
+    else:
+        import importlib.util
+
+        torchao_ready = importlib.util.find_spec("torchao") is not None
     vram_gb = float(caps.get("vram_gb") or caps.get("vramGb") or 0.0)
     mode_cfg = LTX25_MODE_DEFAULTS.get(mode, LTX25_MODE_DEFAULTS["balanced"])
     route = str(nsfw_route or "").strip().lower()
@@ -172,7 +178,13 @@ def resolve_ltx25_weight_plan(
     elif pref in ("nvfp4",) and tr_cfg.get("nvfp4Repo") and tr_cfg.get("nvfp4File"):
         weight_format = "nvfp4"
         source = {"repo": str(tr_cfg["nvfp4Repo"]), "file": str(tr_cfg["nvfp4File"])}
-    elif pref == "auto" and nvfp4_ready and tr_cfg.get("nvfp4Repo") and tr_cfg.get("nvfp4File"):
+    elif (
+        pref == "auto"
+        and nvfp4_ready
+        and torchao_ready
+        and tr_cfg.get("nvfp4Repo")
+        and tr_cfg.get("nvfp4File")
+    ):
         weight_format = "nvfp4"
         source = {"repo": str(tr_cfg["nvfp4Repo"]), "file": str(tr_cfg["nvfp4File"])}
     elif pref in ("q8", "q8_0") and tr_cfg.get("q8Repo") and tr_cfg.get("q8File"):
@@ -482,6 +494,24 @@ class Ltx25VideoBackend:
         """
         raw_te = assets.get("textEncoder")
         te_cfg: dict[str, Any] = raw_te if isinstance(raw_te, dict) else {}
+
+        # 优先尝试预量化的 HF safetensors 文本编码器（如 bitsandbytes NF4，~7.5 GiB 免授权，
+        # 直接常驻 GPU，无需 22.3 GiB BF16 下载与 sequential CPU offload）。
+        quant_repo = str(te_cfg.get("quantRepo") or "").strip()
+        if quant_repo:
+            try:
+                from transformers import Gemma4UnifiedForConditionalGeneration
+
+                device_map = {"": 0} if torch.cuda.is_available() else "cpu"
+                encoder = Gemma4UnifiedForConditionalGeneration.from_pretrained(
+                    quant_repo,
+                    device_map=device_map,
+                    low_cpu_mem_usage=True,
+                )
+                return encoder, f"[ltx25:te] 已装载预量化 Gemma4 文本编码器：{quant_repo}"
+            except Exception as exc:
+                log(f"[ltx25:te] 预量化文本编码器不可用（{quant_repo}）：{exc}；回落容器仓 BF16 分片")
+
         gguf_repo = str(te_cfg.get("ggufRepo") or "")
         gguf_file = str(te_cfg.get("ggufFile") or "")
         if not (gguf_repo and gguf_file):
@@ -596,9 +626,21 @@ class Ltx25VideoBackend:
             ) from exc
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        # Gemma4-12B (22.28 GiB) + connectors (~7.5 GiB) 合计 ~30 GiB，直接 pipe.to("cuda")
+        te_is_bnb = bool(
+            te_override is not None
+            and (
+                getattr(te_override, "is_loaded_in_4bit", False)
+                or getattr(te_override, "is_loaded_in_8bit", False)
+            )
+        )
+        # bitsandbytes 4/8-bit 编码器已直接驻留 CUDA（~8 GiB），不支持 .to()/sequential_cpu_offload；
+        # 仅将 connectors 上卡即可（合计 ~15.5 GiB，24GB 4090 无需 offload）。
+        if device == "cuda" and te_is_bnb:
+            if getattr(pipe, "connectors", None) is not None:
+                pipe.connectors.to("cuda")
+        # Gemma4-12B BF16 (22.28 GiB) + connectors (~7.5 GiB) 合计 ~30 GiB，直接 pipe.to("cuda")
         # 连 32GB RTX 5090 都会在 encode_prompt 算 logits 时 OOM；必须启用 offload 逐层/逐组件上卡。
-        if device == "cuda" and hasattr(pipe, "enable_sequential_cpu_offload"):
+        elif device == "cuda" and hasattr(pipe, "enable_sequential_cpu_offload"):
             pipe.enable_sequential_cpu_offload()
         elif device == "cuda" and hasattr(pipe, "enable_model_cpu_offload"):
             pipe.enable_model_cpu_offload()
@@ -804,11 +846,19 @@ class Ltx25VideoBackend:
         first_frame = None
         last_frame = None
         if isinstance(job.reference, dict) and job.reference.get("image_bytes"):
+            from PIL import ImageOps
+
             with Image.open(io.BytesIO(job.reference["image_bytes"])) as img:
-                first_frame = img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+                first_frame = ImageOps.fit(
+                    img.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS
+                )
         if isinstance(job.reference, dict) and job.reference.get("last_image_bytes"):
+            from PIL import ImageOps
+
             with Image.open(io.BytesIO(job.reference["last_image_bytes"])) as img:
-                last_frame = img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+                last_frame = ImageOps.fit(
+                    img.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS
+                )
 
         # LTX2Pipeline / LTX2ImageToVideoPipeline 都没有 last_image 参数；尾帧只能走
         # LTX2ConditionPipeline + LTX2VideoCondition(frames=..., index=-1)。这里明确拒绝，
@@ -932,9 +982,10 @@ class Ltx25VideoBackend:
                 "callback_on_step_end": _on_step,
             }
             # 蒸馏底模（fast / bakedTurbo，CFG<=1.05）统一关闭音频 CFG / STG / modality guidance，
-            # 避免重复引导发糊或触发双倍前向计算。
-            if cfg <= 1.05 or weight_plan.get("bakedTurbo"):
-                call_params = set(inspect.signature(pipe.__call__).parameters)
+            # 避免重复引导发糊或触发双倍前向计算；8 步蒸馏按官方非均匀 DISTILLED_SIGMA_VALUES 采样。
+            call_params = set(inspect.signature(pipe.__call__).parameters)
+            is_distilled_recipe = cfg <= 1.05 or bool(weight_plan.get("bakedTurbo"))
+            if is_distilled_recipe:
                 for k, v in (
                     ("audio_guidance_scale", 1.0),
                     ("stg_scale", 0.0),
@@ -944,10 +995,114 @@ class Ltx25VideoBackend:
                 ):
                     if k in call_params:
                         pipe_kwargs[k] = v
-            if first_frame is not None:
-                pipe_kwargs["image"] = first_frame
 
-            out = pipe(**pipe_kwargs)
+            # 官方蒸馏非均匀 sigma 序列（Lightricks LTX-2.5 8+3 两阶段配方；diffusers 约定不含末尾 0.0）
+            s1_sigmas = [1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875]
+            s2_sigmas = [0.909375, 0.725, 0.421875]
+            image_crf = 18
+            try:
+                from diffusers.pipelines.ltx2.utils import (
+                    DISTILLED_SIGMA_VALUES,
+                    LTX2_5_IMAGE_CRF,
+                    STAGE_2_DISTILLED_SIGMA_VALUES,
+                )
+
+                s1_sigmas = list(DISTILLED_SIGMA_VALUES)
+                s2_sigmas = list(STAGE_2_DISTILLED_SIGMA_VALUES)
+                image_crf = int(LTX2_5_IMAGE_CRF)
+            except ImportError:
+                pass
+
+            if first_frame is not None and "image_crf" in call_params:
+                pipe_kwargs["image_crf"] = image_crf
+
+            if is_distilled_recipe and steps == len(s1_sigmas) and "sigmas" in call_params:
+                pipe_kwargs["sigmas"] = s1_sigmas
+
+            # 两阶段潜空间 2x 精修：由 video_cfg.two_stage 显式触发，或在蒸馏 8 步高分辨率（≥1024）下自动启用。
+            use_two_stage = bool(video_cfg.get("two_stage")) or (
+                is_distilled_recipe
+                and steps >= 8
+                and max(width, height) >= 1024
+                and "sigmas" in call_params
+                and "latents" in call_params
+            )
+
+            upsample_pipe_cls = getattr(diffusers, "LTX2LatentUpsamplePipeline", None)
+            if use_two_stage and upsample_pipe_cls is not None and width >= 512 and height >= 512:
+                from PIL import ImageOps
+                from diffusers.pipelines.ltx2.latent_upsampler import LTX2LatentUpsamplerModel
+
+                s1_w = max(256, ((width // 2) // 32) * 32)
+                s1_h = max(256, ((height // 2) // 32) * 32)
+                s2_w = s1_w * 2
+                s2_h = s1_h * 2
+                log(
+                    f"[ltx25:2stage] Stage 1 ({s1_w}x{s1_h}, {len(s1_sigmas)} 步) -> "
+                    f"2x Upsample -> Stage 2 ({s2_w}x{s2_h}, {len(s2_sigmas)} 步, noise_scale={s2_sigmas[0]})"
+                )
+
+                s1_kwargs = dict(pipe_kwargs)
+                s1_kwargs["width"] = s1_w
+                s1_kwargs["height"] = s1_h
+                s1_kwargs["num_inference_steps"] = len(s1_sigmas)
+                s1_kwargs["sigmas"] = s1_sigmas
+                s1_kwargs["output_type"] = "latent"
+                if first_frame is not None:
+                    s1_kwargs["image"] = ImageOps.fit(
+                        first_frame, (s1_w, s1_h), method=Image.Resampling.LANCZOS
+                    )
+
+                s1_out = pipe(**s1_kwargs)
+                s1_video_latents = s1_out.frames
+                s1_audio_latents = getattr(s1_out, "audio", None)
+
+                upsampler = LTX2LatentUpsamplerModel.from_pretrained(
+                    diffusers_repo,
+                    subfolder="latent_upsampler",
+                    torch_dtype=torch.bfloat16,
+                )
+                up_pipe = upsample_pipe_cls(vae=pipe.vae, latent_upsampler=upsampler)
+                if hasattr(up_pipe, "vae") and hasattr(up_pipe.vae, "enable_tiling"):
+                    up_pipe.vae.enable_tiling()
+                if hasattr(up_pipe, "enable_model_cpu_offload") and torch.cuda.is_available():
+                    up_pipe.enable_model_cpu_offload()
+                else:
+                    up_pipe.to("cuda" if torch.cuda.is_available() else "cpu")
+                upsampled_latents = up_pipe(
+                    latents=s1_video_latents,
+                    output_type="latent",
+                    return_dict=False,
+                )[0]
+                if getattr(pipe, "vae", None) is not None and torch.cuda.is_available():
+                    pipe.vae.to("cpu")
+                del up_pipe, upsampler, s1_video_latents, s1_out
+                _free_torch_cuda()
+
+                if hasattr(pipe, "vae") and hasattr(pipe.vae, "enable_tiling"):
+                    pipe.vae.enable_tiling()
+                s2_kwargs = dict(pipe_kwargs)
+                # Stage 2 必须传 noise_scale=s2_sigmas[0] 对上采样后的干净潜码重新加噪，
+                # 否则管线会把干净潜码当成 91% 噪声去噪，导致严重过曝发红与网格伪影。
+                s2_kwargs.pop("width", None)
+                s2_kwargs.pop("height", None)
+                s2_kwargs["num_inference_steps"] = len(s2_sigmas)
+                s2_kwargs["sigmas"] = s2_sigmas
+                s2_kwargs["latents"] = upsampled_latents
+                if "noise_scale" in call_params:
+                    s2_kwargs["noise_scale"] = float(s2_sigmas[0])
+                if s1_audio_latents is not None and "audio_latents" in call_params:
+                    s2_kwargs["audio_latents"] = s1_audio_latents
+                s2_kwargs["output_type"] = "pil"
+                if first_frame is not None:
+                    s2_kwargs["image"] = ImageOps.fit(
+                        first_frame, (s2_w, s2_h), method=Image.Resampling.LANCZOS
+                    )
+                out = pipe(**s2_kwargs)
+            else:
+                if first_frame is not None:
+                    pipe_kwargs["image"] = first_frame
+                out = pipe(**pipe_kwargs)
             frames = list(out.frames[0]) if getattr(out, "frames", None) else []
             raw_audio = getattr(out, "audio", None)
             audio = raw_audio[0] if isinstance(raw_audio, (list, tuple)) and raw_audio else raw_audio

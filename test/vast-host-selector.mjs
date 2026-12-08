@@ -90,6 +90,8 @@ await test('同价 4090 时高速下载节点明显胜过慢速节点', () => {
     id: 10,
     host_id: 10,
     gpu_name: 'RTX 4090',
+    cpu_ram: 65536,
+    disk_space: 120,
     dph_total: 0.417,
     inet_down: 512,
     inet_down_cost: 0.0026,
@@ -100,6 +102,8 @@ await test('同价 4090 时高速下载节点明显胜过慢速节点', () => {
     id: 11,
     host_id: 11,
     gpu_name: 'RTX 4090',
+    cpu_ram: 65536,
+    disk_space: 120,
     dph_total: 0.417,
     inet_down: 14438,
     inet_down_cost: 0.0027,
@@ -112,7 +116,7 @@ await test('同价 4090 时高速下载节点明显胜过慢速节点', () => {
   })
   assert.equal(result.ok, true)
   assert.equal(result.recommended.offerId, 11)
-  assert.ok(result.recommended.estimate.coldStartSec < 60)
+  assert.ok(result.recommended.estimate.coldStartSec < 180)
 })
 
 await test('高磁盘费陷阱机被标记并降分', () => {

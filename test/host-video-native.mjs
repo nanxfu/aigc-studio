@@ -363,8 +363,9 @@ await check('WP5 前端纯逻辑：Wan 2.2 切档、双专家 LoRA 透传与脏�
   const ltxNsfw = PUBLIC_PRESETS.find((item) => item.id === 'ltx-2.5-nsfw')
   assert.ok(ltxNsfw, 'PUBLIC_PRESETS 应包含 ltx-2.5-nsfw')
   assert.equal(ltxNsfw.video?.backend, 'ltx25')
-  assert.deepEqual(ltxNsfw.video?.nsfwRoutes, ['lora_on_base', 'fp8_scaled_turbo'])
+  assert.deepEqual(ltxNsfw.video?.nsfwRoutes, ['fp8_scaled_turbo'])
   assert.equal(ltxNsfw.video?.defaultNsfwRoute, 'fp8_scaled_turbo')
+  assert.deepEqual(ltxNsfw.video?.modes, ['fast', 'balanced'])
   assert.equal(loraFamilyOf(ltxNsfw), 'ltx')
 
   const rapid = PUBLIC_PRESETS.find((item) => item.id === 'wan22-rapid-aio-nsfw')

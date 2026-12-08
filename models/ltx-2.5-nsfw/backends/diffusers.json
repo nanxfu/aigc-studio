@@ -7,7 +7,7 @@
     "lora": null,
     "scheduler": null,
     "variant": null,
-    "downloadGb": 43.8,
+    "downloadGb": 35.6,
     "deviceMap": null,
     "videoAssets": {
       "backend": "ltx25",
@@ -30,6 +30,7 @@
       },
       "textEncoder": {
         "mode": "repo",
+        "quantRepo": "nanxfu/ltx-2.5-gemma4-12b-bnb-4bit",
         "subfolder": "text_encoder",
         "tokenizerSubfolder": "tokenizer",
         "sha256": null

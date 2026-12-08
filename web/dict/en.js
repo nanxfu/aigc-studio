@@ -724,6 +724,11 @@ export const en = {
   'error.code.local_model_not_found': 'The requested local model is not registered',
   'error.code.local_model_unavailable':
     'The local model is unavailable. Check network or model directory and retry',
+  'error.code.vlm_not_installed':
+    'The local evaluation runtime is not installed. Install the prompt attribution bundle in Settings · Local models',
+  'error.code.vlm_broken_engine':
+    'The local evaluation runtime is incomplete. Clear it and re-download the prompt attribution bundle',
+  'error.code.vlm_not_running': 'The local evaluation model is not running yet. Try again shortly',
 
   // ── Workbench shell ───────────────────────────────────────────
   'studio.nav.label': 'AIGC Studio',
@@ -1137,7 +1142,9 @@ export const en = {
   'studio.editor.acShortcuts': '↑↓ Select · Tab Insert · Esc Close',
   'studio.attribution.inspect': 'Inspect prompt attribution & adherence',
   'studio.attribution.unavailable':
-    'No heatmap sidecar or VLM evaluator is available for this output yet.',
+    'This output has no whitebox heatmap yet, and the local VLM is temporarily unavailable (generation running or image undecodable).',
+  'studio.attribution.vlmMissing':
+    'The local evaluation model is not downloaded. Install the prompt attribution bundle in Settings · Local models, then retry.',
   'studio.attribution.evaluated':
     'Evaluation done: {missed} missed clause(s) highlighted in the prompt editor.',
   'studio.negative': 'Exclusions',
@@ -1216,7 +1223,7 @@ export const en = {
   'settings.localModels.readyUse.depth': 'Ready for local depth estimation and spatial effects.',
   'settings.localModels.readyUse.upscale': 'Ready for local image upscaling.',
   'settings.localModels.readyUse.prompt-eval':
-    'Ready for post-generation prompt attribution (FG-CLIP2).',
+    'Ready for post-generation prompt attribution (local uncensored VLM).',
   'settings.localModels.openTool': 'Use it',
   'settings.localModels.upscaleNext': 'Select a work, then choose Upscale to use the local model.',
   'studio.seed.roll': 'Draw and lock a seed',
@@ -2702,9 +2709,9 @@ export const en = {
   'studio.video.framesOneHint':
     'First frame set (output ratio follows it); add 1 more image for the last frame.',
   'studio.video.framesFirstOnlyEmptyHint':
-    'Add 1 opening frame to animate (output aspect ratio follows this image).',
+    'Add 1 opening frame to animate (ratio follows this image); switch to Wan 2.2 or MiniMax H3 for first-to-last transitions.',
   'studio.video.framesFirstOnlyReadyHint':
-    'First frame locked (output ratio follows it); this model supports single opening frame only.',
+    'First frame locked (output ratio follows it); single opening frame only — switch to Wan 2.2 or MiniMax H3 for last-frame control.',
   'studio.video.firstFrameHint':
     'First image anchors the opening frame (and output aspect ratio); second anchors the closing frame.',
   'studio.video.captureGroup': 'Video frames',

@@ -2674,20 +2674,20 @@ export const PUBLIC_PRESETS = [
   },
   {
     "id": "ltx-2.5",
-    "label": "LTX-2.5 Q4 UD",
+    "label": "LTX-2.5 (音画一体)",
     "family": "LTX",
     "short": "LTX-2.5",
     "description": {
-      "zh": "极速开源音画一体视频主力，16GB 显存可跑，向下兼容大量 LTX-2.3/2.5 社区 LoRA 与微调底模，支持隐私离线编码与首尾帧",
-      "en": "Fast open-weight audio-video generator runnable on 16GB VRAM with broad LTX-2.3/2.5 LoRA and custom checkpoint compatibility, privacy offline encoding, and first-last frame support"
+      "zh": "极速开源音画一体视频主力，自动按显卡显存适配精度（24GB 走 Q4 / 32GB+ 走 Q8），兼容社区 LTX-2.3/2.5 LoRA 与自定义底模，支持文生与首帧图生视频、隐私离线编码",
+      "en": "Fast open-weight audio-video generator that adapts precision to your GPU (Q4 on 24GB, Q8 on 32GB+), supports community LTX-2.3/2.5 LoRAs, custom checkpoints, first-frame I2V, and privacy offline encoding"
     },
     "repo": "Lightricks/LTX-2.5-Diffusers",
-    "params": "19B DiT Q4",
+    "params": "22B DiT",
     "license": "LTX-2.x Community License",
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 43.8,
+    "downloadGb": 28.7,
     "size": 768,
     "sizeStep": 32,
     "sizeRange": {
@@ -2709,12 +2709,12 @@ export const PUBLIC_PRESETS = [
     "cfg": 3,
     "peakVramMb": 13894,
     "loadSeconds": 18,
-    "steadySeconds": 48.5,
+    "steadySeconds": 21,
     "tier": "usable",
     "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "LTX-2.5（自然语言长句、原生音画同步）：用连贯的镜头语言描述画面主体、运镜轨迹、光影与环境声音；支持首尾帧控制、社区 LTX-2.3/2.5 LoRA 与自定义合并微调底模，隐私或 NSFW 任务自动切离线编码。",
+    "promptGuide": "LTX-2.5（自然语言长句、原生音画同步）：用连贯的镜头语言描述画面主体、运镜轨迹、光影与环境声音；支持首帧图生视频（如需首尾帧过渡请切换 Wan 2.2 / MiniMax H3）、社区 LTX-2.3/2.5 LoRA 与自定义底模，隐私或 NSFW 任务自动切离线编码。",
     "promptMaxChars": 2000,
     "loraLoader": "video-ltx25",
     "supportsChinese": false,
@@ -2786,16 +2786,16 @@ export const PUBLIC_PRESETS = [
     "family": "LTX",
     "short": "LTX NSFW",
     "description": {
-      "zh": "LTX-2.5 的 NSFW 音画一体双路线卡片：稳妥档（Q4/Q8 主干 + 自备动作 LoRA，4090 与 5090 通吃）与极速档（预融合 DMD 4 步一体化底模，4–8 步出片）。两条路线都强制本地离线文本编码，Prompt 不出机器",
-      "en": "NSFW audio-video card for LTX-2.5 with two routes: a stable route (Q4/Q8 backbone plus your own motion LoRA, works on 4090 and 5090) and a turbo route (fused DMD 4-step all-in-one checkpoint, 4-8 steps). Both routes force local offline text encoding so prompts never leave the machine"
+      "zh": "开箱即用的 LTX-2.5 NSFW 音画一体专用卡：预融合 DMD 4 步一体化 FP8 底模，RTX 4090 / 5090 上 4–8 步极速出片（含原生立体声音频），强制本地离线编码，Prompt 不出机器；如需自由挂载社区 LoRA 请使用标准 LTX-2.5 卡片",
+      "en": "Out-of-the-box NSFW audio-video card for LTX-2.5: fused DMD 4-step all-in-one FP8 checkpoint delivering 4-8 step video with native stereo audio on RTX 4090/5090, with mandatory local offline text encoding; use standard LTX-2.5 to stack custom community LoRAs"
     },
     "repo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
-    "params": "22B DiT Q4 / FP8",
+    "params": "22B DiT FP8",
     "license": "LTX-2.x Community License",
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 43.8,
+    "downloadGb": 35.6,
     "size": 768,
     "sizeStep": 32,
     "sizeRange": {
@@ -2815,14 +2815,14 @@ export const PUBLIC_PRESETS = [
     "stepRange": null,
     "stepsRange": null,
     "cfg": 1,
-    "peakVramMb": 19329,
+    "peakVramMb": 21361,
     "loadSeconds": 18,
-    "steadySeconds": 17.5,
+    "steadySeconds": 10,
     "tier": "usable",
     "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "LTX-2.5 NSFW（自然语言长句、原生音画同步、强制本地离线编码）：用连贯镜头语言描述人物、动作、身体细节、运镜与环境音。极速档（fp8_scaled_turbo）底模已内嵌 DMD 4 步蒸馏，CFG 固定 1.0，不要再叠加加速/蒸馏 LoRA；稳妥档（lora_on_base）可自由叠加 LTX-2.5 动作/风格 LoRA。",
+    "promptGuide": "LTX-2.5 NSFW（自然语言长句、原生音画同步、强制本地离线编码）：用连贯镜头语言描述人物、动作、细节、运镜与环境音。底模已内嵌 DMD 4 步蒸馏，CFG 固定 1.0，不要再叠加加速/蒸馏 LoRA；仅支持首帧控制，需首尾帧过渡请切换 Wan 2.2 / MiniMax H3。",
     "promptMaxChars": 2000,
     "loraLoader": "video-ltx25",
     "supportsChinese": false,
@@ -2858,14 +2858,12 @@ export const PUBLIC_PRESETS = [
       "supportsDualExpertLora": false,
       "supportsDuration": true,
       "nsfwRoutes": [
-        "lora_on_base",
         "fp8_scaled_turbo"
       ],
       "defaultNsfwRoute": "fp8_scaled_turbo",
       "modes": [
         "fast",
-        "balanced",
-        "quality"
+        "balanced"
       ],
       "defaultMode": "fast",
       "fps": 24,
@@ -17528,20 +17526,20 @@ export const PRESETS = [
   },
   {
     "id": "ltx-2.5",
-    "label": "LTX-2.5 Q4 UD",
+    "label": "LTX-2.5 (音画一体)",
     "family": "LTX",
     "short": "LTX-2.5",
     "description": {
-      "zh": "极速开源音画一体视频主力，16GB 显存可跑，向下兼容大量 LTX-2.3/2.5 社区 LoRA 与微调底模，支持隐私离线编码与首尾帧",
-      "en": "Fast open-weight audio-video generator runnable on 16GB VRAM with broad LTX-2.3/2.5 LoRA and custom checkpoint compatibility, privacy offline encoding, and first-last frame support"
+      "zh": "极速开源音画一体视频主力，自动按显卡显存适配精度（24GB 走 Q4 / 32GB+ 走 Q8），兼容社区 LTX-2.3/2.5 LoRA 与自定义底模，支持文生与首帧图生视频、隐私离线编码",
+      "en": "Fast open-weight audio-video generator that adapts precision to your GPU (Q4 on 24GB, Q8 on 32GB+), supports community LTX-2.3/2.5 LoRAs, custom checkpoints, first-frame I2V, and privacy offline encoding"
     },
     "repo": "Lightricks/LTX-2.5-Diffusers",
-    "params": "19B DiT Q4",
+    "params": "22B DiT",
     "license": "LTX-2.x Community License",
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 43.8,
+    "downloadGb": 28.7,
     "size": 768,
     "sizeStep": 32,
     "sizeRange": {
@@ -17563,12 +17561,12 @@ export const PRESETS = [
     "cfg": 3,
     "peakVramMb": 13894,
     "loadSeconds": 18,
-    "steadySeconds": 48.5,
+    "steadySeconds": 21,
     "tier": "usable",
     "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "LTX-2.5（自然语言长句、原生音画同步）：用连贯的镜头语言描述画面主体、运镜轨迹、光影与环境声音；支持首尾帧控制、社区 LTX-2.3/2.5 LoRA 与自定义合并微调底模，隐私或 NSFW 任务自动切离线编码。",
+    "promptGuide": "LTX-2.5（自然语言长句、原生音画同步）：用连贯的镜头语言描述画面主体、运镜轨迹、光影与环境声音；支持首帧图生视频（如需首尾帧过渡请切换 Wan 2.2 / MiniMax H3）、社区 LTX-2.3/2.5 LoRA 与自定义底模，隐私或 NSFW 任务自动切离线编码。",
     "promptMaxChars": 2000,
     "loraLoader": "video-ltx25",
     "supportsChinese": false,
@@ -17640,7 +17638,7 @@ export const PRESETS = [
       "lora": null,
       "scheduler": null,
       "variant": null,
-      "downloadGb": 43.8,
+      "downloadGb": 28.7,
       "deviceMap": null,
       "videoAssets": {
         "backend": "ltx25",
@@ -17659,6 +17657,7 @@ export const PRESETS = [
         },
         "textEncoder": {
           "mode": "repo",
+          "quantRepo": "nanxfu/ltx-2.5-gemma4-12b-bnb-4bit",
           "subfolder": "text_encoder",
           "tokenizerSubfolder": "tokenizer",
           "sha256": null
@@ -17679,16 +17678,16 @@ export const PRESETS = [
     "family": "LTX",
     "short": "LTX NSFW",
     "description": {
-      "zh": "LTX-2.5 的 NSFW 音画一体双路线卡片：稳妥档（Q4/Q8 主干 + 自备动作 LoRA，4090 与 5090 通吃）与极速档（预融合 DMD 4 步一体化底模，4–8 步出片）。两条路线都强制本地离线文本编码，Prompt 不出机器",
-      "en": "NSFW audio-video card for LTX-2.5 with two routes: a stable route (Q4/Q8 backbone plus your own motion LoRA, works on 4090 and 5090) and a turbo route (fused DMD 4-step all-in-one checkpoint, 4-8 steps). Both routes force local offline text encoding so prompts never leave the machine"
+      "zh": "开箱即用的 LTX-2.5 NSFW 音画一体专用卡：预融合 DMD 4 步一体化 FP8 底模，RTX 4090 / 5090 上 4–8 步极速出片（含原生立体声音频），强制本地离线编码，Prompt 不出机器；如需自由挂载社区 LoRA 请使用标准 LTX-2.5 卡片",
+      "en": "Out-of-the-box NSFW audio-video card for LTX-2.5: fused DMD 4-step all-in-one FP8 checkpoint delivering 4-8 step video with native stereo audio on RTX 4090/5090, with mandatory local offline text encoding; use standard LTX-2.5 to stack custom community LoRAs"
     },
     "repo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
-    "params": "22B DiT Q4 / FP8",
+    "params": "22B DiT FP8",
     "license": "LTX-2.x Community License",
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 43.8,
+    "downloadGb": 35.6,
     "size": 768,
     "sizeStep": 32,
     "sizeRange": {
@@ -17708,14 +17707,14 @@ export const PRESETS = [
     "stepRange": null,
     "stepsRange": null,
     "cfg": 1,
-    "peakVramMb": 19329,
+    "peakVramMb": 21361,
     "loadSeconds": 18,
-    "steadySeconds": 17.5,
+    "steadySeconds": 10,
     "tier": "usable",
     "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "LTX-2.5 NSFW（自然语言长句、原生音画同步、强制本地离线编码）：用连贯镜头语言描述人物、动作、身体细节、运镜与环境音。极速档（fp8_scaled_turbo）底模已内嵌 DMD 4 步蒸馏，CFG 固定 1.0，不要再叠加加速/蒸馏 LoRA；稳妥档（lora_on_base）可自由叠加 LTX-2.5 动作/风格 LoRA。",
+    "promptGuide": "LTX-2.5 NSFW（自然语言长句、原生音画同步、强制本地离线编码）：用连贯镜头语言描述人物、动作、细节、运镜与环境音。底模已内嵌 DMD 4 步蒸馏，CFG 固定 1.0，不要再叠加加速/蒸馏 LoRA；仅支持首帧控制，需首尾帧过渡请切换 Wan 2.2 / MiniMax H3。",
     "promptMaxChars": 2000,
     "loraLoader": "video-ltx25",
     "supportsChinese": false,
@@ -17751,14 +17750,12 @@ export const PRESETS = [
       "supportsDualExpertLora": false,
       "supportsDuration": true,
       "nsfwRoutes": [
-        "lora_on_base",
         "fp8_scaled_turbo"
       ],
       "defaultNsfwRoute": "fp8_scaled_turbo",
       "modes": [
         "fast",
-        "balanced",
-        "quality"
+        "balanced"
       ],
       "defaultMode": "fast",
       "fps": 24,
@@ -17793,7 +17790,7 @@ export const PRESETS = [
       "lora": null,
       "scheduler": null,
       "variant": null,
-      "downloadGb": 43.8,
+      "downloadGb": 35.6,
       "deviceMap": null,
       "videoAssets": {
         "backend": "ltx25",
@@ -17816,6 +17813,7 @@ export const PRESETS = [
         },
         "textEncoder": {
           "mode": "repo",
+          "quantRepo": "nanxfu/ltx-2.5-gemma4-12b-bnb-4bit",
           "subfolder": "text_encoder",
           "tokenizerSubfolder": "tokenizer",
           "sha256": null
