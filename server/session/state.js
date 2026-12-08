@@ -46,6 +46,8 @@ export function emptySession(options = {}) {
     deviceCount: null,
     // 最近一次 /health 上报的显存总量（MB），供性能账本记录设备规格。
     vramTotalMb: null,
+    // 按时计费算力源（如 Vast.ai）的当前实例小时单价（USD/h），其他来源为 null。
+    hourlyCost: null,
     // 本轮启动计时起点（进入 provisioning 的第一拍）与「已写过 session 埋点」标记：
     // 每轮 start 都会整体替换 session，因此天然随轮次重置（见 session.js 的 emitSessionTrace）。
     provisionStartedAt: 0,

@@ -23,6 +23,7 @@ import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 
 import { TIMEOUTS, VAST } from '../../shared/contract.js'
+import { normalizeVastOfferSelection } from '../../shared/vast-preflight.js'
 import { workspaceRoot } from '../paths.js'
 import { requestLogs } from '../remote.js'
 import { logText } from '../redact.js'
@@ -71,10 +72,11 @@ export function candidatesOfSelection(selection, maxAttempts = VAST.createAttemp
       hostId: item.hostId != null ? String(item.hostId) : '',
       gpuName: item.gpuName ?? '',
       vramGb: finiteOf(item.vramGb, 0),
-      dphTotal: finiteOf(item.estimate?.dphTotal, 0),
+      dphTotal: finiteOf(item.estimate?.dphTotal ?? item.dphTotal, 0),
       coldStartSec: finiteOf(item.estimate?.coldStartSec, 0),
       score: finiteOf(item.score, 0),
       directPortCount: finiteOf(item.directPortCount, 0),
+      geolocation: typeof item.geolocation === 'string' ? item.geolocation : '',
     }))
 }
 
@@ -427,48 +429,96 @@ export function createVastProvider({
       }
     },
 
-    async provision(run, { presetId = '', variantId = '', quantTier = '', onProgress = () => {} } = {}) {
+    async provision(
+      run,
+      { presetId = '', variantId = '', quantTier = '', vastSelection = null, onProgress = () => {} } = {},
+    ) {
       const config = vastConfig()
       const workload = resolveWorkloadProfile({ presetId, variantId, quantTier })
-      onProgress({ phase: 'push', detail: '正在查询 Vast 实时库存并挑选主机' })
+      const userSelection = normalizeVastOfferSelection(vastSelection)
 
-      const selection = await selector({
-        apiKey: config.apiKey,
-        presetId,
-        variantId,
-        quantTier,
-        options: {
-          preference: config.preference,
-          maxHourlyBudget: config.maxHourlyBudget,
-          sessionMode: config.sessionMode,
-          minReliability: config.minReliability,
-          allow48GbUpgrade: config.allow48GbUpgrade,
-          preferDirectPort: config.preferDirectPort,
-          verifiedOnly: config.verifiedOnly,
-          excludeCountries: config.excludeCountries,
-          preferredCountries: config.preferredCountries,
-          blockedHostIds: blockedIds('host'),
-          blockedMachineIds: blockedIds('machine'),
-          topK: VAST.createAttempts,
-        },
-        gpuNames: VAST.defaultGpuCandidates,
-        limit: VAST.bundleLimit,
-        ctx,
-        signal: run?.signal,
-      })
-      if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
-        throw new ProviderError('stale', '启动流程已作废')
+      let candidates = []
+      if (userSelection && userSelection.candidates.length > 0) {
+        const byId = new Map(userSelection.candidates.map((item) => [item.offerId, item]))
+        const ordered = []
+        const used = new Set()
+        for (const id of userSelection.offerIds) {
+          const hit = byId.get(id)
+          if (hit && !used.has(id)) {
+            used.add(id)
+            ordered.push(hit)
+          }
+        }
+        if (!userSelection.strict) {
+          for (const item of userSelection.candidates) {
+            if (!used.has(item.offerId)) {
+              used.add(item.offerId)
+              ordered.push(item)
+            }
+          }
+        }
+        candidates = ordered.slice(0, userSelection.strict ? 1 : VAST.createAttempts)
+        onProgress({ phase: 'push', detail: '已按所选主机准备抢单' })
+      } else {
+        onProgress({ phase: 'push', detail: '正在查询 Vast 实时库存并挑选主机' })
+
+        const selection = await selector({
+          apiKey: config.apiKey,
+          presetId,
+          variantId,
+          quantTier,
+          options: {
+            preference: config.preference,
+            maxHourlyBudget: config.maxHourlyBudget,
+            sessionMode: config.sessionMode,
+            minReliability: config.minReliability,
+            allow48GbUpgrade: config.allow48GbUpgrade,
+            preferDirectPort: config.preferDirectPort,
+            verifiedOnly: config.verifiedOnly,
+            excludeCountries: config.excludeCountries,
+            preferredCountries: config.preferredCountries,
+            blockedHostIds: blockedIds('host'),
+            blockedMachineIds: blockedIds('machine'),
+            topK: VAST.createAttempts,
+          },
+          gpuNames: VAST.defaultGpuCandidates,
+          limit: VAST.bundleLimit,
+          ctx,
+          signal: run?.signal,
+        })
+        if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
+          throw new ProviderError('stale', '启动流程已作废')
+        }
+        if (!selection?.ok) {
+          const message = selection?.hint?.message
+            ?? selection?.error?.message
+            ?? 'Vast 当前没有满足预算与安全护栏的主机'
+          throw new ProviderError(
+            selection?.error?.code === 'auth_required' ? 'auth_required' : 'gpu_unavailable',
+            message,
+          )
+        }
+        const fetched = candidatesOfSelection(selection)
+        if (userSelection && userSelection.offerIds.length > 0) {
+          const byId = new Map(fetched.map((item) => [item.offerId, item]))
+          const preferred = []
+          const used = new Set()
+          for (const id of userSelection.offerIds) {
+            const hit = byId.get(id)
+            if (hit && !used.has(id)) {
+              used.add(id)
+              preferred.push(hit)
+            }
+          }
+          if (userSelection.strict) {
+            candidates = preferred.slice(0, 1)
+          } else {
+            candidates = [...preferred, ...fetched.filter((item) => !used.has(item.offerId))]
+          }
+        } else {
+          candidates = fetched
+        }
       }
-      if (!selection?.ok) {
-        const message = selection?.hint?.message
-          ?? selection?.error?.message
-          ?? 'Vast 当前没有满足预算与安全护栏的主机'
-        throw new ProviderError(
-          selection?.error?.code === 'auth_required' ? 'auth_required' : 'gpu_unavailable',
-          message,
-        )
-      }
-      const candidates = candidatesOfSelection(selection)
       if (candidates.length === 0) {
         throw new ProviderError('gpu_unavailable', 'Vast 库存里没有可抢的主机，请稍后重试或放宽预算')
       }
@@ -563,6 +613,7 @@ export function createVastProvider({
         token,
         gpuName: chosen.gpuName,
         vramGb: chosen.vramGb,
+        dphTotal: chosen.dphTotal,
         createdAt: Date.now(),
         runningKeyAttached: false,
         authReattachCount: 0,
@@ -586,7 +637,9 @@ export function createVastProvider({
         awaitEndpoint: true,
         gpuName: chosen.gpuName,
         vramGb: chosen.vramGb,
-        detail: `Vast ${chosen.gpuName || 'GPU'} 实例已创建，等待启动与 SSH 就绪`,
+        dphTotal: chosen.dphTotal,
+        geolocation: chosen.geolocation || null,
+        detail: `Vast ${chosen.gpuName || 'GPU'} 实例已创建（$${chosen.dphTotal.toFixed(2)}/h），等待启动与 SSH 就绪`,
       }
       // Bearer Token 交给状态机单独保管（不进 handle / 记录）。
       return { handle, token }

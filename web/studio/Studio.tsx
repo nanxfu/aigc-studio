@@ -29,6 +29,7 @@ import { Stage } from './Stage.jsx'
 import { StudioProvider } from './StudioContext.tsx'
 import { Toast } from './Toast.jsx'
 import { TopBar } from './TopBar.jsx'
+import { VastPreflightModal } from './VastPreflightModal.jsx'
 import { canAnimatePresence, usePresence } from './hooks/usePresence.js'
 import { useStudioLogs } from './hooks/useStudioLogs.js'
 import { useStudioShortcuts } from './hooks/useStudioShortcuts.ts'
@@ -139,7 +140,7 @@ function StudioView(props: StudioProps) {
 
   useStudioShortcuts({
     enabled: !onboardingOpen,
-    modalOpen: Boolean(commandOpen || ui.settingsOpen || ui.logsOpen || ui.promptCompareOpen || ui.zoom),
+    modalOpen: Boolean(commandOpen || ui.settingsOpen || ui.logsOpen || ui.promptCompareOpen || ui.zoom || actions?.vastPreflight),
     onToggleCommandPalette: () => setCommandOpen((prev) => !prev),
     onToggleGallery: () => ui.setView(ui.view === 'gallery' ? 'studio' : 'gallery'),
     onNewDraft: startNewCreation,
@@ -347,6 +348,17 @@ function StudioView(props: StudioProps) {
             maxLength={promptMaxCharsOf(form.form.presetId)}
             patchForm={form.patchForm}
             onRestoreOrigin={form.restoreRefineOrigin}
+          />
+        ) : null}
+
+        {actions?.vastPreflight ? (
+          <VastPreflightModal
+            t={t}
+            open
+            request={actions.vastPreflight}
+            vastConfig={compute?.vast || null}
+            onConfirm={actions.confirmVastPreflight}
+            onCancel={actions.cancelVastPreflight}
           />
         ) : null}
 

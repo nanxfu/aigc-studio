@@ -398,6 +398,7 @@ export async function runJob(queue, job) {
             provider: job.provider,
             variantId: job.variantId,
             runtimePlanBinding: job.runtimePlan,
+            vastSelection: job.vastSelection ?? null,
           })
           if (job.cancelRequested) throw new JobCancelled()
           job.sessionState = queue.session.snapshot().state
@@ -427,6 +428,7 @@ export async function runJob(queue, job) {
               provider: job.provider,
               variantId: job.variantId,
               runtimePlanBinding: job.runtimePlan,
+              vastSelection: job.vastSelection ?? null,
             })
             // start() 可能耗时（推送 Kernel）；返回后立刻检查取消标记，别再进入等待循环。
             if (job.cancelRequested) throw new JobCancelled()
@@ -459,6 +461,7 @@ export async function runJob(queue, job) {
         await queue.session.start(job.presetId, {
           initiator: 'job', provider: desiredProvider, variantId: job.variantId,
           runtimePlanBinding: job.runtimePlan, replace: true,
+          vastSelection: job.vastSelection ?? null,
         })
         if (job.cancelRequested) throw new JobCancelled()
         await queue.waitSessionReady(job)

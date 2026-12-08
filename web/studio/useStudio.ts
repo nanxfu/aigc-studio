@@ -632,6 +632,8 @@ export function useStudio(props?: Record<string, any>) {
     prepareMesh3dSource: workshop.prepareMesh3dSource,
     clearMesh3dExtraReferences: workshop.clearMesh3dExtraReferences,
     setWorkshopFocus: workshop.setWorkshopFocus,
+    confirmVastPreflight: gen.confirmVastPreflight,
+    cancelVastPreflight: gen.cancelVastPreflight,
   }
 
   const callAction = React.useCallback((name: string, args: any[]) => {
@@ -697,10 +699,14 @@ export function useStudio(props?: Record<string, any>) {
       mesh3dJobId: workshop.mesh3dJobId,
       mesh3dError: workshop.mesh3dError,
       setWorkshopFocus: fn('setWorkshopFocus'),
+      vastPreflight: gen.vastPreflight,
+      confirmVastPreflight: fn('confirmVastPreflight'),
+      cancelVastPreflight: fn('cancelVastPreflight'),
     }
   }, [
     callAction,
     gen.sending,
+    gen.vastPreflight,
     referenceSlot.busy,
     fly.referenceFly,
     fly.clearReferenceFly,

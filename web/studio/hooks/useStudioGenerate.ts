@@ -21,6 +21,7 @@ import {
 } from '../../logic/generate.js'
 import { providerNameKeyOf } from '../../logic/preset.js'
 import { referencePathsOf } from '../../logic/reference.js'
+import { readVastSkipPreflight } from '../VastPreflightModal.jsx'
 import type { DomRectLike } from './useStudioFlyEffects.ts'
 
 export interface UseStudioGenerateDeps {
@@ -64,6 +65,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
 
   const [sending, setSending] = React.useState(false)
   const [gatedPresetId, setGatedPresetId] = React.useState('')
+  const [vastPreflight, setVastPreflight] = React.useState<any>(null)
   const generateLockRef = React.useRef(false)
   const pendingRef = React.useRef<any>(null)
 
@@ -202,6 +204,28 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       return false
     }
     if (gatedPresetId) setGatedPresetId('')
+    const activeSession = state?.session
+    const sessionActiveOnVast = Boolean(
+      activeSession &&
+      activeSession.provider === 'vast' &&
+      ['provisioning', 'connecting', 'warming', 'ready'].includes(activeSession.state),
+    )
+    if (
+      requestProvider === 'vast' &&
+      !sessionActiveOnVast &&
+      options.skipVastPreflight !== true &&
+      options.source !== 'assistant' &&
+      !options.vastSelection &&
+      !readVastSkipPreflight()
+    ) {
+      setVastPreflight({
+        preset: requestPreset,
+        body,
+        overrides,
+        options,
+      })
+      return false
+    }
     const showPolicyNotice = () => {
       if (capability.notice) ui.showToast(formatText(t(capability.notice.key), capability.notice.params))
     }
@@ -211,7 +235,11 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-    const requestBody = { ...body, clientRequestId }
+    const requestBody = {
+      ...body,
+      clientRequestId,
+      ...(options.vastSelection ? { vastSelection: options.vastSelection } : {}),
+    }
     pendingRef.current = body
     ui.setError(null)
     try {
@@ -316,11 +344,29 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
     pendingRef.current = null
   }
 
+  function cancelVastPreflight() {
+    setVastPreflight(null)
+  }
+
+  function confirmVastPreflight(vastSelection: any) {
+    const pending = vastPreflight
+    setVastPreflight(null)
+    if (!pending) return false
+    return generate(pending.overrides, {
+      ...(pending.options || {}),
+      skipVastPreflight: true,
+      vastSelection,
+    })
+  }
+
   return {
     sending,
     gatedPresetId,
+    vastPreflight,
     showRunBlock,
     generate,
+    confirmVastPreflight,
+    cancelVastPreflight,
     reroll,
     retryFocusedJob,
     resetToSafe,

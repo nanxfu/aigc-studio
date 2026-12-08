@@ -39,6 +39,7 @@ import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { familiesCompatible } from '../../shared/lora-card.js'
 import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
 import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
+import { normalizeVastOfferSelection } from '../../shared/vast-preflight.js'
 import { workshopCloudProvider, workshopComputeProfileOf } from '../../shared/workshop-compute.js'
 import { generateCloudImage } from '../image-api.js'
 import { createLogger } from '../log.js'
@@ -1820,6 +1821,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
     error: null,
     source: jobSource,
     autoStart: request.autoStart !== false,
+    vastSelection: normalizeVastOfferSelection(request.vastSelection),
   }
 
   queue.acceptJob(job, meta.originalRequest ?? request)

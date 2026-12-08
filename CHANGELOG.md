@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### Vast.ai 开机前算力与费用确认弹窗与钦点选机（2026-12-09）
+
+- **实测基准与单条成片成本估算**：新增 `shared/vast-preflight.js`（Host / Web 共用纯函数），内置视频模型真机实测基准与常见 Vast 云卡算力倍率表，将实时 `$/h` 与下载流量费换算为单条耗时（区分「实测」与「估算」）、首次冷启等待、单条边际算力成本与含冷启批跑总花销，并标记显存偏紧风险。
+- **后端钦点 `offerId` 抢单与实时费率透传**：`server/providers/vast.js`、`server/session.js`、`server/session/state.js`、`server/jobs/submit.js` 与 `server/jobs/dispatcher.js` 支持透传 `vastSelection`（优先按用户选中的 `offerId` 与预览候选队列抢单，避免二次查询报价跳变，支持 `strict` 开关控制是否自动顺延回退），并将 `dphTotal`（`hourlyCost`）与 `gpuName`、`vramTotalMb` 实时写入会话快照。
+- **前端开机前确认弹窗与运行中透明展示**：新增 `web/studio/VastPreflightModal.jsx`（挂载于 `.ofs-root` 并对齐 `--ofs-*` 深浅色设计变量），在 `web/studio/hooks/useStudioGenerate.ts` 仅于 Vast.ai 冷启动前拦截弹窗（已开机复用实例不打扰），支持弹窗内切换偏好/预算、空池一键放宽与跳过确认开关；`web/studio/ComputePopover.jsx` 同步展示运行中的当前显卡与实时费率；补齐 `web/dict/{zh,en}.js` 与 `site/src/content/docs/compute-and-vast.md`。
+- 验证：`node --test test/vast-preflight.mjs test/vast-provider.mjs test/vast-host-selector.mjs`（7/7）、`node --test test/jobs-provider.mjs`、`npm run check:fast`（10/10）、`npm run build:web`、`site` 构建全部通过。
+
 ### 提示词编辑器崩溃修复与归因/异步状态链路加固（2026-12-09）
 
 - **修复 CodeMirror `RangeError` 连续报错与白屏**：`web/studio/editor/promptDecorations.ts` 在写入 `annotations` / `terms` / `clipBoundaries` effect 时按 `tr.newDoc.length` 裁剪越界偏移，并在 `tr.docChanged` 调用 `tr.changes.mapPos` 前钳制到 `[0, tr.changes.length]`；`web/studio/hooks/usePromptTags.js` 清空提示词时递增 `analyzeSequence` 丢弃在途分析结果；新增顶层 `web/components/ErrorBoundary.tsx` 接入 `web/main.tsx`。

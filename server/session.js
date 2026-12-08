@@ -664,7 +664,17 @@ export class SessionManager {
 
   async start(
     presetId = this.defaultPreset,
-    { forceNew = false, replace = false, initiator = 'user', provider, variantId, generationTier, runtimePlan, runtimePlanBinding } = {},
+    {
+      forceNew = false,
+      replace = false,
+      initiator = 'user',
+      provider,
+      variantId,
+      generationTier,
+      runtimePlan,
+      runtimePlanBinding,
+      vastSelection = null,
+    } = {},
   ) {
     // 设置里换了算力来源时，下一次启动必须换到新来源：活跃会话仍属于旧来源，
     // 不能命中下面的幂等快照（否则用户在设置里切到 Colab 后，排队任务仍会在
@@ -741,7 +751,13 @@ export class SessionManager {
         if (abandoned === false) return this.snapshot()
       }
       if (this.isStale(epoch)) return this.snapshot()
-      return this.provision(presetId, epoch, { forceNew: forceNew || shouldReplace, provider: desiredProvider, variantId: resolvedVariantId, runtimePlanBinding: binding })
+      return this.provision(presetId, epoch, {
+        forceNew: forceNew || shouldReplace,
+        provider: desiredProvider,
+        variantId: resolvedVariantId,
+        runtimePlanBinding: binding,
+        vastSelection,
+      })
     })().finally(() => {
       if (this.startingEpoch === epoch) {
         this.starting = null
@@ -952,7 +968,11 @@ export class SessionManager {
    * @param {number} epoch 本次启动的代次
    * @param {{ forceNew?: boolean }} [options]
    */
-  async provision(presetId, epoch, { forceNew = false, provider, variantId, runtimePlanBinding = null } = {}) {
+  async provision(
+    presetId,
+    epoch,
+    { forceNew = false, provider, variantId, runtimePlanBinding = null, vastSelection = null } = {},
+  ) {
     try {
       // 启动前先读最新设置：工作台切换算力来源后（哪怕上一轮停在 error 态，不走 abandonActiveSession），
       // 也绝不能再去接管旧来源的残留 Kernel（例如 Kaggle queue_timeout 后切到 Colab 再唤醒）。
@@ -1053,11 +1073,19 @@ export class SessionManager {
           presetId,
           variantId,
           runtimePlanBinding,
+          vastSelection,
           onProgress: (event) => this.applyProvisionProgress(event),
         })
         const handle = provisioned?.handle ?? provisioned
         const endpointUrl = handle?.endpointUrl ?? null
         this.handle = handle
+        if (handle?.gpuName && !this.session.device) this.session.device = String(handle.gpuName)
+        if (Number.isFinite(Number(handle?.vramGb)) && Number(handle.vramGb) > 0 && !this.session.vramTotalMb) {
+          this.session.vramTotalMb = Math.round(Number(handle.vramGb) * 1024)
+        }
+        if (Number.isFinite(Number(handle?.dphTotal)) && Number(handle.dphTotal) >= 0) {
+          this.session.hourlyCost = Number(handle.dphTotal)
+        }
         // 连接令牌返回在 provision 结果外层：handle 会落盘，不能让 token 混进句柄。
         this.secret = { token: provisioned?.token ?? null, topic: null }
         // 用户可能在 provision 返回前已点停止：此时 stop() 拿不到刚创建的远端句柄，

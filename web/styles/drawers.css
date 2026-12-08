@@ -1523,6 +1523,240 @@
   }
 }
 
+/* Vast.ai 开机前算力与费用确认弹窗 */
+.ofs-vast-preflight {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.ofs-vast-preflight-panel {
+  width: min(760px, 100%);
+  max-height: min(86vh, 780px);
+  display: flex;
+  flex-direction: column;
+  background: var(--ofs-card-solid);
+  border: 1px solid var(--ofs-window-border);
+  border-radius: var(--ofs-r-xl);
+  box-shadow: var(--ofs-shadow-window);
+  overflow: hidden;
+  animation: ofs-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ofs-vast-preflight-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--ofs-hairline);
+}
+
+.ofs-vast-preflight-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ofs-ink);
+}
+
+.ofs-vast-preflight-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-vast-preflight-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 20px;
+  background: var(--ofs-sunken);
+  border-bottom: 1px solid var(--ofs-hairline);
+}
+
+.ofs-vast-preflight-prefs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ofs-vast-preflight-budget {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-vast-preflight-budget label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ofs-vast-preflight-budget input[type="range"] {
+  width: 112px;
+  accent-color: var(--ofs-accent);
+}
+
+.ofs-vast-preflight-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ofs-vast-preflight-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-vast-preflight-relaxed {
+  color: var(--ofs-warn-ink);
+}
+
+.ofs-vast-preflight-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ofs-vast-preflight-card {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ofs-vast-preflight-card:hover {
+  border-color: var(--ofs-accent);
+}
+
+.ofs-vast-preflight-card.is-selected {
+  border-color: var(--ofs-accent);
+  box-shadow: 0 0 0 1px var(--ofs-accent);
+}
+
+.ofs-vast-preflight-radio {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ofs-ink-3);
+  flex: 0 0 auto;
+  position: relative;
+}
+
+.ofs-vast-preflight-card.is-selected .ofs-vast-preflight-radio {
+  border-color: var(--ofs-accent);
+}
+
+.ofs-vast-preflight-card.is-selected .ofs-vast-preflight-radio::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 999px;
+  background: var(--ofs-accent);
+}
+
+.ofs-vast-preflight-value {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ofs-ok-soft);
+  color: var(--ofs-ok);
+  font-weight: 500;
+}
+
+.ofs-vast-preflight-geo {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ofs-ink-3);
+  white-space: nowrap;
+}
+
+.ofs-vast-preflight-price {
+  font-size: 13px;
+  color: var(--ofs-ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ofs-vast-preflight-price b {
+  color: var(--ofs-ink);
+  font-size: 14.5px;
+}
+
+.ofs-vast-preflight-src {
+  margin-left: 4px;
+  font-style: normal;
+  font-size: 10.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-3);
+}
+
+.ofs-vast-preflight-src.is-measured {
+  background: var(--ofs-ok-soft);
+  color: var(--ofs-ok);
+}
+
+.ofs-vast-preflight-empty {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--ofs-ink-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.ofs-vast-preflight-empty.is-error {
+  color: var(--ofs-error);
+}
+
+.ofs-vast-preflight-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--ofs-hairline);
+  background: var(--ofs-sunken);
+}
+
+.ofs-vast-preflight-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ofs-vast-preflight-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ofs-ink-2);
+  cursor: pointer;
+}
+
+.ofs-vast-preflight-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .ofs-settings-quick-item {
   height: 28px;
   padding: 0 11px;

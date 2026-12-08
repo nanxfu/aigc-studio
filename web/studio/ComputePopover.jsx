@@ -312,7 +312,29 @@ export function ComputePopover(props) {
     checkMessages.push({ tone: 'idle', text: t('studio.compute.salad.billingHint') })
   } else if (isVast) {
     const budget = Number.isFinite(Number(vast?.maxHourlyBudget)) ? Number(vast.maxHourlyBudget) : null
+    const vastActive = Boolean(session && session.provider === 'vast' && ['provisioning', 'connecting', 'warming', 'ready'].includes(session.state))
+    const activeGpu = vastActive && session.device ? String(session.device) : ''
+    const activeVramGb = vastActive && Number.isFinite(Number(session.vramTotalMb)) && Number(session.vramTotalMb) > 0
+      ? `${Math.round(Number(session.vramTotalMb) / 1024)}GB`
+      : ''
+    const activeHourly = vastActive && Number.isFinite(Number(session.hourlyCost))
+      ? `$${Number(session.hourlyCost).toFixed(2)}/h`
+      : ''
     checkRows = [
+      ...(activeGpu
+        ? [{
+            tone: 'ok',
+            key: t('studio.compute.vast.activeGpu'),
+            val: activeVramGb ? `${activeGpu} (${activeVramGb})` : activeGpu,
+          }]
+        : []),
+      ...(activeHourly
+        ? [{
+            tone: 'ok',
+            key: t('studio.compute.vast.activeRate'),
+            val: activeHourly,
+          }]
+        : []),
       {
         tone: vast?.hasApiKey ? 'ok' : 'idle',
         key: t('studio.compute.vast.apiKey'),
