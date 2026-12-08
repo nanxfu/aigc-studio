@@ -1385,6 +1385,8 @@ export const SALAD = Object.freeze({
   workerPort: 8765,
   workerImage:
     'ghcr.io/nanxfu/aigc-worker@sha256:679870fa8e5c922f20f6661af9fae97029a0cde21deefa0dc2806dcd1be29f5a',
+  // 开源视频专用镜像（Dockerfile.video：cu128 + video-runtime + requirements-gpu-video.txt）。
+  videoWorkerImage: 'ghcr.io/nanxfu/aigc-worker-video:edge',
   storageGb: 80,
   lightStorageGb: 50,
   memoryMb: 16384,
@@ -1480,6 +1482,8 @@ export const VAST = Object.freeze({
   // Worker 镜像与 Salad 共用同一份提交级 digest：镜像内含 Worker 与入口脚本。
   workerImage:
     'ghcr.io/nanxfu/aigc-worker@sha256:679870fa8e5c922f20f6661af9fae97029a0cde21deefa0dc2806dcd1be29f5a',
+  // 开源视频专用镜像（Dockerfile.video：cu128 + video-runtime + requirements-gpu-video.txt）。
+  videoWorkerImage: 'ghcr.io/nanxfu/aigc-worker-video:edge',
   workerPort: 8765,
   instanceIdPattern: /^[0-9]+$/,
   // 抢单回退：首选主机创建失败（被抢 / 校验失败）时依次尝试 Top-K，最多尝试台数。

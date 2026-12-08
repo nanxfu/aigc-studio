@@ -52,9 +52,41 @@ function stringOf(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/**
+ * 按当前 workload 解析 Vast 容器镜像：
+ *  - 用户显式覆盖（customImage）优先；
+ *  - 视频画像（video-*）自动切换至视频专用镜像（Dockerfile.video / cu128 / video-runtime）；
+ *  - 其余回落默认 2D 镜像。
+ */
+export function resolveVastWorkerImage({ workload = null, customImage = '' } = {}) {
+  const explicit = stringOf(customImage)
+  if (explicit) return explicit
+  const workloadId = typeof workload?.id === 'string' ? workload.id : ''
+  if (workloadId.startsWith('video-')) return VAST.videoWorkerImage
+  return VAST.workerImage
+}
+
 function finiteOf(value, fallback = 0) {
   const number = Number(value)
   return Number.isFinite(number) ? number : fallback
+}
+
+function formatWaitElapsed(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000))
+  if (sec < 60) return `${sec} 秒`
+  const min = Math.floor(sec / 60)
+  const rem = sec % 60
+  return rem > 0 ? `${min} 分 ${rem} 秒` : `${min} 分钟`
+}
+
+function vastPollStageDetail(item, status, elapsedMs) {
+  const gpu = item?.gpuName || 'GPU'
+  const wait = formatWaitElapsed(elapsedMs)
+  if (status === 'loading') return `Vast ${gpu} 正在拉取/加载容器镜像（loading，已等待 ${wait}）`
+  if (status === 'created' || status === 'scheduling' || status === 'offline') {
+    return `Vast ${gpu} 正在排队分配节点（${status}，已等待 ${wait}）`
+  }
+  return `Vast ${gpu} 启动中（${status || 'unknown'}，已等待 ${wait}）`
 }
 
 /**
@@ -146,7 +178,7 @@ export function createVastProvider({
         ? live.excludeCountries
         : [...VAST.defaultExcludeCountries],
       preferredCountries: Array.isArray(live?.preferredCountries) ? live.preferredCountries : [],
-      image: stringOf(live?.image) || VAST.workerImage,
+      image: stringOf(live?.image),
     }
   }
 
@@ -247,12 +279,13 @@ export function createVastProvider({
     if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
       throw new ProviderError('stale', '启动流程已作废')
     }
+    const image = resolveVastWorkerImage({ workload, customImage: config.image })
     const body = buildVastCreateBody({
       offer: { id: candidate.offerId, disk_space: workload.diskGb },
       publicKey,
       onStart: buildVastOnStart({ port: VAST.workerPort }),
       workload,
-      image: config.image,
+      image,
       label: VAST_INSTANCE_LABEL,
       env: {
         // Worker 原生读取该环境变量作为 Bearer Token；不写进命令行、不进日志。
@@ -625,6 +658,7 @@ export function createVastProvider({
           `dph=${chosen.dphTotal.toFixed(3)} instance=${instanceId}`,
       )
 
+      const image = resolveVastWorkerImage({ workload, customImage: config.image })
       const handle = {
         kind: 'worker',
         provider: 'vast',
@@ -635,6 +669,7 @@ export function createVastProvider({
         protocolVersion: null,
         owned: true,
         awaitEndpoint: true,
+        image,
         gpuName: chosen.gpuName,
         vramGb: chosen.vramGb,
         dphTotal: chosen.dphTotal,
@@ -643,6 +678,16 @@ export function createVastProvider({
       }
       // Bearer Token 交给状态机单独保管（不进 handle / 记录）。
       return { handle, token }
+    },
+
+    /** 活跃 2D 实例切到视频模型时自动换机重拉视频专用镜像；已在视频镜像则直接复用。 */
+    needsReplacement(run, handle, { presetId, variantId } = {}) {
+      const workload = resolveWorkloadProfile({ presetId, variantId })
+      if (!String(workload?.id ?? '').startsWith('video-')) return false
+      const tools = run?.remoteCapabilities?.tools
+      if (Array.isArray(tools)) return !tools.includes('video')
+      const activeImage = stringOf(handle?.image)
+      return Boolean(activeImage && activeImage === VAST.workerImage)
     },
 
     /** 单拍推进实例到 running 后建隧道，返回本机 endpoint；未就绪返回 null。 */
@@ -710,12 +755,14 @@ export function createVastProvider({
           `Vast 实例在 ${minutes} 分钟内未进入 running（最后状态 ${status}）；已销毁实例避免继续计费`,
         )
       }
-      if (!VAST_RUNNING_STATES.includes(status)) return null
+      if (!VAST_RUNNING_STATES.includes(status)) {
+        return { detail: vastPollStageDetail(item, status, elapsed) }
+      }
 
       const sshInfo = sshInfoOf(state)
       if (!sshInfo) {
         // running 但 SSH 端口尚未分配：继续等下一拍。
-        return null
+        return { detail: `Vast ${item.gpuName || 'GPU'} 已开机，正在等待分配 SSH 端口` }
       }
       item.ssh = sshInfo
       item.provisionedAt ||= Date.now()

@@ -375,14 +375,20 @@ export function validateVideoSubmission({
     requestedRatio ||
     pickVideoRatio(video.ratios, request.width, request.height, video.defaultRatio)
   const rawSize = nominalVideoSize(ratio, resolution || (isCloud ? '768p' : '480p'))
-  const step = isCloud ? 1 : VIDEO.native.sizeStep
+  const presetStep = Number(preset.sizeStep || preset.sizeRange?.step || 0)
+  const step = isCloud
+    ? 1
+    : Math.max(VIDEO.native.sizeStep, Number.isFinite(presetStep) && presetStep > 0 ? presetStep : 0)
+  const maxWidth = isCloud ? rawSize.width : Math.floor(VIDEO.native.maxWidth / step) * step
+  const maxHeight = isCloud ? rawSize.height : Math.floor(VIDEO.native.maxHeight / step) * step
+  const minEdge = Math.ceil(256 / step) * step
   const width = Math.min(
-    isCloud ? rawSize.width : VIDEO.native.maxWidth,
-    Math.max(256, Math.round(rawSize.width / step) * step),
+    maxWidth,
+    Math.max(minEdge, Math.round(rawSize.width / step) * step),
   )
   const height = Math.min(
-    isCloud ? rawSize.height : VIDEO.native.maxHeight,
-    Math.max(256, Math.round(rawSize.height / step) * step),
+    maxHeight,
+    Math.max(minEdge, Math.round(rawSize.height / step) * step),
   )
   const duration =
     video.supportsDuration && video.duration
@@ -466,7 +472,13 @@ export function validateVideoSubmission({
     nsfwRoute = requested
   } else if (declaredRoutes.length > 0) {
     nsfwRoute = video.defaultNsfwRoute || declaredRoutes[0]
-  }  const framesRule = VIDEO.native.numFrames
+  }
+
+  const framesRule = VIDEO.native.numFrames
+  // LTX-2.5 时序 VAE 压缩比为 8（要求 8k+1 帧），Wan / H3 为 4（4k+1 帧）。
+  const frameStep = video.backend === 'ltx25' ? 8 : framesRule.step
+  const maxAlignedFrames = Math.floor((framesRule.max - 1) / frameStep) * frameStep + 1
+  const minAlignedFrames = Math.ceil((framesRule.min - 1) / frameStep) * frameStep + 1
   let numFrames
   if (
     request.videoNumFrames !== undefined &&
@@ -476,21 +488,21 @@ export function validateVideoSubmission({
     const rawFrames = Number(request.videoNumFrames)
     if (
       !Number.isInteger(rawFrames) ||
-      rawFrames < framesRule.min ||
-      rawFrames > framesRule.max ||
-      (rawFrames - 1) % framesRule.step !== 0
+      rawFrames < minAlignedFrames ||
+      rawFrames > maxAlignedFrames ||
+      (rawFrames - 1) % frameStep !== 0
     ) {
       return {
         ok: false,
         code: 'invalid_request',
-        message: `videoNumFrames=${request.videoNumFrames} 非法（须在 ${framesRule.min}..${framesRule.max} 且满足 ${framesRule.step}k+1）`,
+        message: `videoNumFrames=${request.videoNumFrames} 非法（须在 ${minAlignedFrames}..${maxAlignedFrames} 且满足 ${frameStep}k+1）`,
       }
     }
     numFrames = rawFrames
   } else if (Number.isFinite(duration)) {
     const approx = Math.round(duration * fps)
-    const steps = Math.max(0, Math.round((approx - 1) / framesRule.step))
-    numFrames = Math.min(framesRule.max, Math.max(framesRule.min, steps * framesRule.step + 1))
+    const steps = Math.max(0, Math.round((approx - 1) / frameStep))
+    numFrames = Math.min(maxAlignedFrames, Math.max(minAlignedFrames, steps * frameStep + 1))
   } else {
     numFrames = framesRule.default
   }

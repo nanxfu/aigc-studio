@@ -10,3 +10,13 @@ imageio-ffmpeg==0.6.0
 av==14.2.0
 sageattention==1.0.6
 bitsandbytes==0.50.2
+# MMAudio V2A 离线配音推理期依赖（mmaudio 本体在 Dockerfile.video 中以 --no-deps 锁定 commit 安装，
+# 避开其 pyproject.toml 里的 gradio / tensorboard / 非 headless opencv-python / torchcodec 膨胀项）
+open-clip-torch==4.2.2
+timm==1.0.32
+einops==0.8.2
+torchdiffeq==0.2.5
+librosa==0.11.0
+tensordict==0.8.3
+nitrous-ema==0.0.1
+colorlog==6.12.0

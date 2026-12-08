@@ -29,6 +29,7 @@ import {
   pickSaladGpu,
   probeSaladAccount,
   requiredVramGbOf,
+  resolveSaladWorkerImage,
   saladNeedsReplacement,
   saladResourcesFor,
 } from '../server/providers/salad.js'
@@ -566,6 +567,39 @@ try {
     const missing = await probeSaladAccount({ config: { org: 'aigc-studio' }, api })
     assert.equal(missing.ok, false)
     assert.equal(missing.error.code, 'auth_required')
+  })
+
+  await check('镜像路由：视频模型自动切换视频专用镜像，2D 沿用默认镜像且允许显式覆盖', () => {
+    assert.equal(resolveSaladWorkerImage({ presetId: 'wan22-i2v-a14b' }), SALAD.videoWorkerImage)
+    assert.equal(resolveSaladWorkerImage({ presetId: 'ltx-2.5' }), SALAD.videoWorkerImage)
+    assert.equal(resolveSaladWorkerImage({ presetId: 'z-image-turbo' }), SALAD.workerImage)
+    assert.equal(
+      resolveSaladWorkerImage({ presetId: 'wan22-i2v-a14b', customImage: 'ghcr.io/custom/salad:dev' }),
+      'ghcr.io/custom/salad:dev',
+    )
+    const videoSpec = buildSaladContainerSpec({
+      groupName: 'aigc-studio-video',
+      gpu: { id: 'gpu-4090', name: 'RTX 4090 (24 GB)', vramGb: 24 },
+      workerToken: 'tok',
+      presetId: 'wan22-i2v-a14b',
+    })
+    assert.equal(videoSpec.container.image, SALAD.videoWorkerImage)
+    assert.equal(
+      saladNeedsReplacement(
+        { presetId: 'z-image-turbo' },
+        { vramGb: 24, memoryMb: 24576, storageGb: 80, image: SALAD.workerImage },
+        'wan22-i2v-a14b',
+      ),
+      true,
+    )
+    assert.equal(
+      saladNeedsReplacement(
+        { presetId: 'wan22-i2v-a14b' },
+        { vramGb: 24, memoryMb: 24576, storageGb: 80, image: SALAD.videoWorkerImage },
+        'wan22-i2v-a14b',
+      ),
+      false,
+    )
   })
 } finally {
   for (const dir of tempDirs) await rm(dir, { recursive: true, force: true }).catch(() => {})

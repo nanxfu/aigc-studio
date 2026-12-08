@@ -832,9 +832,18 @@ class Ltx25VideoBackend:
         if t2v_cls is None or i2v_cls is None or tr_cls is None:
             raise LoadError("当前 diffusers 缺少 LTX2Pipeline / LTX2VideoTransformer3DModel")
 
-        width = int(video_cfg["width"])
-        height = int(video_cfg["height"])
-        num_frames = int(video_cfg["num_frames"])
+        raw_width = int(video_cfg["width"])
+        raw_height = int(video_cfg["height"])
+        # LTX-2.5 VAE 空间压缩比为 32：兜底对齐到 32 的整数倍，避免 16 倍数（如 848x480）在 diffusers 抛 ValueError。
+        width = max(256, int(round(raw_width / 32) * 32))
+        height = max(256, int(round(raw_height / 32) * 32))
+        if (width, height) != (raw_width, raw_height):
+            log(f"[ltx25] 分辨率已对齐到 32 的倍数：{raw_width}x{raw_height} -> {width}x{height}")
+        raw_frames = int(video_cfg["num_frames"])
+        # LTX-2.5 时序 VAE 压缩比为 8：兜底对齐到 8k+1，避免手传 4k+1 在 diffusers 抛 ValueError。
+        num_frames = max(17, int(round((raw_frames - 1) / 8) * 8 + 1))
+        if num_frames != raw_frames:
+            log(f"[ltx25] 帧数已对齐到 8k+1：{raw_frames} -> {num_frames}")
         fps = int(video_cfg.get("fps") or 24)
         steps = int(weight_plan.get("steps") or mode_cfg["steps"])
         cfg = float(weight_plan.get("cfg") or mode_cfg["cfg"])

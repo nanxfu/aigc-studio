@@ -133,12 +133,20 @@ export function saladResourcesFor(presetId, variantId = '') {
   }
 }
 
-/** 复用前比较已申请资源；旧句柄缺容量时按创建模型估算，不能只看显存。 */
+/** 复用前比较已申请资源与镜像能力；旧 2D 容器切到视频模型时强制换机拉视频镜像。 */
 export function saladNeedsReplacement(session, handle, presetId, variantId = '') {
   const required = saladResourcesFor(presetId, variantId)
   const previous = saladResourcesFor(session?.presetId, session?.variantId)
   const availableVram = finiteOf(handle?.vramGb, vramGbOf(handle?.gpuName))
-  return requiredVramGbOf(presetId, variantId) > availableVram
+  const needsVideoImage = resolveSaladWorkerImage({ presetId }) === SALAD.videoWorkerImage
+  const activeImage = stringOf(handle?.image)
+  const imageIncompatible = needsVideoImage && (
+    activeImage
+      ? activeImage === SALAD.workerImage
+      : resolveSaladWorkerImage({ presetId: session?.presetId }) !== SALAD.videoWorkerImage
+  )
+  return imageIncompatible
+    || requiredVramGbOf(presetId, variantId) > availableVram
     || required.memoryMb > finiteOf(handle?.memoryMb, previous.memoryMb)
     || required.storageGb > finiteOf(handle?.storageGb, previous.storageGb)
 }
@@ -217,6 +225,22 @@ export function pickSaladGpu(items, { tier = SALAD.defaultTier, requiredVramGb =
 }
 
 /**
+ * 按模型类型解析 Salad 容器镜像：
+ *  - 显式传入 customImage 时优先使用；
+ *  - 开源视频模型自动切换至视频专用镜像（Dockerfile.video / video-runtime）；
+ *  - 其余使用默认 2D 镜像。
+ */
+export function resolveSaladWorkerImage({ presetId = '', customImage = '' } = {}) {
+  const explicit = stringOf(customImage)
+  if (explicit) return explicit
+  const preset = presetId ? PRESETS.find((item) => item.id === presetId) : null
+  if (preset?.mediaType === 'video' || preset?.category === 'video') {
+    return SALAD.videoWorkerImage
+  }
+  return SALAD.workerImage
+}
+
+/**
  * 组装创建容器组请求。保持 cell-free：测试可直接断言请求体。
  */
 export function buildSaladContainerSpec({
@@ -225,13 +249,14 @@ export function buildSaladContainerSpec({
   gpu,
   tier = SALAD.defaultTier,
   workerToken,
-  image = SALAD.workerImage,
+  image = '',
   countryCodes = SALAD.countryCodes,
   presetId = '',
   variantId = '',
 }) {
   const port = SALAD.workerPort
   const res = saladResourcesFor(presetId, variantId)
+  const resolvedImage = resolveSaladWorkerImage({ presetId, customImage: image })
   return {
     name: groupName,
     // Salad display_name 只允许字母、数字、空格、逗号、点和短横线；不能用 `/`。
@@ -242,7 +267,7 @@ export function buildSaladContainerSpec({
     priority: saladTierOf(tier),
     ...(countryCodes.length > 0 ? { country_codes: [...countryCodes] } : {}),
     container: {
-      image,
+      image: resolvedImage,
       image_caching: true,
       environment_variables: {
         ...(hfToken ? { HF_TOKEN: hfToken } : {}),
@@ -568,7 +593,7 @@ export function createSaladProvider({
     reallocateAfterMs,
     finiteOf(options.provisionDeadlineMs, SALAD.provisionDeadlineMs),
   )
-  const image = stringOf(options.image) || SALAD.workerImage
+  const customImage = stringOf(options.image)
   const countryCodes = Array.isArray(options.countryCodes)
     ? options.countryCodes.map((item) => stringOf(item).toLowerCase()).filter(Boolean)
     : [...SALAD.countryCodes]
@@ -735,6 +760,7 @@ export function createSaladProvider({
         )
       }
 
+      const image = resolveSaladWorkerImage({ presetId, customImage })
       const spec = buildSaladContainerSpec({
         hfToken: options.getHfToken?.() || '',
         groupName,
@@ -796,6 +822,7 @@ export function createSaladProvider({
         protocolVersion: null,
         owned: true,
         awaitEndpoint: true,
+        image: spec.container.image,
         tier: config.tier,
         gpuName: gpu.name,
         vramGb: gpu.vramGb,

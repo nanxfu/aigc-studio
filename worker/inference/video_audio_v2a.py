@@ -456,18 +456,28 @@ def apply_v2a_foley_to_results(
 
             t0 = time.time()
             log(f"[v2a] 正在为第 {idx + 1}/{len(results)} 条视频合成 MMAudio ({variant}) 音轨（约 {duration:.2f}s）")
-            wav_bytes, sample_rate = backend.synthesize_wav_bytes(
-                bytes(raw_mp4),
-                prompt=audio_prompt,
-                negative_prompt=audio_negative,
-                duration=duration,
-                variant=variant,
-                steps=steps,
-                cfg_strength=cfg_strength,
-                seed=seed,
-                checkpoint=checkpoint,
-                log=log,
-            )
+            try:
+                wav_bytes, sample_rate = backend.synthesize_wav_bytes(
+                    bytes(raw_mp4),
+                    prompt=audio_prompt,
+                    negative_prompt=audio_negative,
+                    duration=duration,
+                    variant=variant,
+                    steps=steps,
+                    cfg_strength=cfg_strength,
+                    seed=seed,
+                    checkpoint=checkpoint,
+                    log=log,
+                )
+            except RuntimeError as exc:
+                # 兜底保护：若远端容器尚未包含 MMAudio 运行时，保留已生成的无声 MP4 而非丢弃整条视频。
+                if "未安装 MMAudio 运行时" not in str(exc):
+                    raise
+                log(f"[v2a] 跳过离线配音并保留无声成片：{exc}")
+                degraded = dict(item)
+                degraded["audio_warning"] = str(exc)
+                updated.append(degraded)
+                continue
             muxed_mp4 = mux(bytes(raw_mp4), wav_bytes)
             v2a_elapsed = round(time.time() - t0, 3)
 

@@ -401,11 +401,28 @@ await check('validateVideoSubmission 归一化 LTX-2.5 NSFW 路线并把 nsfw �
     isCloud: false,
   }
 
-  // 未指定路线时落到卡片的 defaultNsfwRoute，且 nsfw 标记自动置位
+  // 未指定路线时落到卡片的 defaultNsfwRoute，且 nsfw 标记自动置位；LTX-2.5 分辨率必须按 sizeStep=32 对齐
   const defaulted = validateVideoSubmission({ ...base, request: { prompt: base.prompt } })
   assert.equal(defaulted.ok, true, defaulted.message)
   assert.equal(defaulted.params.nsfwRoute, 'fp8_scaled_turbo')
   assert.equal(defaulted.params.nsfw, true)
+  assert.equal(defaulted.params.width % 32, 0, `LTX width 应为 32 倍数，实际 ${defaulted.params.width}`)
+  assert.equal(defaulted.params.height % 32, 0, `LTX height 应为 32 倍数，实际 ${defaulted.params.height}`)
+
+  const sd169 = validateVideoSubmission({
+    ...base,
+    request: { prompt: base.prompt, resolution: '480p', ratio: '16:9' },
+  })
+  assert.equal(sd169.ok, true, sd169.message)
+  assert.deepEqual([sd169.params.width, sd169.params.height], [864, 480])
+
+  const hd = validateVideoSubmission({
+    ...base,
+    request: { prompt: base.prompt, resolution: '720p', ratio: '16:9' },
+  })
+  assert.equal(hd.ok, true, hd.message)
+  assert.equal(hd.params.width % 32, 0)
+  assert.equal(hd.params.height % 32, 0)
 
   // 显式切到极速档
   const turbo = validateVideoSubmission({
@@ -486,6 +503,55 @@ await check('validateVideoSubmission 归一化 videoAudio 与无审查自定义 
   })
   assert.equal(badRes.ok, false)
   assert.equal(badRes.code, 'invalid_request')
+})
+
+await check('全量开源视频卡片端到端接缝校验：分辨率步进 / 帧数对齐 / 视频镜像 / 30 分钟超时预算', async () => {
+  const { validateVideoSubmission } = await import('../server/jobs/submit.js')
+  const { generationBudgetMs } = await import('../server/jobs/progress.js')
+  const { resolveVastWorkerImage } = await import('../server/providers/vast.js')
+  const { PRESETS } = await import('../shared/models.generated.js')
+  const { TIMEOUTS, VAST } = await import('../shared/contract.js')
+
+  const nativeVideoPresets = PRESETS.filter((item) => item.mediaType === 'video' && item.video?.kind === 'native')
+  assert.ok(nativeVideoPresets.length >= 6, `应至少有 6 张开源视频卡片，实际 ${nativeVideoPresets.length}`)
+
+  for (const preset of nativeVideoPresets) {
+    const profile = resolveWorkloadProfile({ presetId: preset.id })
+    assert.ok(profile.id.startsWith('video-'), `${preset.id} 应命中 video-* 画像`)
+    assert.equal(resolveVastWorkerImage({ workload: profile }), VAST.videoWorkerImage, `${preset.id} 应路由至视频镜像`)
+
+    const expectedStep = preset.sizeStep || 16
+    const expectedFrameStep = preset.video.backend === 'ltx25' ? 8 : 4
+    for (const resolution of preset.video.resolutions || ['480p']) {
+      for (const ratio of preset.video.ratios || ['16:9']) {
+        const res = validateVideoSubmission({
+          queue: { options: {} },
+          preset,
+          tool: 'video',
+          prompt: 'cinematic ocean waves at golden hour',
+          saveTo: 'workspace',
+          seed: 42,
+          isCloud: false,
+          request: { prompt: 'cinematic ocean waves at golden hour', resolution, ratio, duration: 5 },
+        })
+        assert.equal(res.ok, true, `${preset.id} ${resolution} ${ratio} 校验失败: ${res.message}`)
+        assert.equal(res.params.width % expectedStep, 0, `${preset.id} ${resolution} ${ratio} width=${res.params.width}`)
+        assert.equal(res.params.height % expectedStep, 0, `${preset.id} ${resolution} ${ratio} height=${res.params.height}`)
+        assert.equal(
+          (res.params.videoNumFrames - 1) % expectedFrameStep,
+          0,
+          `${preset.id} ${resolution} ${ratio} frames=${res.params.videoNumFrames}`,
+        )
+      }
+    }
+  }
+
+  // 云端视频任务在生产默认超时下自动放宽至 30 分钟，防止冷下载 28-43GB 权重时 600s 误超时
+  const budget = generationBudgetMs(
+    { options: { generateTimeoutMs: TIMEOUTS.remoteJobMs } },
+    { tool: 'video', provider: 'vast' },
+  )
+  assert.ok(budget >= 30 * 60 * 1000, `云端视频预算应 >= 30 分钟，实际 ${budget}ms`)
 })
 
 summary()

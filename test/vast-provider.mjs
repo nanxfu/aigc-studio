@@ -22,7 +22,7 @@ import { join } from 'node:path'
 
 import { VAST } from '../shared/contract.js'
 import { createAppConfig } from '../server/app-config.js'
-import { createVastProvider, candidatesOfSelection } from '../server/providers/vast.js'
+import { createVastProvider, candidatesOfSelection, resolveVastWorkerImage } from '../server/providers/vast.js'
 import {
   buildVastCreateBody,
   buildVastOnStart,
@@ -527,6 +527,60 @@ await check('加固 2 & 3：running 后补绑公钥 + 启动失败自动拉黑�
   assert.equal(api.calls.attachSshKey.length, 3)
   assert.equal(tunnelCalls[0].resolvedHost, '13.216.244.18')
 
+  await provider.teardown({}, handle, { reason: 'test_done' })
+})
+
+await check('镜像路由：视频画像自动切换视频专用镜像，2D 沿用默认镜像且允许显式覆盖', async () => {
+  assert.equal(resolveVastWorkerImage({ workload: { id: 'video-wan22' } }), VAST.videoWorkerImage)
+  assert.equal(resolveVastWorkerImage({ workload: { id: 'video-ltx25' } }), VAST.videoWorkerImage)
+  assert.equal(resolveVastWorkerImage({ workload: { id: 'video-wan22-rapid' } }), VAST.videoWorkerImage)
+  assert.equal(resolveVastWorkerImage({ workload: { id: 'video-minimax-h3' } }), VAST.videoWorkerImage)
+  assert.equal(resolveVastWorkerImage({ workload: { id: '2d-heavy' } }), VAST.workerImage)
+  assert.equal(
+    resolveVastWorkerImage({ workload: { id: 'video-wan22' }, customImage: 'ghcr.io/custom/video:dev' }),
+    'ghcr.io/custom/video:dev',
+  )
+
+  const dir = await makeDir('vast-video-image-')
+  const ctx = workspaceContext(dir)
+  const api = createFakeApi()
+  const fakeSsh = {
+    async pickPort() {
+      return 19888
+    },
+    async generateKey() {
+      return { keyPath: join(dir, 'id_ed25519'), publicKey: 'ssh-ed25519 AAAA video-image-test', dir }
+    },
+    async removeKey() {},
+    openTunnel(input) {
+      return { alive: () => true, detail: () => '', close() {}, localPort: input.localPort }
+    },
+  }
+  const provider = vastProvider({
+    ctx,
+    api,
+    ssh: fakeSsh,
+    offers: [makeOffer({ id: 8201, host_id: 701, dph_total: 0.42 })],
+  })
+  const { handle } = await provider.provision(
+    { isCurrent: () => true, signal: new AbortController().signal },
+    { presetId: 'wan22-i2v-a14b' },
+  )
+  assert.equal(api.calls.create.length, 1)
+  assert.equal(api.calls.create[0].body.image, VAST.videoWorkerImage)
+  assert.equal(handle.image, VAST.videoWorkerImage)
+  assert.equal(
+    provider.needsReplacement({ remoteCapabilities: { tools: ['generate', 'upscale'] } }, { image: VAST.workerImage }, { presetId: 'wan22-i2v-a14b' }),
+    true,
+  )
+  assert.equal(
+    provider.needsReplacement({ remoteCapabilities: { tools: ['generate', 'video'] } }, handle, { presetId: 'wan22-i2v-a14b' }),
+    false,
+  )
+  assert.equal(
+    provider.needsReplacement({ remoteCapabilities: { tools: ['generate', 'video'] } }, handle, { presetId: 'z-image-turbo' }),
+    false,
+  )
   await provider.teardown({}, handle, { reason: 'test_done' })
 })
 

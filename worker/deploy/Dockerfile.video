@@ -42,19 +42,30 @@ WORKDIR /app
 COPY worker/requirements-gpu.txt /app/worker/requirements-gpu.txt
 COPY worker/requirements-gpu-workshop.txt /app/worker/requirements-gpu-workshop.txt
 COPY worker/requirements-gpu-video.txt /app/worker/requirements-gpu-video.txt
-# 过滤 requirements-gpu.txt 中的 cu124 torch/torchvision 行，避免把基础镜像的 2.7.1+cu128 降级回 cu124
-RUN grep -Ev '^\s*(--extra-index-url|torch==|torchvision==)' /app/worker/requirements-gpu.txt > /tmp/requirements-gpu-video-base.txt \
+# 过滤 requirements-gpu.txt 中的 cu124 torch/torchvision 行，并以基础镜像自带的 torch/torchvision/torchaudio
+# 版本作为 constraints，防止任何传递依赖把 2.7.1+cu128 替换成其他 CUDA/CPU 版本；
+# MMAudio 以锁定 commit + --no-deps 安装，避免引入 gradio / tensorboard / GUI opencv-python。
+RUN python3 -c "import importlib.metadata as md; open('/tmp/torch-constraints.txt', 'w').write('\n'.join(f'{n}=={md.version(n)}' for n in ('torch', 'torchvision', 'torchaudio')) + '\n')" \
+    && grep -Ev '^\s*(--extra-index-url|torch==|torchvision==)' /app/worker/requirements-gpu.txt > /tmp/requirements-gpu-video-base.txt \
     && python3 -m pip install \
+        -c /tmp/torch-constraints.txt \
         -r /tmp/requirements-gpu-video-base.txt \
         -r /app/worker/requirements-gpu-workshop.txt \
         -r /app/worker/requirements-gpu-video.txt \
-    && rm -f /tmp/requirements-gpu-video-base.txt
+    && python3 -m pip install --no-deps \
+        https://github.com/hkchengrex/MMAudio/archive/974010a026c731054592d8f777218bd9d85a6c24.zip \
+    && rm -f /tmp/requirements-gpu-video-base.txt /tmp/torch-constraints.txt
 
 RUN python3 -c "\
-import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, gguf, jinja2, omegaconf, vtracer, cv2, scipy, imageio_ffmpeg, av, sageattention; \
+import torch, torchvision, torchaudio, diffusers, transformers, accelerate, peft, huggingface_hub, gguf, jinja2, omegaconf, vtracer, cv2, scipy, imageio_ffmpeg, av, sageattention; \
+from mmaudio.eval_utils import all_model_cfg, generate, load_video; \
+from mmaudio.model.networks import get_my_mmaudio; \
+from mmaudio.model.utils.features_utils import FeaturesUtils; \
+from mmaudio.model.flow_matching import FlowMatching; \
 assert torch.__version__.startswith('2.7.1'), torch.__version__; \
 assert torch.version.cuda == '12.8', torch.version.cuda; \
 assert torchvision.__version__.startswith('0.22.1'), torchvision.__version__; \
+assert torchaudio.__version__.startswith('2.7.1'), torchaudio.__version__; \
 assert diffusers.__version__ == '0.43.0', diffusers.__version__; \
 assert transformers.__version__ == '5.23.0', transformers.__version__; \
 assert accelerate.__version__ == '1.15.0', accelerate.__version__; \
@@ -69,7 +80,8 @@ assert md.version('scipy') == '1.15.2'; \
 assert md.version('imageio-ffmpeg') == '0.6.0', md.version('imageio-ffmpeg'); \
 assert md.version('av') == '14.2.0', md.version('av'); \
 assert md.version('sageattention') == '1.0.6', md.version('sageattention'); \
-print('video worker deps ok:', torch.__version__, diffusers.__version__, 'ffmpeg', imageio_ffmpeg.get_ffmpeg_exe(), 'sage', md.version('sageattention'))"
+assert 'large_44k_v2' in all_model_cfg; \
+print('video worker deps ok:', torch.__version__, diffusers.__version__, 'ffmpeg', imageio_ffmpeg.get_ffmpeg_exe(), 'sage', md.version('sageattention'), 'mmaudio', len(all_model_cfg))"
 
 COPY worker /app/worker
 

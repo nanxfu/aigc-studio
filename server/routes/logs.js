@@ -72,10 +72,14 @@ export function createLogRoutes({ session, log, ctx = null, env = null }) {
         const diagnostics = readDiagnosticEnv(env)
         const { endpoint, token } = session.connection()
         if (!endpoint || !token) {
+          const state = session.snapshot?.()?.state
+          const starting = state === 'provisioning' || state === 'connecting' || state === 'warming'
           sendJson(res, 200, {
             ok: false,
-            code: 'session_absent',
-            message: '云端会话未启动，暂无远端日志',
+            code: starting ? 'logs_unavailable' : 'session_absent',
+            message: starting
+              ? '云端实例正在启动或连接中，就绪后自动拉取远端日志'
+              : '云端会话未启动，暂无远端日志',
             since,
             next: since,
             lines: [],

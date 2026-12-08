@@ -222,6 +222,10 @@ export function generationBudgetMs(queue, job) {
       return Math.max(queue.options.generateTimeoutMs, 60 * 60 * 1000)
     }
   }
+  if (job?.tool === 'video' && queue.options.generateTimeoutMs >= TIMEOUTS.remoteJobMs) {
+    // 自托管开源视频首跑需冷下载 13–43 GB 权重再推理 1–5 分钟，10 分钟默认预算容易在下载+去噪期误判超时。
+    return Math.max(queue.options.generateTimeoutMs, 30 * 60 * 1000)
+  }
   return queue.options.generateTimeoutMs
 }
 
