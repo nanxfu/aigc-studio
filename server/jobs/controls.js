@@ -10,7 +10,13 @@ const invalid = message => ({ ok: false, code: 'invalid_request', message })
 export class QueueControls {
   changed({ immediate = false } = {}) {
     if (this.disposed || this.staging) return
-    const snapshot = { jobs: this.jobs, pending: this.pending.map(job => job.id), paused: this.paused, affinityBatching: this.affinityBatching }
+    const snapshot = {
+      jobs: this.jobs,
+      pending: this.pending.map(job => job.id),
+      paused: this.paused,
+      manualPaused: this.manualPaused,
+      affinityBatching: this.affinityBatching,
+    }
     if (immediate) this.store?.flush(snapshot)
     else this.store?.schedule(snapshot)
     this.syncIdleAutoStop?.()
@@ -34,7 +40,10 @@ export class QueueControls {
     }
     this.recoverableCount = this.pending.length
     if (Array.isArray(saved.pending)) this.pending.sort((a, b) => saved.pending.indexOf(a.id) - saved.pending.indexOf(b.id))
-    this.paused = this.recoverableCount > 0 || saved.paused === true
+    this.manualPaused = typeof saved.manualPaused === 'boolean'
+      ? saved.manualPaused
+      : (this.recoverableCount === 0 && saved.paused === true)
+    this.paused = this.recoverableCount > 0 || this.manualPaused
   }
 
   switchWorkspace() {
@@ -43,6 +52,7 @@ export class QueueControls {
     this.changed({ immediate: true })
     this.jobs = []
     this.paused = false
+    this.manualPaused = false
     this.recoverableCount = 0
     this.previousByLane.clear()
     this.loadWorkspace()
@@ -92,10 +102,13 @@ export class QueueControls {
   }
 
   control({ action, affinityBatching, enabled, idleTimeoutSec } = {}) {
-    if (action === 'pause') this.paused = true
-    else if (action === 'resume') {
+    if (action === 'pause') {
+      this.paused = true
+      this.manualPaused = true
+    } else if (action === 'resume') {
       if (this.recoverableCount) return invalid('请先确认恢复或丢弃上次任务')
       this.paused = false
+      this.manualPaused = false
     } else if (action === 'set-policy') {
       if (typeof affinityBatching !== 'boolean') return invalid('affinityBatching 必须是布尔值')
       this.affinityBatching = affinityBatching
@@ -183,6 +196,7 @@ export class QueueControls {
     for (const job of this.jobs) delete job.recovered
     this.recoverableCount = 0
     this.paused = false
+    this.manualPaused = false
     this.changed({ immediate: true })
     void this.runNext()
     return { ok: true, queue: this.queueStats() }
@@ -256,12 +270,14 @@ export class QueueControls {
   }
 
   cascadeDependencies() {
+    const hadRecoverable = this.recoverableCount > 0
     let changed = true
     while (changed) {
       changed = false
       for (const job of [...this.pending]) {
         const upstream = (job.dependsOn ?? []).map(id => this.jobs.find(item => item.id === id)).find(item => item && ['failed', 'cancelled'].includes(item.status))
         if (!upstream) continue
+        delete job.recovered
         Object.assign(job, { status: 'cancelled', cancelRequested: true, stage: '前置任务未完成', finishedAt: new Date().toISOString(), upstreamError: upstream.upstreamError ?? (upstream.status === 'failed' ? 'upstream_failed' : 'upstream_cancelled') })
         this.dropFromPending(job)
         this.wakeWaiters(job.id)
@@ -269,6 +285,10 @@ export class QueueControls {
       }
     }
     this.recoverableCount = this.pending.filter(job => job.recovered).length
+    // 重启恢复锁引起的暂停在待恢复任务全部被取消/级联清理后应自动解除，避免队列静默卡死。
+    if (hadRecoverable && this.recoverableCount === 0 && !this.manualPaused) {
+      this.paused = false
+    }
   }
 
   bindInput(job) {

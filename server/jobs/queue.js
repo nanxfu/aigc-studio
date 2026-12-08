@@ -51,6 +51,7 @@ export class JobQueue extends QueueControls {
     this.runningByLane = new Map(Object.keys(LANE_CONCURRENCY).map(lane => [lane, new Set()]))
     this.previousByLane = new Map()
     this.paused = false
+    this.manualPaused = false
     this.suppressDispatch = false
     this.affinityBatching = true
     this.autoStopOnIdle = options.autoStopOnIdle === true
@@ -340,6 +341,7 @@ export class JobQueue extends QueueControls {
       job.preparationController?.abort(new JobCancelled())
       this.dropFromPending(job)
       job.cancelRequested = true
+      delete job.recovered
       job.status = 'cancelled'
       job.stage = '已取消'
       job.finishedAt = isoNow()

@@ -10,7 +10,7 @@ const JOB_FIELDS = ['id', 'status', 'stage', 'tool', 'mediaType', 'presetId', 'p
   'workshopSteps', 'workshopOptions', 'mesh3d', 'createdAt', 'startedAt', 'finishedAt', 'seconds',
   'output', 'error', 'priority', 'retryOf', 'attempt', 'maxAttempts', 'groupId', 'groupLabel',
   'dependsOn', 'inputBinding', 'upstreamError', 'requestSnapshot', 'retryKept',
-  'mesh3dModel', 'mesh3dTargetFaces', 'mesh3dTexture']
+  'mesh3dModel', 'mesh3dTargetFaces', 'mesh3dTexture', 'vastSelection']
 
 const BLOB_KEYS = new Set(['imageB64', 'maskB64', 'image', 'mask', 'image_b64'])
 const RAW_B64_KEYS = new Set(['imageB64', 'maskB64', 'image_b64'])
@@ -153,7 +153,14 @@ export class QueueStore {
       // so use fs-atomic's sync variant of the same unique-temp + Windows-retry implementation.
       writeFileAtomicSync(
         this.file,
-        JSON.stringify({ version: 1, pending: snapshot.pending, paused: snapshot.paused, affinityBatching: snapshot.affinityBatching, jobs }),
+        JSON.stringify({
+          version: 1,
+          pending: snapshot.pending,
+          paused: snapshot.paused,
+          manualPaused: Boolean(snapshot.manualPaused),
+          affinityBatching: snapshot.affinityBatching,
+          jobs,
+        }),
         {
           ensureDir: false,
           fileMode: 0o600,

@@ -618,6 +618,28 @@ export function submit(queue, request = {}, meta = {}) {
   return result
 }
 
+/**
+ * 统一构造所有任务类型的基础调度与生命周期字段，避免多条工具分支各自拼装时遗漏公共字段。
+ */
+function buildBaseJob(queue, request, jobSource, fields) {
+  return {
+    id: `j_${randomBytes(4).toString('hex')}`,
+    status: 'queued',
+    stage: '排队中',
+    createdAt: isoNow(),
+    startedAt: null,
+    finishedAt: null,
+    seconds: null,
+    sessionState: queue.session.snapshot().state,
+    output: null,
+    error: null,
+    source: jobSource,
+    autoStart: request.autoStart !== false,
+    vastSelection: normalizeVastOfferSelection(request.vastSelection),
+    ...fields,
+  }
+}
+
 export function submitValidated(queue, request = {}, meta = {}) {
   if (
     (request.generationTier !== undefined || request.runtimePlan !== undefined) &&
@@ -822,28 +844,17 @@ export function submitValidated(queue, request = {}, meta = {}) {
         isCloud: true,
       })
       if (!checked.ok) return checked
-      const videoJob = {
+      const videoJob = buildBaseJob(queue, request, jobSource, {
         provider: hostProvider,
-        id: `j_${randomBytes(4).toString('hex')}`,
         tool: 'generate',
         mediaType: 'video',
-        status: 'queued',
-        stage: '排队中',
         presetId: cloudPreset.id,
         params: checked.params,
         reference: null,
         references: checked.references.length > 0 ? [...checked.references] : null,
         saveTo: checked.saveTo,
-        createdAt: isoNow(),
-        startedAt: null,
-        finishedAt: null,
-        seconds: null,
-        sessionState: queue.session.snapshot().state,
         modelId: cloudPreset.repo,
-        output: null,
-        error: null,
-        autoStart: request.autoStart !== false,
-      }
+      })
       queue.acceptJob(videoJob, meta.originalRequest ?? request)
       queue.trim()
       queue.log.info(
@@ -1019,28 +1030,17 @@ export function submitValidated(queue, request = {}, meta = {}) {
           : {}),
       }
     }
-    const cloudJob = {
+    const cloudJob = buildBaseJob(queue, request, jobSource, {
       provider: hostProvider,
-      id: `j_${randomBytes(4).toString('hex')}`,
       tool: isOutpaint ? 'outpaint' : 'generate',
       mediaType: 'image',
-      status: 'queued',
-      stage: '排队中',
       presetId: cloudPreset.id,
       params: cloudParams,
       reference: cloudReference,
       references: cloudReferences,
       saveTo,
-      createdAt: isoNow(),
-      startedAt: null,
-      finishedAt: null,
-      seconds: null,
-      sessionState: queue.session.snapshot().state,
       modelId: cloudPreset.repo,
-      output: null,
-      error: null,
-      autoStart: request.autoStart !== false,
-    }
+    })
     queue.acceptJob(cloudJob, meta.originalRequest ?? request)
     queue.trim()
     queue.log.info(
@@ -1089,14 +1089,11 @@ export function submitValidated(queue, request = {}, meta = {}) {
       if (!normalizedMeshSaveTo.ok) return normalizedMeshSaveTo
       meshSaveTo = normalizedMeshSaveTo.relative
     }
-    const meshJob = {
+    const meshJob = buildBaseJob(queue, request, jobSource, {
       creationProvider: hostProvider,
       provider: resolvedWorkshopProvider,
-      id: `j_${randomBytes(4).toString('hex')}`,
       tool: MESH3D.op,
       mediaType: 'mesh3d',
-      status: 'queued',
-      stage: '排队中',
       // 3D 模型 id 不是扩散预设：presetById 会回落到默认预设（与 upscale / 工坊同处理），
       // meta.presetId 记录 3D 模型 id，供历史回看知道用了哪个模型。
       presetId: mesh.model,
@@ -1115,17 +1112,8 @@ export function submitValidated(queue, request = {}, meta = {}) {
       mesh3dTexture: mesh.texture,
       execution: 'cloud',
       saveTo: meshSaveTo,
-      createdAt: isoNow(),
-      startedAt: null,
-      finishedAt: null,
-      seconds: null,
-      sessionState: queue.session.snapshot().state,
       modelId: mesh.modelRepo,
-      output: null,
-      error: null,
-      source: jobSource,
-      autoStart: request.autoStart !== false,
-    }
+    })
     queue.acceptJob(meshJob, meta.originalRequest ?? request)
     queue.trim()
     queue.log.info(
@@ -1195,13 +1183,10 @@ export function submitValidated(queue, request = {}, meta = {}) {
         sourcePath: workshopReference.path,
       },
     }
-    const workshopJob = {
+    const workshopJob = buildBaseJob(queue, request, jobSource, {
       creationProvider: hostProvider,
       provider: localWorkshopRequested ? 'local-gpu' : resolvedWorkshopProvider,
-      id: `j_${randomBytes(4).toString('hex')}`,
       tool,
-      status: 'queued',
-      stage: '排队中',
       // 工坊模型 id 不是扩散预设：presetById 会回落到默认预设（与 upscale 的处理一致），
       // meta.presetId 记录工坊模型 id，供历史回看知道用了哪个算子模型。
       presetId: workshop.model,
@@ -1220,17 +1205,8 @@ export function submitValidated(queue, request = {}, meta = {}) {
       workshopOptions: workshop.options,
       execution: localWorkshopRequested ? 'local' : 'cloud',
       saveTo,
-      createdAt: isoNow(),
-      startedAt: null,
-      finishedAt: null,
-      seconds: null,
-      sessionState: queue.session.snapshot().state,
       modelId: workshop.modelRepo,
-      output: null,
-      error: null,
-      source: jobSource,
-      autoStart: request.autoStart !== false,
-    }
+    })
     queue.acceptJob(workshopJob, meta.originalRequest ?? request)
     queue.trim()
     queue.log.info(
@@ -1351,28 +1327,17 @@ export function submitValidated(queue, request = {}, meta = {}) {
       isCloud: false,
     })
     if (!checked.ok) return checked
-    const videoJob = {
+    const videoJob = buildBaseJob(queue, request, jobSource, {
       provider: hostProvider,
-      id: `j_${randomBytes(4).toString('hex')}`,
       tool: 'video',
       mediaType: 'video',
-      status: 'queued',
-      stage: '排队中',
       presetId: preset.id,
       params: checked.params,
       reference: null,
       references: checked.references.length > 0 ? [...checked.references] : null,
       saveTo: checked.saveTo,
-      createdAt: isoNow(),
-      startedAt: null,
-      finishedAt: null,
-      seconds: null,
-      sessionState: queue.session.snapshot().state,
       modelId: preset.id,
-      output: null,
-      error: null,
-      autoStart: request.autoStart !== false,
-    }
+    })
     queue.acceptJob(videoJob, meta.originalRequest ?? request)
     queue.trim()
     queue.log.info(
@@ -1782,14 +1747,11 @@ export function submitValidated(queue, request = {}, meta = {}) {
     if (hiresFix) params.hiresFix = { ...hiresFix }
   }
 
-  const job = {
+  const job = buildBaseJob(queue, request, jobSource, {
     runtimePlan: planned.binding ? structuredClone(planned.binding) : null,
     provider: hostProvider,
-    id: `j_${randomBytes(4).toString('hex')}`,
     // 请求类型：远端只认 generate / upscale，outpaint 在 Host 侧展开成普通 inpaint 请求。
     tool,
-    status: 'queued',
-    stage: '排队中',
     presetId: tool === 'upscale' ? UPSCALE.id : preset.id,
     // 精度档（Q-04）：内部保存完整 variant pipeline 供 taskPayload 使用；
     // publicView 只暴露 id / precision / downloadGb / quantizationScheme，不暴露权重细节。
@@ -1811,18 +1773,8 @@ export function submitValidated(queue, request = {}, meta = {}) {
     references,
     // 工作区交付目标（已归一成 POSIX 相对路径）；null 表示只写 outputs 归档。
     saveTo,
-    createdAt: isoNow(),
-    startedAt: null,
-    finishedAt: null,
-    seconds: null,
-    sessionState: queue.session.snapshot().state,
     modelId: tool === 'upscale' ? UPSCALE.id : (planned.binding?.pipeline?.base ?? preset.repo),
-    output: null,
-    error: null,
-    source: jobSource,
-    autoStart: request.autoStart !== false,
-    vastSelection: normalizeVastOfferSelection(request.vastSelection),
-  }
+  })
 
   queue.acceptJob(job, meta.originalRequest ?? request)
   queue.trim()

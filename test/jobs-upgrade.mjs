@@ -43,7 +43,7 @@ const submit = (q, prompt, extra = {}) => {
 }
 
 
-function makePngBase64(width, height) {
+function makePngBase64(width, height, colorType = 2) {
   function crc32(buf) {
     let c = 0xffffffff
     for (let i = 0; i < buf.length; i++) {
@@ -64,8 +64,9 @@ function makePngBase64(width, height) {
   ihdr.writeUInt32BE(width, 0)
   ihdr.writeUInt32BE(height, 4)
   ihdr[8] = 8
-  ihdr[9] = 2
-  const raw = Buffer.alloc((width * 3 + 1) * height, 0)
+  ihdr[9] = colorType
+  const channels = colorType === 6 ? 4 : 3
+  const raw = Buffer.alloc((width * channels + 1) * height, 0)
   const idat = deflateSync(raw)
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
@@ -431,6 +432,139 @@ try {
     assert.deepEqual(done.output.images.map(image => image.seed), [701, 0, 703])
     const meta = JSON.parse(await readFile(join(root, done.output.metaFile), 'utf8'))
     assert.deepEqual(meta.images.map(image => image.seed), [701, 0, 703]); q.dispose()
+  })
+
+  await check('cancelling the last recovered job clears auto-pause unless manually paused', async () => {
+    const autoDir = join(root, 'recover-auto')
+    await mkdir(autoDir)
+    const autoCtx = { get: () => ({ defaultDirectory: autoDir }) }
+    const q1 = queue({ persistence: true }, autoCtx)
+    const gate = deferred()
+    q1.runJob = async job => { job.status = 'running'; await gate.promise; job.status = 'done' }
+    const a = submit(q1, 'in flight')
+    const b = submit(q1, 'queued before restart')
+    await tick()
+    q1.dispose()
+    gate.resolve()
+
+    const restored1 = queue({ persistence: true }, autoCtx)
+    assert.equal(restored1.paused, true)
+    assert.equal(restored1.queueStats().recoverableCount, 2)
+    restored1.cancel(a.id)
+    assert.equal(restored1.queueStats().recoverableCount, 1)
+    assert.equal(restored1.paused, true)
+    restored1.cancel(b.id)
+    assert.equal(restored1.queueStats().recoverableCount, 0)
+    assert.equal(restored1.paused, false)
+    let nextRuns = 0
+    restored1.runJob = async job => { nextRuns++; job.status = 'done' }
+    const c = submit(restored1, 'runs immediately after recovery cancelled')
+    assert.equal((await restored1.waitFor(c.id, 1)).status, 'done')
+    assert.equal(nextRuns, 1)
+    restored1.dispose()
+
+    const manualDir = join(root, 'recover-manual')
+    await mkdir(manualDir)
+    const manualCtx = { get: () => ({ defaultDirectory: manualDir }) }
+    const q2 = queue({ persistence: true }, manualCtx)
+    q2.control({ action: 'pause' })
+    const m = submit(q2, 'manually paused before restart')
+    q2.dispose()
+
+    const restored2 = queue({ persistence: true }, manualCtx)
+    assert.equal(restored2.paused, true)
+    assert.equal(restored2.queueStats().recoverableCount, 1)
+    restored2.cancel(m.id)
+    assert.equal(restored2.queueStats().recoverableCount, 0)
+    assert.equal(restored2.paused, true)
+    restored2.dispose()
+  })
+
+  await check('video job preserves vastSelection across submission, snapshot restore, and dispatch', async () => {
+    const videoDir = join(root, 'video-vast-selection')
+    await mkdir(videoDir)
+    const videoCtx = { get: () => ({ defaultDirectory: videoDir }) }
+    let startedOpts = null
+    const engine = {
+      snapshot: () => ({ state: 'absent', provider: 'vast' }),
+      isReady: false,
+      connection: () => ({ endpoint: 'http://127.0.0.1:1', token: 'test' }),
+      start: async (_presetId, opts) => {
+        startedOpts = opts
+        throw new Error('stop after capturing opts')
+      },
+    }
+    const q1 = queue({ persistence: true }, videoCtx, engine)
+    q1.control({ action: 'pause' })
+    const res = await q1.submitPrepared({
+      tool: 'video',
+      provider: 'vast',
+      presetId: 'ltx-2.5-nsfw',
+      prompt: 'waves on a sunlit beach',
+      videoMode: 'fast',
+      duration: 5,
+      resolution: '480p',
+      ratio: '16:9',
+      vastSelection: {
+        offerIds: [202, 101],
+        strict: false,
+        candidates: [
+          { offerId: 101, hostId: '11', gpuName: 'RTX 4090', vramGb: 24, dphTotal: 0.35 },
+          { offerId: 202, hostId: '22', gpuName: 'RTX 5090', vramGb: 32, dphTotal: 0.45 },
+        ],
+      },
+    })
+    assert.ok(res.ok, res.message)
+    assert.deepEqual(q1.jobs.find(item => item.id === res.job.id)?.vastSelection?.offerIds, [202, 101])
+    q1.dispose()
+
+    const restored = queue({ persistence: true }, videoCtx, engine)
+    assert.deepEqual(restored.jobs.find(item => item.id === res.job.id)?.vastSelection?.offerIds, [202, 101])
+    restored.recovery({ action: 'resume' })
+    const finished = await restored.waitFor(res.job.id, 1)
+    assert.equal(finished.status, 'failed')
+    assert.deepEqual(startedOpts?.vastSelection?.offerIds, [202, 101])
+    restored.dispose()
+  })
+
+  await check('all job tools preserve common scheduling fields across submit and persistence', async () => {
+    const allDir = join(root, 'all-tools-common')
+    await mkdir(allDir)
+    const allCtx = { get: () => ({ defaultDirectory: allDir }) }
+    const q = queue({ persistence: true }, allCtx)
+    q.control({ action: 'pause' })
+    const vastSelection = {
+      offerIds: [303],
+      strict: true,
+      candidates: [{ offerId: 303, hostId: '33', gpuName: 'RTX 5090', vramGb: 32, dphTotal: 0.4 }],
+    }
+    const png256Rgba = makePngBase64(256, 256, 6)
+    const requests = [
+      { prompt: 'img job', provider: 'vast', autoStart: false, vastSelection },
+      { tool: 'video', provider: 'vast', presetId: 'ltx-2.5-nsfw', prompt: 'vid job', videoMode: 'fast', duration: 5, resolution: '480p', ratio: '16:9', autoStart: false, vastSelection },
+      { tool: 'mesh3d', provider: 'vast', reference: { image: png256Rgba }, autoStart: false, vastSelection },
+      { tool: 'remove-bg', provider: 'vast', reference: { image: png256Rgba }, autoStart: false, vastSelection },
+    ]
+    const ids = []
+    for (const req of requests) {
+      const res = await q.submitPrepared(req, { source: 'mcp' })
+      assert.ok(res.ok, res.message)
+      ids.push(res.job.id)
+      const internal = q.jobs.find(item => item.id === res.job.id)
+      assert.equal(internal.source, 'mcp')
+      assert.equal(internal.autoStart, false)
+      assert.deepEqual(internal.vastSelection?.offerIds, [303])
+    }
+    q.dispose()
+
+    const restored = queue({ persistence: true }, allCtx)
+    for (const id of ids) {
+      const internal = restored.jobs.find(item => item.id === id)
+      assert.equal(internal.source, 'mcp')
+      assert.equal(internal.autoStart, false)
+      assert.deepEqual(internal.vastSelection?.offerIds, [303])
+    }
+    restored.dispose()
   })
 } finally {
   for (const q of queues) q.dispose()

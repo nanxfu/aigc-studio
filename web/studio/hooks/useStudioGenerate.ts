@@ -266,7 +266,8 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
         if (library.workspaceMode === 'new_draft' || options.newDraft === true) library.markNewDraftSubmitted(jobId)
         triggerQueueFly(flyOriginRect)
         host.refresh()
-        ui.showToast(t('studio.toast.submitted'))
+        const queuePaused = Boolean(control?.queue?.paused && !(control?.queue?.recoverableCount > 0))
+        ui.showToast(t(queuePaused ? 'studio.queue.pausedSubmitNotice' : 'studio.toast.submitted'))
         showPolicyNotice()
         return true
       }
