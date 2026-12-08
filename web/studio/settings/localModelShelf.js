@@ -14,6 +14,7 @@ const TASK_GLYPH = {
   cutout: 'frame',
   depth: 'cube',
   upscale: 'expand',
+  'prompt-eval': 'sparkles',
 }
 
 /** 辅助 ONNX 模型的线稿图标：找不到时退回通用图像符号。 */

@@ -7,6 +7,7 @@
 import React from 'react'
 
 import { controlSemanticTags, fetchTagStatus } from '../../api/core.js'
+import { deleteLocalModel, downloadLocalModel } from '../../api/localModels.js'
 import { Icon } from '../icons.jsx'
 
 function statusLabelOf(semantic, isEn) {
@@ -24,14 +25,19 @@ function statusLabelOf(semantic, isEn) {
       return isEn ? 'Paused (model download)' : '已让路（主模型下载中）'
     return isEn ? 'Paused' : '已暂停'
   }
-  if (semantic.state === 'error') return isEn ? 'Failed' : '下载失败'
+  if (semantic.state === 'error') return isEn ? 'Failed' : '建库/加载失败'
+  if (semantic.modelReady && !semantic.vectorReady) {
+    return isEn ? 'Vectors pending' : '待建向量库'
+  }
   return isEn ? 'Not downloaded' : '未下载'
 }
 
-export function SemanticTagsCard({ t }) {
+export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = null }) {
   const isEn = t?.lang === 'en'
   const [semantic, setSemantic] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
+  const [evalBusy, setEvalBusy] = React.useState(false)
+  const [evalError, setEvalError] = React.useState('')
   const [requestError, setRequestError] = React.useState('')
   const aliveRef = React.useRef(false)
   const seqRef = React.useRef(0)
@@ -66,6 +72,12 @@ export function SemanticTagsCard({ t }) {
 
   const autoYieldPaused =
     semantic?.state === 'paused' && semantic?.pausedReason && semantic.pausedReason !== 'manual_pause'
+  const vectorBuild = semantic?.vectorBuild && typeof semantic.vectorBuild === 'object'
+    ? semantic.vectorBuild
+    : null
+  const vectorPct = vectorBuild && Number(vectorBuild.total) > 0
+    ? Math.round((Number(vectorBuild.nextRow) / Number(vectorBuild.total)) * 100)
+    : null
 
   React.useEffect(() => {
     if (
@@ -81,12 +93,12 @@ export function SemanticTagsCard({ t }) {
     return () => clearInterval(timer)
   }, [semantic?.state, autoYieldPaused, refresh])
 
-  const trigger = async (action, profile) => {
+  const trigger = async (action, profile, enabled) => {
     const seq = (seqRef.current += 1)
     setBusy(true)
     setRequestError('')
     try {
-      const res = await controlSemanticTags(action, profile)
+      const res = await controlSemanticTags(action, profile, enabled)
       if (!aliveRef.current || seq !== seqRef.current) return
       if (res?.ok && res.data?.semantic) {
         setSemantic(res.data.semantic)
@@ -107,10 +119,18 @@ export function SemanticTagsCard({ t }) {
   const activeProfile = semantic?.profile || 'multilingual-e5-small'
   const sizeMb = Number(semantic?.sizeMb) || 118
   const profiles = Array.isArray(semantic?.profiles) ? semantic.profiles : []
+  const gpuAccel = Boolean(semantic?.gpuAccel)
   const title = isEn ? 'Prompt Semantic Search (L2-A)' : '提示词语义找词（L2-A）'
+  const backendNote = gpuAccel
+    ? isEn
+      ? 'GPU when idle, auto-falls back to 0-VRAM CPU while generating'
+      : '空闲时 GPU 加速，本机生图自动退回 0 显存 CPU'
+    : isEn
+      ? 'CPU only (0 VRAM), yields while generating'
+      : '纯 CPU 0 显存，生图或下主模型时自动让路'
   const subtitle = isEn
-    ? `${activeProfile} · INT8 ONNX · CPU only (0 VRAM), yields while generating`
-    : `${activeProfile} · INT8 ONNX · 纯 CPU 0 显存，生图或下主模型时自动让路`
+    ? `${activeProfile} · INT8 ONNX · ${backendNote}${vectorPct !== null ? ` · building vectors ${vectorPct}%` : ''}`
+    : `${activeProfile} · INT8 ONNX · ${backendNote}${vectorPct !== null ? ` · 正在建立向量库 ${vectorPct}%` : ''}`
   const errorText = requestError || (state === 'error' ? String(semantic?.error || '') : '')
 
   return (
@@ -184,10 +204,31 @@ export function SemanticTagsCard({ t }) {
                 disabled={busy || state === 'loading'}
                 onClick={() => void trigger('download')}
               >
-                {isEn ? `Download (~${sizeMb} MB)` : `下载（约 ${sizeMb} MB）`}
+                {semantic?.modelReady && !semantic?.vectorReady
+                  ? isEn
+                    ? 'Build vectors'
+                    : '建立向量库'
+                  : isEn
+                    ? `Download (~${sizeMb} MB)`
+                    : `下载（约 ${sizeMb} MB）`}
               </button>
             )
           ) : null}
+          <button
+            type="button"
+            className={gpuAccel ? 'ofs-chip is-on' : 'ofs-chip'}
+            disabled={busy}
+            aria-pressed={gpuAccel}
+            onClick={() => void trigger('gpu', undefined, !gpuAccel)}
+          >
+            {gpuAccel
+              ? isEn
+                ? 'Idle GPU: On'
+                : '空闲 GPU 加速：开'
+              : isEn
+                ? 'Idle GPU: Off'
+                : '空闲 GPU 加速：关'}
+          </button>
           {ready || semantic?.hasLocalAssets ? (
             <button
               type="button"
@@ -200,6 +241,126 @@ export function SemanticTagsCard({ t }) {
           ) : null}
         </div>
       </div>
+
+      {promptEvalModels.length > 0
+        ? (() => {
+            const totalBytes = promptEvalModels.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)
+            const totalMb = Math.max(1, Math.round(totalBytes / (1024 * 1024)))
+            const evalReady = promptEvalModels.every((item) => item.status === 'ready' && !item.disabled)
+            const evalDownloading = promptEvalModels.some((item) => item.status === 'downloading')
+            const evalHasAny = promptEvalModels.some((item) => item.status === 'ready')
+            const evalFailed = promptEvalModels.find((item) => item.status === 'error')
+            const downloadedBytes = promptEvalModels.reduce((sum, item) => {
+              if (item.status === 'ready') return sum + (Number(item.bytes) || 0)
+              if (item.status === 'downloading') return sum + (Number(item.downloadedBytes) || 0)
+              return sum
+            }, 0)
+            const evalPct = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0
+            const evalBadgeClass = evalReady ? 'is-ok' : evalFailed ? 'is-warn' : ''
+            const evalStatusText = evalReady
+              ? isEn
+                ? 'Ready'
+                : '已就绪'
+              : evalDownloading
+                ? isEn
+                  ? `Downloading ${evalPct}%`
+                  : `下载中 ${evalPct}%`
+                : evalFailed
+                  ? isEn
+                    ? 'Failed'
+                    : '下载失败'
+                  : isEn
+                    ? 'Not downloaded'
+                    : '未下载'
+            const evalTitle = isEn ? 'Prompt Attribution Bundle (FG-CLIP2 INT8)' : '提示词生效度复盘包（FG-CLIP2 INT8）'
+            const evalSub = isEn
+              ? `Text + Vision + Tokenizer (~${totalMb} MB) · local uncensored check for all backends`
+              : `文本 + 视觉 + 分词器一体包（约 ${totalMb} MB）· 全算力本地无审查复盘`
+            const evalErrMsg = evalError || (evalFailed?.error ? String(evalFailed.error) : '')
+
+            const downloadBundle = async () => {
+              setEvalBusy(true)
+              setEvalError('')
+              try {
+                const pending = promptEvalModels.filter((item) => item.status !== 'ready')
+                const results = await Promise.all(pending.map((item) => downloadLocalModel(item.id)))
+                const failed = results.find((res) => res && !res.ok)
+                if (failed && aliveRef.current) {
+                  setEvalError(String(failed.error || failed.message || (isEn ? 'Download failed' : '下载失败')))
+                }
+                await onRefreshModels?.()
+              } catch (err) {
+                if (aliveRef.current) setEvalError(String(err?.message || err))
+              } finally {
+                if (aliveRef.current) setEvalBusy(false)
+              }
+            }
+
+            const clearBundle = async () => {
+              setEvalBusy(true)
+              setEvalError('')
+              try {
+                const installed = promptEvalModels.filter((item) => item.status === 'ready')
+                await Promise.all(installed.map((item) => deleteLocalModel(item.id).catch(() => null)))
+                await onRefreshModels?.()
+              } catch (err) {
+                if (aliveRef.current) setEvalError(String(err?.message || err))
+              } finally {
+                if (aliveRef.current) setEvalBusy(false)
+              }
+            }
+
+            return (
+              <div className="ofs-local-model-card" style={{ marginTop: 10 }}>
+                <div className="ofs-local-model-head">
+                  <span className="ofs-aux-glyph" aria-hidden="true">
+                    <Icon name={evalReady ? 'check' : 'sparkles'} size={15} />
+                  </span>
+                  <div className="ofs-local-model-title-wrap">
+                    <span className="ofs-local-model-title">{evalTitle}</span>
+                    <span className="ofs-local-model-meta">{evalSub}</span>
+                  </div>
+                  <span className={`ofs-settings-block-badge ${evalBadgeClass}`.trim()}>
+                    {evalStatusText}
+                  </span>
+                </div>
+                {evalErrMsg ? (
+                  <p className="ofs-shelf-error" role="alert">
+                    {evalErrMsg}
+                  </p>
+                ) : null}
+                <div className="ofs-local-model-actions">
+                  {!evalReady ? (
+                    <button
+                      type="button"
+                      className="ofs-chip"
+                      disabled={evalBusy || evalDownloading}
+                      onClick={() => void downloadBundle()}
+                    >
+                      {evalDownloading
+                        ? isEn
+                          ? `Downloading ${evalPct}%`
+                          : `下载中 ${evalPct}%`
+                        : isEn
+                          ? `Download bundle (~${totalMb} MB)`
+                          : `一键下载（约 ${totalMb} MB）`}
+                    </button>
+                  ) : null}
+                  {evalHasAny ? (
+                    <button
+                      type="button"
+                      className="ofs-chip"
+                      disabled={evalBusy || evalDownloading}
+                      onClick={() => void clearBundle()}
+                    >
+                      {isEn ? 'Clear cache' : '清理缓存'}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            )
+          })()
+        : null}
     </section>
   )
 }

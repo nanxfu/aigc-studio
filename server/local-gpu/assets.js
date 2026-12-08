@@ -86,7 +86,7 @@ export async function prepareAsset(asset, path, {
     ...(Object.keys(authHeaders).length > 0 ? { headers: authHeaders } : {}),
     ...(hfToken ? { headerResolver: (url) => hfAuthHeaderFor(url, hfToken) } : {}),
     ...(fallbackUrls.length > 0 ? { fallbackUrls } : {}),
-    concurrency: asset.bytes >= PARALLEL_THRESHOLD_BYTES ? 4 : 1,
+    concurrency: asset.bytes >= PARALLEL_THRESHOLD_BYTES ? 6 : 1,
     maxBytes: asset.bytes,
     timeoutMs: 4 * 60 * 60 * 1000,
     signal,

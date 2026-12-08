@@ -45,6 +45,7 @@ import { createVastRoutes } from './vast.js'
 import { createVideoRoutes } from './video.js'
 import { createWorkshopRoutes } from './workshop.js'
 import { createWorkspaceRoutes } from './workspace.js'
+import { createFgClipScorer } from '../prompt-engine/fgclip.js'
 
 export function registerAllRoutes({
   ctx,
@@ -132,8 +133,13 @@ export function registerAllRoutes({
     ...createVideoRoutes({ ctx, log }),
     // L1/L2-A/L3 提示词智能：L1 随包词库 0 网络 0 显存；L2-A 由 app 装配层统一托管与卸载。
     ...createTagRoutes({ log, semanticEngine }),
-    // M3 成图归因热力图读取与按需生效度复盘。
-    ...createAttributionRoutes({ ctx, log }),
+    // M3 成图归因热力图读取与按需生效度复盘：白盒 sidecar 之外，
+    // 本地 FG-CLIP2 双塔负责 sd.cpp / 商业 API 成图的黑盒复盘。
+    ...createAttributionRoutes({
+      ctx,
+      log,
+      localScorer: localModels ? createFgClipScorer({ localModels }) : null,
+    }),
     // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览。
     ...createInspirationRoutes({ log, cacheFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspirations.json') : undefined }),
     // 姿势库：代理并按需缓存 ai-pose-gallery-zh 索引、白模缩略图与高清深度图。

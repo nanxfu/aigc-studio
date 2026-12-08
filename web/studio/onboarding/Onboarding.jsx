@@ -1,5 +1,7 @@
 import React from 'react'
 
+import { controlSemanticTags } from '../../api/core.js'
+import { downloadLocalModel } from '../../api/localModels.js'
 import { fetchAppSettings, fetchLlmModels, saveAppSettings } from '../../api/resources.js'
 import {
   appSettingsViewOf,
@@ -49,6 +51,7 @@ export function Onboarding({
   const [selectedPath, setSelectedPath] = React.useState(compute.onboardingProvider || '')
   const [draftPath, setDraftPath] = React.useState(compute.onboardingProvider || '')
   const [computeBusy, setComputeBusy] = React.useState(false)
+  const [preparePromptBundle, setPreparePromptBundle] = React.useState(true)
   const [reducedMotion, setReducedMotion] = React.useState(
     () =>
       typeof window !== 'undefined' &&
@@ -204,6 +207,14 @@ export function Onboarding({
       if (!appSettingsViewOf(result)) {
         setError(result)
         return
+      }
+      // 新手引导完成时默认在后台静默准备提示词智能包（L2-A 语义找词 + FG-CLIP2 复盘），
+      // 走多线程分片下载且生图自动让路，不阻塞首图进入工作台。
+      if (!skipped && preparePromptBundle) {
+        void controlSemanticTags('download').catch(() => {})
+        for (const id of ['fg-clip2-text-int8', 'fg-clip2-vision-int8', 'fg-clip2-tokenizer']) {
+          void downloadLocalModel(id).catch(() => {})
+        }
       }
       onClose?.({ settingsTab })
     } catch {
@@ -534,6 +545,29 @@ export function Onboarding({
                     </div>
                   </li>
                 </ol>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    marginTop: 14,
+                    fontSize: 12,
+                    lineHeight: 1.45,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={preparePromptBundle}
+                    onChange={(e) => setPreparePromptBundle(e.target.checked)}
+                    style={{ marginTop: 2 }}
+                  />
+                  <span>
+                    {t?.lang === 'en'
+                      ? 'Prepare Prompt Intelligence bundle in background (semantic search + post-gen check, yields while generating)'
+                      : '后台静默准备提示词智能包（语义找词 + 成图复盘，生图自动让路）'}
+                  </span>
+                </label>
               </aside>
             ) : null}
           </main>

@@ -12,6 +12,7 @@ import { LIMITS } from '../shared/contract.js'
 
 import { createZip } from './bundle.js'
 import { resolveOutputPath } from './paths.js'
+import { sidecarPathFor } from './prompt-engine/post-eval.js'
 
 const MAX_PATHS = Number(LIMITS.libraryExport?.maxPaths) || 100
 const MAX_BYTES = Number(LIMITS.libraryExport?.maxBytes) || 256 * 1024 * 1024
@@ -48,6 +49,19 @@ export async function exportLibraryZip(ctx, paths, name = 'collection') {
     const data = await readFile(found.absolute).catch(() => null)
     if (!data) continue
     entries.push({ name: found.relative, data })
+
+    // M3 白盒归因 sidecar 与图片同生命周期：导出作品时一并带走，
+    // 否则用户把作品拖到另一台机器后无法复现「悬停词 → 热力图」。
+    const sidecar = await readFile(sidecarPathFor(found.absolute)).catch(() => null)
+    if (sidecar) {
+      entries.push({
+        name: posix.join(
+          posix.dirname(found.relative),
+          `${posix.basename(found.relative).replace(/\.[^.]+$/, '')}.attr.json.gz`,
+        ),
+        data: sidecar,
+      })
+    }
 
     const metaPath = join(dirname(found.absolute), 'meta.json')
     if (seenMeta.has(metaPath)) continue

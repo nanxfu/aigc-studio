@@ -180,6 +180,28 @@ class TestAttributionHooks(unittest.TestCase):
                 upscale_model_id="upscale",
             )
 
+    def test_relative_peak_normalization_preserves_tiny_softmax_peaks(self) -> None:
+        from worker.attribution import serialize_attribution_sidecar
+
+        blank = bytes(GRID_SIZE * GRID_SIZE)
+        gz_bytes = serialize_attribution_sidecar(
+            method="daam",
+            prompt="a, b, c",
+            width=512,
+            height=512,
+            steps_used=4,
+            tokens=[
+                {"text": "a", "from": 0, "to": 1, "peak": 1e-4, "map_bytes": blank},
+                {"text": "b", "from": 3, "to": 4, "peak": 2e-4, "map_bytes": blank},
+                {"text": "c", "from": 6, "to": 7, "peak": 4e-4, "map_bytes": blank},
+            ],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            sidecar_path = write_attribution_sidecar(Path(tmp) / "tiny.png", gz_bytes)
+            loaded = read_attribution_sidecar(sidecar_path)
+            peaks = [item["peak"] for item in loaded["tokens"]]
+            self.assertEqual(peaks, [0.25, 0.5, 1.0])
+
 
 if __name__ == "__main__":
     unittest.main()

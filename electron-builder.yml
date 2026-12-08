@@ -52,6 +52,11 @@ files:
   - node_modules/onnxruntime-web/dist/ort.node.min.js
   - node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs
   - node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm
+  # FG-CLIP 黑盒复盘用到的纯 JS JPEG 解码（商业 API / 导入作品常见 JPEG）。
+  - node_modules/jpeg-js/**
+  # 可选原生 ONNX Runtime：支持空闲时 DirectML/CoreML GPU 加速与多线程 0 显存 CPU 退路。
+  - node_modules/onnxruntime-node/**
+  - node_modules/onnxruntime-common/**
   - licenses/stable-diffusion.cpp-MIT.txt
   - '!**/*.map'
   - '!**/__pycache__/**'

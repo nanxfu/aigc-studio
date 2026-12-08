@@ -12,12 +12,14 @@
 
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 
 import { LOCAL_MODELS, localModelById } from '../shared/local-models.js'
 import { defaultDataDir } from './app-config.js'
 import { writeFileAtomic } from './fs-atomic.js'
+import { resolveAssetDownloadUrls } from './local-gpu/assets.js'
+import { httpStream } from './net-stream.js'
 import { META_DIR, workspaceRoot } from './paths.js'
 
 export const LOCAL_MODEL_NOT_FOUND = 'local_model_not_found'
@@ -192,11 +194,20 @@ export function createLocalModelManager(options = {}) {
     return null
   }
 
+  function resolveModelSource() {
+    const endpoint = String(env?.HF_ENDPOINT || '').trim().toLowerCase()
+    if (endpoint.includes('hf-mirror')) return 'hf-mirror'
+    const cfg = typeof appConfig?.get === 'function' ? appConfig.get() : null
+    if (cfg?.localGpu?.modelSource) return cfg.localGpu.modelSource
+    return 'huggingface'
+  }
+
   async function downloadModel(spec) {
     const existingFlight = flights.get(spec.id)
     if (existingFlight) return existingFlight.promise
 
-    if (!fetchImpl) {
+    const useInjectedFetch = typeof options.fetchImpl === 'function'
+    if (useInjectedFetch && !fetchImpl) {
       throw new Error('Host 没有可用的 fetch，无法下载本机模型')
     }
     const targetPath = primaryPathOf(spec)
@@ -212,28 +223,59 @@ export function createLocalModelManager(options = {}) {
       timer.unref?.()
       try {
         log?.info?.(`local_model_download_start id=${spec.id} bytes=${spec.bytes}`)
-        const response = await fetchImpl(spec.url, {
-          signal: controller.signal,
-          redirect: 'follow',
-          headers: { 'user-agent': 'AIGC-Studio/local-models' },
-        })
-        if (!response || !response.ok) {
-          throw new Error(`${spec.label} 下载失败：HTTP ${response?.status ?? 'unknown'}`)
+        if (!useInjectedFetch) {
+          // 生产路径统一走 `net-stream.js`：>=16 MB 自动开 6 路并发 Range 分片、
+          // 断点续传、停滞重试、HF 官方/镜像自动回退、直写磁盘不吃大内存。
+          const partial = `${targetPath}.part`
+          const partsMeta = `${partial}.parts.json`
+          const { primaryUrl, fallbackUrls } = resolveAssetDownloadUrls(spec.url, resolveModelSource())
+          const receipt = await httpStream(null, primaryUrl, {
+            destPath: partial,
+            resume: true,
+            headers: { 'user-agent': 'AIGC-Studio/local-models' },
+            ...(fallbackUrls.length > 0 ? { fallbackUrls } : {}),
+            concurrency: Number(spec.bytes) >= 16 * 1024 * 1024 ? 6 : 1,
+            maxBytes: Number.isFinite(spec.bytes) && spec.bytes > 0 ? spec.bytes : 2 * 1024 * 1024 * 1024,
+            timeoutMs: downloadTimeoutMs,
+            signal: controller.signal,
+            onProgress: (received) => {
+              state.downloadedBytes = received
+            },
+          })
+          if (Number.isFinite(spec.bytes) && spec.bytes > 0 && receipt.bytes !== spec.bytes) {
+            throw new Error(`${spec.label} 大小不符：expected ${spec.bytes}, got ${receipt.bytes}`)
+          }
+          if (spec.sha256 && receipt.sha256 !== spec.sha256) {
+            await rm(partial, { force: true }).catch(() => {})
+            await rm(partsMeta, { force: true }).catch(() => {})
+            throw new Error(`${spec.label} SHA-256 校验失败：${receipt.sha256}`)
+          }
+          await rename(partial, targetPath)
+          await rm(partsMeta, { force: true }).catch(() => {})
+        } else {
+          const response = await fetchImpl(spec.url, {
+            signal: controller.signal,
+            redirect: 'follow',
+            headers: { 'user-agent': 'AIGC-Studio/local-models' },
+          })
+          if (!response || !response.ok) {
+            throw new Error(`${spec.label} 下载失败：HTTP ${response?.status ?? 'unknown'}`)
+          }
+          const headerLen = Number(response.headers?.get?.('content-length'))
+          if (Number.isFinite(headerLen) && headerLen > 0) state.totalBytes = headerLen
+          const hash = createHash('sha256')
+          const buffer = await readResponseBuffer(response, (received) => {
+            state.downloadedBytes = received
+          }, hash)
+          if (Number.isFinite(spec.bytes) && spec.bytes > 0 && buffer.length !== spec.bytes) {
+            throw new Error(`${spec.label} 大小不符：expected ${spec.bytes}, got ${buffer.length}`)
+          }
+          const digest = hash.digest('hex')
+          if (spec.sha256 && digest !== spec.sha256) {
+            throw new Error(`${spec.label} SHA-256 校验失败：${digest}`)
+          }
+          await writeFileAtomic(targetPath, buffer, { ensureDir: true, cleanStale: true })
         }
-        const headerLen = Number(response.headers?.get?.('content-length'))
-        if (Number.isFinite(headerLen) && headerLen > 0) state.totalBytes = headerLen
-        const hash = createHash('sha256')
-        const buffer = await readResponseBuffer(response, (received) => {
-          state.downloadedBytes = received
-        }, hash)
-        if (Number.isFinite(spec.bytes) && spec.bytes > 0 && buffer.length !== spec.bytes) {
-          throw new Error(`${spec.label} 大小不符：expected ${spec.bytes}, got ${buffer.length}`)
-        }
-        const digest = hash.digest('hex')
-        if (spec.sha256 && digest !== spec.sha256) {
-          throw new Error(`${spec.label} SHA-256 校验失败：${digest}`)
-        }
-        await writeFileAtomic(targetPath, buffer, { ensureDir: true, cleanStale: true })
         const info = await stat(targetPath).catch(() => null)
         if (info?.isFile()) {
           verifiedStatCache.set(targetPath, { size: info.size, mtimeMs: info.mtimeMs, sha256: spec.sha256 })

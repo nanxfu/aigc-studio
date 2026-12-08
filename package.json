@@ -77,12 +77,17 @@
     "check": "node tools/check.mjs"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@earendil-works/pi-agent-core": "^1.6.0",
     "@earendil-works/pi-ai": "^1.6.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@tanstack/react-query": "^5.108.5",
     "@visioncortex/vtracer": "1.0.0-alpha.4",
     "electron-updater": "^6.8.11",
+    "jpeg-js": "^0.4.4",
     "js-yaml": "^4.3.2",
     "onnxruntime-web": "1.22.0",
     "react": "^19.1.1",
@@ -106,5 +111,8 @@
     "typescript": "^5.9.3",
     "vite": "^7.3.6",
     "vitest": "^5.1.2"
+  },
+  "optionalDependencies": {
+    "onnxruntime-node": "^1.31.1"
   }
 }

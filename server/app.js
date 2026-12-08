@@ -22,7 +22,7 @@ import { createLogger } from './log.js'
 import { createRuntimeDeps } from './app-runtime.js'
 import { createLoraRecipeStore } from './local-gpu/lora-recipes.js'
 import { createPoseLibrary } from './poses.js'
-import { createSemanticEngine } from './prompt-engine/semantic.js'
+import { createSemanticEngine, registerDefaultSemanticEngine } from './prompt-engine/semantic.js'
 import { registerAllRoutes } from './routes/all.js'
 import { registerRoutes } from './route-kit.js'
 import { registerTools } from './tools.js'
@@ -52,7 +52,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     trackTelemetry, traces, updateChecker, updateOwner, workspaceManager, workspaceSwitcher, llm,
   } = deps
 
-  const semanticEngine = createSemanticEngine({
+  const semanticEngineOptions = {
     dataDir: appConfig?.root ? join(appConfig.root, 'cache') : undefined,
     mirrorBase: () => {
       const envMirror = process.env.HF_ENDPOINT
@@ -67,7 +67,12 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
       if (stats && (stats.running || stats.pending > 0)) return 'job_running'
       return false
     },
-  })
+  }
+  // 生产默认档按本机内存自动选择；`createSemanticEngine` 内部会读取上次
+  // 用户手动切换后持久化的 `active-profile.json`，这里只提供装配依赖。
+  const semanticEngine = createSemanticEngine(semanticEngineOptions)
+  // 让 `getSemanticEngine()` / 设置页切换共用同一套数据目录与让路回调。
+  registerDefaultSemanticEngine(semanticEngine, semanticEngineOptions)
 
   const routes = registerAllRoutes({
     ctx, config, appConfig, appVersion, eventBus, workspaceDbManager, workspaceManager, workspaceSwitcher, llm,

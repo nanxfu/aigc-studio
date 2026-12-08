@@ -303,13 +303,15 @@ export function fetchTagStatus() {
 }
 
 export function controlSemanticTags(
-  action: 'download' | 'pause' | 'resume' | 'status' | 'clear' | 'select' = 'status',
+  action: 'download' | 'pause' | 'resume' | 'status' | 'clear' | 'select' | 'gpu' = 'status',
   profile?: string,
+  enabled?: boolean,
 ) {
   const path = optionalRoutePath('tagsSemantic')
   if (!path) return missingRoute('tagsSemantic')
   const body: Record<string, unknown> = { action }
   if (typeof profile === 'string' && profile) body.profile = profile
+  if (typeof enabled === 'boolean') body.enabled = enabled
   return request(path, { method: 'POST', body: JSON.stringify(body) })
 }
 

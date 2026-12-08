@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "profile": "qwen3-embedding-0.6b",
+  "dims": 768,
+  "width": 256,
+  "temperature": 0.9,
+  "threshold": 0.72,
+  "trainSamples": 2062,
+  "valSamples": 365,
+  "auroc": 0.9283,
+  "eceRaw": 0.0435,
+  "eceCalibrated": 0.0408,
+  "danbooruFprAt072": 0.3514,
+  "sources": [
+    "BaiqiL/GenAI-Bench(2427)"
+  ]
+}

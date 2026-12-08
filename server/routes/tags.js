@@ -184,6 +184,12 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
         if (action === 'select') {
           const profileId = typeof body?.profile === 'string' ? body.profile.trim() : ''
           if (deps.semanticEngine) {
+            // 测试引擎 / 显式注入引擎走实例级切换，不能悄悄退回默认单例。
+            const switched = await deps.semanticEngine.setProfile?.(profileId)
+            if (switched === false) {
+              sendJson(res, 400, { ok: false, error: 'unknown_profile' })
+              return
+            }
             sendJson(res, 200, { ok: true, semantic: engine.status() })
             return
           }
@@ -193,6 +199,8 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
             return
           }
           engine = switched
+        } else if (action === 'gpu') {
+          await engine.setGpuAccel?.(Boolean(body?.enabled))
         } else if (action === 'download') {
           void engine.startBackgroundDownload().catch(() => {})
         } else if (action === 'pause') {

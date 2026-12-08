@@ -95,6 +95,28 @@ def downsample_to_64x64_uint8(grid: Any, size: int = GRID_SIZE) -> bytes:
     return bytes(max(0, min(255, int(round((val - lo) * scale)))) for val in sampled)
 
 
+def attention_map_peak(grid: Any) -> float:
+    """把原始 cross-attention 图映射到 `[0, 1]` 的可比较响应分。
+
+    注意力概率经过 softmax，单 token 在典型 SDXL 分辨率下的峰值只有
+    `1e-3` 量级；如果直接把这个数写进 sidecar 的 `peak`，后端用 0.25 / 0.5
+    做阈值判定时会把所有从句都判成“低响应”。
+
+    这里用同一张图内各词/短语的峰值做相对归一化（`peak / max_peak`），
+    既保留“哪个词激活更强”的信息，又让阈值在真实数据上可解释。
+    """
+    values = []
+    if hasattr(grid, "detach"):
+        tensor = grid.detach().float()
+        if tensor.numel() > 0:
+            values = [float(tensor.max().item())]
+    else:
+        for row in grid or []:
+            for val in row or []:
+                values.append(float(val))
+    return max(values, default=0.0)
+
+
 def extract_prompt_spans(prompt: str) -> list[dict[str, Any]]:
     """按逗号/短语切分提示词并记录 UTF-16 字符起止偏移，供白盒热力图与编辑器 1:1 映射。"""
     text = str(prompt or "")
@@ -141,15 +163,25 @@ def serialize_attribution_sidecar(
             map_b64 = item["map"]
         else:
             continue
+        peak = float(item.get("peak", 0.0))
         encoded_tokens.append(
             {
                 "text": str(item.get("text", "")),
                 "from": int(item.get("from", 0)),
                 "to": int(item.get("to", 0)),
-                "peak": round(float(item.get("peak", 0.0)), 4),
+                "peak": peak,
                 "map": map_b64,
             }
         )
+    # 相对响应归一化：先在未舍入的原始浮点上求 max_peak 并除法，最后再保留 4 位小数，
+    # 防止 SDXL cross-attention 1e-4 量级的峰值被提前 round(..., 4) 截断为 0。
+    max_peak = max((item["peak"] for item in encoded_tokens), default=0.0)
+    if max_peak > 1e-8:
+        for item in encoded_tokens:
+            item["peak"] = round(item["peak"] / max_peak, 4)
+    else:
+        for item in encoded_tokens:
+            item["peak"] = round(item["peak"], 4)
     payload = {
         "v": SIDECAR_VERSION,
         "method": method,

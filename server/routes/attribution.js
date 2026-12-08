@@ -29,10 +29,19 @@ export function createAttributionRoutes({ ctx, log, modelsDir, localScorer } = {
           return
         }
         const sidecar = await readAttributionSidecar(found.absolute)
+        // `createFgClipScorer()` 总是返回函数；必须询问 `isAvailable()` 才能反映
+        // 1.5 GB 权重是否真的已下载就绪，否则前端会误以为黑盒复盘随时可用。
+        const localScorerAvailable =
+          typeof localScorer?.isAvailable === 'function'
+            ? Boolean(await localScorer.isAvailable().catch(() => false))
+            : typeof localScorer === 'function'
         sendJson(res, 200, {
           ok: true,
           available: Boolean(sidecar),
           attribution: sidecar,
+          // 前端用这个字段决定「白盒热力图」与「黑盒复盘」两种能力的引导文案；
+          // 只报布尔，不暴露模型路径。
+          localScorerAvailable,
         })
       },
     },

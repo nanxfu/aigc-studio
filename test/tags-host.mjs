@@ -6,7 +6,7 @@
 // 运行：node test/tags-host.mjs
 
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -529,6 +529,21 @@ test('POST /api/tags/semantic controls download, auto-resume, clear, and rejects
     assert.equal(cleared.status, 200)
     assert.equal(cleared.body.semantic.state, 'idle')
     assert.equal(cleared.body.semantic.hasLocalAssets, false)
+
+    // 生产装配走注入引擎时，`select` 必须真正切换该实例，不能悄悄忽略。
+    const selected = await json(host.origin, ROUTES.tagsSemantic.path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'select', profile: 'multilingual-e5-small' }),
+    })
+    assert.equal(selected.status, 200)
+    assert.equal(selected.body.semantic.profile, 'multilingual-e5-small')
+    const unknown = await json(host.origin, ROUTES.tagsSemantic.path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'select', profile: 'no-such-profile' }),
+    })
+    assert.equal(unknown.status, 400)
   } finally {
     await engine.dispose()
     await closeServer(host.server)
@@ -639,6 +654,15 @@ test('M3 post-eval cross-attribution root causes and channel-1 clause_miss annot
   assert.equal(evaluated.annotations.length, 2)
   assert.equal(evaluated.annotations[0].kind, 'clause_miss')
   assert.equal(evaluated.annotations[1].fix?.label, '提权 +0.15')
+
+  // 打分器不可用（模型未下载 / 图片解码失败）时必须回退到白盒，
+  // 不能被当成 0.5 分把真实漏画盖掉。
+  const fallback = await evaluatePostGeneration({
+    imagePath: imgPath,
+    prompt: 'red dress, blue hat, golden necklace',
+    localScorer: async () => null,
+  })
+  assert.equal(fallback.mode, 'whitebox_only')
 })
 
 test('M4 pre-generation risk predictor gates danbooru, enforces >=0.72 threshold, and merges into analyzeTagPrompt', async () => {
@@ -669,6 +693,121 @@ test('M4 pre-generation risk predictor gates danbooru, enforces >=0.72 threshold
   assert.equal(riskAnns.length, 1)
   assert.ok(riskAnns[0].title.includes('seven glass spheres'))
   assert.equal(analyzed.telemetry.engineStatus.prePredictorReady, true)
+})
+
+test('M4 production predictor runs the real ONNX head on L2-A sentence vectors', async () => {
+  const { createRiskPredictor } = await import('../server/prompt-engine/risk-predictor.js')
+  const { createSemanticEngine } = await import('../server/prompt-engine/semantic.js')
+  // 768 维确定性替身：只验证「生产分支 = 编码器 → ONNX 头」的形状与阈值，
+  // 不依赖下载 752 MB Qwen3 权重；真实编码器路径由 semantic.js 自己的测试覆盖。
+  const engine = createSemanticEngine({
+    dataDir: await mkdtemp(join(tmpdir(), 'aigc-m4-prod-')),
+    profile: 'qwen3-embedding-0.6b',
+    // 确定性、非均匀的 768 维替身：生产分支会先 L2 归一化再喂给 ONNX 头。
+    embedder: async (text) =>
+      Float32Array.from({ length: 768 }, (_, i) => Math.sin(i + String(text).length)),
+  })
+  const predictor = createRiskPredictor({ semanticEngine: engine })
+  try {
+    assert.equal(await predictor.ensureLoaded(), true)
+    const text = 'a portrait of a woman, holding seven glass spheres'
+    const annotations = await predictor.predict({
+      text,
+      style: 'natural',
+      family: 'FLUX',
+    })
+    assert.ok(Array.isArray(annotations) && annotations.length > 0)
+    for (const item of annotations) {
+      assert.equal(item.kind, 'risk')
+      assert.equal(item.source, 'pre_predict')
+      assert.ok(item.detail.includes('%'))
+      assert.ok(item.from >= 0 && item.to <= text.length)
+    }
+  } finally {
+    await predictor.dispose()
+    await engine.dispose()
+  }
+})
+
+test('FG-CLIP2 tokenizer matches the official tokenizers output (SentencePiece-BPE + EOS only)', async () => {
+  const { loadTokenizerFromJson } = await import('../server/prompt-engine/semantic.js')
+  const raw = await readFile('.tmp/fg-clip-tokenizer.json', 'utf8').catch(() => null)
+  if (!raw) {
+    // `.tmp` 是本地开发产物；CI 没有这份 34 MB tokenizer 时跳过，而不是联网下载。
+    console.log('SKIP FG-CLIP tokenizer fixture missing (.tmp/fg-clip-tokenizer.json)')
+    return
+  }
+  const tokenizer = loadTokenizerFromJson(JSON.parse(raw))
+  // 官方 tokenizers 的输出（见 test 注释）：无 BOS，只有 EOS；空格 → `▁`。
+  assert.deepEqual(tokenizer.encode('a red cat', 64).inputIds.slice(0, 4), [235250, 3118, 4401, 1])
+  assert.deepEqual(
+    tokenizer.encode('seven glass spheres', 64).inputIds.slice(0, 6),
+    [31033, 5570, 61549, 1],
+  )
+})
+
+test('Qwen3 tokenizer unwraps Sequence(post_processor) and matches the official tokenizers output', async () => {
+  const { loadTokenizerFromJson } = await import('../server/prompt-engine/semantic.js')
+  const raw = await readFile('.tmp/qwen3-tokenizer.json', 'utf8').catch(() => null)
+  if (!raw) {
+    console.log('SKIP Qwen3 tokenizer fixture missing (.tmp/qwen3-tokenizer.json)')
+    return
+  }
+  const tokenizer = loadTokenizerFromJson(JSON.parse(raw))
+  // 官方 tokenizers：只有 EOS（`<|endoftext|>` = 151643），没有 BOS。
+  // Qwen 词表虽然也登记了 `<s>` / `</s>`，但它们不属于这个模板。
+  assert.deepEqual(tokenizer.encode('a red cat', 128).inputIds, [64, 2518, 8251, 151643])
+})
+
+test('EmbeddingGemma / e5 tokenizers match the official tokenizers output', async () => {
+  const { loadTokenizerFromJson } = await import('../server/prompt-engine/semantic.js')
+  const cases = [
+    { file: '.tmp/gemma-tokenizer.json', limit: 64, expect: [2, 236746, 2604, 5866, 1], cjk: [2, 122365, 237556, 237463, 241168, 1] },
+    { file: '.tmp/e5-tokenizer.json', limit: 128, expect: [0, 10, 4842, 7515, 2], cjk: [0, 6, 96398, 1553, 1634, 103104, 2] },
+  ]
+  for (const item of cases) {
+    const raw = await readFile(item.file, 'utf8').catch(() => null)
+    if (!raw) {
+      console.log(`SKIP tokenizer fixture missing (${item.file})`)
+      continue
+    }
+    const tokenizer = loadTokenizerFromJson(JSON.parse(raw))
+    assert.deepEqual(tokenizer.encode('a red cat', item.limit).inputIds, item.expect, item.file)
+    assert.deepEqual(tokenizer.encode('校园水手裙', item.limit).inputIds, item.cjk, item.file)
+  }
+})
+
+test('tokenizer resolves post_processor whether TemplateProcessing is top-level or nested in Sequence', async () => {
+  const { loadTokenizerFromJson } = await import('../server/prompt-engine/semantic.js')
+  const vocab = { '<s>': 1, '<eos>': 2, '<unk>': 0, a: 10, b: 11, '▁a': 12 }
+  const merges = [['▁', 'a'], ['▁', 'b']]
+  const base = {
+    normalizer: { type: 'Replace', pattern: { String: ' ' }, content: '▁' },
+    model: { type: 'BPE', vocab, merges },
+    added_tokens: [
+      { id: 1, content: '<s>', special: true },
+      { id: 2, content: '<eos>', special: true },
+    ],
+  }
+  const template = {
+    type: 'TemplateProcessing',
+    single: [
+      { Sequence: { id: 'A', type_id: 0 } },
+      { SpecialToken: { id: '<eos>', type_id: 0 } },
+    ],
+    special_tokens: { '<eos>': { id: '<eos>', ids: [2], tokens: ['<eos>'] } },
+  }
+  // 顶层模板：只有 EOS（句首 token 不带 `▁`，词间空格才替换成 `▁`）。
+  vocab.b = 11
+  vocab['▁b'] = 13
+  const flat = loadTokenizerFromJson({ ...base, post_processor: template })
+  assert.deepEqual(flat.encode('a b', 16).inputIds, [10, 13, 2])
+  // 嵌套在 Sequence 里：必须同样只有 EOS，不能回退成「词表有 <s> 就加 BOS」。
+  const nested = loadTokenizerFromJson({
+    ...base,
+    post_processor: { type: 'Sequence', processors: [{ type: 'ByteLevel' }, template] },
+  })
+  assert.deepEqual(nested.encode('a b', 16).inputIds, [10, 13, 2])
 })
 
 test('M3 output sidecar lifecycle: saveJobOutput writes .attr.json.gz and library-delete cleans it up', async () => {
@@ -789,5 +928,288 @@ test('GET /api/tags/search resolves multi-window candidates in one request with 
     assert.equal(semanticCalls, 1)
   } finally {
     await closeServer(host.server)
+  }
+})
+
+test('M4 risk predictor rejects same-dim mismatched L2-A profile (embeddinggemma-2 vs qwen3)', async () => {
+  const { createRiskPredictor } = await import('../server/prompt-engine/risk-predictor.js')
+  const { createSemanticEngine } = await import('../server/prompt-engine/semantic.js')
+  const engine = createSemanticEngine({
+    dataDir: await mkdtemp(join(tmpdir(), 'aigc-m4-mismatch-')),
+    profile: 'embeddinggemma-2',
+    embedder: async () => Float32Array.from({ length: 768 }, (_, i) => Math.cos(i)),
+  })
+  const predictor = createRiskPredictor({ semanticEngine: engine })
+  try {
+    // 随包风险头是 qwen3-embedding-0.6b（768 维）；embeddinggemma-2 也是 768 维但向量空间不同。
+    assert.equal(predictor.status().profile, 'qwen3-embedding-0.6b')
+    assert.equal(predictor.status().dims, 768)
+    assert.equal(await predictor.ensureLoaded(), true)
+    assert.equal(predictor.status().ready, false)
+    const out = await predictor.predict({
+      text: 'a portrait of a woman, holding seven glass spheres',
+      style: 'natural',
+      family: 'FLUX',
+    })
+    assert.deepEqual(out, [])
+  } finally {
+    await predictor.dispose()
+    await engine.dispose()
+  }
+})
+
+test('FG-CLIP2 scorer time-slices vision/text sessions and attribution route reflects real availability', async () => {
+  const { createFgClipScorer, FGCLIP_TEXT_MODEL, FGCLIP_VISION_MODEL, FGCLIP_TOKENIZER } =
+    await import('../server/prompt-engine/fgclip.js')
+  const { createAttributionRoutes } = await import('../server/routes/attribution.js')
+
+  const dir = await mkdtemp(join(tmpdir(), 'aigc-fgclip-slice-'))
+  const textPath = join(dir, 'text.onnx')
+  const visionPath = join(dir, 'vision.onnx')
+  const tokPath = join(dir, 'tokenizer.json')
+  const outputsDir = join(dir, 'outputs')
+  await mkdir(outputsDir, { recursive: true })
+  const imgPath = join(outputsDir, 'shot.png')
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=',
+    'base64',
+  )
+  await writeFile(textPath, Buffer.from('fake-text'))
+  await writeFile(visionPath, Buffer.from('fake-vision'))
+  await writeFile(
+    tokPath,
+    JSON.stringify({
+      model: { type: 'BPE', vocab: { '<eos>': 1, '<unk>': 0, red: 2, '▁cat': 3 }, merges: [['▁', 'c'], ['▁c', 'at']] },
+      normalizer: { type: 'Replace', pattern: { String: ' ' }, content: '▁' },
+      post_processor: {
+        type: 'TemplateProcessing',
+        single: [{ Sequence: { id: 'A', type_id: 0 } }, { SpecialToken: { id: '<eos>', type_id: 0 } }],
+        special_tokens: { '<eos>': { id: '<eos>', ids: [1], tokens: ['<eos>'] } },
+      },
+    }),
+    'utf8',
+  )
+  await writeFile(imgPath, pngBytes)
+
+  let readyFlag = false
+  const localModels = {
+    async listModels() {
+      const status = readyFlag ? 'ready' : 'not_installed'
+      return {
+        dir,
+        models: [
+          { id: FGCLIP_TEXT_MODEL, path: textPath, status },
+          { id: FGCLIP_VISION_MODEL, path: visionPath, status },
+          { id: FGCLIP_TOKENIZER, path: tokPath, status },
+        ],
+      }
+    },
+  }
+
+  let liveSessions = 0
+  let maxConcurrentSessions = 0
+  const events = []
+  const fakeOrt = {
+    Tensor: class FakeTensor {
+      constructor(type, data, dims) {
+        this.type = type
+        this.data = data
+        this.dims = dims
+      }
+    },
+  }
+  const scorer = createFgClipScorer({
+    localModels,
+    loadRuntime: async () => fakeOrt,
+    createSession: async (_bytes, _ort, tower) => {
+      liveSessions += 1
+      maxConcurrentSessions = Math.max(maxConcurrentSessions, liveSessions)
+      events.push(`load:${tower}`)
+      return {
+        async run() {
+          const data = new Float32Array(768).fill(1)
+          return { embedding: { data } }
+        },
+        async release() {
+          liveSessions -= 1
+          events.push(`release:${tower}`)
+        },
+      }
+    },
+  })
+
+  try {
+    // 模型未下载时 isAvailable 为 false，路由也必须返回 localScorerAvailable: false
+    assert.equal(await scorer.isAvailable(), false)
+    const ctx = {
+      get(key) {
+        return key === 'workingDirectory' ? { defaultDirectory: dir } : null
+      },
+    }
+    const host = await startHost(createAttributionRoutes({ ctx, log: noopLog, localScorer: scorer }))
+    try {
+      const resBefore = await json(host.origin, `${ROUTES.outputAttribution.path}?path=outputs/shot.png`)
+      assert.equal(resBefore.status, 200)
+      assert.equal(resBefore.body.localScorerAvailable, false)
+
+      readyFlag = true
+      assert.equal(await scorer.isAvailable(), true)
+      const resAfter = await json(host.origin, `${ROUTES.outputAttribution.path}?path=outputs/shot.png`)
+      assert.equal(resAfter.status, 200)
+      assert.equal(resAfter.body.localScorerAvailable, true)
+    } finally {
+      await closeServer(host.server)
+    }
+
+    // 分时推理：先加载视觉塔，切到文本塔前必须先释放视觉塔，同时驻留数永不超过 1。
+    const scores = await scorer({
+      imagePath: imgPath,
+      prompt: 'red cat',
+      clauses: [{ text: 'red cat' }, { text: 'red' }],
+    })
+    assert.equal(scores?.length, 2)
+    assert.equal(maxConcurrentSessions, 1)
+    assert.deepEqual(events.slice(0, 3), ['load:vision', 'release:vision', 'load:text'])
+  } finally {
+    await scorer.dispose()
+  }
+})
+
+test('L2-A startBackgroundDownload loads session before vector build and setProfile updates paths', async () => {
+  const { createSemanticEngine } = await import('../server/prompt-engine/semantic.js')
+  const dataDir = await mkdtemp(join(tmpdir(), 'aigc-l2a-build-'))
+  let runCount = 0
+  let shouldPause = false
+  const fakeOrt = {
+    Tensor: class FakeTensor {
+      constructor(type, data, dims) {
+        this.type = type
+        this.data = data
+        this.dims = dims
+      }
+    },
+  }
+  const fakeTokenizer = JSON.stringify({
+    model: { type: 'Unigram', vocab: [['<s>', 0], ['</s>', 0], ['<unk>', 0], ['▁a', -1]], unk_id: 2 },
+  })
+  const engine = createSemanticEngine({
+    dataDir,
+    profile: 'multilingual-e5-small',
+    autoResumeMs: 0,
+    shouldYield: () => (shouldPause ? 'job_running' : false),
+    fetchImpl: async (url) => ({
+      ok: true,
+      status: 200,
+      headers: new Map(),
+      arrayBuffer: async () => Buffer.from(String(url).includes('tokenizer') ? fakeTokenizer : 'fake-onnx'),
+    }),
+    loadRuntime: async () => fakeOrt,
+    createSession: async () => ({
+      inputNames: ['input_ids', 'attention_mask'],
+      async run() {
+        runCount += 1
+        // 跑完第一批（16 条）后触发让路暂停，验证 startBackgroundDownload 确实先加载了会话并进入了建库循环。
+        if (runCount >= 16) shouldPause = true
+        return { sentence_embedding: { data: new Float32Array(384).fill(0.1) } }
+      },
+      async release() {},
+    }),
+  })
+  try {
+    const firstPath = engine.paths.dir
+    const status = await engine.startBackgroundDownload()
+    assert.equal(runCount, 16)
+    assert.equal(status.state, 'paused')
+    assert.equal(status.vectorBuild?.nextRow, 16)
+
+    // setProfile 切换档位后，engine.paths 必须同步指向新 profile 目录。
+    const switched = await engine.setProfile('embeddinggemma-2')
+    assert.equal(switched, true)
+    assert.notEqual(engine.paths.dir, firstPath)
+    assert.ok(engine.paths.dir.endsWith('embeddinggemma-2'))
+  } finally {
+    await engine.dispose()
+  }
+})
+
+test('L2-A GPU acceleration toggles via route, persists, and falls back to 0-VRAM CPU when generating', async () => {
+  const { createSemanticEngine } = await import('../server/prompt-engine/semantic.js')
+  const dataDir = await mkdtemp(join(tmpdir(), 'aigc-l2a-gpu-'))
+  let generating = false
+  const createdWith = []
+  let released = 0
+  const fakeOrt = {
+    Tensor: class FakeTensor {
+      constructor(type, data, dims) {
+        this.type = type
+        this.data = data
+        this.dims = dims
+      }
+    },
+  }
+  const fakeTokenizer = JSON.stringify({
+    model: { type: 'Unigram', vocab: [['<s>', 0], ['</s>', 0], ['<unk>', 0], ['▁muscle', -1]], unk_id: 2 },
+  })
+  const engine = createSemanticEngine({
+    dataDir,
+    profile: 'multilingual-e5-small',
+    shouldYield: () => (generating ? 'job_running' : false),
+    loadRuntime: async () => fakeOrt,
+    createSession: async (_bytes, _ort, meta) => {
+      createdWith.push(Boolean(meta?.preferGpu))
+      return {
+        inputNames: ['input_ids', 'attention_mask'],
+        async run() {
+          return { sentence_embedding: { data: new Float32Array(384).fill(0.2) } }
+        },
+        async release() {
+          released += 1
+        },
+      }
+    },
+  })
+  await mkdir(engine.paths.dir, { recursive: true })
+  await writeFile(engine.paths.tokenizer, fakeTokenizer, 'utf8')
+  await writeFile(engine.paths.model, Buffer.from('fake-onnx'))
+
+  const host = await startHost(createTagRoutes({ log: noopLog, modelsDir, semanticEngine: engine }))
+  try {
+    // 默认关闭 GPU 加速 → 0 显存 CPU
+    assert.equal(engine.status().gpuAccel, false)
+    await engine.embedText('muscle', { cache: false })
+    assert.deepEqual(createdWith, [false])
+
+    // 通过设置页路由开启空闲 GPU 加速
+    const onRes = await json(host.origin, ROUTES.tagsSemantic.path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'gpu', enabled: true }),
+    })
+    assert.equal(onRes.status, 200)
+    assert.equal(onRes.body.semantic.gpuAccel, true)
+    assert.equal(onRes.body.semantic.activeBackend, 'gpu')
+    assert.deepEqual(createdWith, [false, true])
+    assert.equal(released, 1)
+
+    // 本机开始生图 → 自动释放 GPU 会话退回 0 显存 CPU
+    generating = true
+    await engine.embedText('muscle', { cache: false })
+    assert.equal(engine.status().activeBackend, 'native-cpu')
+    assert.deepEqual(createdWith, [false, true, false])
+    assert.equal(released, 2)
+
+    // 生图结束回到空闲 → 自动升回 GPU
+    generating = false
+    await engine.embedText('muscle', { cache: false })
+    assert.equal(engine.status().activeBackend, 'gpu')
+    assert.deepEqual(createdWith, [false, true, false, true])
+
+    // 重建实例应从 active-profile.json 继承 gpuAccel: true
+    const reloaded = createSemanticEngine({ dataDir })
+    assert.equal(reloaded.status().gpuAccel, true)
+    await reloaded.dispose()
+  } finally {
+    await closeServer(host.server)
+    await engine.dispose()
   }
 })

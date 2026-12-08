@@ -190,21 +190,32 @@ export async function evaluatePostGeneration({
   let mode = 'unconfigured'
   let scoredClauses = []
 
+  // 黑盒分是「是否漏画」的主判据；白盒 sidecar 用于根因交叉（§3.3）。
+  // FG-CLIP 未下载时打分器会立即返回 null（不加载 1.5 GB 权重），
+  // 此时才回退到纯白盒复盘。
   if (typeof localScorer === 'function' && clauses.length > 0) {
-    mode = 'local_scorer'
-    const scores = await localScorer({ imagePath, prompt: text, clauses })
-    scoredClauses = clauses.map((c, idx) => ({
-      ...c,
-      score: Math.min(1, Math.max(0, Number(scores?.[idx] ?? 0.5))),
-    }))
-  } else if (sidecar && Array.isArray(sidecar.tokens) && clauses.length > 0) {
+    // 本地打分器可能因模型未下载 / 图片解码失败返回 null；此时必须回退到白盒，
+    // 不能把“不可用”当成 0.5 分，否则会把真实漏画全部盖掉。
+    const scores = await localScorer({ imagePath, prompt: text, clauses }).catch(() => null)
+    if (Array.isArray(scores) && scores.length === clauses.length) {
+      mode = 'local_scorer'
+      scoredClauses = clauses.map((c, idx) => ({
+        ...c,
+        score: Math.min(1, Math.max(0, Number(scores[idx]))),
+      }))
+    }
+  }
+
+  if (mode === 'unconfigured' && sidecar && Array.isArray(sidecar.tokens) && clauses.length > 0) {
     mode = 'whitebox_only'
     scoredClauses = clauses.map((c) => {
       const hit = sidecar.tokens.find((t) => t && t.from <= c.to && t.to >= c.from)
       const score = hit && Number.isFinite(Number(hit.peak)) ? Math.min(1, Math.max(0, Number(hit.peak))) : 0.5
       return { ...c, score }
     })
-  } else {
+  }
+
+  if (mode === 'unconfigured') {
     return {
       mode: 'unconfigured',
       guidance: true,

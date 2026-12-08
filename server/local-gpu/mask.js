@@ -372,4 +372,79 @@ export function normalizeMaskImage(maskBuffer, target) {
   return { ok: true, buffer: encodeGrayPng(gray, width, height), resized: true }
 }
 
-export const __test = { decodePng, decodeGrayPng, pngHeaderOf, jpegSizeOf, resizeGrayNearest, resizeRgbBox }
+/**
+ * 解码 8 位非隔行 PNG 为交错 RGB（供本机视觉 / 提示词复盘使用）。
+ *
+ * 与 `resizePngPreview` 的差异：这里返回原尺寸像素，不重新编码 PNG，
+ * 让调用方自己做中心裁剪 / 归一化；JPEG 不在支持范围（复盘输入固定是 Host 产物 PNG）。
+ */
+export function decodePngRgb(buffer) {
+  const decoded = decodePng(buffer, '图片')
+  if (!decoded.ok) return decoded
+  const { width, height, channels, pixels } = decoded
+  if (channels === 3) return { ok: true, width, height, rgb: pixels }
+  const rgb = Buffer.alloc(width * height * 3)
+  if (channels === 1 || channels === 2) {
+    for (let i = 0; i < width * height; i += 1) {
+      const v = pixels[i * channels]
+      rgb[i * 3] = v
+      rgb[i * 3 + 1] = v
+      rgb[i * 3 + 2] = v
+    }
+  } else {
+    for (let i = 0; i < width * height; i += 1) {
+      const o = i * channels
+      rgb[i * 3] = pixels[o]
+      rgb[i * 3 + 1] = pixels[o + 1]
+      rgb[i * 3 + 2] = pixels[o + 2]
+    }
+  }
+  return { ok: true, width, height, rgb }
+}
+
+/**
+ * JPEG → 交错 RGB（商业生图 API 常见输出）。
+ *
+ * 采用纯 JS 的 `jpeg-js`，不引入原生二进制 / Electron 依赖；
+ * 失败时返回 `{ ok:false, message }`，由调用方退回“无黑盒复盘”。
+ */
+export async function decodeJpegRgb(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return { ok: false, message: '图片为空' }
+  try {
+    const { decode } = await import('jpeg-js')
+    const decoded = decode(buffer, { useTArray: true, formatAsRGBA: true })
+    if (!decoded?.width || !decoded?.height || !decoded?.data) {
+      return { ok: false, message: 'JPEG 解码结果不完整' }
+    }
+    const pixels = decoded.data
+    const rgb = Buffer.alloc(decoded.width * decoded.height * 3)
+    for (let i = 0; i < decoded.width * decoded.height; i += 1) {
+      rgb[i * 3] = pixels[i * 4]
+      rgb[i * 3 + 1] = pixels[i * 4 + 1]
+      rgb[i * 3 + 2] = pixels[i * 4 + 2]
+    }
+    return { ok: true, width: decoded.width, height: decoded.height, rgb }
+  } catch (error) {
+    return { ok: false, message: `JPEG 解码失败：${error?.message ?? error}` }
+  }
+}
+
+/** 按魔数选择 PNG / JPEG 解码器；返回统一 `{ ok, width, height, rgb }`。 */
+export async function decodeImageRgb(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return { ok: false, message: '图片为空' }
+  if (isPng(buffer)) return decodePngRgb(buffer)
+  if (isJpeg(buffer)) return decodeJpegRgb(buffer)
+  return { ok: false, message: '只支持 PNG / JPEG' }
+}
+
+export const __test = {
+  decodePng,
+  decodeGrayPng,
+  decodeImageRgb,
+  decodeJpegRgb,
+  decodePngRgb,
+  pngHeaderOf,
+  jpegSizeOf,
+  resizeGrayNearest,
+  resizeRgbBox,
+}

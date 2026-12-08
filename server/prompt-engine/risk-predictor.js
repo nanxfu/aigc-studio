@@ -10,7 +10,7 @@
  *  - 未下载风险头资产时静默降级（`ready: false`），零开销、不阻塞生图。
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,14 +18,14 @@ import { fileURLToPath } from 'node:url'
 import { normalizePromptAnnotations } from '../../shared/prompt-protocol.js'
 import { createLogger } from '../log.js'
 import { splitPromptClauses } from './post-eval.js'
-import { loadOrtWasmRuntime } from './semantic.js'
+import { getSemanticEngine, loadOrtWasmRuntime } from './semantic.js'
 
 const log = createLogger({ scope: 'prompt-risk' })
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 
 export const DEFAULT_RISK_THRESHOLD = 0.72
 
-const FAMILY_ID = Object.freeze({
+export const FAMILY_ID = Object.freeze({
   sdxl: 0,
   flux: 1,
   qwen: 2,
@@ -54,6 +54,7 @@ export function familyIndexOf(family, style = '') {
  * @param {{
  *   dataDir?: string,
  *   threshold?: number,
+ *   semanticEngine?: object,
  *   runner?: (input: { text: string, clauses: Array<{text: string, from: number, to: number}>, familyId: number }) => Promise<Array<{ logit?: number, prob?: number, meaningless?: number }>>,
  * }} [options]
  */
@@ -61,18 +62,60 @@ export function createRiskPredictor(options = {}) {
   const baseDir = options.dataDir
     ? join(options.dataDir, 'prompt-engine', 'm4')
     : join(process.env.AIGC_STUDIO_DATA_DIR || join(ROOT, '.cache'), 'prompt-engine', 'm4')
+  // 随包分发的默认风险头（0.77 MB）；用户缓存目录里存在更高优先级产物时覆盖它。
+  const bundledDir = join(ROOT, 'server', 'assets', 'prompt-engine', 'm4')
+  const resolveAsset = (name) => {
+    const cached = join(baseDir, name)
+    return existsSync(cached) ? cached : join(bundledDir, name)
+  }
   const paths = {
     dir: baseDir,
-    model: join(baseDir, 'prompt-risk-head.onnx'),
-    meta: join(baseDir, 'prompt-risk-head.meta.json'),
+    model: resolveAsset('prompt-risk-head.onnx'),
+    meta: resolveAsset('prompt-risk-head.meta.json'),
   }
   const threshold = Number.isFinite(Number(options.threshold))
     ? Number(options.threshold)
     : DEFAULT_RISK_THRESHOLD
 
   let session = null
-  let meta = null
+  let meta = (() => {
+    try {
+      return existsSync(paths.meta) ? JSON.parse(readFileSync(paths.meta, 'utf8')) : null
+    } catch {
+      return null
+    }
+  })()
   let loadFlight = null
+  let inferenceTail = Promise.resolve()
+  const semanticEngine = options.semanticEngine ?? null
+
+  async function exclusive(task) {
+    const previous = inferenceTail
+    let release
+    inferenceTail = new Promise((resolve) => {
+      release = resolve
+    })
+    await previous.catch(() => {})
+    try {
+      return await task()
+    } finally {
+      release()
+    }
+  }
+
+  function semanticOf() {
+    return semanticEngine || getSemanticEngine()
+  }
+
+  function isProfileCompatible(engine) {
+    const modelProfile = typeof meta?.profile === 'string' ? meta.profile.trim() : ''
+    const engineProfile = typeof engine?.status?.().profile === 'string' ? engine.status().profile.trim() : ''
+    if (modelProfile && engineProfile && modelProfile !== engineProfile) return false
+    const engineDims = Number(engine?.status?.().dims) || 0
+    const modelDims = Number(meta?.dims) || 0
+    if (engineDims && modelDims && engineDims !== modelDims) return false
+    return true
+  }
 
   function hasLocalAssets() {
     if (typeof options.runner === 'function') return true
@@ -125,8 +168,11 @@ export function createRiskPredictor(options = {}) {
     if (typeof options.runner === 'function') {
       predictions = (await options.runner({ text: prompt, clauses, familyId })) || []
     } else if (session) {
-      // ONNX 风险头需要 L2-A 句向量/隐状态驱动；无注入 runner 且未接通隐状态时返回空列表静默降级。
-      return []
+      predictions = await predictWithSemanticEncoder({
+        clauses,
+        familyId,
+        temperature,
+      })
     }
 
     const rawAnnotations = []
@@ -155,11 +201,68 @@ export function createRiskPredictor(options = {}) {
     return normalizePromptAnnotations(rawAnnotations, prompt.length)
   }
 
+  /**
+   * 生产推理：复用 L2-A 已经加载的编码器把每个从句编码为句向量，
+   * 再把它喂给 ONNX 风险头。
+   *
+   * 训练脚本与运行时使用完全相同的特征：
+   *  - Qwen3 / EmbeddingGemma / e5 的池化策略由 `semantic.js` 决定；
+   *  - 向量与训练集一样在送入 MLP 前已 L2 归一化。
+   */
+  async function predictWithSemanticEncoder({ clauses, familyId, temperature }) {
+    const engine = semanticOf()
+    if (!engine || typeof engine.embedText !== 'function') return []
+    // 风险头绑定训练时的编码器向量空间（如 Qwen3-0.6B 768 维）：
+    // EmbeddingGemma 2 / e5-base 虽然同样是 768 维，但向量空间完全不同，必须拒绝混用。
+    if (!isProfileCompatible(engine)) return []
+    await engine.ensureLoaded?.().catch(() => false)
+    const vectors = []
+    for (const clause of clauses) {
+      const vec = await engine.embedText(clause.text, { cache: false }).catch(() => null)
+      if (!vec || vec.length === 0) return []
+      vectors.push(vec)
+    }
+    const dims = Number(meta?.dims) || vectors[0]?.length || 0
+    if (!dims) return []
+    for (const vec of vectors) {
+      if (vec.length < dims) return []
+    }
+    const ort = await loadOrtWasmRuntime()
+    const outputs = []
+    for (const vec of vectors) {
+      const padded = new Float32Array(dims)
+      padded.set(vec.subarray(0, dims))
+      const tensor = new ort.Tensor('float32', padded, [1, dims])
+      const familyTensor = new ort.Tensor('int64', BigInt64Array.from([BigInt(familyId)]), [1])
+      const out = await exclusive(() => session.run({ hidden_state: tensor, family_id: familyTensor }))
+      const logits = out.logits || Object.values(out)[0]
+      // ONNX 头输出 `[miss_logit, meaningless_logit]` 两列；第 0 列才是漏画风险。
+      const data = logits?.data
+      const raw = data?.[0] ?? (data?.length ? data[0] : NaN)
+      outputs.push({
+        prob: Number.isFinite(Number(raw)) ? calibratedSigmoid(Number(raw), temperature) : 0,
+      })
+    }
+    return outputs
+  }
+
   function status() {
-    const ready = typeof options.runner === 'function' || Boolean(session)
+    const engine = typeof options.runner === 'function' ? null : semanticOf()
+    const engineDims = Number(engine?.status?.().dims) || 0
+    const engineProfile = typeof engine?.status?.().profile === 'string' ? engine.status().profile : ''
+    const modelDims = Number(meta?.dims) || 0
+    const modelProfile = typeof meta?.profile === 'string' ? meta.profile : ''
+    // 风险头与当前 L2-A 档位（profile 与 dims）不一致时不能显示“已就绪”：
+    // 否则 UI 会宣称生图前预测可用，但每一条推理都会被静默丢弃或落入错误向量空间。
+    const compatible = typeof options.runner === 'function' || isProfileCompatible(engine)
+    const ready = typeof options.runner === 'function' || (Boolean(session) && compatible)
     return {
       ready,
       hasLocalAssets: hasLocalAssets(),
+      profile: modelProfile,
+      engineProfile,
+      dims: modelDims,
+      engineDims,
       threshold: Number.isFinite(Number(meta?.threshold)) ? Number(meta.threshold) : threshold,
       temperature: Number.isFinite(Number(meta?.temperature)) ? Number(meta.temperature) : 1.0,
     }
