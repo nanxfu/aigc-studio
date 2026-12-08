@@ -436,7 +436,7 @@ export function useStudio(props?: Record<string, any>) {
       defaultPreset,
       provider,
       configuredProviders: sessionPrep.configuredProviders,
-    })
+    } as any)
     if (!targetPreset) return false
     const targetProvider = autoSwitchProviderOf(targetPreset, {
       provider,

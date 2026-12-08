@@ -78,7 +78,14 @@ try {
   await check('LoRA 并发按目标去重，且不复用来源不明的 .part', async () => {
     const loraDir = join(root, 'loras')
     await mkdir(loraDir, { recursive: true })
-    const payload = Buffer.from('verified-lora-fixture')
+    const loraHeader = Buffer.from(
+      JSON.stringify({
+        'lora_unet_down_blocks_0.lora_down.weight': { dtype: 'F16', shape: [4, 4], data_offsets: [0, 32] },
+      }),
+    )
+    const loraPrefix = Buffer.alloc(8)
+    loraPrefix.writeBigUInt64LE(BigInt(loraHeader.length))
+    const payload = Buffer.concat([loraPrefix, loraHeader, Buffer.alloc(32)])
     const stalePart = join(loraDir, 'owner_repo__style.safetensors.part')
     await writeFile(stalePart, 'poisoned-part', 'utf8')
     let downloads = 0

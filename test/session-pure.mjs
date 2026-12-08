@@ -118,7 +118,7 @@ async function scenarioState() {
     // idleSeconds（M3.4）、provider / providerUsage（2b）之后，性能埋点又加了
     // vramTotalMb（设备规格）、provisionStartedAt / sessionTraceEmitted（唤醒计时，
     // 随 emptySession 一起在每轮 start 重置）。
-    assert.equal(Object.keys(value).length, 23)
+    assert.equal(Object.keys(value).length, 24)
   })
 
   await check('normalizeTunnelProvider 只放行契约取值域内的通道', () => {

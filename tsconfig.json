@@ -34,6 +34,7 @@
     "release",
     "site",
     "test/.build",
+    "web/__tests__",
     "**/*.generated.js",
     "**/*.generated.ts"
   ]

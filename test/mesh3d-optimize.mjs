@@ -188,7 +188,7 @@ async function main() {
       // 派生作品是独立目录，不是往源目录里塞文件。
       const derivedPath = res.entry.image.path
       assert.notEqual(derivedPath, sourceRelative)
-      assert.match(derivedPath, /^outputs\/20261208-0[0-9]{5}-local-mesh3d-optimize-[0-9a-f]{8}\/01\.glb$/)
+      assert.match(derivedPath, /^outputs\/\d{8}-\d{6}-local-mesh3d-optimize-[0-9a-f]{8}\/01\.glb$/)
       assert.equal(res.entry.image.mediaType, 'mesh3d')
 
       // 版本树溯源：sourceImage / rootImage 都指向源作品，才能「以源图重新生成」。

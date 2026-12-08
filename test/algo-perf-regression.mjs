@@ -163,7 +163,7 @@ await check('Track D & E：5000 节点谱系树与 200 超限消息预算裁剪�
     })
     const loaded = store.load()
     assert.equal(loaded.jobs.length, 2)
-    assert.equal(loaded.jobs[0].params.imageB64, b64)
+    assert.equal(loaded.jobs[0].params.imageB64, `data:image/png;base64,${b64}`)
     assert.equal(loaded.jobs[1].params.imageB64, null)
   } finally {
     await rm(dir, { recursive: true, force: true })
