@@ -351,16 +351,14 @@ function StudioView(props: StudioProps) {
           />
         ) : null}
 
-        {actions?.vastPreflight ? (
-          <VastPreflightModal
-            t={t}
-            open
-            request={actions.vastPreflight}
-            vastConfig={compute?.vast || null}
-            onConfirm={actions.confirmVastPreflight}
-            onCancel={actions.cancelVastPreflight}
-          />
-        ) : null}
+        <VastPreflightModal
+          t={t}
+          open={Boolean(actions?.vastPreflight)}
+          request={actions?.vastPreflight ?? null}
+          vastConfig={compute?.vast || null}
+          onConfirm={actions.confirmVastPreflight}
+          onCancel={actions.cancelVastPreflight}
+        />
 
         <ReferenceFlyOverlay
           fly={actions && actions.referenceFly ? actions.referenceFly : null}
