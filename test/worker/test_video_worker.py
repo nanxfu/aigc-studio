@@ -1477,6 +1477,7 @@ class TestWan22PathAOptimization(unittest.TestCase):
                 )
         self.assertIn("LTX-2.5 原生推理缺少", str(ctx.exception))
 
+    @unittest.skipUnless(HAS_TORCH and HAS_DIFFUSERS, "需要 torch 与 diffusers")
     def test_ltx25_nvfp4_requires_blackwell(self) -> None:
         """NVFP4 在非 Blackwell 上必须给出可执行的报错，而不是让 diffusers 抛 dtype 错误。"""
         import torch
