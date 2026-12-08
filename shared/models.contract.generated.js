@@ -417,6 +417,33 @@ export const MODEL_CONTRACTS = {
       "control": false
     }
   },
+  "wan22-rapid-aio-nsfw": {
+    "loader": "video-wan22",
+    "base": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+    "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 16
+    },
+    "recommendedMaxPixels": 399360,
+    "promptMaxChars": 2000,
+    "stepsRange": null,
+    "mediaType": "video",
+    "video": {
+      "kind": "native",
+      "backend": "wan22"
+    },
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    }
+  },
   "ltx-2.5": {
     "loader": "video-ltx25",
     "base": "Lightricks/LTX-2.5-Diffusers",
@@ -435,6 +462,60 @@ export const MODEL_CONTRACTS = {
     "video": {
       "kind": "native",
       "backend": "ltx25"
+    },
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    }
+  },
+  "minimax-h3-turbo": {
+    "loader": "video-minimax-h3",
+    "base": "MiniMaxAI/MiniMax-H3",
+    "repo": "MiniMaxAI/MiniMax-H3",
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "recommendedMaxPixels": 414720,
+    "promptMaxChars": 2000,
+    "stepsRange": null,
+    "mediaType": "video",
+    "video": {
+      "kind": "native",
+      "backend": "minimax_h3"
+    },
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    }
+  },
+  "minimax-h3-10eros-nsfw": {
+    "loader": "video-minimax-h3",
+    "base": "TenStrip/10Eros-Max",
+    "repo": "TenStrip/10Eros-Max",
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1344,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "recommendedMaxPixels": 414720,
+    "promptMaxChars": 2000,
+    "stepsRange": null,
+    "mediaType": "video",
+    "video": {
+      "kind": "native",
+      "backend": "minimax_h3"
     },
     "supportedOperations": {
       "img2img": false,

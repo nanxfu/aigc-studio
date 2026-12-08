@@ -28,6 +28,8 @@ import { isPlainObject } from '../utils/object.js'
 const EXTRA_MODEL_PATH_KEYS = Object.freeze(['clipLPath', 'clipGPath', 't5xxlPath', 'llmPath', 'llmVisionPath', 'tokenizerPath'])
 /** SDXL Union ProMax 是跨预设共享的可选控制权重，不参与模型完整性判定。 */
 export const LOCAL_GPU_CONTROLNET_PATH_KEY = 'controlNetPath'
+/** 变体内置加速/蒸馏 LoRA（如 MOSS 4-step LoRA），运行时挂载到 sd-server --lora-model-dir。 */
+export const LOCAL_GPU_BUILTIN_LORA_PATH_KEY = 'builtinLoraPath'
 
 export const LOCAL_GPU_CONFIG_FILE = 'local-gpu.json'
 export const LOCAL_GPU_STATE_FILE = 'local-gpu-runtime.json'
@@ -102,7 +104,7 @@ function normalizeModelEntries(rawModels, baseDir) {
     const vaePath = resolvePath(entry.vaePath, baseDir)
     if (!modelPath) continue
     const next = { modelPath, vaePath }
-    for (const key of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY]) {
+    for (const key of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY, LOCAL_GPU_BUILTIN_LORA_PATH_KEY]) {
       const value = resolvePath(entry[key], baseDir)
       if (value) next[key] = value
     }
@@ -133,6 +135,7 @@ export function normalizeLocalGpuConfig(raw, { baseDir = process.cwd() } = {}) {
     if (resolved) extraPaths[key] = resolved
   }
   const controlNetPath = resolvePath(source[LOCAL_GPU_CONTROLNET_PATH_KEY], baseDir)
+  const builtinLoraPath = resolvePath(source[LOCAL_GPU_BUILTIN_LORA_PATH_KEY], baseDir)
   const models = normalizeModelEntries(source.models, baseDir)
   const defaultPreset = cleanString(source.defaultPreset)
   const defaultVariantId = cleanString(source.defaultVariantId)
@@ -191,6 +194,7 @@ export function normalizeLocalGpuConfig(raw, { baseDir = process.cwd() } = {}) {
     vaePath,
     ...(loraDir ? { loraDir } : {}),
     ...(controlNetPath ? { [LOCAL_GPU_CONTROLNET_PATH_KEY]: controlNetPath } : {}),
+    ...(builtinLoraPath ? { [LOCAL_GPU_BUILTIN_LORA_PATH_KEY]: builtinLoraPath } : {}),
     ...extraPaths,
     splitDiffusion,
     defaultPreset,
@@ -305,12 +309,13 @@ export function resolveLocalGpuModel(config, presetId = '', variantId = '') {
       if (entry[key] && !existsSync(entry[key])) return null
     }
     if (entry[LOCAL_GPU_CONTROLNET_PATH_KEY] && !existsSync(entry[LOCAL_GPU_CONTROLNET_PATH_KEY])) return null
+    if (entry[LOCAL_GPU_BUILTIN_LORA_PATH_KEY] && !existsSync(entry[LOCAL_GPU_BUILTIN_LORA_PATH_KEY])) return null
     if (asset?.files?.length) {
       const missingRequired = asset.files.some((file) => !entry[file.key] || !existsSync(entry[file.key]))
       if (missingRequired) return null
     }
     const extra = Object.fromEntries(
-      [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY]
+      [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY, LOCAL_GPU_BUILTIN_LORA_PATH_KEY]
         .filter((key) => entry[key])
         .map((key) => [key, entry[key]]),
     )
@@ -330,7 +335,7 @@ export function resolveLocalGpuModel(config, presetId = '', variantId = '') {
   if (!id || id === (config.defaultPreset || LOCAL_GPU_DEFAULT_PRESET) || id === LOCAL_GPU_DEFAULT_PRESET) {
     const asset = localGpuAssetOf(fallbackId)
     const extra = Object.fromEntries(
-      [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY]
+      [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY, LOCAL_GPU_BUILTIN_LORA_PATH_KEY]
         .filter((key) => config[key])
         .map((key) => [key, config[key]]),
     )
@@ -561,7 +566,7 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
         if (cleanString(entry.vaePath)) nextEntry.vaePath = cleanString(entry.vaePath)
         else delete nextEntry.vaePath
       }
-      for (const key of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY]) {
+      for (const key of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY, LOCAL_GPU_BUILTIN_LORA_PATH_KEY]) {
         if (!Object.prototype.hasOwnProperty.call(entry, key)) continue
         if (cleanString(entry[key])) nextEntry[key] = cleanString(entry[key])
         else delete nextEntry[key]
@@ -580,7 +585,7 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
     next.modelPath = activeEntry.modelPath
     if (activeEntry.vaePath) next.vaePath = activeEntry.vaePath
     else delete next.vaePath
-    for (const key of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY]) {
+    for (const key of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY, LOCAL_GPU_BUILTIN_LORA_PATH_KEY]) {
       if (activeEntry[key]) next[key] = activeEntry[key]
       else delete next[key]
     }
@@ -674,7 +679,7 @@ export async function removeLocalGpuModelConfig({ root = '', key = '', env = pro
       delete next.defaultVariantId
       delete next.modelPath
       delete next.vaePath
-      for (const extraKey of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY]) delete next[extraKey]
+      for (const extraKey of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY, LOCAL_GPU_BUILTIN_LORA_PATH_KEY]) delete next[extraKey]
       delete next.splitDiffusion
       delete next.runtimeTuning
     }

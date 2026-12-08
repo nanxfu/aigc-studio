@@ -68,6 +68,82 @@
           "ref": "moss-qwen3.5-tokenizer-06b95093"
         }
       ]
+    },
+    {
+      "variantId": "distill-4step-local-q4",
+      "label": "MOSS-Image 4 步蒸馏 Q4_K",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q4_K + LoRA",
+      "precisionTier": "q4",
+      "minVramMb": 12000,
+      "loader": "moss_image",
+      "splitDiffusion": true,
+      "gated": false,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "moss-image-sft-q4_k-902dbb03"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-9b-868fe7b3"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3.5-9b-q4_k_m-03b74727"
+        },
+        {
+          "key": "tokenizerPath",
+          "ref": "moss-qwen3.5-tokenizer-06b95093"
+        },
+        {
+          "key": "builtinLoraPath",
+          "ref": "moss-sft-4step-lora-ee75c67b"
+        }
+      ]
+    },
+    {
+      "variantId": "distill-4step-local-q8",
+      "label": "MOSS-Image 4 步蒸馏 Q8_0",
+      "available": true,
+      "mode": "fast",
+      "precision": "Q8_0 + LoRA",
+      "precisionTier": "q8",
+      "minVramMb": 15000,
+      "loader": "moss_image",
+      "splitDiffusion": true,
+      "gated": false,
+      "sampling": {
+        "sampleMethod": "euler",
+        "scheduler": "discrete"
+      },
+      "files": [
+        {
+          "key": "modelPath",
+          "ref": "moss-image-sft-q8_0-740040af"
+        },
+        {
+          "key": "vaePath",
+          "ref": "flux2-vae-9b-868fe7b3"
+        },
+        {
+          "key": "llmPath",
+          "ref": "qwen3.5-9b-q4_k_m-03b74727"
+        },
+        {
+          "key": "tokenizerPath",
+          "ref": "moss-qwen3.5-tokenizer-06b95093"
+        },
+        {
+          "key": "builtinLoraPath",
+          "ref": "moss-sft-4step-lora-ee75c67b"
+        }
+      ]
     }
   ]
 }

@@ -19,7 +19,7 @@ const klein = models.find((model) => model.id === 'flux2-klein-4b')
 const qwen = models.find((model) => model.id === 'qwen-image-2.1')
 const realvis = models.find((model) => model.id === 'realvisxl-lightning')
 const validate = (model) => validateRuntimePlanModel(model, { providerIds: PROVIDER_IDS, resolveLocalAsset: localGpuAssetOf })
-const env = { providerId: 'local-gpu', engine: 'sd-cpp', engineVersion: 'master-1173-95bb623', backend: 'vulkan',
+const env = { providerId: 'local-gpu', engine: 'sd-cpp', engineVersion: 'master-1203-da1c031', backend: 'vulkan',
   deviceClass: 'test-device', gpus: [{ freeVramMb: 24000 }], ramMb: 64000, freeDiskBytes: 1e12 }
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical)
@@ -48,7 +48,7 @@ await check('执行报告区分实际回退策略，不把失败的 group offloa
 await check('首批三模型方案完整校验，Klein六组合、RealVisXL双档五组合、Qwen单档独立', () => {
   for (const model of [klein, qwen, realvis]) validate(model)
   assert.equal(klein.runtimePlans.length, 6)
-  assert.equal(qwen.runtimePlans.length, 3)
+  assert.equal(qwen.runtimePlans.length, 5)
   assert.equal(realvis.runtimePlans.length, 5)
   assert.equal(models.find((model) => model.id === 'sdxl-lightning').runtimePlans, undefined)
   assert.deepEqual(realvis.generationTiers.map((tier) => tier.id), ['fast', 'quality'])
@@ -57,8 +57,15 @@ await check('首批三模型方案完整校验，Klein六组合、RealVisXL双�
 await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA-256）', async () => {
   const fixture = JSON.parse(await readFile(new URL('./fixtures/runtime-plan-legacy-snapshots.json', import.meta.url), 'utf8'))
   for (const preset of PRESETS.filter(item => Object.hasOwn(fixture.host, item.id))) {
-    // supportsControlNet / supportedOperations.control 是 Phase 2 并行落地的能力位，
+    // supportsControlNet / supportedOperations.control / vast provider 是后续并行落地的能力位，
     // 不属于本轮模型目录迁移的兼容性口径：归一后再比对旧 Host 快照。
+    const stripVast = (list) => (Array.isArray(list) ? list.filter((p) => p !== 'vast') : list)
+    const stripVastFromOptions = (opts, id) =>
+      Array.isArray(opts)
+        ? opts
+            .filter((v) => !(id === 'qwen-image-2.1' && ['q4-k-m', 'q8-0'].includes(v.id)))
+            .map((v) => (Array.isArray(v.providers) ? { ...v, providers: stripVast(v.providers) } : v))
+        : opts
     const {
       editions, generationTiers, runtimePlans, runtimePolicy, runtimePlanSchemaVersion,
       supportsControlNet, controlNetModes, controlDefaults,
@@ -67,6 +74,13 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
     } = preset
     const legacy = {
       ...legacyBase,
+      ...(Array.isArray(legacyBase.providers) ? { providers: stripVast(legacyBase.providers) } : {}),
+      ...(Array.isArray(legacyBase.precisionOptions)
+        ? { precisionOptions: stripVastFromOptions(legacyBase.precisionOptions, preset.id) }
+        : {}),
+      ...(Array.isArray(legacyBase.variants)
+        ? { variants: stripVastFromOptions(legacyBase.variants, preset.id) }
+        : {}),
       ...(legacyBase.supportedOperations
         ? {
             supportedOperations: Object.fromEntries(
@@ -79,6 +93,13 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
     assert.equal(hash(legacy), fixture.host[preset.id], `${preset.id} Host compatibility drift`)
   }
   for (const raw of PUBLIC_PRESETS.filter(item => Object.hasOwn(fixture.public, item.id))) {
+    const stripVast = (list) => (Array.isArray(list) ? list.filter((p) => p !== 'vast') : list)
+    const stripVastFromOptions = (opts, id) =>
+      Array.isArray(opts)
+        ? opts
+            .filter((v) => !(id === 'qwen-image-2.1' && ['q4-k-m', 'q8-0'].includes(v.id)))
+            .map((v) => (Array.isArray(v.providers) ? { ...v, providers: stripVast(v.providers) } : v))
+        : opts
     const {
       supportsControlNet, controlNetModes, controlDefaults,
       supportsHiresFix, hiresFixMaxPixels,
@@ -86,6 +107,13 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
     } = raw
     const preset = {
       ...presetBase,
+      ...(Array.isArray(presetBase.providers) ? { providers: stripVast(presetBase.providers) } : {}),
+      ...(Array.isArray(presetBase.precisionOptions)
+        ? { precisionOptions: stripVastFromOptions(presetBase.precisionOptions, raw.id) }
+        : {}),
+      ...(Array.isArray(presetBase.variants)
+        ? { variants: stripVastFromOptions(presetBase.variants, raw.id) }
+        : {}),
       ...(presetBase.supportedOperations
         ? {
             supportedOperations: Object.fromEntries(
@@ -98,12 +126,12 @@ await check('迁移前公开和旧Host快照逐模型保持一致（规范化SHA
     assert.equal(hash(preset), fixture.public[raw.id], `${raw.id} public drift`)
   }
 })
-await check('MOSS / Krea / FLUX.3 单默认档、固定清单与许可门槛，未测方案不自动推荐', () => {
+await check('MOSS / Krea / FLUX.3 档位、固定清单与许可门槛，未测方案不自动推荐', () => {
   for (const id of ['moss-image', 'krea-2', 'flux3-klein']) {
     const model = models.find(item => item.id === id)
     validate(model)
-    assert.deepEqual(model.generationTiers.map(tier => tier.id), ['default'])
-    assert.equal(model.runtimePlans.length, 3)
+    assert.deepEqual(model.generationTiers.map(tier => tier.id), id === 'moss-image' ? ['quality', 'fast'] : ['default'])
+    assert.equal(model.runtimePlans.length, id === 'moss-image' ? 6 : 5)
     assert.equal(model.requiresRuntimePlan, true)
     const plan = model.runtimePlans[0]
     assert.deepEqual(plan.capabilities.operations, ['generate'])
@@ -113,7 +141,7 @@ await check('MOSS / Krea / FLUX.3 单默认档、固定清单与许可门槛，�
     }
     assert.equal(plan.requirements.gpu.perCardVramMb, null)
     const cloud = { ...env, providerId: 'colab', engine: 'diffusers', engineVersion: '0.43.0', backend: 'cuda', licenseAccepted: true }
-    assert.equal(resolveRuntimePlan(model, { generationTier: 'default' }, cloud).ok, false)
+    assert.equal(resolveRuntimePlan(model, { generationTier: id === 'moss-image' ? 'quality' : 'default' }, cloud).ok, false)
     const explicit = resolveRuntimePlan(model, { variantId: 'full' }, cloud)
     assert.equal(explicit.ok, true)
     assert.equal(explicit.public.status, 'unknown')
@@ -122,10 +150,25 @@ await check('MOSS / Krea / FLUX.3 单默认档、固定清单与许可门槛，�
     assert.equal(runtimePlanFilesOf(model, plan).some(file => file.path.endsWith('.py')), false)
     const localQ4 = resolveRuntimePlan(model, { variantId: 'local-q4' }, { ...env, licenseAccepted: true })
     assert.equal(localQ4.ok, true)
-    assert.equal(localQ4.internal.runtime.version, 'master-1173-95bb623')
+    assert.equal(localQ4.internal.runtime.version, 'master-1203-da1c031')
     const localQ8 = resolveRuntimePlan(model, { variantId: 'local-q8' }, { ...env, licenseAccepted: true })
     assert.equal(localQ8.ok, true)
-    assert.equal(localQ8.internal.runtime.version, 'master-1173-95bb623')
+    assert.equal(localQ8.internal.runtime.version, 'master-1203-da1c031')
+  }
+  const moss = models.find(item => item.id === 'moss-image')
+  const mossCloud = { ...env, providerId: 'colab', engine: 'diffusers', engineVersion: '0.43.0', backend: 'cuda', licenseAccepted: true }
+  const mossDistill = resolveRuntimePlan(moss, { variantId: 'distill-4step' }, mossCloud)
+  assert.equal(mossDistill.ok, true)
+  assert.equal(mossDistill.internal.sampling.steps, 4)
+  assert.equal(mossDistill.internal.sampling.cfg, 1)
+  assert.equal(mossDistill.internal.runtime.options.slg.enabled, false)
+  assert.equal(mossDistill.internal.runtime.options.lora.repo, 'lvladikov/MOSS-SFT-Distill-4step-LoRA')
+  for (const localFast of ['distill-4step-local-q4', 'distill-4step-local-q8']) {
+    const resolved = resolveRuntimePlan(moss, { variantId: localFast }, { ...env, licenseAccepted: true })
+    assert.equal(resolved.ok, true)
+    assert.equal(resolved.internal.sampling.steps, 4)
+    assert.equal(resolved.internal.sampling.cfg, 1)
+    assert.equal(resolved.internal.components.some(c => c.role === 'adapter' && c.asset.key === 'builtinLoraPath'), true)
   }
   const krea = models.find(item => item.id === 'krea-2')
   assert.equal(krea.gated, true)
@@ -182,10 +225,12 @@ await check('修订锁定拒绝原revision改执行内容，新revision追加并
   const copy = structuredClone(klein)
   copy.runtimePlans[0].sampling.cfg = 2
   assert.throws(() => extendRuntimePlanLock([copy], lock), /without a new plan revision/)
-  copy.runtimePlans[0].revision = 2
+  const prevRev = copy.runtimePlans[0].revision
+  const nextRev = prevRev + 1
+  copy.runtimePlans[0].revision = nextRev
   const next = extendRuntimePlanLock([copy], lock)
-  assert.equal(next[`${klein.id}/distilled-cloud@1`], lock[`${klein.id}/distilled-cloud@1`])
-  assert.notEqual(next[`${klein.id}/distilled-cloud@2`], next[`${klein.id}/distilled-cloud@1`])
+  assert.equal(next[`${klein.id}/distilled-cloud@${prevRev}`], lock[`${klein.id}/distilled-cloud@${prevRev}`])
+  assert.notEqual(next[`${klein.id}/distilled-cloud@${nextRev}`], next[`${klein.id}/distilled-cloud@${prevRev}`])
 })
 await check('Klein六组合新旧采样、CFG、pipeline和权重身份对照一致', () => {
   const preset = PRESETS.find((model) => model.id === klein.id)

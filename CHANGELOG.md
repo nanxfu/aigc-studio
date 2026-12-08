@@ -2,6 +2,12 @@
 
 ## 未发布
 
+### MOSS-Image 4 步蒸馏加速档接入（云端 + 本机 GPU）（2026-12-08）
+
+- **云端与本机双端 4 步蒸馏**：`models/moss-image/backends/diffusers.json` 新增 `distill-4step` edition（锁定 `lvladikov/MOSS-SFT-Distill-4step-LoRA` `chk00060000` / `a4d7d0e0...`，标准版 `moss_sft_4step_rank_64_lora.safetensors`，SHA-256 校验），将 `generationTiers` 拆分为 `quality`（默认，SFT 25–50 步 CFG 3）与 `fast`（`distill-4step-cloud@1` 及本机 `distill-4step-local-q4@1` / `distill-4step-local-q8@1`，4/6/8 步、CFG 1、关闭 SLG），原三档 SFT 方案升至 `revision: 3` 并更新 `shared/runtime-plans.lock.json`。
+- **Worker 与本机 `sd-cpp` 挂载**：`worker/inference/moss_image.py` 新增 `apply_moss_lora()` 剥离 `diffusion_model.` / `transformer.` 前缀并按 `(alpha / rank) * scale` 融合至 `MOSSImageTransformer` 线性层，`MossImageLoader` 禁用 `switch_adapters()` 热切换防串权重；本机 `models/_shared/sd-cpp.json`、`models/moss-image/backends/sd-cpp.json`、`server/local-gpu/config.js` 与 `bridge.js` 新增 `builtinLoraPath` 复用现有 SFT Q4_K/Q8_0 GGUF，启动前将 595 MB LoRA 硬链/复制到 `loraDir` 并随 `img_gen` 请求叠加，切档无需重启 `sd-server`。
+- 验证：`npm run models:build -- --update-plan-lock`、`node test/check-runtime-plans.mjs`（20/20）、`node test/runtime-plans-host.mjs`（12/12）、`node test/local-gpu-runtime.mjs`、`node test/model-preparation.mjs`（8/8）、`python test/worker/test_moss_krea.py`（11/11）、`test_model_contract.py`、`test_loaders.py`（31/31）通过；真机出图待验收（`registered`）。
+
 ### 工作台状态管理重构与任务调度/持久化/SSE 加固（2026-12-08）
 
 - **表单上下文唯一收口层与跨任务串参根治**：新增 `web/logic/formReconcile.js`，将模型/算力切换、作品回填、草稿恢复与在途任务回看的参数不变量（`styleLora` 硬冲突清理、`control` / `hiresFix` 裁剪、视频双专家 `videoLoras` / `videoCheckpoints` 家族过滤、固定步数采样对齐）统一收口到 `reconcileFormForContext()`；新增 `jobParamsToFormPatch()` 取代 `reviewJob` 的手写局部字段拼接（修复 `negativePrompt`、`seed: -1` 与跨模型 LoRA 残留）。同步加固 `rerollOverrides` / `retryOverrides` / `degradedRerollOverrides`（显式写入 `lora` / `hiresFix` / `control` / `references` 阻断左栏表单穿透）及 `useImageTool` 跨模型继承校验。

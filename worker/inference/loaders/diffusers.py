@@ -1847,13 +1847,21 @@ class MossImageLoader(DiffusersLoader):
         self._check_dependencies(ctx.error_cls, spec.get("dependencyVersions"))
         return super().load(spec, ctx)
 
+    def local_lora_weight(self, spec: dict, ctx: LoadContext) -> str | None:
+        return _local_lora_weight(spec, ctx)
+
+    def switch_adapters(self, pipe, spec: dict, ctx: LoadContext) -> bool:  # noqa: ANN001
+        # MOSS-Image LoRA weights are fused in-place into transformer Linear layers; reload on adapter change.
+        return False
+
     def construct(self, spec, *, source, local_lora_weight=None, local_style_weight=None,
                   local_style_weights=None, on_lora_download=None, log=print,
                   error_cls=RuntimeError, request_error_cls=ValueError):
         self._check_dependencies(error_cls, spec.get("dependencyVersions"))
-        from worker.inference.moss_image import load_moss_pipeline
+        from worker.inference.moss_image import apply_moss_lora, load_moss_pipeline
 
         dtype = self._resolve_dtype(spec, request_error_cls=request_error_cls)
+        lora = _lora_config(spec, request_error_cls, label="moss_image")
         slg = spec.get("slg", {"enabled": True, "layer": 22})
         if (not isinstance(slg, dict) or type(slg.get("enabled")) is not bool
                 or type(slg.get("layer")) is not int or not 0 <= slg["layer"] < 42):
@@ -1866,6 +1874,27 @@ class MossImageLoader(DiffusersLoader):
             if is_oom_error(exc):
                 raise
             raise error_cls(f"MOSS-Image 组件加载失败：{short(exc)}") from exc
+        if lora is not None:
+            repo, weight, scale = lora
+            raw_lora = spec.get("lora") or {}
+            revision = str(raw_lora.get("revision") or "").strip() or None
+            try:
+                if local_lora_weight:
+                    log(f"[load] 使用预挂载 MOSS-Image LoRA 权重：{local_lora_weight}")
+                    lora_path = local_lora_weight
+                else:
+                    from hub_download import hub_file_download
+
+                    lora_path = hub_file_download(repo, weight, revision=revision, log=log)
+                    log(f"[load] MOSS-Image LoRA 权重就绪：{lora_path}")
+                    if on_lora_download is not None:
+                        on_lora_download(lora_path)
+                apply_moss_lora(pipe.transformer, lora_path, scale=scale, log=log)
+            except Exception as exc:
+                from pipeline_loader import is_oom_error
+                if is_oom_error(exc):
+                    raise
+                raise error_cls(f"MOSS-Image LoRA 加载失败：{short(exc)}") from exc
         mount_style_lora(
             pipe,
             spec,

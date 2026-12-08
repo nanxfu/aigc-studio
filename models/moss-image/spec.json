@@ -5,8 +5,8 @@
   "family": "MOSS-Image",
   "short": "MOSS",
   "description": {
-    "zh": "5B DiT + Qwen3.5-9B，中英长文本与 JSON 布局文生图（实验接入）",
-    "en": "5B DiT + Qwen3.5-9B, bilingual long text and JSON layouts (experimental)"
+    "zh": "5B DiT + Qwen3.5-9B，支持 4 步蒸馏极速档与 SFT 质量档，中英长文本与 JSON 布局文生图",
+    "en": "5B DiT + Qwen3.5-9B with 4-step distilled fast tier & SFT quality tier; bilingual long text and JSON layouts"
   },
   "repo": "OpenMOSS-Team/MOSS-Image-SFT",
   "params": "5B DiT + Qwen3.5-9B",
@@ -41,7 +41,7 @@
   "negativeHint": "",
   "promptStyle": "natural",
   "qualityPrefix": "",
-  "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。默认 CFG 3，负向分支跳过第 22 层。",
+  "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。质量档默认 30 步 CFG 3（负向分支跳过第 22 层）；4 步蒸馏加速档默认 4 步（可选 4/6/8 步）CFG 1，不走负向分支与 SLG。",
   "promptMaxChars": 16000,
   "sizeOptions": [
     768,
@@ -56,6 +56,7 @@
   "supportsNegative": true,
   "providers": [
     "colab",
+    "vast",
     "private-worker",
     "local-gpu"
   ],

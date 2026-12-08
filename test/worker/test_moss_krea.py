@@ -155,6 +155,47 @@ class MossKreaTest(DaemonUnitTest):
         )["negative_prompt"], "blur")
 
 
+    def test_moss_distill_lora_downloads_with_revision_fuses_and_disables_hotswap(self):
+        pipe = mock.Mock()
+        pipe.transformer = mock.Mock()
+        adapter = mock.Mock(return_value=pipe)
+        apply_lora = mock.Mock(return_value=42)
+        download = mock.Mock(return_value="/cache/moss_sft_4step_rank_64_lora.safetensors")
+        seen = []
+        spec = {
+            "loader": "moss_image",
+            "base": "OpenMOSS-Team/MOSS-Image-SFT",
+            "cpuOffload": True,
+            "slg": {"enabled": False, "layer": 22},
+            "lora": {
+                "repo": "lvladikov/MOSS-SFT-Distill-4step-LoRA",
+                "revision": "a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c",
+                "weight": "moss_sft_4step_rank_64_lora.safetensors",
+                "scale": 1.0,
+            },
+        }
+        with mock.patch.dict(sys.modules, {"torch": types.SimpleNamespace(bfloat16="bf16")}), \
+             mock.patch.object(MossImageLoader, "_check_dependencies"), \
+             mock.patch("worker.inference.moss_image.load_moss_pipeline", adapter), \
+             mock.patch("worker.inference.moss_image.apply_moss_lora", apply_lora), \
+             mock.patch("hub_download.hub_file_download", download):
+            result = worker_pipeline_loader.load_diffusers_pipeline(
+                spec, base_source="/verified/moss", on_lora_download=seen.append,
+            )
+        self.assertIs(result, pipe)
+        download.assert_called_once_with(
+            "lvladikov/MOSS-SFT-Distill-4step-LoRA",
+            "moss_sft_4step_rank_64_lora.safetensors",
+            revision="a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c",
+            log=mock.ANY,
+        )
+        self.assertEqual(seen, ["/cache/moss_sft_4step_rank_64_lora.safetensors"])
+        apply_lora.assert_called_once_with(
+            pipe.transformer, "/cache/moss_sft_4step_rank_64_lora.safetensors", scale=1.0, log=mock.ANY,
+        )
+        self.assertFalse(MossImageLoader().switch_adapters(pipe, spec, mock.Mock()))
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

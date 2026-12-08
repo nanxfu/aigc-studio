@@ -1014,6 +1014,116 @@ export const LOCAL_GPU_VARIANT_ASSETS = {
     "bytes": 11742294249,
     "id": "local-q8"
   },
+  "moss-image::distill-4step-local-q4": {
+    "variantId": "distill-4step-local-q4",
+    "label": "MOSS-Image 4 步蒸馏 Q4_K",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q4_K + LoRA",
+    "precisionTier": "q4",
+    "minVramMb": 12000,
+    "loader": "moss_image",
+    "splitDiffusion": true,
+    "gated": false,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "discrete"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "file": "MOSS-Image-SFT-Q4_K.gguf",
+        "url": "https://huggingface.co/leejet/MOSS-Image-SFT-GGUF/resolve/2df0cb525ccf55467c6f8a9ee52fa8310db23b34/MOSS-Image-SFT-Q4_K.gguf",
+        "bytes": 3327400800,
+        "sha256": "902dbb0364d8b313cd91792b3cfe7c87b987386f0c5414986f3f1027b82b2225"
+      },
+      {
+        "key": "vaePath",
+        "file": "flux2-vae-9b.safetensors",
+        "url": "https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/vae/flux2-vae.safetensors",
+        "bytes": 336211292,
+        "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+      },
+      {
+        "key": "llmPath",
+        "file": "Qwen3.5-9B-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+        "bytes": 5680522464,
+        "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+      },
+      {
+        "key": "tokenizerPath",
+        "file": "moss-qwen3.5-tokenizer.json",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/resolve/f972bd4b4b9e3852133cc5da954d87bc32cd8fb9/tokenizer/tokenizer.json",
+        "bytes": 19989325,
+        "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+      },
+      {
+        "key": "builtinLoraPath",
+        "file": "moss_sft_4step_rank_64_lora.safetensors",
+        "url": "https://huggingface.co/lvladikov/MOSS-SFT-Distill-4step-LoRA/resolve/a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c/moss_sft_4step_rank_64_lora.safetensors",
+        "bytes": 594633632,
+        "sha256": "ee75c67bccdb11343e419b8434e904dbcaec8e7f443b3b722cc4924a69424767"
+      }
+    ],
+    "bytes": 9958757513,
+    "id": "distill-4step-local-q4"
+  },
+  "moss-image::distill-4step-local-q8": {
+    "variantId": "distill-4step-local-q8",
+    "label": "MOSS-Image 4 步蒸馏 Q8_0",
+    "available": true,
+    "mode": "fast",
+    "precision": "Q8_0 + LoRA",
+    "precisionTier": "q8",
+    "minVramMb": 15000,
+    "loader": "moss_image",
+    "splitDiffusion": true,
+    "gated": false,
+    "sampling": {
+      "sampleMethod": "euler",
+      "scheduler": "discrete"
+    },
+    "files": [
+      {
+        "key": "modelPath",
+        "file": "MOSS-Image-SFT-Q8_0.gguf",
+        "url": "https://huggingface.co/leejet/MOSS-Image-SFT-GGUF/resolve/2df0cb525ccf55467c6f8a9ee52fa8310db23b34/MOSS-Image-SFT-Q8_0.gguf",
+        "bytes": 5705571168,
+        "sha256": "740040af6492ae5f951d5b7a8cb56927c1a02e64696f4bd4bd124bb798ce5635"
+      },
+      {
+        "key": "vaePath",
+        "file": "flux2-vae-9b.safetensors",
+        "url": "https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/vae/flux2-vae.safetensors",
+        "bytes": 336211292,
+        "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+      },
+      {
+        "key": "llmPath",
+        "file": "Qwen3.5-9B-Q4_K_M.gguf",
+        "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+        "bytes": 5680522464,
+        "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+      },
+      {
+        "key": "tokenizerPath",
+        "file": "moss-qwen3.5-tokenizer.json",
+        "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/resolve/f972bd4b4b9e3852133cc5da954d87bc32cd8fb9/tokenizer/tokenizer.json",
+        "bytes": 19989325,
+        "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+      },
+      {
+        "key": "builtinLoraPath",
+        "file": "moss_sft_4step_rank_64_lora.safetensors",
+        "url": "https://huggingface.co/lvladikov/MOSS-SFT-Distill-4step-LoRA/resolve/a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c/moss_sft_4step_rank_64_lora.safetensors",
+        "bytes": 594633632,
+        "sha256": "ee75c67bccdb11343e419b8434e904dbcaec8e7f443b3b722cc4924a69424767"
+      }
+    ],
+    "bytes": 12336927881,
+    "id": "distill-4step-local-q8"
+  },
   "krea-2::local-q8": {
     "variantId": "local-q8",
     "label": "Krea 2 Turbo Q8_0",

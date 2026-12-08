@@ -13,7 +13,9 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { copyFile, link, mkdir, rm, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { basename, join } from 'node:path'
 
 import { LIMITS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
 import { generationSizePolicyOf, normalizeGenerationSize } from '../../shared/generation-size.js'
@@ -98,6 +100,27 @@ function modelRuntimeChanged(resolvedModel, currentConfig) {
     || Boolean(resolvedModel.splitDiffusion) !== Boolean(currentConfig?.splitDiffusion)
 }
 
+async function stageBuiltinLora(sourcePath, loraDir) {
+  if (!sourcePath) return { path: '', staged: false }
+  const dir = typeof loraDir === 'string' ? loraDir.trim() : ''
+  if (!dir) throw new Error('本机 GPU 未配置 LoRA 目录（loraDir），无法挂载内置加速 LoRA')
+  const relativePath = `builtin__${basename(sourcePath)}`
+  const dest = join(dir, relativePath)
+  const srcInfo = await stat(sourcePath)
+  const dstInfo = await stat(dest).catch(() => null)
+  if (dstInfo?.isFile() && dstInfo.size === srcInfo.size) {
+    return { path: relativePath, staged: false }
+  }
+  await mkdir(dir, { recursive: true })
+  if (dstInfo) await rm(dest, { force: true })
+  try {
+    await link(sourcePath, dest)
+  } catch {
+    await copyFile(sourcePath, dest)
+  }
+  return { path: relativePath, staged: true }
+}
+
 function json(res, status, payload) {
   const body = JSON.stringify(payload)
   res.writeHead(status, {
@@ -172,6 +195,8 @@ export function buildSdRequest(payload, {
   vaeTileSize = null,
   vaeTileOverlap = null,
   loraPath = '',
+  builtinLoraPath = '',
+  builtinLoraScale = 1.0,
   presetId = '',
   previewMethod = 'proj',
   integrated = false,
@@ -424,9 +449,16 @@ export function buildSdRequest(payload, {
       // 控制图与参考图一样直接使用 base64（不落临时文件）。`end` 当前引擎没有独立字段，
       // 保留在 Host/远端 meta 中供复现，避免发一个会被忽略的未知参数。
       ...(controlImage ? { control_image: controlImage, control_strength: controlStrength, control_type: controlType } : {}),
-      ...(rawLora && loraPath
-        ? { lora: [{ path: loraPath, multiplier: loraScale === null ? 1.0 : loraScale }] }
-        : {}),
+      ...(() => {
+        const entries = []
+        if (builtinLoraPath) {
+          entries.push({ path: builtinLoraPath, multiplier: Number.isFinite(Number(builtinLoraScale)) ? Number(builtinLoraScale) : 1.0 })
+        }
+        if (rawLora && loraPath) {
+          entries.push({ path: loraPath, multiplier: loraScale === null ? 1.0 : loraScale })
+        }
+        return entries.length ? { lora: entries } : {}
+      })(),
       vae_tiling_params: {
         enabled: vaeTiling !== false,
         ...(vaeTiling !== false && Number.isFinite(Number(vaeTileSize)) && Number(vaeTileSize) > 0
@@ -477,7 +509,16 @@ function errorOfSdJob(sdJob) {
 }
 
 function isOomError(error) {
-  return /out of memory|OOM|VK_ERROR_OUT_OF_DEVICE_MEMORY|failed to allocate/i.test(String(error?.message ?? error ?? ''))
+  return /out of memory|OOM|VK_ERROR_OUT_OF_DEVICE_MEMORY|failed to allocate|RAM (?:weight|graph) capacity exceeded|Insufficient reported host memory|Configured host weight limit exceeded/i.test(String(error?.message ?? error ?? ''))
+}
+
+function findOomLogLine(lines) {
+  if (!Array.isArray(lines)) return ''
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = String(lines[i] ?? '').trim()
+    if (line && isOomError(line)) return line
+  }
+  return ''
 }
 
 function previewOfSdJob(sdJob, record) {
@@ -590,7 +631,10 @@ export function mapSdJobToRemote(sdJob, record) {
         error: { code: 'generation_failed', message: '本机 GPU 没有返回图片' },
       }
     }
-    const seconds = inferenceSecondsOfSdJob(sdJob, record.loadSeconds)
+    // 热机复用（coldStart === false）时，params=disk 的每图张量读取与 taesd 预览重载属于常态推理开销，
+    // 不应计为冷加载 load_seconds，也不应从单图耗时 seconds 里扣掉。
+    const effectiveLoadSeconds = record?.coldStart === false ? 0 : (record.loadSeconds ?? null)
+    const seconds = inferenceSecondsOfSdJob(sdJob, effectiveLoadSeconds)
     if (seconds !== null) {
       // Host 逐张提交，正常只有一张；若引擎批量返回多张，则按张均分，保证汇总不超总耗时。
       const perImageSeconds = Math.round((seconds / results.length) * 100) / 100
@@ -600,7 +644,8 @@ export function mapSdJobToRemote(sdJob, record) {
       status: 'done',
       job_id: record.id,
       model_id: record.modelId ?? null,
-      load_seconds: record.loadSeconds ?? null,
+      load_seconds: effectiveLoadSeconds,
+      ...(typeof record?.coldStart === 'boolean' ? { cold_start: record.coldStart } : {}),
       results,
       progress: { done: 1, total: 1, step: record.steps, steps: record.steps },
     }
@@ -703,6 +748,7 @@ export function createLocalGpuBridge({
   const jobs = new Map()
   let currentRuntime = runtime
   let currentConfig = config
+  let warmModelKey = ''
   let server = null
   let endpointUrl = ''
 
@@ -760,6 +806,7 @@ export function createLocalGpuBridge({
         const switched = await onEnsureModel(presetId, resolvedModel)
         if (switched?.runtime) currentRuntime = switched.runtime
         if (switched?.config) currentConfig = switched.config
+        warmModelKey = ''
       }
     }
     const asset = localGpuAssetOf(effectivePresetId, variantId)
@@ -771,6 +818,23 @@ export function createLocalGpuBridge({
         status: 400,
         code: 'capability_missing',
         message: '本机 GPU ControlNet 权重准备器未挂载',
+      }
+    }
+    let builtinLoraPath = ''
+    if (resolvedModel?.builtinLoraPath) {
+      try {
+        const staged = await stageBuiltinLora(resolvedModel.builtinLoraPath, currentConfig?.loraDir)
+        builtinLoraPath = staged.path
+        if (staged.staged && typeof currentRuntime?.refreshModels === 'function') {
+          await currentRuntime.refreshModels()
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          status: 500,
+          code: 'generation_failed',
+          message: `本机 GPU 内置 LoRA 挂载失败：${String(error?.message ?? error).slice(0, 400)}`,
+        }
       }
     }
     let loraPath = ''
@@ -814,6 +878,7 @@ export function createLocalGpuBridge({
       vaeTileSize,
       vaeTileOverlap: vaeTileSize ? 0.25 : null,
       loraPath,
+      builtinLoraPath,
       presetId: effectivePresetId,
       previewMethod: currentConfig?.taesdPath ? 'tae' : 'proj',
       integrated,
@@ -836,6 +901,7 @@ export function createLocalGpuBridge({
         })
         if (switched?.runtime) currentRuntime = switched.runtime
         if (switched?.config) currentConfig = switched.config
+        warmModelKey = ''
         if (wantsControl && !currentConfig?.controlNetPath) {
           throw Object.assign(new Error('SDXL ControlNet Union 权重未就绪'), { code: 'local_model_missing' })
         }
@@ -871,6 +937,7 @@ export function createLocalGpuBridge({
             : null
         if (switched?.runtime) currentRuntime = switched.runtime
         if (switched?.config) currentConfig = switched.config
+        warmModelKey = ''
         if (!localGpuClipOnCpuConfigured(currentConfig)) {
           throw new Error('高分模式未启用文本编码器 CPU 卸载')
         }
@@ -892,6 +959,7 @@ export function createLocalGpuBridge({
       return { ok: true, job_id: jobId, model_id: existing.modelId }
     }
     const activeModelPath = resolvedModel?.modelPath || currentConfig?.modelPath || ''
+    const modelWarmKey = activeModelPath || effectivePresetId
     const record = {
       id: jobId,
       digest,
@@ -903,6 +971,8 @@ export function createLocalGpuBridge({
       height: parsed.request.height,
       seed: parsed.request.seed,
       modelId: activeModelPath ? String(activeModelPath).replace(/^.*[\\/]/, '') : null,
+      modelWarmKey,
+      coldStart: !warmModelKey || warmModelKey !== modelWarmKey,
       sdJobId: null,
       result: null,
       error: null,
@@ -912,6 +982,7 @@ export function createLocalGpuBridge({
       variantId,
       resolvedModel,
       oomRetried: false,
+      logCursor: typeof currentRuntime?.logsSince === 'function' ? Number(currentRuntime.logsSince(0)?.next) || 0 : 0,
     }
     jobs.set(jobId, record)
     log?.info?.(`local_gpu_submit jobId=${jobId} size=${record.width}x${record.height} steps=${record.steps}`)
@@ -1007,6 +1078,16 @@ export function createLocalGpuBridge({
     const loadSeconds = observeNativeStage(record, sdJob)
     if (loadSeconds !== null) record.loadSeconds = loadSeconds
     const mapped = mapSdJobToRemote(sdJob, record)
+    if (mapped.status === 'failed' && mapped.error?.code !== 'oom' && typeof currentRuntime?.logsSince === 'function') {
+      const recent = currentRuntime.logsSince(record.logCursor ?? 0)
+      const oomLine = findOomLogLine(recent?.lines)
+      if (oomLine) {
+        mapped.error = {
+          code: 'oom',
+          message: `${mapped.error?.message || '本机 GPU 生成失败'}（${oomLine.slice(0, 240)}）`.slice(0, 1200),
+        }
+      }
+    }
     record.lastProgress = mapped.progress ?? null
     record.preview = mapped.status === 'running' ? mapped.preview ?? null : null
     if (
@@ -1060,6 +1141,9 @@ export function createLocalGpuBridge({
       record.status = mapped.status
       record.completedAt = Date.now()
       record.result = mapped
+      if (mapped.status === 'done' && record.modelWarmKey) {
+        warmModelKey = record.modelWarmKey
+      }
     }
     return { ok: true, job: mapped }
   }

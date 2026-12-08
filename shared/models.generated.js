@@ -1028,8 +1028,8 @@ export const PUBLIC_PRESETS = [
     "family": "MOSS-Image",
     "short": "MOSS",
     "description": {
-      "zh": "5B DiT + Qwen3.5-9B，中英长文本与 JSON 布局文生图（实验接入）",
-      "en": "5B DiT + Qwen3.5-9B, bilingual long text and JSON layouts (experimental)"
+      "zh": "5B DiT + Qwen3.5-9B，支持 4 步蒸馏极速档与 SFT 质量档，中英长文本与 JSON 布局文生图",
+      "en": "5B DiT + Qwen3.5-9B with 4-step distilled fast tier & SFT quality tier; bilingual long text and JSON layouts"
     },
     "repo": "OpenMOSS-Team/MOSS-Image-SFT",
     "params": "5B DiT + Qwen3.5-9B",
@@ -1078,7 +1078,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。默认 CFG 3，负向分支跳过第 22 层。",
+    "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。质量档默认 30 步 CFG 3（负向分支跳过第 22 层）；4 步蒸馏加速档默认 4 步（可选 4/6/8 步）CFG 1，不走负向分支与 SLG。",
     "promptMaxChars": 16000,
     "requiresRuntimePlan": true,
     "loraLoader": "moss_image",
@@ -1113,11 +1113,45 @@ export const PUBLIC_PRESETS = [
         "precision": "BF16",
         "downloadGb": 25.35,
         "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "full",
         "providers": [
           "colab",
           "vast",
           "private-worker",
           "local-gpu"
+        ]
+      },
+      {
+        "id": "distill-4step",
+        "label": {
+          "zh": "4 步蒸馏加速 (BF16 + LoRA)",
+          "en": "4-Step Distill Fast (BF16 + LoRA)"
+        },
+        "precision": "BF16 + LoRA",
+        "downloadGb": 25.9,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "full",
+        "tier": "fast",
+        "steps": 4,
+        "cfg": 1,
+        "cfgRange": {
+          "min": 1,
+          "max": 2
+        },
+        "stepRange": {
+          "min": 4,
+          "max": 8,
+          "step": 2,
+          "fast": 4,
+          "balanced": 4,
+          "fine": 8
+        },
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
         ]
       },
       {
@@ -1129,6 +1163,37 @@ export const PUBLIC_PRESETS = [
         "precision": "GGUF Q8_0",
         "downloadGb": 10.94,
         "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q8",
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "distill-4step-local-q4",
+        "label": {
+          "zh": "Q4_K + LoRA",
+          "en": "Q4_K + LoRA"
+        },
+        "precision": "GGUF Q4_K + LoRA",
+        "downloadGb": 9.27,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q4",
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "distill-4step-local-q8",
+        "label": {
+          "zh": "Q8_0 + LoRA",
+          "en": "Q8_0 + LoRA"
+        },
+        "precision": "GGUF Q8_0 + LoRA",
+        "downloadGb": 11.49,
+        "peakVramMb": null,
+        "mode": "quality",
         "precisionTier": "q8",
         "providers": [
           "local-gpu"
@@ -2500,6 +2565,114 @@ export const PUBLIC_PRESETS = [
     ]
   },
   {
+    "id": "wan22-rapid-aio-nsfw",
+    "label": "Wan 2.2 Rapid AIO (NSFW v10)",
+    "family": "Wan",
+    "short": "Wan Rapid",
+    "description": {
+      "zh": "社区预调优 NSFW 单主干 4 步极速图生视频（Q4_K_S 仅 9.95 GB，16GB 显存/RTX 3090 可跑），内置 4 步蒸馏与 NSFW 动作微调，支持首尾帧与 Wan 2.1 / Wan 2.2 Low-Noise LoRA",
+      "en": "Community pre-tuned NSFW single-transformer 4-step rapid I2V model (9.95 GB Q4_K_S, runs on 16GB VRAM / RTX 3090) with baked-in distillation, first-last frame support, and Wan 2.1 / Wan 2.2 low-noise LoRA compatibility"
+    },
+    "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+    "params": "14B Rapid 4-step",
+    "license": "Apache-2.0",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 13.45,
+    "size": 832,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 16
+    },
+    "recommendedMaxPixels": 399360,
+    "steps": 4,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 1,
+    "peakVramMb": 12054,
+    "loadSeconds": 137.43,
+    "steadySeconds": 95.25,
+    "tier": "usable",
+    "negativeHint": "blurry, static, jitter, distorted limbs, low quality, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Wan 2.2 Rapid AIO (NSFW v10，单主干 4 步蒸馏 CFG=1.0)：直接用自然语言描述主体动作、镜头运镜与光影；内置社区 NSFW 微调与加速，无需额外挂 High-Noise LoRA，可按需叠加 Wan 2.1 或 Wan 2.2 Low-Noise LoRA。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-wan22",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-wan22-rapid",
+    "video": {
+      "kind": "native",
+      "backend": "wan22",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": true,
+      "maxReferences": 2,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "fast",
+      "fps": 16,
+      "duration": {
+        "min": 3,
+        "max": 8,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      480,
+      720,
+      832
+    ]
+  },
+  {
     "id": "ltx-2.5",
     "label": "LTX-2.5 Q4 UD",
     "family": "LTX",
@@ -2605,6 +2778,222 @@ export const PUBLIC_PRESETS = [
       512,
       768,
       1280
+    ]
+  },
+  {
+    "id": "minimax-h3-turbo",
+    "label": "MiniMax H3 Turbo (音画一体)",
+    "family": "H3",
+    "short": "H3 Turbo",
+    "description": {
+      "zh": "开源 33B 单流剪枝版音画一体主力，支持 2 步 pi-H3 / 4 步 LightX2V 极速出片、原生 32kHz 立体声与首尾帧；RTX 5090 自动启用 NVFP4（11.67 GiB）+ LightVAE Lite 加速",
+      "en": "Open-weight pruned 33B audio-video powerhouse with 2-step pi-H3 / 4-step LightX2V turbo modes, native 32kHz stereo audio, first-last frame support, and automatic Blackwell NVFP4 + LightVAE Lite acceleration on RTX 5090"
+    },
+    "repo": "MiniMaxAI/MiniMax-H3",
+    "params": "33B Pruned NVFP4/INT8",
+    "license": "MiniMax H3 Community License",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 24,
+    "size": 864,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "recommendedMaxPixels": 414720,
+    "steps": 4,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 1,
+    "peakVramMb": 14800,
+    "loadSeconds": 28,
+    "steadySeconds": 65,
+    "tier": "usable",
+    "negativeHint": "blurry, jitter, distorted limbs, audio glitches, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "MiniMax H3 Turbo（原生 24fps + 32kHz 立体声）：用自然语言同时描述画面运镜、主体动作与环境音效/对白；fast 档走 2 步 pi-H3，balanced 档走 4 步 LightX2V Turbo，支持首尾帧与自定义 H3 底模/LoRA。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-minimax-h3",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": false,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-minimax-h3",
+    "video": {
+      "kind": "native",
+      "backend": "minimax_h3",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": true,
+      "maxReferences": 2,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "balanced",
+      "fps": 24,
+      "duration": {
+        "min": 4,
+        "max": 14,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "768p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      480,
+      768,
+      864
+    ]
+  },
+  {
+    "id": "minimax-h3-10eros-nsfw",
+    "label": "MiniMax H3 · 10Eros-Max (NSFW)",
+    "family": "H3",
+    "short": "10Eros H3",
+    "description": {
+      "zh": "基于 MiniMax H3 FL2VA 的社区预调优 NSFW 有声底模（10Eros-Max v1.0，内置 8 步 Turbo），实测 32kHz 立体声音效与人声质感出色，RTX 4090 单条 5 秒约 255 秒；动作流畅度弱于 Wan 2.2 Rapid AIO，更适合原生有声优先场景",
+      "en": "Community pre-tuned NSFW audio-video derivative of MiniMax H3 FL2VA (10Eros-Max v1.0 with baked 8-step Turbo). Strong 32kHz stereo audio (~255s per 5s clip on RTX 4090), though motion fluidity trails Wan 2.2 Rapid AIO—best when native joint audio matters most"
+    },
+    "repo": "TenStrip/10Eros-Max",
+    "params": "33B Hybrid-INT8 8-step",
+    "license": "MiniMax H3 Community License",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 22.9,
+    "size": 864,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1344,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 480,
+      "max": 1344,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "recommendedMaxPixels": 414720,
+    "steps": 8,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 1,
+    "peakVramMb": 11419,
+    "loadSeconds": 32,
+    "steadySeconds": 255.5,
+    "tier": "usable",
+    "negativeHint": "blurry, jitter, distorted anatomy, audio glitches, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "MiniMax H3 · 10Eros-Max v1.0（内置 8 步 Turbo + 32kHz 立体声）：无需叠加外部加速 LoRA，直接用自然语言描述人物动作、表情、镜头节奏与环境音；支持首尾帧与叠加 DR34ML4Y 等社区 H3 LoRA。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-minimax-h3",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": false,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-minimax-h3",
+    "video": {
+      "kind": "native",
+      "backend": "minimax_h3",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": true,
+      "maxReferences": 2,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "balanced",
+      "fps": 24,
+      "duration": {
+        "min": 4,
+        "max": 14,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "768p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      480,
+      768,
+      864
     ]
   }
 ]
@@ -7517,8 +7906,8 @@ export const PRESETS = [
     "family": "MOSS-Image",
     "short": "MOSS",
     "description": {
-      "zh": "5B DiT + Qwen3.5-9B，中英长文本与 JSON 布局文生图（实验接入）",
-      "en": "5B DiT + Qwen3.5-9B, bilingual long text and JSON layouts (experimental)"
+      "zh": "5B DiT + Qwen3.5-9B，支持 4 步蒸馏极速档与 SFT 质量档，中英长文本与 JSON 布局文生图",
+      "en": "5B DiT + Qwen3.5-9B with 4-step distilled fast tier & SFT quality tier; bilingual long text and JSON layouts"
     },
     "repo": "OpenMOSS-Team/MOSS-Image-SFT",
     "params": "5B DiT + Qwen3.5-9B",
@@ -7567,7 +7956,7 @@ export const PRESETS = [
     "negativeHint": "",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。默认 CFG 3，负向分支跳过第 22 层。",
+    "promptGuide": "MOSS-Image SFT：支持中英文长描述与 JSON 布局，文本内容用双引号准确引用；用自然语言写明主体、位置、文字层级与光线，也可直接粘贴完整布局 JSON。最多 4096 token（含模板），工作台输入上限 16000 字符；不要擅自改写或压缩布局 JSON。质量档默认 30 步 CFG 3（负向分支跳过第 22 层）；4 步蒸馏加速档默认 4 步（可选 4/6/8 步）CFG 1，不走负向分支与 SLG。",
     "promptMaxChars": 16000,
     "requiresRuntimePlan": true,
     "loraLoader": "moss_image",
@@ -7602,11 +7991,45 @@ export const PRESETS = [
         "precision": "BF16",
         "downloadGb": 25.35,
         "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "full",
         "providers": [
           "colab",
           "vast",
           "private-worker",
           "local-gpu"
+        ]
+      },
+      {
+        "id": "distill-4step",
+        "label": {
+          "zh": "4 步蒸馏加速 (BF16 + LoRA)",
+          "en": "4-Step Distill Fast (BF16 + LoRA)"
+        },
+        "precision": "BF16 + LoRA",
+        "downloadGb": 25.9,
+        "peakVramMb": null,
+        "mode": "fast",
+        "precisionTier": "full",
+        "tier": "fast",
+        "steps": 4,
+        "cfg": 1,
+        "cfgRange": {
+          "min": 1,
+          "max": 2
+        },
+        "stepRange": {
+          "min": 4,
+          "max": 8,
+          "step": 2,
+          "fast": 4,
+          "balanced": 4,
+          "fine": 8
+        },
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
         ]
       },
       {
@@ -7618,6 +8041,37 @@ export const PRESETS = [
         "precision": "GGUF Q8_0",
         "downloadGb": 10.94,
         "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q8",
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "distill-4step-local-q4",
+        "label": {
+          "zh": "Q4_K + LoRA",
+          "en": "Q4_K + LoRA"
+        },
+        "precision": "GGUF Q4_K + LoRA",
+        "downloadGb": 9.27,
+        "peakVramMb": null,
+        "mode": "quality",
+        "precisionTier": "q4",
+        "providers": [
+          "local-gpu"
+        ]
+      },
+      {
+        "id": "distill-4step-local-q8",
+        "label": {
+          "zh": "Q8_0 + LoRA",
+          "en": "Q8_0 + LoRA"
+        },
+        "precision": "GGUF Q8_0 + LoRA",
+        "downloadGb": 11.49,
+        "peakVramMb": null,
+        "mode": "quality",
         "precisionTier": "q8",
         "providers": [
           "local-gpu"
@@ -7830,32 +8284,71 @@ export const PRESETS = [
         "license": "Apache-2.0",
         "licenseKind": "open",
         "gated": false
+      },
+      {
+        "id": "distill-4step",
+        "label": {
+          "zh": "4 步蒸馏 LoRA (chk60000)",
+          "en": "4-step Distill LoRA (chk60000)"
+        },
+        "source": {
+          "repo": "lvladikov/MOSS-SFT-Distill-4step-LoRA",
+          "revision": "a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c",
+          "files": [
+            {
+              "path": "moss_sft_4step_rank_64_lora.safetensors",
+              "bytes": 594633632,
+              "hash": {
+                "algorithm": "sha256",
+                "value": "ee75c67bccdb11343e419b8434e904dbcaec8e7f443b3b722cc4924a69424767"
+              }
+            }
+          ]
+        },
+        "license": "Apache-2.0",
+        "licenseKind": "open",
+        "gated": false
       }
     ],
     "generationTiers": [
       {
-        "id": "default",
+        "id": "quality",
         "label": {
-          "zh": "默认",
-          "en": "Default"
+          "zh": "质量",
+          "en": "Quality"
         },
         "description": {
-          "zh": "SFT 原版文生图",
-          "en": "SFT text-to-image"
+          "zh": "SFT 原版质量档（25–50 步，CFG 3）",
+          "en": "SFT full quality tier (25-50 steps, CFG 3)"
         },
         "default": true,
         "editions": [
           "sft"
+        ]
+      },
+      {
+        "id": "fast",
+        "label": {
+          "zh": "极速",
+          "en": "Fast"
+        },
+        "description": {
+          "zh": "4 步蒸馏加速档（eDMD + LADD LoRA，CFG 1）",
+          "en": "4-step distilled fast tier (eDMD + LADD LoRA, CFG 1)"
+        },
+        "default": false,
+        "editions": [
+          "distill-4step"
         ]
       }
     ],
     "runtimePlans": [
       {
         "id": "sft-cloud",
-        "revision": 2,
+        "revision": 3,
         "editionId": "sft",
         "tierIds": [
-          "default"
+          "quality"
         ],
         "providerIds": [
           "colab",
@@ -7990,14 +8483,14 @@ export const PRESETS = [
             "auto"
           ]
         },
-        "digest": "d35fef767a32c28fc0a1262284f0f0cbb72911a1c627cc75baa9c4d7bd3b802f"
+        "digest": "313ff7034ee2eaf9feae94e231db2afcb0155427b7be5ef6d6ef4d35bf8911f0"
       },
       {
         "id": "sft-local-q4",
-        "revision": 2,
+        "revision": 3,
         "editionId": "sft",
         "tierIds": [
-          "default"
+          "quality"
         ],
         "providerIds": [
           "local-gpu"
@@ -8112,14 +8605,14 @@ export const PRESETS = [
             "local-q4"
           ]
         },
-        "digest": "3b8c3608c8d20253e7efb9dbfaa77ab2f3ed5c08131ad3cbea7f7f65e23a649a"
+        "digest": "055f3b03626d5081af815c21fba55ad83c112f9fa3e4b87e64f6a877ebeb0cd4"
       },
       {
         "id": "sft-local-q8",
-        "revision": 2,
+        "revision": 3,
         "editionId": "sft",
         "tierIds": [
-          "default"
+          "quality"
         ],
         "providerIds": [
           "local-gpu"
@@ -8232,7 +8725,506 @@ export const PRESETS = [
             "local-q8"
           ]
         },
-        "digest": "e7ad59c85df782d417e401c865add422bbe98f34b657693d1522cdb1dcd8ae21"
+        "digest": "57ecaf61fa79420b6401d9bdef8f88a2b0d2a7a76da4682ba866a6946f75a980"
+      },
+      {
+        "id": "distill-4step-cloud",
+        "revision": 1,
+        "editionId": "distill-4step",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "colab",
+          "vast",
+          "private-worker"
+        ],
+        "legacyVariantId": "distill-4step",
+        "runtime": {
+          "engine": "diffusers",
+          "version": "0.43.0",
+          "loader": "moss_image",
+          "backends": [
+            "cuda"
+          ],
+          "options": {
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "deviceMap": null,
+            "lora": {
+              "repo": "lvladikov/MOSS-SFT-Distill-4step-LoRA",
+              "revision": "a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c",
+              "weight": "moss_sft_4step_rank_64_lora.safetensors",
+              "scale": 1
+            },
+            "variant": null,
+            "accel": {},
+            "slg": {
+              "enabled": false,
+              "layer": 22
+            },
+            "dependencyVersions": {
+              "torch": "2.9.1",
+              "torchvision": "0.24.1",
+              "transformers": "5.23.0"
+            }
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "sft",
+              "paths": [
+                "transformer"
+              ]
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "BF16",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "sft",
+              "paths": [
+                "text_encoder"
+              ]
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "sft",
+              "paths": [
+                "vae"
+              ]
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "sft",
+              "paths": [
+                "model_index.json",
+                "scheduler",
+                "tokenizer"
+              ]
+            }
+          },
+          {
+            "role": "adapter",
+            "precision": "FP32",
+            "asset": {
+              "kind": "edition-files",
+              "editionId": "distill-4step",
+              "paths": [
+                "moss_sft_4step_rank_64_lora.safetensors"
+              ]
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 4,
+          "cfg": 1,
+          "stepRange": {
+            "min": 4,
+            "max": 8,
+            "step": 2,
+            "fast": 4,
+            "balanced": 4,
+            "fine": 8
+          },
+          "cfgRange": {
+            "min": 1,
+            "max": 2
+          },
+          "scheduler": {
+            "type": "flow-match-euler",
+            "shift": 5
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": null,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 27814406152,
+          "basis": "unknown",
+          "sizes": [
+            768,
+            1024,
+            1280
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1536,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "distill-4step"
+          ]
+        },
+        "presentation": {
+          "id": "distill-4step",
+          "mode": "fast",
+          "precisionTier": "full",
+          "label": {
+            "zh": "4 步蒸馏加速 (BF16 + LoRA)",
+            "en": "4-Step Distill Fast (BF16 + LoRA)"
+          },
+          "precision": "BF16 + LoRA",
+          "tier": "fast",
+          "steps": 4,
+          "stepRange": {
+            "min": 4,
+            "max": 8,
+            "step": 2,
+            "fast": 4,
+            "balanced": 4,
+            "fine": 8
+          },
+          "cfg": 1,
+          "cfgRange": {
+            "min": 1,
+            "max": 2
+          },
+          "runtime": "diffusers",
+          "downloadGb": 25.9,
+          "peakVramMb": null,
+          "providers": [
+            "colab",
+            "vast",
+            "private-worker"
+          ],
+          "pipeline": {
+            "loader": "moss_image",
+            "base": "OpenMOSS-Team/MOSS-Image-SFT",
+            "dtype": "bf16",
+            "cpuOffload": true,
+            "deviceMap": null,
+            "lora": {
+              "repo": "lvladikov/MOSS-SFT-Distill-4step-LoRA",
+              "revision": "a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c",
+              "weight": "moss_sft_4step_rank_64_lora.safetensors",
+              "scale": 1
+            },
+            "variant": null,
+            "accel": {},
+            "slg": {
+              "enabled": false,
+              "layer": 22
+            },
+            "dependencyVersions": {
+              "torch": "2.9.1",
+              "torchvision": "0.24.1",
+              "transformers": "5.23.0"
+            },
+            "scheduler": {
+              "type": "flow-match-euler",
+              "shift": 5
+            },
+            "downloadGb": 25.9,
+            "allowPatterns": [
+              "model_index.json",
+              "scheduler/scheduler_config.json",
+              "text_encoder/config.json",
+              "text_encoder/model-00001-of-00004.safetensors",
+              "text_encoder/model-00002-of-00004.safetensors",
+              "text_encoder/model-00003-of-00004.safetensors",
+              "text_encoder/model-00004-of-00004.safetensors",
+              "text_encoder/model.safetensors.index.json",
+              "tokenizer/chat_template.jinja",
+              "tokenizer/tokenizer.json",
+              "tokenizer/tokenizer_config.json",
+              "transformer/config.json",
+              "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+              "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+              "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+              "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "vae/config.json",
+              "vae/diffusion_pytorch_model.safetensors"
+            ]
+          }
+        },
+        "digest": "6dc3a0d93c32e663bdf25be45ae155710802086662452ea729cc3096473220de"
+      },
+      {
+        "id": "distill-4step-local-q4",
+        "revision": 1,
+        "editionId": "distill-4step",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "distill-4step-local-q4",
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1203-da1c031",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "moss_image",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q4_K",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q4",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q4",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q4",
+              "key": "llmPath"
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q4",
+              "key": "tokenizerPath"
+            }
+          },
+          {
+            "role": "adapter",
+            "precision": "FP32",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q4",
+              "key": "builtinLoraPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 4,
+          "cfg": 1,
+          "stepRange": {
+            "min": 4,
+            "max": 8,
+            "step": 2,
+            "fast": 4,
+            "balanced": 4,
+            "fine": 8
+          },
+          "cfgRange": {
+            "min": 1,
+            "max": 2
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 12000,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 9958757513,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1280
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1536,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "distill-4step-local-q4"
+          ]
+        },
+        "digest": "8ab8ed88be916b14c1ad39bdfca3db05ab538eccdb353cdf46927dc5d491008d"
+      },
+      {
+        "id": "distill-4step-local-q8",
+        "revision": 1,
+        "editionId": "distill-4step",
+        "tierIds": [
+          "fast"
+        ],
+        "providerIds": [
+          "local-gpu"
+        ],
+        "legacyVariantId": "distill-4step-local-q8",
+        "runtime": {
+          "engine": "sd-cpp",
+          "version": "master-1203-da1c031",
+          "backends": [
+            "vulkan",
+            "cuda"
+          ],
+          "loader": "moss_image",
+          "options": {
+            "splitDiffusion": true
+          }
+        },
+        "components": [
+          {
+            "role": "diffusion",
+            "precision": "Q8_0",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q8",
+              "key": "modelPath"
+            }
+          },
+          {
+            "role": "vae",
+            "precision": "FP32",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q8",
+              "key": "vaePath"
+            }
+          },
+          {
+            "role": "textEncoder",
+            "precision": "Q4_K_M",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q8",
+              "key": "llmPath"
+            }
+          },
+          {
+            "role": "config",
+            "precision": "none",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q8",
+              "key": "tokenizerPath"
+            }
+          },
+          {
+            "role": "adapter",
+            "precision": "FP32",
+            "asset": {
+              "kind": "local-file",
+              "presetId": "moss-image",
+              "variantId": "distill-4step-local-q8",
+              "key": "builtinLoraPath"
+            }
+          }
+        ],
+        "sampling": {
+          "steps": 4,
+          "cfg": 1,
+          "stepRange": {
+            "min": 4,
+            "max": 8,
+            "step": 2,
+            "fast": 4,
+            "balanced": 4,
+            "fine": 8
+          },
+          "cfgRange": {
+            "min": 1,
+            "max": 2
+          },
+          "scheduler": {
+            "sampleMethod": "euler",
+            "scheduler": "discrete"
+          }
+        },
+        "capabilities": {
+          "operations": [
+            "generate"
+          ],
+          "maxReferences": 0,
+          "transparent": false,
+          "adapters": []
+        },
+        "requirements": {
+          "gpu": {
+            "count": 1,
+            "perCardVramMb": 15000,
+            "sharding": false
+          },
+          "ramMb": null,
+          "diskBytes": 12336927881,
+          "basis": "estimated",
+          "sizes": [
+            768,
+            1024,
+            1280
+          ],
+          "sizeRange": {
+            "min": 256,
+            "max": 1536,
+            "step": 16
+          }
+        },
+        "compatibility": {
+          "aliases": [
+            "distill-4step-local-q8"
+          ]
+        },
+        "digest": "58a5539bf9e02817dccbb065ecd1d1881d500e1a04af9fa950fb669c7e9ea614"
       }
     ],
     "runtimePolicy": {
@@ -8287,6 +9279,36 @@ export const PRESETS = [
           "level": "registered",
           "evidence": [],
           "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
+        }
+      },
+      "distill-4step-cloud": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 3,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Pinned lvladikov/MOSS-SFT-Distill-4step-LoRA chk00060000 (4/6/8 steps, CFG 1, SLG off) on top of MOSS-Image-SFT; awaits cloud GPU acceptance."
+        }
+      },
+      "distill-4step-local-q4": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 4,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Reuses MOSS-Image-SFT Q4_K GGUF + runtime 4-step distilled LoRA chk00060000 (595 MB) on sd-cpp master-1203-da1c031; awaits local GPU acceptance."
+        }
+      },
+      "distill-4step-local-q8": {
+        "allowNewJobs": true,
+        "autoRecommend": false,
+        "priority": 5,
+        "validation": {
+          "level": "registered",
+          "evidence": [],
+          "note": "Reuses MOSS-Image-SFT Q8_0 GGUF + runtime 4-step distilled LoRA chk00060000 (595 MB) on sd-cpp master-1203-da1c031; awaits local GPU acceptance."
         }
       }
     }
@@ -16241,6 +17263,157 @@ export const PRESETS = [
     }
   },
   {
+    "id": "wan22-rapid-aio-nsfw",
+    "label": "Wan 2.2 Rapid AIO (NSFW v10)",
+    "family": "Wan",
+    "short": "Wan Rapid",
+    "description": {
+      "zh": "社区预调优 NSFW 单主干 4 步极速图生视频（Q4_K_S 仅 9.95 GB，16GB 显存/RTX 3090 可跑），内置 4 步蒸馏与 NSFW 动作微调，支持首尾帧与 Wan 2.1 / Wan 2.2 Low-Noise LoRA",
+      "en": "Community pre-tuned NSFW single-transformer 4-step rapid I2V model (9.95 GB Q4_K_S, runs on 16GB VRAM / RTX 3090) with baked-in distillation, first-last frame support, and Wan 2.1 / Wan 2.2 low-noise LoRA compatibility"
+    },
+    "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+    "params": "14B Rapid 4-step",
+    "license": "Apache-2.0",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 13.45,
+    "size": 832,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 16
+    },
+    "recommendedMaxPixels": 399360,
+    "steps": 4,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 1,
+    "peakVramMb": 12054,
+    "loadSeconds": 137.43,
+    "steadySeconds": 95.25,
+    "tier": "usable",
+    "negativeHint": "blurry, static, jitter, distorted limbs, low quality, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "Wan 2.2 Rapid AIO (NSFW v10，单主干 4 步蒸馏 CFG=1.0)：直接用自然语言描述主体动作、镜头运镜与光影；内置社区 NSFW 微调与加速，无需额外挂 High-Noise LoRA，可按需叠加 Wan 2.1 或 Wan 2.2 Low-Noise LoRA。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-wan22",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-wan22-rapid",
+    "video": {
+      "kind": "native",
+      "backend": "wan22",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": true,
+      "maxReferences": 2,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "fast",
+      "fps": 16,
+      "duration": {
+        "min": 3,
+        "max": 8,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      480,
+      720,
+      832
+    ],
+    "pipeline": {
+      "loader": "video-wan22",
+      "dtype": "bf16",
+      "base": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+      "lora": null,
+      "scheduler": null,
+      "variant": null,
+      "downloadGb": 13.45,
+      "deviceMap": null,
+      "videoAssets": {
+        "backend": "wan22",
+        "singleTransformer": true,
+        "nsfw": true,
+        "rapidStepsByMode": {
+          "fast": 4,
+          "balanced": 6,
+          "quality": 8
+        },
+        "rapidCfg": 1,
+        "diffusersRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "wan21DiffusersRepo": "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers",
+        "quantFormat": "gguf",
+        "highNoiseTransformer": {
+          "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+          "file": "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf",
+          "sha256": "5e2d1506fcf581ec8ce0ef884d89340acc322b9a1644e17c74f6eac6c12a9b49"
+        },
+        "textEncoder": {
+          "repo": "city96/umt5-xxl-encoder-gguf",
+          "file": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "tokenizerRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+          "safetensorsRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+          "safetensorsSubfolder": "text_encoder",
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40"
+        },
+        "vae": {
+          "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+          "subfolder": "vae",
+          "sha256": null
+        },
+        "distillLoras": {}
+      }
+    }
+  },
+  {
     "id": "ltx-2.5",
     "label": "LTX-2.5 Q4 UD",
     "family": "LTX",
@@ -16362,7 +17535,7 @@ export const PRESETS = [
         "quantFormat": "gguf",
         "transformer": {
           "repo": "unsloth/LTX-2.5-GGUF",
-          "file": "ltx-2.5-Q4_K_M.gguf",
+          "file": "distilled/ltx-2.5-22b-distilled-UD-Q4_K_XL.gguf",
           "sha256": null
         },
         "textEncoder": {
@@ -16377,6 +17550,303 @@ export const PRESETS = [
           "sha256": null
         },
         "ffnChunks": 8
+      }
+    }
+  },
+  {
+    "id": "minimax-h3-turbo",
+    "label": "MiniMax H3 Turbo (音画一体)",
+    "family": "H3",
+    "short": "H3 Turbo",
+    "description": {
+      "zh": "开源 33B 单流剪枝版音画一体主力，支持 2 步 pi-H3 / 4 步 LightX2V 极速出片、原生 32kHz 立体声与首尾帧；RTX 5090 自动启用 NVFP4（11.67 GiB）+ LightVAE Lite 加速",
+      "en": "Open-weight pruned 33B audio-video powerhouse with 2-step pi-H3 / 4-step LightX2V turbo modes, native 32kHz stereo audio, first-last frame support, and automatic Blackwell NVFP4 + LightVAE Lite acceleration on RTX 5090"
+    },
+    "repo": "MiniMaxAI/MiniMax-H3",
+    "params": "33B Pruned NVFP4/INT8",
+    "license": "MiniMax H3 Community License",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 24,
+    "size": 864,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 480,
+      "max": 1280,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "recommendedMaxPixels": 414720,
+    "steps": 4,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 1,
+    "peakVramMb": 14800,
+    "loadSeconds": 28,
+    "steadySeconds": 65,
+    "tier": "usable",
+    "negativeHint": "blurry, jitter, distorted limbs, audio glitches, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "MiniMax H3 Turbo（原生 24fps + 32kHz 立体声）：用自然语言同时描述画面运镜、主体动作与环境音效/对白；fast 档走 2 步 pi-H3，balanced 档走 4 步 LightX2V Turbo，支持首尾帧与自定义 H3 底模/LoRA。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-minimax-h3",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": false,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-minimax-h3",
+    "video": {
+      "kind": "native",
+      "backend": "minimax_h3",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": true,
+      "maxReferences": 2,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "balanced",
+      "fps": 24,
+      "duration": {
+        "min": 4,
+        "max": 14,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "768p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      480,
+      768,
+      864
+    ],
+    "pipeline": {
+      "loader": "video-minimax-h3",
+      "dtype": "bf16",
+      "base": "MiniMaxAI/MiniMax-H3",
+      "lora": null,
+      "scheduler": null,
+      "variant": null,
+      "downloadGb": 24,
+      "deviceMap": null,
+      "videoAssets": {
+        "backend": "minimax_h3",
+        "diffusersRepo": "MiniMaxAI/MiniMax-H3",
+        "quantFormat": "auto",
+        "transformer": {
+          "nvfp4Repo": "coolthor/MiniMax-H3-pruned-NVFP4",
+          "nvfp4File": "diffusion_models/minimax_h3_fl2va_pruned_nvfp4.safetensors",
+          "int8Repo": "DeepBeepMeep/MiniMax-H3",
+          "int8File": "MiniMax-H3-FL2VA-pruned_int8_convrot.safetensors",
+          "sha256": null
+        },
+        "lightVaeDecoder": {
+          "enabled": true,
+          "repo": "lightx2v/LightVAE",
+          "file": "lightvae-lite-h3-decoder.safetensors"
+        },
+        "distillAdapters": {
+          "fast": {
+            "name": "pi-h3-2step",
+            "steps": 2,
+            "repo": "lightx2v/Minimax-h3-Turbo",
+            "file": "pi_h3_2step_lora.safetensors"
+          },
+          "balanced": {
+            "name": "lightx2v-h3-4step",
+            "steps": 4,
+            "repo": "lightx2v/Minimax-h3-Turbo",
+            "file": "minimax_h3_fl2v_turbo_4step_v1.2_768p_bf16.safetensors"
+          }
+        },
+        "useLightVae": true,
+        "nativeAudio": true
+      }
+    }
+  },
+  {
+    "id": "minimax-h3-10eros-nsfw",
+    "label": "MiniMax H3 · 10Eros-Max (NSFW)",
+    "family": "H3",
+    "short": "10Eros H3",
+    "description": {
+      "zh": "基于 MiniMax H3 FL2VA 的社区预调优 NSFW 有声底模（10Eros-Max v1.0，内置 8 步 Turbo），实测 32kHz 立体声音效与人声质感出色，RTX 4090 单条 5 秒约 255 秒；动作流畅度弱于 Wan 2.2 Rapid AIO，更适合原生有声优先场景",
+      "en": "Community pre-tuned NSFW audio-video derivative of MiniMax H3 FL2VA (10Eros-Max v1.0 with baked 8-step Turbo). Strong 32kHz stereo audio (~255s per 5s clip on RTX 4090), though motion fluidity trails Wan 2.2 Rapid AIO—best when native joint audio matters most"
+    },
+    "repo": "TenStrip/10Eros-Max",
+    "params": "33B Hybrid-INT8 8-step",
+    "license": "MiniMax H3 Community License",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 22.9,
+    "size": 864,
+    "sizeStep": 16,
+    "sizeRange": {
+      "min": 480,
+      "max": 1344,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "executionSizeRange": {
+      "min": 480,
+      "max": 1344,
+      "maxPixels": 1032192,
+      "step": 16
+    },
+    "recommendedMaxPixels": 414720,
+    "steps": 8,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 1,
+    "peakVramMb": 11419,
+    "loadSeconds": 32,
+    "steadySeconds": 255.5,
+    "tier": "usable",
+    "negativeHint": "blurry, jitter, distorted anatomy, audio glitches, watermark",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "MiniMax H3 · 10Eros-Max v1.0（内置 8 步 Turbo + 32kHz 立体声）：无需叠加外部加速 LoRA，直接用自然语言描述人物动作、表情、镜头节奏与环境音；支持首尾帧与叠加 DR34ML4Y 等社区 H3 LoRA。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-minimax-h3",
+    "supportsChinese": true,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": false,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-minimax-h3",
+    "video": {
+      "kind": "native",
+      "backend": "minimax_h3",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": true,
+      "maxReferences": 2,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "balanced",
+      "fps": 24,
+      "duration": {
+        "min": 4,
+        "max": 14,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "768p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      480,
+      768,
+      864
+    ],
+    "pipeline": {
+      "loader": "video-minimax-h3",
+      "dtype": "bf16",
+      "base": "TenStrip/10Eros-Max",
+      "lora": null,
+      "scheduler": null,
+      "variant": null,
+      "downloadGb": 22.9,
+      "deviceMap": null,
+      "videoAssets": {
+        "backend": "minimax_h3",
+        "diffusersRepo": "MiniMaxAI/MiniMax-H3",
+        "quantFormat": "hybrid-int8",
+        "nsfw": true,
+        "nativeDiffusers": false,
+        "runtimeHint": "WanGP/LightX2V H3 Hybrid-INT8 runtime required; this community checkpoint is not a standard Diffusers state dict",
+        "bakedTurboSteps": {
+          "fast": 6,
+          "balanced": 8,
+          "quality": 12
+        },
+        "transformer": {
+          "int8Repo": "TenStrip/10Eros-Max",
+          "int8File": "10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors",
+          "ggufRepo": "Abiray/10Eros-Max-Turbo-Beta7-GGUF",
+          "ggufFile": "10Eros-Max-Turbo-Beta7-Q4_K_M.gguf",
+          "sha256": null
+        },
+        "lightVaeDecoder": {
+          "enabled": true,
+          "repo": "lightx2v/LightVAE",
+          "file": "lightvae-lite-h3-decoder.safetensors"
+        },
+        "distillAdapters": {},
+        "useLightVae": true,
+        "nativeAudio": true
       }
     }
   }

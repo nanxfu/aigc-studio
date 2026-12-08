@@ -1,41 +1,41 @@
 {
   "schemaVersion": 1,
   "engine": {
-    "releaseTag": "master-1173-95bb623",
-    "releaseBase": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623",
+    "releaseTag": "master-1203-da1c031",
+    "releaseBase": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031",
     "vulkan": {
       "id": "vulkan",
       "label": "Vulkan",
-      "file": "sd-master-95bb623-bin-win-vulkan-x64.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/sd-master-95bb623-bin-win-vulkan-x64.zip",
-      "bytes": 31164286,
-      "sha256": "0cd1da6fd75e941f0b7475a626b6dbd194a43f8509fee5faed23fc6faba4c21d",
+      "file": "sd-master-da1c031-bin-win-vulkan-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-vulkan-x64.zip",
+      "bytes": 32527297,
+      "sha256": "01146642e16092308ac55cb1a34bd214ac177c4ec44d40023c605eea8bb4b36f",
       "archives": [
         {
-          "file": "sd-master-95bb623-bin-win-vulkan-x64.zip",
-          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/sd-master-95bb623-bin-win-vulkan-x64.zip",
-          "bytes": 31164286,
-          "sha256": "0cd1da6fd75e941f0b7475a626b6dbd194a43f8509fee5faed23fc6faba4c21d"
+          "file": "sd-master-da1c031-bin-win-vulkan-x64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-vulkan-x64.zip",
+          "bytes": 32527297,
+          "sha256": "01146642e16092308ac55cb1a34bd214ac177c4ec44d40023c605eea8bb4b36f"
         }
       ]
     },
     "cuda": {
       "id": "cuda",
       "label": "CUDA",
-      "file": "sd-master-95bb623-bin-win-cuda12-x64.zip",
-      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/sd-master-95bb623-bin-win-cuda12-x64.zip",
-      "bytes": 991734702,
-      "sha256": "560ec2d8420345715785f6197e395b95effeee33274925a91c779c9bddb0b985",
+      "file": "sd-master-da1c031-bin-win-cuda12-x64.zip",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-cuda12-x64.zip",
+      "bytes": 993106107,
+      "sha256": "56024e6e0d0021e545566fc35ddc7034c482dfbc2fda79e59aac3a53e7725507",
       "archives": [
         {
-          "file": "sd-master-95bb623-bin-win-cuda12-x64.zip",
-          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/sd-master-95bb623-bin-win-cuda12-x64.zip",
-          "bytes": 428282656,
-          "sha256": "560ec2d8420345715785f6197e395b95effeee33274925a91c779c9bddb0b985"
+          "file": "sd-master-da1c031-bin-win-cuda12-x64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-win-cuda12-x64.zip",
+          "bytes": 429654061,
+          "sha256": "56024e6e0d0021e545566fc35ddc7034c482dfbc2fda79e59aac3a53e7725507"
         },
         {
           "file": "cudart-sd-bin-win-cu12-x64.zip",
-          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1173-95bb623/cudart-sd-bin-win-cu12-x64.zip",
+          "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/cudart-sd-bin-win-cu12-x64.zip",
           "bytes": 563452046,
           "sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d"
         }
@@ -272,6 +272,12 @@
       "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/resolve/f972bd4b4b9e3852133cc5da954d87bc32cd8fb9/tokenizer/tokenizer.json",
       "bytes": 19989325,
       "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+    },
+    "moss-sft-4step-lora-ee75c67b": {
+      "file": "moss_sft_4step_rank_64_lora.safetensors",
+      "url": "https://huggingface.co/lvladikov/MOSS-SFT-Distill-4step-LoRA/resolve/a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c/moss_sft_4step_rank_64_lora.safetensors",
+      "bytes": 594633632,
+      "sha256": "ee75c67bccdb11343e419b8434e904dbcaec8e7f443b3b722cc4924a69424767"
     },
     "qwen_image_2.1_vae_bf16-bb21f747": {
       "file": "qwen_image_2.1_vae_bf16.safetensors",

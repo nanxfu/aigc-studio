@@ -200,35 +200,75 @@
       "license": "Apache-2.0",
       "licenseKind": "open",
       "gated": false
+    },
+    {
+      "id": "distill-4step",
+      "label": {
+        "zh": "4 步蒸馏 LoRA (chk60000)",
+        "en": "4-step Distill LoRA (chk60000)"
+      },
+      "source": {
+        "repo": "lvladikov/MOSS-SFT-Distill-4step-LoRA",
+        "revision": "a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c",
+        "files": [
+          {
+            "path": "moss_sft_4step_rank_64_lora.safetensors",
+            "bytes": 594633632,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "ee75c67bccdb11343e419b8434e904dbcaec8e7f443b3b722cc4924a69424767"
+            }
+          }
+        ]
+      },
+      "license": "Apache-2.0",
+      "licenseKind": "open",
+      "gated": false
     }
   ],
   "generationTiers": [
     {
-      "id": "default",
+      "id": "quality",
       "label": {
-        "zh": "默认",
-        "en": "Default"
+        "zh": "质量",
+        "en": "Quality"
       },
       "description": {
-        "zh": "SFT 原版文生图",
-        "en": "SFT text-to-image"
+        "zh": "SFT 原版质量档（25–50 步，CFG 3）",
+        "en": "SFT full quality tier (25-50 steps, CFG 3)"
       },
       "default": true,
       "editions": [
         "sft"
+      ]
+    },
+    {
+      "id": "fast",
+      "label": {
+        "zh": "极速",
+        "en": "Fast"
+      },
+      "description": {
+        "zh": "4 步蒸馏加速档（eDMD + LADD LoRA，CFG 1）",
+        "en": "4-step distilled fast tier (eDMD + LADD LoRA, CFG 1)"
+      },
+      "default": false,
+      "editions": [
+        "distill-4step"
       ]
     }
   ],
   "runtimePlans": [
     {
       "id": "sft-cloud",
-      "revision": 1,
+      "revision": 3,
       "editionId": "sft",
       "tierIds": [
-        "default"
+        "quality"
       ],
       "providerIds": [
         "colab",
+        "vast",
         "private-worker"
       ],
       "legacyVariantId": "full",
@@ -362,10 +402,10 @@
     },
     {
       "id": "sft-local-q4",
-      "revision": 1,
+      "revision": 3,
       "editionId": "sft",
       "tierIds": [
-        "default"
+        "quality"
       ],
       "providerIds": [
         "local-gpu"
@@ -373,7 +413,7 @@
       "legacyVariantId": "local-q4",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -483,10 +523,10 @@
     },
     {
       "id": "sft-local-q8",
-      "revision": 1,
+      "revision": 3,
       "editionId": "sft",
       "tierIds": [
-        "default"
+        "quality"
       ],
       "providerIds": [
         "local-gpu"
@@ -494,7 +534,7 @@
       "legacyVariantId": "local-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -599,6 +639,502 @@
           "local-q8"
         ]
       }
+    },
+    {
+      "id": "distill-4step-cloud",
+      "revision": 1,
+      "editionId": "distill-4step",
+      "tierIds": [
+        "fast"
+      ],
+      "providerIds": [
+        "colab",
+        "vast",
+        "private-worker"
+      ],
+      "legacyVariantId": "distill-4step",
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "loader": "moss_image",
+        "backends": [
+          "cuda"
+        ],
+        "options": {
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": {
+            "repo": "lvladikov/MOSS-SFT-Distill-4step-LoRA",
+            "revision": "a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c",
+            "weight": "moss_sft_4step_rank_64_lora.safetensors",
+            "scale": 1
+          },
+          "variant": null,
+          "accel": {},
+          "slg": {
+            "enabled": false,
+            "layer": 22
+          },
+          "dependencyVersions": {
+            "torch": "2.9.1",
+            "torchvision": "0.24.1",
+            "transformers": "5.23.0"
+          }
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "sft",
+            "paths": [
+              "transformer"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "sft",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "sft",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "sft",
+            "paths": [
+              "model_index.json",
+              "scheduler",
+              "tokenizer"
+            ]
+          }
+        },
+        {
+          "role": "adapter",
+          "precision": "FP32",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distill-4step",
+            "paths": [
+              "moss_sft_4step_rank_64_lora.safetensors"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 4,
+        "cfg": 1,
+        "stepRange": {
+          "min": 4,
+          "max": 8,
+          "step": 2,
+          "fast": 4,
+          "balanced": 4,
+          "fine": 8
+        },
+        "cfgRange": {
+          "min": 1,
+          "max": 2
+        },
+        "scheduler": {
+          "type": "flow-match-euler",
+          "shift": 5
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 27814406152,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024,
+          1280
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1536,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "distill-4step"
+        ]
+      },
+      "presentation": {
+        "id": "distill-4step",
+        "mode": "fast",
+        "precisionTier": "full",
+        "label": {
+          "zh": "4 步蒸馏加速 (BF16 + LoRA)",
+          "en": "4-Step Distill Fast (BF16 + LoRA)"
+        },
+        "precision": "BF16 + LoRA",
+        "tier": "fast",
+        "steps": 4,
+        "stepRange": {
+          "min": 4,
+          "max": 8,
+          "step": 2,
+          "fast": 4,
+          "balanced": 4,
+          "fine": 8
+        },
+        "cfg": 1,
+        "cfgRange": {
+          "min": 1,
+          "max": 2
+        },
+        "runtime": "diffusers",
+        "downloadGb": 25.9,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
+        ],
+        "pipeline": {
+          "loader": "moss_image",
+          "base": "OpenMOSS-Team/MOSS-Image-SFT",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": {
+            "repo": "lvladikov/MOSS-SFT-Distill-4step-LoRA",
+            "revision": "a4d7d0e0fdb301ff373ef5db0dc3a51294d6a18c",
+            "weight": "moss_sft_4step_rank_64_lora.safetensors",
+            "scale": 1
+          },
+          "variant": null,
+          "accel": {},
+          "slg": {
+            "enabled": false,
+            "layer": 22
+          },
+          "dependencyVersions": {
+            "torch": "2.9.1",
+            "torchvision": "0.24.1",
+            "transformers": "5.23.0"
+          },
+          "scheduler": {
+            "type": "flow-match-euler",
+            "shift": 5
+          },
+          "downloadGb": 25.9,
+          "allowPatterns": [
+            "model_index.json",
+            "scheduler/scheduler_config.json",
+            "text_encoder/config.json",
+            "text_encoder/model-00001-of-00004.safetensors",
+            "text_encoder/model-00002-of-00004.safetensors",
+            "text_encoder/model-00003-of-00004.safetensors",
+            "text_encoder/model-00004-of-00004.safetensors",
+            "text_encoder/model.safetensors.index.json",
+            "tokenizer/chat_template.jinja",
+            "tokenizer/tokenizer.json",
+            "tokenizer/tokenizer_config.json",
+            "transformer/config.json",
+            "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+            "transformer/diffusion_pytorch_model.safetensors.index.json",
+            "vae/config.json",
+            "vae/diffusion_pytorch_model.safetensors"
+          ]
+        }
+      }
+    },
+    {
+      "id": "distill-4step-local-q4",
+      "revision": 1,
+      "editionId": "distill-4step",
+      "tierIds": [
+        "fast"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "distill-4step-local-q4",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1203-da1c031",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "moss_image",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q4",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q4",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q4",
+            "key": "llmPath"
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q4",
+            "key": "tokenizerPath"
+          }
+        },
+        {
+          "role": "adapter",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q4",
+            "key": "builtinLoraPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 4,
+        "cfg": 1,
+        "stepRange": {
+          "min": 4,
+          "max": 8,
+          "step": 2,
+          "fast": 4,
+          "balanced": 4,
+          "fine": 8
+        },
+        "cfgRange": {
+          "min": 1,
+          "max": 2
+        },
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 12000,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 9958757513,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1280
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1536,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "distill-4step-local-q4"
+        ]
+      }
+    },
+    {
+      "id": "distill-4step-local-q8",
+      "revision": 1,
+      "editionId": "distill-4step",
+      "tierIds": [
+        "fast"
+      ],
+      "providerIds": [
+        "local-gpu"
+      ],
+      "legacyVariantId": "distill-4step-local-q8",
+      "runtime": {
+        "engine": "sd-cpp",
+        "version": "master-1203-da1c031",
+        "backends": [
+          "vulkan",
+          "cuda"
+        ],
+        "loader": "moss_image",
+        "options": {
+          "splitDiffusion": true
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q8",
+            "key": "modelPath"
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q8",
+            "key": "vaePath"
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q8",
+            "key": "llmPath"
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q8",
+            "key": "tokenizerPath"
+          }
+        },
+        {
+          "role": "adapter",
+          "precision": "FP32",
+          "asset": {
+            "kind": "local-file",
+            "presetId": "moss-image",
+            "variantId": "distill-4step-local-q8",
+            "key": "builtinLoraPath"
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 4,
+        "cfg": 1,
+        "stepRange": {
+          "min": 4,
+          "max": 8,
+          "step": 2,
+          "fast": 4,
+          "balanced": 4,
+          "fine": 8
+        },
+        "cfgRange": {
+          "min": 1,
+          "max": 2
+        },
+        "scheduler": {
+          "sampleMethod": "euler",
+          "scheduler": "discrete"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": 15000,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 12336927881,
+        "basis": "estimated",
+        "sizes": [
+          768,
+          1024,
+          1280
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1536,
+          "step": 16
+        }
+      },
+      "compatibility": {
+        "aliases": [
+          "distill-4step-local-q8"
+        ]
+      }
     }
   ],
   "runtimePolicy": {
@@ -653,6 +1189,36 @@
         "level": "registered",
         "evidence": [],
         "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
+      }
+    },
+    "distill-4step-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 3,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Pinned lvladikov/MOSS-SFT-Distill-4step-LoRA chk00060000 (4/6/8 steps, CFG 1, SLG off) on top of MOSS-Image-SFT; awaits cloud GPU acceptance."
+      }
+    },
+    "distill-4step-local-q4": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 4,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Reuses MOSS-Image-SFT Q4_K GGUF + runtime 4-step distilled LoRA chk00060000 (595 MB) on sd-cpp master-1203-da1c031; awaits local GPU acceptance."
+      }
+    },
+    "distill-4step-local-q8": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 5,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Reuses MOSS-Image-SFT Q8_0 GGUF + runtime 4-step distilled LoRA chk00060000 (595 MB) on sd-cpp master-1203-da1c031; awaits local GPU acceptance."
       }
     }
   }

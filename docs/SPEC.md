@@ -1,6 +1,6 @@
 # 技术规格与接口契约 (SPEC)
 
-> **MOSS-Image / Krea 2 云端实验方案（2026-12-03）**：两款均为单 `default` 档，仅声明 Colab / 私有 Worker 文生图，普通生成请求也由 Host 绑定固定方案；权重按 revision 下载并逐文件核验，摘要随产物/历史保留。MOSS 为 30 步 / CFG 3、16,000 字符输入包络、含模板 4,096 token 编码限制；Krea Turbo 为 8 步 / CFG 0，需接受许可及获准 HF Token。参考图、重绘、本机与 Krea 2K 未开放。A6000 各九张出图及海报/预览通过，发布镜像与最低资源仍待验收，保持 `registered / autoRecommend:false`；详见 [接入记录](archive/reports/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 和 [九维测试](archive/reports/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
+> **MOSS-Image / Krea 2 云端与本机实验方案（2026-12-03；MOSS 4 步蒸馏档补充于 2026-12-08）**：MOSS-Image 已扩展为 `quality`（默认 SFT 30 步 / CFG 3，含云端 BF16 与本机 Q4_K/Q8_0 GGUF）与 `fast`（`distill-4step-cloud@1` 及本机 `distill-4step-local-q4@1` / `distill-4step-local-q8@1`，锁定 `lvladikov/MOSS-SFT-Distill-4step-LoRA` `chk00060000`，4/6/8 步、CFG 1、关闭 SLG，本机通过 `builtinLoraPath` 复用既有 GGUF 运行时挂载 LoRA）双档，Krea 2 仍为单 `default` 档（8 步 / CFG 0，需接受许可及获准 HF Token）；普通生成请求由 Host 绑定固定方案，权重按 revision 下载并逐文件核验，摘要随产物/历史保留。MOSS 保持 16,000 字符输入包络、含模板 4,096 token 编码限制；参考图、重绘与 Krea 2K 未开放，两款继续保持 `registered / autoRecommend:false`。详见 [接入记录](archive/reports/KREA2_AND_MOSS_IMAGE_INTEGRATION.md) 和 [九维测试](archive/reports/KREA2_AND_MOSS_IMAGE_9DIM_20261203.md)。
 
 > **创作与工坊交互补充（2026-11-28）**：灵感可预读并原样带入，种子可即时抽取固定，对比可按住查看原图；序列帧支持保留播放头，PBR 查看使用同版本同尺寸的四张贴图。作品库与助手的复制反馈等待剪贴板写入成功，助手交接摘要读取实际表单；模型就绪入口保护设置草稿，后台完成提醒保持当前视图并显式回看。无新增 API 契约，行为和验证边界见 [`DELIGHT_ITERATION_20261128.md`](archive/reports/DELIGHT_ITERATION_20261128.md)。
 

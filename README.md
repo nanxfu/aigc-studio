@@ -412,7 +412,7 @@ npm run mcp:config
 | `Z-Image Turbo` | 6B 写实模型，中英文招牌文字表现较好，支持局部重绘 | Colab / Salad / 私有 Worker / 本机 GPU | Apache-2.0 |
 | `Qwen-Image 2.1` | 中文文字排版和海报设计，支持带透明底的多图参考 | Colab / Salad / 私有 Worker | Qwen Research（非商用） |
 | `FLUX.2 Klein 9B` | 静物材质和光影表现较好，适合精细编辑 | Colab / Salad / 私有 Worker（需 HF 授权） | FLUX Non-Commercial |
-| `MOSS-Image`（实验） | 中英长文本与 JSON 布局文生图，默认 30 步 / CFG 3 | Colab / 私有 Worker | Apache-2.0 |
+| `MOSS-Image`（实验） | 中英长文本与 JSON 布局文生图；支持 4 步蒸馏极速档（CFG 1）与 SFT 质量档（30 步 / CFG 3） | Colab / Vast / 私有 Worker / 本机 GPU（Q4 / Q8 GGUF） | Apache-2.0 |
 | `Krea 2 Turbo`（实验） | 12B 文生图，默认 8 步 / CFG 0 | Colab / 私有 Worker（需 HF 授权） | Krea 2 Community License |
 
 两款新增模型保持 `registered / autoRecommend:false`，仅文生图，暂不开放本机 GPU、Salad 产品入口、参考图或重绘。MOSS 输入上限 16,000 字符，实际编码限制为含模板的 4,096 token。Krea 需接受许可并配置获准 Token；过去 12 个月公司总营收低于 100 万美元可免费商用，超限或对外托管 API 需企业授权。固定权重、A6000 实测及剩余验收见 [接入记录](docs/archive/reports/KREA2_AND_MOSS_IMAGE_INTEGRATION.md)。
