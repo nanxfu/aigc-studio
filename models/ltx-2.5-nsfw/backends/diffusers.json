@@ -1,0 +1,45 @@
+{
+  "pipeline": {
+    "loader": "video-ltx25",
+    "dtype": "bf16",
+    "base": "unsloth/LTX-2.5-FP8",
+    "repo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
+    "lora": null,
+    "scheduler": null,
+    "variant": null,
+    "downloadGb": 43.8,
+    "deviceMap": null,
+    "videoAssets": {
+      "backend": "ltx25",
+      "diffusersRepo": "unsloth/LTX-2.5-FP8",
+      "gatedRepo": "Lightricks/LTX-2.5-Diffusers",
+      "quantFormat": "auto",
+      "nsfw": true,
+      "uncensoredRepo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
+      "uncensoredFile": "split/diffusion_models/ltx25_uncensored_v1.1-fp8_scaled.safetensors",
+      "transformer": {
+        "repo": "unsloth/LTX-2.5-GGUF",
+        "file": "distilled/ltx-2.5-22b-distilled-UD-Q4_K_XL.gguf",
+        "q8Repo": "unsloth/LTX-2.5-GGUF",
+        "q8File": "distilled/ltx-2.5-22b-distilled-Q8_0.gguf",
+        "fp8Repo": "unsloth/LTX-2.5-FP8",
+        "fp8File": "LTX-2.5-FP8.safetensors",
+        "nvfp4Repo": "BennyDaBall/LTX-2.5-22b-distilled-nvfp4-comfy",
+        "nvfp4File": "ltx-2.5-22b-distilled-transformer-nvfp4-comfy.safetensors",
+        "sha256": null
+      },
+      "textEncoder": {
+        "mode": "repo",
+        "subfolder": "text_encoder",
+        "tokenizerSubfolder": "tokenizer",
+        "sha256": null
+      },
+      "vae": {
+        "subfolder": "vae",
+        "sha256": null
+      },
+      "ffnChunks": 8,
+      "nativeAudio": true
+    }
+  }
+}

@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### LTX-2.5 RTX 5090 分档、原生 FP8 (`_scaled_mm`) 与 NSFW 双路线接入（2026-12-08）
+
+- **LTX-2.5 原生音画管线与 5090 多档位路由**：`worker/inference/video_ltx25.py` 修复 `LTX2Pipeline` / `LTX2ImageToVideoPipeline` 原生音画封装（`encode_frames_and_audio_to_mp4_bytes`，48kHz 立体声 AAC）、补齐 `diffusers#14145` 单文件 `prompt_adaln_single` 键名兼容补丁、为 BF16 Gemma4 编码启用 `enable_sequential_cpu_offload()`（编码峰值显存从 OOM 降至 `2.6 GiB`）、并显式过滤精简容器仓缺失的可选组件；新增 `resolve_ltx25_weight_plan()` 与 `server/providers/vast-host-selector.js` 的 `LTX25_QUANT_TIER_PROFILES`（`ud_q4_k_xl` / `fp8` / `q8_0` / `nvfp4`，5090 `nvfp4` 自动切 `VAST_BLACKWELL_GPU_CANDIDATES`）。
+- **新增 `ltx-2.5-nsfw` 卡片与原生 `torch._scaled_mm` FP8 GEMM**：新增 `models/ltx-2.5-nsfw/`（双路线：`fp8_scaled_turbo` 默认 4/8 步 `ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8` + `lora_on_base`），在 `video_ltx25.py` 新增 `_try_load_ltx25_fp8_scaled_mm_model()` 原位加载 `float8_e4m3fn` 并挂载 1,344 层 `torch._scaled_mm`（避免 `from_single_file` 丢 scale 膨胀至 42 GiB BF16）；`worker/inference/video_wan22.py` 的 `download_file_chunked()` 补齐分片下载 5 次指数退避重试。
+- **RTX 5090 真机验收（Vast.ai 实例 `64770236` / `64775406`，768×512 · 81 帧 @ 24fps）**：`UD-Q4_K_XL` 去噪 12–13s、峰值显存 `13,897 MiB`；`Q8_0` 去噪 **10s**、峰值显存 `21,459 MiB`；`ltx-2.5-nsfw` B2 (`fp8_scaled`) 4 步去噪 **8s**（热推理 `17.5s`）、峰值显存 **`19,329 MiB`**，三者均稳定输出含 48kHz 立体声音轨的 MP4（已回填 `models/ltx-2.5*/spec.json` 与 `docs/plans/LTX25_MATRIX_AND_5090_PLAN.md`）。
+- 验证：`npm run models:build`、`npm run contract:gen`、`npm run lint:py`、`npm run typecheck:py`（`video_ltx25.py`）、`test/worker/test_video_worker.py`（36/36）、`test/host-video-native.mjs`（11/11）、`test/vast-host-selector.mjs`（9/9）、`npm run check:fast`（10/10）全部通过。
+
 ### MOSS-Image 4 步蒸馏加速档接入（云端 + 本机 GPU）（2026-12-08）
 
 - **云端与本机双端 4 步蒸馏**：`models/moss-image/backends/diffusers.json` 新增 `distill-4step` edition（锁定 `lvladikov/MOSS-SFT-Distill-4step-LoRA` `chk00060000` / `a4d7d0e0...`，标准版 `moss_sft_4step_rank_64_lora.safetensors`，SHA-256 校验），将 `generationTiers` 拆分为 `quality`（默认，SFT 25–50 步 CFG 3）与 `fast`（`distill-4step-cloud@1` 及本机 `distill-4step-local-q4@1` / `distill-4step-local-q8@1`，4/6/8 步、CFG 1、关闭 SLG），原三档 SFT 方案升至 `revision: 3` 并更新 `shared/runtime-plans.lock.json`。

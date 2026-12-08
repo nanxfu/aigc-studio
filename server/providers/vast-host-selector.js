@@ -183,6 +183,59 @@ export const VAST_WORKLOAD_PROFILES = Object.freeze({
   }),
 })
 
+/**
+ * `video-ltx25` 的量化档位画像覆盖。
+ *
+ * 同一张 LTX-2.5 模型卡片通过 `quantTier` 切换权重（Q4 甜点档 / Q8 高保真 / NVFP4 5090 极速），
+ * 三档的显存、系统内存、磁盘与下载量差一个量级；若共用 Q4 画像，选机要么租到跑不动的 24GB 卡
+ * （Q8_0 需要 32GB+），要么为一个 13GB 的下载多付 40GB 磁盘费。这里按档位覆盖画像字段，
+ * 只有显式存在的键才覆盖，其余沿用基础画像。
+ *
+ * 体积口径（HuggingFace `?blobs=true` 实测字节数，2026-12-08）：
+ *   - UD-Q4_K_XL 14,000,234,880 B（13.04 GiB）→ 含 TE/VAE 约 24 GB 下载
+ *   - Q8_0 22,779,666,816 B（21.22 GiB）→ 含 TE/VAE 约 34 GB 下载
+ *   - NVFP4 13,572,563,959 B（12.64 GiB，DmitryDB）→ 含 TE/VAE 约 22 GB 下载
+ */
+export const LTX25_QUANT_TIER_PROFILES = Object.freeze({
+  ud_q4_k_xl: Object.freeze({}),
+  fp8: Object.freeze({
+    minVramGb: 24,
+    minRamGb: 40,
+    diskGb: 85,
+    modelDownloadGb: 30.5,
+  }),
+  q8_0: Object.freeze({
+    minVramGb: 32,
+    minRamGb: 48,
+    diskGb: 95,
+    modelDownloadGb: 34.0,
+  }),
+  nvfp4: Object.freeze({
+    // sm_120 = Blackwell（RTX 5090 / RTX PRO 6000）。FP4 Tensor Core 只在 sm_120+ 存在，
+    // 因此在 4090 上误选该档时必须在选机阶段就落空，而不是等远端跑出结果再报错。
+    minComputeCap: 1200,
+    minVramGb: 24,
+    minRamGb: 40,
+    diskGb: 75,
+    modelDownloadGb: 22.0,
+  }),
+})
+
+/**
+ * NVFP4 档位的 Blackwell 卡池。
+ *
+ * `VAST.defaultGpuCandidates` 只覆盖 cu124 兼容的 sm_80~sm_90 卡，不含 50 系；
+ * NVFP4 需要 sm_120+，因此该档单独走这份卡池，否则查询体永远筛不出一台可用机器。
+ */
+export const VAST_BLACKWELL_GPU_CANDIDATES = Object.freeze([
+  'RTX 5090',
+  'RTX PRO 6000',
+  'RTX PRO 6000 Blackwell',
+  'RTX 5060 Ti',
+  'RTX 5070 Ti',
+  'RTX 5080',
+])
+
 export const VAST_SELECTOR_DEFAULTS = Object.freeze({
   preference: VAST.defaultPreference,
   maxHourlyBudget: VAST.defaultMaxHourlyBudget,
@@ -277,19 +330,38 @@ export function deriveWorkloadProfile(presetOrId, variantOrId = null, { imageGb 
   }
 }
 
+/**
+ * 按量化档位覆盖 Workload 画像（当前只有 `video-ltx25` 声明了档位表）。
+ *
+ * 未声明档位表的画像原样返回，行为与改造前逐字一致。
+ *
+ * @param {object} workload 基础画像
+ * @param {string} quantTier 档位标识（`ud_q4_k_xl` / `fp8` / `q8_0` / `nvfp4`）
+ */
+export function applyQuantTierProfile(workload, quantTier) {
+  const tier = typeof quantTier === 'string' ? quantTier.trim().toLowerCase() : ''
+  if (!tier || workload?.id !== 'video-ltx25') return workload
+  const overrides = LTX25_QUANT_TIER_PROFILES[tier]
+  if (!overrides || Object.keys(overrides).length === 0) return workload
+  return { ...workload, ...overrides, quantTier: tier }
+}
+
 /** 根据 presetId / variantId / workloadId 归一出最终 Workload 画像。 */
 export function resolveWorkloadProfile({
   presetId = '',
   variantId = '',
   workloadId = '',
+  quantTier = '',
   imageGb = 3.16,
 } = {}) {
   if (typeof workloadId === 'string' && Object.hasOwn(VAST_WORKLOAD_PROFILES, workloadId)) {
-    return VAST_WORKLOAD_PROFILES[workloadId]
+    return applyQuantTierProfile(VAST_WORKLOAD_PROFILES[workloadId], quantTier)
   }
   if (typeof presetId === 'string' && presetId.trim()) {
     const found = PRESETS.find((item) => item.id === presetId.trim())
-    if (found) return deriveWorkloadProfile(found, variantId, { imageGb })
+    if (found) {
+      return applyQuantTierProfile(deriveWorkloadProfile(found, variantId, { imageGb }), quantTier)
+    }
   }
   return VAST_WORKLOAD_PROFILES['2d-light']
 }
@@ -358,11 +430,15 @@ export function buildVastBundleQuery({
 } = {}) {
   const opts = normalizeSelectorOptions(options)
   const maxComputeCap = finiteOf(workload?.maxComputeCap, VAST_HARD_GATES.maxComputeCap)
+  const minComputeCap = Math.max(
+    VAST_HARD_GATES.minComputeCap,
+    finiteOf(workload?.minComputeCap, VAST_HARD_GATES.minComputeCap),
+  )
   const query = {
     num_gpus: { eq: 1 },
     rentable: { eq: true },
     cuda_max_good: { gte: VAST_HARD_GATES.minCudaVersion },
-    compute_cap: { gte: VAST_HARD_GATES.minComputeCap, lte: maxComputeCap },
+    compute_cap: { gte: minComputeCap, lte: maxComputeCap },
     gpu_ram: { gte: Math.max(12, workload.minVramGb) * 1024 - 1024 },
     disk_space: { gte: workload.diskGb },
     reliability: { gte: opts.minReliability },
@@ -401,11 +477,13 @@ export function checkHardGates(offer, workload, opts) {
   if (cuda < VAST_HARD_GATES.minCudaVersion) return 'cuda_too_old'
 
   const maxComputeCap = finiteOf(workload?.maxComputeCap, VAST_HARD_GATES.maxComputeCap)
+  // 画像可抬高算力下限（NVFP4 要求 sm_120+）；系统级 minComputeCap 仍是最低线，不得被画像放宽。
+  const minComputeCap = Math.max(
+    VAST_HARD_GATES.minComputeCap,
+    finiteOf(workload?.minComputeCap, VAST_HARD_GATES.minComputeCap),
+  )
   const computeCap = finiteOf(offer.compute_cap, 0)
-  if (
-    computeCap > 0 &&
-    (computeCap < VAST_HARD_GATES.minComputeCap || computeCap > maxComputeCap)
-  ) {
+  if (computeCap > 0 && (computeCap < minComputeCap || computeCap > maxComputeCap)) {
     return 'arch_unsupported'
   }
 
@@ -854,6 +932,7 @@ export async function previewVastHosts({
   presetId = '',
   variantId = '',
   workloadId = '',
+  quantTier = '',
   options = {},
   ctx = null,
   endpoint = VAST_BUNDLES_ENDPOINT,
@@ -861,12 +940,15 @@ export async function previewVastHosts({
   limit = 200,
   signal = undefined,
 } = {}) {
-  const workload = resolveWorkloadProfile({ presetId, variantId, workloadId })
+  const workload = resolveWorkloadProfile({ presetId, variantId, workloadId, quantTier })
+  // NVFP4 只在 sm_120+ 存在，默认卡池全是 sm_80~sm_90，必须换成 Blackwell 池，否则永远空池。
+  const effectiveGpuNames =
+    workload.quantTier === 'nvfp4' ? [...VAST_BLACKWELL_GPU_CANDIDATES] : gpuNames
   const opts = normalizeSelectorOptions(options)
   const query = buildVastBundleQuery({
     workload,
     options: opts,
-    gpuNames: Array.isArray(gpuNames) && gpuNames.length > 0 ? [...gpuNames] : null,
+    gpuNames: Array.isArray(effectiveGpuNames) && effectiveGpuNames.length > 0 ? [...effectiveGpuNames] : null,
     limit,
   })
   const headers = {

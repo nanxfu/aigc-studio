@@ -44,6 +44,7 @@ export function createVastRoutes({ appConfig = null, ctx = null, log = null, end
           presetId: typeof body.presetId === 'string' ? body.presetId.trim() : '',
           variantId: typeof body.variantId === 'string' ? body.variantId.trim() : '',
           workloadId: typeof body.workloadId === 'string' ? body.workloadId.trim() : '',
+          quantTier: typeof body.quantTier === 'string' ? body.quantTier.trim() : '',
           options: {
             preference: body.preference,
             maxHourlyBudget: body.maxHourlyBudget,
@@ -63,8 +64,9 @@ export function createVastRoutes({ appConfig = null, ctx = null, log = null, end
         })
 
         log?.info?.(
-          `vast_preview workload=${preview.workload?.id ?? 'unknown'} ok=${preview.ok} ` +
-            `matched=${preview.matchedCount ?? 0} tier=${preview.tier ?? 'none'} ` +
+          `vast_preview workload=${preview.workload?.id ?? 'unknown'} ` +
+            `tier=${preview.workload?.quantTier ?? '-'} ok=${preview.ok} ` +
+            `matched=${preview.matchedCount ?? 0} pool=${preview.tier ?? 'none'} ` +
             `code=${preview.error?.code ?? preview.hint?.reason ?? 'none'}`,
         )
         sendJson(res, 200, { ok: preview.ok, preview })

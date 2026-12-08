@@ -2,33 +2,40 @@
   "pipeline": {
     "loader": "video-ltx25",
     "dtype": "bf16",
-    "base": "Lightricks/LTX-2.5-Diffusers",
+    "base": "unsloth/LTX-2.5-FP8",
     "lora": null,
     "scheduler": null,
     "variant": null,
-    "downloadGb": 16.8,
+    "downloadGb": 43.8,
     "deviceMap": null,
     "videoAssets": {
       "backend": "ltx25",
-      "diffusersRepo": "Lightricks/LTX-2.5-Diffusers",
-      "quantFormat": "gguf",
+      "diffusersRepo": "unsloth/LTX-2.5-FP8",
+      "quantFormat": "auto",
       "transformer": {
         "repo": "unsloth/LTX-2.5-GGUF",
         "file": "distilled/ltx-2.5-22b-distilled-UD-Q4_K_XL.gguf",
+        "q8Repo": "unsloth/LTX-2.5-GGUF",
+        "q8File": "distilled/ltx-2.5-22b-distilled-Q8_0.gguf",
+        "fp8Repo": "unsloth/LTX-2.5-FP8",
+        "fp8File": "LTX-2.5-FP8.safetensors",
+        "nvfp4Repo": "BennyDaBall/LTX-2.5-22b-distilled-nvfp4-comfy",
+        "nvfp4File": "ltx-2.5-22b-distilled-transformer-nvfp4.safetensors",
         "sha256": null
       },
       "textEncoder": {
-        "repo": "unsloth/gemma-4-12b-it-GGUF",
-        "file": "gemma-4-12b-it-IQ4_XS.gguf",
-        "tokenizerRepo": "Lightricks/LTX-2.5-Diffusers",
+        "mode": "repo",
+        "subfolder": "text_encoder",
+        "tokenizerSubfolder": "tokenizer",
         "sha256": null
       },
       "vae": {
-        "repo": "Lightricks/LTX-2.5-Diffusers",
         "subfolder": "vae",
         "sha256": null
       },
-      "ffnChunks": 8
+      "ffnChunks": 8,
+      "nativeAudio": true,
+      "gatedRepo": "Lightricks/LTX-2.5-Diffusers"
     }
   }
 }

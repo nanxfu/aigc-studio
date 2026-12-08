@@ -28,7 +28,7 @@
   },
   "recommendedMaxPixels": 399360,
   "steps": 8,
-  "cfg": 3.0,
+  "cfg": 3,
   "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
   "promptStyle": "natural",
   "qualityPrefix": "",
@@ -54,8 +54,8 @@
     "kind": "native",
     "backend": "ltx25",
     "supportsFirstFrame": true,
-    "supportsLastFrame": true,
-    "maxReferences": 2,
+    "supportsLastFrame": false,
+    "maxReferences": 1,
     "supportsDualExpertLora": false,
     "supportsDuration": true,
     "modes": [
@@ -84,9 +84,9 @@
     "defaultRatio": "16:9"
   },
   "measured": {
-    "peakVramMb": 14800,
-    "loadSeconds": 18.0,
-    "steadySeconds": 55.0,
-    "downloadGb": 16.8
+    "peakVramMb": 13894,
+    "loadSeconds": 18,
+    "steadySeconds": 48.5,
+    "downloadGb": 43.8
   }
 }

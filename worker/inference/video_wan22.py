@@ -680,13 +680,25 @@ def download_file_chunked(
         def _fetch_range(item: tuple[int, tuple[int, int]]) -> None:
             idx, (start, end) = item
             range_headers = {**req_headers, "Range": f"bytes={start}-{end}"}
-            req = urllib.request.Request(url, headers=range_headers)
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = resp.read()
-            if len(data) != (end - start + 1):
-                raise LoadError(
-                    f"分片下载长度不符：{url} bytes={start}-{end}（实际 {len(data)}）"
-                )
+            last_exc: Exception | None = None
+            data = b""
+            for attempt in range(5):
+                try:
+                    req = urllib.request.Request(url, headers=range_headers)
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        data = resp.read()
+                    if len(data) != (end - start + 1):
+                        raise LoadError(
+                            f"分片下载长度不符：{url} bytes={start}-{end}（实际 {len(data)}）"
+                        )
+                    last_exc = None
+                    break
+                except (urllib.error.URLError, OSError, TimeoutError, LoadError) as exc:
+                    last_exc = exc
+                    if attempt < 4:
+                        time.sleep(min(8.0, 1.0 * (2**attempt)))
+            if last_exc is not None:
+                raise last_exc
             with write_lock:
                 with part_path.open("r+b") as writer:
                     writer.seek(start)

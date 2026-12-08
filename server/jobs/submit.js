@@ -439,7 +439,33 @@ export function validateVideoSubmission({
     VIDEO.native.fps.max,
     video.fps || VIDEO.native.fps.default,
   )
-  const framesRule = VIDEO.native.numFrames
+
+  // LTX-2.5 NSFW 双路线：只对声明了 nsfwRoutes 的卡片放行，未声明的卡片收到该字段直接拒绝。
+  const declaredRoutes = Array.isArray(video.nsfwRoutes) ? video.nsfwRoutes : []
+  let nsfwRoute = null
+  if (request.nsfwRoute !== undefined && request.nsfwRoute !== null && request.nsfwRoute !== '') {
+    if (typeof request.nsfwRoute !== 'string') {
+      return { ok: false, code: 'invalid_request', message: 'nsfwRoute 必须是字符串' }
+    }
+    const requested = request.nsfwRoute.trim().toLowerCase()
+    if (declaredRoutes.length === 0) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `该视频模型不支持 NSFW 路线切换：${preset.id}`,
+      }
+    }
+    if (!declaredRoutes.includes(requested)) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `不支持的 NSFW 路线：${requested}（支持 ${declaredRoutes.join(' / ')}）`,
+      }
+    }
+    nsfwRoute = requested
+  } else if (declaredRoutes.length > 0) {
+    nsfwRoute = video.defaultNsfwRoute || declaredRoutes[0]
+  }  const framesRule = VIDEO.native.numFrames
   let numFrames
   if (
     request.videoNumFrames !== undefined &&
@@ -482,12 +508,14 @@ export function validateVideoSubmission({
       videoMode: requestedMode,
       videoFps: fps,
       videoNumFrames: numFrames,
+      ...(nsfwRoute ? { nsfwRoute } : {}),
       loras: loraResult.loras,
       ...(checkpointResult.checkpoints ? { checkpoints: checkpointResult.checkpoints } : {}),
       ...(audioResult.audio ? { videoAudio: audioResult.audio } : {}),
       privacyMode: request.privacyMode === true,
       nsfw: Boolean(
         request.nsfw ||
+          nsfwRoute !== null ||
           loraResult.loras.highNoise.some((item) => item.nsfw) ||
           loraResult.loras.lowNoise.some((item) => item.nsfw) ||
           checkpointResult.checkpoints?.highNoise?.nsfw ||

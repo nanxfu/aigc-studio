@@ -302,12 +302,39 @@
         }
       },
       "ltx-2.5": {
-        "base": "Lightricks/LTX-2.5-Diffusers",
+        "base": "unsloth/LTX-2.5-FP8",
         "loader": "video-ltx25",
         "mediaType": "video",
         "promptMaxChars": 2000,
         "recommendedMaxPixels": 399360,
         "repo": "Lightricks/LTX-2.5-Diffusers",
+        "sizeRange": {
+          "max": 1280,
+          "maxPixels": 921600,
+          "min": 512,
+          "step": 32
+        },
+        "sizeStep": 32,
+        "stepsRange": null,
+        "supportedOperations": {
+          "control": false,
+          "hiresFix": false,
+          "img2img": false,
+          "inpaint": false,
+          "reference": true
+        },
+        "video": {
+          "backend": "ltx25",
+          "kind": "native"
+        }
+      },
+      "ltx-2.5-nsfw": {
+        "base": "unsloth/LTX-2.5-FP8",
+        "loader": "video-ltx25",
+        "mediaType": "video",
+        "promptMaxChars": 2000,
+        "recommendedMaxPixels": 399360,
+        "repo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
         "sizeRange": {
           "max": 1280,
           "maxPixels": 921600,

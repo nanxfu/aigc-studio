@@ -66,6 +66,74 @@ await check('minimax-h3-turbo 与 10eros-nsfw 命中 video-minimax-h3 画像并�
   }
 })
 
+await check('ltx-2.5 quantTier 覆盖选机画像：Q8_0 要 32G、NVFP4 锁 sm_120 并换 Blackwell 卡池', async () => {
+  const { buildVastBundleQuery, checkHardGates, normalizeSelectorOptions, VAST_BLACKWELL_GPU_CANDIDATES } =
+    await import('../server/providers/vast-host-selector.js')
+
+  // 基础画像（Q4）24G / 30G RAM / 70G 磁盘
+  const q4 = resolveWorkloadProfile({ presetId: 'ltx-2.5' })
+  assert.equal(q4.minVramGb, 24)
+  assert.equal(q4.quantTier, undefined)
+
+  // Q8_0：显存与磁盘同步抬高
+  const q8 = resolveWorkloadProfile({ presetId: 'ltx-2.5', quantTier: 'q8_0' })
+  assert.equal(q8.id, 'video-ltx25')
+  assert.equal(q8.quantTier, 'q8_0')
+  assert.equal(q8.minVramGb, 32)
+  assert.equal(q8.minRamGb, 48)
+  assert.equal(q8.diskGb, 95)
+  assert.equal(q8.modelDownloadGb, 34.0)
+
+  // NVFP4：算力下限抬到 sm_120，显存/下载反而下降
+  const nv = resolveWorkloadProfile({ presetId: 'ltx-2.5', quantTier: 'nvfp4' })
+  assert.equal(nv.minComputeCap, 1200)
+  assert.equal(nv.minVramGb, 24)
+  assert.equal(nv.diskGb, 75)
+  assert.ok(nv.modelDownloadGb < q8.modelDownloadGb)
+
+  // 查询体与硬门禁必须真的消费 minComputeCap，否则画像只是装饰
+  const query = buildVastBundleQuery({ workload: nv })
+  assert.equal(query.compute_cap.gte, 1200)
+  assert.equal(query.allocated_storage, 75)
+  assert.equal(buildVastBundleQuery({ workload: q4 }).compute_cap.gte, 800)
+
+  const opts = normalizeSelectorOptions({ maxHourlyBudget: 0.6 })
+  /** 与 test/vast-host-selector.mjs 同口径的最小可过门禁 offer。 */
+  const makeOffer = (overrides = {}) => ({
+    id: 1001,
+    host_id: 501,
+    machine_id: 901,
+    gpu_name: 'RTX 3090',
+    gpu_ram: 24576,
+    cpu_ram: 65536,
+    disk_space: 200,
+    disk_bw: 2500,
+    cuda_max_good: 12.8,
+    compute_cap: 860,
+    dph_total: 0.28,
+    inet_down: 1000,
+    inet_down_cost: 0.0013,
+    storage_cost: 0.2,
+    reliability: 0.992,
+    duration: 86400,
+    direct_port_count: 10,
+    dlperf: 55,
+    geolocation: 'United Kingdom, GB',
+    rentable: true,
+    verification: 'verified',
+    ...overrides,
+  })
+  const offer4090 = makeOffer({ gpu_name: 'RTX 4090', compute_cap: 890, gpu_ram: 24 * 1024, dph_total: 0.4 })
+  const offer5090 = makeOffer({ gpu_name: 'RTX 5090', compute_cap: 1200, gpu_ram: 32 * 1024, dph_total: 0.6 })
+  assert.equal(checkHardGates(offer5090, nv, opts), null)
+  assert.equal(checkHardGates(offer4090, nv, opts), 'arch_unsupported')
+  // 同一张 4090 在 Q4 档下是通过的
+  assert.equal(checkHardGates(offer4090, q4, opts), null)
+
+  // 显式档位未被识别的卡（compute_cap 缺省上界放宽）
+  assert.ok(VAST_BLACKWELL_GPU_CANDIDATES.some((name) => name.includes('5090')))
+})
+
 await check('submit 入队校验：支持 Wan 2.2 三档模式、4k+1 帧数与双专家 LoRA 家族硬拦截', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'aigc-video-host-'))
   try {
@@ -286,10 +354,18 @@ await check('WP5 前端纯逻辑：Wan 2.2 切档、双专家 LoRA 透传与脏�
   const ltx = PUBLIC_PRESETS.find((item) => item.id === 'ltx-2.5')
   assert.ok(ltx, 'PUBLIC_PRESETS 应包含 ltx-2.5')
   assert.equal(ltx.video?.backend, 'ltx25')
-  assert.equal(ltx.video?.supportsLastFrame, true)
-  assert.equal(ltx.video?.maxReferences, 2)
+  // LTX2Pipeline 没有 last_image 参数：尾帧条件需要 LTX2ConditionPipeline，当前未接入。
+  assert.equal(ltx.video?.supportsLastFrame, false)
+  assert.equal(ltx.video?.maxReferences, 1)
   assert.equal(supportsStyleLora(ltx, 'vast'), true)
   assert.equal(loraFamilyOf(ltx), 'ltx')
+
+  const ltxNsfw = PUBLIC_PRESETS.find((item) => item.id === 'ltx-2.5-nsfw')
+  assert.ok(ltxNsfw, 'PUBLIC_PRESETS 应包含 ltx-2.5-nsfw')
+  assert.equal(ltxNsfw.video?.backend, 'ltx25')
+  assert.deepEqual(ltxNsfw.video?.nsfwRoutes, ['lora_on_base', 'fp8_scaled_turbo'])
+  assert.equal(ltxNsfw.video?.defaultNsfwRoute, 'fp8_scaled_turbo')
+  assert.equal(loraFamilyOf(ltxNsfw), 'ltx')
 
   const rapid = PUBLIC_PRESETS.find((item) => item.id === 'wan22-rapid-aio-nsfw')
   assert.ok(rapid, 'PUBLIC_PRESETS 应包含 wan22-rapid-aio-nsfw')
@@ -305,6 +381,56 @@ await check('WP5 前端纯逻辑：Wan 2.2 切档、双专家 LoRA 透传与脏�
   assert.equal(h3Eros.video?.supportsLastFrame, true)
   assert.equal(supportsStyleLora(h3Eros, 'vast'), true)
   assert.equal(loraFamilyOf(h3Eros), 'h3')
+})
+
+await check('validateVideoSubmission 归一化 LTX-2.5 NSFW 路线并把 nsfw 联动置位', async () => {
+  const { validateVideoSubmission } = await import('../server/jobs/submit.js')
+  const { PRESETS } = await import('../shared/models.generated.js')
+  const preset = PRESETS.find((item) => item.id === 'ltx-2.5-nsfw')
+  assert.ok(preset, 'PRESETS 应包含 ltx-2.5-nsfw')
+  const fakeQueue = { options: {} }
+
+  const base = {
+    queue: fakeQueue,
+    preset,
+    tool: 'video',
+    prompt: 'two lovers in a rain-soaked doorway',
+    saveTo: 'workspace',
+    seed: 7,
+    isCloud: false,
+  }
+
+  // 未指定路线时落到卡片的 defaultNsfwRoute，且 nsfw 标记自动置位
+  const defaulted = validateVideoSubmission({ ...base, request: { prompt: base.prompt } })
+  assert.equal(defaulted.ok, true, defaulted.message)
+  assert.equal(defaulted.params.nsfwRoute, 'fp8_scaled_turbo')
+  assert.equal(defaulted.params.nsfw, true)
+
+  // 显式切到极速档
+  const turbo = validateVideoSubmission({
+    ...base,
+    request: { prompt: base.prompt, nsfwRoute: 'fp8_scaled_turbo' },
+  })
+  assert.equal(turbo.ok, true, turbo.message)
+  assert.equal(turbo.params.nsfwRoute, 'fp8_scaled_turbo')
+
+  // 未知路线拒绝，不静默忽略
+  const bogus = validateVideoSubmission({
+    ...base,
+    request: { prompt: base.prompt, nsfwRoute: 'turbo_magic' },
+  })
+  assert.equal(bogus.ok, false)
+  assert.equal(bogus.code, 'invalid_request')
+
+  // 未声明 nsfwRoutes 的卡片收到该字段直接拒绝
+  const plainPreset = PRESETS.find((item) => item.id === 'wan22-i2v-a14b')
+  const onPlain = validateVideoSubmission({
+    ...base,
+    preset: plainPreset,
+    request: { prompt: base.prompt, nsfwRoute: 'fp8_scaled_turbo' },
+  })
+  assert.equal(onPlain.ok, false)
+  assert.equal(onPlain.code, 'invalid_request')
 })
 
 await check('validateVideoSubmission 归一化 videoAudio 与无审查自定义 V2A checkpoint 的 nsfw 联动', async () => {

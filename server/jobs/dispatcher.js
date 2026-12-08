@@ -1168,6 +1168,7 @@ export async function generate(queue, job) {
             }
           : {}),
         privacy_mode: params.privacyMode === true,
+        ...(params.nsfwRoute ? { nsfw_route: params.nsfwRoute } : {}),
         ...(preencodePrompts.length > 0 ? { preencode_prompts: preencodePrompts } : {}),
       },
     }

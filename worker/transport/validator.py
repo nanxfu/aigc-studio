@@ -54,6 +54,8 @@ VIDEO_TOOL = "video"
 VIDEO_PIPELINE_LOADER = "video"
 VIDEO_BACKENDS = ("wan22", "ltx25", "minimax_h3")
 VIDEO_MODES = ("fast", "balanced", "quality")
+# LTX-2.5 NSFW 双路线：B1 主干 + LoRA，B2 预融合 4–8 步一体化底模。
+VIDEO_NSFW_ROUTES = ("lora_on_base", "fp8_scaled_turbo")
 # 与 worker/inference/video_wan22.py 的 OFFLOAD_MODES 保持一致（由 test/worker 交叉校验）。
 VIDEO_OFFLOAD_MODES = ("auto", "model", "group", "none", "sequential")
 VIDEO_ALLOWED_LORA_HOSTS = (
@@ -1037,6 +1039,20 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
     if not isinstance(raw_privacy, bool):
         raise RequestError("video.privacy_mode 必须是布尔值")
 
+    # LTX-2.5 NSFW 双路线：只有声明了 nsfwRoutes 的卡片才接受该字段，其余一律拒绝，
+    # 避免把未知路线静默忽略后跑成另一条路线的结果。
+    raw_nsfw_route = block.get("nsfw_route", block.get("nsfwRoute"))
+    nsfw_route = None
+    if raw_nsfw_route is not None and raw_nsfw_route != "":
+        if not isinstance(raw_nsfw_route, str):
+            raise RequestError("video.nsfw_route 必须是字符串")
+        nsfw_route = raw_nsfw_route.strip().lower()
+        allowed_routes = tuple(video_limits.get("nsfwRoutes") or VIDEO_NSFW_ROUTES)
+        if nsfw_route not in allowed_routes:
+            raise RequestError(
+                f"不支持的视频 NSFW 路线：{nsfw_route!r}（支持 {', '.join(allowed_routes)}）"
+            )
+
     # offload 策略必须原样传给后端：漏传会让 24GB 卡永远走最慢的逐块 offload，
     # 而且请求里写了什么在 execution_report 里也查不到。
     raw_offload = block.get("offload")
@@ -1100,6 +1116,7 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
             **({"audio": audio} if audio else {}),
             "privacy_mode": raw_privacy,
             "preencode_prompts": preencode_prompts,
+            **({"nsfw_route": nsfw_route} if nsfw_route else {}),
             **({"offload": offload} if offload else {}),
             **({"assets": video_assets} if video_assets else {}),
         },
@@ -1258,6 +1275,12 @@ def validate_generate_spec(  # noqa: ANN001
     if raw_return_attribution is not None and not isinstance(raw_return_attribution, bool):
         raise RequestError("returnAttribution 必须是布尔值")
     return_attribution = bool(raw_return_attribution) if raw_return_attribution is not None else False
+    # 潜变量快照（M5.2）：开启后生图期落盘 x_t，供后续 `attribution_delta` 单步因果差分
+    # 使用。与 returnAttribution 同构——job 级开关，task 级可以单独打开。
+    raw_probe_latents = spec.get("probeLatents")
+    if raw_probe_latents is not None and not isinstance(raw_probe_latents, bool):
+        raise RequestError("probeLatents 必须是布尔值")
+    probe_latents = bool(raw_probe_latents) if raw_probe_latents is not None else False
     if tool in WORKSHOP_TOOLS:
         # 工坊 GPU 后处理（remove-bg / pbr）：与 upscale 同样不读 pipeline / tasks，
         # 源图头校验 + 任务合成都在本分支完成（步数与模型白名单见 validate_workshop_spec）。
@@ -1408,6 +1431,11 @@ def validate_generate_spec(  # noqa: ANN001
             raise RequestError(f"tasks[{index}].returnAttribution 必须是布尔值")
         if return_attribution or raw_task_attr is True:
             task_entry["return_attribution"] = True
+        raw_task_probe = raw.get("probeLatents")
+        if raw_task_probe is not None and not isinstance(raw_task_probe, bool):
+            raise RequestError(f"tasks[{index}].probeLatents 必须是布尔值")
+        if probe_latents or raw_task_probe is True:
+            task_entry["probe_latents"] = True
         tasks.append(task_entry)
     if hires_fix_requested:
         targets = {(task["width"], task["height"]) for task in tasks}

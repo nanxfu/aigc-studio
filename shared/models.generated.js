@@ -2687,7 +2687,7 @@ export const PUBLIC_PRESETS = [
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 16.8,
+    "downloadGb": 43.8,
     "size": 768,
     "sizeStep": 32,
     "sizeRange": {
@@ -2707,9 +2707,9 @@ export const PUBLIC_PRESETS = [
     "stepRange": null,
     "stepsRange": null,
     "cfg": 3,
-    "peakVramMb": 14800,
+    "peakVramMb": 13894,
     "loadSeconds": 18,
-    "steadySeconds": 55,
+    "steadySeconds": 48.5,
     "tier": "usable",
     "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
     "promptStyle": "natural",
@@ -2745,8 +2745,8 @@ export const PUBLIC_PRESETS = [
       "kind": "native",
       "backend": "ltx25",
       "supportsFirstFrame": true,
-      "supportsLastFrame": true,
-      "maxReferences": 2,
+      "supportsLastFrame": false,
+      "maxReferences": 1,
       "supportsDualExpertLora": false,
       "supportsDuration": true,
       "modes": [
@@ -2755,6 +2755,119 @@ export const PUBLIC_PRESETS = [
         "quality"
       ],
       "defaultMode": "balanced",
+      "fps": 24,
+      "duration": {
+        "min": 3,
+        "max": 10,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      512,
+      768,
+      1280
+    ]
+  },
+  {
+    "id": "ltx-2.5-nsfw",
+    "label": "LTX-2.5 NSFW (音画一体)",
+    "family": "LTX",
+    "short": "LTX NSFW",
+    "description": {
+      "zh": "LTX-2.5 的 NSFW 音画一体双路线卡片：稳妥档（Q4/Q8 主干 + 自备动作 LoRA，4090 与 5090 通吃）与极速档（预融合 DMD 4 步一体化底模，4–8 步出片）。两条路线都强制本地离线文本编码，Prompt 不出机器",
+      "en": "NSFW audio-video card for LTX-2.5 with two routes: a stable route (Q4/Q8 backbone plus your own motion LoRA, works on 4090 and 5090) and a turbo route (fused DMD 4-step all-in-one checkpoint, 4-8 steps). Both routes force local offline text encoding so prompts never leave the machine"
+    },
+    "repo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
+    "params": "22B DiT Q4 / FP8",
+    "license": "LTX-2.x Community License",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 43.8,
+    "size": 768,
+    "sizeStep": 32,
+    "sizeRange": {
+      "min": 512,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 32
+    },
+    "executionSizeRange": {
+      "min": 512,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 32
+    },
+    "recommendedMaxPixels": 399360,
+    "steps": 8,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 1,
+    "peakVramMb": 19329,
+    "loadSeconds": 18,
+    "steadySeconds": 17.5,
+    "tier": "usable",
+    "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "LTX-2.5 NSFW（自然语言长句、原生音画同步、强制本地离线编码）：用连贯镜头语言描述人物、动作、身体细节、运镜与环境音。极速档（fp8_scaled_turbo）底模已内嵌 DMD 4 步蒸馏，CFG 固定 1.0，不要再叠加加速/蒸馏 LoRA；稳妥档（lora_on_base）可自由叠加 LTX-2.5 动作/风格 LoRA。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-ltx25",
+    "supportsChinese": false,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-ltx25",
+    "video": {
+      "kind": "native",
+      "backend": "ltx25",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": false,
+      "maxReferences": 1,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "nsfwRoutes": [
+        "lora_on_base",
+        "fp8_scaled_turbo"
+      ],
+      "defaultNsfwRoute": "fp8_scaled_turbo",
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "fast",
       "fps": 24,
       "duration": {
         "min": 3,
@@ -17428,7 +17541,7 @@ export const PRESETS = [
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 16.8,
+    "downloadGb": 43.8,
     "size": 768,
     "sizeStep": 32,
     "sizeRange": {
@@ -17448,9 +17561,9 @@ export const PRESETS = [
     "stepRange": null,
     "stepsRange": null,
     "cfg": 3,
-    "peakVramMb": 14800,
+    "peakVramMb": 13894,
     "loadSeconds": 18,
-    "steadySeconds": 55,
+    "steadySeconds": 48.5,
     "tier": "usable",
     "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
     "promptStyle": "natural",
@@ -17486,8 +17599,8 @@ export const PRESETS = [
       "kind": "native",
       "backend": "ltx25",
       "supportsFirstFrame": true,
-      "supportsLastFrame": true,
-      "maxReferences": 2,
+      "supportsLastFrame": false,
+      "maxReferences": 1,
       "supportsDualExpertLora": false,
       "supportsDuration": true,
       "modes": [
@@ -17523,33 +17636,196 @@ export const PRESETS = [
     "pipeline": {
       "loader": "video-ltx25",
       "dtype": "bf16",
-      "base": "Lightricks/LTX-2.5-Diffusers",
+      "base": "unsloth/LTX-2.5-FP8",
       "lora": null,
       "scheduler": null,
       "variant": null,
-      "downloadGb": 16.8,
+      "downloadGb": 43.8,
       "deviceMap": null,
       "videoAssets": {
         "backend": "ltx25",
-        "diffusersRepo": "Lightricks/LTX-2.5-Diffusers",
-        "quantFormat": "gguf",
+        "diffusersRepo": "unsloth/LTX-2.5-FP8",
+        "quantFormat": "auto",
         "transformer": {
           "repo": "unsloth/LTX-2.5-GGUF",
           "file": "distilled/ltx-2.5-22b-distilled-UD-Q4_K_XL.gguf",
+          "q8Repo": "unsloth/LTX-2.5-GGUF",
+          "q8File": "distilled/ltx-2.5-22b-distilled-Q8_0.gguf",
+          "fp8Repo": "unsloth/LTX-2.5-FP8",
+          "fp8File": "LTX-2.5-FP8.safetensors",
+          "nvfp4Repo": "BennyDaBall/LTX-2.5-22b-distilled-nvfp4-comfy",
+          "nvfp4File": "ltx-2.5-22b-distilled-transformer-nvfp4.safetensors",
           "sha256": null
         },
         "textEncoder": {
-          "repo": "unsloth/gemma-4-12b-it-GGUF",
-          "file": "gemma-4-12b-it-IQ4_XS.gguf",
-          "tokenizerRepo": "Lightricks/LTX-2.5-Diffusers",
+          "mode": "repo",
+          "subfolder": "text_encoder",
+          "tokenizerSubfolder": "tokenizer",
           "sha256": null
         },
         "vae": {
-          "repo": "Lightricks/LTX-2.5-Diffusers",
           "subfolder": "vae",
           "sha256": null
         },
-        "ffnChunks": 8
+        "ffnChunks": 8,
+        "nativeAudio": true,
+        "gatedRepo": "Lightricks/LTX-2.5-Diffusers"
+      }
+    }
+  },
+  {
+    "id": "ltx-2.5-nsfw",
+    "label": "LTX-2.5 NSFW (音画一体)",
+    "family": "LTX",
+    "short": "LTX NSFW",
+    "description": {
+      "zh": "LTX-2.5 的 NSFW 音画一体双路线卡片：稳妥档（Q4/Q8 主干 + 自备动作 LoRA，4090 与 5090 通吃）与极速档（预融合 DMD 4 步一体化底模，4–8 步出片）。两条路线都强制本地离线文本编码，Prompt 不出机器",
+      "en": "NSFW audio-video card for LTX-2.5 with two routes: a stable route (Q4/Q8 backbone plus your own motion LoRA, works on 4090 and 5090) and a turbo route (fused DMD 4-step all-in-one checkpoint, 4-8 steps). Both routes force local offline text encoding so prompts never leave the machine"
+    },
+    "repo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
+    "params": "22B DiT Q4 / FP8",
+    "license": "LTX-2.x Community License",
+    "licenseKind": "open",
+    "gated": false,
+    "gpus": 1,
+    "downloadGb": 43.8,
+    "size": 768,
+    "sizeStep": 32,
+    "sizeRange": {
+      "min": 512,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 32
+    },
+    "executionSizeRange": {
+      "min": 512,
+      "max": 1280,
+      "maxPixels": 921600,
+      "step": 32
+    },
+    "recommendedMaxPixels": 399360,
+    "steps": 8,
+    "stepRange": null,
+    "stepsRange": null,
+    "cfg": 1,
+    "peakVramMb": 19329,
+    "loadSeconds": 18,
+    "steadySeconds": 17.5,
+    "tier": "usable",
+    "negativeHint": "blurry, jitter, distorted limbs, low quality, watermark, artifacts",
+    "promptStyle": "natural",
+    "qualityPrefix": "",
+    "promptGuide": "LTX-2.5 NSFW（自然语言长句、原生音画同步、强制本地离线编码）：用连贯镜头语言描述人物、动作、身体细节、运镜与环境音。极速档（fp8_scaled_turbo）底模已内嵌 DMD 4 步蒸馏，CFG 固定 1.0，不要再叠加加速/蒸馏 LoRA；稳妥档（lora_on_base）可自由叠加 LTX-2.5 动作/风格 LoRA。",
+    "promptMaxChars": 2000,
+    "loraLoader": "video-ltx25",
+    "supportsChinese": false,
+    "supportsImg2Img": false,
+    "supportsHiresFix": false,
+    "supportsReference": true,
+    "supportsInpaint": false,
+    "supportsControlNet": false,
+    "supportedOperations": {
+      "img2img": false,
+      "hiresFix": false,
+      "inpaint": false,
+      "reference": true,
+      "control": false
+    },
+    "inpaintOnly": false,
+    "supportsNegative": true,
+    "providers": [
+      "vast",
+      "private-worker",
+      "salad",
+      "local-gpu"
+    ],
+    "mediaType": "video",
+    "category": "video",
+    "vastProfile": "video-ltx25",
+    "video": {
+      "kind": "native",
+      "backend": "ltx25",
+      "supportsFirstFrame": true,
+      "supportsLastFrame": false,
+      "maxReferences": 1,
+      "supportsDualExpertLora": false,
+      "supportsDuration": true,
+      "nsfwRoutes": [
+        "lora_on_base",
+        "fp8_scaled_turbo"
+      ],
+      "defaultNsfwRoute": "fp8_scaled_turbo",
+      "modes": [
+        "fast",
+        "balanced",
+        "quality"
+      ],
+      "defaultMode": "fast",
+      "fps": 24,
+      "duration": {
+        "min": 3,
+        "max": 10,
+        "step": 1,
+        "default": 5
+      },
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "defaultResolution": "480p",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "defaultRatio": "16:9"
+    },
+    "sizeOptions": [
+      512,
+      768,
+      1280
+    ],
+    "pipeline": {
+      "loader": "video-ltx25",
+      "dtype": "bf16",
+      "base": "unsloth/LTX-2.5-FP8",
+      "repo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
+      "lora": null,
+      "scheduler": null,
+      "variant": null,
+      "downloadGb": 43.8,
+      "deviceMap": null,
+      "videoAssets": {
+        "backend": "ltx25",
+        "diffusersRepo": "unsloth/LTX-2.5-FP8",
+        "gatedRepo": "Lightricks/LTX-2.5-Diffusers",
+        "quantFormat": "auto",
+        "nsfw": true,
+        "uncensoredRepo": "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8",
+        "uncensoredFile": "split/diffusion_models/ltx25_uncensored_v1.1-fp8_scaled.safetensors",
+        "transformer": {
+          "repo": "unsloth/LTX-2.5-GGUF",
+          "file": "distilled/ltx-2.5-22b-distilled-UD-Q4_K_XL.gguf",
+          "q8Repo": "unsloth/LTX-2.5-GGUF",
+          "q8File": "distilled/ltx-2.5-22b-distilled-Q8_0.gguf",
+          "fp8Repo": "unsloth/LTX-2.5-FP8",
+          "fp8File": "LTX-2.5-FP8.safetensors",
+          "nvfp4Repo": "BennyDaBall/LTX-2.5-22b-distilled-nvfp4-comfy",
+          "nvfp4File": "ltx-2.5-22b-distilled-transformer-nvfp4-comfy.safetensors",
+          "sha256": null
+        },
+        "textEncoder": {
+          "mode": "repo",
+          "subfolder": "text_encoder",
+          "tokenizerSubfolder": "tokenizer",
+          "sha256": null
+        },
+        "vae": {
+          "subfolder": "vae",
+          "sha256": null
+        },
+        "ffnChunks": 8,
+        "nativeAudio": true
       }
     }
   },

@@ -1272,6 +1272,231 @@ class TestWan22PathAOptimization(unittest.TestCase):
             self.assertEqual(len(out2), 1)
             self.assertEqual(len(encode_calls), 1)
 
+    def test_ltx25_weight_plan_tiers_and_audio_mux(self) -> None:
+        from worker.inference.video_ltx25 import (
+            DEFAULT_LTX25_ASSETS,
+            Ltx25VideoBackend,
+            resolve_ltx25_weight_plan,
+        )
+
+        # 文本编码器容器仓已切到 ungated 的 unsloth 仓：官方 Lightricks 仓是 gated:auto，
+        # 无 HF 授权的云端实例下不来 22.28 GiB 的 text_encoder 分片。
+        self.assertEqual(DEFAULT_LTX25_ASSETS["diffusersRepo"], "unsloth/LTX-2.5-FP8")
+        self.assertEqual(DEFAULT_LTX25_ASSETS["gatedRepo"], "Lightricks/LTX-2.5-Diffusers")
+        # diffusers 的 pipeline 只走 transformers.from_pretrained，不收 GGUF；
+        # 编码器必须按容器仓子目录的 safetensors 分片加载。
+        self.assertEqual(DEFAULT_LTX25_ASSETS["textEncoder"]["mode"], "repo")
+        self.assertEqual(DEFAULT_LTX25_ASSETS["textEncoder"]["subfolder"], "text_encoder")
+
+        # 24GB RTX 4090 自动走 UD-Q4_K_XL 甜点档
+        plan_24g = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": False, "vram_gb": 24.0},
+            mode="fast",
+        )
+        self.assertEqual(plan_24g["weightFormat"], "ud_q4_k_xl")
+        self.assertIn("UD-Q4_K_XL.gguf", plan_24g["source"]["file"])
+
+        # 32GB+ 非 Blackwell 卡自动走 Q8_0 高保真档
+        plan_32g = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": False, "vram_gb": 32.0},
+            mode="balanced",
+        )
+        self.assertEqual(plan_32g["weightFormat"], "q8_0")
+        self.assertIn("Q8_0.gguf", plan_32g["source"]["file"])
+
+        # RTX 5090 Blackwell (nvfp4_ready=True) 自动命中 NVFP4 极速档
+        plan_5090 = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": True, "vram_gb": 32.0},
+            mode="fast",
+        )
+        self.assertEqual(plan_5090["weightFormat"], "nvfp4")
+        self.assertIn("nvfp4", plan_5090["source"]["file"].lower())
+
+        # 显式 quant_tier 覆盖（如 5090 手动指定 Q8_0 保画质）
+        plan_override = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": True, "vram_gb": 32.0},
+            mode="quality",
+            quant_tier="q8_0",
+        )
+        self.assertEqual(plan_override["weightFormat"], "q8_0")
+
+        # 返回 audio 时应走音画封装并把 weight_plan 写入结果（且不把裸 audio 张量塞进 report）
+        pipeline, _, _ = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "ltx-2.5",
+                "prompt": "rain on a tin roof with thunder",
+                "video": {"backend": "ltx25", "mode": "fast", "width": 768, "height": 512, "fps": 24, "num_frames": 81},
+            },
+            limits_for=_video_limits,
+        )
+        mux_calls: list[dict] = []
+
+        def _fake_mux(frames: list, audio: object, *, fps: int, sample_rate: int = 24000) -> bytes:
+            mux_calls.append({"frames": len(frames), "audio": audio, "fps": fps, "sample_rate": sample_rate})
+            return b"\x00\x00\x00\x18ftypmp42-av"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = Ltx25VideoBackend(
+                cache_root=tmp,
+                text_encoder_fn=lambda entries, _assets: [b"COND" for _ in entries],
+                pipeline_runner_fn=lambda **_kw: {
+                    "frames": ["f1", "f2"],
+                    "audio": [[0.1, -0.1]],
+                    "sampling_rate": 24000,
+                },
+            )
+            fake_job = SimpleNamespace(
+                job_id="job-ltx-av",
+                pipeline=pipeline,
+                tasks=[{"prompt": "rain on a tin roof", "negative_prompt": "", "seed": 7}],
+                reference=None,
+            )
+            with mock.patch(
+                "worker.inference.video_ltx25.encode_frames_and_audio_to_mp4_bytes",
+                side_effect=_fake_mux,
+            ):
+                out = backend.generate(fake_job)
+            self.assertEqual(len(mux_calls), 1)
+            self.assertEqual(mux_calls[0]["sample_rate"], 24000)
+            self.assertEqual(out[0]["video_bytes"], b"\x00\x00\x00\x18ftypmp42-av")
+            self.assertIn("weight_plan", out[0])
+            self.assertNotIn("audio", out[0]["report"])
+
+    def test_ltx25_nsfw_routes_and_last_frame_rejection(self) -> None:
+        """NSFW 双路线与尾帧拒绝：路线决定权重/步数，尾帧在管线层就要给出明确错误。"""
+        from worker.inference.video_ltx25 import (
+            DEFAULT_LTX25_ASSETS,
+            LTX25_UNCENSORED_FILE,
+            LTX25_UNCENSORED_REPO,
+            Ltx25VideoBackend,
+            resolve_ltx25_weight_plan,
+        )
+        from worker.inference.video_runner import VIDEO_BACKENDS
+
+        # 新卡片已注册到同一后端
+        self.assertIn("ltx-2.5-nsfw", VIDEO_BACKENDS.list_models())
+
+        # Route B1（lora_on_base）：主干走档位权重，步数取 mode 默认、CFG 保持
+        plan_b1 = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": False, "vram_gb": 24.0},
+            mode="fast",
+            nsfw_route="lora_on_base",
+        )
+        self.assertEqual(plan_b1["weightFormat"], "ud_q4_k_xl")
+        self.assertEqual(plan_b1["steps"], 8)
+        self.assertFalse(plan_b1["bakedTurbo"])
+        self.assertFalse(plan_b1["skipDistillLora"])
+        self.assertEqual(plan_b1["nsfwRoute"], "lora_on_base")
+
+        # Route B2（fp8_scaled_turbo）：锁定预融合一体化底模 + 4/8 步 + CFG=1.0，跳过外部蒸馏 LoRA
+        plan_b2 = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": False, "vram_gb": 24.0},
+            mode="fast",
+            nsfw_route="fp8_scaled_turbo",
+        )
+        self.assertEqual(plan_b2["weightFormat"], "fp8_scaled")
+        self.assertEqual(plan_b2["source"]["repo"], LTX25_UNCENSORED_REPO)
+        self.assertEqual(plan_b2["source"]["file"], LTX25_UNCENSORED_FILE)
+        self.assertEqual(plan_b2["steps"], 4)
+        self.assertEqual(plan_b2["cfg"], 1.0)
+        self.assertTrue(plan_b2["bakedTurbo"])
+        self.assertTrue(plan_b2["skipDistillLora"])
+
+        plan_b2_balanced = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": False, "vram_gb": 24.0},
+            mode="balanced",
+            nsfw_route="fp8_scaled_turbo",
+        )
+        self.assertEqual(plan_b2_balanced["steps"], 8)
+
+        # 自定义底模带内嵌步数时同样锁定 Turbo 配方
+        plan_custom = resolve_ltx25_weight_plan(
+            DEFAULT_LTX25_ASSETS,
+            caps={"nvfp4_ready": False, "vram_gb": 24.0},
+            mode="quality",
+            custom_ckpt={"path": "models/ltx25_redgraft_int8.safetensors", "bakedTurboSteps": 6},
+        )
+        self.assertEqual(plan_custom["weightFormat"], "custom")
+        self.assertEqual(plan_custom["steps"], 6)
+        self.assertEqual(plan_custom["cfg"], 1.0)
+        self.assertTrue(plan_custom["skipDistillLora"])
+
+        # LTX-2.5 单文件 prompt_adaln_single 键名兼容补丁（diffusers#14145）
+        from worker.inference.video_ltx25 import _normalize_ltx25_prompt_adaln_keys
+
+        raw_sd = {
+            "prompt_adaln_single.linear.weight": "w1",
+            "audio_prompt_adaln_single.emb.timestep_embedder.linear_1.bias": "b1",
+            "proj_in.weight": "w2",
+        }
+        fixed_sd = _normalize_ltx25_prompt_adaln_keys(raw_sd)
+        self.assertEqual(fixed_sd["prompt_adaln.linear.weight"], "w1")
+        self.assertEqual(fixed_sd["audio_prompt_adaln.emb.timestep_embedder.linear_1.bias"], "b1")
+        self.assertEqual(fixed_sd["proj_in.weight"], "w2")
+        self.assertNotIn("prompt_adaln_single.linear.weight", fixed_sd)
+        # 幂等性：再次执行不变
+        self.assertEqual(_normalize_ltx25_prompt_adaln_keys(fixed_sd), fixed_sd)
+
+        # 尾帧必须在管线层被明确拒绝：LTX2Pipeline 没有 last_image 参数。
+        # 期望的错误在 import torch/diffusers 之前就以 LoadError 抛出，因此这里不需要 GPU 依赖。
+        backend = Ltx25VideoBackend(
+            cache_root=tempfile.mkdtemp(),
+            text_encoder_fn=lambda entries, _a: [b"COND" for _ in entries],
+        )
+        with mock.patch.dict("sys.modules", {"torch": None, "diffusers": None}):
+            with self.assertRaises(LoadError) as ctx:
+                backend._run_native_pipeline(
+                    job=SimpleNamespace(reference={"image_bytes": b"x", "last_image_bytes": b"y"}),
+                    task={"seed": 1},
+                    video_cfg={"width": 768, "height": 512, "num_frames": 81, "fps": 24},
+                    assets=DEFAULT_LTX25_ASSETS,
+                    cond_bytes=b"",
+                    mode_cfg={"steps": 8, "cfg": 1.0},
+                    weight_plan={"steps": 8, "cfg": 1.0, "source": {}},
+                    loras=[],
+                    custom_ckpt=None,
+                    progress_cb=None,
+                    cancel_check=None,
+                    log=lambda _m: None,
+                )
+        self.assertIn("LTX-2.5 原生推理缺少", str(ctx.exception))
+
+    def test_ltx25_nvfp4_requires_blackwell(self) -> None:
+        """NVFP4 在非 Blackwell 上必须给出可执行的报错，而不是让 diffusers 抛 dtype 错误。"""
+        import torch
+        from diffusers import GGUFQuantizationConfig
+
+        from worker.inference.video_ltx25 import Ltx25VideoBackend
+
+        backend = Ltx25VideoBackend(cache_root=tempfile.mkdtemp())
+        with tempfile.NamedTemporaryFile(suffix=".safetensors") as tmp:
+            path = Path(tmp.name)
+            with mock.patch(
+                "worker.inference.video_ltx25.probe_accel_capabilities",
+                return_value={"nvfp4_ready": False, "gpu_cc": [8, 9]},
+            ):
+                with self.assertRaises(LoadError) as ctx:
+                    backend._load_transformer(
+                        object,  # 不应被调用到
+                        path,
+                        weight_plan={"weightFormat": "nvfp4"},
+                        diffusers_repo="unsloth/LTX-2.5-FP8",
+                        torch=torch,
+                        gguf_cfg_cls=GGUFQuantizationConfig,
+                        log=lambda _m: None,
+                    )
+        message = str(ctx.exception)
+        self.assertIn("Blackwell", message)
+        self.assertIn("q8_0", message)
+
     def test_minimax_h3_nvfp4_5090_and_10eros_baked_turbo_plan(self) -> None:
         from worker.inference.video_minimax_h3 import (
             DEFAULT_MINIMAX_H3_ASSETS,

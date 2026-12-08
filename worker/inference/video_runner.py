@@ -134,7 +134,7 @@ VIDEO_BACKENDS.register(
 VIDEO_BACKENDS.register(
     "ltx25",
     _create_ltx25_backend,
-    model_ids=("ltx-2.5",),
+    model_ids=("ltx-2.5", "ltx-2.5-nsfw"),
 )
 VIDEO_BACKENDS.register(
     "minimax_h3",

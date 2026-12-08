@@ -427,15 +427,16 @@ export function createVastProvider({
       }
     },
 
-    async provision(run, { presetId = '', variantId = '', onProgress = () => {} } = {}) {
+    async provision(run, { presetId = '', variantId = '', quantTier = '', onProgress = () => {} } = {}) {
       const config = vastConfig()
-      const workload = resolveWorkloadProfile({ presetId, variantId })
+      const workload = resolveWorkloadProfile({ presetId, variantId, quantTier })
       onProgress({ phase: 'push', detail: '正在查询 Vast 实时库存并挑选主机' })
 
       const selection = await selector({
         apiKey: config.apiKey,
         presetId,
         variantId,
+        quantTier,
         options: {
           preference: config.preference,
           maxHourlyBudget: config.maxHourlyBudget,
