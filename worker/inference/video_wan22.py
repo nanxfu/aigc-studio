@@ -28,6 +28,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import wave
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -779,6 +780,70 @@ def resolve_lora_path(
     raise RequestError("视频 LoRA 缺少有效的 path / url / repo+file")
 
 
+def resolve_custom_checkpoint_path(
+    entry: dict[str, Any],
+    *,
+    cache_dir: Path | None = None,
+    log: Callable[[str], None] = print,
+) -> Path:
+    """将自定义同架构视频底模覆盖解析为本地可读 ``.gguf`` 或 ``.safetensors`` 路径。"""
+    ckpt_root = (cache_dir or _video_cache_root()) / "custom_checkpoints"
+    ckpt_root.mkdir(parents=True, exist_ok=True)
+
+    raw_path = str(entry.get("path") or "").strip()
+    if raw_path:
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            stripped = raw_path.removeprefix("models/").removeprefix("checkpoints/")
+            candidate = ckpt_root / stripped
+        if not candidate.is_file():
+            raise LoadError(f"本地自定义视频底模不存在：{candidate}")
+        return candidate
+
+    raw_url = str(entry.get("url") or "").strip()
+    if raw_url:
+        digest = hashlib.sha256(raw_url.encode("utf-8")).hexdigest()[:24]
+        hint = Path(urllib.parse.urlparse(raw_url).path).name or "checkpoint.safetensors"
+        if not hint.lower().endswith((".gguf", ".safetensors")):
+            hint = f"{hint}.safetensors"
+        return download_file_chunked(
+            raw_url,
+            ckpt_root / f"{digest}_{hint}",
+            sha256=entry.get("sha256"),
+            log=log,
+        )
+
+    repo = str(entry.get("repo") or "").strip()
+    weight_file = str(entry.get("file") or entry.get("weightFile") or "").strip()
+    if repo and weight_file:
+        digest = hashlib.sha256(f"{repo}/{weight_file}".encode("utf-8")).hexdigest()[:24]
+        safe_name = Path(weight_file).name
+        return download_file_chunked(
+            _hf_resolve_url(repo, weight_file),
+            ckpt_root / f"{digest}_{safe_name}",
+            sha256=entry.get("sha256"),
+            log=log,
+        )
+
+    raise RequestError("自定义视频底模缺少有效的 path / url / repo+file")
+
+
+def _checkpoint_cache_id(entry: dict[str, Any] | None) -> str | None:
+    if not isinstance(entry, dict):
+        return None
+    raw_path = str(entry.get("path") or "").strip()
+    if raw_path:
+        return f"custom:path:{raw_path}"
+    raw_url = str(entry.get("url") or "").strip()
+    if raw_url:
+        return f"custom:url:{raw_url}"
+    repo = str(entry.get("repo") or "").strip()
+    weight_file = str(entry.get("file") or entry.get("weightFile") or "").strip()
+    if repo and weight_file:
+        return f"custom:hf:{repo}/{weight_file}"
+    return None
+
+
 _KOHYA_WAN_BLOCK_RE = re.compile(r"^lora_unet_blocks_(\d+)_(.+)$")
 
 
@@ -1017,6 +1082,135 @@ def encode_frames_to_mp4_bytes(
             raise LoadError(f"MP4 封装未产出文件：{out_path}")
         return out_path.read_bytes()
     finally:
+        out_path.unlink(missing_ok=True)
+
+
+def encode_frames_and_audio_to_mp4_bytes(
+    frames: list[Any],
+    audio: Any,
+    *,
+    fps: int = 24,
+    sample_rate: int = 32000,
+    crf: int = 18,
+    ffmpeg_exe: str | None = None,
+) -> bytes:
+    """封装 H3 的帧序列与 32 kHz 音频为单个浏览器兼容 MP4。
+
+    MiniMax-H3 的模块化管线把视频与音频作为两个输出返回。视频 Worker 的契约只有
+    一个 ``video_bytes`` 载荷，因此先写一个短生命周期 WAV，再由 ffmpeg 将两路输入
+    复用进 H.264/AAC 容器。音频可以是 torch/NumPy 的 ``(1, 2, samples)``、
+    ``(2, samples)`` 或等价的 Python 序列。
+    """
+    if not frames:
+        raise RequestError("视频解码帧序列为空，无法封装 MP4")
+    exe = ffmpeg_exe or _resolve_ffmpeg_exe()
+    first = frames[0]
+    if hasattr(first, "convert") and hasattr(first, "size"):
+        width, height = int(first.size[0]), int(first.size[1])
+        raw_iter = (frame.convert("RGB").tobytes() for frame in frames)
+    elif hasattr(first, "shape") and hasattr(first, "tobytes"):
+        height, width = int(first.shape[0]), int(first.shape[1])
+        raw_iter = (bytes(frame.astype("uint8").tobytes()) for frame in frames)
+    else:
+        raise RequestError("不支持的帧对象类型，需要 PIL.Image 或 uint8 RGB ndarray")
+
+    try:
+        import numpy as np
+
+        samples = audio.detach().float().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
+        samples = np.asarray(samples, dtype=np.float32)
+        if samples.ndim == 3 and samples.shape[0] == 1:
+            samples = samples[0]
+        if samples.ndim == 1:
+            samples = samples[None, :]
+        if samples.ndim != 2:
+            raise ValueError(f"H3 音频形状无效：{tuple(samples.shape)}")
+        if samples.shape[0] > 2:
+            samples = samples[:2]
+        if samples.shape[0] == 1:
+            samples = np.repeat(samples, 2, axis=0)
+        pcm = (np.clip(samples.T, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+    except ImportError as exc:
+        raise LoadError("H3 音频封装需要 numpy") from exc
+
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as audio_tmp:
+        audio_path = Path(audio_tmp.name)
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as output_tmp:
+        out_path = Path(output_tmp.name)
+    try:
+        with wave.open(str(audio_path), "wb") as wav:
+            wav.setnchannels(2)
+            wav.setsampwidth(2)
+            wav.setframerate(int(sample_rate))
+            wav.writeframes(pcm)
+        cmd = [
+            exe,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{width}x{height}",
+            "-r",
+            str(int(fps)),
+            "-i",
+            "-",
+            "-i",
+            str(audio_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            str(int(crf)),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(out_path),
+        ]
+        with tempfile.TemporaryFile() as stderr_file:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr_file)
+            assert proc.stdin is not None
+            write_error: BrokenPipeError | None = None
+            try:
+                for chunk in raw_iter:
+                    proc.stdin.write(chunk)
+            except BrokenPipeError as exc:
+                write_error = exc
+            finally:
+                try:
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    pass
+            try:
+                proc.wait(timeout=300)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise LoadError("MP4 音视频封装超时（ffmpeg 300s 未结束）") from None
+            stderr_file.seek(0)
+            stderr_text = stderr_file.read().decode("utf-8", errors="replace")
+        if proc.returncode != 0:
+            raise LoadError(f"MP4 音视频封装失败（ffmpeg exit {proc.returncode}）：{stderr_text[-800:] or '(stderr 为空)'}")
+        if write_error is not None:
+            raise LoadError(f"MP4 音视频封装写入中断：{write_error}") from write_error
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            raise LoadError(f"MP4 音视频封装未产出文件：{out_path}")
+        return out_path.read_bytes()
+    finally:
+        audio_path.unlink(missing_ok=True)
         out_path.unlink(missing_ok=True)
 
 
@@ -1320,10 +1514,10 @@ def _boundary_ratio_for_steps(scheduler: Any, total_steps: int, high_steps: int)
 
 
 class Wan22VideoBackend:
-    """Wan 2.2 I2V A14B 双专家原生推理后端（支持离线单测注入编码器与去噪器）。"""
+    """Wan 2.2 I2V A14B 双专家与 Rapid-AllInOne 单主干原生推理后端。"""
 
     name = "wan22"
-    model_ids = ("wan22-i2v-a14b",)
+    model_ids = ("wan22-i2v-a14b", "wan22-rapid-aio-nsfw")
 
     def __init__(
         self,
@@ -1582,13 +1776,91 @@ class Wan22VideoBackend:
         diffusers_repo = str(assets.get("diffusersRepo") or "Wan-AI/Wan2.2-I2V-A14B-Diffusers")
 
         first_frame = None
+        last_frame = None
         if isinstance(job.reference, dict) and job.reference.get("image_bytes"):
             with Image.open(io.BytesIO(job.reference["image_bytes"])) as img:
                 first_frame = img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+        if isinstance(job.reference, dict) and job.reference.get("last_image_bytes"):
+            with Image.open(io.BytesIO(job.reference["last_image_bytes"])) as img:
+                last_frame = img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+
+        raw_checkpoints = video_cfg.get("checkpoints")
+        custom_checkpoints: dict[str, dict[str, Any]] = (
+            raw_checkpoints if isinstance(raw_checkpoints, dict) else {}
+        )
+
+        def _load_safetensors_transformer(
+            local_path: Path,
+            *,
+            expert_key: str,
+            subfolder: str,
+        ) -> Any:
+            log(
+                f"[wan22:{expert_key}] 加载 Safetensors 权重：{local_path.name}"
+                f"（scaled_mm={flags['use_scaled_mm']} layerwise={flags['use_fp8_layerwise']}）"
+            )
+            if flags["use_scaled_mm"] and local_path.is_file():
+                try:
+                    fast_model = _try_load_fp8_scaled_mm_model(
+                        local_path,
+                        diffusers_repo=diffusers_repo,
+                        compute_dtype=torch.bfloat16,
+                        log=log,
+                    )
+                except Exception as exc:
+                    log(f"[wan22:{expert_key}] WARN 原生 _scaled_mm FP8 加载回退至标准单文件加载：{exc}")
+                    fast_model = None
+                if fast_model is not None:
+                    return fast_model
+            state_dict = _load_fp8_scaled_state_dict(local_path, compute_dtype=torch.bfloat16)
+            model = WanTransformer3DModel.from_single_file(
+                cast(Any, state_dict),
+                torch_dtype=torch.bfloat16,
+                config=diffusers_repo,
+                subfolder=subfolder,
+                low_cpu_mem_usage=True,
+            )
+            del state_dict
+            gc.collect()
+            if flags["use_fp8_layerwise"]:
+                enable_lw = getattr(model, "enable_layerwise_casting", None)
+                fp8_dtype = getattr(torch, "float8_e4m3fn", None)
+                if callable(enable_lw) and fp8_dtype is not None:
+                    enable_lw(
+                        storage_dtype=fp8_dtype,
+                        compute_dtype=torch.bfloat16,
+                        skip_modules_pattern=(
+                            "pos_embed",
+                            "patch_embed",
+                            "norm",
+                            "^proj_in$",
+                            "^proj_out$",
+                            "time_embedder",
+                            "scale_shift_table",
+                        ),
+                        non_blocking=True,
+                    )
+                    log(f"[wan22:{expert_key}] FP8 layerwise casting 已启用（float8_e4m3fn -> bfloat16）")
+            return model
 
         def _load_expert_transformer(expert_key: str, *, weight_format: str) -> Any:
             cfg = assets.get(expert_key) or {}
             subfolder = "transformer_2" if expert_key == "lowNoiseTransformer" else "transformer"
+            stage_key = "low_noise" if expert_key == "lowNoiseTransformer" else "high_noise"
+            custom_entry = custom_checkpoints.get(stage_key)
+            if isinstance(custom_entry, dict) and _checkpoint_cache_id(custom_entry):
+                local_path = resolve_custom_checkpoint_path(custom_entry, cache_dir=self.cache_root, log=log)
+                log(f"[wan22:{expert_key}] 命中自定义同架构底模覆盖：{local_path.name}")
+                if local_path.name.lower().endswith(".gguf"):
+                    return WanTransformer3DModel.from_single_file(
+                        str(local_path),
+                        quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
+                        torch_dtype=torch.bfloat16,
+                        config=diffusers_repo,
+                        subfolder=subfolder,
+                    )
+                return _load_safetensors_transformer(local_path, expert_key=expert_key, subfolder=subfolder)
+
             if weight_format == "diffusers":
                 log(f"[wan22:{expert_key}] 加载官方 Diffusers BF16 权重：{diffusers_repo}/{subfolder}")
                 return WanTransformer3DModel.from_pretrained(
@@ -1611,53 +1883,7 @@ class Wan22VideoBackend:
                     sha256=cfg.get("fp8Sha256"),
                     log=log,
                 )
-                log(
-                    f"[wan22:{expert_key}] 加载原生 FP8 权重：{Path(filename).name}"
-                    f"（scaled_mm={flags['use_scaled_mm']} layerwise={flags['use_fp8_layerwise']}）"
-                )
-                if flags["use_scaled_mm"] and Path(local_path).is_file():
-                    try:
-                        fast_model = _try_load_fp8_scaled_mm_model(
-                            local_path,
-                            diffusers_repo=diffusers_repo,
-                            compute_dtype=torch.bfloat16,
-                            log=log,
-                        )
-                    except Exception as exc:
-                        log(f"[wan22:{expert_key}] WARN 原生 _scaled_mm FP8 加载回退至反量化 BF16：{exc}")
-                        fast_model = None
-                    if fast_model is not None:
-                        return fast_model
-                state_dict = _load_fp8_scaled_state_dict(local_path, compute_dtype=torch.bfloat16)
-                model = WanTransformer3DModel.from_single_file(
-                    cast(Any, state_dict),
-                    torch_dtype=torch.bfloat16,
-                    config=diffusers_repo,
-                    subfolder=subfolder,
-                    low_cpu_mem_usage=True,
-                )
-                del state_dict
-                gc.collect()
-                if flags["use_fp8_layerwise"]:
-                    enable_lw = getattr(model, "enable_layerwise_casting", None)
-                    fp8_dtype = getattr(torch, "float8_e4m3fn", None)
-                    if callable(enable_lw) and fp8_dtype is not None:
-                        enable_lw(
-                            storage_dtype=fp8_dtype,
-                            compute_dtype=torch.bfloat16,
-                            skip_modules_pattern=(
-                                "pos_embed",
-                                "patch_embed",
-                                "norm",
-                                "^proj_in$",
-                                "^proj_out$",
-                                "time_embedder",
-                                "scale_shift_table",
-                            ),
-                            non_blocking=True,
-                        )
-                        log(f"[wan22:{expert_key}] FP8 layerwise casting 已启用（float8_e4m3fn -> bfloat16）")
-                return model
+                return _load_safetensors_transformer(local_path, expert_key=expert_key, subfolder=subfolder)
 
             repo = str(cfg.get("repo") or "")
             filename = str(cfg.get("file") or "")
@@ -1725,15 +1951,17 @@ class Wan22VideoBackend:
 
         hi_cfg = assets.get("highNoiseTransformer") or {}
         lo_cfg = assets.get("lowNoiseTransformer") or {}
+        custom_hi_id = _checkpoint_cache_id(custom_checkpoints.get("high_noise"))
+        custom_lo_id = _checkpoint_cache_id(custom_checkpoints.get("low_noise"))
         if weight_format == "diffusers":
-            hi_id = f"{diffusers_repo}/transformer"
-            lo_id = f"{diffusers_repo}/transformer_2"
+            hi_id = custom_hi_id or f"{diffusers_repo}/transformer"
+            lo_id = custom_lo_id or f"{diffusers_repo}/transformer_2"
         elif weight_format == "fp8":
-            hi_id = f"{hi_cfg.get('fp8FallbackRepo')}/{hi_cfg.get('fp8FallbackFile')}"
-            lo_id = f"{lo_cfg.get('fp8FallbackRepo')}/{lo_cfg.get('fp8FallbackFile')}"
+            hi_id = custom_hi_id or f"{hi_cfg.get('fp8FallbackRepo')}/{hi_cfg.get('fp8FallbackFile')}"
+            lo_id = custom_lo_id or f"{lo_cfg.get('fp8FallbackRepo')}/{lo_cfg.get('fp8FallbackFile')}"
         else:
-            hi_id = f"{hi_cfg.get('repo')}/{hi_cfg.get('file')}"
-            lo_id = f"{lo_cfg.get('repo')}/{lo_cfg.get('file')}"
+            hi_id = custom_hi_id or f"{hi_cfg.get('repo')}/{hi_cfg.get('file')}"
+            lo_id = custom_lo_id or f"{lo_cfg.get('repo')}/{lo_cfg.get('file')}"
         cache_key = (
             diffusers_repo,
             weight_format,
@@ -1964,24 +2192,29 @@ class Wan22VideoBackend:
                         return _on_high_step(_pipe, step_idx, _ts, cb_kwargs)
                     return _on_low_step(_pipe, max(0, step_idx - high_step_count), _ts, cb_kwargs)
 
-                out = pipe(
-                    image=first_frame,
-                    prompt_embeds=prompt_embeds,
-                    negative_prompt_embeds=(
+                pipe_kwargs: dict[str, Any] = {
+                    "image": first_frame,
+                    "prompt_embeds": prompt_embeds,
+                    "negative_prompt_embeds": (
                         negative_embeds
                         if split_plan.high_noise.cfg > 1.05 or split_plan.low_noise.nag_enabled
                         else None
                     ),
-                    width=width,
-                    height=height,
-                    num_frames=num_frames,
-                    num_inference_steps=total_steps,
-                    guidance_scale=split_plan.high_noise.cfg,
-                    guidance_scale_2=split_plan.low_noise.cfg,
-                    generator=generator,
-                    output_type="pil",
-                    callback_on_step_end=_dispatch_step,
-                )
+                    "width": width,
+                    "height": height,
+                    "num_frames": num_frames,
+                    "num_inference_steps": total_steps,
+                    "guidance_scale": split_plan.high_noise.cfg,
+                    "guidance_scale_2": split_plan.low_noise.cfg,
+                    "generator": generator,
+                    "output_type": "pil",
+                    "callback_on_step_end": _dispatch_step,
+                }
+                if last_frame is not None:
+                    pipe_kwargs["last_image"] = last_frame
+                    log(f"[wan22] 已启用首尾帧插值（First-Last Frame：{width}×{height}）")
+
+                out = pipe(**pipe_kwargs)
                 frames = list(out.frames[0]) if getattr(out, "frames", None) else []
                 magcache_report = {"high_noise": high_magcache, "low_noise": low_magcache}
                 calibrated = {
@@ -2003,6 +2236,11 @@ class Wan22VideoBackend:
                 "frames": frames,
                 "weightFormat": weight_format,
                 "expertsCacheHit": experts_cache_hit,
+                "hasLastFrame": last_frame is not None,
+                "customCheckpoints": {
+                    "high_noise": bool(custom_hi_id),
+                    "low_noise": bool(custom_lo_id),
+                },
                 "loadSeconds": load_seconds,
                 "magcache": magcache_report,
                 "magcacheCalibration": calibrated,
@@ -2050,6 +2288,212 @@ class Wan22VideoBackend:
                 if low_transformer is not None:
                     del low_transformer
                 _free_torch_cuda()
+
+    @staticmethod
+    def _detect_gguf_has_img_emb(path: Path) -> bool:
+        """快速读取 GGUF 张量头判断是否包含 Wan 2.1 CLIP-Vision ``img_emb`` 投影层。"""
+        if not path.is_file() or not path.name.lower().endswith(".gguf"):
+            return False
+        try:
+            import gguf
+
+            reader = gguf.GGUFReader(str(path))
+            return any(
+                "img_emb" in t.name or "image_proj" in t.name or "condition_embedder.image" in t.name
+                for t in reader.tensors
+            )
+        except Exception:
+            return False
+
+    def _run_native_single_transformer_rapid(
+        self,
+        *,
+        job: Any,
+        task: dict[str, Any],
+        video_cfg: dict[str, Any],
+        assets: dict[str, Any],
+        cond_bytes: bytes,
+        progress_cb: ProgressCallback | None,
+        cancel_check: CancelCheck | None,
+        log: Callable[[str], None],
+    ) -> dict[str, Any]:
+        """单主干 4 步 Rapid-AllInOne 推理路径（如 WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10）。"""
+        try:
+            import torch
+            from diffusers import GGUFQuantizationConfig, WanImageToVideoPipeline, WanTransformer3DModel
+            from PIL import Image
+        except ImportError as exc:
+            raise LoadError(f"Wan Rapid 原生推理缺少 diffusers/torch/PIL 依赖：{exc}") from exc
+
+        cond_payload = _read_cond_bytes(cond_bytes)
+        prompt_embeds = cond_payload["prompt_embeds"]
+        negative_embeds = cond_payload.get("negative_prompt_embeds")
+
+        width = int(video_cfg["width"])
+        height = int(video_cfg["height"])
+        num_frames = int(video_cfg["num_frames"])
+        seed = int(task["seed"])
+        mode = str(video_cfg.get("mode") or "fast").strip().lower()
+        raw_steps_map = assets.get("rapidStepsByMode")
+        steps_map: dict[str, Any] = raw_steps_map if isinstance(raw_steps_map, dict) else {}
+        total_steps = int(steps_map.get(mode) or {"fast": 4, "balanced": 6, "quality": 8}.get(mode, 4))
+        cfg = float(assets.get("rapidCfg", 1.0))
+
+        first_frame = None
+        last_frame = None
+        if isinstance(job.reference, dict) and job.reference.get("image_bytes"):
+            with Image.open(io.BytesIO(job.reference["image_bytes"])) as img:
+                first_frame = img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+        if isinstance(job.reference, dict) and job.reference.get("last_image_bytes"):
+            with Image.open(io.BytesIO(job.reference["last_image_bytes"])) as img:
+                last_frame = img.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+
+        raw_ckpts = video_cfg.get("checkpoints")
+        custom_entry = None
+        if isinstance(raw_ckpts, dict):
+            custom_entry = raw_ckpts.get("high_noise") or raw_ckpts.get("low_noise")
+        custom_id = _checkpoint_cache_id(custom_entry)
+        hi_cfg = assets.get("highNoiseTransformer") or {}
+        ckpt_id = custom_id or f"{hi_cfg.get('repo')}/{hi_cfg.get('file')}"
+
+        if custom_entry and custom_id:
+            local_path = resolve_custom_checkpoint_path(custom_entry, cache_dir=self.cache_root, log=log)
+        else:
+            repo = str(hi_cfg.get("repo") or "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10")
+            filename = str(hi_cfg.get("file") or "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf")
+            local_path = download_file_chunked(
+                _hf_resolve_url(repo, filename),
+                self.cache_root / "models" / Path(filename).name,
+                sha256=hi_cfg.get("sha256"),
+                log=log,
+            )
+
+        has_img_emb = self._detect_gguf_has_img_emb(local_path)
+        base_repo = (
+            str(assets.get("wan21DiffusersRepo") or "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers")
+            if has_img_emb
+            else str(assets.get("diffusersRepo") or "Wan-AI/Wan2.2-I2V-A14B-Diffusers")
+        )
+        cache_key = ("rapid", base_repo, ckpt_id)
+        experts_cache_hit = cache_key in self._expert_cache
+        t_load = time.time()
+
+        if experts_cache_hit:
+            cached = self._expert_cache[cache_key]
+            pipe = cached["pipe"]
+            transformer = cached["high_transformer"]
+            log(f"[wan22:rapid] 命中常驻单主干缓存（{base_repo}），跳过磁盘重载")
+        else:
+            if self._expert_cache:
+                self._evict_expert_cache()
+            log(f"[wan22:rapid] 加载单主干 Rapid 权重：{local_path.name}（base={base_repo}, img_emb={has_img_emb}）")
+            if local_path.name.lower().endswith(".gguf"):
+                transformer = WanTransformer3DModel.from_single_file(
+                    str(local_path),
+                    quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16),
+                    torch_dtype=torch.bfloat16,
+                    config=base_repo,
+                    subfolder="transformer",
+                )
+            else:
+                state_dict = _load_fp8_scaled_state_dict(local_path, compute_dtype=torch.bfloat16)
+                transformer = WanTransformer3DModel.from_single_file(
+                    cast(Any, state_dict),
+                    torch_dtype=torch.bfloat16,
+                    config=base_repo,
+                    subfolder="transformer",
+                    low_cpu_mem_usage=True,
+                )
+                del state_dict
+                gc.collect()
+
+            from_pretrained_kwargs: dict[str, Any] = {
+                "transformer": transformer,
+                "text_encoder": None,
+                "torch_dtype": torch.bfloat16,
+                "low_cpu_mem_usage": True,
+            }
+            if not has_img_emb:
+                from_pretrained_kwargs["transformer_2"] = None
+                from_pretrained_kwargs["boundary_ratio"] = None
+            pipe = WanImageToVideoPipeline.from_pretrained(base_repo, **from_pretrained_kwargs)
+            if hasattr(pipe, "enable_model_cpu_offload"):
+                pipe.enable_model_cpu_offload()
+            self._expert_cache[cache_key] = {
+                "pipe": pipe,
+                "high_transformer": transformer,
+                "low_transformer": None,
+                "vae_dtype": "float32",
+            }
+        load_seconds = round(time.time() - t_load, 3)
+
+        # Rapid-AllInOne 兼容 Wan 2.1 LoRA 与 Wan 2.2 Low-Noise LoRA（跳过高噪蒸馏冲突）
+        loras_block = video_cfg.get("loras") or {}
+        user_loras = [
+            item
+            for bucket in (loras_block.get("low_noise") or [], loras_block.get("high_noise") or [])
+            for item in bucket
+            if isinstance(item, dict)
+        ]
+        lora_maps: list[dict[str, list[LoraAdapterSpec]]] = []
+        for entry in user_loras:
+            l_path = resolve_lora_path(entry, cache_dir=self.cache_root, log=log)
+            lora_maps.append(
+                load_lora_adapters_from_safetensors(
+                    l_path,
+                    name=str(entry.get("name") or l_path.stem),
+                    scale=float(entry.get("scale", 1.0)),
+                )
+            )
+        handles = attach_runtime_lora_hooks(transformer, _merge_layer_adapters(*lora_maps)) if lora_maps else []
+        self._active_handles = list(handles)
+
+        def _on_step(_pipe: Any, step_idx: int, _ts: Any, cb_kwargs: dict[str, Any]) -> dict[str, Any]:
+            if cancel_check and cancel_check():
+                raise RequestError("视频生成已取消")
+            if progress_cb:
+                progress_cb(step_idx + 1, total_steps, "denoise")
+            return cb_kwargs
+
+        try:
+            generator = torch.Generator(device="cpu").manual_seed(seed)
+            pipe_kwargs: dict[str, Any] = {
+                "image": first_frame,
+                "prompt_embeds": prompt_embeds,
+                "negative_prompt_embeds": negative_embeds if cfg > 1.05 else None,
+                "width": width,
+                "height": height,
+                "num_frames": num_frames,
+                "num_inference_steps": total_steps,
+                "guidance_scale": cfg,
+                "generator": generator,
+                "output_type": "pil",
+                "callback_on_step_end": _on_step,
+            }
+            if last_frame is not None:
+                pipe_kwargs["last_image"] = last_frame
+            out = pipe(**pipe_kwargs)
+            frames = list(out.frames[0]) if getattr(out, "frames", None) else []
+        finally:
+            detach_runtime_lora_hooks(self._active_handles)
+            self._active_handles = []
+            _free_torch_cuda()
+
+        if progress_cb:
+            progress_cb(total_steps, total_steps, "vae_decode")
+        return {
+            "frames": frames,
+            "weightFormat": "rapid-gguf",
+            "singleTransformer": True,
+            "hasImgEmb": has_img_emb,
+            "baseRepo": base_repo,
+            "expertsCacheHit": experts_cache_hit,
+            "hasLastFrame": last_frame is not None,
+            "customCheckpoints": {"high_noise": bool(custom_id), "low_noise": False},
+            "loadSeconds": load_seconds,
+            "phaseSteps": {"high_noise": total_steps, "low_noise": 0},
+            "loraHooks": {"high_noise": len(handles), "low_noise": 0},
+        }
 
     def generate(
         self,
@@ -2185,6 +2629,17 @@ class Wan22VideoBackend:
                 cond_bytes=cond_bytes,
                 progress_cb=progress_cb,
                 cancel_check=cancel_check,
+            )
+        elif bool(assets.get("singleTransformer")):
+            run_out = self._run_native_single_transformer_rapid(
+                job=job,
+                task=task,
+                video_cfg=video_cfg,
+                assets=assets,
+                cond_bytes=cond_bytes,
+                progress_cb=progress_cb,
+                cancel_check=cancel_check,
+                log=log,
             )
         else:
             run_out = self._run_native_diffusers_wan22(

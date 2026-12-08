@@ -152,6 +152,25 @@ export function buildGenerateBody(form, options = {}) {
         }
       }
     }
+    const videoAudio =
+      input.videoAudio && typeof input.videoAudio === 'object' ? input.videoAudio : null
+    if (videoAudio && videoAudio.enabled === true) {
+      const rawCkpt = videoAudio.checkpoint
+      let audioCheckpoint = null
+      if (typeof rawCkpt === 'string' && rawCkpt.trim()) {
+        const trimmed = rawCkpt.trim()
+        audioCheckpoint = /^https?:\/\//i.test(trimmed) ? { url: trimmed } : { path: trimmed }
+      } else if (rawCkpt && typeof rawCkpt === 'object' && (rawCkpt.path || rawCkpt.url || rawCkpt.repo)) {
+        audioCheckpoint = rawCkpt
+      }
+      body.videoAudio = {
+        enabled: true,
+        backend: 'mmaudio',
+        variant: String(videoAudio.variant || 'large_44k_v2').trim() || 'large_44k_v2',
+        prompt: String(videoAudio.prompt || '').trim(),
+        ...(audioCheckpoint ? { checkpoint: audioCheckpoint } : {}),
+      }
+    }
   }
 
   // 模型原生参考图（Phase C2）：槽位非空时只提交路径数组，与单图 `reference` 互斥。
@@ -444,6 +463,17 @@ function recallOf(entry, presets) {
               : String(params.checkpoints.lowNoise?.url || params.checkpoints.lowNoise?.path || '').trim(),
         }
       : null
+  const videoAudio =
+    params && params.videoAudio && typeof params.videoAudio === 'object' && params.videoAudio.enabled === true
+      ? {
+          enabled: true,
+          prompt: String(params.videoAudio.prompt || '').trim(),
+          checkpoint:
+            typeof params.videoAudio.checkpoint === 'string'
+              ? params.videoAudio.checkpoint.trim()
+              : String(params.videoAudio.checkpoint?.url || params.videoAudio.checkpoint?.path || '').trim(),
+        }
+      : null
   const mediaType = item?.mediaType === 'video' || params?.mediaType === 'video' ? 'video' : ''
   // 无档位记录的旧作品来自基础权重，不能借用当前表单的质量底座。
   const variantId = item && typeof item.variantId === 'string' && item.variantId.trim()
@@ -478,6 +508,7 @@ function recallOf(entry, presets) {
     videoMode,
     videoLoras,
     videoCheckpoints,
+    videoAudio,
     mediaType,
     hiresFix,
     control,

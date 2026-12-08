@@ -54,8 +54,8 @@
     "kind": "native",
     "backend": "wan22",
     "supportsFirstFrame": true,
-    "supportsLastFrame": false,
-    "maxReferences": 1,
+    "supportsLastFrame": true,
+    "maxReferences": 2,
     "supportsDualExpertLora": true,
     "supportsDuration": true,
     "modes": [

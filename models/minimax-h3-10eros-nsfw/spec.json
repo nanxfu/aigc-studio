@@ -1,0 +1,96 @@
+{
+  "id": "minimax-h3-10eros-nsfw",
+  "order": 209,
+  "label": "MiniMax H3 · 10Eros-Max (NSFW)",
+  "family": "H3",
+  "short": "10Eros H3",
+  "description": {
+    "zh": "基于 MiniMax H3 FL2VA 的社区预调优 NSFW 有声底模（10Eros-Max v1.0，内置 8 步 Turbo），实测 32kHz 立体声音效与人声质感出色，RTX 4090 单条 5 秒约 255 秒；动作流畅度弱于 Wan 2.2 Rapid AIO，更适合原生有声优先场景",
+    "en": "Community pre-tuned NSFW audio-video derivative of MiniMax H3 FL2VA (10Eros-Max v1.0 with baked 8-step Turbo). Strong 32kHz stereo audio (~255s per 5s clip on RTX 4090), though motion fluidity trails Wan 2.2 Rapid AIO—best when native joint audio matters most"
+  },
+  "repo": "TenStrip/10Eros-Max",
+  "runtimeNote": {
+    "zh": "10Eros-Max Hybrid-INT8 权重需要 WanGP/LightX2V H3 运行时；当前原生 Diffusers Worker 不会把该社区 state dict 误当作标准 H3 权重加载。",
+    "en": "10Eros-Max Hybrid-INT8 weights require the WanGP/LightX2V H3 runtime; the native Diffusers Worker does not treat this community state dict as a standard H3 checkpoint."
+  },
+  "params": "33B Hybrid-INT8 8-step",
+  "license": "MiniMax H3 Community License",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "usable",
+  "mediaType": "video",
+  "category": "video",
+  "vastProfile": "video-minimax-h3",
+  "size": 864,
+  "sizeStep": 16,
+  "sizeRange": {
+    "min": 480,
+    "max": 1344,
+    "maxPixels": 1032192,
+    "step": 16
+  },
+  "recommendedMaxPixels": 414720,
+  "steps": 8,
+  "cfg": 1.0,
+  "negativeHint": "blurry, jitter, distorted anatomy, audio glitches, watermark",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "MiniMax H3 · 10Eros-Max v1.0（内置 8 步 Turbo + 32kHz 立体声）：无需叠加外部加速 LoRA，直接用自然语言描述人物动作、表情、镜头节奏与环境音；支持首尾帧与叠加 DR34ML4Y 等社区 H3 LoRA。",
+  "sizeOptions": [
+    480,
+    768,
+    864
+  ],
+  "runtime": "default",
+  "supportsChinese": true,
+  "supportsImg2Img": false,
+  "supportsReference": true,
+  "supportsInpaint": false,
+  "supportsNegative": false,
+  "providers": [
+    "vast",
+    "private-worker",
+    "salad",
+    "local-gpu"
+  ],
+  "video": {
+    "kind": "native",
+    "backend": "minimax_h3",
+    "supportsFirstFrame": true,
+    "supportsLastFrame": true,
+    "maxReferences": 2,
+    "supportsDualExpertLora": false,
+    "supportsDuration": true,
+    "modes": [
+      "fast",
+      "balanced",
+      "quality"
+    ],
+    "defaultMode": "balanced",
+    "fps": 24,
+    "duration": {
+      "min": 4,
+      "max": 14,
+      "step": 1,
+      "default": 5
+    },
+    "resolutions": [
+      "480p",
+      "768p"
+    ],
+    "defaultResolution": "480p",
+    "ratios": [
+      "16:9",
+      "9:16",
+      "1:1"
+    ],
+    "defaultRatio": "16:9"
+  },
+  "measured": {
+    "peakVramMb": 11419,
+    "loadSeconds": 32.0,
+    "steadySeconds": 255.5,
+    "downloadGb": 22.9
+  }
+}

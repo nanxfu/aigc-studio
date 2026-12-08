@@ -1,0 +1,45 @@
+{
+  "pipeline": {
+    "loader": "video-minimax-h3",
+    "dtype": "bf16",
+    "base": "MiniMaxAI/MiniMax-H3",
+    "lora": null,
+    "scheduler": null,
+    "variant": null,
+    "downloadGb": 24.0,
+    "deviceMap": null,
+    "videoAssets": {
+      "backend": "minimax_h3",
+      "diffusersRepo": "MiniMaxAI/MiniMax-H3",
+      "quantFormat": "auto",
+      "transformer": {
+        "nvfp4Repo": "coolthor/MiniMax-H3-pruned-NVFP4",
+        "nvfp4File": "diffusion_models/minimax_h3_fl2va_pruned_nvfp4.safetensors",
+        "int8Repo": "DeepBeepMeep/MiniMax-H3",
+        "int8File": "MiniMax-H3-FL2VA-pruned_int8_convrot.safetensors",
+        "sha256": null
+      },
+      "lightVaeDecoder": {
+        "enabled": true,
+        "repo": "lightx2v/LightVAE",
+        "file": "lightvae-lite-h3-decoder.safetensors"
+      },
+      "distillAdapters": {
+        "fast": {
+          "name": "pi-h3-2step",
+          "steps": 2,
+          "repo": "lightx2v/Minimax-h3-Turbo",
+          "file": "pi_h3_2step_lora.safetensors"
+        },
+        "balanced": {
+          "name": "lightx2v-h3-4step",
+          "steps": 4,
+          "repo": "lightx2v/Minimax-h3-Turbo",
+          "file": "minimax_h3_fl2v_turbo_4step_v1.2_768p_bf16.safetensors"
+        }
+      },
+      "useLightVae": true,
+      "nativeAudio": true
+    }
+  }
+}

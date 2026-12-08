@@ -1,0 +1,40 @@
+{
+  "pipeline": {
+    "loader": "video-minimax-h3",
+    "dtype": "bf16",
+    "base": "TenStrip/10Eros-Max",
+    "lora": null,
+    "scheduler": null,
+    "variant": null,
+    "downloadGb": 22.9,
+    "deviceMap": null,
+    "videoAssets": {
+      "backend": "minimax_h3",
+      "diffusersRepo": "MiniMaxAI/MiniMax-H3",
+      "quantFormat": "hybrid-int8",
+      "nsfw": true,
+      "nativeDiffusers": false,
+      "runtimeHint": "WanGP/LightX2V H3 Hybrid-INT8 runtime required; this community checkpoint is not a standard Diffusers state dict",
+      "bakedTurboSteps": {
+        "fast": 6,
+        "balanced": 8,
+        "quality": 12
+      },
+      "transformer": {
+        "int8Repo": "TenStrip/10Eros-Max",
+        "int8File": "10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors",
+        "ggufRepo": "Abiray/10Eros-Max-Turbo-Beta7-GGUF",
+        "ggufFile": "10Eros-Max-Turbo-Beta7-Q4_K_M.gguf",
+        "sha256": null
+      },
+      "lightVaeDecoder": {
+        "enabled": true,
+        "repo": "lightx2v/LightVAE",
+        "file": "lightvae-lite-h3-decoder.safetensors"
+      },
+      "distillAdapters": {},
+      "useLightVae": true,
+      "nativeAudio": true
+    }
+  }
+}

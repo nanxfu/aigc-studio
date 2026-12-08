@@ -4,51 +4,76 @@
  * Extracted from queue.js; every function receives the queue instance explicitly.
  */
 
-import { randomBytes } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomBytes } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, VIDEO, WORKSHOP } from '../../shared/contract.js'
-import { hiresFixBaseSize, normalizeHiresFix } from '../../shared/hires-fix.js'
+import {
+  LIMITS,
+  MESH3D,
+  OUTPAINT,
+  OUTPAINT_ENGINE,
+  PROVIDER_IDS,
+  TIMEOUTS,
+  UPSCALE,
+  VIDEO,
+  WORKSHOP,
+} from '../../shared/contract.js'
+import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
+import { generationPreviewOf } from '../../shared/generation-preview.js'
 import {
   applyRuntimeSizePolicy,
   generationRatioIdOf,
   generationTierIdForSize,
   normalizeGenerationSize,
 } from '../../shared/generation-size.js'
-import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
-import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
-import { familiesCompatible } from '../../shared/lora-card.js'
-import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
-import { generationPreviewOf } from '../../shared/generation-preview.js'
+import { hiresFixBaseSize, normalizeHiresFix } from '../../shared/hires-fix.js'
 import {
-  workshopCloudProvider,
-  workshopComputeProfileOf,
-} from '../../shared/workshop-compute.js'
+  cloudPresetOfConfig,
+  imageApiVendorOf,
+  parseCloudPresetId,
+} from '../../shared/image-providers.js'
+import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
+import { familiesCompatible } from '../../shared/lora-card.js'
 import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
 import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
+import { workshopCloudProvider, workshopComputeProfileOf } from '../../shared/workshop-compute.js'
 import { generateCloudImage } from '../image-api.js'
 import { createLogger } from '../log.js'
 import { saveJobOutput } from '../output.js'
 import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
-import { QueueControls } from './controls.js'
-import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf, pickNext, isTransientError } from './scheduler.js'
 import { presetById } from '../presets.js'
-import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
 import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
 import { logText } from '../redact.js'
 import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
-import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio } from '../video-api.js'
-import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
+import {
+  resolveHostRuntimePlan,
+  runtimePlanIdentity,
+  runtimePlanRequestOf,
+} from '../runtime-plans.js'
+import {
+  nominalVideoSize,
+  pickVideoRatio,
+  generateCloudVideo as requestCloudVideo,
+} from '../video-api.js'
+import { QueueControls } from './controls.js'
+import { describeJobError, errorKind, isCancellation, isoNow, JobCancelled } from './errors.js'
+import { photoRetouchOf, providerGateOf, sessionStateOf, usesPresetTool } from './protocol.js'
 import { resolveReferenceImagesPayload, resolveReferencePayload } from './reference-loader.js'
 import {
-  WORKSHOP_TOOLS,
+  isTransientError,
+  LANE_CONCURRENCY,
+  laneOf,
+  pickNext,
+  TERMINAL_STATUS,
+} from './scheduler.js'
+import {
   clampInt,
   clampNumber,
-  normalizeDimension,
   normalizeControl,
+  normalizeDimension,
   normalizeLoraRequest,
   normalizeMesh3dRequest,
   normalizeReference,
@@ -56,9 +81,8 @@ import {
   normalizeTool,
   normalizeUpscaleRequest,
   normalizeWorkshopOp,
+  WORKSHOP_TOOLS,
 } from './validator.js'
-import { photoRetouchOf, providerGateOf, sessionStateOf, usesPresetTool } from './protocol.js'
-
 
 /**
  * 归一化并校验自托管开源视频的 LoRA 槽位（支持扁平数组、`{ highNoise, lowNoise }` 双槽或 `styleLora.dual`）。
@@ -88,7 +112,9 @@ function normalizeNativeVideoLoras(request, preset) {
       ...(entry.path ? { path: String(entry.path).trim() } : {}),
       ...(entry.url ? { url: String(entry.url).trim() } : {}),
       ...(entry.repo ? { repo: String(entry.repo).trim() } : {}),
-      ...(entry.file || entry.weightFile ? { file: String(entry.file || entry.weightFile).trim() } : {}),
+      ...(entry.file || entry.weightFile
+        ? { file: String(entry.file || entry.weightFile).trim() }
+        : {}),
       ...(entry.sha256 ? { sha256: String(entry.sha256).trim() } : {}),
       nsfw: Boolean(entry.nsfw || entry.card?.nsfw),
     }
@@ -99,15 +125,26 @@ function normalizeNativeVideoLoras(request, preset) {
 
   if (Array.isArray(raw)) {
     for (const item of raw) {
-      const stage = String(item?.stage || '').trim().toLowerCase()
-      const err = stage === 'low' || stage === 'low_noise' || stage === 'lownoise'
-        ? pushEntry(lowNoise, item, 'Low-Noise')
-        : pushEntry(highNoise, item, 'High-Noise')
+      const stage = String(item?.stage || '')
+        .trim()
+        .toLowerCase()
+      const err =
+        stage === 'low' || stage === 'low_noise' || stage === 'lownoise'
+          ? pushEntry(lowNoise, item, 'Low-Noise')
+          : pushEntry(highNoise, item, 'High-Noise')
       if (err) return err
     }
   } else if (raw && typeof raw === 'object') {
-    const hi = Array.isArray(raw.highNoise) ? raw.highNoise : Array.isArray(raw.high_noise) ? raw.high_noise : []
-    const lo = Array.isArray(raw.lowNoise) ? raw.lowNoise : Array.isArray(raw.low_noise) ? raw.low_noise : []
+    const hi = Array.isArray(raw.highNoise)
+      ? raw.highNoise
+      : Array.isArray(raw.high_noise)
+        ? raw.high_noise
+        : []
+    const lo = Array.isArray(raw.lowNoise)
+      ? raw.lowNoise
+      : Array.isArray(raw.low_noise)
+        ? raw.low_noise
+        : []
     for (const item of hi) {
       const err = pushEntry(highNoise, item, 'High-Noise')
       if (err) return err
@@ -116,7 +153,11 @@ function normalizeNativeVideoLoras(request, preset) {
       const err = pushEntry(lowNoise, item, 'Low-Noise')
       if (err) return err
     }
-  } else if (request.styleLora && typeof request.styleLora === 'object' && request.styleLora.id !== 'none') {
+  } else if (
+    request.styleLora &&
+    typeof request.styleLora === 'object' &&
+    request.styleLora.id !== 'none'
+  ) {
     const dual = request.styleLora.dual
     if (dual && typeof dual === 'object') {
       if (dual.highNoise) {
@@ -141,6 +182,124 @@ function normalizeNativeVideoLoras(request, preset) {
     }
   }
   return { ok: true, loras: { highNoise, lowNoise } }
+}
+
+/**
+ * 归一化并校验自托管开源视频的自定义同架构底模覆盖（Custom Checkpoint Override）。
+ *
+ * 允许用户针对 High-Noise / Low-Noise 专家槽指定社区微调/合并版 GGUF 或 FP8/BF16 safetensors，
+ * 同样执行架构家族兼容校验，防止把 SDXL / FLUX / LTX 底模混用到 Wan 2.2。
+ */
+function normalizeNativeVideoCheckpoints(request, preset) {
+  const raw = request.checkpoints
+  if (!raw || typeof raw !== 'object') return { ok: true, checkpoints: null }
+
+  const normalizeSlot = (entry, stageLabel) => {
+    if (!entry || typeof entry !== 'object') return { ok: true, value: null }
+    const family = String(entry.family || entry.card?.family || '').trim()
+    if (family && preset?.family && !familiesCompatible(family, preset.family)) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `${stageLabel} 自定义底模「${entry.name || entry.id || '未命名'}」属于 ${family} 架构，与 ${preset.label}（${preset.family}）不兼容`,
+      }
+    }
+    const cleaned = {
+      name: String(entry.name || entry.id || entry.file || entry.weightFile || 'checkpoint').trim(),
+      ...(entry.path ? { path: String(entry.path).trim() } : {}),
+      ...(entry.url ? { url: String(entry.url).trim() } : {}),
+      ...(entry.repo ? { repo: String(entry.repo).trim() } : {}),
+      ...(entry.file || entry.weightFile
+        ? { file: String(entry.file || entry.weightFile).trim() }
+        : {}),
+      ...(entry.sha256 ? { sha256: String(entry.sha256).trim() } : {}),
+      nsfw: Boolean(entry.nsfw || entry.card?.nsfw),
+    }
+    if (!cleaned.path && !cleaned.url && !cleaned.repo) return { ok: true, value: null }
+    return { ok: true, value: cleaned }
+  }
+
+  const hiRaw = raw.highNoise ?? raw.high_noise ?? null
+  const loRaw = raw.lowNoise ?? raw.low_noise ?? null
+  const hiRes = normalizeSlot(hiRaw, 'High-Noise')
+  if (!hiRes.ok) return hiRes
+  const loRes = normalizeSlot(loRaw, 'Low-Noise')
+  if (!loRes.ok) return loRes
+
+  if (!hiRes.value && !loRes.value) return { ok: true, checkpoints: null }
+  return {
+    ok: true,
+    checkpoints: {
+      ...(hiRes.value ? { highNoise: hiRes.value } : {}),
+      ...(loRes.value ? { lowNoise: loRes.value } : {}),
+    },
+  }
+}
+
+/**
+ * 归一化并校验离线 Video-to-Audio (V2A) 拟音/配音后处理参数（MMAudio）。
+ * 支持可选自定义无审查 V2A checkpoint（本地路径 / URL / HF repo+file）。
+ */
+function normalizeNativeVideoAudio(request) {
+  const raw = request.videoAudio ?? request.audio
+  if (!raw || typeof raw !== 'object') return { ok: true, audio: null }
+  if (raw.enabled !== true) return { ok: true, audio: null }
+
+  const backend = String(raw.backend || 'mmaudio').trim().toLowerCase()
+  if (backend !== 'mmaudio') {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `不支持的视频配音后端「${backend}」（目前支持 mmaudio）`,
+    }
+  }
+  const variant = String(raw.variant || 'large_44k_v2').trim()
+  const allowedVariants = ['small_16k', 'small_44k', 'medium_44k', 'large_44k', 'large_44k_v2']
+  if (!allowedVariants.includes(variant)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `videoAudio.variant=${variant} 不受支持（支持 ${allowedVariants.join(', ')}）`,
+    }
+  }
+
+  let checkpoint = null
+  const rawCkpt = raw.checkpoint
+  if (rawCkpt && typeof rawCkpt === 'object') {
+    const cleaned = {
+      name: String(rawCkpt.name || rawCkpt.file || 'v2a-checkpoint').trim(),
+      ...(rawCkpt.path ? { path: String(rawCkpt.path).trim() } : {}),
+      ...(rawCkpt.url ? { url: String(rawCkpt.url).trim() } : {}),
+      ...(rawCkpt.repo ? { repo: String(rawCkpt.repo).trim() } : {}),
+      ...(rawCkpt.file ? { file: String(rawCkpt.file).trim() } : {}),
+      ...(rawCkpt.sha256 ? { sha256: String(rawCkpt.sha256).trim() } : {}),
+      nsfw: Boolean(rawCkpt.nsfw),
+    }
+    if (cleaned.path || cleaned.url || cleaned.repo) {
+      checkpoint = cleaned
+    }
+  }
+
+  const stepsRaw = raw.steps != null ? Number(raw.steps) : 25
+  const steps = Number.isInteger(stepsRaw) ? Math.min(50, Math.max(4, stepsRaw)) : 25
+  const cfgRaw = raw.cfgStrength ?? raw.cfg_strength ?? 4.5
+  const cfgStrength = Number.isFinite(Number(cfgRaw))
+    ? Math.round(Math.min(10, Math.max(1, Number(cfgRaw))) * 100) / 100
+    : 4.5
+
+  return {
+    ok: true,
+    audio: {
+      enabled: true,
+      backend,
+      variant,
+      prompt: String(raw.prompt || '').trim().slice(0, 500),
+      negativePrompt: String(raw.negativePrompt || raw.negative_prompt || '').trim().slice(0, 300),
+      steps,
+      cfgStrength,
+      ...(checkpoint ? { checkpoint } : {}),
+    },
+  }
 }
 
 /**
@@ -199,16 +358,21 @@ export function validateVideoSubmission({
     }
   }
 
-  const resolution = Array.isArray(video.resolutions) && video.resolutions.length > 0
-    ? video.resolutions.includes(request.resolution)
-      ? request.resolution
-      : video.defaultResolution || video.resolutions[0]
-    : null
+  const resolution =
+    Array.isArray(video.resolutions) && video.resolutions.length > 0
+      ? video.resolutions.includes(request.resolution)
+        ? request.resolution
+        : video.defaultResolution || video.resolutions[0]
+      : null
   const requestedRatio =
-    typeof request.ratio === 'string' && Array.isArray(video.ratios) && video.ratios.includes(request.ratio)
+    typeof request.ratio === 'string' &&
+    Array.isArray(video.ratios) &&
+    video.ratios.includes(request.ratio)
       ? request.ratio
       : ''
-  const ratio = requestedRatio || pickVideoRatio(video.ratios, request.width, request.height, video.defaultRatio)
+  const ratio =
+    requestedRatio ||
+    pickVideoRatio(video.ratios, request.width, request.height, video.defaultRatio)
   const rawSize = nominalVideoSize(ratio, resolution || (isCloud ? '768p' : '480p'))
   const step = isCloud ? 1 : VIDEO.native.sizeStep
   const width = Math.min(
@@ -219,9 +383,10 @@ export function validateVideoSubmission({
     isCloud ? rawSize.height : VIDEO.native.maxHeight,
     Math.max(256, Math.round(rawSize.height / step) * step),
   )
-  const duration = video.supportsDuration && video.duration
-    ? clampInt(request.duration, video.duration.min, video.duration.max, video.duration.default)
-    : null
+  const duration =
+    video.supportsDuration && video.duration
+      ? clampInt(request.duration, video.duration.min, video.duration.max, video.duration.default)
+      : null
 
   let videoSaveTo = saveTo
   if (request.saveTo !== undefined && request.saveTo !== null && request.saveTo !== '') {
@@ -253,11 +418,13 @@ export function validateVideoSubmission({
   }
 
   // 自托管开源视频扩展校验：videoMode / videoFps / videoNumFrames / 双专家 LoRA。
-  const allowedModes = Array.isArray(video.modes) && video.modes.length > 0 ? video.modes : VIDEO.native.modes
+  const allowedModes =
+    Array.isArray(video.modes) && video.modes.length > 0 ? video.modes : VIDEO.native.modes
   const defaultMode = video.defaultMode || VIDEO.native.defaultMode
-  const requestedMode = typeof request.videoMode === 'string' && request.videoMode.trim()
-    ? request.videoMode.trim().toLowerCase()
-    : defaultMode
+  const requestedMode =
+    typeof request.videoMode === 'string' && request.videoMode.trim()
+      ? request.videoMode.trim().toLowerCase()
+      : defaultMode
   if (!allowedModes.includes(requestedMode)) {
     return {
       ok: false,
@@ -274,7 +441,11 @@ export function validateVideoSubmission({
   )
   const framesRule = VIDEO.native.numFrames
   let numFrames
-  if (request.videoNumFrames !== undefined && request.videoNumFrames !== null && request.videoNumFrames !== '') {
+  if (
+    request.videoNumFrames !== undefined &&
+    request.videoNumFrames !== null &&
+    request.videoNumFrames !== ''
+  ) {
     const rawFrames = Number(request.videoNumFrames)
     if (
       !Number.isInteger(rawFrames) ||
@@ -299,6 +470,10 @@ export function validateVideoSubmission({
 
   const loraResult = normalizeNativeVideoLoras(request, preset)
   if (!loraResult.ok) return loraResult
+  const checkpointResult = normalizeNativeVideoCheckpoints(request, preset)
+  if (!checkpointResult.ok) return checkpointResult
+  const audioResult = normalizeNativeVideoAudio(request)
+  if (!audioResult.ok) return audioResult
 
   return {
     ok: true,
@@ -308,11 +483,16 @@ export function validateVideoSubmission({
       videoFps: fps,
       videoNumFrames: numFrames,
       loras: loraResult.loras,
+      ...(checkpointResult.checkpoints ? { checkpoints: checkpointResult.checkpoints } : {}),
+      ...(audioResult.audio ? { videoAudio: audioResult.audio } : {}),
       privacyMode: request.privacyMode === true,
       nsfw: Boolean(
         request.nsfw ||
-        loraResult.loras.highNoise.some((item) => item.nsfw) ||
-        loraResult.loras.lowNoise.some((item) => item.nsfw),
+          loraResult.loras.highNoise.some((item) => item.nsfw) ||
+          loraResult.loras.lowNoise.some((item) => item.nsfw) ||
+          checkpointResult.checkpoints?.highNoise?.nsfw ||
+          checkpointResult.checkpoints?.lowNoise?.nsfw ||
+          audioResult.audio?.checkpoint?.nsfw,
       ),
     },
     references,
@@ -321,22 +501,33 @@ export function validateVideoSubmission({
 }
 
 export async function submitPrepared(queue, request = {}, meta = {}) {
-  if (!request || typeof request !== 'object' || Array.isArray(request)) return { ok: false, code: 'invalid_request', message: '请求必须是对象' }
+  if (!request || typeof request !== 'object' || Array.isArray(request))
+    return { ok: false, code: 'invalid_request', message: '请求必须是对象' }
   const frozen = structuredClone(request)
-  const provider = frozen.provider ?? queue.options.getProvider?.() ?? queue.options.provider ?? queue.session.snapshot()?.provider ?? 'kaggle'
-  if (!PROVIDER_IDS.includes(provider)) return { ok: false, code: 'invalid_request', message: '未知算力来源' }
+  const provider =
+    frozen.provider ??
+    queue.options.getProvider?.() ??
+    queue.options.provider ??
+    queue.session.snapshot()?.provider ??
+    'kaggle'
+  if (!PROVIDER_IDS.includes(provider))
+    return { ok: false, code: 'invalid_request', message: '未知算力来源' }
   if (provider === 'cloud-api' && !queue.paused) await queue.options.imageModelCatalog?.refresh()
-  if (frozen.generationTier !== undefined || frozen.runtimePlan !== undefined
-    || presetById(frozen.presetId ?? queue.defaultPreset).requiresRuntimePlan) {
+  if (
+    frozen.generationTier !== undefined ||
+    frozen.runtimePlan !== undefined ||
+    presetById(frozen.presetId ?? queue.defaultPreset).requiresRuntimePlan
+  ) {
     const model = presetById(frozen.presetId ?? queue.defaultPreset)
-    const environment = queue.paused ? queue.options.getRuntimeEnvironment?.(provider, model.id)
+    const environment = queue.paused
+      ? queue.options.getRuntimeEnvironment?.(provider, model.id)
       : await queue.options.inspectRuntimeEnvironment?.(provider, model)
-    if (queue.disposed) return { ok: false, code: 'invalid_request', message: '工作区已关闭，请重新提交任务' }
+    if (queue.disposed)
+      return { ok: false, code: 'invalid_request', message: '工作区已关闭，请重新提交任务' }
     return queue.submit({ ...frozen, provider }, { ...meta, runtimeEnvironment: environment })
   }
   return queue.submit(frozen, meta)
 }
-
 
 const CLIENT_REQUEST_TTL_MS = 60_000
 const MAX_CLIENT_REQUEST_IDS = 200
@@ -398,16 +589,20 @@ export function submit(queue, request = {}, meta = {}) {
   return result
 }
 
-
 export function submitValidated(queue, request = {}, meta = {}) {
-  if ((request.generationTier !== undefined || request.runtimePlan !== undefined)
-    && request.presetId && presetById(request.presetId).id !== request.presetId) {
+  if (
+    (request.generationTier !== undefined || request.runtimePlan !== undefined) &&
+    request.presetId &&
+    presetById(request.presetId).id !== request.presetId
+  ) {
     return { ok: false, code: 'invalid_request', message: '未知模型，无法解析执行方案' }
   }
   const jobSource = meta?.source === 'mcp' ? 'mcp' : 'studio'
   const toolResult = normalizeTool(request.tool)
   if (!toolResult.ok) {
-    queue.log.info(`enqueue_rejected code=${toolResult.code} tool=invalid pending=${queue.pending.length}`)
+    queue.log.info(
+      `enqueue_rejected code=${toolResult.code} tool=invalid pending=${queue.pending.length}`,
+    )
     return toolResult
   }
   const tool = toolResult.tool
@@ -415,9 +610,12 @@ export function submitValidated(queue, request = {}, meta = {}) {
   if (hiresFix && tool !== 'generate') {
     return { ok: false, code: 'invalid_request', message: 'Hires Fix 只支持普通出图' }
   }
-  if (hiresFix && ((request.reference && typeof request.reference === 'object' && request.reference.mask)
-    || (Array.isArray(request.references) && request.references.length > 0)
-    || request.control)) {
+  if (
+    hiresFix &&
+    ((request.reference && typeof request.reference === 'object' && request.reference.mask) ||
+      (Array.isArray(request.references) && request.references.length > 0) ||
+      request.control)
+  ) {
     return {
       ok: false,
       code: 'invalid_request',
@@ -429,7 +627,9 @@ export function submitValidated(queue, request = {}, meta = {}) {
   // 只有文生图要求提示词：高清放大没有提示词语义；扩图的提示词由客户端始终携带，
   // 但 Host 不把它当成硬门槛（远端 inpaint 只要求非空 prompt，空串会由远端拒绝）。
   if (tool === 'generate' && prompt.length === 0) {
-    queue.log.info(`enqueue_rejected code=invalid_prompt promptLen=0 tool=${tool} pending=${queue.pending.length}`)
+    queue.log.info(
+      `enqueue_rejected code=invalid_prompt promptLen=0 tool=${tool} pending=${queue.pending.length}`,
+    )
     return { ok: false, code: 'invalid_prompt', message: 'prompt 不能为空' }
   }
   const promptMaxChars = promptMaxCharsOf(request.presetId ?? queue.defaultPreset)
@@ -463,25 +663,34 @@ export function submitValidated(queue, request = {}, meta = {}) {
   if (request.provider !== undefined && !PROVIDER_IDS.includes(request.provider)) {
     return { ok: false, code: 'invalid_request', message: '未知算力来源' }
   }
-  if (request.workshopCloudProvider !== undefined
-    && !['kaggle', 'colab', 'salad', 'private-worker'].includes(request.workshopCloudProvider)) {
+  if (
+    request.workshopCloudProvider !== undefined &&
+    !['kaggle', 'colab', 'salad', 'private-worker'].includes(request.workshopCloudProvider)
+  ) {
     return { ok: false, code: 'invalid_request', message: '未知工坊云端通道' }
   }
-  const hostProvider = request.provider
-    ?? (typeof queue.options.getProvider === 'function' ? queue.options.getProvider() : queue.options.provider)
-    ?? queue.session.snapshot()?.provider
-    ?? 'kaggle'
-  const configuredWorkshopProvider = request.workshopCloudProvider
-    || (typeof queue.options.getWorkshopCloudProvider === 'function'
+  const hostProvider =
+    request.provider ??
+    (typeof queue.options.getProvider === 'function'
+      ? queue.options.getProvider()
+      : queue.options.provider) ??
+    queue.session.snapshot()?.provider ??
+    'kaggle'
+  const configuredWorkshopProvider =
+    request.workshopCloudProvider ||
+    (typeof queue.options.getWorkshopCloudProvider === 'function'
       ? queue.options.getWorkshopCloudProvider()
       : '')
-  const configuredWorkshopProviders = typeof queue.options.getWorkshopConfiguredProviders === 'function'
-    ? queue.options.getWorkshopConfiguredProviders()
-    : []
+  const configuredWorkshopProviders =
+    typeof queue.options.getWorkshopConfiguredProviders === 'function'
+      ? queue.options.getWorkshopConfiguredProviders()
+      : []
   const activeSessionProvider = (() => {
     try {
       const snapshot = queue.session.snapshot()
-      return ['provisioning', 'connecting', 'warming', 'ready', 'stopping'].includes(snapshot?.state)
+      return ['provisioning', 'connecting', 'warming', 'ready', 'stopping'].includes(
+        snapshot?.state,
+      )
         ? snapshot.provider
         : ''
     } catch {
@@ -502,12 +711,18 @@ export function submitValidated(queue, request = {}, meta = {}) {
   const workshopRequested = WORKSHOP_TOOLS.includes(tool)
   const localWorkshopRequested = workshopRequested && request.execution === 'local'
   const cloudWorkshopRequested = workshopRequested && request.execution !== 'local'
-  const localWorkshopEngine = queue.options.localWorkshop
-    ?? (tool === WORKSHOP.pbr.op ? queue.options.localPbr : null)
+  const localWorkshopEngine =
+    queue.options.localWorkshop ?? (tool === WORKSHOP.pbr.op ? queue.options.localPbr : null)
   if (localWorkshopRequested && typeof localWorkshopEngine?.run !== 'function') {
     return { ok: false, code: 'invalid_request', message: '本机 CUDA 执行器不可用，请切换云端。' }
   }
-  if (isCloudApiProvider(hostProvider) && !localWorkshopRequested && !cloudWorkshopRequested && tool !== MESH3D.op && !WORKSHOP_TOOLS.includes(tool)) {
+  if (
+    isCloudApiProvider(hostProvider) &&
+    !localWorkshopRequested &&
+    !cloudWorkshopRequested &&
+    tool !== MESH3D.op &&
+    !WORKSHOP_TOOLS.includes(tool)
+  ) {
     if (hiresFix) {
       return {
         ok: false,
@@ -519,7 +734,8 @@ export function submitValidated(queue, request = {}, meta = {}) {
       return {
         ok: false,
         code: 'image_api_unsupported',
-        message: '商业 API 目前只支持文生图 / 参考图编辑 / ModelScope 扩图 / 文生视频：高清放大请使用本机端侧或切换到 Kaggle / 私有 Worker',
+        message:
+          '商业 API 目前只支持文生图 / 参考图编辑 / ModelScope 扩图 / 文生视频：高清放大请使用本机端侧或切换到 Kaggle / 私有 Worker',
       }
     }
     const config = queue.imageApiConfig()
@@ -545,8 +761,11 @@ export function submitValidated(queue, request = {}, meta = {}) {
     }
     const vendorCall = queue.resolveCloudVendorCall(config, cloudPreset)
     if (queue.options.imageModelCatalog?.availability(cloudPreset)?.status === 'unavailable') {
-      return { ok: false, code: cloudPreset.mediaType === 'video' ? 'video_api_unsupported' : 'image_api_unsupported',
-        message: `${cloudPreset.label} 当前账号不可用或已被服务商停用，请刷新模型列表或切换其他可用模型` }
+      return {
+        ok: false,
+        code: cloudPreset.mediaType === 'video' ? 'video_api_unsupported' : 'image_api_unsupported',
+        message: `${cloudPreset.label} 当前账号不可用或已被服务商停用，请刷新模型列表或切换其他可用模型`,
+      }
     }
     if (!vendorCall.apiKey) {
       return {
@@ -637,7 +856,11 @@ export function submitValidated(queue, request = {}, meta = {}) {
       const referenceResult = normalizeReference(request.reference)
       if (!referenceResult.ok || !referenceResult.value?.imageB64) {
         return referenceResult.ok
-          ? { ok: false, code: 'invalid_request', message: '扩图画布必须是 base64 图片（reference.image）' }
+          ? {
+              ok: false,
+              code: 'invalid_request',
+              message: '扩图画布必须是 base64 图片（reference.image）',
+            }
           : referenceResult
       }
       cloudReference = referenceResult.value
@@ -645,7 +868,8 @@ export function submitValidated(queue, request = {}, meta = {}) {
         return {
           ok: false,
           code: 'image_api_unsupported',
-          message: 'ModelScope 在线扩图不支持像素级蒙版：请使用绿边画布扩图，画笔重绘请切换到 GPU Worker',
+          message:
+            'ModelScope 在线扩图不支持像素级蒙版：请使用绿边画布扩图，画笔重绘请切换到 GPU Worker',
         }
       }
       if (!cloudReference.sourcePath) {
@@ -684,7 +908,11 @@ export function submitValidated(queue, request = {}, meta = {}) {
     const capabilities = cloudPreset.cloud
     const isOutpaint = tool === 'outpaint'
     const rangeOnlyCloudPreset = { ...cloudPreset, sizeVariants: undefined }
-    const requestedCloudSize = normalizeGenerationSize(request.width, request.height, rangeOnlyCloudPreset)
+    const requestedCloudSize = normalizeGenerationSize(
+      request.width,
+      request.height,
+      rangeOnlyCloudPreset,
+    )
     const canonicalCloudSize = normalizeGenerationSize(
       requestedCloudSize.width,
       requestedCloudSize.height,
@@ -729,7 +957,10 @@ export function submitValidated(queue, request = {}, meta = {}) {
         ? {
             requestedWidth: requestedCloudSize.width,
             requestedHeight: requestedCloudSize.height,
-            requestedRatioId: generationRatioIdOf(requestedCloudSize.width, requestedCloudSize.height),
+            requestedRatioId: generationRatioIdOf(
+              requestedCloudSize.width,
+              requestedCloudSize.height,
+            ),
             sizeTierId: generationTierIdForSize(
               requestedCloudSize.width,
               requestedCloudSize.height,
@@ -738,19 +969,25 @@ export function submitValidated(queue, request = {}, meta = {}) {
             ),
           }
         : {}),
-      steps: !isOutpaint && capabilities.supportsSteps
-        ? clampInt(request.steps, LIMITS.steps.min, LIMITS.steps.max, cloudPreset.steps)
-        : 0,
-      cfg: !isOutpaint && capabilities.supportsGuidance
-        ? clampNumber(request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, cloudPreset.cfg)
-        : 0,
+      steps:
+        !isOutpaint && capabilities.supportsSteps
+          ? clampInt(request.steps, LIMITS.steps.min, LIMITS.steps.max, cloudPreset.steps)
+          : 0,
+      cfg:
+        !isOutpaint && capabilities.supportsGuidance
+          ? clampNumber(request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, cloudPreset.cfg)
+          : 0,
       seed: cloudSeed,
-      count: isOutpaint ? 1 : clampInt(request.count, LIMITS.count.min, cloudPreset.cloud.maxCount, LIMITS.count.min),
+      count: isOutpaint
+        ? 1
+        : clampInt(request.count, LIMITS.count.min, cloudPreset.cloud.maxCount, LIMITS.count.min),
     }
     if (isOutpaint) {
       cloudParams.reference = {
         sourcePath: cloudReference.sourcePath,
-        ...(cloudReference.outpaintContent ? { outpaintContent: cloudReference.outpaintContent } : {}),
+        ...(cloudReference.outpaintContent
+          ? { outpaintContent: cloudReference.outpaintContent }
+          : {}),
       }
     }
     const cloudJob = {
@@ -795,7 +1032,9 @@ export function submitValidated(queue, request = {}, meta = {}) {
   if (tool === MESH3D.op) {
     const mesh = normalizeMesh3dRequest({ ...request, tool })
     if (!mesh.ok) {
-      queue.log.info(`enqueue_rejected code=${mesh.code} tool=mesh3d pending=${queue.pending.length}`)
+      queue.log.info(
+        `enqueue_rejected code=${mesh.code} tool=mesh3d pending=${queue.pending.length}`,
+      )
       return mesh
     }
     // 公开视图只暴露源图出处（工作区相对路径）与网格参数，不暴露任何二进制。
@@ -905,18 +1144,21 @@ export function submitValidated(queue, request = {}, meta = {}) {
       seed: workshop.options?.seed ?? 0,
       workshop: {
         tool,
-        params: tool === WORKSHOP.relight.op ? {
-          tab: 'cloud',
-          lightX: workshop.options?.lightX ?? 0.42,
-          lightY: workshop.options?.lightY ?? 0.3,
-          lightZ: workshop.options?.lightZ ?? 0.42,
-          lightColor: workshop.options?.lightColor ?? '#FFF4E0',
-          preset: workshop.options?.preset ?? '',
-          prompt: workshop.options?.prompt ?? '',
-          cfg: workshop.options?.cfg ?? WORKSHOP.relight.cfg.default,
-          steps: workshop.steps ?? WORKSHOP.relight.steps.default,
-          seed: workshop.options?.seed ?? null,
-        } : {},
+        params:
+          tool === WORKSHOP.relight.op
+            ? {
+                tab: 'cloud',
+                lightX: workshop.options?.lightX ?? 0.42,
+                lightY: workshop.options?.lightY ?? 0.3,
+                lightZ: workshop.options?.lightZ ?? 0.42,
+                lightColor: workshop.options?.lightColor ?? '#FFF4E0',
+                preset: workshop.options?.preset ?? '',
+                prompt: workshop.options?.prompt ?? '',
+                cfg: workshop.options?.cfg ?? WORKSHOP.relight.cfg.default,
+                steps: workshop.steps ?? WORKSHOP.relight.steps.default,
+                seed: workshop.options?.seed ?? null,
+              }
+            : {},
       },
       count: 1,
       // 与高清放大同形：sourcePath 用于产物 meta 的版本树溯源（工坊产物挂在源作品下）。
@@ -1039,7 +1281,9 @@ export function submitValidated(queue, request = {}, meta = {}) {
     // 放大只接受一张源图（path 或 image），不接受蒙版；宽高按 UPSCALE.maxInputEdge 预检。
     const upscaleResult = normalizeUpscaleRequest(request)
     if (!upscaleResult.ok) {
-      queue.log.info(`enqueue_rejected code=${upscaleResult.code} tool=upscale pending=${queue.pending.length}`)
+      queue.log.info(
+        `enqueue_rejected code=${upscaleResult.code} tool=upscale pending=${queue.pending.length}`,
+      )
       return upscaleResult
     }
     reference = upscaleResult.reference
@@ -1125,31 +1369,55 @@ export function submitValidated(queue, request = {}, meta = {}) {
       message: '本机 stable-diffusion.cpp 暂不支持两阶段 Hires Fix，请切换到云端 Diffusers Worker',
     }
   }
-  const hiresBase = hiresFix && preset
-    ? hiresFixBaseSize(request.width, request.height, {
-        scale: hiresFix.scale,
-        step: preset.sizeStep,
-        min: preset.executionSizeRange?.min ?? preset.sizeRange?.min ?? LIMITS.width.min,
-        max: Math.min(
-          preset.executionSizeRange?.max ?? preset.sizeRange?.max ?? LIMITS.width.max,
-          LIMITS.width.max,
-        ),
-        maxPixels: preset.executionSizeRange?.maxPixels
-          ?? preset.sizeRange?.maxPixels
-          ?? LIMITS.size.maxPixels,
-      })
-    : null
-  const planned = resolveHostRuntimePlan(preset, {
-    ...request,
-    ...(hiresBase ? { width: hiresBase.width, height: hiresBase.height } : {}),
-    operation: tool === 'outpaint' ? 'outpaint' : control ? 'generate' : reference ? (reference.maskB64 ? 'inpaint' : 'img2img') : 'generate',
-    referenceCount: references?.length ?? 0,
-    adapters: request.lora && request.lora.id !== 'none' ? [request.lora.id || request.lora.assetId || request.lora.repo || 'custom'] : [],
-  }, hostProvider, { ...(meta.runtimeEnvironment ?? queue.options.getRuntimeEnvironment?.(hostProvider, preset?.id) ?? {}),
-    licenseAccepted: Boolean(queue.options.getHfToken?.()) })
+  const hiresBase =
+    hiresFix && preset
+      ? hiresFixBaseSize(request.width, request.height, {
+          scale: hiresFix.scale,
+          step: preset.sizeStep,
+          min: preset.executionSizeRange?.min ?? preset.sizeRange?.min ?? LIMITS.width.min,
+          max: Math.min(
+            preset.executionSizeRange?.max ?? preset.sizeRange?.max ?? LIMITS.width.max,
+            LIMITS.width.max,
+          ),
+          maxPixels:
+            preset.executionSizeRange?.maxPixels ??
+            preset.sizeRange?.maxPixels ??
+            LIMITS.size.maxPixels,
+        })
+      : null
+  const planned = resolveHostRuntimePlan(
+    preset,
+    {
+      ...request,
+      ...(hiresBase ? { width: hiresBase.width, height: hiresBase.height } : {}),
+      operation:
+        tool === 'outpaint'
+          ? 'outpaint'
+          : control
+            ? 'generate'
+            : reference
+              ? reference.maskB64
+                ? 'inpaint'
+                : 'img2img'
+              : 'generate',
+      referenceCount: references?.length ?? 0,
+      adapters:
+        request.lora && request.lora.id !== 'none'
+          ? [request.lora.id || request.lora.assetId || request.lora.repo || 'custom']
+          : [],
+    },
+    hostProvider,
+    {
+      ...(meta.runtimeEnvironment ??
+        queue.options.getRuntimeEnvironment?.(hostProvider, preset?.id) ??
+        {}),
+      licenseAccepted: Boolean(queue.options.getHfToken?.()),
+    },
+  )
   if (!planned.ok) return planned
   const selectedVariantId = planned.binding?.legacyVariantId ?? request.variantId
-  const localReferenceAsset = hostProvider === 'local-gpu' ? localGpuAssetOf(preset?.id, selectedVariantId) : null
+  const localReferenceAsset =
+    hostProvider === 'local-gpu' ? localGpuAssetOf(preset?.id, selectedVariantId) : null
   const localNativeReferencesSupported = localReferenceAsset?.supportsReference === true
   if (references && hostProvider === 'local-gpu' && !localNativeReferencesSupported) {
     queue.log.info(
@@ -1161,14 +1429,21 @@ export function submitValidated(queue, request = {}, meta = {}) {
       message: '当前本机模型不支持原生参考图；请切换模型或云端算力来源',
     }
   }
-  if (references && hostProvider === 'local-gpu' && references.length > (localReferenceAsset?.maxReferences || LIMITS.referenceImages.maxCount)) {
-    return { ok: false, code: 'invalid_request', message: `当前本机模型最多支持 ${localReferenceAsset.maxReferences} 张参考图` }
+  if (
+    references &&
+    hostProvider === 'local-gpu' &&
+    references.length > (localReferenceAsset?.maxReferences || LIMITS.referenceImages.maxCount)
+  ) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `当前本机模型最多支持 ${localReferenceAsset.maxReferences} 张参考图`,
+    }
   }
   // 算力来源能力位（模型资产可选 `providers`，如 9B 仅 Colab）：客户端模型卡与生成预检已先拦一次，
   // 这里补 Host 侧兜底——Agent 工具、旧客户端或直连 API 都不能绕过它，把注定 OOM 的任务送进远端。
-  const localGpuPresets = typeof queue.options.getLocalGpuPresets === 'function'
-    ? queue.options.getLocalGpuPresets()
-    : []
+  const localGpuPresets =
+    typeof queue.options.getLocalGpuPresets === 'function' ? queue.options.getLocalGpuPresets() : []
   const providerGate = providerGateOf(preset, hostProvider, { localGpuPresets })
   if (providerGate) {
     queue.log.info(
@@ -1201,10 +1476,15 @@ export function submitValidated(queue, request = {}, meta = {}) {
     return {
       ok: false,
       code: 'capability_missing',
-      message: '当前模型不支持 ControlNet 结构控制：请切换到 SDXL 模型（如 BigLust / WAI / RealVisXL）',
+      message:
+        '当前模型不支持 ControlNet 结构控制：请切换到 SDXL 模型（如 BigLust / WAI / RealVisXL）',
     }
   }
-  if (control && Array.isArray(preset?.controlNetModes) && !preset.controlNetModes.includes(control.mode)) {
+  if (
+    control &&
+    Array.isArray(preset?.controlNetModes) &&
+    !preset.controlNetModes.includes(control.mode)
+  ) {
     return {
       ok: false,
       code: 'invalid_request',
@@ -1213,7 +1493,10 @@ export function submitValidated(queue, request = {}, meta = {}) {
   }
   // 只有请求显式带 variantId（auto / full / 具体 id）才把精度写进产物；
   // 旧客户端完全不传时只按满血执行，不改变既有 meta / 画廊形状。
-  const variantRecorded = Boolean(planned.binding) || (typeof request.variantId === 'string' && request.variantId.trim() !== '') || hostProvider === 'local-gpu'
+  const variantRecorded =
+    Boolean(planned.binding) ||
+    (typeof request.variantId === 'string' && request.variantId.trim() !== '') ||
+    hostProvider === 'local-gpu'
   // 原生参考生图能力：模型资产 `supportsReference` 是客户端与 Host 共用的能力位；
   // daemon 侧还有一层 loader 白名单兜底（不信任客户端标记）。
   if (references && preset?.supportsReference !== true) {
@@ -1241,14 +1524,21 @@ export function submitValidated(queue, request = {}, meta = {}) {
   // 现代扩图（FLUX.2 Klein 4B + Outpaint LoRA，无蒙版绿边画布）走 referenceImages 通道，
   // 提交期提前按 referenceImages.maxBytes（4 MiB）卡一次，防止超大绿边画布打到远端才 400。
   const isModernOutpaint =
-    tool === 'outpaint'
-    && preset?.id === OUTPAINT_ENGINE.presetId
-    && Boolean(reference?.imageB64)
-    && !reference?.maskB64
+    tool === 'outpaint' &&
+    preset?.id === OUTPAINT_ENGINE.presetId &&
+    Boolean(reference?.imageB64) &&
+    !reference?.maskB64
   if (isModernOutpaint && variant?.mode === 'quality') {
-    return { ok: false, code: 'invalid_request', message: '当前扩图配方仅支持极速底座，请切换极速档后重试' }
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: '当前扩图配方仅支持极速底座，请切换极速档后重试',
+    }
   }
-  if (isModernOutpaint && Buffer.from(reference.imageB64, 'base64').length > LIMITS.referenceImages.maxBytes) {
+  if (
+    isModernOutpaint &&
+    Buffer.from(reference.imageB64, 'base64').length > LIMITS.referenceImages.maxBytes
+  ) {
     const limitMb = Math.round((LIMITS.referenceImages.maxBytes / 1024 / 1024) * 10) / 10
     return {
       ok: false,
@@ -1257,7 +1547,9 @@ export function submitValidated(queue, request = {}, meta = {}) {
     }
   }
   if (hostProvider === 'local-gpu' && tool === 'upscale') {
-    queue.log.info(`enqueue_rejected code=capability_missing tool=upscale provider=local-gpu pending=${queue.pending.length}`)
+    queue.log.info(
+      `enqueue_rejected code=capability_missing tool=upscale provider=local-gpu pending=${queue.pending.length}`,
+    )
     return {
       ok: false,
       code: 'capability_missing',
@@ -1275,20 +1567,22 @@ export function submitValidated(queue, request = {}, meta = {}) {
     return {
       ok: false,
       code: 'capability_missing',
-      message:
-        '本机 GPU 暂不支持绿画布扩图：请使用支持扩图的云端算力来源',
+      message: '本机 GPU 暂不支持绿画布扩图：请使用支持扩图的云端算力来源',
     }
   }
 
   const loraResult = normalizeLoraRequest(request.lora)
   if (!loraResult.ok) {
-    queue.log.info(`enqueue_rejected code=${loraResult.code} tool=${tool} lora=invalid pending=${queue.pending.length}`)
+    queue.log.info(
+      `enqueue_rejected code=${loraResult.code} tool=${tool} lora=invalid pending=${queue.pending.length}`,
+    )
     return loraResult
   }
   let lora = loraResult.value
   if (lora?.source === 'local') {
     const imported = queue.options.loraStore?.resolve(lora.assetId)
-    if (!imported) return { ok: false, code: 'invalid_request', message: '本地 LoRA 资产不存在，请重新导入' }
+    if (!imported)
+      return { ok: false, code: 'invalid_request', message: '本地 LoRA 资产不存在，请重新导入' }
     lora = { ...imported, scale: lora.scale, trigger: lora.trigger }
     delete lora.path
   }
@@ -1299,15 +1593,23 @@ export function submitValidated(queue, request = {}, meta = {}) {
       message: `风格 LoRA 锁定只支持普通出图（tool=generate），当前 tool=${tool}`,
     }
   }
-  const loraCompatibility = styleLoraCompatibility(lora, preset, hostProvider, variant?.mode || 'fast')
+  const loraCompatibility = styleLoraCompatibility(
+    lora,
+    preset,
+    hostProvider,
+    variant?.mode || 'fast',
+  )
   if (lora && !loraCompatibility.ok) {
-    const reasonMessage = {
-      local: '本地私有文件 LoRA 仅可用于本机 GPU；云端算力请粘贴 Civitai / HuggingFace / ModelScope 链接',
-      provider: '商业云 API 暂不支持动态挂载自定义 LoRA，请切换至本机 GPU 或云端 GPU',
-      needs_download: '该远端 LoRA 尚未下载到本机，请先在风格面板中点击「下载到本机」',
-      family: '该 LoRA 与当前模型底座架构不匹配，请切换到对应架构的模型或更换 LoRA',
-      mode: '该 LoRA 仅支持极速档位，请切回极速档或移除风格',
-    }[loraCompatibility.reason] || 'LoRA 与当前底座或挡位不兼容，请选择对应模型的 LoRA'
+    const reasonMessage =
+      {
+        local:
+          '本地私有文件 LoRA 仅可用于本机 GPU；云端算力请粘贴 Civitai / HuggingFace / ModelScope 链接',
+        provider: '商业云 API 暂不支持动态挂载自定义 LoRA，请切换至本机 GPU 或云端 GPU',
+        needs_download: '该远端 LoRA 尚未下载到本机，请先在风格面板中点击「下载到本机」',
+        family: '该 LoRA 与当前模型底座架构不匹配，请切换到对应架构的模型或更换 LoRA',
+        mode: '该 LoRA 仅支持极速档位，请切回极速档或移除风格',
+        asset_type: '该资源是底座模型（Checkpoint），不能作为 LoRA 加载；请从模型选择器选择它',
+      }[loraCompatibility.reason] || 'LoRA 与当前底座或挡位不兼容，请选择对应模型的 LoRA'
     return {
       ok: false,
       code: 'invalid_request',
@@ -1341,14 +1643,18 @@ export function submitValidated(queue, request = {}, meta = {}) {
     }
   } else {
     const bindingSampling = planned.binding?.sampling || null
-    const fixedSteps = bindingSampling
-      && bindingSampling.stepRange == null
-      && Number.isFinite(Number(bindingSampling.steps))
-      ? Number(bindingSampling.steps)
-      : null
-    const requestedSteps = fixedSteps !== null
-      ? fixedSteps
-      : (request.steps == null || request.steps === '' ? bindingSampling?.steps ?? variant?.steps ?? preset.steps : request.steps)
+    const fixedSteps =
+      bindingSampling &&
+      bindingSampling.stepRange == null &&
+      Number.isFinite(Number(bindingSampling.steps))
+        ? Number(bindingSampling.steps)
+        : null
+    const requestedSteps =
+      fixedSteps !== null
+        ? fixedSteps
+        : request.steps == null || request.steps === ''
+          ? (bindingSampling?.steps ?? variant?.steps ?? preset.steps)
+          : request.steps
     const rangeOnlyPreset = { ...preset, sizeVariants: undefined }
     const planSizeRange = planned.binding?.requirements?.sizeRange ?? null
     const runtimeRangeOnlyPreset = applyRuntimeSizePolicy(rangeOnlyPreset, planSizeRange)
@@ -1377,7 +1683,10 @@ export function submitValidated(queue, request = {}, meta = {}) {
         ? {
             requestedWidth: requestedGenerationSize.width,
             requestedHeight: requestedGenerationSize.height,
-            requestedRatioId: generationRatioIdOf(requestedGenerationSize.width, requestedGenerationSize.height),
+            requestedRatioId: generationRatioIdOf(
+              requestedGenerationSize.width,
+              requestedGenerationSize.height,
+            ),
             sizeTierId: generationTierIdForSize(
               requestedGenerationSize.width,
               requestedGenerationSize.height,
@@ -1386,11 +1695,25 @@ export function submitValidated(queue, request = {}, meta = {}) {
             ),
           }
         : {}),
-      steps: clampInt(requestedSteps, LIMITS.steps.min, LIMITS.steps.max, variant?.steps ?? preset.steps),
-      cfg: clampNumber(request.cfg == null || request.cfg === '' ? bindingSampling?.cfg ?? variant?.cfg ?? preset.cfg : request.cfg, LIMITS.cfg.min, LIMITS.cfg.max, variant?.cfg ?? preset.cfg),
+      steps: clampInt(
+        requestedSteps,
+        LIMITS.steps.min,
+        LIMITS.steps.max,
+        variant?.steps ?? preset.steps,
+      ),
+      cfg: clampNumber(
+        request.cfg == null || request.cfg === ''
+          ? (bindingSampling?.cfg ?? variant?.cfg ?? preset.cfg)
+          : request.cfg,
+        LIMITS.cfg.min,
+        LIMITS.cfg.max,
+        variant?.cfg ?? preset.cfg,
+      ),
       seed,
       count: clampInt(request.count, LIMITS.count.min, LIMITS.count.max, LIMITS.count.min),
-      ...(photoRetouchOf(request.photoRetouch) ? { photoRetouch: photoRetouchOf(request.photoRetouch) } : {}),
+      ...(photoRetouchOf(request.photoRetouch)
+        ? { photoRetouch: photoRetouchOf(request.photoRetouch) }
+        : {}),
     }
     // 公开视图只暴露参考图出处、强度与「是否带蒙版」，不暴露任何二进制
     // （/state 每 2 秒轮询一次；蒙版 base64 只留在内部 job.reference 里直到执行阶段）。
@@ -1411,13 +1734,19 @@ export function submitValidated(queue, request = {}, meta = {}) {
     // 原生参考生图：公开视图只暴露参考图出处（工作区相对路径），不暴露任何二进制；
     // 产物 meta 的 `referenceSources` 与 /history 透传都用这组路径。
     if (references) params.referenceSources = [...references]
-    // ControlNet 结构控制：公开视图只暴露模式 / 强度 / 是否反色，不暴露控制图 base64。
+    // ControlNet 结构控制：公开视图只暴露模式 / 强度 / 姿势标识与路径，不暴露控制图 base64。
     if (control) {
       params.control = {
         mode: control.mode,
         strength: control.strength,
         end: control.end,
         invert: control.invert,
+        ...(control.imagePath ? { imagePath: control.imagePath } : {}),
+        ...(control.poseId ? { poseId: control.poseId } : {}),
+        ...(control.poseName ? { poseName: control.poseName } : {}),
+        ...(control.poseAngle ? { poseAngle: control.poseAngle } : {}),
+        ...(control.poseGroupKey ? { poseGroupKey: control.poseGroupKey } : {}),
+        ...(control.adherence ? { adherence: control.adherence } : {}),
       }
     }
     if (lora) params.lora = { ...lora }
@@ -1435,13 +1764,14 @@ export function submitValidated(queue, request = {}, meta = {}) {
     presetId: tool === 'upscale' ? UPSCALE.id : preset.id,
     // 精度档（Q-04）：内部保存完整 variant pipeline 供 taskPayload 使用；
     // publicView 只暴露 id / precision / downloadGb / quantizationScheme，不暴露权重细节。
-    variantId: variantRecorded ? variant?.id ?? null : null,
-    precision: variantRecorded ? variant?.precision ?? null : null,
-    downloadGb: variantRecorded ? variant?.downloadGb ?? null : null,
-    quantizationScheme: variantRecorded ? variant?.quantizationScheme ?? null : null,
-    variantPipeline: variantRecorded && variant && variant.id !== FULL_VARIANT_ID && variant.pipeline
-      ? variant.pipeline
-      : null,
+    variantId: variantRecorded ? (variant?.id ?? null) : null,
+    precision: variantRecorded ? (variant?.precision ?? null) : null,
+    downloadGb: variantRecorded ? (variant?.downloadGb ?? null) : null,
+    quantizationScheme: variantRecorded ? (variant?.quantizationScheme ?? null) : null,
+    variantPipeline:
+      variantRecorded && variant && variant.id !== FULL_VARIANT_ID && variant.pipeline
+        ? variant.pipeline
+        : null,
     params,
     // 内部参考图（可能带 base64）；不进入 publicView，只用于执行阶段构造远端载荷。
     reference,
@@ -1457,7 +1787,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
     finishedAt: null,
     seconds: null,
     sessionState: queue.session.snapshot().state,
-    modelId: tool === 'upscale' ? UPSCALE.id : planned.binding?.pipeline?.base ?? preset.repo,
+    modelId: tool === 'upscale' ? UPSCALE.id : (planned.binding?.pipeline?.base ?? preset.repo),
     output: null,
     error: null,
     source: jobSource,

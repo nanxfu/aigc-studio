@@ -1,0 +1,45 @@
+{
+  "pipeline": {
+    "loader": "video-wan22",
+    "dtype": "bf16",
+    "base": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+    "lora": null,
+    "scheduler": null,
+    "variant": null,
+    "downloadGb": 13.45,
+    "deviceMap": null,
+    "videoAssets": {
+      "backend": "wan22",
+      "singleTransformer": true,
+      "nsfw": true,
+      "rapidStepsByMode": {
+        "fast": 4,
+        "balanced": 6,
+        "quality": 8
+      },
+      "rapidCfg": 1.0,
+      "diffusersRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+      "wan21DiffusersRepo": "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers",
+      "quantFormat": "gguf",
+      "highNoiseTransformer": {
+        "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+        "file": "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf",
+        "sha256": "5e2d1506fcf581ec8ce0ef884d89340acc322b9a1644e17c74f6eac6c12a9b49"
+      },
+      "textEncoder": {
+        "repo": "city96/umt5-xxl-encoder-gguf",
+        "file": "umt5-xxl-encoder-Q4_K_M.gguf",
+        "tokenizerRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "safetensorsRepo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "safetensorsSubfolder": "text_encoder",
+        "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40"
+      },
+      "vae": {
+        "repo": "Wan-AI/Wan2.2-I2V-A14B-Diffusers",
+        "subfolder": "vae",
+        "sha256": null
+      },
+      "distillLoras": {}
+    }
+  }
+}

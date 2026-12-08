@@ -99,6 +99,12 @@ class VideoBackendRegistry:
             except Exception:
                 pass
         self._instances.clear()
+        try:
+            from worker.inference.video_audio_v2a import unload_default_v2a_backend
+
+            unload_default_v2a_backend()
+        except Exception:
+            pass
 
 
 def _create_wan22_backend() -> VideoBackend:
@@ -107,11 +113,33 @@ def _create_wan22_backend() -> VideoBackend:
     return Wan22VideoBackend()
 
 
+def _create_ltx25_backend() -> VideoBackend:
+    from worker.inference.video_ltx25 import Ltx25VideoBackend
+
+    return Ltx25VideoBackend()
+
+
+def _create_minimax_h3_backend() -> VideoBackend:
+    from worker.inference.video_minimax_h3 import MiniMaxH3VideoBackend
+
+    return MiniMaxH3VideoBackend()
+
+
 VIDEO_BACKENDS = VideoBackendRegistry()
 VIDEO_BACKENDS.register(
     "wan22",
     _create_wan22_backend,
-    model_ids=("wan22-i2v-a14b",),
+    model_ids=("wan22-i2v-a14b", "wan22-rapid-aio-nsfw"),
+)
+VIDEO_BACKENDS.register(
+    "ltx25",
+    _create_ltx25_backend,
+    model_ids=("ltx-2.5",),
+)
+VIDEO_BACKENDS.register(
+    "minimax_h3",
+    _create_minimax_h3_backend,
+    model_ids=("minimax-h3-turbo", "minimax-h3-10eros-nsfw"),
 )
 
 
@@ -124,8 +152,10 @@ def run_video_job(
     release_memory_fn: Callable[[], None],
     log_fn: Callable[[str], None] = print,
     registry: VideoBackendRegistry | None = None,
+    v2a_backend: Any | None = None,
+    v2a_mux_fn: Callable[[bytes, bytes], bytes] | None = None,
 ) -> list[dict[str, Any]]:
-    """执行单个 ``tool == 'video'`` 任务：先卸生图底座，再调度对应 VideoBackend。"""
+    """执行单个 ``tool == 'video'`` 任务：先卸生图底座，再调度对应 VideoBackend，按需追加离线 V2A 音轨。"""
     pipeline = job.pipeline if isinstance(job.pipeline, dict) else {}
     raw_video_cfg = pipeline.get("video")
     video_cfg: dict[str, Any] = raw_video_cfg if isinstance(raw_video_cfg, dict) else {}
@@ -149,7 +179,7 @@ def run_video_job(
         return False
 
     try:
-        return backend.generate(
+        results = backend.generate(
             job,
             progress_cb=_progress_cb,
             cancel_check=_cancel_check,
@@ -166,3 +196,22 @@ def run_video_job(
                 backend.unload()
         finally:
             release_memory_fn()
+
+    audio_cfg = video_cfg.get("audio")
+    if isinstance(audio_cfg, dict) and audio_cfg.get("enabled"):
+        from worker.inference.video_audio_v2a import apply_v2a_foley_to_results
+
+        try:
+            results = apply_v2a_foley_to_results(
+                results,
+                job,
+                progress_cb=_progress_cb,
+                cancel_check=_cancel_check,
+                log=log_fn,
+                v2a_backend=v2a_backend,
+                mux_fn=v2a_mux_fn,
+            )
+        finally:
+            release_memory_fn()
+
+    return results

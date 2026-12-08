@@ -1,0 +1,34 @@
+{
+  "pipeline": {
+    "loader": "video-ltx25",
+    "dtype": "bf16",
+    "base": "Lightricks/LTX-2.5-Diffusers",
+    "lora": null,
+    "scheduler": null,
+    "variant": null,
+    "downloadGb": 16.8,
+    "deviceMap": null,
+    "videoAssets": {
+      "backend": "ltx25",
+      "diffusersRepo": "Lightricks/LTX-2.5-Diffusers",
+      "quantFormat": "gguf",
+      "transformer": {
+        "repo": "unsloth/LTX-2.5-GGUF",
+        "file": "distilled/ltx-2.5-22b-distilled-UD-Q4_K_XL.gguf",
+        "sha256": null
+      },
+      "textEncoder": {
+        "repo": "unsloth/gemma-4-12b-it-GGUF",
+        "file": "gemma-4-12b-it-IQ4_XS.gguf",
+        "tokenizerRepo": "Lightricks/LTX-2.5-Diffusers",
+        "sha256": null
+      },
+      "vae": {
+        "repo": "Lightricks/LTX-2.5-Diffusers",
+        "subfolder": "vae",
+        "sha256": null
+      },
+      "ffnChunks": 8
+    }
+  }
+}

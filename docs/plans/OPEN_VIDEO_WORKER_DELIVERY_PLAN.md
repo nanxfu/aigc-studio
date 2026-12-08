@@ -359,3 +359,14 @@ flowchart LR
 - `npm run lint:py` & `npm run typecheck:py`：✅ PASS（Ruff / Astral `ty` 0 报错）
 - `npm run check`：✅ PASS（14/14 项全绿，含 `models:check` / `contract:check` / `typecheck` / `test:client` / `test:host` / `test:worker` / `build:web`）
 - **2026-12-07 Round 4 + Round 5 + Round 6 真机闭环**：Vast.ai RTX 4090 24GB（Round 4 `64503458` / Round 5 `64508875` / Round 6 `64596887`）已完成画质修复、重影消除与分段非均匀 `sigmas` 加速验收：`fast_81f`（8 步双蒸馏）热推 ~`135 s`（含冷载 `190.24 s`、`corr=0.9997`）；`balanced_81f` 升级为 `8+4` 分段 `sigmas` + `FlowMatchEuler`（`boundary_ratio=0.9`），热推 **`308.63 s`**（较 R5 24 步纯原版 `617.22 s` 提速 **2.00×**，`corr=0.9998`，峰值显存 `21,436 MiB`），实例均已销毁确认 `activeInstances: []`。详见 §4.3。
+
+### 5.4 2026-12-08 开源视频矩阵扩展、真卡横向对比与离线 MMAudio V2A 闭环
+- **全栈能力扩展（已完成 ✅）**：
+  - **首尾帧与自定义同架构底模覆盖**：`wan22-i2v-a14b` 开放 `supportsLastFrame: true`（`maxReferences: 2`）；`submit.js` / `dispatcher.js` / `validator.py` / `video_wan22.py` 与前端 `StyleSection.jsx` 全链路支持 `.gguf` / `.safetensors` 自定义底模覆盖与缓存隔离。
+  - **新模型与后端落地**：新增 `wan22-rapid-aio-nsfw`（单主干 4 步 Rapid AIO、`video-wan22-rapid` 16G 画像）、`ltx-2.5`（`video_ltx25.py`，隐私/NSFW 强制本地 GGUF 文本编码）、`minimax-h3-turbo` 与 `minimax-h3-10eros-nsfw`（`video_minimax_h3.py`、`video-minimax-h3` 画像，支持 RTX 5090 `sm_120`）。
+  - **离线无审查 Video-to-Audio（MMAudio）配音后处理**：新增 `worker/inference/video_audio_v2a.py`（默认 MIT `large_44k_v2` 44.1kHz，`ffmpeg -c:v copy` 无损混流，支持 `.safetensors`/`.pth`/`.pt` 自定义社区无审查 V2A 权重覆盖），在 `video_runner.py` 释放视频主干显存后串联执行，Host 与前端面板（`StyleSection.jsx`）全链路接通。
+- **真卡横向对比与 V2A 实测（Vast.ai，实例均已销毁确认 `activeInstances: []`）**：
+  - **Wan 2.2 Rapid AIO (NSFW v10)**（RTX 3090 24GB，`$0.2718/h`）：4 步 CFG 1.0，49 帧 832×480 推理 **85.49 s**，峰值显存 **12,054 MB**，动作流畅度与性价比最优（主力抽卡方案）。
+  - **MiniMax H3 · 10Eros-Max v1.0 (NSFW)**（RTX 4090 24GB，`$0.5506/h`）：8 步 124 帧 864×480（5.27s @ 24fps）含 32kHz 立体声耗时 **255.5 s**；音效出色但动作自然度弱于 Wan 2.2 Rapid AIO，已将实测耗时与定位回填至 `models/minimax-h3-10eros-nsfw/spec.json`。
+  - **MMAudio `large_44k_v2` 离线配音**（RTX 3090 24GB，`$0.259/h`，实耗 `$0.0588`）：直接运行产品代码 `worker/inference/video_audio_v2a.py` 为上述 Wan 2.2 Rapid AIO 成片配音，热态推理 **2.7 s** + 无损混流 **0.11 s**，峰值显存 **8,684.5 MB**，输出 44.1kHz AAC 有声 MP4；后续若探索更高音效上限，可直接往面板「自定义 V2A 权重」槽挂载社区无审查权重。
+- **离线门禁（2026-12-08）**：`models:build`、`contract:gen`、`check:fast`（10/10）、`lint:py`、`typecheck:py`、`host-video-native`（9/9）、`test_video_worker.py`（33/33）、`build:web` 全绿。

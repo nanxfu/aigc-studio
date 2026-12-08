@@ -1153,6 +1153,20 @@ export async function generate(queue, job) {
           low_noise: Array.isArray(params.loras?.lowNoise) ? params.loras.lowNoise : [],
         },
         ...(checkpointsPayload ? { checkpoints: checkpointsPayload } : {}),
+        ...(params.videoAudio?.enabled
+          ? {
+              audio: {
+                enabled: true,
+                backend: params.videoAudio.backend || 'mmaudio',
+                variant: params.videoAudio.variant || 'large_44k_v2',
+                prompt: params.videoAudio.prompt || '',
+                negative_prompt: params.videoAudio.negativePrompt || '',
+                steps: params.videoAudio.steps ?? 25,
+                cfg_strength: params.videoAudio.cfgStrength ?? 4.5,
+                ...(params.videoAudio.checkpoint ? { checkpoint: params.videoAudio.checkpoint } : {}),
+              },
+            }
+          : {}),
         privacy_mode: params.privacyMode === true,
         ...(preencodePrompts.length > 0 ? { preencode_prompts: preencodePrompts } : {}),
       },

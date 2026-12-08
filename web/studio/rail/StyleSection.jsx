@@ -412,7 +412,7 @@ export function StyleSection({
     })
   }
 
-  if (!activePreset || activePreset.mediaType === 'video' || activePreset.inpaintOnly === true)
+  if (!activePreset || (activePreset.mediaType === 'video' && !isNativeVideo) || activePreset.inpaintOnly === true)
     return null
 
   if (!supportedModel) {
@@ -773,6 +773,74 @@ export function StyleSection({
                     </div>
                   )
                 })}
+              </div>
+            ) : null}
+
+            {/* 离线开源视频配音后处理（MMAudio V2A）：面向无声开源视频后端（Wan 2.2） */}
+            {isNativeVideo && activePreset?.video?.backend === 'wan22' ? (
+              <div className="ofs-dual-lora-slots" data-testid="video-audio-foley">
+                <div className="ofs-step-head">
+                  <span className="ofs-field-label">
+                    {t('studio.video.audioFoleyTitle')}
+                  </span>
+                </div>
+                <label className="ofs-check-row">
+                  <input
+                    type="checkbox"
+                    checked={fields?.videoAudio?.enabled === true}
+                    onChange={(e) =>
+                      patchForm({
+                        videoAudio: {
+                          enabled: e.target.checked,
+                          prompt: String(fields?.videoAudio?.prompt || ''),
+                          checkpoint: String(fields?.videoAudio?.checkpoint || ''),
+                        },
+                      })
+                    }
+                  />
+                  <span>{t('studio.video.audioFoleyToggle')}</span>
+                </label>
+                <p className="ofs-field-hint">{t('studio.video.audioFoleyHint')}</p>
+                {fields?.videoAudio?.enabled === true ? (
+                  <>
+                    <div className="ofs-dual-lora-slot">
+                      <span className="ofs-field-label">{t('studio.video.audioFoleyPrompt')}</span>
+                      <input
+                        type="text"
+                        className="ofs-input"
+                        value={String(fields?.videoAudio?.prompt || '')}
+                        placeholder={t('studio.video.audioFoleyPromptPlaceholder')}
+                        onChange={(e) =>
+                          patchForm({
+                            videoAudio: {
+                              enabled: true,
+                              prompt: e.target.value,
+                              checkpoint: String(fields?.videoAudio?.checkpoint || ''),
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="ofs-dual-lora-slot">
+                      <span className="ofs-field-label">{t('studio.video.audioFoleyCheckpoint')}</span>
+                      <input
+                        type="text"
+                        className="ofs-input"
+                        value={String(fields?.videoAudio?.checkpoint || '')}
+                        placeholder={t('studio.video.audioFoleyCheckpointPlaceholder')}
+                        onChange={(e) =>
+                          patchForm({
+                            videoAudio: {
+                              enabled: true,
+                              prompt: String(fields?.videoAudio?.prompt || ''),
+                              checkpoint: e.target.value,
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                  </>
+                ) : null}
               </div>
             ) : null}
 

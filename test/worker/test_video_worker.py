@@ -61,7 +61,7 @@ class TestVideoContractAlignment(unittest.TestCase):
 def _video_limits(name: str) -> dict:
     if name == "video":
         return {
-            "backends": ["wan22"],
+            "backends": ["wan22", "ltx25", "minimax_h3"],
             "modes": ["fast", "balanced", "quality"],
             "defaultMode": "balanced",
             "fps": {"min": 8, "max": 30, "default": 16},
@@ -200,6 +200,72 @@ class TestVideoValidator(unittest.TestCase):
                 {"image_b64": base64.b64encode(tiny_buf.getvalue()).decode("ascii")},
                 limits_for=_video_limits,
             )
+
+        # 首尾帧双图校验：合法尾帧放行，过小尾帧拒绝
+        last_buf = io.BytesIO()
+        Image.new("RGB", (192, 128), color=(40, 50, 60)).save(last_buf, format="PNG")
+        last_b64 = base64.b64encode(last_buf.getvalue()).decode("ascii")
+        parsed_flf = parse_video_reference({"image_b64": b64, "last_image_b64": last_b64}, limits_for=_video_limits)
+        self.assertIsNotNone(parsed_flf)
+        assert parsed_flf is not None
+        self.assertEqual((parsed_flf["last_width"], parsed_flf["last_height"]), (192, 128))
+        self.assertTrue(parsed_flf["last_image_bytes"])
+
+        with self.assertRaises(RequestError):
+            parse_video_reference(
+                {"image_b64": b64, "last_image_b64": base64.b64encode(tiny_buf.getvalue()).decode("ascii")},
+                limits_for=_video_limits,
+            )
+
+    def test_validate_video_spec_accepts_and_guards_custom_checkpoints(self) -> None:
+        pipeline, _model_id, _tasks = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "wan22-i2v-a14b",
+                "prompt": "cinematic motion",
+                "video": {
+                    "backend": "wan22",
+                    "mode": "balanced",
+                    "width": 832,
+                    "height": 480,
+                    "fps": 16,
+                    "num_frames": 81,
+                    "checkpoints": {
+                        "highNoise": {
+                            "name": "wan22-nsfw-high",
+                            "path": "models/wan22_high_q4.gguf",
+                            "nsfw": True,
+                        },
+                        "low_noise": {
+                            "name": "wan22-nsfw-low",
+                            "url": "https://huggingface.co/example/wan22-merge/resolve/main/low_fp8.safetensors",
+                        },
+                    },
+                },
+            },
+            limits_for=_video_limits,
+        )
+        ckpts = pipeline["video"]["checkpoints"]
+        self.assertEqual(ckpts["high_noise"]["path"], "models/wan22_high_q4.gguf")
+        self.assertTrue(ckpts["high_noise"]["nsfw"])
+        self.assertIn("huggingface.co", ckpts["low_noise"]["url"])
+
+        # 非白名单域名与非法扩展名拦截
+        for bad_ckpt in (
+            {"high_noise": {"url": "https://evil.example.com/model.gguf"}},
+            {"high_noise": {"path": "models/../escape.gguf"}},
+            {"high_noise": {"path": "models/model.bin"}},
+            {"low_noise": {"repo": "org/repo", "file": "weights.pt"}},
+        ):
+            with self.assertRaises(RequestError):
+                validate_video_spec(
+                    {
+                        "tool": "video",
+                        "prompt": "test",
+                        "video": {"checkpoints": bad_ckpt},
+                    },
+                    limits_for=_video_limits,
+                )
 
 
 class TestVideoRunnerAndWan22Backend(unittest.TestCase):
@@ -1106,6 +1172,330 @@ class TestWan22PathAOptimization(unittest.TestCase):
         self.assertEqual(fake_pipe.scheduler.model_outputs, [None, None])
         self.assertEqual(fake_pipe.scheduler.timestep_list, [None, None])
         self.assertIsNone(fake_pipe.scheduler.last_sample)
+
+    def test_custom_checkpoint_path_and_cache_id_isolation(self) -> None:
+        from worker.inference.video_wan22 import _checkpoint_cache_id, resolve_custom_checkpoint_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp)
+            ckpt_dir = cache_dir / "custom_checkpoints"
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            local_gguf = ckpt_dir / "wan22_custom_high.gguf"
+            local_gguf.write_bytes(b"GGUF-DUMMY")
+
+            resolved = resolve_custom_checkpoint_path(
+                {"path": "models/wan22_custom_high.gguf"},
+                cache_dir=cache_dir,
+                log=lambda _m: None,
+            )
+            self.assertEqual(resolved, local_gguf)
+            self.assertEqual(
+                _checkpoint_cache_id({"path": "models/wan22_custom_high.gguf"}),
+                "custom:path:models/wan22_custom_high.gguf",
+            )
+            self.assertNotEqual(
+                _checkpoint_cache_id({"path": "models/wan22_custom_high.gguf"}),
+                _checkpoint_cache_id({"url": "https://huggingface.co/a/b/resolve/main/c.safetensors"}),
+            )
+
+    def test_ltx25_backend_registration_privacy_route_and_custom_checkpoint(self) -> None:
+        from worker.inference.video_ltx25 import Ltx25VideoBackend
+        from worker.inference.video_runner import VIDEO_BACKENDS
+
+        self.assertIn("ltx25", VIDEO_BACKENDS.list_backends())
+        self.assertIn("ltx-2.5", VIDEO_BACKENDS.list_models())
+
+        # validate_video_spec 放行 ltx25 后端
+        pipeline, model_id, _tasks = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "ltx-2.5",
+                "prompt": "ocean waves at sunset with gentle wind audio",
+                "video": {
+                    "backend": "ltx25",
+                    "mode": "fast",
+                    "width": 768,
+                    "height": 512,
+                    "fps": 24,
+                    "num_frames": 81,
+                    "privacy_mode": False,
+                    "checkpoints": {
+                        "high_noise": {
+                            "name": "ltx25-nsfw-merge",
+                            "path": "models/ltx25_merge_q4.gguf",
+                            "nsfw": True,
+                        }
+                    },
+                },
+            },
+            limits_for=_video_limits,
+        )
+        self.assertEqual(model_id, "ltx-2.5")
+        self.assertEqual(pipeline["video"]["backend"], "ltx25")
+
+        encode_calls: list[dict] = []
+        runner_calls: list[dict] = []
+
+        def _fake_te(entries: list[dict[str, str]], assets: dict) -> list[bytes]:
+            encode_calls.append({"count": len(entries), "route": assets["routeInfo"]})
+            return [b"COND-LTX25" for _ in entries]
+
+        def _fake_runner(**kwargs) -> dict:
+            runner_calls.append(kwargs)
+            return {"frames": ["f1", "f2"], "customCheckpoint": bool(kwargs.get("custom_ckpt"))}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = Ltx25VideoBackend(
+                cache_root=tmp,
+                text_encoder_fn=_fake_te,
+                pipeline_runner_fn=_fake_runner,
+                mp4_encoder_fn=lambda _frames, **_kw: b"\x00\x00\x00\x18ftypmp42",
+            )
+            fake_job = SimpleNamespace(
+                job_id="job-ltx-1",
+                pipeline=pipeline,
+                tasks=[{"prompt": "ocean waves at sunset", "negative_prompt": "", "seed": 42}],
+                reference=None,
+            )
+            out1 = backend.generate(fake_job)
+            self.assertEqual(len(out1), 1)
+            self.assertEqual(out1[0]["backend"], "ltx25")
+            # 即使 privacy_mode=False，只要自定义底模标记 nsfw=True 就必须强制走 offline_gguf
+            self.assertEqual(out1[0]["text_encoder_route"]["route"], "offline_gguf")
+            self.assertFalse(out1[0]["text_encoder_route"]["cloud_api_allowed"])
+            self.assertIn("nsfw_model", out1[0]["text_encoder_route"]["reasons"])
+            self.assertEqual(len(encode_calls), 1)
+            self.assertEqual(runner_calls[0]["custom_ckpt"]["path"], "models/ltx25_merge_q4.gguf")
+
+            # 二次同 Prompt 命中 ConditioningCache，不重复调用文本编码器
+            out2 = backend.generate(fake_job)
+            self.assertEqual(len(out2), 1)
+            self.assertEqual(len(encode_calls), 1)
+
+    def test_minimax_h3_nvfp4_5090_and_10eros_baked_turbo_plan(self) -> None:
+        from worker.inference.video_minimax_h3 import (
+            DEFAULT_MINIMAX_H3_ASSETS,
+            MiniMaxH3VideoBackend,
+            resolve_minimax_h3_weight_plan,
+        )
+        from worker.inference.video_runner import VIDEO_BACKENDS
+
+        self.assertIn("minimax_h3", VIDEO_BACKENDS.list_backends())
+        self.assertIn("minimax-h3-turbo", VIDEO_BACKENDS.list_models())
+        self.assertIn("minimax-h3-10eros-nsfw", VIDEO_BACKENDS.list_models())
+
+        # RTX 5090 (nvfp4_ready=True) 自动选 NVFP4 + 2 步 pi-H3 极速档
+        plan_5090 = resolve_minimax_h3_weight_plan(
+            DEFAULT_MINIMAX_H3_ASSETS,
+            caps={"nvfp4_ready": True},
+            mode="fast",
+        )
+        self.assertEqual(plan_5090["weightFormat"], "nvfp4")
+        self.assertEqual(plan_5090["steps"], 2)
+        self.assertEqual(plan_5090["distillAdapter"]["name"], "pi-h3-2step")
+        self.assertTrue(plan_5090["useLightVae"])
+
+        # 10Eros-Max 内置 8 步 Turbo：跳过外部加速 LoRA 防冲突
+        eros_assets = {
+            **DEFAULT_MINIMAX_H3_ASSETS,
+            "quantFormat": "hybrid-int8",
+            "bakedTurboSteps": {"fast": 6, "balanced": 8, "quality": 12},
+            "transformer": {
+                "int8Repo": "TenStrip/10Eros-Max",
+                "int8File": "10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors",
+            },
+            "distillAdapters": {},
+        }
+        plan_eros = resolve_minimax_h3_weight_plan(eros_assets, caps={"nvfp4_ready": True}, mode="balanced")
+        self.assertEqual(plan_eros["weightFormat"], "hybrid-int8")
+        self.assertEqual(plan_eros["steps"], 8)
+        self.assertIsNone(plan_eros["distillAdapter"])
+        self.assertTrue(plan_eros["bakedTurbo"])
+
+        pipeline, model_id, _tasks = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "minimax-h3-10eros-nsfw",
+                "prompt": "cinematic night scene with rain audio",
+                "video": {
+                    "backend": "minimax_h3",
+                    "mode": "balanced",
+                    "width": 864,
+                    "height": 480,
+                    "fps": 24,
+                    "num_frames": 81,
+                },
+            },
+            limits_for=_video_limits,
+        )
+        self.assertEqual(model_id, "minimax-h3-10eros-nsfw")
+        with tempfile.TemporaryDirectory() as tmp:
+            backend = MiniMaxH3VideoBackend(
+                cache_root=tmp,
+                text_encoder_fn=lambda entries, _a: [b"COND-H3" for _ in entries],
+                pipeline_runner_fn=lambda **_kw: {"frames": ["f1", "f2"]},
+                mp4_encoder_fn=lambda _frames, **_kw: b"\x00\x00\x00\x18ftypmp42",
+            )
+            fake_job = SimpleNamespace(
+                job_id="job-h3-1",
+                pipeline=pipeline,
+                tasks=[{"prompt": "cinematic night scene with rain audio", "negative_prompt": "", "seed": 7}],
+                reference=None,
+            )
+            out = backend.generate(fake_job)
+            self.assertEqual(len(out), 1)
+            self.assertEqual(out[0]["backend"], "minimax_h3")
+
+
+class VideoAudioV2ATest(unittest.TestCase):
+    """验证 MMAudio 离线配音校验、自定义权重解析与 run_video_job 后处理挂钩。"""
+
+    def test_validator_normalizes_video_audio_and_rejects_bad_checkpoint_ext(self) -> None:
+        pipeline, _model_id, _tasks = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "wan22-rapid-aio-nsfw",
+                "prompt": "gentle ocean breeze at dusk",
+                "video": {
+                    "backend": "wan22",
+                    "mode": "fast",
+                    "width": 832,
+                    "height": 480,
+                    "fps": 16,
+                    "num_frames": 49,
+                    "audio": {
+                        "enabled": True,
+                        "backend": "mmaudio",
+                        "variant": "large_44k_v2",
+                        "prompt": "soft ocean waves and breeze",
+                        "steps": 20,
+                        "cfg_strength": 4.5,
+                        "checkpoint": {
+                            "url": "https://huggingface.co/org/mmaudio-nsfw/resolve/main/custom.safetensors",
+                            "nsfw": True,
+                        },
+                    },
+                },
+            },
+            limits_for=_video_limits,
+        )
+        audio_cfg = pipeline["video"]["audio"]
+        self.assertTrue(audio_cfg["enabled"])
+        self.assertEqual(audio_cfg["backend"], "mmaudio")
+        self.assertEqual(audio_cfg["variant"], "large_44k_v2")
+        self.assertEqual(audio_cfg["steps"], 20)
+        self.assertTrue(audio_cfg["checkpoint"]["nsfw"])
+
+        with self.assertRaises(RequestError):
+            validate_video_spec(
+                {
+                    "tool": "video",
+                    "modelId": "wan22-rapid-aio-nsfw",
+                    "prompt": "test",
+                    "video": {
+                        "backend": "wan22",
+                        "audio": {
+                            "enabled": True,
+                            "checkpoint": {"path": "/tmp/not-a-weight.exe"},
+                        },
+                    },
+                },
+                limits_for=_video_limits,
+            )
+
+    def test_run_video_job_invokes_v2a_foley_after_vram_release(self) -> None:
+        from worker.inference.video_runner import VideoBackendRegistry, run_video_job
+
+        events: list[str] = []
+
+        class _StubVideoBackend:
+            name = "wan22"
+            model_ids = ("wan22-rapid-aio-nsfw",)
+
+            def preencode_batch(self, *_a, **_kw):  # noqa: ANN002, ANN003, ANN201
+                return []
+
+            def generate(self, _job, **_kw):  # noqa: ANN001, ANN003, ANN201
+                events.append("video_generate")
+                return [
+                    {
+                        "video_bytes": b"RAW_MP4_SILENT",
+                        "mime": "video/mp4",
+                        "seed": 42,
+                        "fps": 16,
+                        "num_frames": 49,
+                        "report": {},
+                    }
+                ]
+
+            def release_vram(self) -> None:
+                events.append("video_release_vram")
+
+            def unload(self) -> None:
+                events.append("video_unload")
+
+        class _StubV2ABackend:
+            def synthesize_wav_bytes(self, mp4_bytes: bytes, **kwargs):  # noqa: ANN003, ANN201
+                events.append(f"v2a_synth:{kwargs.get('variant')}:{kwargs.get('prompt')}")
+                self.last_ckpt = kwargs.get("checkpoint")
+                return b"RIFF_FAKE_WAV", 44100
+
+            def unload(self) -> None:
+                events.append("v2a_unload")
+
+        reg = VideoBackendRegistry()
+        reg.register("wan22", _StubVideoBackend, model_ids=("wan22-rapid-aio-nsfw",))
+        v2a_stub = _StubV2ABackend()
+
+        job = SimpleNamespace(
+            job_id="job-v2a-1",
+            pipeline={
+                "video": {
+                    "backend": "wan22",
+                    "fps": 16,
+                    "num_frames": 49,
+                    "audio": {
+                        "enabled": True,
+                        "backend": "mmaudio",
+                        "variant": "large_44k_v2",
+                        "prompt": "soft breathing",
+                        "checkpoint": {"path": "/weights/uncensored_v2a.safetensors"},
+                    },
+                }
+            },
+            tasks=[{"prompt": "portrait", "seed": 42}],
+        )
+
+        out = run_video_job(
+            job,
+            job_store=SimpleNamespace(is_cancelled=lambda _jid: False),
+            release_pipeline_fn=lambda: events.append("release_img_pipe"),
+            update_job_step_fn=lambda *_a: None,
+            release_memory_fn=lambda: events.append("release_mem"),
+            log_fn=lambda _msg: None,
+            registry=reg,
+            v2a_backend=v2a_stub,
+            v2a_mux_fn=lambda mp4, wav: mp4 + b"+" + wav,
+        )
+
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["video_bytes"], b"RAW_MP4_SILENT+RIFF_FAKE_WAV")
+        self.assertTrue(out[0]["has_audio"])
+        self.assertEqual(out[0]["audio_backend"], "mmaudio")
+        self.assertEqual(out[0]["audio_sample_rate"], 44100)
+        self.assertTrue(out[0]["report"]["v2a"]["custom_checkpoint"])
+        self.assertEqual(
+            events,
+            [
+                "release_img_pipe",
+                "video_generate",
+                "video_release_vram",
+                "release_mem",
+                "v2a_synth:large_44k_v2:soft breathing",
+                "v2a_unload",
+                "release_mem",
+            ],
+        )
 
 
 if __name__ == "__main__":

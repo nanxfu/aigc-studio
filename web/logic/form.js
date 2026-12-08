@@ -96,6 +96,13 @@ export function formSnapshotOf(form) {
         lowNoise: textOf(input.videoCheckpoints.lowNoise),
       })
     : ''
+  snapshot.videoAudio = input.videoAudio && typeof input.videoAudio === 'object'
+    ? JSON.stringify({
+        enabled: input.videoAudio.enabled === true,
+        prompt: textOf(input.videoAudio.prompt),
+        checkpoint: textOf(input.videoAudio.checkpoint),
+      })
+    : ''
   // 原生参考图槽（Phase C2）：挂载 / 移除都算未提交修改，只比较有序路径指纹。
   snapshot.references = referenceFingerprintOf(input.references)
   snapshot.control = controlFingerprintOf(input.control)
@@ -106,7 +113,7 @@ export function formSnapshotOf(form) {
   return JSON.stringify(snapshot)
 }
 
-/** 独立判断游戏风格 LoRA（含 Wan 2.2 双专家槽与自定义视频底模覆盖）是否相对干净基准发生变化。 */
+/** 独立判断游戏风格 LoRA（含 Wan 2.2 双专家槽、自定义视频底模覆盖与配音后处理）是否相对干净基准发生变化。 */
 export function styleLoraChangedOf(form, baseline) {
   if (typeof baseline !== 'string' || baseline === '') return false
   try {
@@ -116,6 +123,7 @@ export function styleLoraChangedOf(form, baseline) {
       textOf(current.styleLora) !== textOf(base.styleLora)
       || textOf(current.videoLoras) !== textOf(base.videoLoras)
       || textOf(current.videoCheckpoints) !== textOf(base.videoCheckpoints)
+      || textOf(current.videoAudio) !== textOf(base.videoAudio)
     )
   } catch {
     return false
@@ -234,6 +242,9 @@ export function newCreationPatch(form, preset) {
     hiresFix: null,
     ...(hasVideoLoras(input.videoLoras) ? { videoLoras: emptyVideoLoras() } : {}),
     ...(hasVideoCheckpoints(input.videoCheckpoints) ? { videoCheckpoints: emptyVideoCheckpoints() } : {}),
+    ...(input.videoAudio?.enabled || input.videoAudio?.prompt || input.videoAudio?.checkpoint
+      ? { videoAudio: { enabled: false, prompt: '', checkpoint: '' } }
+      : {}),
     // 未锁定风格时随「新建创作」清空；显式锁定时仅在与当前预设兼容的情况下跨新建保留。
     ...(dropLockedStyle
       ? { styleLora: null, styleLocked: false }

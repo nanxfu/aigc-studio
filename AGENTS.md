@@ -42,9 +42,14 @@ npm run check
 ## Remote GPU experiments (Vast.ai & cloud hosts)
 
 - **Use `tools/vast-exp.mjs` as the single entry point** for Vast.ai GPU experiments (`balance`, `provision`, `submit`, `status`, `pull`, `kill`, `destroy`, `run`, `report`). Do not hand-roll ad-hoc SSH polling/retry/upload scripts under `.tmp/`.
-- **Choose reuse vs. ephemeral by cold-start break-even**:
-  - **Iterative debugging** (next run within ~8 min): `provision` once → repeatedly `submit` on the same instance to reuse `/workspace/hf-cache` (avoid paying 6–10 min image + weight cold-start repeatedly), then `pull` & `destroy` when done.
-  - **Batch / long runs** (already verified offline): bundle parameters into one batch script and use `run` (auto-pull + destroy on finish/abort).
+- **Choose reuse vs. ephemeral by cold-start break-even (HARD RULE)**:
+  - **NEVER use `vast-exp.mjs run` for a brand-new or unverified remote script**: `run` destroys the instance on any error, forcing repeated 6–10 min cold-starts and 10–45 GB weight redownloads. **ALWAYS `provision` once → `submit` iteratively** (using a sentinel file for apt/pip and `/workspace/hf-cache` for weights) until the script succeeds end-to-end, then `pull` & `destroy`.
+  - **Only use `run` for already-verified batch scripts** that have passed at least one real GPU run.
+  - **Known `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime` container traps** (pre-check before first `submit`):
+    - Triton JIT requires `gcc` (`apt-get install -y gcc`);
+    - `cv2` requires `libxcb1 libgl1 libglib2.0-0` or `opencv-python-headless`;
+    - `mmgp` / `WanGP` CUDA Graph capture fails under PyTorch 2.6 old C++ ABI containers — bypass CUDA Graphs (`cuda_graphs.call()` eager passthrough) and never hand-write a partial `wgp_config.json`;
+    - `MMAudio` installs via GitHub zip archive (`https://github.com/hkchengrex/MMAudio/archive/refs/heads/main.zip`) + `imageio-ffmpeg` (avoids `apt-get` `tzdata` interactive hangs); pin `torch==2.6.0+cu124` and `numpy<2` (and disable cuDNN if a newer `nvidia-cudnn-cu12` wheel mismatches an older host CUDA driver).
   - **Shift checks offline first**: pass local syntax/lint/unit checks (and `--verify-pypi` for image deps) before renting a GPU; never use a paid GPU as a syntax or dependency debugger.
 - **Prevent GPU idle burn and multi-instance leaks**: `tools/vast-exp.mjs` enforces single-instance concurrency by default (`--max-active-instances 1`), GPU idle watchdog (`--max-idle-gpu-min`), OOM loop circuit-breaking (`--max-oom-hits`), and local cost ledger logging (`report`). Always run with explicit `--max-budget` / `--max-minutes` and pull artifacts *before* destroying the instance (`destroy` / `run` enforce this).
 - **Never concatenate shell quotes over SSH**; upload the script and JSON args file via `submit`, and always launch background jobs with `setsid ... </dev/null >/dev/null 2>&1 &` plus `flock` GPU locking (handled automatically by `tools/vast-exp.mjs`).

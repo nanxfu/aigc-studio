@@ -1,0 +1,92 @@
+{
+  "id": "minimax-h3-turbo",
+  "order": 208,
+  "label": "MiniMax H3 Turbo (音画一体)",
+  "family": "H3",
+  "short": "H3 Turbo",
+  "description": {
+    "zh": "开源 33B 单流剪枝版音画一体主力，支持 2 步 pi-H3 / 4 步 LightX2V 极速出片、原生 32kHz 立体声与首尾帧；RTX 5090 自动启用 NVFP4（11.67 GiB）+ LightVAE Lite 加速",
+    "en": "Open-weight pruned 33B audio-video powerhouse with 2-step pi-H3 / 4-step LightX2V turbo modes, native 32kHz stereo audio, first-last frame support, and automatic Blackwell NVFP4 + LightVAE Lite acceleration on RTX 5090"
+  },
+  "repo": "MiniMaxAI/MiniMax-H3",
+  "params": "33B Pruned NVFP4/INT8",
+  "license": "MiniMax H3 Community License",
+  "licenseKind": "open",
+  "gated": false,
+  "gpus": 1,
+  "tier": "usable",
+  "mediaType": "video",
+  "category": "video",
+  "vastProfile": "video-minimax-h3",
+  "size": 864,
+  "sizeStep": 16,
+  "sizeRange": {
+    "min": 480,
+    "max": 1280,
+    "maxPixels": 1032192,
+    "step": 16
+  },
+  "recommendedMaxPixels": 414720,
+  "steps": 4,
+  "cfg": 1.0,
+  "negativeHint": "blurry, jitter, distorted limbs, audio glitches, watermark",
+  "promptStyle": "natural",
+  "qualityPrefix": "",
+  "promptGuide": "MiniMax H3 Turbo（原生 24fps + 32kHz 立体声）：用自然语言同时描述画面运镜、主体动作与环境音效/对白；fast 档走 2 步 pi-H3，balanced 档走 4 步 LightX2V Turbo，支持首尾帧与自定义 H3 底模/LoRA。",
+  "sizeOptions": [
+    480,
+    768,
+    864
+  ],
+  "runtime": "default",
+  "supportsChinese": true,
+  "supportsImg2Img": false,
+  "supportsReference": true,
+  "supportsInpaint": false,
+  "supportsNegative": false,
+  "providers": [
+    "vast",
+    "private-worker",
+    "salad",
+    "local-gpu"
+  ],
+  "video": {
+    "kind": "native",
+    "backend": "minimax_h3",
+    "supportsFirstFrame": true,
+    "supportsLastFrame": true,
+    "maxReferences": 2,
+    "supportsDualExpertLora": false,
+    "supportsDuration": true,
+    "modes": [
+      "fast",
+      "balanced",
+      "quality"
+    ],
+    "defaultMode": "balanced",
+    "fps": 24,
+    "duration": {
+      "min": 4,
+      "max": 14,
+      "step": 1,
+      "default": 5
+    },
+    "resolutions": [
+      "480p",
+      "768p"
+    ],
+    "defaultResolution": "480p",
+    "ratios": [
+      "16:9",
+      "9:16",
+      "1:1"
+    ],
+    "defaultRatio": "16:9"
+  },
+  "measured": {
+    "peakVramMb": 14800,
+    "loadSeconds": 28.0,
+    "steadySeconds": 65.0,
+    "downloadGb": 24.0
+  }
+}

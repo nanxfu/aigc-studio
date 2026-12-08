@@ -837,6 +837,77 @@ def _normalize_video_checkpoints(raw: object) -> dict[str, dict] | None:
     return result or None
 
 
+def _validate_video_audio_checkpoint(entry: object) -> dict:
+    if not isinstance(entry, dict):
+        raise RequestError("video.audio.checkpoint 必须是对象")
+    path = str(entry.get("path") or "").strip()
+    url = str(entry.get("url") or "").strip()
+    repo = str(entry.get("repo") or "").strip()
+    filename = str(entry.get("file") or "").strip()
+    sha256 = str(entry.get("sha256") or "").strip()
+    if not path and not url and not repo:
+        raise RequestError("video.audio.checkpoint 必须提供 path、url 或 repo")
+    if repo and not filename:
+        raise RequestError("video.audio.checkpoint 使用 repo 时必须提供 file")
+    allowed_exts = (".safetensors", ".pth", ".pt")
+    for candidate in (path, filename, url.split("?", 1)[0] if url else ""):
+        if candidate and "." in candidate.rsplit("/", 1)[-1]:
+            if not candidate.lower().endswith(allowed_exts):
+                raise RequestError(
+                    f"video.audio.checkpoint 文件格式不受支持：{candidate}（仅支持 {', '.join(allowed_exts)}）"
+                )
+    if url and not (url.startswith("https://") or url.startswith("http://")):
+        raise RequestError("video.audio.checkpoint.url 必须以 http:// 或 https:// 开头")
+    return {
+        **({"name": str(entry.get("name") or filename or "v2a-checkpoint").strip()} if entry.get("name") or filename else {}),
+        **({"path": path} if path else {}),
+        **({"url": url} if url else {}),
+        **({"repo": repo} if repo else {}),
+        **({"file": filename} if filename else {}),
+        **({"sha256": sha256} if sha256 else {}),
+        "nsfw": bool(entry.get("nsfw", False)),
+    }
+
+
+def _normalize_video_audio(raw: object) -> dict | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise RequestError("video.audio 必须是对象")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise RequestError("video.audio.enabled 必须是布尔值")
+    if not enabled:
+        return None
+    backend = str(raw.get("backend") or "mmaudio").strip().lower()
+    if backend != "mmaudio":
+        raise RequestError(f"不支持的视频配音后端：{backend!r}（目前支持 mmaudio）")
+    variant = str(raw.get("variant") or "large_44k_v2").strip()
+    allowed_variants = ("small_16k", "small_44k", "medium_44k", "large_44k", "large_44k_v2")
+    if variant not in allowed_variants:
+        raise RequestError(f"video.audio.variant 不受支持：{variant!r}（支持 {', '.join(allowed_variants)}）")
+    prompt = str(raw.get("prompt") or "").strip()[:500]
+    negative_prompt = str(raw.get("negative_prompt") or raw.get("negativePrompt") or "").strip()[:300]
+    raw_steps = raw.get("steps", 25)
+    if isinstance(raw_steps, bool) or not isinstance(raw_steps, int) or raw_steps < 4 or raw_steps > 50:
+        raise RequestError("video.audio.steps 必须是 4..50 的整数")
+    raw_cfg = raw.get("cfg_strength", raw.get("cfgStrength", 4.5))
+    if isinstance(raw_cfg, bool) or not isinstance(raw_cfg, (int, float)) or float(raw_cfg) < 1.0 or float(raw_cfg) > 10.0:
+        raise RequestError("video.audio.cfg_strength 必须是 1.0..10.0 的数字")
+    ckpt_raw = raw.get("checkpoint")
+    checkpoint = _validate_video_audio_checkpoint(ckpt_raw) if ckpt_raw is not None else None
+    return {
+        "enabled": True,
+        "backend": backend,
+        "variant": variant,
+        "prompt": prompt,
+        "negative_prompt": negative_prompt,
+        "steps": raw_steps,
+        "cfg_strength": round(float(raw_cfg), 2),
+        **({"checkpoint": checkpoint} if checkpoint else {}),
+    }
+
+
 def parse_video_reference(raw: object, *, limits_for) -> dict | None:  # noqa: ANN001
     """校验 ``tool=video`` 的可选首帧与尾帧图片：只读图片头，限制 <= firstFrameMaxBytes（默认 16 MiB）。"""
     if raw is None:
@@ -960,6 +1031,7 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
     max_loras = int(video_limits.get("maxLorasPerStage") or 4)
     loras = _normalize_video_loras(block.get("loras"), max_per_stage=max_loras)
     checkpoints = _normalize_video_checkpoints(block.get("checkpoints"))
+    audio = _normalize_video_audio(block.get("audio"))
 
     raw_privacy = block.get("privacy_mode", block.get("privacyMode", False))
     if not isinstance(raw_privacy, bool):
@@ -1025,6 +1097,7 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
             "num_frames": raw_frames,
             "loras": loras,
             **({"checkpoints": checkpoints} if checkpoints else {}),
+            **({"audio": audio} if audio else {}),
             "privacy_mode": raw_privacy,
             "preencode_prompts": preencode_prompts,
             **({"offload": offload} if offload else {}),
