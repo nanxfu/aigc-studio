@@ -276,12 +276,17 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
   const resumeMaxAttempts = Number.isFinite(Number(options.resumeMaxAttempts))
     ? Math.max(0, Math.round(Number(options.resumeMaxAttempts)))
     : TIMEOUTS.remoteJobResumeMaxAttempts
+  const stallTimeoutMs = Number.isFinite(Number(options.stallTimeoutMs)) && Number(options.stallTimeoutMs) > 0
+    ? Number(options.stallTimeoutMs)
+    : 0
   const deadline = Date.now() + timeoutMs
   let currentJobId = jobId
   let failures = 0
   let failureStartedAt = 0
   let resumes = 0
   let last = null
+  let lastProgressKey = ''
+  let lastProgressAt = Date.now()
 
   while (true) {
     if (signal?.aborted) {
@@ -341,6 +346,11 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
     }
 
     if (last) {
+      const progressKey = `${last.status ?? ''}|${last.phase ?? ''}|${last.progress?.step ?? ''}|${last.progress?.done ?? ''}`
+      if (progressKey !== lastProgressKey) {
+        lastProgressKey = progressKey
+        lastProgressAt = Date.now()
+      }
       if (onProgress) onProgress(last)
       if (last.status === 'done') {
         const results = Array.isArray(last.results) ? last.results : []
@@ -351,6 +361,7 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
           status: 'ok',
           model_id: last.model_id,
           load_seconds: last.load_seconds,
+          cold_start: last.cold_start,
           // 协议扩展（可选）：Worker 单列下载耗时与显存峰值；旧 daemon 缺字段时为 undefined，
           // 调用方按 null 处理，不影响既有行为。
           download_seconds: last.download_seconds,
@@ -364,6 +375,13 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
       }
     }
 
+    if (stallTimeoutMs > 0 && Date.now() - lastProgressAt >= stallTimeoutMs) {
+      throw Object.assign(new Error(`连续 ${Math.round(stallTimeoutMs / 1000)} 秒没有进度推进，任务可能已卡死`), {
+        code: 'generate_timeout',
+        stalled: true,
+        stallTimeoutMs,
+      })
+    }
     if (Date.now() >= deadline) {
       throw Object.assign(new Error(`等待远端结果超过 ${Math.round(timeoutMs / 1000)} 秒，远端结果尚未确认`), {
         code: 'generate_timeout',

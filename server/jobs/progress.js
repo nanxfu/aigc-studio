@@ -31,7 +31,7 @@ import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
 import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
 import { logText } from '../redact.js'
-import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
+import { cancelRemoteJob, downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
 import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio } from '../video-api.js'
 import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
 import { resolveReferenceImagesPayload, resolveReferencePayload } from './reference-loader.js'
@@ -200,7 +200,13 @@ export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint,
 }
 
 
-export function generateTimeoutError(queue, job) {
+export function generateTimeoutError(queue, job, cause = null) {
+  if (job?.provider === 'local-gpu') {
+    const message = cause?.stalled
+      ? `本机 GPU 连续 ${Math.round((cause.stallTimeoutMs || 360_000) / 1000)} 秒没有步数推进，已中止本次生成。可适当降低分辨率、步数或检查显存占用后重试。`
+      : `本机 GPU 单张生成超过 ${Math.round(queue.generationBudgetMs(job) / 1000)} 秒仍未完成，已中止本次生成。可适当降低分辨率或步数后重试。`
+    return Object.assign(new Error(message), { code: 'generate_timeout', stalled: Boolean(cause?.stalled) })
+  }
   return Object.assign(
     new Error(`等待单张远端结果超过 ${Math.round(queue.generationBudgetMs(job) / 1000)} 秒，结果尚未确认，远端可能仍在处理。请查看运行日志后再决定是否重新生成。`),
     { code: 'generate_timeout' },
@@ -209,9 +215,14 @@ export function generateTimeoutError(queue, job) {
 
 
 export function generationBudgetMs(queue, job) {
-  return job?.provider === 'local-gpu' && /^quality-q[48]$/.test(job.variantId || '')
-    ? Math.max(queue.options.generateTimeoutMs, 60 * 60 * 1000)
-    : queue.options.generateTimeoutMs
+  if (job?.provider === 'local-gpu') {
+    // 生产默认（>= 10 分钟）下本机所有模型统一给足 60 分钟总预算，改由 stallTimeoutMs 捕获真正卡死，
+    // 避免 Chroma 等重型模型在慢速稳定推进时撞上 600s 硬超时；测试传入较小 generateTimeoutMs 时仍尊重覆盖。
+    if (/^quality-q[48]$/.test(job.variantId || '') || queue.options.generateTimeoutMs >= TIMEOUTS.remoteJobMs) {
+      return Math.max(queue.options.generateTimeoutMs, 60 * 60 * 1000)
+    }
+  }
+  return queue.options.generateTimeoutMs
 }
 
 
@@ -228,12 +239,21 @@ export async function runRemoteImage(queue, job, payload, {
   delete job.remoteStage
   delete job.preview
   job.progress = { done, total }
-  // A local submit may prepare a private HF LoRA or switch the sd-server model.
+  // A local submit may prepare a private HF/URL LoRA or switch the sd-server model.
   const submitMs = job.provider === 'local-gpu' ? Math.min(remainingMs, 35 * 60 * 1000) : TIMEOUTS.remoteSubmitMs
   const submitStartedAt = Date.now()
+  const hasLora = Boolean(payload?.pipeline?.lora || payload?.pipeline?.styleLora)
+  if (!prefetched?.job_id && job.provider === 'local-gpu' && hasLora && done === 0) {
+    job.stage = '准备本机 LoRA'
+    queue.changed?.()
+  }
   const submitted = prefetched?.job_id
     ? prefetched
     : await submitGenerate(endpoint, token, payload, submitMs, queue.ctx, signal)
+  if (job.stage === '准备本机 LoRA') {
+    job.stage = total > 1 ? `生成中 ${Math.min(done + 1, total)}/${total}` : '生成中'
+    queue.changed?.()
+  }
   job.remoteJobId = submitted.job_id
 
   let prefetchTriggered = false
@@ -288,9 +308,13 @@ export async function runRemoteImage(queue, job, payload, {
   }
 
   let response
+  const localStallTimeoutMs = job.provider === 'local-gpu' && queue.options.generateTimeoutMs >= TIMEOUTS.remoteJobMs
+    ? (queue.options.localStallTimeoutMs ?? 6 * 60 * 1000)
+    : 0
   try {
     response = await waitForJob(endpoint, token, submitted.job_id, {
       timeoutMs: Math.max(1, remainingMs - (Date.now() - submitStartedAt)),
+      stallTimeoutMs: localStallTimeoutMs,
       // 测试可把这些时序调小；生产不传时由 waitForJob 回落到 contract 默认值。
       // provider 可声明自己的单次轮询超时（Colab 大响应经隧道更慢，8s 不够）。
       requestMs: queue.session?.provider?.jobRequestTimeoutMs,
@@ -340,7 +364,12 @@ export async function runRemoteImage(queue, job, payload, {
       },
     })
   } catch (error) {
-    if (error?.code === 'generate_timeout') throw queue.generateTimeoutError(job)
+    if (error?.code === 'generate_timeout') {
+      if (job.provider === 'local-gpu' && job.remoteJobId) {
+        await cancelRemoteJob(endpoint, token, job.remoteJobId, 5000, queue.ctx).catch(() => {})
+      }
+      throw queue.generateTimeoutError(job, error)
+    }
     throw error
   } finally {
     active = false
@@ -361,9 +390,14 @@ export async function runRemoteImage(queue, job, payload, {
  */
 export function applyRemoteMetrics(job, response) {
   if (!job || typeof job !== 'object') return job
-  // Worker 回报的模型加载耗时（秒）：热机复用管线为 0，冷加载时用于区分冷启首图。
+  // Worker 回报的模型加载耗时（秒）：多图任务按次累加（热机复用为 0，避免第 2 张覆盖第 1 张）。
   const loadSeconds = Number(response?.load_seconds)
-  if (Number.isFinite(loadSeconds) && loadSeconds >= 0) job.loadSeconds = loadSeconds
+  if (Number.isFinite(loadSeconds) && loadSeconds >= 0) {
+    job.loadSeconds = Math.round(((Number.isFinite(job.loadSeconds) ? job.loadSeconds : 0) + loadSeconds) * 1000) / 1000
+  }
+  if (typeof response?.cold_start === 'boolean') {
+    job.coldStart = job.coldStart === true || response.cold_start
+  }
   // 下载耗时（协议扩展，缓存命中为 0）：与加载耗时分开记账，看板据此拆出「下载」段。
   if (response?.download_seconds !== undefined && response?.download_seconds !== null) {
     const downloadSeconds = Number(response.download_seconds)
@@ -454,29 +488,42 @@ export function emitRunTrace(queue, job, metrics, status) {
  */
 export function traceMetricsOf(job, results = [], { startedAt = null } = {}) {
   const createdAt = Date.parse(job.createdAt ?? '')
+  const preparedAt = Date.parse(job.preparedAt ?? '')
   const executionStartedAt = Number.isFinite(startedAt) ? startedAt : Date.parse(job.startedAt ?? '')
   const finishedAt = Date.now()
   const loadMs = Number.isFinite(job.loadSeconds) ? Math.round(job.loadSeconds * 1000) : 0
-  const downloadMs = Number.isFinite(job.downloadSeconds) ? Math.round(job.downloadSeconds * 1000) : null
+  const prepareMs = Number.isFinite(job.prepareMs) && job.prepareMs > 0 ? Math.round(job.prepareMs) : null
+  const downloadMs = Number.isFinite(job.downloadSeconds)
+    ? Math.round(job.downloadSeconds * 1000)
+    : prepareMs
   const inferSeconds = Array.isArray(results)
     ? results.reduce((sum, item) => sum + (Number.isFinite(Number(item?.seconds)) ? Number(item.seconds) : 0), 0)
     : 0
   const inferMs = Math.round(inferSeconds * 1000)
   const execMs = Number.isFinite(executionStartedAt) ? Math.max(0, finishedAt - executionStartedAt) : null
   const totalMs = Number.isFinite(createdAt) ? Math.max(0, finishedAt - createdAt) : execMs
-  const queueWaitMs = Number.isFinite(createdAt) && Number.isFinite(executionStartedAt)
-    ? Math.max(0, executionStartedAt - createdAt)
+  const queueBaseAt = Number.isFinite(preparedAt) && (!Number.isFinite(createdAt) || preparedAt >= createdAt)
+    ? preparedAt
+    : createdAt
+  const queueWaitMs = Number.isFinite(queueBaseAt) && Number.isFinite(executionStartedAt)
+    ? Math.max(0, executionStartedAt - queueBaseAt)
     : null
+  const hasDownload = Number.isFinite(downloadMs) && downloadMs > 0
+  // 优先采信引擎/桥接层显式回报的 coldStart（区分真正冷启与 params=disk 热机复用）；
+  // 旧 Worker 缺省时回落到 loadMs > 1s 或权重下载口径。
+  const coldStart = typeof job.coldStart === 'boolean'
+    ? job.coldStart || hasDownload
+    : loadMs > 1000 || hasDownload
   return {
     queueWaitMs,
+    ...(prepareMs !== null ? { prepareMs } : {}),
     downloadMs,
     loadMs,
     inferMs,
     execMs,
     totalMs,
     peakVramMb: Number.isFinite(job.peakVramMb) ? job.peakVramMb : null,
-    // 冷启动口径：模型需要冷加载（>1s）或本次触发了权重下载。
-    coldStart: loadMs > 1000 || (Number.isFinite(downloadMs) && downloadMs > 0),
+    coldStart,
   }
 }
 

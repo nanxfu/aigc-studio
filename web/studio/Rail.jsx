@@ -32,9 +32,10 @@ import { formSectionChangesOf, styleLoraChangedOf } from '../logic/form.js'
 import { formatText } from '../logic/format.js'
 import { presetLabelOf } from '../logic/generate.js'
 import { referenceListOf } from '../logic/reference.js'
-import { controlFeatureEnabled, controlFingerprintOf } from '../logic/control.js'
+import { controlFeatureEnabled, controlFingerprintOf, controlModesOf } from '../logic/control.js'
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
+import { ControlSection } from './rail/ControlSection.jsx'
 import { FrameSection } from './rail/FrameSection.jsx'
 import { Mesh3DForm } from './rail/Mesh3DForm.jsx'
 import { ParamsSection } from './rail/ParamsSection.jsx'
@@ -208,6 +209,16 @@ export function Rail(props) {
       return false
     }
   })()
+  // 线稿/草图参考（Phase 2.4）：放开 SDXL ControlNet 的 lineart / scribble / canny 模式，
+  // 与姿势库（depth）在左栏并列展示，各自独立响应状态与未提交变更圆点。
+  const sketchControlModes = React.useMemo(
+    () => controlModesOf(activePreset).filter((item) => item !== 'depth'),
+    [activePreset],
+  )
+  const poseChanged = Boolean(controlChanged && fields.control?.mode === 'depth')
+  const sketchControlChanged = Boolean(
+    controlChanged && fields.control && fields.control.mode !== 'depth',
+  )
   const startNewCreation = typeof newCreation === 'function' ? newCreation : () => {}
   // 受限模型（gated）预检：未配置 HF Token 时，生成一定会失败；在左栏直接给出可执行提示。
   const gatedTokenMissing = Boolean(
@@ -424,9 +435,25 @@ export function Rail(props) {
           disabled={Boolean(sending || locked)}
           busy={Boolean(actions && actions.referenceUploading)}
           provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}
-          changed={controlChanged}
+          changed={poseChanged}
           actions={{ setControl, clearControl }}
         />
+
+        {sketchControlModes.length > 0 ? (
+          <ControlSection
+            t={t}
+            preset={activePreset}
+            control={fields.control}
+            modes={sketchControlModes}
+            title={t('studio.control.sketchTitle')}
+            collapsible
+            disabled={Boolean(sending || locked)}
+            busy={Boolean(actions && actions.referenceUploading)}
+            provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}
+            changed={sketchControlChanged}
+            actions={{ setControl, clearControl }}
+          />
+        ) : null}
 
         <div className="ofs-handoff-field" data-received={ui.handoffReceipt ? 'true' : undefined}>
         <FrameSection

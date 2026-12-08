@@ -4,6 +4,7 @@
 
 import { formatText } from '../../logic/format.js'
 import { isBareImportOf } from '../../logic/generate.js'
+import { presetAvailableForProvider } from '../../logic/preset.js'
 import { referenceItemOf, referenceListOf, supportsReferenceOf } from '../../logic/reference.js'
 import type { DomRectLike } from './useStudioFlyEffects.ts'
 
@@ -14,6 +15,7 @@ export interface StudioReferenceActionsDeps {
   library: any
   imageTool: any
   presets?: any[]
+  provider?: string
   importLocked: boolean
   entryByPath: (path: unknown) => any
   openImageTool: (kind: string, entry?: any, options?: Record<string, unknown>) => boolean
@@ -29,6 +31,7 @@ export function createStudioReferenceActions(deps: StudioReferenceActionsDeps) {
     library,
     imageTool,
     presets,
+    provider,
     importLocked,
     entryByPath,
     openImageTool,
@@ -142,11 +145,22 @@ export function createStudioReferenceActions(deps: StudioReferenceActionsDeps) {
   }
 
   function resolveVideoPreset() {
-    if (form.activePreset && form.activePreset.mediaType === 'video' && supportsReferenceOf(form.activePreset)) {
+    if (
+      form.activePreset &&
+      form.activePreset.mediaType === 'video' &&
+      supportsReferenceOf(form.activePreset) &&
+      (!provider || presetAvailableForProvider(form.activePreset, provider))
+    ) {
       return form.activePreset
     }
     const list = Array.isArray(presets) ? presets : []
     const videoList = list.filter((item) => item && item.mediaType === 'video')
+    if (provider) {
+      const forProvider = videoList.find(
+        (item) => supportsReferenceOf(item) && presetAvailableForProvider(item, provider),
+      )
+      if (forProvider) return forProvider
+    }
     return videoList.find((item) => supportsReferenceOf(item)) || videoList[0] || null
   }
 

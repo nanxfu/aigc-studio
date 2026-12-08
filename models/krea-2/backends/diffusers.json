@@ -154,6 +154,39 @@
       "license": "Krea 2 Community License",
       "licenseKind": "restricted",
       "gated": true
+    },
+    {
+      "id": "turbo-gguf",
+      "label": {
+        "zh": "turbo (GGUF)",
+        "en": "turbo (GGUF)"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repo": "Abiray/Krea-2-Turbo-GGUF",
+        "revision": "ac1417a9e773b4244b683744b5264f5944d0ff0f",
+        "files": [
+          {
+            "path": "Krea-2-Turbo-Q4_K_M.gguf",
+            "bytes": 7486289232,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "1e23e478144ce4c1adc6854efe2ff52930a836cf4e0008b6a0e41d235d9bdd07"
+            }
+          },
+          {
+            "path": "Krea-2-Turbo-Q8_0.gguf",
+            "bytes": 13705958734,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "8be11f7fa2b63cab28be213246001195ebe04f271a703b351461e0b775e3f775"
+            }
+          }
+        ]
+      },
+      "license": "Krea 2 Community License",
+      "licenseKind": "restricted",
+      "gated": false
     }
   ],
   "generationTiers": [
@@ -169,20 +202,22 @@
       },
       "default": true,
       "editions": [
-        "turbo"
+        "turbo",
+        "turbo-gguf"
       ]
     }
   ],
   "runtimePlans": [
     {
       "id": "turbo-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "turbo",
       "tierIds": [
         "default"
       ],
       "providerIds": [
         "colab",
+        "vast",
         "private-worker"
       ],
       "legacyVariantId": "full",
@@ -302,7 +337,7 @@
     },
     {
       "id": "turbo-local-q4",
-      "revision": 1,
+      "revision": 2,
       "editionId": "turbo",
       "tierIds": [
         "default"
@@ -313,7 +348,7 @@
       "legacyVariantId": "local-q4",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -409,7 +444,7 @@
     },
     {
       "id": "turbo-local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "turbo",
       "tierIds": [
         "default"
@@ -420,7 +455,7 @@
       "legacyVariantId": "local-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -511,6 +546,408 @@
           "local-q8"
         ]
       }
+    },
+    {
+      "id": "turbo-q4-cloud",
+      "revision": 1,
+      "editionId": "turbo-gguf",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "colab",
+        "vast",
+        "private-worker"
+      ],
+      "legacyVariantId": "q4-k-m",
+      "compatibility": {
+        "aliases": [
+          "q4-k-m"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "loader": "krea2",
+        "backends": [
+          "cuda"
+        ],
+        "options": {
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "Abiray/Krea-2-Turbo-GGUF",
+                "file": "Krea-2-Turbo-Q4_K_M.gguf",
+                "modelClass": "Krea2Transformer2DModel",
+                "configRepo": "krea/Krea-2-Turbo",
+                "configSubfolder": "transformer"
+              }
+            }
+          }
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo-gguf",
+            "paths": [
+              "Krea-2-Turbo-Q4_K_M.gguf"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "model_index.json",
+              "scheduler",
+              "tokenizer"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 8,
+        "cfg": 0,
+        "stepRange": {
+          "min": 6,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 8,
+          "fine": 12
+        },
+        "cfgRange": null,
+        "scheduler": {
+          "type": "flow-match-euler"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 16881028876,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "presentation": {
+        "id": "q4-k-m",
+        "label": {
+          "zh": "轻量 Q4_K_M",
+          "en": "Compact Q4_K_M"
+        },
+        "precision": "GGUF Q4_K_M",
+        "runtime": "diffusers",
+        "downloadGb": 16.9,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
+        ],
+        "pipeline": {
+          "loader": "krea2",
+          "base": "krea/Krea-2-Turbo",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": {
+            "type": "flow-match-euler"
+          },
+          "variant": null,
+          "downloadGb": 16.9,
+          "downloads": [
+            {
+              "repo": "krea/Krea-2-Turbo",
+              "allowPatterns": [
+                "model_index.json",
+                "scheduler/**",
+                "tokenizer/**",
+                "text_encoder/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "Abiray/Krea-2-Turbo-GGUF",
+              "revision": "ac1417a9e773",
+              "files": [
+                "Krea-2-Turbo-Q4_K_M.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "Abiray/Krea-2-Turbo-GGUF",
+                "file": "Krea-2-Turbo-Q4_K_M.gguf",
+                "modelClass": "Krea2Transformer2DModel",
+                "configRepo": "krea/Krea-2-Turbo",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      }
+    },
+    {
+      "id": "turbo-q8-cloud",
+      "revision": 1,
+      "editionId": "turbo-gguf",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "colab",
+        "vast",
+        "private-worker"
+      ],
+      "legacyVariantId": "q8-0",
+      "compatibility": {
+        "aliases": [
+          "q8-0"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "loader": "krea2",
+        "backends": [
+          "cuda"
+        ],
+        "options": {
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "Abiray/Krea-2-Turbo-GGUF",
+                "file": "Krea-2-Turbo-Q8_0.gguf",
+                "modelClass": "Krea2Transformer2DModel",
+                "configRepo": "krea/Krea-2-Turbo",
+                "configSubfolder": "transformer"
+              }
+            }
+          }
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo-gguf",
+            "paths": [
+              "Krea-2-Turbo-Q8_0.gguf"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "model_index.json",
+              "scheduler",
+              "tokenizer"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 8,
+        "cfg": 0,
+        "stepRange": {
+          "min": 6,
+          "max": 12,
+          "step": 1,
+          "fast": 6,
+          "balanced": 8,
+          "fine": 12
+        },
+        "cfgRange": null,
+        "scheduler": {
+          "type": "flow-match-euler"
+        }
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 23100698378,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "presentation": {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "runtime": "diffusers",
+        "downloadGb": 23.1,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
+        ],
+        "pipeline": {
+          "loader": "krea2",
+          "base": "krea/Krea-2-Turbo",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": {
+            "type": "flow-match-euler"
+          },
+          "variant": null,
+          "downloadGb": 23.1,
+          "downloads": [
+            {
+              "repo": "krea/Krea-2-Turbo",
+              "allowPatterns": [
+                "model_index.json",
+                "scheduler/**",
+                "tokenizer/**",
+                "text_encoder/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "Abiray/Krea-2-Turbo-GGUF",
+              "revision": "ac1417a9e773",
+              "files": [
+                "Krea-2-Turbo-Q8_0.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "Abiray/Krea-2-Turbo-GGUF",
+                "file": "Krea-2-Turbo-Q8_0.gguf",
+                "modelClass": "Krea2Transformer2DModel",
+                "configRepo": "krea/Krea-2-Turbo",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      }
     }
   ],
   "runtimePolicy": {
@@ -555,6 +992,26 @@
         "level": "registered",
         "evidence": [],
         "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
+      }
+    },
+    "turbo-q4-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Cloud GGUF Q4_K_M plan reusing verified SHA-256 GGUF transformer weights to cut cloud download cost and cold-start time; awaits live CUDA GPU acceptance."
+      }
+    },
+    "turbo-q8-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 2,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Cloud GGUF Q8_0 plan reusing verified SHA-256 GGUF transformer weights to cut cloud download cost and cold-start time; awaits live CUDA GPU acceptance."
       }
     }
   }

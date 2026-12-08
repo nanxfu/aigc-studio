@@ -54,6 +54,7 @@
   "supportsNegative": false,
   "providers": [
     "colab",
+    "vast",
     "private-worker",
     "local-gpu"
   ],

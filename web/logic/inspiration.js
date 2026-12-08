@@ -18,7 +18,7 @@ const MODEL_MATCH_RULES = [
 
 const VIDEO_MODEL_MATCH_RULES = [
   { pattern: /\b(minimax|hailuo)\b/i, ids: ['MiniMaxAI/MiniMax-H3'], families: ['minimax'] },
-  { pattern: /\bwan\b/i, ids: ['wan22-t2v', 'wan22-i2v', 'Wan-AI/Wan2.2-T2V-A14B'], families: ['wan'] },
+  { pattern: /\bwan\b/i, ids: ['wan22-i2v-a14b', 'wan22-t2v', 'wan22-i2v', 'Wan-AI/Wan2.2-T2V-A14B'], families: ['wan'] },
   { pattern: /\bseedance\b/i, ids: [], families: ['seedance'] },
   { pattern: /\bveo\b/i, ids: [], families: ['veo'] },
   { pattern: /\bkling\b/i, ids: [], families: ['kling'] },

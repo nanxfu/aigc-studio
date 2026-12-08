@@ -350,8 +350,12 @@ export function creationModeOf(preset, form) {
   return 'image'
 }
 
-/** 切换创作模式时挑选目标预设：优先记住的 id → 当前算力来源可用的非专有模型 → 同模态兜底。 */
-export function modePresetCandidateOf(presets, targetMode, { rememberedId = '', defaultPreset = '', provider = '' } = {}) {
+/** 切换创作模式时挑选目标预设：优先当前算力来源可用（兼顾记住的 id）→ 已配置算力可用 → 同模态兜底。 */
+export function modePresetCandidateOf(
+  presets,
+  targetMode,
+  { rememberedId = '', defaultPreset = '', provider = '', configuredProviders = [] } = {},
+) {
   const list = Array.isArray(presets) ? presets.filter((item) => item && item.id && !inpaintOnlyOf(item)) : []
   const isTarget = (item) => {
     if (targetMode === 'mesh3d') return item.mediaType === 'mesh3d' || item.category === 'mesh3d'
@@ -360,9 +364,9 @@ export function modePresetCandidateOf(presets, targetMode, { rememberedId = '', 
   }
   const pool = list.filter(isTarget)
   if (pool.length === 0) return null
-  if (rememberedId) {
-    const remembered = pool.find((item) => item.id === rememberedId)
-    if (remembered) return remembered
+  const remembered = rememberedId ? pool.find((item) => item.id === rememberedId) || null : null
+  if (remembered && (!provider || presetAvailableForProvider(remembered, provider))) {
+    return remembered
   }
   if (targetMode === 'image' && defaultPreset) {
     const def = pool.find((item) => item.id === defaultPreset)
@@ -372,5 +376,11 @@ export function modePresetCandidateOf(presets, targetMode, { rememberedId = '', 
     const forProvider = pool.find((item) => presetAvailableForProvider(item, provider))
     if (forProvider) return forProvider
   }
-  return pool[0]
+  const configured = Array.isArray(configuredProviders) ? configuredProviders.filter(Boolean) : []
+  if (configured.length > 0) {
+    if (remembered && configured.some((id) => presetAvailableForProvider(remembered, id))) return remembered
+    const forConfigured = pool.find((item) => configured.some((id) => presetAvailableForProvider(item, id)))
+    if (forConfigured) return forConfigured
+  }
+  return remembered || pool[0]
 }

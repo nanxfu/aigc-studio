@@ -154,43 +154,62 @@ export function normalizeControl(request) {
     }
   }
   const rawImage = typeof request.image === 'string' ? request.image.trim() : ''
-  if (!rawImage) {
-    return { ok: false, code: 'invalid_request', message: 'control 需要 image（base64 控制图）' }
-  }
-  const base64 = referenceBase64Of(rawImage)
-  if (!base64) return { ok: false, code: 'invalid_request', message: 'control.image 不是合法的 base64 图片' }
-  const buffer = Buffer.from(base64, 'base64')
-  if (buffer.length === 0) return { ok: false, code: 'invalid_request', message: 'control.image 为空' }
-  if (buffer.length > spec.maxBytes) {
-    const limitMb = Math.round((spec.maxBytes / 1024 / 1024) * 10) / 10
-    return { ok: false, code: 'invalid_request', message: `control.image 超过 ${limitMb} MB 上限` }
-  }
-  if (!hasMagic(buffer, REFERENCE_MAGIC.png) && !hasMagic(buffer, REFERENCE_MAGIC.jpeg)) {
-    return { ok: false, code: 'invalid_request', message: 'control.image 只支持 PNG / JPEG' }
-  }
-  const header = parseImageHeader(buffer)
-  if (!header) {
-    return { ok: false, code: 'invalid_request', message: 'control.image 图片头损坏或不受支持' }
-  }
-  const minEdge = Number(spec.minEdge) || 0
-  if (minEdge > 0 && (header.width < minEdge || header.height < minEdge)) {
-    return {
-      ok: false,
-      code: 'invalid_request',
-      message: `control.image 尺寸过小（${header.width}×${header.height}），宽和高都至少需要 ${minEdge}px`,
+  const rawImagePath = typeof request.imagePath === 'string' ? request.imagePath.trim() : ''
+  let base64 = null
+  let imagePath = null
+  if (rawImage) {
+    base64 = referenceBase64Of(rawImage)
+    if (!base64) return { ok: false, code: 'invalid_request', message: 'control.image 不是合法的 base64 图片' }
+    const buffer = Buffer.from(base64, 'base64')
+    if (buffer.length === 0) return { ok: false, code: 'invalid_request', message: 'control.image 为空' }
+    if (buffer.length > spec.maxBytes) {
+      const limitMb = Math.round((spec.maxBytes / 1024 / 1024) * 10) / 10
+      return { ok: false, code: 'invalid_request', message: `control.image 超过 ${limitMb} MB 上限` }
     }
+    if (!hasMagic(buffer, REFERENCE_MAGIC.png) && !hasMagic(buffer, REFERENCE_MAGIC.jpeg)) {
+      return { ok: false, code: 'invalid_request', message: 'control.image 只支持 PNG / JPEG' }
+    }
+    const header = parseImageHeader(buffer)
+    if (!header) {
+      return { ok: false, code: 'invalid_request', message: 'control.image 图片头损坏或不受支持' }
+    }
+    const minEdge = Number(spec.minEdge) || 0
+    if (minEdge > 0 && (header.width < minEdge || header.height < minEdge)) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `control.image 尺寸过小（${header.width}×${header.height}），宽和高都至少需要 ${minEdge}px`,
+      }
+    }
+  } else if (rawImagePath) {
+    const pathResult = normalizeOutputImagePath(rawImagePath, 'control.imagePath')
+    if (!pathResult.ok) return pathResult
+    imagePath = pathResult.path
+  } else {
+    return { ok: false, code: 'invalid_request', message: 'control 需要 image（base64 控制图）或 imagePath' }
   }
   if (request.invert !== undefined && request.invert !== null && typeof request.invert !== 'boolean') {
     return { ok: false, code: 'invalid_request', message: 'control.invert 必须是布尔值' }
   }
+  const poseId = typeof request.poseId === 'string' ? request.poseId.trim().slice(0, 120) : ''
+  const poseName = typeof request.poseName === 'string' ? request.poseName.trim().slice(0, 160) : ''
+  const poseAngle = typeof request.poseAngle === 'string' ? request.poseAngle.trim().slice(0, 40) : ''
+  const poseGroupKey = typeof request.poseGroupKey === 'string' ? request.poseGroupKey.trim().slice(0, 160) : ''
+  const adherence = ['loose', 'balanced', 'strict'].includes(request.adherence) ? request.adherence : ''
   return {
     ok: true,
     value: {
       mode,
       imageB64: base64,
+      imagePath,
       strength: normalizeControlNumber(request.strength, spec.strength, spec.strength.default),
       end: normalizeControlNumber(request.end, spec.end, spec.end.default),
       invert: request.invert === true,
+      ...(poseId ? { poseId } : {}),
+      ...(poseName ? { poseName } : {}),
+      ...(poseAngle ? { poseAngle } : {}),
+      ...(poseGroupKey ? { poseGroupKey } : {}),
+      ...(adherence ? { adherence } : {}),
     },
   }
 }

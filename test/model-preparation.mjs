@@ -52,9 +52,10 @@ async function fixture() {
     connection: () => ({ endpoint: 'http://127.0.0.1:1', token: 'fixture' }),
     start: async (...args) => { sessions.push(args) },
   }
-  function makeQueue({ persistence = false } = {}) {
+  function makeQueue({ persistence = false, isLocalGpuModelReady } = {}) {
     const queue = new JobQueue({ ctx: { get: name => name === 'workingDirectory' ? { defaultDirectory: root } : null }, session, defaultPreset: 'biglust-v16', options: {
       provider: 'local-gpu', persistence, maxAttempts: 1,
+      ...(typeof isLocalGpuModelReady === 'function' ? { isLocalGpuModelReady } : {}),
       prepareLocalGpuModel: (...args) => setup.ensure(...args),
     } })
     queue.generate = async job => { generated.push({ id: job.id, prompt: job.params.prompt, presetId: job.presetId, variantId: job.variantId }); return { results: [], modelId: job.presetId } }
@@ -224,6 +225,26 @@ await check('磁盘已有完整校验文件但未登记进 local-gpu.json 时，
     assert.equal(f.setup.busy(), true, '另一个模型的下载应继续保持进行中')
     gate.resolve()
     await until(() => !f.setup.busy())
+  } finally { gate.resolve(); await f.close() }
+})
+
+await check('下载未就绪模型时提交已就绪模型任务，不等待下载完成直接先出图', async () => {
+  const f = await fixture(), gate = deferred()
+  try {
+    await f.setup.ensure('lustify-endgame-dmd2', 'full')
+    const readyPresets = new Set(['lustify-endgame-dmd2'])
+    f.setDownloadHook(file => file.file.startsWith('biglust') ? gate.promise : Promise.resolve())
+    const queue = f.makeQueue({ isLocalGpuModelReady: presetId => readyPresets.has(presetId) })
+    const downloadingJob = queue.submit({ prompt: 'waiting download', presetId: 'biglust-v16' })
+    await until(() => queue.get(downloadingJob.job.id).stageCode === 'preparing-model')
+    const readyJob = queue.submit({ prompt: 'already downloaded', presetId: 'lustify-endgame-dmd2', variantId: 'full' })
+    await until(() => queue.get(readyJob.job.id).status === 'done')
+    assert.equal(queue.get(downloadingJob.job.id).stageCode, 'preparing-model')
+    assert.deepEqual(f.generated.map(job => job.id), [readyJob.job.id])
+    gate.resolve()
+    readyPresets.add('biglust-v16')
+    await until(() => queue.get(downloadingJob.job.id).status === 'done')
+    assert.deepEqual(f.generated.map(job => job.id), [readyJob.job.id, downloadingJob.job.id])
   } finally { gate.resolve(); await f.close() }
 })
 

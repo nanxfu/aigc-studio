@@ -367,7 +367,7 @@
   "runtimePlans": [
     {
       "id": "distilled-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled",
       "tierIds": [
         "fast"
@@ -376,7 +376,8 @@
         "kaggle",
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "full",
       "runtime": {
@@ -482,7 +483,7 @@
     },
     {
       "id": "base-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -491,7 +492,8 @@
         "kaggle",
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "quality",
       "runtime": {
@@ -620,7 +622,8 @@
           "kaggle",
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ],
         "pipeline": {
           "loader": "flux2",
@@ -664,7 +667,7 @@
     },
     {
       "id": "distilled-local-q4",
-      "revision": 2,
+      "revision": 3,
       "editionId": "distilled",
       "tierIds": [
         "fast"
@@ -675,7 +678,7 @@
       "legacyVariantId": "local-q4",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -789,7 +792,7 @@
     },
     {
       "id": "distilled-local-q8",
-      "revision": 2,
+      "revision": 3,
       "editionId": "distilled",
       "tierIds": [
         "fast"
@@ -800,7 +803,7 @@
       "legacyVariantId": "local-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -912,7 +915,7 @@
     },
     {
       "id": "base-local-q4",
-      "revision": 2,
+      "revision": 3,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -923,7 +926,7 @@
       "legacyVariantId": "quality-q4",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -1057,7 +1060,7 @@
     },
     {
       "id": "base-local-q8",
-      "revision": 2,
+      "revision": 3,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -1068,7 +1071,7 @@
       "legacyVariantId": "quality-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -1211,7 +1214,7 @@
         "evidence": [
           {
             "record": "docs/MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md",
-            "planDigest": "43d5cffeae48e278e71a8a47f05bb63958eb8ae2fbbdb3e832e0c4e18bad46cd",
+            "planDigest": "0003400de2563b63ba7b87377378b4f0c5fe832a5bfecff273123af30b34b276",
             "runtimeVersion": "0.43.0",
             "deviceClass": "discrete:tesla t4",
             "backends": [

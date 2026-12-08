@@ -14,6 +14,7 @@
  */
 
 import { LIMITS } from '../shared/contract.js'
+import { normalizeLoraSpec } from '../shared/game-styles.js'
 
 /** PNG tEXt 里本插件生成元数据的 keyword（1~79 字节 Latin-1）。 */
 export const META_KEYWORD = 'our-imagen'
@@ -247,6 +248,7 @@ function normalizeGenerationMeta(value) {
   const width = boundedInt(value.width, 1, MAX_GENERATION_EDGE)
   const height = boundedInt(value.height, 1, MAX_GENERATION_EDGE)
   if (width === null || height === null) return null
+  const loraResult = value.lora === undefined ? { ok: true, value: null } : normalizeLoraSpec(value.lora)
   return {
     app: META_APP,
     version: META_VERSION,
@@ -260,6 +262,7 @@ function normalizeGenerationMeta(value) {
     seed: boundedInt(value.seed, 0, LIMITS.seed.max),
     jobId: typeof value.jobId === 'string' && value.jobId ? value.jobId : null,
     createdAt: typeof value.createdAt === 'string' && value.createdAt ? value.createdAt : null,
+    lora: loraResult.ok ? loraResult.value : null,
   }
 }
 

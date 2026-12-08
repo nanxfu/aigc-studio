@@ -220,7 +220,7 @@
   "runtimePlans": [
     {
       "id": "lightning-local-q4",
-      "revision": 4,
+      "revision": 5,
       "editionId": "lightning",
       "tierIds": [
         "fast"
@@ -231,7 +231,7 @@
       "legacyVariantId": "full",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -322,7 +322,7 @@
     },
     {
       "id": "lightning-local-q8",
-      "revision": 4,
+      "revision": 5,
       "editionId": "lightning",
       "tierIds": [
         "fast"
@@ -333,7 +333,7 @@
       "legacyVariantId": "local-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -422,7 +422,7 @@
     },
     {
       "id": "base-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -430,7 +430,8 @@
       "providerIds": [
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "quality",
       "runtime": {
@@ -565,7 +566,8 @@
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ],
         "pipeline": {
           "loader": "sdxl",
@@ -610,7 +612,7 @@
     },
     {
       "id": "base-local-q4",
-      "revision": 3,
+      "revision": 4,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -621,7 +623,7 @@
       "legacyVariantId": "quality-q4",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -761,7 +763,7 @@
     },
     {
       "id": "base-local-q8",
-      "revision": 3,
+      "revision": 4,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -772,7 +774,7 @@
       "legacyVariantId": "quality-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"

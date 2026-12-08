@@ -5,10 +5,20 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
+import { workspaceContext } from './helpers/fake-context.mjs'
+import { resolveControlPayload } from '../server/jobs/reference-loader.js'
+import { normalizeControl } from '../server/jobs/validator.js'
+import { readHistoryItem, saveJobOutput } from '../server/output.js'
 import { createPoseLibrary, groupPoses, isSfwPose, isValidPoseId } from '../server/poses.js'
-import { controlBodyOf, controlStateOf, poseAdherenceParamsOf } from '../web/logic/control.js'
+import {
+  controlBodyOf,
+  controlStateFromMeta,
+  controlStateOf,
+  poseAdherenceParamsOf,
+} from '../web/logic/control.js'
+import { iteratePatch, rerollOverrides } from '../web/logic/generate.js'
 
 const SAMPLE_ITEMS = [
   {
@@ -171,6 +181,121 @@ const normalized = controlStateOf({
 assert.equal(normalized.poseId, 'full_single_P001_front')
 assert.equal(normalized.adherence, 'balanced')
 const wireBody = controlBodyOf(normalized)
-assert.deepEqual(Object.keys(wireBody).sort(), ['end', 'image', 'invert', 'mode', 'strength'])
+assert.deepEqual(
+  Object.keys(wireBody).sort(),
+  ['adherence', 'end', 'image', 'invert', 'mode', 'poseAngle', 'poseGroupKey', 'poseId', 'poseName', 'strength'],
+)
+assert.equal('preview' in wireBody, false)
+
+// 6. 姿势控制持久化（control.png + meta.control）、历史回填与 imagePath 再提交闭环
+function makePngBase64(width = 128, height = 128) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const ihdr = Buffer.alloc(25)
+  ihdr.writeUInt32BE(13, 0)
+  ihdr.write('IHDR', 4)
+  ihdr.writeUInt32BE(width, 8)
+  ihdr.writeUInt32BE(height, 12)
+  ihdr[16] = 8
+  ihdr[17] = 2
+  const iend = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])
+  return Buffer.concat([sig, ihdr, iend]).toString('base64')
+}
+
+const samplePngB64 = makePngBase64(128, 128)
+const validated = normalizeControl({
+  mode: 'depth',
+  image: `data:image/png;base64,${samplePngB64}`,
+  strength: 0.95,
+  end: 0.95,
+  invert: false,
+  poseId: 'full_single_P001_front',
+  poseName: '自然站立',
+  poseAngle: '正面',
+  poseGroupKey: '全身单人・标准系::P001',
+  adherence: 'strict',
+})
+assert.equal(validated.ok, true)
+assert.equal(validated.value.poseId, 'full_single_P001_front')
+assert.equal(validated.value.adherence, 'strict')
+
+const outWorkspace = await mkdtemp(join(tmpdir(), 'aigc-pose-output-'))
+try {
+  const ctx = workspaceContext(outWorkspace)
+  const job = {
+    id: 'j_pose01',
+    tool: 'generate',
+    presetId: 'sdxl-big-lust',
+    provider: 'local-gpu',
+    createdAt: '2026-12-08T00:00:00.000Z',
+    params: {
+      prompt: 'portrait studio photo',
+      negativePrompt: '',
+      width: 1024,
+      height: 1024,
+      steps: 24,
+      cfg: 5,
+      seed: 42,
+      count: 1,
+      control: {
+        mode: validated.value.mode,
+        strength: validated.value.strength,
+        end: validated.value.end,
+        invert: validated.value.invert,
+        poseId: validated.value.poseId,
+        poseName: validated.value.poseName,
+        poseAngle: validated.value.poseAngle,
+        poseGroupKey: validated.value.poseGroupKey,
+        adherence: validated.value.adherence,
+      },
+    },
+    control: validated.value,
+  }
+  const written = await saveJobOutput(ctx, job, [
+    { image_b64: samplePngB64, seed: 42, width: 1024, height: 1024, seconds: 2.1 },
+  ])
+  const historyItem = await readHistoryItem(ctx, join(outWorkspace, 'outputs'), basename(written.dir))
+  assert.ok(historyItem?.control)
+  assert.equal(historyItem.control.poseId, 'full_single_P001_front')
+  assert.equal(historyItem.control.poseName, '自然站立')
+  assert.equal(historyItem.control.poseAngle, '正面')
+  assert.equal(historyItem.control.poseGroupKey, '全身单人・标准系::P001')
+  assert.equal(historyItem.control.adherence, 'strict')
+  assert.ok(historyItem.control.imagePath?.endsWith('/control.png'))
+  assert.ok(historyItem.control.imageUrl?.startsWith('/api/file?path='))
+
+  // 前端回填 + 重新生成保留姿势控制，纯文生图则清空
+  const sdxlPreset = { id: 'sdxl-big-lust', supportsControlNet: true, size: 1024, steps: 24, cfg: 5 }
+  const entry = { image: historyItem.images[0], item: historyItem }
+  const patch = iteratePatch(entry, {}, [sdxlPreset], [historyItem])
+  assert.equal(patch.control?.poseId, 'full_single_P001_front')
+  assert.equal(patch.control?.adherence, 'strict')
+  assert.equal(patch.control?.imagePath, historyItem.control.imagePath)
+
+  const reroll = rerollOverrides(entry, [sdxlPreset], [historyItem], sdxlPreset)
+  assert.equal(reroll?.control?.poseId, 'full_single_P001_front')
+  assert.equal(reroll?.control?.imagePath, historyItem.control.imagePath)
+
+  // 用回填的 control 再次组装请求体走 imagePath，并能被服务端校验与读盘还原 base64
+  const reSubmitBody = controlBodyOf(patch.control)
+  assert.equal(reSubmitBody.imagePath, historyItem.control.imagePath)
+  assert.equal('image' in reSubmitBody, false)
+  const reValidated = normalizeControl(reSubmitBody)
+  assert.equal(reValidated.ok, true)
+  assert.equal(reValidated.value.imagePath, historyItem.control.imagePath)
+  const resolvedPayload = await resolveControlPayload(ctx, reValidated.value, { jobId: 'j_pose02' })
+  assert.equal(resolvedPayload?.image_b64, samplePngB64)
+
+  // 无姿势控制的普通作品回填与重新生成必须显式清空 control
+  const plainEntry = {
+    image: { path: 'outputs/plain/01.png', width: 1024, height: 1024, seed: 7 },
+    item: { presetId: 'sdxl-big-lust', prompt: 'plain scene', params: { steps: 24, cfg: 5 }, control: null },
+  }
+  assert.equal(iteratePatch(plainEntry, { control: patch.control }, [sdxlPreset], []).control, null)
+  assert.equal(rerollOverrides(plainEntry, [sdxlPreset], [], sdxlPreset)?.control, null)
+  // 旧产物没有 imagePath / imageUrl 时不制造空壳控制槽
+  assert.equal(controlStateFromMeta({ mode: 'depth', strength: 0.75, end: 0.85 }), null)
+} finally {
+  await rm(outWorkspace, { recursive: true, force: true })
+}
 
 console.log('✓ test/poses.mjs passed')

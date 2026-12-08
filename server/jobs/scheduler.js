@@ -26,12 +26,15 @@ export function runtimeAffinityOf(job) {
   }
 }
 
-export function pickNext(pending, lane, { jobs, affinityBatching = true, session = null, previous = null, now = Date.now() }) {
+export function pickNext(pending, lane, { jobs, affinityBatching = true, session = null, previous = null, now = Date.now(), isLocalModelReady = null }) {
   const candidates = pending.filter(job => laneOf(job) === lane && job.status === 'queued'
     && (!job.retryAt || job.retryAt <= now) && dependenciesReady(job, jobs))
-  if (!candidates.length) return null
-  const priority = Math.max(...candidates.map(job => job.priority ?? 0))
-  const peers = candidates.filter(job => (job.priority ?? 0) === priority)
+  const eligible = lane === 'local-gpu' && typeof isLocalModelReady === 'function'
+    ? candidates.filter(job => isLocalModelReady(job))
+    : candidates
+  if (!eligible.length) return null
+  const priority = Math.max(...eligible.map(job => job.priority ?? 0))
+  const peers = eligible.filter(job => (job.priority ?? 0) === priority)
   if (priority > 0 || !affinityBatching || !['remote-gpu', 'local-gpu'].includes(lane)) return peers[0]
   const ready = session?.state === 'ready'
     ? (previous?.provider === session.provider ? previous : session)

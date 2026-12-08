@@ -250,13 +250,14 @@
   "runtimePlans": [
     {
       "id": "quality-cloud-q6",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base-gguf",
       "tierIds": [
         "quality"
       ],
       "providerIds": [
         "salad",
+        "vast",
         "private-worker"
       ],
       "legacyVariantId": "quality-cloud-q6",
@@ -412,6 +413,7 @@
         "peakVramMb": null,
         "providers": [
           "salad",
+          "vast",
           "private-worker"
         ],
         "pipeline": {
@@ -456,7 +458,7 @@
     },
     {
       "id": "local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "flash",
       "tierIds": [
         "fast"
@@ -472,7 +474,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -609,7 +611,7 @@
     },
     {
       "id": "quality-q4",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -625,7 +627,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -762,7 +764,7 @@
     },
     {
       "id": "quality-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -778,7 +780,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"

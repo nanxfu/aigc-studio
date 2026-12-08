@@ -74,6 +74,7 @@ export function PoseSection({
   const [modalInitialGroup, setModalInitialGroup] = React.useState(null)
   const [activeGroup, setActiveGroup] = React.useState(null)
   const [catalog, setCatalog] = React.useState(() => getCachedPoseCatalog(true))
+  const [allCatalog, setAllCatalog] = React.useState(() => getCachedPoseCatalog(false))
   const [catalogLoading, setCatalogLoading] = React.useState(() => !getCachedPoseCatalog(true))
   const [catalogError, setCatalogError] = React.useState('')
   const [processing, setProcessing] = React.useState(false)
@@ -93,7 +94,9 @@ export function PoseSection({
   const smoothRafRef = React.useRef(0)
 
   const enabled = Boolean(controlFeatureEnabled() && preset && preset.supportsControlNet === true)
-  const current = controlStateOf(control)
+  const rawControl = controlStateOf(control)
+  // 姿势库只认领 depth 控制图，避免线稿/草图参考（lineart / scribble / canny）误触发自定义深度面板。
+  const current = rawControl?.mode === 'depth' ? rawControl : null
   const adherence = current?.adherence || 'balanced'
 
   const fetchCatalog = React.useCallback(
@@ -157,11 +160,25 @@ export function PoseSection({
     if (activeGroup && activeGroup.key === current.poseGroupKey) return activeGroup
     const fromSfw = catalog?.groups?.find((group) => group.key === current.poseGroupKey)
     if (fromSfw) return fromSfw
-    const fromAll = getCachedPoseCatalog(false)?.groups?.find(
+    const fromAll = (allCatalog || getCachedPoseCatalog(false))?.groups?.find(
       (group) => group.key === current.poseGroupKey,
     )
     return fromAll || null
-  }, [activeGroup, catalog, current?.poseGroupKey])
+  }, [activeGroup, allCatalog, catalog, current?.poseGroupKey])
+
+  // 回填的姿势可能来自全量（含 NSFW）姿势库：默认 SFW 目录找不到分组时按需拉一次全量目录。
+  React.useEffect(() => {
+    if (!enabled || !current?.poseGroupKey || resolvedGroup || !catalog || allCatalog) return undefined
+    let alive = true
+    loadPoseCatalog({ sfw: false })
+      .then((data) => {
+        if (alive) setAllCatalog(data)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [enabled, current?.poseGroupKey, resolvedGroup, catalog, allCatalog])
 
   const featuredGroups = React.useMemo(
     () =>
@@ -512,7 +529,9 @@ export function PoseSection({
   const groupAngles =
     resolvedGroup && Array.isArray(resolvedGroup.angles) ? resolvedGroup.angles : []
   const isCustomDepth = Boolean(current && !current.poseId)
-  const previewSrc = current ? current.preview || current.image : ''
+  const previewSrc = current
+    ? current.preview || (current.poseId ? poseAssetUrl(current.poseId, 'thumb') : '') || current.image
+    : ''
   const totalGroups = catalog?.totalGroups || 0
 
   return (

@@ -143,6 +143,8 @@ function finiteSeconds(value) {
 const PROVIDER_NAMES = {
   kaggle: 'Kaggle',
   colab: 'Colab',
+  salad: 'SaladCloud',
+  vast: 'Vast.ai',
   'private-worker': '私有 Worker',
   'local-gpu': '本机 GPU',
   'cloud-api': '商业生图 API',

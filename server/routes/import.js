@@ -74,6 +74,7 @@ function buildParams({ generation, name, header }) {
   if (generation.steps !== null) params.steps = generation.steps
   if (generation.cfg !== null) params.cfg = generation.cfg
   if (generation.seed !== null) params.seed = generation.seed
+  if (generation.lora) params.lora = generation.lora
   return params
 }
 

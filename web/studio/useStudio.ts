@@ -350,6 +350,7 @@ export function useStudio(props?: Record<string, any>) {
     library,
     imageTool,
     presets,
+    provider,
     importLocked,
     entryByPath: nav.entryByPath,
     openImageTool: nav.openImageTool,
@@ -434,6 +435,7 @@ export function useStudio(props?: Record<string, any>) {
       rememberedId: readSavedModePreset(mode),
       defaultPreset,
       provider,
+      configuredProviders: sessionPrep.configuredProviders,
     })
     if (!targetPreset) return false
     const targetProvider = autoSwitchProviderOf(targetPreset, {

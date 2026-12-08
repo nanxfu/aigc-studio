@@ -197,6 +197,39 @@
       "license": "FLUX Kommunity License",
       "licenseKind": "restricted",
       "gated": true
+    },
+    {
+      "id": "distilled-gguf",
+      "label": {
+        "zh": "distilled (GGUF)",
+        "en": "distilled (GGUF)"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repo": "leejet/flux-3-image-klein-GGUF",
+        "revision": "57dfa91df2284f4985a4107c399d05d12e0f9b63",
+        "files": [
+          {
+            "path": "flux3-image-klein-Q4_K.gguf",
+            "bytes": 3514023104,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "19ddbfbed61da4bb16ebf169aaf48e9e5db43aba557be1ee537e9f00f586092e"
+            }
+          },
+          {
+            "path": "flux3-image-klein-Q8_0.gguf",
+            "bytes": 6151716032,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "8b71ffd749bcacbd50cc0acca4f2d31a044c94412743e1e780db99bf13f89752"
+            }
+          }
+        ]
+      },
+      "license": "FLUX Kommunity License",
+      "licenseKind": "restricted",
+      "gated": false
     }
   ],
   "generationTiers": [
@@ -212,20 +245,22 @@
       },
       "default": true,
       "editions": [
-        "distilled"
+        "distilled",
+        "distilled-gguf"
       ]
     }
   ],
   "runtimePlans": [
     {
       "id": "distilled-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled",
       "tierIds": [
         "default"
       ],
       "providerIds": [
         "colab",
+        "vast",
         "private-worker"
       ],
       "legacyVariantId": "full",
@@ -341,7 +376,7 @@
     },
     {
       "id": "distilled-local-q4",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled",
       "tierIds": [
         "default"
@@ -352,7 +387,7 @@
       "legacyVariantId": "local-q4",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -448,7 +483,7 @@
     },
     {
       "id": "distilled-local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled",
       "tierIds": [
         "default"
@@ -459,7 +494,7 @@
       "legacyVariantId": "local-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -550,6 +585,394 @@
           "local-q8"
         ]
       }
+    },
+    {
+      "id": "distilled-q4-cloud",
+      "revision": 1,
+      "editionId": "distilled-gguf",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "colab",
+        "vast",
+        "private-worker"
+      ],
+      "legacyVariantId": "q4-k",
+      "compatibility": {
+        "aliases": [
+          "q4-k"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "loader": "flux3",
+        "backends": [
+          "cuda"
+        ],
+        "options": {
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "leejet/flux-3-image-klein-GGUF",
+                "file": "flux3-image-klein-Q4_K.gguf",
+                "modelClass": "Flux3Transformer2DModel",
+                "configRepo": "black-forest-labs/flux-3-image-klein",
+                "configSubfolder": "transformer"
+              }
+            }
+          }
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distilled-gguf",
+            "paths": [
+              "flux3-image-klein-Q4_K.gguf"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distilled",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distilled",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distilled",
+            "paths": [
+              "modular_model_index.json"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 16,
+        "cfg": 0,
+        "stepRange": {
+          "min": 4,
+          "max": 20,
+          "step": 1,
+          "fast": 8,
+          "balanced": 16,
+          "fine": 20
+        },
+        "cfgRange": null,
+        "scheduler": null
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 12737524099,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "presentation": {
+        "id": "q4-k",
+        "label": {
+          "zh": "轻量 Q4_K",
+          "en": "Compact Q4_K"
+        },
+        "precision": "GGUF Q4_K",
+        "runtime": "diffusers",
+        "downloadGb": 12.7,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
+        ],
+        "pipeline": {
+          "loader": "flux3",
+          "base": "black-forest-labs/flux-3-image-klein",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 12.7,
+          "downloads": [
+            {
+              "repo": "black-forest-labs/flux-3-image-klein",
+              "allowPatterns": [
+                "modular_model_index.json",
+                "text_encoder/**",
+                "tokenizer/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "leejet/flux-3-image-klein-GGUF",
+              "revision": "57dfa91df228",
+              "files": [
+                "flux3-image-klein-Q4_K.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "leejet/flux-3-image-klein-GGUF",
+                "file": "flux3-image-klein-Q4_K.gguf",
+                "modelClass": "Flux3Transformer2DModel",
+                "configRepo": "black-forest-labs/flux-3-image-klein",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      }
+    },
+    {
+      "id": "distilled-q8-cloud",
+      "revision": 1,
+      "editionId": "distilled-gguf",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "colab",
+        "vast",
+        "private-worker"
+      ],
+      "legacyVariantId": "q8-0",
+      "compatibility": {
+        "aliases": [
+          "q8-0"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "loader": "flux3",
+        "backends": [
+          "cuda"
+        ],
+        "options": {
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "deviceMap": null,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "leejet/flux-3-image-klein-GGUF",
+                "file": "flux3-image-klein-Q8_0.gguf",
+                "modelClass": "Flux3Transformer2DModel",
+                "configRepo": "black-forest-labs/flux-3-image-klein",
+                "configSubfolder": "transformer"
+              }
+            }
+          }
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distilled-gguf",
+            "paths": [
+              "flux3-image-klein-Q8_0.gguf"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distilled",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "FP32",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distilled",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "distilled",
+            "paths": [
+              "modular_model_index.json"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 16,
+        "cfg": 0,
+        "stepRange": {
+          "min": 4,
+          "max": 20,
+          "step": 1,
+          "fast": 8,
+          "balanced": 16,
+          "fine": 20
+        },
+        "cfgRange": null,
+        "scheduler": null
+      },
+      "capabilities": {
+        "operations": [
+          "generate"
+        ],
+        "maxReferences": 0,
+        "transparent": false,
+        "adapters": []
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": 15375217027,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024
+        ],
+        "sizeRange": {
+          "min": 256,
+          "max": 1280,
+          "step": 16
+        }
+      },
+      "presentation": {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "runtime": "diffusers",
+        "downloadGb": 15.4,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "vast",
+          "private-worker"
+        ],
+        "pipeline": {
+          "loader": "flux3",
+          "base": "black-forest-labs/flux-3-image-klein",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 15.4,
+          "downloads": [
+            {
+              "repo": "black-forest-labs/flux-3-image-klein",
+              "allowPatterns": [
+                "modular_model_index.json",
+                "text_encoder/**",
+                "tokenizer/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "leejet/flux-3-image-klein-GGUF",
+              "revision": "57dfa91df228",
+              "files": [
+                "flux3-image-klein-Q8_0.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "leejet/flux-3-image-klein-GGUF",
+                "file": "flux3-image-klein-Q8_0.gguf",
+                "modelClass": "Flux3Transformer2DModel",
+                "configRepo": "black-forest-labs/flux-3-image-klein",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      }
     }
   ],
   "runtimePolicy": {
@@ -581,6 +1004,26 @@
         "level": "registered",
         "evidence": [],
         "note": "Pinned Q8_0 GGUF manifest for sd-cpp master-1173-95bb623; awaits local GPU acceptance."
+      }
+    },
+    "distilled-q4-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Cloud GGUF Q4_K plan reusing verified SHA-256 GGUF transformer weights to cut cloud download cost and cold-start time; awaits live CUDA GPU acceptance."
+      }
+    },
+    "distilled-q8-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 2,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Cloud GGUF Q8_0 plan reusing verified SHA-256 GGUF transformer weights to cut cloud download cost and cold-start time; awaits live CUDA GPU acceptance."
       }
     }
   }

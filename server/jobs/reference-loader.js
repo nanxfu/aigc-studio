@@ -21,6 +21,7 @@
 import { readFile } from 'node:fs/promises'
 
 import { LIMITS, MESH3D, TIMEOUTS } from '../../shared/contract.js'
+import { parseImageHeader } from '../image-meta.js'
 import { resolveOutputPath } from '../paths.js'
 import { logText } from '../redact.js'
 import { REFERENCE_MAGIC, hasMagic, validateMesh3dPngBuffer } from './validator.js'
@@ -146,4 +147,56 @@ export async function resolveReferencePayload(ctx, reference, { jobId = 'unknown
   // 蒙版原样透传：远端按 `contract.limits.mask.maxBytes` 再校验一次并负责解码/对齐。
   if (reference.maskB64) payload.mask_b64 = reference.maskB64
   return payload
+}
+
+/**
+ * 把任务里的 ControlNet 控制图解析成远端载荷；支持直接 base64 或 `outputs/` 内已保存的控制图路径。
+ *
+ * @param {object} ctx 插件上下文（用于定位工作区）
+ * @param {{ mode: string, imageB64?: string|null, imagePath?: string|null, strength: number, end: number, invert: boolean } | null} control
+ * @param {{ jobId?: string, log?: object }} [deps]
+ */
+export async function resolveControlPayload(ctx, control, { jobId = 'unknown', log } = {}) {
+  if (!control) return null
+  let imageB64 = control.imageB64
+  if (!imageB64) {
+    const found = await resolveOutputPath(ctx, control.imagePath).catch(() => null)
+    if (!found) {
+      throw Object.assign(new Error('控制图不存在或不在 outputs/ 内'), { code: 'invalid_path' })
+    }
+    const data = await readFile(found.absolute).catch((error) => {
+      log?.warn?.(`control_read_failed jobId=${jobId} message=${logText(error?.message ?? error)}`)
+      return null
+    })
+    if (!data || data.length === 0) {
+      throw Object.assign(new Error('控制图读取失败'), { code: 'invalid_path' })
+    }
+    const spec = LIMITS.control
+    if (data.length > spec.maxBytes) {
+      const limitMb = Math.round((spec.maxBytes / 1024 / 1024) * 10) / 10
+      throw Object.assign(new Error(`控制图超过 ${limitMb} MB 上限`), { code: 'invalid_request' })
+    }
+    if (!hasMagic(data, REFERENCE_MAGIC.png) && !hasMagic(data, REFERENCE_MAGIC.jpeg)) {
+      throw Object.assign(new Error('控制图只支持 PNG / JPEG'), { code: 'invalid_request' })
+    }
+    const header = parseImageHeader(data)
+    if (!header) {
+      throw Object.assign(new Error('控制图图片头损坏或不受支持'), { code: 'invalid_request' })
+    }
+    const minEdge = Number(spec.minEdge) || 0
+    if (minEdge > 0 && (header.width < minEdge || header.height < minEdge)) {
+      throw Object.assign(
+        new Error(`控制图尺寸过小（${header.width}×${header.height}），宽和高都至少需要 ${minEdge}px`),
+        { code: 'invalid_request' },
+      )
+    }
+    imageB64 = data.toString('base64')
+  }
+  return {
+    mode: control.mode,
+    image_b64: imageB64,
+    strength: control.strength,
+    end: control.end,
+    invert: control.invert === true,
+  }
 }

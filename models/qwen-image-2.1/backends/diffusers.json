@@ -151,6 +151,39 @@
       "license": "Qwen Research License",
       "licenseKind": "restricted",
       "gated": false
+    },
+    {
+      "id": "turbo-gguf",
+      "label": {
+        "zh": "turbo (GGUF)",
+        "en": "turbo (GGUF)"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+        "revision": "bd53e520a64472adaff780da0b2f2d7eb1605e30",
+        "files": [
+          {
+            "path": "qwen-image-2.1-turbo-Q4_K_M.gguf",
+            "bytes": 4199565120,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20"
+            }
+          },
+          {
+            "path": "qwen-image-2.1-turbo-Q8_0.gguf",
+            "bytes": 7640860480,
+            "hash": {
+              "algorithm": "sha256",
+              "value": "399d2ddc3636f36456e2f5bfa57187da4e38721bc046430317f42a9eab5b1712"
+            }
+          }
+        ]
+      },
+      "license": "Qwen Research License",
+      "licenseKind": "restricted",
+      "gated": false
     }
   ],
   "generationTiers": [
@@ -166,14 +199,15 @@
       },
       "default": true,
       "editions": [
-        "turbo"
+        "turbo",
+        "turbo-gguf"
       ]
     }
   ],
   "runtimePlans": [
     {
       "id": "turbo-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "turbo",
       "tierIds": [
         "default"
@@ -181,7 +215,8 @@
       "providerIds": [
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "full",
       "runtime": {
@@ -301,7 +336,7 @@
     },
     {
       "id": "turbo-local-q4",
-      "revision": 2,
+      "revision": 3,
       "editionId": "turbo",
       "tierIds": [
         "default"
@@ -312,7 +347,7 @@
       "legacyVariantId": "full",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -421,7 +456,7 @@
     },
     {
       "id": "turbo-local-q8",
-      "revision": 2,
+      "revision": 3,
       "editionId": "turbo",
       "tierIds": [
         "default"
@@ -432,7 +467,7 @@
       "legacyVariantId": "local-q8",
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -536,6 +571,410 @@
           "local-q8"
         ]
       }
+    },
+    {
+      "id": "turbo-q4-cloud",
+      "revision": 1,
+      "editionId": "turbo-gguf",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "colab",
+        "private-worker",
+        "salad",
+        "vast"
+      ],
+      "legacyVariantId": "q4-k-m",
+      "compatibility": {
+        "aliases": [
+          "q4-k-m"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "backends": [
+          "cuda"
+        ],
+        "loader": "qwen-image-2.1",
+        "options": {
+          "dtype": "bf16",
+          "deviceMap": null,
+          "cpuOffload": true,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+                "file": "qwen-image-2.1-turbo-Q4_K_M.gguf",
+                "modelClass": "QwenImage21Transformer2DModel",
+                "configRepo": "Qwen/Qwen-Image-2.1-Turbo",
+                "configSubfolder": "transformer"
+              }
+            }
+          }
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q4_K_M",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo-gguf",
+            "paths": [
+              "qwen-image-2.1-turbo-Q4_K_M.gguf"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "model_index.json",
+              "scheduler",
+              "processor"
+            ]
+          }
+        },
+        {
+          "role": "visionEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 8,
+        "cfg": 1,
+        "stepRange": null,
+        "cfgRange": {
+          "min": 1,
+          "max": 3
+        },
+        "scheduler": null
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "reference"
+        ],
+        "maxReferences": 2,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024
+        ]
+      },
+      "presentation": {
+        "id": "q4-k-m",
+        "label": {
+          "zh": "轻量 Q4_K_M",
+          "en": "Compact Q4_K_M"
+        },
+        "precision": "GGUF Q4_K_M",
+        "runtime": "diffusers",
+        "downloadGb": 22.4,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad",
+          "vast"
+        ],
+        "pipeline": {
+          "loader": "qwen-image-2.1",
+          "base": "Qwen/Qwen-Image-2.1-Turbo",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 22.4,
+          "downloads": [
+            {
+              "repo": "Qwen/Qwen-Image-2.1-Turbo",
+              "allowPatterns": [
+                "model_index.json",
+                "scheduler/**",
+                "processor/**",
+                "text_encoder/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+              "revision": "bd53e520a644",
+              "files": [
+                "qwen-image-2.1-turbo-Q4_K_M.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+                "file": "qwen-image-2.1-turbo-Q4_K_M.gguf",
+                "modelClass": "QwenImage21Transformer2DModel",
+                "configRepo": "Qwen/Qwen-Image-2.1-Turbo",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      }
+    },
+    {
+      "id": "turbo-q8-cloud",
+      "revision": 1,
+      "editionId": "turbo-gguf",
+      "tierIds": [
+        "default"
+      ],
+      "providerIds": [
+        "colab",
+        "private-worker",
+        "salad",
+        "vast"
+      ],
+      "legacyVariantId": "q8-0",
+      "compatibility": {
+        "aliases": [
+          "q8-0"
+        ]
+      },
+      "runtime": {
+        "engine": "diffusers",
+        "version": "0.43.0",
+        "backends": [
+          "cuda"
+        ],
+        "loader": "qwen-image-2.1",
+        "options": {
+          "dtype": "bf16",
+          "deviceMap": null,
+          "cpuOffload": true,
+          "lora": null,
+          "variant": null,
+          "accel": {},
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+                "file": "qwen-image-2.1-turbo-Q8_0.gguf",
+                "modelClass": "QwenImage21Transformer2DModel",
+                "configRepo": "Qwen/Qwen-Image-2.1-Turbo",
+                "configSubfolder": "transformer"
+              }
+            }
+          }
+        }
+      },
+      "components": [
+        {
+          "role": "diffusion",
+          "precision": "Q8_0",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo-gguf",
+            "paths": [
+              "qwen-image-2.1-turbo-Q8_0.gguf"
+            ]
+          }
+        },
+        {
+          "role": "textEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        },
+        {
+          "role": "vae",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "vae"
+            ]
+          }
+        },
+        {
+          "role": "config",
+          "precision": "none",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "model_index.json",
+              "scheduler",
+              "processor"
+            ]
+          }
+        },
+        {
+          "role": "visionEncoder",
+          "precision": "BF16",
+          "asset": {
+            "kind": "edition-files",
+            "editionId": "turbo",
+            "paths": [
+              "text_encoder"
+            ]
+          }
+        }
+      ],
+      "sampling": {
+        "steps": 8,
+        "cfg": 1,
+        "stepRange": null,
+        "cfgRange": {
+          "min": 1,
+          "max": 3
+        },
+        "scheduler": null
+      },
+      "capabilities": {
+        "operations": [
+          "generate",
+          "reference"
+        ],
+        "maxReferences": 2,
+        "transparent": null,
+        "adapters": null
+      },
+      "requirements": {
+        "gpu": {
+          "count": 1,
+          "perCardVramMb": null,
+          "sharding": false
+        },
+        "ramMb": null,
+        "diskBytes": null,
+        "basis": "unknown",
+        "sizes": [
+          768,
+          1024
+        ]
+      },
+      "presentation": {
+        "id": "q8-0",
+        "label": {
+          "zh": "高清 Q8_0",
+          "en": "High Q8_0"
+        },
+        "precision": "GGUF Q8_0",
+        "runtime": "diffusers",
+        "downloadGb": 25.9,
+        "peakVramMb": null,
+        "providers": [
+          "colab",
+          "private-worker",
+          "salad",
+          "vast"
+        ],
+        "pipeline": {
+          "loader": "qwen-image-2.1",
+          "base": "Qwen/Qwen-Image-2.1-Turbo",
+          "dtype": "bf16",
+          "cpuOffload": true,
+          "lora": null,
+          "scheduler": null,
+          "variant": null,
+          "downloadGb": 25.9,
+          "downloads": [
+            {
+              "repo": "Qwen/Qwen-Image-2.1-Turbo",
+              "allowPatterns": [
+                "model_index.json",
+                "scheduler/**",
+                "processor/**",
+                "text_encoder/**",
+                "vae/**",
+                "transformer/config.json"
+              ]
+            },
+            {
+              "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+              "revision": "bd53e520a644",
+              "files": [
+                "qwen-image-2.1-turbo-Q8_0.gguf"
+              ]
+            }
+          ],
+          "quantization": {
+            "scheme": "gguf",
+            "computeDtype": "bf16",
+            "components": {
+              "transformer": {
+                "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+                "file": "qwen-image-2.1-turbo-Q8_0.gguf",
+                "modelClass": "QwenImage21Transformer2DModel",
+                "configRepo": "Qwen/Qwen-Image-2.1-Turbo",
+                "configSubfolder": "transformer"
+              }
+            }
+          },
+          "deviceMap": null
+        }
+      }
     }
   ],
   "runtimePolicy": {
@@ -548,7 +987,7 @@
         "evidence": [
           {
             "record": "docs/MODEL_RUNTIME_CLOUD_ACCEPTANCE_20261130.md",
-            "planDigest": "cff31b082efd2d73a5bc881406a8377aec6d0f5fd278e12b93cae482208a5acd",
+            "planDigest": "0aadf5dd443cd78323b84d87258a116fce9665481dcdec76883d5cc7c7126d1b",
             "runtimeVersion": "0.43.0",
             "deviceClass": "discrete:nvidia l4",
             "backends": [
@@ -624,6 +1063,26 @@
         "level": "registered",
         "evidence": [],
         "note": "Compatibility registration only. Existing measurements are not plan-scoped GPU acceptance."
+      }
+    },
+    "turbo-q4-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 1,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Cloud GGUF Q4_K_M plan reusing verified SHA-256 GGUF transformer weights to cut cloud download cost and cold-start time; awaits live CUDA GPU acceptance."
+      }
+    },
+    "turbo-q8-cloud": {
+      "allowNewJobs": true,
+      "autoRecommend": false,
+      "priority": 2,
+      "validation": {
+        "level": "registered",
+        "evidence": [],
+        "note": "Cloud GGUF Q8_0 plan reusing verified SHA-256 GGUF transformer weights to cut cloud download cost and cold-start time; awaits live CUDA GPU acceptance."
       }
     }
   }

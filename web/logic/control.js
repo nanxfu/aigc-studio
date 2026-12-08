@@ -121,12 +121,13 @@ export function controlSourceOf(value) {
   return isControlImageSource(control.source) ? control.source : control.image
 }
 
-/** 归一控制槽；没有合法图片时返回 null。 */
+/** 归一控制槽；没有合法图片或已落盘控制图路径时返回 null。 */
 export function controlStateOf(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const image = typeof value.image === 'string' ? value.image.trim() : ''
+  const imagePath = typeof value.imagePath === 'string' ? value.imagePath.trim() : ''
   const mode = typeof value.mode === 'string' ? value.mode.trim() : ''
-  if (!image || !CONTROL_MODES.includes(mode)) return null
+  if ((!image && !imagePath) || !CONTROL_MODES.includes(mode)) return null
   const spec = LIMITS.control
   const adherence = POSE_ADHERENCE_LEVELS.includes(value.adherence) ? value.adherence : ''
   const poseId = typeof value.poseId === 'string' ? value.poseId.trim() : ''
@@ -137,6 +138,7 @@ export function controlStateOf(value) {
   return {
     mode,
     image,
+    ...(imagePath ? { imagePath } : {}),
     source: isControlImageSource(value.source) ? value.source.trim() : '',
     strength: Math.min(spec.strength.max, Math.max(spec.strength.min, finiteOr(value.strength, spec.strength.default))),
     end: Math.min(spec.end.max, Math.max(spec.end.min, finiteOr(value.end, spec.end.default))),
@@ -152,24 +154,85 @@ export function controlStateOf(value) {
   }
 }
 
-/** 请求体里的 `control`；空槽返回 null。 */
+function inferPoseAdherenceOf(strength, end, preset = null) {
+  if (!Number.isFinite(Number(strength)) || !Number.isFinite(Number(end))) return ''
+  const s = Number(strength)
+  const e = Number(end)
+  for (const level of POSE_ADHERENCE_LEVELS) {
+    const params = poseAdherenceParamsOf(level, preset)
+    if (Math.abs(params.strength - s) <= 0.015 && Math.abs(params.end - e) <= 0.015) {
+      return level
+    }
+  }
+  return ''
+}
+
+/**
+ * 从 `/history` 条目或任务参数里的 `control` 元数据还原左栏控制槽。
+ *
+ * 历史作品落盘的控制图带 `imagePath` + `imageUrl`；旧产物若二者都缺失则返回 null，
+ * 不制造「显示已启用却无法再次提交」的空壳状态。
+ */
+export function controlStateFromMeta(metaControl, preset = null) {
+  if (!metaControl || typeof metaControl !== 'object' || Array.isArray(metaControl)) return null
+  const imageUrl = isControlImageSource(metaControl.imageUrl) ? metaControl.imageUrl.trim() : ''
+  const image = isControlImageSource(metaControl.image) ? metaControl.image.trim() : imageUrl
+  const imagePath = typeof metaControl.imagePath === 'string' ? metaControl.imagePath.trim() : ''
+  if (!image && !imagePath) return null
+  const adherence = POSE_ADHERENCE_LEVELS.includes(metaControl.adherence)
+    ? metaControl.adherence
+    : (metaControl.mode === 'depth' ? inferPoseAdherenceOf(metaControl.strength, metaControl.end, preset) : '')
+  return controlStateOf({
+    mode: metaControl.mode,
+    image,
+    imagePath,
+    source: imageUrl || image,
+    strength: metaControl.strength,
+    end: metaControl.end,
+    invert: metaControl.invert === true,
+    poseId: metaControl.poseId,
+    poseName: metaControl.poseName,
+    poseAngle: metaControl.poseAngle,
+    poseGroupKey: metaControl.poseGroupKey,
+    adherence,
+  })
+}
+
+/** 请求体里的 `control`；空槽返回 null。只带可执行字段与可持久化姿势元数据，不带客户端展示字段。 */
 export function controlBodyOf(value) {
   const control = controlStateOf(value)
   if (!control) return null
+  const isDataUrl = /^data:image\/[a-z0-9.+-]+;base64,/i.test(control.image)
+  const imageField = isDataUrl
+    ? { image: control.image }
+    : (control.imagePath ? { imagePath: control.imagePath } : { image: control.image })
   return {
     mode: control.mode,
-    image: control.image,
+    ...imageField,
     strength: control.strength,
     end: control.end,
     invert: control.invert,
+    ...(control.poseId ? { poseId: control.poseId } : {}),
+    ...(control.poseName ? { poseName: control.poseName } : {}),
+    ...(control.poseAngle ? { poseAngle: control.poseAngle } : {}),
+    ...(control.poseGroupKey ? { poseGroupKey: control.poseGroupKey } : {}),
+    ...(control.adherence ? { adherence: control.adherence } : {}),
   }
 }
 
-/** 脏判定指纹只保留可执行字段；图片 base64 变化必然产生新指纹。 */
+/** 脏判定指纹只保留可执行字段；图片 base64 / 路径或姿势档位变化必然产生新指纹。 */
 export function controlFingerprintOf(value) {
   const control = controlStateOf(value)
   return control
-    ? JSON.stringify([control.mode, control.strength, control.end, control.invert, control.image])
+    ? JSON.stringify([
+        control.mode,
+        control.strength,
+        control.end,
+        control.invert,
+        control.imagePath || control.image,
+        control.poseId || '',
+        control.adherence || '',
+      ])
     : ''
 }
 

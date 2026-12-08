@@ -60,7 +60,8 @@
     "local-gpu",
     "colab",
     "private-worker",
-    "salad"
+    "salad",
+    "vast"
   ],
   "measured": {
     "peakVramMb": null,

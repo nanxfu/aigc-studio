@@ -43,6 +43,8 @@ export function ControlSection({
   preset,
   control,
   modes = CONTROL_MODES,
+  title = '',
+  collapsible = false,
   disabled = false,
   busy = false,
   provider = '',
@@ -55,10 +57,14 @@ export function ControlSection({
   const [weight, setWeight] = React.useState(null)
   const [weightBusy, setWeightBusy] = React.useState(false)
   const [preferredMode, setPreferredMode] = React.useState(availableModes[0])
+  const [expanded, setExpanded] = React.useState(!collapsible)
   const inputRef = React.useRef(null)
-  const current = controlStateOf(control)
+  const rawControl = controlStateOf(control)
+  // 只认领当前面板负责的模式（如线稿/轻涂/轮廓），避免姿势库的 depth 误亮本卡片。
+  const current = rawControl && availableModes.includes(rawControl.mode) ? rawControl : null
   const defaults = controlDefaultsOf(preset)
   const mode = current?.mode || (availableModes.includes(preferredMode) ? preferredMode : availableModes[0])
+  const showBody = !collapsible || expanded || Boolean(current) || processing || Boolean(error)
 
   React.useEffect(() => {
     if (!controlFeatureEnabled() || provider !== 'local-gpu' || !preset || preset.supportsControlNet !== true) return undefined
@@ -155,18 +161,33 @@ export function ControlSection({
   }
 
   const isWorking = busy || processing || weightBusy
+  const resolvedTitle = title || t('studio.control.title')
   return (
     <div className="ofs-control-section">
       <Fieldset
-        title={t('studio.control.title')}
+        title={resolvedTitle}
         hint={t('studio.control.optional')}
         changed={changed}
-        action={(
-          <span className="ofs-control-state">
-            {current ? t('studio.control.active') : t('studio.control.off')}
-          </span>
-        )}
+        action={
+          collapsible && !current ? (
+            <button
+              type="button"
+              className="ofs-text-action"
+              aria-expanded={showBody}
+              disabled={disabled || isWorking}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              {showBody ? t('studio.control.sketchCollapse') : t('studio.control.sketchExpand')}
+            </button>
+          ) : (
+            <span className="ofs-control-state">
+              {current ? t('studio.control.active') : t('studio.control.off')}
+            </span>
+          )
+        }
       >
+        {showBody ? (
+          <>
         <div className="ofs-control-modes" role="group" aria-label={t('studio.control.modeLabel')}>
           {availableModes.map((item) => (
             <button
@@ -270,6 +291,20 @@ export function ControlSection({
             </div>
           )
         ) : null}
+          </>
+        ) : (
+          <div className="ofs-control-compact-row">
+            <span className="ofs-control-compact-copy">{t('studio.control.sketchSummary')}</span>
+            <button
+              type="button"
+              className="ofs-text-action"
+              disabled={disabled || isWorking}
+              onClick={() => inputRef.current?.click()}
+            >
+              {t('studio.control.upload')}
+            </button>
+          </div>
+        )}
 
         <input ref={inputRef} className="ofs-ref-input" type="file" accept={ACCEPT} hidden onChange={onFile} />
       </Fieldset>

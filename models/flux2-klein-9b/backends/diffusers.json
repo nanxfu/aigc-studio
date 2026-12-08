@@ -445,7 +445,7 @@
   "runtimePlans": [
     {
       "id": "quality-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -453,7 +453,8 @@
       "providerIds": [
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "quality",
       "compatibility": {
@@ -594,7 +595,8 @@
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ],
         "pipeline": {
           "loader": "flux2",
@@ -625,7 +627,7 @@
     },
     {
       "id": "quality-q4-local",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -641,7 +643,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -776,7 +778,7 @@
     },
     {
       "id": "quality-q8-local",
-      "revision": 1,
+      "revision": 2,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -792,7 +794,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -927,7 +929,7 @@
     },
     {
       "id": "q4-k-m-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled-gguf",
       "tierIds": [
         "fast"
@@ -935,7 +937,8 @@
       "providerIds": [
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "q4-k-m",
       "compatibility": {
@@ -1062,7 +1065,8 @@
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ],
         "pipeline": {
           "loader": "flux2",
@@ -1112,7 +1116,7 @@
     },
     {
       "id": "q6-k-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled-gguf",
       "tierIds": [
         "fast"
@@ -1120,7 +1124,8 @@
       "providerIds": [
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "q6-k",
       "compatibility": {
@@ -1247,7 +1252,8 @@
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ],
         "pipeline": {
           "loader": "flux2",
@@ -1297,7 +1303,7 @@
     },
     {
       "id": "q8-0-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled-gguf",
       "tierIds": [
         "fast"
@@ -1305,7 +1311,8 @@
       "providerIds": [
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "q8-0",
       "compatibility": {
@@ -1432,7 +1439,8 @@
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ],
         "pipeline": {
           "loader": "flux2",
@@ -1482,7 +1490,7 @@
     },
     {
       "id": "local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "distilled",
       "tierIds": [
         "fast"
@@ -1498,7 +1506,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"

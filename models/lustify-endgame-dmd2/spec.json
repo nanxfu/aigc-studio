@@ -70,6 +70,7 @@
   "supportsNegative": true,
   "providers": [
     "salad",
+    "vast",
     "private-worker",
     "local-gpu"
   ],

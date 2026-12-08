@@ -194,7 +194,7 @@
   "runtimePlans": [
     {
       "id": "compact-q4-cloud",
-      "revision": 1,
+      "revision": 2,
       "editionId": "turbo-gguf",
       "tierIds": [
         "default"
@@ -202,7 +202,8 @@
       "providerIds": [
         "colab",
         "private-worker",
-        "salad"
+        "salad",
+        "vast"
       ],
       "legacyVariantId": "compact-q4",
       "compatibility": {
@@ -342,7 +343,8 @@
         "providers": [
           "colab",
           "private-worker",
-          "salad"
+          "salad",
+          "vast"
         ],
         "pipeline": {
           "loader": "zimage",
@@ -409,7 +411,7 @@
     },
     {
       "id": "local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "turbo",
       "tierIds": [
         "default"
@@ -425,7 +427,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"

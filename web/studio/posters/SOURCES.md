@@ -27,3 +27,5 @@
 | 云端 `Kolors` | `kolors.webp` | 1648 | 概念图（金色剪影光晕） | 项目内自生成 |
 | 云端 `FLUX.1`（schnell / dev） | `flux1.webp` | 3268 | 概念图（粗犷建筑光束） | 项目内自生成 |
 | 云端 `OpenAI`（GPT Image 1 / DALL·E 3） | `openai.webp` | 902 | 概念图（几何玻璃静物） | 项目内自生成 |
+| `wan22-i2v-a14b` / 云端 `Wan 2.2` | `wan22-i2v-a14b.webp` | 3110 | 概念图（雨夜车轨电影质感） | 项目内自生成 |
+| 云端 `MiniMax H3` | `minimax.webp` | 1684 | 概念图（光丝动态流体） | 项目内自生成 |

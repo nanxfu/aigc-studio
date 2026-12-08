@@ -45,6 +45,7 @@
     "colab",
     "private-worker",
     "salad",
+    "vast",
     "local-gpu"
   ],
   "measured": {

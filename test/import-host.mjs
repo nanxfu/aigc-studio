@@ -185,6 +185,7 @@ async function main() {
         seed: 123456,
         jobId: 'j_meta_1',
         createdAt: '2026-01-02T03:04:05.000Z',
+        lora: { id: 'pixel-art', scale: 0.85 },
       })
       const meta = readGenerationMeta(withMeta)
       assert.ok(meta, '本插件写入的元数据应可读回')
@@ -200,6 +201,13 @@ async function main() {
       assert.equal(meta.seed, 123456)
       assert.equal(meta.jobId, 'j_meta_1')
       assert.equal(meta.createdAt, '2026-01-02T03:04:05.000Z')
+      assert.deepEqual(meta.lora, {
+        id: 'pixel-art',
+        repo: 'adirik/pixel-art-lora-flux.2-klein-4B',
+        weight: 'pixelart_lora.safetensors',
+        scale: 0.85,
+        trigger: 'PXART4',
+      })
       // tEXt 原文按 Latin-1 存放 UTF-8 字节，不能直接当 UTF-8 JSON 解析。
       assert.ok(!readPngTexts(withMeta)[META_KEYWORD].includes('水墨'))
 
@@ -413,6 +421,7 @@ async function main() {
         seed: 123,
         jobId: 'j_original',
         createdAt: '2026-01-02T03:04:05.000Z',
+        lora: { id: 'pixel-art', scale: 0.85 },
       })
       const res = await postImport(host.origin, { data: withMeta.toString('base64'), name: '改名后.png' })
       assert.equal(res.status, 200, JSON.stringify(res.body))
@@ -424,6 +433,7 @@ async function main() {
       assert.equal(meta.generation.prompt, '湖面上的荷花')
       assert.equal(meta.generation.jobId, 'j_original')
       assert.equal(meta.generation.seed, 123)
+      assert.equal(meta.generation.lora.id, 'pixel-art')
       assert.equal(meta.presetId, 'sdxl-lightning', '预设从生成元数据恢复')
       assert.deepEqual(meta.params, {
         prompt: '湖面上的荷花',
@@ -435,6 +445,13 @@ async function main() {
         steps: 4,
         cfg: 0,
         seed: 123,
+        lora: {
+          id: 'pixel-art',
+          repo: 'adirik/pixel-art-lora-flux.2-klein-4B',
+          weight: 'pixelart_lora.safetensors',
+          scale: 0.85,
+          trigger: 'PXART4',
+        },
       })
       assert.equal(meta.images[0].width, 200, 'images 记录图片真实像素尺寸')
       assert.equal(meta.images[0].prompt, '湖面上的荷花')
@@ -443,6 +460,7 @@ async function main() {
       assert.equal(item.presetId, 'sdxl-lightning')
       assert.equal(item.params.prompt, '湖面上的荷花')
       assert.equal(item.params.seed, 123)
+      assert.equal(item.params.lora.id, 'pixel-art')
       assert.equal(item.source, 'import')
 
       // 落盘保持原图字节：tEXt 不被剥离，后续拖出再导入仍能回填。
@@ -467,6 +485,7 @@ async function main() {
           cfg: 1.5,
           seed: 77,
           count: 1,
+          lora: { id: 'pixel-art', scale: 0.85 },
         },
       }
       const results = [{ image_b64: png.toString('base64'), width: 64, height: 64, seed: 77, seconds: 0.5 }]
@@ -483,6 +502,7 @@ async function main() {
       assert.equal(meta.steps, 3)
       assert.equal(meta.cfg, 1.5)
       assert.equal(meta.seed, 77)
+      assert.equal(meta.lora.id, 'pixel-art')
       assert.equal(meta.jobId, 'j_out_meta')
       assert.equal(meta.createdAt, job.createdAt)
 

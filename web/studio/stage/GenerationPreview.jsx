@@ -10,7 +10,7 @@ export function GenerationPreview({ t, job, sessionState, ratio, onPreviewReady 
   const [playing, setPlaying] = React.useState(true)
   const [failedUrl, setFailedUrl] = React.useState('')
   const [readyUrl, setReadyUrl] = React.useState('')
-  const preview = generationPreviewOf(job.preview)
+  const preview = job.status === 'running' ? generationPreviewOf(job.preview) : null
   const showPreview = preview && preview.url !== failedUrl
   const step = jobStepOf(job)
   const sampling = (job.stageCode || job.status) === 'running' && !job.cancelRequested

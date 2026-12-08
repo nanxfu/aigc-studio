@@ -676,6 +676,14 @@
   letter-spacing: 0.02em;
 }
 
+.ofs-gallery-tags .ofs-gallery-lora {
+  overflow: hidden;
+  max-width: 190px;
+  color: var(--ofs-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── 空态：一张柔光卡片，一句话 ─────────────────────────────── */
 .ofs-gallery-empty {
   flex: 0 0 auto;

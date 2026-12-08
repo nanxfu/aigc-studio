@@ -102,10 +102,11 @@ export function localGpuBudgetOf({
 } = {}) {
   const basePresetId = String(presetId || '').split('::')[0]
   const activationBytes = activationOverheadBytes(width, height)
+  const safeControlNetBytes = Math.max(0, Number(controlNetBytes) || 0)
   const weightBytes = Math.max(0, Number(modelBytes) || 0)
     + Math.max(0, Number(encoderBytes) || 0)
     + Math.max(0, Number(vaeBytes) || 0)
-    + Math.max(0, Number(controlNetBytes) || 0)
+    + safeControlNetBytes
   const formulaBytes = weightBytes + activationBytes
   const benchmark = benchmarkModelById(basePresetId)
   const benchmarkMatched = Boolean(profile && ['measured', 'dictionary'].includes(String(profile.vramSource || '')))
@@ -114,12 +115,13 @@ export function localGpuBudgetOf({
     : 0
   const asset = localGpuAssetOf(presetId, variantId)
   const assetBytes = Number(asset?.minVramMb) > 0 ? Number(asset.minVramMb) * MIB : 0
-  const requiredBytes = benchmarkBytes || assetBytes || formulaBytes
+  const baseRequiredBytes = benchmarkBytes || assetBytes
+  const requiredBytes = baseRequiredBytes ? baseRequiredBytes + safeControlNetBytes : formulaBytes
   return {
     modelBytes: Math.max(0, Number(modelBytes) || 0),
     encoderBytes: Math.max(0, Number(encoderBytes) || 0),
     vaeBytes: Math.max(0, Number(vaeBytes) || 0),
-    controlNetBytes: Math.max(0, Number(controlNetBytes) || 0),
+    controlNetBytes: safeControlNetBytes,
     activationBytes,
     weightBytes,
     formulaBytes,
@@ -154,6 +156,7 @@ export function decideLocalGpuTuning({
     modelBytes: config?.modelBytes,
     encoderBytes: config?.encoderBytes,
     vaeBytes: config?.vaeBytes,
+    controlNetBytes: config?.controlNetPath ? config?.controlNetBytes : 0,
     width: config?.width ?? config?.generationWidth,
     height: config?.height ?? config?.generationHeight,
     presetId,
@@ -456,6 +459,7 @@ export function buildServerArgs(config, { port, device = null, hardware = null, 
     modelBytes: config?.modelBytes,
     encoderBytes: config?.encoderBytes,
     vaeBytes: config?.vaeBytes,
+    controlNetBytes: config?.controlNetPath ? config?.controlNetBytes : 0,
     width: config?.width ?? config?.generationWidth,
     height: config?.height ?? config?.generationHeight,
     presetId: config?.defaultPreset || config?.presetId || '',

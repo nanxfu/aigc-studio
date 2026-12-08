@@ -22,6 +22,7 @@ import { formatText } from '../../logic/format.js'
 import { providerLabelOf } from '../../logic/status.js'
 import { prefetchImageUrl } from '../prefetch.js'
 import { captureWorkMotion } from '../workMotion.js'
+import { loraMetaTextOf } from '../../logic/loraDisplay.js'
 
 export function GalleryCard({
   t,
@@ -54,6 +55,7 @@ export function GalleryCard({
   const rootPrompt = typeof item.rootPrompt === 'string' ? item.rootPrompt.trim() : ''
   const caption = isWorkshop ? (rootPrompt || workshopLabel) : (prompt || '—')
   const channelCount = isWorkshop && Array.isArray(item.channels) ? item.channels.length : 0
+  const loraMeta = loraMetaTextOf(t, item.params?.lora)
   const favoriteLabel = favorite ? t('studio.action.favorited') : t('studio.action.favorite')
   const cardRef = React.useRef(null)
   const originOf = (event) => {
@@ -212,6 +214,7 @@ export function GalleryCard({
                   {item.precision}
                 </span>
               ) : null}
+              {loraMeta ? <span className="ofs-gallery-lora" title={`${t('studio.meta.lora')} · ${loraMeta}`}>{t('studio.meta.lora')} · {loraMeta}</span> : null}
               {entry.image.seed != null ? <span>#{entry.image.seed}</span> : null}
             </>
           )}

@@ -26,10 +26,19 @@ import { usePresence } from './hooks/usePresence.js'
 import { useStageTransition } from './hooks/useStageTransition.js'
 import { stagePrintRef } from './studioDomRefs.js'
 import { formatLocalUpscaleStage } from './hooks/useImageTool.js'
+import { loraMetaTextOf } from '../logic/loraDisplay.js'
 import { imageRect, takeWorkMotion } from './workMotion.js'
 import { dataUrlBytesOf, readFileAsDataUrl, transcodeWebpDataUrl } from './imageFile.js'
+import {
+  controlDefaultsOf,
+  controlFeatureEnabled,
+  renderControlImage,
+  supportsControlNetOf,
+} from '../logic/control.js'
+import { imageUrlToDataUrl } from './workshop/pixels.js'
 import { CompareSlider } from './stage/CompareSlider.jsx'
 import { ImageDock } from './stage/ImageDock.jsx'
+import { ImportWorkflowBar } from './stage/ImportWorkflowBar.jsx'
 import { GenerationPreview } from './stage/GenerationPreview.jsx'
 import { ImageDropzone } from './stage/ImageDropzone.jsx'
 import { InspirationPicker } from './stage/InspirationPicker.jsx'
@@ -198,6 +207,7 @@ export function Stage(props) {
   const [captureBusy, setCaptureBusy] = React.useState('')
   const [extendBusy, setExtendBusy] = React.useState(false)
   const [concatBusy, setConcatBusy] = React.useState(false)
+  const [colorizeBusy, setColorizeBusy] = React.useState(false)
   const [shotStrip, setShotStrip] = React.useState([])
   const [sequentialPlaying, setSequentialPlaying] = React.useState(false)
   const aliveRef = React.useRef(true)
@@ -244,6 +254,7 @@ export function Stage(props) {
   const importLocked = Boolean(library && library.importLocked)
   const bareImportFamily = isBareImportOf(selected) || importLocked
   const params = (item && item.params) || null
+  const loraMeta = loraMetaTextOf(t, params?.lora)
   // 真实 Host 的历史条目只保证有 prompt，params 可能不存在；都不能时保持空串。
   const prompt = (item && typeof item.prompt === 'string' && item.prompt)
     || (params && typeof params.prompt === 'string' && params.prompt)
@@ -668,8 +679,79 @@ export function Stage(props) {
   const localUpscale = imageTool && imageTool.localUpscale ? imageTool.localUpscale : null
   const localUpscaleStage = localUpscale ? String(localUpscale.stage || 'preparing') : ''
   const localUpscaleLabel = localUpscale ? formatLocalUpscaleStage(t, localUpscale) : ''
+  const lineartCapablePreset = React.useMemo(() => {
+    if (!controlFeatureEnabled()) return null
+    const active = form?.activePreset || null
+    if (
+      active &&
+      supportsControlNetOf(active) &&
+      Array.isArray(active.controlNetModes) &&
+      active.controlNetModes.includes('lineart')
+    ) {
+      return active
+    }
+    const list = Array.isArray(compute?.presets) ? compute.presets : []
+    return (
+      list.find(
+        (preset) =>
+          supportsControlNetOf(preset) &&
+          Array.isArray(preset.controlNetModes) &&
+          preset.controlNetModes.includes('lineart'),
+      ) || null
+    )
+  }, [form?.activePreset, compute?.presets])
+
+  /** 导入图直达「线稿/草图上色」：切到支持 lineart 的 SDXL 模型并预载控制图。 */
+  async function handleColorizeLineart() {
+    if (colorizeBusy || !image?.url || !lineartCapablePreset) return
+    setColorizeBusy(true)
+    try {
+      const source = await imageUrlToDataUrl(image.url)
+      if (!aliveRef.current) return
+      const rendered = await renderControlImage(source, { mode: 'lineart', invert: null })
+      if (!aliveRef.current || !rendered) {
+        ui?.showToast?.(t('studio.control.processFailed'))
+        return
+      }
+      if (typeof form?.newCreation === 'function') form.newCreation()
+      if (
+        form?.activePreset?.id !== lineartCapablePreset.id &&
+        typeof form?.selectPreset === 'function'
+      ) {
+        form.selectPreset(lineartCapablePreset.id)
+      }
+      const defaults = controlDefaultsOf(lineartCapablePreset)
+      form?.setControl?.({
+        mode: 'lineart',
+        image: rendered.image,
+        source,
+        invert: rendered.invert,
+        autoInvert: rendered.autoInvert,
+        strength: defaults.strength,
+        end: defaults.end,
+        width: rendered.width,
+        height: rendered.height,
+      })
+      ui?.showToast?.(t('studio.import.quick.colorizeReady'), 'success')
+    } catch {
+      if (aliveRef.current) ui?.showToast?.(t('studio.control.processFailed'))
+    } finally {
+      if (aliveRef.current) setColorizeBusy(false)
+    }
+  }
+
   const dock = (
     <>
+      {bareImportFamily && !editorOpen && image && !showNewDraft ? (
+        <ImportWorkflowBar
+          t={t}
+          colorizeBusy={colorizeBusy}
+          canColorize={Boolean(lineartCapablePreset)}
+          onErase={() => actions.openImageTool('inpaint', selected)}
+          onReplaceBackground={() => actions?.openWorkshop?.(selected, 'cutout')}
+          onColorizeLineart={handleColorizeLineart}
+        />
+      ) : null}
       {localUpscale ? (
         <div className="ofs-local-upscale-status" role="status" aria-live="polite">
           <span className="ofs-local-upscale-label">{localUpscaleLabel}</span>
@@ -1307,6 +1389,12 @@ export function Stage(props) {
                   {providerLabelOf(t, item.provider)}
                   {item.device ? ` · ${deviceShortOf(item.device)}` : ''}
                 </span>
+              </>
+            ) : null}
+            {loraMeta ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="ofs-stage-lora" title={loraMeta}>{t('studio.meta.lora')} · {loraMeta}</span>
               </>
             ) : null}
           </div>

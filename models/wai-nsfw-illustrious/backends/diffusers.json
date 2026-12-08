@@ -131,7 +131,7 @@
   "runtimePlans": [
     {
       "id": "local-q8",
-      "revision": 1,
+      "revision": 2,
       "editionId": "illustrious-gguf",
       "tierIds": [
         "fast"
@@ -147,7 +147,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"
@@ -285,7 +285,7 @@
     },
     {
       "id": "quality-fp16",
-      "revision": 1,
+      "revision": 2,
       "editionId": "illustrious-fp16",
       "tierIds": [
         "quality"
@@ -301,7 +301,7 @@
       },
       "runtime": {
         "engine": "sd-cpp",
-        "version": "master-1173-95bb623",
+        "version": "master-1203-da1c031",
         "backends": [
           "vulkan",
           "cuda"

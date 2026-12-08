@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formSnapshotOf, newCreationPatch } from '../logic/form.js'
+import { loraDisplayNameOf, loraMetaTextOf } from '../logic/loraDisplay.js'
 import { jobParamsToFormPatch, reconcileFormForContext } from '../logic/formReconcile.js'
 import {
   buildGenerateBody,
@@ -9,6 +10,17 @@ import {
 } from '../logic/generate.js'
 
 describe('web/logic/form & generate', () => {
+  it('formats mounted LoRA metadata for generated work labels', () => {
+    const t = (key: string) =>
+      ({
+        'studio.style.preset.pixel-art': '像素风',
+      })[key] ?? key
+    expect(loraDisplayNameOf(t, { id: 'pixel-art' })).toBe('像素风')
+    expect(loraMetaTextOf(t, { id: 'pixel-art', scale: 0.85 })).toBe('像素风 ×0.85')
+    expect(loraMetaTextOf(t, { id: 'custom', name: '角色 LoRA', scale: 1 })).toBe('角色 LoRA ×1')
+    expect(loraMetaTextOf(t, { id: 'none', scale: 1 })).toBe('')
+  })
+
   const fluxPreset = {
     id: 'flux2-klein-4b',
     family: 'flux2',

@@ -16,5 +16,6 @@ export function autoSwitchProviderOf(preset, { provider, configuredProviders = [
   const local = runConditionsOf({ provider: 'local-gpu', preset, localGpu, variantId })
   if (local.downloaded && configured.has('local-gpu') && !candidates.includes('local-gpu')) candidates.push('local-gpu')
   if (session && !['absent', 'error'].includes(session.state) && candidates.includes(session.provider)) return session.provider
-  return ['local-gpu', 'private-worker', 'colab', 'kaggle'].find(id => candidates.includes(id)) || candidates[0] || ''
+  if (local.downloaded && candidates.includes('local-gpu')) return 'local-gpu'
+  return ['vast', 'private-worker', 'salad', 'colab', 'kaggle', 'local-gpu'].find(id => candidates.includes(id)) || candidates[0] || ''
 }
