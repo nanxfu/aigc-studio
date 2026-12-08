@@ -28,7 +28,7 @@ export interface PromptSuggestionItem {
   zh?: string[]
   cat?: number | string
   count?: number
-  source?: 'lexicon' | 'semantic' | 'lora' | 'video' | 'model'
+  source?: 'lexicon' | 'semantic' | 'lora' | 'video' | 'model' | 'wildcard'
   affinity?: number
   weak?: boolean
   badge?: string
@@ -64,6 +64,9 @@ function badgeOf(
   }
   if (item.source === 'semantic') {
     return { label: t?.('studio.editor.badgeSemantic') ?? '语义', cls: 'is-semantic' }
+  }
+  if (item.source === 'wildcard') {
+    return { label: item.badge || 'Wildcard', cls: 'is-model' }
   }
   if (item.source === 'video') {
     return { label: item.badge || (t?.('studio.editor.badgeVideo') ?? '视频'), cls: 'is-model' }
@@ -218,7 +221,13 @@ export function promptAutocompleteExtension({
               meta.appendChild(badgeEl)
             }
 
-            if (item.source !== 'lora' && item.source !== 'model' && typeof item.cat === 'number') {
+            if (
+              item.source !== 'lora' &&
+              item.source !== 'model' &&
+              item.source !== 'wildcard' &&
+              item.source !== 'video' &&
+              typeof item.cat === 'number'
+            ) {
               const catEl = document.createElement('span')
               catEl.className = 'cm-ofs-ac-cat'
               catEl.textContent = tagCategoryLabel(item.cat)

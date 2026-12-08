@@ -57,6 +57,15 @@
 | 路由与降级 | `server/prompt-engine/lexicon.js` + `server/routes/tags.js` | `/api/tags/search` 在 L2-A 就绪且为中文/自然语言或字面稀少查询时自动混合召回；`/api/tags/status` 暴露 `semantic` 状态；未就绪时零开销退回 L1+L3 |
 | 向量构建脚本 | `tools/build-tag-vectors.mjs`（`npm run lexicon:vectors`） | 读取 `tag-lexicon.v1.json` 预编码生成 `tag-vectors.v1.bin` + `tag-vectors.meta.json`，支持 `--self-test` 离线自检 |
 
+### 0.4 视频提示词智能扩展（2026-12-09）
+
+| 交付 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| 5 维视频短语库 | `shared/video-prompt.js` | 从 21 条（3 分类）扩充至 **61 条中英双语短语（5 分类）**：`camera / motion / pacing / framing / audio`（含 LTX-2.5 / MiniMax H3 原生环境音、Foley 与对白引号模板），同步扩充 `VIDEO_MOTION_HINTS` |
+| 本地 Wildcards 加载 | `server/prompt-engine/wildcards.js` + `server/prompt-engine/lexicon.js` + `server/routes/tags.js` | 自动扫描 `<workspace>/.aigc-studio/wildcards/` 与 `<workspace>/wildcards/`（及 `AIGC_STUDIO_WILDCARDS_DIR`）下的 `.txt` 词表（兼容 `wan2gp-wildcards` / Dynamic Prompts `N::` 权重与 `phrase \| 中文` 格式，5s 轻量缓存），检索时与 L1 融合并置顶展示分组徽章；`/api/tags/status` 暴露加载统计 |
+| M4 视频模式分流 | `server/prompt-engine/risk-predictor.js` + `server/prompt-engine/lexicon.js` | `predict()` 接入 `mediaMode`，视频模式（`mediaMode !== 'image'`）自动跳过基于静态图 `GenAI-Bench` 的风险头，避免拿 SDXL 静态分布对视频长句误报 |
+| 前端联动 | `web/api/core.ts` + `web/studio/hooks/usePromptTags.js` + `web/studio/editor/promptAutocomplete.ts` | `/api/tags/search` 透传 `mediaMode`，补齐 `Framing` / `Audio` / `Wildcard` 徽章渲染，修复视频候选中文释义数组口径 |
+
 ---
 
 ## 1. 背景与第一性原理分析

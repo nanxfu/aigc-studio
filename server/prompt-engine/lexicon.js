@@ -21,6 +21,7 @@ import { createLogger } from '../log.js'
 import { affinityPresets, readAffinity, readSpecTriggers } from './affinity.js'
 import { getRiskPredictor } from './risk-predictor.js'
 import { getSemanticEngine } from './semantic.js'
+import { searchWildcards, wildcardsStatus } from './wildcards.js'
 
 const log = createLogger({ scope: 'prompt-engine' })
 
@@ -82,6 +83,10 @@ export async function lexiconStatus(deps = {}) {
   const { index, meta } = await loadLexicon()
   const stats = meta && typeof meta.stats === 'object' && meta.stats ? meta.stats : {}
   const semanticEngine = deps.semanticEngine || getSemanticEngine()
+  const wildcards =
+    Array.isArray(deps.wildcardsDirs) && deps.wildcardsDirs.length > 0
+      ? await wildcardsStatus({ dirs: deps.wildcardsDirs })
+      : { count: 0, files: 0, dirs: [] }
   return {
     ready: index.size > 0,
     version: Number.isFinite(meta.version) ? meta.version : 1,
@@ -93,6 +98,8 @@ export async function lexiconStatus(deps = {}) {
     affinityPresets: affinityPresets(),
     // L2-A：多语语义检索状态（未下载时 ready=false，检索自动走 L1+L3）。
     semantic: semanticEngine.status(),
+    // 本地可选 `.txt` Wildcards 词表加载状态。
+    wildcards,
   }
 }
 
@@ -242,37 +249,52 @@ export async function searchTagCandidates(query = {}, deps = {}) {
       ? readSpecTriggers(query.presetId, { modelsDir: deps.modelsDir })
       : null
 
-  // 1) 内存级 L1 + 模型专属词遍历：从最长窗口到最短窗口，优先采用首个有字面/专属命中的窗口。
-  const evaluations = rawList.map((text, idx) => {
-    const lexicalItems = index.search(text, { limit, style, affinity })
-    const modelItems = modelTagSuggestions({
-      q: text,
-      affinity,
-      spec,
-      lexiconIndex: index,
-      limit: MAX_MODEL_TAGS,
-    })
-    return { idx, text, lexicalItems, modelItems }
-  })
+  const wildcardsDirs = Array.isArray(deps.wildcardsDirs) ? deps.wildcardsDirs : []
+
+  // 1) 内存级 L1 + 模型专属词 + 本地 Wildcards 遍历：从最长窗口到最短窗口，优先采用首个命中的窗口。
+  const evaluations = await Promise.all(
+    rawList.map(async (text, idx) => {
+      const lexicalItems = index.search(text, { limit, style, affinity })
+      const modelItems = modelTagSuggestions({
+        q: text,
+        affinity,
+        spec,
+        lexiconIndex: index,
+        limit: MAX_MODEL_TAGS,
+      })
+      const wildcardItems =
+        wildcardsDirs.length > 0
+          ? await searchWildcards(text, { dirs: wildcardsDirs, limit })
+          : []
+      return { idx, text, lexicalItems, modelItems, wildcardItems }
+    }),
+  )
 
   let chosen =
-    evaluations.find((ev) => ev.lexicalItems.length > 0 || ev.modelItems.length > 0) ??
+    evaluations.find(
+      (ev) => ev.wildcardItems.length > 0 || ev.modelItems.length > 0 || ev.lexicalItems.length > 0,
+    ) ??
     evaluations.find((ev) => shouldTriggerSemantic(ev.text, ev.lexicalItems)) ??
     evaluations[evaluations.length - 1] ?? {
       idx: 0,
       text: '',
       lexicalItems: [],
       modelItems: [],
+      wildcardItems: [],
     }
 
-  const withModelTags = (items, modelItems) => {
-    if (modelItems.length === 0) return items
-    const seen = new Set(modelItems.map((item) => item.tag.toLowerCase()))
-    const merged = [...modelItems]
-    for (const item of items) {
-      if (!item || typeof item.tag !== 'string') continue
-      if (seen.has(item.tag.toLowerCase())) continue
-      merged.push(item)
+  const mergePriorityTags = (items, modelItems, wildcardItems) => {
+    if (modelItems.length === 0 && wildcardItems.length === 0) return items
+    const seen = new Set()
+    const merged = []
+    for (const group of [modelItems, wildcardItems, items]) {
+      for (const item of group) {
+        if (!item || typeof item.tag !== 'string') continue
+        const key = item.tag.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        merged.push(item)
+      }
     }
     return merged.slice(0, Math.max(limit, MAX_MODEL_TAGS))
   }
@@ -293,7 +315,7 @@ export async function searchTagCandidates(query = {}, deps = {}) {
       })
       if (semanticHits.length > 0) {
         return {
-          items: withModelTags(
+          items: mergePriorityTags(
             fuseHybridResults({
               lexicalItems: chosen.lexicalItems,
               semanticHits,
@@ -303,6 +325,7 @@ export async function searchTagCandidates(query = {}, deps = {}) {
               style,
             }),
             chosen.modelItems,
+            chosen.wildcardItems,
           ),
           matchedIndex: chosen.idx,
           matchedQuery: chosen.text,
@@ -314,7 +337,7 @@ export async function searchTagCandidates(query = {}, deps = {}) {
   }
 
   return {
-    items: withModelTags(chosen.lexicalItems, chosen.modelItems),
+    items: mergePriorityTags(chosen.lexicalItems, chosen.modelItems, chosen.wildcardItems),
     matchedIndex: chosen.idx,
     matchedQuery: chosen.text,
   }
@@ -430,7 +453,7 @@ export async function analyzeTagPrompt(input = {}, deps = {}) {
   const riskPredictor = deps.riskPredictor || getRiskPredictor()
   const riskAnnotations = riskPredictor
     ? await riskPredictor
-        .predict({ text, style, family: input.family })
+        .predict({ text, style, family: input.family, mediaMode: input.mediaMode })
         .catch(() => [])
     : []
   const annotations =

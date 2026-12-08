@@ -214,12 +214,14 @@ export function searchTagsRequest({
   limit,
   style,
   presetId,
+  mediaMode,
 }: {
   q?: string
   candidates?: string[]
   limit?: number
   style?: string
   presetId?: string
+  mediaMode?: string
 } = {}) {
   const path = optionalRoutePath('tagsSearch')
   if (!path) return missingRoute('tagsSearch')
@@ -235,6 +237,7 @@ export function searchTagsRequest({
   if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.floor(Number(limit))))
   if (typeof style === 'string' && style) params.set('style', style)
   if (typeof presetId === 'string' && presetId) params.set('presetId', presetId)
+  if (typeof mediaMode === 'string' && mediaMode) params.set('mediaMode', mediaMode)
   return request(`${path}?${params.toString()}`, { method: 'GET' })
 }
 

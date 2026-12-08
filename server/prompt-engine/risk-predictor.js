@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 
 import { normalizePromptAnnotations } from '../../shared/prompt-protocol.js'
 import { createLogger } from '../log.js'
-import { splitPromptClauses } from './post-eval.js'
+import { splitPromptClauses } from './clauses.js'
 import { getSemanticEngine, loadOrtWasmRuntime } from './semantic.js'
 
 const log = createLogger({ scope: 'prompt-risk' })
@@ -149,11 +149,13 @@ export function createRiskPredictor(options = {}) {
   /**
    * 对提示词执行生图前漏画风险预测，返回通道 1 `PromptAnnotation[]`（`kind: 'risk'`, `source: 'pre_predict'`）。
    */
-  async function predict({ text = '', style = '', family = '', allowDanbooru = false } = {}) {
+  async function predict({ text = '', style = '', family = '', mediaMode = '', allowDanbooru = false } = {}) {
     const prompt = String(text ?? '')
     if (!prompt.trim()) return []
-    // 防误报分流：自然语言训练的风险头默认不对 Danbooru 逗号标签串误报。
+    // 防误报分流：自然语言风险头基于静态图文（GenAI-Bench）训练，
+    // 默认跳过 Danbooru 标签串与视频模式（Wan / LTX / H3 尚无视频家族校准，直接跑会落回 sdxl 误报）。
     if (style === 'danbooru' && !allowDanbooru) return []
+    if (mediaMode && mediaMode !== 'image') return []
     if (!hasLocalAssets()) return []
     const ok = await ensureLoaded()
     if (!ok) return []

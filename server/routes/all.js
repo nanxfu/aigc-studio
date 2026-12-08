@@ -131,8 +131,8 @@ export function registerAllRoutes({
     ...createPromptRoutes({ ctx, log, getProvider: () => settings.current().provider, getPresets: () => statePayload().presets }),
     // Shot Studio 多段视频拼接（Phase 2）：将工作区内多段视频无损拼成完整 MP4 并归档。
     ...createVideoRoutes({ ctx, log }),
-    // L1/L2-A/L3 提示词智能：L1 随包词库 0 网络 0 显存；L2-A 由 app 装配层统一托管与卸载。
-    ...createTagRoutes({ log, semanticEngine }),
+    // L1/L2-A/L3 提示词智能：L1 随包词库 + 工作区可选 `.txt` Wildcards；L2-A 由 app 装配层统一托管与卸载。
+    ...createTagRoutes({ ctx, log, semanticEngine }),
     // M3 成图归因热力图读取与按需生效度复盘：白盒 sidecar 之外，
     // 本地 FG-CLIP2 双塔负责 sd.cpp / 商业 API 成图的黑盒复盘。
     ...createAttributionRoutes({

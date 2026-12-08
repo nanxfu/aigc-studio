@@ -195,6 +195,7 @@ export function usePromptTags({
           limit: SUGGEST_LIMIT,
           style,
           presetId,
+          mediaMode,
         }),
       )
       if (!result) return { items: [], matchedIndex: 0 }
@@ -209,22 +210,24 @@ export function usePromptTags({
       let activeQuery = candidateList[matchedIndex] ?? textQuery
       let mergedBase = baseItems
       if (mediaMode && mediaMode !== 'image') {
+        const videoCategoryBadge = (category) => {
+          if (category === 'camera') return 'Camera'
+          if (category === 'motion') return 'Motion'
+          if (category === 'framing') return 'Framing'
+          if (category === 'audio') return 'Audio'
+          return 'Pacing'
+        }
         let videoHits = []
         for (let i = 0; i <= matchedIndex; i += 1) {
           const hits = searchVideoLexicon(candidateList[i], { limit: SUGGEST_LIMIT })
           if (hits.length > 0) {
             videoHits = hits.map((entry) => ({
               tag: entry.tag,
-              zh: entry.zh,
-              cat: 6,
+              zh: [entry.zh],
+              cat: 7,
               count: 0,
               source: 'video',
-              badge:
-                entry.category === 'camera'
-                  ? 'Camera'
-                  : entry.category === 'motion'
-                    ? 'Motion'
-                    : 'Pacing',
+              badge: videoCategoryBadge(entry.category),
             }))
             if (i < matchedIndex) {
               matchedIndex = i

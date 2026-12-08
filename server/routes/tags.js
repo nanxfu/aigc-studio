@@ -16,6 +16,7 @@ import {
   searchTagCandidates,
 } from '../prompt-engine/lexicon.js'
 import { getSemanticEngine, selectSemanticProfile } from '../prompt-engine/semantic.js'
+import { resolveWildcardDirs } from '../prompt-engine/wildcards.js'
 import { parseQuery, readBodyOr, toInt } from '../route-kit.js'
 
 /** 读取 `activeLoras`：只保留渲染层需要的字段，非法项直接丢弃。 */
@@ -62,11 +63,20 @@ function readAffinity(value) {
   return { strong, weak }
 }
 
-export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
-  // 测试可注入临时 models 目录与语义引擎；生产用默认 models/ 与单例引擎。
-  const deps = {}
-  if (typeof modelsDir === 'string' && modelsDir) deps.modelsDir = modelsDir
-  if (semanticEngine) deps.semanticEngine = semanticEngine
+export function createTagRoutes({ ctx, log, modelsDir, semanticEngine, wildcardsDirs } = {}) {
+  // 测试可注入临时 models / wildcards 目录与语义引擎；生产用工作区 `.aigc-studio/wildcards` 与 `wildcards/`。
+  const buildDeps = () => {
+    const deps = {}
+    if (typeof modelsDir === 'string' && modelsDir) deps.modelsDir = modelsDir
+    if (semanticEngine) deps.semanticEngine = semanticEngine
+    const resolvedWildcards = Array.isArray(wildcardsDirs)
+      ? resolveWildcardDirs(null, wildcardsDirs)
+      : ctx
+        ? resolveWildcardDirs(ctx)
+        : resolveWildcardDirs(null)
+    if (resolvedWildcards.length > 0) deps.wildcardsDirs = resolvedWildcards
+    return deps
+  }
   return [
     {
       name: 'tags-search',
@@ -83,8 +93,9 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
             limit: toInt(query.get('limit'), 12, 1, 50),
             style: query.get('style') ?? '',
             presetId: query.get('presetId') ?? '',
+            mediaMode: query.get('mediaMode') ?? '',
           },
-          deps,
+          buildDeps(),
         )
         sendJson(res, 200, {
           ok: true,
@@ -110,7 +121,7 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
             activeLoras: readLoras(body?.activeLoras),
             affinity: readAffinity(body?.affinity),
           },
-          deps,
+          buildDeps(),
         )
         sendJson(res, 200, { ok: true, issues })
       },
@@ -131,7 +142,7 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
             activeLoras: readLoras(body?.activeLoras),
             affinity: readAffinity(body?.affinity),
           },
-          deps,
+          buildDeps(),
         )
         sendJson(res, 200, { ok: true, ...result })
       },
@@ -143,7 +154,7 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
       async handler(req, res) {
         const query = parseQuery(req, log)
         const presetId = query.get('presetId') ?? ''
-        const affinity = readPresetAffinity(presetId, deps)
+        const affinity = readPresetAffinity(presetId, buildDeps())
         sendJson(res, 200, {
           ok: true,
           enabled: Boolean(affinity),
@@ -170,7 +181,7 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
       path: ROUTES.tagsStatus.path,
       method: ROUTES.tagsStatus.method,
       async handler(_req, res) {
-        sendJson(res, 200, { ok: true, status: await lexiconStatus(deps) })
+        sendJson(res, 200, { ok: true, status: await lexiconStatus(buildDeps()) })
       },
     },
     {
@@ -180,6 +191,7 @@ export function createTagRoutes({ log, modelsDir, semanticEngine } = {}) {
       async handler(req, res) {
         const body = await readBodyOr(req, {}, log)
         const action = typeof body?.action === 'string' ? body.action.trim() : 'status'
+        const deps = buildDeps()
         let engine = deps.semanticEngine || getSemanticEngine()
         if (action === 'select') {
           const profileId = typeof body?.profile === 'string' ? body.profile.trim() : ''
