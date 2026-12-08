@@ -55,7 +55,8 @@ export function createLocalGpuRoutes({
       return sendError(res, 400, 'invalid_body', String(error?.message ?? error))
     }
     if (appConfig) await appConfig.whenReady()
-    if (setup?.busy()) return sendError(res, 409, 'invalid_request', '本机 GPU 正在准备，暂不能保存手动配置')
+    if (setup?.busy())
+      return sendError(res, 409, 'invalid_request', '本机 GPU 正在准备，暂不能保存手动配置')
     const saved = await saveLocalGpuConfig({ root: rootOf(), patch: body, env: process.env })
     if (!saved.ok) {
       const code = saved.code === 'internal_error' ? 'internal_error' : 'invalid_request'
@@ -72,16 +73,32 @@ export function createLocalGpuRoutes({
       const query = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
       if (query.has('generationTier')) {
         const model = presetById(query.get('presetId'))
-        if (model.id !== query.get('presetId')) return sendError(res, 400, 'invalid_request', '未知模型')
-        const facts = await environment?.inspect('local-gpu', model) ?? {}
-        const planned = resolveHostRuntimePlan(model, { generationTier: query.get('generationTier'), variantId: query.get('variantId') }, 'local-gpu', facts)
+        if (model.id !== query.get('presetId'))
+          return sendError(res, 400, 'invalid_request', '未知模型')
+        const facts = (await environment?.inspect('local-gpu', model)) ?? {}
+        const planned = resolveHostRuntimePlan(
+          model,
+          { generationTier: query.get('generationTier'), variantId: query.get('variantId') },
+          'local-gpu',
+          facts,
+        )
         if (!planned.ok) return sendError(res, 400, planned.code, planned.message)
-        return sendJson(res, 200, { ok: true, runtimePlan: runtimePlanIdentity(planned.binding),
-          setup: await setup.snapshot(localGpuModelKeyOf(model.id, planned.binding.legacyVariantId)) })
+        return sendJson(res, 200, {
+          ok: true,
+          runtimePlan: runtimePlanIdentity(planned.binding),
+          setup: await setup.snapshot(
+            localGpuModelKeyOf(model.id, planned.binding.legacyVariantId),
+          ),
+        })
       }
       return sendJson(res, 200, {
         ok: true,
-        setup: await setup.snapshot(localGpuModelKeyOf(String(query.get('presetId') || '').trim(), query.get('variantId') || '')),
+        setup: await setup.snapshot(
+          localGpuModelKeyOf(
+            String(query.get('presetId') || '').trim(),
+            query.get('variantId') || '',
+          ),
+        ),
       })
     }
     let body
@@ -90,26 +107,41 @@ export function createLocalGpuRoutes({
     } catch (error) {
       return sendError(res, 400, 'invalid_body', error.message)
     }
-    if (!['start', 'cancel'].includes(body.action)) return sendError(res, 400, 'invalid_request', '无效的准备操作')
+    if (!['start', 'cancel'].includes(body.action))
+      return sendError(res, 400, 'invalid_request', '无效的准备操作')
     const modelId = typeof body.presetId === 'string' ? body.presetId.trim().slice(0, 80) : ''
-    if ((body.generationTier !== undefined || body.runtimePlan !== undefined) && presetById(modelId).id !== modelId) {
+    if (
+      (body.generationTier !== undefined || body.runtimePlan !== undefined) &&
+      presetById(modelId).id !== modelId
+    ) {
       return sendError(res, 400, 'invalid_request', '未知模型，无法解析执行方案')
     }
-    const facts = body.action !== 'cancel' && (body.generationTier !== undefined || body.runtimePlan !== undefined)
-      ? await environment?.inspect('local-gpu', presetById(modelId)) ?? {} : {}
+    const facts =
+      body.action !== 'cancel' &&
+      (body.generationTier !== undefined || body.runtimePlan !== undefined)
+        ? ((await environment?.inspect('local-gpu', presetById(modelId))) ?? {})
+        : {}
     const planned = resolveHostRuntimePlan(presetById(modelId), body, 'local-gpu', facts)
     if (!planned.ok) return sendError(res, 400, planned.code, planned.message)
-    const presetId = localGpuModelKeyOf(modelId, planned.binding?.legacyVariantId ?? body.variantId ?? '')
+    const presetId = localGpuModelKeyOf(
+      modelId,
+      planned.binding?.legacyVariantId ?? body.variantId ?? '',
+    )
     if (planned.binding && setup.busy() && (await setup.snapshot(presetId)).phase === 'busy') {
       return sendError(res, 409, 'invalid_request', '另一个本机模型正在准备，请等待完成')
     }
-    const result = body.action === 'start' ? await setup.start(presetId) : await setup.cancel(presetId)
-    if (!result) return sendError(res, 400, 'invalid_request', '此安装包未包含 Windows x64 Vulkan 引擎')
+    const result =
+      body.action === 'start' ? await setup.start(presetId) : await setup.cancel(presetId)
+    if (!result)
+      return sendError(res, 400, 'invalid_request', '此安装包未包含 Windows x64 Vulkan 引擎')
     if (result.phase === 'error' && result.message) {
       return sendJson(res, 200, { ok: false, setup: result, message: result.message })
     }
-    sendJson(res, 200, { ok: true, setup: result,
-      ...(planned.binding ? { runtimePlan: runtimePlanIdentity(planned.binding) } : {}) })
+    sendJson(res, 200, {
+      ok: true,
+      setup: result,
+      ...(planned.binding ? { runtimePlan: runtimePlanIdentity(planned.binding) } : {}),
+    })
   }
 
   async function runProbe(req, res) {
@@ -121,15 +153,21 @@ export function createLocalGpuRoutes({
     }
     if (appConfig) await appConfig.whenReady()
     const stored = readLocalGpuConfig({ root: rootOf(), env: process.env })
-    const rawDraft = body && typeof body === 'object' && !Array.isArray(body)
-      ? {
-          serverPath: typeof body.serverPath === 'string' ? body.serverPath : stored.config.serverPath,
-          modelPath: typeof body.modelPath === 'string' ? body.modelPath : stored.config.modelPath,
-          vaePath: typeof body.vaePath === 'string' ? body.vaePath : stored.config.vaePath,
-          paramsBackend: typeof body.paramsBackend === 'string' ? body.paramsBackend : stored.config.paramsBackend,
-          threads: body.threads ?? stored.config.threads,
-        }
-      : stored.config
+    const rawDraft =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? {
+            serverPath:
+              typeof body.serverPath === 'string' ? body.serverPath : stored.config.serverPath,
+            modelPath:
+              typeof body.modelPath === 'string' ? body.modelPath : stored.config.modelPath,
+            vaePath: typeof body.vaePath === 'string' ? body.vaePath : stored.config.vaePath,
+            paramsBackend:
+              typeof body.paramsBackend === 'string'
+                ? body.paramsBackend
+                : stored.config.paramsBackend,
+            threads: body.threads ?? stored.config.threads,
+          }
+        : stored.config
     const normalized = normalizeLocalGpuConfig(rawDraft, { baseDir: rootOf() || process.cwd() })
     const probe = await probeImpl(normalized.config, { env: process.env })
     log?.info?.(`local_gpu_probe ok=${probe.ok} source=${probe.source ?? 'none'}`)
@@ -138,12 +176,16 @@ export function createLocalGpuRoutes({
 
   return [
     {
-      name: 'local-gpu-loras', path: ROUTES.localGpuLoras.path, method: ROUTES.localGpuLoras.method,
+      name: 'local-gpu-loras',
+      path: ROUTES.localGpuLoras.path,
+      method: ROUTES.localGpuLoras.method,
       async handler(_req, res) {
         try {
           const cards = typeof loras?.listCards === 'function' ? loras.listCards() : []
           sendJson(res, 200, { ok: true, cards })
-        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+        } catch (error) {
+          sendError(res, 400, 'invalid_request', error.message)
+        }
       },
     },
     {
@@ -162,11 +204,15 @@ export function createLocalGpuRoutes({
           }
           const result = await loras.saveCard(body)
           sendJson(res, 200, { ok: true, ...result })
-        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+        } catch (error) {
+          sendError(res, 400, 'invalid_request', error.message)
+        }
       },
     },
     {
-      name: 'local-gpu-lora-import', path: ROUTES.localGpuLoraImport.path, method: 'POST',
+      name: 'local-gpu-lora-import',
+      path: ROUTES.localGpuLoraImport.path,
+      method: 'POST',
       async handler(req, res) {
         try {
           const body = await readJsonBody(req, { maxBytes: 16 * 1024, strictObject: true })
@@ -174,11 +220,15 @@ export function createLocalGpuRoutes({
           const lora = await loras.importFile({ ...body, ctx })
           const cards = typeof loras.listCards === 'function' ? loras.listCards() : []
           sendJson(res, 200, { ok: true, lora, cards })
-        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+        } catch (error) {
+          sendError(res, 400, 'invalid_request', error.message)
+        }
       },
     },
     {
-      name: 'local-gpu-lora-import-url', path: ROUTES.localGpuLoraImportUrl.path, method: ROUTES.localGpuLoraImportUrl.method,
+      name: 'local-gpu-lora-import-url',
+      path: ROUTES.localGpuLoraImportUrl.path,
+      method: ROUTES.localGpuLoraImportUrl.method,
       async handler(req, res) {
         try {
           const body = await readJsonBody(req, { maxBytes: 64 * 1024, strictObject: true })
@@ -189,35 +239,57 @@ export function createLocalGpuRoutes({
           const lora = await loras.importFromUrl({ ...body, ctx, hfToken })
           const cards = typeof loras.listCards === 'function' ? loras.listCards() : []
           sendJson(res, 200, { ok: true, lora, cards })
-        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+        } catch (error) {
+          sendError(res, 400, 'invalid_request', error.message)
+        }
       },
     },
     {
-      name: 'local-gpu-lora-download', path: ROUTES.localGpuLoraDownload.path, method: ROUTES.localGpuLoraDownload.method,
+      name: 'local-gpu-lora-download',
+      path: ROUTES.localGpuLoraDownload.path,
+      method: ROUTES.localGpuLoraDownload.method,
       handler(_req, res) {
-        const snap = typeof loras?.downloadSnapshot === 'function' ? loras.downloadSnapshot() : { downloads: [] }
+        const snap =
+          typeof loras?.downloadSnapshot === 'function'
+            ? loras.downloadSnapshot()
+            : { downloads: [] }
         sendJson(res, 200, { ok: true, ...snap })
       },
     },
     {
-      name: 'local-gpu-lora-download-cancel', path: ROUTES.localGpuLoraDownloadCancel.path, method: ROUTES.localGpuLoraDownloadCancel.method,
+      name: 'local-gpu-lora-download-cancel',
+      path: ROUTES.localGpuLoraDownloadCancel.path,
+      method: ROUTES.localGpuLoraDownloadCancel.method,
       async handler(req, res) {
         try {
-          const body = await readJsonBody(req, { maxBytes: 8 * 1024, strictObject: true }).catch(() => ({}))
-          const snap = typeof loras?.cancelDownload === 'function'
-            ? loras.cancelDownload(typeof body?.id === 'string' ? body.id : '')
-            : { downloads: [] }
+          const body = await readJsonBody(req, { maxBytes: 8 * 1024, strictObject: true }).catch(
+            () => ({}),
+          )
+          const snap =
+            typeof loras?.cancelDownload === 'function'
+              ? loras.cancelDownload(typeof body?.id === 'string' ? body.id : '')
+              : { downloads: [] }
           sendJson(res, 200, { ok: true, ...snap })
-        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+        } catch (error) {
+          sendError(res, 400, 'invalid_request', error.message)
+        }
       },
     },
     {
-      name: 'local-gpu-lora-inspect', path: ROUTES.localGpuLoraInspect.path, method: ROUTES.localGpuLoraInspect.method,
+      name: 'local-gpu-lora-inspect',
+      path: ROUTES.localGpuLoraInspect.path,
+      method: ROUTES.localGpuLoraInspect.method,
       async handler(req, res) {
         try {
           const body = await readJsonBody(req, { maxBytes: 16 * 1024, strictObject: true })
           const url = typeof body?.url === 'string' ? body.url.trim() : ''
-          if (!url) return sendError(res, 400, 'invalid_request', '请提供 Civitai、HuggingFace 或 ModelScope 链接')
+          if (!url)
+            return sendError(
+              res,
+              400,
+              'invalid_request',
+              '请提供 Civitai、HuggingFace 或 ModelScope 链接',
+            )
           const hfToken = typeof getHfToken === 'function' ? String(getHfToken() || '').trim() : ''
           const result = await inspectLoraUrlImpl(url, {
             declaredFamily: typeof body?.family === 'string' ? body.family : '',
@@ -228,7 +300,19 @@ export function createLocalGpuRoutes({
             log,
           })
           if (!result.ok) {
-            return sendError(res, 400, 'invalid_request', result.message || '无法解析该 LoRA 链接')
+            const errorCode =
+              result.reason === 'checkpoint'
+                ? 'lora_checkpoint'
+                : result.reason === 'not_lora'
+                  ? 'lora_wrong_type'
+                  : 'invalid_request'
+            if (
+              (result.reason === 'checkpoint' || result.reason === 'not_lora') &&
+              typeof loras?.removeCardsByUrl === 'function'
+            ) {
+              await loras.removeCardsByUrl(url).catch(() => {})
+            }
+            return sendError(res, 400, errorCode, result.message || '无法解析该 LoRA 链接')
           }
           let cards = null
           if (loras && typeof loras.saveCard === 'function' && body?.saveCard !== false) {
@@ -243,19 +327,28 @@ export function createLocalGpuRoutes({
                 family: result.card?.family || body?.family || '',
                 trigger: result.trigger || '',
                 weightRange: result.weightRange || null,
+                bytes: result.card?.bytes || null,
+                modelType: result.card?.modelType || '',
+                assetType: result.card?.assetType || '',
                 card: result.card || null,
               })
               cards = saved.cards
             } catch {}
           }
           sendJson(res, 200, { ok: true, inspected: result, ...(cards ? { cards } : {}) })
-        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+        } catch (error) {
+          sendError(res, 400, 'invalid_request', error.message)
+        }
       },
     },
     {
       name: 'lora-recipes',
       path: ROUTES.loraRecipes.path,
-      method: [ROUTES.loraRecipes.method, ROUTES.loraRecipeSave.method, ROUTES.loraRecipeDelete.method],
+      method: [
+        ROUTES.loraRecipes.method,
+        ROUTES.loraRecipeSave.method,
+        ROUTES.loraRecipeDelete.method,
+      ],
       async handler(req, res) {
         try {
           if (appConfig) await appConfig.whenReady()
@@ -270,8 +363,14 @@ export function createLocalGpuRoutes({
           }
           const removed = recipeStore.remove(body?.id)
           if (!removed.ok) return sendError(res, 400, 'invalid_request', removed.message)
-          return sendJson(res, 200, { ok: true, removed: removed.removed, recipes: removed.recipes })
-        } catch (error) { sendError(res, 400, 'invalid_request', error.message) }
+          return sendJson(res, 200, {
+            ok: true,
+            removed: removed.removed,
+            recipes: removed.recipes,
+          })
+        } catch (error) {
+          sendError(res, 400, 'invalid_request', error.message)
+        }
       },
     },
     {
@@ -300,7 +399,8 @@ export function createLocalGpuRoutes({
       path: ROUTES.localGpuModelDelete.path,
       method: ROUTES.localGpuModelDelete.method,
       async handler(req, res) {
-        if (!setup) return sendError(res, 404, 'invalid_request', '当前运行模式不支持管理本机 GPU 模型')
+        if (!setup)
+          return sendError(res, 404, 'invalid_request', '当前运行模式不支持管理本机 GPU 模型')
         let body
         try {
           body = await readJsonBody(req, { maxBytes: 1024, strictObject: true })
@@ -309,11 +409,17 @@ export function createLocalGpuRoutes({
         }
         if (appConfig) await appConfig.whenReady()
         const presetId = typeof body.presetId === 'string' ? body.presetId.trim().slice(0, 80) : ''
-        const variantId = typeof body.variantId === 'string' ? body.variantId.trim().slice(0, 80) : ''
+        const variantId =
+          typeof body.variantId === 'string' ? body.variantId.trim().slice(0, 80) : ''
         const result = await setup.removeModel(presetId, variantId)
         if (!result.ok) {
           const status = result.busy ? 409 : 400
-          return sendError(res, status, result.code || 'invalid_request', result.message || '删除本机模型失败')
+          return sendError(
+            res,
+            status,
+            result.code || 'invalid_request',
+            result.message || '删除本机模型失败',
+          )
         }
         const currentConfig = readLocalGpuConfig({ root: rootOf(), env: process.env })
         log?.info?.(`local_gpu_model_deleted key=${result.key} files=${result.removedFiles.length}`)
@@ -334,7 +440,12 @@ export function createLocalGpuRoutes({
         // 结构控制总闸关闭时，权重状态查询与准备入口一并停用，
         // 避免面板隐藏后仍有后台接口在拉取 / 下载 2.5 GB 权重。
         if (LIMITS.controlEnabled !== true) {
-          return sendError(res, 404, 'capability_missing', '结构控制（ControlNet）当前版本已暂时关闭')
+          return sendError(
+            res,
+            404,
+            'capability_missing',
+            '结构控制（ControlNet）当前版本已暂时关闭',
+          )
         }
         if (!setup || typeof setup.prepareControlNet !== 'function') {
           return sendError(res, 404, 'invalid_request', '当前运行模式不支持准备本机 ControlNet')
@@ -361,7 +472,12 @@ export function createLocalGpuRoutes({
           )
           sendJson(res, 200, { ok: true, controlNet: state })
         } catch (error) {
-          sendError(res, 503, 'local_model_prepare_failed', String(error?.message ?? error).slice(0, 900))
+          sendError(
+            res,
+            503,
+            'local_model_prepare_failed',
+            String(error?.message ?? error).slice(0, 900),
+          )
         }
       },
     },

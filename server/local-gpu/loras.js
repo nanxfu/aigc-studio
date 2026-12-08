@@ -3,10 +3,16 @@ import { createReadStream, readdirSync, readFileSync, statSync } from 'node:fs'
 import { copyFile, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
-import { STYLE_LORAS, normalizeLoraSpec } from '../../shared/game-styles.js'
-import { applyLoraCard, familiesCompatible, mergeLoraCard, readLoraHeader } from '../../shared/lora-card.js'
+import { normalizeLoraSpec, STYLE_LORAS } from '../../shared/game-styles.js'
+import {
+  applyLoraCard,
+  familiesCompatible,
+  isNonLoraAsset,
+  mergeLoraCard,
+  readLoraHeader,
+} from '../../shared/lora-card.js'
 import { httpStream } from '../net-stream.js'
-import { enrichLoraCardWithLlm, lookupLoraByHash } from './lora-reader.js'
+import { civitaiTypeMessage, enrichLoraCardWithLlm, lookupLoraByHash } from './lora-reader.js'
 
 const ALLOWED_DOWNLOAD_HOSTS = Object.freeze([
   'civitai.com',
@@ -19,7 +25,13 @@ function inferDownloadSource(rawUrl) {
   try {
     const host = new URL(String(rawUrl || '').trim()).hostname.toLowerCase()
     if (host === 'civitai.com' || host.endsWith('.civitai.com')) return 'civitai'
-    if (host === 'huggingface.co' || host.endsWith('.huggingface.co') || host === 'hf-mirror.com' || host.endsWith('.hf-mirror.com')) return 'huggingface'
+    if (
+      host === 'huggingface.co' ||
+      host.endsWith('.huggingface.co') ||
+      host === 'hf-mirror.com' ||
+      host.endsWith('.hf-mirror.com')
+    )
+      return 'huggingface'
     if (host === 'modelscope.cn' || host.endsWith('.modelscope.cn')) return 'modelscope'
   } catch {}
   return 'url'
@@ -47,7 +59,9 @@ function isAllowedDownloadUrl(raw) {
     const parsed = new URL(String(raw || '').trim())
     if (parsed.protocol !== 'https:') return false
     const host = parsed.hostname.toLowerCase()
-    return ALLOWED_DOWNLOAD_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))
+    return ALLOWED_DOWNLOAD_HOSTS.some(
+      (allowed) => host === allowed || host.endsWith(`.${allowed}`),
+    )
   } catch {
     return false
   }
@@ -59,10 +73,15 @@ function isAllowedDownloadUrl(raw) {
 export function localLoraFilename(lora) {
   if (lora?.source === 'local') return `${lora.assetId}.safetensors`
   if (lora?.source === 'url' && lora?.downloadUrl) {
-    const hash = createHash('sha256').update(String(lora.downloadUrl).trim()).digest('hex').slice(0, 16)
+    const hash = createHash('sha256')
+      .update(String(lora.downloadUrl).trim())
+      .digest('hex')
+      .slice(0, 16)
     return `url_${hash}.safetensors`
   }
-  const repo = String(lora?.repo || '').trim().replace(/[^A-Za-z0-9._-]+/g, '_')
+  const repo = String(lora?.repo || '')
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
   const weight = basename(String(lora?.weight || '').trim())
   return `${repo}__${weight}`
 }
@@ -71,7 +90,9 @@ export function localLoraFilename(lora) {
 export function localLoraUrl(lora) {
   if (lora?.source === 'url' && lora?.downloadUrl) return String(lora.downloadUrl).trim()
   const repo = String(lora?.repo || '').trim()
-  const weight = String(lora?.weight || '').trim().replace(/^\/+/, '')
+  const weight = String(lora?.weight || '')
+    .trim()
+    .replace(/^\/+/, '')
   return `https://huggingface.co/${repo}/resolve/main/${weight}`
 }
 
@@ -129,25 +150,26 @@ export async function ensureLocalLora(rawLora, options = {}) {
   return task
 }
 
-async function prepareLocalLora(lora, {
-  loraDir,
-  relativePath,
-  dest,
-  download = httpStream,
-  signal,
-  log,
-  hfToken = '',
-  store = null,
-}) {
+async function prepareLocalLora(
+  lora,
+  { loraDir, relativePath, dest, download = httpStream, signal, log, hfToken = '', store = null },
+) {
   const dir = loraDir
   if (lora.source === 'local') {
     const imported = store?.resolve(lora.assetId)
     if (!imported) throw new Error('本地 LoRA 资产不存在，请重新导入')
-    if (await fileSize(dest) === imported.bytes && await fileSha256(dest, signal) === lora.assetId) return { path: relativePath, absolutePath: dest, downloaded: false }
+    if (
+      (await fileSize(dest)) === imported.bytes &&
+      (await fileSha256(dest, signal)) === lora.assetId
+    )
+      return { path: relativePath, absolutePath: dest, downloaded: false }
     await mkdir(dir, { recursive: true })
     const part = `${dest}.part`
     await copyFile(imported.path, part)
-    if (await fileSha256(part, signal) !== lora.assetId) { await rm(part, { force: true }); throw new Error('本地 LoRA 文件校验失败，请重新导入') }
+    if ((await fileSha256(part, signal)) !== lora.assetId) {
+      await rm(part, { force: true })
+      throw new Error('本地 LoRA 文件校验失败，请重新导入')
+    }
     await rename(part, dest)
     return { path: relativePath, absolutePath: dest, downloaded: true }
   }
@@ -155,7 +177,10 @@ async function prepareLocalLora(lora, {
 
   const existingBytes = await fileSize(dest)
   if (existingBytes > 0) {
-    if (!checksum) return { path: relativePath, absolutePath: dest, downloaded: false }
+    if (!checksum) {
+      await assertSafetensorsLora(dest)
+      return { path: relativePath, absolutePath: dest, downloaded: false }
+    }
     if (existingBytes === checksum.bytes && (await fileSha256(dest, signal)) === checksum.sha256) {
       return { path: relativePath, absolutePath: dest, downloaded: false }
     }
@@ -167,16 +192,19 @@ async function prepareLocalLora(lora, {
   if (!checksum) await rm(partPath, { force: true })
   const url = localLoraUrl(lora)
   const target = lora.repo || lora.downloadUrl || lora.name || 'unknown'
-  log?.info?.(`local_gpu_lora_download source=${lora.source || 'hf'} target=${target} weight=${lora.weight} dest=${relativePath}`)
+  log?.info?.(
+    `local_gpu_lora_download source=${lora.source || 'hf'} target=${target} weight=${lora.weight} dest=${relativePath}`,
+  )
   // SDXL / Flux LoRA 常见体积 250MB–1.5GB，不能沿用 net-stream 通用 256MB 兜底上限。
   const maxBytes = checksum ? checksum.bytes : 2 * 1024 * 1024 * 1024
-  const tracker = typeof store?._trackDownload === 'function'
-    ? store._trackDownload({
-        name: inferDownloadName(lora.name || lora.weight, url),
-        source: inferDownloadSource(url),
-        cancellable: false,
-      })
-    : null
+  const tracker =
+    typeof store?._trackDownload === 'function'
+      ? store._trackDownload({
+          name: inferDownloadName(lora.name || lora.weight, url),
+          source: inferDownloadSource(url),
+          cancellable: false,
+        })
+      : null
   let receipt
   try {
     receipt = await download(null, url, {
@@ -208,9 +236,41 @@ async function prepareLocalLora(lora, {
     await rm(partPath, { force: true })
     throw new Error('LoRA 下载文件大小与回执不一致，已清理')
   }
+  if (!checksum) await assertSafetensorsLora(partPath)
   signal?.throwIfAborted?.()
   await rename(partPath, dest)
   return { path: relativePath, absolutePath: dest, downloaded: true }
+}
+
+async function assertSafetensorsLora(path) {
+  const info = await stat(path).catch(() => null)
+  if (!info?.isFile() || info.size < 16) throw new Error('下载文件不是有效的 safetensors LoRA')
+  const file = await open(path, 'r')
+  try {
+    const prefix = Buffer.alloc(8)
+    await file.read(prefix, 0, 8, 0)
+    const headerBytes = Number(prefix.readBigUInt64LE(0))
+    if (
+      !Number.isSafeInteger(headerBytes) ||
+      headerBytes < 2 ||
+      headerBytes > 16 * 1024 ** 2 ||
+      headerBytes + 8 >= info.size
+    ) {
+      throw new Error('下载文件不是有效的 safetensors LoRA')
+    }
+    const header = Buffer.alloc(headerBytes)
+    await file.read(header, 0, headerBytes, 8)
+    const card = readLoraHeader(header.toString('utf8'))
+    if (!card.ok && card.reason !== 'unknown_family') {
+      throw new Error(
+        card.reason === 'not_lora'
+          ? '下载内容是完整底座模型（Checkpoint），不是 LoRA'
+          : '下载文件头无法确认为 LoRA 权重',
+      )
+    }
+  } finally {
+    await file.close()
+  }
 }
 
 /** Imported files belong to the app, so moving the user's original file does not break history. */
@@ -249,7 +309,12 @@ export function createLocalLoraStore({
     } catch {}
   }
 
-  function _trackDownload({ name = 'LoRA', source = 'url', cancellable = false, controller = null } = {}) {
+  function _trackDownload({
+    name = 'LoRA',
+    source = 'url',
+    cancellable = false,
+    controller = null,
+  } = {}) {
     // 若有历史同名失败条目，先清理再开始新下载，避免界面重复堆积。
     for (const [oldId, existing] of downloads.entries()) {
       if (existing.phase === 'error' && existing.name === name) downloads.delete(oldId)
@@ -312,7 +377,9 @@ export function createLocalLoraStore({
   function cancelDownload(id = '') {
     const targetId = String(id || '').trim()
     const targets = targetId
-      ? (downloads.has(targetId) ? [downloads.get(targetId)] : [])
+      ? downloads.has(targetId)
+        ? [downloads.get(targetId)]
+        : []
       : [...downloads.values()]
     let changed = false
     for (const entry of targets) {
@@ -339,7 +406,9 @@ export function createLocalLoraStore({
       const path = join(dir(), `${id}.safetensors`)
       if (statSync(path).size !== saved.bytes) return null
       return { ...saved, path }
-    } catch { return null }
+    } catch {
+      return null
+    }
   }
   async function importFile({
     path,
@@ -351,27 +420,60 @@ export function createLocalLoraStore({
     ctx = null,
     locale = 'zh',
   }) {
-    if (!/\.safetensors$/i.test(path || '') || !['sdxl', 'flux2', 'zimage', 'chroma', 'wan', 'ltx'].includes(family)) throw new Error('请选择 .safetensors LoRA 并指定适用底座')
+    if (
+      !/\.safetensors$/i.test(path || '') ||
+      !['sdxl', 'flux2', 'zimage', 'chroma', 'wan', 'ltx'].includes(family)
+    )
+      throw new Error('请选择 .safetensors LoRA 并指定适用底座')
     const info = await stat(path)
-    if (!info.isFile() || info.size < 16 || info.size > 2 * 1024 ** 3) throw new Error('LoRA 文件必须在 16 字节至 2 GB 之间')
+    if (!info.isFile() || info.size < 16 || info.size > 2 * 1024 ** 3)
+      throw new Error('LoRA 文件必须在 16 字节至 2 GB 之间')
     const file = await open(path, 'r')
     let headerText = ''
     try {
       const prefix = Buffer.alloc(8)
       await file.read(prefix, 0, 8, 0)
       const headerBytes = Number(prefix.readBigUInt64LE())
-      if (!Number.isSafeInteger(headerBytes) || headerBytes < 2 || headerBytes > 16 * 1024 ** 2 || headerBytes + 8 >= info.size) throw new Error('无效的 safetensors 文件头')
+      if (
+        !Number.isSafeInteger(headerBytes) ||
+        headerBytes < 2 ||
+        headerBytes > 16 * 1024 ** 2 ||
+        headerBytes + 8 >= info.size
+      )
+        throw new Error('无效的 safetensors 文件头')
       const header = Buffer.alloc(headerBytes)
       await file.read(header, 0, headerBytes, 8)
       headerText = header.toString('utf8')
       const parsed = JSON.parse(headerText)
       const tensors = Object.entries(parsed).filter(([key]) => key !== '__metadata__')
-      if (!tensors.length || !tensors.some(([key]) => /lora|hada|lokr/i.test(key))) throw new Error('文件未包含可识别的 LoRA 张量')
+      if (!tensors.length) throw new Error('safetensors 文件没有权重张量')
+      const headerCard = readLoraHeader(parsed, {
+        fileName: basename(path),
+        declaredFamily: family,
+      })
+      if (!headerCard.ok && headerCard.reason !== 'unknown_family') {
+        if (headerCard.reason === 'not_lora') {
+          throw new Error(
+            '这个 safetensors 文件不包含 LoRA 张量，看起来是完整底座模型（Checkpoint），不能作为 LoRA 导入',
+          )
+        }
+        throw new Error('文件头无法确认为 LoRA 权重')
+      }
       for (const [, tensor] of tensors) {
         const offsets = tensor?.data_offsets
-        if (!Array.isArray(offsets) || offsets.length !== 2 || !offsets.every(Number.isSafeInteger) || offsets[0] < 0 || offsets[1] < offsets[0] || offsets[1] > info.size - headerBytes - 8) throw new Error('LoRA 张量偏移无效')
+        if (
+          !Array.isArray(offsets) ||
+          offsets.length !== 2 ||
+          !offsets.every(Number.isSafeInteger) ||
+          offsets[0] < 0 ||
+          offsets[1] < offsets[0] ||
+          offsets[1] > info.size - headerBytes - 8
+        )
+          throw new Error('LoRA 张量偏移无效')
       }
-    } finally { await file.close() }
+    } finally {
+      await file.close()
+    }
     // 读卡器第 1 层：头部信息直接生成能力卡（架构 / 维度 / 训练触发词 / 建议权重）。
     // 触发词原词写入，不做近义词改写；用户之后仍可手改。
     const layer1 = readLoraHeader(headerText, { fileName: basename(path), declaredFamily: family })
@@ -383,27 +485,42 @@ export function createLocalLoraStore({
     const dest = join(dir(), `${id}.safetensors`)
     const part = `${dest}.part`
     await copyFile(path, part)
-    if (await fileSha256(part) !== id) { await rm(part, { force: true }); throw new Error('导入期间文件发生变化，请重试') }
+    if ((await fileSha256(part)) !== id) {
+      await rm(part, { force: true })
+      throw new Error('导入期间文件发生变化，请重试')
+    }
     await rename(part, dest)
 
     // 读卡器第 2 层：SHA-256 哈希反查（仅在用户显式允许时外发，严守隐私红线）。
     const layer2 = allowRemoteLookup
-      ? await lookupByHash(id, { allowRemoteLookup: true }).catch(() => ({ ok: false, reason: 'network_error' }))
+      ? await lookupByHash(id, { allowRemoteLookup: true }).catch(() => ({
+          ok: false,
+          reason: 'network_error',
+        }))
       : null
+    if (layer2 && !layer2.ok && ['checkpoint', 'not_lora'].includes(layer2.reason)) {
+      await rm(dest, { force: true })
+      throw new Error(layer2.message || civitaiTypeMessage(layer2.reason, layer2.modelType))
+    }
 
     // 读卡器第 3 层：AI 语义读卡（有说明原文且已配置 LLM 时启用，未配置静默跳过绝不编造）。
-    const layer3 = allowLlm && layer2?.ok && layer2.description
-      ? await enrichWithLlm({
-          name: layer2.name || basename(path),
-          family: layer1.ok ? layer1.family : layer2.family || family,
-          triggers: layer2.triggers?.length ? layer2.triggers : layer1.triggers || [],
-          description: layer2.description,
-          ctx,
-          locale,
-        }).catch(() => ({ ok: false, reason: 'llm_error' }))
-      : null
+    const layer3 =
+      allowLlm && layer2?.ok && layer2.description
+        ? await enrichWithLlm({
+            name: layer2.name || basename(path),
+            family: layer1.ok ? layer1.family : layer2.family || family,
+            triggers: layer2.triggers?.length ? layer2.triggers : layer1.triggers || [],
+            description: layer2.description,
+            ctx,
+            locale,
+          }).catch(() => ({ ok: false, reason: 'llm_error' }))
+        : null
 
-    const card = mergeLoraCard(layer1.ok ? layer1 : null, layer2?.ok ? layer2 : null, layer3?.ok ? layer3 : null)
+    const card = mergeLoraCard(
+      layer1.ok ? layer1 : null,
+      layer2?.ok ? layer2 : null,
+      layer3?.ok ? layer3 : null,
+    )
     const inspected = applyLoraCard(
       {
         family,
@@ -458,7 +575,9 @@ export function createLocalLoraStore({
   function readRemoteCards() {
     try {
       const parsed = JSON.parse(readFileSync(cardsFile(), 'utf8'))
-      return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item === 'object' && item.cardId) : []
+      return Array.isArray(parsed)
+        ? parsed.filter((item) => item && typeof item === 'object' && item.cardId)
+        : []
     } catch {
       return []
     }
@@ -497,49 +616,85 @@ export function createLocalLoraStore({
     } catch {}
 
     const remoteCards = readRemoteCards().filter((item) => {
+      if (isNonLoraAsset(item)) return false
       if (item.assetId && localAssetIds.has(item.assetId)) return false
       if (item.url && localSourceUrls.has(String(item.url))) return false
       if (item.card?.sourceUrl && localSourceUrls.has(String(item.card.sourceUrl))) return false
       return true
     })
 
-    return [...localCards, ...remoteCards].sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
+    return [...localCards, ...remoteCards].sort(
+      (a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0),
+    )
   }
 
   async function saveCard(raw) {
     if (!raw || typeof raw !== 'object') throw new Error('无效的 LoRA 卡片数据')
+    if (
+      isNonLoraAsset(raw) ||
+      ['checkpoint', 'not_lora', 'unknown_model_type'].includes(raw.card?.reason)
+    ) {
+      throw new Error(
+        civitaiTypeMessage(raw.card?.reason || 'not_lora', raw.modelType || raw.card?.modelType),
+      )
+    }
     const url = typeof raw.url === 'string' ? raw.url.trim() : ''
     const repo = typeof raw.repo === 'string' ? raw.repo.trim() : ''
     const weight = typeof raw.weight === 'string' ? raw.weight.trim() : ''
     const downloadUrl = typeof raw.downloadUrl === 'string' ? raw.downloadUrl.trim() : ''
-    const provider = typeof raw.provider === 'string' ? raw.provider.trim() : (repo ? 'huggingface' : '')
+    const provider =
+      typeof raw.provider === 'string' ? raw.provider.trim() : repo ? 'huggingface' : ''
     const seedKey = url || (repo && weight ? `${repo}/${weight}` : downloadUrl)
     if (!seedKey) throw new Error('LoRA 卡片缺少来源链接或仓库信息')
-    const cardId = typeof raw.cardId === 'string' && raw.cardId.trim()
-      ? raw.cardId.trim()
-      : `remote:${createHash('sha256').update(seedKey).digest('hex').slice(0, 16)}`
+    const cardId =
+      typeof raw.cardId === 'string' && raw.cardId.trim()
+        ? raw.cardId.trim()
+        : `remote:${createHash('sha256').update(seedKey).digest('hex').slice(0, 16)}`
     const entry = {
       cardId,
       id: 'custom',
-      source: repo && weight ? 'hf' : (downloadUrl ? 'url' : (provider || 'civitai')),
+      source: repo && weight ? 'hf' : downloadUrl ? 'url' : provider || 'civitai',
       provider: provider || (repo ? 'huggingface' : 'civitai'),
       name: String(raw.name || raw.card?.name || weight || repo || 'Custom LoRA').slice(0, 160),
       url,
       repo,
       weight,
       downloadUrl,
-      family: String(raw.family || raw.card?.family || '').trim().toLowerCase(),
-      trigger: String(raw.trigger || '').trim().slice(0, 120),
+      ...(Number.isFinite(Number(raw.bytes)) && Number(raw.bytes) > 0
+        ? { bytes: Number(raw.bytes) }
+        : {}),
+      ...(raw.assetType ? { assetType: String(raw.assetType).slice(0, 32) } : {}),
+      ...(raw.modelType ? { modelType: String(raw.modelType).slice(0, 60) } : {}),
+      family: String(raw.family || raw.card?.family || '')
+        .trim()
+        .toLowerCase(),
+      trigger: String(raw.trigger || '')
+        .trim()
+        .slice(0, 120),
       scale: Number.isFinite(Number(raw.scale)) ? Number(raw.scale) : undefined,
       ...(raw.weightRange ? { weightRange: raw.weightRange } : {}),
       ...(raw.card && typeof raw.card === 'object' ? { card: raw.card } : {}),
       ready: Boolean((repo && weight) || isAllowedDownloadUrl(downloadUrl)),
       updatedAt: Date.now(),
     }
-    const existing = readRemoteCards().filter((item) => item.cardId !== cardId)
+    const existing = readRemoteCards().filter(
+      (item) => item.cardId !== cardId && (!url || item.url !== url),
+    )
     const next = [entry, ...existing].slice(0, 120)
     await writeRemoteCards(next)
     return { card: entry, cards: listCards() }
+  }
+
+  async function removeCardsByUrl(url = '') {
+    const targetUrl = String(url || '').trim()
+    if (!targetUrl) return { removed: 0, cards: listCards() }
+    const existing = readRemoteCards()
+    const next = existing.filter(
+      (item) => item.url !== targetUrl && item.card?.sourceUrl !== targetUrl,
+    )
+    const removed = existing.length - next.length
+    if (removed > 0) await writeRemoteCards(next)
+    return { removed, cards: listCards() }
   }
 
   async function deleteCard(cardId) {
@@ -568,6 +723,8 @@ export function createLocalLoraStore({
     card: existingCard = null,
     trigger = '',
     weightRange = null,
+    bytes = null,
+    modelType = '',
     allowRemoteLookup = false,
     allowLlm = true,
     ctx = null,
@@ -581,7 +738,10 @@ export function createLocalLoraStore({
       throw new Error('仅支持从 Civitai、HuggingFace 或 ModelScope 的 HTTPS 链接下载 LoRA')
     }
     await mkdir(dir(), { recursive: true })
-    const tempFile = join(dir(), `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.safetensors`)
+    const tempFile = join(
+      dir(),
+      `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.safetensors`,
+    )
     const controller = new AbortController()
     const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
     const tracker = _trackDownload({
@@ -598,6 +758,7 @@ export function createLocalLoraStore({
           ? { headers: { Authorization: `Bearer ${hfToken}` } }
           : {}),
         timeoutMs: 30 * 60 * 1000,
+        maxBytes: 2 * 1024 * 1024 * 1024,
         onProgress: (bytes, total) => tracker.setProgress(bytes, total),
         signal: combinedSignal,
       })
@@ -605,8 +766,49 @@ export function createLocalLoraStore({
         throw new Error('LoRA 下载为空文件，请确认链接有效或需要站点授权')
       }
       tracker.setPhase('verifying')
-      const detectedFamily = String(family || existingCard?.family || '').trim().toLowerCase()
-      const targetFamily = ['sdxl', 'flux2', 'zimage', 'chroma', 'wan', 'ltx'].includes(detectedFamily)
+      const downloadedBytes = await fileSize(tempFile)
+      const expectedBytes = Number(bytes)
+      // Civitai sizeKB 为浮点 KB（通常保留 2 位小数），允许合理舍入误差，避免误杀合法 LoRA 下载。
+      const byteTolerance = Math.max(4096, Math.round(expectedBytes * 0.002))
+      if (
+        Number.isFinite(expectedBytes) &&
+        expectedBytes > 0 &&
+        Math.abs(downloadedBytes - expectedBytes) > byteTolerance
+      ) {
+        throw new Error('下载文件大小与 Civitai LoRA 版本记录不一致，请重新读取卡片')
+      }
+      const file = await open(tempFile, 'r')
+      try {
+        const prefix = Buffer.alloc(8)
+        await file.read(prefix, 0, 8, 0)
+        const headerBytes = Number(prefix.readBigUInt64LE(0))
+        if (
+          !Number.isSafeInteger(headerBytes) ||
+          headerBytes < 2 ||
+          headerBytes > 16 * 1024 ** 2 ||
+          headerBytes + 8 >= downloadedBytes
+        ) {
+          throw new Error('下载文件不是有效的 safetensors LoRA')
+        }
+        const header = Buffer.alloc(headerBytes)
+        await file.read(header, 0, headerBytes, 8)
+        const detected = readLoraHeader(header.toString('utf8'), { declaredFamily: family })
+        if (!detected.ok && detected.reason !== 'unknown_family') {
+          throw new Error(
+            detected.reason === 'not_lora'
+              ? '下载文件包含完整底座模型（Checkpoint），不是 LoRA，已取消导入'
+              : '下载文件头无法确认为 LoRA 权重，已取消导入',
+          )
+        }
+      } finally {
+        await file.close()
+      }
+      const detectedFamily = String(family || existingCard?.family || '')
+        .trim()
+        .toLowerCase()
+      const targetFamily = ['sdxl', 'flux2', 'zimage', 'chroma', 'wan', 'ltx'].includes(
+        detectedFamily,
+      )
         ? detectedFamily
         : 'sdxl'
       const descriptor = await importFile({
@@ -619,17 +821,30 @@ export function createLocalLoraStore({
         ctx,
         locale,
       })
-      const mergedCard = existingCard && typeof existingCard === 'object'
-        ? mergeLoraCard(descriptor.card?.ok ? descriptor.card : null, existingCard, null)
-        : descriptor.card
+      const mergedCard =
+        existingCard && typeof existingCard === 'object'
+          ? mergeLoraCard(descriptor.card?.ok ? descriptor.card : null, existingCard, null)
+          : descriptor.card
       const enriched = {
         ...descriptor,
         name: String(name || existingCard?.name || descriptor.name || '').slice(0, 160),
         family: (mergedCard?.ok && mergedCard.family) || descriptor.family,
-        trigger: trigger || descriptor.trigger || mergedCard?.requiredTriggers?.[0] || mergedCard?.triggers?.[0] || '',
-        ...(weightRange || mergedCard?.weightRange ? { weightRange: weightRange || mergedCard?.weightRange } : {}),
+        trigger:
+          trigger ||
+          descriptor.trigger ||
+          mergedCard?.requiredTriggers?.[0] ||
+          mergedCard?.triggers?.[0] ||
+          '',
+        ...(weightRange || mergedCard?.weightRange
+          ? { weightRange: weightRange || mergedCard?.weightRange }
+          : {}),
         ...(url ? { sourceUrl: url } : {}),
-        card: mergedCard?.ok ? { ...mergedCard, ...(url ? { sourceUrl: url } : {}) } : descriptor.card,
+        card: mergedCard?.ok
+          ? { ...mergedCard, ...(url ? { sourceUrl: url } : {}) }
+          : descriptor.card,
+        // 必须保留 descriptor.bytes（落盘文件的真实字节数），否则 resolve(id) 大小校验会失配。
+        ...(modelType ? { modelType: String(modelType) } : {}),
+        assetType: 'lora',
         updatedAt: Date.now(),
       }
       await writeFile(join(dir(), `${descriptor.assetId}.json`), JSON.stringify(enriched), 'utf8')
@@ -659,6 +874,7 @@ export function createLocalLoraStore({
     importFromUrl,
     listCards,
     saveCard,
+    removeCardsByUrl,
     deleteCard,
     downloadSnapshot,
     cancelDownload,

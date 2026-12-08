@@ -587,6 +587,12 @@ export function LoraPickerModal({
                     </div>
                   ) : null}
 
+                  {inspectState.message ? (
+                    <p className="ofs-hint ofs-style-warn" role="status">
+                      {inspectState.message}
+                    </p>
+                  ) : null}
+
                   {filteredCards.length > 0 ? (
                     <div className="ofs-lora-gallery-grid">
                       {filteredCards.map((cardEntry) => {
@@ -632,6 +638,7 @@ export function LoraPickerModal({
                               type="button"
                               className="ofs-lora-lib-card-hit"
                               title={`${cardEntry.name}${cardFamilyText ? ` · ${cardFamilyText}` : ''} · ${statusLabel}`}
+                              disabled={inspectState.busy}
                               onClick={() => onApplyCard(cardEntry)}
                             >
                               <div className="ofs-lora-visual-media">
@@ -983,6 +990,7 @@ export function LoraPickerModal({
                             key={cardEntry.cardId}
                             type="button"
                             className="ofs-lora-index-row is-clickable"
+                            disabled={inspectState.busy}
                             onClick={() => onApplyCard(cardEntry)}
                           >
                             <div className="ofs-lora-mini-thumb">
@@ -1172,26 +1180,28 @@ export function LoraPickerModal({
             {styleLora && !compatibility.ok && compatibility.reason !== 'incomplete' ? (
               <div className="ofs-style-conflict" role="status">
                 <p className="ofs-style-warn">
-                  {compatibility.reason === 'family'
-                    ? formatText(t('studio.style.conflict.family'), {
-                        expected:
-                          loraFamilyLabel(compatibility.expectedFamily) ||
-                          compatibility.expectedFamily ||
-                          '—',
-                        actual:
-                          loraFamilyLabel(compatibility.actualFamily) ||
-                          compatibility.actualFamily ||
-                          '—',
-                      })
-                    : compatibility.reason === 'provider'
-                      ? t('studio.style.conflict.provider')
-                      : compatibility.reason === 'local'
-                        ? t('studio.style.conflict.local')
-                        : compatibility.reason === 'needs_download'
-                          ? t('studio.style.conflict.needsDownload')
-                          : compatibility.reason === 'mode'
-                            ? t('studio.style.conflict.mode')
-                            : t('studio.style.incompatible')}
+                  {compatibility.reason === 'asset_type'
+                    ? t('studio.style.checkpointCardHint')
+                    : compatibility.reason === 'family'
+                      ? formatText(t('studio.style.conflict.family'), {
+                          expected:
+                            loraFamilyLabel(compatibility.expectedFamily) ||
+                            compatibility.expectedFamily ||
+                            '—',
+                          actual:
+                            loraFamilyLabel(compatibility.actualFamily) ||
+                            compatibility.actualFamily ||
+                            '—',
+                        })
+                      : compatibility.reason === 'provider'
+                        ? t('studio.style.conflict.provider')
+                        : compatibility.reason === 'local'
+                          ? t('studio.style.conflict.local')
+                          : compatibility.reason === 'needs_download'
+                            ? t('studio.style.conflict.needsDownload')
+                            : compatibility.reason === 'mode'
+                              ? t('studio.style.conflict.mode')
+                              : t('studio.style.incompatible')}
                 </p>
                 <div className="ofs-lora-conflict-actions">
                   {compatibility.reason === 'needs_download' && styleLora.downloadUrl ? (

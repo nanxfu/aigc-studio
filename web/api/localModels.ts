@@ -121,7 +121,15 @@ export async function inspectLoraUrl(spec: {
         inspected: result.data?.inspected,
         cards: Array.isArray(result.data?.cards) ? result.data.cards : null,
       }
-    : failureOf(result)
+    : {
+        ...failureOf(result),
+        reason:
+          result.code === 'lora_checkpoint'
+            ? 'checkpoint'
+            : result.code === 'lora_wrong_type'
+              ? 'not_lora'
+              : undefined,
+      }
 }
 
 export async function fetchLoraRecipes() {
@@ -255,9 +263,7 @@ export async function fetchLocalHardware({ refresh = false }: { refresh?: boolea
   const result = await request(path, { method: 'GET' })
   if (!result.ok) return failureOf(result)
   const hardware =
-    result.data?.hardware && typeof result.data.hardware === 'object'
-      ? result.data.hardware
-      : null
+    result.data?.hardware && typeof result.data.hardware === 'object' ? result.data.hardware : null
   return { ok: true as const, hardware }
 }
 

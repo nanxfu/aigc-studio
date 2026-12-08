@@ -24,6 +24,46 @@ function text(value, limit) {
   return typeof value === 'string' ? value.trim().slice(0, limit) : ''
 }
 
+const LORA_MODEL_TYPE_RE = /^(lora|locon|dora)$/i
+
+/**
+ * 判断一条卡片或 LoRA 规格是否明确属于非 LoRA 资产（Checkpoint / VAE / Embedding 等）。
+ * LoRA 卡片库只收纳合法 LoRA；明确非 LoRA 的条目禁止入库也禁止加载。
+ */
+export function isNonLoraAsset(entry) {
+  if (!entry || typeof entry !== 'object') return false
+  const card = entry.card && typeof entry.card === 'object' ? entry.card : null
+  const assetType = text(entry.assetType || card?.assetType, 32).toLowerCase()
+  const reason = text(entry.invalidReason || card?.reason, 32).toLowerCase()
+  const modelType = text(entry.modelType || card?.modelType, 60)
+
+  if (
+    assetType === 'checkpoint' ||
+    assetType === 'base_model' ||
+    assetType === 'not_lora' ||
+    reason === 'checkpoint' ||
+    reason === 'not_lora'
+  ) {
+    return true
+  }
+  return Boolean(modelType && !LORA_MODEL_TYPE_RE.test(modelType))
+}
+
+/**
+ * 历史遗留的 Civitai 卡片（保存时未记录 assetType / modelType）在首次点击时需回源确认一次；
+ * 确认是 LoRA 则原地补齐字段，若不是 LoRA 则直接从仓库移除。
+ */
+export function isLegacyUnverifiedCivitaiCard(entry) {
+  if (!entry || typeof entry !== 'object' || entry.source === 'local') return false
+  if (isNonLoraAsset(entry)) return false
+  const card = entry.card && typeof entry.card === 'object' ? entry.card : null
+  const assetType = text(entry.assetType || card?.assetType, 32).toLowerCase()
+  const modelType = text(entry.modelType || card?.modelType, 60)
+  if (assetType === 'lora' || (modelType && LORA_MODEL_TYPE_RE.test(modelType))) return false
+  const provider = text(entry.provider || card?.provider, 32).toLowerCase()
+  return provider === 'civitai'
+}
+
 /** 从 tensor key 前缀统计各架构的证据强度。 */
 function familyEvidence(tensorKeys) {
   const hits = { sdxl: 0, flux2: 0, zimage: 0, chroma: 0, wan: 0, ltx: 0 }
@@ -99,10 +139,17 @@ export function readLoraHeader(rawHeader, options = {}) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, reason: 'invalid_header' }
   }
-  const meta = parsed.__metadata__ && typeof parsed.__metadata__ === 'object' ? parsed.__metadata__ : {}
+  const meta =
+    parsed.__metadata__ && typeof parsed.__metadata__ === 'object' ? parsed.__metadata__ : {}
   const tensorKeys = Object.keys(parsed).filter((key) => key !== '__metadata__')
   if (tensorKeys.length === 0) return { ok: false, reason: 'no_tensors' }
-  if (!tensorKeys.some((key) => /lora|hada|lokr|dora/i.test(key))) {
+  if (
+    !tensorKeys.some((key) =>
+      /(?:lora_(?:up|down|a|b)|lora(?:_linear_layer)?\.(?:up|down)|hada_w\d+_[ab]|lokr_w\d|lora_a|lora_b)(?:\.|$)/i.test(
+        key,
+      ),
+    )
+  ) {
     return { ok: false, reason: 'not_lora' }
   }
 
@@ -129,6 +176,7 @@ export function readLoraHeader(rawHeader, options = {}) {
 
   return {
     ok: true,
+    assetType: 'lora',
     family,
     familyEvidence: evidence,
     name: text(options.fileName, 160),
@@ -169,7 +217,10 @@ export function loraWarnings(spec, preset, scale) {
   const specFamily = text(spec?.family, 24).toLowerCase()
   const presetFamily = text(preset?.family, 24).toLowerCase()
   if (specFamily && presetFamily && !familiesCompatible(specFamily, presetFamily)) {
-    warnings.push({ id: 'lora.family_mismatch', message: `LoRA 适用 ${specFamily}，当前模型是 ${presetFamily}` })
+    warnings.push({
+      id: 'lora.family_mismatch',
+      message: `LoRA 适用 ${specFamily}，当前模型是 ${presetFamily}`,
+    })
   }
   const range = spec?.weightRange
   const value = Number(scale)
@@ -289,7 +340,9 @@ export function parseLoraUrl(rawUrl) {
   }
 
   if (host === 'huggingface.co' || host === 'hf-mirror.com') {
-    const fileMatch = pathname.match(/^\/([^/]+\/[^/]+)\/(blob|resolve)\/([^/]+)\/(.+\.safetensors)$/i)
+    const fileMatch = pathname.match(
+      /^\/([^/]+\/[^/]+)\/(blob|resolve)\/([^/]+)\/(.+\.safetensors)$/i,
+    )
     if (fileMatch) {
       const [, repo, , revision, weight] = fileMatch
       return {
@@ -318,7 +371,9 @@ export function parseLoraUrl(rawUrl) {
   }
 
   if (host === 'modelscope.cn') {
-    const msFile = pathname.match(/^\/models\/([^/]+\/[^/]+)\/(?:file\/view|resolve)\/([^/]+)\/(.+\.safetensors)$/i)
+    const msFile = pathname.match(
+      /^\/models\/([^/]+\/[^/]+)\/(?:file\/view|resolve)\/([^/]+)\/(.+\.safetensors)$/i,
+    )
     if (msFile) {
       const [, repo, revision, weight] = msFile
       return {
@@ -359,14 +414,27 @@ export function civitaiVersionToCard(versionPayload, modelPayload = null) {
   if (!versionPayload || typeof versionPayload !== 'object') {
     return { ok: false, reason: 'empty_payload' }
   }
+  const modelInfo = modelPayload || versionPayload.model || {}
+  const modelType = text(modelInfo.type || versionPayload.model?.type, 60)
+  if (!modelType) return { ok: false, reason: 'unknown_model_type' }
+  if (!/^(lora|locon|dora)$/i.test(modelType)) {
+    return {
+      ok: false,
+      reason: modelType.toLowerCase() === 'checkpoint' ? 'checkpoint' : 'not_lora',
+      modelType,
+    }
+  }
   const files = Array.isArray(versionPayload.files) ? versionPayload.files : []
-  const primaryFile =
-    files.find((item) => item && item.primary && /\.safetensors$/i.test(String(item.name || ''))) ||
-    files.find((item) => item && /\.safetensors$/i.test(String(item.name || ''))) ||
-    files[0] ||
-    null
+  const weights = files.filter(
+    (item) =>
+      (!item?.type || item.type === 'Model') && /\.safetensors$/i.test(String(item?.name || '')),
+  )
+  const primaryFile = weights.find((item) => item.primary) || weights[0]
+  if (!primaryFile) return { ok: false, reason: 'no_lora_weights' }
 
-  const rawTrainedWords = Array.isArray(versionPayload.trainedWords) ? versionPayload.trainedWords : []
+  const rawTrainedWords = Array.isArray(versionPayload.trainedWords)
+    ? versionPayload.trainedWords
+    : []
   const splitWords = []
   for (const entry of rawTrainedWords) {
     if (typeof entry !== 'string') continue
@@ -377,7 +445,6 @@ export function civitaiVersionToCard(versionPayload, modelPayload = null) {
   }
   const triggers = dedupeExactTerms([splitWords], MAX_TRIGGERS)
 
-  const modelInfo = modelPayload && typeof modelPayload === 'object' ? modelPayload : versionPayload.model || {}
   const modelId = String(versionPayload.modelId ?? modelInfo.id ?? '').trim()
   const versionId = String(versionPayload.id ?? '').trim()
   const modelName = text(modelInfo.name, 120)
@@ -396,14 +463,18 @@ export function civitaiVersionToCard(versionPayload, modelPayload = null) {
   const images = Array.isArray(versionPayload.images) ? versionPayload.images : []
   const preview = images.find((img) => img && typeof img.url === 'string' && img.url.trim())
   const sha256 = text(primaryFile?.hashes?.SHA256, 64).toLowerCase()
+  const bytes = Math.round(Number(primaryFile.sizeKB) * 1024)
 
   return {
     ok: true,
+    assetType: 'lora',
+    ...(Number.isSafeInteger(bytes) && bytes > 0 ? { bytes } : {}),
     layer: 'hash_lookup',
     provider: 'civitai',
     modelId,
     versionId,
     name: displayName,
+    modelType,
     fileName: text(primaryFile?.name, 160),
     family,
     baseModel,
@@ -442,11 +513,19 @@ function validWeightRange(range) {
  * 防止 LLM 改写近义词或凭空编造触发词。
  */
 export function mergeLoraCard(layer1 = null, layer2 = null, layer3 = null) {
+  const invalidLayer = [layer1, layer2].find(
+    (layer) => layer && ['checkpoint', 'not_lora', 'unknown_model_type'].includes(layer.reason),
+  )
+  if (invalidLayer) return { ...invalidLayer, layers: [] }
   const hasL1 = Boolean(layer1 && layer1.ok)
   const hasL2 = Boolean(layer2 && layer2.ok)
   const hasL3 = Boolean(layer3 && layer3.ok)
   if (!hasL1 && !hasL2 && !hasL3) {
-    return { ok: false, reason: layer1?.reason || layer2?.reason || layer3?.reason || 'empty_card', layers: [] }
+    return {
+      ok: false,
+      reason: layer1?.reason || layer2?.reason || layer3?.reason || 'empty_card',
+      layers: [],
+    }
   }
 
   const layers = []
@@ -483,14 +562,19 @@ export function mergeLoraCard(layer1 = null, layer2 = null, layer3 = null) {
       )
     : []
 
-  const triggers = dedupeExactTerms([verifiedRequired, baseTriggers, verifiedOptional], MAX_TRIGGERS)
-  const weightRange =
-    (hasL3 && validWeightRange(layer3.weightRange)) ||
-    (hasL1 && validWeightRange(layer1.weightRange)) ||
-    { ...DEFAULT_WEIGHT_RANGE }
+  const triggers = dedupeExactTerms(
+    [verifiedRequired, baseTriggers, verifiedOptional],
+    MAX_TRIGGERS,
+  )
+  const weightRange = (hasL3 && validWeightRange(layer3.weightRange)) ||
+    (hasL1 && validWeightRange(layer1.weightRange)) || { ...DEFAULT_WEIGHT_RANGE }
 
   return {
     ok: true,
+    ...((hasL1 && layer1.assetType === 'lora') || (hasL2 && layer2.assetType === 'lora')
+      ? { assetType: 'lora' }
+      : {}),
+    ...(hasL2 && layer2.bytes ? { bytes: layer2.bytes } : {}),
     layers,
     family,
     name: (hasL2 && layer2.name) || (hasL1 && layer1.name) || '',
@@ -509,6 +593,7 @@ export function mergeLoraCard(layer1 = null, layer2 = null, layer3 = null) {
     previewUrl: hasL2 ? text(layer2.previewUrl, 512) : '',
     sourceUrl: hasL2 ? text(layer2.sourceUrl, 512) : '',
     provider: hasL2 ? text(layer2.provider, 32) : '',
+    modelType: hasL2 ? text(layer2.modelType, 60) : '',
     trainedTags: hasL1 ? (layer1.trainedTags ?? 0) : 0,
     tensorCount: hasL1 ? (layer1.tensorCount ?? 0) : 0,
   }
@@ -537,12 +622,15 @@ export function styleLoraToActiveLoras(styleLora) {
   const weightRange = validWeightRange(styleLora.weightRange) || validWeightRange(card?.weightRange)
   const conflicts = card && Array.isArray(card.conflicts) ? card.conflicts : []
   const strongTags = card && Array.isArray(card.strongTags) ? card.strongTags : []
-  const allTriggers = dedupeExactTerms([
-    styleLora.trigger ? [styleLora.trigger] : [],
-    card?.requiredTriggers,
-    card?.triggers,
-    strongTags,
-  ], MAX_TRIGGERS)
+  const allTriggers = dedupeExactTerms(
+    [
+      styleLora.trigger ? [styleLora.trigger] : [],
+      card?.requiredTriggers,
+      card?.triggers,
+      strongTags,
+    ],
+    MAX_TRIGGERS,
+  )
   const weight = Number(styleLora.scale)
   const name = text(styleLora.name || card?.name || styleLora.id, 120) || 'LoRA'
 

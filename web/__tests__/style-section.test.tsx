@@ -136,6 +136,41 @@ describe('custom LoRA editor', () => {
     )
   })
 
+  it('removes a legacy Civitai card from the library when recheck reveals it is a checkpoint', async () => {
+    const user = userEvent.setup()
+    const legacyCard = {
+      cardId: 'remote:legacy',
+      provider: 'civitai',
+      source: 'url',
+      url: 'https://civitai.com/models/964011/homosimile-xl-pony-illustrious-noobai',
+      downloadUrl: 'https://civitai.com/api/download/models/3016374',
+      name: 'HomoSimile XL',
+      family: 'sdxl',
+      ready: true,
+      card: { ok: true },
+    }
+    api.fetchLocalLoraCards.mockResolvedValue({ ok: true, cards: [legacyCard] })
+    const patchForm = renderCustomLora()
+    const completion = deferredInspection()
+    api.inspectLoraUrl.mockReturnValue(completion.promise)
+    await openPicker(user)
+    await waitFor(() => expect(api.fetchLocalLoraCards).toHaveBeenCalled())
+    await user.click(screen.getByRole('tab', { name: /My Cards/i }))
+    const card = await screen.findByRole('button', { name: /HomoSimile XL/i })
+    await user.click(card)
+    expect(api.inspectLoraUrl).toHaveBeenCalledTimes(1)
+    completion.resolve({
+      ok: false,
+      reason: 'checkpoint',
+      message: 'This is a base checkpoint, not a LoRA.',
+    })
+    await screen.findByText('This is a base checkpoint, not a LoRA.')
+    expect(screen.queryByRole('button', { name: /HomoSimile XL/i })).not.toBeInTheDocument()
+    expect(patchForm).not.toHaveBeenCalledWith(
+      expect.objectContaining({ styleLora: expect.anything() }),
+    )
+  })
+
   it('toggles multiple training triggers interactively without clobbering existing ones', async () => {
     const user = userEvent.setup()
     renderCustomLora({
@@ -203,3 +238,11 @@ describe('custom LoRA editor', () => {
     expect(panel?.contains(dialog)).toBe(false)
   })
 })
+
+function deferredInspection() {
+  let resolve!: (value: unknown) => void
+  const promise = new Promise<unknown>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}

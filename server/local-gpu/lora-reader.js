@@ -34,7 +34,10 @@ function timeoutSignal(ms) {
   return undefined
 }
 
-async function fetchJson(url, { fetchImpl = fetch, headers = {}, timeoutMs = DEFAULT_HTTP_TIMEOUT_MS } = {}) {
+async function fetchJson(
+  url,
+  { fetchImpl = fetch, headers = {}, timeoutMs = DEFAULT_HTTP_TIMEOUT_MS } = {},
+) {
   const response = await fetchImpl(url, {
     method: 'GET',
     headers: { Accept: 'application/json', ...headers },
@@ -43,7 +46,8 @@ async function fetchJson(url, { fetchImpl = fetch, headers = {}, timeoutMs = DEF
   if (response.status === 404) return { ok: false, status: 404, reason: 'not_found' }
   if (!response.ok) return { ok: false, status: response.status, reason: `http_${response.status}` }
   const data = await response.json().catch(() => null)
-  if (!data || typeof data !== 'object') return { ok: false, status: response.status, reason: 'invalid_json' }
+  if (!data || typeof data !== 'object')
+    return { ok: false, status: response.status, reason: 'invalid_json' }
   return { ok: true, status: response.status, data }
 }
 
@@ -57,22 +61,51 @@ export async function lookupLoraByHash(sha256, options = {}) {
   if (options.allowRemoteLookup === false) {
     return { ok: false, skipped: true, reason: 'privacy_disabled' }
   }
-  const normalized = String(sha256 || '').trim().toLowerCase()
+  const normalized = String(sha256 || '')
+    .trim()
+    .toLowerCase()
   if (!/^[a-f0-9]{64}$/.test(normalized)) {
     return { ok: false, skipped: true, reason: 'invalid_hash' }
   }
   const logger = options.log ?? log
   try {
-    const res = await fetchJson(`${CIVITAI_API_BASE}/model-versions/by-hash/${normalized.toUpperCase()}`, {
-      fetchImpl: options.fetchImpl ?? fetch,
-      timeoutMs: options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
-    })
+    const res = await fetchJson(
+      `${CIVITAI_API_BASE}/model-versions/by-hash/${normalized.toUpperCase()}`,
+      {
+        fetchImpl: options.fetchImpl ?? fetch,
+        timeoutMs: options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
+      },
+    )
     if (!res.ok) return { ok: false, reason: res.reason }
-    return civitaiVersionToCard(res.data)
+    let card = civitaiVersionToCard(res.data)
+    if (!card.ok && card.reason === 'unknown_model_type' && res.data.modelId) {
+      const modelRes = await fetchJson(`${CIVITAI_API_BASE}/models/${res.data.modelId}`, {
+        fetchImpl: options.fetchImpl ?? fetch,
+        timeoutMs: options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
+      })
+      if (modelRes.ok) card = civitaiVersionToCard(res.data, modelRes.data)
+    }
+    return card.ok ? card : { ...card, message: civitaiTypeMessage(card.reason, card.modelType) }
   } catch (error) {
     logger?.warn?.(`lora_hash_lookup_failed detail=${String(error?.message || error)}`)
     return { ok: false, reason: 'network_error' }
   }
+}
+
+export function civitaiTypeMessage(reason, modelType = '') {
+  if (reason === 'checkpoint' || /^checkpoint$/i.test(String(modelType || ''))) {
+    return '这是完整底座模型（Checkpoint），不是 LoRA。请在模型选择器中添加底座模型。'
+  }
+  if (reason === 'unknown_model_type') {
+    return 'Civitai 未返回模型类型，无法确认它是 LoRA；请使用明确标注为 LoRA 的版本。'
+  }
+  if (reason === 'no_lora_weights') {
+    return '这个 Civitai LoRA 版本没有可用的 .safetensors 权重文件。'
+  }
+  if (reason === 'not_lora') {
+    return `Civitai 模型类型${modelType ? `「${modelType}」` : ''}不是 LoRA。请使用 LoRA 类型的资源。`
+  }
+  return '无法从该 Civitai 资源读取 LoRA 信息。'
 }
 
 /**
@@ -94,7 +127,11 @@ export async function readRemoteSafetensorsHeader(downloadUrl, options = {}) {
     const prefixBuf = Buffer.from(await prefixRes.arrayBuffer())
     if (prefixBuf.length < 8) return { ok: false, reason: 'invalid_header' }
     const headerBytes = Number(prefixBuf.readBigUInt64LE(0))
-    if (!Number.isSafeInteger(headerBytes) || headerBytes < 2 || headerBytes > MAX_REMOTE_HEADER_BYTES) {
+    if (
+      !Number.isSafeInteger(headerBytes) ||
+      headerBytes < 2 ||
+      headerBytes > MAX_REMOTE_HEADER_BYTES
+    ) {
       return { ok: false, reason: 'invalid_header' }
     }
 
@@ -155,7 +192,9 @@ export async function enrichLoraCardWithLlm({
     return { ok: false, skipped: true, reason: 'llm_unconfigured' }
   }
   const cleanDesc = stripHtmlToText(description, 3200)
-  const knownTriggers = Array.isArray(triggers) ? triggers.filter((t) => typeof t === 'string' && t.trim()).slice(0, 12) : []
+  const knownTriggers = Array.isArray(triggers)
+    ? triggers.filter((t) => typeof t === 'string' && t.trim()).slice(0, 12)
+    : []
   if (!cleanDesc && knownTriggers.length === 0) {
     return { ok: false, skipped: true, reason: 'no_source_text' }
   }
@@ -186,7 +225,8 @@ export async function enrichLoraCardWithLlm({
       summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
       requiredTriggers: Array.isArray(parsed.requiredTriggers) ? parsed.requiredTriggers : [],
       optionalTriggers: Array.isArray(parsed.optionalTriggers) ? parsed.optionalTriggers : [],
-      weightRange: parsed.weightRange && typeof parsed.weightRange === 'object' ? parsed.weightRange : null,
+      weightRange:
+        parsed.weightRange && typeof parsed.weightRange === 'object' ? parsed.weightRange : null,
       conflicts: Array.isArray(parsed.conflicts) ? parsed.conflicts : [],
       strongTags: Array.isArray(parsed.strongTags) ? parsed.strongTags : [],
     }
@@ -197,7 +237,11 @@ export async function enrichLoraCardWithLlm({
 }
 
 /** 拉取 HF 仓库 README 原文（可选，失败静默忽略）。 */
-async function fetchHfReadme(repo, revision, { fetchImpl = fetch, hfToken = '', timeoutMs = 6000 } = {}) {
+async function fetchHfReadme(
+  repo,
+  revision,
+  { fetchImpl = fetch, hfToken = '', timeoutMs = 6000 } = {},
+) {
   const url = `https://huggingface.co/${repo}/raw/${revision || 'main'}/README.md`
   const headers = hfToken ? { Authorization: `Bearer ${hfToken}` } : {}
   try {
@@ -216,7 +260,11 @@ async function fetchHfReadme(repo, revision, { fetchImpl = fetch, hfToken = '', 
 export async function inspectLoraUrl(rawUrl, options = {}) {
   const parsed = parseLoraUrl(rawUrl)
   if (!parsed.ok) {
-    return { ok: false, reason: parsed.reason, message: '不支持的 LoRA 链接，请粘贴 Civitai、HuggingFace 或 ModelScope 链接' }
+    return {
+      ok: false,
+      reason: parsed.reason,
+      message: '不支持的 LoRA 链接，请粘贴 Civitai、HuggingFace 或 ModelScope 链接',
+    }
   }
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? 10000
@@ -226,19 +274,43 @@ export async function inspectLoraUrl(rawUrl, options = {}) {
     let versionPayload = null
     let modelPayload = null
     if (parsed.versionId) {
-      const res = await fetchJson(`${CIVITAI_API_BASE}/model-versions/${parsed.versionId}`, { fetchImpl, timeoutMs })
-      if (!res.ok) return { ok: false, reason: res.reason, message: '无法从 Civitai 读取该模型版本信息' }
+      const res = await fetchJson(`${CIVITAI_API_BASE}/model-versions/${parsed.versionId}`, {
+        fetchImpl,
+        timeoutMs,
+      })
+      if (!res.ok)
+        return { ok: false, reason: res.reason, message: '无法从 Civitai 读取该模型版本信息' }
       versionPayload = res.data
     } else if (parsed.modelId) {
-      const res = await fetchJson(`${CIVITAI_API_BASE}/models/${parsed.modelId}`, { fetchImpl, timeoutMs })
-      if (!res.ok) return { ok: false, reason: res.reason, message: '无法从 Civitai 读取该模型信息' }
+      const res = await fetchJson(`${CIVITAI_API_BASE}/models/${parsed.modelId}`, {
+        fetchImpl,
+        timeoutMs,
+      })
+      if (!res.ok)
+        return { ok: false, reason: res.reason, message: '无法从 Civitai 读取该模型信息' }
       modelPayload = res.data
       const versions = Array.isArray(res.data?.modelVersions) ? res.data.modelVersions : []
       versionPayload = versions[0] || null
-      if (!versionPayload) return { ok: false, reason: 'no_versions', message: '该 Civitai 模型没有可用版本' }
+      if (!versionPayload)
+        return { ok: false, reason: 'no_versions', message: '该 Civitai 模型没有可用版本' }
     }
-    const layer2 = civitaiVersionToCard(versionPayload, modelPayload)
-    if (!layer2.ok) return { ok: false, reason: layer2.reason, message: 'Civitai 卡片解析失败' }
+    let typePayload = null
+    if (!modelPayload && versionPayload && !versionPayload.model?.type && versionPayload.modelId) {
+      const modelRes = await fetchJson(`${CIVITAI_API_BASE}/models/${versionPayload.modelId}`, {
+        fetchImpl,
+        timeoutMs,
+      })
+      if (modelRes.ok) typePayload = modelRes.data
+    }
+    const layer2 = civitaiVersionToCard(versionPayload, modelPayload || typePayload)
+    if (!layer2.ok) {
+      return {
+        ok: false,
+        reason: layer2.reason,
+        modelType: layer2.modelType || '',
+        message: civitaiTypeMessage(layer2.reason, layer2.modelType),
+      }
+    }
 
     const layer3 = allowLlm
       ? await enrichLoraCardWithLlm({
@@ -281,9 +353,14 @@ export async function inspectLoraUrl(rawUrl, options = {}) {
       log: options.log,
     })
   }
-  const readme = parsed.provider === 'huggingface'
-    ? await fetchHfReadme(parsed.repo, parsed.revision, { fetchImpl, hfToken: options.hfToken || '', timeoutMs: 6000 })
-    : ''
+  const readme =
+    parsed.provider === 'huggingface'
+      ? await fetchHfReadme(parsed.repo, parsed.revision, {
+          fetchImpl,
+          hfToken: options.hfToken || '',
+          timeoutMs: 6000,
+        })
+      : ''
 
   const layer2 = {
     ok: true,
@@ -316,6 +393,16 @@ export async function inspectLoraUrl(rawUrl, options = {}) {
     : null
 
   const card = mergeLoraCard(layer1, layer2, layer3)
+  if (!card.ok) {
+    return {
+      ok: false,
+      reason: card.reason || 'not_lora',
+      message:
+        card.reason === 'not_lora'
+          ? '这个 safetensors 文件不包含 LoRA 张量，看起来是完整底座模型（Checkpoint）或其他非 LoRA 权重，不能作为 LoRA 加载。'
+          : civitaiTypeMessage(card.reason, card.modelType),
+    }
+  }
   return {
     ok: true,
     provider: parsed.provider,

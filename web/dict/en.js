@@ -84,6 +84,29 @@ export const en = {
   'studio.mesh3d.normal': 'Normals',
   'studio.mesh3d.reset': 'Reset view',
   'studio.mesh3d.export': 'Export GLB',
+  'studio.mesh3d.optimize': 'Export game asset',
+  'studio.mesh3d.optimizeTitle': 'Game engine delivery',
+  'studio.mesh3d.optimizeHint': 'Pure-CPU cleanup and decimation for direct Unity / Godot import.',
+  'studio.mesh3d.optimizePreset': 'Target faces',
+  'studio.mesh3d.optimizePreset.mobile': 'Mobile 5K',
+  'studio.mesh3d.optimizePreset.standard': 'Standard 15K',
+  'studio.mesh3d.optimizePreset.high': 'High 30K',
+  'studio.mesh3d.optimizeNormalizeScale': 'Normalize to 1 m',
+  'studio.mesh3d.optimizeNormalizeScaleHint':
+    'Scale the longest edge to 1.0 m for consistent engine scale.',
+  'studio.mesh3d.optimizeKeepSmall': 'Keep fragments',
+  'studio.mesh3d.optimizeKeepSmallHint':
+    'Isolated fragments under 1% of the main body are dropped by default; enable to keep them all.',
+  'studio.mesh3d.optimizeRun': 'Run optimization',
+  'studio.mesh3d.optimizeRunning': 'Optimizing mesh…',
+  'studio.mesh3d.optimizeDone': 'Delivery model generated with {faces} faces',
+  'studio.mesh3d.optimizeFailed': 'Optimization failed. Retry or pick another face tier.',
+  'studio.mesh3d.optimizeBackend': 'Decimation backend: {backend}',
+  'studio.mesh3d.optimizeCompare': '{before} → {after} faces',
+  'studio.mesh3d.optimizeNoDecimate': 'Face count already within target, nothing decimated.',
+  'studio.mesh3d.optimizeOpen': 'Open new work',
+  'studio.mesh3d.optimizeExplain':
+    'Merges duplicate and degenerate faces, decimates to the target count, and drops the base onto the Y-up origin.',
   'studio.mesh3d.stats': '{triangles} triangles · {materials} materials',
   'studio.mesh3d.viewIso': '3/4',
   'studio.mesh3d.viewFront': 'Front',
@@ -692,6 +715,9 @@ export const en = {
   // Image-to-3D (M4.4a): the artifact is not a valid GLB (truncated / malformed); the host rejects it before saving.
   'error.code.mesh3d_invalid':
     'The 3D model failed validation (the transfer may have been interrupted). Retry',
+  // 3D game-asset post-processing (Phase 1.3): missing trimesh, decimation failure, or a timeout.
+  'error.code.mesh3d_optimize_failed':
+    '3D optimization failed. Make sure trimesh and numpy are installed (pymeshlab optional), or pick another target face count and retry',
   'error.code.vectorizer_unavailable':
     'The local SVG vectorizer is unavailable. Reinstall the app and retry',
   'error.code.vision_unavailable': 'Workshop vision is unavailable. Other tools are unaffected',
@@ -1110,8 +1136,10 @@ export const en = {
   'studio.editor.badgeVideo': 'Video',
   'studio.editor.acShortcuts': '↑↓ Select · Tab Insert · Esc Close',
   'studio.attribution.inspect': 'Inspect prompt attribution & adherence',
-  'studio.attribution.unavailable': 'No heatmap sidecar or VLM evaluator is available for this output yet.',
-  'studio.attribution.evaluated': 'Evaluation done: {missed} missed clause(s) highlighted in the prompt editor.',
+  'studio.attribution.unavailable':
+    'No heatmap sidecar or VLM evaluator is available for this output yet.',
+  'studio.attribution.evaluated':
+    'Evaluation done: {missed} missed clause(s) highlighted in the prompt editor.',
   'studio.negative': 'Exclusions',
   'studio.negativePlaceholder': 'What should stay out of the picture (blur, text)',
   'studio.negativeTooltip':
@@ -1187,6 +1215,8 @@ export const en = {
   'settings.localModels.readyUse.cutout': 'Ready for local background removal.',
   'settings.localModels.readyUse.depth': 'Ready for local depth estimation and spatial effects.',
   'settings.localModels.readyUse.upscale': 'Ready for local image upscaling.',
+  'settings.localModels.readyUse.prompt-eval':
+    'Ready for post-generation prompt attribution (FG-CLIP2).',
   'settings.localModels.openTool': 'Use it',
   'settings.localModels.upscaleNext': 'Select a work, then choose Upscale to use the local model.',
   'studio.seed.roll': 'Draw and lock a seed',
@@ -1246,6 +1276,7 @@ export const en = {
   'studio.stage.forkVideoBadge': 'New video · {spec}',
   'studio.image.alt': 'Generated image',
   'studio.meta.seed': 'Seed',
+  'studio.meta.lora': 'LoRA',
   'studio.action.reroll': 'Roll one more',
   'studio.action.rerollHint':
     'Generate one image with this work’s original settings and a random seed; ignore changes in the form',
@@ -1535,6 +1566,7 @@ export const en = {
   'settings.localModels.task.cutout': 'Background removal',
   'settings.localModels.task.depth': 'Depth estimation',
   'settings.localModels.task.upscale': 'Upscaling',
+  'settings.localModels.task.prompt-eval': 'Prompt attribution',
   'settings.localModels.effectiveDir': 'Current path: {dir}',
   'settings.localModels.diskUsage': '{size} used',
   'settings.localModels.dirPlaceholder': 'Default app data directory',
@@ -1726,8 +1758,7 @@ export const en = {
     'The key stays in the local encrypted credential file; it never enters settings snapshots or logs.',
   'studio.settings.salad.tier': 'Stability tier',
   'studio.settings.salad.tierHint': 'medium is recommended',
-  'studio.settings.salad.tierTip':
-    'Reconnecting after preemption downloads model weights again.',
+  'studio.settings.salad.tierTip': 'Reconnecting after preemption downloads model weights again.',
   'studio.settings.salad.tier.high': 'High',
   'studio.settings.salad.tier.high.hint': 'Priority · highest cost',
   'studio.settings.salad.tier.medium': 'Balanced',
@@ -2429,7 +2460,8 @@ export const en = {
   'studio.inspire.wallTitle': 'Explore Ideas',
   'studio.inspire.wallSubtitle': 'Click any image to inspect its prompt and remix in one click',
   'studio.inspire.videoWallTitle': 'Explore Video Ideas',
-  'studio.inspire.videoWallSubtitle': 'Hover to preview motion, click to inspect prompt or use cover as first frame',
+  'studio.inspire.videoWallSubtitle':
+    'Hover to preview motion, click to inspect prompt or use cover as first frame',
   'studio.inspire.videoBadge': 'Video',
   'studio.inspire.videoPreviewModalTitle': 'Video inspiration preview',
   'studio.inspire.videoInspectHint': 'Playback controls · Arrow keys to browse',
@@ -2611,6 +2643,9 @@ export const en = {
   'studio.style.cardDelete': 'Delete card',
   'studio.style.cardStatusReady': 'Ready',
   'studio.style.cardStatusDownload': 'Download',
+  'studio.style.cardStatusInvalid': 'Not a LoRA',
+  'studio.style.checkpointCardHint': 'This is a base checkpoint and cannot load as a LoRA.',
+  'studio.style.recheckCard': 'Select the card to check its source again',
   'studio.style.removeConflict': 'Remove style',
   'studio.style.useFast': 'Switch to Fast',
   'studio.rail.video': 'Video',
@@ -2637,7 +2672,8 @@ export const en = {
   'studio.video.dualLoraLow': 'Texture & Detail · Low-Noise',
   'studio.video.dualLoraBind': '+ Bind current LoRA to slot',
   'studio.video.checkpointOverrideTitle': 'Custom Checkpoint Override (Community GGUF / FP8)',
-  'studio.video.checkpointOverrideHint': 'Leave blank for official weights; enter a local path or Civitai / HF / ModelScope URL',
+  'studio.video.checkpointOverrideHint':
+    'Leave blank for official weights; enter a local path or Civitai / HF / ModelScope URL',
   'studio.video.checkpointHigh': 'High-Noise Checkpoint',
   'studio.video.checkpointLow': 'Low-Noise Checkpoint',
   'studio.video.checkpointSingle': 'Backbone Checkpoint Override',
@@ -2740,10 +2776,10 @@ export const en = {
   'studio.style.sourceDescLocal': 'Import a local .safetensors file (Local GPU only)',
   'studio.style.dropzoneTitle': 'Drop a .safetensors file here, or click to browse',
   'studio.style.dropzoneHint':
-    'Reads architecture, rank, and training triggers without touching the original file',
+    'Checks safetensors tensor types before reading architecture, rank, and triggers; base checkpoints are rejected',
   'studio.style.smartInspectTitle': 'Smart URL card reader',
   'studio.style.smartInspectHint':
-    'Extracts preview cover, triggers, and suggested weight without full download',
+    'Checks the resource type and reads preview, triggers, and suggested weight without full download',
   'studio.style.hfRepoLabel': 'Hugging Face repo',
   'studio.style.hfWeightLabel': 'Weight file',
   'studio.style.recentCards': 'Recently saved cards',
@@ -2770,7 +2806,7 @@ export const en = {
   'studio.style.specFamily': 'Base family',
   'studio.style.specRank': 'Rank / Alpha',
   'studio.style.specWeightRange': 'Weight range',
-  'studio.style.specMeta': 'Size / Tags',
+  'studio.style.specMeta': 'File size / Tags',
   'studio.style.resetToNone': 'Reset to base',
   'studio.style.preset.none': 'Base',
   'studio.style.preset.pixel-art': 'Pixel Art',

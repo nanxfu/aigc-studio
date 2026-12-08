@@ -18,6 +18,7 @@ import {
   styleLoraById,
   styleLoraCompatibility,
 } from '../../../shared/game-styles.js'
+import { isLegacyUnverifiedCivitaiCard, isNonLoraAsset } from '../../../shared/lora-card.js'
 import { buildRecipeFromForm } from '../../../shared/lora-recipes.js'
 import { activeQualityModeOf } from '../../../shared/variants.js'
 import {
@@ -61,15 +62,17 @@ export function StyleSection({
   localGpu = null,
 }) {
   const loader = String(activePreset?.pipeline?.loader || activePreset?.loraLoader || '').trim()
+  const isNativeVideo = Boolean(
+    activePreset && activePreset.mediaType === 'video' && activePreset.video?.kind === 'native',
+  )
   const isDualExpertVideo = Boolean(
-    activePreset &&
-      activePreset.mediaType === 'video' &&
-      activePreset.video?.supportsDualExpertLora === true,
+    isNativeVideo && activePreset.video?.supportsDualExpertLora === true,
   )
   const supportedModel = Boolean(
     activePreset &&
       activePreset.inpaintOnly !== true &&
-      (isDualExpertVideo || (activePreset.mediaType !== 'video' && STYLE_LORA_LOADERS.includes(loader))),
+      (isNativeVideo ||
+        (activePreset.mediaType !== 'video' && STYLE_LORA_LOADERS.includes(loader))),
   )
   const animateOpen = useAnimateOpen()
   const activeId =
@@ -183,6 +186,16 @@ export function StyleSection({
 
   function applyCard(cardEntry) {
     if (!cardEntry || typeof cardEntry !== 'object') return
+    if (isNonLoraAsset(cardEntry)) {
+      setCards((current) => current.filter((item) => item.cardId !== cardEntry.cardId))
+      if (cardEntry.cardId) void deleteLocalLoraCard(cardEntry.cardId).catch(() => {})
+      setInspectState({ busy: false, message: t('studio.style.checkpointCardHint') })
+      return
+    }
+    if (isLegacyUnverifiedCivitaiCard(cardEntry)) {
+      if (cardEntry.url) void inspectRemoteUrl(cardEntry.url)
+      return
+    }
     const range =
       cardEntry.weightRange &&
       Number.isFinite(cardEntry.weightRange.min) &&
@@ -259,6 +272,9 @@ export function StyleSection({
         card: styleLora.card || null,
         trigger: styleLora.trigger || '',
         weightRange: styleLora.weightRange || null,
+        bytes: styleLora.bytes || styleLora.card?.bytes || null,
+        modelType: styleLora.card?.modelType || '',
+        assetType: styleLora.card?.assetType || '',
         allowRemoteLookup,
       })
     } catch {
@@ -266,7 +282,9 @@ export function StyleSection({
     }
     if (requestId !== loraRequestRef.current) return
     if (result.ok && result.lora) {
-      if (Array.isArray(result.cards)) setCards(result.cards)
+      if (Array.isArray(result.cards)) {
+        setCards(result.cards)
+      }
       const lora = result.lora
       patchForm({
         styleLora: {
@@ -304,7 +322,9 @@ export function StyleSection({
     }
     if (requestId !== loraRequestRef.current) return
     if (result.ok && result.lora) {
-      if (Array.isArray(result.cards)) setCards(result.cards)
+      if (Array.isArray(result.cards)) {
+        setCards(result.cards)
+      }
       const lora = result.lora
       const range =
         lora.weightRange &&
@@ -332,8 +352,8 @@ export function StyleSection({
     })
   }
 
-  async function inspectRemoteUrl() {
-    const targetUrl = inspectUrl.trim()
+  async function inspectRemoteUrl(urlOverride = '') {
+    const targetUrl = String(urlOverride || inspectUrl).trim()
     if (!targetUrl || inspectState.busy) return
     const requestId = ++loraRequestRef.current
     setInspectState({ busy: true, message: '' })
@@ -346,7 +366,9 @@ export function StyleSection({
     }
     if (requestId !== loraRequestRef.current) return
     if (result.ok && result.inspected) {
-      if (Array.isArray(result.cards)) setCards(result.cards)
+      if (Array.isArray(result.cards)) {
+        setCards(result.cards)
+      }
       const info = result.inspected
       const range =
         info.weightRange &&
@@ -376,6 +398,11 @@ export function StyleSection({
           card: info.card || undefined,
         },
       })
+    } else if (result.reason === 'checkpoint' || result.reason === 'not_lora') {
+      // 非 LoRA 资源不留在仓库中：同步移除本地列表里的对应旧卡。
+      setCards((current) =>
+        current.filter((item) => item.url !== targetUrl && item.card?.sourceUrl !== targetUrl),
+      )
     }
     setInspectState({
       busy: false,
@@ -599,11 +626,14 @@ export function StyleSection({
             {/* Wan 2.2 双专家 LoRA 槽（WP5：High-Noise 管动作/构图，Low-Noise 管质感/细节） */}
             {isDualExpertVideo ? (
               <div className="ofs-dual-lora-slots" data-testid="dual-expert-lora-slots">
-                {(['highNoise', 'lowNoise']).map((slotKey) => {
-                  const slotItems = Array.isArray(fields?.videoLoras?.[slotKey]) ? fields.videoLoras[slotKey] : []
-                  const slotTitle = slotKey === 'highNoise'
-                    ? t('studio.video.dualLoraHigh')
-                    : t('studio.video.dualLoraLow')
+                {['highNoise', 'lowNoise'].map((slotKey) => {
+                  const slotItems = Array.isArray(fields?.videoLoras?.[slotKey])
+                    ? fields.videoLoras[slotKey]
+                    : []
+                  const slotTitle =
+                    slotKey === 'highNoise'
+                      ? t('studio.video.dualLoraHigh')
+                      : t('studio.video.dualLoraLow')
                   return (
                     <div key={slotKey} className="ofs-dual-lora-slot">
                       <div className="ofs-step-head">
@@ -614,8 +644,12 @@ export function StyleSection({
                         <ul className="ofs-dual-lora-list">
                           {slotItems.map((entry, idx) => (
                             <li key={`${slotKey}-${idx}`} className="ofs-dual-lora-item">
-                              <span className="ofs-dual-lora-name">{entry.name || entry.id || 'LoRA'}</span>
-                              <span className="ofs-dual-lora-scale">{Number(entry.scale ?? 1).toFixed(2)}</span>
+                              <span className="ofs-dual-lora-name">
+                                {entry.name || entry.id || 'LoRA'}
+                              </span>
+                              <span className="ofs-dual-lora-scale">
+                                {Number(entry.scale ?? 1).toFixed(2)}
+                              </span>
                               <button
                                 type="button"
                                 className="ofs-icon-btn"
@@ -624,8 +658,12 @@ export function StyleSection({
                                   const nextSlot = slotItems.filter((_, i) => i !== idx)
                                   patchForm({
                                     videoLoras: {
-                                      highNoise: Array.isArray(fields?.videoLoras?.highNoise) ? fields.videoLoras.highNoise : [],
-                                      lowNoise: Array.isArray(fields?.videoLoras?.lowNoise) ? fields.videoLoras.lowNoise : [],
+                                      highNoise: Array.isArray(fields?.videoLoras?.highNoise)
+                                        ? fields.videoLoras.highNoise
+                                        : [],
+                                      lowNoise: Array.isArray(fields?.videoLoras?.lowNoise)
+                                        ? fields.videoLoras.lowNoise
+                                        : [],
                                       [slotKey]: nextSlot,
                                     },
                                   })
@@ -655,8 +693,12 @@ export function StyleSection({
                             }
                             patchForm({
                               videoLoras: {
-                                highNoise: Array.isArray(fields?.videoLoras?.highNoise) ? fields.videoLoras.highNoise : [],
-                                lowNoise: Array.isArray(fields?.videoLoras?.lowNoise) ? fields.videoLoras.lowNoise : [],
+                                highNoise: Array.isArray(fields?.videoLoras?.highNoise)
+                                  ? fields.videoLoras.highNoise
+                                  : [],
+                                lowNoise: Array.isArray(fields?.videoLoras?.lowNoise)
+                                  ? fields.videoLoras.lowNoise
+                                  : [],
                                 [slotKey]: [...slotItems, nextEntry],
                               },
                             })
@@ -665,6 +707,69 @@ export function StyleSection({
                           {t('studio.video.dualLoraBind')}
                         </button>
                       ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
+
+            {/* 自托管开源视频自定义同架构底模覆盖（社区微调/合并版 GGUF 或 FP8） */}
+            {isNativeVideo ? (
+              <div className="ofs-dual-lora-slots" data-testid="video-checkpoint-overrides">
+                <div className="ofs-step-head">
+                  <span className="ofs-field-label">
+                    {t('studio.video.checkpointOverrideTitle')}
+                  </span>
+                </div>
+                <p className="ofs-field-hint">{t('studio.video.checkpointOverrideHint')}</p>
+                {(isDualExpertVideo ? ['highNoise', 'lowNoise'] : ['highNoise']).map((slotKey) => {
+                  const rawVal =
+                    typeof fields?.videoCheckpoints?.[slotKey] === 'string'
+                      ? fields.videoCheckpoints[slotKey]
+                      : ''
+                  const slotLabel = isDualExpertVideo
+                    ? slotKey === 'highNoise'
+                      ? t('studio.video.checkpointHigh')
+                      : t('studio.video.checkpointLow')
+                    : t('studio.video.checkpointSingle')
+                  return (
+                    <div key={`ckpt-${slotKey}`} className="ofs-dual-lora-slot">
+                      <div className="ofs-step-head">
+                        <span className="ofs-field-label">{slotLabel}</span>
+                        {rawVal ? (
+                          <button
+                            type="button"
+                            className="ofs-text-btn"
+                            onClick={() =>
+                              patchForm({
+                                videoCheckpoints: {
+                                  highNoise: String(fields?.videoCheckpoints?.highNoise || ''),
+                                  lowNoise: String(fields?.videoCheckpoints?.lowNoise || ''),
+                                  [slotKey]: '',
+                                },
+                              })
+                            }
+                          >
+                            {t('studio.video.checkpointClear')}
+                          </button>
+                        ) : null}
+                      </div>
+                      <input
+                        type="text"
+                        className="ofs-input"
+                        value={rawVal}
+                        placeholder={t('studio.video.checkpointPlaceholder')}
+                        aria-label={slotLabel}
+                        onChange={(event) =>
+                          patchForm({
+                            videoCheckpoints: {
+                              highNoise: String(fields?.videoCheckpoints?.highNoise || ''),
+                              lowNoise: String(fields?.videoCheckpoints?.lowNoise || ''),
+                              [slotKey]: event.target.value,
+                            },
+                          })
+                        }
+                      />
                     </div>
                   )
                 })}

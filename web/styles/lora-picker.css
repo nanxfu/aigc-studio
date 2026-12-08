@@ -425,6 +425,10 @@
   background: #f28b6e;
 }
 
+.ofs-lora-status-pill.is-invalid .ofs-lora-status-dot {
+  background: #c04444;
+}
+
 .ofs-lora-visual-body {
   display: flex;
   flex: 1 1 auto;
@@ -1568,4 +1572,3 @@
   font-size: 11px;
   padding: 3px 8px;
 }
-
