@@ -1588,6 +1588,205 @@ class TestWan22PathAOptimization(unittest.TestCase):
         self.assertEqual(report["frames"], ["frame-0", "frame-1"])
         self.assertEqual(captured_kwargs.get("audio_guidance_scale"), 1.0)
 
+    def test_ltx25_offline_text_encode_releases_bnb_te_before_freeing_cuda(self) -> None:
+        """离线文本编码退出前必须释放 te_override 局部引用并回落常驻管线，避免第 2 条视频 OOM。"""
+        import types
+        import weakref
+
+        from worker.inference.video_ltx25 import DEFAULT_LTX25_ASSETS, Ltx25VideoBackend
+
+        events: list[str] = []
+
+        class _FakeTensor:
+            def detach(self) -> "_FakeTensor":
+                return self
+
+            def cpu(self) -> "_FakeTensor":
+                return self
+
+        class _FakeModule:
+            def __init__(self, name: str, *, is_4bit: bool = False) -> None:
+                self.name = name
+                self.is_loaded_in_4bit = is_4bit
+                self.devices: list[str] = []
+
+            def to(self, device: str) -> "_FakeModule":
+                self.devices.append(device)
+                events.append(f"{self.name}.to({device})")
+                return self
+
+        class _FakeCachedPipe:
+            def __init__(self) -> None:
+                self.transformer = _FakeModule("cached_transformer")
+
+            def maybe_free_model_hooks(self) -> None:
+                events.append("cached.maybe_free_model_hooks")
+
+        class _FakeEncodePipe:
+            def __init__(self, text_encoder: object = None, **_kwargs: object) -> None:
+                self.text_encoder = text_encoder
+                self.connectors = _FakeModule("connectors")
+
+            @classmethod
+            def from_pretrained(cls, *_args: object, **kwargs: object) -> "_FakeEncodePipe":
+                return cls(text_encoder=kwargs.get("text_encoder"))
+
+            def encode_prompt(self, **_kwargs: object) -> tuple[_FakeTensor, _FakeTensor, _FakeTensor, _FakeTensor]:
+                return (_FakeTensor(), _FakeTensor(), _FakeTensor(), _FakeTensor())
+
+            def remove_all_hooks(self) -> None:
+                events.append("encode_pipe.remove_all_hooks")
+
+        te_ref_holder: list[weakref.ReferenceType[_FakeModule]] = []
+
+        def _fake_load_te(*_args: object, **_kwargs: object) -> tuple[_FakeModule, str]:
+            te = _FakeModule("gemma4_bnb4", is_4bit=True)
+            te_ref_holder.append(weakref.ref(te))
+            return te, "loaded fake bnb4 te"
+
+        te_alive_during_free: list[bool] = []
+
+        def _spy_free_cuda() -> None:
+            events.append("free_cuda")
+            if te_ref_holder:
+                te_alive_during_free.append(te_ref_holder[0]() is not None)
+
+        fake_torch = types.ModuleType("torch")
+        fake_torch.bfloat16 = "bf16"  # type: ignore[attr-defined]
+        fake_torch.cuda = SimpleNamespace(is_available=lambda: True)  # type: ignore[attr-defined]
+        fake_torch.inference_mode = mock.MagicMock()  # type: ignore[attr-defined]
+        fake_torch.save = lambda _obj, buf: buf.write(b"cond")  # type: ignore[attr-defined]
+
+        fake_diffusers = types.ModuleType("diffusers")
+        fake_diffusers.LTX2Pipeline = _FakeEncodePipe  # type: ignore[attr-defined]
+
+        backend = Ltx25VideoBackend(cache_root=tempfile.mkdtemp())
+        cached_pipe = _FakeCachedPipe()
+        backend._pipe_cache[("repo", "i2v", "fp8_scaled", "ckpt")] = cached_pipe
+
+        with (
+            mock.patch.dict("sys.modules", {"torch": fake_torch, "diffusers": fake_diffusers}),
+            mock.patch.object(backend, "_load_gguf_text_encoder", side_effect=_fake_load_te),
+            mock.patch("worker.inference.video_ltx25._free_torch_cuda", side_effect=_spy_free_cuda),
+        ):
+            encoded = backend._encode_prompts_offline(
+                [{"prompt": "a cat", "negative_prompt": ""}],
+                DEFAULT_LTX25_ASSETS,
+                route_info={"route": "offline_gguf"},
+                log=lambda _m: None,
+            )
+
+        self.assertEqual(encoded, [b"cond"])
+        # 编码前必须先把常驻缓存管线归位 CPU
+        self.assertIn("cached.maybe_free_model_hooks", events)
+        self.assertIn("cached_transformer.to(cpu)", events)
+        # 编码结束后 connectors 必须回落 CPU，且 _free_torch_cuda 调用时 te_override 已被释放
+        self.assertIn("connectors.to(cpu)", events)
+        self.assertEqual(te_alive_during_free, [False])
+
+    def test_ltx25_cached_pipeline_offloads_to_cpu_on_oom_and_release_vram(self) -> None:
+        """管线执行中途 OOM 时必须把常驻 transformer 归位 CPU，防止后续任务级联 OOM。"""
+        import types
+
+        from worker.inference.video_ltx25 import DEFAULT_LTX25_ASSETS, Ltx25VideoBackend
+
+        events: list[str] = []
+
+        class _FakeModule:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def to(self, device: str) -> "_FakeModule":
+                events.append(f"{self.name}.to({device})")
+                return self
+
+        class _OomPipe:
+            def __init__(self) -> None:
+                self.transformer = _FakeModule("transformer")
+                self.vae = _FakeModule("vae")
+                self.vocoder = SimpleNamespace(config=SimpleNamespace(output_sampling_rate=24000))
+
+            def maybe_free_model_hooks(self) -> None:
+                events.append("maybe_free_model_hooks")
+
+            def __call__(self, **_kwargs: object) -> object:
+                raise RuntimeError("CUDA out of memory")
+
+        class _FakeGenerator:
+            def __init__(self, device: str = "cpu") -> None:
+                self.device = device
+
+            def manual_seed(self, seed: int) -> int:
+                return seed
+
+        fake_torch = types.ModuleType("torch")
+        fake_torch.bfloat16 = "bf16"  # type: ignore[attr-defined]
+        fake_torch.Generator = _FakeGenerator  # type: ignore[attr-defined]
+        fake_torch.load = lambda *_a, **_kw: {  # type: ignore[attr-defined]
+            "prompt_embeds": "pe",
+            "negative_prompt_embeds": "npe",
+        }
+
+        fake_diffusers = types.ModuleType("diffusers")
+        fake_diffusers.LTX2Pipeline = object  # type: ignore[attr-defined]
+        fake_diffusers.LTX2ImageToVideoPipeline = object  # type: ignore[attr-defined]
+        fake_diffusers.LTX2VideoTransformer3DModel = object  # type: ignore[attr-defined]
+        fake_diffusers.GGUFQuantizationConfig = object  # type: ignore[attr-defined]
+
+        fake_pil = types.ModuleType("PIL")
+        fake_pil.Image = object()  # type: ignore[attr-defined]
+
+        backend = Ltx25VideoBackend(cache_root=tempfile.mkdtemp())
+        weight_plan = {
+            "weightFormat": "fp8_scaled",
+            "steps": 4,
+            "cfg": 1.0,
+            "bakedTurbo": True,
+            "source": {"repo": "owner/repo", "file": "model.safetensors"},
+        }
+        cache_key = ("unsloth/LTX-2.5-FP8", "t2v", "fp8_scaled", "owner/repo/model.safetensors")
+        backend._pipe_cache[cache_key] = _OomPipe()
+
+        with (
+            mock.patch.dict(
+                "sys.modules",
+                {"torch": fake_torch, "diffusers": fake_diffusers, "PIL": fake_pil},
+            ),
+            mock.patch(
+                "worker.inference.video_ltx25.probe_accel_capabilities",
+                return_value={"nvfp4_ready": False, "vram_gb": 24.0},
+            ),
+            mock.patch("worker.inference.video_ltx25.apply_video_runtime_opts") as mock_apply_opts,
+            mock.patch("worker.inference.video_ltx25.enable_high_resolution_vae_guard"),
+            mock.patch("worker.inference.video_ltx25._free_torch_cuda") as mock_free_cuda,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "CUDA out of memory"):
+                backend._run_native_pipeline(
+                    job=SimpleNamespace(reference=None),
+                    task={"seed": 42},
+                    video_cfg={"width": 864, "height": 480, "num_frames": 25, "fps": 24},
+                    assets=DEFAULT_LTX25_ASSETS,
+                    cond_bytes=b"stub",
+                    mode_cfg={"steps": 4, "cfg": 1.0},
+                    weight_plan=weight_plan,
+                    loras=[],
+                    custom_ckpt=None,
+                    progress_cb=None,
+                    cancel_check=None,
+                    log=lambda _m: None,
+                )
+
+            self.assertFalse(mock_apply_opts.call_args.kwargs.get("offload", True))
+            self.assertIn("maybe_free_model_hooks", events)
+            self.assertIn("transformer.to(cpu)", events)
+            self.assertIn("vae.to(cpu)", events)
+            self.assertGreaterEqual(mock_free_cuda.call_count, 1)
+
+            events.clear()
+            backend.release_vram()
+            self.assertIn("maybe_free_model_hooks", events)
+            self.assertIn("transformer.to(cpu)", events)
+
     @unittest.skipUnless(HAS_TORCH and HAS_DIFFUSERS, "需要 torch 与 diffusers")
     def test_ltx25_nvfp4_requires_blackwell(self) -> None:
         """NVFP4 在非 Blackwell 上必须给出可执行的报错，而不是让 diffusers 抛 dtype 错误。"""

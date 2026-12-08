@@ -449,6 +449,39 @@ def _try_load_ltx25_fp8_scaled_mm_model(
     return model
 
 
+def _offload_pipeline_to_cpu(pipe: Any) -> None:
+    """将管线中所有可迁移组件归位到 CPU，避免 OOM 中断或缓存复用时残余权重滞留显存。"""
+    if pipe is None:
+        return
+    free_hooks = getattr(pipe, "maybe_free_model_hooks", None)
+    if callable(free_hooks):
+        try:
+            free_hooks()
+        except Exception:
+            pass
+    seen: set[int] = set()
+    candidates: list[Any] = []
+    components = getattr(pipe, "components", None)
+    if isinstance(components, dict):
+        candidates.extend(components.values())
+    for attr in ("transformer", "vae", "audio_vae", "vocoder", "connectors", "text_encoder"):
+        comp = getattr(pipe, attr, None)
+        if comp is not None:
+            candidates.append(comp)
+    for comp in candidates:
+        if comp is None or id(comp) in seen:
+            continue
+        seen.add(id(comp))
+        if getattr(comp, "is_loaded_in_4bit", False) or getattr(comp, "is_loaded_in_8bit", False):
+            continue
+        to_fn = getattr(comp, "to", None)
+        if callable(to_fn):
+            try:
+                to_fn("cpu")
+            except Exception:
+                pass
+
+
 class Ltx25VideoBackend:
     """LTX-2.5 开源音画一体视频推理后端（支持离线单测注入编码器与管线执行器）。"""
 
@@ -608,46 +641,53 @@ class Ltx25VideoBackend:
             )
             if k in pipe_params
         }
+        # 编码前先确保常驻缓存的推理管线已全部回落 CPU，避免与 Gemma4 4-bit + connectors 争抢显存。
+        if self._pipe_cache:
+            for cached_pipe in list(self._pipe_cache.values()):
+                _offload_pipeline_to_cpu(cached_pipe)
+            _free_torch_cuda()
+
         te_override, te_note = self._load_gguf_text_encoder(assets, torch=torch, log=log)
         if te_note:
             log(te_note)
-        try:
-            pipe = pipe_cls.from_pretrained(
-                diffusers_repo,
-                **optional_blanks,
-                **({"text_encoder": te_override} if te_override is not None else {}),
-                torch_dtype=torch.bfloat16,
-                low_cpu_mem_usage=True,
-            )
-        except (OSError, ValueError) as exc:
-            raise LoadError(
-                f"LTX-2.5 离线文本编码器加载失败（{diffusers_repo}）：{exc}。"
-                "该仓需可公开读取；若指向官方 gated 仓请先在 Worker 环境配置 HF_TOKEN 并接受协议。"
-            ) from exc
-
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        te_is_bnb = bool(
-            te_override is not None
-            and (
-                getattr(te_override, "is_loaded_in_4bit", False)
-                or getattr(te_override, "is_loaded_in_8bit", False)
-            )
-        )
-        # bitsandbytes 4/8-bit 编码器已直接驻留 CUDA（~8 GiB），不支持 .to()/sequential_cpu_offload；
-        # 仅将 connectors 上卡即可（合计 ~15.5 GiB，24GB 4090 无需 offload）。
-        if device == "cuda" and te_is_bnb:
-            if getattr(pipe, "connectors", None) is not None:
-                pipe.connectors.to("cuda")
-        # Gemma4-12B BF16 (22.28 GiB) + connectors (~7.5 GiB) 合计 ~30 GiB，直接 pipe.to("cuda")
-        # 连 32GB RTX 5090 都会在 encode_prompt 算 logits 时 OOM；必须启用 offload 逐层/逐组件上卡。
-        elif device == "cuda" and hasattr(pipe, "enable_sequential_cpu_offload"):
-            pipe.enable_sequential_cpu_offload()
-        elif device == "cuda" and hasattr(pipe, "enable_model_cpu_offload"):
-            pipe.enable_model_cpu_offload()
-        else:
-            pipe.to(device)
+        pipe: Any = None
         encoded: list[bytes] = []
         try:
+            try:
+                pipe = pipe_cls.from_pretrained(
+                    diffusers_repo,
+                    **optional_blanks,
+                    **({"text_encoder": te_override} if te_override is not None else {}),
+                    torch_dtype=torch.bfloat16,
+                    low_cpu_mem_usage=True,
+                )
+            except (OSError, ValueError) as exc:
+                raise LoadError(
+                    f"LTX-2.5 离线文本编码器加载失败（{diffusers_repo}）：{exc}。"
+                    "该仓需可公开读取；若指向官方 gated 仓请先在 Worker 环境配置 HF_TOKEN 并接受协议。"
+                ) from exc
+
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            te_is_bnb = bool(
+                te_override is not None
+                and (
+                    getattr(te_override, "is_loaded_in_4bit", False)
+                    or getattr(te_override, "is_loaded_in_8bit", False)
+                )
+            )
+            # bitsandbytes 4/8-bit 编码器已直接驻留 CUDA（~8 GiB），不支持 .to()/sequential_cpu_offload；
+            # 仅将 connectors 上卡即可（合计 ~15.5 GiB，24GB 4090 无需 offload）。
+            if device == "cuda" and te_is_bnb:
+                if getattr(pipe, "connectors", None) is not None:
+                    pipe.connectors.to("cuda")
+            # Gemma4-12B BF16 (22.28 GiB) + connectors (~7.5 GiB) 合计 ~30 GiB，直接 pipe.to("cuda")
+            # 连 32GB RTX 5090 都会在 encode_prompt 算 logits 时 OOM；必须启用 offload 逐层/逐组件上卡。
+            elif device == "cuda" and hasattr(pipe, "enable_sequential_cpu_offload"):
+                pipe.enable_sequential_cpu_offload()
+            elif device == "cuda" and hasattr(pipe, "enable_model_cpu_offload"):
+                pipe.enable_model_cpu_offload()
+            else:
+                pipe.to(device)
             with torch.inference_mode():
                 for entry in entries:
                     p_embeds, p_mask, n_embeds, n_mask = pipe.encode_prompt(
@@ -667,8 +707,27 @@ class Ltx25VideoBackend:
                         buf,
                     )
                     encoded.append(buf.getvalue())
+                    del p_embeds, p_mask, n_embeds, n_mask
         finally:
-            del pipe
+            if pipe is not None:
+                remove_hooks = getattr(pipe, "remove_all_hooks", None)
+                if callable(remove_hooks):
+                    try:
+                        remove_hooks()
+                    except Exception:
+                        pass
+                remove_hooks = None
+                _offload_pipeline_to_cpu(pipe)
+            if te_override is not None:
+                # device_map={"": 0} 挂载的 accelerate hook 可能形成循环引用；拆 hook 并释放局部引用后再清显存。
+                try:
+                    from accelerate.hooks import remove_hook_from_module
+
+                    remove_hook_from_module(te_override, recurse=True)
+                except Exception:
+                    pass
+            pipe = None
+            te_override = None
             gc.collect()
             _free_torch_cuda()
         return encoded
@@ -943,7 +1002,7 @@ class Ltx25VideoBackend:
             {"model": "ltx-2.5", "width": width, "height": height, "ffn_chunks": int(assets.get("ffnChunks") or 8)},
             capabilities=caps,
         )
-        apply_video_runtime_opts(pipe, accel_plan, log=log)
+        apply_video_runtime_opts(pipe, accel_plan, offload=False, log=log)
         enable_high_resolution_vae_guard(pipe, width, height, log=log)
 
         lora_maps: list[dict[str, list[LoraAdapterSpec]]] = []
@@ -1113,6 +1172,8 @@ class Ltx25VideoBackend:
             frames = list(out.frames[0]) if getattr(out, "frames", None) else []
             raw_audio = getattr(out, "audio", None)
             audio = raw_audio[0] if isinstance(raw_audio, (list, tuple)) and raw_audio else raw_audio
+            if audio is not None and hasattr(audio, "detach") and hasattr(audio, "cpu"):
+                audio = audio.detach().cpu()
             # 采样率来自 vocoder 配置，不是输出对象：LTX2PipelineOutput 只有 frames / audio 两个字段，
             # 且 pipeline 内部的 audio_sampling_rate 是 audio_vae 的 16 kHz mel 几何值，不是成品采样率。
             vocoder_cfg = getattr(getattr(pipe, "vocoder", None), "config", None)
@@ -1120,6 +1181,10 @@ class Ltx25VideoBackend:
         finally:
             detach_runtime_lora_hooks(self._active_handles)
             self._active_handles = []
+            # 无论成功、取消还是半途 OOM（例如 transformer.to("cuda") 搬到一半炸显存），
+            # 必须把常驻管线的所有组件搬回 CPU 再清显存，避免 17+ GiB 权重钉死在 GPU 上污染下条任务。
+            _offload_pipeline_to_cpu(pipe)
+            _free_torch_cuda()
 
         if progress_cb:
             progress_cb(steps, steps, "vae_decode")
@@ -1310,11 +1375,23 @@ class Ltx25VideoBackend:
     def release_vram(self) -> None:
         detach_runtime_lora_hooks(self._active_handles)
         self._active_handles = []
+        for pipe in list(self._pipe_cache.values()):
+            _offload_pipeline_to_cpu(pipe)
         _free_torch_cuda()
 
     def unload(self) -> None:
         detach_runtime_lora_hooks(self._active_handles)
         self._active_handles = []
+        for pipe in list(self._pipe_cache.values()):
+            remove_hooks = getattr(pipe, "remove_all_hooks", None)
+            if callable(remove_hooks):
+                try:
+                    remove_hooks()
+                except Exception:
+                    pass
+            remove_hooks = None
+            _offload_pipeline_to_cpu(pipe)
+        pipe = None
         self._pipe_cache.clear()
         gc.collect()
         _free_torch_cuda()
