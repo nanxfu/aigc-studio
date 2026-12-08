@@ -341,11 +341,15 @@ export function promptDecorationsExtension({
             pct.className = 'cm-ofs-hover-score-text'
             const tr = tRef.current
             pct.textContent =
-              score >= 0.75
-                ? (tr?.('studio.editor.affinityStrong') ?? '强响应')
-                : score <= 0.35
-                  ? (tr?.('studio.editor.affinityWeak') ?? '低效')
-                  : `${Math.round(score * 100)}%`
+              ann?.kind === 'risk'
+                ? (tr?.('studio.editor.riskLikely') ?? '易遗漏')
+                : ann?.kind === 'clause_miss'
+                  ? (tr?.('studio.editor.clauseMissed') ?? '疑似漏画')
+                  : score >= 0.75
+                    ? (tr?.('studio.editor.affinityStrong') ?? '强响应')
+                    : score <= 0.35
+                      ? (tr?.('studio.editor.affinityWeak') ?? '响应弱')
+                      : `${Math.round(score * 100)}%`
             barRow.appendChild(pct)
             dom.appendChild(barRow)
           }

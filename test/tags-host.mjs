@@ -734,7 +734,8 @@ test('M4 production predictor runs the real ONNX head on L2-A sentence vectors',
     for (const item of annotations) {
       assert.equal(item.kind, 'risk')
       assert.equal(item.source, 'pre_predict')
-      assert.ok(item.detail.includes('%'))
+      assert.ok(item.detail.includes('容易被模型忽略'))
+      assert.ok(!item.detail.includes('%'))
       assert.ok(item.from >= 0 && item.to <= text.length)
     }
   } finally {
@@ -1812,6 +1813,95 @@ test('M4 risk-predictor: skips static-image risk prediction in video modes', asy
   })
   assert.ok(imageRes.length >= 1)
   assert.equal(called, 1)
+
+  // 未校准/视频家族即使漏传 mediaMode 也必须直接跳过，绝不回退到 sdxl
+  const ltxWithoutMode = await predictor.predict({
+    text: 'The man on the left moves slowly, Audio: natural breathing sounds.',
+    style: 'natural',
+    family: 'LTX',
+  })
+  assert.deepEqual(ltxWithoutMode, [])
+  assert.equal(called, 1)
+})
+
+test('M4 risk-predictor: enforces OOD circuit breaker and Top-2 annotation cap', async () => {
+  const { createRiskPredictor } = await import('../server/prompt-engine/risk-predictor.js')
+
+  // 1) 全篇 OOD 熔断：4 段中 3 段（75% >= 60%）同时超阈值 → 静默降级返回 []
+  const oodPredictor = createRiskPredictor({
+    runner: async ({ clauses }) =>
+      clauses.map((_, idx) => ({ prob: idx < 3 ? 0.85 : 0.2 })),
+  })
+  const oodRes = await oodPredictor.predict({
+    text: 'clause one here, clause two here, clause three here, clause four here',
+    style: 'natural',
+    family: 'FLUX',
+    mediaMode: 'image',
+  })
+  assert.deepEqual(oodRes, [])
+
+  // 2) Top-2 告警预算：6 段中 3 段（50% < 60%）超阈值 → 只保留概率最高的 2 段，按正文偏移升序
+  const capPredictor = createRiskPredictor({
+    runner: async ({ clauses }) =>
+      clauses.map((_, idx) => {
+        if (idx === 0) return { prob: 0.78 }
+        if (idx === 2) return { prob: 0.94 }
+        if (idx === 4) return { prob: 0.88 }
+        return { prob: 0.2 }
+      }),
+  })
+  const capRes = await capPredictor.predict({
+    text: 'first clause, second ok, third highest, fourth ok, fifth second-high, sixth ok',
+    style: 'natural',
+    family: 'FLUX',
+    mediaMode: 'image',
+  })
+  assert.equal(capRes.length, 2)
+  assert.equal(capRes[0].title, 'third highest')
+  assert.equal(capRes[1].title, 'fifth second-high')
+})
+
+test('video linter: gates audio_unsupported by preset nativeAudio and flags multi_cut', async () => {
+  const { analyzeTagPrompt } = await import('../server/prompt-engine/lexicon.js')
+  const audioPrompt =
+    'A slow dolly zoom toward two men talking in a dimly lit room. Audio: natural breathing sounds and soft whispers.'
+
+  // LTX-2.5 NSFW 支持原生音画同步：不应误报 audio_unsupported，也不应跑静态图风险头
+  const ltxRes = await analyzeTagPrompt({
+    text: audioPrompt,
+    style: 'natural',
+    family: 'LTX',
+    presetId: 'ltx-2.5-nsfw',
+  })
+  assert.equal(
+    ltxRes.issues.some((item) => item.id === 'video.audio_unsupported'),
+    false,
+  )
+
+  // Wan 2.2 Rapid AIO 无原生音频：应温和提示 audio_unsupported
+  const wanRes = await analyzeTagPrompt({
+    text: audioPrompt,
+    style: 'natural',
+    family: 'Wan',
+    presetId: 'wan22-rapid-aio-nsfw',
+  })
+  assert.equal(
+    wanRes.issues.some((item) => item.id === 'video.audio_unsupported'),
+    true,
+  )
+
+  // 单段视频塞入 >=2 次切镜：提示 video.multi_cut
+  const cutRes = await analyzeTagPrompt({
+    text: 'A runner sprints down an alley, cut to a rooftop view, then cuts to a close-up of rain on concrete.',
+    style: 'natural',
+    family: 'LTX',
+    presetId: 'ltx-2.5',
+    mediaMode: 't2v',
+  })
+  assert.equal(
+    cutRes.issues.some((item) => item.id === 'video.multi_cut'),
+    true,
+  )
 })
 
 test('local .txt wildcards: parses weights/glosses and integrates into /api/tags/search & status', async () => {

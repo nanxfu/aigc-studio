@@ -13,6 +13,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { clipBudgetOf, encodeClipWithBoundaries, loadClipBpe } from '../../shared/clip-tokens.js'
+import { PRESETS } from '../../shared/models.js'
 import { applyAllLintFixes, lintPrompt, splitPromptSegments } from '../../shared/prompt-linter.js'
 import { issuesToAnnotations, normalizePromptTelemetry } from '../../shared/prompt-protocol.js'
 import { createTagIndex, isCjkText, normalizeTagKey } from '../../shared/tag-lexicon.js'
@@ -22,6 +23,24 @@ import { affinityPresets, readAffinity, readSpecTriggers } from './affinity.js'
 import { getRiskPredictor } from './risk-predictor.js'
 import { getSemanticEngine } from './semantic.js'
 import { searchWildcards, wildcardsStatus } from './wildcards.js'
+
+function resolvePresetCapabilities(input = {}) {
+  const presetId = typeof input.presetId === 'string' ? input.presetId.trim() : ''
+  const preset = presetId ? PRESETS.find((item) => item.id === presetId) ?? null : null
+  const mediaMode =
+    typeof input.mediaMode === 'string' && input.mediaMode
+      ? input.mediaMode
+      : preset?.mediaType === 'video'
+        ? 't2v'
+        : ''
+  const nativeAudio =
+    typeof input.nativeAudio === 'boolean'
+      ? input.nativeAudio
+      : preset?.mediaType === 'video'
+        ? Boolean(preset?.pipeline?.videoAssets?.nativeAudio || preset?.video?.nativeAudio)
+        : null
+  return { mediaMode, nativeAudio }
+}
 
 const log = createLogger({ scope: 'prompt-engine' })
 
@@ -362,10 +381,12 @@ export async function lintTagPrompt(input = {}, deps = {}) {
       : typeof input.presetId === 'string'
         ? readAffinity(input.presetId, { modelsDir: deps.modelsDir })
         : null
+  const { mediaMode, nativeAudio } = resolvePresetCapabilities(input)
   return lintPrompt({
     text: input.text,
     style: input.style,
-    mediaMode: input.mediaMode,
+    mediaMode,
+    nativeAudio,
     activeLoras: input.activeLoras,
     affinity,
     lexicon: { lookup: index.lookup, search: index.search, describe: index.describe },
@@ -436,10 +457,12 @@ export async function analyzeTagPrompt(input = {}, deps = {}) {
       : typeof input.presetId === 'string'
         ? readAffinity(input.presetId, { modelsDir: deps.modelsDir })
         : null
+  const { mediaMode, nativeAudio } = resolvePresetCapabilities(input)
   const issues = lintPrompt({
     text,
     style,
-    mediaMode: input.mediaMode,
+    mediaMode,
+    nativeAudio,
     activeLoras: input.activeLoras,
     affinity,
     lexicon: { lookup: index.lookup, search: index.search, describe: index.describe },
@@ -453,7 +476,7 @@ export async function analyzeTagPrompt(input = {}, deps = {}) {
   const riskPredictor = deps.riskPredictor || getRiskPredictor()
   const riskAnnotations = riskPredictor
     ? await riskPredictor
-        .predict({ text, style, family: input.family, mediaMode: input.mediaMode })
+        .predict({ text, style, family: input.family, mediaMode })
         .catch(() => [])
     : []
   const annotations =

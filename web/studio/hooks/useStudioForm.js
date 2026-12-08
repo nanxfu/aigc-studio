@@ -625,8 +625,11 @@ export function useStudioForm({
     const recalledControl = Object.prototype.hasOwnProperty.call(partial, 'control')
       ? controlStateOf(partial.control)
       : null
+    const recalledReferences = Object.prototype.hasOwnProperty.call(partial, 'references')
+      ? referenceListOf(partial.references)
+      : []
     if (saved && saved.form) {
-      partial.references = []
+      partial.references = recalledReferences
       partial.control = recalledControl
       const fallbackBaseline = formSnapshotOf(
         reconcileForm(applyNegativePatch(state.form, partial), null, { applyVariant: false, alignSampling: false }),
@@ -644,8 +647,8 @@ export function useStudioForm({
         return true
       }
     }
-    // 清参考图槽与「干净基准」同源：回填后表单就是那张作品的参数，不残留上一张的参考图或跨模型 LoRA。
-    partial.references = []
+    // 参考图槽与「干净基准」同源：恢复作品自身的 referenceSources，无记录时置 [] 不残留上一张的图。
+    partial.references = recalledReferences
     partial.control = recalledControl
     const next = reconcileForm(applyNegativePatch(state.form, partial), null, {
       applyVariant: false,

@@ -598,6 +598,33 @@ export function lintPrompt(input = {}) {
             : undefined,
       })
     }
+    // 原生音频能力对齐：仅对明确不支持原生音频的视频底模（如 Wan 2.2）提示声音段落会被忽略；
+    // LTX-2.5 / MiniMax H3 等音画一体模型原生吃 `Audio:` / 环境音描写，绝不误报。
+    const hasAudioDirective =
+      /(?:^|[\n.;])\s*(?:audio|sound|sfx|voiceover|dialogue)\s*:/i.test(text) ||
+      /\b(?:ambient sound|sound effects?|breathing sounds?|background music|voiceover|spoken dialogue)\b/i.test(
+        text,
+      )
+    if (input.nativeAudio === false && hasAudioDirective) {
+      issues.push({
+        id: 'video.audio_unsupported',
+        level: 'info',
+        message:
+          '当前视频底模不生成原生音频，声音/对白描述会被画面模型忽略；如需配音建议开启 V2A 音效或切换 LTX-2.5 / MiniMax H3。',
+      })
+    }
+    // 单段多切镜提醒：单条 5 秒视频提示词塞入多次切镜容易造成主体漂移或闪烁。
+    const cutMatches = text.match(
+      /\b(?:cut to|cuts to|hard cut|jump cut|scene changes? to|next shot|then switches to|fade to black then)\b/gi,
+    )
+    if (cutMatches && cutMatches.length >= 2) {
+      issues.push({
+        id: 'video.multi_cut',
+        level: 'info',
+        message:
+          '单段视频提示词包含多次切镜/转场描述，容易导致画面闪烁或主体漂移；建议聚焦单个连续镜头，分片生成后再剪辑。',
+      })
+    }
   }
 
   // ── style mismatch ────────────────────────────────────────────────────

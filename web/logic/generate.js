@@ -36,7 +36,7 @@ import {
   variantRequestOf,
 } from './preset.js'
 import { negativeForSubmit } from './prompt.js'
-import { referenceCapabilityOf, referencePathsOf } from './reference.js'
+import { referenceCapabilityOf, referenceListOf, referencePathsOf } from './reference.js'
 import {
   controlBodyOf,
   controlFeatureEnabled,
@@ -96,6 +96,7 @@ export function buildGenerateBody(form, options = {}) {
     count: clampInt(input.count, LIMITS.count.min, LIMITS.count.max, 1),
     waitSeconds: 0,
     autoStart: true,
+    wakeIfStopped: true,
   }
   const presetId = input.presetId || options.defaultPreset || ''
   if (presetId) body.presetId = presetId
@@ -486,6 +487,7 @@ function recallOf(entry, presets) {
   const control = controlFeatureEnabled() && (!preset || supportsControlNetOf(preset))
     ? controlStateFromMeta(rawControl, preset)
     : null
+  const referenceSources = referencePathsOf((item && item.referenceSources) || (params && params.referenceSources))
   return {
     image,
     item,
@@ -512,7 +514,22 @@ function recallOf(entry, presets) {
     mediaType,
     hiresFix,
     control,
+    referenceSources,
   }
+}
+
+function recalledReferencesOf(paths, items) {
+  if (!Array.isArray(paths) || paths.length === 0) return []
+  const byPath = new Map()
+  if (Array.isArray(items)) {
+    for (const item of items) {
+      const images = Array.isArray(item?.images) ? item.images : []
+      for (const img of images) {
+        if (img && typeof img.path === 'string' && img.path) byPath.set(img.path, img)
+      }
+    }
+  }
+  return referenceListOf(paths.map((p) => byPath.get(p) || p))
 }
 
 /**
@@ -948,6 +965,11 @@ export function iteratePatch(entry, form, presets, items) {
     patch.control = recall.control
   } else if (Object.keys(patch).length > 0) {
     patch.control = null
+  }
+  if (recall.referenceSources.length > 0) {
+    patch.references = recalledReferencesOf(recall.referenceSources, items)
+  } else if (Object.keys(patch).length > 0) {
+    patch.references = []
   }
   if (Object.keys(patch).length > 0) {
     if (!Object.prototype.hasOwnProperty.call(patch, 'seed')) patch.seed = ''

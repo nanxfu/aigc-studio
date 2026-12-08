@@ -429,6 +429,41 @@ await check('旧作品复用不借用当前质量档，质量非法步数入队�
   assert.equal(queue.submit(body).ok, true)
 })
 
+await check('回看带 referenceSources 的作品时恢复首帧/参考图槽，纯文生作品回看清空槽位', () => {
+  const ltx = PUBLIC_PRESETS.find((p) => p.id === 'ltx-2.5')
+  const firstFrame = { path: 'outputs/frames/first.png', width: 1280, height: 720, file: 'first.png' }
+  const video = { path: 'outputs/videos/clip.mp4', mediaType: 'video', width: 864, height: 480 }
+  const i2vEntry = {
+    image: video,
+    item: {
+      presetId: ltx.id,
+      mediaType: 'video',
+      prompt: 'camera pushes in',
+      referenceSources: [firstFrame.path],
+      params: { prompt: 'camera pushes in', duration: 5, resolution: '480p' },
+      images: [video],
+    },
+  }
+  const patch = iteratePatch(i2vEntry, { presetId: ltx.id }, PUBLIC_PRESETS, [{ images: [firstFrame] }])
+  assert.equal(patch.references.length, 1)
+  assert.equal(patch.references[0].path, firstFrame.path)
+  assert.equal(patch.references[0].width, 1280)
+  assert.equal(patch.references[0].height, 720)
+
+  const t2vEntry = {
+    image: video,
+    item: {
+      presetId: ltx.id,
+      mediaType: 'video',
+      prompt: 'ocean waves',
+      params: { prompt: 'ocean waves', duration: 5, resolution: '480p' },
+      images: [video],
+    },
+  }
+  const t2vPatch = iteratePatch(t2vEntry, { presetId: ltx.id, references: patch.references }, PUBLIC_PRESETS, [])
+  assert.deepEqual(t2vPatch.references, [])
+})
+
 await check('扩图使用专用极速配方，质量和本机不展示基础极速耗时', () => {
   const flux = PUBLIC_PRESETS.find((p) => p.id === 'flux2-klein-4b')
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='

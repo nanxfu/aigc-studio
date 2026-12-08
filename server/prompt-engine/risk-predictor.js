@@ -24,6 +24,8 @@ const log = createLogger({ scope: 'prompt-risk' })
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 
 export const DEFAULT_RISK_THRESHOLD = 0.72
+export const DEFAULT_MAX_RISK_ANNOTATIONS = 2
+export const DEFAULT_OOD_RISK_RATIO = 0.6
 
 export const FAMILY_ID = Object.freeze({
   sdxl: 0,
@@ -39,13 +41,29 @@ export function calibratedSigmoid(logit, temperature = 1.0) {
   return 1 / (1 + Math.exp(-x))
 }
 
-/** 将模型家族字符串归一化为条件嵌入索引。 */
+/**
+ * 将已校准的模型家族字符串归一化为条件嵌入索引。
+ *
+ * 采用严格白名单：未校准或视频家族（如 LTX / Wan / MiniMax）返回 `-1`，
+ * 绝不静默回退到 `sdxl`，避免拿静态图文分布去误报其他架构。
+ */
 export function familyIndexOf(family, style = '') {
   if (style === 'danbooru') return FAMILY_ID.danbooru
   const lower = String(family ?? '').trim().toLowerCase()
+  if (!lower) return -1
   if (lower.includes('flux') || lower.includes('z-image') || lower.includes('krea')) return FAMILY_ID.flux
   if (lower.includes('qwen') || lower.includes('moss')) return FAMILY_ID.qwen
-  return FAMILY_ID.sdxl
+  if (
+    lower.includes('sdxl') ||
+    lower.includes('sd15') ||
+    lower.includes('sd1.5') ||
+    lower.includes('pony') ||
+    lower.includes('illustrious') ||
+    lower.includes('noob')
+  ) {
+    return FAMILY_ID.sdxl
+  }
+  return -1
 }
 
 /**
@@ -76,6 +94,14 @@ export function createRiskPredictor(options = {}) {
   const threshold = Number.isFinite(Number(options.threshold))
     ? Number(options.threshold)
     : DEFAULT_RISK_THRESHOLD
+  const maxAnnotations =
+    Number.isFinite(Number(options.maxAnnotations)) && Number(options.maxAnnotations) > 0
+      ? Math.trunc(Number(options.maxAnnotations))
+      : DEFAULT_MAX_RISK_ANNOTATIONS
+  const oodRatio =
+    Number.isFinite(Number(options.oodRatio)) && Number(options.oodRatio) > 0 && Number(options.oodRatio) <= 1
+      ? Number(options.oodRatio)
+      : DEFAULT_OOD_RISK_RATIO
 
   let session = null
   let meta = (() => {
@@ -153,16 +179,17 @@ export function createRiskPredictor(options = {}) {
     const prompt = String(text ?? '')
     if (!prompt.trim()) return []
     // 防误报分流：自然语言风险头基于静态图文（GenAI-Bench）训练，
-    // 默认跳过 Danbooru 标签串与视频模式（Wan / LTX / H3 尚无视频家族校准，直接跑会落回 sdxl 误报）。
+    // 仅对已校准的静态图白名单家族激活；Danbooru 标签串、视频模式与未校准家族直接跳过。
     if (style === 'danbooru' && !allowDanbooru) return []
     if (mediaMode && mediaMode !== 'image') return []
+    const familyId = familyIndexOf(family, style)
+    if (familyId < 0) return []
     if (!hasLocalAssets()) return []
     const ok = await ensureLoaded()
     if (!ok) return []
 
     const clauses = splitPromptClauses(prompt, 12)
     if (clauses.length === 0) return []
-    const familyId = familyIndexOf(family, style)
     const temperature = Number.isFinite(Number(meta?.temperature)) ? Number(meta.temperature) : 1.0
     const activeThreshold = Number.isFinite(Number(meta?.threshold)) ? Number(meta.threshold) : threshold
 
@@ -177,7 +204,7 @@ export function createRiskPredictor(options = {}) {
       })
     }
 
-    const rawAnnotations = []
+    const flagged = []
     for (let i = 0; i < clauses.length; i += 1) {
       const clause = clauses[i]
       const pred = predictions[i]
@@ -188,18 +215,32 @@ export function createRiskPredictor(options = {}) {
           ? calibratedSigmoid(Number(pred.logit), temperature)
           : 0
       if (prob < activeThreshold) continue
-      const pct = Math.round(prob * 100)
-      rawAnnotations.push({
-        id: `risk:${clause.from}-${clause.to}:${i}`,
-        from: clause.from,
-        to: clause.to,
-        kind: 'risk',
-        source: 'pre_predict',
-        title: clause.text,
-        detail: `生图前预测该描述漏画风险较高（约 ${pct}%），建议简化修饰、拆句或前置核心主体。`,
-        score: Number((1 - prob).toFixed(3)),
-      })
+      flagged.push({ clause, prob, index: i })
     }
+
+    if (flagged.length === 0) return []
+    // 全篇 OOD 熔断：当较长提示词（>= 4 段）中 >= 60% 从句同时越过阈值时，
+    // 往往命中训练分布外语域（特殊题材/专业术语/剧本），静默降级，避免满屏虚线误报。
+    if (clauses.length >= 4 && flagged.length / clauses.length >= oodRatio) {
+      return []
+    }
+
+    // 告警预算：单条提示词只保留风险最高的 Top-K 段，再按正文偏移升序展示。
+    const selected = flagged
+      .sort((a, b) => b.prob - a.prob || a.clause.from - b.clause.from)
+      .slice(0, maxAnnotations)
+      .sort((a, b) => a.clause.from - b.clause.from)
+
+    const rawAnnotations = selected.map(({ clause, prob, index }) => ({
+      id: `risk:${clause.from}-${clause.to}:${index}`,
+      from: clause.from,
+      to: clause.to,
+      kind: 'risk',
+      source: 'pre_predict',
+      title: clause.text,
+      detail: '该描述修饰较复杂或偏抽象，生图时容易被模型忽略；建议精简修饰、拆短句或前置核心主体。',
+      score: Number((1 - prob).toFixed(3)),
+    }))
     return normalizePromptAnnotations(rawAnnotations, prompt.length)
   }
 

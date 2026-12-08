@@ -31,6 +31,7 @@
   min-height: 0;
   margin: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--ofs-card-border);
@@ -84,7 +85,7 @@
   transform: translateY(0) scale(0.992);
 }
 
-.ofs-print:not(.is-developing):not(.is-preview-complete):not([data-no-swap="true"]):not([data-image-ready="true"]) {
+.ofs-print:not(.is-developing):not(.is-preview-complete):not([data-no-swap="true"]):not([data-image-ready="true"]):not(.ofs-print--video) {
   opacity: 0;
 }
 
@@ -151,6 +152,7 @@
 
 /* 视频产物（M4.1）：与相纸同尺寸的原生播放器；不参与悬停抬升与显影动画。 */
 .ofs-print--video {
+  width: min(calc(100cqw - 44px), calc((100cqh - 88px) * var(--ofs-print-r, 1)));
   cursor: default;
 }
 
