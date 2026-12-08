@@ -91,6 +91,9 @@ class HttpApi:
     # SDXL ControlNet Union 控制图（tool=generate，与 reference / referenceImages 互斥）。
     # 测试替身未注入时跳过（正常生产装配见 daemon.HTTP_API）。
     parse_control_spec: Callable[[Any], Any] | None = None
+    # 白盒因果差分（M5.2）：`(payload) -> {ok, method, grid, degenerate, results[]}`。
+    # 依赖生图期落盘的潜变量快照；未注入时 /attribution_delta 回 404。
+    attribution_delta: Callable[[dict], dict] | None = None
 
 
 class DaemonHandler(BaseHTTPRequestHandler):
@@ -256,6 +259,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
             self._handle_generate()
             return
 
+        if path == "/attribution_delta":
+            self._handle_attribution_delta()
+            return
+
         self._send_error(404, "not_found", f"未知路径：{path}")
 
     # ---- 协议 v2：/artifact 与 /events ----
@@ -387,6 +394,40 @@ class DaemonHandler(BaseHTTPRequestHandler):
         time.sleep(0.3)
         api.cleanup_before_exit()
         os._exit(0)
+
+    def _handle_attribution_delta(self) -> None:
+        """POST /attribution_delta：对已落盘的潜变量快照算单步因果差分（M5.2）。
+
+        请求体 ``{jobId, taskIndex?, prompt, negativePrompt?, ablatedPrompts, cfgScale}``。
+        参数校验与推理都在注入的 ``api.attribution_delta`` 里完成，本层只做三件事：
+        体积闸门 + JSON 解码、``RequestError`` → 400、快照缺失 → 404 ``latents_not_found``。
+        其它异常按 500 ``generation_failed`` 收口——一次诊断请求失败不该让 worker 掉线。
+        """
+        api = self._api()
+        if api.attribution_delta is None:
+            self._send_error(404, "not_found", "该 Worker 未启用白盒因果差分")
+            return
+        from worker.attribution.causal_delta import LatentsUnavailable
+
+        try:
+            payload = self._read_json()
+        except RequestError as exc:
+            self._send_error(400, "invalid_request", str(exc))
+            return
+        try:
+            result = api.attribution_delta(payload)
+        except LatentsUnavailable as exc:
+            self._send_error(404, "latents_not_found", str(exc))
+            return
+        except RequestError as exc:
+            log(f"[attr] 因果差分请求非法：{exc}")
+            self._send_error(400, "invalid_request", str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - 诊断失败不能拖垮进程
+            log(f"[attr] 因果差分失败：{type(exc).__name__}: {exc}")
+            self._send_error(500, "generation_failed", short(exc))
+            return
+        self._send_json(200, result)
 
     def _handle_generate(self) -> None:
         api = self._api()

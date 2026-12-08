@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import base64
+import gzip
+import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,14 +13,29 @@ from pathlib import Path
 from worker.attribution import (
     GRID_SIZE,
     downsample_to_64x64_uint8,
+    downsample_to_grid_float,
     extract_prompt_spans,
     read_attribution_sidecar,
+    serialize_attribution_sidecar,
     should_disable_for_vram,
     should_record_step,
     write_attribution_sidecar,
 )
 from worker.attribution.concept_attn_hook import ConceptAttentionCollector
-from worker.attribution.daam_hook import DaamAttributionCollector
+from worker.attribution.daam_hook import (
+    BUCKET_EARLY,
+    BUCKET_MID,
+    DaamAttributionCollector,
+    bucket_of_fraction,
+    record_window,
+    spatial_snr,
+)
+
+# 任何 import torch / numpy 的用例都必须同时 gate 全部依赖，否则"依赖缺失"会变成
+# ERROR 而不是 SKIP（仓库 CI 口径，见 AGENTS.md）。
+HAS_TORCH = importlib.util.find_spec("torch") is not None
+HAS_NUMPY = importlib.util.find_spec("numpy") is not None
+TENSOR_STACK = HAS_TORCH and HAS_NUMPY
 
 
 class TestAttributionHooks(unittest.TestCase):
@@ -181,8 +199,6 @@ class TestAttributionHooks(unittest.TestCase):
             )
 
     def test_relative_peak_normalization_preserves_tiny_softmax_peaks(self) -> None:
-        from worker.attribution import serialize_attribution_sidecar
-
         blank = bytes(GRID_SIZE * GRID_SIZE)
         gz_bytes = serialize_attribution_sidecar(
             method="daam",
@@ -201,6 +217,232 @@ class TestAttributionHooks(unittest.TestCase):
             loaded = read_attribution_sidecar(sidecar_path)
             peaks = [item["peak"] for item in loaded["tokens"]]
             self.assertEqual(peaks, [0.25, 0.5, 1.0])
+
+    def test_sidecar_round_trips_snr_energy_and_bucket_peaks(self) -> None:
+        """新增统计量必须原样过 JSON；相对峰值口径不能被新字段改动。"""
+        blank = bytes(GRID_SIZE * GRID_SIZE)
+        gz_bytes = serialize_attribution_sidecar(
+            method="daam",
+            prompt="a, b, c",
+            width=512,
+            height=512,
+            steps_used=6,
+            tokens=[
+                {
+                    "text": "a",
+                    "from": 0,
+                    "to": 1,
+                    "peak": 1e-4,
+                    "map_bytes": blank,
+                    "snr": 3.14159,
+                    "energyShare": 0.123456,
+                    "earlyPeak": 0.111111,
+                    "midPeak": 0.222222,
+                },
+                {"text": "b", "from": 3, "to": 4, "peak": 2e-4, "map_bytes": blank},
+                {"text": "c", "from": 6, "to": 7, "peak": 4e-4, "map_bytes": blank},
+            ],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            sidecar_path = write_attribution_sidecar(Path(tmp) / "stats.png", gz_bytes)
+            loaded = read_attribution_sidecar(sidecar_path)
+        first = loaded["tokens"][0]
+        self.assertEqual(first["snr"], 3.1416)
+        self.assertEqual(first["energyShare"], 0.1235)
+        self.assertEqual(first["earlyPeak"], 0.1111)
+        self.assertEqual(first["midPeak"], 0.2222)
+        # 缺省统计量写 0.0，而不是省略键：Host 端不必做存在性分支。
+        self.assertEqual(loaded["tokens"][1]["snr"], 0.0)
+        self.assertEqual(loaded["tokens"][1]["energyShare"], 0.0)
+        self.assertNotIn("earlyPeak", loaded["tokens"][1])
+        # 相对峰值仍按 max_peak 归一，量级不受新字段影响。
+        self.assertEqual([item["peak"] for item in loaded["tokens"]], [0.25, 0.5, 1.0])
+
+    def test_sidecar_rejects_non_finite_stats(self) -> None:
+        """NaN / Infinity 不是合法 JSON：必须钳成 0，否则整份 sidecar 解析失败。"""
+        blank = bytes(GRID_SIZE * GRID_SIZE)
+        gz_bytes = serialize_attribution_sidecar(
+            method="daam",
+            prompt="a",
+            width=512,
+            height=512,
+            steps_used=1,
+            tokens=[
+                {
+                    "text": "a",
+                    "from": 0,
+                    "to": 1,
+                    "peak": float("nan"),
+                    "map_bytes": blank,
+                    "snr": float("inf"),
+                    "energyShare": float("-inf"),
+                }
+            ],
+        )
+        payload = json.loads(gzip.decompress(gz_bytes).decode("utf-8"))
+        token = payload["tokens"][0]
+        self.assertEqual(token["snr"], 0.0)
+        self.assertEqual(token["energyShare"], 0.0)
+        self.assertTrue(all(isinstance(v, (int, float)) for v in (token["snr"], token["energyShare"])))
+
+    def test_bucket_boundaries_follow_window_relative_position(self) -> None:
+        self.assertEqual(bucket_of_fraction(0.0), BUCKET_EARLY)
+        self.assertEqual(bucket_of_fraction(0.29), BUCKET_EARLY)
+        self.assertEqual(bucket_of_fraction(0.30), BUCKET_MID)
+        self.assertEqual(bucket_of_fraction(0.75), BUCKET_MID)
+        self.assertEqual(bucket_of_fraction(0.76), "")
+        # 常规步数的聚合窗口是 30%–70%，蒸馏模型是全程。
+        self.assertEqual(record_window(25), (0.30, 0.70))
+        self.assertEqual(record_window(4), (0.0, 1.0))
+
+    def test_bucket_assignment_over_25_steps(self) -> None:
+        """25 步时收录的步（后半窗口为主）必须能同时落进 early 与 mid 两个桶。"""
+        prompt = ", ".join(f"tag{i}" for i in range(4))
+        collector = DaamAttributionCollector(
+            None, prompt, total_steps=25, width=1024, height=1024
+        )
+        attn = [[[(0.9 if pos == 0 else 0.1) for _ in range(64)] for pos in range(16)]]
+
+        seen: dict[str, list[int]] = {BUCKET_EARLY: [], BUCKET_MID: []}
+        for step in range(25):
+            if not should_record_step(step, 25):
+                continue
+            collector.current_step = step
+            before = dict(collector._bucket_hits)
+            collector.record_attention(attn, spatial_h=4, spatial_w=4)
+            for name in (BUCKET_EARLY, BUCKET_MID):
+                if collector._bucket_hits[name] > before[name]:
+                    seen[name].append(step)
+
+        self.assertTrue(seen[BUCKET_EARLY], "早期桶没有收到任何步")
+        self.assertTrue(seen[BUCKET_MID], "中期桶没有收到任何步")
+        # 早期桶必须严格落在中期桶之前（窗口内 30% 边界）。
+        self.assertLess(max(seen[BUCKET_EARLY]), min(seen[BUCKET_MID]))
+        # 收录窗口本身不变：仍只覆盖 30%–70%。
+        self.assertTrue(all(7 <= step <= 17 for step in seen[BUCKET_EARLY] + seen[BUCKET_MID]))
+
+    def test_spatial_snr_distinguishes_flat_from_concentrated(self) -> None:
+        self.assertEqual(spatial_snr([0.0] * (GRID_SIZE * GRID_SIZE)), 0.0)
+        self.assertEqual(spatial_snr([0.5] * 100), 0.0)
+        self.assertEqual(spatial_snr([]), 0.0)
+        # 中位数为 0（绝大多数像素无响应）时比值无意义，同样记 0。
+        self.assertEqual(spatial_snr([0.0] * 95 + [1.0] * 5), 0.0)
+        # 有底噪 + 少数强响应区：尾部均值显著高于中位数，SNR > 1。
+        concentrated = spatial_snr([0.01] * 95 + [1.0] * 5)
+        self.assertGreater(concentrated, 1.0)
+
+    def test_float_downsample_is_not_renormalized(self) -> None:
+        """浮点下采样保留绝对幅度，否则 SNR / 能量占比跨词不可比。"""
+        flat = downsample_to_grid_float([[0.0, 2.0], [1.0, 4.0]])
+        self.assertAlmostEqual(max(flat), 4.0, places=6)
+        self.assertAlmostEqual(min(flat), 0.0, places=6)
+        # 同一张图走 uint8 通道时会被拉满到 255。
+        self.assertEqual(max(downsample_to_64x64_uint8([[0.0, 2.0], [1.0, 4.0]])), 255)
+
+    def test_validator_parses_probe_latents(self) -> None:
+        from worker.errors import RequestError
+        from worker.transport.validator import validate_generate_spec
+
+        limits = {
+            "width": {"min": 256, "max": 2048, "step": 8},
+            "height": {"min": 256, "max": 2048, "step": 8},
+            "steps": {"min": 1, "max": 100},
+            "cfg": {"min": 0.0, "max": 20.0},
+            "seed": {"max": 2**32 - 1},
+            "prompt": {"max": 16000},
+            "negativePrompt": {"max": 4000},
+        }
+        base_spec = {
+            "pipeline": {"loader": "sdxl", "base": "test/sdxl"},
+            "modelId": "test/sdxl",
+            "tasks": [{"prompt": "1girl", "width": 512, "height": 512, "steps": 4, "cfg": 1.0}],
+        }
+
+        def validate(extra: dict) -> tuple:
+            return validate_generate_spec(
+                {**base_spec, **extra},
+                limits_for=lambda key: limits.get(key, {}),
+                max_tasks=4,
+                supported_loaders=("sdxl",),
+                supported_img2img_loaders=("sdxl",),
+                upscale_pipeline={},
+                upscale_model_id="upscale",
+            )
+
+        _, _, tasks_on, _ = validate({"probeLatents": True})
+        self.assertTrue(tasks_on[0].get("probe_latents"))
+        # 缺省 false：不写键，旧请求的行为逐字不变。
+        _, _, tasks_off, _ = validate({})
+        self.assertNotIn("probe_latents", tasks_off[0])
+        with self.assertRaises(RequestError):
+            validate({"probeLatents": "yes"})
+
+
+class TestValueNormAggregation(unittest.TestCase):
+    """Value-Norm 加权口径：需要真实 torch 张量，缺依赖时 SKIP。"""
+
+    @unittest.skipUnless(TENSOR_STACK, "需要 torch 与 numpy")
+    def test_value_norm_maps_are_finite_and_bounded(self) -> None:
+        import torch
+
+        from worker.attribution.daam_hook import aggregate_value_norm_maps
+
+        heads, hw, seq, dim = 2, 16, 8, 4
+        probs = torch.full((heads, hw, seq), 1.0 / seq)
+        probs[:, 0, 1] = 0.9
+        value = torch.ones(heads, seq, dim)
+        groups = [(1, 2), (3, 4)]
+
+        grids = aggregate_value_norm_maps(probs, value, groups, 4, 4)
+        self.assertEqual(len(grids), 2)
+        for grid in grids:
+            self.assertEqual(len(grid), 4)
+            flat = [v for row in grid for v in row]
+            self.assertEqual(len(flat), 16)
+            for item in flat:
+                self.assertTrue(isinstance(item, float))
+                # 有限性是可比较性的前提：NaN 会让后续归一化整体失效。
+                self.assertEqual(item, item)
+                self.assertNotEqual(item, float("inf"))
+                self.assertGreaterEqual(item, 0.0)
+
+    @unittest.skipUnless(TENSOR_STACK, "需要 torch 与 numpy")
+    def test_value_norm_suppresses_uniform_attention_sink(self) -> None:
+        """均匀 sink 图在 Value-Norm 下几乎不贡献能量，能量占比接近 0。"""
+        import torch
+
+        prompt = "a, b"
+        collector = DaamAttributionCollector(
+            None, prompt, total_steps=25, width=1024, height=1024
+        )
+        collector.steps_used = 1
+        collector.current_step = 11
+
+        heads, hw, seq, dim = 1, 16, 8, 4
+        probs = torch.full((heads, hw, seq), 1.0 / seq)
+        value = torch.zeros(heads, seq, dim)
+        value[:, 1, :] = 10.0
+        collector.record_attention(probs, value, spatial_h=4, spatial_w=4)
+
+        total = sum(sum(acc) for acc in collector._accum)
+        self.assertGreater(total, 0.0)
+        for acc in collector._accum:
+            for val in acc:
+                self.assertGreaterEqual(val, 0.0)
+                self.assertTrue(val == val)
+
+    @unittest.skipUnless(TENSOR_STACK, "需要 torch 与 numpy")
+    def test_record_attention_falls_back_without_value(self) -> None:
+        """不传 value 时走旧口径：离线调用方与拿不到 to_v 的 processor 不能被破坏。"""
+        prompt = ", ".join(f"tag{i}" for i in range(4))
+        collector = DaamAttributionCollector(
+            None, prompt, total_steps=4, width=1024, height=1024
+        )
+        attn = [[[(0.9 if pos == 0 else 0.1) for _ in range(64)] for pos in range(16)]]
+        collector.record_attention(attn, spatial_h=4, spatial_w=4)
+        collector.on_step_end(step_index=0)
+        gz_bytes = collector.export_sidecar()
+        self.assertLess(len(gz_bytes), 80 * 1024)
 
 
 if __name__ == "__main__":

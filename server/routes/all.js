@@ -45,7 +45,7 @@ import { createVastRoutes } from './vast.js'
 import { createVideoRoutes } from './video.js'
 import { createWorkshopRoutes } from './workshop.js'
 import { createWorkspaceRoutes } from './workspace.js'
-import { createFgClipScorer } from '../prompt-engine/fgclip.js'
+import { createVlmScorer } from '../prompt-engine/vlm-scorer.js'
 
 export function registerAllRoutes({
   ctx,
@@ -82,6 +82,8 @@ export function registerAllRoutes({
   traces,
   log,
   semanticEngine,
+  vlmScorer,
+  causalScorer,
 }) {
   return [
     // 独立浏览器态的一次性票据兑换由 HTTP 层的未鉴权分支执行（见 http-server.js）；
@@ -133,12 +135,14 @@ export function registerAllRoutes({
     ...createVideoRoutes({ ctx, log }),
     // L1/L2-A/L3 提示词智能：L1 随包词库 + 工作区可选 `.txt` Wildcards；L2-A 由 app 装配层统一托管与卸载。
     ...createTagRoutes({ ctx, log, semanticEngine }),
-    // M3 成图归因热力图读取与按需生效度复盘：白盒 sidecar 之外，
-    // 本地 FG-CLIP2 双塔负责 sd.cpp / 商业 API 成图的黑盒复盘。
+    // M5 成图归因热力图读取与按需生效度复盘：白盒 sidecar 之外，
+    // 端侧无审查 VLM（llama.cpp）负责全部算力来源的黑盒验真，与白盒因果组成 2×2 诊断。
     ...createAttributionRoutes({
       ctx,
       log,
-      localScorer: localModels ? createFgClipScorer({ localModels }) : null,
+      localModels,
+      vlm: vlmScorer,
+      causal: causalScorer,
     }),
     // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览。
     ...createInspirationRoutes({ log, cacheFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspirations.json') : undefined }),

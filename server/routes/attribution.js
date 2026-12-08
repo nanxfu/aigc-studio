@@ -1,7 +1,10 @@
 /**
- * M3 成图归因热力图与黑盒细粒度复盘路由：
+ * 成图归因热力图与生效度复盘路由（M5）：
  *  - `GET /api/outputs/attribution?path=`：读取 `<stem>.attr.json.gz` 热力图 sidecar；
- *  - `POST /api/outputs/evaluate`：触发按需成图后生效度复盘与交叉根因诊断。
+ *  - `POST /api/outputs/evaluate`：触发按需成图后复盘（VLM 验真 + 白盒因果 2×2 诊断）。
+ *
+ * `vlm` 由装配层注入：只有权重、mmproj 与 llama.cpp 运行时就绪时它才会真正拉起服务；
+ * 未就绪时路由必须如实报告 `vlmAvailable: false`，让前端展示下载引导而不是给出低准确率误报。
  */
 
 import { ROUTES } from '../../shared/contract.js'
@@ -10,7 +13,7 @@ import { resolveOutputPath } from '../paths.js'
 import { evaluatePostGeneration, readAttributionSidecar } from '../prompt-engine/post-eval.js'
 import { parseQuery, readBodyOr } from '../route-kit.js'
 
-export function createAttributionRoutes({ ctx, log, modelsDir, localScorer } = {}) {
+export function createAttributionRoutes({ ctx, log, modelsDir, vlm, causal } = {}) {
   return [
     {
       name: 'output-attribution',
@@ -29,19 +32,17 @@ export function createAttributionRoutes({ ctx, log, modelsDir, localScorer } = {
           return
         }
         const sidecar = await readAttributionSidecar(found.absolute)
-        // `createFgClipScorer()` 总是返回函数；必须询问 `isAvailable()` 才能反映
-        // 1.5 GB 权重是否真的已下载就绪，否则前端会误以为黑盒复盘随时可用。
-        const localScorerAvailable =
-          typeof localScorer?.isAvailable === 'function'
-            ? Boolean(await localScorer.isAvailable().catch(() => false))
-            : typeof localScorer === 'function'
+        // `isAvailable()` 才反映权重是否真的下载就绪；函数本身总是存在。
+        const vlmAvailable =
+          typeof vlm?.isAvailable === 'function'
+            ? Boolean(await vlm.isAvailable().catch(() => false))
+            : typeof vlm === 'function'
         sendJson(res, 200, {
           ok: true,
           available: Boolean(sidecar),
           attribution: sidecar,
-          // 前端用这个字段决定「白盒热力图」与「黑盒复盘」两种能力的引导文案；
-          // 只报布尔，不暴露模型路径。
-          localScorerAvailable,
+          // 前端据此在「白盒热力图」与「VLM 复盘」两条能力间选择引导文案；只报布尔，不暴露路径。
+          vlmAvailable,
         })
       },
     },
@@ -61,13 +62,16 @@ export function createAttributionRoutes({ ctx, log, modelsDir, localScorer } = {
           sendError(res, 404, 'not_found', '成品图不存在')
           return
         }
+        const prompt = typeof body?.prompt === 'string' ? body.prompt.slice(0, 16000) : ''
+        const imagePath = found.absolute
         const result = await evaluatePostGeneration({
-          imagePath: found.absolute,
-          prompt: typeof body?.prompt === 'string' ? body.prompt.slice(0, 16000) : '',
+          imagePath,
+          prompt,
           family: typeof body?.family === 'string' ? body.family : '',
           presetId: typeof body?.presetId === 'string' ? body.presetId : '',
           modelsDir,
-          localScorer,
+          vlmScorer: typeof vlm === 'function' ? (input) => vlm(input) : null,
+          causalScorer: typeof causal === 'function' ? (input) => causal({ ...input, imagePath }) : null,
         })
         sendJson(res, 200, { ok: true, ...result })
       },

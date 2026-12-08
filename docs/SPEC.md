@@ -151,6 +151,9 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `vision_unavailable` | 503 | 资产工坊的端侧 L2 视觉感知不可用：模型下载 / SHA-256 校验 / ONNX Runtime 初始化失败、用户用环境变量关闭，或推理异常。客户端必须静默保留 L1，不视为工具操作失败 |
 | `local_model_not_found` | 404 | 本机端侧模型统一管理中请求的模型 id 未在注册表登记 |
 | `local_model_unavailable` | 503 | 本机端侧模型下载 / SHA-256 校验 / 流式读取失败，或已被环境变量关闭 |
+| `vlm_not_installed` | 503 | 端侧 VLM 复盘运行时（llama.cpp 或权重）尚未下载，复盘降级为白盒 |
+| `vlm_broken_engine` | 503 | 端侧复盘运行时解压后缺少 `llama-server`，需清理后重新下载 |
+| `vlm_not_running` | 503 | 端侧复盘模型进程未就绪（冷启动或已空闲回收） |
 | `logs_unavailable` | — | 远端日志暂时拉不到（会话在但 daemon 不可达 / 协议漂移） |
 | `internal_error` | 500 | 未分类的宿主异常（`errorShape` 兜底码） |
 | `library_unreadable` | 500 | 作品库 `library.json` 读取失败或 JSON 损坏；写操作拒绝覆盖以保护收藏 |

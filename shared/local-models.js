@@ -13,88 +13,123 @@
 /** @typedef {'vision' | 'cutout' | 'depth' | 'upscale' | 'prompt-eval'} LocalModelTask */
 
 export const LOCAL_MODELS = Object.freeze([
+  // ---- 提示词生效度复盘：端侧无审查 VLM（llama.cpp）----
+  // 体积/哈希取自各仓 HF API 的 lfs.oid（即文件 SHA-256）与 size，2026-12-08 核对。
   Object.freeze({
-    id: 'fg-clip2-text-int8',
+    id: 'vlm-engine-llama-vulkan',
     task: 'prompt-eval',
-    label: 'FG-CLIP2 Text (INT8 · 本机 CPU)',
-    grade: '提示词生效度复盘',
-    runtime: 'wasm',
-    preferredEps: Object.freeze(['wasm']),
-    repo: 'nanxfu/fg-clip2-base-onnx-int8',
-    revision: 'b565fe84a6cdb068097a02c60500803f62c5a3c4',
-    asset: 'textual/model_int8.onnx',
-    url: 'https://huggingface.co/nanxfu/fg-clip2-base-onnx-int8/resolve/b565fe84a6cdb068097a02c60500803f62c5a3c4/textual/model_int8.onnx',
-    sha256: 'cb8bf72aa4b73ae2145eb1ce2bbe3345338d8456c1ba4fc55704b015a333b8c6',
-    bytes: 283_372_515,
-    file: 'fg-clip2-base/textual/model_int8.onnx',
+    label: 'llama.cpp 运行时（Vulkan · 本机）',
+    grade: '提示词复盘推理引擎',
+    // 该条目是压缩包而非单文件权重：vlm-runtime.js 下载后解压到 <models>/vlm-engine/。
+    runtime: 'llama.cpp',
+    preferredEps: Object.freeze(['vulkan', 'cpu']),
+    repo: 'ggml-org/llama.cpp',
+    revision: 'b7042',
+    asset: 'llama-b7042-bin-win-vulkan-x64.zip',
+    url: 'https://github.com/ggml-org/llama.cpp/releases/download/b7042/llama-b7042-bin-win-vulkan-x64.zip',
+    sha256: 'c43a1a40b54d4e352f24c3e2be19e58a163635e486270949e7e6154408b104d1',
+    bytes: 28_977_502,
+    file: 'vlm-engine/llama-b7042-bin-win-vulkan-x64.zip',
+    archive: true,
+    engineBinary: 'llama-server.exe',
+    platforms: Object.freeze(['win32-x64']),
     optional: true,
     license: Object.freeze({
-      name: 'Apache-2.0',
+      name: 'MIT',
       kind: 'open',
       commercial: true,
-    }),
-    input: Object.freeze({
-      width: 0,
-      height: 0,
-      inputName: 'text',
-      outputName: 'embedding',
     }),
   }),
   Object.freeze({
-    id: 'fg-clip2-vision-int8',
+    id: 'vlm-eval-2b-abliterated',
     task: 'prompt-eval',
-    label: 'FG-CLIP2 Vision (INT8 · 本机 CPU)',
-    grade: '提示词生效度复盘',
-    runtime: 'wasm',
-    preferredEps: Object.freeze(['wasm']),
-    repo: 'nanxfu/fg-clip2-base-onnx-int8',
-    revision: 'b565fe84a6cdb068097a02c60500803f62c5a3c4',
-    asset: 'visual/model_int8.onnx',
-    url: 'https://huggingface.co/nanxfu/fg-clip2-base-onnx-int8/resolve/b565fe84a6cdb068097a02c60500803f62c5a3c4/visual/model_int8.onnx',
-    sha256: '5e762fcc89c8b28a5cbe973e82ade592357d3bee9f126256005968752d3d36b4',
-    bytes: 97_032_408,
-    file: 'fg-clip2-base/visual/model_int8.onnx',
+    label: 'Qwen3-VL 2B 无审查（Q4_K_M · 轻量档）',
+    grade: '提示词生效度复盘 · 轻量',
+    runtime: 'llama.cpp',
+    preferredEps: Object.freeze(['vulkan', 'cpu']),
+    repo: 'prithivMLmods/Qwen3-VL-2B-Instruct-abliterated-v1-GGUF',
+    revision: 'ad18e154cd7a680e038025476faa430dbc0a0da6',
+    asset: 'Qwen3-VL-2B-Instruct-abliterated-v1.Q4_K_M.gguf',
+    url: 'https://huggingface.co/prithivMLmods/Qwen3-VL-2B-Instruct-abliterated-v1-GGUF/resolve/ad18e154cd7a680e038025476faa430dbc0a0da6/Qwen3-VL-2B-Instruct-abliterated-v1.Q4_K_M.gguf',
+    sha256: '1b274f8f0c358f46ffe8674ce30a3f71db3633cd123ac152e340c0b2c2e6af56',
+    bytes: 1_107_410_912,
+    file: 'vlm-eval/qwen3vl-2b-abliterated/Q4_K_M.gguf',
+    vlmTier: 'standard',
+    vlmRole: 'weights',
     optional: true,
     license: Object.freeze({
       name: 'Apache-2.0',
       kind: 'open',
       commercial: true,
-    }),
-    input: Object.freeze({
-      width: 512,
-      height: 512,
-      mean: Object.freeze([0.5, 0.5, 0.5]),
-      std: Object.freeze([0.5, 0.5, 0.5]),
-      interpolation: 'bicubic',
-      inputName: 'image',
-      outputName: 'embedding',
     }),
   }),
   Object.freeze({
-    id: 'fg-clip2-tokenizer',
+    id: 'vlm-eval-2b-mmproj',
     task: 'prompt-eval',
-    label: 'FG-CLIP2 Tokenizer',
-    grade: '提示词生效度复盘',
-    runtime: 'wasm',
-    preferredEps: Object.freeze(['wasm']),
-    repo: 'nanxfu/fg-clip2-base-onnx-int8',
-    revision: 'b565fe84a6cdb068097a02c60500803f62c5a3c4',
-    asset: 'textual/tokenizer.json',
-    url: 'https://huggingface.co/nanxfu/fg-clip2-base-onnx-int8/resolve/b565fe84a6cdb068097a02c60500803f62c5a3c4/textual/tokenizer.json',
-    sha256: '58a1696e79c9d97937389ed116f552a15c84811d7b8023918b86f4bc5775b1b0',
-    bytes: 34_356_304,
-    file: 'fg-clip2-base/textual/tokenizer.json',
+    label: 'Qwen3-VL 2B 视觉投影（Q8_0 · 轻量档）',
+    grade: '提示词生效度复盘 · 轻量',
+    runtime: 'llama.cpp',
+    preferredEps: Object.freeze(['vulkan', 'cpu']),
+    repo: 'prithivMLmods/Qwen3-VL-2B-Instruct-abliterated-v1-GGUF',
+    revision: 'ad18e154cd7a680e038025476faa430dbc0a0da6',
+    asset: 'Qwen3-VL-2B-Instruct-abliterated-v1.mmproj-Q8_0.gguf',
+    url: 'https://huggingface.co/prithivMLmods/Qwen3-VL-2B-Instruct-abliterated-v1-GGUF/resolve/ad18e154cd7a680e038025476faa430dbc0a0da6/Qwen3-VL-2B-Instruct-abliterated-v1.mmproj-Q8_0.gguf',
+    sha256: '4ce7b5fbf392e00b34d19243506a3d1a65e0cabb4dd475810eacc6845dee6fc4',
+    bytes: 445_053_632,
+    file: 'vlm-eval/qwen3vl-2b-abliterated/mmproj-Q8_0.gguf',
+    vlmTier: 'standard',
+    vlmRole: 'mmproj',
     optional: true,
     license: Object.freeze({
       name: 'Apache-2.0',
       kind: 'open',
       commercial: true,
     }),
-    input: Object.freeze({
-      width: 0,
-      height: 0,
-      inputName: 'text',
-      outputName: 'embedding',
+  }),
+  Object.freeze({
+    id: 'vlm-eval-4b-abliterated',
+    task: 'prompt-eval',
+    label: 'Qwen3-VL 4B 无审查（Q3_K_S · 高精档）',
+    grade: '提示词生效度复盘 · 高精',
+    runtime: 'llama.cpp',
+    preferredEps: Object.freeze(['vulkan', 'cpu']),
+    repo: 'mradermacher/Qwen3-VL-4B-Instruct-abliterated-GGUF',
+    revision: '7fee02c320e4659f50ca147996fade097a0e4f74',
+    asset: 'Qwen3-VL-4B-Instruct-abliterated.Q3_K_S.gguf',
+    url: 'https://huggingface.co/mradermacher/Qwen3-VL-4B-Instruct-abliterated-GGUF/resolve/7fee02c320e4659f50ca147996fade097a0e4f74/Qwen3-VL-4B-Instruct-abliterated.Q3_K_S.gguf',
+    sha256: '4cacc983baacb99d45e88a4ab233321662d4711fb9f83f308e4681afe157fb7e',
+    bytes: 1_886_999_040,
+    file: 'vlm-eval/qwen3vl-4b-abliterated/Q3_K_S.gguf',
+    vlmTier: 'precision',
+    vlmRole: 'weights',
+    optional: true,
+    license: Object.freeze({
+      name: 'Apache-2.0',
+      kind: 'open',
+      commercial: true,
+    }),
+  }),
+  Object.freeze({
+    id: 'vlm-eval-4b-mmproj',
+    task: 'prompt-eval',
+    label: 'Qwen3-VL 4B 视觉投影（Q8_0 · 高精档）',
+    grade: '提示词生效度复盘 · 高精',
+    runtime: 'llama.cpp',
+    preferredEps: Object.freeze(['vulkan', 'cpu']),
+    repo: 'mradermacher/Qwen3-VL-4B-Instruct-abliterated-GGUF',
+    revision: '7fee02c320e4659f50ca147996fade097a0e4f74',
+    asset: 'Qwen3-VL-4B-Instruct-abliterated.mmproj-Q8_0.gguf',
+    url: 'https://huggingface.co/mradermacher/Qwen3-VL-4B-Instruct-abliterated-GGUF/resolve/7fee02c320e4659f50ca147996fade097a0e4f74/Qwen3-VL-4B-Instruct-abliterated.mmproj-Q8_0.gguf',
+    sha256: 'c6966d7484a889335a1648760b31b5dbd8c829dac61b1ac6ff33562381dd8aa0',
+    bytes: 453_974_688,
+    file: 'vlm-eval/qwen3vl-4b-abliterated/mmproj-Q8_0.gguf',
+    vlmTier: 'precision',
+    vlmRole: 'mmproj',
+    optional: true,
+    license: Object.freeze({
+      name: 'Apache-2.0',
+      kind: 'open',
+      commercial: true,
     }),
   }),
   Object.freeze({
@@ -354,4 +389,35 @@ export function localModelById(id) {
 /** 列出指定任务类型下的全部本机模型（例如 `'vision'` / `'cutout'`）。 */
 export function localModelsForTask(task) {
   return LOCAL_MODELS.filter((item) => item.task === task)
+}
+
+/**
+ * VLM 复盘档位。
+ *
+ * 默认档是 `precision`（4B Q3_K_S，约 2.34 GB），不是规划初稿设想的 2B —— 实测把真命题与
+ * 假命题混在同一张图上时，2B 会以 0.95 置信度虚构画面里不存在的「木船」「雪顶山峰」，
+ * 单条隔离提问同样虚构；4B 在同样样张上把三条虚构全部判对。复盘的价值全在判别力，
+ * 体积省下的 0.8 GB 换不来任何东西，因此默认走高精档，2B 降为弱机轻量档。
+ *
+ * 两档共用同一份 llama.cpp 运行时；权重与 mmproj 必须成对就绪才能拉起服务。
+ */
+export const VLM_TIERS = Object.freeze(['precision', 'standard'])
+export const VLM_DEFAULT_TIER = 'precision'
+
+/** 取某档位的三个必需条目（引擎、权重、视觉投影）；未知档位返回 null。 */
+export function vlmTierEntries(tier) {
+  const wanted = VLM_TIERS.includes(tier) ? tier : VLM_DEFAULT_TIER
+  const engine = LOCAL_MODELS.find((item) => item.task === 'prompt-eval' && item.engineBinary)
+  const parts = LOCAL_MODELS.filter((item) => item.vlmTier === wanted)
+  const weights = parts.find((item) => item.vlmRole === 'weights')
+  const mmproj = parts.find((item) => item.vlmRole === 'mmproj')
+  if (!engine || !weights || !mmproj) return null
+  return { tier: wanted, engine, weights, mmproj, ids: [engine.id, weights.id, mmproj.id] }
+}
+
+/** 某档位全部条目的合计下载体积（字节），供设置页一次性展示。 */
+export function vlmTierBytes(tier) {
+  const entries = vlmTierEntries(tier)
+  if (!entries) return 0
+  return entries.ids.reduce((sum, id) => sum + (Number(localModelById(id)?.bytes) || 0), 0)
 }

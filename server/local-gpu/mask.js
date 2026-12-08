@@ -437,6 +437,37 @@ export async function decodeImageRgb(buffer) {
   return { ok: false, message: '只支持 PNG / JPEG' }
 }
 
+/**
+ * 将超出最大边长的 PNG / JPEG 等比缩小为 3 通道 PNG（用于端侧 VLM 复盘降采样）。
+ * 未超限时原样返回（`resized: false`）；无法解码时返回 `null` 由调用方回落原图。
+ *
+ * @param {Buffer} buffer 原始 PNG / JPEG 字节
+ * @param {number} [maxEdge=768] 目标长边上限
+ * @returns {Promise<{ buffer: Buffer, width: number, height: number, resized: boolean } | null>}
+ */
+export async function resizeImageToPng(buffer, maxEdge = 768) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return null
+  if (!Number.isFinite(maxEdge) || maxEdge < 1) return null
+  if (isPng(buffer)) return resizePngPreview(buffer, maxEdge)
+  if (isJpeg(buffer)) {
+    const size = jpegSizeOf(buffer)
+    if (size && size.width <= maxEdge && size.height <= maxEdge) {
+      return { buffer, width: size.width, height: size.height, resized: false }
+    }
+    const decoded = await decodeJpegRgb(buffer)
+    if (!decoded.ok) return null
+    if (decoded.width <= maxEdge && decoded.height <= maxEdge) {
+      return { buffer, width: decoded.width, height: decoded.height, resized: false }
+    }
+    const scale = maxEdge / Math.max(decoded.width, decoded.height)
+    const width = Math.max(1, Math.min(maxEdge, Math.round(decoded.width * scale)))
+    const height = Math.max(1, Math.min(maxEdge, Math.round(decoded.height * scale)))
+    const rgb = resizeRgbBox(decoded.rgb, 3, decoded, { width, height })
+    return { buffer: encodeRgbPng(rgb, width, height), width, height, resized: true }
+  }
+  return null
+}
+
 export const __test = {
   decodePng,
   decodeGrayPng,

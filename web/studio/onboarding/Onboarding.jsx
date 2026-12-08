@@ -2,6 +2,7 @@ import React from 'react'
 
 import { controlSemanticTags } from '../../api/core.js'
 import { downloadLocalModel } from '../../api/localModels.js'
+import { VLM_DEFAULT_TIER, vlmTierEntries } from '../../../shared/local-models.js'
 import { fetchAppSettings, fetchLlmModels, saveAppSettings } from '../../api/resources.js'
 import {
   appSettingsViewOf,
@@ -208,11 +209,12 @@ export function Onboarding({
         setError(result)
         return
       }
-      // 新手引导完成时默认在后台静默准备提示词智能包（L2-A 语义找词 + FG-CLIP2 复盘），
+      // 新手引导完成时默认在后台静默准备提示词智能包（L2-A 语义找词 + 端侧 VLM 复盘），
       // 走多线程分片下载且生图自动让路，不阻塞首图进入工作台。
       if (!skipped && preparePromptBundle) {
         void controlSemanticTags('download').catch(() => {})
-        for (const id of ['fg-clip2-text-int8', 'fg-clip2-vision-int8', 'fg-clip2-tokenizer']) {
+        // 只预取默认（高精）档的三件套：引擎 + 权重 + mmproj。
+        for (const id of vlmTierEntries(VLM_DEFAULT_TIER)?.ids ?? []) {
           void downloadLocalModel(id).catch(() => {})
         }
       }

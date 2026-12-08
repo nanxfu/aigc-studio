@@ -1613,6 +1613,99 @@ def _build_attribution_collector(target_pipe, task: dict, width: int, height: in
     return None
 
 
+def _latent_cache_dir() -> str:
+    """潜变量快照的落盘目录（M5.2）。
+
+    跟着 ``CONFIG.work_dir`` 走而不是写死临时目录：Kaggle / Colab 的 ``work_dir`` 是
+    持久挂载，快照能在同一次会话的多次 RPC 之间存活；没有 ``work_dir`` 时退回系统临时
+    目录，容器退出即丢（快照本来也只是诊断产物）。
+    """
+    root = str(CONFIG.work_dir or "").strip() or tempfile.gettempdir()
+    return os.path.join(root, "attribution-latents")
+
+
+class _LatentProbe:
+    """生图期按目标步抓取 `x_t`，供后续 `attribution_delta` 做单步因果差分。
+
+    抓取是**旁路**的：张量只做一次 CPU 拷贝，落盘失败也只记日志——快照是诊断产物，
+    绝不能因为它让整张图失败。``latents`` 是活缓冲区，必须 detach + 深拷贝，
+    否则采样器下一步原地写会改掉已抓的值。
+    """
+
+    def __init__(self, *, cache_dir: str, job_hint: str, task_index: int, total_steps: int) -> None:
+        from worker.attribution.causal_delta import probe_steps
+
+        self._cache_dir = cache_dir
+        self._job_hint = job_hint
+        self._task_index = int(task_index)
+        self._total_steps = max(1, int(total_steps))
+        self._targets = probe_steps(self._total_steps)
+        self._records: list[dict] = []
+        self._seen: set[int] = set()
+
+    def on_step(self, step_index: int, timestep, latents) -> None:  # noqa: ANN001
+        """回调入口：只保留目标步，且同一步只抓一次。"""
+        if latents is None or not self._targets:
+            return
+        try:
+            index = int(step_index)
+        except (TypeError, ValueError):
+            return
+        if index not in self._targets or index in self._seen:
+            return
+        try:
+            # sigma 用在后续单步前向的 timestep 上：这里存的是**同一个**调度器时刻，
+            # 换成"用步号反推"会在自定义 scheduler 上直接对不上。
+            sigma = float(timestep.item()) if hasattr(timestep, "item") else float(timestep or 0.0)
+        except (TypeError, ValueError):
+            sigma = 0.0
+        try:
+            snapshot = latents.detach().to("cpu").clone()
+        except Exception as exc:  # noqa: BLE001 - 抓不到快照就退化成"没有快照"
+            log(f"[attr] 潜变量快照抓取失败，已跳过：{short(exc)}")
+            return
+        self._seen.add(index)
+        self._records.append({"step": index, "sigma": sigma, "tensor": snapshot})
+
+    def save(self) -> dict | None:
+        """落盘并返回 ``{path, steps}``；没有快照或保存失败时返回 None。"""
+        if not self._records:
+            return None
+        from worker.attribution.causal_delta import (
+            prune_probe_latents,
+            probe_latent_path,
+            save_probe_latents,
+        )
+
+        try:
+            path = probe_latent_path(self._cache_dir, self._job_hint, self._task_index)
+            save_probe_latents(path, self._records)
+            pruned = prune_probe_latents(self._cache_dir)
+        except Exception as exc:  # noqa: BLE001 - 诊断产物失败不影响出图
+            log(f"[attr] 潜变量快照落盘失败，已跳过：{short(exc)}")
+            return None
+        finally:
+            self._records = []
+        if pruned:
+            log(f"[attr] 已清理 {pruned} 份过期潜变量快照")
+        return {"path": str(path), "steps": sorted(self._seen)}
+
+
+def _build_latent_probe(task: dict, *, job_hint: str, task_index: int) -> _LatentProbe | None:
+    """按任务的 ``probe_latents`` 开关创建快照收集器（未开启返回 None）。"""
+    if not (task.get("probe_latents") or task.get("probeLatents")):
+        return None
+    total_steps = int(task.get("steps") or 0)
+    if total_steps <= 0:
+        return None
+    return _LatentProbe(
+        cache_dir=_latent_cache_dir(),
+        job_hint=job_hint,
+        task_index=task_index,
+        total_steps=total_steps,
+    )
+
+
 def run_task(  # noqa: ANN001
     pipe,
     task: dict,
@@ -1781,18 +1874,29 @@ def run_task(  # noqa: ANN001
     attribution_collector = _build_attribution_collector(
         target_pipe, task, guard_width, guard_height
     )
+    latent_probe = _build_latent_probe(
+        task,
+        job_hint=str(task.get("job_id") or task.get("name") or "task"),
+        task_index=int(task.get("task_index") or 0),
+    )
 
     # 扩散步数进度（协议 v2）：按 __call__ 签名选择新/旧回调钩子，不支持的管线静默跳过。
     #  - callback_on_step_end(pipe, step_index, timestep, callback_kwargs) → 返回 callback_kwargs；
     #  - callback(step_index, timestep, latents) 是旧版签名，只在没有新钩子时使用。
     # step_index 从 0 开始，对外统一报「已完成步数」（+1）。
     if (
-        on_step is not None or on_preview is not None or attribution_collector is not None
+        on_step is not None
+        or on_preview is not None
+        or attribution_collector is not None
+        or latent_probe is not None
     ) and task.get("steps"):
         total_steps = int(task["steps"])
 
-        def report(step_index, latents):
+        def report(step_index, latents, timestep):
             step = int(step_index) + 1
+            if latent_probe is not None:
+                # step_index 是 0 基的采样步号，与 probe_steps 的目标索引同一坐标系。
+                latent_probe.on_step(step_index, timestep, latents)
             if on_step is not None:
                 on_step(step, total_steps)
             if on_preview is not None:
@@ -1804,7 +1908,7 @@ def run_task(  # noqa: ANN001
                     attribution_collector.on_step_end(
                         _pipe, step_index, _timestep, callback_kwargs
                     )
-                report(step_index, callback_kwargs.get("latents"))
+                report(step_index, callback_kwargs.get("latents"), _timestep)
             except Exception:
                 pass
             return callback_kwargs
@@ -1815,7 +1919,7 @@ def run_task(  # noqa: ANN001
                     attribution_collector.on_step_end(
                         target_pipe, step_index, _timestep, None
                     )
-                report(step_index, _latents)
+                report(step_index, _latents, _timestep)
             except Exception:
                 pass
 
@@ -1971,6 +2075,13 @@ def run_task(  # noqa: ANN001
                 result["attribution_gz_b64"] = base64.b64encode(sidecar_bytes).decode("ascii")
         except Exception as exc:  # noqa: BLE001 - 归因导出失败不影响出图
             log(f"[gen] attribution {task['name']} 导出失败，已跳过：{short(exc)}")
+    if latent_probe is not None:
+        # 快照只是诊断产物：落盘失败已经记过日志，这里拿不到结果就不写键，
+        # 宿主看到没有 latentsPath 就知道后续不该发起 attribution_delta。
+        saved = latent_probe.save()
+        if saved is not None:
+            result["latentsPath"] = saved["path"]
+            result["latentsSteps"] = saved["steps"]
     return result
 
 
@@ -2204,6 +2315,9 @@ def run_tasks(
     results: list[dict] = []
     preview_kwargs = {"on_preview": on_preview} if on_preview is not None else {}
     for index, task in enumerate(tasks):
+        # 潜变量快照按 `<job_id>-<task_index>` 命名，宿主拿到的 `latentsPath` 必须能被
+        # 后续 `attribution_delta` 按同一个身份找回；job_id 由 execute_job 提前写进 task。
+        task["task_index"] = index
         with STATE_LOCK:
             STATE.last_active = time.time()
         if on_step is not None and task.get("steps"):
@@ -2763,6 +2877,12 @@ def execute_job(job: Job) -> None:
             else {}
         )
 
+        # 潜变量快照按 `<job_id>-<task_index>` 命名（见 `_LatentProbe`）。把 job 身份写进
+        # 任务 dict，而不是给 run_tasks 加参数：后者的调用面被多个测试用显式签名替身覆盖，
+        # 加参数等于改变它们的契约，而任务 dict 本来就是按任务变化的载荷载体。
+        for task in job.tasks:
+            task["job_id"] = job.job_id
+
         if reference_image is None and reference_images is None and control_image is None:
             results = run_tasks(
                 pipe,
@@ -2895,6 +3015,144 @@ from worker.observability.capabilities import (  # noqa: E402
 from worker.execution_report import execution_report_of_spec  # noqa: E402
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# 白盒因果差分（M5.2）：按需对已落盘的潜变量快照做单步 `Δε`
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 快照 TTL：与 `causal_delta.DEFAULT_LATENTS_TTL_SEC` 一致（24 小时）。超过它视为过期，
+# 路由层回 `latents_not_found` 而不是拿一份可能已被 prune 的半截文件去前向。
+_ATTR_LATENTS_TTL_SEC = 86400.0
+
+
+def _attr_latents_path(job_id: str, task_index: int, raw_path: str | None) -> str | None:
+    """定位某个结果的快照文件：优先用结果里登记的路径，否则按约定重新拼。
+
+    两条来源都要过同一道校验——``raw_path`` 是 worker 自己写的，但**请求体里的 jobId
+    是外部输入**，所以最终路径必须落在缓存目录内且文件存在，否则一律当作没有快照。
+    """
+    from worker.attribution.causal_delta import probe_latent_path
+
+    cache_dir = _latent_cache_dir()
+    candidate = str(raw_path or "").strip()
+    if candidate:
+        resolved = os.path.realpath(candidate)
+        cache_root = os.path.realpath(cache_dir)
+        if not (resolved == cache_root or resolved.startswith(cache_root + os.sep)):
+            return None
+        return resolved if os.path.isfile(resolved) else None
+    fallback = probe_latent_path(cache_dir, job_id, task_index)
+    return str(fallback) if fallback.is_file() else None
+
+
+def attribution_delta(payload: dict) -> dict:
+    """``POST /attribution_delta``：对指定 job 的潜变量快照算 CFG 归一化因果贡献。
+
+    请求体（宿主侧契约）::
+
+        {jobId, taskIndex?, prompt, negativePrompt?, ablatedPrompts: string[], cfgScale}
+
+    响应体::
+
+        {ok: true, method, grid, degenerate, results: [{index, causal_score,
+         early_score, mid_score, map_b64}]}
+
+    错误：请求体非法 / 参数越界 → ``RequestError``（HTTP 400）；快照缺失或过期 →
+    ``LatentsUnavailable``（HTTP 404 ``latents_not_found``）。**绝不因为一次诊断请求
+    崩溃**：任何推理异常都归类成 ``RequestError`` 由路由层映射。
+    """
+    from worker.attribution.causal_delta import (
+        MAX_ABLATED_PROMPTS,
+        LatentsUnavailable,
+        compute_causal_delta,
+        load_probe_latents,
+        prune_probe_latents,
+    )
+
+    if not isinstance(payload, dict):
+        raise RequestError("请求体必须是 JSON 对象")
+    raw_job_id = payload.get("jobId")
+    if not isinstance(raw_job_id, str) or not raw_job_id.strip():
+        raise RequestError("缺少 jobId")
+    job_id = raw_job_id.strip()
+    try:
+        task_index = int(payload.get("taskIndex") or 0)
+    except (TypeError, ValueError):
+        raise RequestError("taskIndex 必须是整数") from None
+    if task_index < 0:
+        raise RequestError("taskIndex 不能为负数")
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise RequestError("prompt 必填")
+    negative = payload.get("negativePrompt")
+    if negative is not None and not isinstance(negative, str):
+        raise RequestError("negativePrompt 必须是字符串")
+    raw_ablated = payload.get("ablatedPrompts")
+    if not isinstance(raw_ablated, list) or not raw_ablated:
+        raise RequestError("ablatedPrompts 必须是非空数组")
+    if len(raw_ablated) > MAX_ABLATED_PROMPTS:
+        raise RequestError(f"ablatedPrompts 最多 {MAX_ABLATED_PROMPTS} 条")
+    ablated: list[str] = []
+    for index, item in enumerate(raw_ablated):
+        if not isinstance(item, str) or not item.strip():
+            raise RequestError(f"ablatedPrompts[{index}] 必须是非空字符串")
+        ablated.append(item.strip())
+    raw_cfg_scale = payload.get("cfgScale")
+    try:
+        cfg_scale = 1.0 if raw_cfg_scale is None else float(raw_cfg_scale)
+    except (TypeError, ValueError):
+        raise RequestError("cfgScale 必须是数字") from None
+    if not math.isfinite(cfg_scale) or cfg_scale < 0.0:
+        raise RequestError("cfgScale 必须是非负有限数字")
+
+    job = JOB_STORE.get(job_id)
+    if job is None:
+        # 结果只存活 JOB_TTL_SEC；快照 TTL 更长，所以"快照还在、job 记录已淘汰"是可能的。
+        # 没有 job 就无从得知该加载哪个管线，只能当作不可用。
+        raise LatentsUnavailable(f"任务 {job_id} 已过期，无法定位其管线")
+    raw_path = None
+    results = list(job.results or [])
+    if task_index < len(results) and isinstance(results[task_index], dict):
+        raw_path = results[task_index].get("latentsPath")
+    latents_path = _attr_latents_path(job_id, task_index, raw_path)
+    if latents_path is None:
+        raise LatentsUnavailable(
+            f"任务 {job_id} 的第 {task_index} 张没有可用的潜变量快照（未开启 probeLatents 或已过期）"
+        )
+    try:
+        age = time.time() - os.path.getmtime(latents_path)
+    except OSError:
+        raise LatentsUnavailable("潜变量快照已不可读") from None
+    if age > _ATTR_LATENTS_TTL_SEC:
+        raise LatentsUnavailable("潜变量快照已过期")
+
+    snapshots = load_probe_latents(latents_path)
+    if not snapshots:
+        raise LatentsUnavailable("潜变量快照为空")
+
+    pipe, load_seconds_ignored = ensure_pipeline(job.pipeline)
+    # 诊断前向和出图抢同一块显存：拿 GEN_LOCK 串行化，避免与排队中的 job 交错。
+    GEN_LOCK.acquire()
+    try:
+        delta = compute_causal_delta(
+            pipe=pipe,
+            snapshots=snapshots,
+            prompt=prompt.strip(),
+            negative_prompt=str(negative or "").strip(),
+            ablated_prompts=ablated,
+            cfg_scale=cfg_scale,
+        )
+    except RuntimeError as exc:  # 缺 torch / numpy 或管线不支持
+        raise RequestError(str(exc)) from None
+    except ValueError as exc:
+        raise RequestError(str(exc)) from None
+    finally:
+        GEN_LOCK.release()
+    pruned = prune_probe_latents(_latent_cache_dir())
+    if pruned:
+        log(f"[attr] 已清理 {pruned} 份过期潜变量快照")
+    return {"ok": True, **delta}
+
+
 def health_payload() -> dict:
     """``/health`` 响应体：先取样（锁即取即放），再取队列深度（见上面的锁顺序）。"""
     snapshot = health_snapshot_from(STATE, BOOT, state_lock=STATE_LOCK, boot_lock=BOOT_LOCK)
@@ -2993,6 +3251,8 @@ HTTP_API = HttpApi(
     artifact=lambda job_id, index: artifact_file(JOB_STORE.get(job_id), index),
     publish_event=lambda event, data: (EVENTS.publish(event, data), None)[1],
     events=EVENTS,
+    # M5.2 白盒因果差分：宿主在复盘时按需触发，读的是生图期落盘的潜变量快照。
+    attribution_delta=lambda payload: attribution_delta(payload),
 )
 # 装配一次即可：handler 用类属性持有 api，之后每个连接读同一份（config / state 是活对象）。
 configure_http_api(HTTP_API)

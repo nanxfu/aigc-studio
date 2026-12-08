@@ -39,11 +39,13 @@ def should_disable_for_vram(width: int, height: int, vram_gb: float | None = Non
     return pixels >= 2560 * 2560
 
 
-def downsample_to_64x64_uint8(grid: Any, size: int = GRID_SIZE) -> bytes:
-    """将任意 2D 浮点热力图双线性重采样至 `size × size` 并归一化为 `uint8` 字节流。"""
+def downsample_to_grid_float(grid: Any, size: int = GRID_SIZE) -> list[float]:
+    """将任意 2D 浮点热力图双线性重采样为 `size × size` 的**未归一化**浮点平坦数组。
+
+    单列出来是因为 SNR / 能量占比必须在归一化之前算：`downsample_to_64x64_uint8` 会把每
+    张图各自拉到 `[0, 255]`，量纲被抹掉后跨图比较与中位数统计都失去意义。
+    """
     if hasattr(grid, "detach"):
-        # torch.Tensor 快路径
-        import torch  # type: ignore[import-not-found]
         import torch.nn.functional as f  # type: ignore[import-not-found]
 
         tensor = grid.detach().float()
@@ -52,19 +54,12 @@ def downsample_to_64x64_uint8(grid: Any, size: int = GRID_SIZE) -> bytes:
         elif tensor.ndim == 3:
             tensor = tensor.unsqueeze(0)
         resized = f.interpolate(tensor, size=(size, size), mode="bilinear", align_corners=False)
-        flat = resized.squeeze().reshape(-1)
-        lo = float(flat.min().item()) if flat.numel() > 0 else 0.0
-        hi = float(flat.max().item()) if flat.numel() > 0 else 0.0
-        if hi - lo > 1e-8:
-            norm = ((flat - lo) / (hi - lo) * 255.0).clamp(0.0, 255.0).to(torch.uint8)
-        else:
-            norm = torch.zeros(size * size, dtype=torch.uint8)
-        return bytes(norm.cpu().tolist())
+        return [float(value) for value in resized.squeeze().reshape(-1).cpu().tolist()]
 
     src_h = len(grid)
     src_w = len(grid[0]) if src_h > 0 else 0
     if src_h == 0 or src_w == 0:
-        return bytes(size * size)
+        return [0.0] * (size * size)
 
     sampled = [0.0] * (size * size)
     for y in range(size):
@@ -86,13 +81,24 @@ def downsample_to_64x64_uint8(grid: Any, size: int = GRID_SIZE) -> bytes:
             top = v00 + (v01 - v00) * wx
             bot = v10 + (v11 - v10) * wx
             sampled[y * size + x] = top + (bot - top) * wy
+    return sampled
 
+
+def quantize_normalized(sampled: list[float], size: int) -> bytes:
+    """把浮点平坦数组按自身极值归一化成 `uint8`；全平图返回全零字节。"""
+    if not sampled:
+        return bytes(size * size)
     lo = min(sampled)
     hi = max(sampled)
     if hi - lo <= 1e-8:
         return bytes(size * size)
     scale = 255.0 / (hi - lo)
     return bytes(max(0, min(255, int(round((val - lo) * scale)))) for val in sampled)
+
+
+def downsample_to_64x64_uint8(grid: Any, size: int = GRID_SIZE) -> bytes:
+    """将任意 2D 浮点热力图双线性重采样至 `size × size` 并归一化为 `uint8` 字节流。"""
+    return quantize_normalized(downsample_to_grid_float(grid, size), size)
 
 
 def attention_map_peak(grid: Any) -> float:
@@ -143,6 +149,21 @@ def extract_prompt_spans(prompt: str) -> list[dict[str, Any]]:
     return spans
 
 
+def _finite_round(value: Any, digits: int) -> float:
+    """把可选统计量归一成有限的 JSON 数值：非数字或 NaN/Inf 一律记 0.0。
+
+    sidecar 会被 Host 直接 `JSON.parse` 后当数值用；`NaN` / `Infinity` 不是合法 JSON，
+    写进去会让整份 sidecar 解析失败（连带丢掉所有词的热力图）。
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(number):
+        return 0.0
+    return round(number, digits)
+
+
 def serialize_attribution_sidecar(
     tokens: list[dict[str, Any]],
     *,
@@ -153,7 +174,13 @@ def serialize_attribution_sidecar(
     prompt: str,
     grid: int = GRID_SIZE,
 ) -> bytes:
-    """将聚合后的词热力图序列化为 gzip 压缩 JSON（`<stem>.attr.json.gz`）。"""
+    """将聚合后的词热力图序列化为 gzip 压缩 JSON（`<stem>.attr.json.gz`）。
+
+    M5.2 起每词额外携带空间信噪比 `snr`、能量占比 `energyShare` 与双时间桶峰值
+    `earlyPeak` / `midPeak`。统计量缺省时写 0.0 而不是省略键，Host 端不必做存在性
+    分支；`earlyPeak` / `midPeak` 只在采集器真的按桶聚合过时才出现，ConceptAttention
+    那条路径（没有时间桶）产出的 sidecar 结构与改造前逐字一致。
+    """
     encoded_tokens: list[dict[str, Any]] = []
     for item in tokens:
         raw_map = item.get("map_bytes")
@@ -164,15 +191,20 @@ def serialize_attribution_sidecar(
         else:
             continue
         peak = float(item.get("peak", 0.0))
-        encoded_tokens.append(
-            {
-                "text": str(item.get("text", "")),
-                "from": int(item.get("from", 0)),
-                "to": int(item.get("to", 0)),
-                "peak": peak,
-                "map": map_b64,
-            }
-        )
+        entry: dict[str, Any] = {
+            "text": str(item.get("text", "")),
+            "from": int(item.get("from", 0)),
+            "to": int(item.get("to", 0)),
+            "peak": peak,
+            "map": map_b64,
+            "snr": _finite_round(item.get("snr"), 4),
+            "energyShare": _finite_round(item.get("energyShare"), 4),
+        }
+        if item.get("earlyPeak") is not None:
+            entry["earlyPeak"] = _finite_round(item.get("earlyPeak"), 4)
+        if item.get("midPeak") is not None:
+            entry["midPeak"] = _finite_round(item.get("midPeak"), 4)
+        encoded_tokens.append(entry)
     # 相对响应归一化：先在未舍入的原始浮点上求 max_peak 并除法，最后再保留 4 位小数，
     # 防止 SDXL cross-attention 1e-4 量级的峰值被提前 round(..., 4) 截断为 0。
     max_peak = max((item["peak"] for item in encoded_tokens), default=0.0)

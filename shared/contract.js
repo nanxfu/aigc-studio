@@ -1632,6 +1632,10 @@ export const ERROR_CODES = {
   // 本机端侧模型统一管理：未登记模型返回 404，下载 / 校验 / 读取失败返回 503。
   local_model_not_found: { layer: 'host', status: 404 },
   local_model_unavailable: { layer: 'host', status: 503 },
+  // 端侧 VLM 复盘运行时（llama.cpp）：未下载 / 解压缺件 / 进程未启动都按 503 降级为白盒复盘。
+  vlm_not_installed: { layer: 'host', status: 503 },
+  vlm_broken_engine: { layer: 'host', status: 503 },
+  vlm_not_running: { layer: 'host', status: 503 },
   // 远端日志拉取失败：会话在但 daemon 不可达 / 协议漂移，客户端降级展示原因。
   logs_unavailable: { layer: 'host' },
   queue_full: { layer: 'host', status: 400 },

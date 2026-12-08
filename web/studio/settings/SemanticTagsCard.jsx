@@ -8,14 +8,20 @@ import React from 'react'
 
 import { controlSemanticTags, fetchTagStatus } from '../../api/core.js'
 import { deleteLocalModel, downloadLocalModel } from '../../api/localModels.js'
+import { VLM_DEFAULT_TIER, vlmTierEntries } from '../../../shared/local-models.js'
 import { Icon } from '../icons.jsx'
 
 function statusLabelOf(semantic, isEn) {
   if (!semantic) return isEn ? 'Checking…' : '检测中…'
-  if (semantic.ready || semantic.state === 'ready') return isEn ? 'Ready' : '已就绪'
+  if (semantic.ready || semantic.state === 'ready' || (semantic.state === 'idle' && semantic.hasLocalAssets)) {
+    return isEn ? 'Ready' : '已就绪'
+  }
   if (semantic.state === 'loading') return isEn ? 'Loading…' : '加载中…'
   if (semantic.state === 'downloading') {
     const pct = Math.round((Number(semantic.progress) || 0) * 100)
+    if (semantic.modelReady && !semantic.vectorReady) {
+      return isEn ? `Building vectors ${pct}%` : `建立向量库 ${pct}%`
+    }
     return isEn ? `Downloading ${pct}%` : `下载中 ${pct}%`
   }
   if (semantic.state === 'paused') {
@@ -114,7 +120,7 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
   }
 
   const state = semantic?.state || 'idle'
-  const ready = Boolean(semantic?.ready || state === 'ready')
+  const ready = Boolean(semantic?.ready || state === 'ready' || (state === 'idle' && semantic?.hasLocalAssets))
   const badgeClass = ready ? 'is-ok' : state === 'error' ? 'is-warn' : ''
   const activeProfile = semantic?.profile || 'multilingual-e5-small'
   const sizeMb = Number(semantic?.sizeMb) || 118
@@ -244,13 +250,18 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
 
       {promptEvalModels.length > 0
         ? (() => {
-            const totalBytes = promptEvalModels.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)
+            // 复盘包按档位组织：引擎 + 权重 + mmproj 三件套。默认只装高精档，
+            // 避免一次性拉满两档（约 3.9 GB）——2B 档留给弱机在设置里按需补装。
+            const defaultTierIds = new Set(vlmTierEntries(VLM_DEFAULT_TIER)?.ids ?? [])
+            const bundleModels = promptEvalModels.filter((item) => defaultTierIds.has(item.id))
+            const bundle = bundleModels.length > 0 ? bundleModels : promptEvalModels
+            const totalBytes = bundle.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)
             const totalMb = Math.max(1, Math.round(totalBytes / (1024 * 1024)))
-            const evalReady = promptEvalModels.every((item) => item.status === 'ready' && !item.disabled)
-            const evalDownloading = promptEvalModels.some((item) => item.status === 'downloading')
-            const evalHasAny = promptEvalModels.some((item) => item.status === 'ready')
-            const evalFailed = promptEvalModels.find((item) => item.status === 'error')
-            const downloadedBytes = promptEvalModels.reduce((sum, item) => {
+            const evalReady = bundle.every((item) => item.status === 'ready' && !item.disabled)
+            const evalDownloading = bundle.some((item) => item.status === 'downloading')
+            const evalHasAny = bundle.some((item) => item.status === 'ready')
+            const evalFailed = bundle.find((item) => item.status === 'error')
+            const downloadedBytes = bundle.reduce((sum, item) => {
               if (item.status === 'ready') return sum + (Number(item.bytes) || 0)
               if (item.status === 'downloading') return sum + (Number(item.downloadedBytes) || 0)
               return sum
@@ -272,17 +283,21 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
                   : isEn
                     ? 'Not downloaded'
                     : '未下载'
-            const evalTitle = isEn ? 'Prompt Attribution Bundle (FG-CLIP2 INT8)' : '提示词生效度复盘包（FG-CLIP2 INT8）'
+            const evalTitle = isEn ? 'Prompt Attribution Bundle (local uncensored VLM)' : '提示词复盘包（端侧无审查 VLM）'
             const evalSub = isEn
-              ? `Text + Vision + Tokenizer (~${totalMb} MB) · local uncensored check for all backends`
-              : `文本 + 视觉 + 分词器一体包（约 ${totalMb} MB）· 全算力本地无审查复盘`
+              ? `Qwen3-VL + llama.cpp runtime (~${totalMb} MB) · verifies every clause against the finished image`
+              : `Qwen3-VL + llama.cpp 运行时（约 ${totalMb} MB）· 逐条核对从句是否真的画进画面`
             const evalErrMsg = evalError || (evalFailed?.error ? String(evalFailed.error) : '')
+            // 档位说明：默认高精档是实测结论（2B 会凭空确认不存在的物体），2B 仅作弱机备选。
+            const tierNote = isEn
+              ? 'Precision tier (4B) is the default: the 2B tier confidently confirms objects that are not in the image.'
+              : '默认使用高精档（4B）：实测 2B 档会以高置信度确认画面里不存在的物体。'
 
             const downloadBundle = async () => {
               setEvalBusy(true)
               setEvalError('')
               try {
-                const pending = promptEvalModels.filter((item) => item.status !== 'ready')
+                const pending = bundle.filter((item) => item.status !== 'ready')
                 const results = await Promise.all(pending.map((item) => downloadLocalModel(item.id)))
                 const failed = results.find((res) => res && !res.ok)
                 if (failed && aliveRef.current) {
@@ -329,6 +344,7 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
                     {evalErrMsg}
                   </p>
                 ) : null}
+                <p className="ofs-local-model-meta">{tierNote}</p>
                 <div className="ofs-local-model-actions">
                   {!evalReady ? (
                     <button

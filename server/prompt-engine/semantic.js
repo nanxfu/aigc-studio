@@ -34,11 +34,13 @@ const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 export const SEMANTIC_PROFILES = Object.freeze({
   'qwen3-embedding-0.6b': {
     id: 'qwen3-embedding-0.6b',
-    repo: 'onnx-community/Qwen3-Embedding-0.6B-INT8-ONNX',
+    // 必须用官方直转仓库 onnx-community/Qwen3-Embedding-0.6B-ONNX；
+    // 旧的 Qwen3-Embedding-0.6B-INT8-ONNX 是对第三方 INT8 的二次量化，向量空间已崩塌。
+    repo: 'onnx-community/Qwen3-Embedding-0.6B-ONNX',
     dims: 768,
     nativeDims: 1024,
     pooling: 'last_token',
-    sizeMb: 752,
+    sizeMb: 614,
     minRamGb: 16,
     tier: 'high',
     queryPrefix:
@@ -47,6 +49,12 @@ export const SEMANTIC_PROFILES = Object.freeze({
     files: {
       model: 'onnx/model_quantized.onnx',
       tokenizer: 'tokenizer.json',
+    },
+    prebuiltVectors: {
+      repo: 'nanxfu/aigc-studio-prompt-assets',
+      revision: 'd2342644b5b641f0f6c8e042de3a68db529014ea',
+      vectors: 'l2a/qwen3-embedding-0.6b/tag-vectors.v1.bin',
+      meta: 'l2a/qwen3-embedding-0.6b/tag-vectors.meta.json',
     },
   },
   'embeddinggemma-2': {
@@ -465,8 +473,10 @@ export function loadTokenizerFromJson(json) {
       if (clean) {
         // SentencePiece-BPE：先把空格替换成 `▁`，再整段做 BPE（与 tokenizers 的 normalizer 一致）。
         const normalized = spaceReplace ? clean.split(' ').join(spaceReplace) : clean
+        // ByteLevel（Qwen3）：空格只附着在 ASCII 单词前，不能与汉字首字节粘连，
+        // 否则 `" 肌肉"` 会把空格 `Ġ` 与汉字首字节错拼成垃圾 token 8908，把中文切碎。
         const chunks = usesByteLevel
-          ? clean.match(/ ?[^\s]+/g) || []
+          ? clean.match(/ ?[A-Za-z0-9']+|[\u4e00-\u9fff]+| ?[^\sA-Za-z0-9'\u4e00-\u9fff]+| +/g) || []
           : spaceReplace
             ? [normalized]
             : clean.split(' ').map((w) => spPrefix + w)
@@ -909,6 +919,19 @@ export function createSemanticEngine(options = {}) {
       for (let i = 0; i < seqLen; i += 1) pos[i] = BigInt(i)
       feeds.position_ids = new ort.Tensor('int64', pos, [1, seqLen])
     }
+    // 官方 onnx-community/Qwen3-Embedding-0.6B-ONNX 导出了 KV-cache 输入（past_key_values.*），
+    // 单次句向量前向只需传 0 长度空张量 [1, num_kv_heads, 0, head_dim]。
+    const metaList = Array.isArray(sess?.inputMetadata) ? sess.inputMetadata : []
+    const metaByName = new Map(metaList.map((m) => [m.name, m]))
+    for (const name of names) {
+      if (!name.startsWith('past_key_values.')) continue
+      const meta = metaByName.get(name)
+      const shape = Array.isArray(meta?.shape)
+        ? meta.shape.map((d, idx) => (typeof d === 'number' && d > 0 ? d : idx === 0 ? 1 : 0))
+        : [1, 8, 0, 128]
+      const dtype = meta?.type === 'float16' ? 'float16' : 'float32'
+      feeds[name] = new ort.Tensor(dtype, dtype === 'float16' ? new Uint16Array(0) : new Float32Array(0), shape)
+    }
     return feeds
   }
 
@@ -1330,13 +1353,24 @@ export function createSemanticEngine(options = {}) {
             })
           }
         }
-        // 旧的发布口径：允许装配层直接提供预构建向量库（测试 / 离线镜像）。
-        // 生产默认不传，走下面的本机 30k 词库后台编码。
-        if (!existsSync(paths.vectors) && options.vectorsUrl) {
-          targets.push({ url: options.vectorsUrl, dest: paths.vectors })
+        // 优先下载预构建的 23 MB 向量库（省掉用户本机 15 分钟 CPU 编码）；
+        // 未托管预构建向量库的档位（或测试注入 fetchImpl）自动回退到本机后台建库。
+        const prebuilt = profileSpec.prebuiltVectors
+        const defaultVectorsUrl =
+          !options.embedder && typeof options.fetchImpl !== 'function' && prebuilt?.vectors
+            ? `${base}/${prebuilt.repo}/resolve/${prebuilt.revision || 'main'}/${prebuilt.vectors}`
+            : ''
+        const defaultMetaUrl =
+          !options.embedder && typeof options.fetchImpl !== 'function' && prebuilt?.meta
+            ? `${base}/${prebuilt.repo}/resolve/${prebuilt.revision || 'main'}/${prebuilt.meta}`
+            : ''
+        const vectorsUrl = options.vectorsUrl || defaultVectorsUrl
+        const vectorsMetaUrl = options.vectorsMetaUrl || defaultMetaUrl
+        if (!existsSync(paths.vectors) && vectorsUrl) {
+          targets.push({ url: vectorsUrl, dest: paths.vectors })
         }
-        if (!existsSync(paths.meta) && options.vectorsMetaUrl) {
-          targets.push({ url: options.vectorsMetaUrl, dest: paths.meta })
+        if (!existsSync(paths.meta) && vectorsMetaUrl) {
+          targets.push({ url: vectorsMetaUrl, dest: paths.meta })
         }
         for (let i = 0; i < targets.length; i += 1) {
           const item = targets[i]

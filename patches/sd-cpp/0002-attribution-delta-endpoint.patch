@@ -1,0 +1,408 @@
+From 90ab8c95e8bd0664035ae8440f7434da7d8086f6 Mon Sep 17 00:00:00 2001
+From: ag <a@b>
+Date: Tue, 8 Dec 2026 13:58:57 +0800
+Subject: [PATCH] attribution
+
+---
+ src/dgl/bindings/attribution.cpp  | 119 +++++++++++++++++++++++
+ src/dgl/bindings/attribution.h    |  19 ++++
+ src/dgl/bindings/registration.cpp |   6 ++
+ src/dgl/ops/attribution.cpp       | 153 ++++++++++++++++++++++++++++++
+ src/dgl/ops/attribution.h         |  49 ++++++++++
+ 5 files changed, 346 insertions(+)
+ create mode 100644 src/dgl/bindings/attribution.cpp
+ create mode 100644 src/dgl/bindings/attribution.h
+ create mode 100644 src/dgl/ops/attribution.cpp
+ create mode 100644 src/dgl/ops/attribution.h
+
+diff --git a/src/dgl/bindings/attribution.cpp b/src/dgl/bindings/attribution.cpp
+new file mode 100644
+index 0000000..1e2fae1
+--- /dev/null
++++ b/src/dgl/bindings/attribution.cpp
+@@ -0,0 +1,119 @@
++#include "dgl/bindings/attribution.h"
++
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <fstream>
++#include <map>
++#include <string>
++#include <vector>
++
++#include "dgl/bindings/arguments.h"
++#include "dgl/bindings/conversion.h"
++#include "dgl/ops/attribution.h"
++#include "dgl/ops/predictor.h"
++
++namespace sd::dgl {
++
++    namespace {
++        /**
++         * 把 `<root>.stepNNN.latents.bin` 反序列化回张量。
++         *
++         * 与 `ops/latent_probe.cpp` 的写端严格对称。文件来自磁盘、可能被截断或被改过，
++         * 因此每个字段都先校验再用，绝不按声明尺寸直接分配内存。
++         */
++        bool read_latents_file(const std::string& path, sd::Tensor<float>& out, float& sigma) {
++            std::ifstream in(path, std::ios::binary);
++            if (!in) {
++                return false;
++            }
++            char magic[8] = {};
++            in.read(magic, sizeof(magic));
++            static const char kMagic[8] = {'S', 'D', 'C', 'P', 'P', 'L', 'T', '1'};
++            if (!in || std::memcmp(magic, kMagic, sizeof(magic)) != 0) {
++                return false;
++            }
++            uint32_t version = 0;
++            int32_t step = 0, channels = 0, height = 0, width = 0;
++            in.read(reinterpret_cast<char*>(&version), sizeof(version));
++            in.read(reinterpret_cast<char*>(&step), sizeof(step));
++            in.read(reinterpret_cast<char*>(&sigma), sizeof(sigma));
++            in.read(reinterpret_cast<char*>(&channels), sizeof(channels));
++            in.read(reinterpret_cast<char*>(&height), sizeof(height));
++            in.read(reinterpret_cast<char*>(&width), sizeof(width));
++            if (!in || version != 1 || !std::isfinite(sigma) || channels <= 0 || height <= 0 || width <= 0) {
++                return false;
++            }
++            const int64_t count = static_cast<int64_t>(channels) * height * width;
++            constexpr int64_t kMaxElements = 64LL * 1024 * 1024;
++            if (count <= 0 || count > kMaxElements) {
++                return false;
++            }
++            std::vector<uint16_t> half(static_cast<size_t>(count));
++            in.read(reinterpret_cast<char*>(half.data()), static_cast<std::streamsize>(half.size() * 2));
++            if (!in) {
++                return false;
++            }
++            out = sd::Tensor<float>(std::vector<int64_t>{width, height, channels});
++            for (size_t i = 0; i < half.size(); ++i) {
++                const uint16_t h = half[i];
++                const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
++                uint32_t exponent = (h >> 10) & 0x1fu;
++                const uint32_t mantissa = h & 0x3ffu;
++                if (exponent == 0 || exponent == 0x1f) {
++                    out.data()[i] = 0.0f;
++                    continue;
++                }
++                exponent = exponent - 15 + 127;
++                const uint32_t bits = sign | (exponent << 23) | (mantissa << 13);
++                float value = 0.0f;
++                std::memcpy(&value, &bits, sizeof(value));
++                out.data()[i] = std::isfinite(value) ? value : 0.0f;
++            }
++            return true;
++        }
++    }  // namespace
++
++    Value execute_causal_delta(Values& args, RunState&) {
++        const auto positive = object<ops::Predictor>(args, "positive");
++        const auto latent_path = get_string(args, "latents");
++
++        sd::Tensor<float> latent;
++        float sigma = 0.0f;
++        if (!read_latents_file(latent_path, latent, sigma)) {
++            throw std::runtime_error("cannot read latent probe file: " + latent_path);
++        }
++
++        // ablated 在 DGL 里是 Predictor 列表，每个元素对应一条删词提示词的完整 predictor。
++        std::vector<ops::Predictor> ablated;
++        for (const auto& item : args.at("ablated").items) {
++            const auto predictor = item.as<ops::Predictor>();
++            if (!predictor) {
++                throw std::runtime_error("ablated list must contain predictors");
++            }
++            ablated.push_back(*predictor);
++        }
++        if (ablated.empty() || ablated.size() > 8) {
++            throw std::runtime_error("ablated must contain 1..8 predictors");
++        }
++
++        const int grid = 64;
++        const auto delta = ops::run_causal_delta(*positive, ablated, latent, sigma, grid);
++
++        // 输出形状与宿主契约一致：每项 { index, causal_score, map }（map 是 64×64 f32 张量）。
++        std::vector<Value> items;
++        items.reserve(delta.clauses.size());
++        for (const auto& clause : delta.clauses) {
++            std::map<std::string, Value> fields;
++            fields.emplace("index", Value::literal(clause.index));
++            fields.emplace("causal_score", Value::literal(clause.score));
++            fields.emplace("map", tensor_value(clause.map));
++            items.push_back(Value::dict(std::move(fields)));
++        }
++        std::map<std::string, Value> out;
++        out.emplace("degenerate", Value::literal(delta.degenerate));
++        out.emplace("grid", Value::literal(grid));
++        out.emplace("results", Value::list(std::move(items)));
++        return Value::dict(std::move(out));
++    }
++}  // namespace sd::dgl
+diff --git a/src/dgl/bindings/attribution.h b/src/dgl/bindings/attribution.h
+new file mode 100644
+index 0000000..faef7ac
+--- /dev/null
++++ b/src/dgl/bindings/attribution.h
+@@ -0,0 +1,19 @@
++#ifndef __SD_DGL_BINDINGS_ATTRIBUTION_H__
++#define __SD_DGL_BINDINGS_ATTRIBUTION_H__
++
++#include "dgl/value.h"
++
++namespace sd::dgl {
++    struct RunState;
++
++    /**
++     * DGL 绑定：`attribution::causal_delta(positive, ablated, latents)`。
++     *
++     * `positive` 是原始（含 CFG 的）predictor，内部直接用它的 pred_cond / pred_uncond
++     * 得到 CFG 分母；`ablated` 是删词后的 predictor 列表（1..8 条），
++     * `latents` 是探针文件路径。返回 `ops::CausalDelta` 对象。
++     */
++    Value execute_causal_delta(Values& args, RunState& state);
++}  // namespace sd::dgl
++
++#endif  // __SD_DGL_BINDINGS_ATTRIBUTION_H__
+diff --git a/src/dgl/bindings/registration.cpp b/src/dgl/bindings/registration.cpp
+index eb090a8..dac95ce 100644
+--- a/src/dgl/bindings/registration.cpp
++++ b/src/dgl/bindings/registration.cpp
+@@ -6,6 +6,7 @@
+ #include "core/ggml_extend_backend.h"
+ #include "core/util.h"
+ #include "dgl/bindings/audio.h"
++#include "dgl/bindings/attribution.h"
+ #include "dgl/bindings/component_loader.h"
+ #include "dgl/bindings/components.h"
+ #include "dgl/bindings/condition.h"
+@@ -644,6 +645,11 @@ namespace sd::dgl {
+         registry["latent_probe"] = make_operation(
+             {required("dir", Kind::String), optional("steps", Kind::String, "0.25,0.55"), optional("strength", Kind::String, "probe")},
+             {Kind::SamplingObserver}, make_latent_probe);
++        // 推理期因果差分：暴露成 DGL 内建算子后，宿主可直接用既有 /sdcpp/v1/dgl/script
++        // 端点按需触发，不需要为本功能新增 HTTP 路由，也天然复用了 DGL 的组件缓存。
++        registry["attribution::causal_delta"] = make_operation(
++            {required("positive", Kind::Predictor), list_argument("ablated", Kind::Predictor), required("latents", Kind::String)},
++            {Kind::Dict}, execute_causal_delta);
+         std::vector<std::string> sample_methods;
+         for (int i = 0; i < SAMPLE_METHOD_COUNT; ++i)
+             sample_methods.emplace_back(sd_sample_method_name(static_cast<sample_method_t>(i)));
+diff --git a/src/dgl/ops/attribution.cpp b/src/dgl/ops/attribution.cpp
+new file mode 100644
+index 0000000..9bd3b2d
+--- /dev/null
++++ b/src/dgl/ops/attribution.cpp
+@@ -0,0 +1,153 @@
++#include "dgl/ops/attribution.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++#include "dgl/models/diffusion_prediction.h"
++
++namespace sd::dgl::ops {
++    namespace {
++        double l2(const Tensor<float>& a, const Tensor<float>& b) {
++            if (a.numel() != b.numel() || a.numel() == 0) {
++                return 0.0;
++            }
++            double acc = 0.0;
++            const float* pa = a.data();
++            const float* pb = b.data();
++            for (int64_t i = 0; i < a.numel(); ++i) {
++                const double d = static_cast<double>(pa[i]) - static_cast<double>(pb[i]);
++                acc += d * d;
++            }
++            return std::sqrt(acc);
++        }
++
++        /**
++         * 通道维 L2 差 + 双线性下采样到 GRID×GRID。
++         *
++         * sd::Tensor 的 shape[0] 是最连续维，latents 为 [width, height, channels, batch]，
++         * 因此内层循环走 channel。差分图本身是「这个位置有多少预测差异」，
++         * 与热力图的语义一致，可与白盒 DAAM 图直接比较。
++         */
++        Tensor<float> diff_map(const Tensor<float>& positive, const Tensor<float>& ablated, int grid) {
++            const auto& shape = positive.shape();
++            if (shape.size() < 3 || positive.numel() != ablated.numel()) {
++                return {};
++            }
++            const int64_t width    = shape[0];
++            const int64_t height   = shape[1];
++            const int64_t channels = shape[2];
++            if (width <= 0 || height <= 0 || channels <= 0) {
++                return {};
++            }
++            const int64_t spatial = width * height;
++            std::vector<float> plane(static_cast<size_t>(spatial), 0.0f);
++            const float* pp = positive.data();
++            const float* pa = ablated.data();
++            for (int64_t pos = 0; pos < spatial; ++pos) {
++                float acc = 0.0f;
++                for (int64_t c = 0; c < channels; ++c) {
++                    const int64_t index = pos * channels + c;
++                    const float d       = pp[index] - pa[index];
++                    acc += d * d;
++                }
++                plane[static_cast<size_t>(pos)] = std::sqrt(acc);
++            }
++
++            Tensor<float> out(std::vector<int64_t>{grid, grid});
++            float lo = plane[0];
++            float hi = plane[0];
++            for (const float v : plane) {
++                lo = std::min(lo, v);
++                hi = std::max(hi, v);
++            }
++            // 全平差分会出现在「这条从句对整体预测完全无影响」时；
++            // 此时输出全 0 而不是 NaN，让上层能区分「无贡献」与「算不出来」。
++            const bool flat = !(hi - lo > 1e-8f);
++            for (int y = 0; y < grid; ++y) {
++                const float sy = (y + 0.5f) * static_cast<float>(height) / static_cast<float>(grid) - 0.5f;
++                const int y0 = std::max<int64_t>(0, std::min<int64_t>(height - 1, static_cast<int64_t>(std::floor(sy))));
++                const int y1 = std::max<int64_t>(0, std::min<int64_t>(height - 1, y0 + 1));
++                const float wy = std::max(0.0f, std::min(1.0f, sy - static_cast<float>(y0)));
++                for (int x = 0; x < grid; ++x) {
++                    if (flat) {
++                        out.data()[static_cast<int64_t>(y) * grid + x] = 0.0f;
++                        continue;
++                    }
++                    const float sx = (x + 0.5f) * static_cast<float>(width) / static_cast<float>(grid) - 0.5f;
++                    const int x0 = std::max<int64_t>(0, std::min<int64_t>(width - 1, static_cast<int64_t>(std::floor(sx))));
++                    const int x1 = std::max<int64_t>(0, std::min<int64_t>(width - 1, x0 + 1));
++                    const float wx = std::max(0.0f, std::min(1.0f, sx - static_cast<float>(x0)));
++                    const float v00 = plane[static_cast<size_t>(y0 * width + x0)];
++                    const float v01 = plane[static_cast<size_t>(y0 * width + x1)];
++                    const float v10 = plane[static_cast<size_t>(y1 * width + x0)];
++                    const float v11 = plane[static_cast<size_t>(y1 * width + x1)];
++                    const float top = v00 + (v01 - v00) * wx;
++                    const float bot = v10 + (v11 - v10) * wx;
++                    const float value = (top + (bot - top) * wy - lo) / (hi - lo);
++                    out.data()[static_cast<int64_t>(y) * grid + x] = std::max(0.0f, std::min(1.0f, value));
++                }
++            }
++            return out;
++        }
++    }  // namespace
++
++    CausalDelta run_causal_delta(const Predictor& positive,
++                                 const std::vector<Predictor>& ablated,
++                                 const Tensor<float>& latent,
++                                 float sigma,
++                                 int grid) {
++        CausalDelta result;
++        if (latent.empty() || ablated.empty() || grid <= 0) {
++            result.degenerate = true;
++            return result;
++        }
++
++        // 分母必须取「条件分支」与「无条件分支」的差，不能用 GuiderOutput.pred：
++        // pred 已经过 CFG 合成（pred = uncond + scale*(cond-uncond)），
++        // 拿它当条件预测会把 guidance 的放大系数混进分母，不同 cfg 强度之间就不可比了。
++        // 因此对同一条带 CFG 的 predictor 求值一次，直接取 pred_cond / pred_uncond。
++        const std::vector<float> sigmas{sigma, 0.0f};
++        PredictionExecutionOptions options;
++        options.need_unconditional = true;
++        options.batched_cfg        = true;
++
++        PredictionExecution positive_exec(positive, sigmas, options);
++        const Tensor<float> no_mask;
++        models::DiffusionPredictionStep step{latent, no_mask};
++        step.index          = 1;
++        step.solver_index   = 1;
++        step.completes_step = true;
++        const auto positive_out = positive_exec.evaluate(latent, sigma, step);
++
++        if (positive_out.pred_cond.empty() || positive_out.pred_uncond.empty()) {
++            result.degenerate = true;
++            return result;
++        }
++        const double denominator = l2(positive_out.pred_cond, positive_out.pred_uncond);
++        // CFG 强度为 0 或潜变量已收敛时分母趋近 0；比值随之失去意义，
++        // 必须显式标记退化，绝不返回 inf/nan 让上层当成有效分数。
++        if (!(denominator > 1e-6)) {
++            result.degenerate = true;
++            return result;
++        }
++
++        for (size_t i = 0; i < ablated.size(); ++i) {
++            PredictionExecution ablated_exec(ablated[i], sigmas, options);
++            const auto ablated_out = ablated_exec.evaluate(latent, sigma, step);
++            if (ablated_out.pred_cond.empty()) {
++                continue;
++            }
++            CausalClause clause;
++            clause.index           = static_cast<int>(i);
++            const double numerator = l2(positive_out.pred_cond, ablated_out.pred_cond);
++            const double ratio     = numerator / denominator;
++            // 超过 1000 的比值说明删一次词几乎抹掉了整条引导，属于数值异常而非真实贡献，
++            // 钳住上界以免几何平均被单点爆炸拉偏。
++            clause.score = std::isfinite(ratio) ? std::max(0.0, std::min(1000.0, ratio)) : 0.0;
++            clause.map   = diff_map(positive_out.pred_cond, ablated_out.pred_cond, grid);
++            result.clauses.push_back(std::move(clause));
++        }
++        return result;
++    }
++}  // namespace sd::dgl::ops
+diff --git a/src/dgl/ops/attribution.h b/src/dgl/ops/attribution.h
+new file mode 100644
+index 0000000..dc1207c
+--- /dev/null
++++ b/src/dgl/ops/attribution.h
+@@ -0,0 +1,49 @@
++#ifndef __SD_DGL_OPS_ATTRIBUTION_H__
++#define __SD_DGL_OPS_ATTRIBUTION_H__
++
++#include <vector>
++
++#include "core/tensor.hpp"
++#include "dgl/ops/predictor.h"
++
++namespace sd::dgl::ops {
++
++    /** 单条从句的 CFG 归一化因果贡献与 64×64 差分图（值域 0..1）。 */
++    struct CausalClause {
++        int index = 0;
++        double score = 0.0;
++        Tensor<float> map;
++
++        CausalClause() = default;
++        CausalClause(CausalClause&&) = default;
++        CausalClause& operator=(CausalClause&&) = default;
++        CausalClause(const CausalClause&) = delete;
++        CausalClause& operator=(const CausalClause&) = delete;
++    };
++
++    struct CausalDelta {
++        /** 分母退化（CFG 为 0 / 潜变量已收敛）：所有分数无意义，调用方必须如实上报。 */
++        bool degenerate = false;
++        std::vector<CausalClause> clauses;
++    };
++
++    /**
++     * 单步因果差分：
++     *   S(c_i) = ||eps(x_t, P) - eps(x_t, P \ c_i)||_2 / ||eps(x_t, P) - eps(x_t, ∅)||_2
++     *
++     * 固定探针步的 `x_t` 与 `sigma`，对条件 / 无条件 / 每条删词提示词各做**一次**前向。
++     * 分母是整条提示词的 CFG 条件引导总量，因此分数自带物理标尺，
++     * 不需要为不同模型、不同 CFG 强度人工标定 sigmoid 中心。
++     *
++     * 之所以不放进 `sample()`：那会把因果诊断绑死在采样循环里，
++     * 每张图都要多跑 N 次前向且无法按需触发。这里做成独立算子，
++     * 由宿主在用户点「复盘」时对 2–5 条疑点从句按需调用。
++     */
++    CausalDelta run_causal_delta(const Predictor& positive,
++                                 const std::vector<Predictor>& ablated,
++                                 const Tensor<float>& latent,
++                                 float sigma,
++                                 int grid);
++}  // namespace sd::dgl::ops
++
++#endif  // __SD_DGL_OPS_ATTRIBUTION_H__
+-- 
+2.49.0.windows.1
+
