@@ -237,3 +237,26 @@ npm run check:fast
 | `ltx-2.5` (`UD-Q4_K_XL`) | ✅ 通过 | 13s（8 步）/ 热推理 20.2s | **13,897 MiB** (13.6 GiB) | `bench-results/ltx25-wp4-5090-r3/artifacts/ltx25_ud_q4.mp4` |
 | `ltx-2.5-nsfw` B2 (`fp8_scaled`) | ✅ 通过 | **8s**（4 步，`1,344` 层 `_scaled_mm`）/ 热推理 **17.5s** | **19,329 MiB** (18.9 GiB) | `bench-results/ltx25-wp4-5090-r3/artifacts/ltx25_nsfw_b2_fp8_scaled.mp4` |
 
+---
+
+## 6. 产品语义对齐、上线前收口与未推进边界
+
+虽然 `ltx-2.5` 与 `ltx-2.5-nsfw` 的后端推理、选卡与音画输出均已真机跑通，但向普通用户全面开放前，仍有以下 **产品语义与发布收口事项** 需明确与对齐：
+
+### 6.1 上线前必做收口
+1. **重发视频 Worker 镜像**：本轮修复（`video_ltx25.py` / `video_wan22.py`）仅合入 `master`（`e579dc7`），需触发 `.github/workflows/worker-video-image.yml` 构建并推送最新 `ghcr.io/nanxfu/aigc-worker-video` 镜像后，Vast.ai 线上容器才会生效。
+
+### 6.2 产品语义与前端交互待对齐项
+1. **`quantTier` 的前端暴露策略**：后端与 `vast-host-selector.js` 已贯通 `quantTier`（`ud_q4_k_xl` / `fp8` / `q8_0` / `nvfp4`），但工作台前端尚未提供独立的 `quantTier` 档位芯片。需拍板产品策略：
+   - **默认方案（推荐）**：对普通用户隐藏量化术语，由后端按所选算力自动路由（4090/24G 自动 `UD-Q4_K_XL`、5090/32G+ 自动 `Q8_0`）；
+   - **进阶方案**：在高级参数区暴露 `均衡 (Q4)` / `高保真 (Q8 · 需 5090)` 显式开关。
+2. **`ltx-2.5-nsfw` B1 路线的语义提示**：`defaultNsfwRoute` 已改为开箱即用的 `fp8_scaled_turbo`（B2，4–8 步，18.9 GiB）；而 B1（`lora_on_base`）因社区尚无现成 LTX-2.5 NSFW LoRA，当前实际语义为 **“普通主干 + 用户自备动作/NSFW LoRA”**。前端若开放 B1/B2 切换，需在 B1 下明确提示用户“需自行挂载兼容的 LTX-2.3/2.5 LoRA，否则效果与标准版一致”。
+3. **首帧-only（无尾帧）的 UI 引导**：两张 LTX-2.5 卡片在契约层已设为 `supportsLastFrame: false`、`maxReferences: 1`，前端参考槽需确保选中 LTX-2.5 时禁用或隐藏尾帧槽，并引导“需首尾帧控制请切换 Wan 2.2 / MiniMax H3”。
+4. **冷启动下载预期（43.8 GiB）**：当前文案与选机口径已对齐 `43.8 GiB`（含 22.28 GiB BF16 Gemma4 编码器），首次冷启在 500–800 Mbps 节点约需 4–6 分钟；后续是否引入 `vonkaiser` / `DmitryDB` 量化编码器压回 ~25 GiB，需先做独立实验验证 `transformers` 对 `gemma4_unified` 量化权重的兼容性。
+
+### 6.3 明确不混入本期的远期/边界事项
+1. **WP3（`WepeNerd/LTX-Ripple`）**：仅适用于 **“参考视频 + 编辑后首帧”的 V2V 首帧编辑传播**，**不适用于 T2V / I2V**，且与 `ltx-2.5-nsfw` B2（已预融合官方 `IC-LoRA`）存在上下文冲突，不可混用；后续应作为标准 `ltx-2.5` 的独立 V2V 预设接入。
+2. **5090 `NVFP4` 档位**：当前 `Q8_0`（10s、21.0 GiB）与 `fp8_scaled`（8s、18.9 GiB）已满足 5090 日常出片；`NVFP4`（需在 `worker/deploy/requirements-gpu-video.txt` 加锁版 `torchao` 并重打镜像）仅作为 30 秒以上超长视频的后续可选优化。
+3. **后期去马赛克工具 `treehog2/kukkiri`**：属于独立检测+局部重绘+原音轨回填的后处理工具，不混入生成管线，后续视需求接入后期工坊。
+
+
