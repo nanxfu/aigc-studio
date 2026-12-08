@@ -232,6 +232,9 @@ export function createComputeLaneRouter(deps: {
     get stoppedByUser() {
       return activeManager().stoppedByUser
     },
+    get stoppedByUserAt() {
+      return activeManager().stoppedByUserAt ?? 0
+    },
     start(presetId: string, options: Record<string, any> = {}) {
       const { remote, local } = initialized()
       const manager =

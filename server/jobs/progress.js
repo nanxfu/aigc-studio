@@ -188,11 +188,13 @@ export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint,
     }
     const index = Number.isInteger(item.index) ? item.index : position
     const destPath = join(dir, `${remoteJobId}-${index}.${queue.artifactExtensionOf(item, job)}`)
-    await downloadArtifact(endpoint, token, remoteJobId, index, {
+    const liveEndpoint = () => queue.session?.connection?.()?.endpoint || endpoint
+    await downloadArtifact(liveEndpoint(), token, remoteJobId, index, {
       destPath,
       sha256,
       signal,
       ctx: queue.ctx,
+      getEndpoint: liveEndpoint,
     })
     output.push({ ...item, tempPath: destPath })
   }
@@ -315,8 +317,10 @@ export async function runRemoteImage(queue, job, payload, {
   const localStallTimeoutMs = job.provider === 'local-gpu' && queue.options.generateTimeoutMs >= TIMEOUTS.remoteJobMs
     ? (queue.options.localStallTimeoutMs ?? 6 * 60 * 1000)
     : 0
+  const liveEndpoint = () => queue.session?.connection?.()?.endpoint || endpoint
   try {
-    response = await waitForJob(endpoint, token, submitted.job_id, {
+    response = await waitForJob(liveEndpoint(), token, submitted.job_id, {
+      getEndpoint: liveEndpoint,
       timeoutMs: Math.max(1, remainingMs - (Date.now() - submitStartedAt)),
       stallTimeoutMs: localStallTimeoutMs,
       // 测试可把这些时序调小；生产不传时由 waitForJob 回落到 contract 默认值。
@@ -331,7 +335,7 @@ export async function runRemoteImage(queue, job, payload, {
       signal,
       // 隧道重建超过容忍窗口后，用同一张的幂等键重投：命中则接回原 job，不重复入队。
       resubmit: async () => {
-        const resumed = await submitGenerate(endpoint, token, payload, submitMs, queue.ctx, signal)
+        const resumed = await submitGenerate(liveEndpoint(), token, payload, submitMs, queue.ctx, signal)
         job.remoteJobId = resumed.job_id
         queue.log.warn(
           `remote_resume jobId=${job.id} remoteJobId=${resumed.job_id} tool=${job.tool ?? 'generate'} ` +
@@ -370,7 +374,7 @@ export async function runRemoteImage(queue, job, payload, {
   } catch (error) {
     if (error?.code === 'generate_timeout') {
       if (job.provider === 'local-gpu' && job.remoteJobId) {
-        await cancelRemoteJob(endpoint, token, job.remoteJobId, 5000, queue.ctx).catch(() => {})
+        await cancelRemoteJob(liveEndpoint(), token, job.remoteJobId, 5000, queue.ctx).catch(() => {})
       }
       throw queue.generateTimeoutError(job, error)
     }

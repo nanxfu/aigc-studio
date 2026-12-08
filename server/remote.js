@@ -267,6 +267,8 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
   const signal = options.signal
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null
   const resubmit = typeof options.resubmit === 'function' ? options.resubmit : null
+  const resolveEndpoint =
+    typeof options.getEndpoint === 'function' ? () => options.getEndpoint() || endpoint : () => endpoint
   const failureGraceMs = Number.isFinite(Number(options.failureGraceMs))
     ? Math.max(0, Number(options.failureGraceMs))
     : TIMEOUTS.remoteJobPollFailureGraceMs
@@ -294,7 +296,7 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
     }
     let delay = pollMs
     try {
-      last = await fetchJob(endpoint, token, currentJobId, requestMs, ctx, signal)
+      last = await fetchJob(resolveEndpoint(), token, currentJobId, requestMs, ctx, signal)
       failures = 0
       failureStartedAt = 0
     } catch (error) {
@@ -487,9 +489,8 @@ export async function requestLogs(endpoint, token, since = 0, timeoutMs = TIMEOU
  * @param {(bytes:number)=>void} [options.onProgress]
  */
 export async function downloadArtifact(endpoint, token, jobId, index, options = {}) {
-  const url = remoteEndpointUrl(endpoint, '/artifact')
-  url.searchParams.set('id', jobId)
-  url.searchParams.set('index', String(index))
+  const resolveEndpoint =
+    typeof options.getEndpoint === 'function' ? () => options.getEndpoint() || endpoint : () => endpoint
   const destPath = String(options.destPath ?? '')
   if (!destPath) throw Object.assign(new Error('下载产物缺少目标路径'), { code: 'artifact_failed' })
   const expected = typeof options.sha256 === 'string' ? options.sha256.toLowerCase() : ''
@@ -502,6 +503,9 @@ export async function downloadArtifact(endpoint, token, jobId, index, options = 
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
+      const url = remoteEndpointUrl(resolveEndpoint(), '/artifact')
+      url.searchParams.set('id', jobId)
+      url.searchParams.set('index', String(index))
       const result = await httpStream(options.ctx ?? null, url, {
         headers: { ...authHeaders(token), accept: 'application/octet-stream' },
         destPath,

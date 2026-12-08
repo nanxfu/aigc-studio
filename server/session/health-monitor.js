@@ -147,8 +147,9 @@ export async function checkHealth(mgr) {
         return
       }
       mgr.session.detail = '重新获取隧道地址后仍在重试握手'
-    } else if (mgr.healthMisses >= 5) {
+    } else if (mgr.healthMisses >= (mgr.provider.id === 'vast' ? 10 : 5)) {
       // 隧道可能重建：记录当前失效地址冷却时间，回到等待上报状态重新取地址。
+      // Vast SSH 隧道 ConnectTimeout=15s 且容器 Worker 启动需数秒，给足 10 次（~25s）避免 12s 误判打断。
       const lostUrl = mgr.session.endpointUrl
       if (lostUrl && mgr.failedTunnelEndpoints) {
         const prev = mgr.failedTunnelEndpoints.get(lostUrl)?.count || 0
@@ -229,17 +230,33 @@ export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, heal
       // 继续按 tick 重试 /health，连续失败到上限后判 health_failed。
       // 若 checkAlive 已经确认不可达（alive:false），上面已按 session_ended 收敛。
       if (isWorkerProvider(mgr.provider.id)) {
-        if (mgr.provider.id === 'salad') {
+        if (result?.endpointUrl && result.endpointUrl !== mgr.session.endpointUrl) {
+          mgr.healthLossStartedAt ||= Date.now()
+          const lostForMs = Date.now() - mgr.healthLossStartedAt
+          if (lostForMs < mgr.options.recoveryTimeoutMs) {
+            mgr.log.info(`worker_endpoint_updated provider=${mgr.provider.id} endpoint=${result.endpointUrl}`)
+            mgr.session.endpointUrl = result.endpointUrl
+            mgr.persistSession({ force: true })
+            mgr.healthMisses = 0
+            mgr.reconnectAttempts = 0
+            mgr.session.detail = '远端隧道已重建，正在恢复心跳'
+            mgr.startHealthLoop()
+            return
+          }
+        }
+        if (mgr.provider.id === 'salad' || mgr.provider.id === 'vast') {
+          const label = mgr.provider.id === 'vast' ? 'Vast' : 'Salad'
           mgr.healthLossStartedAt ||= Date.now()
           const lostForMs = Date.now() - mgr.healthLossStartedAt
           if (lostForMs >= mgr.options.recoveryTimeoutMs) {
-            mgr.log.warn(`salad_heartbeat_timeout elapsedMs=${lostForMs} status=${status ?? 'unknown'}`)
-            mgr.fail('health_failed', `Salad Worker 连续 ${formatDuration(lostForMs)} 无法连接` +
-              `（容器状态 ${status ?? '未知'}），恢复窗口已用尽，正在释放容器；请重新连接`)
+            mgr.log.warn(`${mgr.provider.id}_heartbeat_timeout elapsedMs=${lostForMs} status=${status ?? 'unknown'}`)
+            mgr.fail('health_failed', `${label} Worker 连续 ${formatDuration(lostForMs)} 无法连接` +
+              `（实例状态 ${status ?? '未知'}），恢复窗口已用尽，正在释放实例；请重新连接`)
             return
           }
           mgr.healthMisses = 0
-          mgr.session.detail = `Salad Worker 暂时失联（${status ?? '状态未知'}），正在等待恢复`
+          mgr.session.detail = `${label} Worker 暂时失联（${status ?? '状态未知'}），正在等待恢复`
+          mgr.startHealthLoop()
           return
         }
         mgr.reconnectAttempts += 1

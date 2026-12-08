@@ -647,6 +647,8 @@ function buildBaseJob(queue, request, jobSource, fields) {
     error: null,
     source: jobSource,
     autoStart: request.autoStart !== false,
+    wakeIfStopped: request.wakeIfStopped === true || Boolean(normalizeVastOfferSelection(request.vastSelection)),
+    submittedAtMs: Date.now(),
     vastSelection: normalizeVastOfferSelection(request.vastSelection),
     ...fields,
   }

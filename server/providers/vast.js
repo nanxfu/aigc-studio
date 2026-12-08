@@ -756,6 +756,10 @@ export function createVastProvider({
         )
       }
       if (!VAST_RUNNING_STATES.includes(status)) {
+        // 实例可能先短暂报 running 再退回 loading 拉取大镜像：退回非 running 时清零
+        // provisionedAt / tunnelDrops，避免拉镜像耗时把后续 running 阶段 120s 误杀。
+        item.provisionedAt = 0
+        item.tunnelDrops = 0
         return { detail: vastPollStageDetail(item, status, elapsed) }
       }
 
@@ -766,6 +770,45 @@ export function createVastProvider({
       }
       item.ssh = sshInfo
       item.provisionedAt ||= Date.now()
+      // 隧道曾建立但已退出：记录 drop 次数与 stderr，避免坏宿主机无限换端口死循环空烧额度。
+      if (item.tunnel && !item.tunnel.alive?.()) {
+        item.tunnelDrops = (item.tunnelDrops ?? 0) + 1
+        const sshErr = item.tunnel.detail?.() || 'none'
+        log?.warn?.(`vast_tunnel_died id=${id} drops=${item.tunnelDrops} detail=${logText(sshErr, 200)}`)
+        item.tunnel = null
+        item.endpointUrl = null
+        if (!run?.isReady && item.tunnelDrops >= 3) {
+          const failedOver = await tryFailoverCandidate({
+            config,
+            failedId: id,
+            item,
+            handle,
+            run,
+            reason: 'tunnel_drop_loop',
+          })
+          if (failedOver) return { detail: 'Vast 主机 SSH 隧道连续断开，已自动切换候选主机' }
+          throw new ProviderError(
+            'tunnel_timeout',
+            `Vast 主机 SSH 隧道连续 ${item.tunnelDrops} 次断开（已销毁实例停止计费）：${sshErr}`,
+          )
+        }
+      }
+      if (!run?.isReady && Date.now() - item.provisionedAt >= VAST.tunnelReadyMs) {
+        const failedOver = await tryFailoverCandidate({
+          config,
+          failedId: id,
+          item,
+          handle,
+          run,
+          reason: 'tunnel_ready_timeout',
+        })
+        if (failedOver) return { detail: 'Vast 主机长期未就绪，已自动切换候选主机' }
+        const seconds = Math.round(VAST.tunnelReadyMs / 1000)
+        throw new ProviderError(
+          'tunnel_timeout',
+          `Vast 主机开机后 ${seconds} 秒内未通过健康握手，已销毁实例避免继续计费`,
+        )
+      }
       // 部分宿主机在 loading 阶段未落盘公钥，进入 running 后补绑一次消除 Permission denied (publickey) 竞态。
       if (!item.runningKeyAttached && item.publicKey && typeof api.attachSshKey === 'function') {
         item.runningKeyAttached = true
@@ -813,7 +856,7 @@ export function createVastProvider({
             log?.warn?.(`vast_tunnel_reopen_failed id=${id} detail=${logText(error?.message, 200)}`)
           })
         }
-        return { alive: true, status }
+        return { alive: true, status, ...(item.endpointUrl ? { endpointUrl: item.endpointUrl } : {}) }
       } catch (error) {
         // 控制面超时 / 5xx：只能说明状态未知，不能据此销毁仍可能计费的实例。
         return { alive: null, status: error?.code ?? 'worker_unreachable', missing: false }

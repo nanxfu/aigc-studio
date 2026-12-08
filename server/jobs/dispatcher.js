@@ -414,9 +414,11 @@ export async function runJob(queue, job) {
           `wait_session_start jobId=${job.id} autoStart=${job.autoStart !== false} promptLen=${job.params.prompt.length}`,
         )
         try {
-          // 用户手动「关机」后，排队中的任务不得自动把 Kernel 拉起来（否则关机按钮形同虚设）。
-          // 标记只由 SessionManager.stop() 置位、下一次 start() 清除。
-          if (queue.session.stoppedByUser === true) {
+          // 用户手动「关机」后，关机前已在排队的旧任务不得自动把 Kernel 拉起来（否则关机按钮形同虚设）；
+          // 但用户在关机之后主动新提交的任务（带 wakeIfStopped 或 Vast 选机确认）允许直接唤醒算力。
+          const stoppedAt = Number(queue.session.stoppedByUserAt) || 0
+          const submittedAfterStop = !stoppedAt || (Number(job.submittedAtMs) || 0) >= stoppedAt
+          if (queue.session.stoppedByUser === true && !(job.wakeIfStopped === true && submittedAfterStop)) {
             throw Object.assign(
               new Error('会话已被手动关闭，未自动启动新的 Kernel；请先在面板点「唤醒」后再试'),
               { code: 'stopped' },
@@ -503,7 +505,7 @@ export async function runJob(queue, job) {
     queue.log.info(
       `remote_generate_start jobId=${job.id} tool=${job.tool ?? 'generate'} presetId=${job.presetId} ` +
         `provider=${job.provider ?? 'unknown'} device=${job.device ?? 'unknown'} ` +
-        `count=${job.params.count} timeoutMs=${queue.options.generateTimeoutMs}`,
+        `count=${job.params.count} timeoutMs=${queue.generationBudgetMs(job)}`,
     )
     let generated
     try {

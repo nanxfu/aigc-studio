@@ -736,6 +736,7 @@ export class SessionManager {
     this.workshopUsedThisSession = initiator === 'workshop-job'
     // 用户主动启动（面板「唤起」/Agent start）清除「已关机」标记。
     this.stoppedByUser = false
+    this.stoppedByUserAt = 0
     // 先递增代次并把整条「放弃旧会话 → 新推」挂进 this.starting，再跨越 await：
     // 否则 abandonActiveSession 等待远端关机期间，this.session 仍是旧来源且 this.starting 为空，
     // 并发 start() 会重复触发放弃并拉起两轮 provision。
@@ -1307,7 +1308,8 @@ export class SessionManager {
     // Kaggle 的超时收敛与日志尾在 tunnel-watcher 里；其它 provider 只在这里做通用超时判定。
     if (
       this.provider.id !== 'kaggle' &&
-      this.session.state === 'provisioning' &&
+      !this.session.readyAt &&
+      (this.session.state === 'provisioning' || this.session.state === 'connecting') &&
       this.elapsedMs() > this.options.provisionTimeoutMs
     ) {
       const minutes = Math.round(this.options.provisionTimeoutMs / 60000)
@@ -1316,7 +1318,13 @@ export class SessionManager {
     }
     return Promise.resolve(this.provider.pollEndpoint(this, this.handle))
       .then((found) => {
-        if (!found?.endpointUrl || this.session.endpointUrl) return found
+        if (!found?.endpointUrl) {
+          if (found?.detail && typeof found.detail === 'string' && found.detail !== this.session.detail) {
+            this.applyProvisionProgress({ detail: found.detail })
+          }
+          return found
+        }
+        if (this.session.endpointUrl) return found
         // provider 只负责"拿到地址"；状态跃迁与轮询切换仍由状态机决定（与 Kaggle 同一条路径）。
         this.session.endpointUrl = found.endpointUrl
         this.session.tunnelProvider = normalizeTunnelProvider(found.channel) ?? 'cloudflare'
@@ -1419,8 +1427,9 @@ export class SessionManager {
     this.startingEpoch = null
     this.startInitiator = null
     this.workshopUsedThisSession = false
-    // 「用户已关机」标记保持到下一次 start 清除；排队任务不得再自动拉起 Kernel。
+    // 「用户已关机」标记保持到下一次 start 清除；关机前已排队的旧任务不得再自动拉起 Kernel。
     this.stoppedByUser = true
+    this.stoppedByUserAt = Date.now()
     this.clearTimers()
     this.livenessCheck = null
     const stoppingElapsedMs = this.elapsedMs()

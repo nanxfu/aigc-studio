@@ -34,9 +34,8 @@ export function buildVastOnStart({
   return [
     'set -eu',
     `mkdir -p ${quoted(workDir)}`,
-    `nohup python3 /app/worker/worker_server.py --host 127.0.0.1 --port ${Number(port)} --no-install`,
-    `--work-dir ${quoted(workDir)} >> ${quoted(logFile)} 2>&1 &`,
-  ].join(' \\\n')
+    `nohup python3 /app/worker/worker_server.py --host 127.0.0.1 --port ${Number(port)} --no-install --work-dir ${quoted(workDir)} >> ${quoted(logFile)} 2>&1 < /dev/null &`,
+  ].join('\n')
 }
 
 /**

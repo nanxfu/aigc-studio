@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { createVastProvider } from '../server/providers/vast.js'
+import { buildVastOnStart } from '../server/providers/vast-api.js'
+import { handleReadyHealthLoss } from '../server/session/health-monitor.js'
 import {
   estimateCandidateForPreset,
   matchVastGpuSpec,
@@ -174,6 +176,216 @@ test('vast provider strict vastSelection does not fall back when chosen offer fa
       /Vast 抢单失败/,
     )
     assert.deepEqual(tried, [202])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('vast pollEndpoint reports detailed loading and SSH-port progress before tunnel opens', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'vast-poll-detail-'))
+  try {
+    let stage = 'loading'
+    const provider = createVastProvider({
+      ctx: { get: () => ({ defaultDirectory: dir }) },
+      options: { getVastConfig: () => ({ apiKey: 'test-key-123456' }) },
+      selector: async () => ({
+        ok: true,
+        offers: [{ offerId: 101, hostId: '11', gpuName: 'RTX 3090', vramGb: 24, dphTotal: 0.34 }],
+      }),
+      api: {
+        async createInstance() {
+          return { new_contract: 777 }
+        },
+        async getInstance() {
+          if (stage === 'loading') return { id: 777, actual_status: 'loading' }
+          return { id: 777, actual_status: 'running' }
+        },
+        async destroyInstance() {},
+      },
+      ssh: {
+        async generateKey() {
+          return { keyPath: join(dir, 'id_ed25519'), publicKey: 'ssh-ed25519 AAAA test' }
+        },
+        async removeKey() {},
+      },
+    })
+
+    const { handle } = await provider.provision(
+      { isCurrent: () => true },
+      {
+        presetId: 'ltx-2.5-nsfw',
+        vastSelection: {
+          offerIds: [101],
+          strict: true,
+          candidates: [{ offerId: 101, hostId: '11', gpuName: 'RTX 3090', vramGb: 24, dphTotal: 0.34 }],
+        },
+      },
+    )
+    const loadingRes = await provider.pollEndpoint({ isCurrent: () => true }, handle)
+    assert.match(loadingRes?.detail ?? '', /loading/)
+    assert.match(loadingRes?.detail ?? '', /RTX 3090/)
+
+    stage = 'running-no-ssh'
+    const noSshRes = await provider.pollEndpoint({ isCurrent: () => true }, handle)
+    assert.match(noSshRes?.detail ?? '', /SSH 端口/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('buildVastOnStart emits separate shell statements instead of joining set -eu with line continuations', () => {
+  const script = buildVastOnStart({ port: 8765, workDir: '/workspace', logFile: '/workspace/aigc-worker.log' })
+  const lines = script.split('\n')
+  assert.equal(lines[0], 'set -eu')
+  assert.equal(lines[1], "mkdir -p '/workspace'")
+  assert.ok(lines[2].startsWith('nohup python3 /app/worker/worker_server.py '))
+  assert.ok(!lines[0].endsWith('\\'))
+  assert.ok(!lines[1].endsWith('\\'))
+})
+
+test('vast pollEndpoint destroys instance and stops billing after 3 consecutive tunnel drops', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'vast-tunnel-drop-'))
+  try {
+    const destroyed = []
+    let portSeq = 41000
+    const provider = createVastProvider({
+      ctx: { get: () => ({ defaultDirectory: dir }) },
+      options: { getVastConfig: () => ({ apiKey: 'test-key-123456' }) },
+      api: {
+        async createInstance() {
+          return { new_contract: 888 }
+        },
+        async getInstance() {
+          return { id: 888, actual_status: 'running', ssh_host: 'ssh2.vast.ai', ssh_port: 22222 }
+        },
+        async destroyInstance({ id }) {
+          destroyed.push(id)
+        },
+      },
+      ssh: {
+        async generateKey() {
+          return { keyPath: join(dir, 'id_ed25519'), publicKey: 'ssh-ed25519 AAAA test' }
+        },
+        async removeKey() {},
+        async pickPort() {
+          return ++portSeq
+        },
+        openTunnel({ localPort }) {
+          return {
+            localPort,
+            alive: () => false,
+            detail: () => 'Permission denied (publickey)',
+            close() {},
+          }
+        },
+      },
+    })
+
+    const { handle } = await provider.provision(
+      { isCurrent: () => true },
+      {
+        presetId: 'ltx-2.5-nsfw',
+        vastSelection: {
+          offerIds: [101],
+          strict: true,
+          candidates: [{ offerId: 101, hostId: '11', gpuName: 'RTX 4090', vramGb: 24, dphTotal: 0.34 }],
+        },
+      },
+    )
+
+    // 1st open + 2 drops still retry; 3rd drop trips the circuit breaker and destroys instance.
+    await provider.pollEndpoint({ isCurrent: () => true, isReady: false }, handle)
+    await provider.pollEndpoint({ isCurrent: () => true, isReady: false }, handle)
+    await provider.pollEndpoint({ isCurrent: () => true, isReady: false }, handle)
+    await assert.rejects(
+      () => provider.pollEndpoint({ isCurrent: () => true, isReady: false }, handle),
+      /SSH 隧道连续 3 次断开/,
+    )
+    assert.deepEqual(destroyed, [888])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('vast checkAlive returns reopened endpointUrl and health-monitor switches to it instead of killing ready session', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'vast-reopen-endpoint-'))
+  try {
+    let tunnelAlive = true
+    let portSeq = 50000
+    const provider = createVastProvider({
+      ctx: { get: () => ({ defaultDirectory: dir }) },
+      options: { getVastConfig: () => ({ apiKey: 'test-key-123456' }) },
+      api: {
+        async createInstance() {
+          return { new_contract: 999 }
+        },
+        async getInstance() {
+          return { id: 999, actual_status: 'running', ssh_host: 'ssh2.vast.ai', ssh_port: 22222 }
+        },
+        async destroyInstance() {},
+      },
+      ssh: {
+        async generateKey() {
+          return { keyPath: join(dir, 'id_ed25519'), publicKey: 'ssh-ed25519 AAAA test' }
+        },
+        async removeKey() {},
+        async pickPort() {
+          return ++portSeq
+        },
+        openTunnel({ localPort }) {
+          return {
+            localPort,
+            alive: () => tunnelAlive,
+            detail: () => '',
+            close() {},
+          }
+        },
+      },
+    })
+
+    const { handle } = await provider.provision(
+      { isCurrent: () => true },
+      {
+        presetId: 'ltx-2.5-nsfw',
+        vastSelection: {
+          offerIds: [101],
+          strict: true,
+          candidates: [{ offerId: 101, hostId: '11', gpuName: 'RTX 3090', vramGb: 24, dphTotal: 0.34 }],
+        },
+      },
+    )
+    const first = await provider.pollEndpoint({ isCurrent: () => true, isReady: false }, handle)
+    assert.equal(first?.endpointUrl, 'http://127.0.0.1:50001')
+
+    // Simulate tunnel dying after session reached ready; checkAlive reopens on 50002.
+    tunnelAlive = false
+    let failedCode = null
+    let restartedLoop = false
+    const mgr = {
+      epoch: 1,
+      healthEpoch: 1,
+      livenessCheck: null,
+      provider,
+      handle,
+      healthMisses: 3,
+      reconnectAttempts: 0,
+      healthLossStartedAt: 0,
+      options: { recoveryTimeoutMs: 60000 },
+      session: { state: 'ready', endpointUrl: first.endpointUrl, kernelId: null, kernelStatus: null, detail: '' },
+      log: { debug() {}, info() {}, warn() {} },
+      canPoll: () => true,
+      persistSession() {},
+      startHealthLoop() {
+        restartedLoop = true
+      },
+      fail(code) {
+        failedCode = code
+      },
+    }
+    await handleReadyHealthLoss(mgr, 1, 1)
+    assert.equal(failedCode, null)
+    assert.equal(restartedLoop, true)
+    assert.equal(mgr.session.endpointUrl, 'http://127.0.0.1:50002')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
