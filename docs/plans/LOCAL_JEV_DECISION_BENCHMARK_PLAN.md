@@ -106,9 +106,11 @@ python -m venv .tmp\venv-d3
    - **工程 ROI 倒挂**：为换取一个仍无法识别 `distorted` 且耗时 28 s 的「本地高精档」，需要承担升级回归全套 `llama.cpp`、维护 `/v1/systemone` 新链路、以及让用户额外下载 ~3.5 GB 权重 + `mmproj` 的长期成本；而用户愿意等待或追求高精复盘时，直接复用已配置的云端强 VLM 既更快又更准。
 
 ### 5.2 最终落地执行清单（按优先级）
-1. **P0（立即可落，收益最大）**：在 `server/prompt-engine/vlm-eval.js` 中落地 **输入图短边 512px 等比缩放**（不裁切），直接将本地 4B 预填耗时压到 1/3，且精度不降反升。
-2. **P1（消除 JSON 偶发哑火 + 压进 ~6 s）**：为本地 4B 链路引入 **紧凑编号状态词 GBNF 输出模式（方案 A-c：`1:hit 2:miss ...`）**，替代冗长的全量 JSON 生成（单图中位耗时从 42.2 s 降至 ~6.1 s，准确率 75.4%，0 解析失败），保留按需触发短解释/BBox 的扩展口。
-3. **P2（高精复盘与白盒互补）**：UI 层在复盘入口**优先引导复用创作助手已配好的强 VLM** 处理复杂动作与解剖崩坏核查，并与白盒 `Δε` 2×2 交叉诊断联动。
+1. **P0（已落地）**：修正 Phase 1 缩放脚本口径（`run-resolution.mjs` 实测按**长边**而非短边缩放）后，在 `server/local-gpu/mask.js` 新增纯 JS `resizeImageToPng`，在 `server/prompt-engine/vlm-eval.js` / `vlm-scorer.js` 按后端分层降采样：
+   - **本地 4B 默认长边上限 `768px`**（`LOCAL_VLM_MAX_EDGE = 768`，~352 视觉 token、预填 ~3.2 s，保住常见画幅短边 ≥ 512px，避免压糊文字与人脸）；
+   - **云端 / 创作助手强 VLM 保持长边上限 `1536px`**（`ASSISTANT_VLM_MAX_EDGE = 1536`）+ 完整 JSON 输出（保留 `evidence` 与 `bbox` 细节能力）。
+2. **P1（已落地）**：在 `server/prompt-engine/vlm-eval.js` 新增本地 4B 专用**紧凑编号状态词 GBNF 模式**（`1:hit 2:miss ...`，兼容回落 JSON 解析），并在 `server/prompt-engine/vlm-runtime.js` 透传 `grammar` 字段至 `llama-server`，消除生成式 JSON 偶发整图哑火问题；`test/tags-host.mjs` 已补齐单测（37/37 通过）。
+3. **P2（后续按需）**：UI 层在复盘入口**优先引导复用创作助手已配好的强 VLM** 处理复杂动作与解剖崩坏核查，并与白盒 `Δε` 2×2 交叉诊断联动。
 
 ### 5.3 远期重评触发条件
 仅当未来 `llama.cpp` 的 `/v1/systemone` 实现**单图视觉特征缓存（单图编码一次、多题复用）**并能将 880M 端侧单图耗时压进 **< 5 s** 时，才重新开启类 Jev 端侧判官立项；此前不再投入。
