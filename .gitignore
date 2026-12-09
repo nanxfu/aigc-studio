@@ -33,5 +33,8 @@ resume-star*
 .ruff_cache/
 *.tsbuildinfo
 
+# 本地 ACL / 权限修复报告（工具产物，仅本地保留）
+.dsh-acl-report/
+
 # codebase-memory 本地索引产物（每次自动重索引都会重写，仅本地保留）
 .codebase-memory/

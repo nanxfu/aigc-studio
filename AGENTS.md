@@ -93,5 +93,8 @@ Before tagging and pushing a release (`vX.Y.Z`):
 ## Change safety
 
 - Preserve unrelated dirty work and concurrent edits. Inspect the relevant source before applying a patch.
+- Automatic reference frames (the tail frame captured by "extend from last frame") are not works: post them to
+  `POST /api/import` with `purpose: 'frame_ref'` so they stay readable by `/api/file`, the first-frame slot and I2V
+  `references` while `/history`, the filmstrip and the gallery skip them. Manual 取首帧 / 取尾帧 must not set it.
 - Build from `site/` with `npm run build` after changing the website.
 - Never commit `.env`, `.credentials/`, `.tmp/`, `bench-results/`, or `AGENTS.local.md`.
