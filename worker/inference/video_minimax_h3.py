@@ -515,6 +515,9 @@ class MiniMaxH3VideoBackend:
         else:
             mp4_bytes = self._mp4_encoder_fn(frames, fps=fps)
         elapsed = round(time.time() - t_start, 3)
+        raw_load = run_report.get("loadSeconds")
+        load_sec = round(float(raw_load), 3) if isinstance(raw_load, (int, float)) and raw_load >= 0 else 0.0
+        infer_sec = round(max(0.0, elapsed - load_sec), 3)
 
         return [
             {
@@ -528,6 +531,8 @@ class MiniMaxH3VideoBackend:
                 "model": model_id,
                 "backend": self.name,
                 "mode": mode,
+                "seconds": infer_sec,
+                "load_seconds": load_sec,
                 "elapsed_seconds": elapsed,
                 "weight_plan": weight_plan,
                 "report": {k: v for k, v in run_report.items() if k != "frames"},

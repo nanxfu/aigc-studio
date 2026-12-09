@@ -29,6 +29,7 @@ const PROVIDER_LABELS = {
   kaggle: 'Kaggle',
   colab: 'Colab',
   salad: 'Salad',
+  vast: 'Vast.ai',
   'local-gpu': 'Local GPU',
   'private-worker': 'Worker',
   'cloud-api': 'Cloud API',
@@ -217,8 +218,8 @@ export function StatsErrorBars({ rows = [], t }) {
   return (
     <div className="ofs-stats-error-list">
       {list.map((row) => (
-        <div key={`${row.errorCode}-${row.type ?? ''}`} className="ofs-stats-error-row">
-          <span className="ofs-stats-error-name" title={row.errorCode}>{row.label}</span>
+        <div key={row.key ?? `${row.errorCode}-${row.type ?? ''}`} className="ofs-stats-error-row">
+          <span className="ofs-stats-error-name" title={row.detail || row.errorCode}>{row.label}</span>
           <span className="ofs-stats-error-bar">
             <span style={{ width: `${Math.max((row.count / max) * 100, 2)}%` }} />
           </span>

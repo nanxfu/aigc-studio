@@ -9,7 +9,7 @@ import React from 'react'
 
 import { fetchTracesSummary } from '../../../api/resources.js'
 import {
-  errorRowsOf,
+  aggregateErrorRows,
   errorKeyOf,
   failureTone,
   formatBytes,
@@ -103,11 +103,7 @@ export function SettingsStatsSection({
   const trendPoints = React.useMemo(() => trendPointsOf(summary?.dailyTrend, 45), [summary])
   const rankRows = React.useMemo(() => rankRowsOf(summary, 5), [summary])
   const errorRows = React.useMemo(
-    () =>
-      errorRowsOf(summary?.errorDistribution).map((row) => ({
-        ...row,
-        label: t(errorKeyOf(row.errorCode)),
-      })),
+    () => aggregateErrorRows(summary?.errorDistribution, (code) => t(errorKeyOf(code))),
     [summary, t],
   )
 
@@ -264,7 +260,13 @@ export function SettingsStatsSection({
             <section className="ofs-stats-card">
               <div className="ofs-stats-card-head">
                 <h4 className="ofs-stats-card-title">{t('settings.stats.errors.title')}</h4>
-                <span className="ofs-stats-card-hint">{t('settings.stats.errors.hint')}</span>
+                <span className="ofs-stats-card-hint">
+                  {(kpis.sessionFailed ?? 0) > 0
+                    ? t('settings.stats.errors.hintSplit')
+                        .replace('{runs}', String(kpis.failed ?? 0))
+                        .replace('{sessions}', String(kpis.sessionFailed ?? 0))
+                    : t('settings.stats.errors.hint')}
+                </span>
               </div>
               <StatsErrorBars rows={errorRows} t={t} />
             </section>

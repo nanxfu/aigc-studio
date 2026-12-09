@@ -11,7 +11,7 @@ import { clearTraces, fetchTracesExport, fetchTracesRuns } from '../../../api/re
 import { useFocusTrap } from '../../hooks/useFocusTrap.js'
 import {
   STATS_MATRIX_COLUMNS,
-  errorRowsOf,
+  aggregateErrorRows,
   errorKeyOf,
   formatDurationMs,
   formatPercent,
@@ -120,9 +120,10 @@ export function StatsWideModal({
   }, [range, type, provider, statusFilter])
 
   const matrixRows = React.useMemo(() => matrixRowsOf(summary, sortKey, sortDir), [summary, sortKey, sortDir])
-  const errorRows = React.useMemo(() => {
-    return errorRowsOf(summary?.errorDistribution).map((row) => ({ ...row, label: t(errorKeyOf(row.errorCode)) }))
-  }, [summary, t])
+  const errorRows = React.useMemo(
+    () => aggregateErrorRows(summary?.errorDistribution, (code) => t(errorKeyOf(code))),
+    [summary, t],
+  )
   const pages = Math.max(1, Math.ceil(page.total / PAGE_SIZE))
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1
 

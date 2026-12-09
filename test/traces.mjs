@@ -193,10 +193,10 @@ try {
     assert.ok(Math.abs(kpis.p95TotalMs - 2900) <= 0.1, `p95TotalMs=${kpis.p95TotalMs}`)
     assert.equal(kpis.p50ColdMs, 1000)
     assert.equal(kpis.p50WarmMs, 2500)
-    assert.equal(kpis.coldRate, 25)
-    assert.equal(kpis.medianProvisionMs, 90000)
-    assert.equal(kpis.avgProvisionMs, 90000)
-    assert.equal(kpis.p95ProvisionMs, 117000)
+    assert.equal(kpis.coldRate, 33.3)
+    assert.equal(kpis.medianProvisionMs, 60000)
+    assert.equal(kpis.avgProvisionMs, 60000)
+    assert.equal(kpis.p95ProvisionMs, 60000)
     assert.equal(kpis.peakVramMb, 8100)
     assert.equal(kpis.topProvider, 'kaggle')
     assert.equal(kpis.topPresetId, 'z-image-turbo')
@@ -218,7 +218,7 @@ try {
 
     assert.ok(data.phaseBreakdown.length > 0)
     const kagglePhase = data.phaseBreakdown.find((row) => row.provider === 'kaggle')
-    assert.equal(kagglePhase.count, 3)
+    assert.equal(kagglePhase.count, 2)
     assert.equal(kagglePhase.totalMs, 1500)
     assert.equal(kagglePhase.loadMs, 2500)
 
@@ -234,6 +234,56 @@ try {
     assert.equal(dailyRuns, kpis.runs)
     assert.equal(dailySessions, kpis.sessions)
     assert.ok(data.dailyTrend.every((day) => /^\d{4}-\d{2}-\d{2}$/.test(day.day)))
+  })
+
+  await check('统计口径：失败/取消不污染耗时与分段构成，generation_failed 归一为 generate_failed', async () => {
+    const root = await makeDir()
+    const ledger = createTraceLedger({ root, log: silentLog })
+
+    // 正常成功 2 条
+    await ledger.recordRun({
+      provider: 'local-gpu', presetId: 'p1', status: 'done',
+      queueWaitMs: 1000, loadMs: 2000, inferMs: 7000, execMs: 9000, totalMs: 10000, coldStart: true,
+    })
+    await ledger.recordRun({
+      provider: 'local-gpu', presetId: 'p1', status: 'done',
+      queueWaitMs: 0, loadMs: 0, inferMs: 6000, execMs: 6000, totalMs: 6000, coldStart: false,
+    })
+    // 超长取消 & 失败（不应污染 P50 / P95 / phaseBreakdown）
+    await ledger.recordRun({
+      provider: 'local-gpu', presetId: 'p1', status: 'canceled', totalMs: 5_800_000, loadMs: 0, inferMs: 0,
+    })
+    await ledger.recordRun({
+      provider: 'local-gpu', presetId: 'p1', status: 'failed', totalMs: 500, errorCode: 'generation_failed',
+    })
+    await ledger.recordRun({
+      provider: 'local-gpu', presetId: 'p1', status: 'failed', totalMs: 600, errorCode: 'generate_failed',
+    })
+    // 0 次成功的 provider（不应出现在 phaseBreakdown）
+    await ledger.recordRun({
+      provider: 'salad', presetId: 'v1', status: 'failed', totalMs: 700_000, errorCode: 'worker_unreachable',
+    })
+    await ledger.recordRun({
+      provider: 'kaggle', presetId: 'k1', status: 'canceled', totalMs: 137_000,
+    })
+    // 失败的 session 唤醒（不应拉低/拉高唤醒均值）
+    await ledger.recordSession({ provider: 'vast', status: 'done', provisionMs: 100_000 })
+    await ledger.recordSession({ provider: 'vast', status: 'failed', provisionMs: 1500, errorCode: 'gpu_unavailable' })
+    await ledger.flush()
+
+    const { summary: data } = await ledger.querySummary({ range: 'all' })
+    assert.equal(data.kpis.p50TotalMs, 8000)
+    assert.equal(data.kpis.p95TotalMs, 9800)
+    assert.equal(data.kpis.avgProvisionMs, 100_000)
+    assert.equal(data.kpis.medianProvisionMs, 100_000)
+    assert.deepEqual(data.phaseBreakdown.map((row) => row.provider), ['local-gpu'])
+    assert.equal(data.phaseBreakdown[0].count, 2)
+    assert.equal(data.phaseBreakdown[0].totalMs, 8000)
+    assert.equal(data.phaseBreakdown[0].inferMs, 6500)
+    assert.equal(data.phaseBreakdown[0].queueWaitMs, 500)
+    const genFail = data.errorDistribution.find((row) => row.errorCode === 'generate_failed')
+    assert.equal(genFail?.count, 2, 'generation_failed 应归一并入 generate_failed')
+    assert.equal(data.errorDistribution.some((row) => row.errorCode === 'generation_failed'), false)
   })
 
   await check('range 过滤：100 天前记录被 30d 排除、all 包含', async () => {

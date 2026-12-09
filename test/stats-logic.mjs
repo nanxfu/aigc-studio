@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 
 import { createCheckRunner } from './helpers/check.mjs'
 import {
+  aggregateErrorRows,
   errorKeyOf,
   errorRowsOf,
   failureTone,
@@ -84,6 +85,14 @@ await check('phaseSegmentsOf：旧 local-gpu 记录缺 infer 时用 execMs 回�
   const localByKey = Object.fromEntries(local.segments.map((segment) => [segment.key, segment]))
   assert.equal(localByKey.infer.ms, 808196)
   assert.equal(localByKey.other, undefined)
+
+  const vast = phaseSegmentsOf({
+    provider: 'vast', queueWaitMs: 100000, loadMs: 0, inferMs: 0, execMs: 420000, totalMs: 520000,
+  })
+  assert.ok(vast)
+  const vastByKey = Object.fromEntries(vast.segments.map((segment) => [segment.key, segment]))
+  assert.equal(vastByKey.infer.ms, 420000)
+  assert.equal(vastByKey.other, undefined)
 
   const cloud = phaseSegmentsOf({
     provider: 'cloud-api', queueWaitMs: 0, inferMs: 0, execMs: 800, totalMs: 1000,
@@ -180,10 +189,44 @@ await check('trendPointsOf：排序、裁剪最近 N 天、坏日期过滤', asy
   assert.deepEqual(trendPointsOf([]), [])
 })
 
-await check('errorKeyOf：已知码映射到词典键，未知回退 unknown', async () => {
+await check('errorKeyOf：已知码与同义码映射到词典键，未知回退 unknown', async () => {
   assert.equal(errorKeyOf('oom'), 'settings.stats.error.oom')
+  assert.equal(errorKeyOf('generation_failed'), 'settings.stats.error.generate_failed')
+  assert.equal(errorKeyOf('gpu_unavailable'), 'settings.stats.error.gpu_unavailable')
+  assert.equal(errorKeyOf('video_worker_unsupported'), 'settings.stats.error.video_worker_unsupported')
+  assert.equal(errorKeyOf('disposed'), 'settings.stats.error.disposed')
+  assert.equal(errorKeyOf('provision_timeout'), 'settings.stats.error.provision_timeout')
   assert.equal(errorKeyOf('something_new'), 'settings.stats.error.unknown')
   assert.equal(errorKeyOf(''), 'settings.stats.error.unknown')
+})
+
+await check('aggregateErrorRows：按展示文案合并跨 session/run 与同义错误码，不出现重复行', async () => {
+  const dict = {
+    'settings.stats.error.generate_failed': '生成失败',
+    'settings.stats.error.worker_unreachable': 'Worker 不可达',
+    'settings.stats.error.unknown': '未知错误',
+  }
+  const rows = aggregateErrorRows(
+    [
+      { errorCode: 'generation_failed', type: 'run', count: 8 },
+      { errorCode: 'generate_failed', type: 'run', count: 2 },
+      { errorCode: 'worker_unreachable', type: 'session', count: 2 },
+      { errorCode: 'worker_unreachable', type: 'run', count: 1 },
+      { errorCode: 'weird_a', type: 'run', count: 3 },
+      { errorCode: 'weird_b', type: 'session', count: 1 },
+    ],
+    (code) => dict[errorKeyOf(code)] ?? '未知错误',
+  )
+  assert.deepEqual(
+    rows.map((row) => ({ label: row.label, count: row.count })),
+    [
+      { label: '生成失败', count: 10 },
+      { label: '未知错误', count: 4 },
+      { label: 'Worker 不可达', count: 3 },
+    ],
+  )
+  assert.ok(rows[2].detail.includes('worker_unreachable (session): 2'))
+  assert.ok(rows[2].detail.includes('worker_unreachable (run): 1'))
 })
 
 await check('rateTone / isSummaryEmpty', async () => {

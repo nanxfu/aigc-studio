@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 性能与统计口径修复与视频/3D 分段埋点补齐（2026-12-09）
+
+- **排除失败与取消记录对耗时和分段的污染**：`server/traces.js` 的 `addRun()` 改为仅对 `status === 'done'` 记录统计 `p50/p95TotalMs`、冷热启中位耗时、冷启率、显存峰值与 `phaseBreakdown`（使用同一批成功样本对齐分子分母，0 次成功的后端不再画出全灰假柱）；`addSession()` 的唤醒耗时（`avg/median/p95ProvisionMs`）仅统计成功就绪的会话，并修正 `canceled` 会话误计入 `sessionOk` 的问题。
+- **失败诊断去重与错误码补齐**：`server/traces.js` 与 `web/logic/stats.js` 归一同义错误码（`generation_failed` → `generate_failed`），补齐 `gpu_unavailable`、`video_worker_unsupported`、`disposed`、`provision_timeout` 中英文词典与 `PROVIDER_LABELS` 中的 `vast: 'Vast.ai'`；新增 `aggregateErrorRows()` 按展示文案合并跨 `session`/`run` 与同义错误码并在悬停展示原始明细，副标题在存在唤醒失败时明确拆分 `任务失败 / 唤醒失败` 计数。
+- **视频与 3D 分段埋点补齐**：`worker/daemon.py` 的 `VIDEO_TOOL` 与 `MESH3D_TOOL` 分支补调 `JOB_STORE.record_loaded()` 与 `_record_job_resources()`；`worker/inference/video_ltx25.py` 与 `video_minimax_h3.py` 补齐扣除加载后的 `seconds` 与 `load_seconds`；`server/jobs/progress.js` 兼容旧视频 Worker 的 `elapsed_seconds` / `report.loadSeconds` 并防止加载与推理重叠；`web/logic/stats.js` 的 `phaseSegmentsOf()` 为自托管 GPU Worker 历史缺失 `inferMs` 记录提供 `execMs` 回退。
+- 验证：`node test/traces.mjs`（14/14）、`node test/stats-logic.mjs`（16/16）、`node test/traces-wiring.mjs`（5/5）、`node test/traces-route.mjs`（1/1）、`python -m unittest discover -s test/worker -p test_video_native.py`（7/7）、`npm run typecheck`、`npm run lint`、`npm run lint:py`、`npm run build:web` 全部通过。
+
 ### Vast.ai 开机前算力与费用确认弹窗与钦点选机（2026-12-09）
 
 - **实测基准与单条成片成本估算**：新增 `shared/vast-preflight.js`（Host / Web 共用纯函数），内置视频模型真机实测基准与常见 Vast 云卡算力倍率表，将实时 `$/h` 与下载流量费换算为单条耗时（区分「实测」与「估算」）、首次冷启等待、单条边际算力成本与含冷启批跑总花销，并标记显存偏紧风险。

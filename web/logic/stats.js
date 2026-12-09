@@ -72,6 +72,10 @@ export function formatPercent(value) {
  * @param {{provider?:string,queueWaitMs?:number|null,downloadMs?:number|null,loadMs?:number|null,inferMs?:number|null,execMs?:number|null,totalMs?:number|null}} row
  * @returns {{segments: Array<{key:'queue'|'download'|'load'|'infer'|'other', ms:number, ratio:number}>, totalMs:number}|null}
  */
+const SELF_HOSTED_GPU_PROVIDERS = new Set([
+  'local-gpu', 'vast', 'salad', 'kaggle', 'colab', 'private-worker',
+])
+
 export function phaseSegmentsOf(row) {
   if (!row || typeof row !== 'object') return null
   const values = PHASE_KEYS.map((key) => {
@@ -80,7 +84,7 @@ export function phaseSegmentsOf(row) {
   })
   const execMs = numericOf(row.execMs)
   if (
-    row.provider === 'local-gpu'
+    SELF_HOSTED_GPU_PROVIDERS.has(row.provider)
     && values[3] === 0
     && execMs !== null
     && execMs > 0
@@ -119,14 +123,20 @@ export function recordSegmentsOf(record) {
   return phase ? phase.segments : []
 }
 
+const ERROR_CODE_ALIASES = {
+  generation_failed: 'generate_failed',
+}
+
 /** 错误码 → 本地化文案键（未知码回退 unknown）。 */
 export function errorKeyOf(code) {
-  const text = typeof code === 'string' ? code.trim() : ''
+  const raw = typeof code === 'string' ? code.trim() : ''
+  const text = ERROR_CODE_ALIASES[raw] ?? raw
   const known = new Set([
     'queue_timeout', 'tunnel_timeout', 'health_failed', 'session_ended', 'session_timeout',
-    'session_absent', 'oom', 'load_failed', 'model_gated', 'worker_unreachable',
-    'worker_unauthorized', 'generate_timeout', 'generate_failed', 'empty_result',
-    'capability_missing', 'push_failed', 'auth_required', 'remote_error',
+    'provision_timeout', 'session_absent', 'oom', 'load_failed', 'model_gated', 'gpu_unavailable',
+    'video_worker_unsupported', 'disposed', 'worker_unreachable', 'worker_unauthorized',
+    'generate_timeout', 'generate_failed', 'empty_result', 'capability_missing', 'push_failed',
+    'auth_required', 'remote_error',
   ])
   return known.has(text) ? `settings.stats.error.${text}` : 'settings.stats.error.unknown'
 }
@@ -218,10 +228,11 @@ export function providerOptionsOf(unfilteredSummary, selected = '') {
 
 const ERROR_SEVERITY = new Map([
   ['oom', 0], ['load_failed', 1], ['model_gated', 2], ['generate_failed', 3], ['empty_result', 4],
-  ['health_failed', 5], ['queue_timeout', 6], ['tunnel_timeout', 7], ['session_timeout', 8],
-  ['session_ended', 9], ['session_absent', 10], ['generate_timeout', 11], ['push_failed', 12],
-  ['worker_unreachable', 13], ['worker_unauthorized', 14], ['capability_missing', 15],
-  ['auth_required', 16], ['remote_error', 17],
+  ['gpu_unavailable', 5], ['video_worker_unsupported', 6], ['health_failed', 7],
+  ['queue_timeout', 8], ['tunnel_timeout', 9], ['provision_timeout', 10], ['session_timeout', 11],
+  ['session_ended', 12], ['session_absent', 13], ['generate_timeout', 14], ['push_failed', 15],
+  ['worker_unreachable', 16], ['worker_unauthorized', 17], ['capability_missing', 18],
+  ['auth_required', 19], ['disposed', 20], ['remote_error', 21],
 ])
 
 /**
@@ -232,10 +243,45 @@ export function errorRowsOf(errorDistribution) {
   const rows = Array.isArray(errorDistribution) ? errorDistribution.filter((row) => row && row.count > 0) : []
   return [...rows].sort((a, b) => {
     if (b.count !== a.count) return b.count - a.count
-    const sa = ERROR_SEVERITY.get(a.errorCode) ?? 99
-    const sb = ERROR_SEVERITY.get(b.errorCode) ?? 99
+    const sa = ERROR_SEVERITY.get(ERROR_CODE_ALIASES[a.errorCode] ?? a.errorCode) ?? 99
+    const sb = ERROR_SEVERITY.get(ERROR_CODE_ALIASES[b.errorCode] ?? b.errorCode) ?? 99
     return sa - sb
   })
+}
+
+/**
+ * 失败诊断展示聚合：把同展示文案（例如 session + run 的同一错误码，或多个未收录错误码同落到「未知错误」）
+ * 合并为单行计数，避免图表出现多行同名条形；原始错误码明细保留在 detail 供悬停排查。
+ */
+export function aggregateErrorRows(errorDistribution, labelOf) {
+  const rows = errorRowsOf(errorDistribution)
+  const merged = new Map()
+  for (const row of rows) {
+    const code = ERROR_CODE_ALIASES[row.errorCode] ?? row.errorCode ?? ''
+    const label = typeof labelOf === 'function' ? labelOf(code) : code
+    const key = label || code || 'unknown'
+    let bucket = merged.get(key)
+    if (!bucket) {
+      bucket = {
+        key,
+        errorCode: code,
+        label,
+        count: 0,
+        codes: new Map(),
+      }
+      merged.set(key, bucket)
+    }
+    bucket.count += row.count
+    const codeTag = row.type ? `${code || 'unknown'} (${row.type})` : (code || 'unknown')
+    bucket.codes.set(codeTag, (bucket.codes.get(codeTag) ?? 0) + row.count)
+  }
+  return errorRowsOf([...merged.values()]).map((entry) => ({
+    key: entry.key,
+    errorCode: entry.errorCode,
+    label: entry.label,
+    count: entry.count,
+    detail: [...entry.codes.entries()].map(([tag, count]) => `${tag}: ${count}`).join(' · '),
+  }))
 }
 
 /**

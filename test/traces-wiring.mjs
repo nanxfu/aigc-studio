@@ -171,6 +171,19 @@ try {
     assert.equal(warm.peakVramMb, undefined)
     assert.equal(traceMetricsOf(warm, [{ seconds: 2 }], { startedAt: Date.now() - 8000 }).coldStart, false)
   })
+
+  await check('视频结果携带 elapsed_seconds 与 report.loadSeconds 时能拆出 loadMs 与 inferMs', async () => {
+    const startedAt = Date.now() - 120000
+    const job = { createdAt: new Date(startedAt - 10000).toISOString(), startedAt: new Date(startedAt).toISOString() }
+    applyRemoteMetrics(job, {
+      results: [{ elapsed_seconds: 118.5, report: { loadSeconds: 28.5 } }],
+    })
+    assert.equal(job.loadSeconds, 28.5)
+    const metrics = traceMetricsOf(job, [{ elapsed_seconds: 118.5 }], { startedAt })
+    assert.equal(metrics.loadMs, 28500)
+    assert.equal(metrics.coldStart, true)
+    assert.ok(metrics.inferMs > 80000 && metrics.inferMs <= metrics.execMs - metrics.loadMs, `inferMs=${metrics.inferMs}`)
+  })
 } finally {
   await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => {})))
 }

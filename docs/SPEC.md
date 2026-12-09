@@ -377,7 +377,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/local-gpu/controlnet` | 查询 SDXL 家族共享 ControlNet Union ProMax 权重状态（`presetId` / `variantId`，不触发下载） |
 | POST | `/api/local-gpu/controlnet` | `{ presetId?, variantId? }` 按需下载并校验共享 ControlNet 权重；已就绪时直接返回状态 |
 | POST | `/api/local-gpu/models/delete` | `{ presetId, variantId? }` 清理指定本机生图模型/变体权重并更新 `local-gpu.json`；其他已配置挡位仍在复用的共享文件自动保留 |
-| GET | `/api/traces/summary` | 本地性能账本聚合（`range=7d\|30d\|90d\|all`，可选 `provider` / `presetId`）：KPI、分段耗时、每日趋势、Provider / 模型排行与失败分布 |
+| GET | `/api/traces/summary` | 本地性能账本聚合（`range=7d\|30d\|90d\|all`，可选 `provider` / `presetId`）：KPI、成功样本分段耗时、每日趋势、Provider / 模型排行与归一失败分布 |
 | GET | `/api/traces/runs` | 本地账本分页明细（`range` / `type=all\|run\|session` / `provider` / `presetId` / `status` / `limit` / `offset`），按时间倒序 |
 | GET | `/api/traces/export` | 导出脱敏账本（`format=json\|csv`、`range`），`Content-Disposition: attachment`；不含提示词 / 图片 / 路径 |
 | DELETE | `/api/traces` | 清空本机账本及归档文件，返回 `{ ok, removed }` |

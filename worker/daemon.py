@@ -2504,6 +2504,22 @@ def _record_job_resources(job: Job) -> None:
         log(f"[perf] 写入分段资源失败（忽略）：{short(exc)}")
 
 
+def _extract_result_load_seconds(results: list[dict]) -> float:
+    """从视频 / 3D 任务产物中提取模型加载耗时（秒），供 JOB_STORE.record_loaded 记账。"""
+    total = 0.0
+    for item in results or ():
+        if not isinstance(item, dict):
+            continue
+        raw = item.get("load_seconds")
+        if raw is None and isinstance(item.get("report"), dict):
+            raw = item["report"].get("loadSeconds")
+        if raw is None and isinstance(item.get("execution_report"), dict):
+            raw = item["execution_report"].get("loadSeconds")
+        if isinstance(raw, (int, float)) and raw >= 0:
+            total += float(raw)
+    return round(total, 3)
+
+
 # ── 高清放大（tool=upscale）：模型句柄与结果组装 ────────────────────────────
 
 
@@ -2761,6 +2777,8 @@ def execute_job(job: Job) -> None:
             _release_video_backends_if_loaded()
             # 图生 3D：不加载扩散 pipeline，失败归因沿用 GPU_OP_TOOLS。
             results = run_mesh3d_job(job)
+            JOB_STORE.record_loaded(job, _extract_result_load_seconds(results))
+            _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
             results = materialize_results(job, results)
             JOB_STORE.set_results(job, results)
@@ -2773,6 +2791,8 @@ def execute_job(job: Job) -> None:
         if job.tool == VIDEO_TOOL:
             # 开源视频生成（WP2/WP3）：独立执行分支，先卸生图底座再调度 VideoBackendRegistry。
             results = run_video_job(job)
+            JOB_STORE.record_loaded(job, _extract_result_load_seconds(results))
+            _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
             results = materialize_results(job, results)
             JOB_STORE.set_results(job, results)

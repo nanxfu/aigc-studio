@@ -399,7 +399,16 @@ export async function runRemoteImage(queue, job, payload, {
 export function applyRemoteMetrics(job, response) {
   if (!job || typeof job !== 'object') return job
   // Worker 回报的模型加载耗时（秒）：多图任务按次累加（热机复用为 0，避免第 2 张覆盖第 1 张）。
-  const loadSeconds = Number(response?.load_seconds)
+  // 兼容视频 / 3D 远端结果把 load_seconds / loadSeconds 写在 results[0] 或其 report 内的情况。
+  const firstResult = Array.isArray(response?.results) ? response.results[0] : null
+  const fallbackLoad =
+    firstResult?.load_seconds
+    ?? firstResult?.report?.loadSeconds
+    ?? firstResult?.execution_report?.loadSeconds
+  const rawLoad = response?.load_seconds !== undefined && response?.load_seconds !== null
+    ? response.load_seconds
+    : fallbackLoad
+  const loadSeconds = Number(rawLoad)
   if (Number.isFinite(loadSeconds) && loadSeconds >= 0) {
     job.loadSeconds = Math.round(((Number.isFinite(job.loadSeconds) ? job.loadSeconds : 0) + loadSeconds) * 1000) / 1000
   }
@@ -505,10 +514,19 @@ export function traceMetricsOf(job, results = [], { startedAt = null } = {}) {
     ? Math.round(job.downloadSeconds * 1000)
     : prepareMs
   const inferSeconds = Array.isArray(results)
-    ? results.reduce((sum, item) => sum + (Number.isFinite(Number(item?.seconds)) ? Number(item.seconds) : 0), 0)
+    ? results.reduce((sum, item) => {
+        const raw = item?.seconds ?? item?.elapsed_seconds
+        const value = Number(raw)
+        return sum + (Number.isFinite(value) && value > 0 ? value : 0)
+      }, 0)
     : 0
-  const inferMs = Math.round(inferSeconds * 1000)
   const execMs = Number.isFinite(executionStartedAt) ? Math.max(0, finishedAt - executionStartedAt) : null
+  const rawInferMs = Math.round(inferSeconds * 1000)
+  // 若单段回报的 elapsed_seconds 包含了加载/下载时间（导致分段和超过 execMs），按 execMs 扣除加载与下载。
+  const nonInferExecMs = loadMs + (Number.isFinite(downloadMs) && downloadMs > 0 ? downloadMs : 0)
+  const inferMs = execMs !== null && rawInferMs > 0 && rawInferMs + nonInferExecMs > execMs && execMs >= nonInferExecMs
+    ? Math.max(0, execMs - nonInferExecMs)
+    : rawInferMs
   const totalMs = Number.isFinite(createdAt) ? Math.max(0, finishedAt - createdAt) : execMs
   const queueBaseAt = Number.isFinite(preparedAt) && (!Number.isFinite(createdAt) || preparedAt >= createdAt)
     ? preparedAt

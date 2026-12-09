@@ -39,6 +39,17 @@ const TEXT_FIELDS = new Set([
 ])
 const BOOLEAN_FIELDS = new Set(['coldStart'])
 
+/** 历史 / 不同子系统的同义错误码归一，避免失败诊断里把同一原因拆成多行。 */
+const ERROR_CODE_ALIASES = Object.freeze({
+  generation_failed: 'generate_failed',
+})
+
+export function canonicalErrorCode(code) {
+  const text = cleanText(code)
+  if (!text) return ''
+  return ERROR_CODE_ALIASES[text] ?? text
+}
+
 function cleanText(value) {
   if (typeof value !== 'string') return ''
   return value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, MAX_STRING)
@@ -72,7 +83,7 @@ export function normalizeTraceRecord(type, input, at = Date.now()) {
     } else if (BOOLEAN_FIELDS.has(key)) {
       record[key] = value === true
     } else if (TEXT_FIELDS.has(key)) {
-      const text = cleanText(value)
+      const text = key === 'errorCode' ? canonicalErrorCode(value) : cleanText(value)
       if (text) record[key] = text
     }
   }
@@ -125,8 +136,16 @@ function emptyBucket() {
   return {
     runs: 0, ok: 0, failed: 0, canceled: 0,
     queueWait: [], download: [], load: [], infer: [], total: [], exec: [], peak: [],
+    // 分段耗时堆叠条使用同一批成功样本对齐分子分母（缺失段补 0），保证分段均值之和 <= avgTotalMs。
+    phaseSamples: 0,
+    phaseQueueWaitSum: 0,
+    phaseDownloadSum: 0,
+    phaseLoadSum: 0,
+    phaseInferSum: 0,
+    phaseExecSum: 0,
+    phaseTotalSum: 0,
     coldTotal: [], warmTotal: [], cold: 0,
-    sessions: 0, sessionOk: 0, sessionFailed: 0, provision: [],
+    sessions: 0, sessionOk: 0, sessionFailed: 0, sessionCanceled: 0, provision: [],
   }
 }
 
@@ -142,7 +161,7 @@ function finalizeRunBucket(bucket) {
     failed: bucket.failed,
     canceled: bucket.canceled,
     successRate: successRate(bucket.ok, bucket.ok + bucket.failed),
-    coldRate: bucket.runs ? Math.round((bucket.cold / bucket.runs) * 1000) / 10 : null,
+    coldRate: bucket.ok ? Math.round((bucket.cold / bucket.ok) * 1000) / 10 : null,
     p50TotalMs: percentile(bucket.total, 0.5),
     p95TotalMs: percentile(bucket.total, 0.95),
     p50ColdMs: percentile(bucket.coldTotal, 0.5),
@@ -373,8 +392,12 @@ export function createTraceLedger({ root, log = null, now = Date.now } = {}) {
   function addSession(bucket, record) {
     bucket.sessions += 1
     if (record.status === 'failed') bucket.sessionFailed += 1
+    else if (record.status === 'canceled') bucket.sessionCanceled += 1
     else bucket.sessionOk += 1
-    if (Number.isFinite(record.provisionMs)) bucket.provision.push(record.provisionMs)
+    // 唤醒耗时只统计成功就绪的会话，避免秒败（如 gpu_unavailable）或超时失败污染均值与分位数。
+    if (record.status === 'done' && Number.isFinite(record.provisionMs)) {
+      bucket.provision.push(record.provisionMs)
+    }
   }
 
   function addRun(bucket, record) {
@@ -382,6 +405,9 @@ export function createTraceLedger({ root, log = null, now = Date.now } = {}) {
     if (record.status === 'failed') bucket.failed += 1
     else if (record.status === 'canceled') bucket.canceled += 1
     else bucket.ok += 1
+    // 耗时、分段、冷启率与显存峰值只统计成功完成的任务，
+    // 避免取消（如长时间挂起后取消）和秒败记录污染 P50/P95 与耗时构成。
+    if (record.status !== 'done') return
     if (record.coldStart === true) bucket.cold += 1
     for (const [field, list] of [
       ['queueWaitMs', bucket.queueWait], ['downloadMs', bucket.download], ['loadMs', bucket.load],
@@ -390,8 +416,15 @@ export function createTraceLedger({ root, log = null, now = Date.now } = {}) {
     ]) {
       if (Number.isFinite(record[field])) list.push(record[field])
     }
-    if (Number.isFinite(record.totalMs) && record.status === 'done') {
+    if (Number.isFinite(record.totalMs)) {
       ;(record.coldStart === true ? bucket.coldTotal : bucket.warmTotal).push(record.totalMs)
+      bucket.phaseSamples += 1
+      bucket.phaseQueueWaitSum += Number.isFinite(record.queueWaitMs) ? record.queueWaitMs : 0
+      bucket.phaseDownloadSum += Number.isFinite(record.downloadMs) ? record.downloadMs : 0
+      bucket.phaseLoadSum += Number.isFinite(record.loadMs) ? record.loadMs : 0
+      bucket.phaseInferSum += Number.isFinite(record.inferMs) ? record.inferMs : 0
+      bucket.phaseExecSum += Number.isFinite(record.execMs) ? record.execMs : 0
+      bucket.phaseTotalSum += record.totalMs
     }
   }
 
@@ -414,8 +447,9 @@ export function createTraceLedger({ root, log = null, now = Date.now } = {}) {
         byDay.set(dayKey, dayBucket)
       }
       if (record.status === 'failed' && record.errorCode) {
-        const key = `${record.type}|${record.errorCode}`
-        const entry = errors.get(key) ?? { errorCode: record.errorCode, type: record.type, count: 0, providers: new Map() }
+        const normalizedCode = canonicalErrorCode(record.errorCode) || record.errorCode
+        const key = `${record.type}|${normalizedCode}`
+        const entry = errors.get(key) ?? { errorCode: normalizedCode, type: record.type, count: 0, providers: new Map() }
         entry.count += 1
         entry.providers.set(providerKey, (entry.providers.get(providerKey) ?? 0) + 1)
         errors.set(key, entry)
@@ -439,7 +473,7 @@ export function createTraceLedger({ root, log = null, now = Date.now } = {}) {
       }
     }
 
-    const provisionValues = [...records.filter((r) => r.type === 'session' && Number.isFinite(r.provisionMs)).map((r) => r.provisionMs)]
+    const provisionValues = overall.provision
     const topProvider = [...byProvider.entries()]
       .filter(([, bucket]) => bucket.runs + bucket.sessions > 0)
       .sort((a, b) => (b[1].runs + b[1].sessions) - (a[1].runs + a[1].sessions))[0]?.[0] ?? null
@@ -458,6 +492,7 @@ export function createTraceLedger({ root, log = null, now = Date.now } = {}) {
         canceled: overall.canceled,
         successRate: successRate(overall.ok, overall.ok + overall.failed),
         sessions: overall.sessions,
+        sessionOk: overall.sessionOk,
         sessionFailed: overall.sessionFailed,
         sessionSuccessRate: successRate(overall.sessionOk, overall.sessionOk + overall.sessionFailed),
         avgProvisionMs: mean(provisionValues),
@@ -467,23 +502,23 @@ export function createTraceLedger({ root, log = null, now = Date.now } = {}) {
         p95TotalMs: percentile(overall.total, 0.95),
         p50ColdMs: percentile(overall.coldTotal, 0.5),
         p50WarmMs: percentile(overall.warmTotal, 0.5),
-        coldRate: overall.runs ? Math.round((overall.cold / overall.runs) * 1000) / 10 : null,
+        coldRate: overall.ok ? Math.round((overall.cold / overall.ok) * 1000) / 10 : null,
         peakVramMb: overall.peak.length ? Math.max(...overall.peak) : null,
         topProvider,
         topPresetId: topKey ? topKey.split('|')[1] : null,
         topPresetRuns: topBucket?.runs ?? 0,
       },
       phaseBreakdown: [...byProvider.entries()]
-        .filter(([, bucket]) => bucket.runs > 0)
+        .filter(([, bucket]) => bucket.phaseSamples > 0)
         .map(([key, bucket]) => ({
           provider: key,
-          count: bucket.runs,
-          queueWaitMs: mean(bucket.queueWait),
-          downloadMs: mean(bucket.download),
-          loadMs: mean(bucket.load),
-          inferMs: mean(bucket.infer),
-          execMs: mean(bucket.exec),
-          totalMs: mean(bucket.total),
+          count: bucket.phaseSamples,
+          queueWaitMs: round(bucket.phaseQueueWaitSum / bucket.phaseSamples),
+          downloadMs: round(bucket.phaseDownloadSum / bucket.phaseSamples),
+          loadMs: round(bucket.phaseLoadSum / bucket.phaseSamples),
+          inferMs: round(bucket.phaseInferSum / bucket.phaseSamples),
+          execMs: round(bucket.phaseExecSum / bucket.phaseSamples),
+          totalMs: round(bucket.phaseTotalSum / bucket.phaseSamples),
         }))
         .sort((a, b) => b.count - a.count),
       dailyTrend: [...byDay.entries()]
