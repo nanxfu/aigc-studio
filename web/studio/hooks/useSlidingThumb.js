@@ -73,14 +73,28 @@ export function useSlidingThumb(containerRef, activeKey) {
 
     measure()
 
+    let resizeRafId = 0
     let observer = null
     if (typeof ResizeObserver === 'function') {
-      observer = new ResizeObserver(() => measure({ snap: true }))
+      observer = new ResizeObserver(() => {
+        if (typeof requestAnimationFrame !== 'function') {
+          measure({ snap: true })
+          return
+        }
+        if (resizeRafId) cancelAnimationFrame(resizeRafId)
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0
+          measure({ snap: true })
+        })
+      })
       observer.observe(container)
     }
 
     return () => {
       cancelAnimationSchedule()
+      if (resizeRafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(resizeRafId)
+      }
       if (observer) observer.disconnect()
     }
   }, [containerRef, activeKey])

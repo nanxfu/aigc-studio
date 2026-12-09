@@ -577,9 +577,13 @@ export function Stage(props) {
   React.useEffect(() => {
     if (mountImageKeyRef.current !== imageKey) mountImageKeyRef.current = ''
   }, [imageKey])
-  // 命中浏览器缓存时 <video> 可能同步已具元数据，补一次就绪判定避免错过 onLoadedMetadata。
+  // 命中浏览器缓存时 <video> 可能同步已具元数据，补一次就绪判定避免错过 onLoadedMetadata；
+  // 切离视频作品时清空就绪标记，避免再次切回同一视频时在新 <video> 元数据就绪前提前挂 controls。
   React.useEffect(() => {
-    if (!isVideo || !imageKey) return
+    if (!isVideo || !imageKey) {
+      setVideoReadyKey('')
+      return
+    }
     const el = videoRef.current
     if (el && el.readyState >= 1) {
       setVideoReadyKey(imageKey)

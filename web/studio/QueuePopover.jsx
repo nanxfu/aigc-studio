@@ -21,7 +21,7 @@ import { activeQualityModeOf } from '../../shared/variants.js'
 import { formatDuration, formatSeconds, formatText, jobElapsed } from '../logic/format.js'
 import { isJobCancellable, isJobCancelling, pendingJobsOf } from '../logic/jobs.js'
 import { pipelineHoldOf } from '../logic/pipeline.js'
-import { jobProgressText, jobStepOf } from '../logic/status.js'
+import { formatDownloadDetail, jobDownloadOf, jobProgressText, jobStepOf } from '../logic/status.js'
 import { usePresence } from './hooks/usePresence.js'
 import { Icon } from './icons.jsx'
 import { PipelineBar } from './PipelineBar.jsx'
@@ -316,7 +316,9 @@ export function QueuePopover(props) {
                 const width = Number(job.params?.width)
                 const height = Number(job.params?.height)
                 const dimensions = width > 0 && height > 0 ? `${width} × ${height}` : ''
-                const step = active && !queued && !cancelling
+                const download = active && !queued && !cancelling ? jobDownloadOf(job) : null
+                const downloadDetail = download ? formatDownloadDetail(t, download) : ''
+                const step = active && !queued && !cancelling && !download
                   && (job.stageCode === 'running' || (!job.stageCode && job.status === 'running'))
                   ? jobStepOf(job)
                   : null
@@ -396,7 +398,28 @@ export function QueuePopover(props) {
                         ) : null}
                         {queued && job.dependsOn?.some(id => !compute?.jobs?.some(item => item.id === id && item.status === 'done')) ? <span className="ofs-queue-dependency"><Icon name="chevronRight" size={12} />{t('studio.queue.waitingDependency')}</span> : null}
                         {queued && job.retryAt ? <span className="ofs-queue-dependency">{formatText(t('studio.queue.autoRetry'), { attempt: job.attempt, max: job.maxAttempts })}</span> : null}
-                        {step ? (
+                        {download ? (
+                          <>
+                            {downloadDetail ? (
+                              <span
+                                className="ofs-queue-details"
+                                title={download.file ? `${download.file} · ${downloadDetail}` : downloadDetail}
+                              >
+                                {downloadDetail}
+                              </span>
+                            ) : null}
+                            <span
+                              className="ofs-queue-progress"
+                              role="progressbar"
+                              aria-label={statusLabel}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={download.percent ?? 0}
+                            >
+                              <span style={{ width: `${download.percent ?? 0}%` }} />
+                            </span>
+                          </>
+                        ) : step ? (
                           <span
                             className="ofs-queue-progress"
                             role="progressbar"
