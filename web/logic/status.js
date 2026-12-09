@@ -115,6 +115,67 @@ function isAsleepSession(session) {
  * @param {object|null} session 宿主快照里的会话
  * @param {unknown} [provider] 当前设置的算力来源（会话自带 provider 时以会话为准）
  */
+const PROVISION_STAGES = new Set(['allocating', 'pulling', 'creating', 'reallocating'])
+
+/**
+ * 读取宿主上报的容器/节点分配细分子阶段（如 Salad 的分配节点 → 拉取镜像 xx% → 启动容器）。
+ * 非法或缺失字段一律返回 null，保持对旧宿主与其它 provider 的无侵入兼容。
+ */
+export function provisionProgressOf(session) {
+  const raw = session && typeof session === 'object' ? session.provisionProgress : null
+  if (!raw || typeof raw !== 'object') return null
+  const stage = typeof raw.stage === 'string' ? raw.stage : ''
+  if (!PROVISION_STAGES.has(stage)) return null
+  const rawPct = raw.percent
+  const percent = rawPct !== null && rawPct !== undefined && Number.isFinite(Number(rawPct))
+    ? Math.max(0, Math.min(100, Math.round(Number(rawPct))))
+    : null
+  const attempt = Number.isFinite(Number(raw.attempt)) && Number(raw.attempt) > 0 ? Math.floor(Number(raw.attempt)) : null
+  const maxAttempts = Number.isFinite(Number(raw.maxAttempts)) && Number(raw.maxAttempts) > 0
+    ? Math.floor(Number(raw.maxAttempts))
+    : null
+  return { stage, percent, attempt, maxAttempts }
+}
+
+function provisionStateLabelOf(t, session, provider) {
+  if (!session || session.state !== 'provisioning' || session.phase !== 'queue') return ''
+  const progress = provisionProgressOf(session)
+  if (!progress) return ''
+  if (progress.stage === 'pulling') {
+    if (progress.percent !== null) {
+      const tpl = providerText(t, 'session.state.queuePullingPct', provider)
+      if (tpl) return formatText(tpl, { percent: progress.percent })
+    }
+    return providerText(t, 'session.state.queuePulling', provider)
+  }
+  if (progress.stage === 'creating') return providerText(t, 'session.state.queueCreating', provider)
+  if (progress.stage === 'reallocating') return providerText(t, 'session.state.queueReallocating', provider)
+  return ''
+}
+
+function provisionQueueHintOf(t, session, provider) {
+  const progress = provisionProgressOf(session)
+  if (!progress) return ''
+  if (progress.stage === 'pulling') {
+    if (progress.percent !== null) {
+      const tpl = providerText(t, 'session.hint.queuePullingPct', provider)
+      if (tpl) return formatText(tpl, { percent: progress.percent })
+    }
+    return providerText(t, 'session.hint.queuePulling', provider)
+  }
+  if (progress.stage === 'creating') return providerText(t, 'session.hint.queueCreating', provider)
+  if (progress.stage === 'reallocating') {
+    const tpl = providerText(t, 'session.hint.queueReallocating', provider)
+    if (tpl) {
+      return formatText(tpl, {
+        attempt: progress.attempt ?? 1,
+        max: progress.maxAttempts ?? 2,
+      })
+    }
+  }
+  return ''
+}
+
 export function phaseHint(t, session, provider = '') {
   if (!session) return ''
   const state = typeof session.state === 'string' ? session.state : ''
@@ -123,6 +184,10 @@ export function phaseHint(t, session, provider = '') {
   // 老快照可能没有 state，只有 phase：按 phase 回落到所属会话态。
   const resolved = state || PHASE_STATE[phase] || ''
   if (resolved === 'provisioning') {
+    if (phase === 'queue') {
+      const granular = provisionQueueHintOf(t, session, source)
+      if (granular) return granular
+    }
     const key = phase === 'push'
       ? 'session.hint.push'
       : phase === 'queue'
@@ -205,10 +270,16 @@ export function computeStatusOf(t, input = {}) {
   const queueWaitMs = queueWaitMsOf(session, input && input.now)
   const queueLevel = queueLevelOf(queueWaitMs, policy)
   // 休眠/结束统一用「已关闭」的标签与说明；其余状态与状态机一一对应。
-  const label = providerText(t, labelKeyOf(state, phase, session, asleep), provider) || sessionStateText(t, state)
+  const provisionProgress = state === 'provisioning' && phase === 'queue' ? provisionProgressOf(session) : null
+  const label = (!asleep && !stopped ? provisionStateLabelOf(t, session, provider) : '')
+    || providerText(t, labelKeyOf(state, phase, session, asleep), provider)
+    || sessionStateText(t, state)
   const baseHint = phaseHint(t, session, provider) || (stopped ? localized(t, 'session.hint.asleep') : '')
-  // 排队比平时久：只换这一句提示，不弹卡、不改变状态色调（10 分钟档才给可操作卡片）。
-  const hint = queueLevel ? providerText(t, 'session.hint.queueSlow', provider) || baseHint : baseHint
+  // 排队比平时久：若当前已有确定的镜像拉取/启动进度，优先保留实时进度说明，不拿泛化慢提示盖掉。
+  const activeStageProgress = provisionProgress && (provisionProgress.stage === 'pulling' || provisionProgress.stage === 'creating')
+  const hint = queueLevel && !activeStageProgress
+    ? providerText(t, 'session.hint.queueSlow', provider) || baseHint
+    : baseHint
   const errorMessage = session && session.error && typeof session.error.message === 'string'
     ? session.error.message.split('\n')[0].trim()
     : ''

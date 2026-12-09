@@ -40,6 +40,9 @@ import {
 } from '../server/session/pending-cleanup.js'
 import { SessionManager } from '../server/session.js'
 import { checkHealth, handleReadyHealthLoss } from '../server/session/health-monitor.js'
+import { fallbackTranslate } from '../web/i18n.js'
+import { pipelineViewOf } from '../web/logic/pipeline.js'
+import { computeStatusOf } from '../web/logic/status.js'
 import { createCheckRunner } from './helpers/check.mjs'
 import { workspaceContext } from './helpers/fake-context.mjs'
 
@@ -278,23 +281,46 @@ try {
     assert.equal(pending.groupName, result.handle.groupName)
 
     api.instances.instances[0].pulling_progress = 0.1
-    assert.equal(await provider.pollEndpoint({}, result.handle), null)
+    const poll10 = await provider.pollEndpoint({}, result.handle)
+    assert.deepEqual(poll10?.provisionProgress, { stage: 'pulling', percent: 10 })
+    assert.match(poll10?.detail ?? '', /拉取镜像 10%/)
+
     now += 1500
     api.instances.instances[0].pulling_progress = 0.2
-    assert.equal(await provider.pollEndpoint({}, result.handle), null)
+    const pollRealloc1 = await provider.pollEndpoint({}, result.handle)
     assert.equal(api.calls.reallocate.length, 1, '满 1 轮仍低于 25%（龟速节点）应触发 reallocate')
+    assert.deepEqual(pollRealloc1?.provisionProgress, {
+      stage: 'reallocating',
+      percent: null,
+      attempt: 1,
+      maxAttempts: 3,
+    })
 
     api.instances.instances = [{ id: 'instance-2', machine_id: 'machine-2', state: 'downloading', pulling_progress: 0.35 }]
     now += 100
-    assert.equal(await provider.pollEndpoint({}, result.handle), null)
+    const poll35 = await provider.pollEndpoint({}, result.handle)
+    assert.deepEqual(poll35?.provisionProgress, { stage: 'pulling', percent: 35 })
+
     now += 1100
     api.instances.instances[0].pulling_progress = 0.75
-    assert.equal(await provider.pollEndpoint({}, result.handle), null)
+    const poll75 = await provider.pollEndpoint({}, result.handle)
+    assert.deepEqual(poll75?.provisionProgress, { stage: 'pulling', percent: 75 })
     assert.equal(api.calls.reallocate.length, 1, '稳步拉取且已达 75% 时不得误杀换机')
 
+    // 拉到 100% 但容器尚未 running 时，语义切到「启动容器」而非卡在「拉取镜像 100%」或「分配节点」
+    api.instances.instances[0].pulling_progress = 1
+    const poll100 = await provider.pollEndpoint({}, result.handle)
+    assert.deepEqual(poll100?.provisionProgress, { stage: 'creating', percent: null })
+
     now += 1500
-    assert.equal(await provider.pollEndpoint({}, result.handle), null)
+    const pollRealloc2 = await provider.pollEndpoint({}, result.handle)
     assert.equal(api.calls.reallocate.length, 2, '超过 65% 后若连续停滞超阈值也应换机')
+    assert.deepEqual(pollRealloc2?.provisionProgress, {
+      stage: 'reallocating',
+      percent: null,
+      attempt: 2,
+      maxAttempts: 3,
+    })
 
     // 瞬时网络抖动（前 4 次容忍返回 null，第 5 次仍失败才上抛）
     api.getContainer = async () => {
@@ -600,6 +626,47 @@ try {
       ),
       false,
     )
+  })
+
+  await check('产品语义：Salad 队列子阶段在顶栏状态、弹层提示与流水线节点中准确联动（中/英）', () => {
+    const tZh = fallbackTranslate('zh')
+    const tEn = fallbackTranslate('en')
+    const startedAt = new Date(Date.now() - 20_000).toISOString()
+    const base = { state: 'provisioning', phase: 'queue', provider: 'salad', startedAt }
+
+    // 1. 拉取镜像中（带百分比）：顶栏、提示、流水线节点全部切为「拉取镜像」而非「分配节点」
+    const pullingSession = { ...base, provisionProgress: { stage: 'pulling', percent: 64 } }
+    const zhPull = computeStatusOf(tZh, { session: pullingSession, provider: 'salad', now: Date.now() })
+    assert.equal(zhPull.label, '拉取镜像 64%')
+    assert.match(zhPull.hint, /64%/)
+    const zhPipePull = pipelineViewOf(tZh, { session: pullingSession, provider: 'salad', now: Date.now() })
+    const queueNodePull = zhPipePull.nodes.find((n) => n.key === 'queue')
+    assert.equal(queueNodePull?.label, '拉取镜像')
+    assert.equal(queueNodePull?.sub, '64%')
+
+    const enPull = computeStatusOf(tEn, { session: pullingSession, provider: 'salad', now: Date.now() })
+    assert.equal(enPull.label, 'Pulling image 64%')
+    assert.match(enPull.hint, /64%/)
+
+    // 2. 镜像已拉完 100%，正在创建/启动容器
+    const creatingSession = { ...base, provisionProgress: { stage: 'creating', percent: null } }
+    const zhCreate = computeStatusOf(tZh, { session: creatingSession, provider: 'salad', now: Date.now() })
+    assert.equal(zhCreate.label, '正在启动容器')
+    const zhPipeCreate = pipelineViewOf(tZh, { session: creatingSession, provider: 'salad', now: Date.now() })
+    assert.equal(zhPipeCreate.nodes.find((n) => n.key === 'queue')?.label, '启动容器')
+
+    // 3. 慢节点自动换机
+    const reallocSession = {
+      ...base,
+      provisionProgress: { stage: 'reallocating', percent: null, attempt: 1, maxAttempts: 3 },
+    }
+    const zhRealloc = computeStatusOf(tZh, { session: reallocSession, provider: 'salad', now: Date.now() })
+    assert.equal(zhRealloc.label, '正在切换节点')
+    assert.match(zhRealloc.hint, /1\/3/)
+    const zhPipeRealloc = pipelineViewOf(tZh, { session: reallocSession, provider: 'salad', now: Date.now() })
+    const queueNodeRealloc = zhPipeRealloc.nodes.find((n) => n.key === 'queue')
+    assert.equal(queueNodeRealloc?.label, '切换节点')
+    assert.equal(queueNodeRealloc?.sub, '1/3')
   })
 } finally {
   for (const dir of tempDirs) await rm(dir, { recursive: true, force: true }).catch(() => {})

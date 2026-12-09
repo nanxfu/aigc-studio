@@ -115,10 +115,11 @@ async function scenarioState() {
     assert.equal(value.phase, null)
     assert.equal(value.idleTimeoutSec, 1800)
     assert.equal(value.tunnelProvider, null)
+    assert.equal(value.provisionProgress, null)
     // idleSeconds（M3.4）、provider / providerUsage（2b）之后，性能埋点又加了
     // vramTotalMb（设备规格）、provisionStartedAt / sessionTraceEmitted（唤醒计时，
-    // 随 emptySession 一起在每轮 start 重置）。
-    assert.equal(Object.keys(value).length, 24)
+    // 随 emptySession 一起在每轮 start 重置）与 provisionProgress（容器部署细分子阶段）。
+    assert.equal(Object.keys(value).length, 25)
   })
 
   await check('normalizeTunnelProvider 只放行契约取值域内的通道', () => {

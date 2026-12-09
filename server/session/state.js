@@ -37,6 +37,7 @@ export function emptySession(options = {}) {
     state: 'absent',
     phase: null,
     detail: null,
+    provisionProgress: null,
     presetId: null,
     kernelId: null,
     kernelUrl: null,
@@ -73,6 +74,7 @@ export function emptySession(options = {}) {
 export function snapshotOf(session) {
   const value = { ...session }
   value.error = session.error ? { ...session.error } : null
+  value.provisionProgress = session.provisionProgress ? { ...session.provisionProgress } : null
   if (session.runtimePlan) value.runtimePlan = { ...session.runtimePlan }
   return value
 }

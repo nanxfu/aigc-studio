@@ -15,7 +15,7 @@ import { PHASE_STATE, TRANSIENT_SESSION } from '../constants.js'
 import { localized } from '../i18n.js'
 import { formatText } from './format.js'
 import { queueLevelOf, queuePolicyOf, queueWaitMsOf } from './queue.js'
-import { jobCountOf, jobProgressText, providerText, sessionProviderOf } from './status.js'
+import { jobCountOf, jobProgressText, phaseHint, providerText, provisionProgressOf, sessionProviderOf } from './status.js'
 
 /** 等待超过这么久才出现：1.9 秒的极速预设不闪条，冷启动、排队与多张生成必然会看到。 */
 export const PIPELINE_APPEAR_MS = 1500
@@ -187,7 +187,7 @@ export function pipelineHoldOf(job, now) {
 }
 
 function buildNodes(t, input) {
-  const { progress, generation, folded, queueLevel, provider, job } = input
+  const { progress, generation, folded, queueLevel, provider, job, session } = input
   const nodes = []
   if (folded) {
     nodes.push({
@@ -197,12 +197,36 @@ function buildNodes(t, input) {
       title: nodeHintOf(t, 'ready', provider),
     })
   } else {
+    const provisionProgress = provisionProgressOf(session)
     SESSION_NODES.forEach((key, index) => {
       let state = 'pending'
       if (progress.failed === index) state = 'failed'
       else if (progress.active === index) state = 'active'
       else if (index < progress.done) state = 'done'
       const node = { key, label: nodeLabelOf(t, key, provider), state, title: nodeHintOf(t, key, provider) }
+      // 容器/节点部署的细分子阶段（如 Salad 分配节点 → 拉取镜像 xx% → 启动容器）。
+      if (key === 'queue' && state === 'active' && provisionProgress) {
+        const stageKey = provisionProgress.stage === 'allocating'
+          ? 'studio.pipeline.node.queueAllocating'
+          : provisionProgress.stage === 'pulling'
+            ? 'studio.pipeline.node.queuePulling'
+            : provisionProgress.stage === 'creating'
+              ? 'studio.pipeline.node.queueCreating'
+              : 'studio.pipeline.node.queueReallocating'
+        const stageLabel = providerText(t, stageKey, provider)
+        if (stageLabel) node.label = stageLabel
+        if (provisionProgress.stage === 'pulling' && provisionProgress.percent !== null) {
+          node.sub = `${provisionProgress.percent}%`
+        } else if (
+          provisionProgress.stage === 'reallocating' &&
+          provisionProgress.attempt &&
+          provisionProgress.maxAttempts
+        ) {
+          node.sub = `${provisionProgress.attempt}/${provisionProgress.maxAttempts}`
+        }
+        const liveHint = phaseHint(t, session, provider)
+        if (liveHint) node.title = liveHint
+      }
       // 排队变慢/卡住的信号只挂在排队节点上：慢档就标「比平时久」，10 分钟卡另由横幅承担。
       if (key === 'queue' && state === 'active' && queueLevel) {
         node.warn = true
@@ -363,7 +387,7 @@ export function pipelineViewOf(t, input = {}) {
     : waitStartOf(session, activeJob)
   if (start !== null && now - start < PIPELINE_APPEAR_MS) return hidden
 
-  const nodes = buildNodes(t, { progress, generation, folded, queueLevel, provider, job: activeJob })
+  const nodes = buildNodes(t, { progress, generation, folded, queueLevel, provider, job: activeJob, session })
   const others = Math.max(0, pendingCount - (activeJob ? 1 : 0))
   const elapsed = elapsedOf(start, now)
   return {
