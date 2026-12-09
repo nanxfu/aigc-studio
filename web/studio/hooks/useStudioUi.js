@@ -170,10 +170,16 @@ export function useStudioUi({
     })
   }
 
-  function showToast(text, toneOrOptions = 'neutral') {
+  /**
+   * @param {string} text
+   * @param {string | { tone?: string, action?: { label: string, onClick: () => void } | null, durationMs?: number }} [toneOrOptions]
+   */
+  function showToast(text, toneOrOptions) {
     nextToastId += 1
     const opts =
-      toneOrOptions && typeof toneOrOptions === 'object' ? toneOrOptions : { tone: toneOrOptions }
+      toneOrOptions && typeof toneOrOptions === 'object'
+        ? toneOrOptions
+        : { tone: toneOrOptions || 'neutral' }
     const tone = ['success', 'error'].includes(opts.tone) ? opts.tone : 'neutral'
     const action =
       opts.action &&
@@ -315,6 +321,11 @@ export function useStudioUi({
   }
 
   /** 打开运行设置抽屉：记下触发元素，关闭后把焦点还回去。tab 可选，默认「创作助手」。 */
+  /**
+   * @param {EventTarget | null} [trigger]
+   * @param {string} [tab]
+   * @param {{ provider?: string } | null} [target]
+   */
   function openSettings(trigger, tab, target = null) {
     settingsReturnRef.current = trigger || document.activeElement || null
     storeOpenSettings(

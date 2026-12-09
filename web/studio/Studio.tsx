@@ -58,7 +58,7 @@ export function Studio(props: StudioProps) {
 }
 
 function StudioView(props: StudioProps) {
-  const studio = useStudio(props) as any
+  const studio = useStudio(props)
   const { t, isEn, ui, compute, form, library, guidance, actions } = studio
   const [onboardingOpen, setOnboardingOpen] = React.useState(Boolean(props.defaultOnboardingOpen))
   const [commandOpen, setCommandOpen] = React.useState(false)

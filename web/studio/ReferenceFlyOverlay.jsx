@@ -46,6 +46,15 @@ function buildParabolicKeyframes(fromRect, toRect) {
   const apexControlY = Math.max(24, Math.min(fromCy, toCy) - lift * 1.65)
   const frames = []
 
+  // 元素固定停在起始相框（left/top/width/height 全程不变），所有中间态只用
+  // transform 表达（FLIP）：位移相对起始中心，缩放相对起始尺寸。
+  // 这样动画期间不触发重排，will-change 也只覆盖 transform / opacity。
+  const frameAt = (cx, cy, width, height, scale, rotate, radius, opacity) => ({
+    transform: `translate3d(${(cx - fromCx).toFixed(2)}px, ${(cy - fromCy).toFixed(2)}px, 0) rotate(${rotate.toFixed(2)}deg) scale(${((scale * width) / fromRect.width).toFixed(4)}, ${((scale * height) / fromRect.height).toFixed(4)})`,
+    borderRadius: `${radius}px`,
+    opacity,
+  })
+
   for (let i = 0; i <= FLIGHT_STEPS; i += 1) {
     const p = i / FLIGHT_STEPS
     const offset = p * FLIGHT_END_OFFSET
@@ -60,39 +69,18 @@ function buildParabolicKeyframes(fromRect, toRect) {
     const rotate = -6.5 * Math.sin(Math.PI * p)
     const radius = lerp(4, 10, Math.min(1, p * 1.8))
 
-    frames.push({
-      offset,
-      left: `${cx - width / 2}px`,
-      top: `${cy - height / 2}px`,
-      width: `${width}px`,
-      height: `${height}px`,
-      borderRadius: `${radius}px`,
-      transform: `rotate(${rotate.toFixed(2)}deg) scale(${scale.toFixed(3)})`,
-      opacity: p === 0 ? 0.96 : 1,
-    })
+    frames.push({ offset, ...frameAt(cx, cy, width, height, scale, rotate, radius, p === 0 ? 0.96 : 1) })
   }
 
   // 落入槽位后由缩小态迅速「填充放大」至略过冲，再回落贴合 96×96 槽位。
   frames.push(
     {
       offset: 0.87,
-      left: `${toRect.left}px`,
-      top: `${toRect.top}px`,
-      width: `${toRect.width}px`,
-      height: `${toRect.height}px`,
-      borderRadius: '10px',
-      transform: 'rotate(0deg) scale(1.075)',
-      opacity: 1,
+      ...frameAt(toCx, toCy, toRect.width, toRect.height, 1.075, 0, 10, 1),
     },
     {
       offset: 1,
-      left: `${toRect.left}px`,
-      top: `${toRect.top}px`,
-      width: `${toRect.width}px`,
-      height: `${toRect.height}px`,
-      borderRadius: '10px',
-      transform: 'rotate(0deg) scale(1)',
-      opacity: 0.98,
+      ...frameAt(toCx, toCy, toRect.width, toRect.height, 1, 0, 10, 0.98),
     },
   )
 

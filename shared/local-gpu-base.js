@@ -20,12 +20,17 @@ export function localGpuModelKeyOf(presetId, variantId = '') {
 
 /**
  * @param {{
- *   modelAssets: Record<string, object>,
- *   variantAssets: Record<string, object>,
+ *   modelAssets: Record<string, { gated?: boolean, [key: string]: unknown }>,
+ *   variantAssets: Record<string, { gated?: boolean, [key: string]: unknown }>,
  *   previewTae?: Record<string, object>,
  * }} tables
  */
 export function createLocalGpuApi({ modelAssets, variantAssets, previewTae = {} }) {
+  /**
+   * @param {string} presetId
+   * @param {string} [variantId]
+   * @returns {{ gated?: boolean, [key: string]: unknown } | null}
+   */
   const assetOf = (presetId, variantId = '') => {
     const id = typeof presetId === 'string' ? presetId.trim() : ''
     const key = localGpuModelKeyOf(id, variantId)

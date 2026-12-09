@@ -132,7 +132,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       localGpuPresets: state?.localGpu?.configuredPresets,
       localGpu: state?.localGpu,
       variantId: overrides?.variantId ?? form.form.variantId,
-    } as any)
+    })
     if (!capability.ok) {
       showRunBlock(capability, effectivePreset)
       return false
@@ -198,7 +198,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       requestPreset &&
       requestPreset.gated === true &&
       hfTokenConfigured === false &&
-      !(provider === 'local-gpu' && (localGpuAssetOf(requestPreset.id, body.variantId) as any)?.gated === false)
+      !(provider === 'local-gpu' && localGpuAssetOf(requestPreset.id, body.variantId)?.gated === false)
     ) {
       pendingRef.current = body
       setGatedPresetId(requestPreset.id || '')

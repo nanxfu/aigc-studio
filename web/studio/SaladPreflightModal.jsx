@@ -12,8 +12,8 @@ import {
   SALAD_COUNTRY_PRESETS,
   estimateSaladCandidateForPreset,
 } from '../../shared/salad-preflight.js'
-import { previewSaladGpus } from '../api/providers.ts'
 import { formatText } from '../logic/format.js'
+import { useRefreshSaladQuote, useSaladQuote } from '../query/useProviderQueries.ts'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
 import { usePresence, useRetainedValue } from './hooks/usePresence.js'
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
@@ -75,15 +75,11 @@ export function SaladPreflightModal({
 
   const [tier, setTier] = React.useState(() => saladConfig?.tier || SALAD.defaultTier)
   const [regionPreset, setRegionPreset] = React.useState('fast_west')
-  const [loading, setLoading] = React.useState(false)
-  const [preview, setPreview] = React.useState(null)
-  const [errorText, setErrorText] = React.useState('')
   const [selectedGpuId, setSelectedGpuId] = React.useState(null)
   const [hoveredGpuId, setHoveredGpuId] = React.useState(null)
   const [autoFallback, setAutoFallback] = React.useState(true)
   const [skipNextTime, setSkipNextTime] = React.useState(() => readSaladSkipPreflight())
 
-  const reqSeqRef = React.useRef(0)
   const panelRef = React.useRef(null)
   const closeBtnRef = React.useRef(null)
   const returnFocusRef = React.useRef(null)
@@ -112,58 +108,35 @@ export function SaladPreflightModal({
     return SALAD_COUNTRY_PRESETS.find((item) => item.id === regionPreset)?.codes ?? SALAD.countryCodes
   }, [regionPreset])
 
-  const runPreview = React.useCallback(
-    async ({ overrideTier, overrideCountries } = {}) => {
-      if (!active || !request?.body) return
-      const nextTier = overrideTier ?? tier
-      const nextCountries = overrideCountries ?? activeCountryCodes
-      const seq = ++reqSeqRef.current
-      setLoading(true)
-      setErrorText('')
-      try {
-        const res = await previewSaladGpus({
-          presetId: request.body.presetId || '',
-          variantId: request.body.variantId || '',
-          tier: nextTier,
-          countryCodes: [...nextCountries],
-          durationSec: request.body.duration,
-          resolution: request.body.resolution,
-          count: request.body.count,
-        })
-        if (seq !== reqSeqRef.current) return
-        if (!res?.ok || !res.data?.preview) {
-          setPreview(res?.data?.preview ?? null)
-          setErrorText(
-            res?.data?.preview?.error?.message ||
-              res?.message ||
-              t('studio.saladPreflight.fetchFailed'),
-          )
-          return
-        }
-        const doc = res.data.preview
-        setPreview(doc)
-        if (!doc.ok) {
-          setErrorText(doc.error?.message || t('studio.saladPreflight.fetchFailed'))
-          return
-        }
-        const firstId = doc.candidates?.[0]?.id ?? null
-        setSelectedGpuId((prev) =>
-          doc.candidates?.some((c) => c.id === prev) ? prev : firstId,
-        )
-      } catch (error) {
-        if (seq !== reqSeqRef.current) return
-        setErrorText(error?.message || t('studio.saladPreflight.fetchFailed'))
-      } finally {
-        if (seq === reqSeqRef.current) setLoading(false)
-      }
-    },
-    [active, request, tier, activeCountryCodes, t],
+  // 报价走 Query 缓存，参数（档位 / 区域 / 时长）驱动重取；迟到响应由 Query 丢弃。
+  const quoteParams = React.useMemo(
+    () => ({
+      presetId: request?.body?.presetId || '',
+      variantId: request?.body?.variantId || '',
+      tier,
+      countryCodes: [...activeCountryCodes],
+      durationSec: request?.body?.duration,
+      resolution: request?.body?.resolution,
+      count: request?.body?.count,
+    }),
+    [request?.body?.presetId, request?.body?.variantId, request?.body?.duration, request?.body?.resolution, request?.body?.count, tier, activeCountryCodes],
   )
+  const quote = useSaladQuote(quoteParams, { enabled: active })
+  const refreshQuote = useRefreshSaladQuote()
+  const preview = quote.data?.preview ?? null
+  const loading = quote.isFetching
+  const errorText = preview?.ok === false
+    ? preview?.error?.message || t('studio.saladPreflight.fetchFailed')
+    : quote.error?.message || ''
+  const runPreview = React.useCallback(() => {
+    void refreshQuote.mutateAsync(quoteParams)
+  }, [refreshQuote, quoteParams])
 
+  const quoteCandidates = Array.isArray(preview?.candidates) ? preview.candidates : []
   React.useEffect(() => {
-    if (!active) return
-    void runPreview()
-  }, [active, tier, regionPreset, runPreview])
+    if (!active || quoteCandidates.length === 0) return
+    setSelectedGpuId((prev) => (quoteCandidates.some((c) => c.id === prev) ? prev : quoteCandidates[0].id ?? null))
+  }, [active, quote.dataUpdatedAt])
 
   useFocusTrap({
     active,

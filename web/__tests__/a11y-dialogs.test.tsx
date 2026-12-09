@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { fallbackTranslate } from '../i18n.js'
+import { createStudioQueryClient } from '../query/client.ts'
 import { CommandPalette } from '../studio/CommandPalette.jsx'
 import { SaladPreflightModal } from '../studio/SaladPreflightModal.jsx'
 
@@ -42,19 +44,27 @@ function saladPreview() {
 
 function renderSalad(onCancel = vi.fn()) {
   render(
-    <SaladPreflightModal
-      t={t}
-      open
-      request={{
-        body: { presetId: 'sdxl-lightning', variantId: 'fast', count: 1, width: 1024, height: 1024 },
-        preset: { id: 'sdxl-lightning', label: 'SDXL Lightning', mediaType: 'image' },
-      }}
-      saladConfig={{ tier: 'medium' }}
-      onConfirm={vi.fn()}
-      onCancel={onCancel}
-    />,
+    <SaladShell onCancel={onCancel} />,
   )
   return onCancel
+}
+
+function SaladShell({ onCancel }: { onCancel: () => void }) {
+  return (
+    <QueryClientProvider client={createStudioQueryClient()}>
+      <SaladPreflightModal
+        t={t}
+        open
+        request={{
+          body: { presetId: 'sdxl-lightning', variantId: 'fast', count: 1, width: 1024, height: 1024 },
+          preset: { id: 'sdxl-lightning', label: 'SDXL Lightning', mediaType: 'image' },
+        }}
+        saladConfig={{ tier: 'medium' }}
+        onConfirm={vi.fn()}
+        onCancel={onCancel}
+      />
+    </QueryClientProvider>
+  )
 }
 
 describe('SaladPreflightModal focus trap', () => {
@@ -67,17 +77,7 @@ describe('SaladPreflightModal focus trap', () => {
     expect(document.activeElement).toBe(opener)
 
     const { unmount } = render(
-      <SaladPreflightModal
-        t={t}
-        open
-        request={{
-          body: { presetId: 'sdxl-lightning', variantId: 'fast', count: 1, width: 1024, height: 1024 },
-          preset: { id: 'sdxl-lightning', label: 'SDXL Lightning', mediaType: 'image' },
-        }}
-        saladConfig={{ tier: 'medium' }}
-        onConfirm={vi.fn()}
-        onCancel={vi.fn()}
-      />,
+      <SaladShell onCancel={vi.fn()} />,
     )
 
     const dialog = await screen.findByRole('dialog')

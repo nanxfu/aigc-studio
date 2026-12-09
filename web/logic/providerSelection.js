@@ -2,6 +2,17 @@
 import { runConditionsOf } from './runConditions.js'
 import { presetAvailableForProvider, presetProvidersOf } from './preset.js'
 
+/**
+ * @param {object|null} preset
+ * @param {{
+ *   provider?: string,
+ *   configuredProviders?: string[],
+ *   session?: object | null,
+ *   imageApi?: object | null,
+ *   localGpu?: object | null,
+ *   variantId?: string,
+ * }} [options]
+ */
 export function autoSwitchProviderOf(preset, { provider, configuredProviders = [], session, imageApi, localGpu, variantId = '' } = {}) {
   if (!preset || preset.inpaintOnly) return ''
   const configured = new Set(configuredProviders)

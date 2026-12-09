@@ -50,10 +50,16 @@ export interface HostState {
   jobs?: HostJob[]
   queue?: HostJob[]
   activeJob?: HostJob | null
-  presets?: Record<string, unknown>[]
+  presets?: Array<{ id?: string; mediaType?: string; [key: string]: unknown }>
   defaultPreset?: string
   provider?: string
   configuredProviders?: string[]
+  /** 各来源的配置态：只声明界面真正读取的字段，其余按来源自行解释。 */
+  colabAuth?: { authorized?: boolean; [key: string]: unknown } | null
+  privateWorker?: { endpointUrl?: string; [key: string]: unknown } | null
+  localGpu?: { ok?: boolean; configuredPresets?: string[]; [key: string]: unknown } | null
+  imageApi?: { apiKeysConfigured?: string[]; [key: string]: unknown } | null
+  hfTokenConfigured?: boolean
   [key: string]: unknown
 }
 

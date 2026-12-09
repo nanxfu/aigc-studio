@@ -66,7 +66,7 @@ export function useStudioQueue({ state, control, imageTool, library, ui }: UseSt
     const pending: any[] = pendingJobsOf(state)
     const pendingIds = new Set(pending.map((job) => String(job.id)))
     const terminalById = new Map<string, any>()
-    for (const job of stateJobs(state) as any[]) {
+    for (const job of stateJobs(state)) {
       if (job && job.id !== undefined && job.id !== null) terminalById.set(String(job.id), job)
     }
     const lastJob = state.lastJob && typeof state.lastJob === 'object' ? state.lastJob : null

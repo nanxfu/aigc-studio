@@ -159,6 +159,21 @@ function samplingContractOf(preset) {
   ])
 }
 
+/**
+ * @param {{
+ *   t: (key: string, vars?: Record<string, unknown>) => string,
+ *   isEn: boolean,
+ *   alive: <T>(promise: Promise<T>) => Promise<T|null>,
+ *   ui: object,
+ *   preset: { presets: Array<object>, defaultPreset?: string },
+ *   provider?: string,
+ *   localGpuPresets?: Array<string>,
+ *   localGpu?: object|null,
+ *   runtimeSession?: object|null,
+ *   initialPrompt?: string,
+ *   initialSession?: object|null,
+ * }} deps
+ */
 export function useStudioForm({
   t,
   isEn,

@@ -265,11 +265,18 @@ export function effectivePresetOf(overrides, preset, presets) {
  *
  * 参考图与蒙版已不经过主表单，这里只判断预设本身。
  *
- * @param {object} options
- * @param {object|null} options.preset 当前（或覆盖项解析出的）有效预设
- * @param {Array<object>} options.presets 宿主下发的预设列表
- * @param {unknown} [options.references] 本次请求要带的原生参考图（槽位或覆盖项）
- * @param {string} [options.provider] 当前算力来源 id（组合层已归一的 provider）
+ * @param {{
+ *   allowPreparation?: boolean,
+ *   preset?: object|null,
+ *   presets?: Array<object>,
+ *   references?: unknown,
+ *   control?: unknown,
+ *   hiresFix?: unknown,
+ *   provider?: string,
+ *   localGpuPresets?: Array<object>|null,
+ *   localGpu?: object|null,
+ *   variantId?: string,
+ * }} [options]
  * @returns {{
  *   ok: boolean,
  *   reason: ''|'preset'|'reference'|'provider',
@@ -697,7 +704,7 @@ export function diffusionSourceOf(entry, items, presets) {
  * 调用方只在「作品焦点」(`workspaceMode === 'work'`) 时传入 `library.selected`；
  * 空白新建画布不传（`selected` 为 null），因此 `new_draft` 天然不锁。
  *
- * @param {object} entry `{ image, item }` 舞台当前选中的作品
+ * @param {object|null} entry `{ image, item }` 舞台当前选中的作品；空白画布传 null
  * @param {Array<object>} [items] `/history` 已加载条目（父链回溯用）
  * @returns {boolean}
  */

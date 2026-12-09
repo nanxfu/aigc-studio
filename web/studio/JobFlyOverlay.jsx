@@ -45,6 +45,13 @@ function buildFlyKeyframes(fromRect, toRect) {
   const controlY = Math.max(18, Math.min(fromCy, toCy) - lift)
   const frames = []
 
+  // 幽灵体固定为起始 46px 方块，动画只写 transform（FLIP）：
+  // 位移相对起始中心，缩放按「当前尺寸 × 关键帧倍率 / 起始尺寸」折算。
+  const frameAt = (cx, cy, w, h, scale, opacity) => ({
+    transform: `translate3d(${(cx - fromCx).toFixed(2)}px, ${(cy - fromCy).toFixed(2)}px, 0) scale(${((scale * w) / startW).toFixed(4)}, ${((scale * h) / startH).toFixed(4)})`,
+    opacity,
+  })
+
   for (let i = 0; i <= FLIGHT_STEPS; i += 1) {
     const p = i / FLIGHT_STEPS
     const offset = p * FLIGHT_END_OFFSET
@@ -54,35 +61,17 @@ function buildFlyKeyframes(fromRect, toRect) {
     const w = lerp(startW, endW, p)
     const h = lerp(startH, endH, p)
     const scale = p === 0 ? 0.92 : lerp(1.06, 0.85, Math.pow(p, 1.3))
-    frames.push({
-      offset,
-      left: `${cx - w / 2}px`,
-      top: `${cy - h / 2}px`,
-      width: `${w}px`,
-      height: `${h}px`,
-      transform: `scale(${scale.toFixed(3)})`,
-      opacity: p === 0 ? 0.95 : 1,
-    })
+    frames.push({ offset, ...frameAt(cx, cy, w, h, scale, p === 0 ? 0.95 : 1) })
   }
 
   frames.push(
     {
       offset: 0.9,
-      left: `${toCx - endW / 2}px`,
-      top: `${toCy - endH / 2}px`,
-      width: `${endW}px`,
-      height: `${endH}px`,
-      transform: 'scale(1.16)',
-      opacity: 1,
+      ...frameAt(toCx, toCy, endW, endH, 1.16, 1),
     },
     {
       offset: 1,
-      left: `${toCx - endW / 2}px`,
-      top: `${toCy - endH / 2}px`,
-      width: `${endW}px`,
-      height: `${endH}px`,
-      transform: 'scale(0.6)',
-      opacity: 0,
+      ...frameAt(toCx, toCy, endW, endH, 0.6, 0),
     },
   )
   return frames

@@ -1423,7 +1423,8 @@
     0 18px 40px -14px rgb(16 16 20 / 34%),
     0 0 0 1px color-mix(in oklab, var(--ofs-print-paper) 65%, transparent);
   transform-origin: center center;
-  will-change: left, top, width, height, transform, opacity, border-radius;
+  /* 动画全程只改 transform / opacity（圆角是绘制开销，不触发布局）。 */
+  will-change: transform, opacity;
 }
 
 .ofs-ref-fly-img {

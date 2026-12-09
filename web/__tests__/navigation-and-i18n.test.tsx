@@ -1,8 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { fallbackTranslate } from '../i18n.js'
+import { createStudioQueryClient } from '../query/client.ts'
 import { CommandPalette } from '../studio/CommandPalette.jsx'
 import { PanelModeTabs } from '../studio/PanelModeTabs.jsx'
 import { VastPreflightModal } from '../studio/VastPreflightModal.jsx'
@@ -173,17 +175,19 @@ describe('VastPreflight risk badges', () => {
       },
     })
     render(
-      <VastPreflightModal
-        t={tEn}
-        open
-        request={{
-          preset: { id: 'sdxl-lightning', label: 'SDXL Lightning', mediaType: 'image' },
-          body: { presetId: 'sdxl-lightning', width: 1024, height: 1024, count: 1 },
-        }}
-        vastConfig={{}}
-        onConfirm={vi.fn()}
-        onCancel={vi.fn()}
-      />,
+      <QueryClientProvider client={createStudioQueryClient()}>
+        <VastPreflightModal
+          t={tEn}
+          open
+          request={{
+            preset: { id: 'sdxl-lightning', label: 'SDXL Lightning', mediaType: 'image' },
+            body: { presetId: 'sdxl-lightning', width: 1024, height: 1024, count: 1 },
+          }}
+          vastConfig={{}}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
     )
     await waitFor(() =>
       expect(

@@ -51,9 +51,9 @@ export function useStudio(props?: Record<string, any>) {
   const isEn = propLanguage ? propLanguage === 'en' : getLanguage() !== 'zh'
   const host = useStudioHostState()
   const alive = useAlive()
-  const state = host.state as any
+  const state = host.state
 
-  const savedSession = React.useMemo(() => readStudioSession() || readStudioDrafts(), []) as any
+  const savedSession = React.useMemo(() => readStudioSession() || readStudioDrafts(), [])
   const hasExplicitView = Boolean(
     props && (props.view === 'gallery' || props.view === 'studio' || props.view === 'workshop'),
   )
@@ -87,7 +87,7 @@ export function useStudio(props?: Record<string, any>) {
   const initialNewDraftJobId =
     !hasExplicitWorkspace && typeof savedSession?.newDraftJobId === 'string' ? savedSession.newDraftJobId : ''
 
-  const presets: any[] = Array.isArray(state && state.presets) ? state.presets.filter((item: any) => item && item.id) : []
+  const presets: any[] = Array.isArray(state?.presets) ? state.presets.filter((item: any) => item && item.id) : []
   const defaultPreset: string = (state && state.defaultPreset) || ''
 
   const ui = useStudioUi({
@@ -123,7 +123,7 @@ export function useStudio(props?: Record<string, any>) {
     session: control.session,
     provider,
     configuredProviders: [...configuredProviderSet],
-  } as any)
+  })
   const localGpuPresets = Array.isArray(state?.localGpu?.configuredPresets) ? state.localGpu.configuredPresets : []
   const hfTokenConfigured: boolean | null =
     state && typeof state.hfTokenConfigured === 'boolean' ? state.hfTokenConfigured : null
@@ -192,7 +192,7 @@ export function useStudio(props?: Record<string, any>) {
       bridgeRef.current.library?.loadHistory?.()
       return true
     },
-  } as any)
+  })
 
   const chat = useChatThread({
     t,
@@ -271,7 +271,7 @@ export function useStudio(props?: Record<string, any>) {
 
   const importLocked =
     library.selected?.image?.mediaType === 'mesh3d' ||
-    isImportLockedOf((library.workspaceMode === 'work' ? library.selected : null) as any, library.items)
+    isImportLockedOf(library.workspaceMode === 'work' ? library.selected : null, library.items)
 
   const nav = createStudioNavigation({
     t,
@@ -376,7 +376,7 @@ export function useStudio(props?: Record<string, any>) {
     const targetTool = props && typeof props.initialImageTool === 'string' ? props.initialImageTool : ''
     if (!targetTool || !library.selected || !library.selected.image) return
     initialImageToolRef.current = true
-    imageTool.openTool(targetTool as any, library.selected)
+    imageTool.openTool(targetTool, library.selected)
   }, [props?.initialImageTool, library.selected])
 
   const initialRefsDoneRef = React.useRef(false)
@@ -436,7 +436,7 @@ export function useStudio(props?: Record<string, any>) {
       defaultPreset,
       provider,
       configuredProviders: sessionPrep.configuredProviders,
-    } as any)
+    })
     if (!targetPreset) return false
     const targetProvider = autoSwitchProviderOf(targetPreset, {
       provider,
@@ -445,7 +445,7 @@ export function useStudio(props?: Record<string, any>) {
       imageApi: state?.imageApi,
       localGpu: state?.localGpu,
       variantId: form.form.variantId,
-    } as any)
+    })
     return applyModePreset(targetPreset, targetProvider)
   }
 
@@ -744,7 +744,11 @@ export function useStudio(props?: Record<string, any>) {
     workshop.mesh3dError,
   ])
 
-  const formView = { ...form, newCreation: nav.newDraft }
+  // 每次渲染都新建对象会让下游 `useMemo` 依赖整体失效；只有导航动作变化才重算。
+  const formView = React.useMemo(
+    () => ({ ...form, newCreation: nav.newDraft }),
+    [form, nav.newDraft],
+  )
 
   return {
     t,

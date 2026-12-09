@@ -2337,7 +2337,7 @@
   box-shadow:
     0 16px 36px -12px rgb(16 16 20 / 34%),
     0 0 0 1px color-mix(in oklab, var(--ofs-card-solid) 70%, transparent);
-  will-change: left, top, width, height, transform, opacity;
+  will-change: transform, opacity;
 }
 
 .ofs-job-fly img {

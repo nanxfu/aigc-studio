@@ -1,5 +1,7 @@
 import React, { type ReactNode } from 'react'
 
+import type { FormValues } from '../stores/useFormStore.ts'
+
 export interface StudioUiSlice {
   view: 'studio' | 'gallery' | 'workshop'
   panelMode: 'form' | 'chat' | 'mesh3d'
@@ -32,7 +34,15 @@ export interface StudioUiSlice {
   setError: (
     next: StudioUiSlice['error'] | ((prev: StudioUiSlice['error']) => StudioUiSlice['error']),
   ) => void
-  showToast: (text: string, toneOrOptions?: unknown) => void
+  /** 第二参数可以是语气字符串，也可以是 { tone, action, durationMs }。 */
+  showToast: (
+    text: string,
+    toneOrOptions?: string | {
+      tone?: string
+      action?: { label: string; onClick: () => void } | null
+      durationMs?: number
+    },
+  ) => void
   dismissToast: () => void
   fail: (code?: string, message?: string) => void
   dismissGuidance: (key?: string) => void
@@ -78,10 +88,11 @@ export interface StudioComputeSlice {
 }
 
 export interface StudioFormSlice {
-  form: Record<string, unknown>
+  /** 表单值就是 store 里的 FormValues，不再用宽泛的 Record 抹掉字段类型。 */
+  form: FormValues
   creationMode?: string
   patchForm: (patch: Record<string, unknown>) => void
-  selectPreset: (preset: unknown, options?: unknown) => void
+  selectPreset: (preset: unknown, options?: Record<string, unknown>) => void
   [key: string]: unknown
 }
 
@@ -111,7 +122,15 @@ export interface StudioContextValue {
   chat: { [key: string]: unknown }
   library: StudioLibrarySlice
   imageTool: { [key: string]: unknown }
-  guidance: { kind?: string; surface?: string; key?: string; [key: string]: unknown }
+  guidance: {
+    kind?: string
+    code?: string
+    surface?: string
+    detail?: string
+    key?: string
+    dismissed?: boolean
+    dismiss?: () => void
+  }
   actions: { [key: string]: unknown }
 }
 

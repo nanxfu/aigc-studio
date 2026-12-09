@@ -203,15 +203,27 @@ function initialBaselinesOf(initialWorkDrafts) {
 /**
  * 图片工具状态域。
  *
- * @param {object} input
- * @param {Function} input.t 翻译函数
- * @param {Function} input.alive 卸载边界：`await alive(request)` 卸载后返回 null
- * @param {object} input.ui 界面态域（showToast / fail / setError）
- * @param {Array<object>} input.presets 宿主下发的预设列表
- * @param {string} input.defaultPreset 宿主默认预设 id
- * @param {string} [input.provider] 当前算力来源 id（可选；传入时过滤掉不可用的模型）
- * @param {Function} [input.onSubmitted] 提交成功回调，收到响应里的 job 对象
- * @param {string} [input.currentPresetId] 左栏当前预设 id（可选）：工具优先沿用它
+ * @param {{
+ *   t: (key: string, vars?: Record<string, unknown>) => string,
+ *   alive: <T>(promise: Promise<T>) => Promise<T|null>,
+ *   ui: object,
+ *   presets: Array<object>,
+ *   defaultPreset?: string,
+ *   provider?: string,
+ *   waitForProvider?: Function,
+ *   getRunContext?: () => { localGpu?: object|null },
+ *   onBlocked?: Function,
+ *   imageApi?: object|null,
+ *   onSubmitted?: Function,
+ *   onLocalUpscaled?: Function,
+ *   onLocalUpscaleQueued?: Function,
+ *   currentPresetId?: string,
+ *   currentForm?: object|null,
+ *   initialWorkDrafts?: object,
+ *   shouldUseLocalUpscale?: Function,
+ *   runLocalUpscale?: Function,
+ *   saveLocalUpscale?: Function,
+ * }} input
  */
 export function useImageTool({
   t,
@@ -399,8 +411,8 @@ export function useImageTool({
    *   宿主默认预设），不支持时切到工具兜底预设并 toast 说明，**不改左栏表单**；
    * - 同一作品同一工具再次打开时恢复草稿；换作品 / 换工具重置草稿。
    *
-   * @param {'inpaint'|'img2img'|'upscale'|'outpaint'|object} kind 工具 id（也接受描述符）
-   * @param {object} entry 胶卷 / 画廊条目 `{ image, item }` 或裸 image
+   * @param {'inpaint'|'img2img'|'upscale'|'outpaint'|object|string} kind 工具 id（也接受描述符）
+   * @param {object|null} entry 胶卷 / 作品库条目 `{ image, item }` 或裸 image
    * @returns {boolean|Promise<boolean>} 是否成功打开 / 提交（即时工具返回提交结果）
    */
   function openTool(kind, entry) {

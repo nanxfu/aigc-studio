@@ -350,7 +350,13 @@ export function creationModeOf(preset, form) {
   return 'image'
 }
 
-/** 切换创作模式时挑选目标预设：优先当前算力来源可用（兼顾记住的 id）→ 已配置算力可用 → 同模态兜底。 */
+/**
+ * 切换创作模式时挑选目标预设：优先当前算力来源可用（兼顾记住的 id）→ 已配置算力可用 → 同模态兜底。
+ *
+ * @param {Array<object>} presets
+ * @param {string} targetMode
+ * @param {{ rememberedId?: string, defaultPreset?: string, provider?: string, configuredProviders?: string[] }} [options]
+ */
 export function modePresetCandidateOf(
   presets,
   targetMode,

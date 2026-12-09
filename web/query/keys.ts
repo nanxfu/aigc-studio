@@ -19,4 +19,8 @@ export const studioQueryKeys = {
     params === undefined ? (['studio', 'stats'] as const) : (['studio', 'stats', params] as const),
   logs: () => ['studio', 'logs'] as const,
   workspace: () => ['studio', 'workspace'] as const,
+  // 报价类预检：参数（预算 / 区域 / 偏好）进 key，同一组参数在弹层反复刷新时复用缓存，
+  // 显式刷新由 mutation 的 invalidate 驱动，不再靠组件自己维护 alive / 定时器。
+  vastQuote: (params: Record<string, unknown>) => ['studio', 'vast-quote', params] as const,
+  saladQuote: (params: Record<string, unknown>) => ['studio', 'salad-quote', params] as const,
 } as const

@@ -9,8 +9,8 @@ import { createPortal } from 'react-dom'
 
 import { VAST } from '../../shared/contract.js'
 import { estimateCandidateForPreset } from '../../shared/vast-preflight.js'
-import { previewVastHosts } from '../api/providers.ts'
 import { formatText } from '../logic/format.js'
+import { useRefreshVastQuote, useVastQuote } from '../query/useProviderQueries.ts'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
 import { usePresence, useRetainedValue } from './hooks/usePresence.js'
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
@@ -145,18 +145,12 @@ export function VastPreflightModal({
   const [queryBudget, setQueryBudget] = React.useState(
     () => clampBudget(vastConfig?.maxHourlyBudget),
   )
-  const [loading, setLoading] = React.useState(false)
-  const [preview, setPreview] = React.useState(null)
-  const [errorText, setErrorText] = React.useState('')
   const [selectedOfferId, setSelectedOfferId] = React.useState(null)
   const [hoveredOfferId, setHoveredOfferId] = React.useState(null)
-  const [fetchedAt, setFetchedAt] = React.useState(0)
-  const [quoteAgeSec, setQuoteAgeSec] = React.useState(0)
   const [autoFallback, setAutoFallback] = React.useState(true)
   const [skipNextTime, setSkipNextTime] = React.useState(() => readVastSkipPreflight())
   const [lastPick, setLastPick] = React.useState(() => readVastLastPick())
 
-  const reqSeqRef = React.useRef(0)
   const budgetTimerRef = React.useRef(null)
   const isDraggingBudgetRef = React.useRef(false)
   const latestBudgetRef = React.useRef(clampBudget(vastConfig?.maxHourlyBudget))
@@ -188,17 +182,6 @@ export function VastPreflightModal({
   }, [active, vastConfig?.preference, vastConfig?.maxHourlyBudget])
 
   React.useEffect(() => {
-    if (!active || !fetchedAt) {
-      setQuoteAgeSec(0)
-      return undefined
-    }
-    const update = () => setQuoteAgeSec(Math.max(0, Math.floor((Date.now() - fetchedAt) / 1000)))
-    update()
-    const id = setInterval(update, 5000)
-    return () => clearInterval(id)
-  }, [active, fetchedAt])
-
-  React.useEffect(() => {
     return () => {
       if (budgetTimerRef.current) clearTimeout(budgetTimerRef.current)
     }
@@ -224,77 +207,68 @@ export function VastPreflightModal({
     : (preset?.video?.defaultResolution || '')
   const count = Number(body?.count) || 1
 
-  const fetchCandidates = React.useCallback(async (nextPref, nextBudget) => {
-    if (!active || !presetId) return
-    const seq = (reqSeqRef.current += 1)
-    setLoading(true)
-    setErrorText('')
-    try {
-      const result = await previewVastHosts({
-        presetId,
-        variantId,
-        quantTier,
-        preference: nextPref,
-        maxHourlyBudget: nextBudget,
-        sessionMode: vastConfig?.sessionMode || VAST.defaultSessionMode,
-        preferredMachineId: lastPick?.machineId || undefined,
-        topK: 5,
-      })
-      if (seq !== reqSeqRef.current) return
-      const data = result?.data?.preview ?? null
-      if (!result?.ok || !data) {
-        setPreview(null)
-        setSelectedOfferId(null)
-        setErrorText(result?.message || t('studio.vastPreflight.fetchFailed'))
-        return
-      }
-      setPreview(data)
-      setFetchedAt(Date.now())
-      setHoveredOfferId(null)
-      const rawList = Array.isArray(data.candidates) ? data.candidates : []
-      const prefCand =
-        data.preferredMachine?.status === 'available' ? data.preferredMachine.candidate : null
-      const list =
-        prefCand && !rawList.some((item) => Number(item.offerId) === Number(prefCand.offerId))
-          ? [prefCand, ...rawList]
-          : rawList
-      if (list.length > 0) {
-        setSelectedOfferId((prev) => {
-          if (list.some((item) => Number(item.offerId) === Number(prev))) return prev
-          if (prefCand && list.some((item) => Number(item.offerId) === Number(prefCand.offerId))) {
-            return Number(prefCand.offerId)
-          }
-          return Number(list[0].offerId)
-        })
-      } else {
-        setSelectedOfferId(null)
-      }
-    } catch (error) {
-      if (seq !== reqSeqRef.current) return
-      setPreview(null)
-      setSelectedOfferId(null)
-      setErrorText(error?.message || t('studio.vastPreflight.fetchFailed'))
-    } finally {
-      if (seq === reqSeqRef.current) setLoading(false)
-    }
-  }, [active, presetId, variantId, quantTier, vastConfig?.sessionMode, lastPick?.machineId, t])
+  // 报价走 Query 缓存：参数相同直接复用，迟到的响应由 Query 丢弃，组件不再维护序号。
+  const quoteParams = React.useMemo(
+    () => ({
+      presetId,
+      variantId,
+      quantTier,
+      preference,
+      maxHourlyBudget: queryBudget,
+      sessionMode: vastConfig?.sessionMode || VAST.defaultSessionMode,
+      preferredMachineId: lastPick?.machineId || undefined,
+      topK: 5,
+    }),
+    [presetId, variantId, quantTier, preference, queryBudget, vastConfig?.sessionMode, lastPick?.machineId],
+  )
+  const quote = useVastQuote(quoteParams, { enabled: active })
+  const refreshQuote = useRefreshVastQuote()
+  const quoteData = quote.data ?? null
+  const preview = quoteData?.preview ?? null
+  const loading = quote.isFetching
+  const errorText = quote.error?.message || ''
+  const fetchedAt = quote.dataUpdatedAt || 0
+  const [quoteAgeSec, setQuoteAgeSec] = React.useState(0)
 
   React.useEffect(() => {
-    if (!active) return
-    void fetchCandidates(preference, queryBudget)
-  }, [active, preference, queryBudget, fetchCandidates])
+    if (!active || !fetchedAt) {
+      setQuoteAgeSec(0)
+      return undefined
+    }
+    const update = () => setQuoteAgeSec(Math.max(0, Math.floor((Date.now() - fetchedAt) / 1000)))
+    update()
+    const id = setInterval(update, 5000)
+    return () => clearInterval(id)
+  }, [active, fetchedAt])
+
+  const rawList = Array.isArray(preview?.candidates) ? preview.candidates : []
+  const preferredCandidate =
+    preview?.preferredMachine?.status === 'available' ? preview.preferredMachine.candidate : null
+  const list =
+    preferredCandidate && !rawList.some((item) => Number(item.offerId) === Number(preferredCandidate.offerId))
+      ? [preferredCandidate, ...rawList]
+      : rawList
+  const preferredOfferId = Number(preferredCandidate?.offerId)
+  const listKey = list.map((item) => String(item.offerId)).join(',')
+  React.useEffect(() => {
+    if (list.length === 0) {
+      setSelectedOfferId(null)
+      return
+    }
+    setSelectedOfferId((prev) => {
+      if (list.some((item) => Number(item.offerId) === Number(prev))) return prev
+      if (preferredCandidate && list.some((item) => Number(item.offerId) === preferredOfferId)) {
+        return preferredOfferId
+      }
+      return Number(list[0].offerId)
+    })
+  }, [active, listKey, preferredOfferId, list.length])
 
   if (!presence.mounted || !retainedRequest) return null
 
-  const rawCandidates = Array.isArray(preview?.candidates) ? preview.candidates : []
+  const rawCandidates = rawList
   const preferredMachine = preview?.preferredMachine ?? null
-  const preferredCandidate =
-    preferredMachine?.status === 'available' ? preferredMachine.candidate : null
-  const candidates =
-    preferredCandidate &&
-    !rawCandidates.some((item) => Number(item.offerId) === Number(preferredCandidate.offerId))
-      ? [preferredCandidate, ...rawCandidates]
-      : rawCandidates
+  const candidates = list
   const recommendedOfferId = preview?.recommended?.offerId ?? rawCandidates[0]?.offerId ?? null
   const enriched = candidates.map((item) => ({
     item,
@@ -369,9 +343,11 @@ export function VastPreflightModal({
       clearTimeout(budgetTimerRef.current)
       budgetTimerRef.current = null
     }
-    const next = latestBudgetRef.current
-    setQueryBudget(next)
-    void fetchCandidates(preference, next)
+    setQueryBudget(latestBudgetRef.current)
+    void refreshQuote.mutateAsync({
+      ...quoteParams,
+      maxHourlyBudget: latestBudgetRef.current,
+    })
   }
 
   function handleConfirm() {

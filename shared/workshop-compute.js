@@ -438,7 +438,17 @@ export function workshopCloudProvider(provider, preferredProvider = '', sessionP
   return 'kaggle'
 }
 
-/** 根据显式偏好、活跃云 GPU 会话、创作来源和已配置来源解析工坊默认通道。 */
+/**
+ * 根据显式偏好、活跃云 GPU 会话、创作来源和已配置来源解析工坊默认通道。
+ *
+ * @param {{
+ *   preference?: string,
+ *   preferenceSelected?: boolean,
+ *   session?: { state?: string, provider?: string } | null,
+ *   provider?: string,
+ *   configuredProviders?: string[],
+ * }} [options]
+ */
 export function resolveWorkshopCloudProvider({
   preference,
   preferenceSelected = false,
