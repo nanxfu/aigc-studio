@@ -34,7 +34,6 @@ export function TopBar(props) {
   const { view, setView, openLogs, openSettings } = ui
   const { session, sessionState, presets } = compute
   const list = Array.isArray(presets) ? presets : []
-  const hasVideoPresets = list.some((item) => item && item.mediaType === 'video')
   const creationMode = formDomain?.creationMode || (fields.mediaType === 'video' ? 'video' : 'image')
   // 顶栏跨创作/作品库常驻，保持下载轮询与队列入口不随模型卡卸载而消失。
   const gpuSetup = useLocalGpuSetup({ onReady: compute.refreshState })
@@ -135,10 +134,6 @@ export function TopBar(props) {
     queueTargetRef(node)
   }, [])
   const tabsRef = React.useRef(null)
-  const creationMenuRef = React.useRef(null)
-  const creationTriggerRef = React.useRef(null)
-  const [creationMenuOpen, setCreationMenuOpen] = React.useState(false)
-  const creationMenuPresence = usePresence(creationMenuOpen, 150)
 
   React.useEffect(() => {
     if (!ui?.modelPickerRequest) return
@@ -164,22 +159,18 @@ export function TopBar(props) {
   const retainedHasFailure = retainedJobs.some((job) => job && job.status === 'failed') || (hasDownload && gpuSetup.setup.phase === 'error') || loraHasFailure
   const computeTone = status.tone === 'warn' && !status.queueLevel ? 'pending' : status.tone
   const queueProcessing = totalDownloadActive > 0 || pendingJobs.some((job) => job && !['queued', 'waiting-session'].includes(job.status))
-  // 三段式导航（M4.2a）：创作（含下拉类型菜单）/ 工坊 / 作品库。菜单展开时高亮仍落在「创作」上。
-  const creationActive = creationMenuOpen || view === 'studio'
+  // 三段式导航：创作 / 工坊 / 作品库。「创作」是纯导航项，类型切换在左栏分段器里。
+  const creationActive = view === 'studio'
   useSlidingThumb(
     tabsRef,
-    creationMenuOpen ? 'studio' : (view === 'workshop' ? 'workshop' : view === 'gallery' ? 'gallery' : 'studio'),
+    view === 'workshop' ? 'workshop' : view === 'gallery' ? 'gallery' : 'studio',
   )
 
   // 菜单：Esc 与点击外部都关闭。
   React.useEffect(() => {
-    if (!open && !queueOpen && !creationMenuOpen) return undefined
+    if (!open && !queueOpen) return undefined
     function onKey(event) {
       if (event.key === 'Escape') {
-        if (creationMenuOpen) {
-          setCreationMenuOpen(false)
-          creationTriggerRef.current?.focus()
-        }
         if (open) {
           setOpen(false)
           pillRef.current?.focus({ preventScroll: true })
@@ -192,9 +183,6 @@ export function TopBar(props) {
     }
     function onDown(event) {
       const target = event.target
-      const insideCreationMenu = creationMenuRef.current && creationMenuRef.current.contains(target)
-      const insideCreationTrigger = creationTriggerRef.current && creationTriggerRef.current.contains(target)
-      if (creationMenuOpen && !insideCreationMenu && !insideCreationTrigger) setCreationMenuOpen(false)
       const node = wrapRef.current
       if (open && node && !node.contains(target)) setOpen(false)
       const queueNode = queueWrapRef.current
@@ -206,37 +194,7 @@ export function TopBar(props) {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('pointerdown', onDown)
     }
-  }, [open, queueOpen, creationMenuOpen])
-
-  React.useEffect(() => {
-    if (!creationMenuOpen) return
-    const menu = creationMenuRef.current
-    if (!menu) return
-    const active = menu.querySelector('[aria-checked="true"]') || menu.querySelector('button:not(:disabled)')
-    if (active) active.focus()
-  }, [creationMenuOpen])
-
-  function selectCreationMode(mode) {
-    setCreationMenuOpen(false)
-    creationTriggerRef.current?.focus()
-    setView('studio')
-    if (actions && typeof actions.switchCreationMode === 'function') actions.switchCreationMode(mode)
-  }
-
-  function handleCreationMenuKeyDown(event) {
-    const items = Array.from(creationMenuRef.current?.querySelectorAll('[role="menuitemradio"]') || [])
-      .filter((item) => !item.disabled)
-    if (!items.length) return
-    const current = items.indexOf(document.activeElement)
-    let next = -1
-    if (event.key === 'ArrowDown') next = (current + 1 + items.length) % items.length
-    else if (event.key === 'ArrowUp') next = (current - 1 + items.length) % items.length
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = items.length - 1
-    if (next < 0) return
-    event.preventDefault()
-    items[next].focus()
-  }
+  }, [open, queueOpen])
 
   // ── 当前工作区（独立客户端 Phase 1 新增）────────────────────────────
   // 首选 /state 下发的 workspace:{current,recent,switchable}；字段未就绪（旧服务端 /
@@ -358,79 +316,22 @@ export function TopBar(props) {
         <span className="ofs-tabs-thumb" aria-hidden="true" />
         <div
           className="ofs-creation-menu-wrap"
-          ref={creationMenuRef}
           data-thumb-active={creationActive ? 'true' : undefined}
           data-thumb-key="studio"
         >
           <button
-            ref={creationTriggerRef}
             type="button"
             className={creationActive ? 'ofs-tab is-on' : 'ofs-tab'}
             aria-current={creationActive ? 'page' : undefined}
-            aria-haspopup="menu"
-            aria-expanded={creationMenuOpen}
-          onClick={() => {
-            // 从作品库 / 工坊返回：保留上一次的创作模式（生图或视频）直接切回工作台，
-            // 不弹类型菜单——回到工作台是一次导航，不需要「先选类型」的二次确认。
-            if (view !== 'studio') {
-              setCreationMenuOpen(false)
+            onClick={() => {
+              // 「创作」只负责导航。生图 / 视频 / 3D 的类型切换在左栏常驻分段器里，
+              // 顶栏不再兼做下拉菜单，同一个按钮不会有两种行为。
               setView('studio')
-              return
-            }
-            // 已在创作页时点「创作」：只负责开合类型菜单（用于切换生图 / 视频）。
-            setCreationMenuOpen((value) => !value)
-          }}
+            }}
           >
             <Icon name="sparkles" size={15} />
             {t('studio.tab.studio')}
-            <Icon name="chevronDown" size={13} />
           </button>
-          {creationMenuPresence.mounted ? (
-            <div
-              className="ofs-popover ofs-creation-menu"
-              data-exiting={creationMenuPresence.exiting ? 'true' : undefined}
-              role="menu"
-              aria-label={t('studio.creationTypes')}
-              onKeyDown={handleCreationMenuKeyDown}
-            >
-              <div className="ofs-popover-head"><span>{t('studio.creationTypes')}</span></div>
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={creationMode === 'image'}
-                className="ofs-popover-row"
-                onClick={() => selectCreationMode('image')}
-              >
-                <Icon name="image" size={15} />
-                <span className="ofs-creation-menu-label">{t('studio.creationType.image')}</span>
-                {creationMode === 'image' ? <Icon name="check" size={15} /> : null}
-              </button>
-              {hasVideoPresets ? (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={creationMode === 'video'}
-                  className="ofs-popover-row"
-                  onClick={() => selectCreationMode('video')}
-                >
-                  <Icon name="film" size={15} />
-                  <span className="ofs-creation-menu-label">{t('studio.creationType.video')}</span>
-                  {creationMode === 'video' ? <Icon name="check" size={15} /> : null}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={creationMode === 'mesh3d'}
-                className="ofs-popover-row"
-                onClick={() => selectCreationMode('mesh3d')}
-              >
-                <Icon name="cube" size={15} />
-                <span className="ofs-creation-menu-label">{t('studio.creationType.mesh3d')}</span>
-                {creationMode === 'mesh3d' ? <Icon name="check" size={15} /> : null}
-              </button>
-            </div>
-          ) : null}
         </div>
         <button
           type="button"
@@ -439,7 +340,6 @@ export function TopBar(props) {
           className={view === 'workshop' ? 'ofs-tab is-on' : 'ofs-tab'}
           aria-current={view === 'workshop' ? 'page' : undefined}
           onClick={() => {
-            setCreationMenuOpen(false)
             if (actions && typeof actions.openWorkshop === 'function') {
               actions.openWorkshop(library && library.selected ? library.selected : null)
             } else {
@@ -457,7 +357,6 @@ export function TopBar(props) {
           className={view === 'gallery' ? 'ofs-tab is-on' : 'ofs-tab'}
           aria-current={view === 'gallery' ? 'page' : undefined}
           onClick={() => {
-            setCreationMenuOpen(false)
             setView('gallery')
           }}
         >

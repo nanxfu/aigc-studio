@@ -684,15 +684,17 @@ function rankPool(entries, workload, opts) {
         estimate.effectiveSessionCost > 0 &&
         estimate.downloadCost / estimate.effectiveSessionCost >= 0.25
 
+      // 标签同时带稳定的 code 与中文展示文案：前端按 code 决定警示配色，
+      // 不再拿中文串做相等比较（否则切到英文界面就丢掉橙色）。
       const tags = []
-      if (estimate.inetDownCostPerGb === 0) tags.push('免流量费')
-      if (estimate.inetDownMbps >= 2000) tags.push('超高速下载')
-      if (estimate.avoidsCpuOffload) tags.push('48G可关Offload')
-      if (highDownloadFee) tags.push('高流量费')
+      if (estimate.inetDownCostPerGb === 0) tags.push({ code: 'free-traffic', label: '免流量费' })
+      if (estimate.inetDownMbps >= 2000) tags.push({ code: 'fast-download', label: '超高速下载' })
+      if (estimate.avoidsCpuOffload) tags.push({ code: 'offload-free', label: '48G可关Offload' })
+      if (highDownloadFee) tags.push({ code: 'high-traffic-fee', label: '高流量费' })
       if (isStorageTrap) {
-        tags.push('停机盘费偏高')
+        tags.push({ code: 'storage-trap', label: '停机盘费偏高' })
       }
-      if (!hasDirectPort) tags.push('仅隧道连通')
+      if (!hasDirectPort) tags.push({ code: 'tunnel-only', label: '仅隧道连通' })
 
       const inetUpMbps = finiteOf(offer.inet_up, null)
       const cudaMaxGood = finiteOf(offer.cuda_max_good, null)

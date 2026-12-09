@@ -651,7 +651,7 @@ try {
     // 2. 镜像已拉完 100%，正在创建/启动容器
     const creatingSession = { ...base, provisionProgress: { stage: 'creating', percent: null } }
     const zhCreate = computeStatusOf(tZh, { session: creatingSession, provider: 'salad', now: Date.now() })
-    assert.equal(zhCreate.label, '正在启动容器')
+    assert.equal(zhCreate.label, '启动容器')
     const zhPipeCreate = pipelineViewOf(tZh, { session: creatingSession, provider: 'salad', now: Date.now() })
     assert.equal(zhPipeCreate.nodes.find((n) => n.key === 'queue')?.label, '启动容器')
 
@@ -661,7 +661,7 @@ try {
       provisionProgress: { stage: 'reallocating', percent: null, attempt: 1, maxAttempts: 3 },
     }
     const zhRealloc = computeStatusOf(tZh, { session: reallocSession, provider: 'salad', now: Date.now() })
-    assert.equal(zhRealloc.label, '正在切换节点')
+    assert.equal(zhRealloc.label, '切换节点')
     assert.match(zhRealloc.hint, /1\/3/)
     const zhPipeRealloc = pipelineViewOf(tZh, { session: reallocSession, provider: 'salad', now: Date.now() })
     const queueNodeRealloc = zhPipeRealloc.nodes.find((n) => n.key === 'queue')

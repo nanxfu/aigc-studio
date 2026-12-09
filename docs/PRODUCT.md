@@ -12,7 +12,7 @@ desktop（Electron 44 + React 19 + Vite + 本地 Node.js 20+ Standalone Host）
 
 ## Product Purpose
 
-将 **6 种算力来源**（免费云 GPU、按秒计费容器、私有 GPU Worker、商业 API 与本机核显/独显）接入同一套独立桌面工作台，打通「创作出图 → 局部编辑 / 高清放大 / 扩图 → 资产工坊后处理 / 实验 3D → 本地作品库归档」的完整链路。所有原图、视频、3D `.glb` 资产与 `meta.json` 参数 100% 留存在本地工作区的 `outputs/` 目录，断网可回看与复现。
+将 **7 种算力来源**（免费云 GPU、按秒计费容器、按小时竞价主机、私有 GPU Worker、商业 API 与本机核显/独显）接入同一套独立桌面工作台，打通「创作出图 → 局部编辑 / 高清放大 / 扩图 → 资产工坊后处理 / 实验 3D → 本地作品库归档」的完整链路。所有原图、视频、3D `.glb` 资产与 `meta.json` 参数 100% 留存在本地工作区的 `outputs/` 目录，断网可回看与复现。
 
 ## Positioning
 
@@ -21,10 +21,11 @@ desktop（Electron 44 + React 19 + Vite + 本地 Node.js 20+ Standalone Host）
 ## Operating Context
 
 - **独立桌面宿主**：基于 Electron 桌面壳（`electron/`）启动本地回环 HTTP 服务（`server/standalone.js`，`port=0` 随机端口 + Bearer Token / HttpOnly Cookie 双级鉴权），提供系统托盘保活、任务栏角标、后台完成通知、文件夹定位与应用内自动更新（`electron-updater`）。
-- **6 种算力来源（`server/providers/`）**：
+- **7 种算力来源（`server/providers/`）**：
   - **Kaggle（`kaggle`）**：免费 2×Tesla T4（需账号绑定手机号），支持内置 OAuth 直连与空闲自动关机；
   - **Google Colab（`colab`）**：免费 T4 或 Colab Pro L4 / A100，内置 Google OAuth 授权与逐实例持久清理责任；
   - **SaladCloud（`salad`）**：按秒计费容器算力，支持预算档位、区域优选、慢节点重分配与 120 秒失联恢复窗口；
+  - **Vast.ai（`vast`）**：按小时竞价的 GPU 租赁，开机前按预算与安全护栏实时选机（架构、CUDA、磁盘与流量费逐台过筛），支持 SSH 隧道接入、慢启动诊断与实例销毁；
   - **私有 GPU Worker（`private-worker`）**：对接自建/租用长驻 Docker/systemd Worker，支持协议 v2 原生二进制产物与 SSE 步数回传；
   - **本机 GPU（`local-gpu`）**：内嵌 `stable-diffusion.cpp`（Vulkan / CUDA）与 GGUF 量化模型，支持 AMD / Intel 核显与独立显卡，具备显存预算、OOM 自动降档与本地 LoRA 导入；
   - **商业生图与视频 API（`cloud-api`）**：接入硅基流动（SiliconFlow）、魔搭（ModelScope）、fal.ai、OpenAI Images 及自定义 OpenAI 兼容端点，零冷启动即点即出，支持账号级模型可用性核验。

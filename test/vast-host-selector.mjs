@@ -127,7 +127,7 @@ await test('高磁盘费陷阱机被标记并降分', () => {
   })
   assert.equal(result.recommended.offerId, 20)
   const trap = result.candidates.find((c) => c.offerId === 21)
-  assert.ok(trap.tags.includes('停机盘费偏高'))
+  assert.ok(trap.tags.some((tag) => tag.code === 'storage-trap'))
   assert.ok(result.recommended.score > trap.score)
 })
 

@@ -435,9 +435,10 @@
 }
 
 @keyframes ofs-chat-breathe {
-  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--ofs-warn) 36%, transparent); }
-  70% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--ofs-warn) 0%, transparent); }
-  100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--ofs-warn) 0%, transparent); }
+  /* 正常工作流是灰阶呼吸；橙色留给报错、限流与中断。 */
+  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--ofs-ink-3) 30%, transparent); }
+  70% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--ofs-ink-3) 0%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--ofs-ink-3) 0%, transparent); }
 }
 
 .ofs-chat-shimmer {

@@ -69,8 +69,11 @@ export function Rail(props) {
       <aside className="ofs-panel ofs-panel--mesh3d">
         <PanelModeTabs
           t={t}
-          mode="mesh3d"
+          mode={ui?.panelMode || 'form'}
+          setMode={ui?.setPanelMode}
           onNewCreation={actions?.newMesh3dCreation}
+          creationMode="mesh3d"
+          switchCreationMode={actions?.switchCreationMode}
         />
         {mesh3dContent}
       </aside>

@@ -5,6 +5,7 @@
 import React from 'react'
 
 import { SETTINGS } from '../../shared/contract.js'
+import { formatText } from '../logic/format.js'
 import { providerLabelOf } from '../logic/status.js'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
 
@@ -12,6 +13,12 @@ function textOr(t, key, fallback) {
   if (typeof t !== 'function') return fallback
   const value = t(key)
   return !value || value === key ? fallback : value
+}
+
+/** 带上可搜索别名的按钮文案：中文标签 + 英文关键词，两种输入都能命中。 */
+function cmd(t, key, extra = '') {
+  const label = textOr(t, key, key)
+  return { label, keywords: `${extra} ${label}`.trim() }
 }
 
 export function CommandPalette(props) {
@@ -34,22 +41,29 @@ export function CommandPalette(props) {
   const commands = React.useMemo(() => {
     const list = []
     if (ui?.setView) {
+      const toGallery = ui.view !== 'gallery'
+      const view = cmd(
+        t,
+        toGallery ? 'studio.command.view.toGallery' : 'studio.command.view.toStudio',
+        'gallery studio view 作品库 创作',
+      )
       list.push({
         id: 'view-toggle',
-        group: '视图',
-        label: ui.view === 'gallery' ? '返回创作台' : '打开画廊',
+        group: textOr(t, 'studio.command.group.view', 'View'),
+        label: view.label,
         shortcut: 'G',
-        keywords: 'gallery studio view 画廊 创作台',
-        run: () => ui.setView(ui.view === 'gallery' ? 'studio' : 'gallery'),
+        keywords: view.keywords,
+        run: () => ui.setView(toGallery ? 'gallery' : 'studio'),
       })
     }
     if (ui?.setPanelMode) {
+      const group = textOr(t, 'studio.command.group.mode', 'Mode')
       list.push(
         {
           id: 'mode-form',
-          group: '模式',
-          label: '切换到参数面板',
-          keywords: 'form rail panel 表单 参数',
+          group,
+          label: textOr(t, 'studio.command.mode.form', 'Form panel'),
+          keywords: `form rail panel 表单 参数 ${textOr(t, 'studio.command.mode.form', 'Form panel')}`,
           run: () => {
             ui.setView?.('studio')
             ui.setPanelMode('form')
@@ -57,9 +71,9 @@ export function CommandPalette(props) {
         },
         {
           id: 'mode-chat',
-          group: '模式',
-          label: '切换到创作助手',
-          keywords: 'chat assistant agent 对话 助手',
+          group,
+          label: textOr(t, 'studio.command.mode.chat', 'Creation assistant'),
+          keywords: `chat assistant agent 对话 助手 ${textOr(t, 'studio.command.mode.chat', '')}`,
           run: () => {
             ui.setView?.('studio')
             ui.setPanelMode('chat')
@@ -67,9 +81,9 @@ export function CommandPalette(props) {
         },
         {
           id: 'mode-mesh3d',
-          group: '模式',
-          label: '切换到 3D 生成',
-          keywords: '3d mesh glb 模型',
+          group,
+          label: textOr(t, 'studio.command.mode.mesh3d', '3D generation'),
+          keywords: `3d mesh glb 模型 ${textOr(t, 'studio.command.mode.mesh3d', '')}`,
           run: () => {
             ui.setView?.('studio')
             ui.setPanelMode('mesh3d')
@@ -77,50 +91,60 @@ export function CommandPalette(props) {
         },
       )
     }
+    const actionGroup = textOr(t, 'studio.command.group.action', 'Action')
     if (typeof onNewDraft === 'function') {
       list.push({
         id: 'action-new-draft',
-        group: '动作',
-        label: '新建草稿',
+        group: actionGroup,
+        ...cmd(t, 'studio.command.action.newDraft', 'new draft creation 新建 草稿'),
         shortcut: 'N',
-        keywords: 'new draft creation 新建 草稿',
         run: () => onNewDraft(),
       })
     }
     if (typeof actions?.reroll === 'function') {
       list.push({
         id: 'action-reroll',
-        group: '动作',
-        label: '重抽当前作品',
+        group: actionGroup,
+        ...cmd(t, 'studio.command.action.reroll', 'reroll variant 重抽 变体'),
         shortcut: 'R',
-        keywords: 'reroll variant 重抽 变体',
         run: () => actions.reroll(),
+      })
+    }
+    if (typeof actions?.openWorkshop === 'function') {
+      const selected = library && library.selected ? library.selected : null
+      list.push({
+        id: 'action-workshop',
+        group: actionGroup,
+        ...cmd(t, 'studio.command.action.workshop', 'workshop tools cutout tile pbr 工坊 后处理'),
+        run: () => actions.openWorkshop(selected),
       })
     }
     if (typeof ui?.setCompareOpen === 'function') {
       list.push({
         id: 'action-compare',
-        group: '动作',
-        label: ui.compareOpen ? '关闭对比原图' : '开启对比原图',
-        keywords: 'compare slider diff 对比 原图',
+        group: actionGroup,
+        ...cmd(
+          t,
+          ui.compareOpen ? 'studio.command.action.compareOff' : 'studio.command.action.compareOn',
+          'compare slider diff 对比 原图',
+        ),
         run: () => ui.setCompareOpen(!ui.compareOpen),
       })
     }
+    const toolsGroup = textOr(t, 'studio.command.group.tools', 'Tools')
     if (typeof ui?.openSettings === 'function') {
       list.push({
         id: 'action-settings',
-        group: '工具',
-        label: '打开运行设置',
-        keywords: 'settings preferences compute 设置 算力',
+        group: toolsGroup,
+        ...cmd(t, 'studio.command.action.settings', 'settings preferences compute 设置 算力'),
         run: () => ui.openSettings(),
       })
     }
     if (typeof ui?.openLogs === 'function') {
       list.push({
         id: 'action-logs',
-        group: '工具',
-        label: '打开运行日志',
-        keywords: 'logs debug console 日志 诊断',
+        group: toolsGroup,
+        ...cmd(t, 'studio.command.action.logs', 'logs debug console 日志 诊断'),
         run: () => ui.openLogs(),
       })
     }
@@ -144,8 +168,8 @@ export function CommandPalette(props) {
           id
         list.push({
           id: `provider-${id}`,
-          group: '算力',
-          label: `切换算力 · ${label}`,
+          group: textOr(t, 'studio.command.group.compute', 'Compute'),
+          label: formatText(textOr(t, 'studio.command.switchProvider', 'Compute · {name}'), { name: label }),
           keywords: `provider compute gpu ${id} ${label} 算力`,
           run: () => switchProviderFn(id),
         })
@@ -163,8 +187,8 @@ export function CommandPalette(props) {
         const label = preset.label || preset.name || preset.id
         list.push({
           id: `preset-${preset.id}`,
-          group: '模型',
-          label: `切换模型 · ${label}`,
+          group: textOr(t, 'studio.command.group.model', 'Model'),
+          label: formatText(textOr(t, 'studio.command.switchModel', 'Model · {name}'), { name: label }),
           keywords: `model preset ${preset.id} ${label} ${preset.family || ''}`,
           run: () => {
             ui?.setView?.('studio')
@@ -189,7 +213,7 @@ export function CommandPalette(props) {
         const title = prompt ? prompt.slice(0, 48) : entry.image.file || path
         list.push({
           id: `work-${path}`,
-          group: '作品',
+          group: textOr(t, 'studio.command.group.work', 'Work'),
           label: title,
           keywords: `work recent history ${prompt} ${path} 作品 历史`,
           run: () => {

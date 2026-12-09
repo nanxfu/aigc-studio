@@ -21,6 +21,9 @@ export const VAST_LAST_PICK_KEY = 'aigc.vast.lastPick'
 const BUDGET_KEY_DEBOUNCE_MS = 450
 const QUOTE_STALE_SEC = 60
 
+/** 需要橙色警示的主机标签 code：额外流量费与停机磁盘费是成本陷阱，其余只是属性。 */
+const RISK_TAG_CODES = new Set(['high-traffic-fee', 'storage-trap'])
+
 export function readVastSkipPreflight() {
   if (typeof window === 'undefined') return false
   try {
@@ -316,7 +319,9 @@ export function VastPreflightModal({
     isVideo && resolution ? resolution : null,
     isVideo ? `${durationSec}s` : (body?.width && body?.height ? `${body.width}×${body.height}` : null),
     !isVideo && count > 1 ? `×${count}` : null,
-    preview?.workload?.diskGb ? `${preview.workload.diskGb}GB Disk` : null,
+    preview?.workload?.diskGb
+      ? formatText(t('studio.vastPreflight.specDisk'), { size: preview.workload.diskGb })
+      : null,
   ].filter(Boolean).join(' · ')
 
   const budgetPct = Math.max(
@@ -820,14 +825,25 @@ export function VastPreflightModal({
 
                         {(Array.isArray(item.tags) && item.tags.length > 0) || perf.vramTight ? (
                           <div className="ofs-vast-candidate-tags ofs-vast-preflight-tags">
-                            {(item.tags || []).map((tag) => (
+                            {(item.tags || []).map((tag) => {
+                              // 主机下发 { code, label }；早期快照只有字符串，两种都认。
+                              const code = typeof tag === 'string' ? tag : tag?.code
+                              const text =
+                                typeof tag === 'string'
+                                  ? tag
+                                  : t(`studio.vastPreflight.tag.${String(tag?.code ?? '')}`) ===
+                                      `studio.vastPreflight.tag.${String(tag?.code ?? '')}`
+                                    ? tag?.label
+                                    : t(`studio.vastPreflight.tag.${tag.code}`)
+                              return (
                               <span
-                                key={tag}
-                                className={`ofs-settings-block-badge${tag === '高流量费' || tag === '停机盘费偏高' ? ' is-warn' : ''}`}
+                                key={code || text}
+                                className={`ofs-settings-block-badge${RISK_TAG_CODES.has(code) ? ' is-warn' : ''}`}
                               >
-                                {tag}
+                                {text}
                               </span>
-                            ))}
+                              )
+                            })}
                             {perf.vramTight ? (
                               <span className="ofs-settings-block-badge is-warn">
                                 {t('studio.vastPreflight.vramTight')}

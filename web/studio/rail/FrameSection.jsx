@@ -24,23 +24,11 @@ import { DEFAULT_RATIOS } from '../presets.js'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
 
-const RATIO_PLATFORM_HINTS = Object.freeze({
-  '1:1': { zh: '1:1 · 电商主图 / 图标 / 头像', en: '1:1 · E-commerce / Icon / Avatar' },
-  '16:9': { zh: '16:9 · B站 / YouTube / 游戏横屏', en: '16:9 · Video / Game Landscape' },
-  '9:16': { zh: '9:16 · 短视频 / 手机壁纸', en: '9:16 · Shorts / Mobile Wallpaper' },
-  '4:3': { zh: '4:3 · 绘本 / PPT 演示插图', en: '4:3 · Slides / Picture Book' },
-  '3:4': { zh: '3:4 · 小红书 / 竖版海报 / 角色立绘', en: '3:4 · Social Post / Poster / Portrait' },
-  '3:2': { zh: '3:2 · 经典相机横幅摄影', en: '3:2 · Classic 35mm Landscape' },
-  '2:3': { zh: '2:3 · 竖版人像 / 书封海报', en: '2:3 · Vertical Portrait / Book Cover' },
-  '21:9': { zh: '21:9 · 公众号头图 / 电影宽银幕', en: '21:9 · Banner / Cinema Widescreen' },
-})
-
-function ratioHintOf(id) {
-  const hint = RATIO_PLATFORM_HINTS[id]
-  if (!hint) return undefined
-  const isEn = typeof document !== 'undefined' && typeof document.documentElement?.lang === 'string'
-    && document.documentElement.lang.toLowerCase().startsWith('en')
-  return isEn ? hint.en : hint.zh
+/** 画幅用途提示按语言走字典：`studio.ratio.hint.<id>`，键不存在时不显示提示。 */
+function ratioHintOf(t, id) {
+  const key = `studio.ratio.hint.${String(id).replace(':', 'x')}`
+  const text = t(key)
+  return !text || text === key ? undefined : text
 }
 
 /**
@@ -249,7 +237,7 @@ export function FrameSection({
             className={ratioId === ratio.id ? 'ofs-ratio is-on' : 'ofs-ratio'}
             onClick={() => applyRatio(ratio.id)}
             aria-pressed={ratioId === ratio.id}
-            title={ratioHintOf(ratio.id)}
+            title={ratioHintOf(t, ratio.id)}
           >
             <span className={`ofs-ratio-glyph ofs-ratio-glyph--${ratio.id.replace(':', '-')}`} aria-hidden="true" />
             <span className="ofs-ratio-label">{ratio.id}</span>

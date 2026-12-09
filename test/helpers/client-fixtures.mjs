@@ -297,7 +297,7 @@ export const scenarios = {
     props: {},
     view: 'gallery',
     expect: [
-      '作品画廊',
+      '作品库',
       '全部模型',
       '测试用的荷花池塘',
       '今天',
@@ -523,7 +523,7 @@ export const scenarios = {
     history: { items: [] },
     props: { defaultQueueOpen: true },
     // 云端已就绪：前四节点折叠成「云端已就绪」，右侧报后续排队数。
-    expect: ['正在生成…', '排队等待出图…', '8.0秒', '5.0秒', '云端已就绪', '另有 1 个排队', '0:08'],
+    expect: ['生成…', '排队等待出图…', '8.0秒', '5.0秒', '云端已就绪', '另有 1 个排队', '0:08'],
     reject: ['等待云端就绪…'],
     structure: {
       required: {
@@ -566,7 +566,7 @@ export const scenarios = {
     },
     history: { items: [historyItem] },
     props: { workspaceMode: 'work', defaultQueueOpen: true },
-    expect: ['正在生成第 2/4 张', '第 2/4 张', '云端已就绪', '已等待'],
+    expect: ['生成第 2/4 张', '第 2/4 张', '云端已就绪', '已等待'],
     reject: ['生成中 2/4'],
     structure: {
       required: {
@@ -1190,7 +1190,7 @@ export async function mountSettingsDrawer(props = {}, options = {}) {
             vramGb: 24,
             score: 92.5,
             breakdown: { cost: 88, coldStart: 94, compute: 96, reliability: 90, storage: 82 },
-            tags: ['免流量费'],
+            tags: [{ code: 'free-traffic', label: '免流量费' }],
             estimate: {
               effectiveSessionCost: 0.42,
               dphTotal: 0.42,

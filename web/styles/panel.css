@@ -75,6 +75,29 @@
   white-space: nowrap;
 }
 
+/* 顶栏右侧的两组分段器（创作类型 + 参数/助手）纵向堆叠，窄栏也不和标题抢行。 */
+.ofs-panel-head-controls {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.ofs-panel-head .ofs-panel-head-modes button {
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.ofs-panel-head .ofs-panel-head-modes button .ofs-icon {
+  opacity: 0.72;
+}
+
+.ofs-panel-head .ofs-panel-head-modes button.is-on .ofs-icon {
+  opacity: 1;
+}
+
 /* 面板内容区：表单 ↔ 创作助手切换时外框与顶栏保持常驻，只由内容区按方向滑入。 */
 .ofs-panel-body {
   flex: 1 1 auto;

@@ -505,7 +505,7 @@ export function ChatPanel(props) {
       <div className={working ? 'ofs-msg-card is-working' : 'ofs-msg-card'} key={message.id}>
         {working && message.kind === 'job' ? (
           <div className="ofs-chat-status-row">
-            <span className="ofs-dot ofs-chat-dot is-warn is-live" aria-hidden="true" />
+            <span className="ofs-dot ofs-chat-dot is-pending is-live" aria-hidden="true" />
             <span className="ofs-chat-status-text">{message.text || t('studio.chat.running')}</span>
           </div>
         ) : null}
@@ -522,7 +522,7 @@ export function ChatPanel(props) {
           ) : (
             working ? (
               <div className="ofs-chat-status-row">
-                <span className="ofs-dot ofs-chat-dot is-warn is-live" aria-hidden="true" />
+                <span className="ofs-dot ofs-chat-dot is-pending is-live" aria-hidden="true" />
                 <span className="ofs-chat-status-text">{t('studio.chat.agent.streaming')}</span>
               </div>
             ) : null
@@ -608,7 +608,7 @@ export function ChatPanel(props) {
                 <div className="ofs-msg ofs-msg--assistant is-new">
                   <div className="ofs-msg-card is-working">
                     <div className="ofs-chat-status-row">
-                      <span className="ofs-dot ofs-chat-dot is-warn is-live" aria-hidden="true" />
+                      <span className="ofs-dot ofs-chat-dot is-pending is-live" aria-hidden="true" />
                       <span className="ofs-chat-status-text">{t('studio.chat.parsing')}</span>
                     </div>
                     <span className="ofs-chat-shimmer" aria-hidden="true" />

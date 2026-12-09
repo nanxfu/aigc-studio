@@ -136,6 +136,9 @@ function StudioView(props: StudioProps) {
         t={t}
         mode={ui.panelMode}
         setMode={ui.setPanelMode}
+        creationMode={form.creationMode}
+        switchCreationMode={actions.switchCreationMode}
+        hasVideo={compute.presets.some((preset: any) => preset && preset.mediaType === 'video')}
         onNewCreation={
           mesh3dMode
             ? typeof actions?.newMesh3dCreation === 'function'

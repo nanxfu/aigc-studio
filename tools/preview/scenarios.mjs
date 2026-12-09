@@ -853,7 +853,10 @@ export function buildScenarios() {
           vramGb: 24,
           score: 92.7,
           breakdown: { cost: 86, coldStart: 95, compute: 97, reliability: 90, storage: 84 },
-          tags: ['免流量费', '超高速下载'],
+          tags: [
+            { code: 'free-traffic', label: '免流量费' },
+            { code: 'fast-download', label: '超高速下载' },
+          ],
           estimate: {
             effectiveSessionCost: 0.42,
             dphTotal: 0.42,
@@ -870,7 +873,7 @@ export function buildScenarios() {
           vramGb: 24,
           score: 88.3,
           breakdown: { cost: 93, coldStart: 74, compute: 72, reliability: 90, storage: 79 },
-          tags: ['免流量费'],
+          tags: [{ code: 'free-traffic', label: '免流量费' }],
           estimate: {
             effectiveSessionCost: 0.31,
             dphTotal: 0.29,
@@ -887,7 +890,10 @@ export function buildScenarios() {
           vramGb: 48,
           score: 81.6,
           breakdown: { cost: 41, coldStart: 88, compute: 100, reliability: 90, storage: 70 },
-          tags: ['48G可关Offload', '停机盘费偏高'],
+          tags: [
+            { code: 'offload-free', label: '48G可关Offload' },
+            { code: 'storage-trap', label: '停机盘费偏高' },
+          ],
           estimate: {
             effectiveSessionCost: 0.53,
             dphTotal: 0.49,

@@ -1,8 +1,10 @@
 /**
- * 左栏（表单生成 / 对话模式）共用的顶栏标题与模式切换胶囊。
+ * 左栏顶栏：一级创作类型（生图 / 视频 / 3D）+ 二级面板（参数 / 助手）。
  *
- * - Rail 与 ChatPanel 共享完全一致的 tablist 语义与高亮状态；
- * - 独立成小组件避免两处模式切换出现交互或文案漂移。
+ * - 生图 / 视频 / 3D 是创作类型，必须常驻可见：3D 模式同样保留这一行，
+ *   一键就能回到 2D，不需要再挂一个「返回」按钮；
+ * - 参数 / 助手只在 2D 下存在，3D 表单没有对话模式；
+ * - Rail、ChatPanel 与 Studio 共用这一处，避免三处各写一套分段控件。
  */
 
 import React from 'react'
@@ -10,10 +12,24 @@ import React from 'react'
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
 import { Icon } from './icons.jsx'
 
-export function PanelModeTabs({ t, mode, setMode, onNewCreation }) {
+const CREATION_MODES = ['image', 'video', 'mesh3d']
+
+export function PanelModeTabs({
+  t,
+  mode,
+  setMode,
+  onNewCreation,
+  creationMode = 'image',
+  switchCreationMode,
+  hasVideo = true,
+}) {
   const isMesh3d = mode === 'mesh3d'
   const segRef = React.useRef(null)
   useSlidingThumb(segRef, isMesh3d ? '' : mode)
+  const creationRef = React.useRef(null)
+  useSlidingThumb(creationRef, creationMode)
+  const canSwitchCreation = typeof switchCreationMode === 'function'
+  const modes = CREATION_MODES.filter((id) => id !== 'video' || hasVideo)
 
   return (
     <header className="ofs-panel-head">
@@ -31,36 +47,57 @@ export function PanelModeTabs({ t, mode, setMode, onNewCreation }) {
           </button>
         ) : null}
       </div>
-      {isMesh3d ? (
-        <span className="ofs-panel-head-badge">
-          <Icon name="cube" size={12} />
-          <span>{t('studio.mesh3d.creationTitle')}</span>
-        </span>
-      ) : (
-        <div className="ofs-seg" ref={segRef} role="tablist" aria-label={t('studio.rail.title')}>
-          <span className="ofs-seg-thumb" aria-hidden="true" />
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'form'}
-            data-thumb-active={mode === 'form' ? 'true' : undefined}
-            className={mode === 'form' ? 'is-on' : ''}
-            onClick={() => setMode('form')}
+      <div className="ofs-panel-head-controls">
+        {canSwitchCreation ? (
+          <div
+            className="ofs-seg ofs-panel-head-modes"
+            ref={creationRef}
+            role="tablist"
+            aria-label={t('studio.creationTypes')}
           >
-            {t('studio.rail.modeForm')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'chat'}
-            data-thumb-active={mode === 'chat' ? 'true' : undefined}
-            className={mode === 'chat' ? 'is-on' : ''}
-            onClick={() => setMode('chat')}
-          >
-            {t('studio.rail.modeChat')}
-          </button>
-        </div>
-      )}
+            <span className="ofs-seg-thumb" aria-hidden="true" />
+            {modes.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={creationMode === id}
+                data-thumb-active={creationMode === id ? 'true' : undefined}
+                className={creationMode === id ? 'is-on' : ''}
+                onClick={() => switchCreationMode(id)}
+              >
+                <Icon name={id === 'mesh3d' ? 'cube' : id === 'video' ? 'film' : 'image'} size={13} />
+                {t(`studio.creationType.${id}`)}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {isMesh3d ? null : (
+          <div className="ofs-seg" ref={segRef} role="tablist" aria-label={t('studio.rail.title')}>
+            <span className="ofs-seg-thumb" aria-hidden="true" />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'form'}
+              data-thumb-active={mode === 'form' ? 'true' : undefined}
+              className={mode === 'form' ? 'is-on' : ''}
+              onClick={() => setMode('form')}
+            >
+              {t('studio.rail.modeForm')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'chat'}
+              data-thumb-active={mode === 'chat' ? 'true' : undefined}
+              className={mode === 'chat' ? 'is-on' : ''}
+              onClick={() => setMode('chat')}
+            >
+              {t('studio.rail.modeChat')}
+            </button>
+          </div>
+        )}
+      </div>
     </header>
   )
 }

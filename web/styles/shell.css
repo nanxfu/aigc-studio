@@ -301,23 +301,6 @@
   align-items: center;
 }
 
-.ofs-creation-menu {
-  top: calc(100% + 8px);
-  right: auto;
-  left: 0;
-  width: 240px;
-  transform-origin: top left;
-}
-
-.ofs-creation-menu-label {
-  flex: 1 1 auto;
-  text-align: left;
-}
-
-.ofs-creation-menu [role="menuitemradio"] {
-  width: 100%;
-}
-
 /* 云端GPU 状态 */
 .ofs-pill-wrap {
   position: relative;
