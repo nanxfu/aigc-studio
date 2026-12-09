@@ -1511,7 +1511,7 @@ export function Stage(props) {
                   aria-label={t('studio.attribution.inspect')}
                   aria-pressed={inspectAttribution}
                 >
-                  <Icon name="sparkles" size={16} />
+                  <Icon name="scan" size={16} />
                 </button>
               ) : null}
               {!isMesh3d && compareUrl && setCompareOpen ? (

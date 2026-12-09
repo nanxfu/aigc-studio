@@ -98,7 +98,7 @@ const TOOL_ICONS = {
   'pixel-snap': 'frame',
   'sprite-slice': 'film',
   tile: 'images',
-  vectorize: 'sparkles',
+  vectorize: 'vector',
   cutout: 'focus',
   pbr: 'cube',
   'depth-fx': 'mountains',

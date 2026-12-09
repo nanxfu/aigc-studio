@@ -3,6 +3,8 @@
  * 实时模型下载网速/进度/ETA、采样步数进度条、超时预警（--ofs-warn）及首帧柔焦底图。
  */
 
+import React from 'react'
+
 import { useNow } from '../../hooks/useNow.js'
 import { formatDuration, jobElapsed } from '../../logic/format.js'
 import { isJobCancellable, isJobCancelling } from '../../logic/jobs.js'
@@ -27,6 +29,10 @@ const IMAGE_STAGES = [
 
 /** 云端节点冷启动等待超过 180s 时切入预警态，提示用户可查看日志或取消重投。 */
 const LONG_WAIT_WARN_SEC = 180
+/** 已进入采样/下载阶段后，单阶段超过 300s 视为停滞：这两个阶段本该稳步推进。 */
+const STALL_WARN_SEC = 300
+/** 下载速度为 0 且持续这么久（10s 采样窗口），报「低速/停滞」。 */
+const STALL_SPEED_SEC = 10
 
 function formatBytes(bytes) {
   const n = Number(bytes)
@@ -118,7 +124,19 @@ export function VideoWaitingMonitor({
       : null
   )
   const stageIndex = resolveStageIndex(job, download)
-  const isLongWait = Boolean(job && stageIndex <= 1 && elapsed >= LONG_WAIT_WARN_SEC)
+  const totalElapsedSec = (Number(elapsed) || 0) / 1000
+  // 宿主不下发阶段时间戳：这里按「阶段码变化」自己计时，换阶段即归零。
+  const stageWatchRef = React.useRef({ key: '', at: 0 })
+  const stageKey = `${job?.id || ''}:${stageIndex}:${job?.stageCode || ''}`
+  if (job && stageWatchRef.current.key !== stageKey) {
+    stageWatchRef.current = { key: stageKey, at: Date.now() }
+  }
+  const stageElapsedSec = job ? Math.max(0, (now - stageWatchRef.current.at) / 1000) : 0
+  // 冷启动预警只看前两段；下载与采样各有自己的停滞判据，不再一刀切只认排队。
+  const coldWait = Boolean(job && stageIndex <= 1 && totalElapsedSec >= LONG_WAIT_WARN_SEC)
+  const downloadStalled = Boolean(download && stageElapsedSec >= STALL_SPEED_SEC && Number(download.speedBps) <= 0)
+  const samplingStalled = Boolean(!download && stageIndex === 3 && stageElapsedSec >= STALL_WARN_SEC)
+  const isLongWait = coldWait || downloadStalled || samplingStalled
   const canCancel = Boolean(job && onCancel && isJobCancellable(job))
   const isCancelling = Boolean(cancelling || (job && isJobCancelling(job)))
 
@@ -230,6 +248,12 @@ export function VideoWaitingMonitor({
             {download.file ? (
               <p className="ofs-video-dl-file" title={download.file}>{download.file}</p>
             ) : null}
+            {downloadStalled ? (
+              <p className="ofs-video-stall-note" role="status">
+                <Icon name="alert" size={12} />
+                {t('studio.stage.downloadStalled')}
+              </p>
+            ) : null}
           </div>
         ) : hasStepProgress ? (
           <div
@@ -254,7 +278,7 @@ export function VideoWaitingMonitor({
         </div>
 
         <p className={`ofs-video-expect${hintClassName ? ` ${hintClassName}` : ''}`}>
-          {resolvedHint}
+          {samplingStalled ? t('studio.stage.samplingStalled') : resolvedHint}
         </p>
 
         {(isLongWait && onOpenLogs) || canCancel ? (

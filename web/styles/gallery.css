@@ -824,7 +824,7 @@
  */
 .ofs-gallery-action.is-danger {
   border-color: rgb(255 138 138 / 34%);
-  color: #ffd6d6;
+  color: color-mix(in oklab, var(--ofs-error) 22%, #fff);
 }
 
 .ofs-gallery-action.is-danger:hover {
@@ -835,13 +835,13 @@
 
 .ofs-gallery-action.is-danger.is-confirming {
   border-color: rgb(255 138 138 / 72%);
-  background: #9d2b2b;
+  background: color-mix(in oklab, var(--ofs-error) 72%, #141416);
   color: #fff;
   animation: ofs-pop-in 170ms var(--ofs-ease-spring);
 }
 
 .ofs-gallery-action.is-danger.is-confirming:hover {
-  background: #b23434;
+  background: color-mix(in oklab, var(--ofs-error) 84%, #141416);
 }
 
 /* 触屏设备没有 hover：操作条常显，否则手机上无法打开作品或进入重绘。 */

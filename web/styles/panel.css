@@ -386,7 +386,8 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--ofs-ink-4);
+  /* 可交互的折叠箭头提到 ink-3：非文本控件需要 3:1 对比度。 */
+  color: var(--ofs-ink-3);
   cursor: pointer;
   transition:
     color 150ms ease,

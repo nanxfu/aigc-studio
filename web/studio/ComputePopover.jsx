@@ -264,6 +264,24 @@ export function ComputePopover(props) {
     [switchProviderIds],
   )
 
+  // 算力来源按付费模型分三组呈现：免费云 / 按量付费 / 本地与自建。
+  // 分组只影响展示顺序，不改变切换语义。
+  const providerGroups = React.useMemo(() => {
+    const bucketOf = (id) =>
+      id === 'local-gpu' || id === 'private-worker'
+        ? 'local'
+        : id === 'salad' || id === 'vast'
+          ? 'metered'
+          : 'free'
+    const groups = [
+      { id: 'free', labelKey: 'studio.compute.group.free', ids: [] },
+      { id: 'metered', labelKey: 'studio.compute.group.metered', ids: [] },
+      { id: 'local', labelKey: 'studio.compute.group.local', ids: [] },
+    ]
+    for (const id of switchProviderIds) groups.find((group) => group.id === bucketOf(id))?.ids.push(id)
+    return groups.filter((group) => group.ids.length > 0)
+  }, [switchProviderIds])
+
   if (!presence.mounted) return null
 
   // 环境检查区：全部通过时收成一行结论，只有出问题的那几项才单独占行。
@@ -566,26 +584,37 @@ export function ComputePopover(props) {
           {switchProviderIds.length > 1 ? (
             <>
               <span className="ofs-compute-switch-title">{t('studio.compute.switchTitle')}</span>
-              <div className="ofs-compute-switch-grid" data-count={switchProviderIds.length}>
-                {switchProviderIds.map((id) => {
-                  const selected = id === providerSelectionId
-                  const label = providerLabelOf(t, id)
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected ? 'true' : 'false'}
-                      className={`ofs-compute-switch-item${selected ? ' is-on' : ''}`}
-                      disabled={Boolean(busy) || (!selected && typeof onSwitchProvider !== 'function')}
-                      onClick={() => handleSwitchProvider(id)}
-                      title={label}
-                    >
-                      <ProviderIcon id={id} size={12} className="ofs-compute-switch-icon" />
-                      <span className="ofs-compute-switch-name">{label}</span>
-                    </button>
-                  )
-                })}
+              <div
+                className="ofs-compute-switch-grid"
+                data-count={switchProviderIds.length}
+                data-groups={providerGroups.length}
+              >
+                {providerGroups.map((group) => (
+                  <div key={group.id} className="ofs-compute-switch-group" data-group={group.id}>
+                    <span className="ofs-compute-switch-group-label">{t(group.labelKey)}</span>
+                    <div className="ofs-compute-switch-row">
+                      {group.ids.map((id) => {
+                        const selected = id === providerSelectionId
+                        const label = providerLabelOf(t, id)
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected ? 'true' : 'false'}
+                            className={`ofs-compute-switch-item${selected ? ' is-on' : ''}`}
+                            disabled={Boolean(busy) || (!selected && typeof onSwitchProvider !== 'function')}
+                            onClick={() => handleSwitchProvider(id)}
+                            title={label}
+                          >
+                            <ProviderIcon id={id} size={12} className="ofs-compute-switch-icon" />
+                            <span className="ofs-compute-switch-name">{label}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
             </>
           ) : null}

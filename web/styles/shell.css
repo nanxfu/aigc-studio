@@ -1051,6 +1051,35 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* 按「免费云 / 按量付费 / 本地与自建」分组的纵向列：每组一行标签 + 一排来源，
+   组间只用间距分层，不画第二层卡片。 */
+.ofs-compute-switch-grid[data-groups] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.ofs-compute-switch-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ofs-compute-switch-group-label {
+  color: var(--ofs-ink-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.ofs-compute-switch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 /* Vast 启动前会话时长快捷切换：与算力切换同源的轻量化三等分段选。 */
 .ofs-compute-vast-session {
   display: flex;
@@ -1272,6 +1301,22 @@
 .ofs-quota-panel.is-warn .ofs-quota-primary,
 .ofs-quota-panel.is-warn .ofs-quota-warning {
   color: var(--ofs-warn-ink);
+}
+
+/* 按量计费常驻读数：等宽数字、灰阶，只在空闲预警时转橙；
+   宽度锁定避免秒数进位时胶囊抖动。 */
+.ofs-compute-metered {
+  flex: 0 0 auto;
+  color: var(--ofs-ink-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.ofs-compute-metered.is-warn {
+  color: var(--ofs-warn-ink);
+  font-weight: 600;
 }
 
 .ofs-quota-panel.is-error .ofs-quota-primary,

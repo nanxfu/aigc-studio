@@ -150,6 +150,8 @@ export function VastPreflightModal({
   const [autoFallback, setAutoFallback] = React.useState(true)
   const [skipNextTime, setSkipNextTime] = React.useState(() => readVastSkipPreflight())
   const [lastPick, setLastPick] = React.useState(() => readVastLastPick())
+  // 首屏只给三张精选卡；完整机器表与硬件明细收在「查看全部」里。
+  const [showAllMachines, setShowAllMachines] = React.useState(false)
 
   const budgetTimerRef = React.useRef(null)
   const isDraggingBudgetRef = React.useRef(false)
@@ -179,6 +181,7 @@ export function VastPreflightModal({
     setAutoFallback(true)
     setSkipNextTime(readVastSkipPreflight())
     setLastPick(readVastLastPick())
+    setShowAllMachines(false)
   }, [active, vastConfig?.preference, vastConfig?.maxHourlyBudget])
 
   React.useEffect(() => {
@@ -274,6 +277,35 @@ export function VastPreflightModal({
     item,
     perf: estimateCandidateForPreset(item, preset, { durationSec, resolution, count }),
   }))
+  // 精选三台：省钱 / 均衡 / 极速各一台，去掉重复后按顺序补齐；
+  // 用户没有展开「全部机器」时列表只渲染这组，完整机器表留在 disclosure 里。
+  const curatedEntries = (() => {
+    const picked = []
+    const seen = new Set()
+    const take = (entry) => {
+      if (!entry || seen.has(entry)) return
+      seen.add(entry)
+      picked.push(entry)
+    }
+    const cheapest = [...enriched].sort(
+      (a, b) => (Number(a.perf.perItemCostUsd) || Infinity) - (Number(b.perf.perItemCostUsd) || Infinity),
+    )[0]
+    const fastest = [...enriched].sort(
+      (a, b) => (Number(a.perf.perItemSec) || Infinity) - (Number(b.perf.perItemSec) || Infinity),
+    )[0]
+    const balanced = enriched.find((entry) => Number(entry.item.offerId) === Number(recommendedOfferId))
+      ?? enriched[0]
+    take(balanced)
+    take(cheapest)
+    take(fastest)
+    for (const entry of enriched) {
+      if (picked.length >= 3) break
+      take(entry)
+    }
+    return picked.slice(0, 3)
+  })()
+  const overflowCount = Math.max(0, enriched.length - curatedEntries.length)
+  const visibleEntries = showAllMachines || enriched.length <= 3 ? enriched : curatedEntries
   const selectedEntry = enriched.find(({ item }) => Number(item.offerId) === Number(selectedOfferId))
     ?? enriched[0]
     ?? null
@@ -658,7 +690,7 @@ export function VastPreflightModal({
 
               <div className={`ofs-vast-preflight-split${isRefreshing ? ' is-refreshing' : ''}`}>
                 <ul
-                  className="ofs-vast-candidates ofs-vast-preflight-list"
+                  className={`ofs-vast-candidates ofs-vast-preflight-list${showAllMachines || enriched.length <= 3 ? '' : ' is-curated'}`}
                   role="radiogroup"
                   aria-label={t('studio.vastPreflight.title')}
                   onMouseLeave={() => setHoveredOfferId(null)}
@@ -668,7 +700,7 @@ export function VastPreflightModal({
                     }
                   }}
                 >
-                  {enriched.map(({ item, perf }, index) => {
+                  {visibleEntries.map(({ item, perf }, index) => {
                     const offerIdNum = Number(item.offerId)
                     const isSelected = Number(selectedEntry?.item?.offerId) === offerIdNum
                     const isInspected = Number(inspectedEntry?.item?.offerId) === offerIdNum
@@ -832,7 +864,19 @@ export function VastPreflightModal({
                   })}
                 </ul>
 
+                {!showAllMachines && overflowCount > 0 ? (
+                  <button
+                    type="button"
+                    className="ofs-vast-preflight-showall"
+                    onClick={() => setShowAllMachines(true)}
+                  >
+                    {formatText(t('studio.vastPreflight.showAll'), { count: overflowCount })}
+                  </button>
+                ) : null}
+
                 {inspectedEntry ? (() => {
+                  // 硬件明细（PCIe / CUDA / SSH）只随「查看全部」展开，首屏不占版面。
+                  if (!showAllMachines) return null
                   const host = inspectedEntry.item
                   const est = host.estimate || {}
                   const dlTone = downlinkToneOf(est.inetDownMbps)

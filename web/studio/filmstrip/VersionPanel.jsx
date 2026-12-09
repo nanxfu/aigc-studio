@@ -63,7 +63,7 @@ const WORKSHOP_TOOL_ICONS = Object.freeze({
   'pixel-snap': 'frame',
   'sprite-slice': 'film',
   tile: 'images',
-  vectorize: 'sparkles',
+  vectorize: 'vector',
   cutout: 'focus',
   pbr: 'cube',
   'depth-fx': 'mountains',

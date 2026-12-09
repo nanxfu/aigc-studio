@@ -337,6 +337,28 @@ export function idleShutdownOf(session) {
 }
 
 /**
+ * 按量计费会话的实时费率读数（Vast / Salad）。
+ *
+ * 只有宿主明确给出 `hourlyCost` 且会话确实在计费态时才返回；运行时长从
+ * `startedAt` 起算，缺少任一项就整块不显示——顶栏宁可少一行，也不给假读数。
+ *
+ * @param {object|null} session 宿主快照里的会话
+ * @param {number} now 当前毫秒时间戳
+ * @returns {{ provider: string, hourlyCost: number, elapsedMs: number } | null}
+ */
+export function meteredSessionOf(session, now = Date.now()) {
+  if (!session || typeof session !== 'object') return null
+  const provider = typeof session.provider === 'string' ? session.provider : ''
+  if (!['vast', 'salad'].includes(provider)) return null
+  if (!['provisioning', 'connecting', 'warming', 'ready', 'stopping'].includes(String(session.state))) return null
+  const hourly = Number(session.hourlyCost)
+  if (!Number.isFinite(hourly) || hourly <= 0) return null
+  const started = Date.parse(String(session.startedAt ?? ''))
+  if (!Number.isFinite(started)) return null
+  return { provider, hourlyCost: hourly, elapsedMs: Math.max(0, now - started) }
+}
+
+/**
  * 宿主的结构化阶段码；缺字段时按 job.status 回落，兼容旧版本宿主。
  *
  * `cancelled` 是终态而非「正在做的事」：它只用于把任务收敛成「已取消」文案，

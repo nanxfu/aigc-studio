@@ -3184,6 +3184,17 @@
   white-space: nowrap;
 }
 
+/* 停滞说明就地落在下载面板里：与橙色预警同一语义，不另开一条横幅。 */
+.ofs-video-stall-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
+  color: var(--ofs-warn);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
 .ofs-video-status-row {
   display: inline-flex;
   align-items: center;

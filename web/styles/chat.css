@@ -371,8 +371,20 @@
 /* 错误卡：语义红左侧竖条 + 柔和红底 + 重试入口。 */
 .ofs-msg-card.is-error {
   border-color: color-mix(in oklab, var(--ofs-error) 28%, var(--ofs-card-border));
-  border-left: 3px solid var(--ofs-error);
   background: color-mix(in oklab, var(--ofs-error-soft) 52%, var(--ofs-card-solid));
+}
+
+/* 左侧竖条画在卡片内部、贴着自身圆角：用 inset 阴影而不是 border，
+   竖条不会被 5px 的左上圆角切出斜面，也不会把内容挤离边缘。 */
+.ofs-msg-card.is-error::before {
+  content: '';
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 1px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ofs-error);
 }
 
 .ofs-msg-error-head {
@@ -537,7 +549,7 @@
 .ofs-md-quote {
   margin: 0;
   padding: 4px 9px;
-  border-left: 2px solid var(--ofs-accent-soft-border);
+  box-shadow: inset 2px 0 0 var(--ofs-accent-soft-border);
   border-radius: 0 6px 6px 0;
   background: var(--ofs-sunken);
   color: var(--ofs-ink-2);
@@ -838,7 +850,8 @@
 .ofs-intent-cross {
   margin: 0;
   padding: 6px 8px;
-  border-left: 2px solid var(--ofs-accent-soft-border);
+  /* 左缘用内阴影画：贴住自身圆角，不在 7px 圆角上切出斜口。 */
+  box-shadow: inset 2px 0 0 var(--ofs-accent-soft-border);
   border-radius: 0 7px 7px 0;
   background: var(--ofs-accent-soft);
   color: var(--ofs-ink-2);
@@ -847,7 +860,7 @@
 }
 
 .ofs-intent-cross.is-blocked {
-  border-left-color: var(--ofs-error);
+  box-shadow: inset 2px 0 0 var(--ofs-error);
   background: var(--ofs-error-soft);
   color: var(--ofs-ink);
 }

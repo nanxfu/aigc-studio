@@ -1012,7 +1012,7 @@ export function WorkshopParams(props) {
           disabled={disabled || !canApply}
           onClick={onVectorize}
         >
-          <Icon name="sparkles" size={14} />
+          <Icon name="vector" size={14} />
           {busy === 'vectorize' ? t('studio.workshop.vectorizeBusy') : t('studio.workshop.vectorizeRun')}
         </button>
       </div>,

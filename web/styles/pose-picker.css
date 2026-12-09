@@ -157,6 +157,25 @@
 [data-theme="dark"] .ofs-pose-detail-stage img {
   filter: brightness(0.95) contrast(1.02);
 }
+
+/* 跟随系统深色时与 data-theme="dark" 同源：缄默的白底缩略图换成浅灰，
+   避免整块画布在深色界面里像一张没关灯的白纸。 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ofs-root .ofs-pose-tile-thumb,
+  :root:not([data-theme="light"]) .ofs-root .ofs-pose-card-thumb,
+  :root:not([data-theme="light"]) .ofs-root .ofs-pose-variant-thumb,
+  :root:not([data-theme="light"]) .ofs-root .ofs-pose-detail-stage {
+    background: #e8e8ec;
+  }
+  :root:not([data-theme="light"]) .ofs-root .ofs-pose-tile-thumb img,
+  :root:not([data-theme="light"]) .ofs-root .ofs-pose-card-thumb img,
+  :root:not([data-theme="light"]) .ofs-root .ofs-pose-detail-stage img {
+    filter: brightness(0.95) contrast(1.02);
+  }
+  :root:not([data-theme="light"]) .ofs-root .ofs-pose-section .ofs-control-preview-frame.is-light {
+    background: #1c1c1f;
+  }
+}
 .ofs-pose-tile:hover:not(:disabled) .ofs-pose-tile-thumb img {
   transform: scale(1.035);
 }

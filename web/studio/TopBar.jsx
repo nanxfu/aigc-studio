@@ -6,12 +6,13 @@ import { PROVIDER_IDS } from '../../shared/contract.js'
 import { localGpuModelKeyOf } from '../../shared/local-gpu-ui.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { useLocalLoraDownload } from '../hooks/useLocalLoraDownload.ts'
+import { useNow } from '../hooks/useNow.js'
 
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
 import { usePresence } from './hooks/usePresence.js'
 import { fetchWorkspace, switchWorkspace } from '../api/resources.js'
-import { formatText } from '../logic/format.js'
-import { computeStatusOf, deviceShortOf, idleShutdownOf, providerLabelOf } from '../logic/status.js'
+import { formatDuration, formatText } from '../logic/format.js'
+import { computeStatusOf, deviceShortOf, idleShutdownOf, meteredSessionOf, providerLabelOf } from '../logic/status.js'
 import { presetProviderRestrictionOf, variantSelectPatch } from '../logic/preset.js'
 import { normalizeWorkspaceView, workspaceLabelOf, workspaceViewOf } from '../logic/workspace.js'
 import { desktop } from '../runtime.js'
@@ -105,11 +106,18 @@ export function TopBar(props) {
     : `${status.label}${workerDevice}`
   // 空闲倒计时只认宿主快照里的真实读数：胶囊上的休眠预警与弹层共用同一份派生。
   const idleShutdown = idleShutdownOf(session)
+  // 计费读数需要秒级刷新；只在按量实例运行时开钟，其它来源不产生定时器。
+  const now = useNow(Boolean(effectiveSession && ['vast', 'salad'].includes(String(effectiveSession.state)) && effectiveSession.hourlyCost))
   const idleRatio = idleShutdown && idleShutdown.totalMinutes > 0
     ? Math.min(1, Math.max(0, idleShutdown.idleMinutes / idleShutdown.totalMinutes))
     : null
   const idleTone = idleRatio !== null ? (idleRatio >= 0.9 ? 'error' : idleRatio >= 0.7 ? 'warn' : 'normal') : 'normal'
   const idleApproaching = Boolean(status.ready && idleRatio !== null && idleRatio >= 0.7)
+  // 按量计费实例运行中：胶囊常驻费率与已运行时长（等宽灰阶），空闲预警时整体转橙。
+  const metered = meteredSessionOf(effectiveSession, now)
+  const meteredText = metered
+    ? `· $${metered.hourlyCost.toFixed(2)}/h · ${formatDuration(t, metered.elapsedMs)}`
+    : ''
   const hasProviderBadge = computeSessionProviderId === 'kaggle' || computeSessionProviderId === 'colab' || isWorker || computeSessionProviderId === 'cloud-api'
   const cloudInventory = compute?.cloudInventory || null
   const cloudBillingCount = Number(cloudInventory?.activeCount) || 0
@@ -525,6 +533,17 @@ export function TopBar(props) {
                     : computeSourceLabel}
                 </span>
               </span>
+              {meteredText ? (
+                <span
+                  className={`ofs-compute-metered${idleApproaching ? ' is-warn' : ''}`}
+                  title={formatText(t('studio.compute.meteredTitle'), {
+                    provider: providerLabelOf(t, metered.provider),
+                    rate: `$${metered.hourlyCost.toFixed(2)}`,
+                  })}
+                >
+                  {meteredText}
+                </span>
+              ) : null}
               {cloudBillingCount > 0 ? (
                 <span
                   className={`ofs-compute-billing-alert${cloudBillingDesynced ? ' is-error' : ''}`}

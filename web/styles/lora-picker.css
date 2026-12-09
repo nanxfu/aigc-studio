@@ -418,15 +418,15 @@
 }
 
 .ofs-lora-status-pill.is-ready .ofs-lora-status-dot {
-  background: #4cc38a;
+  background: var(--ofs-ok);
 }
 
 .ofs-lora-status-pill.is-pending .ofs-lora-status-dot {
-  background: #f28b6e;
+  background: var(--ofs-warn);
 }
 
 .ofs-lora-status-pill.is-invalid .ofs-lora-status-dot {
-  background: #c04444;
+  background: var(--ofs-error);
 }
 
 .ofs-lora-visual-body {
@@ -1028,11 +1028,11 @@
 }
 
 .ofs-lora-hero-status.is-ok .ofs-lora-status-dot {
-  background: #4cc38a;
+  background: var(--ofs-ok);
 }
 
 .ofs-lora-hero-status.is-warn .ofs-lora-status-dot {
-  background: #f28b6e;
+  background: var(--ofs-warn);
 }
 
 .ofs-lora-hero-lock {

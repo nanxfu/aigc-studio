@@ -1887,6 +1887,41 @@
   transition: opacity 140ms ease;
 }
 
+/* 精选态没有右侧硬件明细：列表独占整行，三张卡等宽成一行。 */
+.ofs-vast-preflight-split:not(:has(.ofs-vast-preflight-inspector)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ofs-vast-preflight-list.is-curated {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
+  align-items: stretch;
+}
+
+.ofs-vast-preflight-showall {
+  grid-column: 1 / -1;
+  justify-self: start;
+  appearance: none;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ofs-vast-preflight-showall:hover {
+  color: var(--ofs-ink);
+}
+
+.ofs-vast-preflight-showall:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: var(--ofs-focus-ring);
+}
+
 .ofs-vast-preflight-split.is-refreshing {
   opacity: 0.58;
   pointer-events: none;

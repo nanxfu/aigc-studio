@@ -140,7 +140,7 @@
   height: 38px;
   padding: 0 18px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--ofs-r-md);
   background: transparent;
   color: var(--ofs-ink);
   font-size: 13px;
@@ -221,7 +221,7 @@
   width: 34px;
   height: 34px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--ofs-r-sm);
   background: transparent;
   color: var(--ofs-ink-2);
   cursor: pointer;
