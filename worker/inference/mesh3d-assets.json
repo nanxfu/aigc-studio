@@ -7,6 +7,27 @@
   "license": "Tencent Hunyuan Non-Commercial",
   "steps": 5,
   "config": "hunyuan3d-dit-v2-mini-turbo/config.yaml",
+  "flashVdm": {
+    "_note": "FlashVDM 解码器走独立 turbo VAE（406 MB）。上游 from_pretrained 会去 HF 拉未固定的权重，这里改为按固定 revision + 逐文件 SHA-256 本地装配。",
+    "revision": "f90a0f7df7d5e6f71109cf333f6a95a0ae3194a6",
+    "subfolder": "hunyuan3d-vae-v2-mini-turbo",
+    "weight": "hunyuan3d-vae-v2-mini-turbo/model.fp16.safetensors",
+    "config": "hunyuan3d-vae-v2-mini-turbo/config.yaml",
+    "mcAlgo": "dmc",
+    "topkMode": "merge",
+    "files": [
+      {
+        "path": "hunyuan3d-vae-v2-mini-turbo/config.yaml",
+        "bytes": 335,
+        "sha256": "75315e176c36b290b317f187a46adc08f01a7193836f8e77767eec76e868d2ab"
+      },
+      {
+        "path": "hunyuan3d-vae-v2-mini-turbo/model.fp16.safetensors",
+        "bytes": 407410402,
+        "sha256": "5dcaca67a8da9e7079fb7b55714a572d0651ac95983bb43099913feaf6738f94"
+      }
+    ]
+  },
   "files": [
     {
       "path": "hunyuan3d-dit-v2-mini-turbo/config.yaml",

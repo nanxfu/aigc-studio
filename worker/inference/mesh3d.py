@@ -49,6 +49,52 @@ def prepare_assets(*, download=None) -> Path:
     return paths[spec["config"]]
 
 
+def load_flashvdm_vae(*, download=None):
+    """为 FlashVDM 解码器装配 turbo VAE（固定 revision + 单文件 SHA-256）。
+
+    为什么不用上游 `pipeline.enable_flashvdm()`：它会用 `ShapeVAE.from_pretrained`
+    按 HF 仓库名现拉 `hunyuan3d-vae-v2-mini-turbo`，绕开了本仓库「只拉固定 revision、
+    逐文件校验」的资产规则，而且会在推理中途联网。这里只装配 VAE 本体，
+    解码器替换交给 `enable_flashvdm_decoder()`，语义与上游一致。
+    """
+    import torch
+    import yaml
+    from safetensors.torch import load_file
+    from hy3dgen.shapegen.pipelines import instantiate_from_config
+
+    spec = asset_manifest()
+    turbo = spec.get("flashVdm") if isinstance(spec, dict) else None
+    if not isinstance(turbo, dict) or not turbo.get("files"):
+        raise LoadError("Hunyuan3D 资产清单没有登记 FlashVDM turbo VAE")
+    if download is None:
+        from huggingface_hub import hf_hub_download
+        download = hf_hub_download
+    from worker.inference.game_ops import _runtime_cache_root
+    revision = str(turbo.get("revision") or "").strip()
+    if len(revision) != 40:
+        raise LoadError("FlashVDM turbo VAE 必须固定 revision")
+    root = _runtime_cache_root("mesh3d-models").resolve()
+    target = root / revision
+    prune_cache(root, keep=target, incoming=sum(entry.get("bytes", 4096) for entry in turbo["files"]))
+    target.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for entry in turbo["files"]:
+        path = Path(download(repo_id=spec["repo"], revision=revision, filename=entry["path"], local_dir=str(target)))
+        verified_file(path, entry["sha256"])
+        paths[entry["path"]] = path
+    config_path = paths.get(str(turbo.get("config") or ""))
+    weight_path = paths.get(str(turbo.get("weight") or ""))
+    if config_path is None or weight_path is None:
+        raise LoadError("FlashVDM turbo VAE 的 config / weight 不在资产清单里")
+    config = yaml.safe_load(config_path.read_text())
+    vae = instantiate_from_config(config)
+    state = load_file(str(weight_path), device="cpu")
+    # 与上游一致：turbo VAE 的 checkpoint 是纯 decoder 权重，ctor 里未使用的 encoder 不参与加载。
+    vae.load_state_dict(state, strict=False)
+    vae = vae.to(device="cuda", dtype=torch.float16)
+    return vae, turbo
+
+
 def prune_cache(root: Path, *, keep: Path, incoming: int, limit=None) -> None:
     """Only this runner's revision directories participate in the 30 GiB LRU."""
     import re
@@ -506,6 +552,7 @@ def run_mesh3d_pbr(
     model_id: str = "hunyuan3d-2.1",
     target_faces: int = 40000,
     texture: bool = True,
+    seed: int = 0,
     report_step=None,
     max_bytes: int = 48 * 1024 * 1024,
 ) -> dict:
@@ -557,7 +604,7 @@ def run_mesh3d_pbr(
             meshes = shape_pipe(
                 image=image,
                 num_inference_steps=shape_steps,
-                generator=torch.Generator(device="cuda").manual_seed(0),
+                generator=torch.Generator(device="cuda").manual_seed(int(seed) & 0x7FFFFFFF),
                 octree_resolution=256,
                 num_chunks=8000,
                 callback=shape_progress,
@@ -622,11 +669,24 @@ def run_mesh3d_pbr(
             _clear_cuda_memory()
 
 
-def run_mesh3d(image, *, model_id="hunyuan3d-2mini", target_faces=40000, texture=False, report_step=None) -> dict:
+def run_mesh3d(
+    image,
+    *,
+    model_id="hunyuan3d-2mini",
+    target_faces=40000,
+    texture=False,
+    seed=0,
+    resolution=512,
+    flash_vdm=True,
+    report_step=None,
+) -> dict:
     validate_source(image)
     if model_id == "trellis2-4b":
         from worker.inference.trellis2 import run_trellis2
-        return run_trellis2(image, target_faces=target_faces, texture=texture, report_step=report_step)
+        return run_trellis2(
+            image, target_faces=target_faces, texture=texture,
+            seed=seed, resolution=resolution, report_step=report_step,
+        )
     if model_id != "hunyuan3d-2mini":
         spec = asset_manifest()
         pbr_models = spec.get("pbrModels") if isinstance(spec, dict) else {}
@@ -636,11 +696,15 @@ def run_mesh3d(image, *, model_id="hunyuan3d-2mini", target_faces=40000, texture
                 model_id=model_id,
                 target_faces=target_faces,
                 texture=bool(texture),
+                seed=seed,
                 report_step=report_step,
             )
         raise RequestError(f"不支持的 3D 模型：{model_id}")
     if texture:
         raise RequestError("Hunyuan3D-2mini 只支持几何白模（texture=false），带贴图请选择 Hunyuan3D-2.1")
+    # 2mini 是单一 512 档；显式传入其它档位说明调用方拼错了请求，不应静默降级。
+    if int(resolution or 512) != 512:
+        raise RequestError("Hunyuan3D-2mini 只支持 512 分辨率档；1024 请选择 TRELLIS.2")
     import torch
     if not torch.cuda.is_available():
         raise LoadError("转 3D 模型需要云端 NVIDIA GPU，请连接支持 3D 的 Worker")
@@ -655,19 +719,122 @@ def run_mesh3d(image, *, model_id="hunyuan3d-2mini", target_faces=40000, texture
     torch.cuda.reset_peak_memory_stats()
     try:
         pipe = load_shape_pipeline(config, device='cuda', dtype=torch.float16)
+        decoder = "mc"
+        accel = {"flashVdm": False}
+        if flash_vdm:
+            # FlashVDM：先用固定 revision 的 turbo VAE 替换解码器，再让 pipeline 走它的
+            # 稀疏体素解码 + dmc 抽面。装配失败只降级到标准解码，不让整次抽卡失败。
+            try:
+                turbo_vae, turbo_spec = load_flashvdm_vae()
+                pipe.vae = turbo_vae
+                decoder = str(turbo_spec.get("mcAlgo") or "dmc")
+                pipe.enable_flashvdm(
+                    topk_mode=str(turbo_spec.get("topkMode") or "merge"),
+                    mc_algo=decoder,
+                )
+                accel = {"flashVdm": True}
+            except Exception as exc:  # noqa: BLE001 - 加速失败回退标准解码
+                # 回退只影响速度与拓扑质量，不影响产物合法性；把原因写进结果供界面展示。
+                accel = {"flashVdm": False, "flashVdmWarning": f"{type(exc).__name__}: {exc}"[:200]}
         load_seconds = time.monotonic() - started
         def progress(index, _timestep, _outputs):
             if report_step:
                 report_step(index + 1, spec["steps"])
         meshes = pipe(image=image, num_inference_steps=spec["steps"], guidance_scale=0.0,
-                      generator=torch.Generator(device="cuda").manual_seed(0),
-                      octree_resolution=256, num_chunks=8000, mc_algo="mc",
+                      generator=torch.Generator(device="cuda").manual_seed(int(seed) & 0x7FFFFFFF),
+                      octree_resolution=256, num_chunks=8000, mc_algo=decoder,
                       callback=progress, callback_steps=1, enable_pbar=False)
         result = export_geometry(meshes[0] if meshes else None, target_faces=target_faces,
                                  max_bytes=30 * 1024 * 1024)
-        result.update(seconds=round(time.monotonic() - started, 3), load_seconds=round(load_seconds, 3))
+        result.update(seconds=round(time.monotonic() - started, 3), load_seconds=round(load_seconds, 3), **accel)
         return result
     finally:
         pipe = None
         gc.collect()
         torch.cuda.empty_cache()
+
+
+def run_mesh3d_paint(
+    mesh_bytes: bytes,
+    image,
+    *,
+    model_id: str = "hunyuan3d-2.1",
+    target_faces: int = 40000,
+    max_bytes: int = 48 * 1024 * 1024,
+    report_step=None,
+) -> dict:
+    """只为已有网格烘焙 PBR 贴图（两段式工作流的第二段）。
+
+    只加载 Paint 段：Geometry 段在「先形后色」流程里已经跑过，重跑一遍只是
+    白白多花一次显存与时间。源图只提供多视角参考色，不参与几何约束。
+    """
+    import tempfile
+
+    validate_source(image)
+    if not mesh_bytes:
+        raise RequestError("贴图需要已生成的 .glb 网格")
+    spec = pbr_model_spec(model_id)
+    import torch
+    if not torch.cuda.is_available():
+        raise LoadError("3D 贴图烘焙需要云端 NVIDIA GPU，请连接 3d-devel Worker")
+    min_free_gb = int(spec.get("minPaintFreeVramGb") or 10)
+    free, _total = torch.cuda.mem_get_info()
+    if free < min_free_gb * 1024**3:
+        raise LoadError(
+            f"3D 贴图烘焙至少需要 {min_free_gb} GiB 空闲显存（当前约 {free / 1024**3:.1f} GiB），请使用 24GB+ GPU 容器"
+        )
+    required_ops = spec.get("requiresOps") or [str(spec.get("requiresOp") or "custom_rasterizer")]
+    if not has_pbr_ops(required_ops):
+        raise LoadError(
+            "当前容器缺少预编译 3D CUDA/C++ 扩展（" + " / ".join(required_ops) + "），请切换到 aigc-worker-3d:devel 镜像"
+        )
+    source_root = prepare_pbr_runtime(model_id)
+    assets = prepare_pbr_assets(model_id)
+    paint_steps = int(spec.get("paintViews") or 6)
+
+    started = time.monotonic()
+    torch.cuda.reset_peak_memory_stats()
+    paint_pipe = None
+    with tempfile.TemporaryDirectory(prefix="aigc-mesh3d-paint-") as work_dir:
+        work = Path(work_dir)
+        scene_path = work / "scene.glb"
+        scene_path.write_bytes(mesh_bytes)
+        source_png = work / "source.png"
+        image.save(source_png, format="PNG")
+        textured_obj = work / "textured.obj"
+        try:
+            if report_step:
+                report_step(0, paint_steps)
+            paint_pipe = load_pbr_paint_pipeline(
+                assets["root"],
+                source_root,
+                device="cuda",
+                dtype=torch.float16,
+                views=paint_steps,
+                resolution=int(spec.get("paintResolution") or 512),
+                low_vram_mode=bool(spec.get("lowVramMode", True)),
+            )
+            load_seconds = time.monotonic() - started
+            if report_step:
+                report_step(1, paint_steps)
+            out_result = paint_pipe(
+                mesh_path=str(scene_path),
+                image_path=str(source_png),
+                output_mesh_path=str(textured_obj),
+                use_remesh=False,
+                save_glb=False,
+            )
+            if report_step:
+                report_step(paint_steps, paint_steps)
+            if isinstance(out_result, (str, Path)):
+                result = pack_pbr_obj_to_glb(Path(out_result), target_faces=target_faces, max_bytes=max_bytes)
+            else:
+                result = export_geometry(out_result, target_faces=target_faces, max_bytes=max_bytes, has_texture=True)
+            result.update(
+                seconds=round(time.monotonic() - started, 3),
+                load_seconds=round(load_seconds, 3),
+            )
+            return result
+        finally:
+            paint_pipe = None
+            _clear_cuda_memory()

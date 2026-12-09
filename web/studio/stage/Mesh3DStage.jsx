@@ -6,6 +6,9 @@
  *  - 未选源图：支持直接拖入本地文件或作品条缩略图，并提供一键选用最近作品的入口；
  *  - 已选源图：居中铺在透明棋盘格光桌上，即时呈现 Alpha 就绪度、尺寸与「源图 → 去背 → 3D 重建」流水线；
  *  - 生成中：保留源图并叠加克制的灰阶扫描反馈与实时阶段读数。
+ *
+ * 去背是左栏的显式动作（见 `Mesh3DForm`），舞台只呈现结果与状态；
+ * 这里不再重复一遍「提交时会自动去背」的盲跑承诺。
  */
 
 import React from 'react'
@@ -14,16 +17,16 @@ import { MESH3D } from '../../../shared/contract.js'
 import {
   mesh3dAlphaStateOf,
   mesh3dModelOf,
-  normalizeMesh3dFaces,
   normalizeMesh3dModel,
+  normalizeMesh3dResolution,
 } from '../../logic/mesh3dForm.js'
 import { referenceListOf } from '../../logic/reference.js'
+import { useFormStore } from '../../stores/useFormStore.ts'
 import { jobProgressText } from '../../logic/status.js'
 import { filesOf, hasFilePayload, hasWorkDragPayload, workDragPathOf } from '../drag.js'
 import { Icon } from '../icons.jsx'
+import { WorkPickerModal } from '../WorkPickerModal.tsx'
 import '../../styles/mesh3d.css'
-
-const RECENT_LIMIT = 5
 
 function cloudProviderNameOf(t, compute) {
   const active = compute?.session?.provider
@@ -38,7 +41,7 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
   const source = references[0] || null
   const modelId = normalizeMesh3dModel(form?.form?.mesh3dModel)
   const selectedModel = React.useMemo(() => mesh3dModelOf(modelId), [modelId])
-  const faces = normalizeMesh3dFaces(form?.form?.mesh3dFaces)
+  const resolution = normalizeMesh3dResolution(form?.form?.mesh3dResolution, selectedModel)
   const autoCutout = form?.form?.mesh3dAutoCutout !== false
   const queued = Boolean(actions?.mesh3dJobId)
   const activeJob = compute?.activeJob && compute.activeJob.mediaType === 'mesh3d'
@@ -46,9 +49,16 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
     : null
 
   const [dragging, setDragging] = React.useState(false)
+  const [picking, setPicking] = React.useState(false)
   const [sourceInfo, setSourceInfo] = React.useState(null)
+  const storedCutoutPreview = useFormStore((state) => state.mesh3dCutoutPreview)
+  const cutoutPreview =
+    storedCutoutPreview && source?.path && storedCutoutPreview.sourcePath === source.path
+      ? storedCutoutPreview
+      : null
   const dragDepthRef = React.useRef(0)
   const inputRef = React.useRef(null)
+  const pickTriggerRef = React.useRef(null)
 
   React.useEffect(() => {
     let cancelled = false
@@ -80,20 +90,6 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
     img.src = source.url
     return () => { cancelled = true }
   }, [source?.url])
-
-  const recentWorks = React.useMemo(() => {
-    const list = Array.isArray(library?.gallery) ? library.gallery : []
-    return list
-      .filter(
-        (entry) =>
-          entry &&
-          entry.image &&
-          entry.image.path &&
-          entry.image.mediaType !== 'video' &&
-          entry.image.mediaType !== 'mesh3d',
-      )
-      .slice(0, RECENT_LIMIT)
-  }, [library?.gallery])
 
   const currentStageWork =
     library?.workspaceMode === 'work' &&
@@ -156,12 +152,20 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
     }
   }
 
-  const longEdge = sourceInfo ? Math.max(sourceInfo.width, sourceInfo.height) : 0
-  const tooSmall = Boolean(sourceInfo && longEdge < MESH3D.minInputEdge)
-  const alphaEmpty = Boolean(sourceInfo && !sourceInfo.alpha.visible)
-  const alphaReady = Boolean(sourceInfo && sourceInfo.alpha.ok)
-  const needsCutout = Boolean(sourceInfo && sourceInfo.alpha.visible && !sourceInfo.alpha.ok && autoCutout)
-  const alphaBlocked = Boolean(sourceInfo && sourceInfo.alpha.visible && !sourceInfo.alpha.ok && !autoCutout)
+  const effectiveDims = cutoutPreview?.summary || sourceInfo
+  const effectiveAlpha = cutoutPreview?.summary
+    ? {
+        transparent: Boolean(cutoutPreview.summary.transparent),
+        visible: Boolean(cutoutPreview.summary.visible),
+        ok: Boolean(cutoutPreview.summary.ok),
+      }
+    : sourceInfo?.alpha || null
+  const longEdge = effectiveDims ? Math.max(effectiveDims.width, effectiveDims.height) : 0
+  const tooSmall = Boolean(effectiveDims && longEdge < MESH3D.minInputEdge)
+  const alphaEmpty = Boolean(effectiveAlpha && !effectiveAlpha.visible)
+  const alphaReady = Boolean(effectiveAlpha && effectiveAlpha.ok)
+  const needsCutout = Boolean(effectiveAlpha && effectiveAlpha.visible && !effectiveAlpha.ok)
+  const alphaBlocked = Boolean(effectiveAlpha && effectiveAlpha.visible && !effectiveAlpha.ok && !autoCutout)
 
   let readinessTone = 'idle'
   let readinessLabel = t('studio.mesh3d.stageWaitingSource')
@@ -179,10 +183,12 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
       readinessLabel = t('studio.mesh3d.stageAlphaEmptyShort')
     } else if (alphaReady) {
       readinessTone = 'ok'
-      readinessLabel = t('studio.mesh3d.stageAlphaReadyShort')
+      readinessLabel = cutoutPreview
+        ? t('studio.mesh3d.cutoutReady')
+        : t('studio.mesh3d.stageAlphaReadyShort')
     } else if (needsCutout) {
       readinessTone = 'neutral'
-      readinessLabel = t('studio.mesh3d.stageWillCutoutShort')
+      readinessLabel = t('studio.mesh3d.stageCutoutPendingShort')
     } else if (alphaBlocked) {
       readinessTone = 'warn'
       readinessLabel = t('studio.mesh3d.stageNeedAlphaShort')
@@ -229,7 +235,7 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
         <span className="ofs-mesh3d-hud-spec">
           {selectedModel.texture ? t('studio.mesh3d.badgePbr') : t('studio.mesh3d.badgeGeometry')}
           {' · '}
-          {faces.toLocaleString()} {t('studio.mesh3d.triangles')}
+          {resolution} {t('studio.mesh3d.resolutionUnit')}
           {' · '}
           {providerName}
         </span>
@@ -241,7 +247,7 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
           <div className="ofs-mesh3d-stage-preview">
             <div className={`ofs-mesh3d-stage-plate${alphaReady ? ' is-alpha' : ''}`}>
               <img
-                src={source.url}
+                src={cutoutPreview?.dataUrl || source.url}
                 alt={source.name || source.path}
                 className="ofs-mesh3d-stage-img"
                 draggable={false}
@@ -253,9 +259,9 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
                 <span className="ofs-mesh3d-status-dot" aria-hidden="true" />
                 {readinessLabel}
               </span>
-              {sourceInfo ? (
+              {effectiveDims ? (
                 <span className="ofs-mesh3d-dim-tag">
-                  {sourceInfo.width} × {sourceInfo.height}
+                  {effectiveDims.width} × {effectiveDims.height}
                 </span>
               ) : null}
               {!queued ? (
@@ -295,6 +301,16 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
                 <Icon name="plus" size={14} />
                 {t('studio.import.choose')}
               </button>
+              <button
+                ref={pickTriggerRef}
+                type="button"
+                className="ofs-btn is-quiet"
+                aria-haspopup="dialog"
+                onClick={() => setPicking(true)}
+              >
+                <Icon name="images" size={14} />
+                {t('studio.reference.pickWork')}
+              </button>
               {currentStageWork ? (
                 <button
                   type="button"
@@ -307,26 +323,26 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
               ) : null}
             </div>
 
-            {recentWorks.length > 0 ? (
-              <div className="ofs-mesh3d-stage-recent">
-                <span className="ofs-mesh3d-stage-recent-label">
-                  {t('studio.mesh3d.recentWorks')}
-                </span>
-                <div className="ofs-mesh3d-stage-recent-row">
-                  {recentWorks.map((entry) => (
-                    <button
-                      type="button"
-                      key={entry.image.path}
-                      className="ofs-mesh3d-recent-thumb"
-                      title={entry.item?.prompt || entry.image.path}
-                      onClick={() => actions?.setMesh3dSource?.(entry)}
-                    >
-                      <img src={entry.image.url} alt="" loading="lazy" draggable={false} />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
+            <WorkPickerModal
+              t={t}
+              open={picking}
+              onClose={() => setPicking(false)}
+              works={Array.isArray(library?.gallery) ? library.gallery : []}
+              favorites={Array.isArray(library?.favorites) ? library.favorites : []}
+              collections={Array.isArray(library?.collections) ? library.collections : []}
+              hasMore={Boolean(library?.hasMore)}
+              loadingMore={Boolean(library?.loadingMore)}
+              onLoadMore={typeof library?.loadMore === 'function' ? library.loadMore : undefined}
+              mode="single"
+              maxSelect={1}
+              selectedPaths={source ? [source.path] : []}
+              title={t('studio.workPicker.titleMesh3d')}
+              returnFocusRef={pickTriggerRef}
+              onSelect={(entries) => {
+                const entry = entries[0]
+                if (entry) actions?.setMesh3dSource?.(entry)
+              }}
+            />
           </div>
         )}
       </div>
@@ -354,7 +370,7 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
               {alphaReady
                 ? t('studio.mesh3d.stepCutoutReused')
                 : autoCutout
-                  ? t('studio.mesh3d.stepCutoutAuto')
+                  ? t('studio.mesh3d.stepCutoutPreflight')
                   : t('studio.mesh3d.stepCutoutManual')}
             </span>
           </div>
@@ -366,7 +382,7 @@ export function Mesh3DStage({ t, ui, form, actions, library, compute }) {
             <span>
               {queued
                 ? t('studio.mesh3d.generating')
-                : `${selectedModel.texture ? t('studio.mesh3d.badgePbr') : t('studio.mesh3d.badgeGeometry')} · ${(faces / 1000).toFixed(0)}k`}
+                : `${selectedModel.texture ? t('studio.mesh3d.badgePbr') : t('studio.mesh3d.badgeGeometry')} · ${resolution}`}
             </span>
           </div>
         </li>

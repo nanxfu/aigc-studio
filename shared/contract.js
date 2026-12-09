@@ -917,10 +917,16 @@ export const MESH3D = {
       license: '非商用',
       licenseKind: 'non-commercial',
       texture: false,
+      // 两段式工作流的第一段：只出几何，PBR 交给 Viewer 的贴图动作或 2.1 直出。
+      stage: 'shape',
+      supportsViews: false,
       requiresProfile: 'runtime',
       minVramGb: 6,
       runtime: 'gpu-worker',
       note: '纯几何白模 · 无需 CUDA 扩展编译',
+      // FlashVDM：turbo VAE 稀疏体素解码，抽白模更快；装配失败自动回退标准解码。
+      flashVdm: true,
+      resolutions: Object.freeze([{ value: 512, minVramGb: 6, minFreeVramGb: 6 }]),
     },
     {
       id: 'hunyuan3d-2.1',
@@ -930,10 +936,13 @@ export const MESH3D = {
       license: '非商用',
       licenseKind: 'non-commercial',
       texture: true,
+      stage: 'shape+paint',
+      supportsViews: false,
       requiresProfile: '3d-devel',
       minVramGb: 24,
       runtime: 'gpu-worker',
       note: '带 Albedo / Roughness / Metallic PBR 贴图 · 需 3d-devel 容器与 24 GB+ 显存',
+      resolutions: Object.freeze([{ value: 512, minVramGb: 24, minFreeVramGb: 18 }]),
     },
     {
       id: 'trellis2-4b',
@@ -943,11 +952,19 @@ export const MESH3D = {
       license: 'MIT；DINOv3 辅助权重另有许可',
       licenseKind: 'mit',
       texture: true,
+      stage: 'shape+paint',
+      supportsViews: false,
       requiresProfile: '3d-devel',
       minVramGb: 24,
       runtime: 'gpu-worker',
       experimental: true,
       note: '原生 PBR · 独立 TRELLIS.2 Worker · RTX 3090 512/2K 实机通过，拓扑需后处理',
+      // 1024 档要多拉两套 1024 流模型（约 5.2 GB）并占用约两倍序列长度；
+      // 24GB 卡在 512 档已接近上限，1024 只在 40GB+ 明确放行，且标为未实机验证。
+      resolutions: Object.freeze([
+        { value: 512, minVramGb: 24, minFreeVramGb: 18 },
+        { value: 1024, minVramGb: 40, minFreeVramGb: 32, experimental: true },
+      ]),
     },
   ]),
   /** 源图边界：与工坊 PBR 同一量级；VAE 分辨率固定，喂超大图只会白等。 */
@@ -956,10 +973,40 @@ export const MESH3D = {
   maxBytes: 8 * 1024 * 1024,
   /** 单个 `.glb` 的体积上限（HTTP 下载护栏之外的第二道）：白模 5–30 MB，PBR 贴图模型通常 15–45 MB。 */
   maxOutputBytes: 48 * 1024 * 1024,
-  /** 目标面数：默认档兼顾细节与预览帧率，越界按钳制语义自动校正。 */
+  /**
+   * 目标面数：默认档兼顾细节与预览帧率，越界按钳制语义自动校正。
+   *
+   * 生成期只用默认值——面数压缩是交付决策，统一收口在 Viewer 的交付面板，
+   * 表单不再暴露第二套面数心智。
+   */
   targetFaces: { min: 4000, max: 200000, default: 40000 },
   /** 默认模型能力（模型级覆盖见 models[].texture）。 */
   texture: false,
+  /** 单次生成只取一个种子；缺省由 Host 掷一个，透传到远端 `torch.Generator`。 */
+  seed: { max: 2147483647 },
+  /** 缺省分辨率档位（模型级可选档见 models[].resolutions）。 */
+  resolution: 512,
+  /**
+   * 源图输入槽的多视图扩展位（Phase 2 预留）。
+   *
+   * `maxViews` 是契约上界；`views` 是允许的槽位名。`supportsViews: false` 的模型收到
+   * 补充视角会在提交期被拒（比静默忽略更诚实），接入 Hunyuan3D-2mv / Pixal3D 时
+   * 只需把对应模型的 `supportsViews` 置真，请求形状不变。
+   */
+  inputs: Object.freeze({ maxViews: 3, views: Object.freeze(['primary', 'back', 'side']) }),
+  /**
+   * 已有网格的贴图动作（Phase 2）：只加载 Paint 段，对白模重烘焙 PBR。
+   *
+   * 权重复用 `pbrModels['hunyuan3d-2.1']` 已锁定的 paint 子目录，不新增下载。
+   */
+  paint: {
+    op: 'mesh3d-paint',
+    model: 'hunyuan3d-2.1',
+    minFreeVramGb: 10,
+    /** 单个 `.glb` 上传上限：与产物上限同值，白模 5–30 MB。 */
+    maxMeshBytes: 48 * 1024 * 1024,
+    timeoutMs: 600_000,
+  },
   /**
    * 游戏引擎交付后处理（Phase 1.3，`POST /api/mesh3d/optimize`）。
    *
@@ -973,7 +1020,19 @@ export const MESH3D = {
     presetFaces: Object.freeze({ mobile: 5_000, standard: 15_000, high: 30_000 }),
     targetFaces: { min: 100, max: 500_000 },
     upAxes: Object.freeze(['y', 'z']),
-    extensions: Object.freeze(['.glb', '.obj', '.gltf']),
+    /**
+     * 交付格式：`.glb` 内嵌贴图、`.obj` 可带同目录 MTL + 贴图、`.stl` 只有几何。
+     * `.gltf` 只作为历史输入兼容，不再作为交付目标（外部 URI 违背单文件交付语义）。
+     */
+    formats: Object.freeze([
+      { id: 'glb', ext: '.glb', texture: true },
+      { id: 'obj', ext: '.obj', texture: true },
+      { id: 'stl', ext: '.stl', texture: false },
+    ]),
+    /** 输入兼容清单（历史作品可能已是 .gltf / .stl）。 */
+    extensions: Object.freeze(['.glb', '.obj', '.gltf', '.stl']),
+    /** PBR 贴图拆包导出：OBJ + MTL + albedo / metallic-roughness / normal 三张图。 */
+    texturePack: { enabled: true },
     // 纯 CPU 处理一份 30K 面模型通常 < 5 s；给 24 万面的高模留出 2 分钟余量。
     timeoutMs: 120_000,
   },
@@ -1081,6 +1140,9 @@ export const REQUEST_TOOLS = Object.freeze([
   'depth',
   'relight',
   'mesh3d',
+  // 已有网格的 PBR 贴图烘焙（Phase 2 两段式工作流第二段）：与 mesh3d 同构，
+  // 只多带一份 GLB 网格；落到同一个 outputs/ 归档与版本树。
+  'mesh3d-paint',
   'video',
 ])
 
@@ -1934,7 +1996,7 @@ export const PROTOCOL = {
     // 不单列；Host 请求里的 tool 见 REQUEST_TOOLS（outpaint 由 Host 展开成 generate；
     // remove-bg / pbr / depth / relight 是工坊的 GPU 后处理算子，mesh3d 是图生 3D，
     // 都走同一个远端 job 协议与结果形状）。
-    requestTools: ['generate', 'upscale', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d', 'video'],
+    requestTools: ['generate', 'upscale', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d', 'mesh3d-paint', 'video'],
     // 原生参考生图（supportsReference）的 job 级载荷形状：Host 以 `referenceImages: [{ image_b64 }]`
     // 下发（数组长度 ≤ limits.referenceImages.maxCount），逐项只认 image_b64——没有 strength /
     // mask 语义，与 `reference`（单图垫图）是两条互斥的请求形状。daemon 侧实现在
@@ -2056,11 +2118,20 @@ export function daemonContract() {
         maxBytes: MESH3D.maxBytes,
         maxOutputBytes: MESH3D.maxOutputBytes,
         targetFaces: MESH3D.targetFaces,
+        seed: MESH3D.seed,
+        resolution: MESH3D.resolution,
+        inputs: MESH3D.inputs,
         texture: MESH3D.texture,
         models: MESH3D.models.map((model) => ({
           id: model.id,
           repo: model.repo,
           texture: model.texture,
+          stage: model.stage,
+          // 快抽白模标记：只有 2mini 走 FlashVDM，其余模型恒为 false，界面据此给卡片加角标。
+          flashVdm: model.flashVdm === true,
+          // 多视图能力：远端据此拒绝带补视图的请求，前端据此决定是否显示两槽。
+          supportsViews: model.supportsViews === true,
+          resolutions: model.resolutions,
         })),
       },
       // 自托管开源视频（tool=video）：Worker 统一视频骨架校验边界。

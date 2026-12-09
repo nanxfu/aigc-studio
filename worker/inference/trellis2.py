@@ -72,7 +72,7 @@ def prepare_assets(*, download=None) -> Path:
     return target
 
 
-def load_pipeline(root: Path):
+def load_pipeline(root: Path, *, resolution: int = 512):
     """Assemble only six 512 models from local files; bypass upstream unpinned fallbacks."""
     from safetensors.torch import load_file
     from trellis2 import models
@@ -81,9 +81,19 @@ def load_pipeline(root: Path):
 
     spec = asset_manifest()
     config = json.loads((root / "main" / "pipeline.json").read_text(encoding="utf-8"))["args"]
+    # 1024 档按分辨率裁剪：只要 512 时绝不加载 1024 的两套流模型（约 5.2 GB 显存与下载量）。
+    resolution = 1024 if int(resolution) == 1024 else 512
+    suffix = "_1024" if resolution == 1024 else "_512"
+    # 上游 `run()` 按 `shape_slat_flow_model_512` / `_1024` 的名字取模型，键名必须带后缀。
+    flow_prefixes = ("shape_slat_flow_model_", "tex_slat_flow_model_")
+    model_paths = {
+        key: value
+        for key, value in spec["modelPaths"].items()
+        if not key.startswith(flow_prefixes) or key.endswith(suffix)
+    }
     loaded = {}
     try:
-        for key, relative in spec["modelPaths"].items():
+        for key, relative in model_paths.items():
             stem = root / relative
             model_config = json.loads(stem.with_suffix(".json").read_text(encoding="utf-8"))
             model = getattr(models, model_config["name"])(**model_config["args"])
@@ -96,8 +106,10 @@ def load_pipeline(root: Path):
             if not hasattr(getattr(encoder.model, "model", None), "layer"):
                 raise LoadError("TRELLIS.2 DINOv3 编码器结构不受支持，请更新 Worker")
             encoder.extract_features = MethodType(extract_dinov3_features, encoder)
+        # 上游按 `{key}_sampler` / `{key}_normalization` 取名，加载时每一段都是单套模型，
+        # 因此只保留与分辨率无关的 sampler 与 normalization 块。
         kwargs = {"models": loaded, "image_cond_model": encoder, "rembg_model": None,
-                  "low_vram": True, "default_pipeline_type": "512"}
+                  "low_vram": True, "default_pipeline_type": str(resolution)}
         for key in ("sparse_structure", "shape_slat", "tex_slat"):
             sampler = config[f"{key}_sampler"]
             kwargs[f"{key}_sampler"] = getattr(samplers, sampler["name"])(**sampler["args"])
@@ -170,7 +182,16 @@ def export_mesh(mesh, *, target_faces: int, texture: bool, texture_size: int, ma
     return export_geometry(output, target_faces=target_faces, max_bytes=max_bytes, has_texture=texture)
 
 
-def run_trellis2(image, *, target_faces=40000, texture=True, report_step=None, max_bytes=48 * 1024 * 1024) -> dict:
+def run_trellis2(
+    image,
+    *,
+    target_faces=40000,
+    texture=True,
+    seed=0,
+    resolution=512,
+    report_step=None,
+    max_bytes=48 * 1024 * 1024,
+) -> dict:
     from worker.inference.mesh3d import validate_source
     validate_source(image)
     if not runtime_available():
@@ -184,6 +205,12 @@ def run_trellis2(image, *, target_faces=40000, texture=True, report_step=None, m
         alpha.close()
     import torch
     spec = asset_manifest()
+    resolution = 1024 if int(resolution) == 1024 else 512
+    if resolution == 1024:
+        # 1024 档尚未在 3090 实机验证：只在 40GB+ 设备放行，避免把 OOM 当成模型失败。
+        _free, capacity = torch.cuda.mem_get_info()
+        if capacity < 40 * 1024**3:
+            raise LoadError("TRELLIS.2 1024 档需要 40GB+ 显存；24GB 卡请使用 512 档")
     if not torch.cuda.is_available():
         raise LoadError("TRELLIS.2 需要云端 NVIDIA CUDA GPU")
     free, capacity = torch.cuda.mem_get_info()
@@ -199,21 +226,30 @@ def run_trellis2(image, *, target_faces=40000, texture=True, report_step=None, m
     meshes = None
     torch.cuda.reset_peak_memory_stats()
     try:
-        pipe = load_pipeline(root)
+        pipe = load_pipeline(root, resolution=resolution)
         pipe.cuda()  # low_vram moves individual models only while their stage is active.
         load_seconds = time.monotonic() - started
         track_sampler_progress(pipe, report_step, spec["steps"])
         if report_step:
             report_step(1, total_steps)
-        meshes = pipe.run(image, num_samples=1, seed=0, preprocess_image=True,
-                          pipeline_type="512", max_num_tokens=spec["maxNumTokens"])
+        # 上游 `run()` 内部就是 `torch.manual_seed(seed)`；1024 档 token 数按分辨率放大，
+        # 否则 1024 只是把模型换大、序列仍按 512 截断，白花显存。
+        max_tokens = int(spec["maxNumTokens"]) * (4 if resolution == 1024 else 1)
+        meshes = pipe.run(
+            image, num_samples=1, seed=int(seed) & 0x7FFFFFFF, preprocess_image=True,
+            pipeline_type=str(resolution), max_num_tokens=max_tokens,
+        )
         if not meshes or len(meshes[0].faces) == 0:
             raise LoadError("TRELLIS.2 没有生成有效网格，请换一张轮廓清晰的单物体图片")
         result = export_mesh(meshes[0], target_faces=target_faces, texture=bool(texture),
                              texture_size=spec["textureSize"], max_bytes=max_bytes)
         if report_step:
             report_step(total_steps, total_steps)
-        result.update(seconds=round(time.monotonic() - started, 3), load_seconds=round(load_seconds, 3))
+        result.update(
+            seconds=round(time.monotonic() - started, 3),
+            load_seconds=round(load_seconds, 3),
+            resolution=resolution,
+        )
         return result
     finally:
         meshes = None

@@ -10,7 +10,7 @@
  */
 
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { LIMITS, MESH3D, PROVIDER_IDS, UPSCALE, WORKSHOP } from '../shared/contract.js'
 import { normalizeWorkshopPerceptionTag } from '../shared/workshop-scenes.js'
@@ -289,6 +289,10 @@ async function preflightMeshResults(results) {
   const list = Array.isArray(results) ? results : []
   for (const [index, result] of list.entries()) {
     if (result?.mediaType !== 'mesh3d') continue
+    const ext = typeof result.ext === 'string' ? result.ext.toLowerCase() : 'glb'
+    if (!['glb', 'obj', 'stl'].includes(ext)) {
+      throw Object.assign(new Error(`3D 产物扩展名不受支持：${ext}`), { code: 'mesh3d_invalid' })
+    }
     let buffer = null
     if (typeof result.tempPath === 'string' && result.tempPath) {
       buffer = await readFile(result.tempPath).catch(() => null)
@@ -299,6 +303,13 @@ async function preflightMeshResults(results) {
     }
     if (!buffer || buffer.length === 0) {
       throw Object.assign(new Error('3D 产物为空：远端没有返回 .glb 字节'), { code: 'mesh3d_invalid' })
+    }
+    if (ext !== 'glb') {
+      // OBJ / STL 没有可校验的容器头：字节与统计由纯 CPU 后处理报告给出，
+      // 这里只确认产物非空，不谎称解析过 GLB。
+      const stats = result.meshStats && typeof result.meshStats === 'object' ? result.meshStats : null
+      found.set(index, { buffer, stats: stats ? { ...stats, bytes: buffer.length } : null })
+      continue
     }
     const inspected = inspectGlb(buffer, { maxBytes: MESH3D.maxOutputBytes })
     if (!inspected.ok) {
@@ -354,10 +365,15 @@ function normalizeMeshStats(raw) {
 function normalizeMeshInfo(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const faces = Number(raw.targetFaces)
+  const resolution = Number(raw.resolution)
+  const seed = Number(raw.seed)
   return {
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : null,
     targetFaces: Number.isFinite(faces) && faces > 0 ? Math.round(faces) : null,
     texture: raw.texture === true,
+    // 分辨率档位与随机种子：旧产物没有这两个字段时为 null（界面按「未知」显示）。
+    resolution: Number.isFinite(resolution) && resolution > 0 ? Math.round(resolution) : null,
+    seed: Number.isInteger(seed) && seed >= 0 ? seed : null,
   }
 }
 
@@ -378,6 +394,7 @@ function normalizeMeshOptimizeInfo(raw) {
     const number = Number(value)
     return Number.isFinite(number) && number >= 0 ? Math.round(number) : null
   }
+  const format = raw.outputFormat === 'obj' || raw.outputFormat === 'stl' ? raw.outputFormat : 'glb'
   return {
     preset: typeof raw.preset === 'string' && raw.preset.trim() ? raw.preset.trim() : 'standard',
     targetFaces: count(raw.targetFaces),
@@ -388,6 +405,13 @@ function normalizeMeshOptimizeInfo(raw) {
     normalizedScale: raw.normalizedScale === true,
     upAxis: raw.upAxis === 'z' ? 'z' : 'y',
     backend: typeof raw.backend === 'string' && raw.backend.trim() ? raw.backend.trim() : 'none',
+    outputFormat: format,
+    textureInput: raw.textureInput === true,
+    texturePreserved: raw.texturePreserved === true,
+    textureFiles: Array.isArray(raw.textureFiles)
+      ? raw.textureFiles.filter((item) => typeof item === 'string').slice(0, 8)
+      : [],
+    decimationSkipped: typeof raw.decimationSkipped === 'string' ? raw.decimationSkipped : '',
   }
 }
 
@@ -490,7 +514,9 @@ export async function saveJobOutput(ctx, job, results) {
     const extension = mediaType === 'video'
       ? (result?.ext === 'webm' ? 'webm' : 'mp4')
       : mediaType === 'mesh3d'
-        ? 'glb'
+        ? (['glb', 'obj', 'stl'].includes(String(result?.ext || '').toLowerCase())
+            ? String(result.ext).toLowerCase()
+            : 'glb')
         : 'png'
     // 协议 v2：binary 模式的产物已由 JobQueue 下载到临时文件（tempPath），
     // 这里优先读文件；读失败/旧远端仍走 image_b64 兼容分支。
@@ -511,7 +537,9 @@ export async function saveJobOutput(ctx, job, results) {
           ? result.video_b64
           : typeof result?.glb_b64 === 'string'
             ? result.glb_b64
-            : ''
+            : typeof result?.mesh_b64 === 'string'
+              ? result.mesh_b64
+              : ''
       if (!b64) continue
       buffer = Buffer.from(b64, 'base64')
     }
@@ -558,6 +586,20 @@ export async function saveJobOutput(ctx, job, results) {
     }
     const absoluteImagePath = join(absoluteDir, file)
     await writeFileAtomic(absoluteImagePath, storable)
+    // OBJ 交付必须带上 MTL 与贴图拆包文件，否则引擎里只有一坨无材质几何。
+    // extraFiles 的路径由后处理报告给出，只接受同目录文件名（不含分隔符）。
+    const extraFiles = []
+    if (mediaType === 'mesh3d' && Array.isArray(result?.extraFiles) && result.extraFiles.length > 0) {
+      for (const entry of result.extraFiles.slice(0, 12)) {
+        const name = typeof entry?.name === 'string' ? entry.name : ''
+        const sourcePath = typeof entry?.tempPath === 'string' ? entry.tempPath : ''
+        if (!name || name !== basename(name) || !sourcePath) continue
+        const bytes = await readFile(sourcePath).catch(() => null)
+        if (!bytes || bytes.length === 0) continue
+        await writeFileAtomic(join(absoluteDir, name), bytes)
+        extraFiles.push(name)
+      }
+    }
     if (
       mediaType === 'image' &&
       !channelRole &&
@@ -623,6 +665,7 @@ export async function saveJobOutput(ctx, job, results) {
       duration: mediaType === 'video' ? (result.duration ?? null) : null,
       // 3D 产物的网格统计（M4.4a）：读取端不解析 GLB 即可显示顶点 / 三角面 / 材质数。
       ...(meshEntry ? { mesh: meshEntry.stats } : {}),
+      ...(extraFiles.length ? { files: extraFiles } : {}),
       ...(result?.hiresFix && typeof result.hiresFix === 'object'
         ? { hiresFix: structuredClone(result.hiresFix) }
         : {}),
@@ -636,6 +679,7 @@ export async function saveJobOutput(ctx, job, results) {
       height,
       ...(mediaType === 'video' ? { duration: result.duration ?? null } : {}),
       ...(meshEntry ? { mesh: meshEntry.stats } : {}),
+      ...(extraFiles.length ? { files: extraFiles } : {}),
       ...(result?.hiresFix && typeof result.hiresFix === 'object'
         ? { hiresFix: structuredClone(result.hiresFix) }
         : {}),
@@ -736,6 +780,9 @@ export async function saveJobOutput(ctx, job, results) {
         : (typeof job.presetId === 'string' ? job.presetId : null),
       targetFaces: Number.isFinite(job.mesh3dTargetFaces) ? job.mesh3dTargetFaces : null,
       texture: job.mesh3dTexture === true,
+      // 分辨率档位与随机种子参与远端采样器初始化，必须与产物一起留存才谈得上复现。
+      resolution: Number.isFinite(job.mesh3dResolution) ? job.mesh3dResolution : null,
+      seed: Number.isInteger(job.mesh3dSeed) ? job.mesh3dSeed : null,
     }
     // 游戏级交付后处理（Phase 1.3）：记下前后面数与减面后端，读取端能直接显示
     // 「原 X 面 → 新 Y 面」，不必比对两个作品的网格统计。

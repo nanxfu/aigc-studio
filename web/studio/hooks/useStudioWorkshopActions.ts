@@ -37,6 +37,26 @@ export interface UseStudioWorkshopDeps {
   triggerQueueFly: (fromRect: DomRectLike | null, meta?: { url?: string }) => void
 }
 
+/**
+ * 读取远端二进制资产并编码成 base64（网格上传用）。
+ *
+ * 不走 `<img>` / canvas：GLB 不是图片，任何图像解码都会毁掉几何。
+ */
+async function readBinaryBase64(url: string): Promise<string> {
+  if (!url) return ''
+  const response = await fetch(url)
+  if (!response.ok) return ''
+  const buffer = await response.arrayBuffer()
+  if (buffer.byteLength === 0) return ''
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  const chunk = 0x8000
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk))
+  }
+  return btoa(binary)
+}
+
 export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
   const {
     t,
@@ -201,7 +221,50 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
     return true
   }
 
-  async function runMesh3d({ sourcePath, imageB64, targetFaces, model, texture, autoCutout }: any) {
+  /**
+   * 3D 当前视角渲染出的深度图 → ControlNet depth 槽。
+   *
+   * 与工坊深度图走同一个落点（`form.setControlFromDepth`），区别只在来源：
+   * 那边是 Float32 深度场，这边已经是渲染好的 PNG data URL，直接写槽即可。
+   */
+  function useMesh3dCaptureAsControl({ dataUrl, width = 0, height = 0 }: any = {}) {
+    if (!controlFeatureEnabled()) return false
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return false
+    // 当前预设不支持结构控制时，给一个支持 depth 的预设做降级目标；form 内部会先切预设再写槽。
+    const deepPreset =
+      presets.find(
+        (item) =>
+          supportsControlNetOf(item) &&
+          Array.isArray(item.controlNetModes) &&
+          item.controlNetModes.includes('depth'),
+      ) || null
+    const written = form.setControlFromDepth(dataUrl, {
+      preset: form.controlSupported ? null : deepPreset,
+      source: dataUrl,
+      width,
+      height,
+    })
+    if (!written) {
+      ui.showToast(t('studio.control.depthUnavailable'))
+      return false
+    }
+    ui.setPanelMode('form')
+    ui.setView('studio')
+    ui.setZoom(false)
+    ui.showToast(t('studio.control.depthImported'), 'success')
+    return true
+  }
+
+  async function runMesh3d({
+    sourcePath,
+    imageB64,
+    targetFaces,
+    model,
+    texture,
+    autoCutout,
+    seed = '',
+    resolution = MESH3D.resolution,
+  }: any) {
     if (workshopLockRef.current) return { ok: false, message: t('studio.mesh3d.submitting') }
     workshopLockRef.current = true
     setMesh3dError('')
@@ -228,7 +291,10 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
           if (cutout?.data) {
             preparedB64 = (await alive(shrinkDataUrlToEdge(cutout.data, MESH3D.maxInputEdge))) || ''
           } else {
-            preparedB64 = (await alive(imageUrlToDataUrl(url, { maxEdge: MESH3D.maxInputEdge }))) || ''
+            // 去背失败不再静默回退原图：原图背景会被 VAE 烧进几何，用户要等远端完成才看到错误。
+            // 这里直接拦下并给出可执行提示（换图 / 关掉自动去背自己提供透明 PNG）。
+            setMesh3dError(t('studio.mesh3d.autoCutoutFailed'))
+            return { ok: false, code: 'auto_cutout_failed', message: t('studio.mesh3d.autoCutoutFailed') }
           }
         } else {
           preparedB64 = (await alive(imageUrlToDataUrl(url, { maxEdge: MESH3D.maxInputEdge }))) || ''
@@ -245,7 +311,14 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
           reference: preparedB64
             ? { image_b64: preparedB64, sourcePath: preparedPath || undefined }
             : { path: preparedPath },
-          mesh3d: { model: selectedModel, targetFaces, texture: texture === true },
+          mesh3d: {
+            model: selectedModel,
+            targetFaces,
+            texture: texture === true,
+            // 空种子表示「随机」：不传该字段，由 Host 掷一次并写进 meta。
+            ...(Number.isInteger(Number(seed)) && Number(seed) >= 0 ? { seed: Number(seed) } : {}),
+            ...(Number.isFinite(Number(resolution)) ? { resolution: Number(resolution) } : {}),
+          },
         }),
       )
       if (!result?.ok) return result
@@ -277,6 +350,61 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
       ui.fail(job.error?.code, job.error?.message)
     }
   }, [mesh3dJobId, state?.jobs, state?.lastJob])
+
+  /**
+   * 为已有白模生成 PBR 贴图（Phase 2 两段式工作流的第二段）。
+   *
+   * 网格读本地文件后以 base64 上传，源图沿用作品血统里的 `sourceImage`（没有则用当前
+   * 3D 表单里的源图）。产物与生成产物同构：新目录 + `sourceImage`/`rootImage` 溯源。
+   */
+  async function runMesh3dPaint({ meshPath, sourcePath }: any) {
+    const targetMesh = typeof meshPath === 'string' ? meshPath.trim() : ''
+    if (!targetMesh) return { ok: false, code: 'invalid_request', message: t('studio.mesh3d.paintNoMesh') }
+    if (workshopLockRef.current) return { ok: false, message: t('studio.mesh3d.submitting') }
+    workshopLockRef.current = true
+    setMesh3dError('')
+    setWorkshopOpBusy(true)
+    try {
+      const creationProvider = await waitForProvider()
+      if (!creationProvider) return { ok: false, code: 'provider_save_failed' }
+      // 网格是二进制 GLB，不能过 canvas 解码（那会把几何压成一张图）；直接读字节再 base64。
+      const meshB64 = await alive(readBinaryBase64(referenceUrlOf(targetMesh)))
+      if (!meshB64) {
+        setMesh3dError(t('studio.mesh3d.paintMeshUnreadable'))
+        return { ok: false, code: 'invalid_request', message: t('studio.mesh3d.paintMeshUnreadable') }
+      }
+      const source = typeof sourcePath === 'string' && sourcePath.trim()
+        ? { path: sourcePath.trim() }
+        : null
+      if (!source) {
+        setMesh3dError(t('studio.mesh3d.paintNoSource'))
+        return { ok: false, code: 'invalid_request', message: t('studio.mesh3d.paintNoSource') }
+      }
+      const result: any = await alive(
+        submitGenerate({
+          tool: MESH3D.paint.op,
+          provider: creationProvider,
+          reference: source,
+          mesh3d: {
+            model: MESH3D.paint.model,
+            mesh_b64: meshB64,
+            seed: Math.floor(Math.random() * MESH3D.seed.max),
+          },
+        }),
+      )
+      if (!result?.ok) {
+        setMesh3dError(result?.message || t('studio.mesh3d.paintFailed'))
+        return result
+      }
+      trackQueueJob(result.data.id)
+      setMesh3dJobId(result.data.id)
+      host.refresh()
+      return { ok: true, jobId: result.data.id }
+    } finally {
+      workshopLockRef.current = false
+      setWorkshopOpBusy(false)
+    }
+  }
 
   async function runWorkshopOp(body: any) {
     const payload = body && typeof body === 'object' ? body : {}
@@ -357,7 +485,9 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
     clearMesh3dExtraReferences,
     prepareMesh3dSource,
     useDepthAsControl,
+    useMesh3dCaptureAsControl,
     runMesh3d,
+    runMesh3dPaint,
     runWorkshopOp,
     workshopSaved,
     resetWorkshopState,

@@ -40,7 +40,7 @@ from worker.inference.reference_codec import (
 
 # 远端实现的 tool 集合（与 shared/contract.js 的 PROTOCOL.daemon.requestTools 同口径）。
 # 不要照抄 REQUEST_TOOLS：outpaint 只在 Host 侧存在，远端收到它说明调用方越过了契约。
-REMOTE_TOOLS = ("generate", "upscale", "remove-bg", "pbr", "depth", "relight", "mesh3d", "video")
+REMOTE_TOOLS = ("generate", "upscale", "remove-bg", "pbr", "depth", "relight", "mesh3d", "mesh3d-paint", "video")
 
 # 资产工坊 GPU 后处理算子：与 upscale 同构（1 张源图、不读扩散 pipeline、固定 1 个任务）。
 WORKSHOP_TOOLS = ("remove-bg", "pbr", "depth", "relight")
@@ -468,6 +468,7 @@ def validate_workshop_spec(spec: dict, tool: str, *, limits_for) -> tuple[dict, 
 # daemon 内部的伪 loader 名：让提交期能按 loader 分流到 3D 源图校验，
 # 且不会与真实扩散 loader 冲突（与 WORKSHOP_PIPELINE_LOADER 同一手法）。
 MESH3D_PIPELINE_LOADER = "mesh3d"
+MESH3D_PAINT_LOADER = "mesh3d-paint"
 
 # 远端模型目录（与契约 ``MESH3D.models`` 同值）：id → (HF 仓库, 是否支持贴图, 是否已接入实现)。
 # 2mini 输出几何白模；2.1 在 3d-devel 容器下支持 Shape → Paint 分段 PBR 贴图。
@@ -535,6 +536,51 @@ def _mesh3d_target_faces(raw, *, limits_for) -> int:  # noqa: ANN001
     if not float(raw).is_integer():
         raise RequestError("mesh3d.targetFaces 必须是整数")
     return max(low, min(high, int(raw)))
+
+
+def _mesh3d_seed(raw, *, limits_for) -> int:  # noqa: ANN001
+    """随机种子：按契约 ``limits.seed.max`` 钳制；缺省 0（Host 总是显式下发它自己的种子）。"""
+    spec = limits_for("seed")
+    seed_max = int(spec.get("max") or 2**31 - 1)
+    if raw is None:
+        return 0
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise RequestError("mesh3d.seed 必须是整数")
+    if not float(raw).is_integer():
+        raise RequestError("mesh3d.seed 必须是整数")
+    return max(0, min(seed_max, int(raw)))
+
+
+def _mesh3d_resolution(raw, *, model_id: str, limits_for) -> int:  # noqa: ANN001
+    """分辨率档位：只接受该模型契约里登记过的档位（缺省取 ``limits.mesh3d.resolution``）。"""
+    limits = _mesh3d_limits(limits_for=limits_for)
+    allowed: set[int] = set()
+    for item in limits.get("models") or []:
+        if not isinstance(item, dict) or str(item.get("id") or "") != model_id:
+            continue
+        for entry in item.get("resolutions") or []:
+            if isinstance(entry, dict):
+                try:
+                    allowed.add(int(entry.get("value")))
+                except (TypeError, ValueError):
+                    continue
+    if not allowed:
+        try:
+            allowed = {int(limits.get("resolution") or 512)}
+        except (TypeError, ValueError):
+            allowed = {512}
+    default = int(limits.get("resolution") or 512)
+    if default not in allowed:
+        default = min(allowed)
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not float(raw).is_integer():
+        raise RequestError("mesh3d.resolution 必须是整数")
+    value = int(raw)
+    if value not in allowed:
+        supported = " / ".join(str(item) for item in sorted(allowed))
+        raise RequestError(f"模型 {model_id} 的分辨率只支持 {supported}（收到 {value}）")
+    return value
 
 
 def _image_has_alpha(image) -> bool:  # noqa: ANN001
@@ -657,8 +703,29 @@ def validate_mesh3d_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dic
         block.get("targetFaces", spec.get("targetFaces")),
         limits_for=limits_for,
     )
+    # 多视图槽：模型没登记 supportsViews 时直接拒绝。绕过 Host 直连 daemon 的调用方
+    # 同样要被拦，否则补视图会被静默丢弃，用户以为用了三视图。
+    raw_views = block.get("views", spec.get("views"))
+    if raw_views not in (None, []):
+        if not isinstance(raw_views, list):
+            raise RequestError("mesh3d.views 必须是数组")
+        supported = any(
+            item.get("supportsViews") is True
+            for item in (_mesh3d_limits(limits_for=limits_for).get("models") or [])
+            if isinstance(item, dict) and str(item.get("id") or "") == model_id
+        )
+        if not supported:
+            raise RequestError(f"模型 {model_id} 暂不支持补充视角；当前只消费主视图")
+    seed = _mesh3d_seed(block.get("seed", spec.get("seed")), limits_for=limits_for)
+    resolution = _mesh3d_resolution(
+        block.get("resolution", spec.get("resolution")),
+        model_id=model_id,
+        limits_for=limits_for,
+    )
     reference = parse_mesh3d_reference(spec.get("reference"), limits_for=limits_for)
     task = build_mesh3d_task(reference["width"], reference["height"], limits_for=limits_for)
+    # 覆盖 build 阶段的随机值：Host 掷的种子必须原样到达采样器，否则「带回参数」不可复现。
+    task["seed"] = seed
     implemented = MESH3D_MODELS.get(model_id, ("", False, False))[2]
     pipeline = {
         "loader": MESH3D_PIPELINE_LOADER,
@@ -668,7 +735,57 @@ def validate_mesh3d_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dic
             "repo": repo,
             "targetFaces": target_faces,
             "texture": texture,
+            "seed": seed,
+            "resolution": resolution,
+            # 快抽白模默认开启：Host 不传时远端按默认启用，FlashVDM 装配失败会自行降级。
+            "flashVdm": block.get("flashVdm") is not False,
             "implemented": implemented,
+        },
+    }
+    return pipeline, repo, [task]
+
+
+def validate_mesh3d_paint_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict]]:  # noqa: ANN001
+    """``tool=mesh3d-paint``：已有网格 + 源图 → 只跑 Paint 段。
+
+    网格由请求体直接上传（base64 GLB），源图仍走同一套 Alpha PNG 校验，
+    因为 Paint 的多视角参考色需要它。
+    """
+    limits = _mesh3d_limits(limits_for=limits_for)
+    block = spec.get("mesh3d")
+    if block is not None and not isinstance(block, dict):
+        raise RequestError("mesh3d 必须是对象")
+    block = block or {}
+    mesh_b64 = block.get("mesh_b64", spec.get("mesh_b64"))
+    if not isinstance(mesh_b64, str) or not mesh_b64.strip():
+        raise RequestError("mesh3d-paint 需要 mesh3d.mesh_b64（已有 .glb 网格）")
+    max_mesh_bytes = int(block.get("maxMeshBytes") or limits.get("maxOutputBytes") or 0)
+    mesh_bytes = _decode_base64_field(mesh_b64, "mesh3d.mesh_b64", max_mesh_bytes, label="网格")
+    if len(mesh_bytes) < 12 or bytes(mesh_bytes[:4]) != b"glTF":
+        raise RequestError("mesh3d.mesh_b64 不是合法的 GLB 容器")
+    model_id, repo, texture_supported = _mesh3d_model(
+        block.get("model", spec.get("model")),
+        limits_for=limits_for,
+    )
+    if not texture_supported:
+        raise RequestError(f"模型 {model_id} 不支持贴图；请使用 Hunyuan3D-2.1 的 Paint 段")
+    target_faces = _mesh3d_target_faces(
+        block.get("targetFaces", spec.get("targetFaces")),
+        limits_for=limits_for,
+    )
+    reference = parse_mesh3d_reference(spec.get("reference"), limits_for=limits_for)
+    task = build_mesh3d_task(reference["width"], reference["height"], limits_for=limits_for)
+    task["seed"] = _mesh3d_seed(block.get("seed", spec.get("seed")), limits_for=limits_for)
+    pipeline = {
+        "loader": MESH3D_PAINT_LOADER,
+        "base": MESH3D_TOOL,
+        "mesh3d": {
+            "model": model_id,
+            "repo": repo,
+            "targetFaces": target_faces,
+            "texture": True,
+            "mesh_bytes": mesh_bytes,
+            "implemented": MESH3D_MODELS.get(model_id, ("", False, False))[2],
         },
     }
     return pipeline, repo, [task]
@@ -1289,6 +1406,10 @@ def validate_generate_spec(  # noqa: ANN001
     if tool == MESH3D_TOOL:
         # 图生 3D（M4.4a）：同样不读扩散 pipeline，源图必须是带 Alpha 的 PNG。
         pipeline, model_id, tasks = validate_mesh3d_spec(spec, limits_for=limits_for)
+        return pipeline, model_id, tasks, tool
+    if tool == MESH3D_PAINT_LOADER:
+        # 已有网格的 PBR 烘焙（Phase 2）：只跑 Paint 段，网格随请求体上传。
+        pipeline, model_id, tasks = validate_mesh3d_paint_spec(spec, limits_for=limits_for)
         return pipeline, model_id, tasks, tool
     if tool == VIDEO_TOOL:
         # 开源自托管视频（WP2）：走统一 VideoBackendRegistry，不读生图扩散 pipeline。

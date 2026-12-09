@@ -209,7 +209,7 @@ function startMockDaemon() {
         const jobId = String(body.jobId || `mock-job-${state.generateBodies.length}`)
         const tool = typeof body.tool === 'string' ? body.tool : 'generate'
         const block = body.mesh3d && typeof body.mesh3d === 'object' ? body.mesh3d : {}
-        if (tool !== 'mesh3d') {
+        if (tool !== 'mesh3d' && tool !== MESH3D.paint.op) {
           state.jobs.set(jobId, {
             status: 'failed',
             job_id: jobId,
@@ -227,7 +227,8 @@ function startMockDaemon() {
           : glb
         const baseMeta = {
           name: '01',
-          seed: 0,
+          // 回显请求里的种子：真 daemon 的 mesh3d 结果也带 `seed`，Host 用它写 images[].seed。
+          seed: Number.isInteger(block.seed) ? block.seed : 0,
           seconds: 0.05,
           mediaType: 'mesh3d',
           ...expected,
@@ -365,6 +366,19 @@ async function main() {
       assert.equal(MESH3D.models[0].repo, 'tencent/Hunyuan3D-2mini')
       assert.equal(MESH3D.models[0].texture, false, 'a 段只出白模')
       assert.ok(MESH3D.targetFaces.min < MESH3D.targetFaces.default)
+      // 分辨率档位与种子是 Phase 1 的迭代可控性契约：缺一项，界面就没法做「换种子再抽一版」。
+      assert.equal(MESH3D.resolution, 512)
+      assert.ok(MESH3D.seed.max > 0)
+      assert.deepEqual(
+        MESH3D.models.map((model) => (model.resolutions || []).map((item) => item.value)),
+        [[512], [512], [512, 1024]],
+      )
+      assert.equal(MESH3D.paint.op, 'mesh3d-paint')
+      assert.deepEqual(MESH3D.optimize.formats.map((item) => item.id), ['glb', 'obj', 'stl'])
+      // 快抽与多视图都必须是「声明式能力」：界面据此决定角标与槽位，不能靠猜。
+      assert.equal(MESH3D.models[0].flashVdm, true)
+      assert.equal(MESH3D.models[0].supportsViews, false)
+      assert.deepEqual(MESH3D.inputs.views, ['primary', 'back', 'side'])
       assert.equal(contentTypeOf('a.glb'), 'model/gltf-binary')
       assert.equal(contentTypeOf('a.gltf'), 'model/gltf+json; charset=utf-8')
       assert.equal(contentTypeOf('a.bin'), 'application/octet-stream')
@@ -668,6 +682,129 @@ async function main() {
       const bodies = mock.state.generateBodies.filter((body) => body.jobId?.startsWith(`${res.body.id}-`))
       assert.equal(bodies[0].mesh3d.targetFaces, MESH3D.targetFaces.max)
       assert.equal((await findHistoryItem(host.origin, job.id)).mesh3d.targetFaces, MESH3D.targetFaces.max)
+    })
+
+    await check('seed 与分辨率档透明传输：远端载荷 / meta / 历史条目三处一致', async () => {
+      const res = await postGenerate(host.origin, {
+        tool: 'mesh3d',
+        reference: { path: sourceRelative },
+        seed: 24681357,
+        resolution: 512,
+      })
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      const job = await waitUntilJob(host.origin, res.body.id, (snapshot) => snapshot.status === 'done')
+      const bodies = mock.state.generateBodies.filter((body) => body.jobId?.startsWith(`${res.body.id}-`))
+      assert.equal(bodies[0].mesh3d.seed, 24681357, '远端载荷里的种子')
+      assert.equal(bodies[0].mesh3d.resolution, 512, '远端载荷里的分辨率')
+      assert.equal(job.params.seed, 24681357, '公开视图 params.seed')
+      assert.equal(job.params.resolution, 512, '公开视图 params.resolution')
+
+      const item = await findHistoryItem(host.origin, job.id)
+      assert.equal(item.mesh3d.seed, 24681357, '历史条目 mesh3d.seed')
+      assert.equal(item.mesh3d.resolution, 512, '历史条目 mesh3d.resolution')
+      // 远端结果里的 seed 也要回填：新界面用 results[].seed 对齐缩略图。
+      assert.equal(item.images[0].seed, 24681357, '历史条目 images[0].seed')
+    })
+
+    await check('模型未登记的分辨率档位在提交期被拒绝', async () => {
+      const before = mock.state.generateBodies.length
+      // 2mini 只有 512 档：显式 1024 必须 400，不能静默降级成 512。
+      const res = await postGenerate(host.origin, {
+        tool: 'mesh3d',
+        reference: { path: sourceRelative },
+        resolution: 1024,
+      })
+      assert.equal(res.status, 400, JSON.stringify(res.body))
+      assert.equal(res.body.error?.code, 'invalid_request')
+      assert.ok(String(res.body.error?.message).includes('512'), res.body.error?.message)
+      assert.equal(mock.state.generateBodies.length, before, '非法分辨率不得发到远端')
+    })
+
+    await check('多视图槽：模型未声明支持时提交期拒绝，不发远端', async () => {
+      const before = mock.state.generateBodies.length
+      const res = await postGenerate(host.origin, {
+        tool: 'mesh3d',
+        reference: { path: sourceRelative },
+        mesh3d: {
+          views: [{ view: 'back', image_b64: headerOnlyPng(512, 512, 6).toString('base64') }],
+        },
+      })
+      assert.equal(res.status, 400, JSON.stringify(res.body))
+      assert.equal(res.body.error?.code, 'invalid_request')
+      assert.ok(String(res.body.error?.message).includes('补充视角'), res.body.error?.message)
+      assert.equal(mock.state.generateBodies.length, before, '未支持的视图槽不得发到远端')
+    })
+
+    await check('白模贴 PBR（tool=mesh3d-paint）：网格随请求上传，产物挂回同一版本树', async () => {
+      const savedCaps = app.session.remoteCapabilities
+      try {
+        app.session.remoteCapabilities = {
+          result_modes: ['inline', 'binary'],
+          events: false,
+          artifact_range: true,
+          tools: ['generate', 'upscale', 'mesh3d', MESH3D.paint.op],
+          mesh3d: {
+            geometry: true,
+            pbr: true,
+            models: [{ id: MESH3D.paint.model, texture: true }],
+          },
+        }
+        const { glb } = makeGlb(8000)
+        const res = await postGenerate(host.origin, {
+          tool: MESH3D.paint.op,
+          reference: { path: sourceRelative },
+          mesh3d: {
+            model: MESH3D.paint.model,
+            mesh_b64: glb.toString('base64'),
+            seed: 424242,
+          },
+        })
+        assert.equal(res.status, 200, JSON.stringify(res.body))
+        const job = await waitUntilJob(host.origin, res.body.id, (snapshot) => snapshot.status === 'done')
+        const bodies = mock.state.generateBodies.filter((body) => body.jobId?.startsWith(`${res.body.id}-`))
+        assert.equal(bodies.length, 1)
+        assert.equal(bodies[0].tool, MESH3D.paint.op)
+        assert.equal(bodies[0].mesh3d.mesh_b64, glb.toString('base64'), '网格本体必须随请求上传')
+        assert.equal(bodies[0].mesh3d.seed, 424242, '贴图种子同样要透传')
+        assert.ok(bodies[0].reference.image_b64.length > 0, '贴图参考仍是一张 Alpha PNG')
+
+        const item = await findHistoryItem(host.origin, job.id)
+        assert.equal(item.mediaType, 'mesh3d')
+        assert.equal(item.mesh3d.texture, true)
+        assert.equal(item.sourceImage, sourceRelative, '派生贴图作品要挂在源图下')
+      } finally {
+        app.session.remoteCapabilities = savedCaps
+      }
+    })
+
+    await check('白模贴 PBR：Worker 未声明能力时前置拒绝，不发远端', async () => {
+      const savedCaps = app.session.remoteCapabilities
+      const before = mock.state.generateBodies.length
+      try {
+        app.session.remoteCapabilities = {
+          result_modes: ['inline', 'binary'],
+          tools: ['generate', 'upscale', 'mesh3d'],
+          mesh3d: { geometry: true, pbr: false, models: [{ id: MESH3D.defaultModel, texture: false }] },
+        }
+        const { glb } = makeGlb(8000)
+        await assert.rejects(
+          () =>
+            app.queue.generate({
+              id: 'j_paint_gate',
+              tool: MESH3D.paint.op,
+              presetId: MESH3D.paint.model,
+              mesh3dModel: MESH3D.paint.model,
+              mesh3dTexture: true,
+              mesh3dPaintMeshB64: glb.toString('base64'),
+              reference: { path: sourceRelative },
+              params: { targetFaces: 40000 },
+            }),
+          (error) => error?.code === 'load_failed' && /3D|贴图/.test(error.message),
+        )
+        assert.equal(mock.state.generateBodies.length, before)
+      } finally {
+        app.session.remoteCapabilities = savedCaps
+      }
     })
 
     await check('saveTo 交付：未写扩展名时按媒体类型补 .glb', async () => {

@@ -1047,7 +1047,8 @@ export function validateMesh3dPngBuffer(buffer, { maxBytes = Number(MESH3D.maxBy
  *
  * @param {object} request 队列提交体
  * @returns {{ ok: true, tool: string, model: string, modelRepo: string, modelLabel: string,
- *   targetFaces: number, texture: boolean, reference: { path: string|null, imageB64: string|null } }
+ *   targetFaces: number, texture: boolean, seed: number, resolution: number,
+ *   reference: { path: string|null, imageB64: string|null } }
  *   | { ok: false, code: string, message: string }}
  */
 export function normalizeMesh3dRequest(request) {
@@ -1095,6 +1096,26 @@ export function normalizeMesh3dRequest(request) {
     MESH3D.targetFaces.max,
     MESH3D.targetFaces.default,
   )
+  // 种子：缺省由调用方（submit）掷；这里只做边界钳制，非整数直接拒绝而不是静默回退，
+  // 否则「带回参数」会得到另一张网格而用户无从察觉。
+  const rawSeed = block.seed ?? body.seed
+  let seed = null
+  if (rawSeed !== undefined && rawSeed !== null && rawSeed !== '') {
+    const number = Number(rawSeed)
+    if (!Number.isFinite(number) || !Number.isInteger(number) || number < 0) {
+      return { ok: false, code: 'invalid_request', message: 'mesh3d.seed 必须是非负整数' }
+    }
+    seed = Math.min(MESH3D.seed.max, number)
+  }
+  const resolution = normalizeMesh3dResolution(block.resolution ?? body.resolution, model)
+  if (resolution === null) {
+    const allowed = (model.resolutions || []).map((item) => item.value).join(' / ')
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `「${model.label ?? model.id}」只支持 ${allowed} 分辨率`,
+    }
+  }
 
   // 源图：与工坊算子同一套形状（reference.path 或 reference.image_b64 二选一）。
   const rawReference = body.reference
@@ -1148,6 +1169,38 @@ export function normalizeMesh3dRequest(request) {
     reference = { path: null, imageB64: base64, sourcePath }
   }
 
+  // 多视图扩展位（Phase 2）：当前模型只消费主视图，但补视图必须在这里被校验并带回，
+  // 否则「主视图 + 可选补充视角」的契约只是个没人读的字段。
+  const rawViews = Array.isArray(block.views) ? block.views : Array.isArray(body.views) ? body.views : []
+  if (rawViews.length > 0) {
+    if (rawViews.length > MESH3D.inputs.maxViews - 1) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `补充视角最多 ${MESH3D.inputs.maxViews - 1} 张`,
+      }
+    }
+    if (model.supportsViews !== true) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `「${model.label ?? model.id}」暂不支持补充视角；当前只消费主视图`,
+      }
+    }
+  }
+  const views = rawViews.map((entry) => {
+    const view = typeof entry?.view === 'string' && MESH3D.inputs.views.includes(entry.view) && entry.view !== 'primary'
+      ? entry.view
+      : ''
+    const base64 = referenceBase64Of(typeof entry?.image_b64 === 'string' ? entry.image_b64 : '')
+    if (!view || !base64) return null
+    const checked = validateMesh3dPngBuffer(Buffer.from(base64, 'base64'))
+    return checked.ok ? { view, imageB64: base64 } : null
+  })
+  if (views.length !== rawViews.length || views.some((item) => item === null)) {
+    return { ok: false, code: 'invalid_request', message: '补充视角必须是 view（back / side）+ 带 Alpha 的 PNG' }
+  }
+
   return {
     ok: true,
     tool: MESH3D.op,
@@ -1156,6 +1209,126 @@ export function normalizeMesh3dRequest(request) {
     modelLabel: model.label ?? model.id,
     targetFaces,
     texture,
+    seed,
+    resolution,
+    reference,
+    views,
+  }
+}
+
+/**
+ * 归一分辨率档位：只接受该模型契约里登记的档位，非法值直接拒绝。
+ *
+ * 不做钳制：512 与 1024 是两套不同权重与显存需求，把 2048 静默压成 1024
+ * 会让用户以为「选了更高档」，实际跑的是另一套。
+ */
+export function normalizeMesh3dResolution(raw, model) {
+  const options = Array.isArray(model?.resolutions) ? model.resolutions : []
+  const allowed = options
+    .map((item) => Number(item?.value))
+    .filter((value) => Number.isFinite(value))
+  const fallback = Number(MESH3D.resolution) || 512
+  if (!allowed.length) return fallback
+  if (raw === undefined || raw === null || raw === '') {
+    return allowed.includes(fallback) ? fallback : Math.min(...allowed)
+  }
+  const value = Number(raw)
+  return Number.isFinite(value) && Number.isInteger(value) && allowed.includes(value) ? value : null
+}
+
+/**
+ * 归一「已有网格贴 PBR」请求（`tool: 'mesh3d-paint'`）。
+ *
+ * 与 `normalizeMesh3dRequest` 共用模型 / 种子 / 面数口径，差别只在源图与网格：
+ * 网格以 base64 GLB 上传（不读 outputs/），源图仍走同一套 PNG + Alpha 校验。
+ *
+ * @param {object} request 队列提交体
+ * @returns {{ ok: true, tool: string, model: string, modelRepo: string,
+ *   targetFaces: number, seed: number, meshB64: string,
+ *   reference: { path: string|null, imageB64: string } }
+ *   | { ok: false, code: string, message: string }}
+ */
+export function normalizeMesh3dPaintRequest(request) {
+  const body = request && typeof request === 'object' && !Array.isArray(request) ? request : {}
+  const block = body.mesh3d && typeof body.mesh3d === 'object' && !Array.isArray(body.mesh3d)
+    ? body.mesh3d
+    : {}
+  const modelResult = mesh3dModelOf(block.model ?? body.model ?? MESH3D.paint.model)
+  if (!modelResult.ok) return modelResult
+  const model = modelResult.model
+  if (model.texture !== true) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `「${model.label ?? model.id}」不输出贴图；贴图烘焙请使用 ${MESH3D.paint.model}`,
+    }
+  }
+  const targetFaces = clampInt(
+    block.targetFaces ?? body.targetFaces,
+    MESH3D.targetFaces.min,
+    MESH3D.targetFaces.max,
+    MESH3D.targetFaces.default,
+  )
+  const rawSeed = block.seed ?? body.seed
+  let seed = null
+  if (rawSeed !== undefined && rawSeed !== null && rawSeed !== '') {
+    const number = Number(rawSeed)
+    if (!Number.isFinite(number) || !Number.isInteger(number) || number < 0) {
+      return { ok: false, code: 'invalid_request', message: 'mesh3d.seed 必须是非负整数' }
+    }
+    seed = Math.min(MESH3D.seed.max, number)
+  }
+  const rawMesh = typeof block.mesh_b64 === 'string'
+    ? block.mesh_b64.trim()
+    : typeof body.mesh_b64 === 'string'
+      ? body.mesh_b64.trim()
+      : ''
+  if (!rawMesh) {
+    return { ok: false, code: 'invalid_request', message: '贴图烘焙需要 mesh3d.mesh_b64（已有 .glb 网格）' }
+  }
+  const meshBuffer = Buffer.from(rawMesh.replace(/^data:model\/gltf-binary;base64,/i, ''), 'base64')
+  if (meshBuffer.length < 20 || meshBuffer.readUInt32LE(0) !== 0x46546c67) {
+    return { ok: false, code: 'invalid_request', message: 'mesh3d.mesh_b64 不是合法的 GLB 容器' }
+  }
+  if (meshBuffer.length > MESH3D.paint.maxMeshBytes) {
+    const limitMb = Math.round((MESH3D.paint.maxMeshBytes / 1024 / 1024) * 10) / 10
+    return { ok: false, code: 'invalid_request', message: `网格超过 ${limitMb} MB 上限` }
+  }
+  const rawReference = body.reference
+  if (!rawReference || typeof rawReference !== 'object' || Array.isArray(rawReference)) {
+    return { ok: false, code: 'invalid_request', message: '贴图烘焙需要源图（reference.image_b64 或 path）' }
+  }
+  const rawPath = typeof rawReference.path === 'string' ? rawReference.path.trim() : ''
+  const rawImage = typeof rawReference.image_b64 === 'string'
+    ? rawReference.image_b64.trim()
+    : typeof rawReference.image === 'string'
+      ? rawReference.image.trim()
+      : ''
+  let reference
+  if (rawPath && rawImage) {
+    return { ok: false, code: 'invalid_request', message: '源图的 path 与 image_b64 只能二选一' }
+  }
+  if (rawImage) {
+    const base64 = referenceBase64Of(rawImage)
+    if (!base64) return { ok: false, code: 'invalid_request', message: '源图不是合法的 base64 图片' }
+    const checked = validateMesh3dPngBuffer(Buffer.from(base64, 'base64'))
+    if (!checked.ok) return checked
+    reference = { path: null, imageB64: base64 }
+  } else if (rawPath) {
+    const checked = normalizeOutputImagePath(rawPath, '源图')
+    if (!checked.ok) return checked
+    reference = { path: checked.path, imageB64: null }
+  } else {
+    return { ok: false, code: 'invalid_request', message: '贴图烘焙需要源图（reference.image_b64 或 path）' }
+  }
+  return {
+    ok: true,
+    tool: MESH3D.paint.op,
+    model: model.id,
+    modelRepo: model.repo,
+    targetFaces,
+    seed,
+    meshB64: rawMesh,
     reference,
   }
 }

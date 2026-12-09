@@ -234,11 +234,60 @@ def run_mesh3d_job(
             model_id=model_id,
             target_faces=int(spec.get("targetFaces") or 40000),
             texture=bool(spec.get("texture")),
+            # 种子由 Host 掷好、经校验后写进 task；缺省 0 保持旧 Host 行为。
+            seed=int((job.tasks[0] if job.tasks else {}).get("seed") or spec.get("seed") or 0),
+            resolution=int(spec.get("resolution") or 512),
+            flash_vdm=bool(spec.get("flashVdm", True)),
             report_step=lambda step, steps: update_job_step_fn(job, step, steps),
         )
         data = result.pop("data")
         job_store.record_loaded(job, result.pop("load_seconds", 0.0))
-        return [{**result, "name": "01", "seed": 0, "mediaType": "mesh3d", "glb_bytes": data}]
+        return [{
+            **result,
+            "name": "01",
+            "seed": int((job.tasks[0] if job.tasks else {}).get("seed") or spec.get("seed") or 0),
+            "mediaType": "mesh3d",
+            "glb_bytes": data,
+        }]
+    finally:
+        source.close()
+        release_memory_fn()
+
+
+def run_mesh3d_paint_job(
+    job: Any,
+    *,
+    job_store: Any,
+    release_pipeline_fn: Callable[[], None],
+    update_job_step_fn: Callable[[Any, int, int], None],
+    release_memory_fn: Callable[[], None],
+) -> list[dict[str, Any]]:
+    """``tool=mesh3d-paint`` 的执行体：已有网格 + 源图 → 带 PBR 的 ``.glb``。"""
+    spec = job.pipeline.get("mesh3d") if isinstance(job.pipeline, dict) else None
+    spec = spec if isinstance(spec, dict) else {}
+    mesh_bytes = spec.get("mesh_bytes")
+    if not isinstance(mesh_bytes, (bytes, bytearray)) or not mesh_bytes:
+        raise RequestError("mesh3d-paint 缺少上传的网格字节")
+    from worker.inference.mesh3d import run_mesh3d_paint
+
+    release_pipeline_fn()
+    from PIL import Image
+
+    with Image.open(io.BytesIO(job.reference["image_bytes"])) as decoded:
+        source = decoded.convert("RGBA")
+    try:
+        job_store.clear_reference(job)
+        seed = int((job.tasks[0] if job.tasks else {}).get("seed") or 0)
+        result = run_mesh3d_paint(
+            bytes(mesh_bytes),
+            source,
+            model_id=str(spec.get("model") or "hunyuan3d-2.1"),
+            target_faces=int(spec.get("targetFaces") or 40000),
+            report_step=lambda step, steps: update_job_step_fn(job, step, steps),
+        )
+        data = result.pop("data")
+        job_store.record_loaded(job, result.pop("load_seconds", 0.0))
+        return [{**result, "name": "01", "seed": seed, "mediaType": "mesh3d", "glb_bytes": data}]
     finally:
         source.close()
         release_memory_fn()

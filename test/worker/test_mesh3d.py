@@ -48,11 +48,20 @@ TARGET_FACES = MESH3D_LIMITS["targetFaces"]
 DEFAULT_REPO = MESH3D_LIMITS["models"][0]["repo"]
 
 
+def _minimal_glb() -> bytes:
+    """20 字节的 GLB 头 + 空 JSON 块：只满足「GLB 容器」判断，不参与真实渲染。"""
+    payload = b"{}" + b"  "
+    header = b"glTF" + (2).to_bytes(4, "little") + (12 + 8 + len(payload)).to_bytes(4, "little")
+    return header + len(payload).to_bytes(4, "little") + b"JSON" + payload
+
+
 def make_mesh3d_spec(
     *,
     model=None,
     target_faces=None,
     texture=None,
+    seed=None,
+    resolution=None,
     reference=None,
     **extra,
 ):  # noqa: ANN001, ANN201
@@ -68,6 +77,10 @@ def make_mesh3d_spec(
         block["targetFaces"] = target_faces
     if texture is not None:
         block["texture"] = texture
+    if seed is not None:
+        block["seed"] = seed
+    if resolution is not None:
+        block["resolution"] = resolution
     body = {
         "tool": "mesh3d",
         "reference": make_reference() if reference is None else reference,
@@ -178,6 +191,80 @@ class Mesh3dSpecValidationTest(DaemonUnitTest):
         with self.assertRaises(d.RequestError) as raised:
             self.validate(spec)
         self.assertIn("不一致", str(raised.exception))
+
+    def test_seed_reaches_task_and_pipeline(self) -> None:
+        """Host 掷的种子必须原样到达采样器：否则「带回参数」不可复现。"""
+        pipeline, _model, tasks, _tool = self.validate(make_mesh3d_spec(seed=1234567))
+        self.assertEqual(tasks[0]["seed"], 1234567)
+        self.assertEqual(pipeline["mesh3d"]["seed"], 1234567)
+
+    def test_seed_is_clamped_and_rejects_non_integers(self) -> None:
+        seed_max = CONTRACT_DOC["limits"]["seed"]["max"]
+        _pipeline, _model, tasks, _tool = self.validate(make_mesh3d_spec(seed=seed_max + 99))
+        self.assertEqual(tasks[0]["seed"], seed_max)
+        # 负数按契约的钳制语义收到 0（与 targetFaces 越界自动校正一致），不判失败。
+        _pipeline, _model, tasks, _tool = self.validate(make_mesh3d_spec(seed=-3))
+        self.assertEqual(tasks[0]["seed"], 0)
+        for bad in (1.5, True, "abc"):
+            with self.assertRaises(d.RequestError, msg=f"seed={bad!r} 应被拒绝"):
+                self.validate(make_mesh3d_spec(seed=bad))
+
+    def test_resolution_defaults_and_rejects_unlisted_tiers(self) -> None:
+        pipeline, _model, _tasks, _tool = self.validate(make_mesh3d_spec())
+        self.assertEqual(pipeline["mesh3d"]["resolution"], 512)
+        # 2mini 只有 512 档：显式 1024 必须被拒，不能静默降级。
+        with self.assertRaises(d.RequestError) as raised:
+            self.validate(make_mesh3d_spec(resolution=1024))
+        self.assertIn("512", str(raised.exception))
+        # TRELLIS.2 登记了 1024 档，校验层放行（显存门禁在执行期）。
+        trellis, _model, _tasks, _tool = self.validate(
+            make_mesh3d_spec(model="trellis2-4b", texture=True, resolution=1024)
+        )
+        self.assertEqual(trellis["mesh3d"]["resolution"], 1024)
+
+    def test_paint_request_validates_mesh_and_source(self) -> None:
+        """`tool=mesh3d-paint` 只跑 Paint 段，但网格与源图仍然在提交期校验。"""
+        self.contract_config()
+        spec = {
+            "tool": "mesh3d-paint",
+            "reference": make_reference(),
+            "mesh3d": {
+                "model": "hunyuan3d-2.1",
+                "mesh_b64": base64.b64encode(_minimal_glb()).decode("ascii"),
+            },
+        }
+        with mock.patch.dict(sys.modules, fake_pil_for(FakePILImage((512, 512), mode="RGBA"))):
+            pipeline, _repo, tasks, tool = d.validate_generate_spec(spec)
+        self.assertEqual(tool, "mesh3d-paint")
+        self.assertEqual(pipeline["loader"], remote_validator.MESH3D_PAINT_LOADER)
+        self.assertTrue(pipeline["mesh3d"]["texture"])
+        self.assertGreater(len(pipeline["mesh3d"]["mesh_bytes"]), 0)
+        self.assertEqual(len(tasks), 1)
+
+        for bad_mesh in ("", "bm90LWEtZ2xi", base64.b64encode(b"glTF" + b"\x00" * 8).decode("ascii")[0:4]):
+            broken = {**spec, "mesh3d": {**spec["mesh3d"], "mesh_b64": bad_mesh}}
+            with mock.patch.dict(sys.modules, fake_pil_for(FakePILImage((512, 512), mode="RGBA"))):
+                with self.assertRaises(d.RequestError, msg=f"mesh_b64={bad_mesh!r} 应被拒绝"):
+                    d.validate_generate_spec(broken)
+
+    def test_views_are_rejected_until_a_model_declares_support(self) -> None:
+        """多视图槽是声明式能力：模型没标 supportsViews 时，带视图的请求必须 400。"""
+        self.contract_config()
+        spec = make_mesh3d_spec()
+        spec["mesh3d"]["views"] = [{"view": "back", "image_b64": make_reference()["image_b64"]}]
+        with mock.patch.dict(sys.modules, fake_pil_for(FakePILImage((512, 512), mode="RGBA"))):
+            with self.assertRaises(d.RequestError) as raised:
+                d.validate_generate_spec(spec)
+        self.assertIn("补充视角", str(raised.exception))
+
+    def test_flash_vdm_defaults_on_and_can_be_disabled(self) -> None:
+        """FlashVDM 默认开启；显式 false 时必须透传到执行分支（供 A/B 对照）。"""
+        pipeline, _model, _tasks, _tool = self.validate(make_mesh3d_spec())
+        self.assertTrue(pipeline["mesh3d"]["flashVdm"])
+        spec = make_mesh3d_spec()
+        spec["mesh3d"]["flashVdm"] = False
+        pipeline, _model, _tasks, _tool = self.validate(spec)
+        self.assertFalse(pipeline["mesh3d"]["flashVdm"])
 
     def test_source_must_carry_alpha(self) -> None:
         with self.assertRaises(d.RequestError) as raised:

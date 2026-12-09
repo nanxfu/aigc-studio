@@ -76,7 +76,12 @@ import {
   variantRequestOf,
   videoRatioDimensions,
 } from '../../logic/preset.js'
-import { normalizeMesh3dFaces, normalizeMesh3dModel } from '../../logic/mesh3dForm.js'
+import {
+  mesh3dModelOf,
+  normalizeMesh3dModel,
+  normalizeMesh3dResolution,
+  normalizeMesh3dSeed,
+} from '../../logic/mesh3dForm.js'
 import {
   applyNegativePatch,
   negativeLayersPatch,
@@ -180,7 +185,11 @@ export function useStudioForm({
       ...restored.form,
       ...(autosaved || {}),
       mesh3dModel: normalizeMesh3dModel(mesh3d?.model || restored.form.mesh3dModel),
-      mesh3dFaces: normalizeMesh3dFaces(mesh3d?.faces ?? restored.form.mesh3dFaces),
+      mesh3dResolution: normalizeMesh3dResolution(
+        mesh3d?.resolution ?? restored.form.mesh3dResolution,
+        mesh3dModelOf(mesh3d?.model || restored.form.mesh3dModel),
+      ),
+      mesh3dSeed: normalizeMesh3dSeed(mesh3d?.seed ?? restored.form.mesh3dSeed),
       mesh3dAutoCutout: mesh3d?.autoCutout !== false,
     }
     useFormStore.getState().hydrateSession({ ...restored, form: hydratedForm })
@@ -436,11 +445,14 @@ export function useStudioForm({
     ui?.dismissHandoffReceipt?.()
     const updated = applyNegativePatch(formRef.current, partial)
     if (partial && (Object.prototype.hasOwnProperty.call(partial, 'mesh3dModel')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dFaces')
+      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dResolution')
+      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dSeed')
+      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dViews')
       || Object.prototype.hasOwnProperty.call(partial, 'mesh3dAutoCutout'))) {
       writeSavedMesh3dForm({
         model: normalizeMesh3dModel(updated.mesh3dModel),
-        faces: normalizeMesh3dFaces(updated.mesh3dFaces),
+        resolution: normalizeMesh3dResolution(updated.mesh3dResolution, mesh3dModelOf(updated.mesh3dModel)),
+        seed: normalizeMesh3dSeed(updated.mesh3dSeed),
         autoCutout: updated.mesh3dAutoCutout !== false,
       })
     }

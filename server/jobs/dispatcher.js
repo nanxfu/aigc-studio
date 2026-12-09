@@ -978,8 +978,12 @@ export async function generate(queue, job) {
 
   const params = job.params
   const tool = job.tool ?? 'generate'
-  // 高清放大、图生 3D、开源视频与工坊 GPU 算子都固定只出一份（远端是独立分支，不按 count 拆批）。
-  const total = tool === 'upscale' || tool === MESH3D.op || tool === 'video' || WORKSHOP_TOOLS.includes(tool) ? 1 : params.count
+  // 高清放大、图生 3D（含 PBR 烘焙）、开源视频与工坊 GPU 算子都固定只出一份
+  // （远端是独立分支，不按 count 拆批）。
+  const total = tool === 'upscale' || tool === MESH3D.op || tool === MESH3D.paint.op
+    || tool === 'video' || WORKSHOP_TOOLS.includes(tool)
+    ? 1
+    : params.count
   const results = await queue.retainedResults(job)
   let modelId = null
   // 参考图只在进入生成时解析一次：多张出图共用同一张垫图（不重复读盘 / 编码）。
@@ -1073,6 +1077,14 @@ export async function generate(queue, job) {
           ? job.mesh3dTargetFaces
           : MESH3D.targetFaces.default,
         texture: job.mesh3dTexture === true,
+        // 种子与分辨率档位参与远端采样器初始化：缺字段时远端退回 0 / 512，
+        // 但那时「带回参数」已经不可复现，所以这里显式下发 Host 记下的值。
+        seed: Number.isFinite(job.mesh3dSeed) ? job.mesh3dSeed : 0,
+        resolution: Number.isFinite(job.mesh3dResolution) ? job.mesh3dResolution : MESH3D.resolution,
+        // 多视图模型激活后，back / side 两槽按契约的 views 顺序随主视图一起下发。
+        ...(Array.isArray(job.mesh3dViews) && job.mesh3dViews.length > 0
+          ? { views: job.mesh3dViews.map((item) => ({ view: item.view, image_b64: item.imageB64 })) }
+          : {}),
       },
     }
     // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
@@ -1082,6 +1094,62 @@ export async function generate(queue, job) {
       ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
       : response.results
     // 结果归一：数量必须为 1 并补齐 mediaType，落盘侧据此写 01.glb。
+    results.push(...normalizeMesh3dResults(prepared))
+    modelId = response.model_id ?? job.modelId
+    job.progress = { done: results.length, total }
+    return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
+  }
+
+  if (tool === MESH3D.paint.op) {
+    // 已有网格的 PBR 烘焙（Phase 2）：与生成同构的独立分支，但几何由 Host 上传。
+    const caps = queue.remoteCapabilities()
+    const remoteTools = caps?.tools
+    if (!Array.isArray(remoteTools) || !remoteTools.includes(MESH3D.paint.op)) {
+      throw Object.assign(
+        new Error('当前 Worker 未提供 3D 贴图烘焙，请更新到最新 3d-devel Worker 后重试'),
+        { code: 'load_failed' },
+      )
+    }
+    const meshSupport = caps?.mesh3d
+    if (!meshSupport || meshSupport.pbr !== true) {
+      throw Object.assign(
+        new Error('当前 Worker 仅支持几何白模；贴图烘焙需要 24GB+ 3D devel Worker'),
+        { code: 'load_failed' },
+      )
+    }
+    if (!referencePayload?.image_b64) {
+      throw Object.assign(new Error('贴图烘焙缺少参考图'), { code: 'invalid_request' })
+    }
+    const meshUpload = job.mesh3dPaintMeshB64
+    if (typeof meshUpload !== 'string' || !meshUpload) {
+      throw Object.assign(new Error('贴图烘焙缺少待贴图的网格'), { code: 'invalid_request' })
+    }
+    if (job.cancelRequested || queue.disposed) {
+      return { results, modelId: null, cancelled: true }
+    }
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) throw queue.generateTimeoutError(job)
+
+    const payload = {
+      tool: MESH3D.paint.op,
+      model: MESH3D.paint.model,
+      jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
+      reference: { image_b64: referencePayload.image_b64 },
+      mesh3d: {
+        model: MESH3D.paint.model,
+        targetFaces: Number.isFinite(job.mesh3dTargetFaces)
+          ? job.mesh3dTargetFaces
+          : MESH3D.targetFaces.default,
+        seed: Number.isFinite(job.mesh3dSeed) ? job.mesh3dSeed : 0,
+        mesh_b64: meshUpload,
+        maxMeshBytes: MESH3D.paint.maxMeshBytes,
+      },
+    }
+    if (binary) payload.result_mode = 'binary'
+    const response = await queue.runRemoteImage(job, payload, { endpoint, token, total, done: 0, remainingMs })
+    const prepared = binary
+      ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+      : response.results
     results.push(...normalizeMesh3dResults(prepared))
     modelId = response.model_id ?? job.modelId
     job.progress = { done: results.length, total }

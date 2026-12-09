@@ -27,12 +27,15 @@ def has_mesh3d_pbr_ops() -> bool:
         return False
 
 
-def mesh3d_capabilities(*, geometry: bool = True, pbr: bool = False, trellis2: bool = False, models=None) -> dict:
+def mesh3d_capabilities(
+    *, geometry: bool = True, pbr: bool = False, trellis2: bool = False, flash_vdm: bool = False, models=None
+) -> dict:
     """生成 3D 能力子块，保证 /health 与 ready 握手口径一致且不虚标 PBR。"""
     if models is None:
         models = []
         if geometry:
-            models.append({"id": "hunyuan3d-2mini", "texture": False})
+            # flashVdm 只在真正装了 turbo VAE 资产时上报：Host 用它决定要不要在卡片上标「快抽」。
+            models.append({"id": "hunyuan3d-2mini", "texture": False, "flashVdm": bool(flash_vdm)})
         if pbr:
             models.append({"id": "hunyuan3d-2.1", "texture": True})
         if trellis2:
@@ -40,6 +43,7 @@ def mesh3d_capabilities(*, geometry: bool = True, pbr: bool = False, trellis2: b
     return {
         "geometry": bool(geometry),
         "pbr": bool(pbr or trellis2),
+        "flashVdm": bool(flash_vdm),
         "models": list(models),
     }
 

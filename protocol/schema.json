@@ -29,6 +29,7 @@
     "depth",
     "relight",
     "mesh3d",
+    "mesh3d-paint",
     "video"
   ],
   "errorCodes": [

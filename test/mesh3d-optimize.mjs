@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -216,6 +216,102 @@ async function main() {
       assert.ok(meta.mesh3dOptimize.originalFaces >= meta.mesh3dOptimize.finalFaces)
       assert.ok(res.entry.item.mesh3dOptimize, '历史条目应透出后处理报告')
       assert.equal(res.entry.item.mesh3dOptimize.originalFaces, res.report.originalFaces)
+    })
+
+    await check('交付格式：OBJ + PBR 贴图拆包落盘，贴图真值取自产物而非源 meta', async () => {
+      const picked = await pickMeshPythonBin()
+      if (!picked.hasTrimesh) {
+        console.log('  SKIP 本机无 trimesh（python -m pip install trimesh numpy 后可跑端到端）')
+        return
+      }
+      const pythonBin = picked.bin
+      const dirName = '20261208-020202-j_textured'
+      await mkdir(join(workspace, 'outputs', dirName), { recursive: true })
+      const glbPath = join(workspace, 'outputs', dirName, '01.glb')
+      // 带 UV + baseColor / metallicRoughness 贴图的球体：旧实现会在这里丢掉材质。
+      const textured = await execFileAsync(
+        pythonBin,
+        [
+          '-c',
+          [
+            'import sys, numpy as np, trimesh',
+            'from PIL import Image',
+            's = trimesh.creation.icosphere(subdivisions=3)',
+            'v = np.asarray(s.vertices, dtype=np.float64)',
+            'f = np.asarray(s.faces, dtype=np.int64)',
+            'u = 0.5 + np.arctan2(v[:,2], v[:,0]) / (2*np.pi)',
+            'w = 0.5 - np.arcsin(np.clip(v[:,1], -1, 1)) / np.pi',
+            'albedo = Image.new("RGB", (16,16), (200,120,40))',
+            'mr = Image.new("RGB", (16,16), (255,128,32))',
+            'mat = trimesh.visual.material.PBRMaterial(name="t", baseColorTexture=albedo, metallicRoughnessTexture=mr, metallicFactor=1.0, roughnessFactor=1.0)',
+            'm = trimesh.Trimesh(vertices=v, faces=f, visual=trimesh.visual.TextureVisuals(uv=np.stack([u,w],axis=-1), material=mat), process=False)',
+            'm.export(sys.argv[1])',
+          ].join('\n'),
+          glbPath,
+        ],
+        { timeout: 60_000, windowsHide: true },
+      ).catch(() => null)
+      if (!textured) {
+        console.log('  SKIP 解释器缺少 Pillow，无法合成贴图网格')
+        return
+      }
+      const sourceRelative = await writeMeshWork(workspace, dirName, '01.glb', await readFile(glbPath))
+
+      const res = await optimizeMesh3dWork(
+        ctx,
+        { path: sourceRelative, preset: 'mobile', format: 'obj', texturePack: true, targetFaces: 300 },
+        { pythonBin },
+      )
+      assert.equal(res.ok, true, res.message)
+      const derived = res.entry.image.path
+      assert.match(derived, /\/01\.obj$/, `OBJ 交付必须写 .obj，实得 ${derived}`)
+      assert.equal(res.report.outputFormat, 'obj')
+      assert.equal(res.report.textureInput, true, '源模型带贴图')
+      assert.equal(res.report.texturePreserved, true, '产物必须仍带贴图')
+      assert.ok(res.report.textureFiles.includes('albedo.png'), `贴图拆包应有 albedo，实得 ${res.report.textureFiles}`)
+      // 附属文件（MTL + 贴图）要跟 OBJ 落在同一个目录里，否则引擎导入后没有材质。
+      const derivedDir = join(workspace, ...derived.split('/').slice(0, 2))
+      const files = new Set(await readdir(derivedDir))
+      assert.ok(files.has('01.mtl'), `OBJ 必须带 MTL，实得 ${[...files].join(', ')}`)
+      assert.ok(files.has('albedo.png'), 'MTL 引用的 albedo 必须落盘')
+      assert.ok(files.has('roughness.png') && files.has('metallic.png'), 'metallic-roughness 必须拆成两张单通道图')
+      const objText = await readFile(join(derivedDir, '01.obj'), 'utf8')
+      assert.match(objText, /^vt /m, 'OBJ 必须保留 UV')
+      // 贴图真值由产物决定：源 meta 里的 texture 字段不能被直接继承。
+      assert.equal(res.entry.item.mesh3d.texture, true)
+    })
+
+    await check('STL 交付：明确报告不带贴图，不谎称 PBR', async () => {
+      const picked = await pickMeshPythonBin()
+      if (!picked.hasTrimesh) {
+        console.log('  SKIP 本机无 trimesh（python -m pip install trimesh numpy 后可跑端到端）')
+        return
+      }
+      const pythonBin = picked.bin
+      const dirName = '20261208-030303-j_plain'
+      const samplePath = join(workspace, 'outputs', dirName, '01.glb')
+      await mkdir(join(workspace, 'outputs', dirName), { recursive: true })
+      const created = await createSampleGlb(pythonBin, samplePath)
+      assert.equal(created, true)
+      const sourceRelative = await writeMeshWork(workspace, dirName, '01.glb', await readFile(samplePath))
+
+      const res = await optimizeMesh3dWork(
+        ctx,
+        { path: sourceRelative, format: 'stl' },
+        { pythonBin },
+      )
+      assert.equal(res.ok, true, res.message)
+      assert.match(res.entry.image.path, /\/01\.stl$/)
+      assert.equal(res.report.outputFormat, 'stl')
+      assert.equal(res.report.texturePreserved, false)
+      assert.equal(res.entry.item.mesh3d.texture, false, 'STL 没有贴图，meta 不能标 texture=true')
+    })
+
+    await check('非法交付格式在参数层被拒绝', async () => {
+      const bad = await optimizeMesh3dWork(ctx, { path: 'outputs/demo/a.glb', format: 'fbx' })
+      assert.equal(bad.ok, false)
+      assert.equal(bad.code, 'invalid_request')
+      assert.match(bad.message, /format/)
     })
   } finally {
     await rm(workspace, { recursive: true, force: true })

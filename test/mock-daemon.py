@@ -106,7 +106,7 @@ SUPPORTED_REFERENCE_LOADERS = ("flux2",)
 REFERENCE_IMAGE_ITEM_FIELDS = ("image_b64",)
 # 远端 /generate 接受的 tool 取值：与契约 PROTOCOL.daemon.requestTools 同值。
 # outpaint 在远端就是「带蒙版的局部重绘」，不单列。
-PROTOCOL_TOOLS = ("generate", "upscale", "remove-bg", "pbr", "depth", "relight", "mesh3d")
+PROTOCOL_TOOLS = ("generate", "upscale", "remove-bg", "pbr", "depth", "relight", "mesh3d", "mesh3d-paint")
 # 资产工坊 GPU 后处理算子：与真 daemon 的 WORKSHOP_TOOLS 同值。
 WORKSHOP_TOOLS = ("remove-bg", "pbr", "depth", "relight")
 # 图生 3D（M4.4a）：独立 tool，与真 daemon 的 MESH3D_TOOL 同值。
@@ -280,10 +280,27 @@ FALLBACK_CONTRACT = {
             "maxOutputBytes": 48 * 1024 * 1024,
             "minInputEdge": 256,
             "models": [
-                {"id": "hunyuan3d-2mini", "repo": "tencent/Hunyuan3D-2mini", "texture": False},
-                {"id": "hunyuan3d-2.1", "repo": "tencent/Hunyuan3D-2.1", "texture": True},
-                {"id": "trellis2-4b", "repo": "microsoft/TRELLIS.2-4B", "texture": True},
+                {
+                    "id": "hunyuan3d-2mini",
+                    "repo": "tencent/Hunyuan3D-2mini",
+                    "texture": False,
+                    "resolutions": [{"value": 512}],
+                },
+                {
+                    "id": "hunyuan3d-2.1",
+                    "repo": "tencent/Hunyuan3D-2.1",
+                    "texture": True,
+                    "resolutions": [{"value": 512}],
+                },
+                {
+                    "id": "trellis2-4b",
+                    "repo": "microsoft/TRELLIS.2-4B",
+                    "texture": True,
+                    "resolutions": [{"value": 512}, {"value": 1024}],
+                },
             ],
+            "resolution": 512,
+            "seed": {"max": 2147483647},
             "targetFaces": {"default": 40000, "max": 200000, "min": 4000},
             "texture": False,
         },
@@ -312,6 +329,8 @@ _LIMIT_NUMERIC_KEYS = (
     "maxOutputEdge",
     # 资产工坊 GPU 后处理（tool=remove-bg / pbr）的源图长边下限。
     "minInputEdge",
+    # 图生 3D 的缺省分辨率档（模型级可选档在 models[].resolutions 里，整体覆盖）。
+    "resolution",
 )
 # 契约 limits 里的嵌套块：与 worker/config.py 的 LIMIT_NESTED_KEYS 同值，递归合并。
 _LIMIT_NESTED_KEYS = ("workshop",)
@@ -1784,6 +1803,41 @@ def _mesh3d_target_faces(raw) -> int:  # noqa: ANN001, ANN202
     return max(low, min(high, int(raw)))
 
 
+def _mesh3d_seed(raw) -> int:  # noqa: ANN001, ANN202
+    """随机种子：与真 daemon 一致按 ``limits.seed.max`` 钳制（缺省沿用时基随机值）。"""
+    seed_limit = int(_limit("seed").get("max") or 2**31 - 1)
+    if raw is None:
+        return int(time.time() * 1000) % seed_limit
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not float(raw).is_integer():
+        raise ValueError("mesh3d.seed 必须是整数")
+    return max(0, min(seed_limit, int(raw)))
+
+
+def _mesh3d_resolution(raw, model_id: str) -> int:  # noqa: ANN001, ANN202
+    """分辨率档位：只接受契约里该模型登记的档位，缺省取 ``limits.mesh3d.resolution``。"""
+    limits = _mesh3d_limits()
+    allowed: set[int] = set()
+    for item in limits.get("models") or []:
+        if isinstance(item, dict) and str(item.get("id") or "") == model_id:
+            for entry in item.get("resolutions") or []:
+                if isinstance(entry, dict) and entry.get("value") is not None:
+                    allowed.add(int(entry["value"]))
+    if not allowed:
+        allowed = {int(limits.get("resolution") or 512)}
+    default = int(limits.get("resolution") or 512)
+    if default not in allowed:
+        default = min(allowed)
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not float(raw).is_integer():
+        raise ValueError("mesh3d.resolution 必须是整数")
+    value = int(raw)
+    if value not in allowed:
+        supported = " / ".join(str(item) for item in sorted(allowed))
+        raise ValueError(f"模型 {model_id} 的分辨率只支持 {supported}（收到 {value}）")
+    return value
+
+
 def _png_has_alpha(data: bytes) -> bool:
     """只读 IHDR 判断 PNG 是否带透明通道（调色板 PNG 还需有 tRNS 块）。"""
     if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 33:
@@ -1875,13 +1929,14 @@ def validate_mesh3d_spec(spec) -> tuple[dict, str, list[dict], dict]:  # noqa: A
             f"模型 {model_id} 只输出几何白模（texture=false）：带贴图的 PBR 需要 24GB 容器"
         )
     target_faces = _mesh3d_target_faces(block.get("targetFaces", spec.get("targetFaces")))
+    seed = _mesh3d_seed(block.get("seed", spec.get("seed")))
+    resolution = _mesh3d_resolution(block.get("resolution", spec.get("resolution")), model_id)
     reference = parse_mesh3d_reference(spec.get("reference"))
-    seed_limit = int(_limit("seed").get("max") or 2**31 - 1)
     task = {
         "name": "01",
         "prompt": "",
         "negative_prompt": "",
-        "seed": int(time.time() * 1000) % seed_limit,
+        "seed": seed,
         "width": reference["width"],
         "height": reference["height"],
         "steps": 0,
@@ -1895,6 +1950,8 @@ def validate_mesh3d_spec(spec) -> tuple[dict, str, list[dict], dict]:  # noqa: A
             "repo": repo,
             "targetFaces": target_faces,
             "texture": texture,
+            "seed": seed,
+            "resolution": resolution,
             "implemented": True,
         },
     }

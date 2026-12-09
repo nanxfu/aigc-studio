@@ -4,7 +4,7 @@
  * 路径与方法取自 `shared/contract.js` 的 ROUTES（唯一来源）。
  */
 
-import { ERROR_CODES, JOB_CANCEL, LIMITS, TIMEOUTS, ROUTES } from '../../shared/contract.js'
+import { ERROR_CODES, JOB_CANCEL, LIMITS, MESH3D, TIMEOUTS, ROUTES } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 import { scanHistory, scanHistoryTree } from '../output.js'
 import { parseQuery, toInt } from '../route-kit.js'
@@ -20,6 +20,9 @@ import { optimizeMesh3dWork } from '../mesh3d-optimize.js'
 const GENERATE_BODY_MAX_BYTES = Math.max(
   TIMEOUTS.bodyMaxBytes,
   Math.ceil(((LIMITS.reference.maxBytes + LIMITS.mask.maxBytes) * 4) / 3) + 64 * 1024,
+  // 已有网格贴 PBR（tool=mesh3d-paint）会把 48 MB 的 GLB 以 base64 一起上传：
+  // base64 膨胀 4/3，再给源图与参数留余量。只放行这一条路由，其余仍按上面的公式。
+  Math.ceil((MESH3D.paint.maxMeshBytes * 4) / 3) + 2 * 1024 * 1024,
 )
 
 /**

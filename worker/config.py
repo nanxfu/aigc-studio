@@ -359,6 +359,8 @@ LIMIT_NUMERIC_KEYS = (
     "maxOutputEdge",
     # 资产工坊 GPU 后处理（tool=remove-bg / pbr）的源图长边下限。
     "minInputEdge",
+    # 图生 3D 的缺省分辨率档（模型级可选档在 models[].resolutions 里，整体覆盖）。
+    "resolution",
 )
 
 # 契约 limits 里的嵌套结构：注入契约的嵌套块要按「单个数值键」递归合并，而不是整体丢弃。

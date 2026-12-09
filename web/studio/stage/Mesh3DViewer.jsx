@@ -1,5 +1,6 @@
 import React from 'react'
 import { MESH3D } from '../../../shared/contract.js'
+import { importImageFile } from '../../api/library.ts'
 import { optimizeMesh3dWork } from '../../api/workshop.ts'
 import { request, resourceFetch, routePath } from '../../api.js'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
@@ -16,8 +17,16 @@ const CAMERA_VIEWS = [
 
 /** 后处理档位（顺序即界面按钮顺序，契约唯一来源是 `MESH3D.optimize`）。 */
 const MESH3D_OPTIMIZE_PRESETS = MESH3D.optimize.presets
+/** 交付格式（GLB 单文件 / OBJ + MTL + 贴图 / STL 纯几何）。 */
+const MESH3D_FORMATS = MESH3D.optimize.formats
+/** 2D 回流的三种图：深度给 ControlNet，法线与参考图进参考槽。 */
+const REFLOW_KINDS = [
+  { id: 'depth', labelKey: 'studio.mesh3d.reflowDepth', hintKey: 'studio.mesh3d.reflowDepthHint' },
+  { id: 'normal', labelKey: 'studio.mesh3d.reflowNormal', hintKey: 'studio.mesh3d.reflowNormalHint' },
+  { id: 'beauty', labelKey: 'studio.mesh3d.reflowReference', hintKey: 'studio.mesh3d.reflowReferenceHint' },
+]
 
-export function Mesh3DViewer({ image, t, onPreviewSaved }) {
+export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
   const host = React.useRef(null)
   const viewer = React.useRef(null)
   const modeSegRef = React.useRef(null)
@@ -33,11 +42,19 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
   const [optimizeOpen, setOptimizeOpen] = React.useState(false)
   const [optimizing, setOptimizing] = React.useState(false)
   const [optimizePreset, setOptimizePreset] = React.useState(MESH3D_OPTIMIZE_PRESETS[0])
+  const [deliverFormat, setDeliverFormat] = React.useState('glb')
+  const [texturePack, setTexturePack] = React.useState(true)
+  const [upAxis, setUpAxis] = React.useState('y')
+  const [normalizePivot, setNormalizePivot] = React.useState(true)
   const [normalizeScale, setNormalizeScale] = React.useState(false)
   const [keepSmallComponents, setKeepSmallComponents] = React.useState(false)
   const [optimizeReport, setOptimizeReport] = React.useState(null)
   const [optimizeError, setOptimizeError] = React.useState('')
   const [optimizedEntry, setOptimizedEntry] = React.useState(null)
+  const [reflowBusy, setReflowBusy] = React.useState('')
+  const [reflowError, setReflowError] = React.useState('')
+  const [paintBusy, setPaintBusy] = React.useState(false)
+  const [paintError, setPaintError] = React.useState('')
 
   useSlidingThumb(modeSegRef, mode)
 
@@ -56,6 +73,10 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
     setOptimizeError('')
     setOptimizedEntry(null)
     setOptimizeOpen(false)
+    setReflowBusy('')
+    setReflowError('')
+    setPaintBusy(false)
+    setPaintError('')
 
     async function load() {
       try {
@@ -159,6 +180,10 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
       const result = await optimizeMesh3dWork({
         path: image.path,
         preset: optimizePreset,
+        format: deliverFormat,
+        texturePack: deliverFormat === 'obj' && texturePack,
+        upAxis,
+        normalizePivot,
         normalizeScale,
         keepSmallComponents,
       })
@@ -174,6 +199,67 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
       setOptimizeError(String(error?.message || t('studio.mesh3d.optimizeFailed')))
     } finally {
       setOptimizing(false)
+    }
+  }
+
+  /**
+   * 当前视角回流 2D：深度图直接进 ControlNet depth 槽，法线 / 参考图导入作品库
+   * 并塞进参考图槽。
+   *
+   * 失败就地报错：回流是可选增值动作，不该打断查看与导出。
+   */
+  async function runReflow(kind) {
+    if (reflowBusy || state !== 'ready') return
+    const captured = viewer.current?.capture?.(kind, { maxEdge: MESH3D.maxInputEdge })
+    if (!captured?.dataUrl) {
+      setReflowError(t('studio.mesh3d.reflowFailed'))
+      return
+    }
+    setReflowBusy(kind)
+    setReflowError('')
+    try {
+      if (kind === 'depth') {
+        const handled = onReflow?.('depth', captured)
+        if (!handled) setReflowError(t('studio.mesh3d.reflowDepthUnavailable'))
+        return
+      }
+      const name = `${image.file || 'model'}-${kind === 'normal' ? 'normal' : 'view'}.png`
+      const result = await importImageFile({ data: captured.dataUrl, name })
+      if (!result?.ok) {
+        setReflowError(result?.message || t('studio.mesh3d.reflowFailed'))
+        return
+      }
+      const entry = result.data?.entry
+      const handled = onReflow?.(kind, captured, entry)
+      if (!handled) {
+        // 导入成功但外层没有接住槽位：至少让作品库刷新，用户能手动选它。
+        onPreviewSaved?.()
+        setReflowError(t('studio.mesh3d.reflowSlotFailed'))
+        return
+      }
+      onPreviewSaved?.()
+    } catch (error) {
+      setReflowError(String(error?.message || t('studio.mesh3d.reflowFailed')))
+    } finally {
+      setReflowBusy('')
+    }
+  }
+
+  const texturePackAvailable = deliverFormat === 'obj'
+  // 白模才能补贴图：已有 PBR 的模型再烘焙一次只是浪费一次 3d-devel 排队。
+  const canPaint = !hasPbr && Boolean(onPaint)
+
+  async function runPaint() {
+    if (paintBusy || !canPaint) return
+    setPaintBusy(true)
+    setPaintError('')
+    try {
+      const result = await onPaint({ meshPath: image.path })
+      if (!result?.ok) setPaintError(result?.message || t('studio.mesh3d.paintFailed'))
+    } catch (error) {
+      setPaintError(String(error?.message || t('studio.mesh3d.paintFailed')))
+    } finally {
+      setPaintBusy(false)
     }
   }
 
@@ -303,6 +389,18 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
             <Icon name="sliders" size={14} />
             <span>{t('studio.mesh3d.optimize')}</span>
           </button>
+          {canPaint ? (
+            <button
+              type="button"
+              className="ofs-btn is-quiet ofs-mesh3d-action-btn"
+              disabled={state !== 'ready' || paintBusy}
+              onClick={runPaint}
+              title={t('studio.mesh3d.paintHint')}
+            >
+              <Icon name="palette" size={14} />
+              <span>{paintBusy ? t('studio.mesh3d.paintRunning') : t('studio.mesh3d.paint')}</span>
+            </button>
+          ) : null}
           <a
             className="ofs-btn is-quiet ofs-mesh3d-export-btn"
             href={image.url}
@@ -319,6 +417,26 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
           <div className="ofs-mesh3d-optimize-head">
             <strong>{t('studio.mesh3d.optimizeTitle')}</strong>
             <span className="ofs-mesh3d-optimize-hint">{t('studio.mesh3d.optimizeExplain')}</span>
+          </div>
+
+          <div className="ofs-mesh3d-optimize-row">
+            <span className="ofs-mesh3d-optimize-label">{t('studio.mesh3d.deliverFormat')}</span>
+            <div className="ofs-seg" role="group" aria-label={t('studio.mesh3d.deliverFormat')}>
+              {MESH3D_FORMATS.map((format) => (
+                <button
+                  type="button"
+                  key={format.id}
+                  className={
+                    format.id === deliverFormat ? 'ofs-mesh3d-mode-btn is-on' : 'ofs-mesh3d-mode-btn'
+                  }
+                  aria-pressed={format.id === deliverFormat}
+                  disabled={optimizing}
+                  onClick={() => setDeliverFormat(format.id)}
+                >
+                  {t(`studio.mesh3d.deliverFormat.${format.id}`)}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="ofs-mesh3d-optimize-row">
@@ -350,6 +468,34 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
           </label>
           <p className="ofs-mesh3d-optimize-note">{t('studio.mesh3d.optimizeNormalizeScaleHint')}</p>
 
+          <div className="ofs-mesh3d-optimize-row">
+            <span className="ofs-mesh3d-optimize-label">{t('studio.mesh3d.upAxis')}</span>
+            <div className="ofs-seg" role="group" aria-label={t('studio.mesh3d.upAxis')}>
+              {MESH3D.optimize.upAxes.map((axis) => (
+                <button
+                  type="button"
+                  key={axis}
+                  className={axis === upAxis ? 'ofs-mesh3d-mode-btn is-on' : 'ofs-mesh3d-mode-btn'}
+                  aria-pressed={axis === upAxis}
+                  disabled={optimizing}
+                  onClick={() => setUpAxis(axis)}
+                >
+                  {axis === 'y' ? t('studio.mesh3d.upAxisY') : t('studio.mesh3d.upAxisZ')}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="ofs-mesh3d-optimize-check">
+            <input
+              type="checkbox"
+              checked={normalizePivot}
+              disabled={optimizing}
+              onChange={(event) => setNormalizePivot(event.target.checked)}
+            />
+            <span>{t('studio.mesh3d.normalizePivot')}</span>
+          </label>
+
           <label className="ofs-mesh3d-optimize-check">
             <input
               type="checkbox"
@@ -360,6 +506,19 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
             <span>{t('studio.mesh3d.optimizeKeepSmall')}</span>
           </label>
           <p className="ofs-mesh3d-optimize-note">{t('studio.mesh3d.optimizeKeepSmallHint')}</p>
+
+          {texturePackAvailable ? (
+            <label className="ofs-mesh3d-optimize-check">
+              <input
+                type="checkbox"
+                checked={texturePack}
+                disabled={optimizing}
+                onChange={(event) => setTexturePack(event.target.checked)}
+              />
+              <span>{t('studio.mesh3d.texturePack')}</span>
+            </label>
+          ) : null}
+          <p className="ofs-mesh3d-optimize-note">{t(`studio.mesh3d.deliverFormat.${deliverFormat}Hint`)}</p>
 
           <div className="ofs-mesh3d-optimize-actions">
             <button
@@ -394,9 +553,23 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
               </p>
               <p className="ofs-mesh3d-stats">
                 {optimizeReport.decimated === false
-                  ? t('studio.mesh3d.optimizeNoDecimate')
+                  ? optimizeReport.decimationSkipped === 'pymeshlab-missing'
+                    ? t('studio.mesh3d.optimizeSkippedTexture')
+                    : t('studio.mesh3d.optimizeNoDecimate')
                   : t('studio.mesh3d.optimizeBackend').replace('{backend}', String(optimizeReport.backend ?? '—'))}
               </p>
+              {optimizeReport.textureInput ? (
+                <p className="ofs-mesh3d-stats">
+                  {optimizeReport.texturePreserved
+                    ? t('studio.mesh3d.texturePreserved')
+                    : t('studio.mesh3d.textureDropped')}
+                </p>
+              ) : null}
+              {optimizeReport.textureFiles?.length ? (
+                <p className="ofs-mesh3d-stats">
+                  {t('studio.mesh3d.textureFiles').replace('{files}', optimizeReport.textureFiles.join(' · '))}
+                </p>
+              ) : null}
               {optimizedEntry?.image?.url ? (
                 <a
                   className="ofs-btn is-quiet"
@@ -412,10 +585,46 @@ export function Mesh3DViewer({ image, t, onPreviewSaved }) {
         </div>
       ) : null}
 
+      {state === 'ready' ? (
+        <div className="ofs-mesh3d-reflow" role="group" aria-label={t('studio.mesh3d.reflowTitle')}>
+          <div className="ofs-mesh3d-reflow-head">
+            <strong>{t('studio.mesh3d.reflowTitle')}</strong>
+            <span>{t('studio.mesh3d.reflowExplain')}</span>
+          </div>
+          <div className="ofs-mesh3d-reflow-actions">
+            {REFLOW_KINDS.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                className="ofs-btn is-quiet"
+                disabled={Boolean(reflowBusy)}
+                title={t(item.hintKey)}
+                onClick={() => runReflow(item.id)}
+              >
+                <Icon name={item.id === 'depth' ? 'focus' : item.id === 'normal' ? 'cube' : 'image'} size={14} />
+                <span>
+                  {reflowBusy === item.id ? t('studio.mesh3d.reflowRunning') : t(item.labelKey)}
+                </span>
+              </button>
+            ))}
+          </div>
+          {reflowError ? (
+            <p className="ofs-mesh3d-stats is-warn" role="alert">
+              {reflowError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="ofs-mesh3d-foot-meta">
         <p className="ofs-mesh3d-stats">
           {t('studio.mesh3d.navigation')}
         </p>
+        {paintError ? (
+          <p className="ofs-mesh3d-stats is-warn" role="alert">
+            {paintError}
+          </p>
+        ) : null}
         {previewError ? (
           <p className="ofs-mesh3d-stats is-warn" role="status">
             {t('studio.mesh3d.previewSaveFailed')}

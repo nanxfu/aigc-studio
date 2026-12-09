@@ -1382,7 +1382,39 @@ export function Stage(props) {
       <section ref={stageRef} className={isMesh3d ? 'ofs-stage is-mesh3d' : isDraftFork ? 'ofs-stage is-draft-fork' : 'ofs-stage'} data-view-enter={viewEnter ? 'true' : undefined}>
         <figure className={isDraftFork ? 'ofs-figure is-draft-fork' : 'ofs-figure'} style={isDraftFork ? { '--ofs-fork-preview-r': String(forkRatio) } : undefined}>
           <div className="ofs-print-slot" ref={stagePrintRef}>
-            {isMesh3d ? <Mesh3DViewer key={imageKey} image={image} t={t} onPreviewSaved={() => library.loadHistory?.()} /> : compareOpen && compareUrl ? (
+            {isMesh3d ? (
+              <Mesh3DViewer
+                key={imageKey}
+                image={image}
+                t={t}
+                onPreviewSaved={() => library.loadHistory?.()}
+                onReflow={(kind, captured, entry) => {
+                  if (kind === 'depth') {
+                    // 深度图直接进 ControlNet depth 槽（含「当前预设不支持时自动切预设」）。
+                    return Boolean(
+                      actions?.useMesh3dCaptureAsControl?.({
+                        dataUrl: captured?.dataUrl,
+                        width: captured?.width,
+                        height: captured?.height,
+                      }),
+                    )
+                  }
+                  // 法线 / 参考图：先导入成作品，再放进 2D 参考图槽。
+                  if (!entry?.image) return false
+                  return Boolean(actions?.useAsReference?.(entry))
+                }}
+                onPaint={({ meshPath }) =>
+                  actions?.runMesh3dPaint?.({
+                    meshPath,
+                    // 源图沿用作品血统：贴图参考必须还是同一张图。
+                    sourcePath:
+                      (typeof item?.sourceImage === 'string' && item.sourceImage.trim()) ||
+                      (typeof item?.params?.sourceImage === 'string' && item.params.sourceImage.trim()) ||
+                      '',
+                  })
+                }
+              />
+            ) : compareOpen && compareUrl ? (
               <CompareSlider
                 // 拉帘内部有分隔线位置等本地状态：换作品时按图路径重建，不沿用上一张的分隔位置。
                 key={imageKey}

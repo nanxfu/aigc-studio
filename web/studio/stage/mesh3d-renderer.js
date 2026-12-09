@@ -45,6 +45,56 @@ function createContactShadowTexture() {
   return tex
 }
 
+/**
+ * 深度 / 法线 / 参考图的离屏渲染材质。
+ *
+ * 三种回流都「以当前相机为准」：用户已经把模型转到想要的角度，这里只换一遍着色器，
+ * 用同一台相机与同一块画布再渲一次，而不是切回某个预设视角重新构图。
+ */
+function createDepthMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uNear: { value: 0.01 }, uFar: { value: 100 }, uInvert: { value: 0 } },
+    vertexShader: [
+      'varying float vDepth;',
+      'void main() {',
+      '  vec4 viewPos = modelViewMatrix * vec4(position, 1.0);',
+      '  vDepth = -viewPos.z;',
+      '  gl_Position = projectionMatrix * viewPos;',
+      '}',
+    ].join('\n'),
+    fragmentShader: [
+      'uniform float uNear;',
+      'uniform float uFar;',
+      'uniform float uInvert;',
+      'varying float vDepth;',
+      'void main() {',
+      '  float linearDepth = (vDepth - uNear) / max(uFar - uNear, 1e-5);',
+      '  float value = clamp(linearDepth, 0.0, 1.0);',
+      // 白近黑远是 ControlNet depth 的通用约定；uInvert 供需要反向的模型使用。
+      '  value = mix(value, 1.0 - value, uInvert);',
+      '  gl_FragColor = vec4(vec3(value), 1.0);',
+      '}',
+    ].join('\n'),
+    side: THREE.FrontSide,
+  })
+}
+
+/** 把离屏渲染结果缩到指定长边，返回 PNG data URL。 */
+function canvasToDataUrl(canvas, maxEdge) {
+  const edge = Math.max(64, Math.round(Number(maxEdge) || 1024))
+  const scale = Math.min(1, edge / Math.max(canvas.width, canvas.height))
+  if (scale >= 1) return canvas.toDataURL('image/png')
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round(canvas.width * scale))
+  out.height = Math.max(1, Math.round(canvas.height * scale))
+  const ctx = out.getContext('2d')
+  if (!ctx) return canvas.toDataURL('image/png')
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(canvas, 0, 0, out.width, out.height)
+  return out.toDataURL('image/png')
+}
+
 /** 极简灰阶转盘基准圈与十字刻度：提供空间尺度感而不喧宾夺主。 */
 function createTurntableFloor(floorY, radius) {
   const group = new THREE.Group()
@@ -463,6 +513,75 @@ export async function mountMesh3d(host, bytes, { signal, onLost, onPreview }) {
   activeDispose = dispose
   signal.addEventListener('abort', dispose, { once: true })
 
+  /**
+   * 把「当前相机视角」渲成一张贴图的 PNG data URL。
+   *
+   * 离屏渲染改的是全局 `scene.overrideMaterial`，因此必须在同步段里恢复，
+   * 不能跨 await：渲染期间用户滚动 / 转盘都会看到错材质的画面。
+   *
+   * @param {'depth'|'normal'|'beauty'} kind
+   * @param {{ maxEdge?: number, invert?: boolean }} [options]
+   * @returns {{ dataUrl: string, width: number, height: number } | null}
+   */
+  function capture(kind, { maxEdge = 1024, invert = false } = {}) {
+    if (disposed) return null
+    let canvas = null
+    // 长边即目标分辨率；短边按视口宽高比推出，不把非方形视口压成方形。
+    let width = Math.max(64, Math.round(Number(maxEdge) || 1024))
+    let height = width
+    // 宽高比跟随画布，避免把非方形视口压成方的。
+    const aspect = Math.max(0.2, Math.min(5, host.clientWidth / Math.max(1, host.clientHeight)))
+    if (aspect >= 1) width = Math.round(width * aspect)
+    else height = Math.round(height / aspect)
+
+    const previousSize = new THREE.Vector2()
+    renderer.getSize(previousSize)
+    const previousPixelRatio = renderer.getPixelRatio()
+    const floorVisible = floor?.group?.visible === true
+    const wasAutoRotate = controls.autoRotate
+
+    try {
+      renderer.setPixelRatio(1)
+      renderer.setSize(width, height)
+      camera.aspect = width / height
+      camera.updateProjectionMatrix()
+      controls.autoRotate = false
+      if (floor) floor.group.visible = false
+
+      if (kind === 'depth') {
+        const material = createDepthMaterial()
+        const near = Math.max(0.01, camera.near)
+        const far = Math.min(camera.far, controls.target.distanceTo(camera.position) + 12)
+        material.uniforms.uNear.value = near
+        material.uniforms.uFar.value = far
+        material.uniforms.uInvert.value = invert ? 1 : 0
+        // 深度要覆盖背面：单面材质会在内凹处留洞，用双面保证轮廓完整。
+        material.side = THREE.DoubleSide
+        scene.overrideMaterial = material
+        renderer.render(scene, camera)
+        scene.overrideMaterial = null
+        material.dispose()
+      } else if (kind === 'normal') {
+        scene.overrideMaterial = normal
+        renderer.render(scene, camera)
+        scene.overrideMaterial = null
+      } else {
+        renderer.render(scene, camera)
+      }
+      canvas = renderer.domElement
+      return { dataUrl: canvasToDataUrl(canvas, maxEdge), width: canvas.width, height: canvas.height }
+    } finally {
+      scene.overrideMaterial = null
+      if (floor) floor.group.visible = floorVisible
+      controls.autoRotate = wasAutoRotate
+      renderer.setPixelRatio(previousPixelRatio)
+      renderer.setSize(Math.max(1, Math.round(previousSize.x)), Math.max(1, Math.round(previousSize.y)))
+      camera.aspect = Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight)
+      camera.updateProjectionMatrix()
+      render()
+    }
+  }
+
   try {
     // 缩略图截取阶段隐藏转盘基准圈，保证列表缩略图干净纯粹。
     renderer.setPixelRatio(1)
@@ -481,6 +600,7 @@ export async function mountMesh3d(host, bytes, { signal, onLost, onPreview }) {
     dispose,
     channels,
     stats,
+    capture,
     material(mode) {
       const showWire = mode === 'wire'
       for (const overlay of wireOverlays) overlay.visible = showWire

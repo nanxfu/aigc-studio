@@ -78,6 +78,7 @@ import {
   normalizeDimension,
   normalizeLoraRequest,
   normalizeMesh3dRequest,
+  normalizeMesh3dPaintRequest,
   normalizeReference,
   normalizeReferences,
   normalizeTool,
@@ -1093,10 +1094,12 @@ export function submitValidated(queue, request = {}, meta = {}) {
       height: null,
       steps: 0,
       cfg: 0,
-      seed: 0,
+      // 种子参与采样器初始化：留空时在这里掷一次并固定下来，历史回看 / 重跑才能复现。
+      seed: mesh.seed ?? Math.floor(Math.random() * MESH3D.seed.max),
       count: 1,
       targetFaces: mesh.targetFaces,
       texture: mesh.texture,
+      resolution: mesh.resolution,
       // 与高清放大同形：sourcePath 用于产物 meta 的版本树溯源（3D 挂在源作品下）。
       reference: { sourcePath: mesh.reference.path || mesh.reference.sourcePath },
     }
@@ -1128,6 +1131,10 @@ export function submitValidated(queue, request = {}, meta = {}) {
       mesh3dModel: mesh.model,
       mesh3dTargetFaces: mesh.targetFaces,
       mesh3dTexture: mesh.texture,
+      mesh3dSeed: meshParams.seed,
+      mesh3dResolution: mesh.resolution,
+      // 补充视角只在模型声明支持时才会出现在这里（校验层已拒绝其余情况）。
+      mesh3dViews: Array.isArray(mesh.views) && mesh.views.length > 0 ? mesh.views : null,
       execution: 'cloud',
       saveTo: meshSaveTo,
       modelId: mesh.modelRepo,
@@ -1140,6 +1147,66 @@ export function submitValidated(queue, request = {}, meta = {}) {
     )
     void queue.runNext()
     return { ok: true, job: queue.publicView(meshJob) }
+  }
+
+  // ---- 已有网格贴 PBR（Phase 2：tool = mesh3d-paint）----
+  //
+  // 与 mesh3d 同构的独立分支：源图 + 已生成的 .glb 网格一起交给远端 Paint 段，
+  // 产物仍是 1 个 .glb，落进同一套归档与版本树（sourceImage 指向源图，rootImage 继承根）。
+  if (tool === MESH3D.paint.op) {
+    const paint = normalizeMesh3dPaintRequest({ ...request, tool })
+    if (!paint.ok) {
+      queue.log.info(`enqueue_rejected code=${paint.code} tool=mesh3d-paint pending=${queue.pending.length}`)
+      return paint
+    }
+    const paintParams = {
+      prompt: '',
+      negativePrompt: '',
+      width: null,
+      height: null,
+      steps: 0,
+      cfg: 0,
+      seed: paint.seed ?? Math.floor(Math.random() * MESH3D.seed.max),
+      count: 1,
+      targetFaces: paint.targetFaces,
+      texture: true,
+      resolution: MESH3D.resolution,
+      reference: { sourcePath: paint.reference.path || undefined },
+    }
+    let paintSaveTo = saveTo
+    if (request.saveTo !== undefined && request.saveTo !== null && request.saveTo !== '') {
+      const normalizedPaintSaveTo = normalizeSaveTo(request.saveTo, { defaultExtension: 'glb' })
+      if (!normalizedPaintSaveTo.ok) return normalizedPaintSaveTo
+      paintSaveTo = normalizedPaintSaveTo.relative
+    }
+    const paintJob = buildBaseJob(queue, request, jobSource, {
+      creationProvider: hostProvider,
+      provider: resolvedWorkshopProvider,
+      tool: MESH3D.paint.op,
+      mediaType: 'mesh3d',
+      presetId: paint.model,
+      params: paintParams,
+      reference: { path: paint.reference.path, imageB64: paint.reference.imageB64, strength: 1 },
+      references: null,
+      mesh3dModel: paint.model,
+      mesh3dTargetFaces: paint.targetFaces,
+      mesh3dTexture: true,
+      mesh3dSeed: paintParams.seed,
+      mesh3dResolution: MESH3D.resolution,
+      // 网格本体只在执行阶段进远端载荷，不写进 publicView。
+      mesh3dPaintMeshB64: paint.meshB64,
+      execution: 'cloud',
+      saveTo: paintSaveTo,
+      modelId: paint.modelRepo,
+    })
+    queue.acceptJob(paintJob, meta.originalRequest ?? request)
+    queue.trim()
+    queue.log.info(
+      `enqueue jobId=${paintJob.id} tool=mesh3d-paint model=${paint.model} ` +
+        `meshBytes=${Buffer.byteLength(paint.meshB64, 'base64')} pending=${queue.pending.length}`,
+    )
+    void queue.runNext()
+    return { ok: true, job: queue.publicView(paintJob) }
   }
 
   // ---- 资产工坊 GPU 后处理（M4.2a / M4.2b：tool = remove-bg / pbr）----

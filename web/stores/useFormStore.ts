@@ -50,6 +50,19 @@ export interface VideoAudioState {
   checkpoint: string
 }
 
+export interface Mesh3dCutoutPreview {
+  dataUrl: string
+  sourcePath: string
+  summary: {
+    width: number
+    height: number
+    transparent: boolean
+    visible: boolean
+    ok: boolean
+    coverage: number
+  }
+}
+
 export interface FormValues {
   prompt: string
   negative: string
@@ -75,8 +88,10 @@ export interface FormValues {
   videoCheckpoints: VideoCheckpointsState
   videoAudio: VideoAudioState
   mesh3dModel: string
-  mesh3dFaces: number | null
+  mesh3dResolution: number | null
+  mesh3dSeed: string
   mesh3dAutoCutout: boolean
+  mesh3dViews: Array<{ view: string; path: string; url: string; name: string }>
   references: ReferenceSlot[]
   control: Record<string, unknown> | null
   hiresFix: Record<string, unknown> | null
@@ -110,6 +125,9 @@ export interface FormSessionSlice {
 
 export interface FormStoreState extends FormSessionSlice {
   ratioId: string
+  /** 仅存内存的 3D 去背预览：供左栏表单与中央光桌同步呈现，不写入会话草稿快照。 */
+  mesh3dCutoutPreview: Mesh3dCutoutPreview | null
+  setMesh3dCutoutPreview: (preview: Mesh3dCutoutPreview | null) => void
   hydrateSession: (slice: Partial<FormSessionSlice>) => void
   commitSession: (patch: Partial<FormSessionSlice>) => void
   updateForm: (updater: (prev: FormValues) => FormValues) => FormValues
@@ -154,8 +172,10 @@ export const INITIAL_FORM_VALUES: FormValues = {
   videoCheckpoints: { highNoise: '', lowNoise: '' },
   videoAudio: { enabled: false, prompt: '', checkpoint: '' },
   mesh3dModel: '',
-  mesh3dFaces: null,
+  mesh3dResolution: null,
+  mesh3dSeed: '',
   mesh3dAutoCutout: true,
+  mesh3dViews: [],
   references: [],
   control: null,
   hiresFix: null,
@@ -182,6 +202,8 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
   blankDraft: null,
   previousBlankDrafts: [],
   ratioId: '1:1',
+  mesh3dCutoutPreview: null,
+  setMesh3dCutoutPreview: (mesh3dCutoutPreview) => set({ mesh3dCutoutPreview }),
 
   hydrateSession: (slice) =>
     set({
@@ -311,6 +333,7 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
 
   newCreation: () =>
     set((state) => ({
+      mesh3dCutoutPreview: null,
       form: {
         ...state.form,
         prompt: '',
@@ -335,5 +358,6 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
       blankDraft: null,
       previousBlankDrafts: [],
       ratioId: '1:1',
+      mesh3dCutoutPreview: null,
     }),
 }))

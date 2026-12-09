@@ -1374,6 +1374,7 @@ from worker.inference.upscale import (  # noqa: E402
 )
 from worker.transport.validator import (  # noqa: E402
     MESH3D_PIPELINE_LOADER,
+    MESH3D_PAINT_LOADER,
     MESH3D_TOOL,
     VIDEO_PIPELINE_LOADER,
     VIDEO_TOOL,
@@ -1389,7 +1390,10 @@ from worker.transport.validator import (  # noqa: E402
 
 # 不加载扩散管线、自带模型句柄与显存收尾的「GPU 算子」：工坊后处理 + 图生 3D + 开源视频。
 # 失败归因（可选依赖 / HF 权重）与显存清理对这三类走同一套口径。
-GPU_OP_TOOLS = (*WORKSHOP_TOOLS, MESH3D_TOOL, VIDEO_TOOL)
+# 3D 相关但不生成新几何的 tool（python 的 paint 烘焙）与生成 tool 走同一套
+# 失败归因 / 显存收尾口径，因此一起计入 GPU_OP_TOOLS。
+MESH3D_PAINT_TOOL = MESH3D_PAINT_LOADER
+GPU_OP_TOOLS = (*WORKSHOP_TOOLS, MESH3D_TOOL, MESH3D_PAINT_TOOL, VIDEO_TOOL)
 
 
 def _coerce_strength(value, has_mask: bool = False) -> float:  # noqa: ANN001
@@ -1416,6 +1420,8 @@ def parse_reference_spec(raw, pipeline_spec: dict) -> dict | None:  # noqa: ANN0
     if loader == WORKSHOP_PIPELINE_LOADER:
         return parse_workshop_reference(raw, pipeline_spec)
     if loader == MESH3D_PIPELINE_LOADER:
+        return parse_mesh3d_reference(raw, pipeline_spec)
+    if loader == MESH3D_PAINT_LOADER:
         return parse_mesh3d_reference(raw, pipeline_spec)
     if loader == VIDEO_PIPELINE_LOADER:
         return parse_video_reference(raw, pipeline_spec)
@@ -2603,6 +2609,7 @@ from worker.workshop_runner import (  # noqa: E402
     classify_workshop_failure,
     encode_workshop_channel as _encode_workshop_channel_impl,
     run_mesh3d_job as _run_mesh3d_job_impl,
+    run_mesh3d_paint_job as _run_mesh3d_paint_job_impl,
     run_workshop_job as _run_workshop_job_impl,
     workshop_pbr_channels as _workshop_pbr_channels_impl,
     workshop_pil as _workshop_pil,
@@ -2708,6 +2715,16 @@ def run_mesh3d_job(job: Job) -> list[dict]:
     )
 
 
+def run_mesh3d_paint_job(job: Job) -> list[dict]:
+    return _run_mesh3d_paint_job_impl(
+        job,
+        job_store=JOB_STORE,
+        release_pipeline_fn=release_pipeline,
+        update_job_step_fn=_update_job_step,
+        release_memory_fn=release_workshop_memory,
+    )
+
+
 def run_video_job(job: Job) -> list[dict]:
     from worker.inference.video_runner import run_video_job as _run_video_job_impl
 
@@ -2804,6 +2821,20 @@ def execute_job(job: Job) -> None:
                 STATE.jobs_done += len(results)
             total = round(time.time() - started, 2)
             log(f"[job] {job.job_id} 完成：{len(results)} 个网格，总耗时 {total}s（mesh3d）")
+            _finish_job(job, JOB_STATUS_DONE)
+            return
+        if job.tool == MESH3D_PAINT_TOOL:
+            _release_video_backends_if_loaded()
+            # 已有网格的 PBR 烘焙：只加载 Paint 段，产出与 mesh3d 同形的二进制 .glb。
+            results = run_mesh3d_paint_job(job)
+            _record_job_resources(job)
+            results = _attach_execution_report(job, results, spec=job.pipeline)
+            results = materialize_results(job, results)
+            JOB_STORE.set_results(job, results)
+            with STATE_LOCK:
+                STATE.jobs_done += len(results)
+            total = round(time.time() - started, 2)
+            log(f"[job] {job.job_id} 完成：{len(results)} 个贴图网格，总耗时 {total}s（mesh3d-paint）")
             _finish_job(job, JOB_STATUS_DONE)
             return
         if job.tool == VIDEO_TOOL:
@@ -3217,13 +3248,16 @@ def health_payload() -> dict:
             control_loaders=LOADERS.control_names(),
             inpaint_loaders=SUPPORTED_INPAINT_LOADERS,
             quantization=quantization_payload(),
-            tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL, VIDEO_TOOL),
+            tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL, MESH3D_PAINT_TOOL, VIDEO_TOOL),
             worker_profile=CONFIG.worker_profile,
             # 只有 3d-devel 容器且预编译 custom_rasterizer 真实可探测时才声明 PBR，绝不虚标。
             mesh3d=mesh3d_capabilities(
                 geometry=True,
                 pbr=(CONFIG.worker_profile == "3d-devel" and has_mesh3d_pbr_ops()),
                 trellis2=(CONFIG.worker_profile == "3d-devel" and trellis2_runtime_available()),
+                # FlashVDM 只用一台 PyTorch 解码器（406 MB turbo VAE），与 3d-devel 扩展无关：
+                # 只要 runtime 容器能跑 2mini，就能启用快抽。
+                flash_vdm=True,
             ),
             video=video_capabilities(
                 models=VIDEO_BACKENDS.list_models(),

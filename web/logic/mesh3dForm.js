@@ -1,16 +1,14 @@
 /**
- * 创作域「图生 3D」的纯逻辑：模型目录投影、目标面数档位、远端能力门禁与
+ * 创作域「图生 3D」的纯逻辑：模型目录投影、分辨率 / 种子归一、远端能力门禁与
  * 源图 Alpha 判定。
  *
  * 3D 不是扩散预设：模型目录来自契约 `MESH3D.models`，提交体固定
- * `{ tool: 'mesh3d', reference, mesh3d: { model, targetFaces, texture } }`。
+ * `{ tool: 'mesh3d', reference, mesh3d: { model, targetFaces, texture, seed, resolution } }`。
+ * 面数不再是表单参数——交付期的减面统一收口在 Viewer 的交付面板。
  * 这里不依赖 React / DOM，组件与单测共用同一份判定。
  */
 
 import { MESH3D } from '../../shared/contract.js'
-
-/** 表单里可选的三角面档位（契约允许 4000–200000，界面只给三档常用值）。 */
-export const MESH3D_FACE_OPTIONS = Object.freeze([10000, 40000, 100000])
 
 /** 默认 PBR / 白模能力提示所需的远端能力块。 */
 export function mesh3dRemoteCapabilities(compute) {
@@ -38,13 +36,6 @@ export function mesh3dTextureSupported(capabilities, model) {
   return offered ? offered.texture === true : true
 }
 
-/** 目标面数归一：只接受三档之一，缺失 / 非法回落到契约默认值。 */
-export function normalizeMesh3dFaces(value) {
-  const number = Number(value)
-  if (MESH3D_FACE_OPTIONS.includes(number)) return number
-  return MESH3D.targetFaces.default
-}
-
 /** 模型 id 归一：只接受契约目录内的 id，缺失 / 非法回落到默认模型。 */
 export function normalizeMesh3dModel(value) {
   const id = typeof value === 'string' ? value.trim() : ''
@@ -55,6 +46,81 @@ export function normalizeMesh3dModel(value) {
 export function mesh3dModelOf(value) {
   const id = normalizeMesh3dModel(value)
   return MESH3D.models.find((model) => model.id === id) || MESH3D.models[0]
+}
+
+/** 模型可选的分辨率档位（缺省档在第一位）。 */
+export function mesh3dResolutionOptionsOf(model) {
+  const options = Array.isArray(model?.resolutions) ? model.resolutions : []
+  const values = options
+    .map((item) => Number(item?.value))
+    .filter((value) => Number.isFinite(value))
+    .sort((a, b) => a - b)
+  if (values.length === 0) return [Number(MESH3D.resolution) || 512]
+  return values
+}
+
+/** 分辨率归一：只接受该模型登记的档位，非法值回落到缺省档。 */
+export function normalizeMesh3dResolution(value, model) {
+  const allowed = mesh3dResolutionOptionsOf(model)
+  const number = Number(value)
+  if (allowed.includes(number)) return number
+  const fallback = Number(MESH3D.resolution) || allowed[0]
+  return allowed.includes(fallback) ? fallback : allowed[0]
+}
+
+/**
+ * 种子归一：空白 → `''`（提交时由 Host 掷），非负整数原样保留，其余回落到 `''`。
+ *
+ * 与 2D 的 `seed` 字段同一套语义：空串表示「随机」，填了就是固定种子。
+ */
+export function normalizeMesh3dSeed(value) {
+  const text = String(value ?? '').trim()
+  if (!text) return ''
+  const number = Number(text)
+  if (!Number.isInteger(number) || number < 0) return ''
+  return String(Math.min(MESH3D.seed.max, number))
+}
+
+/** 生成期的稳定性语义：模型是否直出 PBR，还是先出白模再决定要不要贴图。 */
+export function mesh3dStageOf(model) {
+  return model?.texture === true ? 'shape+paint' : 'shape'
+}
+
+/**
+ * 补充视角槽位是否可用。
+ *
+ * `supportsViews` 是契约上的模型能力：为假时表单不显示两槽，`normalizeMesh3dViews`
+ * 也会把残留条目丢掉，避免把「选了但会被远端拒」的参数留在表单里。
+ */
+export function mesh3dViewsSupportedOf(model) {
+  return model?.supportsViews === true
+}
+
+/**
+ * 归一补充视角槽：只保留契约里登记过的非主视图，最多 `maxViews - 1` 张。
+ *
+ * @param {unknown} value `[{ view: 'back', path, url, name }]`
+ * @returns {Array<{ view: string, path: string, url: string, name: string }>}
+ */
+export function normalizeMesh3dViews(value) {
+  const list = Array.isArray(value) ? value : []
+  const allowed = (MESH3D.inputs?.views || []).filter((view) => view !== 'primary')
+  const seen = new Set()
+  const out = []
+  for (const entry of list) {
+    const view = typeof entry?.view === 'string' ? entry.view.trim() : ''
+    const path = typeof entry?.path === 'string' ? entry.path.trim() : ''
+    if (!allowed.includes(view) || !path || seen.has(view)) continue
+    seen.add(view)
+    out.push({
+      view,
+      path,
+      url: typeof entry?.url === 'string' ? entry.url : '',
+      name: typeof entry?.name === 'string' ? entry.name : '',
+    })
+    if (out.length >= (Number(MESH3D.inputs?.maxViews) || 3) - 1) break
+  }
+  return out
 }
 
 /**
@@ -76,6 +142,51 @@ export function mesh3dAlphaStateOf(pixels) {
 }
 
 /**
+ * 从 PNG data URL 读回 Alpha 概况（去背预览用）。
+ *
+ * 去背后的图只存在于内存里，没有落盘路径；这里用一张临时 Image + canvas 取像素，
+ * 环境没有 canvas（单测 / 服务端渲染）时返回 `null`，由调用方按「未知」处理。
+ *
+ * @param {string} dataUrl
+ * @returns {Promise<{ width: number, height: number, transparent: boolean, visible: boolean,
+ *   ok: boolean, coverage: number } | null>}
+ */
+export async function mesh3dAlphaSummaryOfDataUrl(dataUrl) {
+  const source = typeof dataUrl === 'string' ? dataUrl : ''
+  if (!source.startsWith('data:image/')) return null
+  if (typeof document === 'undefined' || typeof Image !== 'function') return null
+  const image = new Image()
+  image.decoding = 'async'
+  const loaded = await new Promise((resolve) => {
+    image.onload = () => resolve(true)
+    image.onerror = () => resolve(false)
+    image.src = source
+  })
+  if (!loaded) return null
+  const width = image.naturalWidth || image.width
+  const height = image.naturalHeight || image.height
+  if (!width || !height) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  context.drawImage(image, 0, 0, width, height)
+  let data
+  try {
+    data = context.getImageData(0, 0, width, height).data
+  } catch {
+    return null
+  }
+  const state = mesh3dAlphaStateOf({ width, height, data })
+  let visiblePixels = 0
+  for (let index = 3; index < data.length; index += 4) {
+    if (data[index] > 8) visiblePixels += 1
+  }
+  return { width, height, ...state, coverage: visiblePixels / (width * height) }
+}
+
+/**
  * 3D 表单的提交前门禁。
  *
  * 顺序与界面提示一致：没图 → 太小的图 → 模型未提供 → PBR 能力不足。
@@ -83,14 +194,31 @@ export function mesh3dAlphaStateOf(pixels) {
  *
  * @returns {{ ok: boolean, reason: ''|'selectImage'|'tooSmall'|'alphaEmpty'|'alphaRequired'|'modelUnsupported'|'pbrUnsupported' }}
  */
-export function mesh3dSubmitGate({ pixels, hasSource = false, model, capabilities, autoCutout = true }) {
-  if (!pixels && !hasSource) return { ok: false, reason: 'selectImage' }
-  if (pixels) {
-    const longEdge = Math.max(Number(pixels.width) || 0, Number(pixels.height) || 0)
+export function mesh3dSubmitGate({
+  pixels,
+  previewSummary = null,
+  hasSource = false,
+  model,
+  capabilities,
+  autoCutout = true,
+}) {
+  if (!pixels && !previewSummary && !hasSource) return { ok: false, reason: 'selectImage' }
+  const dims = previewSummary || pixels
+  if (dims) {
+    const longEdge = Math.max(Number(dims.width) || 0, Number(dims.height) || 0)
     if (longEdge < MESH3D.minInputEdge) return { ok: false, reason: 'tooSmall' }
   }
-  const alpha = mesh3dAlphaStateOf(pixels)
-  if (pixels) {
+  const alpha = previewSummary
+    ? {
+        transparent: Boolean(previewSummary.transparent),
+        visible: Boolean(previewSummary.visible),
+        ok: Boolean(previewSummary.ok),
+      }
+    : mesh3dAlphaStateOf(pixels)
+  if (previewSummary) {
+    if (!alpha.visible) return { ok: false, reason: 'alphaEmpty' }
+    if (!alpha.ok) return { ok: false, reason: 'alphaRequired' }
+  } else if (pixels) {
     // 全透明图没有可生成的主体：自动去背也救不回来，直接拦下。
     if (!alpha.visible) return { ok: false, reason: 'alphaEmpty' }
     if (!autoCutout && !alpha.ok) return { ok: false, reason: 'alphaRequired' }

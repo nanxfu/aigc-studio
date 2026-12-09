@@ -94,27 +94,75 @@
       "minCoverage": 0.0005
     },
     "mesh3d": {
+      "inputs": {
+        "maxViews": 3,
+        "views": [
+          "primary",
+          "back",
+          "side"
+        ]
+      },
       "maxBytes": 8388608,
       "maxInputEdge": 1024,
       "maxOutputBytes": 50331648,
       "minInputEdge": 256,
       "models": [
         {
+          "flashVdm": true,
           "id": "hunyuan3d-2mini",
           "repo": "tencent/Hunyuan3D-2mini",
+          "resolutions": [
+            {
+              "minFreeVramGb": 6,
+              "minVramGb": 6,
+              "value": 512
+            }
+          ],
+          "stage": "shape",
+          "supportsViews": false,
           "texture": false
         },
         {
+          "flashVdm": false,
           "id": "hunyuan3d-2.1",
           "repo": "tencent/Hunyuan3D-2.1",
+          "resolutions": [
+            {
+              "minFreeVramGb": 18,
+              "minVramGb": 24,
+              "value": 512
+            }
+          ],
+          "stage": "shape+paint",
+          "supportsViews": false,
           "texture": true
         },
         {
+          "flashVdm": false,
           "id": "trellis2-4b",
           "repo": "microsoft/TRELLIS.2-4B",
+          "resolutions": [
+            {
+              "minFreeVramGb": 18,
+              "minVramGb": 24,
+              "value": 512
+            },
+            {
+              "experimental": true,
+              "minFreeVramGb": 32,
+              "minVramGb": 40,
+              "value": 1024
+            }
+          ],
+          "stage": "shape+paint",
+          "supportsViews": false,
           "texture": true
         }
       ],
+      "resolution": 512,
+      "seed": {
+        "max": 2147483647
+      },
       "targetFaces": {
         "default": 40000,
         "max": 200000,

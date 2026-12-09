@@ -17,7 +17,7 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -35,6 +35,7 @@ const SCRIPT_PATH = join(ROOT, 'worker', 'mesh_postprocess.py')
 /** 后处理档位（顺序即界面按钮顺序，契约唯一来源是 `MESH3D.optimize`）。 */
 export const MESH3D_OPTIMIZE_PRESETS = MESH3D.optimize.presets
 const SUPPORTED_EXTS = new Set(MESH3D.optimize.extensions)
+const OUTPUT_FORMATS = new Set(MESH3D.optimize.formats.map((item) => item.id))
 const DEFAULT_TIMEOUT_MS = MESH3D.optimize.timeoutMs
 /** 失败时保留的 stderr 尾部长度：足够看清 Python traceback 的关键行，又不会撑爆日志。 */
 const STDERR_TAIL_CHARS = 600
@@ -128,11 +129,20 @@ function resolveRequest(body) {
     targetFaces = num
   }
   const upAxis = body.upAxis === 'z' ? 'z' : 'y'
+  const format = typeof body.format === 'string' && body.format.trim() ? body.format.trim() : 'glb'
+  if (!OUTPUT_FORMATS.has(format)) {
+    return { ok: false, code: 'invalid_request', message: `format 必须是 ${[...OUTPUT_FORMATS].join(' / ')} 之一` }
+  }
+  const packSpec = MESH3D.optimize.formats.find((item) => item.id === format)
+  // STL 只有几何：勾了贴图拆包也只会在产物里落一张空说明，直接拒绝更清楚。
+  const texturePack = body.texturePack === true && packSpec?.texture === true
   return {
     ok: true,
     preset,
     targetFaces,
     upAxis,
+    format,
+    texturePack,
     normalizePivot: body.normalizePivot !== false,
     normalizeScale: body.normalizeScale === true,
     keepSmallComponents: body.keepSmallComponents === true,
@@ -160,6 +170,14 @@ function normalizeReport(payload) {
     // 包围盒给界面「底面是否真的归零」一个可验证的读数，不必再解析一遍 GLB。
     boundsMin: bounds(payload.bounds_min),
     boundsMax: bounds(payload.bounds_max),
+    outputFormat: payload.output_format === 'obj' || payload.output_format === 'stl' ? payload.output_format : 'glb',
+    // 贴图真值：以「产物里是否真有 UV / 贴图」为准，不继承源 meta。
+    textureInput: payload.texture_input === true,
+    texturePreserved: payload.texture_preserved === true,
+    textureFiles: Array.isArray(payload.texture_files)
+      ? payload.texture_files.filter((item) => typeof item === 'string').slice(0, 8)
+      : [],
+    decimationSkipped: typeof payload.decimation_skipped === 'string' ? payload.decimation_skipped : '',
   }
 }
 
@@ -224,10 +242,11 @@ export async function optimizeMesh3dWork(ctx, body, options = {}) {
     )
   }
   const timeout = Number.isFinite(Number(options.timeoutMs)) ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS
-  const ext = extname(source.absolute).toLowerCase()
   const tempRoot = options.tempRoot || tmpdir()
   const tempDir = await mkdtemp(join(tempRoot, 'aigc-mesh-opt-'))
-  const tempOut = join(tempDir, `optimized${ext}`)
+  // 交付格式决定产物扩展名：`.glb` 单文件内嵌贴图，`.obj` 可带 MTL + 贴图拆包，`.stl` 只有几何。
+  const outputExt = MESH3D.optimize.formats.find((item) => item.id === spec.format).ext
+  const tempOut = join(tempDir, `optimized${outputExt}`)
 
   let report
   try {
@@ -237,9 +256,11 @@ export async function optimizeMesh3dWork(ctx, body, options = {}) {
       '--output', tempOut,
       '--preset', spec.preset,
       '--up-axis', spec.upAxis,
+      '--format', spec.format,
       '--json',
     ]
     if (spec.targetFaces !== null) args.push('--target-faces', String(spec.targetFaces))
+    if (spec.texturePack) args.push('--texture-pack')
     if (!spec.normalizePivot) args.push('--no-normalize-pivot')
     if (spec.normalizeScale) args.push('--normalize-scale')
     if (spec.keepSmallComponents) args.push('--keep-small-components')
@@ -279,8 +300,38 @@ export async function optimizeMesh3dWork(ctx, body, options = {}) {
     }
     report = normalizeReport(payload)
 
+    // 交付产物可能带 MTL 与贴图拆包文件：全部走同一次落盘，避免出现「OBJ 落盘了但贴图没跟上」。
+    // 脚本用 __STEM__ 占位 MTL 名（最终文件名由归档规则决定），这里按主文件 stem 绑定，
+    // 并把 OBJ 里的 mtllib 引用同步改写成真实文件名。
+    const archivedStem = '01'
+    const extraFiles = []
+    for (const rawName of [...(report.textureFiles || []), ...(payload.companions || [])]) {
+      if (typeof rawName !== 'string') continue
+      const sourceName = rawName
+      const name = sourceName.replace('__STEM__', archivedStem)
+      if (name !== basename(name)) continue
+      const tempPath = join(tempDir, sourceName)
+      if (existsSync(tempPath)) extraFiles.push({ name, tempPath })
+    }
+    if (spec.format === 'obj' && extraFiles.some((entry) => entry.name.endsWith('.mtl'))) {
+      const objText = await readFile(tempOut, 'utf8')
+      await writeFile(tempOut, objText.replaceAll('__STEM__', archivedStem), 'utf8')
+    }
     const saved = await saveJobOutput(ctx, buildDerivedJob(source, spec, sourceMeta, report, saveTo), [
-      { tempPath: tempOut, mediaType: 'mesh3d' },
+      {
+        tempPath: tempOut,
+        mediaType: 'mesh3d',
+        ext: spec.format,
+        // 统计口径：GLB 走容器解析（preflightMeshResults），OBJ / STL 直接用后处理报告的读数。
+        meshStats: {
+          vertices: report.finalVertices,
+          triangles: report.finalFaces,
+          materials: report.texturePreserved ? 1 : 0,
+          hasTexture: report.texturePreserved,
+          pbrChannels: report.textureFiles.map((name) => name.replace(/\.png$/i, '')),
+        },
+        extraFiles,
+      },
     ])
     const dirName = String(saved.dir).split('/').pop()
     const item = await readHistoryItem(ctx, outputRoot(ctx), dirName)
@@ -317,6 +368,8 @@ function buildDerivedJob(source, spec, sourceMeta, report, saveTo) {
     ? sourceMeta.mesh3d.model
     : 'mesh3d-optimize'
   const targetFaces = spec.targetFaces ?? MESH3D.optimize.presetFaces[spec.preset] ?? null
+  // 贴图真值取产物：OBJ + 拆包、或 GLB 仍带 UV/贴图时为 true；STL 恒为 false。
+  const texture = report.texturePreserved === true
   return {
     id: `local-mesh3d-optimize-${randomBytes(4).toString('hex')}`,
     tool: 'mesh3d',
@@ -338,12 +391,20 @@ function buildDerivedJob(source, spec, sourceMeta, report, saveTo) {
       seed: 0,
       count: 1,
       targetFaces,
-      texture: sourceMeta?.mesh3d?.texture === true,
+      texture,
+      resolution: Number.isFinite(Number(sourceMeta?.mesh3d?.resolution))
+        ? Number(sourceMeta.mesh3d.resolution)
+        : null,
       reference: { sourcePath: source.relative },
     },
     mesh3dModel: model,
     mesh3dTargetFaces: targetFaces,
-    mesh3dTexture: sourceMeta?.mesh3d?.texture === true,
+    mesh3dTexture: texture,
+    // 种子沿用源作品：后处理不重新采样，换一个种子会让「从同一张图生成的模型」对不上。
+    mesh3dSeed: Number.isInteger(sourceMeta?.mesh3d?.seed) ? sourceMeta.mesh3d.seed : null,
+    mesh3dResolution: Number.isFinite(Number(sourceMeta?.mesh3d?.resolution))
+      ? Number(sourceMeta.mesh3d.resolution)
+      : null,
     // 后处理报告单独记一份：读取端能直接显示「原 X 面 → 新 Y 面 / 减面后端」，
     // 不必比对两个作品的网格统计。
     mesh3dOptimize: report,
