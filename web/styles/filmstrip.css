@@ -3,7 +3,7 @@
  */
 
 .ofs-filmstrip {
-  --ofs-filmstrip-thumb: 62px;
+  --ofs-filmstrip-thumb: 66px;
   --ofs-filmstrip-column: calc(var(--ofs-filmstrip-thumb) + 8px);
   position: relative;
   z-index: 10;

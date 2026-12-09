@@ -33,7 +33,7 @@ export function SeedField({ t, seed, patchForm, resetSeed }) {
           value={seed}
           placeholder={t('studio.random')}
           aria-label={t('studio.seed')}
-          aria-describedby={hintId}
+          aria-describedby={drawn ? hintId : undefined}
           onChange={(event) => patchForm({ seed: event.target.value })}
         />
         <button
@@ -60,12 +60,12 @@ export function SeedField({ t, seed, patchForm, resetSeed }) {
           {t('studio.seed.reset')}
         </button>
       </div>
-      <p id={hintId} className="ofs-seed-hint" role="status">
-        {drawn ? <Icon name="check" size={11} /> : null}
-        {drawn
-          ? formatText(t('studio.seed.drawn'), { seed: seedText })
-          : t(seedText ? 'studio.seed.fixedHint' : 'studio.seed.randomHint')}
-      </p>
+      {drawn ? (
+        <p id={hintId} className="ofs-seed-hint" role="status">
+          <Icon name="check" size={11} />
+          {formatText(t('studio.seed.drawn'), { seed: seedText })}
+        </p>
+      ) : null}
     </div>
   )
 }

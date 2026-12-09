@@ -45,13 +45,13 @@ export function PipelineProposalCard({ pipeline, disabled = false, locale = 'zh'
         gap: '10px',
         padding: '12px',
         borderRadius: '10px',
-        border: '1px solid var(--border, rgba(128,128,128,0.28))',
-        background: 'var(--bg-elevated, var(--surface, transparent))',
+        border: '1px solid var(--ofs-hairline)',
+        background: 'var(--ofs-card-solid)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
         <strong style={{ fontSize: '13px' }}>{pipeline.summaryZh}</strong>
-        <span style={{ fontSize: '11px', color: 'var(--fg-muted, inherit)' }}>
+        <span style={{ fontSize: '11px', color: 'var(--ofs-ink-2)' }}>
           {en ? `${activeSteps.length}/${steps.length} steps` : `已选 ${activeSteps.length}/${steps.length} 步`}
         </span>
       </div>

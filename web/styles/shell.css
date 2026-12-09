@@ -324,8 +324,7 @@
   flex: 0 0 auto;
 }
 
-.ofs-compute,
-.ofs-workspace-btn {
+.ofs-compute {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -348,19 +347,16 @@
     transform var(--ofs-time-press) var(--ofs-ease-press);
 }
 
-.ofs-compute:hover,
-.ofs-workspace-btn:hover {
+.ofs-compute:hover {
   border-color: var(--ofs-accent-soft-border);
   color: var(--ofs-ink);
 }
 
-.ofs-compute:active,
-.ofs-workspace-btn:active {
+.ofs-compute:active {
   transform: translateY(0.5px) scale(0.975);
 }
 
-.ofs-compute[aria-expanded="true"],
-.ofs-workspace-btn[aria-expanded="true"] {
+.ofs-compute[aria-expanded="true"] {
   border-color: var(--ofs-accent-soft-border);
   background: var(--ofs-card-solid);
 }
@@ -643,23 +639,20 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 工作区切换（独立客户端）：顶栏路径胶囊 + 切换菜单 ──────────── */
-.ofs-workspace-btn {
-  max-width: 280px;
-  width: 100%;
-}
-
+/* ── 工作区切换（独立客户端）：顶栏工具簇目录按钮 + 切换菜单 ──────────── */
 .ofs-workspace {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
 }
 
-.ofs-workspace-name {
-  max-width: 180px;
+.ofs-workspace-btn[aria-expanded="true"] {
+  background: var(--ofs-ink-wash);
+  color: var(--ofs-ink);
 }
 
 .ofs-workspace-popover {
   width: 320px;
+  right: 0;
+  left: auto;
 }
 
 /* 当前路径独立呈现；未配置时只显示一个状态，不叠加重复标签。 */

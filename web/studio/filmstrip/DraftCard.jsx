@@ -51,13 +51,20 @@ export function DraftCard(props) {
   const labels = props.labels && typeof props.labels === 'object' ? props.labels : {}
   const width = sizeOf(props.width) || 1024
   const height = sizeOf(props.height) || 1024
-  const ratio = width / height
+  const parsedRatioHint = (() => {
+    if (typeof props.ratioHint !== 'string' || !props.ratioHint.includes(':')) return 0
+    const [rw, rh] = props.ratioHint.split(':').map(Number)
+    return Number.isFinite(rw) && Number.isFinite(rh) && rw > 0 && rh > 0 ? rw / rh : 0
+  })()
+  const ratio = parsedRatioHint || (width / height)
   const viewfinderWidth = Math.max(12, ratio >= 1 ? FRAME_BOX : Math.round(FRAME_BOX * ratio))
   const viewfinderHeight = Math.max(12, ratio >= 1 ? Math.round(FRAME_BOX / ratio) : FRAME_BOX)
-  const ratioText = (() => {
-    const template = pickText(labels.ratio, '{width} × {height}')
-    return template.split('{width}').join(String(width)).split('{height}').join(String(height))
-  })()
+  const ratioText = typeof props.specLabel === 'string' && props.specLabel.trim()
+    ? props.specLabel.trim()
+    : (() => {
+        const template = pickText(labels.ratio, '{width} × {height}')
+        return template.split('{width}').join(String(width)).split('{height}').join(String(height))
+      })()
   const active = Boolean(props.active)
   const pending = Boolean(props.pending)
   const draft = Boolean(props.draft)

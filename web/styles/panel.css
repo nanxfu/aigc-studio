@@ -2746,7 +2746,7 @@
 .ofs-prompt-editor .cm-editor {
   background: transparent;
   color: var(--ofs-ink);
-  font-family: inherit;
+  font-family: var(--ofs-font);
   font-size: 13px;
   line-height: 1.62;
   outline: none;
@@ -2754,6 +2754,10 @@
 
 .ofs-prompt-editor .cm-editor.cm-focused {
   outline: none;
+}
+
+.ofs-prompt-editor .cm-scroller {
+  font-family: var(--ofs-font);
 }
 
 .ofs-prompt-editor.is-studio .cm-scroller {
@@ -2772,6 +2776,7 @@
 
 .ofs-prompt-editor .cm-content {
   padding: 0;
+  font-family: var(--ofs-font);
   caret-color: var(--ofs-ink);
 }
 

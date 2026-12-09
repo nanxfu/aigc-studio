@@ -251,14 +251,6 @@ export function TopBar(props) {
   // 切换成功后先展示本次返回的视图（override），等 /state 快照追上新的 current 再清掉。
   const workspace = workspaceOverride || hostWorkspaceView || fallbackWorkspace
   const workspaceCurrent = workspace ? workspace.current : ''
-  const workspaceLabel = workspaceCurrent ? workspaceLabelOf(workspaceCurrent) : t('topbar.workspace.none')
-  const workspaceLabelCandidates = React.useMemo(
-    () => [...new Set([
-      workspaceLabel,
-      ...(workspace && Array.isArray(workspace.recent) ? workspace.recent.map(workspaceLabelOf) : []),
-    ].filter(Boolean))],
-    [workspaceLabel, workspace],
-  )
   // 后端报告有活跃任务时不允许切换（switchable:false），入口保持可见但置灰。
   const workspaceSwitchable = !workspace || workspace.switchable !== false
 
@@ -471,115 +463,97 @@ export function TopBar(props) {
         </button>
       </nav>
 
-      {/* 当前工作区：显示末尾两段路径（title 是全路径），点击展开切换菜单。
-          Electron 用原生目录选择，浏览器开发态用 prompt 输入绝对路径。 */}
-      <div className="ofs-pill-wrap ofs-workspace" ref={workspaceWrapRef}>
-        <button
-          type="button"
-          className="ofs-workspace-btn"
-          title={workspaceCurrent || t('topbar.workspace.none')}
-          aria-label={workspaceCurrent || t('topbar.workspace.none')}
-          aria-expanded={workspaceOpen}
-          aria-haspopup="menu"
-          onClick={() => setWorkspaceOpen((value) => !value)}
-        >
-          <Icon name="folder" size={14} />
-          <span className="ofs-workspace-name ofs-width-stack">
-            {workspaceLabelCandidates.map((label) => (
-              <span
-                key={label}
-                className="ofs-width-stack-ghost"
-                aria-hidden="true"
-                data-measure-only="true"
-              >
-                {label}
-              </span>
-            ))}
-            <span className="ofs-width-stack-value">{workspaceLabel}</span>
-          </span>
-          <span className="ofs-pill-caret" aria-hidden="true">
-            <Icon name="chevronDown" size={13} />
-          </span>
-        </button>
-
-        {workspacePopoverPresence.mounted ? (
-          <div
-            className="ofs-popover ofs-workspace-popover"
-            data-exiting={workspacePopoverPresence.exiting ? 'true' : undefined}
-            role="menu"
-          >
-            <div className="ofs-workspace-current">
-              {workspaceCurrent ? (
-                <>
-                  <span className="ofs-workspace-current-label">{t('topbar.workspace.current')}</span>
-                  <span className="ofs-workspace-full" title={workspaceCurrent}>
-                    {workspaceCurrent}
-                  </span>
-                </>
-              ) : (
-                <span className="ofs-workspace-empty">{t('topbar.workspace.none')}</span>
-              )}
-            </div>
-
-            {!workspaceSwitchable ? <p className="ofs-popover-hint">{t('topbar.workspace.busy')}</p> : null}
-
+      <div className="ofs-topbar-actions">
+        <div className="ofs-topbar-utilities">
+          {/* 当前工作区：收进右侧工具簇的紧凑目录图标，避免截断路径胶囊割裂顶栏中段。 */}
+          <div className="ofs-pill-wrap ofs-workspace" ref={workspaceWrapRef}>
             <button
               type="button"
-              role="menuitem"
-              className="ofs-popover-row"
-              onClick={chooseWorkspace}
-              disabled={workspaceBusy || !workspaceSwitchable}
+              className="ofs-icon-btn ofs-workspace-btn"
+              title={workspaceCurrent || t('topbar.workspace.none')}
+              aria-label={workspaceCurrent || t('topbar.workspace.none')}
+              aria-expanded={workspaceOpen}
+              aria-haspopup="menu"
+              onClick={() => setWorkspaceOpen((value) => !value)}
             >
-              <Icon name="folder" size={15} />
-              {workspaceBusy ? t('topbar.workspace.switching') : t('topbar.workspace.choose')}
+              <Icon name="folder" size={16} />
             </button>
 
-            {compute.openFolder ? (
-              <button
-                type="button"
-                role="menuitem"
-                className="ofs-popover-row"
-                onClick={() => {
-                  setWorkspaceOpen(false)
-                  compute.openFolder()
-                }}
+            {workspacePopoverPresence.mounted ? (
+              <div
+                className="ofs-popover ofs-workspace-popover"
+                data-exiting={workspacePopoverPresence.exiting ? 'true' : undefined}
+                role="menu"
               >
-                <Icon name="folderOpen" size={15} />
-                {t('topbar.workspace.openFolder')}
-              </button>
-            ) : null}
-
-            {workspace && workspace.recent.length > 0 ? (
-              <>
-                <div className="ofs-popover-head">
-                  <span>{t('topbar.workspace.recent')}</span>
+                <div className="ofs-workspace-current">
+                  {workspaceCurrent ? (
+                    <>
+                      <span className="ofs-workspace-current-label">{t('topbar.workspace.current')}</span>
+                      <span className="ofs-workspace-full" title={workspaceCurrent}>
+                        {workspaceCurrent}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="ofs-workspace-empty">{t('topbar.workspace.none')}</span>
+                  )}
                 </div>
-                {workspace.recent.slice(0, 6).map((path) => (
+
+                {!workspaceSwitchable ? <p className="ofs-popover-hint">{t('topbar.workspace.busy')}</p> : null}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ofs-popover-row"
+                  onClick={chooseWorkspace}
+                  disabled={workspaceBusy || !workspaceSwitchable}
+                >
+                  <Icon name="folder" size={15} />
+                  {workspaceBusy ? t('topbar.workspace.switching') : t('topbar.workspace.choose')}
+                </button>
+
+                {compute.openFolder ? (
                   <button
-                    key={path}
                     type="button"
                     role="menuitem"
                     className="ofs-popover-row"
-                    title={path}
-                    disabled={workspaceBusy || path === workspaceCurrent}
-                    onClick={() => applyWorkspace(path)}
+                    onClick={() => {
+                      setWorkspaceOpen(false)
+                      compute.openFolder()
+                    }}
                   >
-                    <Icon name="folder" size={14} />
-                    <span className="ofs-workspace-recent">{workspaceLabelOf(path)}</span>
+                    <Icon name="folderOpen" size={15} />
+                    {t('topbar.workspace.openFolder')}
                   </button>
-                ))}
-              </>
-            ) : null}
+                ) : null}
 
-            {workspaceError ? (
-              <p className="ofs-popover-hint ofs-workspace-error" role="alert">{workspaceError}</p>
+                {workspace && workspace.recent.length > 0 ? (
+                  <>
+                    <div className="ofs-popover-head">
+                      <span>{t('topbar.workspace.recent')}</span>
+                    </div>
+                    {workspace.recent.slice(0, 6).map((path) => (
+                      <button
+                        key={path}
+                        type="button"
+                        role="menuitem"
+                        className="ofs-popover-row"
+                        title={path}
+                        disabled={workspaceBusy || path === workspaceCurrent}
+                        onClick={() => applyWorkspace(path)}
+                      >
+                        <Icon name="folder" size={14} />
+                        <span className="ofs-workspace-recent">{workspaceLabelOf(path)}</span>
+                      </button>
+                    ))}
+                  </>
+                ) : null}
+
+                {workspaceError ? (
+                  <p className="ofs-popover-hint ofs-workspace-error" role="alert">{workspaceError}</p>
+                ) : null}
+              </div>
             ) : null}
           </div>
-        ) : null}
-      </div>
-
-      <div className="ofs-topbar-actions">
-        <div className="ofs-topbar-utilities">
 
           {/* 应用自身更新：独立入口，不再塞进算力胶囊（M2.8 阶段 B）。 */}
           <UpdateEntry

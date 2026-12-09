@@ -430,6 +430,10 @@ export function Filmstrip(props) {
               labels={draftCardLabels}
               width={newDraftCard.width}
               height={newDraftCard.height}
+              specLabel={newDraftCard.mediaType === 'video'
+                ? [newDraftCard.ratio || '16:9', newDraftCard.resolution || ''].filter(Boolean).join(' · ')
+                : ''}
+              ratioHint={newDraftCard.mediaType === 'video' ? (newDraftCard.ratio || '16:9') : ''}
               presetLabel={newDraftCard.presetLabel}
               prompt={newDraftCard.prompt}
               active={workspaceMode === 'new_draft' && newDraftCard.pending !== true}

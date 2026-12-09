@@ -251,10 +251,10 @@ export function BatchWorkshopMenu({
             gap: '4px',
             minWidth: '150px',
             padding: '6px',
-            background: 'var(--bg-elevated, var(--surface, #1c1c1e))',
-            border: '1px solid var(--border, rgba(128,128,128,0.28))',
+            background: 'var(--ofs-card-solid)',
+            border: '1px solid var(--ofs-hairline)',
             borderRadius: '8px',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.22)',
+            boxShadow: 'var(--ofs-shadow-lift)',
           }}
         >
           {BATCH_PRESETS.map((preset) => (

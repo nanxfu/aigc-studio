@@ -197,7 +197,13 @@ export function ReferenceSection(props) {
                 {t('studio.video.swapFrames')}
               </button>
             ) : null}
-            <Tooltip text={t(isVideoMode ? 'studio.video.firstFrameHint' : 'studio.reference.tooltip')} />
+            <Tooltip
+              text={t(
+                isVideoMode
+                  ? (max >= 2 ? 'studio.video.framesEmptyHint' : 'studio.video.framesFirstOnlyEmptyHint')
+                  : 'studio.reference.tooltip',
+              )}
+            />
             <span className="ofs-fieldset-readout">{`${items.length} / ${max}`}</span>
           </span>
         )}
@@ -270,15 +276,9 @@ export function ReferenceSection(props) {
           ) : null}
         </div>
 
-        {/* 视频模式下按模型上限区分「单首帧」与「首尾帧」语义，避免单帧模型误导用户再加尾帧。 */}
-        {isVideoMode && items.length === 0 ? (
-          <p className="ofs-hint is-left">
-            {t(max >= 2 ? 'studio.video.framesEmptyHint' : 'studio.video.framesFirstOnlyEmptyHint')}
-          </p>
-        ) : isVideoMode && items.length === 1 ? (
-          <p className="ofs-hint is-left">
-            {t(max >= 2 ? 'studio.video.framesOneHint' : 'studio.video.framesFirstOnlyReadyHint')}
-          </p>
+        {/* 视频首尾帧说明已收进标题 Tooltip，仅在已放首帧且支持尾帧时提示可继续补尾帧。 */}
+        {isVideoMode && items.length === 1 && max >= 2 ? (
+          <p className="ofs-hint is-left">{t('studio.video.framesOneHint')}</p>
         ) : null}
 
         {/* 满额：入口收起，用一句话说明为什么加不了（SPEC §5.21 §3）。单首帧视频已在上方说明，不重复提示。 */}

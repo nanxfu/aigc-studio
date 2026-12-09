@@ -12,7 +12,7 @@ import { IMAGE_TOOLS, toolPromptPlaceholderOf } from '../logic/imageTool.js'
 import { OUTPAINT_ENGINE, UPSCALE } from '../../shared/contract.js'
 import { activeQualityModeOf, generationSecondsOf } from '../../shared/variants.js'
 import { normalizeOutpaintContent } from '../logic/outpaint.js'
-import { deviceShortOf, jobCountText, jobProgressText, providerLabelOf } from '../logic/status.js'
+import { deviceShortOf, formatDownloadDetail, jobCountText, jobDownloadOf, jobProgressText, providerLabelOf } from '../logic/status.js'
 import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '../logic/video.js'
 import {
   addShotToStrip,
@@ -54,6 +54,7 @@ import { evaluateOutputPrompt, fetchOutputAttribution } from '../api/resources.j
 import { useAttributionStore } from './editor/attributionStore.ts'
 import { AttributionOverlay } from './stage/AttributionOverlay.jsx'
 import { ShotStrip } from './stage/ShotStrip.jsx'
+import { VideoWaitingMonitor } from './stage/VideoWaitingMonitor.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
 
 /** 出图后一分钟内才算「刚落定」，超过就当历史作品直接陈列。 */
@@ -232,14 +233,25 @@ export function Stage(props) {
   const stageJob = focusedJobId
     ? focusedPendingJob
     : (draftCard.explicit === true ? null : activeJob)
-  const jobProgressLabel = (targetJob) => (
-    targetJob
-      ? (['loading', 'remote-queued', 'finalizing'].includes(targetJob.stageCode)
-          ? jobProgressText(t, targetJob, compute.sessionState)
-          : jobCountText(t, targetJob))
-      : ''
-  )
-  // 舞台胶囊只保留「还在动 + 第 N/M 张」：阶段名与已等待由顶部生图流水线负责，不重复说两遍。
+  const sessionDetailText = typeof compute.session?.detail === 'string' ? compute.session.detail.trim() : ''
+  const jobProgressLabel = (targetJob) => {
+    if (!targetJob) return ''
+    const download = jobDownloadOf(targetJob)
+    if (download) {
+      const detail = formatDownloadDetail(t, download)
+      const base = jobProgressText(t, targetJob, compute.sessionState)
+      return detail ? `${base} ${detail}` : base
+    }
+    if (targetJob.stageCode === 'waiting-session' && sessionDetailText) {
+      return sessionDetailText
+    }
+    if (targetJob.mediaType === 'video' || ['loading', 'remote-queued', 'finalizing'].includes(targetJob.stageCode)) {
+      return jobProgressText(t, targetJob, compute.sessionState)
+    }
+    return jobCountText(t, targetJob)
+  }
+  // 舞台胶囊只保留「还在动 + 第 N/M 张」：阶段名与已等待由顶部生图流水线负责，不重复说两遍；
+  // 视频冷启/权重下载耗时长，直接透出细分阶段与实时网速。
   const progressText = jobProgressLabel(activeJob)
   const stageProgressText = jobProgressLabel(stageJob)
   const { useInspiration, applyInspirationItem } = form
@@ -900,7 +912,8 @@ export function Stage(props) {
       <section ref={stageRef} className="ofs-stage ofs-stage--generating" data-view-enter={viewEnter ? 'true' : undefined}>
         <div className="ofs-figure">
           <GenerationPreview key={generationKey} t={t} job={stageJob}
-            sessionState={compute.sessionState} ratio={ratioOf(fields.width ?? formFields.width, fields.height ?? formFields.height)}
+            sessionState={compute.sessionState} sessionDetail={sessionDetailText}
+            ratio={ratioOf(fields.width ?? formFields.width, fields.height ?? formFields.height)}
             onPreviewReady={(preview) => {
               generationPreviewsRef.current.set(generationKey, preview)
               if (generationPreviewsRef.current.size > 8) generationPreviewsRef.current.delete(generationPreviewsRef.current.keys().next().value)
@@ -998,45 +1011,54 @@ export function Stage(props) {
                   <span className="ofs-video-hud-spec">{videoSpecHud}</span>
                 </div>
               ) : null}
-              <div className="ofs-empty-card ofs-draft-blank">
-                <p className="ofs-empty-title">
-                  {t(isVideoDraft ? 'studio.stage.videoDraftTitle' : stageJob?.status === 'running'
-                    ? 'studio.stage.draftRunningTitle' : draftCard.pending || stageJob
-                      ? 'studio.stage.draftQueuedTitle' : 'studio.stage.newDraftTitle')}
-                </p>
-                <p className="ofs-muted">
-                  {draftCard.pending || stageJob
-                    ? t(isVideoDraft ? 'studio.stage.videoDraftPending' : 'studio.stage.newDraftPending')
-                    : (stopped ? t('studio.stage.stoppedHint') : (isVideoDraft ? videoDraftHintText : t('studio.stage.newDraftHint')))}
-                </p>
-                {isVideoDraft && (draftCard.pending || stageJob) ? (
-                  <p className="ofs-video-expect">{t('studio.stage.videoQueueExpect')}</p>
-                ) : null}
-                {/* 阶段十五 A1：点草稿卡恢复后，取景框注明草稿的来源作品（§6.1.4）。 */}
-                {draftCard.draft === true && draftCard.draftFrom ? (
-                  <p className="ofs-draft-source">
-                    {formatText(t('studio.stage.draftFrom'), { prompt: draftCard.draftFrom })}
+              {isVideoDraft && (draftCard.pending || stageJob) ? (
+                <VideoWaitingMonitor
+                  t={t}
+                  job={stageJob}
+                  statusText={stageProgressText}
+                  firstFrameUrl={refs[0]?.url || ''}
+                  onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
+                  onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
+                  cancelling={Boolean(stageJob && compute?.cancellingIds && compute.cancellingIds.has(stageJob.id))}
+                />
+              ) : (
+                <div className="ofs-empty-card ofs-draft-blank">
+                  <p className="ofs-empty-title">
+                    {t(isVideoDraft ? 'studio.stage.videoDraftTitle' : stageJob?.status === 'running'
+                      ? 'studio.stage.draftRunningTitle' : draftCard.pending || stageJob
+                        ? 'studio.stage.draftQueuedTitle' : 'studio.stage.newDraftTitle')}
                   </p>
-                ) : null}
-                {ui.panelMode !== 'chat' && !draftCard.pending && !stageJob && !draftCard.prompt ? (
-                  <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
-                ) : null}
-                {!draftCard.pending && !stageJob && (steady !== null || qualityTiming) ? (
-                  <p className="ofs-exposure">
-                    <span className="ofs-exposure-rule" aria-hidden="true" />
-                    {steady !== null ? <>{t('studio.stage.steady')} {formatSeconds(t, steady)}</> : t('studio.qualityMode.timeUnknown')}
-                    <span className="ofs-exposure-rule" aria-hidden="true" />
+                  <p className="ofs-muted">
+                    {draftCard.pending || stageJob
+                      ? t(isVideoDraft ? 'studio.stage.videoDraftPending' : 'studio.stage.newDraftPending')
+                      : (stopped ? t('studio.stage.stoppedHint') : (isVideoDraft ? videoDraftHintText : t('studio.stage.newDraftHint')))}
                   </p>
-                ) : null}
+                  {/* 阶段十五 A1：点草稿卡恢复后，取景框注明草稿的来源作品（§6.1.4）。 */}
+                  {draftCard.draft === true && draftCard.draftFrom ? (
+                    <p className="ofs-draft-source">
+                      {formatText(t('studio.stage.draftFrom'), { prompt: draftCard.draftFrom })}
+                    </p>
+                  ) : null}
+                  {ui.panelMode !== 'chat' && !draftCard.pending && !stageJob && !draftCard.prompt ? (
+                    <InspirationPicker t={t} keys={inspireList} onUse={useInspiration} />
+                  ) : null}
+                  {!draftCard.pending && !stageJob && (steady !== null || qualityTiming) ? (
+                    <p className="ofs-exposure">
+                      <span className="ofs-exposure-rule" aria-hidden="true" />
+                      {steady !== null ? <>{t('studio.stage.steady')} {formatSeconds(t, steady)}</> : t('studio.qualityMode.timeUnknown')}
+                      <span className="ofs-exposure-rule" aria-hidden="true" />
+                    </p>
+                  ) : null}
 
-                {/* 进行中：进度胶囊排进引导文案下方（而不是浮在正中压住句子）。 */}
-                {stageJob ? (
-                  <div className={`ofs-stage-progress is-flow${isVideoDraft ? ' is-video-timeline' : ''}`} aria-hidden="true">
-                    <span className="ofs-shimmer" aria-hidden="true" />
-                    <span className="ofs-progress-label">{stageProgressText}</span>
-                  </div>
-                ) : null}
-              </div>
+                  {/* 进行中：进度胶囊排进引导文案下方（而不是浮在正中压住句子）。 */}
+                  {stageJob ? (
+                    <div className="ofs-stage-progress is-flow" aria-hidden="true">
+                      <span className="ofs-shimmer" aria-hidden="true" />
+                      <span className="ofs-progress-label">{stageProgressText}</span>
+                    </div>
+                  ) : null}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1135,10 +1157,15 @@ export function Stage(props) {
               ) : null}
               {stageJob ? (
                 isVideoDraft ? (
-                  <div className="ofs-empty-card ofs-video-waiting-card">
-                    <p className="ofs-empty-title">{t('studio.stage.videoDraftPending')}</p>
-                    <p className="ofs-video-expect">{t('studio.stage.videoQueueExpect')}</p>
-                  </div>
+                  <VideoWaitingMonitor
+                    t={t}
+                    job={stageJob}
+                    statusText={stageProgressText}
+                    firstFrameUrl={refs[0]?.url || ''}
+                    onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
+                    onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
+                    cancelling={Boolean(compute?.cancellingIds && compute.cancellingIds.has(stageJob.id))}
+                  />
                 ) : null
               ) : (
                 <div className="ofs-empty-card">
@@ -1157,8 +1184,8 @@ export function Stage(props) {
             </div>
           </div>
 
-          {stageJob ? (
-            <div className={`ofs-stage-progress is-inside${isVideoDraft ? ' is-video-timeline' : ''}`} aria-hidden="true">
+          {stageJob && !isVideoDraft ? (
+            <div className="ofs-stage-progress is-inside" aria-hidden="true">
               <span className="ofs-shimmer" aria-hidden="true" />
               <span className="ofs-progress-label">{stageProgressText}</span>
             </div>

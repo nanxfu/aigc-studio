@@ -215,16 +215,25 @@
   cursor: default;
 }
 
-/* 视频模式快捷运镜 / 动效胶囊（Phase 2 Shot Studio） */
+/* 视频模式快捷运镜 / 动效胶囊（单行横向滚动，避免撑高左栏） */
 .ofs-video-chips {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   margin-top: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.ofs-video-chips::-webkit-scrollbar {
+  display: none;
 }
 
 .ofs-video-chip {
   appearance: none;
+  flex: 0 0 auto;
+  white-space: nowrap;
   height: 24px;
   padding: 0 9px;
   border: 1px solid var(--ofs-card-border);
@@ -2587,6 +2596,306 @@
 
 .ofs-stage-progress.is-video-timeline .ofs-shimmer {
   width: 72px;
+}
+
+/* ── 视频等待态导演监视器（4 阶段管线 + 实时耗时 + 首帧柔焦底图） ──────── */
+.ofs-video-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ofs-video-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.22;
+  filter: blur(22px) saturate(0.75);
+  transform: scale(1.08);
+}
+
+.ofs-video-monitor {
+  position: relative;
+  z-index: 1;
+  width: min(460px, 88%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 22px;
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  background: rgb(14 16 20 / 68%);
+  backdrop-filter: blur(12px);
+  text-align: center;
+}
+
+.ofs-video-monitor.is-warn {
+  border-color: color-mix(in oklab, var(--ofs-warn) 42%, rgb(255 255 255 / 10%));
+}
+
+.ofs-video-monitor-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ofs-video-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgb(255 255 255 / 88%);
+}
+
+.ofs-video-live-badge.is-warn {
+  color: #f28b6e;
+}
+
+.ofs-video-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 86%);
+  animation: ofs-video-pulse 1.8s ease-in-out infinite;
+}
+
+.ofs-video-live-badge.is-warn .ofs-video-live-dot {
+  background: var(--ofs-warn);
+}
+
+@keyframes ofs-video-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.78); }
+}
+
+.ofs-video-elapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 8%);
+  color: rgb(255 255 255 / 80%);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-video-monitor.is-warn .ofs-video-elapsed {
+  background: color-mix(in oklab, var(--ofs-warn) 22%, transparent);
+  color: #f28b6e;
+}
+
+.ofs-video-stepper {
+  width: 100%;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ofs-video-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+
+.ofs-video-step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  left: calc(50% + 14px);
+  right: calc(-50% + 14px);
+  height: 1px;
+  background: rgb(255 255 255 / 14%);
+}
+
+.ofs-video-step.is-done:not(:last-child)::after {
+  background: rgb(255 255 255 / 52%);
+}
+
+.ofs-video-step-node {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgb(255 255 255 / 20%);
+  background: rgb(255 255 255 / 5%);
+  color: rgb(255 255 255 / 45%);
+  transition: border-color 180ms ease, background 180ms ease, color 180ms ease;
+}
+
+.ofs-video-step-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.ofs-video-step.is-done .ofs-video-step-node {
+  border-color: rgb(255 255 255 / 72%);
+  background: rgb(255 255 255 / 16%);
+  color: #fff;
+}
+
+.ofs-video-step.is-active .ofs-video-step-node {
+  border-color: #fff;
+  background: rgb(255 255 255 / 18%);
+  color: #fff;
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 10%);
+}
+
+.ofs-video-step.is-active.is-warn .ofs-video-step-node {
+  border-color: var(--ofs-warn);
+  background: color-mix(in oklab, var(--ofs-warn) 24%, transparent);
+  color: #f28b6e;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ofs-warn) 18%, transparent);
+}
+
+.ofs-video-step-label {
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgb(255 255 255 / 44%);
+  white-space: nowrap;
+}
+
+.ofs-video-step.is-done .ofs-video-step-label {
+  color: rgb(255 255 255 / 72%);
+}
+
+.ofs-video-step.is-active .ofs-video-step-label {
+  color: rgb(255 255 255 / 95%);
+  font-weight: 600;
+}
+
+.ofs-video-step.is-active.is-warn .ofs-video-step-label {
+  color: #f28b6e;
+}
+
+.ofs-video-bar-wrap {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ofs-video-bar-track {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 14%);
+  overflow: hidden;
+}
+
+.ofs-video-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 88%);
+  transition: width 260ms var(--ofs-ease-out);
+}
+
+.ofs-video-bar-pct {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgb(255 255 255 / 78%);
+}
+
+.ofs-video-status-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: rgb(255 255 255 / 6%);
+  color: rgb(255 255 255 / 90%);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ofs-video-monitor.is-warn .ofs-video-status-row {
+  border-color: color-mix(in oklab, var(--ofs-warn) 40%, transparent);
+  background: color-mix(in oklab, var(--ofs-warn) 14%, transparent);
+  color: #f28b6e;
+}
+
+.ofs-video-scan-bar {
+  position: relative;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 18%);
+  overflow: hidden;
+}
+
+.ofs-video-scan-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 50%;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 88%);
+  animation: ofs-video-scan 1.4s ease-in-out infinite;
+}
+
+@keyframes ofs-video-scan {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+.ofs-video-status-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-video-monitor-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ofs-video-monitor-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  background: rgb(255 255 255 / 8%);
+  color: rgb(255 255 255 / 88%);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.ofs-video-monitor-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 16%);
+  border-color: rgb(255 255 255 / 30%);
+  color: #fff;
+}
+
+.ofs-video-monitor-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* ── 方案 3：作品上改写参数时的光桌分叉取景态 ────────────────────── */

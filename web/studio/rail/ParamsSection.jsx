@@ -197,8 +197,14 @@ function VideoParamsGrid({ t, fields, activePreset, patchForm, resetSeed }) {
     ? fields.resolution
     : (video.defaultResolution || resolutions[0] || '')
   const ticks = supportsDuration
-    ? [...new Set([duration.min, Math.round((duration.min + duration.max) / 2), duration.max])]
+    ? [...new Set([
+        duration.min,
+        ...(Number.isFinite(Number(duration.default)) ? [Math.round(Number(duration.default))] : []),
+        Math.round((duration.min + duration.max) / 2),
+        duration.max,
+      ])].sort((a, b) => a - b)
     : []
+  const compactDurationTicks = supportsDuration && (duration.max - duration.min <= 12)
   const durationTicksRef = React.useRef(null)
   const resolutionTicksRef = React.useRef(null)
   const isNativeVideo = video.kind === 'native'
@@ -221,7 +227,12 @@ function VideoParamsGrid({ t, fields, activePreset, patchForm, resetSeed }) {
     <div className="ofs-param-stack">
       {modes.length > 0 ? (
         <div className="ofs-field">
-          <span className="ofs-field-label">{t('studio.video.modeLabel')}</span>
+          <div className="ofs-step-head">
+            <span className="ofs-field-label">
+              {t('studio.video.modeLabel')}
+              <Tooltip text={nativeModeHint} />
+            </span>
+          </div>
           <div
             className="ofs-step-ticks"
             ref={modeTicksRef}
@@ -241,39 +252,66 @@ function VideoParamsGrid({ t, fields, activePreset, patchForm, resetSeed }) {
               </button>
             ))}
           </div>
-          <p className="ofs-field-hint">{nativeModeHint}</p>
         </div>
       ) : null}
       {supportsDuration ? (
-        <StepSlider
-          label={t('studio.video.duration')}
-          readout={formatText(t('studio.video.seconds'), { seconds: durationValue })}
-          min={duration.min}
-          max={duration.max}
-          step={duration.step ?? 1}
-          value={durationValue}
-          onChange={(value) => patchForm({ duration: value })}
-        >
-          <div
-            className="ofs-step-ticks"
-            ref={durationTicksRef}
-            style={{ gridTemplateColumns: `repeat(${ticks.length}, minmax(0, 1fr))` }}
-          >
-            <span className="ofs-seg-thumb ofs-step-thumb" aria-hidden="true" />
-            {ticks.map((value) => (
-              <button
-                key={value}
-                type="button"
-                data-thumb-key={value}
-                data-thumb-active={durationValue === value ? 'true' : undefined}
-                className={durationValue === value ? 'ofs-step-tick is-on' : 'ofs-step-tick'}
-                onClick={() => patchForm({ duration: value })}
-              >
-                {formatText(t('studio.video.seconds'), { seconds: value })}
-              </button>
-            ))}
+        compactDurationTicks ? (
+          <div className="ofs-field">
+            <div className="ofs-step-head">
+              <span className="ofs-field-label">{t('studio.video.duration')}</span>
+              <span className="ofs-step-readout">{formatText(t('studio.video.seconds'), { seconds: durationValue })}</span>
+            </div>
+            <div
+              className="ofs-step-ticks"
+              ref={durationTicksRef}
+              style={{ gridTemplateColumns: `repeat(${ticks.length}, minmax(0, 1fr))` }}
+            >
+              <span className="ofs-seg-thumb ofs-step-thumb" aria-hidden="true" />
+              {ticks.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  data-thumb-key={value}
+                  data-thumb-active={durationValue === value ? 'true' : undefined}
+                  className={durationValue === value ? 'ofs-step-tick is-on' : 'ofs-step-tick'}
+                  onClick={() => patchForm({ duration: value })}
+                >
+                  {formatText(t('studio.video.seconds'), { seconds: value })}
+                </button>
+              ))}
+            </div>
           </div>
-        </StepSlider>
+        ) : (
+          <StepSlider
+            label={t('studio.video.duration')}
+            readout={formatText(t('studio.video.seconds'), { seconds: durationValue })}
+            min={duration.min}
+            max={duration.max}
+            step={duration.step ?? 1}
+            value={durationValue}
+            onChange={(value) => patchForm({ duration: value })}
+          >
+            <div
+              className="ofs-step-ticks"
+              ref={durationTicksRef}
+              style={{ gridTemplateColumns: `repeat(${ticks.length}, minmax(0, 1fr))` }}
+            >
+              <span className="ofs-seg-thumb ofs-step-thumb" aria-hidden="true" />
+              {ticks.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  data-thumb-key={value}
+                  data-thumb-active={durationValue === value ? 'true' : undefined}
+                  className={durationValue === value ? 'ofs-step-tick is-on' : 'ofs-step-tick'}
+                  onClick={() => patchForm({ duration: value })}
+                >
+                  {formatText(t('studio.video.seconds'), { seconds: value })}
+                </button>
+              ))}
+            </div>
+          </StepSlider>
+        )
       ) : (
         <div className="ofs-field">
           <div className="ofs-step-head">
@@ -353,8 +391,15 @@ export function ParamsSection({
   const cfgValue = Number.isFinite(Number(fields.cfg)) ? Number(fields.cfg) : LIMITS.cfg.min
   const seedText = String(fields.seed ?? '').trim()
   const negativeText = String(fields.negative ?? '').trim()
+  const videoModes = isVideo && activePreset?.video?.kind === 'native' && Array.isArray(activePreset?.video?.modes)
+    ? activePreset.video.modes
+    : []
+  const activeVideoMode = videoModes.length > 0
+    ? (videoModes.includes(fields.videoMode) ? fields.videoMode : (activePreset.video.defaultMode || videoModes[0]))
+    : ''
   const paramsReadout = isVideo
     ? [
+        activeVideoMode ? t(`studio.video.mode.${activeVideoMode}`) : '',
         activePreset?.video?.supportsDuration === true
           ? formatText(t('studio.video.seconds'), {
               seconds: Number.isFinite(Number(fields.duration))
@@ -449,15 +494,19 @@ export function ParamsSection({
         <Fieldset
           title={t('studio.rail.video')}
           changed={advancedChanged}
-          action={<span className="ofs-fieldset-readout">{paramsReadout}</span>}
+          action={advancedOpen ? null : <span className="ofs-fieldset-readout">{paramsReadout}</span>}
+          toggle={toggleAdvanced}
+          open={advancedOpen}
         >
-          <VideoParamsGrid
-            t={t}
-            fields={fields}
-            activePreset={activePreset}
-            patchForm={patchForm}
-            resetSeed={resetSeed}
-          />
+          <Drawer open={advancedOpen} animate={animateOpen}>
+            <VideoParamsGrid
+              t={t}
+              fields={fields}
+              activePreset={activePreset}
+              patchForm={patchForm}
+              resetSeed={resetSeed}
+            />
+          </Drawer>
         </Fieldset>
       ) : (
         <Fieldset
