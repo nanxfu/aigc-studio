@@ -2,6 +2,15 @@
 
 ## 未发布
 
+### 舞台视频控制栏防跳变与启动作品加载加速（2026-12-09）
+
+- **消除视频加载期原生控制栏窄→宽跳变**：`web/studio/Stage.jsx` 与 `web/studio/stage/Lightbox.jsx` 按视频 `imageKey`/`url` 跟踪元数据就绪状态，仅在 `loadedmetadata`/`loadeddata`/`canplay`/`error`（或缓存命中 `readyState >= 1`）后再挂载 `<video controls>`；缺失宽高的视频默认按 `16:9` 占位并在元数据就绪后同步真实画幅比；`web/styles/stage.css` 为 `.ofs-print--video` 补上 `overflow: hidden` 与延迟 140ms 淡入的加载指示器（`.ofs-video-loading`）。
+- **加速程序启动与切工作区作品加载**：
+  - `server/output.js`：`scanHistory()` 与 `listHistoryItems()` 预解析单次 `outputDirName(ctx)` 并按 16 并发批量 `Promise.all` 扫描产物目录（保持倒序与早停语义）；
+  - `web/studio/hooks/useWorkLibrary.js`：首屏与切换工作区改为渐进加载（先取前 24 条渲染首屏，再于空闲时静默补齐至 `LIMITS.history.pageSize`）；
+  - `web/studio/Filmstrip.jsx` 与 `web/studio/gallery/GalleryCard.jsx`：胶片条仅首屏前 12 张直接挂载媒体，其余卡片由 `IntersectionObserver`（`rootMargin: '0px 240px'`）靠近视口时再挂载，缩略图统一补齐 `decoding="async"` 与低优先级 `fetchPriority="low"`，并将 `ResizeObserver` 同步合批至 `requestAnimationFrame` 消除 `ResizeObserver loop` 告警。
+- 验证：`npm run test:client`（21 文件 / 110 用例）、`node test/jobs-wait.mjs`、`npm run lint`、`npm run typecheck`、`npm run build:web` 全部通过。
+
 ### 性能与统计口径修复与视频/3D 分段埋点补齐（2026-12-09）
 
 - **排除失败与取消记录对耗时和分段的污染**：`server/traces.js` 的 `addRun()` 改为仅对 `status === 'done'` 记录统计 `p50/p95TotalMs`、冷热启中位耗时、冷启率、显存峰值与 `phaseBreakdown`（使用同一批成功样本对齐分子分母，0 次成功的后端不再画出全灰假柱）；`addSession()` 的唤醒耗时（`avg/median/p95ProvisionMs`）仅统计成功就绪的会话，并修正 `canceled` 会话误计入 `sessionOk` 的问题。

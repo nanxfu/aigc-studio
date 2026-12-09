@@ -981,7 +981,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 - `offset`：跳过最近 `offset` 条有效记录（有 meta 且至少 1 张现存图片），非负整数，默认 0。
 - **响应**：`{ "items": HistoryItem[], "limit": number, "offset": number, "hasMore": boolean }`。
   `items` 保持数组类型（旧客户端只读该字段即可向后兼容）；`hasMore=true` 表示还有更早的记录，
-  客户端可在底部继续「加载更多」（前端每次取契约上限 `LIMITS.history.pageSize` = 100 条）。
+  客户端可在底部继续「加载更多」（前端翻页每次取契约上限 `LIMITS.history.pageSize` = 100 条；首屏启动与切换工作区先渐进取 24 条快速首绘，再于空闲时静默补齐首分页剩余条目）。
 
 `HistoryItem`：`{ jobId, dir, createdAt, finishedAt, presetId, variantId, precision, downloadGb, quantizationScheme, provider, device, deviceCount, params, prompt, images[], source, sourceImage, rootImage, rootPrompt, rootPresetId, inpaint, strength, upscale, upscaleScale, outpaint, outpaintContent, referenceSources }`；
 `variantId` / `precision` / `downloadGb` / `quantizationScheme` 由 `meta.json` 透传，旧产物为 `null`；

@@ -401,18 +401,68 @@ export function Filmstrip(props) {
     }
   }, [roots])
   React.useEffect(() => () => layoutAnimationsRef.current.forEach((animation) => animation.cancel()), [])
+  const [revealedRoots, setRevealedRoots] = React.useState(() => new Set())
+  React.useEffect(() => {
+    const roll = rollRef.current
+    if (!roll || typeof IntersectionObserver !== 'function') return undefined
+    const cards = roll.querySelectorAll('[data-root]')
+    if (!cards.length) return undefined
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const newlyVisible = []
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          const rootPath = entry.target?.dataset?.root
+          if (rootPath) newlyVisible.push(rootPath)
+          observer.unobserve(entry.target)
+        }
+        if (newlyVisible.length === 0) return
+        setRevealedRoots((prev) => {
+          let changed = false
+          for (const path of newlyVisible) {
+            if (!prev.has(path)) {
+              changed = true
+              break
+            }
+          }
+          if (!changed) return prev
+          const next = new Set(prev)
+          for (const path of newlyVisible) next.add(path)
+          return next
+        })
+      },
+      { root: roll, rootMargin: '0px 240px' },
+    )
+    for (const card of cards) {
+      if (card.dataset.eagerThumb === 'true') continue
+      observer.observe(card)
+    }
+    return () => observer.disconnect()
+  }, [roots])
+
   React.useEffect(() => {
     const roll = rollRef.current
     if (!roll || typeof roll.addEventListener !== 'function') return undefined
+    let rafId = 0
+    const scheduleSync = () => {
+      if (rafId) return
+      rafId = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(() => {
+            rafId = 0
+            syncScrollbar()
+          })
+        : (syncScrollbar(), 0)
+    }
     const onScroll = () => syncScrollbar()
     roll.addEventListener('scroll', onScroll, { passive: true })
     const win = typeof window === 'undefined' ? null : window
-    if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', syncScrollbar)
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(syncScrollbar) : null
+    if (win && typeof win.addEventListener === 'function') win.addEventListener('resize', scheduleSync)
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleSync) : null
     if (observer) observer.observe(roll)
     return () => {
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
       roll.removeEventListener('scroll', onScroll)
-      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('resize', syncScrollbar)
+      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('resize', scheduleSync)
       if (observer) observer.disconnect()
     }
   }, [syncScrollbar])
@@ -595,9 +645,13 @@ export function Filmstrip(props) {
             </div>
           ) : null}
 
-          {roots.map((rootCard) => {
+          {roots.map((rootCard, cardIndex) => {
             const thumbNode = rootCard.latest || rootCard.node
             if (!thumbNode || !thumbNode.path) return null
+            // 首屏前 12 张直接挂载媒体，其余卡片靠近横向视口（rootMargin 240px）再挂载，
+            // 避免 Chromium 对横向 loading="lazy" 提前拉取 40~60 张全分辨率原图与视频。
+            const eagerThumb = cardIndex < 12 || typeof IntersectionObserver !== 'function'
+            const mediaMounted = eagerThumb || revealedRoots.has(rootCard.path) || thumbNode.path === selectedPath
             const modelMeta = modelMetaOf(thumbNode.presetId)
             const badgeCount = Math.max(0, Number(rootCard.badgeCount) || 0)
             const versionCount = badgeCount
@@ -610,7 +664,13 @@ export function Filmstrip(props) {
                     : t('unit.video'))
                 : thumbNode.mediaType === 'mesh3d' ? 'GLB · 3D' : `${Math.max(1, Number(rootCard.count) || 1)} ${t('unit.image')}`
             return (
-              <div className="ofs-batch" key={rootCard.path} data-root={rootCard.path} data-work-path={thumbNode.path}>
+              <div
+                className="ofs-batch"
+                key={rootCard.path}
+                data-root={rootCard.path}
+                data-work-path={thumbNode.path}
+                data-eager-thumb={eagerThumb ? 'true' : undefined}
+              >
                 <div className="ofs-batch-thumbs">
                   <VersionPanel
                     labels={panelLabels}
@@ -668,24 +728,28 @@ export function Filmstrip(props) {
                       ].filter(Boolean).join(' · ')}
                     >
                       {thumbNode.mediaType === 'mesh3d' ? (
-                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl ? <img src={thumbNode.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
+                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl && mediaMounted ? <img src={thumbNode.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" decoding="async" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
                       ) : thumbNode.mediaType === 'video' ? (
-                        <video
-                          className="ofs-thumb-video"
-                          src={`${thumbNode.url}#t=0.1`}
-                          muted
-                          playsInline
-                          preload="metadata"
-                          aria-label={thumbNode.prompt || thumbNode.file || t('studio.image.alt')}
-                        />
-                      ) : (
+                        mediaMounted ? (
+                          <video
+                            className="ofs-thumb-video"
+                            src={`${thumbNode.url}#t=0.1`}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            aria-label={thumbNode.prompt || thumbNode.file || t('studio.image.alt')}
+                          />
+                        ) : null
+                      ) : mediaMounted ? (
                         <img
                           src={thumbNode.url}
                           alt={thumbNode.prompt || thumbNode.file || t('studio.image.alt')}
                           loading="lazy"
+                          decoding="async"
+                          fetchPriority={cardIndex >= 6 ? 'low' : undefined}
                           draggable={false}
                         />
-                      )}
+                      ) : null}
                     </button>
                   </VersionPanel>
                 </div>

@@ -987,7 +987,7 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     : null
   return {
     jobId: meta.jobId ?? name,
-    dir: `${outputDirName(ctx)}/${name}`,
+    dir: `${memo?.dirPrefix || outputDirName(ctx)}/${name}`,
     createdAt: meta.createdAt ?? null,
     finishedAt: meta.finishedAt ?? null,
     presetId: meta.presetId ?? null,
@@ -1096,6 +1096,8 @@ function normalizeHistoryPage(limitOrOptions, maybeOffset) {
  * @param {number} [maybeOffset] 旧签名可选的 offset
  * @returns {Promise<{ items: object[], hasMore: boolean }>}
  */
+const HISTORY_SCAN_BATCH = 16
+
 export async function scanHistory(ctx, limitOrOptions = LIMITS.history.defaultLimit, maybeOffset = 0) {
   const { limit, offset } = normalizeHistoryPage(limitOrOptions, maybeOffset)
 
@@ -1114,20 +1116,23 @@ export async function scanHistory(ctx, limitOrOptions = LIMITS.history.defaultLi
     .reverse()
 
   const items = []
-  const memo = { metas: new Map(), roots: new Map(), contexts: new Map() }
+  const memo = { metas: new Map(), roots: new Map(), contexts: new Map(), dirPrefix: outputDirName(ctx) }
   let validSeen = 0
   let hasMore = false
-  for (const name of dirs) {
-    const item = await readHistoryItem(ctx, root, name, memo)
-    if (!item) continue
-    validSeen += 1
-    // offset 按「有效记录」计数，跳过被删空或缺失 meta 的目录不会挤掉真实记录。
-    if (validSeen <= offset) continue
-    if (items.length >= limit) {
-      hasMore = true
-      break
+  for (let start = 0; start < dirs.length && !hasMore; start += HISTORY_SCAN_BATCH) {
+    const batch = dirs.slice(start, start + HISTORY_SCAN_BATCH)
+    const resolved = await Promise.all(batch.map((name) => readHistoryItem(ctx, root, name, memo)))
+    for (const item of resolved) {
+      if (!item) continue
+      validSeen += 1
+      // offset 按「有效记录」计数，跳过被删空或缺失 meta 的目录不会挤掉真实记录。
+      if (validSeen <= offset) continue
+      if (items.length >= limit) {
+        hasMore = true
+        break
+      }
+      items.push(item)
     }
-    items.push(item)
   }
   return { items, hasMore }
 }
@@ -1160,11 +1165,14 @@ async function listHistoryItems(ctx) {
     .sort()
     .reverse()
 
-  const memo = { metas: new Map(), roots: new Map(), contexts: new Map() }
+  const memo = { metas: new Map(), roots: new Map(), contexts: new Map(), dirPrefix: outputDirName(ctx) }
   const items = []
-  for (const name of dirs) {
-    const item = await readHistoryItem(ctx, root, name, memo)
-    if (item) items.push(item)
+  for (let start = 0; start < dirs.length; start += HISTORY_SCAN_BATCH) {
+    const batch = dirs.slice(start, start + HISTORY_SCAN_BATCH)
+    const resolved = await Promise.all(batch.map((name) => readHistoryItem(ctx, root, name, memo)))
+    for (const item of resolved) {
+      if (item) items.push(item)
+    }
   }
   return items
 }

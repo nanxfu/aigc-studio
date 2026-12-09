@@ -42,6 +42,9 @@ import { buildLineage } from '../../logic/lineage.js'
 import { formatText } from '../../logic/format.js'
 
 const PAGE_SIZE = LIMITS.history.pageSize
+// 启动 / 切换工作区时先拉一小批首屏作品快速呈现，再在空闲时静默补齐剩余首分页，
+// 避免冷启动一口气扫描与渲染 100 条历史拖慢首屏响应。
+const INITIAL_PAGE_SIZE = Math.min(24, PAGE_SIZE)
 
 function flattenHistory(items) {
   const images = []
@@ -129,22 +132,48 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   /**
    * 从第 0 页重新加载（首屏 / 任务完成 / 删除后的刷新都走这里）。
    *
+   * @param {{ progressive?: boolean }} [options]
    * @returns {Promise<Array<object>|null>} 本次加载到的历史条目；失败或卸载时返回 null
    */
-  const loadHistory = React.useCallback(async () => {
+  const loadHistory = React.useCallback(async ({ progressive = false } = {}) => {
     const epoch = dataEpochRef.current
     historySeqRef.current += 1
     const seq = historySeqRef.current
-    const result = await alive(fetchHistory(PAGE_SIZE, 0))
+    const firstLimit = progressive && INITIAL_PAGE_SIZE < PAGE_SIZE ? INITIAL_PAGE_SIZE : PAGE_SIZE
+    const result = await alive(fetchHistory(firstLimit, 0))
     if (!result || epoch !== dataEpochRef.current || seq !== historySeqRef.current) return null
     setHistoryLoading(false)
     if (result.ok && result.data && Array.isArray(result.data.items)) {
       const items = result.data.items.filter(Boolean)
       setHistoryItems(items)
-      offsetRef.current = nextHistoryOffset(Number(result.data.offset) || 0, items.length)
-      const more = historyHasMore(result.data, PAGE_SIZE)
+      const nextOffset = nextHistoryOffset(Number(result.data.offset) || 0, items.length)
+      offsetRef.current = nextOffset
+      const more = historyHasMore(result.data, firstLimit)
       hasMoreRef.current = more
       setHistoryHasMoreState(more)
+      const remaining = PAGE_SIZE - items.length
+      if (progressive && more && remaining > 0) {
+        const hydrateRest = async () => {
+          if (epoch !== dataEpochRef.current || seq !== historySeqRef.current) return
+          const tail = await alive(fetchHistory(remaining, nextOffset))
+          if (!tail || epoch !== dataEpochRef.current || seq !== historySeqRef.current) return
+          if (tail.ok && tail.data && Array.isArray(tail.data.items)) {
+            const page = tail.data.items.filter(Boolean)
+            if (page.length > 0) {
+              setHistoryItems((prev) => mergeHistoryPages(prev, page))
+              offsetRef.current = nextHistoryOffset(nextOffset, page.length)
+            }
+            const tailMore = page.length > 0 && historyHasMore(tail.data, remaining)
+            hasMoreRef.current = tailMore
+            setHistoryHasMoreState(tailMore)
+          }
+        }
+        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(() => { void hydrateRest() }, { timeout: 220 })
+        } else {
+          setTimeout(() => { void hydrateRest() }, 60)
+        }
+      }
       return items
     }
     if (!result.ok) {
@@ -187,7 +216,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   }, [alive])
 
   React.useEffect(() => {
-    loadHistory()
+    loadHistory({ progressive: true })
   }, [loadHistory])
 
   const loadLibrary = React.useCallback(async () => {
@@ -315,7 +344,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
       onWorkspaceChangedRef.current({ previous, current: workspaceCurrent })
     }
     // 新工作区从第 0 页重载历史与收藏；失败走各自的错误提示通道，不用 loading 卡住界面。
-    loadHistory()
+    loadHistory({ progressive: true })
     loadLibrary()
     // lastJob 只用于「切换瞬间」重建基线，取本次渲染的最新值即可，不单独作为依赖。
   }, [workspaceCurrent, loadHistory, loadLibrary])

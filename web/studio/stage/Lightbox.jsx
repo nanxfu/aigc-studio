@@ -21,6 +21,8 @@ export function Lightbox({ t, image, alt, exiting, onClose, onReference, returnF
   const viewRef = React.useRef(view)
   const [dragging, setDragging] = React.useState(false)
   const isVideo = image.mediaType === 'video'
+  const [videoReadyUrl, setVideoReadyUrl] = React.useState('')
+  const videoReady = isVideo && videoReadyUrl === image.url
 
   function constrain(next) {
     const viewport = viewportRef.current
@@ -147,7 +149,18 @@ export function Lightbox({ t, image, alt, exiting, onClose, onReference, returnF
         onClick={(event) => { if (event.target === event.currentTarget) onClose() }}
       >
         {isVideo ? (
-          <video className="ofs-lightbox-video" src={image.url} controls autoPlay loop playsInline />
+          <video
+            className="ofs-lightbox-video"
+            src={image.url}
+            controls={videoReady}
+            autoPlay
+            loop
+            playsInline
+            onLoadedMetadata={() => setVideoReadyUrl(image.url)}
+            onLoadedData={() => setVideoReadyUrl(image.url)}
+            onCanPlay={() => setVideoReadyUrl(image.url)}
+            onError={() => setVideoReadyUrl(image.url)}
+          />
         ) : (
           <img
             ref={imageRef}

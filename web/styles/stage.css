@@ -153,6 +153,7 @@
 /* 视频产物（M4.1）：与相纸同尺寸的原生播放器；不参与悬停抬升与显影动画。 */
 .ofs-print--video {
   width: min(calc(100cqw - 44px), calc((100cqh - 88px) * var(--ofs-print-r, 1)));
+  overflow: hidden;
   cursor: default;
 }
 
@@ -167,6 +168,31 @@
   object-fit: contain;
   border-radius: 3px;
   background: #000;
+}
+
+.ofs-video-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 999px;
+  border: 2px solid rgb(255 255 255 / 18%);
+  border-top-color: rgb(255 255 255 / 78%);
+  pointer-events: none;
+  opacity: 0;
+  animation:
+    ofs-video-loading-fade 160ms ease 140ms forwards,
+    ofs-video-loading-spin 760ms linear infinite;
+}
+
+@keyframes ofs-video-loading-fade {
+  to { opacity: 1; }
+}
+
+@keyframes ofs-video-loading-spin {
+  to { transform: rotate(360deg); }
 }
 
 /*

@@ -98,7 +98,7 @@ export function GalleryCard({
           onClick={openOrPick}
         >
           {isMesh3d ? (
-            <span className="ofs-mesh3d-thumb">{entry.image.previewUrl ? <img src={entry.image.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" /> : <Icon name="cube" size={36} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
+            <span className="ofs-mesh3d-thumb">{entry.image.previewUrl ? <img src={entry.image.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" decoding="async" /> : <Icon name="cube" size={36} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
           ) : entry.image.mediaType === 'video' ? (
             <video
               className="ofs-gallery-video"
@@ -113,10 +113,10 @@ export function GalleryCard({
               className="ofs-gallery-tile-thumb"
               style={{ backgroundImage: `url("${entry.image.url}")` }}
             >
-              <img src={entry.image.url} alt={caption !== '—' ? caption : (entry.image.file || t('studio.image.alt'))} loading="lazy" draggable={false} />
+              <img src={entry.image.url} alt={caption !== '—' ? caption : (entry.image.file || t('studio.image.alt'))} loading="lazy" decoding="async" draggable={false} />
             </span>
           ) : (
-            <img src={entry.image.url} alt={caption !== '—' ? caption : (entry.image.file || t('studio.image.alt'))} loading="lazy" draggable={false} />
+            <img src={entry.image.url} alt={caption !== '—' ? caption : (entry.image.file || t('studio.image.alt'))} loading="lazy" decoding="async" draggable={false} />
           )}
           {selecting ? (
             <span className={checked ? 'ofs-gallery-pick is-on' : 'ofs-gallery-pick'} aria-hidden="true">

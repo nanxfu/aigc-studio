@@ -206,6 +206,10 @@ export function Stage(props) {
   }, [])
   // 视频抽帧（M4.2）：需要拿到当前舞台上的 <video> 元素与正在抽哪一帧。
   const videoRef = React.useRef(null)
+  // 视频元数据就绪标记（按 imageKey 对齐）：Chromium 原生 controls 在 readyState=0 时会先画
+  // 一条窄控制栏，等 loadedmetadata 才突然拉宽跳变；等到元数据就绪再挂 controls 可彻底消除跳变。
+  const [videoReadyKey, setVideoReadyKey] = React.useState('')
+  const [videoIntrinsicRatio, setVideoIntrinsicRatio] = React.useState(null)
   const [captureBusy, setCaptureBusy] = React.useState('')
   const [extendBusy, setExtendBusy] = React.useState(false)
   const [concatBusy, setConcatBusy] = React.useState(false)
@@ -573,6 +577,17 @@ export function Stage(props) {
   React.useEffect(() => {
     if (mountImageKeyRef.current !== imageKey) mountImageKeyRef.current = ''
   }, [imageKey])
+  // 命中浏览器缓存时 <video> 可能同步已具元数据，补一次就绪判定避免错过 onLoadedMetadata。
+  React.useEffect(() => {
+    if (!isVideo || !imageKey) return
+    const el = videoRef.current
+    if (el && el.readyState >= 1) {
+      setVideoReadyKey(imageKey)
+      if ((!image?.width || !image?.height) && el.videoWidth > 0 && el.videoHeight > 0) {
+        setVideoIntrinsicRatio({ key: imageKey, value: el.videoWidth / el.videoHeight })
+      }
+    }
+  }, [isVideo, imageKey, image?.width, image?.height])
   const suppressSwap = Boolean(viewEnter) && mountImageKeyRef.current === imageKey
   // 真实 Host 的派生条目直接带 sourceImage；旧记录可能只写在 params 里。
   const sourceImage = resolveCompareSourcePath(item, params, library && library.items)
@@ -915,6 +930,9 @@ export function Stage(props) {
           <GenerationPreview key={generationKey} t={t} job={stageJob}
             sessionState={compute.sessionState} sessionDetail={sessionDetailText}
             ratio={ratioOf(fields.width ?? formFields.width, fields.height ?? formFields.height)}
+            onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
+            onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
+            cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}
             onPreviewReady={(preview) => {
               generationPreviewsRef.current.set(generationKey, preview)
               if (generationPreviewsRef.current.size > 8) generationPreviewsRef.current.delete(generationPreviewsRef.current.keys().next().value)
@@ -1205,7 +1223,20 @@ export function Stage(props) {
     const copyTarget = image.absolute || image.path || image.file
     const bridge = desktop()
     const canRevealFile = Boolean(image.absolute && bridge && typeof bridge.showItemInFolder === 'function')
-    const printRatio = ratioOf(image.width, image.height)
+    const hasDeclaredSize = Number(image.width) > 0 && Number(image.height) > 0
+    const printRatio = hasDeclaredSize
+      ? ratioOf(image.width, image.height)
+      : isVideo
+        ? (videoIntrinsicRatio?.key === imageKey ? videoIntrinsicRatio.value : 16 / 9)
+        : 1
+    const videoReady = isVideo && videoReadyKey === imageKey
+    const handleVideoReady = (event) => {
+      const el = event?.currentTarget
+      if (el && !hasDeclaredSize && el.videoWidth > 0 && el.videoHeight > 0) {
+        setVideoIntrinsicRatio({ key: imageKey, value: el.videoWidth / el.videoHeight })
+      }
+      setVideoReadyKey(imageKey)
+    }
     // 刚落定的图才播一次显影；翻历史作品直接陈列。
     if (developingImageRef.current.key !== imageKey) {
       developingImageRef.current = { key: imageKey, value: isFreshItem(item, now) && !developedRef.current.has(imageKey) }
@@ -1234,19 +1265,25 @@ export function Stage(props) {
               <div
                 key={imageKey}
                 className="ofs-print ofs-print--video"
+                data-video-ready={videoReady ? 'true' : undefined}
                 style={{ '--ofs-print-r': String(printRatio) }}
               >
                 <video
                   ref={videoRef}
                   className="ofs-video"
                   src={image.url}
-                  controls
+                  controls={videoReady}
                   autoPlay
                   loop={!sequentialPlaying}
+                  onLoadedMetadata={handleVideoReady}
+                  onLoadedData={handleVideoReady}
+                  onCanPlay={handleVideoReady}
+                  onError={handleVideoReady}
                   onEnded={handleVideoEnded}
                   playsInline
                   preload="metadata"
                 />
+                {!videoReady ? <span className="ofs-video-loading" aria-hidden="true" /> : null}
               </div>
             ) : (
               <button
