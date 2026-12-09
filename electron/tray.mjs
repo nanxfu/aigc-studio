@@ -18,7 +18,12 @@ import { fileURLToPath } from 'node:url'
 
 import { Menu, Tray, nativeImage } from 'electron'
 
-import { ACTIVE_SESSION_STATES, isSessionActive, normalizeSessionState } from '../shared/session-activity.js'
+import {
+  ACTIVE_SESSION_STATES,
+  activeCloudInventoryItems,
+  isSessionActive,
+  normalizeSessionState,
+} from '../shared/session-activity.js'
 import { resolveShellLang, shellText } from './i18n.mjs'
 import { createLogger } from './logger.mjs'
 
@@ -77,9 +82,11 @@ export function describeComputeStatus(snapshot, probe, lang = 'zh') {
   const running = queue.running ? 1 : 0
   const pendingNumber = Number(queue.pending)
   const pending = Number.isFinite(pendingNumber) && pendingNumber > 0 ? pendingNumber : 0
+  const cloudBillingCount = activeCloudInventoryItems(snapshot).length
   let text = `${shellText(resolvedLang, 'tray.computePrefix')}${label}`
-  if (running > 0 || pending > 0) {
+  if (running > 0 || pending > 0 || cloudBillingCount > 0) {
     const parts = []
+    if (cloudBillingCount > 0) parts.push(shellText(resolvedLang, 'tray.cloudBilling', { count: cloudBillingCount }))
     if (running > 0) parts.push(shellText(resolvedLang, 'tray.running', { count: running }))
     if (pending > 0) parts.push(shellText(resolvedLang, 'tray.queued', { count: pending }))
     text += resolvedLang === 'en' ? ` (${parts.join(' · ')})` : `（${parts.join(' · ')}）`
@@ -92,6 +99,7 @@ export function describeComputeStatus(snapshot, probe, lang = 'zh') {
     text,
     running,
     pending,
+    cloudBillingCount,
     healthy,
     active: isSessionActive(snapshot),
   }
@@ -182,7 +190,7 @@ export function createTrayIcon(options = {}) {
  * @returns {{ refresh: (snapshot?: any, probe?: any) => void, getStatusText: () => string, destroy: () => void } | null}
  */
 export function createTray(options = {}) {
-  const { getSnapshot, getProbe, getLang, onShow, onQuit } = options
+  const { getSnapshot, getProbe, getLang, onShow, onExportDiagnostics, onQuit } = options
   const log = options.logger ?? createLogger('tray')
 
   let tray
@@ -212,6 +220,23 @@ export function createTray(options = {}) {
       { type: 'separator' },
       { label: status.text, enabled: false },
       { type: 'separator' },
+      ...(typeof onExportDiagnostics === 'function'
+        ? [
+            {
+              label: shellText(lang, 'tray.exportDiagnostics'),
+              click: () => {
+                try {
+                  log.info('托盘菜单请求导出诊断包')
+                  void Promise.resolve(onExportDiagnostics()).catch((error) => {
+                    log.warn(`托盘「导出诊断包」失败：${error?.message ?? error}`)
+                  })
+                } catch (error) {
+                  log.warn(`托盘「导出诊断包」失败：${error?.message ?? error}`)
+                }
+              },
+            },
+          ]
+        : []),
       {
         label: shellText(lang, 'tray.quit'),
         click: () => {

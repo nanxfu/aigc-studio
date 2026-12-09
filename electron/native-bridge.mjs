@@ -102,7 +102,15 @@ function applyBadge(rawText, window, log) {
  * @returns {{ dispose: () => void }}
  */
 export function registerNativeBridge(options = {}) {
-  const { getMainWindow, getLang, onSetLocale, onQuitRequest, onMinimizeToTray } = options
+  const {
+    getMainWindow,
+    getLang,
+    onSetLocale,
+    onQuitRequest,
+    onMinimizeToTray,
+    onExportDiagnostics,
+    onRendererError,
+  } = options
   const log = options.logger ?? createLogger('native-bridge')
   const currentLang = () => resolveShellLang(typeof getLang === 'function' ? getLang() : 'zh')
   const disposers = []
@@ -291,6 +299,35 @@ export function registerNativeBridge(options = {}) {
     if (typeof onSetLocale === 'function' && typeof rawLang === 'string') {
       onSetLocale(rawLang)
     }
+  })
+
+  // 导出脱敏诊断 ZIP（供日志抽屉与 ErrorBoundary 白屏页调用）。
+  handle('aigc:export-diagnostics', async (event) => {
+    if (!authorized(event)) return { ok: false, canceled: false, error: 'unauthorized' }
+    if (typeof onExportDiagnostics !== 'function') {
+      return { ok: false, canceled: false, error: 'unsupported' }
+    }
+    try {
+      return await onExportDiagnostics()
+    } catch (error) {
+      log.error('导出诊断包失败', error)
+      return { ok: false, canceled: false, error: String(error?.message ?? error) }
+    }
+  })
+
+  // 渲染进程未捕获异常 / ErrorBoundary 上报，写入 electron.log。
+  listen('aigc:report-renderer-error', (event, payload) => {
+    if (!authorized(event)) return
+    const kind = sanitizeText(payload?.kind, 40) || 'error'
+    const message = sanitizeText(payload?.message, 800)
+    const stack = sanitizeText(payload?.stack, 2400)
+    const source = sanitizeText(payload?.source, 240)
+    if (!message && !stack) return
+    if (typeof onRendererError === 'function') {
+      onRendererError({ kind, message, stack, source })
+      return
+    }
+    log.error(`[renderer:${kind}] ${message}${source ? ` (${source})` : ''}${stack ? ` | ${stack}` : ''}`)
   })
 
   log.info('原生桥 IPC 已注册')

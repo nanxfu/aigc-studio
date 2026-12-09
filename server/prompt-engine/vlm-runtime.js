@@ -283,7 +283,8 @@ export class VlmRuntime {
       }
       this.status = 'error'
       this.lastError = `llama-server 意外退出（code=${code ?? 'null'} signal=${signal ?? 'null'}）`
-      this.log?.warn(this.lastError)
+      const tail = this.logs.tail(15)
+      this.log?.warn(tail ? `${this.lastError} | tail=${tail}` : this.lastError)
       if (this.restarts < MAX_RESTARTS) {
         this.restarts += 1
         this.log?.warn(`llama-server 自动重启 ${this.restarts}/${MAX_RESTARTS}`)

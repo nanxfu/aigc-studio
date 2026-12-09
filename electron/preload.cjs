@@ -103,6 +103,22 @@ const api = {
     ipcRenderer.send('aigc:set-locale', lang.trim())
   },
 
+  /** 导出脱敏诊断 ZIP 包（弹系统保存框并自动定位到文件）。 */
+  exportDiagnostics() {
+    return ipcRenderer.invoke('aigc:export-diagnostics')
+  },
+
+  /** 上报渲染进程未捕获异常或 ErrorBoundary 崩溃堆栈到壳层日志。 */
+  reportRendererError(payload) {
+    if (!payload || typeof payload !== 'object') return
+    ipcRenderer.send('aigc:report-renderer-error', {
+      kind: String(payload.kind ?? 'error'),
+      message: String(payload.message ?? ''),
+      stack: String(payload.stack ?? ''),
+      source: String(payload.source ?? ''),
+    })
+  },
+
   /**
    * 自绘窗口按钮（无边框窗口）：最小化 / 最大化切换 / 关闭。
    *

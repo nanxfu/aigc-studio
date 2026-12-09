@@ -42,6 +42,33 @@ export const LANGUAGE_STORAGE_KEY = 'aigc-studio:lang'
 
 const THEMES: readonly ThemePreference[] = ['light', 'dark', 'system']
 
+const BENIGN_RESIZE_OBSERVER_RE =
+  /^ResizeObserver loop (?:completed with undelivered notifications\.|limit exceeded)$/
+
+/**
+ * 识别 Chromium/Blink 原生 `<video controls>` Shadow DOM 内部 ResizeObserver
+ * 触发的良性规范告警（`error === null`、`lineno === 0`），绝不吞掉真实 JS 异常。
+ */
+export function isBenignResizeObserverError(
+  event: Pick<ErrorEvent, 'message' | 'error'> | null | undefined,
+): boolean {
+  if (!event || event.error != null) return false
+  return typeof event.message === 'string' && BENIGN_RESIZE_OBSERVER_RE.test(event.message.trim())
+}
+
+export function installResizeObserverNoiseGuard(
+  target: Window | null | undefined = typeof window !== 'undefined' ? window : null,
+): () => void {
+  if (!target || typeof target.addEventListener !== 'function') return () => {}
+  const onError = (event: ErrorEvent) => {
+    if (!isBenignResizeObserverError(event)) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  target.addEventListener('error', onError)
+  return () => target.removeEventListener('error', onError)
+}
+
 export function normalizeTheme(theme: unknown): ThemePreference {
   const value = typeof theme === 'string' ? theme.trim().toLowerCase() : ''
   return (THEMES as readonly string[]).includes(value) ? (value as ThemePreference) : 'system'
@@ -138,7 +165,37 @@ function App({ initialSettings }: { initialSettings: InitialAppSettings | null }
   )
 }
 
+function installRendererErrorReporter(): void {
+  if (typeof window === 'undefined') return
+  const bridge = (window as unknown as { aigcStudio?: { reportRendererError?: (p: unknown) => void } }).aigcStudio
+  if (typeof bridge?.reportRendererError !== 'function') return
+  const isNoise = (text: string) =>
+    /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/i.test(text)
+  window.addEventListener('error', (event) => {
+    const message = String(event?.message ?? event?.error?.message ?? '')
+    if (!message || isNoise(message)) return
+    bridge.reportRendererError?.({
+      kind: 'window-error',
+      message,
+      stack: String(event?.error?.stack ?? ''),
+      source: event?.filename ? `${event.filename}:${event.lineno ?? 0}:${event.colno ?? 0}` : '',
+    })
+  })
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event?.reason
+    const message = reason instanceof Error ? reason.message : String(reason ?? '')
+    if (!message || isNoise(message)) return
+    bridge.reportRendererError?.({
+      kind: 'unhandledrejection',
+      message,
+      stack: reason instanceof Error ? String(reason.stack ?? '') : '',
+    })
+  })
+}
+
 async function boot(): Promise<void> {
+  installResizeObserverNoiseGuard()
+  installRendererErrorReporter()
   const runtime = bootstrap() as Record<string, any>
   if (typeof document !== 'undefined' && document.documentElement) {
     document.documentElement.dataset.platform = desktop().platform || 'browser'

@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 一键导出脱敏诊断包与生产态日志盲区补齐（2026-12-09）
+
+- **一键导出脱敏诊断 ZIP 包**：新增 `electron/diagnostics-export.mjs`（纯 Node 离线可测，复用 `server/bundle.js` 的 `createZip` 与 `server/redact.js` 的 `redactLogText`，并自动掩码用户主目录名），将 `electron.log(.1)`、`host.log(.1)`（服务离线时从 `app-config.json` 兜底解析工作区）、近期 120 条 `traces/runs.jsonl`、在线时的远端 Worker 日志及 `diagnostics.json`（系统/硬件/会话/队列/服务健康与脱敏配置摘要）打包成单个 ZIP，导出后自动在文件管理器中定位；通过 `electron/tray.mjs`（托盘菜单兜底）、`web/studio/LogsDrawer.jsx` 与 `web/components/ErrorBoundary.tsx`（白屏页兜底）三处入口触发，同步补齐 `electron/i18n.mjs`、`electron/preload.cjs`、`electron/native-bridge.mjs` 与 `web/dict/{zh,en}.js`。
+- **生产态前端异常落盘与噪声过滤**：`electron/main.mjs` 的 `console-message` 改为经 `shouldLogRendererConsole` 过滤，生产打包态保留 `warning`/`error` 并屏蔽 `ResizeObserver loop` 高频无害噪声；`web/main.tsx` 与 `web/components/ErrorBoundary.tsx` 新增 `reportRendererError` IPC，将全局未捕获错误、`unhandledrejection` 与 React 崩溃堆栈直接落盘至 `electron.log`。
+- **本机推理日志降噪与子进程尾部落盘**：`server/local-gpu/runtime.js` 新增 `isSdServerProgressNoise` 过滤 `sd-server` 采样/张量加载进度条与 ANSI 控制符，避免高频进度刷新冲空 `host.log`；`server/prompt-engine/vlm-runtime.js` 与 `server/local-cuda-runner.js` 在子进程异常退出或超时时将末尾日志/stderr 写入 `host.log`。
+- 验证：`node --test test/diagnostics-export.mjs`（3/3）、`node --test test/logs-diagnostics.mjs`、`npm run test:local-gpu`、`npm run lint`、`npm run lint:electron`、`npm run typecheck`、`npm run test:client`（21 文件 / 111 用例）、`npm run build:web` 全部通过。
+
 ### 舞台视频控制栏防跳变与启动作品加载加速（2026-12-09）
 
 - **消除视频加载期原生控制栏窄→宽跳变**：`web/studio/Stage.jsx` 与 `web/studio/stage/Lightbox.jsx` 按视频 `imageKey`/`url` 跟踪元数据就绪状态，仅在 `loadedmetadata`/`loadeddata`/`canplay`/`error`（或缓存命中 `readyState >= 1`）后再挂载 `<video controls>`；缺失宽高的视频默认按 `16:9` 占位并在元数据就绪后同步真实画幅比；`web/styles/stage.css` 为 `.ofs-print--video` 补上 `overflow: hidden` 与延迟 140ms 淡入的加载指示器（`.ofs-video-loading`）。

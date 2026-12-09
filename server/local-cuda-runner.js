@@ -20,7 +20,10 @@ import {
 } from '../shared/workshop-compute.js'
 import { writeFileAtomic } from './fs-atomic.js'
 import { prepareAsset } from './local-gpu/assets.js'
+import { createLogger } from './log.js'
 import { META_DIR, workspaceRoot } from './paths.js'
+
+const defaultLog = createLogger({ scope: 'local-cuda' })
 
 const RUNNER = fileURLToPath(new URL('../worker/local_workshop.py', import.meta.url))
 const UV_ASSETS = {
@@ -183,6 +186,7 @@ export function runCudaProcess(command, args, {
       if (pending) consume(pending)
       if (signal?.aborted) return reject(signal.reason ?? Object.assign(new Error('已取消'), { name: 'AbortError' }))
       if (timedOut) {
+        defaultLog.warn(`local_cuda_timeout stderr=${stderr.trim().slice(-1000) || '(empty)'}`)
         return reject(Object.assign(
           new Error('本机 CUDA 准备或推理超时，请重试或切换云端。'),
           { code: 'generate_failed' },
@@ -190,6 +194,7 @@ export function runCudaProcess(command, args, {
       }
       if (eventError) return reject(eventError)
       if (code !== 0) {
+        defaultLog.warn(`local_cuda_exit code=${code} stderr=${stderr.trim().slice(-1000) || '(empty)'}`)
         return reject(Object.assign(
           new Error(`本机 CUDA 运行失败：${stderr.trim() || `进程退出 ${code}`}`),
           { code: 'load_failed' },

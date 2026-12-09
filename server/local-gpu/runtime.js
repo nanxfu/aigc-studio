@@ -31,6 +31,17 @@ const HEALTH_TIMEOUT_MS = 4000
 const MAX_RESTARTS = 2
 const LOG_LIMIT = 500
 const MIB = 1024 * 1024
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
+/** sd-server 采样 / 张量加载的终端覆盖进度条（避免刷爆 2 MiB 的 host.log）。 */
+const SD_PROGRESS_BAR_RE = /^\s*\|[=#>\-\s]{8,}\|\s*\d+\s*\/\s*\d+/
+const SD_PROGRESS_RATE_RE = /\b\d+(?:\.\d+)?\s*(?:s\/it|it\/s|GB\/s|MB\/s|KB\/s)\b/i
+
+export function isSdServerProgressNoise(rawLine) {
+  const cleaned = String(rawLine ?? '').replace(ANSI_ESCAPE_RE, '').trim()
+  if (!cleaned) return true
+  return SD_PROGRESS_BAR_RE.test(cleaned) || (cleaned.startsWith('|') && SD_PROGRESS_RATE_RE.test(cleaned))
+}
 const ENCODER_PATH_KEYS = Object.freeze(['llmPath', 'llmVisionPath', 'clipLPath', 'clipGPath', 't5xxlPath', 'tokenizerPath'])
 
 /** Above this area, move the text encoder execution backend to CPU before sampling. */
@@ -580,8 +591,10 @@ export class LocalGpuRuntime {
   appendLog(stream) {
     return (chunk) => {
       this.logs.push(chunk)
-      for (const line of String(chunk).split(/\r?\n/)) {
-        if (line.trim()) this.log?.[stream === 'stderr' ? 'warn' : 'info']?.(`sd-server: ${line.slice(0, 800)}`)
+      for (const rawLine of String(chunk).split(/\r?\n/)) {
+        const line = rawLine.replace(ANSI_ESCAPE_RE, '').trim()
+        if (!line || isSdServerProgressNoise(line)) continue
+        this.log?.[stream === 'stderr' ? 'warn' : 'info']?.(`sd-server: ${line.slice(0, 800)}`)
       }
     }
   }

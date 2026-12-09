@@ -10,10 +10,12 @@ import { normalizeUiLang } from '../shared/locale.js'
 const SHELL_DICT = Object.freeze({
   zh: {
     'tray.show': '显示主窗口',
+    'tray.exportDiagnostics': '导出诊断包…',
     'tray.quit': '彻底退出',
     'tray.computePrefix': '算力状态：',
     'tray.running': '运行 {count}',
     'tray.queued': '排队 {count}',
+    'tray.cloudBilling': '云端计费 {count}',
     'tray.disconnected': '（本地服务连接异常）',
     'tray.state.absent': '未启动',
     'tray.state.idle': '空闲',
@@ -29,6 +31,8 @@ const SHELL_DICT = Object.freeze({
     'dialog.pickDirectory.title': '选择工作区目录',
     'dialog.pickDirectory.button': '选择此目录',
     'dialog.pickFile.title': '选择文件',
+    'dialog.exportDiagnostics.title': '保存诊断包',
+    'dialog.exportDiagnostics.filterZip': 'ZIP 诊断包',
 
     'notify.background.title': 'AIGC Studio 仍在后台运行',
     'notify.background.body': '云端 GPU 会话或任务尚未结束，窗口已最小化到系统托盘。需要退出请使用托盘菜单的「彻底退出」。',
@@ -40,6 +44,12 @@ const SHELL_DICT = Object.freeze({
     'dialog.activeSession.back': '返回工作台',
     'dialog.activeSession.quit': '仍要退出',
 
+    'dialog.cloudBillingQuit.title': '云端付费实例尚未确认停止',
+    'dialog.cloudBillingQuit.message': '仍有云端付费算力未确认释放，直接退出将继续按秒扣费',
+    'dialog.cloudBillingQuit.back': '返回工作台',
+    'dialog.cloudBillingQuit.console': '打开云控制台',
+    'dialog.cloudBillingQuit.quit': '仍要退出',
+
     'notify.serverFailed.title': '本地服务异常退出',
     'notify.serverFailed.body': '自动重启已停止，请查看日志（logs/electron.log）后重新启动 AIGC Studio。',
 
@@ -49,10 +59,12 @@ const SHELL_DICT = Object.freeze({
   },
   en: {
     'tray.show': 'Show Window',
+    'tray.exportDiagnostics': 'Export Diagnostics…',
     'tray.quit': 'Quit Completely',
     'tray.computePrefix': 'Compute: ',
     'tray.running': 'Running {count}',
     'tray.queued': 'Queued {count}',
+    'tray.cloudBilling': 'Cloud Billing {count}',
     'tray.disconnected': ' (Local service disconnected)',
     'tray.state.absent': 'Not Started',
     'tray.state.idle': 'Idle',
@@ -68,6 +80,8 @@ const SHELL_DICT = Object.freeze({
     'dialog.pickDirectory.title': 'Select Workspace Folder',
     'dialog.pickDirectory.button': 'Select Folder',
     'dialog.pickFile.title': 'Select File',
+    'dialog.exportDiagnostics.title': 'Save Diagnostics Bundle',
+    'dialog.exportDiagnostics.filterZip': 'ZIP Diagnostics Archive',
 
     'notify.background.title': 'AIGC Studio is still running in the background',
     'notify.background.body':
@@ -79,6 +93,12 @@ const SHELL_DICT = Object.freeze({
       'Quitting now will leave the cloud kernel idling until timeout and consume your weekly GPU quota. Return to the studio to shut it down or wait for completion.',
     'dialog.activeSession.back': 'Back to Studio',
     'dialog.activeSession.quit': 'Quit Anyway',
+
+    'dialog.cloudBillingQuit.title': 'Paid Cloud Instances Not Confirmed Stopped',
+    'dialog.cloudBillingQuit.message': 'Paid cloud compute could not be confirmed stopped and may keep billing',
+    'dialog.cloudBillingQuit.back': 'Back to Studio',
+    'dialog.cloudBillingQuit.console': 'Open Cloud Console',
+    'dialog.cloudBillingQuit.quit': 'Quit Anyway',
 
     'notify.serverFailed.title': 'Local Service Exited Unexpectedly',
     'notify.serverFailed.body': 'Auto-restart has stopped. Please check logs/electron.log and restart AIGC Studio.',

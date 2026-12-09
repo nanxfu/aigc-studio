@@ -22,6 +22,16 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     console.error('[ErrorBoundary] Uncaught render error:', error, info.componentStack)
+    try {
+      const bridge = (window as unknown as { aigcStudio?: { reportRendererError?: (p: unknown) => void } }).aigcStudio
+      bridge?.reportRendererError?.({
+        kind: 'react-boundary',
+        message: error?.message || String(error),
+        stack: [error?.stack, info?.componentStack].filter(Boolean).join('\n').slice(0, 2400),
+      })
+    } catch {
+      // ignore
+    }
   }
 
   handleRetry = (): void => {
@@ -31,6 +41,15 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   handleReload = (): void => {
     if (typeof window !== 'undefined' && window.location) {
       window.location.reload()
+    }
+  }
+
+  handleExportDiagnostics = (): void => {
+    try {
+      const bridge = (window as unknown as { aigcStudio?: { exportDiagnostics?: () => Promise<unknown> } }).aigcStudio
+      void bridge?.exportDiagnostics?.()
+    } catch {
+      // ignore
     }
   }
 
@@ -90,6 +109,25 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           >
             刷新页面
           </button>
+          {typeof window !== 'undefined' &&
+          typeof (window as unknown as { aigcStudio?: { exportDiagnostics?: unknown } }).aigcStudio
+            ?.exportDiagnostics === 'function' ? (
+            <button
+              type="button"
+              onClick={this.handleExportDiagnostics}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '6px',
+                border: '1px solid rgba(255,255,255,0.16)',
+                background: 'transparent',
+                color: 'inherit',
+                cursor: 'pointer',
+                fontSize: '13px',
+              }}
+            >
+              导出诊断包
+            </button>
+          ) : null}
         </div>
       </div>
     )

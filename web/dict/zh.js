@@ -1409,6 +1409,9 @@ export const zh = {
   'studio.logs.empty': '暂无日志，云端会话启动后会出现安装与运行记录。',
   'studio.logs.copy': '复制诊断信息',
   'studio.logs.copied': '诊断信息已复制',
+  'studio.logs.export': '导出诊断包',
+  'studio.logs.exported': '诊断包已导出',
+  'studio.logs.exportFailed': '导出诊断包失败',
   'studio.logs.close': '关闭日志',
   'studio.logs.diag.title': '生图工作台诊断信息',
   'studio.logs.hostNote':

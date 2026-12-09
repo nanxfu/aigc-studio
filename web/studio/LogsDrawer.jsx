@@ -30,6 +30,11 @@ export function LogsDrawer(props) {
   const bodyRef = React.useRef(null)
   const [copied, setCopied] = React.useState(false)
   const copiedTimerRef = React.useRef(null)
+  const [exporting, setExporting] = React.useState(false)
+  const [exported, setExported] = React.useState(false)
+  const exportedTimerRef = React.useRef(null)
+  const canExportBundle =
+    typeof window !== 'undefined' && typeof window.aigcStudio?.exportDiagnostics === 'function'
   // 诊断信息需要 probeLastGood / queue / version：打开时向 /state 取一次最新快照。
   const snapshot = useHostSnapshot(!exiting)
   // 老调用方不传 hostLines 时当作空数组，行为与改造前一致。
@@ -49,6 +54,7 @@ export function LogsDrawer(props) {
 
   React.useEffect(() => () => {
     if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    if (exportedTimerRef.current) clearTimeout(exportedTimerRef.current)
   }, [])
 
   // 切换视图或新日志到达后滚到底部（只操作真实 DOM，测试替身里 ref 为空）。
@@ -79,6 +85,26 @@ export function LogsDrawer(props) {
     setCopied(true)
     if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
     copiedTimerRef.current = setTimeout(() => setCopied(false), 1400)
+  }
+
+  async function exportDiagnostics() {
+    if (!canExportBundle || exporting) return
+    setExporting(true)
+    try {
+      const result = await window.aigcStudio.exportDiagnostics()
+      if (result?.ok) {
+        setExported(true)
+        ui.flash?.(t('studio.logs.exported'))
+        if (exportedTimerRef.current) clearTimeout(exportedTimerRef.current)
+        exportedTimerRef.current = setTimeout(() => setExported(false), 1800)
+      } else if (result && !result.canceled) {
+        ui.flash?.(t('studio.logs.exportFailed'))
+      }
+    } catch {
+      ui.flash?.(t('studio.logs.exportFailed'))
+    } finally {
+      setExporting(false)
+    }
   }
 
   const loading = logs.status === 'loading' || logs.status === 'idle'
@@ -121,6 +147,18 @@ export function LogsDrawer(props) {
             </button>
           </div>
           <span className="ofs-grow" />
+          {canExportBundle ? (
+            <button
+              type="button"
+              className="ofs-chip ofs-logs-export"
+              disabled={exporting}
+              data-exported={exported ? 'true' : undefined}
+              onClick={exportDiagnostics}
+            >
+              <Icon name={exported ? 'check' : 'download'} size={13} />
+              {t('studio.logs.export')}
+            </button>
+          ) : null}
           <button
             type="button"
             className="ofs-chip ofs-logs-copy"

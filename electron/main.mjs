@@ -32,11 +32,17 @@ import { fileURLToPath } from 'node:url'
 
 import { app, BrowserWindow, dialog, Menu, safeStorage, session, shell } from 'electron'
 
-import { createLogger, initShellLogger } from './logger.mjs'
+import { createLogger, flushShellLoggerSync, initShellLogger } from './logger.mjs'
+import { buildDiagnosticArchive, shouldLogRendererConsole } from './diagnostics-export.mjs'
 import { registerNativeBridge, showDesktopNotification } from './native-bridge.mjs'
 import { DEFAULT_STOP_TIMEOUT_MS, ServerHost } from './server-host.mjs'
 import { createSmokeRunner } from './smoke-runner.mjs'
 import { createTray, createWindowIcon, isSessionActive } from './tray.mjs'
+import {
+  activeCloudInventoryItems,
+  hasActiveCloudInventory,
+  hasUnverifiedCloudInventory,
+} from '../shared/session-activity.js'
 import { createUpdater } from './updater.mjs'
 import { resolveInstallForm } from './updater/policy.mjs'
 import { broadcastUpdaterState, registerUpdaterIpc } from './updater/ipc.mjs'
@@ -209,6 +215,12 @@ async function startApp() {
     onSetLocale: (lang) => syncShellLanguage(lang),
     onQuitRequest: () => requestQuit('渲染进程请求退出'),
     onMinimizeToTray: () => hideToTray('渲染进程请求最小化到托盘'),
+    onExportDiagnostics: () => exportDiagnosticsBundle(),
+    onRendererError: ({ kind, message, stack, source }) => {
+      logger.error(
+        `[renderer:${kind}] ${message}${source ? ` (${source})` : ''}${stack ? ` | ${stack}` : ''}`,
+      )
+    },
     logger: createLogger('native-bridge'),
   })
   if (!IS_DEV) {
@@ -695,15 +707,25 @@ function createMainWindow(options = {}) {
     logger.info(`窗口加载完成 url=${win.webContents.getURL()}`)
     if (SMOKE_MODE) smoke.onWindowLoaded(win)
   })
-  // 渲染进程控制台转发到壳层日志：白屏/启动异常时这是第一手现场（仅开发/自检模式，避免生产噪声）。
+  // 渲染进程控制台转发到壳层日志：开发/冒烟全量记录，生产打包态只记 warning/error，
+  // 并过滤 ResizeObserver 高频无害噪声，保证打包后白屏与运行时异常有第一手现场。
   win.webContents.on('console-message', (...args) => {
-    if (!IS_DEV && !SMOKE_MODE) return
     const detail = args[0]
+    let level = 'log'
+    let message = ''
     if (detail && typeof detail === 'object' && 'message' in detail) {
-      logger.info(`[renderer:${detail.level ?? 'log'}] ${detail.message}`)
-      return
+      level = detail.level ?? 'log'
+      message = String(detail.message ?? '')
+    } else if (typeof args[2] === 'string') {
+      level = args[1] ?? 'log'
+      message = args[2]
     }
-    if (typeof args[2] === 'string') logger.info(`[renderer:${args[1] ?? 'log'}] ${args[2]}`)
+    if (!shouldLogRendererConsole({ isDev: IS_DEV, isSmoke: SMOKE_MODE, level, message })) return
+    const isErr = level === 'error' || level === 3
+    const isWarn = level === 'warning' || level === 'warn' || level === 2
+    if (isErr) logger.error(`[renderer:error] ${message}`)
+    else if (isWarn) logger.warn(`[renderer:warn] ${message}`)
+    else logger.info(`[renderer:${level}] ${message}`)
   })
   win.webContents.on('preload-error', (_event, preloadPath, error) => {
     logger.error(`preload 执行失败 path=${preloadPath}`, error)
@@ -876,6 +898,7 @@ function ensureTray() {
     getProbe: () => latestProbe,
     getLang: () => shellLang,
     onShow: () => showMainWindow(true),
+    onExportDiagnostics: () => exportDiagnosticsBundle(),
     onQuit: () => requestQuit('托盘「彻底退出」'),
     logger: createLogger('tray'),
   })
@@ -883,6 +906,65 @@ function ensureTray() {
     updateTray()
     logger.info('系统托盘已创建')
   }
+}
+
+/**
+ * 收集脱敏诊断包并弹出保存对话框（托盘、日志抽屉与 ErrorBoundary 共用）。
+ * 本地服务未就绪或异常时仍可离线导出壳层日志、Host 日志与本地账本。
+ */
+async function exportDiagnosticsBundle() {
+  flushShellLoggerSync()
+  const dataDir = resolveDataDir()
+  let stateSnapshot = latestState
+  let logsPayload = null
+  const host = serverHost
+  if (host?.isReady()) {
+    const [stateRes, logsRes] = await Promise.allSettled([
+      host.request('/api/state', { timeoutMs: 2_500 }),
+      host.request('/api/logs?since=0', { timeoutMs: 2_500 }),
+    ])
+    if (stateRes.status === 'fulfilled' && stateRes.value && typeof stateRes.value === 'object') {
+      stateSnapshot = stateRes.value
+    }
+    if (logsRes.status === 'fulfilled' && logsRes.value && typeof logsRes.value === 'object') {
+      logsPayload = logsRes.value
+    }
+  }
+  const archive = await buildDiagnosticArchive({
+    dataDir,
+    appVersion: app.getVersion?.() || '',
+    updatePolicy,
+    latestState: stateSnapshot,
+    latestProbe,
+    serverHealth: host?.health?.() ?? null,
+    logsPayload,
+  })
+  let defaultDir = ''
+  try {
+    defaultDir = app.getPath('desktop')
+  } catch {
+    defaultDir = dataDir
+  }
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+  const saveOptions = {
+    title: shellText(shellLang, 'dialog.exportDiagnostics.title'),
+    defaultPath: join(defaultDir, archive.filename),
+    filters: [{ name: shellText(shellLang, 'dialog.exportDiagnostics.filterZip'), extensions: ['zip'] }],
+  }
+  const picked = parent
+    ? await dialog.showSaveDialog(parent, saveOptions)
+    : await dialog.showSaveDialog(saveOptions)
+  if (picked.canceled || !picked.filePath) {
+    return { ok: false, canceled: true }
+  }
+  writeFileSync(picked.filePath, archive.buffer)
+  logger.info(`诊断包已导出 path=${picked.filePath} files=${archive.included.length}`)
+  try {
+    shell.showItemInFolder(picked.filePath)
+  } catch {
+    // ignore
+  }
+  return { ok: true, canceled: false, path: picked.filePath, included: archive.included }
 }
 
 function updateTray() {
@@ -1115,7 +1197,116 @@ function onBeforeQuit(event) {
   void finishQuitFlow()
 }
 
+async function verifyAndReleaseCloudInventoryBeforeQuit() {
+  if (SMOKE_MODE) return true
+  const host = serverHost
+  if (!host?.isReady()) return true
+  const inv = latestState?.cloudInventory
+  const hasPaidConfigured = Boolean(
+    inv?.providers?.salad?.configured
+    || inv?.providers?.vast?.configured
+    || latestState?.salad?.hasApiKey
+    || latestState?.vast?.hasApiKey
+    || hasActiveCloudInventory(latestState)
+    || hasUnverifiedCloudInventory(latestState),
+  )
+  if (!hasPaidConfigured) return true
+
+  let releaseResult = null
+  try {
+    releaseResult = await host.request('/api/cloud/inventory/destroy', {
+      method: 'POST',
+      body: { all: true },
+      timeoutMs: 12_000,
+    })
+  } catch (error) {
+    logger.warn(`退出前销毁/复核云端付费实例失败：${error?.message ?? error}`)
+    releaseResult = {
+      ok: false,
+      failed: [],
+      remaining: activeCloudInventoryItems(latestState),
+      unverifiedProviders: ['salad', 'vast'],
+      error: error?.message ?? String(error),
+    }
+  }
+  if (releaseResult?.inventory) {
+    latestState = { ...(latestState || {}), cloudInventory: releaseResult.inventory }
+    updateTray()
+  }
+  if (releaseResult?.ok === true) {
+    if (Array.isArray(releaseResult.destroyed) && releaseResult.destroyed.length > 0) {
+      logger.info(`退出前已确认销毁云端付费实例 count=${releaseResult.destroyed.length}`)
+    }
+    return true
+  }
+
+  const remaining = Array.isArray(releaseResult?.remaining) ? releaseResult.remaining : []
+  const failed = Array.isArray(releaseResult?.failed) ? releaseResult.failed : []
+  const unverified = Array.isArray(releaseResult?.unverifiedProviders) ? releaseResult.unverifiedProviders : []
+  const lines = []
+  for (const item of remaining) {
+    lines.push(`• ${item.provider}: ${item.resourceId} (${item.status || 'running'})`)
+  }
+  for (const item of failed) {
+    if (!remaining.some((r) => r.provider === item.provider && r.resourceId === item.resourceId)) {
+      lines.push(`• ${item.provider}: ${item.resourceId} — ${item.error || '删除失败'}`)
+    }
+  }
+  if (unverified.length > 0) {
+    lines.push(
+      resolveShellLang(shellLang) === 'en'
+        ? `Unverified cloud control plane: ${unverified.join(', ')}`
+        : `以下云厂商控制面未能连通核验：${unverified.join('、')}`,
+    )
+  }
+  const consoleUrl =
+    remaining[0]?.consoleUrl
+    || failed[0]?.consoleUrl
+    || releaseResult?.inventory?.providers?.salad?.consoleUrl
+    || releaseResult?.inventory?.providers?.vast?.consoleUrl
+    || 'https://portal.salad.com/'
+
+  const lang = resolveShellLang(shellLang)
+  const detailText = lines.length > 0
+    ? lines.join('\n')
+    : (releaseResult?.error || (lang === 'en' ? 'Unable to verify cloud instances.' : '无法确认云端实例是否已销毁。'))
+  try {
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+    const options = {
+      type: 'warning',
+      title: shellText(lang, 'dialog.cloudBillingQuit.title'),
+      message: shellText(lang, 'dialog.cloudBillingQuit.message'),
+      detail: detailText,
+      buttons: [
+        shellText(lang, 'dialog.cloudBillingQuit.back'),
+        shellText(lang, 'dialog.cloudBillingQuit.console'),
+        shellText(lang, 'dialog.cloudBillingQuit.quit'),
+      ],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    }
+    const picked = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+    if (picked.response === 1) {
+      await openExternalUrl(consoleUrl)
+      return false
+    }
+    return picked.response === 2
+  } catch (error) {
+    logger.warn(`云端计费退出警告框打开失败：${error?.message ?? error}`)
+    return false
+  }
+}
+
 async function finishQuitFlow() {
+  const canProceedQuit = await verifyAndReleaseCloudInventoryBeforeQuit()
+  if (!canProceedQuit) {
+    logger.info('用户取消退出（云端付费实例尚未确认释放），返回工作台')
+    quitting = false
+    forceQuit = false
+    showMainWindow(true)
+    return
+  }
   // 「退出时安装」：每次退出都实时读一次 /api/state，不依赖最多滞后 5 秒的轮询缓存。
   // 查询失败时保守地本次不装，防止在云端会话仍活跃或状态不明时退出。
   if (!pendingInstall && updater) {
