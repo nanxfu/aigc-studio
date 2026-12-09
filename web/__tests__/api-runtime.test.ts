@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiBaseUrl, apiUrl, authHeaders, request, routePath } from '../api.ts'
+import { ApiError, apiBaseUrl, apiUrl, authHeaders, request, routePath, unwrapApi } from '../api.ts'
 import { bootstrap, desktop } from '../runtime.ts'
 
 describe('web/runtime & web/api', () => {
@@ -96,5 +96,18 @@ describe('web/runtime & web/api', () => {
       expect(res.code).toBe('timeout')
       expect(res.status).toBe(0)
     }
+  })
+
+  it('unwrapApi returns data on success and throws a structured ApiError on failure', () => {
+    expect(unwrapApi({ ok: true, status: 200, data: { ready: true } })).toEqual({ ready: true })
+
+    let thrown: unknown = null
+    try {
+      unwrapApi({ ok: false, status: 400, code: 'bad_input', message: '无效参数' })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(ApiError)
+    expect(thrown).toMatchObject({ status: 400, code: 'bad_input', message: '无效参数' })
   })
 })

@@ -1,5 +1,3 @@
-import { useStageStore } from '../../stores/useStageStore.ts'
-
 export interface ImagesRemovedEvent {
   removed?: string[]
   fallback?: unknown
@@ -55,7 +53,6 @@ export function applyImagesRemovedCascade(
     return
   }
   deps.form.detachOrigin()
-  useStageStore.getState().selectWork(null)
 }
 
 export function applyWorkspaceChangedCascade(
@@ -74,5 +71,4 @@ export function applyWorkspaceChangedCascade(
   deps.form.rebaseWorkspace()
   deps.chat.rebaseWorkspace({ previous: event?.previous, current: event?.current })
   deps.ui.setQueueOpen(false)
-  useStageStore.getState().reset()
 }

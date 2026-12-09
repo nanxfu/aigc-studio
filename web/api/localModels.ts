@@ -82,26 +82,14 @@ export async function importLocalLoraFromUrl(spec: Record<string, unknown>) {
 }
 
 export async function fetchLocalLoraDownloads() {
-  const result = await request(routePath('localGpuLoraDownload'))
-  return result.ok
-    ? {
-        ok: true as const,
-        downloads: Array.isArray(result.data?.downloads) ? result.data.downloads : [],
-      }
-    : failureOf(result)
+  return request<{ downloads?: unknown }>(routePath('localGpuLoraDownload'))
 }
 
 export async function cancelLocalLoraDownload(id = '') {
-  const result = await request(routePath('localGpuLoraDownloadCancel'), {
+  return request<{ downloads?: unknown }>(routePath('localGpuLoraDownloadCancel'), {
     method: 'POST',
     body: JSON.stringify(id ? { id } : {}),
   })
-  return result.ok
-    ? {
-        ok: true as const,
-        downloads: Array.isArray(result.data?.downloads) ? result.data.downloads : [],
-      }
-    : failureOf(result)
 }
 
 export async function inspectLoraUrl(spec: {

@@ -9,8 +9,6 @@ import React from 'react'
 
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { guidanceSurfaceOf } from '../logic/guidance.js'
-import { useStageStore, useUiStore } from '../stores/index.ts'
-import { useAttributionStore } from './editor/attributionStore.ts'
 import { ChatPanel } from './ChatPanel.jsx'
 import { CommandPalette } from './CommandPalette.jsx'
 import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
@@ -61,7 +59,7 @@ export function Studio(props: StudioProps) {
 
 function StudioView(props: StudioProps) {
   const studio = useStudio(props) as any
-  const { t, isEn, ui, compute, form, chat, library, imageTool, guidance, actions } = studio
+  const { t, isEn, ui, compute, form, library, guidance, actions } = studio
   const [onboardingOpen, setOnboardingOpen] = React.useState(Boolean(props.defaultOnboardingOpen))
   const [commandOpen, setCommandOpen] = React.useState(false)
   const [galleryState, setGalleryState] = React.useState<{ workspace: string; value: Record<string, unknown> }>({
@@ -75,25 +73,6 @@ function StudioView(props: StudioProps) {
     },
     [workspaceKey],
   )
-
-  // 将关键状态同步镜像到 Zustand Store，便于新组件与重写子组件按切片直接订阅。
-  React.useEffect(() => {
-    const nextPath = library?.selected?.image?.path ?? null
-    if (useStageStore.getState().selectedPath !== nextPath) {
-      useStageStore.getState().selectWork(nextPath)
-    }
-    const attr = useAttributionStore.getState()
-    if (attr.imagePath && attr.imagePath !== (nextPath || '')) {
-      attr.reset()
-    }
-  }, [library?.selected?.image?.path])
-
-  React.useEffect(() => {
-    const uiStore = useUiStore.getState()
-    if (ui.panelMode === 'form' || ui.panelMode === 'chat' || ui.panelMode === 'workshop') {
-      if (uiStore.panelMode !== ui.panelMode) uiStore.setPanelMode(ui.panelMode)
-    }
-  }, [ui.panelMode])
 
   const mesh3dMode = ui.panelMode === 'mesh3d'
   const chatMode = !mesh3dMode && ui.panelMode === 'chat'

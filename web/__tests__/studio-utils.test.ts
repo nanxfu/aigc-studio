@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { useStageStore } from '../stores/useStageStore.ts'
+import { useUiStore } from '../stores/useUiStore.ts'
 import {
   applyImagesRemovedCascade,
   applyWorkspaceChangedCascade,
@@ -26,8 +26,7 @@ describe('useStudioUtils & useStudioCascade', () => {
     expect(queueJobMatchesEntry(job, { image: { path: 'outputs/2/b.png' } })).toBe(false)
   })
 
-  it('cascades image removal to draft cleanup, origin detach, and stage store reset', () => {
-    useStageStore.getState().selectWork('outputs/1/a.png')
+  it('cascades image removal to draft cleanup and origin detach', () => {
     const clearWorkDraft = vi.fn()
     const forgetRemovedPaths = vi.fn()
     const detachOrigin = vi.fn()
@@ -46,13 +45,15 @@ describe('useStudioUtils & useStudioCascade', () => {
     expect(clearWorkDraft).toHaveBeenCalledWith('outputs/1/a.png')
     expect(forgetRemovedPaths).toHaveBeenCalledWith(['outputs/1/a.png'])
     expect(detachOrigin).toHaveBeenCalledOnce()
-    expect(useStageStore.getState().selectedPath).toBe(null)
   })
 
-  it('resets stage store and all workspace-scoped hooks on workspace switch', () => {
-    useStageStore.getState().selectWork('outputs/1/a.png')
+  it('resets workspace-scoped UI and hooks on workspace switch', () => {
+    useUiStore.getState().setQueueOpen(true)
     const deps = {
-      ui: { dismissHandoffReceipt: vi.fn(), setQueueOpen: vi.fn() },
+      ui: {
+        dismissHandoffReceipt: vi.fn(),
+        setQueueOpen: (open: boolean) => useUiStore.getState().setQueueOpen(open),
+      },
       imageTool: { resetWorkspace: vi.fn() },
       form: { rebaseWorkspace: vi.fn() },
       chat: { rebaseWorkspace: vi.fn() },
@@ -63,7 +64,6 @@ describe('useStudioUtils & useStudioCascade', () => {
     expect(deps.imageTool.resetWorkspace).toHaveBeenCalledOnce()
     expect(deps.form.rebaseWorkspace).toHaveBeenCalledOnce()
     expect(deps.chat.rebaseWorkspace).toHaveBeenCalledWith({ previous: '/ws1', current: '/ws2' })
-    expect(deps.ui.setQueueOpen).toHaveBeenCalledWith(false)
-    expect(useStageStore.getState().selectedPath).toBe(null)
+    expect(useUiStore.getState().queueOpen).toBe(false)
   })
 })

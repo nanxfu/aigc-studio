@@ -1,77 +1,156 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
-import { fetchState } from '../api/resources.js'
+import { ApiError, unwrapApi } from '../api.ts'
+import { fetchState } from '../api/resources.ts'
 import { studioQueryKeys } from './keys.ts'
 
+export interface HostSession {
+  state?: string
+  phase?: string
+  provider?: string
+  presetId?: string
+  modelId?: string
+  device?: string
+  tunnelProvider?: string
+  startedAt?: string | number
+  readyAt?: string | number
+  idleTimeoutSec?: number
+  workshopUsed?: boolean
+  startedByWorkshopJob?: boolean
+  error?: { code?: string; message?: string } | null
+  [key: string]: unknown
+}
+
+export interface HostJob {
+  id: string
+  status?: string
+  stage?: string
+  stageCode?: string
+  finishedAt?: string | number
+  output?: { images?: HostImage[] } | null
+  progress?: Record<string, unknown>
+  error?: { code?: string; message?: string } | null
+  [key: string]: unknown
+}
+
+export interface HostImage {
+  path: string
+  url?: string
+  width?: number
+  height?: number
+  mediaType?: string
+  [key: string]: unknown
+}
+
+/** 宿主 `/api/state` 快照的已知核心结构；其余字段按域自行声明，避免整包 `any`。 */
+export interface HostState {
+  workspace?: { current?: string; [key: string]: unknown } | null
+  session?: HostSession | null
+  lastJob?: HostJob | null
+  jobs?: HostJob[]
+  queue?: HostJob[]
+  activeJob?: HostJob | null
+  presets?: Record<string, unknown>[]
+  defaultPreset?: string
+  provider?: string
+  configuredProviders?: string[]
+  [key: string]: unknown
+}
+
 export interface HostStateSnapshot {
-  state: Record<string, any> | null
+  state: HostState | null
   error: { code: string; message: string } | null
 }
 
-const EMPTY_SNAPSHOT: HostStateSnapshot = { state: null, error: null }
-
 export interface UseHostStateQueryResult extends HostStateSnapshot {
   refresh: () => Promise<HostStateSnapshot>
-  mutate: (
-    updater: (prev: Record<string, any> | null) => Record<string, any> | null,
-  ) => HostStateSnapshot
+  mutate: (updater: (prev: HostState | null) => HostState | null) => HostStateSnapshot
+}
+
+export interface UseHostStateQueryOptions {
+  enabled?: boolean
 }
 
 /**
  * 基于 TanStack Query 的宿主状态读取 Hook（彻底替代旧 useHostState.js 的定时全量轮询）。
  * 数据更新由 `useStudioEventSync()` 监听 `/api/events` SSE 精确失效驱动。
+ *
+ * 失败会以 `ApiError` 抛出，让 TanStack Query 的 retry / isError 生命周期生效；
+ * 重新取数失败时 Query 会保留上一次成功的快照，调用方仍能渲染旧状态。
  */
-export function useHostStateQuery({ enabled = true }: { enabled?: boolean } = {}): UseHostStateQueryResult {
+export function useHostStateQuery({
+  enabled = true,
+}: UseHostStateQueryOptions = {}): UseHostStateQueryResult {
   const queryClient = useQueryClient()
 
-  const query = useQuery<HostStateSnapshot>({
+  const query = useQuery<HostState, ApiError>({
     queryKey: studioQueryKeys.state(),
     enabled,
     queryFn: async () => {
-      const previous = queryClient.getQueryData<HostStateSnapshot>(studioQueryKeys.state())
-      const result = await fetchState()
-      if (result.ok) {
-        if (result.data && typeof result.data === 'object') {
-          return { state: result.data as Record<string, any>, error: null }
-        }
-        return {
-          state: previous?.state ?? null,
-          error: { code: 'invalid_response', message: 'Invalid state response' },
-        }
+      const state = unwrapApi(await fetchState())
+      if (!state || typeof state !== 'object' || Array.isArray(state)) {
+        throw new ApiError(0, 'invalid_response', 'Invalid state response')
       }
-      return {
-        state: previous?.state ?? null,
-        error: { code: result.code || 'network', message: result.message || '' },
-      }
+      return state as HostState
     },
+    // 首次加载后的失败保留旧快照；SSE 只负责失效，不在客户端伪造成功。
+    placeholderData: (previous) => previous,
   })
 
   const refresh = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: studioQueryKeys.state() })
-    return queryClient.getQueryData<HostStateSnapshot>(studioQueryKeys.state()) ?? EMPTY_SNAPSHOT
+    const state = queryClient.getQueryData<HostState>(studioQueryKeys.state()) ?? null
+    return { state, error: null }
   }, [queryClient])
 
   const mutate = useCallback(
-    (updater: (prev: Record<string, any> | null) => Record<string, any> | null) => {
+    (updater: (prev: HostState | null) => HostState | null) => {
       if (typeof updater !== 'function') {
-        return queryClient.getQueryData<HostStateSnapshot>(studioQueryKeys.state()) ?? EMPTY_SNAPSHOT
+        return {
+          state: queryClient.getQueryData<HostState>(studioQueryKeys.state()) ?? null,
+          error: null,
+        }
       }
-      const next = queryClient.setQueryData<HostStateSnapshot>(studioQueryKeys.state(), (prev) => {
-        const base = prev ?? EMPTY_SNAPSHOT
-        const nextState = updater(base.state)
-        if (nextState === base.state) return base
-        return { ...base, state: nextState }
+      const next = queryClient.setQueryData<HostState | null>(studioQueryKeys.state(), (prev) => {
+        const base = prev ?? null
+        const nextState = updater(base)
+        return nextState === base ? base : nextState
       })
-      return next ?? EMPTY_SNAPSHOT
+      return { state: next ?? null, error: null }
     },
     [queryClient],
   )
 
-  const current = query.data ?? EMPTY_SNAPSHOT
+  const error = query.error
+    ? { code: query.error.code || 'network', message: query.error.message || '' }
+    : null
   return {
-    state: current.state,
-    error: current.error,
+    state: query.data ?? null,
+    error,
     refresh,
     mutate,
   }
+}
+
+/**
+ * 按切片订阅宿主状态：只在 `select(state)` 结果变化时触发重渲染。
+ */
+export function useHostStateSelector<T>(
+  select: (state: HostState) => T,
+  { enabled = true }: UseHostStateQueryOptions = {},
+): T | undefined {
+  const query = useQuery<HostState, ApiError, T>({
+    queryKey: studioQueryKeys.state(),
+    enabled,
+    queryFn: async () => {
+      const state = unwrapApi(await fetchState())
+      if (!state || typeof state !== 'object' || Array.isArray(state)) {
+        throw new ApiError(0, 'invalid_response', 'Invalid state response')
+      }
+      return state as HostState
+    },
+    placeholderData: (previous) => previous,
+    select,
+  })
+  return query.data
 }

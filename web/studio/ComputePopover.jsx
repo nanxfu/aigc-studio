@@ -18,9 +18,9 @@ import { accountStatusOf, accessMethodKey, accessStatusKey, accessStatusOf, prob
 import { idleShutdownOf, providerLabelOf, providerText } from '../logic/status.js'
 import { Icon } from './icons.jsx'
 import { ProviderIcon } from './settings/providerIcons.jsx'
-import { destroyCloudResource, syncCloudInventory } from '../api/providers.ts'
+import { useDestroyCloudResourceMutation, useSyncCloudInventoryMutation } from '../query/useCloudInventoryMutations.ts'
+import { useStudioHostState } from './HostStateContext.tsx'
 import { usePresence } from './hooks/usePresence.js'
-import { useHostSnapshot } from './hooks/useStudioLogs.js'
 import { runConditionsOf } from '../logic/runConditions.js'
 
 /** 额度静默刷新的节流窗口：弹层反复开合不重复打远端。 */
@@ -53,9 +53,12 @@ export function ComputePopover(props) {
     onOpenModels = null,
   } = props
   const presence = usePresence(open, 150)
-  const snapshot = useHostSnapshot(open)
+  // 直接复用 HostStateProvider 的 Query 缓存，不在打开弹层时另打一次 /api/state。
+  const snapshot = useStudioHostState().state
   const now = useNow(open)
   const switchingRef = React.useRef(false)
+  const syncCloudInventoryMutation = useSyncCloudInventoryMutation()
+  const destroyCloudResourceMutation = useDestroyCloudResourceMutation()
 
   const activeProviderId = providerId || (compute && compute.provider) || SETTINGS.defaultProvider
   const providerSelectionId = selectedProviderId || activeProviderId
@@ -77,9 +80,12 @@ export function ComputePopover(props) {
   const salad = (compute && compute.salad) || (snapshot && snapshot.salad) || null
   const vast = (compute && compute.vast) || (snapshot && snapshot.vast) || null
   const cloudInventory = (compute && compute.cloudInventory) || (snapshot && snapshot.cloudInventory) || null
-  const [cloudInventoryBusyId, setCloudInventoryBusyId] = React.useState('')
-  const [cloudInventorySyncing, setCloudInventorySyncing] = React.useState(false)
-  const [cloudInventoryError, setCloudInventoryError] = React.useState('')
+  const cloudInventoryBusyId = destroyCloudResourceMutation.isPending
+    ? String(destroyCloudResourceMutation.variables?.id || '')
+    : ''
+  const cloudInventorySyncing = syncCloudInventoryMutation.isPending
+  const cloudInventoryError =
+    syncCloudInventoryMutation.error?.message || destroyCloudResourceMutation.error?.message || ''
   const cloudInventoryItems = Array.isArray(cloudInventory?.items) ? cloudInventory.items : []
   const cloudActiveItems = cloudInventoryItems.filter((item) => item && item.billing !== false)
   const cloudUnverified = Array.isArray(cloudInventory?.unverifiedProviders) ? cloudInventory.unverifiedProviders : []
@@ -88,34 +94,13 @@ export function ComputePopover(props) {
     || cloudInventory?.providers?.salad?.configured
     || cloudInventory?.providers?.vast?.configured,
   )
-  const handleSyncCloudInventory = React.useCallback(async () => {
-    setCloudInventorySyncing(true)
-    setCloudInventoryError('')
-    try {
-      await syncCloudInventory()
-      compute?.refreshState?.()
-    } catch (error) {
-      setCloudInventoryError(error?.message || String(error))
-    } finally {
-      setCloudInventorySyncing(false)
-    }
-  }, [compute])
-  const handleDestroyCloudItem = React.useCallback(async (item) => {
+  const handleSyncCloudInventory = React.useCallback(() => {
+    syncCloudInventoryMutation.mutate()
+  }, [syncCloudInventoryMutation.mutate])
+  const handleDestroyCloudItem = React.useCallback((item) => {
     if (!item?.provider || !item?.resourceId) return
-    setCloudInventoryBusyId(item.id)
-    setCloudInventoryError('')
-    try {
-      const result = await destroyCloudResource({ provider: item.provider, resourceId: item.resourceId })
-      if (result && result.ok === false) {
-        setCloudInventoryError(result.error || '销毁未确认')
-      }
-      compute?.refreshState?.()
-    } catch (error) {
-      setCloudInventoryError(error?.message || String(error))
-    } finally {
-      setCloudInventoryBusyId('')
-    }
-  }, [compute])
+    destroyCloudResourceMutation.mutate({ id: item.id, provider: item.provider, resourceId: item.resourceId })
+  }, [destroyCloudResourceMutation.mutate])
   const hardware = (compute && compute.hardware) || (snapshot && snapshot.hardware) || null
   const worker = (compute && compute.worker) || (snapshot && snapshot.privateWorker) || null
   const workerEndpointHost = (() => {

@@ -1,101 +1,182 @@
 import { create } from 'zustand'
 
-export type StudioDrawer =
-  | null
-  | 'settings'
-  | 'logs'
-  | 'queue'
-  | 'gallery'
-  | 'onboarding'
-  | 'models'
-
-export type RailPanelMode = 'form' | 'chat' | 'workshop'
+export type StudioDrawer = 'settings' | 'logs' | 'queue' | 'gallery' | 'onboarding' | 'models'
+export type StudioView = 'studio' | 'gallery' | 'workshop'
+export type RailPanelMode = 'form' | 'chat' | 'mesh3d'
 export type ThemePreference = 'light' | 'dark' | 'system'
+export type ToastTone = 'neutral' | 'success' | 'error'
 
-export interface ToastItem {
-  id: string
-  tone: 'info' | 'success' | 'warn' | 'error'
+export interface UiToastAction {
+  label: string
+  onClick: () => void
+}
+
+export interface UiToast {
+  id: number
+  text: string
+  tone: ToastTone
+  action: UiToastAction | null
+  durationMs: number
+}
+
+export interface UiError {
+  code: string
   message: string
-  createdAt: number
+  id: number
+}
+
+export interface HandoffReceipt {
+  id: number
+  model?: string
+  count?: number
+  ratio?: string
+  cross?: boolean
+}
+
+export interface ModelPickerRequest {
+  presetId?: string
+  variantId?: string
+}
+
+export interface DraggingWork {
+  path: string
+  entry: unknown
+}
+
+export interface SettingsTarget {
+  provider?: string
 }
 
 export interface UiStoreState {
-  activeDrawer: StudioDrawer
+  view: StudioView
   panelMode: RailPanelMode
   advancedOpen: boolean
   negativeOpen: boolean
   theme: ThemePreference
   lang: string
-  toasts: ToastItem[]
+  zoomOpen: boolean
+  compareOpen: boolean
+  queueOpen: boolean
+  logsOpen: boolean
+  settingsOpen: boolean
+  settingsTab: string
+  settingsTarget: SettingsTarget | null
+  promptCompareOpen: boolean
+  modelPickerRequest: ModelPickerRequest | null
+  draggingWork: DraggingWork | null
+  toast: UiToast | null
+  handoffReceipt: HandoffReceipt | null
+  error: UiError | null
   guidanceDismissedIds: string[]
-  openDrawer: (drawer: Exclude<StudioDrawer, null>) => void
-  closeDrawer: () => void
-  toggleDrawer: (drawer: Exclude<StudioDrawer, null>) => void
+
+  setView: (view: StudioView) => void
   setPanelMode: (mode: RailPanelMode) => void
   setAdvancedOpen: (open: boolean) => void
   toggleAdvancedOpen: () => void
   setNegativeOpen: (open: boolean) => void
   setTheme: (theme: ThemePreference) => void
   setLang: (lang: string) => void
-  pushToast: (message: string, tone?: ToastItem['tone']) => string
-  dismissToast: (id: string) => void
+  setZoomOpen: (open: boolean) => void
+  setCompareOpen: (open: boolean) => void
+  setQueueOpen: (open: boolean) => void
+  setLogsOpen: (open: boolean) => void
+  openSettings: (tab: string, target?: SettingsTarget | null) => void
+  closeSettings: () => void
+  setPromptCompareOpen: (open: boolean) => void
+  setModelPickerRequest: (request: ModelPickerRequest | null) => void
+  setDraggingWork: (work: DraggingWork | null) => void
+  setSettingsTarget: (target: SettingsTarget | null) => void
+
+  showToast: (toast: UiToast) => void
+  dismissToast: () => void
+  setHandoffReceipt: (receipt: HandoffReceipt | null) => void
+  setError: (error: UiError | null | ((prev: UiError | null) => UiError | null)) => void
   dismissGuidance: (id: string) => void
+  setGuidanceDismissed: (ids: string[]) => void
+  resetTransient: () => void
   reset: () => void
 }
 
-let toastSeq = 0
-
-export const useUiStore = create<UiStoreState>((set) => ({
-  activeDrawer: null,
-  panelMode: 'form',
+export const INITIAL_UI_STATE = {
+  view: 'studio' as StudioView,
+  panelMode: 'form' as RailPanelMode,
   advancedOpen: false,
   negativeOpen: false,
-  theme: 'system',
+  theme: 'system' as ThemePreference,
   lang: 'zh',
-  toasts: [],
-  guidanceDismissedIds: [],
+  zoomOpen: false,
+  compareOpen: false,
+  queueOpen: false,
+  logsOpen: false,
+  settingsOpen: false,
+  settingsTab: 'assistant',
+  settingsTarget: null,
+  promptCompareOpen: false,
+  modelPickerRequest: null,
+  draggingWork: null,
+  toast: null,
+  handoffReceipt: null,
+  error: null,
+  guidanceDismissedIds: [] as string[],
+}
 
-  openDrawer: (activeDrawer) => set({ activeDrawer }),
-  closeDrawer: () => set({ activeDrawer: null }),
-  toggleDrawer: (drawer) =>
-    set((state) => ({ activeDrawer: state.activeDrawer === drawer ? null : drawer })),
+function plain(value: unknown): boolean {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+export const useUiStore = create<UiStoreState>((set) => ({
+  ...INITIAL_UI_STATE,
+
+  setView: (view) => set({ view }),
   setPanelMode: (panelMode) => set({ panelMode }),
   setAdvancedOpen: (advancedOpen) => set({ advancedOpen }),
   toggleAdvancedOpen: () => set((state) => ({ advancedOpen: !state.advancedOpen })),
   setNegativeOpen: (negativeOpen) => set({ negativeOpen }),
   setTheme: (theme) => set({ theme }),
   setLang: (lang) => set({ lang }),
+  setZoomOpen: (zoomOpen) => set({ zoomOpen }),
+  setCompareOpen: (compareOpen) => set({ compareOpen }),
+  setQueueOpen: (queueOpen) => set({ queueOpen }),
+  setLogsOpen: (logsOpen) => set({ logsOpen }),
+  openSettings: (settingsTab, settingsTarget = null) =>
+    set({
+      settingsOpen: true,
+      settingsTab,
+      settingsTarget: plain(settingsTarget) ? settingsTarget : null,
+    }),
+  closeSettings: () => set({ settingsOpen: false, settingsTarget: null }),
+  setPromptCompareOpen: (promptCompareOpen) => set({ promptCompareOpen }),
+  setModelPickerRequest: (modelPickerRequest) => set({ modelPickerRequest }),
+  setDraggingWork: (draggingWork) => set({ draggingWork }),
+  setSettingsTarget: (settingsTarget) => set({ settingsTarget }),
 
-  pushToast: (message, tone = 'info') => {
-    toastSeq += 1
-    const id = `toast-${toastSeq}`
+  showToast: (toast) => set({ toast }),
+  dismissToast: () => set({ toast: null }),
+  setHandoffReceipt: (handoffReceipt) => set({ handoffReceipt }),
+  setError: (error) =>
     set((state) => ({
-      toasts: [...state.toasts.slice(-4), { id, tone, message, createdAt: Date.now() }],
-    }))
-    return id
-  },
-
-  dismissToast: (id) =>
-    set((state) => ({
-      toasts: state.toasts.filter((item) => item.id !== id),
+      error: typeof error === 'function' ? error(state.error) : error,
     })),
-
   dismissGuidance: (id) =>
     set((state) =>
-      state.guidanceDismissedIds.includes(id)
-        ? state
-        : { guidanceDismissedIds: [...state.guidanceDismissedIds, id] },
+      !id || state.guidanceDismissedIds.includes(id)
+        ? { error: null }
+        : { error: null, guidanceDismissedIds: [...state.guidanceDismissedIds, id] },
     ),
+  setGuidanceDismissed: (guidanceDismissedIds) => set({ guidanceDismissedIds }),
 
-  reset: () =>
+  resetTransient: () =>
     set({
-      activeDrawer: null,
-      panelMode: 'form',
-      advancedOpen: false,
-      negativeOpen: false,
-      theme: 'system',
-      lang: 'zh',
-      toasts: [],
-      guidanceDismissedIds: [],
+      zoomOpen: false,
+      compareOpen: false,
+      queueOpen: false,
+      promptCompareOpen: false,
+      modelPickerRequest: null,
+      draggingWork: null,
+      toast: null,
+      handoffReceipt: null,
+      error: null,
     }),
+
+  reset: () => set({ ...INITIAL_UI_STATE, guidanceDismissedIds: [] }),
 }))

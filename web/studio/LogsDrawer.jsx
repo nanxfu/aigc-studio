@@ -20,8 +20,8 @@ import { VERSION } from '../../shared/contract.js'
 import { Icon } from './icons.jsx'
 import { errorText } from '../logic/error.js'
 import { buildDiagnostics } from '../logic/logs.js'
+import { useStudioHostState } from './HostStateContext.tsx'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
-import { useHostSnapshot } from './hooks/useStudioLogs.js'
 
 export function LogsDrawer(props) {
   const { t, ui, compute, logs, onClose, exiting } = props
@@ -35,8 +35,8 @@ export function LogsDrawer(props) {
   const exportedTimerRef = React.useRef(null)
   const canExportBundle =
     typeof window !== 'undefined' && typeof window.aigcStudio?.exportDiagnostics === 'function'
-  // 诊断信息需要 probeLastGood / queue / version：打开时向 /state 取一次最新快照。
-  const snapshot = useHostSnapshot(!exiting)
+  // 诊断信息需要 probeLastGood / queue / version：复用 HostStateProvider 的 Query 缓存。
+  const snapshot = useStudioHostState().state
   // 老调用方不传 hostLines 时当作空数组，行为与改造前一致。
   const remoteLines = Array.isArray(logs.lines) ? logs.lines : []
   const hostLines = Array.isArray(logs.hostLines) ? logs.hostLines : []

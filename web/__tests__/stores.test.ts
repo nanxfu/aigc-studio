@@ -1,18 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  useDraftStore,
-  useFormStore,
-  useStageStore,
-  useUiStore,
-  useWorkshopStore,
-} from '../stores/index.ts'
+import { useFormStore, useUiStore } from '../stores/index.ts'
 
-describe('web/stores (5 domain Zustand stores)', () => {
+describe('web/stores (client state sources)', () => {
   beforeEach(() => {
     useFormStore.getState().reset()
-    useDraftStore.getState().reset()
-    useStageStore.getState().reset()
-    useWorkshopStore.getState().reset()
     useUiStore.getState().reset()
   })
 
@@ -51,61 +42,71 @@ describe('web/stores (5 domain Zustand stores)', () => {
     expect(snap.cleanBaseline).toBe('{"prompt":"initial"}')
   })
 
-  it('useDraftStore tracks active drafts and recallTarget', () => {
-    const store = useDraftStore.getState()
-    store.openDraft(
-      { id: 'd1', prompt: 'forest', presetId: 'flux2-klein-4b', width: 1024, height: 1024, createdAt: 1 },
-      { type: 'work', id: 'w1', path: 'outputs/w1.png' },
-    )
-    expect(useDraftStore.getState().active).toBe(true)
-    expect(useDraftStore.getState().recallTarget?.path).toBe('outputs/w1.png')
+  it('useUiStore owns view, panel mode, and drawer state as the single source', () => {
+    const store = useUiStore.getState()
+    expect(store.view).toBe('studio')
+    expect(store.panelMode).toBe('form')
 
-    useDraftStore.getState().removeDraft('d1')
-    expect(useDraftStore.getState().drafts).toHaveLength(0)
-    expect(useDraftStore.getState().active).toBe(false)
+    store.setView('gallery')
+    store.setPanelMode('chat')
+    store.openSettings('compute', { provider: 'local-gpu' })
+    expect(useUiStore.getState()).toMatchObject({
+      view: 'gallery',
+      panelMode: 'chat',
+      settingsOpen: true,
+      settingsTab: 'compute',
+      settingsTarget: { provider: 'local-gpu' },
+    })
+
+    store.closeSettings()
+    expect(useUiStore.getState().settingsOpen).toBe(false)
+    expect(useUiStore.getState().settingsTarget).toBe(null)
   })
 
-  it('useStageStore clamps zoom and resets viewport/mask on work switch', () => {
-    useStageStore.getState().selectWork('outputs/1.png')
-    useStageStore.getState().setZoom(99)
-    expect(useStageStore.getState().zoom).toBe(8)
-    useStageStore.getState().setZoom(0.01)
-    expect(useStageStore.getState().zoom).toBe(0.1)
+  it('useUiStore keeps one toast at a time and tracks guidance dismissal separately', () => {
+    useUiStore.getState().showToast({
+      id: 1,
+      text: '已复制',
+      tone: 'success',
+      action: null,
+      durationMs: 2600,
+    })
+    useUiStore.getState().showToast({
+      id: 2,
+      text: '已删除',
+      tone: 'neutral',
+      action: { label: '撤销', onClick: () => {} },
+      durationMs: 5200,
+    })
+    expect(useUiStore.getState().toast?.id).toBe(2)
+    expect(useUiStore.getState().toast?.action?.label).toBe('撤销')
 
-    useStageStore.getState().setMode('inpaint')
-    useStageStore.getState().patchMask({ hasStrokes: true, size: 64 })
-    expect(useStageStore.getState().mask.active).toBe(true)
-    expect(useStageStore.getState().mask.hasStrokes).toBe(true)
+    useUiStore.getState().setError({ code: 'host_down', message: 'Host 离线', id: 1 })
+    useUiStore.getState().dismissGuidance('guide-1')
+    expect(useUiStore.getState().error).toBe(null)
+    expect(useUiStore.getState().guidanceDismissedIds).toEqual(['guide-1'])
 
-    useStageStore.getState().selectWork('outputs/2.png')
-    expect(useStageStore.getState().zoom).toBe(1)
-    expect(useStageStore.getState().mask.hasStrokes).toBe(false)
+    useUiStore.getState().dismissToast()
+    expect(useUiStore.getState().toast).toBe(null)
   })
 
-  it('useWorkshopStore updates tool and nested post-processing params independently', () => {
-    useWorkshopStore.getState().setOpen(true)
-    useWorkshopStore.getState().setTool('pbr')
-    useWorkshopStore.getState().patchPbr({ model: 'chord', steps: 8 })
-    useWorkshopStore.getState().patchPixel({ cell: 32 })
+  it('useUiStore reset clears workspace-scoped transient UI but keeps theme and language', () => {
+    useUiStore.getState().setTheme('dark')
+    useUiStore.getState().setLang('en')
+    useUiStore.getState().setQueueOpen(true)
+    useUiStore.getState().setDraggingWork({ path: 'outputs/a.png', entry: null })
 
-    const state = useWorkshopStore.getState()
-    expect(state.open).toBe(true)
-    expect(state.tool).toBe('pbr')
-    expect(state.pbr.model).toBe('chord')
-    expect(state.pbr.steps).toBe(8)
-    expect(state.pixel.cell).toBe(32)
-  })
-
-  it('useUiStore toggles drawers and bounds toast queue', () => {
-    useUiStore.getState().toggleDrawer('settings')
-    expect(useUiStore.getState().activeDrawer).toBe('settings')
-    useUiStore.getState().toggleDrawer('settings')
-    expect(useUiStore.getState().activeDrawer).toBe(null)
-
-    for (let i = 0; i < 8; i += 1) {
-      useUiStore.getState().pushToast(`msg-${i}`, 'info')
-    }
-    expect(useUiStore.getState().toasts).toHaveLength(5)
-    expect(useUiStore.getState().toasts[4]?.message).toBe('msg-7')
+    useUiStore.getState().reset()
+    expect(useUiStore.getState()).toMatchObject({
+      queueOpen: false,
+      draggingWork: null,
+      zoomOpen: false,
+      compareOpen: false,
+      settingsOpen: false,
+      view: 'studio',
+      panelMode: 'form',
+      theme: 'system',
+      lang: 'zh',
+    })
   })
 })

@@ -39,6 +39,31 @@ npm run check
 - Treat an assertion failure as a product defect to investigate or fix. Treat syntax, path, and missing-selector failures as harness defects and fix the check before drawing conclusions.
 - Reuse the installed `playwright-core` from `tools/promo/package.json`; do not install a duplicate browser stack.
 
+## Frontend data & state (web/)
+
+Three places own state. Pick the one that matches the lifetime of the value, and do not mirror one into another.
+
+- **Server state → `web/query/`**. Every read, write, pagination step and poll goes through `queryOptions` + `useQuery` / `useInfiniteQuery` / `useMutation`. Components and business hooks must not call `web/api/*` directly to hand-roll `loading` / `error` / `cancelled` / `setTimeout`.
+- **Client state shared across components → `web/stores/`** (Zustand). `useUiStore` owns view, panel mode, drawers, toasts and errors; `useFormStore` owns the creation form and its session snapshot; `web/studio/editor/attributionStore.ts` owns attribution. Do not create a second source by copying store state into a hook with `useState`, and never re-mirror it from `Studio.tsx` with `useEffect`.
+- **State local to one component → `useState` / `useReducer`.** Keep it there; do not promote it to a store that nothing else subscribes to.
+
+### Query layer
+
+- Cache keys live only in `web/query/keys.ts`, under the `['studio', …]` namespace. Name a key after the endpoint it reads: `history/tree?root=` is `studioQueryKeys.historyTree(root)`, not a synthetic `lineage` key with no subscriber. Domain-wide invalidation uses the parent key (`historyTrees()`), and removes the old one.
+- `queryFn` / `mutationFn` unwrap the result object with `unwrapApi(await …)` from `web/api.ts`. `request()` keeps returning `ApiResult` for legacy callers; only the Query boundary throws `ApiError` (`status`, `code`, `message`) so `retry`, `isError` and `placeholderData` work natively.
+- An endpoint that returns HTTP 200 with a business-level `{ ok: false, error }` must throw from the mutation. Do not let it resolve as success.
+- Per-row / per-entity races are serialised with mutation `scope` (`{ scope: { id } }`). Do not rebuild `favSeqRef` / `pendingMap` style sequence counters.
+- Pagination uses `useInfiniteQuery` and puts cursor/limit in `pageParam`, never in the cache key. Workspace switches clear the domain with `removeQueries`; in-flight responses are discarded by Query's own cancellation.
+- Polling declares `enabled`, `refetchInterval` and `refetchIntervalInBackground: false`. Visibility-specific behaviour (skip while `document.hidden`) belongs in the `queryFn`, not in a hand-written `setTimeout` loop.
+- SSE (`web/query/useStudioEventSync.ts`) is a cache bridge: patch with `setQueryData` for high-frequency progress, invalidate the precise domain key for stage changes, and support every event it subscribes to with a real query. No subscriber-less keys.
+
+### Types and imports
+
+- New or rewritten frontend files under `web/` are `.ts` / `.tsx`. Legacy `.js` / `.jsx` files stay as-is until they are rewritten; do not rename a file just to satisfy a lint rule.
+- `web/` is Strict TS (`tsconfig.json`, `allowJs` + `checkJs: false`). New `.ts` code must type-check without `any` at module boundaries; use `unknown` plus a narrowing helper.
+- Cross-domain boundaries (`StudioContextValue`, `HostState`, event payloads) declare their core shape. `Record<string, any>` is limited to genuinely open host payloads — add a named interface first, and let the index signature cover the tail.
+- In new or rewritten `.ts` / `.tsx` files, the import specifier is the real file of the target (`../api.ts`, `./HostStateContext.tsx`). Legacy `.js` / `.jsx` files keep their existing `.js` specifiers until the file itself is rewritten — do not churn imports across the tree, and never use two different specifiers for the same target inside one file.
+
 ## Remote GPU experiments (Vast.ai & cloud hosts)
 
 - **Use `tools/vast-exp.mjs` as the single entry point** for Vast.ai GPU experiments (`balance`, `provision`, `submit`, `status`, `pull`, `kill`, `destroy`, `run`, `report`). Do not hand-roll ad-hoc SSH polling/retry/upload scripts under `.tmp/`.

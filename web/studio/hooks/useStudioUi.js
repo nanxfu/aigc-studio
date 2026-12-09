@@ -7,10 +7,9 @@
 
 import React from 'react'
 
-import { UI_STATE } from '../../../shared/contract.js'
-
-import { fetchUiState, saveUiState } from '../../api/resources.js'
-import { useStudioHostState } from '../HostStateContext.js'
+import { fetchUiState, saveUiState } from '../../api/resources.ts'
+import { useUiStore } from '../../stores/useUiStore.ts'
+import { useStudioHostState } from '../HostStateContext.tsx'
 import { KAGGLE_INSTALL_COMMAND } from '../../logic/guidance.js'
 import { completionNotice, isCompletion, stripNoticePrefix } from '../../logic/notice.js'
 import { buildUiStatePatch, uiStateViewOf } from '../../logic/uiState.js'
@@ -26,7 +25,8 @@ const MAX_DISMISSED_GUIDANCE_KEYS = 32
 
 function dismissedStorageOf() {
   try {
-    if (typeof window !== 'undefined' && window && window.sessionStorage) return window.sessionStorage
+    if (typeof window !== 'undefined' && window && window.sessionStorage)
+      return window.sessionStorage
   } catch {
     // 隐私模式或受限上下文静默退化为仅内存记录。
   }
@@ -53,7 +53,9 @@ function writeDismissedGuidanceKeys(keys) {
   const storage = dismissedStorageOf()
   if (!storage || typeof storage.setItem !== 'function') return
   const persisted = Array.isArray(keys)
-    ? keys.filter((item) => typeof item === 'string' && item && !item.startsWith('local:')).slice(-MAX_DISMISSED_GUIDANCE_KEYS)
+    ? keys
+        .filter((item) => typeof item === 'string' && item && !item.startsWith('local:'))
+        .slice(-MAX_DISMISSED_GUIDANCE_KEYS)
     : []
   try {
     if (persisted.length === 0 && typeof storage.removeItem === 'function') {
@@ -66,53 +68,117 @@ function writeDismissedGuidanceKeys(keys) {
   }
 }
 
-export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOpen = false, initialQueueOpen = false }) {
-  // 初始视图与面板形态可由 props 指定（预览与测试用），由组合层算好后传入。
-  const [view, setView] = React.useState(initialView)
-  // 折叠态先按契约默认值收起；挂载后读一次宿主保存的界面态再覆盖。
-  const [advancedOpen, setAdvancedOpen] = React.useState(UI_STATE.defaults.advancedOpen)
-  const [negativeOpen, setNegativeOpen] = React.useState(false)
-  const [error, setError] = React.useState(null)
-  const [dismissedKeys, setDismissedKeys] = React.useState(() => readDismissedGuidanceKeys())
+export function useStudioUi({
+  t,
+  initialView,
+  initialPanelMode,
+  initialCompareOpen = false,
+  initialQueueOpen = false,
+}) {
+  // props 指定的初始视图 / 面板只影响首次挂载（预览与测试）。
+  // 在渲染期同步校准一次，避免首帧先渲染 store 里的旧值再跳变。
+  const initialAppliedRef = React.useRef(false)
+  if (!initialAppliedRef.current) {
+    initialAppliedRef.current = true
+    const initial = useUiStore.getState()
+    if (initial.view !== initialView) initial.setView(initialView)
+    if (initial.panelMode !== initialPanelMode) initial.setPanelMode(initialPanelMode)
+    if (initialCompareOpen && !initial.compareOpen) initial.setCompareOpen(true)
+    if (initialQueueOpen && !initial.queueOpen) initial.setQueueOpen(true)
+  }
+
+  // 界面态的单一事实来源：视图、面板、抽屉、提示与错误全部落在 useUiStore。
+  const view = useUiStore((state) => state.view)
+  const setView = useUiStore((state) => state.setView)
+  const panelMode = useUiStore((state) => state.panelMode)
+  const setPanelMode = useUiStore((state) => state.setPanelMode)
+  const advancedOpen = useUiStore((state) => state.advancedOpen)
+  const negativeOpen = useUiStore((state) => state.negativeOpen)
+  const setNegativeOpen = useUiStore((state) => state.setNegativeOpen)
+  const error = useUiStore((state) => state.error)
+  const storeSetError = useUiStore((state) => state.setError)
+  const dismissedKeys = useUiStore((state) => state.guidanceDismissedIds)
+  const storeDismissGuidance = useUiStore((state) => state.dismissGuidance)
+  const storeSetGuidanceDismissed = useUiStore((state) => state.setGuidanceDismissed)
+  const toast = useUiStore((state) => state.toast)
+  const storeShowToast = useUiStore((state) => state.showToast)
+  const storeDismissToast = useUiStore((state) => state.dismissToast)
+  const handoffReceipt = useUiStore((state) => state.handoffReceipt)
+  const storeSetHandoffReceipt = useUiStore((state) => state.setHandoffReceipt)
+  const zoom = useUiStore((state) => state.zoomOpen)
+  const storeSetZoom = useUiStore((state) => state.setZoomOpen)
+  const queueOpen = useUiStore((state) => state.queueOpen)
+  const storeSetQueueOpen = useUiStore((state) => state.setQueueOpen)
+  const modelPickerRequest = useUiStore((state) => state.modelPickerRequest)
+  const storeSetModelPickerRequest = useUiStore((state) => state.setModelPickerRequest)
+  const compareOpen = useUiStore((state) => state.compareOpen)
+  const storeSetCompareOpen = useUiStore((state) => state.setCompareOpen)
+  const draggingWork = useUiStore((state) => state.draggingWork)
+  const storeSetDraggingWork = useUiStore((state) => state.setDraggingWork)
+  const logsOpen = useUiStore((state) => state.logsOpen)
+  const storeSetLogsOpen = useUiStore((state) => state.setLogsOpen)
+  const settingsOpen = useUiStore((state) => state.settingsOpen)
+  const settingsTab = useUiStore((state) => state.settingsTab)
+  const settingsTarget = useUiStore((state) => state.settingsTarget)
+  const storeOpenSettings = useUiStore((state) => state.openSettings)
+  const storeCloseSettings = useUiStore((state) => state.closeSettings)
+  const promptCompareOpen = useUiStore((state) => state.promptCompareOpen)
+  const storeSetPromptCompareOpen = useUiStore((state) => state.setPromptCompareOpen)
+
   const dismissed = dismissedKeys[dismissedKeys.length - 1] || ''
-  const [toast, setToast] = React.useState(null)
-  const [handoffReceipt, setHandoffReceipt] = React.useState(null)
+
+  React.useEffect(() => {
+    const restored = readDismissedGuidanceKeys()
+    if (restored.length > 0) storeSetGuidanceDismissed(restored)
+  }, [storeSetGuidanceDismissed])
+
   React.useEffect(() => {
     if (!handoffReceipt) return undefined
-    const timer = setTimeout(() => setHandoffReceipt(null), 6500)
+    const timer = setTimeout(() => storeSetHandoffReceipt(null), 6500)
     return () => clearTimeout(timer)
   }, [handoffReceipt])
-  const [panelMode, setPanelMode] = React.useState(initialPanelMode)
-  const [zoom, setZoom] = React.useState(false)
-  // 队列弹层是顶栏与队列生命周期共同依赖的界面态：打开时延后「自动视为已查看」的静默移出，
-  // 避免任务刚完成就从正在查看的面板里闪没。
-  const [queueOpen, setQueueOpen] = React.useState(Boolean(initialQueueOpen))
-  const [modelPickerRequest, setModelPickerRequest] = React.useState(null)
-  // 派生作品的「对比原图」拉帘开关（阶段十五 Phase A）：由舞台按钮与助手结果卡胶囊共同控制。
-  const [compareOpen, setCompareOpen] = React.useState(Boolean(initialCompareOpen))
-  // 站内作品拖拽态（底部作品条 / 版本面板起拖时写入，用于全局可放置区域两层高亮）。
-  const [draggingWork, setDraggingWork] = React.useState(null)
-  const [logsOpen, setLogsOpen] = React.useState(false)
   // 打开日志抽屉前的焦点位置：关闭后还回去（通常是顶栏算力按钮）。
   const logsReturnRef = React.useRef(null)
-  // 运行设置抽屉与日志抽屉同一套焦点归还约定，两者独立开关。
-  const [settingsOpen, setSettingsOpen] = React.useState(false)
-  // 打开设置时定位到哪一页；受限模型 / 缺 Token 等指引可直接落到「云端算力」。
-  const [settingsTab, setSettingsTab] = React.useState('assistant')
-  const [settingsTarget, setSettingsTarget] = React.useState(null)
   const settingsReturnRef = React.useRef(null)
-  // 提示词双栏对比弹窗：挂载在 Studio 根部（脱离左栏 backdrop-filter/overflow 限制）。
-  const [promptCompareOpen, setPromptCompareOpen] = React.useState(false)
   const promptCompareReturnRef = React.useRef(null)
   const advancedOpenRef = React.useRef(advancedOpen)
   advancedOpenRef.current = advancedOpen
 
+  function setZoom(next) {
+    storeSetZoom(typeof next === 'function' ? next(useUiStore.getState().zoomOpen) : next)
+  }
+
+  function setQueueOpen(next) {
+    storeSetQueueOpen(typeof next === 'function' ? next(useUiStore.getState().queueOpen) : next)
+  }
+
+  function setCompareOpen(next) {
+    storeSetCompareOpen(typeof next === 'function' ? next(useUiStore.getState().compareOpen) : next)
+  }
+
+  function setDraggingWork(next) {
+    storeSetDraggingWork(next)
+  }
+
+  function setError(next) {
+    storeSetError(next)
+  }
+
+  function setAdvancedOpen(next) {
+    useUiStore.setState({
+      advancedOpen: typeof next === 'function' ? next(useUiStore.getState().advancedOpen) : next,
+    })
+  }
+
   function showToast(text, toneOrOptions = 'neutral') {
     nextToastId += 1
-    const opts = toneOrOptions && typeof toneOrOptions === 'object' ? toneOrOptions : { tone: toneOrOptions }
+    const opts =
+      toneOrOptions && typeof toneOrOptions === 'object' ? toneOrOptions : { tone: toneOrOptions }
     const tone = ['success', 'error'].includes(opts.tone) ? opts.tone : 'neutral'
     const action =
-      opts.action && typeof opts.action.label === 'string' && typeof opts.action.onClick === 'function'
+      opts.action &&
+      typeof opts.action.label === 'string' &&
+      typeof opts.action.onClick === 'function'
         ? { label: opts.action.label, onClick: opts.action.onClick }
         : null
     const durationMs =
@@ -121,11 +187,11 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
         : action
           ? 5200
           : 2600
-    setToast({ text, id: nextToastId, tone, action, durationMs })
+    storeShowToast({ text, id: nextToastId, tone, action, durationMs })
   }
 
   function dismissToast() {
-    setToast(null)
+    storeDismissToast()
   }
 
   // 界面态只是体验优化：挂载时读一次，失败静默回落默认值（收起），不弹错误提示。
@@ -136,7 +202,7 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
       const saved = uiStateViewOf(result)
       if (saved) {
         advancedOpenRef.current = saved.advancedOpen
-        setAdvancedOpen(saved.advancedOpen)
+        useUiStore.setState({ advancedOpen: saved.advancedOpen })
       }
     })
     return () => {
@@ -158,7 +224,7 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
   // 新的本地错误出现时，附带递增序号，确保不会被之前收起的旧错误键屏蔽。
   function fail(code, message) {
     nextErrorId += 1
-    setError({ code, message: message ?? '', id: nextErrorId })
+    storeSetError({ code, message: message ?? '', id: nextErrorId })
   }
 
   function isGuidanceDismissed(guidanceKey) {
@@ -168,28 +234,29 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
   /** 收起指引卡：记录唯一键（非 local 键同步写入 sessionStorage），避免热更新或轮询反复弹出。 */
   function dismissGuidance(guidanceKey) {
     if (guidanceKey) {
-      setDismissedKeys((prev) => {
-        if (prev.includes(guidanceKey)) return prev
+      const prev = useUiStore.getState().guidanceDismissedIds
+      if (!prev.includes(guidanceKey)) {
         const next = [...prev, guidanceKey].slice(-MAX_DISMISSED_GUIDANCE_KEYS)
         writeDismissedGuidanceKeys(next)
-        return next
-      })
+        useUiStore.setState({ guidanceDismissedIds: next })
+      }
     }
-    setError(null)
+    storeDismissGuidance(guidanceKey)
   }
 
   // Toast 定时消失；卸载时清理定时器，回调不会在卸载后执行。
   React.useEffect(() => {
     if (!toast) return undefined
-    const delay = typeof toast.durationMs === 'number' && toast.durationMs > 0 ? toast.durationMs : 2600
-    const timer = setTimeout(() => setToast(null), delay)
+    const delay =
+      typeof toast.durationMs === 'number' && toast.durationMs > 0 ? toast.durationMs : 2600
+    const timer = setTimeout(() => storeDismissToast(), delay)
     return () => clearTimeout(timer)
   }, [toast])
 
   // 拖拽兜底清理：若源缩略图在拖拽途中卸载、释放到窗口外或按 Esc 取消，确保高亮态复位。
   React.useEffect(() => {
     if (!draggingWork) return undefined
-    const clear = () => setDraggingWork(null)
+    const clear = () => storeSetDraggingWork(null)
     const doc = typeof document === 'undefined' ? null : document
     const win = typeof window === 'undefined' ? null : window
     if (doc && typeof doc.addEventListener === 'function') {
@@ -235,12 +302,12 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
 
   /** 打开日志抽屉：记下触发按钮，关闭后把焦点还回去。 */
   function openLogs(trigger) {
-    logsReturnRef.current = trigger || (document.activeElement || null)
-    setLogsOpen(true)
+    logsReturnRef.current = trigger || document.activeElement || null
+    storeSetLogsOpen(true)
   }
 
   function closeLogs() {
-    setLogsOpen(false)
+    storeSetLogsOpen(false)
     const target = logsReturnRef.current
     logsReturnRef.current = null
     // 触发按钮可能已经随弹层卸载（isConnected 为 false），此时不强行聚焦。
@@ -249,15 +316,15 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
 
   /** 打开运行设置抽屉：记下触发元素，关闭后把焦点还回去。tab 可选，默认「创作助手」。 */
   function openSettings(trigger, tab, target = null) {
-    settingsReturnRef.current = trigger || (document.activeElement || null)
-    setSettingsTab(['compute', 'appearance', 'local-models', 'update'].includes(tab) ? tab : 'assistant')
-    setSettingsTarget(target && typeof target === 'object' ? target : null)
-    setSettingsOpen(true)
+    settingsReturnRef.current = trigger || document.activeElement || null
+    storeOpenSettings(
+      ['compute', 'appearance', 'local-models', 'update'].includes(tab) ? tab : 'assistant',
+      target && typeof target === 'object' ? target : null,
+    )
   }
 
   function closeSettings() {
-    setSettingsOpen(false)
-    setSettingsTarget(null)
+    storeCloseSettings()
     const target = settingsReturnRef.current
     settingsReturnRef.current = null
     if (target && typeof target.focus === 'function' && target.isConnected !== false) target.focus()
@@ -265,12 +332,13 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
 
   /** 打开提示词双栏对比编辑弹窗。 */
   function openPromptCompare(trigger) {
-    promptCompareReturnRef.current = trigger || (typeof document !== 'undefined' ? document.activeElement : null)
-    setPromptCompareOpen(true)
+    promptCompareReturnRef.current =
+      trigger || (typeof document !== 'undefined' ? document.activeElement : null)
+    storeSetPromptCompareOpen(true)
   }
 
   function closePromptCompare() {
-    setPromptCompareOpen(false)
+    storeSetPromptCompareOpen(false)
     const target = promptCompareReturnRef.current
     promptCompareReturnRef.current = null
     if (target && typeof target.focus === 'function' && target.isConnected !== false) target.focus()
@@ -290,8 +358,9 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
     queueOpen,
     setQueueOpen,
     modelPickerRequest,
-    openModelPicker: (presetId, variantId) => setModelPickerRequest({ presetId, ...(variantId !== undefined ? { variantId } : {}) }),
-    clearModelPickerRequest: () => setModelPickerRequest(null),
+    openModelPicker: (presetId, variantId) =>
+      storeSetModelPickerRequest({ presetId, ...(variantId !== undefined ? { variantId } : {}) }),
+    clearModelPickerRequest: () => storeSetModelPickerRequest(null),
     advancedOpen,
     // setAdvancedOpen 只给预览 / 测试直接注入折叠态；业务路径请用 toggleAdvancedOpen（会持久化）。
     setAdvancedOpen,
@@ -300,8 +369,8 @@ export function useStudioUi({ t, initialView, initialPanelMode, initialCompareOp
     setNegativeOpen,
     toast,
     handoffReceipt,
-    showHandoffReceipt: (receipt) => setHandoffReceipt({ ...receipt, id: ++nextToastId }),
-    dismissHandoffReceipt: () => setHandoffReceipt(null),
+    showHandoffReceipt: (receipt) => storeSetHandoffReceipt({ ...receipt, id: ++nextToastId }),
+    dismissHandoffReceipt: () => storeSetHandoffReceipt(null),
     error,
     setError,
     dismissed,
@@ -376,7 +445,12 @@ export function useCompletionNotice({ t, ui, job, activeJob }) {
   // 常规轮询带来的任务快照变化。
   React.useEffect(() => {
     judge(latestJob)
-  }, [judge, latestJob && latestJob.id, latestJob && latestJob.status, latestJob && (latestJob.finishedAt ?? '')])
+  }, [
+    judge,
+    latestJob && latestJob.id,
+    latestJob && latestJob.status,
+    latestJob && (latestJob.finishedAt ?? ''),
+  ])
 
   // 可见性切换：共享 store 在后台继续拉取；这里只负责标题与提示收尾。
   React.useEffect(() => {

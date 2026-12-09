@@ -7,44 +7,38 @@
  * 级联清理舞台图片工具的 `workDrafts` 与左栏表单的来源引用（阶段十五 Phase C0）。
  *
  * 分页约定（见 docs/SPEC.md 2.2 的 history 接口）：
- *  - 首屏请求 limit=LIMITS.history.pageSize、offset=0；
+ *  - 首屏先取 24 条，空闲时补满首个分页（HISTORY_PAGE_SIZE），之后每次一页；
  *  - 「加载更多」按下一页 offset 追加并去重，失败保留已有列表；
  *  - 任务完成后的刷新总是重新从第 0 页开始，而不是只换第一页；
  *    轮询本身不会触发展开刷新，已加载的分页不会被反复重置。
  *
  * 工作区热切换（独立客户端 Phase 1）：`/api/state.workspace.current` 变化说明数据根变了，
- * 旧工作区的历史 / 收藏 / 选中图 / 版本树 / 新建草稿态全部作废，再从第 0 页重载新工作区数据；
- * 在途请求按数据代次（dataEpochRef）丢弃，旧工作区响应不会写进新工作区。
+ * 旧工作区的历史 / 收藏 / 选中图 / 版本树 / 新建草稿态全部作废；查询缓存整体移除后，
+ * 挂载中的 TanStack Query 自动按新工作区重新取数，在途请求由 Query 的取消机制丢弃。
  * 作品库之外、同样按旧工作区作品路径索引的状态由组合层通过 `onWorkspaceChanged` 级联清理。
  */
 
 import React from 'react'
 
-import { LIMITS } from '../../../shared/contract.js'
+import { useQueryClient } from '@tanstack/react-query'
 
+import { exportLibraryZip } from '../../api/resources.ts'
 import {
-  deleteImages as deleteImagesRequest,
-  favoriteImage,
-  fetchHistory,
-  fetchHistoryTree,
-  fetchLibrary,
-  exportLibraryZip,
-  updateLibraryCollections,
-} from '../../api/resources.js'
-import {
-  historyHasMore,
   mergeHistoryPages,
-  nextHistoryOffset,
   pendingJobsOf,
   stateJobs,
 } from '../../logic/jobs.js'
 import { buildLineage } from '../../logic/lineage.js'
 import { formatText } from '../../logic/format.js'
-
-const PAGE_SIZE = LIMITS.history.pageSize
-// 启动 / 切换工作区时先拉一小批首屏作品快速呈现，再在空闲时静默补齐剩余首分页，
-// 避免冷启动一口气扫描与渲染 100 条历史拖慢首屏响应。
-const INITIAL_PAGE_SIZE = Math.min(24, PAGE_SIZE)
+import { studioQueryKeys } from '../../query/keys.ts'
+import {
+  loadHistoryTree,
+  useDeleteImagesMutation,
+  useFavoriteImageMutation,
+  useHistoryInfiniteQuery,
+  useLibraryCollectionsMutation,
+  useLibraryQuery,
+} from '../../query/useWorkLibraryQueries.ts'
 
 function flattenHistory(items) {
   const images = []
@@ -55,20 +49,6 @@ function flattenHistory(items) {
   return images
 }
 
-function applyFavorite(list, target, on) {
-  const base = Array.isArray(list) ? list : []
-  if (on) return base.includes(target) ? base : [...base, target]
-  return base.filter((item) => item !== target)
-}
-
-function mergePendingFavorites(serverList, pendingMap) {
-  let merged = Array.isArray(serverList) ? serverList : []
-  for (const [target, entry] of pendingMap.entries()) {
-    merged = applyFavorite(merged, target, entry.next)
-  }
-  return merged
-}
-
 export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, initialSelectedPath, initialNewDraftExplicit, initialNewDraftJobId, onImagesRemoved, onWorkspaceChanged }) {
   const [selectedPath, setSelectedPath] = React.useState(() => (
     typeof initialSelectedPath === 'string' ? initialSelectedPath : ''
@@ -76,17 +56,31 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   // 事件回调里要读最新选中路径（删除后判断「删的是不是当前预览」），不依赖渲染闭包。
   const selectedPathRef = React.useRef(selectedPath)
   selectedPathRef.current = selectedPath
-  const [historyItems, setHistoryItems] = React.useState([])
-  const [historyLoading, setHistoryLoading] = React.useState(true)
-  const [historyHasMoreState, setHistoryHasMoreState] = React.useState(false)
-  const [historyLoadingMore, setHistoryLoadingMore] = React.useState(false)
-  const [favorites, setFavorites] = React.useState([])
+  const queryClient = useQueryClient()
+
+  // 首屏先渲染 24 条，空闲时再补满首个分页（与迁移前的渐进加载等价）。
+  const progressiveHydratedRef = React.useRef(false)
+  const historyQuery = useHistoryInfiniteQuery()
+  const libraryQuery = useLibraryQuery()
+  const favoriteMutation = useFavoriteImageMutation()
+  const collectionsMutation = useLibraryCollectionsMutation()
+  const deleteMutation = useDeleteImagesMutation()
+
+  // 已加载分页按顺序合并去重；TanStack Query 负责缓存与竞态，不再手写请求代号。
+  const historyItems = React.useMemo(() => {
+    const pages = historyQuery.data?.pages || []
+    let merged = []
+    for (const page of pages) merged = mergeHistoryPages(merged, page.items)
+    return merged
+  }, [historyQuery.data])
+  const historyLoading = historyQuery.isPending
+  const historyHasMoreState = historyQuery.hasNextPage === true
+  const historyLoadingMore = historyQuery.isFetchingNextPage
+  const favorites = libraryQuery.data?.favorites || []
   // 作品集合（项目 / 素材组）：路径是成员，集合本身由 Host 持久化到 library.json。
-  const [collections, setCollections] = React.useState([])
-  const collectionsRef = React.useRef(collections)
-  collectionsRef.current = collections
-  const [collectionsBusy, setCollectionsBusy] = React.useState(false)
-  const collectionSeqRef = React.useRef(0)
+  const collections = libraryQuery.data?.collections || []
+  const collectionsBusy = collectionsMutation.isPending
+
   // 阶段十三：显式新建绘图态与版本树按需拉取（打开工作台默认从新建画布起步）。
   const [workspaceMode, setWorkspaceMode] = React.useState(() => (initialWorkspaceMode === 'work' ? 'work' : 'new_draft'))
   const [newDraftExplicit, setNewDraftExplicit] = React.useState(() => Boolean(initialNewDraftExplicit))
@@ -104,143 +98,81 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   const restoringNewDraftRef = React.useRef(Boolean(newDraftJobId))
   const completionRefreshRef = React.useRef('')
   const treeUnavailableRef = React.useRef(false)
-  const treeLoadedRef = React.useRef(new Set())
+  const treeLoadedRef = React.useRef(new Map())
 
   // 最新回调函数与收藏视图放进 ref：异步回调与 effect 不依赖渲染闭包。
   const tRef = React.useRef(t)
   const uiRef = React.useRef(ui)
   tRef.current = t
   uiRef.current = ui
-  const favoritesRef = React.useRef(favorites)
-  favoritesRef.current = favorites
-  // 按路径记录收藏请求代号与在途乐观态：防快速连击或慢响应乱序覆盖/回滚新状态。
-  const favSeqRef = React.useRef(new Map())
-  const favPendingRef = React.useRef(new Map())
   // 工作区切换时的级联清理回调放进 ref：effect 不依赖组合层每次渲染新建的函数身份。
   const onWorkspaceChangedRef = React.useRef(onWorkspaceChanged)
   onWorkspaceChangedRef.current = onWorkspaceChanged
-  // 数据代次 + 单调请求序号：工作区切换及同工作区并发刷新都只认最新一次响应，防乱序覆盖。
-  const dataEpochRef = React.useRef(0)
-  const historySeqRef = React.useRef(0)
-  const librarySeqRef = React.useRef(0)
-
-  // 分页推进用 ref：loadMore 在异步回调里读最新位置，不依赖 state 的提交时序。
-  const offsetRef = React.useRef(0)
-  const hasMoreRef = React.useRef(false)
-  const loadingMoreRef = React.useRef(false)
-
   /**
    * 从第 0 页重新加载（首屏 / 任务完成 / 删除后的刷新都走这里）。
+   * `progressive` 的首屏 24 条由 useInfiniteQuery 的 initialPageParam 承担，
+   * 第二个 pageParam 自动补满首个分页。
    *
-   * @param {{ progressive?: boolean }} [options]
-   * @returns {Promise<Array<object>|null>} 本次加载到的历史条目；失败或卸载时返回 null
+   * @returns {Promise<Array<object>|null>} 本次加载到的历史条目；失败时返回当前缓存
    */
-  const loadHistory = React.useCallback(async ({ progressive = false } = {}) => {
-    const epoch = dataEpochRef.current
-    historySeqRef.current += 1
-    const seq = historySeqRef.current
-    const firstLimit = progressive && INITIAL_PAGE_SIZE < PAGE_SIZE ? INITIAL_PAGE_SIZE : PAGE_SIZE
-    const result = await alive(fetchHistory(firstLimit, 0))
-    if (!result || epoch !== dataEpochRef.current || seq !== historySeqRef.current) return null
-    setHistoryLoading(false)
-    if (result.ok && result.data && Array.isArray(result.data.items)) {
-      const items = result.data.items.filter(Boolean)
-      setHistoryItems(items)
-      const nextOffset = nextHistoryOffset(Number(result.data.offset) || 0, items.length)
-      offsetRef.current = nextOffset
-      const more = historyHasMore(result.data, firstLimit)
-      hasMoreRef.current = more
-      setHistoryHasMoreState(more)
-      const remaining = PAGE_SIZE - items.length
-      if (progressive && more && remaining > 0) {
-        const hydrateRest = async () => {
-          if (epoch !== dataEpochRef.current || seq !== historySeqRef.current) return
-          const tail = await alive(fetchHistory(remaining, nextOffset))
-          if (!tail || epoch !== dataEpochRef.current || seq !== historySeqRef.current) return
-          if (tail.ok && tail.data && Array.isArray(tail.data.items)) {
-            const page = tail.data.items.filter(Boolean)
-            if (page.length > 0) {
-              setHistoryItems((prev) => mergeHistoryPages(prev, page))
-              offsetRef.current = nextHistoryOffset(nextOffset, page.length)
-            }
-            const tailMore = page.length > 0 && historyHasMore(tail.data, remaining)
-            hasMoreRef.current = tailMore
-            setHistoryHasMoreState(tailMore)
-          }
-        }
-        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-          window.requestIdleCallback(() => { void hydrateRest() }, { timeout: 220 })
-        } else {
-          setTimeout(() => { void hydrateRest() }, 60)
-        }
-      }
-      return items
+  const loadHistory = React.useCallback(async () => {
+    try {
+      await queryClient.resetQueries({ queryKey: studioQueryKeys.history() })
+    } catch (error) {
+      uiRef.current.fail(error?.code || 'history_failed', error?.message)
+      return null
     }
-    if (!result.ok) {
-      // 加载失败走错误/指引通道，且不清空已有列表。
-      uiRef.current.fail(result.code, result.message)
-    }
-    return null
-  }, [alive])
+    const pages = queryClient.getQueryData(studioQueryKeys.history())?.pages || []
+    let merged = []
+    for (const page of pages) merged = mergeHistoryPages(merged, page.items)
+    return merged
+  }, [queryClient])
 
   /** 追加下一页；失败只提示不清空已有分页。 */
   const loadMoreHistory = React.useCallback(async () => {
-    if (loadingMoreRef.current || !hasMoreRef.current) return
-    // 分页追加同样受数据代次保护：旧工作区的下一页不能追加到新工作区的列表里。
-    const epoch = dataEpochRef.current
-    loadingMoreRef.current = true
-    setHistoryLoadingMore(true)
-    const offset = offsetRef.current
+    if (historyQuery.isFetchingNextPage || !historyQuery.hasNextPage) return
     try {
-      const result = await alive(fetchHistory(PAGE_SIZE, offset))
-      if (!result) return
-      if (epoch !== dataEpochRef.current) return
-      if (result.ok && result.data && Array.isArray(result.data.items)) {
-        const page = result.data.items.filter(Boolean)
-        setHistoryItems((prev) => mergeHistoryPages(prev, page))
-        offsetRef.current = nextHistoryOffset(offset, page.length)
-        // 空页说明已经到底（offset 已越过最后一条），即便宿主误报 hasMore 也不再请求。
-        const more = page.length > 0 && historyHasMore(result.data, PAGE_SIZE)
-        hasMoreRef.current = more
-        setHistoryHasMoreState(more)
-        return
-      }
-      if (!result.ok) uiRef.current.fail(result.code, result.message)
-    } finally {
-      // 工作区已切换时复位由切换重置负责，晚到的旧请求不再改动新工作区的加载态。
-      if (epoch === dataEpochRef.current) {
-        loadingMoreRef.current = false
-        setHistoryLoadingMore(false)
-      }
+      await historyQuery.fetchNextPage()
+    } catch (error) {
+      uiRef.current.fail(error?.code || 'history_failed', error?.message)
     }
-  }, [alive])
+  }, [historyQuery])
 
+  // 首屏先渲染 24 条，空闲时再补满首个分页（与迁移前的渐进加载等价）。
   React.useEffect(() => {
-    loadHistory({ progressive: true })
-  }, [loadHistory])
+    if (progressiveHydratedRef.current || !historyQuery.hasNextPage) return
+    progressiveHydratedRef.current = true
+    const hydrate = () => {
+      if (historyQuery.hasNextPage) void historyQuery.fetchNextPage()
+    }
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(hydrate, { timeout: 220 })
+    } else {
+      setTimeout(hydrate, 60)
+    }
+  }, [historyQuery.hasNextPage, historyQuery.fetchNextPage])
 
   const loadLibrary = React.useCallback(async () => {
-    const epoch = dataEpochRef.current
-    librarySeqRef.current += 1
-    const seq = librarySeqRef.current
-    const result = await alive(fetchLibrary())
-    if (!result || epoch !== dataEpochRef.current || seq !== librarySeqRef.current) return
-    if (result.ok && result.data && Array.isArray(result.data.favorites)) {
-      const merged = mergePendingFavorites(result.data.favorites, favPendingRef.current)
-      favoritesRef.current = merged
-      setFavorites(merged)
-      if (Array.isArray(result.data.collections)) {
-        collectionsRef.current = result.data.collections
-        setCollections(result.data.collections)
-      }
-    } else if (!result.ok) {
-      uiRef.current.fail(result.code, result.message)
+    try {
+      await queryClient.invalidateQueries({ queryKey: studioQueryKeys.library() })
+    } catch (error) {
+      uiRef.current.fail(error?.code || 'library_failed', error?.message)
     }
-  }, [alive])
+  }, [queryClient])
 
+  // 查询错误进入现有错误 / 指引通道，按 code+message 去重，避免每轮重试重复弹窗。
+  const queryErrorKeyRef = React.useRef('')
   React.useEffect(() => {
-    loadLibrary()
-  }, [loadLibrary])
+    const error = historyQuery.error || libraryQuery.error
+    if (!error) {
+      queryErrorKeyRef.current = ''
+      return
+    }
+    const key = `${error.code}|${error.message || ''}`
+    if (queryErrorKeyRef.current === key) return
+    queryErrorKeyRef.current = key
+    uiRef.current.fail(error.code, error.message)
+  }, [historyQuery.error, libraryQuery.error])
 
   // 首张出图提示 / 任务完成刷新历史的基线先声明：工作区切换时两者都要按新工作区重建。
   const hasState = Boolean(state)
@@ -270,31 +202,23 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   /**
    * 工作区切换后的作品库重置：清空一切按旧工作区解释的状态。
    *
-   * 逐项覆盖本 hook 的状态机：
-   *  - 历史分页（列表 / offset / hasMore / loading）；
-   *  - 焦点（selectedPath 与 ref、workspaceMode、显式新建草稿标记、在途新建绘图任务）；
-   *  - 收藏（列表、按路径的乐观态与请求代号）；
-   *  - 版本树（已拉取根 / 不可用降级标记 / loading）；
-   *  - 提示与刷新基线：用新工作区当前的 lastJob 重建，旧工作区的完成事件不会再触发首图提示
-   *    或重复刷新历史。
+   * 历史 / 收藏 / 集合由 TanStack Query 缓存整体移除；这里只处理客户端焦点、
+   * 删除撤销计时器、版本树降级标记与完成提示基线。
    *
    * @param {object|null} currentJob 新工作区 `/state.lastJob`（可能为 null）
    */
   function resetWorkspaceLibrary(currentJob) {
+    progressiveHydratedRef.current = false
     // 取消上一个工作区尚未落盘的延迟删除计时器，避免切工作区后误删新工作区文件。
     for (const batch of pendingDeleteBatchesRef.current.values()) {
       clearTimeout(batch.timer)
     }
     pendingDeleteBatchesRef.current.clear()
     setPendingDeletedPaths(new Set())
-    // 历史分页
-    setHistoryItems([])
-    setHistoryLoading(true)
-    offsetRef.current = 0
-    hasMoreRef.current = false
-    setHistoryHasMoreState(false)
-    loadingMoreRef.current = false
-    setHistoryLoadingMore(false)
+    // 历史分页与收藏 / 集合：整域清空缓存，下一次渲染自动按新工作区重新取数。
+    queryClient.removeQueries({ queryKey: studioQueryKeys.history() })
+    queryClient.removeQueries({ queryKey: studioQueryKeys.library() })
+    queryClient.removeQueries({ queryKey: studioQueryKeys.historyTrees() })
     // 焦点与新建草稿态：新工作区从新建画布起步，旧工作区的选中图 / 草稿卡不再显示。
     setNewDraftJobId('')
     restoringNewDraftRef.current = false
@@ -302,18 +226,8 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     setWorkspaceMode('new_draft')
     setSelectedPath('')
     selectedPathRef.current = ''
-    // 收藏与在途乐观态：收藏是「路径 → 工作区」的映射，换工作区后整体失效。
-    favoritesRef.current = []
-    setFavorites([])
-    favSeqRef.current = new Map()
-    favPendingRef.current = new Map()
-    // 集合同样按工作区隔离：旧工作区的集合不能带到新工作区。
-    collectionsRef.current = []
-    setCollections([])
-    collectionSeqRef.current += 1
-    setCollectionsBusy(false)
     // 版本树按需拉取的缓存
-    treeLoadedRef.current = new Set()
+    treeLoadedRef.current = new Map()
     treeUnavailableRef.current = false
     setTreeUnavailable(false)
     setTreeLoadingRoot('')
@@ -336,18 +250,14 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     if (workspaceSeenRef.current === workspaceCurrent) return
     const previous = workspaceSeenRef.current
     workspaceSeenRef.current = workspaceCurrent
-    // 代次先自增：从这一刻起，旧工作区所有在途响应回来都直接丢弃。
-    dataEpochRef.current += 1
     resetWorkspaceLibrary(lastJob)
     // 组合层级联清理本 hook 之外、同样按旧工作区路径索引的状态（草稿 / 参考图槽 / 对话结果图）。
     if (typeof onWorkspaceChangedRef.current === 'function') {
       onWorkspaceChangedRef.current({ previous, current: workspaceCurrent })
     }
-    // 新工作区从第 0 页重载历史与收藏；失败走各自的错误提示通道，不用 loading 卡住界面。
-    loadHistory({ progressive: true })
-    loadLibrary()
+    // 移除缓存后，仍在挂载的 useInfiniteQuery / useQuery 会自动重新取数。
     // lastJob 只用于「切换瞬间」重建基线，取本次渲染的最新值即可，不单独作为依赖。
-  }, [workspaceCurrent, loadHistory, loadLibrary])
+  }, [workspaceCurrent, queryClient])
 
   // 首张出图提示：只对本次页面观察到的新完成批次、且云端仍就绪时报一次。
   // 首次拿到 /state 时把历史 lastJob 记为基线，避免重挂载后对旧结果再次提示；
@@ -513,10 +423,20 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     // 本地导入刚落盘返回完整 item 时，在 /history 尚未完成新一轮拉取前先并入本地列表，
     // 避免舞台在等待 /history 期间暂时回退成上一张旧图或空白。
     if (path && entry && entry.item && Array.isArray(entry.item.images) && entry.item.images.length > 0) {
-      setHistoryItems((prev) => {
-        const exists = prev.some((item) => Array.isArray(item.images) && item.images.some((img) => img && img.path === path))
-        return exists ? prev : mergeHistoryPages([entry.item], prev)
-      })
+      // 本地已落盘的完整条目先并入查询缓存，等下一次 /history 刷新再以宿主为准。
+      const current = queryClient.getQueryData(studioQueryKeys.history())
+      if (current?.pages?.length) {
+        const first = current.pages[0]
+        const exists = first.items.some((item) =>
+          Array.isArray(item.images) && item.images.some((img) => img && img.path === path),
+        )
+        if (!exists) {
+          queryClient.setQueryData(studioQueryKeys.history(), {
+            ...current,
+            pages: [{ ...first, items: mergeHistoryPages([entry.item], first.items) }, ...current.pages.slice(1)],
+          })
+        }
+      }
     }
   }
 
@@ -537,32 +457,36 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   async function loadTree(root) {
     const path = typeof root === 'string' ? root.trim() : ''
     if (!path || treeLoadedRef.current.has(path) || treeUnavailableRef.current) return null
-    // 旧工作区的版本树请求不能把节点并进新工作区列表，也不能改写新工作区的降级标记。
-    const epoch = dataEpochRef.current
-    treeLoadedRef.current.add(path)
     setTreeLoadingRoot(path)
     try {
-      const result = await alive(fetchHistoryTree(path))
-      if (!result || epoch !== dataEpochRef.current) {
-        treeLoadedRef.current.delete(path)
-        return null
-      }
-      if (result.ok && result.data && Array.isArray(result.data.items)) {
-        const treeItems = result.data.items.filter(Boolean)
-        if (treeItems.length > 0) setHistoryItems((prev) => mergeHistoryPages(prev, treeItems))
-        return result.data
-      }
-      if (result.status === 404 || result.code === 'http_404') {
+      const result = await loadHistoryTree(path)
+      treeLoadedRef.current.set(path, result)
+      if (result.unavailable) {
         treeUnavailableRef.current = true
         setTreeUnavailable(true)
         return null
       }
+      if (result.items.length > 0) {
+        // 跨分页的子版本并入首页缓存，保持 Filmstrip 的单一 items 视图。
+        const current = queryClient.getQueryData(studioQueryKeys.history())
+        if (current?.pages?.length) {
+          const first = current.pages[0]
+          queryClient.setQueryData(studioQueryKeys.history(), {
+            ...current,
+            pages: [
+              { ...first, items: mergeHistoryPages(first.items, result.items) },
+              ...current.pages.slice(1),
+            ],
+          })
+        }
+      }
+      return result
+    } catch (error) {
       // 其它失败（网络/5xx）允许下次再试；不改动已有分页。
-      treeLoadedRef.current.delete(path)
-      uiRef.current.fail(result.code, result.message)
+      uiRef.current.fail(error?.code || 'tree_failed', error?.message)
       return null
     } finally {
-      if (epoch === dataEpochRef.current) setTreeLoadingRoot('')
+      setTreeLoadingRoot('')
     }
   }
 
@@ -573,64 +497,14 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   async function toggleFavorite(path) {
     const target = String(path ?? '')
     if (!target) return
-    const next = !favoritesRef.current.includes(target)
-    const seq = (favSeqRef.current.get(target) || 0) + 1
-    favSeqRef.current.set(target, seq)
-    favPendingRef.current.set(target, { seq, next })
-    // 先本地翻转（同步写 ref 避免快速连击读到旧值），再以宿主返回的列表为准。
-    const optimistic = applyFavorite(favoritesRef.current, target, next)
-    favoritesRef.current = optimistic
-    setFavorites(optimistic)
-    const epoch = dataEpochRef.current
-    const result = await alive(favoriteImage(target, next))
-    // 工作区已切换：旧工作区的收藏结果不写回；乐观态已由切换重置清空。
-    if (!result || epoch !== dataEpochRef.current) return
-    // 同路径已有更新的点击发出后，旧响应（成功或失败）直接丢弃。
-    if (favSeqRef.current.get(target) !== seq) return
-    favPendingRef.current.delete(target)
-    if (result.ok && result.data && Array.isArray(result.data.favorites)) {
-      const merged = mergePendingFavorites(result.data.favorites, favPendingRef.current)
-      favoritesRef.current = merged
-      setFavorites(merged)
+    const next = !favorites.includes(target)
+    try {
+      // 串行化由 useFavoriteImageMutation 的 scope 保证，快速连击按发出顺序落地。
+      await favoriteMutation.mutateAsync({ path: target, favorite: next })
       uiRef.current.showToast(next ? tRef.current('studio.toast.favorited') : tRef.current('studio.toast.unfavorited'))
-      return
+    } catch (error) {
+      uiRef.current.fail(error?.code || 'favorite_failed', error?.message)
     }
-    setFavorites((prev) => {
-      const rolled = applyFavorite(prev, target, !next)
-      favoritesRef.current = rolled
-      return rolled
-    })
-    uiRef.current.fail(result.code, result.message)
-  }
-
-  function applyOptimisticCollection(list, payload) {
-    if (!Array.isArray(list) || !payload || typeof payload !== 'object') return null
-    const { action, id, name, paths } = payload
-    const normalizedPaths = Array.isArray(paths)
-      ? paths.map((p) => String(p ?? '').trim().replace(/\\/g, '/')).filter(Boolean)
-      : []
-    if (action === 'add' && id) {
-      return list.map((item) =>
-        item && item.id === id
-          ? { ...item, paths: [...new Set([...(item.paths || []), ...normalizedPaths])] }
-          : item,
-      )
-    }
-    if (action === 'remove' && id) {
-      const removeSet = new Set(normalizedPaths)
-      return list.map((item) =>
-        item && item.id === id
-          ? { ...item, paths: (item.paths || []).filter((p) => !removeSet.has(p)) }
-          : item,
-      )
-    }
-    if (action === 'rename' && id && typeof name === 'string' && name.trim()) {
-      return list.map((item) => (item && item.id === id ? { ...item, name: name.trim() } : item))
-    }
-    if (action === 'delete' && id) {
-      return list.filter((item) => item && item.id !== id)
-    }
-    return null
   }
 
   /**
@@ -638,36 +512,14 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
    * 失败时自动回滚，连点时只让最后一次响应落地。
    */
   async function mutateCollections(payload, successKey = '') {
-    const seq = collectionSeqRef.current + 1
-    collectionSeqRef.current = seq
-    const epoch = dataEpochRef.current
-    const snapshot = collectionsRef.current
-    const optimistic = applyOptimisticCollection(snapshot, payload)
-    if (optimistic) {
-      collectionsRef.current = optimistic
-      setCollections(optimistic)
-    }
-    setCollectionsBusy(true)
-    const result = await alive(updateLibraryCollections(payload))
-    if (!result || epoch !== dataEpochRef.current) {
-      if (seq === collectionSeqRef.current) setCollectionsBusy(false)
+    try {
+      const result = await collectionsMutation.mutateAsync(payload)
+      if (successKey) uiRef.current.showToast(tRef.current(successKey), 'success')
+      return result.collections
+    } catch (error) {
+      uiRef.current.fail(error?.code || 'collection_failed', error?.message)
       return null
     }
-    if (seq !== collectionSeqRef.current) return null
-    setCollectionsBusy(false)
-    if (!result.ok) {
-      if (optimistic) {
-        collectionsRef.current = snapshot
-        setCollections(snapshot)
-      }
-      uiRef.current.fail(result.code, result.message)
-      return null
-    }
-    const next = Array.isArray(result.data?.collections) ? result.data.collections : []
-    collectionsRef.current = next
-    setCollections(next)
-    if (successKey) uiRef.current.showToast(tRef.current(successKey), 'success')
-    return next
   }
 
   function createCollection(name, paths = []) {
@@ -691,28 +543,35 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   }
 
   async function commitDeleteImages(list, { silentSuccess = false } = {}) {
-    const result = await alive(deleteImagesRequest(list))
+    let result
+    try {
+      result = await deleteMutation.mutateAsync(list)
+    } catch (error) {
+      setPendingDeletedPaths((prev) => {
+        if (prev.size === 0) return prev
+        const next = new Set(prev)
+        for (const p of list) next.delete(p)
+        return next
+      })
+      uiRef.current.fail(error?.code || 'delete_failed', error?.message)
+      return null
+    }
     setPendingDeletedPaths((prev) => {
       if (prev.size === 0) return prev
       const next = new Set(prev)
       for (const p of list) next.delete(p)
       return next
     })
-    if (!result) return null
-    if (!result.ok) {
-      uiRef.current.fail(result.code, result.message)
-      return null
-    }
-    const removed = Array.isArray(result.data.removed) ? result.data.removed : []
+    const removed = result.removed
     if (!silentSuccess && removed.length > 0) uiRef.current.showToast(tRef.current('studio.toast.deleted'))
-    if (Array.isArray(result.data.failed) && result.data.failed.length > 0) {
+    if (result.failed.length > 0) {
       uiRef.current.fail('delete_failed', tRef.current('studio.error.deleteFailed'))
     }
     const removedSet = new Set(removed)
     const selectedRemoved = removedSet.has(selectedPathRef.current)
     if (selectedRemoved) setSelectedPath('')
     const [items] = await Promise.all([loadHistory(), loadLibrary()])
-    const failed = Array.isArray(result.data.failed) ? result.data.failed : []
+    const failed = result.failed
     if (removed.length > 0 && typeof onImagesRemoved === 'function') {
       const fallback = flattenHistory(Array.isArray(items) ? items : []).find(
         (entry) => entry.image && entry.image.path && !removedSet.has(entry.image.path),
@@ -741,11 +600,11 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     return () => {
       for (const batch of pendingDeleteBatchesRef.current.values()) {
         clearTimeout(batch.timer)
-        void deleteImagesRequest(batch.paths)
+        void deleteMutation.mutate(batch.paths)
       }
       pendingDeleteBatchesRef.current.clear()
     }
-  }, [])
+  }, [deleteMutation])
 
   async function deleteImages(paths, options = {}) {
     const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
@@ -881,7 +740,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     zoomImage,
     loadHistory,
     // 画廊分页：hasMore 决定底部显示「加载更多」还是「已加载全部作品」。
-    offset: offsetRef.current,
+    offset: historyItems.length,
     hasMore: historyHasMoreState,
     historyLoading,
     loadingMore: historyLoadingMore,

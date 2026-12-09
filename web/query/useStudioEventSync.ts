@@ -1,12 +1,20 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
-import { type JobEventPayload, type LocalLoraDownloadEventPayload, SSE_EVENT_TYPES, type SseEventEnvelope } from '../../shared/types/events.ts'
-import { applyLocalLoraDownloadSnapshot } from '../hooks/useLocalLoraDownload.ts'
+import {
+  type JobEventPayload,
+  type LocalLoraDownloadEventPayload,
+  SSE_EVENT_TYPES,
+  type SseEventEnvelope,
+} from '../../shared/types/events.ts'
+import { applyLocalLoraDownloadEvent } from '../hooks/useLocalLoraDownload.ts'
 import { useServerEvents } from '../hooks/useServerEvents.ts'
 import { studioQueryKeys } from './keys.ts'
-import type { HostStateSnapshot } from './useHostStateQuery.ts'
+import type { HostJob, HostState } from './useHostStateQuery.ts'
 
-function patchJobRecord(job: Record<string, any>, payload: JobEventPayload & Record<string, any>): {
+function patchJobRecord(
+  job: Record<string, any>,
+  payload: JobEventPayload & Record<string, any>,
+): {
   next: Record<string, any>
   stageChanged: boolean
 } {
@@ -30,8 +38,7 @@ function patchJobRecord(job: Record<string, any>, payload: JobEventPayload & Rec
   }
 
   // 严格保持 job.progress 为对象结构 `{ done, total, step, steps }`，绝不用数值覆盖。
-  const prevProgress =
-    job.progress && typeof job.progress === 'object' ? { ...job.progress } : {}
+  const prevProgress = job.progress && typeof job.progress === 'object' ? { ...job.progress } : {}
   let progressTouched = false
   if (typeof payload.done === 'number' && Number.isFinite(payload.done)) {
     prevProgress.done = payload.done
@@ -47,7 +54,11 @@ function patchJobRecord(job: Record<string, any>, payload: JobEventPayload & Rec
       progressTouched = true
     }
   }
-  if (typeof payload.totalSteps === 'number' && Number.isFinite(payload.totalSteps) && payload.totalSteps > 0) {
+  if (
+    typeof payload.totalSteps === 'number' &&
+    Number.isFinite(payload.totalSteps) &&
+    payload.totalSteps > 0
+  ) {
     prevProgress.steps = payload.totalSteps
     progressTouched = true
   }
@@ -65,7 +76,8 @@ function patchJobRecord(job: Record<string, any>, payload: JobEventPayload & Rec
   }
 
   if (payload.modelPreparation !== undefined) {
-    const prevPrepPhase = typeof job.modelPreparation?.phase === 'string' ? job.modelPreparation.phase : ''
+    const prevPrepPhase =
+      typeof job.modelPreparation?.phase === 'string' ? job.modelPreparation.phase : ''
     const nextPrepPhase =
       payload.modelPreparation && typeof payload.modelPreparation.phase === 'string'
         ? payload.modelPreparation.phase
@@ -82,19 +94,18 @@ function patchJobRecord(job: Record<string, any>, payload: JobEventPayload & Rec
 }
 
 function tryPatchJobInState(
-  prev: HostStateSnapshot | undefined,
+  prev: HostState | undefined,
   payload: (JobEventPayload & Record<string, any>) | undefined,
-): { matched: boolean; stageChanged: boolean; next: HostStateSnapshot | undefined } {
+): { matched: boolean; stageChanged: boolean; next: HostState | undefined } {
   const jobId = typeof payload?.jobId === 'string' ? payload.jobId.trim() : ''
-  if (!jobId || !prev?.state || typeof prev.state !== 'object') {
+  if (!jobId || !prev || typeof prev !== 'object') {
     return { matched: false, stageChanged: false, next: prev }
   }
   let matched = false
   let stageChanged = false
-  const nextState: Record<string, any> = { ...prev.state }
+  const nextState: HostState = { ...prev }
 
-  const patchList = (list: unknown) => {
-    if (!Array.isArray(list)) return list
+  const patchList = (list: HostJob[]): HostJob[] => {
     let listChanged = false
     const updated = list.map((item) => {
       if (item && typeof item === 'object' && item.id === jobId) {
@@ -106,20 +117,27 @@ function tryPatchJobInState(
       }
       return item
     })
-    return listChanged ? updated : list
+    return listChanged ? (updated as HostJob[]) : list
   }
 
-  if (Array.isArray(nextState.jobs)) nextState.jobs = patchList(nextState.jobs)
-  if (Array.isArray(nextState.queue)) nextState.queue = patchList(nextState.queue)
-  if (nextState.activeJob && typeof nextState.activeJob === 'object' && nextState.activeJob.id === jobId) {
+  if (Array.isArray(nextState.jobs)) nextState.jobs = patchList(nextState.jobs as HostJob[])
+  if (Array.isArray(nextState.queue)) nextState.queue = patchList(nextState.queue as HostJob[])
+  if (
+    nextState.activeJob &&
+    typeof nextState.activeJob === 'object' &&
+    nextState.activeJob.id === jobId
+  ) {
     matched = true
-    const patched = patchJobRecord(nextState.activeJob, payload as JobEventPayload & Record<string, any>)
+    const patched = patchJobRecord(
+      nextState.activeJob,
+      payload as JobEventPayload & Record<string, any>,
+    )
     if (patched.stageChanged) stageChanged = true
-    nextState.activeJob = patched.next
+    nextState.activeJob = patched.next as HostJob
   }
 
   if (!matched) return { matched: false, stageChanged: false, next: prev }
-  return { matched: true, stageChanged, next: { ...prev, state: nextState } }
+  return { matched: true, stageChanged, next: nextState }
 }
 
 /**
@@ -135,10 +153,10 @@ export function useStudioEventSync({ enabled = true }: { enabled?: boolean } = {
       switch (envelope.type) {
         case SSE_EVENT_TYPES.JOB_PROGRESS: {
           const payload = envelope.payload as JobEventPayload & Record<string, any>
-          const current = queryClient.getQueryData<HostStateSnapshot>(studioQueryKeys.state())
+          const current = queryClient.getQueryData<HostState>(studioQueryKeys.state())
           const patched = tryPatchJobInState(current, payload)
           if (patched.matched && patched.next) {
-            queryClient.setQueryData<HostStateSnapshot>(studioQueryKeys.state(), patched.next)
+            queryClient.setQueryData<HostState>(studioQueryKeys.state(), patched.next)
             // 阶段或状态发生跃迁时补一次权威快照对齐（如 loading → running / modelPreparation 更新）。
             if (patched.stageChanged) {
               void queryClient.invalidateQueries({ queryKey: studioQueryKeys.state() })
@@ -161,13 +179,16 @@ export function useStudioEventSync({ enabled = true }: { enabled?: boolean } = {
         case SSE_EVENT_TYPES.LIBRARY_CHANGED:
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.library() })
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.history() })
-          void queryClient.invalidateQueries({ queryKey: studioQueryKeys.lineage() })
+          void queryClient.invalidateQueries({ queryKey: studioQueryKeys.historyTrees() })
           break
         case SSE_EVENT_TYPES.WORKSPACE_SWITCHED:
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.all() })
           break
         case SSE_EVENT_TYPES.LOCAL_LORA_DOWNLOAD:
-          applyLocalLoraDownloadSnapshot(envelope.payload as LocalLoraDownloadEventPayload)
+          applyLocalLoraDownloadEvent(
+            queryClient,
+            envelope.payload as LocalLoraDownloadEventPayload,
+          )
           break
         default:
           break

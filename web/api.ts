@@ -19,6 +19,32 @@ export interface ApiFailure {
 
 export type ApiResult<T = any> = ApiSuccess<T> | ApiFailure
 
+/**
+ * 统一 API 失败异常：TanStack Query 的 queryFn / mutationFn 通过它拿到
+ * 可重试、可展示的结构化错误，同时保留 `request()` 原有的结果对象契约。
+ */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
+/**
+ * 把 `request()` 的结果对象解包成数据或异常。
+ *
+ * 只在 Query / Mutation 边界使用；存量调用方继续消费 `ApiResult`，行为不变。
+ */
+export function unwrapApi<T>(result: ApiResult<T>): T {
+  if (result.ok) return result.data
+  throw new ApiError(result.status, result.code, result.message)
+}
+
 interface StatusError extends Error {
   status?: number
   code?: string
@@ -87,8 +113,7 @@ export async function ensureAuthToken(): Promise<void> {
         token?: unknown
         error?: { message?: string; code?: string }
       } | null
-      const token =
-        response.ok && payload && typeof payload.token === 'string' ? payload.token : ''
+      const token = response.ok && payload && typeof payload.token === 'string' ? payload.token : ''
       if (!token) {
         const error: StatusError = new Error(
           payload?.error?.message || `启动票据兑换失败（HTTP ${response.status}）`,
