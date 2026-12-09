@@ -177,7 +177,16 @@ export function previewVastHosts(input: Record<string, unknown> = {}) {
   const path = optionalRoutePath('vastPreview')
   if (!path) return missingRoute('vastPreview')
   const body: Record<string, unknown> = {}
-  const strings = ['apiKey', 'presetId', 'variantId', 'workloadId', 'preference', 'sessionMode']
+  const strings = [
+    'apiKey',
+    'presetId',
+    'variantId',
+    'workloadId',
+    'quantTier',
+    'preference',
+    'sessionMode',
+    'preferredMachineId',
+  ]
   for (const field of strings) {
     const val = input[field]
     if (typeof val === 'string' && val.trim()) body[field] = val.trim()

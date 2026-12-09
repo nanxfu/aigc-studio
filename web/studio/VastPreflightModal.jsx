@@ -17,7 +17,9 @@ import { useSlidingThumb } from './hooks/useSlidingThumb.js'
 import { Icon } from './icons.jsx'
 
 export const VAST_SKIP_PREFLIGHT_KEY = 'aigc.vast.skipPreflight'
-const BUDGET_DEBOUNCE_MS = 220
+export const VAST_LAST_PICK_KEY = 'aigc.vast.lastPick'
+const BUDGET_KEY_DEBOUNCE_MS = 450
+const QUOTE_STALE_SEC = 60
 
 export function readVastSkipPreflight() {
   if (typeof window === 'undefined') return false
@@ -34,6 +36,52 @@ export function writeVastSkipPreflight(skip) {
     if (skip) window.localStorage.setItem(VAST_SKIP_PREFLIGHT_KEY, '1')
     else window.localStorage.removeItem(VAST_SKIP_PREFLIGHT_KEY)
   } catch {}
+}
+
+export function readVastLastPick() {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(VAST_LAST_PICK_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    const machineId = parsed.machineId != null ? String(parsed.machineId).trim() : ''
+    const gpuName = typeof parsed.gpuName === 'string' ? parsed.gpuName.trim() : ''
+    if (!machineId && !gpuName) return null
+    return {
+      machineId,
+      hostId: parsed.hostId != null ? String(parsed.hostId).trim() : '',
+      gpuName,
+      vramGb: Number(parsed.vramGb) || 0,
+      dphTotal: Number(parsed.dphTotal) || 0,
+      inetDownMbps: Number(parsed.inetDownMbps) || 0,
+      geolocation: typeof parsed.geolocation === 'string' ? parsed.geolocation.trim() : '',
+      presetId: typeof parsed.presetId === 'string' ? parsed.presetId.trim() : '',
+      pickedAt: Number(parsed.pickedAt) || 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function writeVastLastPick(item, presetId = '') {
+  if (typeof window === 'undefined' || !item || typeof item !== 'object') return null
+  const next = {
+    machineId: item.machineId != null ? String(item.machineId).trim() : '',
+    hostId: item.hostId != null ? String(item.hostId).trim() : '',
+    gpuName: typeof item.gpuName === 'string' ? item.gpuName.trim() : '',
+    vramGb: Number(item.vramGb) || 0,
+    dphTotal: Number(item.estimate?.dphTotal ?? item.dphTotal) || 0,
+    inetDownMbps: Number(item.estimate?.inetDownMbps ?? item.inetDownMbps) || 0,
+    geolocation: typeof item.geolocation === 'string' ? item.geolocation.trim() : '',
+    presetId: typeof presetId === 'string' ? presetId.trim() : '',
+    pickedAt: Date.now(),
+  }
+  if (!next.machineId && !next.gpuName) return null
+  try {
+    window.localStorage.setItem(VAST_LAST_PICK_KEY, JSON.stringify(next))
+  } catch {}
+  return next
 }
 
 function money(value, digits = 2) {
@@ -56,6 +104,21 @@ function clampBudget(value) {
   const n = Number(value)
   if (!Number.isFinite(n)) return VAST.defaultMaxHourlyBudget
   return Math.min(VAST.maxHourlyBudget, Math.max(VAST.minHourlyBudget, Number(n.toFixed(2))))
+}
+
+function downlinkToneOf(mbps) {
+  const n = Number(mbps)
+  if (!Number.isFinite(n) || n <= 0) return 'idle'
+  if (n >= 1500) return 'ok'
+  if (n < 300) return 'warn'
+  return 'normal'
+}
+
+function formatMbps(mbps) {
+  const n = Number(mbps)
+  if (!Number.isFinite(n) || n <= 0) return '—'
+  if (n >= 1000) return `${(n / 1000).toFixed(1)} Gbps`
+  return `${Math.round(n)} Mbps`
 }
 
 export function VastPreflightModal({
@@ -83,11 +146,17 @@ export function VastPreflightModal({
   const [preview, setPreview] = React.useState(null)
   const [errorText, setErrorText] = React.useState('')
   const [selectedOfferId, setSelectedOfferId] = React.useState(null)
+  const [hoveredOfferId, setHoveredOfferId] = React.useState(null)
+  const [fetchedAt, setFetchedAt] = React.useState(0)
+  const [quoteAgeSec, setQuoteAgeSec] = React.useState(0)
   const [autoFallback, setAutoFallback] = React.useState(true)
   const [skipNextTime, setSkipNextTime] = React.useState(() => readVastSkipPreflight())
+  const [lastPick, setLastPick] = React.useState(() => readVastLastPick())
 
   const reqSeqRef = React.useRef(0)
   const budgetTimerRef = React.useRef(null)
+  const isDraggingBudgetRef = React.useRef(false)
+  const latestBudgetRef = React.useRef(clampBudget(vastConfig?.maxHourlyBudget))
   const panelRef = React.useRef(null)
   const closeBtnRef = React.useRef(null)
   const returnFocusRef = React.useRef(null)
@@ -104,12 +173,27 @@ export function VastPreflightModal({
       returnFocusRef.current = document.activeElement
     }
     const initBudget = clampBudget(vastConfig?.maxHourlyBudget)
+    latestBudgetRef.current = initBudget
+    isDraggingBudgetRef.current = false
     setPreference(vastConfig?.preference || VAST.defaultPreference)
     setMaxHourlyBudget(initBudget)
     setQueryBudget(initBudget)
+    setHoveredOfferId(null)
     setAutoFallback(true)
     setSkipNextTime(readVastSkipPreflight())
+    setLastPick(readVastLastPick())
   }, [active, vastConfig?.preference, vastConfig?.maxHourlyBudget])
+
+  React.useEffect(() => {
+    if (!active || !fetchedAt) {
+      setQuoteAgeSec(0)
+      return undefined
+    }
+    const update = () => setQuoteAgeSec(Math.max(0, Math.floor((Date.now() - fetchedAt) / 1000)))
+    update()
+    const id = setInterval(update, 5000)
+    return () => clearInterval(id)
+  }, [active, fetchedAt])
 
   React.useEffect(() => {
     return () => {
@@ -150,6 +234,7 @@ export function VastPreflightModal({
         preference: nextPref,
         maxHourlyBudget: nextBudget,
         sessionMode: vastConfig?.sessionMode || VAST.defaultSessionMode,
+        preferredMachineId: lastPick?.machineId || undefined,
         topK: 5,
       })
       if (seq !== reqSeqRef.current) return
@@ -161,13 +246,23 @@ export function VastPreflightModal({
         return
       }
       setPreview(data)
-      const list = Array.isArray(data.candidates) ? data.candidates : []
+      setFetchedAt(Date.now())
+      setHoveredOfferId(null)
+      const rawList = Array.isArray(data.candidates) ? data.candidates : []
+      const prefCand =
+        data.preferredMachine?.status === 'available' ? data.preferredMachine.candidate : null
+      const list =
+        prefCand && !rawList.some((item) => Number(item.offerId) === Number(prefCand.offerId))
+          ? [prefCand, ...rawList]
+          : rawList
       if (list.length > 0) {
-        setSelectedOfferId((prev) => (
-          list.some((item) => Number(item.offerId) === Number(prev))
-            ? prev
-            : Number(list[0].offerId)
-        ))
+        setSelectedOfferId((prev) => {
+          if (list.some((item) => Number(item.offerId) === Number(prev))) return prev
+          if (prefCand && list.some((item) => Number(item.offerId) === Number(prefCand.offerId))) {
+            return Number(prefCand.offerId)
+          }
+          return Number(list[0].offerId)
+        })
       } else {
         setSelectedOfferId(null)
       }
@@ -179,7 +274,7 @@ export function VastPreflightModal({
     } finally {
       if (seq === reqSeqRef.current) setLoading(false)
     }
-  }, [active, presetId, variantId, quantTier, vastConfig?.sessionMode, t])
+  }, [active, presetId, variantId, quantTier, vastConfig?.sessionMode, lastPick?.machineId, t])
 
   React.useEffect(() => {
     if (!active) return
@@ -188,7 +283,16 @@ export function VastPreflightModal({
 
   if (!presence.mounted || !retainedRequest) return null
 
-  const candidates = Array.isArray(preview?.candidates) ? preview.candidates : []
+  const rawCandidates = Array.isArray(preview?.candidates) ? preview.candidates : []
+  const preferredMachine = preview?.preferredMachine ?? null
+  const preferredCandidate =
+    preferredMachine?.status === 'available' ? preferredMachine.candidate : null
+  const candidates =
+    preferredCandidate &&
+    !rawCandidates.some((item) => Number(item.offerId) === Number(preferredCandidate.offerId))
+      ? [preferredCandidate, ...rawCandidates]
+      : rawCandidates
+  const recommendedOfferId = preview?.recommended?.offerId ?? rawCandidates[0]?.offerId ?? null
   const enriched = candidates.map((item) => ({
     item,
     perf: estimateCandidateForPreset(item, preset, { durationSec, resolution, count }),
@@ -196,8 +300,16 @@ export function VastPreflightModal({
   const selectedEntry = enriched.find(({ item }) => Number(item.offerId) === Number(selectedOfferId))
     ?? enriched[0]
     ?? null
+  const hoveredEntry = hoveredOfferId != null
+    ? enriched.find(({ item }) => Number(item.offerId) === Number(hoveredOfferId)) ?? null
+    : null
+  const inspectedEntry = hoveredEntry ?? selectedEntry
   const hint = preview?.hint ?? null
   const previewError = preview?.error?.message || errorText
+  const hasCandidates = enriched.length > 0
+  const isInitialLoading = loading && !hasCandidates
+  const isRefreshing = loading && hasCandidates
+  const isQuoteStale = !loading && hasCandidates && quoteAgeSec >= QUOTE_STALE_SEC
 
   const specSummary = [
     preset?.label || presetId,
@@ -215,36 +327,53 @@ export function VastPreflightModal({
     ),
   )
 
+  function handleBudgetPointerDown() {
+    isDraggingBudgetRef.current = true
+    if (budgetTimerRef.current) {
+      clearTimeout(budgetTimerRef.current)
+      budgetTimerRef.current = null
+    }
+  }
+
   function handleBudgetInput(rawValue) {
     const next = clampBudget(rawValue)
+    latestBudgetRef.current = next
     setMaxHourlyBudget(next)
     if (budgetTimerRef.current) clearTimeout(budgetTimerRef.current)
+    // 鼠标/触控拖拽期间只更新滑块视觉，松手时再发请求，避免拖拽中途触发刷新造成手感跳动。
+    if (isDraggingBudgetRef.current) return
     budgetTimerRef.current = setTimeout(() => {
       budgetTimerRef.current = null
-      setQueryBudget(next)
-    }, BUDGET_DEBOUNCE_MS)
+      setQueryBudget(latestBudgetRef.current)
+    }, BUDGET_KEY_DEBOUNCE_MS)
   }
 
   function handleBudgetCommit() {
+    isDraggingBudgetRef.current = false
     if (budgetTimerRef.current) {
       clearTimeout(budgetTimerRef.current)
       budgetTimerRef.current = null
     }
-    setQueryBudget(maxHourlyBudget)
+    const next = latestBudgetRef.current
+    setQueryBudget((prev) => (prev === next ? prev : next))
   }
 
   function handleRefresh() {
+    isDraggingBudgetRef.current = false
     if (budgetTimerRef.current) {
       clearTimeout(budgetTimerRef.current)
       budgetTimerRef.current = null
     }
-    setQueryBudget(maxHourlyBudget)
-    void fetchCandidates(preference, maxHourlyBudget)
+    const next = latestBudgetRef.current
+    setQueryBudget(next)
+    void fetchCandidates(preference, next)
   }
 
   function handleConfirm() {
     if (!selectedEntry) return
     writeVastSkipPreflight(skipNextTime)
+    const savedPick = writeVastLastPick(selectedEntry.item, presetId)
+    if (savedPick) setLastPick(savedPick)
     const pickedId = Number(selectedEntry.item.offerId)
     const orderedCandidates = [
       selectedEntry.item,
@@ -365,7 +494,6 @@ export function VastPreflightModal({
                   data-thumb-active={isOn ? 'true' : undefined}
                   aria-pressed={isOn}
                   onClick={() => setPreference(prefId)}
-                  disabled={loading}
                 >
                   {t(`studio.settings.vast.preference.${prefId}`)}
                 </button>
@@ -387,31 +515,112 @@ export function VastPreflightModal({
               step={0.05}
               value={maxHourlyBudget}
               style={{ '--ofs-range-pct': `${budgetPct}%` }}
+              onPointerDown={handleBudgetPointerDown}
               onChange={(event) => handleBudgetInput(event.target.value)}
               onPointerUp={handleBudgetCommit}
-              onKeyUp={handleBudgetCommit}
+              onPointerCancel={handleBudgetCommit}
+              onBlur={handleBudgetCommit}
             />
             <button
               type="button"
-              className={`ofs-chip ofs-vast-preflight-refresh${loading ? ' is-loading' : ''}`}
+              className={`ofs-chip ofs-vast-preflight-refresh${loading ? ' is-loading' : ''}${isQuoteStale ? ' is-stale' : ''}`}
               onClick={handleRefresh}
               disabled={loading}
+              title={isQuoteStale ? t('studio.vastPreflight.quoteStale') : undefined}
             >
               <Icon name="refresh" size={13} />
               <span>{loading ? t('studio.vastPreflight.refreshing') : t('studio.vastPreflight.refresh')}</span>
             </button>
           </div>
+          {isRefreshing ? (
+            <div className="ofs-vast-preflight-refreshbar" role="status" aria-label={t('studio.vastPreflight.refreshing')}>
+              <span className="ofs-vast-scan-bar" aria-hidden="true" />
+            </div>
+          ) : null}
         </div>
 
         <div className="ofs-vast-preflight-body">
-          {loading ? (
+          {lastPick ? (() => {
+            const lastSummary = [
+              lastPick.gpuName
+                ? `${lastPick.gpuName}${lastPick.vramGb ? ` ${lastPick.vramGb}G` : ''}`
+                : null,
+              lastPick.dphTotal > 0 ? `${money(lastPick.dphTotal)}/h` : null,
+              lastPick.inetDownMbps > 0 ? `↓ ${formatMbps(lastPick.inetDownMbps)}` : null,
+              lastPick.geolocation || null,
+              lastPick.hostId ? `#${lastPick.hostId}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+            const prefStatus = loading
+              ? 'checking'
+              : (preferredMachine?.status || (lastPick.machineId ? 'unavailable' : 'reference'))
+            const prefOfferId = preferredCandidate ? Number(preferredCandidate.offerId) : null
+            const isPrefSelected =
+              prefOfferId != null && Number(selectedEntry?.item?.offerId) === prefOfferId
+            return (
+              <div className={`ofs-vast-preflight-last is-${prefStatus}`}>
+                <div className="ofs-vast-preflight-last-main">
+                  <span className="ofs-vast-preflight-last-label">
+                    {t('studio.vastPreflight.lastPickLabel')}
+                  </span>
+                  <span className="ofs-vast-preflight-last-summary" title={lastSummary}>
+                    {lastSummary}
+                  </span>
+                </div>
+                <div className="ofs-vast-preflight-last-aside">
+                  {prefStatus === 'checking' ? (
+                    <span className="ofs-vast-preflight-last-status">
+                      {t('studio.vastPreflight.lastPickChecking')}
+                    </span>
+                  ) : null}
+                  {prefStatus === 'available' ? (
+                    isPrefSelected ? (
+                      <span className="ofs-vast-preflight-last-status is-ok">
+                        {t('studio.vastPreflight.lastPickSelected')}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ofs-chip ofs-vast-preflight-last-btn"
+                        onClick={() => {
+                          if (prefOfferId != null) setSelectedOfferId(prefOfferId)
+                        }}
+                      >
+                        {t('studio.vastPreflight.lastPickUseBtn')}
+                      </button>
+                    )
+                  ) : null}
+                  {prefStatus === 'over_budget' ? (
+                    <span className="ofs-vast-preflight-last-status is-warn">
+                      {formatText(t('studio.vastPreflight.lastPickOverBudget'), {
+                        price: money(preferredMachine?.candidate?.estimate?.dphTotal),
+                      })}
+                    </span>
+                  ) : null}
+                  {prefStatus === 'incompatible' ? (
+                    <span className="ofs-vast-preflight-last-status">
+                      {t('studio.vastPreflight.lastPickIncompatible')}
+                    </span>
+                  ) : null}
+                  {prefStatus === 'unavailable' ? (
+                    <span className="ofs-vast-preflight-last-status">
+                      {t('studio.vastPreflight.lastPickUnavailable')}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            )
+          })() : null}
+
+          {isInitialLoading ? (
             <div className="ofs-vast-scan ofs-vast-preflight-scan" role="status">
               <span className="ofs-vast-scan-bar" aria-hidden="true" />
               <span>{t('studio.vastPreflight.scanning')}</span>
             </div>
           ) : null}
 
-          {!loading && previewError ? (
+          {!isInitialLoading && previewError && !hasCandidates ? (
             <div className="ofs-vast-preflight-empty is-error" role="alert">
               <span className="ofs-vast-preflight-empty-icon" aria-hidden="true">
                 <Icon name="alert" size={18} />
@@ -424,7 +633,7 @@ export function VastPreflightModal({
             </div>
           ) : null}
 
-          {!loading && !previewError && enriched.length === 0 ? (
+          {!isInitialLoading && !previewError && !hasCandidates ? (
             <div className="ofs-vast-preflight-empty" role="status">
               <span className="ofs-vast-preflight-empty-icon" aria-hidden="true">
                 <Icon name="alert" size={18} />
@@ -440,7 +649,7 @@ export function VastPreflightModal({
             </div>
           ) : null}
 
-          {!loading && enriched.length > 0 ? (
+          {hasCandidates ? (
             <>
               <div className="ofs-vast-preflight-meta">
                 <span>
@@ -449,135 +658,260 @@ export function VastPreflightModal({
                     showing: enriched.length,
                   })}
                 </span>
-                {preview?.relaxedReason ? (
-                  <span className="ofs-vast-preflight-relaxed">
-                    <Icon name="alert" size={12} />
-                    <span>{preview.relaxedReason}</span>
+                {isQuoteStale || preview?.relaxedReason ? (
+                  <span className="ofs-vast-preflight-meta-right">
+                    {isQuoteStale ? (
+                      <span className="ofs-vast-preflight-freshness is-stale">
+                        {t('studio.vastPreflight.quoteStale')}
+                      </span>
+                    ) : null}
+                    {preview?.relaxedReason ? (
+                      <span className="ofs-vast-preflight-relaxed">
+                        <Icon name="alert" size={12} />
+                        <span>{preview.relaxedReason}</span>
+                      </span>
+                    ) : null}
                   </span>
                 ) : null}
               </div>
 
-              <ul
-                className="ofs-vast-candidates ofs-vast-preflight-list"
-                role="radiogroup"
-                aria-label={t('studio.vastPreflight.title')}
-              >
-                {enriched.map(({ item, perf }, index) => {
-                  const offerIdNum = Number(item.offerId)
-                  const isSelected = Number(selectedEntry?.item?.offerId) === offerIdNum
-                  const reliabilityPct = Number.isFinite(Number(item.reliability))
-                    ? `${(Number(item.reliability) * 100).toFixed(1)}%`
-                    : '—'
-                  const sourceLabel = perf.source === 'measured'
-                    ? t('studio.vastPreflight.badgeMeasured')
-                    : t('studio.vastPreflight.badgeEstimated')
-                  const refTip = perf.refSteadySec
-                    ? formatText(t('studio.vastPreflight.refTip'), {
-                        gpu: perf.refGpuLabel,
-                        sec: durationText(perf.refSteadySec),
-                      })
-                    : undefined
+              <div className={`ofs-vast-preflight-split${isRefreshing ? ' is-refreshing' : ''}`}>
+                <ul
+                  className="ofs-vast-candidates ofs-vast-preflight-list"
+                  role="radiogroup"
+                  aria-label={t('studio.vastPreflight.title')}
+                  onMouseLeave={() => setHoveredOfferId(null)}
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) {
+                      setHoveredOfferId(null)
+                    }
+                  }}
+                >
+                  {enriched.map(({ item, perf }, index) => {
+                    const offerIdNum = Number(item.offerId)
+                    const isSelected = Number(selectedEntry?.item?.offerId) === offerIdNum
+                    const isInspected = Number(inspectedEntry?.item?.offerId) === offerIdNum
+                    const isRecommended =
+                      recommendedOfferId != null && Number(recommendedOfferId) === offerIdNum
+                    const isLastMachine = Boolean(
+                      lastPick?.machineId &&
+                        item.machineId != null &&
+                        String(item.machineId) === String(lastPick.machineId),
+                    )
+                    const isLastGpuModel = Boolean(
+                      !isLastMachine &&
+                        preferredMachine?.status !== 'available' &&
+                        lastPick?.gpuName &&
+                        item.gpuName === lastPick.gpuName,
+                    )
+                    const reliabilityPct = Number.isFinite(Number(item.reliability))
+                      ? `${(Number(item.reliability) * 100).toFixed(1)}%`
+                      : '—'
+                    const sourceLabel = perf.source === 'measured'
+                      ? t('studio.vastPreflight.badgeMeasured')
+                      : t('studio.vastPreflight.badgeEstimated')
+                    const refTip = perf.refSteadySec
+                      ? formatText(t('studio.vastPreflight.refTip'), {
+                          gpu: perf.refGpuLabel,
+                          sec: durationText(perf.refSteadySec),
+                        })
+                      : undefined
+                    const dlTone = downlinkToneOf(item.estimate?.inetDownMbps)
 
-                  return (
-                    <li
-                      key={item.offerId ?? `${item.hostId ?? index}-${index}`}
-                      ref={(node) => {
-                        if (node) cardRefs.current.set(offerIdNum, node)
-                        else cardRefs.current.delete(offerIdNum)
-                      }}
-                      className={`ofs-vast-candidate ofs-vast-preflight-card${index === 0 ? ' is-top' : ''}${isSelected ? ' is-selected' : ''}`}
-                      role="radio"
-                      aria-checked={isSelected}
-                      tabIndex={isSelected ? 0 : -1}
-                      onClick={() => setSelectedOfferId(offerIdNum)}
-                      onKeyDown={(event) => handleCardKeyDown(event, index)}
-                    >
-                      <div className="ofs-vast-preflight-card-top">
-                        <div className="ofs-vast-preflight-card-id">
-                          <span className="ofs-vast-preflight-radio" aria-hidden="true" />
-                          <span className="ofs-vast-candidate-gpu">
-                            {item.gpuName}
-                            <small>{item.vramGb}G</small>
-                          </span>
-                          {index === 0 ? (
-                            <span className="ofs-vast-pick">{t('studio.settings.vast.pick')}</span>
-                          ) : null}
-                          {item.valueRecommended ? (
-                            <span className="ofs-vast-preflight-value">
-                              {item.valueBadge || t('studio.vastPreflight.highValue')}
+                    return (
+                      <li
+                        key={item.offerId ?? `${item.hostId ?? index}-${index}`}
+                        ref={(node) => {
+                          if (node) cardRefs.current.set(offerIdNum, node)
+                          else cardRefs.current.delete(offerIdNum)
+                        }}
+                        className={`ofs-vast-candidate ofs-vast-preflight-card${isRecommended ? ' is-top' : ''}${isSelected ? ' is-selected' : ''}${isInspected && !isSelected ? ' is-inspected' : ''}`}
+                        role="radio"
+                        aria-checked={isSelected}
+                        tabIndex={isSelected ? 0 : -1}
+                        onClick={() => setSelectedOfferId(offerIdNum)}
+                        onMouseEnter={() => setHoveredOfferId(offerIdNum)}
+                        onFocus={() => setHoveredOfferId(offerIdNum)}
+                        onKeyDown={(event) => handleCardKeyDown(event, index)}
+                      >
+                        <div className="ofs-vast-preflight-card-top">
+                          <div className="ofs-vast-preflight-card-id">
+                            <span className="ofs-vast-preflight-radio" aria-hidden="true" />
+                            <span className="ofs-vast-candidate-gpu">
+                              {item.gpuName}
+                              <small>{item.vramGb}G</small>
                             </span>
-                          ) : null}
-                        </div>
-
-                        <div className="ofs-vast-preflight-card-aside">
-                          <span className="ofs-vast-preflight-geo">
-                            {item.geolocation || 'Unknown'} · {reliabilityPct}
-                          </span>
-                          <span className="ofs-vast-preflight-price">
-                            <b>{money(item.estimate?.dphTotal)}</b>
-                            <span>/h</span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="ofs-vast-preflight-metrics">
-                        <div className="ofs-vast-preflight-metric" title={refTip}>
-                          <span className="ofs-vast-preflight-metric-label">
-                            <span>
-                              {isVideo ? t('studio.vastPreflight.perVideoTime') : t('studio.vastPreflight.perImageTime')}
-                            </span>
-                            {perf.perItemSec ? (
-                              <em className={`ofs-vast-preflight-src is-${perf.source}`}>{sourceLabel}</em>
+                            {isLastMachine ? (
+                              <span className="ofs-vast-preflight-last-badge">
+                                {t('studio.vastPreflight.lastPickBadgeMachine')}
+                              </span>
                             ) : null}
-                          </span>
-                          <b className="ofs-vast-preflight-metric-val">{durationText(perf.perItemSec)}</b>
-                        </div>
+                            {isLastGpuModel ? (
+                              <span className="ofs-vast-preflight-last-badge is-model">
+                                {t('studio.vastPreflight.lastPickBadgeGpu')}
+                              </span>
+                            ) : null}
+                            {isRecommended ? (
+                              <span className="ofs-vast-pick">{t('studio.settings.vast.pick')}</span>
+                            ) : null}
+                            {item.valueRecommended ? (
+                              <span className="ofs-vast-preflight-value">
+                                {item.valueBadge || t('studio.vastPreflight.highValue')}
+                              </span>
+                            ) : null}
+                          </div>
 
-                        <div className="ofs-vast-preflight-metric">
-                          <span className="ofs-vast-preflight-metric-label">
-                            {t('studio.vastPreflight.coldStart')}
-                          </span>
-                          <b className="ofs-vast-preflight-metric-val">{durationText(perf.coldStartTotalSec)}</b>
-                        </div>
-
-                        <div className="ofs-vast-preflight-metric">
-                          <span className="ofs-vast-preflight-metric-label">
-                            {isVideo ? t('studio.vastPreflight.perVideoCost') : t('studio.vastPreflight.perImageCost')}
-                          </span>
-                          <b className="ofs-vast-preflight-metric-val">{money(perf.perItemCostUsd)}</b>
-                        </div>
-
-                        <div className="ofs-vast-preflight-metric">
-                          <span className="ofs-vast-preflight-metric-label">
-                            {formatText(
-                              isVideo ? t('studio.vastPreflight.batchVideoCost') : t('studio.vastPreflight.batchImageCost'),
-                              { count: perf.sampleBatchCount },
-                            )}
-                          </span>
-                          <b className="ofs-vast-preflight-metric-val">
-                            {money(perf.sampleBatchCostUsd ?? perf.firstItemTotalCostUsd)}
-                          </b>
-                        </div>
-                      </div>
-
-                      {(Array.isArray(item.tags) && item.tags.length > 0) || perf.vramTight ? (
-                        <div className="ofs-vast-candidate-tags ofs-vast-preflight-tags">
-                          {(item.tags || []).map((tag) => (
-                            <span key={tag} className="ofs-settings-block-badge">
-                              {tag}
+                          <div className="ofs-vast-preflight-card-aside">
+                            <span
+                              className="ofs-vast-preflight-geo"
+                              title={`${item.geolocation || 'Unknown'} · ${reliabilityPct}`}
+                            >
+                              <span className={`ofs-vast-preflight-dl is-${dlTone}`}>
+                                ↓ {formatMbps(item.estimate?.inetDownMbps)}
+                              </span>
+                              <span> · {item.geolocation || 'Unknown'} · {reliabilityPct}</span>
                             </span>
-                          ))}
-                          {perf.vramTight ? (
-                            <span className="ofs-settings-block-badge is-warn">
-                              {t('studio.vastPreflight.vramTight')}
+                            <span className="ofs-vast-preflight-price">
+                              <b>{money(item.estimate?.dphTotal)}</b>
+                              <span>/h</span>
                             </span>
+                          </div>
+                        </div>
+
+                        <div className="ofs-vast-preflight-metrics">
+                          <div className="ofs-vast-preflight-metric" title={refTip}>
+                            <span className="ofs-vast-preflight-metric-label">
+                              <span>
+                                {isVideo ? t('studio.vastPreflight.perVideoTime') : t('studio.vastPreflight.perImageTime')}
+                              </span>
+                              {perf.perItemSec ? (
+                                <em className={`ofs-vast-preflight-src is-${perf.source}`}>{sourceLabel}</em>
+                              ) : null}
+                            </span>
+                            <b className="ofs-vast-preflight-metric-val">{durationText(perf.perItemSec)}</b>
+                          </div>
+
+                          <div className="ofs-vast-preflight-metric">
+                            <span className="ofs-vast-preflight-metric-label">
+                              {t('studio.vastPreflight.coldStart')}
+                            </span>
+                            <b className="ofs-vast-preflight-metric-val">{durationText(perf.coldStartTotalSec)}</b>
+                          </div>
+
+                          <div className="ofs-vast-preflight-metric">
+                            <span className="ofs-vast-preflight-metric-label">
+                              {isVideo ? t('studio.vastPreflight.perVideoCost') : t('studio.vastPreflight.perImageCost')}
+                            </span>
+                            <b className="ofs-vast-preflight-metric-val">{money(perf.perItemCostUsd)}</b>
+                          </div>
+
+                          <div className="ofs-vast-preflight-metric">
+                            <span className="ofs-vast-preflight-metric-label">
+                              {formatText(
+                                isVideo ? t('studio.vastPreflight.batchVideoCost') : t('studio.vastPreflight.batchImageCost'),
+                                { count: perf.sampleBatchCount },
+                              )}
+                            </span>
+                            <b className="ofs-vast-preflight-metric-val">
+                              {money(perf.sampleBatchCostUsd ?? perf.firstItemTotalCostUsd)}
+                            </b>
+                          </div>
+                        </div>
+
+                        {(Array.isArray(item.tags) && item.tags.length > 0) || perf.vramTight ? (
+                          <div className="ofs-vast-candidate-tags ofs-vast-preflight-tags">
+                            {(item.tags || []).map((tag) => (
+                              <span
+                                key={tag}
+                                className={`ofs-settings-block-badge${tag === '高流量费' || tag === '停机盘费偏高' ? ' is-warn' : ''}`}
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                            {perf.vramTight ? (
+                              <span className="ofs-settings-block-badge is-warn">
+                                {t('studio.vastPreflight.vramTight')}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+
+                {inspectedEntry ? (() => {
+                  const host = inspectedEntry.item
+                  const est = host.estimate || {}
+                  const dlTone = downlinkToneOf(est.inetDownMbps)
+                  const netLine = [
+                    `↓ ${formatMbps(est.inetDownMbps)}`,
+                    host.inetUpMbps ? `↑ ${formatMbps(host.inetUpMbps)}` : null,
+                  ].filter(Boolean).join(' / ')
+                  const diskLine = [
+                    host.diskBwMbPerSec ? `${host.diskBwMbPerSec} MB/s` : null,
+                    host.diskSpaceGb ? `${host.diskSpaceGb} GB` : null,
+                  ].filter(Boolean).join(' · ') || '—'
+                  const pcieRamLine = [
+                    est.pcieBwGbPerSec ? `PCIe ${est.pcieBwGbPerSec} GB/s` : null,
+                    host.ramGb ? `${host.ramGb}G RAM` : null,
+                  ].filter(Boolean).join(' · ') || '—'
+                  const envLine = [
+                    Number(host.directPortCount) > 0
+                      ? formatText(t('studio.vastPreflight.portsDirect'), { count: host.directPortCount })
+                      : t('studio.vastPreflight.portsTunnel'),
+                    host.cudaMaxGood ? `CUDA ${host.cudaMaxGood}` : null,
+                  ].filter(Boolean).join(' · ')
+                  return (
+                    <aside className="ofs-vast-preflight-inspector" aria-label={t('studio.vastPreflight.inspectorTitle')}>
+                      <div className="ofs-vast-preflight-inspector-gpu">
+                        <div>
+                          <b>{host.gpuName}</b>
+                          <span>{host.vramGb}G</span>
+                          {host.verified ? (
+                            <em className="ofs-vast-preflight-verified">{t('studio.vastPreflight.verified')}</em>
                           ) : null}
                         </div>
-                      ) : null}
-                    </li>
+                        {host.hostId != null ? (
+                          <span className="ofs-vast-preflight-hostid">#{host.hostId}</span>
+                        ) : null}
+                      </div>
+
+                      <dl className="ofs-vast-preflight-specs">
+                        <div>
+                          <dt>{t('studio.vastPreflight.netSpeed')}</dt>
+                          <dd className={`is-${dlTone}`}>
+                            <i className={`ofs-vast-preflight-dot is-${dlTone}`} aria-hidden="true" />
+                            <span>{netLine}</span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{t('studio.vastPreflight.netFee')}</dt>
+                          <dd className={Number(est.downloadCost) >= 0.08 ? 'is-warn' : undefined}>
+                            {Number(est.inetDownCostPerGb) === 0
+                              ? t('studio.vastPreflight.netFree')
+                              : `${money(est.downloadCost)} (${money(est.inetDownCostPerGb, 3)}/GB)`}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{t('studio.vastPreflight.disk')}</dt>
+                          <dd>{diskLine}</dd>
+                        </div>
+                        <div>
+                          <dt>{t('studio.vastPreflight.pcieRam')}</dt>
+                          <dd className={est.pcieBwGbPerSec && est.pcieBwGbPerSec < 8 ? 'is-warn' : undefined}>
+                            {pcieRamLine}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{t('studio.vastPreflight.env')}</dt>
+                          <dd>{envLine}</dd>
+                        </div>
+                      </dl>
+                    </aside>
                   )
-                })}
-              </ul>
+                })() : null}
+              </div>
             </>
           ) : null}
         </div>

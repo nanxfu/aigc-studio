@@ -336,4 +336,60 @@ await test('视频画像(video-wan22)放开 Blackwell sm_120 (RTX 5090 / PRO 600
   assert.equal(query2d.compute_cap.lte, 900)
 })
 
+await test('preferredMachineId 能在零额外请求下定位上次同机（Top-K 内 / Top-K 外 / 超预算 / 不兼容 / 不可用）', () => {
+  const offers = [
+    makeOffer({ id: 701, host_id: 701, machine_id: 9001, dph_total: 0.25, inet_down: 2200 }),
+    makeOffer({ id: 702, host_id: 702, machine_id: 9002, dph_total: 0.29, inet_down: 1800 }),
+    makeOffer({ id: 703, host_id: 703, machine_id: 9003, dph_total: 0.38, inet_down: 1200 }),
+    makeOffer({ id: 704, host_id: 704, machine_id: 9004, dph_total: 0.95, inet_down: 1500 }),
+    makeOffer({ id: 705, host_id: 705, machine_id: 9005, gpu_ram: 8192, dph_total: 0.15 }),
+  ]
+
+  // 1. 命中 Top-K 内
+  const hitTop = selectVastHosts(offers, {
+    workload: VAST_WORKLOAD_PROFILES['2d-light'],
+    options: { topK: 2, maxHourlyBudget: 0.5, preferredMachineId: '9001' },
+  })
+  assert.equal(hitTop.ok, true)
+  assert.equal(hitTop.preferredMachine?.status, 'available')
+  assert.equal(hitTop.preferredMachine?.inTopK, true)
+  assert.equal(hitTop.preferredMachine?.candidate?.offerId, 701)
+
+  // 2. 命中 Top-K 外但合规可租：不污染 Top-K candidates，单独通过 preferredMachine 带回
+  const hitOutside = selectVastHosts(offers, {
+    workload: VAST_WORKLOAD_PROFILES['2d-light'],
+    options: { topK: 2, maxHourlyBudget: 0.5, preferredMachineId: '9003' },
+  })
+  assert.equal(hitOutside.candidates.length, 2)
+  assert.equal(hitOutside.candidates.some((c) => c.offerId === 703), false)
+  assert.equal(hitOutside.preferredMachine?.status, 'available')
+  assert.equal(hitOutside.preferredMachine?.inTopK, false)
+  assert.equal(hitOutside.preferredMachine?.candidate?.offerId, 703)
+
+  // 3. 超出当前预算
+  const overBudget = selectVastHosts(offers, {
+    workload: VAST_WORKLOAD_PROFILES['2d-light'],
+    options: { topK: 2, maxHourlyBudget: 0.5, preferredMachineId: '9004' },
+  })
+  assert.equal(overBudget.preferredMachine?.status, 'over_budget')
+  assert.equal(overBudget.preferredMachine?.withinBudget, false)
+  assert.equal(overBudget.preferredMachine?.candidate?.offerId, 704)
+
+  // 4. 在库存中但被硬护栏拦截（显存不足）
+  const incompatible = selectVastHosts(offers, {
+    workload: VAST_WORKLOAD_PROFILES['2d-heavy'],
+    options: { topK: 2, maxHourlyBudget: 0.5, preferredMachineId: '9005' },
+  })
+  assert.equal(incompatible.preferredMachine?.status, 'incompatible')
+  assert.equal(incompatible.preferredMachine?.candidate, null)
+
+  // 5. 不在可租库存中（已被别人租走或离线）
+  const unavailable = selectVastHosts(offers, {
+    workload: VAST_WORKLOAD_PROFILES['2d-light'],
+    options: { topK: 2, maxHourlyBudget: 0.5, preferredMachineId: '99999' },
+  })
+  assert.equal(unavailable.preferredMachine?.status, 'unavailable')
+  assert.equal(unavailable.preferredMachine?.candidate, null)
+})
+
 console.log(`\nvast-host-selector: ${passed} passed`)

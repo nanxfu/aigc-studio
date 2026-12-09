@@ -57,6 +57,7 @@ export function createVastRoutes({ appConfig = null, ctx = null, log = null, end
             preferredCountries: body.preferredCountries,
             blockedHostIds: body.blockedHostIds,
             blockedMachineIds: body.blockedMachineIds,
+            preferredMachineId: body.preferredMachineId,
             topK: body.topK,
           },
           ctx,

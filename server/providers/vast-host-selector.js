@@ -400,6 +400,10 @@ export function normalizeSelectorOptions(raw = {}) {
   const blockedMachineIds = new Set(
     Array.isArray(raw.blockedMachineIds) ? raw.blockedMachineIds.map(String) : [],
   )
+  const preferredMachineId =
+    raw.preferredMachineId != null && String(raw.preferredMachineId).trim()
+      ? String(raw.preferredMachineId).trim()
+      : null
   const topK = clamp(Math.floor(finiteOf(raw.topK, VAST_SELECTOR_DEFAULTS.topK)), 1, 20)
 
   return {
@@ -415,6 +419,7 @@ export function normalizeSelectorOptions(raw = {}) {
     preferredCountries,
     blockedHostIds,
     blockedMachineIds,
+    preferredMachineId,
   }
 }
 
@@ -674,14 +679,24 @@ function rankPool(entries, workload, opts) {
         100,
       )
 
+      const highDownloadFee =
+        estimate.downloadCost >= 0.08 &&
+        estimate.effectiveSessionCost > 0 &&
+        estimate.downloadCost / estimate.effectiveSessionCost >= 0.25
+
       const tags = []
       if (estimate.inetDownCostPerGb === 0) tags.push('免流量费')
       if (estimate.inetDownMbps >= 2000) tags.push('超高速下载')
       if (estimate.avoidsCpuOffload) tags.push('48G可关Offload')
+      if (highDownloadFee) tags.push('高流量费')
       if (isStorageTrap) {
         tags.push('停机盘费偏高')
       }
       if (!hasDirectPort) tags.push('仅隧道连通')
+
+      const inetUpMbps = finiteOf(offer.inet_up, null)
+      const cudaMaxGood = finiteOf(offer.cuda_max_good, null)
+      const cpuCores = finiteOf(offer.cpu_cores_effective ?? offer.cpu_cores, null)
 
       return {
         offerId: offer.id,
@@ -692,6 +707,14 @@ function rankPool(entries, workload, opts) {
         ramGb: Number((finiteOf(offer.cpu_ram, 0) / 1024).toFixed(1)),
         diskSpaceGb: Math.round(finiteOf(offer.disk_space, 0)),
         diskBwMbPerSec: Math.round(finiteOf(offer.disk_bw, 0)),
+        inetUpMbps: inetUpMbps !== null && inetUpMbps > 0 ? Math.round(inetUpMbps) : null,
+        cudaMaxGood: cudaMaxGood !== null && cudaMaxGood > 0 ? Number(cudaMaxGood.toFixed(1)) : null,
+        driverVersion: typeof offer.driver_version === 'string' && offer.driver_version.trim()
+          ? offer.driver_version.trim()
+          : null,
+        cpuCores: cpuCores !== null && cpuCores > 0 ? Number(cpuCores.toFixed(1)) : null,
+        cpuName: typeof offer.cpu_name === 'string' && offer.cpu_name.trim() ? offer.cpu_name.trim() : null,
+        verified: offer.verified === true || String(offer.verification || '').toLowerCase() === 'verified',
         reliability: Number(rel.toFixed(4)),
         geolocation: offer.geolocation ?? 'Unknown',
         directPortCount: finiteOf(offer.direct_port_count, 0),
@@ -799,6 +822,93 @@ function baseline4090PriceOf(entries) {
   return prices[Math.floor(prices.length / 2)]
 }
 
+function resolvePreferredMachine({
+  preferredMachineId,
+  rawList,
+  gatePassed,
+  ranked,
+  candidates,
+  baseline4090Dph,
+  workload,
+  opts,
+}) {
+  if (!preferredMachineId) return null
+  const matchId = String(preferredMachineId)
+
+  const inTopK = candidates.find((c) => c.machineId != null && String(c.machineId) === matchId)
+  if (inTopK) {
+    return {
+      machineId: matchId,
+      status: 'available',
+      inTopK: true,
+      withinBudget: true,
+      reason: null,
+      candidate: inTopK,
+    }
+  }
+
+  const inRanked = ranked.find((c) => c.machineId != null && String(c.machineId) === matchId)
+  if (inRanked) {
+    const valueRecommended = isHighValueVideoGpu(inRanked, baseline4090Dph)
+    const candidate = valueRecommended
+      ? { ...inRanked, valueRecommended: true, valueBadge: '高性价比推荐' }
+      : inRanked
+    return {
+      machineId: matchId,
+      status: 'available',
+      inTopK: false,
+      withinBudget: true,
+      reason: null,
+      candidate,
+    }
+  }
+
+  const gateHits = gatePassed.filter(
+    ({ offer }) => offer.machine_id != null && String(offer.machine_id) === matchId,
+  )
+  if (gateHits.length > 0) {
+    const best = rankPool(gateHits, workload, opts)[0]
+    const withinBudget =
+      finiteOf(best.estimate?.dphTotal, Number.POSITIVE_INFINITY) <= opts.maxHourlyBudget
+    const valueRecommended = isHighValueVideoGpu(best, baseline4090Dph)
+    const candidate = valueRecommended
+      ? { ...best, valueRecommended: true, valueBadge: '高性价比推荐' }
+      : best
+    return {
+      machineId: matchId,
+      status: withinBudget ? 'available' : 'over_budget',
+      inTopK: false,
+      withinBudget,
+      reason: withinBudget ? null : 'over_budget',
+      candidate,
+    }
+  }
+
+  const rawMatch = rawList.find(
+    (offer) => offer?.machine_id != null && String(offer.machine_id) === matchId,
+  )
+  if (rawMatch) {
+    const reason = checkHardGates(rawMatch, workload, opts) || 'incompatible'
+    return {
+      machineId: matchId,
+      status: 'incompatible',
+      inTopK: false,
+      withinBudget: false,
+      reason,
+      candidate: null,
+    }
+  }
+
+  return {
+    machineId: matchId,
+    status: 'unavailable',
+    inTopK: false,
+    withinBudget: false,
+    reason: 'not_available',
+    candidate: null,
+  }
+}
+
 /**
  * 核心入口：从 Vast offers 列表中筛选、分阶放宽、评分并输出 Top-K 候选队列。
  *
@@ -868,6 +978,17 @@ export function selectVastHosts(
   }
 
   if (!matchedTier) {
+    const baseline4090Dph = baseline4090PriceOf(gatePassed)
+    const preferredMachine = resolvePreferredMachine({
+      preferredMachineId: opts.preferredMachineId,
+      rawList,
+      gatePassed,
+      ranked: [],
+      candidates: [],
+      baseline4090Dph,
+      workload,
+      opts,
+    })
     return {
       ok: false,
       tier: null,
@@ -879,6 +1000,7 @@ export function selectVastHosts(
       rejectionCounts,
       candidates: [],
       recommended: null,
+      preferredMachine,
       hint: buildEmptyPoolHint(gatePassed, opts, tiers),
       workload,
       options: {
@@ -899,6 +1021,16 @@ export function selectVastHosts(
       ? { ...candidate, valueRecommended: true, valueBadge: '高性价比推荐' }
       : candidate
   })
+  const preferredMachine = resolvePreferredMachine({
+    preferredMachineId: opts.preferredMachineId,
+    rawList,
+    gatePassed,
+    ranked,
+    candidates,
+    baseline4090Dph,
+    workload,
+    opts,
+  })
 
   return {
     ok: true,
@@ -911,6 +1043,7 @@ export function selectVastHosts(
     rejectionCounts,
     candidates,
     recommended: candidates[0] ?? null,
+    preferredMachine,
     hint: null,
     workload,
     options: {
