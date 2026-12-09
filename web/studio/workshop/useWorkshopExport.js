@@ -3,7 +3,7 @@
 import React from 'react'
 
 import { WORKSHOP } from '../../../shared/contract.js'
-import { saveWorkshopAsset } from '../../api/workshop.js'
+import { useSaveWorkshopAssetMutation } from '../../query/useWorkshopMutations.ts'
 import { channelLabelOf, workKeyOf, workNameOf } from './workshopState.js'
 
 function svgStatsOf(svg) {
@@ -28,6 +28,7 @@ export function useWorkshopExport({
   resultSvg,
   fetchedSvg,
 }) {
+  const saveAssetMutation = useSaveWorkshopAssetMutation()
   const activeSvgText = resultSvg || fetchedSvg
   const svgStats = React.useMemo(() => svgStatsOf(activeSvgText), [activeSvgText])
 
@@ -69,16 +70,18 @@ export function useWorkshopExport({
     }
     dispatch({ type: 'SET_BUSY', busy: 'save' })
     try {
-      const response = await saveWorkshopAsset(payload)
-      if (!response.ok) {
+      let entry
+      try {
+        entry = await saveAssetMutation.mutateAsync(payload)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
         dispatch({
           type: 'SET_STATUS',
-          status: `${t('studio.workshop.saveFailed')}${response.message ? `：${response.message}` : ''}`,
+          status: `${t('studio.workshop.saveFailed')}${message ? `：${message}` : ''}`,
         })
         if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.workshop.saveFailed'), 'error')
         return null
       }
-      const entry = response.entry || null
       if (entry && entry.image) {
         selfSavedPathRef.current = entry.image.path || ''
         setSavedWorks((previous) => [entry, ...previous.filter((item) => workKeyOf(item) !== workKeyOf(entry))])

@@ -7,9 +7,9 @@ import React from 'react'
 
 import { normalizeWorkshopPerceptionTag } from '../../../shared/workshop-scenes.js'
 import {
-  perceiveWorkshopVision,
-  saveWorkshopPerceptionTag,
-} from '../../api/workshop.js'
+  perceiveWorkshopPixels,
+  persistWorkshopPerceptionTag,
+} from '../../query/useWorkshopJobs.ts'
 import { runLocalVisionPerception } from '../../logic/localVision.js'
 import {
   applyWorkshopPerceptionTag,
@@ -150,7 +150,7 @@ export function useWorkshopPerception({
         const localRes = await runLocalVisionPerception(pixels, controller ? { signal: controller.signal } : {})
         if (localRes.ok || localRes.disabled) return localRes
       }
-      return perceiveWorkshopVision(pixels, controller ? { signal: controller.signal } : {})
+      return perceiveWorkshopPixels(pixels, controller ? { signal: controller.signal } : {})
     }
     void runVision().then((res) => {
       if (!alive || timedOut) return
@@ -206,7 +206,7 @@ export function useWorkshopPerception({
     const writeKey = `${selectedKey}:${tag.source}`
     if (tagWriteKeysRef.current.has(writeKey)) return
     tagWriteKeysRef.current.add(writeKey)
-    void saveWorkshopPerceptionTag({ path: sourcePath, tag }).then((res) => {
+    void persistWorkshopPerceptionTag({ path: sourcePath, tag }).then((res) => {
       if (!res || !res.ok) tagWriteKeysRef.current.delete(writeKey)
     }, () => {
       tagWriteKeysRef.current.delete(writeKey)

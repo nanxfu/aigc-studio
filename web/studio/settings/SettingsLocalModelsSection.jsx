@@ -13,13 +13,16 @@ import {
   localGpuNeededBytesOf,
 } from '../../../shared/local-gpu-ui.js'
 import {
-  deleteLocalModel,
   downloadLocalModel,
-  fetchLocalGpuConfig,
-  fetchLocalModels,
+  deleteLocalModel,
   toggleLocalModel,
 } from '../../api/localModels.js'
-import { useLocalGpuSetup } from '../../hooks/useLocalGpuSetup.js'
+import { useLocalGpuSetup } from '../../hooks/useLocalGpuSetup.ts'
+import {
+  useLocalGpuConfigQuery,
+  useLocalModelsQuery,
+} from '../../query/useLocalModelQueries.ts'
+import { normalizeError } from '../../query/errors.ts'
 import { normalizeLocalGpuView } from '../../logic/localGpu.js'
 import { formatText } from '../../logic/format.js'
 import { downloadProgressOf } from '../../logic/download.js'
@@ -49,10 +52,7 @@ export function SettingsLocalModelsSection({
   onOpenWorkshop = null,
   navigationBusy = false,
 }) {
-  const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState('')
-  const [models, setModels] = React.useState([])
-  const [fetchedLocalGpu, setFetchedLocalGpu] = React.useState(null)
   const [busyId, setBusyId] = React.useState('')
   const [confirmDeleteId, setConfirmDeleteId] = React.useState('')
   const [confirmDeleteGpuKey, setConfirmDeleteGpuKey] = React.useState('')
@@ -66,25 +66,26 @@ export function SettingsLocalModelsSection({
   const storageActionsRef = React.useRef({})
   const actionLockRef = React.useRef(false)
   const aliveRef = React.useRef(false)
-  const refreshSeqRef = React.useRef(0)
   const previousModels = React.useRef(new Map())
   const [justReady, setJustReady] = React.useState([])
   const [catalogOpen, setCatalogOpen] = React.useState(false)
   const catalogToggleRef = React.useRef(null)
   const builtinId = React.useId()
   const [builtinOpen, setBuiltinOpen] = React.useState(false)
-  const localGpu = propLocalGpu || fetchedLocalGpu
+  const modelsQuery = useLocalModelsQuery()
+  const localGpuQuery = useLocalGpuConfigQuery({ enabled: !propLocalGpu })
+  const models = modelsQuery.data ?? []
+  const loading = modelsQuery.isPending
+  const localGpu = propLocalGpu || (localGpuQuery.data ? normalizeLocalGpuView(localGpuQuery.data) : null)
   const refreshLocalGpu = React.useCallback(async () => {
     try {
       await onLocalGpuChanged?.()
     } catch {}
     if (propLocalGpu) return
     try {
-      const res = await fetchLocalGpuConfig()
-      if (aliveRef.current && res?.ok && res.config)
-        setFetchedLocalGpu(normalizeLocalGpuView(res.config))
+      await localGpuQuery.refetch()
     } catch {}
-  }, [propLocalGpu, onLocalGpuChanged])
+  }, [propLocalGpu, onLocalGpuChanged, localGpuQuery])
   const gpuSetup = useLocalGpuSetup({ onReady: refreshLocalGpu })
 
   React.useEffect(() => {
@@ -118,47 +119,26 @@ export function SettingsLocalModelsSection({
     onStateChange,
   ])
 
+  /** 手动刷新：轮询已由 Query 的 refetchInterval 承担，这里只负责「立即拉一次」。 */
   const refresh = React.useCallback(async () => {
-    const seq = ++refreshSeqRef.current
-    const res = await fetchLocalModels()
-    if (!aliveRef.current || seq !== refreshSeqRef.current) return
-    setLoading(false)
-    if (!res.ok) {
-      setError(settingsErrorText(t, res) || t('studio.settings.loadFailed'))
-      return
-    }
-    const nextModels = Array.isArray(res.models) ? res.models : []
-    const completed = nextModels
-      .filter(
-        (item) => item.status === 'ready' && previousModels.current.get(item.id) === 'downloading',
-      )
+    await modelsQuery.refetch()
+  }, [modelsQuery])
+
+  // 「刚刚下载好」的高亮由数据跃迁推导，不再靠每次轮询手写 Map 对比。
+  React.useEffect(() => {
+    const previous = previousModels.current
+    const completed = models
+      .filter((item) => item.status === 'ready' && previous.get(item.id) === 'downloading')
       .map((item) => item.id)
-    if (completed.length) setJustReady((previous) => [...new Set([...previous, ...completed])])
-    previousModels.current = new Map(nextModels.map((item) => [item.id, item.status]))
-    setError('')
-    setModels(nextModels)
-  }, [t.lang])
+    previousModels.current = new Map(models.map((item) => [item.id, item.status]))
+    if (completed.length === 0) return
+    setJustReady((current) => [...new Set([...current, ...completed])])
+  }, [models])
 
   React.useEffect(() => {
-    void refresh()
-    if (!propLocalGpu) {
-      fetchLocalGpuConfig()
-        .then((res) => {
-          if (aliveRef.current && res?.ok && res.config)
-            setFetchedLocalGpu(normalizeLocalGpuView(res.config))
-        })
-        .catch(() => {})
-    }
-  }, [refresh, propLocalGpu])
-
-  const hasDownloading = models.some((item) => item.status === 'downloading')
-  React.useEffect(() => {
-    if (!hasDownloading) return undefined
-    const timer = setInterval(() => {
-      void refresh()
-    }, 500)
-    return () => clearInterval(timer)
-  }, [hasDownloading, refresh])
+    if (!modelsQuery.isError) return
+    setError(settingsErrorText(t, normalizeError(modelsQuery.error)) || t('studio.settings.loadFailed'))
+  }, [modelsQuery.isError, modelsQuery.error, t])
 
   async function run(id, action) {
     if (actionLockRef.current) return

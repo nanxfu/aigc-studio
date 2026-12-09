@@ -4,7 +4,7 @@ import React from 'react'
 
 import { PROVIDER_IDS } from '../../shared/contract.js'
 import { localGpuModelKeyOf } from '../../shared/local-gpu-ui.js'
-import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
+import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.ts'
 import { useLocalLoraDownload } from '../hooks/useLocalLoraDownload.ts'
 import { useNow } from '../hooks/useNow.js'
 

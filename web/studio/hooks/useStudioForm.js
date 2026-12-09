@@ -39,7 +39,7 @@ import { normalizeHiresFix } from '../../../shared/hires-fix.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'
 
-import { previewRuntimePlan } from '../../api/resources.js'
+import { useRuntimePlanQuery } from '../../query/useCatalogQueries.ts'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
 import { formatText } from '../../logic/format.js'
 import {
@@ -218,7 +218,6 @@ export function useStudioForm({
   const workFormDrafts = useFormStore((s) => s.workFormDrafts)
   const blankDraft = useFormStore((s) => s.blankDraft)
   const previousBlankDrafts = useFormStore((s) => s.previousBlankDrafts)
-  const [runtimeSizePolicy, setRuntimeSizePolicy] = React.useState(null)
 
   // 向后兼容需要 ref 语义的子 hook（如 usePromptRefine）：直接实时委托给 store，零手工同步。
   const formRef = React.useMemo(
@@ -292,43 +291,24 @@ export function useStudioForm({
     && provider !== 'cloud-api'
     && (activePreset.requiresRuntimePlan === true || (activePreset.precisionOptions?.length ?? 0) > 1),
   )
-  const runtimePreviewRequestRef = React.useRef(0)
-
-  // Runtime preview is advisory UI metadata. A cold, failed or stale preview
-  // always restores the existing model-wide executionSizeRange.
-  React.useEffect(() => {
-    const requestId = runtimePreviewRequestRef.current + 1
-    runtimePreviewRequestRef.current = requestId
-    let cancelled = false
-    if (!runtimePreviewReady || !runtimePreviewable) {
-      setRuntimeSizePolicy(null)
-      return () => { cancelled = true }
-    }
-    const variantId = form.variantId && !['auto', 'full'].includes(form.variantId)
-      ? form.variantId
-      : ''
-    void previewRuntimePlan({
-      presetId: activePreset.id,
-      provider,
-      operation: 'generate',
-      width: activePreset.size,
-      height: activePreset.size,
-      ...(variantId ? { variantId } : {}),
-    }).then((result) => {
-      if (cancelled || runtimePreviewRequestRef.current !== requestId) return
-      const policy = result?.ok && result.data?.ok ? result.data.sizePolicy : null
-      setRuntimeSizePolicy(policy && typeof policy === 'object' ? policy : null)
-    })
-    return () => { cancelled = true }
-  }, [
-    activePreset?.id,
-    activePreset?.size,
-    form.variantId,
-    provider,
-    runtimePreviewReady,
-    runtimePreviewable,
-    runtimeSessionKey,
-  ])
+  // 预检是 advisory 的尺寸策略：冷启动 / 失败 / 过期一律回落到模型自带的执行范围。
+  // 参数进 key，同一组参数在表单重排时直接命中缓存；请求本身由 Query 负责去重与取消。
+  const runtimePlanInput = runtimePreviewReady && runtimePreviewable && activePreset
+    ? {
+        presetId: activePreset.id,
+        provider,
+        operation: 'generate',
+        width: activePreset.size,
+        height: activePreset.size,
+        // 换会话 / 换设备后显存与可用精度都会变，预检结果必须跟着作废。
+        session: runtimeSessionKey,
+        ...(form.variantId && !['auto', 'full'].includes(form.variantId)
+          ? { variantId: form.variantId }
+          : {}),
+      }
+    : null
+  const runtimePlanQuery = useRuntimePlanQuery(runtimePlanInput)
+  const runtimeSizePolicy = runtimePlanInput ? (runtimePlanQuery.data ?? null) : null
 
   // Keep render-time sizing decisions and the actual form value on the same
   // policy. When preview drops to null, this clamps a previously opened 2K

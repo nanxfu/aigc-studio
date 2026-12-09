@@ -40,21 +40,8 @@ const TRANSPORT_NAMES = new Set(['routePath', 'apiUrl', 'resourceFetch'])
  */
 const PENDING: Record<string, string> = {
   // Batch 2 —— 模型清单 / 本机 GPU / 资产工坊与 3D
-  'web/studio/ModelCardPicker.jsx': 'Batch 2 · refreshImageModels',
-  'web/studio/gallery/BatchWorkshopMenu.jsx': 'Batch 2 · 批量工坊算子 + zip 导出',
-  'web/studio/hooks/useStudioForm.js': 'Batch 2 · previewRuntimePlan',
-  'web/studio/hooks/useStudioSessionPrep.ts': 'Batch 2 · fetchLocalHardware',
   'web/studio/hooks/useStudioWorkshopActions.ts': 'Batch 2 · submitGenerate / submitWorkshopOp',
-  'web/studio/settings/LocalModelStorageField.jsx': 'Batch 2 · 本机模型目录',
   'web/studio/settings/SettingsLocalModelsSection.jsx': 'Batch 2 · 本机模型清单',
-  'web/studio/workshop/useWorkshopExport.js': 'Batch 2 · saveWorkshopAsset',
-  'web/studio/workshop/useWorkshopPerception.js': 'Batch 2 · 工坊视觉感知',
-  // 说明：SettingsDrawer / StyleSection / SemanticTagsCard / Onboarding 只余本机模型下载等
-  // Batch 2 项以及在 Batch 3 统一收口的生成入口。
-  'web/studio/SettingsDrawer.jsx': 'Batch 2 · 本机 GPU 配置与硬件探测',
-  'web/studio/rail/StyleSection.jsx': 'Batch 2 · LoRA 导入 / 检视写操作',
-  'web/studio/settings/SemanticTagsCard.jsx': 'Batch 2 · 本机模型下载与删除',
-  'web/studio/onboarding/Onboarding.jsx': 'Batch 2 · 本机模型下载',
   // Batch 3 —— 算力鉴权、生成队列与 Chat
   'web/studio/chat/ChatComposer.jsx': 'Batch 3 · searchTagsRequest',
   'web/studio/hooks/useImageTool.js': 'Batch 3 · submitGenerate / saveLocalUpscale',
@@ -133,12 +120,14 @@ describe('web/api boundaries', () => {
 
   it('keeps the pending ledger honest', () => {
     const files = new Set(apiImports().map((hit) => hit.file))
+    const stale: string[] = []
     for (const [file, note] of Object.entries(PENDING)) {
-      expect(note.length).toBeGreaterThan(4)
-      expect(statSync(resolve(ROOT, file)).isFile()).toBe(true)
+      if (note.length <= 4) stale.push(`${file} · 理由过短`)
+      if (!statSync(resolve(ROOT, file)).isFile()) stale.push(`${file} · 文件不存在`)
       // 迁移完成的条目必须同步删掉，否则台账会长期撒谎。
-      expect(files.has(file)).toBe(true)
+      if (!files.has(file)) stale.push(`${file} · 已无 web/api 导入，请从台账删除`)
     }
+    expect(stale).toEqual([])
     for (const file of Object.keys(TRANSPORT_ALLOWLIST)) {
       expect(statSync(resolve(ROOT, file)).isFile()).toBe(true)
     }

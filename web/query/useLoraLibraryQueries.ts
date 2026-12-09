@@ -1,6 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../api.ts'
-import { fetchLocalLoraCards, fetchLoraRecipes } from '../api/localModels.ts'
+import {
+  deleteLocalLoraCard,
+  deleteLoraRecipe,
+  fetchLocalLoraCards,
+  fetchLoraRecipes,
+  importLocalLora,
+  importLocalLoraFromUrl,
+  inspectLoraUrl,
+  saveLoraRecipe,
+} from '../api/localModels.ts'
 import { assertOk } from './errors.ts'
 import { studioQueryKeys } from './keys.ts'
 
@@ -45,4 +54,72 @@ export function useInvalidateLoraLibraryMutation() {
       ])
     },
   })
+}
+
+/**
+ * LoRA 卡片 / 配方的写操作。
+ *
+ * 都是「用户点一下、返回最新卡片全量」的命令式动作，调用方用 `busy/message`
+ * 做局部 UI 反馈；这里只负责把资源函数收进 Query 层，并统一成功后的失效。
+ */
+export interface LoraWriteOutcome<T> {
+  ok: boolean
+  message: string
+  value: T | null
+}
+
+function messageOf(result: unknown): string {
+  const shape = (result ?? {}) as { message?: unknown }
+  return typeof shape.message === 'string' ? shape.message : ''
+}
+
+export async function saveLoraRecipeAndCards(
+  recipe: Record<string, unknown>,
+): Promise<LoraWriteOutcome<Record<string, unknown>[]>> {
+  const result = await saveLoraRecipe(recipe)
+  return {
+    ok: result.ok,
+    message: messageOf(result),
+    value: result.ok && Array.isArray(result.recipes) ? (result.recipes as Record<string, unknown>[]) : null,
+  }
+}
+
+export async function deleteLoraRecipeAndCards(
+  id: string,
+): Promise<LoraWriteOutcome<Record<string, unknown>[]>> {
+  const result = await deleteLoraRecipe(id)
+  return {
+    ok: result.ok,
+    message: messageOf(result),
+    value: result.ok && Array.isArray(result.recipes) ? (result.recipes as Record<string, unknown>[]) : null,
+  }
+}
+
+export async function deleteLoraCardById(
+  cardId: string,
+): Promise<LoraWriteOutcome<Record<string, unknown>[]>> {
+  const result = await deleteLocalLoraCard(cardId)
+  return {
+    ok: result.ok,
+    message: messageOf(result),
+    value: result.ok && Array.isArray(result.cards) ? (result.cards as Record<string, unknown>[]) : null,
+  }
+}
+
+export function importLoraSpec(spec: Record<string, unknown>) {
+  return importLocalLora(spec)
+}
+
+export function importLoraFromUrl(spec: Record<string, unknown>) {
+  return importLocalLoraFromUrl(spec)
+}
+
+export function inspectLoraUrlSpec(spec: {
+  url: string
+  family?: string
+  locale?: string
+  allowLlm?: boolean
+  saveCard?: boolean
+}) {
+  return inspectLoraUrl(spec)
 }

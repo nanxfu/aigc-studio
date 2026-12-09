@@ -5,7 +5,7 @@ import {
   useSaveAppSettingsMutation,
   useSaveRuntimeSettingsMutation,
 } from '../../query/useSettingsQueries.ts'
-import { useLocalGpuSetup } from '../../hooks/useLocalGpuSetup.js'
+import { useLocalGpuSetup } from '../../hooks/useLocalGpuSetup.ts'
 import {
   buildImageApiPatch,
   imageApiFormOf,

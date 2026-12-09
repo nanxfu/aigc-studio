@@ -17,6 +17,10 @@ export const studioQueryKeys = {
   loraCards: () => ['studio', 'lora-cards'] as const,
   loraRecipes: () => ['studio', 'lora-recipes'] as const,
   localLoraDownloads: () => ['studio', 'local-lora-downloads'] as const,
+  localGpuSetup: () => ['studio', 'local-gpu-setup'] as const,
+  localModels: () => ['studio', 'local-models'] as const,
+  localGpuConfig: () => ['studio', 'local-gpu-config'] as const,
+  localHardware: () => ['studio', 'local-hardware'] as const,
   stats: (params?: Record<string, unknown>) =>
     params === undefined ? (['studio', 'stats'] as const) : (['studio', 'stats', params] as const),
   logs: () => ['studio', 'logs'] as const,
@@ -29,6 +33,8 @@ export const studioQueryKeys = {
   traces: () => ['studio', 'traces'] as const,
   tracesSummary: (params: Record<string, unknown>) => ['studio', 'traces', 'summary', params] as const,
   tracesRuns: (params: Record<string, unknown>) => ['studio', 'traces', 'runs', params] as const,
+  // 运行时预检按模型 + 来源 + 精度档缓存：同一组参数在表单反复重排时复用。
+  runtimePlan: (params: Record<string, unknown>) => ['studio', 'runtime-plan', params] as const,
   // 灵感墙按「媒体类型 + 排序 + 周期」分桶；游标属于 pageParam，不进 key。
   inspirations: (params: Record<string, unknown>) => ['studio', 'inspirations', params] as const,
   // 左栏姿势库与 ControlNet 权重：按 presetId 缓存，切模型才回源。

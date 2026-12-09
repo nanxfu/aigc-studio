@@ -11,8 +11,11 @@
 import React from 'react'
 
 import { WORKSHOP_PIPELINE } from '../../../shared/contract.js'
-import { exportLibraryZip } from '../../api/library.ts'
-import { runWorkshopBatchOps, runWorkshopPipeline } from '../../api/workshop.ts'
+import {
+  exportWorkshopZip,
+  runBatchWorkshopOps,
+  runWorkshopPreset,
+} from '../../query/useWorkshopJobs.ts'
 import { Icon } from '../icons.jsx'
 
 const BATCH_PRESETS = [
@@ -69,9 +72,9 @@ function saveBlob(blob, filename) {
 export function BatchWorkshopMenu({
   paths = [],
   disabled = false,
-  runner = runWorkshopBatchOps,
-  pipelineRunner = runWorkshopPipeline,
-  zipExporter = exportLibraryZip,
+  runner = runBatchWorkshopOps,
+  pipelineRunner = runWorkshopPreset,
+  zipExporter = exportWorkshopZip,
   onComplete = null,
 }) {
   const [open, setOpen] = React.useState(false)

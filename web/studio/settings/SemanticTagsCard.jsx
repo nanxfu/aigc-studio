@@ -6,7 +6,7 @@
 
 import React from 'react'
 
-import { deleteLocalModel, downloadLocalModel } from '../../api/localModels.js'
+import { useLocalModelMutations } from '../../query/useLocalModelQueries.ts'
 import {
   useControlSemanticTagsMutation,
   useTagStatusQuery,
@@ -51,6 +51,7 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
 
   const tagStatus = useTagStatusQuery()
   const control = useControlSemanticTagsMutation()
+  const modelMutations = useLocalModelMutations()
   const semantic = tagStatus.data?.semantic ?? null
 
   React.useEffect(() => {
@@ -258,10 +259,19 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
               setEvalError('')
               try {
                 const pending = bundle.filter((item) => item.status !== 'ready')
-                const results = await Promise.all(pending.map((item) => downloadLocalModel(item.id)))
-                const failed = results.find((res) => res && !res.ok)
+                // 逐个下载，串行失败即止；`Promise.allSettled` 让「有一项失败」不吞掉其余结果。
+                const results = await Promise.allSettled(
+                  pending.map((item) => modelMutations.download.mutateAsync(item.id)),
+                )
+                const failed = results.find((res) => res.status === 'rejected')
                 if (failed && aliveRef.current) {
-                  setEvalError(String(failed.error || failed.message || (isEn ? 'Download failed' : '下载失败')))
+                  const reason = failed.status === 'rejected' ? failed.reason : null
+                  setEvalError(
+                    String(
+                      (reason instanceof Error ? reason.message : '')
+                        || (isEn ? 'Download failed' : '下载失败'),
+                    ),
+                  )
                 }
                 await onRefreshModels?.()
               } catch (err) {
@@ -276,7 +286,9 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
               setEvalError('')
               try {
                 const installed = promptEvalModels.filter((item) => item.status === 'ready')
-                await Promise.all(installed.map((item) => deleteLocalModel(item.id).catch(() => null)))
+                await Promise.allSettled(
+                  installed.map((item) => modelMutations.remove.mutateAsync(item.id)),
+                )
                 await onRefreshModels?.()
               } catch (err) {
                 if (aliveRef.current) setEvalError(String(err?.message || err))

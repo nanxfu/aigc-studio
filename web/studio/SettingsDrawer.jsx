@@ -10,13 +10,13 @@
  */
 
 import React from 'react'
-import {
-  fetchLocalGpuConfig,
-  fetchLocalHardware,
-  probeLocalGpuConfig,
-  saveLocalGpuConfig,
-} from '../api/localModels.js'
 import { normalizeError } from '../query/errors.ts'
+import {
+  useLocalGpuConfigQuery,
+  useLocalHardwareQuery,
+  useProbeLocalGpuConfigMutation,
+  useSaveLocalGpuConfigMutation,
+} from '../query/useLocalModelQueries.ts'
 import {
   useAppSettingsQuery,
   useRuntimeSettingsQuery,
@@ -29,7 +29,7 @@ import {
   useProbeWorkerMutation,
   useVastSettingsPreviewMutation,
 } from '../query/useSettingsProbeMutations.ts'
-import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
+import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.ts'
 import { setLanguage } from '../i18n.js'
 import {
   buildImageApiPatch,
@@ -160,11 +160,15 @@ export function SettingsDrawer(props) {
   const [saladProbing, setSaladProbing] = React.useState(false)
   const [vastPreview, setVastPreview] = React.useState(defaultVastPreview)
   const [vastPreviewing, setVastPreviewing] = React.useState(false)
-  const [localGpuView, setLocalGpuView] = React.useState(null)
   const [localGpuProbe, setLocalGpuProbe] = React.useState(null)
-  const [localGpuProbing, setLocalGpuProbing] = React.useState(false)
   const [localGpuTuningResetting, setLocalGpuTuningResetting] = React.useState(false)
-  const [localGpuHardware, setLocalGpuHardware] = React.useState(null)
+  const localGpuConfigQuery = useLocalGpuConfigQuery()
+  const localHardwareQuery = useLocalHardwareQuery()
+  const probeLocalGpuMutation = useProbeLocalGpuConfigMutation()
+  const saveLocalGpuConfigMutation = useSaveLocalGpuConfigMutation()
+  const localGpuView = localGpuConfigQuery.data ? normalizeLocalGpuView(localGpuConfigQuery.data) : null
+  const localGpuHardware = localHardwareQuery.data ?? null
+  const localGpuProbing = probeLocalGpuMutation.isPending
   const [statsView, setStatsView] = React.useState(null)
   const [statsWideOpen, setStatsWideOpen] = React.useState(false)
   const [statsRefreshKey, setStatsRefreshKey] = React.useState(0)
@@ -181,13 +185,12 @@ export function SettingsDrawer(props) {
   const llmModelsMutation = useLlmModelsMutation()
   const refreshLocalGpuState = React.useCallback(async () => {
     try {
-      const next = await fetchLocalGpuConfig()
-      if (next?.ok && next.config) setLocalGpuView(normalizeLocalGpuView(next.config))
+      await localGpuConfigQuery.refetch()
     } catch {}
     try {
       compute?.refreshState?.()
     } catch {}
-  }, [compute?.refreshState])
+  }, [compute?.refreshState, localGpuConfigQuery])
   const gpuSetup = useLocalGpuSetup({ onReady: refreshLocalGpuState })
   const localGpuSetup = gpuSetup.setup
   const localGpuSetupWorking = gpuSetup.working
@@ -281,20 +284,9 @@ export function SettingsDrawer(props) {
     void appSettingsQuery.refetch()
   }, [appReloadKey, appSettingsQuery])
 
+  // 本机 GPU 配置与硬件由 Query 负责首读；这里只触发一次下载状态探测。
   React.useEffect(() => {
-    fetchLocalGpuConfig()
-      .then((result) => {
-        if (!result || !result.ok || !result.config) return
-        const normalized = normalizeLocalGpuView(result.config)
-        setLocalGpuView(normalized)
-      })
-      .catch(() => {})
     void gpuSetup.refresh()
-    fetchLocalHardware()
-      .then((result) => {
-        if (result?.ok && result.hardware) setLocalGpuHardware(result.hardware)
-      })
-      .catch(() => {})
   }, [])
 
   useFocusTrap({
@@ -352,21 +344,21 @@ export function SettingsDrawer(props) {
 
   async function testLocalGpu() {
     if (localGpuProbing) return
-    setLocalGpuProbing(true)
     setLocalGpuProbe(null)
-    const result = await probeLocalGpuConfig({})
-    const hardware = await fetchLocalHardware({ refresh: true })
-    setLocalGpuProbing(false)
-    if (hardware?.ok && hardware.hardware) setLocalGpuHardware(hardware.hardware)
-    if (result && result.ok && result.probe) {
-      setLocalGpuProbe(result.probe)
-      return
+    try {
+      const [probe] = await Promise.all([
+        probeLocalGpuMutation.mutateAsync({}),
+        localHardwareQuery.refetch(),
+      ])
+      setLocalGpuProbe(probe && Object.keys(probe).length > 0 ? probe : { ok: true, errors: [], warnings: [] })
+    } catch (cause) {
+      const failure = normalizeError(cause)
+      setLocalGpuProbe({
+        ok: false,
+        errors: [failure.message || t('studio.settings.localGpu.probeFailed')],
+        warnings: [],
+      })
     }
-    setLocalGpuProbe({
-      ok: false,
-      errors: [result?.message || t('studio.settings.localGpu.probeFailed')],
-      warnings: [],
-    })
   }
 
   async function prepareLocalGpu() {
@@ -385,19 +377,20 @@ export function SettingsDrawer(props) {
     if (localGpuTuningResetting) return
     setLocalGpuTuningResetting(true)
     setSaveError(null)
-    const result = await saveLocalGpuConfig({ resetRuntimeTuning: true })
-    setLocalGpuTuningResetting(false)
-    if (result?.ok && result.config) {
-      setLocalGpuView(normalizeLocalGpuView(result.config))
+    try {
+      await saveLocalGpuConfigMutation.mutateAsync({ resetRuntimeTuning: true })
       try {
         compute?.refreshState?.()
       } catch {}
-      return
+    } catch (cause) {
+      const failure = normalizeError(cause)
+      setSaveError({
+        code: failure.code,
+        message: failure.message || t('studio.settings.localGpu.resetTuningFailed'),
+      })
+    } finally {
+      setLocalGpuTuningResetting(false)
     }
-    setSaveError({
-      code: result?.code || 'internal_error',
-      message: result?.message || t('studio.settings.localGpu.resetTuningFailed'),
-    })
   }
 
   /**

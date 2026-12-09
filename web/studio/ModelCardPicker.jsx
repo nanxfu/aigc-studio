@@ -21,8 +21,8 @@ import {
   localGpuModelStateOf,
   localGpuNeededBytesOf,
 } from '../../shared/local-gpu-ui.js'
-import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
-import { refreshImageModels } from '../api/resources.js'
+import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.ts'
+import { useRefreshImageModelsMutation } from '../query/useCatalogQueries.ts'
 import { runConditionsOf } from '../logic/runConditions.js'
 import { formatText } from '../logic/format.js'
 import { downloadProgressOf } from '../logic/download.js'
@@ -158,6 +158,7 @@ export function ModelCardPicker(props) {
   const [catalogRefreshing, setCatalogRefreshing] = React.useState(false)
   const [catalogRefreshError, setCatalogRefreshError] = React.useState(false)
   const catalogBusyRef = React.useRef(false)
+  const refreshModelsMutation = useRefreshImageModelsMutation()
   const [previewDimId, setPreviewDimId] = React.useState(() => SAMPLE_DIMS[0]?.id || '')
   const [previewViewMode, setPreviewViewMode] = React.useState('detail')
   const pendingLocalSelectRef = React.useRef(null)
@@ -168,10 +169,13 @@ export function ModelCardPicker(props) {
     setCatalogRefreshing(true)
     setCatalogRefreshError(false)
     try {
-      const result = await refreshImageModels()
-      const states = result.data?.presets?.filter((item) => item.cloud?.vendor === 'siliconflow') || []
-      setCatalogRefreshError(!result.ok || states.length === 0 || states.some((item) => item.cloud.availability?.status === 'unknown'))
-      if (result.ok) await onCatalogChanged?.()
+      const { presets } = await refreshModelsMutation.mutateAsync()
+      const states = presets.filter((item) => item.cloud?.vendor === 'siliconflow')
+      setCatalogRefreshError(
+        states.length === 0
+          || states.some((item) => item.cloud?.availability?.status === 'unknown'),
+      )
+      await onCatalogChanged?.()
     } catch {
       setCatalogRefreshError(true)
     } finally {

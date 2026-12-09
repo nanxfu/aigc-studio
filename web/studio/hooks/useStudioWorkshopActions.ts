@@ -5,8 +5,11 @@
 import React from 'react'
 
 import { MESH3D, WORKSHOP } from '../../../shared/contract.js'
-import { submitGenerate } from '../../api/resources.ts'
-import { submitWorkshopOp } from '../../api/workshop.ts'
+import { ApiError } from '../../api.ts'
+import {
+  useSubmitGenerateMutation,
+  useSubmitWorkshopOpMutation,
+} from '../../query/useWorkshopMutations.ts'
 import { controlFeatureEnabled, supportsControlNetOf } from '../../logic/control.js'
 import { pixelsFromDepth, resizePixels } from '../../logic/depthFx.js'
 import { stateJobs } from '../../logic/jobs.js'
@@ -94,6 +97,20 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
   const mesh3dSourceRef = React.useRef('')
   const workshopFocusRef = React.useRef('')
   const workshopLockRef = React.useRef(false)
+  const submitGenerateMutation = useSubmitGenerateMutation()
+  const submitWorkshopOpMutation = useSubmitWorkshopOpMutation()
+
+  /** mutation 的异常还原成旧调用点认识的 `{ ok:false, code, message }` 形状。 */
+  function failureOf(error: unknown) {
+    if (error instanceof ApiError) {
+      return { ok: false as const, code: error.code, message: error.message }
+    }
+    return {
+      ok: false as const,
+      code: 'network',
+      message: error instanceof Error ? error.message : '',
+    }
+  }
 
   function openMesh3dCreation(entry: any = null) {
     const candidate =
@@ -304,8 +321,9 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
           return { ok: false, code: 'auto_cutout_failed', message: t('studio.mesh3d.autoCutoutFailed') }
         }
       }
-      const result: any = await alive(
-        submitGenerate({
+      let data
+      try {
+        data = await submitGenerateMutation.mutateAsync({
           tool: MESH3D.op,
           provider: creationProvider,
           reference: preparedB64
@@ -319,14 +337,15 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
             ...(Number.isInteger(Number(seed)) && Number(seed) >= 0 ? { seed: Number(seed) } : {}),
             ...(Number.isFinite(Number(resolution)) ? { resolution: Number(resolution) } : {}),
           },
-        }),
-      )
-      if (!result?.ok) return result
-      trackQueueJob(result.data.id)
+        })
+      } catch (error) {
+        return failureOf(error)
+      }
+      trackQueueJob(data.id)
       mesh3dSourceRef.current = sourcePath
-      setMesh3dJobId(result.data.id)
+      setMesh3dJobId(data.id)
       host.refresh()
-      return { ok: true, jobId: result.data.id }
+      return { ok: true, jobId: data.id }
     } finally {
       workshopLockRef.current = false
       setWorkshopOpBusy(false)
@@ -380,8 +399,9 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
         setMesh3dError(t('studio.mesh3d.paintNoSource'))
         return { ok: false, code: 'invalid_request', message: t('studio.mesh3d.paintNoSource') }
       }
-      const result: any = await alive(
-        submitGenerate({
+      let data
+      try {
+        data = await submitGenerateMutation.mutateAsync({
           tool: MESH3D.paint.op,
           provider: creationProvider,
           reference: source,
@@ -390,16 +410,16 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
             mesh_b64: meshB64,
             seed: Math.floor(Math.random() * MESH3D.seed.max),
           },
-        }),
-      )
-      if (!result?.ok) {
-        setMesh3dError(result?.message || t('studio.mesh3d.paintFailed'))
-        return result
+        })
+      } catch (error) {
+        const failure = failureOf(error)
+        setMesh3dError(failure.message || t('studio.mesh3d.paintFailed'))
+        return failure
       }
-      trackQueueJob(result.data.id)
-      setMesh3dJobId(result.data.id)
+      trackQueueJob(data.id)
+      setMesh3dJobId(data.id)
       host.refresh()
-      return { ok: true, jobId: result.data.id }
+      return { ok: true, jobId: data.id }
     } finally {
       workshopLockRef.current = false
       setWorkshopOpBusy(false)
@@ -428,19 +448,21 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
       if (['local', 'cloud'].includes(payload.execution)) request.execution = payload.execution
       if (typeof payload.model === 'string' && payload.model.trim()) request.model = payload.model.trim()
       if (payload.options && typeof payload.options === 'object') request.options = payload.options
-      const result: any = await alive(submitWorkshopOp(request))
-      if (!result) return { ok: false, status: 0, code: 'disposed', message: '' }
-      if (!result.ok) {
-        ui.fail(result.code, result.message)
+      let result
+      try {
+        result = await submitWorkshopOpMutation.mutateAsync(request)
+      } catch (error) {
+        const failure = failureOf(error)
+        ui.fail(failure.code, failure.message)
         ui.showToast(t('studio.workshop.opFailed'))
-        return result
+        return failure
       }
       setWorkshopJobId(result.jobId)
       trackQueueJob(result.jobId)
       triggerQueueFly(flyOriginRect, { url: workshopEntry?.image?.url || '' })
       ui.showToast(t('studio.workshop.opQueued'))
       host.refresh()
-      return result
+      return { ok: true as const, ...result }
     } finally {
       workshopLockRef.current = false
       setWorkshopOpBusy(false)

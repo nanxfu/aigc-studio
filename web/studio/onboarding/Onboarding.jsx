@@ -1,7 +1,7 @@
 import React from 'react'
 
-import { downloadLocalModel } from '../../api/localModels.js'
 import { VLM_DEFAULT_TIER, vlmTierEntries } from '../../../shared/local-models.js'
+import { useLocalModelMutations } from '../../query/useLocalModelQueries.ts'
 import { normalizeError } from '../../query/errors.ts'
 import {
   useAppSettingsQuery,
@@ -70,6 +70,7 @@ export function Onboarding({
   const saveAppSettingsMutation = useSaveAppSettingsMutation()
   const llmModelsMutation = useLlmModelsMutation()
   const semanticTagsMutation = useControlSemanticTagsMutation()
+  const { download: downloadModel } = useLocalModelMutations()
 
   React.useEffect(() => {
     mounted.current = true
@@ -208,7 +209,7 @@ export function Onboarding({
         void semanticTagsMutation.mutateAsync({ action: 'download' }).catch(() => {})
         // 只预取默认（高精）档的三件套：引擎 + 权重 + mmproj。
         for (const id of vlmTierEntries(VLM_DEFAULT_TIER)?.ids ?? []) {
-          void downloadLocalModel(id).catch(() => {})
+          void downloadModel.mutateAsync(id).catch(() => {})
         }
       }
       onClose?.({ settingsTab })

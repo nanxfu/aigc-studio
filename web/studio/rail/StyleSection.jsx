@@ -22,13 +22,13 @@ import { isLegacyUnverifiedCivitaiCard, isNonLoraAsset } from '../../../shared/l
 import { buildRecipeFromForm } from '../../../shared/lora-recipes.js'
 import { activeQualityModeOf } from '../../../shared/variants.js'
 import {
-  deleteLocalLoraCard,
-  deleteLoraRecipe,
-  importLocalLora,
-  importLocalLoraFromUrl,
-  inspectLoraUrl,
-  saveLoraRecipe,
-} from '../../api/localModels.js'
+  deleteLoraCardById,
+  deleteLoraRecipeAndCards,
+  importLoraFromUrl,
+  importLoraSpec,
+  inspectLoraUrlSpec,
+  saveLoraRecipeAndCards,
+} from '../../query/useLoraLibraryQueries.ts'
 import { useLoraCardsQuery, useLoraRecipesQuery } from '../../query/useLoraLibraryQueries.ts'
 import { studioQueryKeys } from '../../query/keys.ts'
 import { useQueryClient } from '@tanstack/react-query'
@@ -158,9 +158,9 @@ export function StyleSection({
     }
     setRecipeState({ busy: true, message: '' })
     try {
-      const res = await saveLoraRecipe(draft.value)
+      const res = await saveLoraRecipeAndCards(draft.value)
       if (res.ok) {
-        setRecipes(res.recipes)
+        if (res.value) setRecipes(res.value)
         setRecipeName('')
         setRecipeState({ busy: false, message: t('studio.style.recipeSaved') })
       } else {
@@ -175,9 +175,9 @@ export function StyleSection({
     if (!id || recipeState.busy) return
     setRecipeState({ busy: true, message: '' })
     try {
-      const res = await deleteLoraRecipe(id)
+      const res = await deleteLoraRecipeAndCards(id)
       if (res.ok) {
-        setRecipes(res.recipes)
+        if (res.value) setRecipes(res.value)
         setRecipeState({ busy: false, message: '' })
       } else {
         setRecipeState({ busy: false, message: res.message || '' })
@@ -191,7 +191,7 @@ export function StyleSection({
     if (!cardEntry || typeof cardEntry !== 'object') return
     if (isNonLoraAsset(cardEntry)) {
       setCards((current) => current.filter((item) => item.cardId !== cardEntry.cardId))
-      if (cardEntry.cardId) void deleteLocalLoraCard(cardEntry.cardId).catch(() => {})
+      if (cardEntry.cardId) void deleteLoraCardById(cardEntry.cardId).catch(() => {})
       setInspectState({ busy: false, message: t('studio.style.checkpointCardHint') })
       return
     }
@@ -256,8 +256,8 @@ export function StyleSection({
   async function removeCard(cardId) {
     if (!cardId) return
     try {
-      const res = await deleteLocalLoraCard(cardId)
-      if (res.ok) setCards(res.cards)
+      const res = await deleteLoraCardById(cardId)
+      if (res.ok && res.value) setCards(res.value)
     } catch {}
   }
 
@@ -267,7 +267,7 @@ export function StyleSection({
     setDownloadState({ busy: true, message: '' })
     let result
     try {
-      result = await importLocalLoraFromUrl({
+      result = await importLoraFromUrl({
         downloadUrl: styleLora.downloadUrl,
         url: styleLora.url || '',
         family: styleLora.family || styleLora.card?.family || family,
@@ -314,7 +314,7 @@ export function StyleSection({
     setImportState({ busy: true, message: '' })
     let result
     try {
-      result = await importLocalLora({
+      result = await importLoraSpec({
         path,
         family,
         compatibleModes: ['fast', 'quality'],
@@ -363,7 +363,7 @@ export function StyleSection({
     setDownloadState({ busy: false, message: '' })
     let result
     try {
-      result = await inspectLoraUrl({ url: targetUrl, family, saveCard: true })
+    result = await inspectLoraUrlSpec({ url: targetUrl, family, saveCard: true })
     } catch {
       result = { ok: false, message: t('studio.style.inspectFailed') }
     }

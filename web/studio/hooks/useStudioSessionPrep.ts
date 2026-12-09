@@ -5,7 +5,7 @@
 
 import React from 'react'
 
-import { fetchLocalHardware } from '../../api/localModels.ts'
+import { useLocalHardwareQuery } from '../../query/useLocalModelQueries.ts'
 import { variantRequestOf } from '../../logic/preset.js'
 import { runConditionsOf } from '../../logic/runConditions.js'
 
@@ -140,20 +140,12 @@ export function useStudioSessionPrep(deps: UseStudioSessionPrepDeps) {
     return (explicit || configuredProviders).filter((id: string) => ids.includes(id))
   }, [state, configuredProviders])
 
-  const [probedHardware, setProbedHardware] = React.useState<any>(null)
-  const hardwareTriedRef = React.useRef(false)
-  React.useEffect(() => {
-    if (state?.hardware) return
-    if (hardwareTriedRef.current || presets.length === 0) return
-    hardwareTriedRef.current = true
-    void alive(fetchLocalHardware())
-      .then((res: any) => {
-        if (res && res.ok && res.hardware) setProbedHardware(res.hardware)
-      })
-      .catch(() => {})
-  }, [state?.hardware, presets.length])
-
-  const hardware = (state && state.hardware) || probedHardware || null
+  // 只有 /state 还没带 hardware、且确实有可选预设时才探测一次本机硬件；
+  // 结果缓存在 Query 里，工作区切换不会重复打 host。
+  const hardwareQuery = useLocalHardwareQuery({
+    enabled: !state?.hardware && presets.length > 0,
+  })
+  const hardware = (state && state.hardware) || hardwareQuery.data || null
 
   return {
     sessionPreparing,

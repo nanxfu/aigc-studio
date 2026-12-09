@@ -7,7 +7,11 @@
 
 import React from 'react'
 
-import { fetchLocalModels, saveLocalModelsDir } from '../../api/localModels.js'
+import {
+  useLocalModelsDirQuery,
+  useSaveLocalModelsDirMutation,
+} from '../../query/useLocalModelQueries.ts'
+import { normalizeError } from '../../query/errors.ts'
 import { localGpuDiskUsageBytesOf } from '../../../shared/local-gpu-ui.js'
 import { formatText } from '../../logic/format.js'
 import { desktop } from '../../runtime.js'
@@ -25,14 +29,16 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
   const [expanded, setExpanded] = React.useState(false)
   const fieldId = React.useId()
   const inputRef = React.useRef(null)
-  const [data, setData] = React.useState({ dir: '', defaultDir: '', customDir: '', overrideDir: '', models: [] })
   const [draft, setDraft] = React.useState('')
-  const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState('')
-  const [loading, setLoading] = React.useState(true)
   const [saved, setSaved] = React.useState(false)
   const [reloadKey, setReloadKey] = React.useState(0)
   const lockRef = React.useRef(false)
+  const dirQuery = useLocalModelsDirQuery()
+  const saveMutation = useSaveLocalModelsDirMutation()
+  const data = dirQuery.data ?? { dir: '', defaultDir: '', customDir: '', overrideDir: '', models: [] }
+  const loading = dirQuery.isPending
+  const saving = saveMutation.isPending
   const dirty = !loading && !data.overrideDir && draft.trim() !== data.customDir
   const showEditor = summary ? expanded : !collapsible || expanded
   React.useEffect(() => {
@@ -41,28 +47,25 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
   const bridge = desktop()
   const canPickDirectory = Boolean(bridge && typeof bridge.pickDirectory === 'function')
 
-  const apply = React.useCallback((next) => {
-    setData({
-      dir: next.dir || '',
-      defaultDir: next.defaultDir || '',
-      customDir: next.customDir || '',
-      overrideDir: next.overrideDir || '',
-      models: Array.isArray(next.models) ? next.models : [],
-    })
-    setDraft(next.customDir || '')
-  }, [])
+  // 目录来自 Query 缓存；本地只保留用户正在输入的草稿，避免每次轮询把光标位置冲掉。
+  const appliedDirRef = React.useRef('')
+  React.useEffect(() => {
+    if (!dirQuery.data) return
+    const customDir = dirQuery.data.customDir || ''
+    if (appliedDirRef.current === customDir) return
+    appliedDirRef.current = customDir
+    setDraft(customDir)
+  }, [dirQuery.data])
 
   React.useEffect(() => {
-    let alive = true
-    setLoading(true)
-    fetchLocalModels().then((res) => {
-      if (!alive) return
-      setLoading(false)
-      if (res.ok) { apply(res); setError('') }
-      else setError(settingsErrorText(t, res) || t('settings.localModels.dirLoadFailed'))
-    }).catch(() => {})
-    return () => { alive = false }
-  }, [apply, t.lang, reloadKey])
+    if (!dirQuery.isError) return
+    setError(settingsErrorText(t, normalizeError(dirQuery.error)) || t('settings.localModels.dirLoadFailed'))
+  }, [dirQuery.isError, dirQuery.error, t])
+
+  React.useEffect(() => {
+    if (reloadKey === 0) return
+    void dirQuery.refetch()
+  }, [reloadKey, dirQuery])
 
   React.useEffect(() => {
     onStateChange?.({ dirty, busy: saving, canSave: !loading && !data.overrideDir, save: () => save(draft.trim()) })
@@ -71,19 +74,19 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
   async function save(nextDir) {
     if (lockRef.current || loading || data.overrideDir) return false
     lockRef.current = true
-    setSaving(true)
     setError('')
-    const res = await saveLocalModelsDir(nextDir)
-    lockRef.current = false
-    setSaving(false)
-    if (!res.ok) {
-      setError(settingsErrorText(t, res) || t('settings.localModels.dirSaveFailed'))
+    try {
+      const savedDir = await saveMutation.mutateAsync(nextDir)
+      appliedDirRef.current = savedDir
+      onChanged?.({ ok: true, customDir: savedDir })
+      setSaved(true)
+      return true
+    } catch (cause) {
+      setError(settingsErrorText(t, normalizeError(cause)) || t('settings.localModels.dirSaveFailed'))
       return false
+    } finally {
+      lockRef.current = false
     }
-    apply(res)
-    setSaved(true)
-    onChanged?.(res)
-    return true
   }
 
   async function pickDirectory() {
