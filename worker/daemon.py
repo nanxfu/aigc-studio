@@ -2793,8 +2793,9 @@ def execute_job(job: Job) -> None:
         if job.tool == MESH3D_TOOL:
             _release_video_backends_if_loaded()
             # 图生 3D：不加载扩散 pipeline，失败归因沿用 GPU_OP_TOOLS。
+            # 加载耗时由 run_mesh3d_job 在 pop 前自行 record_loaded；这里再按产物提取
+            # 只会读到已被移除的字段并把正确的值覆盖成 0。
             results = run_mesh3d_job(job)
-            JOB_STORE.record_loaded(job, _extract_result_load_seconds(results))
             _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
             results = materialize_results(job, results)
