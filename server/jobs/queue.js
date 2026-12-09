@@ -225,6 +225,7 @@ export class JobQueue extends QueueControls {
       status: job.status,
       stage: job.stage,
       stageCode: this.stageCodeOf(job),
+      remotePhase: job.status === 'running' ? (job.remotePhase ?? null) : null,
       // 请求类型（generate / upscale / outpaint）：客户端幽灵节点与版本树按它决定展示与归组；
       // 缺省 generate，旧任务与旧客户端读不到该字段时行为不变。
       tool: job.tool ?? 'generate',

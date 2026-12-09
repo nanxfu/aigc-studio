@@ -99,6 +99,8 @@ class JobStore:
             if job.steps:
                 progress["step"] = max(0, min(int(job.step), int(job.steps)))
                 progress["steps"] = int(job.steps)
+            if isinstance(job.download, dict):
+                progress["download"] = dict(job.download)
             return {
                 "status": job.status,
                 "phase": job.phase,
@@ -227,12 +229,21 @@ class JobStore:
     def set_phase(self, job: Job, phase: str) -> None:
         with self._lock:
             job.phase = phase
+            if phase != "video:download":
+                job.download = None
+            job.updated_at = self._clock()
+
+    def update_download(self, job: Job, info: dict | None) -> None:
+        """记录远端权重下载实时进度（文件名、字节数、瞬时网速、ETA）。"""
+        with self._lock:
+            job.download = dict(info) if isinstance(info, dict) else None
             job.updated_at = self._clock()
 
     def update_progress(self, job: Job, partial: list[dict]) -> None:
         with self._lock:
             job.results = list(partial)
             job.preview = None
+            job.download = None
             job.updated_at = self._clock()
 
     def update_preview(self, job: Job, preview: dict) -> None:
@@ -256,6 +267,8 @@ class JobStore:
         with self._lock:
             job.steps = total
             job.step = min(current, total) if total else current
+            if current > 0:
+                job.download = None
             job.updated_at = self._clock()
 
     def set_results(self, job: Job, results: list[dict]) -> None:

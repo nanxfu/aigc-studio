@@ -68,6 +68,8 @@ class Job:
     # progress 里出现，不改变 results 结构。
     step: int = 0
     steps: int = 0
+    # 远端权重下载实时进度（文件名 / 已下字节 / 总字节 / 瞬时网速 / ETA）；非下载阶段为 None。
+    download: dict | None = None
     # Only the latest small intermediate thumbnail; never a saved result.
     preview: dict | None = None
     status: str = JOB_STATUS_QUEUED

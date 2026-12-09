@@ -387,17 +387,26 @@ def _try_load_ltx25_fp8_scaled_mm_model(
         return None
 
     converted_weights = _normalize_ltx25_prompt_adaln_keys(convert_ltx2_transformer_to_diffusers(raw_weights))
+    raw_weights.clear()
+    del raw_weights
     converted_scales = _normalize_ltx25_prompt_adaln_keys(convert_ltx2_transformer_to_diffusers(scale_dummies))
+    scale_dummies.clear()
+    del scale_dummies
     scale_by_module = {k[:-7]: v for k, v in converted_scales.items() if k.endswith(".weight")}
+    converted_scales.clear()
+    del converted_scales
 
     config = tr_cls.load_config(diffusers_repo, subfolder="transformer")
     with init_empty_weights():
         model = tr_cls.from_config(config)
 
     valid_keys = {k for k, _ in model.named_parameters()} | {k for k, _ in model.named_buffers()}
-    for param_name, tensor in converted_weights.items():
+    for param_name in list(converted_weights.keys()):
+        tensor = converted_weights.pop(param_name)
         if param_name in valid_keys:
             set_module_tensor_to_device(model, param_name, "cpu", value=tensor, dtype=tensor.dtype)
+    del converted_weights
+    gc.collect()
 
     meta_params = [n for n, p in model.named_parameters() if p.device.type == "meta"]
     meta_buffers = [n for n, b in model.named_buffers() if b.device.type == "meta"]
@@ -411,7 +420,7 @@ def _try_load_ltx25_fp8_scaled_mm_model(
     for mod_name, module in list(model.named_modules()):
         if not isinstance(module, nn.Linear):
             continue
-        scale_w = scale_by_module.get(mod_name)
+        scale_w = scale_by_module.pop(mod_name, None)
         can_scaled_mm = (
             mod_name.startswith("transformer_blocks.")
             and scale_w is not None
@@ -442,6 +451,8 @@ def _try_load_ltx25_fp8_scaled_mm_model(
             else:
                 module.to(compute_dtype)
 
+    scale_by_module.clear()
+    gc.collect()
     if replaced == 0:
         return None
     model.eval()

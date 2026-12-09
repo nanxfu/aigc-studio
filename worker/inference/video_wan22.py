@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import gc
 import hashlib
 import html
@@ -29,6 +30,7 @@ import time
 import urllib.parse
 import urllib.request
 import wave
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -633,6 +635,98 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+_ACTIVE_DOWNLOAD_PROGRESS_CB: contextvars.ContextVar[
+    Callable[[dict[str, Any]], None] | None
+] = contextvars.ContextVar("aigc_video_download_progress_cb", default=None)
+
+_DOWNLOAD_STREAM_BLOCK_BYTES = 256 * 1024
+_DOWNLOAD_SPEED_WINDOW_SEC = 3.0
+_DOWNLOAD_EMIT_INTERVAL_SEC = 0.5
+
+
+def set_download_progress_callback(
+    cb: Callable[[dict[str, Any]], None] | None,
+) -> contextvars.Token:
+    """绑定当前视频任务的权重下载进度回调（供 ``run_video_job`` 使用）。"""
+    return _ACTIVE_DOWNLOAD_PROGRESS_CB.set(cb)
+
+
+def reset_download_progress_callback(token: contextvars.Token) -> None:
+    """恢复进入任务前的下载进度回调上下文。"""
+    _ACTIVE_DOWNLOAD_PROGRESS_CB.reset(token)
+
+
+class _DownloadProgressTracker:
+    """线程安全的权重下载字节计数、3 秒滑动窗口网速与节流上报器。"""
+
+    def __init__(
+        self,
+        *,
+        filename: str,
+        total_bytes: int,
+        initial_bytes: int = 0,
+        resumed: bool = False,
+        cb: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
+        self._filename = filename
+        self._total = max(0, int(total_bytes))
+        self._done = max(0, int(initial_bytes))
+        self._resumed = bool(resumed)
+        self._cb = cb
+        self._lock = threading.Lock()
+        self._samples: deque[tuple[float, int]] = deque()
+        self._last_emit = 0.0
+
+    def _build_payload(self, now: float) -> dict[str, Any]:
+        cutoff = now - _DOWNLOAD_SPEED_WINDOW_SEC
+        while self._samples and self._samples[0][0] < cutoff:
+            self._samples.popleft()
+        window_bytes = sum(delta for _, delta in self._samples)
+        if len(self._samples) >= 2:
+            span = max(0.25, now - self._samples[0][0])
+            speed_bps = window_bytes / span
+        elif self._samples:
+            speed_bps = float(window_bytes) / 0.5
+        else:
+            speed_bps = 0.0
+        done = min(self._done, self._total) if self._total > 0 else self._done
+        percent = int((done * 100) // self._total) if self._total > 0 else None
+        eta_sec = (
+            round(max(0.0, (self._total - done) / speed_bps), 1)
+            if self._total > 0 and speed_bps > 1.0 and done < self._total
+            else None
+        )
+        return {
+            "file": self._filename,
+            "bytes_done": done,
+            "bytes_total": self._total,
+            "speed_bps": round(speed_bps, 1),
+            "eta_sec": eta_sec,
+            "percent": min(100, max(0, percent)) if percent is not None else None,
+            "resumed": self._resumed,
+        }
+
+    def add(self, delta: int, *, force: bool = False) -> None:
+        if self._cb is None:
+            return
+        payload: dict[str, Any] | None = None
+        now = time.monotonic()
+        with self._lock:
+            if delta > 0:
+                self._done += int(delta)
+                self._samples.append((now, int(delta)))
+            elif delta < 0:
+                self._done = max(0, self._done + int(delta))
+            if force or (now - self._last_emit) >= _DOWNLOAD_EMIT_INTERVAL_SEC:
+                self._last_emit = now
+                payload = self._build_payload(now)
+        if payload is not None:
+            try:
+                self._cb(payload)
+            except Exception:
+                pass
+
+
 def download_file_chunked(
     url: str,
     dest: str | Path,
@@ -643,13 +737,16 @@ def download_file_chunked(
     headers: dict[str, str] | None = None,
     timeout: int = 120,
     log: Callable[[str], None] = print,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> Path:
     """8 路 HTTP Range 分片并发下载 + 断点续传 + 可选 SHA-256 校验。
 
     - 若目标文件已存在且（无预期哈希或哈希一致），直接复用；
     - 探测 ``Content-Length`` 与 ``Accept-Ranges: bytes``：支持 Range 且大于单块时拆分为
       ``chunk_bytes``（默认 64 MiB）并发拉取并落盘到 ``.part``，校验通过后原子 rename；
-    - 不支持 Range 或体积较小时优雅回退到单流下载。
+    - 不支持 Range 或体积较小时优雅回退到单流下载；
+    - 下载期间通过 ``progress_cb``（或当前任务绑定的上下文回调）每 0.5 秒上报文件名、
+      已下字节、总字节、实时网速与 ETA。
     """
     target = Path(dest)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -660,6 +757,7 @@ def download_file_chunked(
         log(f"[video:download] 缓存哈希不匹配，重新下载：{target.name}")
         target.unlink(missing_ok=True)
 
+    active_cb = progress_cb if progress_cb is not None else _ACTIVE_DOWNLOAD_PROGRESS_CB.get()
     req_headers = {**_auth_headers_for_url(url), **(headers or {})}
     total_size = 0
     accepts_ranges = False
@@ -702,6 +800,17 @@ def download_file_chunked(
             with part_path.open("wb") as handle:
                 handle.truncate(total_size)
 
+        resumed_bytes = sum(
+            (end - start + 1) for idx, (start, end) in enumerate(ranges) if idx in done_indices
+        )
+        tracker = _DownloadProgressTracker(
+            filename=target.name,
+            total_bytes=total_size,
+            initial_bytes=resumed_bytes,
+            resumed=bool(done_indices),
+            cb=active_cb,
+        )
+
         pending = [(idx, span) for idx, span in enumerate(ranges) if idx not in done_indices]
         write_lock = threading.Lock()
 
@@ -720,21 +829,33 @@ def download_file_chunked(
 
         def _fetch_range(item: tuple[int, tuple[int, int]]) -> None:
             idx, (start, end) = item
+            expected_len = end - start + 1
             range_headers = {**req_headers, "Range": f"bytes={start}-{end}"}
             last_exc: Exception | None = None
             data = b""
             for attempt in range(5):
+                buf = bytearray()
+                attempt_bytes = 0
                 try:
                     req = urllib.request.Request(url, headers=range_headers)
                     with urllib.request.urlopen(req, timeout=timeout) as resp:
-                        data = resp.read()
-                    if len(data) != (end - start + 1):
+                        while True:
+                            piece = resp.read(_DOWNLOAD_STREAM_BLOCK_BYTES)
+                            if not piece:
+                                break
+                            buf.extend(piece)
+                            attempt_bytes += len(piece)
+                            tracker.add(len(piece))
+                    data = bytes(buf)
+                    if len(data) != expected_len:
                         raise LoadError(
                             f"分片下载长度不符：{url} bytes={start}-{end}（实际 {len(data)}）"
                         )
                     last_exc = None
                     break
                 except (urllib.error.URLError, OSError, TimeoutError, LoadError) as exc:
+                    if attempt_bytes > 0:
+                        tracker.add(-attempt_bytes)
                     last_exc = exc
                     if attempt < 4:
                         time.sleep(min(8.0, 1.0 * (2**attempt)))
@@ -753,20 +874,34 @@ def download_file_chunked(
                 f"[video:download] 8 路分片下载 {target.name}（{total_size / (1024**2):.1f} MiB，"
                 f"剩余 {len(pending)}/{len(ranges)} 块 × {workers} 并发）"
             )
+            tracker.add(0, force=True)
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = [pool.submit(_fetch_range, item) for item in pending]
                 for fut in concurrent.futures.as_completed(futures):
                     fut.result()
+            tracker.add(0, force=True)
         state_path.unlink(missing_ok=True)
     else:
         req = urllib.request.Request(url, headers=req_headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp, part_path.open("wb") as out:
+                if total_size <= 0:
+                    raw_len = resp.headers.get("Content-Length")
+                    if raw_len and raw_len.isdigit():
+                        total_size = int(raw_len)
+                tracker = _DownloadProgressTracker(
+                    filename=target.name,
+                    total_bytes=total_size,
+                    cb=active_cb,
+                )
+                tracker.add(0, force=True)
                 while True:
-                    block = resp.read(1024 * 1024)
+                    block = resp.read(_DOWNLOAD_STREAM_BLOCK_BYTES)
                     if not block:
                         break
                     out.write(block)
+                    tracker.add(len(block))
+                tracker.add(0, force=True)
         except Exception:
             part_path.unlink(missing_ok=True)
             raise

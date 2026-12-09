@@ -150,6 +150,7 @@ def run_video_job(
     release_pipeline_fn: Callable[[], None],
     update_job_step_fn: Callable[[Any, int, int], None],
     release_memory_fn: Callable[[], None],
+    update_job_download_fn: Callable[[Any, dict[str, Any] | None], None] | None = None,
     log_fn: Callable[[str], None] = print,
     registry: VideoBackendRegistry | None = None,
     v2a_backend: Any | None = None,
@@ -172,46 +173,75 @@ def run_video_job(
         if total_steps > 0:
             update_job_step_fn(job, int(step), int(total_steps))
 
+    def _download_cb(info: dict[str, Any]) -> None:
+        if hasattr(job_store, "set_phase"):
+            job_store.set_phase(job, "video:download")
+        if callable(update_job_download_fn):
+            update_job_download_fn(job, info)
+        elif hasattr(job_store, "update_download"):
+            job_store.update_download(job, info)
+
     def _cancel_check() -> bool:
         checker = getattr(job_store, "is_cancelled", None)
         if callable(checker):
             return bool(checker(job.job_id))
         return False
 
+    download_token = None
+    reset_download_cb = None
     try:
-        results = backend.generate(
-            job,
-            progress_cb=_progress_cb,
-            cancel_check=_cancel_check,
-            log=log_fn,
+        from worker.inference.video_wan22 import (
+            reset_download_progress_callback,
+            set_download_progress_callback,
         )
-    finally:
-        try:
-            # 连续视频任务保留常驻 CPU RAM 的专家缓存，只释放显存与活动 LoRA hook；
-            # 切回生图 / 3D / 工坊任务时再由 daemon 调用 unload_all() 腾出系统内存。
-            release_vram = getattr(backend, "release_vram", None)
-            if callable(release_vram):
-                release_vram()
-            else:
-                backend.unload()
-        finally:
-            release_memory_fn()
 
-    audio_cfg = video_cfg.get("audio")
-    if isinstance(audio_cfg, dict) and audio_cfg.get("enabled"):
-        from worker.inference.video_audio_v2a import apply_v2a_foley_to_results
+        download_token = set_download_progress_callback(_download_cb)
+        reset_download_cb = reset_download_progress_callback
+    except Exception:
+        download_token = None
 
+    try:
         try:
-            results = apply_v2a_foley_to_results(
-                results,
+            results = backend.generate(
                 job,
                 progress_cb=_progress_cb,
                 cancel_check=_cancel_check,
                 log=log_fn,
-                v2a_backend=v2a_backend,
-                mux_fn=v2a_mux_fn,
             )
         finally:
-            release_memory_fn()
+            try:
+                # 连续视频任务保留常驻 CPU RAM 的专家缓存，只释放显存与活动 LoRA hook；
+                # 切回生图 / 3D / 工坊任务时再由 daemon 调用 unload_all() 腾出系统内存。
+                release_vram = getattr(backend, "release_vram", None)
+                if callable(release_vram):
+                    release_vram()
+                else:
+                    backend.unload()
+            finally:
+                release_memory_fn()
+
+        audio_cfg = video_cfg.get("audio")
+        if isinstance(audio_cfg, dict) and audio_cfg.get("enabled"):
+            from worker.inference.video_audio_v2a import apply_v2a_foley_to_results
+
+            try:
+                results = apply_v2a_foley_to_results(
+                    results,
+                    job,
+                    progress_cb=_progress_cb,
+                    cancel_check=_cancel_check,
+                    log=log_fn,
+                    v2a_backend=v2a_backend,
+                    mux_fn=v2a_mux_fn,
+                )
+            finally:
+                release_memory_fn()
+    finally:
+        if reset_download_cb is not None and download_token is not None:
+            reset_download_cb(download_token)
+        if callable(update_job_download_fn):
+            update_job_download_fn(job, None)
+        elif hasattr(job_store, "update_download"):
+            job_store.update_download(job, None)
 
     return results

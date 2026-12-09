@@ -2382,11 +2382,13 @@ def run_tasks(
 
 
 def _progress_payload(job: Job, done: int) -> dict:
-    """``/job`` 与 SSE 共用的 progress：张数 + 可选的扩散步数（协议 v2）。"""
+    """``/job`` 与 SSE 共用的 progress：张数 + 可选的扩散步数与权重下载进度（协议 v2）。"""
     payload = {"done": done, "total": job.total}
     if job.steps:
         payload["step"] = max(0, min(int(job.step), int(job.steps)))
         payload["steps"] = int(job.steps)
+    if isinstance(job.download, dict):
+        payload["download"] = dict(job.download)
     return payload
 
 
@@ -2441,6 +2443,20 @@ def _update_job_step(job: Job, step: int, steps: int) -> None:
         {
             "id": job.job_id,
             "status": JOB_STATUS_RUNNING,
+            "progress": _progress_payload(job, len(job.results)),
+        },
+    )
+
+
+def _update_job_download(job: Job, info: dict | None) -> None:
+    """远端权重下载进度：写 JobStore 并推送 SSE（调用方已按 500ms 节流）。"""
+    JOB_STORE.update_download(job, info)
+    EVENTS.publish(
+        "job",
+        {
+            "id": job.job_id,
+            "status": JOB_STATUS_RUNNING,
+            "phase": job.phase,
             "progress": _progress_payload(job, len(job.results)),
         },
     )
@@ -2700,6 +2716,7 @@ def run_video_job(job: Job) -> list[dict]:
         job_store=JOB_STORE,
         release_pipeline_fn=release_pipeline,
         update_job_step_fn=_update_job_step,
+        update_job_download_fn=_update_job_download,
         release_memory_fn=release_workshop_memory,
         log_fn=log,
     )
