@@ -21,6 +21,7 @@ import { randomBytes } from 'node:crypto'
 
 import { SALAD, TIMEOUTS } from '../../shared/contract.js'
 import { PRESETS } from '../../shared/models.js'
+import { estimateSaladCandidateForPreset, normalizeSaladSelection } from '../../shared/salad-preflight.js'
 import { variantOf } from '../../shared/variants.js'
 import { httpText } from '../net.js'
 import { requestLogs } from '../remote.js'
@@ -189,7 +190,10 @@ function normalizedGpuClasses(items) {
  * @param {{ tier?: string, requiredVramGb?: number, override?: string }} input
  * @returns {object}
  */
-export function pickSaladGpu(items, { tier = SALAD.defaultTier, requiredVramGb = 12, override = '' } = {}) {
+export function pickSaladGpu(
+  items,
+  { tier = SALAD.defaultTier, requiredVramGb = 12, override = '', preferredIds = [], strict = false } = {},
+) {
   const classes = normalizedGpuClasses(items)
   const required = Math.max(1, finiteOf(requiredVramGb, 12))
   const usable = classes.filter((item) => item.vramGb >= required)
@@ -206,6 +210,19 @@ export function pickSaladGpu(items, { tier = SALAD.defaultTier, requiredVramGb =
       ?? usable.find((item) => item.name.toLowerCase().startsWith(`${wanted} (`))
       ?? usable.find((item) => item.name.toLowerCase().includes(wanted))
     if (exact) return { ...exact, tier, requiredVramGb: required }
+  }
+
+  if (Array.isArray(preferredIds) && preferredIds.length > 0) {
+    for (const id of preferredIds) {
+      const matched = usable.find((item) => item.id === id)
+      if (matched) return { ...matched, tier, requiredVramGb: required }
+    }
+    if (strict) {
+      throw new ProviderError(
+        'gpu_unavailable',
+        `你选定的 Salad 显卡当前不满足 ${required}GB 显存或暂不可用`,
+      )
+    }
   }
 
   const pool = SALAD_GPU_POOLS[saladTierOf(tier)] ?? SALAD_GPU_POOLS[SALAD.defaultTier]
@@ -429,6 +446,17 @@ export function createSaladApi({
       return request({ pathname: `/organizations/${encodeURIComponent(org)}/quotas`, apiKey, signal })
     },
 
+    getGpuAvailability({ org, body, apiKey, signal }) {
+      return request({
+        method: 'POST',
+        pathname: `/organizations/${encodeURIComponent(org)}/availability/sce-gpu-availability`,
+        apiKey,
+        body,
+        signal,
+        retries: 0,
+      })
+    },
+
     listContainers({ org, project, apiKey, signal }) {
       return request({ pathname: projectPath(org, project, '/containers'), apiKey, signal })
     },
@@ -561,6 +589,213 @@ export async function probeSaladAccount({
   }
 }
 
+function normalizeAvailabilityCounts(doc) {
+  const raw = doc && typeof doc === 'object' ? doc : {}
+  return {
+    high: finiteOf(raw.available_gpu_high ?? raw.high, 0),
+    medium: finiteOf(raw.available_gpu_medium ?? raw.medium, 0),
+    low: finiteOf(raw.available_gpu_low ?? raw.low, 0),
+    batch: finiteOf(raw.available_gpu_batch ?? raw.batch ?? raw.lowest, 0),
+  }
+}
+
+/**
+ * 只读算力预览：拉取适配显存的 Salad 卡型、实时在线库存、组织配额，
+ * 并结合实测/估算基准输出开机前预估。不创建容器组。
+ */
+export async function previewSaladGpus({
+  config,
+  presetId = '',
+  variantId = '',
+  tier = '',
+  countryCodes = null,
+  params = {},
+  api = null,
+  ctx = null,
+  signal = null,
+} = {}) {
+  const apiKey = stringOf(config?.apiKey)
+  const org = saladIdOf(config?.org)
+  const activeTier = saladTierOf(tier || config?.tier)
+  const effectiveCountries = Array.isArray(countryCodes)
+    ? countryCodes.map((c) => stringOf(c).toLowerCase()).filter((c) => /^[a-z]{2}$/.test(c))
+    : [...SALAD.countryCodes]
+
+  if (!apiKey) {
+    return {
+      ok: false,
+      tier: activeTier,
+      countryCodes: effectiveCountries,
+      error: { code: 'auth_required', message: '尚未填写 Salad API Key' },
+    }
+  }
+  if (!org) {
+    return {
+      ok: false,
+      tier: activeTier,
+      countryCodes: effectiveCountries,
+      error: { code: 'invalid_request', message: 'Salad 组织（org）不能为空' },
+    }
+  }
+
+  const preset = presetId ? PRESETS.find((item) => item.id === presetId) ?? null : null
+  const requiredVramGb = requiredVramGbOf(presetId, variantId)
+  const resources = saladResourcesFor(presetId, variantId)
+  const client = api ?? createSaladApi({ ctx })
+
+  try {
+    const [gpuDoc, quotaDoc] = await Promise.all([
+      client.listGpuClasses({ org, apiKey, signal }),
+      client.getQuotas({ org, apiKey, signal }).catch(() => null),
+    ])
+
+    const quotaRaw = quotaDoc?.container_groups_quotas ?? {}
+    const replicasUsed = finiteOf(quotaRaw.container_replicas_used, 0)
+    const replicasQuota = finiteOf(quotaRaw.container_replicas_quota, 0)
+    const quotaOk = replicasQuota <= 0 || replicasUsed < replicasQuota
+
+    const allClasses = normalizedGpuClasses(gpuDoc?.items)
+    const usable = allClasses.filter((item) => item.vramGb >= requiredVramGb)
+    const pool = SALAD_GPU_POOLS[activeTier] ?? SALAD_GPU_POOLS[SALAD.defaultTier]
+    const poolRank = new Map(pool.map((name, idx) => [name.toLowerCase(), idx]))
+
+    const ranked = [...usable].sort((a, b) => {
+      const idxA = poolRank.has(a.name.toLowerCase()) ? poolRank.get(a.name.toLowerCase()) : 999
+      const idxB = poolRank.has(b.name.toLowerCase()) ? poolRank.get(b.name.toLowerCase()) : 999
+      if (idxA !== idxB) return idxA - idxB
+      if (a.highDemand !== b.highDemand) return a.highDemand ? 1 : -1
+      const pA = finiteOf(a.prices?.[activeTier], Number.POSITIVE_INFINITY)
+      const pB = finiteOf(b.prices?.[activeTier], Number.POSITIVE_INFINITY)
+      if (pA !== pB) return pA - pB
+      return a.vramGb - b.vramGb
+    })
+
+    const topClasses = ranked.slice(0, 6)
+    const availabilityDocs = await Promise.all(
+      topClasses.map((gpu) =>
+        client
+          .getGpuAvailability({
+            org,
+            apiKey,
+            signal,
+            body: {
+              gpu_classes: [gpu.id],
+              cpu: resources.cpu,
+              memory: resources.memoryMb,
+              storage_amount: resources.storageGb * 1024 ** 3,
+              ...(effectiveCountries.length > 0 ? { country_codes: effectiveCountries } : {}),
+            },
+          })
+          .catch(() => null),
+      ),
+    )
+
+    const candidates = topClasses.map((gpu, idx) => {
+      const avail = availabilityDocs[idx] ? normalizeAvailabilityCounts(availabilityDocs[idx]) : null
+      const hourlyPriceUsd = finiteOf(gpu.prices?.[activeTier], 0)
+      const perf = estimateSaladCandidateForPreset(
+        { gpuName: gpu.name, vramGb: gpu.vramGb, prices: gpu.prices, hourlyPriceUsd },
+        preset,
+        { tier: activeTier, ...params },
+      )
+      return {
+        id: gpu.id,
+        gpuName: gpu.name,
+        vramGb: gpu.vramGb,
+        highDemand: gpu.highDemand,
+        prices: gpu.prices,
+        hourlyPriceUsd,
+        availableNodes: avail ? avail[activeTier] ?? 0 : null,
+        availabilityByTier: avail,
+        perf,
+      }
+    })
+
+    candidates.sort((a, b) => {
+      const aAvail = a.availableNodes === null ? 1 : (a.availableNodes > 0 ? 1 : 0)
+      const bAvail = b.availableNodes === null ? 1 : (b.availableNodes > 0 ? 1 : 0)
+      return bAvail - aAvail
+    })
+
+    const tierSummary = {}
+    for (const tierId of SALAD.tierIds) {
+      let totalNodes = 0
+      let minPrice = Number.POSITIVE_INFINITY
+      let hasAvail = false
+      for (const c of candidates) {
+        if (c.availabilityByTier) {
+          hasAvail = true
+          totalNodes += finiteOf(c.availabilityByTier[tierId], 0)
+        }
+        const p = finiteOf(c.prices?.[tierId], Number.POSITIVE_INFINITY)
+        if (p < minPrice) minPrice = p
+      }
+      tierSummary[tierId] = {
+        availableNodes: hasAvail ? totalNodes : null,
+        minHourlyPrice: Number.isFinite(minPrice) ? minPrice : null,
+      }
+    }
+
+    const activeNodesTotal = tierSummary[activeTier]?.availableNodes
+    let hint = null
+    if (!quotaOk) {
+      hint = {
+        reason: 'quota_full',
+        message: `组织容器副本配额已满（${replicasUsed}/${replicasQuota}），请先清理闲置容器组`,
+      }
+    } else if (candidates.length === 0) {
+      hint = {
+        reason: 'no_vram_match',
+        message: `没有找到满足 ${requiredVramGb}GB 显存的 Salad 卡型`,
+      }
+    } else if (activeNodesTotal === 0) {
+      hint = {
+        reason: 'empty_supply',
+        canRelaxCountries: effectiveCountries.length > 0,
+        suggestedTier:
+          (tierSummary.high?.availableNodes ?? 0) > 0
+            ? 'high'
+            : (tierSummary.medium?.availableNodes ?? 0) > 0
+              ? 'medium'
+              : null,
+        message: '当前档位与地区下暂无在线可用节点，可放宽地区至全球或提高优先级',
+      }
+    }
+
+    return {
+      ok: true,
+      org,
+      tier: activeTier,
+      countryCodes: effectiveCountries,
+      requiredVramGb,
+      resources,
+      workload: {
+        id: preset?.id ?? presetId,
+        mediaType: preset?.mediaType ?? preset?.category ?? 'image',
+      },
+      quota: {
+        replicasUsed,
+        replicasQuota,
+        ok: quotaOk,
+      },
+      tiers: tierSummary,
+      candidates,
+      hint,
+      error: null,
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      tier: activeTier,
+      countryCodes: effectiveCountries,
+      error: {
+        code: error?.code ?? 'remote_error',
+        message: String(error?.message ?? error).slice(0, 600),
+      },
+    }
+  }
+}
+
 function groupNameOf(handle, tracking) {
   return stringOf(handle?.groupName) || stringOf(handle?.workerId) || tracking?.groupName || ''
 }
@@ -568,6 +803,61 @@ function groupNameOf(handle, tracking) {
 function endpointOfState(state) {
   const dns = stringOf(state?.networking?.dns)
   return dns ? `https://${dns}` : ''
+}
+
+/**
+ * 把 Salad 容器轮询状态翻译为前端可消费的结构化进度与人话详情：
+ * 区分「等节点分配 / 已分配并拉取镜像 xx% / 镜像就绪启动容器 / 慢节点换机」。
+ */
+export function saladPollProgressOf({
+  gpuName = 'GPU',
+  instanceState = '',
+  machineId = '',
+  pullProgress = null,
+  reallocations = 0,
+  maxReallocations = SALAD.maxReallocations,
+} = {}) {
+  const gpu = stringOf(gpuName) || 'GPU'
+  if (!machineId) {
+    if (reallocations > 0) {
+      return {
+        detail: `原节点过慢，正在换机重分配 ${gpu}（第 ${reallocations}/${maxReallocations} 次）`,
+        provisionProgress: {
+          stage: 'reallocating',
+          percent: null,
+          attempt: reallocations,
+          maxAttempts: maxReallocations,
+        },
+      }
+    }
+    return {
+      detail: `Salad ${gpu} 容器已提交，正在等待分配节点`,
+      provisionProgress: { stage: 'allocating', percent: null },
+    }
+  }
+  if (instanceState === 'creating' || (instanceState === 'downloading' && pullProgress !== null && pullProgress >= 1)) {
+    return {
+      detail: `Salad ${gpu} 镜像已就绪，正在创建并启动容器`,
+      provisionProgress: { stage: 'creating', percent: null },
+    }
+  }
+  if (instanceState === 'downloading') {
+    if (pullProgress !== null && pullProgress > 0) {
+      const percent = Math.min(99, Math.round(pullProgress * 100))
+      return {
+        detail: `已分配 Salad ${gpu} 节点，正在拉取镜像 ${percent}%`,
+        provisionProgress: { stage: 'pulling', percent },
+      }
+    }
+    return {
+      detail: `已分配 Salad ${gpu} 节点，正在准备拉取镜像`,
+      provisionProgress: { stage: 'pulling', percent: null },
+    }
+  }
+  return {
+    detail: `已分配 Salad ${gpu} 节点，正在启动容器`,
+    provisionProgress: { stage: 'creating', percent: null },
+  }
 }
 
 /**
@@ -710,8 +1000,11 @@ export function createSaladProvider({
       }
     },
 
-    async provision(run, { presetId = '', variantId = '', onProgress = () => {} } = {}) {
+    async provision(run, { presetId = '', variantId = '', saladSelection = null, onProgress = () => {} } = {}) {
       const config = saladConfig()
+      const userSelection = normalizeSaladSelection(saladSelection)
+      const effectiveTier = userSelection?.tier || config.tier
+      const effectiveCountries = userSelection ? userSelection.countryCodes : countryCodes
       const requiredVramGb = requiredVramGbOf(presetId, variantId)
       onProgress({ phase: 'push', detail: '正在查询 Salad 实时显卡与账户配额' })
 
@@ -730,9 +1023,11 @@ export function createSaladProvider({
       }
 
       const gpu = pickSaladGpu(gpuDoc?.items, {
-        tier: config.tier,
+        tier: effectiveTier,
         requiredVramGb,
         override: stringOf(options.gpuOverride ?? process.env.AIGC_STUDIO_SALAD_GPU),
+        preferredIds: userSelection?.gpuClassIds ?? [],
+        strict: userSelection?.strict === true,
       })
       if (run && typeof run.isCurrent === 'function' && !run.isCurrent()) {
         throw new ProviderError('stale', '启动流程已作废')
@@ -765,16 +1060,16 @@ export function createSaladProvider({
         hfToken: options.getHfToken?.() || '',
         groupName,
         gpu,
-        tier: config.tier,
+        tier: effectiveTier,
         workerToken,
         image,
-        countryCodes,
+        countryCodes: effectiveCountries,
         presetId,
         variantId,
       })
       onProgress({
         phase: 'queue',
-        detail: `正在创建 Salad ${gpu.name} 容器（${config.tier} 档）`,
+        detail: `正在创建 Salad ${gpu.name} 容器（${effectiveTier} 档）`,
         persist: true,
       })
 
@@ -823,9 +1118,10 @@ export function createSaladProvider({
         owned: true,
         awaitEndpoint: true,
         image: spec.container.image,
-        tier: config.tier,
+        tier: effectiveTier,
         gpuName: gpu.name,
         vramGb: gpu.vramGb,
+        dphTotal: finiteOf(gpu?.prices?.[effectiveTier], 0),
         memoryMb: spec.container.resources.memory,
         storageGb: spec.container.resources.storage_amount / 1024 ** 3,
       }
@@ -841,7 +1137,7 @@ export function createSaladProvider({
         createdAt: now(),
         reallocations: 0,
         lastState: '',
-        tier: config.tier,
+        tier: effectiveTier,
         gpuName: gpu.name,
       })
       if (endpointUrl) {
@@ -849,7 +1145,8 @@ export function createSaladProvider({
       }
       onProgress({
         phase: 'queue',
-        detail: `Salad 容器已提交（${gpu.name} · ${config.tier}），等待镜像与节点就绪`,
+        detail: `Salad ${gpu.name} 容器已提交（${effectiveTier} 档），正在等待分配节点`,
+        provisionProgress: { stage: 'allocating', percent: null },
         persist: true,
       })
       log?.info?.(
@@ -1018,7 +1315,14 @@ export function createSaladProvider({
           return { endpointUrl }
         }
       }
-      return null
+      return saladPollProgressOf({
+        gpuName: item.gpuName || handle.gpuName || 'GPU',
+        instanceState,
+        machineId: item.machineId,
+        pullProgress: item.pullProgress,
+        reallocations: item.reallocations,
+        maxReallocations,
+      })
     },
 
     /** ready 后心跳丢失时查容器组；容器仍 running 就留给健康轮询继续重试。 */

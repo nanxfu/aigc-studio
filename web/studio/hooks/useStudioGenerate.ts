@@ -21,6 +21,7 @@ import {
 } from '../../logic/generate.js'
 import { providerNameKeyOf } from '../../logic/preset.js'
 import { referencePathsOf } from '../../logic/reference.js'
+import { readSaladSkipPreflight } from '../SaladPreflightModal.jsx'
 import { readVastSkipPreflight } from '../VastPreflightModal.jsx'
 import type { DomRectLike } from './useStudioFlyEffects.ts'
 
@@ -66,6 +67,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
   const [sending, setSending] = React.useState(false)
   const [gatedPresetId, setGatedPresetId] = React.useState('')
   const [vastPreflight, setVastPreflight] = React.useState<any>(null)
+  const [saladPreflight, setSaladPreflight] = React.useState<any>(null)
   const generateLockRef = React.useRef(false)
   const pendingRef = React.useRef<any>(null)
 
@@ -226,6 +228,27 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       })
       return false
     }
+    const sessionActiveOnSalad = Boolean(
+      activeSession &&
+      activeSession.provider === 'salad' &&
+      ['provisioning', 'connecting', 'warming', 'ready'].includes(activeSession.state),
+    )
+    if (
+      requestProvider === 'salad' &&
+      !sessionActiveOnSalad &&
+      options.skipSaladPreflight !== true &&
+      options.source !== 'assistant' &&
+      !options.saladSelection &&
+      !readSaladSkipPreflight()
+    ) {
+      setSaladPreflight({
+        preset: requestPreset,
+        body,
+        overrides,
+        options,
+      })
+      return false
+    }
     const showPolicyNotice = () => {
       if (capability.notice) ui.showToast(formatText(t(capability.notice.key), capability.notice.params))
     }
@@ -239,6 +262,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       ...body,
       clientRequestId,
       ...(options.vastSelection ? { vastSelection: options.vastSelection } : {}),
+      ...(options.saladSelection ? { saladSelection: options.saladSelection } : {}),
     }
     pendingRef.current = body
     ui.setError(null)
@@ -360,14 +384,32 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
     })
   }
 
+  function cancelSaladPreflight() {
+    setSaladPreflight(null)
+  }
+
+  function confirmSaladPreflight(saladSelection: any) {
+    const pending = saladPreflight
+    setSaladPreflight(null)
+    if (!pending) return false
+    return generate(pending.overrides, {
+      ...(pending.options || {}),
+      skipSaladPreflight: true,
+      saladSelection,
+    })
+  }
+
   return {
     sending,
     gatedPresetId,
     vastPreflight,
+    saladPreflight,
     showRunBlock,
     generate,
     confirmVastPreflight,
     cancelVastPreflight,
+    confirmSaladPreflight,
+    cancelSaladPreflight,
     reroll,
     retryFocusedJob,
     resetToSafe,

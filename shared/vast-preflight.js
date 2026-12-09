@@ -34,6 +34,7 @@ export const VAST_GPU_SPEED_TABLE = Object.freeze([
   Object.freeze({ id: 'l4', label: 'L4', speedVsT4: 1.9, keywords: ['tesla l4', 'nvidia l4', ' l4'] }),
   Object.freeze({ id: 'rtx-4060-ti', label: 'RTX 4060 Ti', speedVsT4: 1.85, keywords: ['4060 ti'] }),
   Object.freeze({ id: 'rtx-3080', label: 'RTX 3080', speedVsT4: 1.8, keywords: ['3080'] }),
+  Object.freeze({ id: 'quadro-rtx-titan', label: 'Quadro RTX / TITAN', speedVsT4: 1.75, keywords: ['quadro rtx', 'titan rtx', 'titan'] }),
   Object.freeze({ id: 't4', label: 'Tesla T4', speedVsT4: 1.0, keywords: ['tesla t4', ' t4'] }),
 ])
 

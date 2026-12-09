@@ -356,6 +356,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/llm/models` | 获取 Provider 的模型列表（Host 代理 `/models`，失败降级 `pi-ai` 内置目录） |
 | POST | `/api/worker/probe` | 探测私有 Worker（入参 `{ endpointUrl?, token? }`；返回脱敏 phase / protocolVersion / hardware / error，不落 Token） |
 | POST | `/api/salad/probe` | 只读探测 SaladCloud 账号（`apiKey / org / project`，返回配额与资源计数，不创建容器） |
+| POST | `/api/salad/preview` | 只读预览 SaladCloud 实时卡型、在线节点数、组织配额与基准耗时/成本预估，不创建容器 |
 | POST | `/api/vast/preview` | 只读预览 Vast.ai 主机选择器（`preference / maxHourlyBudget / sessionMode / presetId`，返回 Top-K 候选与空池预算提示，不创建实例） |
 | GET | `/api/local-gpu/config` | 读取本机 GPU 配置（`local-gpu.json` + 环境变量合并后的脱敏视图与校验结果） |
 | POST | `/api/local-gpu/config` | 保存本机 GPU 配置到应用数据目录 `local-gpu.json`（`serverPath` / `modelPath` / `vaePath` / `paramsBackend` / `models` 等） |

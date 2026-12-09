@@ -39,6 +39,7 @@ import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { familiesCompatible } from '../../shared/lora-card.js'
 import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
 import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
+import { normalizeSaladSelection } from '../../shared/salad-preflight.js'
 import { normalizeVastOfferSelection } from '../../shared/vast-preflight.js'
 import { workshopCloudProvider, workshopComputeProfileOf } from '../../shared/workshop-compute.js'
 import { generateCloudImage } from '../image-api.js'
@@ -647,9 +648,12 @@ function buildBaseJob(queue, request, jobSource, fields) {
     error: null,
     source: jobSource,
     autoStart: request.autoStart !== false,
-    wakeIfStopped: request.wakeIfStopped === true || Boolean(normalizeVastOfferSelection(request.vastSelection)),
+    wakeIfStopped: request.wakeIfStopped === true
+      || Boolean(normalizeVastOfferSelection(request.vastSelection))
+      || Boolean(normalizeSaladSelection(request.saladSelection)),
     submittedAtMs: Date.now(),
     vastSelection: normalizeVastOfferSelection(request.vastSelection),
+    saladSelection: normalizeSaladSelection(request.saladSelection),
     ...fields,
   }
 }

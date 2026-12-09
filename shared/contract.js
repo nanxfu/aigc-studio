@@ -197,6 +197,9 @@ export const ROUTES = {
   // SaladCloud 连接探测（M3.6）：用未保存的 API Key / org / project 只读校验账号与配额，
   // 不创建容器组；响应只含组织、项目、配额与容器名，不回 Key。
   saladProbe: { method: 'POST', path: '/api/salad/probe' },
+  // SaladCloud 卡型与实时库存预览（只读）：拉取显卡目录、各档单价、实时在线节点数与配额，
+  // 结合实测基准给出耗时/单条成本/抢占风险预估，不创建容器组、不回 Key。
+  saladPreview: { method: 'POST', path: '/api/salad/preview' },
   // Vast.ai 主机选择器实时预览（只读）：入参偏好/预算/使用时长/模型，
   // 返回 Top-K 候选与空池反推预算，不创建实例、不回 Key。
   vastPreview: { method: 'POST', path: '/api/vast/preview' },

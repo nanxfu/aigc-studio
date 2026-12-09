@@ -10,7 +10,7 @@
 
 import { ROUTES, SALAD, TIMEOUTS } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
-import { saladIdOf, probeSaladAccount } from '../providers/salad.js'
+import { previewSaladGpus, probeSaladAccount, saladIdOf } from '../providers/salad.js'
 
 /**
  * @param {{ appConfig?: object, ctx?: object, log?: object }} deps
@@ -56,6 +56,56 @@ export function createSaladRoutes({ appConfig = null, ctx = null, log = null } =
             `ok=${probe.ok} code=${probe.error?.code ?? 'none'}`,
         )
         sendJson(res, 200, { ok: probe.ok, probe })
+      },
+    },
+    {
+      name: 'salad-preview',
+      path: ROUTES.saladPreview.path,
+      method: ROUTES.saladPreview.method,
+      async handler(req, res) {
+        let body
+        try {
+          body = await readJsonBody(req, { maxBytes: TIMEOUTS.bodyMaxBytes, strictObject: true })
+        } catch (error) {
+          log?.warn?.('Salad 预览请求体不是合法 JSON', error?.message ?? error)
+          return sendError(res, 400, 'invalid_request', '请求体必须是合法 JSON 对象')
+        }
+
+        const stored = appConfig?.getSaladConfig?.() ?? {
+          org: '',
+          project: SALAD.defaultProject,
+          tier: SALAD.defaultTier,
+          apiKey: '',
+        }
+        const org = saladIdOf(body.org) || saladIdOf(stored.org)
+        let apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
+        if (!apiKey && org && org === saladIdOf(stored.org)) {
+          apiKey = typeof stored.apiKey === 'string' ? stored.apiKey : ''
+        }
+
+        const preview = await previewSaladGpus({
+          config: {
+            apiKey,
+            org,
+            tier: typeof body.tier === 'string' ? body.tier.trim() : stored.tier,
+          },
+          presetId: typeof body.presetId === 'string' ? body.presetId.trim() : '',
+          variantId: typeof body.variantId === 'string' ? body.variantId.trim() : '',
+          tier: typeof body.tier === 'string' ? body.tier.trim() : '',
+          countryCodes: Array.isArray(body.countryCodes) ? body.countryCodes : null,
+          params: {
+            durationSec: body.durationSec,
+            resolution: body.resolution,
+            count: body.count,
+          },
+          ctx,
+        })
+        log?.info?.(
+          `salad_preview org=${org || 'none'} tier=${preview.tier ?? 'none'} ` +
+            `ok=${preview.ok} candidates=${preview.candidates?.length ?? 0} ` +
+            `code=${preview.error?.code ?? preview.hint?.reason ?? 'none'}`,
+        )
+        sendJson(res, 200, { ok: preview.ok, preview })
       },
     },
   ]

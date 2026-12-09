@@ -637,6 +637,8 @@ export function useStudio(props?: Record<string, any>) {
     setWorkshopFocus: workshop.setWorkshopFocus,
     confirmVastPreflight: gen.confirmVastPreflight,
     cancelVastPreflight: gen.cancelVastPreflight,
+    confirmSaladPreflight: gen.confirmSaladPreflight,
+    cancelSaladPreflight: gen.cancelSaladPreflight,
   }
 
   const callAction = React.useCallback((name: string, args: any[]) => {
@@ -705,11 +707,15 @@ export function useStudio(props?: Record<string, any>) {
       vastPreflight: gen.vastPreflight,
       confirmVastPreflight: fn('confirmVastPreflight'),
       cancelVastPreflight: fn('cancelVastPreflight'),
+      saladPreflight: gen.saladPreflight,
+      confirmSaladPreflight: fn('confirmSaladPreflight'),
+      cancelSaladPreflight: fn('cancelSaladPreflight'),
     }
   }, [
     callAction,
     gen.sending,
     gen.vastPreflight,
+    gen.saladPreflight,
     referenceSlot.busy,
     fly.referenceFly,
     fly.clearReferenceFly,

@@ -29,6 +29,7 @@ import { Stage } from './Stage.jsx'
 import { StudioProvider } from './StudioContext.tsx'
 import { Toast } from './Toast.jsx'
 import { TopBar } from './TopBar.jsx'
+import { SaladPreflightModal } from './SaladPreflightModal.jsx'
 import { VastPreflightModal } from './VastPreflightModal.jsx'
 import { canAnimatePresence, usePresence } from './hooks/usePresence.js'
 import { useStudioLogs } from './hooks/useStudioLogs.js'
@@ -140,7 +141,7 @@ function StudioView(props: StudioProps) {
 
   useStudioShortcuts({
     enabled: !onboardingOpen,
-    modalOpen: Boolean(commandOpen || ui.settingsOpen || ui.logsOpen || ui.promptCompareOpen || ui.zoom || actions?.vastPreflight),
+    modalOpen: Boolean(commandOpen || ui.settingsOpen || ui.logsOpen || ui.promptCompareOpen || ui.zoom || actions?.vastPreflight || actions?.saladPreflight),
     onToggleCommandPalette: () => setCommandOpen((prev) => !prev),
     onToggleGallery: () => ui.setView(ui.view === 'gallery' ? 'studio' : 'gallery'),
     onNewDraft: startNewCreation,
@@ -358,6 +359,15 @@ function StudioView(props: StudioProps) {
           vastConfig={compute?.vast || null}
           onConfirm={actions.confirmVastPreflight}
           onCancel={actions.cancelVastPreflight}
+        />
+
+        <SaladPreflightModal
+          t={t}
+          open={Boolean(actions?.saladPreflight)}
+          request={actions?.saladPreflight ?? null}
+          saladConfig={compute?.salad || null}
+          onConfirm={actions.confirmSaladPreflight}
+          onCancel={actions.cancelSaladPreflight}
         />
 
         <ReferenceFlyOverlay

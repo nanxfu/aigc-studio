@@ -189,3 +189,23 @@ export function previewVastHosts(input: Record<string, unknown> = {}) {
   }
   return request(path, { method: 'POST', body: JSON.stringify(body) })
 }
+
+export function previewSaladGpus(input: Record<string, unknown> = {}) {
+  const path = optionalRoutePath('saladPreview')
+  if (!path) return missingRoute('saladPreview')
+  const body: Record<string, unknown> = {}
+  const strings = ['apiKey', 'org', 'presetId', 'variantId', 'tier', 'resolution']
+  for (const field of strings) {
+    const val = input[field]
+    if (typeof val === 'string' && val.trim()) body[field] = val.trim()
+  }
+  if (Array.isArray(input.countryCodes)) {
+    body.countryCodes = input.countryCodes
+  }
+  const numbers = ['durationSec', 'count']
+  for (const field of numbers) {
+    const value = Number(input[field])
+    if (Number.isFinite(value)) body[field] = value
+  }
+  return request(path, { method: 'POST', body: JSON.stringify(body) })
+}

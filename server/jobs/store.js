@@ -10,7 +10,7 @@ const JOB_FIELDS = ['id', 'status', 'stage', 'tool', 'mediaType', 'presetId', 'p
   'workshopSteps', 'workshopOptions', 'mesh3d', 'createdAt', 'startedAt', 'finishedAt', 'seconds',
   'output', 'error', 'priority', 'retryOf', 'attempt', 'maxAttempts', 'groupId', 'groupLabel',
   'dependsOn', 'inputBinding', 'upstreamError', 'requestSnapshot', 'retryKept',
-  'mesh3dModel', 'mesh3dTargetFaces', 'mesh3dTexture', 'vastSelection']
+  'mesh3dModel', 'mesh3dTargetFaces', 'mesh3dTexture', 'vastSelection', 'saladSelection']
 
 const BLOB_KEYS = new Set(['imageB64', 'maskB64', 'image', 'mask', 'image_b64'])
 const RAW_B64_KEYS = new Set(['imageB64', 'maskB64', 'image_b64'])

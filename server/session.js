@@ -392,6 +392,9 @@ export class SessionManager {
     if (nextState === 'provisioning' && !this.session.provisionStartedAt) {
       this.session.provisionStartedAt = Date.now()
     }
+    if (nextState !== 'provisioning') {
+      this.session.provisionProgress = null
+    }
     this.session.state = nextState
     if (phase !== undefined) this.session.phase = phase ?? null
     const toPhase = this.session.phase ?? null
@@ -674,6 +677,7 @@ export class SessionManager {
       runtimePlan,
       runtimePlanBinding,
       vastSelection = null,
+      saladSelection = null,
     } = {},
   ) {
     // 设置里换了算力来源时，下一次启动必须换到新来源：活跃会话仍属于旧来源，
@@ -758,6 +762,7 @@ export class SessionManager {
         variantId: resolvedVariantId,
         runtimePlanBinding: binding,
         vastSelection,
+        saladSelection,
       })
     })().finally(() => {
       if (this.startingEpoch === epoch) {
@@ -972,7 +977,7 @@ export class SessionManager {
   async provision(
     presetId,
     epoch,
-    { forceNew = false, provider, variantId, runtimePlanBinding = null, vastSelection = null } = {},
+    { forceNew = false, provider, variantId, runtimePlanBinding = null, vastSelection = null, saladSelection = null } = {},
   ) {
     try {
       // 启动前先读最新设置：工作台切换算力来源后（哪怕上一轮停在 error 态，不走 abandonActiveSession），
@@ -1075,6 +1080,7 @@ export class SessionManager {
           variantId,
           runtimePlanBinding,
           vastSelection,
+          saladSelection,
           onProgress: (event) => this.applyProvisionProgress(event),
         })
         const handle = provisioned?.handle ?? provisioned
@@ -1266,6 +1272,9 @@ export class SessionManager {
     if (event.kernelStatus) this.session.kernelStatus = event.kernelStatus
     if (event.phase) this.transition('provisioning', { phase: event.phase })
     if (event.detail) this.session.detail = event.detail
+    if (event.provisionProgress !== undefined) {
+      this.session.provisionProgress = event.provisionProgress ? { ...event.provisionProgress } : null
+    }
     if (event.persist) this.persistSession({ force: true })
   }
 
@@ -1319,9 +1328,17 @@ export class SessionManager {
     return Promise.resolve(this.provider.pollEndpoint(this, this.handle))
       .then((found) => {
         if (!found?.endpointUrl) {
+          const patch = {}
           if (found?.detail && typeof found.detail === 'string' && found.detail !== this.session.detail) {
-            this.applyProvisionProgress({ detail: found.detail })
+            patch.detail = found.detail
           }
+          if (
+            found?.provisionProgress !== undefined &&
+            JSON.stringify(found.provisionProgress) !== JSON.stringify(this.session.provisionProgress)
+          ) {
+            patch.provisionProgress = found.provisionProgress
+          }
+          if (Object.keys(patch).length > 0) this.applyProvisionProgress(patch)
           return found
         }
         if (this.session.endpointUrl) return found
