@@ -22,12 +22,14 @@ export interface WorkPickerImage {
   mediaType?: string
   width?: number
   height?: number
+  duration?: number
 }
 
 export interface WorkPickerItem {
   prompt?: string
   presetId?: string
   createdAt?: string | number
+  tool?: string
 }
 
 export interface WorkPickerEntry {
@@ -54,18 +56,27 @@ export interface WorkPickerModalProps {
   mode?: 'single' | 'multiple'
   maxSelect?: number
   selectedPaths?: string[]
+  /** `image`（默认）只看图像作品；`video` 只看视频镜头。 */
+  mediaFilter?: 'image' | 'video'
+  /** 拼接选片时排除已由 FFmpeg 产出的 `concat` 汇总视频。 */
+  excludeConcat?: boolean
   title?: string
   confirmLabel?: string
   onSelect: (entries: WorkPickerEntry[]) => void
   returnFocusRef?: React.RefObject<HTMLElement | null>
 }
 
-function isSelectableImageEntry(entry: unknown): entry is WorkPickerEntry {
+function isSelectableEntry(entry: unknown, mediaFilter: 'image' | 'video', excludeConcat: boolean) {
   if (!entry || typeof entry !== 'object') return false
-  const image = (entry as WorkPickerEntry).image
+  const candidate = entry as WorkPickerEntry
+  const image = candidate.image
   if (!image || typeof image.path !== 'string' || !image.path) return false
-  if (image.mediaType === 'video' || image.mediaType === 'mesh3d') return false
-  return true
+  if (mediaFilter === 'video') {
+    if (image.mediaType !== 'video') return false
+    if (excludeConcat && candidate.item?.tool === 'concat') return false
+    return true
+  }
+  return image.mediaType !== 'video' && image.mediaType !== 'mesh3d'
 }
 
 function workLabelOf(entry: WorkPickerEntry): string {
@@ -91,6 +102,12 @@ function dimensionsTextOf(image: WorkPickerImage): string {
   return `${Math.round(w)}×${Math.round(h)}`
 }
 
+function secondsTextOf(image: WorkPickerImage): string {
+  const seconds = Number(image.duration)
+  if (!Number.isFinite(seconds) || seconds <= 0) return ''
+  return `${Math.round(seconds * 10) / 10}s`
+}
+
 export function WorkPickerModal({
   t,
   open,
@@ -104,6 +121,8 @@ export function WorkPickerModal({
   mode = 'multiple',
   maxSelect = 1,
   selectedPaths = [],
+  mediaFilter = 'image',
+  excludeConcat = false,
   title,
   confirmLabel,
   onSelect,
@@ -146,8 +165,11 @@ export function WorkPickerModal({
   )
 
   const validWorks = React.useMemo(
-    () => (Array.isArray(works) ? works.filter(isSelectableImageEntry) : []),
-    [works],
+    () =>
+      Array.isArray(works)
+        ? works.filter((entry) => isSelectableEntry(entry, mediaFilter, excludeConcat))
+        : [],
+    [works, mediaFilter, excludeConcat],
   )
 
   const workByPath = React.useMemo(() => {
@@ -233,8 +255,12 @@ export function WorkPickerModal({
   }
 
   const resolvedTitle = title || t('studio.workPicker.title')
+  const isVideoFilter = mediaFilter === 'video'
   const countText = isSingle
-    ? formatText(t('studio.workPicker.countAvailable'), { count: filteredWorks.length })
+    ? formatText(
+        t(isVideoFilter ? 'studio.workPicker.countClips' : 'studio.workPicker.countAvailable'),
+        { count: filteredWorks.length },
+      )
     : formatText(t('studio.workPicker.selectedSummary'), {
         selected: draftPaths.length,
         max: cap,
@@ -369,6 +395,8 @@ export function WorkPickerModal({
                   const path = entry.image.path
                   const label = workLabelOf(entry)
                   const dims = dimensionsTextOf(entry.image)
+                  const seconds = secondsTextOf(entry.image)
+                  const isVideo = entry.image.mediaType === 'video'
                   const isExisting = existingSet.has(path)
                   const orderIndex = draftPaths.indexOf(path)
                   const isPicked = orderIndex >= 0
@@ -387,7 +415,24 @@ export function WorkPickerModal({
                       onDoubleClick={() => handleCardDoubleClick(entry)}
                     >
                       <span className="ofs-work-picker-thumb">
-                        <img src={entry.image.url} alt={label} loading="lazy" draggable={false} />
+                        {isVideo ? (
+                          <video
+                            src={`${entry.image.url}#t=0.1`}
+                            muted
+                            preload="metadata"
+                            playsInline
+                            className="ofs-work-picker-video"
+                            aria-label={label}
+                          />
+                        ) : (
+                          <img src={entry.image.url} alt={label} loading="lazy" draggable={false} />
+                        )}
+                        {isVideo ? (
+                          <span className="ofs-work-picker-clip" aria-hidden="true">
+                            <Icon name="film" size={11} />
+                            {seconds ? <span>{seconds}</span> : null}
+                          </span>
+                        ) : null}
                         {isFav ? (
                           <span className="ofs-work-picker-fav" aria-hidden="true">
                             <Icon name="starFilled" size={11} />
@@ -409,7 +454,12 @@ export function WorkPickerModal({
                       </span>
                       <span className="ofs-work-picker-meta">
                         <span className="ofs-work-picker-name">{label}</span>
-                        {dims ? <span className="ofs-work-picker-dims">{dims}</span> : null}
+                        {dims ? (
+                          <span className="ofs-work-picker-dims">
+                            {dims}
+                            {isVideo && seconds ? ` · ${seconds}` : ''}
+                          </span>
+                        ) : null}
                       </span>
                     </button>
                   )
@@ -439,12 +489,16 @@ export function WorkPickerModal({
               <p className="ofs-work-picker-empty-title">
                 {hasActiveFilter
                   ? t('studio.workPicker.noMatchTitle')
-                  : t('studio.workPicker.emptyTitle')}
+                  : isVideoFilter
+                    ? t('studio.workPicker.emptyVideoTitle')
+                    : t('studio.workPicker.emptyTitle')}
               </p>
               <p className="ofs-work-picker-empty-hint">
                 {hasActiveFilter
                   ? t('studio.workPicker.noMatchHint')
-                  : t('studio.workPicker.emptyHint')}
+                  : isVideoFilter
+                    ? t('studio.workPicker.emptyVideoHint')
+                    : t('studio.workPicker.emptyHint')}
               </p>
               {hasActiveFilter ? (
                 <button

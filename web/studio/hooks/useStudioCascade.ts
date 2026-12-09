@@ -62,6 +62,8 @@ export function applyWorkspaceChangedCascade(
     form: Pick<CascadeDeps['form'], 'rebaseWorkspace'>
     chat: CascadeDeps['chat']
     onResetWorkspaceExtras: CascadeDeps['onResetWorkspaceExtras']
+    /** 接力工作台整条链都按旧工作区路径索引，换根必须清空。 */
+    shotStrip?: { closeAndClear: () => void }
   },
   event: { previous?: string; current?: string } | null | undefined,
 ): void {
@@ -70,5 +72,6 @@ export function applyWorkspaceChangedCascade(
   deps.imageTool.resetWorkspace()
   deps.form.rebaseWorkspace()
   deps.chat.rebaseWorkspace({ previous: event?.previous, current: event?.current })
+  deps.shotStrip?.closeAndClear()
   deps.ui.setQueueOpen(false)
 }

@@ -66,8 +66,35 @@ const SAMPLE_WORKS = [
       url: '/api/file?path=outputs%2F2026%2Fclip.mp4',
       name: 'clip.mp4',
       mediaType: 'video',
+      width: 1280,
+      height: 720,
+      duration: 5.4,
     },
     item: { prompt: 'video clip should be filtered out' },
+  },
+  {
+    image: {
+      path: 'outputs/2026/reel.mp4',
+      url: '/api/file?path=outputs%2F2026%2Freel.mp4',
+      name: 'reel.mp4',
+      mediaType: 'video',
+      width: 720,
+      height: 1280,
+      duration: 8,
+    },
+    item: { prompt: 'second video reel' },
+  },
+  {
+    image: {
+      path: 'outputs/2026/merged.mp4',
+      url: '/api/file?path=outputs%2F2026%2Fmerged.mp4',
+      name: 'merged.mp4',
+      mediaType: 'video',
+      width: 1280,
+      height: 720,
+      duration: 13,
+    },
+    item: { prompt: 'concat summary should be excludable', tool: 'concat' },
   },
   {
     image: {
@@ -200,6 +227,106 @@ describe('WorkPickerModal', () => {
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect.mock.calls[0][0][0].image.path).toBe('outputs/2026/b.png')
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('mediaFilter="video" lists only video clips and renders <video> thumbnails with duration', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+
+    const { container } = render(
+      <div className="ofs-root">
+        <WorkPickerModal
+          t={t}
+          open
+          onClose={vi.fn()}
+          works={SAMPLE_WORKS}
+          mode="multiple"
+          maxSelect={12}
+          mediaFilter="video"
+          onSelect={onSelect}
+        />
+      </div>,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    // 图像与 3D 资产被过滤掉，只保留三段视频（含 concat 汇总产物）。
+    expect(within(dialog).queryByTitle('cyberpunk neon alley at night')).toBeNull()
+    expect(within(dialog).queryByTitle('3d mesh should be filtered out')).toBeNull()
+    expect(within(dialog).getByTitle('video clip should be filtered out')).toBeTruthy()
+    expect(within(dialog).getByTitle('second video reel')).toBeTruthy()
+    expect(within(dialog).getByTitle('concat summary should be excludable')).toBeTruthy()
+
+    const clipCard = within(dialog).getByTitle('video clip should be filtered out')
+    const thumb = clipCard.querySelector('video')
+    expect(thumb).not.toBeNull()
+    expect(thumb?.getAttribute('src')).toBe('/api/file?path=outputs%2F2026%2Fclip.mp4#t=0.1')
+    expect((thumb as HTMLVideoElement | null)?.muted).toBe(true)
+    expect(thumb?.getAttribute('preload')).toBe('metadata')
+    // 时长 / 分辨率角标
+    expect(clipCard.querySelector('.ofs-work-picker-clip')?.textContent).toContain('5.4s')
+    expect(clipCard.querySelector('.ofs-work-picker-dims')?.textContent).toContain('1280×720')
+
+    await user.click(clipCard)
+    await user.click(within(dialog).getByTitle('second video reel'))
+    await user.click(within(dialog).getByRole('button', { name: '加入所选（2）' }))
+
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0][0].map((e: { image: { path: string } }) => e.image.path)).toEqual([
+      'outputs/2026/clip.mp4',
+      'outputs/2026/reel.mp4',
+    ])
+    expect(container.querySelector('.ofs-work-picker-video')).not.toBeNull()
+  })
+
+  it('excludeConcat drops FFmpeg concat summaries and keeps existing paths disabled', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+
+    render(
+      <div className="ofs-root">
+        <WorkPickerModal
+          t={t}
+          open
+          onClose={vi.fn()}
+          works={SAMPLE_WORKS}
+          mode="multiple"
+          maxSelect={12}
+          mediaFilter="video"
+          excludeConcat
+          selectedPaths={['outputs/2026/clip.mp4']}
+          onSelect={onSelect}
+        />
+      </div>,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).queryByTitle('concat summary should be excludable')).toBeNull()
+    expect(within(dialog).getByTitle('video clip should be filtered out')).toBeDisabled()
+
+    await user.click(within(dialog).getByTitle('second video reel'))
+    await user.click(within(dialog).getByRole('button', { name: '加入所选（1）' }))
+    expect(onSelect.mock.calls[0][0].map((e: { image: { path: string } }) => e.image.path)).toEqual([
+      'outputs/2026/reel.mp4',
+    ])
+  })
+
+  it('video filter shows a video-specific empty state', () => {
+    render(
+      <div className="ofs-root">
+        <WorkPickerModal
+          t={t}
+          open
+          onClose={vi.fn()}
+          works={SAMPLE_WORKS.filter((entry) => entry.image.mediaType !== 'video')}
+          mode="multiple"
+          mediaFilter="video"
+          onSelect={vi.fn()}
+        />
+      </div>,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('还没有可拼接的视频')).toBeTruthy()
   })
 })
 

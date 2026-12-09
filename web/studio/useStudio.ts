@@ -19,6 +19,7 @@ import { autoSwitchProviderOf } from '../logic/providerSelection.js'
 import { useStudioHostState } from './HostStateContext.tsx'
 import { useConcatVideosMutation } from '../query/useVideoMutations.ts'
 import { useImportImageMutation } from '../query/useImportMutations.ts'
+import { useShotStripStore } from '../stores/useShotStripStore.ts'
 import { useChatThread } from './hooks/useChatThread.js'
 import { useDesktopNotifications } from './hooks/useDesktopNotifications.ts'
 import { useImageTool } from './hooks/useImageTool.js'
@@ -263,6 +264,7 @@ export function useStudio(props?: Record<string, any>) {
             bridgeRef.current.clearPending?.()
             bridgeRef.current.clearFinishedQueue?.()
           },
+          shotStrip: { closeAndClear: () => useShotStripStore.getState().closeAndClear() },
         },
         event,
       ),

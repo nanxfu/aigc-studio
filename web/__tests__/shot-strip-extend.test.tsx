@@ -2,8 +2,9 @@ import { fireEvent } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithQuery } from '../../test/render-with-query.tsx'
+import { useShotStripStore } from '../stores/useShotStripStore.ts'
 import { Stage } from '../studio/Stage.jsx'
-import { ShotStrip } from '../studio/stage/ShotStrip.jsx'
+import { ShotStrip } from '../studio/stage/ShotStrip.tsx'
 
 const t = (key: string, vars?: Record<string, unknown>) =>
   vars ? `${key} ${JSON.stringify(vars)}` : key
@@ -11,7 +12,22 @@ const t = (key: string, vars?: Record<string, unknown>) =>
 beforeEach(() => {
   // jsdom 没实现 scrollTo；灵感墙挂载后会调用一次。
   Element.prototype.scrollTo = vi.fn()
+  useShotStripStore.getState().closeAndClear()
 })
+
+function entryOf(path: string) {
+  return {
+    image: {
+      path,
+      url: `/api/file?path=${path}`,
+      mediaType: 'video',
+      width: 1280,
+      height: 720,
+      duration: 5,
+    },
+    item: { prompt: path },
+  }
+}
 
 function shot(path: string) {
   return {
@@ -23,30 +39,31 @@ function shot(path: string) {
     prompt: path,
     sourceImage: '',
     createdAt: '',
-    entry: { image: { path, url: `/api/file?path=${path}`, mediaType: 'video' }, item: {} },
+    entry: entryOf(path),
   }
 }
 
 function stripProps(overrides: Record<string, unknown> = {}) {
   return {
     t,
+    open: true,
     shots: [],
     activePath: '',
-    currentInStrip: true,
     sequentialPlaying: false,
     extendBusy: false,
     concatBusy: false,
     draft: null,
+    onOpen: vi.fn(),
     onExtend: vi.fn(),
-    onAddCurrent: vi.fn(),
+    onPickShots: vi.fn(),
     onSelectShot: vi.fn(),
     onMoveShot: vi.fn(),
     onRemoveShot: vi.fn(),
-    onRerollShot: vi.fn(),
     onOpenDraft: vi.fn(),
     onDismissDraft: vi.fn(),
     onToggleSequential: vi.fn(),
     onConcat: vi.fn(),
+    onClose: vi.fn(),
     ...overrides,
   }
 }
@@ -76,7 +93,10 @@ function renderStage({ references, mode = 'new_draft' }: { references: any[]; mo
     newDraftCard: { explicit: true, pending: false },
     selected: null,
     gallery: [
-      { image: { path: 'outputs/source.png', url: '/api/file?path=outputs/source.png' }, item: {} },
+      {
+        image: { path: 'outputs/source.png', url: '/api/file?path=outputs/source.png' },
+        item: {},
+      },
     ],
     items: [],
     isFavorite: () => false,
@@ -93,7 +113,13 @@ function renderStage({ references, mode = 'new_draft' }: { references: any[]; mo
     <Stage
       t={t}
       ui={ui}
-      compute={{ activeJob: null, pendingJobs: [], presets: [], provider: 'local-gpu', status: { stopped: false } }}
+      compute={{
+        activeJob: null,
+        pendingJobs: [],
+        presets: [],
+        provider: 'local-gpu',
+        status: { stopped: false },
+      }}
       form={form}
       library={library}
       imageTool={{ activeTool: null, editorOpen: false, target: null }}
@@ -138,33 +164,78 @@ describe('video draft stage with a locked opening frame', () => {
   })
 })
 
-describe('ShotStrip self-explaining states', () => {
-  it('empty strip explains what the strip is for', () => {
-    const { container } = renderWithQuery(<ShotStrip {...stripProps()} />)
-    expect(container.textContent).toContain('studio.video.stripIntro')
-    expect(container.querySelector('.ofs-shot-slot')).toBeNull()
-  })
-
-  it('single shot shows a clickable next-slot and no reorder arrows', () => {
+describe('ShotStrip collapsed entry bar', () => {
+  it('collapsed strip is a single-line bar with exactly the two entry intents', () => {
     const onExtend = vi.fn()
+    const onOpen = vi.fn()
     const { container } = renderWithQuery(
-      <ShotStrip {...stripProps({ shots: [shot('outputs/a/01.mp4')], onExtend })} />,
+      <ShotStrip {...stripProps({ open: false, shots: [], onExtend, onOpen })} />,
     )
 
-    expect(container.textContent).toContain('studio.video.stripUnlockHint')
+    expect(container.querySelector('.ofs-shot-strip')).toBeNull()
+    expect(container.querySelector('.ofs-shot-bar')).not.toBeNull()
     expect(container.textContent).toContain('studio.video.extendNext')
-    const slot = container.querySelector('.ofs-shot-slot')
-    expect(slot).not.toBeNull()
-    expect(container.querySelectorAll('.ofs-shot-card-controls .ofs-shot-mini').length).toBe(2)
-    expect(container.textContent).not.toContain('studio.video.moveLeft')
+    expect(container.textContent).toContain('studio.video.concatOpen')
+    // 收起态绝不出现空的大框或说明书式文案。
+    expect(container.textContent).not.toContain('studio.video.stripIntro')
 
-    fireEvent.click(slot as Element)
+    // 「多段拼接…」只展开工作台（当前视频自动成为 #1），不直接弹选片窗。
+    const openBar = container.querySelectorAll('.ofs-shot-bar-actions .ofs-shot-btn')[1]
+    fireEvent.click(openBar as Element)
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    fireEvent.click(container.querySelector('.ofs-shot-btn.is-primary') as Element)
     expect(onExtend).toHaveBeenCalledTimes(1)
   })
 
-  it('two shots unlock sequencing, concat and reorder arrows', () => {
+  it('collapsed bar keeps the strip count when a chain survives a gallery round-trip', () => {
     const { container } = renderWithQuery(
-      <ShotStrip {...stripProps({ shots: [shot('outputs/a/01.mp4'), shot('outputs/b/01.mp4')] })} />,
+      <ShotStrip {...stripProps({ open: false, shots: [shot('outputs/a/01.mp4'), shot('outputs/b/01.mp4')] })} />,
+    )
+
+    expect(container.querySelector('.ofs-shot-bar-meta')?.textContent).toContain('studio.video.shotStripCount')
+  })
+})
+
+describe('ShotStrip expanded workbench', () => {
+  it('single shot owns one tail slot with extend + pick, and no reorder arrows', () => {
+    const onExtend = vi.fn()
+    const onPickShots = vi.fn()
+    const { container } = renderWithQuery(
+      <ShotStrip
+        {...stripProps({ shots: [shot('outputs/a/01.mp4')], onExtend, onPickShots })}
+      />,
+    )
+
+    const slot = container.querySelector('.ofs-shot-tail-slot')
+    expect(slot).not.toBeNull()
+    // 末端槽永远是「从 #N 尾帧续写」+「从作品库选片段」两个并列动作。
+    const actions = slot?.querySelectorAll('.ofs-shot-tail-action') ?? []
+    expect(actions.length).toBe(2)
+    expect(actions[0]?.textContent).toContain('studio.video.stripSlotNext')
+    expect(actions[1]?.textContent).toContain('studio.video.stripSlotPick')
+
+    fireEvent.click(actions[0] as Element)
+    expect(onExtend).toHaveBeenCalledTimes(1)
+    // 传入的来源永远是链尾那一段，而不是当前舞台正在播放的视频。
+    expect((onExtend.mock.calls[0] as unknown[])[0]).toMatchObject({ path: 'outputs/a/01.mp4' })
+
+    // 单段没有调序箭头，也没有误导性的 reroll。
+    expect(container.querySelector('.ofs-shot-card-controls .ofs-shot-mini')?.getAttribute('title')).toBe(
+      'studio.video.removeShot',
+    )
+    expect(container.textContent).not.toContain('studio.action.reroll')
+  })
+
+  it('two shots unlock sequencing, concat and reorder arrows', () => {
+    const onExtend = vi.fn()
+    const { container } = renderWithQuery(
+      <ShotStrip
+        {...stripProps({
+          shots: [shot('outputs/a/01.mp4'), shot('outputs/b/01.mp4')],
+          activePath: 'outputs/a/01.mp4',
+          onExtend,
+        })}
+      />,
     )
 
     expect(container.textContent).toContain('studio.video.previewAll')
@@ -173,21 +244,27 @@ describe('ShotStrip self-explaining states', () => {
     const miniTitles = [...(firstCard?.querySelectorAll('.ofs-shot-mini') ?? [])].map((node) =>
       node.getAttribute('title'),
     )
-    expect(miniTitles).toContain('studio.video.moveLeft')
-    expect(miniTitles).toContain('studio.video.moveRight')
-    expect(container.querySelector('.ofs-shot-slot')).toBeNull()
+    expect(miniTitles).toEqual([
+      'studio.video.moveLeft',
+      'studio.video.moveRight',
+      'studio.video.removeShot',
+    ])
+
+    // 链尾滑槽仍然只有双动作；续写来源固定是链尾最后一段（而不是当前预览）。
+    const tail = container.querySelectorAll('.ofs-shot-tail-action')[0]
+    expect(tail?.textContent).toContain('studio.video.stripSlotNext')
+    fireEvent.click(tail as Element)
+    expect((onExtend.mock.calls[0] as unknown[])[0]).toMatchObject({ path: 'outputs/b/01.mp4' })
   })
 
-  it('draft card sits at the strip tail and reopens the draft', () => {
+  it('draft card sits at the strip tail and takes over the tail slot', () => {
     const onOpenDraft = vi.fn()
-    const onDismissDraft = vi.fn()
     const { container } = renderWithQuery(
       <ShotStrip
         {...stripProps({
           shots: [shot('outputs/a/01.mp4')],
           draft: { number: 2, url: '/api/file?path=outputs/frames/last.png', status: 'draft' },
           onOpenDraft,
-          onDismissDraft,
         })}
       />,
     )
@@ -196,32 +273,192 @@ describe('ShotStrip self-explaining states', () => {
     expect(card).not.toBeNull()
     expect(card?.querySelector('.ofs-shot-index')?.textContent).toBe('#2')
     expect(card?.textContent).toContain('studio.video.draftBadge')
-    expect(container.querySelector('.ofs-shot-slot')).toBeNull()
+    expect(container.querySelector('.ofs-shot-tail-slot')).toBeNull()
     expect(container.querySelectorAll('.ofs-shot-arrow').length).toBe(1)
 
-    // 有草稿卡时头部主按钮切为「继续编辑草稿」，避免与底栏草稿卡形成双主入口竞争。
-    const primary = container.querySelector('.ofs-shot-btn.is-primary')
-    expect(primary?.textContent).toContain('studio.video.resumeDraft')
-    expect(container.textContent).not.toContain('studio.video.extendNext')
-    fireEvent.click(primary as Element)
-    expect(onOpenDraft).toHaveBeenCalledTimes(1)
-
     fireEvent.click(card?.querySelector('.ofs-shot-thumb-btn') as Element)
-    expect(onOpenDraft).toHaveBeenCalledTimes(2)
+    expect(onOpenDraft).toHaveBeenCalledTimes(1)
   })
 
-  it('draft mode hides the extend action so the strip stays a chain view', () => {
+  it('draft mode keeps the chain as a pure view: no tail slot, no dismiss button', () => {
     const { container } = renderWithQuery(
       <ShotStrip
         {...stripProps({
           shots: [shot('outputs/a/01.mp4')],
-          draft: { number: 2, url: '/api/file?path=outputs/frames/last.png', status: 'draft' },
+          draft: { number: 2, url: '/api/file?path=outputs/frames/last.png', status: 'generating' },
           mode: 'draft',
         })}
       />,
     )
 
-    expect(container.textContent).not.toContain('studio.video.extendNext')
+    expect(container.querySelector('.ofs-shot-tail-slot')).toBeNull()
     expect(container.querySelector('.ofs-shot-card.is-draft')).not.toBeNull()
+    expect(container.textContent).toContain('studio.video.draftCardEditing')
+    expect(container.querySelector('.ofs-shot-card-controls.is-draft')?.textContent).not.toContain('×')
+  })
+
+  it('exit action clears the chain through the store action', () => {
+    const onClose = vi.fn()
+    const { container } = renderWithQuery(
+      <ShotStrip {...stripProps({ shots: [shot('outputs/a/01.mp4')], onClose })} />,
+    )
+
+    fireEvent.click(container.querySelector('.ofs-shot-btn.is-quiet') as Element)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ShotStrip external video banner', () => {
+  it('banner offers append to end and a quiet replace when the chain is fresh', () => {
+    const onAppend = vi.fn()
+    const onReplace = vi.fn()
+    const { container } = renderWithQuery(
+      <ShotStrip
+        {...stripProps({
+          shots: [shot('outputs/a/01.mp4')],
+          external: {
+            label: 'outputs/c/01.mp4',
+            onAppend,
+            onReplace,
+            requireConfirm: false,
+          },
+        })}
+      />,
+    )
+
+    const banner = container.querySelector('.ofs-shot-external')
+    expect(banner?.textContent).toContain('studio.video.externalBanner')
+    expect(banner?.textContent).toContain('studio.video.externalAppend')
+
+    const buttons = banner?.querySelectorAll('.ofs-shot-mini-btn') ?? []
+    const replaceBtn = buttons[1] as Element
+    expect(replaceBtn.textContent).toBe('studio.video.externalReplace')
+    expect(replaceBtn.classList.contains('is-danger-quiet')).toBe(true)
+    expect(replaceBtn.classList.contains('is-danger')).toBe(false)
+
+    fireEvent.click(buttons[0] as Element)
+    fireEvent.click(replaceBtn)
+    expect(onAppend).toHaveBeenCalledTimes(1)
+    expect(onReplace).toHaveBeenCalledTimes(1)
+  })
+
+  it('banner demands an explicit confirmation when replacing a ≥2 shot chain and resets across distinct paths', () => {
+    const onReplace = vi.fn()
+    const { container, rerender } = renderWithQuery(
+      <ShotStrip
+        {...stripProps({
+          shots: [shot('outputs/a/01.mp4'), shot('outputs/b/01.mp4')],
+          external: {
+            path: 'outputs/c/01.mp4',
+            label: 'same prompt',
+            onAppend: vi.fn(),
+            onReplace,
+            requireConfirm: true,
+          },
+        })}
+      />,
+    )
+
+    const replaceBtn = container.querySelectorAll('.ofs-shot-mini-btn')[1] as Element
+    // 第一下只进入确认态，不动旧链。
+    expect(replaceBtn.textContent).toBe('studio.video.externalReplace')
+    expect(replaceBtn.classList.contains('is-danger-quiet')).toBe(true)
+    fireEvent.click(replaceBtn)
+    expect(onReplace).not.toHaveBeenCalled()
+    expect(replaceBtn.textContent).toBe('studio.video.externalReplaceConfirm')
+    expect(replaceBtn.classList.contains('is-danger')).toBe(true)
+    expect(replaceBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // 换到另一个同 label 但不同 path 的链外视频时，确认态必须复位。
+    rerender(
+      <ShotStrip
+        {...stripProps({
+          shots: [shot('outputs/a/01.mp4'), shot('outputs/b/01.mp4')],
+          external: {
+            path: 'outputs/d/01.mp4',
+            label: 'same prompt',
+            onAppend: vi.fn(),
+            onReplace,
+            requireConfirm: true,
+          },
+        })}
+      />,
+    )
+    expect(replaceBtn.textContent).toBe('studio.video.externalReplace')
+    expect(replaceBtn.classList.contains('is-danger-quiet')).toBe(true)
+
+    // 再次进入确认态并第二下才真正替换。
+    fireEvent.click(replaceBtn)
+    expect(onReplace).not.toHaveBeenCalled()
+    fireEvent.click(replaceBtn)
+    expect(onReplace).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useShotStripStore', () => {
+  it('openWithShot starts the chain with #1 and keeps an existing chain untouched', () => {
+    const store = useShotStripStore.getState()
+    store.openWithShot(entryOf('outputs/a/01.mp4'))
+    expect(useShotStripStore.getState().open).toBe(true)
+    expect(useShotStripStore.getState().shots.map((item) => item.path)).toEqual(['outputs/a/01.mp4'])
+
+    useShotStripStore.getState().openWithShot(entryOf('outputs/b/01.mp4'))
+    expect(useShotStripStore.getState().shots.map((item) => item.path)).toEqual(['outputs/a/01.mp4'])
+  })
+
+  it('addShots appends in picker order, dedupes, and ignores non-video entries', () => {
+    useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
+    const added = useShotStripStore
+      .getState()
+      .addShots([
+        entryOf('outputs/b/01.mp4'),
+        entryOf('outputs/a/01.mp4'),
+        entryOf('outputs/c/01.mp4'),
+        { image: { path: 'outputs/still.png', url: '/x.png', mediaType: 'image' }, item: {} },
+      ])
+
+    expect(added).toBe(2)
+    expect(useShotStripStore.getState().shots.map((item) => item.path)).toEqual([
+      'outputs/a/01.mp4',
+      'outputs/b/01.mp4',
+      'outputs/c/01.mp4',
+    ])
+  })
+
+  it('replaceWithShot clears shots and draft; removeShot falls back to collapsed on an empty chain', () => {
+    useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
+    useShotStripStore.getState().setDraft({
+      number: 2,
+      url: '/frame.png',
+      framePath: 'outputs/frames/last.png',
+      status: 'draft',
+    })
+    useShotStripStore.getState().replaceWithShot(entryOf('outputs/z/01.mp4'))
+
+    expect(useShotStripStore.getState().shots.map((item) => item.path)).toEqual(['outputs/z/01.mp4'])
+    expect(useShotStripStore.getState().draft).toBeNull()
+
+    useShotStripStore.getState().removeShot('outputs/z/01.mp4')
+    expect(useShotStripStore.getState().shots).toHaveLength(0)
+    expect(useShotStripStore.getState().open).toBe(false)
+  })
+
+  it('moveShot reorders immutably and closeAndClear resets the whole workbench', () => {
+    useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
+    useShotStripStore.getState().addShots([entryOf('outputs/b/01.mp4')])
+    const before = useShotStripStore.getState().shots
+    useShotStripStore.getState().moveShot(0, 1)
+    const after = useShotStripStore.getState().shots
+
+    expect(after.map((item) => item.path)).toEqual(['outputs/b/01.mp4', 'outputs/a/01.mp4'])
+    expect(before.map((item) => item.path)).toEqual(['outputs/a/01.mp4', 'outputs/b/01.mp4'])
+
+    useShotStripStore.getState().setSequentialPlaying(true)
+    useShotStripStore.getState().closeAndClear()
+    const state = useShotStripStore.getState()
+    expect(state.open).toBe(false)
+    expect(state.shots).toEqual([])
+    expect(state.draft).toBeNull()
+    expect(state.sequentialPlaying).toBe(false)
   })
 })

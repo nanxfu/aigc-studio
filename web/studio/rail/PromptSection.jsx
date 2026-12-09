@@ -12,6 +12,7 @@ import { formatText } from '../../logic/format.js'
 import { useAttributionStore } from '../editor/attributionStore.ts'
 import { PromptEditor } from '../editor/PromptEditor.jsx'
 import { Icon } from '../icons.jsx'
+import { registerPromptFocusHost } from '../studioDomRefs.js'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
 import { PromptLintBar } from './PromptLintBar.jsx'
@@ -184,6 +185,13 @@ export function PromptSection({
     if (!pickedSpan || !attributionMatchesPrompt) return
     editorRef.current?.selectRange(pickedSpan.from, pickedSpan.to)
   }, [pickedSpan, attributionMatchesPrompt])
+
+  // 舞台「从尾帧续写」会把视线带到续写草稿：编辑器挂载后领取一次聚焦请求，
+  // 让用户直接写下一段的动作词，不用再回左栏找输入框。
+  React.useEffect(() => {
+    registerPromptFocusHost(editorRef.current)
+    return () => registerPromptFocusHost(null)
+  }, [])
 
   function handleCaretWithAttribution(pos) {
     if (typeof onCaretChange === 'function') onCaretChange(pos)

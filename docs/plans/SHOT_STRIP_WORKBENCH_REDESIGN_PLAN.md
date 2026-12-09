@@ -1,6 +1,6 @@
 # 镜头接力工作台（Shot Strip Workbench）交互重构方案
 
-> **状态**：待实施  
+> **状态**：已实施（2026-12-10，规范见 `docs/SPEC.md` §5.34）  
 > **日期**：2026-12-10  
 > **定位**：显式多镜头续写与拼接工作台（方向 B）  
 > **关联前置**：`docs/archive/completed-plans/SHOT_STRIP_EXTEND_UX.md`

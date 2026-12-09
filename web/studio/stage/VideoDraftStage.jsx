@@ -22,6 +22,7 @@ import { Icon } from '../icons.jsx'
  * @param {{ number: number, fromShot: number } | null} props.continuation 续写上下文；null 表示「转视频」
  * @param {boolean} props.executing 已提交、正在出片
  * @param {() => void} props.onBackToShot 回到上一段预览（仅续写有）
+ * @param {() => void} props.onFocusPrompt 把焦点交回左侧提示词输入框
  * @param {() => void} props.onOpenShotStrip 回到接力条 / 上一段预览的通用入口
  * @param {boolean} props.backAvailable 接力条里是否有上一段可回
  */
@@ -33,6 +34,7 @@ export function VideoDraftStage({
   continuation,
   executing,
   onBackToShot,
+  onFocusPrompt,
   onOpenShotStrip,
   backAvailable,
 }) {
@@ -89,18 +91,30 @@ export function VideoDraftStage({
           </div>
           <div className="ofs-video-draft-foot">
             <p className="ofs-video-draft-next">{nextHint}</p>
-            {backAvailable || isContinuation ? (
-              <button
-                type="button"
-                className="ofs-video-draft-back"
-                onClick={isContinuation && onBackToShot ? onBackToShot : onOpenShotStrip}
-              >
-                <Icon name="chevronLeft" size={13} />
-                {formatText(t('studio.video.backToShot'), {
-                  n: isContinuation ? continuation.fromShot : Math.max(1, (continuation?.number || 2) - 1),
-                })}
-              </button>
-            ) : null}
+            <span className="ofs-video-draft-actions">
+              {typeof onFocusPrompt === 'function' ? (
+                <button
+                  type="button"
+                  className="ofs-video-draft-back is-primary"
+                  onClick={onFocusPrompt}
+                >
+                  <Icon name="focus" size={13} />
+                  {t('studio.video.focusPrompt')}
+                </button>
+              ) : null}
+              {backAvailable || isContinuation ? (
+                <button
+                  type="button"
+                  className="ofs-video-draft-back"
+                  onClick={isContinuation && onBackToShot ? onBackToShot : onOpenShotStrip}
+                >
+                  <Icon name="chevronLeft" size={13} />
+                  {formatText(t('studio.video.backToShot'), {
+                    n: isContinuation ? continuation.fromShot : Math.max(1, (continuation?.number || 2) - 1),
+                  })}
+                </button>
+              ) : null}
+            </span>
           </div>
         </div>
       ) : (
