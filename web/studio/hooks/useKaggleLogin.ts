@@ -64,13 +64,15 @@ function failureKeyOf(error: unknown): string {
 function useLoginShell(provider: LoginProvider, options: LoginShellOptions = {}): LoginShell {
   const { t, ui, onDone } = options
   const [nonce, setNonce] = React.useState(0)
+  // 登录只在用户真正发起后才需要轮询：未开始时完全不打 Host（旧实现也是点击才轮询）。
+  const [armed, setArmed] = React.useState(false)
   const [errorKey, setErrorKey] = React.useState('')
   const [codeErrorKey, setCodeErrorKey] = React.useState('')
   const startedAtRef = React.useRef(0)
   const onDoneRef = React.useRef(onDone)
   onDoneRef.current = onDone
 
-  const query = useLoginQuery(provider, { nonce })
+  const query = useLoginQuery(provider, { nonce, enabled: armed })
   const startMutation = useStartLoginMutation(provider)
   const cancelMutation = useCancelLoginMutation(provider)
   const submitMutation = useSubmitLoginCodeMutation(provider)
@@ -102,6 +104,7 @@ function useLoginShell(provider: LoginProvider, options: LoginShellOptions = {})
     if (startMutation.isPending) return
     setErrorKey('')
     setCodeErrorKey('')
+    setArmed(true)
     startedAtRef.current = Date.now()
     try {
       await startMutation.mutateAsync({ nonce })
@@ -149,6 +152,7 @@ function useLoginShell(provider: LoginProvider, options: LoginShellOptions = {})
 
   const reset = React.useCallback(() => {
     setNonce((value) => value + 1)
+    setArmed(false)
     setErrorKey('')
     setCodeErrorKey('')
     doneRef.current = ''

@@ -10,11 +10,9 @@
  * 调用点不需要改。`onReady` / `onCancel` 由「阶段跃迁」驱动，不再在模块级维护订阅表。
  */
 
-import { useMutationState, useQueryClient } from '@tanstack/react-query'
 import React from 'react'
 
 import { ApiError } from '../api.ts'
-import { studioQueryKeys } from '../query/keys.ts'
 import {
   bytesPerSecondOf,
   isSetupActive,
@@ -53,28 +51,24 @@ function messageOf(error: unknown): string {
 }
 
 export function useLocalGpuSetup({ onReady = null, onCancel = null }: UseLocalGpuSetupOptions = {}): LocalGpuSetupView {
-  const queryClient = useQueryClient()
   const setupQuery = useLocalGpuSetupQuery()
   const startMutation = useStartLocalGpuSetupMutation()
   const cancelMutation = useCancelLocalGpuSetupMutation()
   const removeMutation = useRemoveLocalGpuModelMutation()
-  // 同一个 key 上所有 mutation 的在途状态：多个组件同时发起时按钮仍然正确置灰。
-  const pending = useMutationState({
-    filters: { mutationKey: ['studio', 'local-gpu-setup'] },
-    select: (mutation) => mutation.state.status,
-  })
   const startPending = startMutation.isPending
   const cancelPending = cancelMutation.isPending
   const removePending = removeMutation.isPending
-  const working = startPending || cancelPending || removePending || pending.length > 0
+  const working = startPending || cancelPending || removePending
 
   const setup = setupQuery.data ?? null
   const [rateSample, setRateSample] = React.useState<{ key: string; phase: string; bytes: number; at: number } | null>(null)
-  const rate = bytesPerSecondOf(rateSample, setup, Date.now())
+  const [bytesPerSecond, setBytesPerSecond] = React.useState<number | null>(null)
   React.useEffect(() => {
-    if (!setup) return
-    setRateSample(rate.sample)
-    // 只在「采样点变了」时推进：轮询间隔 700ms，setup 引用变化即一次新采样。
+    // 采样点只在 setup 引用变化时推进（轮询 700ms 一次），避免每次渲染重算 Date.now()。
+    const rate = bytesPerSecondOf(rateSample, setup, Date.now())
+    setBytesPerSecond(rate.rate)
+    if (rate.sample) setRateSample(rate.sample)
+    // rateSample 不能进依赖：它是本 effect 的输出，进依赖会自激。
   }, [setup])
 
   const busyKey = String(setup?.presetId || '')
@@ -96,17 +90,17 @@ export function useLocalGpuSetup({ onReady = null, onCancel = null }: UseLocalGp
 
   const refresh = React.useCallback(
     async (presetId = '', variantId = '') => {
-      if (presetId || variantId) {
-        // 目标变化时按新目标重取：key 只描述缓存槽，参数走 queryFn 闭包。
-        queryClient.setQueryData(studioQueryKeys.localGpuSetup(), (prev: LocalGpuSetupSnapshot | null) => prev)
-      }
+      // 目标（presetId / variantId）只影响 Host 的首次探测；缓存槽按来源无关的单一 key 存，
+      // 因此这里只需重取，不必换 key 或手写占位数据。
+      void presetId
+      void variantId
       try {
         return await setupQuery.refetch()
       } catch (error) {
         return { ok: false, code: 'network', message: messageOf(error) }
       }
     },
-    [queryClient, setupQuery],
+    [setupQuery],
   )
 
   const start = React.useCallback(
@@ -151,7 +145,7 @@ export function useLocalGpuSetup({ onReady = null, onCancel = null }: UseLocalGp
     busyKey,
     cancelling: cancelPending,
     error: setupQuery.isError ? messageOf(setupQuery.error) : '',
-    bytesPerSecond: rate.rate,
+    bytesPerSecond,
     connectionError: setupQuery.isError ? 'network' : '',
     actionError: startMutation.isError ? messageOf(startMutation.error) : '',
     active,
