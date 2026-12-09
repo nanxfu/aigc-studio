@@ -953,11 +953,17 @@
   min-width: 0;
   padding: 10px 8px 8px;
   border: 0;
+  border-radius: var(--ofs-r-inner-sm);
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.ofs-gallery-body:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
 }
 
 .ofs-gallery-caption {

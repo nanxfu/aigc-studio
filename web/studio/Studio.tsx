@@ -213,7 +213,15 @@ function StudioView(props: StudioProps) {
           >
             {ui.view === 'studio' ? panel : null}
 
-            <div className="ofs-main">
+            <main className="ofs-main">
+              {/* 视图名是这一屏唯一的 h1；视觉上由顶栏导航承担，这里只给读屏。 */}
+              <h1 className="ofs-sr-only">
+                {ui.view === 'gallery'
+                  ? t('studio.tab.gallery')
+                  : ui.view === 'workshop'
+                    ? t('studio.tab.workshop')
+                    : t('studio.tab.studio')}
+              </h1>
               {ui.view === 'gallery' ? (
                 <Gallery
                   key={workspaceKey}
@@ -265,7 +273,7 @@ function StudioView(props: StudioProps) {
               ) : (
                 <Stage viewEnter={enteringStudio} />
               )}
-            </div>
+            </main>
           </div>
 
           {ui.view === 'studio' ? <Filmstrip viewEnter={enteringStudio} /> : null}

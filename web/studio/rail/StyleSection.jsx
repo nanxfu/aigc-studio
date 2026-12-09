@@ -546,7 +546,9 @@ export function StyleSection({
         <Drawer open={open} animate={animateOpen}>
           <div className="ofs-style-summary-wrap">
             <div className={`ofs-style-summary is-${summaryTone}`}>
-              <div className="ofs-style-summary-thumb" onClick={() => setModalOpen(true)}>
+              {/* 缩略图只做视觉预览：同一行右侧已有「选择风格」按钮，
+                  再给图片挂一次点击只会多出一个重复的 Tab 落点。 */}
+              <div className="ofs-style-summary-thumb">
                 <LoraCoverVisual
                   previewUrl={previewUrl}
                   alt={activeLabel}

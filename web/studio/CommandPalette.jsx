@@ -21,7 +21,7 @@ export function CommandPalette(props) {
   const [query, setQuery] = React.useState('')
   const [activeIndex, setActiveIndex] = React.useState(0)
 
-  useFocusTrap(dialogRef, open)
+  useFocusTrap({ active: open, panelRef: dialogRef, initialFocusRef: inputRef, onClose })
 
   React.useEffect(() => {
     if (!open) return
@@ -222,11 +222,7 @@ export function CommandPalette(props) {
   }
 
   function handleKeyDown(event) {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      onClose?.()
-      return
-    }
+    // Esc 由 useFocusTrap 统一处理：它挂在 document 上，是唯一入口，避免双触发。
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       if (filtered.length > 0) setActiveIndex((prev) => (prev + 1) % filtered.length)

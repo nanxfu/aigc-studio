@@ -497,13 +497,23 @@
   100% { opacity: 1; transform: scale(1); }
 }
 
+/*
+ * 减弱动态的兜底只收「位移」：把所有过渡的属性白名单限制在颜色与透明度上，
+ * 位移 / 缩放 / 尺寸类过渡因此立刻落定，而悬停、选中、保存这类状态反馈
+ * 仍然保留一段 120ms 的低振幅渐隐。关键帧动画同样压到 1ms，位移不会播放，
+ * 状态色的一次性闪烁仍能表达结果。组件自己的 @media 块可以再细调，二者不冲突。
+ */
 @media (prefers-reduced-motion: reduce) {
   .ofs-root *,
   .ofs-root *::before,
   .ofs-root *::after {
-    animation-duration: 0.01ms !important;
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-property: opacity, color, background-color, border-color, outline-color, box-shadow, fill, stroke !important;
+    transition-duration: 120ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -546,6 +556,7 @@
 
 .ofs-tip-trigger {
   appearance: none;
+  position: relative;
   display: inline-grid;
   place-items: center;
   width: 15px;
@@ -559,6 +570,20 @@
   font-weight: 700;
   line-height: 1;
   cursor: help;
+}
+
+/* 视觉仍是 15px 的圆点，热区扩到 24px；触屏指针下再放到 44px。
+   扩的是透明伪元素的命中面积，不改网格尺寸，标题行不会被撑高。 */
+.ofs-tip-trigger::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+
+@media (pointer: coarse) {
+  .ofs-tip-trigger::after {
+    inset: -15px;
+  }
 }
 
 .ofs-tip-trigger:hover,

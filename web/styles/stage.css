@@ -81,8 +81,22 @@
   transform: translateY(-2px);
 }
 
-.ofs-print:active {
+.ofs-print:has(.ofs-print-open:active) {
   transform: translateY(0) scale(0.992);
+}
+
+/* 放大热区：铺满整张相纸，但垫在归因叠层下面。
+   归因检视时它是 pointer-events: none，由叠层接管点击。 */
+.ofs-print-open {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: zoom-in;
 }
 
 .ofs-print:not(.is-developing):not(.is-preview-complete):not([data-no-swap="true"]):not([data-image-ready="true"]):not(.ofs-print--video) {
@@ -134,12 +148,16 @@
   }
 }
 
-.ofs-print:focus-visible {
+.ofs-print:has(.ofs-print-open:focus-visible) {
   outline: none;
   box-shadow:
     0 0 0 11px var(--ofs-print-paper),
     0 0 0 14px var(--ofs-accent),
     var(--ofs-print-shadow);
+}
+
+.ofs-print-open:focus-visible {
+  outline: none;
 }
 
 .ofs-image {

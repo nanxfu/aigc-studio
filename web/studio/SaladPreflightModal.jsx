@@ -108,15 +108,6 @@ export function SaladPreflightModal({
     setSkipNextTime(readSaladSkipPreflight())
   }, [active, saladConfig?.tier])
 
-  React.useEffect(() => {
-    if (active) return
-    const target = returnFocusRef.current
-    if (target && typeof target.focus === 'function' && target.isConnected) {
-      returnFocusRef.current = null
-      requestAnimationFrame(() => target.focus())
-    }
-  }, [active])
-
   const activeCountryCodes = React.useMemo(() => {
     return SALAD_COUNTRY_PRESETS.find((item) => item.id === regionPreset)?.codes ?? SALAD.countryCodes
   }, [regionPreset])
@@ -174,9 +165,12 @@ export function SaladPreflightModal({
     void runPreview()
   }, [active, tier, regionPreset, runPreview])
 
-  useFocusTrap(panelRef, active, {
+  useFocusTrap({
+    active,
+    panelRef,
     initialFocusRef: closeBtnRef,
-    onEscape: onCancel,
+    returnFocusRef,
+    onClose: onCancel,
   })
 
   const activeRequest = request || retainedRequest

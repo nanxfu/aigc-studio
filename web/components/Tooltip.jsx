@@ -23,6 +23,7 @@ export function Tooltip(props) {
   const [pinned, setPinned] = React.useState(false)
   const [pos, setPos] = React.useState(null)
   const triggerRef = React.useRef(null)
+  const popupId = React.useId()
 
   const close = React.useCallback(() => {
     setPinned(false)
@@ -76,7 +77,12 @@ export function Tooltip(props) {
 
   const popup =
     open && pos ? (
-      <span role="tooltip" className={pos.below ? 'ofs-tip-pop is-below' : 'ofs-tip-pop'} style={popupStyle}>
+      <span
+        id={popupId}
+        role="tooltip"
+        className={pos.below ? 'ofs-tip-pop is-below' : 'ofs-tip-pop'}
+        style={popupStyle}
+      >
         {text}
       </span>
     ) : null
@@ -96,6 +102,7 @@ export function Tooltip(props) {
         type="button"
         className="ofs-tip-trigger"
         aria-label={text}
+        aria-describedby={text ? popupId : undefined}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => {
           if (!pinned) setOpen(false)

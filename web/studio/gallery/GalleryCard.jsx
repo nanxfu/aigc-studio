@@ -191,7 +191,7 @@ export function GalleryCard({
         )}
       </div>
 
-      <div className="ofs-gallery-body" onClick={openOrPick}>
+      <button type="button" className="ofs-gallery-body" onClick={openOrPick}>
         <span className="ofs-gallery-caption">{caption}</span>
         <span className="ofs-gallery-tags">
           {isWorkshop ? (
@@ -219,7 +219,7 @@ export function GalleryCard({
             </>
           )}
         </span>
-      </div>
+      </button>
     </div>
   )
 }

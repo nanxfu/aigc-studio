@@ -961,7 +961,7 @@ export function Stage(props) {
           editorNode
         )}
         {activeJob ? (
-          <div className="ofs-stage-progress" aria-hidden="true">
+          <div className="ofs-stage-progress" role="status" aria-live="polite">
             <span className="ofs-shimmer" aria-hidden="true" />
             <span className="ofs-progress-label">{progressText}</span>
           </div>
@@ -1159,7 +1159,7 @@ export function Stage(props) {
 
                   {/* 进行中：进度胶囊排进引导文案下方（而不是浮在正中压住句子）。 */}
                   {stageJob ? (
-                    <div className="ofs-stage-progress is-flow" aria-hidden="true">
+                    <div className="ofs-stage-progress is-flow" role="status" aria-live="polite">
                       <span className="ofs-shimmer" aria-hidden="true" />
                       <span className="ofs-progress-label">{stageProgressText}</span>
                     </div>
@@ -1337,7 +1337,7 @@ export function Stage(props) {
           </div>
 
           {stageJob && !isVideoDraft ? (
-            <div className="ofs-stage-progress is-inside" aria-hidden="true">
+            <div className="ofs-stage-progress is-inside" role="status" aria-live="polite">
               <span className="ofs-shimmer" aria-hidden="true" />
               <span className="ofs-progress-label">{stageProgressText}</span>
             </div>
@@ -1451,14 +1451,13 @@ export function Stage(props) {
                 {!videoReady ? <span className="ofs-video-loading" aria-hidden="true" /> : null}
               </div>
             ) : (
-              <button
-                type="button"
+              // 相纸是容器而非按钮：归因叠层要能接管指针，所以放大由铺满画面的
+              // 透明按钮承担，两者是兄弟节点，不再产生 button 内嵌交互元素。
+              <div
                 key={imageKey}
                 className={arrivedPreview ? 'ofs-print is-preview-complete' : developing ? 'ofs-print is-developing' : 'ofs-print'}
                 data-no-swap={suppressSwap ? 'true' : undefined}
                 style={{ '--ofs-print-r': String(printRatio) }}
-                onClick={openZoom}
-                title={t('studio.stage.zoom')}
               >
                 {arrivedPreview ? <img src={arrivedPreview.url} alt="" aria-hidden="true" className="ofs-completion-preview" draggable={false} /> : null}
                 <img ref={printImageRef} src={image.url} alt={prompt || image.file || t('studio.image.alt')} className="ofs-image" draggable={false}
@@ -1469,12 +1468,21 @@ export function Stage(props) {
                     const from = zoom ? takeWorkMotion(imageKey) : null
                     if (zoom) {
                       zoomOriginRef.current = { element: event.currentTarget, rect: from || imageRect(event.currentTarget) }
-                      if (!zoomOpenerRef.current) zoomOpenerRef.current = event.currentTarget.parentElement
+                      if (!zoomOpenerRef.current) {
+                        zoomOpenerRef.current = event.currentTarget.parentElement?.querySelector('.ofs-print-open') ?? null
+                      }
                     }
                   }}
                   onError={(event) => {
                     event.currentTarget.parentElement?.setAttribute('data-image-ready', 'true')
                   }} />
+                <button
+                  type="button"
+                  className="ofs-print-open"
+                  onClick={openZoom}
+                  title={t('studio.stage.zoom')}
+                  aria-label={t('studio.stage.zoom')}
+                />
                 {attributionImagePath === currentImageRelPath &&
                 (attributionData || attributionClauses.length > 0) ? (
                   <AttributionOverlay
@@ -1489,7 +1497,7 @@ export function Stage(props) {
                     }}
                   />
                 ) : null}
-              </button>
+              </div>
             )}
 
             <div className="ofs-figure-tools">
@@ -1613,7 +1621,7 @@ export function Stage(props) {
           ) : null}
 
           {activeJob ? (
-            <div className="ofs-stage-progress" aria-hidden="true">
+            <div className="ofs-stage-progress" role="status" aria-live="polite">
               <span className="ofs-shimmer" aria-hidden="true" />
               <span className="ofs-progress-label">{progressText}</span>
             </div>
