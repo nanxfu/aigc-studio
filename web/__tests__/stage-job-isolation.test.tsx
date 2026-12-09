@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Stage } from '../studio/Stage.jsx'
+import { zh } from '../dict/zh.js'
 import { GenerationPreview } from '../studio/stage/GenerationPreview.jsx'
 
 const originalScrollTo = Element.prototype.scrollTo
@@ -320,5 +321,35 @@ describe('Stage pending job state isolation', () => {
     expect(container.querySelector('.ofs-video-dl-file')).toHaveTextContent('flux-dev.safetensors')
     const steps = container.querySelectorAll('.ofs-video-step')
     expect(steps[2].classList.contains('is-active')).toBe(true)
+  })
+
+  it('uses local-gpu copy instead of cloud cold-start warnings during long local waits', () => {
+    const t = (k: string) => (zh as Record<string, string>)[k] ?? ''
+    const longWaitLocalJob = {
+      ...createQueuedTextJob(),
+      provider: 'local-gpu',
+      lane: 'local-gpu',
+      status: 'queued',
+      stageCode: 'queued',
+      createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+    }
+    const { container } = render(
+      <GenerationPreview
+        t={t}
+        job={longWaitLocalJob}
+        sessionState="stopped"
+        ratio={1}
+        onPreviewReady={vi.fn()}
+      />,
+    )
+
+    expect(container.querySelector('.ofs-video-live-badge')).toHaveTextContent('本机等待较久')
+    expect(container.querySelector('.ofs-video-status-text')).toHaveTextContent('等待本机就绪…')
+    expect(container.querySelector('.ofs-generation-hint')).toHaveTextContent('本机模型准备或引擎启动耗时偏长')
+    expect(container.textContent).not.toContain('冷启动等待较久')
+    expect(container.textContent).not.toContain('等待云端就绪')
+    expect(container.textContent).not.toContain('云端容器分配')
+    const steps = container.querySelectorAll('.ofs-video-step')
+    expect(steps[1]).toHaveTextContent('本机就绪')
   })
 })

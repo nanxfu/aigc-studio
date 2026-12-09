@@ -6,7 +6,7 @@
 import { useNow } from '../../hooks/useNow.js'
 import { formatDuration, jobElapsed } from '../../logic/format.js'
 import { isJobCancellable, isJobCancelling } from '../../logic/jobs.js'
-import { jobDownloadOf } from '../../logic/status.js'
+import { jobDownloadOf, providerText } from '../../logic/status.js'
 import { Icon } from '../icons.jsx'
 
 const VIDEO_STAGES = [
@@ -97,6 +97,7 @@ export function VideoWaitingMonitor({
 }) {
   const isImage = mediaType === 'image'
   const stages = isImage ? IMAGE_STAGES : VIDEO_STAGES
+  const provider = job?.provider || (job?.lane === 'local-gpu' ? 'local-gpu' : '')
   const now = useNow(Boolean(job))
   const elapsed = job ? jobElapsed(job, now) : 0
   const rawDownload = jobDownloadOf(job)
@@ -143,17 +144,15 @@ export function VideoWaitingMonitor({
   ]
     .filter(Boolean)
     .join(' ')
-  const liveBadgeKey = isLongWait
-    ? 'studio.stage.videoLongWaitBadge'
-    : isImage
-      ? 'studio.stage.imageMonitorLive'
-      : 'studio.stage.videoMonitorLive'
+  const liveBadgeText = isLongWait
+    ? providerText(t, 'studio.stage.videoLongWaitBadge', provider)
+    : providerText(t, isImage ? 'studio.stage.imageMonitorLive' : 'studio.stage.videoMonitorLive', provider)
   const pipelineLabelKey = isImage
     ? 'studio.stage.imagePipelineLabel'
     : 'studio.stage.videoPipelineLabel'
   const resolvedHint = isLongWait
-    ? t('studio.stage.videoLongWaitHint')
-    : hintText || t(isImage ? 'studio.stage.generationWaiting' : 'studio.stage.videoQueueExpect')
+    ? providerText(t, 'studio.stage.videoLongWaitHint', provider)
+    : hintText || providerText(t, isImage ? 'studio.stage.generationWaiting' : 'studio.stage.videoQueueExpect', provider)
 
   return (
     <>
@@ -166,7 +165,7 @@ export function VideoWaitingMonitor({
         <div className="ofs-video-monitor-head">
           <span className={`ofs-video-live-badge${isLongWait ? ' is-warn' : ''}`}>
             <i className="ofs-video-live-dot" aria-hidden="true" />
-            {t(liveBadgeKey)}
+            {liveBadgeText}
           </span>
           {elapsed > 0 ? (
             <span className="ofs-video-elapsed" aria-label={t('studio.stage.videoElapsed')}>
@@ -188,7 +187,7 @@ export function VideoWaitingMonitor({
                 <span className="ofs-video-step-node" aria-hidden="true">
                   {state === 'done' ? <Icon name="check" size={10} /> : <span className="ofs-video-step-dot" />}
                 </span>
-                <span className="ofs-video-step-label">{t(stage.labelKey)}</span>
+                <span className="ofs-video-step-label">{providerText(t, stage.labelKey, provider)}</span>
               </li>
             )
           })}

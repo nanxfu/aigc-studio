@@ -13,7 +13,7 @@ import { presetProvidersOf, providerIdOf } from '../../shared/models-guide.js'
 import { errorText } from './error.js'
 import { formatSeconds, formatText } from './format.js'
 import { referenceUrlOf } from './reference.js'
-import { jobProgressText } from './status.js'
+import { jobProgressText, providerText } from './status.js'
 
 /** 一次任务最多展示 4 张结果图（契约的生成张数上限）。 */
 const MAX_RESULT_IMAGES = LIMITS.count.max
@@ -122,7 +122,10 @@ export function gridLabelOf(t, count) {
 export function bubblePatch(t, job, current) {
   const base = current && typeof current === 'object' ? current : {}
   if (!job || typeof job !== 'object') return null
-  if (job.status === 'waiting-session') return { stage: 'queued', text: job.stageCode === 'preparing-model' ? jobProgressText(t, job, job.sessionState) : t('studio.chat.waitingSession') }
+  if (job.status === 'waiting-session') {
+    const provider = job.provider || (job.lane === 'local-gpu' ? 'local-gpu' : '')
+    return { stage: 'queued', text: job.stageCode === 'preparing-model' ? jobProgressText(t, job, job.sessionState) : providerText(t, 'studio.chat.waitingSession', provider) }
+  }
   if (job.status === 'queued') return { stage: 'queued', text: t('studio.chat.queued') }
   if (job.status === 'running') return { stage: 'running', text: job.stageCode ? jobProgressText(t, job, job.sessionState) : t('studio.chat.running') }
   if (job.status === 'done') {

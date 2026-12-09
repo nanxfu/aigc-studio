@@ -383,6 +383,73 @@ export function jobStepOf(job) {
 }
 
 /**
+ * 远端权重下载实时进度（视频模型在 Vast / 云端 Worker 首次拉取大权重时上报）。
+ */
+export function jobDownloadOf(job) {
+  const raw = job?.progress?.download
+  if (!raw || typeof raw !== 'object') return null
+  const file = typeof raw.file === 'string' ? raw.file.trim() : ''
+  const bytesDone = Number(raw.bytesDone ?? raw.bytes_done)
+  const bytesTotal = Number(raw.bytesTotal ?? raw.bytes_total)
+  const speedBps = Number(raw.speedBps ?? raw.speed_bps)
+  const etaSec = Number(raw.etaSec ?? raw.eta_sec)
+  const percent = Number(raw.percent)
+  if (!file && !Number.isFinite(bytesDone) && !Number.isFinite(bytesTotal)) return null
+  return {
+    file,
+    bytesDone: Number.isFinite(bytesDone) && bytesDone >= 0 ? bytesDone : 0,
+    bytesTotal: Number.isFinite(bytesTotal) && bytesTotal >= 0 ? bytesTotal : 0,
+    speedBps: Number.isFinite(speedBps) && speedBps >= 0 ? speedBps : 0,
+    etaSec: Number.isFinite(etaSec) && etaSec >= 0 ? etaSec : null,
+    percent: Number.isFinite(percent)
+      ? Math.max(0, Math.min(100, Math.round(percent)))
+      : (bytesTotal > 0 ? Math.max(0, Math.min(100, Math.round((bytesDone / bytesTotal) * 100))) : null),
+    resumed: raw.resumed === true,
+  }
+}
+
+function formatByteSize(bytes) {
+  const n = Number(bytes)
+  if (!Number.isFinite(n) || n <= 0) return '0 B'
+  if (n >= 1024 ** 3) return `${(n / (1024 ** 3)).toFixed(2)} GB`
+  if (n >= 1024 ** 2) return `${(n / (1024 ** 2)).toFixed(1)} MB`
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`
+  return `${Math.round(n)} B`
+}
+
+function formatEtaShort(seconds) {
+  const s = Math.round(Number(seconds))
+  if (!Number.isFinite(s) || s <= 0) return ''
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  return rem > 0 ? `${m}m ${rem}s` : `${m}m`
+}
+
+/** 将远端权重下载进度拼成单行紧凑详情（百分比 · 网速 · 已下/总大小 · ETA）。 */
+export function formatDownloadDetail(t, download) {
+  if (!download) return ''
+  const parts = []
+  if (download.percent !== null) parts.push(`${download.percent}%`)
+  if (download.speedBps > 0) {
+    parts.push(`${(download.speedBps / (1024 * 1024)).toFixed(1)} MB/s`)
+  }
+  if (download.bytesTotal > 0) {
+    parts.push(`${formatByteSize(download.bytesDone)}/${formatByteSize(download.bytesTotal)}`)
+  } else if (download.bytesDone > 0) {
+    parts.push(formatByteSize(download.bytesDone))
+  }
+  if (download.etaSec !== null && download.etaSec > 0) {
+    const eta = formatEtaShort(download.etaSec)
+    if (eta) {
+      const tpl = localized(t, 'studio.progress.downloadEta')
+      parts.push(tpl ? formatText(tpl, { eta }) : eta)
+    }
+  }
+  return parts.join(' · ')
+}
+
+/**
  * 「第 N/M 张」文案：流水线生成节点与舞台进度胶囊共用同一份口径，
  * 单张或没有进度时返回空串。
  */
@@ -390,6 +457,13 @@ export function jobCountText(t, job) {
   const count = jobCountOf(job)
   if (!count) return ''
   return formatText(localized(t, 'studio.pipeline.count'), count)
+}
+
+function videoRemotePhaseText(t, job) {
+  const raw = typeof job?.remotePhase === 'string' ? job.remotePhase.trim() : ''
+  if (!raw.startsWith('video:')) return ''
+  const sub = raw.slice('video:'.length)
+  return localized(t, `studio.progress.video.${sub}`) || ''
 }
 
 /**
@@ -407,6 +481,7 @@ export function jobCountText(t, job) {
  */
 export function jobProgressText(t, job, sessionState) {
   if (!job) return ''
+  const provider = job.provider || (job.lane === 'local-gpu' ? 'local-gpu' : '')
   const stage = stageCodeOf(job)
   if (stage === 'cancelled') return jobStatusText(t, 'cancelled')
   if (job.cancelRequested === true) return localized(t, 'studio.job.cancelling') || ''
@@ -421,9 +496,13 @@ export function jobProgressText(t, job, sessionState) {
   if (job.localUpscale === true && typeof job.stageLabel === 'string' && job.stageLabel.trim()) {
     return job.stageLabel.trim()
   }
+  const videoPhase = videoRemotePhaseText(t, job)
   if (stage === 'running') {
     const progress = jobCountOf(job)
     const step = jobStepOf(job)
+    if (videoPhase) {
+      return step ? `${videoPhase} (${step.step}/${step.steps})` : videoPhase
+    }
     if (progress && step) {
       const text = formatText(localized(t, 'studio.progress.generatingStepCount'), { ...progress, ...step })
       if (text) return text
@@ -439,14 +518,15 @@ export function jobProgressText(t, job, sessionState) {
     return localized(t, 'studio.progress.running') || ''
   }
   if (stage === 'loading') {
-    return localized(t, 'studio.progress.loading') || localized(t, 'studio.progress.waitingSession') || ''
+    if (videoPhase) return videoPhase
+    return localized(t, 'studio.progress.loading') || providerText(t, 'studio.progress.waitingSession', provider) || ''
   }
-  if (stage === 'waiting-session') return localized(t, 'studio.progress.waitingSession') || ''
+  if (stage === 'waiting-session') return providerText(t, 'studio.progress.waitingSession', provider) || ''
   if (stage === 'remote-queued') return localized(t, 'studio.progress.remoteQueued') || ''
   if (stage === 'finalizing') return localized(t, 'studio.progress.finalizing') || ''
   if (stage === 'queued') {
     const key = sessionState === 'ready' ? 'studio.progress.queued' : 'studio.progress.waitingSession'
-    return localized(t, key) || ''
+    return providerText(t, key, provider) || ''
   }
   return jobStatusText(t, job.status)
 }
