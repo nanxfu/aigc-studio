@@ -44,4 +44,7 @@ export const studioQueryKeys = {
   // 显式刷新由 mutation 的 invalidate 驱动，不再靠组件自己维护 alive / 定时器。
   vastQuote: (params: Record<string, unknown>) => ['studio', 'vast-quote', params] as const,
   saladQuote: (params: Record<string, unknown>) => ['studio', 'salad-quote', params] as const,
+  // 登录会话按来源 + 代号缓存：reset 换代号即开新槽位，旧轮询写不回来。
+  login: (provider: 'kaggle' | 'colab', nonce: number) =>
+    ['studio', 'login', provider, nonce] as const,
 } as const

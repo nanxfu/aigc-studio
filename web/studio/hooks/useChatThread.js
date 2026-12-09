@@ -25,7 +25,12 @@ import { negativePromptActive } from '../../../shared/models-guide.js'
 import { chatDecisionOf } from '../../../shared/chat-decision.js'
 import { resolveVariant } from '../../../shared/variants.js'
 
-import { fetchChatHistory, saveChatHistory, streamAgentChat } from '../../api/resources.js'
+import { streamAgentChat } from '../../api/agent.ts'
+import {
+  useChatHistoryQuery,
+  useSaveChatHistoryMutation,
+} from '../../query/useChatHistoryQueries.ts'
+import { normalizeError } from '../../query/errors.ts'
 import { stateJobs } from '../../logic/jobs.js'
 import { errorText } from '../../logic/error.js'
 import { formatText } from '../../logic/format.js'
@@ -115,6 +120,9 @@ function clarifyOf(event) {
 }
 
 export function useChatThread({ t, isEn, alive, ui, state, form, generate, getStage, getProviderContext, switchProvider, onAgentDone, initialDraft = '', onPrepareCreation }) {
+  // 历史读取按工作区开启：本地线程已从 sessionStorage 恢复时不需要回源。
+  const chatHistoryQuery = useChatHistoryQuery()
+  const saveHistoryMutation = useSaveChatHistoryMutation()
   const [messages, setMessages] = React.useState([])
   // 输入草稿属于线程，切换面板或主导航时不能随 ChatPanel 卸载而丢失。
   const [draft, setDraftState] = React.useState(initialDraft)
@@ -177,11 +185,19 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
   // 清空后立即撤销也按提交顺序写盘，防止较慢的清空请求覆盖恢复结果。
   function persistHistory(payload) {
     const owner = messagesWorkspaceRef.current
-    historyWriteRef.current = historyWriteRef.current.catch(() => {}).then(async () => {
-      if (!owner || messagesWorkspaceRef.current !== owner) return
-      const result = await saveChatHistory(payload)
-      if (result && !result.ok && messagesWorkspaceRef.current === owner) ui?.fail?.(result.code, result.message)
-    }).catch(() => {})
+    historyWriteRef.current = historyWriteRef.current
+      .catch(() => {})
+      .then(async () => {
+        if (!owner || messagesWorkspaceRef.current !== owner) return
+        try {
+          await saveHistoryMutation.mutateAsync(payload)
+        } catch (error) {
+          if (messagesWorkspaceRef.current !== owner) return
+          const failure = normalizeError(error)
+          ui?.fail?.(failure.code, failure.message)
+        }
+      })
+      .catch(() => {})
     return historyWriteRef.current
   }
 
@@ -208,14 +224,19 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     if (!target) return
     const loadSeq = (historyLoadSeqRef.current += 1)
     const startThreadSeq = threadSeq.current
-    const result = await alive(fetchChatHistory())
-    if (!result || !result.ok || !result.data || !Array.isArray(result.data.messages)) return
+    let snapshot
+    try {
+      snapshot = await chatHistoryQuery.refetch({ throwOnError: true }).then((res) => res.data)
+    } catch {
+      return
+    }
+    if (!snapshot || !Array.isArray(snapshot.messages)) return
     if (historyLoadSeqRef.current !== loadSeq) return
     if (messagesWorkspaceRef.current !== target) return
     if (threadSeq.current !== startThreadSeq) return
-    if (result.data.workspace && result.data.workspace !== target) return
+    if (snapshot.workspace && snapshot.workspace !== target) return
     if (messagesRef.current.length > 0) return
-    const loaded = chatMessagesForStore(result.data.messages)
+    const loaded = chatMessagesForStore(snapshot.messages)
     if (loaded.length === 0) return
     skipArrayRef.current = loaded
     syncMessageSeq(loaded)

@@ -8,7 +8,8 @@ import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
 import { styleLoraCompatibility } from '../../../shared/game-styles.js'
 import { safeResetPatch } from '../../../shared/models-guide.js'
 import { activeQualityModeOf } from '../../../shared/variants.js'
-import { submitGenerate } from '../../api/resources.ts'
+import { useSubmitGenerateMutation } from '../../query/useWorkshopMutations.ts'
+import { normalizeError } from '../../query/errors.ts'
 import { formatText } from '../../logic/format.js'
 import {
   effectivePresetOf,
@@ -65,6 +66,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
   } = deps
 
   const [sending, setSending] = React.useState(false)
+  const submitGenerateMutation = useSubmitGenerateMutation()
   const [gatedPresetId, setGatedPresetId] = React.useState('')
   const [vastPreflight, setVastPreflight] = React.useState<any>(null)
   const [saladPreflight, setSaladPreflight] = React.useState<any>(null)
@@ -267,36 +269,39 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
     pendingRef.current = body
     ui.setError(null)
     try {
-      const result: any = await alive(submitGenerate(requestBody))
-      if (!result) return false
-      if (result.ok && result.data && result.data.id) {
-        const jobId = result.data.id
-        trackQueueJob(jobId)
-        const entries: any[] = []
-        if (options.pushUser !== false) {
-          entries.push({
-            role: 'user',
-            kind: 'form',
-            source: options.source || 'form',
-            text: body.prompt,
-            summary: formSummaryOf(body),
-          })
-        }
-        entries.push({ role: 'assistant', kind: 'job', jobId, stage: 'pending', text: t('studio.chat.pending') })
-        chat.pushMessages(entries)
-        if (options.pushUser !== false && form.markClean(submittedForm)) {
-          form.clearDraft()
-        }
-        if (library.workspaceMode === 'new_draft' || options.newDraft === true) library.markNewDraftSubmitted(jobId)
-        triggerQueueFly(flyOriginRect)
-        host.refresh()
-        const queuePaused = Boolean(control?.queue?.paused && !(control?.queue?.recoverableCount > 0))
-        ui.showToast(t(queuePaused ? 'studio.queue.pausedSubmitNotice' : 'studio.toast.submitted'))
+      let jobId = ''
+      try {
+        const data = await submitGenerateMutation.mutateAsync(requestBody)
+        jobId = data.id
+      } catch (error) {
         showPolicyNotice()
-        return true
+        const normalized = normalizeError(error)
+        ui.fail(normalized.code, normalized.message)
+        return false
       }
+      trackQueueJob(jobId)
+      const entries: any[] = []
+      if (options.pushUser !== false) {
+        entries.push({
+          role: 'user',
+          kind: 'form',
+          source: options.source || 'form',
+          text: body.prompt,
+          summary: formSummaryOf(body),
+        })
+      }
+      entries.push({ role: 'assistant', kind: 'job', jobId, stage: 'pending', text: t('studio.chat.pending') })
+      chat.pushMessages(entries)
+      if (options.pushUser !== false && form.markClean(submittedForm)) {
+        form.clearDraft()
+      }
+      if (library.workspaceMode === 'new_draft' || options.newDraft === true) library.markNewDraftSubmitted(jobId)
+      triggerQueueFly(flyOriginRect)
+      host.refresh()
+      const queuePaused = Boolean(control?.queue?.paused && !(control?.queue?.recoverableCount > 0))
+      ui.showToast(t(queuePaused ? 'studio.queue.pausedSubmitNotice' : 'studio.toast.submitted'))
       showPolicyNotice()
-      ui.fail(result.code, result.message)
+      return true
     } finally {
       setSending(false)
     }

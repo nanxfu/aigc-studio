@@ -12,13 +12,14 @@ import React from 'react'
 import { TIMEOUTS } from '../../../shared/contract.js'
 
 import {
-  cancelJob as cancelJobRequest,
-  controlQueue, reorderJob, retryJob, recoverQueue, jobGroupAction,
-  revealOutput,
-  runProbe as runProbeRequest,
-  startSession as startSessionRequest,
-  stopSession as stopSessionRequest,
-} from '../../api/resources.js'
+  useCancelJobMutation,
+  useQueueActionMutation,
+  useRevealOutputMutation,
+  useRunProbeMutation,
+  useStartSessionMutation,
+  useStopSessionMutation,
+} from '../../query/useComputeMutations.ts'
+import { normalizeError } from '../../query/errors.ts'
 import { formatText } from '../../logic/format.js'
 import { pendingJobsOf, stateJobs } from '../../logic/jobs.js'
 import { probeOutcomeOf } from '../../logic/probe.js'
@@ -31,21 +32,18 @@ import {
 import { computeStatusOf } from '../../logic/status.js'
 import { updateOf } from '../../logic/update.js'
 
-/** 已发出取消请求、还没在宿主快照里收敛的任务 id；同一个 id 只保留一次。 */
-function rememberCancelling(previous, id) {
-  if (!Array.isArray(previous)) return [id]
-  return previous.includes(id) ? previous : [...previous, id]
-}
-
-export function useSessionControl({ t, host, ui, alive }) {
-  const [busy, setBusy] = React.useState('')
-  const [probing, setProbing] = React.useState(false)
+export function useSessionControl({ t, host, ui }) {
   const [probeReport, setProbeReport] = React.useState(null)
-  const [cancellingIds, setCancellingIds] = React.useState([])
-  // 与 cancellingIds 同步的集合：双击/重入时用它做同步判重，不依赖尚未提交的 state。
+  const startMutation = useStartSessionMutation()
+  const stopMutation = useStopSessionMutation()
+  const cancelMutation = useCancelJobMutation()
+  const revealMutation = useRevealOutputMutation()
+  const probeMutation = useRunProbeMutation()
+  const queueMutation = useQueueActionMutation()
+  // 取消中的任务：mutation 是同步串行的，但每个 id 的「界面置灰」要单独记。
   const cancellingRef = React.useRef(new Set())
-  // 启动/重排请求的同步判重：state 里的 busy 要等下一轮渲染才生效，双击仍会发两次请求。
-  const startingRef = React.useRef(false)
+  const [, forceCancellingRender] = React.useReducer((n) => n + 1, 0)
+  const cancellingIds = [...cancellingRef.current]
 
   const state = host.state
   const session = (state && state.session) || null
@@ -80,17 +78,17 @@ export function useSessionControl({ t, host, ui, alive }) {
 
   // 任务离开活动队列（已取消/已完成）后撤掉本地「取消中」标记；
   // 只要 pendingJobs 没变化就不更新状态，避免每次宿主轮询都触发一次重渲染。
-  const pendingSignature = pendingJobs.map((job) => job.id).join(',')
   React.useEffect(() => {
     const activeIds = new Set(pendingJobs.map((job) => job.id))
+    let changed = false
     for (const id of [...cancellingRef.current]) {
-      if (!activeIds.has(id)) cancellingRef.current.delete(id)
+      if (!activeIds.has(id)) {
+        cancellingRef.current.delete(id)
+        changed = true
+      }
     }
-    setCancellingIds((prev) => {
-      const next = prev.filter((id) => activeIds.has(id))
-      return next.length === prev.length ? prev : next
-    })
-  }, [pendingSignature])
+    if (changed) forceCancellingRender()
+  }, [pendingJobs.map((job) => job.id).join(',')])
 
   // 宿主状态轮询失败：当前已有更具体的错误时保留它，否则借现有 error/指引通道提示；
   // 按 code+message 去重，避免每 10 秒把同一失败重复弹一遍。
@@ -119,22 +117,20 @@ export function useSessionControl({ t, host, ui, alive }) {
    * 失败一律走现有 ui.fail 指引通道，客户端不吞错。
    */
   async function requestStart(presetId, options) {
-    if (busy || startingRef.current) return
-    startingRef.current = true
-    setBusy('start')
+    if (startMutation.isPending) return
     try {
-      const result = await alive(startSessionRequest(presetId, options))
-      if (!result) return
-      if (!result.ok) ui.fail(result.code, result.message)
-      else if (result.data?.ok === false) {
-        const error = result.data.session?.error
+      const data = await startMutation.mutateAsync({ presetId, options })
+      if (data?.ok === false) {
+        const error = data.session?.error
         ui.fail(error?.code || 'session_error', error?.message)
       } else ui.setError(null)
       host.refresh()
-      return result.ok && result.data?.ok !== false
-    } finally {
-      startingRef.current = false
-      setBusy('')
+      return data?.ok !== false
+    } catch (cause) {
+      const failure = normalizeError(cause)
+      ui.fail(failure.code, failure.message)
+      host.refresh()
+      return false
     }
   }
 
@@ -153,15 +149,14 @@ export function useSessionControl({ t, host, ui, alive }) {
   }
 
   async function stopSession() {
-    if (busy) return
-    setBusy('stop')
+    if (stopMutation.isPending) return
     try {
-      const result = await alive(stopSessionRequest())
-      if (!result) return
-      if (!result.ok) ui.fail(result.code, result.message)
+      await stopMutation.mutateAsync()
       host.refresh()
-    } finally {
-      setBusy('')
+    } catch (cause) {
+      const failure = normalizeError(cause)
+      ui.fail(failure.code, failure.message)
+      host.refresh()
     }
   }
 
@@ -173,17 +168,19 @@ export function useSessionControl({ t, host, ui, alive }) {
     const target = typeof id === 'string' ? id.trim() : ''
     if (!target || cancellingRef.current.has(target)) return
     cancellingRef.current.add(target)
-    setCancellingIds((prev) => rememberCancelling(prev, target))
-    const result = await alive(cancelJobRequest(target))
-    if (!result) return
-    if (!result.ok) {
+    forceCancellingRender()
+    let data
+    try {
+      data = await cancelMutation.mutateAsync(target)
+    } catch (cause) {
       cancellingRef.current.delete(target)
-      setCancellingIds((prev) => prev.filter((item) => item !== target))
-      ui.fail(result.code, result.message)
+      forceCancellingRender()
+      const failure = normalizeError(cause)
+      ui.fail(failure.code, failure.message)
       return
     }
-    const job = result.data && result.data.job ? result.data.job : null
-    const disposition = result.data && result.data.disposition
+    const job = data.job
+    const disposition = data.disposition
     // 任务在点击前已经收敛：不谎报「已取消」，刷新快照让卡片自然消失。
     if (disposition === 'already-finished') {
       host.refresh()
@@ -200,59 +197,56 @@ export function useSessionControl({ t, host, ui, alive }) {
 
   /** 在系统文件管理器里打开产物目录。 */
   async function openFolder() {
-    const result = await alive(revealOutput())
-    if (!result) return
-    if (!result.ok) ui.showToast(t('studio.toast.revealFailed'))
+    try {
+      await revealMutation.mutateAsync()
+    } catch {
+      ui.showToast(t('studio.toast.revealFailed'))
+    }
   }
 
   async function runProbe(options = {}) {
     const silent = Boolean(options && options.silent)
-    if (probing) return
-    setProbing(true)
+    if (probeMutation.isPending) return
     // Host 的 /probe 会串行调用 kaggle CLI，首次检查约 20~30 秒；45 秒兜底，避免无限等待。
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), TIMEOUTS.clientProbeMs)
-    try {
-      const result = await alive(runProbeRequest(controller.signal))
-      if (!result) return
-      // Host 固定回 HTTP 200，成败只能看 payload.ok / probe.auth.ok。
-      if (!result.ok) {
-        setProbeReport({ status: result.code === 'timeout' ? 'timeout' : 'failed', message: result.message, probe: null })
-        if (!silent) ui.showToast(result.code === 'timeout' ? t('studio.probe.timeout') : t('studio.probe.failed'))
-        return
+    const outcome = await probeMutation.mutateAsync({ timeoutMs: TIMEOUTS.clientProbeMs })
+    if (!outcome.probe) {
+      setProbeReport({ status: outcome.status, message: outcome.message, probe: null })
+      if (!silent) {
+        ui.showToast(outcome.status === 'timeout' ? t('studio.probe.timeout') : t('studio.probe.failed'))
       }
-      const probeData = result.data && result.data.probe && typeof result.data.probe === 'object' ? result.data.probe : null
-      if (probeData && probeData.provider === 'colab') {
-        const ok = Boolean(result.data && result.data.ok)
-        const detail = Array.isArray(probeData.notes) && probeData.notes.length > 0 ? probeData.notes[0] : ''
-        setProbeReport({ status: ok ? 'ok' : 'failed', message: detail, probe: probeData })
-        if (!silent) {
-          if (ok) ui.showToast(t('studio.probe.ok'))
-          else if (probeData.auth && probeData.auth.errorCode === 'auth_required') ui.fail('auth_required', detail)
-          else ui.showToast(t('studio.probe.failed'))
-        }
-        host.refresh()
-        return
-      }
-      const outcome = probeOutcomeOf(result.data, { transport: kaggleTransport })
-      if (outcome.ok) {
-        setProbeReport({ status: 'ok', message: '', probe: outcome.probe })
-        if (!silent) {
-          if (ui.error && (ui.error.code === 'cli_missing' || ui.error.code === 'auth_required')) ui.setError(null)
-          ui.showToast(t('studio.probe.ok'))
-        }
-      } else {
-        setProbeReport({ status: 'failed', message: outcome.detail, probe: outcome.probe })
-        if (!silent) {
-          if (outcome.code === 'cli_missing' || outcome.code === 'auth_required') ui.fail(outcome.code, outcome.detail)
-          else ui.showToast(t('studio.probe.failed'))
-        }
+      return
+    }
+    const probeData = outcome.probe
+    if (probeData.provider === 'colab') {
+      const detail = Array.isArray(probeData.notes) && probeData.notes.length > 0 ? probeData.notes[0] : ''
+      const ok = outcome.status === 'ok'
+      setProbeReport({ status: outcome.status, message: detail, probe: probeData })
+      if (!silent) {
+        if (ok) ui.showToast(t('studio.probe.ok'))
+        else if (probeData.auth && probeData.auth.errorCode === 'auth_required') ui.fail('auth_required', detail)
+        else ui.showToast(t('studio.probe.failed'))
       }
       host.refresh()
-    } finally {
-      clearTimeout(timer)
-      setProbing(false)
+      return
     }
+    const resolved = probeOutcomeOf(outcome.probe, { transport: kaggleTransport })
+    if (resolved.ok) {
+      setProbeReport({ status: 'ok', message: '', probe: resolved.probe })
+      if (!silent) {
+        if (ui.error && (ui.error.code === 'cli_missing' || ui.error.code === 'auth_required')) ui.setError(null)
+        ui.showToast(t('studio.probe.ok'))
+      }
+    } else {
+      setProbeReport({ status: 'failed', message: resolved.detail, probe: resolved.probe })
+      if (!silent) {
+        if (resolved.code === 'cli_missing' || resolved.code === 'auth_required') {
+          ui.fail(resolved.code, resolved.detail)
+        } else {
+          ui.showToast(t('studio.probe.failed'))
+        }
+      }
+    }
+    host.refresh()
   }
 
   return {
@@ -273,24 +267,23 @@ export function useSessionControl({ t, host, ui, alive }) {
     colabProbe: (state && state.colabProbe) || null,
     // 私有 Worker 脱敏摘要（endpointUrl + tokenConfigured），顶栏展示连接目标用。
     worker: (state && state.privateWorker) || null,
-    busy,
-    probing,
+    busy: startMutation.isPending ? 'start' : stopMutation.isPending ? 'stop' : '',
+    probing: probeMutation.isPending,
     probeReport,
     startSession,
     requeueSession,
     stopSession,
     cancelJob,
     queueAction: async (kind, body) => {
-      const request = kind === 'retry' ? retryJob(body.id)
-        : kind === 'reorder' ? reorderJob(body)
-          : kind === 'recovery' ? recoverQueue(body.action)
-            : kind === 'group' ? jobGroupAction(body.groupId, body.action)
-              : controlQueue(body)
-      const result = await alive(request)
-      if (!result) return false
-      if (!result.ok) { ui.fail(result.code, result.message); return false }
-      const rejected = result.data?.rejected ?? []
-      if (rejected.length) ui.fail(rejected[0].code, rejected[0].message)
+      let data
+      try {
+        data = await queueMutation.mutateAsync({ kind, body })
+      } catch (cause) {
+        const failure = normalizeError(cause)
+        ui.fail(failure.code, failure.message)
+        return false
+      }
+      if (data.rejected.length) ui.fail(data.rejected[0].code, data.rejected[0].message)
       await host.refresh()
       return true
     },

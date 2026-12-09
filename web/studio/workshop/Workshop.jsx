@@ -17,11 +17,9 @@ import { IMPORT, WORKSHOP } from '../../../shared/contract.js'
 import {
   evaluateWorkshopCompute,
 } from '../../../shared/workshop-compute.js'
-import { importImageFile } from '../../api/resources.js'
 import { resourceFetch } from '../../api.js'
-import {
-  vectorizeWorkshopImage,
-} from '../../api/workshop.js'
+import { useImportImageMutation } from '../../query/useImportMutations.ts'
+import { vectorizeToSvg } from '../../query/useWorkshopJobs.ts'
 import { transcodeWebpDataUrl } from '../imageFile.js'
 import { formatText } from '../../logic/format.js'
 import { controlFeatureEnabled } from '../../logic/control.js'
@@ -249,6 +247,7 @@ function defaultParams() {
 export { clearWorkshopPerceptionCache } from './useWorkshopPerception.js'
 
 export function Workshop(props) {
+  const importImageMutation = useImportImageMutation()
   const { t, ui, compute, library, actions } = props
   const initialEntry = props.initialEntry && props.initialEntry.image ? props.initialEntry : null
   const initialPath = initialEntry && initialEntry.image
@@ -1444,7 +1443,7 @@ export function Workshop(props) {
     if (busy) return
     dispatch({ type: 'SET_BUSY', busy: 'vectorize' })
     try {
-      const response = await vectorizeWorkshopImage({ path: sourcePath, options: { ...params.vector } })
+      const response = await vectorizeToSvg({ path: sourcePath, options: { ...params.vector } })
       if (!response.ok) {
         dispatch({
           type: 'SET_STATUS',
@@ -1600,8 +1599,7 @@ export function Workshop(props) {
       const rawData = await fileToDataUrl(file)
       if (!rawData) throw new Error('read failed')
       const data = await transcodeWebpDataUrl(rawData, { maxBytes: IMPORT.maxBytes })
-      const response = await importImageFile({ data, name: file.name })
-      const entry = response && response.ok && response.data ? response.data.entry : null
+      const entry = await importImageMutation.mutateAsync({ data, name: file.name })
       if (!entry || !entry.image) throw new Error('import failed')
       setUploadedWorks((previous) => [entry, ...previous])
       selectWork(entry)

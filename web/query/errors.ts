@@ -46,9 +46,14 @@ export function normalizeError(error: unknown, fallbackCode = 'internal_error'):
  */
 export function businessFailureOf(payload: unknown): NormalizedError | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
-  const shape = payload as { ok?: unknown; error?: unknown }
+  // 部分端点（session 启停）把业务错误挂在 `session.error` 上，而不是顶层 `error`。
+  const shape = payload as {
+    ok?: unknown
+    error?: unknown
+    session?: { error?: unknown } | null
+  }
   if (shape.ok !== false) return null
-  const error = shape.error
+  const error = shape.error ?? (shape.session && typeof shape.session === 'object' ? shape.session.error : null)
   if (error && typeof error === 'object') {
     const nested = error as { code?: unknown; message?: unknown }
     return {

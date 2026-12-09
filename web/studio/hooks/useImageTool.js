@@ -30,7 +30,9 @@ import { styleLoraCompatibility } from '../../../shared/game-styles.js'
 import { isHardIncompatibleStyleLora } from '../../logic/formReconcile.js'
 import { activeQualityModeOf, modeSwitchPatch, variantRequestOf } from '../../../shared/variants.js'
 
-import { saveLocalUpscale as saveLocalUpscaleRequest, submitGenerate } from '../../api/resources.js'
+import { useSubmitGenerateMutation } from '../../query/useWorkshopMutations.ts'
+import { useSaveLocalUpscaleMutation } from '../../query/useLocalUpscaleMutations.ts'
+import { normalizeError } from '../../query/errors.ts'
 import { formatDuration, formatText, positiveSize } from '../../logic/format.js'
 import { isBareImportOf, presetLabelOf } from '../../logic/generate.js'
 import { presetAvailableForProvider } from '../../logic/preset.js'
@@ -246,6 +248,8 @@ export function useImageTool({
   runLocalUpscale: runLocalUpscaleImpl,
   saveLocalUpscale: saveLocalUpscaleImpl,
 }) {
+  const submitGenerateMutation = useSubmitGenerateMutation()
+  const saveLocalUpscaleMutation = useSaveLocalUpscaleMutation()
   const runContextRef = React.useRef({ waitForProvider, getRunContext, onBlocked })
   runContextRef.current = { waitForProvider, getRunContext, onBlocked }
   const rawList = Array.isArray(presets) ? presets.filter((item) => item && item.id) : []
@@ -578,11 +582,20 @@ export function useImageTool({
     setSubmitting(true)
     ui.setError(null)
     try {
-      const result = await alive(submitGenerate({ ...body, ...(targetProvider ? { provider: targetProvider } : {}) }))
-      if (!result) return false
-      if (result.ok && result.data && result.data.id) {
+      let data
+      try {
+        data = await submitGenerateMutation.mutateAsync({
+          ...body,
+          ...(targetProvider ? { provider: targetProvider } : {}),
+        })
+      } catch (error) {
+        const failure = normalizeError(error)
+        ui.fail(failure.code, failure.message)
+        return false
+      }
+      {
         setPendingTool({
-          jobId: result.data.id,
+          jobId: data.id,
           target,
           body,
           parentPath: target.path,
@@ -591,12 +604,10 @@ export function useImageTool({
         })
         ui.showToast(t('studio.imageTool.upscaleSubmitted'))
         if (typeof onSubmitted === 'function') {
-          onSubmitted(result.data, { tool: tool.id, target, body })
+          onSubmitted(data, { tool: tool.id, target, body })
         }
         return true
       }
-      ui.fail(result.code, result.message)
-      return false
     } finally {
       inFlightRef.current = false
       setSubmitting(false)
@@ -692,17 +703,29 @@ export function useImageTool({
       patchLocalUpscaleJob(id, {
         stageLabel: formatLocalUpscaleStage(t, savingInfo),
       })
-      const result = await alive(saver({
-        blob: upscaled.blob || undefined,
-        data: upscaled.data || undefined,
-        sourcePath: target.path,
-        width: upscaled.width,
-        height: upscaled.height,
-        prompt: target.prompt,
-        model: upscaled.modelId,
-        ep: upscaled.ep,
-        elapsedMs: upscaled.elapsedMs,
-      }))
+      let result
+      try {
+        result = await alive(
+          Promise.resolve(
+            saver({
+              blob: upscaled.blob || undefined,
+              data: upscaled.data || undefined,
+              sourcePath: target.path,
+              width: upscaled.width,
+              height: upscaled.height,
+              prompt: target.prompt,
+              model: upscaled.modelId,
+              ep: upscaled.ep,
+              elapsedMs: upscaled.elapsedMs,
+            }),
+          ).then((value) => (value && typeof value === 'object' && 'ok' in value
+            ? value
+            : { ok: true, data: value })),
+        )
+      } catch (error) {
+        const failure = normalizeError(error)
+        result = { ok: false, code: failure.code, message: failure.message }
+      }
       if (!result) return false
       if (!result.ok || !result.data?.entry?.image) {
         const reason = friendlyLocalUpscaleError(t, { message: result.message || '' })
@@ -791,7 +814,10 @@ export function useImageTool({
    */
   function sendLocalUpscale(tool, target) {
     const runner = typeof runLocalUpscaleImpl === 'function' ? runLocalUpscaleImpl : runLocalUpscaleEngine
-    const saver = typeof saveLocalUpscaleImpl === 'function' ? saveLocalUpscaleImpl : saveLocalUpscaleRequest
+    // 引擎在浏览器里跑；落盘走 Query 层的 mutation，实现仍是同一个请求。
+    const saver = typeof saveLocalUpscaleImpl === 'function'
+      ? saveLocalUpscaleImpl
+      : (input) => saveLocalUpscaleMutation.mutateAsync(input)
     localUpscaleSeqRef.current += 1
     const id = `local-upscale-${Date.now().toString(36)}-${localUpscaleSeqRef.current}`
     const createdAt = new Date().toISOString()
@@ -1149,11 +1175,22 @@ export function useImageTool({
     setSubmitting(true)
     ui.setError(null)
     try {
-      const result = await alive(submitGenerate({ ...body, ...(targetProvider ? { provider: targetProvider } : {}) }))
-      if (!result) return false
-      if (result.ok && result.data && result.data.id) {
+      let data
+      try {
+        data = await submitGenerateMutation.mutateAsync({
+          ...body,
+          ...(targetProvider ? { provider: targetProvider } : {}),
+        })
+      } catch (error) {
+        // 失败：收起编辑态但保留草稿，用户可从 dock 的「继续编辑」恢复后重试。
+        const failure = normalizeError(error)
+        setEditorOpen(false)
+        ui.fail(failure.code, failure.message)
+        return false
+      }
+      {
         setPendingTool({
-          jobId: result.data.id,
+          jobId: data.id,
           target: current.target,
           body,
           // 阶段十三：幽灵节点溯源（Host /state 快照里 params.reference.sourcePath 也能推断，
@@ -1168,14 +1205,10 @@ export function useImageTool({
         setEditorOpen(false)
         ui.showToast(t('studio.imageTool.submitted'))
         if (typeof onSubmitted === 'function') {
-          onSubmitted(result.data, { tool: tool.id, target: current.target, body })
+          onSubmitted(data, { tool: tool.id, target: current.target, body })
         }
         return true
       }
-      // 失败：收起编辑态但保留草稿，用户可从 dock 的「继续编辑」恢复后重试。
-      setEditorOpen(false)
-      ui.fail(result.code, result.message)
-      return false
     } finally {
       // 卸载导致 alive 返回 null 时也保证闸门复位（组件已经卸载，置状态无害）。
       inFlightRef.current = false

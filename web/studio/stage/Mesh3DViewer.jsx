@@ -1,8 +1,8 @@
 import React from 'react'
 import { MESH3D } from '../../../shared/contract.js'
-import { importImageFile } from '../../api/library.ts'
-import { optimizeMesh3dWork } from '../../api/workshop.ts'
-import { request, resourceFetch, routePath } from '../../api.js'
+import { resourceFetch } from '../../api.js'
+import { useImportImageMutation } from '../../query/useImportMutations.ts'
+import { optimizeMesh3d, saveMesh3dPreview } from '../../query/useMesh3dJobs.ts'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
 import { Icon } from '../icons.jsx'
 import '../../styles/mesh3d.css'
@@ -27,6 +27,7 @@ const REFLOW_KINDS = [
 ]
 
 export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
+  const importImageMutation = useImportImageMutation()
   const host = React.useRef(null)
   const viewer = React.useRef(null)
   const modeSegRef = React.useRef(null)
@@ -95,9 +96,9 @@ export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
           signal: controller.signal,
           onLost: () => setState('error'),
           onPreview: image.previewUrl ? null : (data) => {
-            void request(routePath('mesh3dPreview'), {
-              method: 'POST',
-              body: JSON.stringify({ path: image.path, data }),
+            void saveMesh3dPreview({
+              path: image.path,
+              data,
               signal: controller.signal,
             }).then((result) => {
               if (controller.signal.aborted) return
@@ -177,7 +178,7 @@ export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
     setOptimizeReport(null)
     setOptimizedEntry(null)
     try {
-      const result = await optimizeMesh3dWork({
+      const optimized = await optimizeMesh3d({
         path: image.path,
         preset: optimizePreset,
         format: deliverFormat,
@@ -187,12 +188,8 @@ export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
         normalizeScale,
         keepSmallComponents,
       })
-      if (!result.ok) {
-        setOptimizeError(result.message || t('studio.mesh3d.optimizeFailed'))
-        return
-      }
-      setOptimizeReport(result.report)
-      setOptimizedEntry(result.entry)
+      setOptimizeReport(optimized.report)
+      setOptimizedEntry(optimized.entry)
       // 新作品已落进作品库：通知外层刷新，用户能在作品条里直接看到派生模型。
       onPreviewSaved?.()
     } catch (error) {
@@ -224,12 +221,7 @@ export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
         return
       }
       const name = `${image.file || 'model'}-${kind === 'normal' ? 'normal' : 'view'}.png`
-      const result = await importImageFile({ data: captured.dataUrl, name })
-      if (!result?.ok) {
-        setReflowError(result?.message || t('studio.mesh3d.reflowFailed'))
-        return
-      }
-      const entry = result.data?.entry
+      const entry = await importImageMutation.mutateAsync({ data: captured.dataUrl, name })
       const handled = onReflow?.(kind, captured, entry)
       if (!handled) {
         // 导入成功但外层没有接住槽位：至少让作品库刷新，用户能手动选它。

@@ -12,14 +12,10 @@ import {
   localGpuModelStateOf,
   localGpuNeededBytesOf,
 } from '../../../shared/local-gpu-ui.js'
-import {
-  downloadLocalModel,
-  deleteLocalModel,
-  toggleLocalModel,
-} from '../../api/localModels.js'
 import { useLocalGpuSetup } from '../../hooks/useLocalGpuSetup.ts'
 import {
   useLocalGpuConfigQuery,
+  useLocalModelMutations,
   useLocalModelsQuery,
 } from '../../query/useLocalModelQueries.ts'
 import { normalizeError } from '../../query/errors.ts'
@@ -87,6 +83,7 @@ export function SettingsLocalModelsSection({
     } catch {}
   }, [propLocalGpu, onLocalGpuChanged, localGpuQuery])
   const gpuSetup = useLocalGpuSetup({ onReady: refreshLocalGpu })
+  const { download: downloadModel, remove: removeModel, toggle: toggleModel } = useLocalModelMutations()
 
   React.useEffect(() => {
     aliveRef.current = true
@@ -140,20 +137,25 @@ export function SettingsLocalModelsSection({
     setError(settingsErrorText(t, normalizeError(modelsQuery.error)) || t('studio.settings.loadFailed'))
   }, [modelsQuery.isError, modelsQuery.error, t])
 
+  /** 删除按钮要给 `run()` 一个可比较的动作身份，避免函数引用比较。 */
+  const removeModelAction = (id) => removeModel.mutateAsync(id)
+  const downloadModelAction = (id) => downloadModel.mutateAsync(id)
+
   async function run(id, action) {
     if (actionLockRef.current) return
     actionLockRef.current = true
     setBusyId(id)
     setError('')
     try {
-      const res = await action(id)
+      await action(id)
       await refresh()
       if (!aliveRef.current) return
       setConfirmDeleteId('')
-      if (!res.ok) setError(settingsErrorText(t, res) || t('studio.settings.loadFailed'))
-      else if (action === deleteLocalModel && !catalogOpen) catalogToggleRef.current?.focus()
-    } catch {
-      if (aliveRef.current) setError(t('studio.settings.loadFailed'))
+      if (action === removeModelAction && !catalogOpen) catalogToggleRef.current?.focus()
+    } catch (cause) {
+      if (aliveRef.current) {
+        setError(settingsErrorText(t, normalizeError(cause)) || t('studio.settings.loadFailed'))
+      }
     } finally {
       actionLockRef.current = false
       if (aliveRef.current) setBusyId('')
@@ -162,7 +164,7 @@ export function SettingsLocalModelsSection({
 
   async function handleToggle(item) {
     if (item.disabledBy === 'env') return
-    await run(item.id, () => toggleLocalModel(item.id, Boolean(item.disabled)))
+    await run(item.id, () => toggleModel.mutateAsync({ id: item.id, enabled: Boolean(item.disabled) }))
   }
 
   const localGenAssets = React.useMemo(
@@ -609,7 +611,7 @@ export function SettingsLocalModelsSection({
                           disabled={
                             Boolean(busyId) || item.status === 'downloading' || item.disabled
                           }
-                          onClick={() => void run(item.id, downloadLocalModel)}
+                          onClick={() => void run(item.id, downloadModelAction)}
                         >
                           <Icon name="download" size={12} />
                           {item.status === 'downloading'
@@ -642,7 +644,7 @@ export function SettingsLocalModelsSection({
                           type="button"
                           className="ofs-chip"
                           disabled={Boolean(busyId)}
-                          onClick={() => void run(item.id, deleteLocalModel)}
+                          onClick={() => void run(item.id, removeModelAction)}
                         >
                           {t('settings.localModels.confirmClear')}
                         </button>

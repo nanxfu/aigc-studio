@@ -11,7 +11,7 @@
 import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
-import { searchTagsRequest } from '../../api/resources.js'
+import { searchPromptTags } from '../../query/usePromptAi.ts'
 import { referenceListOf, referenceMaxCount } from '../../logic/reference.js'
 import { filesOf, hasFilePayload, hasWorkDragPayload, workDragPathOf } from '../drag.js'
 import { ChatReferenceBar, CHAT_REF_ACCEPT } from '../ChatReferenceBar.jsx'
@@ -226,7 +226,7 @@ export function ChatComposer(props) {
           onPaste={onPaste}
           onSubmit={onSend}
           fetchSuggestions={async (q, candidates) => {
-            const res = await searchTagsRequest({ q, candidates, limit: 8, style: 'natural' })
+            const res = await searchPromptTags({ q, candidates, limit: 8, style: 'natural' })
             if (!res?.ok || !Array.isArray(res.data?.items)) return []
             return { items: res.data.items, matchedIndex: res.data.matchedIndex }
           }}

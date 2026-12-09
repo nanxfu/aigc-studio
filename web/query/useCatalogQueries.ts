@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, unwrapApi } from '../api.ts'
 import { previewRuntimePlan, refreshImageModels } from '../api/core.ts'
+import { checkUpdate } from '../api/providers.ts'
 import { studioQueryKeys } from './keys.ts'
 
 /**
@@ -18,6 +19,28 @@ export function useRefreshImageModelsMutation() {
       return {
         presets: Array.isArray(data?.presets) ? (data.presets as Record<string, unknown>[]) : [],
       }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: studioQueryKeys.state() })
+    },
+  })
+}
+
+/**
+ * 手动检查更新（POST /api/update/check）。
+ *
+ * 只读形态（便携 / 解压 / 开发 / 浏览器）用一次显式检查换 `/state.update`：
+ * 成功即失效宿主快照，UI 从同一条状态链读结果。
+ */
+export function useCheckUpdateMutation() {
+  const queryClient = useQueryClient()
+  return useMutation<Record<string, unknown> | null, ApiError, void>({
+    scope: { id: 'studio:update-check' },
+    mutationFn: async () => {
+      const data = unwrapApi(await checkUpdate()) as { update?: unknown } | null
+      return data && typeof data.update === 'object'
+        ? (data.update as Record<string, unknown>)
+        : null
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: studioQueryKeys.state() })

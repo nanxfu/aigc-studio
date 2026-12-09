@@ -11,10 +11,7 @@
 
 import React from 'react'
 
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { unwrapApi } from '../../api.ts'
-import { checkUpdate } from '../../api/resources.js'
-import { studioQueryKeys } from '../../query/keys.ts'
+import { useCheckUpdateMutation } from '../../query/useCatalogQueries.ts'
 import { useStudioHostState } from '../HostStateContext.js'
 import { desktop } from '../../runtime.js'
 import {
@@ -28,7 +25,6 @@ const FALLBACK_POLL_MS = 60_000
 
 export function useUpdate(options = {}) {
   const bridge = desktop()?.updater ?? null
-  const queryClient = useQueryClient()
   const pollMs = Number(options.pollMs) > 0 ? Number(options.pollMs) : FALLBACK_POLL_MS
   const host = useStudioHostState({ enabled: !bridge })
   const [bridgeState, setBridgeState] = React.useState(null)
@@ -42,17 +38,8 @@ export function useUpdate(options = {}) {
   const [gate, setGate] = React.useState(null)
   const mountedRef = React.useRef(true)
   const downloadLockRef = React.useRef(false)
-  // 只读形态的版本检查走 mutation：失败以 ApiError 表达，成功后失效宿主快照。
-  const checkMutation = useMutation({
-    scope: { id: 'studio:update-check' },
-    mutationFn: async () => {
-      const data = unwrapApi(await checkUpdate())
-      return updateStateOf(data && data.update)
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: studioQueryKeys.state() })
-    },
-  })
+  // 只读形态的版本检查走 Query 层的 mutation：失败以 ApiError 表达，成功后失效宿主快照。
+  const checkMutation = useCheckUpdateMutation()
 
   React.useEffect(() => {
     mountedRef.current = true

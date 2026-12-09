@@ -22,7 +22,7 @@ import React from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 
-import { exportLibraryZip } from '../../api/resources.ts'
+import { exportWorkshopZip } from '../../query/useWorkshopJobs.ts'
 import {
   mergeHistoryPages,
   pendingJobsOf,
@@ -674,7 +674,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   async function exportCollectionZip(paths, name = 'collection') {
     const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
     if (list.length === 0) return false
-    const result = await alive(exportLibraryZip(list, name))
+    const result = await alive(exportWorkshopZip(list, name))
     if (!result) return false
     if (!result.ok) {
       uiRef.current.fail(result.code, result.message)

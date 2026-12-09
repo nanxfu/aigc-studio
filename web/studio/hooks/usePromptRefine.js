@@ -12,7 +12,7 @@ import React from 'react'
 
 import { applyAllLintFixes, applyLintFix } from '../../../shared/prompt-linter.js'
 
-import { enhancePromptRequest } from '../../api/resources.js'
+import { enhancePrompt } from '../../query/usePromptAi.ts'
 import { translateOutcomeOf } from '../../logic/prompt.js'
 import {
   collectSelectedTweaks,
@@ -108,7 +108,7 @@ export function usePromptRefine({
     setRefineNotice(null)
     setEnhancing(true)
     try {
-      const result = await alive(enhancePromptRequest({
+      const result = await alive(enhancePrompt({
         prompt: currentPrompt,
         presetId: formRef.current.presetId,
         cfg: formRef.current.cfg,
@@ -160,7 +160,7 @@ export function usePromptRefine({
     setRefineNotice(null)
     setTranslating(true)
     try {
-      const result = await alive(enhancePromptRequest({
+      const result = await alive(enhancePrompt({
         prompt: currentPrompt,
         presetId: formRef.current.presetId,
         locale: isEn ? 'en' : 'zh',
@@ -207,7 +207,7 @@ export function usePromptRefine({
     setTranslatingI2v(true)
     try {
       const result = await alive(
-        enhancePromptRequest({
+        enhancePrompt({
           prompt: basePrompt,
           presetId: formRef.current.presetId,
           locale: isEn ? 'en' : 'zh',
@@ -266,7 +266,7 @@ export function usePromptRefine({
     setRefineNotice(null)
     setMergingRefine(true)
     try {
-      const result = await alive(enhancePromptRequest({
+      const result = await alive(enhancePrompt({
         prompt: currentPrompt,
         presetId: formRef.current.presetId,
         cfg: formRef.current.cfg,

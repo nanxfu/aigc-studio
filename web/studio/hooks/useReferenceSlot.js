@@ -11,7 +11,7 @@
 
 import React from 'react'
 
-import { importImageFile } from '../../api/resources.js'
+import { useImportImageMutation } from '../../query/useImportMutations.ts'
 import { formatText } from '../../logic/format.js'
 import { importPrecheckOf } from '../../logic/import.js'
 import {
@@ -24,6 +24,7 @@ import {
 import { dataUrlBytesOf, readFileAsDataUrl, transcodeWebpDataUrl } from '../imageFile.js'
 
 export function useReferenceSlot({ t, alive, ui, form, library }) {
+  const importImageMutation = useImportImageMutation()
   const [busy, setBusy] = React.useState(false)
   // 事件回调里判重入：拖入 / 选择可能在同一帧连续触发（一次拖入多张）。
   const busyRef = React.useRef(false)
@@ -87,9 +88,15 @@ export function useReferenceSlot({ t, alive, ui, form, library }) {
           toast('studio.reference.tooLarge', { size: referenceMaxMiB() })
           continue
         }
-        const result = await alive(importImageFile({ data: uploadDataUrl, name: precheck.name || undefined }))
-        if (!result) return added
-        const entry = result.ok && result.data ? result.data.entry : null
+        let entry = null
+        try {
+          entry = await importImageMutation.mutateAsync({
+            data: uploadDataUrl,
+            name: precheck.name || undefined,
+          })
+        } catch {
+          entry = null
+        }
         if (!entry) {
           toast('studio.reference.importFailed')
           continue

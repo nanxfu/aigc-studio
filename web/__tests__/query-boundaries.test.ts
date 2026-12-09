@@ -30,7 +30,15 @@ const TRANSPORT_ALLOWLIST: Record<string, string> = {
   'web/studio/hooks/useChatThread.js': 'streamAgentChat：SSE 原生流（其余读写已经迁走）',
 }
 
-const TRANSPORT_NAMES = new Set(['routePath', 'apiUrl', 'resourceFetch'])
+// 传输 / 类型原语：URL 拼装、二进制流、SSE 原生流、异常类型。
+// 它们不承载业务 JSON，包进 Query 只会多一层没有订阅者的壳。
+const TRANSPORT_NAMES = new Set([
+  'routePath',
+  'apiUrl',
+  'resourceFetch',
+  'streamAgentChat',
+  'ApiError',
+])
 
 /**
  * 尚未迁移的资源函数导入，按批次递减。
@@ -38,26 +46,7 @@ const TRANSPORT_NAMES = new Set(['routePath', 'apiUrl', 'resourceFetch'])
  * 一个文件可以同时在 TRANSPORT_ALLOWLIST 与 PENDING 里：前者说明它的传输原语是
  * 合法豁免，后者说明它还有真正的业务读要迁。Batch 3 收官时这份表必须为空。
  */
-const PENDING: Record<string, string> = {
-  // Batch 2 —— 模型清单 / 本机 GPU / 资产工坊与 3D
-  'web/studio/hooks/useStudioWorkshopActions.ts': 'Batch 2 · submitGenerate / submitWorkshopOp',
-  'web/studio/settings/SettingsLocalModelsSection.jsx': 'Batch 2 · 本机模型清单',
-  // Batch 3 —— 算力鉴权、生成队列与 Chat
-  'web/studio/chat/ChatComposer.jsx': 'Batch 3 · searchTagsRequest',
-  'web/studio/hooks/useImageTool.js': 'Batch 3 · submitGenerate / saveLocalUpscale',
-  'web/studio/hooks/useKaggleLogin.js': 'Batch 3 · 登录轮询状态机',
-  'web/studio/hooks/usePromptRefine.js': 'Batch 3 · enhancePromptRequest',
-  'web/studio/hooks/usePromptTags.js': 'Batch 3 · 标签检索 / 预算',
-  'web/studio/hooks/useProviderSelection.js': 'Batch 3 · saveSettings 串行化',
-  'web/studio/hooks/useReferenceSlot.js': 'Batch 3 · importImageFile',
-  'web/studio/hooks/useSessionControl.js': 'Batch 3 · 会话启停与队列控制',
-  'web/studio/hooks/useStudioGenerate.ts': 'Batch 3 · submitGenerate',
-  'web/studio/hooks/useUpdate.js': 'Batch 3 · unwrapApi 边界归位',
-  'web/studio/hooks/useWorkLibrary.js': 'Batch 3 · zip 导出',
-  'web/studio/stage/Mesh3DViewer.jsx': 'Batch 2 · importImageFile / optimizeMesh3dWork',
-  'web/studio/workshop/Workshop.jsx': 'Batch 2 · importImageFile / vectorizeWorkshopImage',
-  'web/studio/hooks/useChatThread.js': 'Batch 3 · chat 历史读写（SSE 流另行豁免）',
-}
+const PENDING: Record<string, string> = {}
 
 interface Hit {
   file: string
@@ -98,6 +87,12 @@ function apiImports(): Hit[] {
 }
 
 describe('web/api boundaries', () => {
+  it('has finished the migration: no pending call sites remain', () => {
+    // 收官断言：Batch 3 结束时台账必须为空。新增直调请先迁到 web/query，
+    // 而不是往这里加名字——这张表只允许在迁移过程中短暂存在。
+    expect(Object.keys(PENDING)).toEqual([])
+  })
+
   it('imports only transport primitives where explicitly allowlisted', () => {
     const offenders = apiImports()
       .filter((hit) => TRANSPORT_ALLOWLIST[hit.file])

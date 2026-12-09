@@ -15,12 +15,12 @@ import React from 'react'
 import { pinLoraSuggestions } from '../../../shared/lora-card.js'
 import { searchVideoLexicon } from '../../../shared/video-prompt.js'
 import {
-  analyzeTagsRequest,
-  fetchClipBudget,
-  fetchTagStatus,
-  lintTagsRequest,
-  searchTagsRequest,
-} from '../../api/resources.js'
+  analyzePrompt,
+  lintPrompt,
+  promptClipBudget,
+  searchPromptTags,
+} from '../../query/usePromptAi.ts'
+import { useTagStatusQuery } from '../../query/useSettingsQueries.ts'
 import { caretToken } from '../../logic/promptTags.js'
 
 const SUGGEST_DEBOUNCE_MS = 120
@@ -118,7 +118,7 @@ export function usePromptTags({
         family,
         presetId,
       }
-      const result = await alive(analyzeTagsRequest(payload))
+      const result = await alive(analyzePrompt(payload))
       if (!result || analyzeSequence.current !== id) return
       if (result.ok && result.data) {
         setIntrospect('ready')
@@ -138,9 +138,9 @@ export function usePromptTags({
       }
       // 兼容回退：旧宿主没有 `/api/tags/analyze` 时退回原双接口。
       const [lintRes, budgetRes] = await Promise.all([
-        alive(lintTagsRequest(payload)),
+        alive(lintPrompt(payload)),
         String(family ?? '').toLowerCase() === 'sdxl'
-          ? alive(fetchClipBudget({ text, family }))
+          ? alive(promptClipBudget({ text, family }))
           : Promise.resolve(null),
       ])
       if (analyzeSequence.current !== id) return
@@ -161,19 +161,11 @@ export function usePromptTags({
     }
   }, [alive, family, lorasKey, mediaMode, presetId, prompt, style])
 
-  // 词库状态只问一次：拿到条数后 UI 才显示「内置 N 个标签」这类确定信息。
+  // 词库状态与语义标签卡共用同一个 Query 槽：拿到条数后 UI 才显示「内置 N 个标签」。
+  const tagStatus = useTagStatusQuery()
   React.useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      const result = await alive(fetchTagStatus())
-      if (cancelled || !result || !result.ok) return
-      const next = result.data?.status
-      if (next && typeof next === 'object') setStatus(next)
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [alive])
+    if (tagStatus.data) setStatus(tagStatus.data)
+  }, [tagStatus.data])
 
   /** 供 CodeMirror 6 光标联想直接调用的单次异步查询源（后端选窗 + L1/L2-A/L3 + 视频词典 + LoRA 置顶）。 */
   const fetchSuggestions = React.useCallback(

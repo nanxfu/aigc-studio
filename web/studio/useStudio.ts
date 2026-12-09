@@ -22,8 +22,8 @@ import { useImportImageMutation } from '../query/useImportMutations.ts'
 import { useChatThread } from './hooks/useChatThread.js'
 import { useDesktopNotifications } from './hooks/useDesktopNotifications.ts'
 import { useImageTool } from './hooks/useImageTool.js'
-import { useColabLogin, useKaggleLogin } from './hooks/useKaggleLogin.js'
-import { useProviderSelection } from './hooks/useProviderSelection.js'
+import { useColabLogin, useKaggleLogin } from './hooks/useKaggleLogin.ts'
+import { useProviderSelection } from './hooks/useProviderSelection.ts'
 import { useReferenceSlot } from './hooks/useReferenceSlot.js'
 import { useSessionControl } from './hooks/useSessionControl.js'
 import { applyImagesRemovedCascade, applyWorkspaceChangedCascade } from './hooks/useStudioCascade.ts'
@@ -99,9 +99,9 @@ export function useStudio(props?: Record<string, any>) {
     initialCompareOpen: Boolean(props && props.initialCompareOpen),
     initialQueueOpen: Boolean(props && props.defaultQueueOpen),
   })
-  const control = useSessionControl({ t, host, ui, alive })
+  const control = useSessionControl({ t, host, ui })
   const { switchProvider, waitForProvider, setVastSessionMode, saving: providerSaving } =
-    useProviderSelection({ host, ui, alive })
+    useProviderSelection({ host, ui })
   const fly = useStudioFlyEffects()
 
   const kaggleLogin = useKaggleLogin({ t, ui, onDone: () => control.runProbe() })
