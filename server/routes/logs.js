@@ -97,12 +97,18 @@ export function createLogRoutes({ session, log, ctx = null, env = null }) {
           const next = Number.isFinite(payload?.next) ? payload.next : since + lines.length
           sendJson(res, 200, { ok: true, since, next, lines, hostLines, env: diagnostics })
         } catch (error) {
-          // 隧道瞬时抖动也会走到这里：日志抽屉降级展示原因，不影响主流程。
+          // 隧道/网关瞬时抖动也会走到这里：日志抽屉降级展示原因，不影响主流程。
+          const rawMessage = String(error?.message ?? '远端日志暂时不可用').slice(0, 200)
+          const snap = session.snapshot?.()
+          const gatewayWarmup = /\b503\b/.test(rawMessage)
+            && (snap?.state === 'connecting' || (snap?.state === 'provisioning' && !snap?.readyAt))
           log.debug('拉取远端日志失败（日志抽屉降级展示）', error?.message ?? error)
           sendJson(res, 200, {
             ok: false,
             code: 'logs_unavailable',
-            message: String(error?.message ?? '远端日志暂时不可用').slice(0, 200),
+            message: gatewayWarmup
+              ? '云端实例刚启动，网关路由切换中，就绪后自动拉取远端日志'
+              : rawMessage,
             since,
             next: since,
             lines: [],

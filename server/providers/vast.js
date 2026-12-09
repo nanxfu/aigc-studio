@@ -79,14 +79,23 @@ function formatWaitElapsed(ms) {
   return rem > 0 ? `${min} 分 ${rem} 秒` : `${min} 分钟`
 }
 
-function vastPollStageDetail(item, status, elapsedMs) {
+function vastStatusMsgOf(state) {
+  const raw = state?.instances?.status_msg ?? state?.status_msg ?? ''
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw.replace(/\s+/g, ' ').trim()
+  if (!cleaned || cleaned.length > 96) return ''
+  return cleaned
+}
+
+function vastPollStageDetail(item, status, elapsedMs, statusMsg = '') {
   const gpu = item?.gpuName || 'GPU'
   const wait = formatWaitElapsed(elapsedMs)
-  if (status === 'loading') return `Vast ${gpu} 正在拉取/加载容器镜像（loading，已等待 ${wait}）`
+  const note = statusMsg ? ` · ${statusMsg}` : ''
+  if (status === 'loading') return `Vast ${gpu} 正在拉取/加载容器镜像（loading，已等待 ${wait}${note}）`
   if (status === 'created' || status === 'scheduling' || status === 'offline') {
-    return `Vast ${gpu} 正在排队分配节点（${status}，已等待 ${wait}）`
+    return `Vast ${gpu} 正在排队分配节点（${status}，已等待 ${wait}${note}）`
   }
-  return `Vast ${gpu} 启动中（${status || 'unknown'}，已等待 ${wait}）`
+  return `Vast ${gpu} 启动中（${status || 'unknown'}，已等待 ${wait}${note}）`
 }
 
 /**
@@ -760,7 +769,7 @@ export function createVastProvider({
         // provisionedAt / tunnelDrops，避免拉镜像耗时把后续 running 阶段 120s 误杀。
         item.provisionedAt = 0
         item.tunnelDrops = 0
-        return { detail: vastPollStageDetail(item, status, elapsed) }
+        return { detail: vastPollStageDetail(item, status, elapsed, vastStatusMsgOf(state)) }
       }
 
       const sshInfo = sshInfoOf(state)

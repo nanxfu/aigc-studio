@@ -668,6 +668,59 @@ try {
     assert.equal(queueNodeRealloc?.label, '切换节点')
     assert.equal(queueNodeRealloc?.sub, '1/3')
   })
+
+  await check('视频内存弹性档位：主机充裕时申请理想内存，高内存库存为 0 时自动下探；checkAlive 识别换机与重启', async () => {
+    const ltxRes = saladResourcesFor('ltx-2.5-nsfw')
+    assert.equal(ltxRes.memoryMb, 45056)
+    assert.equal(ltxRes.minMemoryMb, SALAD.heavyMemoryMb)
+    assert.deepEqual(ltxRes.memoryTiersMb, [45056, 40960, 32768, 24576])
+
+    const workspace = await makeDir('aigc-salad-flex-mem-')
+    const ctx = workspaceContext(workspace)
+    const api = createFakeApi()
+    const queriedMemories = []
+    api.getGpuAvailability = async ({ body }) => {
+      queriedMemories.push(body.memory)
+      // 模拟 44GB / 40GB 无库存，32GB 有 5 台在线主机
+      return { available_gpu_medium: body.memory <= 32768 ? 5 : 0 }
+    }
+    const provider = createSaladProvider({
+      ctx,
+      log: silentLog,
+      api,
+      options: {
+        getSaladConfig: () => ({
+          apiKey: 'secret-api-key',
+          org: 'aigc-studio',
+          project: 'default',
+          tier: 'medium',
+        }),
+      },
+    })
+    const provisioned = await provider.provision(
+      { signal: new AbortController().signal, isCurrent: () => true },
+      { presetId: 'ltx-2.5-nsfw' },
+    )
+    assert.deepEqual(queriedMemories, [45056, 40960, 32768, 24576])
+    assert.equal(provisioned.handle.memoryMb, 32768, '应自动下探到有库存的最高内存档位 32GB')
+
+    // 模拟主机充裕时直接命中最高档位 44GB
+    api.getGpuAvailability = async () => ({ available_gpu_medium: 12 })
+    const generous = await provider.provision(
+      { signal: new AbortController().signal, isCurrent: () => true },
+      { presetId: 'ltx-2.5-nsfw' },
+    )
+    assert.equal(generous.handle.memoryMb, 45056, '高内存主机充裕时应直接申请理想内存 44GB')
+
+    // 模拟容器 running 后被 OOM/抢占换机：checkAlive 应识别 machine_id 变化与非 running 实例状态
+    api.state.current_state.status = 'running'
+    api.instances.instances = [{ id: 'instance-1', machine_id: 'machine-aaa111', state: 'running' }]
+    await provider.pollEndpoint({}, generous.handle)
+    api.instances.instances = [{ id: 'instance-2', machine_id: 'machine-bbb222', state: 'downloading' }]
+    const alive = await provider.checkAlive({}, generous.handle)
+    assert.equal(alive.alive, true)
+    assert.equal(alive.status, 'running/reallocated(downloading)')
+  })
 } finally {
   for (const dir of tempDirs) await rm(dir, { recursive: true, force: true }).catch(() => {})
 }
