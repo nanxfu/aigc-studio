@@ -32,24 +32,31 @@ export function useStudioDraftSync({
 }: UseStudioDraftSyncDeps) {
   // 新建画布任务完成 → 舞台已选中新图，补上「左栏绑定」的最后一厘米。
   const completedRecallRef = React.useRef('')
+  const recallCtxRef = React.useRef({ t, ui, form, library, presets, entryByPath })
+  recallCtxRef.current = { t, ui, form, library, presets, entryByPath }
   React.useEffect(() => {
+    void library.selected
+    void form.dirty
+    void form.draftEditing
+    void form.origin
+    const { t: translate, ui: currentUi, form: currentForm, library: currentLibrary, presets: currentPresets, entryByPath: lookupEntry } = recallCtxRef.current
     const pending = library.completedDraft
     if (!pending || !pending.jobId || !pending.path) return
     if (completedRecallRef.current === pending.jobId) return
-    if (library.selected?.image?.path !== pending.path) {
-      library.clearCompletedDraft?.()
+    if (currentLibrary.selected?.image?.path !== pending.path) {
+      currentLibrary.clearCompletedDraft?.()
       return
     }
-    const entry = entryByPath(pending.path)
+    const entry = lookupEntry(pending.path)
     if (!entry) return
     completedRecallRef.current = pending.jobId
-    library.clearCompletedDraft?.()
-    if (form.dirty || form.draftEditing) {
-      ui.showToast(t('studio.toast.resultKeptDraft'))
+    currentLibrary.clearCompletedDraft?.()
+    if (currentForm.dirty || currentForm.draftEditing) {
+      currentUi.showToast(translate('studio.toast.resultKeptDraft'))
       return
     }
-    if (form.origin && form.origin.path && form.origin.path !== pending.path) return
-    form.applyRecall(iteratePatch(entry, form.form, presets, library.items), entry)
+    if (currentForm.origin && currentForm.origin.path && currentForm.origin.path !== pending.path) return
+    currentForm.applyRecall(iteratePatch(entry, currentForm.form, currentPresets, currentLibrary.items), entry)
   }, [library.completedDraft, library.selected, form.dirty, form.draftEditing, form.origin])
 
   const mergedWorkDrafts = React.useMemo(
@@ -86,26 +93,43 @@ export function useStudioDraftSync({
   // 跨侧栏切换持久化：400ms 防抖写 sessionStorage + localStorage，卸载时立即 flush。
   const draftPersistTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const draftPersistRef = React.useRef<(() => void) | null>(null)
+  const persistCtxRef = React.useRef({ ui, form, chat, library, imageTool })
+  persistCtxRef.current = { ui, form, chat, library, imageTool }
   React.useEffect(() => {
+    void ui.view
+    void ui.panelMode
+    void library.workspaceMode
+    void library.selectedPath
+    void library.newDraftExplicit
+    void library.newDraftJobId
+    void form.form
+    void form.cleanBaseline
+    void form.origin
+    void form.workFormDrafts
+    void form.blankDraft
+    void form.previousBlankDrafts
+    void chat.draft
+    void imageTool.workDrafts
     function persistDraftSnapshot() {
+      const { ui: curUi, form: curForm, chat: curChat, library: curLib, imageTool: curTool } = persistCtxRef.current
       const draftSnapshot = {
-        workspaceMode: library.workspaceMode,
-        selectedPath: library.selectedPath,
-        newDraftExplicit: library.newDraftExplicit,
-        newDraftJobId: library.newDraftJobId,
-        form: form.form,
-        cleanBaseline: form.cleanBaseline,
-        origin: form.origin,
-        workFormDrafts: form.workFormDrafts,
-        blankDraft: form.blankDraft,
-        previousBlankDrafts: form.previousBlankDrafts,
+        workspaceMode: curLib.workspaceMode,
+        selectedPath: curLib.selectedPath,
+        newDraftExplicit: curLib.newDraftExplicit,
+        newDraftJobId: curLib.newDraftJobId,
+        form: curForm.form,
+        cleanBaseline: curForm.cleanBaseline,
+        origin: curForm.origin,
+        workFormDrafts: curForm.workFormDrafts,
+        blankDraft: curForm.blankDraft,
+        previousBlankDrafts: curForm.previousBlankDrafts,
       }
       writeStudioSession({
         ...draftSnapshot,
-        view: ui.view,
-        panelMode: ui.panelMode,
-        chatDraft: chat.draft,
-        imageToolWorkDrafts: imageTool.workDrafts,
+        view: curUi.view,
+        panelMode: curUi.panelMode,
+        chatDraft: curChat.draft,
+        imageToolWorkDrafts: curTool.workDrafts,
       })
       writeStudioDrafts(draftSnapshot)
     }

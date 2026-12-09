@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithQuery } from '../../test/render-with-query.tsx'

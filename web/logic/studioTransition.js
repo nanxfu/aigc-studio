@@ -324,10 +324,10 @@ export function clearDraftTransition(state) {
 function restoredPatchOf(source) {
   const patch = originalPatchOf(source)
   if (!patch) return null
-  const references = Object.prototype.hasOwnProperty.call(patch, 'references')
+  const references = Object.hasOwn(patch, 'references')
     ? referenceListOf(patch.references)
     : []
-  const control = controlFeatureEnabled() && Object.prototype.hasOwnProperty.call(patch, 'control')
+  const control = controlFeatureEnabled() && Object.hasOwn(patch, 'control')
     ? controlStateOf(patch.control)
     : null
   return { ...patch, references, control }

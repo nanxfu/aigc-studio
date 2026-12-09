@@ -18,6 +18,7 @@ export function ThreadImage(props) {
   const { src, alt, className, title, mediaType, controls = false, onReady, onDead } = props
   const [broken, setBroken] = React.useState(false)
   React.useEffect(() => {
+    void src
     setBroken(false)
   }, [src])
 

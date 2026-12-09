@@ -60,10 +60,11 @@ export function OnboardingCompute({
     return () => onBusyChange?.(false)
   }, [saving, localWorking, onBusyChange])
 
+  const refreshGpuSetup = gpuSetup.refresh
   React.useEffect(() => {
     if (selected !== 'local-gpu') return
-    void gpuSetup.refresh()
-  }, [selected])
+    void refreshGpuSetup()
+  }, [selected, refreshGpuSetup])
 
   const login = selected === 'colab' ? compute.colabLogin : compute.kaggleLogin
   const loginState = login?.login?.state || 'idle'

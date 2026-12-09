@@ -11,7 +11,6 @@
  * 图表只在数据变化时重算，不做动画绘制，`prefers-reduced-motion` 下没有任何过渡。
  */
 
-import React from 'react'
 
 import { formatDurationMs, phaseSegmentsOf } from '../../../logic/stats.js'
 

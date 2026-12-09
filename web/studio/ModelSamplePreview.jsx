@@ -54,7 +54,10 @@ export function ModelSamplePreview({
     running?.overlay.remove()
     if (running?.destination) running.destination.style.visibility = ''
   }, [])
-  React.useEffect(() => () => stopMotion(), [stopMotion, presetId])
+  React.useEffect(() => {
+    void presetId
+    return () => stopMotion()
+  }, [stopMotion, presetId])
   React.useLayoutEffect(() => {
     const pending = pendingMotion.current
     if (!pending || pending.presetId !== presetId) { pendingMotion.current = null; return }

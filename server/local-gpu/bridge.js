@@ -481,7 +481,6 @@ export function buildSdRequest(payload, {
 function progressOf(sdJob, record) {
   const progress = isPlainObject(sdJob?.progress) ? sdJob.progress : {}
   const completed = finiteNumber(progress.completed)
-  const total = finiteNumber(progress.total)
   const sampling = progress.stage === 'sampling'
   const previous = record?.lastProgress ?? null
   const steps = record?.steps > 0 ? record.steps : previous?.steps

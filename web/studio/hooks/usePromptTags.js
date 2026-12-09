@@ -18,12 +18,10 @@ import {
   analyzePrompt,
   lintPrompt,
   promptClipBudget,
-  searchPromptTags,
 } from '../../query/usePromptAi.ts'
 import { useTagStatusQuery } from '../../query/useSettingsQueries.ts'
 import { caretToken } from '../../logic/promptTags.js'
 
-const SUGGEST_DEBOUNCE_MS = 120
 const ANALYZE_DEBOUNCE_MS = 200
 const SUGGEST_MIN_CHARS = 1
 const SUGGEST_LIMIT = 8
@@ -55,9 +53,7 @@ export function usePromptTags({
   // `natural` 模型按词边界取片段（写连贯英文时也能联想），标签串按逗号取。
   const token = React.useMemo(() => caretToken(prompt, caret, { style }), [prompt, caret, style])
   const query = token ? token.query : ''
-  const suggestTimer = React.useRef(null)
   const analyzeTimer = React.useRef(null)
-  const sequence = React.useRef(0)
   const analyzeSequence = React.useRef(0)
   // 「忽略这条」按「规则 id + 当时的完整文本」记：文本没变就继续忽略，
   // 用户改了提示词就重新评估（那条诊断可能已经不成立，或位置已经变了）。

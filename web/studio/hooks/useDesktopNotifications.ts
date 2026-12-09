@@ -32,28 +32,33 @@ export function useDesktopNotifications({ state, t }: DesktopNotificationsInput)
     : ''
   const hasState = Boolean(state)
 
+  const notifyCtxRef = useRef({ latestJob, t })
+  notifyCtxRef.current = { latestJob, t }
+
   useEffect(() => {
+    void latestJobKey
     if (!hasState) return
     if (!notifyBaselineRef.current) {
       notifyBaselineRef.current = true
       notifyJobKeyRef.current = latestJobKey
       return
     }
-    if (!latestJob || !latestJobKey || notifyJobKeyRef.current === latestJobKey) return
+    const { latestJob: currentJob, t: translate } = notifyCtxRef.current
+    if (!currentJob || !latestJobKey || notifyJobKeyRef.current === latestJobKey) return
     notifyJobKeyRef.current = latestJobKey
-    if (latestJob.status !== 'done' && latestJob.status !== 'failed') return
+    if (currentJob.status !== 'done' && currentJob.status !== 'failed') return
     if (typeof document === 'undefined' || !document.hidden) return
     const bridge = desktop() as { notify?: (title: string, body: string) => void } | null
     if (!bridge || typeof bridge.notify !== 'function') return
     const title =
-      latestJob.status === 'done'
-        ? t('studio.notify.jobDoneTitle')
-        : t('studio.notify.jobFailedTitle')
-    const promptText = String((latestJob.params && latestJob.params.prompt) || '').trim()
+      currentJob.status === 'done'
+        ? translate('studio.notify.jobDoneTitle')
+        : translate('studio.notify.jobFailedTitle')
+    const promptText = String((currentJob.params && currentJob.params.prompt) || '').trim()
     const body =
-      latestJob.status === 'done'
+      currentJob.status === 'done'
         ? promptText.slice(0, 120)
-        : String((latestJob.error && latestJob.error.message) || promptText).slice(0, 120)
+        : String((currentJob.error && currentJob.error.message) || promptText).slice(0, 120)
     bridge.notify(title, body)
   }, [hasState, latestJobKey])
 }

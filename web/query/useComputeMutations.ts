@@ -90,6 +90,7 @@ export function useRevealOutputMutation() {
 
 export interface ProbeOutcome {
   status: 'timeout' | 'failed' | 'ok'
+  ok: boolean
   message: string
   probe: Record<string, unknown> | null
 }
@@ -110,20 +111,23 @@ export function useRunProbeMutation() {
         if (!result.ok) {
           return {
             status: result.code === 'timeout' ? 'timeout' : 'failed',
+            ok: false,
             message: result.message,
             probe: null,
           }
         }
-        const data = result.data as { probe?: unknown } | null
+        const data = result.data as { ok?: unknown; probe?: unknown } | null
         const probe =
           data && data.probe && typeof data.probe === 'object'
             ? (data.probe as Record<string, unknown>)
             : null
-        return { status: probe ? 'ok' : 'failed', message: '', probe }
+        const ok = Boolean(probe && data?.ok === true)
+        return { status: ok ? 'ok' : 'failed', ok, message: '', probe }
       } catch (error) {
         const aborted = error instanceof Error && error.name === 'AbortError'
         return {
           status: aborted ? 'timeout' : 'failed',
+          ok: false,
           message: error instanceof Error ? error.message : '',
           probe: null,
         }

@@ -20,7 +20,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 import { presetById } from '../shared/contract.js'
 import {
@@ -202,8 +202,8 @@ await check('适配：OpenAI Images 返回 b64，按能力位省略负向词 / �
     assert.equal(body.prompt, baseRequest.prompt)
     assert.equal(body.size, '1536x1024', '宽幅映射到 OpenAI 支持的尺寸')
     assert.equal(body.n, 1)
-    assert.equal(Object.prototype.hasOwnProperty.call(body, 'negative_prompt'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(body, 'num_inference_steps'), false)
+    assert.equal(Object.hasOwn(body, 'negative_prompt'), false)
+    assert.equal(Object.hasOwn(body, 'num_inference_steps'), false)
   } finally {
     await mock.close()
   }
@@ -362,7 +362,7 @@ await check('适配：fal 队列提交 → 轮询 COMPLETED → 取结果 → �
     assert.equal(mock.requests[0].headers.authorization, 'Key fal-key')
     const body = JSON.parse(mock.requests[0].body)
     assert.equal(body.image_size, 'square_hd', 'fal 只接受预设枚举（方形映射 square_hd）')
-    assert.equal(Object.prototype.hasOwnProperty.call(body, 'guidance_scale'), false, 'schnell 不接受 guidance')
+    assert.equal(Object.hasOwn(body, 'guidance_scale'), false, 'schnell 不接受 guidance')
     assert.equal(polls, 2, '需要至少两次轮询才完成')
   } finally {
     await mock.close()

@@ -34,7 +34,7 @@ export function providerIds() {
 
 /** 来源能力位；未登记返回 null（调用方自行决定回退）。 */
 export function providerMetaOf(id) {
-  return Object.prototype.hasOwnProperty.call(PROVIDERS, id) ? PROVIDERS[id] : null
+  return  Object.hasOwn(PROVIDERS, id) ? PROVIDERS[id] : null
 }
 
 /** `notebook` / `worker` / `cloud-api`；未登记按 notebook 处理（保守回退）。 */

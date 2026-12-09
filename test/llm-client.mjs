@@ -96,20 +96,6 @@ const GOOGLE_SSE = [
   }),
 ].join('')
 
-/** Ollama 原生 NDJSON 响应体。 */
-const OLLAMA_NDJSON = [
-  JSON.stringify({ model: 'llama-test', message: { role: 'assistant', content: 'Olla' }, done: false }),
-  JSON.stringify({ model: 'llama-test', message: { role: 'assistant', content: 'ma' }, done: false }),
-  JSON.stringify({
-    model: 'llama-test',
-    message: { role: 'assistant', content: '' },
-    done: true,
-    done_reason: 'stop',
-    eval_count: 2,
-    prompt_eval_count: 1,
-  }),
-].join('\n') + '\n'
-
 /** 启动 mock LLM 服务，记录每个请求（method / url / headers / body）。 */
 async function startMockLlm() {
   const requests = []

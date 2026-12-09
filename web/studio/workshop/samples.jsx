@@ -1,5 +1,4 @@
-/** Compact workshop examples. */
-import React from 'react'
+
 import source from './examples/shield-source.webp'
 import cutout from './examples/shield-cutout.webp'
 import albedo from './examples/shield-albedo.webp'

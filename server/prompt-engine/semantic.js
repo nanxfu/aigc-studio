@@ -627,7 +627,6 @@ export function createSemanticEngine(options = {}) {
   let activeDownload = null
   let autoResumeTimer = null
   let loadFlight = null
-  let runtimePromise = null
   let inferenceTail = Promise.resolve()
   let session = null
   let tokenizer = null

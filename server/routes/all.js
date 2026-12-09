@@ -46,7 +46,6 @@ import { createVastRoutes } from './vast.js'
 import { createVideoRoutes } from './video.js'
 import { createWorkshopRoutes } from './workshop.js'
 import { createWorkspaceRoutes } from './workspace.js'
-import { createVlmScorer } from '../prompt-engine/vlm-scorer.js'
 
 export function registerAllRoutes({
   ctx,

@@ -12,7 +12,7 @@
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
 import {
@@ -468,7 +468,7 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
   }
 
   const next = { ...currentFile }
-  if (Object.prototype.hasOwnProperty.call(patch, 'serverPath')) {
+  if (Object.hasOwn(patch, 'serverPath')) {
     next.serverPath = cleanString(patch.serverPath)
     if (next.serverPath) next.useBundledEngine = false
     else if (env.AIGC_STUDIO_BUNDLED_SD_DIR) next.useBundledEngine = true
@@ -487,17 +487,17 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
       },
     }
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'serverPath') && !patch.serverPath && next.serverPath) {
+  if (Object.hasOwn(patch, 'serverPath') && !patch.serverPath && next.serverPath) {
     next.useBundledEngine = false
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'modelPath')) {
+  if (Object.hasOwn(patch, 'modelPath')) {
     next.modelPath = cleanString(patch.modelPath)
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'vaePath')) {
+  if (Object.hasOwn(patch, 'vaePath')) {
     next.vaePath = cleanString(patch.vaePath)
   }
   if (isPlainObject(next.models) &&
-      (Object.prototype.hasOwnProperty.call(patch, 'modelPath') || Object.prototype.hasOwnProperty.call(patch, 'vaePath')) &&
+      (Object.hasOwn(patch, 'modelPath') || Object.hasOwn(patch, 'vaePath')) &&
       isPlainObject(next.models[LOCAL_GPU_DEFAULT_PRESET])) {
     if (!next.modelPath) {
       const models = { ...next.models }
@@ -513,44 +513,44 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
       }
     }
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'defaultPreset')) {
-    if (next.defaultPreset !== cleanString(patch.defaultPreset) && !Object.prototype.hasOwnProperty.call(patch, 'defaultVariantId')) delete next.defaultVariantId
+  if (Object.hasOwn(patch, 'defaultPreset')) {
+    if (next.defaultPreset !== cleanString(patch.defaultPreset) && !Object.hasOwn(patch, 'defaultVariantId')) delete next.defaultVariantId
     next.defaultPreset = cleanString(patch.defaultPreset)
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'defaultVariantId')) next.defaultVariantId = cleanString(patch.defaultVariantId)
-  if (Object.prototype.hasOwnProperty.call(patch, 'engineBackend')) {
+  if (Object.hasOwn(patch, 'defaultVariantId')) next.defaultVariantId = cleanString(patch.defaultVariantId)
+  if (Object.hasOwn(patch, 'engineBackend')) {
     next.engineBackend = patch.engineBackend === 'cuda' ? 'cuda' : 'vulkan'
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'paramsBackend') && LOCAL_GPU_PARAMS_BACKENDS.includes(patch.paramsBackend)) {
+  if (Object.hasOwn(patch, 'paramsBackend') && LOCAL_GPU_PARAMS_BACKENDS.includes(patch.paramsBackend)) {
     next.paramsBackend = patch.paramsBackend
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'threads')) {
+  if (Object.hasOwn(patch, 'threads')) {
     next.threads = normalizeInt(patch.threads, DEFAULTS.threads, 0, 128)
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'idleTimeoutSec')) {
+  if (Object.hasOwn(patch, 'idleTimeoutSec')) {
     next.idleTimeoutSec = normalizeInt(patch.idleTimeoutSec, DEFAULTS.idleTimeoutSec, 60, 3600)
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'vaeTiling')) {
+  if (Object.hasOwn(patch, 'vaeTiling')) {
     if (typeof patch.vaeTiling === 'boolean') next.vaeTiling = patch.vaeTiling
     else delete next.vaeTiling
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'offloadToCpu')) {
+  if (Object.hasOwn(patch, 'offloadToCpu')) {
     if (typeof patch.offloadToCpu === 'boolean') next.offloadToCpu = patch.offloadToCpu
     else delete next.offloadToCpu
   }
-  if (Object.prototype.hasOwnProperty.call(patch, LOCAL_GPU_CONTROLNET_PATH_KEY)) {
+  if (Object.hasOwn(patch, LOCAL_GPU_CONTROLNET_PATH_KEY)) {
     if (cleanString(patch[LOCAL_GPU_CONTROLNET_PATH_KEY])) {
       next[LOCAL_GPU_CONTROLNET_PATH_KEY] = cleanString(patch[LOCAL_GPU_CONTROLNET_PATH_KEY])
     } else {
       delete next[LOCAL_GPU_CONTROLNET_PATH_KEY]
     }
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'runtimeTuning')) {
+  if (Object.hasOwn(patch, 'runtimeTuning')) {
     const runtimeTuning = normalizeRuntimeTuning(patch.runtimeTuning)
     if (runtimeTuning) next.runtimeTuning = runtimeTuning
     else delete next.runtimeTuning
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'models') && isPlainObject(patch.models)) {
+  if (Object.hasOwn(patch, 'models') && isPlainObject(patch.models)) {
     const models = isPlainObject(next.models) ? { ...next.models } : {}
     for (const [rawId, entry] of Object.entries(patch.models)) {
       const id = cleanString(rawId)
@@ -562,16 +562,16 @@ export async function saveLocalGpuConfig({ root = '', patch = {}, env = process.
         ...existing,
         modelPath: mPath,
       }
-      if (Object.prototype.hasOwnProperty.call(entry, 'vaePath')) {
+      if (Object.hasOwn(entry, 'vaePath')) {
         if (cleanString(entry.vaePath)) nextEntry.vaePath = cleanString(entry.vaePath)
         else delete nextEntry.vaePath
       }
       for (const key of [...EXTRA_MODEL_PATH_KEYS, LOCAL_GPU_CONTROLNET_PATH_KEY, LOCAL_GPU_BUILTIN_LORA_PATH_KEY]) {
-        if (!Object.prototype.hasOwnProperty.call(entry, key)) continue
+        if (!Object.hasOwn(entry, key)) continue
         if (cleanString(entry[key])) nextEntry[key] = cleanString(entry[key])
         else delete nextEntry[key]
       }
-      if (Object.prototype.hasOwnProperty.call(entry, 'runtimeTuning')) {
+      if (Object.hasOwn(entry, 'runtimeTuning')) {
         const runtimeTuning = normalizeRuntimeTuning(entry.runtimeTuning)
         if (runtimeTuning) nextEntry.runtimeTuning = runtimeTuning
         else delete nextEntry.runtimeTuning

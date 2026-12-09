@@ -620,7 +620,7 @@ function textOf(value) {
 /** 服务商元数据；未登记返回 null（调用方自行给出可执行错误）。 */
 export function imageApiVendorOf(id) {
   const key = textOf(id)
-  return Object.prototype.hasOwnProperty.call(IMAGE_API_VENDORS, key) ? IMAGE_API_VENDORS[key] : null
+  return  Object.hasOwn(IMAGE_API_VENDORS, key) ? IMAGE_API_VENDORS[key] : null
 }
 
 /**

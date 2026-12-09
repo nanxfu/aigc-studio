@@ -96,7 +96,7 @@ function StudioView(props: StudioProps) {
     if (!form.refineOriginPrompt && ui.promptCompareOpen) {
       ui.closePromptCompare()
     }
-  }, [form.refineOriginPrompt, ui.promptCompareOpen])
+  }, [form.refineOriginPrompt, ui.promptCompareOpen, ui.closePromptCompare])
 
   const prevViewRef = React.useRef(ui.view)
   const viewDirRef = React.useRef('')

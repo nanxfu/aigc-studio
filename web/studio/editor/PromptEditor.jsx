@@ -111,9 +111,13 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
     [],
   )
 
+  const initPropsRef = React.useRef({ value, disabled, placeholder, ariaLabel })
+  initPropsRef.current = { value, disabled, placeholder, ariaLabel }
+
   React.useEffect(() => {
     const host = hostRef.current
     if (!host) return undefined
+    const initProps = initPropsRef.current
 
     const shortcutHint =
       typeof tRef.current === 'function'
@@ -126,19 +130,19 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
       host.ownerDocument?.body
 
     const state = EditorState.create({
-      doc: String(value ?? ''),
+      doc: String(initProps.value ?? ''),
       extensions: [
         EditorView.lineWrapping,
         history(),
         keymap.of([...historyKeymap, ...defaultKeymap]),
         editableCompRef.current.of([
-          EditorView.editable.of(!disabled),
-          EditorState.readOnly.of(Boolean(disabled)),
+          EditorView.editable.of(!initProps.disabled),
+          EditorState.readOnly.of(Boolean(initProps.disabled)),
         ]),
-        placeholderCompRef.current.of(placeholder ? cmPlaceholder(placeholder) : []),
+        placeholderCompRef.current.of(initProps.placeholder ? cmPlaceholder(initProps.placeholder) : []),
         ariaCompRef.current.of(
           EditorView.contentAttributes.of({
-            'aria-label': ariaLabel || '',
+            'aria-label': initProps.ariaLabel || '',
             'aria-multiline': 'true',
             spellcheck: 'false',
             'data-ofs-ac-hint': shortcutHint,
@@ -237,6 +241,7 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
 
   // 同步只读 / 禁用态
   React.useEffect(() => {
+    void mode
     const view = viewRef.current
     if (!view) return
     view.dispatch({
@@ -249,6 +254,7 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
 
   // 同步 placeholder
   React.useEffect(() => {
+    void mode
     const view = viewRef.current
     if (!view) return
     view.dispatch({
@@ -258,6 +264,8 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
 
   // 同步 aria-label
   React.useEffect(() => {
+    void t
+    void mode
     const view = viewRef.current
     if (!view) return
     const shortcutHint =
@@ -278,6 +286,7 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
 
   // 同步通道 1：annotations
   React.useEffect(() => {
+    void mode
     const view = viewRef.current
     if (!view) return
     view.dispatch({ effects: setAnnotationsEffect.of(Array.isArray(annotations) ? annotations : []) })
@@ -285,6 +294,7 @@ export const PromptEditor = React.forwardRef(function PromptEditor(
 
   // 同步双语词典 spans（hoverTooltip）
   React.useEffect(() => {
+    void mode
     const view = viewRef.current
     if (!view) return
     view.dispatch({ effects: setTermsEffect.of(Array.isArray(terms) ? terms : []) })

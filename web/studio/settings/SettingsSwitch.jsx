@@ -1,4 +1,4 @@
-import React from 'react'
+
 
 /** Settings share one visible switch, native keyboard behavior and accessible label. */
 export function SettingsSwitch({ label, checked, disabled, onChange, onText, offText }) {

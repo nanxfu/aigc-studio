@@ -23,7 +23,6 @@
  * 未提交修改，因此参考图路径指纹纳入表单快照；新建创作与还原原图会清空槽位。
  */
 
-import { LIMITS } from '../../shared/contract.js'
 import { negativePromptActive } from '../../shared/models-guide.js'
 
 import { hintOf } from './preset.js'

@@ -785,9 +785,9 @@ async function main() {
       assert.equal(badMode.status, 400)
       assert.equal(badMode.body.error.code, 'invalid_request')
 
-      const escape = await postJson(host.origin, '/api/workshop/vectorize', { path: '../secret.txt' })
-      assert.equal(escape.status, 400)
-      assert.equal(escape.body.error.code, 'invalid_path')
+      const escaped = await postJson(host.origin, '/api/workshop/vectorize', { path: '../secret.txt' })
+      assert.equal(escaped.status, 400)
+      assert.equal(escaped.body.error.code, 'invalid_path')
 
       // 非 outputs 前缀 / 不存在的作品路径。
       const missing = await postJson(host.origin, '/api/workshop/vectorize', { path: 'outputs/nope/01.png' })
@@ -888,9 +888,9 @@ async function main() {
       assert.equal(tooSmall.body.error.code, 'invalid_request')
       assert.equal(fakeQueue.calls.length, 0)
 
-      const escape = await postJson(host.origin, '/api/workshop/op', { op: 'remove-bg', path: '../secret.txt' })
-      assert.equal(escape.status, 400)
-      assert.equal(escape.body.error.code, 'invalid_path')
+      const escaped = await postJson(host.origin, '/api/workshop/op', { op: 'remove-bg', path: '../secret.txt' })
+      assert.equal(escaped.status, 400)
+      assert.equal(escaped.body.error.code, 'invalid_path')
 
       const missing = await postJson(host.origin, '/api/workshop/op', { op: 'remove-bg', path: 'outputs/nope.png' })
       assert.equal(missing.status, 400)

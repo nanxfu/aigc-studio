@@ -1,57 +1,26 @@
-/**
- * JobQueue dispatcher responsibilities.
- *
- * Extracted from queue.js; every function receives the queue instance explicitly.
- */
 
-import { randomBytes } from 'node:crypto'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { readFile, mkdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFile, } from 'node:fs/promises'
 
-import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, VIDEO, WORKSHOP } from '../../shared/contract.js'
+import { LIMITS, MESH3D, OUTPAINT_ENGINE, UPSCALE, VIDEO, WORKSHOP } from '../../shared/contract.js'
 import { hiresFixBaseSize } from '../../shared/hires-fix.js'
-import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
-import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
-import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
-import { generationPreviewOf } from '../../shared/generation-preview.js'
-import {
-  workshopCloudProvider,
-  workshopComputeProfileOf,
-} from '../../shared/workshop-compute.js'
-import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
-import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
+import { applyLoraTriggerPrompt, } from '../../shared/game-styles.js'
+import { cloudPresetOfConfig, imageApiVendorOf, } from '../../shared/image-providers.js'
 import { generateCloudImage } from '../image-api.js'
-import { createLogger } from '../log.js'
 import { saveJobOutput } from '../output.js'
-import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
-import { QueueControls } from './controls.js'
+import { resolveOutputPath, } from '../paths.js'
 import { LANE_CONCURRENCY, TERMINAL_STATUS, dependenciesReady, laneOf, pickNext, isTransientError, runtimeAffinityOf } from './scheduler.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
-import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
+import { isCloudApiProvider, } from '../providers/index.js'
 import { logText } from '../redact.js'
-import { cancelRemoteJob, downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
-import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio, probeMp4Size } from '../video-api.js'
+import { cancelRemoteJob, submitGenerate, } from '../remote.js'
+import { generateCloudVideo as requestCloudVideo, probeMp4Size } from '../video-api.js'
 import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
 import {
   resolveControlPayload as loadControlPayload,
   resolveReferenceImagesPayload as loadReferenceImagesPayload,
   resolveReferencePayload as loadReferencePayload,
 } from './reference-loader.js'
-import {
-  clampInt,
-  clampNumber,
-  normalizeDimension,
-  normalizeLoraRequest,
-  normalizeMesh3dRequest,
-  normalizeReference,
-  normalizeReferences,
-  normalizeTool,
-  normalizeUpscaleRequest,
-  normalizeWorkshopOp,
-} from './validator.js'
 import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeVideoResults, normalizeWorkshopResults, providerGateOf, SESSION_STAGE, sessionStateOf, usesPresetTool } from './protocol.js'
 import { emitRunTrace, traceMetricsOf } from './progress.js'
 

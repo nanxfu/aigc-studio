@@ -14,7 +14,6 @@
 
 import { SDXL_CONTROLNET_UNION_PROMAX } from './controlnet-asset.js'
 import { MODELSCOPE_OUTPAINT } from './image-providers.js'
-import { LOCAL_MODELS, localModelById } from './local-models.js'
 
 export {
   BUILTIN_LOCAL_ENGINES,

@@ -101,16 +101,18 @@ export function SettingsLocalModelsSection({
         : { dirty: state.dirty, busy: state.busy, canSave: state.canSave },
     )
   }, [])
+  const { dirty: storageDirty, canSave: storageCanSave, busy: storageBusy } = storageState
   React.useEffect(() => {
     onStateChange?.({
-      ...storageState,
-      busy: storageState.busy || Boolean(busyId) || gpuSetup.active,
+      dirty: storageDirty,
+      canSave: storageCanSave,
+      busy: storageBusy || Boolean(busyId) || gpuSetup.active,
       save: () => storageActionsRef.current.save?.(),
     })
   }, [
-    storageState.dirty,
-    storageState.canSave,
-    storageState.busy,
+    storageDirty,
+    storageCanSave,
+    storageBusy,
     busyId,
     gpuSetup.active,
     onStateChange,

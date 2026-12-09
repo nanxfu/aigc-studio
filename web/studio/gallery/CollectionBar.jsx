@@ -27,11 +27,14 @@ export function CollectionBar(props) {
   const [renameName, setRenameName] = React.useState('')
   const [confirmingDelete, setConfirmingDelete] = React.useState(false)
 
+  const activeId = active?.id
+  const activeName = active ? active.name : ''
   React.useEffect(() => {
+    void activeId
     setRenaming(false)
     setConfirmingDelete(false)
-    setRenameName(active ? active.name : '')
-  }, [active && active.id])
+    setRenameName(activeName)
+  }, [activeId, activeName])
 
   function submitCreate(event) {
     event?.preventDefault?.()

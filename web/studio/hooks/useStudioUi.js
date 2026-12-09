@@ -136,7 +136,7 @@ export function useStudioUi({
     if (!handoffReceipt) return undefined
     const timer = setTimeout(() => storeSetHandoffReceipt(null), 6500)
     return () => clearTimeout(timer)
-  }, [handoffReceipt])
+  }, [handoffReceipt, storeSetHandoffReceipt])
   // 打开日志抽屉前的焦点位置：关闭后还回去（通常是顶栏算力按钮）。
   const logsReturnRef = React.useRef(null)
   const settingsReturnRef = React.useRef(null)
@@ -251,11 +251,12 @@ export function useStudioUi({
       typeof toast.durationMs === 'number' && toast.durationMs > 0 ? toast.durationMs : 2600
     const timer = setTimeout(() => storeDismissToast(), delay)
     return () => clearTimeout(timer)
-  }, [toast])
+  }, [toast, storeDismissToast])
 
   // 拖拽兜底清理：若源缩略图在拖拽途中卸载、释放到窗口外或按 Esc 取消，确保高亮态复位。
+  const isDraggingWork = Boolean(draggingWork)
   React.useEffect(() => {
-    if (!draggingWork) return undefined
+    if (!isDraggingWork) return undefined
     const clear = () => storeSetDraggingWork(null)
     const doc = typeof document === 'undefined' ? null : document
     const win = typeof window === 'undefined' ? null : window
@@ -275,7 +276,7 @@ export function useStudioUi({
         win.removeEventListener('blur', clear)
       }
     }
-  }, [Boolean(draggingWork)])
+  }, [isDraggingWork, storeSetDraggingWork])
 
   async function copyText(text, okKey) {
     const value = String(text ?? '').trim()
@@ -448,17 +449,24 @@ export function useCompletionNotice({ t, ui, job, activeJob }) {
   }, [])
 
   // 常规轮询带来的任务快照变化。
+  const latestJobRef = React.useRef(latestJob)
+  latestJobRef.current = latestJob
+  const latestJobId = latestJob ? latestJob.id : undefined
+  const latestJobStatus = latestJob ? latestJob.status : undefined
+  const latestJobFinishedAt = latestJob ? (latestJob.finishedAt ?? '') : undefined
   React.useEffect(() => {
-    judge(latestJob)
-  }, [
-    judge,
-    latestJob && latestJob.id,
-    latestJob && latestJob.status,
-    latestJob && (latestJob.finishedAt ?? ''),
-  ])
+    void latestJobId
+    void latestJobStatus
+    void latestJobFinishedAt
+    judge(latestJobRef.current)
+  }, [judge, latestJobId, latestJobStatus, latestJobFinishedAt])
 
   // 可见性切换：共享 store 在后台继续拉取；这里只负责标题与提示收尾。
+  const activeJobId = activeJob ? activeJob.id : undefined
+  const hasActiveJobRef = React.useRef(Boolean(activeJob))
+  hasActiveJobRef.current = Boolean(activeJob)
   React.useEffect(() => {
+    void activeJobId
     function rememberHidden() {
       hiddenJobRef.current = previousRef.current ?? null
     }
@@ -466,7 +474,7 @@ export function useCompletionNotice({ t, ui, job, activeJob }) {
     function onVisibility() {
       if (document.hidden) {
         rememberHidden()
-        if (activeJob) host.refresh()
+        if (hasActiveJobRef.current) host.refresh()
         return
       }
       const hiddenJob = hiddenJobRef.current
@@ -483,12 +491,12 @@ export function useCompletionNotice({ t, ui, job, activeJob }) {
 
     document.addEventListener('visibilitychange', onVisibility)
     // 挂载时页面已在后台（例如从后台标签打开）也按隐藏处理，开始补轮询。
-    if (document.hidden && activeJob) {
+    if (document.hidden && hasActiveJobRef.current) {
       rememberHidden()
       host.refresh()
     }
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [activeJob && activeJob.id, host.refresh, judge])
+  }, [activeJobId, host.refresh])
 }

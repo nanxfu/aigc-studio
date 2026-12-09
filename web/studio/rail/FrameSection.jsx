@@ -154,7 +154,6 @@ export function FrameSection({
       preset || {},
       { hiresFix: Boolean(hiresFix) },
     )
-    const value = key === 'width' ? requested.width : requested.height
     setSizeDraft((prev) => ({
       ...prev,
       width: String(requested.width),

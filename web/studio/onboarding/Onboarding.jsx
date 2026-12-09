@@ -110,9 +110,11 @@ export function Onboarding({
     setError(null)
   }, [appSettingsQuery.data, appSettingsQuery.isPending, appSettingsQuery.isError, appSettingsQuery.error])
 
+  const refetchAppSettingsRef = React.useRef(appSettingsQuery.refetch)
+  refetchAppSettingsRef.current = appSettingsQuery.refetch
   React.useEffect(() => {
     if (reload === 0) return
-    void appSettingsQuery.refetch()
+    void refetchAppSettingsRef.current()
   }, [reload])
 
   function patchForm(patch) {

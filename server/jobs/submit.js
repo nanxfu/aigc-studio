@@ -4,11 +4,7 @@
  * Extracted from queue.js; every function receives the queue instance explicitly.
  */
 
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
-import { mkdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
 import {
   LIMITS,
@@ -16,13 +12,11 @@ import {
   OUTPAINT,
   OUTPAINT_ENGINE,
   PROVIDER_IDS,
-  TIMEOUTS,
   UPSCALE,
   VIDEO,
   WORKSHOP,
 } from '../../shared/contract.js'
-import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
-import { generationPreviewOf } from '../../shared/generation-preview.js'
+import { styleLoraCompatibility } from '../../shared/game-styles.js'
 import {
   applyRuntimeSizePolicy,
   generationRatioIdOf,
@@ -37,40 +31,23 @@ import {
 } from '../../shared/image-providers.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
 import { familiesCompatible } from '../../shared/lora-card.js'
-import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
+import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
 import { normalizeSaladSelection } from '../../shared/salad-preflight.js'
 import { normalizeVastOfferSelection } from '../../shared/vast-preflight.js'
 import { workshopCloudProvider, workshopComputeProfileOf } from '../../shared/workshop-compute.js'
-import { generateCloudImage } from '../image-api.js'
-import { createLogger } from '../log.js'
-import { saveJobOutput } from '../output.js'
-import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
+import { normalizeSaveTo, workspaceRoot } from '../paths.js'
 import { presetById } from '../presets.js'
-import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
-import { logText } from '../redact.js'
-import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
+import { isCloudApiProvider, } from '../providers/index.js'
 import {
   resolveHostRuntimePlan,
-  runtimePlanIdentity,
-  runtimePlanRequestOf,
 } from '../runtime-plans.js'
 import {
   nominalVideoSize,
   pickVideoRatio,
-  generateCloudVideo as requestCloudVideo,
 } from '../video-api.js'
-import { QueueControls } from './controls.js'
-import { describeJobError, errorKind, isCancellation, isoNow, JobCancelled } from './errors.js'
-import { photoRetouchOf, providerGateOf, sessionStateOf, usesPresetTool } from './protocol.js'
-import { resolveReferenceImagesPayload, resolveReferencePayload } from './reference-loader.js'
-import {
-  isTransientError,
-  LANE_CONCURRENCY,
-  laneOf,
-  pickNext,
-  TERMINAL_STATUS,
-} from './scheduler.js'
+import { isoNow, } from './errors.js'
+import { photoRetouchOf, providerGateOf, } from './protocol.js'
 import {
   clampInt,
   clampNumber,

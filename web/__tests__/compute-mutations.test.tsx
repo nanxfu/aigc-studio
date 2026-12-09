@@ -7,6 +7,7 @@ import { createTestQueryClient, queryWrapper } from '../../test/render-with-quer
 import {
   useCancelJobMutation,
   useQueueActionMutation,
+  useRunProbeMutation,
   useStartSessionMutation,
   useSwitchProviderMutation,
 } from '../query/useComputeMutations.ts'
@@ -127,6 +128,29 @@ describe('session and queue mutations', () => {
     // 未知来源由调用方拦截；这里只验证 mutation 会把失败原样抛成 ApiError 而不是静默成功。
     api.saveSettings.mockResolvedValue({ ok: false, status: 400, code: 'invalid_request', message: '' })
     await expect(result.current.mutateAsync({ provider: 'nope' })).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('preserves payload.ok alongside probe for useSessionControl probeOutcomeOf', async () => {
+    api.runProbe.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { ok: true, probe: { provider: 'kaggle', auth: { ok: true }, quota: { available: true } } },
+    })
+    const { result } = renderHook(() => useRunProbeMutation(), { wrapper: queryWrapper() })
+    const okOutcome = await result.current.mutateAsync({ timeoutMs: 5000 })
+    expect(okOutcome.ok).toBe(true)
+    expect(okOutcome.status).toBe('ok')
+    expect(okOutcome.probe).toMatchObject({ provider: 'kaggle' })
+
+    api.runProbe.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { ok: false, probe: { provider: 'kaggle', auth: { ok: false, errorCode: 'auth_required' } } },
+    })
+    const failOutcome = await result.current.mutateAsync({ timeoutMs: 5000 })
+    expect(failOutcome.ok).toBe(false)
+    expect(failOutcome.status).toBe('failed')
+    expect(failOutcome.probe).toMatchObject({ provider: 'kaggle' })
   })
 })
 

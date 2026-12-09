@@ -21,7 +21,6 @@ const GLB_VERSION = 2
 const GLB_HEADER_BYTES = 12
 const GLB_CHUNK_HEADER_BYTES = 8
 const GLB_CHUNK_JSON = 0x4e4f534a // 'JSON'
-const GLB_CHUNK_BIN = 0x004e4942 // 'BIN\0'
 /** 单个 JSON 块的解析上限：正常白模的 JSON 在 KB 级，超过说明上游生成内容失控。 */
 const GLB_JSON_MAX_BYTES = 8 * 1024 * 1024
 /** 三角形的图元模式（glTF `primitive.mode` 缺省值就是 4）。 */

@@ -876,6 +876,7 @@ function ensureParallaxPipeline(state, width, height) {
 
 function drawQuadPass(gl, prog, buffer, fbo, width, height, bindTextures, setUniforms) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo || null)
+  // biome-ignore lint/correctness/useHookAtTopLevel: WebGL gl.useProgram is not a React hook
   gl.useProgram(prog)
   gl.viewport(0, 0, width, height)
   gl.disable(gl.DEPTH_TEST)
@@ -1126,6 +1127,7 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    // biome-ignore lint/correctness/useHookAtTopLevel: WebGL gl.useProgram is not a React hook
     gl.useProgram(program)
     gl.viewport(0, 0, width, height)
     gl.disable(gl.DEPTH_TEST)

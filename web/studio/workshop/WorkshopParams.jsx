@@ -365,7 +365,7 @@ function spatialModels(t, models) {
 /** 空间工具共享深度来源与状态；主操作始终留在参数卡底部。 */
 function SpatialDepthSetup(props) {
   const {
-    t, computeHardware, depthState, depthBusy, depthExecution, setDepthExecution,
+    t, depthState, depthBusy, depthExecution, setDepthExecution,
     edgeDepthModel, setEdgeDepthModel,
     depthLocalModel, setDepthLocalModel, depthLocalCapability, depthCloudModel,
     setDepthCloudModel, onComputeDepth, onUseDepthAsControl, disabled,

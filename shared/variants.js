@@ -35,12 +35,6 @@ export function isExplicitVariantId(value) {
   return typeof value === 'string' && value.trim() !== '' && value.trim() !== AUTO_VARIANT_ID
 }
 
-/** 云端使用全精度底座；量化仅供本机。旧变体保留用于读取历史元数据。 */
-function isQuantizedVariant(option) {
-  return option?.runtime === 'sd-cpp' || Boolean(option?.pipeline?.quantization)
-    || /^(?:GGUF|Q[2-8](?:_|\b)|INT[248]|FP8)/i.test(option?.precision || '')
-}
-
 /**
  * 新客户端提交前的精度档归一：有多个档位时，空值 / 非法值一律回落到 `auto`，
  * 让“界面显示自动”和“Host 实际路由”保持一致；没有档位的模型返回空串（不下发字段）。

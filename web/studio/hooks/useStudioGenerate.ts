@@ -48,7 +48,6 @@ export interface UseStudioGenerateDeps {
 export function useStudioGenerate(deps: UseStudioGenerateDeps) {
   const {
     t,
-    alive,
     ui,
     host,
     state,
@@ -73,10 +72,13 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
   const generateLockRef = React.useRef(false)
   const pendingRef = React.useRef<any>(null)
 
+  const gatedClearRef = React.useRef({ ui, gatedPresetId })
+  gatedClearRef.current = { ui, gatedPresetId }
   React.useEffect(() => {
     if (hfTokenConfigured !== true) return
-    if (ui.error && ui.error.code === 'model_gated') ui.setError(null)
-    if (gatedPresetId) setGatedPresetId('')
+    const { ui: currentUi, gatedPresetId: currentGatedPresetId } = gatedClearRef.current
+    if (currentUi.error && currentUi.error.code === 'model_gated') currentUi.setError(null)
+    if (currentGatedPresetId) setGatedPresetId('')
   }, [hfTokenConfigured])
 
   function showRunBlock(conditions: any, targetPreset: any) {
@@ -114,12 +116,12 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
     }
     const effectivePreset = effectivePresetOf(overrides, form.activePreset, presets)
     const requestedReferences = referencePathsOf(
-      overrides && Object.prototype.hasOwnProperty.call(overrides, 'references')
+      overrides && Object.hasOwn(overrides, 'references')
         ? overrides.references
         : form.form.references,
     )
     const requestedControl =
-      overrides && Object.prototype.hasOwnProperty.call(overrides, 'control') ? overrides.control : form.form.control
+      overrides && Object.hasOwn(overrides, 'control') ? overrides.control : form.form.control
     const capability = generateCapabilityOf({
       allowPreparation: true,
       preset: effectivePreset,
@@ -127,7 +129,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       references: requestedReferences,
       control: requestedControl,
       hiresFix:
-        overrides && Object.prototype.hasOwnProperty.call(overrides, 'hiresFix')
+        overrides && Object.hasOwn(overrides, 'hiresFix')
           ? overrides.hiresFix
           : form.form.hiresFix,
       provider: requestProvider,
@@ -171,7 +173,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       return false
     }
     if (
-      !(overrides && Object.prototype.hasOwnProperty.call(overrides, 'lora')) &&
+      !(overrides && Object.hasOwn(overrides, 'lora')) &&
       form.form.styleLora &&
       !body.lora &&
       !(requestPreset?.video?.supportsDualExpertLora === true && body.loras)

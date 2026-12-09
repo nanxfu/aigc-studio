@@ -100,8 +100,8 @@ export function hintOf(preset) {
 export function customSizePatch(partial) {
   const input = partial && typeof partial === 'object' ? partial : {}
   const patch = {}
-  if (Object.prototype.hasOwnProperty.call(input, 'width')) patch.width = clampSize(input.width)
-  if (Object.prototype.hasOwnProperty.call(input, 'height')) patch.height = clampSize(input.height)
+  if (Object.hasOwn(input, 'width')) patch.width = clampSize(input.width)
+  if (Object.hasOwn(input, 'height')) patch.height = clampSize(input.height)
   return patch
 }
 

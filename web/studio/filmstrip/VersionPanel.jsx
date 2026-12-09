@@ -256,11 +256,11 @@ export function VersionPanel(props) {
     return { left: `${left}px`, bottom: `${bottom}px`, width: `${width}px` }
   }
 
-  const clearTimer = (kind) => {
+  const clearTimer = React.useCallback((kind) => {
     const id = timersRef.current[kind]
     if (id !== null && id !== undefined && typeof clearTimeout === 'function') clearTimeout(id)
     timersRef.current[kind] = null
-  }
+  }, [])
   const clearTimers = () => {
     clearTimer('hover')
     clearTimer('hide')
@@ -309,7 +309,7 @@ export function VersionPanel(props) {
   React.useEffect(() => () => {
     clearTimer('hover')
     clearTimer('hide')
-  }, [])
+  }, [clearTimer])
   const closeRef = React.useRef(closePanel)
   closeRef.current = closePanel
   React.useEffect(() => {
@@ -330,8 +330,14 @@ export function VersionPanel(props) {
       closeRef.current()
     }
     const syncPosition = () => {
-      const pos = computePanelPos()
-      if (pos) setPanelPos(pos)
+      const anchor = anchorRef.current
+      if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return
+      const rect = anchor.getBoundingClientRect()
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+      const width = Math.max(260, Math.min(440, vw - 24))
+      const left = Math.round(Math.max(12, Math.min(vw - width - 12, rect.left + rect.width / 2 - width / 2)))
+      const bottom = Math.round(Math.max(12, window.innerHeight - rect.top + 10))
+      setPanelPos({ left: `${left}px`, bottom: `${bottom}px`, width: `${width}px` })
     }
     syncPosition()
     doc.addEventListener('pointerdown', onPointerDown)

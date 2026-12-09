@@ -244,11 +244,20 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     writeChatSnapshot({ workspace: target, messages: loaded })
   }
 
-  React.useEffect(() => () => {
+  const unmountCleanupRef = React.useRef(() => {
     clearSaveTimer()
     stopAgent()
+  })
+  unmountCleanupRef.current = () => {
+    clearSaveTimer()
+    stopAgent()
+  }
+  React.useEffect(() => () => {
+    unmountCleanupRef.current()
   }, [])
 
+  const restoreCtxRef = React.useRef({ loadServerHistory, syncMessageSeq })
+  restoreCtxRef.current = { loadServerHistory, syncMessageSeq }
   React.useEffect(() => {
     if (hydrated) return
     // 宿主首帧快照可能还没到（state=null）：等 workspace.current 出现再做一次性恢复，
@@ -258,15 +267,17 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     messagesWorkspaceRef.current = workspaceKey
     if (Array.isArray(saved) && saved.length > 0) {
       skipArrayRef.current = saved
-      syncMessageSeq(saved)
+      restoreCtxRef.current.syncMessageSeq(saved)
       setMessages(saved)
     } else {
       skipArrayRef.current = messagesRef.current
-      void loadServerHistory(workspaceKey)
+      void restoreCtxRef.current.loadServerHistory(workspaceKey)
     }
     setHydrated(true)
   }, [workspaceKey, hydrated])
 
+  const persistCtxRef = React.useRef({ clearSaveTimer, persistHistory })
+  persistCtxRef.current = { clearSaveTimer, persistHistory }
   React.useEffect(() => {
     if (!hydrated) return
     const owner = messagesWorkspaceRef.current
@@ -277,12 +288,12 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       return
     }
     if (interpreting || streamingAgent) return
-    clearSaveTimer()
+    persistCtxRef.current.clearSaveTimer()
     const payload = chatMessagesForStore(messages)
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null
       if (messagesWorkspaceRef.current !== owner) return
-      void persistHistory(payload)
+      void persistCtxRef.current.persistHistory(payload)
     }, 250)
   }, [messages, workspaceKey, hydrated, interpreting, streamingAgent])
 
@@ -290,15 +301,19 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
   const jobs = stateJobs(state)
   const threadJobs = jobs.length > 0 ? jobs : (state && state.lastJob ? [state.lastJob] : [])
   const threadKey = threadJobs.map((job) => `${job.id}:${job.status}`).join('|')
+  const threadCtxRef = React.useRef({ messagesLength: messages.length, threadJobs, t })
+  threadCtxRef.current = { messagesLength: messages.length, threadJobs, t }
   React.useEffect(() => {
-    if (messages.length === 0 || threadJobs.length === 0) return
+    void threadKey
+    const { messagesLength, threadJobs: curThreadJobs, t: translate } = threadCtxRef.current
+    if (messagesLength === 0 || curThreadJobs.length === 0) return
     setMessages((prev) => {
       let next = prev
-      for (const job of threadJobs) {
+      for (const job of curThreadJobs) {
         const index = prev.map((item) => item.jobId).lastIndexOf(job.id)
         if (index < 0) continue
         const current = (next === prev ? prev : next)[index]
-        const patch = bubblePatch(t, job, current)
+        const patch = bubblePatch(translate, job, current)
         if (!patch) continue
         if (bubbleUnchanged(current, patch)) continue
         if (next === prev) next = prev.slice()
@@ -791,7 +806,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     const source = patch && typeof patch === 'object' ? patch : {}
     const next = {}
     for (const field of INTENT_EDITABLE_FIELDS) {
-      if (!Object.prototype.hasOwnProperty.call(source, field)) continue
+      if (!Object.hasOwn(source, field)) continue
       const applied = intentFieldPatch(field, source[field], messages.find(message => message?.id === messageId)?.presetId || form.form.presetId)
       if (applied) next[field] = applied[field]
     }

@@ -122,8 +122,13 @@ export function Filmstrip(props) {
   // 阶段十三数据：优先用 useWorkLibrary 派生的 lineage；渲染测试最小挂载时按 items 兜底重建。
   const items = Array.isArray(library.items) ? library.items : []
   const pendingSignature = pendingJobs.map((job) => `${job.id}:${job.status}`).join(',')
+  const pendingJobsRef = React.useRef(pendingJobs)
+  pendingJobsRef.current = pendingJobs
   const fallbackLineage = React.useMemo(
-    () => buildLineage({ items, pendingJobs }),
+    () => {
+      void pendingSignature
+      return buildLineage({ items, pendingJobs: pendingJobsRef.current })
+    },
     [items, pendingSignature],
   )
   const lineage = library.lineage && Array.isArray(library.lineage.roots) ? library.lineage : fallbackLineage
@@ -275,18 +280,22 @@ export function Filmstrip(props) {
   // 面板行只在展开时计算（收起不付遍历成本）；草稿表或任务列表变化时重算。
   const openRootEntry = roots.find((rootCard) => rootCard && rootCard.path === openRoot) || null
   const panelRows = React.useMemo(
-    () => (openRootEntry ? lineagePanelRows(openRootEntry, byPath, workDrafts, pendingJobs) : EMPTY_ROWS),
+    () => {
+      void pendingSignature
+      return openRootEntry ? lineagePanelRows(openRootEntry, byPath, workDrafts, pendingJobsRef.current) : EMPTY_ROWS
+    },
     [openRootEntry, byPath, workDrafts, pendingSignature],
   )
 
   // 按需拉版本树：还有更早分页且该根尚未拉过时，面板第一次展开触发一次（loadTree 内部去重/降级）。
   const hasMore = library.hasMore === true
   const loadTree = typeof library.loadTree === 'function' ? library.loadTree : null
+  const openRootPath = openRootEntry?.path || ''
   React.useEffect(() => {
-    if (!openRootEntry || !hasMore || !loadTree) return
-    loadTree(openRootEntry.path)
+    if (!openRootPath || !hasMore || !loadTree) return
+    loadTree(openRootPath)
     // openRootEntry 身份每次 lineage 重算都会变，用 path + hasMore 控制触发次数。
-  }, [openRootEntry && openRootEntry.path, hasMore])
+  }, [openRootPath, hasMore, loadTree])
 
   function openVersion(node) {
     const entry = entryOfNode(node)
@@ -370,6 +379,7 @@ export function Filmstrip(props) {
   // 每次渲染后只重算滑块几何；事件监听单独挂一次，避免滚动时重渲染整条作品列表。
   React.useLayoutEffect(syncScrollbar)
   React.useLayoutEffect(() => {
+    void roots
     const roll = rollRef.current
     if (!roll || typeof roll.querySelectorAll !== 'function') return
     const cards = Array.from(roll.querySelectorAll('[data-root]'))
@@ -403,6 +413,7 @@ export function Filmstrip(props) {
   React.useEffect(() => () => layoutAnimationsRef.current.forEach((animation) => animation.cancel()), [])
   const [revealedRoots, setRevealedRoots] = React.useState(() => new Set())
   React.useEffect(() => {
+    void roots
     const roll = rollRef.current
     if (!roll || typeof IntersectionObserver !== 'function') return undefined
     const cards = roll.querySelectorAll('[data-root]')

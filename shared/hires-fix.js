@@ -12,12 +12,6 @@ import { LIMITS } from './contract.js'
 const POSITIVE_SCALES = new Set((LIMITS.hiresFix?.scales || [1.5, 2]).map(Number))
 const TILED_MODES = new Set(LIMITS.hiresFix?.tiledModes || ['auto', 'on', 'off'])
 
-function clampFinite(value, min, max, fallback) {
-  const number = Number(value)
-  const raw = Number.isFinite(number) ? number : fallback
-  return Math.min(max, Math.max(min, raw))
-}
-
 function align(value, step) {
   const size = Math.max(step, Math.round(Number(value) / step) * step)
   return size

@@ -1,53 +1,9 @@
-/**
- * JobQueue retention responsibilities.
- *
- * Extracted from queue.js; every function receives the queue instance explicitly.
- */
 
-import { randomBytes } from 'node:crypto'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { mkdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
 
-import { LIMITS, MESH3D, OUTPAINT, OUTPAINT_ENGINE, PROVIDER_IDS, TIMEOUTS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
-import { applyLoraTriggerPrompt, styleLoraCompatibility } from '../../shared/game-styles.js'
-import { cloudPresetOfConfig, imageApiVendorOf, parseCloudPresetId } from '../../shared/image-providers.js'
-import { localGpuAssetOf } from '../../shared/local-gpu-assets.js'
-import { generationPreviewOf } from '../../shared/generation-preview.js'
-import {
-  workshopCloudProvider,
-  workshopComputeProfileOf,
-} from '../../shared/workshop-compute.js'
-import { presetProvidersOf, promptMaxCharsOf } from '../../shared/models-guide.js'
-import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
-import { generateCloudImage } from '../image-api.js'
-import { createLogger } from '../log.js'
-import { saveJobOutput } from '../output.js'
-import { normalizeSaveTo, resolveOutputPath, workspaceRoot } from '../paths.js'
-import { QueueControls } from './controls.js'
-import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf, pickNext, isTransientError } from './scheduler.js'
-import { presetById } from '../presets.js'
-import { resolveHostRuntimePlan, runtimePlanIdentity, runtimePlanRequestOf } from '../runtime-plans.js'
-import { isCloudApiProvider, providerMetaOf } from '../providers/index.js'
+import { LIMITS, } from '../../shared/contract.js'
+import { TERMINAL_STATUS, laneOf, } from './scheduler.js'
 import { logText } from '../redact.js'
-import { downloadArtifact, openEvents, submitGenerate, waitForJob } from '../remote.js'
-import { generateCloudVideo as requestCloudVideo, nominalVideoSize, pickVideoRatio } from '../video-api.js'
-import { JobCancelled, describeJobError, errorKind, isCancellation, isoNow } from './errors.js'
-import { resolveReferenceImagesPayload, resolveReferencePayload } from './reference-loader.js'
-import {
-  WORKSHOP_TOOLS,
-  clampInt,
-  clampNumber,
-  normalizeDimension,
-  normalizeLoraRequest,
-  normalizeMesh3dRequest,
-  normalizeReference,
-  normalizeReferences,
-  normalizeTool,
-  normalizeUpscaleRequest,
-  normalizeWorkshopOp,
-} from './validator.js'
 import { STARTING_SESSION_STATES, sessionStateOf } from './protocol.js'
 
 

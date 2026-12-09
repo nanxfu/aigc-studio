@@ -30,12 +30,15 @@ export function MaterialPreview({ t, maps, namespace = '' }) {
   const frameRef = React.useRef(null)
   const dragRef = React.useRef(false)
   const mapKey = MATERIAL_ROLES.map(role => maps[role]).join('\u0000')
+  const mapsRef = React.useRef(maps)
+  mapsRef.current = maps
 
   React.useEffect(() => {
     let alive = true
     setMaterial(null)
     setFailed(false)
-    Promise.all(MATERIAL_ROLES.map(role => pixelsOfUrl(maps[role], { namespace }))).then(pixels => {
+    const currentMaps = mapsRef.current
+    Promise.all(MATERIAL_ROLES.map(role => pixelsOfUrl(currentMaps[role], { namespace }))).then(pixels => {
       if (!alive) return
       if (pixels.some(item => !item)) { setFailed(true); return }
       const albedo = resizePixels(pixels[0], 480)

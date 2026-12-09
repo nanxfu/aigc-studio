@@ -44,22 +44,16 @@ import { clampInt, clampNumber } from '../../logic/clamp.js'
 import { formatText } from '../../logic/format.js'
 import {
   creativeSnapshotOf,
-  draftIdentityOf,
   draftSourceOf,
   draftViewOf,
   formDraftChangesOf,
   formSnapshotOf,
   hasBlankDraftContent,
-  isExecutionOnlyChange,
   isFormDirty,
   lruWorkFormDrafts,
-  MAX_PREVIOUS_BLANK_DRAFTS,
   newCreationPatch,
-  originalPatchOf,
-  parkDraftOf,
 } from '../../logic/form.js'
 import {
-  alignFixedSampling,
   reconcileFormForContext,
 } from '../../logic/formReconcile.js'
 import { buildGenerateBody, presetLabelOf } from '../../logic/generate.js'
@@ -112,10 +106,8 @@ import {
   replaceBlankDraftState,
   restoreOriginalTransition,
   restoreStudioFormSession,
-  sanitizePersistedForm,
 } from '../../logic/studioTransition.js'
 import {
-  controlFeatureEnabled,
   controlModesOf,
   controlDefaultsOf,
   controlStateOf,
@@ -317,8 +309,13 @@ export function useStudioForm({
     ? applyRuntimeSizePolicy(activePreset, runtimeSizePolicy)
     : null
   React.useEffect(() => {
+    void activePreset?.id
+    void runtimeSizePolicy
+    void form.width
+    void form.height
+    void form.hiresFix
     if (!framePreset || framePreset.mediaType === 'video') return
-    const current = formRef.current
+    const current = useFormStore.getState().form
     const size = normalizeGenerationSize(
       current.width,
       current.height,
@@ -365,24 +362,36 @@ export function useStudioForm({
 
   // 来源切换只映射精度；采样校准只发生在首次载入或配方升级，避免下载完成 / 轮询抹掉草稿。
   // 当前模型在目标来源不可用时，仍按来源记忆或默认预设回退。
+  const presetSyncCtxRef = React.useRef({ presets, samplingContracts, localGpuPresets, localGpu, sizePresetFor })
+  presetSyncCtxRef.current = { presets, samplingContracts, localGpuPresets, localGpu, sizePresetFor }
   React.useEffect(() => {
+    void presets.length
+    void localGpuPresetKey
+    void samplingContractKey
+    const {
+      presets: curPresets,
+      samplingContracts: curSamplingContracts,
+      localGpuPresets: curLocalGpuPresets,
+      localGpu: curLocalGpu,
+      sizePresetFor: curSizePresetFor,
+    } = presetSyncCtxRef.current
     const providerChanged = prevProviderRef.current !== provider
     prevProviderRef.current = provider
-    if (presets.length === 0) return
+    if (curPresets.length === 0) return
     const previousContracts = samplingContractsRef.current
-    samplingContractsRef.current = samplingContracts
-    const localSet = new Set(Array.isArray(localGpuPresets) ? localGpuPresets : [])
+    samplingContractsRef.current = curSamplingContracts
+    const localSet = new Set(Array.isArray(curLocalGpuPresets) ? curLocalGpuPresets : [])
     const allowedOnProvider = (item) => Boolean(
       item && (presetAvailableForProvider(item, provider) || (provider === 'local-gpu' && localSet.has(item.id))),
     )
     const storeState = useFormStore.getState()
     const prev = storeState.form
-    const current = presets.find((item) => item.id === prev.presetId) || null
+    const current = curPresets.find((item) => item.id === prev.presetId) || null
     // 换来源保持创作模式与参数；只将同一精度偏好映射成该来源可执行的变体。
     if (current && providerChanged && provider === 'local-gpu') {
       const next = reconcileFormForContext(prev, current, {
         provider,
-        localGpu,
+        localGpu: curLocalGpu,
         applyVariant: true,
         alignSampling: !previousContracts,
       })
@@ -392,10 +401,10 @@ export function useStudioForm({
       return
     }
     if (current && (!providerChanged || allowedOnProvider(current))) {
-      const samplingChanged = !previousContracts || previousContracts.get(current.id) !== samplingContracts.get(current.id)
+      const samplingChanged = !previousContracts || previousContracts.get(current.id) !== curSamplingContracts.get(current.id)
       const next = reconcileFormForContext(prev, current, {
         provider,
-        localGpu,
+        localGpu: curLocalGpu,
         applyVariant: provider === 'local-gpu' || Boolean(prev.variantId),
         alignSampling: !previousContracts || (samplingChanged && !providerChanged),
       })
@@ -410,21 +419,21 @@ export function useStudioForm({
       })
       return
     }
-    const pool = presets.filter((item) => allowedOnProvider(item) && !inpaintOnlyOf(item))
-    const fallbackPool = pool.length > 0 ? pool : presets
+    const pool = curPresets.filter((item) => allowedOnProvider(item) && !inpaintOnlyOf(item))
+    const fallbackPool = pool.length > 0 ? pool : curPresets
     const remembered = readSavedPreset(provider)
     const initial = remembered && fallbackPool.some((item) => item.id === remembered)
       ? remembered
       : fallbackPool.some((item) => item.id === defaultPreset)
         ? defaultPreset
-        : presets.some((item) => item.id === defaultPreset)
+        : curPresets.some((item) => item.id === defaultPreset)
           ? defaultPreset
           : fallbackPool[0].id
-    const item = presets.find((option) => option.id === initial)
+    const item = curPresets.find((option) => option.id === initial)
     if (!item) return
-    const sizedItem = sizePresetFor(item)
-    const selected = applyNegativePatch(prev, presetSelectPatch(sizedItem, prev, presets))
-    const reconciled = reconcileFormForContext(selected, item, { provider, localGpu })
+    const sizedItem = curSizePresetFor(item)
+    const selected = applyNegativePatch(prev, presetSelectPatch(sizedItem, prev, curPresets))
+    const reconciled = reconcileFormForContext(selected, item, { provider, localGpu: curLocalGpu })
     useFormStore.getState().commitSession({ form: reconciled })
   }, [presets.length, defaultPreset, provider, localGpuPresetKey, samplingContractKey])
 
@@ -432,18 +441,18 @@ export function useStudioForm({
   // 之后基准只在生成提交、作品回填、新建创作时更新，手动修改不再动它。
   React.useEffect(() => {
     if (cleanBaseline || !form.presetId) return
-    useFormStore.getState().commitSession({ cleanBaseline: formSnapshotOf(form) })
+    useFormStore.getState().commitSession({ cleanBaseline: formSnapshotOf(useFormStore.getState().form) })
   }, [cleanBaseline, form.presetId])
 
   /** 表单补丁统一入口：负向层数据与展示文本在这里保持同步。 */
   function patchForm(partial, options = {}) {
     ui?.dismissHandoffReceipt?.()
     const updated = applyNegativePatch(formRef.current, partial)
-    if (partial && (Object.prototype.hasOwnProperty.call(partial, 'mesh3dModel')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dResolution')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dSeed')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dViews')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dAutoCutout'))) {
+    if (partial && (Object.hasOwn(partial, 'mesh3dModel')
+      || Object.hasOwn(partial, 'mesh3dResolution')
+      || Object.hasOwn(partial, 'mesh3dSeed')
+      || Object.hasOwn(partial, 'mesh3dViews')
+      || Object.hasOwn(partial, 'mesh3dAutoCutout'))) {
       writeSavedMesh3dForm({
         model: normalizeMesh3dModel(updated.mesh3dModel),
         resolution: normalizeMesh3dResolution(updated.mesh3dResolution, mesh3dModelOf(updated.mesh3dModel)),
@@ -455,7 +464,7 @@ export function useStudioForm({
       ? options.provider
       : provider
     const currentPreset = presets.find(item => item.id === updated.presetId)
-    const next = partial && Object.prototype.hasOwnProperty.call(partial, 'variantId') && currentPreset
+    const next = partial && Object.hasOwn(partial, 'variantId') && currentPreset
       ? { ...updated, ...providerVariantPatch(currentPreset, updated, effectiveProvider, localGpu) }
       : updated
     useFormStore.getState().commitSession({ form: next })
@@ -629,10 +638,10 @@ export function useStudioForm({
       state.blankDraft && state.blankDraft.editing === true
         ? { ...state.blankDraft, editing: false }
         : state.blankDraft
-    const recalledControl = Object.prototype.hasOwnProperty.call(partial, 'control')
+    const recalledControl = Object.hasOwn(partial, 'control')
       ? controlStateOf(partial.control)
       : null
-    const recalledReferences = Object.prototype.hasOwnProperty.call(partial, 'references')
+    const recalledReferences = Object.hasOwn(partial, 'references')
       ? referenceListOf(partial.references)
       : []
     if (saved && saved.form) {
@@ -688,7 +697,7 @@ export function useStudioForm({
     if (targetPreset && targetPreset.id) {
       base = applyNegativePatch(base, presetSelectPatch(sizePresetFor(targetPreset), base, presets))
     }
-    const recalledControl = Object.prototype.hasOwnProperty.call(partial, 'control')
+    const recalledControl = Object.hasOwn(partial, 'control')
       && (!targetPreset || supportsControlNetOf(targetPreset))
       ? controlStateOf(partial.control)
       : null
@@ -1049,6 +1058,8 @@ export function useStudioForm({
   //  - 正在编辑某张作品时，只要相对该作品基准有改动就同步进 workFormDrafts[origin.path]，
   //    改回原样时自动移除草稿；
   //  - 正在编辑空白画布草稿时，改动同步写回 blankDraft。
+  const replaceBlankDraftRef = React.useRef(replaceBlankDraft)
+  replaceBlankDraftRef.current = replaceBlankDraft
   React.useEffect(() => {
     const state = useFormStore.getState()
     const currentOrigin = state.origin
@@ -1077,7 +1088,7 @@ export function useStudioForm({
     }
     const currentBlank = state.blankDraft
     if (!currentBlank || currentBlank.editing !== true || currentBlank.form === form) return
-    replaceBlankDraft({ ...currentBlank, form })
+    replaceBlankDraftRef.current({ ...currentBlank, form })
   }, [form])
 
   /**
@@ -1096,7 +1107,7 @@ export function useStudioForm({
     const basePreset = presetOverride || activePreset
     const variantId = variantRequestOf(basePreset, overrides?.variantId ?? currentForm.variantId)
     const effectivePreset = effectivePresetForVariant(basePreset, variantId, options.provider || provider)
-    const effectiveCfg = overrides && Object.prototype.hasOwnProperty.call(overrides, 'cfg')
+    const effectiveCfg = overrides && Object.hasOwn(overrides, 'cfg')
       ? overrides.cfg
       : currentForm.cfg
     // 提交值以两层合并结果为准，并按 negativeActive 门控（不可用时置空串）。
@@ -1251,8 +1262,8 @@ export function useStudioForm({
     const input = partial && typeof partial === 'object' ? partial : {}
     const supportsHiresFix = currentPreset?.supportsHiresFix === true
     const size = normalizeGenerationSize(
-      Object.prototype.hasOwnProperty.call(input, 'width') ? input.width : current.width,
-      Object.prototype.hasOwnProperty.call(input, 'height') ? input.height : current.height,
+      Object.hasOwn(input, 'width') ? input.width : current.width,
+      Object.hasOwn(input, 'height') ? input.height : current.height,
       currentPreset || {},
       { hiresFix: supportsHiresFix },
     )

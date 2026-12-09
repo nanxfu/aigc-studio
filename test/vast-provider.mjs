@@ -352,7 +352,6 @@ await check('启动补清理：provider=vast 记录直接 DELETE 实例并清空
     ssh: createFakeSsh(),
     selector: async () => ({ ok: true, candidates: [] }),
   })
-  const manager = { log: silentLog, async clearPersistedSession() {} }
   const done = await provider.cleanupPending({
     version: 2,
     provider: 'vast',

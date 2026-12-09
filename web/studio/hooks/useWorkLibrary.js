@@ -240,7 +240,10 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     lastSeenRef.current = job ? `${job.id}:${job.finishedAt ?? ''}` : ''
   }
 
+  const workspaceResetCtxRef = React.useRef({ resetWorkspaceLibrary, lastJob })
+  workspaceResetCtxRef.current = { resetWorkspaceLibrary, lastJob }
   React.useEffect(() => {
+    void queryClient
     if (!workspaceCurrent) return
     if (!workspaceBaselineRef.current) {
       workspaceBaselineRef.current = true
@@ -250,7 +253,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     if (workspaceSeenRef.current === workspaceCurrent) return
     const previous = workspaceSeenRef.current
     workspaceSeenRef.current = workspaceCurrent
-    resetWorkspaceLibrary(lastJob)
+    workspaceResetCtxRef.current.resetWorkspaceLibrary(workspaceResetCtxRef.current.lastJob)
     // 组合层级联清理本 hook 之外、同样按旧工作区路径索引的状态（草稿 / 参考图槽 / 对话结果图）。
     if (typeof onWorkspaceChangedRef.current === 'function') {
       onWorkspaceChangedRef.current({ previous, current: workspaceCurrent })
@@ -262,17 +265,21 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   // 首张出图提示：只对本次页面观察到的新完成批次、且云端仍就绪时报一次。
   // 首次拿到 /state 时把历史 lastJob 记为基线，避免重挂载后对旧结果再次提示；
   // 云端已关闭时不再宣称「云端就绪」。
+  const firstImageJobRef = React.useRef(lastJob)
+  firstImageJobRef.current = lastJob
   React.useEffect(() => {
+    void lastJobKey
     if (!hasState) return
+    const curLastJob = firstImageJobRef.current
     if (!baselineRef.current) {
       baselineRef.current = true
-      seenJobRef.current = lastJob ? lastJob.id : ''
+      seenJobRef.current = curLastJob ? curLastJob.id : ''
       return
     }
-    if (!lastJob || lastJob.id === seenJobRef.current) return
-    seenJobRef.current = lastJob.id
-    if (announcedRef.current || lastJob.status !== 'done' || sessionState !== 'ready') return
-    const images = Array.isArray(lastJob.output?.images) ? lastJob.output.images : []
+    if (!curLastJob || curLastJob.id === seenJobRef.current) return
+    seenJobRef.current = curLastJob.id
+    if (announcedRef.current || curLastJob.status !== 'done' || sessionState !== 'ready') return
+    const images = Array.isArray(curLastJob.output?.images) ? curLastJob.output.images : []
     if (images.length === 0) return
     announcedRef.current = true
     uiRef.current.showToast(tRef.current('studio.toast.firstImage'))
@@ -296,9 +303,10 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   // 恢复时按确切任务 id 对齐宿主；多通道并行时 lastJob 可能是另一项任务。
   React.useEffect(() => {
     const jobId = newDraftJobId
-    if (!jobId || !hasState) return
+    if (!jobId || !state) return
+    const curLastJob = state.lastJob || null
     const job = stateJobs(state).find((item) => item.id === jobId)
-      || (lastJob?.id === jobId ? lastJob : null)
+      || (curLastJob?.id === jobId ? curLastJob : null)
     if (!job) {
       // 只清理恢复后已被宿主淘汰的任务；刚提交的任务可能尚未进入下一轮 /state。
       if (restoringNewDraftRef.current) {
@@ -318,7 +326,7 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
     // its own image is available, rather than briefly selecting an unrelated older work.
     if (first?.path && !historyItems.some((item) => item.images?.some((image) => image?.path === first.path))) {
       // lastJob 的历史刷新由上面的 effect 负责；仅补上其它通道先结束的情况。
-      if (lastJob?.id !== jobId && completionRefreshRef.current !== jobId) {
+      if (curLastJob?.id !== jobId && completionRefreshRef.current !== jobId) {
         completionRefreshRef.current = jobId
         loadHistory()
       }
@@ -369,8 +377,13 @@ export function useWorkLibrary({ t, alive, ui, state, initialWorkspaceMode, init
   // pendingJobs 每次渲染都是新数组，用 id+status 指纹做依赖（任务参数不会中途变化）。
   const pendingJobs = pendingJobsOf(state)
   const pendingSignature = pendingJobs.map((job) => `${job.id}:${job.status}`).join(',')
+  const pendingJobsRef = React.useRef(pendingJobs)
+  pendingJobsRef.current = pendingJobs
   const lineage = React.useMemo(
-    () => buildLineage({ items: visibleHistoryItems, pendingJobs }),
+    () => {
+      void pendingSignature
+      return buildLineage({ items: visibleHistoryItems, pendingJobs: pendingJobsRef.current })
+    },
     [visibleHistoryItems, pendingSignature],
   )
 

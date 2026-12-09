@@ -15,10 +15,10 @@
 
 import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { dirname, join } from 'node:path'
+import { dirname, } from 'node:path'
 import { promisify } from 'node:util'
 
-import { vlmTierEntries, VLM_DEFAULT_TIER } from '../../shared/local-models.js'
+import { VLM_DEFAULT_TIER } from '../../shared/local-models.js'
 import { createLogger } from '../log.js'
 
 const execFileAsync = promisify(execFile)

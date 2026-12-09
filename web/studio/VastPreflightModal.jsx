@@ -253,19 +253,28 @@ export function VastPreflightModal({
       : rawList
   const preferredOfferId = Number(preferredCandidate?.offerId)
   const listKey = list.map((item) => String(item.offerId)).join(',')
+  const listLength = list.length
+  const listRef = React.useRef(list)
+  listRef.current = list
+  const preferredCandidateRef = React.useRef(preferredCandidate)
+  preferredCandidateRef.current = preferredCandidate
   React.useEffect(() => {
-    if (list.length === 0) {
+    void active
+    void listKey
+    const currentList = listRef.current
+    const currentPreferred = preferredCandidateRef.current
+    if (listLength === 0) {
       setSelectedOfferId(null)
       return
     }
     setSelectedOfferId((prev) => {
-      if (list.some((item) => Number(item.offerId) === Number(prev))) return prev
-      if (preferredCandidate && list.some((item) => Number(item.offerId) === preferredOfferId)) {
+      if (currentList.some((item) => Number(item.offerId) === Number(prev))) return prev
+      if (currentPreferred && currentList.some((item) => Number(item.offerId) === preferredOfferId)) {
         return preferredOfferId
       }
-      return Number(list[0].offerId)
+      return Number(currentList[0].offerId)
     })
-  }, [active, listKey, preferredOfferId, list.length])
+  }, [active, listKey, preferredOfferId, listLength])
 
   if (!presence.mounted || !retainedRequest) return null
 

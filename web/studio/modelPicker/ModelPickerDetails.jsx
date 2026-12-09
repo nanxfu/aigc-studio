@@ -2,7 +2,6 @@
  * 模型选择卡底部提示条、参数详情与悬停样张预览（ModelPickerDetails）。
  */
 
-import React from 'react'
 
 import { evaluatePresetLocalFit } from '../../../shared/gpu-benchmark.js'
 import { effectivePresetForVariant } from '../../../shared/variants.js'

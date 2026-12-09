@@ -67,8 +67,10 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
     void dirQuery.refetch()
   }, [reloadKey, dirQuery])
 
+  const saveRef = React.useRef(save)
+  saveRef.current = save
   React.useEffect(() => {
-    onStateChange?.({ dirty, busy: saving, canSave: !loading && !data.overrideDir, save: () => save(draft.trim()) })
+    onStateChange?.({ dirty, busy: saving, canSave: !loading && !data.overrideDir, save: () => saveRef.current(draft.trim()) })
   }, [dirty, saving, loading, data.overrideDir, draft, onStateChange])
 
   async function save(nextDir) {

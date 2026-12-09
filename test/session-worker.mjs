@@ -99,20 +99,24 @@ function makeLogSink() {
   })
 }
 
+async function removeDirWithRetry(dir) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      break
+    } catch (error) {
+      if (attempt === 9) throw error
+      await sleep(20)
+    }
+  }
+}
+
 async function withWorkspace(fn) {
   const workspace = await mkdtemp(join(tmpdir(), 'aigc-worker-session-'))
   try {
     return await fn(workspace)
   } finally {
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      try {
-        await rm(workspace, { recursive: true, force: true })
-        break
-      } catch (error) {
-        if (attempt === 9) throw error
-        await sleep(20)
-      }
-    }
+    await removeDirWithRetry(workspace)
   }
 }
 

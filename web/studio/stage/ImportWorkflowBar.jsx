@@ -6,7 +6,6 @@
  * 不再把「带图进来改」的用户丢进通用文生图表单。
  */
 
-import React from 'react'
 
 import { Icon } from '../icons.jsx'
 

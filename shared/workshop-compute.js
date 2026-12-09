@@ -259,7 +259,7 @@ export function evaluateWorkshopCompute(hardware, options = {}) {
   ) || Boolean(options.cachedModels && typeof options.cachedModels === 'object')
   const modelCached = typeof options.modelCached === 'boolean'
     ? options.modelCached
-    : (Object.prototype.hasOwnProperty.call(cachedModels, profileInfo.id)
+    : (Object.hasOwn(cachedModels, profileInfo.id)
         ? cachedModels[profileInfo.id] === true
         : (hasModelCacheMap ? false : null))
   const cacheKnown = envCached !== null || modelCached !== null

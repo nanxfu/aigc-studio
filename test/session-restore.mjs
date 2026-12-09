@@ -102,21 +102,25 @@ async function closeServer(server) {
 }
 
 /** 每个场景用独立工作区，避免记录文件互相干扰。 */
+async function removeDirWithRetry(dir) {
+  // 会话记录是异步写入的：dispose 的收尾可能还在跑，Windows 下并发删除会 ENOTEMPTY，重试即可。
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      break
+    } catch (error) {
+      if (attempt === 9) throw error
+      await sleep(20)
+    }
+  }
+}
+
 async function withWorkspace(fn) {
   const workspace = await mkdtemp(join(tmpdir(), 'imagen-session-restore-'))
   try {
     return await fn(workspace)
   } finally {
-    // 会话记录是异步写入的：dispose 的收尾可能还在跑，Windows 下并发删除会 ENOTEMPTY，重试即可。
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      try {
-        await rm(workspace, { recursive: true, force: true })
-        break
-      } catch (error) {
-        if (attempt === 9) throw error
-        await sleep(20)
-      }
-    }
+    await removeDirWithRetry(workspace)
   }
 }
 

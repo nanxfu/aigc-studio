@@ -142,6 +142,10 @@ export function ChatPanel(props) {
 
   // 智能贴底：用户在底部时跟随新消息与流式吐字；主动上翻历史时暂停跟滚。
   React.useEffect(() => {
+    void messages.length
+    void lastStage
+    void lastStreamPulse
+    void interpreting
     const node = threadRef.current
     if (!node || !stickyBottomRef.current) return
     if (typeof node.scrollTo === 'function') node.scrollTo({ top: node.scrollHeight })
@@ -240,12 +244,17 @@ export function ChatPanel(props) {
     }
   }
 
+  const libraryEntryOfRef = React.useRef(libraryEntryOf)
+  libraryEntryOfRef.current = libraryEntryOf
+  const libraryItems = library?.items
+  const libraryLoadTree = library?.loadTree
   React.useEffect(() => {
+    void libraryItems
     if (!focus) return
     const path = typeof focus.path === 'string' ? focus.path : ''
-    if (!path || libraryEntryOf(path)) return
-    if (library && typeof library.loadTree === 'function') void library.loadTree(path)
-  }, [focus, library.items])
+    if (!path || libraryEntryOfRef.current(path)) return
+    if (typeof libraryLoadTree === 'function') void libraryLoadTree(path)
+  }, [focus, libraryItems, libraryLoadTree])
 
   function compareFocus(entry) {
     if (!entry || !entry.item || !entry.item.sourceImage) return

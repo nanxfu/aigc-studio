@@ -8,7 +8,6 @@
  * 但 local-gpu.json 与 AIGC_STUDIO_LOCAL_GPU_* 环境变量仍完全保留。
  */
 
-import React from 'react'
 
 import { formatText } from '../../logic/format.js'
 import { downloadProgressOf } from '../../logic/download.js'

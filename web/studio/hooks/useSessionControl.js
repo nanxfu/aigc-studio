@@ -78,8 +78,12 @@ export function useSessionControl({ t, host, ui }) {
 
   // 任务离开活动队列（已取消/已完成）后撤掉本地「取消中」标记；
   // 只要 pendingJobs 没变化就不更新状态，避免每次宿主轮询都触发一次重渲染。
+  const pendingJobsRef = React.useRef(pendingJobs)
+  pendingJobsRef.current = pendingJobs
+  const pendingJobIdsKey = pendingJobs.map((job) => job.id).join(',')
   React.useEffect(() => {
-    const activeIds = new Set(pendingJobs.map((job) => job.id))
+    void pendingJobIdsKey
+    const activeIds = new Set(pendingJobsRef.current.map((job) => job.id))
     let changed = false
     for (const id of [...cancellingRef.current]) {
       if (!activeIds.has(id)) {
@@ -88,7 +92,7 @@ export function useSessionControl({ t, host, ui }) {
       }
     }
     if (changed) forceCancellingRender()
-  }, [pendingJobs.map((job) => job.id).join(',')])
+  }, [pendingJobIdsKey])
 
   // 宿主状态轮询失败：当前已有更具体的错误时保留它，否则借现有 error/指引通道提示；
   // 按 code+message 去重，避免每 10 秒把同一失败重复弹一遍。
@@ -109,7 +113,7 @@ export function useSessionControl({ t, host, ui }) {
     hostErrorKeyRef.current = key
     hostErrorCodeRef.current = host.error.code
     ui.setError((prev) => prev || { code: host.error.code, message: host.error.message ?? '' })
-  }, [host.error])
+  }, [host.error, ui.setError])
 
   /**
    * 启动会话的公共请求：busy 或同一 tick 内重复点击都不再发请求；
@@ -219,8 +223,8 @@ export function useSessionControl({ t, host, ui }) {
     const probeData = outcome.probe
     if (probeData.provider === 'colab') {
       const detail = Array.isArray(probeData.notes) && probeData.notes.length > 0 ? probeData.notes[0] : ''
-      const ok = outcome.status === 'ok'
-      setProbeReport({ status: outcome.status, message: detail, probe: probeData })
+      const ok = outcome.ok
+      setProbeReport({ status: ok ? 'ok' : 'failed', message: detail, probe: probeData })
       if (!silent) {
         if (ok) ui.showToast(t('studio.probe.ok'))
         else if (probeData.auth && probeData.auth.errorCode === 'auth_required') ui.fail('auth_required', detail)
@@ -229,7 +233,7 @@ export function useSessionControl({ t, host, ui }) {
       host.refresh()
       return
     }
-    const resolved = probeOutcomeOf(outcome.probe, { transport: kaggleTransport })
+    const resolved = probeOutcomeOf({ ok: outcome.ok, probe: outcome.probe }, { transport: kaggleTransport })
     if (resolved.ok) {
       setProbeReport({ status: 'ok', message: '', probe: resolved.probe })
       if (!silent) {

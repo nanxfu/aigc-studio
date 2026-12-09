@@ -285,9 +285,10 @@ export function SettingsDrawer(props) {
   }, [appReloadKey, appSettingsQuery])
 
   // 本机 GPU 配置与硬件由 Query 负责首读；这里只触发一次下载状态探测。
+  const refreshGpuSetup = gpuSetup.refresh
   React.useEffect(() => {
-    void gpuSetup.refresh()
-  }, [])
+    void refreshGpuSetup()
+  }, [refreshGpuSetup])
 
   useFocusTrap({
     panelRef,

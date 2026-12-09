@@ -121,21 +121,25 @@ function fakeLog() {
   }
 }
 
+async function removeDirWithRetry(dir) {
+  // Windows 下目录删除偶发 ENOTEMPTY（凭据文件的临时文件刚 rename/清理），重试几次。
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      break
+    } catch (error) {
+      if (attempt === 9) throw error
+      await sleep(20)
+    }
+  }
+}
+
 async function withWorkspace(fn) {
   const home = await mkdtemp(join(tmpdir(), 'imagen-kaggle-oauth-'))
   try {
     return await fn(home, join(home, '.kaggle', 'credentials.json'))
   } finally {
-    // Windows 下目录删除偶发 ENOTEMPTY（凭据文件的临时文件刚 rename/清理），重试几次。
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      try {
-        await rm(home, { recursive: true, force: true })
-        break
-      } catch (error) {
-        if (attempt === 9) throw error
-        await sleep(20)
-      }
-    }
+    await removeDirWithRetry(home)
   }
 }
 

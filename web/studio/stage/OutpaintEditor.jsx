@@ -277,8 +277,11 @@ export function OutpaintEditor(props) {
 
   // 双保险：若图片在 mount 与 effect 之间完成解码，再扫一遍 complete 状态。
   const targetUrl = target && target.url ? target.url : ''
+  const syncLoadedFromNodeRef = React.useRef(syncLoadedFromNode)
+  syncLoadedFromNodeRef.current = syncLoadedFromNode
   React.useEffect(() => {
-    syncLoadedFromNode(imageRef.current)
+    void targetUrl
+    syncLoadedFromNodeRef.current(imageRef.current)
   }, [targetUrl])
 
   // 参数 / 底图变化后下一帧导出（setTimeout 0）：连续点胶囊不会把每一下都算一遍。
@@ -286,11 +289,15 @@ export function OutpaintEditor(props) {
   const exportKey = plan.ok
     ? `${plan.ratioId}|${plan.width}x${plan.height}|${plan.content.x},${plan.content.y}|${natural.width}x${natural.height}`
     : ''
+  const exportCanvasRef = React.useRef(exportCanvas)
+  exportCanvasRef.current = exportCanvas
   React.useEffect(() => {
+    void anchor.x
+    void anchor.y
     if (!exportKey || !loaded) return undefined
     let cancelled = false
     const timer = setTimeout(() => {
-      if (!cancelled) exportCanvas()
+      if (!cancelled) exportCanvasRef.current()
     }, 0)
     return () => {
       cancelled = true

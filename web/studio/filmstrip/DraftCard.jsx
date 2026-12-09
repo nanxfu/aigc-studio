@@ -32,7 +32,6 @@
  * 取景框最大边长 34px，按宽高比收缩到卡片内，把底部状态字样留出独立空间不压线。
  */
 
-import React from 'react'
 
 import { Icon } from '../icons.jsx'
 

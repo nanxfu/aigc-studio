@@ -375,13 +375,11 @@ function featuresOfSample(sample) {
   // 3) 全图与主体两套色彩统计：全图看「照片级丰富度」，主体看「是不是少色扁平图形」。
   const histogram = new Map()
   const subjectHistogram = new Map()
-  let subjectPixels = 0
   for (let index = 0; index < data.length; index += 4) {
     if (data[index + 3] < 16) continue
     const key = quantColorKey(data[index], data[index + 1], data[index + 2])
     histogram.set(key, (histogram.get(key) || 0) + 1)
     if (isBackgroundLike(data, index, background)) continue
-    subjectPixels += 1
     subjectHistogram.set(key, (subjectHistogram.get(key) || 0) + 1)
   }
   const colorBins = histogram.size

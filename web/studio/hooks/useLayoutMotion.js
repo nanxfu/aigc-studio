@@ -9,6 +9,7 @@ export function useLayoutMotion(containerRef, signature, selector) {
   const mounted = React.useRef(false)
 
   React.useLayoutEffect(() => {
+    void signature
     const container = containerRef.current
     if (!container?.querySelectorAll) return
     const scrollTop = container.scrollTop || 0

@@ -72,7 +72,6 @@ export function ChatComposer(props) {
     hasMore = false,
     loadingMore = false,
     onLoadMore,
-    stageImage,
     actions,
   } = props
 

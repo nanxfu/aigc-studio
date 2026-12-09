@@ -27,7 +27,6 @@ export interface UseStudioSessionPrepDeps {
 export function useStudioSessionPrep(deps: UseStudioSessionPrepDeps) {
   const {
     t,
-    alive,
     ui,
     host,
     state,

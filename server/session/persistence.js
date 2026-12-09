@@ -50,7 +50,7 @@ function numberOrNull(value) {
 /** 来源是否是已登记的 worker 型（v2 记录只允许这些来源）。 */
 function isWorkerProviderId(id) {
   return typeof id === 'string'
-    && Object.prototype.hasOwnProperty.call(PROVIDERS, id)
+    && Object.hasOwn(PROVIDERS, id)
     && PROVIDERS[id]?.kind === 'worker'
 }
 
@@ -249,7 +249,7 @@ export async function readSessionRecord(ctx) {
   let text
   try {
     text = await readFile(path, 'utf8')
-  } catch (error) {
+  } catch {
     // ENOENT 是正常情况；读取失败（权限等）同样按无记录处理，但不删除文件。
     return null
   }

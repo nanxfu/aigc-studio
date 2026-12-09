@@ -68,7 +68,7 @@ const TELEMETRY_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/
 const REASONING_EFFORTS = Object.freeze(['', 'off', 'minimal', 'low', 'medium', 'high'])
 
 export function hasOwn(value, key) {
-  return Object.prototype.hasOwnProperty.call(value, key)
+  return  Object.hasOwn(value, key)
 }
 
 export function defaultState(defaultLang = 'zh') {

@@ -2,7 +2,6 @@
  * 作品库顶部工具条：计数、关键词搜索、模型筛选、仅看收藏与多选导出/删除。
  */
 
-import React from 'react'
 
 import { Icon } from '../icons.jsx'
 

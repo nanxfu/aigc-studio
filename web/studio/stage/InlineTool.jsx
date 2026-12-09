@@ -6,7 +6,6 @@
  * 目标作品宽高缺失时按 1:1 陈列，真正的请求宽高由 `buildImageToolBody` 用预设 size 兜底。
  */
 
-import React from 'react'
 
 import { referenceFileName } from '../../logic/reference.js'
 

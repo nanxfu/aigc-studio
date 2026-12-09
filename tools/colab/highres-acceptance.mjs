@@ -18,7 +18,7 @@
 
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -42,7 +42,6 @@ const PROVISION_TIMEOUT_MS = 25 * 60 * 1000
 const ENDPOINT_WAIT_SECONDS = 90
 const PRELOAD_PRESET_ID = 'sdxl-lightning'
 const DEFAULT_MIN_RAM_GB = 32
-const MIB = 1024 * 1024
 const GIB = 1024 * 1024 * 1024
 const MOSS_PIP_CONSTRAINTS = Object.freeze([
   'transformers==5.23.0',

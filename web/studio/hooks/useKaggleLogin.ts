@@ -12,7 +12,6 @@
 import React from 'react'
 
 import { ApiError } from '../../api.ts'
-import { normalizeError } from '../../query/errors.ts'
 import {
   isLoginPending,
   loginFailureKey,
@@ -81,6 +80,10 @@ function useLoginShell(provider: LoginProvider, options: LoginShellOptions = {})
   const toast = (key: string) => {
     if (ui && typeof ui.showToast === 'function') ui.showToast(typeof t === 'function' ? t(key) : key)
   }
+  const toastRef = React.useRef(toast)
+  toastRef.current = toast
+  const loginRef = React.useRef(login)
+  loginRef.current = login
 
   // 终态 → onDone：只对「本次会话的 done」触发一次，轮询拿到同一个 done 不会重复回调。
   const doneRef = React.useRef('')
@@ -89,8 +92,8 @@ function useLoginShell(provider: LoginProvider, options: LoginShellOptions = {})
     const stamp = `${login.finishedAt || ''}:${login.username || ''}`
     if (doneRef.current === stamp) return
     doneRef.current = stamp
-    toast('studio.guidance.auth.loginDone')
-    onDoneRef.current?.(login)
+    toastRef.current('studio.guidance.auth.loginDone')
+    onDoneRef.current?.(loginRef.current)
   }, [login.state, login.finishedAt, login.username])
 
   // 客户端超时兜底：pending 超过契约时限就停表并落到 failed（宿主挂住时不至于永远转圈）。
@@ -110,7 +113,7 @@ function useLoginShell(provider: LoginProvider, options: LoginShellOptions = {})
       await startMutation.mutateAsync({ nonce })
     } catch (error) {
       setErrorKey(failureKeyOf(error))
-      toast(failureKeyOf(error))
+      toastRef.current(failureKeyOf(error))
     }
   }, [nonce, startMutation])
 
@@ -120,10 +123,9 @@ function useLoginShell(provider: LoginProvider, options: LoginShellOptions = {})
     setCodeErrorKey('')
     try {
       await cancelMutation.mutateAsync({ nonce })
-      toast('studio.guidance.auth.cancelled')
+      toastRef.current('studio.guidance.auth.cancelled')
     } catch (error) {
       // 取消失败也把本地收敛成 cancelled：宿主可能已经不认识了，再转圈没有意义。
-      const failure = normalizeError(error)
       setErrorKey(failureKeyOf(error))
       setNonce((value) => value + 1)
     }
@@ -143,7 +145,7 @@ function useLoginShell(provider: LoginProvider, options: LoginShellOptions = {})
         return true
       } catch (error) {
         setErrorKey(failureKeyOf(error))
-        toast(failureKeyOf(error))
+        toastRef.current(failureKeyOf(error))
         return false
       }
     },

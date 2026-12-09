@@ -75,7 +75,7 @@ export function normalizeTraceRecord(type, input, at = Date.now()) {
   const fields = type === 'session' ? SESSION_FIELDS : RUN_FIELDS
   const record = { v: VERSION, type, ts: Number.isFinite(at) ? Math.round(at) : Date.now() }
   for (const key of fields) {
-    if (!Object.prototype.hasOwnProperty.call(input, key)) continue
+    if (!Object.hasOwn(input, key)) continue
     const value = input[key]
     if (NUMERIC_FIELDS.has(key)) {
       const number = cleanNumber(value)

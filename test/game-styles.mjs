@@ -176,7 +176,7 @@ try {
 
     // 未选择时请求体不含 lora 键
     const plainBody = buildGenerateBody(base)
-    assert.equal(Object.prototype.hasOwnProperty.call(plainBody, 'lora'), false)
+    assert.equal(Object.hasOwn(plainBody, 'lora'), false)
 
     const withStyleBody = buildGenerateBody({ ...base, styleLora: lockedStyle }, { loraActive: true })
     assert.equal(withStyleBody.lora.id, 'pixel-art')
@@ -185,7 +185,7 @@ try {
     const resetPatch = newCreationPatch({ ...base, styleLora: lockedStyle, styleLocked: false }, { id: 'flux2-klein-4b' })
     assert.equal(resetPatch.styleLora, null)
     const keepPatch = newCreationPatch({ ...base, styleLora: lockedStyle, styleLocked: true }, { id: 'flux2-klein-4b' })
-    assert.equal(Object.prototype.hasOwnProperty.call(keepPatch, 'styleLora'), false)
+    assert.equal(Object.hasOwn(keepPatch, 'styleLora'), false)
 
     // styleLoraChangedOf 独立跟踪风格变更
     const cleanSnap = formSnapshotOf({ ...base, styleLora: null })

@@ -60,9 +60,13 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
   const busy = update.busy
 
   // 主进程状态里带 installOnQuit；本地开关跟随它（切换是异步落状态，先乐观更新）。
+  const hasState = Boolean(state)
+  const stateInstallOnQuit = state?.installOnQuit === true
+  const stateStatus = state?.status
   React.useEffect(() => {
-    if (state) setInstallOnQuitLocal(state.installOnQuit === true)
-  }, [state?.installOnQuit, state?.status])
+    void stateStatus
+    if (hasState) setInstallOnQuitLocal(stateInstallOnQuit)
+  }, [hasState, stateInstallOnQuit, stateStatus])
 
   React.useEffect(() => {
     if (!open) return undefined

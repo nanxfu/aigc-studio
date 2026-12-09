@@ -33,7 +33,6 @@ import {
   parseTimeDeltaSeconds,
   probeKaggle,
   pushKernel,
-  readCredentialsFile,
   simplifyKernelLog,
 } from '../server/kaggle/direct.js'
 import { createCheckRunner } from './helpers/check.mjs'

@@ -22,7 +22,6 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { TIMEOUTS } from '../shared/contract.js'
 import { resolveHostRuntimePlan } from '../server/runtime-plans.js'
 import { downloadKernelOutput, kaggleUsername, kernelLogs, kernelStatus, pushKernel } from '../server/kaggle/cli.js'
 import { buildKernelFolder, randomSlug, removeKernelFolder } from '../server/kernel.js'

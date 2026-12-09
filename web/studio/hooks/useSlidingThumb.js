@@ -13,6 +13,7 @@ import React from 'react'
 
 export function useSlidingThumb(containerRef, activeKey, layoutKey = '') {
   React.useLayoutEffect(() => {
+    void layoutKey
     const container = containerRef && containerRef.current
     if (!container || typeof container.querySelector !== 'function') return undefined
 

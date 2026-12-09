@@ -9,7 +9,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -265,7 +265,6 @@ async function main() {
       }
       await flushHostLog()
 
-      const logsDir = join(workspace, '.aigc-studio', 'logs')
       const currentLines = splitLines(await readFile(hostLogFile(workspace), 'utf8'))
       const archiveLines = splitLines(await readTextFile(`${hostLogFile(workspace)}.1`))
       assert.ok(archiveLines.length > 0, '小 maxBytes 下应产生归档')

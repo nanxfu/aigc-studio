@@ -78,6 +78,7 @@ export function useWorkshopPixels({
   }, [sourceUrl, selectedKey, testPixels, workspaceKey])
 
   /** Pixel-aligned live preview (180ms debounce). */
+  const pixelParams = params.pixel
   React.useEffect(() => {
     if (tool !== 'pixel-snap' || !sourcePixels || !canUseCanvas()) {
       setLivePixelPreview('')
@@ -86,7 +87,7 @@ export function useWorkshopPixels({
     let alive = true
     const timer = setTimeout(() => {
       if (!alive) return
-      const snapped = snapPixelArtSafe(sourcePixels, { ...params.pixel })
+      const snapped = snapPixelArtSafe(sourcePixels, { ...pixelParams })
       if (!snapped) return
       const canvas = createCanvas(snapped.width, snapped.height)
       if (!canvas || !drawPixels(canvas, { width: snapped.width, height: snapped.height, data: snapped.data })) return
@@ -100,23 +101,23 @@ export function useWorkshopPixels({
   }, [
     tool,
     sourcePixels,
-    params.pixel.cell,
-    params.pixel.colors,
-    params.pixel.alphaThreshold,
-    params.pixel.scale,
+    pixelParams,
   ])
 
   /** Auto-detect the pixel grid only while the user has not pinned cell size. */
+  const pinnedRefBox = React.useRef(pixelCellPinnedRef)
+  pinnedRefBox.current = pixelCellPinnedRef
+  const pixelAlphaThreshold = params.pixel.alphaThreshold
   React.useEffect(() => {
     if (!sourcePixels || tool !== 'pixel-snap') return
-    const grid = detectPixelGridSafe(sourcePixels, { alphaCut: params.pixel.alphaThreshold })
+    const grid = detectPixelGridSafe(sourcePixels, { alphaCut: pixelAlphaThreshold })
     setDetected(grid)
-    if (grid && grid.cell > 1 && grid.confidence >= 0.55 && !pixelCellPinnedRef.current) {
+    if (grid && grid.cell > 1 && grid.confidence >= 0.55 && !pinnedRefBox.current?.current) {
       setParams((previous) => (previous.pixel.cell === grid.cell
         ? previous
         : { ...previous, pixel: { ...previous.pixel, cell: grid.cell } }))
     }
-  }, [sourcePixels, tool])
+  }, [sourcePixels, tool, pixelAlphaThreshold, setParams])
 
   /** Tile seam readout. */
   React.useEffect(() => {

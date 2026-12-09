@@ -323,7 +323,7 @@ export function Stage(props) {
     } else if (evaluatingAttribution) {
       setEvaluatingAttribution(false)
     }
-  }, [attributionImagePath, currentImageRelPath, resetAttribution, setEvaluatingAttribution])
+  }, [attributionImagePath, currentImageRelPath, evaluatingAttribution, resetAttribution, setEvaluatingAttribution])
 
   async function togglePromptAttribution() {
     if (!currentImageRelPath || evaluatingAttribution) return
@@ -652,6 +652,7 @@ export function Stage(props) {
   const showChoose = !editorOpen && !stageJob && !draftCard.pending && (showNewDraft || !image)
   const showPrint = Boolean(image && !editorOpen && !showNewDraft && !isMesh3d && !isVideo && !(compareOpen && compareUrl))
   React.useLayoutEffect(() => {
+    void imageKey
     const img = printImageRef.current
     if (showPrint && img && img.complete && img.naturalWidth > 0) {
       img.parentElement?.setAttribute('data-image-ready', 'true')
@@ -912,6 +913,7 @@ export function Stage(props) {
       onReroll={() => actions.reroll(selected)}
       rerollDisabled={bareImportFamily}
       rerollTitle={bareImportFamily ? t('studio.import.rerollDisabled') : t('studio.action.rerollHint')}
+      // biome-ignore lint/correctness/useHookAtTopLevel: action handler, not a React hook
       onUseReference={() => actions.useAsReference(selected)}
       onAnimate={
         image && !isVideo && !isMesh3d && actions && typeof actions.animateImage === 'function'
@@ -1382,6 +1384,7 @@ export function Stage(props) {
                   if (kind === 'depth') {
                     // 深度图直接进 ControlNet depth 槽（含「当前预设不支持时自动切预设」）。
                     return Boolean(
+                      // biome-ignore lint/correctness/useHookAtTopLevel: action handler, not a React hook
                       actions?.useMesh3dCaptureAsControl?.({
                         dataUrl: captured?.dataUrl,
                         width: captured?.width,
@@ -1391,6 +1394,7 @@ export function Stage(props) {
                   }
                   // 法线 / 参考图：先导入成作品，再放进 2D 参考图槽。
                   if (!entry?.image) return false
+                  // biome-ignore lint/correctness/useHookAtTopLevel: action handler, not a React hook
                   return Boolean(actions?.useAsReference?.(entry))
                 }}
                 onPaint={({ meshPath }) =>

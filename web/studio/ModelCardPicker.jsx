@@ -304,9 +304,11 @@ export function ModelCardPicker(props) {
     }
   }, [menuPresence.mounted])
 
+  const presetsListRef = React.useRef(list)
+  presetsListRef.current = list
   React.useEffect(() => {
     if (open && requestedPresetId) {
-      setNoticePreset(list.find((item) => item.id === requestedPresetId) || null)
+      setNoticePreset(presetsListRef.current.find((item) => item.id === requestedPresetId) || null)
       if (requestedVariantId !== undefined) {
         setSelectedLocalVariants((previous) => ({ ...previous, [requestedPresetId]: requestedVariantId }))
       }
@@ -314,10 +316,13 @@ export function ModelCardPicker(props) {
   }, [open, requestedPresetId, requestedVariantId])
 
   React.useEffect(() => {
+    void value
+    void variantId
     if (!open) setSelectedLocalVariants((previous) => (Object.keys(previous).length ? {} : previous))
   }, [open, value, variantId])
 
   React.useEffect(() => {
+    void provider
     pendingLocalSelectRef.current = null
     setSelectedLocalVariants({})
   }, [provider])
@@ -329,7 +334,11 @@ export function ModelCardPicker(props) {
       openingTimerRef.current = null
     }
   }, [])
-  React.useEffect(() => { pendingLocalSelectRef.current = null }, [value, variantId])
+  React.useEffect(() => {
+    void value
+    void variantId
+    pendingLocalSelectRef.current = null
+  }, [value, variantId])
 
   React.useEffect(() => {
     if (activeTabId !== 'all' && !tabs.some((tab) => tab.id === activeTabId)) {
@@ -343,19 +352,31 @@ export function ModelCardPicker(props) {
     }
   }, [activeModality, modalityFilters])
 
+  const openInitRef = React.useRef(null)
+  openInitRef.current = {
+    active,
+    modalityFilters,
+    tabs,
+    showExperimental,
+    value,
+    provider,
+    imageApi,
+    preferredModality,
+  }
   React.useEffect(() => {
     if (!open || !menuPresence.mounted || wasOpenRef.current) return undefined
     wasOpenRef.current = true
+    const init = openInitRef.current
     const initialModality =
-      preferredModality && modalityFilters.some((item) => item.id === preferredModality)
-        ? preferredModality
+      init.preferredModality && init.modalityFilters.some((item) => item.id === init.preferredModality)
+        ? init.preferredModality
         : 'all'
     const defaultTab = initialModality !== 'all'
       ? 'all'
-      : defaultModelTabIdOf(tabs, { provider, active, imageApi })
+      : defaultModelTabIdOf(init.tabs, { provider: init.provider, active: init.active, imageApi: init.imageApi })
     setActiveTabId(defaultTab)
     setActiveModality(initialModality)
-    if (active && isExperimentalPreset(active) && !showExperimental) {
+    if (init.active && isExperimentalPreset(init.active) && !init.showExperimental) {
       setExperimentalExpanded(true)
     }
     setIsOpening(true)
@@ -368,7 +389,7 @@ export function ModelCardPicker(props) {
       if (!listRef.current) return
       const options = listRef.current.querySelectorAll('[role="option"]')
       if (options.length === 0) return
-      const target = Array.from(options).find((option) => option.getAttribute('data-preset-id') === value) || options[0]
+      const target = Array.from(options).find((option) => option.getAttribute('data-preset-id') === init.value) || options[0]
       if (typeof target.focus === 'function') target.focus({ preventScroll: true })
       if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' })
     }, 0)

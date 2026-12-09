@@ -616,9 +616,13 @@ try {
     } finally { queue.dispose() }
   })
 } finally {
+  await cleanupTempRoot(root)
+}
+
+async function cleanupTempRoot(dir) {
   // root 是系统临时目录下 mkdtemp 返回的显式测试目标。
-  if (!root.startsWith(join(tmpdir(), 'aigc-local-pbr-'))) throw new Error('测试清理路径越界')
-  await rm(root, { recursive: true, force: true })
+  if (!dir.startsWith(join(tmpdir(), 'aigc-local-pbr-'))) throw new Error('测试清理路径越界')
+  await rm(dir, { recursive: true, force: true })
 }
 
 summary()

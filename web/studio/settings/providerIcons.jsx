@@ -5,7 +5,6 @@
  * 在浅色与深色主题下保持一致的锐利度与克制感，不引入外部图片或彩色糖果块。
  */
 
-import React from 'react'
 
 const PROVIDER_SHAPES = {
   deepseek: (

@@ -42,8 +42,6 @@ export const VISION_UNAVAILABLE = 'vision_unavailable'
 
 const MODEL_FILE = 'vision_model_fp16.onnx'
 const MODEL_DIR = 'mobileclip-s0'
-const DEFAULT_DOWNLOAD_TIMEOUT_MS = 120_000
-const DEFAULT_COOLDOWN_MS = 60_000
 
 /** 环境变量关闭词：不区分大小写。 */
 const DISABLED_VALUES = new Set(['0', 'false', 'off', 'disabled', 'no'])
@@ -54,17 +52,6 @@ function fail(code, message) {
 
 function unavailable(message) {
   return fail(VISION_UNAVAILABLE, message)
-}
-
-function round(value, digits = 3) {
-  const scale = 10 ** digits
-  return Math.round(Number(value) * scale) / scale
-}
-
-function clamp01(value) {
-  const number = Number(value)
-  if (!Number.isFinite(number)) return 0
-  return Math.min(1, Math.max(0, number))
 }
 
 function sha256Of(buffer) {

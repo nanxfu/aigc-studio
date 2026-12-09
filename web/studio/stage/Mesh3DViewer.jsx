@@ -59,7 +59,13 @@ export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
 
   useSlidingThumb(modeSegRef, mode)
 
+  const onPreviewSavedRef = React.useRef(onPreviewSaved)
+  onPreviewSavedRef.current = onPreviewSaved
+  const hasPreviewUrlRef = React.useRef(Boolean(image.previewUrl))
+  hasPreviewUrlRef.current = Boolean(image.previewUrl)
+
   React.useEffect(() => {
+    void attempt
     const controller = new AbortController()
     setState('loading')
     setMode('material')
@@ -95,7 +101,7 @@ export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
         const instance = await renderer.mountMesh3d(host.current, bytes, {
           signal: controller.signal,
           onLost: () => setState('error'),
-          onPreview: image.previewUrl ? null : (data) => {
+          onPreview: hasPreviewUrlRef.current ? null : (data) => {
             void saveMesh3dPreview({
               path: image.path,
               data,
@@ -103,7 +109,7 @@ export function Mesh3DViewer({ image, t, onPreviewSaved, onReflow, onPaint }) {
             }).then((result) => {
               if (controller.signal.aborted) return
               if (!result.ok) setPreviewError(true)
-              else onPreviewSaved?.()
+              else onPreviewSavedRef.current?.()
             })
           },
         })

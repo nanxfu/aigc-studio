@@ -61,14 +61,13 @@ export function useLocalGpuSetup({ onReady = null, onCancel = null }: UseLocalGp
   const working = startPending || cancelPending || removePending
 
   const setup = setupQuery.data ?? null
-  const [rateSample, setRateSample] = React.useState<{ key: string; phase: string; bytes: number; at: number } | null>(null)
+  const rateSampleRef = React.useRef<{ key: string; phase: string; bytes: number; at: number } | null>(null)
   const [bytesPerSecond, setBytesPerSecond] = React.useState<number | null>(null)
   React.useEffect(() => {
     // 采样点只在 setup 引用变化时推进（轮询 700ms 一次），避免每次渲染重算 Date.now()。
-    const rate = bytesPerSecondOf(rateSample, setup, Date.now())
+    const rate = bytesPerSecondOf(rateSampleRef.current, setup, Date.now())
     setBytesPerSecond(rate.rate)
-    if (rate.sample) setRateSample(rate.sample)
-    // rateSample 不能进依赖：它是本 effect 的输出，进依赖会自激。
+    if (rate.sample) rateSampleRef.current = rate.sample
   }, [setup])
 
   const busyKey = String(setup?.presetId || '')
