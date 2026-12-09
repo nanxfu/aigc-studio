@@ -11,7 +11,7 @@
 
 import React from 'react'
 
-export function useSlidingThumb(containerRef, activeKey) {
+export function useSlidingThumb(containerRef, activeKey, layoutKey = '') {
   React.useLayoutEffect(() => {
     const container = containerRef && containerRef.current
     if (!container || typeof container.querySelector !== 'function') return undefined
@@ -97,5 +97,7 @@ export function useSlidingThumb(containerRef, activeKey) {
       }
       if (observer) observer.disconnect()
     }
-  }, [containerRef, activeKey])
+    // layoutKey 用于「子项集合变了但容器尺寸没变」的场景（例如分段器后来才多出一个选项）：
+    // ResizeObserver 只看容器大小，这种情况不会触发重测，滑块会停在上一次的位置。
+  }, [containerRef, activeKey, layoutKey])
 }

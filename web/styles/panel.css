@@ -22,10 +22,18 @@
 .ofs-panel-head {
   flex: 0 0 auto;
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  padding: 14px 14px 10px;
+}
+
+.ofs-panel-head-row {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 14px 14px 10px;
+  min-width: 0;
 }
 
 .ofs-panel-head-title {
@@ -75,19 +83,29 @@
   white-space: nowrap;
 }
 
-/* 顶栏右侧的两组分段器（创作类型 + 参数/助手）纵向堆叠，窄栏也不和标题抢行。 */
-.ofs-panel-head-controls {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+/* 创作类型独占一行三等分：生图 / 视频 / 3D 是这一屏的一级选择，
+   和标题同高会把它挤成角落里的附属控件。3D 模式同样保留这一行。 */
+.ofs-panel-head .ofs-panel-head-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+
+.ofs-panel-head .ofs-panel-head-modes[data-count="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* 只有一个创作类型时，滑块本身就是整条底色，降级成普通按钮更干净。 */
+.ofs-panel-head .ofs-panel-head-modes[data-count="1"] {
+  display: inline-flex;
+  width: auto;
 }
 
 .ofs-panel-head .ofs-panel-head-modes button {
-  gap: 4px;
-  padding: 0 8px;
-  font-size: 11.5px;
+  gap: 5px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 550;
 }
 
 .ofs-panel-head .ofs-panel-head-modes button .ofs-icon {

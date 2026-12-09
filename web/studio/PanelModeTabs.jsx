@@ -27,51 +27,28 @@ export function PanelModeTabs({
   const segRef = React.useRef(null)
   useSlidingThumb(segRef, isMesh3d ? '' : mode)
   const creationRef = React.useRef(null)
-  useSlidingThumb(creationRef, creationMode)
   const canSwitchCreation = typeof switchCreationMode === 'function'
   const modes = CREATION_MODES.filter((id) => id !== 'video' || hasVideo)
+  // 视频选项是预设加载后才出现的：把它计入 layout 键，滑块才会重测而不是停在旧位置。
+  useSlidingThumb(creationRef, creationMode, modes.join(','))
 
   return (
     <header className="ofs-panel-head">
-      <div className="ofs-panel-head-title">
-        <h2>{t('studio.rail.title')}</h2>
-        {typeof onNewCreation === 'function' ? (
-          <button
-            type="button"
-            className="ofs-chip ofs-head-new"
-            title={t('studio.rail.newCreation')}
-            onClick={onNewCreation}
-          >
-            <Icon name="plus" size={13} />
-            <span>{t('studio.rail.newCreation')}</span>
-          </button>
-        ) : null}
-      </div>
-      <div className="ofs-panel-head-controls">
-        {canSwitchCreation ? (
-          <div
-            className="ofs-seg ofs-panel-head-modes"
-            ref={creationRef}
-            role="tablist"
-            aria-label={t('studio.creationTypes')}
-          >
-            <span className="ofs-seg-thumb" aria-hidden="true" />
-            {modes.map((id) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={creationMode === id}
-                data-thumb-active={creationMode === id ? 'true' : undefined}
-                className={creationMode === id ? 'is-on' : ''}
-                onClick={() => switchCreationMode(id)}
-              >
-                <Icon name={id === 'mesh3d' ? 'cube' : id === 'video' ? 'film' : 'image'} size={13} />
-                {t(`studio.creationType.${id}`)}
-              </button>
-            ))}
-          </div>
-        ) : null}
+      <div className="ofs-panel-head-row">
+        <div className="ofs-panel-head-title">
+          <h2>{t('studio.rail.title')}</h2>
+          {typeof onNewCreation === 'function' ? (
+            <button
+              type="button"
+              className="ofs-chip ofs-head-new"
+              title={t('studio.rail.newCreation')}
+              onClick={onNewCreation}
+            >
+              <Icon name="plus" size={13} />
+              <span>{t('studio.rail.newCreation')}</span>
+            </button>
+          ) : null}
+        </div>
         {isMesh3d ? null : (
           <div className="ofs-seg" ref={segRef} role="tablist" aria-label={t('studio.rail.title')}>
             <span className="ofs-seg-thumb" aria-hidden="true" />
@@ -98,6 +75,32 @@ export function PanelModeTabs({
           </div>
         )}
       </div>
+      {canSwitchCreation ? (
+        <div
+          className="ofs-seg ofs-panel-head-modes"
+          ref={creationRef}
+          role="tablist"
+          aria-label={t('studio.creationTypes')}
+          data-count={modes.length}
+        >
+          <span className="ofs-seg-thumb" aria-hidden="true" />
+          {modes.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={creationMode === id}
+              data-thumb-key={id}
+              data-thumb-active={creationMode === id ? 'true' : undefined}
+              className={creationMode === id ? 'is-on' : ''}
+              onClick={() => switchCreationMode(id)}
+            >
+              <Icon name={id === 'mesh3d' ? 'cube' : id === 'video' ? 'film' : 'image'} size={13} />
+              {t(`studio.creationType.${id}`)}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </header>
   )
 }

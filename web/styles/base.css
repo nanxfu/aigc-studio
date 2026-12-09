@@ -345,6 +345,10 @@
   appearance: none;
   position: relative;
   z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 26px;
   padding: 0 12px;
   border: 0;
@@ -353,6 +357,7 @@
   color: var(--ofs-ink-2);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     color var(--ofs-time-control) var(--ofs-ease-out),
