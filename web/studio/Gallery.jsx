@@ -491,6 +491,9 @@ export function Gallery(props) {
         </div>
       ) : visibleCount === 0 ? (
         <div className="ofs-gallery-empty">
+          <span className="ofs-gallery-empty-icon" aria-hidden="true">
+            <Icon name={items.length > 0 ? (activeCollection ? 'folder' : 'search') : 'image'} size={20} />
+          </span>
           {items.length > 0 ? (
             <>
               <p>{activeCollection ? t('studio.gallery.collectionEmpty') : t('studio.gallery.noMatch')}</p>
@@ -511,7 +514,10 @@ export function Gallery(props) {
             if (entries.length === 0) return null
             return (
               <section className="ofs-gallery-group" key={bucket}>
-                <h4 className="ofs-gallery-group-title">{t(`studio.gallery.${bucket}`)}</h4>
+                <h4 className="ofs-gallery-group-title">
+                  <span>{t(`studio.gallery.${bucket}`)}</span>
+                  <span className="ofs-gallery-group-count">{entries.length}</span>
+                </h4>
                 {/* 每个时间分组各自按行优先分列，最新作品排在第一行最左侧。 */}
                 <div className="ofs-gallery-wall">
                   {galleryColumns(entries, columns).map((column, colIndex) => (

@@ -36,60 +36,314 @@
   min-height: 360px;
 }
 
-/* ── 工具卡 ─────────────────────────────────────────────────── */
-.ofs-gallery-toolbar-wrap { position: sticky; top: calc(-1 * var(--ofs-gallery-pad-top)); z-index: 3; flex: 0 0 auto; background: var(--ofs-card-solid); border-radius: var(--ofs-r-lg); }
-.ofs-gallery-toolbar-wrap > .ofs-gallery-tools { position: static; }
+/* ── 工具卡（主工具行 + 集合行 + 批选托盘共用一张毛玻璃外壳） ── */
+.ofs-gallery-toolbar-wrap {
+  position: sticky;
+  top: calc(-1 * var(--ofs-gallery-pad-top));
+  z-index: var(--ofs-z-sticky);
+  flex: 0 0 auto;
+  border: 1px solid var(--ofs-window-border);
+  border-radius: var(--ofs-r-lg);
+  background: var(--ofs-window);
+  box-shadow: var(--ofs-shadow-card);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+.ofs-gallery-toolbar-wrap > .ofs-gallery-tools {
+  position: static;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .ofs-gallery-picked {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  padding: 8px 14px 10px;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--ofs-hairline);
   flex: 0 0 auto;
 }
-.ofs-gallery-picked-list { display: flex; gap: 8px; overflow-x: auto; min-width: 0; max-width: 100%; padding: 4px; }
-.ofs-gallery-picked-item { position: relative; display: grid; place-items: center; flex: 0 0 48px; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 6px; background: var(--ofs-sunken); color: var(--ofs-ink-2); cursor: pointer; }
-.ofs-gallery-picked-item > img, .ofs-gallery-picked-item > video { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
-.ofs-gallery-picked-item > span { position: absolute; right: -3px; top: -3px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: var(--ofs-ink); background: var(--ofs-card-solid); box-shadow: var(--ofs-shadow-card); }
-.ofs-gallery-picked-status { display: flex; align-items: center; gap: 5px; color: var(--ofs-ink-2); font-size: 12px; line-height: 1.5; }
-.ofs-gallery-picked-status .ofs-icon { color: var(--ofs-ok); }
-.ofs-gallery-picked-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ofs-gallery-picked-hint { color: var(--ofs-ink-3); font-size: 12px; }
 
-/* 集合条：筛选 + 新建 / 重命名 / 删除，紧贴工具卡下方。 */
-.ofs-gallery-collections { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 10px; }
-.ofs-gallery-collection-select { position: relative; display: inline-flex; align-items: center; gap: 6px; color: var(--ofs-ink-2); }
+.ofs-gallery-picked-list {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 2px;
+}
+
+.ofs-gallery-picked-item {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: 8px;
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-2);
+  cursor: pointer;
+  transition: transform 150ms var(--ofs-ease-out), border-color 150ms ease;
+}
+
+.ofs-gallery-picked-item:hover {
+  transform: translateY(-1px);
+  border-color: var(--ofs-accent-soft-border);
+}
+
+.ofs-gallery-picked-item > img,
+.ofs-gallery-picked-item > video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+}
+
+.ofs-gallery-picked-item > span {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: 50%;
+  color: var(--ofs-ink);
+  background: var(--ofs-card-solid);
+  box-shadow: var(--ofs-shadow-card);
+}
+
+.ofs-gallery-picked-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ofs-gallery-picked-status .ofs-icon {
+  color: var(--ofs-ok);
+}
+
+.ofs-gallery-picked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ofs-gallery-picked-hint {
+  color: var(--ofs-ink-3);
+  font-size: 12px;
+}
+
+/* 批量送入工坊菜单 */
+.ofs-batch-workshop {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ofs-batch-workshop-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: var(--ofs-z-dropdown);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 210px;
+  padding: 5px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-card-solid);
+  box-shadow: var(--ofs-shadow-lift);
+}
+
+.ofs-batch-workshop-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--ofs-r-inner-sm);
+  background: transparent;
+  color: var(--ofs-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ofs-batch-workshop-item:hover {
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-accent);
+}
+
+.ofs-batch-workshop-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-batch-workshop-group-label {
+  padding: 3px 9px 2px;
+  color: var(--ofs-ink-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.ofs-batch-workshop-pipeline {
+  color: var(--ofs-ink-2);
+  font-size: 11.5px;
+  white-space: normal;
+}
+
+.ofs-batch-workshop-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 集合条：次级筛选带，与主工具行之间用极淡分隔线隔开。 */
+.ofs-gallery-collections {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-gallery-collection-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ofs-ink-3);
+}
+
 .ofs-gallery-collection-select select {
   appearance: none;
-  height: 30px;
+  -webkit-appearance: none;
+  height: 28px;
   max-width: 220px;
-  padding: 0 26px 0 10px;
-  border: 1px solid var(--ofs-line);
-  border-radius: 999px;
-  background: var(--ofs-card);
+  padding: 0 26px 0 11px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-sunken);
   color: var(--ofs-ink);
   font: inherit;
   font-size: 12px;
+  text-overflow: ellipsis;
   cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
-.ofs-gallery-collection-select select:focus-visible { outline: 2px solid var(--ofs-accent-soft-border); outline-offset: 1px; }
-.ofs-gallery-collection-caret { position: absolute; right: 9px; pointer-events: none; color: var(--ofs-ink-3); }
-.ofs-gallery-collection-form { display: flex; align-items: center; gap: 6px; }
+
+.ofs-gallery-collection-select select:hover:not(:disabled) {
+  border-color: var(--ofs-accent-soft-border);
+  background: var(--ofs-card-solid);
+}
+
+.ofs-gallery-collection-select select.is-on {
+  background: var(--ofs-accent-soft);
+  border-color: var(--ofs-accent-soft-border);
+  color: var(--ofs-accent);
+  font-weight: 550;
+}
+
+.ofs-gallery-collection-select select:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-gallery-collection-select select option {
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink);
+}
+
+.ofs-gallery-collection-caret {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-gallery-collection-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .ofs-gallery-collection-input {
-  height: 30px;
-  width: 180px;
+  height: 28px;
+  width: 184px;
   padding: 0 10px;
-  border: 1px solid var(--ofs-line);
+  border: 1px solid var(--ofs-sunken-border);
   border-radius: 8px;
-  background: var(--ofs-card);
+  background: var(--ofs-sunken);
   color: var(--ofs-ink);
   font: inherit;
   font-size: 12px;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
 }
-.ofs-gallery-collection-input:focus-visible { outline: 2px solid var(--ofs-accent-soft-border); outline-offset: 1px; }
-.ofs-gallery-collection-actions { display: inline-flex; align-items: center; gap: 6px; }
-.ofs-gallery-collection-confirm { color: var(--ofs-ink-2); font-size: 12px; }
-.ofs-gallery-collection-busy { color: var(--ofs-ink-3); font-size: 12px; }
+
+.ofs-gallery-collection-input:focus-visible {
+  outline: none;
+  border-color: var(--ofs-accent-soft-border);
+  background: var(--ofs-card-solid);
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-gallery-collections .ofs-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.ofs-gallery-collection-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ofs-gallery-collection-confirm {
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+}
+
+.ofs-gallery-collection-busy {
+  color: var(--ofs-ink-3);
+  font-size: 12px;
+}
+
 .ofs-gallery-tools {
   position: sticky;
   top: calc(-1 * var(--ofs-gallery-pad-top));
@@ -98,8 +352,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 12px;
-  padding: 12px 14px;
+  gap: 8px 10px;
+  padding: 11px 14px;
   border: 1px solid var(--ofs-window-border);
   border-radius: var(--ofs-r-lg);
   background: var(--ofs-window);
@@ -111,21 +365,21 @@
 .ofs-gallery-headline {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
+  margin-right: 4px;
 }
 
 .ofs-gallery-refresh {
   width: 28px;
   height: 28px;
-  margin-left: 2px;
   border-radius: 8px;
 }
 
 .ofs-gallery-title {
   font-size: 15px;
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   line-height: 1.3;
   color: var(--ofs-ink);
   white-space: nowrap;
@@ -144,14 +398,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 搜索：胶囊内嵌放大镜 */
+/* 搜索：胶囊内嵌放大镜与一键清空 */
 .ofs-gallery-search {
   position: relative;
   display: flex;
   align-items: center;
   flex: 1 1 200px;
   max-width: 320px;
-  height: 34px;
+  height: 32px;
   padding: 0 12px 0 32px;
   border: 1px solid var(--ofs-sunken-border);
   border-radius: var(--ofs-r-pill);
@@ -163,6 +417,10 @@
     border-color 150ms ease,
     box-shadow 150ms ease,
     color 150ms ease;
+}
+
+.ofs-gallery-search.has-value {
+  padding-right: 30px;
 }
 
 .ofs-gallery-search:focus-within {
@@ -205,7 +463,31 @@
   -webkit-appearance: none;
 }
 
-/* 模型过滤：原生 select，外观融进胶囊体系 */
+.ofs-gallery-search-clear {
+  appearance: none;
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ofs-ink-3);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ofs-gallery-search-clear:hover {
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+}
+
+/* 模型过滤：原生 select，与搜索及胶囊同高（32px） */
 .ofs-gallery-select {
   position: relative;
   display: inline-flex;
@@ -216,7 +498,7 @@
 .ofs-gallery-select-input {
   appearance: none;
   -webkit-appearance: none;
-  height: 34px;
+  height: 32px;
   max-width: 200px;
   padding: 0 30px 0 13px;
   border: 1px solid var(--ofs-sunken-border);
@@ -228,12 +510,20 @@
   cursor: pointer;
   transition:
     background-color 150ms ease,
-    border-color 150ms ease;
+    border-color 150ms ease,
+    color 150ms ease;
 }
 
 .ofs-gallery-select-input:hover {
   border-color: var(--ofs-accent-soft-border);
   background: var(--ofs-card-solid);
+}
+
+.ofs-gallery-select-input.is-on {
+  background: var(--ofs-accent-soft);
+  border-color: var(--ofs-accent-soft-border);
+  color: var(--ofs-accent);
+  font-weight: 550;
 }
 
 .ofs-gallery-select-input:focus-visible {
@@ -255,7 +545,7 @@
   pointer-events: none;
 }
 
-/* 工具条里的 chip 与输入同高，避免一排控件高低不齐 */
+/* 工具条里的 chip 与输入同高（32px），整排严格齐平 */
 .ofs-gallery-tools .ofs-chip {
   height: 32px;
   padding: 0 13px;
@@ -297,7 +587,7 @@
 .ofs-gallery-group-title {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   margin: 0 0 12px;
   padding-left: 2px;
   color: var(--ofs-ink-2);
@@ -307,10 +597,18 @@
   letter-spacing: 0.02em;
 }
 
+.ofs-gallery-group-count {
+  color: var(--ofs-ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 .ofs-gallery-group-title::after {
   content: '';
   flex: 1 1 auto;
   height: 1px;
+  margin-left: 4px;
   border-radius: 1px;
   background: var(--ofs-hairline);
 }
@@ -353,7 +651,13 @@
 
 .ofs-gallery-card:hover {
   transform: translateY(-2px);
+  border-color: var(--ofs-accent-soft-border);
   box-shadow: var(--ofs-shadow-lift);
+}
+
+.ofs-gallery-card:has(.ofs-gallery-media:focus-visible) {
+  border-color: var(--ofs-accent-soft-border);
+  box-shadow: var(--ofs-focus-ring), var(--ofs-shadow-lift);
 }
 
 .ofs-gallery-card[data-enter="true"] {
@@ -380,13 +684,32 @@
   box-shadow: var(--ofs-focus-ring), var(--ofs-shadow-lift);
 }
 
-/* 图片区：按钮铺满，悬浮操作覆盖在图片底部 */
+/* 图片区：同心圆角（--ofs-r-inner-lg），悬停时底部渐隐衬底托住操作胶囊 */
 .ofs-gallery-stage {
   position: relative;
   display: block;
-  border-radius: calc(var(--ofs-r-lg) - 7px);
+  border-radius: var(--ofs-r-inner-lg);
   overflow: hidden;
   background: var(--ofs-sunken);
+}
+
+.ofs-gallery-stage:has(.ofs-gallery-hover)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 68px;
+  z-index: 1;
+  background: linear-gradient(to top, rgb(14 14 16 / 54%) 0%, rgb(14 14 16 / 16%) 55%, transparent 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.ofs-gallery-card:hover .ofs-gallery-stage:has(.ofs-gallery-hover)::after,
+.ofs-gallery-card:focus-within .ofs-gallery-stage:has(.ofs-gallery-hover)::after {
+  opacity: 1;
 }
 
 .ofs-gallery-media {
@@ -398,6 +721,10 @@
   border: 0;
   background: transparent;
   cursor: pointer;
+}
+
+.ofs-gallery-media:focus-visible {
+  box-shadow: none;
 }
 
 .ofs-gallery-media img,
@@ -432,13 +759,14 @@
 /* 悬停操作：在工作台打开 / 重绘编辑 / 查看大图 / 删除（阶段十五 A1 收敛） */
 .ofs-gallery-hover {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
-  left: 6px;
+  right: 7px;
+  bottom: 7px;
+  left: 7px;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 5px;
   opacity: 0;
   transform: translate3d(0, 5px, 0);
   pointer-events: none;
@@ -459,17 +787,18 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 7px;
+  height: 24px;
+  padding: 0 8px;
   border: 1px solid rgb(255 255 255 / 26%);
   border-radius: var(--ofs-r-pill);
-  background: rgb(20 20 22 / 62%);
+  background: rgb(20 20 22 / 68%);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   transition:
     background-color 140ms ease,
     border-color 140ms ease,
@@ -477,7 +806,12 @@
 }
 
 .ofs-gallery-action:hover {
-  background: rgb(20 20 22 / 82%);
+  background: rgb(20 20 22 / 86%);
+  border-color: rgb(255 255 255 / 40%);
+}
+
+.ofs-gallery-action:focus-visible {
+  box-shadow: 0 0 0 2px rgb(20 20 22 / 85%), 0 0 0 3.5px rgb(255 255 255 / 78%);
 }
 
 .ofs-gallery-action:active {
@@ -641,8 +975,9 @@
 
 .ofs-gallery-tags {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 7px;
   min-width: 0;
   color: var(--ofs-ink-3);
   font-size: 11px;
@@ -684,13 +1019,13 @@
   white-space: nowrap;
 }
 
-/* ── 空态：一张柔光卡片，一句话 ─────────────────────────────── */
+/* ── 空态：一张柔光卡片，一枚克制图标与一句话 ───────────────── */
 .ofs-gallery-empty {
   flex: 0 0 auto;
   margin: auto;
   width: 100%;
   max-width: 380px;
-  padding: 40px 30px;
+  padding: 36px 28px;
   border: 1px solid var(--ofs-card-border);
   border-radius: var(--ofs-r-xl);
   background:
@@ -698,6 +1033,18 @@
     var(--ofs-card);
   box-shadow: var(--ofs-shadow-card);
   text-align: center;
+}
+
+.ofs-gallery-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 14px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: 50%;
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-3);
 }
 
 .ofs-gallery-empty p {
@@ -757,8 +1104,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ofs-gallery-skeleton-media {
+  .ofs-gallery-skeleton-media,
+  .ofs-gallery-card[data-enter="true"],
+  .ofs-gallery-star[data-just-starred="true"] .ofs-icon,
+  .ofs-gallery-pick.is-on .ofs-icon {
     animation: none;
+  }
+
+  .ofs-gallery-card:hover,
+  .ofs-gallery-card:hover .ofs-gallery-media img,
+  .ofs-gallery-card:hover .ofs-gallery-media video,
+  .ofs-gallery-card:hover .ofs-gallery-tile-thumb {
+    transform: none;
   }
 }
 
@@ -819,6 +1176,19 @@
     padding: 10px 11px;
   }
 
+  .ofs-gallery-collections,
+  .ofs-gallery-picked {
+    padding: 8px 11px;
+  }
+
+  .ofs-gallery-collection-select select {
+    max-width: 156px;
+  }
+
+  .ofs-gallery-collection-input {
+    width: 140px;
+  }
+
   .ofs-gallery-search {
     flex: 1 1 100%;
     max-width: none;
@@ -833,6 +1203,6 @@
   }
 
   .ofs-gallery-empty {
-    padding: 32px 22px;
+    padding: 30px 22px;
   }
 }

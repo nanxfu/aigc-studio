@@ -59,8 +59,9 @@ export function CollectionBar(props) {
   return (
     <div className="ofs-gallery-collections" role="region" aria-label={t('studio.gallery.collections')}>
       <label className="ofs-gallery-collection-select">
-        <Icon name="folder" size={14} />
+        <Icon name="folder" size={13} />
         <select
+          className={value ? 'is-on' : undefined}
           value={value}
           aria-label={t('studio.gallery.collections')}
           onChange={(event) => onChange?.(event.target.value)}
@@ -89,6 +90,12 @@ export function CollectionBar(props) {
             placeholder={t('studio.gallery.collectionNamePlaceholder')}
             aria-label={t('studio.gallery.collectionNew')}
             onChange={(event) => setDraftName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setCreating(false)
+                setDraftName('')
+              }
+            }}
           />
           <button type="submit" className="ofs-chip" disabled={busy || !draftName.trim()}>
             {t('studio.gallery.collectionCreate')}
@@ -114,6 +121,9 @@ export function CollectionBar(props) {
               autoFocus
               aria-label={t('studio.gallery.collectionRename')}
               onChange={(event) => setRenameName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setRenaming(false)
+              }}
             />
             <button type="submit" className="ofs-chip" disabled={busy || !renameName.trim()}>
               {t('studio.gallery.collectionRename')}
@@ -137,7 +147,7 @@ export function CollectionBar(props) {
             {confirmingDelete ? (
               <>
                 <span className="ofs-gallery-collection-confirm">{t('studio.gallery.collectionDeleteConfirm')}</span>
-                <button type="button" className="ofs-chip" onClick={confirmDelete} disabled={busy}>
+                <button type="button" className="ofs-chip is-danger" onClick={confirmDelete} disabled={busy}>
                   {t('studio.gallery.confirmDelete')}
                 </button>
                 <button type="button" className="ofs-chip" onClick={() => setConfirmingDelete(false)}>

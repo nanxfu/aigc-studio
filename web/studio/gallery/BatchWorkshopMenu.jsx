@@ -224,10 +224,10 @@ export function BatchWorkshopMenu({
   }
 
   return (
-    <div ref={rootRef} className="ofs-batch-workshop" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', position: 'relative' }}>
+    <div ref={rootRef} className="ofs-batch-workshop">
       <button
         type="button"
-        className="ofs-chip"
+        className={open ? 'ofs-chip is-on' : 'ofs-chip'}
         disabled={disabled || Boolean(running)}
         aria-expanded={open}
         aria-haspopup="menu"
@@ -238,32 +238,13 @@ export function BatchWorkshopMenu({
       </button>
 
       {open && !running ? (
-        <div
-          role="menu"
-          className="ofs-batch-workshop-menu"
-          style={{
-            position: 'absolute',
-            bottom: 'calc(100% + 6px)',
-            left: 0,
-            zIndex: 30,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '4px',
-            minWidth: '150px',
-            padding: '6px',
-            background: 'var(--ofs-card-solid)',
-            border: '1px solid var(--ofs-hairline)',
-            borderRadius: '8px',
-            boxShadow: 'var(--ofs-shadow-lift)',
-          }}
-        >
+        <div role="menu" className="ofs-batch-workshop-menu">
           {BATCH_PRESETS.map((preset) => (
             <button
               key={preset.op}
               type="button"
               role="menuitem"
-              className="ofs-chip"
-              style={{ justifyContent: 'flex-start', width: '100%' }}
+              className="ofs-batch-workshop-item"
               onClick={() => startBatch(preset.op)}
             >
               {en ? preset.en : preset.zh}
@@ -273,16 +254,9 @@ export function BatchWorkshopMenu({
           <div
             role="group"
             aria-label={en ? 'Pipelines' : '流水线'}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '4px',
-              marginTop: '4px',
-              paddingTop: '4px',
-              borderTop: '1px solid var(--border, rgba(128,128,128,0.28))',
-            }}
+            className="ofs-batch-workshop-group"
           >
-            <span style={{ fontSize: '11px', color: 'var(--fg-muted, inherit)', padding: '0 4px' }}>
+            <span className="ofs-batch-workshop-group-label">
               {en ? 'Pipeline' : '流水线'}
             </span>
             {WORKSHOP_PIPELINE.presets.map((preset) => {
@@ -293,9 +267,8 @@ export function BatchWorkshopMenu({
                   key={preset.id}
                   type="button"
                   role="menuitem"
-                  className="ofs-batch-workshop-pipeline"
+                  className="ofs-batch-workshop-item ofs-batch-workshop-pipeline"
                   title={en ? preset.hint.en : preset.hint.zh}
-                  style={{ justifyContent: 'flex-start', width: '100%', textAlign: 'left' }}
                   onClick={() => startPipeline(preset.id)}
                 >
                   {`${en ? preset.label.en : preset.label.zh} · ${chain}`}
@@ -306,36 +279,27 @@ export function BatchWorkshopMenu({
           </div>
 
           {list.length > 0 ? (
-            <button
-              type="button"
-              role="menuitem"
-              className="ofs-chip"
-              title={en ? 'Pack the selected works into one ZIP' : '把所选作品打包成一个 ZIP'}
-              style={{
-                justifyContent: 'flex-start',
-                width: '100%',
-                marginTop: '4px',
-                paddingTop: '6px',
-                borderTop: '1px solid var(--border, rgba(128,128,128,0.28))',
-              }}
-              onClick={() => {
-                setOpen(false)
-                void downloadZip()
-              }}
-            >
-              <Icon name="download" size={12} />
-              {en ? `Download ZIP (${list.length})` : `打包下载 ZIP（${list.length}）`}
-            </button>
+            <div className="ofs-batch-workshop-group">
+              <button
+                type="button"
+                role="menuitem"
+                className="ofs-batch-workshop-item"
+                title={en ? 'Pack the selected works into one ZIP' : '把所选作品打包成一个 ZIP'}
+                onClick={() => {
+                  setOpen(false)
+                  void downloadZip()
+                }}
+              >
+                <Icon name="download" size={12} />
+                {en ? `Download ZIP (${list.length})` : `打包下载 ZIP（${list.length}）`}
+              </button>
+            </div>
           ) : null}
         </div>
       ) : null}
 
       {statusText ? (
-        <span
-          role="status"
-          className="ofs-batch-workshop-progress"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--fg-muted, inherit)' }}
-        >
+        <span role="status" className="ofs-batch-workshop-progress">
           <span>{statusText}</span>
           {running ? (
             <button type="button" className="ofs-chip" onClick={cancelBatch}>

@@ -50,8 +50,8 @@ export function GalleryToolbar({
         ) : null}
       </div>
 
-      <label className="ofs-gallery-search">
-        <Icon name="search" size={15} className="ofs-gallery-search-icon" />
+      <label className={keyword ? 'ofs-gallery-search has-value' : 'ofs-gallery-search'}>
+        <Icon name="search" size={14} className="ofs-gallery-search-icon" />
         <input
           className="ofs-gallery-search-input"
           type="search"
@@ -59,13 +59,30 @@ export function GalleryToolbar({
           placeholder={t('studio.gallery.search')}
           aria-label={t('studio.gallery.search')}
           onChange={(event) => onKeywordChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && keyword) {
+              event.stopPropagation()
+              onKeywordChange('')
+            }
+          }}
         />
+        {keyword ? (
+          <button
+            type="button"
+            className="ofs-gallery-search-clear"
+            aria-label={t('studio.gallery.clearSearch')}
+            title={t('studio.gallery.clearSearch')}
+            onClick={() => onKeywordChange('')}
+          >
+            <Icon name="close" size={11} />
+          </button>
+        ) : null}
       </label>
 
       {usedPresets.length > 0 ? (
         <span className="ofs-gallery-select">
           <select
-            className="ofs-gallery-select-input"
+            className={presetFilter ? 'ofs-gallery-select-input is-on' : 'ofs-gallery-select-input'}
             value={presetFilter}
             aria-label={t('studio.gallery.allPresets')}
             onChange={(event) => onPresetFilterChange(event.target.value)}

@@ -2227,6 +2227,7 @@ export const zh = {
   'studio.gallery.earlier': '更早',
   'studio.gallery.allPresets': '全部模型',
   'studio.gallery.search': '搜索提示词或模型',
+  'studio.gallery.clearSearch': '清空搜索',
   'studio.gallery.select': '批量选择',
   'studio.gallery.selectedCount': '已选',
   'studio.gallery.delete': '删除',

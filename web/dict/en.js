@@ -2409,6 +2409,7 @@ export const en = {
   'studio.gallery.earlier': 'Earlier',
   'studio.gallery.allPresets': 'All models',
   'studio.gallery.search': 'Search prompts or models',
+  'studio.gallery.clearSearch': 'Clear search',
   'studio.gallery.select': 'Select',
   'studio.gallery.selectedCount': 'Selected',
   'studio.gallery.delete': 'Delete',
