@@ -203,6 +203,10 @@ export const ROUTES = {
   // Vast.ai 主机选择器实时预览（只读）：入参偏好/预算/使用时长/模型，
   // 返回 Top-K 候选与空池反推预算，不创建实例、不回 Key。
   vastPreview: { method: 'POST', path: '/api/vast/preview' },
+  // 云端付费算力控制面账本（SaladCloud / Vast.ai）：实时同步云端受管实例并支持确认销毁。
+  cloudInventory: { method: 'GET', path: '/api/cloud/inventory' },
+  cloudInventorySync: { method: 'POST', path: '/api/cloud/inventory/sync' },
+  cloudInventoryDestroy: { method: 'POST', path: '/api/cloud/inventory/destroy' },
   // 本机 GPU 可视化配置与探测（M3.4 架构收敛）：读写 <userData>/local-gpu.json 并支持设备探测。
   localGpuConfig: { method: 'GET', path: '/api/local-gpu/config' },
   localGpuConfigSave: { method: 'POST', path: '/api/local-gpu/config' },

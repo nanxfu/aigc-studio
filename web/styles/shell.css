@@ -410,6 +410,107 @@
   color: var(--ofs-error);
 }
 
+.ofs-compute-billing-alert {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: var(--ofs-warn-soft);
+  color: var(--ofs-warn-ink);
+  white-space: nowrap;
+}
+
+.ofs-compute-billing-alert.is-error {
+  background: var(--ofs-error-soft);
+  color: var(--ofs-error);
+}
+
+.ofs-cloud-inventory {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ofs-border);
+  background: var(--ofs-surface-subtle, rgba(128, 128, 128, 0.06));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ofs-cloud-inventory.is-active {
+  border-color: var(--ofs-error);
+  background: var(--ofs-error-soft);
+}
+
+.ofs-cloud-inventory-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ofs-cloud-inventory-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ofs-cloud-inventory-alert {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ofs-error);
+}
+
+.ofs-cloud-inventory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ofs-cloud-inventory-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ofs-cloud-inventory-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ofs-cloud-inventory-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-cloud-inventory-sub {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.ofs-cloud-inventory-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.ofs-cloud-inventory-kill {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
 /* 插件自身有新版本：胶囊内的小圆点；详情与更新说明在弹层里，不打断出图。 */
 .ofs-update-dot {
   width: 7px;

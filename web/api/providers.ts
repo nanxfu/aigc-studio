@@ -218,3 +218,16 @@ export function previewSaladGpus(input: Record<string, unknown> = {}) {
   }
   return request(path, { method: 'POST', body: JSON.stringify(body) })
 }
+
+export function syncCloudInventory(providers?: string[]) {
+  const path = optionalRoutePath('cloudInventorySync')
+  if (!path) return missingRoute('cloudInventorySync')
+  const body = Array.isArray(providers) && providers.length > 0 ? { providers } : {}
+  return request(path, { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function destroyCloudResource(input: { provider?: string; resourceId?: string; all?: boolean }) {
+  const path = optionalRoutePath('cloudInventoryDestroy')
+  if (!path) return missingRoute('cloudInventoryDestroy')
+  return request(path, { method: 'POST', body: JSON.stringify(input || {}) })
+}

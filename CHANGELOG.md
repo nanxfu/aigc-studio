@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 云端付费算力控制面同步、接管与退出硬门禁（2026-12-09）
+
+- **以云端控制面为唯一事实源（Cloud Inventory）**：新增 `server/cloud-inventory.js` 与 `server/routes/cloud-inventory.js`，直连 SaladCloud（`aigc-studio-*` 容器组）与 Vast.ai（`aigc-studio*` 实例）控制面 API 定期同步并在启动、会话失败/503 与停机后立即复核，结果随 `/api/state.cloudInventory` 下发；控制面同步失败时不清空已知计费条目并记入 `unverifiedProviders`，避免断网隐藏正在扣费的实例。新增 `GET /api/cloud/inventory`、`POST /api/cloud/inventory/sync`、`POST /api/cloud/inventory/destroy`（销毁后强制二次复核清零），同步更新 `shared/contract.js`、`worker/contract.json` 与 `docs/SPEC.md`。
+- **修复 Salad 停机静默放行与全局计费态统一**：`server/providers/salad.js` 的 `releaseFailure` 补齐 `phase='stop'` 失败拦阻，不再在删除未确认时静默重置为未启动；`shared/session-activity.js` 将 `hasActiveCloudInventory()` 纳入 `isSessionActive()` 唯一判定入口，确保生图 503 导致会话进入 `error` 后仍能触发关闭拦截与托盘计费提示。
+- **Electron 退出硬门禁与前端显性告警**：`electron/main.mjs` 在彻底退出前调用 `/api/cloud/inventory/destroy`（`{ all: true }`）并核验清零，若仍有残留实例或控制面无法连通核验则弹窗阻断退出并提供云控制台直达链接；`web/studio/TopBar.jsx` 与 `web/studio/ComputePopover.jsx` 新增「云端计费 N」红/橙告警徽章与受管实例清单（支持手动同步、一键销毁与跳转控制台），补齐 `web/dict/{zh,en}.js` 与 `electron/i18n.mjs`。
+- 验证：`node test/cloud-inventory.mjs`（7/7）、`node test/salad-provider.mjs`（14/14）、`node test/vast-provider.mjs`（13/13）、`npm run check:fast`（10/10）、`npm run typecheck`、`npm run test:client`（21 文件 / 111 用例）、`npm run build:web` 全部通过。
+
 ### 一键导出脱敏诊断包与生产态日志盲区补齐（2026-12-09）
 
 - **一键导出脱敏诊断 ZIP 包**：新增 `electron/diagnostics-export.mjs`（纯 Node 离线可测，复用 `server/bundle.js` 的 `createZip` 与 `server/redact.js` 的 `redactLogText`，并自动掩码用户主目录名），将 `electron.log(.1)`、`host.log(.1)`（服务离线时从 `app-config.json` 兜底解析工作区）、近期 120 条 `traces/runs.jsonl`、在线时的远端 Worker 日志及 `diagnostics.json`（系统/硬件/会话/队列/服务健康与脱敏配置摘要）打包成单个 ZIP，导出后自动在文件管理器中定位；通过 `electron/tray.mjs`（托盘菜单兜底）、`web/studio/LogsDrawer.jsx` 与 `web/components/ErrorBoundary.tsx`（白屏页兜底）三处入口触发，同步补齐 `electron/i18n.mjs`、`electron/preload.cjs`、`electron/native-bridge.mjs` 与 `web/dict/{zh,en}.js`。

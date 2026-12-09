@@ -111,9 +111,12 @@ export function requiredVramGbOf(presetId, variantId = '') {
 
 /**
  * 按模型权重体量决定容器内存与临时盘：
- * 社区 3090 节点常见 32GB 物理内存（扣系统占用后容器可分 < 32GB），轻量模型只申 16GB
- * 可显著扩大可用节点池；大模型至少 24GB + 80GB 盘。CPU 卸载还需容纳主存权重
- * 与工作区，按权重体积 + 8GiB 预留、向上取整到 4GiB，不能固定为 24GB。
+ * 社区 3090/4090 节点既有 32GB 内存主机，也有 48GB–64GB+ 充裕主机：
+ *  - 轻量 2D 模型只申 16GB，最大化可用节点池；
+ *  - CPU 卸载模型按权重体积 + 8GiB 向上取整到 4GiB；
+ *  - 视频模型（如 LTX-2.5 / Wan 2.2 / MiniMax H3）在 CPU 装载与卸载期间峰值远超 24GB，
+ *    给出「理想内存 → 安全底线」的降级阶梯 `memoryTiersMb`，开机时结合 Salad 实时库存
+ *    优先申请充裕内存，高内存节点不足时自动按阶梯下探到安全底线。
  */
 export function saladResourcesFor(presetId, variantId = '') {
   const preset = PRESETS.find((item) => item.id === presetId)
@@ -123,13 +126,38 @@ export function saladResourcesFor(presetId, variantId = '') {
     : preset?.pipeline
   const downloadGb = finiteOf(variant?.downloadGb ?? pipeline?.downloadGb ?? preset?.downloadGb, 0)
   const cpuOffload = pipeline?.cpuOffload === true
-  const heavy = downloadGb >= 15 || cpuOffload
+  const isVideo = preset?.mediaType === 'video' || preset?.category === 'video'
+  const heavy = downloadGb >= 15 || cpuOffload || isVideo
+  const baseMemoryMb = heavy ? SALAD.heavyMemoryMb : SALAD.memoryMb
   const offloadMemoryMb = cpuOffload && downloadGb > 0
     ? Math.ceil((downloadGb * 1024 + 8192) / 4096) * 4096
     : 0
+  const videoIdealMb = isVideo && downloadGb > 0
+    ? Math.min(49152, Math.ceil((downloadGb * 1024 + 8192) / 4096) * 4096)
+    : 0
+  const memoryMb = Math.max(baseMemoryMb, offloadMemoryMb, videoIdealMb)
+  const minMemoryMb = isVideo
+    ? Math.min(memoryMb, Math.max(baseMemoryMb, offloadMemoryMb))
+    : memoryMb
+
+  const memoryTiersMb = [memoryMb]
+  if (minMemoryMb < memoryMb) {
+    // 优先 44/48GB 充裕主机，库存为 0 时按 8GiB 步长平滑回落（如 44GB → 40GB → 32GB → 24GB）。
+    for (let tierMb = Math.floor((memoryMb - 4096) / 4096) * 4096; tierMb > minMemoryMb; tierMb -= 8192) {
+      if (tierMb < memoryMb && !memoryTiersMb.includes(tierMb)) memoryTiersMb.push(tierMb)
+    }
+    if (minMemoryMb < 32768 && memoryMb > 32768 && !memoryTiersMb.includes(32768)) {
+      memoryTiersMb.push(32768)
+    }
+    memoryTiersMb.push(minMemoryMb)
+    memoryTiersMb.sort((a, b) => b - a)
+  }
+
   return {
     cpu: SALAD.cpu,
-    memoryMb: Math.max(heavy ? SALAD.heavyMemoryMb : SALAD.memoryMb, offloadMemoryMb),
+    memoryMb,
+    minMemoryMb,
+    memoryTiersMb,
     storageGb: heavy ? SALAD.storageGb : SALAD.lightStorageGb,
   }
 }
@@ -148,7 +176,7 @@ export function saladNeedsReplacement(session, handle, presetId, variantId = '')
   )
   return imageIncompatible
     || requiredVramGbOf(presetId, variantId) > availableVram
-    || required.memoryMb > finiteOf(handle?.memoryMb, previous.memoryMb)
+    || required.minMemoryMb > finiteOf(handle?.memoryMb, previous.memoryMb)
     || required.storageGb > finiteOf(handle?.storageGb, previous.storageGb)
 }
 
@@ -270,9 +298,11 @@ export function buildSaladContainerSpec({
   countryCodes = SALAD.countryCodes,
   presetId = '',
   variantId = '',
+  memoryMb = 0,
 }) {
   const port = SALAD.workerPort
   const res = saladResourcesFor(presetId, variantId)
+  const resolvedMemoryMb = finiteOf(memoryMb, 0) > 0 ? Math.round(finiteOf(memoryMb, 0)) : res.memoryMb
   const resolvedImage = resolveSaladWorkerImage({ presetId, customImage: image })
   return {
     name: groupName,
@@ -302,7 +332,7 @@ export function buildSaladContainerSpec({
       },
       resources: {
         cpu: res.cpu,
-        memory: res.memoryMb,
+        memory: resolvedMemoryMb,
         gpu_classes: [gpu.id],
         // Salad 的 storage_amount 单位是 byte；轻量 50GB / 大模型 80GB。
         storage_amount: res.storageGb * 1024 * 1024 * 1024,
@@ -681,7 +711,7 @@ export async function previewSaladGpus({
             body: {
               gpu_classes: [gpu.id],
               cpu: resources.cpu,
-              memory: resources.memoryMb,
+              memory: resources.minMemoryMb,
               storage_amount: resources.storageGb * 1024 ** 3,
               ...(effectiveCountries.length > 0 ? { country_codes: effectiveCountries } : {}),
             },
@@ -990,13 +1020,19 @@ export function createSaladProvider({
       stoppedWorker: '已停止 Salad 容器并结束按秒计费',
     },
 
-    /** 切换来源时 Salad 必须确认容器组已删除；手动关机的错误界面由状态机通用路径处理。 */
+    /** 切换来源或手动停止时 Salad 必须确认容器组已删除，未确认前不得静默显示已关机。 */
     releaseFailure(result, { phase = '' } = {}) {
-      if (phase !== 'abandon' || result?.ok === true) return null
+      if (result?.ok !== false) return null
+      if (phase === 'abandon') {
+        return {
+          label: 'Salad',
+          abandonDetail: '原 Salad 实例释放未确认，请重试关机后切换来源',
+          abandonError: 'Salad 实例尚未释放，已停止切换算力来源',
+        }
+      }
       return {
         label: 'Salad',
-        abandonDetail: '原 Salad 实例释放未确认，请重试关机后切换来源',
-        abandonError: 'Salad 实例尚未释放，已停止切换算力来源',
+        detail: 'Salad 容器组删除未确认，实例可能仍在按秒计费；请在顶栏算力面板重试销毁或前往 Salad 控制台确认',
       }
     },
 
@@ -1056,6 +1092,46 @@ export function createSaladProvider({
       }
 
       const image = resolveSaladWorkerImage({ presetId, customImage })
+      const resources = saladResourcesFor(presetId, variantId)
+      let selectedMemoryMb = resources.memoryMb
+      if (
+        Array.isArray(resources.memoryTiersMb)
+        && resources.memoryTiersMb.length > 1
+        && typeof api.getGpuAvailability === 'function'
+      ) {
+        const tierDocs = await Promise.all(
+          resources.memoryTiersMb.map((tierMb) =>
+            api
+              .getGpuAvailability({
+                org: config.org,
+                apiKey: config.apiKey,
+                signal: run?.signal,
+                body: {
+                  gpu_classes: [gpu.id],
+                  cpu: resources.cpu,
+                  memory: tierMb,
+                  storage_amount: resources.storageGb * 1024 ** 3,
+                  ...(effectiveCountries.length > 0 ? { country_codes: effectiveCountries } : {}),
+                },
+              })
+              .catch(() => null),
+          ),
+        )
+        const matchedIdx = tierDocs.findIndex((doc) => {
+          if (!doc) return false
+          const counts = normalizeAvailabilityCounts(doc)
+          return finiteOf(counts[effectiveTier], 0) > 0
+        })
+        if (matchedIdx >= 0) {
+          selectedMemoryMb = resources.memoryTiersMb[matchedIdx]
+        } else if (tierDocs.some(Boolean)) {
+          selectedMemoryMb = resources.minMemoryMb
+        }
+        log?.info?.(
+          `salad_memory_select group=${groupName} gpu=${gpu.name} tier=${effectiveTier} ` +
+            `selectedMb=${selectedMemoryMb} tiers=${resources.memoryTiersMb.join(',')}`,
+        )
+      }
       const spec = buildSaladContainerSpec({
         hfToken: options.getHfToken?.() || '',
         groupName,
@@ -1066,6 +1142,7 @@ export function createSaladProvider({
         countryCodes: effectiveCountries,
         presetId,
         variantId,
+        memoryMb: selectedMemoryMb,
       })
       onProgress({
         phase: 'queue',
@@ -1325,7 +1402,7 @@ export function createSaladProvider({
       })
     },
 
-    /** ready 后心跳丢失时查容器组；容器仍 running 就留给健康轮询继续重试。 */
+    /** ready 后心跳丢失时查容器组与单实例状态；识别 OOM 重启 / 节点抢占换机，保留恢复窗口。 */
     async checkAlive(run, handle = {}) {
       let config
       try {
@@ -1333,23 +1410,55 @@ export function createSaladProvider({
       } catch (error) {
         return { alive: false, status: error?.code ?? 'auth_required', missing: false }
       }
-      const groupName = groupNameOf(handle, trackingFor(handle))
+      const item = trackingFor(handle)
+      const groupName = groupNameOf(handle, item)
       if (!groupName) return { alive: false, status: 'gpu_unavailable', missing: true }
       try {
-        const state = await api.getContainer({
-          org: config.org,
-          project: config.project,
-          name: groupName,
-          apiKey: config.apiKey,
-          signal: run?.signal,
-          allow404: true,
-        })
+        const [state, instancesDoc] = await Promise.all([
+          api.getContainer({
+            org: config.org,
+            project: config.project,
+            name: groupName,
+            apiKey: config.apiKey,
+            signal: run?.signal,
+            allow404: true,
+          }),
+          typeof api.listInstances === 'function'
+            ? api.listInstances({
+              org: config.org,
+              project: config.project,
+              name: groupName,
+              apiKey: config.apiKey,
+              signal: run?.signal,
+              allow404: true,
+            }).catch(() => null)
+            : Promise.resolve(null),
+        ])
         if (!state) return { alive: false, status: 'gpu_unavailable', missing: true }
         const status = stringOf(state.current_state?.status) || 'unknown'
         if (status === 'failed' || status === 'stopped' || status === 'deleted') {
           return { alive: false, status, missing: false }
         }
-        return { alive: true, status }
+        const instance = Array.isArray(instancesDoc?.instances) ? instancesDoc.instances[0] : null
+        const instanceState = stringOf(instance?.state)
+        const machineId = stringOf(instance?.machine_id)
+        const machineChanged = Boolean(item?.machineId && machineId && machineId !== item.machineId)
+        if (machineChanged) {
+          log?.warn?.(
+            `salad_instance_reallocated group=${groupName} prevMachine=${item.machineId.slice(0, 8)} ` +
+              `newMachine=${machineId.slice(0, 8)} instanceState=${instanceState || 'unknown'}`,
+          )
+          item.machineId = machineId
+        } else if (instanceState && instanceState !== 'running') {
+          log?.warn?.(
+            `salad_instance_not_running group=${groupName} groupStatus=${status} ` +
+              `instanceState=${instanceState} machine=${machineId ? machineId.slice(0, 8) : 'none'}`,
+          )
+        }
+        const detailedStatus = machineChanged
+          ? `${status}/reallocated(${instanceState || 'unknown'})`
+          : (instanceState && instanceState !== status ? `${status}/${instanceState}` : status)
+        return { alive: true, status: detailedStatus }
       } catch (error) {
         // 控制面超时/5xx 只能说明状态未知，不能据此删除仍可能运行的付费容器。
         return { alive: null, status: error?.code ?? 'worker_unreachable', missing: false }

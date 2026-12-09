@@ -47,7 +47,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   const log = createLogger({ scope: 'app' })
   const deps = createRuntimeDeps({ ctx, config, extra, log })
   const {
-    appConfig, appVersion, backendSummaries, colabLogin, defaultPreset, eventBus, eventsWatcher, workspaceDbManager,
+    appConfig, appVersion, backendSummaries, cloudInventory, colabLogin, defaultPreset, eventBus, eventsWatcher, workspaceDbManager,
     hardwareProbe, imageModelCatalog, kaggleLogin, localGpuSetup, localModels,
     localSession, localWorkshop, loras, probes, queue, remoteSession,
     runtimeEnvironment, session, settings, statePayload, telemetry, toolRegistry,
@@ -98,7 +98,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,
     colabLogin, updateChecker, updateOwner, trackTelemetry, traces, log, semanticEngine,
-    vlmScorer, causalScorer,
+    vlmScorer, causalScorer, cloudInventory,
   })
   registerRoutes(ctx, routes)
 
@@ -133,9 +133,16 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     } catch (error) {
       log.warn('恢复本机 GPU 准备状态异常（可重新验证）', error?.message ?? error)
     }
+    try {
+      await cloudInventory.sync({ force: true })
+      cloudInventory.start()
+    } catch (error) {
+      log.warn('启动同步云端算力账本异常（已忽略）', error?.message ?? error)
+    }
   })()
 
   const dispose = () => {
+    cloudInventory.dispose()
     eventsWatcher?.dispose?.()
     workspaceDbManager?.close?.()
     eventBus.closeAll()
@@ -191,5 +198,6 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     workspaceManager,
     workspaceSwitcher,
     appConfig,
+    cloudInventory,
   }
 }

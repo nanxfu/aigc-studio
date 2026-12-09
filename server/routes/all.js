@@ -33,6 +33,7 @@ import { createPoseRoutes } from './poses.js'
 import { createPromptRoutes } from './prompts.js'
 import { createRuntimePlanRoutes } from './runtime-plans.js'
 import { createSaladRoutes } from './salad.js'
+import { createCloudInventoryRoutes } from './cloud-inventory.js'
 import { createSessionRoutes } from './session.js'
 import { createSettingsRoutes } from './settings.js'
 import { createAttributionRoutes } from './attribution.js'
@@ -84,6 +85,7 @@ export function registerAllRoutes({
   semanticEngine,
   vlmScorer,
   causalScorer,
+  cloudInventory,
 }) {
   return [
     // 独立浏览器态的一次性票据兑换由 HTTP 层的未鉴权分支执行（见 http-server.js）；
@@ -188,6 +190,8 @@ export function registerAllRoutes({
     ...createSaladRoutes({ appConfig, ctx, log }),
     // Vast.ai 主机选择器实时预览（只读）：按心理预期档位返回 Top-K 候选与空池预算提示。
     ...createVastRoutes({ appConfig, ctx, log }),
+    // 云端付费算力控制面账本（SaladCloud / Vast.ai）：同步受管实例并在控制面复验销毁。
+    ...createCloudInventoryRoutes({ cloudInventory, log }),
     // 创作 Agent 对话（SSE）：仅在装配层注入 llm + tools 时注册，测试替身环境自动跳过。
     ...(llm && toolRegistry
       ? createAgentRoutes({

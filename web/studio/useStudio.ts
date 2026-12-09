@@ -542,6 +542,7 @@ export function useStudio(props?: Record<string, any>) {
       imageApi: (state && state.imageApi) || null,
       salad: (state && state.salad) || null,
       vast: (state && state.vast) || null,
+      cloudInventory: (state && state.cloudInventory) || null,
       localGpu: (state && state.localGpu) || null,
       hardware: sessionPrep.hardware,
       colabAuth: (state && state.colabAuth) || null,

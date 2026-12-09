@@ -358,6 +358,9 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/salad/probe` | 只读探测 SaladCloud 账号（`apiKey / org / project`，返回配额与资源计数，不创建容器） |
 | POST | `/api/salad/preview` | 只读预览 SaladCloud 实时卡型、在线节点数、组织配额与基准耗时/成本预估，不创建容器 |
 | POST | `/api/vast/preview` | 只读预览 Vast.ai 主机选择器（`preference / maxHourlyBudget / sessionMode / presetId`，返回 Top-K 候选与空池预算提示，不创建实例） |
+| GET | `/api/cloud/inventory` | 读取云端付费算力控制面受管资源账本（SaladCloud / Vast.ai；支持 `?refresh=1` 强制实时拉取） |
+| POST | `/api/cloud/inventory/sync` | 立即向已配置的付费云厂商控制面同步受管资源清单 |
+| POST | `/api/cloud/inventory/destroy` | 销毁单个或全部受管云端付费实例并在控制面二次复核清零 |
 | GET | `/api/local-gpu/config` | 读取本机 GPU 配置（`local-gpu.json` + 环境变量合并后的脱敏视图与校验结果） |
 | POST | `/api/local-gpu/config` | 保存本机 GPU 配置到应用数据目录 `local-gpu.json`（`serverPath` / `modelPath` / `vaePath` / `paramsBackend` / `models` 等） |
 | GET | `/api/local-gpu/loras` | 读取本机「我的 LoRA 卡片库」（合并已导入本机的 `<sha256>.json` Sidecar 卡片与 `cards.json` 中已解析保存的远端 LoRA 卡片） |
@@ -1767,6 +1770,14 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
   `{ ok, org, project, quota: { replicasUsed, replicasQuota }, existingContainers, gpuClasses, error }`。
 - 失败仍是 HTTP 200 + `ok:false`（`auth_required / invalid_request / worker_unreachable / remote_error`）；
   只有请求体不是合法 JSON 才是 400。响应与日志都不含 API Key。
+
+#### `GET /api/cloud/inventory` · `POST /api/cloud/inventory/sync` · `POST /api/cloud/inventory/destroy`
+
+云端付费算力控制面账本（SaladCloud / Vast.ai），独立于本地 `session.state`，直接以云厂商控制面 API 为唯一事实源：
+
+- **`GET /api/cloud/inventory`**：返回当前控制面快照 `{ ok: true, inventory }`，支持 `?refresh=1` 触发实时拉取；`inventory` 包含 `checkedAt`、`syncing`、`activeCount`、`items[]`（仅受管前缀 `aigc-studio-*` 的资源）、`providers.{salad,vast}` 与 `unverifiedProviders[]`。控制面拉取失败时不清空已知运行中条目，并将对应厂商记入 `unverifiedProviders`。
+- **`POST /api/cloud/inventory/sync`**：请求体 `{ providers?: string[] }`，立即向已配置付费厂商控制面同步并返回最新 `inventory`。
+- **`POST /api/cloud/inventory/destroy`**：请求体 `{ provider, resourceId }` 或 `{ all: true, provider? }`，调用控制面销毁 API 并在删除后强制二次同步复核清零，返回 `{ ok, destroyed?, failed?, remaining?, unverifiedProviders?, inventory }`；同步或销毁结果同样纳入 `/api/state.cloudInventory` 与 Electron 退出硬门禁。
 
 #### `POST /api/agent/chat`
 

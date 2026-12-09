@@ -1484,6 +1484,7 @@ export class SessionManager {
       this.session.error = { code: failure.code ?? 'remote_error', message: failure.stopDetail ?? failure.detail }
       this.session.detail = this.session.error.message
       await this.persistSession({ force: true })
+      this.options.onCloudStateChanged?.('stop_failed', this.provider.id)
       return this.snapshot()
     }
     this.kernelFolder = null
@@ -1512,6 +1513,7 @@ export class SessionManager {
               : '已关机'
     // 用户主动关机后不再需要启动恢复；记录里的 token 也一并从磁盘清掉。
     await this.clearPersistedSession()
+    this.options.onCloudStateChanged?.('session_stopped', this.provider.id)
     return this.snapshot()
   }
 
@@ -1580,9 +1582,18 @@ export class SessionManager {
     this.emitSessionTrace('failed')
     // 记录保留：失败/超时后远端 Kernel 可能仍在运行，下次启动 restore() 才能据此清理。
     this.persistSession({ force: true })
-    // 失败时远端可能仍在运行（push 超时 / 隧道超时后 Kernel 还活着）：尽力通知它退出，
-    // 不要等到下一个用户操作或空闲超时，白烧 GPU 配额。
-    this.shutdownRemote()
+    // 失败时远端可能仍在运行（push 超时 / 隧道超时 / 503 后容器还活着）：尽力通知它退出，
+    // 并在通知结束后立即向云端控制面复核真实存活状态，确保未释放的计费实例立刻暴露给 UI。
+    // 若远端已确认释放且期间未启动新会话，同时清掉 session.json，避免下次重启翻出旧错误。
+    const failEpoch = this.epoch
+    const providerId = this.provider.id
+    void Promise.resolve(this.shutdownRemote())
+      .then(async (ok) => {
+        if (ok && !this.isStale(failEpoch)) await this.clearPersistedSession()
+      })
+      .finally(() => {
+        this.options.onCloudStateChanged?.('session_failed', providerId)
+      })
     // 失败现场抢救：远端容器销毁后 Host 日志仍有直接线索（best-effort，不阻塞失败路径）。
     this.rescueKernelLogs(logsTail)
     return this.snapshot()

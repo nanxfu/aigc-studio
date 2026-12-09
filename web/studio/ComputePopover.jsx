@@ -18,6 +18,7 @@ import { accountStatusOf, accessMethodKey, accessStatusKey, accessStatusOf, prob
 import { idleShutdownOf, providerLabelOf, providerText } from '../logic/status.js'
 import { Icon } from './icons.jsx'
 import { ProviderIcon } from './settings/providerIcons.jsx'
+import { destroyCloudResource, syncCloudInventory } from '../api/providers.ts'
 import { usePresence } from './hooks/usePresence.js'
 import { useHostSnapshot } from './hooks/useStudioLogs.js'
 import { runConditionsOf } from '../logic/runConditions.js'
@@ -75,6 +76,46 @@ export function ComputePopover(props) {
   const localGpu = (compute && compute.localGpu) || (snapshot && snapshot.localGpu) || null
   const salad = (compute && compute.salad) || (snapshot && snapshot.salad) || null
   const vast = (compute && compute.vast) || (snapshot && snapshot.vast) || null
+  const cloudInventory = (compute && compute.cloudInventory) || (snapshot && snapshot.cloudInventory) || null
+  const [cloudInventoryBusyId, setCloudInventoryBusyId] = React.useState('')
+  const [cloudInventorySyncing, setCloudInventorySyncing] = React.useState(false)
+  const [cloudInventoryError, setCloudInventoryError] = React.useState('')
+  const cloudInventoryItems = Array.isArray(cloudInventory?.items) ? cloudInventory.items : []
+  const cloudActiveItems = cloudInventoryItems.filter((item) => item && item.billing !== false)
+  const cloudUnverified = Array.isArray(cloudInventory?.unverifiedProviders) ? cloudInventory.unverifiedProviders : []
+  const hasPaidCloudConfigured = Boolean(
+    salad?.hasApiKey || vast?.hasApiKey
+    || cloudInventory?.providers?.salad?.configured
+    || cloudInventory?.providers?.vast?.configured,
+  )
+  const handleSyncCloudInventory = React.useCallback(async () => {
+    setCloudInventorySyncing(true)
+    setCloudInventoryError('')
+    try {
+      await syncCloudInventory()
+      compute?.refreshState?.()
+    } catch (error) {
+      setCloudInventoryError(error?.message || String(error))
+    } finally {
+      setCloudInventorySyncing(false)
+    }
+  }, [compute])
+  const handleDestroyCloudItem = React.useCallback(async (item) => {
+    if (!item?.provider || !item?.resourceId) return
+    setCloudInventoryBusyId(item.id)
+    setCloudInventoryError('')
+    try {
+      const result = await destroyCloudResource({ provider: item.provider, resourceId: item.resourceId })
+      if (result && result.ok === false) {
+        setCloudInventoryError(result.error || '销毁未确认')
+      }
+      compute?.refreshState?.()
+    } catch (error) {
+      setCloudInventoryError(error?.message || String(error))
+    } finally {
+      setCloudInventoryBusyId('')
+    }
+  }, [compute])
   const hardware = (compute && compute.hardware) || (snapshot && snapshot.hardware) || null
   const worker = (compute && compute.worker) || (snapshot && snapshot.privateWorker) || null
   const workerEndpointHost = (() => {
@@ -317,8 +358,14 @@ export function ComputePopover(props) {
     const activeVramGb = vastActive && Number.isFinite(Number(session.vramTotalMb)) && Number(session.vramTotalMb) > 0
       ? `${Math.round(Number(session.vramTotalMb) / 1024)}GB`
       : ''
-    const activeHourly = vastActive && Number.isFinite(Number(session.hourlyCost))
-      ? `$${Number(session.hourlyCost).toFixed(2)}/h`
+    const activeHourlyNum = vastActive && Number.isFinite(Number(session.hourlyCost))
+      ? Number(session.hourlyCost)
+      : null
+    const activeHourly = activeHourlyNum !== null ? `$${activeHourlyNum.toFixed(2)}/h` : ''
+    const startedMs = vastActive && session.startedAt ? Date.parse(String(session.startedAt)) : NaN
+    const uptimeMs = Number.isFinite(startedMs) ? Math.max(0, now - startedMs) : null
+    const estSpendText = uptimeMs !== null && activeHourlyNum !== null
+      ? `${formatDuration(t, uptimeMs)} · ~$${((uptimeMs / 3600000) * activeHourlyNum).toFixed(3)}`
       : ''
     checkRows = [
       ...(activeGpu
@@ -333,6 +380,13 @@ export function ComputePopover(props) {
             tone: 'ok',
             key: t('studio.compute.vast.activeRate'),
             val: activeHourly,
+          }]
+        : []),
+      ...(estSpendText
+        ? [{
+            tone: 'ok',
+            key: t('studio.compute.vast.activeSpend'),
+            val: estSpendText,
           }]
         : []),
       {
@@ -594,6 +648,86 @@ export function ComputePopover(props) {
             ) : null}
           </div>
         ) : null}
+
+      {/* 2.2 云端付费算力控制面账本：独立于本地会话状态，503 或报错后仍真实暴露计费实例 */}
+      {(cloudActiveItems.length > 0 || cloudUnverified.length > 0 || (hasPaidCloudConfigured && (isSalad || isVast))) ? (
+        <div className={`ofs-cloud-inventory${cloudActiveItems.length > 0 ? ' is-active' : ''}`}>
+          <div className="ofs-cloud-inventory-head">
+            <span className="ofs-cloud-inventory-title">
+              {t('studio.compute.cloudInventory.title')}
+              {cloudActiveItems.length > 0 ? ` (${cloudActiveItems.length})` : ''}
+            </span>
+            <button
+              type="button"
+              className="ofs-link-btn"
+              disabled={cloudInventorySyncing}
+              onClick={handleSyncCloudInventory}
+            >
+              {cloudInventorySyncing
+                ? t('studio.compute.cloudInventory.syncing')
+                : t('studio.compute.cloudInventory.sync')}
+            </button>
+          </div>
+          {cloudActiveItems.length > 0 && !status.ready ? (
+            <p className="ofs-cloud-inventory-alert" role="alert">
+              {t('studio.compute.cloudInventory.desyncedHint')}
+            </p>
+          ) : null}
+          {cloudUnverified.length > 0 ? (
+            <p className="ofs-cloud-inventory-alert" role="alert">
+              {formatText(t('studio.compute.cloudInventory.unverified'), {
+                providers: cloudUnverified.map((id) => providerLabelOf(t, id)).join(' / '),
+              })}
+            </p>
+          ) : null}
+          {cloudInventoryError ? (
+            <p className="ofs-cloud-inventory-alert" role="alert">{cloudInventoryError}</p>
+          ) : null}
+          {cloudActiveItems.length > 0 ? (
+            <ul className="ofs-cloud-inventory-list">
+              {cloudActiveItems.map((item) => {
+                const destroying = cloudInventoryBusyId === item.id
+                return (
+                  <li key={item.id} className="ofs-cloud-inventory-row">
+                    <div className="ofs-cloud-inventory-meta">
+                      <span className="ofs-cloud-inventory-name" title={item.resourceId}>
+                        {providerLabelOf(t, item.provider)} · {item.resourceId}
+                      </span>
+                      <span className="ofs-cloud-inventory-sub">
+                        {[item.status, item.gpuName, item.pricePerHour ? `$${item.pricePerHour}/h` : '']
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                    <div className="ofs-cloud-inventory-actions">
+                      {item.consoleUrl ? (
+                        <a
+                          href={item.consoleUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ofs-link-btn"
+                        >
+                          {t('studio.compute.cloudInventory.console')}
+                        </a>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="ofs-btn ofs-btn-danger ofs-cloud-inventory-kill"
+                        disabled={Boolean(cloudInventoryBusyId)}
+                        onClick={() => handleDestroyCloudItem(item)}
+                      >
+                        {destroying
+                          ? t('studio.compute.cloudInventory.destroying')
+                          : t('studio.compute.cloudInventory.destroy')}
+                      </button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* 2.5 额度还能用多久 */}
       {hasMeters ? <div className="ofs-compute-meters">

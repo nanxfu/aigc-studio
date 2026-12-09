@@ -112,6 +112,9 @@ export function TopBar(props) {
   const idleTone = idleRatio !== null ? (idleRatio >= 0.9 ? 'error' : idleRatio >= 0.7 ? 'warn' : 'normal') : 'normal'
   const idleApproaching = Boolean(status.ready && idleRatio !== null && idleRatio >= 0.7)
   const hasProviderBadge = computeSessionProviderId === 'kaggle' || computeSessionProviderId === 'colab' || isWorker || computeSessionProviderId === 'cloud-api'
+  const cloudInventory = compute?.cloudInventory || null
+  const cloudBillingCount = Number(cloudInventory?.activeCount) || 0
+  const cloudBillingDesynced = cloudBillingCount > 0 && (!status.ready || !['salad', 'vast'].includes(computeSessionProviderId))
 
   // defaultOpen 只给预览 / 渲染测试用，正式界面从关闭态开始。
   const [open, setOpen] = React.useState(Boolean(props.defaultOpen))
@@ -582,8 +585,12 @@ export function TopBar(props) {
             <button
               ref={pillRef}
               type="button"
-              className={`ofs-compute is-${status.tone}`}
-              title={computeStatusLabel}
+              className={`ofs-compute is-${cloudBillingDesynced ? 'error' : status.tone}`}
+              title={
+                cloudBillingCount > 0
+                  ? `${computeStatusLabel} · ${formatText(t('studio.compute.cloudInventory.pillTitle'), { count: cloudBillingCount })}`
+                  : computeStatusLabel
+              }
               onClick={() => {
                 setOpen((value) => {
                   if (!value) {
@@ -598,7 +605,7 @@ export function TopBar(props) {
               aria-controls="ofs-compute-popover"
               aria-label={computeStatusLabel}
             >
-              <i className={`ofs-dot is-${computeTone}${computeTone === 'ok' || computeTone === 'pending' ? ' is-live' : ''}`} aria-hidden="true" />
+              <i className={`ofs-dot is-${cloudBillingDesynced ? 'error' : computeTone}${computeTone === 'ok' || computeTone === 'pending' ? ' is-live' : ''}`} aria-hidden="true" />
               {borrowedWorkshopSession || hasProviderBadge ? (
                 <ProviderIcon id={sessionViewProviderId} size={13} className="ofs-compute-provider" />
               ) : null}
@@ -619,6 +626,14 @@ export function TopBar(props) {
                     : computeSourceLabel}
                 </span>
               </span>
+              {cloudBillingCount > 0 ? (
+                <span
+                  className={`ofs-compute-billing-alert${cloudBillingDesynced ? ' is-error' : ''}`}
+                  title={formatText(t('studio.compute.cloudInventory.pillTitle'), { count: cloudBillingCount })}
+                >
+                  {formatText(t('studio.compute.cloudInventory.pillBadge'), { count: cloudBillingCount })}
+                </span>
+              ) : null}
               {idleApproaching ? (
                 <span
                   className={`ofs-compute-idle-alert is-${idleTone}`}

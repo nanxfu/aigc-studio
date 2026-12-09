@@ -53,14 +53,35 @@ export function hasActiveJobs(snapshot) {
   })
 }
 
+/** 返回控制面账本中当前仍在计费的云端受管实例列表（SaladCloud / Vast.ai）。 */
+export function activeCloudInventoryItems(snapshot) {
+  const items = Array.isArray(snapshot?.cloudInventory?.items) ? snapshot.cloudInventory.items : []
+  return items.filter((item) => item && item.billing !== false)
+}
+
+/** 云端控制面账本中是否仍有未销毁的付费实例（独立于本地 session.state）。 */
+export function hasActiveCloudInventory(snapshot) {
+  const inventory = snapshot?.cloudInventory
+  if (!inventory || typeof inventory !== 'object') return false
+  if (Number(inventory.activeCount) > 0) return true
+  return activeCloudInventoryItems(snapshot).length > 0
+}
+
+/** 是否存在已配置但控制面同步失败的付费云厂商（无法确认云端已清零）。 */
+export function hasUnverifiedCloudInventory(snapshot) {
+  const list = snapshot?.cloudInventory?.unverifiedProviders
+  return Array.isArray(list) && list.length > 0
+}
+
 /**
- * 判断是否有活跃云端会话或任务（防烧额度判断的唯一入口）。
+ * 判断是否有活跃云端会话、任务或云端控制面计费实例（防烧额度判断的唯一入口）。
  *
  * @param {any} snapshot GET /api/state 的响应（可能为 null）
  * @returns {boolean}
  */
 export function isSessionActive(snapshot) {
   if (!snapshot || typeof snapshot !== 'object') return false
+  if (hasActiveCloudInventory(snapshot)) return true
   if (ACTIVE_SET.has(normalizeSessionState(snapshot))) return true
   if (isQueueBusy(snapshot)) return true
   return hasActiveJobs(snapshot)

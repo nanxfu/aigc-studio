@@ -35,6 +35,7 @@ import { createEventBus } from './events-bus.js'
 import { createEventsWatcher } from './events-watcher.js'
 import { createWorkspaceSwitcher } from './workspace-switch.js'
 import { SessionManager } from './session.js'
+import { createCloudInventory } from './cloud-inventory.js'
 import { createSettingsStore } from './settings.js'
 import { createTelemetry } from './telemetry.js'
 import { createTraceLedger } from './traces.js'
@@ -258,6 +259,11 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       getRuntimeEnvironment: (provider, modelId) => runtimeEnvironment.snapshot(provider, modelId),
       allowInsecureEndpoint: config.imageApiAllowInsecure === true || process.env.AIGC_STUDIO_IMAGE_API_DEV === '1',
       onTrace,
+      onCloudStateChanged: (_reason, providerId) => {
+        if (providerId === 'salad' || providerId === 'vast') {
+          void cloudInventory.sync({ force: true, providers: [providerId] }).catch(() => {})
+        }
+      },
     },
     // 每次启动会话前读取最新合并设置（工作台修改后无需重启服务即可在下次唤醒生效）。
     // Kaggle 相关调用统一经传输层分发：cli / direct 同形状，SessionManager 状态机不感知差异。
@@ -270,6 +276,15 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       // 放弃排队 / 换新实例重排时清理旧 Kernel：直连与 CLI 两种传输都有 deleteKernel。
       deleteKernel: (context, kernelId) => kaggleTransport.deleteKernel(context, kernelId),
     },
+  })
+
+  const cloudInventory = createCloudInventory({
+    appConfig,
+    ctx,
+    log,
+    eventBus,
+    saladApi: extra.saladApi ?? null,
+    vastApi: extra.vastApi ?? null,
   })
 
   const imageModelCatalog = createImageModelCatalog({ getConfig: () => appConfig?.getImageApiConfig?.() })
@@ -624,6 +639,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       imageApi,
       salad,
       vast,
+      cloudInventory: cloudInventory.snapshot(),
       hfTokenConfigured: Boolean(currentSettings.hfToken),
       workspace: workspaceView(),
       llmConfigured: Boolean(llm?.getSelection?.()),
@@ -771,7 +787,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
 
 
   return {
-    appConfig, appVersion, backendSummaries, cache, colabLogin, defaultPreset,
+    appConfig, appVersion, backendSummaries, cache, cloudInventory, colabLogin, defaultPreset,
     devEndpoint, devToken, eventBus, eventsWatcher, fileLog, getUiLocale, hardwareProbe, imageModelCatalog,
     kaggleLogin, kaggleTransport, localGpuSetup, localModels, localSession,
     localWorkshop, log, loras, probes, queue, remoteSession, runtimeEnvironment,
