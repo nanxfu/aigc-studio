@@ -29,29 +29,6 @@ function failureOf(result: unknown, fallbackCode: string): ApiError {
   )
 }
 
-/**
- * 本机端侧模型清单（GET /api/local-models）。
- *
- * 只要有条目处于 downloading 就按 500ms 轮询，其余状态自动停表：
- * 旧实现靠组件里的 setInterval 加 refreshSeqRef 双保险，现在由数据决定节拍。
- */
-export function useLocalModelsQuery({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery<LocalModelItem[], ApiError>({
-    queryKey: studioQueryKeys.localModels(),
-    enabled,
-    queryFn: async () => {
-      const result = await fetchLocalModels()
-      if (!result.ok) throw failureOf(result, 'local_models_load_failed')
-      const models = (result as { models?: unknown }).models
-      return Array.isArray(models) ? (models as LocalModelItem[]) : []
-    },
-    refetchInterval: (query) =>
-      query.state.data?.some((item) => item.status === 'downloading') ? 500 : false,
-    refetchIntervalInBackground: false,
-    staleTime: 0,
-  })
-}
-
 function invalidateModels(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: studioQueryKeys.localModels() })
 }
@@ -94,35 +71,70 @@ export interface LocalModelsDirState {
 }
 
 /**
- * 本机模型目录与清单共用同一个 key：目录页与模型卡片读的是同一份数据，
- * 不会为了拿目录再打一次 GET。
+ * 本机端侧模型清单与目录（GET /api/local-models）的唯一查询。
+ *
+ * 两个调用面必须共用同一份缓存数据形状：一个 hook 返回模型数组、另一个返回整个对象，
+ * 会让先挂载的那个把对方要的形状写进同一个 key（曾导致 `models.filter is not a function`）。
+ * 因此这里只缓存完整对象，数组由 `useLocalModelsQuery` 用 `select` 派生。
+ *
+ * 两个 hook 的 queryFn / 轮询策略必须逐字一致：TanStack Query 用「最保守的那个观察者」
+ * 决定是否回源，策略不同时第二个观察者挂载会再打一次 GET。
+ */
+function loadLocalModels() {
+  return fetchLocalModels().then((result) => {
+    if (!result.ok) throw failureOf(result, 'local_models_load_failed')
+    const data = result as {
+      models?: unknown
+      dir?: unknown
+      defaultDir?: unknown
+      customDir?: unknown
+      overrideDir?: unknown
+    }
+    return {
+      models: Array.isArray(data.models) ? (data.models as LocalModelItem[]) : [],
+      dir: typeof data.dir === 'string' ? data.dir : '',
+      defaultDir: typeof data.defaultDir === 'string' ? data.defaultDir : '',
+      customDir: typeof data.customDir === 'string' ? data.customDir : '',
+      overrideDir: typeof data.overrideDir === 'string' ? data.overrideDir : '',
+    }
+  })
+}
+
+/** 有下载中的条目就按 500ms 轮询，其余状态自动停表。 */
+function localModelsPollInterval(query: {
+  state: { data?: LocalModelsDirState }
+}): number | false {
+  return query.state.data?.models.some((item) => item.status === 'downloading') ? 500 : false
+}
+
+/**
+ * 目录 + 清单完整对象（设置页目录控件用）。
+ *
+ * `staleTime: 5s` 是刻意不设 0 的：两个调用面共用同一个 key，若数据一落地就过期，
+ * 第二个观察者挂载会立刻再发一次 GET（首批请求翻倍）。进度靠下载期间的 500ms
+ * 轮询推进，写操作由 mutation 主动失效，不依赖 staleTime。
  */
 export function useLocalModelsDirQuery({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery<LocalModelsDirState, ApiError>({
     queryKey: studioQueryKeys.localModels(),
     enabled,
-    queryFn: async () => {
-      const result = await fetchLocalModels()
-      if (!result.ok) throw failureOf(result, 'local_models_load_failed')
-      const data = result as {
-        models?: unknown
-        dir?: unknown
-        defaultDir?: unknown
-        customDir?: unknown
-        overrideDir?: unknown
-      }
-      return {
-        models: Array.isArray(data.models) ? (data.models as LocalModelItem[]) : [],
-        dir: typeof data.dir === 'string' ? data.dir : '',
-        defaultDir: typeof data.defaultDir === 'string' ? data.defaultDir : '',
-        customDir: typeof data.customDir === 'string' ? data.customDir : '',
-        overrideDir: typeof data.overrideDir === 'string' ? data.overrideDir : '',
-      }
-    },
-    refetchInterval: (query) =>
-      query.state.data?.models.some((item) => item.status === 'downloading') ? 500 : false,
+    queryFn: loadLocalModels,
+    refetchInterval: localModelsPollInterval,
     refetchIntervalInBackground: false,
-    staleTime: 0,
+    staleTime: 5_000,
+  })
+}
+
+/** 只关心模型数组的调用面（列表 / 卡片）：从目录查询里派生，不另开缓存槽。 */
+export function useLocalModelsQuery({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery<LocalModelsDirState, ApiError, LocalModelItem[]>({
+    queryKey: studioQueryKeys.localModels(),
+    enabled,
+    queryFn: loadLocalModels,
+    refetchInterval: localModelsPollInterval,
+    refetchIntervalInBackground: false,
+    staleTime: 5_000,
+    select: (state) => state.models,
   })
 }
 

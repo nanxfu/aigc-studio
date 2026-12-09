@@ -323,6 +323,7 @@ async function launchCdpBrowser(executable) {
   let ws = null
   let nextId = 1
   const pending = new Map()
+  const pageErrors = []
 
   const attachTarget = async (target) => {
     if (ws) {
@@ -339,6 +340,12 @@ async function launchCdpBrowser(executable) {
     })
     ws.addEventListener('message', (event) => {
       const msg = JSON.parse(String(event.data))
+      // 页面内未捕获异常：截图前统一抛出，避免「静默生成一张空白图」。
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const detail = msg.params?.exceptionDetails
+        const text = detail?.exception?.description || detail?.text || 'unknown exception'
+        pageErrors.push(text.split('\n').slice(0, 12).join('\n'))
+      }
       if (msg.id && pending.has(msg.id)) {
         const { resolve: res, reject: rej } = pending.get(msg.id)
         pending.delete(msg.id)
@@ -383,7 +390,7 @@ async function launchCdpBrowser(executable) {
     await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
   }
 
-  return { send, recycle, close }
+  return { send, recycle, close, pageErrors }
 }
 
 async function waitForReady(cdp) {
@@ -404,6 +411,7 @@ async function waitForReady(cdp) {
 }
 
 async function captureShot(cdp, baseUrl, shot) {
+  if (Array.isArray(cdp.pageErrors)) cdp.pageErrors.length = 0
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: shot.width,
     height: shot.height,
@@ -417,6 +425,10 @@ async function captureShot(cdp, baseUrl, shot) {
   const targetUrl = `${baseUrl}/__preview?scenario=${encodeURIComponent(shot.name)}&shot=1`
   await cdp.send('Page.navigate', { url: targetUrl })
   await waitForReady(cdp)
+  // 渲染期崩溃会留下空白页：宁可让截图任务失败，也不要产出看起来「正常」的空图。
+  if (cdp.pageErrors?.length) {
+    throw new Error(`场景 ${shot.name} 渲染出错：\n${cdp.pageErrors.join('\n---\n')}`)
+  }
 
   if (shot.hoverSelector) {
     const boxRes = await cdp.send('Runtime.evaluate', {

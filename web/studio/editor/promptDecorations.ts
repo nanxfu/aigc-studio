@@ -205,7 +205,9 @@ const decorationsField = StateField.define<DecorationSet>({
   update(_value, tr) {
     const docLen = tr.state.doc.length
     const anns = tr.state.field(annotationsField)
-    const boundaries = tr.state.field(clipBoundariesField)
+    // chat 编辑器不注册 `clipBoundariesField`（CLIP 竖标只属于 studio 模式），
+    // 直接读会抛 `RangeError: Field is not present in this state`，把编辑器整个打白。
+    const boundaries = tr.state.field(clipBoundariesField, false) ?? []
     const head = tr.state.selection.main.head
     const ranges: Range<Decoration>[] = []
 

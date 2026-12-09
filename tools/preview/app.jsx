@@ -7,6 +7,7 @@
 
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { QueryClientProvider } from '@tanstack/react-query'
 
 import '../../web/styles/tokens.css'
 import '../../web/styles/base.css'
@@ -27,6 +28,7 @@ import '../../web/styles/stats.css'
 import '../../web/styles/responsive.css'
 
 import { fallbackTranslate, setLanguage } from '../../web/i18n.js'
+import { createStudioQueryClient } from '../../web/query/client.ts'
 import { ChatPanel } from '../../web/studio/ChatPanel.jsx'
 import { Filmstrip } from '../../web/studio/Filmstrip.jsx'
 import { Gallery } from '../../web/studio/Gallery.jsx'
@@ -114,6 +116,36 @@ function installApiMock(scenario, library) {
         total: scenario.history.length,
       })
     }
+    // 灵感墙（舞台空态）：用场景里已有的作品图当封面，形状与 Host `inspirations` 一致。
+    if (url.pathname === '/api/inspirations') {
+      const refresh = url.searchParams.get('refresh') === '1'
+      const mediaType = url.searchParams.get('type') === 'video' ? 'video' : 'image'
+      if (mediaType === 'video') {
+        return jsonResponse({ ok: true, items: [], nextCursor: null, cachedAt: Date.now(), stale: false })
+      }
+      const items = scenario.history.slice(0, 12).map((item, index) => {
+        const image = item.images?.[0] || {}
+        return {
+          id: `preview-inspire-${index + 1}`,
+          prompt: item.prompt || '',
+          modelName: item.presetId || '',
+          baseModel: item.params?.family || '',
+          width: Number(image.width) || 1024,
+          height: Number(image.height) || 1024,
+          reactions: 200 - index * 7,
+          thumbUrl: image.url,
+          previewUrl: image.url,
+          originalUrl: image.url,
+        }
+      })
+      return jsonResponse({
+        ok: true,
+        items,
+        nextCursor: null,
+        cachedAt: Date.now(),
+        ...(refresh ? {} : { stale: false }),
+      })
+    }
     if (url.pathname === '/api/library') {
       return jsonResponse(library)
     }
@@ -177,6 +209,21 @@ function installApiMock(scenario, library) {
     }
     if (url.pathname === '/api/ui-state') {
       return jsonResponse({})
+    }
+    // 语义标签状态（设置 → 本机模型）：场景可给替身，缺省回落到「未下载」。
+    if (url.pathname === '/api/tags/status' || url.pathname === '/api/tags/semantic') {
+      const semantic = scenario.tagStatus?.semantic || {
+        state: 'idle',
+        ready: false,
+        hasLocalAssets: false,
+        profile: 'multilingual-e5-small',
+        sizeMb: 118,
+        profiles: [
+          { id: 'multilingual-e5-small', repo: 'intfloat/multilingual-e5-small', dims: 384, sizeMb: 118 },
+          { id: 'multilingual-e5-base', repo: 'intfloat/multilingual-e5-base', dims: 768, sizeMb: 278 },
+        ],
+      }
+      return jsonResponse({ ok: true, status: { semantic }, semantic })
     }
     // 性能账本（设置 → 性能与统计）：场景自带汇总 / 明细替身。
     if (url.pathname === '/api/traces/summary' && scenario.tracesSummary) {
@@ -845,8 +892,12 @@ async function boot() {
   installApiMock({ ...scenario, dark }, payload.library)
 
   const root = createRoot(document.getElementById('root'))
+  // 预览里的组件（设置抽屉 / 灵感墙 / 本机 GPU 卡片）都读 TanStack Query 缓存，
+  // 与生产入口 `web/main.tsx` 一样在根部挂一个 client。`Studio` 内的
+  // `HostStateProvider` 会检测到已有 client 并复用它，不会再多建一份。
+  const queryClient = createStudioQueryClient()
   root.render(
-    <>
+    <QueryClientProvider client={queryClient}>
       <PreviewScene
         name={name}
         scenario={scenario}
@@ -856,7 +907,7 @@ async function boot() {
         isShot={isShot}
       />
       {!isShot && !isClean ? <ScenarioSwitcher current={name} names={names} dark={dark} /> : null}
-    </>,
+    </QueryClientProvider>,
   )
 
   await waitForVisualSettle()

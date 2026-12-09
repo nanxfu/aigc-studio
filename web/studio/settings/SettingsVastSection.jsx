@@ -498,11 +498,18 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
 
                   {Array.isArray(item.tags) && item.tags.length > 0 ? (
                     <div className="ofs-vast-candidate-tags">
-                      {item.tags.map((tag) => (
-                        <span key={tag} className="ofs-settings-block-badge">
-                          {tag}
-                        </span>
-                      ))}
+                      {item.tags.map((tag, index) => {
+                        // Host 侧 `vast-host-selector` 下发的是 `{ code, label }`；
+                        // 旧宿主 / 本地替身可能只给字符串，两种情况都要能渲染。
+                        const entry = typeof tag === 'string' ? { code: tag, label: tag } : tag || {}
+                        const label = typeof entry.label === 'string' && entry.label ? entry.label : entry.code
+                        if (!label) return null
+                        return (
+                          <span key={`${entry.code || label}-${index}`} className="ofs-settings-block-badge">
+                            {label}
+                          </span>
+                        )
+                      })}
                     </div>
                   ) : null}
                 </li>
