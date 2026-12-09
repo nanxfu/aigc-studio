@@ -15,11 +15,7 @@ import { formatText } from '../logic/format.js'
 import { IMPORT_ACCEPT } from '../logic/import.js'
 import { referenceListOf, referenceMaxCount } from '../logic/reference.js'
 import { Icon } from './icons.jsx'
-import { Drawer, useAnimateOpen } from './rail/Drawer.jsx'
 import { registerReferenceSlot } from './studioDomRefs.js'
-
-/** 从作品选择一次最多列几张：复用已加载的历史分页，不新造页面。 */
-const PICK_LIMIT = 8
 
 /** 与契约 `IMPORT.mimeTypes` 对应的 accept 串（真正的格式校验在逻辑层）。 */
 export const CHAT_REF_ACCEPT = IMPORT_ACCEPT
@@ -29,29 +25,17 @@ export function ChatReferenceBar(props) {
     t,
     references,
     referenceMax,
-    works,
     busy,
     referenceSupported,
     referenceSwitchLabel,
     actions,
-    picking = false,
-    setPicking,
     dragKind = '',
     onOpenFile,
   } = props
   const items = referenceListOf(references)
   const max = Number(referenceMax) > 0 ? Number(referenceMax) : referenceMaxCount()
   const canAdd = items.length < max
-  const animateOpen = useAnimateOpen()
-  const addedPaths = new Set(items.map((item) => item.path))
-  const pickable = (Array.isArray(works) ? works : [])
-    .filter((entry) => entry && entry.image && entry.image.path && entry.image.mediaType !== 'video' && !addedPaths.has(entry.image.path))
-    .slice(0, PICK_LIMIT)
   const canSwitch = Boolean(referenceSwitchLabel && actions && typeof actions.switchToReferencePreset === 'function')
-
-  React.useEffect(() => {
-    if (!canAdd && picking && typeof setPicking === 'function') setPicking(false)
-  }, [canAdd, picking, setPicking])
 
   function clearAll() {
     if (!actions || typeof actions.removeReference !== 'function') return
@@ -59,55 +43,11 @@ export function ChatReferenceBar(props) {
   }
 
   const showTray = items.length > 0 || busy || Boolean(dragKind)
-  const showPicker = Boolean(picking && canAdd)
 
-  if (!showTray && !showPicker) return null
+  if (!showTray) return null
 
   return (
     <div className={items.length === 0 ? 'ofs-chat-refs is-empty' : 'ofs-chat-refs'}>
-      <Drawer open={showPicker} animate={animateOpen} className="ofs-chat-refs-drawer">
-        <div className="ofs-chat-refs-picker">
-          <div className="ofs-chat-refs-picker-head">
-            <span>{t('studio.chat.ref.pickHint')}</span>
-            <button
-              type="button"
-              className="ofs-chat-refs-picker-close"
-              onClick={() => typeof setPicking === 'function' && setPicking(false)}
-            >
-              {t('studio.chat.ref.closePicker')}
-            </button>
-          </div>
-          {pickable.length > 0 ? (
-            <div className="ofs-chat-refs-works" aria-label={t('studio.chat.ref.pickWork')}>
-              {pickable.map((entry) => (
-                <button
-                  type="button"
-                  key={entry.image.path}
-                  className="ofs-chat-refs-work"
-                  title={entry.item && entry.item.prompt ? entry.item.prompt : entry.image.path}
-                  onClick={() => {
-                    if (actions && typeof actions.addReference === 'function') actions.addReference(entry)
-                    if (items.length + 1 >= max && typeof setPicking === 'function') setPicking(false)
-                  }}
-                >
-                  <img
-                    src={entry.image.url}
-                    alt={entry.item && entry.item.prompt ? entry.item.prompt : entry.image.path}
-                    loading="lazy"
-                    draggable={false}
-                  />
-                  <span className="ofs-chat-refs-work-add" aria-hidden="true">
-                    <Icon name="plus" size={12} />
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="ofs-hint is-left">{t('studio.reference.pickEmpty')}</p>
-          )}
-        </div>
-      </Drawer>
-
       {showTray ? (
         <div className="ofs-chat-refs-tray">
           <div className="ofs-chat-refs-head">

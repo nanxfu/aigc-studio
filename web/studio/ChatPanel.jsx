@@ -656,6 +656,11 @@ export function ChatPanel(props) {
         referenceSwitchLabel={referenceSwitchLabel}
         referenceBusy={referenceBusy}
         works={library && Array.isArray(library.gallery) ? library.gallery : []}
+        favorites={library && Array.isArray(library.favorites) ? library.favorites : []}
+        collections={library && Array.isArray(library.collections) ? library.collections : []}
+        hasMore={Boolean(library && library.hasMore)}
+        loadingMore={Boolean(library && library.loadingMore)}
+        onLoadMore={library && typeof library.loadMore === 'function' ? library.loadMore : undefined}
         stageImage={stageImage}
         actions={actions}
       />

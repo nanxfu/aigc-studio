@@ -15,6 +15,7 @@ import { searchTagsRequest } from '../../api/resources.js'
 import { referenceListOf, referenceMaxCount } from '../../logic/reference.js'
 import { filesOf, hasFilePayload, hasWorkDragPayload, workDragPathOf } from '../drag.js'
 import { ChatReferenceBar, CHAT_REF_ACCEPT } from '../ChatReferenceBar.jsx'
+import { WorkPickerModal } from '../WorkPickerModal.tsx'
 import { PromptEditor } from '../editor/PromptEditor.jsx'
 import { Icon } from '../icons.jsx'
 import { chatSendRef } from '../studioDomRefs.js'
@@ -66,6 +67,11 @@ export function ChatComposer(props) {
     referenceSwitchLabel,
     referenceBusy,
     works,
+    favorites,
+    collections,
+    hasMore = false,
+    loadingMore = false,
+    onLoadMore,
     stageImage,
     actions,
   } = props
@@ -74,10 +80,13 @@ export function ChatComposer(props) {
   const [refDragKind, setRefDragKind] = React.useState('')
   const refDragDepthRef = React.useRef(0)
   const fileInputRef = React.useRef(null)
+  const pickTriggerRef = React.useRef(null)
 
   const items = referenceListOf(references)
   const max = Number(referenceMax) > 0 ? Number(referenceMax) : referenceMaxCount()
   const canAddRef = items.length < max
+  const remainingRef = Math.max(0, max - items.length)
+  const addedPaths = items.map((item) => item.path)
 
   function openFilePicker() {
     if (locked || !canAddRef || referenceBusy) return
@@ -194,13 +203,10 @@ export function ChatComposer(props) {
             t={t}
             references={references}
             referenceMax={referenceMax}
-            works={works}
             busy={referenceBusy}
             referenceSupported={referenceSupported}
             referenceSwitchLabel={referenceSwitchLabel}
             actions={actions}
-            picking={picking}
-            setPicking={setPicking}
             dragKind={refDragKind}
             onOpenFile={openFilePicker}
           />
@@ -242,10 +248,11 @@ export function ChatComposer(props) {
               {items.length > 0 ? <span className="ofs-chat-tool-badge">{items.length}</span> : null}
             </button>
             <button
+              ref={pickTriggerRef}
               type="button"
-              className={picking ? 'ofs-chat-tool-btn ofs-chat-ref-entry is-active' : 'ofs-chat-tool-btn ofs-chat-ref-entry'}
-              aria-expanded={picking}
-              onClick={() => setPicking((open) => !open)}
+              className="ofs-chat-tool-btn ofs-chat-ref-entry"
+              aria-haspopup="dialog"
+              onClick={() => setPicking(true)}
               disabled={locked || !canAddRef}
               title={t('studio.chat.ref.pickWork')}
               aria-label={t('studio.chat.ref.pickWork')}
@@ -306,6 +313,27 @@ export function ChatComposer(props) {
           aria-hidden="true"
           hidden
           onChange={onFileChange}
+        />
+
+        <WorkPickerModal
+          t={t}
+          open={picking && canAddRef && !locked}
+          onClose={() => setPicking(false)}
+          works={works}
+          favorites={favorites}
+          collections={collections}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={onLoadMore}
+          mode={remainingRef <= 1 ? 'single' : 'multiple'}
+          maxSelect={Math.max(1, remainingRef)}
+          selectedPaths={addedPaths}
+          title={t('studio.workPicker.titleReference')}
+          returnFocusRef={pickTriggerRef}
+          onSelect={(entries) => {
+            if (!actions || typeof actions.addReference !== 'function') return
+            for (const entry of entries) actions.addReference(entry)
+          }}
         />
       </div>
     </div>

@@ -30,12 +30,9 @@ import {
   workDragPathOf,
 } from '../drag.js'
 import { Icon } from '../icons.jsx'
-import { Drawer, useAnimateOpen } from './Drawer.jsx'
+import { WorkPickerModal } from '../WorkPickerModal.tsx'
 import { Fieldset } from './Fieldset.jsx'
 import { registerReferenceSlot } from '../studioDomRefs.js'
-
-/** 从作品选择一次最多列几张：复用已加载的历史分页，不新造页面。 */
-const PICK_LIMIT = 8
 
 /** 与契约 `IMPORT.mimeTypes` 对应的 accept 串（真正的格式校验在逻辑层）。 */
 const ACCEPT = IMPORT_ACCEPT
@@ -49,6 +46,11 @@ export function ReferenceSection(props) {
     referenceMax,
     mode = 'image',
     works,
+    favorites,
+    collections,
+    hasMore = false,
+    loadingMore = false,
+    onLoadMore,
     busy,
     draggingWork,
     onEndWorkDrag,
@@ -57,10 +59,10 @@ export function ReferenceSection(props) {
   } = props
   const items = referenceListOf(references)
   const [picking, setPicking] = React.useState(false)
-  const animateOpen = useAnimateOpen()
   const [dragging, setDragging] = React.useState(false)
   const [dragKind, setDragKind] = React.useState('')
   const inputRef = React.useRef(null)
+  const pickTriggerRef = React.useRef(null)
   // 拖拽进出是按子元素逐层触发的，用深度计数避免内部的 dragleave 提前关掉高亮。
   const dragDepthRef = React.useRef(0)
 
@@ -68,11 +70,9 @@ export function ReferenceSection(props) {
   const max = Number(referenceMax) > 0 ? Number(referenceMax) : referenceMaxCount()
   const flyingPath = actions && actions.referenceFly ? actions.referenceFly.path : ''
   const canAdd = items.length < max
+  const remaining = Math.max(0, max - items.length)
   const addedPaths = new Set(items.map((item) => item.path))
   const isVideoMode = mode === 'video'
-  const pickable = (Array.isArray(works) ? works : [])
-    .filter((entry) => entry && entry.image && entry.image.path && entry.image.mediaType !== 'video' && !addedPaths.has(entry.image.path))
-    .slice(0, PICK_LIMIT)
 
   // 当前预设不支持且还没挂图：整节隐藏（Phase C2 交互边界）。
   if (!referenceSupported && items.length === 0) return null
@@ -264,13 +264,14 @@ export function ReferenceSection(props) {
                 <span>{t('studio.import.choose')}</span>
               </button>
               <button
+                ref={pickTriggerRef}
                 type="button"
                 className="ofs-ref-entry"
-                aria-expanded={picking}
-                onClick={() => setPicking((open) => !open)}
+                aria-haspopup="dialog"
+                onClick={() => setPicking(true)}
               >
                 <Icon name="images" size={18} />
-                <span>{picking ? t('studio.reference.pickClose') : t('studio.reference.pickWork')}</span>
+                <span>{t('studio.reference.pickWork')}</span>
               </button>
             </>
           ) : null}
@@ -293,29 +294,26 @@ export function ReferenceSection(props) {
           </p>
         ) : null}
 
-        {/* 从作品选择：复用已加载的历史分页（最多列 8 张），点一张即入槽，不新造页面。 */}
-        <Drawer open={picking && canAdd} animate={animateOpen}>
-          {pickable.length > 0 ? (
-            <div className="ofs-ref-works" aria-label={t('studio.reference.pickWork')}>
-              {pickable.map((entry) => (
-                <button
-                  type="button"
-                  key={entry.image.path}
-                  className="ofs-ref-work"
-                  title={entry.item && entry.item.prompt ? entry.item.prompt : entry.image.path}
-                  onClick={() => {
-                    if (actions && typeof actions.addReference === 'function') actions.addReference(entry)
-                    setPicking(false)
-                  }}
-                >
-                  <img src={entry.image.url} alt={entry.item && entry.item.prompt ? entry.item.prompt : entry.image.path} loading="lazy" draggable={false} />
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="ofs-hint is-left">{t('studio.reference.pickEmpty')}</p>
-          )}
-        </Drawer>
+        <WorkPickerModal
+          t={t}
+          open={picking && canAdd}
+          onClose={() => setPicking(false)}
+          works={works}
+          favorites={favorites}
+          collections={collections}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={onLoadMore}
+          mode={remaining <= 1 ? 'single' : 'multiple'}
+          maxSelect={Math.max(1, remaining)}
+          selectedPaths={Array.from(addedPaths)}
+          title={t(isVideoMode ? 'studio.workPicker.titleVideoFrames' : 'studio.workPicker.titleReference')}
+          returnFocusRef={pickTriggerRef}
+          onSelect={(entries) => {
+            if (!actions || typeof actions.addReference !== 'function') return
+            for (const entry of entries) actions.addReference(entry)
+          }}
+        />
 
         {/* 支持参考的模型不再常驻解释「弱条件」：槽位本身就是说明，多一段灰字只是噪音。
             能力不匹配时才给降级引导（SPEC §5.21 §5）。 */}

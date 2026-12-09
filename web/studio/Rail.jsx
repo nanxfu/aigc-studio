@@ -419,6 +419,11 @@ export function Rail(props) {
           referenceMax={referenceMax}
           mode={isVideo ? 'video' : 'image'}
           works={library && Array.isArray(library.gallery) ? library.gallery : []}
+          favorites={library && Array.isArray(library.favorites) ? library.favorites : []}
+          collections={library && Array.isArray(library.collections) ? library.collections : []}
+          hasMore={Boolean(library && library.hasMore)}
+          loadingMore={Boolean(library && library.loadingMore)}
+          onLoadMore={library && typeof library.loadMore === 'function' ? library.loadMore : undefined}
           busy={Boolean(actions && actions.referenceUploading)}
           draggingWork={ui && ui.draggingWork ? ui.draggingWork : null}
           onEndWorkDrag={() => ui && typeof ui.setDraggingWork === 'function' && ui.setDraggingWork(null)}
