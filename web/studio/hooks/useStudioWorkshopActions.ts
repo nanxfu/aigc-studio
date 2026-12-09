@@ -122,6 +122,9 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
             !['video', 'mesh3d'].includes(library.selected.image.mediaType)
           ? library.selected
           : null
+    const isVideoTarget =
+      entry?.image?.mediaType === 'video' ||
+      (!entry && library.workspaceMode === 'work' && library.selected?.image?.mediaType === 'video')
     imageTool.closeTool()
     ui.setCompareOpen(false)
     ui.setZoom(false)
@@ -130,6 +133,14 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
     if (candidate) {
       if (form.dirty || form.draftEditing) form.parkDraft()
       form.patchForm({ references: candidate.image ? [candidate.image] : [] })
+    } else if (
+      isVideoTarget &&
+      Array.isArray(form.currentForm().references) &&
+      form.currentForm().references.length > 0
+    ) {
+      if (form.dirty || form.draftEditing) form.parkDraft()
+      form.clearOrigin?.()
+      form.patchForm({ references: [] })
     }
     return true
   }
@@ -352,21 +363,26 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
     }
   }
 
+  const mesh3dCtxRef = React.useRef({ state, library, ui, reviewJob, t })
+  mesh3dCtxRef.current = { state, library, ui, reviewJob, t }
   React.useEffect(() => {
+    void state?.jobs
+    void state?.lastJob
     if (!mesh3dJobId) return
+    const { state: curState, library: curLib, ui: curUi, reviewJob: curReviewJob, t: translate } = mesh3dCtxRef.current
     const job =
-      (stateJobs(state) as any[]).find((entry) => entry.id === mesh3dJobId) ||
-      (state?.lastJob?.id === mesh3dJobId ? state.lastJob : null)
+      (stateJobs(curState) as any[]).find((entry) => entry.id === mesh3dJobId) ||
+      (curState?.lastJob?.id === mesh3dJobId ? curState.lastJob : null)
     if (!job || !['done', 'failed', 'cancelled'].includes(job.status)) return
     setMesh3dJobId('')
     if (job.status === 'done') {
-      library.loadHistory?.()
-      if (ui.panelMode === 'mesh3d' || (ui.view === 'workshop' && workshopFocusRef.current === mesh3dSourceRef.current)) {
-        reviewJob(job)
+      curLib.loadHistory?.()
+      if (curUi.panelMode === 'mesh3d' || (curUi.view === 'workshop' && workshopFocusRef.current === mesh3dSourceRef.current)) {
+        curReviewJob(job)
       }
     } else if (job.status === 'failed') {
-      setMesh3dError(job.error?.message || t('studio.mesh3d.submitFailed'))
-      ui.fail(job.error?.code, job.error?.message)
+      setMesh3dError(job.error?.message || translate('studio.mesh3d.submitFailed'))
+      curUi.fail(job.error?.code, job.error?.message)
     }
   }, [mesh3dJobId, state?.jobs, state?.lastJob])
 

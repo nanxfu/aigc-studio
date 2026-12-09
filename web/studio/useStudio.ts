@@ -377,33 +377,39 @@ export function useStudio(props?: Record<string, any>) {
 
   // 预览与测试用初始工具/参考图挂载
   const initialImageToolRef = React.useRef(false)
+  const initialImageTool = props && typeof props.initialImageTool === 'string' ? props.initialImageTool : ''
+  const openImageToolRef = React.useRef(imageTool.openTool)
+  openImageToolRef.current = imageTool.openTool
   React.useEffect(() => {
     if (initialImageToolRef.current) return
-    const targetTool = props && typeof props.initialImageTool === 'string' ? props.initialImageTool : ''
-    if (!targetTool || !library.selected || !library.selected.image) return
+    if (!initialImageTool || !library.selected || !library.selected.image) return
     initialImageToolRef.current = true
-    imageTool.openTool(targetTool, library.selected)
-  }, [props?.initialImageTool, library.selected])
+    openImageToolRef.current(initialImageTool, library.selected)
+  }, [initialImageTool, library.selected])
 
   const initialRefsDoneRef = React.useRef(false)
+  const initialReferences = props && Array.isArray(props.initialReferences) ? props.initialReferences : null
+  const patchFormRef = React.useRef(form.patchForm)
+  patchFormRef.current = form.patchForm
   React.useEffect(() => {
     if (initialRefsDoneRef.current) return
-    const initialRefs = props && Array.isArray(props.initialReferences) ? props.initialReferences : null
-    if (!initialRefs || initialRefs.length === 0 || presets.length === 0) return
+    if (!initialReferences || initialReferences.length === 0 || presets.length === 0) return
     initialRefsDoneRef.current = true
-    form.patchForm({ references: initialRefs })
-  }, [props?.initialReferences, presets.length])
+    patchFormRef.current({ references: initialReferences })
+  }, [initialReferences, presets.length])
 
   useDesktopNotifications({ state, t })
 
   const guidance = deriveStudioGuidance({ state, control, ui, t })
   const guidanceKey = guidance.key
 
-  function retryHost() {
-    if (guidanceKey) ui.dismissGuidance(guidanceKey)
-    else ui.setError(null)
+  const retryHostUiRef = React.useRef(ui)
+  retryHostUiRef.current = ui
+  const retryHost = React.useCallback(() => {
+    if (guidanceKey) retryHostUiRef.current.dismissGuidance(guidanceKey)
+    else retryHostUiRef.current.setError(null)
     host.refresh()
-  }
+  }, [guidanceKey, host.refresh])
 
   function applyModePreset(targetPreset: any, targetProvider = '') {
     if (!targetPreset || !targetPreset.id) return false
@@ -430,6 +436,16 @@ export function useStudio(props?: Record<string, any>) {
     const mode = targetMode === 'video' ? 'video' : targetMode === 'mesh3d' ? 'mesh3d' : 'image'
     ui.setView('studio')
     if (mode === 'mesh3d') {
+      if (
+        library.workspaceMode === 'work' &&
+        library.selected?.image?.mediaType === 'video' &&
+        Array.isArray(form.form.references) &&
+        form.form.references.length > 0
+      ) {
+        if (form.dirty || form.draftEditing) form.parkDraft()
+        form.clearOrigin?.()
+        form.patchForm({ references: [] })
+      }
       ui.setPanelMode('mesh3d')
       ui.setZoom(false)
       ui.setCompareOpen(false)
@@ -512,6 +528,7 @@ export function useStudio(props?: Record<string, any>) {
       draftSync.clearAnyWorkDraft,
       draftSync.combinedWorkDraftSummary,
       importLocked,
+      form.origin,
     ],
   )
 
@@ -577,6 +594,7 @@ export function useStudio(props?: Record<string, any>) {
       colabLogin,
       hfTokenConfigured,
       host.refresh,
+      retryHost,
     ],
   )
 
