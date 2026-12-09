@@ -408,6 +408,10 @@ export const en = {
   'session.state.provisioning.salad': 'Creating container',
   'session.state.push.salad': 'Creating container',
   'session.state.queue.salad': 'Assigning node',
+  'session.state.queuePulling.salad': 'Pulling image',
+  'session.state.queuePullingPct.salad': 'Pulling image {percent}%',
+  'session.state.queueCreating.salad': 'Starting container',
+  'session.state.queueReallocating.salad': 'Switching node',
   'session.state.connecting.salad': 'Connecting container',
   'session.state.ready.salad': 'Container ready',
   'session.state.stopping.salad': 'Deleting container',
@@ -482,9 +486,17 @@ export const en = {
   'session.hint.push.salad':
     'Creating a per-second Salad container; pulling the image usually takes one to two minutes.',
   'session.hint.queue.salad':
-    'Container submitted; waiting for a node and image download. A slow node is reallocated automatically.',
+    'Container submitted; waiting for Salad to assign an available GPU node. Slow nodes reallocate automatically.',
+  'session.hint.queuePulling.salad':
+    'Node assigned; pulling the container image. Slow nodes reallocate automatically.',
+  'session.hint.queuePullingPct.salad':
+    'Node assigned; pulling the container image ({percent}%). Slow nodes reallocate automatically.',
+  'session.hint.queueCreating.salad':
+    'Image ready; creating and starting the container before connecting.',
+  'session.hint.queueReallocating.salad':
+    'Previous node was too slow; reallocating to a new machine ({attempt}/{max}).',
   'session.hint.queueSlow.salad':
-    'The node or image pull is slower than usual. After three minutes it tries another machine, and model weights download again on the new node.',
+    'Startup is taking longer than usual. If a node stalls, another machine is allocated automatically.',
   'session.hint.connecting.salad':
     'The Salad node is up; waiting for the Worker to accept requests.',
   'session.hint.ready.salad':
@@ -1014,7 +1026,11 @@ export const en = {
   'studio.pipeline.node.push.cloud-api': 'Verify key',
   'studio.pipeline.node.queue': 'Kaggle queue',
   'studio.pipeline.node.queue.colab': 'Start runtime',
-  'studio.pipeline.node.queue.salad': 'Assign node',
+  'studio.pipeline.node.queue.salad': 'Deploy node',
+  'studio.pipeline.node.queueAllocating.salad': 'Assign node',
+  'studio.pipeline.node.queuePulling.salad': 'Pull image',
+  'studio.pipeline.node.queueCreating.salad': 'Start container',
+  'studio.pipeline.node.queueReallocating.salad': 'Switch node',
   'studio.pipeline.node.queue.private-worker': 'Check worker',
   'studio.pipeline.node.queue.local-gpu': 'Initialize',
   'studio.pipeline.node.queue.cloud-api': 'Prepare request',
@@ -1361,8 +1377,12 @@ export const en = {
   'studio.stage.videoOpenLogs': 'View logs',
   'studio.stage.videoStage.queued': 'Queued',
   'studio.stage.videoStage.session': 'Node ready',
+  'studio.stage.videoStage.download': 'Model download',
   'studio.stage.videoStage.sampling': 'Sampling',
   'studio.stage.videoStage.finalizing': 'Encoding',
+  'studio.stage.videoDownloadSpeed': 'Speed',
+  'studio.stage.videoDownloadTransferred': 'Downloaded',
+  'studio.stage.videoDownloadEta': 'ETA',
   'studio.stage.examples': 'Ideas',
   'studio.stage.steady': 'Steady about',
   'studio.stage.zoom': 'Click to view full size',

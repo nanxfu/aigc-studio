@@ -1,18 +1,18 @@
 /**
- * 视频生成等待态可视化监视器：替代舞台中央纯黑文字框，提供 4 阶段管线、
- * 实时耗时、采样进度条与超时预警（--ofs-warn）及首帧柔焦底图。
+ * 视频生成等待态可视化监视器：替代舞台中央纯黑文字框，提供 5 阶段管线、
+ * 实时模型下载网速/进度/ETA、采样步数进度条、超时预警（--ofs-warn）及首帧柔焦底图。
  */
-
-import React from 'react'
 
 import { useNow } from '../../hooks/useNow.js'
 import { formatDuration, jobElapsed } from '../../logic/format.js'
 import { isJobCancellable, isJobCancelling } from '../../logic/jobs.js'
+import { jobDownloadOf } from '../../logic/status.js'
 import { Icon } from '../icons.jsx'
 
 const STAGES = [
   { key: 'queued', labelKey: 'studio.stage.videoStage.queued' },
   { key: 'session', labelKey: 'studio.stage.videoStage.session' },
+  { key: 'download', labelKey: 'studio.stage.videoStage.download' },
   { key: 'sampling', labelKey: 'studio.stage.videoStage.sampling' },
   { key: 'finalizing', labelKey: 'studio.stage.videoStage.finalizing' },
 ]
@@ -20,16 +20,53 @@ const STAGES = [
 /** 云端节点冷启动等待超过 180s 时切入预警态，提示用户可查看日志或取消重投。 */
 const LONG_WAIT_WARN_SEC = 180
 
-function resolveStageIndex(job) {
+function formatBytes(bytes) {
+  const n = Number(bytes)
+  if (!Number.isFinite(n) || n <= 0) return '0 B'
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`
+  return `${Math.round(n)} B`
+}
+
+function formatSpeed(bps) {
+  const n = Number(bps)
+  if (!Number.isFinite(n) || n <= 0) return '—'
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB/s`
+  if (n >= 1024) return `${Math.round(n / 1024)} KB/s`
+  return `${Math.round(n)} B/s`
+}
+
+function formatEta(seconds) {
+  const s = Math.round(Number(seconds))
+  if (!Number.isFinite(s) || s <= 0) return '—'
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  return rem > 0 ? `${m}m ${rem}s` : `${m}m`
+}
+
+function resolveStageIndex(job, download) {
   if (!job || typeof job !== 'object') return 0
   const code = String(job.stageCode || '').toLowerCase()
+  const remotePhase = String(job.remotePhase || '').toLowerCase()
   const status = String(job.status || '').toLowerCase()
-  if (['finalizing', 'saving', 'encoding', 'audio', 'muxing'].includes(code)) return 3
-  if (['sampling', 'generating', 'loading', 'denoising'].includes(code) || status === 'running') {
-    if (code === 'waiting-session' || code === 'preparing-model' || code === 'remote-queued') return 1
+
+  if (['finalizing', 'saving', 'encoding', 'audio', 'muxing'].includes(code) || remotePhase === 'video:audio_foley') {
+    return 4
+  }
+  if (download || remotePhase === 'video:download' || code === 'preparing-model' || code === 'loading') {
     return 2
   }
-  if (['waiting-session', 'preparing-model', 'remote-queued'].includes(code) || status === 'waiting-session') {
+  if (
+    ['sampling', 'generating', 'denoising', 'running'].includes(code) ||
+    remotePhase.startsWith('video:') ||
+    status === 'running'
+  ) {
+    if (code === 'waiting-session' || code === 'remote-queued') return 1
+    return 3
+  }
+  if (['waiting-session', 'remote-queued'].includes(code) || status === 'waiting-session') {
     return 1
   }
   return 0
@@ -46,15 +83,26 @@ export function VideoWaitingMonitor({
 }) {
   const now = useNow(Boolean(job))
   const elapsed = job ? jobElapsed(job, now) : 0
-  const stageIndex = resolveStageIndex(job)
+  const download = jobDownloadOf(job)
+  const stageIndex = resolveStageIndex(job, download)
   const isLongWait = Boolean(job && stageIndex <= 1 && elapsed >= LONG_WAIT_WARN_SEC)
   const canCancel = Boolean(job && onCancel && isJobCancellable(job))
   const isCancelling = Boolean(cancelling || (job && isJobCancelling(job)))
 
-  const progressDone = Number(job?.progress?.done)
-  const progressTotal = Number(job?.progress?.total)
-  const hasStepProgress = stageIndex === 2 && Number.isFinite(progressTotal) && progressTotal > 0 && Number.isFinite(progressDone)
-  const stepPct = hasStepProgress ? Math.max(0, Math.min(100, Math.round((progressDone / progressTotal) * 100))) : 0
+  const stepDone = Number(job?.progress?.step)
+  const stepTotal = Number(job?.progress?.steps)
+  const hasStepProgress =
+    !download &&
+    stageIndex >= 3 &&
+    Number.isFinite(stepTotal) &&
+    stepTotal > 0 &&
+    Number.isFinite(stepDone)
+  const stepPct = hasStepProgress
+    ? Math.max(0, Math.min(100, Math.round((stepDone / stepTotal) * 100)))
+    : 0
+
+  const hasDownloadPct = Boolean(download && download.percent !== null)
+  const downloadPct = hasDownloadPct ? download.percent : 0
 
   return (
     <>
@@ -95,12 +143,50 @@ export function VideoWaitingMonitor({
           })}
         </ol>
 
-        {hasStepProgress ? (
+        {download ? (
+          <div className="ofs-video-dl-panel">
+            {hasDownloadPct ? (
+              <div
+                className="ofs-video-bar-wrap"
+                role="progressbar"
+                aria-valuenow={downloadPct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div className="ofs-video-bar-track">
+                  <span className="ofs-video-bar-fill" style={{ width: `${downloadPct}%` }} />
+                </div>
+                <span className="ofs-video-bar-pct">{`${downloadPct}%`}</span>
+              </div>
+            ) : null}
+            <div className="ofs-video-dl-metrics">
+              <div className="ofs-video-dl-metric">
+                <span className="ofs-video-dl-label">{t('studio.stage.videoDownloadSpeed')}</span>
+                <span className="ofs-video-dl-value">{formatSpeed(download.speedBps)}</span>
+              </div>
+              <div className="ofs-video-dl-metric">
+                <span className="ofs-video-dl-label">{t('studio.stage.videoDownloadTransferred')}</span>
+                <span className="ofs-video-dl-value">
+                  {download.bytesTotal > 0
+                    ? `${formatBytes(download.bytesDone)} / ${formatBytes(download.bytesTotal)}`
+                    : formatBytes(download.bytesDone)}
+                </span>
+              </div>
+              <div className="ofs-video-dl-metric">
+                <span className="ofs-video-dl-label">{t('studio.stage.videoDownloadEta')}</span>
+                <span className="ofs-video-dl-value">{formatEta(download.etaSec)}</span>
+              </div>
+            </div>
+            {download.file ? (
+              <p className="ofs-video-dl-file" title={download.file}>{download.file}</p>
+            ) : null}
+          </div>
+        ) : hasStepProgress ? (
           <div className="ofs-video-bar-wrap" role="progressbar" aria-valuenow={stepPct} aria-valuemin={0} aria-valuemax={100}>
             <div className="ofs-video-bar-track">
               <span className="ofs-video-bar-fill" style={{ width: `${stepPct}%` }} />
             </div>
-            <span className="ofs-video-bar-pct">{`${stepPct}%`}</span>
+            <span className="ofs-video-bar-pct">{`${stepDone}/${stepTotal} · ${stepPct}%`}</span>
           </div>
         ) : null}
 
@@ -131,7 +217,7 @@ export function VideoWaitingMonitor({
                 onClick={() => onCancel(job.id)}
               >
                 <Icon name="close" size={12} />
-                {t(isCancelling ? 'studio.queue.cancelling' : 'studio.queue.cancel')}
+                {t(isCancelling ? 'studio.job.cancelling' : 'studio.job.cancel')}
               </button>
             ) : null}
           </div>

@@ -13,6 +13,7 @@ import { OUTPAINT_ENGINE, UPSCALE } from '../../shared/contract.js'
 import { activeQualityModeOf, generationSecondsOf } from '../../shared/variants.js'
 import { normalizeOutpaintContent } from '../logic/outpaint.js'
 import { deviceShortOf, formatDownloadDetail, jobCountText, jobDownloadOf, jobProgressText, providerLabelOf } from '../logic/status.js'
+import { isJobCancelling } from '../logic/jobs.js'
 import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '../logic/video.js'
 import {
   addShotToStrip,
@@ -1019,7 +1020,7 @@ export function Stage(props) {
                   firstFrameUrl={refs[0]?.url || ''}
                   onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
                   onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
-                  cancelling={Boolean(stageJob && compute?.cancellingIds && compute.cancellingIds.has(stageJob.id))}
+                  cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}
                 />
               ) : (
                 <div className="ofs-empty-card ofs-draft-blank">
@@ -1164,7 +1165,7 @@ export function Stage(props) {
                     firstFrameUrl={refs[0]?.url || ''}
                     onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
                     onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
-                    cancelling={Boolean(compute?.cancellingIds && compute.cancellingIds.has(stageJob.id))}
+                    cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}
                   />
                 ) : null
               ) : (

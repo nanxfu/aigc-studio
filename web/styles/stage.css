@@ -2619,11 +2619,11 @@
 .ofs-video-monitor {
   position: relative;
   z-index: 1;
-  width: min(460px, 88%);
+  width: min(500px, 90%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: 15px;
   padding: 20px 22px;
   border-radius: 14px;
   border: 1px solid rgb(255 255 255 / 10%);
@@ -2699,8 +2699,8 @@
   padding: 4px 0;
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .ofs-video-step {
@@ -2808,9 +2808,58 @@
 }
 
 .ofs-video-bar-pct {
+  flex: 0 0 auto;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: rgb(255 255 255 / 78%);
+}
+
+.ofs-video-dl-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  background: rgb(255 255 255 / 4%);
+}
+
+.ofs-video-dl-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ofs-video-dl-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ofs-video-dl-label {
+  font-size: 10px;
+  color: rgb(255 255 255 / 50%);
+}
+
+.ofs-video-dl-value {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgb(255 255 255 / 92%);
+  white-space: nowrap;
+}
+
+.ofs-video-dl-file {
+  margin: 0;
+  font-family: var(--ofs-font-mono);
+  font-size: 10.5px;
+  color: rgb(255 255 255 / 54%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ofs-video-status-row {
