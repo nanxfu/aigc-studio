@@ -26,7 +26,13 @@ export interface JobEventPayload {
   progress?: number
   step?: number
   totalSteps?: number
+  done?: number
+  total?: number
   stage?: string
+  stageCode?: string
+  download?: Record<string, unknown> | null
+  modelPreparation?: Record<string, unknown> | null
+  preview?: unknown
   error?: { code?: string; message?: string } | null
 }
 

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, statfs } from 'node:fs/promises'
-import { dirname, join, parse, relative, resolve } from 'node:path'
+import { basename, dirname, join, parse, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import {
@@ -82,7 +82,7 @@ export function createLocalGpuSetup({
         },
       }
     : { ...modelAssets, ...(modelAssets === LOCAL_GPU_MODEL_ASSETS ? LOCAL_GPU_VARIANT_ASSETS : {}) }
-  let state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
+  let state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, file: '', message: '' }
   let active = null
   let controlActive = null
   let backendCache = ''
@@ -275,6 +275,7 @@ export function createLocalGpuSetup({
     state.downloadedBytes = 0
     if (!engineIsReady) {
       state.phase = 'downloading'
+      state.file = `sd-server (${backend})`
       await prepareEngine(engineDirOf(backend), {
         backend,
         signal,
@@ -285,6 +286,7 @@ export function createLocalGpuSetup({
         },
       })
       progress = engine.bytes
+      state.file = ''
     }
     state.phase = 'checking'
     const devices = await listDevices(serverPath, { env })
@@ -307,6 +309,7 @@ export function createLocalGpuSetup({
         }
         const file = asset.files[index]
         const offset = progress
+        state.file = basename(assetTargets[file.key])
         await prepareAsset(file, assetTargets[file.key], {
           hfToken: getHfToken() || '',
           modelSource: getModelSource() || 'huggingface',
@@ -320,6 +323,7 @@ export function createLocalGpuSetup({
         progress = offset + file.bytes
         state.downloadedBytes = progress
       }
+      state.file = ''
       signal.throwIfAborted()
     }
     state.phase = 'saving'
@@ -499,11 +503,44 @@ export function createLocalGpuSetup({
       signal?.addEventListener('abort', abort, { once: true })
       Promise.resolve(promise).then(resolveWait, reject).finally(() => signal?.removeEventListener('abort', abort))
     })
-    const report = () => onProgress?.({
-      phase: active && state.presetId !== key ? 'waiting' : state.phase,
-      downloadedBytes: state.presetId === key ? state.downloadedBytes : 0,
-      totalBytes: state.presetId === key ? state.totalBytes : targetOf(key)?.bytes ?? 0,
-    })
+    let lastBytes = 0
+    let lastSampleAt = 0
+    let smoothedSpeed = 0
+    const report = () => {
+      const activeForKey = state.presetId === key
+      const phase = active && !activeForKey ? 'waiting' : state.phase
+      const downloadedBytes = activeForKey ? state.downloadedBytes : 0
+      const totalBytes = activeForKey ? state.totalBytes : targetOf(key)?.bytes ?? 0
+      const now = Date.now()
+      let speedBps = 0
+      let etaSec = null
+      if (phase === 'downloading' && activeForKey) {
+        if (lastSampleAt > 0 && now > lastSampleAt) {
+          const dt = (now - lastSampleAt) / 1000
+          const delta = Math.max(0, downloadedBytes - lastBytes)
+          const instant = dt > 0 ? delta / dt : 0
+          smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.65 + instant * 0.35 : instant
+        }
+        lastBytes = downloadedBytes
+        lastSampleAt = now
+        speedBps = Math.round(smoothedSpeed)
+        if (speedBps > 0 && totalBytes > downloadedBytes) {
+          etaSec = Math.ceil((totalBytes - downloadedBytes) / speedBps)
+        }
+      } else {
+        lastBytes = downloadedBytes
+        lastSampleAt = 0
+        smoothedSpeed = 0
+      }
+      onProgress?.({
+        phase,
+        downloadedBytes,
+        totalBytes,
+        speedBps,
+        etaSec,
+        file: activeForKey ? state.file || '' : '',
+      })
+    }
     check()
     // 磁盘上已有完整校验通过的权重时，直接登记配置并放行，不排队等待其他模型的下载。
     if (await reconcileReady(key, signal)) return

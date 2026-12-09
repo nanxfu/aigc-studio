@@ -9,12 +9,20 @@ import { isJobCancellable, isJobCancelling } from '../../logic/jobs.js'
 import { jobDownloadOf } from '../../logic/status.js'
 import { Icon } from '../icons.jsx'
 
-const STAGES = [
+const VIDEO_STAGES = [
   { key: 'queued', labelKey: 'studio.stage.videoStage.queued' },
   { key: 'session', labelKey: 'studio.stage.videoStage.session' },
   { key: 'download', labelKey: 'studio.stage.videoStage.download' },
   { key: 'sampling', labelKey: 'studio.stage.videoStage.sampling' },
   { key: 'finalizing', labelKey: 'studio.stage.videoStage.finalizing' },
+]
+
+const IMAGE_STAGES = [
+  { key: 'queued', labelKey: 'studio.stage.videoStage.queued' },
+  { key: 'session', labelKey: 'studio.stage.videoStage.session' },
+  { key: 'download', labelKey: 'studio.stage.videoStage.download' },
+  { key: 'sampling', labelKey: 'studio.stage.imageStage.sampling' },
+  { key: 'finalizing', labelKey: 'studio.stage.imageStage.finalizing' },
 ]
 
 /** 云端节点冷启动等待超过 180s 时切入预警态，提示用户可查看日志或取消重投。 */
@@ -76,14 +84,38 @@ export function VideoWaitingMonitor({
   t,
   job,
   statusText,
+  mediaType = 'video',
   firstFrameUrl = '',
+  hintText = '',
+  overPreview = false,
+  statusRole,
+  hintClassName = '',
+  stepProgressClassName = '',
   onOpenLogs,
   onCancel,
   cancelling = false,
 }) {
+  const isImage = mediaType === 'image'
+  const stages = isImage ? IMAGE_STAGES : VIDEO_STAGES
   const now = useNow(Boolean(job))
   const elapsed = job ? jobElapsed(job, now) : 0
-  const download = jobDownloadOf(job)
+  const rawDownload = jobDownloadOf(job)
+  const modelPrep = job?.modelPreparation
+  const download = rawDownload || (
+    modelPrep?.phase === 'downloading' && Number(modelPrep.totalBytes) > 0
+      ? {
+          file: typeof modelPrep.file === 'string' ? modelPrep.file : '',
+          bytesDone: Math.max(0, Number(modelPrep.downloadedBytes) || 0),
+          bytesTotal: Number(modelPrep.totalBytes),
+          speedBps: Math.max(0, Number(modelPrep.speedBps) || 0),
+          etaSec: Number.isFinite(Number(modelPrep.etaSec)) ? Number(modelPrep.etaSec) : null,
+          percent: Math.max(
+            0,
+            Math.min(100, Math.round(((Number(modelPrep.downloadedBytes) || 0) / Number(modelPrep.totalBytes)) * 100)),
+          ),
+        }
+      : null
+  )
   const stageIndex = resolveStageIndex(job, download)
   const isLongWait = Boolean(job && stageIndex <= 1 && elapsed >= LONG_WAIT_WARN_SEC)
   const canCancel = Boolean(job && onCancel && isJobCancellable(job))
@@ -103,6 +135,25 @@ export function VideoWaitingMonitor({
 
   const hasDownloadPct = Boolean(download && download.percent !== null)
   const downloadPct = hasDownloadPct ? download.percent : 0
+  const monitorClasses = [
+    'ofs-video-monitor',
+    isImage ? 'is-image-mode' : '',
+    overPreview ? 'is-over-preview' : '',
+    isLongWait ? 'is-warn' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const liveBadgeKey = isLongWait
+    ? 'studio.stage.videoLongWaitBadge'
+    : isImage
+      ? 'studio.stage.imageMonitorLive'
+      : 'studio.stage.videoMonitorLive'
+  const pipelineLabelKey = isImage
+    ? 'studio.stage.imagePipelineLabel'
+    : 'studio.stage.videoPipelineLabel'
+  const resolvedHint = isLongWait
+    ? t('studio.stage.videoLongWaitHint')
+    : hintText || t(isImage ? 'studio.stage.generationWaiting' : 'studio.stage.videoQueueExpect')
 
   return (
     <>
@@ -111,11 +162,11 @@ export function VideoWaitingMonitor({
           <img src={firstFrameUrl} alt="" draggable={false} />
         </div>
       ) : null}
-      <div className={`ofs-video-monitor${isLongWait ? ' is-warn' : ''}`}>
+      <div className={monitorClasses}>
         <div className="ofs-video-monitor-head">
           <span className={`ofs-video-live-badge${isLongWait ? ' is-warn' : ''}`}>
             <i className="ofs-video-live-dot" aria-hidden="true" />
-            {t(isLongWait ? 'studio.stage.videoLongWaitBadge' : 'studio.stage.videoMonitorLive')}
+            {t(liveBadgeKey)}
           </span>
           {elapsed > 0 ? (
             <span className="ofs-video-elapsed" aria-label={t('studio.stage.videoElapsed')}>
@@ -125,8 +176,8 @@ export function VideoWaitingMonitor({
           ) : null}
         </div>
 
-        <ol className="ofs-video-stepper" aria-label={t('studio.stage.videoPipelineLabel')}>
-          {STAGES.map((stage, idx) => {
+        <ol className="ofs-video-stepper" aria-label={t(pipelineLabelKey)}>
+          {stages.map((stage, idx) => {
             const state = idx < stageIndex ? 'done' : idx === stageIndex ? 'active' : 'pending'
             return (
               <li
@@ -144,7 +195,7 @@ export function VideoWaitingMonitor({
         </ol>
 
         {download ? (
-          <div className="ofs-video-dl-panel">
+          <div className={`ofs-video-dl-panel${stepProgressClassName ? ` ${stepProgressClassName}` : ''}`}>
             {hasDownloadPct ? (
               <div
                 className="ofs-video-bar-wrap"
@@ -182,7 +233,13 @@ export function VideoWaitingMonitor({
             ) : null}
           </div>
         ) : hasStepProgress ? (
-          <div className="ofs-video-bar-wrap" role="progressbar" aria-valuenow={stepPct} aria-valuemin={0} aria-valuemax={100}>
+          <div
+            className={`ofs-video-bar-wrap${stepProgressClassName ? ` ${stepProgressClassName}` : ''}`}
+            role="progressbar"
+            aria-valuenow={stepPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div className="ofs-video-bar-track">
               <span className="ofs-video-bar-fill" style={{ width: `${stepPct}%` }} />
             </div>
@@ -192,13 +249,13 @@ export function VideoWaitingMonitor({
 
         <div className="ofs-video-status-row">
           {isLongWait ? <Icon name="alert" size={13} /> : <span className="ofs-video-scan-bar" aria-hidden="true" />}
-          <span className="ofs-video-status-text">
-            {statusText || t('studio.stage.videoDraftPending')}
+          <span className="ofs-video-status-text" role={statusRole}>
+            {statusText || t(isImage ? 'studio.stage.generationWaiting' : 'studio.stage.videoDraftPending')}
           </span>
         </div>
 
-        <p className="ofs-video-expect">
-          {t(isLongWait ? 'studio.stage.videoLongWaitHint' : 'studio.stage.videoQueueExpect')}
+        <p className={`ofs-video-expect${hintClassName ? ` ${hintClassName}` : ''}`}>
+          {resolvedHint}
         </p>
 
         {(isLongWait && onOpenLogs) || canCancel ? (

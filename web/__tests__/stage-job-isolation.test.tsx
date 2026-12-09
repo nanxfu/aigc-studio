@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Stage } from '../studio/Stage.jsx'
@@ -261,5 +261,64 @@ describe('Stage pending job state isolation', () => {
     expect(container.querySelector('.ofs-generation-hint')).toHaveTextContent(
       'studio.stage.generationWaiting',
     )
+    expect(container.querySelectorAll('.ofs-video-step')).toHaveLength(5)
+  })
+
+  it('shows the 5-stage pipeline monitor over the blurred latent preview when running', () => {
+    const runningJob = createRunningRedrawJob()
+    const { container } = render(
+      <GenerationPreview
+        t={(k: string) => k}
+        job={runningJob}
+        sessionState="ready"
+        ratio={1}
+        onPreviewReady={vi.fn()}
+      />,
+    )
+
+    const monitor = container.querySelector('.ofs-video-monitor')
+    expect(monitor).not.toBeNull()
+    expect(monitor?.classList.contains('is-image-mode')).toBe(true)
+    expect(monitor?.classList.contains('is-over-preview')).toBe(false)
+    expect(container.querySelectorAll('.ofs-video-step')).toHaveLength(5)
+    expect(container.querySelector('.ofs-generation-steps')).not.toBeNull()
+
+    const previewImg = container.querySelector('.ofs-generation-image') as HTMLImageElement
+    expect(previewImg).not.toBeNull()
+    fireEvent.load(previewImg)
+
+    expect(container.querySelector('.ofs-video-monitor')?.classList.contains('is-over-preview')).toBe(true)
+    expect(container.querySelector('.ofs-generation')?.getAttribute('data-preview')).toBe('true')
+  })
+
+  it('renders download metrics in the image pipeline monitor while preparing model weights', () => {
+    const downloadingJob = {
+      ...createQueuedTextJob(),
+      stageCode: 'preparing-model',
+      progress: {
+        download: {
+          percent: 42,
+          speedBps: 52_428_800,
+          bytesDone: 2 * 1024 ** 3,
+          bytesTotal: 5 * 1024 ** 3,
+          etaSec: 60,
+          file: 'flux-dev.safetensors',
+        },
+      },
+    }
+    const { container } = render(
+      <GenerationPreview
+        t={(k: string) => k}
+        job={downloadingJob}
+        sessionState="ready"
+        ratio={16 / 9}
+        onPreviewReady={vi.fn()}
+      />,
+    )
+
+    expect(container.querySelector('.ofs-video-dl-panel')).not.toBeNull()
+    expect(container.querySelector('.ofs-video-dl-file')).toHaveTextContent('flux-dev.safetensors')
+    const steps = container.querySelectorAll('.ofs-video-step')
+    expect(steps[2].classList.contains('is-active')).toBe(true)
   })
 })

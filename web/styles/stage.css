@@ -645,24 +645,34 @@
   overflow: hidden;
 }
 
-/* Intermediate pixels stay inside the active task's paper. The caption always
-   sits on a solid theme surface, so changing preview colors cannot lower contrast. */
+/* Intermediate pixels stay inside the active task's darkroom frame.
+   The glass pipeline monitor floats above the blurred latent preview so
+   preparation stages, downloads, and sampling progress remain legible. */
 .ofs-generation {
-  --ofs-generation-foot: 104px;
+  --ofs-generation-foot: 0px;
   position: relative;
   width: min(calc(100cqw - 44px), calc(max(1px, 100cqh - 44px - var(--ofs-generation-foot)) * var(--ofs-frame-r, 1)));
+  min-width: min(320px, calc(100cqw - 44px));
   flex: 0 0 auto;
-  border-radius: 3px;
-  background: var(--ofs-card-solid);
+  border-radius: 6px;
+  background: #101216;
   box-shadow: 0 0 0 1px var(--ofs-print-edge), var(--ofs-print-shadow);
   isolation: isolate;
 }
 
 .ofs-frame--generation {
+  position: relative;
   width: 100%;
+  min-height: min(268px, calc(100cqh - 44px));
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   box-shadow: none;
   animation: none;
-  background: var(--ofs-sunken);
+  background: #101216;
+  border-radius: inherit;
+  container-type: inline-size;
 }
 
 .ofs-generation-surface {
@@ -671,21 +681,25 @@
   overflow: hidden;
   border-radius: inherit;
   contain: paint;
+  z-index: 0;
 }
 
 .ofs-generation-wait {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--ofs-sunken);
+  background:
+    radial-gradient(circle at 26% 24%, rgb(255 255 255 / 7%), transparent 54%),
+    radial-gradient(circle at 76% 78%, rgb(255 255 255 / 5%), transparent 52%),
+    #101216;
 }
 
 .ofs-generation-wait span {
   position: absolute;
   inset: 14% 38% 34% 5%;
   border-radius: 50%;
-  background: color-mix(in oklab, var(--ofs-ink) 13%, transparent);
-  filter: blur(30px);
+  background: rgb(255 255 255 / 6%);
+  filter: blur(34px);
   animation: ofs-generation-drift 9s ease-in-out infinite alternate;
 }
 
@@ -708,80 +722,45 @@
 
 .ofs-generation-image {
   position: absolute;
-  inset: -3%;
-  width: 106%;
-  height: 106%;
-  object-fit: fill;
-  filter: blur(var(--ofs-preview-blur, 8px));
+  inset: -4%;
+  width: 108%;
+  height: 108%;
+  object-fit: cover;
+  filter: blur(var(--ofs-preview-blur, 10px)) brightness(0.76) saturate(0.92);
   opacity: 0;
   transition: opacity 320ms var(--ofs-ease-out), filter 600ms var(--ofs-ease-out);
 }
 
 .ofs-generation-image[data-ready="true"] { opacity: 1; }
 
-.ofs-generation-caption {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 18px 20px;
-  background: var(--ofs-card-solid);
-  border-radius: 0 0 3px 3px;
-  color: var(--ofs-ink);
-}
-
-.ofs-generation-label {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.ofs-generation-hint {
-  margin: 0;
-  color: var(--ofs-ink-2);
-  font-size: 11.5px;
-  line-height: 1.5;
-}
-
-.ofs-generation-steps {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  color: var(--ofs-ink-2);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ofs-generation-steps progress {
-  appearance: none;
-  flex: 1;
-  min-width: 0;
-  height: 3px;
-  border: 0;
-  border-radius: var(--ofs-r-pill);
-  overflow: hidden;
-  background: var(--ofs-hairline);
-  accent-color: var(--ofs-ink);
-}
-
-.ofs-generation-steps progress::-webkit-progress-bar { background: var(--ofs-hairline); }
-.ofs-generation-steps progress::-webkit-progress-value { background: var(--ofs-ink); }
-.ofs-generation-steps progress::-moz-progress-bar { background: var(--ofs-ink); }
-
 .ofs-generation[data-playing="false"] *,
 .ofs-generation[data-preview="true"] .ofs-generation-wait span { animation-play-state: paused; }
 
-@media (max-width: 720px) {
-  .ofs-generation { --ofs-generation-foot: 82px; }
-  .ofs-generation-caption { padding: 10px 12px; gap: 4px; }
-  .ofs-generation-label { font-size: 12px; }
+.ofs-video-monitor.is-over-preview {
+  background: rgb(14 16 20 / 48%);
+  border-color: rgb(255 255 255 / 15%);
+  backdrop-filter: blur(10px);
+}
+
+@container (max-width: 400px) {
+  .ofs-video-monitor.is-image-mode {
+    width: 100%;
+    padding: 14px 12px;
+    gap: 11px;
+  }
+
+  .ofs-video-monitor.is-image-mode .ofs-video-step-label {
+    font-size: 10px;
+  }
+
+  .ofs-video-monitor.is-image-mode .ofs-video-dl-metrics {
+    gap: 4px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ofs-generation-wait span { animation: none; }
-  .ofs-generation-image { transition: none; filter: blur(5px); }
+  .ofs-generation-image { transition: none; filter: blur(6px) brightness(0.76); }
 }
 
 @keyframes ofs-frame-in {

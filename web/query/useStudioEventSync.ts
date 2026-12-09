@@ -51,8 +51,27 @@ function patchJobRecord(job: Record<string, any>, payload: JobEventPayload & Rec
     prevProgress.steps = payload.totalSteps
     progressTouched = true
   }
+  if (payload.download !== undefined) {
+    if (payload.download && typeof payload.download === 'object') {
+      prevProgress.download = payload.download
+      progressTouched = true
+    } else if ('download' in prevProgress) {
+      delete prevProgress.download
+      progressTouched = true
+    }
+  }
   if (progressTouched) {
     next.progress = prevProgress
+  }
+
+  if (payload.modelPreparation !== undefined) {
+    const prevPrepPhase = typeof job.modelPreparation?.phase === 'string' ? job.modelPreparation.phase : ''
+    const nextPrepPhase =
+      payload.modelPreparation && typeof payload.modelPreparation.phase === 'string'
+        ? payload.modelPreparation.phase
+        : ''
+    if (prevPrepPhase !== nextPrepPhase) stageChanged = true
+    next.modelPreparation = payload.modelPreparation
   }
 
   if (payload.preview !== undefined) {
