@@ -493,6 +493,51 @@ async function scenarioUnreachable() {
   })
 }
 
+async function scenarioStaleErrorsDoNotResurface() {
+  console.log('\n── D3 陈旧失败记录（Salad / private-worker error）：启动静默清理，不翻旧账')
+  await withWorkspace(async (workspace) => {
+    const ctx = makeCtx(workspace)
+    const endpoint = await closedEndpoint()
+    // 1) private-worker 历史 error 记录：重启不可达时清理记录、保持 absent
+    await writeSessionRecord(ctx, {
+      version: SESSION_RECORD_VERSION,
+      provider: 'private-worker',
+      endpointUrl: endpoint,
+      token: TOKEN,
+      handle: { kind: 'worker', workerId: WORKER_ID, protocolVersion: PROTOCOL_VERSION },
+      presetId: PRESET,
+      startedAt: new Date().toISOString(),
+      state: 'error',
+    })
+    const pwSession = makeSession({ workspace, endpoint })
+    await pwSession.restore()
+    const pwSnap = pwSession.snapshot()
+    check('private-worker 历史 error 不再弹出错误态', pwSnap.state === 'absent' && !pwSnap.error, `${pwSnap.state}/${pwSnap.error?.code}`)
+    check('private-worker 历史 error 记录已清理', !existsSync(sessionRecordPath(ctx)))
+    pwSession.dispose()
+    await pwSession.disposeCleanup
+
+    // 2) salad 历史 error 记录：重启静默清理，不触发 fail()、不劫持当前 provider
+    await writeSessionRecord(ctx, {
+      version: SESSION_RECORD_VERSION,
+      provider: 'salad',
+      endpointUrl: endpoint,
+      token: TOKEN,
+      handle: { kind: 'worker', workerId: 'aigc-studio-stale-001', owned: true },
+      presetId: PRESET,
+      startedAt: new Date().toISOString(),
+      state: 'error',
+    })
+    const saladSession = makeSession({ workspace, endpoint })
+    await saladSession.restore()
+    const saladSnap = saladSession.snapshot()
+    check('salad 历史 error 不再弹出错误态', saladSnap.state === 'absent' && !saladSnap.error, `${saladSnap.state}/${saladSnap.error?.code}`)
+    check('salad 历史 error 记录已清理', !existsSync(sessionRecordPath(ctx)))
+    saladSession.dispose()
+    await saladSession.disposeCleanup
+  })
+}
+
 // ---- E. 协议不匹配 --------------------------------------------------------
 
 async function scenarioProtocolMismatch() {
@@ -550,6 +595,7 @@ async function main() {
     scenarioHeartbeatLoss,
     scenarioRestore,
     scenarioUnreachable,
+    scenarioStaleErrorsDoNotResurface,
     scenarioProtocolMismatch,
     scenarioSecurity,
   ]) {

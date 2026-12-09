@@ -13,7 +13,7 @@ import { fetchHealth, isTrustedEndpoint } from '../remote.js'
 import { fetchWorkerHealth, workerCompatibilityErrorOf } from '../providers/worker-connection.js'
 import { isKernelEnded, isKernelQueued } from './health.js'
 import { applyHealthDetails, applyHealthState } from './health-monitor.js'
-import { readPendingCleanup } from './pending-cleanup.js'
+import { PENDING_CLEANUP_VERSION, readPendingCleanup, writePendingCleanup } from './pending-cleanup.js'
 import { readSessionRecord, sessionRecordPath } from './persistence.js'
 import { ACTIVE_STATES, emptySession, isoNow } from './state.js'
 
@@ -164,16 +164,49 @@ export async function runRestore(mgr) {
     return null
   }
 
-  // 记录属于另一个来源时，后续轮询必须换成记录自己的实现（Colab / Worker 都不是 Kaggle）。
+  // 记录属于另一个来源时，仅在真正接管或进入该来源错误态时切换，避免清理陈旧记录时污染当前来源。
   const recordProvider = mgr.providerFor(record)
-  if (mgr.provider.id !== recordProvider.id) {
-    mgr.log.info(`restore_provider ${mgr.provider.id} -> ${recordProvider.id}`)
-    mgr.provider = recordProvider
+  const adoptProvider = () => {
+    if (mgr.provider.id !== recordProvider.id) {
+      mgr.log.info(`restore_provider ${mgr.provider.id} -> ${recordProvider.id}`)
+      mgr.provider = recordProvider
+    }
+  }
+
+  /** 清理失效的 Salad 容器记录：尽力删除远端容器组，失败则转交 pending-cleanup，并清掉 session.json。 */
+  const cleanupStaleSalad = async (reason) => {
+    const groupName = record.handle?.groupName ?? record.handle?.workerId ?? null
+    const teardownResult = await Promise.resolve(recordProvider.teardown?.(null, record.handle ?? {}))
+      .catch((error) => {
+        mgr.log.debug('恢复时清理 Salad 容器组失败', logText(error?.message ?? error, 200))
+        return { ok: false }
+      })
+    if (mgr.stoppedByUser || mgr.isStale(epoch)) return mgr.snapshot()
+    const released = Boolean(teardownResult?.ok ?? teardownResult)
+    if (!released && groupName) {
+      await writePendingCleanup(mgr.ctx, {
+        version: PENDING_CLEANUP_VERSION,
+        provider: 'salad',
+        savedAt: isoNow(),
+        groupName,
+        attempts: 0,
+      }).catch(() => null)
+    }
+    await mgr.clearPersistedSession()
+    mgr.log.info(
+      `salad_restore_cleanup reason=${reason} group=${groupName ?? 'none'} released=${released}`,
+    )
+    return null
   }
 
   // Worker 型（长驻服务）：地址固定，先 /health 确认；不可达时保留记录并给出可读错误，
   // 让用户在 Worker 恢复后点「连接」继续用同一份配置（共享 Worker 不能被误判成会话已死）。
+  // 但 Salad 属于宿主按秒拉起的云端容器，且历史 error 记录只为兜底清理，绝不能在每次重启时反复弹窗报错。
   if (isWorkerProvider(record.provider)) {
+    const isSalad = record.provider === 'salad'
+    if (isSalad && record.state === 'error') {
+      return cleanupStaleSalad('stale_error')
+    }
     let health = null
     try {
       health = await fetchWorkerHealth({
@@ -186,23 +219,37 @@ export async function runRestore(mgr) {
       mgr.log.debug('恢复时私有 Worker 不可达', logText(error?.message ?? error, 200))
       if (mgr.stoppedByUser || mgr.isStale(epoch)) return mgr.snapshot()
       const code = error?.code === 'worker_unauthorized' ? 'worker_unauthorized' : 'worker_unreachable'
-      const salad = record.provider === 'salad'
+      if (isSalad) {
+        return cleanupStaleSalad(code)
+      }
+      if (record.state === 'error') {
+        mgr.log.info(`worker_stale_error_cleanup endpoint=${record.endpointUrl} code=${code}`)
+        await mgr.clearPersistedSession()
+        return null
+      }
       const message = code === 'worker_unauthorized'
-        ? (salad
-          ? '已保存的 Salad Worker 鉴权失败：容器已创建但 Token 不匹配，请停止后重新连接'
-          : '已保存的私有 Worker 鉴权失败：请在设置里重新填写 Token 后点「连接」重试')
-        : (salad
-          ? '已保存的 Salad 容器当前不可达：下次启动会继续尝试删除残留容器组，请点「连接」重新创建'
-          : '已保存的私有 Worker 当前不可达：请检查地址、容器、防火墙或 SSH 隧道后点「连接」重试')
+        ? '已保存的私有 Worker 鉴权失败：请在设置里重新填写 Token 后点「连接」重试'
+        : '已保存的私有 Worker 当前不可达：请检查地址、容器、防火墙或 SSH 隧道后点「连接」重试'
       mgr.log.warn(`worker_restore_unreachable endpoint=${record.endpointUrl} workerId=${record.handle?.workerId ?? 'none'}`)
+      adoptProvider()
       return mgr.fail(code, message)
     }
     if (mgr.stoppedByUser || mgr.isStale(epoch)) return mgr.snapshot()
     const protocolProblem = workerCompatibilityErrorOf(health)
     if (protocolProblem) {
+      if (isSalad) {
+        return cleanupStaleSalad(protocolProblem.code)
+      }
+      if (record.state === 'error') {
+        mgr.log.info(`worker_stale_error_cleanup endpoint=${record.endpointUrl} code=${protocolProblem.code}`)
+        await mgr.clearPersistedSession()
+        return null
+      }
       mgr.log.warn(`worker_restore_protocol endpoint=${record.endpointUrl} error=${protocolProblem.code}`)
+      adoptProvider()
       return mgr.fail(protocolProblem.code, protocolProblem.message)
     }
+    adoptProvider()
     applyRecord(mgr, record, record.endpointUrl)
     mgr.handle = {
       kind: 'worker',
@@ -223,6 +270,8 @@ export async function runRestore(mgr) {
     mgr.persistSession({ force: true })
     return mgr.snapshot()
   }
+
+  adoptProvider()
 
   // Colab 记录：按 assignment 重新接管（不重新申请实例），拿不到就释放并清记录。
   if (record.provider === 'colab') {
