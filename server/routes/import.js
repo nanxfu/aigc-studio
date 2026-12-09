@@ -118,6 +118,11 @@ export function createImportRoutes({ ctx, log }) {
           )
         }
 
+        // 隐藏参考帧（purpose: 'frame_ref'）：尾帧续写自动抽取的素材。落盘形状与普通导入
+        // 完全一致，仍可被 /api/file、参考图槽与 I2V references 正常读取；区别只在 meta
+        // 上的 hidden 标记——历史 / 版本树扫描会整条跳过它，作品栏与画廊不会再凭空多出一张图。
+        // 用户主动「截取首帧 / 尾帧」不带该标记，仍按普通导入作品入库。
+        const hidden = body.purpose === 'frame_ref'
         const name = cleanName(body.name)
         // 生成元数据只存在 PNG tEXt 里；JPEG 没有等价容器，consistent 地按「无元数据」处理。
         const generation = header.format === 'png' ? readGenerationMeta(buffer) : null
@@ -157,13 +162,15 @@ export function createImportRoutes({ ctx, log }) {
           source: 'import',
           imported: true,
           generation,
+          ...(hidden ? { hidden: true, purpose: 'frame_ref' } : {}),
         }
         await writeFileAtomic(join(absoluteDir, 'meta.json'), JSON.stringify(meta, null, 2), {
           encoding: 'utf8',
         })
 
         // 直接复用历史扫描的归一逻辑，保证响应里的 item 与 /history 条目逐字段同形。
-        const item = await readHistoryItem(ctx, outputRoot(ctx), dirName)
+        // 隐藏帧正常扫描不会产出条目，回执读取显式放行；hidden 字段仍如实透传。
+        const item = await readHistoryItem(ctx, outputRoot(ctx), dirName, null, { includeHidden: true })
         if (!item) {
           log.warn(`import_readback_failed dir=${dirName}（图片已落盘但历史条目归一失败）`)
           return sendError(res, 500, 'internal_error', '导入已落盘但读取失败，请刷新历史')

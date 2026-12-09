@@ -1048,15 +1048,21 @@ SVG / JSON 通道没有像素尺寸，`width` / `height` 为 `null`；文件不�
 
 把用户选择的本地图片（PNG / JPEG）落盘为「导入作品」（阶段十五 Phase A）。
 
-- **请求体**：`{ "data": "data:image/png;base64,…", "name": "photo.png" }`
+- **请求体**：`{ "data": "data:image/png;base64,…", "name": "photo.png", "purpose"?: "frame_ref" }`
   - `data`：dataURL 或裸 base64；解码后不超过 `IMPORT.maxBytes`（8 MiB）。
   - `name`：仅用于展示，清理控制字符后截断到 `IMPORT.maxNameChars`（120 字符），不参与落盘路径。
+  - `purpose`：可选。`frame_ref` 表示「隐藏参考帧」——用于「从尾帧续写」自动抽取的尾帧这类**推理素材**：
+    文件照常落盘、可被 `/api/file`、参考图槽与 I2V `references` 读取，但 `meta.json` 追加 `hidden: true` 与
+    `purpose: "frame_ref"`，历史扫描（`/history`、`/history/tree`、Agent 的 `imagen_history`、SQLite 旧工作区迁移）
+    整条跳过它，作品栏 / 胶片条 / 画廊不会凭空多出一张图。其它取值按普通导入处理；用户主动「截取首帧 / 尾帧」不带该字段，
+    仍按普通导入作品入库。
 - **校验**：PNG / JPEG 魔数、解析宽高、宽高均不小于 `IMPORT.minEdge`（128 像素）；按原长边落盘，不缩放（上限 `IMPORT.maxEdge` 只用于提示）。
 - **落盘**：`outputs/<YYYYMMDD-HHmmss>-import-<6 位随机>/`，文件名为 `01.png` / `01.jpg`，`meta.json` 与生成产物同构并追加 `source: "import"`、`imported: true`；若 PNG 内含本插件写入的 tEXt 生成元数据（keyword `our-imagen`），解析后写入 `generation` 并用它覆盖 `params`（胶片条点该图可回填原生成参数）。
-- **响应**：`{ "ok": true, "entry": { "image": { "file", "path", "url", "width", "height", "absolute" }, "item": <与 /history 条目同形>, "generation": object|null } }`
-  （`generation` 只在 PNG 内嵌本插件生成元数据时非空；客户端据此提示「已识别生成参数」）
+- **响应**：`{ "ok": true, "entry": { "image": { "file", "path", "url", "width", "height", "absolute" }, "item": <与 /history 条目同形，含 hidden>, "generation": object|null } }`
+  （`generation` 只在 PNG 内嵌本插件生成元数据时非空；客户端据此提示「已识别生成参数」。隐藏参考帧的回执 `item.hidden === true`，
+  客户端据此知道它不会出现在历史里，也就不必重拉作品栏）
 - **错误**：`400 invalid_body`（字段缺失 / 非法 JSON）、`400 invalid_request`（超体积、不是 PNG/JPEG、尺寸过小）。
-- 导入作品与生成作品一样出现在 `/history` 与 `/history/tree`（`item.source === "import"`，独立根 `v1`），画廊与胶片条显示「导入」角标，不计入 AI 生成数量。
+- 导入作品与生成作品一样出现在 `/history` 与 `/history/tree`（`item.source === "import"`，独立根 `v1`），画廊与胶片条显示「导入」角标，不计入 AI 生成数量。`purpose: "frame_ref"` 的隐藏参考帧例外，见上。
 
 #### `POST /api/mesh3d/preview`
 
@@ -2880,3 +2886,11 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 3. **草稿退路**：保留的空白草稿卡提供逐份“放弃”入口；草稿另写一份 localStorage 快照，应用重启后仍可接着写，超过 30 天自动丢弃。放弃草稿只移除槽位，不改动当前画布。
 4. **作品集合**：Host 在 `library.json` 中持久化 `collections`（`id / name / paths / createdAt / updatedAt`），通过 `POST /api/library/collections` 支持创建、重命名、删除、批量加入与移出；删除作品时同步摘除集合内的失效路径。集合是路径引用，删除集合不删除作品。
 5. **集合筛选与批量导出**：作品库按集合筛选，批量选择托盘提供“加入集合 / 移出集合”；“导出清单”生成 `aigc-studio.collection.v1` JSON（相对路径、提示词、模型、宽高、种子与生成参数），不写本机绝对路径；`POST /api/library/export` 把所选图片与同目录 `meta.json` 打包下载。复制绝对路径仍作为并行入口保留。
+
+### 5.34 镜头接力条与「从尾帧续写」（2026-12-09）
+
+1. **续写上下文不丢**：视频舞台点「从尾帧续写」后，先锁定首帧再切入草稿，舞台不再退回灵感墙——只要视频草稿已锁入首帧，取景框就展示锁帧舞台：顶部上下文条（续写时「续写第 N 段 · 首帧取自 #N-1 尾帧」，普通转视频时「图生视频草稿 · 首帧已锁定」）、首帧大图（有尾帧时并排角标）、下一步引导与「回到 #N 预览」入口。
+2. **尾帧不进作品栏**：续写自动抽取的尾帧以隐藏参考帧落盘（`POST /api/import` 带 `purpose: "frame_ref"`，`meta.hidden = true`），可被首帧槽与 I2V `references` 正常读取，但 `/history`、`/history/tree`、胶片条与画廊整条跳过，客户端也不再因它重拉作品栏。用户主动「取首帧 / 取尾帧」不带该标记，仍按独立作品入库。
+3. **接力条跨态持久**：`ShotStrip` 在原视频预览态与续写草稿态都保持可见；续写后末尾追加高亮的「第 N 段 · 草稿中」虚拟卡片（用锁定尾帧做缩略图），切回原视频后仍在，点卡片一键回到续写草稿（左栏已填动作词保持）。提交生成后草稿卡转「生成中」，成片落定即替换为正式分镜卡。
+4. **自解释的 0 / 1 / 2+ 态**：0 段用一句话说明这条带子能把多段镜头接成一条；1 段在右侧给虚线槽位「+ 第 2 段（从尾帧续写）」并提示满 2 段解锁连播 / 拼接，同时隐藏无意义的禁用调序箭头；2+ 段高亮连续预览与无损拼接导出。
+5. **收编有据**：只有真正由当前草稿尾帧派生的新视频才会被收进接力条并收起草稿卡；编辑草稿期间点看无关旧视频不会误吞草稿。

@@ -316,4 +316,70 @@ await test('12. replaceBlankDraftState 与 archiveBlankDraftList 保持同身份
   assert.equal(sanitizePersistedForm(null), null)
 })
 
+await test('13. restoreOriginalTransition 与 clearWorkDraftTransition 保留来源视频原有的首帧 / 尾帧图', () => {
+  const firstFrame = {
+    path: 'outputs/20261209/first-frame.png',
+    url: '/api/file?path=outputs%2F20261209%2Ffirst-frame.png',
+    width: 832,
+    height: 480,
+    name: 'first-frame.png',
+  }
+  const origin = {
+    path: 'outputs/20261209/video.mp4',
+    patch: {
+      prompt: 'camera slowly pushes in',
+      negative: '',
+      presetId: 'wan-2.2-i2v',
+      mediaType: 'video',
+      duration: 5,
+      resolution: '480p',
+      ratio: '16:9',
+      seed: '42',
+      references: [firstFrame],
+    },
+  }
+  const origForm = makeForm({
+    prompt: 'camera slowly pushes in',
+    presetId: 'wan-2.2-i2v',
+    mediaType: 'video',
+    duration: 5,
+    resolution: '480p',
+    ratio: '16:9',
+    seed: '42',
+    references: [firstFrame],
+  })
+  const editedForm = makeForm({
+    ...origForm,
+    prompt: 'camera pans left fast',
+    duration: 8,
+    references: [firstFrame],
+  })
+  const state = makeState({
+    form: editedForm,
+    cleanBaseline: formSnapshotOf(origForm),
+    origin,
+    workFormDrafts: { 'outputs/20261209/video.mp4': { form: editedForm } },
+  })
+
+  const restored = restoreOriginalTransition(state)
+  assert.equal(restored.source, origin)
+  assert.equal(restored.state.form.prompt, 'camera slowly pushes in')
+  assert.equal(restored.state.form.duration, 5)
+  assert.deepEqual(
+    restored.state.form.references.map((item) => item.path),
+    ['outputs/20261209/first-frame.png'],
+  )
+  assert.equal(restored.state.workFormDrafts['outputs/20261209/video.mp4'], undefined)
+  assert.equal(restored.state.cleanBaseline, formSnapshotOf(restored.state.form))
+
+  const cleared = clearWorkDraftTransition(state, 'outputs/20261209/video.mp4')
+  assert.equal(cleared.cleared, true)
+  assert.equal(cleared.state.form.prompt, 'camera slowly pushes in')
+  assert.deepEqual(
+    cleared.state.form.references.map((item) => item.path),
+    ['outputs/20261209/first-frame.png'],
+  )
+  assert.equal(cleared.state.cleanBaseline, formSnapshotOf(cleared.state.form))
+})
+
 console.log(`\n全部通过（${passed} 项）`)

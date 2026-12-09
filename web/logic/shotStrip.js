@@ -79,6 +79,69 @@ export function totalShotDuration(list) {
 }
 
 /**
+ * 接力条所处阶段，决定界面给哪一种自解释：
+ *  - `empty`：还没有分镜，提示这条带子能做什么；
+ *  - `single`：只有 1 段，显示「+ 第 2 段」虚线槽位并提示满 2 段解锁连播 / 拼接；
+ *  - `multi`：≥2 段，连播与拼接可用。
+ */
+export function shotStripPhaseOf(list) {
+  const count = Array.isArray(list) ? list.length : 0
+  if (count === 0) return 'empty'
+  return count >= 2 ? 'multi' : 'single'
+}
+
+/** 下一段的段号：已排 n 段时下一段是 n+1。 */
+export function nextShotNumber(list) {
+  return (Array.isArray(list) ? list.length : 0) + 1
+}
+
+/**
+ * 接力条末尾的「草稿中」虚拟卡片：用锁定的尾帧做缩略图。
+ * 段号非法或缺缩略图时返回 null，界面按「没有草稿」处理。
+ */
+export function draftShotOf({ index, url = '', status = 'draft' } = {}) {
+  const number = Math.round(Number(index))
+  if (!Number.isFinite(number) || number < 1 || typeof url !== 'string' || !url) return null
+  return { index: number, url, status: status === 'generating' ? 'generating' : 'draft' }
+}
+
+/**
+ * 续写上下文：只有「接力条已有一段以上、且当前首帧正是草稿卡锁定的那张尾帧」时才成立。
+ *
+ * 用草稿卡（只在抽尾帧续写时写入）而不是「首帧槽非空」判断，避免把普通「转视频」
+ * 误标成「续写第 N 段」；切回原视频预览后草稿卡仍保留，续写上下文也就不会断片。
+ * 返回 null 即无续写上下文，按「图生视频草稿」处理。
+ */
+export function continuationOf({ references, draft } = {}) {
+  const first = Array.isArray(references) ? references[0] : null
+  if (!first || !first.path) return null
+  if (!draft || !draft.framePath) return null
+  const number = Math.round(Number(draft.number))
+  if (!Number.isFinite(number) || number < 2) return null
+  if (first.path !== draft.framePath) return null
+  return { number, fromShot: number - 1 }
+}
+
+/**
+ * 判断视频条目是否由指定参考帧（如续写草稿锁定的尾帧）派生。
+ * 避免编辑续写草稿期间点看作品栏里其他无关旧视频时，把旧视频误收进接力条并清掉草稿。
+ */
+export function isDerivedFromFrame(entry, framePath) {
+  const target = typeof framePath === 'string' ? framePath.trim() : ''
+  if (!target || !entry || typeof entry !== 'object') return false
+  const item = entry.item && typeof entry.item === 'object' ? entry.item : null
+  if (!item) return false
+  if (typeof item.sourceImage === 'string' && item.sourceImage.trim() === target) return true
+  const params = item.params && typeof item.params === 'object' ? item.params : null
+  const refs = Array.isArray(params?.references) ? params.references : []
+  for (const ref of refs) {
+    const refPath = typeof ref === 'string' ? ref.trim() : (typeof ref?.path === 'string' ? ref.path.trim() : '')
+    if (refPath === target) return true
+  }
+  return false
+}
+
+/**
  * 从作品库中收集同一版本的视频分镜建议（按创建时间升序），
  * 排除已拼接导出的 `concat` 汇总产物，只收集单段镜头。
  */

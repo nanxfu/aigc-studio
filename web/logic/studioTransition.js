@@ -7,7 +7,7 @@
  * 并返回 `{ state, ... }`，由 hook 层 `commitFormState()` 一次性同步 state 与 ref。
  */
 
-import { controlFeatureEnabled } from './control.js'
+import { controlFeatureEnabled, controlStateOf } from './control.js'
 import {
   draftIdentityOf,
   formDraftChangesOf,
@@ -22,6 +22,7 @@ import {
   parkDraftOf,
 } from './form.js'
 import { applyNegativePatch } from './prompt.js'
+import { referenceListOf } from './reference.js'
 
 /** 总闸关闭时净化一份持久化表单：控制槽清空，且不再算作草稿内容。 */
 export function sanitizePersistedForm(value) {
@@ -316,6 +317,22 @@ export function clearDraftTransition(state) {
   }
 }
 
+/**
+ * 组装「还原来源作品」补丁：保留作品原本的参考图 / 视频首尾帧与控制图，
+ * 仅在来源作品本身没有记录时回落到空槽，避免把原图自带的首帧图一并清空。
+ */
+function restoredPatchOf(source) {
+  const patch = originalPatchOf(source)
+  if (!patch) return null
+  const references = Object.prototype.hasOwnProperty.call(patch, 'references')
+    ? referenceListOf(patch.references)
+    : []
+  const control = controlFeatureEnabled() && Object.prototype.hasOwnProperty.call(patch, 'control')
+    ? controlStateOf(patch.control)
+    : null
+  return { ...patch, references, control }
+}
+
 /** 按路径清空某张作品的左栏表单草稿；若当前正编辑该作品且有改动，同步还原到原始参数。 */
 export function clearWorkDraftTransition(state, path) {
   const key = typeof path === 'string' ? path.trim() : ''
@@ -329,9 +346,9 @@ export function clearWorkDraftTransition(state, path) {
   }
   const currentOrigin = nextState.origin
   if (currentOrigin && currentOrigin.path === key && isFormDirty(nextState.form, nextState.cleanBaseline)) {
-    const patch = originalPatchOf(currentOrigin)
+    const patch = restoredPatchOf(currentOrigin)
     if (patch) {
-      const nextForm = applyNegativePatch(nextState.form, { ...patch, references: [] })
+      const nextForm = applyNegativePatch(nextState.form, patch)
       nextState = {
         ...nextState,
         form: nextForm,
@@ -343,12 +360,12 @@ export function clearWorkDraftTransition(state, path) {
   return { state: nextState, cleared: hadStored }
 }
 
-/** 还原原图：恢复来源作品原始参数、清空参考槽与该作品草稿，回到干净基准。 */
+/** 还原原图：恢复来源作品原始参数（含原本参考图 / 视频首尾帧）并清空该作品草稿，回到干净基准。 */
 export function restoreOriginalTransition(state) {
   const source = state.origin
-  const patch = originalPatchOf(source)
+  const patch = restoredPatchOf(source)
   if (!patch) return { state, source: null }
-  const nextForm = applyNegativePatch(state.form, { ...patch, references: [] })
+  const nextForm = applyNegativePatch(state.form, patch)
   const nextBaseline = formSnapshotOf(nextForm)
   let nextWorkDrafts = state.workFormDrafts
   if (source && source.path && nextWorkDrafts[source.path]) {

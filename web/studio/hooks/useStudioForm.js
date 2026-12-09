@@ -839,6 +839,20 @@ export function useStudioForm({
     if (state.origin && state.origin.path && removed.has(state.origin.path)) {
       patch.origin = null
       changed = true
+    } else if (
+      state.origin
+      && state.origin.patch
+      && Array.isArray(state.origin.patch.references)
+      && state.origin.patch.references.length > 0
+    ) {
+      const keptOriginRefs = referencePurgeOf(state.origin.patch.references, [...removed])
+      if (keptOriginRefs.length !== state.origin.patch.references.length) {
+        patch.origin = {
+          ...state.origin,
+          patch: { ...state.origin.patch, references: keptOriginRefs },
+        }
+        changed = true
+      }
     }
     let draftsDirty = false
     const nextDrafts = {}

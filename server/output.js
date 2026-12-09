@@ -869,7 +869,7 @@ export async function saveJobOutput(ctx, job, results) {
  * 导出给 `lib/routes/import.js` 复用：导入路由落盘后要返回与 /history 完全同形的条目，
  * 不能维护第二套字段拼装（否则 source / url / absolute 之类容易漂移）。
  */
-export async function readHistoryItem(ctx, root, name, memo = null) {
+export async function readHistoryItem(ctx, root, name, memo = null, options = {}) {
   const absoluteDir = join(root, name)
   let meta
   try {
@@ -877,6 +877,9 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
   } catch {
     return null
   }
+  // 尾帧续写的参考帧只是推理素材，不是作品：默认从历史 / 版本树扫描里整条跳过。
+  // 导入路由读取回执时显式传 includeHidden，才能拿到与 /history 同形的条目。
+  if (meta?.hidden === true && options.includeHidden !== true) return null
   const resolvedDir = resolve(absoluteDir)
   const rawImages = Array.isArray(meta?.images) ? meta.images : []
   const isMultiImage = rawImages.length > 1
@@ -1063,6 +1066,9 @@ export async function readHistoryItem(ctx, root, name, memo = null) {
     workshopParams: resolvedWorkshopParams,
     channels,
     workshopPerception,
+    // 隐藏参考帧（尾帧续写自动抽取的素材）：恒为布尔；/history 扫描已整条排除，
+    // 只有导入回执会带出 true，客户端据此把条目当作参考素材而不是作品。
+    hidden: meta.hidden === true,
   }
 }
 

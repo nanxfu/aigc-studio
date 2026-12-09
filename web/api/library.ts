@@ -107,10 +107,20 @@ export function saveChatHistory(messages: unknown[]) {
   })
 }
 
-export function importImageFile({ data, name }: { data?: string; name?: string } = {}) {
+export function importImageFile({
+  data,
+  name,
+  purpose,
+}: {
+  data?: string
+  name?: string
+  /** `frame_ref`：隐藏参考帧（尾帧续写素材），不进历史 / 胶片条 / 画廊。 */
+  purpose?: 'frame_ref'
+} = {}) {
   const body: Record<string, unknown> = { data: typeof data === 'string' ? data : '' }
   const label = typeof name === 'string' ? name.trim() : ''
   if (label) body.name = label
+  if (purpose === 'frame_ref') body.purpose = purpose
   return request(routePath('importFile'), { method: 'POST', body: JSON.stringify(body) })
 }
 

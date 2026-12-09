@@ -143,6 +143,7 @@ const clientGroup = [
   'image-tool.mjs',
   'outpaint.mjs',
   'lineage.mjs',
+  'check-shot-studio.mjs',
   'logs-diagnostics.mjs',
   'stats-logic.mjs',
 ]

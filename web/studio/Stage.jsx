@@ -17,6 +17,8 @@ import { isJobCancelling } from '../logic/jobs.js'
 import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '../logic/video.js'
 import {
   addShotToStrip,
+  continuationOf,
+  isDerivedFromFrame,
   removeShotFromStrip,
   reorderShots,
   totalShotDuration,
@@ -55,6 +57,7 @@ import { evaluateOutputPrompt, fetchOutputAttribution } from '../api/resources.j
 import { useAttributionStore } from './editor/attributionStore.ts'
 import { AttributionOverlay } from './stage/AttributionOverlay.jsx'
 import { ShotStrip } from './stage/ShotStrip.jsx'
+import { VideoDraftStage } from './stage/VideoDraftStage.jsx'
 import { VideoWaitingMonitor } from './stage/VideoWaitingMonitor.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
 
@@ -215,6 +218,9 @@ export function Stage(props) {
   const [concatBusy, setConcatBusy] = React.useState(false)
   const [colorizeBusy, setColorizeBusy] = React.useState(false)
   const [shotStrip, setShotStrip] = React.useState([])
+  // 接力条在「原视频预览 ↔ 续写草稿」之间来回切换时要保持可见：草稿卡片的段号与缩略图
+  // 记在这里，而不是从当前表单推导（切回原视频后表单已回填原视频参数）。
+  const [stripDraft, setStripDraft] = React.useState(null)
   const [sequentialPlaying, setSequentialPlaying] = React.useState(false)
   const aliveRef = React.useRef(true)
   React.useEffect(() => () => {
@@ -484,7 +490,9 @@ export function Stage(props) {
     if (!actions || typeof actions.extendVideoFrame !== 'function') return
     setExtendBusy(true)
     try {
-      setShotStrip((prev) => addShotToStrip(prev, selected))
+      // 先锁定来源分镜：进入草稿后当前 image 会切走，接力条按加入后的段数排「第 N 段」。
+      const nextStrip = addShotToStrip(shotStrip, selected)
+      setShotStrip(nextStrip)
       const duration = Number.isFinite(Number(node.duration))
         ? Number(node.duration)
         : (Number(image.duration) || 0)
@@ -501,11 +509,21 @@ export function Stage(props) {
       context.drawImage(node, 0, 0, size.width, size.height)
       const dataUrl = canvas.toDataURL('image/png')
       if (!aliveRef.current) return
-      await actions.extendVideoFrame({
+      const entry = await actions.extendVideoFrame({
         dataUrl,
         phase: 'last',
+        purpose: 'frame_ref',
         name: frameNameOf(image.file || image.path || '', 'last', { zh: getLanguage() === 'zh' }),
       })
+      // 草稿卡只保留在接力条里：切回原视频时仍在，点击可一键回到续写草稿。
+      if (aliveRef.current && entry && entry.image && entry.image.url) {
+        setStripDraft({
+          number: nextStrip.length + 1,
+          url: entry.image.url,
+          framePath: entry.image.path || '',
+          status: 'draft',
+        })
+      }
     } finally {
       if (aliveRef.current) setExtendBusy(false)
     }
@@ -528,6 +546,35 @@ export function Stage(props) {
     }
   }
 
+  /** 接力条里的分镜卡点击：回到该段视频的预览态。 */
+  function openShotPreview(shot) {
+    if (!shot?.entry || !actions || typeof actions.previewWork !== 'function') return
+    actions.previewWork(shot.entry)
+  }
+
+  /** 草稿卡 / 「回到上一段」：优先回接力条最后一段，其次回到当前锁帧的来源视频。 */
+  function backToPreviousShot() {
+    const last = shotStrip[shotStrip.length - 1]
+    if (last) {
+      openShotPreview(last)
+      return
+    }
+    if (actions && typeof actions.previewWork === 'function' && library?.selected) {
+      actions.previewWork(library.selected)
+    }
+  }
+
+  /** 点击接力条末尾的「草稿中」卡片：一键切回续写草稿，左栏已填动作词保持不动。 */
+  function openDraftFromStrip() {
+    if (!actions || typeof actions.focusNewDraft !== 'function') return
+    actions.focusNewDraft()
+  }
+
+  /** 在接力条上移除草稿卡：草稿仍留在表单里，只把这张虚拟卡片收起。 */
+  function dismissStripDraft() {
+    setStripDraft(null)
+  }
+
   /** 连续预览：当视频播放结束且处于连播态时，自动切到接力条的下一段。 */
   function handleVideoEnded() {
     if (!sequentialPlaying || shotStrip.length < 2) return
@@ -547,15 +594,22 @@ export function Stage(props) {
   }, [isVideo, shotStrip.length, sequentialPlaying])
 
   // 当新视频产物刚落定且接力条已有前置分镜时，自动把新生成的单段视频追加进接力条。
+  // 草稿卡同时收尾：这一段已经作为正式分镜进带子，虚拟卡片不再保留。
+  // 只在「当前不在续写草稿舞台」时处理：生成完成会先自动切回作品预览，草稿舞台本身
+  // 仍显示为草稿时不能提前把卡片撤掉。
   React.useEffect(() => {
+    if (library.workspaceMode === 'new_draft') return
     if (!isVideo || !selected?.image?.path) return
     if (selected?.item?.tool === 'concat') return
-    setShotStrip((prev) => {
-      if (prev.length === 0) return prev
-      if (prev.some((shot) => shot.path === selected.image.path)) return prev
-      return addShotToStrip(prev, selected)
-    })
-  }, [isVideo, selected])
+    // 已经在带子里的分镜（例如从 #1 预览切回）不能把草稿卡顺手清掉。
+    if (shotStrip.length === 0) return
+    if (shotStrip.some((shot) => shot.path === selected.image.path)) return
+    if (!stripDraft) return
+    // 只收编真正由当前草稿尾帧派生的新视频，避免点看无关旧视频时吞掉草稿。
+    if (!isDerivedFromFrame(selected, stripDraft.framePath)) return
+    setShotStrip((prev) => addShotToStrip(prev, selected))
+    setStripDraft(null)
+  }, [isVideo, selected, shotStrip, stripDraft, library.workspaceMode])
 
   // ── 图片工具编排 ───────────────────────────────────────────────
   //
@@ -616,6 +670,15 @@ export function Stage(props) {
   // 方案 3（参数改写分叉态）：正在预览既有作品、且左栏已相对该作品做了未提交修改时，
   // 让光桌上的原图柔顺退后作参照，同时在前景铺开实时跟随表单比例的虚线取景框。
   const formFields = (form && form.form) || {}
+  // 草稿卡只在「当前表单首帧仍是它锁定的那张尾帧」时成立：普通「转视频」换了首帧、
+  // 或草稿被放弃后，续写上下文必须一起作废，否则会把上一段的上下文带进新草稿。
+  const activeDraftFrame = referenceListOf(formFields.references || [])[0]?.path || ''
+  React.useEffect(() => {
+    if (!stripDraft) return
+    if (showNewDraft && activeDraftFrame === stripDraft.framePath) return
+    if (library.workspaceMode === 'work') return
+    setStripDraft(null)
+  }, [stripDraft, showNewDraft, activeDraftFrame, library.workspaceMode])
   const formPreset = (compute.presets || []).find((option) => option && option.id === formFields.presetId) || null
   const forkIsVideo = Boolean((formPreset && formPreset.mediaType === 'video') || formFields.mediaType === 'video')
   const forkRatio = forkIsVideo
@@ -984,9 +1047,15 @@ export function Stage(props) {
         ? t('studio.stage.videoDraftFirstHint')
         : t('studio.stage.videoDraftHint')
     const inspireList = isVideoDraft ? VIDEO_INSPIRE_KEYS : INSPIRE_KEYS
+    // 续写上下文：草稿卡与当前首帧路径对齐时才算「续写第 N 段」，否则是普通「转视频」。
+    const continuation = isVideoDraft ? continuationOf({ references: refs, draft: stripDraft }) : null
+    const lockedFrames = isVideoDraft && refs.length > 0
+    const draftExecuting = Boolean(draftCard.pending || stageJob)
+    const stripDraftStatus = draftCard.pending || stageJob ? 'generating' : stripDraft?.status
+    // 锁入首帧 / 尾帧后绝不落回灵感墙：灵感墙只在「没有锁帧、没有任务」的空草稿时出现。
     const showVisualInspiration = ui.panelMode !== 'chat'
-      && !draftCard.pending
-      && !stageJob
+      && !draftExecuting
+      && !lockedFrames
       && !draftCard.draftFrom
     content = (
       <section ref={stageRef} className={`ofs-stage ofs-stage--draft${isVideoDraft ? ' is-video-mode' : ''}`} data-view-enter={viewEnter ? 'true' : undefined}>
@@ -1025,7 +1094,7 @@ export function Stage(props) {
               <span />
             </span>
             <div className="ofs-frame-body">
-              {isVideoDraft ? (
+              {isVideoDraft && !lockedFrames ? (
                 <div className="ofs-video-hud">
                   <span className="ofs-video-hud-mode">
                     <Icon name="film" size={12} />
@@ -1034,7 +1103,7 @@ export function Stage(props) {
                   <span className="ofs-video-hud-spec">{videoSpecHud}</span>
                 </div>
               ) : null}
-              {isVideoDraft && (draftCard.pending || stageJob) ? (
+              {isVideoDraft && draftExecuting ? (
                 <VideoWaitingMonitor
                   t={t}
                   job={stageJob}
@@ -1043,6 +1112,21 @@ export function Stage(props) {
                   onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
                   onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
                   cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}
+                />
+              ) : isVideoDraft && lockedFrames ? (
+                <VideoDraftStage
+                  t={t}
+                  frames={{
+                    firstFrame: refs[0] ? { url: refs[0].url, name: refs[0].name || refs[0].path } : null,
+                    lastFrame: refs[1] ? { url: refs[1].url, name: refs[1].name || refs[1].path } : null,
+                  }}
+                  modeLabel={videoModeLabel}
+                  specHud={videoSpecHud}
+                  continuation={continuation}
+                  executing={false}
+                  backAvailable={shotStrip.length > 0}
+                  onBackToShot={backToPreviousShot}
+                  onOpenShotStrip={backToPreviousShot}
                 />
               ) : (
                 <div className="ofs-empty-card ofs-draft-blank">
@@ -1086,6 +1170,34 @@ export function Stage(props) {
           </div>
         </div>
         )}
+        {/* 接力条跨态可见：续写草稿态继续展示分镜链，切回原视频后同样保留。 */}
+        {isVideoDraft && shotStrip.length > 0 ? (
+          <ShotStrip
+            t={t}
+            shots={shotStrip}
+            activePath={shotStrip[shotStrip.length - 1]?.path || ''}
+            currentInStrip={false}
+            sequentialPlaying={false}
+            extendBusy={extendBusy}
+            concatBusy={concatBusy}
+            draft={stripDraft ? { ...stripDraft, status: stripDraftStatus } : null}
+            mode="draft"
+            onExtend={() => {}}
+            onAddCurrent={() => {}}
+            onSelectShot={openShotPreview}
+            onMoveShot={(from, to) => setShotStrip((prev) => reorderShots(prev, from, to))}
+            onRemoveShot={(path) => setShotStrip((prev) => removeShotFromStrip(prev, path))}
+            onRerollShot={(shot) => {
+              if (shot?.entry && actions && typeof actions.reroll === 'function') {
+                actions.reroll(shot.entry)
+              }
+            }}
+            onOpenDraft={openDraftFromStrip}
+            onDismissDraft={dismissStripDraft}
+            onToggleSequential={() => {}}
+            onConcat={handleConcatShots}
+          />
+        ) : null}
         {!isVideoDraft ? (
           <div className="ofs-stage-draft-dock" aria-label={t('studio.imageTool.groupLabel')}>
             {dock}
@@ -1135,7 +1247,11 @@ export function Stage(props) {
         ? t('studio.stage.videoDraftFirstHint')
         : t('studio.stage.videoDraftHint')
     const inspireList = isVideoDraft ? VIDEO_INSPIRE_KEYS : INSPIRE_KEYS
-    const showVisualInspiration = !stageJob && ui.panelMode !== 'chat'
+    // 与草稿舞台同一口径：只要视频草稿已锁入首帧，就不落回灵感墙（提交后的等待态
+    // 仍交给 VideoWaitingMonitor，这里只在空闲时换锁帧舞台）。
+    const lockedFrames = isVideoDraft && refs.length > 0
+    const showVisualInspiration = !stageJob && !lockedFrames && ui.panelMode !== 'chat'
+    const continuation = isVideoDraft ? continuationOf({ references: refs, draft: stripDraft }) : null
     content = (
       <section ref={stageRef} className={`ofs-stage${isVideoDraft ? ' is-video-mode' : ''}`} data-view-enter={viewEnter ? 'true' : undefined}>
         {showVisualInspiration ? (
@@ -1169,7 +1285,7 @@ export function Stage(props) {
             </span>
 
             <div className="ofs-frame-body">
-              {isVideoDraft ? (
+              {isVideoDraft && !lockedFrames ? (
                 <div className="ofs-video-hud">
                   <span className="ofs-video-hud-mode">
                     <Icon name="film" size={12} />
@@ -1178,8 +1294,7 @@ export function Stage(props) {
                   <span className="ofs-video-hud-spec">{videoSpecHud}</span>
                 </div>
               ) : null}
-              {stageJob ? (
-                isVideoDraft ? (
+              {isVideoDraft && stageJob ? (
                   <VideoWaitingMonitor
                     t={t}
                     job={stageJob}
@@ -1189,8 +1304,22 @@ export function Stage(props) {
                     onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
                     cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}
                   />
-                ) : null
-              ) : (
+              ) : isVideoDraft && lockedFrames ? (
+                <VideoDraftStage
+                  t={t}
+                  frames={{
+                    firstFrame: refs[0] ? { url: refs[0].url, name: refs[0].name || refs[0].path } : null,
+                    lastFrame: refs[1] ? { url: refs[1].url, name: refs[1].name || refs[1].path } : null,
+                  }}
+                  modeLabel={videoModeLabel}
+                  specHud={videoSpecHud}
+                  continuation={continuation}
+                  executing={false}
+                  backAvailable={shotStrip.length > 0}
+                  onBackToShot={backToPreviousShot}
+                  onOpenShotStrip={backToPreviousShot}
+                />
+              ) : stageJob ? null : (
                 <div className="ofs-empty-card">
                   <p className="ofs-empty-title">{t(isVideoDraft ? 'studio.stage.videoDraftTitle' : 'studio.stage.empty')}</p>
                   <p className="ofs-muted">{stopped ? t('studio.stage.stoppedHint') : (isVideoDraft ? videoDraftHintText : t('studio.stage.emptyHint'))}</p>
@@ -1516,12 +1645,11 @@ export function Stage(props) {
             sequentialPlaying={sequentialPlaying}
             extendBusy={extendBusy}
             concatBusy={concatBusy}
+            draft={stripDraft}
             onExtend={extendFromLastFrame}
             onAddCurrent={() => setShotStrip((prev) => addShotToStrip(prev, selected))}
             onSelectShot={(shot) => {
-              if (shot?.entry && actions && typeof actions.previewWork === 'function') {
-                actions.previewWork(shot.entry)
-              }
+              openShotPreview(shot)
             }}
             onMoveShot={(from, to) => setShotStrip((prev) => reorderShots(prev, from, to))}
             onRemoveShot={(path) => setShotStrip((prev) => removeShotFromStrip(prev, path))}
@@ -1530,6 +1658,8 @@ export function Stage(props) {
                 actions.reroll(shot.entry)
               }
             }}
+            onOpenDraft={openDraftFromStrip}
+            onDismissDraft={dismissStripDraft}
             onToggleSequential={() => {
               if (sequentialPlaying) {
                 setSequentialPlaying(false)

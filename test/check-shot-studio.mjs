@@ -8,6 +8,8 @@
  */
 
 import assert from 'node:assert/strict'
+import { deflateSync } from 'node:zlib'
+
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,14 +30,65 @@ import {
 import {
   addShotToStrip,
   collectRecentVideoShots,
+  continuationOf,
+  draftShotOf,
+  isDerivedFromFrame,
+  nextShotNumber,
   removeShotFromStrip,
   reorderShots,
+  shotStripPhaseOf,
   totalShotDuration,
 } from '../web/logic/shotStrip.js'
+import { readHistoryItem, scanHistory } from '../server/output.js'
+import { createImportRoutes } from '../server/routes/import.js'
 
 const tests = []
 function test(name, fn) {
   tests.push({ name, fn })
+}
+
+/** 构造一个尺寸可指定、像素全透明的合法 PNG（CRC 由 zlib 的 CRC32 表算法手写）。 */
+const PNG_CRC_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let index = 0; index < 256; index += 1) {
+    let value = index
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1
+    }
+    table[index] = value >>> 0
+  }
+  return table
+})()
+
+function pngCrc32(buffer) {
+  let crc = 0xffffffff
+  for (const byte of buffer) crc = PNG_CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type, data) {
+  const typeBytes = Buffer.from(type, 'latin1')
+  const chunk = Buffer.alloc(12 + data.length)
+  chunk.writeUInt32BE(data.length, 0)
+  typeBytes.copy(chunk, 4)
+  data.copy(chunk, 8)
+  chunk.writeUInt32BE(pngCrc32(Buffer.concat([typeBytes, data])), 8 + data.length)
+  return chunk
+}
+
+function makeSolidPng(width, height) {
+  const raw = Buffer.alloc((width * 4 + 1) * height)
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 6
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ])
 }
 
 test('searchVideoLexicon: matches Chinese and English camera/motion/pacing cues', () => {
@@ -174,6 +227,134 @@ test('shotStrip logic: add dedupes, reorder moves immutably, totalDuration sums,
   const recent = collectRecentVideoShots([eConcat, e2, e1])
   assert.equal(recent.length, 2)
   assert.equal(recent[0].path, 'output/a/01.mp4')
+})
+
+test('shotStrip self-explaining states: phase, next number, draft card, continuation context', () => {
+  const e1 = { image: { path: 'output/a/01.mp4', url: '/files/a.mp4', mediaType: 'video', duration: 5 } }
+  const e2 = { image: { path: 'output/b/01.mp4', url: '/files/b.mp4', mediaType: 'video', duration: 5 } }
+  assert.equal(shotStripPhaseOf([]), 'empty')
+  assert.equal(shotStripPhaseOf(addShotToStrip([], e1)), 'single')
+  assert.equal(shotStripPhaseOf(addShotToStrip(addShotToStrip([], e1), e2)), 'multi')
+  assert.equal(nextShotNumber([]), 1)
+  assert.equal(nextShotNumber([{}, {}]), 3)
+
+  assert.equal(draftShotOf({ index: 0, url: '/frame.png' }), null, '段号必须从 1 起')
+  assert.equal(draftShotOf({ index: 2, url: '' }), null, '没有缩略图不出草稿卡')
+  assert.deepEqual(draftShotOf({ index: 2, url: '/frame.png' }), { index: 2, url: '/frame.png', status: 'draft' })
+  assert.equal(draftShotOf({ index: 2, url: '/frame.png', status: 'generating' }).status, 'generating')
+
+  const draft = { number: 2, framePath: 'output/frames/last.png', url: '/frame.png' }
+  assert.deepEqual(
+    continuationOf({ references: [{ path: 'output/frames/last.png' }], draft }),
+    { number: 2, fromShot: 1 },
+  )
+  assert.equal(
+    continuationOf({ references: [{ path: 'output/other.png' }], draft }),
+    null,
+    '首帧被换掉后不再是续写上下文',
+  )
+  assert.equal(continuationOf({ references: [], draft }), null, '没有锁帧就没有续写上下文')
+  assert.equal(continuationOf({ references: [{ path: 'output/frames/last.png' }], draft: null }), null, '转视频不是续写')
+
+  // 派生判定：只收编真正由当前草稿尾帧派生的新视频，避免点看无关旧视频时误吞草稿。
+  assert.equal(
+    isDerivedFromFrame({ item: { sourceImage: 'output/frames/last.png' } }, 'output/frames/last.png'),
+    true,
+  )
+  assert.equal(
+    isDerivedFromFrame(
+      { item: { params: { references: [{ path: 'output/frames/last.png' }] } } },
+      'output/frames/last.png',
+    ),
+    true,
+  )
+  assert.equal(
+    isDerivedFromFrame({ item: { sourceImage: 'output/other.png', params: { references: [] } } }, 'output/frames/last.png'),
+    false,
+  )
+  assert.equal(isDerivedFromFrame({ item: {} }, 'output/frames/last.png'), false)
+})
+
+test('hidden frame_ref import: readable asset, absent from history but returned via readback', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aigc-hidden-frame-'))
+  const workspace = join(root, 'workspace')
+  await mkdir(join(workspace, 'outputs'), { recursive: true })
+  const ctx = {
+    get(name) {
+      if (name === 'workingDirectory') return { defaultDirectory: workspace }
+      return null
+    },
+  }
+  const log = { warn() {}, debug() {}, info() {} }
+  const routes = createImportRoutes({ ctx, log })
+  const route = routes.find((entry) => entry.name === 'import-file')
+  // 1×1 会被 minEdge 拒绝，用 768×768 的合法透明 PNG 走真实导入校验。
+  const hiddenPng = makeSolidPng(768, 768)
+
+  try {
+    const call = (body) =>
+      new Promise((resolve, reject) => {
+        const req = {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          on() {},
+          destroy() {},
+        }
+        // readJsonBody 监听 data/end；这里一次性投递完整 body，并让 handler 直接处理。
+        req.on = (event, cb) => {
+          if (event === 'data') setImmediate(() => cb(Buffer.from(JSON.stringify(body))))
+          if (event === 'end') setImmediate(cb)
+          return req
+        }
+        const res = {
+          statusCode: 0,
+          payload: null,
+          writeHead(code) {
+            this.statusCode = code
+          },
+          end(chunk) {
+            this.payload = chunk ? JSON.parse(String(chunk)) : null
+            resolve({ status: this.statusCode, body: this.payload })
+          },
+        }
+        Promise.resolve(route.handler(req, res)).catch(reject)
+      })
+
+    const hidden = await call({ data: hiddenPng.toString('base64'), name: 'extend-last.png', purpose: 'frame_ref' })
+    assert.equal(hidden.status, 200, JSON.stringify(hidden.body))
+    assert.equal(hidden.body.entry.item.hidden, true, '回执如实透传 hidden')
+    assert.equal(hidden.body.entry.item.source, 'import')
+    const path = hidden.body.entry.image.path
+
+    // 文件本身可读：/api/file 走 resolveOutputPath，不关心 hidden。
+    const { resolveOutputPath } = await import('../server/paths.js')
+    const resolved = await resolveOutputPath(ctx, path)
+    assert.ok(resolved && resolved.absolute, '隐藏帧仍可被文件服务解析')
+
+    const page = await scanHistory(ctx, { limit: 50, offset: 0 })
+    assert.equal(page.items.length, 0, '隐藏帧不得出现在 /history')
+    assert.equal(page.hasMore, false)
+
+    // 直接读单条仍能拿到（导入回执路径），并且 hidden=true。
+    const dirName = path.split('/')[1]
+    const includeHidden = await readHistoryItem(ctx, join(workspace, 'outputs'), dirName, null, {
+      includeHidden: true,
+    })
+    assert.equal(includeHidden.hidden, true)
+    assert.equal(includeHidden.images[0].path, path)
+    const hiddenSkipped = await readHistoryItem(ctx, join(workspace, 'outputs'), dirName)
+    assert.equal(hiddenSkipped, null, '默认读取跳过隐藏帧')
+
+    // 主动截帧不带 purpose：照旧进历史。
+    const visible = await call({ data: hiddenPng.toString('base64'), name: 'capture-last.png' })
+    assert.equal(visible.status, 200)
+    assert.equal(visible.body.entry.item.hidden, false)
+    const afterCapture = await scanHistory(ctx, { limit: 50, offset: 0 })
+    assert.equal(afterCapture.items.length, 1, '主动截帧仍进历史')
+    assert.equal(afterCapture.items[0].images[0].path, visible.body.entry.image.path)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('video-concat: list escaping, args, copy success, reencode fallback, and ffmpeg_missing error', async () => {

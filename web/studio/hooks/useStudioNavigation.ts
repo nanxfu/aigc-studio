@@ -318,6 +318,8 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
   async function importFrame(payload: any) {
     const dataUrl = payload && typeof payload.dataUrl === 'string' ? payload.dataUrl : ''
     if (!dataUrl.startsWith('data:image/')) return null
+    // 尾帧续写自动抽帧：隐藏参考帧，可被首帧槽 / I2V 推理读取，但整条不进历史与作品栏。
+    const hidden = payload?.purpose === 'frame_ref'
     const precheck = importPrecheckOf({ dataUrl })
     if (!precheck.ok) {
       if (ui && typeof ui.showToast === 'function')
@@ -328,6 +330,7 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
       importImageFile({
         data: precheck.dataUrl,
         name: (payload && typeof payload.name === 'string' && payload.name) || precheck.name || undefined,
+        purpose: hidden ? 'frame_ref' : undefined,
       }),
     )
     if (!response) return null
@@ -337,7 +340,8 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
       return null
     }
     if (payload && payload.silent === true) {
-      if (typeof library.loadHistory === 'function') library.loadHistory()
+      // 隐藏帧不会出现在历史里，重拉只会让作品栏白跑一轮；主动截帧（非隐藏）仍然刷新。
+      if (!hidden && typeof library.loadHistory === 'function') library.loadHistory()
       return entry
     }
     activateImport(entry, {

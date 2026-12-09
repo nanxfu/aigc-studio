@@ -605,9 +605,17 @@ export function useStudio(props?: Record<string, any>) {
     activateImport: nav.activateImport,
     importFrame: nav.importFrame,
     extendVideoFrame: async (payload: any) => {
-      const entry = await nav.importFrame({ ...payload, phase: 'last', silent: true })
+      // 抽出的尾帧是隐藏参考帧（purpose: frame_ref）：落盘可读、不进历史与作品栏，
+      // 也不会触发一次多余的 /history 刷新。
+      const entry = await nav.importFrame({
+        ...payload,
+        phase: 'last',
+        silent: true,
+        purpose: 'frame_ref',
+      })
       if (!entry) return false
-      return refs.animateImage(entry, { toastKey: 'studio.video.extendReady' })
+      refs.animateImage(entry, { toastKey: 'studio.video.extendReady' })
+      return entry
     },
     concatShots: nav.concatShots,
     restoreOriginal: nav.restoreOriginal,
