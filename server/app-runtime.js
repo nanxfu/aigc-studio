@@ -278,15 +278,6 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     },
   })
 
-  const cloudInventory = createCloudInventory({
-    appConfig,
-    ctx,
-    log,
-    eventBus,
-    saladApi: extra.saladApi ?? null,
-    vastApi: extra.vastApi ?? null,
-  })
-
   const imageModelCatalog = createImageModelCatalog({ getConfig: () => appConfig?.getImageApiConfig?.() })
   const localSessionContext = Object.create(ctx)
   localSessionContext.queueSessionNamespace = 'local-gpu'
@@ -357,6 +348,14 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
   }
 
   const eventBus = createEventBus()
+  const cloudInventory = createCloudInventory({
+    appConfig,
+    ctx,
+    log,
+    eventBus,
+    saladApi: extra.saladApi ?? null,
+    vastApi: extra.vastApi ?? null,
+  })
   const eventsWatcher = createEventsWatcher({ eventBus, session, queue })
   const workspaceDbManager = new WorkspaceDbManager({ dataDir: appConfig?.root, logger: log })
   const initialWorkspaceDir = workspaceManager?.current?.() || workspaceManager?.snapshot?.()?.current || ''
