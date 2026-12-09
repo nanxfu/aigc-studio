@@ -1,10 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { typicalDurationOf } from '../logic/stats.js'
 import { CommandPalette } from '../studio/CommandPalette.jsx'
 import { Gallery } from '../studio/Gallery.jsx'
+import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { QueuePopover } from '../studio/QueuePopover.jsx'
 import { Toast } from '../studio/Toast.jsx'
 import {
@@ -38,7 +39,7 @@ describe('UX polish primitives', () => {
       return <input data-testid="prompt-input" />
     }
 
-    render(<Harness />)
+    renderWithQuery(<Harness />)
     const input = screen.getByTestId('prompt-input')
 
     fireEvent.keyDown(input, { key: 'g' })
@@ -59,7 +60,7 @@ describe('UX polish primitives', () => {
     const selectPreset = vi.fn()
     const setView = vi.fn()
 
-    render(
+    renderWithQuery(
       <CommandPalette
         open
         onClose={onClose}
@@ -85,7 +86,7 @@ describe('UX polish primitives', () => {
     const onUndo = vi.fn()
     const dismissToast = vi.fn()
 
-    render(
+    renderWithQuery(
       <Toast
         t={(k: string) => k}
         toast={{
@@ -158,7 +159,7 @@ describe('UX polish primitives', () => {
       item: { prompt: 'neon cyber alley in rain' },
     }
 
-    render(
+    renderWithQuery(
       <CommandPalette
         open
         onClose={onClose}
@@ -182,7 +183,7 @@ describe('UX polish primitives', () => {
   })
 
   it('renders masonry skeleton instead of empty state while Gallery is initially loading', () => {
-    const { container } = render(
+    const { container } = renderWithQuery(
       <Gallery
         t={(k: string) => k}
         gallery={[]}
@@ -229,7 +230,7 @@ describe('UX polish primitives', () => {
 
   it('renders QueuePopover open without ReferenceError and wires onOpenLogs', () => {
     const onOpenLogs = vi.fn()
-    const { container } = render(
+    const { container } = renderWithQuery(
       <QueuePopover
         t={(k: string) => k}
         open

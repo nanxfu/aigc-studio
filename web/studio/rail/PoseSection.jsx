@@ -9,7 +9,12 @@
 
 import React from 'react'
 
-import { request, resourceFetch, routePath } from '../../api.js'
+import { resourceFetch } from '../../api.js'
+import {
+  useControlNetWeightMutation,
+  useControlNetWeightQuery,
+} from '../../query/useControlNetQueries.ts'
+import { usePoseCatalogQuery } from '../../query/usePoseQueries.ts'
 import {
   controlFeatureEnabled,
   controlStateOf,
@@ -23,8 +28,6 @@ import { Fieldset } from './Fieldset.jsx'
 import { PoseImage } from './PoseImage.jsx'
 import { PosePickerModal } from './PosePickerModal.jsx'
 import {
-  getCachedPoseCatalog,
-  loadPoseCatalog,
   pickFeaturedPoses,
   poseAssetUrl,
 } from './poseCatalog.js'
@@ -73,15 +76,9 @@ export function PoseSection({
   const [modalOpen, setModalOpen] = React.useState(false)
   const [modalInitialGroup, setModalInitialGroup] = React.useState(null)
   const [activeGroup, setActiveGroup] = React.useState(null)
-  const [catalog, setCatalog] = React.useState(() => getCachedPoseCatalog(true))
-  const [allCatalog, setAllCatalog] = React.useState(() => getCachedPoseCatalog(false))
-  const [catalogLoading, setCatalogLoading] = React.useState(() => !getCachedPoseCatalog(true))
-  const [catalogError, setCatalogError] = React.useState('')
   const [processing, setProcessing] = React.useState(false)
   const [pendingKey, setPendingKey] = React.useState('')
   const [error, setError] = React.useState('')
-  const [weight, setWeight] = React.useState(null)
-  const [weightBusy, setWeightBusy] = React.useState(false)
   const [carouselPaused, setCarouselPaused] = React.useState(false)
   const [navState, setNavState] = React.useState({
     canPrev: false,
@@ -99,86 +96,42 @@ export function PoseSection({
   const current = rawControl?.mode === 'depth' ? rawControl : null
   const adherence = current?.adherence || 'balanced'
 
+  const catalogQuery = usePoseCatalogQuery(true, { enabled })
+  const weightQuery = useControlNetWeightQuery(preset?.id || '', {
+    enabled: enabled && provider === 'local-gpu',
+  })
+  const weightMutation = useControlNetWeightMutation()
+  const catalog = catalogQuery.data ?? null
+  const catalogLoading = catalogQuery.isPending
+  const catalogError = catalogQuery.isError
+    ? catalogQuery.error.message || t('studio.pose.loadFailed')
+    : ''
+  const weight = weightQuery.data ?? null
+  const weightBusy = weightMutation.isPending
+
   const fetchCatalog = React.useCallback(
     (force = false) => {
-      let alive = true
-      if (!force) {
-        const cached = getCachedPoseCatalog(true)
-        if (cached) {
-          setCatalog(cached)
-          setCatalogLoading(false)
-          setCatalogError('')
-          return () => {
-            alive = false
-          }
-        }
-      }
-      setCatalogLoading(true)
-      setCatalogError('')
-      loadPoseCatalog({ sfw: true, force })
-        .then((data) => {
-          if (!alive) return
-          setCatalog(data)
-          setCatalogError('')
-        })
-        .catch((err) => {
-          if (!alive) return
-          setCatalogError(String(err?.message || t('studio.pose.loadFailed')))
-        })
-        .finally(() => {
-          if (alive) setCatalogLoading(false)
-        })
-      return () => {
-        alive = false
-      }
+      if (force) void catalogQuery.refetch()
     },
-    [t],
+    [catalogQuery],
   )
 
-  React.useEffect(() => {
-    if (!enabled) return undefined
-    return fetchCatalog(false)
-  }, [enabled, fetchCatalog])
-
-  React.useEffect(() => {
-    if (!enabled || provider !== 'local-gpu') return undefined
-    let alive = true
-    request(`${routePath('localGpuControlNet')}?presetId=${encodeURIComponent(preset.id || '')}`, {
-      method: 'GET',
-    })
-      .then((result) => {
-        if (alive && result?.ok && result.data?.controlNet) setWeight(result.data.controlNet)
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [enabled, provider, preset?.id])
+  const activeGroupKey = current?.poseGroupKey || ''
+  const sfwGroup = React.useMemo(
+    () => (activeGroupKey ? catalog?.groups?.find((group) => group.key === activeGroupKey) : null),
+    [catalog, activeGroupKey],
+  )
+  const allCatalogActive = enabled && Boolean(activeGroupKey) && Boolean(catalog) && !sfwGroup
+  // 回填的姿势可能来自全量（含 NSFW）姿势库：默认 SFW 目录找不到分组时按需拉一次全量目录。
+  const allCatalogQuery = usePoseCatalogQuery(false, { enabled: allCatalogActive })
+  const allCatalog = allCatalogQuery.data ?? null
 
   const resolvedGroup = React.useMemo(() => {
-    if (!current?.poseGroupKey) return null
-    if (activeGroup && activeGroup.key === current.poseGroupKey) return activeGroup
-    const fromSfw = catalog?.groups?.find((group) => group.key === current.poseGroupKey)
-    if (fromSfw) return fromSfw
-    const fromAll = (allCatalog || getCachedPoseCatalog(false))?.groups?.find(
-      (group) => group.key === current.poseGroupKey,
-    )
-    return fromAll || null
-  }, [activeGroup, allCatalog, catalog, current?.poseGroupKey])
-
-  // 回填的姿势可能来自全量（含 NSFW）姿势库：默认 SFW 目录找不到分组时按需拉一次全量目录。
-  React.useEffect(() => {
-    if (!enabled || !current?.poseGroupKey || resolvedGroup || !catalog || allCatalog) return undefined
-    let alive = true
-    loadPoseCatalog({ sfw: false })
-      .then((data) => {
-        if (alive) setAllCatalog(data)
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [enabled, current?.poseGroupKey, resolvedGroup, catalog, allCatalog])
+    if (!activeGroupKey) return null
+    if (activeGroup && activeGroup.key === activeGroupKey) return activeGroup
+    if (sfwGroup) return sfwGroup
+    return allCatalog?.groups?.find((group) => group.key === activeGroupKey) || null
+  }, [activeGroup, activeGroupKey, allCatalog, sfwGroup])
 
   const featuredGroups = React.useMemo(
     () =>
@@ -389,19 +342,11 @@ export function PoseSection({
   }
 
   async function prepareWeight() {
-    setWeightBusy(true)
     setError('')
     try {
-      const result = await request(routePath('localGpuControlNet'), {
-        method: 'POST',
-        body: JSON.stringify({ presetId: preset.id }),
-      })
-      if (!result?.ok) throw new Error(result?.message || t('studio.pose.engineFailed'))
-      setWeight(result.data?.controlNet || { ready: true })
+      await weightMutation.mutateAsync(preset.id)
     } catch (err) {
-      setError(String(err?.message || err))
-    } finally {
-      setWeightBusy(false)
+      setError(String(err?.message || err || t('studio.pose.engineFailed')))
     }
   }
 

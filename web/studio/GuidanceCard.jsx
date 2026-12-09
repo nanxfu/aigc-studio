@@ -22,12 +22,10 @@
  * 接收 { t, guidance, compute, actions, ui } 领域对象。
  */
 
-import React from 'react'
-
 import { VERSION } from '../../shared/contract.js'
 
 import { Icon } from './icons.jsx'
-import { fetchLogs, fetchState } from '../api/resources.js'
+import { useDiagnosticsSnapshotMutation } from '../query/useDiagnosticsQuery.ts'
 import {
   COLAB_WEB_URL,
   KAGGLE_ACCESS_TOKEN_PATH,
@@ -47,26 +45,13 @@ import { DirectLoginCard } from './guidance/DirectLoginCard.jsx'
 /** 带「查看日志 / 复制诊断信息」次级动作的报错类别。 */
 const SECONDARY_KINDS = new Set(['session', 'network', 'generate', 'generic', 'auth', 'gpu', 'gated'])
 
-/** 请求包装：网络层抛错时返回 null，调用方用空快照继续拼诊断文本。 */
-async function safeCall(request) {
-  try {
-    return await request()
-  } catch {
-    return null
-  }
-}
-
-/** /state 响应 → 快照对象；失败或形状不对时返回空对象。 */
-function snapshotOf(result) {
-  return result && result.ok === true && result.data && typeof result.data === 'object' ? result.data : {}
-}
-
 export function GuidanceCard(props) {
   const { t, guidance, compute, actions, ui } = props
   const { kind, code: errorCode, detail, dismiss } = guidance
   const { resetToSafe, retryFocusedJob } = actions
   const { startSession, requeueSession, runProbe, retryHost } = compute
   const { copyInstallCommand, copyText, openLogs, openSettings } = ui
+  const diagnostics = useDiagnosticsSnapshotMutation()
   // 直连模式的登录会话由组合层的 useKaggleLogin / useColabLogin 管理，卡片只负责展示与转发动作。
   const directMode = compute && compute.kaggleTransport === 'direct'
   const login = compute && compute.kaggleLogin ? compute.kaggleLogin : null
@@ -325,12 +310,13 @@ export function GuidanceCard(props) {
    * 两者都失败时仍用 compute 回退与空日志段拼出可用文本，保证离线也能贴 Issue。
    */
   async function copyDiagnostics() {
-    const [stateResult, logsResult] = await Promise.all([
-      safeCall(fetchState),
-      safeCall(() => fetchLogs(0)),
-    ])
-    const context = snapshotOf(stateResult)
-    const payload = readLogsPayload(logsResult)
+    // 两个请求都失败时仍用 compute 回退与空日志段拼出可用文本，保证离线也能贴 Issue。
+    const snapshot = await diagnostics.mutateAsync().catch(() => ({
+      state: {},
+      logs: readLogsPayload(null),
+    }))
+    const context = snapshot.state
+    const payload = snapshot.logs
     const fallbackSession = compute && compute.session ? compute.session : null
     const fallbackProbe = compute && compute.probe ? compute.probe : null
     const text = buildDiagnostics(t, {

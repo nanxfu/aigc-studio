@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { GalleryCard } from '../studio/gallery/GalleryCard.jsx'
 import { Stage } from '../studio/Stage.jsx'
 
@@ -64,7 +65,7 @@ function renderStage() {
     isFavorite: () => false,
     toggleFavorite: vi.fn(),
   }
-  return render(
+  return renderWithQuery(
     <Stage
       t={t}
       ui={ui}
@@ -119,7 +120,7 @@ describe('GalleryCard semantics', () => {
       item: { prompt: 'ember study' },
     }
     const noop = vi.fn()
-    return render(
+    return renderWithQuery(
       <GalleryCard
         t={(key: string) => key}
         entry={entry}

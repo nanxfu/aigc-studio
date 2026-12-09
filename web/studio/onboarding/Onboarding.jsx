@@ -1,11 +1,15 @@
 import React from 'react'
 
-import { controlSemanticTags } from '../../api/core.js'
 import { downloadLocalModel } from '../../api/localModels.js'
 import { VLM_DEFAULT_TIER, vlmTierEntries } from '../../../shared/local-models.js'
-import { fetchAppSettings, fetchLlmModels, saveAppSettings } from '../../api/resources.js'
+import { normalizeError } from '../../query/errors.ts'
 import {
-  appSettingsViewOf,
+  useAppSettingsQuery,
+  useControlSemanticTagsMutation,
+  useSaveAppSettingsMutation,
+} from '../../query/useSettingsQueries.ts'
+import { useLlmModelsMutation } from '../../query/useSettingsProbeMutations.ts'
+import {
   buildLlmPatch,
   llmFormOf,
   providerMetaFromView,
@@ -62,6 +66,10 @@ export function Onboarding({
   const mounted = React.useRef(true)
   const busy = React.useRef(false)
   const modelSeq = React.useRef(0)
+  const appSettingsQuery = useAppSettingsQuery()
+  const saveAppSettingsMutation = useSaveAppSettingsMutation()
+  const llmModelsMutation = useLlmModelsMutation()
+  const semanticTagsMutation = useControlSemanticTagsMutation()
 
   React.useEffect(() => {
     mounted.current = true
@@ -79,35 +87,31 @@ export function Onboarding({
   }, [step])
 
   React.useEffect(() => {
-    if (reload < 0) return undefined
-    let alive = true
-    setStatus('loading')
-    fetchAppSettings()
-      .then((result) => {
-        if (!alive) return
-        const next = appSettingsViewOf(result)
-        if (!next) {
-          setStatus('error')
-          setError(result)
-          return
-        }
-        const draft = llmFormOf(next)
-        draft.model ||= providerMetaFromView(next, draft.provider).defaultModel
-        setView(next)
-        setForm(draft)
-        setAssistantSaved(result.data.settings.llm?.configured === true)
-        setStatus('ready')
-        setError(null)
-      })
-      .catch(() => {
-        if (alive) {
-          setStatus('error')
-          setError({ code: 'network_error' })
-        }
-      })
-    return () => {
-      alive = false
+    if (appSettingsQuery.isPending) {
+      setStatus('loading')
+      return
     }
+    if (appSettingsQuery.isError || !appSettingsQuery.data) {
+      setStatus('error')
+      const normalized = appSettingsQuery.error
+        ? { code: appSettingsQuery.error.code, message: appSettingsQuery.error.message }
+        : { code: 'network_error' }
+      setError(normalized)
+      return
+    }
+    const next = appSettingsQuery.data
+    const draft = llmFormOf(next)
+    draft.model ||= providerMetaFromView(next, draft.provider).defaultModel
+    setView(next)
+    setForm(draft)
+    setAssistantSaved(next.llm?.configured === true)
+    setStatus('ready')
+    setError(null)
+  }, [appSettingsQuery.data, appSettingsQuery.isPending, appSettingsQuery.isError, appSettingsQuery.error])
+
+  React.useEffect(() => {
+    if (reload === 0) return
+    void appSettingsQuery.refetch()
   }, [reload])
 
   function patchForm(patch) {
@@ -132,19 +136,17 @@ export function Onboarding({
   }
 
   async function loadModels() {
-    if (!form || modelsLoading || saving) return
+    if (!form || modelsLoading || saving || llmModelsMutation.isPending) return
     const seq = ++modelSeq.current
     setModelsLoading(true)
     setModelsError(null)
     try {
-      const result = await fetchLlmModels(form)
+      const result = await llmModelsMutation.mutateAsync(form)
       if (!mounted.current || seq !== modelSeq.current) return
-      if (result.ok && Array.isArray(result.data?.models)) {
-        setModels(result.data.models)
-        setModelsWarning(result.data.warning || '')
-      } else setModelsError(result)
-    } catch {
-      if (mounted.current && seq === modelSeq.current) setModelsError({ code: 'network_error' })
+      setModels(result.models)
+      setModelsWarning(result.warning)
+    } catch (cause) {
+      if (mounted.current && seq === modelSeq.current) setModelsError(normalizeError(cause))
     } finally {
       if (mounted.current && seq === modelSeq.current) setModelsLoading(false)
     }
@@ -173,22 +175,17 @@ export function Onboarding({
     setSaving(true)
     setError(null)
     try {
-      const result = await saveAppSettings(buildLlmPatch(form, view))
+      const next = await saveAppSettingsMutation.mutateAsync(buildLlmPatch(form, view))
       if (!mounted.current) return
-      const next = appSettingsViewOf(result)
-      if (!next) {
-        setError(result)
-        return
-      }
       setView(next)
       setForm({
         ...llmFormOf(next),
         model: next.llm.model || providerMetaFromView(next, next.llm.provider).defaultModel,
       })
-      setAssistantSaved(result.data.settings.llm?.configured === true)
+      setAssistantSaved(next.llm?.configured === true)
       setStep(3)
-    } catch {
-      if (mounted.current) setError({ code: 'network_error' })
+    } catch (cause) {
+      if (mounted.current) setError(normalizeError(cause))
     } finally {
       busy.current = false
       if (mounted.current) setSaving(false)
@@ -201,26 +198,22 @@ export function Onboarding({
     setSaving(true)
     setError(null)
     try {
-      const result = await saveAppSettings({
+      await saveAppSettingsMutation.mutateAsync({
         onboarding: { version: 1, status: skipped ? 'skipped' : 'completed' },
       })
       if (!mounted.current) return
-      if (!appSettingsViewOf(result)) {
-        setError(result)
-        return
-      }
       // 新手引导完成时默认在后台静默准备提示词智能包（L2-A 语义找词 + 端侧 VLM 复盘），
       // 走多线程分片下载且生图自动让路，不阻塞首图进入工作台。
       if (!skipped && preparePromptBundle) {
-        void controlSemanticTags('download').catch(() => {})
+        void semanticTagsMutation.mutateAsync({ action: 'download' }).catch(() => {})
         // 只预取默认（高精）档的三件套：引擎 + 权重 + mmproj。
         for (const id of vlmTierEntries(VLM_DEFAULT_TIER)?.ids ?? []) {
           void downloadLocalModel(id).catch(() => {})
         }
       }
       onClose?.({ settingsTab })
-    } catch {
-      if (mounted.current) setError({ code: 'network_error' })
+    } catch (cause) {
+      if (mounted.current) setError(normalizeError(cause))
     } finally {
       busy.current = false
       if (mounted.current) setSaving(false)

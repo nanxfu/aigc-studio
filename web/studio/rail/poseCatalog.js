@@ -5,10 +5,8 @@
  * 划分的内存缓存与在途请求，避免重复拉取并在回显已选姿势时随时找回同组视角。
  */
 
-import { apiUrl, request, resourceFetch, routePath } from '../../api.js'
+import { apiUrl, resourceFetch, routePath } from '../../api.js'
 
-const catalogCache = new Map()
-const inflightRequests = new Map()
 const assetUrlCache = new Map()
 const assetInflight = new Map()
 const MAX_ASSET_CACHE = 240
@@ -53,35 +51,6 @@ export async function loadPoseAssetObjectUrl(id, kind = 'thumb') {
     })
 
   assetInflight.set(key, promise)
-  return promise
-}
-
-export function getCachedPoseCatalog(sfw = true) {
-  return catalogCache.get(Boolean(sfw)) || null
-}
-
-export async function loadPoseCatalog({ sfw = true, force = false } = {}) {
-  const key = Boolean(sfw)
-  if (!force && catalogCache.has(key)) {
-    return catalogCache.get(key)
-  }
-  if (!force && inflightRequests.has(key)) {
-    return inflightRequests.get(key)
-  }
-  const promise = request(`${routePath('posesCatalog')}?sfw=${key ? '1' : '0'}`, {
-    method: 'GET',
-  })
-    .then((result) => {
-      if (!result?.ok || !result.data?.groups) {
-        throw new Error(result?.message || 'load failed')
-      }
-      catalogCache.set(key, result.data)
-      return result.data
-    })
-    .finally(() => {
-      inflightRequests.delete(key)
-    })
-  inflightRequests.set(key, promise)
   return promise
 }
 

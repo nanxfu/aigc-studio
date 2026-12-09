@@ -24,7 +24,7 @@
 import React from 'react'
 
 import { IMPORT } from '../../../shared/contract.js'
-import { importImageFile } from '../../api/resources.js'
+import { useImportImageMutation } from '../../query/useImportMutations.ts'
 import { formatText } from '../../logic/format.js'
 import {
   IMPORT_ACCEPT,
@@ -86,6 +86,7 @@ export function ImageDropzone(props) {
   const [dragging, setDragging] = React.useState(false)
   const [dragKind, setDragKind] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  const importMutation = useImportImageMutation()
 
   const inputRef = React.useRef(null)
   const dragDepthRef = React.useRef(0)
@@ -169,12 +170,11 @@ export function ImageDropzone(props) {
         toast('studio.import.tooLarge', { size: importMaxMiB() })
         return
       }
-      const result = await importImageFile({
+      const entry = await importMutation.mutateAsync({
         data: uploadDataUrl,
         name: precheck.name || undefined,
       })
       if (!aliveRef.current) return
-      const entry = result && result.ok && result.data ? result.data.entry : null
       if (!entry) {
         toast('studio.import.failed')
         return

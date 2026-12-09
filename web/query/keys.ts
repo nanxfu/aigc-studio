@@ -14,11 +14,26 @@ export const studioQueryKeys = {
   historyTrees: () => ['studio', 'history-tree'] as const,
   chat: () => ['studio', 'chat'] as const,
   models: () => ['studio', 'models'] as const,
+  loraCards: () => ['studio', 'lora-cards'] as const,
+  loraRecipes: () => ['studio', 'lora-recipes'] as const,
   localLoraDownloads: () => ['studio', 'local-lora-downloads'] as const,
   stats: (params?: Record<string, unknown>) =>
     params === undefined ? (['studio', 'stats'] as const) : (['studio', 'stats', params] as const),
   logs: () => ['studio', 'logs'] as const,
   workspace: () => ['studio', 'workspace'] as const,
+  uiState: () => ['studio', 'ui-state'] as const,
+  // 工作区级只读域：设置、语义标签状态、性能账本。
+  settings: () => ['studio', 'settings'] as const,
+  appSettings: () => ['studio', 'app-settings'] as const,
+  tagStatus: () => ['studio', 'tag-status'] as const,
+  traces: () => ['studio', 'traces'] as const,
+  tracesSummary: (params: Record<string, unknown>) => ['studio', 'traces', 'summary', params] as const,
+  tracesRuns: (params: Record<string, unknown>) => ['studio', 'traces', 'runs', params] as const,
+  // 灵感墙按「媒体类型 + 排序 + 周期」分桶；游标属于 pageParam，不进 key。
+  inspirations: (params: Record<string, unknown>) => ['studio', 'inspirations', params] as const,
+  // 左栏姿势库与 ControlNet 权重：按 presetId 缓存，切模型才回源。
+  poses: (sfw: boolean) => ['studio', 'poses', sfw ? 'sfw' : 'all'] as const,
+  controlNet: (presetId: string) => ['studio', 'control-net', presetId] as const,
   // 报价类预检：参数（预算 / 区域 / 偏好）进 key，同一组参数在弹层反复刷新时复用缓存，
   // 显式刷新由 mutation 的 invalidate 驱动，不再靠组件自己维护 alive / 定时器。
   vastQuote: (params: Record<string, unknown>) => ['studio', 'vast-quote', params] as const,

@@ -3,8 +3,6 @@
  * restoreOriginal / openImageTool / activateImport / importFrame / 草稿焦点切换）。
  */
 
-import { concatVideosRequest } from '../../api/core.ts'
-import { importImageFile } from '../../api/resources.ts'
 import { formatText } from '../../logic/format.js'
 import { jobParamsToFormPatch } from '../../logic/formReconcile.js'
 import { isBareImportOf, iteratePatch, previewRecallOf } from '../../logic/generate.js'
@@ -13,6 +11,18 @@ import { importPrecheckOf } from '../../logic/import.js'
 export interface StudioNavigationDeps {
   t: (key: string, vars?: Record<string, unknown>) => string
   alive: <T>(p: Promise<T>) => Promise<T | null>
+  /** 导入图片（Query 层的 mutation）；返回导入后的 entry，失败抛 ApiError。 */
+  importImage: (input: {
+    data: string
+    name?: string
+    purpose?: 'frame_ref'
+  }) => Promise<Record<string, any>>
+  /** 拼接多段视频；返回 `{ entry, mode }`，失败抛 ApiError。 */
+  concatVideos: (input: {
+    paths: string[]
+    title?: string
+    totalDuration?: number | null
+  }) => Promise<{ entry: Record<string, any>; mode?: string }>
   ui: any
   form: any
   library: any
@@ -28,7 +38,8 @@ export interface StudioNavigationDeps {
 export function createStudioNavigation(deps: StudioNavigationDeps) {
   const {
     t,
-    alive,
+    importImage,
+    concatVideos,
     ui,
     form,
     library,
@@ -326,15 +337,16 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
         ui.showToast(formatText(t(precheck.errorKey), precheck.params || null))
       return null
     }
-    const response: any = await alive(
-      importImageFile({
+    let entry: Record<string, any> | null = null
+    try {
+      entry = await importImage({
         data: precheck.dataUrl,
         name: (payload && typeof payload.name === 'string' && payload.name) || precheck.name || undefined,
         purpose: hidden ? 'frame_ref' : undefined,
-      }),
-    )
-    if (!response) return null
-    const entry = response.ok && response.data ? response.data.entry : null
+      })
+    } catch {
+      entry = null
+    }
     if (!entry) {
       if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.import.failed'))
       return null
@@ -356,21 +368,22 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
       ui.showToast(t('studio.video.shotStripNeedTwo'))
       return null
     }
-    const response: any = await alive(
-      concatVideosRequest({
+    let result: { entry: Record<string, any>; mode?: string } | null = null
+    try {
+      result = await concatVideos({
         paths,
         title: payload?.title,
         totalDuration: payload?.totalDuration,
-      }),
-    )
-    if (!response) return null
-    if (!response.ok || !response.data?.entry) {
-      const msg = response.error || t('studio.video.concatFailed')
-      ui.showToast(msg)
+      })
+    } catch {
+      result = null
+    }
+    if (!result || !result.entry) {
+      ui.showToast(t('studio.video.concatFailed'))
       return null
     }
-    const entry = response.data.entry
-    const modeKey = response.data.mode === 'reencode' ? 'studio.video.concatDoneReencode' : 'studio.video.concatDone'
+    const entry = result.entry
+    const modeKey = result.mode === 'reencode' ? 'studio.video.concatDoneReencode' : 'studio.video.concatDone'
     ui.showToast(formatText(t(modeKey), { count: paths.length }))
     if (typeof library.loadHistory === 'function') await library.loadHistory()
     if (entry?.image?.path) openPath(entry.image.path)

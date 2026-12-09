@@ -7,12 +7,12 @@
 
 import React from 'react'
 
-import { fetchUiState, saveUiState } from '../../api/resources.ts'
+import { useSaveUiStateMutation, useUiStateQuery } from '../../query/useWorkspaceQueries.ts'
 import { useUiStore } from '../../stores/useUiStore.ts'
 import { useStudioHostState } from '../HostStateContext.tsx'
 import { KAGGLE_INSTALL_COMMAND } from '../../logic/guidance.js'
 import { completionNotice, isCompletion, stripNoticePrefix } from '../../logic/notice.js'
-import { buildUiStatePatch, uiStateViewOf } from '../../logic/uiState.js'
+import { buildUiStatePatch } from '../../logic/uiState.js'
 
 /** 单调递增的 Toast 编号，避免同一毫秒连续提示发生 id 碰撞。 */
 let nextToastId = 0
@@ -200,21 +200,15 @@ export function useStudioUi({
     storeDismissToast()
   }
 
-  // 界面态只是体验优化：挂载时读一次，失败静默回落默认值（收起），不弹错误提示。
+  // 界面态只是体验优化：Query 读一次，读失败静默回落默认值（收起），不弹错误提示。
+  const uiState = useUiStateQuery()
+  const saveUiStateMutation = useSaveUiStateMutation()
   React.useEffect(() => {
-    let alive = true
-    Promise.resolve(fetchUiState()).then((result) => {
-      if (!alive) return
-      const saved = uiStateViewOf(result)
-      if (saved) {
-        advancedOpenRef.current = saved.advancedOpen
-        useUiStore.setState({ advancedOpen: saved.advancedOpen })
-      }
-    })
-    return () => {
-      alive = false
-    }
-  }, [])
+    const saved = uiState.data
+    if (!saved) return
+    advancedOpenRef.current = saved.advancedOpen
+    useUiStore.setState({ advancedOpen: saved.advancedOpen })
+  }, [uiState.data])
 
   /**
    * 展开 / 收起「高级设置」：先更新本地状态，再 fire-and-forget 保存。
@@ -224,7 +218,7 @@ export function useStudioUi({
     setAdvancedOpen((prev) => !prev)
     const next = !advancedOpenRef.current
     advancedOpenRef.current = next
-    Promise.resolve(saveUiState(buildUiStatePatch({ advancedOpen: next }))).catch(() => {})
+    saveUiStateMutation.mutate(buildUiStatePatch({ advancedOpen: next }))
   }
 
   // 新的本地错误出现时，附带递增序号，确保不会被之前收起的旧错误键屏蔽。

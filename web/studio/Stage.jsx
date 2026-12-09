@@ -53,7 +53,7 @@ import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
 import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
 import { Mesh3DStage } from './stage/Mesh3DStage.jsx'
 import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
-import { evaluateOutputPrompt, fetchOutputAttribution } from '../api/resources.js'
+import { useEvaluatePromptAttributionMutation } from '../query/useStageQueries.ts'
 import { useAttributionStore } from './editor/attributionStore.ts'
 import { AttributionOverlay } from './stage/AttributionOverlay.jsx'
 import { ShotStrip } from './stage/ShotStrip.jsx'
@@ -315,10 +315,9 @@ export function Stage(props) {
   const currentImageRelPath = image && typeof image.path === 'string' ? image.path : ''
   const currentImageRelPathRef = React.useRef(currentImageRelPath)
   currentImageRelPathRef.current = currentImageRelPath
-  const evalSeqRef = React.useRef(0)
+  const attributionMutation = useEvaluatePromptAttributionMutation()
 
   React.useEffect(() => {
-    evalSeqRef.current += 1
     if (attributionImagePath && attributionImagePath !== currentImageRelPath) {
       resetAttribution()
     } else if (evaluatingAttribution) {
@@ -334,32 +333,19 @@ export function Stage(props) {
     }
     const reqPath = currentImageRelPath
     const reqPrompt = prompt
-    const seq = evalSeqRef.current + 1
-    evalSeqRef.current = seq
     setEvaluatingAttribution(true)
     try {
-      const [attrRes, evalRes] = await Promise.all([
-        fetchOutputAttribution(reqPath),
-        evaluateOutputPrompt({
-          path: reqPath,
-          prompt: reqPrompt,
-          family: typeof params?.family === 'string' ? params.family : '',
-          presetId: typeof params?.presetId === 'string' ? params.presetId : '',
-        }),
-      ])
-      if (evalSeqRef.current !== seq || currentImageRelPathRef.current !== reqPath) return
-      const sidecar =
-        (attrRes?.ok && attrRes.data?.available ? attrRes.data.attribution : null) ||
-        (evalRes?.ok ? evalRes.data?.sidecar : null) ||
-        null
-      const postAnns =
-        evalRes?.ok && Array.isArray(evalRes.data?.annotations) ? evalRes.data.annotations : []
-      const evaluatedClauses =
-        evalRes?.ok && Array.isArray(evalRes.data?.clauses) ? evalRes.data.clauses : []
-      const evaluatedMode = evalRes?.ok ? evalRes.data?.mode : 'unconfigured'
-      if (!sidecar && postAnns.length === 0 && evaluatedMode === 'unconfigured') {
+      const result = await attributionMutation.mutateAsync({
+        path: reqPath,
+        prompt: reqPrompt,
+        family: typeof params?.family === 'string' ? params.family : '',
+        presetId: typeof params?.presetId === 'string' ? params.presetId : '',
+      })
+      // 结果只对「发起时那张图」有效：图片已切走就整条丢弃（mutation 不负责取消）。
+      if (currentImageRelPathRef.current !== reqPath) return
+      if (!result.sidecar && result.annotations.length === 0 && result.mode === 'unconfigured') {
         ui?.showToast?.(
-          attrRes?.ok && attrRes.data?.vlmAvailable === false
+          result.vlmAvailable === false
             ? t('studio.attribution.vlmMissing')
             : t('studio.attribution.unavailable'),
         )
@@ -368,20 +354,24 @@ export function Stage(props) {
       setAttributionResult({
         imagePath: reqPath,
         sourcePrompt: reqPrompt,
-        attribution: sidecar,
-        postAnnotations: postAnns,
-        clauses: evaluatedClauses,
-        mode: evaluatedMode,
+        attribution: result.sidecar,
+        postAnnotations: result.annotations,
+        clauses: result.clauses,
+        mode: result.mode,
         // 没有白盒热力图时，只要拿到 VLM 框也进入检视态：定位信息来自 bbox 而不是热力蒙版。
-        inspectMode: Boolean(sidecar) || evaluatedClauses.some((item) => Array.isArray(item?.bbox)),
+        inspectMode:
+          Boolean(result.sidecar) ||
+          result.clauses.some((item) => Array.isArray(item?.bbox)),
       })
       ui?.showToast?.(
-        formatText(t('studio.attribution.evaluated'), { missed: postAnns.length }),
+        formatText(t('studio.attribution.evaluated'), { missed: result.annotations.length }),
       )
+    } catch (error) {
+      if (currentImageRelPathRef.current !== reqPath) return
+      const normalized = error instanceof Error ? error.message : ''
+      ui?.fail?.('attribution_failed', normalized)
     } finally {
-      if (evalSeqRef.current === seq) {
-        setEvaluatingAttribution(false)
-      }
+      setEvaluatingAttribution(false)
     }
   }
 

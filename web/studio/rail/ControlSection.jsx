@@ -8,7 +8,6 @@
 
 import React from 'react'
 
-import { request, routePath } from '../../api.js'
 import {
   CONTROL_MODES,
   controlFeatureEnabled,
@@ -17,6 +16,10 @@ import {
   controlStateOf,
   renderControlImage,
 } from '../../logic/control.js'
+import {
+  useControlNetWeightMutation,
+  useControlNetWeightQuery,
+} from '../../query/useControlNetQueries.ts'
 import { Icon } from '../icons.jsx'
 import { Fieldset } from './Fieldset.jsx'
 
@@ -54,8 +57,16 @@ export function ControlSection({
   const availableModes = Array.isArray(modes) && modes.length > 0 ? modes : [...CONTROL_MODES]
   const [processing, setProcessing] = React.useState(false)
   const [error, setError] = React.useState('')
-  const [weight, setWeight] = React.useState(null)
-  const [weightBusy, setWeightBusy] = React.useState(false)
+  const weightQuery = useControlNetWeightQuery(preset?.id || '', {
+    enabled:
+      controlFeatureEnabled() &&
+      provider === 'local-gpu' &&
+      Boolean(preset) &&
+      preset.supportsControlNet === true,
+  })
+  const weightMutation = useControlNetWeightMutation()
+  const weight = weightQuery.data ?? null
+  const weightBusy = weightMutation.isPending
   const [preferredMode, setPreferredMode] = React.useState(availableModes[0])
   const [expanded, setExpanded] = React.useState(!collapsible)
   const inputRef = React.useRef(null)
@@ -66,33 +77,14 @@ export function ControlSection({
   const mode = current?.mode || (availableModes.includes(preferredMode) ? preferredMode : availableModes[0])
   const showBody = !collapsible || expanded || Boolean(current) || processing || Boolean(error)
 
-  React.useEffect(() => {
-    if (!controlFeatureEnabled() || provider !== 'local-gpu' || !preset || preset.supportsControlNet !== true) return undefined
-    let alive = true
-    request(`${routePath('localGpuControlNet')}?presetId=${encodeURIComponent(preset.id || '')}`, { method: 'GET' })
-      .then((result) => {
-        if (alive && result?.ok && result.data?.controlNet) setWeight(result.data.controlNet)
-      })
-      .catch(() => {})
-    return () => { alive = false }
-  }, [provider, preset?.id, preset?.supportsControlNet])
-
   if (!controlFeatureEnabled() || !preset || preset.supportsControlNet !== true) return null
 
   async function prepareWeight() {
-    setWeightBusy(true)
     setError('')
     try {
-      const result = await request(routePath('localGpuControlNet'), {
-        method: 'POST',
-        body: JSON.stringify({ presetId: preset.id }),
-      })
-      if (!result?.ok) throw new Error(result?.message || t('studio.control.weightFailed'))
-      setWeight(result.data?.controlNet || { ready: true })
+      await weightMutation.mutateAsync(preset.id)
     } catch (err) {
-      setError(String(err?.message || err))
-    } finally {
-      setWeightBusy(false)
+      setError(String(err?.message || err || t('studio.control.weightFailed')))
     }
   }
 

@@ -1,13 +1,16 @@
 import React from 'react'
 
-import { controlLocalGpuSetup, fetchLocalGpuSetup } from '../../api/localModels.js'
-import { saveAppSettings, saveSettings } from '../../api/resources.js'
+import { normalizeError } from '../../query/errors.ts'
+import {
+  useSaveAppSettingsMutation,
+  useSaveRuntimeSettingsMutation,
+} from '../../query/useSettingsQueries.ts'
+import { useLocalGpuSetup } from '../../hooks/useLocalGpuSetup.js'
 import {
   buildImageApiPatch,
   imageApiFormOf,
   imageApiVendorSwitchPatch,
 } from '../../logic/appSettings.js'
-import { settingsViewOf } from '../../logic/settings.js'
 import { OAuthManualPanel } from '../guidance/DirectLoginCard.jsx'
 import { Icon } from '../icons.jsx'
 import exampleImage from '../posters/inspire-4.webp'
@@ -37,8 +40,12 @@ export function OnboardingCompute({
   const [selected, setSelected] = React.useState(initialProvider)
   const [hovered, setHovered] = React.useState('')
   const [saving, setSaving] = React.useState(false)
-  const [setup, setSetup] = React.useState(null)
-  const [localWorking, setLocalWorking] = React.useState(false)
+  // 本机 GPU 准备状态复用全应用共享的那一份轮询（顶栏 / 设置 / 引导看到同一个进度）。
+  const gpuSetup = useLocalGpuSetup()
+  const setup = gpuSetup.setup
+  const localWorking = gpuSetup.working
+  const saveAppSettingsMutation = useSaveAppSettingsMutation()
+  const saveRuntimeSettingsMutation = useSaveRuntimeSettingsMutation()
   const [imageForm, setImageForm] = React.useState(() => imageApiFormOf(appView))
   const mounted = React.useRef(true)
   const pending = React.useRef(false)
@@ -54,32 +61,9 @@ export function OnboardingCompute({
   }, [saving, localWorking, onBusyChange])
 
   React.useEffect(() => {
-    if (selected !== 'local-gpu') return undefined
-    let alive = true
-    fetchLocalGpuSetup().then((result) => {
-      if (alive && result.ok) setSetup(result.setup)
-    })
-    return () => {
-      alive = false
-    }
+    if (selected !== 'local-gpu') return
+    void gpuSetup.refresh()
   }, [selected])
-
-  React.useEffect(() => {
-    if (!ACTIVE_SETUP.includes(setup?.phase)) return undefined
-    let alive = true
-    let timer
-    const poll = async () => {
-      const result = await fetchLocalGpuSetup()
-      if (!alive) return
-      if (result.ok) setSetup(result.setup)
-      if (!result.ok || ACTIVE_SETUP.includes(result.setup?.phase)) timer = setTimeout(poll, 1200)
-    }
-    timer = setTimeout(poll, 1200)
-    return () => {
-      alive = false
-      clearTimeout(timer)
-    }
-  }, [setup?.phase])
 
   const login = selected === 'colab' ? compute.colabLogin : compute.kaggleLogin
   const loginState = login?.login?.state || 'idle'
@@ -99,15 +83,12 @@ export function OnboardingCompute({
   async function prepareLocal(action) {
     if (pending.current) return
     pending.current = true
-    setLocalWorking(true)
     try {
-      const result = await controlLocalGpuSetup(action)
+      const result = action === 'cancel' ? await gpuSetup.cancel() : await gpuSetup.start()
       if (!mounted.current) return
-      if (result.ok) setSetup(result.setup)
-      else onError(result)
+      if (!result?.ok) onError(normalizeError(result, 'local_gpu_setup_failed'))
     } finally {
       pending.current = false
-      if (mounted.current) setLocalWorking(false)
     }
   }
 
@@ -126,13 +107,9 @@ export function OnboardingCompute({
     setSaving(true)
     try {
       if (selected === 'cloud-api') {
-        const saved = await saveAppSettings(buildImageApiPatch(imageForm, appView))
-        if (!saved.ok || !saved.data?.settings) {
-          onError(saved)
-          return
-        }
+        await saveAppSettingsMutation.mutateAsync(buildImageApiPatch(imageForm, appView))
       }
-      const result = await saveSettings({
+      await saveRuntimeSettingsMutation.mutateAsync({
         provider: selected,
         ...(selected === 'kaggle'
           ? { kaggleTransport: 'direct', accelerator: 'NvidiaTeslaT4' }
@@ -141,11 +118,9 @@ export function OnboardingCompute({
         ...(['kaggle', 'colab'].includes(selected) ? { idleTimeoutSec: 1800 } : {}),
       })
       if (!mounted.current) return
-      if (!settingsViewOf(result)) {
-        onError(result)
-        return
-      }
       onDone(selected)
+    } catch (cause) {
+      if (mounted.current) onError(normalizeError(cause))
     } finally {
       pending.current = false
       if (mounted.current) setSaving(false)

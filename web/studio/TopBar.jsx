@@ -10,11 +10,11 @@ import { useNow } from '../hooks/useNow.js'
 
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
 import { usePresence } from './hooks/usePresence.js'
-import { fetchWorkspace, switchWorkspace } from '../api/resources.js'
+import { useSwitchWorkspaceMutation, useWorkspaceQuery } from '../query/useWorkspaceQueries.ts'
 import { formatDuration, formatText } from '../logic/format.js'
 import { computeStatusOf, deviceShortOf, idleShutdownOf, meteredSessionOf, providerLabelOf } from '../logic/status.js'
 import { presetProviderRestrictionOf, variantSelectPatch } from '../logic/preset.js'
-import { normalizeWorkspaceView, workspaceLabelOf, workspaceViewOf } from '../logic/workspace.js'
+import { normalizeWorkspaceView, workspaceLabelOf } from '../logic/workspace.js'
 import { desktop } from '../runtime.js'
 import { ComputePopover } from './ComputePopover.jsx'
 import { Icon } from './icons.jsx'
@@ -33,8 +33,7 @@ export function TopBar(props) {
   const { t, isEn, ui, compute, form: formDomain, library, actions, guidance } = { ...(ctx || {}), ...props }
   const { form: fields, patchForm, selectPreset } = formDomain
   const { view, setView, openLogs, openSettings } = ui
-  const { session, sessionState, presets } = compute
-  const list = Array.isArray(presets) ? presets : []
+  const { session, presets } = compute
   const creationMode = formDomain?.creationMode || (fields.mediaType === 'video' ? 'video' : 'image')
   // 顶栏跨创作/作品库常驻，保持下载轮询与队列入口不随模型卡卸载而消失。
   const gpuSetup = useLocalGpuSetup({ onReady: compute.refreshState })
@@ -206,19 +205,20 @@ export function TopBar(props) {
 
   // ── 当前工作区（独立客户端 Phase 1 新增）────────────────────────────
   // 首选 /state 下发的 workspace:{current,recent,switchable}；字段未就绪（旧服务端 /
-  // 启动早期）时用 GET /api/workspace 兜底一次，等 /state 带上该字段后就不再重复请求。
+  // 启动早期）时才开启 GET /api/workspace，等 /state 带上该字段后自动停用。
   const hostWorkspace = compute && compute.workspace && typeof compute.workspace === 'object' ? compute.workspace : null
   const hostWorkspaceView = hostWorkspace ? normalizeWorkspaceView(hostWorkspace) : null
   const hostWorkspaceCurrent = hostWorkspaceView ? hostWorkspaceView.current : ''
-  const [fallbackWorkspace, setFallbackWorkspace] = React.useState(null)
   const [workspaceOverride, setWorkspaceOverride] = React.useState(null)
   const [workspaceOpen, setWorkspaceOpen] = React.useState(Boolean(props.defaultWorkspaceOpen))
-  const [workspaceBusy, setWorkspaceBusy] = React.useState(false)
-  const [workspaceError, setWorkspaceError] = React.useState('')
   const workspaceWrapRef = React.useRef(null)
   const workspacePopoverPresence = usePresence(workspaceOpen, 150)
+  const workspaceQuery = useWorkspaceQuery({ enabled: !hostWorkspaceView })
+  const workspaceMutation = useSwitchWorkspaceMutation()
+  const workspaceBusy = workspaceMutation.isPending
+  const workspaceError = workspaceMutation.isError ? t('topbar.workspace.switchFailed') : ''
   // 切换成功后先展示本次返回的视图（override），等 /state 快照追上新的 current 再清掉。
-  const workspace = workspaceOverride || hostWorkspaceView || fallbackWorkspace
+  const workspace = workspaceOverride || hostWorkspaceView || workspaceQuery.data || null
   const workspaceCurrent = workspace ? workspace.current : ''
   // 后端报告有活跃任务时不允许切换（switchable:false），入口保持可见但置灰。
   const workspaceSwitchable = !workspace || workspace.switchable !== false
@@ -228,22 +228,6 @@ export function TopBar(props) {
       setWorkspaceOverride(null)
     }
   }, [hostWorkspaceCurrent, workspaceOverride])
-
-  React.useEffect(() => {
-    if (hostWorkspaceView) {
-      setFallbackWorkspace(null)
-      return undefined
-    }
-    let alive = true
-    fetchWorkspace().then((result) => {
-      if (!alive) return
-      const view = workspaceViewOf(result)
-      if (view) setFallbackWorkspace(view)
-    })
-    return () => {
-      alive = false
-    }
-  }, [hostWorkspaceCurrent])
 
   // 工作区菜单：Esc 与点击外部都关闭。
   React.useEffect(() => {
@@ -273,20 +257,15 @@ export function TopBar(props) {
   async function applyWorkspace(nextPath) {
     const target = typeof nextPath === 'string' ? nextPath.trim() : ''
     if (!target || workspaceBusy) return
-    setWorkspaceBusy(true)
-    setWorkspaceError('')
-    const result = await switchWorkspace(target)
-    setWorkspaceBusy(false)
-    const view2 = workspaceViewOf(result)
-    if (!view2) {
-      setWorkspaceError(t('topbar.workspace.switchFailed'))
-      return
+    try {
+      const view = await workspaceMutation.mutateAsync(target)
+      setWorkspaceOverride(view)
+      setWorkspaceOpen(false)
+      // 切换成功后 host 快照是新工作区的唯一权威来源；缓存域已由 mutation 清空。
+      refreshHostState()
+    } catch {
+      // 错误原因由 workspaceMutation.isError 渲染在菜单里。
     }
-    setWorkspaceOverride(view2)
-    setFallbackWorkspace(null)
-    setWorkspaceOpen(false)
-    // 拉一次 /state：workspace 与作品列表都要按新工作区刷新。
-    refreshHostState()
   }
 
   /**

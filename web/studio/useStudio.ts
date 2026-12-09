@@ -17,6 +17,8 @@ import { stateJobs } from '../logic/jobs.js'
 import { modePresetCandidateOf, providerNameKeyOf } from '../logic/preset.js'
 import { autoSwitchProviderOf } from '../logic/providerSelection.js'
 import { useStudioHostState } from './HostStateContext.tsx'
+import { useConcatVideosMutation } from '../query/useVideoMutations.ts'
+import { useImportImageMutation } from '../query/useImportMutations.ts'
 import { useChatThread } from './hooks/useChatThread.js'
 import { useDesktopNotifications } from './hooks/useDesktopNotifications.ts'
 import { useImageTool } from './hooks/useImageTool.js'
@@ -268,6 +270,8 @@ export function useStudio(props?: Record<string, any>) {
 
   const referenceSlot = useReferenceSlot({ t, alive, ui, form, library })
   const queueState = useStudioQueue({ state, control, imageTool, library, ui })
+  const importImage = useImportImageMutation()
+  const concatVideos = useConcatVideosMutation()
 
   const importLocked =
     library.selected?.image?.mediaType === 'mesh3d' ||
@@ -276,6 +280,8 @@ export function useStudio(props?: Record<string, any>) {
   const nav = createStudioNavigation({
     t,
     alive,
+    importImage: (input) => importImage.mutateAsync(input) as Promise<Record<string, any>>,
+    concatVideos: (input) => concatVideos.mutateAsync(input),
     ui,
     form,
     library,

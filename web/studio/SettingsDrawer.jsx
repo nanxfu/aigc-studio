@@ -16,20 +16,22 @@ import {
   probeLocalGpuConfig,
   saveLocalGpuConfig,
 } from '../api/localModels.js'
+import { normalizeError } from '../query/errors.ts'
 import {
-  fetchAppSettings,
-  fetchLlmModels,
-  fetchSettings,
-  previewVastHosts,
-  probeSalad,
-  probeWorker,
-  saveAppSettings,
-  saveSettings,
-} from '../api/resources.js'
+  useAppSettingsQuery,
+  useRuntimeSettingsQuery,
+  useSaveAppSettingsMutation,
+  useSaveRuntimeSettingsMutation,
+} from '../query/useSettingsQueries.ts'
+import {
+  useLlmModelsMutation,
+  useProbeSaladMutation,
+  useProbeWorkerMutation,
+  useVastSettingsPreviewMutation,
+} from '../query/useSettingsProbeMutations.ts'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.js'
 import { setLanguage } from '../i18n.js'
 import {
-  appSettingsViewOf,
   buildImageApiPatch,
   buildLlmPatch,
   buildSaladPatch,
@@ -54,7 +56,6 @@ import {
   hasSettingsChanges,
   hfTokenSourceKey,
   settingsErrorText,
-  settingsViewOf,
   validateSettingsForm,
 } from '../logic/settings.js'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
@@ -169,6 +170,15 @@ export function SettingsDrawer(props) {
   const [statsRefreshKey, setStatsRefreshKey] = React.useState(0)
   const statsWideOpenerRef = React.useRef(null)
   const reportStats = React.useCallback((state) => setStatsView(state), [])
+  // 设置与宿主快照共用 Query 缓存：读走 query、写走 mutation，抽屉里的 form 只是编辑草稿。
+  const runtimeSettingsQuery = useRuntimeSettingsQuery()
+  const appSettingsQuery = useAppSettingsQuery()
+  const saveAppSettingsMutation = useSaveAppSettingsMutation()
+  const saveRuntimeSettingsMutation = useSaveRuntimeSettingsMutation()
+  const workerProbeMutation = useProbeWorkerMutation()
+  const saladProbeMutation = useProbeSaladMutation()
+  const vastPreviewMutation = useVastSettingsPreviewMutation()
+  const llmModelsMutation = useLlmModelsMutation()
   const refreshLocalGpuState = React.useCallback(async () => {
     try {
       const next = await fetchLocalGpuConfig()
@@ -187,69 +197,94 @@ export function SettingsDrawer(props) {
   const [llmModelsSource, setLlmModelsSource] = React.useState('')
   const [llmModelsWarning, setLlmModelsWarning] = React.useState('')
   const modelFetchKeyRef = React.useRef('')
-  const modelFetchSeqRef = React.useRef(0)
+
+  // 运行设置：Query 数据 → 编辑表单。reloadKey 变化时 refetch 一次。
+  const runtimeSettings = runtimeSettingsQuery.data ?? null
+  // 已应用过的服务端快照：保存成功后会写回同一份数据，这里靠引用比较跳过二次重置，
+  // 否则「保存算力页」会把助手页未保存的草稿一起冲掉。
+  const appliedRuntimeRef = React.useRef(null)
+  const applyRuntimeSettings = React.useCallback((next) => {
+    appliedRuntimeRef.current = next
+    setView(next)
+    const base = formFromSettings(next)
+    const targetProvider = ui?.settingsTarget?.provider
+    const merged =
+      defaultDraft && typeof defaultDraft === 'object' ? { ...base, ...defaultDraft } : base
+    setForm(targetProvider ? { ...merged, provider: targetProvider } : merged)
+    setStatus('ready')
+  }, [defaultDraft, ui?.settingsTarget?.provider])
 
   React.useEffect(() => {
-    let alive = true
-    setStatus('loading')
-    setLoadError(null)
-    fetchSettings().then((result) => {
-      if (!alive) return
-      const next = settingsViewOf(result)
-      if (next) {
-        setView(next)
-        const base = formFromSettings(next)
-        const targetProvider = ui?.settingsTarget?.provider
-        const merged =
-          defaultDraft && typeof defaultDraft === 'object' ? { ...base, ...defaultDraft } : base
-        setForm(targetProvider ? { ...merged, provider: targetProvider } : merged)
-        setStatus('ready')
-        return
-      }
+    if (runtimeSettingsQuery.isPending) {
+      setStatus('loading')
+      setLoadError(null)
+      return
+    }
+    if (runtimeSettingsQuery.isError || !runtimeSettings) {
       setStatus('error')
       setLoadError({
-        code: (result && result.code) || 'internal_error',
-        message: (result && result.message) || '',
+        code: runtimeSettingsQuery.error?.code || 'internal_error',
+        message: runtimeSettingsQuery.error?.message || '',
       })
-    })
-    return () => {
-      alive = false
+      return
     }
-  }, [reloadKey])
+    if (appliedRuntimeRef.current === runtimeSettings) return
+    applyRuntimeSettings(runtimeSettings)
+  }, [runtimeSettings, runtimeSettingsQuery.isPending, runtimeSettingsQuery.isError, runtimeSettingsQuery.error, applyRuntimeSettings])
 
   React.useEffect(() => {
-    let alive = true
-    setAppStatus('loading')
-    setAppLoadError(null)
-    fetchAppSettings().then((result) => {
-      if (!alive) return
-      const next = appSettingsViewOf(result)
-      if (!next) {
-        setAppStatus('error')
-        setAppLoadError({
-          code: (result && result.code) || 'internal_error',
-          message: (result && result.message) || '',
-        })
-        return
-      }
-      setAppView(next)
-      setLlmForm(llmFormOf(next))
-      setUiForm(uiFormOf(next))
-      setWorkerForm(workerFormOf(next))
-      setSaladForm(saladFormOf(next))
-      setVastForm(vastFormOf(next))
-      const baseImageApi = imageApiFormOf(next)
-      const targetVendor = ui?.settingsTarget?.vendor
-      setImageApiForm(
-        targetVendor
-          ? { ...baseImageApi, ...imageApiVendorSwitchPatch(targetVendor, next.imageApi) }
-          : baseImageApi,
-      )
-      setAppStatus('ready')
-    })
+    if (reloadKey === 0) return
+    void runtimeSettingsQuery.refetch()
+  }, [reloadKey, runtimeSettingsQuery])
+
+  // 应用设置：Query 数据 → 各页签编辑表单。
+  const appSettings = appSettingsQuery.data ?? null
+  const appliedAppRef = React.useRef(null)
+  const applyAppSettings = React.useCallback((next) => {
+    appliedAppRef.current = next
+    setAppView(next)
+    setLlmForm(llmFormOf(next))
+    setUiForm(uiFormOf(next))
+    setWorkerForm(workerFormOf(next))
+    setSaladForm(saladFormOf(next))
+    setVastForm(vastFormOf(next))
+    const baseImageApi = imageApiFormOf(next)
+    const targetVendor = ui?.settingsTarget?.vendor
+    setImageApiForm(
+      targetVendor
+        ? { ...baseImageApi, ...imageApiVendorSwitchPatch(targetVendor, next.imageApi) }
+        : baseImageApi,
+    )
+    setAppStatus('ready')
+  }, [ui?.settingsTarget?.vendor])
+
+  React.useEffect(() => {
+    if (appSettingsQuery.isPending) {
+      setAppStatus('loading')
+      setAppLoadError(null)
+      return
+    }
+    if (appSettingsQuery.isError || !appSettings) {
+      setAppStatus('error')
+      setAppLoadError({
+        code: appSettingsQuery.error?.code || 'internal_error',
+        message: appSettingsQuery.error?.message || '',
+      })
+      return
+    }
+    if (appliedAppRef.current === appSettings) return
+    applyAppSettings(appSettings)
+  }, [appSettings, appSettingsQuery.isPending, appSettingsQuery.isError, appSettingsQuery.error, applyAppSettings])
+
+  React.useEffect(() => {
+    if (appReloadKey === 0) return
+    void appSettingsQuery.refetch()
+  }, [appReloadKey, appSettingsQuery])
+
+  React.useEffect(() => {
     fetchLocalGpuConfig()
       .then((result) => {
-        if (!alive || !result || !result.ok || !result.config) return
+        if (!result || !result.ok || !result.config) return
         const normalized = normalizeLocalGpuView(result.config)
         setLocalGpuView(normalized)
       })
@@ -257,13 +292,10 @@ export function SettingsDrawer(props) {
     void gpuSetup.refresh()
     fetchLocalHardware()
       .then((result) => {
-        if (alive && result?.ok && result.hardware) setLocalGpuHardware(result.hardware)
+        if (result?.ok && result.hardware) setLocalGpuHardware(result.hardware)
       })
       .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [appReloadKey])
+  }, [])
 
   useFocusTrap({
     panelRef,
@@ -289,7 +321,6 @@ export function SettingsDrawer(props) {
         previous ? { ...previous, ...providerSwitchPatch(appView, rest.provider) } : previous,
       )
       modelFetchKeyRef.current = ''
-      modelFetchSeqRef.current += 1
       setLlmModels([])
       setLlmModelsLoading(false)
       setLlmModelsError(null)
@@ -386,24 +417,15 @@ export function SettingsDrawer(props) {
 
   /** 测试连接：直接打 /api/worker/probe；未保存的地址 / Token 也能先验证。 */
   async function testWorker() {
-    if (!workerForm || workerProbing) return
+    if (!workerForm || workerProbeMutation.isPending) return
     setWorkerProbing(true)
     setWorkerProbe(null)
-    const result = await probeWorker({
-      endpointUrl: workerForm.endpointUrl,
-      token: workerForm.token,
-    })
+    const result = await workerProbeMutation
+      .mutateAsync({ endpointUrl: workerForm.endpointUrl, token: workerForm.token })
+      .catch((cause) => ({ probe: null, failure: normalizeError(cause, 'worker_unreachable') }))
     setWorkerProbing(false)
-    const probe =
-      result &&
-      result.ok &&
-      result.data &&
-      result.data.probe &&
-      typeof result.data.probe === 'object'
-        ? result.data.probe
-        : null
-    if (probe) {
-      setWorkerProbe(probe)
+    if (result.probe) {
+      setWorkerProbe(result.probe)
       return
     }
     setWorkerProbe({
@@ -414,106 +436,90 @@ export function SettingsDrawer(props) {
       capabilities: null,
       modelId: null,
       error: {
-        code: (result && result.code) || 'worker_unreachable',
-        message: (result && result.message) || '',
+        code: result.failure?.code || 'worker_unreachable',
+        message: result.failure?.message || '',
       },
     })
   }
 
   /** Salad 连接测试：可用未保存的 Key / org / project，只读查询配额。 */
   async function testSalad() {
-    if (!saladForm || saladProbing) return
+    if (!saladForm || saladProbeMutation.isPending) return
     setSaladProbing(true)
     setSaladProbe(null)
-    const result = await probeSalad({
-      apiKey: saladForm.apiKey,
-      org: saladForm.org,
-      project: saladForm.project,
-    })
+    const result = await saladProbeMutation
+      .mutateAsync({ apiKey: saladForm.apiKey, org: saladForm.org, project: saladForm.project })
+      .catch((cause) => ({ probe: null, failure: normalizeError(cause, 'remote_error') }))
     setSaladProbing(false)
-    const probe =
-      result &&
-      result.ok &&
-      result.data &&
-      result.data.probe &&
-      typeof result.data.probe === 'object'
-        ? result.data.probe
-        : null
-    if (probe) {
-      setSaladProbe(probe)
+    if (result.probe) {
+      setSaladProbe(result.probe)
       return
     }
     setSaladProbe({
       ok: false,
       error: {
-        code: (result && result.code) || 'remote_error',
-        message: (result && result.message) || '',
+        code: result.failure?.code || 'remote_error',
+        message: result.failure?.message || '',
       },
     })
   }
 
   /** Vast 实时试算：只读查询 Top-K 与空池反推预算，不创建实例、不产生费用。 */
   async function testVastPreview() {
-    if (!vastForm || vastPreviewing) return
+    if (!vastForm || vastPreviewMutation.isPending) return
     setVastPreviewing(true)
     setVastPreview(null)
     const presetId = form && form.presetId ? form.presetId : ''
-    const result = await previewVastHosts({
-      apiKey: vastForm.apiKey,
-      presetId,
-      preference: vastForm.preference,
-      maxHourlyBudget: vastForm.maxHourlyBudget,
-      sessionMode: vastForm.sessionMode,
-      minReliability: vastForm.minReliability,
-    })
+    const result = await vastPreviewMutation
+      .mutateAsync({
+        apiKey: vastForm.apiKey,
+        presetId,
+        preference: vastForm.preference,
+        maxHourlyBudget: vastForm.maxHourlyBudget,
+        sessionMode: vastForm.sessionMode,
+        minReliability: vastForm.minReliability,
+      })
+      .catch((cause) => ({ preview: null, failure: normalizeError(cause, 'remote_error') }))
     setVastPreviewing(false)
-    const preview =
-      result &&
-      result.ok &&
-      result.data &&
-      result.data.preview &&
-      typeof result.data.preview === 'object'
-        ? result.data.preview
-        : null
     // Host 恒以 HTTP 200 + { ok, preview } 返回：`preview.ok` 为 false 时带空池反推预算。
-    if (preview && (preview.ok === true || preview.ok === false)) {
-      setVastPreview(preview)
+    if (result.preview && (result.preview.ok === true || result.preview.ok === false)) {
+      setVastPreview(result.preview)
       return
     }
     setVastPreview({
       ok: false,
       error: {
-        code: (result && result.code) || 'remote_error',
-        message: (result && result.message) || '',
+        code: result.failure?.code || 'remote_error',
+        message: result.failure?.message || '',
       },
     })
   }
 
   async function fetchModels() {
-    if (!llmForm || llmModelsLoading) return
+    if (!llmForm || llmModelsMutation.isPending) return
     const key = `${llmForm.provider}|${llmForm.baseUrl || ''}|${llmForm.apiKey ? 'typed' : 'saved'}`
     modelFetchKeyRef.current = key
-    const seq = (modelFetchSeqRef.current += 1)
     setLlmModelsLoading(true)
     setLlmModelsError(null)
     setLlmModelsWarning('')
-    const result = await fetchLlmModels({
-      provider: llmForm.provider,
-      baseUrl: llmForm.baseUrl,
-      apiKey: llmForm.apiKey,
-    })
-    if (seq !== modelFetchSeqRef.current || modelFetchKeyRef.current !== key) return
-    setLlmModelsLoading(false)
-    if (!result.ok) {
+    try {
+      const data = await llmModelsMutation.mutateAsync({
+        provider: llmForm.provider,
+        baseUrl: llmForm.baseUrl,
+        apiKey: llmForm.apiKey,
+      })
+      if (modelFetchKeyRef.current !== key) return
+      setLlmModels(data.models)
+      setLlmModelsSource(data.source)
+      setLlmModelsWarning(data.warning)
+    } catch (cause) {
+      if (modelFetchKeyRef.current !== key) return
       setLlmModels([])
       setLlmModelsSource('')
-      setLlmModelsError({ code: result.code || 'internal_error', message: result.message || '' })
-      return
+      setLlmModelsError(normalizeError(cause))
+    } finally {
+      if (modelFetchKeyRef.current === key) setLlmModelsLoading(false)
     }
-    const data = result.data && typeof result.data === 'object' ? result.data : {}
-    setLlmModels(Array.isArray(data.models) ? data.models : [])
-    setLlmModelsSource(typeof data.source === 'string' ? data.source : '')
-    setLlmModelsWarning(typeof data.warning === 'string' ? data.warning : '')
   }
 
   const validation = form ? validateSettingsForm(form) : { ok: true, errors: [], localModels: {} }
@@ -625,87 +631,30 @@ export function SettingsDrawer(props) {
     setSaving(true)
     setSaveError(null)
 
-    if (workerDirty) {
-      const workerResult = await saveAppSettings(workerPatch)
-      const nextApp = appSettingsViewOf(workerResult)
-      if (!nextApp) {
-        saveLockRef.current = false
-        setSaving(false)
-        setSaveError({
-          code: (workerResult && workerResult.code) || 'internal_error',
-          message: (workerResult && workerResult.message) || '',
-        })
-        return false
-      }
-      setAppView(nextApp)
-      setWorkerForm(workerFormOf(nextApp))
-      setWorkerProbe(null)
-    }
+    // 四个应用设置分组可能需要依次保存：每个都会返回完整的脱敏视图，
+    // 后者覆盖前者，因此顺序执行而不是并发（服务端是读-改-写，并发会互相覆盖）。
+    const appPatches = [
+      workerDirty ? { patch: workerPatch, apply: (next) => { setAppView(next); setWorkerForm(workerFormOf(next)); setWorkerProbe(null) } } : null,
+      imageApiDirty ? { patch: imageApiPatch, apply: (next) => { setAppView(next); setImageApiForm(imageApiFormOf(next)) } } : null,
+      saladDirty ? { patch: saladPatch, apply: (next) => { setAppView(next); setSaladForm(saladFormOf(next)); setSaladProbe(null) } } : null,
+      vastDirty ? { patch: vastPatch, apply: (next) => { setAppView(next); setVastForm(vastFormOf(next)); setVastPreview(null) } } : null,
+    ].filter(Boolean)
 
-    if (imageApiDirty) {
-      const imageResult = await saveAppSettings(imageApiPatch)
-      const nextApp = appSettingsViewOf(imageResult)
-      if (!nextApp) {
-        saveLockRef.current = false
-        setSaving(false)
-        setSaveError({
-          code: (imageResult && imageResult.code) || 'internal_error',
-          message: (imageResult && imageResult.message) || '',
-        })
-        return false
+    try {
+      for (const entry of appPatches) {
+        const next = await saveAppSettingsMutation.mutateAsync(entry.patch)
+        entry.apply(next)
       }
-      setAppView(nextApp)
-      setImageApiForm(imageApiFormOf(nextApp))
-    }
-
-    if (saladDirty) {
-      const saladResult = await saveAppSettings(saladPatch)
-      const nextApp = appSettingsViewOf(saladResult)
-      if (!nextApp) {
-        saveLockRef.current = false
-        setSaving(false)
-        setSaveError({
-          code: (saladResult && saladResult.code) || 'internal_error',
-          message: (saladResult && saladResult.message) || '',
-        })
-        return false
+      if (computeDirty) {
+        // mutation 成功后失效 settings / app-settings / state 三个域；
+        // 上面的 effect 会在新数据到达时把 view 与 form 重置为服务端口径。
+        await saveRuntimeSettingsMutation.mutateAsync(payload)
       }
-      setAppView(nextApp)
-      setSaladForm(saladFormOf(nextApp))
-      setSaladProbe(null)
-    }
-
-    if (vastDirty) {
-      const vastResult = await saveAppSettings(vastPatch)
-      const nextApp = appSettingsViewOf(vastResult)
-      if (!nextApp) {
-        saveLockRef.current = false
-        setSaving(false)
-        setSaveError({
-          code: (vastResult && vastResult.code) || 'internal_error',
-          message: (vastResult && vastResult.message) || '',
-        })
-        return false
-      }
-      setAppView(nextApp)
-      setVastForm(vastFormOf(nextApp))
-      setVastPreview(null)
-    }
-
-    if (computeDirty) {
-      const result = await saveSettings(payload)
-      const next = settingsViewOf(result)
-      if (!next) {
-        saveLockRef.current = false
-        setSaving(false)
-        setSaveError({
-          code: (result && result.code) || 'internal_error',
-          message: (result && result.message) || '',
-        })
-        return false
-      }
-      setView(next)
-      setForm(formFromSettings(next))
+    } catch (cause) {
+      saveLockRef.current = false
+      setSaving(false)
+      setSaveError(normalizeError(cause))
+      return false
     }
     // 只改了生图 API 的服务商 / 模型或本机 GPU 路径时也要刷新宿主快照：/state 会同步最新 configuredProviders 与 localGpu。
     if (
@@ -726,17 +675,17 @@ export function SettingsDrawer(props) {
     saveLockRef.current = true
     setLlmSaving(true)
     setLlmError(null)
-    const result = await saveAppSettings(llmPatch)
-    const next = appSettingsViewOf(result)
-    saveLockRef.current = false
-    setLlmSaving(false)
-    if (!next) {
-      setLlmError({
-        code: (result && result.code) || 'internal_error',
-        message: (result && result.message) || '',
-      })
+    let next
+    try {
+      next = await saveAppSettingsMutation.mutateAsync(llmPatch)
+    } catch (cause) {
+      saveLockRef.current = false
+      setLlmSaving(false)
+      setLlmError(normalizeError(cause))
       return false
     }
+    saveLockRef.current = false
+    setLlmSaving(false)
     setAppView(next)
     setLlmForm(llmFormOf(next))
     setUiForm(uiFormOf(next))
@@ -755,18 +704,18 @@ export function SettingsDrawer(props) {
     if (!hasAppSettingsChanges(patch)) return
     saveLockRef.current = true
     setUiSaving(true)
-    const result = await saveAppSettings(patch)
-    saveLockRef.current = false
-    setUiSaving(false)
-    const nextView = appSettingsViewOf(result)
-    if (!nextView) {
-      setUiError({
-        code: (result && result.code) || 'internal_error',
-        message: (result && result.message) || '',
-      })
+    let nextView
+    try {
+      nextView = await saveAppSettingsMutation.mutateAsync(patch)
+    } catch (cause) {
+      saveLockRef.current = false
+      setUiSaving(false)
+      setUiError(normalizeError(cause))
       setUiForm(uiFormOf(appView || {}))
       return
     }
+    saveLockRef.current = false
+    setUiSaving(false)
     setAppView(nextView)
     setUiForm(uiFormOf(nextView))
     setLlmForm((previous) => previous || llmFormOf(nextView))

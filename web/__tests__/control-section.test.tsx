@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, screen } from '@testing-library/react'
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { ControlSection } from '../studio/rail/ControlSection.jsx'
 
 const SDXL_PRESET = {
@@ -51,14 +52,14 @@ afterEach(() => {
 
 describe('ControlSection (Phase 2.4 线稿/草图轻量卡片)', () => {
   it('不支持 ControlNet 的模型不渲染卡片', () => {
-    const { container } = render(
+    const { container } = renderWithQuery(
       <ControlSection t={t} preset={NO_CONTROL_PRESET} control={null} modes={['lineart', 'scribble', 'canny']} />,
     )
     expect(container.firstChild).toBeNull()
   })
 
   it('collapsible 模式下默认折叠为单行轻量卡片，点击展开后显示线稿/轻涂/轮廓模式', () => {
-    render(
+    renderWithQuery(
       <ControlSection
         t={t}
         preset={SDXL_PRESET}
@@ -89,7 +90,7 @@ describe('ControlSection (Phase 2.4 线稿/草图轻量卡片)', () => {
       end: 0.85,
       invert: false,
     }
-    render(
+    renderWithQuery(
       <ControlSection
         t={t}
         preset={SDXL_PRESET}
@@ -116,7 +117,7 @@ describe('ControlSection (Phase 2.4 线稿/草图轻量卡片)', () => {
       end: 0.85,
       invert: true,
     }
-    render(
+    renderWithQuery(
       <ControlSection
         t={t}
         preset={SDXL_PRESET}

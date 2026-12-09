@@ -7,7 +7,7 @@
 
 import React from 'react'
 
-import { fetchTracesSummary } from '../../../api/resources.js'
+import { useTracesSummaryQuery } from '../../../query/useStatsQueries.ts'
 import {
   aggregateErrorRows,
   errorKeyOf,
@@ -47,51 +47,32 @@ export function SettingsStatsSection({
 }) {
   const [range, setRange] = React.useState('30d')
   const [provider, setProvider] = React.useState('')
-  const [status, setStatus] = React.useState('loading')
-  const [summary, setSummary] = React.useState(null)
-  const [unfiltered, setUnfiltered] = React.useState(null)
-  const [error, setError] = React.useState(null)
-  const [reloadKey, setReloadKey] = React.useState(0)
 
+  const filtered = useTracesSummaryQuery({ range, ...(provider ? { provider } : {}) })
+  // 候选来源：筛选生效后另取一份不带 provider 的同范围汇总；未过滤时复用当前汇总。
+  const unfilteredQuery = useTracesSummaryQuery({ range }, { enabled: Boolean(provider) })
+  const summary = filtered.data ?? null
+  const unfiltered = provider ? (unfilteredQuery.data ?? null) : summary
+  // 外部（清空统计 / 新任务完成）通过 refreshKey 要求重取：key 不是查询参数，只触发 refetch。
   React.useEffect(() => {
-    let alive = true
-    setStatus('loading')
-    setError(null)
-    fetchTracesSummary({ range, provider }).then((result) => {
-      if (!alive) return
-      if (result?.ok && result.data?.summary) {
-        setSummary(result.data.summary)
-        // 未过滤时这份汇总本身就是候选来源，省掉下面那次重复请求。
-        if (!provider) setUnfiltered(result.data.summary)
-        setStatus('ready')
-        return
-      }
-      setSummary(null)
-      // 路由缺失（旧 Host）与真实读取失败分开提示。
-      setStatus(
-        result?.code === 'route_missing' || result?.status === 404 ? 'unsupported' : 'error',
-      )
-      setError({ code: result?.code || 'internal_error', message: result?.message || '' })
-    })
-    return () => {
-      alive = false
-    }
-  }, [range, provider, reloadKey, refreshKey])
-
-  // 候选来源：筛选生效后，另取一份同范围、不带 provider 的汇总喂下拉框；
-  // 未过滤时复用上面的汇总，不重复请求；失败时静默回退。
-  React.useEffect(() => {
-    if (!provider) return undefined
-    let alive = true
-    fetchTracesSummary({ range }).then((result) => {
-      if (!alive) return
-      if (result?.ok && result.data?.summary) setUnfiltered(result.data.summary)
-      else setUnfiltered(null)
-    })
-    return () => {
-      alive = false
-    }
-  }, [range, provider, reloadKey, refreshKey])
+    if (refreshKey === 0) return
+    void filtered.refetch()
+    if (provider) void unfilteredQuery.refetch()
+    // 只在外部刷新令牌变化时重取，避免把 refetch 本身当依赖。
+  }, [refreshKey])
+  // 路由缺失（旧 Host）与真实读取失败分开提示。
+  const errorStatus = filtered.error?.status
+  const errorCode = filtered.error?.code
+  const status = filtered.isError
+    ? errorCode === 'route_missing' || errorStatus === 404
+      ? 'unsupported'
+      : 'error'
+    : filtered.isPending
+      ? 'loading'
+      : 'ready'
+  const error = filtered.isError
+    ? { code: errorCode || 'internal_error', message: filtered.error?.message || '' }
+    : null
 
   const kpis = summary?.kpis ?? {}
   const empty = status === 'ready' && isSummaryEmpty(summary)
@@ -166,7 +147,7 @@ export function SettingsStatsSection({
             {t('settings.stats.loadFailed')}
             {error?.code ? ` · ${error.code}` : ''}
           </p>
-          <button type="button" className="ofs-chip" onClick={() => setReloadKey((key) => key + 1)}>
+          <button type="button" className="ofs-chip" onClick={() => { void filtered.refetch() }}>
             {t('settings.stats.retry')}
           </button>
         </div>

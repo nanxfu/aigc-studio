@@ -7,7 +7,11 @@
 
 import React from 'react'
 
-import { clearTraces, fetchTracesExport, fetchTracesRuns } from '../../../api/resources.js'
+import {
+  useClearTracesMutation,
+  useExportTracesMutation,
+  useTracesRunsQuery,
+} from '../../../query/useStatsQueries.ts'
 import { useFocusTrap } from '../../hooks/useFocusTrap.js'
 import {
   STATS_MATRIX_COLUMNS,
@@ -86,33 +90,26 @@ export function StatsWideModal({
   const [type, setType] = React.useState('all')
   const [statusFilter, setStatusFilter] = React.useState('')
   const [offset, setOffset] = React.useState(0)
-  const [page, setPage] = React.useState({ status: 'loading', items: [], total: 0, hasMore: false })
-  const [exporting, setExporting] = React.useState('')
   const [confirming, setConfirming] = React.useState(false)
-  const [clearing, setClearing] = React.useState(false)
   const [notice, setNotice] = React.useState(null)
-  const [reloadKey, setReloadKey] = React.useState(0)
 
-  React.useEffect(() => {
-    let alive = true
-    setPage((previous) => ({ ...previous, status: 'loading' }))
-    fetchTracesRuns({ range, type, provider, status: statusFilter, limit: PAGE_SIZE, offset }).then((result) => {
-      if (!alive) return
-      if (result?.ok && result.data) {
-        setPage({
-          status: 'ready',
-          items: Array.isArray(result.data.items) ? result.data.items : [],
-          total: Number(result.data.total) || 0,
-          hasMore: result.data.hasMore === true,
-        })
-        return
-      }
-      setPage({ status: 'error', items: [], total: 0, hasMore: false })
-    })
-    return () => {
-      alive = false
-    }
-  }, [range, type, provider, statusFilter, offset, reloadKey])
+  const runs = useTracesRunsQuery({
+    range,
+    type,
+    ...(provider ? { provider } : {}),
+    ...(statusFilter ? { status: statusFilter } : {}),
+    limit: PAGE_SIZE,
+    offset,
+  })
+  const exportMutation = useExportTracesMutation()
+  const clearMutation = useClearTracesMutation()
+  const page = {
+    items: runs.data?.items ?? [],
+    total: runs.data?.total ?? 0,
+    hasMore: runs.data?.hasMore ?? false,
+  }
+  const exporting = exportMutation.isPending ? exportMutation.variables?.format ?? '' : ''
+  const clearing = clearMutation.isPending
 
   // 切换筛选后回到第一页，避免停留在越界 offset。
   React.useEffect(() => {
@@ -138,11 +135,11 @@ export function StatsWideModal({
 
   async function runExport(format) {
     if (exporting) return
-    setExporting(format)
     setNotice(null)
-    const result = await fetchTracesExport({ format, range, provider })
-    setExporting('')
-    if (!result?.ok || !result.blob) {
+    let result
+    try {
+      result = await exportMutation.mutateAsync({ format, range, provider })
+    } catch {
       setNotice({ tone: 'error', text: t('settings.stats.wide.exportFailed') })
       return
     }
@@ -163,18 +160,15 @@ export function StatsWideModal({
 
   async function runClear() {
     if (clearing) return
-    setClearing(true)
-    const result = await clearTraces()
-    setClearing(false)
     setConfirming(false)
-    if (result?.ok) {
+    try {
+      await clearMutation.mutateAsync()
       setNotice({ tone: 'ok', text: t('settings.stats.wide.cleared') })
       showToast?.(t('settings.stats.wide.cleared'))
-      setReloadKey((key) => key + 1)
       onCleared?.()
-      return
+    } catch {
+      setNotice({ tone: 'error', text: t('settings.stats.wide.clearFailed') })
     }
-    setNotice({ tone: 'error', text: t('settings.stats.wide.clearFailed') })
   }
 
   const telemetryText = telemetryEnabled
@@ -306,9 +300,9 @@ export function StatsWideModal({
                 </select>
               </div>
             </div>
-            {page.status === 'error' ? (
+            {runs.isError ? (
               <p className="ofs-settings-error" role="alert">{t('settings.stats.loadFailed')}</p>
-            ) : page.status === 'loading' ? (
+            ) : runs.isPending ? (
               <p className="ofs-stats-note">{t('settings.stats.loading')}</p>
             ) : page.items.length === 0 ? (
               <p className="ofs-stats-note">{t('settings.stats.wide.noRows')}</p>
@@ -368,7 +362,7 @@ export function StatsWideModal({
               <button
                 type="button"
                 className="ofs-chip"
-                disabled={offset <= 0 || page.status === 'loading'}
+                disabled={offset <= 0 || runs.isFetching}
                 onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))}
               >
                 {t('settings.stats.wide.prev')}
@@ -382,7 +376,7 @@ export function StatsWideModal({
               <button
                 type="button"
                 className="ofs-chip"
-                disabled={!page.hasMore || page.status === 'loading'}
+                disabled={!page.hasMore || runs.isFetching}
                 onClick={() => setOffset((value) => value + PAGE_SIZE)}
               >
                 {t('settings.stats.wide.next')}

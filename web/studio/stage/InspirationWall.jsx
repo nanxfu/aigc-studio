@@ -9,7 +9,10 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 
-import { fetchInspirations } from '../../api/resources.js'
+import {
+  flattenInspirations,
+  useInspirationsInfiniteQuery,
+} from '../../query/useInspirationQueries.ts'
 import { formatText } from '../../logic/format.js'
 import { matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
 import { inspirationCache } from '../../logic/inspirationCache.js'
@@ -585,13 +588,6 @@ export function InspirationWall({
   })
   const [sort, setSort] = React.useState(initial.sort)
   const [period, setPeriod] = React.useState(initial.period)
-  const initialBucket = initial.bucket
-  const [items, setItems] = React.useState(initialBucket ? initialBucket.items : [])
-  const [nextCursor, setNextCursor] = React.useState(initialBucket ? initialBucket.nextCursor : null)
-  const [loading, setLoading] = React.useState(!initialBucket)
-  const [loadingMore, setLoadingMore] = React.useState(false)
-  const [error, setError] = React.useState('')
-  const [showingCached, setShowingCached] = React.useState(Boolean(initialBucket?.stale))
   const [previewIndex, setPreviewIndex] = React.useState(-1)
   const [hoveredId, setHoveredId] = React.useState('')
   const [frameBusy, setFrameBusy] = React.useState(false)
@@ -600,6 +596,11 @@ export function InspirationWall({
   const [columnCount, setColumnCount] = React.useState(3)
   const noticeTimerRef = React.useRef(null)
   const prevFeedTypeRef = React.useRef(feedType)
+  const forceRefreshRef = React.useRef(false)
+  // 冷启动首帧：宿主还没响应时先用本地缓存填充，和迁移前的「缓存先行」一致。
+  const initialItems = sort === initial.sort && period === initial.period && initial.bucket
+    ? initial.bucket.items
+    : []
 
   React.useEffect(() => () => {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
@@ -608,19 +609,6 @@ export function InspirationWall({
   const gridRef = React.useRef(null)
   const scrollRef = React.useRef(null)
   const sentinelRef = React.useRef(null)
-  const requestSeqRef = React.useRef(0)
-  const abortRef = React.useRef(null)
-  const itemsRef = React.useRef(items)
-  const bucketAtRef = React.useRef(initialBucket?.at)
-  const pendingRef = React.useRef(false)
-  const tRef = React.useRef(t)
-  tRef.current = t
-
-  React.useEffect(() => () => {
-    requestSeqRef.current += 1
-    abortRef.current?.abort()
-  }, [])
-
   // 监听容器宽度动态调整瀑布流列数。
   React.useEffect(() => {
     const node = gridRef.current
@@ -632,139 +620,43 @@ export function InspirationWall({
     return () => observer.disconnect()
   }, [])
 
-  const loadPage = React.useCallback(async ({
-    targetType = feedType,
-    targetSort,
-    targetPeriod,
-    cursor = '',
-    append = false,
-    refresh = false,
-    background = false,
-  }) => {
-    if (append && pendingRef.current) return
-    const seq = ++requestSeqRef.current
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-    pendingRef.current = true
+  const feed = useInspirationsInfiniteQuery(
+    { type: feedType, sort, period },
+    { forceRefreshRef },
+  )
+  const fetchedItems = React.useMemo(() => flattenInspirations(feed.data), [feed.data])
+  const items = feed.data ? fetchedItems : initialItems
+  const nextCursor = feed.hasNextPage ? (feed.data?.pages.at(-1)?.nextCursor ?? null) : null
+  const loading = feed.isPending && initialItems.length === 0
+  const loadingMore = feed.isFetchingNextPage
+  const error = feed.isError ? feed.error.message || t('studio.inspire.loadFailed') : ''
+  const showingCached = Boolean(feed.data?.pages[0]?.fromCache) && Boolean(error)
 
-    if (append) {
-      setLoadingMore(true)
-    } else {
-      setLoading(true)
-      setLoadingMore(false)
-      setError('')
-      setShowingCached(itemsRef.current.length > 0)
-      if (!background && scrollRef.current) {
-        scrollRef.current.scrollTo({ top: 0, behavior: 'instant' })
-      }
-    }
-
-    let res = await fetchInspirations({
-      type: targetType,
-      sort: targetSort,
-      period: targetPeriod,
-      cursor: cursor || undefined,
-      limit: 24,
-      refresh,
-      signal: controller.signal,
-    })
-    if (seq !== requestSeqRef.current || controller.signal.aborted) return
-
-    // 新端口 / 新进程下先拿宿主磁盘缓存，再异步请求新内容，旧卡片始终可操作。
-    if (!append && !refresh && res.ok && res.data?.stale && Array.isArray(res.data.items)) {
-      const cached = res.data
-      itemsRef.current = cached.items
-      bucketAtRef.current = cached.cachedAt
-      setItems(cached.items)
-      setNextCursor(cached.nextCursor || null)
-      setShowingCached(true)
-      inspirationCache.write(targetSort, targetPeriod, cached.items, cached.nextCursor, cached.cachedAt, targetType)
-      background = true
-      res = await fetchInspirations({
-        type: targetType,
-        sort: targetSort,
-        period: targetPeriod,
-        limit: 24,
-        refresh: true,
-        signal: controller.signal,
-      })
-      if (seq !== requestSeqRef.current || controller.signal.aborted) return
-    }
-    pendingRef.current = false
-
-    if (!res.ok || !res.data || !Array.isArray(res.data.items)) {
-      setError(res.message || tRef.current('studio.inspire.loadFailed'))
-      setLoading(false)
-      setLoadingMore(false)
-      return
-    }
-
-    const incoming = res.data.items
-    const next = typeof res.data.nextCursor === 'string' ? res.data.nextCursor : null
-    const previousItems = itemsRef.current
-    const seen = new Set(append ? previousItems.map(entry => entry.id) : [])
-    const merged = append ? [...previousItems] : []
-    for (const entry of incoming) {
-      if (seen.has(entry.id)) continue
-      seen.add(entry.id)
-      merged.push(entry)
-    }
-    itemsRef.current = merged
-    // 翻页不能让首屏的旧数据重新变为新鲜。
-    const at = append ? bucketAtRef.current : (res.data.cachedAt || Date.now())
-    bucketAtRef.current = at
-    inspirationCache.write(targetSort, targetPeriod, merged, next, at, targetType)
-    setItems(merged)
-    setNextCursor(next)
-    setShowingCached(false)
-    if (!append) setPreviewIndex(previous => {
-      const id = previousItems[previous]?.id
-      return background && id ? merged.findIndex(entry => entry.id === id) : -1
-    })
-    setError('')
-    setLoading(false)
-    setLoadingMore(false)
-  }, [feedType])
+  /** 手动刷新：翻页游标一并重置，从第一页重新取。 */
+  const reload = React.useCallback(
+    (options = {}) => {
+      if (options.reset !== false && scrollRef.current) scrollRef.current.scrollTop = 0
+      if (options.force) forceRefreshRef.current = true
+      void feed.refetch()
+    },
+    [feed],
+  )
 
   // 媒体类型或筛选变化时在绘制前切换桶，避免短暂显示上一模式/筛选的卡片。
   React.useLayoutEffect(() => {
-    let activeSort = sort
-    let activePeriod = period
     if (prevFeedTypeRef.current !== feedType) {
       prevFeedTypeRef.current = feedType
       const saved = inspirationCache.selection(feedType)
-      activeSort = saved.sort
-      activePeriod = saved.period
       setSort(saved.sort)
       setPeriod(saved.period)
       setHoveredId('')
       setAppliedId('')
     } else {
-      inspirationCache.select(activeSort, activePeriod, feedType)
+      inspirationCache.select(sort, period, feedType)
     }
-    requestSeqRef.current += 1
-    abortRef.current?.abort()
-    pendingRef.current = false
     setPreviewIndex(-1)
-    const hit = inspirationCache.read(activeSort, activePeriod, feedType)
-    itemsRef.current = hit?.items || []
-    bucketAtRef.current = hit?.at
-    setShowingCached(Boolean(hit?.stale))
-    setError('')
-    setLoadingMore(false)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
-    if (hit) {
-      setItems(hit.items)
-      setNextCursor(hit.nextCursor)
-      setLoading(false)
-      if (hit.stale) void loadPage({ targetType: feedType, targetSort: activeSort, targetPeriod: activePeriod, refresh: true, background: true })
-      return
-    }
-    setItems([])
-    setNextCursor(null)
-    void loadPage({ targetType: feedType, targetSort: activeSort, targetPeriod: activePeriod, append: false })
-  }, [feedType, sort, period, loadPage])
+  }, [feedType, sort, period])
 
   // 滚到底部自动翻页。
   React.useEffect(() => {
@@ -773,16 +665,23 @@ export function InspirationWall({
       return undefined
     }
     const observer = new IntersectionObserver((entries) => {
-      if (!pendingRef.current && entries.some((entry) => entry.isIntersecting)) {
-        void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, cursor: nextCursor, append: true })
+      if (!feed.isFetchingNextPage && entries.some((entry) => entry.isIntersecting)) {
+        void feed.fetchNextPage()
       }
     }, { root: scrollRef.current, rootMargin: '320px 0px' })
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [nextCursor, loading, loadingMore, error, feedType, sort, period, loadPage])
+  }, [nextCursor, loading, loadingMore, error, feed])
 
   const columns = React.useMemo(() => distributeColumns(items, columnCount), [items, columnCount])
   const activePreviewItem = previewIndex >= 0 && previewIndex < items.length ? items[previewIndex] : null
+
+  // 每取到新页就同步本地缓存：冷启动（宿主未起来）时用它做首帧，与迁移前一致。
+  React.useEffect(() => {
+    if (!feed.data || items.length === 0) return
+    const at = feed.data.pages[0]?.cachedAt || Date.now()
+    inspirationCache.write(sort, period, items, nextCursor, at, feedType)
+  }, [feed.data, items, nextCursor, sort, period, feedType])
 
   function showApplyNotice(outcome) {
     if (!outcome) return
@@ -881,7 +780,7 @@ export function InspirationWall({
             title={t('studio.inspire.refresh')}
             aria-label={t('studio.inspire.refresh')}
             disabled={loading}
-            onClick={() => void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, append: false, refresh: true })}
+            onClick={() => reload({ force: true })}
           >
             <Icon name="refresh" size={14} />
           </button>
@@ -897,7 +796,7 @@ export function InspirationWall({
             <button
               type="button"
               className="ofs-inspire-inline-retry"
-              onClick={() => void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, append: false, refresh: true })}
+              onClick={() => reload({ force: true })}
             >
               <Icon name="refresh" size={12} />
               <span>{t('studio.inspire.retry')}</span>
@@ -919,7 +818,7 @@ export function InspirationWall({
               <button
                 type="button"
                 className="ofs-inspire-retry-btn"
-                onClick={() => void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, append: false, refresh: true })}
+                onClick={() => reload({ force: true })}
               >
                 <Icon name="refresh" size={13} />
                 <span>{t('studio.inspire.retry')}</span>
@@ -974,7 +873,7 @@ export function InspirationWall({
                   type="button"
                   className="ofs-inspire-more-btn"
                   disabled={loading}
-                  onClick={() => void loadPage({ targetType: feedType, targetSort: sort, targetPeriod: period, cursor: nextCursor, append: true })}
+                  onClick={() => { if (!feed.isFetchingNextPage) void feed.fetchNextPage() }}
                 >
                   {t('studio.inspire.loadMore')}
                 </button>

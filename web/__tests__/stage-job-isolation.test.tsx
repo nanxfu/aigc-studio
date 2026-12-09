@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { Stage } from '../studio/Stage.jsx'
 import { zh } from '../dict/zh.js'
 import { GenerationPreview } from '../studio/stage/GenerationPreview.jsx'
@@ -131,7 +132,7 @@ function renderStage({
     previewWork: vi.fn(),
   }
 
-  return render(
+  return renderWithQuery(
     <Stage
       t={t}
       ui={ui}
@@ -248,7 +249,7 @@ describe('Stage pending job state isolation', () => {
       ...createQueuedTextJob(),
       preview: createRunningRedrawJob().preview,
     }
-    const { container } = render(
+    const { container } = renderWithQuery(
       <GenerationPreview
         t={(k: string) => k}
         job={queuedWithStalePreview}
@@ -267,7 +268,7 @@ describe('Stage pending job state isolation', () => {
 
   it('shows the 5-stage pipeline monitor over the blurred latent preview when running', () => {
     const runningJob = createRunningRedrawJob()
-    const { container } = render(
+    const { container } = renderWithQuery(
       <GenerationPreview
         t={(k: string) => k}
         job={runningJob}
@@ -307,7 +308,7 @@ describe('Stage pending job state isolation', () => {
         },
       },
     }
-    const { container } = render(
+    const { container } = renderWithQuery(
       <GenerationPreview
         t={(k: string) => k}
         job={downloadingJob}
@@ -333,7 +334,7 @@ describe('Stage pending job state isolation', () => {
       stageCode: 'queued',
       createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
     }
-    const { container } = render(
+    const { container } = renderWithQuery(
       <GenerationPreview
         t={t}
         job={longWaitLocalJob}

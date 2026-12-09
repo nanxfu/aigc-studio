@@ -1,6 +1,7 @@
-import { fireEvent, render } from '@testing-library/react'
+import { fireEvent } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { Stage } from '../studio/Stage.jsx'
 import { ShotStrip } from '../studio/stage/ShotStrip.jsx'
 
@@ -88,7 +89,7 @@ function renderStage({ references, mode = 'new_draft' }: { references: any[]; mo
     openImageTool: vi.fn(),
   }
 
-  return render(
+  return renderWithQuery(
     <Stage
       t={t}
       ui={ui}
@@ -139,14 +140,14 @@ describe('video draft stage with a locked opening frame', () => {
 
 describe('ShotStrip self-explaining states', () => {
   it('empty strip explains what the strip is for', () => {
-    const { container } = render(<ShotStrip {...stripProps()} />)
+    const { container } = renderWithQuery(<ShotStrip {...stripProps()} />)
     expect(container.textContent).toContain('studio.video.stripIntro')
     expect(container.querySelector('.ofs-shot-slot')).toBeNull()
   })
 
   it('single shot shows a clickable next-slot and no reorder arrows', () => {
     const onExtend = vi.fn()
-    const { container } = render(
+    const { container } = renderWithQuery(
       <ShotStrip {...stripProps({ shots: [shot('outputs/a/01.mp4')], onExtend })} />,
     )
 
@@ -162,7 +163,7 @@ describe('ShotStrip self-explaining states', () => {
   })
 
   it('two shots unlock sequencing, concat and reorder arrows', () => {
-    const { container } = render(
+    const { container } = renderWithQuery(
       <ShotStrip {...stripProps({ shots: [shot('outputs/a/01.mp4'), shot('outputs/b/01.mp4')] })} />,
     )
 
@@ -180,7 +181,7 @@ describe('ShotStrip self-explaining states', () => {
   it('draft card sits at the strip tail and reopens the draft', () => {
     const onOpenDraft = vi.fn()
     const onDismissDraft = vi.fn()
-    const { container } = render(
+    const { container } = renderWithQuery(
       <ShotStrip
         {...stripProps({
           shots: [shot('outputs/a/01.mp4')],
@@ -210,7 +211,7 @@ describe('ShotStrip self-explaining states', () => {
   })
 
   it('draft mode hides the extend action so the strip stays a chain view', () => {
-    const { container } = render(
+    const { container } = renderWithQuery(
       <ShotStrip
         {...stripProps({
           shots: [shot('outputs/a/01.mp4')],

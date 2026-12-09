@@ -24,13 +24,14 @@ import { activeQualityModeOf } from '../../../shared/variants.js'
 import {
   deleteLocalLoraCard,
   deleteLoraRecipe,
-  fetchLocalLoraCards,
-  fetchLoraRecipes,
   importLocalLora,
   importLocalLoraFromUrl,
   inspectLoraUrl,
   saveLoraRecipe,
 } from '../../api/localModels.js'
+import { useLoraCardsQuery, useLoraRecipesQuery } from '../../query/useLoraLibraryQueries.ts'
+import { studioQueryKeys } from '../../query/keys.ts'
+import { useQueryClient } from '@tanstack/react-query'
 import { Icon } from '../icons.jsx'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
@@ -88,8 +89,27 @@ export function StyleSection({
   const [inspectState, setInspectState] = React.useState({ busy: false, message: '' })
   const [importState, setImportState] = React.useState({ busy: false, message: '' })
   const [downloadState, setDownloadState] = React.useState({ busy: false, message: '' })
-  const [cards, setCards] = React.useState([])
-  const [recipes, setRecipes] = React.useState([])
+  // 卡片库与配方以 Query 缓存为唯一来源：写操作直接改缓存，不用本地 state 再镜像一份。
+  const queryClient = useQueryClient()
+  const cardsQuery = useLoraCardsQuery()
+  const recipesQuery = useLoraRecipesQuery()
+  const cards = cardsQuery.data ?? []
+  const recipes = recipesQuery.data ?? []
+  const setCards = React.useCallback(
+    (updater) => {
+      queryClient.setQueryData(studioQueryKeys.loraCards(), (previous) => {
+        const base = Array.isArray(previous) ? previous : []
+        return typeof updater === 'function' ? updater(base) : updater
+      })
+    },
+    [queryClient],
+  )
+  const setRecipes = React.useCallback(
+    (next) => {
+      queryClient.setQueryData(studioQueryKeys.loraRecipes(), Array.isArray(next) ? next : [])
+    },
+    [queryClient],
+  )
   const [recipeName, setRecipeName] = React.useState('')
   const [recipeState, setRecipeState] = React.useState({ busy: false, message: '' })
   const loraRequestRef = React.useRef(0)
@@ -103,23 +123,6 @@ export function StyleSection({
       setInspectState((state) => ({ busy: false, message: state.message }))
       setImportState((state) => ({ busy: false, message: state.message }))
       setDownloadState((state) => ({ busy: false, message: state.message }))
-    }
-  }, [])
-
-  React.useEffect(() => {
-    let cancelled = false
-    fetchLoraRecipes()
-      .then((res) => {
-        if (!cancelled && res.ok) setRecipes(res.recipes)
-      })
-      .catch(() => {})
-    fetchLocalLoraCards()
-      .then((res) => {
-        if (!cancelled && res.ok) setCards(res.cards)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
     }
   }, [])
 

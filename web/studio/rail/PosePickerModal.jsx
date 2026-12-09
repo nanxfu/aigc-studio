@@ -13,7 +13,8 @@ import { createPortal } from 'react-dom'
 import { formatText } from '../../logic/format.js'
 import { Icon } from '../icons.jsx'
 import { PoseImage } from './PoseImage.jsx'
-import { getCachedPoseCatalog, loadPoseCatalog, poseAssetUrl } from './poseCatalog.js'
+import { poseAssetUrl } from './poseCatalog.js'
+import { usePoseCatalogQuery } from '../../query/usePoseQueries.ts'
 
 export { poseAssetUrl }
 
@@ -43,10 +44,11 @@ export function PosePickerModal({
   busy = false,
 }) {
   const [sfw, setSfw] = React.useState(true)
-  const [catalog, setCatalog] = React.useState(() => getCachedPoseCatalog(true))
-  const [loading, setLoading] = React.useState(false)
-  const [error, setError] = React.useState('')
   const [reloadTick, setReloadTick] = React.useState(0)
+  const catalogQuery = usePoseCatalogQuery(sfw, { enabled: open })
+  const catalog = catalogQuery.data ?? null
+  const loading = open && catalogQuery.isPending
+  const error = catalogQuery.isError ? catalogQuery.error.message || t('studio.pose.loadFailed') : ''
   const [query, setQuery] = React.useState('')
   const [selectedSystem, setSelectedSystem] = React.useState('')
   const [selectedCategory, setSelectedCategory] = React.useState('')
@@ -93,35 +95,11 @@ export function PosePickerModal({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [open, inspectGroup, onClose])
 
+  // 重试按钮只要求绕过缓存，因此用 reloadTick 触发一次 refetch，不再自己判断缓存命中。
   React.useEffect(() => {
-    if (!open) return undefined
-    let alive = true
-    const force = reloadTick > 0
-    const cached = !force ? getCachedPoseCatalog(sfw) : null
-    if (cached) {
-      setCatalog(cached)
-      setLoading(false)
-      setError('')
-      return () => {
-        alive = false
-      }
-    }
-    setLoading(true)
-    setError('')
-    loadPoseCatalog({ sfw, force })
-      .then((data) => {
-        if (alive) setCatalog(data)
-      })
-      .catch((err) => {
-        if (alive) setError(String(err?.message || t('studio.pose.loadFailed')))
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [open, sfw, reloadTick, t])
+    if (reloadTick === 0) return
+    void catalogQuery.refetch()
+  }, [reloadTick])
 
   const needle = query.trim().toLowerCase()
 

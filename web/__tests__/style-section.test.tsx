@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { fallbackTranslate } from '../i18n.js'
 import { StyleSection } from '../studio/rail/StyleSection.jsx'
 
@@ -67,7 +68,7 @@ function CustomLoraHarness({
 
 function renderCustomLora(initialLora?: Record<string, unknown> | null) {
   const patchForm = vi.fn()
-  render(<CustomLoraHarness initialLora={initialLora} onPatch={patchForm} />)
+  renderWithQuery(<CustomLoraHarness initialLora={initialLora} onPatch={patchForm} />)
   return patchForm
 }
 
@@ -221,7 +222,7 @@ describe('custom LoRA editor', () => {
 
   it('portals the picker modal to .ofs-root outside .ofs-panel so panel transforms cannot clip it', async () => {
     const user = userEvent.setup()
-    const { container } = render(
+    const { container } = renderWithQuery(
       <div className="ofs-root">
         <aside className="ofs-panel">
           <CustomLoraHarness initialLora={null} onPatch={vi.fn()} />

@@ -6,8 +6,11 @@
 
 import React from 'react'
 
-import { controlSemanticTags, fetchTagStatus } from '../../api/core.js'
 import { deleteLocalModel, downloadLocalModel } from '../../api/localModels.js'
+import {
+  useControlSemanticTagsMutation,
+  useTagStatusQuery,
+} from '../../query/useSettingsQueries.ts'
 import { VLM_DEFAULT_TIER, vlmTierEntries } from '../../../shared/local-models.js'
 import { Icon } from '../icons.jsx'
 
@@ -40,13 +43,15 @@ function statusLabelOf(semantic, isEn) {
 
 export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = null }) {
   const isEn = t?.lang === 'en'
-  const [semantic, setSemantic] = React.useState(null)
   const [busy, setBusy] = React.useState(false)
   const [evalBusy, setEvalBusy] = React.useState(false)
   const [evalError, setEvalError] = React.useState('')
   const [requestError, setRequestError] = React.useState('')
   const aliveRef = React.useRef(false)
-  const seqRef = React.useRef(0)
+
+  const tagStatus = useTagStatusQuery()
+  const control = useControlSemanticTagsMutation()
+  const semantic = tagStatus.data?.semantic ?? null
 
   React.useEffect(() => {
     aliveRef.current = true
@@ -55,29 +60,6 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
     }
   }, [])
 
-  const refresh = React.useCallback(async () => {
-    const seq = (seqRef.current += 1)
-    try {
-      const res = await fetchTagStatus()
-      if (!aliveRef.current || seq !== seqRef.current) return
-      if (res?.ok && res.data?.status?.semantic) {
-        setSemantic(res.data.status.semantic)
-        setRequestError('')
-      } else if (res && !res.ok) {
-        setRequestError(String(res.error || (isEn ? 'Failed to read status' : '状态读取失败')))
-      }
-    } catch (err) {
-      if (!aliveRef.current || seq !== seqRef.current) return
-      setRequestError(String(err?.message || err))
-    }
-  }, [isEn])
-
-  React.useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  const autoYieldPaused =
-    semantic?.state === 'paused' && semantic?.pausedReason && semantic.pausedReason !== 'manual_pause'
   const vectorBuild = semantic?.vectorBuild && typeof semantic.vectorBuild === 'object'
     ? semantic.vectorBuild
     : null
@@ -85,35 +67,13 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
     ? Math.round((Number(vectorBuild.nextRow) / Number(vectorBuild.total)) * 100)
     : null
 
-  React.useEffect(() => {
-    if (
-      semantic?.state !== 'downloading' &&
-      semantic?.state !== 'loading' &&
-      !autoYieldPaused
-    ) {
-      return undefined
-    }
-    const timer = setInterval(() => {
-      void refresh()
-    }, autoYieldPaused ? 3000 : 1500)
-    return () => clearInterval(timer)
-  }, [semantic?.state, autoYieldPaused, refresh])
-
   const trigger = async (action, profile, enabled) => {
-    const seq = (seqRef.current += 1)
     setBusy(true)
     setRequestError('')
     try {
-      const res = await controlSemanticTags(action, profile, enabled)
-      if (!aliveRef.current || seq !== seqRef.current) return
-      if (res?.ok && res.data?.semantic) {
-        setSemantic(res.data.semantic)
-      } else {
-        setRequestError(String(res?.error || (isEn ? 'Action failed' : '操作失败')))
-      }
+      await control.mutateAsync({ action, profile, enabled })
     } catch (err) {
-      if (!aliveRef.current || seq !== seqRef.current) return
-      setRequestError(String(err?.message || err))
+      if (aliveRef.current) setRequestError(String(err?.message || err || (isEn ? 'Action failed' : '操作失败')))
     } finally {
       if (aliveRef.current) setBusy(false)
     }

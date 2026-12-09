@@ -9,8 +9,8 @@
 
 import React from 'react'
 
-import { saveAppSettings } from '../../api/resources.js'
-import { appSettingsViewOf } from '../../logic/appSettings.js'
+import { useSaveAppSettingsMutation } from '../../query/useSettingsQueries.ts'
+import { normalizeError } from '../../query/errors.ts'
 import { formatText } from '../../logic/format.js'
 import { settingsErrorText } from '../../logic/settings.js'
 import {
@@ -45,13 +45,13 @@ function lastCheckedText(checkedAt, language) {
 
 export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStateChange = null }) {
   const update = useUpdate()
+  const saveSettingsMutation = useSaveAppSettingsMutation()
   const settings = view?.update ?? { updateCheck: false, updateSource: 'github', updateMirrorUrl: '' }
-  const [saving, setSaving] = React.useState(false)
+  const saving = saveSettingsMutation.isPending
   const [error, setError] = React.useState(null)
   const [sourceDraft, setSourceDraft] = React.useState(settings.updateSource || 'github')
   const [mirror, setMirror] = React.useState(settings.updateMirrorUrl ?? '')
   const [saved, setSaved] = React.useState(false)
-  const lockRef = React.useRef(false)
   const sourceRef = React.useRef(sourceDraft)
   sourceRef.current = sourceDraft
   const mirrorId = React.useId()
@@ -80,23 +80,19 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
   const notes = React.useMemo(() => releaseNotesItemsOf(state, { maxItems: 10 }), [state])
 
   async function saveUpdatePatch(patch) {
-    if (lockRef.current) return false
-    lockRef.current = true
-    setSaving(true)
+    if (saveSettingsMutation.isPending) return false
     setError(null)
-    const result = await saveAppSettings({ update: patch })
-    lockRef.current = false
-    setSaving(false)
-    const next = appSettingsViewOf(result)
-    if (!next) {
-      setError({ code: (result && result.code) || 'internal_error', message: (result && result.message) || '' })
+    try {
+      const next = await saveSettingsMutation.mutateAsync({ update: patch })
+      onView?.(next)
+      setSaved(true)
+      // 不在这里自动触发检查：配置切换只改变「下次检查用什么源」，
+      // 立即检查由用户点按钮（避免关闭自动检查后又被一次强制检查打脸）。
+      return true
+    } catch (cause) {
+      setError(normalizeError(cause))
       return false
     }
-    onView?.(next)
-    setSaved(true)
-    // 不在这里自动触发检查：配置切换只改变「下次检查用什么源」，
-    // 立即检查由用户点按钮（避免关闭自动检查后又被一次强制检查打脸）。
-    return true
   }
 
   function toggleAutoCheck() {
@@ -104,7 +100,7 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
   }
 
   function chooseSource(nextSource) {
-    if (lockRef.current) return
+    if (saveSettingsMutation.isPending) return
     sourceRef.current = nextSource
     setSourceDraft(nextSource)
     setError(null)
@@ -122,7 +118,7 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
 
   function submitMirror() {
     const value = mirror.trim()
-    if (sourceRef.current !== 'custom' || lockRef.current) return
+    if (sourceRef.current !== 'custom' || saveSettingsMutation.isPending) return
     // 尚未切到 custom 且输入框仍为空时（例如失焦未输入），留在草稿态等待输入。
     if (!value && settings.updateSource !== 'custom') return
     if (!validMirror) { setError({ message: t('settings.update.mirror.invalid') }); return }

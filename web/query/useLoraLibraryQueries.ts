@@ -1,0 +1,48 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError } from '../api.ts'
+import { fetchLocalLoraCards, fetchLoraRecipes } from '../api/localModels.ts'
+import { assertOk } from './errors.ts'
+import { studioQueryKeys } from './keys.ts'
+
+/**
+ * 本机 LoRA 卡片库与配方（GET local-gpu/loras + local-gpu/lora-recipes）。
+ *
+ * 两个列表都由用户在本机文件系统里维护，跨工作区、变化频率低：
+ * 进缓存后由写操作 mutation 失效，组件不再自己维护 `cancelled` 标记。
+ */
+export function useLoraCardsQuery({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery<Record<string, unknown>[], ApiError>({
+    queryKey: studioQueryKeys.loraCards(),
+    enabled,
+    queryFn: async () => {
+      const result = assertOk(await fetchLocalLoraCards())
+      return Array.isArray(result.cards) ? (result.cards as Record<string, unknown>[]) : []
+    },
+    staleTime: 60_000,
+  })
+}
+
+export function useLoraRecipesQuery({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery<Record<string, unknown>[], ApiError>({
+    queryKey: studioQueryKeys.loraRecipes(),
+    enabled,
+    queryFn: async () => {
+      const result = assertOk(await fetchLoraRecipes())
+      return Array.isArray(result.recipes) ? (result.recipes as Record<string, unknown>[]) : []
+    },
+    staleTime: 60_000,
+  })
+}
+
+/** 写操作完成后让两个列表一起失效；卡片里带 recipe / 封面，单独失效会渲染出旧组合。 */
+export function useInvalidateLoraLibraryMutation() {
+  const queryClient = useQueryClient()
+  return useMutation<void, ApiError, void>({
+    mutationFn: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: studioQueryKeys.loraCards() }),
+        queryClient.invalidateQueries({ queryKey: studioQueryKeys.loraRecipes() }),
+      ])
+    },
+  })
+}
