@@ -1274,6 +1274,7 @@ export function Stage(props) {
                   continuation={continuation}
                   executing={false}
                   backAvailable={shotStrip.length > 0}
+                  backShotNumber={shotStrip.length}
                   onBackToShot={backToPreviousShot}
                   onFocusPrompt={requestPromptFocus}
                   onOpenShotStrip={backToPreviousShot}
@@ -1320,8 +1321,8 @@ export function Stage(props) {
           </div>
         </div>
         )}
-        {/* 接力条跨态可见：续写草稿态继续展示分镜链，切回原视频后同样保留。 */}
-        {isVideoDraft ? (
+        {/* 接力条跨态可见：已有接力链或续写草稿时展示，空草稿态不挂无效的「从尾帧续写」入口。 */}
+        {isVideoDraft && (shotStripOpen || shotStrip.length > 0 || Boolean(stripDraft)) ? (
           <ShotStrip
             t={t}
             open={shotStripOpen}
@@ -1463,6 +1464,7 @@ export function Stage(props) {
                   continuation={continuation}
                   executing={false}
                   backAvailable={shotStrip.length > 0}
+                  backShotNumber={shotStrip.length}
                   onBackToShot={backToPreviousShot}
                   onFocusPrompt={requestPromptFocus}
                   onOpenShotStrip={backToPreviousShot}

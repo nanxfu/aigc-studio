@@ -143,27 +143,31 @@ export function ShotStrip({
           </span>
         </div>
         <div className="ofs-shot-strip-actions">
-          <button
-            type="button"
-            className={sequentialPlaying ? 'ofs-shot-btn is-on' : 'ofs-shot-btn'}
-            disabled={!canMulti || busy}
-            aria-pressed={sequentialPlaying}
-            onClick={onToggleSequential}
-          >
-            <Icon name="film" size={13} />
-            {sequentialPlaying ? t('studio.video.stopPreview') : t('studio.video.previewAll')}
-          </button>
-          <button
-            type="button"
-            className="ofs-shot-btn"
-            disabled={!canMulti || busy}
-            aria-busy={concatBusy ? 'true' : undefined}
-            title={t('studio.video.concatHint')}
-            onClick={onConcat}
-          >
-            <Icon name="download" size={13} />
-            {concatBusy ? t('studio.video.concating') : t('studio.video.concatExport')}
-          </button>
+          {canMulti ? (
+            <>
+              <button
+                type="button"
+                className={sequentialPlaying ? 'ofs-shot-btn is-on' : 'ofs-shot-btn'}
+                disabled={busy}
+                aria-pressed={sequentialPlaying}
+                onClick={onToggleSequential}
+              >
+                <Icon name={sequentialPlaying ? 'pause' : 'play'} size={12} />
+                {sequentialPlaying ? t('studio.video.stopPreview') : t('studio.video.previewAll')}
+              </button>
+              <button
+                type="button"
+                className="ofs-shot-btn"
+                disabled={busy}
+                aria-busy={concatBusy ? 'true' : undefined}
+                title={t('studio.video.concatHint')}
+                onClick={onConcat}
+              >
+                <Icon name="download" size={13} />
+                {concatBusy ? t('studio.video.concating') : t('studio.video.concatExport')}
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="ofs-shot-btn is-quiet"
@@ -184,7 +188,7 @@ export function ShotStrip({
             <div key={shot.path} role="listitem" className="ofs-shot-chain-item">
               {index > 0 ? (
                 <span className="ofs-shot-arrow" aria-hidden="true">
-                  →
+                  <Icon name="chevronRight" size={12} />
                 </span>
               ) : null}
               <div className={isActive ? 'ofs-shot-card is-active' : 'ofs-shot-card'}>
@@ -193,6 +197,7 @@ export function ShotStrip({
                   className="ofs-shot-thumb-btn"
                   title={shot.prompt || `#${index + 1}`}
                   aria-label={formatText(t('studio.video.shotPreview'), { n: index + 1 })}
+                  aria-current={isActive ? 'true' : undefined}
                   onClick={() => onSelectShot(shot)}
                 >
                   <video
@@ -220,7 +225,7 @@ export function ShotStrip({
                         aria-label={t('studio.video.moveLeft')}
                         onClick={() => onMoveShot(index, index - 1)}
                       >
-                        ←
+                        <Icon name="chevronLeft" size={12} />
                       </button>
                       <button
                         type="button"
@@ -230,7 +235,7 @@ export function ShotStrip({
                         aria-label={t('studio.video.moveRight')}
                         onClick={() => onMoveShot(index, index + 1)}
                       >
-                        →
+                        <Icon name="chevronRight" size={12} />
                       </button>
                     </>
                   ) : null}
@@ -242,7 +247,7 @@ export function ShotStrip({
                     aria-label={t('studio.video.removeShot')}
                     onClick={() => onRemoveShot(shot.path)}
                   >
-                    ×
+                    <Icon name="close" size={11} />
                   </button>
                 </div>
               </div>
@@ -254,7 +259,7 @@ export function ShotStrip({
           <div role="listitem" className="ofs-shot-chain-item">
             {list.length > 0 ? (
               <span className="ofs-shot-arrow" aria-hidden="true">
-                →
+                <Icon name="chevronRight" size={12} />
               </span>
             ) : null}
             <div className="ofs-shot-card is-draft" data-status={draftCard.status}>
@@ -262,6 +267,7 @@ export function ShotStrip({
                 type="button"
                 className="ofs-shot-thumb-btn"
                 title={t('studio.video.draftCardOpen')}
+                aria-label={t('studio.video.draftCardOpen')}
                 onClick={onOpenDraft}
               >
                 <img src={draftCard.url} alt="" className="ofs-shot-thumb" draggable={false} />
@@ -275,19 +281,23 @@ export function ShotStrip({
                 </span>
               </button>
               <div className="ofs-shot-card-controls is-draft">
-                <button type="button" className="ofs-shot-mini is-wide" onClick={onOpenDraft}>
-                  {t(isDraftMode ? 'studio.video.draftCardEditing' : 'studio.video.draftCardOpen')}
-                </button>
-                {isDraftMode ? null : (
-                  <button
-                    type="button"
-                    className="ofs-shot-mini"
-                    title={t('studio.video.draftCardDismiss')}
-                    aria-label={t('studio.video.draftCardDismiss')}
-                    onClick={onDismissDraft}
-                  >
-                    ×
-                  </button>
+                {isDraftMode ? (
+                  <span className="ofs-shot-draft-status">{t('studio.video.draftCardEditing')}</span>
+                ) : (
+                  <>
+                    <button type="button" className="ofs-shot-mini is-wide" onClick={onOpenDraft}>
+                      {t('studio.video.draftCardOpen')}
+                    </button>
+                    <button
+                      type="button"
+                      className="ofs-shot-mini"
+                      title={t('studio.video.draftCardDismiss')}
+                      aria-label={t('studio.video.draftCardDismiss')}
+                      onClick={onDismissDraft}
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -323,7 +333,7 @@ function TailSlot({
     <div className="ofs-shot-chain-item">
       {lastNumber > 0 ? (
         <span className="ofs-shot-arrow" aria-hidden="true">
-          →
+          <Icon name="chevronRight" size={12} />
         </span>
       ) : null}
       <div className="ofs-shot-tail-slot">

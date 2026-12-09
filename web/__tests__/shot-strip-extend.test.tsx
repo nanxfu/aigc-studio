@@ -161,6 +161,8 @@ describe('video draft stage with a locked opening frame', () => {
 
     expect(container.querySelector('.ofs-video-draft-stage')).toBeNull()
     expect(container.querySelector('.ofs-figure--inspire')).not.toBeNull()
+    // 空视频草稿（无已有接力链与草稿卡）不挂出无效的「从尾帧续写」入口条。
+    expect(container.querySelector('.ofs-shot-bar')).toBeNull()
   })
 })
 
@@ -219,11 +221,13 @@ describe('ShotStrip expanded workbench', () => {
     // 传入的来源永远是链尾那一段，而不是当前舞台正在播放的视频。
     expect((onExtend.mock.calls[0] as unknown[])[0]).toMatchObject({ path: 'outputs/a/01.mp4' })
 
-    // 单段没有调序箭头，也没有误导性的 reroll。
+    // 单段没有调序箭头，没有误导性的 reroll，也不提前露出不可用的连播/拼接按钮。
     expect(container.querySelector('.ofs-shot-card-controls .ofs-shot-mini')?.getAttribute('title')).toBe(
       'studio.video.removeShot',
     )
     expect(container.textContent).not.toContain('studio.action.reroll')
+    expect(container.textContent).not.toContain('studio.video.previewAll')
+    expect(container.textContent).not.toContain('studio.video.concatExport')
   })
 
   it('two shots unlock sequencing, concat and reorder arrows', () => {

@@ -19,7 +19,6 @@
 .ofs-shot-bar-title { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .ofs-shot-bar-title > span:not(.ofs-shot-bar-meta) { white-space: nowrap; }
 .ofs-shot-strip-head { row-gap: 6px; }
-.ofs-shot-tail-slot { width: 148px; }
 
 @container (max-width: 420px) {
   .ofs-shot-bar-actions .ofs-shot-btn { padding: 0 8px; }
