@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -189,6 +190,9 @@ class FfmpegMemfdFaststartTest(unittest.TestCase):
         self.assertLess(data.find(b"moov"), data.find(b"mdat"))
 
     def test_audio_mux_into_memfd(self) -> None:
+        import subprocess
+        import tempfile
+
         import numpy as np
 
         from worker.inference import video_wan22
@@ -200,7 +204,38 @@ class FfmpegMemfdFaststartTest(unittest.TestCase):
         )
         self.assertEqual(data[4:8], b"ftyp")
         self.assertLess(data.find(b"moov"), data.find(b"mdat"))
-        self.assertGreater(data.find(b"aac"), 0)
+        # 不要断言裸串 ``aac``：AudioSampleEntry 在 stsd 里带 8 字节保留字段，
+        # 编码器写不写 FourCC 取决于 muxer 版本（CI 的 5.x 就不写），裸串断言会
+        # 把「音频轨存在」这件事实误判成失败。用 ffprobe 读真实轨道。
+        ffprobe = shutil.which("ffprobe")
+        if not ffprobe:
+            self.skipTest("当前环境没有 ffprobe（ffmpeg 安装不含探测工具）")
+        # delete=False + 显式关闭：Windows 上 NamedTemporaryFile 持有独占句柄，
+        # ffprobe 会拿不到读权限；Linux 不受影响，但用例不该只在 CI 平台成立。
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as probe_file:
+            probe_file.write(data)
+            probe_path = probe_file.name
+        try:
+            result = subprocess.run(
+                [
+                    ffprobe,
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a",
+                    "-show_entries",
+                    "stream=codec_type",
+                    "-of",
+                    "csv=p=0",
+                    probe_path,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        finally:
+            os.unlink(probe_path)
+        self.assertEqual(result.stdout.strip(), "audio", result.stderr)
 
 
 class FfmpegTempFileFaststartTest(unittest.TestCase):
