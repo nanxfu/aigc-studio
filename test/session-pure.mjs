@@ -123,7 +123,7 @@ async function scenarioState() {
   })
 
   await check('normalizeTunnelProvider 只放行契约取值域内的通道', () => {
-    assert.deepEqual(PROTOCOL.daemon.tunnelProviders, ['cloudflare', 'custom'])
+    assert.deepEqual(PROTOCOL.daemon.tunnelProviders, ['cloudflare', 'custom', 'colab_local'])
     for (const provider of PROTOCOL.daemon.tunnelProviders) {
       assert.equal(normalizeTunnelProvider(provider), provider)
     }

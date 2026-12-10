@@ -176,6 +176,8 @@ class HealthSnapshot:
     tunnel_provider: str | None = None
     tunnel_state: str = "starting"
     tunnel_restarts: int = 0
+    # 实际监听端口：Host 用它核对 endpoint_file.port，端口不一致在握手期就暴露。
+    tunnel_port: int | None = None
     # 阶段 0 压测口径：当前已加载管线实际生效的 cpuOffload（None = 未加载）。
     cpu_offload_effective: bool | None = None
 
@@ -206,6 +208,7 @@ def snapshot_from(runtime, boot, *, state_lock, boot_lock) -> HealthSnapshot:  #
         values["tunnel_provider"] = boot.tunnel_provider
         values["tunnel_state"] = boot.tunnel_state
         values["tunnel_restarts"] = boot.tunnel_restarts
+        values["tunnel_port"] = getattr(boot, "tunnel_port", None)
     return HealthSnapshot(**values)
 
 
@@ -258,6 +261,7 @@ def build_payload(
         "tunnel_provider": snapshot.tunnel_provider,
         "tunnel_state": snapshot.tunnel_state,
         "tunnel_restarts": snapshot.tunnel_restarts,
+        "port": snapshot.tunnel_port,
         # M3 图生图验收：显存只读诊断（torch 未加载 / CUDA 不可用时为 null）。
         "gpu_memory": gpu_memory_payload(),
         # 阶段 0 压测口径：cpuOffload 的模式 / 来源 / 当前管线实际值。

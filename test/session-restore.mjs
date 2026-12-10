@@ -292,6 +292,22 @@ async function scenarioPersistenceRoundtrip() {
         buildSessionRecord({ kernelId: KERNEL_ID }, { token: null }) === null,
     )
 
+    // Q4：colab_local 的回环地址是随机端口，落盘即失效，且回环天然被 isTrustedEndpoint 放行。
+    {
+      const loopback = buildSessionRecord(
+        { ...emptySession(), kernelId: KERNEL_ID, endpointUrl: 'http://127.0.0.1:41234', tunnelProvider: 'colab_local' },
+        { token: TOKEN },
+        { provider: 'colab', handle: { assignmentEndpoint: 'vm-1' } },
+      )
+      check('colab_local 记录不落盘回环地址', loopback?.endpointUrl === null && loopback?.token === TOKEN)
+      const plain = buildSessionRecord(
+        { ...emptySession(), kernelId: KERNEL_ID, endpointUrl: 'https://abc.trycloudflare.com', tunnelProvider: 'cloudflare' },
+        { token: TOKEN },
+        { provider: 'colab', handle: { assignmentEndpoint: 'vm-2' } },
+      )
+      check('colab 回退模式仍落盘 endpointUrl', plain?.endpointUrl === 'https://abc.trycloudflare.com')
+    }
+
     await writeSessionRecord(ctx, record)
     check('记录文件已落盘', await exists(path))
     const raw = await readFile(path, 'utf8')

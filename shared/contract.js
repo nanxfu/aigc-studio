@@ -1989,8 +1989,10 @@ export const PROTOCOL = {
     healthPhases: ['booting', 'installing', 'loading', 'ready', 'error'],
     ntfyEvents: ['ready', 'error'],
     // 隧道提供方：cloudflare = quick tunnel 默认通道；custom = 用户配置的备用命令
-    // （自建 FRP / 其他 HTTPS 隧道）。ready 事件与 /health 用同一组取值。
-    tunnelProviders: ['cloudflare', 'custom'],
+    // （自建 FRP / 其他 HTTPS 隧道）；colab_local = Colab 上不起隧道进程，Host 经
+    // runtimeProxy 的 Jupyter 通道直连容器内回环端口（见 docs/plans/COLAB_LOCAL_BRIDGE_PLAN.md）。
+    // ready 事件与 /health 用同一组取值。
+    tunnelProviders: ['cloudflare', 'custom', 'colab_local'],
     // 远端 `/generate` 接受的 tool 取值：outpaint 在远端就是「带蒙版的局部重绘」，
     // 不单列；Host 请求里的 tool 见 REQUEST_TOOLS（outpaint 由 Host 展开成 generate；
     // remove-bg / pbr / depth / relight 是工坊的 GPU 后处理算子，mesh3d 是图生 3D，

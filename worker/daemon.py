@@ -462,6 +462,7 @@ def publish_ready() -> None:
     with BOOT_LOCK:
         endpoint = BOOT.tunnel_url
         provider = BOOT.tunnel_provider
+        port = BOOT.tunnel_port
     with STATE_LOCK:
         model_id = STATE.model_id
         device = STATE.device
@@ -470,6 +471,8 @@ def publish_ready() -> None:
         "endpoint": endpoint,
         # P2.2：Host 据此展示通道类型，并决定可信域校验策略。
         "provider": provider,
+        # 实际监听端口：colab_local 通道下 Host 用它连容器内回环，是唯一权威来源。
+        "port": port,
         "model_id": model_id,
         "device": device,
     }

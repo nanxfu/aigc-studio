@@ -83,9 +83,13 @@ class DaemonConfig:
     endpoint_file: str = ""
     # 运行时档位：普通 2D runtime / 3D devel 容器 / 开源视频镜像（Dockerfile.video）。
     worker_profile: str = "runtime"
+    # 数据面通道："cloudflare" 走 cloudflared quick tunnel；"none" 不起任何隧道进程，
+    # Host 经 Colab runtimeProxy 的 Jupyter 通道直连本机回环端口（见 docs/plans/COLAB_LOCAL_BRIDGE_PLAN.md）。
+    tunnel_mode: str = "cloudflare"
 
 
 WORKER_PROFILES = frozenset({"runtime", "3d-devel", "video-runtime"})
+TUNNEL_MODES = frozenset({"cloudflare", "none"})
 
 # 单例：启动期由 load_config() 原地填充，之后只读（见模块头第 1 条）。
 CONFIG = DaemonConfig()
@@ -117,6 +121,7 @@ KNOWN_CONFIG_KEYS = frozenset(
         "work_dir",
         "endpoint_file",
         "worker_profile",
+        "tunnel_mode",
     }
 )
 
@@ -242,6 +247,13 @@ def build_config(cfg: dict) -> DaemonConfig:
     # 一旦被静默降级成 runtime，/health.capabilities 仍会报 video，但 profile 与实际
     # 镜像不一致，Host 的容量/镜像提示会误导排障。
     config.worker_profile = profile if profile in WORKER_PROFILES else "runtime"
+    # 非法值回退 cloudflare（改动前的行为）：Worker 不知道自己在哪个平台跑，回退到旧
+    # 行为是唯一不引入新故障模式的选择；"不回退"由 Host 侧保证（它不会下发非法值）。
+    tunnel_mode = str(cfg.get("tunnel_mode") or "cloudflare").strip().lower()
+    if tunnel_mode not in TUNNEL_MODES:
+        log(f"[config] WARN 未知 tunnel_mode={tunnel_mode!r}，回退 cloudflare")
+        tunnel_mode = "cloudflare"
+    config.tunnel_mode = tunnel_mode
     # Colab 的工作盘是 /content，而 Kernel 的 cwd 是 /：显式切换，避免相对路径写到根目录。
     if config.work_dir:
         if os.path.isdir(config.work_dir):
@@ -268,6 +280,7 @@ def build_config(cfg: dict) -> DaemonConfig:
         f"fallback_tunnel={'on' if config.fallback_tunnel_command else 'off'} "
         f"local_models={len(config.local_models)}"
         f" worker_profile={config.worker_profile}"
+        f" tunnel_mode={config.tunnel_mode}"
     )
     return config
 

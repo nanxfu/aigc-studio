@@ -972,6 +972,7 @@ export const zh = {
   'studio.compute.tunnel': '隧道通道',
   'studio.compute.tunnel.cloudflare': 'Cloudflare',
   'studio.compute.tunnel.custom': '自建通道',
+  'studio.compute.tunnel.colab_local': 'Colab 直连',
   'studio.compute.quotaFallback': '额度读取失败，以下为历史记录',
   'studio.compute.lastGood': '最近一次成功检查',
   'studio.compute.neverChecked': '暂无历史额度记录',

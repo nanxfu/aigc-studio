@@ -118,7 +118,12 @@ export function buildSessionRecord(session = {}, secret = {}, input = {}) {
 
   const kernelId = stringOrNull(session?.kernelId)
   const topic = stringOrNull(secret?.topic)
-  if (!token || (!kernelId && !topic && !endpointUrl)) return null
+  // colab_local 的 endpointUrl 是随机回环端口：重启进程后毫无意义，而它又会被
+  // isTrustedEndpoint 判为可信（回环天然放行）。因此不落盘，由 attach() 重建桥后再生。
+  // 见 docs/plans/COLAB_LOCAL_BRIDGE_PLAN.md 的 Q4。
+  const loopbackLocal = providerId === 'colab' && session?.tunnelProvider === 'colab_local'
+  // 这类记录照样要落盘：它是重启后释放 Colab 实例的唯一线索，不能因为地址被抹掉就整条丢弃。
+  if (!token || (!kernelId && !topic && !endpointUrl && !loopbackLocal)) return null
   return {
     version: SESSION_RECORD_VERSION_NOTEBOOK,
     savedAt: new Date().toISOString(),
@@ -127,7 +132,7 @@ export function buildSessionRecord(session = {}, secret = {}, input = {}) {
     kernelStatus: stringOrNull(session?.kernelStatus),
     token,
     topic,
-    endpointUrl,
+    endpointUrl: loopbackLocal ? null : endpointUrl,
     presetId: stringOrNull(session?.presetId),
     ...(session.runtimePlan ? { runtimePlan: runtimePlanIdentity(session.runtimePlan) } : {}),
     startedAt: stringOrNull(session?.startedAt),
@@ -152,7 +157,9 @@ function normalizeNotebookRecord(value) {
   const topic = stringOrNull(value.topic)
   const endpointUrl = stringOrNull(value.endpointUrl)
   // 没有 token 无法向远端探活/关机；没有任何地址线索也无法恢复，按无效记录处理。
-  if (!token || (!kernelId && !topic && !endpointUrl)) return null
+  // colab_local 例外：地址按设计不落盘，恢复靠 handle 里的 assignment（见 Q4）。
+  const loopbackLocal = value.provider === 'colab' && value.tunnelProvider === 'colab_local'
+  if (!token || (!kernelId && !topic && !endpointUrl && !loopbackLocal)) return null
   return {
     version: SESSION_RECORD_VERSION_NOTEBOOK,
     savedAt: stringOrNull(value.savedAt),

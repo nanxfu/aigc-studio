@@ -28,6 +28,13 @@ const REFRESH_STALE_MS = 120_000
 
 const cloudVendorName = (t, id) => t(`studio.settings.cloudApi.vendorName.${id}`)
 
+/** 通道标识 → 文案键。新增通道只改这里与两本字典，不再堆嵌套三元。 */
+const TUNNEL_LABEL_KEYS = {
+  cloudflare: 'studio.compute.tunnel.cloudflare',
+  custom: 'studio.compute.tunnel.custom',
+  colab_local: 'studio.compute.tunnel.colab_local',
+}
+
 export function ComputePopover(props) {
   const {
     t,
@@ -191,11 +198,7 @@ export function ComputePopover(props) {
   const idlePercent = idleRatio !== null ? Math.round(idleRatio * 100) : null
   const idleTone = idleRatio !== null ? (idleRatio >= 0.9 ? 'error' : idleRatio >= 0.7 ? 'warn' : 'normal') : 'normal'
   const tunnelProvider = session && session.tunnelProvider ? session.tunnelProvider : ''
-  const tunnelLabel = tunnelProvider === 'cloudflare'
-    ? t('studio.compute.tunnel.cloudflare')
-    : tunnelProvider === 'custom'
-      ? t('studio.compute.tunnel.custom')
-      : ''
+  const tunnelLabel = TUNNEL_LABEL_KEYS[tunnelProvider] ? t(TUNNEL_LABEL_KEYS[tunnelProvider]) : ''
   // 设备与速度只出现一次；本机性能不使用云端实测值。
   const metaParts = []
   if (!isCloudApi) {

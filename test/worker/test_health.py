@@ -72,6 +72,8 @@ class HealthPayloadTest(DaemonUnitTest):
         "tunnel_provider",
         "tunnel_state",
         "tunnel_restarts",
+        # colab_local：实际监听端口，Host 用它核对 endpoint_file.port。
+        "port",
         "gpu_memory",
         # M3.1 协议 v2：协议版本、能力协商与硬件快照。
         "protocol_version",

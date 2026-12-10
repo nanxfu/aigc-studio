@@ -1088,6 +1088,7 @@ export const en = {
   'studio.compute.tunnel': 'Tunnel',
   'studio.compute.tunnel.cloudflare': 'Cloudflare',
   'studio.compute.tunnel.custom': 'Custom tunnel',
+  'studio.compute.tunnel.colab_local': 'Colab direct',
   'studio.compute.quotaFallback': 'Quota unavailable; previous readings below',
   'studio.compute.lastGood': 'Last good check',
   'studio.compute.neverChecked': 'No previous quota data',
