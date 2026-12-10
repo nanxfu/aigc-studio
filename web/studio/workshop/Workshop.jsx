@@ -438,20 +438,6 @@ export function Workshop(props) {
     writeStoredChoice(EXECUTION_PREF_KEYS.pbr, value)
   }
 
-  // Settings can send a new tool request while this workshop is already mounted.
-  // Keep the current work and parameters, applying only the requested tool/path.
-  const lastLaunchRequestRef = React.useRef(props.launchRequest)
-  const setDepthPreferenceRef = React.useRef(setDepthPreference)
-  setDepthPreferenceRef.current = setDepthPreference
-  React.useEffect(() => {
-    if (lastLaunchRequestRef.current === props.launchRequest) return
-    lastLaunchRequestRef.current = props.launchRequest
-    if (!props.launchRequest || !pinnedInitialTool) return
-    dispatch({ type: 'SELECT_TOOL', tool: pinnedInitialTool })
-    if (['speed', 'quality'].includes(props.initialCutoutTier)) setCutoutTierState(props.initialCutoutTier)
-    if (['edge', 'local', 'cloud'].includes(props.initialDepthExecution)) setDepthPreferenceRef.current(props.initialDepthExecution)
-  }, [props.launchRequest, pinnedInitialTool, props.initialCutoutTier, props.initialDepthExecution])
-
   const [guideOpen, setGuideOpen] = React.useState(readGuideOpen)
 
   const selectedRootKey = rootKeyOf(selected)
@@ -635,6 +621,25 @@ export function Workshop(props) {
     depthPreviewUrl,
     spatialPreviewInputs,
   } = depthFx
+
+  // Settings can send a new tool request while this workshop is already mounted.
+  // Keep the current work and parameters, applying only the requested tool/path.
+  // Declare this after the depth hook so `setDepthPreference` is initialized.
+  const lastLaunchRequestRef = React.useRef(props.launchRequest)
+  React.useEffect(() => {
+    if (lastLaunchRequestRef.current === props.launchRequest) return
+    lastLaunchRequestRef.current = props.launchRequest
+    if (!props.launchRequest || !pinnedInitialTool) return
+    dispatch({ type: 'SELECT_TOOL', tool: pinnedInitialTool })
+    if (['speed', 'quality'].includes(props.initialCutoutTier)) setCutoutTierState(props.initialCutoutTier)
+    if (['edge', 'local', 'cloud'].includes(props.initialDepthExecution)) setDepthPreference(props.initialDepthExecution)
+  }, [
+    props.launchRequest,
+    props.initialCutoutTier,
+    props.initialDepthExecution,
+    pinnedInitialTool,
+    setDepthPreference,
+  ])
 
   // ── GPU 后处理任务进度（抹除背景 / PBR）─────────────────────────
   const focusedJob = compute && compute.focusedJob ? compute.focusedJob : null
