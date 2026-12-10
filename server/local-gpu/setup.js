@@ -13,6 +13,7 @@ import {
   localGpuEngineOf,
 } from '../../shared/local-gpu-assets.js'
 import { writeFileAtomic } from '../fs-atomic.js'
+import { createTransferRateMeter } from '../transfer-rate.js'
 import { fileBytes, prepareAsset, validAsset } from './assets.js'
 import { readLocalGpuConfig, removeLocalGpuModelConfig, saveLocalGpuConfig } from './config.js'
 import { ensureLocalControlNet, localControlNetState } from './controlnet.js'
@@ -20,6 +21,9 @@ import { localGpuEngineReady, prepareLocalGpuEngine } from './engine.js'
 import { listDevicesWithServer, pickPreferredDevice } from './probe.js'
 
 const execFileAsync = promisify(execFile)
+
+/** 下载期间 non-active 模型的文件状态与磁盘余量缓存时长。 */
+const DOWNLOAD_SNAPSHOT_TTL_MS = 4000
 
 async function hasNvidiaGpu() {
   try {
@@ -67,6 +71,7 @@ export function createLocalGpuSetup({
   prepareEngine = prepareLocalGpuEngine,
   getHfToken = () => '',
   getModelSource = () => 'huggingface',
+  now = () => performance.now(),
 } = {}) {
   const root = appConfig?.root ?? ''
   const statePath = root ? join(root, 'local-gpu-setup.json') : ''
@@ -89,6 +94,13 @@ export function createLocalGpuSetup({
   let nvidiaCache = null
   let lastSetupState = null
   let starting = Promise.resolve()
+  let downloadSnapshotCache = null
+  const rateMeter = createTransferRateMeter({ now })
+
+  function resetDownloadReadings() {
+    rateMeter.reset()
+    downloadSnapshotCache = null
+  }
 
   const modelsDir = () => localModels?.effectiveDir() || (root ? join(root, 'models') : '')
   const engineDirOf = (backend) => (
@@ -158,60 +170,93 @@ export function createLocalGpuSetup({
     if (!presetId) presetId = state.presetId
     const backend = await engineBackend()
     const dir = modelsDir() || (root ? join(root, 'models') : '')
-    const engineIsReady = await engineReady(backend)
-    const asset = targetOf(presetId)
-    const models = {}
-    const fileSizeCache = new Map()
-    const cachedFileBytes = async (filePath) => {
-      if (fileSizeCache.has(filePath)) return fileSizeCache.get(filePath)
-      const val = await fileBytes(filePath)
-      fileSizeCache.set(filePath, val)
-      return val
-    }
-    const readyFilesSet = new Set()
-    for (const [id, item] of Object.entries(assets)) {
-      const files = item?.files ?? []
-      const sizes = item?.available && files.length
-        ? await Promise.all(files.map((file) => cachedFileBytes(join(dir, file.file))))
-        : []
-      const ready = Boolean(item?.available && files.length && sizes.every((value, idx) => value === files[idx].bytes))
-      let neededBytes = 0
-      if (item?.available && files.length) {
-        for (let idx = 0; idx < files.length; idx += 1) {
-          if (sizes[idx] === files[idx].bytes) readyFilesSet.add(files[idx].file)
-          else neededBytes += files[idx].bytes
+    const downloading = Boolean(active && state.phase === 'downloading')
+    const cacheFresh = Boolean(
+      downloading
+      && downloadSnapshotCache
+      && downloadSnapshotCache.dir === dir
+      && now() - downloadSnapshotCache.at < DOWNLOAD_SNAPSHOT_TTL_MS,
+    )
+    let engineIsReady = false
+    let models = {}
+    let readyFiles = []
+    let freeBytes = null
+    if (cacheFresh) {
+      // 6 路分片写盘时，non-active 模型的文件与磁盘余量每次轮询都 stat/statfs 会
+      // 把接口延迟推高到数百毫秒；下载期间这几项在 TTL 内不会影响当前进度条。
+      engineIsReady = downloadSnapshotCache.engineIsReady
+      models = downloadSnapshotCache.models
+      readyFiles = downloadSnapshotCache.readyFiles
+      freeBytes = downloadSnapshotCache.freeBytes
+    } else {
+      engineIsReady = await engineReady(backend)
+      const fileSizeCache = new Map()
+      const cachedFileBytes = async (filePath) => {
+        if (fileSizeCache.has(filePath)) return fileSizeCache.get(filePath)
+        const val = await fileBytes(filePath)
+        fileSizeCache.set(filePath, val)
+        return val
+      }
+      const readyFilesSet = new Set()
+      for (const [id, item] of Object.entries(assets)) {
+        const files = item?.files ?? []
+        const sizes = item?.available && files.length
+          ? await Promise.all(files.map((file) => cachedFileBytes(join(dir, file.file))))
+          : []
+        const ready = Boolean(item?.available && files.length && sizes.every((value, idx) => value === files[idx].bytes))
+        let neededBytes = 0
+        if (item?.available && files.length) {
+          for (let idx = 0; idx < files.length; idx += 1) {
+            if (sizes[idx] === files[idx].bytes) readyFilesSet.add(files[idx].file)
+            else neededBytes += files[idx].bytes
+          }
+        }
+        models[id] = {
+          ready,
+          available: item.available !== false,
+          bytes: item.bytes,
+          neededBytes,
+          reason: item.reason ?? '',
+          status: state.phase === 'downloading' && state.presetId === id ? 'downloading' : ready ? 'ready' : item.available === false ? 'unavailable' : 'missing',
         }
       }
-      models[id] = {
-        ready,
-        available: item.available !== false,
-        bytes: item.bytes,
-        neededBytes,
-        reason: item.reason ?? '',
-        status: state.phase === 'downloading' && state.presetId === id ? 'downloading' : ready ? 'ready' : item.available === false ? 'unavailable' : 'missing',
-      }
+      readyFiles = [...readyFilesSet]
+      try {
+        if (dir) {
+          const info = await diskInfo(dir)
+          freeBytes = Number(info.bavail) * Number(info.bsize)
+        }
+      } catch {}
+      downloadSnapshotCache = downloading
+        ? { dir, at: now(), engineIsReady, models, readyFiles, freeBytes }
+        : null
     }
+    const asset = targetOf(presetId)
     const engineBytes = engineIsReady ? 0 : localGpuEngineOf(backend).bytes
-    const requestedReady = asset ? await modelReady(dir, asset) : engineIsReady
+    const requestedReady = asset
+      ? Object.hasOwn(models, presetId)
+        ? Boolean(models[presetId].ready)
+        : await modelReady(dir, asset)
+      : engineIsReady
     const reportingActive = Boolean(active && state.presetId !== presetId)
-    let freeBytes = null
     const useBundled = Boolean(bundledDir && backend === 'vulkan')
     const supported = Boolean(root && platform === 'win32' && arch === 'x64' && (!useBundled || engineIsReady))
-    try {
-      if (dir) {
-        const info = await diskInfo(dir)
-        freeBytes = Number(info.bavail) * Number(info.bsize)
-      }
-    } catch {}
     let totalModelBytes = 0
     let existingModelBytes = 0
     let missingModelBytes = 0
     if (asset?.available) {
-      for (const file of asset.files ?? []) {
-        totalModelBytes += file.bytes
-        const existing = await cachedFileBytes(join(dir, file.file))
-        if (existing === file.bytes) existingModelBytes += file.bytes
-        else missingModelBytes += file.bytes
+      const cachedModel = Object.hasOwn(models, presetId) ? models[presetId] : null
+      const files = asset.files ?? []
+      totalModelBytes = files.reduce((sum, file) => sum + (Number(file.bytes) || 0), 0)
+      if (cachedModel) {
+        missingModelBytes = Math.max(0, Number(cachedModel.neededBytes) || 0)
+        existingModelBytes = Math.max(0, totalModelBytes - missingModelBytes)
+      } else {
+        for (const file of files) {
+          const existing = await fileBytes(join(dir, file.file))
+          if (existing === file.bytes) existingModelBytes += file.bytes
+          else missingModelBytes += file.bytes
+        }
       }
     }
     // 下载进行中沿用 state 的「剩余工作量」口径（engineBytesNeeded + missingBytes），
@@ -222,6 +267,16 @@ export function createLocalGpuSetup({
     const downloadedBytes = activeState
       ? state.downloadedBytes
       : existingModelBytes
+    let speedBps = null
+    let etaSec = null
+    if (active && state.phase === 'downloading' && state.presetId === presetId) {
+      speedBps = rateMeter.read(state.downloadedBytes)
+      if (speedBps !== null && speedBps > 0 && state.totalBytes > state.downloadedBytes) {
+        etaSec = Math.ceil((state.totalBytes - state.downloadedBytes) / speedBps)
+      }
+    } else if (!active || state.phase !== 'downloading') {
+      rateMeter.reset()
+    }
     return {
       supported,
       phase: reportingActive ? 'busy' : (presetId && state.presetId !== presetId ? (requestedReady ? 'ready' : 'idle') : state.phase),
@@ -233,12 +288,14 @@ export function createLocalGpuSetup({
       available: asset ? asset.available !== false : true,
       totalBytes,
       downloadedBytes,
+      speedBps,
+      etaSec,
       existingBytes: existingModelBytes,
       missingBytes: missingModelBytes,
       freeBytes,
       dir,
       models,
-      readyFiles: [...readyFilesSet],
+      readyFiles,
       message: reportingActive ? '另一个本机模型正在准备，请等待完成后重试。' : state.message ?? '',
     }
   }
@@ -283,6 +340,7 @@ export function createLocalGpuSetup({
         onProgress: (bytes) => {
           state.downloadedBytes = Math.min(engine.bytes, Number(bytes) || 0)
           progress = state.downloadedBytes
+          rateMeter.record(state.downloadedBytes)
         },
       })
       progress = engine.bytes
@@ -302,6 +360,8 @@ export function createLocalGpuSetup({
     }
     if (asset) {
       await mkdir(dir, { recursive: true })
+      // 引擎下载完成后的显卡探测耗时不属于模型传输窗口，重新起窗。
+      resetDownloadReadings()
       state.phase = 'downloading'
       for (let index = 0; index < asset.files.length; index += 1) {
         if (validFiles[index]) {
@@ -315,7 +375,10 @@ export function createLocalGpuSetup({
           modelSource: getModelSource() || 'huggingface',
           signal,
           download,
-          onProgress: (bytes) => { state.downloadedBytes = offset + bytes },
+          onProgress: (bytes) => {
+            state.downloadedBytes = offset + bytes
+            rateMeter.record(state.downloadedBytes)
+          },
           onSourceSwitch: ({ from, to, reason }) => {
             log?.info?.(`local_gpu_download_source_switch file=${file.key} reason=${reason} from=${from} to=${to}`)
           },
@@ -396,6 +459,7 @@ export function createLocalGpuSetup({
     const targetId = String(presetId || '').trim()
     const asset = targetId ? targetOf(targetId) : null
     if (targetId && (!asset || asset.available === false)) {
+      resetDownloadReadings()
       state = {
         phase: 'error',
         presetId: targetId,
@@ -408,6 +472,7 @@ export function createLocalGpuSetup({
     if (!active) {
       const controller = new AbortController()
       const dir = current.dir || join(root, 'models')
+      resetDownloadReadings()
       state = {
         phase: 'checking',
         presetId: targetId,
@@ -416,6 +481,7 @@ export function createLocalGpuSetup({
         message: '',
       }
       const promise = prepare(targetId, dir, controller.signal).then(() => {
+        resetDownloadReadings()
         state = {
           phase: 'ready',
           presetId: targetId,
@@ -426,11 +492,13 @@ export function createLocalGpuSetup({
         return { ...state }
       }).catch((error) => {
         if (controller.signal.aborted) {
+          resetDownloadReadings()
           state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
           return { ...state }
         }
         const message = error?.message || String(error)
         log?.warn?.(`local_gpu_setup_failed ${message}`)
+        resetDownloadReadings()
         state = {
           phase: 'error',
           presetId: targetId,
@@ -452,6 +520,7 @@ export function createLocalGpuSetup({
       await active.promise
     }
     if (!active && state.phase === 'error') {
+      resetDownloadReadings()
       state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
     }
     return snapshot(presetId)
@@ -503,34 +572,18 @@ export function createLocalGpuSetup({
       signal?.addEventListener('abort', abort, { once: true })
       Promise.resolve(promise).then(resolveWait, reject).finally(() => signal?.removeEventListener('abort', abort))
     })
-    let lastBytes = 0
-    let lastSampleAt = 0
-    let smoothedSpeed = 0
     const report = () => {
       const activeForKey = state.presetId === key
       const phase = active && !activeForKey ? 'waiting' : state.phase
       const downloadedBytes = activeForKey ? state.downloadedBytes : 0
       const totalBytes = activeForKey ? state.totalBytes : targetOf(key)?.bytes ?? 0
-      const now = Date.now()
-      let speedBps = 0
+      let speedBps = null
       let etaSec = null
       if (phase === 'downloading' && activeForKey) {
-        if (lastSampleAt > 0 && now > lastSampleAt) {
-          const dt = (now - lastSampleAt) / 1000
-          const delta = Math.max(0, downloadedBytes - lastBytes)
-          const instant = dt > 0 ? delta / dt : 0
-          smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.65 + instant * 0.35 : instant
-        }
-        lastBytes = downloadedBytes
-        lastSampleAt = now
-        speedBps = Math.round(smoothedSpeed)
-        if (speedBps > 0 && totalBytes > downloadedBytes) {
+        speedBps = rateMeter.read(downloadedBytes)
+        if (speedBps !== null && speedBps > 0 && totalBytes > downloadedBytes) {
           etaSec = Math.ceil((totalBytes - downloadedBytes) / speedBps)
         }
-      } else {
-        lastBytes = downloadedBytes
-        lastSampleAt = 0
-        smoothedSpeed = 0
       }
       onProgress?.({
         phase,
@@ -587,6 +640,7 @@ export function createLocalGpuSetup({
     const key = localGpuModelKeyOf(presetId, variantId)
     if (!key) return { ok: false, code: 'invalid_request', message: '缺少要删除的模型标识' }
     if (active) return { ok: false, busy: true, code: 'invalid_request', message: '另一个本机模型正在准备，请等待完成后重试。' }
+    resetDownloadReadings()
     await restore()
     const dir = modelsDir() || (root ? join(root, 'models') : '')
     const currentConfig = root ? readLocalGpuConfig({ root, env }).config : { models: {} }

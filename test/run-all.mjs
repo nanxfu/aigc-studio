@@ -96,6 +96,7 @@ const hostGroup = [
   'worker-host.mjs',
   // M3.4 本机 GPU：配置 / sd-server 参数 / 协议映射 / 本机桥鉴权与幂等（不启真实 GPU）。
   'local-gpu-runtime.mjs',
+  'transfer-rate.mjs',
   'cloud-api.mjs',
   'image-model-catalog.mjs',
   'salad-provider.mjs',

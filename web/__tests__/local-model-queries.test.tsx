@@ -13,9 +13,11 @@ import {
 } from '../query/useLocalModelQueries.ts'
 import { useRuntimePlanQuery } from '../query/useCatalogQueries.ts'
 import {
+  bytesPerSecondOf,
   isSetupActive,
   useLocalGpuSetupQuery,
 } from '../query/useLocalGpuSetupQuery.ts'
+import { formatTransferBytes } from '../logic/download.js'
 
 const api = vi.hoisted(() => ({
   fetchLocalModels: vi.fn(),
@@ -134,6 +136,66 @@ describe('local GPU setup query', () => {
     })
     await waitFor(() => expect(result.current.data?.phase).toBe('ready'))
     expect(result.current.data?.presetId).toBe('sdxl::full')
+  })
+})
+
+describe('local GPU setup transfer rate', () => {
+  it('prefers the host smoothed speedBps whenever it is present', () => {
+    const result = bytesPerSecondOf(
+      null,
+      { presetId: 'sdxl', phase: 'downloading', downloadedBytes: 10, speedBps: 5_000_000 },
+      1000,
+    )
+    expect(result.rate).toBe(5_000_000)
+  })
+
+  it('treats an explicit null speedBps as measuring, not as a spike', () => {
+    const previous = { key: 'sdxl', phase: 'downloading', bytes: 0, at: 0, rate: null }
+    const result = bytesPerSecondOf(
+      previous,
+      { presetId: 'sdxl', phase: 'downloading', downloadedBytes: 8_000_000, speedBps: null },
+      700,
+    )
+    expect(result.rate).toBeNull()
+  })
+
+  it('falls back to a 500ms-gated EMA for legacy snapshots without speedBps', () => {
+    const start = bytesPerSecondOf(
+      null,
+      { presetId: 'sdxl', phase: 'downloading', downloadedBytes: 0 },
+      0,
+    )
+    expect(start.rate).toBeNull()
+    const early = bytesPerSecondOf(
+      start.sample,
+      { presetId: 'sdxl', phase: 'downloading', downloadedBytes: 500_000 },
+      300,
+    )
+    expect(early.rate).toBeNull()
+    expect(early.sample?.at).toBe(0)
+    const first = bytesPerSecondOf(
+      early.sample,
+      { presetId: 'sdxl', phase: 'downloading', downloadedBytes: 2_000_000 },
+      1000,
+    )
+    expect(first.rate).toBe(2_000_000)
+    const burst = bytesPerSecondOf(
+      first.sample,
+      { presetId: 'sdxl', phase: 'downloading', downloadedBytes: 6_000_000 },
+      1200,
+    )
+    expect(burst.rate).toBeGreaterThan(1_900_000)
+    expect(burst.rate).toBeLessThan(10_000_000)
+  })
+})
+
+describe('transfer byte formatting', () => {
+  it('promotes to the next unit before rounding produces 1024', () => {
+    expect(formatTransferBytes(1023 * 1024)).toBe('1023.0 KB')
+    expect(formatTransferBytes(1024 * 1024 - 1)).toBe('1.0 MB')
+    expect(formatTransferBytes(1024 ** 2)).toBe('1.0 MB')
+    expect(formatTransferBytes(1024 ** 3 - 1)).toBe('1.00 GB')
+    expect(formatTransferBytes(1024 ** 3)).toBe('1.00 GB')
   })
 })
 

@@ -8,8 +8,19 @@ export function downloadProgressOf(setup = {}) {
 
 export function formatTransferBytes(bytes) {
   const value = Math.max(0, Number(bytes) || 0)
-  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(2)} GB`
-  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`
-  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
-  return `${Math.round(value)} B`
+  if (value < 1024) return `${Math.round(value)} B`
+  // 单位按「四舍五入后不进位到 1024」选择：1048575 B 不能显示成 1024.0 KB。
+  const units = [
+    { div: 1024 ** 4, digits: 2, label: 'TB' },
+    { div: 1024 ** 3, digits: 2, label: 'GB' },
+    { div: 1024 ** 2, digits: 1, label: 'MB' },
+    { div: 1024, digits: 1, label: 'KB' },
+  ]
+  let index = units.findIndex((unit) => value >= unit.div)
+  let scaled = Number((value / units[index].div).toFixed(units[index].digits))
+  while (scaled >= 1024 && index > 0) {
+    index -= 1
+    scaled = Number((value / units[index].div).toFixed(units[index].digits))
+  }
+  return `${scaled.toFixed(units[index].digits)} ${units[index].label}`
 }

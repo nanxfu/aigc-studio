@@ -46,8 +46,17 @@ function formatBytes(bytes) {
 function formatSpeed(bps) {
   const n = Number(bps)
   if (!Number.isFinite(n) || n <= 0) return '—'
-  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB/s`
-  if (n >= 1024) return `${Math.round(n / 1024)} KB/s`
+  // 进位边界：1023.5 KB/s 四舍五入成 1024 时直接显示 1.0 MB/s。
+  if (n >= 1024 ** 2) {
+    const mb = (n / 1024 ** 2).toFixed(1)
+    if (Number(mb) >= 1024) return `${(n / 1024 ** 3).toFixed(1)} GB/s`
+    return `${mb} MB/s`
+  }
+  if (n >= 1024) {
+    const kb = Math.round(n / 1024)
+    if (kb >= 1024) return `${(n / 1024 ** 2).toFixed(1)} MB/s`
+    return `${kb} KB/s`
+  }
   return `${Math.round(n)} B/s`
 }
 

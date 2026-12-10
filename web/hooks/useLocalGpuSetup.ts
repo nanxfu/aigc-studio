@@ -20,6 +20,7 @@ import {
   useLocalGpuSetupQuery,
   useRemoveLocalGpuModelMutation,
   useStartLocalGpuSetupMutation,
+  type LocalGpuRateSample,
   type LocalGpuSetupSnapshot,
 } from '../query/useLocalGpuSetupQuery.ts'
 
@@ -61,7 +62,7 @@ export function useLocalGpuSetup({ onReady = null, onCancel = null }: UseLocalGp
   const working = startPending || cancelPending || removePending
 
   const setup = setupQuery.data ?? null
-  const rateSampleRef = React.useRef<{ key: string; phase: string; bytes: number; at: number } | null>(null)
+  const rateSampleRef = React.useRef<LocalGpuRateSample | null>(null)
   const [bytesPerSecond, setBytesPerSecond] = React.useState<number | null>(null)
   React.useEffect(() => {
     // 采样点只在 setup 引用变化时推进（轮询 700ms 一次），避免每次渲染重算 Date.now()。

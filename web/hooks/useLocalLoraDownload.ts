@@ -14,13 +14,22 @@ interface LoraDownloadSample {
   at: number
 }
 
+interface LoraRateWindow {
+  samples: LoraDownloadSample[]
+  smoothed: number | null
+}
+
 export interface LoraDownloadState {
   downloads: LocalLoraDownloadItem[]
   rates: Record<string, number>
   cancellingIds: Record<string, boolean>
 }
 
-const samples = new Map<string, LoraDownloadSample>()
+const RATE_WINDOW_MS = 3000
+const RATE_MIN_INTERVAL_MS = 400
+const RATE_EMA_ALPHA = 0.35
+
+const samples = new Map<string, LoraRateWindow>()
 
 const EMPTY_LORA_DOWNLOAD_STATE: LoraDownloadState = {
   downloads: [],
@@ -43,20 +52,42 @@ function updateRates(
       continue
     }
     const bytes = Math.max(0, Number(item.downloadedBytes) || 0)
-    const prev = samples.get(item.id)
-    if (!prev || bytes < prev.bytes) {
-      samples.set(item.id, { bytes, at: now })
+    const rateWindow = samples.get(item.id)
+    if (!rateWindow) {
+      samples.set(item.id, { samples: [{ bytes, at: now }], smoothed: null })
       continue
     }
-    const dt = (now - prev.at) / 1000
-    if (dt >= 0.4) {
-      const rate = Math.max(0, (bytes - prev.bytes) / dt)
-      nextRates[item.id] = rate
-      samples.set(item.id, { bytes, at: now })
-    } else {
-      const prevRate = previousRates[item.id]
-      if (prevRate !== undefined) nextRates[item.id] = prevRate
+    const last = rateWindow.samples[rateWindow.samples.length - 1]
+    if (!last) {
+      samples.set(item.id, { samples: [{ bytes, at: now }], smoothed: null })
+      continue
     }
+    // 字节回退（重新开始 / 换源）时清空历史，下一拍重新起窗。
+    if (bytes < last.bytes) {
+      samples.set(item.id, { samples: [{ bytes, at: now }], smoothed: null })
+      continue
+    }
+    if (now - last.at < RATE_MIN_INTERVAL_MS) {
+      const prevRate = rateWindow.smoothed ?? previousRates[item.id]
+      if (prevRate !== undefined) nextRates[item.id] = prevRate
+      continue
+    }
+    rateWindow.samples.push({ bytes, at: now })
+    const cutoff = now - RATE_WINDOW_MS
+    while (rateWindow.samples.length > 1) {
+      const oldest = rateWindow.samples[0]
+      if (!oldest || oldest.at >= cutoff) break
+      rateWindow.samples.shift()
+    }
+    const first = rateWindow.samples[0]
+    if (!first) continue
+    const span = Math.max(RATE_MIN_INTERVAL_MS / 1000, (now - first.at) / 1000)
+    const instant = Math.max(0, (bytes - first.bytes) / span)
+    const smoothed = rateWindow.smoothed === null
+      ? instant
+      : rateWindow.smoothed + (instant - rateWindow.smoothed) * RATE_EMA_ALPHA
+    rateWindow.smoothed = smoothed
+    nextRates[item.id] = smoothed
   }
 
   for (const id of [...samples.keys()]) {

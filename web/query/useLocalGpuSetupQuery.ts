@@ -13,12 +13,28 @@ export interface LocalGpuSetupSnapshot {
   phase?: string
   downloadedBytes?: number
   totalBytes?: number
+  /** Host 下发的平滑速率（B/s）；下载刚启动不足采样跨度或非下载态时为 null。 */
+  speedBps?: number | null
+  /** Host 按平滑速率估算的剩余秒数；无有效速率时为 null。 */
+  etaSec?: number | null
   message?: string
   [key: string]: unknown
 }
 
 const ACTIVE_PHASES = new Set(['probing', 'checking', 'downloading', 'saving'])
 const POLL_MS = 700
+/** 旧快照没有 speedBps 时，本地兜底测速的最小采样间隔。 */
+const FALLBACK_MIN_INTERVAL_MS = 500
+const FALLBACK_EMA_ALPHA = 0.4
+
+export interface LocalGpuRateSample {
+  key: string
+  phase: string
+  bytes: number
+  at: number
+  /** 本地兜底平滑后的速率；Host 下发 speedBps 时不使用。 */
+  rate?: number | null
+}
 
 export function isSetupActive(setup: LocalGpuSetupSnapshot | null | undefined): boolean {
   return Boolean(setup?.phase && ACTIVE_PHASES.has(setup.phase))
@@ -141,27 +157,45 @@ export function useRemoveLocalGpuModelMutation() {
   })
 }
 
-/** 下载速率读数：Query 只给快照，速率按前后两次采样在渲染侧派生。 */
+/**
+ * 下载速率读数：优先消费 Host 下发的平滑 `speedBps`。
+ *
+ * 兼容旧快照 / 单测：没有 `speedBps` 字段时，用至少 500ms 的采样间隔和 EMA
+ * 兜底；不足间隔时保留上一次速率（或 null），避免 700ms 轮询抖动放大成尖峰。
+ */
 export function bytesPerSecondOf(
-  previous: { key: string; phase: string; bytes: number; at: number } | null,
+  previous: LocalGpuRateSample | null,
   setup: LocalGpuSetupSnapshot | null,
   now: number,
-): { rate: number | null; sample: { key: string; phase: string; bytes: number; at: number } | null } {
+): { rate: number | null; sample: LocalGpuRateSample | null } {
   if (!setup) return { rate: null, sample: null }
   const key = String(setup.presetId || '')
   const phase = String(setup.phase || '')
   const bytes = Math.max(0, Number(setup.downloadedBytes) || 0)
-  const sample = { key, phase, bytes, at: now }
-  if (
-    phase !== 'downloading'
-    || !previous
-    || previous.phase !== 'downloading'
-    || previous.key !== key
-    || bytes < previous.bytes
-  ) {
+  const sample: LocalGpuRateSample = { key, phase, bytes, at: now, rate: null }
+  if (phase !== 'downloading') {
+    return { rate: null, sample }
+  }
+  // `speedBps: null` 是 Host 明确的「测速中」，不能退回瞬时斜率制造假尖峰。
+  if (setup.speedBps !== undefined) {
+    const speed = Number(setup.speedBps)
+    return {
+      rate: setup.speedBps !== null && Number.isFinite(speed) && speed >= 0 ? speed : null,
+      sample,
+    }
+  }
+  if (!previous || previous.phase !== 'downloading' || previous.key !== key || bytes < previous.bytes) {
     return { rate: null, sample }
   }
   const elapsed = now - previous.at
-  return { rate: elapsed > 0 ? ((bytes - previous.bytes) * 1000) / elapsed : null, sample }
+  if (elapsed < FALLBACK_MIN_INTERVAL_MS) {
+    // 不推进采样点，让下一次调用累积出足够的跨度。
+    return { rate: previous.rate ?? null, sample: previous }
+  }
+  const instant = ((bytes - previous.bytes) * 1000) / elapsed
+  const smoothed = typeof previous.rate === 'number'
+    ? previous.rate + (instant - previous.rate) * FALLBACK_EMA_ALPHA
+    : instant
+  return { rate: smoothed, sample: { ...sample, rate: smoothed } }
 }
 

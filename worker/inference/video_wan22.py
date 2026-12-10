@@ -720,6 +720,7 @@ _ACTIVE_DOWNLOAD_PROGRESS_CB: contextvars.ContextVar[
 
 _DOWNLOAD_STREAM_BLOCK_BYTES = 256 * 1024
 _DOWNLOAD_SPEED_WINDOW_SEC = 3.0
+_DOWNLOAD_SPEED_MIN_SPAN_SEC = 0.25
 _DOWNLOAD_EMIT_INTERVAL_SEC = 0.5
 
 
@@ -765,7 +766,10 @@ class _DownloadProgressTracker:
             span = max(0.25, now - self._samples[0][0])
             speed_bps = window_bytes / span
         elif self._samples:
-            speed_bps = float(window_bytes) / 0.5
+            # 只有一个样本时用真实跨度，而不是固定 0.5s；样本过新（< 0.25s）
+            # 时先报 0，等下一次 add 再给出速率，避免 256KB/极短跨度放大成假峰值。
+            span = now - self._samples[0][0]
+            speed_bps = float(window_bytes) / span if span >= _DOWNLOAD_SPEED_MIN_SPAN_SEC else 0.0
         else:
             speed_bps = 0.0
         done = min(self._done, self._total) if self._total > 0 else self._done
