@@ -88,6 +88,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   // Diffusers Worker（/attribution_delta）或本机 sd-server（/sdcpp/v1/dgl/script）。
   const causalScorer = createCausalScorer({
     remoteSession,
+    getE2ee: () => queue.e2ee,
     shouldYield: semanticEngineOptions.shouldYield,
     logger: log,
   })

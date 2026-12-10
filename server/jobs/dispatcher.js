@@ -1352,7 +1352,9 @@ export async function generate(queue, job) {
             const nextIndex = index + 1
             const nextPayload = queue.taskPayload(job, preset, nextIndex, referencePayload, referenceImagesPayload, binary ? 'binary' : 'inline')
             const submitMs = Math.min(queue.generationBudgetMs(job), 35 * 60 * 1000)
-            const promise = submitGenerate(endpoint, token, nextPayload, submitMs, queue.ctx, signal)
+            const promise = submitGenerate(endpoint, token, nextPayload, submitMs, queue.ctx, signal, {
+              e2ee: queue.e2ee,
+            })
             promise.catch(() => {})
             prefetched = { index: nextIndex, payload: nextPayload, promise }
           }

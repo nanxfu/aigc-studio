@@ -6,6 +6,8 @@ Imports remain lazy so Worker startup and offline contract checks need no GPU.
 
 from pathlib import Path
 
+from worker.text import opaque
+
 
 def apply_moss_lora(transformer, lora_path, *, scale=1.0, log=print):
     """Fuse a Kohya/ComfyUI-format MOSS-Image LoRA safetensors file into transformer Linear weights."""
@@ -36,7 +38,7 @@ def apply_moss_lora(transformer, lora_path, *, scale=1.0, log=print):
             alphas[clean[: -len(".alpha")]] = float(tensor.item())
 
     if not pairs:
-        raise ValueError(f"MOSS-Image LoRA 文件未包含可识别的 LoRA 权重：{path.name}")
+        raise ValueError(f"MOSS-Image LoRA 文件未包含可识别的 LoRA 权重：{opaque(path.name)}")
 
     applied = 0
     missing = []
@@ -68,7 +70,7 @@ def apply_moss_lora(transformer, lora_path, *, scale=1.0, log=print):
 
     if applied == 0:
         raise ValueError(f"MOSS-Image LoRA 未命中任何 transformer 层（示例缺失：{missing[:3]}）")
-    log(f"[load] MOSS-Image LoRA 已融合 {applied} 层（scale={scale}，缺失={len(missing)}）：{path.name}")
+    log(f"[load] MOSS-Image LoRA 已融合 {applied} 层（scale={scale}，缺失={len(missing)}）：{opaque(path.name)}")
     return applied
 
 

@@ -36,7 +36,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
     PATH=/opt/trellis2-env/bin:${PATH} \
     HF_HOME=/models/hf HF_HUB_CACHE=/models/hf/hub HF_XET_HIGH_PERFORMANCE=1 \
     AIGC_WORKER_BUILD_ID=${AIGC_WORKER_BUILD_ID} \
-    AIGC_WORKER_PROFILE=3d-devel AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts \
+    AIGC_WORKER_PROFILE=3d-devel AIGC_WORKER_ZERO_DISK=1 AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts \
     ATTN_BACKEND=flash_attn SPARSE_ATTN_BACKEND=flash_attn SPARSE_CONV_BACKEND=flex_gemm \
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # Triton builds a small C driver wrapper on first use. Keep gcc/libc headers, not the CUDA toolkit.
@@ -51,7 +51,7 @@ COPY --from=builder /opt/trellis2 /opt/trellis2
 COPY --from=builder /root/.flex_gemm /root/.flex_gemm
 COPY worker /app/worker
 RUN python3 worker/deploy/trellis2-runtime-audit.py --output /app/trellis2-runtime-audit.json \
-    && mkdir -p /models/hf/hub /tmp/aigc-artifacts
+    && mkdir -p /models/hf/hub
 COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
 RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint
 EXPOSE 8765

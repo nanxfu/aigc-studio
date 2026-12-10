@@ -224,6 +224,7 @@ def build_payload(
     cpu_offload: dict | None = None,
     execution_environment: dict | None = None,
     worker_profile: str = "runtime",
+    e2ee: dict | None = None,
 ) -> dict:
     """组 ``/health`` 响应体（字段顺序与 0.10.0 一致，Host 按名取用）。
 
@@ -238,6 +239,9 @@ def build_payload(
         # M3.1 协议 v2：协议版本与能力协商（version 保留为兼容别名）。
         "protocol_version": version,
         "capabilities": capabilities or {},
+        # 阶段 3：E2EE v1 公钥 + HMAC 签名（Node/Colab 文字 Comm 都能直读的 JSON 子块）。
+        # 未启用时显式 None，Host 据此保持明文协议。
+        "e2ee": e2ee,
         "worker_profile": str(worker_profile or "runtime"),
         "hardware": hardware,
         "resources": resources_payload(),

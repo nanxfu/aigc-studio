@@ -5,6 +5,7 @@ import { LIMITS, } from '../../shared/contract.js'
 import { TERMINAL_STATUS, laneOf, } from './scheduler.js'
 import { logText } from '../redact.js'
 import { STARTING_SESSION_STATES, sessionStateOf } from './protocol.js'
+import { deleteArtifact } from '../remote.js'
 
 
 export function trim(queue) {
@@ -55,4 +56,17 @@ export function releaseAutoStartedSession(queue) {
 
 export async function cleanupArtifacts(queue, job) {
   await rm(queue.artifactDirOf(job), { recursive: true, force: true }).catch(() => {})
+  // 阅后即焚的第二道保险：单张下载成功时已经逐个 DELETE 过，这里再按 job 释放一次，
+  // 覆盖「任务被取消 / 中途失败 / 某张下载后进程重启」这些没走到逐个删除的路径。
+  // 远端本就不存在时幂等返回 released: false；老 Worker 回 501 也只留 debug。
+  const remoteJobId = job?.remoteJobId
+  if (!remoteJobId) return
+  const connection = queue.session?.connection?.()
+  const endpoint = connection?.endpoint
+  const token = connection?.token
+  if (!endpoint || !token) return
+  void deleteArtifact(endpoint, token, remoteJobId, null, {
+    ctx: queue.ctx,
+    getEndpoint: () => queue.session?.connection?.()?.endpoint || endpoint,
+  })
 }

@@ -16,6 +16,7 @@ import types
 from contextlib import contextmanager
 from unittest import mock
 
+from worker.text import opaque
 from support import DaemonUnitTest, d
 
 from worker.inference.loaders.diffusers import FLUX2_LORA_ADAPTER
@@ -123,7 +124,7 @@ class Flux2LoraBuildTest(DaemonUnitTest):
             pipe.lora_calls,
             [(LORA["repo"], {"weight_name": LORA["weight"], "adapter_name": FLUX2_LORA_ADAPTER})],
         )
-        self.assertLogContains(f"[load] LoRA 权重就绪：{HUB_PATH}")
+        self.assertLogContains(f"[load] LoRA 权重就绪：{opaque(HUB_PATH)}")
 
     def test_absent_or_null_lora_keeps_existing_behaviour(self) -> None:
         for with_null in (False, True):

@@ -38,7 +38,7 @@ import urllib.request
 from pipeline_loader import apply_scheduler, from_pretrained_with_variant_fallback
 from worker.inference.loaders.base import LoadContext, ModelLoader
 from worker.inference.policy import gpu_vram_mb, select_offload_strategy
-from worker.text import short
+from worker.text import opaque, short
 
 # 推理加速开关的远端镜像（阶段十五 Phase C1 脚手架）：键名必须与 shared/contract.js 的
 # PIPELINE_ACCEL_KEYS 一致（daemon 无法 import JS，由 test/check-contract.mjs 校验两边同名）。
@@ -92,7 +92,7 @@ def _download_remote_lora_url(url: str, weight_hint: str = "lora.safetensors", *
         safe_base = f"{safe_base}.safetensors"
     dest = os.path.join(cache_root, f"{digest}_{safe_base}")
     if os.path.isfile(dest) and os.path.getsize(dest) > 16:
-        log(f"[load] 复用已缓存远端 LoRA：{dest}")
+        log(f"[load] 复用已缓存远端 LoRA：{opaque(dest)}")
         return dest
     part = f"{dest}.part"
     headers = {"User-Agent": "aigc-studio-worker/1.0"}
@@ -102,7 +102,7 @@ def _download_remote_lora_url(url: str, weight_hint: str = "lora.safetensors", *
     civitai_key = (os.environ.get("CIVITAI_API_KEY") or "").strip()
     if civitai_key and "civitai.com" in clean_url:
         headers["Authorization"] = f"Bearer {civitai_key}"
-    log(f"[load] 下载远端 LoRA：{clean_url} -> {dest}")
+    log(f"[load] 下载远端 LoRA：{opaque(clean_url)} -> {opaque(dest)}")
     req = urllib.request.Request(clean_url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=300) as resp, open(part, "wb") as out:
@@ -1136,7 +1136,7 @@ class SdxlLoraLoader(DiffusersLoader):
             from hub_download import active_model_source, hub_file_download
 
             downloaded = hub_file_download(lora_repo, lora_weight, log=log)
-            log(f"[load] LoRA 权重就绪：{downloaded}")
+            log(f"[load] LoRA 权重就绪：{opaque(downloaded)}")
             if on_lora_download is not None:
                 on_lora_download(downloaded)
             if active_model_source() == "modelscope" and downloaded:
@@ -1217,7 +1217,7 @@ class Flux2Loader(DiffusersLoader):
                 from hub_download import active_model_source, hub_file_download
 
                 downloaded = hub_file_download(repo, weight, log=log)
-                log(f"[load] LoRA 权重就绪：{downloaded}")
+                log(f"[load] LoRA 权重就绪：{opaque(downloaded)}")
                 if on_lora_download is not None:
                     on_lora_download(downloaded)
                 if active_model_source() == "modelscope" and downloaded:
@@ -1408,7 +1408,7 @@ class ZImageLoader(DiffusersLoader):
             log(f"[load] 读取 GGUF 主干 {repo}/{filename}" + (f"@{revision[:12]}" if revision else ""))
             gguf_path = hub_file_download(repo, filename, revision=revision, log=log)
         else:
-            log(f"[load] 使用预挂载 GGUF 主干：{gguf_path}")
+            log(f"[load] 使用预挂载 GGUF 主干：{opaque(gguf_path)}")
 
         model_class_name = str(transformer_spec.get("modelClass") or default_model_class)
         model_cls = getattr(diffusers, model_class_name, None)

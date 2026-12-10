@@ -30,7 +30,7 @@ import time
 import urllib.request
 
 from worker.errors import LoadError
-from worker.text import short
+from worker.text import opaque, short
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 权重来源（唯一允许的两份地址，内容相同）
@@ -125,7 +125,7 @@ def _check_cached_weight(path: str, expected_bytes: int, expected_sha256: str, *
         )
         _remove_quietly(path)
         return False
-    log(f"[upscale] 复用已校验权重：{path}")
+    log(f"[upscale] 复用已校验权重：{opaque(path)}")
     return True
 
 
@@ -170,7 +170,7 @@ def ensure_weight_file(
     last_error: BaseException | None = None
     for attempt in range(1, attempts + 1):
         url = candidates[min(attempt - 1, len(candidates) - 1)]
-        log(f"[upscale] 开始下载权重（第 {attempt}/{attempts} 次）：{url}")
+        log(f"[upscale] 开始下载权重（第 {attempt}/{attempts} 次）：{opaque(url)}")
         try:
             digest = hashlib.sha256()
             total = 0
@@ -375,7 +375,7 @@ def load_model(
     """
     torch = torch_module or _import_module("torch")
     ensure_weight_file(path, urlopen=urlopen, log=log, environ=environ)
-    log(f"[upscale] 读取权重文件…（{os.path.basename(path)}）")
+    log(f"[upscale] 读取权重文件…（{opaque(os.path.basename(path))}）")
     try:
         checkpoint = torch.load(path, map_location="cpu")
     except Exception as exc:  # noqa: BLE001 - 损坏 / 版本不兼容统一收敛

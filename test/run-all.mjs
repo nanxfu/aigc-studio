@@ -64,6 +64,9 @@ const hostGroup = [
   'net-fallback.mjs',
   'host-e2e.mjs',
   'remote-v2.mjs',
+  // 阶段 3 E2EE：Host 侧端到端（线上字节是密文）与 Node↔Python 线缆互通。
+  'e2ee-host.mjs',
+  'e2ee-interop.mjs',
   'mcp-server.mjs',
   'import-host.mjs',
   'settings-host.mjs',

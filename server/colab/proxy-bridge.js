@@ -41,6 +41,10 @@ const FORWARD_REQUEST_HEADERS = [
   'range',
   'if-none-match',
   'last-event-id',
+  // 阶段 3 应用层 E2EE：这三个头必须穿过 Comm 桥，否则 Worker 会把密文当明文解，
+  // 表现为「所有请求都 invalid JSON」。缺 kid 时 Worker 只能回 409，无法降级。
+  'x-aigc-e2ee',
+  'x-aigc-e2ee-kid',
 ]
 
 /** 不写回客户端的响应头：由 Node 的 http server 自行生成或已被改写。 */

@@ -19,6 +19,7 @@ import { QueueControls } from './controls.js'
 import { runNext, executeJob, runJob, runLocalWorkshop, waitSessionReady, taskPayload, resolveReferencePayload, resolveReferenceImagesPayload, imageApiConfig, resolveCloudVendorCall, generateCloud, generateCloudVideo, generate } from './dispatcher.js'
 import { JobCancelled, isoNow } from './errors.js'
 import { stageCodeOf, progressOf, captureProvenance, remoteCapabilities, remoteBinaryEnabled, remoteEventsEnabled, remoteSupportsQuantization, remoteSupportsMesh3dTexture, artifactDirOf, artifactExtensionOf, fetchArtifacts, generateTimeoutError, generationBudgetMs, runRemoteImage, persistResult, retainedResults, finalizeCancelled, traceMetricsOf, emitRunTrace } from './progress.js'
+import { createE2eeClient } from '../e2ee-client.js'
 import { sessionStateOf } from './protocol.js'
 import { trim, dropFromPending, releaseAutoStartedSession, cleanupArtifacts } from './retention.js'
 import { LANE_CONCURRENCY, TERMINAL_STATUS, laneOf } from './scheduler.js'
@@ -34,6 +35,11 @@ export class JobQueue extends QueueControls {
     this.ctx = ctx
     this.log = log
     this.primarySession = session
+    // 应用层 E2EE：会话按 (endpoint, token) 懒建并缓存；老 Worker / 降级场景返回 null，
+    // 所有调用方拿到 null 就走明文，行为与阶段 2 完全一致。
+    this.e2ee = createE2eeClient({
+      getConnection: () => this.session?.connection?.() ?? null,
+    })
     this.executionContext = new AsyncLocalStorage()
     this.defaultPreset = defaultPreset
     this.options = {

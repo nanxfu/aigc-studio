@@ -557,8 +557,6 @@ def run_mesh3d_pbr(
     max_bytes: int = 48 * 1024 * 1024,
 ) -> dict:
     """Hunyuan3D-2.1 两段式分段卸载 PBR 管线（Stage 1 Shape → 卸载 → Stage 2 Paint）。"""
-    import tempfile
-
     validate_source(image)
     spec = pbr_model_spec(model_id)
     import torch
@@ -584,9 +582,12 @@ def run_mesh3d_pbr(
     paint_pipe = None
     started = time.monotonic()
     torch.cuda.reset_peak_memory_stats()
-    with tempfile.TemporaryDirectory(prefix="aigc-mesh3d-pbr-") as work_dir:
-        work = Path(work_dir)
-        shape_glb = work / "shape.glb"
+    from worker.infra.ephemeral import ephemeral_dir
+
+    # hy3dpaint 按后缀判断格式并写出 OBJ 的 .mtl 与贴图 PNG：这些副文件是真文件，
+    # 目录本身就是 /dev/shm 里的短命目录，退出时整目录删除。中间网格走 memfd 软链。
+    with ephemeral_dir("aigc-mesh3d-pbr-", min_free_bytes=64 * 1024 * 1024) as work:
+        shape_glb = work.path("shape.glb")
         try:
             # Stage 1: Shape 几何生成（完成后立刻释放显存，给 Stage 2 Paint 腾出 24GB 空间）
             shape_pipe = load_pbr_shape_pipeline(
@@ -621,7 +622,7 @@ def run_mesh3d_pbr(
                 result = export_geometry(mesh, target_faces=target_faces, max_bytes=max_bytes, has_texture=False)
                 result.update(seconds=round(time.monotonic() - started, 3), load_seconds=round(shape_load_seconds, 3))
                 return result
-            mesh.export(str(shape_glb))
+            Path(shape_glb).write_bytes(bytes(mesh.export(file_type="glb")))
         finally:
             shape_pipe = None
             _clear_cuda_memory()
@@ -640,9 +641,9 @@ def run_mesh3d_pbr(
             )
             if report_step:
                 report_step(shape_steps + 1, total_steps)
-            source_png = work / "source.png"
+            source_png = work.root / "source.png"
             image.save(source_png, format="PNG")
-            textured_obj = work / "textured.obj"
+            textured_obj = work.path("textured.obj")
             out_result = paint_pipe(
                 mesh_path=str(shape_glb),
                 image_path=str(source_png),
@@ -768,8 +769,6 @@ def run_mesh3d_paint(
     只加载 Paint 段：Geometry 段在「先形后色」流程里已经跑过，重跑一遍只是
     白白多花一次显存与时间。源图只提供多视角参考色，不参与几何约束。
     """
-    import tempfile
-
     validate_source(image)
     if not mesh_bytes:
         raise RequestError("贴图需要已生成的 .glb 网格")
@@ -795,13 +794,14 @@ def run_mesh3d_paint(
     started = time.monotonic()
     torch.cuda.reset_peak_memory_stats()
     paint_pipe = None
-    with tempfile.TemporaryDirectory(prefix="aigc-mesh3d-paint-") as work_dir:
-        work = Path(work_dir)
-        scene_path = work / "scene.glb"
-        scene_path.write_bytes(mesh_bytes)
-        source_png = work / "source.png"
+    from worker.infra.ephemeral import ephemeral_dir
+
+    with ephemeral_dir("aigc-mesh3d-paint-", min_free_bytes=64 * 1024 * 1024) as work:
+        scene_path = work.path("scene.glb")
+        Path(scene_path).write_bytes(mesh_bytes)
+        source_png = work.root / "source.png"
         image.save(source_png, format="PNG")
-        textured_obj = work / "textured.obj"
+        textured_obj = work.path("textured.obj")
         try:
             if report_step:
                 report_step(0, paint_steps)

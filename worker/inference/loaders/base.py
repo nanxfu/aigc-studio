@@ -20,6 +20,8 @@ import json
 import os
 import tempfile
 import threading
+
+from worker.text import opaque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -348,7 +350,7 @@ class ModelLoader:
             # HF snapshot files are symlinks to ../../blobs. Manifest names were
             # checked above; reading those immutable blobs is intentional.
             path = root / file["path"]
-            ctx.log(f"[plan] 校验固定文件 {file['path']}（{file['bytes']} bytes）")
+            ctx.log(f"[plan] 校验固定文件 {opaque(file['path'])}（{file['bytes']} bytes）")
             if not path.is_file() or path.stat().st_size != file.get("bytes"):
                 raise ctx.error_cls(f"固定执行方案文件不完整：{file['path']}")
             algorithm = file.get("hash", {}).get("algorithm")

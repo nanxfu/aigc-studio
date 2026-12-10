@@ -99,7 +99,10 @@ class TestVideoArtifacts(unittest.TestCase):
     def test_video_bytes_materializes_mp4_in_binary_mode(self) -> None:
         raw_mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x01\x02\x03\x04" * 64
         job = SimpleNamespace(job_id="job-video-bin-1", result_mode="binary", artifact_dir=None, results=[])
-        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.dict("os.environ", {"AIGC_WORKER_ARTIFACT_DIR": tmpdir}):
+        # 这条用例验的是磁盘后端（文件名 + 读回字节）；零落盘是默认值，必须显式关掉。
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.dict(
+            "os.environ", {"AIGC_WORKER_ARTIFACT_DIR": tmpdir, "AIGC_WORKER_ZERO_DISK": "0"}
+        ):
             try:
                 out = materialize_results(job, [{"video_bytes": raw_mp4, "width": 832, "height": 480, "fps": 16}])
                 self.assertEqual(len(out), 1)

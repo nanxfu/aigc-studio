@@ -119,6 +119,8 @@ function createMockWorker() {
   const state = {
     generateCalls: [],
     artifactCalls: [],
+    deleteCalls: [],
+    deleteStatus: 200,
     eventCalls: 0,
     jobPolls: 0,
     resultMode: null,
@@ -201,6 +203,18 @@ function createMockWorker() {
         return
       }
       serveBytes(req, res, PNG)
+      return
+    }
+    if (req.method === 'DELETE' && url.pathname === '/artifact') {
+      state.deleteCalls.push({
+        id: url.searchParams.get('id'),
+        index: url.searchParams.get('index'),
+      })
+      if (state.deleteStatus !== 200) {
+        json(res, state.deleteStatus, { error: { code: 'not_supported', message: 'mock' } })
+        return
+      }
+      json(res, 200, { ok: true, released: url.searchParams.get('index') !== null })
       return
     }
     if (req.method === 'GET' && url.pathname === '/events') {
@@ -365,8 +379,50 @@ async function main() {
             return true
           }
         })
+        // 阅后即焚：下载校验成功后按 index 发 DELETE，收尾时再按 job 释放一次。
+        await waitUntil('下载后触发 DELETE /artifact', async () => {
+          return worker.state.deleteCalls.some((call) => call.index === '0')
+        })
+        await waitUntil('终态清理按 job 释放', async () => {
+          return worker.state.deleteCalls.some((call) => call.index === null)
+        })
+        for (const call of worker.state.deleteCalls) {
+          assert.equal(call.id, submitted.job.remoteJobId ?? call.id)
+        }
       } finally {
         queue.dispose()
+      }
+    })
+
+    await check('DELETE /artifact 失败（老 Worker 501）不影响出图成功', async () => {
+      worker.state.deleteCalls = []
+      worker.state.deleteStatus = 501
+      const session = {
+        isReady: true,
+        provider: { id: 'private-worker' },
+        connection: () => ({ endpoint, token }),
+        snapshot: () => ({ state: 'ready', provider: 'private-worker', error: null }),
+        capabilities: () => ({ result_modes: ['inline', 'binary'], events: true }),
+        start: async () => ({ state: 'ready' }),
+      }
+      const queue = new JobQueue({
+        ctx: {
+          get(name) {
+            return name === 'workingDirectory' ? { defaultDirectory: workspace } : undefined
+          },
+        },
+        session,
+        defaultPreset: 'sdxl-lightning',
+        options: { pollMs: 20, generateTimeoutMs: 10000 },
+      })
+      try {
+        const submitted = queue.submit({ prompt: 'delete 失败仍成功', count: 1 })
+        const job = await queue.waitFor(submitted.job.id, 8)
+        assert.equal(job.status, 'done', JSON.stringify(job.error))
+        assert.ok(worker.state.deleteCalls.length >= 1, '仍应尝试过 DELETE')
+      } finally {
+        queue.dispose()
+        worker.state.deleteStatus = 200
       }
     })
 

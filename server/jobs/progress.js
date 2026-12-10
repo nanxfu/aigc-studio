@@ -17,6 +17,7 @@ import { laneOf } from './scheduler.js'
 import { providerMetaOf } from '../providers/index.js'
 import {
   cancelRemoteJob,
+  deleteArtifact,
   downloadArtifact,
   openEvents,
   submitGenerate,
@@ -186,10 +187,21 @@ export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint,
     const index = Number.isInteger(item.index) ? item.index : position
     const destPath = join(dir, `${remoteJobId}-${index}.${queue.artifactExtensionOf(item, job)}`)
     const liveEndpoint = () => queue.session?.connection?.()?.endpoint || endpoint
+    const e2eeSession = await queue.e2ee?.session?.().catch(() => null)
     await downloadArtifact(liveEndpoint(), token, remoteJobId, index, {
       destPath,
       sha256,
       signal,
+      ctx: queue.ctx,
+      getEndpoint: liveEndpoint,
+      e2eeSession,
+      e2ee: queue.e2ee,
+      plainBytes: Number(item.bytes) || 0,
+    })
+    // 阅后即焚：字节已通过 sha256 校验落到本地盘，远端那份不再需要。异步发起，
+    // 失败（老 Worker 回 501、代理改写状态码、网络抖动）只留 debug，不阻断出图——
+    // 不等待它，避免把隧道 RTT 叠加到串行下载的关键路径上。
+    void deleteArtifact(liveEndpoint(), token, remoteJobId, index, {
       ctx: queue.ctx,
       getEndpoint: liveEndpoint,
     })
@@ -256,7 +268,7 @@ export async function runRemoteImage(
   }
   const submitted = prefetched?.job_id
     ? prefetched
-    : await submitGenerate(endpoint, token, payload, submitMs, queue.ctx, signal)
+    : await submitGenerate(endpoint, token, payload, submitMs, queue.ctx, signal, { e2ee: queue.e2ee })
   if (job.stage === '准备本机 LoRA') {
     job.stage = total > 1 ? `生成中 ${Math.min(done + 1, total)}/${total}` : '生成中'
     queue.changed?.()
@@ -305,8 +317,10 @@ export async function runRemoteImage(
     if (preview && (!job.preview || preview.step > job.preview.step)) job.preview = preview
   }
   if (queue.remoteEventsEnabled()) {
+    const e2eeSession = await queue.e2ee?.session?.().catch(() => null)
     stream = openEvents(endpoint, token, {
       signal,
+      e2eeSession,
       onEvent: (event) => {
         if (!active || event?.event !== 'job' || event?.data?.id !== submitted.job_id) return
         receivePreview(event.data.preview)
@@ -369,6 +383,7 @@ export async function runRemoteImage(
       resumeMaxAttempts: queue.options.resumeMaxAttempts,
       ctx: queue.ctx,
       signal,
+      e2ee: queue.e2ee,
       // 隧道重建超过容忍窗口后，用同一张的幂等键重投：命中则接回原 job，不重复入队。
       resubmit: async () => {
         const resumed = await submitGenerate(
@@ -378,6 +393,7 @@ export async function runRemoteImage(
           submitMs,
           queue.ctx,
           signal,
+          { e2ee: queue.e2ee },
         )
         job.remoteJobId = resumed.job_id
         queue.log.warn(

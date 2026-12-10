@@ -24,6 +24,13 @@ services:
       - "127.0.0.1:8765:8765"
     environment:
       HF_HOME: /models/hf
+      # 零落盘：产物留在进程内存，Host 校验 sha256 后 DELETE 释放。
+      AIGC_WORKER_ZERO_DISK: "1"
+      # 私有部署的机器同时在跑管线：产物池留 256MB，别和 20GB 权重的常驻内存抢。
+      AIGC_WORKER_ARTIFACT_MAX_MB: "256"
+      # 应用层 E2EE（阶段 3）：auto = 装了 cryptography 就握手，缺库则 WARN 并明文。
+      # 对外暴露的 Worker 建议改成 require（缺库直接拒绝启动）。
+      AIGC_WORKER_E2EE: auto
       AIGC_WORKER_ARTIFACT_DIR: /tmp/aigc-artifacts
       # 显存策略（压测 A/B 用）：auto 跟随模型资产 / on 强制 CPU offload / off 强制全卡进显存。
       AIGC_WORKER_CPU_OFFLOAD: auto

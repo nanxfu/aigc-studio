@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+import contextlib
 import tempfile
 import threading
 import time
@@ -36,6 +37,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from worker.errors import LoadError, RequestError
+from worker.text import opaque
 from worker.inference.quant_accel import (
     VideoAccelPlan,
     apply_video_runtime_opts,
@@ -1178,6 +1180,29 @@ def _resolve_ffmpeg_exe() -> str:
     raise LoadError("未找到可用的 ffmpeg（请安装 imageio-ffmpeg 或系统 ffmpeg）")
 
 
+@contextlib.contextmanager
+def _sink_path(suffix: str):  # noqa: ANN202
+    """ffmpeg 的输出路径：零落盘时是 memfd，否则是系统临时文件。
+
+    两种形态都是**可 seek 的普通文件**，所以 ``-movflags +faststart`` 的 moov 回写照旧成立，
+    产物字节与落盘模式逐字节相同。读回前必须 ``seek(0)``：ffmpeg 写完时偏移停在末尾。
+    """
+    from worker.infra.ephemeral import ephemeral_file, memfd_available, warn_platform_fallback, zero_disk_enabled
+
+    if zero_disk_enabled():
+        if memfd_available():
+            with ephemeral_file(suffix) as handle:
+                yield Path(handle.path), handle
+            return
+        warn_platform_fallback()
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        yield path, None
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def encode_frames_to_mp4_bytes(
     frames: list[Any],
     *,
@@ -1201,9 +1226,7 @@ def encode_frames_to_mp4_bytes(
     else:
         raise RequestError("不支持的帧对象类型，需要 PIL.Image 或 uint8 RGB ndarray")
 
-    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
-        out_path = Path(tmp.name)
-    try:
+    with _sink_path(".mp4") as (out_path, sink):
         cmd = [
             exe,
             "-y",
@@ -1228,6 +1251,9 @@ def encode_frames_to_mp4_bytes(
             str(int(crf)),
             "-movflags",
             "+faststart",
+            # fd 路径已存在：显式声明输出容器并强制覆盖，否则 ffmpeg 会停下来问「覆盖吗」。
+            "-f",
+            "mp4",
             str(out_path),
         ]
         write_error: BrokenPipeError | None = None
@@ -1235,11 +1261,13 @@ def encode_frames_to_mp4_bytes(
         # 它自己会关闭 stdin，communicate() 随后的 flush 直接抛 "flush of closed file"，
         # 把 ffmpeg 真正的报错吞掉（真机 465s 后失败就是这么来的）。
         with tempfile.TemporaryFile() as stderr_file:
+            # fd 必须原号带进子进程：/proc/self/fd/N 里的 N 在子进程里才是同一个数。
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=stderr_file,
+                pass_fds=(sink.fd,) if sink is not None else (),
             )
             assert proc.stdin is not None
             try:
@@ -1266,11 +1294,10 @@ def encode_frames_to_mp4_bytes(
             )
         if write_error is not None:
             raise LoadError(f"MP4 封装写入中断：{write_error}") from write_error
-        if not out_path.is_file() or out_path.stat().st_size == 0:
+        size = sink.size if sink is not None else out_path.stat().st_size
+        if size == 0:
             raise LoadError(f"MP4 封装未产出文件：{out_path}")
-        return out_path.read_bytes()
-    finally:
-        out_path.unlink(missing_ok=True)
+        return sink.read_bytes() if sink is not None else out_path.read_bytes()
 
 
 def encode_frames_and_audio_to_mp4_bytes(
@@ -1321,85 +1348,102 @@ def encode_frames_and_audio_to_mp4_bytes(
     except ImportError as exc:
         raise LoadError("H3 音频封装需要 numpy") from exc
 
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as audio_tmp:
-        audio_path = Path(audio_tmp.name)
-    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as output_tmp:
-        out_path = Path(output_tmp.name)
-    try:
+    with _sink_path(".wav") as (audio_path, audio_sink):
         with wave.open(str(audio_path), "wb") as wav:
             wav.setnchannels(2)
             wav.setsampwidth(2)
             wav.setframerate(int(sample_rate))
             wav.writeframes(pcm)
-        cmd = [
-            exe,
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgb24",
-            "-s",
-            f"{width}x{height}",
-            "-r",
-            str(int(fps)),
-            "-i",
-            "-",
-            "-i",
-            str(audio_path),
-            "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-crf",
-            str(int(crf)),
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-shortest",
-            "-movflags",
-            "+faststart",
-            str(out_path),
-        ]
-        with tempfile.TemporaryFile() as stderr_file:
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr_file)
-            assert proc.stdin is not None
-            write_error: BrokenPipeError | None = None
-            try:
-                for chunk in raw_iter:
-                    proc.stdin.write(chunk)
-            except BrokenPipeError as exc:
-                write_error = exc
-            finally:
+        with _sink_path(".mp4") as (out_path, sink):
+            cmd = [
+                exe,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-s",
+                f"{width}x{height}",
+                "-r",
+                str(int(fps)),
+                "-i",
+                "-",
+                # WAV 输入按内容探测会退到 44 字节的兜底解析；显式声明格式最稳，
+                # 而且 memfd 路径没有 .wav 后缀可供 ffmpeg 猜。
+                "-f",
+                "wav",
+                "-i",
+                str(audio_path),
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-crf",
+                str(int(crf)),
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                # fd 路径已存在：显式声明输出容器并强制覆盖，否则 ffmpeg 会停下来问「覆盖吗」。
+                "-f",
+                "mp4",
+                str(out_path),
+            ]
+            with tempfile.TemporaryFile() as stderr_file:
+                # 输入 WAV 走文件路径（ffmpeg 按后缀探测），输出 MP4 走 fd：两者都要继承。
+                inherited = tuple(
+                    fd
+                    for fd in (
+                        audio_sink.fd if audio_sink else None,
+                        sink.fd if sink else None,
+                    )
+                    if fd is not None
+                )
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=stderr_file,
+                    pass_fds=inherited,
+                )
+                assert proc.stdin is not None
+                write_error: BrokenPipeError | None = None
                 try:
-                    proc.stdin.close()
-                except BrokenPipeError:
-                    pass
-            try:
-                proc.wait(timeout=300)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-                raise LoadError("MP4 音视频封装超时（ffmpeg 300s 未结束）") from None
-            stderr_file.seek(0)
-            stderr_text = stderr_file.read().decode("utf-8", errors="replace")
-        if proc.returncode != 0:
-            raise LoadError(f"MP4 音视频封装失败（ffmpeg exit {proc.returncode}）：{stderr_text[-800:] or '(stderr 为空)'}")
-        if write_error is not None:
-            raise LoadError(f"MP4 音视频封装写入中断：{write_error}") from write_error
-        if not out_path.is_file() or out_path.stat().st_size == 0:
-            raise LoadError(f"MP4 音视频封装未产出文件：{out_path}")
-        return out_path.read_bytes()
-    finally:
-        audio_path.unlink(missing_ok=True)
-        out_path.unlink(missing_ok=True)
+                    for chunk in raw_iter:
+                        proc.stdin.write(chunk)
+                except BrokenPipeError as exc:
+                    write_error = exc
+                finally:
+                    try:
+                        proc.stdin.close()
+                    except BrokenPipeError:
+                        pass
+                try:
+                    proc.wait(timeout=300)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise LoadError("MP4 音视频封装超时（ffmpeg 300s 未结束）") from None
+                stderr_file.seek(0)
+                stderr_text = stderr_file.read().decode("utf-8", errors="replace")
+            if proc.returncode != 0:
+                raise LoadError(f"MP4 音视频封装失败（ffmpeg exit {proc.returncode}）：{stderr_text[-800:] or '(stderr 为空)'}")
+            if write_error is not None:
+                raise LoadError(f"MP4 音视频封装写入中断：{write_error}") from write_error
+            size = sink.size if sink is not None else out_path.stat().st_size
+            if size == 0:
+                raise LoadError(f"MP4 音视频封装未产出文件：{out_path}")
+            return sink.read_bytes() if sink is not None else out_path.read_bytes()
 
 
 def _free_torch_cuda() -> None:
@@ -1984,7 +2028,7 @@ class Wan22VideoBackend:
             subfolder: str,
         ) -> Any:
             log(
-                f"[wan22:{expert_key}] 加载 Safetensors 权重：{local_path.name}"
+                f"[wan22:{expert_key}] 加载 Safetensors 权重：{opaque(local_path.name)}"
                 f"（scaled_mm={flags['use_scaled_mm']} layerwise={flags['use_fp8_layerwise']}）"
             )
             if flags["use_scaled_mm"] and local_path.is_file():
@@ -2038,7 +2082,7 @@ class Wan22VideoBackend:
             custom_entry = custom_checkpoints.get(stage_key)
             if isinstance(custom_entry, dict) and _checkpoint_cache_id(custom_entry):
                 local_path = resolve_custom_checkpoint_path(custom_entry, cache_dir=self.cache_root, log=log)
-                log(f"[wan22:{expert_key}] 命中自定义同架构底模覆盖：{local_path.name}")
+                log(f"[wan22:{expert_key}] 命中自定义同架构底模覆盖：{opaque(local_path.name)}")
                 if local_path.name.lower().endswith(".gguf"):
                     return WanTransformer3DModel.from_single_file(
                         str(local_path),
@@ -2542,13 +2586,13 @@ class Wan22VideoBackend:
             custom_entry = raw_ckpts.get("high_noise") or raw_ckpts.get("low_noise")
         custom_id = _checkpoint_cache_id(custom_entry)
         hi_cfg = assets.get("highNoiseTransformer") or {}
-        ckpt_id = custom_id or f"{hi_cfg.get('repo')}/{hi_cfg.get('file')}"
+        repo = str(hi_cfg.get("repo") or "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10")
+        filename = str(hi_cfg.get("file") or "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf")
+        ckpt_id = custom_id or f"{repo}/{filename}"
 
         if custom_entry and custom_id:
             local_path = resolve_custom_checkpoint_path(custom_entry, cache_dir=self.cache_root, log=log)
         else:
-            repo = str(hi_cfg.get("repo") or "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10")
-            filename = str(hi_cfg.get("file") or "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf")
             local_path = download_file_chunked(
                 _hf_resolve_url(repo, filename),
                 self.cache_root / "models" / Path(filename).name,
@@ -2574,7 +2618,7 @@ class Wan22VideoBackend:
         else:
             if self._expert_cache:
                 self._evict_expert_cache()
-            log(f"[wan22:rapid] 加载单主干 Rapid 权重：{local_path.name}（base={base_repo}, img_emb={has_img_emb}）")
+            log(f"[wan22:rapid] 加载单主干 Rapid 权重：{opaque(local_path.name)}（base={base_repo}, img_emb={has_img_emb}）")
             if local_path.name.lower().endswith(".gguf"):
                 transformer = WanTransformer3DModel.from_single_file(
                     str(local_path),

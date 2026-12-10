@@ -47,6 +47,7 @@ ENV PYTHONUNBUFFERED=1 \
     HF_HOME=/models/hf \
     HF_HUB_CACHE=/models/hf/hub \
     HF_XET_HIGH_PERFORMANCE=1 \
+    AIGC_WORKER_ZERO_DISK=1 \
     AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts
 
 # 构建期断言解释器版本：基础层被替换成 3.10/3.12 时立刻失败，而不是运行期才报
@@ -94,9 +95,9 @@ print('deps ok:', torch.__version__, torchvision.__version__, diffusers.__versio
 # Worker 只依赖仓库根的 worker/ 包；shared/、前端与测试不需要进镜像（见 .dockerignore）。
 COPY worker /app/worker
 
-# 模型缓存与产物目录：作为 root 预建，挂载卷由平台负责；产物目录权限由
-# worker/jobs/artifacts.py 在运行时按 0700 收紧（这里只是给它一个落点）。
-RUN mkdir -p /models/hf/hub /tmp/aigc-artifacts
+# 模型缓存：作为 root 预建，挂载卷由平台负责。产物默认不落盘（AIGC_WORKER_ZERO_DISK=1），
+# 磁盘模式才由 worker/jobs/artifacts.py 在运行时按 0700 建目录。
+RUN mkdir -p /models/hf/hub
 
 # 入口脚本负责：AIGC_WORKER_TOKEN → 0600 临时文件、HF_HOME 不可写时回退 /tmp（兜底，
 # root 运行下通常不触发）、转发 --host/--port/--no-install。

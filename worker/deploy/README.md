@@ -139,6 +139,55 @@ python worker/worker_server.py --cpu-offload off
 开关会参与管线缓存键：切模式会重新加载模型，不会命中旧管线。`/health.cpu_offload`
 回报 `{mode, source, effective}`，压测账本按它区分本次跑的是开还是关。
 
+### 2.3 零落盘（`zero_disk`）
+
+远端算力的系统临时目录是持久卷或容器可写层，用户 prompt 的产物写进去就留下了痕迹。
+默认 `AIGC_WORKER_ZERO_DISK=1`：
+
+- 产物（PNG / GLB / MP4）留在进程内存，Host 校验 sha256 后调 `DELETE /artifact` 释放；
+  `AIGC_WORKER_ARTIFACT_MAX_MB`（默认 1024）是硬上限，超限整单失败 `artifact_memory_exhausted`。
+- 3D / 音视频的中间文件走 `memfd` 或 `/dev/shm` 里的符号链接，退出即销毁；`+faststart`
+  的 MP4 形态不变。
+- 归因潜变量快照进进程内 LRU（8 份 / 256MB），**不支持隔天重跑归因**——这是行为变更。
+- 不在范围内：HF 权重与 JIT 缓存（公开资产）、用户上传的 LoRA / 自定义 checkpoint
+  （`HF_HOME` 下的功能输入）、以及 Host 本机的 `worker/mesh_postprocess.py`。
+- `/health.capabilities` 回报 `zero_disk` / `artifact_delete` / `artifact_max_mb`；
+  `docker-compose.yml` 给私有部署压到 256MB，避免和常驻管线抢内存。
+
+排障时可显式关掉：`AIGC_WORKER_ZERO_DISK=0` 或 `--no-zero-disk`（CLI 优先）。容器需要
+更大的 `/dev/shm` 时用 `--shm-size=1g`；本仓库的启动路径不传这个 flag，库里也没有
+`shm_size`。
+
+### 2.4 应用层端到端加密（`AIGC_WORKER_E2EE`）
+
+零落盘解决「数据留在远端盘上」，E2EE 解决「数据在中转网关里是明文」。两者独立的层：
+即使远端一切正常，Colab Proxy / Salad Gateway / Cloudflare Tunnel / 自建反代也都能
+看到请求体。
+
+- `auto`（默认）：解释器有 `cryptography` 就启用并在 `/health.e2ee` 公布公钥，缺库时
+  WARN 一行并保持明文——冷启动不能因为一个可选依赖失败。
+- `require`：缺库或缺 `auth_token` 直接拒绝启动；明文请求打 `426 e2ee_required`。
+  对外暴露的 Worker 用这个。
+- `off`：关闭，Host 自动走明文协议。
+
+线缆协议：X25519 临时密钥对 + HKDF-SHA256 派生上下行两把 AES-256-GCM 密钥，
+`auth_token` 只用于给公钥做 HMAC 签名（防中间人替换），不参与密钥派生——所以
+token 泄露也解不开历史会话。
+
+| 路由 | 状态 |
+| --- | --- |
+| `POST /generate`、`POST /attribution_delta`、`GET /job` | 请求/响应体为 `{e2ee,kid,iv,tag,ct}` 信封 |
+| `GET /events` | `data:` 行为信封，`id:` / `event:` 保持明文 |
+| `GET /artifact` | 1 MiB 分块密文；`Range` 按密文偏移，Worker 会向下对齐到块首 |
+| `/healthz`、`/health`、`/e2ee/handshake`、`/logs`、`/shutdown`、`DELETE /artifact` | 明文 |
+
+Host 侧兼容：只认 `/health.e2ee.version === "v1"` 才握手；老 Worker 缺字段就保持
+原有明文协议。Worker 的会话表是有界 LRU（8 个），Host 遇到 `409 e2ee_rehandshake`
+会自动重握手并重试一次。
+
+**防不住什么**：推理期间拥有宿主机 root 的人可以直接 dump 进程内存。消费级 GPU
+没有 TEE，这一层只覆盖「传输链路与磁盘」，不覆盖「物理机主」。
+
 ## 3. 裸机 systemd
 
 ```bash

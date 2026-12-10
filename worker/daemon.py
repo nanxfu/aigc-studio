@@ -220,15 +220,34 @@ from worker.jobs.models import (  # noqa: E402
 )
 from worker.jobs.runner import JobRunner  # noqa: E402
 from worker.jobs.store import JOB_MAX_QUEUE_DEPTH, JobStore  # noqa: E402
-# 二进制产物（协议 v2）：binary 模式落盘 + /artifact 下载；淘汰时删目录。
+# 二进制产物（协议 v2）：binary 模式入内存池 + /artifact 下载；淘汰/删除时清零释放。
 from worker.jobs.artifacts import (  # noqa: E402
     artifact_file,
     cleanup_all_artifacts,
     cleanup_job_artifacts,
     materialize_results,
+    release_artifact,
+    release_job_artifacts,
 )
 # 事件流（协议 v2）：/events SSE 的环形缓冲与订阅者；生产者分散在各业务点。
 from worker.events import EVENTS, EventHub  # noqa: E402
+
+
+def _materialize(job, results):  # noqa: ANN001, ANN202
+    """binary 产物入池；预算不足时先让 JobStore 清一次过期任务再重试。
+
+    这里不持 ``JOB_LOCK``：``prune`` 会拿它，而 ``on_evict`` 的回调又要拿 ``_POOL.lock``，
+    先放锁再清理才不会与唯一锁方向（JOB_LOCK → _POOL.lock）相反。
+
+    先按普通签名调用一次：绝大多数任务放得下，不需要为了一个可能用不上的回调去碰
+    JobStore 的锁。真的超限才把 ``prune`` 交进去重试。
+    """
+    from worker.errors import ArtifactMemoryError
+
+    try:
+        return materialize_results(job, results)
+    except ArtifactMemoryError:
+        return materialize_results(job, results, prune=lambda: JOB_STORE.prune())
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 日志环（单份源码在 worker/log_ring.py，随源码包一起推送到 Kaggle）
@@ -307,9 +326,23 @@ def _max_queue_depth() -> int:
 
 # 异步 job 的唯一存储：表、待执行队列、结束顺序与它们的两把锁都在 JobStore 内部
 # （worker/jobs/store.py）。这里只保留一个实例 + 兼容旧调用面的薄包装。
+
+
+def _on_job_evict(job) -> None:  # noqa: ANN001
+    """任务淘汰：释放产物内存与潜变量快照。
+
+    回调在 ``JOB_LOCK`` 内执行，所以两条释放都必须是纯内存操作：不碰 JobStore、
+    不阻塞等待任何 I/O。
+    """
+    cleanup_job_artifacts(job)
+    from worker.attribution.causal_delta import drop_job_memo
+
+    drop_job_memo(str(getattr(job, "job_id", "") or ""))
+
+
 JOB_STORE = JobStore(
     capacity=_max_queue_depth,
-    on_evict=lambda job: cleanup_job_artifacts(job),
+    on_evict=_on_job_evict,
 )
 
 # worker 循环本身在 worker/jobs/runner.py；这里把三个协作者以 lambda 注入：
@@ -534,8 +567,11 @@ def _cleanup_before_exit() -> None:
                 server_close()
         except Exception:
             pass
-    # 二进制产物是随时可重建的临时文件：进程退出时整棵清掉，不留给下一次启动。
+    # 二进制产物与潜变量快照都是随时可重建的诊断产物：进程退出时整棵清掉。
     cleanup_all_artifacts()
+    from worker.attribution.causal_delta import clear_probe_memory
+
+    clear_probe_memory()
     if proc is not None:
         terminate_tunnel_process(proc)
 
@@ -1677,26 +1713,45 @@ class _LatentProbe:
         self._records.append({"step": index, "sigma": sigma, "tensor": snapshot})
 
     def save(self) -> dict | None:
-        """落盘并返回 ``{path, steps}``；没有快照或保存失败时返回 None。"""
+        """保存并返回元数据；没有快照或保存失败时返回 None。
+
+        零落盘时写进程内 LRU，返回 ``{latentsKey, steps}``；磁盘模式返回
+        ``{latentsPath, steps}``。两者只差一个键名，宿主侧本来就只透传 jobId。
+        """
         if not self._records:
             return None
-        from worker.attribution.causal_delta import (
-            prune_probe_latents,
-            probe_latent_path,
-            save_probe_latents,
-        )
+        from worker.infra.ephemeral import zero_disk_enabled
 
         try:
-            path = probe_latent_path(self._cache_dir, self._job_hint, self._task_index)
-            save_probe_latents(path, self._records)
-            pruned = prune_probe_latents(self._cache_dir)
+            if zero_disk_enabled():
+                from worker.attribution.causal_delta import (
+                    memoize_probe_latents,
+                    probe_latent_key,
+                )
+
+                key = memoize_probe_latents(
+                    probe_latent_key(self._job_hint, self._task_index), self._records
+                )
+                pruned = 0
+            else:
+                from worker.attribution.causal_delta import (
+                    prune_probe_latents,
+                    probe_latent_path,
+                    save_probe_latents,
+                )
+
+                path = probe_latent_path(self._cache_dir, self._job_hint, self._task_index)
+                save_probe_latents(path, self._records)
+                pruned = prune_probe_latents(self._cache_dir)
         except Exception as exc:  # noqa: BLE001 - 诊断产物失败不影响出图
-            log(f"[attr] 潜变量快照落盘失败，已跳过：{short(exc)}")
+            log(f"[attr] 潜变量快照保存失败，已跳过：{short(exc)}")
             return None
         finally:
             self._records = []
         if pruned:
             log(f"[attr] 已清理 {pruned} 份过期潜变量快照")
+        if zero_disk_enabled():
+            return {"key": key, "steps": sorted(self._seen)}
         return {"path": str(path), "steps": sorted(self._seen)}
 
 
@@ -2085,11 +2140,14 @@ def run_task(  # noqa: ANN001
         except Exception as exc:  # noqa: BLE001 - 归因导出失败不影响出图
             log(f"[gen] attribution {task['name']} 导出失败，已跳过：{short(exc)}")
     if latent_probe is not None:
-        # 快照只是诊断产物：落盘失败已经记过日志，这里拿不到结果就不写键，
-        # 宿主看到没有 latentsPath 就知道后续不该发起 attribution_delta。
+        # 快照只是诊断产物：保存失败已经记过日志，这里拿不到结果就不写键，
+        # 宿主看到既没有 latentsKey 也没有 latentsPath，就知道后续不该发起 attribution_delta。
         saved = latent_probe.save()
         if saved is not None:
-            result["latentsPath"] = saved["path"]
+            if "key" in saved:
+                result["latentsKey"] = saved["key"]
+            else:
+                result["latentsPath"] = saved["path"]
             result["latentsSteps"] = saved["steps"]
     return result
 
@@ -2778,7 +2836,7 @@ def execute_job(job: Job) -> None:
             # 模型与源图的释放都在 run_upscale_job 内部完成（含异常），这里只收结果。
             results, load_seconds = run_upscale_job(job)
             results = _attach_execution_report(job, results, spec={"loader": "upscale"})
-            results = materialize_results(job, results)
+            results = _materialize(job, results)
             JOB_STORE.set_results(job, results)
             JOB_STORE.record_loaded(job, load_seconds)
             with STATE_LOCK:
@@ -2796,7 +2854,7 @@ def execute_job(job: Job) -> None:
             # 模型加载 / 推理 / 显存释放在 run_workshop_job 内部完成（含异常），这里只收结果。
             results = run_workshop_job(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
-            results = materialize_results(job, results)
+            results = _materialize(job, results)
             JOB_STORE.set_results(job, results)
             # 加载与推理在同一个函数里，无法拆分加载耗时：record 0 让 /health 的
             # load_seconds 不出现虚构值（各通道耗时在 results[].seconds 里）。
@@ -2818,7 +2876,7 @@ def execute_job(job: Job) -> None:
             results = run_mesh3d_job(job)
             _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
-            results = materialize_results(job, results)
+            results = _materialize(job, results)
             JOB_STORE.set_results(job, results)
             with STATE_LOCK:
                 STATE.jobs_done += len(results)
@@ -2832,7 +2890,7 @@ def execute_job(job: Job) -> None:
             results = run_mesh3d_paint_job(job)
             _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
-            results = materialize_results(job, results)
+            results = _materialize(job, results)
             JOB_STORE.set_results(job, results)
             with STATE_LOCK:
                 STATE.jobs_done += len(results)
@@ -2846,7 +2904,7 @@ def execute_job(job: Job) -> None:
             JOB_STORE.record_loaded(job, _extract_result_load_seconds(results))
             _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
-            results = materialize_results(job, results)
+            results = _materialize(job, results)
             JOB_STORE.set_results(job, results)
             with STATE_LOCK:
                 STATE.jobs_done += len(results)
@@ -2984,7 +3042,7 @@ def execute_job(job: Job) -> None:
             )
         _set_job_phase(job, "finalizing")
         results = _attach_execution_report(job, results, spec=job.pipeline)
-        results = materialize_results(job, results)
+        results = _materialize(job, results)
         JOB_STORE.set_results(job, results)
         with STATE_LOCK:
             STATE.jobs_done += len(results)
@@ -3182,22 +3240,32 @@ def attribution_delta(payload: dict) -> dict:
         # 没有 job 就无从得知该加载哪个管线，只能当作不可用。
         raise LatentsUnavailable(f"任务 {job_id} 已过期，无法定位其管线")
     raw_path = None
+    raw_key = None
     results = list(job.results or [])
     if task_index < len(results) and isinstance(results[task_index], dict):
         raw_path = results[task_index].get("latentsPath")
-    latents_path = _attr_latents_path(job_id, task_index, raw_path)
-    if latents_path is None:
-        raise LatentsUnavailable(
-            f"任务 {job_id} 的第 {task_index} 张没有可用的潜变量快照（未开启 probeLatents 或已过期）"
-        )
-    try:
-        age = time.time() - os.path.getmtime(latents_path)
-    except OSError:
-        raise LatentsUnavailable("潜变量快照已不可读") from None
-    if age > _ATTR_LATENTS_TTL_SEC:
-        raise LatentsUnavailable("潜变量快照已过期")
+        raw_key = results[task_index].get("latentsKey")
+    # 零落盘：内存表优先；磁盘模式（或老结果）走文件。两条路径的 404 语义一致。
+    snapshots = None
+    if raw_key:
+        from worker.attribution.causal_delta import load_memoized_probe_latents
 
-    snapshots = load_probe_latents(latents_path)
+        snapshots = load_memoized_probe_latents(str(raw_key))
+        if snapshots is None:
+            raise LatentsUnavailable("潜变量快照已过期（内存模式只保留最近 8 份）")
+    else:
+        latents_path = _attr_latents_path(job_id, task_index, raw_path)
+        if latents_path is None:
+            raise LatentsUnavailable(
+                f"任务 {job_id} 的第 {task_index} 张没有可用的潜变量快照（未开启 probeLatents 或已过期）"
+            )
+        try:
+            age = time.time() - os.path.getmtime(latents_path)
+        except OSError:
+            raise LatentsUnavailable("潜变量快照已不可读") from None
+        if age > _ATTR_LATENTS_TTL_SEC:
+            raise LatentsUnavailable("潜变量快照已过期")
+        snapshots = load_probe_latents(latents_path)
     if not snapshots:
         raise LatentsUnavailable("潜变量快照为空")
 
@@ -3219,9 +3287,10 @@ def attribution_delta(payload: dict) -> dict:
         raise RequestError(str(exc)) from None
     finally:
         GEN_LOCK.release()
-    pruned = prune_probe_latents(_latent_cache_dir())
-    if pruned:
-        log(f"[attr] 已清理 {pruned} 份过期潜变量快照")
+    if not raw_key:
+        pruned = prune_probe_latents(_latent_cache_dir())
+        if pruned:
+            log(f"[attr] 已清理 {pruned} 份过期潜变量快照")
     return {"ok": True, **delta}
 
 
@@ -3268,6 +3337,7 @@ def health_payload() -> dict:
                 nvfp4_ready=bool(accel_hw.get("nvfp4")),
                 sage_attention=bool(accel_pkgs.get("sageattention") and accel_hw.get("sage_attn")),
             ),
+            e2ee=(E2EE.advertise() or {}).get("version"),
         ),
         hardware=hardware_payload(),
         # 阶段 0：模式/来源来自 CLI 或环境变量，effective 来自当前已加载管线（见 policy.py）。
@@ -3277,6 +3347,7 @@ def health_payload() -> dict:
             loaders=SUPPORTED_LOADERS, gpu_memory=gpu_memory_payload(),
         ),
         worker_profile=CONFIG.worker_profile,
+        e2ee=E2EE.advertise(),
     )
 
 
@@ -3299,6 +3370,10 @@ from worker.transport.http_server import (  # noqa: E402
     configure as configure_http_api,
     start_server as start_http_server_impl,
 )
+from worker.transport.e2ee import LazyE2ee  # noqa: E402
+
+# E2EE 会话状态：token 由 Host 注入，所以这里只拿 getter；第一次握手/加密时才建密钥对。
+E2EE = LazyE2ee(lambda: CONFIG.auth_token)
 
 HTTP_API = HttpApi(
     config=CONFIG,
@@ -3324,10 +3399,15 @@ HTTP_API = HttpApi(
     version=lambda: VERSION,
     # 协议 v2：二进制产物与 SSE 事件流（旧 Host 不调用，不影响既有行为）。
     artifact=lambda job_id, index: artifact_file(JOB_STORE.get(job_id), index),
+    # 阅后即焚：Host 校验 sha256 后释放远端内存；重复删除与过期任务都幂等。
+    release_artifact=lambda job_id, index: release_artifact(job_id, index),
+    release_job_artifacts=lambda job_id: release_job_artifacts(job_id),
     publish_event=lambda event, data: (EVENTS.publish(event, data), None)[1],
     events=EVENTS,
     # M5.2 白盒因果差分：宿主在复盘时按需触发，读的是生图期落盘的潜变量快照。
     attribution_delta=lambda payload: attribution_delta(payload),
+    # 阶段 3：应用层 E2EE v1（未启用 / 缺 cryptography 时为 None 等价物）。
+    e2ee=E2EE,
 )
 # 装配一次即可：handler 用类属性持有 api，之后每个连接读同一份（config / state 是活对象）。
 configure_http_api(HTTP_API)

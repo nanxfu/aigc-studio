@@ -27,7 +27,9 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,10 @@ MAP_BYTES = GRID_SIZE * GRID_SIZE
 PROBE_LATENT_SUFFIX = ".latents.npz"
 DEFAULT_LATENTS_TTL_SEC = 86400.0
 DEFAULT_LATENTS_MAX_FILES = 64
+# 内存模式（`AIGC_WORKER_ZERO_DISK=1`）的有界 LRU：与 `JOB_MAX_FINISHED` 对齐，
+# 一个完整批次（8 张）的快照都能被同一轮复盘读到；隔天重跑归因在内存模式下不可用。
+LATENTS_MEMORY_MAX_ENTRIES = 8
+LATENTS_MEMORY_MAX_BYTES = 256 * 1024 * 1024
 DELTA_METHOD = "diffusers_delta_v1"
 
 
@@ -112,6 +118,112 @@ def probe_steps(
         if step not in picked:
             picked.append(step)
     return sorted(picked)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 内存模式：快照不出进程
+#
+# 磁盘模式下 `latentsPath` 是对外契约的一部分（本机 sd-server 要读它）。远端 Worker 的
+# Host 从来不用这个路径（`scoreViaWorker` 只发 jobId + taskIndex），所以零落盘时改成
+# 进程内 LRU，并在结果里发 `latentsKey`——一个不含分隔符的不透明串，`POST /attribution_delta`
+# 优先按它查。
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class _MemoEntry:
+    __slots__ = ("records", "bytes", "expires_at")
+
+    def __init__(self, records: list[dict[str, Any]], size: int, expires_at: float) -> None:
+        self.records = records
+        self.bytes = size
+        self.expires_at = expires_at
+
+
+_MEMO: OrderedDict[str, _MemoEntry] = OrderedDict()
+_MEMO_LOCK = threading.Lock()
+_MEMO_BYTES = 0
+
+
+def probe_latent_key(job_id: Any, index: int) -> str:
+    """内存表键：与磁盘文件名同一套归一（非法字符替换），但不带扩展名。"""
+    return f"{sanitize_job_id(job_id)}-{max(0, int(index))}"
+
+
+def _records_bytes(records: list[dict[str, Any]]) -> int:
+    total = 0
+    for record in records:
+        tensor = record.get("tensor")
+        nbytes = getattr(tensor, "nbytes", None)
+        total += int(nbytes) if nbytes is not None else 0
+    return total
+
+
+def _evict_locked() -> None:
+    global _MEMO_BYTES
+    while _MEMO and (len(_MEMO) > LATENTS_MEMORY_MAX_ENTRIES or _MEMO_BYTES > LATENTS_MEMORY_MAX_BYTES):
+        _, entry = _MEMO.popitem(last=False)
+        _MEMO_BYTES -= entry.bytes
+
+
+def memoize_probe_latents(
+    key: str,
+    records: list[dict[str, Any]],
+    *,
+    ttl_seconds: float = DEFAULT_LATENTS_TTL_SEC,
+) -> str:
+    """把快照放进进程内 LRU；返回同一个 key（调用方直接写进结果元数据）。"""
+    global _MEMO_BYTES
+    size = _records_bytes(records)
+    with _MEMO_LOCK:
+        previous = _MEMO.pop(key, None)
+        if previous is not None:
+            _MEMO_BYTES -= previous.bytes
+        _MEMO[key] = _MemoEntry(records, size, time.time() + float(ttl_seconds))
+        _MEMO_BYTES += size
+        _MEMO.move_to_end(key)
+        _evict_locked()
+    return key
+
+
+def load_memoized_probe_latents(key: str) -> list[dict[str, Any]] | None:
+    """按 key 取快照；不存在或已过期返回 None（路由层据此回 404 latents_not_found）。"""
+    global _MEMO_BYTES
+    with _MEMO_LOCK:
+        entry = _MEMO.get(key)
+        if entry is None:
+            return None
+        if entry.expires_at < time.time():
+            _MEMO.pop(key, None)
+            _MEMO_BYTES -= entry.bytes
+            return None
+        _MEMO.move_to_end(key)
+        return entry.records
+
+
+def drop_job_memo(job_id: Any, index: int | None = None) -> int:
+    """任务淘汰/结束时清掉它的快照；``index=None`` 清整个 job。返回删除份数。"""
+    global _MEMO_BYTES
+    prefix = f"{sanitize_job_id(job_id)}-"
+    removed = 0
+    with _MEMO_LOCK:
+        if index is None:
+            keys = [key for key in _MEMO if key.startswith(prefix)]
+        else:
+            keys = [prefix + str(max(0, int(index)))]
+        for key in keys:
+            entry = _MEMO.pop(key, None)
+            if entry is not None:
+                _MEMO_BYTES -= entry.bytes
+                removed += 1
+    return removed
+
+
+def clear_probe_memory() -> None:
+    """进程退出时清空内存表（与产物池同一条收尾路径）。"""
+    global _MEMO_BYTES
+    with _MEMO_LOCK:
+        _MEMO.clear()
+        _MEMO_BYTES = 0
 
 
 def _as_float16(tensor: Any):  # noqa: ANN202

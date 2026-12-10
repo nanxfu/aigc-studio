@@ -14,14 +14,21 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from worker.attribution.causal_delta import (
     DEGENERATE_EPSILON,
     GRID_SIZE,
+    LATENTS_MEMORY_MAX_ENTRIES,
     LATENTS_MAGIC,
     MAX_ABLATED_PROMPTS,
     LatentsUnavailable,
+    clear_probe_memory,
+    drop_job_memo,
     load_probe_latents,
+    load_memoized_probe_latents,
+    memoize_probe_latents,
+    probe_latent_key,
     probe_latent_path,
     probe_steps,
     prune_probe_latents,
@@ -358,7 +365,11 @@ class TestLatentsUnavailable(unittest.TestCase):
 
 @unittest.skipUnless(TENSOR_STACK, "需要 torch 与 numpy")
 class TestLatentProbeCapture(unittest.TestCase):
-    """生图期抓取：`probeLatents=true` 时目标步必须真的落盘，关闭时不产生文件。"""
+    """生图期抓取：磁盘模式下 `probeLatents=true` 时目标步必须真的落盘。
+
+    零落盘（默认）走内存 LRU，由 ``TestLatentProbeMemory`` 覆盖；这里固定磁盘模式，
+    继续验证 npz 落盘这条老路径没有回归。
+    """
 
     def setUp(self) -> None:
         import sys
@@ -369,6 +380,8 @@ class TestLatentProbeCapture(unittest.TestCase):
         self.d = support.d
         self._tmp = tempfile.TemporaryDirectory()
         self.d.CONFIG.work_dir = self._tmp.name
+        self._env = mock.patch.dict("os.environ", {"AIGC_WORKER_ZERO_DISK": "0"})
+        self._env.start()
         # run_task 按 STATE.sig_params 过滤 kwargs：不给签名就挂不上回调。
         self._prev_sig = set(self.d.STATE.sig_params)
         self.d.STATE.sig_params = {
@@ -386,6 +399,7 @@ class TestLatentProbeCapture(unittest.TestCase):
         self.d.STATE.sig_params = self._prev_sig
         self.d.CONFIG.work_dir = ""
         self._tmp.cleanup()
+        self._env.stop()
 
     def _pipe(self):  # noqa: ANN202
         import types
@@ -501,11 +515,14 @@ class TestAttributionDeltaAction(unittest.TestCase):
         self.d.CONFIG.work_dir = self._tmp.name
         self.cache_dir = Path(self.d._latent_cache_dir())
         self.d.JOB_STORE.clear()
+        self._env = mock.patch.dict("os.environ", {"AIGC_WORKER_ZERO_DISK": "0"})
+        self._env.start()
 
     def tearDown(self) -> None:
         self.d.JOB_STORE.clear()
         self.d.CONFIG.work_dir = ""
         self._tmp.cleanup()
+        self._env.stop()
 
     def _write_snapshot(self, job_id: str = "job-delta", index: int = 0) -> Path:
         import numpy as np
@@ -577,6 +594,141 @@ class TestAttributionDeltaAction(unittest.TestCase):
 
     def test_hostile_job_id_cannot_escape_cache_dir(self) -> None:
         self.assertIsNone(self.d._attr_latents_path("../../etc/passwd", 0, None))
+
+
+@unittest.skipUnless(TENSOR_STACK, "需要 torch 与 numpy")
+class TestLatentProbeMemory(unittest.TestCase):
+    """零落盘：快照进进程内 LRU，结果只带 ``latentsKey``，缓存目录 0 个新文件。"""
+
+    def setUp(self) -> None:
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import support
+
+        self.d = support.d
+        self._tmp = tempfile.TemporaryDirectory()
+        self.d.CONFIG.work_dir = self._tmp.name
+        self.d.JOB_STORE.clear()
+        clear_probe_memory()
+        self._env = mock.patch.dict("os.environ", {"AIGC_WORKER_ZERO_DISK": "1"})
+        self._env.start()
+
+    def tearDown(self) -> None:
+        self.d.JOB_STORE.clear()
+        self.d.CONFIG.work_dir = ""
+        clear_probe_memory()
+        self._tmp.cleanup()
+        self._env.stop()
+
+    def test_snapshot_stays_in_memory(self) -> None:
+        import numpy as np
+
+        records = [{"step": 1, "sigma": 5.0, "tensor": np.zeros((1, 4, 4, 4), np.float16)}]
+        key = memoize_probe_latents(probe_latent_key("job-mem", 0), records)
+        self.assertEqual(key, "job-mem-0")
+        loaded = load_memoized_probe_latents(key)
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded[0]["step"], 1)
+        # 缓存目录（磁盘落点）从头到尾没有出现任何 npz。
+        cache_dir = Path(self.d._latent_cache_dir())
+        self.assertFalse(cache_dir.exists() and any(cache_dir.iterdir()))
+
+    def test_ttl_and_lru_eviction(self) -> None:
+        import numpy as np
+
+        record = [{"step": 1, "sigma": 1.0, "tensor": np.zeros((1, 2, 2, 2), np.float16)}]
+        for index in range(LATENTS_MEMORY_MAX_ENTRIES + 1):
+            memoize_probe_latents(probe_latent_key("job-lru", index), record)
+        # 最老的一份被挤掉。
+        self.assertIsNone(load_memoized_probe_latents("job-lru-0"))
+        self.assertIsNotNone(
+            load_memoized_probe_latents(f"job-lru-{LATENTS_MEMORY_MAX_ENTRIES}")
+        )
+
+    def test_expired_entry_is_dropped(self) -> None:
+        import numpy as np
+
+        key = memoize_probe_latents(
+            probe_latent_key("job-ttl", 0),
+            [{"step": 0, "sigma": 0.0, "tensor": np.zeros((1, 1, 1, 1), np.float16)}],
+            ttl_seconds=-1,
+        )
+        self.assertIsNone(load_memoized_probe_latents(key))
+
+    def test_drop_job_memo_clears_all_indexes(self) -> None:
+        import numpy as np
+
+        record = [{"step": 0, "sigma": 0.0, "tensor": np.zeros((1, 1, 1, 1), np.float16)}]
+        for index in range(3):
+            memoize_probe_latents(probe_latent_key("job-drop", index), record)
+        self.assertEqual(drop_job_memo("job-drop"), 3)
+        self.assertIsNone(load_memoized_probe_latents("job-drop-0"))
+
+
+@unittest.skipUnless(TENSOR_STACK, "需要 torch 与 numpy")
+class TestAttributionDeltaMemory(unittest.TestCase):
+    """内存模式：结果带 ``latentsKey``，``/attribution_delta`` 按 key 取快照。"""
+
+    def setUp(self) -> None:
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import support
+
+        self.d = support.d
+        self._tmp = tempfile.TemporaryDirectory()
+        self.d.CONFIG.work_dir = self._tmp.name
+        self.d.JOB_STORE.clear()
+        clear_probe_memory()
+        self._env = mock.patch.dict("os.environ", {"AIGC_WORKER_ZERO_DISK": "1"})
+        self._env.start()
+
+    def tearDown(self) -> None:
+        self.d.JOB_STORE.clear()
+        self.d.CONFIG.work_dir = ""
+        clear_probe_memory()
+        self._tmp.cleanup()
+        self._env.stop()
+
+    def _job_with_key(self, key: str | None, index: int = 0):  # noqa: ANN202
+        from worker.jobs.models import Job
+
+        job = Job(
+            job_id="job-delta-mem",
+            model_id="org/m",
+            pipeline={"loader": "sdxl"},
+            tasks=[{"name": "01"}],
+            result_mode="binary",
+        )
+        entry: dict = {"index": index, "sha256": "x", "bytes": 1}
+        if key is not None:
+            entry["latentsKey"] = key
+        job.results = [entry]
+        self.d.JOB_STORE._jobs[job.job_id] = job  # noqa: SLF001 - 单测直接注入
+        return job
+
+    def test_missing_key_still_raises_404_shaped_error(self) -> None:
+        self._job_with_key(None)
+        with self.assertRaises(LatentsUnavailable):
+            self.d.attribution_delta(self._request())
+
+    def test_unknown_key_raises_latents_unavailable(self) -> None:
+        self._job_with_key("job-delta-mem-0")
+        with self.assertRaises(LatentsUnavailable):
+            self.d.attribution_delta(self._request())
+
+    def _request(self, **overrides) -> dict:
+        payload = {
+            "jobId": "job-delta-mem",
+            "taskIndex": 0,
+            "prompt": "p",
+            "negativePrompt": "",
+            "ablatedPrompts": ["a"],
+            "cfgScale": 7.0,
+        }
+        payload.update(overrides)
+        return payload
 
 
 if __name__ == "__main__":

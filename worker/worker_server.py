@@ -123,6 +123,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="预加载的 pipeline 描述：JSON 字符串或 @文件路径（与 /generate 的 pipeline 同形）",
     )
+    parser.add_argument(
+        "--no-zero-disk",
+        action="store_true",
+        help=(
+            "关掉零落盘（产物/归因快照写磁盘，而非进程内存）。仅在内存极紧张时排障用；"
+            "等价于环境变量 AIGC_WORKER_ZERO_DISK=0，本开关优先级更高"
+        ),
+    )
     return parser
 
 
@@ -198,7 +206,12 @@ def _apply_work_dir_defaults(work_dir: str) -> None:
         os.environ["HF_HOME"] = str(root / "hf")
         # HF_HOME 已经隐含 $HF_HOME/hub；显式写出来只是让日志 / 排障更直观。
         os.environ.setdefault("HF_HUB_CACHE", str(root / "hf" / "hub"))
-    os.environ.setdefault("AIGC_WORKER_ARTIFACT_DIR", str(root / "artifacts"))
+    from worker.infra.ephemeral import zero_disk_enabled
+
+    os.environ.setdefault("AIGC_WORKER_ZERO_DISK", "1")
+    # 零落盘时产物不进磁盘，这里只留一个目录名给磁盘模式；不要在持久盘上创建它。
+    if not zero_disk_enabled():
+        os.environ.setdefault("AIGC_WORKER_ARTIFACT_DIR", str(root / "artifacts"))
     from worker.infra.compile_cache import configure_for_work_dir
 
     cache_report = configure_for_work_dir(str(root))
@@ -217,7 +230,8 @@ def _apply_work_dir_defaults(work_dir: str) -> None:
         log_ring.log("[config] AIGC_COMPILE_CACHE=off：跳过 JIT 缓存落盘")
     log_ring.log(
         f"[config] work_dir 联动缓存：HF_HOME={os.environ['HF_HOME']} "
-        f"artifact_dir={os.environ['AIGC_WORKER_ARTIFACT_DIR']}"
+        f"zero_disk={os.environ.get('AIGC_WORKER_ZERO_DISK', '1')} "
+        f"artifact_dir={os.environ.get('AIGC_WORKER_ARTIFACT_DIR', '(memory)')}"
     )
 
 
@@ -363,6 +377,28 @@ def run(options) -> int:  # noqa: ANN001
     )
     model_source = str(options.model_source or os.environ.get("AIGC_MODEL_SOURCE") or "").strip()
     _configure(options, contract, token, hf_token, model_source=model_source)
+    # 零落盘开关：CLI 覆盖环境变量。必须在 import torch / 创建任何临时文件之前生效，
+    # 因为产物池、归因快照与子进程临时目录都在首次使用时读它。
+    if getattr(options, "no_zero_disk", False):
+        os.environ["AIGC_WORKER_ZERO_DISK"] = "0"
+        log_ring.log("[config] WARN --no-zero-disk：产物与潜变量快照将写磁盘")
+    else:
+        from worker.infra.ephemeral import zero_disk_enabled
+
+        log_ring.log(f"[config] zero_disk={'on' if zero_disk_enabled() else 'off'}")
+    from worker.transport.e2ee import mode_from_env as _e2ee_mode
+
+    log_ring.log(f"[config] e2ee={_e2ee_mode()}")
+    if _e2ee_mode() == "require":
+        # require 是硬承诺：缺 cryptography / 缺 token 必须当场失败，而不是等第一次
+        # 请求才发现加密没生效。装配点与 daemon 的 E2EE 代理共用同一份判定。
+        from worker.transport.e2ee import E2eeServer
+
+        try:
+            E2eeServer(token, "require")
+        except RuntimeError as exc:
+            print(f"[e2ee] {exc}", file=sys.stderr)
+            return EXIT_AUTH
     # 显存策略开关（阶段 0 压测）：CLI 优先于环境变量；auto 时行为与改造前一致。
     set_cli_mode(options.cpu_offload)
     cpu_offload_mode, cpu_offload_source = resolve_mode()
@@ -370,6 +406,9 @@ def run(options) -> int:  # noqa: ANN001
     # 私有 Worker 没有 Host 下发 daemonConfig 的环节：HF Token 与模型下载源来自 CLI / 容器环境。
     # 写进环境变量（Token 值不落日志）。
     d.apply_hf_token()
+    from worker.infra.ephemeral import warn_if_swap_enabled
+
+    warn_if_swap_enabled()
     log_ring.log("=" * 72)
     log_ring.log(
         f"AIGC 私有 Worker 启动：protocol={contract.get('version') or 'unknown'} "
