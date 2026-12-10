@@ -18,6 +18,7 @@ import {
   analyzePrompt,
   lintPrompt,
   promptClipBudget,
+  searchPromptTags,
 } from '../../query/usePromptAi.ts'
 import { useTagStatusQuery } from '../../query/useSettingsQueries.ts'
 import { caretToken } from '../../logic/promptTags.js'
@@ -177,7 +178,7 @@ export function usePromptTags({
         return { items: [], matchedIndex: 0 }
       }
       const result = await alive(
-        searchTagsRequest({
+        searchPromptTags({
           q: textQuery,
           candidates: candidateList.length > 1 ? candidateList : undefined,
           limit: SUGGEST_LIMIT,

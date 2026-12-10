@@ -31,6 +31,7 @@
     "lineWidth": 100
   },
   "javascript": {
+    "globals": ["arguments"],
     "formatter": {
       "quoteStyle": "single",
       "jsxQuoteStyle": "double",
@@ -70,6 +71,7 @@
         "noSelfAssign": "error",
         "noSetterReturn": "error",
         "noSwitchDeclarations": "error",
+        "noUndeclaredVariables": "error",
         "noUnreachable": "error",
         "noUnreachableSuper": "error",
         "noUnsafeFinally": "warn",
